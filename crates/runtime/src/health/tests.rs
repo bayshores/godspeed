@@ -76,9 +76,11 @@ fn the_claude_login_is_read_from_auth_status() {
 fn a_problem_says_what_it_needs_and_where_to_fix_it() {
 	assert_eq!(Problem::TooOld.needs(FolderAgent::Claude), Some(CLAUDE_FLOOR));
 	assert_eq!(Problem::TooOld.needs(FolderAgent::Codex), Some(CODEX_FLOOR));
+	assert_eq!(Problem::TooOld.needs(FolderAgent::Antigravity), Some(ANTIGRAVITY_FLOOR));
 	assert_eq!(Problem::NoNode.needs(FolderAgent::Claude), Some("18"));
 	assert_eq!(Problem::SignedOut.needs(FolderAgent::Claude), None);
 	assert_eq!(Problem::NotInstalled.link(FolderAgent::Codex), Some(CODEX_INSTALL));
+	assert_eq!(Problem::NotInstalled.link(FolderAgent::Antigravity), Some(ANTIGRAVITY_INSTALL));
 	assert_eq!(Problem::FreeAccount.link(FolderAgent::Claude), Some(CLAUDE_PLANS));
 	assert_eq!(Problem::TooOld.link(FolderAgent::Claude), None, "Update fixes it in godspeed");
 }
@@ -227,5 +229,44 @@ mod stand_ins {
 		assert_eq!(rows(&health), [("installed", PASSED, Some("0.42.0")), ("upToDate", failed(Problem::TooOld), Some("0.42.0")), ("loggedIn", UNCHECKED, None)]);
 		let none = Programs::new("codex-none");
 		assert_eq!(none.codex_runtime(None).health().await.failing(), Some((Check::Installed, Problem::NotInstalled)));
+	}
+
+	#[tokio::test]
+	async fn antigravity_checks_version_oauth_and_rejects_api_key_mode() {
+		// Signed-in Google OAuth account passes (including transient offline usage exit 1).
+		let ok = Programs::new("agy-ok").antigravity("1.6.1", 0, 0);
+		let health = ok.antigravity_runtime(None).health().await;
+		assert_eq!(rows(&health), [("installed", PASSED, Some("1.6.1")), ("upToDate", PASSED, None), ("loggedIn", PASSED, Some("Google account"))]);
+		assert_eq!(health.failing(), None);
+
+		let offline = Programs::new("agy-offline").antigravity("1.6.1", 0, 1);
+		assert_eq!(offline.antigravity_runtime(None).health().await.failing(), None, "transient usage error still passes when OAuth status succeeded");
+
+		// Signed out -> SignedOut.
+		let signed_out = Programs::new("agy-out").antigravity("1.6.1", 1, 0);
+		assert_eq!(signed_out.antigravity_runtime(None).health().await.failing(), Some((Check::LoggedIn, Problem::SignedOut)));
+
+		// `agy usage --json` exiting 2 -> BillsByUse.
+		let api_usage = Programs::new("agy-api-usage").antigravity("1.6.1", 0, 2);
+		assert_eq!(api_usage.antigravity_runtime(None).health().await.failing(), Some((Check::LoggedIn, Problem::BillsByUse)));
+
+		// `~/.gemini/antigravity-cli/settings.json` with `"modelProvider": "gemini"` -> BillsByUse.
+		let api_settings = Programs::new("agy-api-settings").antigravity("1.6.1", 0, 0);
+		let settings_dir = api_settings.0.join(".gemini").join("antigravity-cli");
+		std::fs::create_dir_all(&settings_dir).unwrap();
+		gs_base::fsx::write_text_atomic(&settings_dir.join("settings.json"), r#"{"modelProvider":"gemini"}"#).unwrap();
+		assert_eq!(api_settings.antigravity_runtime(None).health().await.failing(), Some((Check::LoggedIn, Problem::BillsByUse)));
+
+		// Outdated version -> TooOld.
+		let old = Programs::new("agy-old").antigravity("1.5.20", 0, 0);
+		assert_eq!(old.antigravity_runtime(None).health().await.failing(), Some((Check::UpToDate, Problem::TooOld)));
+
+		// Missing binary -> NotInstalled.
+		let none = Programs::new("agy-none");
+		assert_eq!(none.antigravity_runtime(None).health().await.failing(), Some((Check::Installed, Problem::NotInstalled)));
+
+		// Own start command -> skips all checks.
+		let own = none.antigravity_runtime(Some("false")).health().await;
+		assert_eq!((own.own_command, own.rows.len(), own.failing()), (true, 0, None));
 	}
 }

@@ -12,7 +12,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::health::{at_least, floor, found_version};
-use crate::process::{AgentEnv, AgentProcess, Launch, printed};
+use crate::process::{AgentEnv, AgentProcess, Launch, binary_name, printed};
 use crate::session::Runtime;
 
 const CLAUDE_UPDATE: &str = "claude update";
@@ -21,6 +21,9 @@ const CLAUDE_INSTALL_WIN: &str = "powershell -NoProfile -ExecutionPolicy Bypass 
 const CODEX_NPM: &str = "npm install -g @openai/codex@latest";
 const CODEX_BREW: &str = "brew upgrade codex";
 const CODEX_BREW_INSTALL: &str = "brew install codex";
+const AGY_UPDATE: &str = "agy update";
+const AGY_INSTALL_UNIX: &str = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
+const AGY_INSTALL_WIN: &str = "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://antigravity.google/cli/install.ps1 | iex\"";
 /// How long the install or update may take; Homebrew first updates itself, which can be slow.
 const UPDATE_MS: i64 = 10 * 60_000;
 /// How long npm or Homebrew may take to say where its folder is, and the agent its version.
@@ -53,13 +56,18 @@ impl Runtime {
 				Some(command) => command,
 				None => return Ok(Update::Unknown { command: CODEX_NPM }),
 			},
-			(None, FolderAgent::Claude) => match claude_install_way(&env).await {
+			(Some(_), FolderAgent::Antigravity) => AGY_UPDATE,
+			(None, FolderAgent::Claude) => match script_install_way(&env, CLAUDE_INSTALL_UNIX, CLAUDE_INSTALL_WIN).await {
 				Some(command) => command,
 				None => return Ok(Update::Unknown { command: if cfg!(windows) { CLAUDE_INSTALL_WIN } else { CLAUDE_INSTALL_UNIX } }),
 			},
 			(None, FolderAgent::Codex) => match codex_install_way(&env).await {
 				Some(command) => command,
 				None => return Ok(Update::Unknown { command: CODEX_NPM }),
+			},
+			(None, FolderAgent::Antigravity) => match script_install_way(&env, AGY_INSTALL_UNIX, AGY_INSTALL_WIN).await {
+				Some(command) => command,
+				None => return Ok(Update::Unknown { command: if cfg!(windows) { AGY_INSTALL_WIN } else { AGY_INSTALL_UNIX } }),
 			},
 		};
 		let existing_launch = match existing {
@@ -85,21 +93,21 @@ impl Runtime {
 				}
 			};
 			let vars_after = env_after.vars().await;
-			new_enough(agent.name(), &launch, &vars_after, floor(agent)).await
+			new_enough(binary_name(agent), &launch, &vars_after, floor(agent)).await
 		};
 		tasks::detach("agent update", watch(process, ran, checked, done));
 		Ok(Update::Running { command, lines, ended })
 	}
 }
 
-/// How to install Claude Code when it is not installed yet: official curl/bash script on Unix,
-/// PowerShell script on Windows. Returns None if the host lacks the shell helper so the learner
-/// sees the command to run themselves instead of a broken shell error.
-async fn claude_install_way(env: &AgentEnv) -> Option<&'static str> {
+/// How to install an agent that ships official curl/bash (Unix) and PowerShell (Windows) scripts.
+/// Returns None if the host lacks the shell helper so the learner sees the command to run
+/// themselves instead of a broken shell error.
+async fn script_install_way(env: &AgentEnv, unix: &'static str, win: &'static str) -> Option<&'static str> {
 	if cfg!(windows) {
-		env.find("powershell").await.map(|_| CLAUDE_INSTALL_WIN)
+		env.find("powershell").await.map(|_| win)
 	} else if env.find("curl").await.is_some() && env.find("bash").await.is_some() {
-		Some(CLAUDE_INSTALL_UNIX)
+		Some(unix)
 	} else {
 		None
 	}

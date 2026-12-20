@@ -5,7 +5,7 @@
 use gs_base::text;
 use gs_json::{Json, json};
 
-use super::teacher_steps::external_mcp_parts;
+use super::teacher_steps::{external_mcp_parts, normalize_own_tool};
 use crate::contracts::space::base_name;
 use crate::spaces::work_weight::WeightTier;
 
@@ -38,12 +38,21 @@ pub(super) enum Subject {
 /// name (for a read or a change), a site's name, the web search's words, or a search's words when
 /// they are plain. No folder, page address, query or command shows. None when the call names none.
 pub(super) fn own_tool_subject(name: &str, input: &Json) -> Option<(Subject, String)> {
+	let tool = normalize_own_tool(name);
 	let field = |key: &str| input[key].as_str().map(text::trim).filter(|v| !v.is_empty());
-	match name {
-		"Read" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => field("file_path").or_else(|| field("notebook_path")).map(|path| (Subject::File, base_name(path).to_owned())),
-		"WebFetch" => url::Url::parse(field("url")?).ok()?.host_str().map(|site| (Subject::Site, site.to_owned())),
-		"WebSearch" => field("query").map(|query| (Subject::Search, query.to_owned())),
-		"Grep" if input["pattern"].str_or_empty().chars().all(|c| c.is_alphanumeric() || c == ' ') => field("pattern").map(|words| (Subject::Words, words.to_owned())),
+	match tool {
+		"Read" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => field("file_path")
+			.or_else(|| field("notebook_path"))
+			.or_else(|| field("Path"))
+			.or_else(|| field("TargetFile"))
+			.or_else(|| field("AbsolutePath"))
+			.map(|path| (Subject::File, base_name(path).to_owned())),
+		"WebFetch" => url::Url::parse(field("url").or_else(|| field("Url"))?).ok()?.host_str().map(|site| (Subject::Site, site.to_owned())),
+		"WebSearch" => field("query").or_else(|| field("Query")).map(|query| (Subject::Search, query.to_owned())),
+		"Grep" => {
+			let pattern = field("pattern").or_else(|| field("Query"))?;
+			pattern.chars().all(|c| c.is_alphanumeric() || c == ' ').then(|| (Subject::Words, pattern.to_owned()))
+		}
 		_ => None,
 	}
 }
@@ -88,17 +97,18 @@ fn plan_card(ask: &Json, teacher: &str) -> Json {
 	})
 }
 
-/// One of Claude Code's own tools, by what it does to the learner's computer.
+/// One of the agent's own tools, by what it does to the learner's computer.
 fn tool_card(teacher: &str, name: &str, input: &Json) -> Json {
+	let tool = normalize_own_tool(name);
 	let field = |key: &str| input[key].as_str().map(str::trim).filter(|v| !v.is_empty());
-	let subject = own_tool_subject(name, input);
+	let subject = own_tool_subject(tool, input);
 	let with_subject = |named: String, unnamed: String| match &subject {
 		Some((kind, words)) => card(named, Some((*kind, words))),
 		None => card(unnamed, None),
 	};
-	match name {
-		"Bash" => card(format!("{teacher} wants to run this command."), field("command").map(|c| (Subject::Command, c))),
-		_ if CHANGE_TOOLS.contains(&name) => with_subject(format!("{teacher} wants to change this file."), format!("{teacher} wants to change a file.")),
+	match tool {
+		"Bash" => card(format!("{teacher} wants to run this command."), field("command").or_else(|| field("CommandLine")).map(|c| (Subject::Command, c))),
+		_ if CHANGE_TOOLS.contains(&tool) => with_subject(format!("{teacher} wants to change this file."), format!("{teacher} wants to change a file.")),
 		"Read" => with_subject(format!("{teacher} wants to read this file."), format!("{teacher} wants to read a file.")),
 		"WebFetch" => with_subject(format!("{teacher} wants to open a page on this site."), format!("{teacher} wants to open a web page.")),
 		"WebSearch" => with_subject(format!("{teacher} wants to search the web for this."), format!("{teacher} wants to search the web.")),
@@ -107,8 +117,8 @@ fn tool_card(teacher: &str, name: &str, input: &Json) -> Json {
 			None => card(format!("{teacher} wants to use a skill."), None),
 		},
 		_ => {
-			if let Some((server, tool)) = external_mcp_parts(name) {
-				let label = if tool.is_empty() { server.to_owned() } else { format!("{server} / {tool}") };
+			if let Some((server, mcp_tool)) = external_mcp_parts(name) {
+				let label = if mcp_tool.is_empty() { server.to_owned() } else { format!("{server} / {mcp_tool}") };
 				card(format!("{teacher} wants to use this tool."), Some((Subject::Tool, label.as_str())))
 			} else {
 				card(format!("{teacher} wants to use this tool."), Some((Subject::Tool, name)))
@@ -168,6 +178,13 @@ mod tests {
 		assert_eq!(said(json!({ "kind": "tool", "name": "Glob", "input": {} })), ("Claude wants to use this tool.".to_owned(), subject("tool", "Glob")));
 		assert_eq!(said(json!({ "kind": "tool", "name": "Skill", "input": { "skill": "pdf" } })), ("Claude wants to use this skill.".to_owned(), subject("tool", "pdf")));
 		assert_eq!(said(json!({ "kind": "tool", "name": "mcp__github__search_code", "input": {} })), ("Claude wants to use this tool.".to_owned(), subject("tool", "github / search_code")));
+		assert_eq!(said(json!({ "kind": "tool", "name": "run_command", "input": { "CommandLine": "cargo check" } })), ("Claude wants to run this command.".to_owned(), subject("command", "cargo check")));
+		assert_eq!(said(json!({ "kind": "tool", "name": "write_file", "input": { "Path": "/Users/a/notes/hw.md" } })), ("Claude wants to change this file.".to_owned(), subject("file", "hw.md")));
+		assert_eq!(said(json!({ "kind": "tool", "name": "replace_file_content", "input": { "TargetFile": "/Users/a/notes/hw.md" } })), ("Claude wants to change this file.".to_owned(), subject("file", "hw.md")));
+		assert_eq!(said(json!({ "kind": "tool", "name": "read_file", "input": { "Path": "/Users/a/notes/hw.pdf" } })), ("Claude wants to read this file.".to_owned(), subject("file", "hw.pdf")));
+		assert_eq!(said(json!({ "kind": "tool", "name": "search_web", "input": { "Query": "limits" } })), ("Claude wants to search the web for this.".to_owned(), subject("search", "limits")));
+		assert_eq!(said(json!({ "kind": "tool", "name": "read_url_content", "input": { "Url": "https://docs.python.org/3/" } })), ("Claude wants to open a page on this site.".to_owned(), subject("site", "docs.python.org")));
+		assert_eq!(said(json!({ "kind": "tool", "name": "mcp_github_search_code", "input": {} })), ("Claude wants to use this tool.".to_owned(), subject("tool", "github / search_code")));
 	}
 
 	#[test]

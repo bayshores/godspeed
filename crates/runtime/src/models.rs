@@ -65,6 +65,7 @@ impl Runtime {
 			match self.connection().await? {
 				Connection::Codex(codex) => codex.models().await,
 				Connection::Claude(claude) => claude.models().await,
+				Connection::Antigravity(agy) => agy.models().await,
 			}
 		};
 		let models = clock::within(LIST_MS, listing).await.unwrap_or_else(|| Err("the agent took too long to list its models".to_owned()));

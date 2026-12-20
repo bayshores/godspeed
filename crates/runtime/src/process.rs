@@ -18,10 +18,43 @@ use tokio::sync::Mutex;
 /// What the learner reads when a program godspeed starts is not on this computer.
 const NO_CODEX: &str = "godspeed couldn't find Codex on this computer.";
 pub(crate) const NO_CLAUDE: &str = "godspeed couldn't find Claude Code on this computer.";
+const NO_ANTIGRAVITY: &str = "godspeed couldn't find Antigravity on this computer.";
 pub(crate) const NO_NODE: &str = "godspeed couldn't find Node.js on this computer.";
 
-/// API keys the agents would bill instead of the learner's plan; godspeed runs on plans only.
-const API_KEYS: [&str; 3] = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY"];
+/// The executable name for each folder agent (`Antigravity` runs `agy`).
+pub(crate) fn binary_name(agent: FolderAgent) -> &'static str {
+	match agent {
+		FolderAgent::Claude => "claude",
+		FolderAgent::Codex => "codex",
+		FolderAgent::Antigravity => "agy",
+	}
+}
+
+/// API keys and pay-per-use cloud credentials the agents would bill instead of the learner's plan;
+/// godspeed runs on plans only.
+const API_KEYS: [&str; 13] = [
+	"ANTHROPIC_API_KEY",
+	"OPENAI_API_KEY",
+	"CODEX_API_KEY",
+	"GEMINI_API_KEY",
+	"GOOGLE_API_KEY",
+	"GOOGLE_GEMINI_BASE_URL",
+	"AGY_ADC_AUTH",
+	"GOOGLE_GENAI_USE_VERTEXAI",
+	"GOOGLE_GENAI_USE_ENTERPRISE",
+	"GOOGLE_APPLICATION_CREDENTIALS",
+	"GOOGLE_CLOUD_PROJECT",
+	"GOOGLE_CLOUD_LOCATION",
+	"GOOGLE_CLOUD_QUOTA_PROJECT",
+];
+
+/// Environment variables for `agy` runtime, health, and login processes (never used on `agy update`):
+/// disables background auto-updater lock contention.
+pub(crate) fn antigravity_vars(vars: &[(OsString, OsString)]) -> Vec<(OsString, OsString)> {
+	let mut out: Vec<_> = vars.iter().filter(|(key, _)| !key.eq_ignore_ascii_case("AGY_CLI_DISABLE_AUTO_UPDATE")).cloned().collect();
+	out.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
+	out
+}
 
 /// The agent's environment: the app's own, less the app's variables, godspeed's own
 /// (`GODSPEED_`), and any API key.
@@ -80,12 +113,17 @@ fn extra_bin_dirs(vars: &[(OsString, OsString)]) -> Vec<String> {
 }
 
 /// Folders searched after `PATH` on Windows: `%USERPROFILE%\.local\bin` (where Claude Code's
-/// native PowerShell installer puts `claude.exe`).
+/// native PowerShell installer puts `claude.exe`) and `%LOCALAPPDATA%\agy\bin` (where Antigravity's
+/// installer puts `agy.exe`).
 fn win_extra_bin_dirs(vars: &[(OsString, OsString)]) -> Vec<String> {
-	env_value(vars, "USERPROFILE")
-		.filter(|profile| !profile.is_empty())
-		.map(|profile| vec![format!("{}\\.local\\bin", profile.trim_end_matches(['\\', '/']))])
-		.unwrap_or_default()
+	let mut dirs = Vec::new();
+	if let Some(profile) = env_value(vars, "USERPROFILE").filter(|profile| !profile.is_empty()) {
+		dirs.push(format!("{}\\.local\\bin", profile.trim_end_matches(['\\', '/'])));
+	}
+	if let Some(local) = env_value(vars, "LOCALAPPDATA").filter(|local| !local.is_empty()) {
+		dirs.push(format!("{}\\agy\\bin", local.trim_end_matches(['\\', '/'])));
+	}
+	dirs
 }
 
 /// Appends Unix fallback folders missing from `PATH`, so child processes also find tools in
@@ -258,8 +296,9 @@ impl AgentEnv {
 		let missing = match agent {
 			FolderAgent::Claude => NO_CLAUDE,
 			FolderAgent::Codex => NO_CODEX,
+			FolderAgent::Antigravity => NO_ANTIGRAVITY,
 		};
-		self.find(agent.name()).await.ok_or(missing)
+		self.find(binary_name(agent)).await.ok_or(missing)
 	}
 
 	/// How to start `program`: a Node script (what an npm shim on Windows may run) runs with Node.
@@ -274,27 +313,46 @@ impl AgentEnv {
 }
 
 /// Runs `launch` in its own process group / Windows job object, drains stdout and stderr
-/// concurrently, and waits for exit within `ms`. Timeout or drop kills the whole process tree.
-async fn collect_stdout(launch: &Launch, vars: &[(OsString, OsString)], ms: i64) -> Option<Result<String, String>> {
+/// concurrently, and returns exit status plus both streams within `ms`.
+async fn collect_output(launch: &Launch, vars: &[(OsString, OsString)], ms: i64) -> Option<Result<(std::process::ExitStatus, String, String), String>> {
 	let (mut process, mut stdout, mut stderr) = match AgentProcess::start_reading(launch, vars, None) {
 		Ok(started) => started,
 		Err(err) => return Some(Err(err)),
 	};
 	let reading = async {
 		let mut out = Vec::new();
-		let mut sink = tokio::io::sink();
+		let mut err = Vec::new();
 		let read_out = stdout.read_to_end(&mut out);
-		let drain_err = tokio::io::copy(&mut stderr, &mut sink);
-		let (out_res, _err_res, status_res) = tokio::join!(read_out, drain_err, process.status());
-		out_res.map_err(|err| err.to_string())?;
-		status_res?;
-		Ok(String::from_utf8_lossy(&out).into_owned())
+		let read_err = stderr.read_to_end(&mut err);
+		let (out_res, err_res, status_res) = tokio::join!(read_out, read_err, process.status());
+		out_res.map_err(|e| e.to_string())?;
+		err_res.map_err(|e| e.to_string())?;
+		let status = status_res?;
+		Ok((status, String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned()))
 	};
 	let outcome = clock::within(ms, reading).await;
 	if outcome.is_none() {
 		drop(process);
 	}
 	outcome
+}
+
+/// Runs `launch` in its own process group / Windows job object, drains stdout and stderr
+/// concurrently, and waits for exit within `ms`. Timeout or drop kills the whole process tree.
+async fn collect_stdout(launch: &Launch, vars: &[(OsString, OsString)], ms: i64) -> Option<Result<String, String>> {
+	collect_output(launch, vars, ms).await.map(|res| res.map(|(_, out, _)| out))
+}
+
+/// What a program prints with `args`, along with its exit status and stderr, within `ms`.
+pub(crate) async fn printed_status(launch: &Launch, args: &[&str], vars: &[(OsString, OsString)], ms: i64) -> Result<(std::process::ExitStatus, String, String), String> {
+	let name = Path::new(&launch.program).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+	let said = format!("{name} {}", args.join(" "));
+	let mut full = launch.clone();
+	full.args.extend(args.iter().map(OsString::from));
+	collect_output(&full, vars, ms)
+		.await
+		.ok_or_else(|| format!("{said} took too long"))?
+		.map_err(|err| format!("{said}: {err}"))
 }
 
 /// What a program prints with `args`, whatever its exit code, within `ms`. Its input is closed.
@@ -383,6 +441,13 @@ impl AgentProcess {
 			}
 		});
 		Ok((process, stdin, stdout))
+	}
+
+	/// Starts `launch` with `vars` as its whole environment and returns stdin, stdout, and stderr.
+	pub fn start_both(label: &'static str, launch: &Launch, vars: &[(OsString, OsString)]) -> Result<(AgentProcess, ChildStdin, ChildStdout, ChildStderr), String> {
+		let (process, stdin, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::piped(), None)?;
+		let stdin = stdin.ok_or_else(|| format!("{label} started without its input"))?;
+		Ok((process, stdin, stdout, stderr))
 	}
 
 	/// Starts `launch` with its input closed, from `folder` when given, and gives both its outputs.
@@ -474,7 +539,29 @@ mod tests {
 
 	#[test]
 	fn the_agent_gets_the_apps_environment_without_godspeeds_variables_or_an_api_key() {
-		let base = vars(&[("PATH", "/usr/bin"), ("LH_DATA_DIR", "/secret"), ("TAURI_ENV_DEBUG", "1"), ("GODSPEED_MCP_URL", "http://x"), ("godspeed_terminal", "x"), ("ANTHROPIC_API_KEY", "sk"), ("OPENAI_API_KEY", "sk"), ("codex_api_key", "sk"), ("ANTHROPIC_MODEL", "m"), ("APPIMAGE", "/x.AppImage"), ("HOME", "/h")]);
+		let base = vars(&[
+			("PATH", "/usr/bin"),
+			("LH_DATA_DIR", "/secret"),
+			("TAURI_ENV_DEBUG", "1"),
+			("GODSPEED_MCP_URL", "http://x"),
+			("godspeed_terminal", "x"),
+			("ANTHROPIC_API_KEY", "sk"),
+			("OPENAI_API_KEY", "sk"),
+			("codex_api_key", "sk"),
+			("GEMINI_API_KEY", "gk"),
+			("GOOGLE_API_KEY", "gk"),
+			("GOOGLE_GEMINI_BASE_URL", "https://x"),
+			("AGY_ADC_AUTH", "1"),
+			("GOOGLE_GENAI_USE_VERTEXAI", "true"),
+			("GOOGLE_GENAI_USE_ENTERPRISE", "true"),
+			("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/creds.json"),
+			("GOOGLE_CLOUD_PROJECT", "proj"),
+			("GOOGLE_CLOUD_LOCATION", "us-central1"),
+			("GOOGLE_CLOUD_QUOTA_PROJECT", "quota"),
+			("ANTHROPIC_MODEL", "m"),
+			("APPIMAGE", "/x.AppImage"),
+			("HOME", "/h"),
+		]);
 		let kept = |os: &str| agent_vars(base.clone(), os).into_iter().map(|(key, _)| key.into_string().unwrap()).collect::<Vec<_>>();
 		assert_eq!(kept("linux"), ["PATH", "ANTHROPIC_MODEL", "HOME"]);
 		assert_eq!(kept("macos"), ["PATH", "ANTHROPIC_MODEL", "APPIMAGE", "HOME"], "only Linux runs from an AppImage");
@@ -647,7 +734,13 @@ mod tests {
 	#[tokio::test]
 	async fn refresh_clears_probed_cache_and_windows_fallback_includes_local_bin() {
 		use std::sync::atomic::{AtomicUsize, Ordering};
+		assert_eq!(
+			win_extra_bin_dirs(&vars(&[("USERPROFILE", r"C:\Users\ada\"), ("LOCALAPPDATA", r"C:\Users\ada\AppData\Local\")])),
+			vec![r"C:\Users\ada\.local\bin", r"C:\Users\ada\AppData\Local\agy\bin"]
+		);
 		assert_eq!(win_extra_bin_dirs(&vars(&[("USERPROFILE", r"C:\Users\ada\")])), vec![r"C:\Users\ada\.local\bin"]);
+		assert_eq!(win_extra_bin_dirs(&vars(&[("LOCALAPPDATA", r"C:\Users\ada\AppData\Local")])), vec![r"C:\Users\ada\AppData\Local\agy\bin"]);
+		assert_eq!(binary_name(FolderAgent::Antigravity), "agy");
 		let probes = AtomicUsize::new(0);
 		let env = AgentEnv::default();
 		let base = || vars(&[("PATH", "/usr/bin"), ("HOME", "/Users/ada")]);

@@ -84,7 +84,7 @@ const STEER_TIMEOUT_MS: i64 = 10_000;
 
 /// Error substrings indicating the resumed native session was lost or its host process died, so
 /// retrying once on a fresh session can recover. Transient API or auth failures stay on the warm session.
-const LOST_SESSION_MARKERS: [&str; 13] = [
+const LOST_SESSION_MARKERS: [&str; 14] = [
 	"no conversation found",
 	"conversation not found",
 	"session not found",
@@ -97,6 +97,7 @@ const LOST_SESSION_MARKERS: [&str; 13] = [
 	"the claude helper stopped",
 	"claude code stopped",
 	"codex stopped",
+	"antigravity stopped",
 	"the agent stopped",
 ];
 

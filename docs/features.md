@@ -123,8 +123,8 @@ To add a row:
 | Notes in Obsidian or a notes folder: in every chat once a folder is picked, and in a lesson begun while one is; in a chat, the teacher writes one only when the learner asks or presses Note this | Settings, General; Progress; lesson end; Graph; Ideas | `ctl:settings:vault-other` | `screens_settings.rs` | teacher | `write_vault_note`, `search_vault` |
 | Add a remembered note | Settings, Teacher | none: only the teacher adds one; you can only delete | `screens_settings_agent.rs` | teacher | `remember` |
 | Settings | Menu | `ctl:menu:settings` | `reach.rs` | learner | `Place::Settings`, `open-settings` |
-| Pick the teacher's agent, and see whether it can teach | Settings, Teacher; onboarding | `reg:agent:card` | `screens_settings_agent.rs` | learner |  |
-| While the agent can't run, the overview composer shows why above its writing row, with the key that fixes it and the other agent | Space | `reg:study:setup-foot` | `screens_ask.rs` | learner |  |
+| Pick the teacher's agent (Claude Code, Codex, or Antigravity), and see whether it can teach | Settings, Teacher; onboarding | `reg:agent:card` | `screens_settings_agent.rs` | learner |  |
+| While the agent can't run, the overview composer shows why above its writing row, with the 3-way agent switcher and the key that fixes it | Space | `reg:study:setup-foot` | `screens_ask.rs` | learner |  |
 | Log in to the agent | Settings, Teacher, and the card wherever it shows | `ctl:agent:account-key-0` | `screens_settings_agent.rs` | learner |  |
 | Update the agent | Settings, Teacher, and the card wherever it shows | `ctl:agent:version-key-0` | `screens_settings_agent.rs` | learner |  |
 | Teacher name | Settings, Teacher | `ctl:settings-teacher:name` | `screens_settings_agent.rs` | learner |  |

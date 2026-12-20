@@ -346,6 +346,64 @@ pub(super) fn settings_agent_screens_pass_at_all_four_widths() {
 	}
 }
 
+#[test]
+fn three_way_agent_switcher_fits_settings_and_compact_at_narrow_widths_and_zoom() {
+	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
+	for (width, scale) in [(640., 1.0), (720., 1.0), (1440., 1.0), (640., 1.5), (720., 1.5), (1440., 1.5), (640., 2.0), (1440., 2.0)] {
+		let mut cx = headless::context();
+		let (window, harness) = headless::open(&mut cx, size(px(width), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+		cx.update(|cx| {
+			crate::look::apply_appearance(&crate::look::derive_theme::AppearanceSpec { text_size: scale, ..Default::default() }, cx);
+		});
+		show_teacher(&mut cx, window, &harness, sample_teaching_fixture());
+		settle(&mut cx, window);
+		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+		let card = rules::within(found, "reg:agent:card");
+		assert!(!card.is_empty(), "agent:card missing at {width} zoom {scale}");
+		let breaches = [
+			rules::inside_the_window(&card, viewport),
+			rules::not_covered(&card),
+			rules::no_text_cut_off(&card),
+			rules::hollow_boxes(&card),
+		]
+		.concat();
+		assert!(breaches.is_empty(), "settings-agent-3way-z{scale} at {width}x{HEIGHT} broke rules:\n{}", breaches.join("\n"));
+		assert!(shows(&mut cx, window, ctl("agent", "pick-antigravity")), "Antigravity option missing at {width} zoom {scale}");
+		if pictures {
+			headless::save_picture(&mut cx, window, &format!("agy-settings-{width}-z{scale}"));
+		}
+
+		cx.update_window(window, |_, _, cx| {
+			harness.update(cx, |h, cx| {
+				h.tab = Tab::Compact;
+				let mut h_agy = ready_health();
+				h_agy.agent = FolderAgent::Antigravity;
+				h_agy.checks[1].state = "failed".to_owned();
+				h_agy.failing = Some(AgentFailure { check: "loggedIn".to_owned(), problem: "signedOut".to_owned(), reason: None, needs: None, link: None });
+				h.compact_agent.update(cx, |s, cx| s.set_fixture(Some(h_agy), Some(sample_folder()), None, cx));
+				cx.notify();
+			});
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+		let compact = rules::within(found, "reg:agent:compact");
+		assert!(!compact.is_empty(), "agent:compact missing at {width} zoom {scale}");
+		let breaches = [
+			rules::inside_the_window(&compact, viewport),
+			rules::not_covered(&compact),
+			rules::no_text_cut_off(&compact),
+			rules::hollow_boxes(&compact),
+		]
+		.concat();
+		assert!(breaches.is_empty(), "compact-agent-3way-z{scale} at {width}x{HEIGHT} broke rules:\n{}", breaches.join("\n"));
+		assert!(shows(&mut cx, window, ctl("agent", "compact-pick-antigravity")), "compact Antigravity option missing at {width} zoom {scale}");
+		if pictures {
+			headless::save_picture(&mut cx, window, &format!("agy-compact-{width}-z{scale}"));
+		}
+	}
+}
+
 /// Shows the Teacher tab with a ready agent, the terminal command not installed, and `teaching`.
 fn show_teacher(
 	cx: &mut HeadlessAppContext,
@@ -477,6 +535,7 @@ fn check_teacher_rows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harn
 	for (page, thing) in [
 		("agent", "pick-claude"),
 		("agent", "pick-codex"),
+		("agent", "pick-antigravity"),
 		("settings-teacher", "name"),
 		("settings-teaching", "quiz-mc"),
 		("settings-teaching", "tool-research"),

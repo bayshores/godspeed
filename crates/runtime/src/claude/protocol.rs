@@ -9,7 +9,8 @@ use crate::event::{Ask, End, OWN_TOOL_OUTPUT_MAX, Part, SessionEvent, ToolCall, 
 use crate::models::{Model, OWN_DEFAULT, default_name};
 use crate::session::SessionSpec;
 
-/// The helper's MCP server for godspeed's tools; Claude Code names them `mcp__<server>__<tool>`.
+/// The helper's MCP server for godspeed's tools; Claude Code names them `mcp__<server>__<tool>`
+/// and Antigravity names them `mcp_<server>_<tool>`.
 pub(crate) const TOOL_SERVER: &str = "godspeed";
 
 /// How Claude Code starts: the learner's own `claude`, or the learner's own command, which the

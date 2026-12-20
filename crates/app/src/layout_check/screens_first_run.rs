@@ -143,6 +143,39 @@ fn the_last_first_launch_screen_after_skip_says_to_type_a_topic() {
 	check_window_rules(&mut cx, window, "onboarding-done-skipped", 1440.);
 }
 
+#[test]
+fn onboarding_three_way_agent_switcher_fits_narrow_and_zoomed() {
+	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
+	for (width, scale) in [(640., 1.0), (720., 1.0), (1440., 1.0), (640., 1.5), (720., 1.5), (1440., 1.5), (640., 2.0), (1440., 2.0)] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::new_learner(), Place::NewSpace);
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(scale, cx)));
+		let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
+		cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "start"), cx)).unwrap();
+		cx.update_window(window, |_, _, cx| {
+			let setup = onboarding.read(cx).agent_setup.clone();
+			setup.update(cx, |s, cx| s.set_fixture(Some(screens_settings_agent::ready_health()), Some(screens_settings_agent::sample_folder()), None, cx));
+		})
+		.unwrap();
+		check_window_rules(&mut cx, window, &format!("onboarding-step1-3way-z{scale}"), width);
+		if pictures {
+			headless::save_picture(&mut cx, window, &format!("agy-onboarding-step1-{width}-z{scale}"));
+		}
+		cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "agent-continue"), cx)).unwrap();
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "skip"), cx)).unwrap();
+		settle(&mut cx, window);
+		cx.update_window(window, |_, _, cx| {
+			let setup = onboarding.read(cx).agent_setup.clone();
+			setup.update(cx, |s, cx| s.set_fixture(Some(unready_health()), Some(screens_settings_agent::sample_folder()), None, cx));
+		})
+		.unwrap();
+		check_window_rules(&mut cx, window, &format!("onboarding-done-3way-z{scale}"), width);
+		if pictures {
+			headless::save_picture(&mut cx, window, &format!("agy-onboarding-done-{width}-z{scale}"));
+		}
+	}
+}
+
 fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, width: f32, pictures: bool) {
 	let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
 	check_window_rules(cx, window, "onboarding-intro", width);
@@ -159,11 +192,13 @@ fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, f
 	assert!(
 		cx.update_window(window, |_, window, _| {
 			window.try_find(ctl("agent", "pick-claude")).is_some()
+				&& window.try_find(ctl("agent", "pick-codex")).is_some()
+				&& window.try_find(ctl("agent", "pick-antigravity")).is_some()
 				&& window.try_find(ctl("agent", "model")).is_none()
 				&& window.try_find(ctl("agent", "effort")).is_none()
 		})
 		.unwrap(),
-		"Onboarding step 1 must show agent switcher without Model or Effort at {width}"
+		"Onboarding step 1 must show 3-way agent switcher without Model or Effort at {width}"
 	);
 	if (width - 1500.).abs() < 1. {
 		headless::save_picture(cx, window, "first-run-onboarding-teacher-1500");
@@ -230,6 +265,10 @@ fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, f
 	})
 	.unwrap();
 	check_window_rules(cx, window, "onboarding-done-almost", width);
+	assert!(
+		cx.update_window(window, |_, window, _| window.try_find(ctl("agent", "compact-pick-antigravity")).is_some()).unwrap(),
+		"Onboarding done compact card must show 3-way agent switcher at {width}"
+	);
 
 	cx.update_window(window, |_, _, cx| {
 		let setup = onboarding.read(cx).agent_setup.clone();

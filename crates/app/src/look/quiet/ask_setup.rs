@@ -1,6 +1,8 @@
 //! Compact setup card shown above the Ask writing row whenever the picked agent needs
 //! sign-in, an update, installation, or is mid-login/update.
 
+use std::rc::Rc;
+
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
@@ -8,6 +10,7 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, 
 use gs_core::spaces::agent_folder::FolderAgent;
 
 use crate::derive::settings_agent::{SetupFix, agent_label};
+use crate::kit::agent_card::{AgentSwitcher, agent_switcher};
 use crate::kit::ask::PAGE;
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -16,13 +19,6 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::ask::SetupCard;
-
-fn other_agent(agent: FolderAgent) -> (&'static str, &'static str) {
-	match agent {
-		FolderAgent::Claude => ("codex", agent_label(FolderAgent::Codex)),
-		FolderAgent::Codex => ("claude", agent_label(FolderAgent::Claude)),
-	}
-}
 
 /// Renders the setup card when the picked agent is unhealthy or running sign-in/update; `None` when
 /// ready and quiet.
@@ -40,7 +36,6 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 
 	let agent = FolderAgent::from_name(&health.agent).unwrap_or(FolderAgent::Claude);
 	let label = agent_label(agent);
-	let (other_id, other_label) = other_agent(agent);
 	let title: SharedString = if health.updating {
 		let verb = if matches!(health.fix, Some(SetupFix::RunInstall)) { "Installing" } else { "Updating" };
 		format!("{verb} {label}...").into()
@@ -56,6 +51,20 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 		.or_else(|| health.login_failed.clone())
 		.or_else(|| health.update_failed.clone());
 	let detail_line = health.update_line.clone().or_else(|| health.detail.clone());
+
+	let ask_switch = model.ask.clone();
+	let switcher = agent_switcher(
+		AgentSwitcher {
+			segmented_id: "ask-agent-picker",
+			page: PAGE,
+			id_prefix: "setup-pick-",
+			agent,
+			busy: model.busy,
+			on_pick: Rc::new(move |next, _, cx| ask_switch.update(cx, |page, cx| page.switch_agent(next.name(), cx))),
+		},
+		window,
+		cx,
+	);
 
 	let code_row = health.login_takes_code.then(|| {
 		let input = field(PAGE, "login-code", &model.code_input, None, window, cx);
@@ -95,12 +104,8 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 		health.fix.as_ref().map(|fix| fix_button(model, fix, cx))
 	};
 
-	let ask_switch = model.ask.clone();
-	let switch_key = keys::quiet(PAGE, "setup-switch", format!("Use {other_label}"), cx)
-		.on_click(move |_, _, cx| ask_switch.update(cx, |page, cx| page.switch_agent(other_id, cx)));
 	let tokens = &cx.look().tokens;
-
-	let actions = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(fix_key).child(switch_key);
+	let actions = fix_key.map(|key| h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(key));
 
 	Some(
 		sheet(cx)
@@ -110,12 +115,13 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 			.flex_col()
 			.px(px(18.))
 			.py(px(16.))
-			.gap(px(8.))
+			.gap(px(10.))
+			.child(h_flex().w_full().items_center().child(switcher))
 			.child(Words::new(title, Role::Section, tokens.text.one).named(PAGE, "setup-title").wraps())
 			.children(detail_line.map(|line| Words::new(line, Role::Ui, tokens.text.two).named(PAGE, "setup-detail").wraps()))
 			.children(error_line.map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named(PAGE, "setup-error").wraps()))
 			.children(code_row)
-			.child(actions)
+			.children(actions)
 			.test_support()
 			.into_any_element(),
 	)

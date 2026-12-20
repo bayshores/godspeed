@@ -85,24 +85,40 @@ pub fn round_call(tool: &str, args: &Json, names: &dyn StepNames) -> Option<Roun
 	Some(RoundCall::Step(TeacherStep { text: one_line(&words, LABEL_MAX), link: None }))
 }
 
-/// Parses an external Claude Code MCP tool name (`mcp__<server>__<tool>`) into `(server, tool)`.
+/// Parses an external MCP tool name (`mcp__<server>__<tool>` in Claude Code, or
+/// `mcp_<server>_<tool>` in Antigravity) into `(server, tool)`.
 /// Returns None for godspeed's own server or non-MCP tools.
 pub(crate) fn external_mcp_parts(name: &str) -> Option<(&str, &str)> {
-	let rest = name.strip_prefix("mcp__")?;
-	let (server, tool) = rest.split_once("__")?;
-	if server.is_empty() || server == "godspeed" {
-		return None;
+	if let Some(rest) = name.strip_prefix("mcp__") {
+		let (server, tool) = rest.split_once("__")?;
+		if server.is_empty() || server == "godspeed" {
+			return None;
+		}
+		return Some((server, tool));
 	}
-	Some((server, tool))
+	if let Some(rest) = name.strip_prefix("mcp_") {
+		let (server, tool) = rest.split_once('_')?;
+		if server.is_empty() || server == "godspeed" {
+			return None;
+		}
+		return Some((server, tool));
+	}
+	None
 }
 
-/// Normalizes Codex own-tool item types to the shared Claude Code tool names.
-pub(crate) fn normalize_own_tool(name: &str) -> &str {
+/// Normalizes Codex and Antigravity own-tool names to the shared Claude Code tool names.
+pub fn normalize_own_tool(name: &str) -> &str {
 	match name {
-		"commandExecution" => "Bash",
+		"commandExecution" | "run_command" => "Bash",
 		"fileChange" => "apply_patch",
-		"webSearch" => "WebSearch",
-		"collabAgentToolCall" => "Agent",
+		"webSearch" | "search_web" => "WebSearch",
+		"read_url_content" => "WebFetch",
+		"read_file" | "view_file" | "view_file_outline" | "view_code_item" => "Read",
+		"write_file" | "write_to_file" => "Write",
+		"edit_file" | "replace_file_content" | "multi_replace_file_content" => "Edit",
+		"grep_search" | "search_files" => "Grep",
+		"find_by_name" | "list_dir" => "Glob",
+		"collabAgentToolCall" | "invoke_subagent" => "Agent",
 		other => other,
 	}
 }
@@ -162,7 +178,7 @@ pub fn own_tool_input_step(name: &str, input: &Json) -> Option<TeacherStep> {
 }
 
 /// Internal agent bookkeeping own-tools that neither change learner files nor render inline rows.
-pub(crate) const INTERNAL_OWN_TOOLS: [&str; 9] = [
+pub(crate) const INTERNAL_OWN_TOOLS: [&str; 15] = [
 	"TodoWrite",
 	"TaskCreate",
 	"TaskGet",
@@ -172,6 +188,12 @@ pub(crate) const INTERNAL_OWN_TOOLS: [&str; 9] = [
 	"ListMcpResourcesTool",
 	"ReadMcpResourceTool",
 	"ReadMcpResourceDirTool",
+	"command_status",
+	"list_resources",
+	"read_resource",
+	"manage_task",
+	"read_board",
+	"schedule",
 ];
 
 /// Read-only own-tools that never change files in the working folder.
@@ -180,7 +202,8 @@ const READ_ONLY_OWN_TOOLS: [&str; 7] = ["Read", "Grep", "Glob", "WebSearch", "We
 /// True unless `name`, one of the agent's own tools, is known to change no file: a command, a
 /// file change, a helper, a skill and a tool of the learner's own may all change files.
 pub fn own_tool_may_change_files(name: &str) -> bool {
-	!READ_ONLY_OWN_TOOLS.contains(&name) && !INTERNAL_OWN_TOOLS.contains(&name)
+	let normalized = normalize_own_tool(name);
+	!READ_ONLY_OWN_TOOLS.contains(&normalized) && !INTERNAL_OWN_TOOLS.contains(&name) && !INTERNAL_OWN_TOOLS.contains(&normalized)
 }
 
 /// Converts a present-tense step sentence from `lesson_call` / `own_tool_input_step` to past tense.
@@ -421,6 +444,22 @@ mod tests {
 		assert_eq!(words("webSearch", json!({ "query": "eigenvalues" })).as_deref(), Some("Searching the web for “eigenvalues”"));
 		assert_eq!(words("mcpToolCall", json!({ "server": "github", "tool": "list_issues" })).as_deref(), Some("Using github (list_issues)"));
 		assert_eq!(words("mcpToolCall", json!({})).as_deref(), Some("Using a tool"));
+		// Antigravity built-in and external MCP tools (PascalCase args).
+		assert_eq!(words("run_command", json!({ "CommandLine": "cargo test" })).as_deref(), Some("Running a command"));
+		assert_eq!(words("read_file", json!({ "Path": "/Users/a/notes/HW7.pdf" })).as_deref(), Some("Reading HW7.pdf"));
+		assert_eq!(words("view_file", json!({ "AbsolutePath": "/Users/a/notes/lec.md" })).as_deref(), Some("Reading lec.md"));
+		assert_eq!(words("write_file", json!({ "Path": "out.txt" })).as_deref(), Some("Changing files"));
+		assert_eq!(words("edit_file", json!({ "Path": "out.txt" })).as_deref(), Some("Changing files"));
+		assert_eq!(words("replace_file_content", json!({ "TargetFile": "out.txt" })).as_deref(), Some("Changing files"));
+		assert_eq!(words("search_web", json!({ "Query": "bayes rule" })).as_deref(), Some("Searching the web for “bayes rule”"));
+		assert_eq!(words("read_url_content", json!({ "Url": "https://example.org/doc" })).as_deref(), Some("Reading example.org"));
+		assert_eq!(words("grep_search", json!({ "Query": "eigenvalue" })).as_deref(), Some("Searching files for “eigenvalue”"));
+		assert_eq!(words("find_by_name", json!({})).as_deref(), Some("Looking for files"));
+		assert_eq!(words("invoke_subagent", json!({})).as_deref(), Some("Running a helper"));
+		assert_eq!(words("mcp_github_search_code", json!({})).as_deref(), Some("Using github (search_code)"));
+		assert_eq!(words("mcp_godspeed_read_space", json!({})), None);
+		assert!(!own_tool_may_change_files("read_file") && !own_tool_may_change_files("search_web") && !own_tool_may_change_files("command_status"));
+		assert!(own_tool_may_change_files("run_command") && own_tool_may_change_files("write_file") && own_tool_may_change_files("edit_file"));
 	}
 
 	#[test]

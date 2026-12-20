@@ -1,10 +1,47 @@
-//! JSON-RPC over lines, as `codex app-server` speaks it (no `"jsonrpc"` field): ids for our
-//! requests and the answers waiting on them, and the requests and notifications the agent sends.
+//! JSON-RPC over lines: `codex app-server` omits `"jsonrpc"`, while `agy acp` speaks standard
+//! JSON-RPC 2.0 (`"jsonrpc": "2.0"`). Handles ids for our requests and the answers waiting on
+//! them, and the requests and notifications the agent sends.
 
-use gs_json::{Json, json, stringify};
+use std::collections::VecDeque;
+
+use gs_json::{Json, Obj, json, stringify};
+use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 use crate::pending::{Ask, Pending};
+
+/// Shared handshake method name for JSON-RPC agents (`codex app-server` and `agy acp`).
+pub(crate) const INITIALIZE: &str = "initialize";
+
+/// Bounded ring of cancelled open-session RPC ids so late replies can still be closed cleanly.
+#[derive(Default)]
+pub(crate) struct CancelledOpens(Mutex<VecDeque<u64>>);
+
+const CANCELLED_OPENS_MAX: usize = 64;
+
+impl CancelledOpens {
+	pub(crate) fn note(&self, id: u64) {
+		let mut cancelled = self.0.lock();
+		if cancelled.len() >= CANCELLED_OPENS_MAX {
+			cancelled.pop_front();
+		}
+		cancelled.push_back(id);
+	}
+
+	pub(crate) fn take(&self, id: u64) -> bool {
+		let mut cancelled = self.0.lock();
+		if let Some(at) = cancelled.iter().position(|seen| *seen == id) {
+			cancelled.remove(at);
+			true
+		} else {
+			false
+		}
+	}
+
+	pub(crate) fn clear(&self) {
+		self.0.lock().clear();
+	}
+}
 
 /// What the agent sent that is not an answer to us.
 #[derive(Debug, PartialEq)]
@@ -34,19 +71,33 @@ pub(crate) struct Rpc {
 	out: mpsc::UnboundedSender<String>,
 	/// The agent's result or error, by request id.
 	pending: Pending<u64, Result<Json, String>>,
+	/// True for JSON-RPC 2.0 peers (`agy acp`) that require `"jsonrpc": "2.0"` on every frame.
+	v2: bool,
 }
 
 impl Rpc {
-	/// `out` takes each line to write.
+	/// `out` takes each line to write, without a `"jsonrpc"` field (`codex app-server`).
 	pub fn new(out: mpsc::UnboundedSender<String>) -> Rpc {
-		Rpc { out, pending: Pending::new() }
+		Rpc { out, pending: Pending::new(), v2: false }
+	}
+
+	/// `out` takes each JSON-RPC 2.0 line to write (`agy acp`).
+	pub fn new_v2(out: mpsc::UnboundedSender<String>) -> Rpc {
+		Rpc { out, pending: Pending::new(), v2: true }
 	}
 
 	/// Sends a request and returns its id and a waiter that drops its pending entry if cancelled.
 	pub fn send_request(&self, method: &str, params: Json) -> Result<(u64, RpcAsk), String> {
 		let id = self.pending.next_id();
 		let answer = self.pending.ask(id).map_err(|why| format!("{method}: {why}"))?;
-		self.write(&json!({ "id": id, "method": method, "params": params }));
+		let mut obj = Obj::new();
+		if self.v2 {
+			obj.insert("jsonrpc", "2.0");
+		}
+		obj.insert("id", id);
+		obj.insert("method", method);
+		obj.insert("params", params);
+		self.write(&Json::Obj(obj));
 		Ok((id, answer))
 	}
 
@@ -57,15 +108,42 @@ impl Rpc {
 	}
 
 	pub fn notify(&self, method: &str) {
-		self.write(&json!({ "method": method }));
+		let mut obj = Obj::new();
+		if self.v2 {
+			obj.insert("jsonrpc", "2.0");
+		}
+		obj.insert("method", method);
+		self.write(&Json::Obj(obj));
+	}
+
+	pub fn notify_with_params(&self, method: &str, params: Json) {
+		let mut obj = Obj::new();
+		if self.v2 {
+			obj.insert("jsonrpc", "2.0");
+		}
+		obj.insert("method", method);
+		obj.insert("params", params);
+		self.write(&Json::Obj(obj));
 	}
 
 	pub fn respond(&self, id: Json, result: Json) {
-		self.write(&json!({ "id": id, "result": result }));
+		let mut obj = Obj::new();
+		if self.v2 {
+			obj.insert("jsonrpc", "2.0");
+		}
+		obj.insert("id", id);
+		obj.insert("result", result);
+		self.write(&Json::Obj(obj));
 	}
 
 	pub fn respond_error(&self, id: Json, code: i64, message: &str) {
-		self.write(&json!({ "id": id, "error": { "code": code, "message": message } }));
+		let mut obj = Obj::new();
+		if self.v2 {
+			obj.insert("jsonrpc", "2.0");
+		}
+		obj.insert("id", id);
+		obj.insert("error", json!({ "code": code, "message": message }));
+		self.write(&Json::Obj(obj));
 	}
 
 	/// Reads one line from the agent: an answer settles its request and gives `Handled` or
@@ -207,6 +285,13 @@ mod tests {
 		assert_eq!(out.try_recv().unwrap(), r#"{"id":3,"result":{"decision":"accept"}}"#);
 		assert_eq!(out.try_recv().unwrap(), r#"{"id":"r","error":{"code":-32601,"message":"not handled"}}"#);
 		assert_eq!(out.try_recv().unwrap(), r#"{"method":"initialized"}"#);
+
+		let (tx2, mut out2) = mpsc::unbounded_channel();
+		let v2 = Rpc::new_v2(tx2);
+		v2.notify_with_params("session/cancel", json!({ "sessionId": "s1" }));
+		v2.respond(json!("req-1"), json!({ "ok": true }));
+		assert_eq!(out2.try_recv().unwrap(), r#"{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s1"}}"#);
+		assert_eq!(out2.try_recv().unwrap(), r#"{"jsonrpc":"2.0","id":"req-1","result":{"ok":true}}"#);
 	}
 
 	#[tokio::test]

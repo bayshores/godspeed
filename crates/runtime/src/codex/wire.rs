@@ -8,7 +8,7 @@ use crate::event::{Ask, OWN_TOOL_OUTPUT_MAX, Part, ToolCall, ToolReply, Usage, V
 use crate::models::Model;
 use crate::session::SessionSpec;
 
-pub(crate) const INITIALIZE: &str = "initialize";
+pub(crate) use crate::jsonrpc::INITIALIZE;
 pub(crate) const INITIALIZED: &str = "initialized";
 pub(crate) const ACCOUNT_READ: &str = "account/read";
 pub(crate) const LOGIN_START: &str = "account/login/start";

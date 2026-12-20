@@ -61,7 +61,7 @@ mod stand_in {
 	#[tokio::test]
 	async fn the_link_comes_back_and_a_pasted_code_reaches_its_input() {
 		let folder = Folder::new("code", "read -r code\necho \"$code\" > \"$dir/code\"\necho 'Login successful.'\n");
-		let (login, url, ended) = ClaudeLogin::start(&folder.env()).await.unwrap();
+		let (login, url, ended) = start(&folder.env()).await.unwrap();
 		assert_eq!(url, LINK);
 		assert_eq!(folder.read("args"), "auth login --claudeai\n");
 		assert_eq!(login.send_code(" \n").await, Err("The code is one line of text.".into()));
@@ -73,7 +73,7 @@ mod stand_in {
 	#[tokio::test]
 	async fn a_sign_in_that_fails_says_how_it_ended() {
 		let folder = Folder::new("fails", "read -r code\necho 'OAuth login failed: invalid code' >&2\nexit 1\n");
-		let (login, _, ended) = ClaudeLogin::start(&folder.env()).await.unwrap();
+		let (login, _, ended) = start(&folder.env()).await.unwrap();
 		login.send_code("wrong").await.unwrap();
 		let why = ended.await.unwrap().unwrap_err();
 		assert!(why.starts_with("claude auth login ended with exit status: 1"), "{why}");
@@ -82,15 +82,15 @@ mod stand_in {
 	#[tokio::test]
 	async fn cancel_ends_the_child_by_its_own_process() {
 		let folder = Folder::new("cancel", "sleep 30\n");
-		let (login, _, ended) = ClaudeLogin::start(&folder.env()).await.unwrap();
+		let (login, _, ended) = start(&folder.env()).await.unwrap();
 		let pid = folder.read("pid").trim().parse::<i32>().unwrap();
 		let alive = || rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap()).is_ok();
 		assert!(alive());
 		login.cancel();
 		assert_eq!(ended.await.unwrap(), Err("the sign-in was cancelled".into()));
-		let gone = clock::within(5_000, async {
+		let gone = gs_base::clock::within(5_000, async {
 			while alive() {
-				clock::sleep(20).await;
+				gs_base::clock::sleep(20).await;
 			}
 		});
 		assert!(gone.await.is_some(), "the stand-in ended");
@@ -99,9 +99,9 @@ mod stand_in {
 	#[tokio::test]
 	async fn a_claude_that_ends_before_its_link_says_so() {
 		let none = AgentEnv::fixed(vec![(OsString::from("PATH"), OsString::from("/nonexistent-gs"))]);
-		assert_eq!(ClaudeLogin::start(&none).await.err(), Some(NO_CLAUDE.to_owned()));
+		assert_eq!(start(&none).await.err(), Some(NO_CLAUDE.to_owned()));
 		let folder = Folder::with_script("no-link", "echo 'Not available'\nexit 2\n");
-		let why = ClaudeLogin::start(&folder.env()).await.err().unwrap();
+		let why = start(&folder.env()).await.err().unwrap();
 		assert!(why.starts_with("claude auth login ended with exit status: 2"), "{why}");
 	}
 }

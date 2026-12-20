@@ -17,11 +17,18 @@ pub(crate) const SEGMENTED_MAX: usize = 4;
 /// Minimum content width in logical pixels for Settings → Plugins' two columns.
 pub(crate) const SETTINGS_TWO_COL_MIN: f32 = 760.;
 
-/// Plain label for a folder agent.
+/// Plain label for a folder agent, delegated to `FolderAgent::label` (one truth).
 pub(crate) fn agent_label(agent: FolderAgent) -> &'static str {
+	agent.label()
+}
+
+/// Short label for the 3-way segmented agent switcher (`Claude | Codex | Antigravity`) so all
+/// three options stay comfortable at 640 px and high text zoom.
+pub(crate) fn agent_short_label(agent: FolderAgent) -> &'static str {
 	match agent {
-		FolderAgent::Claude => "Claude Code",
+		FolderAgent::Claude => "Claude",
 		FolderAgent::Codex => "Codex",
+		FolderAgent::Antigravity => "Antigravity",
 	}
 }
 
@@ -358,7 +365,7 @@ fn setup_failure_copy(label: &str, fail: &AgentFailure) -> (String, Option<Strin
 	match fail.problem.as_str() {
 		"notInstalled" => (
 			format!("{label} isn't installed yet."),
-			fail.reason.clone().or_else(|| Some(format!("godspeed can install {label} for you, or you can switch to the other agent."))),
+			fail.reason.clone().or_else(|| Some(format!("godspeed can install {label} for you, or you can switch to another agent."))),
 			SetupFix::RunInstall,
 		),
 		"noNode" => (

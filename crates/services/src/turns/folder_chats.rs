@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gs_base::fsx::{is_path_inside_folder, real_path};
 use gs_core::contracts::chat::is_plain_chat;
 use gs_core::session::approval_card::CHANGE_TOOLS;
+use gs_core::session::teacher_steps::normalize_own_tool;
 use gs_engine::turn::session_turn::AskRule;
 use gs_json::Json;
 use gs_runtime::Ask;
@@ -141,15 +142,21 @@ pub(super) fn free_changes(app: &Arc<App>, chat_id: &str, folder: PathBuf, works
 	})
 }
 
-/// True when `ask`, a turn's permission question, is one of Claude Code's file changes on a file
+/// True when `ask`, a turn's permission question, is one of the agent's file changes on a file
 /// inside `folder`, the folder the agent works in, with links followed.
 fn changes_file_inside(ask: &Ask, folder: &Path) -> bool {
 	let Ask::Tool { name, input } = ask else { return false };
-	if !CHANGE_TOOLS.contains(&name.as_str()) {
+	let normalized = normalize_own_tool(name);
+	if !CHANGE_TOOLS.contains(&normalized) {
 		return false;
 	}
 	// The one path the tool writes to, so no second path in the question is judged in its place.
-	let path_key = if name == "NotebookEdit" { "notebook_path" } else { "file_path" };
+	let path_key = match name.as_str() {
+		"NotebookEdit" => "notebook_path",
+		"write_file" | "edit_file" => "Path",
+		"write_to_file" | "replace_file_content" | "multi_replace_file_content" => "TargetFile",
+		_ => "file_path",
+	};
 	input[path_key].as_str().is_some_and(|file| is_path_inside_folder(file, folder, false))
 }
 
@@ -293,6 +300,11 @@ mod tests {
 		assert!(!changes_file_inside(&change("Read", &code.join("swap.c")), &code));
 		assert!(!changes_file_inside(&Ask::Tool { name: "Bash".to_owned(), input: json!({ "command": "rm -rf ." }) }, &code));
 		assert!(!changes_file_inside(&Ask::FileChange { reason: None }, &code), "Codex names no path");
+		assert!(changes_file_inside(&Ask::Tool { name: "write_file".to_owned(), input: json!({ "Path": code.join("swap.c").to_string_lossy().into_owned() }) }, &code));
+		assert!(changes_file_inside(&Ask::Tool { name: "edit_file".to_owned(), input: json!({ "Path": code.join("src/main.c").to_string_lossy().into_owned() }) }, &code));
+		assert!(changes_file_inside(&Ask::Tool { name: "replace_file_content".to_owned(), input: json!({ "TargetFile": code.join("swap.c").to_string_lossy().into_owned() }) }, &code));
+		assert!(!changes_file_inside(&Ask::Tool { name: "write_file".to_owned(), input: json!({ "Path": other.join("x.c").to_string_lossy().into_owned() }) }, &code));
+		assert!(!changes_file_inside(&Ask::Tool { name: "read_file".to_owned(), input: json!({ "Path": code.join("swap.c").to_string_lossy().into_owned() }) }, &code));
 	}
 
 	#[cfg(unix)]

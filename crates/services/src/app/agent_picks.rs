@@ -33,8 +33,8 @@ impl Pick {
 
 	fn shape(self) -> &'static str {
 		match self {
-			Pick::Model => "model must name \"claude\" or \"codex\", each with a model's name or null",
-			Pick::Effort => "effort must name \"claude\" or \"codex\", each with an effort level or null",
+			Pick::Model => "model must name \"claude\", \"codex\" or \"antigravity\", each with a model's name or null",
+			Pick::Effort => "effort must name \"claude\", \"codex\" or \"antigravity\", each with an effort level or null",
 		}
 	}
 }

@@ -76,6 +76,7 @@ fn start(app: &App, agent: FolderAgent, own: Option<String>) -> Runtime {
 	match agent {
 		FolderAgent::Claude => Runtime::claude(env, app.paths.resources.join("agent").join("claude-helper.mjs"), own),
 		FolderAgent::Codex => Runtime::codex(env, app.paths.data.join("codex-home"), own),
+		FolderAgent::Antigravity => Runtime::antigravity(env, own),
 	}
 }
 
@@ -85,6 +86,7 @@ fn start(_app: &App, agent: FolderAgent, _own: Option<String>) -> Runtime {
 	match agent {
 		FolderAgent::Claude => fake.runtime(),
 		FolderAgent::Codex => fake.codex_runtime(),
+		FolderAgent::Antigravity => fake.antigravity_runtime(),
 	}
 }
 

@@ -2,13 +2,16 @@
 //! godspeed's own settings folder through app-server; Claude Code runs its own
 //! `claude auth login`, which writes its own login. godspeed never reads or copies a login.
 
+use std::ffi::OsString;
 use std::sync::Arc;
 
 use gs_core::spaces::agent_folder::FolderAgent;
 use tokio::sync::oneshot;
 
-use crate::claude::login::ClaudeLogin;
+use crate::claude::login as claude_login;
+use crate::cli_login::CliLogin;
 use crate::codex::agent::{CodexLogin, Connection as CodexConnection};
+use crate::process::antigravity_vars;
 use crate::session::Runtime;
 
 /// A sign-in under way.
@@ -28,15 +31,15 @@ pub struct LoginControl(Arc<Control>);
 
 enum Control {
 	Codex { connection: Arc<CodexConnection>, id: String },
-	Claude(ClaudeLogin),
+	Cli(CliLogin),
 }
 
 impl LoginControl {
-	/// Gives Claude Code the code its sign-in page showed.
+	/// Gives Claude Code or Antigravity the code its sign-in page showed.
 	pub async fn send_code(&self, code: &str) -> Result<(), String> {
 		match &*self.0 {
 			Control::Codex { .. } => Err("Codex's sign-in takes no code".to_owned()),
-			Control::Claude(login) => login.send_code(code).await,
+			Control::Cli(login) => login.send_code(code).await,
 		}
 	}
 
@@ -44,7 +47,7 @@ impl LoginControl {
 	pub async fn cancel(&self) -> Result<(), String> {
 		match &*self.0 {
 			Control::Codex { connection, id } => connection.login_cancel(id).await,
-			Control::Claude(login) => {
+			Control::Cli(login) => {
 				login.cancel();
 				Ok(())
 			}
@@ -70,8 +73,17 @@ impl Runtime {
 			}
 			FolderAgent::Claude => {
 				let env = self.env().ok_or("the stand-in agent has no sign-in")?;
-				let (login, url, ended) = ClaudeLogin::start(env).await?;
-				Ok(Login { url, takes_code: true, ended, control: LoginControl(Arc::new(Control::Claude(login))) })
+				let (login, url, ended) = claude_login::start(env).await?;
+				Ok(Login { url, takes_code: true, ended, control: LoginControl(Arc::new(Control::Cli(login))) })
+			}
+			FolderAgent::Antigravity => {
+				let env = self.env().ok_or("the stand-in agent has no sign-in")?;
+				let agy = env.find_agent(FolderAgent::Antigravity).await?;
+				let mut launch = env.launch(agy).await?;
+				launch.args.extend(["login", "--no-browser"].map(OsString::from));
+				let vars = antigravity_vars(&env.vars().await);
+				let (login, url, ended) = CliLogin::start("agy login", &launch, &vars).await?;
+				Ok(Login { url, takes_code: true, ended, control: LoginControl(Arc::new(Control::Cli(login))) })
 			}
 		}
 	}

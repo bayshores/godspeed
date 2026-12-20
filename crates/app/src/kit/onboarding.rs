@@ -197,7 +197,7 @@ fn step_sheet(at: u8, title: &'static str, sub: &'static str, sub_end: Option<An
 	};
 	v_flex()
 		.w_full()
-		.max_w(px(600.))
+		.max_w(px(tokens.widen(600.)))
 		.items_center()
 		.gap(px(28.))
 		.child(draw_step_bar(at, cx))
@@ -302,7 +302,7 @@ fn draw_teacher_step(page: &Entity<OnboardingPage>, ready: bool, waiting: bool, 
 	step_sheet(
 		1,
 		"Your teacher",
-		"godspeed teaches through Claude Code or Codex, on the plan you already have.",
+		"godspeed teaches through Claude Code, Codex, or Antigravity, on the plan you already have.",
 		None,
 		vec![card, footer.into_any_element()],
 		cx,
@@ -420,7 +420,7 @@ fn draw_done_step(page: &Entity<OnboardingPage>, teacher: &SharedString, ready: 
 	sheet(cx)
 		.id(reg("onboarding:done"))
 		.w_full()
-		.max_w(px(540.))
+		.max_w(px(tokens.widen(540.)))
 		.flex()
 		.flex_col()
 		.p(px(32.))

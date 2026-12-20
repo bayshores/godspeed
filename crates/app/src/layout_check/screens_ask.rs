@@ -431,9 +431,33 @@ pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 	check_space_fixture_across_widths("space-unhealthy-setup", || AskFixture { models: sample_models(), health: unhealthy_setup() });
 	let (mut cx, window, _) = open_space_with_fixture(1440., AskFixture { models: sample_models(), health: unhealthy_setup() });
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:setup-foot")).is_some()).unwrap(), "setup card missing on a space page when agent is unhealthy");
+	for opt in ["setup-pick-claude", "setup-pick-codex", "setup-pick-antigravity"] {
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", opt)).is_some()).unwrap(), "setup card missing {opt}");
+	}
 
 	// 3. Interactive checks: Model/Effort menu, typing + clicking Ask, and a pick from Ideas.
 	check_composer_interactions();
+}
+
+#[test]
+fn ask_setup_foot_three_way_switcher_fits_narrow_and_zoomed() {
+	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
+	for (width, scale) in [(640., 1.0), (720., 1.0), (1440., 1.0), (640., 1.5), (720., 1.5), (1440., 1.5), (640., 2.0), (1440., 2.0)] {
+		let mut health = unhealthy_setup();
+		health.agent = "antigravity".into();
+		health.title = Some("Sign in to Antigravity to start.".into());
+		let (mut cx, window, frame) = open_space_with_fixture(width, AskFixture { models: sample_models(), health });
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(scale, cx)));
+		settle(&mut cx, window);
+		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+		let part = rules::within(found, "reg:study:setup-foot");
+		assert!(!part.is_empty(), "setup-foot missing at {width} zoom {scale}");
+		let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
+		assert!(breaches.is_empty(), "ask setup-foot at {width}x{HEIGHT} zoom {scale}:\n{}", breaches.join("\n"));
+		if pictures {
+			headless::save_picture(&mut cx, window, &format!("agy-ask-setup-{width}-z{scale}"));
+		}
+	}
 }
 
 fn check_composer_interactions() {

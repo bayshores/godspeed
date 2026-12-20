@@ -63,6 +63,21 @@ impl Programs {
 	pub(crate) fn codex_runtime(&self, own: Option<&str>) -> Runtime {
 		Runtime::codex(self.env(), self.0.join("codex-home"), own.map(str::to_owned))
 	}
+
+	/// `agy` printing `version`, returning `login_exit` on `login --status` and `usage_exit` on
+	/// `usage --json`.
+	pub(crate) fn antigravity(self, version: &str, login_exit: i32, usage_exit: i32) -> Programs {
+		self.add(
+			"agy",
+			&format!(
+				"if [ \"$1\" = --version ]; then echo '{version}'; exit 0; fi\nif [ \"$1\" = login ] && [ \"$2\" = --status ]; then echo 'Signed in as learner@example.com (Google OAuth).'; exit {login_exit}; fi\nif [ \"$1\" = usage ] && [ \"$2\" = --json ]; then echo '{{}}'; exit {usage_exit}; fi\nexit 0\n"
+			),
+		)
+	}
+
+	pub(crate) fn antigravity_runtime(&self, own: Option<&str>) -> Runtime {
+		Runtime::antigravity(self.env(), own.map(str::to_owned))
+	}
 }
 
 impl Drop for Programs {

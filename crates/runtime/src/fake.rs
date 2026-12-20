@@ -2,6 +2,7 @@
 //! or `codex app-server`'s JSON-RPC, so godspeed's own code runs as it does with either agent. For
 //! other crates' tests.
 
+mod antigravity;
 mod codex;
 
 use std::collections::{HashMap, VecDeque};
@@ -131,6 +132,11 @@ impl FakeAgent {
 		self.runtime_on(FolderAgent::Codex)
 	}
 
+	/// A runtime on this agent, as Antigravity.
+	pub fn antigravity_runtime(&self) -> Runtime {
+		self.runtime_on(FolderAgent::Antigravity)
+	}
+
 	fn runtime_on(&self, folder_agent: FolderAgent) -> Runtime {
 		let agent = self.clone();
 		Runtime::from_pipes(folder_agent, move || {
@@ -139,6 +145,7 @@ impl FakeAgent {
 			match folder_agent {
 				FolderAgent::Claude => tasks::detach("fake agent", agent.clone().play(theirs)),
 				FolderAgent::Codex => tasks::detach("fake agent", codex::play(agent.clone(), theirs)),
+				FolderAgent::Antigravity => tasks::detach("fake agent", antigravity::play(agent.clone(), theirs)),
 			}
 			Started { reader: Box::new(reader), writer: Box::new(writer), process: None }
 		})
@@ -457,7 +464,7 @@ mod tests {
 	#[tokio::test]
 	async fn the_fake_lists_a_default_model_with_efforts_and_one_without_for_each_agent() {
 		let agent = FakeAgent::default();
-		for runtime in [agent.runtime(), agent.codex_runtime()] {
+		for runtime in [agent.runtime(), agent.codex_runtime(), agent.antigravity_runtime()] {
 			let models = runtime.models().await.unwrap();
 			assert_eq!(models.iter().map(|model| (model.default, model.efforts.is_empty())).collect::<Vec<_>>(), [(true, false), (false, true)]);
 		}

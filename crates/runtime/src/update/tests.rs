@@ -133,4 +133,23 @@ async fn a_missing_agent_installs_with_its_official_command_or_returns_the_comma
 	let (command, _, ended) = ran(codex_dir.codex_runtime(None).update().await).await;
 	assert_eq!((command, ended), (CODEX_BREW_INSTALL, Ok(())));
 	assert_eq!(asked(&codex_dir), "install codex\n");
+
+	let agy_dir = Programs::new("install-agy");
+	let adir = agy_dir.0.display().to_string();
+	let agy_dir = agy_dir
+		.add("curl", "echo 'Downloading Antigravity...' >&2; cat <<'EOF'\n#!/bin/sh\necho '1.6.1'\nEOF\n")
+		.add("bash", &format!("cat > '{adir}/agy' && chmod +x '{adir}/agy' && echo 'Installed Antigravity'\n"));
+	let (command, lines, ended) = ran(agy_dir.antigravity_runtime(None).update().await).await;
+	assert_eq!((command, ended), (AGY_INSTALL_UNIX, Ok(())));
+	assert!(lines.iter().any(|l| l.contains("Installed Antigravity")), "{lines:?}");
+
+	let agy_upd = Programs::new("update-agy");
+	let udir = agy_upd.0.display().to_string();
+	gs_base::fsx::write_text_atomic(&agy_upd.0.join("version"), "1.5.20\n").unwrap();
+	let agy_upd = agy_upd.add(
+		"agy",
+		&format!("dir='{udir}'\ncase \"$1\" in\n--version) cat \"$dir/version\" ;;\nupdate) echo 1.6.1 > \"$dir/version\"; echo 'Updated agy' ;;\nesac\n"),
+	);
+	let (command, _, ended) = ran(agy_upd.antigravity_runtime(None).update().await).await;
+	assert_eq!((command, ended), (AGY_UPDATE, Ok(())));
 }

@@ -11,15 +11,17 @@ use gs_json::{Json, Obj};
 pub enum FolderAgent {
 	Claude,
 	Codex,
+	Antigravity,
 }
 
 impl FolderAgent {
-	pub const ALL: [FolderAgent; 2] = [FolderAgent::Claude, FolderAgent::Codex];
+	pub const ALL: [FolderAgent; 3] = [FolderAgent::Claude, FolderAgent::Codex, FolderAgent::Antigravity];
 
 	pub fn name(self) -> &'static str {
 		match self {
 			FolderAgent::Claude => "claude",
 			FolderAgent::Codex => "codex",
+			FolderAgent::Antigravity => "antigravity",
 		}
 	}
 
@@ -33,17 +35,19 @@ impl FolderAgent {
 		match self {
 			FolderAgent::Claude => "Claude Code",
 			FolderAgent::Codex => "Codex",
+			FolderAgent::Antigravity => "Antigravity",
 		}
 	}
 }
 
 
-/// The learner's own command for an agent, run in place of `claude` or `codex`: a launcher such
-/// as "standardcompute launch claude --".
+/// The learner's own command for an agent, run in place of `claude`, `codex`, or `agy`: a launcher
+/// such as "standardcompute launch claude --".
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StartCommands {
 	pub claude: Option<String>,
 	pub codex: Option<String>,
+	pub antigravity: Option<String>,
 }
 
 impl StartCommands {
@@ -51,11 +55,12 @@ impl StartCommands {
 		match agent {
 			FolderAgent::Claude => self.claude.as_deref(),
 			FolderAgent::Codex => self.codex.as_deref(),
+			FolderAgent::Antigravity => self.antigravity.as_deref(),
 		}
 	}
 
 	pub fn is_empty(&self) -> bool {
-		self.claude.is_none() && self.codex.is_none()
+		self.claude.is_none() && self.codex.is_none() && self.antigravity.is_none()
 	}
 
 	/// As the app state saves it, claude first.
@@ -80,7 +85,7 @@ pub fn usable_start_command(command: &str) -> bool {
 /// The start commands in a saved value: the usable ones that aren't empty.
 pub fn saved_start_commands(raw: &Json) -> StartCommands {
 	let saved = |agent: FolderAgent| raw.as_obj().and_then(|o| o.get(agent.name())).and_then(Json::as_str).filter(|c| !c.is_empty() && usable_start_command(c)).map(str::to_owned);
-	StartCommands { claude: saved(FolderAgent::Claude), codex: saved(FolderAgent::Codex) }
+	StartCommands { claude: saved(FolderAgent::Claude), codex: saved(FolderAgent::Codex), antigravity: saved(FolderAgent::Antigravity) }
 }
 
 /// A folder godspeed takes: absolute, with no quotes, `$` signs or line breaks.
@@ -128,7 +133,9 @@ mod tests {
 		assert_eq!(gs_json::stringify(&saved.to_json()), r#"{"claude":"a b"}"#);
 		assert!(saved_start_commands(&gs_json::parse(r#"{"claude":"a\nb","codex":3}"#).unwrap()).is_empty());
 		assert!(saved_start_commands(&Json::from("claude")).is_empty());
-		let both = saved_start_commands(&gs_json::parse(r#"{"codex":"c","claude":"a"}"#).unwrap());
-		assert_eq!(gs_json::stringify(&both.to_json()), r#"{"claude":"a","codex":"c"}"#);
+		let all = saved_start_commands(&gs_json::parse(r#"{"antigravity":"g","codex":"c","claude":"a"}"#).unwrap());
+		assert_eq!(gs_json::stringify(&all.to_json()), r#"{"claude":"a","codex":"c","antigravity":"g"}"#);
+		assert_eq!(FolderAgent::from_name("antigravity"), Some(FolderAgent::Antigravity));
+		assert_eq!(FolderAgent::Antigravity.label(), "Antigravity");
 	}
 }

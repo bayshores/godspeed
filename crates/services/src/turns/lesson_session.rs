@@ -265,12 +265,14 @@ fn is_session_failure(error: &str) -> bool {
 		"could not resume",
 		"failed to resume",
 		"authentication_failed",
+		"authentication required",
 		"not logged in",
 		"unauthorized",
 		"the agent stopped",
 		"claude code stopped",
 		"the claude helper stopped",
 		"codex stopped",
+		"antigravity stopped",
 		"took too long to start responding",
 	]
 	.iter()
@@ -363,6 +365,8 @@ mod tests {
 			"No conversation found with session ID: sess-1",
 			"context_length_exceeded",
 			"Claude Code stopped",
+			"Antigravity stopped: broken pipe",
+			"Authentication required (-32000)",
 			"Not logged in · Please run /login",
 			"Claude Code took too long to start responding",
 		] {

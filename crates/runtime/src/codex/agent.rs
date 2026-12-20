@@ -1,7 +1,7 @@
 //! One `codex app-server` and its threads: each godspeed session is one thread. Notifications
 //! and requests are routed to their thread's session by thread id.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gs_base::config::VERSION;
@@ -12,16 +12,13 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::wire::{self, Item, Note, ServerRequest, TurnStatus};
 use crate::event::{End, Part, SessionEvent, ToolReply, Verdict};
-use crate::jsonrpc::{Incoming, Rpc, RpcAsk, Taken, UNKNOWN_METHOD, finish_request};
+use crate::jsonrpc::{CancelledOpens, Incoming, Rpc, RpcAsk, Taken, UNKNOWN_METHOD, finish_request};
 use crate::models::Model;
 use crate::pending::Pending;
 use crate::pipes::{self, Reader, Started};
 use crate::session::{Session, SessionSpec, Trouble};
 
 const LABEL: &str = "codex app-server";
-
-/// Cap on remembered cancelled `thread/start` request ids waiting for a late reply to unsubscribe.
-const CANCELLED_OPENS_MAX: usize = 64;
 
 pub(crate) struct Connection {
 	state: Arc<State>,
@@ -34,7 +31,7 @@ struct State {
 	/// Sign-ins waiting to end, by login id.
 	logins: Pending<String, ()>,
 	/// Cancelled `thread/start` RPC ids so a late reply can still be unsubscribed.
-	cancelled_opens: Mutex<VecDeque<u64>>,
+	cancelled_opens: CancelledOpens,
 	trouble: Trouble,
 }
 
@@ -77,7 +74,7 @@ impl Connection {
 			rpc: Rpc::new(pipes::writer(LABEL, started.writer)),
 			threads: Mutex::new(HashMap::new()),
 			logins: Pending::new(),
-			cancelled_opens: Mutex::new(VecDeque::new()),
+			cancelled_opens: CancelledOpens::default(),
 			trouble,
 		});
 		let (reading, ending) = (state.clone(), state.clone());
@@ -242,9 +239,9 @@ impl Drop for OpenGuard {
 		}
 		if self.thread_id.is_none() {
 			// Record before cancelling so a concurrent reply seeing a closed receiver still unsubscribes.
-			self.state.note_cancelled_open(self.request_id);
+			self.state.cancelled_opens.note(self.request_id);
 			if let Some(ans) = self.answer.cancel() {
-				self.state.take_cancelled_open(self.request_id);
+				self.state.cancelled_opens.take(self.request_id);
 				if let Ok(Ok(result)) = ans {
 					self.thread_id = wire::thread_id(&result);
 				}
@@ -263,24 +260,6 @@ impl State {
 		self.threads.lock().get(id).cloned()
 	}
 
-	fn note_cancelled_open(&self, id: u64) {
-		let mut cancelled = self.cancelled_opens.lock();
-		if cancelled.len() >= CANCELLED_OPENS_MAX {
-			cancelled.pop_front();
-		}
-		cancelled.push_back(id);
-	}
-
-	fn take_cancelled_open(&self, id: u64) -> bool {
-		let mut cancelled = self.cancelled_opens.lock();
-		if let Some(at) = cancelled.iter().position(|seen| *seen == id) {
-			cancelled.remove(at);
-			true
-		} else {
-			false
-		}
-	}
-
 	fn detach_unsubscribe(self: &Arc<Self>, id: String) {
 		let state = self.clone();
 		tasks::detach(LABEL, async move {
@@ -296,7 +275,7 @@ impl State {
 			Taken::Incoming(Incoming::Notification { method, params }) => self.on_note(wire::note(&method, &params)),
 			Taken::Incoming(Incoming::Request { id, method, params }) => self.on_request(id, &method, &params),
 			Taken::Unmatched { id, result } => {
-				if self.take_cancelled_open(id) {
+				if self.cancelled_opens.take(id) {
 					if let Ok(result) = result
 						&& let Some(thread_id) = wire::thread_id(&result)
 					{
@@ -449,7 +428,7 @@ impl State {
 	fn end(&self, why: &str) {
 		eprintln!("[{LABEL}] stopped: {why}");
 		self.rpc.close();
-		self.cancelled_opens.lock().clear();
+		self.cancelled_opens.clear();
 		let why = format!("Codex stopped: {why}");
 		for (_, thread) in self.threads.lock().drain() {
 			let _ = thread.events.send(SessionEvent::Ended(End::Failed(why.clone())));

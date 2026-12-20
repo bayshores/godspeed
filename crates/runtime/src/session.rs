@@ -14,13 +14,14 @@ use tokio::sync::{Mutex, mpsc};
 const CONNECT_MS: i64 = 30_000;
 const OPEN_MS: i64 = 30_000;
 
+use crate::antigravity::agent::{AgyConnection, AgySessionLink};
 use crate::claude::agent::{Connection as ClaudeConnection, SessionLink};
 use crate::claude::protocol::ClaudeProgram;
 use crate::codex::agent::{Connection as CodexConnection, ThreadLink};
 use crate::event::{Part, SessionEvent};
 use crate::models::Model;
 use crate::pipes::Started;
-use crate::process::{AgentEnv, AgentProcess, Launch, NO_NODE};
+use crate::process::{AgentEnv, AgentProcess, Launch, NO_NODE, antigravity_vars};
 
 /// A godspeed tool as the agent sees it: its input is described by a JSON Schema.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +79,7 @@ pub(crate) fn isolated_agent_env() -> bool {
 enum Start {
 	Codex { env: Arc<AgentEnv>, home: PathBuf, own_command: Option<String> },
 	Claude { env: Arc<AgentEnv>, helper: PathBuf, own_command: Option<String> },
+	Antigravity { env: Arc<AgentEnv>, own_command: Option<String> },
 	/// Pipes made by the caller: tests and the fake agent. A fake made signed out fails its
 	/// sign-in check.
 	#[cfg(any(test, feature = "fake"))]
@@ -88,6 +90,7 @@ enum Start {
 pub(crate) enum Connection {
 	Codex(Arc<CodexConnection>),
 	Claude(Arc<ClaudeConnection>),
+	Antigravity(Arc<AgyConnection>),
 }
 
 impl Connection {
@@ -95,6 +98,7 @@ impl Connection {
 		match self {
 			Connection::Codex(codex) => codex.alive(),
 			Connection::Claude(claude) => claude.alive(),
+			Connection::Antigravity(agy) => agy.alive(),
 		}
 	}
 }
@@ -140,6 +144,11 @@ impl Runtime {
 		Runtime { agent: FolderAgent::Claude, start: Start::Claude { env, helper, own_command }, connection: Mutex::new(None), trouble: Trouble::default(), listed: parking_lot::Mutex::new(None) }
 	}
 
+	/// `own_command` is the learner's own command for Antigravity, if they set one; `acp` follows it.
+	pub fn antigravity(env: Arc<AgentEnv>, own_command: Option<String>) -> Runtime {
+		Runtime { agent: FolderAgent::Antigravity, start: Start::Antigravity { env, own_command }, connection: Mutex::new(None), trouble: Trouble::default(), listed: parking_lot::Mutex::new(None) }
+	}
+
 	#[cfg(any(test, feature = "fake"))]
 	pub(crate) fn from_pipes(agent: FolderAgent, start: impl Fn() -> Started + Send + Sync + 'static) -> Runtime {
 		Runtime { agent, start: Start::Pipes { start: Box::new(start), signed_out: false }, connection: Mutex::new(None), trouble: Trouble::default(), listed: parking_lot::Mutex::new(None) }
@@ -175,7 +184,7 @@ impl Runtime {
 
 	pub(crate) fn env(&self) -> Option<&AgentEnv> {
 		match &self.start {
-			Start::Codex { env, .. } | Start::Claude { env, .. } => Some(env),
+			Start::Codex { env, .. } | Start::Claude { env, .. } | Start::Antigravity { env, .. } => Some(env),
 			#[cfg(any(test, feature = "fake"))]
 			Start::Pipes { .. } => None,
 		}
@@ -183,7 +192,7 @@ impl Runtime {
 
 	pub(crate) fn env_arc(&self) -> Option<Arc<AgentEnv>> {
 		match &self.start {
-			Start::Codex { env, .. } | Start::Claude { env, .. } => Some(env.clone()),
+			Start::Codex { env, .. } | Start::Claude { env, .. } | Start::Antigravity { env, .. } => Some(env.clone()),
 			#[cfg(any(test, feature = "fake"))]
 			Start::Pipes { .. } => None,
 		}
@@ -191,7 +200,7 @@ impl Runtime {
 
 	pub(crate) fn own_command(&self) -> Option<&str> {
 		match &self.start {
-			Start::Codex { own_command, .. } | Start::Claude { own_command, .. } => own_command.as_deref(),
+			Start::Codex { own_command, .. } | Start::Claude { own_command, .. } | Start::Antigravity { own_command, .. } => own_command.as_deref(),
 			#[cfg(any(test, feature = "fake"))]
 			Start::Pipes { .. } => None,
 		}
@@ -210,7 +219,7 @@ impl Runtime {
 	pub fn plays_on_stand_in(&self) -> bool {
 		match &self.start {
 			Start::Claude { .. } => stand_in(debug_helper()).is_some(),
-			Start::Codex { .. } => false,
+			Start::Codex { .. } | Start::Antigravity { .. } => false,
 			#[cfg(any(test, feature = "fake"))]
 			Start::Pipes { .. } => true,
 		}
@@ -222,7 +231,7 @@ impl Runtime {
 	pub(crate) fn needs_node(&self) -> bool {
 		match &self.start {
 			Start::Claude { helper, .. } => !matches!(helper_file(helper), Ok(HelperLaunch::Binary(_))),
-			Start::Codex { .. } => false,
+			Start::Codex { .. } | Start::Antigravity { .. } => false,
 			#[cfg(any(test, feature = "fake"))]
 			Start::Pipes { .. } => self.agent == FolderAgent::Claude,
 		}
@@ -253,6 +262,9 @@ impl Runtime {
 			Ok(Connection::Claude(claude)) => clock::within(ms, claude.open(spec))
 				.await
 				.unwrap_or_else(|| Err(format!("{} took too long to open a session", self.agent.label()))),
+			Ok(Connection::Antigravity(agy)) => clock::within(ms, agy.open(spec))
+				.await
+				.unwrap_or_else(|| Err(format!("{} took too long to open a session", self.agent.label()))),
 			Err(err) => Err(err),
 		};
 		if opened.is_err() {
@@ -264,7 +276,7 @@ impl Runtime {
 	pub(crate) async fn codex_connection(&self) -> Result<Arc<CodexConnection>, String> {
 		match self.connection().await? {
 			Connection::Codex(codex) => Ok(codex),
-			Connection::Claude(_) => Err("not Codex".to_owned()),
+			Connection::Claude(_) | Connection::Antigravity(_) => Err("not Codex".to_owned()),
 		}
 	}
 
@@ -325,10 +337,23 @@ impl Runtime {
 				let started = spawn("claude helper", &launch, &env.vars().await)?;
 				Ok(Connection::Claude(ClaudeConnection::start(started, program, self.trouble.clone())))
 			}
+			Start::Antigravity { env, own_command } => {
+				let launch = match own_command {
+					Some(command) => Launch::shell(&format!("{command} {}", AGY_ACP.join(" "))),
+					None => {
+						let mut launch = env.launch(env.find_agent(FolderAgent::Antigravity).await?).await?;
+						launch.args.extend(AGY_ACP.map(Into::into));
+						launch
+					}
+				};
+				let started = spawn("antigravity acp", &launch, &antigravity_vars(&env.vars().await))?;
+				Ok(Connection::Antigravity(AgyConnection::start(started, self.trouble.clone()).await?))
+			}
 			#[cfg(any(test, feature = "fake"))]
 			Start::Pipes { start, .. } => Ok(match self.agent {
 				FolderAgent::Codex => Connection::Codex(CodexConnection::start(start(), self.trouble.clone()).await?),
 				FolderAgent::Claude => Connection::Claude(ClaudeConnection::start(start(), ClaudeProgram::Path("claude".to_owned()), self.trouble.clone())),
+				FolderAgent::Antigravity => Connection::Antigravity(AgyConnection::start(start(), self.trouble.clone()).await?),
 			}),
 		}
 	}
@@ -393,6 +418,9 @@ fn stand_in(named: Option<OsString>) -> Option<PathBuf> {
 /// forget notes are the teacher's only memory and no chat becomes material for Codex's.
 const APP_SERVER: [&str; 7] = ["app-server", "--disable", "memories", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false"];
 
+/// How Antigravity is started: ACP stdio server with default CLI meta-skills and telemetry off.
+const AGY_ACP: [&str; 3] = ["acp", "--include-default-customizations=false", "--disable-telemetry"];
+
 /// Codex's environment: the agent's, with godspeed's own settings folder in place of the learner's.
 pub(crate) fn codex_vars(vars: &[(OsString, OsString)], home: &Path) -> Vec<(OsString, OsString)> {
 	let mut vars: Vec<_> = vars.iter().filter(|(key, _)| !key.eq_ignore_ascii_case("CODEX_HOME")).cloned().collect();
@@ -408,6 +436,7 @@ fn spawn(label: &'static str, launch: &Launch, vars: &[(OsString, OsString)]) ->
 pub(crate) enum Link {
 	Codex(ThreadLink),
 	Claude(SessionLink),
+	Antigravity(AgySessionLink),
 }
 
 /// An open session. Every method takes `&self`, so one task can wait on events while another
@@ -423,7 +452,8 @@ impl Session {
 		Session { native_id, events: Mutex::new(events), link }
 	}
 
-	/// The agent's own id for the session (Claude Code's session id, Codex's thread id).
+	/// The agent's own id for the session (Claude Code's session id, Codex's thread id,
+	/// Antigravity's ACP session id).
 	pub fn native_id(&self) -> &str {
 		&self.native_id
 	}
@@ -445,21 +475,23 @@ impl Session {
 		match &self.link {
 			Link::Codex(thread) => thread.send(input).await,
 			Link::Claude(session) => session.send(input),
+			Link::Antigravity(session) => session.send(input).await,
 		}
 	}
 
 	/// Whether this session folds steers into a running turn (Codex) rather than taking new input
-	/// only as the next turn (Claude Code).
+	/// only as the next turn (Claude Code and Antigravity).
 	pub fn folds_steers(&self) -> bool {
 		matches!(self.link, Link::Codex(_))
 	}
 
 	/// Adds input to the running turn: Codex folds it into that turn (`turn/steer`). Claude Code
-	/// takes new input only as its next turn, so godspeed sends it then.
+	/// and Antigravity take new input only as their next turn, so godspeed sends it then.
 	pub async fn steer(&self, input: &[Part]) -> Result<(), String> {
 		match &self.link {
 			Link::Codex(thread) => thread.steer(input).await,
 			Link::Claude(_) => Err("Claude Code takes new input only as its next turn".to_owned()),
+			Link::Antigravity(_) => Err("Antigravity takes new input only as its next turn".to_owned()),
 		}
 	}
 
@@ -468,6 +500,7 @@ impl Session {
 		match &self.link {
 			Link::Codex(thread) => thread.interrupt().await,
 			Link::Claude(session) => session.interrupt(),
+			Link::Antigravity(session) => session.interrupt(),
 		}
 	}
 
@@ -476,16 +509,18 @@ impl Session {
 		match &self.link {
 			Link::Codex(thread) => thread.set_model(model),
 			Link::Claude(session) => session.set_model(model),
+			Link::Antigravity(session) => session.set_model(model),
 		}
 	}
 
 	/// The reasoning effort for the next turns. None goes back to the model's own default, which
-	/// only Claude Code can do: Codex keeps a turn's effort for the turns after it, so its default
-	/// is named instead.
+	/// Claude Code and Antigravity can do: Codex keeps a turn's effort for the turns after it, so
+	/// its default is named instead.
 	pub fn set_effort(&self, effort: Option<&str>) -> Result<(), String> {
 		match &self.link {
 			Link::Codex(thread) => thread.set_effort(effort.ok_or("Codex goes back to a default effort only by its name")?),
 			Link::Claude(session) => session.set_effort(effort),
+			Link::Antigravity(session) => session.set_effort(effort),
 		}
 	}
 }
@@ -495,6 +530,7 @@ impl Drop for Session {
 		match &self.link {
 			Link::Codex(thread) => thread.close(),
 			Link::Claude(session) => session.close(),
+			Link::Antigravity(session) => session.close(),
 		}
 	}
 }

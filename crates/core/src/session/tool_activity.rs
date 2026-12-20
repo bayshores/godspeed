@@ -261,20 +261,34 @@ fn format_own_tool(name: &str, input: &Json) -> ToolRowCopy {
 	let mut copy_text = None;
 	let (category, input_preview) = match tool {
 		"Bash" => {
-			let cmd = field("command").map(str::to_owned);
+			let cmd = field("command").or_else(|| field("CommandLine")).map(str::to_owned);
 			input_is_code = cmd.is_some();
 			copy_text = cmd.clone();
 			(ToolCategory::Command, cmd.map(|c| cap_preview(&c).0))
 		}
-		"WebSearch" => (ToolCategory::Web, subject.or_else(|| field("query").map(str::to_owned))),
-		"WebFetch" => (ToolCategory::Web, field("url").map(str::to_owned)),
-		"Read" => (ToolCategory::File, field("file_path").or_else(|| field("path")).map(str::to_owned)),
-		"Grep" | "Glob" => (ToolCategory::Search, field("pattern").map(str::to_owned)),
+		"WebSearch" => (ToolCategory::Web, subject.or_else(|| field("query").or_else(|| field("Query")).map(str::to_owned))),
+		"WebFetch" => (ToolCategory::Web, field("url").or_else(|| field("Url")).map(str::to_owned)),
+		"Read" => (
+			ToolCategory::File,
+			field("file_path")
+				.or_else(|| field("path"))
+				.or_else(|| field("Path"))
+				.or_else(|| field("TargetFile"))
+				.or_else(|| field("AbsolutePath"))
+				.map(str::to_owned),
+		),
+		"Grep" | "Glob" => (ToolCategory::Search, field("pattern").or_else(|| field("Query")).or_else(|| field("Pattern")).map(str::to_owned)),
 		"Skill" => (ToolCategory::Agent, field("args").map(str::to_owned)),
 		"Agent" | "Task" => (ToolCategory::Agent, field("prompt").map(|p| cap_preview(p).0)),
 		"imageView" => (ToolCategory::File, field("path").map(str::to_owned)),
 		t if CHANGE_TOOLS.contains(&t) || t == "apply_patch" => {
-			let preview = field("file_path").or_else(|| field("path")).map(str::to_owned).or_else(|| codex_changes_preview(&input["changes"]));
+			let preview = field("file_path")
+				.or_else(|| field("path"))
+				.or_else(|| field("Path"))
+				.or_else(|| field("TargetFile"))
+				.or_else(|| field("AbsolutePath"))
+				.map(str::to_owned)
+				.or_else(|| codex_changes_preview(&input["changes"]));
 			(ToolCategory::Edit, preview)
 		}
 		_ => (ToolCategory::Other, compact_json_preview(input)),
@@ -379,6 +393,12 @@ mod tests {
 		assert_eq!(bash.copy_text.as_deref(), Some("cargo test"));
 		let edit = format_tool_call("Edit", &json!({ "file_path": "src/main.rs" }), true, None, &SampleNames);
 		assert_eq!((edit.running.as_str(), edit.settled.as_str(), edit.input_preview.as_deref()), ("Changing files", "Changed files", Some("src/main.rs")));
+		let agy_cmd = format_tool_call("run_command", &json!({ "CommandLine": "cargo test" }), true, None, &SampleNames);
+		assert_eq!((agy_cmd.running.as_str(), agy_cmd.settled.as_str(), agy_cmd.input_is_code), ("Running a command", "Ran a command", true));
+		assert_eq!(agy_cmd.copy_text.as_deref(), Some("cargo test"));
+		let agy_edit = format_tool_call("edit_file", &json!({ "Path": "src/lib.rs" }), true, None, &SampleNames);
+		assert_eq!((agy_edit.running.as_str(), agy_edit.settled.as_str(), agy_edit.input_preview.as_deref()), ("Changing files", "Changed files", Some("src/lib.rs")));
+		assert!(!show_tool_inline("command_status", true, false));
 	}
 
 	#[test]

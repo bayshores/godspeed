@@ -3,23 +3,27 @@
 //! once `PATH` is resolved, takes 15 seconds at most.
 
 use std::ffi::OsString;
+use std::path::Path;
 
 use gs_base::clock;
 use gs_core::spaces::agent_folder::FolderAgent;
 
 use crate::codex::wire::{self, Account};
-use crate::process::{AgentEnv, Launch, printed};
+use crate::process::{AgentEnv, Launch, antigravity_vars, binary_name, printed, printed_status};
 use crate::session::{HelperLaunch, Runtime, codex_vars, helper_file};
 
 /// The oldest Claude Code the pinned Agent SDK was built with.
 const CLAUDE_FLOOR: &str = "2.1.331";
 /// The oldest Codex whose app-server has client tools as godspeed uses them.
 const CODEX_FLOOR: &str = "0.169.0";
+/// The oldest Antigravity CLI with ACP HTTP MCP, `agy login --status`, and saved permissions fix.
+const ANTIGRAVITY_FLOOR: &str = "1.5.30";
 /// The oldest version of `agent` godspeed runs.
 pub(crate) fn floor(agent: FolderAgent) -> &'static str {
 	match agent {
 		FolderAgent::Claude => CLAUDE_FLOOR,
 		FolderAgent::Codex => CODEX_FLOOR,
+		FolderAgent::Antigravity => ANTIGRAVITY_FLOOR,
 	}
 }
 
@@ -29,6 +33,7 @@ const NODE_FLOOR: &str = "18.0.0";
 /// The pages the card's keys open for a problem the learner fixes outside godspeed.
 const CLAUDE_INSTALL: &str = "https://code.claude.com/docs/en/setup";
 const CODEX_INSTALL: &str = "https://developers.openai.com/codex/cli";
+const ANTIGRAVITY_INSTALL: &str = "https://antigravity.google/docs/get-started";
 const NODE_DOWNLOAD: &str = "https://nodejs.org/en/download";
 const CLAUDE_PLANS: &str = "https://claude.com/pricing";
 const GODSPEED_DOWNLOAD: &str = "https://learnatgodspeed.com";
@@ -111,6 +116,7 @@ impl Problem {
 		match (self, agent) {
 			(Problem::NotInstalled, FolderAgent::Claude) => Some(CLAUDE_INSTALL),
 			(Problem::NotInstalled, FolderAgent::Codex) => Some(CODEX_INSTALL),
+			(Problem::NotInstalled, FolderAgent::Antigravity) => Some(ANTIGRAVITY_INSTALL),
 			(Problem::NoNode, _) => Some(NODE_DOWNLOAD),
 			(Problem::FreeAccount, _) => Some(CLAUDE_PLANS),
 			(Problem::NoHelper, _) => Some(GODSPEED_DOWNLOAD),
@@ -152,8 +158,8 @@ fn checks_of(agent: FolderAgent, own_command: bool, needs_node: bool) -> &'stati
 		(FolderAgent::Claude, false, false) => &[Check::Installed, Check::UpToDate, Check::LoggedIn],
 		(FolderAgent::Claude, true, true) => &[Check::Node],
 		(FolderAgent::Claude, true, false) => &[],
-		(FolderAgent::Codex, false, _) => &[Check::Installed, Check::UpToDate, Check::LoggedIn],
-		(FolderAgent::Codex, true, _) => &[],
+		(FolderAgent::Codex | FolderAgent::Antigravity, false, _) => &[Check::Installed, Check::UpToDate, Check::LoggedIn],
+		(FolderAgent::Codex | FolderAgent::Antigravity, true, _) => &[],
 	}
 }
 
@@ -218,6 +224,7 @@ impl Runtime {
 				(claude_rows(env, own_command, needs_node, &deadline).await, helper_missing)
 			}
 			FolderAgent::Codex => (if own_command { Vec::new() } else { codex_rows(self, env, &deadline).await }, false),
+			FolderAgent::Antigravity => (if own_command { Vec::new() } else { antigravity_rows(env, &deadline).await }, false),
 		};
 		AgentHealth { agent, own_command, rows, helper_missing }
 	}
@@ -300,10 +307,63 @@ async fn codex_rows(runtime: &Runtime, env: &AgentEnv, deadline: &Deadline) -> V
 	vec![installed, up_to_date, logged_in]
 }
 
+/// Antigravity's rows, in `checks_of`'s order. Any signed-in Google OAuth account (Free, AI Plus,
+/// Pro, Ultra, Workspace) passes; API-key billing (`"modelProvider": "gemini"` in settings.json or
+/// `agy usage --json` exiting 2) fails with `BillsByUse`.
+async fn antigravity_rows(env: &AgentEnv, deadline: &Deadline) -> Vec<Row> {
+	let launch = match installed(env, FolderAgent::Antigravity).await {
+		Ok(launch) => launch,
+		Err(failed) => {
+			let rest = |check: &Check| if *check == Check::Installed { failed.clone() } else { unchecked(*check) };
+			return checks_of(FolderAgent::Antigravity, false, false).iter().map(rest).collect();
+		}
+	};
+	let vars = antigravity_vars(&env.vars().await);
+	let (installed, up_to_date) = version_rows(found_version(&launch, &vars, deadline.left(), "agy").await, floor(FolderAgent::Antigravity));
+	if installed.outcome != Outcome::Passed {
+		return vec![installed, up_to_date, unchecked(Check::LoggedIn)];
+	}
+	if antigravity_uses_api_key_settings(&vars) {
+		return vec![installed, up_to_date, row(Check::LoggedIn, Outcome::Failed(Problem::BillsByUse), None)];
+	}
+	let logged_in = match printed_status(&launch, &["login", "--status"], &vars, deadline.left()).await {
+		Err(err) => row(Check::LoggedIn, Outcome::Failed(Problem::Failed(err)), None),
+		Ok((status, _, _)) if !status.success() => row(Check::LoggedIn, Outcome::Failed(Problem::SignedOut), None),
+		Ok(_) => {
+			// `agy usage --json` exits 2 on API-key billing and 0 on subscription accounts. A
+			// transient offline/network error still passes once OAuth status succeeded and
+			// settings.json does not select `"modelProvider": "gemini"`.
+			match printed_status(&launch, &["usage", "--json"], &vars, deadline.left()).await {
+				Ok((status, _, _)) if status.code() == Some(2) => row(Check::LoggedIn, Outcome::Failed(Problem::BillsByUse), None),
+				_ => row(Check::LoggedIn, Outcome::Passed, Some("Google account".to_owned())),
+			}
+		}
+	};
+	vec![installed, up_to_date, logged_in]
+}
+
+/// True when `~/.gemini/antigravity-cli/settings.json` explicitly configures pay-per-use Gemini API
+/// key mode (`"modelProvider": "gemini"`). Falls back from `HOME` to `USERPROFILE` on Windows.
+fn antigravity_uses_api_key_settings(vars: &[(OsString, OsString)]) -> bool {
+	let home = vars
+		.iter()
+		.find(|(key, _)| key.to_str().is_some_and(|k| k.eq_ignore_ascii_case("HOME")))
+		.or_else(|| vars.iter().find(|(key, _)| key.to_str().is_some_and(|k| k.eq_ignore_ascii_case("USERPROFILE"))))
+		.map(|(_, value)| value.to_string_lossy().into_owned())
+		.filter(|dir| !dir.is_empty());
+	let Some(home) = home else { return false };
+	let path = Path::new(&home).join(".gemini").join("antigravity-cli").join("settings.json");
+	let Ok(text) = std::fs::read_to_string(path) else { return false };
+	gs_json::parse(&text)
+		.ok()
+		.and_then(|json| json["modelProvider"].as_str().map(|provider| provider.eq_ignore_ascii_case("gemini")))
+		.unwrap_or(false)
+}
+
 /// How to start the agent, or its Installed row saying why it can't be.
 async fn installed(env: &AgentEnv, agent: FolderAgent) -> Result<Launch, Row> {
 	let failed = |problem| row(Check::Installed, Outcome::Failed(problem), None);
-	let program = env.find(agent.name()).await.ok_or_else(|| failed(Problem::NotInstalled))?;
+	let program = env.find(binary_name(agent)).await.ok_or_else(|| failed(Problem::NotInstalled))?;
 	env.launch(program).await.map_err(|err| failed(Problem::Failed(err)))
 }
 

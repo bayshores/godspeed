@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::agent_folder::FolderAgent;
 
 pub(crate) use super::agent_card_state::AgentSetupState;
-use crate::derive::settings_agent::{CardRow, RowKey, RowMark, SigningPanel, agent_label, card_rows, compact_card};
+use crate::derive::settings_agent::{CardRow, RowKey, RowMark, SigningPanel, agent_short_label, card_rows, compact_card};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::command_copy::command_copy_key;
 use crate::kit::field::field;
@@ -22,6 +22,49 @@ use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 
 const PAGE: &str = "agent";
+
+pub(crate) type OnPickAgent = Rc<dyn Fn(FolderAgent, &mut Window, &mut App)>;
+
+/// Configuration for the shared 3-way segmented agent switcher (`Claude | Codex | Antigravity`).
+/// Each surface gives its own `segmented_id` so sliding-pill motion state never collides across
+/// screens.
+pub(crate) struct AgentSwitcher<'a> {
+	pub(crate) segmented_id: &'a str,
+	pub(crate) page: &'static str,
+	pub(crate) id_prefix: &'a str,
+	pub(crate) agent: FolderAgent,
+	pub(crate) busy: bool,
+	pub(crate) on_pick: OnPickAgent,
+}
+
+/// Shared 3-way segmented switcher (`Claude | Codex | Antigravity`) used on Settings, Onboarding,
+/// the compact setup card, and Ask's setup foot.
+pub(crate) fn agent_switcher(spec: AgentSwitcher<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let picked = FolderAgent::ALL.iter().position(|candidate| *candidate == spec.agent).unwrap_or(0);
+	let options: Vec<ChoiceOption> = FolderAgent::ALL
+		.iter()
+		.map(|candidate| ChoiceOption {
+			id: format!("{}{}", spec.id_prefix, candidate.name()).into(),
+			label: agent_short_label(*candidate).into(),
+		})
+		.collect();
+	let (busy, on_pick) = (spec.busy, spec.on_pick);
+	segmented(
+		spec.segmented_id,
+		spec.page,
+		options,
+		picked,
+		Rc::new(move |idx, window, cx| {
+			if busy {
+				return;
+			}
+			let Some(&next) = FolderAgent::ALL.get(idx) else { return };
+			on_pick(next, window, cx);
+		}),
+		window,
+		cx,
+	)
+}
 
 /// Renders the full Quiet agent setup card (agent switcher and status rows).
 pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -34,17 +77,16 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, window: &mut Wind
 		(agent, rows, s.error.clone(), s.busy, s.copied)
 	};
 
-	let picked = usize::from(agent == FolderAgent::Codex);
 	let pick_state = state.clone();
-	let switcher = segmented(
-		"agent-picker",
-		PAGE,
-		FolderAgent::ALL.iter().map(|a| ChoiceOption { id: format!("pick-{}", a.name()).into(), label: agent_label(*a).into() }).collect(),
-		picked,
-		Rc::new(move |idx, _, cx| {
-			let next = if idx == 1 { FolderAgent::Codex } else { FolderAgent::Claude };
-			pick_state.update(cx, |s, cx| s.pick_agent(next, cx));
-		}),
+	let switcher = agent_switcher(
+		AgentSwitcher {
+			segmented_id: "agent-picker",
+			page: PAGE,
+			id_prefix: "pick-",
+			agent,
+			busy,
+			on_pick: Rc::new(move |next, _, cx| pick_state.update(cx, |s, cx| s.pick_agent(next, cx))),
+		},
 		window,
 		cx,
 	);
@@ -72,17 +114,21 @@ pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut W
 		let update = s.update.as_ref().or_else(|| health.and_then(|h| h.update.as_ref()));
 		(s.current_agent(), compact_card(health, update)?, s.error.clone(), s.busy, s.copied)
 	};
-	let other = if agent == FolderAgent::Claude { FolderAgent::Codex } else { FolderAgent::Claude };
 	let row = compact.row;
 	let switch_state = state.clone();
-	let mut switch_btn = keys::quiet(PAGE, "compact-switch", format!("Use {}", agent_label(other)), cx);
-	if busy {
-		switch_btn = switch_btn.disabled(true);
-	} else {
-		switch_btn = switch_btn.on_click(move |_, _, cx| switch_state.update(cx, |s, cx| s.pick_agent(other, cx)));
-	}
+	let switcher = agent_switcher(
+		AgentSwitcher {
+			segmented_id: "agent-picker-compact",
+			page: PAGE,
+			id_prefix: "compact-pick-",
+			agent,
+			busy,
+			on_pick: Rc::new(move |next, _, cx| switch_state.update(cx, |s, cx| s.pick_agent(next, cx))),
+		},
+		window,
+		cx,
+	);
 	let keys_row = draw_row_keys(state, "compact", &row.keys, busy, cx);
-	let actions = h_flex().flex_none().items_center().gap(px(8.)).children(keys_row).child(switch_btn);
 	let signing_el = row.signing.map(|panel| draw_signing_panel(state, "compact", panel, busy, window, cx));
 	let cmd_el = row.run_command.map(|cmd| draw_run_command(state, "compact", cmd, copied, cx));
 	let tokens = &cx.look().tokens;
@@ -97,15 +143,17 @@ pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut W
 			.w_full()
 			.px(px(20.))
 			.py(px(16.))
-			.gap(px(10.))
+			.gap(px(12.))
+			.child(h_flex().w_full().items_center().child(switcher))
 			.child(
 				h_flex()
 					.w_full()
+					.flex_wrap()
 					.items_center()
 					.justify_between()
 					.gap(px(12.))
 					.child(div().flex_1().min_w_0().child(Words::new(compact.sentence, Role::Body, tokens.text.one).named(PAGE, "compact-sentence").wraps()))
-					.child(actions),
+					.children(keys_row),
 			)
 			.children(tip_el)
 			.children(signing_el)

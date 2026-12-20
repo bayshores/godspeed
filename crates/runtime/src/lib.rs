@@ -1,9 +1,12 @@
-//! Runs the learner's own coding agent, Claude Code or Codex, as a child process and speaks its
-//! protocol: `codex app-server`'s JSON-RPC, or JSON lines with godspeed's Claude helper on the
-//! Agent SDK. It knows nothing about lessons: a session takes input and godspeed's tools and
-//! gives back the same events for both agents.
+//! Runs the learner's own coding agent (Claude Code, Codex, or Antigravity) as a child process and
+//! speaks its protocol: `codex app-server`'s JSON-RPC, `agy acp`'s JSON-RPC 2.0 with a loopback
+//! Streamable HTTP MCP server, or JSON lines with godspeed's Claude helper on the Agent SDK. It
+//! knows nothing about lessons: a session takes input and godspeed's tools and gives back the same
+//! events for every agent.
 
+mod antigravity;
 mod claude;
+mod cli_login;
 mod codex;
 mod event;
 #[cfg(any(test, feature = "fake"))]
