@@ -23,7 +23,7 @@ use crate::kit::lesson::plan::narrow_plan_bar;
 use crate::kit::lesson::problem::problem_over;
 use crate::kit::lesson::record::jump_to_end_row;
 use crate::kit::lesson::seen::LessonSeen;
-use crate::kit::lesson::wait::background_job_rows;
+use crate::kit::lesson::wait::{background_job_rows, visible_background_jobs};
 use crate::kit::one_window::page_pad;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, TipPlace, Words, tip};
@@ -274,8 +274,11 @@ fn reading_sheet(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> Div {
 	let panel_el = turn_panel(&seen.turn(&parts.model.page, parts.changed, parts.space_color, parts.column_w), window, cx);
 	let panel = v_flex().w_full().max_w(widest).mx_auto().flex_none().pt(px(10.)).child(panel_el);
 	let reading = v_flex().w_full().flex_1().min_h_0().child(scrolling(&seen.column, &parts.model.page, draw, window, cx));
-	// Folding, the bar keeps the jobs it last showed.
-	let jobs = seen.work.as_ref().filter(|work| !work.jobs.is_empty()).map(|work| (work.jobs.clone(), work.opened));
+	// Folding, the bar keeps the jobs it last showed. Suppress jobs whose inline tool row is live.
+	let jobs = seen.work.as_ref().and_then(|work| {
+		let filtered = visible_background_jobs(&work.jobs, work.turn_live, &seen.running_inline_tools);
+		(!filtered.is_empty()).then_some((filtered, work.opened))
+	});
 	let page = &parts.model.page;
 	let bg_jobs = glide_open_held(
 		"lesson:bg-jobs-bar",

@@ -326,7 +326,7 @@ fn check_live_turn_with_bg_helper(
 						WorkStep { id: "s3".into(), text: pdf_line.clone(), reads: false },
 					],
 					approvals: Vec::new(),
-					jobs: vec![BackgroundJob { id: "job_pdf_1".into(), line: pdf_line.clone() }],
+					jobs: vec![BackgroundJob { id: "job_pdf_1".into(), kind: "pdf".into(), line: pdf_line.clone() }],
 					reading_file_id: None,
 				},
 				true,
@@ -338,9 +338,8 @@ fn check_live_turn_with_bg_helper(
 	play_for(cx, window, QUIET);
 	let bg_live = cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs"))).unwrap().expect("background job row missing during live turn").bounds();
 	assert!(bg_live.size.height > px(0.) && bg_live.top() >= px(0.) && bg_live.bottom() <= px(HEIGHT), "background job row off-screen at {width}: {bg_live:?}");
-	let step = cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:lesson:step-1".into()))).unwrap().expect("active Bash step missing").bounds();
-	assert!(step.top() >= px(0.) && step.bottom() <= px(HEIGHT), "active tool step off-screen at {width}: {step:?}");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:lesson:step-2".into())).is_none()).unwrap(), "duplicate job line repeated at {width}");
+	let wait = cx.update_window(window, |_, window, _| window.try_find(reg("lesson:wait"))).unwrap().expect("wait block missing during live turn").bounds();
+	assert!(wait.top() >= px(0.) && wait.bottom() <= px(HEIGHT), "wait block off-screen at {width}: {wait:?}");
 	let live_breaches = check_frame_rules(cx, window, class);
 	assert!(live_breaches.is_empty(), "live turn + background helper breaches at {width}:\n{}", live_breaches.join("\n"));
 	if (width - 1440.).abs() < 1. {
@@ -361,7 +360,7 @@ fn check_idle_bg_helper_and_sheet(
 			page.following = false;
 			page.column.scroll_to_top_of_item(1);
 			page.apply_work(
-				LiveWork { live: false, cause: None, steps: Vec::new(), approvals: Vec::new(), jobs: vec![BackgroundJob { id: "job_pdf_1".into(), line: pdf_line.clone() }], reading_file_id: None },
+				LiveWork { live: false, cause: None, steps: Vec::new(), approvals: Vec::new(), jobs: vec![BackgroundJob { id: "job_pdf_1".into(), kind: "pdf".into(), line: pdf_line.clone() }], reading_file_id: None },
 				false,
 				cx,
 			);

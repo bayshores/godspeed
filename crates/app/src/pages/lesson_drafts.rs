@@ -3,17 +3,58 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, Entity, SharedString, Window};
+use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
 use super::lesson::{Asking, LessonModel, LessonPage, LessonPlanSnapshot, Waits};
 use crate::derive::ideas::IdeaFacts;
 use crate::derive::spaces::move_offer;
 use crate::frame::Frame;
+use crate::kit::lesson::code_question::{CodeEditorBox, CodeEvent};
 use crate::records::feed::Snapshot;
 use crate::records::lesson::KeptItem;
 use crate::records::spaces::SpaceRef;
 use crate::view_state::{LessonDraft, QuestionDraft};
-use crate::writing::MathBand;
+use crate::writing::{BoxEvent, MathBand, WritingBox};
+
+/// The composer, card-owned written input, math preview band, and code editor wired to `LessonPage`.
+pub(super) struct LessonEditors {
+	pub(super) writing: Entity<WritingBox>,
+	pub(super) written_input: Entity<TextareaState>,
+	pub(super) written_math: Entity<MathBand>,
+	pub(super) code_editor: Entity<CodeEditorBox>,
+	pub(super) subs: [Subscription; 4],
+}
+
+impl LessonEditors {
+	pub(super) fn new(window: &mut Window, cx: &mut Context<LessonPage>) -> Self {
+		let writing = cx.new(|cx| WritingBox::new(window, cx));
+		let sub_writing = cx.subscribe(&writing, |page, _, event: &BoxEvent, cx| match event {
+			BoxEvent::Changed => {
+				page.sync_writing_box(cx);
+				page.persist_draft(cx);
+				cx.notify();
+			}
+			BoxEvent::Enter => page.enter(cx),
+		});
+		let written_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Your answer").auto_grow(3, 8).submit_on_enter(false));
+		let sub_written = cx.subscribe(&written_input, |page, _, event: &InputEvent, cx| {
+			if matches!(event, InputEvent::Change) {
+				page.persist_draft(cx);
+				cx.notify();
+			}
+		});
+		let written_math = cx.new(|cx| MathBand::new(&written_input, cx));
+		let sub_math = cx.observe(&written_math, |_, _, cx| cx.notify());
+		let code_editor = cx.new(|cx| CodeEditorBox::new(window, cx));
+		let sub_code = cx.subscribe(&code_editor, |page, _, _: &CodeEvent, cx| {
+			page.sync_writing_box(cx);
+			page.persist_draft(cx);
+			cx.notify();
+		});
+		Self { writing, written_input, written_math, code_editor, subs: [sub_writing, sub_written, sub_math, sub_code] }
+	}
+}
 
 /// Whether `asking` uses the check card's own written input (`explain`, `recall`, free-text
 /// `ask_user_question`, or choice `ask_user_question` with `allow_other`).

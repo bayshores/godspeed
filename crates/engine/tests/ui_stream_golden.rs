@@ -63,7 +63,10 @@ async fn events(mut rx: UnboundedReceiver<TurnStreamEvent>) -> Vec<Json> {
 	while let Some(event) = rx.recv().await {
 		out.push(match event {
 			TurnStreamEvent::MessageUpdate(text) => json!({ "kind": "message_update", "text": text }),
+			TurnStreamEvent::TextEnd => json!({ "kind": "text_end" }),
 			TurnStreamEvent::MessageEnd(text) => json!({ "kind": "message_end", "text": text }),
+			TurnStreamEvent::ToolStart(call) => json!({ "kind": "tool_start", "callId": call.call_id, "tool": call.tool_name }),
+			TurnStreamEvent::ToolEnd { call_id, is_error, .. } => json!({ "kind": "tool_end", "callId": call_id, "isError": is_error }),
 			TurnStreamEvent::Error(text) => json!({ "kind": "error", "text": text }),
 			TurnStreamEvent::Done => json!({ "kind": "done" }),
 		});
@@ -129,6 +132,7 @@ async fn play(case: &Case) -> Json {
 			if finish_fails { Err(SettleError::Other("disk full".to_owned())) } else { Ok(()) }
 		}),
 		update_flush_ms: 100,
+		format_tool: None,
 	});
 	let view = handle.subscribe();
 	handle.start();

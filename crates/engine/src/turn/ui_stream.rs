@@ -5,12 +5,14 @@
 //! in-progress assistant message. Live updates go out at most once per flush window, and any
 //! pending update flushes before the next settled agent event (such as a tool start).
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gs_base::clock;
 use gs_base::tasks::detach;
 use gs_core::messages::native_messages::user_facing_text_of;
 use gs_core::messages::role::Role;
+use gs_core::session::tool_activity::{NoStepNames, ToolCategory, format_tool_call, format_tool_output, show_tool_inline};
 use gs_json::Json;
 use parking_lot::Mutex;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -18,17 +20,63 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use super::events::AgentEvent;
 use super::session_turn::SessionTurn;
 
+/// Pre-formatted metadata for one inline tool call streamed to lesson views.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamToolCall {
+	pub call_id: String,
+	pub tool_name: String,
+	pub category: ToolCategory,
+	pub running_label: String,
+	pub settled_label: String,
+	pub input_preview: Option<String>,
+	pub input_is_code: bool,
+	pub copy_text: Option<String>,
+}
+
 /// One typed event sent from `TurnHandle::subscribe` to an attached lesson or terminal view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurnStreamEvent {
 	/// Full accumulated user-facing text of the current streaming assistant message so far.
 	MessageUpdate(String),
+	/// The active streaming text block paused or finished before a tool call or message end.
+	TextEnd,
 	/// Assistant message completed; carries its final user-facing text when non-empty.
 	MessageEnd(String),
+	/// An inline tool call started running.
+	ToolStart(StreamToolCall),
+	/// An inline tool call finished running.
+	ToolEnd {
+		call_id: String,
+		is_error: bool,
+		output_preview: Option<String>,
+		output_trimmed: bool,
+	},
 	/// Turn could not start or failed to settle.
 	Error(String),
 	/// Stream closed once the turn settled.
 	Done,
+}
+
+/// Formats one tool call `(call_id, tool_name, args, is_own, is_error)` into an inline stream row,
+/// or returns `None` if the tool stays hidden.
+pub type ToolFormatFn = Box<dyn Fn(&str, &str, &Json, bool, bool) -> Option<StreamToolCall> + Send + Sync>;
+
+/// Default inline tool formatter using `NoStepNames` (for tests without a live `App`).
+fn default_format_tool(call_id: &str, tool_name: &str, args: &Json, is_own: bool, is_error: bool) -> Option<StreamToolCall> {
+	if !show_tool_inline(tool_name, is_own, is_error) {
+		return None;
+	}
+	let copy = format_tool_call(tool_name, args, is_own, None, &NoStepNames);
+	Some(StreamToolCall {
+		call_id: call_id.to_owned(),
+		tool_name: tool_name.to_owned(),
+		category: copy.category,
+		running_label: copy.running,
+		settled_label: copy.settled,
+		input_preview: copy.input_preview,
+		input_is_code: copy.input_is_code,
+		copy_text: copy.copy_text,
+	})
 }
 
 /// Why a turn's settlement failed: the reply could not be saved (views are told so), or anything
@@ -70,6 +118,8 @@ pub struct TurnSpec {
 	pub on_finish: Box<dyn Fn(Vec<Json>) -> Result<(), SettleError> + Send + Sync>,
 	/// The live update window (100 ms in the app).
 	pub update_flush_ms: i64,
+	/// Optional label/input formatter for inline tool rows (backed by `AppStepNames` in services).
+	pub format_tool: Option<ToolFormatFn>,
 }
 
 /// The running turn: `subscribe` for a view, `abort` for the remote kill, `turn` for steers.
@@ -88,6 +138,17 @@ struct Wire {
 	log: Vec<TurnStreamEvent>,
 	/// The log index of the streaming message's latest `MessageUpdate`.
 	update_slot: Option<usize>,
+	/// The log index of a `TextEnd` appended after `update_slot` so late subscribers see the
+	/// paused caret state without replaying a frozen cursor.
+	text_end_slot: Option<usize>,
+	/// The text already finalized via `MessageEnd` right before an inline godspeed tool started,
+	/// so the step's later `AgentEvent::MessageEnd` does not emit a duplicate paragraph.
+	ended_before_tool: Option<String>,
+	/// Call ids whose `ToolStart` was emitted to views.
+	emitted_tools: HashSet<String>,
+	/// Started godspeed tool args remembered by `call_id` so a hidden godspeed tool that fails can
+	/// still surface on `ToolExecutionEnd`.
+	seen_tools: HashMap<String, Json>,
 	/// The latest `MessageUpdate` not yet sent live.
 	pending: Option<TurnStreamEvent>,
 	/// The flush timer's number while one is set.
@@ -190,19 +251,41 @@ impl Turn {
 					self.push_update(text);
 				}
 			}
+			AgentEvent::TextEnd => {
+				self.push_text_end();
+			}
 			AgentEvent::MessageEnd(message) => {
 				if let Some(text) = assistant_text(&message) {
 					self.push_message_end(text);
 				}
+			}
+			AgentEvent::ToolExecutionStart { tool_call_id, tool_name, args } => {
+				self.push_tool_start(tool_call_id, tool_name, args, false);
+			}
+			AgentEvent::ToolExecutionEnd { tool_call_id, tool_name, output, is_error } => {
+				self.push_tool_end(tool_call_id, tool_name, output, false, is_error);
+			}
+			AgentEvent::OwnToolStart { call_id, name, input } => {
+				self.push_tool_start(call_id, name, input, true);
+			}
+			AgentEvent::OwnToolEnd { call_id, name, output, is_error } => {
+				self.push_tool_end(call_id, name, output, true, is_error);
 			}
 			AgentEvent::AgentEnd { messages } => {
 				self.flush_pending();
 				self.settle(messages);
 				self.close_all();
 			}
-			AgentEvent::ToolExecutionStart { .. } | AgentEvent::ToolExecutionEnd { .. } | AgentEvent::TurnEnd => {
+			AgentEvent::TurnEnd => {
 				self.flush_pending();
 			}
+		}
+	}
+
+	fn format_tool(&self, call_id: &str, tool_name: &str, args: &Json, is_own: bool, is_error: bool) -> Option<StreamToolCall> {
+		match &self.spec.format_tool {
+			Some(formatter) => formatter(call_id, tool_name, args, is_own, is_error),
+			None => default_format_tool(call_id, tool_name, args, is_own, is_error),
 		}
 	}
 
@@ -210,6 +293,23 @@ impl Turn {
 		let mut wire = self.wire.lock();
 		if wire.settled {
 			return;
+		}
+		// Ignore redundant updates matching text already finalized before an inline tool.
+		if wire.update_slot.is_none() && wire.ended_before_tool.as_deref() == Some(text.as_str()) {
+			return;
+		}
+		// Ignore redundant updates with identical text (such as a toolCall attaching to the
+		// current assistant message after TextEnd already paused the caret).
+		if let Some(i) = wire.update_slot
+			&& matches!(wire.log.get(i), Some(TurnStreamEvent::MessageUpdate(prev)) if prev == &text)
+		{
+			return;
+		}
+		if let Some(end_slot) = wire.text_end_slot.take()
+			&& end_slot < wire.log.len()
+			&& wire.log[end_slot] == TurnStreamEvent::TextEnd
+		{
+			wire.log.remove(end_slot);
 		}
 		let event = TurnStreamEvent::MessageUpdate(text);
 		match wire.update_slot {
@@ -223,16 +323,114 @@ impl Turn {
 		self.arm_flush(&mut wire);
 	}
 
+	fn push_text_end(&self) {
+		let mut wire = self.wire.lock();
+		if wire.settled {
+			return;
+		}
+		// Always flush pending text before signaling TextEnd so views never receive a late
+		// MessageUpdate that re-arms the caret after TextEnd finished it.
+		wire.flush_pending();
+		if wire.update_slot.is_some() && wire.text_end_slot.is_none() {
+			wire.text_end_slot = Some(wire.log.len());
+			wire.log.push(TurnStreamEvent::TextEnd);
+			wire.broadcast(&TurnStreamEvent::TextEnd);
+		}
+	}
+
+	fn finalize_open_text_for_tool(wire: &mut Wire) {
+		wire.flush_pending();
+		if let Some(end_slot) = wire.text_end_slot.take()
+			&& end_slot < wire.log.len()
+			&& wire.log[end_slot] == TurnStreamEvent::TextEnd
+		{
+			wire.log.remove(end_slot);
+		}
+		if let Some(slot) = wire.update_slot.take()
+			&& let Some(TurnStreamEvent::MessageUpdate(text)) = wire.log.get(slot).cloned()
+		{
+			let event = TurnStreamEvent::MessageEnd(text.clone());
+			wire.log[slot] = event.clone();
+			wire.ended_before_tool = Some(text);
+			wire.broadcast(&event);
+		}
+	}
+
+	fn push_tool_start(&self, call_id: String, tool_name: String, args: Json, is_own: bool) {
+		let formatted = self.format_tool(&call_id, &tool_name, &args, is_own, false);
+		let mut wire = self.wire.lock();
+		if wire.settled {
+			return;
+		}
+		if !is_own {
+			wire.seen_tools.insert(call_id.clone(), args);
+		}
+		let Some(call) = formatted else {
+			// Non-inline tool still flushes pending text and pauses the caret.
+			wire.flush_pending();
+			if wire.update_slot.is_some() && wire.text_end_slot.is_none() {
+				wire.text_end_slot = Some(wire.log.len());
+				wire.log.push(TurnStreamEvent::TextEnd);
+				wire.broadcast(&TurnStreamEvent::TextEnd);
+			}
+			return;
+		};
+		Self::finalize_open_text_for_tool(&mut wire);
+		wire.emitted_tools.insert(call_id);
+		let event = TurnStreamEvent::ToolStart(call);
+		wire.log.push(event.clone());
+		wire.broadcast(&event);
+	}
+
+	fn push_tool_end(&self, call_id: String, tool_name: String, output: Option<Json>, is_own: bool, is_error: bool) {
+		let (output_preview, output_trimmed) = output.as_ref().map_or((None, false), format_tool_output);
+		let mut wire = self.wire.lock();
+		if wire.settled {
+			return;
+		}
+		wire.flush_pending();
+		let seen_args = wire.seen_tools.remove(&call_id);
+		if !wire.emitted_tools.contains(&call_id) {
+			// A normally hidden godspeed tool that failed surfaces inline on error.
+			if is_error && !is_own {
+				let args = seen_args.as_ref().unwrap_or(&Json::Null);
+				if let Some(call) = self.format_tool(&call_id, &tool_name, args, false, true) {
+					Self::finalize_open_text_for_tool(&mut wire);
+					wire.emitted_tools.insert(call_id.clone());
+					let start = TurnStreamEvent::ToolStart(call);
+					wire.log.push(start.clone());
+					wire.broadcast(&start);
+				} else {
+					return;
+				}
+			} else {
+				return;
+			}
+		}
+		let event = TurnStreamEvent::ToolEnd { call_id, is_error, output_preview, output_trimmed };
+		wire.log.push(event.clone());
+		wire.broadcast(&event);
+	}
+
 	fn push_message_end(&self, text: String) {
 		let mut wire = self.wire.lock();
 		if wire.settled {
 			return;
+		}
+		if let Some(end_slot) = wire.text_end_slot.take()
+			&& end_slot < wire.log.len()
+			&& wire.log[end_slot] == TurnStreamEvent::TextEnd
+		{
+			wire.log.remove(end_slot);
 		}
 		let slot = wire.update_slot.take();
 		// MessageEnd already carries the complete final text, so any un-flushed update for this
 		// message is superseded instead of sent twice.
 		wire.pending = None;
 		wire.flush_armed = None;
+		if slot.is_none() && wire.ended_before_tool.take().is_some() {
+			return;
+		}
 		if text.is_empty() && slot.is_none() {
 			return;
 		}
@@ -337,6 +535,7 @@ mod tests {
 			on_settle_failure: Box::new(|_, _| {}),
 			on_finish: Box::new(|_| Ok(())),
 			update_flush_ms,
+			format_tool: None,
 		})
 	}
 
@@ -365,9 +564,11 @@ mod tests {
 
 		// A tool start flushes pending text immediately without waiting for the timer.
 		handle.0.handle(AgentEvent::MessageUpdate(assistant("Hello world.")));
-		handle.0.handle(AgentEvent::ToolExecutionStart { tool_call_id: "c1".to_owned(), tool_name: "read".to_owned(), args: json!({}) });
+		handle.0.handle(AgentEvent::ToolExecutionStart { tool_call_id: "c1".to_owned(), tool_name: "echo".to_owned(), args: json!({}) });
 		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::MessageUpdate("Hello world.".to_owned())));
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::TextEnd));
 		assert_eq!(late_mid.try_recv().ok(), Some(TurnStreamEvent::MessageUpdate("Hello world.".to_owned())));
+		assert_eq!(late_mid.try_recv().ok(), Some(TurnStreamEvent::TextEnd));
 
 		// Finishing replaces the replay log slot with MessageEnd and ignores toolResult messages.
 		handle.0.handle(AgentEvent::MessageEnd(assistant("Hello world.")));
@@ -386,5 +587,58 @@ mod tests {
 			replayed.push(ev);
 		}
 		assert_eq!(replayed, vec![TurnStreamEvent::MessageEnd("Hello world.".to_owned()), TurnStreamEvent::Done]);
+	}
+
+	#[tokio::test]
+	async fn text_end_flushes_pending_first_and_inline_tools_do_not_duplicate_preceding_paragraph() {
+		let handle = dummy_handle(50);
+		let mut live = handle.subscribe();
+
+		// TextEnd flushes buffered MessageUpdate before broadcasting TextEnd and records it in wire.log.
+		handle.0.handle(AgentEvent::MessageStart(assistant("Paragraph 1.")));
+		handle.0.handle(AgentEvent::TextEnd);
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::MessageUpdate("Paragraph 1.".to_owned())));
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::TextEnd));
+
+		let mut late_paused = handle.subscribe();
+		assert_eq!(late_paused.try_recv().ok(), Some(TurnStreamEvent::MessageUpdate("Paragraph 1.".to_owned())));
+		assert_eq!(late_paused.try_recv().ok(), Some(TurnStreamEvent::TextEnd));
+
+		// Inline godspeed tool finalizes P1 before ToolStart and suppresses duplicate MessageEnd on tool_result.
+		handle.0.handle(AgentEvent::ToolExecutionStart { tool_call_id: "t1".into(), tool_name: "read_space".into(), args: json!({}) });
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::MessageEnd("Paragraph 1.".to_owned())));
+		assert!(matches!(live.try_recv().ok(), Some(TurnStreamEvent::ToolStart(c)) if c.call_id == "t1"));
+
+		handle.0.handle(AgentEvent::ToolExecutionEnd {
+			tool_call_id: "t1".into(),
+			tool_name: "read_space".into(),
+			output: Some(json!({ "content": [{ "type": "text", "text": "space details" }] })),
+			is_error: false,
+		});
+		assert!(matches!(live.try_recv().ok(), Some(TurnStreamEvent::ToolEnd { call_id, is_error: false, .. }) if call_id == "t1"));
+
+		// Closing the step via tool_result must NOT emit a second MessageEnd("Paragraph 1.").
+		handle.0.handle(AgentEvent::MessageEnd(assistant("Paragraph 1.")));
+		assert!(live.try_recv().is_err(), "duplicate MessageEnd after inline tool must be suppressed");
+
+		// Paragraph 2 streams below the inline tool row.
+		handle.0.handle(AgentEvent::MessageStart(assistant("Paragraph 2.")));
+		handle.0.handle(AgentEvent::MessageEnd(assistant("Paragraph 2.")));
+		handle.0.handle(AgentEvent::AgentEnd { messages: Vec::new() });
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::MessageEnd("Paragraph 2.".to_owned())));
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::Done));
+
+		// Late subscriber gets the exact interleaved sequence with zero duplicates.
+		let mut after = handle.subscribe();
+		let mut replayed = Vec::new();
+		while let Some(ev) = after.recv().await {
+			replayed.push(ev);
+		}
+		assert_eq!(replayed.len(), 5, "{replayed:?}");
+		assert_eq!(replayed[0], TurnStreamEvent::MessageEnd("Paragraph 1.".to_owned()));
+		assert!(matches!(&replayed[1], TurnStreamEvent::ToolStart(c) if c.call_id == "t1"));
+		assert!(matches!(&replayed[2], TurnStreamEvent::ToolEnd { call_id, .. } if call_id == "t1"));
+		assert_eq!(replayed[3], TurnStreamEvent::MessageEnd("Paragraph 2.".to_owned()));
+		assert_eq!(replayed[4], TurnStreamEvent::Done);
 	}
 }

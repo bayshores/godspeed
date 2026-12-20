@@ -14,7 +14,10 @@ use super::native_messages::marker;
 /// dismissal reaches the agent as the synthesized conclude pair; Keep going reaches it as the
 /// learner's next input; a question from earlier reaches it as one [From earlier] line;
 /// a keep's verdict as its note after his answer; a dropped analogy as one [Analogy dropped] line.
-pub const UI_ONLY_MARKERS: [&str; 7] = ["plan-block", "problem-dismissed", "keep-going", "review", KEEP_CHECK, ANALOGY_DROP, PHRASE_DROP];
+pub const UI_ONLY_MARKERS: [&str; 8] = ["plan-block", "problem-dismissed", "keep-going", "review", KEEP_CHECK, ANALOGY_DROP, PHRASE_DROP, OWN_TOOL_MARKER];
+
+/// An agent's own tool call (command, file edit, web search, external MCP) persisted for inline UI rows only.
+pub const OWN_TOOL_MARKER: &str = "own-tool";
 
 /// The learner ended the running plan and switched back to a plain chat.
 pub(crate) const PLAN_ENDED: &str = "plan-ended";
@@ -64,6 +67,14 @@ pub(crate) fn new_opener_answer_marker(content: String, details: Json) -> Json {
 /// `{}`, or `{reviewOf}` naming the question from earlier he asked the teacher about.
 pub(crate) fn new_app_note_marker(lines: &[String], details: Json) -> Json {
 	Json::Obj(marker(new_message_id(), "app-note", lines.join("\n"), false, details))
+}
+
+/// An agent's own tool call persisted for inline collapsible tool rows (UI-only, skipped on LLM replay).
+pub fn new_own_tool_marker(details: Json) -> Json {
+	let now = clock::now_ms();
+	let mut m = marker(new_message_id(), OWN_TOOL_MARKER, "", false, details);
+	m.insert("timestamp", now);
+	Json::Obj(m)
 }
 
 /// The learner ended the running plan. Visible to the agent on the next turn so the chat
@@ -126,6 +137,13 @@ mod tests {
 		let note = new_app_note_marker(&["[Resumed] a".into(), "[Opener] b".into()], json!({}));
 		assert_eq!((note["customType"].as_str(), note["display"].as_bool()), (Some("app-note"), Some(false)));
 		assert_eq!(note["content"], json!("[Resumed] a\n[Opener] b"));
+	}
+
+	#[test]
+	fn own_tool_marker_is_ui_only() {
+		let m = new_own_tool_marker(json!({ "callId": "b1", "tool": "Bash", "input": { "command": "ls" } }));
+		assert_eq!((m["customType"].as_str(), m["display"].as_bool()), (Some(OWN_TOOL_MARKER), Some(false)));
+		assert!(is_ui_only(m["customType"].as_str()));
 	}
 
 	#[test]

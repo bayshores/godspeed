@@ -339,7 +339,10 @@ impl State {
 			}
 			Note::TextDelta { text, .. } if !quiet => emit(SessionEvent::TextDelta(text)),
 			Note::Item { item: Item::Message { text }, done: true, .. } if !quiet => emit(SessionEvent::TextDone(text)),
-			Note::Item { item: Item::Own { id, kind, item }, done, .. } if !quiet => emit(SessionEvent::OwnTool { id, name: kind, input: item, done }),
+			Note::Item { item: Item::Own { id, kind, item }, done, .. } if !quiet => {
+				let (output, is_error) = if done { wire::own_tool_result(&kind, &item) } else { (None, false) };
+				emit(SessionEvent::OwnTool { id, name: kind, input: item, done, output, is_error });
+			}
 			Note::Item { turn, item: Item::ToolCall { id, tool }, done: true, .. } => self.end_after(&thread, &thread_id, &turn, &id, &tool),
 			Note::Item { item: Item::Compaction, done: true, .. } => emit(SessionEvent::Compacted),
 			Note::Usage { usage, .. } => emit(SessionEvent::Usage(usage)),

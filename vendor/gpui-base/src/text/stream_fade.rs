@@ -340,6 +340,14 @@ impl StreamFadeTracker {
             PendingUpdate::Extend { origin } => origin,
         };
 
+        // Modified for godspeed: CommonMark strips trailing spaces and paragraph/heading breaks
+        // from parsed leaf text, so check the raw source to see whether the final word is whole.
+        let source_complete = new
+            .source
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_whitespace() || is_cjk(c));
+
         // Modified for godspeed: with letters, a formula or a diagram block waits its turn too.
         let objects = self.is_paced();
         let mut affected = Vec::new();
@@ -350,6 +358,10 @@ impl StreamFadeTracker {
             leaves(block, objects, &mut affected);
         }
         let Some(first_start) = affected.iter().map(|(key, _)| key.block_start).min() else {
+            if source_complete {
+                self.letters.finish_tail();
+                self.schedule(now);
+            }
             return;
         };
 
@@ -362,7 +374,7 @@ impl StreamFadeTracker {
         }
         // Modified for godspeed: the text ends in the last leaf the update reaches.
         if let Some((key, leaf)) = affected.iter().max_by_key(|(key, _)| *key) {
-            self.letters.ends_in(*key, leaf);
+            self.letters.ends_in(*key, leaf, source_complete);
         }
 
         for (key, leaf) in affected {

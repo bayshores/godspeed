@@ -531,12 +531,24 @@ impl SessionTurn {
 		match event {
 			SessionEvent::TurnStarted => {}
 			SessionEvent::TextDelta(text) => self.build(|b, emit| b.delta(&text, emit)),
+			SessionEvent::TextBlockEnd => self.tell(vec![AgentEvent::TextEnd]),
 			SessionEvent::TextDone(text) => {
 				let checked = (self.check_text)(&text);
-				self.build(|b, emit| b.text_done(checked, emit));
+				self.build(|b, emit| {
+					b.text_done(checked, emit);
+					emit(AgentEvent::TextEnd);
+				});
 			}
-			SessionEvent::OwnTool { name, input, done: false, .. } => self.tell_desk(DeskEvent::OwnTool { name, input }),
-			SessionEvent::OwnTool { .. } => {}
+			SessionEvent::OwnTool { id, name, input, done: false, .. } => {
+				self.tell_desk(DeskEvent::OwnTool { name: name.clone(), input: input.clone() });
+				self.build(|b, emit| {
+					emit(AgentEvent::TextEnd);
+					b.own_tool_start(&id, &name, &input, emit);
+				});
+			}
+			SessionEvent::OwnTool { id, output, is_error, done: true, .. } => {
+				self.build(|b, emit| b.own_tool_end(&id, output, is_error, emit));
+			}
 			// The step's calls go in first, so they share one message.
 			SessionEvent::Calls(calls) => self.build(|b, emit| {
 				for call in &calls {
@@ -546,6 +558,7 @@ impl SessionTurn {
 			SessionEvent::ToolCall { call, reply } => {
 				let block = self.build(|b, emit| {
 					let block = b.tool_call(&call.id, &call.name, &call.args, emit);
+					emit(AgentEvent::TextEnd);
 					emit(AgentEvent::ToolExecutionStart { tool_call_id: block["id"].str_or_empty().to_owned(), tool_name: call.name.clone(), args: call.args.clone() });
 					block
 				});
@@ -591,8 +604,14 @@ impl SessionTurn {
 	fn ran(&self, ran: Ran) {
 		let Ran { block, reply, answer } = ran;
 		self.build(|b, emit| {
-			emit(AgentEvent::ToolExecutionEnd { tool_name: block["name"].str_or_empty().to_owned(), is_error: reply.is_error });
-			b.tool_result(tool_result_message(&block, &reply.result, reply.is_error, reply.duration_ms), emit);
+			let result_msg = tool_result_message(&block, &reply.result, reply.is_error, reply.duration_ms);
+			emit(AgentEvent::ToolExecutionEnd {
+				tool_call_id: block["id"].str_or_empty().to_owned(),
+				tool_name: block["name"].str_or_empty().to_owned(),
+				output: Some(result_msg.clone()),
+				is_error: reply.is_error,
+			});
+			b.tool_result(result_msg, emit);
 		});
 		if reply.ends_turn {
 			self.state.lock().ended_by_tool = true;

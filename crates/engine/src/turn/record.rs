@@ -1,19 +1,23 @@
 //! A lesson turn's agent session events as the record's messages: one assistant message per model
 //! step (its text and godspeed tool calls, its stop reason and usage), each call's `toolResult`,
+//! UI-only `own-tool` markers for the agent's own tools (whose ids join `collect_tool_call_ids`),
 //! and the markers steered in. It sends the same events the turn stream always sent, so the
-//! lesson page and the settled record read as before. The agent's own tools are not part of it.
+//! lesson page and the settled record read as before.
 
 use std::collections::HashSet;
 
 use gs_base::clock;
 use gs_json::{Json, json};
-use gs_runtime::{End, Usage};
+use gs_runtime::{End, OWN_TOOL_OUTPUT_MAX, Usage, cap_utf8};
 
 use gs_core::messages::lead_in::end_lead_in;
+use gs_core::messages::lesson_markers::{OWN_TOOL_MARKER, new_own_tool_marker};
 use gs_core::messages::native_messages::{HOMEWORK_PART_TOOL, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
-use gs_core::messages::role::Role;
+use gs_core::messages::role::{Role, is_custom};
 use super::events::AgentEvent;
 use super::messages::tool_calls;
+
+const OWN_INPUT_MAX: usize = 8 * 1024;
 
 /// Every call id and result id in a message list (the chat record, duplicates included).
 pub fn collect_tool_call_ids(messages: &[Json]) -> Vec<String> {
@@ -22,10 +26,53 @@ pub fn collect_tool_call_ids(messages: &[Json]) -> Vec<String> {
 		match Role::of(m) {
 			Some(Role::Assistant) => ids.extend(m["content"].items().iter().filter(|b| b["type"] == Json::from("toolCall")).filter_map(|b| b["id"].as_str()).map(str::to_owned)),
 			Some(Role::ToolResult) => ids.extend(m["toolCallId"].as_str().map(str::to_owned)),
+			Some(Role::Custom) if is_custom(m, OWN_TOOL_MARKER) => ids.extend(m["details"]["callId"].as_str().map(str::to_owned)),
 			_ => {}
 		}
 	}
 	ids
+}
+
+/// Bounds a JSON payload to roughly `max_bytes` while keeping small string fields (such as file paths
+/// or commands) intact when an object contains one giant value.
+fn cap_json_fields(value: &Json, max_bytes: usize) -> Json {
+	let flat = gs_json::stringify(value);
+	if flat.len() <= max_bytes {
+		return value.clone();
+	}
+	match value {
+		Json::Str(s) => Json::Str(cap_utf8(s, max_bytes)),
+		Json::Obj(map) => {
+			let mut out = gs_json::Obj::new();
+			let mut budget = max_bytes;
+			for (key, val) in map {
+				if budget == 0 {
+					break;
+				}
+				let piece = match val {
+					Json::Str(s) => Json::Str(cap_utf8(s, (max_bytes / 2).min(budget))),
+					other => {
+						let s = gs_json::stringify(other);
+						if s.len() <= budget { other.clone() } else { Json::Str(cap_utf8(&s, budget)) }
+					}
+				};
+				let used = key.len() + gs_json::stringify(&piece).len() + 4;
+				budget = budget.saturating_sub(used);
+				out.insert(key.clone(), piece);
+			}
+			Json::Obj(out)
+		}
+		_ => Json::Str(cap_utf8(&flat, max_bytes)),
+	}
+}
+
+/// An in-flight agent-owned tool call recorded in `messages` as a UI-only marker.
+struct PendingOwnTool {
+	raw_id: String,
+	call_id: String,
+	name: String,
+	started_ms: i64,
+	msg_idx: usize,
 }
 
 /// The assistant message being written, and the results of its calls so far.
@@ -56,6 +103,8 @@ pub(crate) struct TranscriptBuilder {
 	usage: Option<Usage>,
 	/// Markers steered in, placed at the next step's start.
 	steered: Vec<Json>,
+	/// In-flight agent-owned tool calls awaiting completion, in start order.
+	pending_own: Vec<PendingOwnTool>,
 }
 
 /// pi's usage record: fresh input, cached reads, cache writes and output; godspeed's agents bill
@@ -74,7 +123,7 @@ pub fn usage_json(usage: Usage) -> Json {
 
 impl TranscriptBuilder {
 	pub fn new(model: Json, used_ids: impl IntoIterator<Item = String>) -> TranscriptBuilder {
-		TranscriptBuilder { model, seen: used_ids.into_iter().collect(), messages: Vec::new(), step: None, usage: None, steered: Vec::new() }
+		TranscriptBuilder { model, seen: used_ids.into_iter().collect(), messages: Vec::new(), step: None, usage: None, steered: Vec::new(), pending_own: Vec::new() }
 	}
 
 	/// Keeps `orig` if never used in the chat or turn, else the first unused `<orig>~2`, `~3`, …
@@ -294,9 +343,78 @@ impl TranscriptBuilder {
 		}
 	}
 
+	/// Records an agent-owned tool call starting as a UI-only marker in chronological order.
+	/// If the active step holds text with no open godspeed calls, closes it first so the preceding
+	/// paragraph settles above the tool row and later text begins below it.
+	pub fn own_tool_start(&mut self, raw_id: &str, name: &str, input: &Json, emit: &mut dyn FnMut(AgentEvent)) {
+		let call_id = self.claim(raw_id);
+		let should_close_text = self.step.as_ref().is_some_and(|step| {
+			!step.closed
+				&& tool_calls(&step.message).is_empty()
+				&& step.message["content"].items().iter().any(|b| !b["text"].str_or_empty().is_empty())
+		});
+		if should_close_text {
+			self.close("stop", None, emit);
+			self.end_step(emit);
+		}
+		let marker = new_own_tool_marker(json!({
+			"callId": call_id,
+			"tool": name,
+			"input": cap_json_fields(input, OWN_INPUT_MAX),
+			"output": null,
+			"isError": false,
+			"durationMs": 0,
+		}));
+		let msg_idx = self.messages.len();
+		self.messages.push(marker);
+		self.pending_own.push(PendingOwnTool {
+			raw_id: raw_id.to_owned(),
+			call_id: call_id.clone(),
+			name: name.to_owned(),
+			started_ms: clock::now_ms(),
+			msg_idx,
+		});
+		emit(AgentEvent::OwnToolStart { call_id, name: name.to_owned(), input: input.clone() });
+	}
+
+	/// Completes a previously started agent-owned tool call, updating its persisted marker in place.
+	pub fn own_tool_end(&mut self, raw_id: &str, output: Option<Json>, is_error: bool, emit: &mut dyn FnMut(AgentEvent)) {
+		let Some(at) = self.pending_own.iter().position(|p| p.raw_id == raw_id) else { return };
+		let pending = self.pending_own.remove(at);
+		let duration_ms = (clock::now_ms() - pending.started_ms).max(0) as u64;
+		let capped = output.as_ref().map(|v| cap_json_fields(v, OWN_TOOL_OUTPUT_MAX));
+		if let Some(details) = self.messages.get_mut(pending.msg_idx).and_then(|m| m.get_mut("details")).and_then(Json::as_obj_mut) {
+			details.insert("output", capped.clone().unwrap_or(Json::Null));
+			details.insert("isError", is_error);
+			details.insert("durationMs", duration_ms);
+		}
+		emit(AgentEvent::OwnToolEnd { call_id: pending.call_id, name: pending.name, output: capped, is_error });
+	}
+
 	/// The turn ended: the reply being written ends as `end` says (a stopped one keeps what was
 	/// written), markers steered in go last, and every message of the turn goes out once more.
 	pub fn finish(&mut self, end: &End, emit: &mut dyn FnMut(AgentEvent)) {
+		// Finalize any agent-owned tools that were still running when the turn aborted or failed.
+		let interrupted = !matches!(end, End::Completed);
+		let fallback_output = match end {
+			End::Completed => None,
+			End::Interrupted => Some(Json::Str("Stopped".to_owned())),
+			End::Failed(why) => Some(Json::Str(why.clone())),
+		};
+		for pending in std::mem::take(&mut self.pending_own) {
+			let duration_ms = (clock::now_ms() - pending.started_ms).max(0) as u64;
+			if let Some(details) = self.messages.get_mut(pending.msg_idx).and_then(|m| m.get_mut("details")).and_then(Json::as_obj_mut) {
+				details.insert("output", fallback_output.clone().unwrap_or(Json::Null));
+				details.insert("isError", interrupted);
+				details.insert("durationMs", duration_ms);
+			}
+			emit(AgentEvent::OwnToolEnd {
+				call_id: pending.call_id,
+				name: pending.name,
+				output: fallback_output.clone(),
+				is_error: interrupted,
+			});
+		}
 		let open = self.step.as_ref().is_some_and(|step| !step.closed);
 		let (stop, error) = match end {
 			End::Completed => ("stop", None),
@@ -308,6 +426,28 @@ impl TranscriptBuilder {
 		if open || !matches!(end, End::Completed) || (self.step.is_none() && !self.messages.iter().any(|m| Role::Assistant.is(m))) {
 			self.writing(emit);
 			self.close(stop, error, emit);
+		}
+		// Preserve usage that arrived after an own-tool closed the preceding assistant step (e.g. Codex).
+		if let Some(usage) = self.usage.take()
+			&& let Some(last_assistant) = self.messages.iter_mut().rev().find(|m| Role::Assistant.is(m))
+			&& let Some(obj) = last_assistant.as_obj_mut()
+		{
+			let merged = match obj.get("usage") {
+				Some(existing) if existing.as_obj().is_some() => {
+					let prev_cached = existing["cacheRead"].as_f64().unwrap_or(0.0) as u64;
+					let prev_written = existing["cacheWrite"].as_f64().unwrap_or(0.0) as u64;
+					let prev_fresh = existing["input"].as_f64().unwrap_or(0.0) as u64;
+					let prev_out = existing["output"].as_f64().unwrap_or(0.0) as u64;
+					usage_json(Usage {
+						input: prev_fresh + prev_cached + prev_written + usage.input,
+						cached: prev_cached + usage.cached,
+						written: prev_written + usage.written,
+						output: prev_out + usage.output,
+					})
+				}
+				_ => usage_json(usage),
+			};
+			obj.insert("usage", merged);
 		}
 		self.end_step(emit);
 		self.flush_steered(emit);
@@ -328,9 +468,12 @@ mod tests {
 		match event {
 			AgentEvent::MessageStart(_) => "message_start",
 			AgentEvent::MessageUpdate(_) => "message_update",
+			AgentEvent::TextEnd => "text_end",
 			AgentEvent::MessageEnd(_) => "message_end",
 			AgentEvent::ToolExecutionStart { .. } => "tool_execution_start",
 			AgentEvent::ToolExecutionEnd { .. } => "tool_execution_end",
+			AgentEvent::OwnToolStart { .. } => "own_tool_start",
+			AgentEvent::OwnToolEnd { .. } => "own_tool_end",
 			AgentEvent::TurnEnd => "turn_end",
 			AgentEvent::AgentEnd { .. } => "agent_end",
 		}
@@ -520,5 +663,45 @@ mod tests {
 		});
 		let u = &messages[0]["usage"];
 		assert_eq!((u["input"].as_f64(), u["cacheRead"].as_f64(), u["cacheWrite"].as_f64(), u["output"].as_f64()), (Some(150.0), Some(1_400.0), Some(650.0), Some(50.0)));
+	}
+
+	#[test]
+	fn own_tools_split_paragraphs_uniquify_ids_handle_parallel_out_of_order_and_abort() {
+		let history = vec![json!({ "role": "custom", "customType": "own-tool", "details": { "callId": "b1" } })];
+		let mut b = TranscriptBuilder::new(json!({}), collect_tool_call_ids(&history));
+		let mut events = Vec::new();
+		let mut emit = |e: AgentEvent| events.push(e);
+
+		b.delta("Paragraph 1.", &mut emit);
+		b.own_tool_start("b1", "Bash", &json!({ "command": "ls" }), &mut emit);
+		b.own_tool_start("r1", "Read", &json!({ "file_path": "a.rs" }), &mut emit);
+		// Out-of-order completion: r1 finishes before b1.
+		b.own_tool_end("r1", Some(Json::Str("fn main() {}".into())), false, &mut emit);
+		b.own_tool_end("b1", Some(Json::Str("Cargo.toml".into())), false, &mut emit);
+		b.delta("Paragraph 2.", &mut emit);
+		b.usage(Usage { input: 200, cached: 100, written: 0, output: 20 });
+		b.finish(&End::Completed, &mut emit);
+
+		let msgs = b.messages();
+		assert_eq!(msgs.len(), 4, "P1, own-tool(b1), own-tool(r1), P2: {msgs:?}");
+		assert_eq!(msgs[0]["content"][0]["text"], json!("Paragraph 1."));
+		assert_eq!(msgs[1]["customType"], json!(OWN_TOOL_MARKER));
+		assert_eq!(msgs[1]["details"]["callId"], json!("b1~2"));
+		assert_eq!(msgs[1]["details"]["output"], json!("Cargo.toml"));
+		assert_eq!(msgs[2]["details"]["callId"], json!("r1"));
+		assert_eq!(msgs[2]["details"]["output"], json!("fn main() {}"));
+		assert_eq!(msgs[3]["content"][0]["text"], json!("Paragraph 2."));
+
+		// Aborted turn finalizes pending own tools as errored and preserves Codex usage after OwnTool.
+		let (_, aborted) = played(|b, emit| {
+			b.delta("Before command.", emit);
+			b.own_tool_start("c1", "Bash", &json!({ "command": "sleep 60" }), emit);
+			b.usage(Usage { input: 500, cached: 400, written: 0, output: 10 });
+			b.finish(&End::Interrupted, emit);
+		});
+		assert_eq!(aborted[1]["customType"], json!(OWN_TOOL_MARKER));
+		assert_eq!(aborted[1]["details"]["isError"], json!(true));
+		assert_eq!(aborted[1]["details"]["output"], json!("Stopped"));
+		assert!(aborted.iter().any(|m| Role::Assistant.is(m) && m["usage"]["output"].as_f64() == Some(10.0)));
 	}
 }

@@ -2,7 +2,6 @@
 //! reconciliation for `LessonPage`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -266,23 +265,33 @@ impl LessonPage {
 	}
 
 	/// Rebuilds the reading column from `items`, reusing unchanged `TeacherText` entities so
-	/// selections, Find highlights, parsed math, and subscriptions survive reloads. Gives the places
-	/// of the blocks the record gained, at its end: the live passage below it is none of its own.
-	pub(super) fn rebuild_blocks(&mut self, items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SharedString>, running: bool, cx: &mut Context<Self>) -> Range<usize> {
-		let streamed = self.stream_passage.as_ref().map(|(text, _)| text.entity_id());
-		let live_stream_id = running.then_some(streamed).flatten();
-		let known = self.blocks.len() - usize::from(matches!(self.blocks.last(), Some(Block::Passage { text, .. }) if Some(text.entity_id()) == streamed));
-		let gained = known..items.len().max(known);
+	/// selections, Find highlights, parsed math, and subscriptions survive reloads. Returns the
+	/// indices of newly gained blocks (excluding live `ToolGroup`s already shown before settle).
+	pub(crate) fn rebuild_blocks(&mut self, items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SharedString>, running: bool, cx: &mut Context<Self>) -> Vec<usize> {
+		let mut old_blocks = std::mem::take(Rc::make_mut(&mut self.blocks));
+		let prev_len = old_blocks.len();
+		let live_tail = self.live_blocks_start.take().map_or_else(Vec::new, |start| old_blocks.split_off(start.min(old_blocks.len())));
+		let known = old_blocks.len();
+		let shown_live_groups: HashSet<SharedString> = live_tail
+			.iter()
+			.filter_map(|b| match b {
+				Block::ToolGroup(group) => Some(group.first_call_id.clone()),
+				_ => None,
+			})
+			.collect();
 		let mut reusable: HashMap<String, VecDeque<Entity<TeacherText>>> = HashMap::new();
-		for block in std::mem::take(Rc::make_mut(&mut self.blocks)) {
-			if let Block::Passage { text, .. } = block
-				&& Some(text.entity_id()) != live_stream_id
-			{
+		let pool = if running {
+			old_blocks.into_iter().chain(Vec::new())
+		} else {
+			old_blocks.into_iter().chain(live_tail.clone())
+		};
+		for block in pool {
+			if let Block::Passage { text, .. } = block {
 				let written = text.read(cx).written().to_owned();
 				reusable.entry(written).or_default().push_back(text);
 			}
 		}
-		let mut next_blocks = Vec::with_capacity(items.len() + 1);
+		let mut next_blocks = Vec::with_capacity(items.len() + live_tail.len() + 1);
 		let mut added_passage = false;
 		let mut passage_idx: usize = 0;
 		for item in items {
@@ -307,13 +316,18 @@ impl LessonPage {
 				RecordItem::Figure(figure) => next_blocks.push(Block::Figure(figure)),
 				RecordItem::Visual(visual) => next_blocks.push(Block::Visual(visual)),
 				RecordItem::Demo(demo) => next_blocks.push(Block::Demo(demo)),
+				RecordItem::ToolGroup(group) => next_blocks.push(Block::ToolGroup(group)),
 			}
 		}
-		if running && let Some((passage, _)) = &self.stream_passage {
-			next_blocks.push(Block::Passage { label: None, text: passage.clone() });
+		let persisted_len = next_blocks.len();
+		let gained: Vec<usize> = (known..persisted_len)
+			.filter(|&ix| !matches!(&next_blocks[ix], Block::ToolGroup(group) if shown_live_groups.contains(&group.first_call_id)))
+			.collect();
+		if running && !live_tail.is_empty() {
+			self.live_blocks_start = Some(persisted_len);
+			next_blocks.extend(live_tail);
 		}
 		// Find's places are counted by block, in every block's words, so a block more or less counts them again.
-		let counted = self.blocks.len();
 		self.blocks = Rc::new(next_blocks);
 		self.moves.arrivals.trim(self.blocks.len());
 		self.sync_played_verdicts(!self.record_loaded, cx);
@@ -328,7 +342,7 @@ impl LessonPage {
 			.collect();
 		self._opened.retain(|id, _| live_passages.contains(id));
 		let removed_passage = reusable.values().any(|q| !q.is_empty());
-		if (added_passage || removed_passage || self.blocks.len() != counted) && self.find.is_some() {
+		if (added_passage || removed_passage || self.blocks.len() != prev_len) && self.find.is_some() {
 			self.refresh_find(cx);
 		}
 		gained
@@ -358,6 +372,11 @@ impl LessonPage {
 		if self.stream_chat.as_ref() == Some(&chat_id) {
 			return;
 		}
+		// Clear stale live blocks before replaying the newly attached stream's wire log.
+		if let Some(start) = self.live_blocks_start.take() {
+			Rc::make_mut(&mut self.blocks).truncate(start);
+		}
+		self.stream_passage = None;
 		self.stream_chat = Some(chat_id.clone());
 		self._stream = LiveTurnStream::attach(
 			app,
@@ -390,6 +409,14 @@ impl LessonPage {
 				}
 				true
 			}
+			TurnStreamEvent::TextEnd => {
+				// Flush buffered text first so a late timer never re-arms the caret after finish().
+				self.flush_stream_buffer(cx);
+				if let Some((passage, _)) = &self.stream_passage {
+					passage.update(cx, TeacherText::finish);
+				}
+				true
+			}
 			TurnStreamEvent::MessageEnd(full) => {
 				if !full.is_empty() {
 					self.stream_buffered = None;
@@ -398,6 +425,14 @@ impl LessonPage {
 					self.apply_stream_text(&full, cx);
 				}
 				self.finish_stream_passage(cx);
+				true
+			}
+			TurnStreamEvent::ToolStart(call) => {
+				self.handle_tool_start(call, cx);
+				true
+			}
+			TurnStreamEvent::ToolEnd { call_id, is_error, output_preview, output_trimmed, .. } => {
+				self.handle_tool_end(&call_id, is_error, output_preview, output_trimmed, cx);
 				true
 			}
 			TurnStreamEvent::Error(why) => {
@@ -482,15 +517,23 @@ impl LessonPage {
 			}
 			PassageStep::Replaced(fresh) => {
 				let blocks = Rc::make_mut(&mut self.blocks);
-				if let Some(Block::Passage { text, .. }) = blocks.last_mut() {
+				if self.live_blocks_start.is_some_and(|start| start < blocks.len())
+					&& let Some(Block::Passage { text, .. }) = blocks.last_mut()
+				{
 					*text = fresh;
 				} else {
+					if self.live_blocks_start.is_none() {
+						self.live_blocks_start = Some(blocks.len());
+					}
 					blocks.push(Block::Passage { label: None, text: fresh });
 				}
 				self.refresh_find(cx);
 				cx.notify();
 			}
 			PassageStep::Created(passage) => {
+				if self.live_blocks_start.is_none() {
+					self.live_blocks_start = Some(self.blocks.len());
+				}
 				self.push_block(Block::Passage { label: None, text: passage }, cx);
 				cx.notify();
 			}
@@ -578,41 +621,5 @@ impl LessonPage {
 		self.sync_writing_box(cx);
 		self.tell_frame_work(cx);
 		cx.notify();
-	}
-
-	/// Stops a background helper job running for this lesson from the inline status row.
-	pub(crate) fn stop_background_job(&mut self, job_id: SharedString, cx: &mut Context<Self>) {
-		if self.stopping_jobs.contains(&job_id) {
-			return;
-		}
-		let Some(app) = self.app.clone() else {
-			if let Some(work) = &mut self.work {
-				work.jobs.retain(|job| job.id != job_id);
-				if !work.turn_live && work.approvals.is_empty() && work.jobs.is_empty() {
-					self.work = None;
-				}
-			}
-			self.tell_frame_work(cx);
-			cx.notify();
-			return;
-		};
-		let Some(chat_id) = self.chat_id.clone() else { return };
-		self.stopping_jobs.insert(job_id.clone());
-		cx.notify();
-		let id = job_id.to_string();
-		crate::bridge::read(
-			cx,
-			"stop background job",
-			move || gs_services::jobs::abort_job(&app, &id),
-			move |page, result, cx| {
-				page.stopping_jobs.remove(&job_id);
-				if let Err(why) = result {
-					eprintln!("[lesson] couldn't stop background job {job_id}: {why}");
-				}
-				page.reload_work(chat_id, cx);
-				cx.notify();
-			},
-		)
-		.detach();
 	}
 }

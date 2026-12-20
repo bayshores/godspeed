@@ -2,21 +2,56 @@
 //! citations, its dialogs, the right column's plan snapshot and how the reading column moves. Pure.
 
 use std::cell::Cell;
-use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::SharedString;
+use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson_next::NextKey;
 use crate::derive::lesson::Verdict;
 use crate::kit::lesson::review::FromEarlierRow;
 use crate::motion::moment::Moment;
 use crate::motion::scroll::{Follow, Glide};
-use crate::records::lesson::{PendingQuestion, StepJump};
-use crate::records::lesson_items::AnsweredRecord;
+use crate::records::lesson::{ApprovalItem, BackgroundJob, PendingQuestion, StepJump};
+use crate::records::lesson_items::{AnsweredRecord, FigureData};
 use crate::records::lesson_sheets::ProblemListItem;
 use crate::view_state::OpenRightFile;
 use crate::writing::TypedMath;
+
+/// What the wait shows while the teacher or a background helper works.
+#[derive(Clone)]
+pub(crate) struct Work {
+	/// True while a main teacher turn is running; false when only background jobs or their approvals wait.
+	pub(crate) turn_live: bool,
+	pub(crate) cause: TurnCause,
+	pub(crate) number: Option<usize>,
+	pub(crate) opened: Moment,
+	pub(crate) writing: Option<Moment>,
+	pub(crate) approvals: Vec<ApprovalItem>,
+	pub(crate) reading: Option<FigureData>,
+	pub(crate) jobs: Vec<BackgroundJob>,
+}
+
+impl Work {
+	/// Whether the page waits on it: a turn runs, or a request waits for its answer.
+	pub(crate) fn is_waited_for(&self) -> bool {
+		self.turn_live || !self.approvals.is_empty()
+	}
+}
+
+/// What the enlarged view over the lesson shows: a diagram by its Mermaid source, a figure the
+/// teacher drew by its SVG and the space color it is inked in, a printed problem page, or the plan.
+#[derive(Clone)]
+pub(crate) enum Enlarged {
+	Diagram(SharedString),
+	Figure(SharedString, gpui_kit::Hsla),
+	/// The open problem's printed page, drawn as the page shows it (as printed or in the look's ink).
+	Page(std::sync::Arc<[u8]>),
+	/// The lesson's plan as a map, drawn from the page's plan so it changes as the learner answers.
+	Plan,
+	/// The open problem, from the plan bar of a chat with no right column.
+	Problem,
+}
 
 /// A waiting question in Your turn: its question and options, the learner's pick(s), how sure they
 /// are, keyboard walking state, and once sent the answer and when the verdict arrived.
@@ -202,9 +237,9 @@ pub(crate) struct Arrivals(Vec<(usize, Moment)>);
 
 impl Arrivals {
 	/// The blocks at `places` came, and rise from `when`.
-	pub(crate) fn came(&mut self, places: Range<usize>, when: Moment) {
+	pub(crate) fn came(&mut self, places: impl IntoIterator<Item = usize>, when: Moment) {
 		self.0.retain(|(_, at)| at.after(RISE_KEPT) > when);
-		self.0.extend(places.map(|place| (place, when)));
+		self.0.extend(places.into_iter().map(|place| (place, when)));
 	}
 
 	/// The column holds `len` blocks now: an arrival past them went with its block.

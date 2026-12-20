@@ -8,39 +8,39 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::component::input::{InputEvent, TextareaState};
-use gpui_kit::{App, AppContext as _, Context, Entity, EntityId, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui_kit::component::input::TextareaState;
+use gpui_kit::{App, Context, Entity, EntityId, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::ideas::IdeaPick;
-use gs_core::session::turn_cause::TurnCause;
 
 use super::activity::Doing;
 use super::lesson_approvals::ApprovalUi;
 use super::lesson_move_offer::MoveOfferUi;
+use super::lesson_drafts::LessonEditors;
 use super::lesson_find::{Find, Reveal};
 pub(crate) use super::lesson_find::shown_words;
 use super::lesson_homework::LessonHomework;
 use super::lesson_next::derive_waits;
 use super::lesson_turns::Failed;
 pub(crate) use super::lesson_panels::LessonPanels;
-pub(crate) use super::lesson_state::{Answer, AnsweredBlock, Arrivals, Asking, CitationOpened, ColumnMoves, HoveredCitation, LessonPlanSnapshot, Waits};
+pub(crate) use super::lesson_state::{Answer, AnsweredBlock, Arrivals, Asking, CitationOpened, ColumnMoves, Enlarged, HoveredCitation, LessonPlanSnapshot, Waits, Work};
 use crate::derive::ideas::IdeaFacts;
 use crate::derive::learner_files::LearnerFile;
 use crate::frame::Frame;
 use crate::kit::dialog::Open;
-use crate::kit::lesson::code_question::{CodeEditorBox, CodeEvent};
+use crate::kit::lesson::code_question::CodeEditorBox;
 use crate::kit::pan_zoom::FitView;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::agent_models::AgentModels;
 use crate::records::feed::Feed;
-use crate::records::lesson::{ApprovalItem, BackgroundJob, KeptItem, LessonLoad, LessonRecord, StepJump};
-use crate::records::lesson_items::{ConcludedRecord, FigureData};
+use crate::records::lesson::{KeptItem, LessonLoad, LessonRecord, StepJump};
+use crate::records::lesson_items::{ConcludedRecord, FigureData, ToolGroupRecord};
 use crate::records::lesson_start::FirstLine;
 use crate::records::lesson_sheets::VisualFigure;
 use crate::records::plugins_runtime::DemoArtifact;
 use crate::view_state::{LessonDraft, ViewState, dock_key};
-use crate::writing::{BoxEvent, MathBand, WritingBox};
+use crate::writing::{MathBand, WritingBox};
 
 /// What sits in the reading column, in order.
 #[derive(Clone)]
@@ -58,27 +58,8 @@ pub(crate) enum Block {
 	Thinking { id: SharedString, text: SharedString },
 	/// The next topic's title above its opener.
 	UpNext { title: SharedString },
-}
-
-/// What the wait shows while the teacher or a background helper works.
-#[derive(Clone)]
-pub(crate) struct Work {
-	/// True while a main teacher turn is running; false when only background jobs or their approvals wait.
-	pub(crate) turn_live: bool,
-	pub(crate) cause: TurnCause,
-	pub(crate) number: Option<usize>,
-	pub(crate) opened: Moment,
-	pub(crate) writing: Option<Moment>,
-	pub(crate) approvals: Vec<ApprovalItem>,
-	pub(crate) reading: Option<FigureData>,
-	pub(crate) jobs: Vec<BackgroundJob>,
-}
-
-impl Work {
-	/// Whether the page waits on it: a turn runs, or a request waits for its answer.
-	pub(crate) fn is_waited_for(&self) -> bool {
-		self.turn_live || !self.approvals.is_empty()
-	}
+	/// One or more consecutive inline tool calls grouped right where they ran.
+	ToolGroup(ToolGroupRecord),
 }
 
 pub(crate) struct LessonPage {
@@ -156,6 +137,11 @@ pub(crate) struct LessonPage {
 	/// The diagram or figure shown large over the lesson, kept here so a reload never closes it.
 	pub(crate) enlarged: Option<(Enlarged, Open, Entity<FitView>)>,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
+	/// Starting index in `self.blocks` of the active turn's live tail (passages + inline tool
+	/// groups), preserved across mid-turn `RecordChanged` reloads without duplicating blocks.
+	pub(super) live_blocks_start: Option<usize>,
+	/// Moments when inline tool rows were toggled, so `check_gliding` suppresses false `scrolled_up`.
+	pub(crate) tool_toggle_moments: HashMap<SharedString, Moment>,
 	pub(super) stream_chat: Option<SharedString>,
 	pub(super) stream_buffered: Option<String>,
 	pub(super) stream_last_flush: Option<Instant>,
@@ -176,31 +162,7 @@ pub(crate) struct LessonPage {
 
 impl LessonPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, feed: Entity<Feed>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		let writing = cx.new(|cx| WritingBox::new(window, cx));
-		let _writing = cx.subscribe(&writing, |page, _, event: &BoxEvent, cx| match event {
-			BoxEvent::Changed => {
-				page.sync_writing_box(cx);
-				page.persist_draft(cx);
-				cx.notify();
-			}
-			BoxEvent::Enter => page.enter(cx),
-		});
-		let written_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Your answer").auto_grow(3, 8).submit_on_enter(false));
-		let _written_input = cx.subscribe(&written_input, |page, _, event: &InputEvent, cx| {
-			if matches!(event, InputEvent::Change) {
-				page.persist_draft(cx);
-				cx.notify();
-			}
-		});
-		let written_math = cx.new(|cx| MathBand::new(&written_input, cx));
-		let _written_math = cx.observe(&written_math, |_, _, cx| cx.notify());
-		let code_editor = cx.new(|cx| CodeEditorBox::new(window, cx));
-		// Its one event is a change.
-		let _code_editor = cx.subscribe(&code_editor, |page, _, _: &CodeEvent, cx| {
-			page.sync_writing_box(cx);
-			page.persist_draft(cx);
-			cx.notify();
-		});
+		let LessonEditors { writing, written_input, written_math, code_editor, subs: [_writing, _written_input, _written_math, _code_editor] } = LessonEditors::new(window, cx);
 		Self {
 			frame,
 			feed,
@@ -260,6 +222,8 @@ impl LessonPage {
 			stopping_jobs: HashSet::new(),
 			enlarged: None,
 			stream_passage: None,
+			live_blocks_start: None,
+			tool_toggle_moments: HashMap::new(),
 			stream_chat: None,
 			stream_buffered: None,
 			stream_last_flush: None,
@@ -398,6 +362,8 @@ impl LessonPage {
 		self.stream_last_flush = None;
 		self.stream_flush_pending = false;
 		self.stream_passage = None;
+		self.live_blocks_start = None;
+		self.tool_toggle_moments.clear();
 		self.stream_chat = None;
 		self.reading_file_id = None;
 		self.hovered_citation = None;
@@ -457,6 +423,8 @@ impl LessonPage {
 		self.stopping_jobs.clear();
 		self.enlarged = None;
 		self.stream_passage = None;
+		self.live_blocks_start = None;
+		self.tool_toggle_moments.clear();
 		self.stream_chat = None;
 		self.stream_buffered = None;
 		self.stream_last_flush = None;
@@ -601,20 +569,6 @@ impl LessonPage {
 			});
 		}
 	}
-}
-
-/// What the enlarged view over the lesson shows: a diagram by its Mermaid source, a figure the
-/// teacher drew by its SVG and the space color it is inked in, a printed problem page, or the plan.
-#[derive(Clone)]
-pub(crate) enum Enlarged {
-	Diagram(SharedString),
-	Figure(SharedString, gpui_kit::Hsla),
-	/// The open problem's printed page, drawn as the page shows it (as printed or in the look's ink).
-	Page(std::sync::Arc<[u8]>),
-	/// The lesson's plan as a map, drawn from the page's plan so it changes as the learner answers.
-	Plan,
-	/// The open problem, from the plan bar of a chat with no right column.
-	Problem,
 }
 
 /// What the look draws the lesson page from.

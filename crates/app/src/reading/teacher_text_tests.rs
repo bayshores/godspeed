@@ -289,6 +289,41 @@ fn a_streamed_reply_shows_its_letters_one_after_another_and_its_last_word_once_w
 	assert_eq!(cx.update(|cx| headless::frame_flags(window, cx)).1, 0, "the window asks for frames once every letter shows");
 }
 
+#[test]
+fn a_streamed_paragraph_ending_in_whitespace_or_blank_line_releases_its_last_word() {
+	const PARA: &str = "Finished paragraph.\n\n";
+	let mut cx = headless::context();
+	let (window, _, _) = open(&mut cx, PARA, 720.);
+	let whole = headless::picture(&mut cx, window, "para-whole");
+	cx.update_window(window, |_, window, _| window.remove_window()).unwrap();
+
+	let column = ScrollHandle::new();
+	let (window, view) = headless::open(&mut cx, size(px(720.), px(120.)), move |_, cx| {
+		let text = cx.new(|cx| TeacherText::streaming("", None, cx));
+		cx.new(|_| Column { scroll: column, text })
+	});
+	settle(&mut cx, window);
+	let teacher = cx.update(|cx| view.read(cx).text.clone());
+	cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(PARA, cx)));
+	cx.run_until_parked();
+	for _ in 0..120 {
+		next_frame(&mut cx, window);
+	}
+	// Even while still streaming (`writing == true`), "paragraph." is NOT held back behind the caret
+	// because CommonMark's trailing `\n\n` completed the word in source.
+	let streaming = headless::picture(&mut cx, window, "para-streaming");
+	cx.update(|cx| teacher.update(cx, TeacherText::finish));
+	for _ in 0..120 {
+		next_frame(&mut cx, window);
+	}
+	let finished = headless::picture(&mut cx, window, "para-finished");
+	assert_eq!(differ(&finished, &whole), None, "finished paragraph matches whole");
+	// The only difference between streaming and finished is at most the 2px caret, NOT the 60+ px word "paragraph.".
+	if let Some((width, _)) = differ(&streaming, &finished) {
+		assert!(width < 12., "last word 'paragraph.' was held back behind caret (diff width {width}px)");
+	}
+}
+
 /// The first and last row of `picture` whose pixel in the column at `x` is `tone`.
 fn rows_in(picture: &headless::Picture, x: gpui_kit::Pixels, tone: gpui_kit::Rgba) -> Option<(u32, u32)> {
 	let column = (f32::from(x) * picture.scale).round() as u32;

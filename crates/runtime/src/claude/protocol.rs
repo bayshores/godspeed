@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use gs_json::{Json, json};
 
-use crate::event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict, token_count};
+use crate::event::{Ask, End, OWN_TOOL_OUTPUT_MAX, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict, cap_utf8, token_count};
 use crate::models::{Model, OWN_DEFAULT, default_name};
 use crate::session::SessionSpec;
 
@@ -202,13 +202,95 @@ pub(crate) struct Reading {
 	own: HashMap<String, (String, Json)>,
 	/// The model call under way: what it read, until its output count arrives.
 	call: Option<Usage>,
+	/// An open streaming text block: `Some(Some(index))` when its SSE block index is known,
+	/// `Some(None)` when opened by a delta with no index.
+	open_text_block: Option<Option<i64>>,
 	/// godspeed asked the turn to stop.
 	pub interrupting: bool,
+}
+
+/// Extracts bounded text output from a Claude `tool_result` block's `content` field, handling both
+/// plain strings and arrays of `{type: "text" | "image"}` blocks while stripping base64 payloads.
+fn extract_tool_result_output(content: &Json) -> Option<Json> {
+	let text = match content {
+		Json::Str(s) => s.clone(),
+		Json::Arr(items) => {
+			let mut parts = Vec::new();
+			for item in items {
+				match item["type"].as_str() {
+					Some("text") => {
+						let chunk = item["text"].str_or_empty();
+						if !chunk.is_empty() {
+							parts.push(chunk.to_owned());
+						}
+					}
+					Some("image") => parts.push("[image]".to_owned()),
+					_ => {}
+				}
+			}
+			parts.join("\n")
+		}
+		_ => return None,
+	};
+	if text.is_empty() {
+		return None;
+	}
+	Some(Json::Str(cap_utf8(&text, OWN_TOOL_OUTPUT_MAX)))
+}
+
+fn close_open_text(reading: &mut Reading, events: &mut Vec<SessionEvent>) {
+	if reading.open_text_block.take().is_some() {
+		events.push(SessionEvent::TextBlockEnd);
+	}
 }
 
 /// The godspeed tool a Claude Code tool name names (`mcp__godspeed__quiz` is quiz).
 fn godspeed_tool(name: &str) -> Option<&str> {
 	name.strip_prefix("mcp__")?.strip_prefix(TOOL_SERVER)?.strip_prefix("__")
+}
+
+fn read_stream_event(event: &Json, reading: &mut Reading, events: &mut Vec<SessionEvent>) {
+	match event["type"].as_str() {
+		Some("content_block_start") => {
+			if event["content_block"]["type"].as_str() == Some("text") {
+				reading.open_text_block = Some(event["index"].as_i64());
+			} else {
+				close_open_text(reading, events);
+			}
+		}
+		Some("content_block_delta") if event["delta"]["type"].as_str() == Some("text_delta") => {
+			if reading.open_text_block.is_none() {
+				reading.open_text_block = Some(event["index"].as_i64());
+			}
+			events.push(SessionEvent::TextDelta(event["delta"]["text"].str_or_empty().to_owned()));
+		}
+		Some("content_block_stop") => {
+			let stop_index = event["index"].as_i64();
+			let matches_open = match reading.open_text_block {
+				Some(None) => true,
+				Some(Some(expected)) => stop_index.is_none() || stop_index == Some(expected),
+				None => false,
+			};
+			if matches_open {
+				close_open_text(reading, events);
+			}
+		}
+		Some("message_start") => {
+			let usage = &event["message"]["usage"];
+			let cached = token_count(&usage["cache_read_input_tokens"]);
+			let written = token_count(&usage["cache_creation_input_tokens"]);
+			reading.call = Some(Usage { input: token_count(&usage["input_tokens"]) + written + cached, cached, written, output: 0 });
+		}
+		Some("message_delta") => {
+			close_open_text(reading, events);
+			if let Some(mut usage) = reading.call.take() {
+				usage.output = token_count(&event["usage"]["output_tokens"]);
+				events.push(SessionEvent::Usage(usage));
+			}
+		}
+		Some("message_stop") => close_open_text(reading, events),
+		_ => {}
+	}
 }
 
 /// The events one SDK message makes, and the turn's end when it is the result. Messages from a
@@ -219,36 +301,21 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 		return (events, None);
 	}
 	match message["type"].as_str() {
-		Some("stream_event") => {
-			let event = &message["event"];
-			match event["type"].as_str() {
-				Some("content_block_delta") if event["delta"]["type"].as_str() == Some("text_delta") => events.push(SessionEvent::TextDelta(event["delta"]["text"].str_or_empty().to_owned())),
-				Some("message_start") => {
-					let usage = &event["message"]["usage"];
-					let cached = token_count(&usage["cache_read_input_tokens"]);
-					let written = token_count(&usage["cache_creation_input_tokens"]);
-					reading.call = Some(Usage { input: token_count(&usage["input_tokens"]) + written + cached, cached, written, output: 0 });
-				}
-				Some("message_delta") => {
-					if let Some(mut usage) = reading.call.take() {
-						usage.output = token_count(&event["usage"]["output_tokens"]);
-						events.push(SessionEvent::Usage(usage));
-					}
-				}
-				_ => {}
-			}
-		}
+		Some("stream_event") => read_stream_event(&message["event"], reading, &mut events),
 		Some("assistant") => {
 			let mut calls = Vec::new();
 			for block in message["message"]["content"].items() {
 				let (id, name, input) = (block["id"].str_or_empty().to_owned(), block["name"].str_or_empty(), block["input"].clone());
 				match block["type"].as_str() {
-					Some("text") if !block["text"].str_or_empty().is_empty() => events.push(SessionEvent::TextDone(block["text"].str_or_empty().to_owned())),
+					Some("text") if !block["text"].str_or_empty().is_empty() => {
+						reading.open_text_block = None;
+						events.push(SessionEvent::TextDone(block["text"].str_or_empty().to_owned()));
+					}
 					Some("tool_use") => match godspeed_tool(name) {
 						Some(name) => calls.push(ToolCall { id, name: name.to_owned(), args: input }),
 						None => {
 							reading.own.insert(id.clone(), (name.to_owned(), input.clone()));
-							events.push(SessionEvent::OwnTool { id, name: name.to_owned(), input, done: false });
+							events.push(SessionEvent::OwnTool { id, name: name.to_owned(), input, done: false, output: None, is_error: false });
 						}
 					},
 					_ => {}
@@ -263,12 +330,15 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 				if block["type"].as_str() == Some("tool_result")
 					&& let Some((id, (name, input))) = reading.own.remove_entry(block["tool_use_id"].str_or_empty())
 				{
-					events.push(SessionEvent::OwnTool { id, name, input, done: true });
+					let output = extract_tool_result_output(&block["content"]);
+					let is_error = block["is_error"].truthy();
+					events.push(SessionEvent::OwnTool { id, name, input, done: true, output, is_error });
 				}
 			}
 		}
 		Some("system") if message["subtype"].as_str() == Some("compact_boundary") => events.push(SessionEvent::Compacted),
 		Some("result") => {
+			reading.open_text_block = None;
 			let subtype = message["subtype"].as_str().unwrap_or("no result");
 			let errors = message["errors"].strs().join("; ");
 			let why = if errors.is_empty() { format!("the turn ended with {subtype}") } else { errors };
@@ -322,6 +392,77 @@ mod tests {
 		match &events[0] {
 			SessionEvent::Usage(usage) => assert_eq!(*usage, Usage { input: 32_345, cached: 20_000, written: 12_340, output: 77 }),
 			other => panic!("expected Usage event, got {other:?}"),
+		}
+	}
+
+	#[test]
+	fn text_block_end_fires_on_stop_non_text_start_and_message_delta_without_duplicating_text_done() {
+		let mut reading = Reading::default();
+		let start_text = json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } } });
+		let delta = json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Hello." } } });
+		let stop_text = json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "content_block_stop", "index": 0 } });
+		let start_tool = json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "content_block_start", "index": 1, "content_block": { "type": "tool_use", "id": "t1", "name": "mcp__godspeed__update_space" } } });
+		let stop_tool = json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "content_block_stop", "index": 1 } });
+
+		assert!(read_sdk(&start_text, &mut reading).0.is_empty());
+		assert!(matches!(read_sdk(&delta, &mut reading).0.as_slice(), [SessionEvent::TextDelta(t)] if t == "Hello."));
+		assert!(matches!(read_sdk(&stop_text, &mut reading).0.as_slice(), [SessionEvent::TextBlockEnd]));
+		// Non-text block start/stop does not emit another TextBlockEnd.
+		assert!(read_sdk(&start_tool, &mut reading).0.is_empty());
+		assert!(read_sdk(&stop_tool, &mut reading).0.is_empty());
+
+		// Omitted content_block_start: text_delta alone opens the block, non-text start closes it.
+		assert!(matches!(read_sdk(&delta, &mut reading).0.as_slice(), [SessionEvent::TextDelta(_)]));
+		assert!(matches!(read_sdk(&start_tool, &mut reading).0.as_slice(), [SessionEvent::TextBlockEnd]));
+
+		// message_delta closes an open text block if content_block_stop never arrived.
+		assert!(matches!(read_sdk(&delta, &mut reading).0.as_slice(), [SessionEvent::TextDelta(_)]));
+		let msg_delta = json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_delta", "usage": { "output_tokens": 5 } } });
+		assert!(matches!(read_sdk(&msg_delta, &mut reading).0.as_slice(), [SessionEvent::TextBlockEnd]));
+	}
+
+	#[test]
+	fn own_tool_result_extracts_string_and_array_content_strips_images_and_caps_at_16kib() {
+		let mut reading = Reading::default();
+		let start = json!({
+			"type": "assistant",
+			"parent_tool_use_id": null,
+			"message": { "content": [
+				{ "type": "tool_use", "id": "b1", "name": "Bash", "input": { "command": "ls" } },
+				{ "type": "tool_use", "id": "b2", "name": "Read", "input": { "file_path": "a.png" } }
+			] }
+		});
+		let (started, _) = read_sdk(&start, &mut reading);
+		assert_eq!(started.len(), 2);
+
+		let big = "x".repeat(OWN_TOOL_OUTPUT_MAX + 500);
+		let user = json!({
+			"type": "user",
+			"parent_tool_use_id": null,
+			"message": { "content": [
+				{ "type": "tool_result", "tool_use_id": "b1", "content": big, "is_error": true },
+				{ "type": "tool_result", "tool_use_id": "b2", "content": [
+					{ "type": "text", "text": "caption" },
+					{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AAAA" } }
+				], "is_error": false }
+			] }
+		});
+		let (done, _) = read_sdk(&user, &mut reading);
+		assert_eq!(done.len(), 2);
+		match &done[0] {
+			SessionEvent::OwnTool { id, done: true, output: Some(Json::Str(s)), is_error: true, .. } => {
+				assert_eq!(id, "b1");
+				assert_eq!(s.len(), OWN_TOOL_OUTPUT_MAX);
+			}
+			other => panic!("unexpected first own tool result: {other:?}"),
+		}
+		match &done[1] {
+			SessionEvent::OwnTool { id, done: true, output: Some(Json::Str(s)), is_error: false, .. } => {
+				assert_eq!(id, "b2");
+				assert_eq!(s, "caption\n[image]");
+				assert!(!s.contains("AAAA"));
+			}
+			other => panic!("unexpected second own tool result: {other:?}"),
 		}
 	}
 }
