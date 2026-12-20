@@ -369,3 +369,82 @@ fn single_step_hides_controls_short_plan_has_no_dead_click_and_keyboard_steps_wo
 	assert_eq!(cx.update(|cx| frame.read(cx).view_state().plan_card_size()), PlanCardSize::new(false, 2));
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "keyboard/double-click plan resize asked frames at rest");
 }
+
+/// Fast click (press + release before a paint) never sticks in `Dragging`, dragging up on
+/// `1440x620` keeps `ow-right:plan-map-room` `Presence` alive so the newly revealed inline map
+/// glides open across frames, and re-grabbing mid-settle starts from the live settling height.
+#[test]
+fn fast_click_never_sticks_drag_preserves_inline_map_presence_and_mid_settle_regrab_has_no_jump() {
+	// 1. Fast press + release without an intervening render frame must exit `Dragging` cleanly.
+	let (mut cx, window, _frame, _page) = open_plan(1440., 900., ten_step_branching_plan(), false);
+	let at = bounds_of(&mut cx, window, ctl("lesson", "plan-resize")).expect("handle").center();
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }), cx);
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert!(bounds_of(&mut cx, window, reg("lesson:plan-4-cell")).is_some(), "fast click left Plan card stuck in DragAperture");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "fast click asked frames at rest");
+
+	// 2. Dragging up on `1440x620` keeps `ow-right:plan-map-room` `Presence` alive so on release
+	//    the newly revealed inline Plan map glides open over multiple frames rather than snapping.
+	let (mut cx, window, _frame, _page) = open_plan(1440., 620., ten_step_branching_plan(), false);
+	assert!(bounds_of(&mut cx, window, reg("ow-right:plan-map")).is_none(), "expanded 10-step hides inline map at 1440x620");
+	let start = bounds_of(&mut cx, window, ctl("lesson", "plan-resize")).expect("handle 620").center();
+	press(&mut cx, window, start);
+	for step in 1..=12 {
+		drag_to(&mut cx, window, point(start.x, start.y - px(step as f32 * 22.)));
+	}
+	assert!(bounds_of(&mut cx, window, reg("ow-right:plan-map")).is_none(), "inline map stayed frozen hidden during drag");
+	// Dispatch raw MouseUp without `settle` so we film the real 120 Hz Presence glide frame by frame.
+	let release_at = point(start.x, start.y - px(264.));
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: release_at, click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+	let mut map_heights = Vec::new();
+	for _ in 0..70 {
+		super::step_frame(&mut cx, window);
+		if let Some(b) = bounds_of(&mut cx, window, ElementId::Name("ow-right:plan-map-room".into())) {
+			map_heights.push(f32::from(b.size.height));
+		}
+	}
+	let full = *map_heights.last().expect("inline map appeared after drag release");
+	let intermediate = map_heights.iter().filter(|h| **h > 2. && **h < full - 4.).count();
+	assert!(intermediate >= 4, "inline map popped instead of gliding via Presence after drag release: {map_heights:.1?}");
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "inline map after drag release asked frames at rest");
+
+	// 3. Re-grabbing while `DragPhase::Settling` is in flight starts from live settling height,
+	//    never jumping back to stale pre-drag `idle_rows_h`.
+	let (mut cx, window, _frame, _page) = open_plan(1440., 900., ten_step_branching_plan(), false);
+	let start = bounds_of(&mut cx, window, ctl("lesson", "plan-resize")).expect("handle 900").center();
+	press(&mut cx, window, start);
+	for step in 1..=7 {
+		drag_to(&mut cx, window, point(start.x, start.y - px(step as f32 * 25.)));
+	}
+	let release_900 = point(start.x, start.y - px(175.));
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: release_900, click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+	// Step 2 frames into `Settling`, measure live card height, then grab the handle again.
+	super::step_frame(&mut cx, window);
+	super::step_frame(&mut cx, window);
+	let mid_settle_h = bounds_of(&mut cx, window, reg("ow-right:plan")).expect("card mid-settle").size.height;
+	let grab_at = bounds_of(&mut cx, window, ctl("lesson", "plan-resize")).expect("handle mid-settle").center();
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: grab_at, click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+	super::step_frame(&mut cx, window);
+	let on_regrab_h = bounds_of(&mut cx, window, reg("ow-right:plan")).expect("card on mid-settle regrab").size.height;
+	assert!(
+		(on_regrab_h - mid_settle_h).abs() < px(2.0),
+		"mid-settle regrab jumped from {mid_settle_h:?} to {on_regrab_h:?} (stale idle_rows_h)"
+	);
+	let_go(&mut cx, window, grab_at);
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "mid-settle regrab asked frames at rest");
+}

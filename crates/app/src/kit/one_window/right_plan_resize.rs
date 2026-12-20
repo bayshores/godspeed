@@ -8,13 +8,14 @@ use std::time::Duration;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-	AlignItems, AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, Element, ElementId, Entity, FlexDirection, GlobalElementId,
-	InspectorElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintTransform, Pixels, Style,
-	TestSupportExt as _, Window, canvas, div, fill, point, px, relative, size,
+	AlignItems, AnyElement, App, Bounds, ContentMask, CursorStyle, Element, ElementId, Entity, FlexDirection, GlobalElementId, InspectorElementId,
+	KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, PaintTransform, Pixels, Point, Style, TestSupportExt as _, Window, canvas, div, fill, point,
+	px, relative, size,
 };
 
 use crate::derive::plan_window::{PlanCardSize, PlanWindow, drag_aperture, drag_rows_from_heights, window_knots};
 use crate::kit::backdrop::{self, Drawn};
+use crate::kit::knob::{OnDrag, OnLost, follow_drag};
 use crate::kit::pixel::{DitherEdge, paint_panel_fade};
 use crate::kit::words::tip;
 use crate::kit::{ctl, focus};
@@ -32,10 +33,12 @@ pub(crate) type OnPlanSize = Rc<dyn Fn(PlanCardSize, &mut Window, &mut App)>;
 pub(super) const HANDLE_H: f32 = 14.;
 /// Vertical gap between consecutive step or homework rows inside the Plan card.
 pub(super) const ROW_GAP: f32 = 4.;
+/// Key for the single chat-scoped `PlanDragState` owner in the `chat:{id}` namespace.
+const DRAG_STATE_KEY: &str = "ow-right:plan-drag-state";
 
 /// Active phase of the Plan card's vertical resize interaction.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum DragPhase {
+enum DragPhase {
 	Idle,
 	Dragging {
 		start_pointer_y: f32,
@@ -54,17 +57,24 @@ pub(super) enum DragPhase {
 	},
 }
 
-/// Chat-scoped resize state held across frames for one Plan card.
+/// Chat-scoped resize state held across frames for one Plan card (the single owner of active
+/// drag state in the `chat:{id}` namespace).
 pub(super) struct PlanDragState {
-	pub(super) phase: DragPhase,
+	phase: DragPhase,
 	/// Measured `(top, bottom)` spans of all `total` rows relative to row 0's top.
-	pub(super) all_spans: Rc<RefCell<Vec<(f32, f32)>>>,
+	all_spans: Rc<RefCell<Vec<(f32, f32)>>>,
 	/// Measured height of the currently visible rows container while in `Idle`.
-	pub(super) idle_rows_h: Rc<Cell<Option<f32>>>,
+	idle_rows_h: Rc<Cell<Option<f32>>>,
+	/// Last drawn aperture height during `Dragging` or `Settling` so re-grabbing mid-settle starts
+	/// seamlessly from the live drawn height instead of stale `idle_rows_h`.
+	last_aperture_h: Option<f32>,
+	/// True for the single unmeasured `Idle` frame right after `DragAperture` hands off, so the
+	/// active row paints its `well` fill directly while `sliding("plan-lit")` re-measures.
+	handoff_lit: bool,
 	/// Incremented when `Settling` hands off to `Idle` so `listed` starts cleanly at rest.
-	pub(super) drag_gen: u64,
+	drag_gen: u64,
 	/// True once pointer movement during an active drag exceeded the click deadband.
-	pub(super) moved: bool,
+	moved: bool,
 	last_total: usize,
 	last_plan_size: PlanCardSize,
 }
@@ -75,6 +85,8 @@ impl Default for PlanDragState {
 			phase: DragPhase::Idle,
 			all_spans: Rc::new(RefCell::new(Vec::new())),
 			idle_rows_h: Rc::new(Cell::new(None)),
+			last_aperture_h: None,
+			handoff_lit: false,
 			drag_gen: 0,
 			moved: false,
 			last_total: 0,
@@ -83,35 +95,62 @@ impl Default for PlanDragState {
 	}
 }
 
+impl PlanDragState {
+	/// True while the learner is actively dragging the Plan card's bottom resize handle.
+	pub(super) fn is_dragging(&self) -> bool {
+		matches!(self.phase, DragPhase::Dragging { .. })
+	}
+}
+
+/// Returns the single chat-scoped `PlanDragState` entity in the active `chat:{id}` namespace.
+pub(super) fn plan_drag_state(window: &mut Window, cx: &mut App) -> Entity<PlanDragState> {
+	window.use_keyed_state(DRAG_STATE_KEY, cx, |_, _| PlanDragState::default())
+}
+
+/// True while the current chat's Plan card is actively being dragged (single source of truth for
+/// `lesson_workspace.rs` to freeze `RightHeight::PlanNeeded(None)`).
+pub(crate) fn plan_drag_active(window: &mut Window, cx: &mut App) -> bool {
+	plan_drag_state(window, cx).read(cx).is_dragging()
+}
+
+/// Resets any active or settling Plan card drag when switching away from the `Plan` tab.
+pub(crate) fn cancel_plan_drag(window: &mut Window, cx: &mut App) {
+	let state = plan_drag_state(window, cx);
+	if !matches!(state.read(cx).phase, DragPhase::Idle) {
+		state.update(cx, |s, _| {
+			s.phase = DragPhase::Idle;
+			s.last_aperture_h = None;
+			s.handoff_lit = false;
+			s.moved = false;
+		});
+	}
+}
+
 /// Current render mode resolved from `PlanDragState` for this frame.
 pub(super) enum RowsMode {
-	Idle { drag_gen: u64, idle_rows_h: Rc<Cell<Option<f32>>> },
+	Idle { drag_gen: u64, idle_rows_h: Rc<Cell<Option<f32>>>, handoff_lit: bool },
 	Aperture { aperture_h: f32, focus: usize, settled_view_y: Option<f32>, spans: Rc<RefCell<Vec<(f32, f32)>>>, dragging: bool },
 }
 
 /// Loads and advances `PlanDragState` for the current frame, resetting safely if `total` changes
 /// mid-drag, cancelling `Settling` on external toggles, and handing off `Settling -> Idle` at rest.
-pub(super) fn resolve_drag_mode(
-	total: usize,
-	plan_size: PlanCardSize,
-	plan_dragging: Option<&Entity<bool>>,
-	window: &mut Window,
-	cx: &mut App,
-) -> (Entity<PlanDragState>, RowsMode) {
-	let state = window.use_keyed_state("ow-right:plan-drag-state", cx, |_, _| PlanDragState::default());
+pub(super) fn resolve_drag_mode(total: usize, plan_size: PlanCardSize, window: &mut Window, cx: &mut App) -> (Entity<PlanDragState>, RowsMode) {
+	let state = plan_drag_state(window, cx);
 	let mv = cx.look().moves.key;
-	let mut clear_external_drag = false;
 	let mode = state.update(cx, |s, cx| {
 		let total_changed = s.last_total != 0 && s.last_total != total;
 		let size_changed = s.last_plan_size != plan_size;
 		if total <= 1 || (total_changed && !matches!(s.phase, DragPhase::Idle)) {
 			s.phase = DragPhase::Idle;
+			s.last_aperture_h = None;
+			s.handoff_lit = false;
 			s.moved = false;
 			s.all_spans.borrow_mut().clear();
-			clear_external_drag = true;
 		} else if size_changed && matches!(s.phase, DragPhase::Settling { .. }) {
 			// An external toggle or keyboard step overrides any in-flight drag settle.
 			s.phase = DragPhase::Idle;
+			s.last_aperture_h = None;
+			s.handoff_lit = true;
 		}
 		if total_changed {
 			s.all_spans.borrow_mut().clear();
@@ -120,27 +159,31 @@ pub(super) fn resolve_drag_mode(
 		s.last_plan_size = plan_size;
 
 		match s.phase {
-			DragPhase::Idle => RowsMode::Idle { drag_gen: s.drag_gen, idle_rows_h: s.idle_rows_h.clone() },
+			DragPhase::Idle => {
+				s.last_aperture_h = None;
+				let handoff_lit = std::mem::take(&mut s.handoff_lit);
+				RowsMode::Idle { drag_gen: s.drag_gen, idle_rows_h: s.idle_rows_h.clone(), handoff_lit }
+			}
 			DragPhase::Dragging { live_h, focus, .. } => {
+				s.last_aperture_h = Some(live_h);
 				RowsMode::Aperture { aperture_h: live_h, focus, settled_view_y: None, spans: s.all_spans.clone(), dragging: true }
 			}
 			DragPhase::Settling { from_h, from_y, to_h, to_y, focus, started } => {
 				let t = started.at(mv, Duration::ZERO, Travel::Place, window, cx);
 				if t >= 1. {
 					s.phase = DragPhase::Idle;
+					s.last_aperture_h = None;
 					s.drag_gen = s.drag_gen.wrapping_add(1);
-					RowsMode::Idle { drag_gen: s.drag_gen, idle_rows_h: s.idle_rows_h.clone() }
+					RowsMode::Idle { drag_gen: s.drag_gen, idle_rows_h: s.idle_rows_h.clone(), handoff_lit: true }
 				} else {
 					let cur_h = from_h + (to_h - from_h) * t;
 					let cur_y = from_y + (to_y - from_y) * t;
+					s.last_aperture_h = Some(cur_h);
 					RowsMode::Aperture { aperture_h: cur_h, focus, settled_view_y: Some(cur_y), spans: s.all_spans.clone(), dragging: false }
 				}
 			}
 		}
 	});
-	if clear_external_drag && let Some(flag) = plan_dragging && *flag.read(cx) {
-		flag.update(cx, |dragging, _| *dragging = false);
-	}
 	(state, mode)
 }
 
@@ -288,12 +331,12 @@ pub(super) struct DragHandleSpec {
 	pub(super) plan_size: PlanCardSize,
 	pub(super) on_plan_size: OnPlanSize,
 	pub(super) drag_state: Entity<PlanDragState>,
-	pub(super) plan_dragging: Option<Entity<bool>>,
 	pub(super) is_dragging: bool,
 }
 
 /// Bottom `14 px` drag handle (`ctl:lesson:plan-resize`) with centered glass capsule grip pill,
-/// hover lift, double-click toggle, and keyboard stepping (`ArrowUp`/`ArrowDown`/`Home`/`End`/`Enter`/`Space`).
+/// hover lift, double-click toggle, own mouse-up release handling (for fast clicks before the next
+/// paint), and keyboard stepping (`ArrowUp`/`ArrowDown`/`Home`/`End`/`Enter`/`Space`).
 pub(super) fn plan_drag_handle(spec: &DragHandleSpec, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ctl("lesson", "plan-resize");
 	let hovered = window.use_keyed_state("ow-right:plan-resize-hover", cx, |_, _| false);
@@ -311,10 +354,8 @@ pub(super) fn plan_drag_handle(spec: &DragHandleSpec, window: &mut Window, cx: &
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, px(6.), window, cx);
 	let (total, focus, win_len, plan_size) = (spec.total, spec.focus, spec.win_len, spec.plan_size);
 
-	let on_down_state = spec.drag_state.clone();
-	let on_down_flag = spec.plan_dragging.clone();
-	let on_down_size = spec.on_plan_size.clone();
-	let on_key_size = spec.on_plan_size.clone();
+	let (on_down_state, on_up_state, on_up_out_state) = (spec.drag_state.clone(), spec.drag_state.clone(), spec.drag_state.clone());
+	let (on_down_size, on_up_size, on_up_out_size, on_key_size) = (spec.on_plan_size.clone(), spec.on_plan_size.clone(), spec.on_plan_size.clone(), spec.on_plan_size.clone());
 	let on_hover_flag = hovered.clone();
 
 	div()
@@ -340,33 +381,42 @@ pub(super) fn plan_drag_handle(spec: &DragHandleSpec, window: &mut Window, cx: &
 			if event.click_count >= 2 {
 				on_down_state.update(cx, |s, _| {
 					s.phase = DragPhase::Idle;
+					s.last_aperture_h = None;
 					s.moved = false;
 				});
-				if let Some(flag) = &on_down_flag {
-					flag.update(cx, |d, _| *d = false);
-				}
 				on_down_size(plan_size.toggled(), window, cx);
 				return;
 			}
 			let pointer_y = f32::from(event.position.y);
-			let start_k = win_len.clamp(1, total);
+			let fallback_k = win_len.clamp(1, total);
 			on_down_state.update(cx, |s, cx| {
-				let start_h = s.idle_rows_h.get().unwrap_or_else(|| {
+				// Re-grabbing during `Settling` starts from the live drawn aperture height so the
+				// card never jumps back to stale `idle_rows_h`.
+				let (start_h, start_k) = if matches!(s.phase, DragPhase::Settling { .. }) && let Some(live) = s.last_aperture_h {
 					let spans = s.all_spans.borrow();
-					if spans.len() == total {
-						window_knots(&spans, focus)[start_k - 1].0
-					} else {
-						start_k as f32 * 40.
-					}
-				});
+					let k = if spans.len() == total { drag_rows_from_heights(&spans, focus, live, fallback_k) } else { fallback_k };
+					(live, k)
+				} else {
+					let h = s.idle_rows_h.get().unwrap_or_else(|| {
+						let spans = s.all_spans.borrow();
+						if spans.len() == total { window_knots(&spans, focus)[fallback_k - 1].0 } else { fallback_k as f32 * 40. }
+					});
+					(h, fallback_k)
+				};
 				s.phase = DragPhase::Dragging { start_pointer_y: pointer_y, start_h, live_h: start_h, committed_k: start_k, focus };
+				s.last_aperture_h = Some(start_h);
 				s.moved = false;
 				cx.notify();
 			});
-			if let Some(flag) = &on_down_flag {
-				flag.update(cx, |d, _| *d = true);
-			}
 			window.refresh();
+		})
+		.on_mouse_up(MouseButton::Left, move |_, window, cx| {
+			if finish_drag(&on_up_state, &on_up_size, plan_size, total, window, cx) {
+				cx.stop_propagation();
+			}
+		})
+		.on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+			finish_drag(&on_up_out_state, &on_up_out_size, plan_size, total, window, cx);
 		})
 		.on_key_down(move |event: &KeyDownEvent, window, cx| {
 			if event.keystroke.modifiers.modified() {
@@ -394,73 +444,63 @@ pub(super) fn plan_drag_handle(spec: &DragHandleSpec, window: &mut Window, cx: &
 }
 
 /// Window-wide mouse move and mouse up capture active only while dragging the Plan card handle,
-/// keeping `CursorStyle::ResizeUpDown` active and ensuring releases outside the card never stick.
+/// delegating to `kit::knob::follow_drag` while keeping `CursorStyle::ResizeUpDown` active.
 pub(super) fn plan_drag_capture(spec: &DragHandleSpec) -> Option<AnyElement> {
 	if !spec.is_dragging {
 		return None;
 	}
 	let (total, plan_size) = (spec.total, spec.plan_size);
-	let state_move = spec.drag_state.clone();
-	let state_up = spec.drag_state.clone();
-	let flag_move = spec.plan_dragging.clone();
-	let flag_up = spec.plan_dragging.clone();
-	let on_size_move = spec.on_plan_size.clone();
-	let on_size_up = spec.on_plan_size.clone();
+	let (state_move, state_up, state_lost) = (spec.drag_state.clone(), spec.drag_state.clone(), spec.drag_state.clone());
+	let (on_size_up, on_size_lost) = (spec.on_plan_size.clone(), spec.on_plan_size.clone());
+
+	let on_move: OnDrag = Rc::new(move |pos: Point<Pixels>, window, cx| {
+		let pointer_y = f32::from(pos.y);
+		let mut snapped = false;
+		let updated = state_move.update(cx, |s, _| {
+			let DragPhase::Dragging { start_pointer_y, start_h, ref mut live_h, ref mut committed_k, focus } = s.phase else {
+				return false;
+			};
+			let dy = pointer_y - start_pointer_y;
+			if dy.abs() > 2. {
+				s.moved = true;
+			}
+			let raw_h = start_h + dy;
+			let spans = s.all_spans.borrow();
+			if spans.len() == total {
+				let (clamped_h, _) = drag_aperture(&spans, focus, raw_h);
+				let next_k = drag_rows_from_heights(&spans, focus, clamped_h, *committed_k);
+				if next_k != *committed_k {
+					*committed_k = next_k;
+					snapped = true;
+				}
+				*live_h = clamped_h;
+			} else {
+				*live_h = raw_h.max(24.);
+			}
+			s.last_aperture_h = Some(*live_h);
+			true
+		});
+		if snapped {
+			haptic::snap();
+		}
+		if updated {
+			window.refresh();
+		}
+	});
+	let on_up: OnDrag = Rc::new(move |_, window, cx| {
+		if finish_drag(&state_up, &on_size_up, plan_size, total, window, cx) {
+			cx.stop_propagation();
+		}
+	});
+	let on_lost: OnLost = Rc::new(move |window, cx| {
+		finish_drag(&state_lost, &on_size_lost, plan_size, total, window, cx);
+	});
 
 	let layer = canvas(
 		|_, _, _| {},
 		move |_, (), window, _| {
 			window.set_window_cursor_style(CursorStyle::ResizeUpDown);
-			let (st_m, fl_m, sz_m) = (state_move.clone(), flag_move.clone(), on_size_move.clone());
-			window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-				if phase != DispatchPhase::Capture {
-					return;
-				}
-				if event.pressed_button != Some(MouseButton::Left) {
-					finish_drag(&st_m, fl_m.as_ref(), &sz_m, plan_size, total, window, cx);
-					return;
-				}
-				let pointer_y = f32::from(event.position.y);
-				let mut snapped = false;
-				let updated = st_m.update(cx, |s, _| {
-					let DragPhase::Dragging { start_pointer_y, start_h, ref mut live_h, ref mut committed_k, focus } = s.phase else {
-						return false;
-					};
-					let dy = pointer_y - start_pointer_y;
-					if dy.abs() > 2. {
-						s.moved = true;
-					}
-					let raw_h = start_h + dy;
-					let spans = s.all_spans.borrow();
-					if spans.len() == total {
-						let (clamped_h, _) = drag_aperture(&spans, focus, raw_h);
-						let next_k = drag_rows_from_heights(&spans, focus, clamped_h, *committed_k);
-						if next_k != *committed_k {
-							*committed_k = next_k;
-							snapped = true;
-						}
-						*live_h = clamped_h;
-					} else {
-						*live_h = raw_h.max(24.);
-					}
-					true
-				});
-				if snapped {
-					haptic::snap();
-				}
-				if updated {
-					window.refresh();
-				}
-			});
-			let (st_u, fl_u, sz_u) = (state_up.clone(), flag_up.clone(), on_size_up.clone());
-			window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-				if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
-					return;
-				}
-				if finish_drag(&st_u, fl_u.as_ref(), &sz_u, plan_size, total, window, cx) {
-					cx.stop_propagation();
-				}
-			});
+			follow_drag(on_move.clone(), on_up.clone(), on_lost.clone(), window);
 		},
 	)
 	.absolute()
@@ -471,7 +511,6 @@ pub(super) fn plan_drag_capture(spec: &DragHandleSpec) -> Option<AnyElement> {
 
 fn finish_drag(
 	state: &Entity<PlanDragState>,
-	plan_dragging: Option<&Entity<bool>>,
 	on_plan_size: &OnPlanSize,
 	plan_size: PlanCardSize,
 	total: usize,
@@ -488,6 +527,8 @@ fn finish_drag(
 		s.moved = false;
 		if !moved {
 			s.phase = DragPhase::Idle;
+			s.last_aperture_h = None;
+			s.handoff_lit = true;
 			return Some(None);
 		}
 		let next_size = plan_size.after_drag(committed_k, total);
@@ -498,12 +539,17 @@ fn finish_drag(
 			let (to_h, to_y) = knots[committed_k.clamp(1, total) - 1];
 			if reduced || ((cur_h - to_h).abs() < 0.5 && (cur_y - to_y).abs() < 0.5) {
 				s.phase = DragPhase::Idle;
+				s.last_aperture_h = None;
+				s.handoff_lit = true;
 				s.drag_gen = s.drag_gen.wrapping_add(1);
 			} else {
 				s.phase = DragPhase::Settling { from_h: cur_h, from_y: cur_y, to_h, to_y, focus, started: now };
+				s.last_aperture_h = Some(cur_h);
 			}
 		} else {
 			s.phase = DragPhase::Idle;
+			s.last_aperture_h = None;
+			s.handoff_lit = true;
 			s.drag_gen = s.drag_gen.wrapping_add(1);
 		}
 		s.last_plan_size = next_size;
@@ -512,9 +558,6 @@ fn finish_drag(
 	let Some(maybe_size) = committed else {
 		return false;
 	};
-	if let Some(flag) = plan_dragging {
-		flag.update(cx, |d, _| *d = false);
-	}
 	if let Some(next_size) = maybe_size {
 		on_plan_size(next_size, window, cx);
 	}

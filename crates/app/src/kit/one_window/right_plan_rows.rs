@@ -1,12 +1,13 @@
 //! Step and homework row renderers for the right-column Plan card: resting interactive rows
 //! animated through `motion::rows::listed` + `Presence::row_in_list` + `motion::fill::sliding`,
-//! and lightweight visual rows rendered inside `DragAperture` during active drag/settle.
+//! and lightweight visual rows rendered inside `DragAperture` during active drag/settle. Both share
+//! one geometry, mark, and ink helper set so wrapped row heights always match pixel for pixel.
 
 use std::cell::Cell;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::files_column::KeyCallback;
 use super::right_plan::{HoveredStep, RightHomeworkItem, RightPlanData, RightPlanStep};
@@ -15,14 +16,22 @@ use crate::derive::plan_window::PlanWindow;
 use crate::kit::changing::crossing;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::reg;
 use crate::kit::words::{Role, Words};
-use crate::kit::ctl;
+use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::tint::mix;
 use crate::motion::fill::sliding;
 use crate::motion::rows::listed;
 use crate::motion::{Travel, to};
+
+const ROW_PX: f32 = 8.;
+const ROW_PY: f32 = 6.;
+const ROW_INNER_GAP: f32 = 10.;
+const MARK_W: f32 = 16.;
+const MARK_H: f32 = 24.;
+const NUM_PT: f32 = 2.;
+const CHECK_SZ: f32 = 13.;
+const DOT_SZ: f32 = 8.;
 
 /// Shared styling and hover/jump hooks for step rows in the Plan card.
 #[derive(Clone, Copy)]
@@ -34,11 +43,83 @@ pub(super) struct StepRowStyle<'a> {
 	pub(super) on_jump: Option<&'a KeyCallback>,
 }
 
+/// Shared row container geometry for both resting and drag-aperture visual rows.
+fn row_shell() -> Div {
+	h_flex().w_full().min_w_0().items_start().px(px(ROW_PX)).py(px(ROW_PY)).gap(px(ROW_INNER_GAP))
+}
+
+/// Shared mark box wrapper.
+fn mark_box() -> Div {
+	div().relative().w(px(MARK_W)).h(px(MARK_H)).flex_none()
+}
+
+/// Shared branching step / homework number column slot.
+fn number_slot(width: Option<Pixels>, num: AnyElement) -> Div {
+	div().when_some(width, |d, w| d.w(w)).flex_none().pt(px(NUM_PT)).child(num)
+}
+
+/// What a step's or problem's mark shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+	Done,
+	Current,
+	Upcoming,
+}
+
+impl Mark {
+	fn of(done: bool, active: bool) -> Self {
+		if done {
+			Mark::Done
+		} else if active {
+			Mark::Current
+		} else {
+			Mark::Upcoming
+		}
+	}
+}
+
+/// How a step's or problem's words stand.
+#[derive(Clone, Copy, PartialEq)]
+enum Ink {
+	/// The lit row's, in Medium.
+	Lit,
+	Bright,
+	Quiet,
+}
+
+impl Ink {
+	fn for_step(step: &RightPlanStep) -> Self {
+		if step.current {
+			Ink::Lit
+		} else if step.done && step.jump_to.is_some() {
+			Ink::Bright
+		} else {
+			Ink::Quiet
+		}
+	}
+
+	fn for_homework(open: bool) -> Self {
+		if open { Ink::Lit } else { Ink::Quiet }
+	}
+
+	fn color(self, one: Hsla, two: Hsla) -> Hsla {
+		if self == Ink::Quiet { two } else { one }
+	}
+}
+
+fn step_num_ink(current: bool, cx: &App) -> Hsla {
+	let tokens = &cx.look().tokens;
+	let base = if current { tokens.text.one } else { tokens.text.two };
+	tokens.panel_ink(base, tokens.glass.panel.fill, tokens.surface.placeholder)
+}
+
 /// Renders the resting (`Idle`) visible slice `win.start..win.end` through `listed` and
-/// `Presence::row_in_list` inside `sliding("plan-lit")`.
+/// `Presence::row_in_list` inside `sliding("plan-lit")`. On the single unmeasured handoff frame
+/// right after `DragAperture` (`handoff_lit`), the active row paints its `well` fill directly so
+/// the highlight never blinks off while `sliding` re-measures.
 pub(super) fn render_idle_rows(
 	plan: &RightPlanData,
-	(homework, win, drag_gen): (bool, PlanWindow, u64),
+	(homework, win, drag_gen, handoff_lit): (bool, PlanWindow, u64, bool),
 	style: StepRowStyle<'_>,
 	(well, radius_row): (Hsla, Pixels),
 	window: &mut Window,
@@ -47,6 +128,7 @@ pub(super) fn render_idle_rows(
 	let scope = SharedString::from(format!("g{drag_gen}-{}", if homework { "hw" } else { "st" }));
 	let moving = Cell::new(false);
 	let mut above = 0_f32;
+	let handoff = handoff_lit.then_some((well, radius_row));
 	let (boxed, lit): (Vec<AnyElement>, Option<usize>) = if homework {
 		let visible: Vec<RightHomeworkItem> = plan.problems[win.start..win.end].to_vec();
 		let now: Vec<(&RightHomeworkItem, bool)> = visible.iter().map(|item| (item, true)).collect();
@@ -56,7 +138,7 @@ pub(super) fn render_idle_rows(
 		let boxed = slots
 			.iter()
 			.filter_map(|slot| {
-				let el = homework_row(&slot.row, plan.problems_blocked, style.space_fill, plan.on_pick_problem.as_ref(), !slot.shown, window, cx);
+				let el = homework_row(&slot.row, plan.problems_blocked, style.space_fill, plan.on_pick_problem.as_ref(), (!slot.shown, handoff), window, cx);
 				slot.room.following().row_in_list(&room_id(&slot.row.number), px(ROW_GAP), el, &mut above, window, cx)
 			})
 			.collect();
@@ -71,7 +153,7 @@ pub(super) fn render_idle_rows(
 			.iter()
 			.filter_map(|slot| {
 				let (idx, step) = &slot.row;
-				let el = plan_step_row(*idx, step, style, !slot.shown, window, cx);
+				let el = plan_step_row(*idx, step, style, (!slot.shown, handoff), window, cx);
 				slot.room.following().row_in_list(&room_id(&step.id), px(ROW_GAP), el, &mut above, window, cx)
 			})
 			.collect();
@@ -80,39 +162,34 @@ pub(super) fn render_idle_rows(
 	sliding("plan-lit", v_flex().w_full().gap(px(ROW_GAP)).children(boxed), lit, well, radius_row, window, cx)
 }
 
-/// Renders all `total` lightweight visual rows for `DragAperture` (matching exact resting row
-/// geometry, directly styling the lit row with `well` for zero drag lag and zero clipped `ctl:`s).
+/// Renders all `total` lightweight visual rows for `DragAperture` using the exact same row shell,
+/// mark, and ink rules as `render_idle_rows`, directly styling the lit row with `well` for zero
+/// drag lag and zero clipped `ctl:`s.
 pub(super) fn render_visual_rows(plan: &RightPlanData, homework: bool, style: StepRowStyle<'_>, (well, radius_row): (Hsla, Pixels), cx: &App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let (one, two, edge) = (tokens.text.one, tokens.text.two, tokens.surface.edge);
 	let static_mark = |state: Mark| {
 		let inner: AnyElement = match state {
-			Mark::Done => PixelIcon::new(PixelGlyph::Check).size(px(13.)).color(two).into_any_element(),
-			Mark::Current => div().size(px(8.)).flex_none().rounded_full().bg(style.space_fill).into_any_element(),
-			Mark::Upcoming => div().size(px(8.)).flex_none().rounded_full().bg(edge).into_any_element(),
+			Mark::Done => PixelIcon::new(PixelGlyph::Check).size(px(CHECK_SZ)).color(two).into_any_element(),
+			Mark::Current => div().size(px(DOT_SZ)).flex_none().rounded_full().bg(style.space_fill).into_any_element(),
+			Mark::Upcoming => div().size(px(DOT_SZ)).flex_none().rounded_full().bg(edge).into_any_element(),
 		};
-		div().w(px(16.)).h(px(24.)).flex_none().flex().items_center().justify_center().child(inner)
+		mark_box().flex().items_center().justify_center().child(inner)
 	};
 	if homework {
 		plan.problems
 			.iter()
 			.map(|item| {
-				let state = if item.done { Mark::Done } else if item.open { Mark::Current } else { Mark::Upcoming };
-				let ink = if item.open { one } else { two };
+				let ink = Ink::for_homework(item.open);
+				let color = ink.color(one, two);
 				let title = (item.title != item.number).then(|| {
-					let w = Words::new(item.title.clone(), Role::Ui, ink).wraps();
-					if item.open { w.medium() } else { w }
+					let w = Words::new(item.title.clone(), Role::Ui, color).wraps();
+					if ink == Ink::Lit { w.medium() } else { w }
 				});
-				h_flex()
-					.w_full()
-					.min_w_0()
-					.items_start()
-					.px(px(8.))
-					.py(px(6.))
-					.gap(px(10.))
+				row_shell()
 					.when(item.open, |el| el.rounded(radius_row).bg(well))
-					.child(static_mark(state))
-					.child(div().flex_none().pt(px(2.)).child(Words::new(item.number.clone(), Role::Count, ink)))
+					.child(static_mark(Mark::of(item.done, item.open)))
+					.child(number_slot(None, Words::new(item.number.clone(), Role::Count, color).into_any_element()))
 					.children(title.map(|w| div().flex_1().min_w_0().child(w)))
 					.into_any_element()
 			})
@@ -122,34 +199,18 @@ pub(super) fn render_visual_rows(plan: &RightPlanData, homework: bool, style: St
 			.iter()
 			.enumerate()
 			.map(|(idx, step)| {
-				let state = if step.done { Mark::Done } else if step.current { Mark::Current } else { Mark::Upcoming };
-				let ink = if step.current || (step.done && step.jump_to.is_some()) { one } else { two };
-				let num_ink = tokens.panel_ink(if step.current { one } else { two }, tokens.glass.panel.fill, tokens.surface.placeholder);
-				let words = Words::new(step.title.clone(), Role::Ui, ink).wraps();
-				let title = if step.current { words.medium() } else { words };
-				h_flex()
-					.w_full()
-					.min_w_0()
-					.items_start()
-					.px(px(8.))
-					.py(px(6.))
-					.gap(px(10.))
+				let ink = Ink::for_step(step);
+				let words = Words::new(step.title.clone(), Role::Ui, ink.color(one, two)).wraps();
+				let title = if ink == Ink::Lit { words.medium() } else { words };
+				row_shell()
 					.when(step.current, |el| el.rounded(radius_row).bg(well))
-					.child(static_mark(state))
-					.children(style.num_w.map(|w| div().w(w).flex_none().pt(px(2.)).child(Words::new((idx + 1).to_string(), Role::Count, num_ink))))
+					.child(static_mark(Mark::of(step.done, step.current)))
+					.children(style.num_w.map(|w| number_slot(Some(w), Words::new((idx + 1).to_string(), Role::Count, step_num_ink(step.current, cx)).into_any_element())))
 					.child(div().flex_1().min_w_0().child(title))
 					.into_any_element()
 			})
 			.collect()
 	}
-}
-
-/// What a step's or problem's mark shows.
-#[derive(Clone, Copy, PartialEq)]
-enum Mark {
-	Done,
-	Current,
-	Upcoming,
 }
 
 /// A step's or problem's mark: a check when done, a dot in the space's color when current, a dot
@@ -165,18 +226,9 @@ fn mark(id: &str, state: Mark, space_fill: Hsla, window: &mut Window, cx: &mut A
 		(done, to("lit", lit, key, Travel::Tone, window, cx))
 	});
 	let centered = || div().absolute().top_0().left_0().size_full().flex().items_center().justify_center();
-	let check = (done > 0.).then(|| centered().opacity(done).child(PixelIcon::new(PixelGlyph::Check).size(px(13.)).color(check_ink)));
-	let dot = (done < 1.).then(|| centered().opacity(1. - done).child(div().size(px(8.)).flex_none().rounded_full().bg(mix(edge, space_fill, lit))));
-	div().relative().w(px(16.)).h(px(24.)).flex_none().children(check).children(dot).into_any_element()
-}
-
-/// How a step's or problem's words stand.
-#[derive(Clone, Copy, PartialEq)]
-enum Ink {
-	/// The lit row's, in Medium.
-	Lit,
-	Bright,
-	Quiet,
+	let check = (done > 0.).then(|| centered().opacity(done).child(PixelIcon::new(PixelGlyph::Check).size(px(CHECK_SZ)).color(check_ink)));
+	let dot = (done < 1.).then(|| centered().opacity(1. - done).child(div().size(px(DOT_SZ)).flex_none().rounded_full().bg(mix(edge, space_fill, lit))));
+	mark_box().children(check).children(dot).into_any_element()
 }
 
 /// A step's or problem's words: cross-fades where they stand when text changes; ink eases and
@@ -198,37 +250,32 @@ fn label(id: &str, thing: &str, title: SharedString, ink: Ink, window: &mut Wind
 	)
 }
 
-fn plan_step_row(idx: usize, step: &RightPlanStep, style: StepRowStyle<'_>, leaving: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let state = if step.done { Mark::Done } else if step.current { Mark::Current } else { Mark::Upcoming };
-	let marker_slot = mark(&step.id, state, style.space_fill, window, cx);
-	let ink = if step.current { Ink::Lit } else if step.done && step.jump_to.is_some() { Ink::Bright } else { Ink::Quiet };
-	let title = label(&format!("plan-title:{}", step.id), &format!("plan-{idx}"), step.title.clone(), ink, window, cx);
-	let (num_ink, hover_fill, radius_row) = {
-		let tokens = &cx.look().tokens;
-		let base = if step.current { tokens.text.one } else { tokens.text.two };
-		(tokens.panel_ink(base, tokens.glass.panel.fill, tokens.surface.placeholder), tokens.surface.hover, tokens.radius.row)
-	};
-	let number_slot = style.num_w.map(|w| {
-		div().w(w).flex_none().pt(px(2.)).child(Words::new((idx + 1).to_string(), Role::Count, num_ink).named("lesson", &format!("plan-{idx}-num")))
-	});
+fn plan_step_row(
+	idx: usize,
+	step: &RightPlanStep,
+	style: StepRowStyle<'_>,
+	(leaving, handoff): (bool, Option<(Hsla, Pixels)>),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let marker_slot = mark(&step.id, Mark::of(step.done, step.current), style.space_fill, window, cx);
+	let title = label(&format!("plan-title:{}", step.id), &format!("plan-{idx}"), step.title.clone(), Ink::for_step(step), window, cx);
+	let (num_ink, hover_fill, radius_row) = (step_num_ink(step.current, cx), cx.look().tokens.surface.hover, cx.look().tokens.radius.row);
+	let num_el = style.num_w.map(|w| number_slot(Some(w), Words::new((idx + 1).to_string(), Role::Count, num_ink).named("lesson", &format!("plan-{idx}-num")).into_any_element()));
 	let clickable_jump = step.done && step.jump_to.is_some() && style.on_jump.is_some();
 	let hovered_val = *style.hovered.read(cx);
 	let show_tether_wash = style.tether_hover && !step.current && match hovered_val {
 		Some((i, from_map)) if i == idx => from_map || !clickable_jump,
 		_ => false,
 	};
+	let handoff_bg = handoff.filter(|_| step.current && !leaving);
 
-	let mut row = h_flex()
+	let mut row = row_shell()
 		.id(reg(&format!("lesson:plan-{idx}-cell")))
-		.w_full()
-		.min_w_0()
-		.items_start()
-		.px(px(8.))
-		.py(px(6.))
-		.gap(px(10.))
+		.when_some(handoff_bg, |el, (well, radius)| el.rounded(radius).bg(well))
 		.when(show_tether_wash, |el| el.rounded(radius_row).bg(hover_fill))
 		.child(marker_slot)
-		.children(number_slot)
+		.children(num_el)
 		.child(div().flex_1().min_w_0().child(title));
 
 	if style.tether_hover {
@@ -275,31 +322,25 @@ fn homework_row(
 	blocked: Option<&'static str>,
 	space_fill: Hsla,
 	on_pick: Option<&KeyCallback>,
-	leaving: bool,
+	(leaving, handoff): (bool, Option<(Hsla, Pixels)>),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let state = if item.done { Mark::Done } else if item.open { Mark::Current } else { Mark::Upcoming };
-	let marker_slot = mark(&format!("problem-{}", item.number), state, space_fill, window, cx);
-	let ink = if item.open { Ink::Lit } else { Ink::Quiet };
+	let marker_slot = mark(&format!("problem-{}", item.number), Mark::of(item.done, item.open), space_fill, window, cx);
 	let (one, two, key) = (cx.look().tokens.text.one, cx.look().tokens.text.two, cx.look().moves.key);
 	let lit = window.with_element_namespace(ElementId::Name(format!("plan-number:{}", item.number).into()), |window| to("lit", if item.open { 1. } else { 0. }, key, Travel::Tone, window, cx));
 	let number_ink = mix(two, one, lit);
 	let num = Words::new(item.number.clone(), Role::Count, number_ink).named("lesson", &format!("problem-{}-number", item.number));
-	let name = (item.title != item.number).then(|| label(&format!("problem-title:{}", item.number), &format!("problem-{}-title", item.number), item.title.clone(), ink, window, cx));
+	let name = (item.title != item.number).then(|| label(&format!("problem-title:{}", item.number), &format!("problem-{}-title", item.number), item.title.clone(), Ink::for_homework(item.open), window, cx));
 	let tip = match blocked {
 		Some(why) if !item.open => format!("{}. {why}", item.title),
 		_ => item.title.to_string(),
 	};
-	let content = h_flex()
-		.w_full()
-		.min_w_0()
-		.items_start()
-		.px(px(8.))
-		.py(px(6.))
-		.gap(px(10.))
+	let handoff_bg = handoff.filter(|_| item.open && !leaving);
+	let content = row_shell()
+		.when_some(handoff_bg, |el, (well, radius)| el.rounded(radius).bg(well))
 		.child(marker_slot)
-		.child(div().flex_none().pt(px(2.)).child(num))
+		.child(number_slot(None, num.into_any_element()))
 		.children(name.map(|el| div().flex_1().min_w_0().child(el)));
 
 	if let Some(cb) = on_pick {

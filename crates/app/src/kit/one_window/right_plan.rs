@@ -14,7 +14,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, SharedString, TestSuppo
 use super::files_column::KeyCallback;
 use super::right_col_w;
 use super::right_plan_resize::{
-	DragAperture, DragHandleSpec, OnPlanSize, RowsMode, plan_drag_capture, plan_drag_handle, resolve_drag_mode, tucked_rail_cues,
+	DragAperture, DragHandleSpec, OnPlanSize, RowsMode, plan_drag_capture, plan_drag_handle, plan_drag_state, resolve_drag_mode, tucked_rail_cues,
 };
 use super::right_plan_rows::{StepRowStyle, render_idle_rows, render_visual_rows};
 use crate::derive::plan_map::{INLINE_MAP_GAP, InlineMapFit, PlanLayout, inline_map_fit, plan_branches};
@@ -117,10 +117,7 @@ pub(crate) struct PlanRoom<'a> {
 	/// Saved compact state and preferred compact row count for the Plan card.
 	pub(crate) plan_size: PlanCardSize,
 	/// Persists compact/expand toggle or resize drag changes to `view_state`.
-	pub(crate) on_plan_size: Option<OnPlanSize>,
-	/// Chat-scoped flag true while dragging the Plan card's bottom resize handle; freezes
-	/// `pair_tall`, `non_map_h`, and `inline_map_slot` to avoid cursor-fighting or flicker.
-	pub(crate) plan_dragging: Option<Entity<bool>>,
+	pub(crate) on_plan_size: OnPlanSize,
 }
 
 /// Hovered step index plus whether the hover came from the inline plan map (`true`) or a Plan row
@@ -163,7 +160,9 @@ pub(crate) fn right_plan_tab_body(
 		.and_then(|card| kept_presence.row(&kept_id, px(12.), card, window, cx));
 
 	let hovered_step = window.use_keyed_state("ow-right:hovered-step", cx, |_, _| None::<(usize, bool)>);
-	let (show_header_map_btn, inline_map_shown, inline_map_el, occupied_h) = inline_map_slot(plan, space_color, &plan_room, &hovered_step, window, cx);
+	let drag_state = plan_drag_state(window, cx);
+	let is_dragging = drag_state.read(cx).is_dragging();
+	let (show_header_map_btn, inline_map_shown, inline_map_el, occupied_h) = inline_map_slot(plan, space_color, &plan_room, is_dragging, &hovered_step, window, cx);
 	if let Some(cell) = plan_room.inline_map_h {
 		cell.set(occupied_h);
 	}
@@ -178,7 +177,7 @@ pub(crate) fn right_plan_tab_body(
 				space_color,
 				(show_header_map_btn, inline_map_shown),
 				&hovered_step,
-				(plan_room.plan_size, plan_room.on_plan_size.as_ref(), plan_room.plan_dragging.as_ref()),
+				(plan_room.plan_size, &plan_room.on_plan_size),
 				window,
 				cx,
 			)
@@ -186,11 +185,11 @@ pub(crate) fn right_plan_tab_body(
 		.children(kept_el);
 
 	let measured_non_map: AnyElement = if let Some(non_map_cell) = plan_room.non_map_h.cloned() {
-		let drag_flag = plan_room.plan_dragging.clone();
+		let drag_state_ref = drag_state.clone();
 		div()
 			.w_full()
 			.on_children_prepainted(move |children, window, cx| {
-				if drag_flag.as_ref().is_some_and(|d| *d.read(cx)) {
+				if drag_state_ref.read(cx).is_dragging() {
 					return;
 				}
 				let Some(h) = children.first().map(|child| f32::from(child.size.height)) else { return };
@@ -215,6 +214,7 @@ fn inline_map_slot(
 	plan: Option<&RightPlanData>,
 	space_color: Option<usize>,
 	plan_room: &PlanRoom<'_>,
+	is_dragging: bool,
 	hovered_step: &Entity<HoveredStep>,
 	window: &mut Window,
 	cx: &mut App,
@@ -236,10 +236,22 @@ fn inline_map_slot(
 			cx,
 		)
 	};
-	if plan_room.leaving || plan_room.plan_dragging.as_ref().is_some_and(|d| *d.read(cx)) {
+	if plan_room.leaving {
 		let prev_shown = *was_shown.read(cx);
 		if prev_shown && let Some(frozen) = frozen_map.read(cx).clone() {
 			return (false, false, Some(frozen_card(&frozen, cx)), INLINE_MAP_GAP + card_chrome_h + frozen.fit.well_h);
+		}
+		return (branches && !prev_shown, false, None, 0.);
+	}
+	let map_id = ElementId::Name("ow-right:plan-map-room".into());
+	if is_dragging {
+		// Keep `Presence` keyed state alive across the drag so newly revealed or hidden inline
+		// maps glide smoothly via `Presence` on release rather than popping in one frame.
+		let prev_shown = *was_shown.read(cx);
+		let presence = Presence::of(&map_id, prev_shown, window, cx).following();
+		if presence.drawn() && let Some(frozen) = frozen_map.read(cx).clone() {
+			let el = presence.row(&map_id, px(INLINE_MAP_GAP), frozen_card(&frozen, cx), window, cx);
+			return (false, false, el, (INLINE_MAP_GAP + card_chrome_h + frozen.fit.well_h) * presence.room);
 		}
 		return (branches && !prev_shown, false, None, 0.);
 	}
@@ -272,7 +284,6 @@ fn inline_map_slot(
 			frozen_map.update(cx, |slot, _| *slot = Some(FrozenInlineMap { layout: layout.clone(), fit: *fit, steps: p.steps.clone(), accent }));
 		}
 	}
-	let map_id = ElementId::Name("ow-right:plan-map-room".into());
 	let presence = Presence::of(&map_id, shown, window, cx).following();
 	let (map_el, occ) = if !presence.drawn() {
 		(None, 0.)
@@ -293,7 +304,7 @@ fn inline_map_slot(
 fn plan_card_head(
 	plan: &RightPlanData,
 	show_header_map_btn: bool,
-	(can_resize, total, plan_size, on_plan_size): (bool, usize, PlanCardSize, Option<&OnPlanSize>),
+	(can_resize, total, plan_size, on_plan_size): (bool, usize, PlanCardSize, &OnPlanSize),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -334,7 +345,7 @@ fn plan_card_head(
 		let compacted = plan_size.is_compacted(total);
 		let icon = if compacted { IconName::ChevronsUpDown } else { IconName::ChevronsDownUp };
 		let label = if compacted { "Expand plan" } else { "Compact plan" };
-		let on_size = on_plan_size.cloned();
+		let on_size = on_plan_size.clone();
 		Key::new(ctl("lesson", "plan-toggle-compact"), KeyKind::Tile)
 			.size(cx.look().tokens.size.key)
 			.justify_center()
@@ -342,11 +353,7 @@ fn plan_card_head(
 			.aria_expanded(!compacted)
 			.tip(label)
 			.child(Icon::new(icon).size(px(18.)).text_color(one))
-			.on_click(move |_, window, cx| {
-				if let Some(cb) = &on_size {
-					cb(plan_size.toggled(), window, cx);
-				}
-			})
+			.on_click(move |_, window, cx| on_size(plan_size.toggled(), window, cx))
 	});
 
 	let head_words = crossing("ow-right", "plan-head", &plan.header_label(), |text, named| Some(named.words(Words::new(text.clone(), Role::Section, one), "plan-head")), window, cx);
@@ -368,7 +375,7 @@ pub(crate) fn right_plan_card(
 	space_color: Option<usize>,
 	(show_header_map_btn, tether_hover): (bool, bool),
 	hovered_step: &Entity<HoveredStep>,
-	(plan_size, on_plan_size, plan_dragging): (PlanCardSize, Option<&OnPlanSize>, Option<&Entity<bool>>),
+	(plan_size, on_plan_size): (PlanCardSize, &OnPlanSize),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -385,10 +392,10 @@ pub(crate) fn right_plan_card(
 		plan_focus_index(total, plan.current, plan.done)
 	};
 	let win = visible_plan_window(total, focus, plan_size.effective_max_visible(total));
-	let can_resize = total > 1 && on_plan_size.is_some();
+	let can_resize = total > 1;
 
 	let head = plan_card_head(plan, show_header_map_btn, (can_resize, total, plan_size, on_plan_size), window, cx);
-	let (drag_state, mode) = resolve_drag_mode(total, plan_size, plan_dragging, window, cx);
+	let (drag_state, mode) = resolve_drag_mode(total, plan_size, window, cx);
 	let is_dragging = matches!(mode, RowsMode::Aperture { dragging: true, .. });
 	let is_idle = matches!(mode, RowsMode::Idle { .. });
 
@@ -396,8 +403,8 @@ pub(crate) fn right_plan_card(
 	let style = StepRowStyle { space_fill, num_w, tether_hover, hovered: hovered_step, on_jump: plan.on_jump_step.as_ref() };
 
 	let rows_el = match mode {
-		RowsMode::Idle { drag_gen, idle_rows_h } => {
-			let list = render_idle_rows(plan, (homework, win, drag_gen), style, (well, radius_row), window, cx);
+		RowsMode::Idle { drag_gen, idle_rows_h, handoff_lit } => {
+			let list = render_idle_rows(plan, (homework, win, drag_gen, handoff_lit), style, (well, radius_row), window, cx);
 			div()
 				.w_full()
 				.on_children_prepainted(move |children, _, _| {
@@ -417,14 +424,13 @@ pub(crate) fn right_plan_card(
 	let (top_rail, bot_rail) = tucked_rail_cues(win, is_idle, window, cx);
 	let rows_wrap = div().relative().w_full().children(top_rail).child(rows_el).children(bot_rail);
 
-	let handle_spec = on_plan_size.filter(|_| can_resize).map(|cb| DragHandleSpec {
+	let handle_spec = can_resize.then(|| DragHandleSpec {
 		total,
 		focus,
 		win_len: win.len().max(1),
 		plan_size,
-		on_plan_size: cb.clone(),
+		on_plan_size: on_plan_size.clone(),
 		drag_state,
-		plan_dragging: plan_dragging.cloned(),
 		is_dragging,
 	});
 	let handle = handle_spec.as_ref().map(|spec| plan_drag_handle(spec, window, cx));

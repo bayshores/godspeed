@@ -17,7 +17,7 @@ use crate::derive::sky_place::SkyRoom;
 use crate::derive::space_sky::LessonFocus;
 use crate::kit::lesson::problem::{problem_card, problem_over};
 use crate::kit::one_window::right_plan::{RightHomeworkItem, RightPlanData, RightPlanStep};
-use crate::kit::one_window::right_plan_resize::OnPlanSize;
+use crate::kit::one_window::right_plan_resize::{OnPlanSize, cancel_plan_drag, plan_drag_active};
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, resolve_right_tab, right_cards_bottom_pad, right_switcher_height, right_workspace_column};
 use crate::kit::one_window::{ChatColumns, RightHeight, RightRoom, chat_columns, fits_two_columns, page_pad, pair_tall};
 use crate::kit::reg_fills;
@@ -170,11 +170,10 @@ fn render_space_chat(
 	let (tall, right, non_map_h) = window.with_element_namespace(chat.clone(), |window| {
 		// Chat-scoped height of non-map cards in the Plan tab (never includes the inline plan map).
 		let non_map_h = window.use_keyed_state("ow-right:non-map-h", cx, |_, _| Rc::new(Cell::new(None::<f32>))).read(cx).clone();
-		let plan_dragging = window.use_keyed_state("ow-right:plan-dragging", cx, |_, _| false);
-		if tab != RightTab::Plan && *plan_dragging.read(cx) {
-			plan_dragging.update(cx, |dragging, _| *dragging = false);
+		if tab != RightTab::Plan {
+			cancel_plan_drag(window, cx);
 		}
-		let is_plan_dragging = *plan_dragging.read(cx);
+		let is_plan_dragging = plan_drag_active(window, cx);
 		let right_height = match tab {
 			RightTab::File => RightHeight::Whole,
 			RightTab::Plan => RightHeight::PlanNeeded(if is_plan_dragging { None } else { non_map_h.get().map(|h| switcher_h + h + bottom_pad) }),
@@ -195,8 +194,7 @@ fn render_space_chat(
 				workspace_key: progress_model.space.id.clone(), space_color: Some(progress_model.space.color_index), active_tab: progress_model.right_tab,
 				plan: plan_data, has_plan: has_active_plan, problem, kept: &kept_items, open_file, deadlines_body, has_deadlines, leaving: !right_room.open(),
 				urgent_deadline_badge: shown.and_then(|shown| shown.urgent_deadline_badge.clone()), on_select_tab, scroll: &progress_model.side_scroll,
-				scrollable: true, plan_viewport_h, non_map_h: Some(&non_map_h), inline_map_h: Some(&inline_map_h), plan_size, on_plan_size: Some(on_plan_size),
-				plan_dragging: Some(plan_dragging),
+				scrollable: true, plan_viewport_h, non_map_h: Some(&non_map_h), inline_map_h: Some(&inline_map_h), plan_size, on_plan_size,
 			};
 			right_workspace_column(model, window, cx)
 		});
