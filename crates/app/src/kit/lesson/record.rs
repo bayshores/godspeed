@@ -1,6 +1,6 @@
 //! What the reading column keeps of the learner's side: their own words as a plate at the right,
-//! collapsible 1-line `.lh-well` answered cards with subtle wash flash on submit, solid verdict
-//! chips, and smooth height-glide thinking rows with rotating `PixelIcon::Chevron`.
+//! collapsible 1-line answered cards with subtle wash flash on submit, glass verdict chips, and
+//! smooth height-glide thinking rows with rotating `PixelIcon::Chevron`.
 
 use std::ops::Range;
 use std::time::Duration;
@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, HighlightStyle, Hsla, SharedString, TestSupportExt as _, Window, div, px, relative};
 
 use super::unfold::unfold_for_find;
+use super::verdict::{outcome_chip, verdict_chip};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::kit::glass;
@@ -22,8 +23,8 @@ use crate::kit::tool_words::{is_plain, tool_words};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{clipping, ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::derive_theme::ensure_contrast;
 use crate::look::moves::{Curve, Move};
+use crate::look::tint;
 use crate::math::Formula;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
@@ -91,22 +92,20 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 	let (flash_tone, flash) = card_flash(block, released, window, cx);
 
-	let (plate_fill, text_one, text_two, (right, soon, wrong), (right_wash, wrong_wash), selected, chip_h, window_page) = {
+	let (plate_fill, right_fill, wrong_fill, text_one, text_two, right) = {
 		let t = &cx.look().tokens;
-		(t.glass.card.fill, t.text.one, t.text.two, (t.status.right, t.status.soon, t.status.wrong), (t.status.right_wash, t.status.wrong_wash), t.surface.selected, t.size.chip, t.page())
+		(t.glass.card.fill, t.glass.right.fill, t.glass.wrong.fill, t.text.one, t.text.two, t.status.right)
 	};
-	let card_bg = flash_tone.map_or(plate_fill, |tone| plate_fill.interpolate(&tone, flash));
+	let rest_fill = match block.verdict {
+		Some(Verdict::Right) => tint::over(right_fill.opacity(0.14), plate_fill),
+		Some(Verdict::Wrong) => tint::over(wrong_fill.opacity(0.12), plate_fill),
+		_ => plate_fill,
+	};
+	let card_bg = flash_tone.map_or(rest_fill, |tone| rest_fill.interpolate(&tone, flash));
 	let q_ink = text_two;
 	let a_ink = text_one;
 
 	let verdict_chip = block.verdict.map(|verdict| {
-		let (bg, fg) = match verdict {
-			Verdict::Right => (right_wash, right),
-			Verdict::Partial => (soon.opacity(0.16), soon),
-			Verdict::Wrong => (wrong_wash, wrong),
-			Verdict::DidntKnow | Verdict::Skipped => (selected, text_two),
-		};
-		let fg = chip_ink(fg, bg, window_page);
 		let opacity = match (released, verdict == Verdict::Skipped) {
 			(Some(moment), false) => {
 				let t = moment.at(cx.look().moves.hover.enter, Duration::ZERO, Travel::Tone, window, cx);
@@ -114,17 +113,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 			}
 			_ => 1.,
 		};
-		div()
-			.relative()
-			.flex_none()
-			.h(chip_h)
-			.px(px(8.))
-			.opacity(opacity)
-			.flex()
-			.items_center()
-			.child(pixel::notched_backdrop(bg, None))
-			.child(Words::new(verdict.word(), Role::Small, fg).named("lesson", &format!("answered-{at}-verdict")).medium())
-			.into_any_element()
+		verdict_chip(verdict, &format!("answered-{at}-verdict"), opacity, cx)
 	});
 
 	let role = if open { Role::Talk } else { Role::Ui };
@@ -190,8 +179,8 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 /// moment the answer was released.
 fn card_flash(block: &AnsweredBlock, released: Option<Moment>, window: &mut Window, cx: &mut App) -> (Option<Hsla>, f32) {
 	let flash_tone = match block.verdict {
-		Some(Verdict::Right) => Some(cx.look().tokens.status.right_wash),
-		Some(Verdict::Wrong) => Some(cx.look().tokens.status.wrong_wash),
+		Some(Verdict::Right) => Some(cx.look().tokens.glass.right.fill),
+		Some(Verdict::Wrong) => Some(cx.look().tokens.glass.wrong.fill),
 		_ => None,
 	};
 	let flash = match (released, flash_tone) {
@@ -204,33 +193,16 @@ fn card_flash(block: &AnsweredBlock, released: Option<Moment>, window: &mut Wind
 	(flash_tone, flash)
 }
 
-/// A chip's words keep the panel's 4.5 on its wash, judged as the wash is seen over the page.
-fn chip_ink(ink: Hsla, wash: Hsla, page: Hsla) -> Hsla {
-	ensure_contrast(ink, &[wash], 4.5, page)
-}
-
 /// How the teacher closed a problem, under the learner's answer, in the answered card's well: the
 /// outcome chip and verdict, and the model solution folded behind "Show solution".
 pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let open_state = window.use_keyed_state(ElementId::Name(format!("solution-open:{}", block.tool_call_id).into()), cx, |_, _| false);
 	let open = *open_state.read(cx);
-	let (plate_fill, text_one, text_two, (status_right, right_wash), selected, chip_h, window_page) = {
+	let (plate_fill, text_one, text_two) = {
 		let t = &cx.look().tokens;
-		(t.glass.card.fill, t.text.one, t.text.two, (t.status.right, t.status.right_wash), t.surface.selected, t.size.chip, t.page())
+		(t.glass.card.fill, t.text.one, t.text.two)
 	};
-	let chip = block.outcome.map(|outcome| {
-		let (bg, fg) = if outcome.solved() { (right_wash, status_right) } else { (selected, text_two) };
-		let fg = chip_ink(fg, bg, window_page);
-		div()
-			.relative()
-			.flex_none()
-			.h(chip_h)
-			.px(px(8.))
-			.flex()
-			.items_center()
-			.child(pixel::notched_backdrop(bg, None))
-			.child(Words::new(outcome.label(), Role::Small, fg).named("lesson", &format!("concluded-{at}-outcome")).medium())
-	});
+	let chip = block.outcome.map(|outcome| outcome_chip(outcome.label(), outcome.solved(), &format!("concluded-{at}-outcome"), cx));
 	let verdict = block.verdict.as_ref().map(|verdict| {
 		let line = fitted_math(&format!("lesson-verdict-{at}"), verdict.clone(), window, cx);
 		in_role(Role::Talk, text_one, cx).w_full().child(line)

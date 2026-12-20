@@ -88,5 +88,9 @@ pub(crate) struct GlassLooks {
 	/// A destructive key: the tile in a deep red, see-through, dark enough that the words' color
 	/// reads on it at rest and under the pointer.
 	pub(crate) danger: Glass,
+	/// A right-answer choice plate or verdict chip: deep emerald glass with a green rim.
+	pub(crate) right: Glass,
+	/// A wrong-answer choice plate or verdict chip: deep crimson glass with a red rim.
+	pub(crate) wrong: Glass,
 	pub(crate) push: Push,
 }

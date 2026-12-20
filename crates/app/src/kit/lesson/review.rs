@@ -161,12 +161,6 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 	let why_body = row.explanation.as_ref().filter(|_| why_open).map(|text| tool_words("lesson", "review-explanation", text, (Role::Body, two), window, cx));
 	let kept_text = row.kept.as_ref().map(|kept| tool_words("lesson", "review-kept-text", &kept.text, (Role::Body, one), window, cx));
 	let tokens = &cx.look().tokens;
-	let (tone, wash) = match row.verdict {
-		Verdict::Right => (tokens.status.right, tokens.status.right_wash),
-		Verdict::Partial => (tokens.status.soon, tokens.status.soon.opacity(0.16)),
-		Verdict::Wrong => (tokens.status.wrong, tokens.status.wrong_wash),
-		Verdict::DidntKnow | Verdict::Skipped => (tokens.text.two, tokens.surface.track),
-	};
 	let sure = row.sure.map(|level| Words::new(format!("Sure {level} of 5"), Role::Count, tokens.text.two).named("lesson", "review-sure"));
 	let has_why = row.explanation.is_some();
 	let why_btn = has_why.then(|| {
@@ -174,14 +168,7 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 		let label = if why_open { "Hide why" } else { "Why?" };
 		keys::quiet("lesson", "review-why", label, cx).h(tokens.size.key).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_review_why))
 	});
-	let verdict_chip = div()
-		.h(tokens.size.chip)
-		.px(px(8.))
-		.rounded(tokens.radius.block)
-		.bg(wash)
-		.flex()
-		.items_center()
-		.child(Words::new(row.verdict.word(), Role::Small, tone).named("lesson", "review-verdict").medium());
+	let verdict_chip = super::verdict::verdict_chip(row.verdict, "review-verdict", 1., cx);
 	let head = h_flex()
 		.w_full()
 		.items_center()

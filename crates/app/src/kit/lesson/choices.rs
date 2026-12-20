@@ -1,7 +1,7 @@
-//! Answer controls in Your turn: borderless `.lh-well` notched choice plates (`56px` min height)
-//! rising `-3px` on hover (`110ms`) with a `3px` bottom hover-bridge skirt, staggered
-//! `110ms + 45ms * i` rise-in, bright solid ink when picked, "How sure?" 1-5 picker, solid verdict
-//! chips that rise in, plus dispatch to `code_question` and `review`.
+//! Answer controls in Your turn: glass choice plates (`56px` min height) with staggered
+//! `110ms + 45ms * i` rise-in, lit glass when picked, deep emerald/crimson glass plates with
+//! check/cross badges and crisp verdict words once judged, "How sure?" 1-5 picker, plus dispatch
+//! to `code_question` and `review`.
 
 use std::time::Duration;
 
@@ -12,19 +12,19 @@ use gs_core::session::question_core::choice_letter;
 
 pub(crate) use super::choice_keys::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, parse_choice_key, step_choice_keys};
 use super::choice_keys::how_sure;
+use super::verdict::verdict_ink;
 use super::{code_question, review};
 use crate::derive::lesson::{Verdict, answer_was};
 use crate::kit::focus;
 use crate::kit::glass::{self, pushed};
 use crate::kit::rise_in::rise_since;
-use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::press::{self, Hold};
 use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::glass::Glass;
+use crate::look::glass::{Glass, Rim};
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Answer, Asking, LessonPage};
@@ -35,7 +35,7 @@ const SIDE_BY_SIDE: f32 = 150.;
 const APART: f32 = 8.;
 /// The least width of a row that holds the verdict's word at its end at the usual text size;
 /// narrower, the word sits under the choice's words.
-const WORD_BESIDE: f32 = 300.;
+const WORD_BESIDE: f32 = 210.;
 /// Base delay (`110ms`) + per-row stagger (`45ms`) for choices rising into view (`globals.css:2154`).
 pub(crate) const CHOICE_BASE_DELAY_MS: u64 = 110;
 pub(crate) const CHOICE_STAGGER_MS: u64 = 45;
@@ -82,7 +82,12 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 		.iter()
 		.enumerate()
 		.map(|(at, option)| {
-			let picked = asking.is_picked(at);
+			let picked = match &asking.sent {
+				Some((Answer::Picked(p), _)) => *p == at,
+				Some((Answer::PickedMany(ps), _)) => ps.contains(&at),
+				Some(_) => false,
+				None => asking.is_picked(at),
+			};
 			let mark = match judged {
 				Some(((Answer::Picked(p), Verdict::Right), _)) if *p == at => Mark::Right,
 				Some(((Answer::Picked(p), _), _)) if *p == at => Mark::Wrong,
@@ -154,6 +159,7 @@ fn row(
 	let moves = cx.look().moves.lesson;
 	let tokens = &cx.look().tokens;
 	let shown = judged.map_or(1., |j| j.at(moves.verdict, Duration::ZERO, Travel::Tone, window, cx));
+	let to_glass = judged_plate_glass(mark, picked, tokens);
 	let mark_ink = if open && picked { tokens.text.one } else { tokens.text.two };
 	let text_ink = if !open && !picked && mark == Mark::None {
 		tokens.text.two
@@ -164,13 +170,31 @@ fn row(
 	let lead_mark: AnyElement = match mark {
 		Mark::None if multi && picked && open => PixelIcon::new(PixelGlyph::Check).color(mark_ink).into_any_element(),
 		Mark::None => Words::new(choice_letter(at).to_string(), Role::Count, mark_ink).named("lesson", &format!("{thing}-letter")).into_any_element(),
-		Mark::Right => div().opacity(shown).child(PixelIcon::new(PixelGlyph::Check).color(tokens.status.right)).into_any_element(),
-		Mark::Wrong => div().opacity(shown).child(PixelIcon::new(PixelGlyph::Close).color(tokens.status.wrong)).into_any_element(),
+		Mark::Right => div()
+			.size(px(20.))
+			.rounded_full()
+			.bg(tokens.status.right)
+			.opacity(shown)
+			.flex()
+			.items_center()
+			.justify_center()
+			.child(PixelIcon::new(PixelGlyph::Check).size(px(12.)).color(tokens.text.on_space))
+			.into_any_element(),
+		Mark::Wrong => div()
+			.size(px(20.))
+			.rounded_full()
+			.bg(tokens.status.wrong)
+			.opacity(shown)
+			.flex()
+			.items_center()
+			.justify_center()
+			.child(PixelIcon::new(PixelGlyph::Close).size(px(11.)).color(tokens.text.on_space))
+			.into_any_element(),
 	};
 	let lead = div().w(px(20.)).flex_none().flex().items_center().justify_center().child(lead_mark);
 	let label_el = tool_words("lesson", &thing, &SharedString::from(label.to_owned()), (Role::Talk, text_ink), window, cx);
 	let desc_el = description.map(|d| tool_words("lesson", &format!("{thing}-desc"), &SharedString::from(d.to_owned()), (Role::Body, desc_ink), window, cx));
-	let word = (picked && mark != Mark::None).then(|| choice_verdict(&thing, mark, judged, window, cx));
+	let word = (picked && mark != Mark::None).then(|| choice_verdict(&thing, mark, to_glass, judged, window, cx));
 	let (words, word) = if beside {
 		(v_flex().flex_1().min_w_0().gap(px(2.)).child(label_el).children(desc_el), word)
 	} else {
@@ -184,13 +208,12 @@ fn row(
 	}
 
 	let tokens = &cx.look().tokens;
-	let wash = match mark {
-		Mark::Right => tokens.status.right_wash,
-		Mark::Wrong => tokens.status.wrong_wash,
-		Mark::None if picked => tokens.surface.selected,
-		Mark::None => tokens.surface.well,
+	let from_glass = if picked {
+		Glass { radius: tokens.radius.block, ..tokens.glass.lit }
+	} else {
+		Glass { radius: tokens.radius.block, ..tokens.glass.tile }
 	};
-	let fill = window.with_element_namespace(ctl("lesson", &thing), |window| motion::to("wash", wash, moves.verdict, Travel::Tone, window, cx));
+	let plate_glass = glass::between(from_glass, to_glass, shown);
 	h_flex()
 		.id(reg(&format!("lesson:{thing}")))
 		.relative()
@@ -201,10 +224,28 @@ fn row(
 		.px(px(16.))
 		.py(px(14.))
 		.gap(px(12.))
-		.child(pixel::notched_backdrop(fill, None))
+		.child(glass::backdrop(plate_glass))
 		.children(parts)
 		.test_support()
 		.into_any_element()
+}
+
+/// The target glass of a closed choice plate: rich emerald glass for a right choice (softer when
+/// revealed unpicked), deep crimson glass for a wrong pick, lit glass for an ungraded pick, and
+/// quiet rimless recessed glass for unpicked rows so the verdict stands out cleanly.
+fn judged_plate_glass(mark: Mark, picked: bool, tokens: &crate::look::tokens::Tokens) -> Glass {
+	match mark {
+		Mark::Right if picked => Glass { radius: tokens.radius.block, ..tokens.glass.right },
+		Mark::Right => Glass {
+			fill: tokens.glass.right.fill.opacity(0.28),
+			rim: Some(Rim { top: tokens.status.right.opacity(0.46), bottom: tokens.status.right.opacity(0.14) }),
+			radius: tokens.radius.block,
+			..tokens.glass.right
+		},
+		Mark::Wrong => Glass { radius: tokens.radius.block, ..tokens.glass.wrong },
+		Mark::None if picked => Glass { radius: tokens.radius.block, ..tokens.glass.lit },
+		Mark::None => Glass { radius: tokens.radius.block, ..tokens.glass.well },
+	}
 }
 
 /// The glass of a choice's plate: the tile, gliding to the lit glass as the choice is picked and
@@ -281,24 +322,22 @@ fn open_choice_plate(
 	focus::take(hold.wire(outer), &id, radius, window, cx).into_any_element()
 }
 
-/// Verdict chip (`Right` / `Wrong`), rising in when the answer was just judged.
-fn choice_verdict(thing: &str, mark: Mark, judged: Option<Moment>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Verdict label (`Right` / `Wrong`) rendered cleanly inside the judged glass choice plate
+/// (no box-in-box), rising in when the answer was just judged.
+fn choice_verdict(thing: &str, mark: Mark, plate_glass: Glass, judged: Option<Moment>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (said, fg, bg) = if mark == Mark::Right {
-		(Verdict::Right.word(), tokens.status.right, tokens.status.right_wash)
+	let (said, base) = if mark == Mark::Right {
+		(Verdict::Right.word(), tokens.status.right)
 	} else {
-		(Verdict::Wrong.word(), tokens.status.wrong, tokens.status.wrong_wash)
+		(Verdict::Wrong.word(), tokens.error_ink())
 	};
-	let chip = div()
-		.relative()
+	let fg = verdict_ink(base, glass::as_drawn(plate_glass), tokens);
+	let label = div()
 		.flex_none()
-		.h(tokens.size.chip)
-		.px(px(8.))
 		.flex()
 		.items_center()
-		.child(pixel::notched_backdrop(bg, None))
-		.child(Words::new(said, Role::Small, fg).named("lesson", &format!("{thing}-verdict")).medium());
-	rise_since(chip, judged, window, cx)
+		.child(Words::new(said, Role::Key, fg).named("lesson", &format!("{thing}-verdict")).medium());
+	rise_since(label, judged, window, cx)
 }
 
 fn after_line(asking: &Asking, answer: &Answer, verdict: Verdict, window: &mut Window, cx: &mut App) -> Option<AnyElement> {

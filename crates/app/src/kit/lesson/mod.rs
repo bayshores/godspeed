@@ -27,4 +27,5 @@ pub(crate) mod seen;
 pub(crate) mod turn;
 mod unfold;
 pub(crate) mod up_next;
+mod verdict;
 pub(crate) mod wait;
