@@ -68,7 +68,6 @@ pub(crate) struct SkyView<'a> {
 
 /// The layout the sky stands in, the topics and focus it was laid out from, and its cached resting
 /// places and arrival ids so scroll frames at rest allocate nothing for the sky.
-#[derive(Clone)]
 struct Laid {
 	topics: Arc<SkyTopics>,
 	focus: LessonFocus,
@@ -79,17 +78,17 @@ struct Laid {
 }
 
 impl Laid {
-	fn new(topics: Arc<SkyTopics>, focus: LessonFocus, highlight: SkyHighlight, picture: Rc<SkyPicture>) -> Laid {
+	fn new(topics: Arc<SkyTopics>, focus: LessonFocus, highlight: SkyHighlight, picture: Rc<SkyPicture>) -> Rc<Laid> {
 		let placed = Rc::new(picture.topics.iter().map(|topic| (topic.x, topic.y)).collect());
 		let ids = Rc::new(picture.topics.iter().map(|topic| ElementId::Name(format!("sky:{}", topic.id).into())).collect());
-		Laid { topics, focus, highlight, picture, placed, ids }
+		Rc::new(Laid { topics, focus, highlight, picture, placed, ids })
 	}
 }
 
 /// What the sky keeps from frame to frame.
 #[derive(Default)]
 struct SkyState {
-	laid: Option<Laid>,
+	laid: Option<Rc<Laid>>,
 	/// The room at the last frame: a new layout waits for it to come to rest.
 	last: Option<SkyRoom>,
 	/// The layout the topics left when it last changed, for their way to the new one.
@@ -223,17 +222,18 @@ fn on_the_way(from: Option<&SetOut>, window: &mut Window, cx: &App) -> Option<Wa
 	from.map(|from| Way { old: from.old.clone(), stood: from.stood.clone(), at: from.began.at(cx.look().moves.glide, Duration::ZERO, Travel::Place, window, cx) })
 }
 
-/// Lays the sky out anew when its topics, live lesson focus, or resting room changed, and works
-/// out where each topic stands this frame.
-fn this_frame(view: &SkyView<'_>, state: &Entity<SkyState>, room: bool, shown: f32, window: &mut Window, cx: &mut App) -> Option<Drawn> {
+/// Resolves the active `Laid` snapshot and optional layout transition for this frame, returning
+/// `(laid, travel, laid_changed)`. Returns `None` while the room cannot hold a sky and none existed.
+fn resolve_laid(
+	view: &SkyView<'_>,
+	laid: Option<Rc<Laid>>,
+	travel: Option<SetOut>,
+	(room, resting): (bool, bool),
+	window: &mut Window,
+	cx: &mut App,
+) -> Option<(Rc<Laid>, Option<SetOut>, bool)> {
 	let now = &view.room;
-	let (laid, last, travel, hover) = {
-		let state = state.read(cx);
-		(state.laid.clone(), state.last.clone(), state.travel.clone(), state.hover.clone())
-	};
-	let resting = last.as_ref() == Some(now);
 	let other_room = laid.as_ref().is_some_and(|laid| laid.picture.room != *now);
-	// Each reload of the space's progress brings new topics; only ones that differ are laid out.
 	let new_topics = laid.as_ref().is_none_or(|laid| !Arc::ptr_eq(&laid.topics, view.topics) && *laid.topics != **view.topics);
 	let new_focus = laid.as_ref().is_none_or(|laid| laid.focus != view.focus);
 	let new_input = new_topics || new_focus;
@@ -241,56 +241,76 @@ fn this_frame(view: &SkyView<'_>, state: &Entity<SkyState>, room: bool, shown: f
 		// Laid out once the room rests: until then the topics are carried with the glass.
 		redraw_next_frame(window);
 	}
-	let (current, travel) = match laid {
+	match laid {
 		Some(old) if room && (new_input || (other_room && resting)) => {
 			let highlight = if new_input { match_lesson_topics(&view.topics.graph, &view.focus) } else { old.highlight.clone() };
 			let same_data = !new_topics && highlight == old.highlight;
-			match same_data.then(|| carried(&old.picture, now)).flatten() {
-				// The same topics and highlight in a page whose glass only moved keep their places
-				// where the fog still holds them, carried as they were drawn.
-				Some(kept) => (Laid::new(view.topics.clone(), view.focus.clone(), highlight, Rc::new(kept)), travel),
-				None => {
-					let fresh = lay_out(&view.topics.graph, now, &highlight);
-					if fresh == *old.picture {
-						(Laid { topics: view.topics.clone(), focus: view.focus.clone(), highlight, ..old }, travel)
-					} else {
-						// The topics set out for the new layout from where they stand now.
-						let way = on_the_way(travel.as_ref(), window, cx);
-						let stood_now = places(&old.picture, now, way.as_ref().map(|way| (way.stood.as_ref(), way.at)));
-						let stood: Stood = old.picture.topics.iter().map(|topic| topic.id.clone()).zip(stood_now).collect();
-						(
-							Laid::new(view.topics.clone(), view.focus.clone(), highlight, Rc::new(fresh)),
-							Some(SetOut { old: old.picture, stood: Rc::new(stood), began: Moment::now(cx) }),
-						)
-					}
-				}
+			if let Some(kept) = same_data.then(|| carried(&old.picture, now)).flatten() {
+				return Some((Laid::new(view.topics.clone(), view.focus.clone(), highlight, Rc::new(kept)), travel, true));
 			}
+			let fresh = lay_out(&view.topics.graph, now, &highlight);
+			if fresh == *old.picture {
+				let next = Rc::new(Laid {
+					topics: view.topics.clone(),
+					focus: view.focus.clone(),
+					highlight,
+					picture: old.picture.clone(),
+					placed: old.placed.clone(),
+					ids: old.ids.clone(),
+				});
+				return Some((next, travel, true));
+			}
+			let way = on_the_way(travel.as_ref(), window, cx);
+			let stood_now = places(&old.picture, now, way.as_ref().map(|way| (way.stood.as_ref(), way.at)));
+			let stood: Stood = old.picture.topics.iter().map(|topic| topic.id.clone()).zip(stood_now).collect();
+			let next_travel = Some(SetOut { old: old.picture.clone(), stood: Rc::new(stood), began: Moment::now(cx) });
+			Some((Laid::new(view.topics.clone(), view.focus.clone(), highlight, Rc::new(fresh)), next_travel, true))
 		}
-		Some(old) => (if !new_input { Laid { topics: view.topics.clone(), ..old } } else { old }, travel),
+		Some(old) => Some((old, travel, false)),
 		None if room => {
 			let highlight = match_lesson_topics(&view.topics.graph, &view.focus);
 			let picture = lay_out(&view.topics.graph, now, &highlight);
-			(Laid::new(view.topics.clone(), view.focus.clone(), highlight, Rc::new(picture)), None)
+			Some((Laid::new(view.topics.clone(), view.focus.clone(), highlight, Rc::new(picture)), None, true))
 		}
-		None => {
-			state.update(cx, |state, _| state.last = Some(now.clone()));
-			return None;
-		}
+		None => None,
+	}
+}
+
+/// Lays the sky out anew when its topics, live lesson focus, or resting room changed, and works
+/// out where each topic stands this frame.
+fn this_frame(view: &SkyView<'_>, state: &Entity<SkyState>, room: bool, shown: f32, window: &mut Window, cx: &mut App) -> Option<Drawn> {
+	let now = &view.room;
+	let (laid, resting, travel, hover) = {
+		let s = state.read(cx);
+		(s.laid.clone(), s.last.as_ref() == Some(now), s.travel.clone(), s.hover.clone())
 	};
+	let Some((current, travel, laid_changed)) = resolve_laid(view, laid, travel, (room, resting), window, cx) else {
+		if !resting {
+			state.update(cx, |state, _| state.last = Some(now.clone()));
+		}
+		return None;
+	};
+	let had_travel = travel.is_some();
 	let way = on_the_way(travel.as_ref(), window, cx).filter(|way| way.at < 1.);
-	let keep_laid = (room || !new_input).then(|| current.clone());
-	let travel = way.is_some().then_some(travel).flatten();
-	let valid_hover = hover.filter(|id| current.picture.topics.iter().any(|t| t.id == *id));
-	state.update(cx, |state, _| {
-		if let Some(laid) = keep_laid {
-			state.laid = Some(laid);
-		}
-		state.last = Some(now.clone());
-		state.travel = travel;
-		if state.hover != valid_hover {
-			state.hover = valid_hover.clone();
-		}
-	});
+	let next_travel = way.is_some().then_some(travel).flatten();
+	let travel_changed = had_travel != next_travel.is_some() || laid_changed;
+	let valid_hover = hover.as_ref().filter(|id| current.picture.topics.iter().any(|t| t.id == **id)).cloned();
+	let hover_changed = valid_hover != hover;
+	if laid_changed || !resting || travel_changed || hover_changed {
+		let keep_laid = laid_changed.then(|| current.clone());
+		state.update(cx, |state, _| {
+			if let Some(laid) = keep_laid {
+				state.laid = Some(laid);
+			}
+			if !resting {
+				state.last = Some(now.clone());
+			}
+			state.travel = next_travel;
+			if hover_changed {
+				state.hover = valid_hover.clone();
+			}
+		});
+	}
 	if current.picture.topics.is_empty() || shown <= 0. {
 		return None;
 	}
@@ -309,7 +329,7 @@ fn this_frame(view: &SkyView<'_>, state: &Entity<SkyState>, room: bool, shown: f
 	let hover_alpha = motion::to("sky:hover-name", if hover_unnamed.is_some() { 1. } else { 0. }, hover_mv, Travel::Tone, window, cx).clamp(0., 1.);
 	let held_topic = motion::held("sky:hover-topic", hover_unnamed, window, cx);
 	let hover_label = held_topic.filter(|_| hover_alpha > 0.005).map(|topic_id| HoverLabel { topic_id, alpha: hover_alpha * shown });
-	Some(Drawn { picture: current.picture, now: now.clone(), placed, alpha, shown, hovered: valid_hover, hover_label, way })
+	Some(Drawn { picture: current.picture.clone(), now: now.clone(), placed, alpha, shown, hovered: valid_hover, hover_label, way })
 }
 
 /// The pieces of `picture`'s links, carried into the room `now`.
@@ -451,12 +471,51 @@ fn paint_name(topic: &SkyTopic, center: Point<Pixels>, (alpha, inks): (f32, &Ink
 	}
 }
 
+/// Wraps `text` to fit strictly inside `max_w` points (truncating a single oversized word with
+/// `"…"` so narrow 100 px side bands never spill onto the chat or Study Plan glass).
+fn fit_hover_lines(text: &str, max_w: f32, font: &Font, window: &Window) -> Vec<String> {
+	let width = |s: &str| f32::from(shape_single_line(s, px(SKY_NAME_PX), font.clone(), Hsla::default(), window).width);
+	let fit_word = |word: &str| -> String {
+		if width(word) <= max_w {
+			return word.to_owned();
+		}
+		let mut out = String::new();
+		for ch in word.chars() {
+			let candidate = format!("{out}{ch}…");
+			if !out.is_empty() && width(&candidate) > max_w {
+				break;
+			}
+			out.push(ch);
+		}
+		format!("{out}…")
+	};
+	let mut lines: Vec<String> = Vec::new();
+	let mut cur = String::new();
+	for word in text.split_whitespace() {
+		let candidate = if cur.is_empty() { word.to_owned() } else { format!("{cur} {word}") };
+		if !cur.is_empty() && width(&candidate) <= max_w {
+			cur = candidate;
+		} else {
+			if !cur.is_empty() {
+				lines.push(cur);
+			}
+			cur = fit_word(word);
+		}
+	}
+	if !cur.is_empty() {
+		lines.push(cur);
+	}
+	lines
+}
+
 /// Quiet, minimal floating topic name beside an unnamed hovered star: bare text straight on the
-/// fog, positioned clear of the star, glass, and edges, with zero card box or button.
+/// fog, wrapped to fit its fog band and positioned clear of the star, glass, and edges, with zero
+/// card box or button.
 fn paint_hover_name(drawn: &Drawn, label: &HoverLabel, origin: Point<Pixels>, inks: &Inks<'_>, window: &mut Window, cx: &mut App) {
 	let Some(at) = drawn.picture.topics.iter().position(|t| t.id == label.topic_id && !t.named) else { return };
 	let topic = &drawn.picture.topics[at];
-	let raw_lines: Vec<&str> = if topic.lines.is_empty() { vec![topic.name.as_str()] } else { topic.lines.iter().map(String::as_str).collect() };
+	let max_w = drawn.now.hover_band_width(drawn.placed[at]);
+	let raw_lines = fit_hover_lines(&topic.name, max_w, inks.font, window);
 	let shaped: Vec<_> = raw_lines.iter().map(|line| shape_single_line(line, px(SKY_NAME_PX), inks.font.clone(), inks.name.opacity(label.alpha), window)).collect();
 	let w = shaped.iter().map(|s| f32::from(s.width)).fold(0., f32::max);
 	let h = shaped.len() as f32 * NAME_LINE_H;

@@ -492,3 +492,99 @@ fn clicking_a_path_topic_focuses_its_graph_topic_or_path_id_in_graph() {
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).graph().read(cx).selected_topic.clone()), Some(SharedString::from("pth_1")));
 }
+
+/// Hovering a dim star in a narrow 100 px band beside the open sidebar wraps/fits cleanly inside
+/// the fog band with zero overlap against the sidebar, chat, or Study Plan glass, and moving the
+/// pointer straight onto the glass clears the quiet hover name immediately.
+#[test]
+fn narrow_sidebar_band_hover_stays_clear_of_glass_and_clears_on_glass_entry() {
+	let (mut cx, window, _frame) = open_sky_whole(1440., 900., lesson_data, space_chat_record(None, None));
+	show_sidebar(&mut cx, window);
+	let panels = glass(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.pointer_move(panels[0].center(), None, cx)).unwrap();
+	settle(&mut cx, window);
+
+	let dim = cx.update(|cx| star_hsla(StarTone::NotStudied, cx));
+	let panels = glass(&mut cx, window);
+	let sidebar = drawn(&mut cx, window, "reg:sidebar|").expect("sidebar drawn");
+	let dim_stars: Vec<Noted> = stars(&mut cx, window).into_iter().filter(|s| s.ink == dim).collect();
+	assert!(!dim_stars.is_empty(), "dim stars drawn beside open sidebar");
+	// Prefer a dim star sitting inside a narrow side band beside the glass if present, else any dim star.
+	let (left_glass, right_glass) = across(&panels);
+	let star = dim_stars
+		.iter()
+		.find(|s| s.shown.right() <= left_glass || s.shown.left() >= right_glass)
+		.unwrap_or(&dim_stars[0]);
+	cx.update_window(window, |_, window, cx| window.pointer_move(star.shown.center(), None, cx)).unwrap();
+	settle(&mut cx, window);
+	let hover = last_hover_name().expect("quiet hover name appears beside narrow-band dim star");
+	assert!(!hover.bounds.intersects(&sidebar), "hover name {:?} overlaps sidebar {sidebar:?}", hover.bounds);
+	for g in &panels {
+		assert!(!hover.bounds.intersects(g), "hover name {:?} overlaps glass {g:?}", hover.bounds);
+	}
+	assert!(hover.bounds.left() >= px(2.) && hover.bounds.right() <= px(1438.), "hover name {:?} left window", hover.bounds);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
+	headless::save_picture(&mut cx, window, "sky-sidebar-hover-1440");
+
+	// Moving the pointer straight from the hovered dim star onto the chat/Study Plan glass clears hover cleanly.
+	let target_glass = panels.last().unwrap_or(&panels[0]).center();
+	cx.update_window(window, |_, window, cx| window.pointer_move(target_glass, None, cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(last_hover_name().is_none(), "hover name stayed visible after moving onto glass");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
+}
+
+/// Clicking a newly added sky star when Graph holds stale cached data (and has `All facts` / `Find`
+/// left open from a previous visit) closes those overlays, preserves the pending focus across stale
+/// frames, and flies cleanly to the topic once updated `GraphData` lands.
+#[test]
+fn clicking_a_new_sky_star_with_stale_cached_graph_and_open_overlays_focuses_it_on_reload() {
+	let (mut cx, window, frame) = open_in(size(px(1800.), px(HEIGHT)), move |_| sky_data(clock::now_ms(), None), Place::SavedLesson(CHAT_ID.into()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| page.update(cx, |p, cx| p.apply_record(space_chat_record(None, None), false, cx)));
+	settle(&mut cx, window);
+
+	// Pre-populate Graph with stale cached data missing topics t_6..t_11, plus All facts & Find open.
+	let (stale, fresh) = cx.update(|_| {
+		let sky = sky_data(clock::now_ms(), None);
+		let Read::Ready(prog) = sky.progress.get(SPACE).unwrap() else { panic!("progress ready") };
+		let fresh = GraphData {
+			topics: prog.sky.graph.topics.clone(),
+			facts: prog.sky.graph.facts.clone(),
+			topic_links: prog.sky.graph.links.clone(),
+			..GraphData::default()
+		};
+		let stale_topics: Vec<_> = fresh.topics.iter().take(6).cloned().collect();
+		let stale_facts: Vec<_> = fresh.facts.iter().filter(|f| f.topic_id.as_deref().is_some_and(|id| stale_topics.iter().any(|t| t.id.as_ref() == id))).cloned().collect();
+		let stale = GraphData { topics: stale_topics, facts: stale_facts, topic_links: Vec::new(), ..GraphData::default() };
+		(stale, fresh)
+	});
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	cx.update_window(window, |_, window, cx| {
+		graph.update(cx, |g, cx| {
+			g.set_fixture(Some(SPACE.into()), stale, cx);
+			g.open_all_facts(window, cx);
+			g.find_open = true;
+			g.find_query = "stale".into();
+		});
+	})
+	.unwrap();
+
+	// Click a dim star (t_6..t_11, absent from stale GraphData).
+	let dim = cx.update(|cx| star_hsla(StarTone::NotStudied, cx));
+	let star = stars(&mut cx, window).into_iter().find(|s| s.ink == dim).expect("dim star drawn");
+	click_point(&mut cx, window, star.shown.center());
+
+	// Overlays closed immediately, and a full render on stale data does not drop pending focus.
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: SPACE.into(), page: SpacePage::Graph });
+	assert!(cx.update(|cx| graph.read(cx).all_facts.is_none()), "All facts overlay stayed open on sky star click");
+	assert!(!cx.update(|cx| graph.read(cx).find_open), "Find stayed open on sky star click");
+	let clicked = cx.update(|cx| graph.read(cx).selected_topic.clone()).expect("pending topic selected");
+	assert!(clicked.as_ref() >= "t_6", "expected a topic absent from stale data, got {clicked}");
+
+	// Now deliver the fresh GraphData: pending focus re-arms flight and zooms straight to the topic.
+	cx.update(|cx| graph.update(cx, |g, cx| g.deliver_fixture_data(fresh, cx)));
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| graph.read(cx).selected_topic.clone()), Some(clicked.clone()));
+	assert_eq!(cx.update(|cx| graph.read(cx).cam_topic.clone()), Some(clicked), "camera did not fly to topic after stale reload landed");
+}

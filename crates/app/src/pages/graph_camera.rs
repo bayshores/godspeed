@@ -179,6 +179,8 @@ impl GraphPage {
 	pub(crate) fn pick_topic(&mut self, topic_id: Option<SharedString>, cx: &mut Context<Self>) {
 		let closes = topic_id.is_none() || topic_id == self.selected_topic;
 		self.drop_panel_ask();
+		self.pending_focus_topic = None;
+		self.pending_focus_fallback = None;
 		self.selected_fact = None;
 		self.links_expanded = false;
 		self.source_error = None;
@@ -207,24 +209,32 @@ impl GraphPage {
 	}
 
 	/// Selects and flies the camera to `topic_id` (or `fallback` if `topic_id` is absent in the
-	/// loaded graph), never toggling it off if already picked. Works both when graph data is ready
-	/// and while `open_scope`'s reload is still in flight.
+	/// loaded graph), never toggling it off if already picked. Closes any open `All facts` sheet or
+	/// `Find` bar from a prior visit, and keeps the focus armed while `open_scope`'s reload lands
+	/// (even when cached stale graph data does not yet contain the newly sketched topic).
 	pub(crate) fn focus_topic(&mut self, topic_id: SharedString, fallback: Option<SharedString>, cx: &mut Context<Self>) {
 		self.drop_panel_ask();
+		self.all_facts = None;
+		self.find_open = false;
+		self.find_query.clear();
 		self.selected_fact = None;
 		self.links_expanded = false;
 		self.source_error = None;
-		let target = if let Some(data) = self.data.ready() {
-			self.pending_focus_fallback = None;
+		let immediate = self.data.ready().and_then(|data| {
 			if data.topics.iter().any(|t| t.id == topic_id) {
-				topic_id
-			} else if let Some(alt) = fallback.filter(|alt| data.topics.iter().any(|t| &t.id == alt)) {
-				alt
+				Some(topic_id.clone())
 			} else {
-				return;
+				fallback.as_ref().filter(|alt| data.topics.iter().any(|t| &t.id == *alt)).cloned()
 			}
+		});
+		let target = if let Some(found) = immediate {
+			self.pending_focus_topic = None;
+			self.pending_focus_fallback = None;
+			found
 		} else {
+			self.pending_focus_topic = Some(topic_id.clone());
 			self.pending_focus_fallback = fallback;
+			self.cam_topic = None;
 			topic_id
 		};
 		if self.selected_topic.is_none() {

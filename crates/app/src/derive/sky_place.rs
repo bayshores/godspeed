@@ -85,6 +85,20 @@ impl SkyRoom {
 		self.glass.iter().copied().reduce(|a, b| Rect { x0: a.x0.min(b.x0), x1: a.x1.max(b.x1), y0: a.y0.min(b.y0), y1: a.y1.max(b.y1) }).unwrap_or(middle)
 	}
 
+	/// Usable horizontal width for a quiet hover topic name inside the fog band `star` stands in,
+	/// keeping `NAME_EDGE` clear of both the page edge and the glass.
+	pub(crate) fn hover_band_width(&self, star: Point) -> f32 {
+		let pair = self.pair();
+		let band = if star.0 < pair.x0 {
+			pair.x0 - 2. * NAME_EDGE
+		} else if star.0 > pair.x1 {
+			self.page.0 - pair.x1 - 2. * NAME_EDGE
+		} else {
+			self.page.0 - 2. * EDGE
+		};
+		band.max(40.)
+	}
+
 	/// Whether the fog holds a sky: a side of the glass wide enough, in a page tall enough.
 	pub(crate) fn holds_sky(&self) -> bool {
 		let pair = self.pair();
@@ -623,13 +637,22 @@ pub(crate) fn hover_name_pos(star: Point, r: f32, (w, h): (f32, f32), room: &Sky
 	let reach = r + HOVER_GAP;
 	let (page_w, page_h) = room.page;
 	let pair = room.pair();
-	// Keep the label inside the same fog band beside the glass whenever the star stands beside it,
-	// so the label never crosses onto the chat or Study Plan glass.
+	// Keep the label strictly clear of the chat and Study Plan glass first, yielding outer page
+	// margin in tight side bands before ever crossing onto the glass.
 	let (min_x, max_x) = if x < pair.x0 {
-		(NAME_EDGE, (pair.x0 - NAME_EDGE - w).max(NAME_EDGE))
+		if w <= pair.x0 - 2. * NAME_EDGE {
+			(NAME_EDGE, pair.x0 - NAME_EDGE - w)
+		} else {
+			let hi = (pair.x0 - 4. - w).max(2.);
+			(NAME_EDGE.min(hi), hi)
+		}
 	} else if x > pair.x1 {
-		let lo = (pair.x1 + NAME_EDGE).min((page_w - NAME_EDGE - w).max(NAME_EDGE));
-		(lo, (page_w - NAME_EDGE - w).max(lo))
+		if w <= page_w - pair.x1 - 2. * NAME_EDGE {
+			(pair.x1 + NAME_EDGE, page_w - NAME_EDGE - w)
+		} else {
+			let lo = (pair.x1 + 4.).min((page_w - 2. - w).max(pair.x1 + 4.));
+			(lo, (page_w - NAME_EDGE - w).max(lo))
+		}
 	} else {
 		(NAME_EDGE, (page_w - NAME_EDGE - w).max(NAME_EDGE))
 	};
@@ -731,5 +754,18 @@ mod tests {
 		let (x_right, y_right) = hover_name_pos((1118., 400.), 6., (w, h), &room, &[]);
 		let zone_r = Rect { x0: x_right, x1: x_right + w, y0: y_right, y1: y_right + h };
 		assert!(!zone_r.collides(room.glass[0], 0., 0.), "the right hover name overlaps the glass at {zone_r:?}");
+		// Narrow 100 px side bands (beside an open sidebar at 1440): both wrapped labels and a tight
+		// 92 px single word yield outer margin before ever touching the chat or Study Plan glass.
+		let narrow = SkyRoom::new((1134., 852.), [Rect { x0: 100., x1: 650., y0: 12., y1: 840. }, Rect { x0: 666., x1: 1034., y0: 12., y1: 666. }]);
+		assert_eq!(narrow.hover_band_width((50., 400.)), 100. - 2. * NAME_EDGE);
+		assert_eq!(narrow.hover_band_width((1084., 400.)), 100. - 2. * NAME_EDGE);
+		for (star_x, label_w) in [(50., 76.), (50., 92.), (1084., 76.), (1084., 92.)] {
+			let (lx, ly) = hover_name_pos((star_x, 400.), 6., (label_w, 24.), &narrow, &[]);
+			let z = Rect { x0: lx, x1: lx + label_w, y0: ly, y1: ly + 24. };
+			for g in &narrow.glass {
+				assert!(!z.collides(*g, 0., 0.), "narrow-band hover name (w={label_w}) at {z:?} overlaps glass {g:?}");
+			}
+			assert!(z.x0 >= 2. && z.x1 <= narrow.page.0 - 2., "narrow-band hover name left window at {z:?}");
+		}
 	}
 }
