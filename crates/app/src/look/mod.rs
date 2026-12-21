@@ -61,11 +61,22 @@ impl ActiveLook for App {
 /// Registers the look's faces and puts on its values. Runs once, before a window opens.
 pub(crate) fn start(cx: &mut App) -> Result<(), String> {
 	fonts::register(cx)?;
+	finish_start(cx);
+	Ok(())
+}
+
+/// Puts on the look's values when the bundled fonts are already loaded on the text system.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn start_with_fonts_ready(cx: &mut App) -> Result<(), String> {
+	finish_start(cx);
+	Ok(())
+}
+
+fn finish_start(cx: &mut App) {
 	crate::reading::install_cpp_highlights();
 	let tokens = quiet::tokens();
 	theme::apply(&tokens, cx);
 	cx.set_global(Look { tokens, moves: quiet::moves(), backdrop: Backdrop::fog_start(), leaving: None });
-	Ok(())
 }
 
 /// Whether `start` has run, so a window can be built.

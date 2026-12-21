@@ -38,10 +38,14 @@ pub(super) fn file(id: FontId) -> Option<Cow<'static, [u8]>> {
 	ratex_katex_fonts::ttf_bytes(&format!("KaTeX_{}.ttf", id.as_str()))
 }
 
+/// Returns the raw KaTeX font files gpui's text system loads.
+pub(crate) fn files() -> Result<Vec<Cow<'static, [u8]>>, String> {
+	TEXT.iter().map(|id| file(*id).ok_or_else(|| format!("the KaTeX font {} is missing", id.as_str()))).collect()
+}
+
 /// Adds the KaTeX fonts gpui loads to the app's text system. Once, at start.
 pub(crate) fn register(cx: &App) -> Result<(), String> {
-	let fonts = TEXT.iter().map(|id| file(*id).ok_or_else(|| format!("the KaTeX font {} is missing", id.as_str()))).collect::<Result<Vec<_>, _>>()?;
-	cx.text_system().add_fonts(fonts).map_err(|err| format!("the text system refused the KaTeX fonts: {err}"))
+	cx.text_system().add_fonts(files()?).map_err(|err| format!("the text system refused the KaTeX fonts: {err}"))
 }
 
 /// How to draw a glyph of the font `id`. `text` is the font of the text around the formula, which

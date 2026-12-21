@@ -118,7 +118,7 @@ async function finish(ran: ReturnType<typeof idleRun>, group: number) {
 /** A command that keeps one CPU busy for four seconds without starting any other process. */
 const BUSY = `${JSON.stringify(process.execPath)} -e 'const end = Date.now() + 4000; while (Date.now() < end);'`;
 
-describe("heavy lock", () => {
+describe("heavy lock", { concurrency: true }, () => {
 	it("takes a free lock as a link naming its holder, and frees it on release", () => {
 		const lock = freshLock();
 		const me = owner(fakeJob(), Date.now());
@@ -230,7 +230,7 @@ describe("heavy lock", () => {
 	});
 });
 
-describe("heavy idle limit", () => {
+describe("heavy idle limit", { concurrency: true }, () => {
 	it("stops a job that uses no CPU for the limit, samples it, frees the lock and exits with 124", async () => {
 		const lock = freshLock();
 		const ran = idleRun(lock, "sleep 30; :", "0.05");
@@ -338,7 +338,7 @@ function cleanEnv(extra: NodeJS.ProcessEnv = {}) {
 	return { ...env, ...extra };
 }
 
-describe("heavy local throttle", () => {
+describe("heavy local throttle", { concurrency: true }, () => {
 	const maxNice = process.platform === "darwin" ? 20 : 19;
 
 	it("runs local jobs at lower priority with default build and test thread limits", async () => {

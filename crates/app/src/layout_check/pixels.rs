@@ -62,12 +62,58 @@ pub(super) fn pixels_in(picture: &Picture, bounds: Bounds<Pixels>) -> Vec<Rgba<u
 }
 
 /// The pixel of middle brightness among `pixels`: the ground most of them show.
-pub(super) fn middle_tone(mut pixels: Vec<Rgba<u8>>) -> Option<Rgba<u8>> {
+pub(super) fn middle_tone(pixels: Vec<Rgba<u8>>) -> Option<Rgba<u8>> {
 	if pixels.is_empty() {
 		return None;
 	}
-	let middle = pixels.len() / 2;
-	Some(*pixels.select_nth_unstable_by(middle, |a, b| pixel_luminance(*a).total_cmp(&pixel_luminance(*b))).1)
+	let linear = linear_u8();
+	let mut keyed: Vec<(f64, Rgba<u8>)> = pixels
+		.into_iter()
+		.map(|pixel| (luminance_of_linear([linear[pixel.0[0] as usize], linear[pixel.0[1] as usize], linear[pixel.0[2] as usize]]), pixel))
+		.collect();
+	let middle = keyed.len() / 2;
+	Some(keyed.select_nth_unstable_by(middle, |a, b| a.0.total_cmp(&b.0)).1.1)
+}
+
+/// Finds the median ground pixel and the strongest contrast against it inside `bounds` in one pass
+/// over the image bytes. Because WCAG contrast is strictly monotonic in luminance on each side of
+/// the ground, only the darkest and brightest pixels need to be compared against it.
+pub(super) fn contrast_span(picture: &Picture, bounds: Bounds<Pixels>) -> Option<(f64, Rgba<u8>, Rgba<u8>)> {
+	let image = &picture.image;
+	let width = image.width();
+	let at = |v: Pixels, most: u32| ((f32::from(v) * picture.scale).round().max(0.) as u32).min(most);
+	let (x0, x1) = (at(bounds.left(), width) as usize, at(bounds.right(), width) as usize);
+	let (y0, y1) = (at(bounds.top(), image.height()) as usize, at(bounds.bottom(), image.height()) as usize);
+	if x0 >= x1 || y0 >= y1 {
+		return None;
+	}
+	let linear = linear_u8();
+	let stride = width as usize * 4;
+	let raw = image.as_raw();
+	let mut keyed: Vec<(f64, Rgba<u8>)> = Vec::with_capacity((x1 - x0) * (y1 - y0));
+	let mut min_entry: Option<(f64, Rgba<u8>)> = None;
+	let mut max_entry: Option<(f64, Rgba<u8>)> = None;
+	for y in y0..y1 {
+		let row = &raw[y * stride + x0 * 4..y * stride + x1 * 4];
+		for &chunk in row.as_chunks::<4>().0 {
+			let luma = luminance_of_linear([linear[chunk[0] as usize], linear[chunk[1] as usize], linear[chunk[2] as usize]]);
+			let entry = (luma, Rgba(chunk));
+			if min_entry.is_none_or(|best| luma < best.0) {
+				min_entry = Some(entry);
+			}
+			if max_entry.is_none_or(|best| luma > best.0) {
+				max_entry = Some(entry);
+			}
+			keyed.push(entry);
+		}
+	}
+	let middle = keyed.len() / 2;
+	let (ground_luma, ground) = *keyed.select_nth_unstable_by(middle, |a, b| a.0.total_cmp(&b.0)).1;
+	let (min_luma, min_pixel) = min_entry?;
+	let (max_luma, max_pixel) = max_entry?;
+	let min_ratio = contrast_of_luminance(min_luma, ground_luma);
+	let max_ratio = contrast_of_luminance(max_luma, ground_luma);
+	if max_ratio > min_ratio { Some((max_ratio, max_pixel, ground)) } else { Some((min_ratio, min_pixel, ground)) }
 }
 
 pub(super) fn pixel_luminance(pixel: Rgba<u8>) -> f64 {

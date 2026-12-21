@@ -8,13 +8,14 @@
  * gpui-base has some. So the tests run in a copy of it that is a workspace of its own, in
  * `target/gpui-base-test`: with the workspace's `Cargo.lock` and target folder, so it builds against
  * the crates the app builds, the vendored gpui included, and without the test-only dependencies
- * that only GPUI Kit's benchmarks and outside tests use. A GPUI Kit test reads the README four
- * folders above its file, which the copy gets as a placeholder.
+ * that only GPUI Kit's benchmarks and outside tests use. Only changed files are rewritten so Cargo
+ * preserves build mtimes across runs. A GPUI Kit test reads the README four folders above its file,
+ * which the copy gets as a placeholder.
  *
  * `npm run rust:check` runs it, inside its heavy job.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -22,22 +23,64 @@ const target = path.join(root, "target");
 const place = path.join(target, "gpui-base-test");
 const copy = path.join(place, "vendor", "gpui-base");
 /** The test-only dependencies of GPUI Kit's benchmarks and its tests outside `src`. */
-const LEFT_OUT = new Set(["[dev-dependencies.criterion]", "[dev-dependencies.gpui-fast]", "[dev-dependencies.gpui-fast-platform]", "[[bench]]", "[[test]]"]);
+const LEFT_OUT = new Set([
+	"[dev-dependencies.criterion]",
+	"[dev-dependencies.gpui-fast]",
+	"[dev-dependencies.gpui-fast-platform]",
+	"[dev-dependencies.reqwest_client]",
+	"[[bench]]",
+	"[[test]]",
+]);
+const STRIP_BENCH_SUPPORT = new Set(["[dev-dependencies.gpui]", "[dev-dependencies.gpui_platform]"]);
 
-rmSync(place, { recursive: true, force: true });
-mkdirSync(path.dirname(copy), { recursive: true });
-cpSync(path.join(root, "vendor", "gpui-base"), copy, { recursive: true });
-cpSync(path.join(root, "Cargo.lock"), path.join(copy, "Cargo.lock"));
-writeFileSync(path.join(place, "README.md"), "A placeholder a GPUI Kit test reads.\n");
+/** Writes `dest` only when it is missing or its bytes differ, preserving mtime otherwise. */
+function writeIfChanged(dest, bytes) {
+	if (existsSync(dest) && readFileSync(dest).equals(bytes)) return;
+	mkdirSync(path.dirname(dest), { recursive: true });
+	writeFileSync(dest, bytes);
+}
 
-const manifest = readFileSync(path.join(copy, "Cargo.toml"), "utf-8")
+/** Syncs `srcDir` into `dstDir`, skipping unchanged files and removing stale entries. */
+function syncDir(srcDir, dstDir, skipNames = new Set()) {
+	mkdirSync(dstDir, { recursive: true });
+	const srcEntries = new Map(readdirSync(srcDir, { withFileTypes: true }).map((entry) => [entry.name, entry]));
+	for (const entry of readdirSync(dstDir, { withFileTypes: true })) {
+		if (skipNames.has(entry.name)) continue;
+		if (!srcEntries.has(entry.name)) rmSync(path.join(dstDir, entry.name), { recursive: true, force: true });
+	}
+	for (const [name, entry] of srcEntries) {
+		if (skipNames.has(name)) continue;
+		const srcPath = path.join(srcDir, name);
+		const dstPath = path.join(dstDir, name);
+		if (entry.isDirectory()) syncDir(srcPath, dstPath);
+		else if (entry.isFile()) writeIfChanged(dstPath, readFileSync(srcPath));
+	}
+}
+
+syncDir(path.join(root, "vendor", "gpui-base"), copy, new Set(["Cargo.toml", "Cargo.lock"]));
+writeIfChanged(path.join(copy, "Cargo.lock"), readFileSync(path.join(root, "Cargo.lock")));
+writeIfChanged(path.join(place, "README.md"), Buffer.from("A placeholder a GPUI Kit test reads.\n"));
+
+const devProfiles = readFileSync(path.join(root, "Cargo.toml"), "utf-8")
+	.split(/^(?=\[)/m)
+	.filter((section) => section.split("\n")[0].trim().startsWith("[profile.dev"))
+	.join("");
+
+const manifest = readFileSync(path.join(root, "vendor", "gpui-base", "Cargo.toml"), "utf-8")
 	.split(/^(?=\[)/m)
 	.filter((section) => !LEFT_OUT.has(section.split("\n")[0].trim()))
+	.map((section) => {
+		const header = section.split("\n")[0].trim();
+		if (!STRIP_BENCH_SUPPORT.has(header)) return section;
+		return section.replace(/^\s*"bench-support",?\r?\n/m, "");
+	})
 	.join("");
 const vendored = (name) => JSON.stringify(path.join(root, "vendor", name));
-writeFileSync(
+writeIfChanged(
 	path.join(copy, "Cargo.toml"),
-	`${manifest}\n[workspace]\n\n[patch.crates-io]\ngpui-pre = { path = ${vendored("gpui-pre")} }\ngpui-pre-scheduler = { path = ${vendored("gpui-pre-scheduler")} }\n`,
+	Buffer.from(
+		`${manifest}\n[workspace]\n\n[patch.crates-io]\ngpui-pre = { path = ${vendored("gpui-pre")} }\ngpui-pre-scheduler = { path = ${vendored("gpui-pre-scheduler")} }\n\n${devProfiles}`,
+	),
 );
 
 const run = spawnSync("cargo", ["test", "--manifest-path", path.join(copy, "Cargo.toml"), "--features", "test-support", "--lib", "--", "text::"], {

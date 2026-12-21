@@ -20,11 +20,11 @@ export function tsTokens(node: ts.Node, source: ts.SourceFile, out: ts.Node[] = 
 }
 
 /** Every comment of a file with its line, read around the parser's own tokens so a `//` in a string or a regex is never one. */
-export function tsComments(source: ts.SourceFile): { line: number; text: string }[] {
+export function tsComments(source: ts.SourceFile, tokens = tsTokens(source, source)): { line: number; text: string }[] {
 	const text = source.getFullText();
 	const starts = new Set<number>();
 	const comments: { line: number; text: string }[] = [];
-	for (const token of [...tsTokens(source, source), source.endOfFileToken]) {
+	for (const token of [...tokens, source.endOfFileToken]) {
 		const at = token.getFullStart();
 		for (const range of [...(ts.getTrailingCommentRanges(text, at) ?? []), ...(ts.getLeadingCommentRanges(text, at) ?? [])]) {
 			// Only the gap before a token holds comments, never the token's own text.

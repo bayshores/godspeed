@@ -155,12 +155,28 @@ opt-level = 3
 [profile.dev.package.gs-search]
 opt-level = 3
 
-# GPUI Kit's guide: unoptimized, gpui lays out and draws slowly even in a dev build. Of the crates it
-# names, rustybuzz and ttf-parser are left out, since the server's SVG crates use them too.
+# GPUI Kit's guide: unoptimized, gpui lays out and draws slowly even in a dev build.
+# Also optimize heavy rendering, shaping, layout, SVG and Mermaid crates so dev builds and
+# headless window tests stay fast.
 [profile.dev.package.gpui-pre]
 opt-level = 3
 
 [profile.dev.package.gpui-pre-platform]
+opt-level = 3
+
+[profile.dev.package.gpui-pre-apple]
+opt-level = 3
+
+[profile.dev.package.gpui-pre-macos]
+opt-level = 3
+
+[profile.dev.package.gpui-pre-sum-tree]
+opt-level = 3
+
+[profile.dev.package.gpui-pre-scheduler]
+opt-level = 3
+
+[profile.dev.package.gpui-base]
 opt-level = 3
 
 [profile.dev.package.gpui-component]
@@ -173,6 +189,30 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.taffy]
+opt-level = 3
+
+[profile.dev.package.resvg]
+opt-level = 3
+
+[profile.dev.package.usvg]
+opt-level = 3
+
+[profile.dev.package.tiny-skia]
+opt-level = 3
+
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+
+[profile.dev.package.rustybuzz]
+opt-level = 3
+
+[profile.dev.package.ttf-parser]
+opt-level = 3
+
+[profile.dev.package.ratex-layout]
+opt-level = 3
+
+[profile.dev.package.merman-render]
 opt-level = 3
 
 # Headless window tests decode JPEG/GIF assets and save Retina PNGs hundreds of times;

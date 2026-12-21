@@ -24,7 +24,7 @@ use image::Rgba;
 use super::hover_contrast::{DISABLED_WORDS_FLOOR, MARKS_FLOOR, PANEL_WORDS_FLOOR, WORDS_FLOOR};
 use super::looks::{self, Behind, Look};
 use super::looks_screens::{more_screens, press, swept};
-use super::pixels::{max_channel_diff, middle_tone, painted_over, pixel_contrast, pixels_in};
+use super::pixels::{contrast_span, max_channel_diff, middle_tone, painted_over, pixel_contrast, pixels_in};
 use super::rules::{self, Found};
 use super::screens::{NAMED, Screen};
 use super::{GS_LAYOUT_PICTURES, HEIGHT, check_frame_rules, check_sheet, open_whole_in, overlay_breaches, settle, window_breaches};
@@ -224,7 +224,6 @@ fn drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Drawn {
 	take_noted();
 	let (found, painted, marks, lit) = cx
 		.update_window(window, |_, window, cx| {
-			window.refresh();
 			window.render_frame(cx);
 			let parts = &cx.look().tokens.glass;
 			let lit: Vec<Glass> = [parts.lit, parts.tile].into_iter().flat_map(|part| [1., 2.].map(|tone| pushed(part, &parts.push, tone))).chain([parts.lit]).collect();
@@ -260,10 +259,7 @@ fn words_contrast(picture: &Picture, bounds: Bounds<Pixels>) -> Option<(f64, Rgb
 	if bounds.size.width < px(2.) || bounds.size.height < px(2.) {
 		return None;
 	}
-	let pixels = pixels_in(picture, bounds);
-	let ground = middle_tone(pixels.clone())?;
-	let (ratio, ink) = pixels.into_iter().map(|pixel| (pixel_contrast(pixel, ground), pixel)).max_by(|a, b| a.0.total_cmp(&b.0))?;
-	Some((ratio, ink, ground))
+	contrast_span(picture, bounds)
 }
 
 /// Whether the frame is magnified: its parts are drawn away from the boxes the layout gives them.

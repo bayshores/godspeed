@@ -1,28 +1,89 @@
 //! Test windows drawn for real and off screen: the Mac's text system shapes the glyphs and Metal
 //! paints the frame into an image. No window shows on screen.
 
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{AnyWindowHandle, App, Bounds, Entity, HeadlessAppContext, Hsla, Pixels, Render, Rgba, Size, Window, WindowBounds, WindowOptions, point, px};
+use gpui_kit::{
+	AnyWindowHandle, App, Bounds, DevicePixels, Entity, HeadlessAppContext, Hsla, Pixels, PlatformAtlas, PlatformHeadlessRenderer, PlatformTextSystem as _, Render, Rgba, Scene, Size, Window,
+	WindowBounds, WindowOptions, point, px,
+};
 use image::RgbaImage;
 
 use crate::kit::icons::AppAssets;
 
-/// An app as it is before startup has run: no GPUI Kit, keys or look in place yet.
+type SharedRenderer = Rc<RefCell<Box<dyn PlatformHeadlessRenderer>>>;
+
+/// Wraps one Metal headless renderer shared across tests on this worker thread so shaders and
+/// pipelines compile once per thread instead of on every window open.
+struct SharedHeadlessRenderer {
+	inner: SharedRenderer,
+}
+
+impl PlatformHeadlessRenderer for SharedHeadlessRenderer {
+	fn render_scene_to_image(&mut self, scene: &Scene, size: Size<DevicePixels>) -> gpui_kit::Result<RgbaImage> {
+		self.inner.borrow_mut().render_scene_to_image(scene, size)
+	}
+
+	fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> gpui_kit::Result<()> {
+		if std::env::var_os(crate::layout_check::GS_PERF_MS).is_some() {
+			return self.inner.borrow_mut().render_scene(scene, size);
+		}
+		Ok(())
+	}
+
+	fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+		self.inner.borrow().sprite_atlas()
+	}
+}
+
+fn shared_text_system() -> Arc<gpui_apple::AppleTextSystem> {
+	thread_local! {
+		static TEXT_SYSTEM: Arc<gpui_apple::AppleTextSystem> = {
+			let system = Arc::new(gpui_apple::AppleTextSystem::new());
+			let mut fonts: Vec<Cow<'static, [u8]>> = crate::look::fonts::FILES.iter().map(|file| Cow::Borrowed(*file)).collect();
+			fonts.extend(crate::math::font_files().unwrap());
+			system.add_fonts(fonts).unwrap();
+			system
+		};
+	}
+	TEXT_SYSTEM.with(Arc::clone)
+}
+
+fn shared_headless_renderer() -> gpui_kit::Result<Option<Box<dyn PlatformHeadlessRenderer>>> {
+	thread_local! {
+		static RENDERER: RefCell<Option<SharedRenderer>> = const { RefCell::new(None) };
+	}
+	let inner = RENDERER.with(|slot| -> gpui_kit::Result<Option<SharedRenderer>> {
+		if let Some(existing) = slot.borrow().as_ref() {
+			return Ok(Some(Rc::clone(existing)));
+		}
+		let Some(built) = gpui_kit::platform::current_headless_renderer()? else {
+			return Ok(None);
+		};
+		let shared = Rc::new(RefCell::new(built));
+		*slot.borrow_mut() = Some(Rc::clone(&shared));
+		Ok(Some(shared))
+	})?;
+	Ok(inner.map(|inner| Box::new(SharedHeadlessRenderer { inner }) as Box<dyn PlatformHeadlessRenderer>))
+}
+
+/// An app as it is before startup has run: no GPUI Kit, keys, look or renderer in place yet.
 pub(crate) fn bare() -> HeadlessAppContext {
-	HeadlessAppContext::with_platform(Arc::new(gpui_apple::AppleTextSystem::new()), Arc::new(AppAssets), gpui_kit::platform::current_headless_renderer)
+	HeadlessAppContext::with_platform(Arc::new(gpui_apple::AppleTextSystem::new()), Arc::new(AppAssets), || Ok(None))
 }
 
 /// An app with GPUI Kit, the app's keys and icons, the first look and the KaTeX fonts in place.
 pub(crate) fn context() -> HeadlessAppContext {
-	let mut cx = bare();
+	let mut cx = HeadlessAppContext::with_platform(shared_text_system(), Arc::new(AppAssets), shared_headless_renderer);
 	cx.update(|cx| {
 		gpui_kit::init(cx);
 		crate::kit::keymap::bind(cx);
 		crate::os::menus::bind_menu_keys(cx);
-		crate::look::start(cx).unwrap();
-		crate::math::register(cx).unwrap();
+		crate::look::start_with_fonts_ready(cx).unwrap();
 	});
 	cx
 }
@@ -58,13 +119,13 @@ pub(crate) struct Picture {
 	pub(crate) scale: f32,
 }
 
-/// Environment variable that enables optional layout screenshots (and forces writing PNGs in CI).
+/// Environment variable that enables writing layout screenshots to disk.
 pub(crate) const GS_LAYOUT_PICTURES: &str = "GS_LAYOUT_PICTURES";
 
-/// Whether test pictures should be written to disk. Local runs always keep them for inspection;
-/// CI skips writing unless `GS_LAYOUT_PICTURES` is explicitly set.
+/// Whether test pictures should be written to disk. Opt-in via `GS_LAYOUT_PICTURES` so local runs
+/// do not spend time or disk space writing gigabytes of PNGs.
 fn saving_pictures() -> bool {
-	std::env::var_os("CI").is_none() || std::env::var_os(GS_LAYOUT_PICTURES).is_some()
+	std::env::var_os(GS_LAYOUT_PICTURES).is_some()
 }
 
 /// Draws `window` and keeps the picture (`keep`).

@@ -19,6 +19,7 @@ mod motion;
 mod motion_perf;
 mod motion_qa;
 mod perf;
+pub(crate) use perf::GS_PERF_MS;
 mod pixels;
 mod plan_card_motion;
 mod press_answers;

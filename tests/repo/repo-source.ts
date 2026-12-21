@@ -46,10 +46,33 @@ function readCode(file: string, text: string): { code: string[]; comments: Comme
 	if (SCRIPT.test(file)) {
 		const kind = /\.[mc]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
 		const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
-		return { code: tsTokens(source, source).map((token) => token.getText(source)), comments: tsComments(source).map((comment) => ({ file, ...comment })) };
+		const tokens = tsTokens(source, source);
+		return { code: tokens.map((token) => token.getText(source)), comments: tsComments(source, tokens).map((comment) => ({ file, ...comment })) };
 	}
-	if (file.endsWith(".rs")) return { code: rustTokens(text).map((token) => token.text), comments: readRust(text).comments.map((comment) => ({ file, ...comment })) };
+	if (file.endsWith(".rs")) {
+		if (!isOwn(file)) return { code: [withoutBlockComments(text)], comments: [] };
+		const parsed = readRust(text);
+		return { code: rustTokens(text, parsed.code).map((token) => token.text), comments: parsed.comments.map((comment) => ({ file, ...comment })) };
+	}
 	return { code: [withoutBlockComments(text)], comments: [] };
+}
+
+const suffixCache = new WeakMap<Set<string>, Set<string>>();
+
+function suffixesOf(set: Set<string>): Set<string> {
+	const cached = suffixCache.get(set);
+	if (cached) return cached;
+	const out = new Set<string>();
+	for (const entry of set) {
+		out.add(entry);
+		let slash = entry.indexOf("/");
+		while (slash !== -1) {
+			out.add(entry.slice(slash + 1));
+			slash = entry.indexOf("/", slash + 1);
+		}
+	}
+	suffixCache.set(set, out);
+	return out;
 }
 
 export function readRepo(): Repo {
@@ -82,11 +105,11 @@ export function leadsTo(target: string, from: string, repo: Pick<Repo, "files" |
 	const plain = target.replace(/\/$/, "");
 	const bare = plain.replace(/^(?:\.\.?\/)+/, "");
 	const local = path.posix.normalize(path.posix.join(path.posix.dirname(from), plain));
-	const endsIn = (held: string, end: string) => held === end || held.endsWith(`/${end}`);
 	if ([bare, local].some((candidate) => repo.files.has(candidate) || repo.folders.has(candidate))) return true;
-	if ([...repo.files, ...repo.folders, ...repo.written].some((held) => endsIn(held, bare))) return true;
+	const writtenSuffixes = suffixesOf(repo.written);
+	if (suffixesOf(repo.files).has(bare) || suffixesOf(repo.folders).has(bare) || writtenSuffixes.has(bare)) return true;
 	const name = path.posix.basename(bare);
-	if (!repo.names.has(name) && [...repo.written].some((held) => endsIn(held, name))) return true;
+	if (!repo.names.has(name) && writtenSuffixes.has(name)) return true;
 	// A data file's name alone whose stem the code uses is a placeholder (`name.md`) or a field (`details.svg`).
 	return bare === name && !SOURCE.test(name) && repo.words.has(name.replace(/\.\w+$/, ""));
 }

@@ -4,7 +4,7 @@
 /// Set, the performance checks hold their wall-clock times to their budgets. Unset by default, so
 /// CPU load on CI or a busy Mac never fails them; times depend on the build, so judge them in an
 /// optimized one.
-pub(super) const GS_PERF_MS: &str = "GS_PERF_MS";
+pub(crate) const GS_PERF_MS: &str = "GS_PERF_MS";
 
 /// The `share` (0 to 1) quantile of `times` by nearest rank, or 0 with none.
 pub(super) fn quantile(times: &[f64], share: f64) -> f64 {
