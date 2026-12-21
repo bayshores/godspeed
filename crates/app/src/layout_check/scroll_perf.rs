@@ -343,7 +343,8 @@ fn scroll_perf_baseline() {
 		results.push((stats, PerfBudget { max_quads: 600, max_elements: 350, max_avg_ms: 15.0 }));
 	}
 
-	eprintln!("\n=== Headless Scroll Perf ({WIDE:.0}x{HEIGHT:.0}, {SCROLL_STEPS} scroll steps) ===");
+	let check_ms = std::env::var_os(GS_PERF_MS).is_some();
+	eprintln!("\n=== Headless Scroll Perf ({WIDE:.0}x{HEIGHT:.0}, {SCROLL_STEPS} scroll steps, {}) ===", if check_ms { "full GPU draw" } else { "CPU only; set GS_PERF_MS to include GPU render_scene" });
 	eprintln!(
 		"{:<22} | {:>8} | {:>8} | {:>9} | {:>9} | {:>8} | {:>9} | {:>7} | {:>7}",
 		"Page", "avg ms", "p95 ms", "avg quads", "max quads", "max elem", "scroll px", "dirty", "anim_cb"
@@ -357,7 +358,6 @@ fn scroll_perf_baseline() {
 	}
 	eprintln!();
 
-	let check_ms = std::env::var_os(GS_PERF_MS).is_some();
 	for (r, budget) in &results {
 		assert!(r.avg_ms.is_finite() && r.avg_quads > 0, "{} did not draw any quads", r.name);
 		assert!(r.scrolled_px > 50.0, "{} barely scrolled ({:.1} px <= 50 px)", r.name, r.scrolled_px);

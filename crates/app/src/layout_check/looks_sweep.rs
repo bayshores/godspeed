@@ -50,8 +50,8 @@ const MARK_BAND: f32 = 2.;
 const SAME_TONE: u8 = 3;
 /// The least change of tone, in 0 to 255 levels, that shows a key is under the pointer or pressed.
 const LEAST_LIFT: u8 = 4;
-/// The screens the owner's pictures show for each look; with `GS_LAYOUT_PICTURES` set, also every
-/// screen with a fault.
+/// With `GS_LAYOUT_PICTURES` set, the screens saved for each look, alongside every screen with a
+/// fault.
 const PICTURED: [&str; 4] = ["progress", "c-lesson-arrival", "graph-fact", "settings-appearance"];
 /// The one screen whose keys each look hovers and presses, and how many of its keys, spread along it.
 const PROBED: &str = "progress";
@@ -406,7 +406,7 @@ fn sweep(name: &str) {
 		found.extend(misses.iter().map(|miss| format!("{}: {miss}", screen.name)));
 		let faulty = !misses.is_empty();
 		misses.retain(|miss| !is_excused(&excused, name, screen.name, miss));
-		if PICTURED.contains(&screen.name) || (faulty && std::env::var_os(GS_LAYOUT_PICTURES).is_some()) {
+		if (PICTURED.contains(&screen.name) || faulty) && std::env::var_os(GS_LAYOUT_PICTURES).is_some() {
 			headless::keep(&drawn.picture.image, &format!("look-{name}-{}-{WIDE}", screen.name));
 		}
 		faults.extend(misses.into_iter().map(|miss| format!("{}: {miss}", screen.name)));

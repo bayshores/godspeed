@@ -61,9 +61,42 @@ syncDir(path.join(root, "vendor", "gpui-base"), copy, new Set(["Cargo.toml", "Ca
 writeIfChanged(path.join(copy, "Cargo.lock"), readFileSync(path.join(root, "Cargo.lock")));
 writeIfChanged(path.join(place, "README.md"), Buffer.from("A placeholder a GPUI Kit test reads.\n"));
 
+/** Only profile sections for crates the standalone `gpui-base-test` workspace actually builds. */
+const DEV_PROFILE_PACKAGES = new Set([
+	"*",
+	"gpui-pre",
+	"gpui-pre-platform",
+	"gpui-pre-apple",
+	"gpui-pre-macos",
+	"gpui-pre-sum-tree",
+	"gpui-pre-scheduler",
+	"gpui-base",
+	"taffy",
+	"resvg",
+	"usvg",
+	"tiny-skia",
+	"tiny-skia-path",
+	"rustybuzz",
+	"ttf-parser",
+	"image",
+	"png",
+	"gif",
+	"weezl",
+	"fdeflate",
+	"flate2",
+	"miniz_oxide",
+	"crc32fast",
+	"zune-jpeg",
+]);
+
 const devProfiles = readFileSync(path.join(root, "Cargo.toml"), "utf-8")
 	.split(/^(?=\[)/m)
-	.filter((section) => section.split("\n")[0].trim().startsWith("[profile.dev"))
+	.filter((section) => {
+		const header = section.split("\n")[0].trim();
+		if (header === "[profile.dev]") return true;
+		const match = /^\[profile\.dev\.package\.(.+)\]$/.exec(header);
+		return match !== null && DEV_PROFILE_PACKAGES.has(match[1].replace(/^"|"$/g, ""));
+	})
 	.join("");
 
 const manifest = readFileSync(path.join(root, "vendor", "gpui-base", "Cargo.toml"), "utf-8")

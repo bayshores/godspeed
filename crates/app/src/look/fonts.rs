@@ -31,8 +31,13 @@ pub(crate) const FILES: [&[u8]; 9] = [
 	include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Medium.otf"),
 ];
 
+/// Returns the bundled look font files.
+pub(crate) fn files() -> Vec<Cow<'static, [u8]>> {
+	FILES.iter().map(|file| Cow::Borrowed(*file)).collect()
+}
+
 pub(super) fn register(cx: &App) -> Result<(), String> {
-	cx.text_system().add_fonts(FILES.iter().map(|file| Cow::Borrowed(*file)).collect()).map_err(|err| format!("the text system refused the look's faces: {err}"))
+	cx.text_system().add_fonts(files()).map_err(|err| format!("the text system refused the look's faces: {err}"))
 }
 
 #[cfg(all(test, target_os = "macos"))]

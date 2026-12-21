@@ -204,8 +204,10 @@ fn motion_perf_baseline() {
 
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the window asked for frames at rest after every move ended");
 
+	let check_ms = std::env::var_os(GS_PERF_MS).is_some();
+	let timing_note = if check_ms { "full GPU draw" } else { "CPU only; set GS_PERF_MS to include GPU render_scene" };
 	let budget = FRAME.as_secs_f64() * 1000.;
-	eprintln!("\n=== Headless motion perf ({WIDE:.0}x{HEIGHT:.0}, a chat of {blocks} blocks, 120 Hz steps) ===");
+	eprintln!("\n=== Headless motion perf ({WIDE:.0}x{HEIGHT:.0}, a chat of {blocks} blocks, 120 Hz steps, {timing_note}) ===");
 	eprintln!("{:<22} | {:>6} | {:>7} | {:>7} | {:>7} | {:>8} | {:>11} | {:>11}", "Move", "frames", "p50 ms", "p95 ms", "max ms", "over 8.3", "most scroll", "most change");
 	eprintln!("{}", "-".repeat(99));
 	for run in &runs {
@@ -229,7 +231,7 @@ fn motion_perf_baseline() {
 			assert!(scroll.most_change <= MOST_STEP_CHANGE, "{}: the chat's view jumped, its move in one frame {:.1} points off the frame before's, over the {MOST_STEP_CHANGE} a glide changes by", run.name, scroll.most_change);
 		}
 	}
-	if std::env::var_os(GS_PERF_MS).is_some() {
+	if check_ms {
 		for run in &runs {
 			let p95 = quantile(&run.frames, 0.95);
 			assert!(p95 <= budget, "{}: a 95th percentile frame took {p95:.2} ms, over the {budget:.2} ms a 120 Hz frame has", run.name);

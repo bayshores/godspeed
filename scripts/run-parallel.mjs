@@ -41,8 +41,8 @@ const children = scripts.map((name) => {
 });
 
 const codes = await Promise.all(children.map((entry) => entry.done));
-const failed = children.filter((_, index) => codes[index] !== 0);
+const failed = children.map((entry, index) => ({ name: entry.name, code: codes[index] ?? 1 })).filter((entry) => entry.code !== 0);
 if (failed.length > 0) {
-	console.error(`run-parallel: failed scripts: ${failed.map((entry, i) => `${entry.name} (${codes[children.indexOf(entry)] ?? 1})`).join(", ")}`);
+	console.error(`run-parallel: failed scripts: ${failed.map((entry) => `${entry.name} (${entry.code})`).join(", ")}`);
 	process.exit(1);
 }

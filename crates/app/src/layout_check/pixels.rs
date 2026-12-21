@@ -39,22 +39,42 @@ pub(super) fn sample_pixel(picture: &Picture, x: Pixels, y: Pixels) -> Rgba<u8> 
 	*picture.image.get_pixel(px_x, px_y)
 }
 
+fn luma_of(linear: &[f64; 256], pixel: Rgba<u8>) -> f64 {
+	luminance_of_linear([linear[pixel.0[0] as usize], linear[pixel.0[1] as usize], linear[pixel.0[2] as usize]])
+}
+
+/// Clamped RGBA pixel rectangle inside a `Picture`.
+struct PixelRegion<'a> {
+	raw: &'a [u8],
+	stride: usize,
+	x0: usize,
+	x1: usize,
+	y0: usize,
+	y1: usize,
+	count: usize,
+}
+
+impl<'a> PixelRegion<'a> {
+	fn of(picture: &'a Picture, bounds: Bounds<Pixels>) -> Option<Self> {
+		let image = &picture.image;
+		let width = image.width();
+		let at = |v: Pixels, most: u32| ((f32::from(v) * picture.scale).round().max(0.) as u32).min(most);
+		let (x0, x1) = (at(bounds.left(), width) as usize, at(bounds.right(), width) as usize);
+		let (y0, y1) = (at(bounds.top(), image.height()) as usize, at(bounds.bottom(), image.height()) as usize);
+		(x0 < x1 && y0 < y1).then(|| Self { raw: image.as_raw(), stride: width as usize * 4, x0, x1, y0, y1, count: (x1 - x0) * (y1 - y0) })
+	}
+
+	fn rows(&self) -> impl Iterator<Item = &'a [[u8; 4]]> + '_ {
+		(self.y0..self.y1).map(|y| self.raw[y * self.stride + self.x0 * 4..y * self.stride + self.x1 * 4].as_chunks::<4>().0)
+	}
+}
+
 /// Every device pixel of `picture` inside `bounds`.
 pub(super) fn pixels_in(picture: &Picture, bounds: Bounds<Pixels>) -> Vec<Rgba<u8>> {
-	let image = &picture.image;
-	let width = image.width();
-	let at = |v: Pixels, most: u32| ((f32::from(v) * picture.scale).round().max(0.) as u32).min(most);
-	let (x0, x1) = (at(bounds.left(), width) as usize, at(bounds.right(), width) as usize);
-	let (y0, y1) = (at(bounds.top(), image.height()) as usize, at(bounds.bottom(), image.height()) as usize);
-	if x0 >= x1 || y0 >= y1 {
-		return Vec::new();
-	}
-	let stride = width as usize * 4;
-	let raw = image.as_raw();
-	let mut out = Vec::with_capacity((x1 - x0) * (y1 - y0));
-	for y in y0..y1 {
-		let row = &raw[y * stride + x0 * 4..y * stride + x1 * 4];
-		for &chunk in row.as_chunks::<4>().0 {
+	let Some(region) = PixelRegion::of(picture, bounds) else { return Vec::new() };
+	let mut out = Vec::with_capacity(region.count);
+	for row in region.rows() {
+		for &chunk in row {
 			out.push(Rgba(chunk));
 		}
 	}
@@ -67,10 +87,7 @@ pub(super) fn middle_tone(pixels: Vec<Rgba<u8>>) -> Option<Rgba<u8>> {
 		return None;
 	}
 	let linear = linear_u8();
-	let mut keyed: Vec<(f64, Rgba<u8>)> = pixels
-		.into_iter()
-		.map(|pixel| (luminance_of_linear([linear[pixel.0[0] as usize], linear[pixel.0[1] as usize], linear[pixel.0[2] as usize]]), pixel))
-		.collect();
+	let mut keyed: Vec<(f64, Rgba<u8>)> = pixels.into_iter().map(|pixel| (luma_of(linear, pixel), pixel)).collect();
 	let middle = keyed.len() / 2;
 	Some(keyed.select_nth_unstable_by(middle, |a, b| a.0.total_cmp(&b.0)).1.1)
 }
@@ -79,25 +96,16 @@ pub(super) fn middle_tone(pixels: Vec<Rgba<u8>>) -> Option<Rgba<u8>> {
 /// over the image bytes. Because WCAG contrast is strictly monotonic in luminance on each side of
 /// the ground, only the darkest and brightest pixels need to be compared against it.
 pub(super) fn contrast_span(picture: &Picture, bounds: Bounds<Pixels>) -> Option<(f64, Rgba<u8>, Rgba<u8>)> {
-	let image = &picture.image;
-	let width = image.width();
-	let at = |v: Pixels, most: u32| ((f32::from(v) * picture.scale).round().max(0.) as u32).min(most);
-	let (x0, x1) = (at(bounds.left(), width) as usize, at(bounds.right(), width) as usize);
-	let (y0, y1) = (at(bounds.top(), image.height()) as usize, at(bounds.bottom(), image.height()) as usize);
-	if x0 >= x1 || y0 >= y1 {
-		return None;
-	}
+	let region = PixelRegion::of(picture, bounds)?;
 	let linear = linear_u8();
-	let stride = width as usize * 4;
-	let raw = image.as_raw();
-	let mut keyed: Vec<(f64, Rgba<u8>)> = Vec::with_capacity((x1 - x0) * (y1 - y0));
+	let mut keyed: Vec<(f64, Rgba<u8>)> = Vec::with_capacity(region.count);
 	let mut min_entry: Option<(f64, Rgba<u8>)> = None;
 	let mut max_entry: Option<(f64, Rgba<u8>)> = None;
-	for y in y0..y1 {
-		let row = &raw[y * stride + x0 * 4..y * stride + x1 * 4];
-		for &chunk in row.as_chunks::<4>().0 {
-			let luma = luminance_of_linear([linear[chunk[0] as usize], linear[chunk[1] as usize], linear[chunk[2] as usize]]);
-			let entry = (luma, Rgba(chunk));
+	for row in region.rows() {
+		for &chunk in row {
+			let pixel = Rgba(chunk);
+			let luma = luma_of(linear, pixel);
+			let entry = (luma, pixel);
 			if min_entry.is_none_or(|best| luma < best.0) {
 				min_entry = Some(entry);
 			}
@@ -117,8 +125,7 @@ pub(super) fn contrast_span(picture: &Picture, bounds: Bounds<Pixels>) -> Option
 }
 
 pub(super) fn pixel_luminance(pixel: Rgba<u8>) -> f64 {
-	let linear = linear_u8();
-	luminance_of_linear([linear[pixel.0[0] as usize], linear[pixel.0[1] as usize], linear[pixel.0[2] as usize]])
+	luma_of(linear_u8(), pixel)
 }
 
 pub(super) fn pixel_contrast(a: Rgba<u8>, b: Rgba<u8>) -> f64 {

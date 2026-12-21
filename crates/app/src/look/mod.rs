@@ -67,9 +67,8 @@ pub(crate) fn start(cx: &mut App) -> Result<(), String> {
 
 /// Puts on the look's values when the bundled fonts are already loaded on the text system.
 #[cfg(all(test, target_os = "macos"))]
-pub(crate) fn start_with_fonts_ready(cx: &mut App) -> Result<(), String> {
+pub(crate) fn start_with_fonts_ready(cx: &mut App) {
 	finish_start(cx);
-	Ok(())
 }
 
 fn finish_start(cx: &mut App) {

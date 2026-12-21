@@ -50,8 +50,8 @@ function readCode(file: string, text: string): { code: string[]; comments: Comme
 		return { code: tokens.map((token) => token.getText(source)), comments: tsComments(source, tokens).map((comment) => ({ file, ...comment })) };
 	}
 	if (file.endsWith(".rs")) {
-		if (!isOwn(file)) return { code: [withoutBlockComments(text)], comments: [] };
 		const parsed = readRust(text);
+		if (!isOwn(file)) return { code: [parsed.code], comments: [] };
 		return { code: rustTokens(text, parsed.code).map((token) => token.text), comments: parsed.comments.map((comment) => ({ file, ...comment })) };
 	}
 	return { code: [withoutBlockComments(text)], comments: [] };

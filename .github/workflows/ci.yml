@@ -51,7 +51,7 @@ jobs:
           else
             echo "docs=false" >> "$GITHUB_OUTPUT"
           fi
-          if [[ "$GITHUB_REF" == refs/heads/main || "$files" == unknown ]] || grep -qE '^(vendor/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|scripts/test-gpui-base-patch\.mjs$)' <<<"$files"; then
+          if [[ "$GITHUB_REF" == refs/heads/main || "$files" == unknown ]] || grep -qE '^(vendor/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|scripts/test-gpui-base-patch\.mjs$|scripts/run-rust-check\.mjs$)' <<<"$files"; then
             echo "vendor=true" >> "$GITHUB_OUTPUT"
           else
             echo "vendor=false" >> "$GITHUB_OUTPUT"

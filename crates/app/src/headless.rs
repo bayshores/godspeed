@@ -1,7 +1,6 @@
 //! Test windows drawn for real and off screen: the Mac's text system shapes the glyphs and Metal
 //! paints the frame into an image. No window shows on screen.
 
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -44,7 +43,7 @@ fn shared_text_system() -> Arc<gpui_apple::AppleTextSystem> {
 	thread_local! {
 		static TEXT_SYSTEM: Arc<gpui_apple::AppleTextSystem> = {
 			let system = Arc::new(gpui_apple::AppleTextSystem::new());
-			let mut fonts: Vec<Cow<'static, [u8]>> = crate::look::fonts::FILES.iter().map(|file| Cow::Borrowed(*file)).collect();
+			let mut fonts = crate::look::fonts::files();
 			fonts.extend(crate::math::font_files().unwrap());
 			system.add_fonts(fonts).unwrap();
 			system
@@ -83,7 +82,7 @@ pub(crate) fn context() -> HeadlessAppContext {
 		gpui_kit::init(cx);
 		crate::kit::keymap::bind(cx);
 		crate::os::menus::bind_menu_keys(cx);
-		crate::look::start_with_fonts_ready(cx).unwrap();
+		crate::look::start_with_fonts_ready(cx);
 	});
 	cx
 }
@@ -144,8 +143,8 @@ pub(crate) fn capture(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> P
 	Picture { image, scale }
 }
 
-/// Draws `window` and keeps the picture (`keep`) when pictures are being saved; skipped in CI
-/// unless `GS_LAYOUT_PICTURES` is set, so tests that only save a PNG avoid capturing a frame too.
+/// Draws `window` and keeps the picture (`keep`) when `GS_LAYOUT_PICTURES` is set, so tests that
+/// only save a PNG avoid capturing a frame too.
 pub(crate) fn save_picture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
 	if saving_pictures() {
 		let _ = picture(cx, window, name);
@@ -154,7 +153,7 @@ pub(crate) fn save_picture(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 
 /// Keeps `image` as `<name>.png` in `gs-app-pictures/<checkout>` in the temporary folder, so a
 /// person can look at it. Each checkout has its own folder, so worktrees testing at once never mix
-/// their pictures. Skipped in CI unless `GS_LAYOUT_PICTURES` is set.
+/// their pictures. Skipped unless `GS_LAYOUT_PICTURES` is set.
 pub(crate) fn keep(image: &RgbaImage, name: &str) {
 	if !saving_pictures() {
 		return;
