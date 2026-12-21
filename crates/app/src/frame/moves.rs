@@ -30,6 +30,7 @@ impl Frame {
 	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
 	/// in: the self-test's and the tests'.
 	pub(crate) fn open_at(&mut self, place: Place, cx: &mut Context<Self>) {
+		self.pending_space = None;
 		self.opening = false;
 		let place = self.or_start(place, cx);
 		self.arrive(&place, cx);
@@ -602,5 +603,46 @@ mod tests {
 	fn every_place_including_saved_lessons_reports_its_window_page() {
 		assert_eq!(told(&Place::SavedLesson("chat_a".into())).map(|page| page.path).as_deref(), Some("/chat/chat_a"));
 		assert_eq!(told(&Place::NewSpace).map(|page| page.path).as_deref(), Some("/"));
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn open_at_clears_a_pending_space_so_feed_updates_do_not_hijack_it() {
+		use gpui_kit::{AppContext as _, px, size};
+		use std::time::Duration;
+
+		let (_scratch, app) = crate::records::feed::tests::scratch_app();
+		let made_space = gs_services::spaces::add_new_space(&app).unwrap();
+		let space_id: SharedString = made_space["id"].str_or_empty().to_owned().into();
+		assert!(!space_id.is_empty(), "created space must have an id");
+
+		let mut cx = crate::headless::context();
+		cx.allow_parking();
+		let (_window, frame) = crate::headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::new(app, window, cx)));
+
+		let target = Place::SavedLesson("chat_kept".into());
+		cx.update(|cx| {
+			frame.update(cx, |frame, cx| {
+				frame.open_when_space_ready(space_id.clone(), cx);
+				assert_eq!(frame.pending_space.as_ref(), Some(&space_id), "space should be pending before Feed reads it");
+				frame.open_at(target.clone(), cx);
+				assert!(frame.pending_space.is_none(), "open_at must clear pending_space");
+				assert_eq!(frame.place.shown(), &target);
+			});
+		});
+
+		let mut ready = false;
+		for _ in 0..200 {
+			cx.background_executor.advance_clock(Duration::from_millis(20));
+			cx.run_until_parked();
+			if cx.update(|cx| frame.read(cx).space_page_ready(&space_id, cx)) {
+				ready = true;
+				break;
+			}
+			std::thread::sleep(Duration::from_millis(10));
+		}
+		assert!(ready, "Feed should finish reading the newly created space");
+		cx.run_until_parked();
+		assert_eq!(cx.update(|cx| frame.read(cx).place.shown().clone()), target, "a subsequent Feed update must not hijack open_at");
 	}
 }
