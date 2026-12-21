@@ -2,7 +2,7 @@
 //! tool-content recovery (`repair_math_for_display`).
 //! Source records are never rewritten.
 
-use super::spans::{ContentSpan, escaped, map_math_content, read_content_spans};
+use super::spans::{ContentSpan, escaped, map_math_content, parse_fence_close, parse_fence_open, read_content_spans};
 use super::tex_scan::{
 	TexKind, can_parse_tex, known_tex_command, numeric_percent_escape, outside_tex_comments, recover_document_layout,
 	tex_ranges,
@@ -351,6 +351,15 @@ fn heal_overescaped_commands(text: &str) -> String {
 	if text.contains("\\\\") { map_math_content(text, recover_command_runs) } else { text.to_owned() }
 }
 
+fn is_list_marker(line: &str) -> bool {
+	let bytes = line.as_bytes();
+	if matches!(bytes.first(), Some(b'-' | b'*' | b'+')) && matches!(bytes.get(1), Some(b' ' | b'\t')) {
+		return true;
+	}
+	let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+	digits > 0 && digits <= 9 && matches!(bytes.get(digits), Some(b'.' | b')')) && matches!(bytes.get(digits + 1), Some(b' ' | b'\t'))
+}
+
 fn split_important_callout(line: &str) -> Option<(&str, &str)> {
 	let indent_len = line.bytes().take_while(|&b| b == b' ').count();
 	if indent_len > 3 {
@@ -370,15 +379,16 @@ fn split_important_callout(line: &str) -> Option<(&str, &str)> {
 }
 
 /// Rewrites single-line top-level blockquote alerts (`> [!IMPORTANT] Some text`) into the
-/// multi-line GitHub alert form (`> [!IMPORTANT]\n> Some text`) outside fenced code blocks so
-/// `gpui-base`'s `block_surface` recognizes both forms. Leaves escaped markers, nested quotes,
-/// and non-matching blockquotes untouched.
+/// multi-line GitHub alert form (`> [!IMPORTANT]\n> Some text`) outside fenced code blocks and
+/// list-indented continuations so `gpui-base`'s `block_surface` recognizes both forms. Leaves
+/// escaped markers, nested quotes, and non-matching blockquotes untouched.
 pub(super) fn normalize_callouts(text: &str) -> String {
 	if !text.as_bytes().windows(12).any(|w| w.eq_ignore_ascii_case(b"[!important]")) {
 		return text.to_owned();
 	}
 	let mut out = String::with_capacity(text.len() + 16);
 	let mut fence: Option<(u8, usize)> = None;
+	let mut in_list = false;
 	let mut first = true;
 	for raw_line in text.split('\n') {
 		if !first {
@@ -389,30 +399,29 @@ pub(super) fn normalize_callouts(text: &str) -> String {
 			Some(stripped) => (stripped, "\r"),
 			None => (raw_line, ""),
 		};
-		let indent_len = line.bytes().take_while(|&b| b == b' ').count();
-		let trimmed = &line[indent_len..];
 		if let Some((marker, open_len)) = fence {
-			if indent_len <= 3
-				&& trimmed.bytes().take_while(|&b| b == marker).count() >= open_len
-				&& trimmed.bytes().skip_while(|&b| b == marker).all(|b| b == b' ' || b == b'\t')
+			if let Some((close_marker, close_len)) = parse_fence_close(line)
+				&& close_marker == marker
+				&& close_len >= open_len
 			{
 				fence = None;
 			}
 			out.push_str(raw_line);
 			continue;
 		}
-		if indent_len <= 3
-			&& let Some(&ch) = trimmed.as_bytes().first()
-			&& (ch == b'`' || ch == b'~')
-		{
-			let run = trimmed.bytes().take_while(|&b| b == ch).count();
-			if run >= 3 && (ch == b'~' || !trimmed[run..].contains('`')) {
-				fence = Some((ch, run));
-				out.push_str(raw_line);
-				continue;
-			}
+		if let Some(opened) = parse_fence_open(line) {
+			fence = Some(opened);
+			out.push_str(raw_line);
+			continue;
 		}
-		if let Some((indent, body)) = split_important_callout(line) {
+		let indent_len = line.bytes().take_while(|&b| b == b' ').count();
+		let trimmed = &line[indent_len..];
+		if !trimmed.is_empty() && indent_len == 0 {
+			in_list = is_list_marker(trimmed);
+		}
+		if !(in_list && indent_len > 0)
+			&& let Some((indent, body)) = split_important_callout(line)
+		{
 			out.push_str(indent);
 			out.push_str("> [!IMPORTANT]");
 			out.push_str(cr);
@@ -524,6 +533,10 @@ mod tests {
 		assert_eq!(normalize_callouts("> \\[!IMPORTANT] Escaped stays literal."), "> \\[!IMPORTANT] Escaped stays literal.");
 		assert_eq!(normalize_callouts("> > [!IMPORTANT] Nested stays literal."), "> > [!IMPORTANT] Nested stays literal.");
 		assert_eq!(normalize_callouts("> Ordinary quote."), "> Ordinary quote.");
+		let list_nested = "- Note:\n  > [!IMPORTANT] Check the sign.";
+		assert_eq!(normalize_callouts(list_nested), list_nested);
+		let loose_nested = "1. Note:\n\n   > [!IMPORTANT] Check the sign.\n\n> [!IMPORTANT] Top level.";
+		assert_eq!(normalize_callouts(loose_nested), "1. Note:\n\n   > [!IMPORTANT] Check the sign.\n\n> [!IMPORTANT]\n> Top level.");
 		let fenced = "```md\n> [!IMPORTANT] Inside code.\n```\n~~~text\n> [!IMPORTANT] Also code.\n~~~\n> [!IMPORTANT] Outside.";
 		assert_eq!(normalize_callouts(fenced), "```md\n> [!IMPORTANT] Inside code.\n```\n~~~text\n> [!IMPORTANT] Also code.\n~~~\n> [!IMPORTANT]\n> Outside.");
 	}

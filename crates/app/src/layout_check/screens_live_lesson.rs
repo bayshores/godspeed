@@ -265,21 +265,6 @@ fn frame_place(cx: &gpui_kit::App, frame: &Entity<Frame>) -> Place {
 	frame.read(cx).place()
 }
 
-fn poll_until_watch(h: &mut LiveHarness, scrolled_up_flashed: &mut bool, stop: impl Fn(&gpui_kit::App, &Entity<Frame>) -> bool) {
-	for _ in 0..400 {
-		h.cx.background_executor.advance_clock(Duration::from_millis(20));
-		h.cx.run_until_parked();
-		let _ = h.cx.update_window(h.window, |_, window, cx| window.render_frame(cx));
-		let (done, flashed) = h.cx.update(|cx| (stop(cx, &h.frame), frame_lesson(cx, &h.frame).read(cx).homework.scrolled_up));
-		*scrolled_up_flashed |= flashed;
-		if done {
-			settle(&mut h.cx, h.window);
-			return;
-		}
-		std::thread::sleep(Duration::from_millis(15));
-	}
-}
-
 fn assert_above(h: &mut LiveHarness, upper: gpui_kit::ElementId, lower: gpui_kit::ElementId, label: &str) {
 	let (up_b, low_b) = h.cx.update_window(h.window, |_, window, _| (window.try_find(upper).expect("upper").bounds(), window.try_find(lower).expect("lower").bounds())).unwrap();
 	assert!(up_b.bottom() <= low_b.top() + px(1.), "{label}: {up_b:?} must sit above {low_b:?}");
@@ -316,13 +301,18 @@ fn answered_check_stays_above_streaming_reply_and_latest_never_flashes() {
 		})
 	});
 
-	let mut scrolled_up_flashed = false;
+	let scrolled_up_flashed = std::cell::Cell::new(false);
 	h.press("lesson", "choice-0");
 	h.press("lesson", "answer");
-	poll_until_watch(&mut h, &mut scrolled_up_flashed, |cx, frame| {
-		let lesson = frame_lesson(cx, frame).read(cx);
-		let has_reply = lesson.live_blocks_start.is_some_and(|s| lesson.blocks[s..].iter().any(|b| matches!(b, Block::Passage { .. })));
-		lesson.has_approval() && has_reply
+	h.until("approval card and streaming reply passage after submit", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame_lesson(cx, frame).read(cx);
+			if lesson.homework.scrolled_up {
+				scrolled_up_flashed.set(true);
+			}
+			let has_reply = lesson.live_blocks_start.is_some_and(|s| lesson.blocks[s..].iter().any(|b| matches!(b, Block::Passage { .. })));
+			lesson.has_approval() && has_reply
+		})
 	});
 	let (check_id, reply_idx) = h.cx.update(|cx| {
 		let lesson = frame_lesson(cx, &h.frame).read(cx);
@@ -340,11 +330,16 @@ fn answered_check_stays_above_streaming_reply_and_latest_never_flashes() {
 
 	h.press("lesson", "allow");
 	let settled_id = check_id.clone();
-	poll_until_watch(&mut h, &mut scrolled_up_flashed, |cx, frame| {
-		let lesson = frame_lesson(cx, frame).read(cx);
-		!lesson.busy() && matches!(&lesson.waits, Waits::Asking(a) if a.question.tool_call_id != settled_id)
+	h.until("turn 2 to settle with next quiz", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame_lesson(cx, frame).read(cx);
+			if lesson.homework.scrolled_up {
+				scrolled_up_flashed.set(true);
+			}
+			!lesson.busy() && matches!(&lesson.waits, Waits::Asking(a) if a.question.tool_call_id != settled_id)
+		})
 	});
-	assert!(!scrolled_up_flashed, "scrolled_up (`Latest` button) flashed during submit -> stream -> settle -> next check");
+	assert!(!scrolled_up_flashed.get(), "scrolled_up (`Latest` button) flashed during submit -> stream -> settle -> next check");
 	let (answered_idx, reply_settled_idx) = h.cx.update(|cx| {
 		let lesson = frame_lesson(cx, &h.frame).read(cx);
 		let a_idx = lesson.blocks.iter().position(|b| matches!(b, Block::Answered(done) if done.tool_call_id == check_id)).expect("collapsed answered block missing");

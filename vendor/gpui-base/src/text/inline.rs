@@ -257,12 +257,6 @@ pub(super) fn fade_highlights(
             if let Some(border) = &mut code.border_color {
                 border.fade_out(fade_out);
             }
-            // Modified for godspeed: fade inline code box shadows with the text.
-            if let Some(shadows) = &mut code.box_shadow {
-                for shadow in shadows {
-                    shadow.color.fade_out(fade_out);
-                }
-            }
         }
         let style = &mut highlight.style;
         for color in [
@@ -293,7 +287,16 @@ pub(super) fn text_runs(
         if ix < range.start {
             runs.push(default_style.clone().to_run(range.start - ix));
         }
-        let mut style = default_style.clone().highlight(highlight.style);
+        let mut base = default_style.clone();
+        // Modified for godspeed: lift translucent inherited text colors to full
+        // alpha on bold runs without an explicit color, preserving the container's hue.
+        if highlight.style.font_weight == Some(gpui::FontWeight::BOLD)
+            && highlight.style.color.is_none()
+            && base.color.a < 1.0
+        {
+            base.color.a = 1.0;
+        }
+        let mut style = base.highlight(highlight.style);
         if let Some(code) = &highlight.code_style {
             // Font size is handled by the shaped fragment, not by a TextRun.
             style.font_features = code
@@ -1985,32 +1988,33 @@ mod fade_highlights_tests {
         );
     }
 
+    // Modified for godspeed: bold lifts translucent inherited colors without overriding hue.
     #[test]
-    fn fades_inline_code_style_box_shadows() {
-        let mut style = StyleRefinement::default();
-        style.box_shadow = Some(vec![gpui::BoxShadow {
-            color: gpui::red(),
-            offset: point(px(0.), px(2.)),
-            blur_radius: px(0.),
-            spread_radius: px(-2.),
-            inset: false,
-        }]);
-        let code = InlineHighlight {
-            code_style: Some(style),
-            ..InlineHighlight::default()
+    fn bold_lifts_translucent_inherited_color_without_overriding_hue() {
+        let muted = Hsla {
+            h: 0.6,
+            s: 0.4,
+            l: 0.7,
+            a: 0.7,
         };
-        let combined = fade_highlights(vec![(0..4, code)], &[(0..4, 0.75)]);
-        let alpha = combined[0]
-            .1
-            .code_style
-            .as_ref()
-            .unwrap()
-            .box_shadow
-            .as_ref()
-            .unwrap()[0]
-            .color
-            .a;
-        assert_eq!(alpha, 0.25);
+        let mut default_style = TextStyle::default();
+        default_style.color = muted;
+        let bold = InlineHighlight::from(HighlightStyle {
+            font_weight: Some(gpui::FontWeight::BOLD),
+            ..Default::default()
+        });
+        let runs = text_runs(4, &default_style, &[(0..4, bold)]);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].color, Hsla { a: 1.0, ..muted });
+
+        let explicit = gpui::blue();
+        let explicit_bold = InlineHighlight::from(HighlightStyle {
+            font_weight: Some(gpui::FontWeight::BOLD),
+            color: Some(explicit),
+            ..Default::default()
+        });
+        let runs = text_runs(4, &default_style, &[(0..4, explicit_bold)]);
+        assert_eq!(runs[0].color, explicit);
     }
 
     #[test]

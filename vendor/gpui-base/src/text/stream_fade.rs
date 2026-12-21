@@ -601,6 +601,23 @@ pub(super) fn text_leaves<'a>(block: &'a BlockNode, out: &mut Vec<(TextLeafKey, 
     leaves(block, false, out);
 }
 
+/// Modified for godspeed: first non-empty leaf key inside `children`, reusing
+/// [`leaves`] so block surfaces track the exact leaf that reveals first
+/// (including custom math/diagram blocks and skipping empty table cells).
+pub(super) fn first_leaf_key(children: &[BlockNode]) -> Option<TextLeafKey> {
+    let mut out = Vec::new();
+    for child in children {
+        if BlockNode::draws_nothing(child) {
+            continue;
+        }
+        leaves(child, true, &mut out);
+        if let Some((key, _)) = out.drain(..).find(|(_, leaf)| leaf.len() > 0) {
+            return Some(key);
+        }
+    }
+    None
+}
+
 /// Modified for godspeed: [`text_leaves`], with each formula or diagram block too when `objects`.
 fn leaves<'a>(block: &'a BlockNode, objects: bool, out: &mut Vec<(TextLeafKey, TextLeaf<'a>)>) {
     match block {

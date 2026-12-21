@@ -206,7 +206,7 @@ impl TeacherText {
 				}
 			}
 		});
-		// A parse that lands changes what the counts, bold marks and find see.
+		// A parse that lands changes what the counts and find see.
 		let _changes = cx.observe(&state, |text, _, cx| {
 			text.find_again(cx);
 			text.highlight(cx);

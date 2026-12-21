@@ -1,5 +1,5 @@
 //! Code in the teacher's text: fenced blocks number each logical line in a 24 px right-aligned
-//! column ending 16 px before the code, and soft-wrap long lines cleanly inside the block while
+//! column ending 16 px before the code, and soft-wrap long lines cleanly inside the block.
 //! Inline code lies on the tone with 6 px of room on either side and rounded 4 px corners.
 //!
 //! GPUI Kit's code block has no gutter, so the block keeps the column's room in its left padding,

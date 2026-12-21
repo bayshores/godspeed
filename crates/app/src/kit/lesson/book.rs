@@ -202,13 +202,13 @@ pub(crate) enum StreamSlot {
 
 /// Maps `blocks` and the optional active check card into their rendered reading-column order.
 /// When the answered block matching `in_turn_id` is already in `blocks`, `ActiveCheck` replaces it
-/// in place; when the learner has already sent an answer and live reply blocks have begun at
-/// `live_blocks_start`, `ActiveCheck` sits directly before those live blocks.
+/// in place; when `place_before_live` is true (a non-review check already sent) and live reply
+/// blocks have begun at `live_blocks_start`, `ActiveCheck` sits directly before those live blocks.
 pub(crate) fn stream_slots(
 	blocks: &[Block],
 	in_turn_id: Option<&SharedString>,
 	has_active_check: bool,
-	check_sent: bool,
+	place_before_live: bool,
 	live_blocks_start: Option<usize>,
 ) -> Vec<StreamSlot> {
 	let mut slots = Vec::with_capacity(blocks.len() + usize::from(has_active_check));
@@ -222,7 +222,7 @@ pub(crate) fn stream_slots(
 		}
 	}
 	if has_active_check && !active_placed {
-		if check_sent && let Some(start) = live_blocks_start {
+		if place_before_live && let Some(start) = live_blocks_start {
 			slots.insert(start.min(slots.len()), StreamSlot::ActiveCheck);
 		} else {
 			slots.push(StreamSlot::ActiveCheck);
@@ -387,8 +387,8 @@ pub(crate) fn reading_column(
 		Waits::Asking(asking) => Some(asking.as_ref()),
 		Waits::Nothing(_) => None,
 	};
-	let check_sent = active_asking.is_some_and(|a| a.sent.is_some());
-	let slots = stream_slots(&seen.blocks, seen.in_turn_id.as_ref(), active_asking.is_some(), check_sent, seen.live_blocks_start);
+	let place_before_live = active_asking.is_some_and(|a| a.sent.is_some() && !a.question.is_review());
+	let slots = stream_slots(&seen.blocks, seen.in_turn_id.as_ref(), active_asking.is_some(), place_before_live, seen.live_blocks_start);
 
 	let (chat_id, found, reveal_target, pending_check_scroll) = {
 		let page = model.page.read(cx);
@@ -524,7 +524,14 @@ mod tests {
 			vec![StreamSlot::Block(0), StreamSlot::Block(1), StreamSlot::ActiveCheck]
 		);
 
-		// Case 4: Out-of-bounds live_blocks_start clamps cleanly to end.
+		// Case 4: Sent review card (`place_before_live == false`) stays at end after later messages.
+		let with_plate = vec![aside_block("intro"), aside_block("learner follow-up"), aside_block("reply")];
+		assert_eq!(
+			stream_slots(&with_plate, Some(&turn_id), true, false, Some(2)),
+			vec![StreamSlot::Block(0), StreamSlot::Block(1), StreamSlot::Block(2), StreamSlot::ActiveCheck]
+		);
+
+		// Case 5: Out-of-bounds live_blocks_start clamps cleanly to end.
 		assert_eq!(
 			stream_slots(&blocks, Some(&turn_id), true, true, Some(99)),
 			vec![StreamSlot::Block(0), StreamSlot::Block(1), StreamSlot::ActiveCheck]
