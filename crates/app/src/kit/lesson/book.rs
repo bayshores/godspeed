@@ -194,10 +194,41 @@ fn shown_by_find(built: AnyElement, reveal: Option<&Reveal>) -> AnyElement {
 		.into_any_element()
 }
 
-#[derive(Clone, Copy)]
-enum StreamSlot {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StreamSlot {
 	Block(usize),
 	ActiveCheck,
+}
+
+/// Maps `blocks` and the optional active check card into their rendered reading-column order.
+/// When the answered block matching `in_turn_id` is already in `blocks`, `ActiveCheck` replaces it
+/// in place; when the learner has already sent an answer and live reply blocks have begun at
+/// `live_blocks_start`, `ActiveCheck` sits directly before those live blocks.
+pub(crate) fn stream_slots(
+	blocks: &[Block],
+	in_turn_id: Option<&SharedString>,
+	has_active_check: bool,
+	check_sent: bool,
+	live_blocks_start: Option<usize>,
+) -> Vec<StreamSlot> {
+	let mut slots = Vec::with_capacity(blocks.len() + usize::from(has_active_check));
+	let mut active_placed = false;
+	for (at, block) in blocks.iter().enumerate() {
+		if has_active_check && matches!(block, Block::Answered(done) if in_turn_id == Some(&done.tool_call_id)) {
+			slots.push(StreamSlot::ActiveCheck);
+			active_placed = true;
+		} else {
+			slots.push(StreamSlot::Block(at));
+		}
+	}
+	if has_active_check && !active_placed {
+		if check_sent && let Some(start) = live_blocks_start {
+			slots.insert(start.min(slots.len()), StreamSlot::ActiveCheck);
+		} else {
+			slots.push(StreamSlot::ActiveCheck);
+		}
+	}
+	slots
 }
 
 fn estimated_block_height(block: &Block) -> f32 {
@@ -356,16 +387,8 @@ pub(crate) fn reading_column(
 		Waits::Asking(asking) => Some(asking.as_ref()),
 		Waits::Nothing(_) => None,
 	};
-	let mut slots: Vec<StreamSlot> = seen
-		.blocks
-		.iter()
-		.enumerate()
-		.filter(|(_, block)| !matches!(block, Block::Answered(done) if seen.in_turn_id.as_ref() == Some(&done.tool_call_id)))
-		.map(|(at, _)| StreamSlot::Block(at))
-		.collect();
-	if active_asking.is_some() {
-		slots.push(StreamSlot::ActiveCheck);
-	}
+	let check_sent = active_asking.is_some_and(|a| a.sent.is_some());
+	let slots = stream_slots(&seen.blocks, seen.in_turn_id.as_ref(), active_asking.is_some(), check_sent, seen.live_blocks_start);
 
 	let (chat_id, found, reveal_target, pending_check_scroll) = {
 		let page = model.page.read(cx);
@@ -452,4 +475,59 @@ pub(crate) fn reading_column(
 
 	let scroll_to_item = reveal_target.or_else(|| short_check_scroll.then_some(active_item_index).flatten());
 	ColumnDraw { items, scroll_to_item }
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::pages::lesson::AnsweredBlock;
+
+	fn aside_block(line: &str) -> Block {
+		Block::Aside(SharedString::from(line))
+	}
+
+	fn answered_block(id: &str) -> Block {
+		Block::Answered(AnsweredBlock {
+			tool_call_id: SharedString::from(id),
+			question: SharedString::from("Q"),
+			options: Vec::new(),
+			answer_text: None,
+			typed_answer: None,
+			dont_know: false,
+			verdict: None,
+			right_text: None,
+			typed_right: None,
+			thinking: None,
+		})
+	}
+
+	#[test]
+	fn stream_slots_keeps_active_check_above_streaming_reply_blocks() {
+		let turn_id = SharedString::from("q1");
+		// Case 1: Answered block is already present -> ActiveCheck replaces it in place.
+		let blocks = vec![aside_block("intro"), answered_block("q1"), aside_block("reply")];
+		assert_eq!(
+			stream_slots(&blocks, Some(&turn_id), true, true, Some(2)),
+			vec![StreamSlot::Block(0), StreamSlot::ActiveCheck, StreamSlot::Block(2)]
+		);
+
+		// Case 2: Check sent, answered block not persisted yet, live reply started at index 1.
+		let blocks = vec![aside_block("intro"), aside_block("reply")];
+		assert_eq!(
+			stream_slots(&blocks, Some(&turn_id), true, true, Some(1)),
+			vec![StreamSlot::Block(0), StreamSlot::ActiveCheck, StreamSlot::Block(1)]
+		);
+
+		// Case 3: Active check not yet sent -> stays at the end even if live_blocks_start is set.
+		assert_eq!(
+			stream_slots(&blocks, Some(&turn_id), true, false, Some(1)),
+			vec![StreamSlot::Block(0), StreamSlot::Block(1), StreamSlot::ActiveCheck]
+		);
+
+		// Case 4: Out-of-bounds live_blocks_start clamps cleanly to end.
+		assert_eq!(
+			stream_slots(&blocks, Some(&turn_id), true, true, Some(99)),
+			vec![StreamSlot::Block(0), StreamSlot::Block(1), StreamSlot::ActiveCheck]
+		);
+	}
 }

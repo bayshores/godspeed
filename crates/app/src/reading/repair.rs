@@ -351,6 +351,83 @@ fn heal_overescaped_commands(text: &str) -> String {
 	if text.contains("\\\\") { map_math_content(text, recover_command_runs) } else { text.to_owned() }
 }
 
+fn split_important_callout(line: &str) -> Option<(&str, &str)> {
+	let indent_len = line.bytes().take_while(|&b| b == b' ').count();
+	if indent_len > 3 {
+		return None;
+	}
+	let after_quote = line[indent_len..].strip_prefix('>')?;
+	let after_ws = after_quote.trim_start_matches([' ', '\t']);
+	if after_ws.starts_with('>') || after_ws.len() < 12 || !after_ws.as_bytes()[..12].eq_ignore_ascii_case(b"[!important]") {
+		return None;
+	}
+	let rest = &after_ws[12..];
+	if !rest.starts_with([' ', '\t']) {
+		return None;
+	}
+	let body = rest.trim_start_matches([' ', '\t']);
+	(!body.is_empty()).then_some((&line[..indent_len], body))
+}
+
+/// Rewrites single-line top-level blockquote alerts (`> [!IMPORTANT] Some text`) into the
+/// multi-line GitHub alert form (`> [!IMPORTANT]\n> Some text`) outside fenced code blocks so
+/// `gpui-base`'s `block_surface` recognizes both forms. Leaves escaped markers, nested quotes,
+/// and non-matching blockquotes untouched.
+pub(super) fn normalize_callouts(text: &str) -> String {
+	if !text.as_bytes().windows(12).any(|w| w.eq_ignore_ascii_case(b"[!important]")) {
+		return text.to_owned();
+	}
+	let mut out = String::with_capacity(text.len() + 16);
+	let mut fence: Option<(u8, usize)> = None;
+	let mut first = true;
+	for raw_line in text.split('\n') {
+		if !first {
+			out.push('\n');
+		}
+		first = false;
+		let (line, cr) = match raw_line.strip_suffix('\r') {
+			Some(stripped) => (stripped, "\r"),
+			None => (raw_line, ""),
+		};
+		let indent_len = line.bytes().take_while(|&b| b == b' ').count();
+		let trimmed = &line[indent_len..];
+		if let Some((marker, open_len)) = fence {
+			if indent_len <= 3
+				&& trimmed.bytes().take_while(|&b| b == marker).count() >= open_len
+				&& trimmed.bytes().skip_while(|&b| b == marker).all(|b| b == b' ' || b == b'\t')
+			{
+				fence = None;
+			}
+			out.push_str(raw_line);
+			continue;
+		}
+		if indent_len <= 3
+			&& let Some(&ch) = trimmed.as_bytes().first()
+			&& (ch == b'`' || ch == b'~')
+		{
+			let run = trimmed.bytes().take_while(|&b| b == ch).count();
+			if run >= 3 && (ch == b'~' || !trimmed[run..].contains('`')) {
+				fence = Some((ch, run));
+				out.push_str(raw_line);
+				continue;
+			}
+		}
+		if let Some((indent, body)) = split_important_callout(line) {
+			out.push_str(indent);
+			out.push_str("> [!IMPORTANT]");
+			out.push_str(cr);
+			out.push('\n');
+			out.push_str(indent);
+			out.push_str("> ");
+			out.push_str(body);
+			out.push_str(cr);
+			continue;
+		}
+		out.push_str(raw_line);
+	}
+	out
+}
+
 /// Display-only recovery for tool-authored questions, problems and saved answers.
 pub(crate) fn repair_math_for_display(text: &str) -> String {
 	heal_overescaped_commands(&restore_math_escapes(&recover_document_layout(text)))
@@ -436,5 +513,18 @@ mod tests {
 		for unchanged in ["a $$x^2$$ b", "$$x^2$$", "$$\nx^2\n$$", "```\n$$a\nb$$\n```"] {
 			assert_eq!(transform_math_delimiters(unchanged), unchanged);
 		}
+	}
+
+	#[test]
+	fn normalize_callouts_rewrites_single_line_alerts_and_keeps_code_and_escapes() {
+		assert_eq!(normalize_callouts("> [!IMPORTANT] Key idea."), "> [!IMPORTANT]\n> Key idea.");
+		assert_eq!(normalize_callouts("  > [!important]\tWatch the sign."), "  > [!IMPORTANT]\n  > Watch the sign.");
+		assert_eq!(normalize_callouts("> [!IMPORTANT] First line.\n> Second line."), "> [!IMPORTANT]\n> First line.\n> Second line.");
+		assert_eq!(normalize_callouts("> [!IMPORTANT]\n> Already multi-line."), "> [!IMPORTANT]\n> Already multi-line.");
+		assert_eq!(normalize_callouts("> \\[!IMPORTANT] Escaped stays literal."), "> \\[!IMPORTANT] Escaped stays literal.");
+		assert_eq!(normalize_callouts("> > [!IMPORTANT] Nested stays literal."), "> > [!IMPORTANT] Nested stays literal.");
+		assert_eq!(normalize_callouts("> Ordinary quote."), "> Ordinary quote.");
+		let fenced = "```md\n> [!IMPORTANT] Inside code.\n```\n~~~text\n> [!IMPORTANT] Also code.\n~~~\n> [!IMPORTANT] Outside.";
+		assert_eq!(normalize_callouts(fenced), "```md\n> [!IMPORTANT] Inside code.\n```\n~~~text\n> [!IMPORTANT] Also code.\n~~~\n> [!IMPORTANT]\n> Outside.");
 	}
 }

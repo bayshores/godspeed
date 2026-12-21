@@ -33,3 +33,13 @@ A color that moves to another blended its hue, saturation and lightness, so a sl
 | Where | Change |
 |---|---|
 | `src/animation.rs` | `Lerp for Hsla` blends red, green, blue and alpha and turns the result back, which every color transition (`motion::to`) uses. godspeed's test is `a_color_glide_from_a_tinted_gray_to_black_never_turns_colorful`, in `crates/app/src/motion/mod.rs`. |
+
+## Bold text and streamed highlight fades
+
+Bold text over a translucent body foreground (`a < 1.0`) lifts to full alpha (`a = 1.0`) so emphasis reads cleanly on dark glass surfaces without altering opaque default themes. Range highlight backgrounds and inline code `box_shadow` fills also fade alongside streamed letter reveals so nothing paints ahead of revealed letters.
+
+| Where | Change |
+|---|---|
+| `src/text/node.rs` | In `mark_highlight`, when `mark.bold` and `node_cx.style.foreground().a < 1.0`, set `highlight.color` to the foreground at `a: 1.0`. Add `fade_backgrounds` and apply it where `range_backgrounds` are passed alongside stream fades (`code_block`, plain paragraph, image paragraph, and `InlineFlow`). Add `first_leaf_key` and `surface_opacity` so `BlockNode::Surface` fades in with its first letter instead of painting an empty box ahead of revealed text. Unit tests for all three. |
+| `src/text/inline.rs` | In `fade_highlights`, fade `code.box_shadow` colors by `fade_out`, with a unit test. |
+| `src/text/stream_fade.rs` | `#[cfg(test)] StreamFadeFrame::for_test` helper for unit testing `surface_opacity`. |

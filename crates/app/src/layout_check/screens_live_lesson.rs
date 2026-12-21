@@ -264,3 +264,97 @@ fn opening_pick(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, app: &gs_ser
 fn frame_place(cx: &gpui_kit::App, frame: &Entity<Frame>) -> Place {
 	frame.read(cx).place()
 }
+
+fn poll_until_watch(h: &mut LiveHarness, scrolled_up_flashed: &mut bool, stop: impl Fn(&gpui_kit::App, &Entity<Frame>) -> bool) {
+	for _ in 0..400 {
+		h.cx.background_executor.advance_clock(Duration::from_millis(20));
+		h.cx.run_until_parked();
+		let _ = h.cx.update_window(h.window, |_, window, cx| window.render_frame(cx));
+		let (done, flashed) = h.cx.update(|cx| (stop(cx, &h.frame), frame_lesson(cx, &h.frame).read(cx).homework.scrolled_up));
+		*scrolled_up_flashed |= flashed;
+		if done {
+			settle(&mut h.cx, h.window);
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(15));
+	}
+}
+
+fn assert_above(h: &mut LiveHarness, upper: gpui_kit::ElementId, lower: gpui_kit::ElementId, label: &str) {
+	let (up_b, low_b) = h.cx.update_window(h.window, |_, window, _| (window.try_find(upper).expect("upper").bounds(), window.try_find(lower).expect("lower").bounds())).unwrap();
+	assert!(up_b.bottom() <= low_b.top() + px(1.), "{label}: {up_b:?} must sit above {low_b:?}");
+}
+
+#[test]
+fn answered_check_stays_above_streaming_reply_and_latest_never_flashes() {
+	let quiz_2 = FakeStep::Tool {
+		name: "quiz".to_owned(),
+		args: json!({
+			"type": "predict",
+			"nodeId": "second",
+			"question": "Now what is $x$ when $3x = 12$?",
+			"options": [{ "label": "4", "value": "4" }, { "label": "5", "value": "5" }],
+			"correctAnswer": "4",
+			"explanation": "Divide both sides by 3."
+		}),
+	};
+	let turns = vec![
+		vec![plan_step(), FakeStep::Text("To solve $2x = 8$, divide both sides by 2. Notice that the same step works for any linear equation of the form $ax = b$.".to_owned()), quiz_step()],
+		vec![
+			FakeStep::Text("**Right!** Dividing both sides by 2 gives $x = 4$, using `x = 8 / 2`.\n\n> [!IMPORTANT] Always substitute back: $2(4) = 8$ confirms the answer.".to_owned()),
+			FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "echo ok" }) },
+			quiz_2,
+		],
+	];
+	let mut h = LiveHarness::open(turns);
+	let space_id = h.app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.study_topic(Some(space_id.into()), "Linear equations".to_owned(), cx)));
+	h.until("lesson to open and settle with first quiz", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().read(cx);
+			!lesson.busy() && matches!(lesson.waits, Waits::Asking(_))
+		})
+	});
+
+	let mut scrolled_up_flashed = false;
+	h.press("lesson", "choice-0");
+	h.press("lesson", "answer");
+	poll_until_watch(&mut h, &mut scrolled_up_flashed, |cx, frame| {
+		let lesson = frame_lesson(cx, frame).read(cx);
+		let has_reply = lesson.live_blocks_start.is_some_and(|s| lesson.blocks[s..].iter().any(|b| matches!(b, Block::Passage { .. })));
+		lesson.has_approval() && has_reply
+	});
+	let (check_id, reply_idx) = h.cx.update(|cx| {
+		let lesson = frame_lesson(cx, &h.frame).read(cx);
+		let check_id = match &lesson.waits {
+			Waits::Asking(a) => a.question.tool_call_id.clone(),
+			Waits::Nothing(_) => panic!("expected active check to still be held in Waits::Asking during streaming"),
+		};
+		let start = lesson.live_blocks_start.expect("expected live_blocks_start while streaming reply");
+		let reply_idx = (start..lesson.blocks.len()).find(|&i| matches!(&lesson.blocks[i], Block::Passage { .. })).expect("expected streaming reply passage");
+		(check_id, reply_idx)
+	});
+	let check_el = gpui_kit::ElementId::Name(format!("glide:check:{check_id}").into());
+	assert_above(&mut h, check_el.clone(), crate::kit::reg(&format!("lesson:passage-{reply_idx}")), "active check above streaming reply");
+	headless::save_picture(&mut h.cx, h.window, "ui-polish-answered-above-stream");
+
+	h.press("lesson", "allow");
+	let settled_id = check_id.clone();
+	poll_until_watch(&mut h, &mut scrolled_up_flashed, |cx, frame| {
+		let lesson = frame_lesson(cx, frame).read(cx);
+		!lesson.busy() && matches!(&lesson.waits, Waits::Asking(a) if a.question.tool_call_id != settled_id)
+	});
+	assert!(!scrolled_up_flashed, "scrolled_up (`Latest` button) flashed during submit -> stream -> settle -> next check");
+	let (answered_idx, reply_settled_idx) = h.cx.update(|cx| {
+		let lesson = frame_lesson(cx, &h.frame).read(cx);
+		let a_idx = lesson.blocks.iter().position(|b| matches!(b, Block::Answered(done) if done.tool_call_id == check_id)).expect("collapsed answered block missing");
+		let r_idx = (a_idx + 1..lesson.blocks.len()).find(|&i| matches!(&lesson.blocks[i], Block::Passage { .. })).expect("settled reply passage missing after answered block");
+		(a_idx, r_idx)
+	});
+	assert!(answered_idx < reply_settled_idx);
+	assert_above(&mut h, check_el, crate::kit::reg(&format!("lesson:passage-{reply_settled_idx}")), "collapsed answered card above settled reply");
+}
+
+fn frame_lesson(cx: &gpui_kit::App, frame: &Entity<Frame>) -> Entity<crate::pages::lesson::LessonPage> {
+	frame.read(cx).lesson().clone()
+}

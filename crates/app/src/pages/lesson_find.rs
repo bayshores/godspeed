@@ -8,7 +8,8 @@ use std::rc::Rc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
-use super::lesson::{Block, LessonPage};
+use super::lesson::{Block, LessonPage, Waits};
+use crate::kit::lesson::book::{StreamSlot, stream_slots};
 use crate::kit::lesson::up_next::up_next_words;
 use crate::kit::tool_words::is_plain;
 use crate::reading::{self, places, reveal_in};
@@ -103,12 +104,19 @@ impl LessonPage {
 
 	pub(super) fn show_revealed(&mut self, cx: &mut Context<Self>) {
 		let Some(id) = &self.reveal.id else { return };
-		// The unculled column has one child per block, less the answer still held in Your turn.
-		// Defer the glide to `reading_column` so culled >24-block lessons render unculled on that
-		// frame and the child at `at` always matches the rendered block order 1:1.
+		// Use `stream_slots` so the unculled reveal index matches `reading_column` 1:1 even when
+		// `ActiveCheck` sits before live reply blocks.
 		let in_turn = self.in_turn_id();
-		let mut shown = self.blocks.iter().filter(|block| !matches!(block, Block::Answered(done) if Some(&done.tool_call_id) == in_turn));
-		let Some(at) = shown.position(|block| matches!(block, Block::Answered(done) if &done.tool_call_id == id)) else { return };
+		let (has_active, check_sent) = match &self.waits {
+			Waits::Asking(asking) => (true, asking.sent.is_some()),
+			Waits::Nothing(_) => (false, false),
+		};
+		let slots = stream_slots(&self.blocks, in_turn, has_active, check_sent, self.live_blocks_start);
+		let Some(at) = slots.iter().position(|slot| {
+			matches!(slot, StreamSlot::Block(index) if matches!(&self.blocks[*index], Block::Answered(done) if &done.tool_call_id == id))
+		}) else {
+			return;
+		};
 		self.reveal.id = None;
 		self.following = false;
 		self.homework.scrolled_up = true;

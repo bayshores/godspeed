@@ -206,6 +206,16 @@ impl StreamFadeFrame {
     pub(crate) fn moving(&self) -> bool {
         self.moving
     }
+
+    /// Modified for godspeed: builds a single-leaf fade frame for unit tests.
+    #[cfg(test)]
+    pub(crate) fn for_test(key: TextLeafKey, fades: Vec<(Range<usize>, f32)>) -> Self {
+        Self {
+            leaves: vec![(key, fades)],
+            caret: None,
+            moving: false,
+        }
+    }
 }
 
 struct FadeSegment {

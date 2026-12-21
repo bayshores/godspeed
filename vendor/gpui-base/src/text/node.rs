@@ -2762,7 +2762,10 @@ impl CodeBlock {
                     ),
                     node_cx.link_click_handler.clone(),
                 )
-                .range_backgrounds(node_cx.range_backgrounds(leaf_key).to_vec())
+                .range_backgrounds(fade_backgrounds(
+                    node_cx.range_backgrounds(leaf_key),
+                    node_cx.stream_fades(leaf_key),
+                ))
                 .reveal(node_cx.reveal_at(leaf_key, 0, self.code().len()))
                 // Modified for godspeed.
                 .caret(node_cx.caret(leaf_key)),
@@ -2968,6 +2971,14 @@ fn mark_highlight(mark: &TextMark, node_cx: &NodeContext, cx: &App) -> InlineHig
     let mut highlight = HighlightStyle::default();
     if mark.bold {
         highlight.font_weight = Some(FontWeight::BOLD);
+        // Modified for godspeed: lift translucent body foregrounds to full
+        // alpha for bold text so emphasis reads clearly on dark surfaces.
+        if node_cx.style.foreground().a < 1.0 {
+            highlight.color = Some(Hsla {
+                a: 1.0,
+                ..node_cx.style.foreground()
+            });
+        }
     }
     if mark.italic {
         highlight.font_style = Some(FontStyle::Italic);
@@ -3102,8 +3113,9 @@ impl Paragraph {
             if text.is_empty() && self.leaf_key().is_none() {
                 return div().into_any_element();
             }
-            let highlights = fade_highlights(highlights, &slice_fades(fades, 0, text.len()));
-            let backgrounds = slice_backgrounds(backgrounds, 0, text.len());
+            let slice_f = slice_fades(fades, 0, text.len());
+            let highlights = fade_highlights(highlights, &slice_f);
+            let backgrounds = fade_backgrounds(&slice_backgrounds(backgrounds, 0, text.len()), &slice_f);
             let reveal = node_cx.reveal_at(fade_key, 0, text.len());
             if let Ok(mut state) = self.state.lock() {
                 state.set_text(text);
@@ -3142,20 +3154,17 @@ impl Paragraph {
                     if let Ok(mut state) = inline_node.state.lock() {
                         state.set_text(text.clone().into());
                     }
+                    let slice_f = slice_fades(fades, consumed, consumed + text.len());
                     child_nodes.push(
                         Inline::new(
                             inline_node.state.clone(),
                             links.clone(),
-                            fade_highlights(
-                                highlights.clone(),
-                                &slice_fades(fades, consumed, consumed + text.len()),
-                            ),
+                            fade_highlights(highlights.clone(), &slice_f),
                             node_cx.link_click_handler.clone(),
                         )
-                        .range_backgrounds(slice_backgrounds(
-                            backgrounds,
-                            consumed,
-                            consumed + text.len(),
+                        .range_backgrounds(fade_backgrounds(
+                            &slice_backgrounds(backgrounds, consumed, consumed + text.len()),
+                            &slice_f,
                         ))
                         .reveal(node_cx.reveal_at(fade_key, consumed, consumed + text.len()))
                         // Modified for godspeed.
@@ -3207,7 +3216,8 @@ impl Paragraph {
         // Add the last text node
         if text.len() > 0 {
             let text_end = consumed + text.len();
-            let highlights = fade_highlights(highlights, &slice_fades(fades, consumed, text_end));
+            let slice_f = slice_fades(fades, consumed, text_end);
+            let highlights = fade_highlights(highlights, &slice_f);
             if let Ok(mut state) = self.state.lock() {
                 state.set_text(text.into());
             }
@@ -3218,7 +3228,10 @@ impl Paragraph {
                     highlights,
                     node_cx.link_click_handler.clone(),
                 )
-                .range_backgrounds(slice_backgrounds(backgrounds, consumed, text_end))
+                .range_backgrounds(fade_backgrounds(
+                    &slice_backgrounds(backgrounds, consumed, text_end),
+                    &slice_f,
+                ))
                 .reveal(node_cx.reveal_at(fade_key, consumed, text_end))
                 // Modified for godspeed.
                 .caret(take_caret(&mut caret, consumed, text_end))
@@ -3318,15 +3331,16 @@ impl Paragraph {
             }
             if !flow_text.text.is_empty() {
                 let text_end = consumed + flow_text.text.len();
+                let slice_f = slice_fades(fades, consumed, text_end);
                 items.push(InlineFlowItem::Text {
                     state: state.clone(),
                     text: flow_text.text.clone(),
                     links: flow_text.links.clone(),
-                    highlights: fade_highlights(
-                        flow_text.highlights.clone(),
-                        &slice_fades(fades, consumed, text_end),
+                    highlights: fade_highlights(flow_text.highlights.clone(), &slice_f),
+                    backgrounds: fade_backgrounds(
+                        &slice_backgrounds(backgrounds, consumed, text_end),
+                        &slice_f,
                     ),
-                    backgrounds: slice_backgrounds(backgrounds, consumed, text_end),
                     reveal: node_cx.reveal_at(leaf_key, consumed, text_end),
                     // Modified for godspeed.
                     caret: take_caret(&mut caret, consumed, text_end),
@@ -3582,6 +3596,63 @@ fn gapped(block: AnyElement, gap: Rems) -> AnyElement {
     }
 }
 
+/// Modified for godspeed: finds the first text leaf key inside a block's
+/// children so a streamed block surface fades in with its first letter.
+fn first_leaf_key(children: &[BlockNode]) -> Option<TextLeafKey> {
+    for child in children {
+        if BlockNode::draws_nothing(child) {
+            continue;
+        }
+        match child {
+            BlockNode::Paragraph(p) => {
+                return p.span.map(|span| TextLeafKey::block(span.start));
+            }
+            BlockNode::Heading { span, .. } => {
+                return span.map(|span| TextLeafKey::block(span.start));
+            }
+            BlockNode::CodeBlock(code) => {
+                return code.span.map(|span| TextLeafKey::block(span.start));
+            }
+            BlockNode::Table(table) => {
+                return table
+                    .span
+                    .map(|span| TextLeafKey::table_cell(span.start, 0));
+            }
+            BlockNode::Root { children, .. }
+            | BlockNode::Blockquote { children, .. }
+            | BlockNode::Surface { children, .. }
+            | BlockNode::List { children, .. }
+            | BlockNode::ListItem { children, .. } => {
+                if let Some(key) = first_leaf_key(children) {
+                    return Some(key);
+                }
+            }
+            BlockNode::Custom { .. }
+            | BlockNode::Break { .. }
+            | BlockNode::HorizontalRule { .. }
+            | BlockNode::Definition { .. }
+            | BlockNode::Unknown => {}
+        }
+    }
+    None
+}
+
+/// Modified for godspeed: opacity for a block surface while its first letter
+/// fades in; `None` when at rest so no extra wrapper is applied.
+fn surface_opacity(children: &[BlockNode], node_cx: &NodeContext) -> Option<f32> {
+    let key = first_leaf_key(children)?;
+    let fades = node_cx.stream_fades(Some(key));
+    let fade_out = fades
+        .iter()
+        .find(|(range, _)| range.start == 0 && !range.is_empty())
+        .map(|(_, fade_out)| *fade_out)?;
+    if fade_out <= 0.0 {
+        None
+    } else {
+        Some((1.0 - fade_out).clamp(0.0, 1.0))
+    }
+}
+
 /// The fade ranges overlapping `start..end`, rebased to start at `start`.
 fn slice_fades(
     fades: &[(Range<usize>, f32)],
@@ -3599,6 +3670,50 @@ fn slice_backgrounds(
     end: usize,
 ) -> Vec<(Range<usize>, Hsla)> {
     slice_ranges(backgrounds, start, end, |range, color| (range, *color))
+}
+
+/// Modified for godspeed: scales range highlight backgrounds by overlapping
+/// stream fades and drops fully-faded sub-ranges so highlights never paint
+/// ahead of revealed letters.
+fn fade_backgrounds(
+    backgrounds: &[(Range<usize>, Hsla)],
+    fades: &[(Range<usize>, f32)],
+) -> Vec<(Range<usize>, Hsla)> {
+    if backgrounds.is_empty() || fades.is_empty() {
+        return backgrounds.to_vec();
+    }
+    let mut out = Vec::with_capacity(backgrounds.len());
+    for (range, color) in backgrounds {
+        if range.is_empty() {
+            continue;
+        }
+        let mut cursor = range.start;
+        for (fade_range, fade_out) in fades {
+            if fade_range.end <= cursor {
+                continue;
+            }
+            if fade_range.start >= range.end {
+                break;
+            }
+            let overlap_start = cursor.max(fade_range.start);
+            let overlap_end = range.end.min(fade_range.end);
+            if overlap_start > cursor {
+                out.push((cursor..overlap_start, *color));
+            }
+            if overlap_end > overlap_start && *fade_out < 1.0 {
+                let factor = (1.0 - *fade_out).clamp(0.0, 1.0);
+                out.push((overlap_start..overlap_end, color.opacity(factor)));
+            }
+            cursor = overlap_end;
+            if cursor >= range.end {
+                break;
+            }
+        }
+        if cursor < range.end {
+            out.push((cursor..range.end, *color));
+        }
+    }
+    out
 }
 
 /// A table column's cell widths for layout, excluding the divider after it.
@@ -4744,7 +4859,14 @@ impl BlockNode {
                         })
                         .collect::<Vec<_>>()
                 });
-                gapped(container.children(blocks).into_any_element(), mb)
+                // Modified for godspeed: fade a streamed block surface in with
+                // its first letter so its background never paints ahead of text.
+                let opacity = surface_opacity(children, node_cx);
+                let element = container
+                    .when_some(opacity, |this, alpha| this.opacity(alpha))
+                    .children(blocks)
+                    .into_any_element();
+                gapped(element, mb)
             }
             BlockNode::List {
                 children,
@@ -5368,10 +5490,76 @@ mod tests {
                 mark_highlight(&TextMark::default().highlight(transparent), &node_cx, cx).style;
             assert_eq!(style.color, None);
 
-            // Text that is not marked keeps the inherited color.
+            // Text that is not marked keeps the inherited color when opaque.
             let style = mark_highlight(&TextMark::default().bold(), &node_cx, cx).style;
             assert_eq!(style.color, None);
+
+            // Modified for godspeed: bold lifts translucent foregrounds to full alpha.
+            let mut translucent_cx = NodeContext::default();
+            translucent_cx.style = Arc::new(
+                TextViewStyle::default().with_foreground(gpui::white().opacity(0.9)),
+            );
+            let style = mark_highlight(&TextMark::default().bold(), &translucent_cx, cx).style;
+            assert_eq!(style.font_weight, Some(FontWeight::BOLD));
+            assert_eq!(style.color, Some(gpui::white()));
         });
+    }
+
+    #[test]
+    fn fade_backgrounds_scales_and_drops_fully_faded_subranges() {
+        let base = gpui::red();
+        let faded = fade_backgrounds(
+            &[(0..10, base)],
+            &[(2..4, 0.0), (4..6, 0.5), (6..8, 1.0)],
+        );
+        assert_eq!(
+            faded,
+            vec![
+                (0..2, base),
+                (2..4, base.opacity(1.0)),
+                (4..6, base.opacity(0.5)),
+                (8..10, base),
+            ]
+        );
+        assert_eq!(fade_backgrounds(&[(0..4, base)], &[]), vec![(0..4, base)]);
+        assert!(fade_backgrounds(&[(0..4, base)], &[(0..4, 1.0)]).is_empty());
+    }
+
+    #[test]
+    fn surface_opacity_tracks_first_child_stream_fade() {
+        let child = BlockNode::Paragraph(Paragraph {
+            span: Some(Span { start: 10, end: 20 }),
+            children: vec![InlineNode::new("Check this.")],
+            ..Default::default()
+        });
+        let children = [child];
+        let key = TextLeafKey::block(10);
+
+        let with_fade = |fades: Vec<(Range<usize>, f32)>| {
+            let mut node_cx = NodeContext::default();
+            if !fades.is_empty() {
+                node_cx.stream_fade = Some(Arc::new(StreamFadeFrame::for_test(key, fades)));
+            }
+            node_cx
+        };
+
+        assert_eq!(surface_opacity(&children, &with_fade(vec![])), None);
+        assert_eq!(
+            surface_opacity(&children, &with_fade(vec![(0..1, 0.0)])),
+            None
+        );
+        assert_eq!(
+            surface_opacity(&children, &with_fade(vec![(0..1, 0.5)])),
+            Some(0.5)
+        );
+        assert_eq!(
+            surface_opacity(&children, &with_fade(vec![(0..1, 1.0)])),
+            Some(0.0)
+        );
+        assert_eq!(
+            surface_opacity(&children, &with_fade(vec![(3..5, 1.0)])),
+            None
+        );
     }
 
     #[test]

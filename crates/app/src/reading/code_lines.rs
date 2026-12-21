@@ -1,7 +1,6 @@
 //! Code in the teacher's text: fenced blocks number each logical line in a 24 px right-aligned
 //! column ending 16 px before the code, and soft-wrap long lines cleanly inside the block while
-//! keeping every subsequent line number aligned with its logical line. Inline code lies on the tone
-//! with 6 px of room on either side and one 2 px step cut from each corner.
+//! Inline code lies on the tone with 6 px of room on either side and rounded 4 px corners.
 //!
 //! GPUI Kit's code block has no gutter, so the block keeps the column's room in its left padding,
 //! and a canvas in the block's corner (where the Copy key sits) paints the numbers. Keeping
@@ -15,7 +14,7 @@ use std::rc::Rc;
 use gpui_kit::base::Theme as BaseTheme;
 use gpui_kit::base::text::CodeBlock;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, BoxShadow, ContentMask, ElementId, Hsla, Overflow, Pixels, ScrollHandle, SharedString, StyleRefinement, TextAlign, TextRun, Window, canvas, font, point, px, relative, transparent_black};
+use gpui_kit::{AnyElement, App, ContentMask, ElementId, Hsla, Overflow, Pixels, ScrollHandle, SharedString, StyleRefinement, TextAlign, TextRun, Window, canvas, font, point, px, relative};
 use markdown::mdast::Node;
 
 use super::diagram::is_diagram;
@@ -30,11 +29,10 @@ const SIDE: f32 = 16.;
 /// The base numbers' column at 100% zoom and the room between it and the code (`before:w-6`, `before:mr-4`).
 const COLUMN: f32 = 24.;
 const GAP: f32 = 16.;
-/// Inline code's size as a share of the text it lies in (`text-[0.9em]`), its room on either side
-/// of its words (`px-1.5`), and the step cut from its corners.
+/// Inline code's size as a share of the text it lies in (`text-[0.9em]`) and its room on either
+/// side of its words (`px-1.5`).
 const INLINE_SIZE: f32 = 0.9;
 const INLINE_SIDE: f32 = 6.;
-const INLINE_STEP: f32 = 2.;
 
 /// Cached per-logical-line wrapped heights so scrolling a code block does not re-shape its text.
 #[derive(Default)]
@@ -72,15 +70,9 @@ pub(super) fn block_style(block: StyleRefinement, numbered: bool, cx: &App) -> S
 }
 
 /// Inline code's box on the `tone`, its type sized from `body`. The Kit takes a size, not a share,
-/// so code in a heading is sized from the body too. A box style takes one fill with round corners,
-/// so the fill is four hard shadows, each the box less the step, moved a step up, down, left and
-/// right: together they cover the box but for a step square at each corner, as Tauri's two crossed
-/// fills do.
+/// so code in a heading is sized from the body too.
 pub(super) fn inline_style(tone: Hsla, body: Pixels) -> StyleRefinement {
-	let step = |x: f32, y: f32| BoxShadow { color: tone, offset: point(px(x), px(y)), blur_radius: px(0.), spread_radius: px(-INLINE_STEP), inset: false };
-	let mut style = StyleRefinement::default().text_size(body * INLINE_SIZE).px(px(INLINE_SIDE)).bg(transparent_black());
-	style.box_shadow = Some(vec![step(0., INLINE_STEP), step(0., -INLINE_STEP), step(INLINE_STEP, 0.), step(-INLINE_STEP, 0.)]);
-	style
+	StyleRefinement::default().text_size(body * INLINE_SIZE).px(px(INLINE_SIDE)).bg(tone).rounded(px(4.))
 }
 
 /// Whether any code block in `markdown`, the passage as the Kit is handed it, shows numbers.

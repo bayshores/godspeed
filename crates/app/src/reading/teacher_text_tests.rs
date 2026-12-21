@@ -337,48 +337,105 @@ fn rows_in(picture: &headless::Picture, x: gpui_kit::Pixels, tone: gpui_kit::Rgb
 }
 
 #[test]
-fn the_band_behind_bold_words_runs_unbroken_through_a_formula_among_them() {
+fn bold_words_formulas_and_source_marks_have_no_yellow_highlight_band() {
 	let mut cx = headless::context();
-	let (window, _, _) = open(&mut cx, "1. **Ask what has to change at $t = 2$.** Then $x$ stays.", 200.);
-	let (bands, formulas) = cx
+	let text = "1. **Ask what has to change at $t = 2$.** Then $x$ stays.\n\n**Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]] holds.**";
+	let (window, teacher, _) = open(&mut cx, text, 260.);
+	let (bands, formulas, marks) = cx
 		.update_window(window, |_, window, _| {
-			let bounds = |found: Vec<gpui_kit::test::ElementSnapshot>| found.iter().map(|one| one.bounds()).collect::<Vec<_>>();
-			(bounds(window.find_all(reg("reading:band"))), bounds(window.find_all("txt:math")))
+			(
+				window.find_all(reg("reading:band")),
+				window.find_all("txt:math"),
+				window.find_all(("source-mark", 1_usize)),
+			)
 		})
 		.unwrap();
 	assert_eq!(formulas.len(), 2);
-	assert_eq!(bands.len(), 1, "only the formula among the bold words lies on the band");
-	let (band, formula) = (bands[0], formulas.iter().min_by(|a, b| f32::from(a.left()).total_cmp(&f32::from(b.left()))).unwrap());
-	assert_eq!((band.left(), band.right()), (formula.left(), formula.right()), "the band is as wide as its formula");
-	// The band is see-through: the test window under it is black.
-	let tone = cx.update(|cx| gpui_kit::Rgba::from(crate::look::tint::seen(cx.look().tokens.surface.highlight, gpui_kit::black())));
-	let picture = headless::picture(&mut cx, window, "bold-band");
-	let under_formula = rows_in(&picture, band.left() + px(1.), tone).expect("no band behind the formula");
-	assert_eq!(rows_in(&picture, band.left() - px(2.), tone), Some(under_formula), "the band behind the words before the formula ends at other rows");
-	assert_eq!(rows_in(&picture, band.right() + px(1.), tone), Some(under_formula), "the band behind the full stop after the formula ends at other rows");
-	// Selected, the formula's piece of the band takes the selection's tint as the words' band does.
-	cx.update_window(window, |_, window, cx| {
-		window.drag(point(px(40.), band.center().y), point(band.right() + px(40.), band.center().y), cx);
-		window.render_frame(cx);
-	})
-	.unwrap();
-	settle(&mut cx, window);
-	let picture = headless::picture(&mut cx, window, "bold-band-selected");
-	let pixel = |x: gpui_kit::Pixels| *picture.image.get_pixel((f32::from(x) * picture.scale).round() as u32, (f32::from(band.top() + px(1.)) * picture.scale).round() as u32);
-	assert!(rows_in(&picture, band.left() - px(2.), tone).is_none(), "the drag selected nothing");
-	assert_eq!(pixel(band.left() + px(1.)), pixel(band.left() - px(2.)), "the selected formula's band is not tinted as the words' band is");
+	assert_eq!(marks.len(), 1);
+	assert!(bands.is_empty(), "bold text must not create reading:band behind formulas or source marks");
+	// Verify no yellow highlight tone is painted over the bold text line.
+	let yellow = cx.update(|cx| gpui_kit::Rgba::from(crate::look::tint::seen(cx.look().tokens.surface.highlight, gpui_kit::black())));
+	let picture = headless::picture(&mut cx, window, "bold-clean-white");
+	let found_yellow = (0..picture.image.width()).step_by(4).any(|x| rows_in(&picture, px(x as f32 / picture.scale), yellow).is_some());
+	assert!(!found_yellow, "bold text must not paint surface.highlight behind words");
+	assert!(cx.update(|cx| teacher.read(cx).found()) == 0);
 }
 
 #[test]
-fn a_source_mark_among_bold_words_lies_on_the_band_and_one_after_them_does_not() {
+fn important_callouts_render_without_raw_marker_and_prose_captures_cleanly() {
 	let mut cx = headless::context();
-	let text = "**Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]] holds.** So does this [[https://example.com/x]].";
-	let (window, _, _) = open(&mut cx, text, 200.);
-	let (bands, first) = cx
-		.update_window(window, |_, window, _| (window.find_all(reg("reading:band")), window.find_all(("source-mark", 1_usize))[0].bounds()))
-		.unwrap();
-	assert_eq!(bands.len(), 1);
-	assert!(bands[0].bounds().left() <= first.left() && first.right() <= bands[0].bounds().right(), "the band is not behind the first mark");
+	let text = "We compute **predicted price** using `price = 200 * size + 50000` right now.\n\n> [!IMPORTANT] Always check the units before adding two terms.\n\n> [!IMPORTANT]\n> Both slopes share the same base rate.";
+	struct OnSheet {
+		text: Entity<TeacherText>,
+	}
+	impl Render for OnSheet {
+		fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			div()
+				.size_full()
+				.p(px(24.))
+				.bg(gpui_kit::rgb(0x2a3b4f))
+				.child(crate::kit::sheet::sheet(cx).w_full().p(px(24.)).child(self.text.clone()))
+		}
+	}
+	let (window, view) = headless::open(&mut cx, size(px(720.), px(320.)), move |_, cx| {
+		let text = cx.new(|cx| TeacherText::new(text, None, cx));
+		cx.new(|_| OnSheet { text })
+	});
+	settle(&mut cx, window);
+	let teacher = cx.update(|cx| view.read(cx).text.clone());
+	let rendered = cx.update(|cx| teacher.read(cx).state.read(cx).rendered_text().as_str().to_owned());
+	assert!(!rendered.contains("[!IMPORTANT]"), "raw [!IMPORTANT] marker leaked into rendered text: {rendered:?}");
+	assert!(rendered.contains("Always check the units before adding two terms."), "single-line callout text missing: {rendered:?}");
+	assert!(rendered.contains("Both slopes share the same base rate."), "multi-line callout text missing: {rendered:?}");
+	headless::save_picture(&mut cx, window, "ui-polish-prose-rest");
+}
+
+#[test]
+fn streamed_inline_code_and_callout_never_paint_boxes_ahead_of_revealed_letters() {
+	const WORDS: &str = "Use `price = 200 * size + 50000` here and wait for it to finish.";
+	let mut cx = headless::context();
+	let column = ScrollHandle::new();
+	let (window, view) = headless::open(&mut cx, size(px(720.), px(160.)), move |_, cx| {
+		let text = cx.new(|cx| TeacherText::streaming("", None, cx));
+		cx.new(|_| Column { scroll: column, text })
+	});
+	settle(&mut cx, window);
+	let teacher = cx.update(|cx| view.read(cx).text.clone());
+	cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(WORDS, cx)));
+	cx.run_until_parked();
+	// Advance a few frames so the reveal caret is strictly BEFORE the inline code span (`price = ...`).
+	for _ in 0..3 {
+		next_frame(&mut cx, window);
+	}
+	let early = headless::picture(&mut cx, window, "ui-polish-prose-streaming");
+	// Check pixels well past "Use " (around x = 90..350pt): no unrevealed inline code background box should show.
+	let right_half_lit = (90..350)
+		.step_by(4)
+		.any(|x| (0..early.image.height()).any(|y| early.image.get_pixel((x as f32 * early.scale) as u32, y).0[..3].iter().any(|c| *c > 6)));
+	assert!(!right_half_lit, "inline code background painted ahead of revealed letters (reach={})", ink_reaches(&early));
+	headless::save_picture(&mut cx, window, "ui-polish-prose-streaming");
+
+	// Also verify a streaming `> [!IMPORTANT]` callout paints ZERO pixels while letters are still in "Intro.".
+	let column2 = ScrollHandle::new();
+	let (window2, view2) = headless::open(&mut cx, size(px(720.), px(200.)), move |_, cx| {
+		let text = cx.new(|cx| TeacherText::streaming("", None, cx));
+		cx.new(|_| Column { scroll: column2, text })
+	});
+	settle(&mut cx, window2);
+	let teacher2 = cx.update(|cx| view2.read(cx).text.clone());
+	cx.update(|cx| teacher2.update(cx, |teacher, cx| teacher.push("Intro.\n\n> [!IMPORTANT] Check the units carefully. ", cx)));
+	cx.run_until_parked();
+	for _ in 0..3 {
+		next_frame(&mut cx, window2);
+	}
+	let callout_early = headless::picture(&mut cx, window2, "ui-polish-callout-streaming");
+	let callout_box_lit = (45..160).any(|y| {
+		let py = (y as f32 * callout_early.scale) as u32;
+		py < callout_early.image.height()
+			&& (0..callout_early.image.width()).any(|x| callout_early.image.get_pixel(x, py).0[..3].iter().any(|c| *c > 6))
+	});
+	assert!(!callout_box_lit, "callout box painted ahead of revealed letters (reach={})", ink_reaches(&callout_early));
+	headless::save_picture(&mut cx, window2, "ui-polish-callout-streaming");
 }
 
 #[test]

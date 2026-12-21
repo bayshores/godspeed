@@ -148,7 +148,7 @@ pub(crate) struct LessonPage {
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
 	/// Starting index in `self.blocks` of the active turn's live tail (passages + inline tool
 	/// groups), preserved across mid-turn `RecordChanged` reloads without duplicating blocks.
-	pub(super) live_blocks_start: Option<usize>,
+	pub(crate) live_blocks_start: Option<usize>,
 	/// Moments when inline tool rows were toggled, so `check_gliding` suppresses false `scrolled_up`.
 	pub(crate) tool_toggle_moments: HashMap<SharedString, Moment>,
 	pub(super) stream_chat: Option<SharedString>,

@@ -332,7 +332,7 @@ fn plan_card_head(
 
 	let compact_btn = can_resize.then(|| {
 		let compacted = plan_size.is_compacted(total);
-		let icon = if compacted { IconName::ChevronsUpDown } else { IconName::ChevronsDownUp };
+		let icon = if compacted { IconName::ChevronDown } else { IconName::ChevronUp };
 		let label = if compacted { "Expand plan" } else { "Compact plan" };
 		let on_size = on_plan_size.clone();
 		Key::new(ctl("lesson", "plan-toggle-compact"), KeyKind::Tile)

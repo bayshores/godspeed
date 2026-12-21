@@ -257,6 +257,12 @@ pub(super) fn fade_highlights(
             if let Some(border) = &mut code.border_color {
                 border.fade_out(fade_out);
             }
+            // Modified for godspeed: fade inline code box shadows with the text.
+            if let Some(shadows) = &mut code.box_shadow {
+                for shadow in shadows {
+                    shadow.color.fade_out(fade_out);
+                }
+            }
         }
         let style = &mut highlight.style;
         for color in [
@@ -1977,6 +1983,34 @@ mod fade_highlights_tests {
             faded.code_style.as_ref().unwrap().border_color.unwrap().a,
             0.25
         );
+    }
+
+    #[test]
+    fn fades_inline_code_style_box_shadows() {
+        let mut style = StyleRefinement::default();
+        style.box_shadow = Some(vec![gpui::BoxShadow {
+            color: gpui::red(),
+            offset: point(px(0.), px(2.)),
+            blur_radius: px(0.),
+            spread_radius: px(-2.),
+            inset: false,
+        }]);
+        let code = InlineHighlight {
+            code_style: Some(style),
+            ..InlineHighlight::default()
+        };
+        let combined = fade_highlights(vec![(0..4, code)], &[(0..4, 0.75)]);
+        let alpha = combined[0]
+            .1
+            .code_style
+            .as_ref()
+            .unwrap()
+            .box_shadow
+            .as_ref()
+            .unwrap()[0]
+            .color
+            .a;
+        assert_eq!(alpha, 0.25);
     }
 
     #[test]

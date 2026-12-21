@@ -10,21 +10,21 @@ use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
 use gpui_kit::base::Easing;
-use gpui_kit::component::text::{RangeHighlight, RenderedText, TextView, TextViewMotion, TextViewState, TextViewStyle};
+use gpui_kit::component::text::{MarkdownExtensions, RangeHighlight, RenderedText, TextView, TextViewMotion, TextViewState, TextViewStyle};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, Window, div, px};
 #[cfg(all(test, target_os = "macos"))]
 use gpui_kit::TestSupportExt as _;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-use super::band::{Bands, find_tone, marked};
+use super::band::{Bands, find_tone, marked_objects};
 use super::cite::{Source, SourceMarks, number_marks, whole_marks};
 use super::code_copy;
 use super::code_lines;
 use super::diagram::MermaidDiagram;
 use super::find::places;
 use super::math_nodes::{MathTally, width_sensor, with_math};
-use super::repair::transform_math_delimiters;
+use super::repair::{normalize_callouts, transform_math_delimiters};
 use crate::look::{ActiveLook as _, Look};
 use crate::motion::redraw_next_frame;
 use crate::motion::scroll::Glide;
@@ -153,11 +153,11 @@ pub(crate) struct TeacherText {
 	found: Vec<Range<usize>>,
 	searched: usize,
 	at: Option<usize>,
-	/// What lies behind the formulas and source marks among bold words and in Find's places.
+	/// What lies behind the formulas and source marks in Find's places.
 	bands: Arc<Bands>,
-	/// What the highlights were last made from: the parse, the band's and Find's colors and Find's
-	/// place. Setting them tells the view, which tells this text again, so the same ones are set once.
-	highlight_sig: Option<(RenderedText, Hsla, Hsla, Option<usize>)>,
+	/// What the highlights were last made from: the parse, Find's color and Find's place. Setting
+	/// them tells the view, which tells this text again, so the same ones are set once.
+	highlight_sig: Option<(RenderedText, Hsla, Option<usize>)>,
 	reveal: Option<Reveal>,
 	_opening: Task<()>,
 	_hovering: Task<()>,
@@ -183,7 +183,7 @@ impl TeacherText {
 
 	fn create(text: &str, reveal: Option<Reveal>, finished: bool, cx: &mut Context<Self>) -> Self {
 		let (marked, sources) = number_marks(text);
-		let shown = transform_math_delimiters(&marked);
+		let shown = normalize_callouts(&transform_math_delimiters(&marked));
 		let state = cx.new(|cx| {
 			let motion = TextViewMotion::default().with_stream_fade(LETTER_FADE).with_stream_fade_easing(Easing::Linear).with_letter_pace(LETTERS_A_SECOND, MOST_BEHIND);
 			let mut state = TextViewState::markdown(&shown, cx).motion(motion);
@@ -311,7 +311,7 @@ impl TeacherText {
 	/// Hands `text` to the view with its marks numbered.
 	fn show_marked(&mut self, text: &str, cx: &mut Context<Self>) {
 		let (marked, sources) = number_marks(text);
-		let shown = transform_math_delimiters(&marked);
+		let shown = normalize_callouts(&transform_math_delimiters(&marked));
 		self.state.update(cx, |state, cx| state.set_text(&shown, cx));
 		self.numbered = code_lines::wants_room(&shown);
 		(self.shown, self.sources) = (shown, Arc::new(sources));
@@ -376,31 +376,30 @@ impl TeacherText {
 
 	fn highlight(&mut self, cx: &mut Context<Self>) {
 		let rendered = self.state.read(cx).rendered_text();
-		let tokens = &cx.look().tokens;
-		let (mark_bg, find_ink) = (tokens.surface.highlight, tokens.status.soon);
-		let sig = (rendered.clone(), mark_bg, find_ink, self.at);
+		let find_ink = cx.look().tokens.status.soon;
+		let sig = (rendered.clone(), find_ink, self.at);
 		if self.highlight_sig.as_ref() == Some(&sig) {
 			return;
 		}
 		self.highlight_sig = Some(sig);
-		// The spans are read from the source this parse rendered, so they index it whatever has
-		// streamed in since.
-		let marked = marked(rendered.source(), !self.found.is_empty());
-		let mut highlights: Vec<RangeHighlight> = marked.bold.iter().filter_map(|span| rendered.range_for_source(span.clone())).map(|range| RangeHighlight::new(range, mark_bg)).collect();
 		let at = self.at;
-		highlights.extend(self.found.iter().cloned().enumerate().map(|(place, range)| RangeHighlight::new(range, find_tone(Some(place) == at, cx))));
-		// A place in a formula's or a source mark's text shows as the whole of it lit.
-		let found_objects = marked
-			.objects
-			.into_iter()
-			.filter_map(|object| {
-				let shown = rendered.range_for_source(object.clone())?;
-				let mut places = self.found.iter().enumerate().filter(|(_, place)| place.start < shown.end && shown.start < place.end).map(|(place, _)| Some(place) == at).peekable();
-				places.peek()?;
-				Some((object, places.any(|is_shown| is_shown)))
-			})
-			.collect();
-		self.bands.set(marked.bold, found_objects);
+		let highlights: Vec<RangeHighlight> = self.found.iter().cloned().enumerate().map(|(place, range)| RangeHighlight::new(range, find_tone(Some(place) == at, cx))).collect();
+		// Skip parsing source spans when Find is closed; when open, light inline math and source
+		// marks whose rendered text overlaps a match.
+		let found_objects = if self.found.is_empty() {
+			Vec::new()
+		} else {
+			marked_objects(rendered.source())
+				.into_iter()
+				.filter_map(|object| {
+					let shown = rendered.range_for_source(object.clone())?;
+					let mut places = self.found.iter().enumerate().filter(|(_, place)| place.start < shown.end && shown.start < place.end).map(|(place, _)| Some(place) == at).peekable();
+					places.peek()?;
+					Some((object, places.any(|is_shown| is_shown)))
+				})
+				.collect()
+		};
+		self.bands.set(found_objects);
 		if let Err(err) = self.state.update(cx, |state, cx| state.set_range_highlights(highlights, cx)) {
 			eprintln!("[reading] find could not mark its places: {err:?}");
 		}
@@ -435,6 +434,13 @@ fn prose_view_style(numbered: bool, cx: &App) -> TextViewStyle {
 	TextViewStyle::default().code_block(code_block).table(table).table_head(table_head)
 }
 
+fn important_extensions() -> MarkdownExtensions {
+	MarkdownExtensions::default().block_surface("important", |_, cx| {
+		let max = cx.look().tokens.text.max;
+		crate::kit::sheet::inset(cx).flex().flex_col().w_full().px(px(16.)).py(px(12.)).text_color(max)
+	})
+}
+
 impl Render for TeacherText {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let (owner, numbered) = (cx.entity_id().as_u64(), self.numbered);
@@ -443,6 +449,7 @@ impl Render for TeacherText {
 		self.bands.select(self.state.read(cx).selected_source_range());
 		let view = with_math(
 			TextView::new(&self.state)
+				.markdown_extensions(important_extensions())
 				.style(prose_view_style(self.numbered, cx))
 				.selectable(true)
 				// Inline code lies on the tone, as `[data-streamdown="inline-code"]` does.
