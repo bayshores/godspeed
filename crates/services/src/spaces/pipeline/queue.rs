@@ -158,7 +158,7 @@ fn not_found() -> [(&'static str, Option<Json>); 3] {
 
 /// Saves the `failure` of a read that opened the file at `abs`. A file renamed or moved during the
 /// read did not fail: it is read again where its entry says it is now, or saved as not found until
-/// a folder scan finds its new place. `failure` has its signature, which no scan would read again.
+/// a folder scan finds its new place.
 fn save_failed_read(app: &Arc<App>, space_id: &str, file_id: &str, abs: &Path, failure: Patch) {
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return };
 	let Some(file) = file_in(&record, file_id) else { return };
@@ -168,7 +168,7 @@ fn save_failed_read(app: &Arc<App>, space_id: &str, file_id: &str, abs: &Path, f
 	} else if abs.exists() {
 		patch_file(app, space_id, file_id, failure);
 	} else {
-		patch_file(app, space_id, file_id, &[failure, &not_found()].concat());
+		patch_file(app, space_id, file_id, &not_found());
 	}
 }
 

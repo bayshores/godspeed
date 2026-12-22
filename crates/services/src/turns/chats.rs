@@ -338,6 +338,7 @@ mod tests {
 
 	use gs_core::graph::coverage::message_fingerprint;
 	use gs_json::stringify;
+	#[cfg(unix)]
 	use gs_store::jobs::CreateJobInit;
 
 	use super::*;

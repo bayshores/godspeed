@@ -291,7 +291,7 @@ impl ReadingPlace {
 		let held = before.iter().enumerate().find_map(|(at, block)| {
 			let was = block.and_then(|_| handle.bounds_for_item(at))?;
 			let in_view = was.bottom() + offset > view.top() && was.top() + offset < view.bottom();
-			Some((now.iter().position(|new| in_view && new == block)?, was))
+			in_view.then(|| now.iter().position(|new| new == block)).flatten().map(|at| (at, was))
 		});
 		if let Some((at, was)) = held {
 			handle.hold_item(at, was);

@@ -6,18 +6,16 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 use gs_core::spaces::work_weight::WeightTier;
 
 use crate::kit::field::field;
 use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
-#[cfg(all(test, target_os = "macos"))]
-use crate::kit::marks::tick_mark;
+use crate::kit::marks::bar_check_box;
 use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -216,7 +214,7 @@ fn plan_body(
 	if total > 0 {
 		let rows = items.iter().enumerate().map(|(i, step)| {
 			let checked = checked_flags.get(i).copied().unwrap_or(true);
-			plan_item_row(page_name, actions.on_toggle_item.clone(), &item.id, step, checked, suffix, cx)
+			plan_item_row((page_name, suffix), actions.on_toggle_item.clone(), &item.id, step, checked, window, cx)
 		});
 		out.push(v_flex().id(reg(&format!("{page_name}:plan-items{suffix}"))).w_full().gap(px(4.)).children(rows).test_support().into_any_element());
 	}
@@ -265,29 +263,16 @@ fn weight_chip(page_name: &'static str, tier: WeightTier, suffix: &str, cx: &App
 }
 
 fn plan_item_row(
-	page_name: &'static str,
+	(page_name, suffix): (&'static str, &str),
 	on_toggle: OnToggleItem,
 	approval_id: &SharedString,
 	step: &PlanApprovalItem,
 	checked: bool,
-	suffix: &str,
-	cx: &App,
+	window: &mut Window,
+	cx: &mut App,
 ) -> AnyElement {
+	let check_box = bar_check_box(ElementId::Name(format!("check-box:plan:{approval_id}:{}{suffix}", step.id).into()), checked, window, cx).mt(px(3.));
 	let tokens = &cx.look().tokens;
-	// The mark carries the state, never the fill: a check when on, an empty box when off.
-	let box_mark = checked.then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.one));
-	let checkbox = div()
-		.size(px(18.))
-		.mt(px(2.))
-		.flex_none()
-		.flex()
-		.items_center()
-		.justify_center()
-		.rounded(tokens.radius.block)
-		.bg(tokens.surface.track)
-		.children(box_mark);
-	#[cfg(all(test, target_os = "macos"))]
-	let checkbox = checkbox.child(tick_mark());
 	let label_color = if checked { tokens.text.one } else { tokens.text.two };
 	let detail = step.detail.as_ref().map(|d| Words::new(d.clone(), Role::Ui, tokens.text.two).named(page_name, &format!("plan-detail-{}{suffix}", step.id)).wraps());
 	let text_col = v_flex()
@@ -306,7 +291,7 @@ fn plan_item_row(
 		.gap(px(10.))
 		.items_start()
 		.corner(tokens.radius.row)
-		.child(checkbox)
+		.child(check_box)
 		.child(text_col)
 		.on_click(move |_, _, cx| on_toggle(aid.clone(), sid.clone(), cx))
 		.into_any_element()

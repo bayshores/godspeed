@@ -1450,8 +1450,7 @@ fn a_step_after_words_that_still_waited_prints_below_them() {
 		let (_from_screen, write) = apps.into_split();
 		let mut terminal = Terminal::new(app, write, String::new());
 		terminal.stream("Let me look:", false).await.unwrap();
-		terminal.say_coming().await.unwrap();
-		terminal.say_apart("  Read main.c\n").await.unwrap();
+		terminal.say_below_coming("  Read main.c\n").await.unwrap();
 		terminal.stream("Let me look:", false).await.unwrap();
 		terminal.stream("Let me look:", true).await.unwrap();
 		drop(terminal);

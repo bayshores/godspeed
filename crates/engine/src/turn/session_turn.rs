@@ -573,7 +573,8 @@ impl SessionTurn {
 			SessionEvent::TurnStarted => {}
 			SessionEvent::TextDelta(text) => {
 				// Checked as its mark closes, not only at the message's end, so the words shown only
-				// grow: a terminal cannot take back what it printed.
+				// grow: a terminal cannot take back what it printed. A mark in code or math that is
+				// still open is the exception: it comes back once the code or math closes.
 				let checked = text.contains(']').then(|| {
 					let words = self.builder.lock().open_words().unwrap_or_default().to_owned() + &text;
 					(self.check_text)(&words, false)

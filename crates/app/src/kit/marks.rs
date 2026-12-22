@@ -56,13 +56,13 @@ pub(crate) fn noted(mark: Div, name: &'static str, ink: Hsla) -> Div {
 	mark.child(gpui_kit::canvas(|_, _, _| {}, move |bounds, (), window, _| note(name, bounds, ink, window)).absolute().inset_0())
 }
 
-/// The name of the mark every check box and on-off mark carries for the layout gate, which holds the
-/// key around them to saying aloud whether it is ticked.
+/// The name of the mark `check_box` and `on_off` carry for the layout gate, which holds the key
+/// around them to saying aloud whether it is ticked.
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) const TICK_MARK: &str = "tick-mark";
 
 #[cfg(all(test, target_os = "macos"))]
-pub(crate) fn tick_mark() -> impl IntoElement {
+fn tick_mark() -> impl IntoElement {
 	div().id(TICK_MARK).absolute().test_support()
 }
 
@@ -93,7 +93,7 @@ pub(crate) fn check_box(id: ElementId, checked: bool, (on, off, mark): (Hsla, Hs
 	check_box
 }
 
-/// A check box on the bar's surfaces, a dialog's or a pop-up's: the bar's ink with a dark check once
+/// A check box on glass or the bar's surfaces, such as a dialog's or a pop-up's: the bar's ink with a dark check once
 /// checked, else an empty box in `empty_box_ring`.
 pub(crate) fn bar_check_box(id: ElementId, checked: bool, window: &mut Window, cx: &mut App) -> Div {
 	let tokens = &cx.look().tokens;

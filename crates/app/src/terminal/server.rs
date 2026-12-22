@@ -466,6 +466,12 @@ impl Terminal {
 		if words.is_empty() { Ok(()) } else { self.say_streamed(&words).await }
 	}
 
+	/// Prints `text` on its own line, below the words the teacher wrote before it ("Let me look:").
+	async fn say_below_coming(&mut self, text: &str) -> Result<(), String> {
+		self.say_coming().await?;
+		self.say_apart(text).await
+	}
+
 	/// Prints what the streaming message, now `words`, gained.
 	async fn say_streamed(&mut self, words: &str) -> Result<(), String> {
 		let step = stream_step(&self.streaming, words);
@@ -547,22 +553,19 @@ impl Terminal {
 		Ok(())
 	}
 
-	/// The chat's work changed: prints what is new in it from live memory without reading disk,
-	/// after the words the teacher wrote before it ("Let me look:").
+	/// The chat's work changed: prints what is new in it from live memory without reading disk.
 	async fn show_work(&mut self) -> Result<(), String> {
 		let Some(chat_id) = self.chat_id() else { return Ok(()) };
 		let work = live_turn_work(&self.app, chat_id);
 		for (id, text) in &work.steps {
 			if self.seen.insert(format!("step {id}")) {
-				self.say_coming().await?;
-				self.say_apart(&format!("  {text}\n")).await?;
+				self.say_below_coming(&format!("  {text}\n")).await?;
 			}
 		}
 		if let Some(approval) = work.approvals.iter().find_map(parse_approval)
 			&& !self.cards.contains_key(approval.id.as_ref())
 		{
-			self.say_coming().await?;
-			self.say_apart(&format!("{}\n{PROMPT}", approval_text(&approval))).await?;
+			self.say_below_coming(&format!("{}\n{PROMPT}", approval_text(&approval))).await?;
 			// Only a card the learner was shown takes a y or n: one typed once this print was on screen.
 			if !self.gone {
 				self.cards.insert(approval.id.to_string(), self.prints);
