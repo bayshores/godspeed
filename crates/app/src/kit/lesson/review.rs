@@ -2,11 +2,14 @@
 //! post-answer card with verdict, topic, confidence level, right answer, kept sentence, and "Why?"
 //! explanation fold. Pure projection.
 
+use std::ops::Range;
+
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, HighlightStyle, SharedString, TestSupportExt as _, Window, div, px};
 use gs_json::Json;
 
+use super::check_card::{CHOICE_LETTERS, card_box, card_head};
 use crate::derive::lesson::{Verdict, answer_was};
 use crate::kit::keys;
 use crate::kit::reg;
@@ -124,10 +127,10 @@ fn answer_was_from_json(answer: &Json) -> Option<String> {
 
 /// Header row above an open "From earlier" question: its topic and Skip. The question's own pill
 /// says it is from earlier, so the row names only the topic.
-pub(crate) fn banner(page: &Entity<LessonPage>, topic: &SharedString, busy: bool, cx: &App) -> AnyElement {
+pub(crate) fn banner(page: &Entity<LessonPage>, topic: &SharedString, locked: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let skip = keys::quiet("lesson", "review-skip", "Skip", cx);
-	let skip_el = if busy {
+	let skip_el = if locked {
 		skip.disabled(true).into_any_element()
 	} else {
 		let page = page.clone();
@@ -144,34 +147,47 @@ pub(crate) fn banner(page: &Entity<LessonPage>, topic: &SharedString, busy: bool
 		.into_any_element()
 }
 
-/// Settled "From earlier" review card shown after answering, with verdict, kept sentence, and
-/// optional "Why?" explanation fold.
-pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why_open: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// An answered question from earlier in the reading column, `at` in it: the card the learner
+/// answered on, as it stood then, with the places Find lights in its question, `lit`. `id` is its
+/// marker's.
+pub(super) fn filed_card(page: &Entity<LessonPage>, id: &SharedString, row: &FromEarlierRow, (at, lit): (usize, Vec<(Range<usize>, HighlightStyle)>), window: &mut Window, cx: &mut App) -> AnyElement {
+	let suffix = format!("-{at}");
+	let answered = answered_card(page, row, (id, &suffix), window, cx);
+	let ink = cx.look().tokens.text.two;
+	let head = card_head(&row.question, (CHOICE_LETTERS, ink), Some("From earlier"), &suffix, lit, cx);
+	card_box(&format!("lesson:from-earlier{suffix}"), cx).child(head).child(answered).test_support().into_any_element()
+}
+
+/// What an answered "From earlier" card says under its question: the verdict, the kept sentence and
+/// the "Why?" fold, open or not by `key`. `suffix` ends its names, so two cards share none.
+pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, (key, suffix): (&SharedString, &str), window: &mut Window, cx: &mut App) -> AnyElement {
+	let why_open = page.read(cx).is_why_open(key);
+	let name = |thing: &str| format!("{thing}{suffix}");
 	let (one, two) = (cx.look().tokens.text.one, cx.look().tokens.text.two);
-	let missed_line = row.answer_line.as_ref().filter(|_| row.missed).map(|line| tool_words("lesson", "review-answer-was", line, (Role::Body, two), window, cx));
-	let why_body = row.explanation.as_ref().filter(|_| why_open).map(|text| tool_words("lesson", "review-explanation", text, (Role::Body, two), window, cx));
-	let kept_text = row.kept.as_ref().map(|kept| tool_words("lesson", "review-kept-text", &kept.text, (Role::Body, one), window, cx));
+	let missed_line = row.answer_line.as_ref().filter(|_| row.missed).map(|line| tool_words("lesson", &name("review-answer-was"), line, (Role::Body, two), window, cx));
+	let why_body = row.explanation.as_ref().filter(|_| why_open).map(|text| tool_words("lesson", &name("review-explanation"), text, (Role::Body, two), window, cx));
+	let kept_text = row.kept.as_ref().map(|kept| tool_words("lesson", &name("review-kept-text"), &kept.text, (Role::Body, one), window, cx));
 	let tokens = &cx.look().tokens;
-	let sure = row.sure.map(|level| Words::new(format!("Sure {level} of 5"), Role::Count, tokens.text.two).named("lesson", "review-sure"));
+	let sure = row.sure.map(|level| Words::new(format!("Sure {level} of 5"), Role::Count, tokens.text.two).named("lesson", &name("review-sure")));
 	let has_why = row.explanation.is_some();
 	let why_btn = has_why.then(|| {
-		let page = page.clone();
+		let (page, key) = (page.clone(), key.clone());
 		let label = if why_open { "Hide why" } else { "Why?" };
-		keys::quiet("lesson", "review-why", label, cx).h(tokens.size.key).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_review_why))
+		keys::quiet("lesson", &name("review-why"), label, cx).h(tokens.size.key).on_click(move |_, _, cx| page.update(cx, |page, cx| page.toggle_review_why(key.clone(), cx)))
 	});
-	let verdict_chip = super::verdict::verdict_chip(row.verdict, "review-verdict", 1., cx);
+	let verdict_chip = super::verdict::verdict_chip(row.verdict, &name("review-verdict"), 1., cx);
 	let head = h_flex()
 		.w_full()
 		.items_center()
 		.gap(px(8.))
 		.child(verdict_chip)
-		.child(div().flex_1().min_w_0().child(Words::new(row.topic.clone(), Role::Body, tokens.text.one).named("lesson", "review-card-topic").cut()))
+		.child(div().flex_1().min_w_0().child(Words::new(row.topic.clone(), Role::Body, tokens.text.one).named("lesson", &name("review-card-topic")).cut()))
 		.children(sure)
 		.children(why_btn);
 
 	let kept = row.kept.as_ref().map(|kept| {
-		let phrase = kept.phrase.as_ref().map(|p| Words::new(p.clone(), Role::Ui, tokens.text.three).named("lesson", "review-kept-phrase").wraps());
-		let source = kept.source_label.as_ref().map(|src| Words::new(src.clone(), Role::Ui, tokens.text.three).named("lesson", "review-kept-source"));
+		let phrase = kept.phrase.as_ref().map(|p| Words::new(p.clone(), Role::Ui, tokens.text.three).named("lesson", &name("review-kept-phrase")).wraps());
+		let source = kept.source_label.as_ref().map(|src| Words::new(src.clone(), Role::Ui, tokens.text.three).named("lesson", &name("review-kept-source")));
 		v_flex()
 			.w_full()
 			.pt(px(8.))
@@ -184,7 +200,7 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 	});
 
 	inset(cx)
-		.id(reg("lesson:review-card"))
+		.id(reg(&name("lesson:review-card")))
 		.w_full()
 		.flex()
 		.flex_col()

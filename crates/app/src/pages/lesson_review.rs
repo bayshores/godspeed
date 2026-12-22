@@ -1,25 +1,26 @@
-//! "From earlier" review question lifecycle (loading, marker hydration, answering, skipping,
-//! and explanation toggle) for `LessonPage`.
+//! "From earlier" review question lifecycle (loading, answering, staying until its answer is in the
+//! record, skipping, and explanation toggle) for `LessonPage`.
 
 use gpui_kit::{Context, SharedString};
 use gs_json::Json;
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
 
-use super::lesson::{Asking, LessonPage, Waits};
+use super::lesson::{Asking, Block, LessonPage, Waits};
 use super::lesson_state::{Failed, TryAgain};
 use crate::bridge;
 use crate::derive::lesson::Verdict;
 use crate::kit::lesson::review::from_earlier_row;
 use crate::motion::moment::Moment;
 use crate::pages::Place;
-use crate::records::lesson_questions::review_pending_question;
+use crate::records::lesson_items::RecordItem;
+use crate::records::lesson_questions::{review_key, review_pending_question};
 
 impl LessonPage {
 	/// Checks `gs_services::turns::review::next_review` for an open From earlier question when no
-	/// teacher question is pending. Never opens the wide book by itself.
+	/// question is on screen. Never opens the wide book by itself.
 	pub(super) fn refresh_review(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		if matches!(&self.waits, Waits::Asking(asking) if !asking.question.is_review()) {
+		if matches!(self.waits, Waits::Asking(_)) {
 			return;
 		}
 		let id = chat_id.to_string();
@@ -28,24 +29,18 @@ impl LessonPage {
 			"lesson-review-next",
 			move || next_review(&app, &id),
 			move |page, result, cx| {
-				if page.chat_id.as_ref() != Some(&chat_id) {
-					return;
-				}
-				if matches!(&page.waits, Waits::Asking(asking) if !asking.question.is_review()) {
+				if page.chat_id.as_ref() != Some(&chat_id) || matches!(page.waits, Waits::Asking(_)) {
 					return;
 				}
 				match result {
 					Ok(Ok(ReviewReply::Next(Some(raw)))) => {
 						if let Some(question) = review_pending_question(&raw) {
-							let already = matches!(&page.waits, Waits::Asking(a) if a.question.tool_call_id == question.tool_call_id);
-							if !already {
-								let mut asking = Asking::new(question);
-								asking.opened = Some(Moment::now(cx));
-								page.waits = Waits::Asking(Box::new(asking));
-								page.waits_changed = Some(Moment::now(cx));
-								page.sync_writing_box(cx);
-								cx.notify();
-							}
+							let mut asking = Asking::new(question);
+							asking.opened = Some(Moment::now(cx));
+							page.waits = Waits::Asking(Box::new(asking));
+							page.waits_changed = Some(Moment::now(cx));
+							page.sync_writing_box(cx);
+							cx.notify();
 						}
 					}
 					Ok(Ok(_)) => {}
@@ -56,15 +51,32 @@ impl LessonPage {
 		task.detach();
 	}
 
-	/// Hydrates a settled From earlier card from the persisted `review` marker so server-computed
-	/// `kept` sentences and source marks appear as soon as `RecordChanged` reloads the lesson.
-	pub(super) fn hydrate_review_marker(&mut self, reviews: &[Json]) {
-		let Waits::Asking(asking) = &mut self.waits else { return };
-		let Some(of) = asking.question.review_of() else { return };
-		let want = (of["chatId"].as_str(), of["toolCallId"].as_str());
-		if let Some(found) = reviews.iter().rev().find(|d| (d["of"]["chatId"].as_str(), d["of"]["toolCallId"].as_str()) == want) {
-			asking.review_row = Some(Box::new(from_earlier_row(found)));
+	/// Whether the question from earlier on screen stays there over what the record waits for. It does
+	/// until `items` hold its answer, so what the learner picked is kept when the teacher asks
+	/// something, and the card is drawn once. While a `reply` with no question yet is written, an
+	/// answer given under its words stays under them, so its card does not move as the learner reads it.
+	pub(super) fn review_stays(&mut self, items: &mut Vec<RecordItem>, reply: bool) -> bool {
+		let Waits::Asking(asking) = &mut self.waits else { return false };
+		if !asking.question.is_review() {
+			return false;
 		}
+		let key = &asking.question.tool_call_id;
+		// The same question may have been answered in this chat before, so only one more is its answer.
+		let filed = self.blocks.iter().filter(|block| matches!(block, Block::FromEarlier { asked, .. } if asked == key)).count();
+		let mut answers = items.iter().enumerate().filter_map(|(at, item)| match item {
+			RecordItem::FromEarlier { id, details } if review_key(&details["of"]) == *key => Some((at, id, details)),
+			_ => None,
+		});
+		let Some((at, id, details)) = answers.nth(filed) else { return true };
+		if reply && self.live_blocks_start.is_some() {
+			asking.review_row = Some(Box::new(from_earlier_row(details)));
+			items.remove(at);
+			return true;
+		}
+		if self.homework.open_whys.remove(key) {
+			self.homework.open_whys.insert(id.clone());
+		}
+		false
 	}
 
 	/// A From earlier answer was not saved. Its card opens again, or goes with a question that is
@@ -76,6 +88,7 @@ impl LessonPage {
 			if closed {
 				self.waits = Waits::Nothing(None);
 				self.waits_changed = Some(Moment::now(cx));
+				self.read_what_waits(cx);
 			} else {
 				asking.sent = None;
 				asking.review_row = None;
@@ -96,11 +109,6 @@ impl LessonPage {
 		}
 		let row = from_earlier_row(&details);
 		let review_verdict = row.verdict;
-		let review_key = SharedString::from(format!(
-			"review:{}:{}",
-			of["chatId"].as_str().unwrap_or_default(),
-			of["toolCallId"].as_str().unwrap_or_default()
-		));
 		if let Waits::Asking(asking) = &mut self.waits {
 			asking.review_row = Some(Box::new(row));
 			asking.judged = Some(Moment::now(cx));
@@ -109,7 +117,7 @@ impl LessonPage {
 		if self.failure.as_ref().is_some_and(|failed| !failed.has_key()) {
 			self.failure = None;
 		}
-		self.play_verdict_sound(review_key, review_verdict, cx);
+		self.play_verdict_sound(review_key(&of), review_verdict, cx);
 		self.sync_writing_box(cx);
 		cx.notify();
 
@@ -156,22 +164,25 @@ impl LessonPage {
 		self.send_skip_review(of, true, cx);
 	}
 
-	/// Closes an idle plain-chat review when the learner sends a chat message instead of answering it.
+	/// Closes an open plain-chat review when the learner sends a chat message instead of answering it.
+	/// An answered one stays until its answer is in the record.
 	pub(super) fn dismiss_idle_review(&mut self, cx: &mut Context<Self>) {
-		let (is_review, unanswered_of) = match &self.waits {
-			Waits::Asking(asking) if asking.question.is_review() => {
-				(true, asking.sent.is_none().then(|| asking.question.review_of().cloned()).flatten())
-			}
-			_ => (false, None),
+		let of = match &self.waits {
+			Waits::Asking(asking) if asking.sent.is_none() => asking.question.review_of().cloned(),
+			_ => None,
 		};
-		if !is_review {
-			return;
-		}
+		let Some(of) = of else { return };
 		self.waits = Waits::Nothing(None);
 		self.waits_changed = Some(Moment::now(cx));
 		self.sync_writing_box(cx);
-		if let Some(of) = unanswered_of {
-			self.send_skip_review(of, false, cx);
+		self.send_skip_review(of, false, cx);
+	}
+
+	/// Reads the record again once a question from earlier is gone, so a question of the teacher's
+	/// that waited behind it shows, or else the next one from earlier.
+	fn read_what_waits(&mut self, cx: &mut Context<Self>) {
+		if let Some(chat_id) = self.chat_id.clone() {
+			self.reload_chat(chat_id, cx);
 		}
 	}
 
@@ -179,7 +190,6 @@ impl LessonPage {
 		let Some(app) = self.app.clone() else { return };
 		let Some(chat_id) = self.chat_id.clone() else { return };
 		let id = chat_id.to_string();
-		let next_id = chat_id.clone();
 		let task = bridge::read(
 			cx,
 			"lesson-review-skip",
@@ -190,21 +200,25 @@ impl LessonPage {
 				}
 				if let Err(why) | Ok(Err(why)) = result {
 					eprintln!("[lesson] skip_review failed: {why}");
-					return;
 				}
 				if refresh_after {
-					page.refresh_review(next_id, cx);
+					page.read_what_waits(cx);
 				}
 			},
 		);
 		task.detach();
 	}
 
-	/// Toggles the "Why?" explanation fold on a settled From earlier review card.
-	pub(crate) fn toggle_review_why(&mut self, cx: &mut Context<Self>) {
-		if let Waits::Asking(asking) = &mut self.waits {
-			asking.why_open = !asking.why_open;
-			cx.notify();
+	/// Whether the "Why?" fold of the answered card `key` is open.
+	pub(crate) fn is_why_open(&self, key: &SharedString) -> bool {
+		self.homework.open_whys.contains(key)
+	}
+
+	/// Toggles the "Why?" explanation fold on the answered From earlier card `key`.
+	pub(crate) fn toggle_review_why(&mut self, key: SharedString, cx: &mut Context<Self>) {
+		if !self.homework.open_whys.remove(&key) {
+			self.homework.open_whys.insert(key);
 		}
+		cx.notify();
 	}
 }

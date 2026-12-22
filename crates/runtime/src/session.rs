@@ -18,7 +18,7 @@ use crate::antigravity::agent::{AgyConnection, AgySessionLink};
 use crate::claude::agent::{Connection as ClaudeConnection, SessionLink};
 use crate::claude::protocol::ClaudeProgram;
 use crate::codex::agent::{Connection as CodexConnection, ThreadLink};
-use crate::event::{Part, SessionEvent};
+use crate::event::{Change, Part, SessionEvent};
 use crate::models::Model;
 use crate::pipes::Started;
 use crate::process::{AgentEnv, AgentProcess, Launch, NO_NODE, antigravity_vars};
@@ -539,6 +539,16 @@ impl Session {
 			Link::Codex(thread) => thread.set_effort(effort.ok_or("Codex goes back to a default effort only by its name")?),
 			Link::Claude(session) => session.set_effort(effort),
 			Link::Antigravity(session) => session.set_effort(effort),
+		}
+	}
+
+	/// Whether the agent refused `change` after `set_model` or `set_effort` gave it, since this was
+	/// last asked. Only Claude Code answers a change after the call: Codex and Antigravity get it
+	/// with the next input, and hold on to one they refused.
+	pub fn take_refused(&self, change: Change) -> bool {
+		match &self.link {
+			Link::Claude(session) => session.take_refused(change),
+			Link::Codex(_) | Link::Antigravity(_) => false,
 		}
 	}
 }

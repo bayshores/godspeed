@@ -222,6 +222,8 @@ pub(crate) struct Frame {
 	view_state: ViewStateStore,
 	_bounds: Option<Subscription>,
 	_save_state: Task<()>,
+	/// The save that typed words wait for.
+	draft_save: Option<Task<()>>,
 	/// Transient page magnifier camera (resets when leaving a page and on restart).
 	magnifier: Camera,
 	/// Window-space bounds of the page area from the latest prepaint, for pinch and scroll gestures.
@@ -236,8 +238,6 @@ pub(crate) struct Frame {
 	pub(crate) booted: bool,
 	/// Teacher reply settlement listener for the done sound.
 	_settled: Task<()>,
-	/// Upkeep check event listener (`EventKind::SpaceChecked`) for the corner Undo card.
-	_space_checked: Task<()>,
 	/// The menu row above the top bar on Windows and Linux.
 	menu_row: menu_row::MenuRow,
 }
@@ -255,16 +255,8 @@ impl Frame {
 		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
 		let bar = cx.new(|cx| LessonBar::new(app.clone(), "", live_shown, cx));
 		let settled = bridge::on_event(&app.events, &[EventKind::TurnSettled], cx, |frame: &mut Frame, _, cx| frame.turn_settled(cx));
-		let space_checked = bridge::on_event(&app.events, &[EventKind::SpaceChecked], cx, |frame: &mut Frame, event, cx| {
-			if event.payload["failed"].truthy() {
-				frame.note_failed_check(event.payload["spaceId"].str_or_empty(), cx);
-			} else if let Some(check) = crate::derive::space_dialog::SpaceCheckCard::from_event(&event.payload) {
-				frame.push_space_check(check, cx);
-			}
-		});
 		let audio = if live_shown { Audio::live() } else { Audio::silent() };
 		let mut frame = Frame::holding(Some(app.clone()), feed, Some(bar), view_state, audio, window, cx);
-		frame.take_kept_files(cx);
 		frame.startup_due = live_shown;
 		frame.opening = true;
 		frame.first_run.allow_onboarding = live_shown;
@@ -272,10 +264,11 @@ impl Frame {
 			frame.attach_updater(updater, cx);
 		}
 		frame._settled = settled;
-		frame._space_checked = space_checked;
 		frame._activity_events = frame.watch_activity_events(app.clone(), cx);
 		frame.watch_check_offers(&app, cx);
 		frame.watch_service_notices(&app, cx);
+		// After this frame listens itself: taking them ends the listener of the closed window.
+		frame.take_kept_files(cx);
 		frame._boot = bridge::read(cx, "boot-launch", move || read_boot_launch(&app), Frame::finish_boot);
 		frame.tell(cx);
 		frame
@@ -403,6 +396,7 @@ impl Frame {
 			view_state,
 			_bounds: None,
 			_save_state: Task::ready(()),
+			draft_save: None,
 			magnifier: magnifier::UNMAGNIFIED,
 			page_bounds: Rc::new(Cell::new(Bounds::default())),
 			audio,
@@ -410,7 +404,6 @@ impl Frame {
 			opening: false,
 			booted: false,
 			_settled: Task::ready(()),
-			_space_checked: Task::ready(()),
 			menu_row: menu_row::MenuRow::default(),
 		};
 		frame.finish_holding(window, cx);
@@ -440,6 +433,7 @@ impl Frame {
 				(data.sounds, data.teacher.ready().is_some())
 			};
 			frame.sync_sound_settings(sounds);
+			frame.tell_held(cx);
 			if frame.startup_due && teacher_ready {
 				frame.startup_due = false;
 				frame.play_startup();

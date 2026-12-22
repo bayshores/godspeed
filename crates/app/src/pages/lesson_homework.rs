@@ -1,7 +1,7 @@
 //! Homework problem state, PDF page piece loading, filed-card transitions, scroll-rest tracking,
 //! and end-of-lesson vault notes for `LessonPage`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::{Context, ScrollHandle, SharedString, Task, Window, px};
@@ -46,6 +46,9 @@ pub(crate) struct LessonHomework {
 	pub(crate) thinking_all: Option<bool>,
 	/// Per-row expand/collapse overrides keyed by tool call or marker id.
 	pub(crate) thinking_rows: HashMap<SharedString, bool>,
+	/// The answered questions from earlier whose "Why?" is open: the one on screen by its question's
+	/// id, one in the reading column by its marker's.
+	pub(super) open_whys: HashSet<SharedString>,
 	/// The page picture of each closed problem by its call id. None is one asked for that is not
 	/// here, so its words show and it is not asked for again in this visit.
 	pub(crate) closed_pieces: HashMap<SharedString, Option<Arc<[u8]>>>,
@@ -73,6 +76,7 @@ impl LessonHomework {
 			scrolled_up: false,
 			thinking_all: None,
 			thinking_rows: HashMap::new(),
+			open_whys: HashSet::new(),
 			closed_pieces: HashMap::new(),
 			_closed_load: None,
 			_piece_load: Task::ready(()),
@@ -94,6 +98,7 @@ impl LessonHomework {
 		self.scrolled_up = false;
 		self.thinking_all = None;
 		self.thinking_rows.clear();
+		self.open_whys.clear();
 		self.closed_pieces.clear();
 		self._closed_load = None;
 		self._piece_load = Task::ready(());

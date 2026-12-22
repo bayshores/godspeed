@@ -16,7 +16,7 @@ use std::rc::Rc;
 use gpui_kit::{AnyElement, App, AvailableSpace, Context, Pixels, SharedString, Size, Window, px, size};
 
 use super::Frame;
-use super::check_offer::OfferAnswer;
+use super::check_offer::{OfferAnswer, checked_space_name};
 use crate::derive::corner_card::{CardForm, CornerCard, card_to_show, form_at_rest, gap_to_show, overdue_to_ask, room_beside, title_max_width};
 use crate::derive::space_page::Rect;
 use crate::kit::corner_card::{Drawn, Stand, most_height, title_row};
@@ -343,12 +343,9 @@ impl Frame {
 	fn upkeep_cards(&self, cx: &Context<Self>) -> Vec<CardModel> {
 		let data = self.feed.read(cx).data();
 		let mut cards = Vec::new();
-		if let Some((check, mode)) = self.corner.space_checks.first() {
-			let space_name = data
-				.spaces
-				.ready()
-				.and_then(|spaces| spaces.iter().find(|s| s.id == check.space_id))
-				.map_or_else(|| SharedString::from("a space"), |s| s.name.clone());
+		// A result kept from a closed window waits for the names, and to know its space still exists.
+		let mut results = self.corner.space_checks.iter().filter(|_| !self.names_waiting(cx));
+		if let Some((check, mode, space_name)) = results.find_map(|(check, mode)| Some((check, mode, checked_space_name(data, &check.space_id)?))) {
 			let (open_frame, open_space) = (cx.entity(), check.space_id.clone());
 			let (undo_frame, undo_space, undo_run) = (cx.entity(), check.space_id.clone(), check.run.clone());
 			let (close_frame, close_run) = (cx.entity(), check.run.clone());
@@ -456,4 +453,49 @@ fn measure_key(card: &CardModel, text_size: f32, window: &Window, cx: &App) -> M
 /// How big `element` lays out with all the room it wants: a card's own width and height.
 fn size_of(mut element: AnyElement, window: &mut Window, cx: &mut App) -> Size<Pixels> {
 	element.layout_as_root(size(AvailableSpace::MaxContent, AvailableSpace::MaxContent), window, cx)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use gpui_kit::prelude::*;
+	use gs_json::json;
+
+	use super::*;
+	use crate::derive::space_dialog::SpaceCheckCard;
+	use crate::headless;
+	use crate::records::Read;
+	use crate::records::feed::Snapshot;
+	use crate::records::spaces::Space;
+
+	/// A result kept from a closed window comes in only once the names are read, and one of a space
+	/// deleted since never does, nor keeps the next result waiting.
+	#[test]
+	fn a_check_result_waits_for_the_names_and_a_deleted_spaces_never_shows() {
+		let mut cx = headless::context();
+		let since = cx.background_executor.now();
+		let (_, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::fixed(Snapshot::waiting(since), window, cx)));
+		cx.update(|cx| {
+			frame.update(cx, |frame, cx| {
+				for space in ["deleted", "calculus"] {
+					let card = SpaceCheckCard { run: format!("run-{space}").into(), space_id: space.into(), lines: vec!["Added Quiz 5".into()], said: None };
+					frame.push_space_check(card, cx);
+				}
+			});
+		});
+		let mut told = |change: fn(&mut Snapshot)| {
+			cx.update(|cx| {
+				let feed = frame.read(cx).feed.clone();
+				feed.update(cx, |feed, cx| feed.change(change, cx));
+				frame.update(cx, |frame, cx| {
+					frame.upkeep_cards(cx).into_iter().find_map(|card| match card {
+						CardModel::CheckResult(view) => Some(format!("{} updated {}", view.teacher, view.space_name)),
+						_ => None,
+					})
+				})
+			})
+		};
+		assert_eq!(told(|data| data.spaces = Read::Ready(vec![Space::from_summary(&json!({ "id": "calculus", "name": "Calculus" }))])), None);
+		assert_eq!(told(|data| data.teacher = Read::Ready("Quigley".into())).as_deref(), Some("Quigley updated Calculus"));
+		assert_eq!(told(|data| data.spaces = Read::Ready(Vec::new())), None, "the result of a deleted space shows");
+	}
 }

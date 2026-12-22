@@ -9,7 +9,7 @@ use gs_core::session::download_slug::slugify;
 use gs_core::session::session_markdown::session_markdown;
 use gs_services::spaces::move_chat_to_space;
 
-use super::lesson::{Block, Enlarged, LessonPage, Waits};
+use super::lesson::{AnsweredBlock, Block, Enlarged, LessonPage, Waits};
 use super::lesson_panels::{LessonDialogKind, LessonDialogModal};
 use crate::later::update_later;
 use crate::bridge;
@@ -26,7 +26,7 @@ use crate::look::ActiveLook as _;
 use crate::motion::scroll;
 use crate::reading::{DiagramOpened, FoundAgain, SourceHovered, SourceOpened, TeacherText, enlarged_diagram, reveal_in};
 use crate::records::lesson::QuestionKind;
-use crate::records::lesson_items::RecordItem;
+use crate::records::lesson_items::{AnsweredRecord, RecordItem};
 use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
 use crate::records::plugins_runtime::{PluginAnsweredInfo, PluginQuestionInfo, build_lesson_context};
 
@@ -51,9 +51,17 @@ impl LessonPage {
 	/// Puts the files the column shows in place of the equal ones in `items`, just read again. A
 	/// picture is kept decoded by its live bytes, so new ones would be decoded again and blink.
 	pub(super) fn keep_shown_files(&self, items: &mut [RecordItem]) {
-		let shown: Vec<&LearnerFile> = self.blocks.iter().filter_map(|block| if let Block::Plate(_, files) = block { Some(files) } else { None }).flatten().collect();
+		let shown: Vec<&LearnerFile> = self
+			.blocks
+			.iter()
+			.filter_map(|block| match block {
+				Block::Plate(_, files) | Block::Answered(AnsweredBlock { files, .. }) | Block::Thinking { files, .. } => Some(files),
+				_ => None,
+			})
+			.flatten()
+			.collect();
 		for item in items {
-			let RecordItem::Learner(_, files) = item else { continue };
+			let (RecordItem::Learner(_, files) | RecordItem::Answered(AnsweredRecord { files, .. }) | RecordItem::Thinking { files, .. }) = item else { continue };
 			for file in files {
 				if let Some(&same) = shown.iter().find(|&&old| *old == *file) {
 					*file = same.clone();

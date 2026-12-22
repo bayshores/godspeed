@@ -433,6 +433,7 @@ pub(super) fn answered_lesson(cx: &mut HeadlessAppContext, page: &Entity<LessonP
 						right_text: Some("Yes".into()),
 						typed_right: None,
 						thinking: None,
+						files: Vec::new(),
 						more: None,
 					}),
 				]

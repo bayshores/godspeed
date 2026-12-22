@@ -942,9 +942,9 @@ fn check_onboarding_approval_verdicts_and_row_keys() {
 		record.pending = None;
 		record.plan = Default::default();
 		record.items = vec![
-			RecordItem::Answered(AnsweredRecord { tool_call_id: "a1".into(), question: "Q1".into(), options: Vec::new(), is_choice: false, is_code: false, given_text: Some("A1".into()), dont_know: false, verdict: Some(Verdict::Right), right_text: None, thinking: None, more: None }),
-			RecordItem::Answered(AnsweredRecord { tool_call_id: "a2".into(), question: "Q2".into(), options: Vec::new(), is_choice: false, is_code: false, given_text: Some("A2".into()), dont_know: false, verdict: Some(Verdict::Partial), right_text: None, thinking: None, more: None }),
-			RecordItem::Answered(AnsweredRecord { tool_call_id: "a3".into(), question: "Q3".into(), options: Vec::new(), is_choice: false, is_code: false, given_text: Some("A3".into()), dont_know: false, verdict: Some(Verdict::Wrong), right_text: Some("R3".into()), thinking: None, more: None }),
+			RecordItem::Answered(AnsweredRecord { tool_call_id: "a1".into(), question: "Q1".into(), options: Vec::new(), is_choice: false, is_code: false, given_text: Some("A1".into()), dont_know: false, verdict: Some(Verdict::Right), right_text: None, thinking: None, files: Vec::new(), more: None }),
+			RecordItem::Answered(AnsweredRecord { tool_call_id: "a2".into(), question: "Q2".into(), options: Vec::new(), is_choice: false, is_code: false, given_text: Some("A2".into()), dont_know: false, verdict: Some(Verdict::Partial), right_text: None, thinking: None, files: Vec::new(), more: None }),
+			RecordItem::Answered(AnsweredRecord { tool_call_id: "a3".into(), question: "Q3".into(), options: Vec::new(), is_choice: false, is_code: false, given_text: Some("A3".into()), dont_know: false, verdict: Some(Verdict::Wrong), right_text: Some("R3".into()), thinking: None, files: Vec::new(), more: None }),
 			RecordItem::Concluded(ConcludedRecord { tool_call_id: "c1".into(), outcome: Some(Outcome::Solved), verdict: Some("Solved cleanly.".into()), solution: Some("Apply Bayes' rule directly.".into()) }),
 		];
 		cx.update(|cx| {

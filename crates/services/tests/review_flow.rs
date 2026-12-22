@@ -234,6 +234,7 @@ fn three_a_day_across_two_lessons_and_a_reload_shows_the_same_question() {
 	assert_eq!(markers.len(), 2);
 	let details = &markers[0]["details"];
 	assert_eq!(details["answer"]["correct"], json!(true));
+	assert!(details["quickCheck"].is_null(), "an answer in the lesson shows there, unlike one on a Quick check");
 	let stamped = details["answer"]["answeredAt"].as_str().and_then(time::parse_date).unwrap();
 	assert!((clock::now_ms() - stamped).abs() < 60_000, "stamped with the server's clock");
 	assert_eq!(details["sitting"], json!(time::iso(now)), "the sitting began with his first message");

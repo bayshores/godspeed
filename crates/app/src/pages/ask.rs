@@ -67,14 +67,15 @@ impl AskPage {
 			BoxEvent::Changed => {
 				page.send_error = None;
 				if let Some(frame) = page.frame.upgrade() {
+					let draft = page.draft(cx);
 					cx.defer(move |cx| {
 						frame.update(cx, |frame, cx| {
 							frame.clear_lesson_start_error(cx);
 							frame.note_typing(cx);
+							frame.save_typed_draft(ask_draft_key(), draft, cx);
 						});
 					});
 				}
-				page.persist_draft(cx);
 				// Typing stops the box's answers, and emptying it starts them again.
 				page.sync_writing_box(cx);
 				cx.notify();
@@ -326,13 +327,16 @@ impl AskPage {
 		})
 	}
 
+	/// The words in the box, as the draft kept for it.
+	fn draft(&self, cx: &App) -> LessonDraft {
+		LessonDraft { composer: self.writing.read(cx).text(cx).to_string(), questions: Default::default() }
+	}
+
 	pub(super) fn persist_draft(&self, cx: &mut Context<Self>) {
-		let key = ask_draft_key();
-		let composer = self.writing.read(cx).text(cx).to_string();
-		let draft = LessonDraft { composer, questions: Default::default() };
+		let draft = self.draft(cx);
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| {
-				frame.update(cx, |frame, _| frame.save_lesson_draft(key, draft));
+				frame.update(cx, |frame, _| frame.save_lesson_draft(ask_draft_key(), draft));
 			});
 		}
 	}

@@ -14,7 +14,7 @@ use gs_json::json;
 use notify::{Event, EventKind as NotifyKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::Mutex;
 
-use super::folder::{SETTLE_MS, scan_linked_folder};
+use super::folder::{SETTLE_MS, ScanFor, scan_linked_folder};
 use crate::App;
 
 /// Debounce window for bursts of OS events (e.g. Finder copy or multi-file save).
@@ -175,7 +175,7 @@ fn schedule_debounced_refresh(app: &Arc<App>, space_id: String) {
 		let scan_app = app.clone();
 		let scan_id = space_id.clone();
 		if let Err(err) = gs_base::tasks::spawn_blocking("spaces-watch-scan", move || {
-			scan_linked_folder(&scan_app, &scan_id, false);
+			scan_linked_folder(&scan_app, &scan_id, ScanFor::Changes);
 		})
 		.await
 		{
@@ -206,7 +206,7 @@ fn schedule_settle_followup(app: &Arc<App>, space_id: String) {
 		let scan_app = app.clone();
 		let scan_id = space_id.clone();
 		if let Err(err) = gs_base::tasks::spawn_blocking("spaces-watch-settle", move || {
-			scan_linked_folder(&scan_app, &scan_id, false);
+			scan_linked_folder(&scan_app, &scan_id, ScanFor::Changes);
 		})
 		.await
 		{

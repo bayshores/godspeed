@@ -49,7 +49,7 @@ pub(super) fn item_text(item: &RecordItem) -> Option<String> {
 		RecordItem::PlanEnded { .. } => "Study plan ended".to_owned(),
 		RecordItem::Concluded(done) => concluded_text(done),
 		RecordItem::Figure(_) | RecordItem::Visual(_) | RecordItem::Demo(_) => figure_text(),
-		RecordItem::Answered(_) | RecordItem::Problem(_) | RecordItem::Learner(..) | RecordItem::Thinking { .. } | RecordItem::ToolGroup(_) => return None,
+		RecordItem::Answered(_) | RecordItem::FromEarlier { .. } | RecordItem::Problem(_) | RecordItem::Learner(..) | RecordItem::Thinking { .. } | RecordItem::ToolGroup(_) => return None,
 	};
 	// The terminal ends the paragraph: the item's own last line breaks would add a second blank line.
 	Some(text.trim_end().to_owned())
@@ -484,7 +484,7 @@ mod tests {
 		assert_eq!(item_text(&RecordItem::PlanEnded { id: "pe1".into(), can_resume: true }), Some("Study plan ended".to_owned()));
 		assert_eq!(item_text(&RecordItem::Teacher("int x;\n```\n\n".into())), Some("int x;\n```".to_owned()), "its last line breaks are the terminal's to print");
 		assert_eq!(item_text(&RecordItem::Learner("ok".into(), Vec::new())), None);
-		assert_eq!(item_text(&RecordItem::Thinking { id: "t".into(), text: "hm".into() }), None);
+		assert_eq!(item_text(&RecordItem::Thinking { id: "t".into(), text: "hm".into(), files: Vec::new() }), None);
 		assert!(is_streamed(&RecordItem::Teacher("x".into())));
 		assert!(!is_streamed(&RecordItem::Aside("Stopped".into())), "only the stream's words are skipped");
 
@@ -618,7 +618,7 @@ mod tests {
 
 	#[test]
 	fn an_answer_given_elsewhere_prints_as_the_window_shows_it_with_a_picks_number_and_its_verdict() {
-		let card = |given: Option<&str>, dont_know, verdict| AnsweredRecord { tool_call_id: "q".into(), question: "Which holds an address?".into(), options: vec!["An int".into(), "A pointer".into()], is_choice: true, is_code: false, given_text: given.map(Into::into), dont_know, verdict, right_text: Some("A pointer".into()), thinking: None, more: None };
+		let card = |given: Option<&str>, dont_know, verdict| AnsweredRecord { tool_call_id: "q".into(), question: "Which holds an address?".into(), options: vec!["An int".into(), "A pointer".into()], is_choice: true, is_code: false, given_text: given.map(Into::into), dont_know, verdict, right_text: Some("A pointer".into()), thinking: None, files: Vec::new(), more: None };
 		let picked = json!({ "answers": [{ "index": 2, "label": "A pointer" }] });
 		assert_eq!(answered_text(SentFrom::Window, &picked, &card(Some("A pointer"), false, Some(Verdict::Right))), "You answered in godspeed: 2. A pointer\nRight.");
 		let wrong = json!({ "answers": [{ "index": 1, "label": "An int" }] });

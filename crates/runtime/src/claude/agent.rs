@@ -1,7 +1,7 @@
 //! One Claude helper process serving many sessions, each its own Agent SDK query. godspeed names
 //! the sessions; the helper reports Claude Code's own session id for each.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gs_base::tasks;
@@ -10,7 +10,7 @@ use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot};
 
 use super::protocol::{self, ClaudeProgram, FromHelper, Reading};
-use crate::event::{End, Part, SessionEvent, ToolReply, Verdict};
+use crate::event::{Change, End, Part, SessionEvent, ToolReply, Verdict};
 use crate::models::Model;
 use crate::pending::Pending;
 use crate::pipes::{self, Reader, Started};
@@ -37,10 +37,12 @@ struct State {
 	trouble: Trouble,
 }
 
-/// One open session: where its events go, and the turn it runs.
+/// One open session: where its events go, the turn it runs, and the changes Claude Code refused
+/// that nobody has asked about yet.
 struct Open {
 	events: mpsc::UnboundedSender<SessionEvent>,
 	turn: Mutex<Turn>,
+	refused: Mutex<HashSet<Change>>,
 }
 
 #[derive(Default)]
@@ -74,7 +76,7 @@ impl Connection {
 		let key = format!("s{}", self.state.opening.next_id());
 		let answer = self.state.opening.ask(key.clone())?;
 		let (events, rx) = mpsc::unbounded_channel();
-		self.state.sessions.lock().insert(key.clone(), Arc::new(Open { events, turn: Mutex::new(Turn::default()) }));
+		self.state.sessions.lock().insert(key.clone(), Arc::new(Open { events, turn: Mutex::new(Turn::default()), refused: Mutex::new(HashSet::new()) }));
 		let mut opening = Opening { state: self.state.clone(), key: Some(key.clone()) };
 		self.state.write(&protocol::open(&key, &spec, &self.program));
 		let native_id = match answer.await.unwrap_or_else(|_| Err(STOPPED.to_owned())) {
@@ -148,6 +150,11 @@ impl SessionLink {
 		self.open()?;
 		self.connection.state.write(&protocol::effort(&self.key, effort));
 		Ok(())
+	}
+
+	/// Whether Claude Code refused `change` since this was last asked.
+	pub fn take_refused(&self, change: Change) -> bool {
+		self.connection.state.session(&self.key).is_some_and(|open| open.refused.lock().remove(&change))
 	}
 
 	/// Ends the query, and with it the session's Claude Code.
@@ -233,6 +240,12 @@ impl State {
 			}
 			FromHelper::Models { id, models } => {
 				self.models.settle(&id, models);
+			}
+			FromHelper::Refused { session, change, message } => {
+				eprintln!("[{LABEL}] {session}: {change:?} change refused: {message}");
+				if let Some(open) = self.session(&session) {
+					open.refused.lock().insert(change);
+				}
 			}
 			FromHelper::Error { session, message } => {
 				eprintln!("[{LABEL}] {}{message}", session.as_deref().map(|s| format!("{s}: ")).unwrap_or_default());

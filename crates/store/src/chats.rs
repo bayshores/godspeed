@@ -224,8 +224,8 @@ impl ChatStore {
 		.map(drop)
 	}
 
-	/// Saves the message list with an answer the learner gave outside the lesson. That is not work
-	/// in it, so `updatedAt` stays put.
+	/// Saves the message list after a change that is not work in the lesson, so `updatedAt` stays
+	/// put: an answer the learner gave outside it, or godspeed's own summary of its earlier part.
 	pub fn save_messages_quietly(&self, id: &str, messages: &[Json]) -> Result<(), String> {
 		self.update(id, |record| set_field(record, "messages", messages.to_vec())).map(drop)
 	}

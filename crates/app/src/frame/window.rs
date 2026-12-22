@@ -4,7 +4,7 @@
 //! On launch in a shown window, the saved window opens where it was on the screen it was on. With
 //! that screen gone, or none saved, it opens wholly inside the main one. Bounds that are no size at
 //! all fall back to a centered default window. Resizes and moves debounce writes to disk, and
-//! closing the window flushes synchronously.
+//! closing the window or quitting flushes synchronously.
 
 use std::time::Duration;
 
@@ -279,8 +279,8 @@ pub(crate) fn take_titlebar_double_clicks() -> usize {
 impl Frame {
 	/// Registers the main-window close hook (closing any open plugin/demo browser windows, saving
 	/// a mock's open answer, keeping the boxes' files and flushing `view_state`) and the quit hook
-	/// that saves that answer, and watches the window's bounds and screen when `view_state` backs a
-	/// real file.
+	/// that saves that answer and flushes too, and watches the window's bounds and screen when
+	/// `view_state` backs a real file.
 	pub(super) fn watch_window_state(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Subscription> {
 		let weak = cx.weak_entity();
 		window.on_window_should_close(cx, move |window, cx| {
@@ -292,6 +292,7 @@ impl Frame {
 		// Saved inside the hook itself: the work a quit hook hands back gets only a moment to finish.
 		cx.on_app_quit(|frame, cx| {
 			frame.mock.update(cx, MockPage::save_before_closing);
+			frame.view_state.flush();
 			async {}
 		})
 		.detach();

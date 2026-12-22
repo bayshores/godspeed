@@ -2,8 +2,8 @@
 //! (speaker headers, quiz and check-in blocks) for the markdown export and the teacher panel's
 //! read_lesson tool. Blocks keep the order of the messages. A failed tool call renders nothing
 //! (retry context, not learning evidence), and so does a tool with no block of its own: its name
-//! means nothing to the learner, who reads the export. Custom markers
-//! are invisible, same as the view, except what the agent was told: a shown opener's lead and
+//! means nothing to the learner, who reads the export. Custom markers are left out, a question from
+//! earlier too, except what the agent was told: a shown opener's lead and
 //! question follow its topic_done, and the answer to it is a learner line.
 //!
 //! Message-id anchors are not ported: every caller asked for the document without them.

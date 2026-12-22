@@ -329,7 +329,7 @@ fn read_problem_on(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>, at: u
 		test: None,
 	};
 	let extras = LessonExtras { open_problem: Some(problem), ..Default::default() };
-	let load = LessonLoad { record: None, model: None, effort: None, extras, work: Default::default(), failure: None, running: false, reviews: Vec::new() };
+	let load = LessonLoad { record: None, model: None, effort: None, extras, work: Default::default(), failure: None, running: false };
 	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(load, cx)));
 }
 
@@ -709,6 +709,7 @@ fn collapsed_answered_matrix_and_svg_right_edge_render_unclipped() {
 				dont_know: false,
 				verdict: Some(Verdict::Right),
 				thinking: None,
+				files: Vec::new(),
 				more: None,
 			}));
 			blocks.push(Block::Visual(VisualFigure {

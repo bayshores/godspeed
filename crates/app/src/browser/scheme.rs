@@ -55,6 +55,12 @@ impl Page {
 	}
 }
 
+/// Whether `url` is a place in the page at `entry`, as the links to a demo's own parts are. It is
+/// never another page.
+pub(super) fn is_place_in(url: &str, entry: &str) -> bool {
+	url.split_once('#').is_some_and(|(page, _)| page == entry)
+}
+
 /// Answers the page's requests for its own files; anything else is not found.
 pub(crate) fn server(page: &Page) -> impl Fn(WebViewId, Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync + 'static {
 	let page = page.clone();
@@ -114,6 +120,22 @@ mod tests {
 		let demo = Page::Demo { title: "Demo".to_owned(), html: Arc::from("") };
 		assert_eq!(demo.entry(), format!("{}/demo/index.html", origin()));
 		assert!(origin().contains(NAME));
+	}
+
+	#[test]
+	fn only_a_link_to_a_part_of_the_page_itself_is_a_place_in_it() {
+		let entry = Page::Demo { title: "Demo".to_owned(), html: Arc::from("") }.entry();
+		for (url, within) in [
+			(format!("{entry}#part-2"), true),
+			(format!("{entry}#"), true),
+			(entry.clone(), false),
+			(format!("{entry}?again=1#part-2"), false),
+			(format!("{}/demo/other.html#part-2", origin()), false),
+			("https://example.com/#part-2".to_owned(), false),
+			(format!("https://example.com/#{entry}"), false),
+		] {
+			assert_eq!(is_place_in(&url, &entry), within, "{url}");
+		}
 	}
 
 	#[test]

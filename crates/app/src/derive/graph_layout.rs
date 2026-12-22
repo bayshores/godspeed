@@ -506,7 +506,7 @@ mod tests {
 		assert!(long[1].ends_with('…'), "words were left out and nothing says so: {long:?}");
 	}
 
-	fn make_graph(n_topics: usize) -> (Vec<GraphTopicRecord>, Vec<GraphTopicLink>, Vec<GraphFactRecord>) {
+	pub(super) fn make_graph(n_topics: usize) -> (Vec<GraphTopicRecord>, Vec<GraphTopicLink>, Vec<GraphFactRecord>) {
 		let mut topics = Vec::with_capacity(n_topics);
 		let mut links = Vec::new();
 		let mut facts = Vec::new();

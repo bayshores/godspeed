@@ -27,7 +27,7 @@ mod stand_ins;
 mod test_peer;
 mod update;
 
-pub use event::{Ask, End, OWN_TOOL_OUTPUT_MAX, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict, cap_utf8};
+pub use event::{Ask, Change, End, OWN_TOOL_OUTPUT_MAX, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict, cap_utf8};
 pub use health::{AgentHealth, Check, Outcome, Problem};
 pub use line_run::LineRun;
 pub use login::{Login, LoginControl};

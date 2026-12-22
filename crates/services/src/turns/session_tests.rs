@@ -468,6 +468,30 @@ async fn a_kept_lesson_session_resets_back_to_default_on_claude_and_codex() {
 	assert_eq!(sent("effort"), [Json::Null, json!("medium"), Json::Null]);
 }
 
+/// Claude Code can refuse a new model or effort after godspeed sent it. The reply under way is still
+/// the answer to its own message, and the next turn asks for the change again, also for the
+/// agent's own default, which has no name in the chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_claude_code_refuses_keeps_the_reply_and_is_asked_for_again() {
+	let fx = lesson("session-refused-change", None, ["One.", "Two.", "Three."].map(|words| vec![text(words)]).to_vec());
+	fx.agent.refuse_changes();
+	set_chat_model(&fx.app, &fx.chat_id, Some("sonnet")).unwrap();
+	fx.say("Start").await;
+	fx.settled().await;
+	set_chat_model(&fx.app, &fx.chat_id, None).unwrap();
+	set_chat_effort(&fx.app, &fx.chat_id, Some("high")).unwrap();
+	for words in ["Back to default", "Go on"] {
+		fx.say(words).await;
+		fx.settled().await;
+		assert_eq!(turn_failure(&fx.app, &fx.chat_id), None, "{words}");
+	}
+	assert_eq!(fx.replies(), ["One.", "Two.", "Three."]);
+	assert_eq!(fx.sent("open").len(), 1, "the session goes on");
+	let asked = |field: &str| fx.sent(field).iter().map(|m| m[field].clone()).collect::<Vec<_>>();
+	assert_eq!(asked("model"), [json!("default"), json!("default")]);
+	assert_eq!(asked("effort"), [json!("high"), json!("high")]);
+}
+
 /// A session keeps the model it last had when it is opened again, so a chat set back to Default
 /// while its session was closed names the agent's default as it resumes.
 #[tokio::test(flavor = "multi_thread")]

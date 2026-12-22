@@ -8,16 +8,18 @@ use std::time::Duration;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString, point, px, size};
 use gs_base::{clock, ids};
+use gs_core::session::turn_cause::TurnCause;
 use gs_json::json;
 
-use super::lesson_fixture::{CHAT_ID, arrival_record};
+use super::lesson_fixture::{CHAT_ID, arrival_record, choice_question};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, tab_to, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::files_in::tests::answer_picker;
 use crate::kit::{ctl, popup, reg, teacher_sheet};
+use crate::motion::moment::Moment;
 use crate::pages::Place;
-use crate::pages::lesson::{Answer, Waits};
+use crate::pages::lesson::{Answer, Block, Waits, Work};
 use crate::records::lesson::PendingQuestion;
 use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_questions::{build_pending_question, review_pending_question};
@@ -215,14 +217,12 @@ pub(super) fn question_screens_pass_layout_at_the_four_widths() {
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().clone();
 			lesson.update(cx, |page, cx| {
-				let right = match &page.waits {
-					Waits::Asking(a) => a.question.right_indices().first().copied().unwrap_or(0),
-					_ => 0,
-				};
+				let Waits::Asking(asking) = &page.waits else { panic!("the review question is not on screen") };
+				let (key, right) = (asking.question.tool_call_id.clone(), asking.question.right_indices().first().copied().unwrap_or(0));
 				page.pick(right, cx);
 				page.rate(5, cx);
 				page.submit_answer(cx);
-				page.toggle_review_why(cx);
+				page.toggle_review_why(key, cx);
 				page.writing.update(cx, |box_, cx| box_.attach_paths(&[png_path.clone(), pdf_path.clone()], cx));
 			});
 		});
@@ -233,6 +233,130 @@ pub(super) fn question_screens_pass_layout_at_the_four_widths() {
 		assert_clean_frame(&mut cx, window, &frame, class, "questions-attachments-review", true);
 	}
 	let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+/// Whether the element named `id` is drawn.
+fn is_drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: &str) -> bool {
+	let target = reg(id);
+	cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().last() == Some(&target))).unwrap()
+}
+
+/// The question the lesson waits on, by its id.
+fn asked(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Option<String> {
+	cx.update(|cx| match &frame.read(cx).lesson().read(cx).waits {
+		Waits::Asking(asking) => Some(asking.question.tool_call_id.to_string()),
+		_ => None,
+	})
+}
+
+/// How many answered questions from earlier are in the reading column.
+fn answered_from_earlier(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> usize {
+	cx.update(|cx| frame.read(cx).lesson().read(cx).blocks.iter().filter(|block| matches!(block, Block::FromEarlier { .. })).count())
+}
+
+/// Gives the lesson its record as read again: with the answer to `review_question` in it when
+/// `answered`, and with `pending` waiting.
+fn read_again(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, answered: bool, pending: Option<PendingQuestion>, running: bool) {
+	let mut record = arrival_record();
+	record.items = vec![RecordItem::Teacher("A test is right $99\\%$ of the time.".into())];
+	if answered {
+		let details = json!({
+			"of": { "chatId": "chat_earlier", "messageId": "m1", "toolCallId": "q_prev" },
+			"topic": "Base rates",
+			"quiz": { "question": "Why so many false positives?", "explanation": "Healthy people vastly outnumber sick people." },
+			"answer": { "kind": "quiz", "correct": true, "confidence": 80 }
+		});
+		record.items.push(RecordItem::FromEarlier { id: "rv_1".into(), details });
+	}
+	record.pending = pending;
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.apply_record(record, running, cx));
+	});
+	settle(cx, window);
+}
+
+fn answer_review_on_screen(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| {
+			page.pick(0, cx);
+			page.rate(4, cx);
+			page.submit_answer(cx);
+		});
+	});
+	settle(cx, window);
+}
+
+/// The answered card stays in the chat once its answer is in the record, drawn once, with the
+/// teacher's question under it, and is there when the chat is opened again.
+#[test]
+fn an_answered_question_from_earlier_stays_in_the_chat() {
+	const FILED: &str = "lesson:from-earlier-1";
+	const WHY: &str = "txt:lesson:review-explanation-1";
+	let (mut cx, window, frame) = open_lesson_with_question(1500., review_question(), None);
+	answer_review_on_screen(&mut cx, window, &frame);
+	assert!(is_drawn(&mut cx, window, "lesson:review-card"), "the answered card did not show");
+
+	for _ in 0..2 {
+		read_again(&mut cx, window, &frame, true, Some(choice_question()), false);
+		assert_eq!(asked(&mut cx, &frame).as_deref(), Some("q_choice"), "the teacher's question did not show");
+		assert_eq!(answered_from_earlier(&mut cx, &frame), 1);
+		assert!(is_drawn(&mut cx, window, FILED), "the answered card left the chat");
+		assert!(!is_drawn(&mut cx, window, "lesson:review-card"), "the answered card is drawn twice");
+	}
+	assert_clean_frame(&mut cx, window, &frame, WIDTHS[2].1, "questions-from-earlier-filed", false);
+
+	let explains = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(WHY.into())).is_some()).unwrap();
+	assert!(!explains(&mut cx));
+	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "review-why-1"), cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(explains(&mut cx), "Why? does not open on the card in the chat");
+
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	read_again(&mut cx, window, &frame, true, Some(choice_question()), false);
+	assert!(is_drawn(&mut cx, window, FILED), "the answered card is gone when the chat is opened again");
+	assert_eq!(asked(&mut cx, &frame).as_deref(), Some("q_choice"));
+}
+
+/// An open question from earlier keeps its picks when the teacher asks something, and Skip on it
+/// works while the teacher does.
+#[test]
+fn an_open_question_from_earlier_keeps_its_picks_and_its_skip_while_the_teacher_works() {
+	let (mut cx, window, frame) = open_lesson_with_question(1500., review_question(), None);
+	let review = asked(&mut cx, &frame);
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| {
+			page.pick(1, cx);
+			let work = Work { turn_live: true, cause: TurnCause::Message, number: None, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None, jobs: Vec::new() };
+			page.set_fixture_work(Some(work), Vec::new(), cx);
+		});
+	});
+	read_again(&mut cx, window, &frame, false, Some(choice_question()), true);
+	assert_eq!(asked(&mut cx, &frame), review, "the teacher's question took the card's place");
+	assert_eq!(picked(&mut cx, &frame), [1], "the pick was lost");
+
+	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "review-skip"), cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(asked(&mut cx, &frame), None, "Skip did nothing while the teacher works");
+	read_again(&mut cx, window, &frame, false, Some(choice_question()), true);
+	assert_eq!(asked(&mut cx, &frame).as_deref(), Some("q_choice"), "the teacher's question did not show after Skip");
+}
+
+/// An answer given while a reply is written is drawn once: under the reply's words until they are
+/// saved, then in the chat.
+#[test]
+fn an_answer_from_earlier_given_during_a_reply_is_drawn_once() {
+	let (mut cx, window, frame) = open_lesson_with_question(1500., review_question(), None);
+	cx.update(|cx| frame.read(cx).lesson().clone().update(cx, |page, cx| page.push_fixture_text("Bayes' rule weighs both.", cx)));
+	answer_review_on_screen(&mut cx, window, &frame);
+	let review = asked(&mut cx, &frame);
+	for (running, filed) in [(true, 0), (true, 0), (false, 1)] {
+		read_again(&mut cx, window, &frame, true, None, running);
+		assert_eq!(answered_from_earlier(&mut cx, &frame), filed);
+		assert_eq!(asked(&mut cx, &frame), review.clone().filter(|_| running), "the card is drawn twice or not at all");
+	}
 }
 
 /// Under the teacher's sheet the lesson behind takes no keys: "1" picks no choice, also when the
@@ -411,6 +535,7 @@ fn earlier_turn_thinking_toggles_per_row_and_globally_with_cmd_t() {
 	record.items.push(crate::records::lesson_items::RecordItem::Thinking {
 		id: "pt_1".into(),
 		text: "Compare false-positive rate against prior.".into(),
+		files: Vec::new(),
 	});
 	cx.update(|cx| {
 		let lesson = frame.read(cx).lesson().clone();

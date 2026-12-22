@@ -9,7 +9,7 @@ use gs_core::spaces::sync_overview::{MANUAL_SNOOZE_DAYS, SpaceSyncMode, SpaceSyn
 use gs_json::json;
 
 use super::files::retry_file;
-use super::folder::{folder_status_of, scan_linked_folder};
+use super::folder::{ScanFor, folder_status_of, scan_linked_folder};
 use super::lifecycle::update_space;
 use super::proposals::decide_files;
 use crate::App;
@@ -57,7 +57,7 @@ pub fn scan_all_linked_folders(app: &Arc<App>) -> usize {
 	let mut scanned = 0usize;
 	for summary in app.stores.spaces.list_spaces() {
 		if !summary["closed"].truthy() && summary["linkedFolder"].truthy() {
-			scan_linked_folder(app, summary["id"].str_or_empty(), false);
+			scan_linked_folder(app, summary["id"].str_or_empty(), ScanFor::Changes);
 			scanned += 1;
 		}
 	}
@@ -192,7 +192,7 @@ mod tests {
 		}
 		let id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].str_or_empty().to_owned();
 		app.stores.spaces.update_space(&id, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
-		scan_linked_folder(&app, &id, false);
+		scan_linked_folder(&app, &id, ScanFor::Changes);
 		let overview = global_sync_overview(&app);
 		assert_eq!(overview[0].unreadable_line.as_deref(), Some("1 file can't be read: b.gdoc. Google Docs need saving as PDF or Word first."));
 		assert_eq!(overview[0].attention_count(), 0);

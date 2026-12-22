@@ -9,6 +9,7 @@ use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson_next::NextKey;
+use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::derive::lesson_dock::PageBox;
 use crate::kit::lesson::review::FromEarlierRow;
@@ -76,7 +77,6 @@ pub(crate) struct Asking {
 	pub(crate) judged: Option<Moment>,
 	pub(crate) typed_right: Option<TypedMath>,
 	pub(crate) review_row: Option<Box<FromEarlierRow>>,
-	pub(crate) why_open: bool,
 }
 
 impl Asking {
@@ -93,7 +93,6 @@ impl Asking {
 			judged: None,
 			typed_right,
 			review_row: None,
-			why_open: false,
 		}
 	}
 
@@ -170,6 +169,7 @@ pub(crate) struct AnsweredBlock {
 	pub(crate) right_text: Option<SharedString>,
 	pub(crate) typed_right: Option<TypedMath>,
 	pub(crate) thinking: Option<SharedString>,
+	pub(crate) files: Vec<LearnerFile>,
 	pub(crate) more: Option<Box<AnsweredMore>>,
 }
 
@@ -213,6 +213,7 @@ impl AnsweredBlock {
 			right_text,
 			typed_right,
 			thinking: record.thinking,
+			files: record.files,
 			more: record.more.map(Box::new),
 		}
 	}

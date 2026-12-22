@@ -224,4 +224,13 @@ mod tests {
 		assert_eq!(answer_latex("1+2x ="), None);
 		assert_eq!(answer_latex("1/0 ="), None);
 	}
+
+	#[test]
+	fn works_with_the_newest_value_of_a_letter_and_without_a_list_mark() {
+		assert_eq!(answer_latex("x = 3\nx = 3 + 4 = 7\nx + 1 =").as_deref(), Some("8"));
+		assert_eq!(answer_latex("x = 3\nx = x + 1\nx^2 =").as_deref(), Some("16"));
+		assert_eq!(answer_latex("x = 3\nx = 1/3 + 1/6 = $\\frac{1}{2}\\approx 0.5$\n4x =").as_deref(), Some("2"));
+		assert_eq!(answer_latex("x = 5\nx = 1,000\nx + 1 ="), None);
+		assert_eq!(answer_latex("2. -3 + 4 =").as_deref(), Some("1"));
+	}
 }

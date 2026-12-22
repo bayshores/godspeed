@@ -13,7 +13,7 @@ use gs_base::{clock, time};
 use gs_core::contracts::chat::ChatKind;
 use gs_core::messages::role::is_custom;
 use gs_core::messages::input_events::stamped_quiz_answer;
-use gs_core::messages::lesson_markers::new_review_marker;
+use gs_core::messages::lesson_markers::{QUICK_CHECK, new_review_marker};
 use gs_core::session::plan::plan_running_now;
 use gs_core::study::kept::kept_for;
 use gs_core::study::progress::{graph_topics_of, with_graph_topics};
@@ -245,9 +245,12 @@ pub fn answer_quick_review(app: &App, scope: Option<&str>, of: &Json, answer: &J
 		}
 		let empty = HashSet::new();
 		let (picks, reviews) = scope_picks_with(app, scope, &empty, None, &empty)?;
-		let Some(question) = picks.into_iter().find(|q| item_key(&q["of"]) == item_key(of)) else {
+		let Some(mut question) = picks.into_iter().find(|q| item_key(&q["of"]) == item_key(of)) else {
 			return Ok(None);
 		};
+		if let Some(details) = question.as_obj_mut() {
+			details.insert(QUICK_CHECK, true);
+		}
 		Ok(Some((question, time::iso(clock::now_ms()), reviews)))
 	})
 }
@@ -368,6 +371,10 @@ mod tests {
 		assert_eq!(reply, ReviewReply::Done);
 		let after = due_reviews_for(&app, Some(&space_id)).unwrap();
 		assert!(after.is_empty(), "answered topic is no longer due today");
+		let saved = app.stores.chats.get_chat(&chat_id).unwrap();
+		let marker = saved["messages"].items().last().unwrap();
+		assert_eq!(marker["customType"], json!("review"));
+		assert_eq!(marker["details"][QUICK_CHECK], json!(true), "the lesson's chat never asked, so it shows no card");
 	}
 
 	/// A lesson of the space last worked in at `at`, with one standalone question on `node`

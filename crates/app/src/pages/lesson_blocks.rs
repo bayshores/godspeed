@@ -6,8 +6,10 @@ use std::rc::Rc;
 use gpui_kit::{Context, Entity, EntityId, SharedString};
 
 use super::lesson::{AnsweredBlock, Block, LessonPage};
+use crate::kit::lesson::review::from_earlier_row;
 use crate::reading::TeacherText;
 use crate::records::lesson_items::RecordItem;
+use crate::records::lesson_questions::review_key;
 
 impl Block {
 	/// Whether the column draws it. A problem that is open or was discarded holds its place only, so
@@ -70,7 +72,10 @@ impl LessonPage {
 				RecordItem::Concluded(concluded) => next_blocks.push(Block::Concluded(concluded)),
 				RecordItem::Aside(line) => next_blocks.push(Block::Aside(line)),
 				RecordItem::Answered(answered) => next_blocks.push(Block::Answered(AnsweredBlock::from_record(answered))),
-				RecordItem::Thinking { id, text } => next_blocks.push(Block::Thinking { id, text }),
+				RecordItem::FromEarlier { id, details } => {
+					next_blocks.push(Block::FromEarlier { id, asked: review_key(&details["of"]), row: Box::new(from_earlier_row(&details)) });
+				}
+				RecordItem::Thinking { id, text, files } => next_blocks.push(Block::Thinking { id, text, files }),
 				RecordItem::Figure(figure) => next_blocks.push(Block::Figure(figure)),
 				RecordItem::Visual(visual) => next_blocks.push(Block::Visual(visual)),
 				RecordItem::Demo(demo) => next_blocks.push(Block::Demo(demo)),

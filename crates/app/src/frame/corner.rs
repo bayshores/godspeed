@@ -352,9 +352,12 @@ impl Frame {
 		let task = bridge::read(
 			cx,
 			"undo-space-check",
-			move || match undo_check(&app, &sp, &run_str) {
-				Ok(answer) => Ok(answer),
-				Err(Stop::Refuse(msg) | Stop::Throw(msg)) => Err(msg),
+			// Logged here, since the window may close while it works.
+			move || {
+				undo_check(&app, &sp, &run_str).map_err(|(Stop::Refuse(why) | Stop::Throw(why))| {
+					eprintln!("[space-check] couldn't undo {run_str}: {why}");
+					why
+				})
 			},
 			move |frame, result, cx| {
 				frame.corner._check_undo.remove(&run_key);
@@ -370,10 +373,7 @@ impl Frame {
 						});
 						frame.corner._check_undo.insert(run_key, timer);
 					}
-					Err(why) => {
-						eprintln!("[space-check] couldn't undo {run_key}: {why}");
-						*mode = SpaceCheckMode::Error(SharedString::from(why));
-					}
+					Err(why) => *mode = SpaceCheckMode::Error(SharedString::from(why)),
 				}
 				cx.notify();
 			},

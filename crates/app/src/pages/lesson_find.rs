@@ -59,10 +59,10 @@ impl Find {
 
 /// The words a block other than the teacher's passage shows, as Find looks through them, in
 /// reading order: the learner's message, a check's question and the learner's answer, a closed
-/// problem's words and choices, an aside and an Up next card's title. A check's or a problem's words
-/// with math, code or bold in them are drawn, not written as words, so Find leaves them out, as it
-/// does a problem shown as its printed page, and they stand in the list as empty words to keep the
-/// others in their places.
+/// problem's words and choices, a question from earlier, an aside and an Up next card's title. The
+/// words of a question or a problem with math, code or bold in them are drawn, not written as words,
+/// so Find leaves them out, as it does a problem shown as its printed page, and they stand in the
+/// list as empty words to keep the others in their places.
 pub(crate) fn shown_words(block: &Block, homework: &LessonHomework) -> Vec<SharedString> {
 	let written = |words: SharedString| if is_plain(&words) { words } else { SharedString::default() };
 	match block {
@@ -73,6 +73,7 @@ pub(crate) fn shown_words(block: &Block, homework: &LessonHomework) -> Vec<Share
 			let choices = posed.choices.iter().flat_map(|choices| choices.labels.iter().cloned());
 			std::iter::once(statement).chain(choices).map(written).collect()
 		}
+		Block::FromEarlier { row, .. } => vec![written(row.question.clone())],
 		Block::Aside(line) => vec![line.clone()],
 		Block::UpNext { title } => vec![up_next_words(title)],
 		_ => Vec::new(),

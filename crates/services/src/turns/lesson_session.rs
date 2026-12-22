@@ -20,7 +20,7 @@ use gs_core::messages::compaction_marks::active_compaction_of;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_engine::turn::session_turn::{OpenFn, Opened, Opening, SessionTurn, input_of};
 use gs_json::{Json, json, stringify};
-use gs_runtime::{Model, Part, Runtime, Session, SessionSpec, ToolSpec};
+use gs_runtime::{Change, Model, Part, Runtime, Session, SessionSpec, ToolSpec};
 
 use crate::App;
 use crate::app::agent_folder::{DEFAULT_PICK, folder_agent};
@@ -183,13 +183,14 @@ fn named_model<'a>(chat_id: &str, agent: FolderAgent, wanted: Option<&'a str>, d
 /// The chat's open session, when it is the one named `id`, on `wanted` and `effort` from now on:
 /// a model or effort picked since its last turn applies from this one, including switching back to
 /// the agent's own default. Antigravity runs a model it changes to at that model's own effort, so
-/// there the effort is sent again with every model change.
+/// there the effort is sent again with every model change. A change the agent refused after it was
+/// sent never applied, so it is sent again.
 fn kept(app: &App, chat_id: &str, id: &str, wanted: Option<&str>, default_model_id: Option<&str>, effort: Option<&str>) -> Option<Arc<Session>> {
 	let mut sessions = app.turns.sessions.lock();
 	let kept = sessions.get_mut(chat_id).filter(|k| k.session.native_id() == id)?;
 	kept.used = app.turns.session_uses.fetch_add(1, Ordering::SeqCst);
 	let mut effort_lost = false;
-	if kept.model.as_deref() != wanted
+	if (kept.session.take_refused(Change::Model) || kept.model.as_deref() != wanted)
 		&& let Some(target) = named_model(chat_id, kept.agent, wanted, default_model_id)
 	{
 		match kept.session.set_model(target) {
@@ -200,7 +201,7 @@ fn kept(app: &App, chat_id: &str, id: &str, wanted: Option<&str>, default_model_
 			Err(err) => eprintln!("[chat {chat_id}] the session could not change its model to {target}: {err}"),
 		}
 	}
-	if effort_lost || kept.effort.as_deref() != effort {
+	if kept.session.take_refused(Change::Effort) || effort_lost || kept.effort.as_deref() != effort {
 		match kept.session.set_effort(effort) {
 			Ok(()) => kept.effort = effort.map(str::to_owned),
 			Err(err) => eprintln!("[chat {chat_id}] the session could not change its effort to {effort:?}: {err}"),

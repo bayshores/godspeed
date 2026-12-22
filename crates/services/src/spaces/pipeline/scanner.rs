@@ -10,7 +10,7 @@ use gs_json::Json;
 
 use super::enqueue_file;
 use super::indexing::index_unindexed_files;
-use crate::spaces::folder::scan_linked_folder;
+use crate::spaces::folder::{ScanFor, scan_linked_folder};
 use crate::App;
 use crate::graph::topics::schedule_topic_grouping;
 
@@ -55,7 +55,7 @@ pub fn start_space_scanner(app: &Arc<App>) {
 			crate::spaces::folder_watch::sync_folder_watchers(&timer);
 			for summary in timer.stores.spaces.list_spaces() {
 				if !summary["closed"].truthy() && summary["linkedFolder"].truthy() {
-					scan_linked_folder(&timer, summary["id"].str_or_empty(), false);
+					scan_linked_folder(&timer, summary["id"].str_or_empty(), ScanFor::Changes);
 				}
 			}
 			let check_app = timer.clone();
@@ -85,7 +85,7 @@ async fn scan_at_start(app: &Arc<App>) {
 	queue_waiting_files(app);
 	for record in app.stores.spaces.list_space_records() {
 		if !record["closed"].truthy() {
-			scan_linked_folder(app, record["id"].str_or_empty(), false);
+			scan_linked_folder(app, record["id"].str_or_empty(), ScanFor::Changes);
 			schedule_topic_grouping(app, record["id"].str_or_empty());
 		}
 	}

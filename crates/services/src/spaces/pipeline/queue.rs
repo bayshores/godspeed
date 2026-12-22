@@ -471,7 +471,7 @@ mod tests {
 	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::spaces::files::retry_file;
-	use crate::spaces::folder::scan_linked_folder;
+	use crate::spaces::folder::{ScanFor, scan_linked_folder};
 	use crate::spaces::{add_copied_file, add_file_from_path, set_file_kind, write_agent_file};
 
 	#[test]
@@ -542,11 +542,11 @@ mod tests {
 		fsx::write_text_atomic(&broken, "not a Word file").unwrap();
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
 		app.stores.spaces.update_space(&space_id, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
-		scan_linked_folder(&app, &space_id, true);
+		scan_linked_folder(&app, &space_id, ScanFor::NewFolder);
 		let failed = settled_file(&app, &space_id, "Notes.docx").await;
 		assert_eq!((failed["status"].as_str(), failed["statSig"].as_str()), (Some("failed"), Some(stat_sig(&broken).unwrap().as_str())));
 
-		scan_linked_folder(&app, &space_id, true);
+		scan_linked_folder(&app, &space_id, ScanFor::NewFolder);
 		assert!(app.spaces.queued.lock().is_empty(), "the scan queued a file that did not change");
 
 		retry_file(&app, &space_id, failed["id"].as_str().unwrap()).unwrap();
@@ -564,7 +564,7 @@ mod tests {
 		fsx::write_text_atomic(&lecture, "Cells divide.").unwrap();
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
 		app.stores.spaces.update_space(&space_id, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
-		scan_linked_folder(app, &space_id, true);
+		scan_linked_folder(app, &space_id, ScanFor::NewFolder);
 		let failed = settled_file(app, &space_id, "Lecture.docx").await;
 		assert_eq!(failed["status"], json!("failed"));
 		let path = space_file_path(app, &app.stores.spaces.get_space(&space_id).unwrap(), &failed).unwrap();

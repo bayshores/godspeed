@@ -448,14 +448,21 @@ impl ViewStateStore {
 		self.state.set_open_right_file(key, file);
 	}
 
-	/// Updates one lesson's saved draft and writes the file immediately when changed.
+	/// Updates one lesson's saved draft and writes the file at once, also when these words are kept
+	/// already and only their save still waited.
 	pub(crate) fn set_draft(&mut self, chat_id: String, draft: LessonDraft) {
+		self.set_typed_draft(chat_id, draft);
+		self.flush();
+	}
+
+	/// Updates one lesson's draft in memory as the learner types, and tells whether it changed and
+	/// so needs a `flush`.
+	pub(crate) fn set_typed_draft(&mut self, chat_id: String, draft: LessonDraft) -> bool {
 		let prev = self.state.drafts.get(&chat_id).cloned();
 		self.state.set_draft(chat_id.clone(), draft);
-		if self.state.drafts.get(&chat_id) != prev.as_ref() {
-			self.dirty = true;
-			self.save();
-		}
+		let changed = self.state.drafts.get(&chat_id) != prev.as_ref();
+		self.dirty |= changed;
+		changed
 	}
 
 	/// Puts what was sent to `chat_id` and never reached it back in that lesson's saved draft.
@@ -648,6 +655,30 @@ mod tests {
 
 		store.put_back("chat_2", None, None);
 		assert!(!store.state().drafts.contains_key("chat_2"), "an empty draft was kept");
+	}
+
+	/// Words being typed wait in memory for a flush. A draft saved at once takes the disk with it,
+	/// also when its words are the ones that waited, and a cleared draft is gone from the disk.
+	#[test]
+	fn typed_words_wait_for_a_flush_and_a_saved_draft_does_not() {
+		let dir = TempDir::new("typed");
+		let path = ViewStateStore::path_in(&dir.0);
+		let on_disk = || ViewStateStore::load(path.clone()).state().drafts.get("chat_1").map(|draft| draft.composer.clone());
+		let draft = |words: &str| LessonDraft { composer: words.to_owned(), questions: BTreeMap::new() };
+		let mut store = ViewStateStore::load(path.clone());
+
+		assert!(store.set_typed_draft("chat_1".to_owned(), draft("Why")));
+		assert!(!store.set_typed_draft("chat_1".to_owned(), draft("Why")), "the same words need no save of their own");
+		assert_eq!((store.state().drafts["chat_1"].composer.as_str(), on_disk()), ("Why", None));
+		store.set_draft("chat_1".to_owned(), draft("Why"));
+		assert_eq!(on_disk().as_deref(), Some("Why"), "words that still waited were taken for saved");
+
+		store.set_typed_draft("chat_1".to_owned(), draft("Why so?"));
+		store.flush();
+		assert_eq!(on_disk().as_deref(), Some("Why so?"));
+		store.set_typed_draft("chat_1".to_owned(), draft("Why so? And"));
+		store.set_draft("chat_1".to_owned(), LessonDraft::default());
+		assert_eq!(on_disk(), None, "a cleared draft stayed on the disk");
 	}
 
 	#[test]

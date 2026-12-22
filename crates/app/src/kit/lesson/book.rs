@@ -17,14 +17,17 @@ use super::figure::{figure, visual_figure};
 use super::foot::foot;
 use super::plan_ended::plan_ended_card;
 use super::record::{answered, aside, plate, step_block, thinking_row};
+use super::review::filed_card;
 use super::seen::LessonSeen;
 use super::tool_row::tool_group_row;
 use super::turn::TurnParts;
 use super::move_offer::move_offer_card;
 use super::wait::wait_block;
+use crate::derive::learner_files::LearnerFile;
 use crate::kit::corner_room;
 use crate::kit::cull::{BlockHeightCache, ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::demo_card::demo_block;
+use crate::kit::message_files::message_files;
 use crate::kit::reg;
 use crate::kit::rise_in::rise_from;
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_sheet_fades_past};
@@ -240,12 +243,19 @@ pub(crate) fn stream_slots(
 
 fn estimated_block_height(block: &Block) -> f32 {
 	match block {
-		Block::Passage { .. } => 180.0,
+		Block::Passage { .. } | Block::FromEarlier { .. } => 180.0,
 		Block::Figure(_) | Block::Visual(_) | Block::Demo(_) | Block::Problem(_) => 260.0,
 		Block::UpNext { .. } | Block::PlanEnded { .. } => 64.0,
 		Block::ToolGroup(_) => 48.0,
 		Block::Plate(_, _) | Block::Answered(_) | Block::Concluded(_) | Block::Aside(_) | Block::Thinking { .. } => 72.0,
 	}
+}
+
+/// A block's `row` with the learner's `files` under it, `at` in the column. They stand outside the
+/// row, so a folded answer that was only a picture still shows.
+fn with_files(row: Option<AnyElement>, files: &[LearnerFile], at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+	let files = message_files("lesson", at, files, window, cx);
+	v_flex().w_full().gap(px(8.)).children(row).children(files).into_any_element()
 }
 
 fn render_lesson_block(
@@ -305,7 +315,7 @@ fn render_lesson_block(
 			// Shares the exact `check:{tool_call_id}` glide key with the active check card so
 			// submitting or skipping smoothly collapses `340 pt -> 44 pt` with a full card fill.
 			let glided = glide_card(&format!("check:{}", block.tool_call_id), card_bg, card, window, cx);
-			(None, glided, BLOCKS_APART)
+			(None, with_files(Some(glided), &block.files, at, window, cx), BLOCKS_APART)
 		}
 		Block::Problem(posed) => {
 			let spot = cx.look().tokens.spot(space_color);
@@ -313,7 +323,14 @@ fn render_lesson_block(
 		}
 		Block::Concluded(block) => (None, concluded(block, at, window, cx), BLOCKS_APART),
 		Block::Aside(line) => (None, aside(line, at, lit.next().unwrap_or_default(), cx), BLOCKS_APART),
-		Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
+		Block::FromEarlier { id, row, .. } => {
+			let card = filed_card(&model.page, id, row, (at, lit.next().unwrap_or_default()), window, cx);
+			(None, glide(&format!("from-earlier:{id}"), card, window, cx), BLOCKS_APART)
+		}
+		Block::Thinking { id, text, files } => {
+			let row = if text.is_empty() { None } else { Some(thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx)) };
+			(None, with_files(row, files, at, window, cx), BLOCKS_APART)
+		}
 		Block::UpNext { title } => (None, up_next_card(title, at, lit.next().unwrap_or_default(), cx), STEPS_APART),
 		Block::ToolGroup(group) => (None, tool_group_row(&model.page, group, at, seen.has_approval, window, cx), BLOCKS_APART),
 		Block::PlanEnded { id, can_resume } => (
@@ -525,6 +542,7 @@ mod tests {
 			right_text: None,
 			typed_right: None,
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		})
 	}

@@ -1,6 +1,7 @@
 //! What the writing box keeps: its files as the learner moves between pages, opens the shown chat
 //! again or closes the window and opens it again, a file still being read, and what comes back when a
-//! send or a review answer is refused. Also what the file pickers and drops of a closed window bring.
+//! send or a review answer is refused. Also when the words being typed are saved, and what the file
+//! pickers and drops of a closed window bring.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -25,6 +26,7 @@ use crate::headless;
 use crate::kit::ctl;
 use crate::kit::files_in::tests::answer_picker;
 use crate::os::menus::CloseWindow;
+use crate::pages::ask::ask_draft_key;
 use crate::pages::lesson::{Asking, Block, Failed, LessonPage, Waits};
 use crate::pages::{Place, SpacePage, lesson_sent};
 use crate::records::lesson::PendingQuestion;
@@ -318,6 +320,39 @@ fn a_review_answer_that_was_not_saved_can_be_given_again() {
 	wait_until(&mut cx, window, "the answer to be saved", |_| saved(&app) > 0);
 	assert_eq!(saved(&app), 1, "the answer was saved twice");
 	assert!(cx.update(|cx| lesson.read(cx).failure.is_none()), "the line outlived the saved answer");
+}
+
+/// The teacher's question waiting behind a question from earlier shows once that one is skipped, or
+/// answered.
+#[test]
+fn the_teachers_question_shows_once_the_one_from_earlier_is_done() {
+	for skips in [true, false] {
+		let (_scratch, app) = silent_scratch_app();
+		let (_, chat, question) = due_review(&app);
+		let line = json!({ "role": "user", "id": "u1", "content": "Teach me branches.", "timestamp": 1 });
+		let asked = json!({ "role": "assistant", "id": "m2", "timestamp": 2, "content": [{ "type": "toolCall", "id": "q2", "name": "quiz", "arguments": {
+			"type": "check", "question": "What is a branch?", "options": [{ "label": "A name for a commit" }, { "label": "A copy" }], "correctAnswer": "A name for a commit"
+		} }] });
+		app.stores.chats.save_messages(&chat, &[line, asked]).unwrap();
+		let (mut cx, window, frame) = open_live(app, 1500., Place::SavedLesson(chat));
+		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+		let teachers_shows = |cx: &mut HeadlessAppContext| cx.update(|cx| matches!(&lesson.read(cx).waits, Waits::Asking(asking) if asking.question.tool_call_id.as_ref() == "q2"));
+		wait_until(&mut cx, window, "the teacher's question", teachers_shows);
+		cx.update(|cx| {
+			lesson.update(cx, |page, cx| {
+				page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(question))), cx);
+				if skips {
+					page.skip_review(cx);
+				} else {
+					page.pick(0, cx);
+					page.rate(5, cx);
+					page.submit_answer(cx);
+				}
+			});
+		});
+		assert!(!teachers_shows(&mut cx));
+		wait_until(&mut cx, window, "the teacher's question again", teachers_shows);
+	}
 }
 
 /// A refused send takes back only the plate it put on the page. A read of the record may have
@@ -643,6 +678,100 @@ fn words_on_their_way_as_the_app_quits_are_the_chats_draft() {
 		let saved = ViewStateStore::load(ViewStateStore::path_in(&app.paths.data));
 		let kept = if window_open { format!("{WORDS}\n\n{NEWER}") } else { WORDS.to_owned() };
 		assert_eq!(saved.state().drafts.get(chat.as_ref()).map(|draft| draft.composer.clone()), Some(kept), "the words were lost with the app");
+	}
+}
+
+/// The words of the draft kept as `key`, as the saved file has them.
+fn saved_words(app: &gs_services::App, key: &str) -> Option<String> {
+	let saved = ViewStateStore::load(ViewStateStore::path_in(&app.paths.data));
+	saved.state().drafts.get(key).map(|draft| draft.composer.clone())
+}
+
+/// Types `words` at the cursor of a box, as the keyboard does.
+fn type_on(cx: &mut HeadlessAppContext, window: AnyWindowHandle, writing: &Entity<WritingBox>, words: &str) {
+	cx.update_window(window, |_, window, cx| {
+		let input = writing.read(cx).input().clone();
+		input.update(cx, |input, cx| input.replace_text_in_range(None, words, window, cx));
+	})
+	.unwrap();
+	cx.run_until_parked();
+}
+
+/// A window on `chat` once its record is read, with the chat's box.
+fn open_read(cx: &mut HeadlessAppContext, app: &Arc<gs_services::App>, chat: &SharedString) -> (AnyWindowHandle, Entity<Frame>, Entity<WritingBox>) {
+	let (window, frame) = open_on(cx, app, chat);
+	wait_until(cx, window, "the chat", |cx| cx.update(|cx| frame.read(cx).lesson().read(cx).is_record_loaded()));
+	let writing = writing(cx, &frame);
+	(window, frame, writing)
+}
+
+/// A letter is not saved the moment it is typed, and typing on does not put the save off: the saved
+/// file is never more than a few letters behind. So in a chat's box and in the Ask box.
+#[test]
+fn typing_is_saved_every_few_letters_without_a_break_in_it() {
+	const WORDS: &str = "Why is it so?";
+	for in_a_chat in [true, false] {
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let chat = new_chat(&app, &space_id, "Eigenvalues");
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (window, frame, lesson) = open_read(&mut cx, &app, &chat);
+		let (writing, key) = if in_a_chat {
+			(lesson, chat.to_string())
+		} else {
+			go(&mut cx, window, &frame, Place::Space { id: space_id.into(), page: SpacePage::Progress });
+			(cx.update(|cx| frame.read(cx).ask_page().read(cx).writing().clone()), ask_draft_key())
+		};
+		for (at, letter) in WORDS.char_indices() {
+			type_on(&mut cx, window, &writing, &letter.to_string());
+			if at == 0 {
+				assert_eq!(saved_words(&app, &key), None, "the first letter waited for the disk");
+			}
+			cx.background_executor.advance_clock(Duration::from_millis(100));
+			cx.run_until_parked();
+		}
+		let saved = saved_words(&app, &key).unwrap_or_default();
+		assert!(WORDS.starts_with(&saved) && WORDS.len() - saved.len() <= 4, "typing on put the save off: {saved:?}");
+		cx.background_executor.advance_clock(Duration::from_millis(500));
+		cx.run_until_parked();
+		assert_eq!(saved_words(&app, &key).as_deref(), Some(WORDS), "the last letters were never saved");
+	}
+}
+
+/// Words whose save still waits are on the disk as soon as the learner goes elsewhere, closes the
+/// window or quits, and sent words are off it.
+#[test]
+fn words_whose_save_still_waits_are_saved_on_every_way_out() {
+	const FIRST: &str = "Why is it so";
+	const REST: &str = " here?";
+	for way in ["another chat", "another page", "window closed", "app quit", "words sent"] {
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let chat = new_chat(&app, &space_id, "Eigenvalues");
+		let other = new_chat(&app, &space_id, "Matrices");
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (window, frame, writing) = open_read(&mut cx, &app, &chat);
+		// The services refuse this file, so sending it with the words starts no turn.
+		attach(&mut cx, window, &writing, file_in(&app, "cut.jpg", b"\xff\xd8\xff\xe0 cut"));
+		type_on(&mut cx, window, &writing, FIRST);
+		settle(&mut cx, window);
+		type_on(&mut cx, window, &writing, REST);
+		assert_eq!(saved_words(&app, &chat).as_deref(), Some(FIRST), "{way}: the words did not wait for their save");
+
+		match way {
+			"another chat" => cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::SavedLesson(other), cx))),
+			"another page" => cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx))),
+			"window closed" => close(&mut cx, window),
+			"app quit" => cx.update(|cx| cx.shutdown()),
+			_ => cx.update(|cx| {
+				let lesson = frame.read(cx).lesson().clone();
+				lesson.update(cx, |page, cx| page.press(BoxAction::Send, cx));
+			}),
+		}
+		let kept = (way != "words sent").then(|| format!("{FIRST}{REST}"));
+		assert_eq!(saved_words(&app, &chat), kept, "{way}");
 	}
 }
 

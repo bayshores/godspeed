@@ -228,7 +228,7 @@ async fn summarize_and_replace(app: &Arc<App>, deps: &CompactionDeps, chat_id: &
 			o.insert("timestamp", marker["timestamp"].clone());
 		}
 		let replaced: Vec<Json> = messages.iter().map(|m| if m["id"] == marker["id"] { refined.clone() } else { m.clone() }).collect();
-		app.stores.chats.save_messages(chat_id, &replaced)?;
+		app.stores.chats.save_messages_quietly(chat_id, &replaced)?;
 	}
 	// A real model call on the session's own engine: usage keys to the marker.
 	let step = CallUsage::from_model_usage(&usage).to_json();
@@ -508,6 +508,28 @@ mod tests {
 		// A refined marker is not summarized again (the agent has nothing left to say).
 		refine(&app, &deps, &chat_id).await;
 		assert_eq!(active(&app, &chat_id).unwrap(), refined);
+	}
+
+	#[tokio::test]
+	async fn the_model_summary_is_not_work_in_the_chat_but_the_window_reads_it_again() {
+		let root = scratch_dir("compaction-order");
+		let app: Arc<App> = test_app(&root);
+		let left = over_threshold_chat(&app);
+		summarizer(&app, &["SUMMARY: the learner knows X."]);
+		let deps = deps(40_000.0);
+		ensure_compacted(&app, &deps, &left);
+		let last_used = json!("2026-01-01T00:00:00.000Z");
+		app.stores.chats.set_chat_space(&left, None, &[("updatedAt", last_used.clone())]).unwrap();
+		let in_use = app.stores.chats.create_chat("Limits", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.chats.save_messages(&in_use, &[new_user_message("What is a limit?", &[])]).unwrap();
+
+		let mut events = app.events.subscribe();
+		refine(&app, &deps, &left).await;
+		assert_eq!(active(&app, &left).unwrap()["details"]["local"], json!(false), "the summary took its place");
+		assert_eq!(app.stores.chats.get_chat(&left).unwrap()["updatedAt"], last_used);
+		assert_eq!(app.stores.chats.list_chats()[0]["id"], json!(in_use), "the chat in use stays first");
+		let told = std::iter::from_fn(|| events.try_recv().ok()).any(|e| e.kind == EventKind::RecordChanged && e.payload["chatId"] == json!(left));
+		assert!(told, "nothing told the window to read the chat again");
 	}
 
 	#[tokio::test]

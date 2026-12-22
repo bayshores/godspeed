@@ -43,6 +43,17 @@ pub(crate) fn stat_sig(file: &Path) -> io::Result<String> {
 	Ok(format!("{}:{}", gs_json::js_number(fsx::modified_ms(&meta)), meta.len()))
 }
 
+/// Why a space's linked folder is scanned.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScanFor {
+	/// To find what changed in it.
+	Changes,
+	/// The folder that was linked already was picked again.
+	SameFolder,
+	/// The space has just taken this folder, maybe in place of another.
+	NewFolder,
+}
+
 /// Links a folder to a space that has none. The learner never swaps a space's folder by a drop or
 /// the bar's Add a folder, since the swap drops the old folder's files from the space; the teacher's
 /// tool may, through `link_folder`.
@@ -57,7 +68,7 @@ pub fn link_first_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceO
 		}
 		save_linked_folder(app, space_id, &resolved)?;
 	}
-	read_new_folder(app, space_id)
+	read_new_folder(app, space_id, ScanFor::NewFolder)
 }
 
 pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome<Json> {
@@ -65,11 +76,13 @@ pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome
 	let resolved = checked_folder(app, folder)?;
 	// Linking another folder keeps the old folder's file entries: the scan drops the ones the new
 	// folder lacks, and a file at the same path with the same contents keeps its facts.
-	{
+	let scan = {
 		let _held = app.locks.lock(LockKey::Space(space_id));
+		let same = open_space(app, space_id)?["linkedFolder"].as_str() == Some(resolved.as_str());
 		save_linked_folder(app, space_id, &resolved)?;
-	}
-	read_new_folder(app, space_id)
+		if same { ScanFor::SameFolder } else { ScanFor::NewFolder }
+	};
+	read_new_folder(app, space_id, scan)
 }
 
 /// The space a folder may be linked to. The scan skips closed spaces, so a link to one would add
@@ -104,9 +117,9 @@ fn save_linked_folder(app: &Arc<App>, space_id: &str, resolved: &str) -> SpaceOu
 }
 
 /// Watches and reads a folder just linked; Ok is the space after.
-fn read_new_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
+fn read_new_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) -> SpaceOutcome<Json> {
 	super::folder_watch::sync_folder_watchers(app);
-	scan_linked_folder(app, space_id, true);
+	scan_linked_folder(app, space_id, scan);
 	app.stores.spaces.get_space(space_id).ok_or_else(|| SpaceFailure::thrown("the space went away"))
 }
 
@@ -170,12 +183,12 @@ fn set_folder_status(app: &App, space_id: &str, problem: Option<&str>, read: Opt
 }
 
 /// A scan asked for while new files are triaged runs after the triage. True when it waits.
-fn wait_for_triage(app: &Arc<App>, space_id: &str, linking: bool) -> bool {
+fn wait_for_triage(app: &Arc<App>, space_id: &str, scan: ScanFor) -> bool {
 	let Some(triage) = app.spaces.triaging.lock().get(space_id).copied() else { return false };
 	let (app, space_id) = (app.clone(), space_id.to_owned());
 	detach("spaces", async move {
 		triage_done(&app, &space_id, triage).await;
-		scan_linked_folder(&app, &space_id, linking);
+		scan_linked_folder(&app, &space_id, scan);
 	});
 	true
 }
@@ -196,13 +209,14 @@ fn listed_past_limit(space: &Json, walk: &Walk, skip: &Skip) -> Vec<String> {
 	linked.filter(|rel| !found.contains(rel) && !walk.could_not_check(rel) && !skip.leaves_out(rel)).map(str::to_owned).collect()
 }
 
-/// One scan of a space's linked folder. `linking` (the folder was just picked) takes the folder as
-/// it is at once and announces nothing. Synchronous except for the triage of new files and the
-/// queued processing; a scan asked for while new files are triaged runs after the triage.
-pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) {
-	if wait_for_triage(app, space_id, linking) {
+/// One scan of a space's linked folder. For a folder that was just picked it takes the folder as it
+/// is at once and announces nothing. Synchronous except for the triage of new files and the queued
+/// processing; a scan asked for while new files are triaged runs after the triage.
+pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) {
+	if wait_for_triage(app, space_id, scan) {
 		return;
 	}
+	let linking = scan != ScanFor::Changes;
 	let Some(space) = app.stores.spaces.get_space(space_id) else { return };
 	let Some(root) = scanned_folder(&space) else { return };
 	let skip = scan_skip(app, Path::new(root));
@@ -228,7 +242,7 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) 
 	// it, from the record and the files seen as the last scan left them, so two scans at once never
 	// both add the same new file.
 	let _held = app.locks.lock(LockKey::Space(space_id));
-	if wait_for_triage(app, space_id, linking) {
+	if wait_for_triage(app, space_id, scan) {
 		return;
 	}
 	let Some(record) = app.stores.spaces.get_space(space_id).filter(|record| scanned_folder(record) == Some(root)) else { return };
@@ -266,13 +280,11 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) 
 	let known_file = |rel: &str| known.iter().find(|(k, _)| *k == rel).map(|(_, f)| *f);
 	// Gone from the folder: facts go. Files in a subfolder that can't be read, files that couldn't
 	// be checked, or past the file cap where the walk stopped, are not known to be gone, so they
-	// stay.
+	// stay. So does one whose facts are being made, which may only be renamed, unless it is a file of
+	// the folder this one replaced: over the cap, no later scan would drop it.
 	let mut gone: Vec<Json> = Vec::new();
 	for (rel, file) in &known {
-		if present.contains(rel) || walk.could_not_check(rel) || import_running(app, space_id, file) {
-			continue;
-		}
-		if walk.capped && Path::new(root).join(rel).exists() {
+		if present.contains(rel) || walk.could_not_check(rel) || (walk.capped && Path::new(root).join(rel).exists()) || (scan != ScanFor::NewFolder && import_running(app, space_id, file)) {
 			continue;
 		}
 		if settled(rel, None) {
@@ -313,7 +325,7 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) 
 	// A rename keeps a file's time and size, so a gone file stays until one that has them settles.
 	gone.retain(|file| !file["statSig"].as_str().is_some_and(|sig| unsettled.contains(sig)));
 	// The files of a folder that another was just linked in place of leave, even over the limit.
-	settle_changes(app, &record, added, &here, GoneFiles { files: gone, stay: walk.capped && !linking }, !linking);
+	settle_changes(app, &record, added, &here, GoneFiles { files: gone, stay: walk.capped && !linking, replaced: scan == ScanFor::NewFolder }, !linking);
 }
 
 /// The entry for a file the scan found in the folder, before it is read.
@@ -378,7 +390,7 @@ mod tests {
 		let (scanning, space_id, done) = (app.clone(), id.clone(), unlinked.clone());
 		let scans = gs_base::tasks::spawn_blocking("test", move || {
 			while !done.load(Ordering::Relaxed) {
-				scan_linked_folder(&scanning, &space_id, false);
+				scan_linked_folder(&scanning, &space_id, ScanFor::Changes);
 			}
 		});
 		let (unlinking, space_id) = (app.clone(), id.clone());
@@ -406,7 +418,7 @@ mod tests {
 		let scans: Vec<_> = (0..2)
 			.map(|_| {
 				let (app, id) = (app.clone(), id.clone());
-				gs_base::tasks::spawn_blocking("test", move || scan_linked_folder(&app, &id, true))
+				gs_base::tasks::spawn_blocking("test", move || scan_linked_folder(&app, &id, ScanFor::NewFolder))
 			})
 			.collect();
 		std::thread::sleep(std::time::Duration::from_millis(200));
@@ -437,7 +449,7 @@ mod tests {
 		let settled = ["week12.md", "week13.md"].map(|name| (name.to_owned(), SeenFile { sig: Some(stat_sig(&folder.join(name)).unwrap()), since: 0 }));
 		app.spaces.seen_files.lock().insert(id.clone(), HashMap::from(settled));
 
-		scan_linked_folder(&app, &id, false);
+		scan_linked_folder(&app, &id, ScanFor::Changes);
 		assert_eq!(app.spaces.queued.lock().iter().cloned().collect::<Vec<_>>(), [format!("{id}:f_12")]);
 		let record = app.stores.spaces.get_space(&id).unwrap();
 		assert_eq!(record["files"].items().iter().map(|f| f["path"].str_or_empty()).collect::<Vec<_>>(), ["week12.md"]);
@@ -475,7 +487,7 @@ mod tests {
 
 	/// The paths of the space's files after a scan, in order.
 	fn paths_after_a_scan(app: &Arc<App>, id: &str) -> Vec<String> {
-		scan_linked_folder(app, id, true);
+		scan_linked_folder(app, id, ScanFor::NewFolder);
 		let record = app.stores.spaces.get_space(id).unwrap();
 		let mut paths: Vec<String> = record["files"].items().iter().map(|f| f["path"].str_or_empty().to_owned()).collect();
 		paths.sort_unstable();

@@ -1,6 +1,8 @@
 //! What the frame keeps in `view-state.json`: text size, Follow, pane widths, unsent drafts
 //! and the views the learner picked.
 
+use std::time::Duration;
+
 use gpui_kit::{App, Context, SharedString, WeakEntity};
 use gs_json::Json;
 
@@ -13,6 +15,9 @@ use crate::view_state::{
 	DEFAULT_TEXT_SIZE, LessonDraft, QuestionDraft, RightTab, ViewState, dock_key, files_collapsed_key, files_new_dismissed_key, files_seen_key,
 	files_view_key, sidebar_open_key, step_text_size,
 };
+
+/// The longest that typed words wait to be saved, and so the most a crash can lose.
+const DRAFT_SAVE_PAUSE: Duration = Duration::from_millis(400);
 
 impl Frame {
 	/// The saved view state, for the layout checks.
@@ -67,6 +72,23 @@ impl Frame {
 	/// Saves or prunes the unsent draft for lesson `chat_id` in `view-state.json`.
 	pub(crate) fn save_lesson_draft(&mut self, chat_id: String, draft: LessonDraft) {
 		self.view_state.set_draft(chat_id, draft);
+	}
+
+	/// Keeps the draft being typed in lesson `chat_id`, and saves it a moment later: each save waits
+	/// for the disk, which would hold up every letter. A save that already waits takes the newer
+	/// words with it and is never put off, so steady typing is saved too.
+	pub(crate) fn save_typed_draft(&mut self, chat_id: String, draft: LessonDraft, cx: &mut Context<Self>) {
+		if !self.view_state.set_typed_draft(chat_id, draft) || self.draft_save.is_some() {
+			return;
+		}
+		self.draft_save = Some(cx.spawn(async move |frame, cx| {
+			cx.background_executor().timer(DRAFT_SAVE_PAUSE).await;
+			// The frame is gone only once its window has closed, which already flushed on close.
+			let _ = frame.update(cx, |frame, _| {
+				frame.draft_save = None;
+				frame.view_state.flush();
+			});
+		}));
 	}
 
 	/// Puts what was sent to lesson `chat_id` and never reached it back in its saved draft.

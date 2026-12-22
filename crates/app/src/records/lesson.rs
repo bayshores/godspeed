@@ -11,7 +11,7 @@ use gs_core::contracts::ideas::IdeaPick;
 use gs_core::messages::lesson_markers::is_ui_only;
 use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, is_learner_pick, must_answer_first_with};
 use gs_core::messages::pending::is_open_graded_tool;
-use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
+use gs_core::messages::role::{Role, is_ok_tool_result};
 use gs_core::session::plan::{LessonPlanState, finished_step};
 use gs_core::session::plan_tree::ordered_plan_ids;
 use gs_core::session::practice_outcomes::waits_after_give_up;
@@ -177,9 +177,6 @@ pub(crate) struct LessonLoad {
 	pub(crate) work: LiveWork,
 	pub(crate) failure: Option<SharedString>,
 	pub(crate) running: bool,
-	/// Persisted `customType: "review"` marker details so answered From earlier cards hydrate with
-	/// the server-computed `kept` sentence after `RecordChanged`.
-	pub(crate) reviews: Vec<Json>,
 }
 
 /// Everything the lesson page loads from one chat read on a background thread.
@@ -232,7 +229,6 @@ pub(crate) fn read_settled_lesson(app: &Arc<gs_services::App>, chat_id: &str, se
 		work: LiveWork::default(),
 		failure,
 		running: false,
-		reviews: Vec::new(),
 	}
 }
 
@@ -258,11 +254,8 @@ fn lesson_load(app: &Arc<gs_services::App>, chat_id: &str, raw: Option<&Json>) -
 	let effort = raw.and_then(|chat| chat_effort_view(app, chat)).map(SharedString::from);
 	let work = read_work(app, chat_id);
 	let failure = turn_failure(app, chat_id).map(SharedString::from).or_else(|| (!running).then(|| persisted_failure(raw)).flatten());
-	let reviews = raw
-		.map(|chat| chat["messages"].items().iter().filter(|m| is_custom(m, "review")).map(|m| m["details"].clone()).collect())
-		.unwrap_or_default();
 	let extras = raw.map_or_else(LessonExtras::default, |chat| read_lesson_extras_from(app, chat_id, chat));
-	LessonLoad { record, model, effort, extras, work, failure, running, reviews }
+	LessonLoad { record, model, effort, extras, work, failure, running }
 }
 
 /// The picks from Ideas the teacher of `chat` can carry out.

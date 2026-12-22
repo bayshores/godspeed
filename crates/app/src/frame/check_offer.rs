@@ -1,18 +1,21 @@
 //! The space checks the services propose, which the corner offers one at a time: the learner runs
-//! one (the teacher then checks the space) or skips it.
+//! one (the teacher then checks the space) or skips it. A check that ended is told here.
 
 use std::sync::Arc;
 
 use gpui_kit::{Context, SharedString};
 use gs_base::events::EventKind;
+use gs_json::Json;
 use gs_services::outcome::Stop;
 use gs_services::spaces::proposals::list_proposals;
 use gs_services::spaces::space_checks::{run_approved_check, skip_check};
 
 use super::Frame;
 use crate::bridge;
-use crate::derive::space_dialog::{SpaceCheckOffer, check_offers};
+use crate::derive::space_dialog::{SpaceCheckCard, SpaceCheckOffer, check_offers};
 use crate::kit::notice::NoticeSpec;
+use crate::records::Read;
+use crate::records::feed::Snapshot;
 
 /// What can change which checks are proposed.
 /// The file queue sends `ProposalsChanged` itself when a file's reading ends.
@@ -51,10 +54,20 @@ impl Frame {
 		cx.notify();
 	}
 
+	/// Tells how a check the learner ran ended: what it changed on a corner card, or a notice that it
+	/// did not finish.
+	pub(super) fn space_checked(&mut self, ended: &Json, cx: &mut Context<Self>) {
+		if ended["failed"].truthy() {
+			self.note_failed_check(ended["spaceId"].str_or_empty(), cx);
+		} else if let Some(check) = SpaceCheckCard::from_event(ended) {
+			self.push_space_check(check, cx);
+		}
+	}
+
 	/// Says in a notice that the check the learner ran on `space_id` did not finish.
-	pub(super) fn note_failed_check(&mut self, space_id: &str, cx: &mut Context<Self>) {
+	fn note_failed_check(&mut self, space_id: &str, cx: &mut Context<Self>) {
 		let data = self.feed.read(cx).data();
-		let space = data.spaces.ready().and_then(|spaces| spaces.iter().find(|s| s.id.as_ref() == space_id)).map_or_else(|| SharedString::from("the space"), |s| s.name.clone());
+		let Some(space) = checked_space_name(data, space_id) else { return };
 		let words = format!("{} couldn't finish checking {space}.", data.teacher_name());
 		self.notify_notice(NoticeSpec { space_color: None, words: words.into(), error: true, key: None }, cx);
 	}
@@ -102,5 +115,14 @@ impl Frame {
 			},
 		);
 		cx.notify();
+	}
+}
+
+/// What to call the space a check ran on, or none once that space is deleted: then nothing is left
+/// to tell or to undo.
+pub(super) fn checked_space_name(data: &Snapshot, space_id: &str) -> Option<SharedString> {
+	match &data.spaces {
+		Read::Ready(spaces) => spaces.iter().find(|space| space.id.as_ref() == space_id).map(|space| space.name.clone()),
+		Read::Waiting { .. } | Read::Failed(_) => Some("the space".into()),
 	}
 }

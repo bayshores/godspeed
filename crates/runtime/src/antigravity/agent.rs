@@ -36,7 +36,8 @@ struct AgySession {
 	turn: Mutex<Turn>,
 	/// Pending model picked since the last turn started, applied before the next `session/prompt`.
 	model: Mutex<Option<String>>,
-	/// Pending effort picked since the last turn started (`Some(None)` clears effort without error).
+	/// Effort to ask for as the next turn starts: one picked since the last turn, or one the agent
+	/// refused (`Some(None)` clears effort without error).
 	effort: Mutex<Option<Option<String>>>,
 	/// Loopback Streamable HTTP MCP server kept alive for the lifetime of this session.
 	mcp: Mutex<Option<McpHttpServer>>,
@@ -221,6 +222,10 @@ impl AgyConnection {
 			&& let Err(err) = self.0.rpc.request(wire::SET_CONFIG_OPTION, wire::set_config_option(&id, "thought_level", effort)).await
 		{
 			eprintln!("[{LABEL}] set thought_level {effort} on {id}: {err}");
+			// Pending, so the first turn asks for it again.
+			if let Some(session) = self.0.sessions.lock().get(&id) {
+				*session.effort.lock() = Some(Some(effort.to_owned()));
+			}
 		}
 
 		Ok(opened)
@@ -303,6 +308,7 @@ impl AgySessionLink {
 			}
 		}
 		if let Some(effort_opt) = pending_effort {
+			let mut refused = false;
 			if let Some(effort) = effort_opt.as_deref()
 				&& let Err(err) = self
 					.connection
@@ -312,9 +318,11 @@ impl AgySessionLink {
 					.await
 			{
 				eprintln!("[{LABEL}] thought_level {effort} rejected on {}: {err}", self.id);
+				refused = true;
 			}
+			// A refused effort stays pending, so the next turn asks for it again.
 			let mut held = session.effort.lock();
-			if *held == Some(effort_opt) {
+			if !refused && *held == Some(effort_opt) {
 				held.take();
 			}
 		}

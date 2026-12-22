@@ -2,12 +2,12 @@
 //! not yet due, and a menu row for each of the next few. The shell only draws them.
 
 use gs_base::text::one_line;
-use gs_base::time::{HOUR_MS, MINUTE_MS};
+use gs_base::time::HOUR_MS;
 use gs_json::Json;
 
 use crate::contracts::space::{due_at, is_upcoming};
 use crate::spaces::today_note::{due_sentence, local_day};
-use crate::study::progress::{days_between, days_to_write};
+use crate::study::progress::{days_between, days_to_write, minutes_to_write};
 
 /// Rows the menu shows.
 const ROWS: usize = 5;
@@ -26,7 +26,7 @@ pub fn countdown_title(deadlines: &[Json], now_ms: i64) -> Option<String> {
 	} else if left >= HOUR_MS {
 		format!("{}h", left / HOUR_MS)
 	} else {
-		format!("{}m", (left / MINUTE_MS).max(1))
+		format!("{}m", minutes_to_write(left))
 	})
 }
 
@@ -78,6 +78,14 @@ mod tests {
 		assert_eq!(title(deadline("Lab", 0, Some("09:59")), nine()).as_deref(), Some("59m"));
 		assert_eq!(title(deadline("Lab", 0, Some("09:00")), nine() - 30_000).as_deref(), Some("1m"), "30 s left");
 		assert_eq!(countdown_title(&[], nine()), None);
+	}
+
+	/// The menu bar looks at the clock a moment after each whole minute.
+	#[test]
+	fn a_moment_into_a_minute_the_title_still_counts_that_minute() {
+		assert_eq!(title(deadline("Lab", 0, Some("09:45")), nine() + 2).as_deref(), Some("45m"));
+		assert_eq!(title(deadline("Lab", 0, Some("09:02")), nine() + 2).as_deref(), Some("2m"));
+		assert_eq!(title(deadline("Lab", 0, Some("09:01")), nine() + 2).as_deref(), Some("1m"));
 	}
 
 	#[test]

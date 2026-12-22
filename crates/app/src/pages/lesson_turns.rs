@@ -232,6 +232,7 @@ impl LessonPage {
 			right_text: None,
 			typed_right: None,
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		};
 		self.push_block(Block::Answered(skipped), cx);
@@ -580,6 +581,7 @@ mod mac_fixtures {
 						right_text,
 						typed_right: asking.typed_right.clone(),
 						thinking: None,
+						files: Vec::new(),
 						more: None,
 					}));
 				}

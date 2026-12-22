@@ -316,9 +316,9 @@ export function serve({ input, output, query = sdkQuery }) {
 		write({ type: "closed", session: session.key });
 	}
 
-	/** Runs a query control call, reporting a failure as the session's error. */
-	function control(session, call) {
-		call(session.query).catch((err) => write({ type: "error", session: session.key, message: errorText(err) }));
+	/** Runs a query control call, writing `failure` with the reason when Claude Code refuses it. */
+	function control(session, failure, call) {
+		call(session.query).catch((err) => write({ ...failure, session: session.key, message: errorText(err) }));
 	}
 
 	function take(message) {
@@ -340,12 +340,14 @@ export function serve({ input, output, query = sdkQuery }) {
 			case "send":
 				return session.queue.push({ type: "user", message: { role: "user", content: message.content }, parent_tool_use_id: null, session_id: "" });
 			case "interrupt":
-				return control(session, (query) => query.interrupt());
+				return control(session, { type: "error" }, (query) => query.interrupt());
+			// A refused model or effort is no `error`, which ends the turn: Claude Code goes on with
+			// the reply it is writing.
 			case "model":
-				return control(session, (query) => query.setModel(message.model));
+				return control(session, { type: "refused", change: "model" }, (query) => query.setModel(message.model));
 			case "effort":
 				// Null goes back to the model's own default effort.
-				return control(session, (query) => query.applyFlagSettings({ effortLevel: message.effort }));
+				return control(session, { type: "refused", change: "effort" }, (query) => query.applyFlagSettings({ effortLevel: message.effort }));
 			case "close":
 				session.closing = true;
 				session.queue.end();

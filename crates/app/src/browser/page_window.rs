@@ -235,6 +235,8 @@ fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBu
 	let origin = format!("{}/", scheme::origin());
 	let posted = events.clone();
 	let opened = Cell::new(false);
+	// Only a demo's links to its own parts are let through: a plugin's page stays at its entry.
+	let is_demo = matches!(page, Page::Demo { .. });
 	builder
 		.with_url(&entry)
 		.with_asynchronous_custom_protocol(scheme::NAME.to_owned(), scheme::server(page))
@@ -254,7 +256,7 @@ fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBu
 		})
 		.with_navigation_handler(move |url| {
 			// The entry loads once; empty frames of the page's own are fine. wry asks for frames too.
-			if (url == entry && !opened.replace(true)) || url.starts_with("about:") {
+			if (url == entry && !opened.replace(true)) || (is_demo && scheme::is_place_in(&url, &entry)) || url.starts_with("about:") {
 				return true;
 			}
 			// Err only once the window is closing and nobody listens.

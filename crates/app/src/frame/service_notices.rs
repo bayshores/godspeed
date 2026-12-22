@@ -1,6 +1,7 @@
 //! What the services did or could not do that the learner must hear on any page, each as one notice
 //! at the window's foot: a rule the teacher saved (Undo), files gone from a linked folder, and notes
-//! that could not be written (Try again, or Settings when their folder is gone).
+//! that could not be written (Try again, or Settings when their folder is gone). A space check that
+//! ended is heard here too, and told in `check_offer`.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,11 +17,14 @@ use crate::bridge;
 use crate::kit::notice::{NoticeKey, NoticeSpec};
 use crate::kit::popup::OnAction;
 use crate::kit::settings::waiting_line;
+use crate::records::Read;
 
-const EVENTS: &[EventKind] = &[EventKind::RulesChanged, EventKind::FilesRemoved, EventKind::VaultNotesChanged];
+const EVENTS: &[EventKind] = &[EventKind::RulesChanged, EventKind::FilesRemoved, EventKind::SpaceChecked, EventKind::VaultNotesChanged];
 
 pub(super) struct ServiceNotices {
 	_events: Task<()>,
+	/// What came while a window that just opened was still reading the names it is told with.
+	pub(super) held: Vec<Event>,
 	/// The newest read of the notes folder. A newer one replaces it, so an older answer never lands.
 	_vault_read: Task<()>,
 	/// The unwritten notes last told, and the notice that told them: the services look again every
@@ -33,7 +37,7 @@ pub(super) struct ServiceNotices {
 
 impl Default for ServiceNotices {
 	fn default() -> Self {
-		Self { _events: Task::ready(()), _vault_read: Task::ready(()), vault_said: None, retrying: false }
+		Self { _events: Task::ready(()), held: Vec::new(), _vault_read: Task::ready(()), vault_said: None, retrying: false }
 	}
 }
 
@@ -45,11 +49,30 @@ impl Frame {
 	}
 
 	pub(super) fn service_event(&mut self, event: Event, cx: &mut Context<Self>) {
+		if self.names_waiting(cx) {
+			self.service_notices.held.push(event);
+			return;
+		}
 		match event.kind {
 			EventKind::RulesChanged => self.say_rule_saved(&event.payload["saved"], cx),
 			EventKind::FilesRemoved => self.say_files_gone(&event.payload, cx),
+			EventKind::SpaceChecked => self.space_checked(&event.payload, cx),
 			_ if self.service_notices.retrying => {}
 			_ => self.read_vault(vault_status, cx),
+		}
+	}
+
+	/// Whether the teacher's name or the spaces are still being read for the first time. A read that
+	/// failed counts as ended, so what is held is told all the same.
+	pub(super) fn names_waiting(&self, cx: &App) -> bool {
+		let data = self.feed.read(cx).data();
+		matches!(data.teacher, Read::Waiting { .. }) || matches!(data.spaces, Read::Waiting { .. })
+	}
+
+	/// Tells what was held, once the names are read.
+	pub(super) fn tell_held(&mut self, cx: &mut Context<Self>) {
+		for event in std::mem::take(&mut self.service_notices.held) {
+			self.service_event(event, cx);
 		}
 	}
 
@@ -149,8 +172,10 @@ mod tests {
 	use gs_services::vault::change_vault;
 
 	use super::*;
+	use crate::derive::space_dialog::SpaceCheckCard;
 	use crate::frame::day_clock::tests::until;
 	use crate::headless;
+	use crate::kit::space_check::SpaceCheckMode;
 	use crate::os::menus::CloseWindow;
 	use crate::pages::Place;
 	use crate::records::feed::tests::{Scratch, scratch_app};
@@ -171,22 +196,53 @@ mod tests {
 		cx.update(|cx| frame.read(cx).notice_words().iter().map(ToString::to_string).collect())
 	}
 
-	/// On the Mac the app runs on with its window closed, and the teacher may be working.
+	/// On the Mac the app runs on with its window closed, and the teacher may be working. The next
+	/// window tells it all under the names the learner gave, and shows the results of space checks
+	/// again that the learner had not answered.
 	#[test]
 	fn what_happened_with_no_window_open_is_told_in_the_next_one() {
 		let (_scratch, app, mut cx, window, frame) = open_window();
+		app.stores.settings.write_settings(&json!({ "version": 4, "general": { "teacherName": "Quigley" } })).unwrap();
+		let space = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap()["id"].str_or_empty().to_owned();
+		let refused = SpaceCheckMode::Error("Couldn't undo that.".into());
+		let undone = SpaceCheckMode::Undone { title: "Undone".into(), left: None };
+		cx.update(|cx| {
+			frame.update(cx, |frame, cx| {
+				for (run, mode) in [("ready", SpaceCheckMode::Ready), ("refused", refused.clone()), ("busy", SpaceCheckMode::Busy), ("undone", undone)] {
+					let card = SpaceCheckCard { run: run.into(), space_id: format!("space-{run}").into(), lines: vec!["Added Quiz 5".into()], said: None };
+					frame.push_space_check(card, cx);
+					frame.corner.space_checks.last_mut().unwrap().1 = mode;
+				}
+				// One this window still held when it closed.
+				let payload = json!({ "spaceId": "s1", "files": [{ "id": "f0", "name": "Week 0.pdf" }] });
+				frame.service_notices.held.push(Event { kind: EventKind::FilesRemoved, payload });
+			});
+		});
 		drop(frame);
 		cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx)).unwrap();
 		assert!(cx.update(|cx| cx.windows().is_empty()), "the window stayed open");
 		save_rule_by_agent(&app, "Keep it short", &json!({ "area": "teaching" })).unwrap();
 		app.events.emit(EventKind::FilesRemoved, json!({ "spaceId": "s1", "files": [{ "id": "f1", "name": "Week 1.pdf" }] }));
+		app.events.emit(EventKind::SpaceChecked, json!({ "run": "late", "spaceId": space, "lines": ["Moved Quiz 4 to Friday"] }));
+		for checked in [space.as_str(), "deleted"] {
+			app.events.emit(EventKind::SpaceChecked, json!({ "spaceId": checked, "failed": true }));
+		}
 		cx.run_until_parked();
 
 		let shown = app.clone();
 		let (_, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::new(shown, window, cx)));
-		until(&mut cx, "both notices in the next window", |cx| frame.read(cx).notice_words().len() == 2);
-		let told = words(&mut cx, &frame);
-		assert!(told[0].ends_with(" saved a rule: Keep it short") && told[1].starts_with("Week 1.pdf is no longer"), "{told:?}");
+		until(&mut cx, "the notices in the next window", |cx| !frame.read(cx).notice_words().is_empty());
+		assert_eq!(
+			words(&mut cx, &frame),
+			[
+				"Week 0.pdf is no longer in the linked folder, so it and its facts were removed.",
+				"Quigley saved a rule: Keep it short",
+				"Week 1.pdf is no longer in the linked folder, so it and its facts were removed.",
+				"Quigley couldn't finish checking Calculus.",
+			]
+		);
+		let kept: Vec<(String, SpaceCheckMode)> = cx.update(|cx| frame.read(cx).corner.space_checks.iter().map(|(check, mode)| (check.run.to_string(), mode.clone())).collect());
+		assert_eq!(kept, [("ready".to_owned(), SpaceCheckMode::Ready), ("refused".to_owned(), refused), ("late".to_owned(), SpaceCheckMode::Ready)]);
 	}
 
 	/// Draws until the notices have come in and the dismissed ones have left.

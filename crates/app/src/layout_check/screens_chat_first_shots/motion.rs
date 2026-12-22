@@ -80,6 +80,7 @@ fn check_m3_answer_fold(now: i64) {
 			verdict: Some(Verdict::Right),
 			right_text: Some("About 9%".into()),
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		}),
 	);
@@ -115,6 +116,7 @@ fn check_m4_skip_fold(now: i64) {
 			verdict: Some(Verdict::Skipped),
 			right_text: None,
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		}),
 	);

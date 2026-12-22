@@ -820,7 +820,7 @@ fn retry_clears_failure_and_restarts_turn() {
 
 /// A reload of the lesson, holding `record` when given and the record's own saved failure.
 fn reload(record: Option<LessonRecord>, failure: Option<&str>) -> LessonLoad {
-	LessonLoad { record, model: None, effort: None, extras: Default::default(), work: Default::default(), failure: failure.map(SharedString::from), running: false, reviews: Vec::new() }
+	LessonLoad { record, model: None, effort: None, extras: Default::default(), work: Default::default(), failure: failure.map(SharedString::from), running: false }
 }
 
 impl Opened {

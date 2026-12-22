@@ -64,6 +64,8 @@ struct Script {
 	/// When set, Antigravity goes on as if `session/cancel` never came (testing a turn left before
 	/// its end).
 	ignores_stop: bool,
+	/// When set, Claude Code refuses every new model and effort of an open session.
+	refuses_changes: bool,
 }
 
 impl FakeAgent {
@@ -126,6 +128,15 @@ impl FakeAgent {
 
 	pub(super) fn ignores_stop(&self) -> bool {
 		self.script.lock().ignores_stop
+	}
+
+	/// Causes Claude Code to refuse every new model and effort of an open session, and go on.
+	pub fn refuse_changes(&self) {
+		self.script.lock().refuses_changes = true;
+	}
+
+	fn refuses_changes(&self) -> bool {
+		self.script.lock().refuses_changes
 	}
 
 	/// A runtime on this agent, as Claude Code. It starts a new stand-in after the last one
@@ -234,6 +245,9 @@ impl Player {
 				self.advance(&session).await
 			}
 			Some("interrupt") if self.turns.contains_key(&session) => self.finish(&session, Some("error_during_execution")).await,
+			Some(change @ ("model" | "effort")) if self.agent.refuses_changes() => {
+				write_line(&mut self.out, &json!({ "type": "refused", "session": session, "change": change, "message": "restricted by your organization's settings" })).await
+			}
 			Some("close") => {
 				self.turns.remove(&session);
 				self.keys.remove(&session);

@@ -12,6 +12,8 @@ const COMP_COLLISION_PASSES: usize = 32;
 const COMP_GAP: f32 = 18.;
 const SPIRAL_STEPS: usize = 2000;
 const SPIRAL_WINDOW: f32 = 110.;
+/// Two topics push each other up to this many times the distance they want between them.
+const REPULSION_REACH: f32 = 2.4;
 
 /// Splits grouped topics into undirected connected components (largest first, deterministic)
 /// followed by each ungrouped topic as its own trailing singleton component. When no topic links
@@ -212,37 +214,90 @@ fn seed_component(slice: &mut [Node<'_>], c_levels: usize, spread_w: f32, spread
 	}
 }
 
-/// Locally bounded repulsion (zero past `2.4 * min_d`) prevents O(N^2) blowup on large graphs.
+/// Pushes apart every two topics that are near each other. A topic asks only the cells around it,
+/// in rising order, so the pushes add up exactly as if it had asked every topic.
 fn accumulate_repulsion(slice: &[Node<'_>], rep_slack: f32, fx: &mut [f32], fy: &mut [f32]) {
-	let m = slice.len();
-	for i in 0..m {
-		let (xi, yi, pri) = (slice[i].cx, slice[i].cy, slice[i].pack_r);
-		for j in (i + 1)..m {
-			let mut dx = slice[j].cx - xi;
-			let mut dy = slice[j].cy - yi;
-			if dx.abs() < 1e-3 && dy.abs() < 1e-3 {
-				let a = ((i * 31 + j * 17) as f32) * GOLD;
-				dx = a.cos();
-				dy = a.sin();
-			}
-			let d = dx.hypot(dy).max(0.5);
-			let min_d = pri + slice[j].pack_r + rep_slack;
-			let cutoff = min_d * 2.4;
-			if d >= cutoff {
-				continue;
-			}
-			let t = 1.0 - d / cutoff;
-			let mut rep = min_d * 0.58 * t * t;
-			if d < min_d {
-				rep += (min_d - d) * 1.4;
-			}
-			let (ux, uy) = (dx / d, dy / d);
-			fx[i] -= ux * rep;
-			fy[i] -= uy * rep;
-			fx[j] += ux * rep;
-			fy[j] += uy * rep;
+	let cells = Cells::of(slice, rep_slack);
+	let mut near = Vec::new();
+	for (i, n) in slice.iter().enumerate() {
+		cells.later_near(i, n, &mut near);
+		for &j in &near {
+			repel(slice, (i, j), rep_slack, fx, fy);
 		}
 	}
+}
+
+/// Topics by the square cell they stand in. A cell is wider than the farthest any two topics push
+/// each other, so a topic's own cell and the eight around it hold every topic it can push.
+struct Cells {
+	side: f32,
+	left: f32,
+	top: f32,
+	columns: usize,
+	held: Vec<Vec<usize>>,
+}
+
+impl Cells {
+	fn of(slice: &[Node<'_>], rep_slack: f32) -> Self {
+		let widest = slice.iter().map(|n| n.pack_r).fold(0.0f32, f32::max);
+		// The hundredth more keeps a rounded distance from landing two cells away.
+		let side = (2. * widest + rep_slack) * REPULSION_REACH * 1.01;
+		let left = slice.iter().map(|n| n.cx).fold(f32::INFINITY, f32::min);
+		let top = slice.iter().map(|n| n.cy).fold(f32::INFINITY, f32::min);
+		let mut cells = Cells { side, left, top, columns: 0, held: Vec::new() };
+		let places: Vec<(usize, usize)> = slice.iter().map(|n| cells.place(n)).collect();
+		cells.columns = places.iter().map(|&(column, _)| column + 1).max().unwrap_or(0);
+		let rows = places.iter().map(|&(_, row)| row + 1).max().unwrap_or(0);
+		cells.held.resize(cells.columns * rows, Vec::new());
+		for (i, (column, row)) in places.into_iter().enumerate() {
+			cells.held[row * cells.columns + column].push(i);
+		}
+		cells
+	}
+
+	/// The column and row of the cell a topic stands in.
+	fn place(&self, n: &Node<'_>) -> (usize, usize) {
+		(((n.cx - self.left) / self.side) as usize, ((n.cy - self.top) / self.side) as usize)
+	}
+
+	/// Fills `near` with the topics after `i` in its cell and the cells around it, in rising order.
+	fn later_near(&self, i: usize, n: &Node<'_>, near: &mut Vec<usize>) {
+		near.clear();
+		let (column, row) = self.place(n);
+		for cells in self.held.chunks(self.columns).take(row + 2).skip(row.saturating_sub(1)) {
+			for cell in cells.iter().take(column + 2).skip(column.saturating_sub(1)) {
+				near.extend(cell.iter().copied().filter(|&j| j > i));
+			}
+		}
+		near.sort_unstable();
+	}
+}
+
+/// Pushes topics `i` and `j` apart, unless they are past each other's reach.
+fn repel(slice: &[Node<'_>], (i, j): (usize, usize), rep_slack: f32, fx: &mut [f32], fy: &mut [f32]) {
+	let mut dx = slice[j].cx - slice[i].cx;
+	let mut dy = slice[j].cy - slice[i].cy;
+	if dx.abs() < 1e-3 && dy.abs() < 1e-3 {
+		let a = ((i * 31 + j * 17) as f32) * GOLD;
+		dx = a.cos();
+		dy = a.sin();
+	}
+	let d = dx.hypot(dy).max(0.5);
+	let min_d = slice[i].pack_r + slice[j].pack_r + rep_slack;
+	let cutoff = min_d * REPULSION_REACH;
+	if d >= cutoff {
+		return;
+	}
+	let t = 1.0 - d / cutoff;
+	let mut rep = min_d * 0.58 * t * t;
+	if d < min_d {
+		rep += (min_d - d) * 1.4;
+	}
+	let (ux, uy) = (dx / d, dy / d);
+	fx[i] -= ux * rep;
+	fy[i] -= uy * rep;
+	fx[j] += ux * rep;
+	fy[j] += uy * rep;
 }
 
 fn slice_bounds(slice: &[Node<'_>]) -> (f32, f32, f32, f32) {
@@ -379,7 +434,49 @@ fn resolve_2d_collisions(nodes: &mut [Node<'_>], aspect: f32, passes: usize) {
 
 #[cfg(test)]
 mod tests {
+	use super::super::make_node;
+	use super::super::tests::make_graph;
 	use super::*;
+
+	#[test]
+	fn topics_ask_only_the_ones_near_them_and_are_pushed_just_as_far() {
+		let (topics, _, _) = make_graph(300);
+		let slack = 16.;
+		let bits = |forces: &[f32]| forces.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+		for (wide, tall) in [(3600., 2000.), (900., 500.), (12_000., 40.)] {
+			let mut nodes: Vec<Node<'_>> = topics.iter().map(|t| make_node(t, 6. + t.members.len() as f32 * 4., 120., 0.5, 1)).collect();
+			for n in &mut nodes {
+				n.cx = (stable_hash(&n.t.id, 1) - 0.5) * wide;
+				n.cy = (stable_hash(&n.t.id, 2) - 0.5) * tall;
+			}
+			// Two topics on one spot are pushed apart too.
+			(nodes[7].cx, nodes[7].cy) = (nodes[250].cx, nodes[250].cy);
+
+			let (mut fx, mut fy) = (vec![0.0f32; nodes.len()], vec![0.0f32; nodes.len()]);
+			accumulate_repulsion(&nodes, slack, &mut fx, &mut fy);
+			let (mut all_x, mut all_y) = (vec![0.0f32; nodes.len()], vec![0.0f32; nodes.len()]);
+			for i in 0..nodes.len() {
+				for j in (i + 1)..nodes.len() {
+					repel(&nodes, (i, j), slack, &mut all_x, &mut all_y);
+				}
+			}
+			assert!(all_x.iter().any(|f| *f != 0.), "no topic was pushed in {wide}x{tall}");
+			assert_eq!(bits(&fx), bits(&all_x), "the sideways pushes differ in {wide}x{tall}");
+			assert_eq!(bits(&fy), bits(&all_y), "the up and down pushes differ in {wide}x{tall}");
+
+			if tall == 2000. {
+				let cells = Cells::of(&nodes, slack);
+				let mut near = Vec::new();
+				let mut asked = 0;
+				for (i, n) in nodes.iter().enumerate() {
+					cells.later_near(i, n, &mut near);
+					asked += near.len();
+				}
+				let every = nodes.len() * (nodes.len() - 1) / 2;
+				assert!(asked * 4 < every, "{asked} of {every} pairs were asked");
+			}
+		}
+	}
 
 	#[test]
 	fn fallback_placement_clears_placed_bounds_along_shorter_aspect_side() {

@@ -31,6 +31,7 @@ use crate::frame::Frame;
 use crate::kit::agent_card::AgentSetupState;
 use crate::kit::dialog::Open;
 use crate::kit::lesson::code_question::CodeEditorBox;
+use crate::kit::lesson::review::FromEarlierRow;
 use crate::kit::pan_zoom::FitView;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
@@ -55,11 +56,13 @@ pub(crate) enum Block {
 	/// The learner's words and the files sent with them.
 	Plate(SharedString, Vec<LearnerFile>),
 	Answered(AnsweredBlock),
+	/// An answered question from earlier: its marker's `id`, the key it was `asked` under and its card.
+	FromEarlier { id: SharedString, asked: SharedString, row: Box<FromEarlierRow> },
 	Problem(Box<PosedProblem>),
 	Concluded(ConcludedRecord),
 	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded", "Stopped".
 	Aside(SharedString),
-	Thinking { id: SharedString, text: SharedString },
+	Thinking { id: SharedString, text: SharedString, files: Vec<LearnerFile> },
 	/// The next topic's title above its opener.
 	UpNext { title: SharedString },
 	/// One or more consecutive inline tool calls grouped right where they ran.
@@ -496,7 +499,6 @@ impl LessonPage {
 		if matches!(&self.failure, Some(Failed { again: TryAgain::Pick(_, on), .. }) if self.space != space || !self.chat_fact().holds(on)) {
 			self.failure = saved;
 		}
-		self.hydrate_review_marker(&load.reviews);
 		self.apply_work(load.work, load.running, cx);
 		self.refresh_frame(cx);
 		cx.notify();
@@ -524,7 +526,9 @@ impl LessonPage {
 			self.lit = Some((self.done - 1, Moment::now(cx)));
 		}
 		self.kept = record.kept;
-		let gained = self.rebuild_blocks(record.items, &record.sheet_labels, running, cx);
+		let mut items = record.items;
+		let review_stays = self.review_stays(&mut items, running && record.pending.is_none());
+		let gained = self.rebuild_blocks(items, &record.sheet_labels, running, cx);
 		self.record_loaded = true;
 		let mut next_waits = derive_waits(record.pending, record.unstarted, record.teacher_spoke, running, self.reply_failed());
 		// What came shows once the letters above it have begun to show, so the page reads in order.
@@ -533,12 +537,8 @@ impl LessonPage {
 		if !first_load {
 			self.moves.arrivals.came(gained, shows);
 		}
-		let same_question = match (&self.waits, &next_waits) {
-			(Waits::Asking(a), Waits::Asking(b)) => a.question.tool_call_id == b.question.tool_call_id,
-			_ => false,
-		};
-		let preserve_review = matches!(&self.waits, Waits::Asking(a) if a.question.is_review()) && matches!(&next_waits, Waits::Nothing(_));
-		if !same_question && !preserve_review {
+		let same_question = matches!((&self.waits, &next_waits), (Waits::Asking(a), Waits::Asking(b)) if a.question.tool_call_id == b.question.tool_call_id);
+		if !same_question && !review_stays {
 			let next_turn = match &next_waits {
 				Waits::Asking(asking) => Some(asking.question.tool_call_id.clone()),
 				Waits::Nothing(_) => None,
@@ -567,9 +567,7 @@ impl LessonPage {
 			self.let_go_of_view();
 		}
 		self.show_revealed(cx);
-		if matches!(&self.waits, Waits::Nothing(_))
-			&& let Some(chat_id) = self.chat_id.clone()
-		{
+		if let Some(chat_id) = self.chat_id.clone() {
 			self.refresh_review(chat_id, cx);
 		}
 		self.sync_writing_box(cx);

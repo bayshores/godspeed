@@ -45,9 +45,13 @@ pub(crate) fn new_keep_going_marker(stop_of: &str) -> Json {
 	Json::Obj(m)
 }
 
+/// Set on a review marker's details when the learner answered outside the lesson, on a Quick check:
+/// the lesson never asked, so its chat shows no card.
+pub const QUICK_CHECK: &str = "quickCheck";
+
 /// The learner answered a question from earlier. `details` is `{of: {chatId, messageId,
-/// toolCallId}, nodeId, topic, quiz, answer, sitting}`: the quiz is copied so the card survives the
-/// source lesson being deleted.
+/// toolCallId}, nodeId, topic, quiz, answer, sitting, kept?, quickCheck?}`: the quiz is copied so
+/// the card survives the source lesson being deleted.
 pub fn new_review_marker(details: Json) -> Json {
 	let mut m = marker(new_message_id(), "review", "", true, details);
 	m.insert("timestamp", clock::now_ms());

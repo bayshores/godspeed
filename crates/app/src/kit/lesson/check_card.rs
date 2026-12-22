@@ -2,6 +2,7 @@
 //! inside the reading column under the shared `glide("check:{tool_call_id}")` key so submitting or
 //! skipping smoothly collapses it into its `44 pt` `Block::Answered` row.
 
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use gpui_kit::base::Selectable as _;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, FontWeight, KeyDownEvent, Pixels, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Div, Entity, FontWeight, HighlightStyle, Hsla, KeyDownEvent, Pixels, Role as A11yRole, SharedString, Stateful, StyledText, TestSupportExt as _, Window, div, px};
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 
 use super::choice_keys::how_sure;
@@ -35,7 +36,47 @@ use crate::derive::lesson_box::BrightKey;
 use crate::reading::math_line;
 
 const CARD_PAD: f32 = 20.;
+/// The size and line of a choice question's letters, at the usual text size.
+pub(super) const CHOICE_LETTERS: (f32, f32) = (22., 30.);
 const STUCK_POPUP: &str = "lesson-stuck";
+
+/// A question card's glass box, named `name`.
+pub(super) fn card_box(name: &str, cx: &App) -> Stateful<Div> {
+	v_flex().id(reg(name)).w_full().p(px(CARD_PAD)).gap(px(14.)).relative().child(glass::backdrop(cx.look().tokens.glass.card))
+}
+
+/// A question card's head: the question, its letters of a size and line and in an ink, and the pill
+/// of its `tag`. `suffix` ends its names, so two cards share none. `lit` are the places Find lights
+/// in the question, which it finds only in plain words.
+pub(super) fn card_head(question: &SharedString, ((size, line), ink): ((f32, f32), Hsla), tag: Option<&'static str>, suffix: &str, lit: Vec<(Range<usize>, HighlightStyle)>, cx: &App) -> Div {
+	let tokens = &cx.look().tokens;
+	let text_scale = tokens.type_.question.size / tokens.base_type.question.size;
+	let prompt = in_role(Role::Question, ink, cx)
+		.id(reg(&format!("lesson:question{suffix}")))
+		.flex_1()
+		.min_w_0()
+		.text_size(px(size * text_scale))
+		.line_height(px(line * text_scale))
+		.font_weight(FontWeight::LIGHT)
+		.child(if lit.is_empty() {
+			math_line(SharedString::from(format!("lesson-question{suffix}")), question.clone()).into_any_element()
+		} else {
+			StyledText::new(question.clone()).with_highlights(lit).into_any_element()
+		})
+		.test_support();
+	let kind_pill = tag.map(|tag| {
+		div()
+			.flex_none()
+			.h(tokens.size.chip)
+			.px(px(8.))
+			.rounded(tokens.radius.block)
+			.bg(tokens.surface.well)
+			.flex()
+			.items_center()
+			.child(Words::new(tag, Role::Small, tokens.text.two).named("lesson", &format!("question-kind{suffix}")))
+	});
+	h_flex().w_full().min_w_0().items_start().gap(px(12.)).child(prompt).children(kind_pill)
+}
 
 /// Renders the active check card content (caller wraps it in `glide("check:{tool_call_id}")`).
 pub(crate) fn check_card(
@@ -58,36 +99,15 @@ pub(crate) fn check_card(
 	let is_choice = asking.question.is_choice() && !is_code;
 	let inner_width = (width - px(CARD_PAD * 2.)).max(px(220.));
 	let tokens = &cx.look().tokens;
-	let text_scale = tokens.type_.question.size / tokens.base_type.question.size;
-	let (q_size, q_line) = if is_choice {
-		(22., 30.)
+	let letters = if is_choice {
+		CHOICE_LETTERS
 	} else if asking.question.question.len() <= 140 && !is_short(window) {
 		(28., 36.)
 	} else {
 		(24., 32.)
 	};
 	let q_ink = if asking.sent.is_some() { tokens.text.two } else { tokens.text.one };
-	let prompt = in_role(Role::Question, q_ink, cx)
-		.id(reg("lesson:question"))
-		.flex_1()
-		.min_w_0()
-		.text_size(px(q_size * text_scale))
-		.line_height(px(q_line * text_scale))
-		.font_weight(FontWeight::LIGHT)
-		.child(math_line("lesson-question", asking.question.question.clone()))
-		.test_support();
-	let kind_pill = asking.question.tag().map(|tag| {
-		div()
-			.flex_none()
-			.h(tokens.size.chip)
-			.px(px(8.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.surface.well)
-			.flex()
-			.items_center()
-			.child(Words::new(tag, Role::Small, tokens.text.two).named("lesson", "question-kind"))
-	});
-	let head = h_flex().w_full().min_w_0().items_start().gap(px(12.)).child(prompt).children(kind_pill);
+	let head = card_head(&asking.question.question, (letters, q_ink), asking.question.tag(), "", Vec::new(), cx);
 
 	let mut body: Vec<AnyElement> = Vec::new();
 	if is_code {
@@ -112,25 +132,12 @@ pub(crate) fn check_card(
 
 	let foot = (asking.sent.is_none() && asking.review_row.is_none()).then(|| check_foot(page, asking, seen, inner_width, window, cx));
 
-	let (moves, card) = {
-		let look = cx.look();
-		(look.moves.lesson, look.tokens.glass.card)
-	};
+	let moves = cx.look().moves.lesson;
 	let (shown, risen) = asking.opened.map_or((1., 1.), |opened| {
 		(opened.at(moves.turn, Duration::ZERO, Travel::Tone, window, cx), opened.at(moves.turn, Duration::ZERO, Travel::Place, window, cx))
 	});
 
-	let card = v_flex()
-		.id(reg("lesson:check-card"))
-		.w_full()
-		.p(px(CARD_PAD))
-		.gap(px(14.))
-		.relative()
-		.child(glass::backdrop(card))
-		.child(head)
-		.children(body)
-		.children(foot)
-		.test_support();
+	let card = card_box("lesson:check-card", cx).child(head).children(body).children(foot).test_support();
 
 	div().w_full().pt(moves.rise * (1. - risen)).opacity(shown).child(card).into_any_element()
 }

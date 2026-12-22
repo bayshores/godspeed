@@ -473,6 +473,47 @@ async fn set_effort_none_succeeds_and_model_switches_before_thought_level() {
 	peer.send(&json!({ "jsonrpc": "2.0", "id": p2["id"], "result": { "stopReason": "end_turn" } })).await;
 	let session = send_task2.await.unwrap();
 	assert_eq!(events_until_end(&session).await.1, End::Completed);
+
+	// The refused level never applied, so the next turn asks for it again.
+	let send_task3 = gs_base::tasks::spawn("test-send3", async move {
+		session.send(&[Part::Text("go3".into())]).await.unwrap();
+		session
+	});
+	let e3 = peer.recv().await;
+	assert_eq!((e3["params"]["configId"].as_str(), e3["params"]["value"].as_str()), (Some("thought_level"), Some("bogus")));
+	peer.send(&json!({ "jsonrpc": "2.0", "id": e3["id"], "result": {} })).await;
+	let p3 = peer.recv().await;
+	assert_eq!(p3["method"].as_str(), Some("session/prompt"));
+	peer.send(&json!({ "jsonrpc": "2.0", "id": p3["id"], "result": { "stopReason": "end_turn" } })).await;
+	let session = send_task3.await.unwrap();
+	assert_eq!(events_until_end(&session).await.1, End::Completed);
+}
+
+#[tokio::test]
+async fn an_effort_refused_as_the_session_opens_is_asked_for_again() {
+	let (rt, mut peers) = runtime(FolderAgent::Antigravity);
+	let mut s = spec(None);
+	(s.model, s.effort) = (None, Some("high".into()));
+	let opened = gs_base::tasks::spawn("test-open", async move {
+		let session = rt.open(s).await.unwrap();
+		(rt, session)
+	});
+	let mut peer = peers.recv().await.unwrap();
+	for result in [json!({ "protocolVersion": 1 }), json!({ "sessionId": "agy-s3" }), json!({})] {
+		let asked = peer.recv().await;
+		peer.send(&json!({ "jsonrpc": "2.0", "id": asked["id"], "result": result })).await;
+	}
+	let refused = peer.recv().await;
+	assert_eq!(refused["params"]["configId"].as_str(), Some("thought_level"));
+	peer.send(&json!({ "jsonrpc": "2.0", "id": refused["id"], "error": { "code": -32602, "message": "unsupported level" } })).await;
+	let (_rt, session) = opened.await.unwrap();
+
+	let sent = gs_base::tasks::spawn("test-send", async move { session.send(&[Part::Text("go".into())]).await });
+	let again = peer.recv().await;
+	assert_eq!((again["params"]["configId"].as_str(), again["params"]["value"].as_str()), (Some("thought_level"), Some("high")));
+	peer.send(&json!({ "jsonrpc": "2.0", "id": again["id"], "result": {} })).await;
+	assert_eq!(peer.recv().await["method"].as_str(), Some("session/prompt"));
+	sent.await.unwrap().unwrap();
 }
 
 #[tokio::test]

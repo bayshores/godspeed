@@ -11,6 +11,7 @@ use std::time::Duration;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, Focusable as _, HeadlessAppContext, MouseMoveEvent, Pixels, PlatformInput, ScrollHandle, point, px, size};
 use gs_base::clock;
+use gs_json::json;
 
 use super::hover_contrast::PANEL_WORDS_FLOOR;
 use super::lesson_fixture::{CHAT_ID, SPACE, answered_choice, choice_question, plain_chat_record};
@@ -26,6 +27,7 @@ use super::{WIDE, open, open_in, settle, sidebar_shown, step_asked, views};
 use crate::derive::lesson::Verdict;
 use crate::headless::{self, Picture};
 use crate::kit::ctl;
+use crate::kit::lesson::review::from_earlier_row;
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::luminance;
 use crate::pages::Place;
@@ -207,7 +209,7 @@ fn esc_closes_find_first_then_stops_the_reply() {
 /// The page's load of a chat whose record holds `items`.
 fn load(items: Vec<RecordItem>) -> LessonLoad {
 	let record = LessonRecord { items, ..plain_chat_record(CHAT_ID, "Bayes' rule", Some(SPACE), false) };
-	LessonLoad { record: Some(record), model: None, effort: None, extras: Default::default(), work: Default::default(), failure: None, running: false, reviews: Vec::new() }
+	LessonLoad { record: Some(record), model: None, effort: None, extras: Default::default(), work: Default::default(), failure: None, running: false }
 }
 
 /// A message the record brings in while Find is open, before the blocks Find already counted, is
@@ -384,14 +386,18 @@ fn the_word_find_is_at_reads_on_its_tone_in_a_passage_a_message_and_a_card() {
 			blocks.push(Block::Passage { label: None, text });
 			blocks.push(Block::Plate("wombat".into(), Vec::new()));
 			blocks.push(Block::Answered(card("wombat")));
+			let row = from_earlier_row(&json!({ "topic": "Marsupials", "quiz": { "question": "wombat" }, "answer": { "correct": true } }));
+			blocks.push(Block::FromEarlier { id: "rv_wombat".into(), asked: "q_wombat".into(), row: Box::new(row) });
 			cx.notify();
 			first
 		})
 	});
 	settle(&mut cx, window);
 	find(&mut cx, window, &page, "wombat");
-	assert_eq!(found(&mut cx, &page).0, vec![(first, 0), (first + 1, 0), (first + 2, 0)], "Find did not find the three wombats");
-	for (name, at) in [("txt:reading:prose".to_owned(), first), (format!("txt:lesson:plate-{}", first + 1), first + 1), (format!("cut:lesson:answered-{}-q", first + 2), first + 2)] {
+	assert_eq!(found(&mut cx, &page).0, (first..first + 4).map(|at| (at, 0)).collect::<Vec<_>>(), "Find did not find the four wombats");
+	let (message, check, earlier) = (first + 1, first + 2, first + 3);
+	let drawn_as = [("txt:reading:prose".to_owned(), first), (format!("txt:lesson:plate-{message}"), message), (format!("cut:lesson:answered-{check}-q"), check), (format!("reg:lesson:question-{earlier}"), earlier)];
+	for (name, at) in drawn_as {
 		asked_frames(&mut cx, window, &column, &format!("find-reads-{at}"), 240);
 		settle(&mut cx, window);
 		assert_eq!(found(&mut cx, &page).1, Some((at, 0)), "Find is not at {name}");
@@ -425,6 +431,7 @@ fn card(question: &str) -> AnsweredBlock {
 		right_text: Some("The base rate".into()),
 		typed_right: None,
 		thinking: None,
+		files: Vec::new(),
 		more: None,
 	}
 }
@@ -495,6 +502,7 @@ fn counting_again_opens_no_folded_card() {
 		verdict: Some(Verdict::Right),
 		right_text: Some("The base rate".into()),
 		thinking: None,
+		files: Vec::new(),
 		more: None,
 	});
 	let message = RecordItem::Learner("Is a quagga a kind of zebra?".into(), Vec::new());
@@ -531,6 +539,7 @@ fn replacing_a_targeted_card_at_the_same_index_opens_no_other_card() {
 			verdict: Some(Verdict::Right),
 			right_text: Some("The base rate".into()),
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		})
 	};

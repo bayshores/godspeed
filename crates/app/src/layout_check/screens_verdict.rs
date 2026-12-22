@@ -234,6 +234,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			verdict: Some(Verdict::Right),
 			right_text: Some("{(2, 3), (4, 3)}".into()),
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		}),
 		RecordItem::Answered(AnsweredRecord {
@@ -247,6 +248,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			verdict: Some(Verdict::Wrong),
 			right_text: Some("About 9%".into()),
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		}),
 		RecordItem::Answered(AnsweredRecord {
@@ -260,6 +262,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			verdict: Some(Verdict::Partial),
 			right_text: None,
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		}),
 		RecordItem::Answered(AnsweredRecord {
@@ -273,6 +276,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			verdict: Some(Verdict::Skipped),
 			right_text: None,
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		}),
 	];
@@ -419,6 +423,7 @@ fn an_answer_typed_in_words_is_cut_when_folded_and_wraps_when_open() {
 		verdict: Some(Verdict::Partial),
 		right_text: Some("The list is sorted, so each comparison removes half of it.".into()),
 		thinking: None,
+		files: Vec::new(),
 		more: None,
 	})];
 	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
@@ -505,6 +510,7 @@ fn a_folded_card_is_one_line_high_and_draws_the_code_and_math_in_its_words() {
 			verdict: Some(Verdict::Right),
 			right_text: None,
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		})
 	};

@@ -60,7 +60,7 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 		return code_question::draw(page, asking, busy, window, cx);
 	}
 	if let Some(row) = asking.review_row.as_deref() {
-		return review::answered_card(page, row, asking.why_open, window, cx);
+		return review::answered_card(page, row, (&asking.question.tool_call_id, ""), window, cx);
 	}
 
 	let judged = asking.sent.as_ref().zip(asking.judged);
@@ -112,7 +112,8 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 	let lines = (0..options.len().div_ceil(per_row))
 		.map(|_| h_flex().w_full().items_stretch().gap(px(APART)).children(rows.by_ref().take(per_row).map(|r| div().flex_1().min_w_0().flex().flex_col().child(r))));
 
-	let review_head = asking.question.review_topic().map(|topic| review::banner(page, topic, busy, cx));
+	// The teacher takes no part in a skip, so Skip rests only in a chat that takes no answers.
+	let review_head = asking.question.review_topic().map(|topic| review::banner(page, topic, page.read(cx).unsorted(), cx));
 	let quiet = cx.look().tokens.text.two;
 	let details = asking.question.details().map(|details| tool_words("lesson", "question-details", details, (Role::Body, quiet), window, cx));
 	let tokens = &cx.look().tokens;

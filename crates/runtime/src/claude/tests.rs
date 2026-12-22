@@ -5,7 +5,7 @@ use gs_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::protocol::{FromHelper, from_helper};
-use crate::event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage};
+use crate::event::{Ask, Change, End, Part, SessionEvent, ToolCall, ToolReply, Usage};
 use crate::session::{Runtime, Session, SessionSpec};
 use crate::test_peer::{Peer, Seen, fixture, next, replay, runtime, seen_until_end, spec, text_reply};
 
@@ -213,6 +213,40 @@ async fn stop_interrupts_the_running_turn_and_a_refusal_says_why() {
 	let SessionEvent::Approval { reply, .. } = next(&session).await else { panic!("no approval") };
 	reply.send(crate::event::Verdict { allow: false, message: None }).unwrap();
 	assert_eq!(peer.recv().await, json!({ "type": "approval", "id": "7", "allow": false, "message": "The learner did not allow this." }));
+}
+
+/// Claude Code refuses a new model or effort and writes on, so the reply still belongs to the
+/// message it answers and nothing of it reaches the next one.
+#[tokio::test]
+async fn a_refused_model_or_effort_leaves_each_reply_with_its_own_message() {
+	let (runtime, mut peers) = runtime(FolderAgent::Claude);
+	let mut peer = None;
+	let session = open(&runtime, &mut peer, &mut peers, None).await;
+	let peer = peer.as_mut().unwrap();
+	session.set_model("claude-opus-5-5").unwrap();
+	session.set_effort(Some("max")).unwrap();
+	assert_eq!((peer.recv().await["type"].as_str(), peer.recv().await["type"].as_str()), (Some("model"), Some("effort")));
+	assert!(!session.take_refused(Change::Model), "not answered yet");
+	send(&session, peer).await;
+	for change in ["model", "effort"] {
+		peer.send(&json!({ "type": "refused", "session": "s1", "change": change, "message": "restricted by your organization's settings" })).await;
+	}
+	for words in ["The first answer.", "The second answer."] {
+		if words.contains("second") {
+			send(&session, peer).await;
+		}
+		for message in [
+			json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": words }] }, "parent_tool_use_id": null }),
+			json!({ "type": "result", "subtype": "success", "is_error": false, "parent_tool_use_id": null }),
+		] {
+			peer.send(&json!({ "type": "sdk", "session": "s1", "message": message })).await;
+		}
+		assert_eq!(seen_until_end(&session).await, [Seen::Started, Seen::Done(words.into()), Seen::Ended(End::Completed)]);
+	}
+	for change in [Change::Model, Change::Effort] {
+		assert!(session.take_refused(change), "{change:?}");
+		assert!(!session.take_refused(change), "{change:?} is told once");
+	}
 }
 
 #[tokio::test]

@@ -91,6 +91,11 @@ pub fn days_to_write(gap_ms: i64, days: i64) -> Option<i64> {
 	(gap_ms >= time::DAY_MS && days >= 1).then_some(days)
 }
 
+/// The minutes to write for a time `gap_ms` long that is under an hour: rounded up, at least 1.
+pub fn minutes_to_write(gap_ms: i64) -> i64 {
+	((gap_ms + time::MINUTE_MS - 1) / time::MINUTE_MS).max(1)
+}
+
 /// Days from Jan 1 to the first of month `m` (1-based; overflowing months roll into later years
 /// like Date.UTC).
 fn month_offset(y: i64, m: i64) -> i64 {

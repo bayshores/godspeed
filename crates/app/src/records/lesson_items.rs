@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
-use gs_core::messages::lesson_markers::{OWN_TOOL_MARKER, PLAN_ENDED, PLAN_RESUMED};
+use gs_core::messages::lesson_markers::{OWN_TOOL_MARKER, PLAN_ENDED, PLAN_RESUMED, QUICK_CHECK};
 use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, active_problem_of, user_facing_text_of};
 use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
@@ -40,6 +40,8 @@ pub(crate) struct AnsweredRecord {
 	/// None until the answer is graded. With no verdict it is the right answer to a missed prediction.
 	pub(crate) right_text: Option<SharedString>,
 	pub(crate) thinking: Option<SharedString>,
+	/// Files sent with the answer, which lessons made by earlier versions hold.
+	pub(crate) files: Vec<LearnerFile>,
 	pub(crate) more: Option<AnsweredMore>,
 }
 
@@ -106,6 +108,8 @@ pub(crate) enum RecordItem {
 	/// The teacher's lead-in to a new topic's opening question: words with no step of their own.
 	Lead(SharedString),
 	Answered(AnsweredRecord),
+	/// An answered question from earlier, where it was answered, with its marker's `id` and saved `details`.
+	FromEarlier { id: SharedString, details: Json },
 	/// A posed problem, there from the start so that no later item moves when it closes.
 	Problem(Box<PosedProblem>),
 	Concluded(ConcludedRecord),
@@ -113,7 +117,8 @@ pub(crate) enum RecordItem {
 	Aside(SharedString),
 	/// The learner's words and the files sent with them.
 	Learner(SharedString, Vec<LearnerFile>),
-	Thinking { id: SharedString, text: SharedString },
+	/// The learner's thinking on a problem and the files kept with it; either may be empty.
+	Thinking { id: SharedString, text: SharedString, files: Vec<LearnerFile> },
 	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures until PDF page pieces are projected"))]
 	Figure(FigureData),
 	Visual(VisualFigure),
@@ -244,7 +249,8 @@ pub(super) fn project_items(
 					.copied()
 					.unwrap_or_else(|| (msg["toolName"].str_or_empty(), &Json::Null));
 				if ok && is_question_tool(tool_name) {
-					items.push(RecordItem::Answered(project_answered(call_id, tool_name, args, &msg["details"], grades.get(call_id).copied())));
+					let answered = project_answered(call_id, tool_name, args, &msg["details"], grades.get(call_id).copied());
+					items.push(RecordItem::Answered(AnsweredRecord { files: learner_said(&msg["content"]).1, ..answered }));
 				} else if ok && tool_name == PRACTICE_PROBLEM_TOOL {
 					items.extend(project_posed(messages, call_id, args, &msg["details"]).map(RecordItem::Problem));
 				} else if ok && tool_name == PRACTICE_CONCLUDE_TOOL {
@@ -290,12 +296,10 @@ pub(super) fn project_items(
 					items.push(RecordItem::Answered(project_answered(topic_done, "quiz", &opener["quiz"], &msg["details"]["answer"], None)));
 				}
 			}
+			Some(Role::Custom) if is_custom(msg, "review") => items.extend(project_from_earlier(msg, items.len())),
 			_ => {
-				if is_custom(msg, "practice-thinking")
-					&& let Some(text) = msg["details"]["text"].trimmed_shared().or_else(|| msg["content"].trimmed_shared())
-				{
-					let id = msg["id"].opt_shared().unwrap_or_else(|| SharedString::from(format!("pt-{}", items.len())));
-					items.push(RecordItem::Thinking { id, text });
+				if let Some(thinking) = project_thinking(msg, items.len()) {
+					items.push(thinking);
 				} else if let Some(demo) = extract_demo_steer(msg) {
 					items.push(RecordItem::Demo(demo));
 				} else if let Some(visual) = extract_visual_steer(msg) {
@@ -305,6 +309,32 @@ pub(super) fn project_items(
 		}
 	}
 	(items, wrote)
+}
+
+/// The marker of an answered question from earlier, `at` in the column. None for an answer given on
+/// a Quick check outside the lesson, which this chat never asked.
+fn project_from_earlier(msg: &Json, at: usize) -> Option<RecordItem> {
+	let details = &msg["details"];
+	if details[QUICK_CHECK].truthy() || details["of"].as_obj().is_none() || details["answer"].as_obj().is_none() {
+		return None;
+	}
+	let id = msg["id"].opt_shared().unwrap_or_else(|| SharedString::from(format!("review-{at}")));
+	Some(RecordItem::FromEarlier { id, details: details.clone() })
+}
+
+/// The learner's thinking on a problem, `at` in the column. None for any other message, and for a
+/// marker with neither words nor files.
+fn project_thinking(msg: &Json, at: usize) -> Option<RecordItem> {
+	if !is_custom(msg, "practice-thinking") {
+		return None;
+	}
+	let text = msg["details"]["text"].trimmed_shared().or_else(|| msg["content"].trimmed_shared()).unwrap_or_default();
+	let files = learner_said(&msg["attachments"]).1;
+	if text.is_empty() && files.is_empty() {
+		return None;
+	}
+	let id = msg["id"].opt_shared().unwrap_or_else(|| SharedString::from(format!("pt-{at}")));
+	Some(RecordItem::Thinking { id, text, files })
 }
 
 /// A posed problem, or None when its call left nothing to show.
@@ -343,6 +373,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 			verdict: Some(Verdict::Skipped),
 			right_text: None,
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		};
 	}
@@ -381,7 +412,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 			explanation: args["explanation"].trimmed_shared(),
 		}
 	});
-	AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, is_code, given_text, dont_know, verdict, right_text, thinking, more }
+	AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, is_code, given_text, dont_know, verdict, right_text, thinking, files: Vec::new(), more }
 }
 
 #[cfg(test)]
@@ -545,7 +576,38 @@ mod tests {
 		assert_eq!(record.items.len(), 3);
 		assert!(matches!(&record.items[0], RecordItem::Answered(a) if a.thinking.as_deref() == Some("Checked base rate.")));
 		assert!(matches!(&record.items[1], RecordItem::Answered(a) if a.thinking.as_deref() == Some("Legacy note field.")));
-		assert!(matches!(&record.items[2], RecordItem::Thinking { id, text } if id.as_ref() == "pt_1" && text.as_ref() == "Try splitting by cases."));
+		assert!(matches!(&record.items[2], RecordItem::Thinking { id, text, .. } if id.as_ref() == "pt_1" && text.as_ref() == "Try splitting by cases."));
+	}
+
+	/// A question from earlier shows where it was answered. One answered on a Quick check outside the
+	/// lesson leaves only its marker, which shows nothing.
+	#[test]
+	fn an_answered_question_from_earlier_shows_where_it_was_answered_and_a_quick_check_does_not() {
+		let details = |quick_check: bool| {
+			json!({ "of": { "chatId": "chat_a", "messageId": "m1", "toolCallId": "q1" }, "topic": "Git", "quiz": { "question": "What is a commit?" }, "answer": { "kind": "quiz", "correct": true }, "quickCheck": quick_check })
+		};
+		let marker = |id: &str, quick_check: bool| json!({ "id": id, "role": "custom", "customType": "review", "content": "", "details": details(quick_check) });
+		let says = |words: &str| json!({ "role": "assistant", "content": [{ "type": "text", "text": words }] });
+		let chat = json!({ "messages": [says("Before."), marker("r1", false), marker("r2", true), says("After.")] });
+		assert_eq!(
+			project_chat(&chat).items,
+			[RecordItem::Teacher("Before.".into()), RecordItem::FromEarlier { id: "r1".into(), details: details(false) }, RecordItem::Teacher("After.".into())]
+		);
+	}
+
+	/// Older lessons keep the learner's files with an answer and with the thinking on a problem.
+	#[test]
+	fn the_files_an_older_answer_and_thinking_kept_show_with_them() {
+		let picture = json!({ "type": "image", "data": "aGk=", "mimeType": "image/png" });
+		let chat = json!({ "messages": [
+			{ "role": "assistant", "content": [{ "type": "toolCall", "id": "e1", "name": "explain", "arguments": { "question": "Why?" } }] },
+			{ "role": "toolResult", "toolCallId": "e1", "isError": false, "content": [{ "type": "text", "text": "See the picture." }, picture.clone()], "details": { "kind": "explain", "answer": "See the picture." } },
+			{ "id": "pt_1", "role": "custom", "customType": "practice-thinking", "content": "", "attachments": [picture], "details": { "text": "" } },
+			{ "id": "pt_2", "role": "custom", "customType": "practice-thinking", "content": "", "details": { "text": "" } }
+		] });
+		let items = project_chat(&chat).items;
+		let [RecordItem::Answered(answered), RecordItem::Thinking { id, text, files }] = items.as_slice() else { panic!("expected the answer and one thinking row: {items:?}") };
+		assert_eq!((answered.files.len(), id.as_ref(), text.as_ref(), files.len()), (1, "pt_1", "", 1));
 	}
 
 	/// An older lesson's figures came in messages of their own, after the `visual` call's result.

@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::SharedString;
 use gs_base::time::{DAY_MS, HOUR_MS, MINUTE_MS, local, parse_date};
 use gs_core::spaces::today_note::local_day;
-use gs_core::study::progress::{days_between, days_to_write};
+use gs_core::study::progress::{days_between, days_to_write, minutes_to_write};
 
 use crate::records::deadlines::Deadline;
 
@@ -27,7 +27,7 @@ fn count_left(due_ms: i64, now_ms: i64) -> (String, String) {
 	} else if gap >= HOUR_MS {
 		count(gap / HOUR_MS, "hour", "hours")
 	} else {
-		count(((gap + MINUTE_MS - 1) / MINUTE_MS).max(1), "min", "min")
+		count(minutes_to_write(gap), "min", "min")
 	}
 }
 

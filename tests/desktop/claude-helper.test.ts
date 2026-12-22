@@ -80,8 +80,14 @@ function stubQuery(
 		return Object.assign(turns, {
 			initializationResult: () => (init ? init(options) : Promise.resolve({})),
 			interrupt: async () => void seen.calls.push("interrupt"),
-			setModel: async (model: string) => void seen.calls.push(`model ${model}`),
-			applyFlagSettings: async (settings: Json) => void seen.calls.push(`settings ${JSON.stringify(settings)}`),
+			setModel: async (model: string) => {
+				seen.calls.push(`model ${model}`);
+				if (model === "restricted") throw new Error("Model restricted is restricted by your organization's settings");
+			},
+			applyFlagSettings: async (settings: Json) => {
+				seen.calls.push(`settings ${JSON.stringify(settings)}`);
+				if (settings.effortLevel === "restricted") throw new Error("Effort restricted is not allowed");
+			},
 			close: () => {
 				seen.calls.push("close");
 				if (options.pathToClaudeCodeExecutable === "/throw-close/claude") throw new Error("close failed");
@@ -183,6 +189,19 @@ test("two sessions open at once, one new and one resumed, each with its own opti
 	assert.deepEqual(seen.calls, ["interrupt", "model claude-opus-5-5", 'settings {"effortLevel":"max"}', 'settings {"effortLevel":null}', "close"]);
 	send({ type: "send", session: "s1", content: [] });
 	assert.deepEqual(await next(), { type: "error", session: "s1", message: "no open session s1" });
+});
+
+test("a refused model or effort is told as refused, never as an error, and the session answers on", async () => {
+	const { send, next } = helper();
+	send(open("s1", { claudePath: "/bin/claude" }));
+	await next();
+	send({ type: "model", session: "s1", model: "restricted" });
+	assert.deepEqual(await next(), { type: "refused", change: "model", session: "s1", message: "Model restricted is restricted by your organization's settings" });
+	send({ type: "effort", session: "s1", effort: "restricted" });
+	assert.deepEqual(await next(), { type: "refused", change: "effort", session: "s1", message: "Effort restricted is not allowed" });
+	send({ type: "send", session: "s1", content: [{ type: "text", text: "one" }] });
+	const reply = [await next(), await next(), await next()];
+	assert.deepEqual(reply.map((line) => [line.type, (line.message as Json).type]), [["sdk", "system"], ["sdk", "stream_event"], ["sdk", "result"]]);
 });
 
 test("a godspeed tool call goes to the server, and its answer can end the turn", async () => {

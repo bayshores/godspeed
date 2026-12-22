@@ -111,6 +111,13 @@ pub enum End {
 	Failed(String),
 }
 
+/// What `Session::set_model` and `Session::set_effort` change in an open session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Change {
+	Model,
+	Effort,
+}
+
 #[derive(Debug)]
 pub enum SessionEvent {
 	TurnStarted,

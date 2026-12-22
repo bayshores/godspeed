@@ -29,6 +29,7 @@ use wry::{BackgroundThrottlingPolicy, NewWindowResponse, PageLoadEvent, WebViewB
 #[cfg(target_os = "linux")]
 use super::gtk_host::GtkHost;
 use super::Host;
+use super::scheme::is_place_in;
 
 const SCHEME: &str = "gsdemo";
 
@@ -276,7 +277,7 @@ fn builder(html: Arc<str>, init_script: String, loaded: UnboundedSender<()>, ipc
 				let _ = ipc.send(message);
 			}
 		})
-		.with_navigation_handler(move |url| (url == nav_entry && !opened.replace(true)) || url == "about:blank")
+		.with_navigation_handler(move |url| (url == nav_entry && !opened.replace(true)) || is_place_in(&url, &nav_entry) || url == "about:blank")
 		.with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
 		.with_download_started_handler(|_, _| false)
 		.with_on_page_load_handler(move |event, url| {

@@ -7,7 +7,7 @@ use std::path::Path;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 
-use crate::event::{Ask, End, OWN_TOOL_OUTPUT_MAX, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict, cap_utf8, token_count};
+use crate::event::{Ask, Change, End, OWN_TOOL_OUTPUT_MAX, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict, cap_utf8, token_count};
 use crate::models::{Model, OWN_DEFAULT, default_name};
 use crate::session::SessionSpec;
 
@@ -188,6 +188,8 @@ pub(crate) enum FromHelper {
 	Closed { session: String },
 	/// The answer to a `models` question, or why there is none.
 	Models { id: String, models: Result<Vec<Model>, String> },
+	/// Claude Code refused a new model or effort; the session goes on as it was, its turn too.
+	Refused { session: String, change: Change, message: String },
 	Error { session: Option<String>, message: String },
 }
 
@@ -202,6 +204,14 @@ pub(crate) fn from_helper(line: &str) -> Result<FromHelper, String> {
 		Some("approval") => FromHelper::Approval { id: text("id"), session: text("session"), ask: Ask::Tool { name: text("tool"), input: message["input"].clone() } },
 		Some("closed") => FromHelper::Closed { session: text("session") },
 		Some("models") => FromHelper::Models { id: text("id"), models: message["error"].as_str().map_or_else(|| Ok(model_list(&message["models"])), |err| Err(err.to_owned())) },
+		Some("refused") => {
+			let change = match message["change"].as_str() {
+				Some("model") => Change::Model,
+				Some("effort") => Change::Effort,
+				other => return Err(format!("unknown change {other:?}")),
+			};
+			FromHelper::Refused { session: text("session"), change, message: text("message") }
+		}
 		Some("error") => FromHelper::Error { session: message["session"].as_str().map(str::to_owned), message: text("message") },
 		other => return Err(format!("unknown type {other:?}")),
 	})

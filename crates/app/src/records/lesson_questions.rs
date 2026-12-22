@@ -246,13 +246,17 @@ pub(crate) fn build_pending_question(tool_call_id: &str, opener_call_id: Option<
 	}
 }
 
+/// The id of a question from earlier on this page, from its `of` (`{chatId, toolCallId}`).
+pub(crate) fn review_key(of: &Json) -> SharedString {
+	SharedString::from(format!("review:{}:{}", of["chatId"].str_or_empty(), of["toolCallId"].str_or_empty()))
+}
+
 /// Converts a payload from `gs_services::turns::review::next_review` (`{of, nodeId, topic, quiz}`)
 /// into an app-posed `PendingQuestion` so it renders in Your turn and grades locally.
 pub(crate) fn review_pending_question(raw: &Json) -> Option<PendingQuestion> {
 	let of = raw.get("of")?.clone();
-	let chat = of["chatId"].as_str()?;
+	of["chatId"].as_str()?;
 	let call = of["toolCallId"].as_str()?;
-	let id = format!("review:{chat}:{call}");
 	let quiz = raw.get("quiz")?;
 	let question = quiz["question"].shared();
 	if question.trim().is_empty() {
@@ -265,7 +269,7 @@ pub(crate) fn review_pending_question(raw: &Json) -> Option<PendingQuestion> {
 	let topic = raw["topic"].as_str().filter(|t| !t.trim().is_empty()).or_else(|| raw["nodeId"].as_str()).unwrap_or("Earlier topic");
 	let multi = quiz["multiSelect"].truthy() || right.len() > 1;
 	Some(PendingQuestion {
-		tool_call_id: SharedString::from(id),
+		tool_call_id: review_key(&of),
 		opener_call_id: None,
 		question,
 		kind: QuestionKind::MultiChoice(Box::new(ChoiceSpec {

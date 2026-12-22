@@ -535,30 +535,104 @@ fn line_at(text: &str, pos: usize) -> (usize, usize) {
 	(start, end)
 }
 
+/// What a line says after the number of a list's row (`2. 3+4`). Only a space after the dot makes it
+/// one, since `2.5` and `2.+3` are parts of a sum.
+fn after_list_mark(line: &str) -> &str {
+	let row = line.trim_start();
+	let rest = row.trim_start_matches(|c: char| c.is_ascii_digit());
+	match rest.strip_prefix('.') {
+		Some(after) if rest.len() < row.len() && after.starts_with(char::is_whitespace) => after.trim_start(),
+		_ => line,
+	}
+}
+
+/// Whether the `=` after `before_eq` belongs to a comparison (`<=`, `!=`, `==`).
+fn ends_in_comparison(before_eq: &str) -> bool {
+	before_eq.ends_with(['<', '>', '!', '='])
+}
+
+/// The letter a line gives a value, and everything after its first `=`.
 fn parse_single_letter_assign(line: &str) -> Option<(char, &str)> {
 	let (lhs, rhs) = line.split_once('=')?;
 	let lhs = lhs.trim();
 	let rhs = rhs.trim();
-	if lhs.len() != 1 || rhs.is_empty() || rhs.contains('=') {
+	if lhs.len() != 1 || rhs.is_empty() || rhs.starts_with('=') {
 		return None;
 	}
 	let name = lhs.chars().next()?;
 	(name.is_ascii_alphabetic() && name != 'e' && name != 'i').then_some((name, rhs))
 }
 
-/// Letters given a value on whole lines above (`x = 3`, `$r = \frac{1}{2}$`); `e` and `i` stay constants.
+/// Whether a letter stands after a space with nothing joining it to what comes before. It may then
+/// start a second statement, as in `x = 3 y = 5`.
+fn may_name_another_letter(tokens: &[Token]) -> bool {
+	tokens.windows(3).any(|three| {
+		let [before, Token::Space, name] = three else { return false };
+		let is_name = matches!(name, Token::Math(_)) || matches!(name, Token::Word(w) if w.len() == 1);
+		let goes_on = match before {
+			Token::Op('(') => true,
+			Token::Word(w) => function_latex(w).is_some() || is_special(w) || matches!(w.as_str(), "cdot" | "times" | "div"),
+			tok => is_joining(tok),
+		};
+		is_name && !goes_on
+	})
+}
+
+/// Whether LaTeX holds only what one value is written with. Words, a comma or a wide space may
+/// lead to a second statement, as in `x = 3 \quad y = 5`.
+fn is_one_latex_value(tokens: &[Token]) -> bool {
+	tokens.iter().enumerate().all(|(i, tok)| match tok {
+		Token::Word(w) if i > 0 && tokens[i - 1] == Token::Other('\\') => {
+			function_latex(w).is_some()
+				|| constant_latex(w).is_some()
+				|| matches!(w.as_str(), "frac" | "sqrt" | "cdot" | "times" | "div" | "left" | "right" | "circ" | "approx")
+		}
+		Token::Word(w) => w.len() == 1,
+		Token::Other(c) => "\\{}".contains(*c),
+		Token::Math(_) => false,
+		Token::Num(_) | Token::Op(_) | Token::Space => true,
+	})
+}
+
+/// The value a line gives its letter, as LaTeX. A kept answer stands after a second `=`
+/// (`x = 3 + 4 = 7`), so the last value counts. None when a part cannot be read, or the line can be
+/// read in two ways.
+fn assigned_value(rhs: &str, is_latex: bool) -> Option<String> {
+	let mut parts: Vec<&str> = rhs.split('=').collect();
+	let (last, before_equals) = parts.split_last()?;
+	if before_equals.iter().any(|part| part.trim().is_empty() || ends_in_comparison(part)) {
+		return None;
+	}
+	if last.trim().is_empty() {
+		parts.pop();
+	}
+	let is_chain = parts.len() > 1;
+	let mut values = Vec::new();
+	for part in parts {
+		let tokens = line_tokens(part);
+		if is_chain && (may_name_another_letter(&tokens) || is_latex && !is_one_latex_value(&tokens)) {
+			return None;
+		}
+		values.push(if is_latex { part.trim().to_owned() } else { convert(&tokens, false)? });
+	}
+	let value = values.pop()?;
+	// An exact answer is kept beside its decimal, which the engine cannot take as one value.
+	if value.contains("\\approx") { values.pop() } else { Some(value) }
+}
+
+/// Letters given a value on whole lines above (`x = 3`, `$r = \frac{1}{2}$`), in the lines' order, since
+/// a letter's newer value may use its older one; `e` and `i` stay constants.
 fn definitions(text: &str) -> Vec<CalcDefinition> {
-	let mut defs = Vec::new();
+	let mut defs: Vec<CalcDefinition> = Vec::new();
 	for line in text.split('\n') {
-		let trimmed = line.trim();
-		if let Some(inner) = trimmed.strip_prefix('$').and_then(|s| s.strip_suffix('$')) {
-			if let Some((name, rhs)) = parse_single_letter_assign(inner) {
-				defs.push(CalcDefinition { name: name.to_string(), latex: rhs.to_owned() });
-			}
-		} else if let Some((name, rhs)) = parse_single_letter_assign(trimmed)
-			&& let Some(latex) = convert(&line_tokens(rhs), false)
-		{
-			defs.push(CalcDefinition { name: name.to_string(), latex });
+		let row = after_list_mark(line.trim());
+		let piece = row.strip_prefix('$').and_then(|s| s.strip_suffix('$'));
+		let Some((letter, rhs)) = parse_single_letter_assign(piece.unwrap_or(row)) else { continue };
+		let name = letter.to_string();
+		match assigned_value(rhs, piece.is_some()) {
+			Some(latex) => defs.push(CalcDefinition { name, latex }),
+			// The older value no longer holds, and no answer is better than a wrong one.
+			None => defs.retain(|def| def.name != name),
 		}
 	}
 	defs
@@ -584,12 +658,15 @@ fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]
 		});
 	}
 	let before_eq = trimmed.strip_suffix('=')?;
-	if before_eq.chars().next_back().is_some_and(|c| matches!(c, '<' | '>' | '!' | '=')) {
+	if ends_in_comparison(before_eq) {
 		return None;
 	}
 	let tokens = line_tokens(before_eq);
+	// The mark stays among the tokens, so that `2. + 3` still counts as cut from a longer sum.
+	let mark = &before_eq[..before_eq.len() - after_list_mark(before_eq).len()];
+	let first = line_tokens(mark).len();
 	let mut from = tokens.len();
-	while from > 0 && is_calc_token(&tokens[from - 1]) {
+	while from > first && is_calc_token(&tokens[from - 1]) {
 		from -= 1;
 	}
 	for s in from..tokens.len() {
@@ -739,6 +816,9 @@ mod tests {
 			"√sqrt(16) + 2 =",
 			"abs 3 + 4 =",
 			"2^sin(0) + 1 =",
+			"2. + 3 =",
+			"2. - 3 =",
+			"2. * 3 =",
 		] {
 			assert_eq!(at(tail), None, "{tail}");
 		}
@@ -758,6 +838,11 @@ mod tests {
 			("f(x, y) = 3 + 4 =", "3 + 4"),
 			("so -3 + 4 =", "-3 + 4"),
 			("答案是2+2 =", "2+2"),
+			("2. 3+4 =", "3+4"),
+			("2. -3 + 4 =", "-3 + 4"),
+			(" 10. (3+4)*2 =", "(3+4)\\cdot 2"),
+			("2.5 + 1 =", "2.5 + 1"),
+			("2.+3 =", "2.+3"),
 		] {
 			assert_eq!(at(line).map(|c| c.latex).as_deref(), Some(latex), "{line}");
 		}
@@ -774,6 +859,56 @@ mod tests {
 			at("$r = \\frac{1}{2}$\nr + 1 =").map(|c| c.defs),
 			Some(vec![CalcDefinition { name: "r".into(), latex: "\\frac{1}{2}".into() }])
 		);
+	}
+
+	/// The value `x` has after the given lines, which is the last one the engine is sent.
+	fn x_after(lines: &str) -> Option<String> {
+		let defs = at(&format!("{lines}\nx + 1 =")).unwrap().defs;
+		defs.into_iter().rfind(|def| def.name == "x").map(|def| def.latex)
+	}
+
+	#[test]
+	fn a_letter_has_the_last_value_its_newest_line_gives() {
+		for (lines, value) in [
+			("x = 3\nx = 3 + 4 = 7", "7"),
+			("x = 3\nx = 3 + 4 =", "3 + 4"),
+			("x = 3\nx = x + 1 = 4", "4"),
+			("x = 3\nx = 5! = 120", "120"),
+			("x = 3\nx = 1/3 + 1/6 = $\\frac{1}{2}\\approx 0.5$", "1/3 + 1/6"),
+			("x = 3\nx = 2^100 = $\\approx 1.2676506\\times10^{30}$", "2^{100}"),
+			("$x = 3$\n$x = 3+4=7$", "7"),
+			("$x = 3$\n$x = 3 \\cdot 4=12$", "12"),
+			("$x = 3$\n$x = \\frac{1}{3}+\\frac{1}{6}=\\frac{1}{2}\\approx 0.5$", "\\frac{1}{3}+\\frac{1}{6}"),
+			("1. x = 3", "3"),
+			("1. x = 3\n2. $x = 4$", "4"),
+			("x = 3\nx == 5", "3"),
+		] {
+			assert_eq!(x_after(lines).as_deref(), Some(value), "{lines}");
+		}
+		assert_eq!(at("x = 3\nx = x + 1\nx =").map(|c| c.defs.len()), Some(2), "the newer value uses the older one");
+	}
+
+	#[test]
+	fn a_letter_has_no_value_when_its_newest_line_is_unclear() {
+		for line in [
+			"x = 1,000",
+			"x = 3 or x = 5",
+			"x = 3, y = 5",
+			"x = 3 y = 5",
+			"x = 3 $y$ = 5",
+			"x = 3 f(2) = 5",
+			"x = 3 != 5",
+			"x=3!=5",
+			"x = 3 == 3",
+			"$x = 3$ and $y = 5$",
+			"$x = 3, y = 5$",
+			"$x = 3 y = 5$",
+			"$x = 3 \\quad y = 5$",
+			"$x = 3 \\text{ or } x = 5$",
+			"$x = 3 \\ne 4 = 4$",
+		] {
+			assert_eq!(x_after(&format!("x = 2\n{line}")), None, "{line}");
+		}
 	}
 
 	#[test]

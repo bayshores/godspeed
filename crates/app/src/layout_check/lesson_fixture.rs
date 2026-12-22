@@ -65,6 +65,7 @@ pub(super) fn answered_choice(tool_call_id: &str) -> AnsweredRecord {
 		verdict: Some(Verdict::Right),
 		right_text: Some(SharedString::from("About 9%")),
 		thinking: Some(SharedString::from("Base rate is 1%, so false positives dominate.")),
+		files: Vec::new(),
 		more: Some(AnsweredMore {
 			kind: SharedString::from("Quiz, sure 4 of 5"),
 			others: vec![SharedString::from("About 50%"), SharedString::from("About 90%")],
@@ -267,6 +268,7 @@ pub(super) fn plain_chat_record(id: &str, title: &str, space_id: Option<&str>, w
 			verdict: Some(Verdict::Skipped),
 			right_text: None,
 			thinking: None,
+			files: Vec::new(),
 			more: None,
 		}));
 	}

@@ -35,7 +35,7 @@ impl LessonEditors {
 		let sub_writing = cx.subscribe(&writing, |page, _, event: &BoxEvent, cx| match event {
 			BoxEvent::Changed => {
 				page.sync_writing_box(cx);
-				page.persist_draft(cx);
+				page.persist_typed_draft(cx);
 				cx.notify();
 			}
 			BoxEvent::Enter => page.enter(cx),
@@ -45,7 +45,7 @@ impl LessonEditors {
 		let written_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Your answer").auto_grow(3, 8).submit_on_enter(false));
 		let sub_written = cx.subscribe(&written_input, |page, _, event: &InputEvent, cx| {
 			if matches!(event, InputEvent::Change) {
-				page.persist_draft(cx);
+				page.persist_typed_draft(cx);
 				cx.notify();
 			}
 		});
@@ -54,7 +54,7 @@ impl LessonEditors {
 		let code_editor = cx.new(|cx| CodeEditorBox::new(window, cx));
 		let sub_code = cx.subscribe(&code_editor, |page, _, _: &CodeEvent, cx| {
 			page.sync_writing_box(cx);
-			page.persist_draft(cx);
+			page.persist_typed_draft(cx);
 			cx.notify();
 		});
 		Self { writing, written_input, written_math, code_editor, subs: [sub_writing, sub_written, sub_math, sub_code] }
@@ -247,6 +247,14 @@ impl LessonPage {
 			cx.defer(move |cx| {
 				frame.update(cx, |frame, _| frame.save_lesson_draft(id, draft));
 			});
+		}
+	}
+
+	/// As `persist_draft` for words being typed, which are saved a moment later.
+	fn persist_typed_draft(&mut self, cx: &mut Context<Self>) {
+		let Some((id, draft)) = self.take_current_draft(cx) else { return };
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.save_typed_draft(id, draft, cx)));
 		}
 	}
 
