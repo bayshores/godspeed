@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window, px};
@@ -45,6 +46,10 @@ pub(crate) struct LessonDialogModal {
 
 /// Maximum rendered PDF page PNGs cached at once in the lesson Document panel.
 const MAX_DOC_PAGES: usize = 24;
+
+/// How long the space's files hold still before the documents are read again: a scan changes them
+/// in a burst, and each read opens the PDFs.
+const FILES_AT_REST: Duration = Duration::from_millis(250);
 
 /// All lesson head, More menu, and docked panel state held by `LessonPage`.
 pub(crate) struct LessonPanels {
@@ -123,9 +128,24 @@ impl LessonPanels {
 		Some(glide.shown())
 	}
 
-	/// Cancels in-flight PDF page renders when leaving the lesson.
+	/// Cancels in-flight reads of the documents and their pages when leaving the lesson.
 	pub(crate) fn cancel_doc_loads(&mut self) {
 		self.doc_tasks.clear();
+		self._docs_load = Task::ready(());
+	}
+
+	/// Takes a newly read list of documents. A PDF written over keeps its id, so the pages kept or
+	/// on their way from it as it was are dropped, as are those of a file that left. Gives the files
+	/// written over.
+	fn take_documents(&mut self, documents: Vec<LessonDocument>) -> Vec<SharedString> {
+		let same = |old: &LessonDocument| documents.iter().any(|new| new.id == old.id && new.version == old.version);
+		let mut changed: Vec<SharedString> = self.documents.iter().filter(|old| !same(old)).map(|old| old.id.clone()).collect();
+		self.doc_pages.retain(|(id, _), _| !changed.contains(id));
+		self.failed_doc_pages.retain(|(id, _)| !changed.contains(id));
+		self.doc_tasks.retain(|(id, _), _| !changed.contains(id));
+		changed.retain(|id| documents.iter().any(|new| new.id == *id && new.version.is_some()));
+		self.documents = documents;
+		changed
 	}
 
 	/// Stores a rendered PDF page and evicts pages farthest from the active document page past `MAX_DOC_PAGES`.
@@ -318,8 +338,9 @@ impl LessonPage {
 				}
 				match result {
 					Ok(snap) => {
-						page.panels.documents = snap.documents;
+						let written_over = page.panels.take_documents(snap.documents);
 						page.panels.list_file_id = snap.list_file_id;
+						page.redraw_problem_piece(&written_over, cx);
 						if page.panels.document_open() {
 							page.ensure_document_pages_loaded(cx);
 						}
@@ -329,6 +350,27 @@ impl LessonPage {
 				}
 			},
 		);
+	}
+
+	/// Reads the documents again on their own: a file can change on disk with no word of it.
+	fn read_documents_again(&mut self, cx: &mut Context<Self>) {
+		let (Some(app), Some(chat_id)) = (self.app.clone(), self.chat_id.clone()) else { return };
+		let id = chat_id.to_string();
+		self.panels._docs_load = bridge::read(cx, "lesson-docs-chat", move || app.stores.chats.get_chat(&id), move |page, read, cx| match read {
+			Ok(Some(chat)) => page.reload_documents_from(chat_id, Arc::new(chat), cx),
+			Ok(None) => eprintln!("[lesson-panels] no saved lesson {chat_id} to read documents for"),
+			Err(why) => eprintln!("[lesson-panels] could not read {chat_id} for its documents: {why}"),
+		});
+	}
+
+	/// The files of a space changed: the documents are read again once the last change of a burst is
+	/// `FILES_AT_REST` old.
+	pub(super) fn space_files_changed(&mut self, cx: &mut Context<Self>) {
+		self.panels._docs_load = cx.spawn(async move |page, cx| {
+			cx.background_executor().timer(FILES_AT_REST).await;
+			// Err only when the page is gone, and then no list is left to read.
+			let _ = page.update(cx, |page, cx| page.read_documents_again(cx));
+		});
 	}
 
 	/// Keeps which panel this lesson shows, so it is there when the lesson opens again.
@@ -357,6 +399,7 @@ impl LessonPage {
 		if self.panels.document_open() {
 			self.panels.failed_doc_pages.clear();
 			self.ensure_document_pages_loaded(cx);
+			self.read_documents_again(cx);
 		}
 		self.keep_dock(cx);
 		cx.notify();
@@ -390,6 +433,7 @@ impl LessonPage {
 		scroll::place(&self.panels.doc_scroll, px(0.));
 		self.panels.failed_doc_pages.clear();
 		self.ensure_document_pages_loaded(cx);
+		self.read_documents_again(cx);
 		self.keep_dock(cx);
 		cx.notify();
 	}
@@ -503,6 +547,7 @@ impl LessonPage {
 		}
 		self.panels.document_asked = true;
 		self.ensure_document_pages_loaded(cx);
+		self.read_documents_again(cx);
 		self.keep_dock(cx);
 		cx.notify();
 		true
@@ -562,9 +607,12 @@ impl LessonPage {
 		}
 	}
 
-	/// Test-only fixture setter for Document panel and Lesson stats checks.
+	/// Test-only fixture setter for Document panel and Lesson stats checks. The page lets go of its
+	/// app, whose own list of documents would take the place of these.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_fixture_panels(&mut self, documents: Vec<LessonDocument>, pages: HashMap<(SharedString, usize), Arc<[u8]>>, stats: LessonStatsData, cx: &mut Context<Self>) {
+		self.app = None;
+		self.panels.cancel_doc_loads();
 		self.panels.documents = documents;
 		self.panels.doc_pages = pages;
 		self.panels.stats = stats;
@@ -598,6 +646,33 @@ mod tests {
 		assert!(!panels.doc_pages.contains_key(&("doc-b".into(), 15)), "inactive document evicted first");
 		assert!(panels.doc_pages.contains_key(&("doc-a".into(), 15)), "current page retained");
 		assert!(!panels.doc_pages.contains_key(&("doc-a".into(), 1)), "distant page evicted");
+	}
+
+	#[test]
+	fn a_pdf_written_over_loses_its_kept_pages_and_the_others_keep_theirs() {
+		let doc = |id: &str, version: Option<&str>| LessonDocument {
+			id: id.to_owned().into(),
+			name: "Notes".into(),
+			path: None,
+			pdf: true,
+			pages: Some(2),
+			aspect: None,
+			version: version.map(|version| version.to_owned().into()),
+		};
+		let mut panels = LessonPanels::new();
+		assert!(panels.take_documents(vec![doc("doc-a", Some("1")), doc("doc-b", Some("1")), doc("doc-c", Some("1"))]).is_empty(), "a first list has nothing written over");
+		for id in ["doc-a", "doc-b", "doc-c"] {
+			panels.insert_doc_page((id.into(), 1), Arc::from(&[1u8][..]));
+			panels.doc_tasks.insert((id.into(), 2), Task::ready(()));
+			panels.failed_doc_pages.insert((id.into(), 3));
+		}
+
+		let written_over = panels.take_documents(vec![doc("doc-a", Some("2")), doc("doc-b", Some("1")), doc("doc-c", None)]);
+		assert_eq!(written_over, vec![SharedString::from("doc-a")], "a file that can't be read has no new pages to show");
+		let kept = |id: &'static str| (panels.doc_pages.contains_key(&(id.into(), 1)), panels.doc_tasks.contains_key(&(id.into(), 2)), panels.failed_doc_pages.contains(&(id.into(), 3)));
+		assert_eq!(kept("doc-a"), (false, false, false), "pages of the file as it was are kept");
+		assert_eq!(kept("doc-b"), (true, true, true), "an unchanged file lost its pages");
+		assert_eq!(kept("doc-c"), (false, false, false));
 	}
 
 	#[test]

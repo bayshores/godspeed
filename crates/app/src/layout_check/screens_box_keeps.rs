@@ -1,13 +1,13 @@
-//! What the writing box keeps: its files as the learner moves between pages or opens the shown
-//! chat again, a file still being read, and what comes back when a send or a review answer is
-//! refused.
+//! What the writing box keeps: its files as the learner moves between pages, opens the shown chat
+//! again or closes the window and opens it again, a file still being read, and what comes back when a
+//! send or a review answer is refused.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString, px, size};
 use gs_core::contracts::chat::ChatKind;
 use gs_json::json;
 use gs_services::turns::review::due_reviews_for;
@@ -15,15 +15,18 @@ use gs_services::turns::review::due_reviews_for;
 use super::lesson_fixture::PAGE_BYTES;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_moves::{go, new_space, writing};
-use super::{place, settle};
+use super::{HEIGHT, place, settle};
 use crate::derive::lesson_box::BoxAction;
+use crate::frame::Frame;
+use crate::headless;
 use crate::kit::ctl;
+use crate::os::menus::CloseWindow;
 use crate::pages::lesson::{Asking, Block, Failed, LessonPage, Waits};
 use crate::pages::{Place, SpacePage};
 use crate::records::lesson::PendingQuestion;
 use crate::records::lesson_questions::review_pending_question;
 use crate::records::send::NOT_SENT;
-use crate::view_state::QuestionDraft;
+use crate::view_state::{QuestionDraft, ViewStateStore};
 use crate::writing::WritingBox;
 
 /// Writes `bytes` as the file `name` beside the scratch app's settings.
@@ -98,6 +101,49 @@ fn the_files_waiting_in_a_box_are_there_when_the_learner_comes_back() {
 	go(&mut cx, window, &frame, Place::Settings);
 	go(&mut cx, window, &frame, space);
 	assert!(cx.update(|cx| ask.read(cx).has_files()), "the Ask box lost its file");
+}
+
+/// On the Mac the app runs on with its window closed. The window opened next has the words and the
+/// file of a chat the learner had left, and those of the Ask box.
+#[test]
+fn a_window_opened_again_has_what_waited_in_the_closed_ones_boxes() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let chat = Place::SavedLesson(new_chat(&app, &space_id, "Eigenvalues"));
+	let space = Place::Space { id: space_id.into(), page: SpacePage::Progress };
+	let page = file_in(&app, "page.png", PAGE_BYTES);
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let open = |cx: &mut HeadlessAppContext| {
+		let (window, frame) = headless::open(cx, size(px(1500.), px(HEIGHT)), |window, cx| {
+			let store = ViewStateStore::load(ViewStateStore::path_in(&app.paths.data));
+			cx.new(|cx| Frame::launch(app.clone(), store, false, None, window, cx))
+		});
+		settle(cx, window);
+		let ask = cx.update(|cx| frame.read(cx).ask_page().read(cx).writing().clone());
+		let lesson = writing(cx, &frame);
+		(window, frame, [(chat.clone(), lesson, "What is this step?"), (space.clone(), ask, "Explain this problem.")])
+	};
+
+	let (window, frame, boxes) = open(&mut cx);
+	for (at, writing, words) in boxes {
+		go(&mut cx, window, &frame, at);
+		cx.update(|cx| writing.update(cx, |writing, cx| writing.set_text(words.to_owned(), cx)));
+		attach(&mut cx, window, &writing, page.clone());
+	}
+	cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx)).unwrap();
+	cx.run_until_parked();
+	assert!(cx.update(|cx| cx.windows().is_empty()), "the window stayed open");
+
+	let (window, frame, boxes) = open(&mut cx);
+	for (at, writing, words) in boxes {
+		go(&mut cx, window, &frame, at.clone());
+		let (held, files) = cx.update(|cx| {
+			let writing = writing.read(cx);
+			(writing.text(cx), writing.tray().files().len())
+		});
+		assert_eq!((held.as_ref(), files), (words, 1), "the box at {at:?} lost its words or its file");
+	}
 }
 
 /// A file still being read as the learner leaves its chat is read again when they come back, and

@@ -8,10 +8,14 @@ use std::sync::Arc;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, SharedString, point, px, size};
 use gs_base::clock;
+use gs_base::events::EventKind;
+use gs_json::json;
 
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, file_mark};
 use super::lesson_views::load_arrival;
 use super::reach::{click_in_sight, show_open_problem};
+use super::screens_journey::{open_live, silent_scratch_app, wait_until};
+use super::screens_moves::new_space;
 use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, sample_pixel, settle, tab_to, views};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox};
 use crate::headless;
@@ -24,6 +28,23 @@ use crate::records::lesson_panels::LessonStatsData;
 use crate::records::lesson_sheets::{OpenProblem, ProblemPiece};
 use crate::view_state::RightTab;
 
+/// A file that leaves the space leaves the open lesson's Document panel too.
+#[test]
+fn the_document_list_is_read_again_when_the_spaces_files_change() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let file = json!({ "id": "f_test", "origin": "copied", "name": "Midterm.pdf", "path": "Midterm.pdf", "kind": "info", "contentFp": "x", "status": "ready", "addedAt": "t" });
+	app.stores.spaces.save_files(&space_id, vec![file], &[]).unwrap();
+	let chat = app.stores.chats.create_chat("Eigenvalues", Some("study"), Some(&space_id), None, &["f_test".to_owned()]).unwrap()["id"].str_or_empty().to_owned();
+	let (mut cx, window, frame) = open_live(app.clone(), 880., Place::SavedLesson(chat.into()));
+	let listed = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).lesson().read(cx).panels.documents.len());
+	wait_until(&mut cx, window, "the lesson's document", |cx| listed(cx) == 1);
+
+	app.stores.spaces.save_files(&space_id, vec![], &[]).unwrap();
+	app.events.emit(EventKind::SpacesChanged, json!({}));
+	wait_until(&mut cx, window, "the document list to be read again", |cx| listed(cx) == 0);
+}
+
 fn sample_documents() -> Vec<LessonDocument> {
 	vec![
 		LessonDocument {
@@ -33,6 +54,7 @@ fn sample_documents() -> Vec<LessonDocument> {
 			pdf: true,
 			pages: Some(3),
 			aspect: Some(1200. / 640.),
+			version: None,
 		},
 		LessonDocument {
 			id: SharedString::from("f_hw"),
@@ -41,6 +63,7 @@ fn sample_documents() -> Vec<LessonDocument> {
 			pdf: true,
 			pages: Some(2),
 			aspect: Some(1200. / 640.),
+			version: None,
 		},
 	]
 }
@@ -408,6 +431,7 @@ fn homework_pdf_problem_beside_the_doc_panel_renders_cleanly() {
 		pdf: true,
 		pages: Some(2),
 		aspect: Some(612.0 / 792.0),
+		version: None,
 	}];
 	let pages = HashMap::from([
 		((SharedString::from("f_hw_portrait"), 1), full_arc.clone()),
@@ -463,6 +487,7 @@ fn homework_pdf_problem_beside_the_doc_panel_renders_cleanly() {
 		pdf: true,
 		pages: Some(2),
 		aspect: Some(612.0 / 792.0),
+		version: None,
 	}];
 	let pages_d = HashMap::from([
 		((SharedString::from("f_hw_portrait"), 1), full_arc.clone()),

@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
 use flate2::read::GzDecoder;
+use gs_base::child_env::own_appimage_path;
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
 use tar::Archive;
 
@@ -245,13 +246,16 @@ pub(crate) fn install_verified(version: &str, bytes: &[u8], restart: bool, exe: 
 	#[cfg(target_os = "windows")]
 	let installed = install_windows(version, bytes, restart);
 	#[cfg(target_os = "linux")]
-	let installed = install_linux(version, bytes);
+	let installed = exe.map_err(str::to_owned).and_then(|exe| install_linux(version, bytes, exe));
 	#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 	let installed = {
 		let _ = (version, bytes);
 		Err("updates are not supported on this platform".to_owned())
 	};
-	start_after_install(installed, restart, cfg!(windows), || start_app(&app_to_start(exe?, gs_base::config::env_path("APPIMAGE"))))
+	start_after_install(installed, restart, cfg!(windows), || {
+		let exe = exe?;
+		start_app(&app_to_start(exe, own_appimage_path("APPIMAGE", exe)))
+	})
 }
 
 /// Runs `start` when the learner asked for a restart, and returns `installed`. After an install
@@ -403,11 +407,11 @@ fn install_windows(version: &str, bytes: &[u8], restart: bool) -> Result<(), Str
 }
 
 #[cfg(target_os = "linux")]
-fn install_linux(version: &str, bytes: &[u8]) -> Result<(), String> {
+fn install_linux(version: &str, bytes: &[u8], exe: &Path) -> Result<(), String> {
 	use std::os::unix::fs::PermissionsExt;
 
-	let Some(appimage) = gs_base::config::env_path("APPIMAGE") else {
-		if super::verify::installed_from_deb() {
+	let Some(appimage) = own_appimage_path("APPIMAGE", exe) else {
+		if super::verify::installed_from_deb(exe) {
 			return install_deb(version, bytes);
 		}
 		return Err("the app runs neither from an AppImage nor from the .deb".to_owned());

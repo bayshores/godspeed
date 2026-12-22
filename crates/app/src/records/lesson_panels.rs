@@ -121,6 +121,7 @@ pub(crate) async fn read_documents_from(app: &Arc<gs_services::App>, chat: Arc<J
 			pdf: d["pdf"].truthy(),
 			pages: d["pages"].as_f64().map(|n| n as usize),
 			aspect: d["aspect"].as_f64().map(|n| n as f32),
+			version: d["version"].opt_shared(),
 		})
 		.collect();
 	let list_file_id = docs_json["listFileId"].as_str().map(|s| SharedString::from(s.to_owned()));

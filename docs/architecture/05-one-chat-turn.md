@@ -10,7 +10,7 @@
 6. The turn's events stream to the page that watches it (`ui_stream`, `attach_turn`): each piece of the reply as it is written, at most every 100 ms.
 7. At turn end, `persist_turn` saves reply and `append_turn_usage` logs usage.
 8. `trigger_extraction` runs only when `extracts_facts` holds on the saved record (every non-chat lesson kind except practice, and any `ChatKind::Chat` session with a plan or a posed `quiz` or `explain` check), then checks coverage and starts background extraction if enough teacher prose is uncovered (§6).
-9. `finish_turn` runs last, on every path, applying any parked dismissal, saving the learner's lines the turn left out and releasing the registry entry atomically so it never stays locked. Quitting godspeed saves the dismissal and such lines too without waiting for the reply (`save_before_quit`), and a reply that still ends does not save them twice. A reply that ends with a question, a Stop or an error leaves such lines on Claude Code and Antigravity; a line saved while a question waits is a side question, so the question stays open. The next turn's input carries them.
+9. `finish_turn` runs last, on every path, applying any parked dismissal, saving the learner's lines the turn left out and releasing the registry entry atomically so it never stays locked. Quitting godspeed saves the dismissal and such lines too without waiting for the reply (`save_before_quit`), and a reply that still ends does not save them twice. A reply that ends with a question, a Stop or an error leaves such lines on Claude Code and Antigravity, and on Codex a question leaves the lines no step came after; a line saved while a question waits is a side question, so the question stays open. The next turn's input carries them.
 
 ### The agent session
 
@@ -112,7 +112,7 @@ A learner message carries up to 5 pictures and PDFs: a lesson-box message (side 
 | PDFs | saved in `data/chats/<id>/`, with a short note in message giving path; 30 MB each |
 | Code | `core::messages::attachments`, `services::turns::attachments`, `crates/app/src/writing/attachments.rs` (button, tray, paste, drop) |
 
-An answer's files go into the question call's tool result (`new_answer_result`), so the agent gets them like a message's. Files waiting in a lesson's box stay in memory per lesson until sent: leaving the lesson keeps them, closing the app drops them, and they are never written to disk.
+An answer's files go into the question call's tool result (`new_answer_result`), so the agent gets them like a message's. Files waiting in a lesson's box stay in memory per lesson until sent: leaving the lesson keeps them, and so does closing the window on a Mac, where the app runs on (`crates/app/src/frame/kept_files.rs`). Quitting the app drops them, and they are never written to disk.
 
 ### Space and date context
 

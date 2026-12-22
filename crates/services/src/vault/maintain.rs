@@ -9,9 +9,9 @@ use gs_core::spaces::today_note::local_day;
 use gs_core::vault::note_record::NoteState;
 use gs_json::{Json, json};
 
-use super::record::{WAS_KEPT, follow_folders, mark_found, mark_removed, state_of};
+use super::record::{follow_folders, is_handed_over_at, mark_found, mark_handed_over, mark_removed, state_of};
 use super::waiting::without_refs;
-use super::write::{hand_over, is_icloud_placeholder, picked_vault, write_vault_note};
+use super::write::{hand_over, is_icloud_placeholder, picked_vault, text_to_change, write_vault_note};
 use super::{log, notes_changed, reread, rescan, with_reader};
 use crate::App;
 
@@ -94,7 +94,8 @@ fn follow_files(app: &App) -> Result<bool, String> {
 }
 
 /// A note with `godspeed: keep` whose file name is the name of exactly one topic gets that
-/// topic's id in place of `keep`. Any other note stays for the teacher to match.
+/// topic's id in place of `keep`. Any other note stays for the teacher to match. The record is saved
+/// first: a note with the topic's id that no record calls the learner's would count as godspeed's.
 fn take_over_kept(app: &App) -> Result<bool, String> {
 	let Some(vault) = super::setup::setting(app)?.path else { return Ok(false) };
 	let kept = with_reader(app, |r| r.kept_paths().into_iter().filter_map(|p| Some((p.to_owned(), r.note(p)?.name.to_lowercase()))).collect::<Vec<_>>()).map_err(|e| e.message())?;
@@ -107,28 +108,39 @@ fn take_over_kept(app: &App) -> Result<bool, String> {
 		let snapshot = app.stores.graphs.read_topics(Some(space_id))?.unwrap_or(Json::Null);
 		topics.extend(snapshot["topics"].items().iter().map(|t| (t["id"].str_or_empty().to_owned(), t["name"].str_or_empty().to_lowercase(), space_id.to_owned())));
 	}
-	let known = app.stores.vault_notes.read();
 	let mut changed = false;
 	for (path, name) in kept {
 		let mut matches = topics.iter().filter(|(_, topic_name, _)| *topic_name == name);
 		let (Some((topic, _, space_id)), None) = (matches.next(), matches.next()) else { continue };
-		if known["notes"][topic.as_str()]["path"].as_str().is_some() {
-			continue;
+		let before = app.stores.vault_notes.read()["notes"][topic.as_str()].clone();
+		// A check that was cut off left the note recorded with `keep` still in it.
+		let recorded = is_handed_over_at(&before, &path);
+		if !recorded {
+			if before["path"].as_str().is_some() {
+				continue;
+			}
+			// A note that cannot be changed is refused before it is recorded.
+			if let Err(why) = text_to_change(Path::new(&vault), &path) {
+				log("note not taken over", &why);
+				continue;
+			}
+			app.stores.vault_notes.update(|rec| mark_handed_over(rec, topic, space_id, &path))?;
 		}
 		if let Err(why) = hand_over(Path::new(&vault), &path, topic) {
 			log("note not taken over", &why);
+			if !recorded {
+				app.stores.vault_notes.update(|rec| {
+					let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
+					if before.is_null() {
+						notes.remove(topic);
+					} else {
+						notes.insert(topic, before);
+					}
+					Ok(())
+				})?;
+			}
 			continue;
 		}
-		app.stores.vault_notes.update(|rec| {
-			let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
-			// A request that waited for the vault stays, and is written next.
-			let mut note = notes.get(topic).cloned().unwrap_or_else(|| json!({}));
-			let fields = note.as_obj_mut().ok_or("vault-notes.json has a note that is not an object.")?;
-			fields.extend([("spaceId", Json::from(space_id)), ("path", Json::from(&path)), ("state", Json::from(NoteState::Kept.as_str())), ("keys", json!({})), ("sections", json!({})), ("kinds", json!([]))]);
-			fields.remove(WAS_KEPT);
-			notes.insert(topic, note);
-			Ok(())
-		})?;
 		let _ = reread(app, &path);
 		changed = true;
 	}
@@ -217,6 +229,33 @@ mod tests {
 		assert_eq!((record["notes"]["t1"]["state"].as_str(), record["notes"]["t1"]["path"].as_str()), (Some("kept"), Some("Notes/Binary search.md")));
 	}
 
+	#[cfg(unix)]
+	#[test]
+	fn a_keep_note_keeps_its_body_when_its_record_could_not_be_saved() {
+		use crate::app::test_support::set_writable;
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let mine = "---\ngodspeed: keep\n---\nMy own words.\n";
+		fx.write("Mine/Binary search.md", mine);
+		set_writable(&fx.app.paths.data, false);
+		minute_check(&fx.app);
+		set_writable(&fx.app.paths.data, true);
+		assert_eq!(fx.read("Mine/Binary search.md"), mine);
+		minute_check(&fx.app);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Teacher words.", "recall": "Why halve?" }))).unwrap();
+		let text = fx.read("Mine/Binary search.md");
+		assert!(text.contains("godspeed: t1") && text.ends_with("---\nMy own words.\n"), "{text}");
+	}
+
+	#[test]
+	fn a_check_cut_off_before_the_id_was_written_is_finished_by_the_next() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		fx.write("Mine/Binary search.md", "---\ngodspeed: keep\n---\nMy own words.\n");
+		fx.app.stores.vault_notes.update(|rec| mark_handed_over(rec, "t1", &fx.space_id, "Mine/Binary search.md")).unwrap();
+		minute_check(&fx.app);
+		assert!(fx.read("Mine/Binary search.md").contains("godspeed: t1"));
+		assert_eq!(fx.app.stores.vault_notes.read()["notes"]["t1"]["state"].as_str(), Some("kept"));
+	}
+
 	#[test]
 	fn a_keep_note_whose_name_two_topics_share_is_left_alone() {
 		let fx = Fixture::new(&[("t1", "Sets"), ("t2", "Sets")]);
@@ -298,6 +337,7 @@ mod tests {
 		minute_check(&fx.app);
 		assert_eq!(std::fs::read(&file).unwrap(), bytes);
 		assert!(fx.read("Pigeonhole.md").contains("godspeed: t2"));
+		assert!(fx.app.stores.vault_notes.read()["notes"]["t1"].is_null(), "a note that was not taken over is not recorded");
 		let why = write_vault_note(&fx.app, &fx.request("t1", json!({ "covered_by": "Binary search.md" }))).unwrap_err();
 		assert!(why.contains("UTF-8"), "{why}");
 		assert_eq!(std::fs::read(&file).unwrap(), bytes);

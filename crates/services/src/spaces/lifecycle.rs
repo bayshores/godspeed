@@ -30,8 +30,9 @@ const IMPORT_WIND_DOWN_MS: i64 = 10_000;
 
 /// `patch` may hold `name`, `description`, `closed`, `signature` (null clears it), `icon`,
 /// `color`, `tint` (a free color, `{ hue, chroma, lightness }` in Oklch; null takes it away, and
-/// a `color` alone does too), `rules`, `replies` (`Replies`) and `fits` (null takes the offer to
-/// move its chat away). A closed space that opens again goes on reading the files it left waiting.
+/// a `color` alone does too), `rules` (the whole list), `addRules` and `removeRules` (changes to
+/// the saved one), `replies` (`Replies`) and `fits` (null takes the offer to move its chat away). A
+/// closed space that opens again goes on reading the files it left waiting.
 pub fn update_space(app: &Arc<App>, id: &str, patch: &Json) -> SpaceOutcome<Json> {
 	let Some(before) = app.stores.spaces.get_space(id) else {
 		return no_space();

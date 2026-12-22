@@ -21,6 +21,14 @@ pub(crate) fn plugin_dir(app: &App, id: &str) -> PathBuf {
 	plugins_root(app).join(id)
 }
 
+/// What the name of a plugin's old folder starts with while an update puts the new one in its
+/// place; the plugin's id follows. The dot keeps it out of the list.
+pub(crate) const REPLACED_PREFIX: &str = ".replaced-";
+
+pub(crate) fn replaced_dir(app: &App, id: &str) -> PathBuf {
+	plugins_root(app).join(format!("{REPLACED_PREFIX}{id}"))
+}
+
 /// The app-file lock name that covers one plugin's folder.
 pub(crate) fn plugin_lock(id: &str) -> String {
 	format!("plugins/{id}")
@@ -100,6 +108,11 @@ pub fn remove_plugin(app: &App, id: &str) -> Outcome<()> {
 		let dir = plugin_dir(app, id);
 		if !dir.is_dir() {
 			return refuse(NO_SUCH_PLUGIN);
+		}
+		// First what an update could not delete, or the next start would put the plugin back from it.
+		let old = replaced_dir(app, id);
+		if old.exists() {
+			std::fs::remove_dir_all(&old).map_err(|e| e.to_string())?;
 		}
 		std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
 	}

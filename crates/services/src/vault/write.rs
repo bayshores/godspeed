@@ -19,7 +19,7 @@ use gs_core::vault::note_tool::{LINKS_MAX, MISTAKE_KIND_MAX, MISTAKE_TEXT_MAX, R
 use gs_core::vault::sections::{Kind, Sections};
 use gs_json::{Json, json};
 
-use super::record::{WAS_KEPT, mark_file_gone, mark_removed, space_folder, state_at};
+use super::record::{WAS_KEPT, is_handed_over_at, mark_file_gone, mark_handed_over, mark_removed, space_folder, state_at, state_of};
 use super::source::source_for;
 use super::topic_data::{TopicFacts, space_topics};
 use super::waiting::{joined, without_refs};
@@ -271,6 +271,45 @@ fn keep_waiting(rec: &mut Json, req: &Request, args: &Json, refused: Option<&str
 	Ok(())
 }
 
+/// The learner deleted the note, and nothing here brings it back.
+fn stays_removed(note: &Json, req: &Request, seen: &Seen) -> bool {
+	state_of(note) == Some(NoteState::Removed) && !req.asked && seen.found.is_none()
+}
+
+/// Where the topic's note is now, when it has one.
+fn current_path(note: &Json, vault: &Path, seen: &Seen) -> Option<String> {
+	seen.found.clone().or_else(|| note["path"].as_str().filter(|path| vault.join(path).is_file()).map(str::to_owned))
+}
+
+/// Matches the topic with the learner's note at `covered`. Their own is only linked. One they handed
+/// over is recorded as theirs before anything is written to it, and None says that `place` writes it.
+fn cover(app: &App, vault: &Path, req: &Request, covered: &str, topic: &TopicFacts, seen: &Seen) -> Result<Option<Outcome>, String> {
+	let handed_over = seen.covered == Some(Covered::Kept);
+	if handed_over {
+		// A note that cannot be changed is refused before it is recorded.
+		text_to_change(vault, covered)?;
+	}
+	app.stores.vault_notes.update(|rec| {
+		let existing = &rec["notes"][req.topic_id.as_str()];
+		if stays_removed(existing, req, seen) {
+			return Ok(Some(Outcome::Refused(REMOVED.to_owned())));
+		}
+		// An earlier write that failed left the note recorded with `keep` still in it.
+		if handed_over && seen.found.is_none() && is_handed_over_at(existing, covered) {
+			return Ok(None);
+		}
+		if current_path(existing, vault, seen).is_some() {
+			return Ok(Some(Outcome::Refused("This topic already has a note, so it cannot be marked as covered.".to_owned())));
+		}
+		if handed_over {
+			mark_handed_over(rec, &req.topic_id, &req.space_id, covered)?;
+			return Ok(None);
+		}
+		save_note(rec, req, covered, NoteState::Yours, None, None);
+		Ok(Some(Outcome::Done(answer("linked", covered, topic, &[]))))
+	})
+}
+
 #[expect(clippy::too_many_arguments, reason = "the one caller holds each of these apart, and a struct made only to carry them would be a type with one use")]
 fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &str, topic: &TopicFacts, source: Option<Source>, seen: Seen) -> Result<Outcome, String> {
 	for link in &req.links {
@@ -299,56 +338,48 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 		source,
 		words: req.words.clone(),
 	};
+	if let Some(covered) = &req.covered_by
+		&& let Some(outcome) = cover(app, vault, req, covered, topic, &seen)?
+	{
+		return Ok(outcome);
+	}
 	app.stores.vault_notes.update(|rec| {
 		let existing = rec["notes"][req.topic_id.as_str()].clone();
-		let state = NoteState::parse(existing["state"].str_or_empty()).unwrap_or(NoteState::Active);
-		if state == NoteState::Removed && !req.asked && seen.found.is_none() {
+		if stays_removed(&existing, req, &seen) {
 			return Ok(Outcome::Refused(REMOVED.to_owned()));
 		}
-		let recorded = existing["path"].as_str().map(str::to_owned);
-		let mut current = seen.found.clone().or_else(|| recorded.clone().filter(|p| vault.join(p).is_file()));
-		let mut handed = false;
-		if let Some(covered) = &req.covered_by {
-			if current.is_some() {
-				return Ok(Outcome::Refused("This topic already has a note, so it cannot be marked as covered.".to_owned()));
-			}
-			if seen.covered == Some(Covered::Kept) {
-				hand_over(vault, covered, &req.topic_id)?;
-				(current, handed) = (Some(covered.clone()), true);
-			} else {
-				save_note(rec, req, covered, NoteState::Yours, None, None);
-				return Ok(Outcome::Done(answer("linked", covered, topic, &[])));
-			}
-		}
-		let Some(rel) = current else {
-			if let Some(gone) = recorded {
+		let Some(rel) = current_path(&existing, vault, &seen) else {
+			if let Some(gone) = existing["path"].as_str() {
 				let note = rec.get_mut("notes").and_then(|n| n.get_mut(&req.topic_id)).ok_or("vault-notes.json lost the note.")?;
 				if !req.asked {
-					if is_icloud_placeholder(vault, &gone) {
+					if is_icloud_placeholder(vault, gone) {
 						return Ok(Outcome::Waits);
 					}
 					if seen.capped {
 						return Ok(Outcome::Refused(OUT_OF_SIGHT.to_owned()));
 					}
-					if vault.join(&gone).parent().is_some_and(Path::is_dir) {
+					if vault.join(gone).parent().is_some_and(Path::is_dir) {
 						mark_removed(note)?;
 						return Ok(Outcome::Refused(REMOVED.to_owned()));
 					}
 				}
 				// The new note is godspeed's. The one before it may be the learner's and turn up again.
-				mark_file_gone(note, state)?;
+				mark_file_gone(note, state_of(&existing).unwrap_or(NoteState::Active))?;
 			}
 			return create(rec, vault, req, &data, topic, seen).map(Outcome::Done);
 		};
 		let text = fsx::read_text(&vault.join(&rel)).map_err(|e| format!("The note {rel} could not be read: {e}"))?;
-		if Doc::parse(&text).owner().is_none() {
+		let Some(owner) = Doc::parse(&text).owner() else {
 			save_note(rec, req, &rel, NoteState::Yours, None, Some(&text));
 			return Ok(Outcome::Done(answer("linked", &rel, topic, &[])));
-		}
+		};
 		let text = text_to_change(vault, &rel)?;
 		let last = written_of(&existing);
-		let kept = handed || state_at(&existing, &rel, &text) == NoteState::Kept;
-		let merged = if kept { note_file::merge_handed_over(&text, &data, &last) } else { note_file::merge(&text, &data, &last) }.ok_or("The note has no godspeed key.")?;
+		let kept = state_at(&existing, &rel, &text) == NoteState::Kept;
+		let mut merged = if kept { note_file::merge_handed_over(&text, &data, &last) } else { note_file::merge(&text, &data, &last) }.ok_or("The note has no godspeed key.")?;
+		if kept && owner == Owner::Keep {
+			merged.text = with_topic(&merged.text, &req.topic_id);
+		}
 		let new_state = if kept { NoteState::Kept } else { NoteState::Active };
 		write_file(vault, &rel, &text, &merged)?;
 		save_note(rec, req, &rel, new_state, Some(&merged), Some(&merged.text));
@@ -360,16 +391,22 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 
 /// The text of a note that is about to be written back. In any encoding but UTF-8 its accented
 /// letters would be lost for good, so such a note is refused.
-fn text_to_change(vault: &Path, rel: &str) -> Result<String, String> {
+pub(super) fn text_to_change(vault: &Path, rel: &str) -> Result<String, String> {
 	let bytes = std::fs::read(vault.join(rel)).map_err(|e| format!("The note {rel} could not be read: {e}"))?;
 	String::from_utf8(bytes).map_err(|_| format!("The note {rel} is not saved as UTF-8, so godspeed does not change it. The learner can save it as UTF-8 in their editor."))
 }
 
+/// The note's text with the topic's id in place of `keep`.
+fn with_topic(text: &str, topic_id: &str) -> String {
+	let mut doc = Doc::parse(text);
+	doc.set_block(OWNER_KEY, &scalar_block(OWNER_KEY, topic_id));
+	doc.render()
+}
+
 /// A note handed over with `godspeed: keep` gets the topic's id in place of `keep`.
 pub(super) fn hand_over(vault: &Path, rel: &str, topic_id: &str) -> Result<(), String> {
-	let mut doc = Doc::parse(&text_to_change(vault, rel)?);
-	doc.set_block(OWNER_KEY, &scalar_block(OWNER_KEY, topic_id));
-	fsx::write_text_over(&vault.join(rel), &doc.render()).map_err(|e| io_failure(&e))
+	let text = with_topic(&text_to_change(vault, rel)?, topic_id);
+	fsx::write_text_over(&vault.join(rel), &text).map_err(|e| io_failure(&e))
 }
 
 /// File names of the notes godspeed recorded, for `links` to the notes of the same lesson.
@@ -651,6 +688,39 @@ mod tests {
 		let text = fx.read("Mine/Halving.md");
 		assert!(text.contains("godspeed: t1") && !text.contains("godspeed: keep") && text.contains("My own words."), "{text}");
 		assert_eq!(fx.app.stores.vault_notes.read()["notes"]["t1"]["state"].as_str(), Some("kept"));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_covered_keep_note_is_not_touched_while_its_record_cannot_be_saved() {
+		use crate::app::test_support::set_writable;
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let mine = "---\ngodspeed: keep\n---\nMy own words.\n";
+		fx.write("Mine/Halving.md", mine);
+		set_writable(&fx.app.paths.data, false);
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "covered_by": "Mine/Halving.md" })));
+		set_writable(&fx.app.paths.data, true);
+		assert!(answer.is_err(), "{answer:?}");
+		assert_eq!(fx.read("Mine/Halving.md"), mine);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_covered_keep_note_the_disk_refused_is_still_the_learners_after_try_again() {
+		use crate::app::test_support::set_writable;
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let mine = "---\ngodspeed: keep\n---\nMy own words.\n";
+		fx.write("Mine/Halving.md", mine);
+		set_writable(&fx.vault.join("Mine"), false);
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "covered_by": "Mine/Halving.md" }))).unwrap();
+		set_writable(&fx.vault.join("Mine"), true);
+		assert_eq!(answer["status"].as_str(), Some("waiting"));
+		assert_eq!(fx.read("Mine/Halving.md"), mine);
+		assert_eq!(super::super::retry_vault(&fx.app).unwrap().waiting, None);
+		assert!(fx.read("Mine/Halving.md").contains("godspeed: t1\n"));
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Teacher words." }))).unwrap();
+		let text = fx.read("Mine/Halving.md");
+		assert!(text.contains("confidence:") && text.ends_with("---\nMy own words.\n"), "{text}");
 	}
 
 	#[test]

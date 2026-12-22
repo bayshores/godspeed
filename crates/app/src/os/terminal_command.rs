@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gs_base::config::env_path;
+use gs_base::child_env::own_appimage_path;
 use gs_core::spaces::agent_folder::short_folder;
 
 use crate::updater::verify::installed_from_deb;
@@ -30,7 +30,7 @@ pub(crate) enum CommandState {
 /// their terminal searches for a command, `:` between them, when that is known.
 pub(crate) fn state(home: &Path, searched: Option<&str>) -> CommandState {
 	match program() {
-		Some(program) if cfg!(unix) => state_of(&program, home, installed_from_deb(), searched),
+		Some(program) if cfg!(unix) => state_of(&program, home, installed_from_deb(&program), searched),
 		_ => CommandState::Unavailable,
 	}
 }
@@ -46,7 +46,8 @@ pub(crate) fn install(home: &Path, searched: Option<&str>) -> Result<CommandStat
 /// a mount that goes away), else this program. None in a build run from the repo.
 fn program() -> Option<PathBuf> {
 	crate::start::packaged_resources()?;
-	env_path("APPIMAGE").or_else(|| std::env::current_exe().ok()).and_then(|program| gs_base::fsx::real_path(&program))
+	let exe = std::env::current_exe().ok()?;
+	gs_base::fsx::real_path(&own_appimage_path("APPIMAGE", &exe).unwrap_or(exe))
 }
 
 fn link_dir(home: &Path) -> PathBuf {

@@ -141,6 +141,7 @@ impl Frame {
 			self.go_start(cx);
 		}
 		self.forget_removed(deleted, cx);
+		self.forget_return(|frame, place, cx| frame.page_space(place, cx) == Some(&space_id), cx);
 		self.drop_lesson_drafts(lesson_ids, cx);
 		self.drop_space_views(&space_id);
 		// After the window left the page: leaving a mock sends its open answer once more.

@@ -102,15 +102,22 @@ pub(crate) fn open_external_url(url: &str) -> Result<(), String> {
 	launch_url(trimmed)
 }
 
-/// Formats Explorer's `/select,"<path>"` raw argument so paths containing spaces are quoted after
-/// the `/select,` switch rather than around it. Rejects embedded double quotes.
+/// `path` in double quotes, as a raw argument for Explorer, which splits an unquoted path at a
+/// comma. Rejects embedded double quotes.
 #[cfg(any(test, target_os = "windows"))]
-fn explorer_select_arg(path: &Path) -> Result<String, String> {
+fn explorer_path_arg(path: &Path) -> Result<String, String> {
 	let raw = path.to_string_lossy();
 	if raw.contains('"') {
-		return Err("Couldn't reveal file: path contains a double quote.".to_owned());
+		return Err("File Explorer can't open a path with a double quote in it.".to_owned());
 	}
-	Ok(format!("/select,\"{raw}\""))
+	Ok(format!("\"{raw}\""))
+}
+
+/// Formats Explorer's `/select,"<path>"` raw argument so paths containing spaces are quoted after
+/// the `/select,` switch rather than around it.
+#[cfg(any(test, target_os = "windows"))]
+fn explorer_select_arg(path: &Path) -> Result<String, String> {
+	Ok(format!("/select,{}", explorer_path_arg(path)?))
 }
 
 fn reveal_existing(path: &Path) -> Result<(), String> {
@@ -132,7 +139,11 @@ fn launch_target(path: &Path) -> Result<(), String> {
 	#[cfg(target_os = "macos")]
 	let spawned = start(Command::new("open").arg(path));
 	#[cfg(target_os = "windows")]
-	let spawned = start(Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(path));
+	let spawned = {
+		use std::os::windows::process::CommandExt as _;
+		// Not `rundll32` as for a link: it loses the letters the system's own code page lacks.
+		start(Command::new("explorer").raw_arg(explorer_path_arg(path)?))
+	};
 	#[cfg(all(unix, not(target_os = "macos")))]
 	let spawned = start(Command::new("xdg-open").arg(path));
 	spawned.map_err(|err| format!("Couldn't open path: {err}"))
@@ -248,6 +259,25 @@ mod tests {
 		gs_base::fsx::write_text_atomic(&note, "echo hi").unwrap();
 		assert_eq!(open_path(note.to_str().unwrap()), Ok(()));
 		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[cfg(target_os = "windows")]
+	#[test]
+	fn a_folder_named_in_any_letters_is_opened_by_explorer() {
+		let dir = std::env::temp_dir().join(format!("gs-app-open-\u{7dda}\u{5f62}, {}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let real = gs_base::fsx::real_path(&dir).unwrap();
+		let opened = open_path(dir.to_str().unwrap());
+		let _ = std::fs::remove_dir_all(&dir);
+		assert_eq!(opened, Ok(()));
+		let line = format!("\"explorer\" \"{}\"", real.display());
+		assert!(started().contains(&line), "{line} is not in {:?}", started());
+	}
+
+	#[test]
+	fn explorer_path_arg_keeps_every_letter_and_quotes_commas_and_spaces() {
+		assert_eq!(explorer_path_arg(Path::new("C:\\\u{7dda}\u{5f62}\\week 1, 2.pdf")).unwrap(), "\"C:\\\u{7dda}\u{5f62}\\week 1, 2.pdf\"");
+		assert!(explorer_path_arg(Path::new(r#"C:\bad"file.pdf"#)).is_err());
 	}
 
 	#[test]

@@ -65,10 +65,11 @@ impl Runner {
 	}
 }
 
-/// The target the list is on, and whether it shows the targets instead.
-#[derive(Clone, Copy, Default, PartialEq)]
+/// The target the list is on, by its id since its place can change while the list is open, and
+/// whether the list shows the targets instead.
+#[derive(Clone, Default, PartialEq)]
 struct View {
-	target: usize,
+	target: SharedString,
 	choosing: bool,
 }
 
@@ -87,7 +88,7 @@ impl Aimed {
 	}
 
 	fn view(&self) -> View {
-		*self.change.words()
+		self.change.words().clone()
 	}
 }
 
@@ -97,13 +98,15 @@ enum Pick {
 	/// Show the targets.
 	Choose,
 	/// Show this target's rows.
-	Aim(usize),
+	Aim(SharedString),
 	Run(Run),
 }
 
-/// One row of the list as it stands: its square (a space's color), words, end and press.
+/// One row of the list as it stands: the name it is drawn under, what it does and to what (its
+/// `id`, the same wherever the row stands), its square (a space's color), words, end and press.
 struct Row {
 	thing: String,
+	id: SharedString,
 	square: Option<usize>,
 	words: SharedString,
 	end: Option<MenuEnd>,
@@ -125,29 +128,31 @@ struct Aims {
 	chat: Option<ChatFact>,
 }
 
-fn shown(aims: &Aims, view: View) -> Shown {
+fn shown(aims: &Aims, view: &View) -> Shown {
 	let list = &aims.list;
-	let at = view.target.min(list.len().saturating_sub(1));
+	let at = list.iter().position(|target| target.id() == view.target).unwrap_or(0);
 	if view.choosing {
 		let rows = list
 			.iter()
 			.enumerate()
 			.map(|(index, target)| Row {
 				thing: format!("target-{index}"),
+				id: target.id(),
 				square: target.square,
 				words: target.name.clone(),
 				end: Some(if index == at { MenuEnd::Picked } else { MenuEnd::Deeper }),
-				pick: Pick::Aim(index),
+				pick: Pick::Aim(target.id()),
 			})
 			.collect();
 		return Shown { head: None, rows, choosing: true };
 	}
 	let Some(target) = list.get(at) else { return Shown { head: None, rows: Vec::new(), choosing: false } };
-	let head = (list.len() > 1).then(|| Row { thing: "target".into(), square: target.square, words: target.name.clone(), end: None, pick: Pick::Choose });
+	let head = (list.len() > 1).then(|| Row { thing: "target".into(), id: "target".into(), square: target.square, words: target.name.clone(), end: None, pick: Pick::Choose });
+	let id = target.id();
 	let rows = actions(target, &aims.facts, aims.chat.as_ref())
 		.into_iter()
 		.enumerate()
-		.map(|(index, action)| Row { thing: format!("row-{index}"), square: None, words: action.words, end: None, pick: Pick::Run(action.run) })
+		.map(|(index, action)| Row { thing: format!("row-{index}"), id: format!("{id}:{}", action.words).into(), square: None, words: action.words, end: None, pick: Pick::Run(action.run) })
 		.collect();
 	Shown { head, rows, choosing: false }
 }
@@ -185,7 +190,7 @@ fn press(pick: Pick, held: &Held, window: &mut Window, cx: &mut App) {
 	let way = if next.choosing { -1. } else { 1. };
 	held.aimed.update(cx, |aimed, cx| {
 		let now = seconds_since(aimed.epoch, cx);
-		aimed.change.go(next, way, (cx.reduce_motion(), Pace::Zen), now, move |left| *left == next);
+		aimed.change.go(next.clone(), way, (cx.reduce_motion(), Pace::Zen), now, move |left| *left == next);
 	});
 	held.cursor.update(cx, |cursor, _| {
 		cursor.lit = None;
@@ -204,7 +209,7 @@ struct Layers<'a> {
 }
 
 /// The list as `view` shows it. `tail` ends every name in a leaving copy, so no name is drawn twice.
-fn layer(layers: &Layers<'_>, view: View, tail: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+fn layer(layers: &Layers<'_>, view: &View, tail: &str, window: &mut Window, cx: &mut App) -> AnyElement {
 	let Layers { aims, page, name, held, host } = *layers;
 	let now = shown(aims, view);
 	let item = |row: Row| {
@@ -240,10 +245,10 @@ fn sliding(layers: &Layers<'_>, aimed: &Entity<Aimed>, window: &mut Window, cx: 
 	let lists = drawn.into_iter().enumerate().map(|(at, list)| {
 		let shown = div().w_full().opacity(list.opacity);
 		if at < last {
-			let body = layer(layers, list.words, &format!("-was{}", list.change), window, cx);
+			let body = layer(layers, &list.words, &format!("-was{}", list.change), window, cx);
 			inert(shown.absolute().top_0().left(px(list.shift))).child(body).into_any_element()
 		} else {
-			let body = layer(layers, list.words, "", window, cx);
+			let body = layer(layers, &list.words, "", window, cx);
 			shown.relative().left(px(list.shift)).child(body).into_any_element()
 		}
 	});
@@ -287,7 +292,7 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 				return;
 			}
 			let view = aimed.read(cx).view();
-			let now = shown(&aims, view);
+			let now = shown(&aims, &view);
 			let rows: Vec<Pick> = now.head.iter().chain(&now.rows).map(|row| row.pick.clone()).collect();
 			let key = event.keystroke.key.as_str();
 			let lit = cursor.read(cx).lit;
@@ -328,6 +333,14 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 			if cursor.read(cx).open_gen != phase.open_gen {
 				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
 			}
+			// A list just opened, or one whose target is gone, goes to the first target and stays on it.
+			let view = aimed.read(cx).view();
+			if let Some(first) = aims.list.first().filter(|_| aims.list.iter().all(|target| target.id() != view.target)) {
+				let target = first.id();
+				aimed.update(cx, |aimed, _| aimed.change.renew(View { target, ..view }));
+			}
+			let now = shown(&aims, &aimed.read(cx).view());
+			menu::follow_rows(&name, &cursor, now.head.iter().chain(&now.rows).map(|row| row.id.clone()).collect(), window, cx);
 			let held = Rc::new(Held { aimed: aimed.clone(), cursor: cursor.clone(), control: control.clone(), parent, runner: runner.clone() });
 			let step: OnCancel = Rc::new({
 				let held = held.clone();

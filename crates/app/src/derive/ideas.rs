@@ -125,6 +125,19 @@ pub(crate) struct Target {
 }
 
 impl Target {
+	/// Which thing it is, whatever its place in the list. A chat's own things go by their names.
+	pub(crate) fn id(&self) -> SharedString {
+		let (kind, id) = match &self.aim {
+			Aim::Chat => ("chat", &self.name),
+			Aim::Step => ("step", &self.name),
+			Aim::Problem(_) => ("problem", &self.name),
+			Aim::Deadline { id, .. } => ("deadline", id),
+			Aim::File { id } => ("file", id),
+			Aim::Space { id, .. } => ("space", id),
+		};
+		format!("{kind}:{id}").into()
+	}
+
 	/// The thing as the teacher is told it.
 	fn on(&self) -> IdeaOn {
 		let name = self.name.to_string();
@@ -317,6 +330,20 @@ mod tests {
 		assert_eq!(space_rows[3].run, Run::Ask { pick: IdeaPick::UpdateFromFiles, on: IdeaOn::Space("Probability".into()), title: "Update Probability".into() }, "the gap card's line names the new chat");
 		assert_eq!(space_rows[4].run, Run::Start(Start::Mock { space: "s1".into(), deadline: None }));
 		assert_eq!(space_rows[5].run, Run::Fill("Find in my files "), "until search finds words in files");
+	}
+
+	#[test]
+	fn a_target_keeps_its_id_when_its_facts_change_and_shares_it_with_no_other() {
+		let ids = |files: bool, mock: bool, now: i64| -> Vec<SharedString> {
+			let file = Some(FileFact { id: "s1".into(), name: "Probability".into() });
+			let facts = IdeaFacts { space: space(files), deadlines: vec![deadline("s1", "Probability", "exam", NOW + 5, mock)], file };
+			let mut chat = chat(None, Some("Probability"), None, &[]);
+			chat.title = "Probability".into();
+			targets(&facts, Some(&chat), now).iter().map(Target::id).collect()
+		};
+		let before = ids(false, false, NOW);
+		assert_eq!(before, ["step:Probability", "chat:Probability", "deadline:s1", "file:s1", "space:s1"]);
+		assert_eq!(ids(true, true, NOW + 9), before, "a file, a mock or a passed date made a target another thing");
 	}
 
 	#[test]

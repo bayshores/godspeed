@@ -1,7 +1,7 @@
 //! What a program godspeed starts runs under: the app's own variables it must not inherit, the
 //! login shell that reads the learner's profile, finding programs on PATH, hiding Windows console
 //! windows, and the start itself. The agent runtime, mock runner, transcriber and the app's link
-//! opener use them.
+//! opener use them. Also tells the app whether it runs from an AppImage of its own.
 
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
@@ -29,25 +29,47 @@ fn app_variable(key: &OsStr) -> bool {
 pub fn program_vars(vars: impl IntoIterator<Item = (OsString, OsString)>, os: &str) -> Vec<(OsString, OsString)> {
 	let vars: Vec<_> = vars.into_iter().filter(|(key, _)| !app_variable(key)).collect();
 	let appdir = vars.iter().find(|(key, _)| os == "linux" && key == "APPDIR").map(|(_, value)| PathBuf::from(value));
-	// Every path lies inside an empty path or the root, so neither can be an AppImage's folder.
-	let Some(appdir) = appdir.filter(|dir| dir.has_root() && dir.parent().is_some()) else { return vars };
-	// The AppImage's start program writes its folder with links resolved, which APPDIR may not be.
-	let folders = [crate::fsx::real_path(&appdir).unwrap_or_else(|| appdir.clone()), appdir];
+	let Some(folders) = appdir.and_then(appimage_folders) else { return vars };
 	vars.into_iter()
 		.filter(|(key, _)| !APPIMAGE_VARIABLES.iter().any(|name| key == name))
 		.filter_map(|(key, value)| Some((key, without_folders(value, &folders)?)))
 		.collect()
 }
 
+/// The folder an AppImage runs in, from its `APPDIR`: with links resolved, as the AppImage's start
+/// program writes it, and as it stands. None for an empty path or the root, which every path lies
+/// inside.
+fn appimage_folders(appdir: PathBuf) -> Option<[PathBuf; 2]> {
+	if !appdir.has_root() || appdir.parent().is_none() {
+		return None;
+	}
+	Some([crate::fsx::real_path(&appdir).unwrap_or_else(|| appdir.clone()), appdir])
+}
+
+fn inside(path: &Path, folders: &[PathBuf]) -> bool {
+	folders.iter().any(|folder| path.starts_with(folder))
+}
+
+/// The path in `key` (`APPIMAGE`, `APPDIR` or `OWD`) when the AppImage that set it is the one `exe`,
+/// the running program, runs from. Another AppImage's variables reach this app too: a code editor
+/// passes its own on to its terminal. None then, and outside any AppImage.
+pub fn own_appimage_path(key: &str, exe: &Path) -> Option<PathBuf> {
+	own_appimage_path_in(key, exe, crate::config::env_path)
+}
+
+fn own_appimage_path_in(key: &str, exe: &Path, var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+	let folders = appimage_folders(var("APPDIR")?)?;
+	if inside(exe, &folders) { var(key) } else { None }
+}
+
 /// A path, or a list of them, without those inside `folders`: an AppImage puts its own in front of
 /// the learner's. None when nothing is left.
 fn without_folders(value: OsString, folders: &[PathBuf]) -> Option<OsString> {
-	let inside = |path: &Path| folders.iter().any(|folder| path.starts_with(folder));
-	if !std::env::split_paths(&value).any(|path| inside(&path)) {
+	if !std::env::split_paths(&value).any(|path| inside(&path, folders)) {
 		return Some(value);
 	}
 	// The AppImage leaves an empty path behind an unset variable, which would mean the current folder.
-	let kept = std::env::split_paths(&value).filter(|path| !path.as_os_str().is_empty() && !inside(path));
+	let kept = std::env::split_paths(&value).filter(|path| !path.as_os_str().is_empty() && !inside(path, folders));
 	// Joining fails only on a path that holds the separator, and these were just split at it.
 	std::env::join_paths(kept).ok().filter(|left| !left.is_empty())
 }
@@ -206,6 +228,37 @@ mod tests {
 		let left = given(&vars, "linux");
 		let _ = std::fs::remove_dir_all(&scratch);
 		assert!(left.is_empty(), "{left:?}");
+	}
+
+	/// `key` as the program `exe` reads it, started under `vars`.
+	fn own(key: &str, exe: &str, vars: &[(&str, &str)]) -> Option<PathBuf> {
+		own_appimage_path_in(key, Path::new(exe), |name| vars.iter().find(|(key, _)| *key == name).map(|(_, value)| PathBuf::from(value)))
+	}
+
+	#[test]
+	fn an_appimages_variables_count_only_for_the_program_inside_it() {
+		let vars = [("APPDIR", "/tmp/.mount_g"), ("APPIMAGE", "/home/me/godspeed.AppImage"), ("OWD", "/home/me/project")];
+		for (key, value) in vars {
+			assert_eq!(own(key, "/tmp/.mount_g/usr/bin/godspeed", &vars), Some(PathBuf::from(value)), "{key} in its own AppImage");
+			// The .deb's program, started from the terminal of an editor that is an AppImage.
+			assert_eq!(own(key, "/usr/bin/godspeed", &vars), None, "{key} of another AppImage");
+			assert_eq!(own(key, "/tmp/.mount_godspeed/usr/bin/godspeed", &vars), None, "{key} of a folder whose name only starts the same");
+		}
+		assert_eq!(own("APPIMAGE", "/usr/bin/godspeed", &vars[1..]), None, "no folder says whose it is");
+		assert_eq!(own("APPIMAGE", "/usr/bin/godspeed", &[("APPDIR", "/"), ("APPIMAGE", "/home/me/editor.AppImage")]), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_program_inside_a_linked_appimage_folder_is_its_own() {
+		let scratch = std::env::temp_dir().join(format!("gs-base-child-env-own-{}", crate::ids::uuid()));
+		std::fs::create_dir_all(scratch.join("mount")).unwrap();
+		std::os::unix::fs::symlink(scratch.join("mount"), scratch.join("link")).unwrap();
+		let (link, real) = (scratch.join("link"), crate::fsx::real_path(&scratch.join("mount")).unwrap());
+		let vars = [("APPDIR", link.to_str().unwrap()), ("APPIMAGE", "/home/me/godspeed.AppImage")];
+		let found = [&link, &real].map(|folder| own("APPIMAGE", folder.join("usr/bin/godspeed").to_str().unwrap(), &vars));
+		let _ = std::fs::remove_dir_all(&scratch);
+		assert_eq!(found, [Some(PathBuf::from("/home/me/godspeed.AppImage")), Some(PathBuf::from("/home/me/godspeed.AppImage"))]);
 	}
 
 	#[test]

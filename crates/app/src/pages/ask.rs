@@ -22,6 +22,7 @@ use crate::kit::agent_card::AgentSetupState;
 use crate::records::agent_models::AgentModels;
 use crate::records::feed::Feed;
 use crate::view_state::LessonDraft;
+use crate::writing::attachments::WaitingFiles;
 use crate::writing::{BoxEvent, WritingBox};
 
 /// Persisted draft key for the overview composer's writing box.
@@ -130,10 +131,9 @@ impl AskPage {
 		if !was_active {
 			self.sending = false;
 			self.send_error = None;
-			let draft_text = saved_draft.map(|d| d.composer).unwrap_or_default();
 			// Only the words: the box is the same one on every space's page, and its files, which no
 			// draft keeps, still wait in it.
-			self.writing.update(cx, |box_, cx| box_.set_text(draft_text, cx));
+			self.put_words_back(saved_draft, cx);
 			self.sync_writing_box(cx);
 		}
 		self.reload_quick_check(resolved_space, cx);
@@ -142,6 +142,23 @@ impl AskPage {
 			self.setup.update(cx, |s, cx| s.set_active(true, cx));
 		}
 		cx.notify();
+	}
+
+	fn put_words_back(&self, saved_draft: Option<LessonDraft>, cx: &mut Context<Self>) {
+		let words = saved_draft.map(|d| d.composer).unwrap_or_default();
+		self.writing.update(cx, |box_, cx| box_.set_text(words, cx));
+	}
+
+	/// Takes the files waiting in the box as the window closes.
+	pub(crate) fn take_files(&mut self, cx: &mut Context<Self>) -> WaitingFiles {
+		self.writing.update(cx, WritingBox::take_files)
+	}
+
+	/// Puts the files of a closed window's box in this one. The saved words go in first: a box that
+	/// takes files saves the words it holds, and an empty one would wipe the saved words.
+	pub(crate) fn put_files_back(&mut self, saved_draft: Option<LessonDraft>, files: WaitingFiles, cx: &mut Context<Self>) {
+		self.put_words_back(saved_draft, cx);
+		self.writing.update(cx, |box_, cx| box_.put_files_back(files, cx));
 	}
 
 	/// Focuses the overview writing box.

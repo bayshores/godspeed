@@ -14,6 +14,7 @@ mod first_run;
 mod follow;
 mod history;
 mod ideas;
+mod kept_files;
 mod keys;
 mod lesson_workspace;
 mod magnify;
@@ -262,6 +263,7 @@ impl Frame {
 		});
 		let audio = if live_shown { Audio::live() } else { Audio::silent() };
 		let mut frame = Frame::holding(Some(app.clone()), feed, Some(bar), view_state, audio, window, cx);
+		frame.take_kept_files(cx);
 		frame.startup_due = live_shown;
 		frame.opening = true;
 		frame.first_run.allow_onboarding = live_shown;

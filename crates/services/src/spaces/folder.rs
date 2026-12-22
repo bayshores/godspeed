@@ -38,7 +38,7 @@ fn not_responding(err: &io::Error) -> bool {
 }
 
 /// `${st.mtimeMs}:${st.size}`: a file's change signature.
-pub(super) fn stat_sig(file: &Path) -> io::Result<String> {
+pub(crate) fn stat_sig(file: &Path) -> io::Result<String> {
 	let meta = std::fs::metadata(file)?;
 	Ok(format!("{}:{}", gs_json::js_number(fsx::modified_ms(&meta)), meta.len()))
 }

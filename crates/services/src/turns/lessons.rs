@@ -25,6 +25,7 @@ use gs_core::spaces::problem_list::{ListOwner, problems_of};
 use gs_core::study::homework::files_context_text;
 use gs_core::study::study::{FREE_TOPIC_ID, MAX_STUDY_FACTS, no_topics_text, study_context_text, study_plan_tree, study_title};
 use gs_json::{Json, Obj, json};
+use gs_store::chats::Opening;
 
 use crate::App;
 use crate::spaces::space_card::{chat_space_card, space_file_path};
@@ -127,13 +128,11 @@ pub(super) fn create_chat_in(app: &App, text: &str, space_id: Option<&str>, fold
 		Err(gone) => return Ok(Err(gone)),
 	};
 	let (name, kind) = (crate::workspace::name::chat_name(text), ChatKind::Chat.name());
-	let chat = match folder {
-		Some(folder) => app.stores.chats.create_folder_chat(&name, kind, Some(space_id), folder)?,
-		None => app.stores.chats.create_chat(&name, Some(kind), Some(space_id), None, &[])?,
-	};
-	let chat_id = chat["id"].str_or_empty().to_owned();
-	app.stores.chats.save_messages(&chat_id, &[new_space_context_message(&chat_space_card(app, &cls)?)])?;
-	Ok(Ok(app.stores.chats.get_chat(&chat_id).unwrap_or(chat)))
+	let messages = vec![new_space_context_message(&chat_space_card(app, &cls)?)];
+	Ok(Ok(match folder {
+		Some(folder) => app.stores.chats.create_folder_chat(&name, kind, Some(space_id), folder, messages)?,
+		None => app.stores.chats.create_opened_chat(&name, Some(kind), Some(space_id), None, &[], Opening { messages, tree: None })?,
+	}))
 }
 
 pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<Created, NotFound>, String> {
@@ -167,8 +166,6 @@ pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<
 		LessonStart::Typed { .. } if !start.topics.is_empty() && chat_title_matches_space(&start.title, cls["name"].str_or_empty()) => study_title(&start.topics),
 		_ => start.title.clone(),
 	};
-	let chat = app.stores.chats.create_chat(&title_from_prompt(&chat_title), Some(ChatKind::Chat.name()), scope, deadline_id, file_ids)?;
-	let chat_id = chat["id"].str_or_empty().to_owned();
 	let mut messages = vec![new_space_context_message(&chat_space_card(app, &cls)?)];
 	if !start.picks.is_empty() {
 		// The picks carry what the learner saw; the chains come from the lesson's own space graph.
@@ -192,11 +189,8 @@ pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<
 		None => plan,
 	};
 	messages.push(new_study_context_message(&context, "study-context"));
-	app.stores.chats.save_messages(&chat_id, &messages)?;
-	if !start.topics.is_empty() {
-		app.stores.chats.save_tree(&chat_id, &study_plan_tree(&start.topics)?)?;
-	}
-	let chat = app.stores.chats.get_chat(&chat_id).unwrap_or(chat);
+	let tree = if start.topics.is_empty() { None } else { Some(study_plan_tree(&start.topics)?) };
+	let chat = app.stores.chats.create_opened_chat(&title_from_prompt(&chat_title), Some(ChatKind::Chat.name()), scope, deadline_id, file_ids, Opening { messages, tree })?;
 	Ok(Ok(Created { chat, title: start.title }))
 }
 
@@ -483,6 +477,25 @@ mod tests {
 		assert_eq!(create_chat(&app, "Hi", Some("spc_missing")), Ok(Err(SPACE_GONE)));
 		app.stores.spaces.update_space(&space_id, &gs_json::json!({ "closed": true })).unwrap();
 		assert_eq!(create_chat(&app, "Hi", Some(&space_id)), Ok(Err(SPACE_GONE)), "the learner reads why, with no space id in it");
+	}
+
+	/// An empty chat of a deadline would open again as its unfinished lesson, with no plan and no
+	/// first message.
+	#[test]
+	fn a_start_that_cannot_read_the_space_s_facts_leaves_no_chat() {
+		let root = scratch_dir("lesson-no-facts");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let deadline_id = app.stores.spaces.add_deadline(&space_id, &gs_json::json!({ "name": "HW6", "kind": "homework", "date": "2099-01-15" })).unwrap()["id"].str_or_empty().to_owned();
+		// A folder in the file's place reads as an error on every system.
+		std::fs::create_dir_all(app.paths.spaces.join(&space_id).join("graph").join("nodes.jsonl")).unwrap();
+
+		let typed = CreateLessonInput { space_id: Some(space_id.clone()), start: LessonStart::Typed { title: "Rings".to_owned(), picks: Vec::new(), nearest: Vec::new() }, for_deadline: Some(deadline_id.clone()) };
+		assert!(create_lesson(&app, typed).is_err());
+		assert!(super::super::homework::create_homework(&app, &space_id, &deadline_id).is_err());
+		assert!(create_chat(&app, "What is a ring?", Some(&space_id)).is_err());
+		assert!(create_chat_in(&app, "Rings in C", Some(&space_id), Some(&root.to_string_lossy())).is_err());
+		assert!(app.stores.chats.list_chats().is_empty(), "a start that failed left a chat");
 	}
 
 	/// Both ways to make a chat ask `create_chat_in`, which never makes one with no space: not from

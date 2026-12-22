@@ -91,11 +91,27 @@ fn ino_of(file: &Path) -> Option<f64> {
 	}
 }
 
+/// What the manifest says of a shortcut that is about to be made.
+#[cfg(unix)]
+fn planned(target: &str, at: &str) -> Json {
+	json!({ "path": at, "target": target })
+}
+
+/// What the manifest says of a shortcut that is about to be made. It may become a hard link, which
+/// is known by the number it shares with its target.
+#[cfg(windows)]
+fn planned(target: &str, at: &str) -> Json {
+	match ino_of(Path::new(target)) {
+		Some(ino) => json!({ "path": at, "target": target, "ino": ino }),
+		None => json!({ "path": at, "target": target }),
+	}
+}
+
 /// Makes the shortcut: a symlink, which always works on macOS and Linux (an error fails the sync).
 #[cfg(unix)]
 fn link(target: &str, at: &str) -> Result<Option<Json>, String> {
 	std::os::unix::fs::symlink(target, at).map_err(|err| format!("{err}, symlink '{target}' -> '{at}'"))?;
-	Ok(Some(json!({ "path": at, "target": target })))
+	Ok(Some(planned(target, at)))
 }
 
 /// Makes the shortcut: a symlink, or a hard link where Windows refuses one (it needs a privilege
@@ -226,7 +242,6 @@ fn sync_shortcuts(app: &App, folder: &Path, clear: bool) -> Result<(), String> {
 			fsx::remove_leftover(Path::new(path_of(&made)));
 		}
 	}
-	let kept: Vec<String> = links.iter().map(|l| path_of(l).to_owned()).collect();
 
 	let mut skipped: Vec<String> = Vec::new();
 	let mut dirs: Vec<String> = Vec::new();
@@ -236,20 +251,33 @@ fn sync_shortcuts(app: &App, folder: &Path, clear: bool) -> Result<(), String> {
 			dirs.push(dir.clone());
 		}
 	}
+	let known_dirs = dirs.len();
 	if !want.is_empty() {
-		ensure_dir(&root, &mut dirs)?;
+		add_missing_dirs(&root, &mut dirs);
+	}
+	let mut plan = links.clone();
+	// Only an empty spot is planned, since what the learner put at one is not this app's to remove.
+	for (at, target) in want.iter().filter(|(at, _)| std::fs::symlink_metadata(at).is_err()) {
+		if let Some(parent) = Path::new(at).parent() {
+			add_missing_dirs(parent, &mut dirs);
+		}
+		plan.push(planned(&target.path, at));
+	}
+	// Saved before anything is made, so what a sync that stops halfway made is still known.
+	if plan.len() > links.len() || dirs.len() > known_dirs {
+		save_manifest(folder, plan, dirs.clone())?;
 	}
 	for (at, target) in &want {
 		if target.copied {
 			read_only(&target.path)?;
 		}
-		// Something the learner put at this spot stays.
-		if kept.contains(at) || std::fs::symlink_metadata(at).is_ok() {
+		// A shortcut that is up to date stays, and so does something the learner put at this spot.
+		if std::fs::symlink_metadata(at).is_ok() {
 			continue;
 		}
 		let at_path = Path::new(at);
 		if let Some(parent) = at_path.parent() {
-			ensure_dir(parent, &mut dirs)?;
+			std::fs::create_dir_all(parent).map_err(|err| fsx::node_error_message(&err, "mkdir", parent))?;
 		}
 		match link(&target.path, at)? {
 			Some(made) => links.push(made),
@@ -287,6 +315,10 @@ fn sync_shortcuts(app: &App, folder: &Path, clear: bool) -> Result<(), String> {
 	if synced_before && is_real_dir(&old_root) {
 		let _ = remove_if_empty(&old_root, true);
 	}
+	save_manifest(folder, links, dirs)
+}
+
+fn save_manifest(folder: &Path, links: Vec<Json>, dirs: Vec<String>) -> Result<(), String> {
 	let mut manifest = Obj::new();
 	manifest.insert("folder", folder.to_string_lossy().into_owned());
 	manifest.insert("links", links);
@@ -295,20 +327,18 @@ fn sync_shortcuts(app: &App, folder: &Path, clear: bool) -> Result<(), String> {
 	fsx::write_text_atomic(&file, &format!("{}\n", stringify_pretty(&Json::Obj(manifest), "\t"))).map_err(|err| fsx::node_error_message(&err, "open", &file))
 }
 
-/// Makes `dir` and any missing parents, noting each one made.
-fn ensure_dir(dir: &Path, made: &mut Vec<String>) -> Result<(), String> {
+/// Adds `dir` and its parents to `dirs`, those that are not there yet, the outermost first.
+fn add_missing_dirs(dir: &Path, dirs: &mut Vec<String>) {
 	if dir.exists() {
-		return Ok(());
+		return;
 	}
 	if let Some(parent) = dir.parent() {
-		ensure_dir(parent, made)?;
+		add_missing_dirs(parent, dirs);
 	}
-	std::fs::create_dir(dir).map_err(|err| fsx::node_error_message(&err, "mkdir", dir))?;
 	let dir = dir.to_string_lossy().into_owned();
-	if !made.contains(&dir) {
-		made.push(dir);
+	if !dirs.contains(&dir) {
+		dirs.push(dir);
 	}
-	Ok(())
 }
 
 /// Syncs without ever failing: shortcuts are a convenience. One sync at a time: each reads and
@@ -483,6 +513,51 @@ mod tests {
 		assert!(std::fs::symlink_metadata(folder.join(&from_folder)).is_err(), "the shortcut of a removed file goes");
 		assert!(!folder.join("spaces").join("Linear Algebra").exists());
 		assert_eq!(std::fs::read_to_string(folder.join("spaces").join("mine.txt")).unwrap(), "the learner's own file");
+	}
+
+	/// The folder where the note goes keeps a sync from writing it, after the shortcuts are made.
+	fn block_the_note(folder: &Path) -> PathBuf {
+		let note = folder.join("spaces").join(README_NAME);
+		std::fs::create_dir_all(note.join("in the way")).unwrap();
+		note
+	}
+
+	#[test]
+	fn what_a_sync_that_stopped_halfway_made_is_removed_later() {
+		let root = scratch_dir("shortcuts-halfway");
+		let app = app_with_a_note(&root, false);
+		let folder = root.join("godspeed");
+		let note = block_the_note(&folder);
+		assert!(sync_shortcuts(&app, &folder, false).is_err());
+		let space = folder.join("spaces").join("Linear Algebra");
+		assert!(space.exists());
+
+		std::fs::remove_dir_all(&note).unwrap();
+		app.stores.spaces.save_files("cls_a", Vec::new(), &[]).unwrap();
+		sync_shortcuts_safely(&app, &folder, false);
+		assert!(!space.exists());
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn a_link_of_the_learners_stays_after_a_sync_that_stopped_halfway() {
+		let root = scratch_dir("shortcuts-halfway-mine");
+		let app = app_with_a_note(&root, false);
+		let folder = root.join("godspeed");
+		sync_shortcuts_safely(&app, &folder, false);
+		let at = PathBuf::from(path_of(&read_manifest(&folder).unwrap().0[0]));
+		sync_shortcuts_safely(&app, &folder, true);
+		let mine = root.join("mine.md");
+		put(&mine, "the learner's own file");
+		std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+		std::os::unix::fs::symlink(&mine, &at).unwrap();
+
+		let note = block_the_note(&folder);
+		assert!(sync_shortcuts(&app, &folder, false).is_err());
+		std::fs::remove_dir_all(&note).unwrap();
+		app.stores.spaces.save_files("cls_a", Vec::new(), &[]).unwrap();
+		sync_shortcuts_safely(&app, &folder, false);
+		assert_eq!(std::fs::read_link(&at).unwrap(), mine);
 	}
 
 	/// A godspeed folder as a build from before the rename left it: a closed space's shortcut

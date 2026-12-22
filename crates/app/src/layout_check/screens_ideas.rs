@@ -23,11 +23,12 @@ use gs_services::spaces::add_copied_file;
 
 use super::lesson_fixture::{CHAT_ID, SPACE};
 use super::lesson_views::{load_arrival, type_into};
+use super::looks_screens::press;
 use super::reach::press_in_sight;
 use super::rules::{self, Found};
 use super::screens_calc::wait_for_calc_preview;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
-use super::screens_one_window::one_window_snapshot;
+use super::screens_one_window::{SPAN, one_window_snapshot};
 use super::{click_and_settle, hide_sidebar, open_in, resize, settle, views};
 use crate::frame::Frame;
 use crate::frame::window::MIN_SIZE;
@@ -40,7 +41,7 @@ use crate::pages::ask::ask_draft_key;
 use crate::pages::lesson::{Waits, Work};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
-use crate::records::deadlines::Deadlines;
+use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::deadlines_page::create_mock_now;
 use crate::records::feed::Snapshot;
 use crate::records::feed::tests::Scratch;
@@ -53,6 +54,11 @@ const SHAPES: [(f32, f32); 5] = [(720., 900.), (1100., 800.), (1440., 900.), (22
 
 fn shown(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing: &str) -> bool {
 	cx.update_window(window, |_, window, _| window.try_find(ctl("menu", thing)).is_some()).unwrap()
+}
+
+/// The words of the menu's row `thing`; None when it is not drawn.
+fn label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing: &str) -> Option<String> {
+	cx.update_window(window, |_, window, _| window.try_find(ctl("menu", thing)).and_then(|row| row.label().map(str::to_owned))).unwrap()
 }
 
 /// Pictures the window as `name` at its shape, with the Ideas list on `page` inside the window,
@@ -156,8 +162,7 @@ fn ten_deadlines_list_as_their_nearest_four_inside_a_short_window() {
 	look(&mut cx, window, "progress", "ten-deadlines");
 	press_in_sight(&mut cx, window, ctl("menu", "progress-ideas-target"));
 	inside(&mut cx, window, "progress", "ten-deadlines-targets");
-	let label = |cx: &mut HeadlessAppContext, index: usize| cx.update_window(window, |_, window, _| window.try_find(ctl("menu", &format!("progress-ideas-target-{index}"))).and_then(|row| row.label().map(str::to_owned))).unwrap();
-	let names: Vec<String> = (0..).map_while(|index| label(&mut cx, index)).collect();
+	let names: Vec<String> = (0..).map_while(|index| label(&mut cx, window, &format!("progress-ideas-target-{index}"))).collect();
 	assert_eq!(names, ["Problem set 1", "Problem set 2", "Problem set 3", "Problem set 4", "Probability"], "the targets are the nearest four deadlines, then the space");
 }
 
@@ -473,11 +478,83 @@ fn an_open_list_closes_when_the_teacher_starts_work_and_stays_closed_after() {
 	assert!(!shown(&mut cx, window, "lesson-ideas-row-0"), "the list came back open when the teacher finished");
 }
 
+/// Changes the records under the open window, as a reread of them would.
+fn reread(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, change: impl FnOnce(&mut Snapshot)) {
+	cx.update(|cx| {
+		let feed = frame.read(cx).feed().clone();
+		feed.update(cx, |feed, cx| feed.change(change, cx));
+	});
+	settle(cx, window);
+}
+
+/// Gives the space Spanish `count` files.
+fn spanish_files(data: &mut Snapshot, count: usize) {
+	let Read::Ready(spaces) = &mut data.spaces else { panic!("the fixture's spaces are not read") };
+	spaces.iter_mut().filter(|space| space.id == SPAN).for_each(|space| space.file_count = count);
+}
+
+/// Adds the exam `name` to `space`, due tomorrow, ahead of every other deadline.
+fn exam_tomorrow(data: &mut Snapshot, space: &str, name: &str) {
+	let Read::Ready(deadlines) = &mut data.deadlines else { panic!("the fixture's deadlines are not read") };
+	let day = local_day(clock::now_ms() + 24 * 3_600_000);
+	deadlines.open.insert(0, Deadline::from_record(&json!({ "id": name, "spaceId": space, "spaceName": "", "name": name, "kind": "exam", "date": day })));
+}
+
+/// The list's rows can change while it is open: the lit row stays lit at its new place, and Return
+/// does nothing once that row is gone.
+#[test]
+fn return_in_an_open_list_runs_the_lit_row_after_the_rows_change() {
+	type Change = fn(&mut Snapshot);
+	// With no files, Up lights "Take a mock…"; with some, Up three times lights "Update from files".
+	let cases: [(&str, usize, &str, usize, Change, bool); 3] = [
+		("a file came", 0, "Take a mock…", 1, |data| spanish_files(data, 1), true),
+		("the space's first deadline came", 0, "Take a mock…", 1, |data| exam_tomorrow(data, SPAN, "Oral exam"), true),
+		("the files went, and the lit row with them", 1, "Update from files", 3, |data| spanish_files(data, 0), false),
+	];
+	for (case, files, lit, ups, change, opens) in cases {
+		let data = |_| {
+			let mut data = one_window_snapshot(clock::now_ms(), 0, false, false);
+			spanish_files(&mut data, files);
+			data
+		};
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), data, Place::Space { id: SPAN.into(), page: SpacePage::Progress });
+		settle(&mut cx, window);
+		press_in_sight(&mut cx, window, ctl("progress", "ideas"));
+		assert_eq!(label(&mut cx, window, "progress-ideas-row-3").as_deref(), Some(lit), "{case}: the fourth row is not the one the test lights");
+		for _ in 0..ups {
+			press(&mut cx, window, "up");
+		}
+		reread(&mut cx, window, &frame, change);
+		press(&mut cx, window, "enter");
+		let dialog = cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "mock-start")).is_some()).unwrap();
+		assert_eq!(dialog, opens, "{case}, then Return on {lit}: whether the mock's dialog opened");
+		assert_eq!(shown(&mut cx, window, "progress-ideas-row-0"), !opens, "{case}, then Return on {lit}: whether the list stayed open");
+	}
+}
+
+#[test]
+fn an_open_list_stays_on_its_target_when_other_targets_come_and_goes_to_the_first_when_it_is_gone() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	press_in_sight(&mut cx, window, ctl("progress", "ideas"));
+	aim(&mut cx, window, "progress", 1);
+	let on = |cx: &mut HeadlessAppContext| label(cx, window, "progress-ideas-target");
+	assert_eq!(on(&mut cx).as_deref(), Some("Problem set 5"));
+	reread(&mut cx, window, &frame, |data| exam_tomorrow(data, SPACE, "Quiz 3"));
+	assert_eq!(on(&mut cx).as_deref(), Some("Problem set 5"), "a nearer deadline took the list off the one picked");
+	reread(&mut cx, window, &frame, |data| {
+		let Read::Ready(deadlines) = &mut data.deadlines else { panic!("the fixture's deadlines are not read") };
+		deadlines.open.retain(|deadline| deadline.name != "Problem set 5");
+	});
+	assert_eq!(on(&mut cx).as_deref(), Some("Quiz 3"), "with its deadline gone the list did not go to the first target");
+	reread(&mut cx, window, &frame, |data| exam_tomorrow(data, SPACE, "Quiz 2"));
+	assert_eq!(on(&mut cx).as_deref(), Some("Quiz 3"), "a nearer deadline took the list off the target it went to");
+}
+
 /// The words of the open Ideas list's rows on a chat, read with the list opened and closed again.
 fn chat_rows(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<String> {
 	click_and_settle(cx, window, ctl("lesson", "ideas"));
-	let label = |cx: &mut HeadlessAppContext, index: usize| cx.update_window(window, |_, window, _| window.try_find(ctl("menu", &format!("lesson-ideas-row-{index}"))).and_then(|row| row.label().map(str::to_owned))).unwrap();
-	let words: Vec<String> = (0..).map_while(|index| label(cx, index)).collect();
+	let words: Vec<String> = (0..).map_while(|index| label(cx, window, &format!("lesson-ideas-row-{index}"))).collect();
 	click_and_settle(cx, window, ctl("lesson", "ideas"));
 	words
 }

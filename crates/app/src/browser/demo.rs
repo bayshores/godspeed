@@ -27,12 +27,10 @@ setTimeout(post,50);
 setTimeout(post,400);
 })();</script>"#;
 
-/// The demo's HTML with the bridge before its closing body tag, or at its end.
+/// The demo's HTML with the bridge after all of it, where a browser still runs it as part of the
+/// body. Put before a `</body>` it could land inside a script that only holds that text, and end it.
 fn with_bridge(html: &str) -> String {
-	match html.to_ascii_lowercase().find("</body>") {
-		Some(at) => format!("{}{BRIDGE}{}", &html[..at], &html[at..]),
-		None => format!("{html}{BRIDGE}"),
-	}
+	format!("{html}{BRIDGE}")
 }
 
 /// Maximum uncaught demo errors retained per session.
@@ -117,9 +115,15 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn the_bridge_goes_before_the_closing_body_tag_or_at_the_end() {
-		assert_eq!(with_bridge("<p>x</p></BODY></html>"), format!("<p>x</p>{BRIDGE}</BODY></html>"));
-		assert_eq!(with_bridge("<p>x</p>"), format!("<p>x</p>{BRIDGE}"));
+	fn the_bridge_leaves_the_demo_whole_and_comes_after_it() {
+		for demo in [
+			"<p>x</p></BODY></html>",
+			"<p>x</p>",
+			r#"<body><script>f.srcdoc="<body></body>";go()</script></body>"#,
+			r#"<body><script>f.srcdoc="<body></body>";go()</script>"#,
+		] {
+			assert_eq!(with_bridge(demo).strip_prefix(demo), Some(BRIDGE), "{demo}");
+		}
 	}
 
 	#[test]

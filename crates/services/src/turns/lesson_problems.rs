@@ -16,6 +16,7 @@ use super::homework::{deadline_of, file_of};
 use crate::App;
 use crate::app::reading_pages::is_pdf;
 use crate::spaces::space_card::space_file_path;
+use crate::spaces::stat_sig;
 
 /// Whose list a lesson works on.
 #[derive(Clone)]
@@ -82,9 +83,9 @@ pub fn stays_with_deadline(app: &App, record: &Json) -> bool {
 /// What a lesson's Document panel shows, `{ documents, listFileId }`. `documents` are a homework
 /// lesson's assignment file, or every file of a lesson on files still in its space. Each is `{ id,
 /// name, path, pdf }`, `name` as lessons show it and `path` null when its folder is gone; a PDF
-/// that opens also has `pages` and `aspect`, its first page's width over its height. `listFileId`
-/// is the file the problem list is printed in, null once it has left the space. Empty for any
-/// other lesson.
+/// that can be read has `version`, another one once it is written over, and one that opens also
+/// `pages` and `aspect`, its first page's width over its height. `listFileId` is the file the
+/// problem list is printed in, null once it has left the space. Empty for any other lesson.
 pub async fn documents_view(app: &App, record: &Json) -> Json {
 	let empty = json!({ "documents": [], "listFileId": null });
 	let Some((space_id, of)) = list_of(record) else { return empty };
@@ -100,6 +101,12 @@ pub async fn documents_view(app: &App, record: &Json) -> Json {
 		let path = space_file_path(app, &space, file);
 		let mut document = json!({ "id": file["id"], "name": display_name(name), "path": path.clone().map_or(Json::Null, Json::from), "pdf": pdf });
 		if let (Some(path), true) = (&path, pdf) {
+			// Read before the pages, so a write in between shows as another version at the next read.
+			// A file with no version is not there to open either, and that failure is logged below.
+			let version = stat_sig(Path::new(path)).ok();
+			if let (Some(version), Some(o)) = (version, document.as_obj_mut()) {
+				o.insert("version", version);
+			}
 			match app.pdf.pdf_shape(Path::new(path)).await {
 				Ok(shape) => {
 					if let Some(o) = document.as_obj_mut() {
@@ -259,5 +266,27 @@ mod tests {
 		let moved = documents_view(&app, &json!({ "kind": "study", "spaceId": space_id, "fileIds": ["f_gone", "f_key"] })).await;
 		assert_eq!(moved["documents"].items().iter().map(|d| d["id"].str_or_empty()).collect::<Vec<_>>(), ["f_key"]);
 		assert_eq!(moved["listFileId"], Json::Null, "the list's file left the space: the next file is not taken for it");
+	}
+
+	#[tokio::test]
+	async fn a_pdf_written_over_at_its_path_has_another_version() {
+		let root = scratch_dir("lesson-document-version");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		let dir = app.stores.spaces.files_dir(&space_id).unwrap();
+		std::fs::create_dir_all(&dir).unwrap();
+		let mut file = sheet("f_sheet", "HW6.pdf");
+		file.as_obj_mut().unwrap().insert("path", "HW6.pdf");
+		app.stores.spaces.save_files(&space_id, vec![file], &[]).unwrap();
+		let lesson = json!({ "kind": "study", "spaceId": space_id, "fileIds": ["f_sheet"] });
+		assert!(documents_view(&app, &lesson).await["documents"][0]["version"].is_null(), "a file that is not there has no version");
+
+		let write = |words: &str| crate::app::disk::write_file_atomic(&dir.join("HW6.pdf"), words).unwrap();
+		write("made-up");
+		let first = documents_view(&app, &lesson).await["documents"][0]["version"].clone();
+		assert!(first.as_str().is_some());
+		assert_eq!(documents_view(&app, &lesson).await["documents"][0]["version"], first, "an unchanged file keeps its version");
+		write("made-up, with notes on it");
+		assert_ne!(documents_view(&app, &lesson).await["documents"][0]["version"], first, "a new file under the same name passes for the old one");
 	}
 }

@@ -11,6 +11,7 @@ use gs_core::messages::native_messages::{new_space_context_message, new_study_co
 use gs_core::spaces::problem_list::problem_list;
 use gs_core::study::homework::{due_today_line, has_problems, homework_context_text};
 use gs_json::{Json, json};
+use gs_store::chats::Opening;
 
 use super::lessons::{Created, NotFound, open_space};
 use crate::App;
@@ -51,13 +52,10 @@ pub(crate) fn create_homework(app: &Arc<App>, space_id: &str, deadline_id: &str)
 	let assignment = file_of(&space, deadline).map_or(Json::Null, |file| json!({ "id": file["id"], "name": file["name"], "path": space_file_path(app, &space, file) }));
 	let title = format!("Work on {}", deadline["name"].str_or_empty());
 	let space_id = space["id"].str_or_empty();
-	let chat = app.stores.chats.create_chat(&title, Some(ChatKind::Homework.name()), Some(space_id), deadline["id"].as_str(), &[])?;
-	let chat_id = chat["id"].str_or_empty().to_owned();
 	let problems = problem_list(&space, deadline);
 	let topics = deadline_topics_for(app, space_id, deadline_id)?;
 	let note = homework_context_text(space_id, deadline, &assignment, problems, &topics, space["files"].items());
-	let messages = [new_space_context_message(&space_card_for(app, &space)?), new_study_context_message(&note, "homework-context")];
-	app.stores.chats.save_messages(&chat_id, &messages)?;
-	let chat = app.stores.chats.get_chat(&chat_id).unwrap_or(chat);
+	let messages = vec![new_space_context_message(&space_card_for(app, &space)?), new_study_context_message(&note, "homework-context")];
+	let chat = app.stores.chats.create_opened_chat(&title, Some(ChatKind::Homework.name()), Some(space_id), deadline["id"].as_str(), &[], Opening { messages, tree: None })?;
 	Ok(Ok(Created { chat, title }))
 }

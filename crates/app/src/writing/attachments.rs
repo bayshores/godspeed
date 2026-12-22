@@ -2,7 +2,7 @@
 //! `attachment_refusal` and 5-file cap, base64-encodes bytes into `ChatAttachment`, builds image
 //! thumbnails, and draws Quiet preview chips with Remove controls and inline refusal lines.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::component::{h_flex, v_flex};
@@ -65,6 +65,20 @@ pub(crate) struct DraftAttachment {
 	pub(crate) id: u64,
 	pub(crate) attachment: ChatAttachment,
 	pub(crate) preview: Option<Arc<Image>>,
+}
+
+/// The pictures and PDFs taken out of a box the learner left, which wait until they are back.
+#[derive(Default)]
+pub(crate) struct WaitingFiles {
+	pub(crate) ready: Vec<DraftAttachment>,
+	/// Those still being read as the learner left, or picked since, which are read on the way back.
+	pub(crate) unread: Vec<PathBuf>,
+}
+
+impl WaitingFiles {
+	pub(crate) fn is_empty(&self) -> bool {
+		self.ready.is_empty() && self.unread.is_empty()
+	}
 }
 
 /// Waiting attachments and the latest refusal line for one writing box.
@@ -153,10 +167,15 @@ impl AttachmentTray {
 		std::mem::take(&mut self.files)
 	}
 
-	/// Puts back files taken by a send that was refused, ahead of any added since.
+	/// Puts back files taken out before, ahead of any added since. They may come from another box, so
+	/// each gets an id of this one: Remove takes out every file with its id.
 	pub(crate) fn restore_drafts(&mut self, prev: Vec<DraftAttachment>) {
 		let room = MAX_ATTACHMENTS.saturating_sub(self.files.len());
 		let mut restored: Vec<DraftAttachment> = prev.into_iter().take(room).collect();
+		for file in &mut restored {
+			file.id = self.next_id;
+			self.next_id += 1;
+		}
 		restored.append(&mut self.files);
 		self.files = restored;
 	}
@@ -282,6 +301,22 @@ mod tests {
 		let mut tray = AttachmentTray::default();
 		assert_eq!(tray.add_paths(std::slice::from_ref(&pdf)).as_deref(), Some("huge.pdf is too big. PDFs can be up to 30 MB."));
 		assert!(tray.is_empty());
+	}
+
+	/// The box of a window opened again gets its files from the closed window's box.
+	#[test]
+	fn files_from_another_box_are_removed_one_at_a_time() {
+		let png = write_temp("sketch.png", b"\x89PNG\r\n\x1a\n");
+		let mut closed = AttachmentTray::default();
+		assert_eq!(closed.add_paths(std::slice::from_ref(&png)), None);
+		let mut tray = AttachmentTray::default();
+		tray.restore_drafts(closed.take_drafts());
+		assert_eq!(tray.add_paths(std::slice::from_ref(&png)), None);
+		tray.remove(tray.files()[1].id);
+		assert_eq!(tray.files().len(), 1, "Remove on the new file took the old one too");
+		if let Some(parent) = png.parent() {
+			let _ = std::fs::remove_dir_all(parent);
+		}
 	}
 
 	#[test]

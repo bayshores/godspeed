@@ -14,7 +14,7 @@ use gpui_kit::component::{Size, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, Context, ElementId, Entity, EntityInputHandler as _, EventEmitter, SharedString, Subscription, Task, Window, div, px};
 
-use super::attachments::{AttachmentTray, DraftAttachment, draw_tray, read_attachment_paths};
+use super::attachments::{AttachmentTray, DraftAttachment, WaitingFiles, draw_tray, read_attachment_paths};
 use super::calc_engine::calculate_versioned;
 use super::calc_parse::{answer_edit, find_calculation};
 use super::row::{CalcPreview, draw_calc_preview, draw_input_row};
@@ -203,10 +203,17 @@ impl WritingBox {
 		self.chat = Some(chat);
 	}
 
-	/// Stops the reads still running and gives back their files' paths, for a page that leaves this
-	/// box and reads them again when the learner comes back.
-	pub(crate) fn take_unread(&mut self) -> Vec<PathBuf> {
-		std::mem::take(&mut self.attach_tasks).into_values().flat_map(|(paths, _)| paths).collect()
+	/// Takes every file out of the box as the learner leaves it. The reads still running stop, and
+	/// their files are read again when the learner comes back.
+	pub(crate) fn take_files(&mut self, cx: &mut Context<Self>) -> WaitingFiles {
+		let unread = std::mem::take(&mut self.attach_tasks).into_values().flat_map(|(paths, _)| paths).collect();
+		WaitingFiles { ready: self.take_drafts(cx), unread }
+	}
+
+	/// Puts back the files `take_files` took.
+	pub(crate) fn put_files_back(&mut self, files: WaitingFiles, cx: &mut Context<Self>) {
+		self.restore_drafts(files.ready, cx);
+		self.attach_paths(&files.unread, cx);
 	}
 
 	/// Restores waiting attachments if a send fails.

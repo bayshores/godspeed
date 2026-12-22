@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
-use gs_base::config::env_path;
+use gs_base::child_env::own_appimage_path;
 use tokio::net::UnixStream;
 
 use super::wire::{FromTerminal, broken};
@@ -69,7 +69,7 @@ fn draws_itself(keyboard: bool, screen: bool, term: Option<&OsStr>) -> bool {
 /// The folder the command was typed in. An AppImage starts its program inside its own mount and
 /// keeps the learner's folder in `OWD`.
 fn typed_in() -> std::io::Result<PathBuf> {
-	match env_path("APPIMAGE").and_then(|_| env_path("OWD")) {
+	match own_appimage_path("OWD", &std::env::current_exe()?) {
 		Some(folder) => Ok(folder),
 		None => std::env::current_dir(),
 	}
@@ -109,7 +109,7 @@ fn start_app() -> bool {
 		return open.status().is_ok_and(|status| status.success());
 	}
 	// An AppImage's own program sits in a mount that goes away with this command.
-	let mut app = Command::new(env_path("APPIMAGE").unwrap_or(exe));
+	let mut app = Command::new(own_appimage_path("APPIMAGE", &exe).unwrap_or(exe));
 	app.current_dir("/").process_group(0);
 	quiet(&mut app);
 	app.spawn().is_ok()

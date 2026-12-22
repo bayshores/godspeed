@@ -2,8 +2,9 @@
 //! for godspeed's standalone updater. Speaks the exact `latest.json` feed and base64-encoded
 //! minisign key format published by `scripts/release-feeds.mjs`.
 
+use std::path::Path;
+
 use gs_base::base64;
-use gs_base::config::env_path;
 use gs_core::records::changelog::{compare_versions, is_version};
 use gs_json::Json;
 use minisign_verify::{PublicKey, Signature};
@@ -42,12 +43,12 @@ pub(crate) enum PlatformTarget {
 	LinuxX86_64Deb,
 }
 
-/// Where the `.deb` installs the app; an AppImage runs with `APPIMAGE` set instead.
+/// Where the `.deb` installs the app; an AppImage's program runs from its own mount instead.
 const DEB_BINARY: &str = "/usr/bin/godspeed";
 
-/// Whether this app runs as installed from the `.deb`, which updates from the feed's `.deb`.
-pub(crate) fn installed_from_deb() -> bool {
-	env_path("APPIMAGE").is_none() && std::env::current_exe().is_ok_and(|exe| exe == std::path::Path::new(DEB_BINARY))
+/// Whether the program `exe` stands where the `.deb` puts it; it then updates from the feed's `.deb`.
+pub(crate) fn installed_from_deb(exe: &Path) -> bool {
+	exe == Path::new(DEB_BINARY)
 }
 
 /// The Linux download that can replace this app. An unpacked AppImage, or a program from anywhere
@@ -62,9 +63,12 @@ fn linux_target(from_appimage: bool, from_deb: bool) -> Option<PlatformTarget> {
 }
 
 impl PlatformTarget {
-	/// Target for the running binary, or `None` where no update can be installed: on an unsupported
-	/// architecture, and in a Linux copy that is neither an AppImage nor the installed `.deb`.
-	pub(crate) fn current() -> Option<PlatformTarget> {
+	/// Target for the running program `exe`, or `None` where no update can be installed: on an
+	/// unsupported architecture, and in a Linux copy that is neither an AppImage nor the installed
+	/// `.deb`.
+	pub(crate) fn current(exe: Option<&Path>) -> Option<PlatformTarget> {
+		// Only Linux has more than one kind of install to tell apart.
+		let _ = exe;
 		#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 		{
 			Some(PlatformTarget::DarwinAarch64)
@@ -75,7 +79,7 @@ impl PlatformTarget {
 		}
 		#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 		{
-			linux_target(env_path("APPIMAGE").is_some(), installed_from_deb())
+			exe.and_then(|exe| linux_target(gs_base::child_env::own_appimage_path("APPIMAGE", exe).is_some(), installed_from_deb(exe)))
 		}
 		#[cfg(not(any(
 			all(target_os = "macos", target_arch = "aarch64"),

@@ -7,7 +7,7 @@ use super::space_deadlines::{changed_deadline, checked_problems, file_ids_of, ne
 use super::space_record::clean_name;
 use super::space_work::{work_after_deadline, work_after_files};
 use crate::contracts::space::{Replies, SpaceDeadlineError, clean_space_tint, compare_deadlines, nearest_space_color};
-use crate::records::teaching_areas::sanitize_rules;
+use crate::records::teaching_areas::{RULES_MAX, sanitize_rules};
 
 /// What a space is called until it is named.
 const NEW_SPACE_NAME: &str = "New space";
@@ -38,9 +38,31 @@ pub fn new_space_record(id: &str, init: &Json, color: i64, now: &str) -> Json {
 	Json::Obj(record)
 }
 
-/// Applies a space patch (`name`, `description`, `closed`, `rules`, `replies`, `linkedFolder`,
-/// `signature`, `icon`, `color`, `tint`, `note`, `path`, reminder prefs) and bumps `updatedAt` when
-/// the patch changes any list-ordering field. Err for an invalid `tint` or `replies`.
+/// The saved rules without the patch's `removeRules` and with its `addRules` after them, so a rule
+/// saved since the sender read the list stays. None when the patch has neither.
+fn merged_rules(saved: Option<&Json>, patch: &Json) -> Result<Option<Vec<String>>, String> {
+	if patch.get("addRules").is_none() && patch.get("removeRules").is_none() {
+		return Ok(None);
+	}
+	let removed = patch["removeRules"].strs();
+	let mut rules: Vec<String> = saved.map(sanitize_rules).unwrap_or_default();
+	rules.retain(|rule| !removed.contains(&rule.as_str()));
+	for rule in sanitize_rules(&patch["addRules"]) {
+		if !rules.contains(&rule) {
+			rules.push(rule);
+		}
+	}
+	if rules.len() > RULES_MAX {
+		return Err(format!("This would make {} rules, and a space holds at most {RULES_MAX}. Remove one, then save again.", rules.len()));
+	}
+	Ok(Some(rules))
+}
+
+/// Applies a space patch (`name`, `description`, `closed`, `rules`, `addRules`, `removeRules`,
+/// `replies`, `linkedFolder`, `signature`, `icon`, `color`, `tint`, `note`, `path`, reminder prefs)
+/// and bumps `updatedAt` when the patch changes any list-ordering field. `rules` is the whole list;
+/// `addRules` and `removeRules` change the saved one. Err for an invalid `tint` or `replies`, or
+/// for more than `RULES_MAX` rules.
 pub fn apply_space_patch(record: &mut Json, patch: &Json, now: &str) -> Result<(), String> {
 	let obj = record.as_obj_mut().ok_or_else(|| "Space record must be a JSON object".to_owned())?;
 	if let Some(name) = patch["name"].as_str() {
@@ -53,8 +75,11 @@ pub fn apply_space_patch(record: &mut Json, patch: &Json, now: &str) -> Result<(
 	if let Some(closed) = patch["closed"].as_bool() {
 		obj.insert("closed", closed);
 	}
-	if let Some(raw) = patch.get("rules") {
-		let rules = sanitize_rules(raw);
+	let rules = match patch.get("rules") {
+		Some(raw) => Some(sanitize_rules(raw)),
+		None => merged_rules(obj.get("rules"), patch)?,
+	};
+	if let Some(rules) = rules {
 		if rules.is_empty() {
 			obj.remove("rules");
 		} else {
@@ -307,6 +332,28 @@ mod tests {
 		assert!(record.get("fits").is_none(), "a null takes the fit away");
 		apply_space_patch(&mut record, &json!({ "replies": "longer" }), "t6").unwrap();
 		assert!(!is_bare(&record), "a pick made in it is kept");
+	}
+
+	#[test]
+	fn added_and_removed_rules_merge_into_the_saved_list() {
+		let mut record = new_space_record("spc_1", &json!({ "name": "Spanish" }), 1, "t0");
+		// "B" was saved by the teacher after the learner's dialog read ["A"].
+		apply_space_patch(&mut record, &json!({ "rules": ["A", "B"] }), "t1").unwrap();
+		apply_space_patch(&mut record, &json!({ "addRules": ["C", "B"] }), "t2").unwrap();
+		assert_eq!(record["rules"], json!(["A", "B", "C"]), "a rule saved meanwhile stays, and none is doubled");
+		apply_space_patch(&mut record, &json!({ "removeRules": ["A", "gone"] }), "t3").unwrap();
+		assert_eq!(record["rules"], json!(["B", "C"]));
+
+		let many: Vec<String> = (0..RULES_MAX - 1).map(|n| format!("Rule {n}")).collect();
+		let refused = apply_space_patch(&mut record, &json!({ "addRules": many.clone() }), "t4").unwrap_err();
+		assert_eq!(refused, "This would make 21 rules, and a space holds at most 20. Remove one, then save again.");
+		assert_eq!(record["rules"], json!(["B", "C"]), "a refused save leaves the list as it was");
+		apply_space_patch(&mut record, &json!({ "addRules": many, "removeRules": ["B"] }), "t5").unwrap();
+		assert_eq!(record["rules"].items().len(), RULES_MAX);
+
+		apply_space_patch(&mut record, &json!({ "rules": ["C"] }), "t6").unwrap();
+		apply_space_patch(&mut record, &json!({ "removeRules": ["C"] }), "t7").unwrap();
+		assert!(record.get("rules").is_none(), "an empty list leaves no field");
 	}
 
 	#[test]

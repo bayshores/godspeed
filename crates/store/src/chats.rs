@@ -33,6 +33,15 @@ fn is_old_talk(id: &str) -> bool {
 	id == TALK_CHAT_ID
 }
 
+/// What a new chat opens with, saved with its record in one write: a chat saved without it would
+/// show as a lesson that holds nothing.
+#[derive(Default)]
+pub struct Opening {
+	pub messages: Vec<Json>,
+	/// The session plan tree; None until the teacher writes one.
+	pub tree: Option<Json>,
+}
+
 pub struct ChatStore {
 	dir: PathBuf,
 	events: Events,
@@ -61,16 +70,21 @@ impl ChatStore {
 	/// space"; `file_ids` are the files a lesson on files works from, its first file first.
 	/// Returns the record as it landed on disk.
 	pub fn create_chat(&self, title: &str, kind: Option<&str>, space_id: Option<&str>, deadline_id: Option<&str>, file_ids: &[String]) -> Result<Json, String> {
-		self.create(title, [("kind", kind), ("spaceId", space_id), ("deadlineId", deadline_id)], file_ids)
+		self.create_opened_chat(title, kind, space_id, deadline_id, file_ids, Opening::default())
+	}
+
+	/// `create_chat`, for a chat that opens with `opening`.
+	pub fn create_opened_chat(&self, title: &str, kind: Option<&str>, space_id: Option<&str>, deadline_id: Option<&str>, file_ids: &[String], opening: Opening) -> Result<Json, String> {
+		self.create(title, [("kind", kind), ("spaceId", space_id), ("deadlineId", deadline_id)], file_ids, opening)
 	}
 
 	/// Starts a chat whose agent works in `folder`, a folder of the learner's own, which the
-	/// record keeps.
-	pub fn create_folder_chat(&self, title: &str, kind: &str, space_id: Option<&str>, folder: &str) -> Result<Json, String> {
-		self.create(title, [("kind", Some(kind)), ("spaceId", space_id), ("folder", Some(folder))], &[])
+	/// record keeps. It opens with `messages`.
+	pub fn create_folder_chat(&self, title: &str, kind: &str, space_id: Option<&str>, folder: &str, messages: Vec<Json>) -> Result<Json, String> {
+		self.create(title, [("kind", Some(kind)), ("spaceId", space_id), ("folder", Some(folder))], &[], Opening { messages, tree: None })
 	}
 
-	fn create(&self, title: &str, fields: [(&str, Option<&str>); 3], file_ids: &[String]) -> Result<Json, String> {
+	fn create(&self, title: &str, fields: [(&str, Option<&str>); 3], file_ids: &[String], opening: Opening) -> Result<Json, String> {
 		let mut record = new_chat_record(ids::timed("chat"), clean_chat_title(title), &time::iso_now());
 		for (key, value) in fields {
 			if let Some(value) = value.filter(|v| !v.is_empty()) {
@@ -79,6 +93,10 @@ impl ChatStore {
 		}
 		if !file_ids.is_empty() {
 			record.insert("fileIds", file_ids.iter().map(String::as_str).map(Json::from).collect::<Vec<_>>());
+		}
+		record.insert("messages", opening.messages);
+		if let Some(tree) = opening.tree {
+			record.insert("tree", tree);
 		}
 		self.write_new(record)
 	}

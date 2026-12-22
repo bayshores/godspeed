@@ -1,7 +1,7 @@
 //! Per-lesson draft persistence (`view_state::LessonDraft`), card-owned written input helpers,
 //! and `LessonModel` workspace accessors for `LessonPage`.
 
-use std::path::PathBuf;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -16,16 +16,8 @@ use crate::records::feed::Snapshot;
 use crate::records::lesson::KeptItem;
 use crate::records::spaces::SpaceRef;
 use crate::view_state::{LessonDraft, QuestionDraft};
-use crate::writing::attachments::DraftAttachment;
+use crate::writing::attachments::{DraftAttachment, WaitingFiles};
 use crate::writing::{BoxEvent, MathBand, WritingBox, put_words};
-
-/// The pictures and PDFs that wait in the box of a chat the learner left.
-#[derive(Default)]
-pub(super) struct WaitingFiles {
-	ready: Vec<DraftAttachment>,
-	/// Those still being read as the learner left, or picked since, which are read on the way back.
-	unread: Vec<PathBuf>,
-}
 
 /// The composer, card-owned written input, math preview band, and code editor wired to `LessonPage`.
 pub(super) struct LessonEditors {
@@ -167,8 +159,8 @@ impl LessonPage {
 	/// Keeps the box's files in memory for the chat the page is about to leave.
 	pub(super) fn set_files_aside(&mut self, cx: &mut Context<Self>) {
 		let Some(chat_id) = self.chat_id.clone() else { return };
-		let files = self.writing.update(cx, |box_, cx| WaitingFiles { ready: box_.take_drafts(cx), unread: box_.take_unread() });
-		if !files.ready.is_empty() || !files.unread.is_empty() {
+		let files = self.writing.update(cx, WritingBox::take_files);
+		if !files.is_empty() {
 			self.waiting_files.insert(chat_id, files);
 		}
 	}
@@ -178,9 +170,19 @@ impl LessonPage {
 		let files = self.waiting_files.remove(chat_id).unwrap_or_default();
 		self.writing.update(cx, |box_, cx| {
 			box_.set_chat(chat_id.clone());
-			box_.restore_drafts(files.ready, cx);
-			box_.attach_paths(&files.unread, cx);
+			box_.put_files_back(files, cx);
 		});
+	}
+
+	/// Takes the files waiting in every chat's box, the last open one's included, as the window closes.
+	pub(crate) fn take_all_files(&mut self, cx: &mut Context<Self>) -> HashMap<SharedString, WaitingFiles> {
+		self.set_files_aside(cx);
+		std::mem::take(&mut self.waiting_files)
+	}
+
+	/// Gives a page that has opened no chat yet the files a closed window's boxes held.
+	pub(crate) fn hold_files(&mut self, files: HashMap<SharedString, WaitingFiles>) {
+		self.waiting_files = files;
 	}
 
 	/// Drops the files that waited in the boxes of the deleted chats `chat_ids`.

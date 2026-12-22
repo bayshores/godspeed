@@ -277,8 +277,9 @@ pub(crate) fn take_titlebar_double_clicks() -> usize {
 
 impl Frame {
 	/// Registers the main-window close hook (closing any open plugin/demo browser windows, saving
-	/// a mock's open answer and flushing `view_state`) and the quit hook that saves that answer,
-	/// and watches the window's bounds and screen when `view_state` backs a real file.
+	/// a mock's open answer, keeping the boxes' files and flushing `view_state`) and the quit hook
+	/// that saves that answer, and watches the window's bounds and screen when `view_state` backs a
+	/// real file.
 	pub(super) fn watch_window_state(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Subscription> {
 		let weak = cx.weak_entity();
 		window.on_window_should_close(cx, move |window, cx| {
@@ -311,6 +312,7 @@ impl Frame {
 
 	fn finish_window_close(&mut self, bounds: SavedWindow, cx: &mut Context<Self>) {
 		self.mock.update(cx, MockPage::save_before_closing);
+		self.keep_waiting_files(cx);
 		if let Some(bar) = self.bar.clone() {
 			bar.update(cx, crate::lesson_bar::LessonBar::close_all_windows);
 		}

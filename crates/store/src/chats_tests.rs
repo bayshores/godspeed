@@ -57,6 +57,21 @@ fn a_new_lesson_lands_with_tabs_and_a_version_stamp() {
 }
 
 #[test]
+fn a_chat_that_opens_with_messages_and_a_plan_lands_whole_at_once() {
+	let fx = Fixture::new();
+	let mut changes = fx.events.subscribe();
+	let messages = vec![json!({ "role": "custom", "id": "m1", "content": "the space card" })];
+	let tree = json!({ "nodes": [{ "id": "n1", "title": "Limits" }], "edges": [] });
+	let opening = Opening { messages: messages.clone(), tree: Some(tree.clone()) };
+	let record = fx.store.create_opened_chat("Limits", Some("study"), Some("cls_1"), Some("d1"), &["f1".to_owned()], opening).unwrap();
+	assert_eq!(keys(&record), ["id", "title", "createdAt", "updatedAt", "messages", "kind", "spaceId", "deadlineId", "fileIds", "tree", "version"]);
+	assert_eq!((&record["messages"], &record["tree"]), (&json!(messages), &tree));
+	assert_eq!(fx.store.get_chat(record["id"].as_str().unwrap()), Some(record));
+	assert_eq!(changes.try_recv().unwrap().kind, EventKind::ChatsChanged);
+	assert!(changes.try_recv().is_err(), "the lesson list was told twice");
+}
+
+#[test]
 fn a_record_from_before_spaces_takes_the_new_names_on_read() {
 	let fx = Fixture::new();
 	std::fs::create_dir_all(&fx.store.dir).unwrap();

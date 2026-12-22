@@ -214,6 +214,16 @@ impl LessonPage {
 		);
 	}
 
+	/// Draws the open problem's picture again when its PDF is one of those `written_over`. Until it is
+	/// drawn, the Document panel marks no place, since the new pages may hold another problem there.
+	pub(super) fn redraw_problem_piece(&mut self, written_over: &[SharedString], cx: &mut Context<Self>) {
+		let piece = self.homework.open_problem.as_mut().and_then(|problem| problem.piece.as_mut());
+		if let Some(piece) = piece.filter(|piece| written_over.contains(&piece.file_id)) {
+			piece.bytes = None;
+			self.maybe_load_problem_piece(cx);
+		}
+	}
+
 	/// Why no problem can open from the problem list yet, in the lesson's words, or None. A waiting
 	/// question is no reason: opening another problem skips it.
 	pub(crate) fn problem_blocked(&self) -> Option<&'static str> {

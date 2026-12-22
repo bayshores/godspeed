@@ -16,7 +16,7 @@ Older `teach` and `practice` lessons on disk keep working with their own agents.
 
 ### How a session starts
 
-`create_lesson` (`services::turns::lessons`) writes the opening markers:
+`create_lesson` (`services::turns::lessons`) makes the opening markers and the plan first and saves the chat once with all of it (`create_opened_chat`), so a start that fails leaves no chat. A homework session and a plain chat are born the same way.
 
 1. Picked facts become a `graph-context` marker through `chains_for_selection` (`core::graph::chains`). A chain is included when its conclusion and every premise are picked; a picked fact in no included chain stands alone.
 2. Picks are grouped into topics in space order (`core::study::study`). Each topic has its material when it has one, and learner's standing: untested, weak, shaky or strong, with "(latest wrong)" on a weak topic whose latest answer was wrong.

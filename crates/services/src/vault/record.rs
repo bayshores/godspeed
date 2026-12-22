@@ -33,6 +33,23 @@ fn mark_kept(note: &mut Json) -> Result<(), String> {
 	Ok(())
 }
 
+/// The record says the note at `path` is one the learner handed over.
+pub(super) fn is_handed_over_at(note: &Json, path: &str) -> bool {
+	state_of(note) == Some(NoteState::Kept) && note["path"].as_str() == Some(path)
+}
+
+/// The learner handed over the note at `path` for `topic`, so its body stays theirs. A request that
+/// waited for the vault stays, and is written next.
+pub(super) fn mark_handed_over(rec: &mut Json, topic: &str, space_id: &str, path: &str) -> Result<(), String> {
+	let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
+	let mut note = notes.get(topic).cloned().unwrap_or_else(|| json!({}));
+	let fields = note.as_obj_mut().ok_or("vault-notes.json has a note that is not an object.")?;
+	fields.extend([("spaceId", Json::from(space_id)), ("path", Json::from(path)), ("state", Json::from(NoteState::Kept.as_str())), ("keys", json!({})), ("sections", json!({})), ("kinds", json!([]))]);
+	fields.remove(WAS_KEPT);
+	notes.insert(topic, note);
+	Ok(())
+}
+
 /// The sections of `text` that are still as godspeed last wrote them for `note`, with their text.
 pub(super) fn written_sections(note: &Json, text: &str) -> Vec<(Kind, String)> {
 	let doc = Doc::parse(text);

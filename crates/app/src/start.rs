@@ -99,7 +99,7 @@ pub(crate) fn packaged_resources() -> Option<PathBuf> {
 	// Links followed: the terminal command is a link to this executable (Unix only).
 	#[cfg(unix)]
 	let exe = gs_base::fsx::real_path(&exe)?;
-	resolve_packaged_resources(&exe, std::env::consts::OS, env_path("APPDIR").as_deref())
+	resolve_packaged_resources(&exe, std::env::consts::OS, gs_base::child_env::own_appimage_path("APPDIR", &exe).as_deref())
 }
 
 /// The folders the app runs on: `Paths::from_env`, moved to the OS application data folder in an
@@ -177,6 +177,7 @@ pub(crate) fn finish(mode: Mode, paths: Paths, installed: bool) -> Started {
 	};
 	let app = gs_services::App::new(paths, shell);
 	gs_services::spaces::finish_space_deletes(&app);
+	gs_services::plugins::finish_cut_off_updates(&app);
 	if mode == Mode::Shown {
 		gs_services::app::menu_bar_countdown::start_menu_bar_countdown(&app);
 		gs_services::app::deadline_reminder::start_deadline_reminders(&app);

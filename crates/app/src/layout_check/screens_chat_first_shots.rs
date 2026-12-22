@@ -259,6 +259,7 @@ pub(super) fn seed_slide_doc_and_preview(cx: &mut HeadlessAppContext, frame: &En
 				pdf: true,
 				pages: Some(31),
 				aspect: Some(1.42),
+				version: None,
 			}];
 			cx.notify();
 		});

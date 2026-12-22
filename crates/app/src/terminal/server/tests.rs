@@ -213,7 +213,7 @@ fn an_old_folder_chat_in_no_space_moves_to_the_picked_space_before_any_turn() {
 	let desk = Desk::bare("old");
 	let teacher = teacher_name(&desk.app);
 	let folder = desk.code.to_string_lossy().into_owned();
-	let chat_id = desk.app.stores.chats.create_folder_chat("Swap", "chat", None, &folder).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = desk.app.stores.chats.create_folder_chat("Swap", "chat", None, &folder, Vec::new()).unwrap()["id"].str_or_empty().to_owned();
 	let before = desk.app.stores.chats.get_chat(&chat_id).unwrap();
 	let space_id = desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
 
@@ -232,7 +232,7 @@ fn an_old_folder_chat_in_no_space_moves_to_the_picked_space_before_any_turn() {
 	// With no space at all there is nothing to pick: it moves to a new space as it opens.
 	let desk = Desk::bare("older");
 	let folder = desk.code.to_string_lossy().into_owned();
-	let chat_id = desk.app.stores.chats.create_folder_chat("Loops", "chat", None, &folder).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = desk.app.stores.chats.create_folder_chat("Loops", "chat", None, &folder, Vec::new()).unwrap()["id"].str_or_empty().to_owned();
 	let mut screen = desk.terminal();
 	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Loops\" with {teacher}, in New space.\n{HOW_TO_BEGIN_ANOTHER}\n\n> "));
 	let made = desk.app.stores.spaces.list_spaces()[0]["id"].clone();
@@ -281,7 +281,7 @@ fn an_old_folder_chat_takes_a_new_space_and_one_deleted_meanwhile_leaves_none_be
 	let desk = Desk::bare("old-new");
 	let teacher = teacher_name(&desk.app);
 	let folder = desk.code.to_string_lossy().into_owned();
-	let chat_id = desk.app.stores.chats.create_folder_chat("Swap", "study", None, &folder).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = desk.app.stores.chats.create_folder_chat("Swap", "study", None, &folder, Vec::new()).unwrap()["id"].str_or_empty().to_owned();
 	let open = desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
 	let mut screen = desk.terminal();
 	screen.read_to(PROMPT);
@@ -292,7 +292,7 @@ fn an_old_folder_chat_takes_a_new_space_and_one_deleted_meanwhile_leaves_none_be
 
 	let desk = Desk::bare("old-gone");
 	let folder = desk.code.to_string_lossy().into_owned();
-	let chat_id = desk.app.stores.chats.create_folder_chat("Swap", "study", None, &folder).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = desk.app.stores.chats.create_folder_chat("Swap", "study", None, &folder, Vec::new()).unwrap()["id"].str_or_empty().to_owned();
 	desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap();
 	let mut screen = desk.terminal();
 	screen.read_to(PROMPT);
@@ -329,7 +329,7 @@ fn a_space_closed_or_a_chat_deleted_in_the_window_meanwhile_asks_again() {
 
 	let desk = Desk::bare("gone-chat");
 	let folder = desk.code.to_string_lossy().into_owned();
-	let chat_id = desk.app.stores.chats.create_folder_chat("Swap", "chat", None, &folder).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = desk.app.stores.chats.create_folder_chat("Swap", "chat", None, &folder, Vec::new()).unwrap()["id"].str_or_empty().to_owned();
 	desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap();
 	let mut screen = desk.terminal();
 	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Swap\" with {teacher}.\nWhich space is it for?\n  1. CSE 29\n  2. A new space\n> "));
@@ -419,7 +419,7 @@ fn with_every_space_closed_a_number_reopens_that_space_and_the_last_one_is_a_new
 	// A folder's chat from before every chat had a space moves to the space it reopens.
 	let desk = Desk::bare("closed-old");
 	let folder = desk.code.to_string_lossy().into_owned();
-	let chat_id = desk.app.stores.chats.create_folder_chat("Loops", "chat", None, &folder).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = desk.app.stores.chats.create_folder_chat("Loops", "chat", None, &folder, Vec::new()).unwrap()["id"].str_or_empty().to_owned();
 	let old = closed_space(&desk.app, "CSE 30");
 	let mut screen = desk.terminal();
 	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Loops\" with {teacher}.\nEvery space is closed.\n  1. CSE 30\n  2. A new space\n> "));
@@ -430,7 +430,7 @@ fn with_every_space_closed_a_number_reopens_that_space_and_the_last_one_is_a_new
 	// The last number is a new space for the old chat, and the closed ones stay closed.
 	let desk = Desk::bare("closed-new");
 	let folder = desk.code.to_string_lossy().into_owned();
-	let chat_id = desk.app.stores.chats.create_folder_chat("Loops", "study", None, &folder).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = desk.app.stores.chats.create_folder_chat("Loops", "study", None, &folder, Vec::new()).unwrap()["id"].str_or_empty().to_owned();
 	let old = closed_space(&desk.app, "CSE 30");
 	let mut screen = desk.terminal();
 	screen.read_to(PROMPT);

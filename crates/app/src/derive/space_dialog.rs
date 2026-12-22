@@ -138,7 +138,8 @@ pub(crate) fn validate_signature(sig: Option<&SpaceSignatureDraft>) -> Result<Op
 }
 
 /// Builds a minimal JSON patch holding only the fields of `now` that differ from `seed`, so an
-/// agent's concurrent change to another field is never overwritten.
+/// agent's concurrent change to another field is never overwritten. Rules go as the ones added and
+/// the ones removed, since the teacher may save one of its own while the dialog is open.
 pub(crate) fn changed_fields(seed: &SpaceFields, now: &SpaceFields) -> Obj {
 	let mut patch = Obj::new();
 	if now.name != seed.name {
@@ -166,8 +167,11 @@ pub(crate) fn changed_fields(seed: &SpaceFields, now: &SpaceFields) -> Obj {
 	{
 		patch.insert("icon", icon.as_str());
 	}
-	if now.rules != seed.rules {
-		patch.insert("rules", now.rules.clone());
+	let only_in = |list: &[String], other: &[String]| -> Vec<String> { list.iter().filter(|rule| !other.contains(rule)).cloned().collect() };
+	for (key, rules) in [("addRules", only_in(&now.rules, &seed.rules)), ("removeRules", only_in(&seed.rules, &now.rules))] {
+		if !rules.is_empty() {
+			patch.insert(key, rules);
+		}
 	}
 	if now.replies != seed.replies {
 		patch.insert("replies", now.replies.as_str());
@@ -338,6 +342,13 @@ mod tests {
 		assert_eq!(patch.get("name").and_then(Json::as_str), Some("Probability II"));
 		assert_eq!(patch.get("signature"), Some(&Json::Null));
 		assert!(has_unsaved_edit(&seed, &edited));
+
+		let ruled = SpaceFields { rules: vec!["Use examples".to_owned()], ..seed.clone() };
+		assert_eq!(
+			gs_json::stringify(&Json::Obj(changed_fields(&seed, &ruled))),
+			r#"{"addRules":["Use examples"],"removeRules":["Show steps"]}"#,
+			"the whole list would write over a rule the teacher saved meanwhile"
+		);
 
 		let longer = SpaceFields { replies: Replies::Longer, ..seed.clone() };
 		assert_eq!(gs_json::stringify(&Json::Obj(changed_fields(&seed, &longer))), r#"{"replies":"longer"}"#, "a reply length change sends only that field");

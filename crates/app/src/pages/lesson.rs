@@ -16,7 +16,7 @@ use gs_core::contracts::ideas::IdeaPick;
 use super::activity::Doing;
 use super::lesson_approvals::ApprovalUi;
 use super::lesson_move_offer::MoveOfferUi;
-use super::lesson_drafts::{LessonEditors, WaitingFiles};
+use super::lesson_drafts::LessonEditors;
 use super::lesson_find::{Find, Reveal};
 pub(crate) use super::lesson_find::shown_words;
 use super::lesson_homework::LessonHomework;
@@ -42,7 +42,7 @@ use crate::records::lesson_start::FirstLine;
 use crate::records::lesson_sheets::VisualFigure;
 use crate::records::plugins_runtime::DemoArtifact;
 use crate::view_state::{LessonDraft, ViewState, dock_key};
-use crate::writing::attachments::DraftAttachment;
+use crate::writing::attachments::{DraftAttachment, WaitingFiles};
 use crate::writing::{MathBand, WritingBox};
 
 /// What sits in the reading column, in order.

@@ -278,6 +278,7 @@ fn homework_pdf_problem_shows_its_page_over_the_chat_beside_the_document_panel()
 		pdf: true,
 		pages: Some(2),
 		aspect: Some(1200. / 640.),
+		version: None,
 	}];
 	let bytes: Arc<[u8]> = Arc::from(PAGE_BYTES);
 	let pages = HashMap::from([((SharedString::from("f_hw1"), 1), bytes.clone()), ((SharedString::from("f_hw1"), 2), bytes.clone())]);

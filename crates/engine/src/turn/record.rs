@@ -353,6 +353,12 @@ impl TranscriptBuilder {
 		self.steered.push(marker);
 	}
 
+	/// Leaves out the markers that no step took. A question ended the turn, and a line after it
+	/// would close it: the chat saves the line beside the question, and the next turn carries it.
+	pub fn drop_steered(&mut self) {
+		self.steered.clear();
+	}
+
 	fn end_step(&mut self, emit: &mut dyn FnMut(AgentEvent)) {
 		if let Some(step) = self.step.take()
 			&& !step.ended
@@ -411,7 +417,7 @@ impl TranscriptBuilder {
 	}
 
 	/// The turn ended: the reply being written ends as `end` says (a stopped one keeps what was
-	/// written), markers steered in go last, and every message of the turn goes out once more.
+	/// written), markers no step took go last, and every message of the turn goes out once more.
 	pub fn finish(&mut self, end: &End, emit: &mut dyn FnMut(AgentEvent)) {
 		// Finalize any agent-owned tools that were still running when the turn aborted or failed.
 		let interrupted = !matches!(end, End::Completed);

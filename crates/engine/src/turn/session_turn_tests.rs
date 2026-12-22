@@ -692,6 +692,55 @@ async fn stop_unblocks_hung_codex_steer_promptly() {
 	assert_eq!(turn.messages().last().and_then(|m| m["stopReason"].as_str()), Some("aborted"));
 }
 
+/// A line after a question reads as the learner moving on from it.
+#[tokio::test]
+async fn a_line_codex_took_as_a_question_ended_the_turn_is_left_out_of_the_record() {
+	for asks in [true, false] {
+		let agent = gs_runtime::fake::FakeAgent::new(vec![vec![
+			gs_runtime::fake::FakeStep::Text("Here is one.".to_owned()),
+			gs_runtime::fake::FakeStep::Tool { name: "look".to_owned(), args: json!({}) },
+		]]);
+		let runtime = Arc::new(agent.codex_runtime());
+		let go = Arc::new(Semaphore::new(0));
+		let tool: Arc<dyn Tool> = Arc::new(Logged { name: "look", schema: json!({ "type": "object", "properties": {} }), log: Arc::default(), go: go.clone() });
+		let turn = SessionTurn::new(SessionTurnSpec {
+			open: Box::new(move |_| {
+				let runtime = runtime.clone();
+				Box::pin(async move {
+					let session = Arc::new(runtime.open(test_spec()).await?);
+					Ok(Opened { session, input: vec![Part::Text("hi".to_owned())], knew: false })
+				})
+			}),
+			host: ToolHost::new(vec![tool], if asks { HashSet::from(["look".to_owned()]) } else { HashSet::new() }),
+			check_text: Box::new(|text: &str, _| text.to_owned()),
+			model: agent_model(),
+			used_tool_call_ids: Vec::new(),
+			refuse_asks: None,
+			allow_asks: None,
+			approve: None,
+		});
+		let called = Arc::new(tokio::sync::Notify::new());
+		let on_call = called.clone();
+		turn.subscribe(Arc::new(move |event| {
+			if matches!(event, AgentEvent::ToolExecutionStart { .. }) {
+				on_call.notify_one();
+			}
+		}));
+		let running = tasks::spawn("test-steer-question", {
+			let turn = turn.clone();
+			async move { turn.run().await }
+		});
+		clock::within(2_000, called.notified()).await.expect("the agent must call the tool");
+		turn.steer(json!({ "id": "steer_1", "role": "user", "content": "what does stride mean?" }));
+		clock::within(2_000, turn.wait_for_steers()).await.expect("the agent must take the line");
+		go.add_permits(1);
+		assert_eq!(clock::within(2_000, running).await.expect("the turn must end").unwrap(), Ok(()));
+		let ids: Vec<Json> = turn.messages().iter().map(|m| m["id"].clone()).collect();
+		assert_eq!(ids.last() == Some(&json!("steer_1")), !asks, "asks: {asks}, {ids:?}");
+		assert_eq!(ids.iter().filter(|id| id.as_str() == Some("steer_1")).count(), usize::from(!asks), "asks: {asks}, {ids:?}");
+	}
+}
+
 #[tokio::test]
 async fn duplicate_tool_call_ids_in_one_turn_share_the_same_uniquified_id_across_host_events_and_transcript() {
 	let (log, go) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Semaphore::new(4)));

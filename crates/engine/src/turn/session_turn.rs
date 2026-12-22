@@ -564,7 +564,13 @@ impl SessionTurn {
 		if let Some(words) = cut_off {
 			self.text_done(&words);
 		}
-		self.build(|b, emit| b.finish(end, emit));
+		let asked = *end == End::Completed && self.state.lock().ended_by_tool;
+		self.build(|b, emit| {
+			if asked {
+				b.drop_steered();
+			}
+			b.finish(end, emit);
+		});
 	}
 
 	/// One event; a tool call joins `calls`.

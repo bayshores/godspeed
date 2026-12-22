@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::{Context, SharedString, Task};
+use gpui_kit::{App, Context, SharedString, Task};
 use gs_base::clock;
 
 use super::Frame;
@@ -239,6 +239,14 @@ impl Frame {
 		}
 	}
 
+	/// Takes Back off the slip when the page it returns to is `gone`.
+	pub(super) fn forget_return(&mut self, gone: impl FnOnce(&Self, &Place, &App) -> bool, cx: &mut Context<Self>) {
+		if self.follow.return_to.as_ref().is_some_and(|place| gone(self, place, cx)) {
+			self.follow.return_to = None;
+			cx.notify();
+		}
+	}
+
 	/// Toggles the Follow slip's expandable past-steps list.
 	pub(crate) fn toggle_slip_open(&mut self, cx: &mut Context<Self>) {
 		self.follow.slip_open = !self.follow.slip_open;
@@ -393,6 +401,33 @@ mod tests {
 		};
 		assert_eq!(returns_to(&mut cx, space("spc_1")), None);
 		assert_eq!(returns_to(&mut cx, space("spc_2")), Some(space("spc_2")));
+	}
+
+	/// Deleting a space takes Back off the slip when it leads to a chat or a page of that space, and
+	/// leaves it alone when it leads elsewhere.
+	#[test]
+	fn the_way_back_goes_with_the_space_it_leads_to() {
+		let mut cx = headless::context();
+		let (_window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| {
+			let since = cx.background_executor().now();
+			cx.new(|cx| Frame::fixed(Snapshot::waiting(since), window, cx))
+		});
+		let chat = Place::SavedLesson("chat_a".into());
+		let graph = Place::Space { id: "spc_1".into(), page: SpacePage::Graph };
+		for (from, deleted, stays) in [(chat.clone(), "spc_1", false), (graph, "spc_1", false), (chat, "spc_3", true)] {
+			cx.update(|cx| {
+				frame.update(cx, |frame, cx| {
+					frame.open_at(from.clone(), cx);
+					frame.navigate_to_page("/space/files", Some("spc_2"), &[], false, cx);
+					let shown = frame.place.shown().clone();
+					assert_eq!(frame.follow.return_to, Some(from.clone()));
+					let chats = if deleted == "spc_1" { vec!["chat_a".to_owned()] } else { Vec::new() };
+					frame.finish_deleted_space(deleted.into(), &chats, cx);
+					assert_eq!(frame.follow.return_to, stays.then_some(from), "the way back after {deleted} was deleted");
+					assert_eq!(*frame.place.shown(), shown, "the delete moved the window");
+				});
+			});
+		}
 	}
 
 	/// Follow waits while a dialog is open. When the learner then opens a chat or a mock, the

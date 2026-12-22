@@ -186,6 +186,7 @@ fn an_unsorted_chat_with_pdfs_opens_the_document_dock_not_a_broken_right_file() 
 				pdf: true,
 				pages: Some(4),
 				aspect: Some(0.77),
+				version: None,
 			}];
 			p.panels.doc_pages.insert(("doc_loose".into(), 2), Arc::from(PAGE_BYTES));
 			cx.notify();

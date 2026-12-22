@@ -533,6 +533,7 @@ pub(super) fn with_newest_work<R>(app: &App, f: impl FnOnce(&str, &TurnWork) -> 
 mod tests {
 	use gs_core::messages::input_events::{ChatInput, TurnInput};
 	use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, new_user_steer};
+	use gs_engine::turn::events::AgentEvent;
 	use gs_engine::turn::session_turn::SessionTurnSpec;
 	use gs_engine::turn::tool_host::ToolHost;
 	use gs_engine::turn::ui_stream::{TurnSpec, run_pi_turn};
@@ -544,7 +545,7 @@ mod tests {
 	use crate::jobs::steer_live_chat;
 	use crate::turns::chat_handler::{TurnStartOutcome, handle_chat_input};
 	use crate::turns::learner_sent::SentFrom;
-	use crate::turns::stand_in::{Lesson, bash, lesson, lesson_in, text, tool};
+	use crate::turns::stand_in::{Lesson, bash, lesson, lesson_in, lesson_on, text, tool};
 
 	fn dummy_handle() -> TurnHandle {
 		let turn = SessionTurn::new(SessionTurnSpec {
@@ -967,6 +968,34 @@ mod tests {
 		let sends = fx.sends();
 		assert_eq!(sends.len(), 2, "{sends:?}");
 		assert_eq!(sends[1].matches("what does stride mean?").count(), 1, "{}", sends[1]);
+		left_line(&fx);
+	}
+
+	/// Codex takes a line into the turn it runs, but the question ends the turn before a step reads it.
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_line_codex_took_as_the_question_came_leaves_the_question_open_and_is_read_next() {
+		let ask = tool("ask_user_question", json!({ "question": "Which part of sets?" }));
+		let fx = lesson_on("active-turns-steer-codex", None, vec![vec![bash(), text("Which part?"), ask], vec![text("Unions, then.")]], FakeAgent::codex_runtime);
+		fx.say("Teach me sets").await;
+		let id = fx.approval().await;
+		let (app, chat_id) = (fx.app.clone(), fx.chat_id.clone());
+		live_agent(&fx.app, &fx.chat_id).expect("the turn runs").subscribe(Arc::new(move |event| {
+			if matches!(event, AgentEvent::ToolExecutionStart { .. }) {
+				assert!(steer_live_chat(&app, &chat_id, new_user_steer("what does stride mean?", "steer_1"), SentFrom::Window));
+			}
+		}));
+		assert!(approvals::answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
+		fx.settled().await;
+		assert_eq!(left_line(&fx)["side"], json!(true));
+		let open = dangling_question_of(&fx.messages()).expect("the question still waits");
+
+		let answer = ChatInput::Answer { tool_call_id: open.tool_call_id, answer: json!({ "kind": "ask", "answers": [{ "label": "Unions", "value": "Unions" }] }), attachments: None };
+		assert_eq!(handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(answer), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
+		fx.settled().await;
+		let starts = fx.requests("turn/start");
+		assert_eq!(starts.len(), 2, "{starts:?}");
+		let next = gs_json::stringify(&starts[1]);
+		assert_eq!(next.matches("what does stride mean?").count(), 1, "{next}");
 		left_line(&fx);
 	}
 

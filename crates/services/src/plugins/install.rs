@@ -10,9 +10,10 @@ use gs_base::{fsx, ids};
 use gs_files::zipfile::Zip;
 use gs_json::{Json, json};
 
-use super::installed::{SOURCE_FILE, plugin_dir, plugin_lock, plugin_view, plugins_root};
+use super::installed::{SOURCE_FILE, plugin_dir, plugin_lock, plugin_view, plugins_root, replaced_dir};
+use super::leftovers::settle;
 use super::list::{listed_entry, same_as_reviewed};
-use super::manifest::{DATA_FOLDER, is_inside_path, read_manifest};
+use super::manifest::{is_inside_path, read_manifest};
 use crate::App;
 use crate::outcome::{Outcome, Stop, refuse};
 
@@ -136,44 +137,35 @@ fn unpack_zip(bytes: Vec<u8>, dst: &Path, folder: &str) -> Result<(), String> {
 	Ok(())
 }
 
-/// The staged plugin takes the place of the installed one, keeping its data folder.
+/// The staged plugin takes the place of the installed one, keeping its data folder. The replaced
+/// folder holds the data until the new files are in place, so an update that is cut off at any step
+/// leaves what `finish_cut_off_updates` needs to repair it.
 fn finish(app: &App, staged: Staging) -> Outcome<Json> {
 	let manifest = read_manifest(&staged.0).map_err(refused)?;
 	let id = manifest["id"].str_or_empty();
 	let lock = plugin_lock(id);
 	let held = app.locks.lock(LockKey::AppFile(&lock));
 	let dir = plugin_dir(app, id);
-	let old = plugins_root(app).join(format!(".old-{}", ids::uuid()));
+	let old = replaced_dir(app, id);
 	let io = |e: std::io::Error| Stop::Throw(e.to_string());
-	// On any failure the stored JSON goes back, since the staging folder is deleted.
-	let give_back = || put_back(&staged.0.join(DATA_FOLDER), &dir.join(DATA_FOLDER));
+	// An earlier update may have left the plugin's data there.
+	settle(app, &old, id).map_err(io)?;
 	if dir.exists() {
-		if dir.join(DATA_FOLDER).exists() {
-			std::fs::rename(dir.join(DATA_FOLDER), staged.0.join(DATA_FOLDER)).map_err(io)?;
-		}
-		if let Err(err) = std::fs::rename(&dir, &old) {
-			give_back();
-			return Err(io(err));
-		}
+		std::fs::rename(&dir, &old).map_err(io)?;
 	}
-	if let Err(err) = std::fs::rename(&staged.0, &dir) {
-		put_back(&old, &dir);
-		give_back();
+	if let Err(err) = std::fs::rename(&staged.0, &dir).and_then(|()| settle(app, &old, id)) {
+		// With the new files out of the plugin's place again, `settle` puts the whole old folder
+		// back. The install's own error is what the learner sees, so a failure here is logged.
+		let emptied = if dir.exists() { std::fs::rename(&dir, &staged.0) } else { Ok(()) };
+		if let Err(err) = emptied.and_then(|()| settle(app, &old, id)) {
+			eprintln!("[plugins] could not put {} back at {}: {err}", old.display(), dir.display());
+		}
 		return Err(io(err));
 	}
-	fsx::remove_leftover(&old);
 	drop(held);
 	let view = plugin_view(app, &manifest)?;
 	app.events.emit(EventKind::RecordChanged, json!({}));
 	Ok(view)
-}
-
-/// Moves a folder back where it was after an install failed. The install's own error is what the
-/// learner sees, so a failure here is logged.
-fn put_back(from: &Path, to: &Path) {
-	if let Err(err) = std::fs::rename(from, to) {
-		eprintln!("[plugins] could not put {} back at {}: {err}", from.display(), to.display());
-	}
 }
 
 /// Installs a copy of the plugin in a local folder (for plugin authors).

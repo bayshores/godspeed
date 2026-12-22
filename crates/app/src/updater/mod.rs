@@ -104,14 +104,15 @@ pub(crate) struct UpdaterConfig {
 
 impl UpdaterConfig {
 	pub(crate) fn for_data_dir(data_dir: &Path) -> Self {
+		let exe = std::env::current_exe().inspect_err(|err| eprintln!("updater: couldn't locate the running program: {err}")).ok();
 		Self {
 			endpoint: configured_endpoint().to_owned(),
 			pubkey: configured_pubkey().to_owned(),
 			current_version: APP_VERSION.to_owned(),
 			settings_path: data_dir.join("settings.json"),
-			target: PlatformTarget::current(),
+			target: PlatformTarget::current(exe.as_deref()),
 			allow_in_debug: false,
-			exe: std::env::current_exe().inspect_err(|err| eprintln!("updater: couldn't locate the running program: {err}")).ok(),
+			exe,
 		}
 	}
 }

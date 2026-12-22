@@ -46,6 +46,8 @@ pub(crate) struct LessonDocument {
 	pub(crate) pdf: bool,
 	pub(crate) pages: Option<usize>,
 	pub(crate) aspect: Option<f32>,
+	/// Another one once the PDF is written over; none while it can't be read.
+	pub(crate) version: Option<SharedString>,
 }
 
 /// A box on a PDF page, as fractions `[0, 1]` of the page.
@@ -187,7 +189,7 @@ mod tests {
 	use super::*;
 
 	fn doc(id: &str, name: &str, pdf: bool) -> LessonDocument {
-		LessonDocument { id: SharedString::from(id.to_owned()), name: SharedString::from(name.to_owned()), path: None, pdf, pages: pdf.then_some(4), aspect: pdf.then_some(0.75) }
+		LessonDocument { id: SharedString::from(id.to_owned()), name: SharedString::from(name.to_owned()), path: None, pdf, pages: pdf.then_some(4), aspect: pdf.then_some(0.75), version: None }
 	}
 
 	#[test]
