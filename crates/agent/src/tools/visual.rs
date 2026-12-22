@@ -220,13 +220,15 @@ fn for_the_check(svg: &str) -> String {
 /// looks at; else every problem with it.
 async fn checked_figure(headless: &dyn HeadlessApi, svg: &str) -> Result<(String, Vec<u8>), Vec<String>> {
 	let svg = with_defaults(check(svg)?);
-	// Measuring reads fonts and lays out text: off the async threads. A figure this renderer
-	// cannot read keeps its view box, and the drawing below says why if nothing can draw it.
+	// Measuring reads fonts and lays out text: off the async threads. The lesson draws the stored
+	// SVG with this same renderer, so a figure it cannot read is refused with its reason.
 	let colored = for_the_check(&svg);
 	let drawn = match gs_base::tasks::spawn_blocking("figure", move || drawn_box(&colored)).await {
 		Ok(Ok(None)) => return Err(vec!["The figure draws nothing.".to_owned()]),
 		Ok(Ok(Some(drawn))) => Some(drawn),
-		Ok(Err(_)) | Err(_) => None,
+		Ok(Err(why)) => return Err(vec![format!("The figure cannot be drawn: {why}")]),
+		// The measuring itself died: the figure keeps its view box, and the drawing below decides.
+		Err(_) => None,
 	};
 	let svg = sized(&svg, drawn);
 	match headless.render_svg(&for_the_check(&svg)).await {
@@ -354,8 +356,15 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_figure_that_cannot_be_drawn_is_refused_with_the_reason() {
-		let result = call(r#"<svg viewBox="0 0 10 10"><broken></svg>"#).await;
-		assert_eq!(problems(&result), ["The figure cannot be drawn: bad svg"]);
+		// Good HTML, which a browser would draw, and not the XML the lesson needs.
+		for (svg, fault) in [
+			(r##"<svg viewBox="0 0 100 100"><defs><path id="a" d="M0 0H50" stroke="var(--ink)"/></defs><use xlink:href="#a"/></svg>"##, "unknown namespace prefix 'xlink'"),
+			(r#"<svg viewBox="0 0 100 100"><text x="10" y="50">a&nbsp;b</text></svg>"#, "unknown entity reference 'nbsp'"),
+			(r#"<svg viewBox="0 0 10 10"><broken></svg>"#, "expected 'broken' tag, not 'svg'"),
+		] {
+			let problems = problems(&call(svg).await);
+			assert!(problems.len() == 1 && problems[0].starts_with("The figure cannot be drawn: ") && problems[0].contains(fault), "{problems:?}");
+		}
 	}
 
 	#[test]

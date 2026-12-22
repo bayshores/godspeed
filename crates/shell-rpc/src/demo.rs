@@ -1,5 +1,4 @@
-//! Shared scripts, limits, and result parsing for headless demo verification and SVG fallback
-//! snapshots.
+//! Shared scripts, limits, and result parsing for headless demo verification.
 
 use std::time::Duration;
 
@@ -20,7 +19,6 @@ pub const SETTLE: Duration = Duration::from_secs(2);
 /// A page stuck in a loop never answers; this keeps the queue moving.
 pub const ANSWER_LIMIT: Duration = Duration::from_secs(15);
 pub const NO_ANSWER: &str = "the page did not answer within 15 s";
-pub const NO_SNAPSHOT: &str = "the SVG snapshot did not finish within 15 s";
 
 /// Records what a demo gets wrong (console errors, uncaught errors, failed loads), from
 /// document start in the page's own world.
@@ -55,13 +53,6 @@ if (typeof probeSource === "string") {
 }
 const read = window.__gsDemoReport;
 return JSON.stringify({ report: read ? JSON.parse(read()) : null, probe });"#;
-
-/// The SVG alone on a white page, so transparent areas come out white.
-pub fn svg_page(svg: &str) -> String {
-	format!(
-		r#"<!doctype html><html><head><meta charset="utf-8"><style>html,body{{margin:0;padding:0;background:#fff}}svg{{display:block}}</style></head><body>{svg}</body></html>"#
-	)
-}
 
 /// The run's result from what the page recorded (`answer`, the JSON from READ) and the errors
 /// it could not record itself (it never loaded, or never answered).

@@ -415,9 +415,8 @@ fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it()
 	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc reached the lesson too");
 }
 
-/// Puts a figure at the chat's end and presses its Enlarge key.
-fn enlarge_a_figure(lesson: &mut Opened) {
-	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160"><rect width="320" height="160" fill="var(--ink, #222)"/></svg>"#;
+/// Puts a figure at the chat's end and gives its place among the blocks.
+fn show_a_figure(lesson: &mut Opened, svg: &'static str) -> usize {
 	let at = lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
 			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Visual(VisualFigure { tool_call_id: "vis_1".into(), svg: svg.into(), failed: None }));
@@ -426,6 +425,22 @@ fn enlarge_a_figure(lesson: &mut Opened) {
 		})
 	});
 	lesson.play(300);
+	at
+}
+
+/// A stored figure that is good HTML and not good XML cannot be drawn here. Its place says so.
+#[test]
+fn a_stored_figure_that_cannot_be_drawn_says_so() {
+	let mut lesson = Opened::at(WIDE);
+	let at = show_a_figure(&mut lesson, r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 160"><text x="20" y="80">a&nbsp;b</text></svg>"#);
+	let notice = reg(&format!("lesson:visual-{at}-failed"));
+	let drawn = lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(notice).is_some()).unwrap();
+	assert!(drawn, "nothing stands where the figure should be");
+}
+
+/// Puts a figure at the chat's end and presses its Enlarge key.
+fn enlarge_a_figure(lesson: &mut Opened) {
+	let at = show_a_figure(lesson, r#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160"><rect width="320" height="160" fill="var(--ink, #222)"/></svg>"#);
 	lesson.press(&format!("visual-{at}-open"));
 	lesson.play(400);
 	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Figure(..), _, _)))), "Enlarge did not enlarge the figure");
@@ -1438,6 +1453,21 @@ fn the_lessons_model_key_switches_model_and_effort_and_fits_across_widths() {
 	for (width, class) in [(1440., Width::Wide), (1100., Width::Medium), (640., Width::Narrow)] {
 		check_lesson_model_at_width(width, class);
 	}
+}
+
+#[test]
+fn return_picks_the_lit_model_after_the_model_list_changes() {
+	let mut lesson = Opened::at(1440.);
+	lesson.press("model");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("end", cx)).unwrap();
+	settle(&mut lesson.cx, lesson.window);
+	let feed = lesson.cx.update(|cx| lesson.frame.read(cx).feed().clone());
+	lesson.cx.update(|cx| feed.update(cx, |feed, cx| feed.change(|data| data.models.models.retain(|model| model.id == "haiku"), cx)));
+	settle(&mut lesson.cx, lesson.window);
+	assert!(!lesson.shows(ctl("menu", "lesson-model-2")), "the list did not get shorter");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("enter", cx)).unwrap();
+	settle(&mut lesson.cx, lesson.window);
+	assert_eq!(lesson.read(|page| page.chat_model.as_deref().map(str::to_owned)), Some("haiku".to_owned()));
 }
 
 #[test]

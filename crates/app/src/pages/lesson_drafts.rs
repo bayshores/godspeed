@@ -262,12 +262,51 @@ impl LessonPage {
 		self.push_notice(why, true, cx);
 	}
 
-	/// Drops the saved question draft for `call_id` once answered and saves the updated draft.
-	pub(super) fn clear_question_draft(&mut self, call_id: &str, cx: &mut Context<Self>) {
-		if let Some(draft) = &mut self.saved_draft {
-			draft.questions.remove(call_id);
+	/// An answer sent in `chat_id` was refused after the learner left it. It waits under its question
+	/// there, picks and code included, unless a newer answer is begun, and shows at once when the
+	/// learner is already back.
+	pub(super) fn keep_refused_answer(&mut self, chat_id: &SharedString, (call_id, held): (SharedString, QuestionDraft), cx: &mut Context<Self>) {
+		if self.chat_id.as_ref() != Some(chat_id) {
+			if let Some(frame) = self.frame.upgrade() {
+				let id = chat_id.to_string();
+				cx.defer(move |cx| {
+					frame.update(cx, |frame, _| {
+						let mut draft = frame.lesson_draft(&id).unwrap_or_default();
+						draft.questions.entry(call_id.to_string()).or_insert(held);
+						frame.save_lesson_draft(id, draft);
+					});
+				});
+			}
+			return;
 		}
+		// Reads what is on the page first, so an answer begun since is seen.
+		let Some((_, mut draft)) = self.take_current_draft(cx) else { return };
+		if draft.questions.contains_key(call_id.as_ref()) {
+			return;
+		}
+		draft.questions.insert(call_id.to_string(), held);
+		self.saved_draft = Some(draft);
+		let mut waits = std::mem::replace(&mut self.waits, Waits::Nothing(None));
+		if let Waits::Asking(asking) = &mut waits
+			&& asking.question.tool_call_id == call_id
+			&& asking.sent.is_none()
+		{
+			// The editor keeps the code it holds for a question it already shows.
+			self.code_editor.update(cx, CodeEditorBox::clear);
+			self.restore_asking_draft(asking, cx);
+		}
+		self.waits = waits;
+		self.sync_writing_box(cx);
 		self.persist_draft(cx);
+		cx.notify();
+	}
+
+	/// Drops the saved question draft for `call_id` once answered, saves the updated draft, and gives
+	/// back the one dropped, which a refused send needs.
+	pub(super) fn clear_question_draft(&mut self, call_id: &SharedString, cx: &mut Context<Self>) -> Option<(SharedString, QuestionDraft)> {
+		let dropped = self.saved_draft.as_mut().and_then(|draft| draft.questions.remove(call_id.as_ref()));
+		self.persist_draft(cx);
+		dropped.map(|draft| (call_id.clone(), draft))
 	}
 }
 

@@ -83,23 +83,29 @@ pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window
 /// The name a figure is saved under.
 pub(crate) const FIGURE_FILE: &str = "figure.svg";
 
+/// What stands in the place of a figure that could not be drawn: a quiet notice with the reason.
+fn figure_notice(reason: SharedString, name: &str, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	v_flex()
+		.id(reg(&format!("lesson:{name}-failed")))
+		.w_full()
+		.p(px(14.))
+		.gap(px(4.))
+		.rounded(tokens.radius.row)
+		.bg(tokens.surface.raised)
+		.child(Words::new("Figure could not be drawn", Role::Ui, tokens.error_ink()).named("lesson", &format!("{name}-failed-head")))
+		.child(Words::new(reason, Role::Body, tokens.text.two).named("lesson", &format!("{name}-failed-body")).wraps())
+		.test_support()
+		.into_any_element()
+}
+
 /// A teacher-drawn `visual` SVG figure on its sheet in Quiet's colors, with Download and Enlarge
 /// above it, or a quiet notice if it failed. `name` keys its parts (`visual-3`, `problem-figure`).
 pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name: &str, accent: Hsla, cx: &mut App) -> AnyElement {
-	let tokens = &cx.look().tokens;
 	if let Some(reason) = &fig.failed {
-		return v_flex()
-			.id(reg(&format!("lesson:{name}-failed")))
-			.w_full()
-			.p(px(14.))
-			.gap(px(4.))
-			.rounded(tokens.radius.row)
-			.bg(tokens.surface.raised)
-			.child(Words::new("Figure could not be drawn", Role::Ui, tokens.error_ink()).named("lesson", &format!("{name}-failed-head")))
-			.child(Words::new(reason.clone(), Role::Body, tokens.text.two).named("lesson", &format!("{name}-failed-body")).wraps())
-			.test_support()
-			.into_any_element();
+		return figure_notice(reason.clone(), name, cx);
 	}
+	let tokens = &cx.look().tokens;
 	let (radius_row, tone) = (tokens.radius.row, tokens.text.two);
 	let inks = figure_inks(accent, cx);
 	let (rendered, nat_w, nat_h) = match cached_visual(&fig.svg, inks, cx) {
@@ -113,7 +119,7 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name:
 			let placeholder = div().w(px(disp_w)).max_w_full().aspect_ratio(aspect).rounded(radius_row).bg(cx.look().tokens.surface.well);
 			return figure_sheet(&format!("lesson:{name}"), Vec::new(), placeholder, cx);
 		}
-		VisualState::Failed => return div().into_any_element(),
+		VisualState::Failed => return figure_notice("Ask the teacher to draw it again.".into(), name, cx),
 	};
 	let disp_w = figure_size(&fig.svg).map_or(nat_w, |(w, _)| w.max(nat_w)).min(640.0);
 	let aspect = (nat_w / nat_h.max(1.0)).clamp(0.25, 8.0);

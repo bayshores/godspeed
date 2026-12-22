@@ -49,7 +49,7 @@ pub(super) use menus::sidebar_key;
 pub(super) use page_words::BarWord;
 use row::{BarForm, RowBeside};
 use tabs::{TabLook, active_crumb, crumb_least, tabs};
-use window_keys::window_keys;
+pub(crate) use window_keys::window_keys;
 
 /// From the bar's right edge to its last key.
 const RIGHT_PAD: f32 = 16.;

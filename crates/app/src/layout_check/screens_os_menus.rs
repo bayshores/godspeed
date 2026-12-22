@@ -226,6 +226,39 @@ fn a_menu_item_leaves_the_page_behind_an_open_dialog_alone() {
 	assert!(shows(&mut cx, window, reg("dialog:shortcuts")), "Go to Graph closed the open dialog");
 }
 
+/// The Mac's menu bar stays while first-run setup covers the window: About opens over setup at
+/// once, and an item that acts on a page does nothing, as setup draws none.
+#[test]
+fn a_menu_item_over_first_run_setup_opens_its_dialog_there_and_leaves_the_page_alone() {
+	let mut cx = headless::context();
+	let (ensure, opened) = main_window_of(|| progress_full(clock::now_ms()));
+	as_the_mac(&mut cx, |cx| {
+		register_reopen_handlers(&ensure, cx);
+		cx.dispatch_action(&BringAllToFront);
+	});
+	let (window, frame) = newest(&opened, 1);
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.open_onboarding_fixture(window, cx))).unwrap();
+	settle(&mut cx, window);
+	let before = place(&mut cx, &frame);
+	let items: [(&dyn Action, &str); 2] = [(&AboutApp, "dialog:about"), (&ShowShortcuts, "dialog:shortcuts")];
+	for (action, dialog) in items {
+		as_the_mac(&mut cx, |cx| cx.dispatch_action(action));
+		settle(&mut cx, window);
+		assert!(shows(&mut cx, window, reg(dialog)), "{dialog} did not open over first-run setup");
+		press(&mut cx, window, "escape");
+		cx.background_executor.advance_clock(Duration::from_secs(1));
+		cx.run_until_parked();
+		settle(&mut cx, window);
+		assert!(!shows(&mut cx, window, reg(dialog)), "Esc did not close {dialog} over first-run setup");
+	}
+	as_the_mac(&mut cx, |cx| {
+		cx.dispatch_action(&GoToGraph);
+		cx.dispatch_action(&OpenSettings);
+	});
+	settle(&mut cx, window);
+	assert_eq!(place(&mut cx, &frame), before, "a menu item moved the page behind first-run setup");
+}
+
 #[test]
 fn a_countdown_row_and_a_page_from_the_terminal_move_the_open_window_and_the_teachers_does_not() {
 	let mut cx = headless::context();

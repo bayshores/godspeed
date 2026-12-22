@@ -1,6 +1,7 @@
 //! Word (.docx) and PowerPoint (.pptx) files to text. Both are zip archives of XML; the text is
-//! pulled out with the same patterns the TypeScript uses (no layout, no images). Slides come in
-//! presentation order, headed "--- Slide N ---" like PDF pages, with each slide's notes after it.
+//! pulled out with the same patterns the TypeScript uses (no layout, no images), and an equation
+//! as one line of text. Slides come in presentation order, headed "--- Slide N ---" like PDF pages,
+//! with each slide's notes after it.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -11,12 +12,13 @@ use gs_base::text::trim;
 
 use crate::entities::decode_entities;
 use crate::ioerr::read_file;
+use crate::office_math::equation_text;
 use crate::zipfile::Zip;
 
 const NOT_OFFICE: &str = "This file can't be opened as a Word or PowerPoint file. Save it again as .docx, .pptx or PDF.";
 
-static WORD_RUN: LazyLock<Re> = LazyLock::new(|| Re::new(r"<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab\/>|<w:(?:br|cr)\b[^>]*>|<\/w:p>", "g"));
-static SLIDE_RUN: LazyLock<Re> = LazyLock::new(|| Re::new(r"<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>|<a:br\b[^>]*>|<\/a:p>", "g"));
+static WORD_RUN: LazyLock<Re> = LazyLock::new(|| Re::new(r"<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<m:oMath(?:\s[^>]*)?>([\s\S]*?)<\/m:oMath>|<w:tab\/>|<w:(?:br|cr)\b[^>]*>|<\/w:p>", "g"));
+static SLIDE_RUN: LazyLock<Re> = LazyLock::new(|| Re::new(r"<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>|<m:oMath(?:\s[^>]*)?>([\s\S]*?)<\/m:oMath>|<a:br\b[^>]*>|<\/a:p>", "g"));
 static BLANK_BEFORE_BREAK: LazyLock<Re> = LazyLock::new(|| Re::new(r"[ \t]+\n", "g"));
 static BLANK_LINES: LazyLock<Re> = LazyLock::new(|| Re::new(r"\n{3,}", "g"));
 static RELATIONSHIP: LazyLock<Re> = LazyLock::new(|| Re::new(r"<Relationship\b[^>]*>", "g"));
@@ -53,12 +55,19 @@ fn entity_text(name: &str) -> Option<&'static str> {
 	})
 }
 
-/// Text runs in reading order: breaks and tabs keep their spacing, paragraphs end a line.
+fn decoded(text: &str) -> String {
+	decode_entities(text, entity_text)
+}
+
+/// Text runs and equations in reading order: breaks and tabs keep their spacing, paragraphs end a
+/// line.
 fn xml_text(xml: &str, run: &Re) -> String {
 	let mut out = String::new();
 	for m in run.captures_iter(xml) {
 		if let Some(text) = m.get(1) {
-			out.push_str(&decode_entities(&text, entity_text));
+			out.push_str(&decoded(&text));
+		} else if let Some(equation) = m.get(2) {
+			out.push_str(&equation_text(&equation, decoded));
 		} else if m.as_string().contains("tab") {
 			out.push('\t');
 		} else {
@@ -194,6 +203,20 @@ mod tests {
 			let zip = open(&[("_rels/.rels", &main_part(target)), ("word/document2.xml", WORD)]);
 			assert_eq!(docx_text(&zip), Ok("Cells divide.".to_owned()), "{target}");
 		}
+	}
+
+	/// "Solve x+1=3 for x", with the equation as the equation editor saves it.
+	fn solve(tag: &str) -> String {
+		format!("<{tag}:p><{tag}:r><{tag}:t>Solve </{tag}:t></{tag}:r><m:oMathPara><m:oMath><m:r><m:t>x+1</m:t></m:r><m:r><m:t xml:space=\"preserve\">=3</m:t></m:r></m:oMath></m:oMathPara><{tag}:r><{tag}:t> for x</{tag}:t></{tag}:r></{tag}:p>")
+	}
+
+	#[test]
+	fn an_equation_keeps_its_place_in_the_sentence() {
+		assert_eq!(docx_text(&open(&[("word/document.xml", &solve("w"))])), Ok("Solve x+1=3 for x".to_owned()));
+		let half = "<w:p><m:oMath><m:f><m:num><m:r><m:t>a&lt;b</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></w:p><w:p><w:r><w:t>Next</w:t></w:r></w:p>";
+		assert_eq!(docx_text(&open(&[("word/document.xml", half)])), Ok("(a<b)/(2)\nNext".to_owned()));
+		let deck = open(&[("ppt/presentation.xml", "<p:presentation/>"), ("ppt/slides/slide1.xml", &solve("a"))]);
+		assert_eq!(pptx_text(&deck), Ok("--- Slide 1 ---\nSolve x+1=3 for x".to_owned()));
 	}
 
 	#[test]

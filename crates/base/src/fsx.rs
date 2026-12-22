@@ -270,10 +270,40 @@ pub fn write_text_atomic(file: &Path, content: &str) -> io::Result<()> {
 	write_atomic(file, &text::utf8_bytes(content), None)
 }
 
+/// New text for a file the learner owns, through a copy of the file and a rename, so it keeps what
+/// belongs to it: its permissions, on a Mac and on Windows its creation date, and on a Mac its Finder
+/// tags. A link stays a link, and the file it names gets the text. Err when the file is not there or is locked.
+pub fn write_text_over(file: &Path, content: &str) -> io::Result<()> {
+	let file = try_real_path(file)?;
+	// A copy of a locked file is locked too and could not be removed again, so none is made.
+	while_held(|| std::fs::OpenOptions::new().write(true).open(&file))?;
+	let tmp = temp_beside(&file);
+	write_copy(&file, &tmp, content).and_then(|()| rename_over(&tmp, &file)).inspect_err(|_| remove_leftover(&tmp))
+}
+
+/// `content` in a copy of `file` at `tmp`.
+fn write_copy(file: &Path, tmp: &Path, content: &str) -> io::Result<()> {
+	std::fs::copy(file, tmp)?;
+	write_new(tmp, None, |out| out.write_all(&text::utf8_bytes(content)))?;
+	// A copy made on Windows counts as created now.
+	#[cfg(windows)]
+	{
+		use std::os::windows::fs::FileTimesExt;
+		let created = std::fs::metadata(file)?.created()?;
+		std::fs::OpenOptions::new().write(true).open(tmp)?.set_times(std::fs::FileTimes::new().set_created(created))?;
+	}
+	Ok(())
+}
+
 /// A data file's JSON saved as the app writes every data file: tab-indented, by temp file and
 /// rename, with Node's error text on failure.
 pub fn write_json_atomic(file: &Path, value: &Json) -> Result<(), String> {
 	write_text_atomic(file, &stringify_pretty(value, "\t")).map_err(|err| node_error_message(&err, "open", file))
+}
+
+/// The name of a new temp file beside `file`: `<file>.tmp-<8 hex>`.
+fn temp_beside(file: &Path) -> PathBuf {
+	file.with_file_name(format!("{}.tmp-{}", file.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), &ids::uuid()[..8]))
 }
 
 /// `file`'s new content in a temp file beside it, removed again if the write fails.
@@ -281,7 +311,7 @@ fn write_temp(file: &Path, mode: Option<u32>, write: impl FnOnce(&mut dyn Write)
 	if let Some(dir) = file.parent() {
 		std::fs::create_dir_all(dir)?;
 	}
-	let tmp = file.with_file_name(format!("{}.tmp-{}", file.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), &ids::uuid()[..8]));
+	let tmp = temp_beside(file);
 	match write_new(&tmp, mode, write) {
 		Ok(()) => Ok(tmp),
 		Err(err) => {
@@ -546,6 +576,46 @@ mod tests {
 		assert!(!f.exists());
 		let aside = std::fs::read_dir(d.join("sub")).unwrap().next().unwrap().unwrap().file_name();
 		assert!(aside.to_string_lossy().starts_with("a.json.corrupt-"));
+		std::fs::remove_dir_all(d).unwrap();
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn text_written_over_a_file_keeps_its_permissions_and_a_link_to_it() {
+		use std::os::unix::fs::PermissionsExt;
+		let d = dir("over");
+		let (file, link) = (d.join("kept/note.md"), d.join("note.md"));
+		write_text_atomic(&file, "a longer first text").unwrap();
+		std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+		std::os::unix::fs::symlink(&file, &link).unwrap();
+		write_text_over(&link, "short").unwrap();
+		assert_eq!(std::fs::read_link(&link).unwrap(), file, "the link is still a link");
+		assert_eq!(read_text(&file).unwrap(), "short");
+		assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+
+		std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o400)).unwrap();
+		assert_eq!(write_text_over(&file, "new").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+		assert_eq!(read_text(&file).unwrap(), "short");
+		assert_eq!(write_text_over(&d.join("gone.md"), "new").unwrap_err().kind(), io::ErrorKind::NotFound);
+		assert_eq!((std::fs::read_dir(&d).unwrap().count(), std::fs::read_dir(d.join("kept")).unwrap().count()), (2, 1), "no temp file is left");
+		std::fs::remove_dir_all(d).unwrap();
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn text_written_over_a_file_keeps_its_creation_date_and_attributes() {
+		use std::os::macos::fs::FileTimesExt;
+		let d = dir("over-mac");
+		let file = d.join("note.md");
+		write_text_atomic(&file, "one").unwrap();
+		let created = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+		std::fs::File::options().write(true).open(&file).unwrap().set_times(std::fs::FileTimes::new().set_created(created)).unwrap();
+		let xattr = |args: &[&str]| std::process::Command::new("/usr/bin/xattr").args(args).arg(&file).output().unwrap();
+		assert!(xattr(&["-w", "godspeed.test", "mine"]).status.success());
+		write_text_over(&file, "two").unwrap();
+		assert_eq!(read_text(&file).unwrap(), "two");
+		assert_eq!(std::fs::metadata(&file).unwrap().created().unwrap(), created);
+		assert_eq!(xattr(&["-p", "godspeed.test"]).stdout, b"mine\n");
 		std::fs::remove_dir_all(d).unwrap();
 	}
 

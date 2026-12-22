@@ -9,6 +9,7 @@ use gs_json::json;
 use gs_services::spaces::add_copied_file;
 
 use super::progress_views::{FULL, SPARSE, two_full};
+use super::screens_deadlines::sample_exam_detail;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_one_window::{PROB, one_window_snapshot};
 use super::screens_top_bar::one_chat_in_sparse;
@@ -65,6 +66,31 @@ fn back_over_a_closed_space_keeps_the_page_shown_in_the_history() {
 	assert_eq!(back(&mut cx, window, &frame), full, "the page shown was lost from the history");
 	close_sparse(&mut cx, window, &frame, false);
 	assert_eq!(back(&mut cx, window, &frame), space_page(SPARSE, SpacePage::Progress), "Back did not reach the reopened space");
+}
+
+/// A deadline's page is its space's: with the space closed, Back and Forward pass over it, and Back
+/// reaches it again once the space is open again.
+#[test]
+fn back_and_forward_pass_over_a_deadline_of_a_closed_space() {
+	let full = space_page(FULL, SpacePage::Progress);
+	let (mut cx, window, frame) = open(1440., |_| two_full(clock::now_ms()), full.clone());
+	let mut detail = sample_exam_detail(clock::now_ms());
+	detail.space_id = SPARSE.into();
+	let deadline = Place::Deadline(detail.deadline.id.clone());
+	cx.update(|cx| {
+		let page = frame.read(cx).deadline_detail().clone();
+		page.update(cx, |page, cx| page.set_fixture(detail, cx));
+	});
+	settle(&mut cx, window);
+	go(&mut cx, window, &frame, deadline.clone());
+	go(&mut cx, window, &frame, Place::Settings);
+	close_sparse(&mut cx, window, &frame, true);
+	assert_eq!(back(&mut cx, window, &frame), full, "Back stopped at a deadline of a closed space");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.forward(cx)));
+	settle(&mut cx, window);
+	assert_eq!(place(&mut cx, &frame), Place::Settings, "Forward stopped at a deadline of a closed space");
+	close_sparse(&mut cx, window, &frame, false);
+	assert_eq!(back(&mut cx, window, &frame), deadline, "Back did not reach the deadline of the reopened space");
 }
 
 /// Deleting a space leaves it and its chats for another space, though the lists read before the
@@ -142,6 +168,33 @@ fn a_deadlines_page_leaves_with_its_space() {
 		settle(&mut cx, window);
 		let after = place(&mut cx, &frame);
 		assert_eq!(after.space(), Some(&SharedString::from(other)), "its space {way}, the window stood at {after:?}");
+	}
+}
+
+/// A second press on the deadline's file list can come before the page has read the first one's
+/// save, so it must change only the files it names.
+#[test]
+fn two_quick_presses_on_a_deadlines_files_both_count() {
+	for (add, list) in [(true, "fileIds"), (false, "leftOutIds")] {
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let files = ["week1.md", "week2.md"].map(|name| add_copied_file(&app, &space_id, name, format!("# {name}\n").as_bytes()).unwrap()["id"].str_or_empty().to_owned());
+		let exam = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Midterm 1", "kind": "exam", "date": "2099-05-01" })).unwrap()["id"].str_or_empty().to_owned();
+		let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::Deadline(exam.into()));
+		let page = cx.update(|cx| frame.read(cx).deadline_detail().clone());
+		wait_until(&mut cx, window, "the deadline", |cx| cx.update(|cx| page.read(cx).detail().is_some()));
+		let unread = cx.update(|cx| page.read(cx).record.clone());
+		for file in &files {
+			cx.update(|cx| {
+				page.update(cx, |page, cx| {
+					page.record = unread.clone();
+					page.save_files(vec![file.clone().into()], add, cx);
+				});
+			});
+			wait_until(&mut cx, window, "the save", |cx| cx.update(|cx| !page.read(cx).saving));
+		}
+		let saved = app.stores.spaces.get_space(&space_id).unwrap()["deadlines"][0][list].clone();
+		assert_eq!(saved, json!(files.to_vec()), "{list} lost a press");
 	}
 }
 

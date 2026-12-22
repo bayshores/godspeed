@@ -46,7 +46,7 @@ pub fn date_in_name(name: &str) -> Option<String> {
 }
 
 /// The name with its date cut out, and the date.
-fn split_date(name: &str) -> (String, Option<String>) {
+pub(super) fn split_date(name: &str) -> (String, Option<String>) {
 	let Some(m) = DATE.captures(name) else { return (name.to_owned(), None) };
 	let (y, mo, d) = if m.get(1).is_some() { (m.get(1), m.get(2), m.get(3)) } else { (m.get(4), m.get(5), m.get(6)) };
 	let date = format!("{}-{}-{}", y.unwrap_or_default(), mo.unwrap_or_default(), d.unwrap_or_default());

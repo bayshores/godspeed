@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, KeyDownEvent, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, Entity, KeyDownEvent, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::glass::scaled;
@@ -134,6 +134,23 @@ pub(crate) fn walked(lit: Option<usize>, key: &str, count: usize) -> Option<usiz
 	}
 }
 
+/// The lit row's place among the rows drawn `now`, by its id among those drawn `before`, or none once
+/// that row is gone.
+fn followed(lit: Option<usize>, before: &[SharedString], now: &[SharedString]) -> Option<usize> {
+	let id = before.get(lit?)?;
+	now.iter().position(|row| row == id)
+}
+
+/// Keeps the lit row of the open menu `id` on the same row, by its id among `rows`: the rows can
+/// change while the menu is open, and Return must never act on another row.
+pub(crate) fn follow_rows(id: &str, cursor: &Entity<MenuCursor>, rows: Vec<SharedString>, window: &mut Window, cx: &mut App) {
+	let drawn = window.use_keyed_state(ElementId::Name(format!("menu-rows:{id}").into()), cx, |_, _| Vec::<SharedString>::new());
+	if *drawn.read(cx) != rows {
+		let before = drawn.update(cx, |drawn, _| std::mem::replace(drawn, rows.clone()));
+		cursor.update(cx, |cursor, _| cursor.lit = followed(cursor.lit, &before, &rows));
+	}
+}
+
 fn menu_with_lazy<T: Trigger>(
 	id: SharedString,
 	trigger: T,
@@ -157,6 +174,7 @@ fn menu_with_lazy<T: Trigger>(
 	}
 	let items = build_items(cx);
 	let cursor = window.use_keyed_state(cursor_key(&id), cx, |_, _| MenuCursor::default());
+	follow_rows(&id, &cursor, items.iter().map(|item| item.id.clone()).collect(), window, cx);
 	let count = items.len();
 	let actions: Vec<OnAction> = items.iter().map(|item| item.on_pick.clone()).collect();
 	let parent = window.current_view();
@@ -179,9 +197,9 @@ fn menu_with_lazy<T: Trigger>(
 				// With no row lit the press does nothing, as on the Tauri menu's body.
 				cx.stop_propagation();
 				window.prevent_default();
-				if let Some(at) = cursor.read(cx).lit {
+				if let Some(action) = cursor.read(cx).lit.and_then(|at| actions.get(at)) {
 					control.close(window, cx);
-					actions[at](window, cx);
+					action(window, cx);
 				}
 			}
 		}
@@ -246,7 +264,7 @@ fn row_line() -> Div {
 }
 
 pub(crate) struct RowHost<'a> {
-	pub(crate) cursor: &'a gpui_kit::Entity<MenuCursor>,
+	pub(crate) cursor: &'a Entity<MenuCursor>,
 	pub(crate) control: &'a PopupControl,
 	pub(crate) parent: gpui_kit::EntityId,
 }

@@ -11,13 +11,24 @@ use gs_base::clock;
 
 use super::lesson_fixture::{self, CHAT_ID};
 use super::{click_and_settle, open, settle, sidebar_shown, views};
-use crate::frame::window::{MAC_TITLE_STRIP, take_titlebar_double_clicks, take_window_moves};
+use crate::frame::window::{MAC_TITLE_STRIP, WINDOW_KEYS_DRAWN, take_titlebar_double_clicks, take_window_moves};
 use crate::kit::title_strip::STRIP_ID;
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 
 fn strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<Bounds<Pixels>> {
 	cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(STRIP_ID.into())).map(|found| found.bounds())).unwrap()
+}
+
+fn first_run_scroll_top(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Pixels {
+	cx.update_window(window, |_, window, _| {
+		window.elements().iter().find_map(|element| match element.path().last() {
+			Some(ElementId::Name(name)) if name.starts_with("reg:onboarding:scroll") => Some(element.bounds().top()),
+			_ => None,
+		})
+	})
+	.unwrap()
+	.expect("the first-run scroll area is drawn")
 }
 
 fn shortcuts_open(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
@@ -229,15 +240,7 @@ fn the_first_run_screen_keeps_a_strip_that_moves_the_window_with_nothing_under_i
 	settle(&mut cx, window);
 	let strip = strip(&mut cx, window).expect("the first-run screen has a strip that moves the window");
 	assert_eq!((strip.top(), strip.size.height), (px(0.), px(MAC_TITLE_STRIP)));
-	let scroll_top = cx
-		.update_window(window, |_, window, _| {
-			window.elements().iter().find_map(|element| match element.path().last() {
-				Some(ElementId::Name(name)) if name.starts_with("reg:onboarding:scroll") => Some(element.bounds().top()),
-				_ => None,
-			})
-		})
-		.unwrap()
-		.expect("the first-run scroll area is drawn");
+	let scroll_top = first_run_scroll_top(&mut cx, window);
 	assert!(scroll_top >= strip.bottom(), "the first-run content scrolls under the strip: it starts at {scroll_top:?}");
 
 	let at = point(px(700.), px(10.));
@@ -245,6 +248,29 @@ fn the_first_run_screen_keeps_a_strip_that_moves_the_window_with_nothing_under_i
 	press_at(&mut cx, window, at, 1, Modifiers::default());
 	assert_eq!(take_window_moves(), 1, "pressing the first-run strip must start a window move");
 	release_at(&mut cx, window, at);
+}
+
+/// Where the system draws no window buttons, the first-run screen has the app's own at its top
+/// right, the strip that moves the window ends where they begin, and a press on Close closes it.
+#[test]
+fn the_first_run_screen_has_the_window_keys_the_system_does_not_draw() {
+	WINDOW_KEYS_DRAWN.set(true);
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
+	settle(&mut cx, window);
+	let strip = strip(&mut cx, window).expect("the first-run screen has a strip that moves the window");
+	let ([minimize, maximize, close], right) = cx
+		.update_window(window, |_, window, _| (["minimize", "maximize", "close"].map(|key| window.find(ctl("top-bar", key)).bounds()), window.viewport_size().width))
+		.unwrap();
+	assert_eq!((minimize.right(), maximize.right(), close.right()), (maximize.left(), close.left(), right), "the window keys do not stand in a row at the window's right edge");
+	assert_eq!((strip.left(), strip.right()), (px(0.), minimize.left()), "the strip does not end where the window keys begin");
+	let scroll_top = first_run_scroll_top(&mut cx, window);
+	assert!(scroll_top >= close.bottom(), "the first-run content scrolls under the window keys: it starts at {scroll_top:?}");
+
+	cx.update_window(window, |_, window, cx| window.click(ctl("top-bar", "close"), cx)).unwrap();
+	cx.run_until_parked();
+	assert!(cx.update(|cx| cx.windows().is_empty()), "the Close key left the window open during first-run setup");
+	WINDOW_KEYS_DRAWN.set(false);
 }
 
 #[test]

@@ -25,6 +25,7 @@ const SET_ASIDE_READS = ["load_json", "read_json_or_set_aside"];
 const DISK_WRITES = new Set([
 	"write_json_atomic",
 	"write_text_atomic",
+	"write_text_over",
 	"write_atomic",
 	"write_atomic_pair",
 	"write_atomic_batch",

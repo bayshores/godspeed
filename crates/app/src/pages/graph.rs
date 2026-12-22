@@ -558,6 +558,8 @@ impl GraphPage {
 
 	pub(super) fn apply_data(&mut self, data: GraphData, cx: &mut Context<Self>) {
 		self.carry_view(&data, self.data_version.wrapping_add(1), cx.background_executor().now());
+		// Before the check for a topic that is gone, which forgets the view to go back to.
+		self.follow_open_fact(&data, cx);
 		if let Some(tid) = &self.selected_topic
 			&& !data.topics.iter().any(|t| &t.id == tid)
 		{

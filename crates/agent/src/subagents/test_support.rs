@@ -54,7 +54,7 @@ pub fn result_texts(fake: &FakeAgent) -> Vec<String> {
 	results(fake).iter().map(|m| m["content"][0]["text"].str_or_empty().to_owned()).collect()
 }
 
-/// A headless stand-in: SVGs with "broken" in them fail to render, demos answer `demo`.
+/// A headless stand-in: every SVG renders to `FAKE_PNG`, demos answer `demo`.
 pub struct FakeHeadless {
 	pub demo: Result<DemoResult, String>,
 	pub demo_runs: Mutex<Vec<(String, Option<String>)>>,
@@ -73,8 +73,8 @@ impl HeadlessApi for FakeHeadless {
 		self.demo_runs.lock().push((html.to_owned(), probe.map(str::to_owned)));
 		Box::pin(async { self.demo.clone() })
 	}
-	fn render_svg<'a>(&'a self, svg: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>> {
-		Box::pin(async move { if svg.contains("broken") { Err("bad svg".to_owned()) } else { Ok(FAKE_PNG.to_vec()) } })
+	fn render_svg<'a>(&'a self, _svg: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>> {
+		Box::pin(async { Ok(FAKE_PNG.to_vec()) })
 	}
 	fn render_pdf_pages<'a>(&'a self, _pdf_path: &'a Path, pages: &'a [i64], _dpi: Option<f64>) -> BoxFuture<'a, Result<Vec<RenderedPdfPage>, String>> {
 		Box::pin(async move { Ok(pages.iter().filter(|p| (1..=3).contains(*p)).map(|&p| RenderedPdfPage { page: p as u32, png: FAKE_PNG.to_vec() }).collect()) })

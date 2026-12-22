@@ -359,6 +359,105 @@ fn a_release_over_the_picture_whose_press_began_on_a_key_picks_and_closes_nothin
 	}
 }
 
+/// The fixture grouped again: the facts of `t_bayes` moved into `t_rv`. That topic is gone, or when
+/// `kept` it stays with its last fact.
+fn regrouped(kept: bool) -> GraphData {
+	let mut data = populated_graph_fixture();
+	let moves = |id: &str| matches!(id, "f_cond" | "f_total" | "f_bayes") || (id == "f_prior" && !kept);
+	for fact in data.facts.iter_mut().filter(|fact| moves(&fact.id)) {
+		fact.topic_id = Some("t_rv".into());
+	}
+	for topic in &mut data.topics {
+		topic.members = data.facts.iter().filter(|fact| fact.topic_id.as_ref() == Some(&topic.id)).map(|fact| fact.id.clone()).collect();
+	}
+	data.topics.retain(|topic| !topic.members.is_empty());
+	data.topic_links.retain(|link| kept || (link.from.as_ref() != "t_bayes" && link.to.as_ref() != "t_bayes"));
+	data
+}
+
+/// A grouping that lands while a fact's panel is open keeps the panel, and the camera on its topic,
+/// with the fact, and the view to go back to stays known.
+#[test]
+fn an_open_fact_follows_its_topic_through_a_new_grouping() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	for kept in [true, false] {
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place.clone());
+		prepare_space_graph(&mut cx, window, &frame);
+		let graph = cx.update(|cx| frame.read(cx).graph().clone());
+		cx.update(|cx| graph.update(cx, |g, cx| g.pick_fact("f_bayes".into(), cx)));
+		settle_flight(&mut cx, window);
+		cx.update(|cx| graph.update(cx, |g, cx| g.land_fixture(regrouped(kept), Vec::new(), cx)));
+		settle_flight(&mut cx, window);
+		cx.update(|cx| {
+			let g = graph.read(cx);
+			assert_eq!(g.selected_fact.as_deref(), Some("f_bayes"), "the fact's panel closed (old topic kept: {kept})");
+			assert_eq!(g.selected_topic.as_deref(), Some("t_rv"), "the panel is under the old topic (old topic kept: {kept})");
+			assert_eq!(g.cam_topic.as_deref(), Some("t_rv"), "the camera stayed on the old topic (old topic kept: {kept})");
+			assert!(g.saved_back.is_some(), "the view to go back to is lost (old topic kept: {kept})");
+		});
+	}
+}
+
+/// A first grouping that lands while a fact is open gives its panel a topic, and closing the panel
+/// goes back to the view the learner had zoomed to.
+#[test]
+fn a_first_grouping_under_an_open_fact_keeps_the_learners_view() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	cx.update(|cx| graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), ungrouped(), cx)));
+	settle_flight(&mut cx, window);
+	cx.update(|cx| graph.update(cx, |g, cx| g.zoom_in(cx)));
+	settle_flight(&mut cx, window);
+	cx.update(|cx| {
+		graph.update(cx, |g, cx| {
+			g.pick_fact("f_bayes".into(), cx);
+			g.land_fixture(populated_graph_fixture(), Vec::new(), cx);
+		});
+	});
+	settle_flight(&mut cx, window);
+	let view = cx.update(|cx| graph.read(cx).cam.expect("the learner zoomed"));
+	assert_eq!(cx.update(|cx| graph.read(cx).selected_topic.clone()).as_deref(), Some("t_bayes"));
+	cx.update(|cx| graph.update(cx, |g, cx| g.close_panel(cx)));
+	settle_flight(&mut cx, window);
+	let after = cx.update(|cx| graph.read(cx).cam.expect("the view is kept"));
+	assert!((after.z - view.z).abs() < 0.01, "closing the panel zoomed from {} to {}", view.z, after.z);
+}
+
+/// The sample graph before its first grouping: every fact under Ungrouped.
+fn ungrouped() -> GraphData {
+	let mut data = populated_graph_fixture();
+	data.topic_links.clear();
+	data.topics.truncate(1);
+	data.topics[0].ungrouped = true;
+	data.topics[0].members = data.facts.iter().map(|f| f.id.clone()).collect();
+	data.facts.iter_mut().for_each(|f| f.topic_id = Some("t_basics".into()));
+	data
+}
+
+/// While only Ungrouped is there no topic opens, so the panel keeps the tab it was picked with, or none.
+#[test]
+fn an_open_fact_keeps_its_tab_while_nothing_is_grouped() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	for tab in [None, Some("t_basics")] {
+		cx.update(|cx| {
+			graph.update(cx, |g, cx| {
+				g.set_fixture(Some(SPACE_ID.into()), ungrouped(), cx);
+				g.pick_topic(tab.map(Into::into), cx);
+				g.pick_fact("f_bayes".into(), cx);
+				g.land_fixture(ungrouped(), Vec::new(), cx);
+			});
+		});
+		settle(&mut cx, window);
+		cx.update(|cx| {
+			let g = graph.read(cx);
+			assert_eq!((g.selected_topic.as_deref(), g.selected_fact.as_deref()), (tab, Some("f_bayes")));
+		});
+	}
+}
+
 #[test]
 fn a_layout_read_that_an_edit_overtook_does_not_move_topics_back() {
 	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };

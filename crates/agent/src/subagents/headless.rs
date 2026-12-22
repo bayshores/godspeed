@@ -1,17 +1,15 @@
 //! What the background jobs check their work
 //! with. SVGs go to PNG through gs_media and PDF pages through gs_pdf, both in this process.
 //!
-//! Running a demo's JavaScript needs a browser, and SVGs gs_media cannot draw go to one too. The
-//! desktop shell owns that browser view, so `browser` hands out the shell link to ask; without
-//! a shell (a browser-mode server) it answers what the Node server answered when it found no
-//! browser.
+//! Running a demo's JavaScript needs a browser. The desktop shell owns that browser view, so
+//! `browser` hands out the shell link to ask; without a shell (a browser-mode server) it answers
+//! what the Node server answered when it found no browser.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use gs_media::png::provider_safe_png;
-use gs_media::svg::{RenderSvgOptions, render_svg, svg_viewport};
+use gs_media::svg::{RenderSvgOptions, render_svg};
 use gs_pdf::{Pdf, RenderedPdfPage};
 use gs_shell_rpc::{DemoResult, ShellLink};
 
@@ -53,13 +51,7 @@ impl HeadlessApi for RealHeadless {
 		Box::pin(async move {
 			// Font loading and drawing are slow CPU work: off the async threads.
 			let owned = svg.to_owned();
-			if let Ok(Ok(png)) = gs_base::tasks::spawn_blocking("headless", move || render_svg(&owned, RenderSvgOptions::default())).await {
-				return Ok(png);
-			}
-			let (width, height) = svg_viewport(svg, RenderSvgOptions::default());
-			let png = self.browser()?.svg(svg, width as u32, height as u32).await?;
-			// The browser's PNG goes to a vision model, which may refuse its split chunks.
-			Ok(provider_safe_png(&gs_base::base64::decode(&png)))
+			gs_base::tasks::spawn_blocking("headless", move || render_svg(&owned, RenderSvgOptions::default())).await.map_err(|died| died.to_string())?
 		})
 	}
 
@@ -86,43 +78,34 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn svgs_render_natively_and_broken_ones_need_the_browser() {
+	async fn svgs_render_and_broken_ones_say_why() {
 		let h = headless();
 		let png = h.render_svg(r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="5" height="5"/></svg>"#).await.unwrap();
 		assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
-		assert_eq!(h.render_svg(r#"<svg xmlns="http://www.w3.org/2000/svg"><rect x="1""#).await, Err(NO_CHROME_MESSAGE.to_owned()));
+		let refused = h.render_svg(r#"<svg xmlns="http://www.w3.org/2000/svg"><rect x="1""#).await.unwrap_err();
+		assert!(refused.contains("parsing failed"), "{refused}");
 	}
 
-	#[derive(Debug)]
-	enum Seen {
-		Demo { html: String, probe: Option<String> },
-		Svg { width: u32, height: u32 },
-	}
+	/// The HTML and the probe of each demo a fake shell was asked to run.
+	type SeenDemos = Arc<parking_lot::Mutex<Vec<(String, Option<String>)>>>;
 
-	/// A shell that answers every demo with one console error and the probe's text, and every
-	/// SVG with `png`; it keeps the requests it saw.
-	fn fake_shell(png: Vec<u8>) -> (ShellLink, Arc<parking_lot::Mutex<Vec<Seen>>>) {
+	/// A shell that answers every demo with one console error and the probe's text; it keeps the
+	/// requests it saw.
+	fn fake_shell() -> (ShellLink, SeenDemos) {
 		let (link, mut rx) = ShellLink::channel();
 		let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
 		gs_base::tasks::spawn("test", {
 			let seen = seen.clone();
 			async move {
 				while let Some(msg) = rx.recv().await {
-					match msg {
-						ToShell::Demo { html, probe, reply } => {
-							let result = DemoResult {
-								console_errors: vec!["boom".to_owned()],
-								probe_result: probe.clone().map(Json::Str),
-								..DemoResult::default()
-							};
-							seen.lock().push(Seen::Demo { html, probe });
-							let _ = reply.send(Ok(result));
-						}
-						ToShell::Svg { width, height, reply, .. } => {
-							seen.lock().push(Seen::Svg { width, height });
-							let _ = reply.send(Ok(gs_base::base64::encode(&png)));
-						}
-						_ => {}
+					if let ToShell::Demo { html, probe, reply } = msg {
+						let result = DemoResult {
+							console_errors: vec!["boom".to_owned()],
+							probe_result: probe.clone().map(Json::Str),
+							..DemoResult::default()
+						};
+						seen.lock().push((html, probe));
+						let _ = reply.send(Ok(result));
 					}
 				}
 			}
@@ -131,18 +114,13 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn with_a_shell_demos_and_broken_svgs_run_there() {
-		let png = render_svg(r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#, RenderSvgOptions::default()).unwrap();
-		let (link, seen) = fake_shell(png.clone());
+	async fn with_a_shell_demos_run_there() {
+		let (link, seen) = fake_shell();
 		let h = get_headless(&Pdf::new(Path::new("/nonexistent")), Some(&link));
 
 		let probed = h.run_demo("<p>hi</p>", Some("1 + 1")).await.unwrap();
 		assert_eq!(probed, DemoResult { console_errors: vec!["boom".into()], probe_result: Some(Json::Str("1 + 1".into())), ..DemoResult::default() });
 		assert_eq!(h.run_demo("<p>hi</p>", None).await.unwrap().probe_result, None);
-
-		assert_eq!(h.render_svg(r#"<svg xmlns="http://www.w3.org/2000/svg"><rect x="1""#).await, Ok(png));
-		let seen = seen.lock();
-		assert!(matches!(&seen[0], Seen::Demo { html, probe: Some(p) } if html == "<p>hi</p>" && p == "1 + 1"));
-		assert!(matches!(&seen[2], Seen::Svg { width: 900, height: 700 }), "{:?}", seen[2]);
+		assert_eq!(*seen.lock(), [("<p>hi</p>".to_owned(), Some("1 + 1".to_owned())), ("<p>hi</p>".to_owned(), None)]);
 	}
 }

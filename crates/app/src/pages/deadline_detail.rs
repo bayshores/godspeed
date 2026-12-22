@@ -1,7 +1,7 @@
 //! State and service actions for the Deadline detail page (`Place::Deadline(id)`).
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -39,9 +39,10 @@ pub(crate) struct DeadlineDetailPage {
 	pub(crate) deadline_id: Option<SharedString>,
 	active: bool,
 	pub(crate) record: Read<Option<Rc<DeadlineDetailData>>>,
-	/// The deadline's space, once read. It outlasts the record, which a read after the space was
-	/// deleted finds gone.
-	space_id: Option<SharedString>,
+	/// The space of every deadline this page has read, by the deadline's id. It outlasts the record,
+	/// which a read after the space was deleted finds gone, and the visit, as Back and Forward ask
+	/// for the space of a deadline before they stop at it.
+	spaces: HashMap<SharedString, SharedString>,
 	data_version: u64,
 	material_cache: RefCell<Option<(u64, Rc<DeadlineMaterial>)>>,
 	pub(crate) show_left_out: bool,
@@ -79,7 +80,7 @@ impl DeadlineDetailPage {
 			deadline_id: None,
 			active: false,
 			record: Read::Waiting { since: cx.background_executor().now() },
-			space_id: None,
+			spaces: HashMap::new(),
 			data_version: 0,
 			material_cache: RefCell::new(None),
 			show_left_out: false,
@@ -115,7 +116,6 @@ impl DeadlineDetailPage {
 			return;
 		}
 		self.deadline_id = Some(deadline_id.clone());
-		self.space_id = None;
 		self.show_left_out = false;
 		self.saving = false;
 		self.save_error = None;
@@ -164,7 +164,7 @@ impl DeadlineDetailPage {
 			match result.and_then(|r| r) {
 				Ok(data) => {
 					if let Some(data) = &data {
-						page.space_id = Some(data.space_id.clone());
+						page.spaces.insert(deadline_id.clone(), data.space_id.clone());
 					}
 					page.record = Read::Ready(data.map(Rc::new));
 				}
@@ -184,7 +184,7 @@ impl DeadlineDetailPage {
 
 	/// The space the deadline `id` is in, once this page has read it.
 	pub(crate) fn space_of(&self, id: &SharedString) -> Option<&SharedString> {
-		self.space_id.as_ref().filter(|_| self.deadline_id.as_ref() == Some(id))
+		self.spaces.get(id)
 	}
 
 	/// Cached "What's on it" material grouping, recomputed only when the deadline record changes.
@@ -205,30 +205,14 @@ impl DeadlineDetailPage {
 		cx.notify();
 	}
 
+	/// Adds the files to the deadline, or leaves them out of it. Only the pressed files are sent: the
+	/// lists on screen may be older than the saved ones.
 	pub(crate) fn save_files(&mut self, file_ids: Vec<SharedString>, add: bool, cx: &mut Context<Self>) {
-		if self.saving || file_ids.is_empty() {
+		if file_ids.is_empty() {
 			return;
 		}
-		let Some(detail) = self.detail() else { return };
-		let ids_set: HashSet<&str> = file_ids.iter().map(SharedString::as_ref).collect();
-		let patch = if add {
-			let mut next_files: Vec<String> = detail.deadline.file_ids.iter().map(|s| s.to_string()).collect();
-			for id in &file_ids {
-				if !next_files.iter().any(|existing| existing == id.as_ref()) {
-					next_files.push(id.to_string());
-				}
-			}
-			let next_left: Vec<String> = detail.deadline.left_out_ids.iter().filter(|id| !ids_set.contains(id.as_ref())).map(|s| s.to_string()).collect();
-			json!({ "fileIds": next_files, "leftOutIds": next_left })
-		} else {
-			let mut next_left: Vec<String> = detail.deadline.left_out_ids.iter().map(|s| s.to_string()).collect();
-			for id in &file_ids {
-				if !next_left.iter().any(|existing| existing == id.as_ref()) {
-					next_left.push(id.to_string());
-				}
-			}
-			json!({ "leftOutIds": next_left })
-		};
+		let ids: Vec<&str> = file_ids.iter().map(SharedString::as_ref).collect();
+		let patch = if add { json!({ "addFileIds": ids }) } else { json!({ "addLeftOutIds": ids }) };
 		self.save_patch(patch, cx);
 	}
 
@@ -484,7 +468,7 @@ impl DeadlineDetailPage {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_fixture(&mut self, data: DeadlineDetailData, cx: &mut Context<Self>) {
 		self.deadline_id = Some(data.deadline.id.clone());
-		self.space_id = Some(data.space_id.clone());
+		self.spaces.insert(data.deadline.id.clone(), data.space_id.clone());
 		self.record = Read::Ready(Some(Rc::new(data)));
 		self.data_version = self.data_version.wrapping_add(1);
 		self.show_left_out = false;

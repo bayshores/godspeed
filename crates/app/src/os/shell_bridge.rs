@@ -1,5 +1,5 @@
 //! In-process `ShellLink` bridge for `Mode::Shown`: connects `gs_services`'s `ToShell` messages
-//! (menu bar countdown, deadline reminders, teacher-opened pages, and demo/svg requests) directly
+//! (menu bar countdown, deadline reminders, teacher-opened pages, and demo requests) directly
 //! to GPUI and platform OS integrations without spawning a child server process.
 
 use gpui_kit::App;
@@ -29,9 +29,10 @@ pub(crate) fn parse_shell_page(raw: &str) -> Place {
 	route::place_of(path, space)
 }
 
-enum ProbeJob {
-	Demo { html: String, probe: Option<String>, reply: oneshot::Sender<Result<DemoResult, String>> },
-	Svg { svg: String, width: u32, height: u32, reply: oneshot::Sender<Result<String, String>> },
+struct DemoJob {
+	html: String,
+	probe: Option<String>,
+	reply: oneshot::Sender<Result<DemoResult, String>>,
 }
 
 /// Spawns the GPUI task that reads incoming `ToShell` messages from `rx` and routes them to the
@@ -50,21 +51,13 @@ pub(crate) fn start(mut rx: UnboundedReceiver<ToShell>, ensure_window: EnsureWin
 		.detach();
 	}
 
-	// Run headless Wry demo/SVG probes sequentially on a dedicated task so they never block
+	// Run headless Wry demo probes sequentially on a dedicated task so they never block
 	// notifications, window navigation, or menu bar countdown updates.
-	let (probe_tx, mut probe_rx) = mpsc::unbounded_channel::<ProbeJob>();
+	let (probe_tx, mut probe_rx) = mpsc::unbounded_channel::<DemoJob>();
 	cx.spawn(async move |cx| {
-		while let Some(job) = probe_rx.recv().await {
-			match job {
-				ProbeJob::Demo { html, probe, reply } => {
-					let outcome = crate::browser::headless_probe::run_demo(html, probe, cx).await;
-					let _ = reply.send(outcome);
-				}
-				ProbeJob::Svg { svg, width, height, reply } => {
-					let outcome = crate::browser::headless_probe::render_svg(svg, width, height, cx).await;
-					let _ = reply.send(outcome);
-				}
-			}
+		while let Some(DemoJob { html, probe, reply }) = probe_rx.recv().await {
+			let outcome = crate::browser::headless_probe::run_demo(html, probe, cx).await;
+			let _ = reply.send(outcome);
 		}
 	})
 	.detach();
@@ -108,7 +101,7 @@ fn open_page_in_window(page: &str, learner_asked: bool, ensure_window: &EnsureWi
 fn dispatch_mac(
 	msg: ToShell,
 	ensure_window: &EnsureWindow,
-	probes: &UnboundedSender<ProbeJob>,
+	probes: &UnboundedSender<DemoJob>,
 	countdown_tx: &UnboundedSender<super::mac::countdown::CountdownAction>,
 	cx: &mut App,
 ) {
@@ -124,7 +117,7 @@ fn dispatch_mac(
 	}
 }
 
-fn dispatch_common(msg: ToShell, ensure_window: &EnsureWindow, probes: &UnboundedSender<ProbeJob>, cx: &mut App) {
+fn dispatch_common(msg: ToShell, ensure_window: &EnsureWindow, probes: &UnboundedSender<DemoJob>, cx: &mut App) {
 	match msg {
 		ToShell::Notify { title, body, reply } => {
 			// Suppress notifications while the app window is already focused in front of the learner.
@@ -138,13 +131,8 @@ fn dispatch_common(msg: ToShell, ensure_window: &EnsureWindow, probes: &Unbounde
 		}
 		ToShell::ShowWindow { page, learner_asked } => open_page_in_window(&page, learner_asked, ensure_window, cx),
 		ToShell::Demo { html, probe, reply } => {
-			if let Err(mpsc::error::SendError(ProbeJob::Demo { reply, .. })) = probes.send(ProbeJob::Demo { html, probe, reply }) {
+			if let Err(mpsc::error::SendError(DemoJob { reply, .. })) = probes.send(DemoJob { html, probe, reply }) {
 				let _ = reply.send(Err("headless demo runner stopped".to_owned()));
-			}
-		}
-		ToShell::Svg { svg, width, height, reply } => {
-			if let Err(mpsc::error::SendError(ProbeJob::Svg { reply, .. })) = probes.send(ProbeJob::Svg { svg, width, height, reply }) {
-				let _ = reply.send(Err("headless svg runner stopped".to_owned()));
 			}
 		}
 		ToShell::MenuBarCountdown { .. } | ToShell::MenuBarCountdownOff => {}

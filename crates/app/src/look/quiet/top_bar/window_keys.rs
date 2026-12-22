@@ -1,14 +1,14 @@
-//! The window's minimize, maximize and close keys at the right end of the top bar, where a window
-//! without the system's title bar keeps them: always on Windows, and on Linux when the system
-//! draws no title bar. On Windows each key is also the system's own button area, so a mouse press
-//! there is the system's own button press, snap layouts on maximize included; the key itself
-//! answers only the keyboard there.
+//! The window's minimize, maximize and close keys at the right end of the top bar, and of the
+//! first-run setup's top line, where a window without the system's title bar keeps them: always on
+//! Windows, and on Linux when the system draws no title bar. On Windows each key is also the
+//! system's own button area, so a mouse press there is the system's own button press, snap layouts
+//! on maximize included; the key itself answers only the keyboard there.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{Action, AnyElement, App, ClickEvent, Window, WindowControlArea, div, px};
 
-use crate::frame::window::has_server_titlebar;
+use crate::frame::window::draws_window_keys;
 use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -22,9 +22,8 @@ const KEY_W: f32 = 46.;
 type WindowKey = (&'static str, &'static str, PixelGlyph, WindowControlArea, Box<dyn Action>);
 
 /// The window keys, when the system draws none.
-pub(super) fn window_keys(window: &Window, cx: &App) -> Option<AnyElement> {
-	let system_draws_them = cfg!(target_os = "macos") || has_server_titlebar(window);
-	if system_draws_them {
+pub(crate) fn window_keys(window: &Window, cx: &App) -> Option<AnyElement> {
+	if !draws_window_keys(window) {
 		return None;
 	}
 	let (maximize, glyph) = if window.is_maximized() { ("Restore", PixelGlyph::Restore) } else { ("Maximize", PixelGlyph::Maximize) };

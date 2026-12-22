@@ -59,8 +59,10 @@ impl Connection {
 		Arc::new(Connection { state, program, reader })
 	}
 
+	/// Whether new sessions can open here. The helper outlives the `claude` it starts, so once that
+	/// file is gone the next session needs a connection that finds it again.
 	pub fn alive(&self) -> bool {
-		self.reader.alive()
+		self.reader.alive() && !self.program.gone()
 	}
 
 	#[cfg(test)]

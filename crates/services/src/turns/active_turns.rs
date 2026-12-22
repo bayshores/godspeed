@@ -17,7 +17,7 @@ use gs_base::clock;
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_core::messages::input_events::{DismissInput, dismiss_appends};
-use gs_core::messages::native_messages::dangling_question_of;
+use gs_core::messages::native_messages::beside_open_question;
 use gs_core::session::turn_cause::TurnCause;
 use gs_engine::turn::session_turn::SessionTurn;
 use gs_engine::turn::ui_stream::TurnHandle;
@@ -276,15 +276,9 @@ fn write_dismissal(app: &App, chat_id: &str, input: &DismissInput) -> Result<boo
 fn write_left_steers(app: &App, chat_id: &str, lines: &[Json]) -> Result<bool, String> {
 	let record = app.stores.chats.get_chat(chat_id).ok_or("the chat could not be read")?;
 	let mut messages: Vec<Json> = record["messages"].as_arr().cloned().unwrap_or_default();
-	let mut left: Vec<Json> = lines.iter().filter(|line| !messages.iter().any(|m| m["id"] == line["id"])).cloned().collect();
+	let left: Vec<Json> = lines.iter().filter(|line| !messages.iter().any(|m| m["id"] == line["id"])).map(|line| beside_open_question(&messages, line.clone())).collect();
 	if left.is_empty() {
 		return Ok(false);
-	}
-	// A plain message would close the question the reply ended with, so these go beside it.
-	if dangling_question_of(&messages).is_some() {
-		for line in left.iter_mut().filter_map(Json::as_obj_mut) {
-			line.insert("side", true);
-		}
 	}
 	messages.extend(left);
 	app.stores.chats.save_messages(chat_id, &messages)?;
@@ -538,7 +532,7 @@ pub(super) fn with_newest_work<R>(app: &App, f: impl FnOnce(&str, &TurnWork) -> 
 #[cfg(test)]
 mod tests {
 	use gs_core::messages::input_events::{ChatInput, TurnInput};
-	use gs_core::messages::native_messages::{active_problem_of, new_user_steer};
+	use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, new_user_steer};
 	use gs_engine::turn::session_turn::SessionTurnSpec;
 	use gs_engine::turn::tool_host::ToolHost;
 	use gs_engine::turn::ui_stream::{TurnSpec, run_pi_turn};
@@ -974,6 +968,24 @@ mod tests {
 		assert_eq!(sends.len(), 2, "{sends:?}");
 		assert_eq!(sends[1].matches("what does stride mean?").count(), 1, "{}", sends[1]);
 		left_line(&fx);
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_line_sent_during_the_reply_to_a_side_question_leaves_the_question_open() {
+		let ask = tool("ask_user_question", json!({ "question": "Which part of sets?" }));
+		let fx = lesson("active-turns-steer-side", None, vec![vec![ask], vec![bash(), text("Stride is the step.")], vec![text("The step.")]]);
+		fx.say("Teach me sets").await;
+		fx.settled().await;
+		let open = dangling_question_of(&fx.messages()).expect("the question waits");
+		let side = ChatInput::Side { text: "what does stride mean?".to_owned(), attachments: None };
+		assert_eq!(handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(side), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
+		let id = fx.approval().await;
+		assert!(steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("shorter please", "steer_1"), SentFrom::Window));
+		assert!(approvals::answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
+		fx.settled().await;
+		assert_eq!(fx.replies(), ["Stride is the step.", "The step."], "the running turn took the line");
+		assert_eq!(left_line(&fx)["side"], json!(true));
+		assert_eq!(dangling_question_of(&fx.messages()), Some(open));
 	}
 
 	#[tokio::test(flavor = "multi_thread")]

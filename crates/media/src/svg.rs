@@ -71,7 +71,7 @@ pub fn drawn_box(svg: &str) -> Result<Option<[f64; 4]>, String> {
 }
 
 /// An SVG as a PNG on white, scaled to the viewport's width. An Err means this renderer
-/// could not draw it, and the caller falls back to a browser.
+/// could not draw it.
 pub fn render_svg(svg: &str, opts: RenderSvgOptions) -> Result<Vec<u8>, String> {
 	let (target_width, _) = svg_viewport(svg, opts);
 	let tree = tree(svg)?;

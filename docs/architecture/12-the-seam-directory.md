@@ -14,6 +14,6 @@ Each seam is the one place a future change should touch.
 | Steer delivery | `services::jobs` (`deliver_job_result`; wake turns go through `handle_chat_input`) | how background results re-enter lessons |
 | Push events | `Events` and `EventKind` in `crates/base`, `bridge::on_event` in `crates/app/src/bridge.rs` | change notification, end to end |
 | Agent construction | `AgentBuildOptions` in `agent::teacher::teacher_agent` | scripted engines and tool registries in tests |
-| Sub-agent checks | `agent::subagents::headless` (`get_headless`) | demo and SVG checks through the app's hidden web view (`crates/app/src/browser/headless_probe.rs`), or none |
+| Sub-agent checks | `agent::subagents::headless` (`get_headless`) | demo checks through the app's hidden web view (`crates/app/src/browser/headless_probe.rs`), or none; SVG checks with resvg |
 | Data location | `LH_DATA_DIR` (`gs_base::config`, `Paths`) | where `data/` lives |
 | Desktop host | `crates/app/src/os/shell_bridge.rs`, talking to the services through `crates/shell-rpc` | notifications, menu bar, demo checks |

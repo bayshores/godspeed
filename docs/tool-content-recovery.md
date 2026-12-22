@@ -75,7 +75,7 @@ Unbalanced, unsupported or ambiguous content is not rewritten into new math. Thi
 
 ### Display blocks with glued dollars
 
-Every lesson text, the teacher's prose included, goes through `transform_math_delimiters` (`crates/app/src/reading/repair.rs`). Besides turning `\(...\)` and `\[...\]` into dollar math, it fixes one authoring slip: a display block whose `$$` sits on the line of its first and last rows (`$$\begin{aligned}` ... `\end{aligned}$$`). Markdown opens a math block only at `$$` alone on its line, so this would show as raw TeX. The pass moves both `$$` onto lines of their own, in prose only. One-line `$$...$$` math and blocks already on their own lines stay as written.
+Every lesson text, the teacher's prose included, goes through `transform_math_delimiters` (`crates/app/src/reading/repair.rs`). Besides turning `\(...\)` and `\[...\]` into dollar math, it fixes one authoring slip: a display block whose `$$` sits on the line of its first and last rows (`$$\begin{aligned}` ... `\end{aligned}$$`). Markdown opens a math block only at `$$` alone on its line, so this would show as raw TeX. The pass moves both `$$` onto lines of their own. In a list step it also keeps every row at least as far in as the step, since a row further left would end the step. Code, one-line `$$...$$` math and blocks already on their own lines stay as written.
 
 ### Prices
 

@@ -13,6 +13,7 @@ use crate::messages::tool_calls;
 use crate::messages::pending::is_question_tool;
 use crate::messages::phases::refused_probe;
 use crate::session::plan::LessonPlanState;
+use crate::session::problem_testing::TEST_PASSED;
 
 /// The question the learner is being asked: the call's id, tool and arguments.
 #[derive(Clone, Debug, PartialEq)]
@@ -149,12 +150,13 @@ pub fn pending_problem_dismissal_of(messages: &[Json]) -> Option<String> {
 }
 
 /// Is the assistant message at `i` part of a reply to a side question (only reply steps,
-/// sub-agent result/abort steers and bookkeeping lie between it and that question)?
+/// sub-agent result/abort steers, a passed test's marker and bookkeeping lie between it and that
+/// question)?
 fn replies_to_side_question(messages: &[Json], i: usize) -> bool {
 	messages[..i]
 		.iter()
 		.rev()
-		.find(|m| !matches!(Role::of(m), Some(Role::Assistant | Role::ToolResult)) && !is_bookkeeping(m) && !is_custom(m, "subagent-steer") && !is_custom(m, "subagent-abort"))
+		.find(|m| !matches!(Role::of(m), Some(Role::Assistant | Role::ToolResult)) && !is_bookkeeping(m) && !["subagent-steer", "subagent-abort", TEST_PASSED].iter().any(|marker| is_custom(m, marker)))
 		.is_some_and(is_side_question)
 }
 

@@ -81,6 +81,18 @@ fn deadline_files(known: &HashSet<String>, ids: Option<&Json>) -> Result<Vec<Str
 	Ok(ids.into_iter().filter(|f| seen.insert(f.clone())).collect())
 }
 
+/// `ids` with the files `added` names after them, each once.
+fn with_added(known: &HashSet<String>, mut ids: Vec<String>, added: Option<&Json>) -> Result<Vec<String>, SpaceDeadlineError> {
+	if added.is_some() {
+		for id in deadline_files(known, added)? {
+			if !ids.contains(&id) {
+				ids.push(id);
+			}
+		}
+	}
+	Ok(ids)
+}
+
 /// The source note, or None when it is empty.
 fn deadline_source(source: Option<&Json>) -> Result<Option<String>, SpaceDeadlineError> {
 	let Some(source) = source.and_then(Json::as_str) else { return Err(refuse("bad_source", "The source must be text".to_owned())) };
@@ -202,7 +214,8 @@ fn stays_done(prev: &Json, patch: &Json, now: &str) -> bool {
 }
 
 /// The deadline `prev` with `patch` applied. `now` stamps a newly ticked deadline. `fileIds` is the
-/// whole list of covered files; `addFileIds` and `removeFileIds` change only the files they name.
+/// whole list of covered files and `leftOutIds` of those left out; `addFileIds`, `removeFileIds`
+/// and `addLeftOutIds` change only the files they name.
 pub(crate) fn changed_deadline(known: &HashSet<String>, prev: &Json, patch: &Json, now: &str) -> Result<Json, SpaceDeadlineError> {
 	// A cleared field is `null` in the patch; a missing one keeps what the deadline had.
 	let time = match patch.get("time") {
@@ -266,21 +279,14 @@ pub(crate) fn changed_deadline(known: &HashSet<String>, prev: &Json, patch: &Jso
 			// A file named here may have left the space meanwhile, which is no reason to refuse.
 			let removed = patch["removeFileIds"].strs();
 			ids.retain(|id| !removed.contains(&id.as_str()));
-			if let Some(added) = patch.get("addFileIds") {
-				for id in deadline_files(known, Some(added))? {
-					if !ids.contains(&id) {
-						ids.push(id);
-					}
-				}
-			}
-			ids
+			with_added(known, ids, patch.get("addFileIds"))?
 		}
 	};
 	let left_out = match patch.get("leftOutIds") {
 		Some(ids) => Some(deadline_files(known, Some(ids))?),
-		None => id_list(&prev["leftOutIds"]),
+		None => Some(with_added(known, id_list(&prev["leftOutIds"]).unwrap_or_default(), patch.get("addLeftOutIds"))?),
 	};
-	let left_out_wins = patch.get("leftOutIds").is_some() && patch.get("fileIds").is_none();
+	let left_out_wins = (patch.get("leftOutIds").is_some() || patch.get("addLeftOutIds").is_some()) && patch.get("fileIds").is_none();
 	Ok(with_files(Json::Obj(base), file_ids, left_out, left_out_wins))
 }
 
@@ -383,6 +389,18 @@ mod tests {
 		assert_eq!(files(json!({ "addFileIds": ["zz"] })).unwrap_err().code, "unknown_file");
 		let ticked = changed_deadline(&known(), &prev, &json!({ "addFileIds": ["f2"] }), "T").unwrap();
 		assert!(ticked.get("leftOutIds").is_none(), "a ticked file is no longer left out");
+	}
+
+	#[test]
+	fn a_file_left_out_changes_no_other_file() {
+		let prev = json!({ "id": "d", "kind": "exam", "name": "Mid", "date": "2026-11-02", "fileIds": ["f1", "f3"], "done": false });
+		let leave_out = |prev: &Json, id: &str| changed_deadline(&known(), prev, &json!({ "addLeftOutIds": [id] }), "T");
+		let first = leave_out(&prev, "f2").unwrap();
+		assert_eq!((stringify(&first["fileIds"]), stringify(&first["leftOutIds"])), (r#"["f1","f3"]"#.to_owned(), r#"["f2"]"#.to_owned()));
+		let second = leave_out(&first, "f1").unwrap();
+		assert_eq!((stringify(&second["fileIds"]), stringify(&second["leftOutIds"])), (r#"["f3"]"#.to_owned(), r#"["f2","f1"]"#.to_owned()), "a covered file leaves the covered list");
+		assert_eq!(stringify(&leave_out(&second, "f2").unwrap()["leftOutIds"]), r#"["f2","f1"]"#, "a file is left out once");
+		assert_eq!(code(leave_out(&prev, "zz")).0, "unknown_file");
 	}
 
 	#[test]

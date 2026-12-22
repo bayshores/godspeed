@@ -2,7 +2,7 @@
 //! tool-content recovery (`repair_math_for_display`).
 //! Source records are never rewritten.
 
-use super::spans::{ContentSpan, escaped, map_math_content, parse_fence_close, parse_fence_open, read_content_spans};
+use super::spans::{ContentSpan, code_ranges, escaped, map_math_content, parse_fence_close, parse_fence_open, read_content_spans};
 use super::tex_scan::{
 	TexKind, can_parse_tex, known_tex_command, numeric_percent_escape, outside_tex_comments, recover_document_layout,
 	tex_ranges,
@@ -60,75 +60,77 @@ fn space_tags(body: &str) -> String {
 	out
 }
 
-/// Moves the `$$` of multi-line glued display blocks (`$$\begin{aligned}...\end{aligned}$$`) onto
-/// lines of their own inside prose spans, leaving one-line `$$...$$`, already-framed blocks and
-/// code spans untouched.
-fn unglue_prose(prose: &str) -> String {
-	if !prose.contains("$$") {
-		return prose.to_owned();
+/// How many bytes of `line` stand before its content: the indent, and a list marker if it has one.
+fn block_lead(line: &str) -> usize {
+	let mut content = line.trim_start_matches([' ', '\t']);
+	if is_list_marker(content) {
+		content = content.trim_start_matches(|c: char| c != ' ' && c != '\t').trim_start_matches([' ', '\t']);
 	}
-	let lines: Vec<&str> = prose.split('\n').collect();
-	let mut out = Vec::with_capacity(lines.len() + 2);
-	let mut i = 0;
-	while i < lines.len() {
-		let line = lines[i];
-		let indent_len = line.bytes().take_while(|&b| b == b' ' || b == b'\t').count();
-		let rest = &line[indent_len..];
-		if let Some(after_open) = rest.strip_prefix("$$")
-			&& !after_open.is_empty()
-			&& !after_open.as_bytes()[0].is_ascii_whitespace()
-			&& !after_open.contains("$$")
-		{
-			let mut end = None;
-			let mut j = i + 1;
-			while j < lines.len() {
-				let candidate = lines[j];
-				if candidate.bytes().all(|b| b == b' ' || b == b'\t') {
-					break;
-				}
-				let trimmed = candidate.trim_end_matches([' ', '\t']);
-				if let Some(before_close) = trimmed.strip_suffix("$$") {
-					if !before_close.contains("$$") {
-						end = Some((j, before_close));
-					}
-					break;
-				}
-				if candidate.contains("$$") {
-					break;
-				}
-				j += 1;
-			}
-			if let Some((close_ix, close_body)) = end {
-				let indent = &line[..indent_len];
-				out.push(format!("{indent}$$"));
-				out.push(after_open.to_owned());
-				for mid in &lines[i + 1..close_ix] {
-					out.push((*mid).to_owned());
-				}
-				out.push(close_body.to_owned());
-				out.push(format!("{indent}$$"));
-				i = close_ix + 1;
-				continue;
-			}
-		}
-		out.push(line.to_owned());
-		i += 1;
-	}
-	out.join("\n")
+	line.len() - content.len()
 }
 
+/// The number of dollars on a line that holds only a display block's dollars.
+fn lone_dollars(line: &str) -> Option<usize> {
+	let run = line.trim();
+	(run.len() >= 2 && run.bytes().all(|b| b == b'$')).then_some(run.len())
+}
+
+/// The last row of a glued display block, without the `$$` that closes it.
+fn closing_row(line: &str) -> Option<&str> {
+	line.trim_end().strip_suffix("$$").filter(|row| !row.contains("$$"))
+}
+
+/// How many of the lines `after` belong to the multi-line display block that `first` opens, or 0
+/// when it opens none.
+fn display_rows(first: &str, after: &[&str]) -> usize {
+	let close = if let Some(open) = lone_dollars(first) {
+		after.iter().position(|line| lone_dollars(line).is_some_and(|run| run >= open))
+	} else if first.strip_prefix("$$").is_some_and(|row| !row.starts_with([' ', '\t']) && !row.contains("$$")) {
+		let end = after.iter().position(|line| line.trim().is_empty() || line.contains("$$"));
+		end.filter(|&at| closing_row(after[at]).is_some())
+	} else {
+		None
+	};
+	close.map_or(0, |at| at + 1)
+}
+
+/// Moves the `$$` of multi-line glued display blocks (`$$\begin{aligned}...\end{aligned}$$`) onto
+/// lines of their own and keeps every row inside the block's list step. One-line `$$...$$`, blocks
+/// already on lines of their own and code stay untouched.
 fn unglue_display_blocks(markdown: &str) -> String {
 	if !markdown.contains("$$") {
 		return markdown.to_owned();
 	}
-	let mut out = String::with_capacity(markdown.len());
-	for span in read_content_spans(markdown) {
-		match span {
-			ContentSpan::Prose(raw) => out.push_str(&unglue_prose(&raw)),
-			ContentSpan::Code { raw, .. } | ContentSpan::Math { raw, .. } => out.push_str(&raw),
+	let code = code_ranges(markdown);
+	let in_code = |start: usize, end: usize| code.iter().any(|range| range.start < end && start < range.end);
+	let lines: Vec<&str> = markdown.split('\n').collect();
+	let mut out = Vec::with_capacity(lines.len() + 2);
+	let mut i = 0;
+	let mut at = 0;
+	while i < lines.len() {
+		let (lead, formula) = lines[i].split_at(block_lead(lines[i]));
+		let last = if in_code(at, at + lines[i].len()) { i } else { i + display_rows(formula, &lines[i + 1..]) };
+		let end = at + lines[i..=last].iter().map(|line| line.len() + 1).sum::<usize>();
+		if last > i && lone_dollars(formula).is_none() && !in_code(at, end) {
+			// A row that starts left of its list step would end the step, and the block with it.
+			let indent: String = lead.chars().map(|c| if c == '\t' { c } else { ' ' }).collect();
+			let inside = |row: &str| if row.starts_with(&indent) { row.to_owned() } else { format!("{indent}{row}") };
+			out.push(format!("{lead}$$"));
+			out.push(format!("{indent}{}", &formula[2..]));
+			for row in &lines[i + 1..last] {
+				out.push(inside(row));
+			}
+			if let Some(row) = closing_row(lines[last]).filter(|row| !row.trim().is_empty()) {
+				out.push(inside(row));
+			}
+			out.push(format!("{indent}$$"));
+		} else {
+			out.extend(lines[i..=last].iter().map(|line| (*line).to_owned()));
 		}
+		i = last + 1;
+		at = end;
 	}
-	out
+	out.join("\n")
 }
 
 fn collapse_newlines(body: &str) -> String {
@@ -543,6 +545,70 @@ mod tests {
 		let glued = "watch:\n\n$$\\begin{aligned}\nT(3) &= T(2) + c\\\\\nT(1) &= K + c\n\\end{aligned}$$\n\nPlug back up.";
 		assert_eq!(transform_math_delimiters(glued), "watch:\n\n$$\n\\begin{aligned}\nT(3) &= T(2) + c\\\\\nT(1) &= K + c\n\\end{aligned}\n$$\n\nPlug back up.");
 		for unchanged in ["a $$x^2$$ b", "$$x^2$$", "$$\nx^2\n$$", "```\n$$a\nb$$\n```"] {
+			assert_eq!(transform_math_delimiters(unchanged), unchanged);
+		}
+	}
+
+	/// The lists, list steps, display formulas and words a reply is drawn as, in reading order.
+	fn drawn_blocks(source: &str) -> Vec<String> {
+		fn walk(node: &Node, out: &mut Vec<String>) {
+			match node {
+				Node::List(_) => out.push("list".to_owned()),
+				Node::ListItem(_) => out.push("step".to_owned()),
+				Node::Math(math) => out.push(math.value.lines().map(str::trim).collect::<Vec<_>>().join(" ")),
+				Node::Text(text) => out.push(text.value.clone()),
+				_ => {}
+			}
+			for child in node.children().into_iter().flatten() {
+				walk(child, out);
+			}
+		}
+		let root = parse_mdast(&transform_math_delimiters(source), &markdown_math_options()).expect("the text parses");
+		let mut out = Vec::new();
+		walk(&root, &mut out);
+		out
+	}
+
+	#[test]
+	fn a_glued_formula_stays_inside_its_list_step() {
+		let formula = r"\begin{aligned} a &= b \\ c &= d \end{aligned}";
+		for source in [
+			"1. Expand:\n\n   $$\\begin{aligned}\n   a &= b \\\\\n   c &= d\n   \\end{aligned}$$\n\n2. Next step",
+			"1. Expand:\n\n   $$\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned}$$\n\n2. Next step",
+			"10. Expand:\n\n    $$\\begin{aligned}\n    a &= b \\\\\n    c &= d\n    \\end{aligned}$$\n\n11. Next step",
+		] {
+			assert_eq!(drawn_blocks(source), ["list", "step", "Expand:", formula, "step", "Next step"], "{source}");
+		}
+		let on_the_marker_line = "1. $$\\begin{aligned}\n   a &= b \\\\\n   c &= d\n   \\end{aligned}$$\n2. Next step";
+		assert_eq!(drawn_blocks(on_the_marker_line), ["list", "step", formula, "step", "Next step"]);
+	}
+
+	#[test]
+	fn a_glued_formula_is_healed_beside_framed_formulas_and_code() {
+		let glued = "$$\\begin{aligned}\na &= b\n\\end{aligned}$$";
+		let formula = r"\begin{aligned} a &= b \end{aligned}";
+		assert_eq!(drawn_blocks(&format!("{glued}\n\nSo\n\n$$\nx = 1\n$$\n\nDone")), [formula, "So", "x = 1", "Done"]);
+		assert_eq!(drawn_blocks(&format!("$$\nx = 1\n$$\n\nSo\n\n{glued}\n\nDone")), ["x = 1", "So", formula, "Done"]);
+		assert_eq!(drawn_blocks("$$a\n= b\n$$\n\nDone"), ["a = b", "Done"]);
+		let code = "\n\n```\n$$x\ny$$\n```";
+		assert_eq!(transform_math_delimiters(&format!("{glued}{code}")), format!("$$\n\\begin{{aligned}}\na &= b\n\\end{{aligned}}\n$${code}"));
+	}
+
+	#[test]
+	fn a_reply_without_a_glued_formula_comes_out_as_it_went_in() {
+		for unchanged in [
+			"$$\na\n\nb\n$$\n\nSo\n\n$$\nc\n$$",
+			"1. $$\n   x\n   $$\n\nThen $y$.",
+			"> $$\n> x\n> $$",
+			"$$\r\nx\r\n$$\r\n\r\nDone\r\n",
+			"Here $$x +\ny$$ is short.",
+			"$$\n\\frac{1",
+			"$$\\begin{aligned}\na &= b",
+			"```sh\necho $$\n$$a\nb$$\n```\n\n$$\nx\n$$",
+			"Code:\n\n    $$a\n    b$$\n\nDone",
+			"`$$` and `echo $$`\n$$x$$",
+			"$$x stays open\n```sh\necho $$\n```",
+		] {
 			assert_eq!(transform_math_delimiters(unchanged), unchanged);
 		}
 	}

@@ -143,6 +143,17 @@ pub fn new_user_steer(text: &str, id: &str) -> Json {
 	json!({ "id": id, "role": Role::User.as_str(), "content": text, "timestamp": clock::now_ms() })
 }
 
+/// The learner's `line`, sent while a reply was being written, as it joins `messages`: beside the
+/// question that waits there, which a plain message would close.
+pub fn beside_open_question(messages: &[Json], mut line: Json) -> Json {
+	if dangling_question_of(messages).is_some()
+		&& let Some(o) = line.as_obj_mut()
+	{
+		o.insert("side", true);
+	}
+	line
+}
+
 /// Labels of the option(s) the learner picked, in order.
 fn picked_option_labels(answer: &Json) -> Vec<String> {
 	answer["answers"]

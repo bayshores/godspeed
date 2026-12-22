@@ -245,6 +245,32 @@ async fn when_the_helper_stops_its_sessions_end_and_the_next_open_starts_it_agai
 	assert_eq!(again.native_id(), "sess-1");
 }
 
+/// The helper keeps running when the learner installs Claude Code another way, so a session opened
+/// after that must be given the new place, while one with nothing moved goes on the same helper.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_session_opened_after_claude_code_moved_starts_it_from_its_new_place() {
+	let programs = crate::stand_ins::Programs::new("moved-claude").claude("2.1.340", "{}");
+	let dir = programs.0.display().to_string();
+	let helper = format!("echo started >> '{dir}/starts'\nn=0\nwhile read -r line; do\nn=$((n+1))\nprintf '%s\\n' \"$line\" >> '{dir}/asked'\necho '{{\"type\":\"opened\",\"session\":\"s'$n'\",\"nativeId\":\"sess-'$n'\"}}'\ndone\n");
+	let programs = programs.add("node", &helper);
+	let runtime = programs.claude_runtime(None);
+	let first = runtime.open(spec(None)).await.unwrap();
+	let second = runtime.open(spec(None)).await.unwrap();
+
+	let (old, new) = (programs.0.join("claude"), programs.0.join(".local/bin/claude"));
+	std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+	std::fs::rename(&old, &new).unwrap();
+	let third = runtime.open(spec(None)).await.unwrap();
+
+	let read = |name: &str| std::fs::read_to_string(programs.0.join(name)).unwrap();
+	let started_from: Vec<String> = read("asked").lines().map(|line| gs_json::parse(line).unwrap()["claudePath"].str_or_empty().to_owned()).collect();
+	let (old, new) = (old.display().to_string(), new.display().to_string());
+	assert_eq!(started_from, [old.clone(), old, new]);
+	assert_eq!(read("starts"), "started\nstarted\n", "the first two share one helper");
+	drop((first, second, third));
+}
+
 
 #[tokio::test]
 async fn the_models_come_from_claude_code_through_the_helper_with_their_efforts_and_are_kept() {

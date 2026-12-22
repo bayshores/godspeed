@@ -26,6 +26,7 @@ use crate::records::lesson_questions::{build_choice_answer, build_code_answer, b
 use crate::records::lesson_start::FirstLine;
 use crate::records::send::{NOT_SENT, send_input, steer};
 use crate::sound::Sound;
+use crate::view_state::QuestionDraft;
 use crate::writing::TypedMath;
 use crate::writing::attachments::DraftAttachment;
 
@@ -34,6 +35,8 @@ use crate::writing::attachments::DraftAttachment;
 pub(super) struct TurnRollback {
 	pub(super) text: Option<String>,
 	pub(super) written_text: Option<String>,
+	/// The answer as it stood in the chat's draft, for a refusal that comes after the learner left.
+	pub(super) question_draft: Option<(SharedString, QuestionDraft)>,
 	pub(super) drafts: Vec<DraftAttachment>,
 	pub(super) pushed_plate: bool,
 	pub(super) dismissed_waits: Option<Waits>,
@@ -119,9 +122,9 @@ impl LessonPage {
 			if let Waits::Asking(asking) = &mut self.waits {
 				asking.sent = Some((Answer::Code(SharedString::from(code.trim_end().to_owned())), Verdict::Right));
 			}
-			self.clear_question_draft(&call_id, cx);
+			let question_draft = self.clear_question_draft(&call_id, cx);
 			let input = question_answer_input(&call_id, None, payload);
-			let rollback = TurnRollback { clear_sent: true, ..Default::default() };
+			let rollback = TurnRollback { question_draft, clear_sent: true, ..Default::default() };
 			self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 			return;
 		}
@@ -148,7 +151,7 @@ impl LessonPage {
 					asking.judged = Some(Moment::now(cx));
 				}
 			}
-			self.clear_question_draft(&call_id, cx);
+			let question_draft = self.clear_question_draft(&call_id, cx);
 			if let Some(of) = review_of {
 				self.send_review_answer(of, payload, verdict, review_raw, cx);
 				return;
@@ -157,7 +160,7 @@ impl LessonPage {
 				self.play_verdict_sound(call_id.clone(), verdict, cx);
 			}
 			let input = question_answer_input(&call_id, opener_call_id.as_deref(), payload);
-			let rollback = TurnRollback { written_text: other.map(str::to_owned), clear_sent: true, ..Default::default() };
+			let rollback = TurnRollback { written_text: other.map(str::to_owned), question_draft, clear_sent: true, ..Default::default() };
 			self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 			return;
 		}
@@ -171,9 +174,9 @@ impl LessonPage {
 		if let Waits::Asking(asking) = &mut self.waits {
 			asking.sent = Some((Answer::Typed(typed), Verdict::Wrong));
 		}
-		self.clear_question_draft(&call_id, cx);
+		let question_draft = self.clear_question_draft(&call_id, cx);
 		let input = question_answer_input(&call_id, None, payload);
-		let rollback = TurnRollback { written_text: Some(written_text), clear_sent: true, ..Default::default() };
+		let rollback = TurnRollback { written_text: Some(written_text), question_draft, clear_sent: true, ..Default::default() };
 		self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 	}
 
@@ -195,13 +198,13 @@ impl LessonPage {
 				asking.judged = Some(Moment::now(cx));
 			}
 		}
-		self.clear_question_draft(&call_id, cx);
+		let question_draft = self.clear_question_draft(&call_id, cx);
 		if let Some(of) = review_of {
 			self.send_review_answer(of, payload, Verdict::DidntKnow, review_raw, cx);
 			return;
 		}
 		let input = question_answer_input(&call_id, opener_call_id.as_deref(), payload);
-		let rollback = TurnRollback { written_text, clear_sent: true, ..Default::default() };
+		let rollback = TurnRollback { written_text, question_draft, clear_sent: true, ..Default::default() };
 		self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 	}
 
@@ -475,9 +478,10 @@ impl LessonPage {
 				};
 				if moved_on {
 					if let Err(why) = result {
-						// A typed answer waits in the chat's box too: its question is not on the page.
-						let words = rollback.text.or(rollback.written_text.filter(|words| !words.trim().is_empty()));
-						page.keep_refused(&chat_id, words, rollback.drafts, why, cx);
+						if let Some(answer) = rollback.question_draft {
+							page.keep_refused_answer(&chat_id, answer, cx);
+						}
+						page.keep_refused(&chat_id, rollback.text, rollback.drafts, why, cx);
 					}
 					return;
 				}

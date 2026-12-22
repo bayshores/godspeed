@@ -1,5 +1,5 @@
-//! Hidden Wry probe runner for `Mode::Shown` `ShellLink` requests (`ToShell::Demo` and
-//! `ToShell::Svg`), sharing the scripts, limits, and result parsing in `gs_shell_rpc::demo`.
+//! Hidden Wry probe runner for `Mode::Shown` `ShellLink` demo requests (`ToShell::Demo`),
+//! sharing the scripts, limits, and result parsing in `gs_shell_rpc::demo`.
 //! Each run gets an incognito hidden window of its own, served from a dedicated custom protocol,
 //! with navigation, new windows, downloads, and loopback requests blocked, and closes its webview
 //! before removing the window on every exit path.
@@ -17,7 +17,7 @@ use gpui_kit::{App, AsyncApp, Context, Entity, Window, div};
 use gpui_kit::{Bounds, WindowBounds, WindowOptions, point, px, size};
 use gs_json::Json;
 use gs_shell_rpc::DemoResult;
-use gs_shell_rpc::demo::{ANSWER_LIMIT, DEMO_SIZE, LOAD_LIMIT, LOAD_TIMED_OUT, NO_ANSWER, NO_SNAPSHOT, READ, RECORDER, SETTLE, result as demo_result, svg_page};
+use gs_shell_rpc::demo::{ANSWER_LIMIT, DEMO_SIZE, LOAD_LIMIT, LOAD_TIMED_OUT, NO_ANSWER, READ, RECORDER, SETTLE, result as demo_result};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 #[cfg(not(target_os = "linux"))]
 use wry::{Rect, WebView};
@@ -76,7 +76,7 @@ pub(crate) async fn run_demo(html: String, probe: Option<String>, cx: &mut Async
 	let token = gs_base::ids::uuid();
 	let init_script = format!("{LOOPBACK_GUARD}\n{RECORDER}");
 	let dims = (DEMO_SIZE.0 as f32, DEMO_SIZE.1 as f32);
-	let view = cx.update(|cx| ProbeWindow::open(Arc::from(html), Some(init_script), dims, loaded_tx, ipc_tx, cx))?;
+	let view = cx.update(|cx| ProbeWindow::open(Arc::from(html), init_script, dims, loaded_tx, ipc_tx, cx))?;
 
 	let mut errors = Vec::new();
 	let loaded = wait_with_timeout(cx, LOAD_LIMIT, loaded_rx.recv()).await.is_some();
@@ -99,29 +99,6 @@ pub(crate) async fn run_demo(html: String, probe: Option<String>, cx: &mut Async
 	};
 	ProbeWindow::close(&view, cx);
 	Ok(demo_result(answer.as_deref(), errors))
-}
-
-/// Renders an SVG fallback in a hidden incognito Wry window and returns a base64-encoded PNG of
-/// `width` × `height` px.
-pub(crate) async fn render_svg(svg: String, width: u32, height: u32, cx: &mut AsyncApp) -> Result<String, String> {
-	let (w, h) = (width.max(1), height.max(1));
-	let (loaded_tx, mut loaded_rx) = unbounded_channel::<()>();
-	let (ipc_tx, mut ipc_rx) = unbounded_channel::<Json>();
-	let token = gs_base::ids::uuid();
-	let page = svg_page(&svg);
-	let view = cx.update(|cx| ProbeWindow::open(Arc::from(page), None, (w as f32, h as f32), loaded_tx, ipc_tx, cx))?;
-
-	let result = async {
-		if wait_with_timeout(cx, LOAD_LIMIT, loaded_rx.recv()).await.is_none() {
-			return Err(LOAD_TIMED_OUT.to_owned());
-		}
-		let script = svg_snapshot_script(w, h, &token);
-		view.update(cx, |this, _| this.run(&script))?;
-		wait_for_svg_png(cx, &mut ipc_rx, &token).await
-	}
-	.await;
-	ProbeWindow::close(&view, cx);
-	result
 }
 
 async fn wait_for_demo_answer(cx: &AsyncApp, ipc_rx: &mut UnboundedReceiver<Json>, token: &str, errors: &mut Vec<String>) -> Option<String> {
@@ -151,32 +128,6 @@ async fn wait_for_demo_answer(cx: &AsyncApp, ipc_rx: &mut UnboundedReceiver<Json
 	}
 }
 
-async fn wait_for_svg_png(cx: &AsyncApp, ipc_rx: &mut UnboundedReceiver<Json>, token: &str) -> Result<String, String> {
-	let svg_fut = async {
-		while let Some(msg) = ipc_rx.recv().await {
-			if msg["token"].as_str() != Some(token) {
-				continue;
-			}
-			match msg["kind"].as_str() {
-				Some("svg_png") => return Some(Ok(msg["png"].str_or_empty().to_owned())),
-				Some("svg_error") => return Some(Err(msg["error"].as_str().unwrap_or("SVG snapshot failed").to_owned())),
-				_ => {}
-			}
-		}
-		None
-	};
-	let png_b64 = match wait_with_timeout(cx, ANSWER_LIMIT, svg_fut).await {
-		Some(Ok(png)) => png,
-		Some(Err(err)) => return Err(err),
-		None => return Err(NO_SNAPSHOT.to_owned()),
-	};
-	let bytes = gs_base::base64::decode(&png_b64);
-	if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
-		return Err("the SVG snapshot did not produce a valid PNG".to_owned());
-	}
-	Ok(png_b64)
-}
-
 async fn wait_with_timeout<T>(cx: &AsyncApp, limit: Duration, fut: impl Future<Output = Option<T>>) -> Option<T> {
 	let fut = std::pin::pin!(fut);
 	let timer = std::pin::pin!(cx.background_executor().timer(limit));
@@ -194,49 +145,6 @@ fn read_demo_script(probe: Option<&str>, token: &str) -> String {
 	)
 }
 
-fn svg_snapshot_script(width: u32, height: u32, token: &str) -> String {
-	let token_json = gs_json::quote(token);
-	format!(
-		r##"(() => {{
-  const token = {token_json};
-  const width = {width};
-  const height = {height};
-  const reply = (msg) => window.ipc.postMessage(JSON.stringify(Object.assign({{ token }}, msg)));
-  try {{
-    const svg = document.querySelector("svg");
-    if (!svg) return reply({{ kind: "svg_error", error: "no <svg> element found" }});
-    if (!svg.getAttribute("xmlns")) svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    if (!svg.getAttribute("width")) svg.setAttribute("width", String(width));
-    if (!svg.getAttribute("height")) svg.setAttribute("height", String(height));
-    const xml = new XMLSerializer().serializeToString(svg);
-    const img = new Image();
-    img.onload = () => {{
-      try {{
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return reply({{ kind: "svg_error", error: "canvas 2d context unavailable" }});
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-        const url = canvas.toDataURL("image/png");
-        const prefix = "data:image/png;base64,";
-        if (!url.startsWith(prefix)) return reply({{ kind: "svg_error", error: "unexpected canvas PNG encoding" }});
-        reply({{ kind: "svg_png", png: url.slice(prefix.length) }});
-      }} catch (err) {{
-        reply({{ kind: "svg_error", error: String((err && err.message) || err) }});
-      }}
-    }};
-    img.onerror = () => reply({{ kind: "svg_error", error: "the browser could not decode the SVG" }});
-    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
-  }} catch (err) {{
-    reply({{ kind: "svg_error", error: String((err && err.message) || err) }});
-  }}
-}})();"##
-	)
-}
-
 struct ProbeWindow {
 	/// Dropped before the window closes so the child webview never outlives its window. On Linux
 	/// the GTK window holds it.
@@ -249,7 +157,7 @@ impl ProbeWindow {
 	#[cfg(target_os = "linux")]
 	fn open(
 		html: Arc<str>,
-		init_script: Option<String>,
+		init_script: String,
 		dims: (f32, f32),
 		loaded: UnboundedSender<()>,
 		ipc: UnboundedSender<Json>,
@@ -264,7 +172,7 @@ impl ProbeWindow {
 	#[cfg(not(target_os = "linux"))]
 	fn open(
 		html: Arc<str>,
-		init_script: Option<String>,
+		init_script: String,
 		dims: (f32, f32),
 		loaded: UnboundedSender<()>,
 		ipc: UnboundedSender<Json>,
@@ -323,13 +231,13 @@ impl Render for ProbeWindow {
 }
 
 /// The probe's web view, serving `html` as its one page and telling `loaded` and `ipc` what it does.
-fn builder(html: Arc<str>, init_script: Option<String>, loaded: UnboundedSender<()>, ipc: UnboundedSender<Json>) -> WebViewBuilder<'static> {
+fn builder(html: Arc<str>, init_script: String, loaded: UnboundedSender<()>, ipc: UnboundedSender<Json>) -> WebViewBuilder<'static> {
 	let entry = entry_url();
 	let origin_prefix = entry.clone();
 	let nav_entry = entry.clone();
 	let load_entry = entry.clone();
 	let opened = Cell::new(false);
-	let mut builder = WebViewBuilder::new()
+	WebViewBuilder::new()
 		.with_url(&entry)
 		.with_asynchronous_custom_protocol(SCHEME.to_owned(), move |_, request, responder| {
 			let mut missing = Response::new(Cow::Borrowed(&[][..]));
@@ -361,11 +269,8 @@ fn builder(html: Arc<str>, init_script: Option<String>, loaded: UnboundedSender<
 			}
 		})
 		.with_incognito(true)
-		.with_background_throttling(BackgroundThrottlingPolicy::Disabled);
-	if let Some(script) = init_script {
-		builder = builder.with_initialization_script_for_main_only(script, true);
-	}
-	builder
+		.with_background_throttling(BackgroundThrottlingPolicy::Disabled)
+		.with_initialization_script_for_main_only(init_script, true)
 }
 
 #[cfg(test)]
@@ -381,10 +286,5 @@ mod tests {
 
 		let none_script = read_demo_script(None, "tok-456");
 		assert!(none_script.contains("const probeSource = null;"));
-
-		let svg_script = svg_snapshot_script(320, 240, "tok-svg");
-		assert!(svg_script.contains("const width = 320;"));
-		assert!(svg_script.contains("const height = 240;"));
-		assert!(svg_script.contains("\"tok-svg\""));
 	}
 }

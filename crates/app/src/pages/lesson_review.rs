@@ -11,6 +11,7 @@ use crate::bridge;
 use crate::derive::lesson::Verdict;
 use crate::kit::lesson::review::from_earlier_row;
 use crate::motion::moment::Moment;
+use crate::pages::Place;
 use crate::records::lesson_questions::review_pending_question;
 
 impl LessonPage {
@@ -121,18 +122,20 @@ impl LessonPage {
 			"lesson-review-answer",
 			move || answer_review(&app, &id, &of, &payload),
 			move |page, result, cx| {
-				if page.chat_id.as_ref() != Some(&chat_id) {
-					return;
-				}
-				match result {
-					Ok(Ok(ReviewReply::Done)) => {}
-					Ok(Ok(ReviewReply::NotOpen | ReviewReply::UnknownLesson)) => page.give_back_review(&asked, true, "That question from earlier is no longer open.", cx),
-					Ok(Ok(ReviewReply::NotAnAnswer)) => page.give_back_review(&asked, false, "Your review answer wasn't accepted. Try again.", cx),
-					Ok(Ok(ReviewReply::Next(_))) => {}
+				let (closed, line) = match result {
+					Ok(Ok(ReviewReply::Done | ReviewReply::Next(_))) => return,
+					Ok(Ok(ReviewReply::NotOpen | ReviewReply::UnknownLesson)) => (true, "That question from earlier is no longer open."),
+					Ok(Ok(ReviewReply::NotAnAnswer)) => (false, "Your review answer wasn't accepted. Try again."),
 					Err(why) | Ok(Err(why)) => {
 						eprintln!("[lesson] answer_review failed: {why}");
-						page.give_back_review(&asked, false, "Couldn't save your review answer.", cx);
+						(false, "Couldn't save your review answer.")
 					}
+				};
+				if page.frame.upgrade().is_some_and(|frame| frame.read(cx).place() == Place::SavedLesson(chat_id)) {
+					page.give_back_review(&asked, closed, line, cx);
+				} else if !closed {
+					// The learner has left the chat, and coming back asks the question anew with no line.
+					page.push_notice(line.to_owned(), true, cx);
 				}
 			},
 		);

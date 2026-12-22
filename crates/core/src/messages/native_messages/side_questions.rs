@@ -150,6 +150,17 @@ mod tests {
 	}
 
 	#[test]
+	fn a_test_that_passes_during_a_side_question_leaves_the_question_open() {
+		let ask = json!({ "role": "assistant", "content": [quiz("a")] });
+		let reply = json!({ "role": "assistant", "content": [{ "type": "text", "text": "Because." }] });
+		let passed = json!({ "role": "custom", "customType": "test-passed", "content": "The test passed.", "display": false });
+		for messages in [vec![ask.clone(), side(), reply.clone(), passed.clone(), reply.clone()], vec![ask, side(), passed, reply]] {
+			assert_eq!(dangling_question_of(&messages).map(|open| open.tool_call_id).as_deref(), Some("a"));
+			assert!(open_question_held(&messages));
+		}
+	}
+
+	#[test]
 	fn the_answer_lead_names_the_question_only_among_several() {
 		let several = json!({ "role": "assistant", "content": [quiz("a"), quiz("b")] });
 		assert_eq!(side_answer_lead(&several, "b"), "The learner answered your open question (\"what b?\"): ");

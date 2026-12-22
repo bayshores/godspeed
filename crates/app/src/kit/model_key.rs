@@ -76,6 +76,7 @@ fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: M
 	let (efforts, picked_effort) = Model::find(spec.models, spec.current_model).map_or((Vec::new(), 0), |row| effort_choices(row, spec.current_effort));
 	let on_pick_model = spec.on_pick_model;
 	let on_pick_effort = spec.on_pick_effort;
+	let model_ids = choices.iter().map(|choice| choice.model.clone().map(SharedString::from).unwrap_or_default()).collect();
 
 	let items: Vec<MenuItem> = choices
 		.into_iter()
@@ -100,6 +101,7 @@ fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: M
 	let active_effort_label = efforts.get(picked_effort).map(|choice| SharedString::from(choice.label.clone()));
 
 	let cursor = window.use_keyed_state(menu::cursor_key(&menu_id), cx, |_, _| MenuCursor::default());
+	menu::follow_rows(&menu_id, &cursor, model_ids, window, cx);
 	let parent = window.current_view();
 	let on_key: OnKey = Rc::new({
 		let cursor = cursor.clone();
@@ -123,9 +125,9 @@ fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: M
 			} else if matches!(key, "enter" | "space") && model_count > 0 {
 				cx.stop_propagation();
 				window.prevent_default();
-				if let Some(at) = cursor.read(cx).lit {
+				if let Some(action) = cursor.read(cx).lit.and_then(|at| model_actions.get(at)) {
 					control.close(window, cx);
-					model_actions[at](window, cx);
+					action(window, cx);
 				}
 			} else if matches!(key, "left" | "right") && !key_efforts.is_empty() {
 				cx.stop_propagation();

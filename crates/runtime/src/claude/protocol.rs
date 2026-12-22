@@ -2,6 +2,7 @@
 //! SDK messages the helper passes on become session events.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
@@ -20,6 +21,14 @@ pub(crate) const TOOL_SERVER: &str = "godspeed";
 pub(crate) enum ClaudeProgram {
 	Path(String),
 	Command(String),
+}
+
+impl ClaudeProgram {
+	/// Whether the learner's `claude` is no longer where it was found, as after it was installed
+	/// another way. A name with no folder, as a stand-in's, is never looked for.
+	pub(crate) fn gone(&self) -> bool {
+		matches!(self, ClaudeProgram::Path(path) if Path::new(path).is_absolute() && !Path::new(path).is_file())
+	}
 }
 
 /// How the helper starts Claude Code: its path, or the learner's command (`launcher`).

@@ -76,12 +76,28 @@ pub(crate) fn draw(page: &Entity<OnboardingPage>, teacher: &SharedString, window
 	};
 	let animated_body = div().w_full().flex().justify_center().relative().top(step_offset_y).opacity(step_opacity).child(body);
 	let sky = constellation_sky(step, window, cx);
-	// Where the system draws no title bar of its own, keep a drag strip at the window's top and
-	// scroll the content below it so no control sits under the strip.
+	// Where the system draws no title bar of its own, keep a drag strip at the window's top, beside
+	// the window's own keys where the app draws them, and scroll the content below that line so no
+	// control sits under the strip. The strip ends where the keys begin: under it, Windows would
+	// take a press on a key for a drag.
 	let needs_strip = !crate::frame::window::has_server_titlebar(window);
-	let strip_h = if needs_strip { px(MAC_TITLE_STRIP) } else { px(0.) };
-	let top_pad = if needs_strip { px(44. - MAC_TITLE_STRIP) } else { px(24.) };
-	let title_strip = needs_strip.then(|| title_strip::strip(strip_h, false));
+	let window_keys = crate::look::quiet::window_keys(window, cx);
+	let strip_h = match (needs_strip, window_keys.is_some()) {
+		(false, _) => px(0.),
+		(true, true) => cx.look().tokens.size.bar_h,
+		(true, false) => px(MAC_TITLE_STRIP),
+	};
+	let top_pad = if needs_strip { (px(44.) - strip_h).max(px(0.)) } else { px(24.) };
+	let title_line = needs_strip.then(|| {
+		h_flex()
+			.absolute()
+			.top_0()
+			.left_0()
+			.right_0()
+			.h(strip_h)
+			.child(div().relative().flex_1().h_full().child(title_strip::strip(strip_h, false)))
+			.children(window_keys)
+	});
 	let page_bg = cx.look().tokens.surface.page;
 	let key_page = page.clone();
 
@@ -115,7 +131,7 @@ pub(crate) fn draw(page: &Entity<OnboardingPage>, teacher: &SharedString, window
 				.child(animated_body)
 				.test_support(),
 		)
-		.children(title_strip)
+		.children(title_line)
 		.test_support()
 		.into_any_element()
 }

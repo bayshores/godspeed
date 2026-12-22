@@ -1,8 +1,8 @@
 //! Each chat's agent session: the one it goes on with, a new one when
 //! it rolls over, and what each turn sends it. The record keeps `agentSession {agent, id,
-//! promptHash, seen}`: the agent and its session that hold the chat, the hash of the instructions
-//! and tools it opened with, and the last message it saw. A changed agent or hash, a cut
-//! (compaction) after `seen`, a session the agent no longer has, or Try again start a new session,
+//! promptHash, seen}`: the agent and its session that hold the chat, the hash of the instructions,
+//! tools and working folder it opened with, and the last message it saw. A changed agent or hash, a
+//! cut (compaction) after `seen`, a session the agent no longer has, or Try again start a new session,
 //! which gets the summary and the kept tail. A session with no hash is a chat from the teacher's
 //! terminal, which goes on as it is. An open session stays open between turns
 //! and closes after 10 idle minutes. A reasoning effort the model does not offer is not sent, so
@@ -10,7 +10,7 @@
 //! it, a new or resumed session is sent it, since a resumed one would otherwise keep the effort it
 //! last had. A resumed session is sent the agent's default model by name for the same reason.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -78,15 +78,16 @@ pub(super) struct SessionPlanFacts {
 	pub last_sent: Option<String>,
 }
 
-/// The hash of a session's instructions, tools, and own-tools setting: a change opens a new session.
-fn prompt_hash(prompt: &str, tools: &[ToolSpec], use_own_tools: bool) -> String {
+/// The hash of a session's instructions, tools, own-tools setting and working folder: a change opens
+/// a new session. The agent cannot move an open session to another folder.
+fn prompt_hash(prompt: &str, tools: &[ToolSpec], use_own_tools: bool, cwd: &Path) -> String {
 	let specs: Vec<Json> = tools.iter().map(|t| json!({ "name": t.name, "description": t.description, "inputSchema": t.input_schema })).collect();
-	sha256_text(&format!("{prompt}\0{}\0{use_own_tools}", stringify(&Json::Arr(specs))))[..32].to_owned()
+	sha256_text(&format!("{prompt}\0{}\0{use_own_tools}\0{}", stringify(&Json::Arr(specs)), cwd.display()))[..32].to_owned()
 }
 
 impl SessionPlan {
 	fn hash(&self) -> String {
-		prompt_hash(&self.prompt, &self.tools, self.use_own_tools)
+		prompt_hash(&self.prompt, &self.tools, self.use_own_tools, &self.cwd)
 	}
 
 	pub(super) fn facts(&self) -> SessionPlanFacts {
@@ -210,11 +211,23 @@ fn keep(app: &App, plan: &SessionPlan, effort: Option<&str>, session: &Arc<Sessi
 	app.turns.sessions.lock().insert(plan.chat_id.clone(), kept);
 }
 
-/// Closes the chats' sessions on agents other than `agent` that no turn is using, so those agents'
-/// programs stop once nothing else holds them. One in a turn closes when the turn settles.
-pub(crate) fn close_other_agents_sessions(app: &App, agent: FolderAgent) {
+/// Closes the chats' sessions on the agents `closes` picks that no turn is using, so those agents'
+/// programs stop once nothing else holds them.
+fn close_idle_sessions(app: &App, closes: impl Fn(FolderAgent) -> bool) {
 	let running = super::active_turns::running_chat_ids(app);
-	app.turns.sessions.lock().retain(|chat_id, kept| kept.agent == agent || running.contains(chat_id));
+	app.turns.sessions.lock().retain(|chat_id, kept| !closes(kept.agent) || running.contains(chat_id));
+}
+
+/// Closes the idle sessions on agents other than `agent`, which the learner just picked. One in a
+/// turn closes when the turn settles.
+pub(crate) fn close_other_agents_sessions(app: &App, agent: FolderAgent) {
+	close_idle_sessions(app, |held| held != agent);
+}
+
+/// Closes the idle sessions on `agent`, whose program is about to be replaced. Each chat's next
+/// message resumes its session on the new program.
+pub(crate) fn close_agents_sessions(app: &App, agent: FolderAgent) {
+	close_idle_sessions(app, |held| held == agent);
 }
 
 /// How a chat's turn opens its session.

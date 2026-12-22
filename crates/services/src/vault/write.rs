@@ -123,7 +123,7 @@ struct Seen {
 }
 
 const DISK_FULL: &str = "The disk is full, so the note was not written.";
-const READ_ONLY: &str = "The vault cannot be written to: it is read-only or godspeed has no permission for it.";
+const READ_ONLY: &str = "The vault or the note cannot be written to: it is read-only or godspeed has no permission for it.";
 const NOT_WRITTEN: &str = "The note could not be written";
 
 fn io_failure(err: &io::Error) -> String {
@@ -136,7 +136,7 @@ fn io_failure(err: &io::Error) -> String {
 
 /// What the learner reads when a write the disk refused leaves its note waiting.
 fn disk_failure(why: &str) -> Option<&'static str> {
-	[(DISK_FULL, "The disk is full."), (READ_ONLY, "The folder is read-only."), (NOT_WRITTEN, "The note could not be written.")].into_iter().find(|(prefix, _)| why.starts_with(prefix)).map(|(_, line)| line)
+	[(DISK_FULL, "The disk is full."), (READ_ONLY, "The folder or the note is read-only."), (NOT_WRITTEN, "The note could not be written.")].into_iter().find(|(prefix, _)| why.starts_with(prefix)).map(|(_, line)| line)
 }
 
 /// "Nov 20" for today.
@@ -369,7 +369,7 @@ fn text_to_change(vault: &Path, rel: &str) -> Result<String, String> {
 pub(super) fn hand_over(vault: &Path, rel: &str, topic_id: &str) -> Result<(), String> {
 	let mut doc = Doc::parse(&text_to_change(vault, rel)?);
 	doc.set_block(OWNER_KEY, &scalar_block(OWNER_KEY, topic_id));
-	fsx::write_text_atomic(&vault.join(rel), &doc.render()).map_err(|e| io_failure(&e))
+	fsx::write_text_over(&vault.join(rel), &doc.render()).map_err(|e| io_failure(&e))
 }
 
 /// File names of the notes godspeed recorded, for `links` to the notes of the same lesson.
@@ -382,7 +382,7 @@ fn write_file(vault: &Path, rel: &str, before: &str, merged: &Merged) -> Result<
 	if merged.text == before {
 		return Ok(());
 	}
-	fsx::write_text_atomic(&vault.join(rel), &merged.text).map_err(|e| io_failure(&e))
+	fsx::write_text_over(&vault.join(rel), &merged.text).map_err(|e| io_failure(&e))
 }
 
 /// A name for a new file or folder in `dir` that nothing has. The disk is asked too, since it can
@@ -614,6 +614,33 @@ mod tests {
 		assert_eq!(fx.app.stores.vault_notes.read()["notes"]["t1"]["state"].as_str(), Some("active"));
 	}
 
+	#[cfg(unix)]
+	#[test]
+	fn a_recorded_note_that_became_a_link_stays_one_and_the_file_it_names_gets_the_text() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve the range." }))).unwrap();
+		let (note, moved) = (fx.vault.join("CSE 21/Binary search.md"), fx.vault.with_file_name("Binary search.md"));
+		std::fs::rename(&note, &moved).unwrap();
+		std::os::unix::fs::symlink(&moved, &note).unwrap();
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "recall": "Why halve?" }))).unwrap();
+		assert_eq!(std::fs::read_link(&note).unwrap(), moved);
+		assert!(fsx::read_text(&moved).unwrap().contains("Why halve?"));
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_handed_over_note_keeps_its_creation_date() {
+		use std::os::macos::fs::FileTimesExt;
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		fx.write("Mine/Halving.md", "---\ngodspeed: keep\n---\nMy own words.\n");
+		let file = fx.vault.join("Mine/Halving.md");
+		let created = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+		std::fs::File::options().write(true).open(&file).unwrap().set_times(std::fs::FileTimes::new().set_created(created)).unwrap();
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "covered_by": "Mine/Halving.md" }))).unwrap();
+		assert!(fx.read("Mine/Halving.md").contains("godspeed: t1"));
+		assert_eq!(std::fs::metadata(&file).unwrap().created().unwrap(), created);
+	}
+
 	#[test]
 	fn a_kept_note_no_name_matched_becomes_the_topics_note_when_the_teacher_covers_it() {
 		let fx = Fixture::new(&[("t1", "Binary search")]);
@@ -694,7 +721,7 @@ mod tests {
 		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve it." }))).unwrap();
 		assert_eq!(answer["status"].as_str(), Some("waiting"));
 		let waiting = super::super::vault_status(&fx.app).unwrap().waiting.unwrap();
-		assert_eq!((waiting.names[0].as_str(), waiting.why.as_str()), ("Binary search", "The folder is read-only."));
+		assert_eq!((waiting.names[0].as_str(), waiting.why.as_str()), ("Binary search", "The folder or the note is read-only."));
 		std::fs::set_permissions(&fx.vault, std::fs::Permissions::from_mode(0o755)).unwrap();
 		assert_eq!(super::super::retry_vault(&fx.app).unwrap().waiting, None);
 		assert!(fx.read("CSE 21/Binary search.md").contains("Halve it."));

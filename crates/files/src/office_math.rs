@@ -1,0 +1,145 @@
+//! An equation of Word or PowerPoint (Office Math) as one line of text. The file keeps fractions,
+//! powers and brackets as elements around the characters, so without them 1/2 would read "12".
+
+use std::sync::LazyLock;
+
+use gs_base::re::Re;
+
+static TOKEN: LazyLock<Re> = LazyLock::new(|| {
+	Re::new(
+		r"<[wam]:t(?:\s[^>]*)?>([^<]*)<\/[wam]:t>|<(\/?)m:(num|den|sup|sub|f|rad|deg|nary|d|e|func|fName|limUpp|lim|m|mr|eqArr|acc|bar)(?:\s[^>]*?)?(\/?)>|<m:(begChr|endChr|sepChr|chr|pos|type)\b([^>]*)>|<[wa]:br\b[^>]*>",
+		"g",
+	)
+});
+static VALUE: LazyLock<Re> = LazyLock::new(|| Re::new(r#"\bm:val="([^"]*)""#, ""));
+
+/// An element that is still open, with the text of what it holds so far.
+#[derive(Default)]
+struct Part {
+	name: String,
+	text: String,
+	/// The signs and the kind the element names itself, such as the brackets of an `m:d`.
+	set: Vec<(String, String)>,
+	/// It holds an element already, so the next one of a list comes after a separator.
+	started: bool,
+}
+
+impl Part {
+	fn value<'a>(&'a self, name: &str, default: &'a str) -> &'a str {
+		self.set.iter().find(|(key, _)| key == name).map_or(default, |(_, value)| value.as_str())
+	}
+
+	/// This element with `inner`, which just ended inside it.
+	fn with(mut self, inner: Part) -> Part {
+		let text = &inner.text;
+		let written = match (self.name.as_str(), inner.name.as_str()) {
+			(_, "sup" | "sub" | "deg" | "lim") if text.is_empty() => String::new(),
+			(_, "num") | ("rad", "e") => format!("({text})"),
+			// A fraction with no bar is a binomial coefficient.
+			(_, "den") if self.value("type", "bar") == "noBar" => format!(" choose ({text})"),
+			(_, "den") => format!("/({text})"),
+			(_, "sup") | ("limUpp", "lim") => format!("^({text})"),
+			(_, "sub" | "lim") => format!("_({text})"),
+			(_, "deg") => format!("[{text}]"),
+			(_, "rad") => format!("√{text}"),
+			(_, "nary") => format!("{}{text}", inner.value("chr", "∫")),
+			(_, "d") => format!("{}{text}{}", inner.value("begChr", "("), inner.value("endChr", ")")),
+			(_, "acc") => marked(text, inner.value("chr", "\u{302}")),
+			(_, "bar") => marked(text, if inner.value("pos", "bot") == "top" { "\u{305}" } else { "\u{332}" }),
+			("nary" | "func", "e") => format!(" {text}"),
+			("d", "e") if self.started => format!("{}{text}", self.value("sepChr", "|")),
+			("mr", "e") if self.started => format!(", {text}"),
+			("m", "mr") | ("eqArr", "e") if self.started => format!("; {text}"),
+			_ => inner.text,
+		};
+		self.text.push_str(&written);
+		self.started = true;
+		self
+	}
+}
+
+/// The accent goes on every letter it stands over.
+fn marked(text: &str, accent: &str) -> String {
+	text.chars().map(|c| format!("{c}{accent}")).collect()
+}
+
+/// The text of what is inside an `m:oMath` element, its character references read by `decode`.
+pub(crate) fn equation_text(xml: &str, decode: impl Fn(&str) -> String) -> String {
+	let mut current = Part::default();
+	let mut outer: Vec<Part> = Vec::new();
+	for token in TOKEN.captures_iter(xml) {
+		if let Some(text) = token.get(1) {
+			current.text.push_str(&decode(&text));
+		} else if let Some(name) = token.get(3) {
+			let closes = token.get(2).is_some_and(|slash| !slash.is_empty());
+			let is_empty = token.get(4).is_some_and(|slash| !slash.is_empty());
+			if !closes {
+				outer.push(std::mem::replace(&mut current, Part { name: name.clone(), ..Part::default() }));
+			}
+			if (closes || is_empty)
+				&& current.name == name
+				&& let Some(parent) = outer.pop()
+			{
+				current = parent.with(current);
+			}
+		} else if let Some(name) = token.get(5) {
+			let value = token.get(6).and_then(|attributes| VALUE.captures(&attributes)?.get(1)).unwrap_or_default();
+			current.set.push((name, decode(&value)));
+		} else {
+			current.text.push('\n');
+		}
+	}
+	// Nothing is left open in a whole file. In a damaged one the text read so far is kept.
+	while let Some(parent) = outer.pop() {
+		current = parent.with(current);
+	}
+	current.text
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn read(xml: &str) -> String {
+		equation_text(xml, str::to_owned)
+	}
+
+	/// A run of characters.
+	fn run(text: &str) -> String {
+		format!("<m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>{text}</m:t></m:r>")
+	}
+
+	#[test]
+	fn fractions_powers_and_roots_keep_their_structure() {
+		let (one, two, x) = (run("1"), run("2"), run("x"));
+		assert_eq!(read(&format!("<m:f><m:fPr><m:ctrlPr/></m:fPr><m:num>{one}</m:num><m:den>{two}</m:den></m:f>")), "(1)/(2)");
+		assert_eq!(read(&format!("<m:sSup><m:sSupPr/><m:e>{x}</m:e><m:sup>{two}</m:sup></m:sSup>{}", run("+1"))), "x^(2)+1");
+		assert_eq!(read(&format!("<m:sSubSup><m:e>{x}</m:e><m:sub>{one}</m:sub><m:sup>{two}</m:sup></m:sSubSup>")), "x_(1)^(2)");
+		assert_eq!(read(&format!("<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>{x}</m:e></m:rad>")), "√(x)");
+		assert_eq!(read(&format!("<m:rad><m:deg>{}</m:deg><m:e>{x}</m:e></m:rad>", run("3"))), "√[3](x)");
+	}
+
+	#[test]
+	fn brackets_are_written_as_the_file_names_them() {
+		let (one, x) = (run("1"), run("x"));
+		assert_eq!(read(&format!("{}<m:d><m:dPr><m:ctrlPr/></m:dPr><m:e>{x}</m:e></m:d>", run("2"))), "2(x)");
+		assert_eq!(read(&format!("<m:d><m:dPr><m:begChr m:val=\"[\"/><m:endChr m:val=\"\"/></m:dPr><m:e>{x}</m:e><m:e>{one}</m:e></m:d>")), "[x|1");
+		let choose = format!("<m:d><m:e><m:f><m:fPr><m:type m:val=\"noBar\"/></m:fPr><m:num>{x}</m:num><m:den>{one}</m:den></m:f></m:e></m:d>");
+		assert_eq!(read(&choose), "((x) choose (1))");
+	}
+
+	#[test]
+	fn sums_limits_matrices_and_accents_are_read() {
+		let (one, n, x) = (run("i=1"), run("n"), run("x"));
+		assert_eq!(read(&format!("<m:nary><m:naryPr><m:chr m:val=\"∑\"/></m:naryPr><m:sub>{one}</m:sub><m:sup>{n}</m:sup><m:e>{x}</m:e></m:nary>")), "∑_(i=1)^(n) x");
+		assert_eq!(read(&format!("<m:nary><m:sub/><m:sup/><m:e>{x}</m:e></m:nary>")), "∫ x");
+		assert_eq!(read(&format!("<m:func><m:fName><m:limLow><m:e>{}</m:e><m:lim>{n}</m:lim></m:limLow></m:fName><m:e>{x}</m:e></m:func>", run("lim"))), "lim_(n) x");
+		assert_eq!(read(&format!("<m:m><m:mPr/><m:mr><m:e>{x}</m:e><m:e/></m:mr><m:mr><m:e>{n}</m:e><m:e>{x}</m:e></m:mr></m:m>")), "x, ; n, x");
+		assert_eq!(read(&format!("<m:bar><m:barPr><m:pos m:val=\"top\"/></m:barPr><m:e>{x}</m:e></m:bar>")), "x\u{305}");
+	}
+
+	#[test]
+	fn a_damaged_equation_keeps_its_text() {
+		assert_eq!(read(&format!("</m:e><m:f><m:num>{}", run("1"))), "(1)");
+	}
+}

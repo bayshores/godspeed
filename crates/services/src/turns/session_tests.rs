@@ -24,7 +24,8 @@ use super::active_turns::{abort_turn, is_turn_running, turn_failure};
 use super::approvals::answer_approval;
 use super::turn_work::lesson_work;
 use crate::App;
-use crate::app::agent_folder::{agent_folder, folder_agent, set_agent_models, set_folder_agent};
+use crate::app::agent_folder::{agent_folder, folder_agent, set_agent_models, set_folder_agent, set_up_agent_folder};
+use crate::app::agent_update::start_update;
 use crate::app::agents::use_runtime;
 use crate::app::test_support::scratch_dir;
 use crate::jobs::steer_live_chat;
@@ -590,6 +591,23 @@ async fn the_first_session_sets_up_the_godspeed_folder() {
 	assert_eq!(fx.replies(), ["Let's set one up."]);
 }
 
+/// A chat used just before the learner picks another godspeed folder works in the new one from its
+/// next message, in a new session that gets the whole chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_godspeed_folder_rolls_over_to_a_session_that_works_in_it() {
+	let fx = lesson("session-new-folder", None, vec![vec![text("hello")], vec![text("again")]]);
+	fx.say("Teach me sets").await;
+	fx.settled().await;
+	let moved = fx.app.paths.home.join("moved").to_string_lossy().into_owned();
+	set_up_agent_folder(&fx.app, &moved).unwrap();
+	fx.say("more").await;
+	fx.settled().await;
+	let opened = fx.sent("open");
+	assert_eq!(opened.len(), 2, "{opened:?}");
+	assert_eq!((opened[1]["cwd"].as_str(), opened[1]["resume"].clone()), (Some(moved.as_str()), Json::Null));
+	assert!(fx.sends()[1].contains("Teach me sets"), "{}", fx.sends()[1]);
+}
+
 /// A PDF the learner attaches is saved in the chat's own folder, which the agent reads without
 /// asking: Claude Code takes it as an added folder, and Codex's sandbox reads every folder. A
 /// space file made from it keeps the name the learner gave it.
@@ -641,6 +659,28 @@ async fn a_turn_running_through_the_pick_closes_its_session_when_it_settles() {
 	assert_eq!(fx.replies(), ["Listed."]);
 	assert!(!fx.app.turns.sessions.lock().contains_key(&fx.chat_id), "closed once the turn settled");
 	let_go(&codex).await;
+}
+
+/// An update closes the idle chats' sessions on that agent, so its program ends and Windows can
+/// replace the file. A chat in a turn keeps its session. The stand-in itself has no update.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_closes_the_agent_s_idle_sessions_and_leaves_a_running_turn() {
+	let mut fx = lesson_on("session-update", None, vec![vec![text("Sets, then.")], vec![bash(), text("Listed.")]], FakeAgent::codex_runtime);
+	fx.say("Teach me sets").await;
+	fx.settled().await;
+	let space = fx.record()["spaceId"].str_or_empty().to_owned();
+	let running = fx.app.stores.chats.create_chat("Files", None, Some(&space), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let idle = std::mem::replace(&mut fx.chat_id, running);
+	fx.say("Look at my folder").await;
+	let id = fx.approval().await;
+	let kept = |chat_id: &str| fx.app.turns.sessions.lock().contains_key(chat_id);
+	assert!(kept(&idle) && kept(&fx.chat_id));
+	start_update(&fx.app).await.unwrap_err();
+	assert!(!kept(&idle), "the idle chat let go of the program");
+	assert!(kept(&fx.chat_id), "the running turn keeps its session");
+	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
+	fx.settled().await;
+	assert_eq!(fx.replies(), ["Listed."]);
 }
 
 /// Waits until nothing holds `runtime`; the health check the pick starts makes the new agent's.

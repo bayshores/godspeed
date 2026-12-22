@@ -203,6 +203,16 @@ pub(crate) fn has_server_titlebar(window: &Window) -> bool {
 	cfg!(target_os = "linux") && matches!(window.window_decorations(), gpui_kit::Decorations::Server)
 }
 
+/// True where the app draws the window's minimize, maximize and close keys itself: the Mac and a
+/// system title bar bring their own buttons.
+pub(crate) fn draws_window_keys(window: &Window) -> bool {
+	#[cfg(all(test, target_os = "macos"))]
+	if WINDOW_KEYS_DRAWN.get() {
+		return true;
+	}
+	!cfg!(target_os = "macos") && !has_server_titlebar(window)
+}
+
 /// Makes a plain part of the window move it, as a title bar does: press and drag moves it, and a
 /// double click does what the system's title bar double click does. Windows reads the control
 /// area; the Mac and Linux never ask for it, so a press starts the move itself.
@@ -237,6 +247,12 @@ fn double_click_titlebar(window: &mut Window) {
 std::thread_local! {
 	static WINDOW_MOVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 	static TITLEBAR_DOUBLE_CLICKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, target_os = "macos"))]
+std::thread_local! {
+	/// Has a test on the Mac draw the window's keys, as Windows and Linux do.
+	pub(crate) static WINDOW_KEYS_DRAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]

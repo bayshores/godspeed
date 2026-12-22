@@ -291,7 +291,7 @@ impl Runtime {
 		self.codex_connection().await?.account().await
 	}
 
-	/// The running connection, or a new one when there is none or the last one stopped.
+	/// The running connection, or a new one when there is none or the last one can open no session.
 	pub(crate) async fn connection(&self) -> Result<Connection, String> {
 		self.connection_within(CONNECT_MS).await
 	}

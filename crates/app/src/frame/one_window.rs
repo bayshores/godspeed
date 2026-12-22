@@ -85,11 +85,13 @@ impl Frame {
 		self.open_right_file(space_id, file_id, 1, false, cx);
 	}
 
-	/// Closes the right-column `File` tab for `workspace_key`, returning to `Plan` if active or
-	/// `Deadlines` otherwise.
+	/// Closes the right-column `File` tab for `workspace_key`. With that tab picked, it goes to
+	/// `Plan` if active or `Deadlines` otherwise; another tab the learner picked stays.
 	pub(crate) fn close_right_file(&mut self, workspace_key: SharedString, has_active_plan: bool, cx: &mut Context<Self>) {
 		self.view_state.set_open_right_file(&workspace_key, None);
-		self.view_state.set_right_tab(&workspace_key, if has_active_plan { RightTab::Plan } else { RightTab::Deadlines });
+		if self.view_state.state().right_tab(&workspace_key) == RightTab::File {
+			self.view_state.set_right_tab(&workspace_key, if has_active_plan { RightTab::Plan } else { RightTab::Deadlines });
+		}
 		self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
 		self.changes.progress += 1;
 		self.changes.lesson += 1;

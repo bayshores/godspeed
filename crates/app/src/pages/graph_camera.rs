@@ -8,9 +8,10 @@ use gpui_kit::{Context, SharedString, Window};
 
 use super::graph::{CachedScene, GraphPage};
 use super::graph_spaces::anchor_origin;
-use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_sketched_topic, cam_on_topic, clamp_cam, ease_out_cubic, home_cam, is_near, kept_view, pitch_of, view_rect, zoom_centered, zoomed};
+use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_sketched_topic, cam_on_topic, clamp_cam, ease_out_cubic, home_cam, is_near, kept_view, nothing_grouped, pitch_of, view_rect, zoom_centered, zoomed};
 use crate::derive::graph_figures::{Figures, count_in_view};
 use crate::derive::graph_layout::{Cluster, Sky};
+use crate::records::graph::GraphData;
 
 /// Duration of an automatic camera flight between views.
 pub(crate) const FLIGHT_MS: u64 = 300;
@@ -175,6 +176,13 @@ impl GraphPage {
 		cx.notify();
 	}
 
+	/// Before the first topic is picked: keeps the view that closing its panel flies back to.
+	fn keep_way_back(&mut self) {
+		if self.selected_topic.is_none() {
+			self.saved_back = self.cam.or_else(|| self.last_scene.borrow().as_ref().map(|s| home_cam(s.frame)));
+		}
+	}
+
 	/// Picks or toggles a topic cluster, flying into it or flying back on deselect.
 	pub(crate) fn pick_topic(&mut self, topic_id: Option<SharedString>, cx: &mut Context<Self>) {
 		let closes = topic_id.is_none() || topic_id == self.selected_topic;
@@ -192,9 +200,7 @@ impl GraphPage {
 				}
 			}
 		} else if let Some(id) = topic_id {
-			if self.selected_topic.is_none() {
-				self.saved_back = self.cam.or_else(|| self.last_scene.borrow().as_ref().map(|s| home_cam(s.frame)));
-			}
+			self.keep_way_back();
 			self.selected_topic = Some(id.clone());
 			self.fly_to_topic(&id, cx);
 		}
@@ -221,15 +227,8 @@ impl GraphPage {
 		self.drop_panel_ask();
 		self.links_expanded = false;
 		self.source_error = None;
-		let topic_info = self.data.ready().and_then(|d| {
-			let waiting = crate::derive::graph::nothing_grouped(&d.topics);
-			let f = d.facts.iter().find(|f| f.id == fact_id)?;
-			(!waiting).then(|| f.topic_id.clone()).flatten()
-		});
-		if let Some(tid) = topic_info {
-			if self.selected_topic.is_none() {
-				self.saved_back = self.cam.or_else(|| self.last_scene.borrow().as_ref().map(|s| home_cam(s.frame)));
-			}
+		if let Some(tid) = self.data.ready().and_then(|data| topic_of_fact(data, &fact_id)) {
+			self.keep_way_back();
 			let already_near = self.last_scene.borrow().as_ref().is_some_and(|s| {
 				let c = self.cam.unwrap_or_else(|| home_cam(s.frame));
 				is_near(pitch_of(c, s.frame, s.nn), c.z) && self.selected_topic.as_ref() == Some(&tid)
@@ -241,6 +240,18 @@ impl GraphPage {
 		}
 		self.selected_fact = Some(fact_id);
 		cx.notify();
+	}
+
+	/// Keeps the open fact's panel under the topic `data` has the fact in, which a new grouping may
+	/// have changed. A camera on the old topic, or on its way there, flies to the new one; a view
+	/// the learner moved by hand stays.
+	pub(super) fn follow_open_fact(&mut self, data: &GraphData, cx: &mut Context<Self>) {
+		let Some(topic) = self.selected_fact.as_deref().and_then(|id| topic_of_fact(data, id)) else { return };
+		self.keep_way_back();
+		let Some(old) = self.selected_topic.replace(topic.clone()).filter(|old| *old != topic) else { return };
+		if self.cam_topic.as_ref() == Some(&old) || matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if *id == old) {
+			self.fly_to_topic(&topic, cx);
+		}
 	}
 
 	/// Returns from a Fact panel to its parent Topic panel.
@@ -256,6 +267,14 @@ impl GraphPage {
 	pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
 		self.pick_topic(None, cx);
 	}
+}
+
+/// The topic a fact's panel opens under: the fact's own, or none while nothing is grouped yet.
+fn topic_of_fact(data: &GraphData, fact_id: &str) -> Option<SharedString> {
+	if nothing_grouped(&data.topics) {
+		return None;
+	}
+	data.facts.iter().find(|f| f.id.as_ref() == fact_id)?.topic_id.clone()
 }
 
 fn same_cam(a: Cam, b: Cam) -> bool {

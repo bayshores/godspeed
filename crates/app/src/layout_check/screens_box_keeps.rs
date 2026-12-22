@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString};
+use gpui_kit::{AnyWindowHandle, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString};
 use gs_core::contracts::chat::ChatKind;
 use gs_json::json;
 use gs_services::turns::review::due_reviews_for;
@@ -20,7 +20,10 @@ use crate::derive::lesson_box::BoxAction;
 use crate::kit::ctl;
 use crate::pages::lesson::{Asking, Block, Failed, LessonPage, Waits};
 use crate::pages::{Place, SpacePage};
+use crate::records::lesson::PendingQuestion;
 use crate::records::lesson_questions::review_pending_question;
+use crate::records::send::NOT_SENT;
+use crate::view_state::QuestionDraft;
 use crate::writing::WritingBox;
 
 /// Writes `bytes` as the file `name` beside the scratch app's settings.
@@ -201,13 +204,9 @@ fn try_again_after_a_refused_send_sends_the_words_once() {
 	assert_eq!(cx.update(|cx| writing.read(cx).text(cx)), "", "the sent words stayed in the box");
 }
 
-/// A From earlier answer the disk refuses opens its card again with a line and no Try again, and
-/// answering again saves it once.
-#[test]
-fn a_review_answer_that_was_not_saved_can_be_given_again() {
-	use std::os::unix::fs::PermissionsExt as _;
-
-	let (_scratch, app) = silent_scratch_app();
+/// A new chat in a space where an answer in an older one makes a From earlier question due: the
+/// space, the chat and the question.
+fn due_review(app: &Arc<gs_services::App>) -> (String, SharedString, PendingQuestion) {
 	let path = json!({ "goal": "backend", "topics": [{ "id": "pth_git", "name": "Git", "covers": "Commits." }] });
 	let space_id = app.stores.spaces.create_space(&json!({ "name": "Backend", "path": path })).unwrap()["id"].str_or_empty().to_owned();
 	let new_lesson = |title: &str| -> SharedString { app.stores.chats.create_chat(title, Some(ChatKind::Chat.name()), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned().into() };
@@ -220,8 +219,23 @@ fn a_review_answer_that_was_not_saved_can_be_given_again() {
 		"details": { "kind": "quiz", "correct": true, "answeredAt": "2020-01-01T12:00:00.000Z", "answers": [{ "index": 1, "label": "A snapshot" }] } });
 	app.stores.chats.save_messages(&earlier, &[asked, answered]).unwrap();
 	let chat = new_lesson("Branches");
-	let due = due_reviews_for(&app, Some(&space_id)).unwrap();
+	let due = due_reviews_for(app, Some(&space_id)).unwrap();
 	let question = review_pending_question(&due[0]).expect("a question is due");
+	(space_id, chat, question)
+}
+
+/// A chat is saved through a new file beside it, which a read-only folder refuses.
+fn refuse_chat_saves(app: &gs_services::App, refuse: bool) {
+	use std::os::unix::fs::PermissionsExt as _;
+	std::fs::set_permissions(&app.paths.chats, std::fs::Permissions::from_mode(if refuse { 0o555 } else { 0o755 })).unwrap();
+}
+
+/// A From earlier answer the disk refuses opens its card again with a line and no Try again, and
+/// answering again saves it once.
+#[test]
+fn a_review_answer_that_was_not_saved_can_be_given_again() {
+	let (_scratch, app) = silent_scratch_app();
+	let (_, chat, question) = due_review(&app);
 	let saved = |app: &gs_services::App| {
 		let record = app.stores.chats.get_chat(&chat).unwrap();
 		record["messages"].items().iter().filter(|message| message["customType"].as_str() == Some("review")).count()
@@ -233,9 +247,7 @@ fn a_review_answer_that_was_not_saved_can_be_given_again() {
 	cx.update(|cx| lesson.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(question))), cx)));
 	settle(&mut cx, window);
 
-	// A chat is saved through a new file beside it, which a read-only folder refuses.
-	let mode = |mode| std::fs::set_permissions(&app.paths.chats, std::fs::Permissions::from_mode(mode)).unwrap();
-	mode(0o555);
+	refuse_chat_saves(&app, true);
 	cx.update(|cx| {
 		lesson.update(cx, |page, cx| {
 			page.pick(0, cx);
@@ -244,7 +256,7 @@ fn a_review_answer_that_was_not_saved_can_be_given_again() {
 		});
 	});
 	wait_until(&mut cx, window, "the refusal", |cx| cx.update(|cx| lesson.read(cx).failure.is_some()));
-	mode(0o755);
+	refuse_chat_saves(&app, false);
 	cx.update(|cx| {
 		let page = lesson.read(cx);
 		let Waits::Asking(asking) = &page.waits else { panic!("the question went away: {}", page.failure.as_ref().map_or("", |failed| failed.line.as_ref())) };
@@ -326,5 +338,118 @@ fn a_send_refused_after_leaving_its_chat_keeps_the_words_and_says_why() {
 			assert_eq!(cx.update(|cx| writing.read(cx).text(cx)), WORDS);
 			assert!(cx.update(|cx| writing.read(cx).has_files()), "the file did not go back in its chat's box");
 		}
+	}
+}
+
+/// An answer the disk refuses after the learner left its chat waits under its question there, picks
+/// and code included, and never in the other chat. A learner who is already back sees it again.
+#[test]
+fn an_answer_refused_after_leaving_its_chat_waits_under_its_question() {
+	const CODE: &str = "int two(void) {\n    return 2;\n}\n";
+	const OTHER: &str = "After lunch";
+	for (code, skip, back) in [(true, false, false), (true, false, true), (false, false, false), (false, true, false)] {
+		let (tool, args, held) = if code {
+			let held = QuestionDraft { code: Some(CODE.to_owned()), ..QuestionDraft::default() };
+			("write_code", json!({ "question": "Return two.", "language": "c", "starter": "int two(void) {\n}\n" }), held)
+		} else {
+			let held = QuestionDraft { selected: vec![0], written: Some(OTHER.to_owned()), ..QuestionDraft::default() };
+			("ask_user_question", json!({ "question": "When do you study?", "options": [{ "label": "Morning" }, { "label": "Night" }] }), held)
+		};
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let first = new_chat(&app, &space_id, "Functions");
+		let second = new_chat(&app, &space_id, "Matrices");
+		let line = json!({ "role": "user", "id": "u1", "content": "Ask me something.", "timestamp": 1 });
+		let asked = json!({ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "q1", "name": tool, "arguments": args }], "timestamp": 2 });
+		app.stores.chats.save_messages(&first, &[line, asked]).unwrap();
+		let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(first.clone()));
+		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+		wait_until(&mut cx, window, "the question", |cx| cx.update(|cx| matches!(lesson.read(cx).waits, Waits::Asking(_))));
+		if code {
+			cx.update_window(window, |_, window, cx| {
+				let editor = lesson.read(cx).code_editor().read(cx).state().clone();
+				editor.update(cx, |state, cx| {
+					let len = state.value().len();
+					state.replace_text_in_range(Some(0..len), CODE, window, cx);
+				});
+			})
+			.unwrap();
+		} else {
+			cx.update(|cx| {
+				lesson.update(cx, |page, cx| {
+					page.set_written_text(OTHER.to_owned());
+					page.pick(0, cx);
+				});
+			});
+		}
+		settle(&mut cx, window);
+		let kept = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).lesson_draft(&first).and_then(|draft| draft.questions.get("q1").cloned()));
+		assert_eq!(kept(&mut cx).as_ref(), Some(&held), "the answer being typed is not the chat's draft");
+
+		refuse_chat_saves(&app, true);
+		cx.update(|cx| {
+			lesson.update(cx, |page, cx| if skip { page.skip_question(cx) } else { page.submit_answer(cx) });
+			frame.update(cx, |frame, cx| {
+				frame.go(Place::SavedLesson(second.clone()), cx);
+				if back {
+					frame.go(Place::SavedLesson(first.clone()), cx);
+				}
+			});
+		});
+		wait_until(&mut cx, window, "the kept answer and the notice", |cx| {
+			let told = cx.update(|cx| frame.read(cx).notice_words().iter().any(|words| words.contains(NOT_SENT)));
+			told && kept(cx).as_ref() == Some(&held)
+		});
+		refuse_chat_saves(&app, false);
+		if !back {
+			cx.update(|cx| {
+				let page = lesson.read(cx);
+				assert!(page.failure.is_none(), "the other chat shows the refusal as its own");
+				assert_eq!(page.writing.read(cx).text(cx), "", "the answer went into the other chat's box");
+				assert_eq!(frame.read(cx).lesson_draft(&second), None, "the answer went into the other chat's draft");
+			});
+			go(&mut cx, window, &frame, Place::SavedLesson(first.clone()));
+		}
+		wait_until(&mut cx, window, "the answer under its question", |cx| {
+			cx.update(|cx| {
+				let page = lesson.read(cx);
+				let Waits::Asking(asking) = &page.waits else { return false };
+				let shown = if code { page.code_editor().read(cx).code(cx) == CODE } else { asking.picked_all == [0] && page.written_text(cx) == OTHER };
+				shown && asking.sent.is_none()
+			})
+		});
+		assert_eq!(cx.update(|cx| lesson.read(cx).writing.read(cx).text(cx)), "", "the answer went into the chat's box too");
+	}
+}
+
+/// A From earlier answer the disk refuses after the learner left its chat says so in a notice, on
+/// another chat and on a page that is no chat, and leaves the other chat as it is.
+#[test]
+fn a_review_answer_refused_after_leaving_its_chat_says_so() {
+	for to_a_chat in [true, false] {
+		let (_scratch, app) = silent_scratch_app();
+		let (space_id, chat, question) = due_review(&app);
+		let to = if to_a_chat { Place::SavedLesson(new_chat(&app, &space_id, "Merges")) } else { Place::Settings };
+		let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(chat));
+		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+		wait_until(&mut cx, window, "the chat", |cx| cx.update(|cx| lesson.read(cx).is_record_loaded()));
+		cx.update(|cx| lesson.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(question))), cx)));
+		settle(&mut cx, window);
+
+		refuse_chat_saves(&app, true);
+		cx.update(|cx| {
+			lesson.update(cx, |page, cx| {
+				page.pick(0, cx);
+				page.rate(5, cx);
+				page.submit_answer(cx);
+			});
+			frame.update(cx, |frame, cx| frame.go(to.clone(), cx));
+		});
+		wait_until(&mut cx, window, "the notice", |cx| {
+			cx.update(|cx| frame.read(cx).notice_words().iter().any(|words| words.as_ref() == "Couldn't save your review answer."))
+		});
+		refuse_chat_saves(&app, false);
+		assert_eq!(place(&mut cx, &frame), to);
+		assert!(cx.update(|cx| lesson.read(cx).failure.is_none()), "the page shows the refusal as its own line");
 	}
 }

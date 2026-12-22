@@ -49,7 +49,7 @@ impl Frame {
 	/// bar's magnifier, so it answers only where the bar is drawn (`searchable`), never during
 	/// first-run setup.
 	pub(super) fn answering(root: Div, searchable: bool, cx: &mut Context<Self>) -> Div {
-		Frame::hearing_alt(root, cx)
+		Frame::answering_window_keys(Frame::hearing_alt(root, cx), cx)
 			.key_context(keymap::FRAME)
 			.when(searchable, |root| {
 				root
@@ -108,10 +108,6 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &ZoomReset, _, cx| frame.reset_text_size(cx)))
 			.on_action(cx.listener(|frame, _: &ZoomIn, _, cx| frame.step_text_size(1, cx)))
 			.on_action(cx.listener(|frame, _: &ZoomOut, _, cx| frame.step_text_size(-1, cx)))
-			.on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))
-			.on_action(cx.listener(|_, _: &MinimizeWindow, window, _| window.minimize_window()))
-			.on_action(cx.listener(|_, _: &ZoomWindow, window, _| super::window::zoom(window)))
-			.on_action(cx.listener(|frame, _: &CloseWindow, window, cx| frame.close_window(window, cx)))
 			.on_action(cx.listener(|frame, _: &GoProgress, window, cx| frame.unless_dialog(window, cx, |frame, _, cx| frame.go_space_page(SpacePage::Progress, cx))))
 			.on_action(cx.listener(|frame, _: &Back, window, cx| frame.unless_dialog(window, cx, |frame, _, cx| frame.back(cx))))
 			.on_action(cx.listener(|frame, _: &Forward, window, cx| frame.unless_dialog(window, cx, |frame, _, cx| frame.forward(cx))))
@@ -119,10 +115,20 @@ impl Frame {
 			.on_key_down(cx.listener(Self::on_frame_key_down))
 	}
 
+	/// `root` answering what the window's own keys and menu ask of the window itself, which
+	/// first-run setup answers too.
+	pub(super) fn answering_window_keys(root: Div, cx: &mut Context<Self>) -> Div {
+		root.on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))
+			.on_action(cx.listener(|_, _: &MinimizeWindow, window, _| window.minimize_window()))
+			.on_action(cx.listener(|_, _: &ZoomWindow, window, _| super::window::zoom(window)))
+			.on_action(cx.listener(|frame, _: &CloseWindow, window, cx| frame.close_window(window, cx)))
+	}
+
 	/// Runs `act`, what a shortcut or a menu item does to the page, unless an open dialog has the
-	/// keys: the page behind a dialog holds still, and nothing typed in the dialog is lost.
+	/// keys: the page behind a dialog holds still, and nothing typed in the dialog is lost. During
+	/// first-run setup no page is drawn yet, so nothing runs either.
 	pub(crate) fn unless_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>, act: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>)) {
-		if !dialog::has_keys(window, cx) {
+		if self.first_run.onboarding.is_none() && !dialog::has_keys(window, cx) {
 			act(self, window, cx);
 		}
 	}

@@ -518,3 +518,42 @@ fn a_floating_menu_opens_above_its_key_without_room_under_it() {
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 	assert!((f32::from(key.top() - list.bottom()) - 4.).abs() < 0.5, "the menu is not 4 pt above its key: {list:?} {key:?}");
 }
+
+/// A menu's rows can change while it is open: the lit row stays lit at its new place, and Return
+/// does nothing once that row is gone.
+#[test]
+fn return_in_an_open_menu_picks_the_lit_row_after_the_rows_change() {
+	struct Changing {
+		rows: Vec<&'static str>,
+		picked: Rc<Cell<Option<&'static str>>>,
+	}
+	impl Render for Changing {
+		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let items = self.rows.iter().map(|&id| {
+				let picked = self.picked.clone();
+				MenuItem { id: id.into(), square: None, label: id.into(), end: None, danger: false, on_pick: Rc::new(move |_, _| picked.set(Some(id))) }
+			});
+			let items = items.collect();
+			let trigger = crate::kit::keys::plain("probe", "changing-key", "More", cx);
+			div().size_full().p(px(24.)).child(menu::menu("probe-changing", trigger, Anchor::TopLeft, items, window, cx))
+		}
+	}
+	for (left, expected) in [(vec!["one", "two"], None), (vec!["one", "three"], Some("three"))] {
+		let picked = Rc::new(Cell::new(None));
+		let mut cx = headless::context();
+		let (window, view) = headless::open(&mut cx, size(px(480.), px(480.)), |_, cx| cx.new(|_| Changing { rows: vec!["one", "two", "three"], picked: picked.clone() }));
+		click_and_settle(&mut cx, window, ctl("probe", "changing-key"));
+		press(&mut cx, window, "up");
+		settle(&mut cx, window);
+		cx.update(|cx| {
+			view.update(cx, |view, cx| {
+				view.rows = left.clone();
+				cx.notify();
+			});
+		});
+		settle(&mut cx, window);
+		press(&mut cx, window, "enter");
+		settle(&mut cx, window);
+		assert_eq!(picked.get(), expected, "the last of three rows was lit, then the rows became {left:?}");
+	}
+}

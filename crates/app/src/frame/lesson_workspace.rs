@@ -33,8 +33,8 @@ use crate::view_state::RightTab;
 impl Frame {
 	/// Picks the right column's `RightTab::Plan` when an open chat transitions from having no active
 	/// plan to having one (or moves into a new workspace with an active plan), and switches back to
-	/// `File` or `Deadlines` when `End plan` closes it. Never overrides the learner's manual tab
-	/// change mid-plan.
+	/// `File` or `Deadlines` when `End plan` closes it while its tab is the one picked. Never
+	/// overrides the learner's manual tab change mid-plan.
 	pub(super) fn sync_lesson_plan_right_column(&mut self, cx: &mut Context<Self>) {
 		let Place::SavedLesson(place_chat_id) = self.place.shown().clone() else {
 			self.lesson_plan_active = (None, None, false);
@@ -58,7 +58,7 @@ impl Frame {
 			self.changes.progress += 1;
 			self.changes.lesson += 1;
 			cx.notify();
-		} else if !has_active_plan && same_chat && same_ws && *prev_active {
+		} else if !has_active_plan && same_chat && same_ws && *prev_active && self.view_state.state().right_tab(&ws_key) == RightTab::Plan {
 			let fallback = if self.view_state.state().open_right_file(&ws_key).is_some() {
 				RightTab::File
 			} else {
@@ -460,6 +460,18 @@ mod tests {
 		}
 	}
 
+	/// Shows the space's chat as saved, with its plan running or not.
+	fn show_space_chat(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, plan_running: bool) {
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |p, cx| {
+				p.apply_record(chat_record("chat_sp", "Bayes rule check", Some("spc_prob"), plan_running), false, cx);
+				cx.notify();
+			});
+		});
+		settle(cx, window);
+	}
+
 	/// The page of a lesson that stands at its third step, whose teacher passed over the first.
 	fn skipping_lesson(running: bool) -> (HeadlessAppContext, Entity<LessonPage>) {
 		let (mut cx, _, frame) = open_frame(1440., 900., Place::SavedLesson("chat_sp".into()));
@@ -543,14 +555,7 @@ mod tests {
 		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_some(), "the space's deadline brings the right column");
 
 		// Start a plan: its Plan tab is picked.
-		cx.update(|cx| {
-			let lesson = frame.read(cx).lesson().clone();
-			lesson.update(cx, |p, cx| {
-				p.apply_record(chat_record("chat_sp", "Bayes rule check", Some("spc_prob"), true), false, cx);
-				cx.notify();
-			});
-		});
-		settle(&mut cx, window);
+		show_space_chat(&mut cx, window, &frame, true);
 		assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), RightTab::Plan);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:switcher")).is_some()).unwrap());
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-right:plan")).is_some()).unwrap());
@@ -559,14 +564,7 @@ mod tests {
 		// Manually switch to Deadlines while plan runs; next turn must NOT fight the user.
 		cx.update(|cx| frame.update(cx, |f, cx| f.select_right_tab("spc_prob".into(), RightTab::Deadlines, cx)));
 		settle(&mut cx, window);
-		cx.update(|cx| {
-			let lesson = frame.read(cx).lesson().clone();
-			lesson.update(cx, |p, cx| {
-				p.apply_record(chat_record("chat_sp", "Bayes rule check", Some("spc_prob"), true), false, cx);
-				cx.notify();
-			});
-		});
-		settle(&mut cx, window);
+		show_space_chat(&mut cx, window, &frame, true);
 		assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), RightTab::Deadlines, "manual tab choice is respected mid-plan");
 
 		// Seed PDF preview and emit CitationOpened from LessonPage -> opens File tab at page 4.
@@ -597,6 +595,14 @@ mod tests {
 		assert_eq!(cx.update(|cx| frame.read(cx).view_state().open_right_file("spc_prob").map(|f| f.page)), Some(4));
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-file:view")).is_some()).unwrap());
 		headless::save_picture(&mut cx, window, "p3-w2-space-chat-file-1440");
+
+		// A plan that ends while the learner reads Deadlines leaves them there, though a file is open.
+		cx.update(|cx| frame.update(cx, |f, cx| f.select_right_tab("spc_prob".into(), RightTab::Deadlines, cx)));
+		for plan_running in [false, true] {
+			show_space_chat(&mut cx, window, &frame, plan_running);
+			let kept_or_brought = if plan_running { RightTab::Plan } else { RightTab::Deadlines };
+			assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), kept_or_brought, "plan running: {plan_running}");
+		}
 
 		// End plan with open file -> switches to File; closing file returns to Deadlines.
 		cx.update(|cx| frame.update(cx, |f, cx| f.select_right_tab("spc_prob".into(), RightTab::Plan, cx)));
@@ -905,6 +911,38 @@ mod tests {
 			}
 		}
 		(frames, mid)
+	}
+
+	/// The open file moved to the Trash closes, and a learner who reads Deadlines beside a running
+	/// plan stays there; one who reads the file goes to the plan.
+	#[test]
+	fn a_file_that_leaves_its_space_moves_only_the_learner_who_reads_it() {
+		for (picked, after) in [(RightTab::Deadlines, RightTab::Deadlines), (RightTab::File, RightTab::Plan)] {
+			let (mut cx, window, frame) = open_frame(1440., 900., Place::SavedLesson("chat_sp".into()));
+			show_space_chat(&mut cx, window, &frame, true);
+			cx.update(|cx| {
+				frame.update(cx, |f, cx| {
+					f.open_right_file("spc_prob".into(), "f_l1".into(), 1, false, cx);
+					f.select_right_tab("spc_prob".into(), picked, cx);
+				});
+			});
+			settle(&mut cx, window);
+			let no_files = |data: &mut Snapshot| {
+				let Some(Read::Ready(progress)) = data.progress.get_mut(&SharedString::from("spc_prob")) else { panic!("the space's progress is read") };
+				progress.space_files.clear();
+			};
+			cx.update(|cx| {
+				let feed = frame.read(cx).feed().clone();
+				feed.update(cx, |feed, cx| feed.change(no_files, cx));
+			});
+			settle(&mut cx, window);
+			let (open, tab) = cx.update(|cx| {
+				let view = frame.read(cx).view_state();
+				(view.open_right_file("spc_prob").is_some(), view.right_tab("spc_prob"))
+			});
+			assert!(!open, "the file that left the space stayed open, with {picked:?} picked");
+			assert_eq!(tab, after, "with {picked:?} picked");
+		}
 	}
 
 	#[test]

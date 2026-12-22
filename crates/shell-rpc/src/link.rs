@@ -9,7 +9,6 @@ use crate::messages::{DemoResult, ToShell};
 /// How long the shell gets to answer a request.
 const REQUEST_LIMIT_MS: i64 = 60_000;
 const DEMO_TIMED_OUT: &str = "demo check timed out";
-const SVG_TIMED_OUT: &str = "svg render timed out";
 const NOTIFY_TIMED_OUT: &str = "notification timed out";
 const CHANNEL_CLOSED: &str = "desktop shell closed without answering";
 
@@ -38,13 +37,6 @@ impl ShellLink {
 		let (reply, rx) = oneshot::channel();
 		let msg = ToShell::Demo { html: html.to_owned(), probe: probe.map(str::to_owned), reply };
 		self.wait(msg, rx, DEMO_TIMED_OUT).await?
-	}
-
-	/// The shell's browser snapshot of an SVG as a base64 PNG of exactly `width` × `height` px.
-	pub async fn svg(&self, svg: &str, width: u32, height: u32) -> Result<String, String> {
-		let (reply, rx) = oneshot::channel();
-		let msg = ToShell::Svg { svg: svg.to_owned(), width, height, reply };
-		self.wait(msg, rx, SVG_TIMED_OUT).await?
 	}
 
 	/// Shows a system notification, unless the window has the focus; the answer is whether it

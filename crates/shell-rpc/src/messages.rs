@@ -9,8 +9,6 @@ use tokio::sync::oneshot;
 pub enum ToShell {
 	/// Run a demo's HTML and report what went wrong in it.
 	Demo { html: String, probe: Option<String>, reply: oneshot::Sender<Result<DemoResult, String>> },
-	/// Snapshot an SVG resvg could not draw, as a PNG of exactly `width` × `height` px.
-	Svg { svg: String, width: u32, height: u32, reply: oneshot::Sender<Result<String, String>> },
 	/// Show a system notification (a deadline reminder) unless the window has the focus.
 	/// Answers whether the notification went to the system.
 	Notify { title: String, body: String, reply: oneshot::Sender<bool> },

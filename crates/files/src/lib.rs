@@ -6,6 +6,7 @@ pub mod fingerprint;
 mod inflate;
 mod ioerr;
 pub mod office;
+mod office_math;
 pub mod text;
 pub mod walk;
 pub mod zipfile;

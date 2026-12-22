@@ -33,6 +33,7 @@ pub(crate) use self::plugin_tab::{PluginTabModel, plugin_tab};
 pub(crate) use self::progress::{open_right_file, progress, progress_overlays, space_right_deadlines_body, space_right_file_data};
 pub(crate) use self::settings::{SettingsModel, settings};
 pub(crate) use self::tokens::{MARKS_FLOOR, SPOT_SHARE, TILE_WHITE, WORDS_FLOOR, glass_looks, moves, tokens, words_on};
+pub(crate) use self::top_bar::window_keys;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use self::tokens::words;
 

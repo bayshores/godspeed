@@ -1,6 +1,8 @@
 //! Source-preserving Markdown content boundaries: splits text into prose, native/escaped code
 //! blocks and math spans (both native `$`/`$$` and legacy `\(`/`\[`), keeping exact byte offsets.
 
+use std::ops::Range;
+
 use gs_core::messages::content_reader::is_price;
 use markdown::mdast::Node;
 use markdown::{Constructs, ParseOptions};
@@ -65,8 +67,8 @@ pub(super) fn markdown_math_options() -> ParseOptions {
 }
 
 /// Uses the renderer's CommonMark+math grammar for literal code ranges, keeping byte offsets intact.
-fn native_literal_ranges(text: &str, offset: usize) -> Vec<LiteralRange> {
-	let Some(root) = parse_mdast(text, &markdown_math_options()) else {
+fn native_literal_ranges(text: &str, offset: usize, options: &ParseOptions) -> Vec<LiteralRange> {
+	let Some(root) = parse_mdast(text, options) else {
 		return Vec::new();
 	};
 	let mut pending = vec![&root];
@@ -165,7 +167,8 @@ fn virtual_lines(text: &str) -> Vec<(usize, usize)> {
 	lines
 }
 
-fn escaped_fence_ranges(text: &str, mut native: Vec<LiteralRange>) -> (Vec<LiteralRange>, Vec<LiteralRange>) {
+fn escaped_fence_ranges(text: &str, options: &ParseOptions) -> (Vec<LiteralRange>, Vec<LiteralRange>) {
+	let mut native = native_literal_ranges(text, 0, options);
 	if !text.contains("\\n") || (!text.contains("```") && !text.contains("~~~")) {
 		return (Vec::new(), native);
 	}
@@ -179,7 +182,7 @@ fn escaped_fence_ranges(text: &str, mut native: Vec<LiteralRange>) -> (Vec<Liter
 			ranges.push(LiteralRange { start, end, escaped_fence: complete });
 			if native.iter().any(|lit| lit.start >= start && lit.start < end && lit.end > end) {
 				native.retain(|lit| lit.start < start);
-				native.extend(native_literal_ranges(&text[end..], end));
+				native.extend(native_literal_ranges(&text[end..], end, options));
 			}
 		}
 	};
@@ -206,8 +209,8 @@ fn escaped_fence_ranges(text: &str, mut native: Vec<LiteralRange>) -> (Vec<Liter
 	(ranges, native)
 }
 
-fn literal_ranges(text: &str) -> Vec<LiteralRange> {
-	let (fences, native) = escaped_fence_ranges(text, native_literal_ranges(text, 0));
+fn literal_ranges(text: &str, options: &ParseOptions) -> Vec<LiteralRange> {
+	let (fences, native) = escaped_fence_ranges(text, options);
 	let mut out: Vec<LiteralRange> = native
 		.into_iter()
 		.filter(|r| !fences.iter().any(|f| f.start <= r.start && r.start < f.end))
@@ -215,6 +218,14 @@ fn literal_ranges(text: &str) -> Vec<LiteralRange> {
 	out.extend(fences);
 	out.sort_by_key(|r| r.start);
 	out
+}
+
+/// The byte ranges of code, read without display blocks. The parser takes a `$$` that shares its
+/// line with the formula for a block that never closes, which would hide all code after it.
+pub(super) fn code_ranges(text: &str) -> Vec<Range<usize>> {
+	let mut options = markdown_math_options();
+	options.constructs.math_flow = false;
+	literal_ranges(text, &options).into_iter().map(|r| r.start..r.end).collect()
 }
 
 fn find_inline_dollar_close(text: &str, start: usize, count: usize, barrier: usize) -> Option<(usize, usize)> {
@@ -238,7 +249,7 @@ fn find_inline_dollar_close(text: &str, start: usize, count: usize, barrier: usi
 /// Splits `text` into prose, literal code and math spans (both native `$`/`$$` and legacy `\(`/`\[`).
 pub(super) fn read_content_spans(text: &str) -> Vec<ContentSpan> {
 	let bytes = text.as_bytes();
-	let literals = literal_ranges(text);
+	let literals = literal_ranges(text, &markdown_math_options());
 	let mut spans = Vec::new();
 	let mut lit_ix = 0;
 	let mut i = 0;

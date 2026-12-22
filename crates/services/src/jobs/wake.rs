@@ -14,6 +14,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use gs_base::locks::LockKey;
+use gs_core::messages::native_messages::beside_open_question;
 use gs_core::messages::role::{Role, is_custom};
 use gs_engine::turn::session_turn::SessionTurn;
 use gs_json::Json;
@@ -246,14 +248,20 @@ pub(crate) fn prepare_turn_steers(app: &App, chat_id: &str, agent: &Arc<SessionT
 /// The steer route's hand-off of the learner's `message`, sent `from` the window or a terminal:
 /// false when no turn is live (the route answers 409). The parked copy is saved as the turn ends, or
 /// as the app quits, if the turn itself did not save it. The views hear who sent it as the
-/// turn takes it.
+/// turn takes it. A line sent during the reply to a side question goes beside the open question
+/// too. The chat's lock keeps the record and the live turn together: no turn begins or ends in
+/// between.
 pub fn steer_live_chat(app: &App, chat_id: &str, message: Json, from: SentFrom) -> bool {
-	{
+	let message = {
+		let _guard = app.locks.lock(LockKey::Chat(chat_id));
+		let record = app.stores.chats.get_chat(chat_id);
+		let message = beside_open_question(record.as_ref().map_or(&[][..], |r| r["messages"].items()), message);
 		let mut wake = app.jobs.wake.lock();
 		let Some(agent) = live_agent(app, chat_id) else { return false };
 		agent.steer(message.clone());
 		wake.user_steers.entry(chat_id.to_owned()).or_default().push(UserSteer { message: message.clone(), handed_to: Some(agent) });
-	}
+		message
+	};
 	told_sent(app, chat_id, from, &[message], true);
 	true
 }

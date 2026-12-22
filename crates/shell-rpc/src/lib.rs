@@ -1,5 +1,5 @@
 //! Typed in-process channel between the services and the desktop app's shell integrations
-//! (notifications, window navigation, macOS menu bar countdown, and headless demo/SVG probes).
+//! (notifications, window navigation, macOS menu bar countdown, and headless demo probes).
 
 pub mod demo;
 mod link;

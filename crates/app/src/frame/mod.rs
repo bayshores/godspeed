@@ -111,7 +111,7 @@ pub(crate) struct Frame {
 	lesson_space_hint: Option<SharedString>,
 	/// Tracks `(chat_id, ws_key, had_active_plan)` so plan auto-reveal fires on inactive -> active
 	/// transitions and on moving an open planned chat across workspaces, and `End plan` switches
-	/// cleanly back to `File` or `Deadlines`.
+	/// cleanly from its tab back to `File` or `Deadlines`.
 	lesson_plan_active: (Option<SharedString>, Option<SharedString>, bool),
 	/// Set by `go_new_chat` so `arrive()` does not schedule a deferred `frame.focus` that steals
 	/// focus away from the overview composer.
@@ -621,7 +621,10 @@ impl Render for Frame {
 			crate::kit::dialog::set_top_bar(false, false, cx);
 			crate::look::follow_space(None, false, window, cx);
 			self.follow_background(window, cx);
-			return div().relative().size_full().track_focus(&self.focus).child(quiet::window_background()).child(onboarding);
+			// The Mac's menu opens these two over setup as well.
+			let (shortcuts, about) = (self.shortcuts_drawn(window, cx), self.about_drawn(window, cx));
+			let root = div().relative().size_full().track_focus(&self.focus);
+			return Frame::answering_window_keys(root, cx).child(quiet::window_background()).child(onboarding).children(shortcuts).children(about);
 		}
 		let frame = cx.entity();
 		let pages::SpaceLists { all: all_spaces, open: spaces, closed: closed_spaces } = self.space_lists(cx);

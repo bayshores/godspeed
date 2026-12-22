@@ -301,8 +301,8 @@ impl LessonPage {
 		}
 		let written_text = Some(self.written_text(cx));
 		self.set_written_text(String::new());
-		self.clear_question_draft(&call_id, cx);
 		let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
+		let question_draft = self.clear_question_draft(&call_id, cx);
 		let pushed_skipped = if let Waits::Asking(asking) = &prev {
 			self.push_optimistic_skipped(asking, cx).then(|| call_id.clone())
 		} else {
@@ -313,7 +313,7 @@ impl LessonPage {
 		self.let_go_of_view();
 		self.dispatch_turn_input(
 			input,
-			TurnRollback { written_text, dismissed_waits: Some(prev), pushed_skipped, ..Default::default() },
+			TurnRollback { written_text, question_draft, dismissed_waits: Some(prev), pushed_skipped, ..Default::default() },
 			TurnCause::Answer,
 			cx,
 		);

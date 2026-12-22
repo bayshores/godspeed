@@ -11,7 +11,7 @@ All Rust lives in `crates/`, a Cargo workspace (`Cargo.toml` at repo root, toolc
 | `json` (gs-json) | `Json`: JSON with JS key order, JS number text, lone surrogates |
 | `base` (gs-base) | JS-compatible text, numbers, dates, regex, sorting, ids, hashes, app clock, paths, events, locks, the data folder's lock, atomic writes, the environment of started programs |
 | `core` (gs-core) | pure logic: `contracts`, `records`, `messages`, `session`, `graph`, `spaces`, `study`, `vault`, `mocks` |
-| `shell-rpc` (gs-shell-rpc) | `ShellLink`, the typed in-process channel through which the services ask the app's hidden web view to run a demo or draw an SVG, show notifications, or update the macOS menu bar |
+| `shell-rpc` (gs-shell-rpc) | `ShellLink`, the typed in-process channel through which the services ask the app's hidden web view to run a demo, show notifications, or update the macOS menu bar |
 | `runtime` | the learner's Claude Code, Codex, and Antigravity as child processes: environment and login-shell PATH, process groups and job objects, `codex app-server`'s JSON-RPC (in godspeed's own Codex settings folder, with its own ChatGPT sign-in), `agy acp`'s JSON-RPC 2.0 with a per-session loopback Streamable HTTP MCP server, the bundled Claude helper's JSON lines, one event stream for all agents, the setup card's checks, signing in from godspeed, updating the agent the way it was installed, the model lists; knows nothing about lessons |
 | `engine` | a lesson's turn and a background job on the learner's agent: the session, godspeed's tools, the record |
 | `store` (gs-store) | every data file, read and written byte for byte as earlier versions did |
@@ -60,7 +60,7 @@ Use `gs_base::re::Re::new(pattern, flags)` with the pattern as the screens' JS w
 
 ### Files
 
-- Write only with `fsx::write_atomic`, `fsx::write_text_atomic`, `fsx::write_atomic_pair` or `fsx::write_atomic_batch`. Each writes temp file `<name>.tmp-<8 hex>`, then renames, like `write-file-atomic`. `write_atomic_pair` streams two files that go together, and `write_atomic_batch` stages any number of files before renaming any.
+- Write only with `fsx::write_atomic`, `fsx::write_text_atomic`, `fsx::write_atomic_pair`, `fsx::write_atomic_batch` or `fsx::write_text_over`. Each writes temp file `<name>.tmp-<8 hex>`, then renames, like `write-file-atomic`. `write_atomic_pair` streams two files that go together, and `write_atomic_batch` stages any number of files before renaming any. `write_text_over` is for changing a file the learner owns (a note in their vault): its temp file starts as a copy of the old one, so the file keeps its permissions, its creation date (on a Mac and on Windows) and its Finder tags, and a link stays a link.
 - A data file the app rewrites is read with `fsx::load_json`: one that is not valid JSON is kept as `<name>.corrupt-<ms>`, so the next save cannot replace it, and one that is there but cannot be read is an error, which stops the save. Only a missing file counts as empty. `fsx::read_json_or_set_aside` is the same for a read nothing is saved from (a list): there an unreadable file is logged and left out. `fsx::read_json` is only for a file the app does not rewrite (a plugin's `manifest.json`) or a read that must not rename (`list_mocks_unlocked`). Other unreadable records go aside with `fsx::set_aside_corrupt`.
 - Error texts the agent or the log gets come from `fsx::node_error_message`, which spells libuv's messages as Node did (`ENOENT: no such file or directory, open '<path>'`). When the learner's own file action fails, the learner reads `fsx::plain_reason`, a short sentence with no error code.
 - A file the app made and no longer needs (a failed write's temp file, a cache entry, a finished run's folder) goes with `fsx::remove_leftover`, which logs a failure with the caller's place. Any other delete returns its error or logs it.
@@ -180,7 +180,7 @@ On Mac and Linux, an advisory lock on the data folder itself (no lock file) keep
 
 ### The hidden web view
 
-`App::shell` holds the `ShellLink` of `gs-shell-rpc`. `get_headless` sends demo runs and the SVGs resvg cannot draw through it, each carrying its own reply channel, and waits at most 60 s (`demo check timed out` / `svg render timed out`). The app answers them in its hidden web view (`crates/app/src/os/shell_bridge.rs`). Without a link they answer the no-browser error.
+`App::shell` holds the `ShellLink` of `gs-shell-rpc`. `get_headless` sends demo runs through it, each carrying its own reply channel, and waits at most 60 s (`demo check timed out`). The app answers them in its hidden web view (`crates/app/src/os/shell_bridge.rs`). Without a link they answer the no-browser error.
 
 ## Known gaps and decisions
 

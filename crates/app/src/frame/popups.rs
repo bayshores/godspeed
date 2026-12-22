@@ -83,10 +83,11 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// The space the shown page leaves with when it is closed or deleted: a space's own page, or a
-	/// deadline's. A chat stays open when its space closes, so it has none here.
-	fn shown_page_space<'a>(&'a self, cx: &'a App) -> Option<&'a SharedString> {
-		match self.place.shown() {
+	/// The space `place` leaves with when it is closed or deleted: a space's own page's, or a
+	/// deadline's once its page has read it. A chat stays open when its space closes, so it has none
+	/// here.
+	pub(super) fn page_space<'a>(&self, place: &'a Place, cx: &'a App) -> Option<&'a SharedString> {
+		match place {
 			Place::Deadline(id) => self.deadline_detail.read(cx).space_of(id),
 			place => place.space(),
 		}
@@ -94,14 +95,14 @@ impl Frame {
 
 	/// The shown page's space while the list has it closed.
 	pub(super) fn shown_closed_space<'a>(&self, cx: &'a App) -> Option<&'a Space> {
-		let id = self.shown_page_space(cx)?;
+		let id = self.page_space(self.place.shown(), cx)?;
 		self.feed.read(cx).data().spaces.ready()?.iter().find(|space| space.id == *id && space.closed)
 	}
 
 	/// Shared post-close cleanup across the sidebar menu, gap card, and Edit space dialog.
 	pub(crate) fn finish_closed_space(&mut self, space_id: SharedString, name: SharedString, color: usize, cx: &mut Context<Self>) {
 		self.feed.update(cx, |feed, cx| feed.close_space(&space_id, cx));
-		if self.shown_page_space(cx) == Some(&space_id) {
+		if self.page_space(self.place.shown(), cx) == Some(&space_id) {
 			self.go_start(cx);
 		}
 		self.say_closed(space_id, &name, color, cx);
@@ -134,7 +135,7 @@ impl Frame {
 	/// kept for them, as a page keeps its views once more when the window leaves it.
 	pub(crate) fn finish_deleted_space(&mut self, space_id: SharedString, lesson_ids: &[String], cx: &mut Context<Self>) {
 		let deleted = |id: &str| lesson_ids.iter().any(|lesson| lesson == id);
-		let leaves = self.shown_page_space(cx) == Some(&space_id) || matches!(self.place.shown(), Place::SavedLesson(id) if deleted(id));
+		let leaves = self.page_space(self.place.shown(), cx) == Some(&space_id) || matches!(self.place.shown(), Place::SavedLesson(id) if deleted(id));
 		self.feed.update(cx, |feed, cx| feed.drop_space(&space_id, cx));
 		if leaves {
 			self.go_start(cx);
