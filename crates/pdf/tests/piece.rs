@@ -1,5 +1,6 @@
 //! Finding one printed problem on its page and drawing that piece, on a two-page worksheet: a
-//! title, three problems (the second runs onto page 2) and a page number at each foot.
+//! title, three problems (the second runs onto page 2) and a page number at each foot. A second
+//! file has a one-line part at a page's foot, pages in two columns and a page's head on its own.
 
 mod common;
 
@@ -13,8 +14,12 @@ const FIND: FindWords = FindWords {
 };
 
 async fn piece(starts: &str, ends: Option<&str>) -> Option<Piece> {
+	piece_in("worksheet.pdf", 1, starts, ends).await
+}
+
+async fn piece_in(file: &str, page: u32, starts: &str, ends: Option<&str>) -> Option<Piece> {
 	let pdf = pdf()?;
-	match pdf.find_piece(&fixture("worksheet.pdf"), 1, starts.to_owned(), ends.map(str::to_owned), FIND).await.unwrap() {
+	match pdf.find_piece(&fixture(file), page, starts.to_owned(), ends.map(str::to_owned), FIND).await.unwrap() {
 		Found::Piece(piece) => Some(piece),
 		other => panic!("{other:?}"),
 	}
@@ -44,6 +49,50 @@ async fn a_problem_runs_onto_the_next_page_without_page_numbers_or_running_heads
 	assert!(second.parts[1].crop.bottom < 0.2, "it ends before problem 3: {:?}", second.parts[1].crop);
 	assert!(second.text.ends_with("(b) Show that the loop ends."), "{}", second.text);
 	assert_eq!(second.labels.iter().map(|l| (l.label.as_str(), l.page)).collect::<Vec<_>>(), [("a", 2), ("b", 2)]);
+}
+
+/// The pages of a piece, with whether each is shown whole.
+fn pages(piece: &Piece) -> Vec<(u32, bool)> {
+	piece.parts.iter().map(|part| (part.page, part.crop == PageCrop::WHOLE)).collect()
+}
+
+#[tokio::test]
+async fn a_one_line_part_at_a_page_end_is_not_a_page_number_or_a_running_head() {
+	let Some(first) = piece_in("columns.pdf", 1, "1. First problem", Some("2. Second problem")).await else { return };
+	assert_eq!(pages(&first), [(1, false), (2, false)]);
+	assert!(first.parts[0].crop.bottom > 0.9, "part (b) at the foot is kept: {:?}", first.parts[0].crop);
+	assert!(first.parts[1].crop.top < 0.06, "part (c) at the top is kept: {:?}", first.parts[1].crop);
+	assert_eq!(first.labels.iter().map(|l| (l.label.as_str(), l.page)).collect::<Vec<_>>(), [("a", 1), ("b", 1), ("c", 2)]);
+}
+
+#[tokio::test]
+async fn a_problem_that_goes_on_in_the_other_column_is_shown_as_its_whole_page() {
+	let Some(third) = piece_in("columns.pdf", 3, "3. Third problem", Some("4. Fourth problem")).await else { return };
+	assert_eq!(pages(&third), [(3, true)], "the next problem starts lower, in the other column");
+	let mark = third.mark.expect("the whole page has a mark");
+	assert!(mark.x < 0.2 && mark.y > 0.4 && mark.y < 0.5 && mark.w < 0.4, "the mark is on its first line: {mark:?}");
+	assert!(third.text.ends_with("Find that count."), "{}", third.text);
+
+	let Some(last) = piece_in("columns.pdf", 3, "3. Third problem", None).await else { return };
+	assert_eq!((pages(&last), last.mark), (vec![(3, true)], Some(mark)), "nothing ends it on its page");
+
+	let Some(fourth) = piece_in("columns.pdf", 3, "4. Fourth problem", Some("5. Fifth problem")).await else { return };
+	assert_eq!((pages(&fourth), fourth.mark), (vec![(3, false), (4, true)], None), "it goes on below the next problem's start");
+	assert!(fourth.text.ends_with("Count the branches."), "{}", fourth.text);
+}
+
+#[tokio::test]
+async fn a_page_with_only_a_running_head_before_the_next_problem_adds_nothing() {
+	let Some(fifth) = piece_in("columns.pdf", 4, "5. Fifth problem", Some("6. Sixth problem")).await else { return };
+	assert_eq!(pages(&fifth), [(4, false)]);
+	assert_eq!(fifth.text, "5. Fifth problem: sort\nthe list.", "no page number and no running head");
+}
+
+#[tokio::test]
+async fn the_next_problems_number_is_not_the_problems_own_last_line() {
+	let Some(with) = piece("1. First problem", Some("2. Second problem")).await else { return };
+	let Some(without) = piece("1. First problem", Some("Second problem")).await else { return };
+	assert_eq!(without, with);
 }
 
 #[tokio::test]

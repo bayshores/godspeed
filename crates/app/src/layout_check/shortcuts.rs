@@ -14,7 +14,7 @@ use super::tab_order;
 use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, settle, sidebar_shown, views};
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::keymap::ACTIONS;
+use crate::kit::keymap::{ACTIONS, Back};
 use crate::kit::keys;
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
@@ -119,6 +119,38 @@ fn the_list_closes_an_open_menu_and_gives_the_keys_back_to_the_page() {
 	press(&mut cx, window, "?");
 	settle(&mut cx, window);
 	assert_eq!(shown(&mut cx), [true, false], "`?` did nothing after the list was closed");
+}
+
+/// While the list is open its page holds still under the keys that go somewhere, and a page the
+/// window goes to by itself leaves the keys in the list, so Esc still closes it.
+#[test]
+fn the_page_behind_the_list_holds_still_and_the_list_keeps_the_keys() {
+	let graph = Place::Space { id: FULL.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open(1100., |_| progress_full(clock::now_ms()), graph.clone());
+	settle(&mut cx, window);
+	for key in ["secondary-,", "?"] {
+		press(&mut cx, window, key);
+		settle(&mut cx, window);
+	}
+	assert!(shows(&mut cx, window, list()), "`?` did not open the list");
+	for key in ["secondary-g", "secondary-n", "secondary-shift-f"] {
+		press(&mut cx, window, key);
+		settle(&mut cx, window);
+		assert_eq!(place(&mut cx, &frame), Place::Settings, "{key} moved the page behind the list");
+		assert!(shows(&mut cx, window, list()) && !shows(&mut cx, window, reg("sheet:search")), "{key} closed the list or opened Search over it");
+	}
+	cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(Back), cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(place(&mut cx, &frame), Place::Settings, "Back moved the page behind the list");
+
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(graph.clone(), cx)));
+	settle(&mut cx, window);
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, list()), "Esc did not close the list once the page behind it had changed");
+	assert_eq!(place(&mut cx, &frame), graph, "Esc left the page behind the list");
+	press(&mut cx, window, "secondary-,");
+	assert_eq!(place(&mut cx, &frame), Place::Settings, "Open Settings did nothing once the list was closed");
 }
 
 /// The list's card bounds between frames of its hanging reveal: `(top, height)`.

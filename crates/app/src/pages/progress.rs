@@ -25,7 +25,8 @@ use crate::derive::one_window::{
 };
 use crate::derive::space_page::{Held, Large, SpaceWords, large};
 use crate::frame::Frame;
-use crate::kit::dialog::{Modal, Open};
+use crate::kit::bar_sheet;
+use crate::kit::dialog::{self, Modal, Open};
 use crate::kit::one_window::right_column::RightGapData;
 use crate::motion::scroll::{self, Glide};
 use crate::records::Read;
@@ -46,8 +47,16 @@ pub(crate) struct ProgressPage {
 	back_to_top: bool,
 	side_scroll: ScrollHandle,
 	file_body_scroll: ScrollHandle,
-	/// While the open file covers the page: its keys, and the focus it gives back on close.
+	/// The open file covers the page as last drawn.
+	file_over: bool,
+	/// While the open file has taken the keys of the page it covers: its own, and the focus it gives
+	/// back on close.
 	file_cover: Option<Open>,
+	/// The open file stood beside the page and has not taken the keys since.
+	file_stood_beside: bool,
+	/// The keys are in the sidebar, or wait for its Find field. The frame says so before the page
+	/// is drawn.
+	pub(crate) sidebar_has_keys: bool,
 	/// Every deadline shows under the large words, not only the first three after the nearest.
 	all_deadlines: bool,
 	/// The teacher's note shows whole, not cut on its one line. Not kept: a page arrives folded.
@@ -88,7 +97,10 @@ impl ProgressPage {
 			back_to_top: false,
 			side_scroll: ScrollHandle::new(),
 			file_body_scroll: ScrollHandle::new(),
+			file_over: false,
 			file_cover: None,
+			file_stood_beside: false,
+			sidebar_has_keys: false,
 			all_deadlines: false,
 			whole_note: false,
 			motion: SpaceMotion::new(cx),
@@ -160,25 +172,40 @@ impl ProgressPage {
 	/// again, and the teacher's note is folded.
 	pub(crate) fn arrive(&mut self, slide: bool) {
 		self.motion.arrive(slide);
+		self.file_over = false;
 		self.file_cover = None;
+		self.file_stood_beside = false;
 		self.whole_note = false;
 	}
 
-	/// Keeps the open file's focus while it `covers` the page: it takes the focus when it starts
-	/// covering, and gives it back to what had it when it stops. The keys it takes them on.
-	pub(crate) fn keep_file_cover(&mut self, covers: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<FocusHandle> {
-		if covers && self.file_cover.is_none() {
-			let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
-			self.file_cover = Some(Open::new(back_to, window, cx));
-		} else if !covers && let Some(mut open) = self.file_cover.take() {
-			open.close(window, cx);
+	/// Keeps the open file's focus while it covers the page, which it does with no room `beside` it:
+	/// it takes the focus once it covers, and gives it back when it stops. The keys it takes them on.
+	/// It leaves them with whatever lies over the page, a sheet or a dialog, until that closes. It
+	/// leaves them in the sidebar too when only the page's width changed, as the sidebar opening for
+	/// Find makes the page narrower.
+	pub(crate) fn keep_file_cover(&mut self, file_open: bool, beside: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<FocusHandle> {
+		self.file_over = file_open && !beside;
+		if !self.file_over {
+			self.file_stood_beside = file_open;
+			if let Some(mut open) = self.file_cover.take()
+				&& open.keys().contains_focused(window, cx)
+			{
+				open.close(window, cx);
+			}
+		} else if self.file_cover.is_none() {
+			let in_sidebar = self.file_stood_beside && self.sidebar_has_keys;
+			if !in_sidebar && !bar_sheet::any_open(cx) && !dialog::has_keys(window, cx) {
+				let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+				self.file_cover = Some(Open::new(back_to, window, cx));
+				self.file_stood_beside = false;
+			}
 		}
 		self.file_cover.as_ref().map(Open::keys)
 	}
 
 	/// Whether the open file covers the page and is not leaving.
 	pub(crate) fn file_covering(&self) -> bool {
-		self.file_cover.is_some() && !self.motion.pane_closing()
+		self.file_over && !self.motion.pane_closing()
 	}
 
 	/// Closes the open file: its pane leaves first, and the focus goes back to what had it.
@@ -229,6 +256,8 @@ impl ProgressPage {
 	) {
 		// A file opens at its top, at rest.
 		scroll::place(&self.file_body_scroll, px(0.));
+		// A file just opened takes the keys where it covers the page.
+		self.file_stood_beside = false;
 		// A file opened while the pane leaves keeps the pane open.
 		self.motion.take_closing_pane();
 		if let Some(frame) = self.frame.upgrade() {

@@ -202,14 +202,23 @@ pub(crate) fn install(ensure_window: EnsureWindow, cx: &mut App) {
 pub(crate) fn register_reopen_handlers(ensure_window: &EnsureWindow, cx: &mut App) {
 	reopen_and_run::<BringAllToFront>(ensure_window, |_, _, _| {}, cx);
 	reopen_and_run::<AboutApp>(ensure_window, Frame::show_about, cx);
-	reopen_and_run::<OpenSettings>(ensure_window, |frame, _, cx| frame.go(Place::Settings, cx), cx);
-	reopen_and_run::<CheckForUpdates>(ensure_window, |frame, _, cx| frame.open_settings_and_check_updates(cx), cx);
+	reopen_and_go::<OpenSettings>(ensure_window, |frame, _, cx| frame.go(Place::Settings, cx), cx);
+	reopen_and_go::<CheckForUpdates>(ensure_window, |frame, _, cx| frame.open_settings_and_check_updates(cx), cx);
 	reopen_and_run::<OpenGodspeedFolder>(ensure_window, |frame, _, cx| frame.open_godspeed_folder(cx), cx);
-	reopen_and_run::<Study>(ensure_window, |frame, window, cx| frame.go_study(window, cx), cx);
-	reopen_and_run::<SearchChats>(ensure_window, Frame::show_search, cx);
-	reopen_and_run::<GoToGraph>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Graph, cx), cx);
-	reopen_and_run::<GoProgress>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Progress, cx), cx);
+	reopen_and_go::<Study>(ensure_window, |frame, window, cx| frame.go_study(window, cx), cx);
+	reopen_and_go::<SearchChats>(ensure_window, Frame::show_search, cx);
+	reopen_and_go::<GoToGraph>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Graph, cx), cx);
+	reopen_and_go::<GoProgress>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Progress, cx), cx);
 	reopen_and_run::<ShowShortcuts>(ensure_window, Frame::show_shortcuts, cx);
+}
+
+/// `reopen_and_run`, for an item that acts on the page, which holds still behind an open dialog.
+fn reopen_and_go<A: Action>(
+	ensure_window: &EnsureWindow,
+	run: impl Fn(&mut Frame, &mut Window, &mut Context<Frame>) + 'static,
+	cx: &mut App,
+) {
+	reopen_and_run::<A>(ensure_window, move |frame, window, cx| frame.unless_dialog(window, cx, &run), cx);
 }
 
 fn reopen_and_run<A: Action>(

@@ -140,7 +140,7 @@ Field lengths are in [the manifest](manifest.md), tool limits in [Host tools](ho
 | `manifest.json` | 64 KB |
 | Files in a plugin | 1000 |
 | A plugin's size | 20 MB |
-| Names in the folder | Hidden files and folders (leading dot) left out. A link is refused. Nothing may be named `data` (the plugin's storage). |
+| Names in the folder | Hidden files and folders (leading dot) left out. A link is refused. Nothing at the top of the folder may be named `data`, in any letter case (the plugin's storage). |
 
 ## The files in this folder
 

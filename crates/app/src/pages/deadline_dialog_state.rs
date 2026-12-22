@@ -233,8 +233,8 @@ impl DeadlineDialogState {
 		self.asking = Some(DialogAsk::Remove);
 		self.lost = LostWithDeadline::default();
 		if let Some(app) = self.app.clone() {
-			let (space, deadline_id, kind) = (self.space_id.to_string(), self.saved.id.to_string(), self.saved.kind.to_string());
-			self._mutate = bridge::read(cx, "lost-with-deadline", move || lost_with_deadline(&app, &space, &deadline_id, &kind), |this, result, cx| {
+			let (space, deadline_id) = (self.space_id.to_string(), self.saved.id.to_string());
+			self._mutate = bridge::read(cx, "lost-with-deadline", move || lost_with_deadline(&app, &space, &deadline_id), |this, result, cx| {
 				if let Ok(lost) = result {
 					this.lost = lost;
 					cx.notify();

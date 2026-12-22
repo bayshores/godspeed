@@ -58,7 +58,8 @@ fn track_record_line(topics: &[Json]) -> String {
 }
 
 /// Splits text into lowercase alphabetic runs and numeric runs (with leading zeros stripped from
-/// numbers so "HW07" and "HW 7" match cleanly).
+/// numbers so "HW07" and "HW 7" match cleanly). "Programming" before "assignment" becomes "pa",
+/// its short form; alone it stays a plain word, because a course can be called "Programming 2".
 fn name_tokens(text: &str) -> Vec<String> {
 	let mut tokens = Vec::new();
 	let mut current = String::new();
@@ -71,7 +72,11 @@ fn name_tokens(text: &str) -> Vec<String> {
 			let trimmed = current.trim_start_matches('0');
 			tokens.push(if trimmed.is_empty() { "0".to_owned() } else { trimmed.to_owned() });
 		} else {
-			tokens.push(current.to_lowercase());
+			let word = current.to_lowercase();
+			if let Some(last) = tokens.last_mut().filter(|t| word == "assignment" && t.as_str() == "programming") {
+				*last = "pa".to_owned();
+			}
+			tokens.push(word);
 		}
 		current.clear();
 		*kind = None;
@@ -97,11 +102,15 @@ fn name_tokens(text: &str) -> Vec<String> {
 	tokens
 }
 
+fn is_number(token: &str) -> bool {
+	token.chars().all(|c| c.is_ascii_digit())
+}
+
 /// Groups of shorthand and full words that refer to the same kind of coursework.
 const WORD_SYNONYMS: [&[&str]; 6] = [
 	&["hw", "homework", "assignment"],
 	&["ps", "pset", "problem"],
-	&["pa", "project", "prog"],
+	&["pa", "project", "proj", "prog"],
 	&["lab", "laboratory"],
 	&["quiz", "qz"],
 	&["midterm", "mt"],
@@ -118,6 +127,25 @@ fn word_matches_tokens(word: &str, file_tokens: &[String]) -> bool {
 		.any(|group| group.contains(&word) && file_tokens.iter().any(|tok| group.contains(&tok.as_str())))
 }
 
+/// The first coursework words of a name that a number follows, and the numbers right after them:
+/// "CSE 21 Problem Set 3 (Ch. 4)" gives "problem" and 3. None when no number follows such a word.
+fn coursework_number(tokens: &[String]) -> Option<(Vec<&str>, Vec<&str>)> {
+	let mut words: Vec<&str> = Vec::new();
+	for (at, token) in tokens.iter().enumerate() {
+		let token = token.as_str();
+		if is_number(token) {
+			if !words.is_empty() {
+				return Some((words, tokens[at..].iter().map(String::as_str).take_while(|t| is_number(t)).collect()));
+			}
+		} else if WORD_SYNONYMS.iter().any(|group| group.contains(&token)) {
+			words.push(token);
+		} else if token != "set" {
+			words.clear();
+		}
+	}
+	None
+}
+
 /// Ranks likely assignment document formats ahead of source or caption files so a PDF is not
 /// crowded past the 5-candidate cap by `.tex` or `.vtt` companions.
 fn assignment_format_rank(name: &str) -> u8 {
@@ -130,15 +158,17 @@ fn assignment_format_rank(name: &str) -> u8 {
 
 /// Returns up to 5 non-recording space files `(name, id)` whose names look like `deadline_name`,
 /// preferring PDFs and readable documents ahead of companion files so an unlinked homework lesson
-/// can attach the right file immediately without searching.
+/// can attach the right file immediately without searching. A name such as "CSE 21 HW 3" asks only
+/// for its homework number, so the course or chapter number may be missing from the file's name.
 fn matching_assignment_files<'a>(deadline_name: &str, space_files: &'a [Json]) -> Vec<(&'a str, &'a str)> {
 	let tokens = name_tokens(deadline_name);
-	let nums: Vec<&str> = tokens.iter().filter(|t| t.chars().all(|c| c.is_ascii_digit())).map(String::as_str).collect();
-	let words: Vec<&str> = tokens.iter().filter(|t| !t.chars().all(|c| c.is_ascii_digit()) && !STOP_WORDS.contains(&t.as_str())).map(String::as_str).collect();
+	let nums: Vec<&str> = tokens.iter().filter(|t| is_number(t)).map(String::as_str).collect();
+	let words: Vec<&str> = tokens.iter().filter(|t| !is_number(t) && !STOP_WORDS.contains(&t.as_str())).map(String::as_str).collect();
 	if nums.is_empty() && words.is_empty() {
 		return Vec::new();
 	}
-	let mut ranked: Vec<(u8, &'a str, &'a str)> = Vec::new();
+	let coursework = coursework_number(&tokens);
+	let mut ranked: Vec<((bool, u8), &'a str, &'a str)> = Vec::new();
 	for file in space_files {
 		let Some(name) = file["name"].as_str().filter(|n| !n.is_empty()) else { continue };
 		let Some(id) = file["id"].as_str().filter(|i| !i.is_empty()) else { continue };
@@ -147,13 +177,23 @@ fn matching_assignment_files<'a>(deadline_name: &str, space_files: &'a [Json]) -
 		}
 		let stem = display_name(name);
 		let file_tokens = name_tokens(&stem);
-		let matched = if !nums.is_empty() {
-			nums.iter().all(|num| file_tokens.iter().any(|tok| tok == num)) && (words.is_empty() || words.iter().any(|w| word_matches_tokens(w, &file_tokens)))
+		let has_all = |wanted: &[&str]| wanted.iter().all(|num| file_tokens.iter().any(|tok| tok == num));
+		let matched = if let Some((kinds, number)) = &coursework {
+			// "Week 3 HW 2" is not homework 3, so a file's own homework number decides when it has one.
+			// HW3.pdf stays a match for "Homework 3.2", and HW3.1.pdf does not.
+			let same_number = match coursework_number(&file_tokens) {
+				Some((_, file_number)) => number.iter().zip(&file_number).all(|(wanted, found)| wanted == found),
+				None => has_all(number),
+			};
+			same_number && kinds.iter().any(|w| word_matches_tokens(w, &file_tokens))
+		} else if !nums.is_empty() {
+			has_all(&nums) && (words.is_empty() || words.iter().any(|w| word_matches_tokens(w, &file_tokens)))
 		} else {
 			words.iter().all(|w| word_matches_tokens(w, &file_tokens))
 		};
 		if matched {
-			ranked.push((assignment_format_rank(name), name, id));
+			// A file that carries every number of the name is the closest, so the cap never drops it first.
+			ranked.push(((!has_all(&nums), assignment_format_rank(name)), name, id));
 		}
 	}
 	ranked.sort_by_key(|(rank, _, _)| *rank);
@@ -321,6 +361,32 @@ mod tests {
 		let capped = matching_assignment_files("HW 4", &twelve);
 		assert_eq!(capped.len(), 5, "should cap candidates at 5: {capped:?}");
 		assert_eq!(capped[0], ("HW4_F26.pdf", "f_real_pdf"), "PDF should rank first before .tex/.vtt");
+	}
+
+	/// The names `matching_assignment_files` lists for a deadline out of these space files.
+	fn listed(deadline_name: &str, files: &[&str]) -> Vec<String> {
+		let files: Vec<Json> = files.iter().map(|name| json!({ "id": format!("id of {name}"), "name": *name })).collect();
+		matching_assignment_files(deadline_name, &files).into_iter().map(|(name, _)| name.to_owned()).collect()
+	}
+
+	#[test]
+	fn a_course_or_chapter_number_in_the_deadline_name_does_not_hide_its_file() {
+		assert_eq!(listed("CSE 21 HW 3", &["HW3.pdf", "HW4.pdf", "HW21.pdf", "CSE 21 syllabus.pdf", "CSE 21 Lecture 3.pdf", "CSE 21 HW 2.pdf"]), ["HW3.pdf"]);
+		assert_eq!(listed("Homework 3 (Ch. 4)", &["HW2.pdf", "HW3.pdf", "HW4.pdf"]), ["HW3.pdf"]);
+		assert_eq!(listed("Problem Set 3 (Ch. 4)", &["PS3.pdf", "PS4.pdf"]), ["PS3.pdf"]);
+		assert_eq!(listed("Programming 2 HW 3", &["HW2.pdf", "HW3.pdf", "Programming 2 Lecture 3.pdf"]), ["HW3.pdf"]);
+		// The file's own homework number counts, not its week or course number.
+		assert_eq!(listed("Math 3 Homework 3", &["Math 3 HW 2.pdf", "Week 3 HW 1.pdf", "Math 3 HW 3.pdf"]), ["Math 3 HW 3.pdf"]);
+		assert_eq!(listed("Homework 3.2", &["HW3.1.pdf", "HW3.2.pdf"]), ["HW3.2.pdf"]);
+		// The file with every number of the name comes first.
+		assert_eq!(listed("Project 2 Part 1", &["Project 2 Part 2.pdf", "Project 2 Part 1.pdf"]), ["Project 2 Part 1.pdf", "Project 2 Part 2.pdf"]);
+	}
+
+	#[test]
+	fn short_and_full_project_names_find_each_other() {
+		assert_eq!(listed("Programming Assignment 2", &["PA1.pdf", "PA2.pdf"]), ["PA2.pdf"]);
+		assert_eq!(listed("PA 2", &["Programming Assignment 1.pdf", "Programming Assignment 2.pdf", "Programming 2 syllabus.pdf"]), ["Programming Assignment 2.pdf"]);
+		assert_eq!(listed("Project 2", &["proj1.pdf", "proj2.pdf"]), ["proj2.pdf"]);
 	}
 
 	fn topic(name: &str, status: &str, outcomes: &[&str]) -> Json {

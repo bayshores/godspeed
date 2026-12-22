@@ -48,16 +48,7 @@ pub(crate) struct LessonDocument {
 	pub(crate) aspect: Option<f32>,
 }
 
-/// One cropped stretch of an open problem printed in a PDF.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PieceBox {
-	pub(crate) file_id: SharedString,
-	pub(crate) page: usize,
-	pub(crate) aspect: f32,
-	pub(crate) crop: [f32; 4],
-}
-
-/// A highlighted box on a PDF page, as fractions `[0, 1]` of the page.
+/// A box on a PDF page, as fractions `[0, 1]` of the page.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PageBox {
 	pub(crate) page: usize,
@@ -87,22 +78,13 @@ pub(crate) fn shown_document<'a>(documents: &'a [LessonDocument], picked: Option
 	picked.and_then(|id| pdfs.iter().copied().find(|doc| doc.id.as_ref() == id)).or_else(|| pdfs.first().copied())
 }
 
-/// Where the open problem sits: its printed piece's box when available, else its page in the list file.
-pub(crate) fn problem_place(piece: Option<&PieceBox>, page: Option<usize>, list_file_id: Option<&str>) -> Option<ProblemPlace> {
-	if let Some(piece) = piece {
-		let [left, top, right, bottom] = piece.crop;
-		return Some(ProblemPlace {
-			file_id: piece.file_id.clone(),
-			page: piece.page,
-			boxes: vec![PageBox {
-				page: piece.page,
-				aspect: piece.aspect,
-				x: left,
-				y: top,
-				w: (right - left).max(0.0),
-				h: (bottom - top).max(0.0),
-			}],
-		});
+/// Where the open problem sits: the file and the boxes of its printed piece when available, else its
+/// page in the list file.
+pub(crate) fn problem_place(piece: Option<(SharedString, Vec<PageBox>)>, page: Option<usize>, list_file_id: Option<&str>) -> Option<ProblemPlace> {
+	if let Some((file_id, boxes)) = piece
+		&& let Some(page) = boxes.first().map(|first| first.page)
+	{
+		return Some(ProblemPlace { file_id, page, boxes });
 	}
 	match (page, list_file_id) {
 		(Some(page), Some(file_id)) => Some(ProblemPlace { file_id: SharedString::from(file_id.to_owned()), page, boxes: Vec::new() }),
@@ -233,12 +215,10 @@ mod tests {
 		assert_eq!(shown_document(&docs, Some("f_gone")).map(|d| d.id.as_ref()), Some("f_hw"));
 		assert_eq!(shown_document(&[doc("f_notes", "Notes", false)], None), None);
 
-		let piece = PieceBox { file_id: SharedString::from("f_hw"), page: 2, aspect: 1.2, crop: [0.1, 0.2, 0.9, 0.6] };
-		let place = problem_place(Some(&piece), Some(1), Some("f_hw")).expect("piece place");
-		assert_eq!(place.page, 2);
-		assert_eq!(place.boxes.len(), 1);
-		assert!((place.boxes[0].w - 0.8).abs() < 1e-5);
-		assert_eq!(page_aspects(3, 0.75, Some(&place), "f_hw"), vec![0.75, 1.2, 0.75]);
+		let part = |page: usize| PageBox { page, aspect: 1.2, x: 0.1, y: 0.2, w: 0.8, h: 0.4 };
+		let place = problem_place(Some((SharedString::from("f_hw"), vec![part(2), part(3)])), Some(1), Some("f_hw")).expect("piece place");
+		assert_eq!((place.page, place.boxes.len()), (2, 2));
+		assert_eq!(page_aspects(3, 0.75, Some(&place), "f_hw"), vec![0.75, 1.2, 1.2]);
 		assert_eq!(page_aspects(3, 0.75, Some(&place), "f_key"), vec![0.75, 0.75, 0.75]);
 
 		let fallback = problem_place(None, Some(3), Some("f_hw")).expect("list fallback");

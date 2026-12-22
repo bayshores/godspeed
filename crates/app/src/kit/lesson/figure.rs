@@ -10,9 +10,10 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, Pixels, SharedString, TestSupportExt as _, Window, div, img, pattern_slash, px, relative};
+use gpui_kit::{AnyElement, App, Div, Entity, Hsla, ImageSource, Pixels, SharedString, TestSupportExt as _, Window, div, img, pattern_slash, px, relative};
 
 use super::figure_image::{VisualState, cached_visual, figure_inks, inked_image, picture_on, shown_svg};
+use crate::derive::lesson_dock::PageBox;
 use crate::derive::lesson_layout::figure_size;
 use crate::kit::figure_sheet::{figure_key, figure_sheet};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
@@ -130,15 +131,35 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name:
 	figure_sheet(&format!("lesson:{name}"), vec![download.into_any_element(), enlarge.into_any_element()], picture, cx)
 }
 
-/// The printed problem page fitted in a pan and zoom view `height` tall, for the enlarged view over
-/// the lesson.
-pub(crate) fn enlarged_page((bytes, printed, view): (&Arc<[u8]>, bool, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// The outline of the open problem on a printed page, at `at` of the picture it is laid over.
+pub(super) fn problem_outline(at: &PageBox, accent: Hsla, cx: &App) -> Div {
+	let (x, y) = (at.x.clamp(0.0, 1.0), at.y.clamp(0.0, 1.0));
+	div()
+		.absolute()
+		.left(relative(x))
+		.top(relative(y))
+		.w(relative(at.w.clamp(0.0, 1.0 - x)))
+		.h(relative(at.h.clamp(0.0, 1.0 - y)))
+		.border_2()
+		.border_color(accent)
+		.rounded(cx.look().tokens.radius.mark_key)
+}
+
+/// What an enlarged page is drawn from: its picture, whether it shows as printed, the open problem's
+/// place on it with the color of its outline, and the view it is fitted in.
+type PageShown<'a> = (&'a Arc<[u8]>, bool, Option<&'a (PageBox, Hsla)>, &'a Entity<FitView>);
+
+/// The printed page fitted in a pan and zoom view `height` tall, for the enlarged view over the
+/// lesson.
+pub(crate) fn enlarged_page((bytes, printed, mark, view): PageShown<'_>, height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let fill = cx.look().tokens.surface.well;
 	picture_on(bytes, printed, cx).map(|image| {
 		let natural = image.size(0);
 		let size = Room { w: natural.width.0 as f32, h: natural.height.0 as f32 };
 		let spec = FitPicture { name: "page-focus", size, fit_tip: "Fit page to view", height, fill, on_popup: false };
-		fit_view(spec, view, img(ImageSource::Render(image)).size_full().into_any_element(), window, cx)
+		let outline = mark.map(|(at, accent)| problem_outline(at, *accent, cx));
+		let picture = div().relative().size_full().child(img(ImageSource::Render(image)).size_full()).children(outline);
+		fit_view(spec, view, picture.into_any_element(), window, cx)
 	})
 }
 

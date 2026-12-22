@@ -313,10 +313,15 @@ fn export_old_talk(app: &App, folder: &str) {
 	}
 }
 
-/// Why a file or folder can't be added from `path`: it's inside the godspeed folder's spaces/,
-/// which only holds shortcuts to files godspeed already has. None when it's fine.
+/// The godspeed folder's spaces/, which only holds shortcuts to files godspeed already has.
+pub(crate) fn shortcuts_dir(app: &App) -> PathBuf {
+	resolve(&Path::new(&agent_folder(app)).join("spaces"))
+}
+
+/// Why a file or folder can't be added from `path`: it's inside the shortcuts folder. None when
+/// it's fine.
 pub(crate) fn shortcut_path_problem(app: &App, path: &str) -> Option<String> {
-	let root = resolve(&Path::new(&agent_folder(app)).join("spaces"));
+	let root = shortcuts_dir(app);
 	let at = resolve(Path::new(path));
 	(at == root || at.starts_with(&root)).then(|| {
 		"That's in godspeed's spaces folder, which only holds shortcuts to files godspeed already has. Pick the original file or folder instead.".to_owned()

@@ -105,7 +105,7 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 		let pane = p.motion.pane(file.is_some(), cx);
 		let cover = p.motion.cover(beside, cx);
 		let closing = p.motion.pane_closing();
-		let cover_keys = (!outgoing).then(|| p.keep_file_cover(file.is_some() && !beside && !closing, window, cx)).flatten();
+		let cover_keys = (!outgoing).then(|| p.keep_file_cover(file.is_some() && !closing, beside, window, cx)).flatten();
 		let (_, page_w) = file_pane((rest_w, height), pane_w, (pane.0, cover.0), cards);
 		let stacked = p.motion.stacked(page_w, width, shown.words.large == Large::Empty, cx);
 		let words = p.motion.words(&model.space.id, model.tab, shown.words.clone(), cx);

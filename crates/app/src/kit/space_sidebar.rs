@@ -24,6 +24,8 @@ use crate::motion::{self, Travel};
 
 /// What the sidebar's width is saved under: text older than the sidebar, kept so a saved width stays.
 pub(crate) const WIDTH_KEY: &str = "file-tree";
+/// The key context of the panel and of its edge.
+const KEYS: &str = "Sidebar";
 /// How wide the panel may be, and is until the learner drags its edge, at the usual text size.
 const USUAL_BOUNDS: PaneBounds = PaneBounds { initial: 296., min: 260., max: 520. };
 /// From the window's left edge to the panel, which lines it up under the window buttons' housing.
@@ -44,6 +46,11 @@ pub(crate) fn bounds(cx: &App) -> PaneBounds {
 /// The room a docked panel `width` wide takes from the page.
 pub(crate) fn slot_width(width: f32) -> f32 {
 	EDGE + width
+}
+
+/// Whether the keys are in the sidebar.
+pub(crate) fn has_keys(window: &Window, cx: &App) -> bool {
+	focus::inside(KEYS, window, cx)
 }
 
 /// What the pointer over a part of the sidebar tells its peek: on, or off.
@@ -109,6 +116,7 @@ pub(crate) fn panel(lists: AnyElement, slide: &Slide<'_>, on_hover: OnPeek, cx: 
 	let over = (slide.shown - slide.beside).max(0.);
 	let panel = v_flex()
 		.id(reg_fills(PAGE, "The sidebar is as tall as a chat's glass, however short its lists"))
+		.key_context(KEYS)
 		.occlude()
 		.absolute()
 		.top(px(SHELL_PAD))
@@ -198,6 +206,7 @@ pub(crate) fn attach_resize(body: Div, width: f32, frame: &Entity<Frame>, window
 		.w(px(9.))
 		.cursor_col_resize()
 		.test_support()
+		.key_context(KEYS)
 		.track_focus(&keys)
 		.on_key_down(move |event: &KeyDownEvent, window, cx| {
 			if event.keystroke.modifiers.modified() {

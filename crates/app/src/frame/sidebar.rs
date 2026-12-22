@@ -4,13 +4,13 @@
 
 use std::time::Duration;
 
-use gpui_kit::{App, Context, Entity, Pixels, SharedString, Task, Window, px};
+use gpui_kit::{App, Context, Entity, Focusable as _, Pixels, SharedString, Task, Window, px};
 
 use super::Frame;
 use crate::kit::dialog::Open;
 use crate::kit::one_window::file_row;
 use crate::kit::pane::PaneGlide;
-use crate::kit::space_sidebar::{WIDTH_KEY, bounds, docks, slot_width};
+use crate::kit::space_sidebar::{self, WIDTH_KEY, bounds, docks, slot_width};
 use crate::look::ActiveLook as _;
 use crate::look::compose::SidebarParts;
 use crate::motion::{self, Travel};
@@ -238,6 +238,12 @@ impl Frame {
 		cx.notify();
 	}
 
+	/// Whether the keys are in the sidebar, or wait for its Find field while it comes in.
+	fn sidebar_has_keys(&self, window: &Window, cx: &App) -> bool {
+		let find = self.progress.read(cx).find.read(cx).focus_handle(cx);
+		space_sidebar::has_keys(window, cx) || find.is_focused(window) || self.held_keys.waits_for(&find)
+	}
+
 	/// Opens a chat pressed in the sidebar. The chat is in the sidebar's space, which its page is
 	/// told before its record is read, so the sidebar stays through the load. The chat already shown
 	/// stays as it is, with the files waiting in its box.
@@ -283,6 +289,13 @@ impl Frame {
 		}
 		let peeking = self.sidebar_state.peek.shown;
 		let open = kept || peeking;
+		// A name half changed ends with the list it stands in: a page with no sidebar, another space's
+		// page, or a window too narrow to keep the sidebar beside the page.
+		if let Some(space) = self.file_tools.read(cx).renaming_in()
+			&& (!open || here.as_ref() != Some(space))
+		{
+			self.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
+		}
 		let mv = if open { cx.look().moves.column_open } else { cx.look().moves.column_close };
 		// The panel slides in while the page gives it room: both glide, so a window dragged across
 		// the width where the sidebar docks never jumps.
@@ -295,9 +308,11 @@ impl Frame {
 		if let Some(space) = &here {
 			let slot = slot_width(self.sidebar_width(cx));
 			let to_come = slot * (if kept && docked { 1. } else { 0. } - beside);
+			let has_keys = self.sidebar_has_keys(window, cx);
 			self.progress.update(cx, |page, _| {
 				page.open(space);
 				page.motion.sidebar_to_come = to_come;
+				page.sidebar_has_keys = has_keys;
 			});
 		}
 		let chat = match self.place.shown() {

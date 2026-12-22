@@ -201,7 +201,8 @@ fn stays_done(prev: &Json, patch: &Json, now: &str) -> bool {
 	}
 }
 
-/// The deadline `prev` with `patch` applied. `now` stamps a newly ticked deadline.
+/// The deadline `prev` with `patch` applied. `now` stamps a newly ticked deadline. `fileIds` is the
+/// whole list of covered files; `addFileIds` and `removeFileIds` change only the files they name.
 pub(crate) fn changed_deadline(known: &HashSet<String>, prev: &Json, patch: &Json, now: &str) -> Result<Json, SpaceDeadlineError> {
 	// A cleared field is `null` in the patch; a missing one keeps what the deadline had.
 	let time = match patch.get("time") {
@@ -260,7 +261,20 @@ pub(crate) fn changed_deadline(known: &HashSet<String>, prev: &Json, patch: &Jso
 	}
 	let file_ids = match patch.get("fileIds") {
 		Some(ids) => deadline_files(known, Some(ids))?,
-		None => id_list(&prev["fileIds"]).unwrap_or_default(),
+		None => {
+			let mut ids = id_list(&prev["fileIds"]).unwrap_or_default();
+			// A file named here may have left the space meanwhile, which is no reason to refuse.
+			let removed = patch["removeFileIds"].strs();
+			ids.retain(|id| !removed.contains(&id.as_str()));
+			if let Some(added) = patch.get("addFileIds") {
+				for id in deadline_files(known, Some(added))? {
+					if !ids.contains(&id) {
+						ids.push(id);
+					}
+				}
+			}
+			ids
+		}
 	};
 	let left_out = match patch.get("leftOutIds") {
 		Some(ids) => Some(deadline_files(known, Some(ids))?),
@@ -357,6 +371,18 @@ mod tests {
 		let both = changed_deadline(&known(), &prev, &json!({ "leftOutIds": ["f2"], "fileIds": ["f2", "f3"] }), "T").unwrap();
 		assert_eq!(stringify(&both["fileIds"]), r#"["f2","f3"]"#);
 		assert!(both.get("leftOutIds").is_none());
+	}
+
+	#[test]
+	fn a_file_ticked_or_unticked_changes_no_other_file() {
+		let prev = json!({ "id": "d", "kind": "exam", "name": "Mid", "date": "2026-11-02", "fileIds": ["f1", "f3"], "leftOutIds": ["f2"], "done": false });
+		let files = |patch: Json| changed_deadline(&known(), &prev, &patch, "T").map(|d| stringify(&d["fileIds"]));
+		assert_eq!(files(json!({ "addFileIds": ["f2", "f3"] })).unwrap(), r#"["f1","f3","f2"]"#);
+		assert_eq!(files(json!({ "removeFileIds": ["f1", "gone"] })).unwrap(), r#"["f3"]"#);
+		assert_eq!(files(json!({ "addFileIds": ["f2"], "removeFileIds": ["f1"] })).unwrap(), r#"["f3","f2"]"#);
+		assert_eq!(files(json!({ "addFileIds": ["zz"] })).unwrap_err().code, "unknown_file");
+		let ticked = changed_deadline(&known(), &prev, &json!({ "addFileIds": ["f2"] }), "T").unwrap();
+		assert!(ticked.get("leftOutIds").is_none(), "a ticked file is no longer left out");
 	}
 
 	#[test]

@@ -10,6 +10,7 @@ use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson_next::NextKey;
 use crate::derive::lesson::Verdict;
+use crate::derive::lesson_dock::PageBox;
 use crate::kit::lesson::review::FromEarlierRow;
 use crate::motion::moment::Moment;
 use crate::motion::scroll::{Follow, Glide};
@@ -52,8 +53,9 @@ impl Work {
 pub(crate) enum Enlarged {
 	Diagram(SharedString),
 	Figure(SharedString, gpui_kit::Hsla),
-	/// The open problem's printed page, drawn as the page shows it (as printed or in the look's ink).
-	Page(std::sync::Arc<[u8]>),
+	/// The open problem's printed page, drawn as the page shows it (as printed or in the look's ink),
+	/// with where the problem starts on it and the color it is outlined in there.
+	Page(std::sync::Arc<[u8]>, Option<(PageBox, gpui_kit::Hsla)>),
 	/// The lesson's plan as a map, drawn from the page's plan so it changes as the learner answers.
 	Plan,
 	/// The open problem, from the plan bar of a chat with no right column.

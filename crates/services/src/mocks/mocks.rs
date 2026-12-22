@@ -220,9 +220,9 @@ fn ask_questions(app: &Arc<App>, space_id: &str, mock: &Json) -> Result<(), Stri
 		.collect();
 	let prompt = mock_request_text(&target, about.as_deref(), &mock["format"], &topics, &asked);
 	let fact_ids: HashSet<String> = topics.iter().flat_map(|t| t["facts"].items().iter().filter_map(|f| f["id"].as_str().map(str::to_owned))).collect();
+	let from_about = about.is_some() && fact_ids.is_empty();
 	let (task_app, id, mock) = (app.clone(), space_id.to_owned(), mock.clone());
 	start_run(app, space_id, &mock_run_key(space_id, mock["id"].str_or_empty()), move |signal| async move {
-		let from_about = fact_ids.is_empty();
 		let request = MockRequest { label: mock_label(&mock), prompt, signal };
 		let questions = write_mock_questions(job_agent(&task_app).as_ref(), request, &mock["format"], fact_ids).await.map_err(|e| e.to_string())?;
 		// The learner may have removed the mock meanwhile.

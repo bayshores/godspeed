@@ -189,6 +189,41 @@ fn a_clicked_source_mark_opens_its_source() {
 	assert_eq!(click_mark(&mut cx, window, &teacher), Some(marked_source()));
 }
 
+/// The words the view shows, with a mark as its number in brackets.
+fn shown_words(cx: &mut HeadlessAppContext, teacher: &Entity<TeacherText>) -> String {
+	cx.update(|cx| teacher.read(cx).state.read(cx).rendered_text().as_str().to_owned())
+}
+
+#[test]
+fn a_mark_alone_on_its_line_is_drawn_and_the_line_under_it_keeps_its_bold() {
+	let mark = "[[f_0123456789ab/p. 12/Week 6 slides.pdf]]";
+	for text in [
+		format!("$$\nx^2\n$$\n{mark}\nThe **bold** words."),
+		format!("\\[x^2\\] {mark}"),
+		format!("It holds.\n\n{mark}\nThe **bold** words."),
+		format!("- {mark}"),
+		format!("> {mark}"),
+	] {
+		let mut cx = headless::context();
+		let (window, teacher, _) = open(&mut cx, &text, 300.);
+		assert_eq!(click_mark(&mut cx, window, &teacher), Some(marked_source()), "the mark of {text:?} does not open its source");
+		let shown = shown_words(&mut cx, &teacher);
+		assert!(!shown.contains("**") && !shown.contains("<!"), "{text:?} shows its signs: {shown:?}");
+	}
+}
+
+#[test]
+fn a_streamed_mark_alone_on_its_line_stays_as_more_words_come() {
+	let mut cx = headless::context();
+	let (window, teacher, _) = open(&mut cx, "It holds.\n\n", 300.);
+	for piece in ["[[f_0123456789ab/p. 12", "/Week 6 slides.pdf]]", "\n", "The **bold** ", "words.\n\n", "More."] {
+		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(piece, cx)));
+		settle(&mut cx, window);
+		let shown = shown_words(&mut cx, &teacher);
+		assert_eq!(shown.contains("[1]"), !piece.starts_with("[["), "after {piece:?} the text shows {shown:?}");
+	}
+}
+
 #[test]
 fn a_streamed_mark_never_shows_its_brackets_and_is_numbered_once_whole() {
 	let mut cx = headless::context();

@@ -67,7 +67,7 @@ impl ProgressPage {
 		let close = move |window: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.close_enlarged_file(window, cx));
 		let shows = Shows { name: "file-focus", title: "Document".into() };
 		let body = move |height, window: &mut Window, cx: &mut App| {
-			enlarged_page((&bytes, true, &view), height, window, cx).unwrap_or_else(|| div().into_any_element())
+			enlarged_page((&bytes, true, None, &view), height, window, cx).unwrap_or_else(|| div().into_any_element())
 		};
 		Some(focus_over(&open, shows, room_h, body, close, window, cx))
 	}

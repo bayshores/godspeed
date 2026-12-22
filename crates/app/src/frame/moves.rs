@@ -9,7 +9,7 @@ use gs_services::app::window_page::{WindowPage, set_window_page};
 
 use super::Frame;
 use crate::bridge;
-use crate::kit::bar_sheet;
+use crate::kit::{bar_sheet, dialog};
 use crate::kit::notice::NoticeSpec;
 use crate::pages::ask::ask_draft_key;
 use crate::pages::lesson::LessonPage;
@@ -47,8 +47,6 @@ impl Frame {
 		if self.history.current() != Some(&place) {
 			self.history.push(place.clone());
 		}
-		// A sidebar that lies over the page closes when the window goes anywhere.
-		self.drop_sidebar_over(cx);
 		self.travel(place, cx);
 	}
 
@@ -156,6 +154,8 @@ impl Frame {
 	}
 
 	pub(super) fn travel(&mut self, place: Place, cx: &mut Context<Self>) {
+		// A sidebar that lies over the page closes when the window goes anywhere.
+		self.drop_sidebar_over(cx);
 		// Any move, Back and Forward too, drops a space still waiting to open and the first place
 		// still to come.
 		self.pending_space = None;
@@ -282,12 +282,18 @@ impl Frame {
 			cx.defer(move |cx| {
 				window.update(cx, |_, window, cx| ask.update(cx, |ask, cx| ask.focus_field(window, cx))).unwrap_or_default();
 			});
-		// A sheet under its key keeps the keys while Follow moves the page behind it.
+		// A sheet under its key, or a dialog, keeps the keys while the page behind it moves.
 		} else if !skip_focus && !bar_sheet::any_open(cx) {
 			let (focus, window) = (self.focus.clone(), self.window);
 			cx.defer(move |cx| {
 				// An error means the window has closed, and nothing is left to focus.
-				window.update(cx, |_, window, cx| window.focus(&focus, cx)).unwrap_or_default();
+				window
+					.update(cx, |_, window, cx| {
+						if !dialog::has_keys(window, cx) {
+							window.focus(&focus, cx);
+						}
+					})
+					.unwrap_or_default();
 			});
 		}
 		self.leave_previous(place, cx);

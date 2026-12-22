@@ -21,7 +21,7 @@ use super::reach::click_in_sight;
 use super::rules::Found;
 use super::{HEIGHT, check_frame_rules, settle};
 use crate::derive::graph::project;
-use crate::derive::lesson_dock::LessonDocument;
+use crate::derive::lesson_dock::{LessonDocument, PageBox};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -289,10 +289,9 @@ fn homework_pdf_problem_shows_its_page_over_the_chat_beside_the_document_panel()
 		part: None,
 		piece: Some(ProblemPiece {
 			file_id: SharedString::from("f_hw1"),
-			page: 1,
-			crop: [0.05, 0.1, 0.95, 0.55],
 			// Whole-page portrait aspect paired with landscape cropped bytes catches blank-crop regressions.
-			aspect: 612. / 792.,
+			parts: vec![PageBox { page: 1, aspect: 612. / 792., x: 0.05, y: 0.1, w: 0.9, h: 0.45 }],
+			mark: None,
 			bytes: Some(bytes),
 			caption: SharedString::from("Page 1"),
 		}),

@@ -208,6 +208,28 @@ fn a_menu_item_runs_in_the_main_window_whatever_else_is_open() {
 	assert_eq!(cx.update(|cx| cx.windows().len()), 2);
 }
 
+/// A menu item that acts on the page does nothing while a dialog of the main window is open.
+#[test]
+fn a_menu_item_leaves_the_page_behind_an_open_dialog_alone() {
+	let mut cx = headless::context();
+	let (ensure, opened) = main_window_of(|| progress_full(clock::now_ms()));
+	as_the_mac(&mut cx, |cx| {
+		register_reopen_handlers(&ensure, cx);
+		cx.dispatch_action(&OpenSettings);
+	});
+	let (window, frame) = newest(&opened, 1);
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.show_shortcuts(window, cx))).unwrap();
+	settle(&mut cx, window);
+	as_the_mac(&mut cx, |cx| {
+		assert!(cx.active_window().is_none(), "the main window has no focus, as in the Dock");
+		cx.dispatch_action(&GoToGraph);
+	});
+	settle(&mut cx, window);
+	assert_eq!(place(&mut cx, &frame), Place::Settings, "Go to Graph moved the page behind the open dialog");
+	assert!(shows(&mut cx, window, reg("dialog:shortcuts")), "Go to Graph closed the open dialog");
+}
+
 #[test]
 fn a_countdown_row_and_a_page_from_the_terminal_move_the_open_window_and_the_teachers_does_not() {
 	let mut cx = headless::context();

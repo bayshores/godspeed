@@ -7,7 +7,7 @@
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Focusable as _, MouseButton, NavigationDirection, SharedString, Subscription, WeakFocusHandle, Window, px};
+use gpui_kit::{AnyElement, App, Context, Div, FocusHandle, Focusable as _, MouseButton, NavigationDirection, SharedString, Subscription, WeakFocusHandle, Window, px};
 use gs_base::config::VERSION;
 
 use super::Frame;
@@ -37,6 +37,11 @@ impl HeldKeys {
 	pub(super) fn new(window: &mut Window, cx: &mut Context<Frame>) -> HeldKeys {
 		HeldKeys { drawn: None, wait: None, _lost: Frame::take_lost_keys(window, cx) }
 	}
+
+	/// Whether the keys wait for `control` to be drawn.
+	pub(super) fn waits_for(&self, control: &FocusHandle) -> bool {
+		self.wait.as_ref().is_some_and(|(waited, _)| *waited == *control)
+	}
 }
 
 impl Frame {
@@ -49,42 +54,55 @@ impl Frame {
 			.when(searchable, |root| {
 				root
 					// A mouse's side buttons go back and forward, as in a browser.
-					.on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|frame, _, _, cx| frame.back(cx)))
-					.on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|frame, _, _, cx| frame.forward(cx)))
-					.on_action(cx.listener(|frame, _: &SearchChats, window, cx| frame.show_search(window, cx)))
+					.on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|frame, _, window, cx| frame.unless_dialog(window, cx, |frame, _, cx| frame.back(cx))))
+					.on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|frame, _, window, cx| frame.unless_dialog(window, cx, |frame, _, cx| frame.forward(cx))))
+					.on_action(cx.listener(|frame, _: &SearchChats, window, cx| frame.unless_dialog(window, cx, Self::show_search)))
 			})
-			.on_action(cx.listener(|frame, _: &OpenSettings, _, cx| frame.go(Place::Settings, cx)))
-			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| {
-				if frame.in_graph() {
+			.on_action(cx.listener(|frame, _: &OpenSettings, window, cx| frame.unless_dialog(window, cx, |frame, _, cx| frame.go(Place::Settings, cx))))
+			.on_action(cx.listener(|frame, _: &GoToGraph, window, cx| {
+				// All facts is a sheet of the Graph's own, so the Graph's key closes both.
+				if frame.graph.read(cx).all_facts.as_ref().is_some_and(|open| open.keys().contains_focused(window, cx)) {
 					frame.close_graph(cx);
-				} else {
-					frame.go_space_page(SpacePage::Graph, cx);
+					return;
 				}
+				frame.unless_dialog(window, cx, |frame, _, cx| {
+					if frame.in_graph() {
+						frame.close_graph(cx);
+					} else {
+						frame.go_space_page(SpacePage::Graph, cx);
+					}
+				});
 			}))
-			.on_action(cx.listener(|frame, _: &Study, window, cx| frame.go_study(window, cx)))
-			.on_action(cx.listener(|frame, _: &ToggleSidebar, window, cx| frame.toggle_sidebar(window, cx)))
+			.on_action(cx.listener(|frame, _: &Study, window, cx| frame.unless_dialog(window, cx, Self::go_study)))
+			.on_action(cx.listener(|frame, _: &ToggleSidebar, window, cx| frame.unless_dialog(window, cx, Self::toggle_sidebar)))
 			.on_action(cx.listener(|frame, _: &Find, window, cx| {
-				if frame.in_lesson() {
-					frame.lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx));
-				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
-					frame.open_one_window_find(window, cx);
-				} else if frame.in_graph() {
-					frame.graph.update(cx, |graph, cx| graph.toggle_find(window, cx));
-				}
+				frame.unless_dialog(window, cx, |frame, window, cx| {
+					if frame.in_lesson() {
+						frame.lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx));
+					} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
+						frame.open_one_window_find(window, cx);
+					} else if frame.in_graph() {
+						frame.graph.update(cx, |graph, cx| graph.toggle_find(window, cx));
+					}
+				});
 			}))
 			.on_action(cx.listener(|frame, _: &RenameLesson, window, cx| {
-				if frame.in_lesson() {
-					frame.lesson.update(cx, |lesson, cx| lesson.start_rename(window, cx));
-				}
+				frame.unless_dialog(window, cx, |frame, window, cx| {
+					if frame.in_lesson() {
+						frame.lesson.update(cx, |lesson, cx| lesson.start_rename(window, cx));
+					}
+				});
 			}))
-			.on_action(cx.listener(|frame, _: &ToggleThinking, _, cx| {
-				if frame.in_lesson() {
-					frame.lesson.update(cx, crate::pages::lesson::LessonPage::toggle_thinking);
-				}
+			.on_action(cx.listener(|frame, _: &ToggleThinking, window, cx| {
+				frame.unless_dialog(window, cx, |frame, _, cx| {
+					if frame.in_lesson() {
+						frame.lesson.update(cx, crate::pages::lesson::LessonPage::toggle_thinking);
+					}
+				});
 			}))
 			.on_action(cx.listener(|frame, _: &ShowShortcuts, window, cx| frame.show_shortcuts(window, cx)))
 			.on_action(cx.listener(|frame, _: &AboutApp, window, cx| frame.show_about(window, cx)))
-			.on_action(cx.listener(|frame, _: &CheckForUpdates, _, cx| frame.open_settings_and_check_updates(cx)))
+			.on_action(cx.listener(|frame, _: &CheckForUpdates, window, cx| frame.unless_dialog(window, cx, |frame, _, cx| frame.open_settings_and_check_updates(cx))))
 			.on_action(cx.listener(|frame, _: &OpenGodspeedFolder, _, cx| frame.open_godspeed_folder(cx)))
 			.on_action(cx.listener(|_, _: &ReportBug, _, _| bug_report::open()))
 			.on_action(cx.listener(|frame, _: &ZoomReset, _, cx| frame.reset_text_size(cx)))
@@ -94,11 +112,19 @@ impl Frame {
 			.on_action(cx.listener(|_, _: &MinimizeWindow, window, _| window.minimize_window()))
 			.on_action(cx.listener(|_, _: &ZoomWindow, window, _| super::window::zoom(window)))
 			.on_action(cx.listener(|frame, _: &CloseWindow, window, cx| frame.close_window(window, cx)))
-			.on_action(cx.listener(|frame, _: &GoProgress, _, cx| frame.go_space_page(SpacePage::Progress, cx)))
-			.on_action(cx.listener(|frame, _: &Back, _, cx| frame.back(cx)))
-			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
+			.on_action(cx.listener(|frame, _: &GoProgress, window, cx| frame.unless_dialog(window, cx, |frame, _, cx| frame.go_space_page(SpacePage::Progress, cx))))
+			.on_action(cx.listener(|frame, _: &Back, window, cx| frame.unless_dialog(window, cx, |frame, _, cx| frame.back(cx))))
+			.on_action(cx.listener(|frame, _: &Forward, window, cx| frame.unless_dialog(window, cx, |frame, _, cx| frame.forward(cx))))
 			.on_action(cx.listener(|frame, _: &Dismiss, window, cx| frame.dismiss(window, cx)))
 			.on_key_down(cx.listener(Self::on_frame_key_down))
+	}
+
+	/// Runs `act`, what a shortcut or a menu item does to the page, unless an open dialog has the
+	/// keys: the page behind a dialog holds still, and nothing typed in the dialog is lost.
+	pub(crate) fn unless_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>, act: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>)) {
+		if !dialog::has_keys(window, cx) {
+			act(self, window, cx);
+		}
 	}
 
 	/// Notes which control had the keys in the frame now on screen, before the next one is drawn.
@@ -350,12 +376,12 @@ impl Frame {
 			});
 			return;
 		}
-		if self.corner.spot.close() {
-			cx.notify();
+		// Any other dialog takes its own Esc, except while it is busy. The page behind it holds still.
+		if dialog::has_keys(window, cx) {
 			return;
 		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) && self.progress.read(cx).file_covering() {
-			self.progress.update(cx, |p, cx| p.close_file(window, cx));
+		if self.corner.spot.close() {
+			cx.notify();
 			return;
 		}
 		if self.in_lesson() && self.lesson.read(cx).is_renaming() {
@@ -388,6 +414,10 @@ impl Frame {
 			return;
 		}
 		if self.close_sidebar_over(window, cx) {
+			return;
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) && self.progress.read(cx).file_covering() {
+			self.progress.update(cx, |p, cx| p.close_file(window, cx));
 			return;
 		}
 		if finding {

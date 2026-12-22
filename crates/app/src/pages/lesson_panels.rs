@@ -11,7 +11,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
 use super::lesson::LessonPage;
 pub(crate) use super::lesson_state::{CitationOpened, HoveredCitation, LessonDialogKind};
 use crate::bridge;
-use crate::derive::lesson_dock::{LessonDocument, PieceBox, ProblemPlace, cited_file, document_choices, problem_place, scroll_target, shown_document};
+use crate::derive::lesson_dock::{LessonDocument, ProblemPlace, cited_file, document_choices, problem_place, scroll_target, shown_document};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
 use crate::kit::pane::PaneGlide;
@@ -187,14 +187,9 @@ impl LessonPage {
 	/// Where the open problem is printed inside the lesson's documents, if known.
 	pub(crate) fn open_problem_place(&self) -> Option<ProblemPlace> {
 		let open = self.homework.open_problem.as_ref()?;
-		let piece = open.piece.as_ref().map(|p| PieceBox {
-			file_id: p.file_id.clone(),
-			page: p.page as usize,
-			aspect: p.aspect,
-			crop: [p.crop[0] as f32, p.crop[1] as f32, p.crop[2] as f32, p.crop[3] as f32],
-		});
+		let piece = open.piece.as_ref().map(|piece| (piece.file_id.clone(), piece.places()));
 		let list_page = open.number.as_ref().and_then(|num| self.homework.problem_list.iter().find(|item| &item.number == num).and_then(|item| item.page));
-		problem_place(piece.as_ref(), list_page, self.panels.list_file_id.as_deref())
+		problem_place(piece, list_page, self.panels.list_file_id.as_deref())
 	}
 
 	/// Enters inline title rename (from clicking the title, pressing `F2`, or picking Rename in More).

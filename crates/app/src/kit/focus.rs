@@ -20,6 +20,12 @@ pub(crate) fn within(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
 	handle.contains_focused(window, cx) && window.last_input_was_keyboard()
 }
 
+/// Whether the control that has the keys was last drawn inside a part with the key context `context`.
+pub(crate) fn inside(context: &str, window: &Window, cx: &App) -> bool {
+	// A window's first draw has nothing drawn before it to look in.
+	window.focused(cx).is_some_and(|focused| focused.is_rendered(window)) && window.context_stack().iter().any(|part| part.contains(context))
+}
+
 /// Quiet's keyboard focus ring around `corner`, fading in while `shown` is true.
 pub(crate) fn ring(shown: bool, id: &ElementId, corner: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let share = ring_share(shown, id, window, cx);

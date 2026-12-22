@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{EditorState, InputEvent, TextareaState};
-use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, px};
 use gs_base::clock;
 use gs_base::events::EventKind;
 use gs_core::mocks::mock::{MockLanguage, MockState};
@@ -19,6 +19,7 @@ use crate::derive::progress::join_and;
 use crate::frame::Frame;
 use gs_json::Json;
 use crate::kit::dialog::Open;
+use crate::motion::scroll;
 use crate::pages::space_files::tell;
 use crate::pages::{Place, SpacePage};
 use crate::reading::TeacherText;
@@ -296,6 +297,8 @@ impl MockPage {
 		self.view = Read::Ready(view);
 		if is_new_load || prev_state != Some(next_state) {
 			self.queue_current_inputs();
+			// Another mock or another stage of this one opens at its top.
+			scroll::place(&self.page_scroll, px(0.));
 		}
 		// Only a timed mock waits for the learner: with no clock, the questions show as soon as they are written.
 		if untimed_ready && !self.action_busy && self.action_error.is_none() {

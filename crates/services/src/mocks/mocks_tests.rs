@@ -495,6 +495,7 @@ async fn a_space_level_mock_runs_without_any_deadline_from_path_topics() {
 	let ready = view(&app, &space_id, &mock_id);
 	assert!(ready["deadlineId"].is_null());
 	assert!(ready["deadlineName"].is_null());
+	assert!(ready["mock"]["fromAbout"].is_null(), "a mock of a space has no deadline to be written from");
 	assert_eq!(state(&app, &space_id, &mock_id), "ready");
 
 	change_mock(&app, &space_id, &mock_id, MockAction::Start).unwrap();

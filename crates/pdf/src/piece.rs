@@ -21,8 +21,12 @@ const PRINT: u8 = 235;
 const PAD: f64 = 0.012;
 /// Rows of print this close, as a share of the page's height, are one block.
 const BLOCK_GAP: f64 = 0.04;
-/// A block no taller than this at a page's end is its page number or running head.
+/// A page number or a running head is a block no taller than this.
 const FOLIO: f64 = 0.03;
+/// A running head ends above this share of the page. The words of a page with inch margins do not.
+const HEAD: f64 = 0.09;
+/// A page number starts below this share of the page.
+const FOOT: f64 = 0.88;
 
 /// The part of a piece that lies on one page.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,12 +68,15 @@ pub enum Found {
 	Missing { lines: Vec<String>, absent: bool },
 }
 
+/// Where the words that follow a problem are in a page's text, from an offset on.
+type FindEnd = fn(&str, &str, usize) -> Option<(usize, usize)>;
+
 /// How words are looked for in a page's text, as UTF-16 offsets.
 pub struct FindWords {
 	/// Every place a problem's first words may start; only a single one is taken.
 	pub starts: fn(&str, &str) -> Vec<(usize, usize)>,
 	/// Where the words that follow the problem are, from an offset on.
-	pub end: fn(&str, &str, usize) -> Option<(usize, usize)>,
+	pub end: FindEnd,
 }
 
 /// A page with fewer characters than this is a scan: what text it has is stray marks.
@@ -103,30 +110,81 @@ impl Look {
 		Ok(Look { rows, left: (left - PAD).max(0.0), right: (right + PAD).min(1.0) })
 	}
 
-	/// The crop that holds the print between `top` and `bottom` (fractions of the page), None when
-	/// there is none. `from_page_top` and `to_page_end` say the piece runs on from or to another
-	/// page, where a running head or a page number is left out.
-	fn crop(&self, top: f64, bottom: f64, from_page_top: bool, to_page_end: bool) -> Option<PageCrop> {
-		let height = self.rows.len() as f64;
-		// Whole rows only: a row the cut runs through holds the first print of what comes next.
-		let (first, last) = ((top * height).floor() as usize, ((bottom * height).floor() as usize).min(self.rows.len()));
-		// Blocks of print: runs of printed rows with no more than `BLOCK_GAP` between them.
+	/// The blocks of print between two rows: printed rows with no more than `BLOCK_GAP` between them.
+	fn blocks(&self, from: usize, to: usize) -> Vec<(usize, usize)> {
 		let mut blocks: Vec<(usize, usize)> = Vec::new();
-		for y in (first..last).filter(|&y| self.rows[y]) {
-			match blocks.last_mut().filter(|block| ((y - block.1) as f64) < BLOCK_GAP * height) {
+		for y in (from..to).filter(|&y| self.rows[y]) {
+			match blocks.last_mut().filter(|block| ((y - block.1) as f64) < BLOCK_GAP * self.rows.len() as f64) {
 				Some(block) => block.1 = y + 1,
 				None => blocks.push((y, y + 1)),
 			}
 		}
-		let short = |block: &(usize, usize)| ((block.1 - block.0) as f64) <= FOLIO * height;
-		if to_page_end && blocks.len() > 1 && blocks.last().is_some_and(short) {
-			blocks.pop();
+		blocks
+	}
+
+	/// The row at `y`, a fraction of the page. The row a cut runs through holds the first print of
+	/// what comes next.
+	fn row(&self, y: f64) -> usize {
+		((y * self.rows.len() as f64).floor() as usize).min(self.rows.len())
+	}
+
+	/// Whether the line of words that starts at `y` is in `block`. A line's box starts a little
+	/// above its print.
+	fn holds(&self, block: (usize, usize), y: f64) -> bool {
+		let y = y * self.rows.len() as f64;
+		y > block.0 as f64 - PAD * self.rows.len() as f64 && y < block.1 as f64
+	}
+
+	/// The running head and the page number: a short block in the page's outer margin that labels no
+	/// part and is not at `known`, where the problem or the next thing starts.
+	fn folios(&self, lines: &[Line], known: &[f64]) -> Vec<(usize, usize)> {
+		let height = self.rows.len() as f64;
+		let above = self.blocks(0, self.row(known.iter().copied().fold(1.0, f64::min)));
+		let below = self.blocks(self.row(known.iter().copied().fold(0.0, f64::max)), self.rows.len());
+		let head = above.first().filter(|block| block.1 as f64 <= HEAD * height);
+		// After a known line, the first block is that line's own.
+		let foot = below.get(usize::from(!known.is_empty())..).and_then(|rest| rest.last()).filter(|block| block.0 as f64 >= FOOT * height);
+		let folio = |block: &&(usize, usize)| {
+			(block.1 - block.0) as f64 <= FOLIO * height && !lines.iter().any(|(line, _, y)| self.holds(**block, *y) && label_of(line).is_some())
+		};
+		head.into_iter().chain(foot).filter(folio).copied().collect()
+	}
+
+	/// What this page has of a problem whose words on it are `lines`: the crop that holds it, None
+	/// when nothing of it is printed here, and its lines, both without the running head and the page
+	/// number. `start` is the problem's first line when it starts here, and `end` is where the next
+	/// thing starts. The crop is the whole page when a line lies outside the two: the page has
+	/// columns, which a cut across can't follow.
+	fn share(mut self, mut lines: Vec<Line>, start: Option<QuoteBox>, end: Option<f64>) -> (Option<PageCrop>, Vec<Line>) {
+		let known: Vec<f64> = start.map(|start| start.y).into_iter().chain(end).collect();
+		let folios = self.folios(&lines, &known);
+		lines.retain(|(_, _, y)| !folios.iter().any(|&block| self.holds(block, *y)));
+		for (from, to) in folios {
+			self.rows[from..to].fill(false);
 		}
-		if from_page_top && blocks.len() > 1 && blocks.first().is_some_and(short) {
-			blocks.remove(0);
+		let bottom = end.unwrap_or(1.0);
+		// A raised letter on the first line can be a line of its own, a little above it.
+		let top = start.map_or(0.0, |start| start.y - start.h);
+		if lines.iter().any(|(_, _, y)| *y < top || *y >= bottom) {
+			return (Some(PageCrop::WHOLE), lines);
 		}
-		let (start, end) = (blocks.first()?.0 as f64 / height, blocks.last()?.1 as f64 / height);
-		Some(PageCrop { left: self.left, right: self.right, top: (start - PAD).max(0.0), bottom: (end + PAD).min(last as f64 / height) })
+		(self.crop(start.map_or(0.0, |start| start.y), bottom), lines)
+	}
+
+	/// The crop that holds the print between `top` and `bottom` (fractions of the page), None when
+	/// there is none.
+	fn crop(&self, top: f64, bottom: f64) -> Option<PageCrop> {
+		let height = self.rows.len() as f64;
+		let last = self.row(bottom);
+		let mut printed = (self.row(top)..last).filter(|&y| self.rows[y]);
+		let first = printed.next()?;
+		let end = printed.next_back().unwrap_or(first) + 1;
+		Some(PageCrop {
+			left: self.left,
+			right: self.right,
+			top: (first as f64 / height - PAD).max(0.0),
+			bottom: (end as f64 / height + PAD).min(last as f64 / height),
+		})
 	}
 }
 
@@ -134,6 +192,9 @@ fn aspect_of(page: &PdfPage) -> f64 {
 	let (width, height) = page_size(page);
 	width / height.max(1.0)
 }
+
+/// A line of a page's words, the page, and where on it the line starts.
+type Line = (String, u32, f64);
 
 /// How a line labels a part, and the label inside it: "(a)", "a)" or "a.".
 #[derive(Clone, Copy, PartialEq)]
@@ -169,7 +230,7 @@ const ROMAN: [&str; 10] = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix
 /// The lines that label a problem's parts: the first way of labelling (in brackets before a
 /// closing bracket before a dot; letters before roman numerals before numbers) that runs in order
 /// from its first label over two or more lines.
-fn part_labels(lines: &[(String, u32, f64)]) -> Vec<PieceLabel> {
+fn part_labels(lines: &[Line]) -> Vec<PieceLabel> {
 	let orders: [&dyn Fn(usize) -> Option<String>; 3] =
 		[&|n| u8::try_from(n).ok().filter(|n| *n < 26).map(|n| char::from(b'a' + n).to_string()), &|n| ROMAN.get(n).map(|r| (*r).to_owned()), &|n| Some((n + 1).to_string())];
 	for style in [LabelStyle::Paren, LabelStyle::Close, LabelStyle::Dot] {
@@ -190,7 +251,7 @@ fn part_labels(lines: &[(String, u32, f64)]) -> Vec<PieceLabel> {
 }
 
 /// Each line of the page's text from `from` to `to`, with where it starts on the page.
-fn lines_of(page: &PdfPage, number: u32, text: &[u16], boxes: &[Option<PdfRect>], from: usize, to: usize) -> Vec<(String, u32, f64)> {
+fn lines_of(page: &PdfPage, number: u32, text: &[u16], boxes: &[Option<PdfRect>], from: usize, to: usize) -> Vec<Line> {
 	let mut lines = Vec::new();
 	let mut start = from;
 	for at in from..=to {
@@ -223,61 +284,58 @@ impl Pdf {
 				places => return Ok(missing(places.is_empty())),
 			};
 			let Some(start) = line_boxes(&first, &boxes, &text, s0, s1).into_iter().next() else { return Ok(missing(false)) };
-			let look = Look::at(&first)?;
-			let aspect = aspect_of(&first);
-			let part = |crop: Option<PageCrop>, page: u32| crop.map(|crop| PiecePart { page, crop, aspect });
-			let end_here = ends.as_deref().and_then(|ends| (find.end)(&whole, ends, s1));
-			if let Some((e0, e1)) = end_here {
-				let said = from_utf16(&text[s0..e0]).trim_end().to_owned();
-				let labels = part_labels(&lines_of(&first, number, &text, &boxes, s0, e0));
-				let below = line_boxes(&first, &boxes, &text, e0, e1).into_iter().next().filter(|end| end.y > start.y);
-				let cut = below.and_then(|end| part(look.crop(start.y, end.y, false, false), number));
-				return Ok(Found::Piece(match cut {
-					Some(cut) => Piece { parts: vec![cut], text: said, labels, mark: None },
-					// The next thing is printed above this one: columns, which a cut across can't follow.
-					None => Piece { parts: vec![PiecePart { page: number, crop: PageCrop::WHOLE, aspect }], text: said, labels, mark: Some(start) },
-				}));
-			}
-			let Some(own) = part(look.crop(start.y, 1.0, false, true), number) else { return Ok(missing(false)) };
-			let mut lines = lines_of(&first, number, &text, &boxes, s0, text.len());
-			let mut piece = Piece { parts: vec![own], text: from_utf16(&text[s0..]), labels: Vec::new(), mark: None };
-			if let Some(more) = ends.as_deref().and_then(|ends| run_on(doc, number, ends, find.end).transpose()).transpose()? {
-				piece.parts.extend(more.parts);
-				piece.text = [piece.text, more.text].join("\n").trim_end().to_owned();
+			let end_here = ends.as_deref().and_then(|ends| end_on(&first, &text, &boxes, ends, s1, find.end));
+			let upto = end_here.map_or(text.len(), |(upto, _)| upto);
+			let own = lines_of(&first, number, &text, &boxes, s0, upto);
+			let (crop, mut lines) = Look::at(&first)?.share(own, Some(start), end_here.map(|(_, y)| y));
+			// Nothing between the two starts: they stand side by side in columns.
+			let crop = crop.unwrap_or(PageCrop::WHOLE);
+			let mut parts = vec![PiecePart { page: number, crop, aspect: aspect_of(&first) }];
+			if let Some(ends) = ends.as_deref().filter(|_| end_here.is_none())
+				&& let Some(more) = run_on(doc, number, ends, find.end)?
+			{
+				parts.extend(more.parts);
 				lines.extend(more.lines);
 			}
-			piece.labels = part_labels(&lines);
-			Ok(Found::Piece(piece))
+			let said: Vec<&str> = lines.iter().map(|(line, _, _)| line.as_str()).collect();
+			Ok(Found::Piece(Piece { parts, text: said.join("\n").trim_end().to_owned(), labels: part_labels(&lines), mark: (crop == PageCrop::WHOLE).then_some(start) }))
 		})
 		.await
 	}
 }
 
+/// Where the words that follow a problem are on a page, looked for from an offset on: the offset
+/// where the problem's own words stop, and how far down the page the next thing starts.
+fn end_on(page: &PdfPage, text: &[u16], boxes: &[Option<PdfRect>], ends: &str, from: usize, find_end: FindEnd) -> Option<(usize, f64)> {
+	let (e0, e1) = find_end(&from_utf16(text), ends, from)?;
+	let y = line_boxes(page, boxes, text, e0, e1).into_iter().next()?.y;
+	let row = text[from..e0].iter().rposition(|&unit| unit == NEWLINE).map_or(from, |at| from + at + 1);
+	// A number alone before the words, as "3." is, numbers the next problem.
+	let before = from_utf16(&text[row..e0]);
+	let numbers = before.split_whitespace().count() == 1 && before.contains(|c: char| c.is_ascii_digit());
+	Some((if numbers { row } else { e0 }, y))
+}
+
 /// What a piece has on the pages after its first.
 struct RunOn {
 	parts: Vec<PiecePart>,
-	text: String,
-	lines: Vec<(String, u32, f64)>,
+	lines: Vec<Line>,
 }
 
 /// The rest of a piece on the pages after `number`, up to the words `ends`. None when the words
 /// are on none of the pages a piece may run over.
-fn run_on(doc: &PdfDocument, number: u32, ends: &str, find_end: fn(&str, &str, usize) -> Option<(usize, usize)>) -> Result<Option<RunOn>, String> {
-	let (mut parts, mut said, mut lines) = (Vec::new(), Vec::new(), Vec::new());
+fn run_on(doc: &PdfDocument, number: u32, ends: &str, find_end: FindEnd) -> Result<Option<RunOn>, String> {
+	let (mut parts, mut lines) = (Vec::new(), Vec::new());
 	for next in number + 1..=(number + MAX_PAGES - 1).min(page_count(doc)) {
 		let page = page(doc, next)?;
 		let (text, boxes) = page_units(&page)?;
-		let look = Look::at(&page)?;
-		let end = find_end(&from_utf16(&text), ends, 0);
-		let until = end.and_then(|(e0, e1)| line_boxes(&page, &boxes, &text, e0, e1).into_iter().next()).map(|end| end.y);
-		let upto = end.map_or(text.len(), |(e0, _)| e0);
-		if let Some(crop) = look.crop(0.0, until.unwrap_or(1.0), true, until.is_none()) {
-			parts.push(PiecePart { page: next, crop, aspect: aspect_of(&page) });
-		}
-		said.push(from_utf16(&text[..upto]));
-		lines.extend(lines_of(&page, next, &text, &boxes, 0, upto));
+		let end = end_on(&page, &text, &boxes, ends, 0, find_end);
+		let own = lines_of(&page, next, &text, &boxes, 0, end.map_or(text.len(), |(upto, _)| upto));
+		let (crop, own) = Look::at(&page)?.share(own, None, end.map(|(_, y)| y));
+		parts.extend(crop.map(|crop| PiecePart { page: next, crop, aspect: aspect_of(&page) }));
+		lines.extend(own);
 		if end.is_some() {
-			return Ok(Some(RunOn { parts, text: said.join("\n"), lines }));
+			return Ok(Some(RunOn { parts, lines }));
 		}
 	}
 	Ok(None)

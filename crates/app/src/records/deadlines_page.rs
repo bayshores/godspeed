@@ -23,7 +23,6 @@ use super::JsonExt as _;
 use super::files::{FileCoverage, SpaceFile, parse_progress_files, parse_space_file};
 use super::files_ops::stop_text;
 use super::progress::{DeadlineProgress, LessonRow, SpaceProgress};
-use crate::derive::deadline_keys::kind_takes_mocks;
 
 /// One problem row attached to a homework or project deadline.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -314,10 +313,11 @@ pub(crate) struct LostWithDeadline {
 	pub(crate) homework_lesson: bool,
 }
 
-/// Reads what goes with the deadline `deadline_id` of kind `kind`.
-pub(crate) fn lost_with_deadline(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, kind: &str) -> LostWithDeadline {
+/// Reads what goes with the deadline `deadline_id`. A deadline changed to a kind that takes no mocks
+/// still has the ones made before.
+pub(crate) fn lost_with_deadline(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str) -> LostWithDeadline {
 	LostWithDeadline {
-		mocks: if kind_takes_mocks(kind) { list_mocks(app, space_id, Some(deadline_id)).map_or(0, |list| list.len()) } else { 0 },
+		mocks: list_mocks(app, space_id, Some(deadline_id)).map_or(0, |list| list.len()),
 		homework_lesson: app.stores.chats.list_space_chats(space_id).iter().any(|chat| ChatKind::of(chat) == ChatKind::Homework && chat["deadlineId"].as_str() == Some(deadline_id)),
 	}
 }
@@ -372,6 +372,7 @@ mod tests {
 	use gs_services::spaces::add_space_deadline;
 
 	use super::*;
+	use crate::kit::deadlines::model::{draft_from, update_body_json};
 
 	fn scratch_dir(label: &str) -> PathBuf {
 		let dir = std::env::temp_dir().join(format!("gs-deadlines-ops-{label}-{}-{}", std::process::id(), clock::now_ms()));
@@ -413,7 +414,7 @@ mod tests {
 		assert_eq!(detail.request.running, None);
 		assert!(detail.mocks.is_empty());
 
-		let lost = || lost_with_deadline(&app, &space_id, &added.id, &added.kind);
+		let lost = || lost_with_deadline(&app, &space_id, &added.id);
 		app.stores.chats.create_chat("Prepare", Some("study"), Some(&space_id), Some(added.id.as_ref()), &[]).unwrap();
 		assert_eq!(lost(), LostWithDeadline::default(), "only a homework lesson works on the deadline's problems");
 		app.stores.chats.create_chat("Work on it", Some("homework"), Some(&space_id), Some(added.id.as_ref()), &[]).unwrap();
@@ -422,6 +423,45 @@ mod tests {
 		let removed_mocks = remove_deadline_now(&app, &space_id, &added.id).unwrap();
 		assert_eq!(removed_mocks, 0);
 		assert!(read_deadline_detail(&app, &added.id).unwrap().is_none());
+
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn the_mocks_of_a_deadline_changed_to_homework_are_still_told_of() {
+		let root = scratch_dir("mocks-kind");
+		let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		let exam = parse_space_deadline(&add_space_deadline(&app, &space_id, &json!({ "kind": "exam", "name": "Midterm", "date": "2026-12-20" })).unwrap());
+		let mock = json!({ "id": "mock_00000001", "deadlineId": exam.id.as_ref(), "n": 1, "createdAt": "2026-11-01T10:00:00.000Z", "format": { "questions": 5 } });
+		app.stores.mocks.write_mock(&space_id, &mock).unwrap();
+
+		update_deadline_now(&app, &space_id, &exam.id, &json!({ "kind": "homework" })).unwrap();
+		assert_eq!(lost_with_deadline(&app, &space_id, &exam.id).mocks, 1);
+		assert_eq!(remove_deadline_now(&app, &space_id, &exam.id).unwrap(), 1, "the removal takes the mock along");
+
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn saving_the_edit_dialog_keeps_the_files_linked_while_it_was_open() {
+		let root = scratch_dir("dialog-files");
+		let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		let ids: Vec<String> = ["a.md", "b.md", "c.md", "d.md"]
+			.iter()
+			.map(|name| gs_services::spaces::add_copied_file(&app, &space_id, name, format!("# Notes {name}\n").as_bytes()).unwrap()["id"].str_or_empty().to_owned())
+			.collect();
+		let saved = parse_space_deadline(&add_space_deadline(&app, &space_id, &json!({ "kind": "exam", "name": "Midterm", "date": "2026-12-20", "fileIds": [ids[0].as_str(), ids[1].as_str()] })).unwrap());
+
+		// The learner unticks the first file and ticks the third; the teacher links the fourth meanwhile.
+		let mut draft = draft_from(&saved);
+		draft.file_ids = vec![ids[1].clone().into(), ids[2].clone().into()];
+		update_deadline_now(&app, &space_id, &saved.id, &json!({ "fileIds": [ids[0].as_str(), ids[1].as_str(), ids[3].as_str()] })).unwrap();
+
+		let after = update_deadline_now(&app, &space_id, &saved.id, &update_body_json(&saved, &draft)).unwrap();
+		let held: Vec<&str> = after.file_ids.iter().map(SharedString::as_ref).collect();
+		assert_eq!(held, [ids[1].as_str(), ids[3].as_str(), ids[2].as_str()]);
 
 		let _ = std::fs::remove_dir_all(&root);
 	}

@@ -1,12 +1,14 @@
-//! What a linked folder scan leaves out when the folder holds the learner's Obsidian vault: the
-//! notes folders godspeed writes in, and the notes it wrote. Their facts come from the lessons, so
-//! reading them again would count each idea twice. A note the learner took over or handed to
-//! godspeed with `godspeed: keep` is still read. The notes godspeed wrote are left out by their key
-//! too, so they stay out when the learner unlinks the vault or picks another one.
+//! What a linked folder scan leaves out. When the folder holds the learner's Obsidian vault, these
+//! are the notes folders godspeed writes in, and the notes it wrote. Their facts come from the
+//! lessons, so reading them again would count each idea twice. A note the learner took over or
+//! handed to godspeed with `godspeed: keep` is still read. The notes godspeed wrote are left out by
+//! their key too, so they stay out when the learner unlinks the vault or picks another one. When it
+//! holds the godspeed folder, the app's data or the whole home folder, the folders in `never_read`
+//! are left out too.
 
 use std::collections::HashSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gs_base::fsx;
 use gs_core::contracts::space::extension_of;
@@ -17,13 +19,32 @@ use gs_files::walk::Skip;
 use gs_json::Json;
 
 use crate::App;
+use crate::app::agent_folder::shortcuts_dir;
 use crate::vault::may_be_learners;
 
 /// The skip lists for the linked folder at `root`.
-pub(crate) fn vault_skip(app: &App, root: &Path) -> Skip {
+pub(super) fn scan_skip(app: &App, root: &Path) -> Skip {
 	let settings = app.stores.settings.read_settings().ok().flatten();
-	let Some(vault) = resolve_vault(settings.as_ref()).0 else { return Skip::default() };
-	skip_in(root, Path::new(&vault), &app.stores.vault_notes.read())
+	let mut skip = match resolve_vault(settings.as_ref()).0 {
+		Some(vault) => skip_in(root, Path::new(&vault), &app.stores.vault_notes.read()),
+		None => Skip::default(),
+	};
+	skip.dirs.extend(never_read(app).iter().filter_map(|dir| really_under(root, dir)));
+	skip
+}
+
+/// The folders no scan reads. A shortcut can be a hard link on Windows, and the data folder holds
+/// the spaces' own copies: a scan that took either for a new file of the learner's would give it
+/// the copied file's entry and delete the copy. Windows' AppData holds the files of other programs.
+fn never_read(app: &App) -> [PathBuf; 3] {
+	[shortcuts_dir(app), app.paths.data.clone(), app.paths.home.join("AppData")]
+}
+
+/// `under` for the places on disk, so a `root` reached through a link, or written in other letter
+/// case, still matches. The paths are compared as written when one can't be looked up.
+fn really_under(root: &Path, path: &Path) -> Option<String> {
+	let real = fsx::real_path(root).zip(fsx::real_path(path));
+	real.and_then(|(root, path)| under(&root, &path)).or_else(|| under(root, path))
 }
 
 /// `path` as a POSIX-style path under `root`, None when it is not inside it.
@@ -152,6 +173,19 @@ mod tests {
 		write(&root, &note, "the learner took the key out");
 		assert_eq!(new_notes("1:1"), HashSet::from([note.clone()]), "an unchanged file is not read again");
 		assert!(new_notes("2:2").is_empty());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn godspeeds_own_folders_are_skipped_in_a_home_folder_reached_through_a_link() {
+		let root = scratch_dir("scan-skip-link");
+		let app = test_app(&root);
+		for dir in [shortcuts_dir(&app), root.join("home/AppData")] {
+			std::fs::create_dir_all(dir).unwrap();
+		}
+		let alias = root.join("alias");
+		std::os::unix::fs::symlink(root.join("home"), &alias).unwrap();
+		assert_eq!(scan_skip(&app, &alias).dirs, ["godspeed/spaces".to_owned(), "AppData".to_owned()].into());
 	}
 
 	#[test]

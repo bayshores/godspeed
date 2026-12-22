@@ -129,7 +129,7 @@ fn peek(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	assert!(sidebar_shown(cx, window), "the pointer resting at the left edge did not peek the sidebar");
 }
 
-/// Opens the linked file's menu in the peeking sidebar and gives where its Rename row is drawn.
+/// Opens the linked file's menu in the sidebar and gives where its Rename row is drawn.
 fn open_file_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Point<Pixels> {
 	let row = drawn(cx, window, ctl("sidebar", &format!("file-{LINKED}"))).expect("the sidebar shows the linked file");
 	rest_pointer(cx, window, row.center(), 300);
@@ -194,6 +194,27 @@ fn a_rename_left_in_the_peeking_sidebar_ends_as_it_goes() {
 	peek(&mut cx, window);
 	assert!(drawn(&mut cx, window, ctl("sidebar", "rename-save")).is_none(), "the next peek still shows the rename field");
 	assert!(drawn(&mut cx, window, ctl("sidebar", &format!("file-{LINKED}"))).is_some(), "the next peek does not show the file's row");
+}
+
+/// A name half changed in the sidebar beside the page ends as the window leaves the space's pages,
+/// so the way back shows the file's row again.
+#[test]
+fn a_rename_left_in_the_sidebar_ends_as_the_window_leaves_the_space() {
+	let now = clock::now_ms();
+	let page = Place::Space { id: PROB.into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| with_a_linked_file(now), page.clone());
+	settle(&mut cx, window);
+	show_sidebar(&mut cx, window);
+	open_file_menu(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.click(ctl("menu", &format!("file-rename-{LINKED}")), cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(drawn(&mut cx, window, ctl("sidebar", "rename-save")).is_some(), "Rename did not put the field in the row");
+	for place in [Place::Settings, page] {
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+		settle(&mut cx, window);
+	}
+	assert!(drawn(&mut cx, window, ctl("sidebar", "rename-save")).is_none(), "the space's page came back with the rename field still open");
+	assert!(drawn(&mut cx, window, ctl("sidebar", &format!("file-{LINKED}"))).is_some(), "the space's page came back without the file's row");
 }
 
 /// Every chat and file row is one line, whatever its name's length.

@@ -15,12 +15,14 @@ use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Global, Hsla, MouseButto
 use super::keys::{Key, KeyKind};
 use super::pixel;
 use super::words::{Role, Words};
-use super::{ctl, popup, reg, title_strip};
+use super::{ctl, focus, popup, reg, title_strip};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 
 const LAYER: usize = 10;
+/// The key context around every open dialog. A busy dialog has none of its own.
+const HOLDS_KEYS: &str = "OpenDialog";
 
 /// Tracks whether the active screen renders the app's top bar (false on Onboarding and standalone
 /// windows without a frame, where dialogs fall back to centered placement).
@@ -422,7 +424,7 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 			}
 		}))
 		.when(strip_h > px(0.), |el| el.child(title_strip::strip(strip_h, true)));
-	Dialog::new(cx)
+	let dialog = Dialog::new(cx)
 		.focus_handle(open.keys.clone())
 		.accessibility_label(label)
 		.close_on_escape(closable)
@@ -435,6 +437,16 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 			if !opened && closable {
 				close(window, cx);
 			}
-		})
-		.into_any_element()
+		});
+	host(dialog)
+}
+
+/// `dialog` as the page draws it, so `has_keys` knows it.
+pub(crate) fn host(dialog: Dialog) -> AnyElement {
+	div().absolute().key_context(HOLDS_KEYS).child(dialog).into_any_element()
+}
+
+/// Whether an open dialog, busy or not, has the keys: the page behind it then holds still.
+pub(crate) fn has_keys(window: &Window, cx: &App) -> bool {
+	focus::inside(HOLDS_KEYS, window, cx)
 }

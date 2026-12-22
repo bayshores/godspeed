@@ -3,9 +3,11 @@
 //! each module keeps one clear job.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
+use gs_base::tasks;
 use gs_core::messages::native_messages::{active_problem_of, user_facing_text_of};
 use gs_core::messages::role::Role;
 use gs_json::Json;
@@ -14,23 +16,41 @@ use gs_services::spaces::citations::cited_page;
 use gs_services::turns::lesson_problems::{problems_view, stays_with_deadline};
 use gs_services::turns::test_watch::{TestShown, test_shown};
 use gs_services::vault::lesson_vault_notes;
+use image::{ImageFormat, Rgb, RgbImage};
 
 use super::JsonExt as _;
 use super::files_ops::notes_folder;
+use crate::derive::lesson_dock::PageBox;
 use crate::derive::lesson_layout::{SheetPart, step_sheets};
 use crate::derive::test_runs::TestWords;
 use crate::records::lesson::LessonPlan;
 
-/// A PDF page crop attached to an open homework problem.
+/// The piece of a PDF that an open problem is printed on.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ProblemPiece {
 	pub(crate) file_id: SharedString,
-	pub(crate) page: u32,
-	pub(crate) crop: [f64; 4],
-	pub(crate) aspect: f32,
-	/// Decoded PNG bytes once loaded from `cited_page` (or supplied by a fixture).
+	/// The stretch of each page it is on, in order, at least one.
+	pub(crate) parts: Vec<PageBox>,
+	/// Where it starts on its first page, when that page is shown whole.
+	pub(crate) mark: Option<PageBox>,
+	/// The PNG of its parts under each other, once loaded (or supplied by a fixture).
 	pub(crate) bytes: Option<Arc<[u8]>>,
 	pub(crate) caption: SharedString,
+}
+
+impl ProblemPiece {
+	/// Its places on the file's pages: each part, with the mark in place of a page shown whole.
+	pub(crate) fn places(&self) -> Vec<PageBox> {
+		self.mark.iter().chain(self.parts.iter().skip(usize::from(self.mark.is_some()))).cloned().collect()
+	}
+
+	/// The mark as fractions of the picture, where the first page has the other parts under it.
+	pub(crate) fn mark_on_picture(&self) -> Option<PageBox> {
+		let mark = self.mark.as_ref()?;
+		let height = |part: &PageBox| part.h / part.aspect;
+		let share = height(self.parts.first()?) / self.parts.iter().map(height).sum::<f32>();
+		Some(PageBox { y: mark.y * share, h: mark.h * share, ..mark.clone() })
+	}
 }
 
 /// Optional choices attached to an open problem (drawn under the problem on the same plate).
@@ -190,20 +210,26 @@ pub(crate) fn extract_open_problem(raw: &Json, test: Option<TestShown>) -> Optio
 
 fn parse_problem_piece(piece: &Json) -> Option<ProblemPiece> {
 	let file_id = piece["fileId"].opt_shared()?;
-	let first = piece["parts"].items().first()?;
-	let page = first["page"].as_f64().filter(|n| *n >= 1.0)? as u32;
-	let crop_arr = first["crop"].items();
-	if crop_arr.len() != 4 {
-		return None;
-	}
-	let crop = [
-		crop_arr[0].as_f64().unwrap_or(0.0),
-		crop_arr[1].as_f64().unwrap_or(0.0),
-		crop_arr[2].as_f64().unwrap_or(1.0),
-		crop_arr[3].as_f64().unwrap_or(1.0),
-	];
-	let aspect = first["aspect"].as_f64().filter(|a| *a > 0.05).unwrap_or(1.6) as f32;
-	Some(ProblemPiece { file_id, page, crop, aspect, bytes: None, caption: SharedString::from(format!("Page {page}")) })
+	let parts = piece["parts"].items().iter().map(parse_piece_part).collect::<Option<Vec<_>>>()?;
+	let (first, last) = (parts.first()?, parts.last()?);
+	let caption = if first.page == last.page { format!("Page {}", first.page) } else { format!("Pages {} to {}", first.page, last.page) };
+	// The mark is in fractions of the whole page, so it fits a picture of the whole page only.
+	let whole = [first.x, first.y, first.w, first.h] == [0.0, 0.0, 1.0, 1.0];
+	let mark = if whole { parse_piece_mark(&piece["mark"], first) } else { None };
+	Some(ProblemPiece { file_id, mark, parts, bytes: None, caption: SharedString::from(caption) })
+}
+
+fn parse_piece_part(part: &Json) -> Option<PageBox> {
+	let page = part["page"].as_f64().filter(|n| *n >= 1.0)? as usize;
+	let sides: Vec<f32> = part["crop"].items().iter().filter_map(|side| side.as_f64()).map(|side| side as f32).collect();
+	let &[left, top, right, bottom] = sides.as_slice() else { return None };
+	let aspect = part["aspect"].as_f64().filter(|a| *a > 0.05).unwrap_or(1.6) as f32;
+	Some(PageBox { page, aspect, x: left, y: top, w: (right - left).max(0.0), h: (bottom - top).max(0.0) })
+}
+
+fn parse_piece_mark(mark: &Json, first: &PageBox) -> Option<PageBox> {
+	let side = |name: &str| mark[name].as_f64().map(|side| side as f32);
+	Some(PageBox { x: side("x")?, y: side("y")?, w: side("width")?, h: side("height")?, ..first.clone() })
 }
 
 fn parse_problem_choices(args: &Json) -> Option<ProblemChoices> {
@@ -240,13 +266,42 @@ fn drawn_figure(call_id: &str, svg: &str) -> VisualFigure {
 	VisualFigure { tool_call_id: SharedString::from(call_id.to_owned()), svg: SharedString::from(svg.to_owned()), failed: None }
 }
 
-/// Fetches rendered PNG bytes for `piece` from `gs_services::spaces::citations::cited_page`.
+/// Fetches the picture of each part of `piece` from `gs_services::spaces::citations::cited_page`
+/// and joins them into one PNG.
 pub(crate) async fn fetch_problem_piece_png(app: &Arc<gs_services::App>, piece: &ProblemPiece) -> Result<Arc<[u8]>, String> {
-	let crop = format!("{},{},{},{}", piece.crop[0], piece.crop[1], piece.crop[2], piece.crop[3]);
-	let page = piece.page.to_string();
-	let query = PieceQuery { crop: Some(&crop), w: Some("960"), ink: None };
-	let png = cited_page(app, &piece.file_id, &page, query).await.map_err(|err| format!("{err:?}"))?;
-	Ok(Arc::from(png.as_slice()))
+	// Each picture is as wide as asked, whatever it shows, so all parts share their outer sides:
+	// their letters are then one size.
+	let left = piece.parts.iter().map(|part| part.x).fold(1.0, f32::min);
+	let right = piece.parts.iter().map(|part| part.x + part.w).fold(0.0, f32::max).min(1.0);
+	let mut pictures = Vec::with_capacity(piece.parts.len());
+	for part in &piece.parts {
+		let crop = format!("{left},{},{right},{}", part.y, (part.y + part.h).min(1.0));
+		let page = part.page.to_string();
+		let query = PieceQuery { crop: Some(&crop), w: Some("960"), ink: None };
+		pictures.push(cited_page(app, &piece.file_id, &page, query).await.map_err(|err| format!("{err:?}"))?);
+	}
+	if let [only] = pictures.as_slice() {
+		return Ok(Arc::from(only.as_slice()));
+	}
+	tasks::spawn_blocking("join problem pages", move || under_each_other(&pictures)).await.map_err(|err| format!("joining the problem's pages stopped: {err}"))?
+}
+
+/// The pictures as one PNG on white paper, each right under the one before it.
+fn under_each_other(pictures: &[Arc<Vec<u8>>]) -> Result<Arc<[u8]>, String> {
+	let mut pages = Vec::with_capacity(pictures.len());
+	for png in pictures {
+		pages.push(image::load_from_memory(png).map_err(|err| format!("a page of the problem could not be read: {err}"))?.to_rgb8());
+	}
+	let width = pages.iter().map(|page| page.width()).max().unwrap_or(1);
+	let mut sheet = RgbImage::from_pixel(width, pages.iter().map(|page| page.height()).sum(), Rgb([255; 3]));
+	let mut top = 0;
+	for page in &pages {
+		image::imageops::replace(&mut sheet, page, 0, top);
+		top += i64::from(page.height());
+	}
+	let mut png = Vec::new();
+	sheet.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).map_err(|err| format!("the problem's pages could not be joined: {err}"))?;
+	Ok(Arc::from(png))
 }
 
 /// Reads end-of-lesson vault notes and destination status for `chat_id`.
@@ -403,8 +458,50 @@ mod tests {
 		assert_eq!(open.choices.as_ref().map(|c| c.labels.len()), Some(2));
 		let piece = open.piece.expect("piece");
 		assert_eq!(piece.file_id.as_ref(), "f_hw1");
-		assert_eq!(piece.page, 2);
+		assert_eq!((piece.parts.len(), piece.parts[0].page, piece.caption.as_ref()), (1, 2, "Page 2"));
 		assert_eq!(open.figure.map(|f| f.svg.to_string()).as_deref(), Some("<svg width=\"10\" height=\"10\"></svg>"));
+	}
+
+	#[test]
+	fn a_problem_on_two_pages_keeps_both() {
+		let piece = parse_problem_piece(&json!({ "fileId": "f_hw1", "parts": [
+			{ "page": 1, "crop": [0.1, 0.75, 0.9, 1], "aspect": 0.8 },
+			{ "page": 2, "crop": [0.1, 0, 0.9, 0.25], "aspect": 0.8 },
+		] }))
+		.expect("piece");
+		assert_eq!(piece.places().iter().map(|part| (part.page, part.y, part.h)).collect::<Vec<_>>(), [(1, 0.75, 0.25), (2, 0.0, 0.25)]);
+		assert_eq!((piece.caption.as_ref(), piece.mark), ("Pages 1 to 2", None));
+	}
+
+	#[test]
+	fn a_page_shown_whole_keeps_its_mark() {
+		let part = |page: u32, crop: Json| json!({ "page": page, "crop": crop, "aspect": 0.8 });
+		let mark = json!({ "page": 3, "x": 0.1, "y": 0.5, "width": 0.3, "height": 0.02 });
+		let read = |parts: Json| parse_problem_piece(&json!({ "fileId": "f_hw1", "parts": parts, "mark": mark })).expect("piece");
+
+		let whole = read(json!([part(3, json!([0, 0, 1, 1]))]));
+		assert_eq!(whole.places(), [PageBox { page: 3, aspect: 0.8, x: 0.1, y: 0.5, w: 0.3, h: 0.02 }], "the mark's place, not the whole page");
+		assert_eq!(whole.mark_on_picture(), whole.mark);
+
+		let runs_on = read(json!([part(3, json!([0, 0, 1, 1])), part(4, json!([0, 0, 1, 1]))]));
+		assert_eq!(runs_on.places().iter().map(|place| (place.page, place.y)).collect::<Vec<_>>(), [(3, 0.5), (4, 0.0)]);
+		let drawn = runs_on.mark_on_picture().expect("mark");
+		assert_eq!((drawn.x, drawn.y, drawn.w, drawn.h), (0.1, 0.25, 0.3, 0.01), "the first page is the upper half of the picture");
+
+		assert_eq!(read(json!([part(3, json!([0.1, 0.2, 0.9, 0.6]))])).mark, None, "a cut shows its problem alone");
+	}
+
+	#[test]
+	fn the_pages_of_a_problem_are_joined_under_each_other_on_white() {
+		let png = |width: u32, height: u32| {
+			let mut bytes = Vec::new();
+			RgbImage::from_pixel(width, height, Rgb([20; 3])).write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png).unwrap();
+			Arc::new(bytes)
+		};
+		let joined = image::load_from_memory(&under_each_other(&[png(6, 4), png(5, 3)]).unwrap()).unwrap().to_rgb8();
+		assert_eq!(joined.dimensions(), (6, 7));
+		assert_eq!((joined.get_pixel(4, 6).0, joined.get_pixel(5, 6).0), ([20; 3], [255; 3]));
+		assert!(under_each_other(&[png(6, 4), Arc::new(vec![1, 2, 3])]).is_err(), "a page that can't be read is no picture");
 	}
 
 	#[test]

@@ -53,7 +53,7 @@ pub(super) fn long_chat_record() -> LessonRecord {
 	LessonRecord { items, ..plain_chat_record(CHAT_ID, "Bayes' rule, round after round", Some(SPACE), false) }
 }
 
-fn answered_choice(tool_call_id: &str) -> AnsweredRecord {
+pub(super) fn answered_choice(tool_call_id: &str) -> AnsweredRecord {
 	AnsweredRecord {
 		tool_call_id: SharedString::from(tool_call_id.to_owned()),
 		question: choice_question().question,

@@ -2,7 +2,7 @@
 //! code languages, running local examples, starting/pausing/resuming/ending/removing mocks, and
 //! opening a graded question in a review lesson.
 
-use gpui_kit::{Context, SharedString, Window};
+use gpui_kit::{Context, SharedString, Window, px};
 use gs_base::clock;
 use gs_core::mocks::mock::{MockLanguage, MockState};
 use gs_json::Json;
@@ -15,6 +15,7 @@ use crate::bridge;
 use crate::derive::mock::{next_question, starter_code};
 use crate::frame::{Frame, keep_later};
 use crate::kit::dialog::Open;
+use crate::motion::scroll;
 use crate::view_state::MOCK_LANGUAGE_KEY;
 use crate::records::deadlines_page::delete_mock_now;
 use crate::records::mock::{RunOutcomeRecord, change_mock_now, run_mock_examples_now};
@@ -120,6 +121,7 @@ impl MockPage {
 		self.opened_at_ms = clock::now_ms();
 		self.confirm_start_over = false;
 		self.queue_current_inputs();
+		scroll::place(&self.page_scroll, px(0.));
 		cx.notify();
 	}
 

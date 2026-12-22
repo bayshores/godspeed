@@ -549,6 +549,8 @@ impl LessonPage {
 				self.set_written_text(String::new());
 			}
 			self.waits = next_waits;
+			// Find leaves out the card of the check in turn, so another turn changes its count.
+			self.refresh_find(cx);
 			self.waits_changed = (!first_load).then_some(shows);
 			if !first_load {
 				self.let_go_of_view();

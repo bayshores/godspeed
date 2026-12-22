@@ -26,6 +26,7 @@ use crate::pages::lesson_next::NextKey;
 use crate::derive::lesson_box::BoxAction;
 use crate::reading::TeacherText;
 use crate::derive::lesson::Verdict;
+use crate::derive::lesson_dock::PageBox;
 use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_sheets::{EndNotesData, NoteKind, OpenProblem, ProblemChoices, ProblemPiece, VaultNoteCard, VisualFigure};
 
@@ -54,9 +55,8 @@ fn printed_homework_problem() -> OpenProblem {
 		part: Some(SharedString::from("a")),
 		piece: Some(ProblemPiece {
 			file_id: SharedString::from("f_sheet1"),
-			page: 12,
-			crop: [0.0, 0.0, 1.0, 1.0],
-			aspect: 1200.0 / 640.0,
+			parts: vec![PageBox { page: 12, aspect: 1200.0 / 640.0, x: 0.0, y: 0.0, w: 1.0, h: 1.0 }],
+			mark: None,
 			bytes: Some(Arc::from(PAGE_BYTES)),
 			caption: SharedString::from("Week 6 slides.pdf, p. 12"),
 		}),

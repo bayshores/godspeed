@@ -320,22 +320,19 @@ impl AgentEnv {
 		if held && !has_all(&vars) && self.refresh().await { self.vars().await } else { vars }
 	}
 
-	/// A program on the agent's PATH, then in `~/.local/bin` and Homebrew's folders on Unix, or
-	/// `%USERPROFILE%\.local\bin` on Windows. On Windows an npm install is a `.cmd` shim, which
+	/// A program on the agent's PATH, then in `~/.local/bin` and Homebrew's folders on Unix, or the
+	/// folders of `win_extra_bin_dirs` on Windows. On Windows an npm install is a `.cmd` shim, which
 	/// only cmd can run, so the program it runs is returned instead.
 	pub async fn find(&self, name: &str) -> Option<PathBuf> {
-		let vars = self.vars().await;
-		let path = env_value(&vars, "PATH");
-		if !cfg!(windows) {
-			let extras = extra_bin_dirs(&vars);
-			let refs: Vec<&str> = extras.iter().map(String::as_str).collect();
-			return find_in(name, path.as_deref(), &refs, &|_| true);
-		}
-		let extras = win_extra_bin_dirs(&vars);
-		let refs: Vec<&str> = extras.iter().map(String::as_str).collect();
-		// npm also writes an extensionless shell script beside its shims, which Windows cannot run.
-		let exe = |file: &Path| file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
-		find_in(name, path.as_deref(), &refs, &exe).or_else(|| find_in(&format!("{name}.cmd"), path.as_deref(), &refs, &|_| true).and_then(|shim| shim_program(&shim)))
+		let file = command_file(name, &self.vars().await, std::env::consts::OS)?;
+		let shim = file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"));
+		if shim { shim_program(&file) } else { Some(file) }
+	}
+
+	/// Whether `Launch::shell` can run `name`. The `npm.cmd` that comes with Node.js is no shim, so
+	/// `find` has no program to give for it, yet cmd runs it.
+	pub(crate) async fn has_command(&self, name: &str) -> bool {
+		command_file(name, &self.vars().await, std::env::consts::OS).is_some()
 	}
 
 	/// The agent's own program, or the words that say it is not on this computer.
@@ -410,6 +407,19 @@ fn command(launch: &Launch, vars: &[(OsString, OsString)], stdin: Stdio) -> Comm
 	command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
 	hide_window(&mut command);
 	command
+}
+
+/// The file a command line on `os` runs for `name`: on Windows an `.exe`, else a `.cmd` file.
+fn command_file(name: &str, vars: &[(OsString, OsString)], os: &str) -> Option<PathBuf> {
+	let path = env_value(vars, "PATH");
+	let extras = if os == "windows" { win_extra_bin_dirs(vars) } else { extra_bin_dirs(vars) };
+	let refs: Vec<&str> = extras.iter().map(String::as_str).collect();
+	if os != "windows" {
+		return find_in(name, path.as_deref(), &refs, &|_| true);
+	}
+	// npm also writes an extensionless shell script beside its shims, which Windows cannot run.
+	let exe = |file: &Path| file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+	find_in(name, path.as_deref(), &refs, &exe).or_else(|| find_in(&format!("{name}.cmd"), path.as_deref(), &refs, &|_| true))
 }
 
 /// The program an npm `.cmd` shim runs. npm's cmd-shim names it last, as `"%dp0%\<path>"`, a
@@ -636,6 +646,30 @@ mod tests {
 		assert_eq!(shim_target(native, dir), Some(dir.join("node_modules").join("@anthropic-ai").join("claude-code").join("bin").join("claude.exe")));
 		assert_eq!(shim_target(script, dir), Some(dir.join("node_modules").join("@openai").join("codex").join("bin").join("codex.js")), "the program, not the Node it may run with");
 		assert_eq!(shim_target("@echo off\r\nclaude %*\r\n", dir), None);
+	}
+
+	#[tokio::test]
+	async fn the_npm_that_comes_with_node_is_a_command_though_it_is_no_shim() {
+		let dir = std::env::temp_dir().join(format!("gs-runtime-node-npm-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let add = |name: &str, text: &str| {
+			let file = dir.join(name);
+			gs_base::fsx::write_text_atomic(&file, text).unwrap();
+			#[cfg(unix)]
+			std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+			file
+		};
+		let path = vars(&[("PATH", dir.to_str().unwrap())]);
+		add("npm", "#!/usr/bin/env bash\n");
+		assert_eq!(command_file("npm", &path, "windows"), None, "Windows cannot run the shell script beside it");
+		let npm = add(
+			"npm.cmd",
+			"@ECHO OFF\r\nSETLOCAL\r\nSET \"NODE_EXE=%~dp0\\node.exe\"\r\nSET \"NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js\"\r\n\"%NODE_EXE%\" \"%NPM_CLI_JS%\" %*\r\n",
+		);
+		assert_eq!(command_file("npm", &path, "windows"), Some(npm.clone()));
+		assert_eq!(shim_program(&npm), None, "it names no program to start by itself");
+		assert!(AgentEnv::fixed(path).has_command("npm").await);
+		std::fs::remove_dir_all(dir).unwrap();
 	}
 
 	#[cfg(unix)]

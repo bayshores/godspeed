@@ -209,7 +209,8 @@ fn words_of(raw: &str, before: Option<&str>) -> Vec<Json> {
 	let mut words: Vec<Json> = Vec::new();
 	for line in raw.lines() {
 		let Ok(entry) = gs_json::parse(line) else { continue };
-		if entry["isSidechain"].truthy() || entry["isMeta"].truthy() {
+		// A compact's summary retells messages that are already earlier in this file.
+		if entry["isSidechain"].truthy() || entry["isMeta"].truthy() || entry["isCompactSummary"].truthy() {
 			continue;
 		}
 		if before.is_some_and(|before| entry["timestamp"].as_str().is_some_and(|at| at >= before)) {
@@ -221,7 +222,7 @@ fn words_of(raw: &str, before: Option<&str>) -> Vec<Json> {
 			_ => continue,
 		};
 		let text = text_of(&entry["message"]["content"]);
-		if text.is_empty() || (role == "user" && is_command_echo(&text)) {
+		if text.is_empty() || (role == "user" && is_claude_codes_own(&text)) {
 			continue;
 		}
 		// The agent's text comes in pieces, one entry each: one reply is one block.
@@ -251,9 +252,11 @@ fn text_of(content: &Json) -> String {
 	}
 }
 
-/// What Claude Code writes in the learner's name for a slash command or its output.
-fn is_command_echo(text: &str) -> bool {
-	["<command-name>", "<command-message>", "<local-command-", "<system-reminder>"].iter().any(|tag| text.starts_with(tag))
+/// What Claude Code writes in the learner's name: a slash command, its output, or the line for a
+/// reply the learner stopped.
+fn is_claude_codes_own(text: &str) -> bool {
+	["[Request interrupted by user]", "[Request interrupted by user for tool use]"].contains(&text)
+		|| ["<command-name>", "<command-message>", "<local-command-", "<system-reminder>"].iter().any(|tag| text.starts_with(tag))
 }
 
 #[cfg(test)]
@@ -391,6 +394,22 @@ mod tests {
 			json!({ "role": "assistant", "text": "Let me look.\n\nHW7 on Friday.", "timestamp": at("2026-11-01T10:00:03.000Z") }),
 		]);
 		assert_eq!(words_of(&raw, None).len(), 3);
+	}
+
+	#[test]
+	fn a_stopped_reply_s_line_and_a_compact_s_summary_are_not_the_learner_s_words() {
+		let stopped = |line: &str, at: &str| json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": line }] }, "timestamp": at });
+		let quoted = "Why did it say [Request interrupted by user]?";
+		let lines = [
+			typed("Prove the limit.", "2026-11-01T10:00:00.000Z"),
+			stopped("[Request interrupted by user]", "2026-11-01T10:00:01.000Z"),
+			stopped("[Request interrupted by user for tool use]", "2026-11-01T10:00:02.000Z"),
+			json!({ "type": "user", "isCompactSummary": true, "isVisibleInTranscriptOnly": true, "message": { "role": "user", "content": "This session is being continued from a previous conversation." }, "timestamp": "2026-11-01T10:00:03.000Z" }),
+			typed(quoted, "2026-11-01T10:00:04.000Z"),
+		];
+		let raw = lines.iter().map(gs_json::stringify).collect::<Vec<_>>().join("\n");
+		let words = words_of(&raw, None);
+		assert_eq!(words.iter().map(|word| word["text"].str_or_empty()).collect::<Vec<_>>(), ["Prove the limit.", quoted]);
 	}
 
 	#[test]

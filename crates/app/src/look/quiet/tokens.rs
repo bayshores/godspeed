@@ -134,6 +134,10 @@ pub(crate) fn black(alpha: f32) -> Hsla {
 /// The least contrast words keep straight on the page as seen, at its lightest.
 pub(crate) const WORDS_FLOOR: f64 = 2.8;
 
+/// The least contrast a mark or a meter that carries meaning keeps against what is under it
+/// (WCAG 1.4.11).
+pub(crate) const MARKS_FLOOR: f64 = 3.;
+
 /// The words of the space colored `color` over the page `page` as seen: `words`, with the quiet
 /// tiers lifted just enough to keep `WORDS_FLOOR` where the darkness is too light for 0.7, and
 /// never past full words. A tier that already keeps it is left exactly as `words` gives it.

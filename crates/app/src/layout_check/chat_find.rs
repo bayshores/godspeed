@@ -13,7 +13,7 @@ use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, Focusable as _, Headl
 use gs_base::clock;
 
 use super::hover_contrast::PANEL_WORDS_FLOOR;
-use super::lesson_fixture::{CHAT_ID, SPACE, plain_chat_record};
+use super::lesson_fixture::{CHAT_ID, SPACE, answered_choice, choice_question, plain_chat_record};
 use super::lesson_views::{load_arrival, play_for, type_in};
 use super::pixels::contrast_span;
 use super::reach::click_in_sight;
@@ -29,7 +29,7 @@ use crate::look::ActiveLook as _;
 use crate::look::derive_theme::luminance;
 use crate::pages::Place;
 use crate::pages::lesson::{AnsweredBlock, Block, LessonPage};
-use crate::records::lesson::{LessonLoad, LessonRecord};
+use crate::records::lesson::{LessonLoad, LessonRecord, PendingQuestion};
 use crate::records::lesson_items::{AnsweredRecord, RecordItem};
 
 /// Where the learner's message sits in the chat, by its block.
@@ -226,6 +226,28 @@ fn find_counts_again_when_the_record_brings_a_message() {
 	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(load(vec![learner, teacher]), cx)));
 	settle(&mut cx, window);
 	assert_eq!(places(&mut cx), Some(vec![(0, 0), (1, 0)]), "Find did not count the message the record brought, by its block");
+}
+
+/// The check in turn is drawn below the chat, so Find leaves it out. Once it is answered and the
+/// record brings its card, Find counts the card's words with the others.
+#[test]
+fn find_counts_the_card_of_a_check_once_it_is_answered() {
+	const ASKED: &str = "Does a zebra crossing have a base rate?";
+	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	let teacher = RecordItem::Teacher("The zebra test is rare, and so is the disease.".into());
+	let mut asked = load(vec![teacher.clone()]);
+	if let Some(record) = &mut asked.record {
+		record.pending = Some(PendingQuestion { tool_call_id: "q_zebra".into(), question: ASKED.into(), ..choice_question() });
+	}
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(asked, cx)));
+	settle(&mut cx, window);
+	find(&mut cx, window, &page, "zebra");
+	assert_eq!(found(&mut cx, &page), (vec![(0, 0)], Some((0, 0))), "Find did not find only the teacher's zebra");
+	let card = RecordItem::Answered(AnsweredRecord { question: ASKED.into(), ..answered_choice("q_zebra") });
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(load(vec![teacher, card]), cx)));
+	settle(&mut cx, window);
+	assert_eq!(found(&mut cx, &page), (vec![(0, 0), (1, 0)], Some((0, 0))), "Find did not count the card of the check just answered");
 }
 
 /// Opens the chat's Find and types `word` into its field.

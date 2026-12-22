@@ -6,13 +6,14 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, ScrollEvent, ScrollHandle, TestSupportExt as _, Window, div, img, px, relative};
+use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, ScrollEvent, ScrollHandle, TestSupportExt as _, Window, div, img, px};
 
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox, ProblemPlace, dock_first_width, dock_max_width, dock_width, document_choices, page_aspects, page_at};
 use crate::frame::Frame;
 use crate::kit::choice::{ChoiceOption, SelectSpec, select_on_page};
 use crate::kit::glass;
 use crate::kit::keys;
+use crate::kit::lesson::figure::problem_outline;
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::pane::{PaneBounds, PaneEdge, PaneSpec, resizable_pane};
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
@@ -179,23 +180,8 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 		let page_num = idx + 1;
 		let key = (shown.id.clone(), page_num);
 		let picture = cached.get(&key).and_then(|bytes| inked_image(bytes, printed, cx));
-		let boxes: Vec<&PageBox> = active_boxes.iter().filter(|b| b.page == page_num).collect();
 		let tokens = &cx.look().tokens;
-		let overlays = boxes.into_iter().map(|b| {
-			let x = b.x.clamp(0.0, 1.0);
-			let y = b.y.clamp(0.0, 1.0);
-			let w = b.w.clamp(0.0, 1.0 - x);
-			let h = b.h.clamp(0.0, 1.0 - y);
-			div()
-				.absolute()
-				.left(relative(x))
-				.top(relative(y))
-				.w(relative(w))
-				.h(relative(h))
-				.border_2()
-				.border_color(accent)
-				.rounded(tokens.radius.mark_key)
-		});
+		let overlays = active_boxes.iter().filter(|b| b.page == page_num).map(|b| problem_outline(b, accent, cx));
 		let page_el = if let Some(picture) = picture {
 			let natural = picture.size(0);
 			let page_aspect = if natural.width.0 > 0 && natural.height.0 > 0 {

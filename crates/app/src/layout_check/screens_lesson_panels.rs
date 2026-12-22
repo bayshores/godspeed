@@ -13,7 +13,7 @@ use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, file_mark};
 use super::lesson_views::load_arrival;
 use super::reach::{click_in_sight, show_open_problem};
 use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, settle, tab_to, views};
-use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument};
+use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox};
 use crate::headless;
 use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::{ctl, reg};
@@ -198,9 +198,8 @@ fn check_inline_rename_and_more_dialogs() {
 					part: None,
 					piece: Some(ProblemPiece {
 						file_id: SharedString::from("f_slides"),
-						page: 1,
-						crop: [0.05, 0.1, 0.95, 0.45],
-						aspect: 1200. / 640.,
+						parts: vec![PageBox { page: 1, aspect: 1200. / 640., x: 0.05, y: 0.1, w: 0.9, h: 0.35 }],
+						mark: None,
 						bytes: Some(Arc::from(PAGE_BYTES)),
 						caption: SharedString::from("Page 1"),
 					}),
@@ -368,7 +367,7 @@ fn portrait_hw_fixture() -> (Arc<[u8]>, Arc<[u8]>) {
 
 	// Portrait US Letter page (612x792) with crisp dark problem bars at y=[0.28..0.48], x=[0.08..0.92]
 	// and a cropped PNG of just that band (514x158, aspect ~3.25) carrying the whole page's aspect
-	// in `ProblemPiece::aspect` (matching what `gs-pdf` sends).
+	// in its `PageBox` (matching what `gs-pdf` sends).
 	let mut full_page = RgbaImage::from_pixel(612, 792, Rgba([255, 255, 255, 255]));
 	for y in 222..380 {
 		for x in 49..563 {
@@ -410,9 +409,8 @@ fn homework_pdf_problem_beside_the_doc_panel_renders_cleanly() {
 		part: None,
 		piece: Some(ProblemPiece {
 			file_id: SharedString::from("f_hw_portrait"),
-			page: 1,
-			crop: [49.0 / 612.0, 222.0 / 792.0, 563.0 / 612.0, 380.0 / 792.0],
-			aspect: 612.0 / 792.0,
+			parts: vec![PageBox { page: 1, aspect: 612.0 / 792.0, x: 49.0 / 612.0, y: 222.0 / 792.0, w: 514.0 / 612.0, h: 158.0 / 792.0 }],
+			mark: None,
 			bytes: Some(crop_arc.clone()),
 			caption: SharedString::from("Page 1"),
 		}),
@@ -479,6 +477,53 @@ fn homework_pdf_problem_beside_the_doc_panel_renders_cleanly() {
 	assert!((page_ratio - 792.0 / 612.0).abs() < 0.08, "doc-panel:page-1 shrank out of portrait aspect (ratio {page_ratio:.2}, bounds {doc_page1:?})");
 	let open_breaches = check_problem_shown(&mut cx_d, win_d, crate::look::compose::Width::of(px(880.)));
 	assert!(open_breaches.is_empty(), "open problem + doc panel breaches:\n{}", open_breaches.join("\n"));
+}
+
+/// The page is blank where the mark lies, so a change there is the outline itself.
+#[test]
+fn a_problem_shown_as_its_whole_page_is_outlined_where_it_starts() {
+	let (full_page, _) = portrait_hw_fixture();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	let on_page = |x: f32, y: f32, w: f32, h: f32| PageBox { page: 1, aspect: 612.0 / 792.0, x, y, w, h };
+	let mut shown = |mark: Option<PageBox>| {
+		let problem = OpenProblem {
+			tool_call_id: SharedString::from("p_whole"),
+			number: Some(SharedString::from("1")),
+			statement: SharedString::from("Problem 1 statement."),
+			part: None,
+			piece: Some(ProblemPiece {
+				file_id: SharedString::from("f_hw_portrait"),
+				parts: vec![on_page(0., 0., 1., 1.)],
+				mark,
+				bytes: Some(full_page.clone()),
+				caption: SharedString::from("Page 1"),
+			}),
+			choices: None,
+			figure: None,
+			test: None,
+		};
+		cx.update(|cx| {
+			page.update(cx, |page, cx| {
+				page.set_fixture_waits(Waits::Nothing(None), cx);
+				page.set_fixture_open_problem(Some(problem), cx);
+			});
+		});
+		settle(&mut cx, window);
+		let picture = cx.update_window(window, |_, window, _| window.find(reg("lesson:problem-piece-image")).bounds()).unwrap();
+		(headless::capture(&mut cx, window), picture)
+	};
+	let (bare, _) = shown(None);
+	let (marked, picture) = shown(Some(on_page(0.1, 0.05, 0.8, 0.1)));
+	// How many pixels the mark changes in the two points around a place of the page.
+	let changed = |x: f32, y: f32| {
+		let at = point(picture.left() + picture.size.width * x, picture.top() + picture.size.height * y);
+		let tone = *bare.image.get_pixel((f32::from(at.x) * bare.scale) as u32, (f32::from(at.y) * bare.scale) as u32);
+		headless::differing(&marked, Bounds::new(at, size(px(2.), px(2.))), tone, 24)
+	};
+	assert!(changed(0.5, 0.05) > 0, "no outline at the mark's top edge: {picture:?}");
+	assert_eq!(changed(0.5, 0.1), 0, "the mark is an outline, so the words in it stay clear");
+	assert_eq!(changed(0.5, 0.2), 0, "the outline reaches past the mark");
 }
 
 #[test]

@@ -23,6 +23,7 @@ use crate::derive::mock::{CodeFn, MockExample, ResultVerdict, SavedAnswer};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
+use crate::motion::scroll;
 use crate::os::menus::CloseWindow;
 use crate::pages::Place;
 use crate::pages::mock::MockPage;
@@ -216,6 +217,37 @@ pub(super) fn mock_screens() -> Vec<Screen> {
 		Screen { name: "mock-results", place: mock_place(), data: with_data, prepare: prepare_results, animating: false, lesson: false },
 		Screen { name: "mock-failed", place: mock_place(), data: with_data, prepare: prepare_failed, animating: false, lesson: false },
 	]
+}
+
+/// The next question, and the results after the last one, open at their top though the learner had
+/// scrolled down to the keys under the answer.
+#[test]
+fn the_next_question_and_the_results_open_at_their_top() {
+	let (mut cx, window, frame) = open_in(size(px(1100.), px(420.)), with_data, mock_place());
+	let mut running = base_view(MockState::Running);
+	running.mock.answers.remove("q2");
+	set_mock_fixture(&mut cx, &frame, running, 0, Vec::new(), true);
+	settle(&mut cx, window);
+	let page = cx.update(|cx| frame.read(cx).mock().clone());
+	let view = cx.update(|cx| page.read(cx).page_scroll.clone());
+	let scroll_down = |cx: &mut HeadlessAppContext| {
+		scroll::place(&view, view.max_offset().y);
+		settle(cx, window);
+		assert!(view.offset().y < px(-50.), "the page is too short to scroll down: {:?}", view.offset().y);
+	};
+
+	scroll_down(&mut cx);
+	cx.update(|cx| page.update(cx, MockPage::next_question));
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| page.read(cx).at), 1);
+	assert!(view.max_offset().y > px(50.), "the next question is too short to scroll");
+	assert_eq!(view.offset().y, px(0.), "the next question opens scrolled down");
+
+	scroll_down(&mut cx);
+	set_mock_fixture(&mut cx, &frame, base_view(MockState::Graded), 0, Vec::new(), true);
+	settle(&mut cx, window);
+	assert!(view.max_offset().y > px(50.), "the results are too short to scroll");
+	assert_eq!(view.offset().y, px(0.), "the results open scrolled down");
 }
 
 /// The scratch services with a fake agent that answers the review chat.

@@ -180,10 +180,10 @@ impl LessonPage {
 				let body = move |height, window: &mut Window, cx: &mut App| enlarged_figure((&svg, accent, &view), height, window, cx).unwrap_or_else(|| div().into_any_element());
 				Some(focus_over(open, shows, room_h, body, close, window, cx))
 			}
-			Enlarged::Page(bytes) => {
-				let (bytes, printed) = (bytes.clone(), self.printed);
+			Enlarged::Page(bytes, mark) => {
+				let (bytes, mark, printed) = (bytes.clone(), mark.clone(), self.printed);
 				let shows = Shows { name: "page-focus", title: "Problem page".into() };
-				let body = move |height, window: &mut Window, cx: &mut App| enlarged_page((&bytes, printed, &view), height, window, cx).unwrap_or_else(|| div().into_any_element());
+				let body = move |height, window: &mut Window, cx: &mut App| enlarged_page((&bytes, printed, mark.as_ref(), &view), height, window, cx).unwrap_or_else(|| div().into_any_element());
 				Some(focus_over(open, shows, room_h, body, close, window, cx))
 			}
 			// Each is drawn by its own look: the plan's map and the problem read the page.

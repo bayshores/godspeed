@@ -22,7 +22,9 @@ use crate::motion::{self, Travel};
 
 /// The inline HTML a mark becomes on its way into the Markdown view, which parses it as one node.
 const TAG: &str = "<lh-cite n=\"";
-const TAG_END: &str = "\"/>";
+/// The tag's end, with an empty comment after it: a tag alone on its line would start a block of
+/// HTML, which draws no mark and shows the lines under it as raw text.
+const TAG_END: &str = "\"/><!---->";
 /// Relative font size of superscript web citation numbers (`0.7em`).
 pub(crate) const CITE_FONT_SCALE: f32 = 0.7;
 /// The white a web citation number takes under the pointer.
@@ -231,7 +233,7 @@ impl MarkdownPlugin for SourceMarks {
 
 	fn parse(&self, node: &markdown_ast::Node, _: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
 		let markdown_ast::Node::Html(html) = node else { return None };
-		let number: usize = html.value.strip_prefix(TAG)?.strip_suffix(TAG_END)?.parse().ok()?;
+		let number: usize = html.value.strip_prefix(TAG)?.strip_suffix("\"/>")?.parse().ok()?;
 		let shown = format!("[{number}]");
 		Some(MarkdownNode::new("source-mark", number).text(shown.clone()).markdown(shown))
 	}

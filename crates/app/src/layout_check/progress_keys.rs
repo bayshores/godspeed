@@ -17,6 +17,7 @@ use super::reach::click_in_sight;
 use super::{HEIGHT, WIDE, open, settle, sidebar_shown, views};
 use crate::frame::Frame;
 use crate::headless;
+use crate::kit::keymap::Back;
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
@@ -182,6 +183,21 @@ fn a_chat_pressed_in_the_sidebar_over_a_narrow_page_opens_and_closes_the_sidebar
 	settle(&mut cx, window);
 	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "a chat in the sidebar did not open");
 	assert!(!sidebar_shown(&mut cx, window), "picking a chat did not close the sidebar over the page");
+}
+
+#[test]
+fn back_closes_the_sidebar_over_a_narrow_page() {
+	let (mut cx, window, frame) = open(NARROW, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	for key in ["secondary-g", "secondary-b"] {
+		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(&mut cx, window);
+	}
+	assert!(sidebar_shown(&mut cx, window), "the sidebar did not open over the Graph");
+	cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(Back), cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(place(&mut cx, &frame), progress(FULL), "Back did not go to the space's page");
+	assert!(!sidebar_shown(&mut cx, window), "Back left the sidebar over the page");
 }
 
 /// The Files head in the sidebar holds its Add files key with room above and below it, on a space

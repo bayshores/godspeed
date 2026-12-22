@@ -45,14 +45,15 @@ fn short_text(raw: &Json, field: &str, max: usize) -> Checked {
 }
 
 /// A path inside the plugin's folder, written with `/`: no `..`, `.`, hidden or empty parts, no
-/// drive or root, and not in the data folder.
+/// drive or root, and not in the data folder, however its letters are cased: macOS and Windows
+/// take `Data` and `data` for one folder.
 pub(crate) fn is_inside_path(path: &str) -> bool {
 	!path.is_empty()
 		&& path.len() <= PATH_MAX
 		&& !path.contains(['\\', ':', '\0'])
 		&& !path.chars().any(char::is_control)
 		&& path.split('/').all(|part| !part.is_empty() && !part.starts_with('.'))
-		&& path.split('/').next() != Some(DATA_FOLDER)
+		&& !path.split('/').next().is_some_and(|first| first.eq_ignore_ascii_case(DATA_FOLDER))
 }
 
 /// A bare host name like `api.memegen.link`: lowercase, at least two labels, no IP address,
@@ -344,7 +345,7 @@ mod tests {
 	#[test]
 	fn inside_paths() {
 		assert!(is_inside_path("index.html") && is_inside_path("dist/a/b.js"));
-		for bad in ["", "/a", "a//b", "a/../b", "./a", "a/.git/x", "data", "data/x.json", "a\\b", "c:x", "a\0b", "a\nb"] {
+		for bad in ["", "/a", "a//b", "a/../b", "./a", "a/.git/x", "data", "data/x.json", "Data/x.json", "DATA/x.json", "a\\b", "c:x", "a\0b", "a\nb"] {
 			assert!(!is_inside_path(bad), "{bad:?}");
 		}
 	}

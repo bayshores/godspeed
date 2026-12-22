@@ -68,7 +68,7 @@ impl Runtime {
 			},
 			(None, FolderAgent::Codex) => {
 				let brew = !cfg!(windows) && env.find("brew").await.is_some();
-				match codex_install_way(brew, env.find("npm").await.is_some()) {
+				match codex_install_way(brew, env.has_command("npm").await) {
 					Ok(command) => command,
 					Err(missing) => return Ok(missing),
 				}

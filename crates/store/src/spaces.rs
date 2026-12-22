@@ -389,7 +389,8 @@ impl SpaceStore {
 	}
 
 	/// Changes one deadline; `time`, `source`, `assignmentFileId` and `aboutFileId` set to `null`
-	/// are cleared, `done: true` stamps `doneAt` and `done: false` removes it.
+	/// are cleared, `done: true` stamps `doneAt` and `done: false` removes it. `addFileIds` and
+	/// `removeFileIds` change only the covered files they name.
 	pub fn update_deadline(&self, id: &str, deadline_id: &str, patch: &Json) -> Result<Json, SpaceError> {
 		self.mutate_space(id, true, |record| {
 			let next = apply_update_deadline(record, deadline_id, patch, &time::iso_now())?;

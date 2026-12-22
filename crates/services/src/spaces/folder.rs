@@ -22,7 +22,7 @@ use gs_files::walk::{SkippedFiles, walk_linked_folder};
 use gs_json::{Json, Obj, json};
 
 use super::space_card::space_file_path;
-use super::vault_skip::{godspeeds_new_notes, vault_skip};
+use super::vault_skip::{godspeeds_new_notes, scan_skip};
 use super::files::{drop_file, file_in, import_running, mutate_files, new_file_id};
 use super::pipeline::enqueue_file;
 use super::state::SeenFile;
@@ -200,7 +200,7 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) 
 	}
 	let Some(space) = app.stores.spaces.get_space(space_id) else { return };
 	let Some(root) = scanned_folder(&space) else { return };
-	let skip = vault_skip(app, Path::new(root));
+	let skip = scan_skip(app, Path::new(root));
 	let walked = std::fs::metadata(root).and_then(|meta| {
 		if !meta.is_dir() {
 			return Err(io::Error::other("not a folder"));
@@ -765,6 +765,25 @@ mod tests {
 			crate::vault::change_vault(&app, &json!({ "path": path })).unwrap();
 			assert_eq!(paths_after_a_scan(&app, &id), ["Handed.md", "Loose.md", "Mine.md"], "another vault: {another}");
 		}
+	}
+
+	#[tokio::test]
+	async fn a_scan_never_takes_a_shortcut_or_a_spaces_own_copy_for_a_new_file() {
+		let root = scratch_dir("scan-own-folders");
+		let app = test_app(&root);
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let copy = app.stores.spaces.files_dir(&id).unwrap().join("f_copy").join("week1.md");
+		// The shortcut is a plain file, which is how a scan sees a hard link on Windows.
+		let shortcut = crate::app::agent_folder::shortcuts_dir(&app).join("Algebra").join("week1.md");
+		let (programs, learners) = (root.join("home/AppData/Local/week1.md"), root.join("home/Notes/AppData/week2.md"));
+		for file in [&copy, &shortcut, &programs, &learners] {
+			std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+			fsx::write_text_atomic(file, "# Week 1\n\nSets and functions.\n").unwrap();
+		}
+		let copied = json!({ "id": "f_copy", "origin": "copied", "name": "week1.md", "path": "f_copy/week1.md", "kind": "study", "contentFp": "x", "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" });
+		app.stores.spaces.save_files(&id, vec![copied], &[]).unwrap();
+		app.stores.spaces.update_space(&id, &json!({ "linkedFolder": root.to_string_lossy() })).unwrap();
+		assert_eq!(paths_after_a_scan(&app, &id), ["f_copy/week1.md", "home/Notes/AppData/week2.md"]);
 	}
 
 	#[test]

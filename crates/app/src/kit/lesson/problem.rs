@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, ImageSource, Pixels, Sh
 use gs_core::session::question_core::choice_letter;
 
 use super::choice_keys::{row_focuses, row_keys};
-use super::figure::visual_figure;
+use super::figure::{problem_outline, visual_figure};
 use super::figure_image::picture_on;
 use super::focus::{Shows, focus_over};
 use crate::derive::lesson::{WARM_UP, is_warm_up};
@@ -72,7 +72,7 @@ impl ProblemSeen {
 pub(crate) fn problem_card(page: &Entity<LessonPage>, accent: Hsla, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let seen = ProblemSeen::of(page.read(cx))?;
 	let title = Words::new(seen.title(), Role::Section, cx.look().tokens.text.one).named("ow-right", "problem-head");
-	let head = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(title).children(part_tag(&seen, accent, cx)).child(div().flex_1()).children(printed_keys(page, &seen, cx));
+	let head = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(title).children(part_tag(&seen, accent, cx)).child(div().flex_1()).children(printed_keys(page, &seen, accent, cx));
 	let content = problem_content(page, &seen, accent, window, cx);
 	Some(sheet(cx).id(reg("ow-right:problem")).w_full().p(px(16.)).gap(px(12.)).flex().flex_col().child(head).child(content).test_support().into_any_element())
 }
@@ -90,7 +90,7 @@ pub(crate) fn problem_over(page: &Entity<LessonPage>, accent: Hsla, room_h: Pixe
 	let close = move |window: &mut Window, cx: &mut App| this.update(cx, |page, cx| page.close_enlarged(window, cx));
 	let page = page.clone();
 	let body = move |height: Pixels, window: &mut Window, cx: &mut App| {
-		let keys = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(part_tag(&seen, accent, cx)).child(div().flex_1()).children(printed_keys(&page, &seen, cx));
+		let keys = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(part_tag(&seen, accent, cx)).child(div().flex_1()).children(printed_keys(&page, &seen, accent, cx));
 		let content = v_flex().w_full().gap(px(12.)).child(keys).child(problem_content(&page, &seen, accent, window, cx));
 		let scroller = div().id(reg("scroll:lesson:problem")).w_full().h(height).overflow_y_scroll().track_scroll(&scroll).child(content).test_support();
 		with_edge_fades(scroller, &scroll, cx.look().tokens.glass.panel.fill).into_any_element()
@@ -110,12 +110,14 @@ fn part_tag(seen: &ProblemSeen, accent: Hsla, cx: &App) -> Option<AnyElement> {
 }
 
 /// "As printed" and "Enlarge" for a problem shown as its printed page.
-fn printed_keys(page: &Entity<LessonPage>, seen: &ProblemSeen, cx: &App) -> Vec<AnyElement> {
-	let Some(bytes) = seen.problem.piece.as_ref().and_then(|p| p.bytes.clone()) else { return Vec::new() };
+fn printed_keys(page: &Entity<LessonPage>, seen: &ProblemSeen, accent: Hsla, cx: &App) -> Vec<AnyElement> {
+	let Some(piece) = &seen.problem.piece else { return Vec::new() };
+	let Some(bytes) = piece.bytes.clone() else { return Vec::new() };
+	let mark = piece.mark_on_picture().map(|at| (at, accent));
 	let tone = cx.look().tokens.text.two;
 	let (toggle_page, enlarge_page) = (page.clone(), page.clone());
 	let as_printed = figure_key("lesson", "piece-printed", IconName::File, "As printed", tone).on(seen.printed).on_click(move |_, _, cx| toggle_page.update(cx, LessonPage::toggle_printed));
-	let enlarge = figure_key("lesson", "piece-enlarge", IconName::Maximize, "Enlarge", tone).on_click(move |_, window, cx| enlarge_page.update(cx, |page, cx| page.enlarge(Enlarged::Page(bytes.clone()), window, cx)));
+	let enlarge = figure_key("lesson", "piece-enlarge", IconName::Maximize, "Enlarge", tone).on_click(move |_, window, cx| enlarge_page.update(cx, |page, cx| page.enlarge(Enlarged::Page(bytes.clone(), mark.clone()), window, cx)));
 	vec![as_printed.into_any_element(), enlarge.into_any_element()]
 }
 
@@ -176,17 +178,27 @@ fn problem_body(problem: &OpenProblem, printed: bool, column: TextColumn<'_>, cx
 		// Size the box to the cropped piece's own pixels, not the whole page's aspect, so
 		// `ObjectFit::Contain` does not center a wide strip below a narrow strip's viewport.
 		let natural = picture.size(0);
-		let aspect = if natural.width.0 > 0 && natural.height.0 > 0 {
-			(natural.width.0 as f32 / natural.height.0 as f32).clamp(0.25, 16.0)
-		} else {
-			piece.aspect.clamp(0.4, 3.0)
-		};
+		// A problem on four pages is about five times as tall as it is wide.
+		let aspect = (natural.width.0 as f32 / natural.height.0.max(1) as f32).clamp(0.05, 16.0);
+		let outline = piece.mark_on_picture().map(|at| problem_outline(&at, column.accent, cx));
 		return v_flex()
 			.id(reg("lesson:problem-piece"))
 			.w_full()
 			.flex_none()
 			.gap(px(8.))
-			.child(div().id(reg("lesson:problem-piece-image")).w_full().flex_none().aspect_ratio(aspect).rounded(tokens.radius.row).overflow_hidden().child(img(ImageSource::Render(picture)).size_full()).test_support())
+			.child(
+				div()
+					.id(reg("lesson:problem-piece-image"))
+					.relative()
+					.w_full()
+					.flex_none()
+					.aspect_ratio(aspect)
+					.rounded(tokens.radius.row)
+					.overflow_hidden()
+					.child(img(ImageSource::Render(picture)).size_full())
+					.children(outline)
+					.test_support(),
+			)
 			.child(Words::new(piece.caption.clone(), Role::Ui, tokens.text.three).named("lesson", "problem-piece-caption"))
 			.test_support()
 			.into_any_element();

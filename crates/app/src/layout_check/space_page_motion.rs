@@ -16,7 +16,7 @@ use super::progress_views::{FULL, ON_A_PATH, SPARSE, progress_full, two_full, tw
 use super::reach::{region_bounds, sized_up};
 use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open_in, open_whole_in, reach_tab, settle, tab_to};
 use crate::headless;
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, popup, reg, teacher_sheet};
 use crate::look::compose::Width;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
@@ -616,6 +616,61 @@ fn under_992_study_from_another_page_arrives_with_no_file_over_the_page() {
 			.unwrap();
 		let shown = focused(&mut cx, window);
 		assert!(in_composer && shown.as_ref().is_some_and(|path| path.contains(&reg("progress:panel"))), "Study from {away:?} did not leave the focus in the composer on the page: {shown:?}");
+	}
+}
+
+/// Find's key opens the sidebar, which leaves the page too narrow for the file beside it. The keys
+/// stay in Find as the file starts to cover the page, and go to the file once Esc leaves the field.
+#[test]
+fn find_keeps_the_keys_as_its_sidebar_makes_the_open_file_cover_the_page() {
+	let (mut cx, window, frame) = open_whole_in(size(px(1280.), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	open_first_file(&mut cx, &frame);
+	settle(&mut cx, window);
+	let covering = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).progress().read(cx).file_covering());
+	assert!(pane_left(&mut cx, window).is_some() && !covering(&mut cx), "the open file does not stand beside the page at 1280");
+	let press = |cx: &mut HeadlessAppContext, key: &str| {
+		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(cx, window);
+	};
+	press(&mut cx, "secondary-f");
+	assert!(covering(&mut cx), "the sidebar left the open file beside the page, so this check proves nothing");
+	cx.update_window(window, |_, window, cx| window.input("rome", cx)).unwrap();
+	let find = |cx: &mut HeadlessAppContext| {
+		cx.update_window(window, |_, window, cx| {
+			let find = frame.read(cx).progress().read(cx).find.read(cx);
+			(find.value().to_string(), find.focus_handle(cx).is_focused(window))
+		})
+		.unwrap()
+	};
+	assert_eq!(find(&mut cx), ("rome".to_owned(), true), "the open file took the keys from Find");
+	press(&mut cx, "escape");
+	assert!(!find(&mut cx).1 && pane_left(&mut cx, window).is_some(), "the first Esc did not leave Find alone");
+	press(&mut cx, "escape");
+	assert!(pane_left(&mut cx, window).is_none(), "the second Esc did not close the open file");
+}
+
+/// The teacher's sheet stays open with the keys while the window goes to a page its open file
+/// covers. Esc closes the sheet, and the next one the file.
+#[test]
+fn the_teachers_sheet_stays_open_as_a_page_covered_by_its_file_arrives() {
+	let page = Place::Space { id: FULL.into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open_whole_in(size(px(720.), px(900.)), |_| progress_full(clock::now_ms()), page.clone());
+	settle(&mut cx, window);
+	open_first_file(&mut cx, &frame);
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Settings, cx)));
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, cx| popup::open(teacher_sheet::SHEET, window, cx)).unwrap(), "the teacher's sheet did not open");
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |f, cx| f.go(page, cx)));
+	settle(&mut cx, window);
+	let sheet_open = |cx: &mut HeadlessAppContext| cx.update(|cx| popup::is_open(teacher_sheet::SHEET, cx));
+	assert!(sheet_open(&mut cx) && pane_left(&mut cx, window).is_some(), "the page's open file closed the teacher's sheet as it arrived");
+	for (closed, file) in [("the sheet alone", true), ("the open file", false)] {
+		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+		settle(&mut cx, window);
+		assert!(!sheet_open(&mut cx) && pane_left(&mut cx, window).is_some() == file, "Esc did not close {closed}");
 	}
 }
 

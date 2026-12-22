@@ -62,6 +62,11 @@ impl SpaceFileTools {
 		self.renaming.as_ref().map(|(id, _)| id)
 	}
 
+	/// The space of the file being renamed.
+	pub(crate) fn renaming_in(&self) -> Option<&SharedString> {
+		self.renaming.as_ref().map(|(_, file)| &file.space)
+	}
+
 	pub(crate) fn copy_name(&self, name: String, cx: &mut App) {
 		copy_with_notice(&self.frame, name, "Copied name".into(), cx);
 	}

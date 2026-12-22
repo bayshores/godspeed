@@ -91,14 +91,6 @@ pub(crate) fn draft_problem(d: &DeadlineDraft) -> Option<&'static str> {
 	None
 }
 
-fn same_id_set(a: &[SharedString], b: &[SharedString]) -> bool {
-	if a.len() != b.len() {
-		return false;
-	}
-	let set: HashSet<&str> = a.iter().map(SharedString::as_ref).collect();
-	b.iter().all(|id| set.contains(id.as_ref()))
-}
-
 /// Minimal diff JSON payload for `update_space_deadline` (empty object when unchanged).
 pub(crate) fn update_body_json(saved: &SpaceDeadlineRecord, d: &DeadlineDraft) -> Json {
 	let mut obj = Obj::new();
@@ -120,8 +112,12 @@ pub(crate) fn update_body_json(saved: &SpaceDeadlineRecord, d: &DeadlineDraft) -
 			obj.insert("time", d.time.as_str());
 		}
 	}
-	if !same_id_set(&d.file_ids, &saved.file_ids) {
-		obj.insert("fileIds", d.file_ids.iter().map(|id| id.as_ref()).collect::<Vec<_>>());
+	// Only the ticks the learner changed: the teacher may have linked files since the dialog opened.
+	for (key, ids, others) in [("addFileIds", &d.file_ids, &saved.file_ids), ("removeFileIds", &saved.file_ids, &d.file_ids)] {
+		let changed: Vec<&str> = ids.iter().filter(|id| !others.contains(id)).map(SharedString::as_ref).collect();
+		if !changed.is_empty() {
+			obj.insert(key, changed);
+		}
 	}
 	if d.done != saved.done {
 		obj.insert("done", d.done);
@@ -326,6 +322,11 @@ mod tests {
 		assert_eq!(patch["name"].as_str(), Some("Midterm 1 Revised"));
 		assert_eq!(patch["done"].as_bool(), Some(true));
 		assert!(patch.get("date").is_none());
+		assert!(patch.get("addFileIds").is_none() && patch.get("removeFileIds").is_none());
+
+		let mut edit = draft_from(&saved);
+		edit.file_ids = vec!["f2".into()];
+		assert_eq!(gs_json::stringify(&update_body_json(&saved, &edit)), r#"{"addFileIds":["f2"],"removeFileIds":["f1"]}"#);
 	}
 
 	#[test]

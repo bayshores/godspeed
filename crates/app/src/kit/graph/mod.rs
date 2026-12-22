@@ -23,7 +23,7 @@ use crate::derive::graph_layout::StarTone;
 use crate::kit::outline_text::fill_path;
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::ensure_contrast;
-use crate::look::quiet::WORDS_FLOOR;
+use crate::look::quiet::{MARKS_FLOOR, WORDS_FLOOR};
 use crate::look::tokens::TextTiers;
 use crate::records::graph::{GraphFactRecord, GraphTopicRecord};
 use crate::records::space_study::Outcome;
@@ -31,14 +31,13 @@ use crate::records::space_study::Outcome;
 /// Page prefix for every `ctl:` and `reg:` test id on the Graph page.
 pub(crate) const PAGE: &str = "graph";
 
-/// Quiet color for a topic's status square.
+/// Quiet color for a topic's status square, lifted a hair over the marks' floor on the page at its
+/// lightest and on a panel.
 pub(crate) fn topic_hsla(status: TopicStatus, rate: Option<f64>, cx: &App) -> Hsla {
 	let tokens = &cx.look().tokens;
-	if status == TopicStatus::Untested {
-		tokens.text.three
-	} else {
-		ramp_step(rate).map_or(tokens.text.three, |step| tokens.status.ramp[step.min(4)])
-	}
+	let strength = ramp_step(rate).filter(|_| status != TopicStatus::Untested);
+	let quiet = strength.map_or(tokens.text.three, |step| tokens.status.ramp[step.min(4)]);
+	ensure_contrast(quiet, &[tokens.page(), tokens.panel()], MARKS_FLOOR + 0.01, tokens.page())
 }
 
 /// Quiet color for a star in the far constellation view.

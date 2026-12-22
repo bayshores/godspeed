@@ -153,7 +153,7 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 		.child(scaled(div().relative().child(img(shown.image).max_w(room.width - px(64.)).max_h(room.height - px(64.)).object_fit(ObjectFit::Contain)).child(veil), press::scale(held, cx)))
 		.test_support();
 	let picture = hold.wire(picture);
-	Some(
+	Some(dialog::host(
 		Dialog::new(cx)
 			.focus_handle(shown.open.keys())
 			.accessibility_label("Picture")
@@ -166,7 +166,6 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 				if !opened {
 					close(window, cx);
 				}
-			})
-			.into_any_element(),
-	)
+			}),
+	))
 }

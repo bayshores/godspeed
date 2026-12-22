@@ -43,7 +43,8 @@ pub struct SkippedFiles {
 }
 
 /// What a walk leaves out on top of its own rules, as POSIX-style paths relative to the root:
-/// the vault's notes folders and the notes godspeed wrote, whose facts are already in the graph.
+/// the vault's notes folders and the notes godspeed wrote, whose facts are already in the graph,
+/// and the folders that hold no files of the learner's.
 /// A path in `keep` is read anyway, even inside a skipped folder.
 #[derive(Debug, Default)]
 pub struct Skip {

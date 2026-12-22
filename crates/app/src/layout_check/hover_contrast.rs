@@ -79,13 +79,10 @@ const GREEN_INDEX: usize = 2;
 const LONG_LESSON_TITLE: &str = "Prepare for Exam 3: memory allocators, malloc implementation, coalescing, and free lists";
 /// The least contrast words keep straight on the fog or on a lit tile under the pointer, open or pressed: the fog's
 /// lightest patches are where words measure lowest (2.93 pressed at the 30% darkness).
-pub(super) use crate::look::quiet::WORDS_FLOOR;
+pub(super) use crate::look::quiet::{MARKS_FLOOR, WORDS_FLOOR};
 /// The least contrast words keep on a glass panel: a panel, a sheet, a menu, a pop-up, a dialog or a notice. They
 /// darken the fog under them, so they keep the usual 4.5 whatever the fog's lightest patch does to words laid straight on it.
 pub(super) const PANEL_WORDS_FLOOR: f64 = 4.5;
-/// The least contrast a mark or a meter that carries meaning keeps against what is under it
-/// (WCAG 1.4.11).
-pub(super) const MARKS_FLOOR: f64 = 3.;
 /// The least contrast the words of a key that cannot be pressed now keep: the key shows 45% of
 /// itself on purpose, yet must still read as a key with words.
 pub(super) const DISABLED_WORDS_FLOOR: f64 = 1.5;
