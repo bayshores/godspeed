@@ -19,7 +19,7 @@ use gs_services::turns::lessons::create_chat;
 use gs_services::workspace::{all_sessions, set_chat_model};
 
 use super::lesson_fixture;
-use super::screens_appearance::{settle_until, with_services};
+use super::screens_appearance::{settle_until, settle_until_listed, with_services};
 use super::screens_tab_row::bounds_named;
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
@@ -50,7 +50,7 @@ pub(super) fn sample_models() -> Vec<Model> {
 fn an_ask_in_a_space_closed_meanwhile_says_why() {
 	let (_scratch, app, mut cx, window, frame) = with_services();
 	let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Calculus" })).unwrap()["id"].as_str().unwrap().to_owned();
-	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(1));
+	settle_until_listed(&mut cx, window, &frame, &[&space]);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.clone().into(), page: SpacePage::Progress }, cx)));
 	settle(&mut cx, window);
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
@@ -85,7 +85,7 @@ fn an_ask_in_a_space_closed_meanwhile_says_why() {
 fn the_first_message_steps_into_its_chat_without_showing_the_overview() {
 	let (_scratch, app, mut cx, window, frame) = with_services();
 	let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Calculus" })).unwrap()["id"].as_str().unwrap().to_owned();
-	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(1));
+	settle_until_listed(&mut cx, window, &frame, &[&space]);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.clone().into(), page: SpacePage::Progress }, cx)));
 	// The page asks once its own read lands, on another thread.
 	settle_until(&mut cx, window, |cx| bounds_named(cx, window, "txt:progress:question").is_some());
@@ -652,8 +652,8 @@ fn plain_chat_shows_active_tools_and_background_helpers_at_all_widths() {
 fn a_space_closed_outside_the_window_says_so_keeps_the_words_and_undoes() {
 	let (_scratch, app, mut cx, window, frame) = with_services();
 	let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Calculus" })).unwrap()["id"].as_str().unwrap().to_owned();
-	app.stores.spaces.create_space(&gs_json::json!({ "name": "Biology" })).unwrap();
-	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(2));
+	let other = app.stores.spaces.create_space(&gs_json::json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+	settle_until_listed(&mut cx, window, &frame, &[&space, &other]);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.clone().into(), page: SpacePage::Progress }, cx)));
 	settle(&mut cx, window);
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
@@ -691,7 +691,7 @@ fn a_refusal_that_lands_after_the_window_moved_says_nothing_under_the_next_space
 	let (_scratch, app, mut cx, window, frame) = with_services();
 	let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Calculus" })).unwrap()["id"].as_str().unwrap().to_owned();
 	let other = app.stores.spaces.create_space(&gs_json::json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
-	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(2));
+	settle_until_listed(&mut cx, window, &frame, &[&space, &other]);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.clone().into(), page: SpacePage::Progress }, cx)));
 	settle(&mut cx, window);
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());

@@ -654,6 +654,17 @@ pub(super) fn settle_until(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 	}
 }
 
+/// Settles the window until its list holds every space in `ids`. A count of the spaces would not do:
+/// a window with no space open makes one itself, which may be listed before a test's own.
+pub(super) fn settle_until_listed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, ids: &[impl AsRef<str>]) {
+	settle_until(cx, window, |cx| {
+		cx.update(|cx| {
+			let listed = frame.read(cx).feed().read(cx).data().spaces.ready();
+			listed.is_some_and(|spaces| ids.iter().all(|id| spaces.iter().any(|space| *space.id == *id.as_ref())))
+		})
+	});
+}
+
 /// Two plain colors and then a darkness, picked faster than the first save lands: the file ends
 /// with the second color and the darkness, each field's newest value.
 #[test]
@@ -700,7 +711,7 @@ fn the_fogs_color_is_saved_and_kept_under_another_background() {
 fn the_background_stays_when_another_space_opens() {
 	let (_scratch, app, mut cx, window, frame) = with_services();
 	let ids: Vec<String> = [("Calculus", 2), ("Spanish", 6)].map(|(name, color)| app.stores.spaces.create_space(&gs_json::json!({ "name": name, "color": color })).unwrap()["id"].as_str().unwrap().to_owned()).into();
-	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(2));
+	settle_until_listed(&mut cx, window, &frame, &ids);
 	let seen = |cx: &mut HeadlessAppContext| cx.update(|cx| (cx.look().tokens.tint, cx.look().backdrop.clone(), cx.look().tokens.ground.page()));
 	let at_rest = |id: &str, cx: &mut HeadlessAppContext| {
 		cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::Space { id: id.to_owned().into(), page: SpacePage::Progress }, cx)));
@@ -726,7 +737,7 @@ fn quick_picks_for_different_spaces_are_all_saved() {
 
 	let (_scratch, app, mut cx, window, frame) = with_services();
 	let ids: Vec<String> = ["Calculus", "Spanish", "Physics"].map(|name| app.stores.spaces.create_space(&gs_json::json!({ "name": name })).unwrap()["id"].as_str().unwrap().to_owned()).into();
-	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(3));
+	settle_until_listed(&mut cx, window, &frame, &ids);
 	cx.update_window(window, |_, window, cx| {
 		frame.update(cx, |frame, cx| {
 			for (id, quick) in ids.iter().zip([3, 5, 7]) {
@@ -926,7 +937,7 @@ fn a_refused_space_color_names_its_space() {
 
 	let (_scratch, app, mut cx, window, frame) = with_services();
 	let ids: Vec<String> = ["Calculus", "Spanish"].map(|name| app.stores.spaces.create_space(&gs_json::json!({ "name": name })).unwrap()["id"].as_str().unwrap().to_owned()).into();
-	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(2));
+	settle_until_listed(&mut cx, window, &frame, &ids);
 	// Gone from the services, so its save is refused, while the window still lists it.
 	app.stores.spaces.delete_space(&ids[0]).unwrap();
 	cx.update_window(window, |_, window, cx| {
@@ -953,7 +964,7 @@ fn color_for_an_unopened_space_previews_and_saves_to_that_space() {
 
 	let (_scratch, app, mut cx, window, frame) = with_services();
 	let ids: Vec<String> = ["Calculus", "Spanish"].map(|name| app.stores.spaces.create_space(&gs_json::json!({ "name": name })).unwrap()["id"].as_str().unwrap().to_owned()).into();
-	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(2));
+	settle_until_listed(&mut cx, window, &frame, &ids);
 	cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::Space { id: ids[0].clone().into(), page: SpacePage::Progress }, cx)));
 	let tint = |cx: &mut HeadlessAppContext| cx.update(|cx| cx.look().tokens.tint);
 	let calm = |cx: &mut HeadlessAppContext| {
