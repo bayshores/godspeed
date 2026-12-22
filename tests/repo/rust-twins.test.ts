@@ -74,3 +74,19 @@ describe("the looks sweep's list script", () => {
 		assert.deepEqual(strings(read("scripts/looks-sweep-list.mjs"), "TEXT_SIZE_PASSES"), [...strings(sweep, "SMALLEST"), ...strings(sweep, "LARGEST")]);
 	});
 });
+
+describe("the look a plugin's page gets", () => {
+	it("holds every variable the plugin docs name, and no other", () => {
+		const look = read("docs/plugins/host-tools.md").split("## The look")[1] ?? "";
+		const promised: string[] = [];
+		for (const [, cell] of look.matchAll(/^\| (`--[^|]*)\|/gm)) {
+			for (const [, name] of cell!.matchAll(/`(-[^`]+)`/g)) {
+				// `-sm` in the table stands for the name before it with that ending.
+				promised.push(name!.startsWith("--") ? name! : promised.at(-1)!.replace(/-[^-]+$/, name!));
+			}
+		}
+		assert.ok(promised.includes("--border-radius-lg"), `the reader of the table is broken: ${promised}`);
+		const sent = [...read("crates/app/src/browser/plugin_look.rs").matchAll(/\("(--[a-z-]+)",/g)].map((m) => m[1]!);
+		assert.deepEqual(sent.sort(), promised.sort());
+	});
+});

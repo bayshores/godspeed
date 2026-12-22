@@ -1,5 +1,5 @@
 //! The app's colors, fonts and corners as a plugin's page gets them, under the MCP Apps variable
-//! names that `docs/plugins/host-tools.md` lists.
+//! names that `docs/plugins/host-tools.md` lists (`tests/repo/rust-twins.test.ts` compares the two).
 
 use gpui_kit::Hsla;
 use gs_base::base64;
@@ -60,39 +60,14 @@ mod tests {
 	use crate::look::derive_theme::{AppearanceSpec, contrast_ratio, derive_quiet_tokens};
 	use crate::look::ground::{Backdrop, Ground, plain};
 
-	const HOST_TOOLS: &str = include_str!("../../../../docs/plugins/host-tools.md");
-
-	/// Every variable the table of "The look" names; `-sm` there stands for the name before it with
-	/// that ending.
-	fn promised() -> Vec<String> {
-		let look = HOST_TOOLS.split("## The look").nth(1).unwrap();
-		let mut names: Vec<String> = Vec::new();
-		for row in look.lines().filter(|line| line.starts_with("| `--")) {
-			for name in row.split('|').nth(1).unwrap().split('`').filter(|part| part.starts_with('-')) {
-				let full = if name.starts_with("--") { name.to_owned() } else { format!("{}{name}", names.last().unwrap().rsplit_once('-').unwrap().0) };
-				names.push(full);
-			}
-		}
-		names
-	}
-
 	fn channels(color: &Json) -> [f64; 3] {
 		let hex = color.as_str().and_then(|c| c.strip_prefix('#')).filter(|c| c.len() == 6).unwrap_or_else(|| panic!("{color:?} is not a solid color"));
 		[0_usize, 2, 4].map(|at| f64::from(u8::from_str_radix(&hex[at..at + 2], 16).unwrap()) / 255.)
 	}
 
 	#[test]
-	fn the_page_gets_every_variable_the_docs_name_and_the_apps_font() {
+	fn the_page_gets_the_apps_font() {
 		let styles = styles(&derive_quiet_tokens(&AppearanceSpec::default()));
-		let names = promised();
-		assert!(names.iter().any(|name| name == "--border-radius-lg"), "the reader of the table is broken: {names:?}");
-		let sent: Vec<&String> = styles["variables"].as_obj().unwrap().keys().collect();
-		for name in &names {
-			assert!(sent.contains(&name), "{name} is in the docs and is not sent");
-		}
-		for name in sent {
-			assert!(names.contains(name), "{name} is sent and is not in the docs");
-		}
 		assert!(styles["variables"]["--font-sans"].str_or_empty().starts_with("\"Geist\""));
 		assert!(styles["css"]["fonts"].str_or_empty().starts_with("@font-face { font-family: \"Geist\"; src: url(data:font/ttf;base64,"));
 	}
