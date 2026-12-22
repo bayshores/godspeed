@@ -289,6 +289,7 @@ fn homework_pdf_problem_shows_its_page_over_the_chat_beside_the_document_panel()
 		part: None,
 		piece: Some(ProblemPiece {
 			file_id: SharedString::from("f_hw1"),
+			content_fp: None,
 			// Whole-page portrait aspect paired with landscape cropped bytes catches blank-crop regressions.
 			parts: vec![PageBox { page: 1, aspect: 612. / 792., x: 0.05, y: 0.1, w: 0.9, h: 0.45 }],
 			mark: None,

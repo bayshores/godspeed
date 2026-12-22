@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gs_base::config::Paths;
 use gs_base::{clock, ids, time};
 use gs_json::{Json, json};
+use gs_runtime::Usage;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
 use gs_services::app::agents::use_runtime;
@@ -152,6 +153,21 @@ async fn a_block_with_no_grouping_on_its_way_goes_as_a_job_of_its_own_at_once() 
 	queue_lesson(&f.app, &chat);
 	settle().await;
 	assert_eq!(f.jobs().len(), 1, "sent once");
+}
+
+#[tokio::test]
+async fn a_long_block_sent_on_its_own_gets_a_step_for_every_topic() {
+	let names: Vec<(String, String)> = (1..=30).map(|n| (format!("t{n}"), format!("Topic {n}"))).collect();
+	let topics: Vec<(&str, &str)> = names.iter().map(|(id, name)| (id.as_str(), name.as_str())).collect();
+	let ids: Vec<&str> = topics.iter().map(|(id, _)| *id).collect();
+	let f = Fixture::new(&topics);
+	let used = FakeStep::Usage(Usage { input: 900, cached: 700, written: 0, output: 60 });
+	let write = |id: &str| FakeStep::Tool { name: "write_vault_note".to_owned(), args: json!({ "topic_id": id, "text": format!("What {id} is."), "recall": format!("Say what {id} is?") }) };
+	f.agent.push(ids.iter().flat_map(|id| [used.clone(), write(id)]).chain([used.clone(), FakeStep::Text("Done.".to_owned())]).collect());
+	let chat = f.lesson(&ids);
+	queue_lesson(&f.app, &chat);
+	sent(&f, &chat).await;
+	assert!(f.note_file("Topic 30.md").contains("What t30 is."), "the last note is written too");
 }
 
 #[tokio::test]

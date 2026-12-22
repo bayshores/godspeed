@@ -2,8 +2,9 @@
 //! behind every space route, MCP space tool and the linked-folder scanner.
 //!
 //! spaces.ts is split by job: `lifecycle` (create, edit, delete, move a lesson), `deadlines`,
-//! `files` (add, re-kind, retry, remove), `folder` (link, unlink, scan), `pipeline` (the per-space
-//! file queue that turns files into text, facts and search passages), `text_cache` and
+//! `files` (add, re-kind, retry, remove), `folder` (link, unlink, scan), `folder_triage`
+//! (what a scan's new and gone files come to), `pipeline` (the per-space file queue that turns
+//! files into text, facts and search passages), `text_cache` and
 //! `kept_pages` (the PDF reader's pages written out as Markdown), `prep_upgrade` (the one-time
 //! upgrade of spaces saved as preps) and `old_sheets` (the one-time move of old cheat sheets into
 //! space files). Its exports are re-exported here, so callers write `spaces::add_copied_file`.
@@ -24,6 +25,7 @@ mod files;
 mod folder;
 mod folder_ops;
 mod folder_tree;
+mod folder_triage;
 mod folder_watch;
 mod kept_pages;
 mod lifecycle;

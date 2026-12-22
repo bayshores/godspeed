@@ -292,6 +292,12 @@ pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentU
 			keys: vec![RowKey::Open { label: "Open again", href: url.clone() }, RowKey::Cancel],
 		});
 		row
+	} else if h.checking && h.login.is_none() && account_fail.is_some() {
+		// The failure is the last check's, and a sign-in may have just ended: no key to sign in again
+		// until this check answers.
+		let mut row = CardRow::bare("account", "Account", RowMark::Busy);
+		row.fact = Some("Checking…".to_owned());
+		row
 	} else if let Some(f) = &account_fail {
 		let mut row = CardRow::bare("account", "Account", RowMark::None);
 		apply_account_failed(&mut row, f, h.login.as_ref());
@@ -325,12 +331,11 @@ pub(crate) fn compact_card(health: Option<&AgentHealthView>, update: Option<&Age
 	};
 	let fixes = rows.iter().find(|r| r.id == target).or_else(|| rows.first())?.clone();
 	let agent = h.agent.label();
-	let update_state = update.filter(|_| target == "version").map(|u| u.state.as_str());
 	let sentence = if fixes.signing.is_some() {
 		"Finish in your browser.".to_owned()
-	} else if update_state == Some("running") {
+	} else if target == "version" && update.is_some_and(|u| u.state == "running") {
 		updating_words(h.agent, f.problem == "notInstalled")
-	} else if update_state == Some("done") && matches!(f.problem.as_str(), "notInstalled" | "tooOld") {
+	} else if fixes.mark == RowMark::Busy {
 		format!("Checking {agent}…")
 	} else {
 		match f.problem.as_str() {
@@ -751,6 +756,26 @@ mod tests {
 		signed_out.checks[0].check = "loggedIn".to_owned();
 		signed_out.failing.as_mut().unwrap().check = "loggedIn".to_owned();
 		assert_eq!(compact_card(Some(&signed_out), Some(&update_in("running"))).unwrap().sentence, FolderAgent::Codex.not_signed_in(), "the account's sentence stays the account's");
+	}
+
+	/// A sign-in that ended well leaves the old failure shown while the new check runs, so neither
+	/// card offers to sign in again until it answers. A sign-in that failed keeps its Try again.
+	#[test]
+	fn a_failed_account_shows_as_checking_while_a_new_check_runs() {
+		let mut health = version_failed(FolderAgent::Claude, "signedOut");
+		health.checks[0].check = "loggedIn".to_owned();
+		health.failing.as_mut().unwrap().check = "loggedIn".to_owned();
+		let shown = |health: &AgentHealthView| {
+			let card = compact_card(Some(health), None).expect("compact card shown");
+			assert_eq!(card.row, card_rows(Some(health), None)[1], "both cards show the same row");
+			(card.sentence, card.row.mark, card.row.keys)
+		};
+		let signed_out = "Claude Code isn't signed in.".to_owned();
+		assert_eq!(shown(&health), (signed_out.clone(), RowMark::None, vec![RowKey::Login { label: "Sign in" }]));
+		health.checking = true;
+		assert_eq!(shown(&health), ("Checking Claude Code…".to_owned(), RowMark::Busy, Vec::new()));
+		health.login = Some(AgentLoginState::Failed { reason: "The sign-in didn't work. Try again.".to_owned() });
+		assert_eq!(shown(&health), (signed_out, RowMark::None, vec![RowKey::Login { label: "Try again" }]));
 	}
 
 	#[test]

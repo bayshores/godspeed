@@ -670,7 +670,7 @@ fn the_teachers_sheet_stays_open_as_a_page_covered_by_its_file_arrives() {
 	for (closed, file) in [("the sheet alone", true), ("the open file", false)] {
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		settle(&mut cx, window);
-		assert!(!sheet_open(&mut cx) && pane_left(&mut cx, window).is_some() == file, "Esc did not close {closed}");
+		assert_eq!((sheet_open(&mut cx), pane_left(&mut cx, window).is_some()), (false, file), "Esc did not close {closed}: is the sheet open, is the file");
 	}
 }
 

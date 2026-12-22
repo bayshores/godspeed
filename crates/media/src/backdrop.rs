@@ -16,7 +16,7 @@ use crate::resize::resize;
 /// The copy's longest side in pixels (the glass lab's); a smaller picture is not enlarged.
 const SOFT_SIDE: u32 = 960;
 /// The most pixels a chosen picture may have.
-const MAX_PIXELS: u64 = 100_000_000;
+pub const MAX_PIXELS: u64 = 100_000_000;
 /// Room to decode the largest picture allowed at 16 bits a sample.
 const MAX_DECODE_BYTES: u64 = 1024 * 1024 * 1024;
 /// The blur's sigma as a share of the copy's longest side: the glass lab's 14 at 960 pixels,

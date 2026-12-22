@@ -60,14 +60,14 @@ use crate::view_state::ViewStateStore;
 
 fn open_window(app: Arc<gs_services::App>, mode: Mode, updater: Option<UpdaterHandle>, cx: &mut App) -> Result<(AnyWindowHandle, Entity<Frame>), String> {
 	let hidden = mode != Mode::Shown;
-	let (view_state, window_bounds) = if mode == Mode::Shown {
+	let (view_state, (screen, window_bounds)) = if mode == Mode::Shown {
 		let store = ViewStateStore::load(ViewStateStore::path_in(&app.paths.data));
-		let bounds = frame_window::initial_bounds(store.state().window, cx);
+		let bounds = frame_window::initial_bounds(store.state().window.clone(), cx);
 		(store, bounds)
 	} else {
-		(ViewStateStore::in_memory(), frame_window::default_bounds(cx))
+		(ViewStateStore::in_memory(), (None, frame_window::default_bounds(cx)))
 	};
-	let options = frame_window::main_window_options(window_bounds, hidden);
+	let options = frame_window::main_window_options(screen, window_bounds, hidden);
 	let live_shown = mode == Mode::Shown;
 	gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::launch(app, view_state, live_shown, updater, window, cx)))
 		.map_err(|err| format!("cannot open the window: {err}"))

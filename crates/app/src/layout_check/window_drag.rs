@@ -85,6 +85,15 @@ fn contains_padded(bounds: Bounds<Pixels>, at: Point<Pixels>, pad: f32) -> bool 
 		&& y < f32::from(bounds.bottom()) + pad
 }
 
+/// Clicks a part of the top bar that holds no control.
+pub(super) fn press_plain_bar(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	let (bar, controls) = bar_controls(cx, window, "reg:top-bar");
+	let mut across = (0..(f32::from(bar.size.width) / 16.) as usize).map(|step| point(bar.left() + px(4. + step as f32 * 16.), bar.center().y));
+	let at = across.find(|at| !controls.iter().any(|(_, control)| contains_padded(*control, *at, 0.5))).expect("the top bar has no part without a control");
+	press_at(cx, window, at, 1, Modifiers::default());
+	release_at(cx, window, at);
+}
+
 /// Samples a dense grid across `region_id`: every non-control point (including top and bottom
 /// edges of every row, plain text crumbs, gaps and clocks) must start a window move, and every
 /// control's center must not.

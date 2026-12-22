@@ -20,7 +20,7 @@ pub const MAX_ATTACHMENTS: usize = 5;
 /// The long side of a stored picture, in pixels.
 pub const MAX_IMAGE_SIDE: u32 = 1568;
 
-const MB: u64 = 1024 * 1024;
+pub const MB: u64 = 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 20 * MB;
 const MAX_PDF_BYTES: u64 = 30 * MB;
 /// A PNG this small after resizing is likely a screenshot: PNG keeps its text sharp.

@@ -8,7 +8,8 @@ use gs_json::Json;
 use super::today_note::when_label;
 
 /// One deadline a check changed: its copy before the first change (None when the check added it)
-/// and after the last.
+/// and after the last. A deadline somebody else changed between two of the check's writes has one
+/// of these for each stretch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeadlineChange {
 	pub before: Option<Json>,

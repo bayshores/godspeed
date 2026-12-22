@@ -54,13 +54,16 @@ impl WindowMode {
 }
 
 /// The window's saved restore rectangle and mode.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SavedWindow {
 	pub(crate) mode: WindowMode,
 	pub(crate) x: f32,
 	pub(crate) y: f32,
 	pub(crate) width: f32,
 	pub(crate) height: f32,
+	/// The id of the screen the window was on, since the Mac counts the place from that screen's own
+	/// corner. `None` in a file from before screens were saved, or when the screen gave no id.
+	pub(crate) screen: Option<String>,
 }
 
 /// Unsent picks for one open question inside a lesson.
@@ -245,13 +248,16 @@ impl ViewState {
 	fn to_json(&self) -> Json {
 		let mut root = Obj::new();
 		root.insert("version", VERSION);
-		if let Some(window) = self.window {
+		if let Some(window) = &self.window {
 			let mut rect = Obj::new();
 			rect.insert("mode", window.mode.as_str());
 			rect.insert("x", f64::from(window.x));
 			rect.insert("y", f64::from(window.y));
 			rect.insert("width", f64::from(window.width));
 			rect.insert("height", f64::from(window.height));
+			if let Some(screen) = &window.screen {
+				rect.insert("screen", screen.as_str());
+			}
 			root.insert("window", Json::Obj(rect));
 		}
 		let mut panes = Obj::new();
@@ -336,7 +342,7 @@ impl ViewStateStore {
 
 	/// Updates the saved window bounds in memory and marks the store dirty for a debounced save.
 	pub(crate) fn set_window(&mut self, window: SavedWindow) -> bool {
-		if self.state.window == Some(window) {
+		if self.state.window.as_ref() == Some(&window) {
 			return false;
 		}
 		self.state.window = Some(window);
@@ -526,7 +532,8 @@ fn as_usize(value: &Json) -> Option<usize> {
 fn parse_window(value: &Json) -> Option<SavedWindow> {
 	let obj = value.as_obj()?;
 	let mode = obj.get("mode").and_then(Json::as_str).and_then(WindowMode::parse)?;
-	Some(SavedWindow { mode, x: as_finite_f32(obj.get("x")?)?, y: as_finite_f32(obj.get("y")?)?, width: as_finite_f32(obj.get("width")?)?, height: as_finite_f32(obj.get("height")?)? })
+	let screen = obj.get("screen").and_then(Json::as_str).map(str::to_owned);
+	Some(SavedWindow { mode, x: as_finite_f32(obj.get("x")?)?, y: as_finite_f32(obj.get("y")?)?, width: as_finite_f32(obj.get("width")?)?, height: as_finite_f32(obj.get("height")?)?, screen })
 }
 
 fn parse_draft(value: &Json) -> Option<LessonDraft> {
@@ -583,6 +590,7 @@ fn encode_draft(draft: &LessonDraft) -> Option<Json> {
 #[cfg(test)]
 mod tests {
 	use gs_base::ids;
+	use gs_json::json;
 
 	use super::*;
 
@@ -610,7 +618,7 @@ mod tests {
 		assert!(store.state().follow, "Follow defaults to on");
 		assert_eq!(store.state().text_size, 1.0);
 
-		store.state.window = Some(SavedWindow { mode: WindowMode::Maximized, x: 40., y: 60., width: 1440., height: 900. });
+		store.state.window = Some(SavedWindow { mode: WindowMode::Maximized, x: 40., y: 60., width: 1440., height: 900., screen: Some("screen-2".to_owned()) });
 		store.state.set_pane_width("lesson-dock", 380.);
 		store.state.set_draft(
 			"chat_active",
@@ -636,7 +644,7 @@ mod tests {
 
 		let reloaded = ViewStateStore::load(path);
 		let got = reloaded.state();
-		assert_eq!(got.window, Some(SavedWindow { mode: WindowMode::Maximized, x: 40., y: 60., width: 1440., height: 900. }));
+		assert_eq!(got.window, Some(SavedWindow { mode: WindowMode::Maximized, x: 40., y: 60., width: 1440., height: 900., screen: Some("screen-2".to_owned()) }));
 		assert_eq!(got.pane_width("lesson-dock", 260., 560.), Some(380.));
 		assert_eq!(got.pane_width("lesson-dock", 260., 340.), Some(340.), "pane width clamps to caller bounds");
 		assert!(!got.follow);
@@ -654,6 +662,13 @@ mod tests {
 			draft.questions.get("q_written"),
 			Some(&QuestionDraft { selected: Vec::new(), confidence_index: None, code: None, written: Some("P(A|B) = P(B|A)P(A)/P(B)".to_owned()) })
 		);
+	}
+
+	/// A file from before the window's screen was saved still opens the window at its size.
+	#[test]
+	fn a_saved_window_without_a_screen_loads() {
+		let window = parse_window(&json!({ "mode": "windowed", "x": 40, "y": 60, "width": 1280, "height": 820 }));
+		assert_eq!(window, Some(SavedWindow { mode: WindowMode::Windowed, x: 40., y: 60., width: 1280., height: 820., screen: None }));
 	}
 
 	#[test]

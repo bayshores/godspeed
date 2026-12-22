@@ -134,6 +134,7 @@ impl LessonPage {
 			&& let (Some(prev_piece), Some(next_piece)) = (&prev.piece, &mut next.piece)
 			&& next_piece.bytes.is_none()
 			&& prev_piece.file_id == next_piece.file_id
+			&& prev_piece.content_fp == next_piece.content_fp
 			&& prev_piece.parts == next_piece.parts
 		{
 			next_piece.bytes = prev_piece.bytes.clone();

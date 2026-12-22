@@ -9,6 +9,7 @@ use gs_core::messages::citations::{CheckedMarks, CiteMark, DroppedQuote, MARK_MA
 use gs_base::{fsx, text};
 use gs_core::contracts::space::name_of;
 use gs_core::messages::quote_find::{QuoteMiss, check_quote};
+use gs_files::fingerprint::fingerprint_file;
 use gs_json::Json;
 use gs_search::index::PassageRef;
 
@@ -109,14 +110,36 @@ pub(crate) fn passage_range(app: &App, file_id: &str, n: &str) -> Option<String>
 	passages.first().map(|p| p["range"].str_or_empty().to_owned()).filter(|range| !range.is_empty())
 }
 
+/// Where a space's PDF is on disk; None when no space has the file, or it is no PDF.
+fn pdf_on_disk(app: &App, file_id: &str) -> Option<String> {
+	let records = app.stores.spaces.list_space_records();
+	let (record, file) = find_file(&records, file_id).filter(|(_, file)| is_pdf(Path::new(name_of(file))))?;
+	space_file_path(app, record, file)
+}
+
+/// The version of the PDF at `path`, which a problem cut out of it keeps: a hash of its bytes.
+/// None when it can't be read now, which reading its pages reports; a file that is still in the
+/// cloud is not downloaded for this.
+pub(crate) async fn pdf_version(path: &Path) -> Option<String> {
+	if fsx::is_dataless_file(path) {
+		return None;
+	}
+	fingerprint_file(path).await.ok()
+}
+
+/// Whether the PDF on disk is another version than `cut_from`, so a place cut out of that one may
+/// hold other words now. False when it can't be read: then no page of it is drawn either.
+pub async fn pdf_changed(app: &App, file_id: &str, cut_from: &str) -> bool {
+	let Some(path) = pdf_on_disk(app, file_id) else { return false };
+	pdf_version(Path::new(&path)).await.is_some_and(|now| now != cut_from)
+}
+
 /// One page of a cited space PDF as a PNG, or the piece of it `piece` asks for; `page` is the
 /// address's text, read like `Number`.
 pub async fn cited_page(app: &App, file_id: &str, page: &str, piece: PieceQuery<'_>) -> Result<Arc<Vec<u8>>, ReadingError> {
 	let Some(page) = parse_page(page) else { return Err(ReadingError::Refused("page must be a whole number from 1")) };
 	let view = piece.view()?;
-	let records = app.stores.spaces.list_space_records();
-	let on_disk = find_file(&records, file_id).filter(|(_, file)| is_pdf(Path::new(name_of(file)))).and_then(|(record, file)| space_file_path(app, record, file));
-	let Some(on_disk) = on_disk else { return Err(ReadingError::Refused("No PDF for that file")) };
+	let Some(on_disk) = pdf_on_disk(app, file_id) else { return Err(ReadingError::Refused("No PDF for that file")) };
 	let meta = tokio::fs::metadata(&on_disk).await.ok().filter(std::fs::Metadata::is_file).ok_or(ReadingError::Refused("No PDF for that file"))?;
 	let (path, modified) = (Path::new(&on_disk), fsx::modified_ms(&meta));
 	match view {
@@ -309,6 +332,22 @@ mod tests {
 		assert_eq!(page(SLIDES, "1.5").await, Err(ReadingError::Refused("page must be a whole number from 1")));
 		assert_eq!(page(NOTES, "1").await, Err(ReadingError::Refused("No PDF for that file")));
 		assert_eq!(page(GONE, "1").await, Err(ReadingError::Refused("No PDF for that file")));
+	}
+
+	#[tokio::test]
+	async fn a_pdf_with_other_bytes_is_another_version() {
+		let root = scratch_dir("cites-version");
+		let app = test_app(&root);
+		make_space(&app);
+		let id = app.stores.spaces.list_space_records()[0]["id"].as_str().unwrap().to_owned();
+		let slides = app.stores.spaces.files_dir(&id).unwrap().join("slides.pdf");
+		let first = pdf_version(&slides).await.unwrap();
+		assert!(!pdf_changed(&app, SLIDES, &first).await);
+		std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../pdf/tests/fixtures/worksheet.pdf"), &slides).unwrap();
+		assert!(pdf_changed(&app, SLIDES, &first).await);
+		std::fs::remove_file(&slides).unwrap();
+		assert!(!pdf_changed(&app, SLIDES, &first).await, "a file that is gone draws no page, so nothing is said of its version");
+		assert!(!pdf_changed(&app, GONE, &first).await);
 	}
 
 	#[tokio::test]

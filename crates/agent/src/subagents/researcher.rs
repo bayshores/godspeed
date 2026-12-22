@@ -9,6 +9,8 @@ use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::{Approve, OnToolStart, RunError};
 use gs_engine::turn::tool::Tool;
 use gs_pdf::Pdf;
+use gs_runtime::Part;
+use parking_lot::Mutex;
 
 use super::job_agent::{JobAgent, Priority};
 use super::pi_run::{OnUsage, RESEARCH_BUILTIN_TOOLS, SubagentRunOptions, builtin_list, run_subagent};
@@ -71,6 +73,9 @@ const WEB_SEARCH: &str = "For each facet, search with web_search, then read the 
 /// Model calls allowed.
 const MAX_TURNS: usize = 12;
 
+/// Sent once when the researcher reached its limit, so what it read still becomes a brief.
+const LIMIT_MESSAGE: &str = "You reached your step limit. Use no more tools. Write the final brief now, in the required format, from what you already read. Put what you could not check under Gaps.";
+
 pub(crate) struct ResearcherRunOptions<'a> {
 	pub pdf: &'a Pdf,
 	/// The job's temporary folder: web_fetch_pdf downloads land here and every PDF tool is
@@ -98,7 +103,8 @@ fn research_tools(pdf: &Pdf, pdf_dir: &Path, search_key: Option<String>) -> Vec<
 	tools
 }
 
-/// Runs the researcher to the end: its last text is the brief.
+/// Runs the researcher to the end: its last text is the brief. At its limit it is asked once for the
+/// brief, since its last text is then only a remark it made on the way.
 pub(crate) async fn run_researcher_agent(agent: &dyn JobAgent, prompt: &str, opts: ResearcherRunOptions<'_>) -> Result<String, RunError> {
 	let system_prompt = instructions(opts.search_key.is_some());
 	let tools = research_tools(opts.pdf, opts.pdf_dir, opts.search_key);
@@ -109,7 +115,22 @@ pub(crate) async fn run_researcher_agent(agent: &dyn JobAgent, prompt: &str, opt
 	run.priority = Priority::Waited;
 	run.approve = opts.approve;
 	run.builtin_tools = builtin_list(RESEARCH_BUILTIN_TOOLS);
-	Ok(run_subagent(agent, tools, run).await?.text)
+	let remark: Arc<Mutex<Option<String>>> = Arc::default();
+	run.follow_up = Some(Box::new({
+		let remark = remark.clone();
+		move |text: &str, capped: bool| {
+			capped.then(|| {
+				*remark.lock() = Some(text.to_owned());
+				vec![Part::Text(LIMIT_MESSAGE.to_owned())]
+			})
+		}
+	}));
+	let finished = run_subagent(agent, tools, run).await?;
+	// The same text again means the researcher wrote nothing when it was asked for the brief.
+	if finished.capped || remark.lock().as_ref() == Some(&finished.text) {
+		return Err(RunError::Failed(format!("iteration limit ({MAX_TURNS}) reached without a brief")));
+	}
+	Ok(finished.text)
 }
 
 #[cfg(test)]

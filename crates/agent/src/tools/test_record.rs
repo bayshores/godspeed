@@ -40,15 +40,17 @@ pub fn learner_at(minutes_ago: i64) -> Json {
 	json!({ "role": "user", "content": "x", "timestamp": gs_base::clock::now_ms() - minutes_ago * 60_000 })
 }
 
-/// Pages that answer every ask with `answer` and remember what was asked.
+/// Pages that answer every ask with `answer` and remember what was asked; `changed` is why a posted
+/// piece can't be shown any more.
 pub struct FakePages {
 	pub answer: Result<Json, String>,
 	pub asked: Mutex<Vec<(Json, Option<String>)>>,
+	pub changed: Mutex<Option<String>>,
 }
 
 impl FakePages {
 	pub fn new(answer: Result<Json, String>) -> Arc<FakePages> {
-		Arc::new(FakePages { answer, asked: Mutex::new(Vec::new()) })
+		Arc::new(FakePages { answer, asked: Mutex::new(Vec::new()), changed: Mutex::new(None) })
 	}
 }
 
@@ -56,5 +58,8 @@ impl ProblemPages for FakePages {
 	fn find<'a>(&'a self, source: &'a Json, typed: Option<&'a str>) -> BoxFuture<'a, Result<Json, String>> {
 		self.asked.lock().push((source.clone(), typed.map(str::to_owned)));
 		Box::pin(async move { self.answer.clone() })
+	}
+	fn changed<'a>(&'a self, _piece: &'a Json) -> BoxFuture<'a, Option<String>> {
+		Box::pin(async move { self.changed.lock().clone() })
 	}
 }

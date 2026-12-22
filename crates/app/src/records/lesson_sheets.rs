@@ -12,7 +12,7 @@ use gs_core::messages::native_messages::{active_problem_of, user_facing_text_of}
 use gs_core::messages::role::Role;
 use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
-use gs_services::spaces::citations::cited_page;
+use gs_services::spaces::citations::{cited_page, pdf_changed};
 use gs_services::turns::lesson_problems::{problems_view, stays_with_deadline};
 use gs_services::turns::test_watch::{TestShown, test_shown};
 use gs_services::vault::lesson_vault_notes;
@@ -29,6 +29,8 @@ use crate::records::lesson::LessonPlan;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ProblemPiece {
 	pub(crate) file_id: SharedString,
+	/// The version of the file it was cut from; an older piece has none.
+	pub(crate) content_fp: Option<SharedString>,
 	/// The stretch of each page it is on, in order, at least one.
 	pub(crate) parts: Vec<PageBox>,
 	/// Where it starts on its first page, when that page is shown whole.
@@ -216,7 +218,7 @@ fn parse_problem_piece(piece: &Json) -> Option<ProblemPiece> {
 	// The mark is in fractions of the whole page, so it fits a picture of the whole page only.
 	let whole = [first.x, first.y, first.w, first.h] == [0.0, 0.0, 1.0, 1.0];
 	let mark = if whole { parse_piece_mark(&piece["mark"], first) } else { None };
-	Some(ProblemPiece { file_id, mark, parts, bytes: None, caption: SharedString::from(caption) })
+	Some(ProblemPiece { file_id, content_fp: piece["contentFp"].opt_shared(), mark, parts, bytes: None, caption: SharedString::from(caption) })
 }
 
 fn parse_piece_part(part: &Json) -> Option<PageBox> {
@@ -267,8 +269,14 @@ fn drawn_figure(call_id: &str, svg: &str) -> VisualFigure {
 }
 
 /// Fetches the picture of each part of `piece` from `gs_services::spaces::citations::cited_page`
-/// and joins them into one PNG.
+/// and joins them into one PNG. A piece of a file that changed since has no picture: its place may
+/// hold another problem now.
 pub(crate) async fn fetch_problem_piece_png(app: &Arc<gs_services::App>, piece: &ProblemPiece) -> Result<Arc<[u8]>, String> {
+	if let Some(cut_from) = &piece.content_fp
+		&& pdf_changed(app, &piece.file_id, cut_from).await
+	{
+		return Err("its PDF changed since the problem was posted".to_owned());
+	}
 	// Each picture is as wide as asked, whatever it shows, so all parts share their outer sides:
 	// their letters are then one size.
 	let left = piece.parts.iter().map(|part| part.x).fold(1.0, f32::min);

@@ -109,14 +109,14 @@ fn apply(mut doc: Doc, keep: bool, data: &NoteData, last: &Written) -> Merged {
 	doc.body = body.render();
 
 	let kinds: Vec<String> = body.list_lines(Kind::Mistakes).iter().filter_map(|l| line_kind(l)).collect();
-	for (key, block) in key_blocks(data, &kinds) {
+	for (key, block) in key_blocks(data, &kinds, last) {
 		update_key(&mut doc, &key, &block, last, &mut written, &mut kept_keys);
 	}
 	Merged { text: doc.render(), written, kept_keys, kept_sections }
 }
 
 /// Every key godspeed writes besides `godspeed`, in the note's order.
-fn key_blocks(data: &NoteData, mistake_kinds: &[String]) -> Vec<(String, String)> {
+fn key_blocks(data: &NoteData, mistake_kinds: &[String], last: &Written) -> Vec<(String, String)> {
 	let mut out = vec![
 		(SPACE_KEY, scalar_block(SPACE_KEY, &data.space)),
 		(DEADLINES_KEY, list_block(DEADLINES_KEY, &data.deadlines)),
@@ -128,8 +128,9 @@ fn key_blocks(data: &NoteData, mistake_kinds: &[String]) -> Vec<(String, String)
 	if !mistake_kinds.is_empty() || data.standing != TopicStatus::Untested {
 		out.push((MISTAKES_KEY, list_block(MISTAKES_KEY, mistake_kinds)));
 	}
-	if let Some(date) = &data.next_review {
-		out.push((NEXT_REVIEW_KEY, scalar_block(NEXT_REVIEW_KEY, date)));
+	// A date godspeed wrote goes blank once no review is planned, so the note never shows an old one.
+	if data.next_review.is_some() || last.keys.contains_key(NEXT_REVIEW_KEY) {
+		out.push((NEXT_REVIEW_KEY, scalar_block(NEXT_REVIEW_KEY, data.next_review.as_deref().unwrap_or(""))));
 	}
 	out.push((FACTS_KEY, list_block(FACTS_KEY, &data.facts)));
 	if let Some(up) = &data.up {
@@ -377,6 +378,23 @@ mod tests {
 		let (_, merged) = edit_and_merge("next_review: 2026-11-24\n", "", newer);
 		assert_eq!(merged.kept_keys, ["next_review"]);
 		assert!(!merged.text.contains("next_review"));
+	}
+
+	#[test]
+	fn a_review_date_goes_blank_when_no_review_is_planned_and_can_come_back() {
+		let mut none = data();
+		none.standing = TopicStatus::Untested;
+		none.answered = Some("none yet".to_owned());
+		none.next_review = None;
+		let b = built();
+		let blank = merge(&b.text, &none, &b.written).unwrap();
+		assert!(blank.text.contains("next_review:\n"), "{}", blank.text);
+		assert!(blank.kept_keys.is_empty());
+		let mut newer = data();
+		newer.next_review = Some("2026-12-01".to_owned());
+		assert!(merge(&blank.text, &newer, &blank.written).unwrap().text.contains("next_review: 2026-12-01\n"));
+		let (_, mine) = edit_and_merge("next_review: 2026-11-24", "next_review: 2026-11-30", none);
+		assert!(mine.text.contains("next_review: 2026-11-30\n"), "the learner's own date stays");
 	}
 
 	#[test]

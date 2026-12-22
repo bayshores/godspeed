@@ -28,12 +28,17 @@ pub(crate) struct LookState {
 	pub(crate) picture_error: Option<SharedString>,
 	/// A picture is being softened and saved.
 	pub(crate) choosing: bool,
+	/// Another background was picked while the picture was being softened, so the picture is only
+	/// kept and that pick stays.
+	picked_since: bool,
 	jobs: SaveLine<LookJob>,
 	/// A save was refused, so the saved look is read back once no pick waits.
 	read_back: bool,
 	/// Picks made so far, a picture chosen among them.
 	picks: u64,
 	_choose: Task<()>,
+	/// The open file chooser. The notes folder's has its own, so neither drops the other's answer.
+	_picker: Task<()>,
 }
 
 /// A job on the look's line: one field to save, or a read of the saved look to show. Both run on
@@ -105,7 +110,18 @@ impl LookState {
 
 impl Default for LookState {
 	fn default() -> Self {
-		Self { dark_draft: None, color_draft: None, picture_error: None, choosing: false, jobs: SaveLine::default(), read_back: false, picks: 0, _choose: Task::ready(()) }
+		Self {
+			dark_draft: None,
+			color_draft: None,
+			picture_error: None,
+			choosing: false,
+			picked_since: false,
+			jobs: SaveLine::default(),
+			read_back: false,
+			picks: 0,
+			_choose: Task::ready(()),
+			_picker: Task::ready(()),
+		}
 	}
 }
 
@@ -131,6 +147,8 @@ impl SettingsPage {
 	/// with none kept starts from blue.
 	pub(crate) fn pick_background(&mut self, kind: BackgroundKind, window: &mut Window, cx: &mut Context<Self>) {
 		let now = self.appearance_now();
+		// The background already picked counts too: pressing it says to stay on it.
+		self.look.picked_since = kind != BackgroundKind::Picture;
 		if now.kind == kind {
 			return;
 		}
@@ -160,7 +178,7 @@ impl SettingsPage {
 			return;
 		}
 		let (page, failed) = (cx.weak_entity(), cx.weak_entity());
-		self._picker = pick_paths(
+		self.look._picker = pick_paths(
 			PickOptions { files: true, directories: false, multiple: false, prompt: Some("Use as background".into()) },
 			Rc::new(move |paths, cx| {
 				if let Some(path) = paths.into_iter().next() {
@@ -177,10 +195,11 @@ impl SettingsPage {
 		);
 	}
 
-	fn use_picture(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+	pub(crate) fn use_picture(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.look.picks += 1;
 		self.look.choosing = true;
+		self.look.picked_since = false;
 		self.look.picture_error = None;
 		cx.notify();
 		self.look._choose = bridge::run(cx, "choose-background-picture", async move { choose_background_picture_now(&app, path).await }, |page, result, cx| {
@@ -189,6 +208,12 @@ impl SettingsPage {
 				// The saved look is read on the saves' own line, after any pick still waiting there.
 				Ok(()) => {
 					let _ = page.frame.update(cx, |frame, _| frame.read_picture_again());
+					// The services saved the picture as the background on their own, before or after a
+					// pick made meanwhile, so the newest one is saved again behind both.
+					if let Some(app) = page.app.clone() {
+						let kind = if page.look.picked_since { page.appearance_now().kind } else { BackgroundKind::Picture };
+						page.look.jobs.push(LookJob::Save(app, json!({ "backdrop": { "kind": kind.stored() } })), LOOK_JOBS, cx);
+					}
 					page.look.read_back = true;
 					page.read_back_when_settled(false, cx);
 				}
@@ -219,6 +244,7 @@ impl SettingsPage {
 	/// Saves the color a strip was let go at, with its background as the one picked.
 	pub(crate) fn pick_color(&mut self, of: fn(u32) -> Background, pick: Oklch, cx: &mut Context<Self>) {
 		self.look.color_draft = None;
+		self.look.picked_since = true;
 		let rgb = rgb_of(pick);
 		let next = self.appearance_now().showing(of(rgb));
 		let field = if next.kind == BackgroundKind::Fog { "fog" } else { "color" };

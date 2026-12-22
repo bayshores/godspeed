@@ -29,10 +29,15 @@ pub struct DeadlineRequest {
 	pub abort: Abort,
 }
 
-/// Runs the request to the end: its last text.
+/// Runs the request to the end: its last text. A run stopped at its limit has only the remark it
+/// made on the way, and its work is not finished, so it counts as failed.
 pub async fn run_deadline_request(agent: &dyn JobAgent, request: DeadlineRequest) -> Result<String, RunError> {
 	let mut run = SubagentRunOptions::new(request.label, INSTRUCTIONS, request.prompt, MAX_TURNS);
 	run.priority = Priority::Waited;
 	run.abort_signal = Some(request.abort);
-	Ok(run_subagent(agent, request.tools, run).await?.text)
+	let finished = run_subagent(agent, request.tools, run).await?;
+	if finished.capped {
+		return Err(RunError::Failed(format!("it stopped after {MAX_TURNS} steps")));
+	}
+	Ok(finished.text)
 }

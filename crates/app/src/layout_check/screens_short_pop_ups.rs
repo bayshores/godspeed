@@ -213,7 +213,8 @@ fn a_pop_up_held_short_fades_the_rows_at_its_foot() {
 	let bounds = |cx: &mut HeadlessAppContext, id: &ElementId| cx.update_window(window, |_, window, _| window.find(id.clone()).bounds()).unwrap();
 	let whole = bounds(&mut cx, &list);
 	let clear = headless::picture(&mut cx, window, "pop-up-whole");
-	resize(&mut cx, window, size(px(1600.), px(MIN_SIZE.1)));
+	// A little over the least height, so that the slider lies across the edge that cuts the list.
+	resize(&mut cx, window, size(px(1600.), px(MIN_SIZE.1 + 20.)));
 	settle(&mut cx, window);
 	let (short, view) = (bounds(&mut cx, &list), bounds(&mut cx, &reg("scroll:menu:study-model")));
 	assert!(short.size.height < whole.size.height, "the list was not held short: {short:?}, whole {whole:?}");

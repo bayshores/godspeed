@@ -202,6 +202,13 @@ impl SettingsPluginsPage {
 		input
 	}
 
+	/// Lets go of the plugin's setting boxes. Each holds the value and the limits it was made with,
+	/// so the next draw makes them again from the plugin as it is then.
+	fn drop_text_inputs(&mut self, id: &str) {
+		self.text_inputs.retain(|(pid, _), _| pid != id);
+		self.input_subs.retain(|(pid, _), _| pid != id);
+	}
+
 	fn replace_plugin(&mut self, updated: InstalledPluginRecord) {
 		if let Read::Ready(items) = &mut self.plugins {
 			if let Some(slot) = items.iter_mut().find(|p| p.id == updated.id) {
@@ -307,6 +314,7 @@ impl SettingsPluginsPage {
 		match res {
 			Ok(installed) => {
 				let id = installed.id.clone();
+				self.drop_text_inputs(&id);
 				self.replace_plugin(installed);
 				if self.show_add || self.picked_id.is_none() {
 					self.pick_plugin(id, cx);
@@ -386,8 +394,7 @@ impl SettingsPluginsPage {
 				this.asking_remove = false;
 				match res {
 					Ok(Ok(removed)) => {
-						this.text_inputs.retain(|(pid, _), _| pid != &removed);
-						this.input_subs.retain(|(pid, _), _| pid != &removed);
+						this.drop_text_inputs(&removed);
 						if let Read::Ready(items) = &mut this.plugins {
 							items.retain(|p| p.id != removed);
 							this.picked_id = items.first().map(|p| p.id.clone());

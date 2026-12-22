@@ -174,4 +174,4 @@ Only "Note this" makes one before any answer. It has an empty `confidence`, `ans
 
 ### Check yourself
 
-The teacher's `source` passage gives the file and page. A file inside the notes folder is embedded, as above. A file outside it is a link that opens in its own app: "Open Day6 Stars and Bars.pdf, page 13".
+The teacher's `source` passage gives the file and page. A file inside the notes folder is embedded, as above. A file outside it is a link that opens in its own app: "Open Day6 Stars and Bars.pdf, page 13". So is a file inside it whose name or folder holds `#`, `^`, `|`, `[` or `]`, because an Obsidian embed cannot hold those characters.

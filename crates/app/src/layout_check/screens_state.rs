@@ -159,7 +159,8 @@ fn close_window_runs_the_close_hook_then_closes() {
 	cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx)).unwrap();
 	cx.run_until_parked();
 	assert!(cx.update(|cx| cx.windows().is_empty()), "Close Window left the window open");
-	assert!(ViewStateStore::load(path).state().window.is_some(), "Close Window skipped the close hook: the window's place was not saved");
+	let saved = ViewStateStore::load(path).state().window.clone().expect("Close Window skipped the close hook: the window's place was not saved");
+	assert!(saved.screen.is_some(), "the screen the window was on was not saved");
 }
 
 /// Checks the magnified head reset indicator and Follow on and off in the teacher's sheet at all four widths.

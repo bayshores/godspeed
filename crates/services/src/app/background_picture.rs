@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gs_base::fsx;
+use gs_core::messages::attachments::MB;
 use gs_core::records::settings_look::backdrop_picture;
 use gs_json::{Json, json};
-use gs_media::backdrop::{backdrop_decodes, soften_backdrop};
+use gs_media::backdrop::{MAX_PIXELS, backdrop_decodes, soften_backdrop};
 
 use super::settings_put::patch_settings_section;
 use crate::App;
@@ -15,13 +16,18 @@ use crate::outcome::{Outcome, Stop, refuse};
 
 /// What Appearance says while the window draws the fog in place of the learner's picture.
 const PICTURE_MISSING: &str = "Your picture is missing.";
-/// The one sentence for a file that cannot be the background. HEIC is read only on the Mac.
+/// The kinds of picture taken. HEIC is read only on the Mac.
 #[cfg(target_os = "macos")]
-const PICTURE_REFUSED: &str = "Pick a PNG, JPEG, HEIC or WebP picture of up to 40 MB.";
+const PICTURE_KINDS: &str = "PNG, JPEG, HEIC or WebP";
 #[cfg(not(target_os = "macos"))]
-const PICTURE_REFUSED: &str = "Pick a PNG, JPEG or WebP picture of up to 40 MB.";
+const PICTURE_KINDS: &str = "PNG, JPEG or WebP";
 /// The largest file taken.
-const MAX_PICTURE_BYTES: u64 = 40 * 1024 * 1024;
+const MAX_PICTURE_BYTES: u64 = 40 * MB;
+
+/// The one sentence for a file that cannot be the background: all it takes to be one.
+fn picture_refused() -> String {
+	format!("Pick a {PICTURE_KINDS} picture of up to {} MB and {} megapixels.", MAX_PICTURE_BYTES / MB, MAX_PIXELS / 1_000_000)
+}
 
 /// Makes the picture at `source` the window's background: its softened copy is made on the
 /// blocking pool and saved, then `look.backdrop` names it, then the copy it replaces goes. The
@@ -34,10 +40,10 @@ pub async fn choose_background_picture(app: &Arc<App>, source: PathBuf) -> Outco
 fn choose_now(app: &Arc<App>, source: &Path) -> Outcome<Json> {
 	let size = std::fs::metadata(source).map_err(|err| Stop::Throw(fsx::node_error_message(&err, "stat", source)))?.len();
 	if size > MAX_PICTURE_BYTES {
-		return refuse(PICTURE_REFUSED);
+		return refuse(picture_refused());
 	}
 	let bytes = std::fs::read(source).map_err(|err| Stop::Throw(fsx::node_error_message(&err, "open", source)))?;
-	let Some(soft) = soften_backdrop(&bytes).or_else(|| soften_backdrop(&converted(app, source)?)) else { return refuse(PICTURE_REFUSED) };
+	let Some(soft) = soften_backdrop(&bytes).or_else(|| soften_backdrop(&converted(app, source)?)) else { return refuse(picture_refused()) };
 	let name = app.stores.backgrounds.save(&soft)?;
 	let why = match patch_settings_section(app, "look", &json!({ "backdrop": { "kind": "picture", "picture": name } })) {
 		Ok(saved) => return Ok(saved),
@@ -157,10 +163,11 @@ mod tests {
 		let root = scratch_dir("background-picture-refused");
 		let app = test_app(&root);
 		let gif = picture_file(&root, "moving.gif", ImageFormat::Gif, 40);
-		assert_eq!(refusal(choose_background_picture(&app, gif).await), PICTURE_REFUSED);
+		assert_eq!(refusal(choose_background_picture(&app, gif).await), picture_refused());
 		let big = root.join("big.png");
 		std::fs::File::create(&big).unwrap().set_len(MAX_PICTURE_BYTES + 1).unwrap();
-		assert_eq!(refusal(choose_background_picture(&app, big).await), PICTURE_REFUSED);
+		assert_eq!(refusal(choose_background_picture(&app, big).await), picture_refused());
+		assert!(picture_refused().ends_with(" picture of up to 40 MB and 100 megapixels."), "a limit is left out: {}", picture_refused());
 		let gone = choose_background_picture(&app, root.join("gone.png")).await;
 		assert!(matches!(gone, Err(Stop::Throw(_))), "the learner would read a system error: {gone:?}");
 		assert!(app.stores.settings.read_settings().unwrap().is_none(), "nothing saved");

@@ -49,6 +49,9 @@ impl ProblemPages for NoPages {
 	fn find<'a>(&'a self, _source: &'a Json, _typed: Option<&'a str>) -> BoxFuture<'a, Result<Json, String>> {
 		Box::pin(async { Err("no pages here".to_owned()) })
 	}
+	fn changed<'a>(&'a self, _piece: &'a Json) -> BoxFuture<'a, Option<String>> {
+		Box::pin(async { None })
+	}
 }
 
 fn no_pages() -> Arc<dyn ProblemPages> {

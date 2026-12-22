@@ -32,12 +32,16 @@ pub const TEACHING_AREAS: [TeachingArea; 6] = [
 pub const DEFAULT_RULE_AREA: &str = "teaching";
 
 /// One line of at most `max` code points: control, format and line-separator characters become
-/// spaces, runs of whitespace one space, trimmed.
+/// spaces, runs of whitespace one space, trimmed. A zero-width joiner or non-joiner stays inside
+/// an emoji or a word, which would fall apart without it.
 pub fn clean_line(raw: &str, max: usize) -> String {
-	static INVISIBLE: LazyLock<Re> = LazyLock::new(|| Re::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]", "gu"));
+	const JOINERS: [char; 2] = ['\u{200c}', '\u{200d}'];
+	const IN_WORD: &str = r"[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}]";
+	static INVISIBLE: LazyLock<Re> = LazyLock::new(|| Re::new(&["(?!(?<=", IN_WORD, r")[\u200c\u200d]", IN_WORD, r")[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"].concat(), "gu"));
 	let line = collapse_spaces(&INVISIBLE.replace(raw, " "));
 	let cut: String = gs_json::lone::pair_up(text::trim(&line)).chars().take(max).collect();
-	text::trim(&cut).to_owned()
+	// The cut can end right after a joiner, which then joins nothing.
+	text::trim(&cut).trim_end_matches(JOINERS).to_owned()
 }
 
 /// A rule list as stored: strings only, one line each, no repeats, at most RULES_MAX.
@@ -138,6 +142,18 @@ mod tests {
 		assert_eq!(clean_line("😀😀😀", 2), "😀😀");
 		assert_eq!(sanitize_rules(&json!(["x", 1, " x ", "y"])), ["x", "y"]);
 		assert!(sanitize_rules(&json!("x")).is_empty());
+	}
+
+	#[test]
+	fn a_joiner_stays_inside_an_emoji_or_a_word_and_nowhere_else() {
+		for whole in ["\u{1f469}\u{200d}\u{1f4bb} Ada", "\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}", "\u{2764}\u{fe0f}\u{200d}\u{1f525}", "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}"] {
+			assert_eq!(clean_line(whole, 200), whole);
+		}
+		assert_eq!(clean_line("\u{200d}a \u{200c}b\u{200d}", 200), "a b");
+		assert_eq!(clean_line("a\u{200d}\u{200d}b", 200), "a b", "a run of joiners joins nothing");
+		assert_eq!(clean_line("\u{200c}\u{200d}\u{200d}", 200), "");
+		assert_eq!(clean_line("a\u{202e}b\u{2060}c", 200), "a b c", "marks that reverse or hide text still go");
+		assert_eq!(clean_line("\u{1f469}\u{200d}\u{1f4bb}", 2), "\u{1f469}", "a cut leaves no joiner at the end");
 	}
 
 	#[test]

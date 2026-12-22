@@ -287,6 +287,9 @@ fn problem_tool(gate: &Arc<TurnGate>, graph_nodes: Option<GraphNodes>, parameter
 			}
 			let mut shown = None;
 			if let (Some(piece), None, true) = (piece, typed(&args["statement"]), args["source"].is_null()) {
+				if let Some(why) = pages.changed(piece).await {
+					return invalid_input_result("problem", &[why]);
+				}
 				shown = listed.as_ref().map(|p| json!({ "piece": piece.clone(), "text": p["text"].clone() }));
 			} else if !args["source"].is_null() {
 				match pages.find(&args["source"], typed(&args["statement"])).await {
@@ -739,6 +742,17 @@ mod tests {
 		assert_eq!(list.0.lock()[0]["done"], json!(false), "moved on: not done");
 		conclude(open().iter().find(|t| t.name() == "conclude").unwrap(), "solved", Json::Null).await;
 		assert_eq!(list.0.lock()[0]["done"], json!(true));
+	}
+
+	#[tokio::test]
+	async fn a_listed_piece_of_a_file_that_changed_is_refused_and_opens_nothing() {
+		let pages = FakePages::new(Err("no pages".to_owned()));
+		*pages.changed.lock() = Some("the PDF changed".to_owned());
+		let tools = files_tools(&first_file(), vec![], &pages, false);
+		let pose = || run(&tools, "problem", json!({ "number": "1", "mode": "recall", "modelSolution": "m", "nodeId": "reg" }));
+		assert_eq!(pose().await["details"]["problems"][0].as_str(), Some("the PDF changed"));
+		*pages.changed.lock() = None;
+		assert_ne!(pose().await["isError"].as_bool(), Some(true), "the refused call left no problem open");
 	}
 
 	#[test]

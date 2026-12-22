@@ -1,0 +1,53 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Length 367 >>
+stream
+BT /F1 11 Tf
+1 0 0 1 72 680 Tm (Problem 1. State the rule for a full queue.) Tj
+1 0 0 1 90 660 Tm (Name every list it reads.) Tj
+1 0 0 1 72 600 Tm (Problem 2. Prove that the rule holds.) Tj
+1 0 0 1 90 580 Tm (Use the size of each list.) Tj
+1 0 0 1 72 520 Tm (3. \(10 points\) Count the steps of one round.) Tj
+1 0 0 1 90 500 Tm (Give the count for five lists.) Tj
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 131 >>
+stream
+BT /F1 11 Tf
+1 0 0 1 72 680 Tm (Problem 4. Show that the loop ends.) Tj
+1 0 0 1 90 660 Tm (Say what gets smaller each time.) Tj
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000191 00000 n 
+0000000608 00000 n 
+0000000734 00000 n 
+0000000915 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1041
+%%EOF

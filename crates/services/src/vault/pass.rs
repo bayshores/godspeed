@@ -48,6 +48,9 @@ const COVERING_PER_TOPIC: usize = 3;
 /// Skips after which a note is never asked for again.
 const SKIPS_BEFORE_NEVER: i64 = 2;
 
+/// Model calls a pass of its own may always make, however few topics it has.
+const OWN_CALLS_MIN: usize = 24;
+
 const INSTRUCTIONS: &str = "You write notes for a learner in godspeed, a learning app, into their Obsidian vault. These instructions are short to save tokens. The learner does not see this conversation. Follow the [Vault notes] block with write_vault_note, once per idea, then end with one short line saying what you wrote.";
 
 #[derive(Default)]
@@ -76,7 +79,7 @@ pub struct Taken {
 }
 
 impl Taken {
-	/// The block and the tool that writes it, for the topic grouping item that carries them.
+	/// The block and the tool that writes it, for the job that carries them.
 	pub fn riding(&self) -> RidingNotes {
 		RidingNotes { block: self.built.text.clone(), tool: notes_tool(&self.app, &self.space_id), topics: self.built.topics.len() }
 	}
@@ -193,7 +196,7 @@ pub fn send_waiting(app: &Arc<App>) {
 		let app = app.clone();
 		detach("vault", async move {
 			let Some(taken) = take_block(&app, &space_id).await else { return };
-			let ok = run_own_item(&app, &space_id, &taken.built.text).await;
+			let ok = run_own_item(&app, &space_id, taken.riding()).await;
 			taken.done(&app, ok);
 		});
 	}
@@ -276,12 +279,20 @@ fn notes_tool(app: &Arc<App>, space_id: &str) -> Arc<dyn Tool> {
 	Arc::new(write_vault_note_tool(write))
 }
 
-async fn run_own_item(app: &Arc<App>, space_id: &str, text: &str) -> bool {
+/// Sends the notes as a job of their own. A run stopped at its limit still counts as sent: sending
+/// the block again would write every note in it again.
+async fn run_own_item(app: &Arc<App>, space_id: &str, notes: RidingNotes) -> bool {
 	let label = format!("Notes: {}", app.stores.spaces.get_space(space_id).map_or_else(String::new, |s| s["name"].str_or_empty().to_owned()));
-	let mut run = SubagentRunOptions::new(label, INSTRUCTIONS, text.to_owned(), 24);
+	let max_calls = notes.calls().max(OWN_CALLS_MIN);
+	let mut run = SubagentRunOptions::new(label, INSTRUCTIONS, notes.block, max_calls);
 	run.priority = Priority::Waited;
-	match run_subagent(job_agent(app).as_ref(), vec![notes_tool(app, space_id)], run).await {
-		Ok(_) => true,
+	match run_subagent(job_agent(app).as_ref(), vec![notes.tool], run).await {
+		Ok(finished) => {
+			if finished.capped {
+				eprintln!("[vault] the notes item for {space_id} stopped after {max_calls} model calls, so some notes may be missing");
+			}
+			true
+		}
 		Err(why) => {
 			eprintln!("[vault] the notes item for {space_id} failed: {why}");
 			false

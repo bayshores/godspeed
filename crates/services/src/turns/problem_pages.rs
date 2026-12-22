@@ -14,6 +14,7 @@ use gs_pdf::{FindWords, Found, Piece};
 use super::homework::deadline_of;
 use crate::App;
 use crate::app::reading_pages::is_pdf;
+use crate::spaces::citations::{pdf_changed, pdf_version};
 use crate::spaces::space_card::space_file_path;
 
 /// The lesson's own space (none outside a space) and, in homework, its deadline, whose assignment
@@ -32,14 +33,25 @@ impl ProblemPages for SpacePages {
 	fn find<'a>(&'a self, source: &'a Json, typed: Option<&'a str>) -> BoxFuture<'a, Result<Json, String>> {
 		Box::pin(self.cut(source, typed))
 	}
+
+	fn changed<'a>(&'a self, piece: &'a Json) -> BoxFuture<'a, Option<String>> {
+		Box::pin(async move {
+			// A piece kept without its version can't be compared, so it opens as it is.
+			let (file_id, cut_from) = (piece["fileId"].as_str()?, piece["contentFp"].as_str()?);
+			pdf_changed(&self.app, file_id, cut_from)
+				.await
+				.then(|| "the PDF changed since its problems were posted, so this one may be in another place now. Read the PDF again, post all its problems again with post_problems, then open this one.".to_owned())
+		})
+	}
 }
 
-/// A piece in the shape the browser draws, checked the way a stored one is.
-fn piece_json(file_id: &str, piece: &Piece) -> Result<Json, String> {
+/// A piece in the shape the browser draws, checked the way a stored one is; `version` is that of
+/// the file it was cut from.
+fn piece_json(file_id: &str, version: Option<&str>, piece: &Piece) -> Result<Json, String> {
 	let parts: Vec<Json> = piece.parts.iter().map(|p| json!({ "page": p.page, "crop": [p.crop.left, p.crop.top, p.crop.right, p.crop.bottom], "aspect": p.aspect })).collect();
 	let labels: Vec<Json> = piece.labels.iter().map(|l| json!({ "label": l.label, "page": l.page, "y": l.y })).collect();
 	let mark = piece.mark.map_or(Json::Null, |m| json!({ "page": piece.parts[0].page, "x": m.x, "y": m.y, "width": m.w, "height": m.h }));
-	check_piece(&json!({ "fileId": file_id, "parts": parts, "labels": labels, "mark": mark }))
+	check_piece(&json!({ "fileId": file_id, "contentFp": version, "parts": parts, "labels": labels, "mark": mark }))
 }
 
 impl SpacePages {
@@ -67,6 +79,9 @@ impl SpacePages {
 		let page = source["page"].as_f64().filter(|n| n.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(n)).ok_or("page must be a whole number from 1")? as u32;
 		let starts = source["starts"].as_str().map(str::trim).filter(|words| !words.is_empty()).ok_or("starts must hold the problem's first words")?;
 		let ends = source["ends"].as_str().map(str::trim).filter(|words| !words.is_empty());
+		// Taken before the pages are read: a file that changes in between then counts as changed,
+		// and its new version is never taken for the one the piece was cut from.
+		let version = pdf_version(Path::new(&path)).await;
 		let look = |number: u32| self.app.pdf.find_piece(Path::new(&path), number, starts.to_owned(), ends.map(str::to_owned), FindWords { starts: find_starts, end: find_end });
 		let found = look(page).await.map_err(|why| format!("Page {page} could not be read: {why}"))?;
 		let found = match found {
@@ -89,8 +104,8 @@ impl SpacePages {
 			found => found,
 		};
 		let (piece, words) = match found {
-			Found::Piece(piece) => (piece_json(&file_id, &piece)?, piece.text),
-			Found::Scan { aspect } => (check_piece(&json!({ "fileId": file_id, "parts": [{ "page": page, "crop": [0, 0, 1, 1], "aspect": aspect }] }))?, typed.unwrap_or_default().to_owned()),
+			Found::Piece(piece) => (piece_json(&file_id, version.as_deref(), &piece)?, piece.text),
+			Found::Scan { aspect } => (check_piece(&json!({ "fileId": file_id, "contentFp": version, "parts": [{ "page": page, "crop": [0, 0, 1, 1], "aspect": aspect }] }))?, typed.unwrap_or_default().to_owned()),
 			Found::Missing { .. } => unreachable!("a missing problem was refused above"),
 		};
 		Ok(json!({ "piece": piece, "text": words }))
@@ -227,5 +242,25 @@ mod tests {
 		let record = app.stores.spaces.get_space(&space).unwrap();
 		let sheet = record["files"].items().iter().find(|f| f["id"].as_str() == Some(WORKSHEET)).unwrap();
 		assert_eq!(sheet["problems"][0]["piece"], shown["piece"], "kept on the assignment file");
+	}
+
+	#[tokio::test]
+	async fn a_piece_of_a_pdf_that_changed_is_not_shown_at_its_old_place() {
+		let Some((_root, app, space, _)) = world("pages-changed") else { return };
+		let pages = problem_pages(&app, Some(&space), None);
+		let shown = cut(&pages, json!({ "fileId": WORKSHEET, "page": 1, "starts": "1. First problem" }), None).await.unwrap();
+		let scan = cut(&pages, json!({ "fileId": SCAN, "page": 1, "starts": "anything" }), Some("Typed words")).await.unwrap();
+		assert_eq!((pages.changed(&shown["piece"]).await, pages.changed(&scan["piece"]).await), (None, None));
+		let dir = app.stores.spaces.files_dir(&space).unwrap();
+		for name in ["worksheet.pdf", "scan.pdf"] {
+			std::fs::copy(dir.join("repeats.pdf"), dir.join(name)).unwrap();
+		}
+		for piece in [&shown["piece"], &scan["piece"]] {
+			let why = pages.changed(piece).await.expect("another version is on disk");
+			assert!(why.contains("post_problems"), "{why}");
+		}
+		let mut unversioned = shown["piece"].clone();
+		unversioned.as_obj_mut().unwrap().remove("contentFp");
+		assert_eq!(pages.changed(&unversioned).await, None, "a piece kept without its version still opens");
 	}
 }

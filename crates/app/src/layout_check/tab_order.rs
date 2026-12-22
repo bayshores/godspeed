@@ -9,6 +9,7 @@ use gs_base::clock;
 use super::lesson_views::{self, LessonShows};
 use super::progress_views::{FULL, progress_full};
 use super::rules;
+use super::screens_graph::prepare_space_graph;
 use super::{click_and_settle, open, settle, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -459,7 +460,7 @@ fn the_ring_round_a_word_of_the_bar_is_not_cut_by_its_room() {
 #[test]
 fn the_ring_round_a_key_of_the_graphs_foot_is_not_cut_by_its_room() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Graph });
-	settle(&mut cx, window);
+	prepare_space_graph(&mut cx, window, &frame);
 	let key = ctl("graph", "all-spaces");
 	assert_eq!(ring_pixels(&mut cx, window, &key, false, "graph-foot-ring-before-tab"), 0, "the ring shows before Tab");
 	tab_to(&mut cx, window, &frame, "ctl:graph:all-spaces");

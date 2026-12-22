@@ -71,8 +71,15 @@ pub struct RidingNotes {
 	/// The notes block.
 	pub block: String,
 	pub tool: Arc<dyn Tool>,
-	/// One write per topic, plus the grouping's own turns.
+	/// How many topics the block asks a note for.
 	pub topics: usize,
+}
+
+impl RidingNotes {
+	/// Model calls the notes need: one write per topic, plus a few for the rest of the run.
+	pub fn calls(&self) -> usize {
+		self.topics + 6
+	}
 }
 
 pub struct TopicGrouperInput {
@@ -165,10 +172,10 @@ pub async fn group_topics(agent: &dyn JobAgent, input: TopicGrouperInput) -> Res
 	let mut lookups: Vec<Arc<dyn Tool>> = Vec::new();
 	let mut max_calls = None;
 	if let Some(notes) = input.notes {
+		max_calls = Some(notes.calls());
 		prompt = format!("{prompt}\n\n{}", notes.block);
 		instructions.push_str("\n\nThe prompt ends with a [Vault notes] block. Write its notes with write_vault_note first, then submit the grouping.");
 		lookups.push(notes.tool);
-		max_calls = Some(notes.topics + 6);
 	}
 	let mut opts = SubmitAgentOptions::new("submit_topics", what, submit_schema(every), instructions, prompt, "the topic grouper never submitted topics");
 	opts.lookups = lookups;

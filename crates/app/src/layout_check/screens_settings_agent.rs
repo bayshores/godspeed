@@ -874,6 +874,53 @@ fn a_landing_plugin_leaves_another_plugins_sheet_alone() {
 	assert!(locked(&mut cx, window, ctl("settings-plugins", "remove-plugin")), "a plugin can be removed while it updates");
 }
 
+/// An update can change a setting's limits and its value, so its box is made again from the plugin
+/// that landed: it shows the new value, and Return checks against the new limits.
+#[test]
+fn an_updated_plugins_box_takes_the_new_value_and_limits() {
+	use gpui_kit::component::input::InputEvent;
+
+	let mut cx = headless::context();
+	let (window, harness) = headless::open(&mut cx, size(px(1200.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+	let (installed, listed) = sample_plugins_fixture();
+	let mut updated = installed[0].clone();
+	let InstalledPluginState::Loaded(loaded) = &mut updated.state else { panic!("expected loaded plugin") };
+	loaded.values.insert("daily_cap".to_owned(), Json::from(30.0));
+	for spec in loaded.settings.iter_mut().filter(|spec| spec.key == "daily_cap") {
+		spec.kind = PluginSettingKind::Number { min: Some(5.0), max: Some(500.0) };
+	}
+	let plugins = cx.update(|cx| {
+		harness.update(cx, |h, cx| {
+			h.tab = Tab::Plugins;
+			cx.notify();
+			h.plugins.clone()
+		})
+	});
+	cx.update(|cx| plugins.update(cx, |p, cx| p.set_fixture(installed, listed, Some("flashcards"), false, false, cx)));
+	settle(&mut cx, window);
+	let field = |cx: &mut HeadlessAppContext| cx.update(|cx| plugins.read(cx).text_inputs[&("flashcards".to_owned(), "daily_cap".to_owned())].clone());
+	let before = field(&mut cx);
+	assert_eq!(cx.update(|cx| before.read(cx).value().to_string()), "25");
+
+	cx.update(|cx| {
+		plugins.update(cx, |p, cx| {
+			p.installing = Some("flashcards".to_owned());
+			p.land_install(Ok(updated), cx);
+		});
+	});
+	settle(&mut cx, window);
+	let after = field(&mut cx);
+	assert_eq!(cx.update(|cx| after.read(cx).value().to_string()), "30", "the box keeps the value from before the update");
+	cx.update_window(window, |_, window, cx| {
+		after.update(cx, |input, cx| {
+			input.set_value("400", window, cx);
+			cx.emit(InputEvent::PressEnter { secondary: false, shift: false });
+		});
+	})
+	.unwrap();
+	assert_eq!(cx.update(|cx| plugins.read(cx).error.clone()), None, "Return refused a value the update allows");
+}
+
 fn exercise_live_teacher(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, app: &Arc<gs_services::App>, dir: &std::path::Path) {
 	// Teacher stays idle at app launch until Settings > Teacher is opened.
 	cx.update(|cx| {

@@ -441,6 +441,10 @@ impl Frame {
 			Place::Space { page: SpacePage::Graph, .. } | Place::Graph => {
 				self.close_graph(cx);
 			}
+			// A click on the top bar takes the keys out of the enlarged view, and Esc still closes it.
+			Place::SavedLesson(_) if self.lesson.read(cx).enlarged.is_some() && self.lesson.read(cx).panels.dialog.is_none() => {
+				self.lesson.update(cx, |lesson, cx| lesson.close_enlarged(window, cx));
+			}
 			Place::SavedLesson(_) if !self.lesson.read(cx).has_open_modal() => {
 				self.lesson.update(cx, |lesson, cx| lesson.escape(window, cx));
 			}

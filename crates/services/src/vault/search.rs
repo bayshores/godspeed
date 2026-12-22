@@ -12,9 +12,6 @@ use gs_search::vault::{VaultOwner, first_chars};
 use super::{NO_VAULT, VaultError, rescan, with_reader};
 use crate::App;
 
-/// How many hits are ranked before a space narrows them.
-const NARROWING_POOL: usize = 100;
-
 fn owner_word(owned_by_godspeed: bool) -> &'static str {
 	if owned_by_godspeed { "godspeed" } else { "you" }
 }
@@ -44,7 +41,8 @@ pub(crate) fn search_vault(app: &App, args: &Json) -> Result<Json, String> {
 		None => None,
 	};
 	with_reader(app, |reader| {
-		let hits = reader.search(query, if folder.is_some() { NARROWING_POOL } else { limit });
+		// Every match is ranked before a space narrows them, or better matches elsewhere hide its notes.
+		let hits = reader.search(query, if folder.is_some() { reader.len() } else { limit });
 		let notes: Vec<Json> = hits
 			.into_iter()
 			.filter_map(|hit| {
@@ -107,6 +105,19 @@ mod tests {
 		assert_eq!(only["notes"][0]["name"].as_str(), Some("Binary search"));
 		assert_eq!(search_vault(&fx.app, &json!({ "query": "pigeonhole", "space_id": "space_nope" })).unwrap_err(), crate::spaces::space_actions::no_space_text("space_nope"));
 		assert_eq!(search_vault(&fx.app, &json!({ "query": "pigeonhole", "limit": 1 })).unwrap()["notes"].items().len(), 1);
+	}
+
+	#[test]
+	fn a_spaces_note_is_found_behind_many_better_matches_elsewhere() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		for n in 0..150 {
+			fx.write(&format!("Mine/{n}.md"), "pigeonhole pigeonhole pigeonhole\n");
+		}
+		let text = format!("Halve the range, pigeonhole style. {}", "Compare the middle value and drop one side. ".repeat(20));
+		super::super::write_vault_note(&fx.app, &fx.request("t1", json!({ "text": text }))).unwrap();
+		let found = search_vault(&fx.app, &json!({ "query": "pigeonhole", "space_id": fx.space_id })).unwrap();
+		assert_eq!(found["notes"].items().len(), 1);
+		assert_eq!(found["notes"][0]["name"].as_str(), Some("Binary search"));
 	}
 
 	#[test]

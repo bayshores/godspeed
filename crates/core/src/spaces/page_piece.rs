@@ -1,6 +1,6 @@
 //! A printed problem cut out of a file's pages, as the server stores and sends it: which file,
-//! the part of each page it lies on, where its labelled parts start, and where it starts on a page
-//! shown whole. One check keeps only these fields and writes every number the same way.
+//! the version of that file it was cut from, the part of each page it lies on, where its labelled
+//! parts start, and where it starts on a page shown whole. One check keeps only these fields and writes every number the same way.
 
 use gs_json::{Json, Obj};
 
@@ -67,6 +67,10 @@ pub fn check_piece(piece: &Json) -> Result<Json, String> {
 	let parts = piece["parts"].as_arr().filter(|parts| (1..=MAX_PARTS).contains(&parts.len())).ok_or("a piece has 1 to 4 parts")?;
 	let mut out = Obj::new();
 	out.insert("fileId", file_id);
+	// Only a piece kept with its version can be told from one of a file that changed since.
+	if let Some(content_fp) = piece["contentFp"].as_str().filter(|fp| !fp.is_empty()) {
+		out.insert("contentFp", content_fp);
+	}
 	out.insert("parts", parts.iter().map(part).collect::<Result<Vec<_>, _>>()?);
 	let labels = match &piece["labels"] {
 		Json::Null => &[],
@@ -112,6 +116,14 @@ mod tests {
 		obj.insert("labels", Json::Arr(Vec::new()));
 		obj.insert("mark", Json::Null);
 		assert_eq!(stringify(&check_piece(&piece).unwrap()), r#"{"fileId":"f_1","parts":[{"page":2,"crop":[0.1255,0.6745,0.8933,0.9075],"aspect":0.7727}]}"#);
+	}
+
+	#[test]
+	fn a_piece_keeps_the_version_of_the_file_it_was_cut_from() {
+		let mut piece = full();
+		piece.as_obj_mut().unwrap().insert("contentFp", "0123456789abcdef");
+		assert_eq!(check_piece(&piece).unwrap()["contentFp"].as_str(), Some("0123456789abcdef"));
+		assert!(check_piece(&full()).unwrap().get("contentFp").is_none(), "a piece kept without its version still holds");
 	}
 
 	fn broken(path: &[&str], value: Json) -> String {

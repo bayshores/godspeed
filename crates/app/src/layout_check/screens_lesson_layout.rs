@@ -55,6 +55,7 @@ fn printed_homework_problem() -> OpenProblem {
 		part: Some(SharedString::from("a")),
 		piece: Some(ProblemPiece {
 			file_id: SharedString::from("f_sheet1"),
+			content_fp: None,
 			parts: vec![PageBox { page: 12, aspect: 1200.0 / 640.0, x: 0.0, y: 0.0, w: 1.0, h: 1.0 }],
 			mark: None,
 			bytes: Some(Arc::from(PAGE_BYTES)),

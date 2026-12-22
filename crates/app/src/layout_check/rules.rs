@@ -159,7 +159,7 @@ impl Found {
 	}
 
 	pub(super) fn inside(&self, other: &Found) -> bool {
-		self.path.len() > other.path.len() && self.path.starts_with(&other.path)
+		(self.path.len() > other.path.len() && self.path.starts_with(&other.path)) || on_its_line(self, other)
 	}
 
 	pub(super) fn scrolls(&self) -> bool {
@@ -482,6 +482,13 @@ pub(super) fn keys_in<'a>(found: &'a [Found], region: &'a str) -> impl Iterator<
 /// Whether two elements of different floating regions are still kept apart (`FLOATING_APART`).
 fn kept_apart(one: &Found, other: &Found) -> bool {
 	FLOATING_APART.iter().any(|&(a, b)| (is_in(one, a) && is_in(other, b)) || (is_in(one, b) && is_in(other, a)))
+}
+
+/// Whether `part` of the top bar lies wholly on `line`, one line of the two-line bar. A line is a
+/// clear layer behind its keys, not a box around them, so it holds them by place.
+fn on_its_line(part: &Found, line: &Found) -> bool {
+	let is_line = [Bar::TopUpper, Bar::TopLower].iter().any(|bar| line.region_base().strip_prefix("reg:") == Some(bar.name()));
+	is_line && is_in(part, "reg:top-bar") && part.shown.intersect(&line.shown) == part.shown
 }
 
 /// Rule 2: no two regions overlap, nor two controls or texts, unless one holds the other. Inside a
@@ -1307,6 +1314,16 @@ mod tests {
 		let key = (600., 6., 60., 36.);
 		assert!(hanging(&hanging_menu(&bars, key, (410., 48., 250., 200.)), window).is_empty(), "a menu at the edge of the key's line passes");
 		assert_eq!(hanging(&hanging_menu(&bars, key, (410., 96., 250., 200.)), window).len(), 1, "a menu at the edge of the whole bar fails");
+	}
+
+	#[test]
+	fn a_line_of_the_bar_holds_what_lies_wholly_on_it() {
+		let bar = || found_item("reg:top-bar", &["reg:top-bar"], (0., 0., 800., 96.));
+		let line = || found_item("reg:top-bar:lower", &["reg:top-bar", "reg:top-bar:lower"], (0., 48., 800., 48.));
+		let covered = |name: &str, around: &[&str], at: At| not_covered(&[bar(), line(), found_item(name, around, at)]).len();
+		assert_eq!(covered("reg:tab-row", &["reg:top-bar", "reg:tab-row"], (16., 48., 500., 48.)), 0, "a part of the bar on the line passes");
+		assert_eq!(covered("reg:tab-row", &["reg:top-bar", "reg:tab-row"], (16., 40., 500., 48.)), 1, "a part of the bar that spills off the line fails");
+		assert_eq!(covered("reg:other", &["reg:other"], (16., 48., 500., 48.)), 2, "a part of the page over the bar's line fails");
 	}
 
 	#[test]

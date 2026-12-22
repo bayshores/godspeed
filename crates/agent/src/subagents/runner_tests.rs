@@ -221,6 +221,31 @@ async fn research_failures_and_sources() {
 	assert_eq!(run(&host, &id).await["error"], Json::from("the researcher produced no text"));
 }
 
+/// A research turn of `calls` model calls, each with a remark and one more fetch.
+fn still_reading(calls: usize) -> Vec<FakeStep> {
+	(0..calls).flat_map(|_| [FakeStep::Usage(USED), says("Let me look further."), tool("web_fetch", json!({ "url": "not a url" }))]).collect()
+}
+
+#[tokio::test]
+async fn a_researcher_at_its_limit_is_asked_once_for_the_brief() {
+	let host = setup("research-limit", vec![still_reading(13), vec![FakeStep::Usage(USED), says("## Summary\nWhat was read.")]], no_demo());
+	let id = job(&host, "research", Some(json!({ "question": "Q?" })));
+	let record = run(&host, &id).await;
+	assert_eq!(record["status"], Json::from("done"));
+	assert_eq!(record["result"]["brief"], Json::from("## Summary\nWhat was read."));
+}
+
+#[tokio::test]
+async fn a_remark_made_on_the_way_is_never_the_brief() {
+	for (name, answer) in [("research-limit-reads-on", still_reading(2)), ("research-limit-says-nothing", vec![FakeStep::Usage(USED)])] {
+		let host = setup(name, vec![still_reading(13), answer], no_demo());
+		let id = job(&host, "research", Some(json!({ "question": "Q?" })));
+		let record = run(&host, &id).await;
+		assert_eq!(record["status"], Json::from("error"), "{name}");
+		assert_eq!(record["error"], Json::from("iteration limit (12) reached without a brief"), "{name}");
+	}
+}
+
 #[tokio::test]
 async fn a_research_job_without_a_temp_folder_fails_and_tells_the_teacher() {
 	let host = setup("research-no-tmp", Vec::new(), no_demo());

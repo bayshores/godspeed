@@ -308,12 +308,28 @@ impl Pdf {
 /// where the problem's own words stop, and how far down the page the next thing starts.
 fn end_on(page: &PdfPage, text: &[u16], boxes: &[Option<PdfRect>], ends: &str, from: usize, find_end: FindEnd) -> Option<(usize, f64)> {
 	let (e0, e1) = find_end(&from_utf16(text), ends, from)?;
-	let y = line_boxes(page, boxes, text, e0, e1).into_iter().next()?.y;
 	let row = text[from..e0].iter().rposition(|&unit| unit == NEWLINE).map_or(from, |at| from + at + 1);
-	// A number alone before the words, as "3." is, numbers the next problem.
-	let before = from_utf16(&text[row..e0]);
-	let numbers = before.split_whitespace().count() == 1 && before.contains(|c: char| c.is_ascii_digit());
-	Some((if numbers { row } else { e0 }, y))
+	let next = if numbers_the_next(&from_utf16(&text[row..e0])) { row } else { e0 };
+	Some((next, line_boxes(page, boxes, text, next, e1).into_iter().next()?.y))
+}
+
+/// Whether what a line holds before the next problem's words is that problem's own number: "3.",
+/// "Problem 4." or "4. (10 points)". Any other words are the end of the problem before it.
+fn numbers_the_next(before: &str) -> bool {
+	let before = before.trim();
+	let group = before.find(['(', '[']).filter(|&at| at > 0 && before[at..].find([')', ']']) == Some(before.len() - at - 1));
+	let label = &before[..group.unwrap_or(before.len())];
+	match label.split_whitespace().collect::<Vec<_>>().as_slice() {
+		// "3 (mod 5)" ends a sentence, so a number before brackets needs its own closing mark.
+		[number] => number.contains(|c: char| c.is_ascii_digit()) && (group.is_none() || number.ends_with(['.', ':', ')'])),
+		[word, number] => {
+			word.starts_with(char::is_uppercase)
+				&& word.chars().all(char::is_alphabetic)
+				&& number.starts_with(|c: char| c.is_ascii_digit())
+				&& number.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ':' | ')'))
+		}
+		_ => false,
+	}
 }
 
 /// What a piece has on the pages after its first.
@@ -359,5 +375,15 @@ mod tests {
 		assert_eq!(labels(&["a. one", "b. two"]), ["a", "b"]);
 		assert_eq!(labels(&["(a) the only part", "(c) out of order"]), Vec::<String>::new());
 		assert_eq!(labels(&["A plain problem.", "No parts here."]), Vec::<String>::new());
+	}
+
+	#[test]
+	fn a_problems_number_is_told_from_the_words_that_end_the_one_before() {
+		for number in ["2. ", "(2) ", "Q4: ", "Problem 4. ", "Problem 4 ", "Exercise 2.3 ", "4. (10 points) ", "Problem 4: [10 pts] ", "Problem 4 (10 points) "] {
+			assert!(numbers_the_next(number), "{number:?} numbers the next problem");
+		}
+		for words in ["", "Show that ", "so x = 3. ", "at most 3. ", "is 3 (mod 5) ", "3 (mod 5) ", "for f(3) ", "See Problem 4. ", "Problem 4. (a) and (b) "] {
+			assert!(!numbers_the_next(words), "{words:?} ends the problem before");
+		}
 	}
 }

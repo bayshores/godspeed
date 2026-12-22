@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Focusable as _, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, SharedString, point, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::events::EventKind;
@@ -27,6 +27,7 @@ use super::screens_first_run::unready_health;
 use super::screens_settings_agent::{ready_health, sample_folder};
 use super::screens_study::due_question;
 use super::scroll_glides::cite;
+use super::window_drag::press_plain_bar;
 use super::{HEIGHT, WIDE, WIDTHS, check_frame_rules, frames_asked_at_rest, hide_sidebar, open, open_in, settle, sidebar_shown, tab_order, tab_to, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
@@ -414,9 +415,8 @@ fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it()
 	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc reached the lesson too");
 }
 
-#[test]
-fn a_figure_enlarges_and_esc_closes_it() {
-	let mut lesson = Opened::at(WIDE);
+/// Puts a figure at the chat's end and presses its Enlarge key.
+fn enlarge_a_figure(lesson: &mut Opened) {
 	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160"><rect width="320" height="160" fill="var(--ink, #222)"/></svg>"#;
 	let at = lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
@@ -429,11 +429,49 @@ fn a_figure_enlarges_and_esc_closes_it() {
 	lesson.press(&format!("visual-{at}-open"));
 	lesson.play(400);
 	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Figure(..), _, _)))), "Enlarge did not enlarge the figure");
+}
+
+#[test]
+fn a_figure_enlarges_and_esc_closes_it() {
+	let mut lesson = Opened::at(WIDE);
+	enlarge_a_figure(&mut lesson);
 	assert!(lesson.shows(view_id("figure-focus")), "the enlarged figure is not drawn");
 	headless::save_picture(&mut lesson.cx, lesson.window, "lesson-figure-fullscreen");
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
 	lesson.play(400);
 	assert!(lesson.read(|page| page.enlarged.is_none()), "Esc did not close the enlarged figure");
+}
+
+/// A press on the top bar takes the keys out of the enlarged view. Esc still closes the view, and
+/// the reply under it runs on.
+#[test]
+fn esc_closes_the_enlarged_view_after_a_press_on_the_top_bar() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.stuck("lesson-hint");
+	enlarge_a_figure(&mut lesson);
+	press_plain_bar(&mut lesson.cx, lesson.window);
+	settle(&mut lesson.cx, lesson.window);
+	let keys = lesson.read(|page| page.enlarged.as_ref().map(|(_, open, _)| open.keys())).expect("the press on the top bar closed the view");
+	assert!(!lesson.cx.update_window(lesson.window, |_, window, _| keys.is_focused(window)).unwrap(), "the press on the top bar left the keys in the view");
+	assert!(lesson.busy(), "no reply runs under the view");
+	lesson.key("escape");
+	lesson.play(400);
+	assert!(lesson.read(|page| page.enlarged.is_none()), "Esc did not close the enlarged figure");
+	assert!(lesson.busy(), "the Esc that closed the view stopped the reply under it too");
+}
+
+/// Find searches the chat, so it closes the enlarged view that covers it, and takes the keys.
+#[test]
+fn find_closes_the_enlarged_view_and_takes_the_keys() {
+	let mut lesson = Opened::at(WIDE);
+	enlarge_a_figure(&mut lesson);
+	lesson.key("secondary-f");
+	lesson.play(400);
+	assert!(lesson.read(|page| page.enlarged.is_none()), "Find left the enlarged figure over the chat it searches");
+	let field = lesson.read(|page| page.find.as_ref().map(|find| find.field.clone())).expect("Find did not open");
+	assert!(lesson.cx.update_window(lesson.window, |_, window, cx| field.read(cx).focus_handle(cx).is_focused(window)).unwrap(), "Find's field does not have the keys");
+	lesson.key("escape");
+	assert!(lesson.read(|page| page.find.is_none()), "Esc did not close Find");
 }
 
 #[test]

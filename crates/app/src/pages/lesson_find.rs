@@ -137,6 +137,9 @@ impl LessonPage {
 				page.mark_find(&word, cx);
 			}
 		});
+		// Find searches the chat, so the view that covers it closes first, and gives its keys back
+		// before the field takes them.
+		self.close_enlarged(window, cx);
 		field.update(cx, |field, cx| field.focus(window, cx));
 		self.find = Some(Find { field, word: String::new(), places: Vec::new(), at: None, reveal, unfold: RefCell::new(None), _watch: watch });
 		cx.notify();

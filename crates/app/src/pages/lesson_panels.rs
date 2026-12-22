@@ -187,7 +187,8 @@ impl LessonPage {
 	/// Where the open problem is printed inside the lesson's documents, if known.
 	pub(crate) fn open_problem_place(&self) -> Option<ProblemPlace> {
 		let open = self.homework.open_problem.as_ref()?;
-		let piece = open.piece.as_ref().map(|piece| (piece.file_id.clone(), piece.places()));
+		// Without its picture the piece is not known to be there still: its file may have changed.
+		let piece = open.piece.as_ref().filter(|piece| piece.bytes.is_some()).map(|piece| (piece.file_id.clone(), piece.places()));
 		let list_page = open.number.as_ref().and_then(|num| self.homework.problem_list.iter().find(|item| &item.number == num).and_then(|item| item.page));
 		problem_place(piece, list_page, self.panels.list_file_id.as_deref())
 	}

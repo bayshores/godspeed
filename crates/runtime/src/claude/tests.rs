@@ -387,6 +387,22 @@ async fn a_refused_sign_in_in_a_turn_is_told() {
 }
 
 #[tokio::test]
+async fn a_plan_limit_in_a_turn_is_its_error_and_not_the_teachers_words() {
+	let (runtime, mut peers) = runtime(FolderAgent::Claude);
+	let mut peer = None;
+	let session = open(&runtime, &mut peer, &mut peers, None).await;
+	let mut peer = peer.unwrap();
+	send(&session, &mut peer).await;
+	let words = "You've hit your limit · resets 3pm";
+	let limit = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": words }] }, "parent_tool_use_id": null, "error": "rate_limit" });
+	peer.send(&json!({ "type": "sdk", "session": "s1", "message": limit })).await;
+	peer.send(&json!({ "type": "sdk", "session": "s1", "message": { "type": "result", "subtype": "success", "is_error": true, "result": words, "parent_tool_use_id": null } })).await;
+	let (events, end) = crate::test_peer::events_until_end(&session).await;
+	assert_eq!(end, End::Failed(words.into()));
+	assert!(!events.iter().any(|event| matches!(event, SessionEvent::TextDone(_))), "the notice came as the teacher's words");
+}
+
+#[tokio::test]
 async fn cancelling_an_open_cleans_up_state_and_closes_the_query() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
 	let mut opening = Box::pin(runtime.open(spec(None)));

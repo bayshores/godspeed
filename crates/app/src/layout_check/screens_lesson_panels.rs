@@ -114,6 +114,18 @@ pub(super) fn lesson_panels_head_more_and_docks_pass_at_all_four_widths() {
 	check_docks_citation_jump_and_resize_across_widths();
 }
 
+/// A problem cut from page 1 of the slides, with its picture's `bytes`.
+fn slides_piece(bytes: Option<Arc<[u8]>>) -> ProblemPiece {
+	ProblemPiece {
+		file_id: SharedString::from("f_slides"),
+		content_fp: None,
+		parts: vec![PageBox { page: 1, aspect: 1200. / 640., x: 0.05, y: 0.1, w: 0.9, h: 0.35 }],
+		mark: None,
+		bytes,
+		caption: SharedString::from("Page 1"),
+	}
+}
+
 fn check_inline_rename_and_more_dialogs() {
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let page = seed_panels(&mut cx, &frame);
@@ -201,13 +213,7 @@ fn check_inline_rename_and_more_dialogs() {
 					number: Some(SharedString::from("1")),
 					statement: SharedString::from("Compute $P(D \\mid +)$."),
 					part: None,
-					piece: Some(ProblemPiece {
-						file_id: SharedString::from("f_slides"),
-						parts: vec![PageBox { page: 1, aspect: 1200. / 640., x: 0.05, y: 0.1, w: 0.9, h: 0.35 }],
-						mark: None,
-						bytes: Some(Arc::from(PAGE_BYTES)),
-						caption: SharedString::from("Page 1"),
-					}),
+					piece: Some(slides_piece(Some(Arc::from(PAGE_BYTES)))),
 					choices: None,
 					figure: None,
 					test: None,
@@ -414,6 +420,7 @@ fn homework_pdf_problem_beside_the_doc_panel_renders_cleanly() {
 		part: None,
 		piece: Some(ProblemPiece {
 			file_id: SharedString::from("f_hw_portrait"),
+			content_fp: None,
 			parts: vec![PageBox { page: 1, aspect: 612.0 / 792.0, x: 49.0 / 612.0, y: 222.0 / 792.0, w: 514.0 / 612.0, h: 158.0 / 792.0 }],
 			mark: None,
 			bytes: Some(crop_arc.clone()),
@@ -499,6 +506,7 @@ fn a_problem_shown_as_its_whole_page_is_outlined_where_it_starts() {
 			part: None,
 			piece: Some(ProblemPiece {
 				file_id: SharedString::from("f_hw_portrait"),
+				content_fp: None,
 				parts: vec![on_page(0., 0., 1., 1.)],
 				mark,
 				bytes: Some(full_page.clone()),
@@ -529,6 +537,33 @@ fn a_problem_shown_as_its_whole_page_is_outlined_where_it_starts() {
 	assert!(changed(0.5, 0.05) > 0, "no outline at the mark's top edge: {picture:?}");
 	assert_eq!(changed(0.5, 0.1), 0, "the mark is an outline, so the words in it stay clear");
 	assert_eq!(changed(0.5, 0.2), 0, "the outline reaches past the mark");
+}
+
+/// A picture that did not load, as when the file changed, says nothing of where the problem is now.
+#[test]
+fn a_problem_without_its_picture_has_no_place_in_the_document() {
+	let (mut cx, _, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	let mut has_place = |bytes: Option<Arc<[u8]>>| {
+		let problem = OpenProblem {
+			tool_call_id: SharedString::from("p_place"),
+			number: None,
+			statement: SharedString::from("Problem 1 statement."),
+			part: None,
+			piece: Some(slides_piece(bytes)),
+			choices: None,
+			figure: None,
+			test: None,
+		};
+		cx.update(|cx| {
+			page.update(cx, |page, cx| {
+				page.set_fixture_open_problem(Some(problem), cx);
+				page.open_problem_place().is_some()
+			})
+		})
+	};
+	assert!(has_place(Some(Arc::from(PAGE_BYTES))));
+	assert!(!has_place(None), "the outline is drawn at a place that may hold another problem");
 }
 
 #[test]

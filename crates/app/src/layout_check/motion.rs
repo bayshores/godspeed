@@ -934,8 +934,9 @@ fn vertical_depth_travel_separates_pages_without_bleed_through() {
 	settle(&mut cx, window);
 	let settled = headless::picture(&mut cx, window, "page-change-cover-840-rest");
 	// Sample where the Space panel stood before it slid up: separated by `TRAVEL_GAP`, the
-	// incoming Mock's pixels match the settled Mock fog with no bleed-through.
-	let sx = (f32::from(overlap.left() + px(16.)) * mid.scale).round() as u32;
+	// incoming Mock's pixels match the settled Mock fog with no bleed-through. At the right edge,
+	// clear of the bars that stand for the Mock while it loads.
+	let sx = (f32::from(overlap.right() - px(16.)) * mid.scale).round() as u32;
 	let sy = (f32::from(overlap.bottom() - px(12.)) * mid.scale).round() as u32;
 	let (a, b) = (mid.image.get_pixel(sx, sy), settled.image.get_pixel(sx, sy));
 	let diff = a.0.iter().zip(b.0).map(|(x, y)| x.abs_diff(y)).max().unwrap_or(0);
@@ -994,7 +995,7 @@ fn depth_travel_on_see_through_never_flashes_dark_or_bleeds_through() {
 	let up_mid = headless::picture(&mut cx, window, "see-through-mock-up-108ms");
 	settle(&mut cx, window);
 	let up_rest = headless::picture(&mut cx, window, "see-through-mock-up-rest");
-	let (pa, pb, diff) = max_diff(&up_mid, &up_rest, overlap.left() + px(16.), overlap.bottom() - px(12.));
+	let (pa, pb, diff) = max_diff(&up_mid, &up_rest, overlap.right() - px(16.), overlap.bottom() - px(12.));
 	assert!(diff <= 6, "Space page bled through or darkened on Up at incoming pixel: mid={pa:?}, rest={pb:?} (diff={diff})");
 	let (pa, pb, diff) = max_diff(&up_mid, &up_rest, px(16.), page_top + px(16.));
 	assert!(diff <= 6, "See-through background flashed dark on Up at bare pixel: mid={pa:?}, rest={pb:?} (diff={diff})");

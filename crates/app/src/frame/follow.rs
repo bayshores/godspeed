@@ -9,7 +9,7 @@ use gs_base::clock;
 use super::Frame;
 use crate::derive::activity::{AgentActionRecord, TimelineRow, round_timeline};
 use crate::derive::follow::{
-	DONE_MS, FollowPause, FollowState, LitTargets, RESUME_MS, STEP_MS, SlipInput, TourStep, follow_held, follow_pause, follow_visits, go_label, go_offer, held_still, move_waits, next_step,
+	DONE_MS, FollowPause, FollowState, LitTargets, RESUME_MS, STEP_MS, SlipInput, TourStep, follow_pause, follow_visits, go_label, go_offer, held_still, move_waits, next_step,
 	open_waits, page_name, safe_page, same_place, slip_view,
 };
 use crate::kit::{popup, search, teacher_sheet};
@@ -106,12 +106,8 @@ impl Frame {
 	/// explicit `open_page` visits.
 	pub(super) fn handle_agent_action(&mut self, action: AgentActionRecord, cx: &mut Context<Self>) {
 		let Some(_) = safe_page(&action.page) else { return };
-		let here_path = self.here_path();
-		let draft = self.lesson_has_unsent_draft();
-		let dialog = self.has_open_modal(cx);
-		let now = clock::now_ms();
 		if action.open {
-			if open_waits(&here_path, draft, dialog) {
+			if open_waits(&self.here_path(), self.lesson_has_unsent_draft(), self.has_open_modal(cx)) {
 				self.follow.held = Some(action);
 				cx.notify();
 			} else {
@@ -126,27 +122,21 @@ impl Frame {
 			cx.notify();
 			return;
 		}
-		// Focused pages (lessons, mocks, Ask) hold automatic edits as "Go to";
-		// open dialogs on normal pages queue + pause ("Paused while this is open") and catch up on close.
-		if move_waits(&here_path, draft, false, false) {
-			if !same_place(&action.page, action.space_id.as_deref(), self.place.shown()) {
-				self.follow.held = Some(action);
-				cx.notify();
-			}
-			return;
-		}
 		self.follow.queue.push(action);
-		if let Some(why) = follow_pause(self.follow_state(), dialog, now) {
-			self.schedule_follow_resume(why, cx);
-			cx.notify();
-			return;
-		}
 		self.pump_follow_tour(cx);
 	}
 
 	/// Runs the next step in the Follow tour queue (single visit or grouped multi-deadline burst).
 	fn pump_follow_tour(&mut self, cx: &mut Context<Self>) {
 		if !self.view_state.state().follow || self.follow.queue.is_empty() {
+			return;
+		}
+		// Focused pages (lessons, mocks, Ask) hold automatic edits as "Go to", those queued before
+		// the learner opened the page too; open dialogs on normal pages queue + pause ("Paused while
+		// this is open") and catch up on close.
+		if move_waits(&self.here_path(), self.lesson_has_unsent_draft(), false, false) {
+			self.hold_queued_visits();
+			cx.notify();
 			return;
 		}
 		let dialog = self.has_open_modal(cx);
@@ -173,6 +163,17 @@ impl Frame {
 					self.schedule_tour_step(cx);
 				}
 			}
+		}
+	}
+
+	/// Empties the queue and keeps its newest visit to another page as the held "Go to", unless a
+	/// newer one is held.
+	fn hold_queued_visits(&mut self) {
+		let newest = std::mem::take(&mut self.follow.queue).into_iter().rev().find(|action| !same_place(&action.page, action.space_id.as_deref(), self.place.shown()));
+		if let Some(newest) = newest
+			&& self.follow.held.as_ref().is_none_or(|held| held.at_ms <= newest.at_ms)
+		{
+			self.follow.held = Some(newest);
 		}
 	}
 
@@ -208,10 +209,6 @@ impl Frame {
 
 	fn navigate_to_page(&mut self, page: &str, space_id: Option<&str>, target_keys: &[SharedString], asked: bool, cx: &mut Context<Self>) {
 		let Some(safe) = safe_page(page) else { return };
-		let draft = self.lesson_has_unsent_draft();
-		if !asked && follow_held(&self.here_path(), draft) {
-			return;
-		}
 		if !same_place(safe, space_id, self.place.shown()) {
 			if !asked && self.follow.return_to.is_none() {
 				self.follow.return_to = Some(self.place.shown().clone());
@@ -396,5 +393,55 @@ mod tests {
 		};
 		assert_eq!(returns_to(&mut cx, space("spc_1")), None);
 		assert_eq!(returns_to(&mut cx, space("spc_2")), Some(space("spc_2")));
+	}
+
+	/// Follow waits while a dialog is open. When the learner then opens a chat or a mock, the
+	/// window stays there and the newest waiting visit is a "Go to", unless a newer one is held.
+	#[test]
+	fn a_visit_queued_on_another_page_is_held_once_a_chat_or_a_mock_is_open() {
+		let mut cx = headless::context();
+		let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| {
+			let since = cx.background_executor().now();
+			cx.new(|cx| Frame::fixed(Snapshot::waiting(since), window, cx))
+		});
+		let change = |id: &str, at_ms: i64| AgentActionRecord {
+			id: id.to_owned().into(),
+			at: "".into(),
+			at_ms,
+			agent: "Claude".into(),
+			label: "Changed a file".into(),
+			space_id: Some("spc_2".into()),
+			target: None,
+			page: "/space/files".into(),
+			removed: false,
+			open: false,
+			background: false,
+			stay: false,
+		};
+		let now = clock::now_ms();
+		let mock = Place::Mock { space: "spc_1".into(), mock: "mock_1".into() };
+		for (opened, already_held, expected) in [
+			(Place::SavedLesson("chat_1".into()), None, "second"),
+			(mock, None, "second"),
+			(Place::SavedLesson("chat_1".into()), Some(change("newer", now + 1)), "newer"),
+		] {
+			cx.update_window(window, |_, window, cx| {
+				frame.update(cx, |frame, cx| {
+					frame.open_at(Place::Space { id: "spc_1".into(), page: SpacePage::Progress }, cx);
+					frame.show_shortcuts(window, cx);
+					frame.handle_agent_action(change("first", now - 1), cx);
+					frame.handle_agent_action(change("second", now), cx);
+					assert_eq!(frame.follow.queue.len(), 2, "Follow did not wait while a dialog was open");
+					frame.shortcuts = None;
+					frame.open_at(opened.clone(), cx);
+					frame.follow.held = already_held;
+					frame.pump_follow_tour(cx);
+					assert_eq!(*frame.place.shown(), opened, "Follow took the window out of the page just opened");
+					assert!(frame.follow.queue.is_empty(), "the waiting visits were not taken off the queue");
+					assert_eq!(frame.follow.held.as_ref().map(|held| held.id.clone()), Some(expected.into()), "the wrong visit is held");
+				});
+			})
+			.unwrap();
+		}
 	}
 }

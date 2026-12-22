@@ -107,6 +107,14 @@ fn keys_row() -> gpui_kit::Div {
 	h_flex().flex_none().items_center().gap(px(GAP))
 }
 
+/// The span of `bar`, one line of the two-line bar, from a clear layer behind its keys. An id on the
+/// line itself would be in the path of every key in it, so an open sheet's key would be a new one
+/// when the bar changes form, and the sheet undrawn for a frame, without the keyboard after it.
+fn line_span(bar: Bar, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+	let span = popup::bar_span(bar, window, cx);
+	div().id(reg(bar.name())).absolute().inset_0().on_prepaint(move |bounds, _, _| span.set(Some((bounds.top(), bounds.bottom())))).test_support()
+}
+
 /// More than a hand drags a window's edge between two frames: a window this much narrower than on
 /// the frame before took its new size in one step, as tiling or leaving full screen does.
 const ONE_STEP: f32 = 40.;
@@ -170,7 +178,6 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		// Each line is a bar of its own to the pop-ups, so a page word's menu hangs from its line
 		// and covers the tabs while it is open. Keep `window_buttons` outside the drag band so
 		// Windows hit-testing sees their Min/Max/Close areas first.
-		let (upper, lower) = (popup::bar_span(Bar::TopUpper, window, cx), popup::bar_span(Bar::TopLower, window, cx));
 		let upper_band = drags(h_flex())
 			.flex_1()
 			.min_w_0()
@@ -180,27 +187,18 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.child(traffic_gutter(lead, cx))
 			.child(div().flex_1().min_w(px(GAP)).h_full())
 			.children(words);
-		let line_one = h_flex()
-			.id(reg(Bar::TopUpper.name()))
-			.w_full()
-			.h(row_h)
-			.items_center()
-			.child(upper_band)
-			.children(window_buttons)
-			.on_prepaint(move |bounds, _, _| upper.set(Some((bounds.top(), bounds.bottom()))))
-			.test_support();
+		let line_one = h_flex().relative().w_full().h(row_h).items_center().child(line_span(Bar::TopUpper, window, cx)).child(upper_band).children(window_buttons);
 		let line_two = drags(h_flex())
-			.id(reg(Bar::TopLower.name()))
+			.relative()
 			.w_full()
 			.h(row_h)
 			.pl(px(RIGHT_PAD))
 			.pr(px(RIGHT_PAD))
 			.gap(px(GAP))
 			.items_center()
+			.child(line_span(Bar::TopLower, window, cx))
 			.child(nav)
-			.child(keys_row().children(zoom).child(keys))
-			.on_prepaint(move |bounds, _, _| lower.set(Some((bounds.top(), bounds.bottom()))))
-			.test_support();
+			.child(keys_row().children(zoom).child(keys));
 		return v_flex().id(reg(Bar::Top.name())).w_full().h(narrow_h).flex_none().child(line_one).child(line_two).test_support().into_any_element();
 	}
 

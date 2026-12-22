@@ -211,6 +211,11 @@ pub(crate) struct Reading {
 	pub interrupting: bool,
 	/// Claude Code's sign-in was refused, so the turn's error is the app's own sentence.
 	signed_out: bool,
+	/// What Claude Code itself said went wrong (a plan limit, a lost connection), for a result
+	/// that does not say it.
+	notice: Option<String>,
+	/// The model wrote text or called a godspeed tool in this turn.
+	replied: bool,
 }
 
 /// Extracts bounded text output from a Claude `tool_result` block's `content` field, handling both
@@ -308,6 +313,13 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 		Some("stream_event") => read_stream_event(&message["event"], reading, &mut events),
 		// Its words name a command of Claude Code's own window, which godspeed has not.
 		Some("assistant") if signed_out(message) => reading.signed_out = true,
+		// Claude Code wrote this message, not the model: its words are the turn's error.
+		Some("assistant") if !message["error"].str_or_empty().is_empty() => {
+			let words = message["message"]["content"].items().iter().map(|block| block["text"].str_or_empty()).filter(|text| !text.trim().is_empty()).collect::<Vec<_>>().join("\n");
+			if !words.is_empty() {
+				reading.notice = Some(words);
+			}
+		}
 		Some("assistant") => {
 			let mut calls = Vec::new();
 			for block in message["message"]["content"].items() {
@@ -315,6 +327,7 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 				match block["type"].as_str() {
 					Some("text") if !block["text"].str_or_empty().is_empty() => {
 						reading.open_text_block = None;
+						reading.replied = true;
 						events.push(SessionEvent::TextDone(block["text"].str_or_empty().to_owned()));
 					}
 					Some("tool_use") => match godspeed_tool(name) {
@@ -328,6 +341,7 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 				}
 			}
 			if !calls.is_empty() {
+				reading.replied = true;
 				events.push(SessionEvent::Calls(calls));
 			}
 		}
@@ -347,14 +361,19 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 			reading.open_text_block = None;
 			let subtype = message["subtype"].as_str().unwrap_or("no result");
 			let errors = message["errors"].strs().join("; ");
-			let why = if errors.is_empty() { format!("the turn ended with {subtype}") } else { errors };
+			let notice = reading.notice.take();
 			let end = match subtype {
-				"success" if !message["is_error"].truthy() => End::Completed,
+				// Claude Code can call a turn a success that has only its own notice and no reply.
+				"success" if !message["is_error"].truthy() && (reading.replied || notice.is_none()) => End::Completed,
 				"success" if reading.signed_out => End::Failed(FolderAgent::Claude.not_signed_in()),
-				"success" => End::Failed(message["result"].as_str().unwrap_or("Claude Code reported an error").to_owned()),
+				"success" => {
+					let said = message["result"].as_str().filter(|words| !words.trim().is_empty()).map(str::to_owned);
+					End::Failed(said.or(notice).unwrap_or_else(|| "Claude Code reported an error".to_owned()))
+				}
 				// An interrupted turn reports an error; it was godspeed's own Stop.
 				"error_during_execution" if reading.interrupting => End::Interrupted,
-				_ => End::Failed(why),
+				_ if errors.is_empty() => End::Failed(notice.unwrap_or_else(|| format!("the turn ended with {subtype}"))),
+				_ => End::Failed(errors),
 			};
 			return (events, Some(end));
 		}
@@ -426,6 +445,22 @@ mod tests {
 		assert!(matches!(read_sdk(&delta, &mut reading).0.as_slice(), [SessionEvent::TextDelta(_)]));
 		let msg_delta = json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_delta", "usage": { "output_tokens": 5 } } });
 		assert!(matches!(read_sdk(&msg_delta, &mut reading).0.as_slice(), [SessionEvent::TextBlockEnd]));
+	}
+
+	#[test]
+	fn a_notice_of_claude_code_is_the_error_of_a_turn_with_no_reply() {
+		let notice = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Prompt is too long" }] }, "parent_tool_use_id": null, "error": "invalid_request" });
+		let answer = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Here is the proof." }] }, "parent_tool_use_id": null });
+		let result = |subtype: &str, is_error: bool| json!({ "type": "result", "subtype": subtype, "is_error": is_error, "result": "", "parent_tool_use_id": null });
+		let end = |messages: &[&Json]| {
+			let mut reading = Reading::default();
+			messages.iter().find_map(|message| read_sdk(message, &mut reading).1)
+		};
+		let told = Some(End::Failed("Prompt is too long".to_owned()));
+		assert_eq!(end(&[&notice, &result("success", true)]), told, "the result has no words of its own");
+		assert_eq!(end(&[&notice, &result("success", false)]), told, "a success with no reply");
+		assert_eq!(end(&[&notice, &result("error_max_turns", true)]), told);
+		assert_eq!(end(&[&answer, &notice, &result("success", false)]), Some(End::Completed), "the answer came before the notice");
 	}
 
 	#[test]

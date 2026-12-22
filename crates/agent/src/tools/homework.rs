@@ -151,9 +151,10 @@ pub(super) fn post_problems_tool(homework: Arc<dyn ProblemList>, pages: Arc<dyn 
 	.sequential()
 }
 
-/// Opens a posted problem. With `figures` the pose may carry a figure, drawn before the problem
-/// opens; the calls run one at a time, so nothing opens in between.
-fn problem_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>>, figures: Option<Arc<dyn HeadlessApi>>) -> FnTool {
+/// Opens a posted problem, unless the file its piece was cut from changed since. With `figures` the
+/// pose may carry a figure, drawn before the problem opens; the calls run one at a time, so nothing
+/// opens in between.
+fn problem_tool(homework: Arc<dyn ProblemList>, pages: Arc<dyn ProblemPages>, open: &Arc<Mutex<Option<String>>>, figures: Option<Arc<dyn HeadlessApi>>) -> FnTool {
 	let open = open.clone();
 	let mut fields = vec![
 		("number", string("REQUIRED \u{2014} the problem's number as posted with post_problems.")),
@@ -167,19 +168,25 @@ fn problem_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>
 	let parameters = if figures.is_some() { with_figure_field(parameters) } else { parameters };
 	let description = "Open one problem in the learner's Your turn panel, where it stays in view. Ends the turn: the learner's work and questions arrive as their messages (text and photos). Only one problem is open at a time; conclude it before opening the next.";
 	FnTool::immediate_async("problem", description, parameters, move |args| {
-		let (homework, open, figures) = (homework.clone(), open.clone(), figures.clone());
+		let (homework, pages, open, figures) = (homework.clone(), pages.clone(), open.clone(), figures.clone());
 		async move {
 			let (number, stored) = match posed_problem(homework.as_ref(), &open, &args) {
 				Ok(found) => found,
 				Err(refusal) => return refusal,
 			};
+			let piece = Some(&stored["piece"]).filter(|piece| !piece.is_null());
+			if let Some(piece) = piece
+				&& let Some(why) = pages.changed(piece).await
+			{
+				return invalid_input_result("problem", &[why]);
+			}
 			let figure = match problem_figure(figures.as_deref(), &args, "problem").await {
 				Ok(figure) => figure,
 				Err(refusal) => return refusal,
 			};
 			*open.lock() = Some(number);
 			let posed = problem_result("the learner's work and questions arrive as their messages.", &args);
-			let posed = match Some(&stored["piece"]).filter(|piece| !piece.is_null()) {
+			let posed = match piece {
 				Some(piece) => with_piece(posed, &json!({ "piece": piece.clone(), "text": stored["text"].clone() })),
 				None => posed,
 			};
@@ -266,7 +273,7 @@ fn conclude_tool(ctx: &HomeworkToolContext, open: &Arc<Mutex<Option<String>>>) -
 /// The homework agent's whole registry; `enabled` filters the side tools as in practice.
 pub fn homework_tools(ctx: &HomeworkToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let open = Arc::new(Mutex::new(open_problem_of(ctx)));
-	let mut tools = vec![post_problems_tool(ctx.homework.clone(), ctx.pages.clone()), problem_tool(ctx.homework.clone(), &open, ctx.side.figures(enabled)), part_tool(ctx.homework.clone(), &open), conclude_tool(ctx, &open)];
+	let mut tools = vec![post_problems_tool(ctx.homework.clone(), ctx.pages.clone()), problem_tool(ctx.homework.clone(), ctx.pages.clone(), &open, ctx.side.figures(enabled)), part_tool(ctx.homework.clone(), &open), conclude_tool(ctx, &open)];
 	tools.extend(practice_side_tools(ctx.jobs.as_ref(), &ctx.side, &ctx.protected, enabled));
 	heal_tool_record(tools)
 }
@@ -419,6 +426,18 @@ mod tests {
 		let bare = call(&run(&deadline, &pages, "problem"), json!({ "number": "2" })).await;
 		assert!(bare["details"]["problems"][0].as_str().unwrap().starts_with("give the statement, or a source"));
 		assert_eq!(call(&run(&deadline, &pages, "problem"), json!({ "number": "2", "statement": "typed" })).await["details"], Json::Null);
+	}
+
+	#[tokio::test]
+	async fn a_posted_piece_of_a_file_that_changed_is_refused_and_opens_nothing() {
+		let posted = json!({ "number": "1", "title": "A", "text": "1. First problem", "piece": piece_of("f_1", json!([])) });
+		let deadline = Arc::new(Deadline(Mutex::new(vec![posted])));
+		let pages = FakePages::new(Err(String::new()));
+		*pages.changed.lock() = Some("the PDF changed".to_owned());
+		let tool = run(&deadline, &pages, "problem");
+		assert_eq!(call(&tool, json!({ "number": "1" })).await["details"]["problems"][0].as_str(), Some("the PDF changed"));
+		*pages.changed.lock() = None;
+		assert_ne!(call(&tool, json!({ "number": "1" })).await["isError"].as_bool(), Some(true), "the refused call left no problem open");
 	}
 
 	#[tokio::test]

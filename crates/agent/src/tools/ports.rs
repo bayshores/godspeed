@@ -58,4 +58,7 @@ pub trait ProblemPages: Send + Sync {
 	/// typed for the problem, if any. Gives `{ piece, text }`, or why there is no piece, in words
 	/// for the teacher.
 	fn find<'a>(&'a self, source: &'a Json, typed: Option<&'a str>) -> BoxFuture<'a, Result<Json, String>>;
+	/// Why a piece posted earlier can't be shown any more, in words for the teacher: its file
+	/// changed since. None when it can.
+	fn changed<'a>(&'a self, piece: &'a Json) -> BoxFuture<'a, Option<String>>;
 }

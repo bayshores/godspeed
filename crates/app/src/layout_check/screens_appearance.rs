@@ -839,6 +839,85 @@ fn a_pick_during_a_read_back_is_kept() {
 	assert!(agree(&mut cx), "page shown, window shown, file: {:?}", shown_and_saved(&mut cx, &frame, &app));
 }
 
+/// A background picked while a chosen picture is still being prepared stays when the picture lands,
+/// which is then only kept, also when the pick was the background already lit. Another darkness
+/// picks no background, and the picture's tile asks for the picture again.
+#[test]
+fn a_background_picked_while_a_picture_is_prepared_stays() {
+	use gs_core::contracts::oklch::oklch_of;
+
+	use crate::records::settings_page::BackgroundKind::{self, Color, Fog, Picture};
+
+	enum Meanwhile {
+		Tiles(&'static [BackgroundKind]),
+		Strip,
+		Darkness,
+	}
+	for (meanwhile, want) in [
+		(Meanwhile::Tiles(&[Color]), Color),
+		(Meanwhile::Tiles(&[Fog]), Fog),
+		(Meanwhile::Tiles(&[Color, Picture]), Picture),
+		(Meanwhile::Strip, Color),
+		(Meanwhile::Darkness, Picture),
+	] {
+		let (_scratch, app, mut cx, window, frame) = settings_with_services();
+		let page = cx.update(|cx| frame.read(cx).settings().clone());
+		let file = app.paths.tmp.join("mine.png");
+		RgbaImage::from_pixel(40, 30, image::Rgba([40, 20, 30, 255])).save(&file).unwrap();
+		cx.update_window(window, |_, window, cx| {
+			page.update(cx, |page, cx| {
+				// Nothing lands before this update ends, so each pick is made while the picture waits.
+				page.use_picture(file, cx);
+				match meanwhile {
+					Meanwhile::Tiles(kinds) => kinds.iter().for_each(|kind| page.pick_background(*kind, window, cx)),
+					Meanwhile::Strip => page.pick_color(Background::Color, oklch_of(PLAIN), cx),
+					Meanwhile::Darkness => page.pick_darkness(40, cx),
+				}
+			})
+		})
+		.unwrap();
+		settle_until(&mut cx, window, |cx| cx.update(|cx| !page.read(cx).look.mark().1));
+		let saved = crate::records::settings_page::read_settings_snapshot(&app).unwrap().appearance;
+		assert_eq!(saved.kind, want, "the saved background");
+		assert!(saved.picture.is_some(), "the new picture is not kept under {want:?}");
+		let shown = cx.update(|cx| page.read(cx).record.ready().map(|snap| (snap.appearance.kind, snap.appearance.picture.clone())));
+		assert_eq!(shown, Some((want, saved.picture)), "the page shows what is saved");
+	}
+}
+
+/// The notes folder's picker and the picture's leave the window free, so both can be open at once,
+/// and each answer is used whichever picker was opened last.
+#[test]
+fn the_notes_folder_and_the_picture_can_be_picked_at_once() {
+	use crate::kit::files_in::tests::answer_picker;
+
+	for picture_last in [true, false] {
+		let (_scratch, app, mut cx, window, frame) = settings_with_services();
+		let page = cx.update(|cx| frame.read(cx).settings().clone());
+		let (notes, file) = (app.paths.tmp.join("notes"), app.paths.tmp.join("mine.png"));
+		std::fs::create_dir_all(&notes).unwrap();
+		RgbaImage::from_pixel(40, 30, image::Rgba([40, 20, 30, 255])).save(&file).unwrap();
+		for picture in [!picture_last, picture_last] {
+			cx.update_window(window, |_, window, cx| {
+				page.update(cx, |page, cx| if picture { page.choose_picture(window, cx) } else { page.pick_vault_folder(window, cx) })
+			})
+			.unwrap();
+			settle(&mut cx, window);
+		}
+		cx.update(|cx| {
+			answer_picker("Pick a notes folder", Ok(Some(vec![notes.clone()])), cx);
+			answer_picker("Use as background", Ok(Some(vec![file])), cx);
+		});
+		let saved = || {
+			let snap = crate::records::settings_page::read_settings_snapshot(&app).unwrap();
+			(snap.vault.and_then(|vault| vault.folder).map(|folder| folder.path), snap.appearance.picture.is_some())
+		};
+		let want = (Some(notes.to_string_lossy().into_owned()), true);
+		settle_until(&mut cx, window, |cx| saved() == want && cx.update(|cx| !page.read(cx).look.mark().1 && !page.read(cx).vault_busy));
+		assert_eq!(saved(), want, "picture picker opened last: {picture_last}");
+	}
+}
+
 /// A refused color for one space, coming back while another space's color part is open, shows as
 /// a notice that names the space, never as an error in the other space's part.
 #[test]

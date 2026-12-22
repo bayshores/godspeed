@@ -5,7 +5,8 @@
 //! with a page request running. A run that ends well marks its reasons asked, even when it changed
 //! nothing; one that fails marks nothing and leaves its space alone for an hour. A run that changed
 //! something keeps, in memory, each changed deadline's copy before its first change and after its
-//! last, goes out as "space-checked", and can be undone.
+//! last, goes out as "space-checked", and can be undone. What the learner changed between two of
+//! the run's writes is never undone.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -52,7 +53,8 @@ const CHECK_FIELDS: [&str; 2] = ["path", "description"];
 
 const GONE: &str = "This change can no longer be undone.";
 
-/// What one run changed: each deadline by id, and each space field.
+/// What one run changed, oldest first: each deadline by id, and each space field. One that the
+/// learner changed between two of the run's writes has an entry for each stretch.
 #[derive(Default)]
 struct Copies {
 	deadlines: Vec<(String, DeadlineChange)>,
@@ -63,6 +65,14 @@ impl Copies {
 	fn is_empty(&self) -> bool {
 		self.deadlines.is_empty() && self.fields.is_empty()
 	}
+}
+
+/// The newest entry of each thing in `entries`, by its `key`, with whether the learner changed that
+/// thing between two of the run's writes.
+fn newest<T>(entries: &[T], key: impl Fn(&T) -> &str) -> Vec<(&T, bool)> {
+	let same = |a: &T, b: &T| key(a) == key(b);
+	let last = entries.iter().enumerate().filter(|&(at, entry)| !entries[at + 1..].iter().any(|later| same(later, entry)));
+	last.map(|(at, entry)| (entry, entries[..at].iter().any(|earlier| same(earlier, entry)))).collect()
 }
 
 struct CheckRun {
@@ -107,7 +117,8 @@ impl CheckWrites {
 		Ok(app.stores.spaces.get_space(&self.space_id))
 	}
 
-	/// After a write went through: each deadline and field it changed, against `before`.
+	/// After a write went through: each deadline and field it changed, against `before`. A copy is
+	/// carried on only while the thing was still as the run left it.
 	pub(super) fn after(&self, app: &App, before: &Json) {
 		let Some(after) = app.stores.spaces.get_space(&self.space_id) else { return };
 		let mut copies = self.copies.lock();
@@ -117,18 +128,18 @@ impl CheckWrites {
 			if was == Some(d) {
 				continue;
 			}
-			match copies.deadlines.iter_mut().find(|(seen, _)| seen == id) {
-				Some((_, change)) => change.after = d.clone(),
-				None => copies.deadlines.push((id.to_owned(), DeadlineChange { before: was.cloned(), after: d.clone() })),
+			match copies.deadlines.iter_mut().rfind(|(seen, _)| seen == id) {
+				Some((_, change)) if was == Some(&change.after) => change.after = d.clone(),
+				_ => copies.deadlines.push((id.to_owned(), DeadlineChange { before: was.cloned(), after: d.clone() })),
 			}
 		}
 		for key in CHECK_FIELDS {
 			if before[key] == after[key] {
 				continue;
 			}
-			match copies.fields.iter_mut().find(|f| f.key == key) {
-				Some(change) => change.after = after[key].clone(),
-				None => copies.fields.push(FieldChange { key, before: before[key].clone(), after: after[key].clone() }),
+			match copies.fields.iter_mut().rfind(|f| f.key == key) {
+				Some(change) if before[key] == change.after => change.after = after[key].clone(),
+				_ => copies.fields.push(FieldChange { key, before: before[key].clone(), after: after[key].clone() }),
 			}
 		}
 	}
@@ -337,9 +348,9 @@ fn has_work(app: &App, space_id: &str, deadline_id: &str) -> Result<bool, String
 
 /// Undoes a check's changes that are still as it left them: a deadline it added is removed, any
 /// other goes back to its copy from before. `{ undone, changedSince, inUse }`: how many went
-/// back, the names of deadlines (or keys of fields) changed since, and the names of added
-/// deadlines kept for their mock. A run is undone once, and the activity log
-/// lists it as the learner's.
+/// back, the names of deadlines (or keys of fields) the learner changed since or between two of the
+/// check's writes, and the names of added deadlines kept for their mock. A run is undone once, and
+/// the activity log lists it as the learner's.
 pub fn undo_check(app: &Arc<App>, space_id: &str, run_id: &str) -> Outcome<Json> {
 	let run = {
 		let mut runs = app.spaces.checks.runs.lock();
@@ -348,8 +359,12 @@ pub fn undo_check(app: &Arc<App>, space_id: &str, run_id: &str) -> Outcome<Json>
 	};
 	let Some(run) = run else { return refuse(GONE) };
 	let (mut undone, mut changed_since, mut in_use) = (0, Vec::new(), Vec::new());
-	for (id, change) in &run.copies.deadlines {
+	for ((id, change), edited) in newest(&run.copies.deadlines, |(id, _)| id.as_str()) {
 		let name = change.after["name"].str_or_empty().to_owned();
+		if edited {
+			changed_since.push(name);
+			continue;
+		}
 		if change.before.is_none() && has_work(app, space_id, id)? {
 			in_use.push(name);
 			continue;
@@ -360,9 +375,9 @@ pub fn undo_check(app: &Arc<App>, space_id: &str, run_id: &str) -> Outcome<Json>
 			changed_since.push(name);
 		}
 	}
-	for FieldChange { key, before, after } in &run.copies.fields {
+	for (FieldChange { key, before, after }, edited) in newest(&run.copies.fields, |f| f.key) {
 		let now = app.stores.spaces.get_space(space_id).map(|s| s[*key].clone());
-		if now.as_ref() != Some(after) {
+		if edited || now.as_ref() != Some(after) {
 			changed_since.push((*key).to_owned());
 			continue;
 		}
@@ -394,10 +409,13 @@ impl Drop for CheckEnd {
 
 #[cfg(test)]
 mod tests {
+	use gs_base::events::Event;
 	use gs_base::fsx;
 	use gs_core::spaces::deadline_requests::requested_deadline;
 	use gs_core::spaces::space_tools::ToolOutcome;
+	use gs_runtime::Usage;
 	use gs_runtime::fake::{FakeAgent, FakeStep};
+	use tokio::sync::mpsc::UnboundedReceiver;
 
 	use super::*;
 	use crate::app::agent_actions::recent_agent_actions;
@@ -577,6 +595,46 @@ mod tests {
 		assert_eq!(undo_check(&app, &space_id, &run), Err(Stop::Refuse(GONE.to_owned())), "a run is undone once");
 	}
 
+	#[tokio::test]
+	async fn undo_leaves_what_the_learner_changed_between_two_writes() {
+		let root = scratch_dir("space-checks-undo-between");
+		let app = test_app(&root);
+		let (space_id, exam) = space_with_exam(&app);
+		let mut events = app.events.subscribe();
+		let (writes, actions) = check_run(&app, &space_id);
+		let change = |id: &str, key: &str, value: Json| {
+			let mut args = json!({ "space_id": space_id, "deadline_id": id });
+			args.try_set(key, value).unwrap();
+			actions("update_space_deadline", args)
+		};
+		let ToolOutcome::Ok { value, .. } = actions("add_space_deadline", json!({ "space_id": space_id, "deadlines": [{ "kind": "homework", "name": "HW 5", "date": "2099-01-20" }] })).await else { panic!("not added") };
+		let hw5 = value["deadlines"][0]["id"].str_or_empty().to_owned();
+		change(&exam, "file_ids", json!(["f1"])).await;
+		actions("update_space", json!({ "space_id": space_id, "description": "From the check" })).await;
+
+		// The learner edits all three while the check still runs.
+		app.stores.spaces.update_deadline(&space_id, &exam, &json!({ "name": "Final exam" })).unwrap();
+		app.stores.spaces.update_deadline(&space_id, &hw5, &json!({ "name": "Homework 5" })).unwrap();
+		app.stores.spaces.update_space(&space_id, &json!({ "description": "From the learner" })).unwrap();
+		change(&exam, "date", json!("2099-03-05")).await;
+		change(&hw5, "date", json!("2099-01-21")).await;
+		actions("update_space", json!({ "space_id": space_id, "description": "From the learner, and more" })).await;
+
+		let end = CheckEnd { app: app.clone(), space_id: space_id.clone() };
+		check_ended(&end, &[], Ok("Moved two.".to_owned()), &writes, "Claude Code");
+		drop(end);
+		let checked = std::iter::from_fn(|| events.try_recv().ok()).find(|e| e.kind == EventKind::SpaceChecked).expect("announced");
+		let left = app.stores.spaces.get_space(&space_id).unwrap();
+		let undone = undo_check(&app, &space_id, checked.payload["run"].str_or_empty()).unwrap();
+		assert_eq!(undone["undone"], json!(0));
+		assert_eq!(undone["inUse"], json!([]));
+		let mut names = undone["changedSince"].strs();
+		names.sort_unstable();
+		assert_eq!(names, ["Final exam", "Homework 5", "description"], "each is named once");
+		let after = app.stores.spaces.get_space(&space_id).unwrap();
+		assert_eq!((&after["deadlines"], &after["description"]), (&left["deadlines"], &left["description"]), "nothing of the learner's is taken back");
+	}
+
 	#[test]
 	fn a_changed_space_field_goes_back_like_a_deadline_and_only_the_newest_runs_are_kept() {
 		let root = scratch_dir("space-checks-fields");
@@ -630,6 +688,22 @@ mod tests {
 		assert_eq!((back["path"]["topics"].items().len(), back["description"].clone()), (3, json!("")));
 	}
 
+	/// What the next check to end announces.
+	async fn next_checked(events: &mut UnboundedReceiver<Event>) -> Json {
+		let heard = async {
+			loop {
+				let event = events.recv().await.expect("the app is alive");
+				if event.kind == EventKind::SpaceChecked {
+					return event.payload;
+				}
+			}
+		};
+		tokio::select! {
+			payload = heard => payload,
+			() = clock::sleep(10_000) => panic!("the check never ended"),
+		}
+	}
+
 	#[tokio::test]
 	async fn a_check_runs_on_the_learner_s_agent_with_its_own_tools() {
 		let root = scratch_dir("space-checks-agent");
@@ -645,23 +719,31 @@ mod tests {
 		let mut events = app.events.subscribe();
 		check_spaces(&app, clock::now_ms());
 		run_approved_check(&app, &space_id).unwrap();
-		let heard = async {
-			loop {
-				let event = events.recv().await.expect("the app is alive");
-				if event.kind == EventKind::SpaceChecked {
-					return event;
-				}
-			}
-		};
-		let checked = tokio::select! {
-			event = heard => event,
-			() = clock::sleep(10_000) => panic!("the check never ended"),
-		};
-		assert_eq!(checked.payload["lines"], json!(["Linked Notes.md to Final"]));
-		assert_eq!((checked.payload["agent"].as_str(), checked.payload["said"].as_str()), (Some("Teacher"), Some("Linked Notes.md.")), "the work is the teacher's");
+		let checked = next_checked(&mut events).await;
+		assert_eq!(checked["lines"], json!(["Linked Notes.md to Final"]));
+		assert_eq!((checked["agent"].as_str(), checked["said"].as_str()), (Some("Teacher"), Some("Linked Notes.md.")), "the work is the teacher's");
 		let results: Vec<Json> = agent.sent().into_iter().filter(|m| m["type"].as_str() == Some("tool_result")).collect();
 		assert_eq!((results[0]["isError"].clone(), results[0]["content"][0]["text"].clone()), (json!(true), json!("done is not for this check.")));
 		assert_eq!(recent_agent_actions(&app)[0]["background"], json!(true));
+	}
+
+	#[tokio::test]
+	async fn a_check_stopped_at_its_limit_has_failed_and_marks_nothing() {
+		let root = scratch_dir("space-checks-limit");
+		let app = test_app(&root);
+		let (space_id, _) = space_with_exam(&app);
+		let step = [
+			FakeStep::Usage(Usage { input: 900, cached: 700, written: 0, output: 60 }),
+			FakeStep::Text("Let me look at the next exam.".to_owned()),
+			FakeStep::Tool { name: "read_space".to_owned(), args: json!({ "space_id": space_id }) },
+		];
+		let agent = FakeAgent::new(vec![step.iter().cloned().cycle().take(step.len() * 17).collect()]);
+		use_runtime(&app, agent.runtime());
+		let mut events = app.events.subscribe();
+		check_spaces(&app, clock::now_ms());
+		run_approved_check(&app, &space_id).unwrap();
+		assert_eq!(next_checked(&mut events).await, json!({ "spaceId": space_id, "failed": true }));
+		assert!(read_record(&app).asked.is_empty(), "its reasons are asked again later");
 	}
 
 	#[tokio::test]
