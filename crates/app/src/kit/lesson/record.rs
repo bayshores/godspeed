@@ -20,7 +20,7 @@ use crate::kit::message_files::message_files;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::tool_words::{is_plain, tool_words};
+use crate::kit::tool_words::{has_code_or_bold, is_plain, tool_words};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{clipping, ctl, reg};
 use crate::look::ActiveLook as _;
@@ -299,11 +299,15 @@ fn summary_answer(block: &AnsweredBlock, at: usize, ink: Hsla, lit: Vec<(Range<u
 
 /// Converts simple inline TeX (percentages, conditional bars, basic operators/Greek letters) into
 /// a readable single-line string so folded check summaries truncate cleanly with an ellipsis (`…`).
-/// Returns `None` for any other command (`\begin{...}`, `\frac`, `\sqrt`, etc.) so matrices and
-/// tall formulas still render with real math layout.
+/// Returns `None` for any other command (`\begin{...}`, `\frac`, `\sqrt`, etc.) and for a power, an
+/// index or a group, so these still render with real math layout.
 fn simple_inline_math_text(text: &str) -> Option<String> {
 	// Only the dollars around math go: a price keeps its own.
-	let text: String = read_content_spans(text).into_iter().map(|span| if span.kind == SpanKind::Math { span.raw.trim_matches('$').to_owned() } else { span.raw }).collect();
+	let words = read_content_spans(text).into_iter().map(|span| match span.kind {
+		SpanKind::Math => (!span.raw.contains(['^', '_', '{', '}'])).then(|| span.raw.trim_matches('$').to_owned()),
+		_ => Some(span.raw),
+	});
+	let text = words.collect::<Option<String>>()?;
 	let mut parts = text.split('\\');
 	let mut plain = parts.next()?.to_owned();
 	for part in parts {
@@ -362,10 +366,8 @@ fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla
 	if !one_line {
 		return tool_words("lesson", name, text, (role, ink), window, cx);
 	}
-	if !has_math(text) {
-		return Words::new(text.clone(), role, ink).named("lesson", name).cut().into_any_element();
-	}
-	if let Some(plain) = simple_inline_math_text(text) {
+	// Plain words would show the signs of code and bold, so only math may be written as words.
+	if !has_code_or_bold(text) && let Some(plain) = simple_inline_math_text(text) {
 		return Words::new(plain, role, ink).named("lesson", name).cut().into_any_element();
 	}
 	let type_role = role.of(&cx.look().tokens);
@@ -529,6 +531,7 @@ mod tests {
 			("$x \\ne y$ and $x \\neq z$", "x ≠ y and x ≠ z"),
 			("$$P(A \\mid B)$$ is 50\\%", "P(A | B) is 50%"),
 			("$2\\pi$", "2π"),
+			("file_name costs $5", "file_name costs $5"),
 		] {
 			assert_eq!(simple_inline_math_text(tex).as_deref(), Some(plain), "{tex}");
 		}
@@ -536,6 +539,10 @@ mod tests {
 		assert_eq!(simple_inline_math_text("$5 and then $10").as_deref(), Some("$5 and then $10"));
 		// These only start like a simple command, or need real math layout.
 		for tex in ["$1 \\cdots n$", "$p \\leftrightarrow q$", "$x \\leftarrow y$", "$a \\pmod n$", "$\\top$", "$x \\gets 1$", "$\\frac{1}{2}$", "$\\{1\\}$"] {
+			assert_eq!(simple_inline_math_text(tex), None, "{tex}");
+		}
+		// A power, an index or a group shows its signs in plain words.
+		for tex in ["$x^2$", "$x^{2}$", "$a_{n-1}$", "$\\lambda_{1}$", "$10{,}000$"] {
 			assert_eq!(simple_inline_math_text(tex), None, "{tex}");
 		}
 	}

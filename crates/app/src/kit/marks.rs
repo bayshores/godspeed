@@ -56,13 +56,13 @@ pub(crate) fn noted(mark: Div, name: &'static str, ink: Hsla) -> Div {
 	mark.child(gpui_kit::canvas(|_, _, _| {}, move |bounds, (), window, _| note(name, bounds, ink, window)).absolute().inset_0())
 }
 
-/// The name of the mark a check box and an on-off mark carry for the layout gate, which holds the
+/// The name of the mark every check box and on-off mark carries for the layout gate, which holds the
 /// key around them to saying aloud whether it is ticked.
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) const TICK_MARK: &str = "tick-mark";
 
 #[cfg(all(test, target_os = "macos"))]
-fn tick_mark() -> impl IntoElement {
+pub(crate) fn tick_mark() -> impl IntoElement {
 	div().id(TICK_MARK).absolute().test_support()
 }
 

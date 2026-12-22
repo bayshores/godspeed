@@ -20,7 +20,7 @@ use gs_transcribe::run::{TranscribeError, transcribe_recording};
 
 use super::indexing::index_for_search;
 use crate::spaces::space_card::{space_file_path, transcript_path_of};
-use crate::spaces::files::{drop_from_search, drop_source_facts, file_in, patch_file, source_id_for};
+use crate::spaces::files::{Patch, drop_from_search, drop_source_facts, file_in, patch_file, source_id_for};
 use crate::spaces::folder::stat_sig;
 use crate::spaces::text_cache::{drop_file_texts, read_cached_text, write_cached_text};
 use crate::App;
@@ -135,22 +135,40 @@ async fn process_file(app: Arc<App>, space_id: String, file_id: String) {
 		return;
 	}
 	let Some(abs) = space_file_path(app, &record, &file).filter(|p| Path::new(p).exists()) else {
-		// Forget the signature so the folder scan picks the file up again once it is back (drive re-plugged).
-		patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Failed.into())), ("error", Some(FILE_NOT_FOUND.into())), ("statSig", None)]);
+		patch_file(app, space_id, file_id, &not_found());
 		return;
 	};
 	// Saved on failure too, so the folder scan stops re-queuing an unreadable file until it changes.
 	let mut stat: Option<String> = None;
 	if let Err(err) = read_and_import(app, space_id, &file, Path::new(&abs), &mut stat).await {
 		// An unreadable file (or a failed graph write) shows as failed with a Retry, not stuck in progress.
-		if !still_there(app, space_id, file_id) {
-			return;
-		}
 		let mut patch = vec![("status", Some(FileStatus::Failed.into())), ("error", Some(Json::from(err)))];
 		if let Some(sig) = stat {
 			patch.push(("statSig", Some(Json::from(sig))));
 		}
-		patch_file(app, space_id, file_id, &patch);
+		save_failed_read(app, space_id, file_id, Path::new(&abs), &patch);
+	}
+}
+
+/// How a file that is not at its path is saved. With no signature, the folder scan reads it again
+/// once it is back (drive re-plugged).
+fn not_found() -> [(&'static str, Option<Json>); 3] {
+	[("status", Some(FileStatus::Failed.into())), ("error", Some(FILE_NOT_FOUND.into())), ("statSig", None)]
+}
+
+/// Saves the `failure` of a read that opened the file at `abs`. A file renamed or moved during the
+/// read did not fail: it is read again where its entry says it is now, or saved as not found until
+/// a folder scan finds its new place. `failure` has its signature, which no scan would read again.
+fn save_failed_read(app: &Arc<App>, space_id: &str, file_id: &str, abs: &Path, failure: Patch) {
+	let Some(record) = app.stores.spaces.get_space(space_id) else { return };
+	let Some(file) = file_in(&record, file_id) else { return };
+	if space_file_path(app, &record, file).is_some_and(|now| Path::new(&now) != abs) {
+		patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("error", None), ("statSig", None)]);
+		enqueue_file(app, space_id, file_id);
+	} else if abs.exists() {
+		patch_file(app, space_id, file_id, failure);
+	} else {
+		patch_file(app, space_id, file_id, &[failure, &not_found()].concat());
 	}
 }
 
@@ -195,7 +213,7 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 		Err(err) => {
 			let (status, reason) = err.status_and_reason();
 			// With its signature, or the folder scan would queue the same unreadable file every minute.
-			patch_file(app, space_id, file_id, &[("status", Some(status.into())), ("contentFp", fp_json), ("statSig", sig), ("error", Some(reason.into()))]);
+			save_failed_read(app, space_id, file_id, abs, &[("status", Some(status.into())), ("contentFp", fp_json), ("statSig", sig), ("error", Some(reason.into()))]);
 			return Ok(());
 		}
 	};
@@ -266,23 +284,24 @@ async fn process_info_file(
 	};
 	let pages = text.as_deref().and_then(count_local_pages).map(|p| Json::from(p as f64));
 	let tokens = text.as_deref().map(|t| Json::from(estimate_file_tokens(t) as f64));
-	patch_file(
-		app,
-		space_id,
-		file_id,
-		&[
-			("status", Some(status.into())),
-			("contentFp", fp_json),
-			("statSig", sig),
-			("sourceId", None),
-			("transcriptId", None),
-			("localPages", pages),
-			("estimatedTokens", tokens),
-			("approvedForFacts", None),
-			("factsSkipped", None),
-			("error", error.map(Json::from)),
-		],
-	);
+	let failed = error.is_some();
+	let patch = [
+		("status", Some(Json::from(status))),
+		("contentFp", fp_json),
+		("statSig", sig),
+		("sourceId", None),
+		("transcriptId", None),
+		("localPages", pages),
+		("estimatedTokens", tokens),
+		("approvedForFacts", None),
+		("factsSkipped", None),
+		("error", error.map(Json::from)),
+	];
+	if failed {
+		save_failed_read(app, space_id, file_id, abs, &patch);
+	} else {
+		patch_file(app, space_id, file_id, &patch);
+	}
 	if let Some(text) = text.as_deref() {
 		index_for_search(app, space_id, file, abs, fp, Some(text)).await;
 	}
@@ -533,6 +552,47 @@ mod tests {
 		assert_eq!(app.spaces.queued.lock().len(), 1);
 		let again = settled_file(&app, &space_id, "Notes.docx").await;
 		assert_eq!((&again["status"], &again["error"]), (&failed["status"], &failed["error"]));
+	}
+
+	/// A space linked to a folder whose one file, "Lecture.docx", was read and is no Word file.
+	/// Returns the space's id, the file as saved, and its path.
+	async fn unreadable_lecture(app: &Arc<App>, root: &Path) -> (String, Json, std::path::PathBuf) {
+		let folder = root.join("notes");
+		let lecture = folder.join("Lecture.docx");
+		std::fs::create_dir_all(&folder).unwrap();
+		fsx::write_text_atomic(&lecture, "Cells divide.").unwrap();
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.spaces.update_space(&space_id, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
+		scan_linked_folder(app, &space_id, true);
+		let failed = settled_file(app, &space_id, "Lecture.docx").await;
+		assert_eq!(failed["status"], json!("failed"));
+		let path = space_file_path(app, &app.stores.spaces.get_space(&space_id).unwrap(), &failed).unwrap();
+		(space_id, failed, path.into())
+	}
+
+	#[tokio::test]
+	async fn a_file_renamed_while_it_was_read_is_read_again_under_its_new_name() {
+		let root = scratch_dir("renamed-in-read");
+		let app = test_app(&root);
+		let (space_id, file, lecture) = unreadable_lecture(&app, &root).await;
+		crate::spaces::move_tree_entry(&app, &space_id, "Lecture.docx", "Lecture.md").unwrap();
+		// The read that began under the old name fails after the rename.
+		fsx::write_text_atomic(&lecture, "Cells divide.").unwrap();
+		read_and_import(&app, &space_id, &file, &lecture, &mut None).await.unwrap();
+		let read = settled_file(&app, &space_id, "Lecture.md").await;
+		assert_eq!((&read["id"], &read["status"], read.get("error")), (&file["id"], &json!("waiting-approval"), None), "{read:?}");
+	}
+
+	#[tokio::test]
+	async fn a_file_renamed_outside_godspeed_while_it_was_read_waits_for_the_folder_scan() {
+		let root = scratch_dir("renamed-outside-in-read");
+		let app = test_app(&root);
+		let (space_id, file, lecture) = unreadable_lecture(&app, &root).await;
+		std::fs::rename(&lecture, lecture.with_file_name("Week 1.docx")).unwrap();
+		let failure = [("status", Some(FileStatus::Failed.into())), ("contentFp", Some("abc".into())), ("statSig", Some("1:2".into())), ("error", Some("No such file or directory".into()))];
+		save_failed_read(&app, &space_id, file["id"].as_str().unwrap(), &lecture, &failure);
+		let saved = settled_file(&app, &space_id, "Lecture.docx").await;
+		assert_eq!((saved["error"].as_str(), saved["contentFp"].as_str(), saved.get("statSig")), (Some(FILE_NOT_FOUND), Some("abc"), None), "a signature would stop the scan from reading it");
 	}
 
 	#[test]

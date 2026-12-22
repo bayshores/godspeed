@@ -64,21 +64,19 @@ pub(crate) fn plan_viewport(count: usize, start_y: f32, band: ViewportBand, mut 
 }
 
 /// Remembers measured heights for variable-height blocks (such as lesson blocks) across scroll
-/// frames without triggering redundant layout invalidations. Clears automatically when the document
-/// id or viewport width bucket changes.
+/// frames without triggering redundant layout invalidations. Clears when the document changes. A
+/// height from another width stays: it is the best guess until its block is laid out again.
 #[derive(Default)]
 pub(crate) struct BlockHeightCache {
 	doc_id: Option<SharedString>,
-	width_bucket: i32,
 	heights: HashMap<usize, f32>,
 }
 
 impl BlockHeightCache {
-	/// Ensures the cache matches `(doc_id, width_bucket)`, clearing stale measurements on change.
-	pub(crate) fn sync(&mut self, doc_id: Option<&SharedString>, width_bucket: i32) {
-		if self.doc_id.as_ref() != doc_id || self.width_bucket != width_bucket {
+	/// Ensures the cache is `doc_id`'s, clearing another document's measurements.
+	pub(crate) fn sync(&mut self, doc_id: Option<&SharedString>) {
+		if self.doc_id.as_ref() != doc_id {
 			self.doc_id = doc_id.cloned();
-			self.width_bucket = width_bucket;
 			self.heights.clear();
 		}
 	}
@@ -136,24 +134,21 @@ mod tests {
 	}
 
 	#[test]
-	fn block_height_cache_records_and_invalidates_on_doc_or_width_change() {
+	fn block_height_cache_records_and_clears_for_another_document() {
 		let mut cache = BlockHeightCache::default();
 		let a = SharedString::from("chat_1");
 		let b = SharedString::from("chat_2");
-		cache.sync(Some(&a), 760);
+		cache.sync(Some(&a));
 		assert_eq!(cache.height_or(3, 120.0), 120.0);
 		cache.record(3, 214.5);
 		assert_eq!(cache.height_or(3, 120.0), 214.5);
 		cache.record(3, 0.0);
 		assert_eq!(cache.height_or(3, 120.0), 214.5, "zero height is ignored");
 
-		// Same doc + width keeps measured heights; different width or doc clears them.
-		cache.sync(Some(&a), 760);
+		// The same document keeps its measured heights; another clears them.
+		cache.sync(Some(&a));
 		assert_eq!(cache.height_or(3, 120.0), 214.5);
-		cache.sync(Some(&a), 640);
-		assert_eq!(cache.height_or(3, 120.0), 120.0);
-		cache.record(3, 190.0);
-		cache.sync(Some(&b), 640);
+		cache.sync(Some(&b));
 		assert_eq!(cache.height_or(3, 120.0), 120.0);
 	}
 }

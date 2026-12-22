@@ -650,6 +650,27 @@ fn an_answer_refused_as_another_mock_opens_is_told_in_a_notice() {
 	let_mocks_save(&live, true);
 }
 
+/// "Go over it" that cannot start its lesson says why in a notice, which shows wherever the results
+/// are scrolled to.
+#[test]
+fn a_go_over_that_cannot_start_says_why_in_a_notice() {
+	let mut live = open_live_mock(json!({ "questions": 1, "minutes": 30 }), one_text_question());
+	wait_for_state(&mut live, MockState::Ready);
+	let mut mock = live.app.stores.mocks.read_mock(&live.space_id, &live.mock_id).unwrap().unwrap().as_obj().cloned().unwrap();
+	mock.insert("startedAt", "2026-04-10T10:00:00.000Z");
+	mock.insert("endedAt", "2026-04-10T10:20:00.000Z");
+	mock.insert("grades", json!({ "q1": { "verdict": "right", "feedback": "Well done." } }));
+	live.app.stores.mocks.write_mock(&live.space_id, &gs_json::Json::Obj(mock.clone())).unwrap();
+	live.app.events.emit(gs_base::events::EventKind::MocksChanged, json!({ "spaceId": live.space_id }));
+	wait_for_state(&mut live, MockState::Graded);
+
+	// The question goes from the saved mock while the page still shows it, so its lesson cannot start.
+	mock.insert("questions", json!([]));
+	live.app.stores.mocks.write_mock(&live.space_id, &gs_json::Json::Obj(mock)).unwrap();
+	click_and_settle(&mut live.cx, live.window, ctl("mock", "go-over-q1"));
+	wait_for_notice(&mut live, "No such question");
+}
+
 /// Deleting the space of a running mock forgets its unsaved answers, so nothing tries to save them
 /// again and no notice tells of them later. Deleting another space forgets none.
 #[test]

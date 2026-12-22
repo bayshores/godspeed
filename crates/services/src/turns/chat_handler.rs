@@ -300,13 +300,16 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 	Ok(Landed { record, appends, merged, cause, starting })
 }
 
-/// Each finished text has its source marks checked, noting what was removed for the next reply.
+/// Each text has its source marks checked. A finished one notes what was removed for the next reply:
+/// the words of one still coming are checked again, and the teacher is told once.
 fn cites_check(app: &Arc<App>, chat_id: &str) -> TextCheck {
 	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
-	Box::new(move |text: &str| {
+	Box::new(move |text: &str, finished: bool| {
 		let Some(app) = app.upgrade() else { return text.to_owned() };
 		let checked = check_cites(&app, text);
-		add_notes(&app, &chat_id, [mark_notes(&checked)]);
+		if finished {
+			add_notes(&app, &chat_id, [mark_notes(&checked)]);
+		}
 		checked.text
 	})
 }
@@ -960,7 +963,7 @@ mod tests {
 					})
 				}),
 				host: ToolHost::new(Vec::new(), Default::default()),
-				check_text: Box::new(str::to_owned),
+				check_text: Box::new(|text: &str, _| text.to_owned()),
 				model: agent_model(),
 				used_tool_call_ids: Vec::new(),
 				refuse_asks: None,
@@ -1061,7 +1064,7 @@ mod tests {
 		let turn_open_failed = SessionTurn::new(SessionTurnSpec {
 			open: Box::new(|_| Box::pin(async { Ok(Opened { session: Arc::new(FakeAgent::new(vec![]).runtime().open(gs_runtime::SessionSpec { cwd: std::env::temp_dir(), read_dirs: Vec::new(), model: None, effort: None, instructions: String::new(), tools: Vec::new(), resume: None, persist: true, builtin_tools: None, use_own_tools: false }).await?), input: vec![Part::Text("hi".into())], knew: false }) })),
 			host: ToolHost::new(Vec::new(), Default::default()),
-			check_text: Box::new(str::to_owned),
+			check_text: Box::new(|text: &str, _| text.to_owned()),
 			model: agent_model(),
 			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,
@@ -1095,7 +1098,7 @@ mod tests {
 		let turn = SessionTurn::new(SessionTurnSpec {
 			open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 			host: ToolHost::new(Vec::new(), Default::default()),
-			check_text: Box::new(str::to_owned),
+			check_text: Box::new(|text: &str, _| text.to_owned()),
 			model: agent_model(),
 			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,

@@ -26,16 +26,14 @@ fn check_red_words(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: 
 	}
 }
 
-/// An error's red words keep the panel's floor where they show: a mock's Partly verdict and its
-/// go-over error on its results, a failed chat's line on the teacher's sheet, and the top bar's
-/// field error pill.
+/// An error's red words keep the panel's floor where they show: a mock's Partly verdict on its
+/// results, a failed chat's line on the teacher's sheet, and the top bar's field error pill.
 #[test]
 fn an_errors_red_words_keep_the_panels_floor_on_a_mocks_results_the_teachers_sheet_and_a_field_pill() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Mock { space: "spc_prob".into(), mock: "mock_11223344".into() });
 	screens_mock::prepare_results(&mut cx, window, &frame);
-	cx.update(|cx| frame.update(cx, |f, cx| f.fail_lesson_start_fixture("Couldn't start the lesson.", cx)));
-	check_red_words(&mut cx, window, &frame, PANEL_WORDS_FLOOR, &["txt:mock:verdict-q2", "txt:mock:go-over-error"]);
+	check_red_words(&mut cx, window, &frame, PANEL_WORDS_FLOOR, &["txt:mock:verdict-q2"]);
 
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	let failed = TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true, in_terminal: false };

@@ -48,7 +48,7 @@ async fn a_call_of_a_tool_that_runs_alone_never_runs_beside_another_call() {
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("not opened".to_owned()) })),
 		host: ToolHost::new(vec![tool("look"), tool("quiz")], HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -113,7 +113,7 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -141,7 +141,7 @@ async fn an_ask_the_turns_rule_allows_is_answered_at_once_and_any_other_waits_fo
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -173,7 +173,7 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: Some(reason.to_owned()),
@@ -211,7 +211,7 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 			})
 		}),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: Some(reason.to_owned()),
@@ -237,7 +237,7 @@ async fn a_learner_turn_waits_for_approval_instead_of_refusing() {
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -269,7 +269,7 @@ async fn a_failed_fresh_retry_clears_the_dead_resumed_session_and_received_flag(
 			})
 		}),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -345,7 +345,7 @@ async fn transient_failure_does_not_retry_on_new_session_while_lost_session_does
 			})
 		}),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -375,7 +375,7 @@ async fn transient_failure_does_not_retry_on_new_session_while_lost_session_does
 			})
 		}),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -424,7 +424,7 @@ async fn abnormal_exit_aborts_running_tool_calls_so_drain_does_not_hang() {
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(vec![tool], HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -455,7 +455,7 @@ async fn startup_timeout_ends_hung_turn_before_first_event_and_does_not_fire_aft
 		SessionTurnSpec {
 			open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 			host: ToolHost::new(Vec::new(), HashSet::new()),
-			check_text: Box::new(str::to_owned),
+			check_text: Box::new(|text: &str, _| text.to_owned()),
 			model: agent_model(),
 			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,
@@ -475,7 +475,7 @@ async fn startup_timeout_ends_hung_turn_before_first_event_and_does_not_fire_aft
 		SessionTurnSpec {
 			open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 			host: ToolHost::new(Vec::new(), HashSet::new()),
-			check_text: Box::new(str::to_owned),
+			check_text: Box::new(|text: &str, _| text.to_owned()),
 			model: agent_model(),
 			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,
@@ -503,7 +503,7 @@ async fn codex_steer_holds_before_send_and_falls_back_to_held_when_rpc_fails() {
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -558,7 +558,7 @@ async fn closed_session_channel_retries_on_new_session() {
 			})
 		}),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -579,7 +579,7 @@ async fn stop_during_hung_startup_unwinds_promptly_instead_of_waiting_for_startu
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -619,7 +619,7 @@ async fn stop_ends_the_turn_while_its_session_still_opens() {
 				})
 			}),
 			host: ToolHost::new(Vec::new(), HashSet::new()),
-			check_text: Box::new(str::to_owned),
+			check_text: Box::new(|text: &str, _| text.to_owned()),
 			model: agent_model(),
 			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,
@@ -658,7 +658,7 @@ async fn stop_unblocks_hung_codex_steer_promptly() {
 			})
 		}),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -699,7 +699,7 @@ async fn duplicate_tool_call_ids_in_one_turn_share_the_same_uniquified_id_across
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(vec![tool], HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: vec!["call_0".to_owned()],
 		refuse_asks: None,
@@ -806,7 +806,7 @@ fn a_call_is_saved_with_the_arguments_its_tool_reads() {
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 		host: ToolHost::new(vec![tool], HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
@@ -834,4 +834,66 @@ fn a_call_is_saved_with_the_arguments_its_tool_reads() {
 	let saved: Vec<Json> = turn.messages().iter().flat_map(|m| m["content"].items().iter().map(|block| block["arguments"].clone())).collect();
 	assert_eq!(saved, expected, "read as the tool reads them, `keep` as sent, and refused arguments as sent");
 	assert_eq!(*started.lock(), expected);
+}
+
+/// What the views are shown of a message that streams as `deltas`, one text per update, and the
+/// texts checked as finished. `whole`: the message comes whole at its end; else the turn is
+/// stopped in it. The check here writes the mark `[[a]]` as "(A)" and takes `[[b]]` out.
+fn checked_as_it_comes(deltas: &[&str], whole: bool) -> (Vec<String>, Vec<String>) {
+	let finished = Arc::new(Mutex::new(Vec::new()));
+	let told = finished.clone();
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(move |text: &str, done: bool| {
+			if done {
+				told.lock().push(text.to_owned());
+			}
+			text.replace("[[a]]", "(A)").replace("[[b]]", "")
+		}),
+		model: agent_model(),
+		used_tool_call_ids: Vec::new(),
+		refuse_asks: None,
+		allow_asks: None,
+		approve: None,
+	});
+	let shown = Arc::new(Mutex::new(Vec::new()));
+	let seen = shown.clone();
+	turn.subscribe(Arc::new(move |event: &AgentEvent| {
+		if let AgentEvent::MessageStart(message) | AgentEvent::MessageUpdate(message) | AgentEvent::MessageEnd(message) = event {
+			seen.lock().push(message["content"][0]["text"].str_or_empty().to_owned());
+		}
+	}));
+	let mut calls = CallQueue::new();
+	for delta in deltas {
+		turn.take(SessionEvent::TextDelta((*delta).to_owned()), &mut calls);
+	}
+	if whole {
+		turn.take(SessionEvent::TextDone(deltas.concat()), &mut calls);
+	}
+	turn.finish(if whole { &End::Completed } else { &End::Interrupted });
+	let (shown, finished) = (shown.lock().clone(), finished.lock().clone());
+	(shown, finished)
+}
+
+#[test]
+fn a_mark_is_checked_as_it_closes_so_the_words_shown_only_grow() {
+	let deltas = ["Sets [[", "a]", "] hold", " [[b]", "]no order", ", `if [[ -f x`."];
+	let raw = "Sets [[a]] hold [[b]]no order, `if [[ -f x`.";
+	let whole = "Sets (A) hold no order, `if [[ -f x`.";
+	let (shown, finished) = checked_as_it_comes(&deltas, true);
+	assert_eq!(finished, [raw], "the finished text is checked once, as the agent wrote it");
+	assert_eq!(shown.last().map(String::as_str), Some(whole));
+	for text in &shown {
+		// A mark still being written is what a view leaves out; the rest is never taken back.
+		let words = text.rfind("[[").filter(|&at| !text[at..].contains('x')).map_or(text.as_str(), |at| &text[..at]);
+		assert!(whole.starts_with(words), "{text:?} was shown and then changed");
+	}
+}
+
+#[test]
+fn a_message_the_turn_was_stopped_in_has_its_words_checked_as_finished_once() {
+	let (shown, finished) = checked_as_it_comes(&["Sets [[b]]", "hold"], false);
+	assert_eq!(finished, ["Sets [[b]]hold"]);
+	assert_eq!(shown.last().map(String::as_str), Some("Sets hold"));
 }

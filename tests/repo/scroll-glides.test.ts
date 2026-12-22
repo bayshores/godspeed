@@ -24,6 +24,7 @@ const SCROLLS = new Set([
 	"set_offset",
 	"scroll_to_bottom",
 	"scroll_to_top_of_item",
+	"hold_item",
 	"scroll_to_item",
 	"scroll_to_item_strict",
 	"scroll_to_item_with_offset",
@@ -75,6 +76,7 @@ describe("scrolls the app makes by itself", () => {
 			"state.set_offset_from_scrollbar(point(px(0.), px(3.)));",
 			"editor.scroll_by_y_f64(12., cx);",
 			"list.reveal_item(2, window, cx);",
+			"handle.hold_item(3, was);",
 			"self.column\n\t.scroll_to_bottom /* now */ ();",
 			"// handle.scroll_to_item(1);",
 			'let words = "scroll.set_offset(";',
@@ -97,6 +99,7 @@ describe("scrolls the app makes by itself", () => {
 			".set_offset_from_scrollbar(",
 			".scroll_by_y_f64(",
 			".reveal_item(",
+			".hold_item(",
 		]);
 	});
 

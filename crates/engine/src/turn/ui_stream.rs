@@ -521,7 +521,7 @@ mod tests {
 		let turn = SessionTurn::new(SessionTurnSpec {
 			open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
 			host: ToolHost::new(Vec::new(), HashSet::new()),
-			check_text: Box::new(str::to_owned),
+			check_text: Box::new(|text: &str, _| text.to_owned()),
 			model: agent_model(),
 			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,

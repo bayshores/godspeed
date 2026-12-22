@@ -40,8 +40,9 @@ pub struct Opened {
 }
 
 pub type OpenFn = Box<dyn Fn(Opening) -> BoxFuture<'static, Result<Opened, String>> + Send + Sync>;
-/// The words of one finished message, checked; what comes back is stored and shown.
-pub type TextCheck = Box<dyn Fn(&str) -> String + Send + Sync>;
+/// The words of one message, checked; what comes back is stored and shown. The words so far are
+/// checked each time a source mark may have closed, then the whole, finished message once (`true`).
+pub type TextCheck = Box<dyn Fn(&str, bool) -> String + Send + Sync>;
 
 /// What the lesson's desk hears that the turn stream does not carry.
 #[derive(Clone, Debug, PartialEq)]
@@ -373,7 +374,7 @@ impl SessionTurn {
 				self.state.lock().end_error = Some(why.clone());
 			}
 			self.state.lock().approval_abort.abort();
-			self.build(|b, emit| b.finish(&end, emit));
+			self.finish(&end);
 		});
 		self.state.lock().running = false;
 		self.model_calls.send_modify(|n| *n += 1);
@@ -550,18 +551,39 @@ impl SessionTurn {
 		}
 	}
 
+	/// One message's whole words, checked, in place of what streamed.
+	fn text_done(&self, text: &str) {
+		let checked = (self.check_text)(text, true);
+		self.build(|b, emit| b.text_done(checked, emit));
+	}
+
+	/// Ends the turn's record. The agent never sends the whole text of a message it was cut off in,
+	/// so the words that came are checked as the finished ones: the teacher is told of a mark they lost.
+	fn finish(&self, end: &End) {
+		let cut_off = self.builder.lock().open_words().map(str::to_owned);
+		if let Some(words) = cut_off {
+			self.text_done(&words);
+		}
+		self.build(|b, emit| b.finish(end, emit));
+	}
+
 	/// One event; a tool call joins `calls`.
 	fn take(&self, event: SessionEvent, calls: &mut CallQueue<Call>) {
 		match event {
 			SessionEvent::TurnStarted => {}
-			SessionEvent::TextDelta(text) => self.build(|b, emit| b.delta(&text, emit)),
+			SessionEvent::TextDelta(text) => {
+				// Checked as its mark closes, not only at the message's end, so the words shown only
+				// grow: a terminal cannot take back what it printed.
+				let checked = text.contains(']').then(|| {
+					let words = self.builder.lock().open_words().unwrap_or_default().to_owned() + &text;
+					(self.check_text)(&words, false)
+				});
+				self.build(|b, emit| b.delta(&text, checked, emit));
+			}
 			SessionEvent::TextBlockEnd => self.tell(vec![AgentEvent::TextEnd]),
 			SessionEvent::TextDone(text) => {
-				let checked = (self.check_text)(&text);
-				self.build(|b, emit| {
-					b.text_done(checked, emit);
-					emit(AgentEvent::TextEnd);
-				});
+				self.text_done(&text);
+				self.tell(vec![AgentEvent::TextEnd]);
 			}
 			SessionEvent::OwnTool { id, name, input, done: false, .. } => {
 				self.tell_desk(DeskEvent::OwnTool { name: name.clone(), input: input.clone() });

@@ -1,4 +1,4 @@
-// Modified for godspeed: paint transform, disabled semantics, warm tooltip (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: paint transform, disabled semantics, warm tooltip, held item (NOTICE-MODIFICATIONS.md).
 //! Div is the central, reusable element that most GPUI trees will be built from.
 //! It functions as a container for other elements, and provides a number of
 //! useful features for laying out and styling its children as well as binding
@@ -4369,6 +4369,10 @@ enum ScrollStrategy {
     #[default]
     FirstVisible,
     Top,
+    // Modified for godspeed (held item).
+    Hold {
+        was: Bounds<Pixels>,
+    },
 }
 
 /// A handle to the scrollable aspects of an element.
@@ -4466,6 +4470,20 @@ impl ScrollHandle {
         });
     }
 
+    // Modified for godspeed (held item).
+    /// Keeps a child where it stands in the view through the next layout, though what lies above it
+    /// changes height. `was` is that child's bounds in the last layout, where it may have had
+    /// another index. A child with a new width has rewrapped, so the view keeps its share of the
+    /// way down the child instead. An item already asked for is scrolled to in place of this.
+    pub fn hold_item(&self, ix: usize, was: Bounds<Pixels>) {
+        let mut state = self.0.borrow_mut();
+        let was = Bounds::new(was.origin - state.bounds.origin, was.size);
+        state.active_item.get_or_insert(ScrollActiveItem {
+            index: ix,
+            strategy: ScrollStrategy::Hold { was },
+        });
+    }
+
     /// Scrolls the minimal amount to either ensure that the child is
     /// fully visible or the top element of the view depends on the
     /// scroll strategy
@@ -4496,6 +4514,16 @@ impl ScrollHandle {
                     }
                     ScrollStrategy::Top => {
                         scroll_offset.y = state.bounds.top() - bounds.top();
+                    }
+                    // Modified for godspeed (held item).
+                    ScrollStrategy::Hold { was } => {
+                        let above = -scroll_offset.y - was.top();
+                        scroll_offset.y += was.top() - (bounds.top() - state.bounds.top());
+                        let rewrapped = bounds.size.width != was.size.width;
+                        if rewrapped && above > px(0.) && was.size.height > px(0.) {
+                            let grown = bounds.size.height / was.size.height;
+                            scroll_offset.y -= above * grown - above;
+                        }
                     }
                 }
 

@@ -33,8 +33,8 @@ pub fn with_graph_topics(ids: &HashSet<String>, graph_topics: &HashMap<&str, &st
 /// `{goal, topics: [{id, name, covers[, material][, after][, graphTopicId], answered, right[,
 /// hinted], wrong, dontKnow, rate, status, color}], nextId}` for a saved path, over every graded
 /// answer of the space (reconciled with the answers of the Graph topic of the same name,
-/// `graph_topics` by path topic, without double-counting) and the plan nodes of today's Study
-/// sessions.
+/// `graph_topics` by path topic, without double-counting) and `studied_today` (the plan nodes of
+/// the Study sessions created today and the topics finished today).
 pub(crate) fn path_progress(path: &Json, answers: &[&Json], graph_topics: &HashMap<&str, &str>, graph_answers: &HashMap<&str, Vec<&Json>>, studied_today: &HashSet<String>, today: &str) -> Json {
 	let mut by_node: HashMap<&str, Vec<&Json>> = HashMap::new();
 	for a in answers {

@@ -313,6 +313,7 @@ async fn a_source_mark_that_points_at_nothing_is_taken_out_and_noted_for_the_nex
 	fx.say("more").await;
 	fx.settled().await;
 	assert!(fx.sends()[1].starts_with(&format!("{LAST_REPLY_LEAD}\nRemoved source marks that don't point at a passage of a space file: f_000000000000:9.")), "{}", fx.sends()[1]);
+	assert_eq!(fx.sends()[1].matches("Removed source marks").count(), 1, "told once: {}", fx.sends()[1]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

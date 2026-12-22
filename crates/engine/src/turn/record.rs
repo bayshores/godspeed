@@ -89,8 +89,9 @@ struct Step {
 	/// Its `TurnEnd` went out, once every call in it had its result.
 	ended: bool,
 	result_ids: Vec<String>,
-	/// The last text block still grows with deltas; its whole, checked text comes at its end.
-	open_text: bool,
+	/// The words of the last text block as the agent sent them, while it still grows with deltas:
+	/// the block itself holds them checked. None once its whole, checked text came.
+	open_text: Option<String>,
 	/// Calls pre-announced for this step (`SessionEvent::Calls`), keyed by the provider's raw id
 	/// and holding the block with its assigned unique id until `tool_call` claims it.
 	announced: Vec<(String, Json)>,
@@ -168,7 +169,7 @@ impl TranscriptBuilder {
 			Some(step) => step,
 			None => {
 				self.flush_steered(emit);
-				Step { message: self.new_message(), start: self.messages.len(), shown: false, closed: false, ended: false, result_ids: Vec::new(), open_text: false, announced: Vec::new() }
+				Step { message: self.new_message(), start: self.messages.len(), shown: false, closed: false, ended: false, result_ids: Vec::new(), open_text: None, announced: Vec::new() }
 			}
 		};
 		self.step.insert(step)
@@ -196,15 +197,24 @@ impl TranscriptBuilder {
 		step.message.get_mut("content").and_then(Json::as_arr_mut).expect("content is a list")
 	}
 
-	/// A piece of the reply's words as they are written.
-	pub fn delta(&mut self, text: &str, emit: &mut dyn FnMut(AgentEvent)) {
+	/// The words of the text block still being written, as the agent sent them.
+	pub fn open_words(&self) -> Option<&str> {
+		self.step.as_ref()?.open_text.as_deref()
+	}
+
+	/// A piece of the reply's words as they are written. `checked`: the block's words with it, when
+	/// they were checked anew.
+	pub fn delta(&mut self, text: &str, checked: Option<String>, emit: &mut dyn FnMut(AgentEvent)) {
 		let step = self.writing(emit);
-		if !step.open_text {
+		if step.open_text.is_none() {
 			Self::blocks(step).push(json!({ "type": "text", "text": "" }));
-			step.open_text = true;
 		}
+		step.open_text.get_or_insert_default().push_str(text);
 		if let Some(Json::Str(words)) = Self::blocks(step).last_mut().and_then(|block| block.get_mut("text")) {
-			words.push_str(text);
+			match checked {
+				Some(checked) => *words = checked,
+				None => words.push_str(text),
+			}
 		}
 		self.show(emit);
 	}
@@ -212,7 +222,7 @@ impl TranscriptBuilder {
 	/// One message's whole words, checked: they replace what streamed.
 	pub fn text_done(&mut self, text: String, emit: &mut dyn FnMut(AgentEvent)) {
 		let step = self.writing(emit);
-		if step.open_text {
+		if step.open_text.is_some() {
 			if let Some(block) = Self::blocks(step).last_mut()
 				&& let Some(obj) = block.as_obj_mut()
 			{
@@ -221,7 +231,7 @@ impl TranscriptBuilder {
 		} else {
 			Self::blocks(step).push(json!({ "type": "text", "text": text }));
 		}
-		step.open_text = false;
+		step.open_text = None;
 		self.show(emit);
 	}
 
@@ -232,7 +242,7 @@ impl TranscriptBuilder {
 		let unique_id = self.claim(id);
 		let block = json!({ "type": "toolCall", "id": unique_id, "name": name, "arguments": args.clone() });
 		let step = self.writing(emit);
-		step.open_text = false;
+		step.open_text = None;
 		let blocks = Self::blocks(step);
 		if [PRACTICE_PROBLEM_TOOL, HOMEWORK_PART_TOOL].contains(&name)
 			&& let Some(line) = blocks.iter_mut().rev().find(|b| b["name"].as_str() != Some(PRACTICE_CONCLUDE_TOOL)).filter(|b| b["type"].as_str() == Some("text"))
@@ -294,7 +304,7 @@ impl TranscriptBuilder {
 			}
 		}
 		step.closed = true;
-		step.open_text = false;
+		step.open_text = None;
 		let message = step.message.clone();
 		if !step.shown {
 			emit(AgentEvent::MessageStart(message.clone()));
@@ -498,13 +508,13 @@ mod tests {
 	#[test]
 	fn words_a_call_its_result_and_more_words_make_two_steps() {
 		let (events, messages) = played(|b, emit| {
-			b.delta("Two ", emit);
-			b.delta("plus two", emit);
+			b.delta("Two ", None, emit);
+			b.delta("plus two", None, emit);
 			b.text_done("Two plus two.".to_owned(), emit);
 			b.usage(Usage { input: 100, cached: 60, written: 0, output: 10 });
 			b.tool_call("c1", "quiz", &json!({ "question": "?" }), emit);
 			b.tool_result(json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "quiz", "content": [], "isError": false }), emit);
-			b.delta("More.", emit);
+			b.delta("More.", None, emit);
 			b.finish(&End::Completed, emit)
 		});
 		assert_eq!(
@@ -580,7 +590,7 @@ mod tests {
 		});
 		assert_eq!(asked.len(), 2);
 		let (_, stopped) = played(|b, emit| {
-			b.delta("Half a", emit);
+			b.delta("Half a", None, emit);
 			b.finish(&End::Interrupted, emit)
 		});
 		assert_eq!((stopped[0]["stopReason"].as_str(), stopped[0]["content"][0]["text"].as_str()), (Some("aborted"), Some("Half a")));
@@ -677,7 +687,7 @@ mod tests {
 	#[test]
 	fn an_own_tool_started_beside_an_open_godspeed_call_stays_below_the_steps_words() {
 		let (_, messages) = played(|b, emit| {
-			b.delta("Let me look at both.", emit);
+			b.delta("Let me look at both.", None, emit);
 			b.announce_call("c1", "read_space", &json!({}), emit);
 			b.own_tool_start("r1", "Read", &json!({ "file_path": "a.rs" }), emit);
 			b.own_tool_start("w1", "WebSearch", &json!({ "query": "limits" }), emit);
@@ -702,13 +712,13 @@ mod tests {
 		let mut events = Vec::new();
 		let mut emit = |e: AgentEvent| events.push(e);
 
-		b.delta("Paragraph 1.", &mut emit);
+		b.delta("Paragraph 1.", None, &mut emit);
 		b.own_tool_start("b1", "Bash", &json!({ "command": "ls" }), &mut emit);
 		b.own_tool_start("r1", "Read", &json!({ "file_path": "a.rs" }), &mut emit);
 		// Out-of-order completion: r1 finishes before b1.
 		b.own_tool_end("r1", Some(Json::Str("fn main() {}".into())), false, &mut emit);
 		b.own_tool_end("b1", Some(Json::Str("Cargo.toml".into())), false, &mut emit);
-		b.delta("Paragraph 2.", &mut emit);
+		b.delta("Paragraph 2.", None, &mut emit);
 		b.usage(Usage { input: 200, cached: 100, written: 0, output: 20 });
 		b.finish(&End::Completed, &mut emit);
 
@@ -724,7 +734,7 @@ mod tests {
 
 		// Aborted turn finalizes pending own tools as errored and preserves Codex usage after OwnTool.
 		let (_, aborted) = played(|b, emit| {
-			b.delta("Before command.", emit);
+			b.delta("Before command.", None, emit);
 			b.own_tool_start("c1", "Bash", &json!({ "command": "sleep 60" }), emit);
 			b.usage(Usage { input: 500, cached: 400, written: 0, output: 10 });
 			b.finish(&End::Interrupted, emit);

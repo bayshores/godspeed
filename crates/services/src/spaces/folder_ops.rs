@@ -13,7 +13,6 @@ use gs_files::walk::is_ignored_name;
 use gs_json::{Json, json};
 
 use super::files::{drop_file, import_running, mutate_files};
-use super::folder::stat_sig;
 use super::folder_watch::suppress_watch_echo;
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
 use crate::App;
@@ -152,13 +151,14 @@ pub fn move_tree_entry(app: &Arc<App>, space_id: &str, from_rel: &str, to_rel: &
 		SpaceFailure::thrown(format!("Couldn't rename {}. {}", from_parts[from_parts.len() - 1], fsx::plain_reason(&err)))
 	})?;
 
-	// Update any tracked SpaceFile paths & stat signatures immediately so facts stay bound.
+	// Update any tracked SpaceFile paths immediately so facts stay bound. The saved signature stays
+	// that of the contents last read, so the next scan still sees an edit made before the rename.
 	let new_prefix = format!("{norm_to}/");
 	let mut moved_paths: Vec<(String, String)> = Vec::new();
 	mutate_files(
 		app,
 		space_id,
-		|files| files.into_iter().map(|f| retarget_moved_file(f, &root, &norm_from, &norm_to, &prefix, &new_prefix, &mut moved_paths)).collect(),
+		|files| files.into_iter().map(|f| retarget_moved_file(f, &norm_from, &norm_to, &prefix, &new_prefix, &mut moved_paths)).collect(),
 		&[],
 	);
 
@@ -177,7 +177,6 @@ pub fn move_tree_entry(app: &Arc<App>, space_id: &str, from_rel: &str, to_rel: &
 
 fn retarget_moved_file(
 	mut file: Json,
-	root: &Path,
 	from: &str,
 	to: &str,
 	from_prefix: &str,
@@ -197,11 +196,8 @@ fn retarget_moved_file(
 	moved.push((old_p, new_p.clone()));
 	let new_name = new_p.rsplit('/').next().unwrap_or(&new_p).to_owned();
 	if let Some(obj) = file.as_obj_mut() {
-		obj.insert("path", new_p.clone());
+		obj.insert("path", new_p);
 		obj.insert("name", new_name);
-		if let Ok(sig) = stat_sig(&root.join(&new_p)) {
-			obj.insert("statSig", sig);
-		}
 	}
 	file
 }
@@ -257,6 +253,8 @@ mod tests {
 	#[cfg(unix)]
 	use crate::app::test_support::set_writable;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::spaces::files::patch_file;
+	use crate::spaces::folder::stat_sig;
 	use crate::spaces::link_folder;
 
 	#[test]
@@ -302,6 +300,20 @@ mod tests {
 		let file_id = app.stores.spaces.get_space(&id).unwrap()["files"][0]["id"].str_or_empty().to_owned();
 		assert!(!file_id.is_empty());
 		(app, folder, id, file_id)
+	}
+
+	#[test]
+	fn a_file_edited_and_then_renamed_still_differs_from_the_contents_last_read() {
+		let dir = scratch_dir("tree-edited");
+		let (app, folder, id, file_id) = linked_space(&dir, "notes.md", b"# Bayes");
+		let last_read = stat_sig(&folder.join("notes.md")).unwrap();
+		patch_file(&app, &id, &file_id, &[("statSig", Some(last_read.as_str().into()))]).unwrap();
+		fsx::write_atomic(&folder.join("notes.md"), b"# Bayes\n\nPriors and evidence.", None).unwrap();
+
+		move_tree_entry(&app, &id, "notes.md", "week1.md").unwrap();
+		let file = app.stores.spaces.get_space(&id).unwrap()["files"][0].clone();
+		assert_eq!((file["path"].as_str(), file["statSig"].as_str()), (Some("week1.md"), Some(last_read.as_str())));
+		assert_ne!(stat_sig(&folder.join("week1.md")).unwrap(), last_read, "the next scan reads the edit");
 	}
 
 	fn names_in(folder: &Path) -> Vec<String> {

@@ -1414,6 +1414,52 @@ fn a_step_printed_inside_a_message_leaves_no_blank_lines_behind() {
 	assert_eq!(shown, "Let me look.\n  Running a command\n  Changing files\nIt works.\n\n");
 }
 
+/// What a terminal prints for one message: its words so far, one after another, then whole.
+fn streamed(so_far: &[&str], whole: &str) -> String {
+	let (_scratch, app) = scratch_app();
+	let screen = RUNTIME.block_on(async {
+		let (mine, apps) = UnixStream::pair().unwrap();
+		let (_from_screen, write) = apps.into_split();
+		let mut terminal = Terminal::new(app, write, String::new());
+		for full in so_far {
+			terminal.stream(full, false).await.unwrap();
+		}
+		terminal.stream(whole, true).await.unwrap();
+		drop(terminal);
+		mine
+	});
+	all_printed(screen)
+}
+
+#[test]
+fn a_reply_whose_end_changes_as_it_comes_prints_once() {
+	let cited = "Sets are collections (Week 6 slides.pdf, p. 12). They hold no order.";
+	let so_far = ["Sets are collections [", "Sets are collections [[f_1a2b3c4d5e6f:7", "Sets are collections (Week 6 slides.pdf, p. 12)", "Sets are collections (Week 6 slides.pdf, p. 12). They"];
+	assert_eq!(streamed(&so_far, cited), format!("{cited}\n\n"), "a source mark waits until it is whole");
+	assert_eq!(streamed(&["Try this", "Try this one:"], "Try this one."), "Try this one.\n\n", "the colon a problem made a period");
+	assert_eq!(streamed(&["Two kinds:", "Two kinds:\n\nLists"], "Two kinds:\n\nLists."), "Two kinds:\n\nLists.\n\n");
+	let code = "Test it with `if [[ -f x` and arr[";
+	assert_eq!(streamed(&["Test it with `if [", "Test it with `if [[ -f", code], code), format!("{code}\n\n"), "brackets that are no mark print by the end");
+}
+
+#[test]
+fn a_step_after_words_that_still_waited_prints_below_them() {
+	let (_scratch, app) = scratch_app();
+	let screen = RUNTIME.block_on(async {
+		let (mine, apps) = UnixStream::pair().unwrap();
+		let (_from_screen, write) = apps.into_split();
+		let mut terminal = Terminal::new(app, write, String::new());
+		terminal.stream("Let me look:", false).await.unwrap();
+		terminal.say_coming().await.unwrap();
+		terminal.say_apart("  Read main.c\n").await.unwrap();
+		terminal.stream("Let me look:", false).await.unwrap();
+		terminal.stream("Let me look:", true).await.unwrap();
+		drop(terminal);
+		mine
+	});
+	assert_eq!(all_printed(screen), "Let me look:\n  Read main.c\n");
+}
+
 #[test]
 fn the_test_word_runs_the_open_problems_test_and_prints_how_it_went() {
 	let desk = Desk::new("tests");

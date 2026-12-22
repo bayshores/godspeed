@@ -10,12 +10,14 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 use gs_core::spaces::work_weight::WeightTier;
 
 use crate::kit::field::field;
 use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
+#[cfg(all(test, target_os = "macos"))]
+use crate::kit::marks::tick_mark;
 use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -284,6 +286,8 @@ fn plan_item_row(
 		.rounded(tokens.radius.block)
 		.bg(tokens.surface.track)
 		.children(box_mark);
+	#[cfg(all(test, target_os = "macos"))]
+	let checkbox = checkbox.child(tick_mark());
 	let label_color = if checked { tokens.text.one } else { tokens.text.two };
 	let detail = step.detail.as_ref().map(|d| Words::new(d.clone(), Role::Ui, tokens.text.two).named(page_name, &format!("plan-detail-{}{suffix}", step.id)).wraps());
 	let text_col = v_flex()
@@ -294,6 +298,8 @@ fn plan_item_row(
 		.children(detail);
 	let (aid, sid) = (approval_id.clone(), step.id.clone());
 	Key::new(ctl(page_name, &format!("plan-item-{}{suffix}", step.id)), KeyKind::Row)
+		.role(A11yRole::CheckBox)
+		.aria_toggled(if checked { Toggled::True } else { Toggled::False })
 		.w_full()
 		.px(px(8.))
 		.py(px(6.))

@@ -13,7 +13,7 @@ use crate::derive::lesson::Verdict;
 use crate::derive::lesson_dock::PageBox;
 use crate::kit::lesson::review::FromEarlierRow;
 use crate::motion::moment::Moment;
-use crate::motion::scroll::{Follow, Glide};
+use crate::motion::scroll::{Follow, Glide, ReadingPlace};
 use crate::records::lesson::{ApprovalItem, BackgroundJob, PendingQuestion, StepJump};
 use crate::records::lesson_items::{AnsweredRecord, FigureData};
 use crate::records::lesson_sheets::ProblemListItem;
@@ -276,6 +276,8 @@ pub(crate) struct ColumnMoves {
 	/// The block the view glides to once a layout has placed it, by its place among the column's
 	/// children, and how far under that child's top.
 	pub(crate) to_block: Cell<Option<(usize, Pixels)>>,
+	/// What holds the block the learner reads in its place while the page does not follow.
+	pub(crate) reading: ReadingPlace,
 	pub(crate) arrivals: Arrivals,
 }
 

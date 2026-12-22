@@ -141,8 +141,11 @@ fn words_side_by_side(first: &str, second: &str, marked: bool, command: bool) ->
 	let before = left.trim_end_matches(|c: char| c.is_alphabetic() || matches!(c, '\'' | '’'));
 	let after = right.trim_start_matches(char::is_alphabetic);
 	let length = |word: &str| if is_a_differential(word) || (marked && function_latex(word).is_some()) { 0 } else { word.chars().count() };
+	let last = &right[..right.len() - after.len()];
+	// After a number these are units, such as deciliters, while "r dm" holds a differential.
+	let is_a_unit = left.ends_with(|c: char| c.is_ascii_digit()) && matches!(last, "dL" | "dl" | "dm" | "dg");
+	let right = if is_a_unit { last.len() } else { length(last) };
 	let left = if before.ends_with('\\') { 0 } else { length(&left[before.len()..]) };
-	let right = length(&right[..right.len() - after.len()]);
 	let (short, long) = (left.min(right), left.max(right));
 	if command { short >= 2 && long >= 3 } else { long >= if marked { 3 } else { 2 } }
 }
@@ -197,6 +200,9 @@ mod tests {
 			"dx dy",
 			"r dθ",
 			"P dV",
+			"r dm",
+			"B dl",
+			"x dL",
 			r"\int x dx dy",
 			r"\text{the area is} 5",
 			r"1/3 + 1/6 = $\frac{1}{2}\approx 0.5$",
@@ -232,6 +238,11 @@ mod tests {
 			"3 4",
 			"I do",
 			"5 dB",
+			"5 dL",
+			"2.5 dL",
+			"5 dl",
+			"5 dm",
+			"5 dg",
 			"dx is small",
 			"x_1 and x_2",
 			"because the list is sorted",

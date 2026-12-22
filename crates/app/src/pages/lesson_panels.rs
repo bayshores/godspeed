@@ -101,6 +101,8 @@ impl LessonPanels {
 		self.list_file_id = None;
 		self.picked_doc_id = None;
 		self.doc_page = 1;
+		// The view is another chat's, so its pages start from their top.
+		self.doc_scroll = ScrollHandle::new();
 		self.doc_glide = Glide::default();
 		self.dock_glide = None;
 		self.doc_pages.clear();
@@ -442,8 +444,10 @@ impl LessonPage {
 			&& let Some((file_id, page_num)) = &found
 		{
 			let page_num = *page_num;
-			self.panels.picked_doc_id = Some(file_id.clone());
-			self.panels.doc_page = page_num;
+			// The Document panel stands at the cited page too, should the window grow too narrow for the column.
+			if self.aim_document(file_id, page_num) && self.panels.document_open() {
+				self.ensure_document_pages_loaded(cx);
+			}
 			cx.emit(CitationOpened {
 				workspace_key: key,
 				file: OpenRightFile { file_id: file_id.clone(), page: page_num, opened_from_chat: true },
@@ -466,16 +470,16 @@ impl LessonPage {
 		self.push_notice(words, true, cx);
 	}
 
-	/// Opens `file_id` at `page_num` in the Document panel, when it is one of the lesson's PDFs.
-	fn open_source_in_document(&mut self, file_id: &SharedString, page_num: usize, cx: &mut Context<Self>) -> bool {
+	/// Picks `file_id` at `page_num` for the Document panel, open or not, when it is one of the
+	/// lesson's PDFs, and says whether it is.
+	fn aim_document(&mut self, file_id: &SharedString, page_num: usize) -> bool {
 		if !document_choices(&self.panels.documents).iter().any(|doc| doc.id == *file_id) {
 			return false;
 		}
-		let showing = self.panels.document_open() && self.panels.shown_doc().is_some_and(|shown| shown.id == *file_id);
+		let showing = !self.in_wide_workspace.get() && self.panels.document_open() && self.panels.shown_doc().is_some_and(|shown| shown.id == *file_id);
 		if !showing {
 			self.panels.failed_doc_pages.clear();
 		}
-		self.panels.document_asked = true;
 		self.panels.picked_doc_id = Some(file_id.clone());
 		self.panels.doc_page = page_num;
 		let (scroll, at) = (&self.panels.doc_scroll, page_num - 1);
@@ -486,9 +490,18 @@ impl LessonPage {
 				let target = scroll_target(f32::from(page.top() - view.top()), f32::from(page.size.height), None, f32::from(view.size.height), f32::from(scroll.max_offset().y));
 				self.panels.doc_glide.to(px(target));
 			}
-			// The panel opens now, or on another document: it opens on the cited page, at rest.
+			// The panel opens now or later, or on another document: it opens on the cited page, at rest.
 			None => scroll::place_at_item(scroll, at),
 		}
+		true
+	}
+
+	/// Opens `file_id` at `page_num` in the Document panel, when it is one of the lesson's PDFs.
+	fn open_source_in_document(&mut self, file_id: &SharedString, page_num: usize, cx: &mut Context<Self>) -> bool {
+		if !self.aim_document(file_id, page_num) {
+			return false;
+		}
+		self.panels.document_asked = true;
 		self.ensure_document_pages_loaded(cx);
 		self.keep_dock(cx);
 		cx.notify();
@@ -585,6 +598,15 @@ mod tests {
 		assert!(!panels.doc_pages.contains_key(&("doc-b".into(), 15)), "inactive document evicted first");
 		assert!(panels.doc_pages.contains_key(&("doc-a".into(), 15)), "current page retained");
 		assert!(!panels.doc_pages.contains_key(&("doc-a".into(), 1)), "distant page evicted");
+	}
+
+	#[test]
+	fn another_chats_document_opens_at_its_top() {
+		let mut panels = LessonPanels::new();
+		panels.doc_page = 5;
+		scroll::place(&panels.doc_scroll, px(1800.));
+		panels.reset();
+		assert_eq!((panels.doc_page, panels.doc_scroll.offset().y), (1, px(0.)), "the pages stand where the last chat's stood");
 	}
 
 	#[test]

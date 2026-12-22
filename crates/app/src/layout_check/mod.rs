@@ -26,6 +26,7 @@ mod press_answers;
 mod progress_keys;
 mod progress_views;
 mod reach;
+mod reading_place;
 mod reduced_motion;
 mod resize_sweep;
 mod restack;

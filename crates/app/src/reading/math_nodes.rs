@@ -17,7 +17,7 @@ use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, TestSupportExt 
 
 use super::band::{Bands, find_tone, on_band};
 use super::repair::{repair_math_for_display, transform_math_delimiters};
-use super::spans::{markdown_math_options, parse_mdast};
+use super::spans::{markdown_math_options, parse_fence_open, parse_mdast};
 use crate::kit::reg;
 use crate::math::{Formula, Laid, MATH_SCALE, Placement, lay_out};
 
@@ -130,7 +130,8 @@ pub(crate) fn one_line_math(id: impl Into<ElementId>, raw: impl Into<SharedStrin
 }
 
 /// Flattens display math (`$$...$$`, `\[...\]`) to inline `$...$` and collapses line breaks so a
-/// one-line preview keeps its formulas on the single shown line.
+/// one-line preview keeps its formulas on the single shown line. A code block becomes code within
+/// the words, so its fence loses the language named after it.
 fn flatten_one_line_math(raw: &str) -> String {
 	let prepared = transform_math_delimiters(&repair_math_for_display(raw));
 	let mut out = String::with_capacity(prepared.len());
@@ -149,7 +150,8 @@ fn flatten_one_line_math(raw: &str) -> String {
 		}
 	}
 	out.push_str(rest);
-	out.split(['\r', '\n']).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+	let lines = out.split(['\r', '\n']).map(str::trim).filter(|s| !s.is_empty());
+	lines.map(|line| parse_fence_open(line).map_or(line, |(_, ticks)| &line[..ticks])).collect::<Vec<_>>().join(" ")
 }
 
 fn measure_inline_math_extents(markdown: &str) -> (f32, f32) {
@@ -344,6 +346,12 @@ impl MarkdownPlugin for DisplayMath {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_code_block_is_code_on_one_line_without_its_language() {
+		assert_eq!(flatten_one_line_math("What does it print?\n```python\nx = 3\n\nprint(x)\n```"), "What does it print? ``` x = 3 print(x) ```");
+		assert_eq!(flatten_one_line_math("```c\nint x;\n```\nWhat is `x`?"), "``` int x; ``` What is `x`?");
+	}
 
 	#[test]
 	fn prepared_math_cache_memoizes_and_bounds_entries() {

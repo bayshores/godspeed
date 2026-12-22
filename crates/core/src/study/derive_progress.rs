@@ -54,8 +54,8 @@ fn path_to_graph_map<'a>(path: &'a Json, resolved: &'a [Json]) -> HashMap<&'a st
 /// questions, which count for their facts but belong to no lesson, and `finishedToday` are the
 /// topic ids with a
 /// topic stop in a Study session today (a deadline topic among them carries `finishedToday: true`,
-/// so its plan moves on). A space's `path` comes with `studiedToday`, the plan nodes of today's
-/// Study sessions, and the payload then has `path` too.
+/// so its plan moves on). A space's `path` comes with `studiedToday`, the plan nodes of the
+/// Study sessions created today and the topics finished today, and the payload then has `path` too.
 pub fn derive_progress(input: &Json) -> Json {
 	let facts = input["facts"].items();
 	let fact_ids: Vec<String> = facts.iter().map(|f| f["id"].str_or_empty().to_owned()).collect();

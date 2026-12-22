@@ -136,7 +136,9 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, draw: 
 	let items = items.into_iter().enumerate().map(|(at, item)| div().w_full().when(at == 0, |item| item.pt(room.top)).when(at == last, |item| item.pb(room.bottom)).child(item).into_any_element());
 	let page = page.clone();
 	let watch_handle = handle.clone();
+	let (laid_page, laid_handle) = (page.clone(), handle.clone());
 	let region = div()
+		.on_children_prepainted(move |_, _, cx| laid_page.read(cx).moves.reading.laid(&laid_handle))
 		.id(reg("scroll:lesson:column"))
 		.w_full()
 		.flex_1()
@@ -146,6 +148,7 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, draw: 
 		.overflow_y_scroll()
 		.track_scroll(handle)
 		.on_scroll(move |event: &ScrollEvent, _, cx| {
+			page.read(cx).moves.reading.wheeled();
 			let dy = event.delta.pixel_delta(px(20.)).y;
 			if dy > px(0.) {
 				page.update(cx, |page, cx| page.set_scrolled_up(true, cx));
@@ -404,9 +407,8 @@ pub(crate) fn reading_column(
 	}
 	let space_color = model.space.as_ref().map(|s| s.color_index);
 
-	let width_bucket = (f32::from(seen.column.bounds().size.width) / 16.0).round() as i32;
 	let height_cache: Rc<RefCell<BlockHeightCache>> = window.use_keyed_state("lesson:block-heights", cx, |_, _| Rc::new(RefCell::new(BlockHeightCache::default()))).read(cx).clone();
-	height_cache.borrow_mut().sync(chat_id.as_ref(), width_bucket);
+	height_cache.borrow_mut().sync(chat_id.as_ref());
 
 	let render_slot = |slot: StreamSlot, pos: usize, window: &mut Window, cx: &mut App| -> (AnyElement, usize) {
 		match slot {
@@ -431,6 +433,8 @@ pub(crate) fn reading_column(
 		.then(|| ViewportBand::from_scroll(&seen.column, BLOCK_CULL_OVERSCAN))
 		.flatten();
 	let mut items = Vec::new();
+	// The block each item shows, or none for a gap.
+	let mut shown = Vec::new();
 	let mut active_item_index = None;
 	if let Some(band) = cull_band {
 		let plan = {
@@ -439,13 +443,17 @@ pub(crate) fn reading_column(
 		};
 		for slot in plan {
 			match slot {
-				ViewportSlot::Gap(h) => items.push(div().w_full().h(px(h)).flex_none().into_any_element()),
+				ViewportSlot::Gap(h) => {
+					shown.push(None);
+					items.push(div().w_full().h(px(h)).flex_none().into_any_element());
+				}
 				ViewportSlot::Item(pos) => {
 					let stream_slot = slots[pos];
 					let (built, key) = render_slot(stream_slot, pos, window, cx);
 					if matches!(stream_slot, StreamSlot::ActiveCheck) {
 						active_item_index = Some(items.len());
 					}
+					shown.push(Some(key));
 					items.push(wrap_measured_block(built, key, height_cache.clone(), gliding));
 				}
 			}
@@ -456,6 +464,7 @@ pub(crate) fn reading_column(
 			if matches!(stream_slot, StreamSlot::ActiveCheck) {
 				active_item_index = Some(items.len());
 			}
+			shown.push(Some(key));
 			items.push(wrap_measured_block(built, key, height_cache.clone(), gliding));
 		}
 	}
@@ -478,6 +487,12 @@ pub(crate) fn reading_column(
 	// item. The view starts at the card, so a short window has room for the keys at its foot.
 	let pinned_check = active_item_index.filter(|_| short_check_scroll).map(|at| (at, px(BLOCKS_APART)));
 	let scroll_to_item = reveal_target.map(|at| (at, px(0.))).or(pinned_check);
+	let page = model.page.read(cx);
+	let moves = &page.moves;
+	// Find's glide turns with its place only while the view is where it put it.
+	let placed_by_find = moves.find.gliding() || (page.find.is_some() && moves.find.holds(&seen.column));
+	let free = !page.following && scroll_to_item.is_none() && !moves.glide.gliding() && !placed_by_find;
+	moves.reading.keep(&seen.column, shown, free);
 	ColumnDraw { items, scroll_to_item }
 }
 

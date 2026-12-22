@@ -170,9 +170,10 @@ pub(crate) fn study_tier(status: &str, id: &str, studied_today: &HashSet<String>
 /// `MAX_STUDY_FACTS` facts (always at least one; one bigger than that keeps its first
 /// `MAX_STUDY_FACTS` facts), and the kept ones are listed in space order.
 ///
-/// A deadline start passes `studied_today` (the topics that are plan nodes of today's study
-/// sessions), so each Study click moves on: first the topics that are not strong and were not
-/// studied today, then not strong but studied today, then strong, each group in space order.
+/// A deadline start passes `studied_today` (the plan nodes of the Study sessions created today
+/// and the topics finished today), so each Study click moves on: first the topics that are not
+/// strong and were not studied today, then not strong but studied today, then strong, each group
+/// in space order.
 /// `topics` are progress topics (as in `study_topics`); `facts` are the progress payload's facts.
 pub fn topic_study(topic_ids: &[String], topics: &[Json], facts: &[Json], space_order: &HashMap<String, usize>, studied_today: Option<&HashSet<String>>) -> Vec<Json> {
 	let mut by_id: HashMap<&str, &Json> = HashMap::new();

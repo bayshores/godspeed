@@ -34,7 +34,7 @@ pub(crate) fn mock_results(
 	let wide = room.size.width >= px(SIDE_BY_SIDE_MIN);
 	let side_pad = cx.look().tokens.space.page_side.at(room.width);
 	let scroll = page.read(cx).page_scroll.clone();
-	let summary = summary_card(view, lesson_start, wide, cx);
+	let summary = summary_card(view, wide, cx);
 	let list = questions_list(page, view, teacher, lesson_start, window, cx);
 	let layout: AnyElement = if wide {
 		h_flex()
@@ -64,13 +64,12 @@ pub(crate) fn mock_results(
 		.into_any_element()
 }
 
-fn summary_card(view: &MockViewRecord, lesson_start: &LessonStartState, wide: bool, cx: &App) -> AnyElement {
+fn summary_card(view: &MockViewRecord, wide: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mock = &view.mock;
 	let solved = format!("{} of {} right", mock.solved_count, mock.questions.len());
 	let used = mock.minutes_used.map(|m| Words::new(used_line(m, mock.format_minutes), Role::Ui, tokens.text.two).named("mock", "used"));
 	let pauses = pause_line(mock.pause_count, mock.pause_seconds()).map(|line| Words::new(line, Role::Ui, tokens.text.two).named("mock", "pauses").wraps());
-	let err = lesson_start.error.as_ref().map(|msg| Words::new(msg.clone(), Role::Ui, tokens.error_ink()).named("mock", "go-over-error").wraps());
 	let score_block = Words::new(solved, Role::Ask, tokens.text.one).named("mock", "solved").wraps();
 	sheet(cx)
 		.id(reg("mock:summary"))
@@ -83,7 +82,6 @@ fn summary_card(view: &MockViewRecord, lesson_start: &LessonStartState, wide: bo
 		.child(score_block)
 		.children(used)
 		.children(pauses)
-		.children(err)
 		.test_support()
 		.into_any_element()
 }

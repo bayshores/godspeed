@@ -112,7 +112,7 @@ async fn play(case: &Case) -> Json {
 			})
 		}),
 		host: ToolHost::new(vec![Arc::new(Echo(schema))], HashSet::new()),
-		check_text: Box::new(str::to_owned),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
 		model: agent_model(),
 		used_tool_call_ids: case.used_ids.iter().map(|id| (*id).to_owned()).collect(),
 		refuse_asks: None,

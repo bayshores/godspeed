@@ -296,12 +296,11 @@ fn no_frame_of_a_far_move_in_a_long_chat_is_empty() {
 		for what in ["answer", "find", "latest", "narrower"] {
 			let (mut cx, window, page, column) = if what == "latest" { scrolled_up_chat(700., reduce, 3.5) } else { chat(700., reduce) };
 			if what == "narrower" {
-				// Start at full reading width (sidebar closed) with enough text that narrowing to
-				// 960 rewraps by more than a full screen.
+				// Start at full reading width (sidebar closed) with a last reply so long that narrowing
+				// to 960 rewraps it by more than a full screen: a reply is built whole.
 				super::hide_sidebar(&mut cx, window);
-				for i in 0..12 {
-					grow(&mut cx, &page, &format!("Extra derivation {i}: A thorough worked derivation explaining why conditional probability shifts under new evidence across repeated observations."));
-				}
+				let steps: Vec<String> = (0..40).map(|i| format!("Extra derivation {i}: A thorough worked derivation explaining why conditional probability shifts under new evidence across repeated observations.")).collect();
+				grow(&mut cx, &page, &steps.join("\n\n"));
 				settle(&mut cx, window);
 				settle(&mut cx, window);
 			}

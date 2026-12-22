@@ -53,6 +53,16 @@ GPUI Base's `TooltipOverlay` was not used instead. It has no trigger the app can
 
 The tests are in godspeed's app, `crates/app/src/kit/words.rs`: `the_first_tip_waits_half_a_second_after_the_pointer_comes`, `a_tip_asked_for_while_another_is_up_or_within_a_second_of_one_closing_opens_at_once`, `words_that_fit_draw_no_tip_and_leave_the_next_tip_waiting`, `going_back_to_the_first_part_after_a_warm_tip_fades_a_new_tip_in` and `a_press_that_takes_a_tip_away_leaves_the_next_one_waiting`.
 
+## Held item
+
+A list that builds only what is near its view guesses the height of the rest. A guess corrected above the view moved everything under it, and only a later frame could put the view right, so one frame showed the text away from its place. The scroll container is the one that knows this frame's layout before it places its children.
+
+| Where | Change |
+|---|---|
+| `src/elements/div.rs` | `ScrollHandle::hold_item`, with `ScrollStrategy::Hold`: keeps a child where it stands in the view through the next layout, or, when the child has a new width, keeps the view's share of the way down it. An item already asked for is scrolled to instead. |
+
+The tests are in godspeed's app, `crates/app/src/layout_check/reading_place.rs`.
+
 ## Disabled semantics
 
 gpui has no way to tell assistive technology that a control takes no input, so a disabled key read as one that does.

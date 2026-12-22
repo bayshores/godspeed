@@ -3,6 +3,7 @@
 //! message to the teacher.
 
 use gpui_kit::SharedString;
+use gs_core::messages::lead_in::end_lead_in;
 use gs_core::session::problem_testing::{RUN_BEGAN, TestRun};
 use gs_core::session::question_core::choice_letter;
 use gs_core::session::turn_cause::DONT_KNOW;
@@ -380,6 +381,14 @@ pub(super) fn yes_or_no(line: &str) -> Option<bool> {
 	}
 }
 
+/// The words of a message still being written that stay as they are whatever comes next: all but
+/// the colon at its end, which becomes a period when a problem opens after it (`end_lead_in`).
+pub(super) fn settled_words(words: &str) -> &str {
+	let Some(ended) = end_lead_in(words) else { return words };
+	let same: usize = words.chars().zip(ended.chars()).take_while(|(now, then)| now == then).map(|(now, _)| now.len_utf8()).sum();
+	&words[..same]
+}
+
 /// What to print so the terminal, showing `shown` of a streaming message, shows `full`: the new
 /// end, or the whole text on a fresh line when the message's beginning changed.
 pub(super) fn stream_step(shown: &str, full: &str) -> String {
@@ -597,6 +606,13 @@ mod tests {
 		assert_eq!(answered_text(SentFrom::Window, &and_words, &card(Some("An int, only sometimes"), false, None)), "You answered in godspeed: 1. An int, only sometimes");
 		let written = AnsweredRecord { is_choice: false, options: Vec::new(), right_text: None, ..card(Some("It holds an address."), false, None) };
 		assert_eq!(answered_text(SentFrom::Window, &json!({ "text": "It holds an address." }), &written), "You answered in godspeed: It holds an address.", "the teacher's grade comes in its words");
+	}
+
+	#[test]
+	fn a_colon_at_the_end_of_a_message_still_coming_waits() {
+		for (words, settled) in [("Try this one:", "Try this one"), ("**Try this one:**", "**Try this one"), ("Essaie :", "Essaie"), ("试试这个：", "试试这个"), ("Note: it stops", "Note: it stops"), ("It holds.", "It holds."), ("", "")] {
+			assert_eq!(settled_words(words), settled);
+		}
 	}
 
 	#[test]

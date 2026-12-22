@@ -3,9 +3,10 @@
 //! from below in one continuous motion that never restarts on a new line and never overshoots.
 //! While letters still show behind the words laid out, it chases the caret instead, so the view
 //! never shows room the letters have not reached. Any other scroll the app makes glides on the Zen
-//! spring (`Glide`), or, for content that is replaced, is at its place at once (`place`).
+//! spring (`Glide`), or, for content that is replaced, is at its place at once (`place`). While the
+//! learner reads, the chat's view also keeps what they read in its place (`ReadingPlace`).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -152,13 +153,18 @@ impl Glide {
 	/// moved `handle`'s view since it put it there; whether it will. The next draw that drives it
 	/// looks again, so a turn asked just before the learner's wheel never pulls the view back.
 	pub(crate) fn turn(&self, handle: &ScrollHandle, y: Pixels) -> bool {
-		let mut glide = self.0.get();
-		if (-f64::from(handle.offset().y) - glide.placed).abs() > HELD {
+		if !self.holds(handle) {
 			return false;
 		}
+		let mut glide = self.0.get();
 		glide.turned = Some(f64::from(y));
 		self.0.set(glide);
 		true
+	}
+
+	/// Whether `handle`'s view is where this glide put it, so nothing else has moved it since.
+	pub(crate) fn holds(&self, handle: &ScrollHandle) -> bool {
+		(-f64::from(handle.offset().y) - self.0.get().placed).abs() <= HELD
 	}
 
 	/// Ends the glide where the view is, for a move that takes the view over, such as the chat's
@@ -189,8 +195,7 @@ impl Glide {
 		let now = cx.background_executor().now();
 		let clock = now.saturating_duration_since(*glide.origin.get_or_insert(now)).as_secs_f64();
 		let at = -f64::from(handle.offset().y);
-		// The view is where this glide put it, so nothing else has moved it since.
-		let still = (at - glide.placed).abs() <= HELD;
+		let still = self.holds(handle);
 		let held = glide.view.is_some() && still;
 		let turned = glide.turned.take().filter(|_| still);
 		if let Some(asked) = glide.asked.take().or(turned) {
@@ -245,6 +250,53 @@ pub(crate) fn place(handle: &ScrollHandle, y: Pixels) {
 /// view that opens now on a place it has not laid out yet.
 pub(crate) fn place_at_item(handle: &ScrollHandle, index: usize) {
 	handle.scroll_to_top_of_item(index);
+}
+
+/// Keeps what the learner reads where it stands as the blocks above it change height: a block that
+/// comes near the view is built for the first time in place of a guess at its height, and a new
+/// width rewraps every block. The block is held inside the layout that finds the new heights, so no
+/// frame shows the text away from its place.
+#[derive(Default)]
+pub(crate) struct ReadingPlace {
+	/// The block each of the view's children showed in the last draw, or none for a gap.
+	drawn: RefCell<Vec<Option<usize>>>,
+	/// The view's offset as the last draw laid it out.
+	laid: Cell<Pixels>,
+	/// Whether the learner's wheel or trackpad has moved the view since that draw.
+	wheeled: Cell<bool>,
+}
+
+impl ReadingPlace {
+	/// Notes that the learner's wheel or trackpad moved the view since the last draw.
+	pub(crate) fn wheeled(&self) {
+		self.wheeled.set(true);
+	}
+
+	/// Notes where a draw laid `handle`'s view out.
+	pub(crate) fn laid(&self, handle: &ScrollHandle) {
+		self.laid.set(handle.offset().y);
+	}
+
+	/// Holds the first block in `handle`'s view that this draw builds too, for a draw whose children
+	/// show `blocks`, while the view is `free`: nothing else is placing it. A view moved by anything
+	/// but the wheel, such as a dragged scrollbar, stays where that put it.
+	pub(crate) fn keep(&self, handle: &ScrollHandle, blocks: Vec<Option<usize>>, free: bool) {
+		let offset = handle.offset().y;
+		let to_read = self.wheeled.take() || offset == self.laid.get();
+		let before = self.drawn.replace(blocks);
+		if !free || !to_read {
+			return;
+		}
+		let (view, now) = (handle.bounds(), self.drawn.borrow());
+		let held = before.iter().enumerate().find_map(|(at, block)| {
+			let was = block.and_then(|_| handle.bounds_for_item(at))?;
+			let in_view = was.bottom() + offset > view.top() && was.top() + offset < view.bottom();
+			Some((now.iter().position(|new| in_view && new == block)?, was))
+		});
+		if let Some((at, was)) = held {
+			handle.hold_item(at, was);
+		}
+	}
 }
 
 #[cfg(all(test, target_os = "macos"))]

@@ -40,11 +40,31 @@ struct Readout {
 	comebacks: Vec<(String, i64)>,
 	/// Set for a lesson with a plan.
 	plan: Option<Obj>,
-	/// Plan node ids (`tree.nodes[*].id`), cached so `studied_today` / `path_study_for` avoid
+	/// Plan node ids (`tree.nodes[*].id`), cached so `studied_on` / `path_study_for` avoid
 	/// re-parsing full lesson JSON files.
 	tree_node_ids: Vec<String>,
 	/// Each topic stop's node and time.
 	topic_stops: Vec<(String, String)>,
+}
+
+/// Whether the ISO time `at` is on `day` (the learner's local day).
+fn is_on(at: &str, day: &str) -> bool {
+	time::parse_date(at).map(local_day).as_deref() == Some(day)
+}
+
+impl Readout {
+	/// The topics that reached their stop on `day`.
+	fn finished_on<'a>(&'a self, day: &'a str) -> impl Iterator<Item = &'a String> {
+		self.topic_stops.iter().filter(move |(_, at)| is_on(at, day)).map(|(node, _)| node)
+	}
+
+	/// The topics this Study session counts as studied on `day`. Its whole plan counts on the day it
+	/// was created, so Study moves on once a lesson starts. On a later day only the topics finished
+	/// then count, since the rest of an older plan was not reached.
+	fn studied_on<'a>(&'a self, created_at: &str, day: &'a str) -> impl Iterator<Item = &'a String> + use<'a> {
+		let plan = if is_on(created_at, day) { self.tree_node_ids.as_slice() } else { &[] };
+		plan.iter().chain(self.finished_on(day))
+	}
 }
 
 #[derive(Default)]
@@ -400,10 +420,9 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 		}
 		lessons.push(Json::Obj(lesson));
 		if ChatKind::of(c) == ChatKind::Chat {
-			let today_stops = readout.topic_stops.iter().filter(|(_, at)| time::parse_date(at).map(local_day).as_deref() == Some(today.as_str()));
-			finished_today.extend(today_stops.map(|(node, _)| node.clone()));
-			if collect_studied && time::parse_date(c["createdAt"].str_or_empty()).map(local_day).as_deref() == Some(today.as_str()) {
-				studied_today_ids.extend(readout.tree_node_ids.iter().cloned());
+			finished_today.extend(readout.finished_on(&today).cloned());
+			if collect_studied {
+				studied_today_ids.extend(readout.studied_on(c["createdAt"].str_or_empty(), &today).cloned());
 			}
 		}
 		// A lesson whose agent has not written its plan yet is the deadline's session too,
@@ -454,16 +473,15 @@ fn open_mock_deadlines(mocks: &[Json]) -> Vec<Json> {
 	mocks.iter().filter(|mock| mock_state(mock) != MockState::Graded).filter_map(|mock| mock["deadlineId"].as_str()).map(Json::from).collect()
 }
 
-/// The plan nodes of the space's study sessions created on `day` (the learner's local day).
+/// The topics the space's Study sessions count as studied on `day` (the learner's local day).
 pub(super) fn studied_on(app: &App, space_id: &str, day: &str) -> HashSet<String> {
 	let mut ids = HashSet::new();
 	for c in app.stores.chats.list_space_chats(space_id) {
-		let created_day = time::parse_date(c["createdAt"].str_or_empty()).map(local_day);
-		if ChatKind::of(&c) != ChatKind::Chat || created_day.as_deref() != Some(day) {
+		if ChatKind::of(&c) != ChatKind::Chat {
 			continue;
 		}
 		if let Some(readout) = lesson_readout(app, c["id"].str_or_empty()) {
-			ids.extend(readout.tree_node_ids.iter().cloned());
+			ids.extend(readout.studied_on(c["createdAt"].str_or_empty(), day).cloned());
 		}
 	}
 	ids
@@ -730,6 +748,25 @@ pub(super) mod tests {
 		std::fs::remove_dir(&facts).unwrap();
 		std::fs::rename(&away, &facts).unwrap();
 		assert_eq!(answers_of_the_fact(&app, &space_id), 1);
+	}
+
+	#[test]
+	fn a_path_topic_finished_today_in_an_older_lesson_moves_the_path_on() {
+		let root = scratch_dir("progress-older-path-lesson");
+		let app = test_app(&root);
+		let now = clock::now_ms();
+		let (today, before) = (local_day(now), now - 2 * 86_400_000);
+		let topics = json!([{ "id": "pth_git", "name": "Git", "covers": "Commits." }, { "id": "pth_http", "name": "HTTP", "covers": "Methods." }]);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Backend", "path": { "goal": "backend", "topics": topics } })).unwrap()["id"].str_or_empty().to_owned();
+		let plan = json!({ "nodes": [{ "id": "pth_git", "title": "Git" }, { "id": "pth_http", "title": "HTTP" }], "edges": [] });
+		let chat_id = app.stores.chats.import_talk_chat("Git", &time::iso(before), &json!({ "spaceId": space_id, "tree": plan })).unwrap()["id"].str_or_empty().to_owned();
+		for (problem, stopped_at, next, studied) in [("old", before, "pth_git", None), ("today", now, "pth_http", Some("pth_git"))] {
+			app.stores.chats.save_messages(&chat_id, &hinted_at(problem, "pth_git", "n_git", stopped_at)).unwrap();
+			let path = progress_for(&app, space_id.as_str(), Some(&today)).unwrap().unwrap()["path"].clone();
+			assert_eq!((path["topics"][0]["status"].as_str(), path["nextId"].as_str()), (Some("shaky"), Some(next)));
+			// The rest of the older plan was not reached today.
+			assert_eq!(studied_on(&app, &space_id, &today), studied.into_iter().map(str::to_owned).collect::<HashSet<String>>());
+		}
 	}
 
 	#[test]

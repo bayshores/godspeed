@@ -568,6 +568,7 @@ mod tests {
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 
+	#[cfg(unix)]
 	#[test]
 	fn codex_never_plays_on_a_stand_in_and_the_callers_pipes_always_do() {
 		let programs = crate::stand_ins::Programs::new("stand-in-codex");

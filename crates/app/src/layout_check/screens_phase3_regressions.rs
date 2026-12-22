@@ -15,8 +15,8 @@ use gs_core::session::turn_cause::TurnCause;
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, choice_question, file_mark, plain_chat_record, typed_question};
 use super::screens_chat_first_shots::{SLIDE_FILE, bounds_of, has_ancestor, open_space_chat};
 use super::screens_one_window::{OS, PROB, one_window_snapshot, shows};
-use super::scroll_glides::cite;
-use super::{click_and_settle, open_in, settle};
+use super::scroll_glides::{bounds, cite};
+use super::{click_and_settle, open_in, resize, settle};
 use crate::derive::lesson::Verdict;
 use crate::derive::lesson_dock::LessonDocument;
 use crate::headless;
@@ -125,6 +125,37 @@ fn a_mark_opens_the_file_of_its_id_beside_the_chat_whatever_its_kind_or_name() {
 		assert_eq!(tab, RightTab::File, "the mark of {file_id} did not show the File tab");
 		assert_eq!(open, Some((file_id.into(), page)), "the mark opened another file or page");
 	}
+}
+
+/// A page cited while the window is wide opens in the right column. Once the window is too narrow
+/// for the column, the Document panel opens at that page, not at the top under that page's number.
+/// A cited file the lesson does not hold leaves the panel's own page alone.
+#[test]
+fn the_document_panel_opens_at_the_page_cited_while_the_window_was_wide() {
+	let (mut cx, window, frame) = open_space_chat(1440., 900., clock::now_ms(), None);
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	assert!(cx.update(|cx| lesson.read(cx).in_wide_workspace.get()), "the window has no room for the right column");
+	cite(&mut cx, &lesson, file_mark(SLIDE_FILE, "p. 20", "Lecture 04 Slides.pdf"));
+	settle(&mut cx, window);
+	cite(&mut cx, &lesson, file_mark("f_l2", "p. 3", "Lecture 03: Independence and Counting.pdf"));
+	settle(&mut cx, window);
+	let (picked, page) = cx.update(|cx| {
+		let panels = &lesson.read(cx).panels;
+		(panels.picked_doc_id.clone(), panels.doc_page)
+	});
+	assert_eq!((picked.as_deref(), page), (Some(SLIDE_FILE), 20), "another file's page became the lesson's document's");
+
+	resize(&mut cx, window, size(px(900.), px(900.)));
+	settle(&mut cx, window);
+	cx.update(|cx| lesson.update(cx, |p, cx| p.toggle_document(cx)));
+	settle(&mut cx, window);
+	let (scroll, page) = cx.update(|cx| {
+		let panels = &lesson.read(cx).panels;
+		(panels.doc_scroll.clone(), panels.doc_page)
+	});
+	let from_top = f32::from(bounds(&mut cx, window, reg("doc-panel:page-20")).top() - scroll.bounds().top());
+	assert_eq!(page, 20, "the panel names another page than the cited one");
+	assert!((0. ..40.).contains(&from_top), "page 20 is not at the panel's top: it is {from_top} from it");
 }
 
 /// Under 960 pt the chat has no right column, and the Document panel shows only the lesson's PDFs.

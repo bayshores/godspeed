@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, HeadlessAppContext, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
@@ -379,6 +379,57 @@ fn an_answer_typed_in_words_is_cut_when_folded_and_wraps_when_open() {
 	assert!(answer.left() >= card.left() && answer.right() <= card.right() && answer.bottom() <= card.bottom(), "the answer {answer:?} leaves its card {card:?}");
 	assert!(shows(&mut cx, window, ElementId::Name("txt:lesson:answered-0-right".into())), "the right answer is missing");
 	assert_clean(&mut cx, window, 1440., "verdict-typed-words");
+}
+
+/// Code, bold and math are drawn in a folded card's question and answer alike, on one line.
+#[test]
+fn a_folded_card_is_one_line_high_and_draws_the_code_and_math_in_its_words() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let cards = [
+		("Is the list sorted?", "Yes"),
+		("What does **this** print?\n```python\nx = 3\n\nprint(x)\nprint(x)\n```", "`3`\n\n**twice**"),
+		("What is $x^{2}$ when $x = 3$?", "$3^{2}$ or $a_{n-1}$"),
+	];
+	let answered = |(at, (question, given)): (usize, (&'static str, &'static str))| {
+		RecordItem::Answered(AnsweredRecord {
+			tool_call_id: format!("q_{at}").into(),
+			question: question.into(),
+			options: Vec::new(),
+			is_choice: true,
+			is_code: false,
+			given_text: Some(given.into()),
+			dont_know: false,
+			verdict: Some(Verdict::Right),
+			right_text: None,
+			thinking: None,
+		})
+	};
+	let mut record = space_chat_record(None, None);
+	record.items = cards.into_iter().enumerate().map(answered).collect();
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(record, false, cx)));
+	settle(&mut cx, window);
+
+	for name in ["answered-1-q", "answered-1", "answered-2-q", "answered-2"] {
+		assert!(!shows(&mut cx, window, ElementId::Name(format!("cut:lesson:{name}").into())), "{name} is written with its signs");
+	}
+	let height = |cx: &mut HeadlessAppContext, at: usize| cx.update_window(window, |_, window, _| window.find(reg(&format!("lesson:answered-{at}"))).bounds().size.height).unwrap();
+	let (plain, code, math) = (height(&mut cx, 0), height(&mut cx, 1), height(&mut cx, 2));
+	assert!((code - plain).abs() < px(1.), "a card with code is {code:?} high, where plain words take {plain:?}");
+	assert!(math < plain * 1.5, "a card with math is {math:?} high, where plain words take {plain:?}");
+
+	let clip = reg("clip:lesson:answered-2");
+	let (room, formulas) = cx
+		.update_window(window, |_, window, _| {
+			let elements = window.elements();
+			let formulas = elements.iter().filter(|el| el.path().contains(&clip) && el.path().last() == Some(&ElementId::from("txt:math"))).map(|el| el.bounds()).collect::<Vec<_>>();
+			(window.find(clip.clone()).bounds(), formulas)
+		})
+		.unwrap();
+	assert_eq!(formulas.len(), 2, "the folded answer does not draw its two formulas");
+	for formula in formulas {
+		assert!(formula.right() <= room.right() + px(1.) && formula.bottom() <= room.bottom() + px(1.), "the formula {formula:?} leaves the answer's room {room:?}");
+	}
 }
 
 #[test]

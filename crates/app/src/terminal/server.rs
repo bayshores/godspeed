@@ -30,10 +30,11 @@ use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::text::{approval_text, is_streamed, item_text, move_offer_text, opening_text, problem_text, question_text, stream_step, unwatched_text};
+use super::text::{approval_text, is_streamed, item_text, move_offer_text, opening_text, problem_text, question_text, settled_words, stream_step, unwatched_text};
 use self::space_pick::open_and_closed;
 use super::wire::{FromTerminal, PROMPT, print_line};
 use crate::os::single_instance::ChatStream;
+use crate::reading::cite::whole_marks;
 use crate::records::lesson::{LessonLoad, read_lesson};
 use crate::records::lesson_approvals::parse_approval;
 use crate::records::spaces::Space;
@@ -188,6 +189,9 @@ struct Terminal {
 	prints: u64,
 	/// The streaming message's words shown so far.
 	streaming: String,
+	/// The streaming message's words so far, with an end that may still change (`settled_words`).
+	/// Empty once they are all shown.
+	coming: String,
 	/// The turn whose stream this terminal follows.
 	following: Option<u64>,
 	/// The turn whose stream was read to its end, so its words are on the terminal, until it settles.
@@ -218,7 +222,7 @@ struct Terminal {
 
 impl Terminal {
 	fn new(app: Arc<gs_services::App>, out: OwnedWriteHalf, folder: String) -> Terminal {
-		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, offered: None, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), following: None, streamed: None, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, owes_prompt: false, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
+		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, offered: None, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), coming: String::new(), following: None, streamed: None, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, owes_prompt: false, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
 	}
 
 	/// This terminal as one that shows no chat yet: nothing kept for its deleted chat, such as a
@@ -404,6 +408,7 @@ impl Terminal {
 		}
 		self.following = Some(number);
 		self.streaming.clear();
+		self.coming.clear();
 		Some(handle.subscribe())
 	}
 
@@ -427,17 +432,20 @@ impl Terminal {
 		Ok(false)
 	}
 
-	/// Prints what the streaming message gained, and ends its paragraph with the message.
+	/// Prints what the streaming message gained, and ends its paragraph with the message. An end
+	/// that may still change waits for the words after it: what is printed cannot be taken back.
 	async fn stream(&mut self, full: &str, ended: bool) -> Result<(), String> {
-		// The message's last line breaks wait for the words after them, so its words never end a line.
-		let full = full.trim_end();
 		if !full.is_empty() {
-			let step = stream_step(&self.streaming, full);
-			match self.streaming.is_empty() {
-				true => self.say_apart(&step).await?,
-				false => self.say(&step).await?,
+			// The message's last line breaks wait too, so its words never end a line.
+			self.coming = if ended { full } else { whole_marks(full) }.trim_end().to_owned();
+		}
+		if ended {
+			self.say_coming().await?;
+		} else {
+			let settled = settled_words(&self.coming).to_owned();
+			if !self.streaming.starts_with(&settled) {
+				self.say_streamed(&settled).await?;
 			}
-			full.clone_into(&mut self.streaming);
 		}
 		if ended && !self.streaming.is_empty() {
 			self.streaming.clear();
@@ -449,6 +457,23 @@ impl Terminal {
 				self.show_test(Some(&run), true).await?;
 			}
 		}
+		Ok(())
+	}
+
+	/// Prints the words of the streaming message that still waited.
+	async fn say_coming(&mut self) -> Result<(), String> {
+		let words = std::mem::take(&mut self.coming);
+		if words.is_empty() { Ok(()) } else { self.say_streamed(&words).await }
+	}
+
+	/// Prints what the streaming message, now `words`, gained.
+	async fn say_streamed(&mut self, words: &str) -> Result<(), String> {
+		let step = stream_step(&self.streaming, words);
+		match self.streaming.is_empty() {
+			true => self.say_apart(&step).await?,
+			false => self.say(&step).await?,
+		}
+		words.clone_into(&mut self.streaming);
 		Ok(())
 	}
 
@@ -522,18 +547,21 @@ impl Terminal {
 		Ok(())
 	}
 
-	/// The chat's work changed: prints what is new in it from live memory without reading disk.
+	/// The chat's work changed: prints what is new in it from live memory without reading disk,
+	/// after the words the teacher wrote before it ("Let me look:").
 	async fn show_work(&mut self) -> Result<(), String> {
 		let Some(chat_id) = self.chat_id() else { return Ok(()) };
 		let work = live_turn_work(&self.app, chat_id);
 		for (id, text) in &work.steps {
 			if self.seen.insert(format!("step {id}")) {
+				self.say_coming().await?;
 				self.say_apart(&format!("  {text}\n")).await?;
 			}
 		}
 		if let Some(approval) = work.approvals.iter().find_map(parse_approval)
 			&& !self.cards.contains_key(approval.id.as_ref())
 		{
+			self.say_coming().await?;
 			self.say_apart(&format!("{}\n{PROMPT}", approval_text(&approval))).await?;
 			// Only a card the learner was shown takes a y or n: one typed once this print was on screen.
 			if !self.gone {

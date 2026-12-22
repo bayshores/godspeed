@@ -23,7 +23,7 @@ use gs_services::turns::is_turn_running;
 use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::reach::click_in_sight;
-use super::{HEIGHT, WIDTHS, check_frame_rules, check_sheet, frames_asked_at_rest, open_in, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, check_sheet, frames_asked_at_rest, open_in, settle, tab_order, ticked, views};
 use crate::derive::activity::{ActivityBlob, ActivityFeedData, ActivityProcess};
 use crate::frame::Frame;
 use crate::headless;
@@ -68,8 +68,10 @@ fn check_plan_card_layout_and_toggles() {
 			assert!(breaches.is_empty(), "plan card breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 
 			// Uncheck one step -> Approve 2 of 3.
+			assert_eq!(ticked(&mut cx, window, ctl("lesson", "plan-item-slides")), Some(true), "a picked step does not say it is ticked");
 			click_in_sight(&mut cx, window, ctl("lesson", "plan-item-slides"));
 			settle(&mut cx, window);
+			assert_eq!(ticked(&mut cx, window, ctl("lesson", "plan-item-slides")), Some(false), "a step taken out does not say it is not ticked");
 			if !reduce_motion && width == 1500. {
 				headless::save_picture(&mut cx, window, "lesson-plan-approval-1500");
 			}
