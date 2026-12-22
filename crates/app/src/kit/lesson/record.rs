@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, Div, ElementId, Entity, HighlightStyle, Hsla, Pi
 use gs_core::messages::content_reader::{SpanKind, read_content_spans};
 
 use super::unfold::unfold_for_find;
-use super::verdict::{outcome_chip, verdict_chip};
+use super::verdict::verdict_chip;
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::kit::glass;
@@ -31,15 +31,14 @@ use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::motion::{Travel, easing};
 use crate::pages::lesson::{AnsweredBlock, LessonPage};
-use crate::records::lesson_items::ConcludedRecord;
-use crate::reading::{Lights, fitted_math, has_math, math_line, one_line_math};
+use crate::reading::{Lights, has_math, math_line, one_line_math};
 use crate::writing::TypedMath;
 
 /// Drawn math beside a line of `Talk`, at its size and a little more.
 const MATH_SIZE: f32 = 18.;
-/// The room above and below the parts of an answered or concluded card, which the keys at its edge
-/// reach over, and the room between an answered card's parts.
-const CARD_Y: f32 = 10.;
+/// The room above and below the parts of an answered card or a closed problem's, which the keys at
+/// its edge reach over, and the room between an answered card's parts.
+pub(super) const CARD_Y: f32 = 10.;
 const CARD_GAP: f32 = 6.;
 /// Inverse flash duration: holds solid right/wrong for 110 ms, then settles over 110 ms.
 pub(crate) const FLASH_MS: u64 = 220;
@@ -184,7 +183,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 }
 
 /// `part` centered in the height of one `line`, so it stands beside the first line of words that wrap.
-fn beside_first(part: AnyElement, line: Pixels) -> Div {
+pub(super) fn beside_first(part: AnyElement, line: Pixels) -> Div {
 	div().flex_none().h(line).flex().items_center().child(part)
 }
 
@@ -206,69 +205,26 @@ fn card_flash(block: &AnsweredBlock, released: Option<Moment>, window: &mut Wind
 	(flash_tone, flash)
 }
 
-/// How the teacher closed a problem, under the learner's answer, in the answered card's well: the
-/// outcome chip and verdict, and the model solution folded behind "Show solution".
-pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
-	let open_state = window.use_keyed_state(ElementId::Name(format!("solution-open:{}", block.tool_call_id).into()), cx, |_, _| false);
-	let open = *open_state.read(cx);
-	let (plate_fill, text_one, text_two) = {
-		let t = &cx.look().tokens;
-		(t.glass.card.fill, t.text.one, t.text.two)
-	};
-	let line = Role::Talk.of(&cx.look().tokens).line;
-	let chip = block.outcome.map(|outcome| beside_first(outcome_chip(outcome.label(), outcome.solved(), &format!("concluded-{at}-outcome"), cx), line));
-	let verdict = block.verdict.as_ref().map(|verdict| {
-		let line = fitted_math(&format!("lesson-verdict-{at}"), verdict.clone(), window, cx);
-		in_role(Role::Talk, text_one, cx).w_full().child(line)
-	});
-	let toggle = block.solution.as_ref().map(|_| {
-		let tokens = &cx.look().tokens;
-		let text_two = tokens.panel_ink(text_two, plate_fill, gpui_kit::white().opacity(tokens.glass.push.hover));
-		let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(text_two);
-		let words = if open { "Hide solution" } else { "Show solution" };
-		Key::new(ctl("lesson", &format!("solution-{at}")), KeyKind::Row)
-			.items_center()
-			.gap(px(6.))
-			.px(px(8.))
-			.child(chevron)
-			.child(Words::new(words, Role::Ui, text_two))
-			.on_click(move |_, _, cx| {
-				open_state.update(cx, |v, cx| {
-					*v = !*v;
-					cx.notify();
-				});
-			})
-	});
-	let solution = block.solution.as_ref().filter(|_| open).map(|solution| {
-		let line = fitted_math(&format!("lesson-solution-{at}"), solution.clone(), window, cx);
-		// The key above reaches over the card's room, so the solution brings that room back.
-		in_role(Role::Talk, text_one, cx).w_full().pt(px(CARD_Y + 4.)).child(line)
-	});
-	let solution = glide(&format!("lesson:solution-{at}"), div().w_full().children(solution), window, cx);
-	v_flex()
-		.id(reg(&format!("lesson:concluded-{at}")))
-		.relative()
-		.w_full()
-		.px(px(16.))
-		.py(px(CARD_Y))
-		.gap(px(8.))
-		.child(pixel::notched_backdrop(plate_fill, None))
-		.child(h_flex().w_full().min_w_0().items_start().gap(px(10.)).children(chip).child(div().flex_1().min_w_0().children(verdict)))
-		.children(toggle.map(|toggle| h_flex().mb(px(-CARD_Y)).child(toggle)))
-		.child(solution)
-		.test_support()
-		.into_any_element()
-}
-
 /// A quiet line of what happened to the lesson itself, such as "Problem 3 discarded" or "Stopped".
 pub(crate) fn aside(line: &SharedString, at: usize, lit: Vec<(Range<usize>, HighlightStyle)>, cx: &App) -> AnyElement {
 	let ink = cx.look().tokens.text.two;
 	div().id(reg(&format!("lesson:aside-{at}"))).w_full().child(Words::new(line.clone(), Role::Ui, ink).named("lesson", &format!("aside-{at}")).wraps().highlighted(lit)).test_support().into_any_element()
 }
 
+/// What the opened card shows under its question: what kind it was, the learner's answer, the right
+/// one when the learner missed it or wrote it otherwise, the other options in a quieter ink, and why.
 fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), (a_ink, status_right): (Hsla, Hsla), answer_lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let quiet = cx.look().tokens.text.two;
+	let more = block.more.as_ref();
+	let kind = more.map(|more| Words::new(more.kind.clone(), Role::Ui, quiet).named("lesson", &format!("answered-{at}-kind")));
 	let given = show_given.then(|| shown_answer(block, at, a_ink, answer_lit, window, cx)).flatten();
-	let right = block.verdict.filter(|verdict| !matches!(*verdict, Verdict::Right | Verdict::Skipped)).and_then(|_| {
+	let written_otherwise = block.typed_right.as_ref().is_some_and(|right| block.typed_answer.as_ref() != Some(right));
+	let names_right = |verdict: &Verdict| match verdict {
+		Verdict::Right => written_otherwise,
+		Verdict::Skipped => false,
+		_ => true,
+	};
+	let right = block.verdict.filter(names_right).and_then(|_| {
 		let right_el = if let Some(text) = &block.right_text {
 			tool_text(&format!("answered-{at}-right"), text, (Role::Talk, a_ink, false), Vec::new(), window, cx)
 		} else if let Some(typed) = &block.typed_right {
@@ -278,7 +234,10 @@ fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), (a_i
 		};
 		Some(h_flex().items_center().gap(px(8.)).child(PixelIcon::new(PixelGlyph::Check).color(status_right)).child(div().flex_1().min_w_0().child(right_el)))
 	});
-	v_flex().w_full().pt(px(6.)).gap(px(8.)).children(given).children(right).into_any_element()
+	let others = more.map_or(&[][..], |more| more.others.as_slice()).iter().enumerate();
+	let others: Vec<AnyElement> = others.map(|(nth, other)| tool_text(&format!("answered-{at}-other-{nth}"), other, (Role::Talk, quiet, false), Vec::new(), window, cx)).collect();
+	let explanation = more.and_then(|more| more.explanation.as_ref()).map(|text| tool_text(&format!("answered-{at}-explanation"), text, (Role::Talk, a_ink, false), Vec::new(), window, cx));
+	v_flex().w_full().pt(px(6.)).gap(px(8.)).children(kind).children(given).children(right).children(others).children(explanation).into_any_element()
 }
 
 /// The folded card's answer, on one line cut to its room.
@@ -359,7 +318,7 @@ fn as_written(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsl
 
 /// Words a tool wrote, with any math in them drawn: on one line cut to its room, or wrapping with
 /// the math fitted to the card. Plain words carry the places Find lights in them, `lit`.
-fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla, bool), lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla, bool), lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
 	if is_plain(text) {
 		return as_written(name, text, (role, ink, one_line), lit);
 	}

@@ -23,7 +23,7 @@ use crate::kit::{reg, reg_fills};
 use crate::kit::words::{Role, TipPlace, Words, bar_width_of};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
-use crate::pages::mock::MockPage;
+use crate::pages::mock::{COULD_NOT_LOAD, MockPage};
 use crate::records::Read;
 
 /// The room a mock's crumb parts that cannot shrink take: all but the link, which gives way first.
@@ -144,7 +144,7 @@ pub(crate) fn mock(page: &Entity<MockPage>, frame: &Entity<Frame>, room: Room, w
 		Read::Waiting { .. } => placeholders(room, cx),
 		Read::Failed(_) => {
 			let retry_page = page.clone();
-			error_page(room, "load", "This mock couldn't load.", move |_, cx| retry_page.update(cx, MockPage::reload), window, cx)
+			error_page(room, "load", COULD_NOT_LOAD, move |_, cx| retry_page.update(cx, MockPage::reload), window, cx)
 		}
 		Read::Ready(ready) => {
 			match ready.mock.state {

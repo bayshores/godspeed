@@ -445,6 +445,7 @@ mod tests {
 					node_id: "n1".into(),
 					phrase: Some("Bayes rule".into()),
 					text: "Posterior is proportional to prior times likelihood.".into(),
+					analogy: None,
 					source: None,
 				}]
 			} else {

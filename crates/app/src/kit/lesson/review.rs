@@ -15,7 +15,7 @@ use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonPage;
-use crate::reading::cite::{Source, number_marks};
+use crate::reading::cite::file_label;
 
 /// The learner's kept sentence on a review question's topic, shown when available.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,7 +89,7 @@ pub(crate) fn from_earlier_row(details: &Json) -> FromEarlierRow {
 			.then(|| details["kept"]["phrase"].as_str().map(str::trim).filter(|s| !s.is_empty()))
 			.flatten()
 			.map(|p| SharedString::from(format!("Remember it as {p}")));
-		let source_label = kept_source_label(&details["kept"]["source"]);
+		let source_label = details["kept"]["source"].as_str().and_then(file_label);
 		KeptSentence { text: SharedString::from(text.to_owned()), phrase, source_label }
 	});
 	FromEarlierRow {
@@ -120,15 +120,6 @@ fn answer_was_from_json(answer: &Json) -> Option<String> {
 		})
 		.collect();
 	answer_was(&right)
-}
-
-fn kept_source_label(source: &Json) -> Option<SharedString> {
-	let mark = source.as_str()?.trim();
-	if mark.is_empty() {
-		return None;
-	}
-	let (_, sources) = number_marks(mark);
-	sources.into_iter().find(|s| matches!(s, Source::File { .. })).map(|s| SharedString::from(s.label()))
 }
 
 /// Header row above an open "From earlier" question: its topic and Skip. The question's own pill

@@ -103,6 +103,9 @@ pub(crate) struct KeptItem {
 	pub(crate) node_id: SharedString,
 	pub(crate) text: SharedString,
 	pub(crate) phrase: Option<SharedString>,
+	/// What its analogy fits and where that stops.
+	pub(crate) analogy: Option<(SharedString, SharedString)>,
+	/// The stored mark of the passage it comes from.
 	pub(crate) source: Option<SharedString>,
 }
 
@@ -326,6 +329,7 @@ pub(crate) fn project_chat_with(raw: &Json, names: &dyn StepNames) -> LessonReco
 			node_id: SharedString::from(entry.node_id),
 			text: entry.sentence["text"].shared(),
 			phrase: entry.sentence["phrase"].opt_shared(),
+			analogy: entry.analogy.map(|(fits, stops)| (fits.into(), stops.into())),
 			source: entry.sentence["source"].opt_shared(),
 		})
 		.collect();
@@ -766,6 +770,8 @@ mod tests {
 		let keep = json!({
 			"text": "Lambda prices large weights; it does not cap them.",
 			"phrase": "Price, not cap",
+			"fits": "The leash fits one part: for the data you have.",
+			"stops": "It stops at new data.",
 			"source": "[[f_1a2b3c4d5e6f:7]]"
 		});
 		let mut messages = vec![
@@ -796,7 +802,7 @@ mod tests {
 				"details": {
 					"quizCallId": "q1",
 					"keep": "shown",
-					"fits": false,
+					"fits": true,
 					"phrase": true,
 					"source": "ok",
 					"sourceMark": source_mark
@@ -825,6 +831,7 @@ mod tests {
 			node_id: SharedString::from("reg"),
 			text: SharedString::from("Lambda prices large weights; it does not cap them."),
 			phrase: Some(SharedString::from("Price, not cap")),
+			analogy: Some(("The leash fits one part: for the data you have.".into(), "It stops at new data.".into())),
 			source: Some(SharedString::from(source_mark)),
 		}];
 		let before = project_chat(&chat);

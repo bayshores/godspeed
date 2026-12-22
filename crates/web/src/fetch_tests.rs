@@ -185,6 +185,45 @@ async fn a_chunked_body_over_the_limit_stops_without_buffering_the_rest() {
 	assert_eq!(extract(&format!("{}/big", server.origin), "http://127.0.0.1:1/").await.unwrap_err(), "Response too large");
 }
 
+/// The words "Heaps keep the smallest key on top." in gzip.
+const PACKED_WORDS: &[u8] = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xf3\x48\x4d\x2c\x28\x56\xc8\x4e\x4d\x2d\x50\x28\xc9\x48\x55\x28\xce\x4d\xcc\xc9\x49\x2d\x2e\x01\x8a\x54\x2a\xe4\xe7\x29\x94\xe4\x17\xe8\x01\x00\xc4\xf4\x54\x97\x23\x00\x00\x00";
+/// The start of a gzip stream of the letter a: each zero byte after it unpacks to 1,032 more.
+const PACKED_LETTERS: &[u8] = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xec\xc1\x81\x00\x00\x00\x00\x80\x20\xd6\xfd\x25\x16\xa9\x0a";
+
+#[tokio::test]
+async fn a_compressed_answer_is_unpacked_and_its_unpacked_size_is_limited() {
+	let packed = |body: &[u8]| {
+		let mut route = Route::ok("text/plain", body);
+		route.headers.push(("Content-Encoding".into(), "gzip".into()));
+		route
+	};
+	let server = serve(move |path| match path {
+		"/words" => Some(packed(PACKED_WORDS)),
+		"/letters" => Some(packed(&[PACKED_LETTERS, &[0; 6000]].concat())),
+		_ => None,
+	})
+	.await;
+	let read = async |path: &str| extract(&format!("{}{path}", server.origin), "http://127.0.0.1:1/").await;
+	assert_eq!(read("/words").await.unwrap(), format!("Source: {}/words (HTTP 200)\n\nHeaps keep the smallest key on top.", server.origin));
+	assert_eq!(read("/letters").await.unwrap_err(), "Response too large", "6 KB that unpack to 6 MB");
+}
+
+#[tokio::test]
+async fn a_file_that_is_no_text_is_refused_and_utf16_text_is_read() {
+	let word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+	let server = serve(move |path| match path {
+		"/word" => Some(Route::ok(word, b"PK\x03\x04\x14\0\x06\0")),
+		"/unnamed" => Some(Route { headers: Vec::new(), ..Route::ok("", b"PK\x03\x04\x14\0\x06\0") }),
+		"/utf16" => Some(Route::ok("text/plain; charset=utf-16le", b"o\0k\0")),
+		_ => None,
+	})
+	.await;
+	let read = async |path: &str| extract(&format!("{}{path}", server.origin), "http://127.0.0.1:1/").await;
+	assert_eq!(read("/word").await.unwrap_err(), format!("Unsupported content type: {word}"));
+	assert_eq!(read("/unnamed").await.unwrap_err(), "Unsupported content type: unknown");
+	assert!(read("/utf16").await.unwrap().ends_with("\n\nok"));
+}
+
 #[test]
 fn the_fetch_future_can_move_between_threads() {
 	fn assert_send<T: Send>(_: &T) {}

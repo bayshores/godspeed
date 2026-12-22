@@ -89,7 +89,7 @@ ratex-layout = "=0.1.16"
 ratex-parser = "=0.1.16"
 ratex-types = "=0.1.16"
 regress = { version = "0.12", features = ["utf16"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "gzip"] }
 resvg = "0.47"
 # Sound effects and procedural brown noise in crates/app (CoreAudio, WASAPI, ALSA).
 rodio = { version = "=0.23.0", default-features = false, features = ["playback", "symphonia-mp3"] }

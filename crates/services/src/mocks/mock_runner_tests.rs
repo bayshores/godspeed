@@ -79,6 +79,22 @@ async fn a_built_in_of_the_functions_name_is_never_called() {
 	assert_eq!(own["examples"], json!([{ "returned": "3", "passed": true }, { "returned": "0", "passed": true }]), "the learner's own function of that name runs");
 }
 
+#[tokio::test]
+async fn a_function_assigned_without_a_declaration_runs_and_a_built_in_still_does_not() {
+	let passes = json!([{ "returned": "3", "passed": true }, { "returned": "0", "passed": true }]);
+	assert_eq!(js(&question(), "add = (a, b) => a + b;").await["examples"], passes);
+	let fetch = with_fn("fetch", &["a", "b"], Json::Null);
+	assert_eq!(js(&fetch, "fetch = (a, b) => a + b;").await["examples"], passes, "in place of the built-in");
+	assert_eq!(js(&fetch, "").await["examples"][0]["error"], Json::from("Your code has no function named fetch."));
+}
+
+#[tokio::test]
+async fn an_error_on_the_learners_first_line_shows_only_their_code() {
+	let run = js(&question(), "\"use strict\"; add = (a, b) => a + b;").await;
+	let error = run["error"].as_str().unwrap();
+	assert!(error.starts_with("solution.js:1\n\"use strict\"; add =") && error.contains("ReferenceError") && !error.contains("before.js"), "{error}");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn node_is_found_on_the_path_given_and_gets_the_variables_given() {

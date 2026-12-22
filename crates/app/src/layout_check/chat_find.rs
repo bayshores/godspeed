@@ -17,6 +17,7 @@ use super::lesson_fixture::{CHAT_ID, SPACE, answered_choice, choice_question, pl
 use super::lesson_views::{load_arrival, play_for, type_in};
 use super::pixels::contrast_span;
 use super::reach::click_in_sight;
+use super::screens_lesson_layout::printed_homework_problem;
 use super::screens_one_window::one_window_snapshot;
 use super::scroll_glides::{down, wheel};
 use super::screens_tab_row::{bounds_named, bright_in};
@@ -31,6 +32,7 @@ use crate::pages::Place;
 use crate::pages::lesson::{AnsweredBlock, Block, LessonPage};
 use crate::records::lesson::{LessonLoad, LessonRecord, PendingQuestion};
 use crate::records::lesson_items::{AnsweredRecord, RecordItem};
+use crate::records::lesson_sheets::{PosedProblem, ProblemChoices};
 
 /// Where the learner's message sits in the chat, by its block.
 const PLATE_AT: usize = 13;
@@ -250,6 +252,44 @@ fn find_counts_the_card_of_a_check_once_it_is_answered() {
 	assert_eq!(found(&mut cx, &page), (vec![(0, 0), (1, 0)], Some((0, 0))), "Find did not count the card of the check just answered");
 }
 
+/// The open problem is drawn beside the chat, so Find leaves it out. Once it closes, its words and
+/// its choices are in the chat and are counted by its block, which is where the open one was.
+#[test]
+fn find_counts_a_problems_words_and_choices_once_it_closes() {
+	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	let chat = |closed: bool| {
+		let choices = ProblemChoices { labels: vec!["A zebra".into(), "$x$ zebras".into(), "The zebra test".into()], multi_select: false };
+		let posed = PosedProblem { tool_call_id: "p_zebra".into(), statement: "Which zebra is rare?".into(), piece: None, choices: Some(choices), figure: None, closed };
+		load(vec![RecordItem::Problem(Box::new(posed)), RecordItem::Teacher("The zebra test is rare.".into())])
+	};
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(chat(false), cx)));
+	settle(&mut cx, window);
+	find(&mut cx, window, &page, "zebra");
+	assert_eq!(found(&mut cx, &page).0, vec![(1, 0)], "Find counted the problem that is still open");
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(chat(true), cx)));
+	settle(&mut cx, window);
+	assert_eq!(found(&mut cx, &page), (vec![(0, 0), (0, 1), (0, 2), (1, 0)], Some((1, 0))), "Find did not count the closed problem's written words, or left its place");
+}
+
+/// A closed problem from a printed page has its words in the chat until that page's picture is here,
+/// so Find counts them until then.
+#[test]
+fn find_counts_a_printed_problems_words_until_its_picture_is_here() {
+	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	let piece = printed_homework_problem().piece;
+	let picture = piece.as_ref().and_then(|piece| piece.bytes.clone());
+	let posed = PosedProblem { tool_call_id: "p_page".into(), statement: "Which zebra is rare?".into(), piece, choices: None, figure: None, closed: true };
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(load(vec![RecordItem::Problem(Box::new(posed))]), cx)));
+	settle(&mut cx, window);
+	find(&mut cx, window, &page, "zebra");
+	assert_eq!(found(&mut cx, &page).0, vec![(0, 0)], "Find did not count the words the chat shows");
+	cx.update(|cx| page.update(cx, |page, cx| page.set_closed_picture("p_page".into(), picture.unwrap(), cx)));
+	settle(&mut cx, window);
+	assert!(found(&mut cx, &page).0.is_empty(), "Find counts words that the page's picture took the place of");
+}
+
 /// Opens the chat's Find and types `word` into its field.
 fn find(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, word: &str) {
 	cx.update_window(window, |_, window, cx| page.update(cx, |page, cx| page.toggle_find(window, cx))).unwrap();
@@ -385,6 +425,7 @@ fn card(question: &str) -> AnsweredBlock {
 		right_text: Some("The base rate".into()),
 		typed_right: None,
 		thinking: None,
+		more: None,
 	}
 }
 
@@ -454,6 +495,7 @@ fn counting_again_opens_no_folded_card() {
 		verdict: Some(Verdict::Right),
 		right_text: Some("The base rate".into()),
 		thinking: None,
+		more: None,
 	});
 	let message = RecordItem::Learner("Is a quagga a kind of zebra?".into(), Vec::new());
 	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(load(vec![message, card.clone()]), cx)));
@@ -489,6 +531,7 @@ fn replacing_a_targeted_card_at_the_same_index_opens_no_other_card() {
 			verdict: Some(Verdict::Right),
 			right_text: Some("The base rate".into()),
 			thinking: None,
+			more: None,
 		})
 	};
 	let card_a = make_card("tc_a", LONG_QUESTION);

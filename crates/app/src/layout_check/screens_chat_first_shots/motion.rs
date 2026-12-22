@@ -80,6 +80,7 @@ fn check_m3_answer_fold(now: i64) {
 			verdict: Some(Verdict::Right),
 			right_text: Some("About 9%".into()),
 			thinking: None,
+			more: None,
 		}),
 	);
 	cx.update(|cx| lesson.update(cx, |p, cx| p.apply_record(right_record, false, cx)));
@@ -114,6 +115,7 @@ fn check_m4_skip_fold(now: i64) {
 			verdict: Some(Verdict::Skipped),
 			right_text: None,
 			thinking: None,
+			more: None,
 		}),
 	);
 	cx.update(|cx| lesson.update(cx, |p, cx| p.apply_record(skipped_record, false, cx)));

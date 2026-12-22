@@ -1,6 +1,8 @@
 //! What a space's Progress page reads beyond the feed: each answer's outcome, the path, the
 //! confidence levels, the teacher's note and the notes pages.
 
+use std::collections::HashSet;
+
 use gpui_kit::SharedString;
 use gs_core::study::deadline_plan::status_of;
 use gs_core::study::progress::TopicStatus;
@@ -156,11 +158,15 @@ pub(crate) struct NotePage {
 }
 
 impl NotePage {
+	/// The services list a page for each topic, and one note may cover several, so a note already
+	/// listed under a weaker topic is not listed again.
 	pub(crate) fn list(notes: &Json) -> Vec<NotePage> {
+		let mut seen = HashSet::new();
 		notes["notes"]
 			.items()
 			.iter()
 			.map(|page| NotePage { name: page["name"].shared(), path: page["path"].opt_shared() })
+			.filter(|page| page.path.as_ref().is_none_or(|path| seen.insert(path.clone())))
 			.collect()
 	}
 }
@@ -194,5 +200,18 @@ mod tests {
 		assert_eq!(NotePage::list(&json!({ "notes": [{ "name": "Binary search", "path": "/vault/Binary search.md" }] })), vec![NotePage { name: "Binary search".into(), path: Some("/vault/Binary search.md".into()) }]);
 		let answered = Answered::of(&json!({ "answeredAt": "2026-11-24T12:00:00.000Z", "outcome": "wrong", "question": "What is $P(A|B)$?" }));
 		assert_eq!((answered.outcome, answered.question.as_ref(), answered.at.is_some()), (Outcome::Wrong, "What is $P(A|B)$?", true));
+	}
+
+	#[test]
+	fn a_note_that_covers_two_topics_is_one_page() {
+		let page = |name: &str, path: Option<&str>| NotePage { name: name.to_owned().into(), path: path.map(|path| path.to_owned().into()) };
+		let listed = NotePage::list(&json!({ "notes": [
+			{ "name": "Trees", "path": "/vault/Trees.md" },
+			{ "name": "Heaps" },
+			{ "name": "Trees", "path": "/vault/Trees.md" },
+			{ "name": "Trees", "path": "/vault/Biology/Trees.md" },
+			{ "name": "Graphs" }
+		] }));
+		assert_eq!(listed, [page("Trees", Some("/vault/Trees.md")), page("Heaps", None), page("Trees", Some("/vault/Biology/Trees.md")), page("Graphs", None)]);
 	}
 }

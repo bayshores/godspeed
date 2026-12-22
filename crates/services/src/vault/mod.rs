@@ -17,6 +17,7 @@ pub(crate) mod test_support;
 mod topic_data;
 mod unwritten;
 mod waiting;
+mod whereabouts;
 mod write;
 
 use std::io;
@@ -172,7 +173,7 @@ fn log(what: &str, err: &str) {
 	eprintln!("[vault] {what}: {err}");
 }
 
-fn notes_changed(app: &App) {
+pub(crate) fn notes_changed(app: &App) {
 	app.events.emit(gs_base::events::EventKind::VaultNotesChanged, gs_json::json!({}));
 }
 

@@ -13,7 +13,7 @@ use gs_base::{events::EventKind, fsx, ids, time};
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::spaces::lecture_transcript::recordings_to_recheck;
 use gs_core::spaces::tex_source::pair_tex_files;
-use gs_core::contracts::space::{safe_name, supported_space_file_extensions};
+use gs_core::contracts::space::{GOOGLE_DOCS_HINT, safe_name, supported_space_file_extensions};
 use gs_core::graph::graph_deletion::delete_source_traces;
 use gs_files::text::{is_readable_space_file, looks_like_text};
 use gs_json::{Json, Obj, json};
@@ -124,7 +124,7 @@ pub(crate) fn copied_file_problem(name: &str, bytes: &[u8]) -> Option<String> {
 		return None;
 	}
 	let supported: Vec<&str> = supported_space_file_extensions().collect();
-	Some(format!("{clean}: unsupported file type. Supported: {}, and plain text with no extension. Google Docs need saving as PDF or Word first.", supported.join(" ")))
+	Some(format!("{clean}: unsupported file type. Supported: {}, and plain text with no extension. {GOOGLE_DOCS_HINT}", supported.join(" ")))
 }
 
 /// Copies a file the learner added into the space (Add files, a drop on the Files page, the

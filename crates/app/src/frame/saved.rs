@@ -99,10 +99,13 @@ impl Frame {
 		}
 	}
 
-	/// Drops the saved unsent drafts, waiting files and docked panels of deleted lessons (or lessons
-	/// of a deleted space).
+	/// Drops the saved unsent drafts, waiting files, choices on waiting cards and docked panels of
+	/// deleted lessons (or lessons of a deleted space).
 	pub(crate) fn drop_lesson_drafts(&mut self, chat_ids: &[String], cx: &mut Context<Self>) {
-		self.lesson.update(cx, |lesson, _| lesson.drop_files(chat_ids));
+		self.lesson.update(cx, |lesson, _| {
+			lesson.drop_files(chat_ids);
+			lesson.approvals.drop_chats(chat_ids);
+		});
 		for id in chat_ids {
 			self.view_state.set_draft(id.clone(), LessonDraft::default());
 			self.view_state.set_kept(dock_key(id), None);

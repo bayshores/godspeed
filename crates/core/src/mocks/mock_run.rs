@@ -25,6 +25,17 @@ pub fn run_file(language: MockLanguage) -> &'static str {
 	}
 }
 
+/// JavaScript only: the file Node loads before the learner's code (`before_source`).
+pub const BEFORE_FILE: &str = "before.js";
+
+/// Keeps the built-in that has the function's name, if there is one, so `runner_source` can tell
+/// it from the learner's own function: one written with no `const` or `function` is a global too.
+/// It is a file of its own because a line above the learner's code would show in their errors and
+/// switch off their "use strict".
+pub fn before_source(function: &Json) -> String {
+	format!("globalThis.__godspeed_built_in = globalThis[{}];\n", quote(function["name"].str_or_empty()))
+}
+
 /// What every example says when the learner's code has no such function.
 fn no_function_text(name: &str) -> String {
 	format!("Your code has no function named {name}.")
@@ -68,8 +79,8 @@ pub fn runner_source(code: &str, function: &Json, examples: &[Json], language: M
 		code.to_owned(),
 		";(async () => {".to_owned(),
 		"\tconst __out = [];".to_owned(),
-		// A global of the same name is a built-in the learner didn't write.
-		format!("\tconst __fn = typeof {name} === \"function\" && {name} !== globalThis.{name} ? {name} : null;"),
+		// The built-in of the same name is not the learner's.
+		format!("\tconst __fn = typeof {name} === \"function\" && {name} !== globalThis.__godspeed_built_in ? {name} : null;"),
 		format!("\tfor (const __args of {args}) {{"),
 		"\t\tif (!__fn) {".to_owned(),
 		format!("\t\t\t__out.push({{ error: {missing} }});"),
@@ -171,7 +182,7 @@ mod tests {
 	#[test]
 	fn the_function_comes_only_from_the_learners_own_names() {
 		assert!(runner_source("", &function(), &examples(), MockLanguage::Python, MARK).contains("fn = globals().get(\"solve\")"));
-		assert!(runner_source("", &function(), &examples(), MockLanguage::Javascript, MARK).contains("solve !== globalThis.solve ? solve : null"));
+		assert!(runner_source("", &function(), &examples(), MockLanguage::Javascript, MARK).contains("solve !== globalThis.__godspeed_built_in ? solve : null"));
 	}
 
 	#[test]
@@ -184,7 +195,7 @@ mod tests {
 		);
 		assert_eq!(
 			runner_source("let x;", &function, &examples, MockLanguage::Javascript, "M"),
-			"let x;\n;(async () => {\n\tconst __out = [];\n\tconst __fn = typeof f === \"function\" && f !== globalThis.f ? f : null;\n\tfor (const __args of [\"[1,\\\"a\\\"]\"]) {\n\t\tif (!__fn) {\n\t\t\t__out.push({ error: \"Your code has no function named f.\" });\n\t\t\tcontinue;\n\t\t}\n\t\ttry {\n\t\t\tconst __text = JSON.stringify(await __fn(...JSON.parse(__args)));\n\t\t\t__out.push(__text === undefined ? { error: \"It returned nothing.\" } : { returned: __text });\n\t\t} catch (__err) {\n\t\t\t__out.push({ error: __err instanceof Error ? `${__err.name}: ${__err.message}` : String(__err) });\n\t\t}\n\t}\n\tconsole.log(\"\\nM\" + JSON.stringify(__out));\n})();\n"
+			"let x;\n;(async () => {\n\tconst __out = [];\n\tconst __fn = typeof f === \"function\" && f !== globalThis.__godspeed_built_in ? f : null;\n\tfor (const __args of [\"[1,\\\"a\\\"]\"]) {\n\t\tif (!__fn) {\n\t\t\t__out.push({ error: \"Your code has no function named f.\" });\n\t\t\tcontinue;\n\t\t}\n\t\ttry {\n\t\t\tconst __text = JSON.stringify(await __fn(...JSON.parse(__args)));\n\t\t\t__out.push(__text === undefined ? { error: \"It returned nothing.\" } : { returned: __text });\n\t\t} catch (__err) {\n\t\t\t__out.push({ error: __err instanceof Error ? `${__err.name}: ${__err.message}` : String(__err) });\n\t\t}\n\t}\n\tconsole.log(\"\\nM\" + JSON.stringify(__out));\n})();\n"
 		);
 	}
 

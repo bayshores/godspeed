@@ -523,7 +523,7 @@ mod tests {
 		set_file_kind(&app, &space_id, &id, FileKind::Info).unwrap();
 		let as_info = settled_file(&app, &space_id, "Syllabus.docx").await;
 		assert_eq!((&as_info["kind"], &as_info["status"], &as_info["error"]), (&json!("info"), &json!("failed"), &as_study["error"]));
-		let status = space_sync_status(&app.stores.spaces.get_space(&space_id).unwrap(), None, 0);
+		let status = space_sync_status(&app.stores.spaces.get_space(&space_id).unwrap(), &Json::Null, 0);
 		assert_eq!(status.items.iter().map(|item| (item.name.as_str(), item.kind, item.error.as_deref())).collect::<Vec<_>>(), [("Syllabus.docx", SyncItemKind::FailedRead, as_study["error"].as_str())]);
 
 		// A recording with no transcript is ready as it is: it is never transcribed for space info alone.

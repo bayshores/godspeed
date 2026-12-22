@@ -218,6 +218,9 @@ pub fn plain_text_extensions() -> impl Iterator<Item = &'static str> {
 	TEXT_EXTENSIONS.into_iter().chain(CODE_EXTENSIONS)
 }
 
+/// Said where a Google Docs link can't be read.
+pub const GOOGLE_DOCS_HINT: &str = "Google Docs need saving as PDF or Word first.";
+
 /// Every extension a space file may have, in source order.
 pub fn supported_space_file_extensions() -> impl Iterator<Item = &'static str> {
 	plain_text_extensions().chain(DOCUMENT_EXTENSIONS).chain(TRANSCRIPT_EXTENSIONS).chain(RECORDING_EXTENSIONS)

@@ -7,6 +7,7 @@ pub(crate) mod book;
 pub(crate) mod check_card;
 mod choice_keys;
 pub(crate) mod choices;
+pub(crate) mod closed;
 pub(crate) mod code_question;
 pub(crate) mod doc_panel;
 pub(crate) mod end_notes;

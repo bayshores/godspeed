@@ -237,7 +237,8 @@ pub(crate) fn made_rows(spaces: &[SpaceRef], progress_by_space: &HashMap<SharedS
 				format!("{} notes", note.name).into()
 			};
 			items.push(MadeItem {
-				id: format!("note:{}:{}", space.id, note.name).into(),
+				// Two notes in two folders may have one name, and rows that share an id share their presses.
+				id: format!("note:{}:{}", space.id, note.path.as_ref().unwrap_or(&note.name)).into(),
 				title,
 				meta: notes_word.into(),
 				kind: MadeKind::Note { space_id: space.id.clone(), path: note.path.clone(), obsidian: prog.notes_is_obsidian },
@@ -572,6 +573,15 @@ mod tests {
 		let listed = space_file_groups(&p1.space_files, "", &HashSet::new());
 		let names: Vec<&str> = listed.groups.iter().flat_map(|g| &g.files).chain(&listed.root_files).map(|f| f.name.as_ref()).collect();
 		assert_eq!(names, ["Syllabus.pdf"]);
+	}
+
+	#[test]
+	fn two_notes_of_one_name_in_two_folders_are_two_rows() {
+		let note = |path: &str| NotePage { name: "Trees".into(), path: Some(path.to_owned().into()) };
+		let progress = SpaceProgress { notes: vec![note("/vault/Trees.md"), note("/vault/Biology/Trees.md")], ..SpaceProgress::default() };
+		let rows = made_rows(&[space_ref("spc_1", "Probability", 2)], &HashMap::from([(SharedString::from("spc_1"), &progress)]));
+		assert_eq!(rows.len(), 2);
+		assert_ne!(rows[0].id, rows[1].id, "a press on one row would act on the other");
 	}
 
 	#[test]

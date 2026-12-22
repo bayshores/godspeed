@@ -26,7 +26,8 @@ use crate::kit::{ctl, reg};
 use crate::motion::scroll;
 use crate::os::menus::CloseWindow;
 use crate::pages::Place;
-use crate::pages::mock::MockPage;
+use crate::pages::mock::{COULD_NOT_LOAD, MockPage};
+use crate::records::Read;
 use crate::records::feed::Snapshot;
 use crate::records::feed::tests::{self as feed_tests, Scratch};
 use crate::records::mock::{ExampleRunRecord, MockGrade, MockQuestion, MockRecord, MockViewRecord, QuestionBody, RunOutcomeRecord, change_mock_now};
@@ -630,6 +631,85 @@ fn an_answer_refused_on_the_way_out_is_saved_from_another_page() {
 	let_mocks_save(&live, true);
 	live.cx.background_executor.advance_clock(Duration::from_secs(4));
 	wait_for_words_saved(&mut live);
+}
+
+/// Writes the words as typing does, so the page knows its answer has changed.
+fn type_words(live: &mut LiveMock) {
+	let input = on_page(live, |page, _| page.text_input.clone());
+	live.cx.update_window(live.window, |_, window, cx| input.update(cx, |input, cx| input.replace_all(WORDS, window, cx))).unwrap();
+	live.cx.run_until_parked();
+}
+
+/// Lets the mock's file be read again, or refuses every read of it. The refused file gets another
+/// modified time, because the services keep what they read of a file that has not changed.
+fn let_mock_be_read(live: &LiveMock, read: bool) {
+	let path = live.app.paths.spaces.join(&live.space_id).join("mocks").join(format!("{}.json", live.mock_id));
+	if read {
+		std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+		return;
+	}
+	let file = std::fs::File::options().write(true).open(&path).unwrap();
+	std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+	file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1)).unwrap();
+}
+
+fn say_mocks_changed(live: &LiveMock) {
+	live.app.events.emit(gs_base::events::EventKind::MocksChanged, json!({ "spaceId": live.space_id }));
+}
+
+/// A running mock whose file cannot be read again keeps the words typed last, and they are saved
+/// once it can, whether the learner goes to another page or quits.
+#[test]
+fn words_typed_before_a_running_mock_cannot_be_read_again_are_saved() {
+	for quits in [false, true] {
+		let mut live = open_live_mock(json!({ "questions": 1 }), one_text_question());
+		wait_for_state(&mut live, MockState::Running);
+		type_words(&mut live);
+		let_mock_be_read(&live, false);
+		say_mocks_changed(&live);
+		wait_for(&mut live, "the failed read to be told", |page| page.action_error.is_some());
+		assert!(on_page(&mut live, |page, _| page.is_running()), "the page dropped the mock with an answer unsaved");
+
+		let_mock_be_read(&live, true);
+		if quits {
+			live.cx.update(|cx| cx.shutdown());
+			assert_eq!(saved_answer(&live.app, &live.space_id, &live.mock_id)["text"].as_str(), Some(WORDS), "the quit lost the words");
+		} else {
+			live.cx.update(|cx| live.frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+			wait_for_words_saved(&mut live);
+		}
+	}
+}
+
+/// The line about a failed read goes with the next good read, before any answer is saved.
+#[test]
+fn a_good_read_takes_away_the_line_about_a_failed_one() {
+	let mut live = open_live_mock(json!({ "questions": 1 }), one_text_question());
+	wait_for_state(&mut live, MockState::Running);
+	type_words(&mut live);
+	let_mock_be_read(&live, false);
+	say_mocks_changed(&live);
+	wait_for(&mut live, "the failed read to be told", |page| page.action_error.as_deref() == Some(COULD_NOT_LOAD));
+
+	let_mock_be_read(&live, true);
+	say_mocks_changed(&live);
+	wait_for(&mut live, "the line to go", |page| page.action_error.is_none());
+	assert!(saved_answer(&live.app, &live.space_id, &live.mock_id).is_null(), "a save took the line away, not the read");
+}
+
+/// A mock removed while it runs takes no answer anymore, so the page lets it go with its words
+/// unsaved and does not try to save them.
+#[test]
+fn a_running_mock_removed_with_words_unsaved_is_let_go() {
+	let mut live = open_live_mock(json!({ "questions": 1 }), one_text_question());
+	wait_for_state(&mut live, MockState::Running);
+	type_words(&mut live);
+	live.app.stores.mocks.remove_mock(&live.space_id, &live.mock_id).unwrap();
+	say_mocks_changed(&live);
+	wait_for(&mut live, "the removed mock to go", |page| matches!(page.view, Read::Failed(_)));
+	live.cx.background_executor.advance_clock(Duration::from_secs(4));
+	settle(&mut live.cx, live.window);
+	assert!(on_page(&mut live, |page, _| page.action_error.is_none() && page.unsaved.is_empty()), "the page tried to save an answer of a removed mock");
 }
 
 /// Opening another mock forgets the first one's page, so its refused answer is told in a notice.

@@ -89,6 +89,8 @@ fn a_keep_note_is_read_even_inside_a_skipped_folder_or_on_the_skipped_list() {
 	let skip = Skip { dirs: set(&["CSE 21"]), files: set(&["Other/Written.md", "Other/Loose.md"]), keep: set(&["CSE 21/Mine.md", "Other/Loose.md"]) };
 	let walk = walk_linked_folder(dir.path(), &TextChecks::default(), &skip).unwrap();
 	assert_eq!(walk.files, ["CSE 21/Mine.md", "Other/Loose.md", "Top.md"]);
+	let all = ["CSE 21/Extra.md", "CSE 21/Mine.md", "CSE 21/Sorting.md", "Other/Loose.md", "Other/Written.md", "Top.md"];
+	assert_eq!(all.into_iter().filter(|rel| !skip.leaves_out(rel)).collect::<Vec<_>>(), walk.files, "a file is left out by its path as a walk leaves it out");
 }
 
 #[test]

@@ -31,6 +31,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::redraw_next_frame;
 use crate::motion::room::Presence;
+use crate::reading::cite::file_label;
 use crate::records::lesson::KeptItem;
 
 /// One step rendered inside the right-column `Plan` card.
@@ -455,12 +456,14 @@ pub(crate) fn right_plan_card(
 		.into_any_element()
 }
 
-/// Separate hug-content `Kept` card showing earned takeaway sentences; hidden completely at 0 items.
+/// Separate hug-content `Kept` card showing earned takeaway sentences, each with its phrase, what
+/// its analogy fits, where that stops and the passage it comes from; hidden completely at 0 items.
 pub(crate) fn right_kept_card(kept: &[KeptItem], window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if kept.is_empty() {
 		return None;
 	}
-	let (one, two) = (cx.look().tokens.text.one, cx.look().tokens.text.two);
+	let ink = &cx.look().tokens.text;
+	let (one, two, three) = (ink.one, ink.two, ink.three);
 	let rows: Vec<AnyElement> = kept
 		.iter()
 		.enumerate()
@@ -472,6 +475,13 @@ pub(crate) fn right_kept_card(kept: &[KeptItem], window: &mut Window, cx: &mut A
 				.map(|p| Words::new(p.clone(), Role::Ui, one).medium().named("ow-right", &format!("kept-phrase-{idx}")).wraps());
 			let body_ink = if phrase.is_some() { two } else { one };
 			let text = tool_words("ow-right", &format!("kept-{idx}"), &item.text, (Role::Body, body_ink), window, cx);
+			let analogy: Vec<AnyElement> = item
+				.analogy
+				.iter()
+				.flat_map(|(fits, stops)| [("fits", fits), ("stops", stops)])
+				.map(|(line, words)| tool_words("ow-right", &format!("kept-{idx}-{line}"), words, (Role::Body, two), window, cx))
+				.collect();
+			let source = item.source.as_deref().and_then(file_label).map(|label| Words::new(label, Role::Ui, three).named("ow-right", &format!("kept-source-{idx}")).wraps());
 			inset(cx)
 				.w_full()
 				.px(px(12.))
@@ -481,6 +491,8 @@ pub(crate) fn right_kept_card(kept: &[KeptItem], window: &mut Window, cx: &mut A
 				.gap(px(4.))
 				.children(phrase)
 				.child(text)
+				.children(analogy)
+				.children(source)
 				.into_any_element()
 		})
 		.collect();

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Role as A11yRole, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{App, ElementId, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px, relative};
 use gs_core::messages::citations::{CiteMark, replace_cite_marks};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -371,9 +371,22 @@ impl SourceMarks {
 	}
 }
 
+/// The file and place `mark` points at, as a line of text; none for a web page or no mark at all.
+pub(crate) fn file_label(mark: &str) -> Option<SharedString> {
+	let (_, sources) = number_marks(mark);
+	sources.iter().find(|source| matches!(source, Source::File { .. })).map(|source| source.label().into())
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_mark_reads_as_its_file_and_place() {
+		assert_eq!(file_label("[[f_0123456789ab/p. 2/a.pdf]]").as_deref(), Some("a.pdf, p. 2"));
+		assert_eq!(file_label("[[https://example.com/x]]"), None);
+		assert_eq!(file_label(""), None);
+	}
 
 	#[test]
 	fn marks_of_one_place_share_a_number_and_unchecked_passages_show_nothing() {

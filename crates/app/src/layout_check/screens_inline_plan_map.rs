@@ -340,6 +340,7 @@ fn resize_kept_floating_pair_and_space_sky_behave_cleanly() {
 			node_id: format!("n{i}").into(),
 			phrase: Some(format!("Key idea {}", i + 1).into()),
 			text: "The derivative measures instantaneous rate of change along a smooth curve.".into(),
+			analogy: None,
 			source: None,
 		})
 		.collect();

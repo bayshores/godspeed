@@ -351,7 +351,7 @@ impl OnboardingPage {
 		));
 	}
 
-	/// Handles Return key outside text inputs so keyboard learners can advance cleanly.
+	/// Return pressed while no control has the keys goes on as the step's main button does.
 	pub(crate) fn handle_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match self.step {
 			OnboardingStep::Intro => self.start_teacher(cx),

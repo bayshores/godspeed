@@ -61,6 +61,12 @@ impl Skip {
 	fn file_is_skipped(&self, rel: &str, inside_skipped_dir: bool) -> bool {
 		(inside_skipped_dir || self.files.contains(rel)) && !self.keep.contains(rel)
 	}
+
+	/// Whether a walk leaves out the file at `rel`, by its own path or by a folder it is in.
+	pub fn leaves_out(&self, rel: &str) -> bool {
+		let inside_skipped_dir = rel.match_indices('/').any(|(end, _)| self.dirs.contains(&rel[..end]));
+		self.file_is_skipped(rel, inside_skipped_dir)
+	}
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -72,6 +78,13 @@ pub struct Walk {
 	/// Subfolders (and files that couldn't be checked) that couldn't be read.
 	pub unreadable: Vec<String>,
 	pub skipped: SkippedFiles,
+}
+
+impl Walk {
+	/// Whether the file at `rel` couldn't be checked, or is in a subfolder that couldn't be read.
+	pub fn could_not_check(&self, rel: &str) -> bool {
+		self.unreadable.iter().any(|path| rel.strip_prefix(path.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+	}
 }
 
 /// Every supported file under `root`. Hidden files, lock files, editor backups ("notes.md~") and

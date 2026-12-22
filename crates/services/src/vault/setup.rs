@@ -10,8 +10,8 @@ use gs_core::spaces::agent_folder::short_folder;
 use gs_core::vault::obsidian::vault_paths;
 use gs_json::Json;
 
-use super::index::VaultReader;
 use super::record::enter_vault;
+use super::waiting::waits_for_space;
 use super::{VaultError, log, maintain, notes_changed, rescan, with_reader};
 use crate::App;
 use crate::app::vault_settings::set_vault_field;
@@ -139,9 +139,11 @@ pub(super) fn was_refused(note: &Json, missing: bool) -> bool {
 	!note["pending"].is_null() && (missing || note["failure"].truthy())
 }
 
+/// The notes that could not be written, for Settings and the notice. One of a closed space is left
+/// out: nothing writes it until the space is opened again, so Try again could not help.
 fn waiting_view(app: &App, missing: bool, obsidian: bool) -> Option<VaultWaiting> {
 	let record = app.stores.vault_notes.read();
-	let waiting: Vec<&Json> = record["notes"].as_obj().into_iter().flatten().map(|(_, note)| note).filter(|note| was_refused(note, missing)).collect();
+	let waiting: Vec<&Json> = record["notes"].as_obj().into_iter().flatten().map(|(_, note)| note).filter(|note| was_refused(note, missing) && !waits_for_space(app, &note["pending"])).collect();
 	let missing_line = if obsidian { "Can't find this vault." } else { "Can't find this folder." };
 	let why = if missing { Some(missing_line) } else { waiting.iter().find_map(|note| note["failure"].as_str()) };
 	let names: Vec<String> = waiting.iter().filter_map(|note| note["title"].as_str()).map(str::to_owned).collect();
@@ -167,7 +169,7 @@ pub fn change_vault(app: &Arc<App>, body: &Json) -> Result<VaultStatus, String> 
 	if let Some(path) = fields.get("path") {
 		super::clear_reader(app);
 		if let Some(folder) = path.as_str().filter(|folder| !before.is_some_and(|before| same_folder(&before, folder))) {
-			let entered = with_reader(app, VaultReader::topic_paths).map_err(|err| err.message()).and_then(|found| app.stores.vault_notes.update(|rec| enter_vault(rec, Path::new(folder), &found)));
+			let entered = with_reader(app, |reader| app.stores.vault_notes.update(|rec| enter_vault(rec, Path::new(folder), reader))).map_err(|err| err.message()).flatten();
 			if let Err(why) = entered {
 				log("notes of the old folder not settled", &why);
 			}

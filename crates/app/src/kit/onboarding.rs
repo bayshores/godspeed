@@ -99,7 +99,6 @@ pub(crate) fn draw(page: &Entity<OnboardingPage>, teacher: &SharedString, window
 			.children(window_keys)
 	});
 	let page_bg = cx.look().tokens.surface.page;
-	let key_page = page.clone();
 
 	div()
 		.id(reg_fills("onboarding:root", "fills the window during first-run onboarding"))
@@ -107,11 +106,6 @@ pub(crate) fn draw(page: &Entity<OnboardingPage>, teacher: &SharedString, window
 		.size_full()
 		.bg(page_bg)
 		.overflow_hidden()
-		.on_key_down(move |event, window, cx| {
-			if event.keystroke.key == "enter" && !window.context_stack().iter().any(|c| c.contains("Input")) {
-				key_page.update(cx, |p, cx| p.handle_enter(window, cx));
-			}
-		})
 		.child(sky)
 		.child(
 			v_flex()

@@ -109,6 +109,7 @@ fn sample_record_with_choice() -> LessonRecord {
 				verdict: Some(Verdict::Right),
 				right_text: Some("100".into()),
 				thinking: Some("1% of 10,000 is 100 people.".into()),
+				more: None,
 			}),
 		],
 		kept: Vec::new(),

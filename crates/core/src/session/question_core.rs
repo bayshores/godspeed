@@ -388,7 +388,7 @@ pub fn explain_input_object() -> Json {
 
 /// The words of a posed problem: its `statement` argument, or when the teacher gave none (the
 /// problem is a piece of a page), the words of the piece in the result's `details`.
-pub(crate) fn posed_statement<'a>(arguments: &'a Json, details: &'a Json) -> &'a str {
+pub fn posed_statement<'a>(arguments: &'a Json, details: &'a Json) -> &'a str {
 	let given = arguments["statement"].str_or_empty();
 	if given.trim().is_empty() { details["text"].str_or_empty() } else { given }
 }

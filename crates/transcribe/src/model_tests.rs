@@ -15,6 +15,8 @@ static DOWNLOADS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[derive(Clone, Copy)]
 enum Reply {
 	Bytes(&'static str),
+	/// Sends back the request it got.
+	Echo,
 	Status(u16),
 	/// Promises 100 bytes, sends 3 and hangs up.
 	Cut,
@@ -39,9 +41,10 @@ fn serve(replies: Vec<Reply>) -> (String, Arc<AtomicUsize>) {
 			let Ok(mut stream) = stream else { break };
 			let reply = replies[seen.fetch_add(1, Ordering::SeqCst).min(replies.len() - 1)];
 			let mut request = [0; 4096];
-			let _ = stream.read(&mut request);
+			let read = stream.read(&mut request).unwrap_or(0);
 			let answer = match reply {
 				Reply::Bytes(body) => format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
+				Reply::Echo => format!("HTTP/1.1 200 OK\r\nContent-Length: {read}\r\nConnection: close\r\n\r\n{}", String::from_utf8_lossy(&request[..read])),
 				Reply::Status(code) => format!("HTTP/1.1 {code} Stand-in\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
 				Reply::Cut | Reply::Stall => "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nabc".to_owned(),
 				Reply::Hangup | Reply::Silent => String::new(),
@@ -138,6 +141,14 @@ async fn a_downloaded_model_is_not_downloaded_again() {
 	let got = download_case(vec![Reply::Bytes("model bytes")], 1, Before::Nothing, 2).await;
 	assert_eq!(got["fetches"], Json::from(1));
 	assert_eq!(got["results"][1], got["results"][0]);
+}
+
+#[tokio::test]
+async fn the_model_is_not_asked_for_compressed() {
+	let _turn = DOWNLOADS.lock().await;
+	let got = download_case(vec![Reply::Echo], 1, Before::Nothing, 1).await;
+	let request = got["content"].as_str().unwrap().to_lowercase();
+	assert!(request.starts_with("get /model.bin") && !request.contains("accept-encoding"), "{request}");
 }
 
 #[tokio::test]

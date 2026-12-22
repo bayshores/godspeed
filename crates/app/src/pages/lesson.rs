@@ -39,7 +39,7 @@ use crate::records::feed::Feed;
 use crate::records::lesson::{KeptItem, LessonLoad, LessonRecord, StepJump};
 use crate::records::lesson_items::{ConcludedRecord, FigureData, ToolGroupRecord};
 use crate::records::lesson_start::FirstLine;
-use crate::records::lesson_sheets::VisualFigure;
+use crate::records::lesson_sheets::{PosedProblem, VisualFigure};
 use crate::records::plugins_runtime::DemoArtifact;
 use crate::view_state::{LessonDraft, ViewState, dock_key};
 use crate::writing::attachments::{DraftAttachment, WaitingFiles};
@@ -55,6 +55,7 @@ pub(crate) enum Block {
 	/// The learner's words and the files sent with them.
 	Plate(SharedString, Vec<LearnerFile>),
 	Answered(AnsweredBlock),
+	Problem(Box<PosedProblem>),
 	Concluded(ConcludedRecord),
 	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded", "Stopped".
 	Aside(SharedString),
@@ -357,9 +358,11 @@ impl LessonPage {
 			return;
 		}
 		self.set_files_aside(cx);
+		self.approvals.set_aside(self.chat_id.as_ref());
 		self.reset_view(Some(chat_id.clone()), space_hint, cx);
 		self.apply_saved_draft(view.drafts.get(chat_id.as_ref()).cloned(), cx);
 		self.restore_files(&chat_id, cx);
+		self.approvals.restore(&chat_id);
 		self.panels.restore_dock(view.kept(&dock_key(&chat_id)));
 		if self.app.is_some() {
 			self.watch_chat(chat_id.clone(), cx);

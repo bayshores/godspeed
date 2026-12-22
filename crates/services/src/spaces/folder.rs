@@ -13,12 +13,12 @@ use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
 use gs_base::{clock, fsx, time};
 use gs_core::spaces::file_state::{FileKind, FileStatus};
-use gs_files::walk::{SkippedFiles, walk_linked_folder};
+use gs_files::walk::{Skip, SkippedFiles, Walk, walk_linked_folder};
 use gs_json::{Json, Obj, json};
 
 use super::vault_skip::{godspeeds_new_notes, scan_skip};
 use super::files::{drop_file, import_running, new_file_id};
-use super::folder_triage::{settle_changes, triage_done};
+use super::folder_triage::{GoneFiles, settle_changes, triage_done};
 use super::pipeline::enqueue_file;
 use super::state::SeenFile;
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
@@ -147,7 +147,7 @@ fn skipped_json(skipped: &SkippedFiles) -> Json {
 
 /// Records a scan's finding. `read` (how many files are settling, and the files skipped) is given
 /// when the scan read the folder through (it counts as checked); otherwise the last skipped files
-/// are kept. The Files page re-reads when what it shows changes.
+/// are kept. The Sync files window reads it again when what it shows changes.
 fn set_folder_status(app: &App, space_id: &str, problem: Option<&str>, read: Option<(usize, &SkippedFiles)>) {
 	let prev = folder_status_of(app, space_id);
 	let kept = match read {
@@ -185,6 +185,17 @@ fn scanned_folder(record: &Json) -> Option<&str> {
 	record["linkedFolder"].as_str().filter(|f| !f.is_empty() && !record["closed"].truthy())
 }
 
+/// The space's folder files that a walk stopped at the file limit did not reach. The limit holds
+/// back only new files, so an edit to one of these is still read.
+fn listed_past_limit(space: &Json, walk: &Walk, skip: &Skip) -> Vec<String> {
+	if !walk.capped {
+		return Vec::new();
+	}
+	let found: HashSet<&str> = walk.files.iter().map(String::as_str).collect();
+	let linked = space["files"].items().iter().filter(|f| f["origin"].str_or_empty() == "linked").map(|f| f["path"].str_or_empty());
+	linked.filter(|rel| !found.contains(rel) && !walk.could_not_check(rel) && !skip.leaves_out(rel)).map(str::to_owned).collect()
+}
+
 /// One scan of a space's linked folder. `linking` (the folder was just picked) takes the folder as
 /// it is at once and announces nothing. Synchronous except for the triage of new files and the
 /// queued processing; a scan asked for while new files are triaged runs after the triage.
@@ -205,12 +216,13 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) 
 		Ok(walk) => walk,
 		Err(err) => {
 			// Folder gone (moved, renamed, drive unplugged) or not answering (Google Drive paused or
-			// offline): its files and facts stay, and the Files page says which.
+			// offline): its files and facts stay, and the Sync files window says which.
 			set_folder_status(app, space_id, Some(if not_responding(&err) { "not-responding" } else { "missing" }), None);
 			return;
 		}
 	};
-	let sigs: Vec<(&String, io::Result<String>)> = walk.files.iter().map(|rel| (rel, stat_sig(&Path::new(root).join(rel)))).collect();
+	let past_limit = listed_past_limit(&space, &walk, &skip);
+	let sigs: Vec<(&String, io::Result<String>)> = walk.files.iter().chain(&past_limit).map(|rel| (rel, stat_sig(&Path::new(root).join(rel)))).collect();
 	let not_added = godspeeds_new_notes(app, Path::new(root), &space, &skip, &sigs);
 	// The folder is read above without the lock (it can be slow); what it means is decided under
 	// it, from the record and the files seen as the last scan left them, so two scans at once never
@@ -255,10 +267,9 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) 
 	// Gone from the folder: facts go. Files in a subfolder that can't be read, files that couldn't
 	// be checked, or past the file cap where the walk stopped, are not known to be gone, so they
 	// stay.
-	let in_unreadable = |rel: &str| walk.unreadable.iter().any(|dir| rel == dir || rel.starts_with(&format!("{dir}/")));
 	let mut gone: Vec<Json> = Vec::new();
 	for (rel, file) in &known {
-		if present.contains(rel) || in_unreadable(rel) || import_running(app, space_id, file) {
+		if present.contains(rel) || walk.could_not_check(rel) || import_running(app, space_id, file) {
 			continue;
 		}
 		if walk.capped && Path::new(root).join(rel).exists() {
@@ -275,7 +286,7 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) 
 	let mut settling = 0;
 	for (rel, sig) in sigs {
 		let Ok(sig) = sig else { continue };
-		if not_added.contains(rel) && known_file(rel).is_none() {
+		if known_file(rel).is_none() && (not_added.contains(rel) || !present.contains(rel.as_str())) {
 			continue;
 		}
 		if !settled(rel, Some(sig.clone())) {
@@ -301,7 +312,8 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) 
 	}
 	// A rename keeps a file's time and size, so a gone file stays until one that has them settles.
 	gone.retain(|file| !file["statSig"].as_str().is_some_and(|sig| unsettled.contains(sig)));
-	settle_changes(app, &record, added, &here, gone, !linking);
+	// The files of a folder that another was just linked in place of leave, even over the limit.
+	settle_changes(app, &record, added, &here, GoneFiles { files: gone, stay: walk.capped && !linking }, !linking);
 }
 
 /// The entry for a file the scan found in the folder, before it is read.
@@ -337,6 +349,8 @@ pub(super) fn remove_copy_dir(app: &App, space_id: &str, file_id: &str) {
 #[cfg(test)]
 mod tests {
 	use std::sync::atomic::{AtomicBool, Ordering};
+
+	use gs_core::contracts::space::MAX_LINKED_FILES;
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
@@ -402,6 +416,31 @@ mod tests {
 		}
 		let record = app.stores.spaces.get_space(&id).unwrap();
 		assert_eq!(record["files"].items().iter().filter(|f| f["path"].str_or_empty() == "week1.md").count(), 1);
+	}
+
+	#[tokio::test]
+	async fn an_edit_to_a_listed_file_past_the_limit_is_read_and_no_new_file_is_added() {
+		let root = scratch_dir("scan-past-limit");
+		let app = test_app(&root);
+		let folder = root.join("notes");
+		std::fs::create_dir_all(folder.join("a")).unwrap();
+		for name in ["week12.md", "week13.md"] {
+			fsx::write_text_atomic(&folder.join(name), "# A week\n\nSets and functions.\n").unwrap();
+		}
+		for n in 0..MAX_LINKED_FILES {
+			std::fs::copy(folder.join("week12.md"), folder.join(format!("a/{n}.md"))).unwrap();
+		}
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let listed = json!({ "id": "f_12", "origin": "linked", "name": "week12.md", "path": "week12.md", "kind": "study", "contentFp": "x", "statSig": "1:1", "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" });
+		app.stores.spaces.save_files(&id, vec![listed], &[]).unwrap();
+		app.stores.spaces.update_space(&id, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
+		let settled = ["week12.md", "week13.md"].map(|name| (name.to_owned(), SeenFile { sig: Some(stat_sig(&folder.join(name)).unwrap()), since: 0 }));
+		app.spaces.seen_files.lock().insert(id.clone(), HashMap::from(settled));
+
+		scan_linked_folder(&app, &id, false);
+		assert_eq!(app.spaces.queued.lock().iter().cloned().collect::<Vec<_>>(), [format!("{id}:f_12")]);
+		let record = app.stores.spaces.get_space(&id).unwrap();
+		assert_eq!(record["files"].items().iter().map(|f| f["path"].str_or_empty()).collect::<Vec<_>>(), ["week12.md"]);
 	}
 
 	/// A space linked to the vault picked in Settings. In it are a note godspeed wrote, a loose one,

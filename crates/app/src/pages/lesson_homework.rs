@@ -2,16 +2,17 @@
 //! and end-of-lesson vault notes for `LessonPage`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use gpui_kit::{Context, ScrollHandle, SharedString, Task, Window, px};
 use gs_core::messages::input_events::ChatInput;
 use gs_core::session::turn_cause::TurnCause;
 
-use super::lesson::{LessonPage, Waits};
+use super::lesson::{Block, LessonPage, Waits};
 use crate::bridge;
 use crate::motion::moment::Moment;
 use crate::motion::scroll;
-use crate::records::lesson_sheets::{EndNotesData, LessonExtras, OpenProblem, ProblemListItem, fetch_problem_piece_png};
+use crate::records::lesson_sheets::{EndNotesData, LessonExtras, OpenProblem, PosedProblem, ProblemListItem, fetch_problem_piece_png};
 
 /// Homework, problem-list, vault-notes, filed-card, and scroll-rest state held by `LessonPage`.
 pub(crate) struct LessonHomework {
@@ -44,6 +45,11 @@ pub(crate) struct LessonHomework {
 	pub(crate) thinking_all: Option<bool>,
 	/// Per-row expand/collapse overrides keyed by tool call or marker id.
 	pub(crate) thinking_rows: HashMap<SharedString, bool>,
+	/// The page picture of each closed problem by its call id. None is one asked for that is not
+	/// here, so its words show and it is not asked for again in this visit.
+	pub(crate) closed_pieces: HashMap<SharedString, Option<Arc<[u8]>>>,
+	/// Draws those pictures one after another, each one a read of a whole PDF.
+	_closed_load: Option<Task<()>>,
 	/// In-flight rendered PDF piece fetch for the active printed problem.
 	pub(super) _piece_load: Task<()>,
 }
@@ -66,6 +72,8 @@ impl LessonHomework {
 			scrolled_up: false,
 			thinking_all: None,
 			thinking_rows: HashMap::new(),
+			closed_pieces: HashMap::new(),
+			_closed_load: None,
 			_piece_load: Task::ready(()),
 		}
 	}
@@ -85,7 +93,14 @@ impl LessonHomework {
 		self.scrolled_up = false;
 		self.thinking_all = None;
 		self.thinking_rows.clear();
+		self.closed_pieces.clear();
+		self._closed_load = None;
 		self._piece_load = Task::ready(());
+	}
+
+	/// The printed page a closed problem shows in place of its words, once its picture is here.
+	pub(crate) fn closed_page(&self, posed: &PosedProblem) -> Option<Arc<[u8]>> {
+		posed.piece.as_ref().and_then(|_| self.closed_pieces.get(&posed.tool_call_id)?.clone())
 	}
 
 	/// Whether the open problem takes the choice keys and picks: one is open and no question waits.
@@ -130,6 +145,12 @@ impl LessonPage {
 			self.homework.problem_walked = None;
 			// A new problem reads from its first line, also when it replaces one shown over the chat.
 			scroll::place(&self.homework.problem_scroll, px(0.));
+			// The closed problem's card shows the picture that is here already.
+			if let Some(prev) = &self.homework.open_problem
+				&& let Some(bytes) = prev.piece.as_ref().and_then(|piece| piece.bytes.clone())
+			{
+				self.homework.closed_pieces.insert(prev.tool_call_id.clone(), Some(bytes));
+			}
 		} else if let (Some(prev), Some(next)) = (&self.homework.open_problem, &mut extras.open_problem)
 			&& let (Some(prev_piece), Some(next_piece)) = (&prev.piece, &mut next.piece)
 			&& next_piece.bytes.is_none()
@@ -212,6 +233,43 @@ impl LessonPage {
 				}
 			},
 		);
+	}
+
+	/// Fetches the page picture of each closed problem not asked for yet, the newest first, since a
+	/// chat opens at its end.
+	pub(super) fn load_closed_pieces(&mut self, cx: &mut Context<Self>) {
+		if self.homework._closed_load.is_some() {
+			return;
+		}
+		let Some(app) = self.app.clone() else { return };
+		let asked = &self.homework.closed_pieces;
+		let next = self.blocks.iter().rev().find_map(|block| match block {
+			Block::Problem(posed) if posed.closed && !asked.contains_key(&posed.tool_call_id) => Some((posed.tool_call_id.clone(), posed.piece.clone()?)),
+			_ => None,
+		});
+		let Some((call_id, piece)) = next else { return };
+		self.homework.closed_pieces.insert(call_id.clone(), None);
+		let load = bridge::run(
+			cx,
+			"lesson-closed-piece",
+			async move { fetch_problem_piece_png(&app, &piece).await },
+			move |page, result, cx| {
+				page.homework._closed_load = None;
+				match result {
+					Ok(Ok(bytes)) => page.set_closed_picture(call_id, bytes, cx),
+					Ok(Err(why)) | Err(why) => eprintln!("[lesson] could not render a closed problem's page: {why}"),
+				}
+				page.load_closed_pieces(cx);
+			},
+		);
+		self.homework._closed_load = Some(load);
+	}
+
+	/// Shows a closed problem's page in place of its words, which Find then no longer counts.
+	pub(crate) fn set_closed_picture(&mut self, call_id: SharedString, bytes: Arc<[u8]>, cx: &mut Context<Self>) {
+		self.homework.closed_pieces.insert(call_id, Some(bytes));
+		self.refresh_find(cx);
+		cx.notify();
 	}
 
 	/// Draws the open problem's picture again when its PDF is one of those `written_over`. Until it is

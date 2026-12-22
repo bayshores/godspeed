@@ -1,22 +1,25 @@
-//! Headless check of how a problem ends in the reading column: the verdict card, with a formula
-//! wider than the column, its solution folded and then open, and a discarded problem's line, at
-//! all four widths.
+//! Headless check of how a problem ends in the reading column: the problem as it was posed, the
+//! verdict card, with a formula wider than the column, its solution folded and then open, and a
+//! discarded problem's line, at all four widths.
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Bounds, ElementId, SharedString, point, px, size};
 use gs_base::clock;
 use gs_core::session::practice_outcomes::Outcome;
 
-use super::lesson_fixture::{self, CHAT_ID};
+use super::lesson_fixture::{self, CHAT_ID, SPACE};
 use super::lesson_views::play_for;
 use super::pixels::drawn_middle;
 use super::reach::click_in_sight;
+use super::screens_lesson_layout::{SAMPLE_SVG, printed_homework_problem};
 use super::{WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
 use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::pages::Place;
+use crate::records::lesson::LessonRecord;
 use crate::records::lesson_items::{ConcludedRecord, RecordItem};
+use crate::records::lesson_sheets::{PosedProblem, ProblemChoices, VisualFigure};
 
 /// A verdict whose inline formula is wider than the narrowest column, so it must be fitted.
 const WIDE_VERDICT: &str = "Right, with one gap: the sum $\\sum_{k=1}^{n} \\left(\\frac{k^2 + 3k + 2}{k + 1} + \\frac{(k+1)^3 - k^3}{3k^2 + 3k + 1}\\right) = \\frac{n(n+3)}{2} + n + \\frac{n(n+1)(2n+1)}{6}$ needs its middle step.";
@@ -81,5 +84,63 @@ fn a_problem_closes_with_its_verdict_card_and_a_discard_with_its_line_at_all_fou
 		headless::save_picture(&mut cx, window, &format!("concluded-open-{width}"));
 		let open = check_frame_rules(&mut cx, window, class);
 		assert!(open.is_empty(), "verdict card open at {width}:\n{}", open.join("\n"));
+	}
+}
+
+/// Each closed problem of the test below, and the names of its parts from top to bottom.
+fn closed_problems() -> [(&'static str, PosedProblem, &'static [&'static str]); 3] {
+	let typed = PosedProblem {
+		tool_call_id: "p_typed".into(),
+		statement: "A right triangle has legs 3 and 4. How long is its hypotenuse, and which side is it?".into(),
+		piece: None,
+		choices: Some(ProblemChoices { labels: vec!["5, the side across from the right angle".into(), "$\\sqrt{3^2 + 4^2 + 5^2}$, the longest leg".into()], multi_select: false }),
+		figure: Some(VisualFigure { tool_call_id: "p_typed".into(), svg: SAMPLE_SVG.into(), failed: None }),
+		closed: true,
+	};
+	let printed = PosedProblem { tool_call_id: "p_printed".into(), statement: "Find the posterior.".into(), piece: printed_homework_problem().piece, choices: None, figure: None, closed: true };
+	let no_picture = PosedProblem { tool_call_id: "p_no_picture".into(), ..printed.clone() };
+	[
+		("typed", typed, &["txt:lesson:problem-1-words", "reg:lesson:problem-1-figure", "txt:lesson:problem-1-choice-0", "reg:lesson:problem-1-choice-1-drawn"]),
+		("printed", printed, &["reg:lesson:problem-1-piece-image", "txt:lesson:problem-1-piece-caption"]),
+		("no-picture", no_picture, &["txt:lesson:problem-1-words"]),
+	]
+}
+
+/// A closed problem stays where it was posed, as its words, figure and lettered choices, or as its
+/// printed page while that picture is here. An open one is drawn beside the chat, never here.
+#[test]
+fn a_closed_problem_shows_what_was_posed_and_an_open_one_shows_nothing_at_all_four_widths() {
+	let picture = printed_homework_problem().piece.and_then(|piece| piece.bytes);
+	for (width, class) in WIDTHS {
+		for (name, posed, parts) in closed_problems() {
+			let (mut cx, window, frame) = open_in(size(px(width), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+			let page = cx.update(|cx| frame.read(cx).lesson().clone());
+			let open = PosedProblem { tool_call_id: "p_open".into(), closed: false, ..posed.clone() };
+			let items = vec![RecordItem::Learner("Give me the next one.".into(), Vec::new()), RecordItem::Problem(Box::new(posed)), RecordItem::Problem(Box::new(open)), RecordItem::Aside("Stopped".into())];
+			let record = LessonRecord { items, ..lesson_fixture::plain_chat_record(CHAT_ID, "Right triangles", Some(SPACE), false) };
+			cx.update(|cx| {
+				page.update(cx, |page, cx| {
+					page.homework.closed_pieces.insert("p_printed".into(), picture.clone());
+					page.apply_record(record, false, cx);
+				});
+			});
+			settle(&mut cx, window);
+			settle(&mut cx, window);
+			headless::save_picture(&mut cx, window, &format!("closed-problem-{name}-{width}"));
+			cx.update_window(window, |_, window, _| {
+				let drawn = |name: &str| window.try_find(ElementId::Name(name.to_owned().into())).map(|part| part.bounds());
+				let card = drawn("reg:lesson:problem-1").unwrap_or_else(|| panic!("the closed {name} problem is not in the chat at {width}"));
+				let mut above = card.top();
+				for part in parts {
+					let at = drawn(part).unwrap_or_else(|| panic!("the closed {name} problem lacks {part} at {width}"));
+					assert!(at.top() >= above && at.bottom() <= card.bottom(), "{part} at {at:?} is out of its order in {card:?} at {width}");
+					above = at.bottom();
+				}
+				assert!(drawn("reg:lesson:problem-2").is_none(), "the open problem is in the chat too at {width}");
+			})
+			.unwrap();
+			let breaches = check_frame_rules(&mut cx, window, class);
+			assert!(breaches.is_empty(), "closed {name} problem at {width}:\n{}", breaches.join("\n"));
+		}
 	}
 }

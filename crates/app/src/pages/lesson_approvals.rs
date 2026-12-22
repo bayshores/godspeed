@@ -19,21 +19,50 @@ pub(crate) struct ApprovalSteer {
 	_sub: Subscription,
 }
 
+/// The steps taken out of each plan card, by the card's id.
+type Unchecked = HashMap<SharedString, HashSet<SharedString>>;
+
 /// Interactive UI state for a lesson's waiting permission and Plan approval cards.
 pub(crate) struct ApprovalUi {
 	/// Item ids unchecked by the learner per plan approval id (items default to checked).
-	unchecked: HashMap<SharedString, HashSet<SharedString>>,
+	unchecked: Unchecked,
 	pub(crate) steer: Option<ApprovalSteer>,
+	/// The steps taken out and the open box of the chats the learner left with a card waiting. They
+	/// stay in memory only, since a waiting card ends with the app too.
+	aside: HashMap<SharedString, (Unchecked, Option<ApprovalSteer>)>,
 }
 
 impl ApprovalUi {
 	pub(crate) fn new() -> Self {
-		Self { unchecked: HashMap::new(), steer: None }
+		Self { unchecked: HashMap::new(), steer: None, aside: HashMap::new() }
 	}
 
 	pub(crate) fn reset(&mut self) {
 		self.unchecked.clear();
 		self.steer = None;
+	}
+
+	/// Keeps the open cards' state for `chat_id`, the chat the page is about to leave.
+	pub(super) fn set_aside(&mut self, chat_id: Option<&SharedString>) {
+		let Some(chat_id) = chat_id else { return };
+		let left = (std::mem::take(&mut self.unchecked), self.steer.take());
+		if !left.0.is_empty() || left.1.is_some() {
+			self.aside.insert(chat_id.clone(), left);
+		}
+	}
+
+	/// Puts back what was set aside for `chat_id`. A card answered meanwhile loses its state when
+	/// the chat's work loads.
+	pub(super) fn restore(&mut self, chat_id: &SharedString) {
+		if let Some((unchecked, steer)) = self.aside.remove(chat_id) {
+			self.unchecked = unchecked;
+			self.steer = steer;
+		}
+	}
+
+	/// Drops what was set aside for the deleted chats `chat_ids`.
+	pub(crate) fn drop_chats(&mut self, chat_ids: &[String]) {
+		self.aside.retain(|id, _| !chat_ids.iter().any(|gone| **gone == **id));
 	}
 
 	/// Drops UI state for approval cards that are no longer waiting on the desk.
@@ -50,10 +79,6 @@ impl ApprovalUi {
 		if self.steer.as_ref().is_some_and(|s| &s.id == approval_id) {
 			self.steer = None;
 		}
-	}
-
-	pub(crate) fn is_steering(&self) -> bool {
-		self.steer.is_some()
 	}
 
 	/// True unless the learner explicitly unchecked `item_id` on `approval_id`.
@@ -123,9 +148,11 @@ impl ApprovalUi {
 }
 
 impl LessonPage {
-	/// True while an approval card's inline "Instead…" / "Do it differently" box is open.
+	/// True while an approval card's inline "Instead…" / "Do it differently" box is open. A box put
+	/// back in a chat counts only once its card shows again, so Esc never closes one out of sight.
 	pub(crate) fn is_steering_approval(&self) -> bool {
-		self.approvals.is_steering()
+		let cards = self.work.as_ref().map_or(&[][..], |work| work.approvals.as_slice());
+		cards.iter().any(|card| self.approvals.steering_field(&card.id).is_some())
 	}
 
 	/// Toggles one checkable step on a waiting Plan Card.

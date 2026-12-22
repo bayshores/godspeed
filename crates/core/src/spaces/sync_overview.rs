@@ -4,7 +4,7 @@
 use gs_base::time::{DAY_MS, parse_date};
 use gs_json::Json;
 
-use crate::contracts::space::{is_space_color, is_upcoming};
+use crate::contracts::space::{GOOGLE_DOCS_HINT, is_space_color, is_upcoming};
 use crate::spaces::file_state::{FileKind, FileStatus};
 use crate::spaces::today_note::local_day;
 use crate::spaces::work_weight::file_size_label;
@@ -66,6 +66,9 @@ pub struct SpaceSyncStatus {
 	pub linked_folder: Option<String>,
 	pub folder_problem: Option<String>,
 	pub items: Vec<SyncFileItem>,
+	/// Names the files of a linked folder that can't be read, when it holds any. They wait for
+	/// nothing, so they never count as attention.
+	pub unreadable_line: Option<String>,
 	/// Files godspeed is still reading. They need nothing from the learner.
 	pub reading: usize,
 	pub manual_reminder: Option<ManualReminder>,
@@ -85,8 +88,25 @@ impl SpaceSyncStatus {
 	}
 }
 
-/// Computes a space's sync status from its stored record and live folder status.
-pub fn space_sync_status(space: &Json, folder_problem: Option<String>, now_ms: i64) -> SpaceSyncStatus {
+/// The line about the files a folder's scan `skipped` (`{ count, examples, google }`, or null when
+/// there were none), naming the few it kept.
+fn unreadable_line(skipped: &Json) -> Option<String> {
+	let count = skipped["count"].as_f64().filter(|c| *c > 0.0)? as usize;
+	let named = skipped["examples"].strs();
+	let noun = if count == 1 { "file" } else { "files" };
+	let mut line = format!("{count} {noun} can't be read: {}", named.join(", "));
+	if count > named.len() {
+		line.push_str(&format!(" and {} more", count - named.len()));
+	}
+	if skipped["google"].as_f64().is_some_and(|google| google > 0.0) {
+		line.push_str(&format!(". {GOOGLE_DOCS_HINT}"));
+	}
+	Some(line)
+}
+
+/// Computes a space's sync status from its stored record and `folder`, what the last scan of its
+/// linked folder found (`{ problem, skipped? }`).
+pub fn space_sync_status(space: &Json, folder: &Json, now_ms: i64) -> SpaceSyncStatus {
 	let space_id = space["id"].str_or_empty().to_owned();
 	let space_name = space["name"].str_or_empty().to_owned();
 	let color_index = is_space_color(&space["color"])
@@ -149,13 +169,17 @@ pub fn space_sync_status(space: &Json, folder_problem: Option<String>, now_ms: i
 		None
 	};
 
+	let linked = mode == SpaceSyncMode::LinkedFolder;
+	// A scan that did not read the folder keeps the skipped files of the one before.
+	let read_through = !matches!(folder["problem"].as_str(), Some("missing" | "not-responding" | "empty"));
 	SpaceSyncStatus {
 		space_id,
 		space_name,
 		color_index,
 		mode,
 		linked_folder,
-		folder_problem: if mode == SpaceSyncMode::LinkedFolder { folder_problem } else { None },
+		folder_problem: folder["problem"].as_str().filter(|s| linked && !s.is_empty()).map(str::to_owned),
+		unreadable_line: if linked && read_through { unreadable_line(&folder["skipped"]) } else { None },
 		items,
 		reading,
 		manual_reminder,
@@ -217,7 +241,7 @@ mod tests {
 				{ "id": "f4", "name": "info.pdf", "kind": "info", "status": "waiting-approval", "addedAt": "2026-12-02T00:00:00Z" }
 			]
 		});
-		let status = space_sync_status(&space, None, NOW);
+		let status = space_sync_status(&space, &Json::Null, NOW);
 		assert_eq!(status.color_index, 7);
 		assert_eq!(status.mode, SpaceSyncMode::LinkedFolder);
 		assert_eq!(status.items.len(), 2);
@@ -241,7 +265,7 @@ mod tests {
 				{ "id": "f4", "name": "ok.pdf", "kind": "study", "status": "ready", "addedAt": "2026-12-03T00:00:00Z" }
 			]
 		});
-		let status = space_sync_status(&space, None, NOW);
+		let status = space_sync_status(&space, &Json::Null, NOW);
 		assert_eq!((status.reading, status.attention_count()), (2, 0));
 	}
 
@@ -254,7 +278,7 @@ mod tests {
 				{ "id": "f1", "name": "lecture-9.mp3", "kind": "study", "status": "needs-whisper", "error": "Recordings need whisper.cpp and ffmpeg.", "addedAt": "2026-12-03T00:00:00Z" }
 			]
 		});
-		let status = space_sync_status(&space, None, NOW);
+		let status = space_sync_status(&space, &Json::Null, NOW);
 		assert_eq!(status.items.len(), 1);
 		assert_eq!(status.items[0].kind, SyncItemKind::FailedRead);
 		assert_eq!(status.items[0].error.as_deref(), Some("Recordings need whisper.cpp and ffmpeg."));
@@ -270,11 +294,31 @@ mod tests {
 			"linkedFolder": "/tmp/cse29",
 			"files": []
 		});
-		let status = space_sync_status(&space, Some("missing".into()), NOW);
+		let status = space_sync_status(&space, &json!({ "problem": "missing" }), NOW);
 		assert_eq!(status.color_index, 0);
 		assert_eq!(status.folder_problem.as_deref(), Some("missing"));
 		assert!(status.has_error());
 		assert_eq!(status.attention_count(), 1);
+	}
+
+	#[test]
+	fn a_linked_folders_unreadable_files_are_named_and_need_no_attention() {
+		let space = json!({ "id": "s1", "name": "CSE 29", "linkedFolder": "/tmp/cse29", "files": [] });
+		let status = |skipped: Json| space_sync_status(&space, &json!({ "problem": null, "skipped": skipped }), NOW);
+		let line = |skipped: Json| status(skipped).unreadable_line;
+		assert_eq!(line(Json::Null), None);
+		assert_eq!(line(json!({ "count": 1, "examples": ["photo.heic"], "google": 0 })).as_deref(), Some("1 file can't be read: photo.heic"));
+		assert_eq!(
+			line(json!({ "count": 2, "examples": ["Lecture 3.gdoc", "photo.heic"], "google": 1 })).as_deref(),
+			Some("2 files can't be read: Lecture 3.gdoc, photo.heic. Google Docs need saving as PDF or Word first.")
+		);
+		let many = json!({ "count": 5, "examples": ["a.zip", "b.zip", "c.zip"], "google": 0 });
+		assert_eq!(line(many.clone()).as_deref(), Some("5 files can't be read: a.zip, b.zip, c.zip and 2 more"));
+		assert_eq!((status(many.clone()).attention_count(), status(many.clone()).has_error()), (0, false));
+		for (problem, told) in [("missing", false), ("not-responding", false), ("empty", false), ("too-many-files", true)] {
+			let folder = json!({ "problem": problem, "skipped": many.clone() });
+			assert_eq!(space_sync_status(&space, &folder, NOW).unreadable_line.is_some(), told, "{problem}");
+		}
 	}
 
 	#[test]
@@ -292,7 +336,7 @@ mod tests {
 				{ "id": "d1", "name": "Final", "date": "2026-12-07" }
 			]
 		});
-		let status = space_sync_status(&space, None, now);
+		let status = space_sync_status(&space, &Json::Null, now);
 		assert_eq!(status.mode, SpaceSyncMode::ManualUploads);
 		assert_eq!(status.manual_reminder, Some(ManualReminder::BeforeDeadline { deadline_name: "Final".into(), days_until: 3, days_since_upload: 14 }));
 		assert_eq!(status.attention_count(), 1);
@@ -308,7 +352,7 @@ mod tests {
 				"files": [{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-12-01T12:00" }],
 				"deadlines": [{ "id": "d1", "name": "Final", "date": "2026-12-23", "time": time }]
 			});
-			match space_sync_status(&space, None, parse_date(now).unwrap()).manual_reminder {
+			match space_sync_status(&space, &Json::Null, parse_date(now).unwrap()).manual_reminder {
 				Some(ManualReminder::BeforeDeadline { days_until, .. }) => Some(days_until),
 				_ => None,
 			}
@@ -331,7 +375,7 @@ mod tests {
 			],
 			"deadlines": [{ "id": "d1", "name": "Final", "date": "2026-12-06" }]
 		});
-		assert!(space_sync_status(&recent, None, NOW).manual_reminder.is_none());
+		assert!(space_sync_status(&recent, &Json::Null, NOW).manual_reminder.is_none());
 
 		let few_files = json!({
 			"id": "s2",
@@ -341,7 +385,7 @@ mod tests {
 				{ "id": "f2", "name": "lec2.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-01T00:00:00Z" }
 			]
 		});
-		assert!(space_sync_status(&few_files, None, NOW).manual_reminder.is_none());
+		assert!(space_sync_status(&few_files, &Json::Null, NOW).manual_reminder.is_none());
 	}
 
 	#[test]
@@ -355,7 +399,7 @@ mod tests {
 				{ "id": "f3", "name": "lec3.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-15T00:00:00Z" }
 			]
 		});
-		let status = space_sync_status(&stale, None, NOW);
+		let status = space_sync_status(&stale, &Json::Null, NOW);
 		assert_eq!(status.manual_reminder, Some(ManualReminder::Stale { days_since_upload: 19 }));
 	}
 
@@ -368,7 +412,7 @@ mod tests {
 			"files": [{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-20T00:00:00Z" }],
 			"deadlines": [{ "id": "d1", "name": "Final", "date": "2026-12-07" }]
 		});
-		assert!(space_sync_status(&muted, None, NOW).manual_reminder.is_none());
+		assert!(space_sync_status(&muted, &Json::Null, NOW).manual_reminder.is_none());
 
 		let snoozed = json!({
 			"id": "s2",
@@ -377,7 +421,7 @@ mod tests {
 			"files": [{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-20T00:00:00Z" }],
 			"deadlines": [{ "id": "d1", "name": "Final", "date": "2026-12-07" }]
 		});
-		let status = space_sync_status(&snoozed, None, NOW);
+		let status = space_sync_status(&snoozed, &Json::Null, NOW);
 		assert!(status.snoozed);
 		assert!(status.manual_reminder.is_none());
 
@@ -388,7 +432,7 @@ mod tests {
 			"files": [{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-20T00:00:00Z" }],
 			"deadlines": [{ "id": "d1", "name": "Final", "date": "2026-12-07" }]
 		});
-		let status = space_sync_status(&expired, None, NOW);
+		let status = space_sync_status(&expired, &Json::Null, NOW);
 		assert!(!status.snoozed);
 		assert!(status.manual_reminder.is_some());
 	}
@@ -401,7 +445,7 @@ mod tests {
 			"files": [],
 			"deadlines": [{ "id": "d1", "name": "Interview", "date": "2026-12-06" }]
 		});
-		let status = space_sync_status(&space, Some("ignored".into()), NOW);
+		let status = space_sync_status(&space, &json!({ "problem": "ignored" }), NOW);
 		assert_eq!(status.mode, SpaceSyncMode::NoFiles);
 		assert!(status.folder_problem.is_none());
 		assert_eq!(status.attention_count(), 0);

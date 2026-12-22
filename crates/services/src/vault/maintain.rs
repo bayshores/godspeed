@@ -12,8 +12,9 @@ use gs_json::{Json, json};
 
 use super::record::{follow_folders, is_handed_over_at, mark_found, mark_handed_over, mark_removed, state_of};
 use super::unwritten::Unwritten;
-use super::waiting::without_refs;
-use super::write::{hand_over, is_icloud_placeholder, picked_vault, text_to_change, write_note, write_vault_note};
+use super::waiting::{waits_for_space, without_refs};
+use super::whereabouts::{Missing, Sight};
+use super::write::{hand_over, picked_vault, text_to_change, write_note, write_vault_note};
 use super::{log, notes_changed, reread, rescan, with_reader};
 use crate::App;
 
@@ -41,10 +42,8 @@ enum Seen {
 
 /// A note godspeed wrote that is no longer at its recorded path is found again by its
 /// `godspeed` key, and so is a removed one the learner put back. A space whose folder was renamed
-/// uses the new name. A note that is simply gone is marked removed, but only when its folder is still
-/// there, it is not an iCloud placeholder, and it is the only one gone: several at once mean a
-/// moved folder or a sync still running, not the learner deleting notes. In a vault past the most
-/// notes read none is marked, since the note may be among the ones that were not read.
+/// uses the new name. A note the learner deleted (`Missing::Deleted`) is marked removed, but only when
+/// it is the only one gone: several at once mean a moved folder or a sync still running.
 fn follow_files(app: &App) -> Result<bool, String> {
 	let Some(vault) = super::setup::setting(app)?.path else { return Ok(false) };
 	let vault = Path::new(&vault);
@@ -55,12 +54,13 @@ fn follow_files(app: &App) -> Result<bool, String> {
 			let Some(state) = state_of(note).filter(|state| *state != NoteState::Yours) else { continue };
 			let removed = state == NoteState::Removed;
 			let path = note["path"].as_str();
-			if !removed && path.is_some_and(|path| vault.join(path).is_file()) {
+			let sight = Sight::of(r, topic, path);
+			if !removed && path.is_some_and(|path| sight.is_at(vault, path)) {
 				continue;
 			}
-			match r.path_of_topic(topic, path) {
+			match &sight.found {
 				Some(now) => seen.push(Seen::Found(topic.to_owned(), now.to_owned())),
-				None if !removed && !r.capped && path.is_some_and(|path| vault.join(path).parent().is_some_and(Path::is_dir) && !is_icloud_placeholder(vault, path)) => seen.push(Seen::Gone(topic.to_owned())),
+				None if !removed && path.is_some_and(|path| matches!(sight.missing(vault, path), Missing::Deleted)) => seen.push(Seen::Gone(topic.to_owned())),
 				None => {}
 			}
 		}
@@ -154,8 +154,7 @@ fn take_over_kept(app: &App) -> Result<bool, String> {
 /// failed for a reason that may pass stays, with that reason for the notice.
 fn write_waiting(app: &App) -> Result<bool, String> {
 	let record = app.stores.vault_notes.read();
-	let closed = |request: &Json| app.stores.spaces.get_space(request["space_id"].str_or_empty().trim()).is_some_and(|space| space["closed"].truthy());
-	let waiting: Vec<(String, Json)> = record["notes"].as_obj().into_iter().flatten().filter(|(_, n)| !n["pending"].is_null() && !closed(&n["pending"])).map(|(t, n)| (t.to_owned(), n["pending"].clone())).collect();
+	let waiting: Vec<(String, Json)> = record["notes"].as_obj().into_iter().flatten().filter(|(_, n)| !n["pending"].is_null() && !waits_for_space(app, &n["pending"])).map(|(t, n)| (t.to_owned(), n["pending"].clone())).collect();
 	for (topic, request) in &waiting {
 		// `write_note` adds what the record still holds, and leaves the links and source out only
 		// when they are refused. Sent whole, this request would put them back.
@@ -188,6 +187,7 @@ fn write_waiting(app: &App) -> Result<bool, String> {
 /// for `follow_files`. A review the learner answered asks for it again the same day.
 fn refresh_keys(app: &App) -> Result<bool, String> {
 	let Some(vault) = super::setup::setting(app)?.path else { return Ok(false) };
+	let vault = Path::new(&vault);
 	let today = local_day(clock::now_ms());
 	let record = app.stores.vault_notes.read();
 	let mut wrote = false;
@@ -196,7 +196,11 @@ fn refresh_keys(app: &App) -> Result<bool, String> {
 		if record["keyUpdates"][space_id].as_str() == Some(today.as_str()) {
 			continue;
 		}
-		let due: Vec<&str> = record["notes"].as_obj().into_iter().flatten().filter(|(_, n)| n["spaceId"].as_str() == Some(space_id) && n["pending"].is_null() && matches!(NoteState::parse(n["state"].str_or_empty()), Some(NoteState::Active | NoteState::Kept)) && n["path"].as_str().is_some_and(|p| Path::new(&vault).join(p).is_file())).map(|(topic, _)| topic.as_str()).collect();
+		let due: Vec<&str> = with_reader(app, |r| {
+			let is_there = |topic: &str, note: &Json| note["path"].as_str().is_some_and(|path| Sight::of(r, topic, Some(path)).is_at(vault, path));
+			record["notes"].as_obj().into_iter().flatten().filter(|(topic, n)| n["spaceId"].as_str() == Some(space_id) && n["pending"].is_null() && matches!(state_of(n), Some(NoteState::Active | NoteState::Kept)) && is_there(topic, n)).map(|(topic, _)| topic.as_str()).collect()
+		})
+		.map_err(|e| e.message())?;
 		for topic in due {
 			if let Err(why) = write_vault_note(app, &json!({ "space_id": space_id, "topic_id": topic })) {
 				log(&format!("keys of {topic} not refreshed"), &why);
@@ -327,6 +331,32 @@ mod tests {
 	}
 
 	#[test]
+	fn a_note_renamed_to_a_deleted_notes_name_gets_nothing_of_the_deleted_one() {
+		for several_gone in [false, true] {
+			let fx = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole"), ("t3", "Graphs")]);
+			for topic in ["t1", "t2", "t3"] {
+				write_vault_note(&fx.app, &fx.request(topic, json!({ "text": format!("What {topic} is.") }))).unwrap();
+			}
+			let place = "CSE 21/Binary search.md";
+			std::fs::remove_file(fx.vault.join(place)).unwrap();
+			if several_gone {
+				std::fs::remove_file(fx.vault.join("CSE 21/Graphs.md")).unwrap();
+			}
+			std::fs::rename(fx.vault.join("CSE 21/Pigeonhole.md"), fx.vault.join(place)).unwrap();
+			minute_check(&fx.app);
+			let record = fx.app.stores.vault_notes.read();
+			assert_eq!(record["notes"]["t1"]["state"].as_str(), Some(if several_gone { "active" } else { "removed" }));
+			assert_eq!(record["notes"]["t2"]["path"].as_str(), Some(place));
+			let before = fx.read(place);
+			assert!(before.contains("godspeed: t2") && before.contains("What t2 is."), "{before}");
+			let mistakes = json!([{ "kind": "Off by one", "text": "Counted n steps." }]);
+			let why = write_vault_note(&fx.app, &fx.request("t1", json!({ "mistakes": mistakes }))).unwrap_err();
+			assert!(why.contains("The learner removed this note"), "{why}");
+			assert_eq!(fx.read(place), before);
+		}
+	}
+
+	#[test]
 	fn a_waiting_note_of_a_closed_space_waits_until_it_is_opened_again() {
 		let fx = Fixture::new(&[("t1", "Binary search")]);
 		let aside = fx.vault.with_file_name("Notes-aside");
@@ -395,6 +425,47 @@ mod tests {
 		minute_check(&fx.app);
 		assert!(fx.read("CSE 21/Binary search.md").contains("Kept for later."));
 		assert_eq!(notice(&fx), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_note_whose_folder_cannot_be_read_is_not_taken_for_deleted() {
+		use std::os::unix::fs::PermissionsExt;
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		fx.write("Mine/Halving.md", "My own words.\n");
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "First words." }))).unwrap();
+		let set_mode = |mode: u32| std::fs::set_permissions(fx.vault.join("CSE 21"), std::fs::Permissions::from_mode(mode)).unwrap();
+		set_mode(0o000);
+		minute_check(&fx.app);
+		let checked = fx.app.stores.vault_notes.read()["notes"]["t1"]["state"].clone();
+		let covered = write_vault_note(&fx.app, &fx.request("t1", json!({ "covered_by": "Mine/Halving.md" })));
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Kept for later." })));
+		let (note, told) = (fx.app.stores.vault_notes.read()["notes"]["t1"].clone(), notice(&fx));
+		set_mode(0o755);
+		assert_eq!((checked.as_str(), note["state"].as_str()), (Some("active"), Some("active")));
+		assert_eq!(covered.unwrap()["status"].as_str(), Some("waiting"));
+		assert_eq!(answer.unwrap()["status"].as_str(), Some("waiting"));
+		assert_eq!(told, waits_for("The note could not be read."));
+		minute_check(&fx.app);
+		assert!(fx.read("CSE 21/Binary search.md").contains("Kept for later."));
+		assert_eq!(notice(&fx), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_note_that_could_not_be_written_is_not_told_while_its_space_is_closed() {
+		use crate::app::test_support::set_writable;
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		set_writable(&fx.vault, false);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Kept for later." }))).unwrap();
+		set_writable(&fx.vault, true);
+		assert_eq!(notice(&fx), waits_for("The folder or the note is read-only."));
+		fx.app.stores.spaces.update_space(&fx.space_id, &json!({ "closed": true })).unwrap();
+		minute_check(&fx.app);
+		assert_eq!(notice(&fx), None);
+		fx.app.stores.spaces.update_space(&fx.space_id, &json!({ "closed": false })).unwrap();
+		minute_check(&fx.app);
+		assert!(fx.read("CSE 21/Binary search.md").contains("Kept for later."));
 	}
 
 	#[cfg(unix)]

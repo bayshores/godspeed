@@ -9,6 +9,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
 use super::lesson::{Block, LessonPage, Waits};
+use super::lesson_homework::LessonHomework;
 use crate::kit::lesson::book::{StreamSlot, stream_slots};
 use crate::kit::lesson::up_next::up_next_words;
 use crate::kit::tool_words::is_plain;
@@ -57,14 +58,21 @@ impl Find {
 }
 
 /// The words a block other than the teacher's passage shows, as Find looks through them, in
-/// reading order: the learner's message, a check's question and the learner's answer, an aside and
-/// an Up next card's title. A check's words with math, code or bold in them are drawn, not written
-/// as words, so Find leaves them out, and they stand in the list as empty words to keep the
-/// question first.
-pub(crate) fn shown_words(block: &Block) -> Vec<SharedString> {
+/// reading order: the learner's message, a check's question and the learner's answer, a closed
+/// problem's words and choices, an aside and an Up next card's title. A check's or a problem's words
+/// with math, code or bold in them are drawn, not written as words, so Find leaves them out, as it
+/// does a problem shown as its printed page, and they stand in the list as empty words to keep the
+/// others in their places.
+pub(crate) fn shown_words(block: &Block, homework: &LessonHomework) -> Vec<SharedString> {
+	let written = |words: SharedString| if is_plain(&words) { words } else { SharedString::default() };
 	match block {
 		Block::Plate(words, _) => vec![words.clone()],
-		Block::Answered(done) => std::iter::once(done.question.clone()).chain(done.answer_words()).map(|words| if is_plain(&words) { words } else { SharedString::default() }).collect(),
+		Block::Answered(done) => std::iter::once(done.question.clone()).chain(done.answer_words()).map(written).collect(),
+		Block::Problem(posed) if posed.closed => {
+			let statement = if homework.closed_page(posed).is_none() { posed.statement.clone() } else { SharedString::default() };
+			let choices = posed.choices.iter().flat_map(|choices| choices.labels.iter().cloned());
+			std::iter::once(statement).chain(choices).map(written).collect()
+		}
 		Block::Aside(line) => vec![line.clone()],
 		Block::UpNext { title } => vec![up_next_words(title)],
 		_ => Vec::new(),
@@ -240,7 +248,7 @@ impl LessonPage {
 					passage.mark(word, cx);
 					passage.found()
 				}),
-				_ => shown_words(block).iter().map(|words| places(words, word).len()).sum(),
+				_ => shown_words(block, &self.homework).iter().map(|words| places(words, word).len()).sum(),
 			};
 			found.extend((0..count).map(|place| (index, place)));
 		}

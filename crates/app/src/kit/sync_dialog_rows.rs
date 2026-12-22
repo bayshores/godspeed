@@ -90,15 +90,21 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 		.count();
 	let all_checked = !space.items.is_empty() && selected_in_space == space.items.len();
 	let source_label = linked_source_label(space);
+	let unreadable = space.unreadable_line.clone().map(|line| {
+		let words = Words::new(line, Role::Ui, bar.muted).named(PAGE, &format!("unreadable-{}", space.space_id)).clamped(3).tip_place(TipPlace::AboveWithin);
+		div().w_full().pl(name_inset(space, cx)).child(words)
+	});
 
 	// Up-to-date linked space with no folder problem stays a compact single row matching the
-	// height of a no-files row (50 px: 30 px small key + 20 px vertical padding).
+	// height of a no-files row (50 px: 30 px small key + 20 px vertical padding), and grows only for
+	// the line about files that can't be read.
 	if space.items.is_empty() && space.folder_problem.is_none() {
 		return space_card_shell(cx)
 			.min_h(px(50.))
 			.justify_center()
 			.px(px(16.))
 			.py(px(10.))
+			.gap(px(4.))
 			.child(
 				h_flex()
 					.w_full()
@@ -117,6 +123,7 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 					)
 					.child(Words::new(linked_words(&source_label, space.reading), Role::Ui, bar.muted).named(PAGE, &format!("mode-{}", space.space_id))),
 			)
+			.children(unreadable)
 			.into_any_element();
 	}
 
@@ -152,6 +159,7 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 		.child(head_row)
 		.child(sub_row)
 		.children(files_list)
+		.children(unreadable)
 		.into_any_element()
 }
 
@@ -454,6 +462,7 @@ mod tests {
 				linked_folder: None,
 				folder_problem: None,
 				items: items.to_vec(),
+				unreadable_line: None,
 				reading,
 				manual_reminder: None,
 				muted,

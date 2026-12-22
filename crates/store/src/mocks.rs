@@ -44,11 +44,13 @@ impl MockStore {
 	}
 
 	/// The saved mock; None when there is none or a newer build saved it. A file that is not
-	/// valid JSON is set aside.
+	/// valid JSON is set aside. One that is there but cannot be read is an error, never no mock:
+	/// the learner may still be answering it.
 	pub fn read_mock(&self, space_id: &str, mock_id: &str) -> Result<Option<Json>, String> {
 		let file = self.mock_file(space_id, mock_id)?;
 		let _guard = self.locks.lock(LockKey::Space(space_id));
-		Ok(self.load_mock(&file, fsx::read_json_or_set_aside))
+		let read = || fsx::load_json(&file).map(|raw| mock_of(raw).map(Arc::new)).map_err(|err| fsx::node_error_message(&err, "open", &file));
+		Ok(self.cache.try_load(&file, &file, read)?.map(|m| (*m).clone()))
 	}
 
 	fn load_mock(&self, file: &Path, read: impl Fn(&Path) -> Option<Json>) -> Option<Json> {
@@ -136,8 +138,8 @@ fn names_in(dir: &Path) -> io::Result<Vec<String>> {
 	std::fs::read_dir(dir)?.map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned())).collect()
 }
 
-/// A mock file that is there but cannot be read is skipped, as every store reads an unreadable
-/// file as none (`fsx::read_json_or_set_aside`), and the log names it.
+/// In a list, a mock file that is there but cannot be read is skipped, as
+/// `fsx::read_json_or_set_aside` reads it as none, and the log names it.
 fn log_if_unreadable(file: &Path) {
 	if let Err(err) = std::fs::File::open(file)
 		&& err.kind() != io::ErrorKind::NotFound
@@ -225,6 +227,23 @@ mod tests {
 		assert!(locked.as_ref().is_err_and(|why| why.starts_with("EACCES") && why.contains("scandir")), "locked read: {locked:?}");
 		assert!(unlocked.is_err(), "unlocked read: {unlocked:?}");
 		assert!(held, "a folder that cannot be listed counts as holding no mock");
+		std::fs::remove_dir_all(spaces.parent().unwrap()).unwrap();
+	}
+
+	/// Its read permission taken away, the mock is an error, and the list leaves it out.
+	#[cfg(unix)]
+	#[test]
+	fn a_mock_that_cannot_be_read_is_an_error_not_no_mock() {
+		use std::os::unix::fs::PermissionsExt;
+		let (store, spaces) = store("unreadable");
+		store.write_mock(SPACE, &new_mock("mock_00000001", Some("ddl_a"), 1.0, &json!({ "questions": 2 }), "2026-11-11T09:00:00.000Z")).unwrap();
+		let file = spaces.join(SPACE).join("mocks/mock_00000001.json");
+		std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+		let (read, listed) = (store.read_mock(SPACE, "mock_00000001"), store.list_mocks(SPACE));
+		std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+		assert!(read.as_ref().is_err_and(|why| why.starts_with("EACCES") && why.contains("mock_00000001.json")), "the read: {read:?}");
+		assert_eq!(listed.unwrap(), Vec::<Json>::new());
+		assert!(store.read_mock(SPACE, "mock_00000001").unwrap().is_some(), "the failed read was kept");
 		std::fs::remove_dir_all(spaces.parent().unwrap()).unwrap();
 	}
 

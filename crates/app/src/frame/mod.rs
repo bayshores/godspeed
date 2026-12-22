@@ -629,7 +629,7 @@ impl Render for Frame {
 			// The Mac's menu opens these two over setup as well.
 			let (shortcuts, about) = (self.shortcuts_drawn(window, cx), self.about_drawn(window, cx));
 			let root = div().relative().size_full().track_focus(&self.focus);
-			return Frame::answering_window_keys(root, cx).child(quiet::window_background()).child(onboarding).children(shortcuts).children(about);
+			return Frame::answering_setup_keys(root, cx).child(quiet::window_background()).child(onboarding).children(shortcuts).children(about);
 		}
 		let frame = cx.entity();
 		let pages::SpaceLists { all: all_spaces, open: spaces, closed: closed_spaces } = self.space_lists(cx);

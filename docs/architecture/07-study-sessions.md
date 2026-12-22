@@ -100,7 +100,7 @@ When a Study turn is saved (`save_turn`), each new keep gets a UI-only `keep-che
 
 Analogy lines show on one keep per topic. A keep's `source` must be one mark pointing at a passage, checked like a reply's marks. `note` reaches the teacher in the hidden note after the learner's answer to that quiz.
 
-The lesson page turns right-answered quizzes with a `shown` verdict into `KeptItem` entries shown inside the separate hug-content `Kept` card beneath `Plan` in the right column (`right_kept_card` in `crates/app/src/kit/one_window/right_plan.rs`, derived by `core::study::kept`, replaying `crates/core/tests/golden/kept.json`). The `Kept` card is hidden completely when empty.
+The lesson page turns right-answered quizzes with a `shown` verdict into `KeptItem` entries shown inside the separate hug-content `Kept` card beneath `Plan` in the right column (`right_kept_card` in `crates/app/src/kit/one_window/right_plan.rs`, derived by `core::study::kept`, replaying `crates/core/tests/golden/kept.json`). Each entry shows its phrase, its sentence, its analogy's `fits` and `stops` lines (when the verdict shows them and no drop marker took them away) and its `source` as `Lecture 6.pdf, p. 14`. The `Kept` card is hidden completely when empty.
 
 - Dropping analogy or phrase writes a UI-only `analogy-drop` or `phrase-drop` marker (`{of, back?, at}`).
 - Learner's next input carries one `[Analogy dropped] Regularization: "The leash fits one part"` line per analogy dropped since last such line. Dropping a phrase tells teacher nothing.

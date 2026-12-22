@@ -232,6 +232,7 @@ impl LessonPage {
 			right_text: None,
 			typed_right: None,
 			thinking: None,
+			more: None,
 		};
 		self.push_block(Block::Answered(skipped), cx);
 		true
@@ -379,7 +380,7 @@ impl LessonPage {
 			asking.sent = None;
 			asking.judged = None;
 		}
-		if self.blocks.is_empty() && matches!(self.waits, Waits::Nothing(None)) {
+		if !self.blocks.iter().any(Block::shows) && matches!(self.waits, Waits::Nothing(None)) {
 			self.waits = Waits::Nothing(Some(NextKey::StartAgain));
 			self.waits_changed = Some(Moment::now(cx));
 		}
@@ -579,6 +580,7 @@ mod mac_fixtures {
 						right_text,
 						typed_right: asking.typed_right.clone(),
 						thinking: None,
+						more: None,
 					}));
 				}
 				asking.judged = Some(Moment::now(cx));

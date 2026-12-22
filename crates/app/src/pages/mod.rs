@@ -19,6 +19,7 @@ pub(crate) mod graph_spaces;
 pub(crate) mod lesson;
 mod lesson_actions;
 mod lesson_approvals;
+mod lesson_blocks;
 mod lesson_drafts;
 mod lesson_find;
 mod lesson_input;

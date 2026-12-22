@@ -683,6 +683,21 @@ fn a_failed_save_is_forgotten_once_the_deadline_is_saved_or_left() {
 	assert_eq!(left, None, "a later visit shows an error of an earlier one");
 }
 
+/// "What's on it" says where the teacher found its files, only while there are any.
+#[test]
+fn whats_on_it_says_where_its_files_were_found() {
+	let now_ms = clock::now_ms();
+	let words = ["covers-title", "covers-source"];
+	assert_eq!(shows_words(sample_exam_detail(now_ms), now_ms, &words), [true, true], "no word of where the files were found");
+	let mut unsaid = sample_exam_detail(now_ms);
+	unsaid.deadline.source = None;
+	assert_eq!(shows_words(unsaid, now_ms, &words), [true, false], "a source the teacher never named");
+	let mut empty = sample_empty_late_detail(now_ms);
+	empty.deadline.id = "dl_mid".into();
+	empty.deadline.source = Some("Syllabus.pdf".into());
+	assert_eq!(shows_words(empty, now_ms, &words), [true, false], "a source of files that are not there");
+}
+
 /// "What's on it" keeps one left edge and one right edge: a file's facts end where "Pick files"
 /// ends, a day left out begins where its heading begins, and the key says what it shows.
 #[test]

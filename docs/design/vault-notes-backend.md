@@ -112,7 +112,7 @@ An Ask page tool, and a lesson tool in every lesson started while a folder is pi
 | `links` | Up to 6 note names in the folder or in the same pass |
 | `covered_by` | A path of one of the learner's notes; nothing else with it |
 
-Answer: `{status: "written" | "updated" | "linked" | "waiting", name, path, confidence, next_review?, kept?: ["in short", "confidence"]}`. `kept` names what was the learner's and was left alone; `waiting` means the note cannot be written now (the folder is missing, or the disk does not read or write the file) and the text is kept. Refused with a reason: no folder picked, unknown topic, closed space, a link to no note, a removed note outside "Note this".
+Answer: `{status: "written" | "updated" | "linked" | "waiting", name, path, confidence, next_review?, kept?: ["in short", "confidence"]}`. `kept` names what was the learner's and was left alone; `waiting` means the note cannot be written now (the folder is missing or cannot be read, or the disk does not read or write the file) and the text is kept. Refused with a reason: no folder picked, unknown topic, closed space, a link to no note or to one the learner removed, a removed note outside "Note this".
 
 ### `search_vault`
 

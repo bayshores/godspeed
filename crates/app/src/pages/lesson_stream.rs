@@ -1,19 +1,18 @@
-//! Live `gs_services` lesson streaming, event subscriptions, reloads, and reading-column block
-//! reconciliation for `LessonPage`.
+//! Live `gs_services` lesson streaming, event subscriptions and reloads for `LessonPage`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{Context, Entity, EntityId, SharedString, Task};
+use gpui_kit::{Context, SharedString, Task};
 use gs_base::events::EventKind;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::{TurnStreamEvent, is_turn_running};
 use gs_services::workspace::{chat_effort_view, chat_model_view};
 
-use super::lesson::{AnsweredBlock, Block, LessonPage, Waits, Work};
+use super::lesson::{Block, LessonPage, Waits, Work};
 use super::lesson_state::Failed;
 use super::live_stream::{LiveTurnHooks, LiveTurnStream, PassageStep, finish_passage, push_passage_delta};
 use crate::bridge;
@@ -21,7 +20,6 @@ use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::agent_models::read_chat_picks;
 use crate::records::lesson::{LiveWork, idea_picks_of, read_lesson_page, read_work, saved_title};
-use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_panels::read_stats_from;
 use crate::records::lesson_sheets::{LessonExtras, read_lesson_extras_from};
 
@@ -275,109 +273,6 @@ impl LessonPage {
 		);
 	}
 
-	/// Rebuilds the reading column from `items`, reusing unchanged `TeacherText` entities so
-	/// selections, Find highlights, parsed math, and subscriptions survive reloads. Returns the
-	/// indices of newly gained blocks (excluding live `ToolGroup`s already shown before settle).
-	pub(crate) fn rebuild_blocks(&mut self, mut items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SharedString>, running: bool, cx: &mut Context<Self>) -> Vec<usize> {
-		self.keep_shown_files(&mut items);
-		let mut old_blocks = std::mem::take(Rc::make_mut(&mut self.blocks));
-		let prev_len = old_blocks.len();
-		let live_tail = self.live_blocks_start.take().map_or_else(Vec::new, |start| old_blocks.split_off(start.min(old_blocks.len())));
-		let known = old_blocks.len();
-		let shown_live_groups: HashSet<SharedString> = live_tail
-			.iter()
-			.filter_map(|b| match b {
-				Block::ToolGroup(group) => Some(group.first_call_id.clone()),
-				_ => None,
-			})
-			.collect();
-		let mut reusable: HashMap<String, VecDeque<Entity<TeacherText>>> = HashMap::new();
-		let pool = if running {
-			old_blocks.into_iter().chain(Vec::new())
-		} else {
-			old_blocks.into_iter().chain(live_tail.clone())
-		};
-		for block in pool {
-			if let Block::Passage { text, .. } = block {
-				let written = text.read(cx).written().to_owned();
-				reusable.entry(written).or_default().push_back(text);
-			}
-		}
-		let mut next_blocks = Vec::with_capacity(items.len() + live_tail.len() + 1);
-		let mut added_passage = false;
-		let mut passage_idx: usize = 0;
-		for item in items {
-			match item {
-				RecordItem::Teacher(text) => {
-					let passage = self.reuse_or_new_passage(&mut reusable, &text, &mut added_passage, cx);
-					let label = sheet_labels.get(&passage_idx).cloned();
-					passage_idx += 1;
-					next_blocks.push(Block::Passage { label, text: passage });
-				}
-				// A lead is no step of its own, so it takes no step label.
-				RecordItem::Lead(text) => {
-					let passage = self.reuse_or_new_passage(&mut reusable, &text, &mut added_passage, cx);
-					next_blocks.push(Block::Passage { label: None, text: passage });
-				}
-				RecordItem::UpNext(title) => next_blocks.push(Block::UpNext { title }),
-				RecordItem::Learner(text, files) => next_blocks.push(Block::Plate(text, files)),
-				RecordItem::Concluded(concluded) => next_blocks.push(Block::Concluded(concluded)),
-				RecordItem::Aside(line) => next_blocks.push(Block::Aside(line)),
-				RecordItem::Answered(answered) => next_blocks.push(Block::Answered(AnsweredBlock::from_record(answered))),
-				RecordItem::Thinking { id, text } => next_blocks.push(Block::Thinking { id, text }),
-				RecordItem::Figure(figure) => next_blocks.push(Block::Figure(figure)),
-				RecordItem::Visual(visual) => next_blocks.push(Block::Visual(visual)),
-				RecordItem::Demo(demo) => next_blocks.push(Block::Demo(demo)),
-				RecordItem::ToolGroup(group) => next_blocks.push(Block::ToolGroup(group)),
-				RecordItem::PlanEnded { id, can_resume } => next_blocks.push(Block::PlanEnded { id, can_resume }),
-			}
-		}
-		let persisted_len = next_blocks.len();
-		let gained: Vec<usize> = (known..persisted_len)
-			.filter(|&ix| !matches!(&next_blocks[ix], Block::ToolGroup(group) if shown_live_groups.contains(&group.first_call_id)))
-			.collect();
-		if running && !live_tail.is_empty() {
-			self.live_blocks_start = Some(persisted_len);
-			next_blocks.extend(live_tail);
-		}
-		// Find's places are counted by block, in every block's words, so a block more or less counts them again.
-		self.blocks = Rc::new(next_blocks);
-		self.moves.arrivals.trim(self.blocks.len());
-		self.sync_played_verdicts(!self.record_loaded, cx);
-		let live_passages: HashSet<EntityId> = self
-			.blocks
-			.iter()
-			.filter_map(|b| match b {
-				Block::Passage { text, .. } => Some(text.entity_id()),
-				_ => None,
-			})
-			.chain(self.stream_passage.iter().map(|(text, _)| text.entity_id()))
-			.collect();
-		self._opened.retain(|id, _| live_passages.contains(id));
-		let removed_passage = reusable.values().any(|q| !q.is_empty());
-		if (added_passage || removed_passage || self.blocks.len() != prev_len) && self.find.is_some() {
-			self.refresh_find(cx);
-		}
-		gained
-	}
-
-	fn reuse_or_new_passage(
-		&mut self,
-		reusable: &mut HashMap<String, VecDeque<Entity<TeacherText>>>,
-		text: &str,
-		added: &mut bool,
-		cx: &mut Context<Self>,
-	) -> Entity<TeacherText> {
-		if let Some(existing) = reusable.get_mut(text).and_then(VecDeque::pop_front) {
-			if existing.read(cx).is_streaming() {
-				existing.update(cx, TeacherText::finish);
-			}
-			return existing;
-		}
-		*added = true;
-		self.new_passage(text, cx)
-	}
-
 	/// Attaches to the chat's active `TurnHandle` and pushes streamed assistant text deltas into
 	/// `TeacherText::push`.
 	pub(super) fn attach_live_stream(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
@@ -557,7 +452,7 @@ impl LessonPage {
 	/// block after it, or with `below_last` something under the column (a check, the lesson's end
 	/// line, what the learner sent). Gives how long until every hurried letter has begun to show.
 	pub(super) fn hurry_covered_passages(&self, below_last: bool, cx: &mut Context<Self>) -> Option<Duration> {
-		let last = self.blocks.len().saturating_sub(1);
+		let last = self.blocks.iter().rposition(Block::shows).unwrap_or(0);
 		let mut longest = None;
 		for (ix, block) in self.blocks.iter().enumerate() {
 			if let Block::Passage { text, .. } = block

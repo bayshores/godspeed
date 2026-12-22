@@ -26,10 +26,8 @@ pub fn global_sync_overview(app: &App) -> Vec<SpaceSyncStatus> {
 		.into_iter()
 		.filter(|space| !space["closed"].truthy())
 		.map(|space| {
-			let id = space["id"].str_or_empty();
-			let folder = folder_status_of(app, id);
-			let problem = folder["problem"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-			space_sync_status(&space, problem, now_ms)
+			let folder = folder_status_of(app, space["id"].str_or_empty());
+			space_sync_status(&space, &folder, now_ms)
 		})
 		.collect();
 
@@ -114,6 +112,8 @@ pub fn set_file_reminders_muted(app: &Arc<App>, space_id: &str, muted: bool) -> 
 
 #[cfg(test)]
 mod tests {
+	use gs_base::fsx;
+
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
 
@@ -179,6 +179,23 @@ mod tests {
 		let overview = global_sync_overview(&app);
 		let ids: Vec<&str> = overview.iter().map(|s| s.space_id.as_str()).collect();
 		assert_eq!(ids, vec![failed_id.as_str(), waiting_id.as_str(), quiet_id.as_str()]);
+	}
+
+	#[tokio::test]
+	async fn a_linked_folders_google_docs_are_named() {
+		let root = scratch_dir("sync-all-unreadable");
+		let app = test_app(&root);
+		let folder = root.join("notes");
+		std::fs::create_dir_all(&folder).unwrap();
+		for name in ["a.txt", "b.gdoc"] {
+			fsx::write_text_atomic(&folder.join(name), "Cells divide.").unwrap();
+		}
+		let id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.spaces.update_space(&id, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
+		scan_linked_folder(&app, &id, false);
+		let overview = global_sync_overview(&app);
+		assert_eq!(overview[0].unreadable_line.as_deref(), Some("1 file can't be read: b.gdoc. Google Docs need saving as PDF or Word first."));
+		assert_eq!(overview[0].attention_count(), 0);
 	}
 
 	#[test]

@@ -12,6 +12,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString
 use gs_base::clock;
 use gs_base::events::EventKind;
 use gs_core::mocks::mock::{MockLanguage, MockState};
+use gs_services::mocks::mocks::NO_SUCH_MOCK;
 
 use crate::bridge;
 use crate::derive::mock::{Work, answer_json, is_answered, is_saved, starter_code, work_of};
@@ -29,6 +30,8 @@ use crate::writing::put_words;
 
 const SAVE_EVERY: Duration = Duration::from_secs(4);
 const TICK_EVERY: Duration = Duration::from_secs(1);
+/// What the page says of a mock that could not be read, alone or under the answer it still holds.
+pub(crate) const COULD_NOT_LOAD: &str = "This mock couldn't load.";
 
 /// State entity owned by `Frame` for the active Mock Exam page.
 pub(crate) struct MockPage {
@@ -248,13 +251,23 @@ impl MockPage {
 			}
 			match result {
 				Ok(Ok(view)) => this.apply_view(view, cx),
-				Ok(Err(why)) | Err(why) => {
-					this.view = Read::Failed(why);
-					this.sync_loops(cx);
-				}
+				Ok(Err(why)) | Err(why) => this.read_failed(why, cx),
 			}
 			cx.notify();
 		});
+	}
+
+	/// A running mock with an answer not saved yet stays on the page, so its saves go on and the
+	/// words are kept until its file can be read again. One that is gone takes no answer anymore.
+	fn read_failed(&mut self, why: String, cx: &mut Context<Self>) {
+		eprintln!("[mock] couldn't read {} of space {}: {why}", self.mock_id, self.space_id);
+		if why != NO_SUCH_MOCK && self.is_running() && (self.dirty || !self.unsaved.is_empty()) {
+			// The line about a refused answer says more, and stays.
+			self.action_error.get_or_insert_with(|| COULD_NOT_LOAD.into());
+			return;
+		}
+		self.view = Read::Failed(why);
+		self.sync_loops(cx);
 	}
 
 	fn apply_view(&mut self, view: MockViewRecord, cx: &mut Context<Self>) {
@@ -279,7 +292,7 @@ impl MockPage {
 				self.at = 0;
 			}
 		}
-		if prev_state != Some(next_state) {
+		if prev_state != Some(next_state) || self.action_error.as_deref() == Some(COULD_NOT_LOAD) {
 			self.action_error = None;
 		}
 		if prev_state == Some(MockState::Running) && matches!(next_state, MockState::Grading | MockState::Graded) {

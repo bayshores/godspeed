@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, ScrollHandle, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, ScrollHandle, SharedString, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::{CHAT_ID, SPACE, plain_chat_record};
@@ -13,8 +13,10 @@ use super::scroll_glides::{down, next_frame, wheel};
 use super::{HEIGHT, hide_sidebar, open_in, resize, settle, views};
 use crate::motion::scroll;
 use crate::pages::Place;
+use crate::pages::lesson::LessonPage;
 use crate::records::lesson::LessonRecord;
 use crate::records::lesson_items::RecordItem;
+use crate::records::lesson_sheets::PosedProblem;
 
 const PASSAGES: usize = 40;
 /// A step of the learner's trackpad, in points.
@@ -22,18 +24,29 @@ const STEP: f32 = 40.;
 /// Steps that go up past several passages the chat has not built before.
 const STEPS: usize = 80;
 
-/// A chat of passages about 20 lines long, far taller than an unbuilt passage is guessed to be, at
-/// rest at its end in a window wide enough for the widest reading column.
+/// Passages about 20 lines long, far taller than an unbuilt passage is guessed to be.
+fn passages() -> Vec<RecordItem> {
+	let words = "Each new test result moves the chance of the disease again, and the base rate still matters for every one of them. ".repeat(17);
+	(0..PASSAGES).map(|at| RecordItem::Teacher(SharedString::from(format!("Passage {at}. {words}")))).collect()
+}
+
+fn long_record(items: Vec<RecordItem>) -> LessonRecord {
+	LessonRecord { items, ..plain_chat_record(CHAT_ID, "Bayes' rule at length", Some(SPACE), false) }
+}
+
+/// A chat of long passages, at rest at its end in a window wide enough for the widest reading column.
 fn long_passages() -> (HeadlessAppContext, AnyWindowHandle, ScrollHandle) {
+	let (cx, window, _, column) = at_end_of(passages());
+	(cx, window, column)
+}
+
+fn at_end_of(items: Vec<RecordItem>) -> (HeadlessAppContext, AnyWindowHandle, Entity<LessonPage>, ScrollHandle) {
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	hide_sidebar(&mut cx, window);
-	let words = "Each new test result moves the chance of the disease again, and the base rate still matters for every one of them. ".repeat(17);
-	let items = (0..PASSAGES).map(|at| RecordItem::Teacher(SharedString::from(format!("Passage {at}. {words}")))).collect();
-	let record = LessonRecord { items, ..plain_chat_record(CHAT_ID, "Bayes' rule at length", Some(SPACE), false) };
 	let page = cx.update(|cx| frame.read(cx).lesson().clone());
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
-			page.apply_record(record, false, cx);
+			page.apply_record(long_record(items), false, cx);
 			page.following = true;
 			cx.notify();
 		});
@@ -42,7 +55,7 @@ fn long_passages() -> (HeadlessAppContext, AnyWindowHandle, ScrollHandle) {
 	settle(&mut cx, window);
 	let column = cx.update(|cx| page.read(cx).column.clone());
 	assert!((down(&column) - f32::from(column.max_offset().y)).abs() < 0.5, "the chat does not rest at its end");
-	(cx, window, column)
+	(cx, window, page, column)
 }
 
 /// The passages in the chat's view, by their place in the chat.
@@ -105,6 +118,38 @@ fn a_new_window_width_keeps_the_passage_being_read_at_the_views_top() {
 		let rested = in_view(&mut cx, window, &column)[&reading].size.width;
 		assert_eq!(rested < passage.size.width - px(10.), narrower, "passage {reading} is {rested:?} wide at {width}, from {:?}", passage.size.width);
 	}
+}
+
+/// A problem posed above the view gets its card there as it closes: the words being read stand still
+/// on every frame.
+#[test]
+fn a_problem_that_closes_above_the_view_moves_no_word_being_read() {
+	const POSED_AT: usize = 4;
+	let with_problem = |closed: bool| {
+		let mut items = passages();
+		let statement = "A right triangle has legs 3 and 4. How long is its hypotenuse?".into();
+		items.insert(POSED_AT, RecordItem::Problem(Box::new(PosedProblem { tool_call_id: "p_above".into(), statement, piece: None, choices: None, figure: None, closed })));
+		items
+	};
+	let (mut cx, window, page, column) = at_end_of(with_problem(false));
+	read_upward(&mut cx, window, &column);
+	let (before, foot) = (in_view(&mut cx, window, &column), column.max_offset().y);
+	assert!(before.keys().all(|at| *at > POSED_AT), "the problem is not above the view: {before:?}");
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.apply_record(long_record(with_problem(true)), false, cx);
+			cx.notify();
+		});
+	});
+	for frame in 0..30 {
+		next_frame(&mut cx, window);
+		let now = in_view(&mut cx, window, &column);
+		for (at, was) in &before {
+			let drawn = now.get(at).unwrap_or_else(|| panic!("frame {frame} no longer shows passage {at}"));
+			assert!((drawn.top() - was.top()).abs() < px(1.), "frame {frame} moved passage {at} from {:?} to {:?}", was.top(), drawn.top());
+		}
+	}
+	assert!(column.max_offset().y > foot, "the closed problem took no room above the view");
 }
 
 #[test]

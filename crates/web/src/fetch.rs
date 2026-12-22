@@ -49,8 +49,9 @@ pub(crate) async fn extract(url: &str, reader_url: &str) -> Result<String, Strin
 	if is_pdf(url, &response, &content_type) {
 		return Ok(PDF_POINTER.to_owned());
 	}
+	let unsupported = || Err(format!("Unsupported content type: {}", http::kind_name(&content_type)));
 	if ["image/", "audio/", "video/", "zip", "octet-stream"].iter().any(|kind| content_type.contains(kind)) {
-		return Err(format!("Unsupported content type: {}", content_type.split(';').next().unwrap_or("")));
+		return unsupported();
 	}
 	if http::content_length(&response) > MAX_RESPONSE_BYTES {
 		return Err(TOO_LARGE.to_owned());
@@ -58,6 +59,11 @@ pub(crate) async fn extract(url: &str, reader_url: &str) -> Result<String, Strin
 
 	let text = http::read_text(response, MAX_RESPONSE_BYTES as usize, TOO_LARGE).await?;
 	if !content_type.contains("html") {
+		// A Word or PowerPoint file holds zero bytes. The text is searched, not the bytes, because
+		// UTF-16 text has them too until it is decoded.
+		if text.contains('\0') {
+			return unsupported();
+		}
 		return Ok(format!("{source_line}\n\n{text}"));
 	}
 

@@ -12,7 +12,7 @@ use gs_json::json;
 use crate::derive::lesson::Verdict;
 use crate::reading::cite::Source;
 use crate::records::lesson::{ApprovalItem, LessonPlan, LessonRecord, PendingQuestion, PlanStep, StepJump};
-use crate::records::lesson_items::{AnsweredRecord, FigureData, RecordItem};
+use crate::records::lesson_items::{AnsweredMore, AnsweredRecord, FigureData, RecordItem};
 use crate::records::lesson_approvals::{ApprovalKind, ApprovalSubject, ApprovalSubjectKind, PlanApprovalItem};
 use crate::records::lesson_questions::build_pending_question;
 
@@ -65,6 +65,11 @@ pub(super) fn answered_choice(tool_call_id: &str) -> AnsweredRecord {
 		verdict: Some(Verdict::Right),
 		right_text: Some(SharedString::from("About 9%")),
 		thinking: Some(SharedString::from("Base rate is 1%, so false positives dominate.")),
+		more: Some(AnsweredMore {
+			kind: SharedString::from("Quiz, sure 4 of 5"),
+			others: vec![SharedString::from("About 50%"), SharedString::from("About 90%")],
+			explanation: Some(SharedString::from("Of $10{,}000$ people, $99$ sick ones and about $1{,}000$ healthy ones test positive, so $P(D \\mid +) \\approx \\frac{99}{1{,}099} \\approx 9\\%$.")),
+		}),
 	}
 }
 
@@ -262,6 +267,7 @@ pub(super) fn plain_chat_record(id: &str, title: &str, space_id: Option<&str>, w
 			verdict: Some(Verdict::Skipped),
 			right_text: None,
 			thinking: None,
+			more: None,
 		}));
 	}
 	LessonRecord {

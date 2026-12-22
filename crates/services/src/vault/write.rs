@@ -25,12 +25,14 @@ use super::source::source_for;
 use super::topic_data::{TopicFacts, space_topics};
 use super::unwritten::{Unwritten, io_failure, read_failure};
 use super::waiting::{joined, without_refs};
+use super::whereabouts::{Missing, Sight, may_link_to};
 use super::{NO_VAULT, VaultError, log, notes_changed, reread, rescan, with_reader};
 use crate::App;
 use crate::spaces::space_actions::{CLOSED_SPACE, no_space_text};
 
 const REMOVED: &str = "The learner removed this note, so it is not written again unless they ask with Note this.";
 const OUT_OF_SIGHT: &str = "This note is not where godspeed left it, and the vault has more notes than godspeed reads, so it cannot be found. It is not written again unless the learner asks with Note this.";
+const FOLDER_NOT_READ: &str = "The folder could not be read.";
 
 /// The vault folder Settings names, when there is one.
 pub(crate) fn picked_vault(app: &App) -> bool {
@@ -47,8 +49,8 @@ enum Covered {
 
 /// What is read from the vault before its record is locked.
 struct Seen {
-	/// The note whose `godspeed` key names the topic, wherever it is now.
-	found: Option<String>,
+	/// Where the topic's own note is.
+	sight: Sight,
 	/// Whose note is at `covered_by`.
 	covered: Option<Covered>,
 	has_space_note: bool,
@@ -56,8 +58,6 @@ struct Seen {
 	/// Where the note of each topic is, by topic id.
 	topic_paths: HashMap<String, String>,
 	link_names: HashSet<String>,
-	/// The vault has more notes than were read, so a note that was not found may still be there.
-	capped: bool,
 }
 
 /// "Nov 20" for today.
@@ -69,14 +69,6 @@ fn today_label() -> String {
 fn mistake_kinds(note_text: &str) -> Vec<String> {
 	let doc = Doc::parse(note_text);
 	Sections::parse(&doc.body, doc.eol()).list_lines(Kind::Mistakes).iter().filter_map(|l| line_kind(l)).collect()
-}
-
-pub(super) fn is_icloud_placeholder(vault: &Path, rel: &str) -> bool {
-	let file = vault.join(rel);
-	match (file.parent(), file.file_name()) {
-		(Some(dir), Some(name)) => dir.join(format!(".{}.icloud", name.to_string_lossy())).exists(),
-		_ => false,
-	}
 }
 
 enum Outcome {
@@ -136,7 +128,7 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, Unwritten
 
 	let seen = match rescan(app) {
 		Ok(_) => with_reader(app, |r| Seen {
-			found: r.path_of_topic(&topic.id, recorded).map(str::to_owned),
+			sight: Sight::of(r, &topic.id, recorded),
 			covered: req.covered_by.as_deref().and_then(|p| r.note(p)).map(|n| match n.owner {
 				None => Covered::Learner,
 				Some(Owner::Keep) => Covered::Kept,
@@ -146,7 +138,6 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, Unwritten
 			taken_files: r.file_names(),
 			topic_paths: r.topic_paths(),
 			link_names: r.names(),
-			capped: r.capped,
 		}),
 		Err(err) => Err(err),
 	};
@@ -160,7 +151,11 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, Unwritten
 			placed => placed?,
 		},
 		Err(VaultError::Missing) => Outcome::Waits,
-		Err(err) => return Err(Unwritten::NotNow { why: err.message(), line: "The folder could not be read." }),
+		Err(VaultError::Failed(_)) if req.worth_keeping() => {
+			refused = Some(FOLDER_NOT_READ);
+			Outcome::Waits
+		}
+		Err(err) => return Err(Unwritten::NotNow { why: err.message(), line: FOLDER_NOT_READ }),
 	};
 	match outcome {
 		Outcome::Done(answer) => {
@@ -203,12 +198,7 @@ fn keep_waiting(rec: &mut Json, req: &Request, args: &Json, refused: Option<&str
 
 /// The learner deleted the note, and nothing here brings it back.
 fn stays_removed(note: &Json, req: &Request, seen: &Seen) -> bool {
-	state_of(note) == Some(NoteState::Removed) && !req.asked && seen.found.is_none()
-}
-
-/// Where the topic's note is now, when it has one.
-fn current_path(note: &Json, vault: &Path, seen: &Seen) -> Option<String> {
-	seen.found.clone().or_else(|| note["path"].as_str().filter(|path| vault.join(path).is_file()).map(str::to_owned))
+	state_of(note) == Some(NoteState::Removed) && !req.asked && seen.sight.found.is_none()
 }
 
 /// Matches the topic with the learner's note at `covered`. Their own is only linked. One they handed
@@ -225,11 +215,15 @@ fn cover(app: &App, vault: &Path, req: &Request, covered: &str, topic: &TopicFac
 			return Ok(Some(Outcome::Refused(REMOVED.to_owned())));
 		}
 		// An earlier write that failed left the note recorded with `keep` still in it.
-		if handed_over && seen.found.is_none() && is_handed_over_at(existing, covered) {
+		if handed_over && seen.sight.found.is_none() && is_handed_over_at(existing, covered) {
 			return Ok(None);
 		}
-		if current_path(existing, vault, seen).is_some() {
+		let recorded = existing["path"].as_str();
+		if seen.sight.path_now(vault, recorded).is_some() {
 			return Ok(Some(Outcome::Refused("This topic already has a note, so it cannot be marked as covered.".to_owned())));
+		}
+		if let Some(Missing::Unreadable(why)) = recorded.map(|path| seen.sight.missing(vault, path)) {
+			return Err(why);
 		}
 		if handed_over {
 			mark_handed_over(rec, &req.topic_id, &req.space_id, covered)?;
@@ -245,7 +239,7 @@ fn cover(app: &App, vault: &Path, req: &Request, covered: &str, topic: &TopicFac
 fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &str, topic: &TopicFacts, source: Option<Source>, seen: Seen) -> Result<Outcome, Unwritten> {
 	for link in &req.links {
 		let name = composed(link).to_lowercase();
-		if !seen.link_names.contains(&name) && !recorded_names(app).contains(&name) {
+		if !seen.link_names.contains(&name) && !recorded_names(app, vault).contains(&name) {
 			return Err(Unwritten::Refused(format!("There is no note named \"{link}\" to link to.")));
 		}
 	}
@@ -284,20 +278,20 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 		if stays_removed(&existing, req, &seen) {
 			return Ok(Outcome::Refused(REMOVED.to_owned()));
 		}
-		let Some(rel) = current_path(&existing, vault, &seen) else {
+		let Some(rel) = seen.sight.path_now(vault, existing["path"].as_str()) else {
 			if let Some(gone) = existing["path"].as_str() {
 				let note = rec.get_mut("notes").and_then(|n| n.get_mut(&req.topic_id)).ok_or("vault-notes.json lost the note.")?;
-				if !req.asked {
-					if is_icloud_placeholder(vault, gone) {
-						return Ok(Outcome::Waits);
-					}
-					if seen.capped {
-						return Ok(Outcome::Refused(OUT_OF_SIGHT.to_owned()));
-					}
-					if vault.join(gone).parent().is_some_and(Path::is_dir) {
+				match seen.sight.missing(vault, gone) {
+					Missing::Unreadable(why) => return Err(why),
+					// The learner asked for the note, so a new one is written.
+					_ if req.asked => {}
+					Missing::Coming => return Ok(Outcome::Waits),
+					Missing::OutOfSight => return Ok(Outcome::Refused(OUT_OF_SIGHT.to_owned())),
+					Missing::Deleted => {
 						mark_removed(note)?;
 						return Ok(Outcome::Refused(REMOVED.to_owned()));
 					}
+					Missing::FolderGone => {}
 				}
 				// The new note is godspeed's. The one before it may be the learner's and turn up again.
 				mark_file_gone(note, state_of(&existing).unwrap_or(NoteState::Active))?;
@@ -351,10 +345,10 @@ pub(super) fn hand_over(vault: &Path, rel: &str, topic_id: &str) -> Result<(), S
 }
 
 /// File names of the notes godspeed recorded, composed and lowercase, for `links` to the notes of
-/// the same lesson.
-fn recorded_names(app: &App) -> HashSet<String> {
+/// the same lesson. A note the learner deleted keeps its path but is no place to link to.
+fn recorded_names(app: &App, vault: &Path) -> HashSet<String> {
 	let rec = app.stores.vault_notes.read();
-	rec["notes"].as_obj().into_iter().flatten().filter_map(|(_, n)| n["path"].as_str()).map(|p| composed(p.rsplit('/').next().unwrap_or(p).trim_end_matches(".md")).to_lowercase()).collect()
+	rec["notes"].as_obj().into_iter().flatten().filter(|(_, n)| state_of(n) != Some(NoteState::Removed)).filter_map(|(_, n)| n["path"].as_str()).filter(|path| may_link_to(vault, path)).map(|p| composed(p.rsplit('/').next().unwrap_or(p).trim_end_matches(".md")).to_lowercase()).collect()
 }
 
 fn write_file(vault: &Path, rel: &str, before: &str, merged: &Merged) -> Result<(), String> {
@@ -377,7 +371,7 @@ fn free_name(dir: &Path, name: &str, mut taken: HashSet<String>) -> String {
 }
 
 fn create(rec: &mut Json, vault: &Path, req: &Request, data: &NoteData, topic: &TopicFacts, seen: Seen) -> Result<Json, String> {
-	let folder_known = space_folder(rec, vault, &seen.topic_paths, seen.capped, &req.space_id)?;
+	let folder_known = space_folder(rec, vault, &seen.topic_paths, seen.sight.capped, &req.space_id)?;
 	let folder = match &folder_known {
 		Some(folder) => folder.clone(),
 		None => {
@@ -735,6 +729,40 @@ mod tests {
 		std::fs::set_permissions(&fx.vault, std::fs::Permissions::from_mode(0o755)).unwrap();
 		assert_eq!(super::super::retry_vault(&fx.app).unwrap().waiting, None);
 		assert!(fx.read("CSE 21/Binary search.md").contains("Halve it."));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_folder_that_cannot_be_read_keeps_the_note_but_no_key_refresh() {
+		use std::os::unix::fs::PermissionsExt;
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let set_mode = |mode: u32| std::fs::set_permissions(&fx.vault, std::fs::Permissions::from_mode(mode)).unwrap();
+		let note = || fx.app.stores.vault_notes.read()["notes"]["t1"].clone();
+		set_mode(0o000);
+		let refresh = write_vault_note(&fx.app, &fx.request("t1", json!({})));
+		let after_refresh = note();
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve it." })));
+		set_mode(0o755);
+		assert!(refresh.is_err() && after_refresh.is_null(), "{refresh:?}");
+		assert_eq!(answer.unwrap()["status"].as_str(), Some("waiting"));
+		assert_eq!((note()["pending"]["text"].as_str(), note()["failure"].as_str()), (Some("Halve it."), Some(FOLDER_NOT_READ)));
+		super::super::minute_check(&fx.app);
+		assert!(fx.read("CSE 21/Binary search.md").contains("Halve it."));
+		assert!(note()["pending"].is_null());
+	}
+
+	#[test]
+	fn a_link_to_a_note_the_learner_deleted_is_refused() {
+		let fx = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "x" }))).unwrap();
+		std::fs::remove_file(fx.vault.join("CSE 21/Binary search.md")).unwrap();
+		for checked in [false, true] {
+			if checked {
+				super::super::minute_check(&fx.app);
+			}
+			let why = write_vault_note(&fx.app, &fx.request("t2", json!({ "text": "y", "links": ["Binary search"] }))).unwrap_err();
+			assert_eq!(why, "There is no note named \"Binary search\" to link to.");
+		}
 	}
 
 	#[test]

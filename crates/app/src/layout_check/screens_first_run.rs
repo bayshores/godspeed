@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext, PlatformInput, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext, KeyDownEvent, Keystroke, PlatformInput, px, size};
 use gs_base::clock;
 use gs_core::spaces::agent_folder::FolderAgent;
 
@@ -146,6 +146,49 @@ fn the_last_first_launch_screen_after_skip_says_to_type_a_topic() {
 	let words = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name(format!("txt:onboarding:{thing}").into())).is_some()).unwrap();
 	assert!(words(&mut cx, "done-sub"), "the last screen does not tell a learner who skipped the space to type a topic");
 	check_window_rules(&mut cx, window, "onboarding-done-skipped", 1440.);
+}
+
+/// Return goes through setup from the first screen to the last while no control has the keys. A
+/// dialog, a control or the name field that has them keeps its own Return.
+#[test]
+fn return_goes_on_with_setup_while_no_control_has_the_keys() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::new_learner(), Place::NewSpace);
+	let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
+	let ready = |cx: &mut HeadlessAppContext| {
+		cx.update(|cx| {
+			let setup = onboarding.read(cx).agent_setup.clone();
+			setup.update(cx, |s, cx| s.set_fixture(Some(screens_settings_agent::ready_health()), Some(screens_settings_agent::sample_folder()), None, cx));
+		});
+		settle(cx, window);
+	};
+	let press = |cx: &mut HeadlessAppContext, key: &str| {
+		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(cx, window);
+		cx.update(|cx| onboarding.read(cx).step)
+	};
+	ready(&mut cx);
+
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.show_shortcuts(window, cx))).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(press(&mut cx, "enter"), OnboardingStep::Intro, "Return in the shortcuts list went on with setup");
+	press(&mut cx, "escape");
+	let held = KeyDownEvent { keystroke: Keystroke::parse("enter").unwrap(), is_held: true, prefer_character_input: false };
+	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::KeyDown(held), cx)).unwrap();
+	assert_eq!(cx.update(|cx| onboarding.read(cx).step), OnboardingStep::Intro, "a held Return went on with setup");
+	assert_eq!(press(&mut cx, "enter"), OnboardingStep::Teacher, "Return did nothing on the welcome screen");
+
+	press(&mut cx, "tab");
+	assert_eq!(press(&mut cx, "enter"), OnboardingStep::Teacher, "Return on a control went on with setup");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.focus_window(cx)));
+	assert_eq!(press(&mut cx, "enter"), OnboardingStep::Space, "Return did nothing once the teacher was ready");
+
+	assert_eq!(press(&mut cx, "enter"), OnboardingStep::Space, "Return in the empty name field went on without a name");
+	cx.update_window(window, |_, window, cx| window.input("Algebra", cx)).unwrap();
+	assert_eq!(cx.update(|cx| onboarding.read(cx).space_name_input.read(cx).value().to_string()), "Algebra", "the name field did not have the keys");
+	assert_eq!(press(&mut cx, "enter"), OnboardingStep::Done, "Return in the name field did not save the space");
+
+	press(&mut cx, "enter");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("onboarding:root")).is_none()).unwrap(), "Return did nothing on the last screen");
 }
 
 #[test]

@@ -25,9 +25,10 @@ use gs_search::vault::VaultOwner;
 use parking_lot::Mutex;
 
 use super::notes_list::{kind_of, page};
-use super::record::written_sections;
+use super::record::{state_of, written_sections};
 use super::topic_data::{TopicFacts, space_topics};
-use super::write::{is_icloud_placeholder, picked_vault, write_vault_note};
+use super::whereabouts::{Missing, Sight, may_link_to};
+use super::write::{picked_vault, write_vault_note};
 use super::{notes_changed, setup, with_reader};
 use crate::App;
 use crate::app::window_page::window_page;
@@ -385,13 +386,15 @@ impl Context<'_> {
 	/// than are read: `write_vault_note` would refuse it.
 	async fn topic(&self, facts: &TopicFacts, note: &Json) -> Option<Topic> {
 		let Context { app, vault, space_id, space, mistakes, record } = *self;
-		let found = with_reader(app, |r| r.path_of_topic(&facts.id, note["path"].as_str()).map(str::to_owned)).ok().flatten().or_else(|| note["path"].as_str().filter(|p| Path::new(vault).join(p).is_file()).map(str::to_owned));
-		let out_of_sight = found.is_none() && note["path"].as_str().is_some_and(|path| !is_icloud_placeholder(Path::new(vault), path));
-		if out_of_sight && with_reader(app, |r| r.capped).unwrap_or(false) {
+		let (vault, recorded) = (Path::new(vault), note["path"].as_str());
+		let sight = with_reader(app, |r| Sight::of(r, &facts.id, recorded)).unwrap_or_default();
+		let found = sight.path_now(vault, recorded);
+		let missing = recorded.filter(|_| found.is_none()).map(|path| sight.missing(vault, path));
+		if matches!(missing, Some(Missing::OutOfSight)) {
 			return None;
 		}
 		let entry = match &found {
-			Some(rel) => Entry::Update(godspeed_sections(Path::new(vault), rel, note)),
+			Some(rel) => Entry::Update(godspeed_sections(vault, rel, note)),
 			None => Entry::New,
 		};
 		let sent: HashSet<&str> = note["mistakeIds"].items().iter().filter_map(Json::as_str).collect();
@@ -405,12 +408,13 @@ impl Context<'_> {
 				Vec::new()
 			}
 		};
-		let covering: Vec<(String, String)> = if found.is_some() {
+		// A note that cannot be read now is still the topic's, so no other may take its place.
+		let covering: Vec<(String, String)> = if found.is_some() || matches!(missing, Some(Missing::Unreadable(_))) {
 			Vec::new()
 		} else {
 			with_reader(app, |r| r.search(&facts.name, 8).into_iter().filter(|h| h.owner == VaultOwner::Learner).take(COVERING_PER_TOPIC).map(|h| (h.path, h.snippet)).collect()).unwrap_or_default()
 		};
-		let mut links: Vec<(String, bool)> = record["notes"].as_obj().into_iter().flatten().filter(|(id, n)| id.as_str() != facts.id && n["spaceId"].as_str() == Some(space_id)).filter_map(|(_, n)| n["path"].as_str().map(|p| (file_stem(p), false))).collect();
+		let mut links: Vec<(String, bool)> = record["notes"].as_obj().into_iter().flatten().filter(|(id, n)| id.as_str() != facts.id && n["spaceId"].as_str() == Some(space_id) && state_of(n) != Some(NoteState::Removed)).filter_map(|(_, n)| n["path"].as_str().filter(|path| may_link_to(vault, path)).map(|p| (file_stem(p), false))).collect();
 		links.extend(covering.iter().filter_map(|(path, _)| with_reader(app, |r| r.note(path).map(|n| (note_name(&n.name), true))).ok().flatten()));
 		links.truncate(LINKS_MAX);
 		Some(Topic {

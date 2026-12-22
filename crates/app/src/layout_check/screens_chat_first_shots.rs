@@ -111,13 +111,15 @@ fn kept_takeaways() -> Vec<KeptItem> {
 			node_id: "t_bayes".into(),
 			text: "Low base rates make false positives dominate even when a test is 99% accurate.".into(),
 			phrase: Some("Base rate dominates".into()),
-			source: Some("Lecture 04 Slides.pdf, p. 12".into()),
+			analogy: Some(("A smoke alarm fits the false positives: most alarms are burnt toast.".into(), "It stops at the numbers: $99\\%$ is a rate, not a loudness.".into())),
+			source: Some("[[f_0123456789ab/p. 12/Lecture 04 Slides.pdf]]".into()),
 		},
 		KeptItem {
 			tool_call_id: "q_k2".into(),
 			node_id: "t_cond".into(),
 			text: "Conditioning shrinks the sample space to $B$: $P(A \\mid B) = \\frac{P(B \\mid A)\\,P(A)}{P(B \\mid A)\\,P(A) + P(B \\mid \\neg A)\\,P(\\neg A)}$.".into(),
 			phrase: Some("Shrink the sample space".into()),
+			analogy: None,
 			source: None,
 		},
 	]
@@ -301,6 +303,9 @@ fn space_chat_plan_file_and_checks() {
 	assert!(shows(&mut cx, window, reg("ow-right:plan")), "right Plan card missing");
 	assert!(shows(&mut cx, window, reg("ow-right:kept")), "right Kept card missing");
 	assert!(shows(&mut cx, window, reg("ow-right:kept-1-drawn")), "a kept sentence's math is not drawn");
+	assert!(shows(&mut cx, window, ElementId::Name("txt:ow-right:kept-0-fits".into())), "what a kept sentence's analogy fits is missing");
+	assert!(shows(&mut cx, window, reg("ow-right:kept-0-stops-drawn")), "where a kept sentence's analogy stops is missing");
+	assert!(shows(&mut cx, window, ElementId::Name("txt:ow-right:kept-source-0".into())), "a kept sentence's source is missing");
 	assert!(shows(&mut cx, window, reg("lesson:up-next-3")), "in-stream Up next card missing");
 	assert!(!shows(&mut cx, window, ctl("lesson", "next")), "a topic's end has no key to press");
 	assert!(!shows(&mut cx, window, ctl("head", "document")), "wide Space chat should omit top-bar Document word");

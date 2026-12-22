@@ -31,7 +31,7 @@ use crate::kit::{ctl, reg, teacher_sheet};
 use crate::look::compose::Width;
 use crate::motion::moment::Moment;
 use crate::pages::Place;
-use crate::pages::lesson::{Waits, Work};
+use crate::pages::lesson::{LessonPage, Waits, Work};
 use crate::records::activity::ActivitySnapshot;
 use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
@@ -144,6 +144,57 @@ fn check_permission_steering_and_escape() {
 	}
 }
 
+/// The lesson as its record and its waiting plan card load.
+fn load_waiting_plan(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) -> Entity<LessonPage> {
+	let page = load_arrival(cx, frame);
+	let work = LiveWork { live: true, cause: Some(TurnCause::Message), steps: Vec::new(), approvals: vec![lesson_fixture::plan_approval_item()], jobs: Vec::new(), reading_file_id: None };
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_work(work, true, cx)));
+	play_for(cx, window, QUIET);
+	page
+}
+
+/// The words in the open box of the first waiting card.
+fn steering_words(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>) -> Option<String> {
+	cx.update(|cx| {
+		let lesson = page.read(cx);
+		let card = lesson.work.as_ref()?.approvals.first()?;
+		Some(lesson.approvals.steering_field(&card.id)?.read(cx).value().to_string())
+	})
+}
+
+/// A step taken out of a plan and words begun in its box are still there after a look at another
+/// chat, so Approve never runs a step the learner took out.
+#[test]
+fn a_waiting_plan_keeps_its_choices_while_another_chat_shows() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_waiting_plan(&mut cx, window, &frame);
+	click_in_sight(&mut cx, window, ctl("lesson", "plan-item-slides"));
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("lesson", "instead"));
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.input("Only the homework", cx)).unwrap();
+	settle(&mut cx, window);
+
+	let open = |cx: &mut HeadlessAppContext, id: &'static str| {
+		cx.update(|cx| page.update(cx, |page, cx| page.open_chat(id.into(), None, None, Vec::new(), &crate::view_state::ViewState::default(), cx)));
+	};
+	open(&mut cx, "chat_other");
+	assert!(cx.update(|cx| page.read(cx).approvals.steer.is_none()), "one chat's box is open in another");
+	open(&mut cx, CHAT_ID);
+	assert!(!cx.update(|cx| page.read(cx).is_steering_approval()), "Esc would close a box whose card is not back yet");
+	load_waiting_plan(&mut cx, window, &frame);
+	assert_eq!(ticked(&mut cx, window, ctl("lesson", "plan-item-slides")), Some(false), "a step taken out is picked again");
+	assert_eq!(ticked(&mut cx, window, ctl("lesson", "plan-item-hw7")), Some(true));
+	assert_eq!(steering_words(&mut cx, &page).as_deref(), Some("Only the homework"), "the words begun in the card's box are lost");
+
+	// A deleted chat's choices go with it.
+	open(&mut cx, "chat_other");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.drop_lesson_drafts(&[CHAT_ID.to_owned()], cx)));
+	open(&mut cx, CHAT_ID);
+	load_waiting_plan(&mut cx, window, &frame);
+	assert_eq!(ticked(&mut cx, window, ctl("lesson", "plan-item-slides")), Some(true), "a deleted chat's choices were kept");
+}
+
 fn check_empty_chat_composer_ready() {
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
@@ -252,6 +303,7 @@ fn check_live_send_and_approval_steering() {
 	settle(&mut env.cx, env.window);
 	env.cx.update_window(env.window, |_, window, cx| window.input("Skip shell commands and explain directly", cx)).unwrap();
 	settle(&mut env.cx, env.window);
+	check_box_after_settings(&mut env, &chat_id);
 	click_in_sight(&mut env.cx, env.window, ctl("lesson", "instead-send"));
 
 	let app_check = env.app.clone();
@@ -262,6 +314,16 @@ fn check_live_send_and_approval_steering() {
 			!is_turn_running(&app_check, &id_check) && !lesson.busy() && !lesson.blocks.is_empty()
 		})
 	});
+}
+
+/// The words begun in the waiting card's box are there again after a look at Settings.
+fn check_box_after_settings(env: &mut LiveEnv, chat_id: &SharedString) {
+	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+	settle(&mut env.cx, env.window);
+	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.go(Place::SavedLesson(chat_id.clone()), cx)));
+	env.until("the waiting card to come back", |cx, frame| cx.update(|cx| frame.read(cx).lesson().read(cx).has_approval()));
+	let page = env.cx.update(|cx| env.frame.read(cx).lesson().clone());
+	assert_eq!(steering_words(&mut env.cx, &page).as_deref(), Some("Skip shell commands and explain directly"), "a look at Settings emptied the card's box");
 }
 
 #[test]

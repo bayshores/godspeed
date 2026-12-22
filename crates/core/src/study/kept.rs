@@ -160,6 +160,9 @@ pub fn dropped(messages: &[Json], part: KeptPart, of: &str) -> bool {
 pub struct KeptSentence {
 	pub node_id: String,
 	pub sentence: Json,
+	/// What its analogy fits and where that stops, unless it never showed or he dropped it. Only
+	/// the lesson's own card shows them.
+	pub analogy: Option<(String, String)>,
 	pub answered_at: i64,
 }
 
@@ -180,8 +183,10 @@ pub fn kept_sentences(chat_id: &str, messages: &[Json]) -> Vec<KeptSentence> {
 			if verdict["phrase"] == Json::Bool(true) && !dropped(messages, KeptPart::Phrase, id) {
 				sentence.insert("phrase", keep["phrase"].clone());
 			}
+			let shows_analogy = verdict["fits"] == Json::Bool(true) && !dropped(messages, KeptPart::Analogy, id);
+			let analogy = words(&keep, "fits").zip(words(&keep, "stops")).filter(|_| shows_analogy).map(|(fits, stops)| (fits.to_owned(), stops.to_owned()));
 			let node_id = call["arguments"]["nodeId"].str_or_empty().to_owned();
-			out.push(KeptSentence { node_id, sentence: Json::Obj(sentence), answered_at: answered.get(id).copied().unwrap_or(0) });
+			out.push(KeptSentence { node_id, sentence: Json::Obj(sentence), analogy, answered_at: answered.get(id).copied().unwrap_or(0) });
 		}
 	}
 	out
@@ -378,6 +383,23 @@ mod tests {
 		assert!(dropped(&messages, KeptPart::Analogy, "q3") && !dropped(&messages, KeptPart::Phrase, "q3"));
 		messages.push(json!({ "role": "custom", "customType": ANALOGY_DROP, "details": { "of": "q3", "back": true } }));
 		assert!(!dropped(&messages, KeptPart::Analogy, "q3"), "the last one wins");
+	}
+
+	#[test]
+	fn a_kept_sentence_has_its_analogy_lines_unless_they_never_showed_or_were_dropped() {
+		let lines = Some(("The leash fits one part: for the data you have.".to_owned(), "It stops at new data.".to_owned()));
+		let mut messages = with_keep(lesson(), "q3", sentence("One."), true);
+		let kept = kept_sentences("c1", &messages);
+		assert_eq!(kept[0].analogy, lines);
+		assert!(kept[0].sentence.get("fits").is_none() && kept[0].sentence.get("stops").is_none(), "a question from earlier never has them");
+		messages.push(json!({ "role": "custom", "customType": ANALOGY_DROP, "details": { "of": "q3" } }));
+		assert_eq!(kept_sentences("c1", &messages)[0].analogy, None, "dropped");
+		messages.push(json!({ "role": "custom", "customType": ANALOGY_DROP, "details": { "of": "q3", "back": true } }));
+		assert_eq!(kept_sentences("c1", &messages)[0].analogy, lines, "brought back");
+
+		messages.extend([reply("r5", "Plain.", vec![quiz("q5", Json::Null)]), answer("q5", true)]);
+		messages = with_keep(messages, "q6", sentence("Two."), true);
+		assert_eq!(kept_sentences("c1", &messages)[1].analogy, None, "a topic shows one analogy");
 	}
 
 	#[test]

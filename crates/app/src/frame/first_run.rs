@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, SharedString, Subscription, Task, Window};
+use gpui_kit::{AnyElement, Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Task, Window};
 
 use super::Frame;
 use super::corner_spot::CardModel;
@@ -177,6 +177,22 @@ impl Frame {
 	pub(super) fn onboarding_drawn(&self, teacher: &SharedString, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
 		let page = self.first_run.onboarding.as_ref()?;
 		Some(crate::kit::onboarding::draw(page, teacher, window, cx))
+	}
+
+	/// `root` answering first-run setup's keys: the window's own, and Return, which goes on to the
+	/// next step while no control, field or dialog has the keys. A held Return goes on only once,
+	/// and the press ends here, so the name field it may give the keys to does not hear it too.
+	pub(super) fn answering_setup_keys(root: Div, cx: &mut Context<Self>) -> Div {
+		Frame::answering_window_keys(root, cx).on_key_down(cx.listener(|frame, event: &KeyDownEvent, window, cx| {
+			let key = &event.keystroke;
+			if key.key != "enter" || key.modifiers.modified() || event.is_held || !frame.focus.is_focused(window) {
+				return;
+			}
+			if let Some(page) = &frame.first_run.onboarding {
+				page.update(cx, |page, cx| page.handle_enter(window, cx));
+				cx.stop_propagation();
+			}
+		}))
 	}
 
 	/// Restarts to install the downloaded update, asking first if a teacher turn is currently running.

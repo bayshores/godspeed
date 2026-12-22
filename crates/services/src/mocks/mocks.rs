@@ -37,6 +37,9 @@ const FACTS_MAX: usize = 60;
 /// Why a mock that has ended takes no more answers. The mock's page knows by these that it ended.
 pub const TIME_IS_UP: &str = "Time is up.";
 pub const NOT_RUNNING: &str = "This mock isn't running.";
+/// Why a mock that is gone cannot be read. The mock's page knows by it that no save of an answer
+/// can go through anymore, which a mock that is there but could not be read may still take.
+pub const NO_SUCH_MOCK: &str = "No such mock";
 
 fn done() -> Outcome<()> {
 	Ok(())
@@ -46,7 +49,7 @@ fn done() -> Outcome<()> {
 fn mock_of(app: &App, space_id: &str, mock_id: &str) -> Outcome<Json> {
 	match app.stores.mocks.read_mock(space_id, mock_id)? {
 		Some(mock) => Ok(mock),
-		None => refuse("No such mock"),
+		None => refuse(NO_SUCH_MOCK),
 	}
 }
 
@@ -288,7 +291,7 @@ pub fn ask_waiting_mocks(app: &Arc<App>) {
 pub fn mock_view(app: &Arc<App>, space_id: &str, mock_id: &str) -> Outcome<Json> {
 	let _guard = app.locks.lock(LockKey::Space(space_id));
 	let saved = mock_of(app, space_id, mock_id)?;
-	let Some(mock) = end_if_over(app, space_id, saved)? else { return refuse("No such mock") };
+	let Some(mock) = end_if_over(app, space_id, saved)? else { return refuse(NO_SUCH_MOCK) };
 	let key = mock_run_key(space_id, mock_id);
 	let deadline_name = deadline_of(app, space_id, &mock).map_or(Json::Null, |d| d["name"].clone());
 	let view = MockView { space_id: space_id.to_owned(), deadline_name, mock, working: is_running(app, &key), error: run_error(app, &key) };

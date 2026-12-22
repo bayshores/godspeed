@@ -10,12 +10,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px, size};
 
 use super::check_card::check_card;
+use super::closed::{closed_problem, concluded};
 use super::up_next::up_next_card;
 use super::end_notes::end_notes_block;
 use super::figure::{figure, visual_figure};
 use super::foot::foot;
 use super::plan_ended::plan_ended_card;
-use super::record::{answered, aside, concluded, plate, step_block, thinking_row};
+use super::record::{answered, aside, plate, step_block, thinking_row};
 use super::seen::LessonSeen;
 use super::tool_row::tool_group_row;
 use super::turn::TurnParts;
@@ -208,6 +209,7 @@ pub(crate) enum StreamSlot {
 /// When the answered block matching `in_turn_id` is already in `blocks`, `ActiveCheck` replaces it
 /// in place; when `place_before_live` is true (a non-review check already sent) and live reply
 /// blocks have begun at `live_blocks_start`, `ActiveCheck` sits directly before those live blocks.
+/// A block that does not show (`Block::shows`) has no slot.
 pub(crate) fn stream_slots(
 	blocks: &[Block],
 	in_turn_id: Option<&SharedString>,
@@ -221,13 +223,14 @@ pub(crate) fn stream_slots(
 		if has_active_check && matches!(block, Block::Answered(done) if in_turn_id == Some(&done.tool_call_id)) {
 			slots.push(StreamSlot::ActiveCheck);
 			active_placed = true;
-		} else {
+		} else if block.shows() {
 			slots.push(StreamSlot::Block(at));
 		}
 	}
 	if has_active_check && !active_placed {
 		if place_before_live && let Some(start) = live_blocks_start {
-			slots.insert(start.min(slots.len()), StreamSlot::ActiveCheck);
+			let first_live = slots.iter().position(|slot| matches!(slot, StreamSlot::Block(at) if *at >= start));
+			slots.insert(first_live.unwrap_or(slots.len()), StreamSlot::ActiveCheck);
 		} else {
 			slots.push(StreamSlot::ActiveCheck);
 		}
@@ -238,7 +241,7 @@ pub(crate) fn stream_slots(
 fn estimated_block_height(block: &Block) -> f32 {
 	match block {
 		Block::Passage { .. } => 180.0,
-		Block::Figure(_) | Block::Visual(_) | Block::Demo(_) => 260.0,
+		Block::Figure(_) | Block::Visual(_) | Block::Demo(_) | Block::Problem(_) => 260.0,
 		Block::UpNext { .. } | Block::PlanEnded { .. } => 64.0,
 		Block::ToolGroup(_) => 48.0,
 		Block::Plate(_, _) | Block::Answered(_) | Block::Concluded(_) | Block::Aside(_) | Block::Thinking { .. } => 72.0,
@@ -261,7 +264,7 @@ fn render_lesson_block(
 		.find
 		.as_ref()
 		.map(|find| {
-			let words = shown_words(block);
+			let words = shown_words(block, &model.page.read(cx).homework);
 			let going = match block {
 				Block::Answered(done) => find.going_to(at, &done.tool_call_id, &words),
 				_ => None,
@@ -274,7 +277,7 @@ fn render_lesson_block(
 		Block::Passage { label, text } => {
 			// A passage superseded by a later block has finished streaming: its last word shows,
 			// hurried as every passage with something below it is.
-			if at + 1 < seen.blocks.len() && text.read(cx).is_streaming() {
+			if seen.blocks.iter().skip(at + 1).any(Block::shows) && text.read(cx).is_streaming() {
 				let passage = text.clone();
 				window.defer(cx, move |_, cx| {
 					passage.update(cx, |text, cx| {
@@ -304,6 +307,10 @@ fn render_lesson_block(
 			let glided = glide_card(&format!("check:{}", block.tool_call_id), card_bg, card, window, cx);
 			(None, glided, BLOCKS_APART)
 		}
+		Block::Problem(posed) => {
+			let spot = cx.look().tokens.spot(space_color);
+			(None, closed_problem(&model.page, posed, at, (seen.printed, spot), lit.collect(), window, cx), BLOCKS_APART)
+		}
 		Block::Concluded(block) => (None, concluded(block, at, window, cx), BLOCKS_APART),
 		Block::Aside(line) => (None, aside(line, at, lit.next().unwrap_or_default(), cx), BLOCKS_APART),
 		Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
@@ -319,7 +326,7 @@ fn render_lesson_block(
 	// check's answer and a problem's close keep their own motion.
 	let rises = matches!(
 		block,
-		Block::Plate(..) | Block::Figure(_) | Block::Visual(_) | Block::Demo(_) | Block::Aside(_) | Block::Thinking { .. } | Block::UpNext { .. } | Block::ToolGroup(_) | Block::PlanEnded { .. }
+		Block::Plate(..) | Block::Problem(_) | Block::Figure(_) | Block::Visual(_) | Block::Demo(_) | Block::Aside(_) | Block::Thinking { .. } | Block::UpNext { .. } | Block::ToolGroup(_) | Block::PlanEnded { .. }
 	);
 	let content = match seen.arrivals.of(at) {
 		Some(arrived) if rises => rise_from(div().w_full().child(content), arrived, window, cx).into_any_element(),
@@ -500,6 +507,7 @@ pub(crate) fn reading_column(
 mod tests {
 	use super::*;
 	use crate::pages::lesson::AnsweredBlock;
+	use crate::records::lesson_sheets::PosedProblem;
 
 	fn aside_block(line: &str) -> Block {
 		Block::Aside(SharedString::from(line))
@@ -517,7 +525,19 @@ mod tests {
 			right_text: None,
 			typed_right: None,
 			thinking: None,
+			more: None,
 		})
+	}
+
+	#[test]
+	fn a_problem_has_a_slot_only_once_closed_and_the_check_keeps_its_place_before_the_reply() {
+		let posed = |closed| {
+			Block::Problem(Box::new(PosedProblem { tool_call_id: "p1".into(), statement: "Prove it.".into(), piece: None, choices: None, figure: None, closed }))
+		};
+		let turn_id = SharedString::from("q1");
+		let slots = |closed| stream_slots(&[aside_block("intro"), posed(closed), aside_block("learner"), aside_block("reply")], Some(&turn_id), true, true, Some(3));
+		assert_eq!(slots(false), vec![StreamSlot::Block(0), StreamSlot::Block(2), StreamSlot::ActiveCheck, StreamSlot::Block(3)]);
+		assert_eq!(slots(true), vec![StreamSlot::Block(0), StreamSlot::Block(1), StreamSlot::Block(2), StreamSlot::ActiveCheck, StreamSlot::Block(3)]);
 	}
 
 	#[test]

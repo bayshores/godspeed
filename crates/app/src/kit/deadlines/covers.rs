@@ -1,5 +1,6 @@
 //! One Window `"What's on it"` glass panel on the Deadline detail page:
-//! - Header row: `"What's on it"` left + `Pick files` key right (or both actions below when empty).
+//! - Header row: `"What's on it"` left + `Pick files` key right (or both actions below when empty),
+//!   then where the teacher found the list, when it said so.
 //! - Clean checklist rows with check squares (clicking toggles file inclusion), plus recessed
 //!   `"Not on it, but before ..."` suggestions, the rest behind `"Show N left out"`, and
 //!   `Ask <teacher> to check`.
@@ -76,6 +77,11 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 		.child(h_flex().items_center().gap(px(8.)).children(left_toggle))
 		.child(ask_btn);
 
+	let source = spec
+		.deadline
+		.source
+		.as_ref()
+		.map(|source| Words::new(format!("From {source}"), Role::Ui, tokens.text.two).named(DETAIL_PAGE, "covers-source").wraps());
 	let req_line = spec
 		.request_line
 		.map(|line| Words::new(line, Role::Ui, tokens.text.two).named(DETAIL_PAGE, "covers-req-line").wraps());
@@ -97,6 +103,7 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 				.child(Words::new("What's on it", Role::Section, tokens.text.one).medium().named(DETAIL_PAGE, "covers-title"))
 				.child(pick_btn),
 		)
+		.children(source)
 		.child(v_flex().w_full().gap(px(2.)).children(checklist_rows))
 		.children(not_included)
 		.child(foot)

@@ -14,14 +14,14 @@ use gs_base::ids;
 use gs_json::json;
 
 use super::hover_contrast::PANEL_WORDS_FLOOR;
-use super::lesson_fixture::{CHAT_ID, choice_question, choice_right, typed_question};
+use super::lesson_fixture::{CHAT_ID, answered_choice, choice_question, choice_right, typed_question};
 use super::lesson_views::type_into;
 use super::looks;
 use super::pixels::{middle_tone, pixel_contrast, pixels_in};
 use super::screens_chat_first_shots::{open_space_chat, space_chat_record};
 use super::screens_one_window::one_window_snapshot;
 use super::screens_questions::multi_choice_question;
-use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, open_whole_in, settle, views};
+use super::{WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, open_whole_in, settle, views};
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::headless;
@@ -234,6 +234,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			verdict: Some(Verdict::Right),
 			right_text: Some("{(2, 3), (4, 3)}".into()),
 			thinking: None,
+			more: None,
 		}),
 		RecordItem::Answered(AnsweredRecord {
 			tool_call_id: "q_w".into(),
@@ -246,6 +247,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			verdict: Some(Verdict::Wrong),
 			right_text: Some("About 9%".into()),
 			thinking: None,
+			more: None,
 		}),
 		RecordItem::Answered(AnsweredRecord {
 			tool_call_id: "q_p".into(),
@@ -258,6 +260,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			verdict: Some(Verdict::Partial),
 			right_text: None,
 			thinking: None,
+			more: None,
 		}),
 		RecordItem::Answered(AnsweredRecord {
 			tool_call_id: "q_s".into(),
@@ -270,6 +273,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			verdict: Some(Verdict::Skipped),
 			right_text: None,
 			thinking: None,
+			more: None,
 		}),
 	];
 	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
@@ -365,6 +369,7 @@ fn an_answer_typed_in_words_is_cut_when_folded_and_wraps_when_open() {
 		verdict: Some(Verdict::Partial),
 		right_text: Some("The list is sorted, so each comparison removes half of it.".into()),
 		thinking: None,
+		more: None,
 	})];
 	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
 	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(record, false, cx)));
@@ -379,6 +384,54 @@ fn an_answer_typed_in_words_is_cut_when_folded_and_wraps_when_open() {
 	assert!(answer.left() >= card.left() && answer.right() <= card.right() && answer.bottom() <= card.bottom(), "the answer {answer:?} leaves its card {card:?}");
 	assert!(shows(&mut cx, window, ElementId::Name("txt:lesson:answered-0-right".into())), "the right answer is missing");
 	assert_clean(&mut cx, window, 1440., "verdict-typed-words");
+}
+
+/// An opened quiz card tells a right answer why as well: the kind of question and how sure the
+/// learner was, the answer, the options that were not it, then the explanation. Folded, none of it shows.
+#[test]
+fn an_opened_right_answer_shows_its_kind_the_other_options_and_why_at_all_four_widths() {
+	const PARTS: [&str; 5] = ["txt:lesson:answered-0-kind", "txt:lesson:answered-0", "txt:lesson:answered-0-other-0", "txt:lesson:answered-0-other-1", "reg:lesson:answered-0-explanation-drawn"];
+	for (width, _) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(width), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let mut record = space_chat_record(None, None);
+		record.items = vec![RecordItem::Answered(answered_choice("q_why"))];
+		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(record, false, cx)));
+		settle(&mut cx, window);
+		assert!(!shows(&mut cx, window, ElementId::Name(PARTS[0].into())), "the folded card shows its kind at {width}");
+		click_and_settle(&mut cx, window, ctl("lesson", "answered-toggle-0"));
+		settle(&mut cx, window);
+		export_shot(&mut cx, window, &format!("verdict-why-{width}"));
+		cx.update_window(window, |_, window, _| {
+			let card = window.find(reg("lesson:answered-0")).bounds();
+			let mut above = card.top();
+			for part in PARTS {
+				let at = window.try_find(ElementId::Name(part.into())).unwrap_or_else(|| panic!("the opened card lacks {part} at {width}")).bounds();
+				assert!(at.top() >= above && at.bottom() <= card.bottom(), "{part} at {at:?} is out of its order in {card:?} at {width}");
+				above = at.bottom();
+			}
+		})
+		.unwrap();
+		assert_clean(&mut cx, window, width, &format!("verdict-why at {width}"));
+	}
+}
+
+/// A right answer in the learner's own words or form names the teacher's too, and one written the
+/// same is not said twice.
+#[test]
+fn an_opened_right_written_answer_names_the_teachers_unless_it_is_the_same() {
+	for (given, names_right) in [("Each comparison drops half of the list.", true), ("Halve the list each time.", false)] {
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let mut record = space_chat_record(None, None);
+		let written = AnsweredRecord { is_choice: false, options: Vec::new(), given_text: Some(given.into()), right_text: Some("Halve the list each time.".into()), more: None, ..answered_choice("q_written") };
+		record.items = vec![RecordItem::Answered(written)];
+		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(record, false, cx)));
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("lesson", "answered-toggle-0"));
+		assert_eq!(shows(&mut cx, window, ElementId::Name("txt:lesson:answered-0-right".into())), names_right, "{given}");
+		assert_clean(&mut cx, window, 1440., "verdict-right-written");
+	}
 }
 
 /// Code, bold and math are drawn in a folded card's question and answer alike, on one line.
@@ -402,6 +455,7 @@ fn a_folded_card_is_one_line_high_and_draws_the_code_and_math_in_its_words() {
 			verdict: Some(Verdict::Right),
 			right_text: None,
 			thinking: None,
+			more: None,
 		})
 	};
 	let mut record = space_chat_record(None, None);

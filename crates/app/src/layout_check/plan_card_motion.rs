@@ -57,7 +57,7 @@ fn finished() -> RightPlanData {
 }
 
 fn kept(text: &str) -> KeptItem {
-	KeptItem { tool_call_id: text.to_owned().into(), node_id: text.to_owned().into(), text: SharedString::from(text.to_owned()), phrase: None, source: None }
+	KeptItem { tool_call_id: text.to_owned().into(), node_id: text.to_owned().into(), text: SharedString::from(text.to_owned()), phrase: None, analogy: None, source: None }
 }
 
 struct Probe {

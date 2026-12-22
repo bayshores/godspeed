@@ -82,7 +82,8 @@ async fn download(url: &str, file: &Path) -> Outcome {
 	fsx::remove_leftover_temps(file);
 	// stdout is the desktop shell's protocol; a closed stderr is not an error.
 	let _ = writeln!(std::io::stderr(), "[transcribe] downloading {WHISPER_MODEL_NAME} (~150 MB, one time)");
-	let client = reqwest::Client::builder().redirect(Policy::limited(MAX_REDIRECTS)).connect_timeout(CONNECT_TIMEOUT).no_proxy().build().map_err(|_| FETCH_FAILED.to_owned())?;
+	// The model hardly shrinks, so it is not asked for compressed.
+	let client = reqwest::Client::builder().redirect(Policy::limited(MAX_REDIRECTS)).connect_timeout(CONNECT_TIMEOUT).no_proxy().no_gzip().build().map_err(|_| FETCH_FAILED.to_owned())?;
 	let Some(Ok(response)) = clock::within(SILENCE_LIMIT_MS, client.get(url).send()).await else {
 		return Err(FETCH_FAILED.to_owned());
 	};

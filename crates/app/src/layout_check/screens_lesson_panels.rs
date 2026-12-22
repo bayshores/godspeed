@@ -620,6 +620,7 @@ fn collapsed_answered_matrix_and_svg_right_edge_render_unclipped() {
 				dont_know: false,
 				verdict: Some(Verdict::Right),
 				thinking: None,
+				more: None,
 			}));
 			blocks.push(Block::Visual(VisualFigure {
 				tool_call_id: SharedString::from("v_clip"),

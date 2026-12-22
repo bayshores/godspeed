@@ -1,5 +1,5 @@
 //! What the lesson's reading column shows of its record, in order: the teacher's words, the
-//! learner's, answered questions, how each problem ended, thinking and figures.
+//! learner's, answered questions, each closed problem and how it ended, thinking and figures.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -7,18 +7,19 @@ use std::sync::Arc;
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
 use gs_core::messages::lesson_markers::{OWN_TOOL_MARKER, PLAN_ENDED, PLAN_RESUMED};
-use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, user_facing_text_of};
+use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, active_problem_of, user_facing_text_of};
 use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
+use gs_core::session::question_core::{confidence_level, normalize_quiz_type};
 use gs_core::session::teacher_steps::StepNames;
 use gs_core::session::tool_activity::{ToolCategory, failed_label, format_tool_call, format_tool_output, show_tool_inline};
 use gs_json::{Json, Obj};
 
 use super::JsonExt as _;
 use super::lesson::PlanStep;
-use super::lesson_questions::{choice_options_descriptions_and_right, right_answer_text};
-use super::lesson_sheets::{VisualFigure, extract_visual_result};
+use super::lesson_questions::{choice_options_descriptions_and_right, question_tag, right_answer_text};
+use super::lesson_sheets::{PosedProblem, VisualFigure, extract_visual_result, posed_problem};
 use super::plugins_runtime::{DemoArtifact, extract_demo_steer};
 use crate::derive::learner_files::{LearnerFile, learner_said};
 use crate::derive::lesson::{Verdict, discarded_line};
@@ -37,6 +38,18 @@ pub(crate) struct AnsweredRecord {
 	pub(crate) verdict: Option<Verdict>,
 	pub(crate) right_text: Option<SharedString>,
 	pub(crate) thinking: Option<SharedString>,
+	pub(crate) more: Option<AnsweredMore>,
+}
+
+/// What the opened card of a graded answer adds. A skipped question, an answer the teacher has not
+/// graded yet and a prediction have none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AnsweredMore {
+	/// What was asked and how sure the learner was: "Quiz, sure 4 of 5".
+	pub(crate) kind: SharedString,
+	/// The options that were neither picked nor right.
+	pub(crate) others: Vec<SharedString>,
+	pub(crate) explanation: Option<SharedString>,
 }
 
 /// How the teacher closed a problem: its outcome, verdict and the model solution committed when it
@@ -83,7 +96,7 @@ pub(crate) struct ToolGroupRecord {
 }
 
 /// One item in the lesson's reading column.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RecordItem {
 	Teacher(SharedString),
 	/// The next topic's title, above its opener: the lesson goes on with no stop to press.
@@ -91,6 +104,8 @@ pub(crate) enum RecordItem {
 	/// The teacher's lead-in to a new topic's opening question: words with no step of their own.
 	Lead(SharedString),
 	Answered(AnsweredRecord),
+	/// A posed problem, there from the start so that no later item moves when it closes.
+	Problem(Box<PosedProblem>),
 	Concluded(ConcludedRecord),
 	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded", "Stopped".
 	Aside(SharedString),
@@ -228,6 +243,8 @@ pub(super) fn project_items(
 					.unwrap_or_else(|| (msg["toolName"].str_or_empty(), &Json::Null));
 				if ok && is_question_tool(tool_name) {
 					items.push(RecordItem::Answered(project_answered(call_id, tool_name, args, &msg["details"], grades.get(call_id).copied())));
+				} else if ok && tool_name == PRACTICE_PROBLEM_TOOL {
+					items.extend(project_posed(messages, call_id, args, &msg["details"]).map(RecordItem::Problem));
 				} else if ok && tool_name == PRACTICE_CONCLUDE_TOOL {
 					items.extend(project_concluded(messages, call_id, args).map(RecordItem::Concluded));
 				} else if ok && let Some(opener) = openers.get(call_id).filter(|_| tool_name == TOPIC_DONE_TOOL) {
@@ -286,6 +303,15 @@ pub(super) fn project_items(
 	(items, wrote)
 }
 
+/// A posed problem, or None when its call left nothing to show.
+fn project_posed(messages: &[Json], call_id: &str, args: &Json, details: &Json) -> Option<Box<PosedProblem>> {
+	let open = active_problem_of(messages).is_some_and(|active| active.tool_call_id == call_id);
+	let discarded = messages.iter().any(|m| is_custom(m, "problem-dismissed") && m["details"]["problemCallId"].as_str() == Some(call_id));
+	let posed = posed_problem(call_id, args, details, !open && !discarded);
+	let shows = !posed.statement.is_empty() || posed.piece.is_some() || posed.choices.is_some() || posed.figure.is_some();
+	shows.then(|| Box::new(posed))
+}
+
 /// A problem's close, or None for a discard, whose marker already left its line.
 fn project_concluded(messages: &[Json], call_id: &str, args: &Json) -> Option<ConcludedRecord> {
 	let ended = conclusion_of(messages, call_id, args);
@@ -313,6 +339,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 			verdict: Some(Verdict::Skipped),
 			right_text: None,
 			thinking: None,
+			more: None,
 		};
 	}
 	let dont_know = details["dontKnow"].truthy();
@@ -335,7 +362,18 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 		args["correctAnswer"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
 	let thinking = details["thinking"].trimmed_shared().or_else(|| details["note"].trimmed_shared());
-	AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, is_code, given_text, dont_know, verdict, right_text, thinking }
+	let more = verdict.filter(|_| normalize_quiz_type(&args["type"]) != Some("predict")).map(|_| {
+		let sure = if dont_know { None } else { details["confidence"].as_f64() };
+		let kind = question_tag(tool_name, None);
+		let picked: Vec<&str> = details["answers"].items().iter().filter_map(|a| a["label"].as_str()).collect();
+		let other = |(at, label): (usize, &SharedString)| (!right.contains(&at) && !picked.contains(&label.as_ref())).then(|| label.clone());
+		AnsweredMore {
+			kind: SharedString::from(sure.map_or_else(|| kind.to_owned(), |percent| format!("{kind}, sure {} of 5", confidence_level(percent)))),
+			others: options.iter().enumerate().filter_map(other).collect(),
+			explanation: args["explanation"].trimmed_shared(),
+		}
+	});
+	AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, is_code, given_text, dont_know, verdict, right_text, thinking, more }
 }
 
 #[cfg(test)]
@@ -379,6 +417,52 @@ mod tests {
 		let record = project_chat(&chat);
 		let concluded = ConcludedRecord { tool_call_id: "c1".into(), outcome: Some(Outcome::SolvedWithHints), verdict: Some("Correct, but two gaps.".into()), solution: Some("Split at the middle.".into()) };
 		assert_eq!(record.items, [RecordItem::Learner("Here is my proof.".into(), Vec::new()), RecordItem::Concluded(concluded), RecordItem::Aside("Problem 2 discarded".into())]);
+	}
+
+	#[test]
+	fn a_problem_keeps_its_place_and_shows_only_once_closed_never_when_discarded() {
+		let pose = |id: &str, args: Json| json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": "problem", "arguments": args }] });
+		let done = |id: &str, tool: &str, details: Json| json!({ "role": "toolResult", "toolCallId": id, "toolName": tool, "isError": false, "content": [], "details": details });
+		let posed = |messages: &[Json]| {
+			let items = project_chat(&json!({ "id": "chat_posed", "kind": "homework", "messages": messages.to_vec() })).items;
+			items.into_iter().enumerate().filter_map(|(at, item)| if let RecordItem::Problem(posed) = item { Some((at, *posed)) } else { None }).collect::<Vec<_>>()
+		};
+		let mut messages = vec![
+			pose("p1", json!({ "statement": " Which is prime? ", "options": ["9", "11"] })),
+			done("p1", "problem", json!({ "figure": "<svg/>" })),
+			json!({ "role": "user", "content": "I picked B." }),
+		];
+		let open = posed(&messages);
+		let [(0, first)] = open.as_slice() else { panic!("expected the open problem first: {open:?}") };
+		assert_eq!((first.tool_call_id.as_ref(), first.statement.as_ref(), first.closed), ("p1", "Which is prime?", false));
+		assert_eq!(first.choices.as_ref().map(|choices| choices.labels.clone()), Some(vec!["9".into(), "11".into()]));
+		assert_eq!(first.figure.as_ref().map(|figure| figure.svg.as_ref()), Some("<svg/>"));
+
+		messages.extend([
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "solved", "verdict": "Right." } }] }),
+			done("c1", "conclude", Json::Null),
+			// The teacher gave no words, so the words of the printed page stand in.
+			pose("p2", json!({ "source": {} })),
+			done("p2", "problem", json!({ "text": "2. Show it halts." })),
+			json!({ "role": "custom", "customType": "problem-dismissed", "content": "", "details": { "problemCallId": "p2" } }),
+		]);
+		let shown: Vec<_> = posed(&messages).into_iter().map(|(at, posed)| (at, posed.statement.to_string(), posed.closed)).collect();
+		assert_eq!(shown, [(0, "Which is prime?".to_owned(), true), (3, "2. Show it halts.".to_owned(), false)]);
+	}
+
+	#[test]
+	fn a_graded_quiz_keeps_its_kind_other_options_and_explanation_right_or_wrong() {
+		let quiz = |kind: &str| json!({ "type": kind, "question": "Which is prime?", "options": [{ "label": "9", "value": "a" }, { "label": "11", "value": "b" }, { "label": "15", "value": "c" }], "correctAnswer": "b", "explanation": " Only 1 and 11 divide it. " });
+		let more = |tool: &str, args: &Json, details: Json| project_answered("q1", tool, args, &details, None).more;
+		let expected = |kind: &str, others: &[&str]| Some(AnsweredMore { kind: kind.to_owned().into(), others: others.iter().map(|other| SharedString::from((*other).to_owned())).collect(), explanation: Some("Only 1 and 11 divide it.".into()) });
+		let check = quiz("check");
+		assert_eq!(more("quiz", &check, json!({ "answers": [{ "label": "11" }], "correct": true, "confidence": 80.0 })), expected("Quiz, sure 4 of 5", &["9", "15"]));
+		assert_eq!(more("quiz", &check, json!({ "answers": [{ "label": "9" }], "correct": false })), expected("Quiz", &["15"]));
+		assert_eq!(more("quiz", &check, json!({ "dontKnow": true, "confidence": 20.0 })), expected("Quiz", &["9", "15"]));
+		assert_eq!(more("quiz", &check, json!({ "dismissed": true })), None, "a skipped question gives nothing away");
+		assert_eq!(more("quiz", &quiz("predict"), json!({ "answers": [{ "label": "9" }], "correct": false })), None, "a prediction names only the right answer");
+		let written = json!({ "question": "Why?", "correctAnswer": "It halves.", "explanation": "Each step halves the list." });
+		assert_eq!(more("explain", &written, json!({ "text": "Not sure" })), None, "an answer not graded yet gives nothing away");
 	}
 
 	#[test]

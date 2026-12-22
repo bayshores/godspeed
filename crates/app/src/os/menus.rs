@@ -64,7 +64,8 @@ pub(crate) fn bind_menu_keys(cx: &mut App) {
 	}
 	#[cfg(not(target_os = "macos"))]
 	{
-		push("f11", Box::new(ToggleFullScreen), frame_or_input);
+		// The key belongs to the window, so it works during first-run setup too, which has no page.
+		push("f11", Box::new(ToggleFullScreen), None);
 	}
 	cx.bind_keys(bindings);
 }
@@ -243,7 +244,23 @@ fn reopen_and_run<A: Action>(
 
 #[cfg(test)]
 mod tests {
+	#[cfg(not(target_os = "macos"))]
+	use gpui_kit::TestAppContext;
+
 	use super::*;
+
+	/// First-run setup has no page around it, so a key bound only on a page would do nothing there.
+	#[cfg(not(target_os = "macos"))]
+	#[gpui_kit::test]
+	fn f11_works_wherever_the_keys_are(cx: &mut TestAppContext) {
+		cx.update(|cx| {
+			bind_menu_keys(cx);
+			let keymap = cx.key_bindings();
+			let keymap = keymap.borrow();
+			let on_a_page: Vec<bool> = keymap.bindings_for_action(&ToggleFullScreen).map(|binding| binding.predicate().is_some()).collect();
+			assert_eq!(on_a_page, [false], "F11 is not bound once, for the whole window");
+		});
+	}
 
 	#[test]
 	fn menu_bar_structure_matches_platform_and_omits_browser_devtools() {

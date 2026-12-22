@@ -15,7 +15,7 @@ use crate::kit::lesson::review::FromEarlierRow;
 use crate::motion::moment::Moment;
 use crate::motion::scroll::{Follow, Glide, ReadingPlace};
 use crate::records::lesson::{ApprovalItem, BackgroundJob, PendingQuestion, StepJump};
-use crate::records::lesson_items::{AnsweredRecord, FigureData};
+use crate::records::lesson_items::{AnsweredMore, AnsweredRecord, FigureData};
 use crate::records::lesson_sheets::ProblemListItem;
 use crate::view_state::OpenRightFile;
 use crate::writing::TypedMath;
@@ -170,6 +170,7 @@ pub(crate) struct AnsweredBlock {
 	pub(crate) right_text: Option<SharedString>,
 	pub(crate) typed_right: Option<TypedMath>,
 	pub(crate) thinking: Option<SharedString>,
+	pub(crate) more: Option<Box<AnsweredMore>>,
 }
 
 impl AnsweredBlock {
@@ -212,6 +213,7 @@ impl AnsweredBlock {
 			right_text,
 			typed_right,
 			thinking: record.thinking,
+			more: record.more.map(Box::new),
 		}
 	}
 }

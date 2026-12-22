@@ -59,6 +59,7 @@ pub(super) fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
 					size_label: String::new(),
 				},
 			],
+			unreadable_line: None,
 			reading: 0,
 			manual_reminder: None,
 			muted: false,
@@ -72,6 +73,7 @@ pub(super) fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
 			linked_folder: None,
 			folder_problem: None,
 			items: Vec::new(),
+			unreadable_line: None,
 			reading: 0,
 			manual_reminder: Some(ManualReminder::BeforeDeadline {
 				deadline_name: "Final exam".into(),
@@ -89,6 +91,7 @@ pub(super) fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
 			linked_folder: Some("/Users/student/Dropbox/MATH 18".into()),
 			folder_problem: None,
 			items: Vec::new(),
+			unreadable_line: None,
 			reading: 0,
 			manual_reminder: None,
 			muted: false,
@@ -102,6 +105,7 @@ pub(super) fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
 			linked_folder: None,
 			folder_problem: None,
 			items: Vec::new(),
+			unreadable_line: None,
 			reading: 0,
 			manual_reminder: None,
 			muted: false,
@@ -138,6 +142,7 @@ pub(super) fn global_file_sync_home_and_dialog_pass_at_all_widths_and_themes() {
 	check_no_sync_word_in_the_bar();
 	check_sync_dialog_widths_themes_and_selection();
 	check_unread_files_say_why();
+	check_unreadable_folder_files_are_named();
 	check_live_sync_service_round_trip();
 }
 
@@ -283,6 +288,30 @@ fn check_unread_files_say_why() {
 			assert!(drawn(&mut cx, why), "{why} is not drawn at {width}");
 		}
 		assert!(!drawn(&mut cx, "cut:sync-dialog:why-f_mid"), "a timed-out read says so twice at {width}");
+	}
+}
+
+/// A linked folder's files that can't be read are named on its row, from the space's name down, on a
+/// row that is up to date and on one that lists files. They are not work for the learner.
+fn check_unreadable_folder_files_are_named() {
+	let now = clock::now_ms();
+	for width in [720., 1440.] {
+		let mut overview = mixed_sync_overview();
+		let attention: usize = overview.iter().map(SpaceSyncStatus::attention_count).sum();
+		for space in overview.iter_mut().filter(|space| space.mode == SpaceSyncMode::LinkedFolder) {
+			space.unreadable_line = Some("2 files can't be read: Lecture 3.gdoc, photo.heic. Google Docs need saving as PDF or Word first.".into());
+		}
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+		seed_overview(&mut cx, window, &frame, overview);
+		assert_eq!(cx.update(|cx| frame.read(cx).feed().read(cx).sync_attention()), attention, "files that can't be read count as work");
+		open_sync_from_space_menu(&mut cx, window, "spc_prob");
+		settle(&mut cx, window);
+		check_overlay(&mut cx, window, "reg:dialog:sync-files", &format!("Sync files dialog with files that can't be read at {width}"));
+		for space in ["spc_cse29", "spc_math"] {
+			let mut bounds = |what: &str| cx.update_window(window, |_, window, _| window.find(ElementId::Name(format!("cut:sync-dialog:{what}-{space}").into())).bounds()).unwrap();
+			let (name, line) = (bounds("name"), bounds("unreadable"));
+			assert!((name.left() - line.left()).abs() <= px(0.5) && line.top() >= name.bottom(), "{space}'s line is at {line:?} and its name at {name:?} at {width}");
+		}
 	}
 }
 

@@ -25,6 +25,7 @@ use crate::graph::topics::cancel_topic_grouping;
 use crate::mocks::mock_runs::cancel_mock_runs;
 use crate::turns::chats::{forget_deleted_chat, quiesce_chat_for_rewrite, rewrite_blocker};
 use crate::turns::lesson_problems::stays_with_deadline;
+use crate::vault::notes_changed;
 
 /// How long a delete waits for the space's file imports to stop.
 const IMPORT_WIND_DOWN_MS: i64 = 10_000;
@@ -53,6 +54,10 @@ pub fn update_space(app: &Arc<App>, id: &str, patch: &Json) -> SpaceOutcome<Json
 	}
 	if before["closed"].truthy() {
 		queue_waiting_files_of(app, &space);
+	}
+	if before["closed"].truthy() != space["closed"].truthy() {
+		// Notes that wait are told only while their space is open.
+		notes_changed(app);
 	}
 	Ok(space)
 }
@@ -861,5 +866,18 @@ mod tests {
 		assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap()["title"].as_str(), Some("Vectors and matrices"));
 		let changed = std::iter::from_fn(|| events.try_recv().ok()).any(|e| e.kind == EventKind::RecordChanged && e.payload["chatId"] == json!(chat_id));
 		assert!(changed, "RecordChanged emitted when learner names an unnamed space");
+	}
+
+	#[test]
+	fn closing_or_opening_a_space_has_the_notes_that_wait_told_again() {
+		let root = scratch_dir("lifecycle-close-notes");
+		let app = test_app(&root);
+		let space_id = add_new_space(&app).unwrap()["id"].str_or_empty().to_owned();
+		let mut events = app.events.subscribe();
+		for (patch, told) in [(json!({ "closed": true }), true), (json!({ "name": "Algebra" }), false), (json!({ "closed": false }), true)] {
+			update_space(&app, &space_id, &patch).unwrap();
+			let notes = std::iter::from_fn(|| events.try_recv().ok()).filter(|e| e.kind == EventKind::VaultNotesChanged).count();
+			assert_eq!(notes > 0, told, "{patch:?}");
+		}
 	}
 }

@@ -1,9 +1,16 @@
 //! The `write_vault_note` request a topic keeps while the vault is away, and how a newer request
-//! for the same topic joins it.
+//! for the same topic joins it, and whether it waits for its space.
 
 use gs_core::vault::mistakes::MAX_KINDS;
 use gs_core::vault::note_tool::LINKS_MAX;
 use gs_json::Json;
+
+use crate::App;
+
+/// The request's space is closed, so it waits until the learner opens the space again.
+pub(super) fn waits_for_space(app: &App, request: &Json) -> bool {
+	app.stores.spaces.get_space(request["space_id"].str_or_empty().trim()).is_some_and(|space| space["closed"].truthy())
+}
 
 fn given(value: &Json) -> bool {
 	value.as_str().map_or(value.truthy(), |text| !text.trim().is_empty())

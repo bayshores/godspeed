@@ -10,7 +10,8 @@ use gs_core::vault::note_record::{NoteState, written_of};
 use gs_core::vault::sections::{Kind, Sections};
 use gs_json::{Json, Obj, json};
 
-use super::write::is_icloud_placeholder;
+use super::index::VaultReader;
+use super::whereabouts::{is_gone, is_icloud_placeholder};
 
 /// The mark of a note whose file was gone while it was `Kept`: when that file is found again, its
 /// body is still the learner's own.
@@ -119,12 +120,11 @@ pub(super) fn mark_removed(note: &mut Json) -> Result<(), String> {
 	mark_file_gone(note, NoteState::Removed)
 }
 
-/// Each note `of` picks whose file is not where the record says: its path follows the file
-/// `found` names, or, with `forget`, is forgotten, so the note is written again instead of counting
-/// as deleted.
-fn settle_missing(rec: &mut Json, vault: &Path, found: &HashMap<String, String>, forget: bool, of: impl Fn(&Json) -> bool) -> Result<(), String> {
+/// Each note `of` picks is not where the record says: its path follows the file `found` names,
+/// or, with `forget`, is forgotten, so the note is written again instead of counting as deleted.
+fn settle_missing(rec: &mut Json, vault: &Path, found: &HashMap<String, String>, forget: bool, of: impl Fn(&str, &Json) -> bool) -> Result<(), String> {
 	for (topic, note) in rec.get_mut("notes").and_then(Json::as_obj_mut).into_iter().flat_map(Obj::iter_mut) {
-		if state_of(note) == Some(NoteState::Removed) || path_on_disk(vault, note).is_some() || !of(note) {
+		if state_of(note) == Some(NoteState::Removed) || !of(topic, note) {
 			continue;
 		}
 		if let Some(path) = found.get(topic) {
@@ -165,7 +165,7 @@ pub(super) fn follow_folders(rec: &mut Json, vault: &Path) -> bool {
 	let mut changed = false;
 	// A space with only the learner's own notes says nothing about where godspeed's go.
 	for (space, parents) in parents.into_iter().filter(|(space, _)| written.contains(space)) {
-		if folders.get(&space).and_then(Json::as_str).is_some_and(|folder| vault.join(folder).is_dir()) || parents.len() != 1 {
+		if folders.get(&space).and_then(Json::as_str).is_some_and(|folder| !is_gone(vault, folder).unwrap_or(false)) || parents.len() != 1 {
 			continue;
 		}
 		let Some(folder) = parents.into_iter().next().filter(|folder| !folder.is_empty()) else { continue };
@@ -181,20 +181,24 @@ pub(super) fn follow_folders(rec: &mut Json, vault: &Path) -> bool {
 /// The folder the space's new notes go in; None before its first note. One that is not there any
 /// more was renamed or deleted, so its notes are settled first. In a vault past the most notes read
 /// (`capped`), a note not in `found` may still be there, so its path is kept and it is not written
-/// a second time.
+/// a second time. An error when the disk does not say whether the folder is there.
 pub(super) fn space_folder(rec: &mut Json, vault: &Path, found: &HashMap<String, String>, capped: bool, space_id: &str) -> Result<Option<String>, String> {
 	let folder = rec["folders"][space_id].as_str().map(str::to_owned);
-	let Some(gone) = folder.as_ref().filter(|folder| !vault.join(folder).is_dir()) else { return Ok(folder) };
+	let Some(gone) = &folder else { return Ok(None) };
+	if !is_gone(vault, gone)? {
+		return Ok(folder);
+	}
 	let inside = format!("{gone}/");
-	settle_missing(rec, vault, found, !capped, |note| note["spaceId"].as_str() == Some(space_id) && note["path"].as_str().is_some_and(|path| path.starts_with(&inside)))?;
+	settle_missing(rec, vault, found, !capped, |_, note| note["spaceId"].as_str() == Some(space_id) && note["path"].as_str().is_some_and(|path| path.starts_with(&inside)))?;
 	follow_folders(rec, vault);
 	Ok(rec["folders"][space_id].as_str().map(str::to_owned))
 }
 
 /// The learner picked another vault. The paths and folders of the old one say nothing about it,
-/// so only those that hold here too are kept. A note the learner deleted stays deleted.
-pub(super) fn enter_vault(rec: &mut Json, vault: &Path, found: &HashMap<String, String>) -> Result<(), String> {
-	settle_missing(rec, vault, found, true, |_| true)?;
+/// so only those that hold here too are kept. A note the learner deleted stays deleted. `reader` has
+/// read the new vault.
+pub(super) fn enter_vault(rec: &mut Json, vault: &Path, reader: &VaultReader) -> Result<(), String> {
+	settle_missing(rec, vault, &reader.topic_paths(), true, |topic, note| path_on_disk(vault, note).is_none_or(|path| reader.is_anothers(path, topic)))?;
 	let mut used: HashSet<String> = HashSet::new();
 	for (_, note) in rec.get_mut("notes").and_then(Json::as_obj_mut).into_iter().flat_map(Obj::iter_mut) {
 		if !matches!(state_of(note), Some(NoteState::Active | NoteState::Kept)) {
@@ -260,6 +264,43 @@ mod tests {
 		assert_eq!(note_of(&fx, "t3")["path"].as_str(), Some("CSE 21/Graphs.md"));
 		assert_eq!(write(&fx, "t2"), is("updated", "CSE 21/Pigeonhole.md"));
 		assert_eq!(fx.app.stores.vault_notes.read()["folders"][fx.space_id.as_str()].as_str(), Some("CSE 21"));
+	}
+
+	#[test]
+	fn a_note_of_another_topic_in_the_same_place_of_another_vault_is_not_taken() {
+		let fx = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+		write(&fx, "t1");
+		let second = fx.vault.with_file_name("Second");
+		let (file, theirs) = (second.join("CSE 21/Binary search.md"), "---\ngodspeed: t2\n---\nToo many items for the boxes.\n");
+		std::fs::create_dir_all(second.join("CSE 21")).unwrap();
+		fsx::write_text_atomic(&file, theirs).unwrap();
+		pick(&fx, &second);
+		assert_eq!(write(&fx, "t1"), is("written", "CSE 21 (2)/Binary search (2).md"));
+		assert_eq!(fsx::read_text(&file).unwrap(), theirs);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_space_folder_the_disk_does_not_tell_of_is_not_taken_for_deleted() {
+		use std::os::unix::fs::PermissionsExt;
+		let fx = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+		write(&fx, "t1");
+		std::fs::create_dir_all(fx.vault.join("School")).unwrap();
+		std::fs::rename(fx.vault.join("CSE 21"), fx.vault.join("School/CSE 21")).unwrap();
+		minute_check(&fx.app);
+		let before = fx.app.stores.vault_notes.read();
+		assert_eq!(before["folders"][fx.space_id.as_str()].as_str(), Some("School/CSE 21"));
+
+		let set_mode = |mode: u32| std::fs::set_permissions(fx.vault.join("School"), std::fs::Permissions::from_mode(mode)).unwrap();
+		set_mode(0o000);
+		let answer = write_vault_note(&fx.app, &fx.request("t2", json!({ "text": "Too many items for the boxes." })));
+		let after = fx.app.stores.vault_notes.read();
+		set_mode(0o755);
+		assert_eq!(answer.unwrap()["status"].as_str(), Some("waiting"));
+		assert_eq!((&after["folders"], &after["notes"]["t1"]), (&before["folders"], &before["notes"]["t1"]));
+		assert!(!fx.vault.join("CSE 21").exists(), "a second folder was made");
+		minute_check(&fx.app);
+		assert!(fx.read("School/CSE 21/Pigeonhole.md").contains("Too many items for the boxes."));
 	}
 
 	#[test]

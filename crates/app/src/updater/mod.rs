@@ -359,8 +359,10 @@ fn disabled_reason(config: &UpdaterConfig) -> Option<&'static str> {
 	None
 }
 
+/// Without gzip: a compressed answer names no size, which the progress needs, and the signature is
+/// of the archive as it was packed.
 fn download_client(current_version: &str) -> reqwest::Result<reqwest::Client> {
-	reqwest::Client::builder().user_agent(format!("godspeed/{current_version}")).connect_timeout(HTTP_TIMEOUT).read_timeout(DOWNLOAD_SILENCE).build()
+	reqwest::Client::builder().user_agent(format!("godspeed/{current_version}")).connect_timeout(HTTP_TIMEOUT).read_timeout(DOWNLOAD_SILENCE).no_gzip().build()
 }
 
 async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<String, String> {
@@ -502,6 +504,12 @@ mod tests {
 		let download = format!("{:?}", download_client("0.6.83").unwrap());
 		assert!(!download.contains(whole_time), "{download}");
 		assert!(download.contains("read_timeout: 60s"), "{download}");
+	}
+
+	#[test]
+	fn a_download_is_not_asked_for_compressed_or_unpacked() {
+		let download = format!("{:?}", download_client("0.6.83").unwrap());
+		assert!(download.contains("gzip: false"), "{download}");
 	}
 
 	#[test]

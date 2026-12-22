@@ -286,6 +286,28 @@ async fn a_note_out_of_sight_in_a_vault_past_the_limit_is_not_asked_for_again() 
 }
 
 #[tokio::test]
+async fn a_note_the_learner_deleted_is_not_offered_as_a_link() {
+	let f = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole"), ("t3", "Graphs")]);
+	let first = f.lesson(&["t1"]);
+	f.will_write(&["t1"]);
+	queue_lesson(&f.app, &first);
+	sent(&f, &first).await;
+	f.grouping_on_its_way();
+	for (topic, deleted, links) in [("t2", false, "links: Binary search\n"), ("t3", true, "links: none\n")] {
+		if deleted {
+			std::fs::remove_file(f.vault.join("CSE 21/Binary search.md")).unwrap();
+			minute_check(&f.app);
+		}
+		let lesson = f.lesson(&[topic]);
+		queue_lesson(&f.app, &lesson);
+		let taken = take_block(&f.app, &f.space_id).await.expect("the topic has a note to write");
+		let block = taken.riding().block;
+		assert!(block.contains(links), "{block}");
+		taken.done(&f.app, true);
+	}
+}
+
+#[tokio::test]
 async fn a_lesson_moved_while_its_notes_wait_is_sent_for_its_new_space() {
 	// The new space may have the topics already, or get them once the lesson is read into its graph.
 	for topics_at_once in [true, false] {

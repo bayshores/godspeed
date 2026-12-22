@@ -10,6 +10,7 @@ use gpui_kit::SharedString;
 use gs_base::tasks;
 use gs_core::messages::native_messages::{active_problem_of, user_facing_text_of};
 use gs_core::messages::role::Role;
+use gs_core::session::question_core::posed_statement;
 use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
 use gs_services::spaces::citations::{cited_page, pdf_changed};
@@ -60,6 +61,22 @@ impl ProblemPiece {
 pub(crate) struct ProblemChoices {
 	pub(crate) labels: Vec<SharedString>,
 	pub(crate) multi_select: bool,
+}
+
+/// A problem as the teacher posed it, kept at its place in the lesson text.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PosedProblem {
+	pub(crate) tool_call_id: SharedString,
+	/// Markdown and math statement.
+	pub(crate) statement: SharedString,
+	/// Printed PDF crop, when the problem comes from an assignment PDF.
+	pub(crate) piece: Option<ProblemPiece>,
+	pub(crate) choices: Option<ProblemChoices>,
+	/// The teacher's figure, shown under the statement.
+	pub(crate) figure: Option<VisualFigure>,
+	/// The learner is done with it. An open problem shows beside the chat instead, and a discarded
+	/// one leaves only its line.
+	pub(crate) closed: bool,
 }
 
 /// An open homework or practice problem pinned over the lesson text.
@@ -175,20 +192,8 @@ pub(crate) fn extract_open_problem(raw: &Json, test: Option<TestShown>) -> Optio
 	let call_id = active.tool_call_id.as_str();
 	let args = &active.input;
 	let number = args["number"].trimmed_shared();
-	let mut statement = args["statement"]
-		.as_str()
-		.or_else(|| args["problem"].as_str())
-		.or_else(|| args["text"].as_str())
-		.unwrap_or("")
-		.to_owned();
-	let details = messages.iter().find(|m| Role::ToolResult.is(m) && m["toolCallId"].as_str() == Some(call_id) && !m["isError"].truthy()).map(|res| &res["details"]);
-	if statement.is_empty()
-		&& let Some(text) = details.and_then(|d| d["text"].as_str())
-	{
-		statement = text.to_owned();
-	}
-	let piece = details.and_then(|d| parse_problem_piece(&d["piece"]));
-	let figure = details.and_then(|d| d["figure"].non_empty()).map(|svg| drawn_figure(call_id, svg));
+	let details = messages.iter().find(|m| Role::ToolResult.is(m) && m["toolCallId"].as_str() == Some(call_id) && !m["isError"].truthy()).map_or(&Json::Null, |res| &res["details"]);
+	let PosedProblem { tool_call_id, statement, piece, choices, figure, .. } = posed_problem(call_id, args, details, false);
 	let clean: HashSet<&str> = messages.iter().filter(|m| Role::ToolResult.is(m) && !m["isError"].truthy()).filter_map(|m| m["toolCallId"].as_str()).collect();
 	let owner_pos = messages.iter().position(|m| Role::Assistant.is(m) && m["content"].items().iter().any(|b| b["id"].as_str() == Some(call_id))).unwrap_or(0);
 	let part = messages[owner_pos..]
@@ -207,8 +212,20 @@ pub(crate) fn extract_open_problem(raw: &Json, test: Option<TestShown>) -> Optio
 				}
 			})
 		});
-	let choices = parse_problem_choices(args);
-	Some(OpenProblem { tool_call_id: SharedString::from(active.tool_call_id), number, statement: SharedString::from(statement), part, piece, choices, figure, test: test.as_ref().map(TestWords::of) })
+	Some(OpenProblem { tool_call_id, number, statement, part, piece, choices, figure, test: test.as_ref().map(TestWords::of) })
+}
+
+/// A posed problem's words, page, figure and choices, from its call's `args` and the `details` of
+/// the result.
+pub(super) fn posed_problem(call_id: &str, args: &Json, details: &Json, closed: bool) -> PosedProblem {
+	PosedProblem {
+		tool_call_id: SharedString::from(call_id.to_owned()),
+		statement: SharedString::from(posed_statement(args, details).trim().to_owned()),
+		piece: parse_problem_piece(&details["piece"]),
+		choices: parse_problem_choices(args),
+		figure: details["figure"].non_empty().map(|svg| drawn_figure(call_id, svg)),
+		closed,
+	}
 }
 
 fn parse_problem_piece(piece: &Json) -> Option<ProblemPiece> {

@@ -22,8 +22,7 @@ pub async fn download_pdf(url: &str, dir: &Path) -> Result<PathBuf, String> {
 	}
 	let content_type = http::header(&response, "content-type").unwrap_or_default();
 	if !is_pdf(url, &response, &content_type) {
-		let kind = content_type.split(';').next().filter(|k| !k.is_empty()).unwrap_or("unknown");
-		return Err(format!("Not a PDF (content-type {kind})"));
+		return Err(format!("Not a PDF (content-type {})", http::kind_name(&content_type)));
 	}
 	if http::content_length(&response) > MAX_PDF_BYTES {
 		return Err(TOO_LARGE.to_owned());

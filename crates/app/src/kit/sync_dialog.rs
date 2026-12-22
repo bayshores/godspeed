@@ -247,6 +247,7 @@ mod tests {
 			linked_folder: Some("/tmp/biology".into()),
 			folder_problem: folder_problem.map(str::to_owned),
 			items: Vec::new(),
+			unreadable_line: None,
 			reading,
 			manual_reminder: None,
 			muted: false,

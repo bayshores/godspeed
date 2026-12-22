@@ -33,7 +33,7 @@ use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
 use crate::pages::lesson::{Enlarged, LessonPage};
 use crate::reading::{column_width, math_line_within, width_sensor};
-use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, problem_title};
+use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemPiece, problem_title};
 
 /// What the open problem is drawn from, read from its page in one go.
 pub(crate) struct ProblemSeen {
@@ -172,39 +172,38 @@ fn paragraph(problem: &OpenProblem, at: usize, para: &str, TextColumn { accent, 
 fn problem_body(problem: &OpenProblem, printed: bool, column: TextColumn<'_>, cx: &mut App) -> AnyElement {
 	if let Some(piece) = &problem.piece
 		&& let Some(bytes) = &piece.bytes
-		&& let Some(picture) = picture_on(bytes, printed, cx)
+		&& let Some(picture) = problem_picture(piece, bytes, "problem-piece", (printed, column.accent), cx)
 	{
-		let tokens = &cx.look().tokens;
-		// Size the box to the cropped piece's own pixels, not the whole page's aspect, so
-		// `ObjectFit::Contain` does not center a wide strip below a narrow strip's viewport.
-		let natural = picture.size(0);
-		// A problem on four pages is about five times as tall as it is wide.
-		let aspect = (natural.width.0 as f32 / natural.height.0.max(1) as f32).clamp(0.05, 16.0);
-		let outline = piece.mark_on_picture().map(|at| problem_outline(&at, column.accent, cx));
-		return v_flex()
-			.id(reg("lesson:problem-piece"))
-			.w_full()
-			.flex_none()
-			.gap(px(8.))
-			.child(
-				div()
-					.id(reg("lesson:problem-piece-image"))
-					.relative()
-					.w_full()
-					.flex_none()
-					.aspect_ratio(aspect)
-					.rounded(tokens.radius.row)
-					.overflow_hidden()
-					.child(img(ImageSource::Render(picture)).size_full())
-					.children(outline)
-					.test_support(),
-			)
-			.child(Words::new(piece.caption.clone(), Role::Ui, tokens.text.three).named("lesson", "problem-piece-caption"))
-			.test_support()
-			.into_any_element();
+		return picture;
 	}
 	let shown: Vec<AnyElement> = paragraphs(problem).enumerate().map(|(at, para)| paragraph(problem, at, para, column, cx)).collect();
 	v_flex().id(reg("lesson:problem-statement")).w_full().gap(px(10.)).child(column.sensor()).children(shown).test_support().into_any_element()
+}
+
+/// The page a problem is printed on, `printed` or in the look's ink, its place marked in `accent`,
+/// with the page's number under it. None when `bytes` cannot be read as a picture.
+pub(super) fn problem_picture(piece: &ProblemPiece, bytes: &Arc<[u8]>, name: &str, (printed, accent): (bool, Hsla), cx: &mut App) -> Option<AnyElement> {
+	let picture = picture_on(bytes, printed, cx)?;
+	let tokens = &cx.look().tokens;
+	// Size the box to the cropped piece's own pixels, not the whole page's aspect, so
+	// `ObjectFit::Contain` does not center a wide strip below a narrow strip's viewport.
+	let natural = picture.size(0);
+	// A problem on four pages is about five times as tall as it is wide.
+	let aspect = (natural.width.0 as f32 / natural.height.0.max(1) as f32).clamp(0.05, 16.0);
+	let outline = piece.mark_on_picture().map(|at| problem_outline(&at, accent, cx));
+	let image = div()
+		.id(reg(&format!("lesson:{name}-image")))
+		.relative()
+		.w_full()
+		.flex_none()
+		.aspect_ratio(aspect)
+		.rounded(tokens.radius.row)
+		.overflow_hidden()
+		.child(img(ImageSource::Render(picture)).size_full())
+		.children(outline)
+		.test_support();
+	let caption = Words::new(piece.caption.clone(), Role::Ui, tokens.text.three).named("lesson", &format!("{name}-caption"));
+	Some(v_flex().id(reg(&format!("lesson:{name}"))).w_full().flex_none().gap(px(8.)).child(image).child(caption).test_support().into_any_element())
 }
 
 /// A folder chat's coding problem: the command that tests it and the learner's file, then the

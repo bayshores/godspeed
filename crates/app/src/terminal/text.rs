@@ -40,7 +40,8 @@ pub(super) const SEND_AGAIN: &str = "Press Enter here to send it again.";
 pub(super) const TRY_AGAIN: &str = "Press Enter here to try again.";
 
 /// What the terminal prints for `item`. None for what it leaves out: the learner's own words,
-/// answered questions (their verdict prints when the answer is sent) and thinking.
+/// answered questions (their verdict prints when the answer is sent), a closed problem (it printed
+/// when it opened) and thinking.
 pub(super) fn item_text(item: &RecordItem) -> Option<String> {
 	let text = match item {
 		RecordItem::Teacher(text) | RecordItem::Lead(text) | RecordItem::Aside(text) => text.to_string(),
@@ -48,7 +49,7 @@ pub(super) fn item_text(item: &RecordItem) -> Option<String> {
 		RecordItem::PlanEnded { .. } => "Study plan ended".to_owned(),
 		RecordItem::Concluded(done) => concluded_text(done),
 		RecordItem::Figure(_) | RecordItem::Visual(_) | RecordItem::Demo(_) => figure_text(),
-		RecordItem::Answered(_) | RecordItem::Learner(..) | RecordItem::Thinking { .. } | RecordItem::ToolGroup(_) => return None,
+		RecordItem::Answered(_) | RecordItem::Problem(_) | RecordItem::Learner(..) | RecordItem::Thinking { .. } | RecordItem::ToolGroup(_) => return None,
 	};
 	// The terminal ends the paragraph: the item's own last line breaks would add a second blank line.
 	Some(text.trim_end().to_owned())
@@ -408,7 +409,7 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
-	use crate::records::lesson_sheets::ProblemChoices;
+	use crate::records::lesson_sheets::{PosedProblem, ProblemChoices};
 	use crate::derive::test_runs::TestWords;
 	use crate::records::lesson_approvals::parse_approval;
 	use crate::records::lesson_questions::build_pending_question;
@@ -595,8 +596,14 @@ mod tests {
 	}
 
 	#[test]
+	fn a_closed_problem_is_not_printed_again() {
+		let posed = PosedProblem { tool_call_id: "p1".into(), statement: "Prove it.".into(), piece: None, choices: None, figure: None, closed: true };
+		assert_eq!(item_text(&RecordItem::Problem(Box::new(posed))), None);
+	}
+
+	#[test]
 	fn an_answer_given_elsewhere_prints_as_the_window_shows_it_with_a_picks_number_and_its_verdict() {
-		let card = |given: Option<&str>, dont_know, verdict| AnsweredRecord { tool_call_id: "q".into(), question: "Which holds an address?".into(), options: vec!["An int".into(), "A pointer".into()], is_choice: true, is_code: false, given_text: given.map(Into::into), dont_know, verdict, right_text: Some("A pointer".into()), thinking: None };
+		let card = |given: Option<&str>, dont_know, verdict| AnsweredRecord { tool_call_id: "q".into(), question: "Which holds an address?".into(), options: vec!["An int".into(), "A pointer".into()], is_choice: true, is_code: false, given_text: given.map(Into::into), dont_know, verdict, right_text: Some("A pointer".into()), thinking: None, more: None };
 		let picked = json!({ "answers": [{ "index": 2, "label": "A pointer" }] });
 		assert_eq!(answered_text(SentFrom::Window, &picked, &card(Some("A pointer"), false, Some(Verdict::Right))), "You answered in godspeed: 2. A pointer\nRight.");
 		let wrong = json!({ "answers": [{ "index": 1, "label": "An int" }] });

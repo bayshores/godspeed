@@ -1,5 +1,6 @@
 //! A GET the way Node's fetch does it: up to 20 redirects, no proxy, Node's wording for failures.
-//! One difference: a page's text is read in the encoding it names, where Node always takes UTF-8.
+//! Two differences: a page's text is read in the encoding it names, where Node always takes UTF-8,
+//! and gzip is the only compression asked for and unpacked.
 //! Private and local addresses are refused (crate::guard). Dropping the future cancels the
 //! request, which is how the tool guard's timeout and Stop work.
 
@@ -72,11 +73,19 @@ pub(crate) fn header(response: &Response, name: &str) -> Option<String> {
 	(!values.is_empty()).then(|| values.join(", "))
 }
 
+/// The type a content type names, without what follows it, for a message.
+pub(crate) fn kind_name(content_type: &str) -> &str {
+	content_type.split(';').next().filter(|kind| !kind.is_empty()).unwrap_or("unknown")
+}
+
 /// `Number(headers.get("content-length") ?? 0)`; the HTTP layer already refuses anything but digits.
+/// 0 when the answer came compressed: its length says nothing about the unpacked size.
 pub(crate) fn content_length(response: &Response) -> u64 {
 	header(response, "content-length").and_then(|v| v.trim().parse().ok()).unwrap_or(0)
 }
 
+/// The body, unpacked. `max_bytes` counts the unpacked bytes, so a small compressed answer cannot
+/// grow past it.
 pub(crate) async fn read_body(mut response: Response, max_bytes: usize, too_large: &str) -> Result<Vec<u8>, String> {
 	let mut body = Vec::new();
 	loop {

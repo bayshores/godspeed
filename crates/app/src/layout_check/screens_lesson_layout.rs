@@ -30,7 +30,7 @@ use crate::derive::lesson_dock::PageBox;
 use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_sheets::{EndNotesData, NoteKind, OpenProblem, ProblemChoices, ProblemPiece, VaultNoteCard, VisualFigure};
 
-const SAMPLE_SVG: &str = r#"<svg width="420" height="220" viewBox="0 0 420 220" xmlns="http://www.w3.org/2000/svg"><title>Right triangle</title><line x1="40" y1="180" x2="360" y2="180" stroke="var(--soft)" stroke-width="1.5"/><line x1="40" y1="30" x2="40" y2="180" stroke="var(--soft)" stroke-width="1.5"/><polygon points="80,170 300,170 300,60" fill="var(--paper)" stroke="var(--ink)" stroke-width="2.5"/><path d="M276,170 L276,146 L300,146" fill="none" stroke="var(--accent)" stroke-width="2"/><text x="180" y="196" font-size="16" fill="var(--ink)">base b = 4</text><text x="314" y="120" font-size="16" fill="var(--ink)">h = 3</text><text x="155" y="102" font-size="16" fill="var(--accent)">c = 5</text></svg>"#;
+pub(super) const SAMPLE_SVG: &str = r#"<svg width="420" height="220" viewBox="0 0 420 220" xmlns="http://www.w3.org/2000/svg"><title>Right triangle</title><line x1="40" y1="180" x2="360" y2="180" stroke="var(--soft)" stroke-width="1.5"/><line x1="40" y1="30" x2="40" y2="180" stroke="var(--soft)" stroke-width="1.5"/><polygon points="80,170 300,170 300,60" fill="var(--paper)" stroke="var(--ink)" stroke-width="2.5"/><path d="M276,170 L276,146 L300,146" fill="none" stroke="var(--accent)" stroke-width="2"/><text x="180" y="196" font-size="16" fill="var(--ink)">base b = 4</text><text x="314" y="120" font-size="16" fill="var(--ink)">h = 3</text><text x="155" y="102" font-size="16" fill="var(--accent)">c = 5</text></svg>"#;
 
 pub(super) fn long_homework_problem() -> OpenProblem {
 	OpenProblem {
@@ -47,7 +47,7 @@ pub(super) fn long_homework_problem() -> OpenProblem {
 	}
 }
 
-fn printed_homework_problem() -> OpenProblem {
+pub(super) fn printed_homework_problem() -> OpenProblem {
 	OpenProblem {
 		tool_call_id: SharedString::from("p_hw_pdf"),
 		number: Some(SharedString::from("2b")),
@@ -433,6 +433,7 @@ pub(super) fn answered_lesson(cx: &mut HeadlessAppContext, page: &Entity<LessonP
 						right_text: Some("Yes".into()),
 						typed_right: None,
 						thinking: None,
+						more: None,
 					}),
 				]
 			})

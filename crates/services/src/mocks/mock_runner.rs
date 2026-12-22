@@ -15,7 +15,7 @@ use gs_base::child_env::{self, HOMEBREW_BIN_DIRS, find_in, hide_window};
 use gs_base::tasks::detach;
 use gs_base::{clock, fsx, ids, text};
 use gs_core::mocks::mock::MockLanguage;
-use gs_core::mocks::mock_run::{RUN_SECONDS, read_run, run_file, runner_source};
+use gs_core::mocks::mock_run::{BEFORE_FILE, RUN_SECONDS, before_source, read_run, run_file, runner_source};
 use gs_engine::turn::abort::Abort;
 use gs_json::{Json, json};
 use gs_runtime::process::env_value;
@@ -233,6 +233,20 @@ async fn aborted(signal: Option<&Abort>) {
 	}
 }
 
+/// Saves the program in `dir`, and gives the arguments that run it.
+fn save_program(dir: &Path, question: &Json, code: &str, language: MockLanguage, mark: &str) -> Result<Vec<PathBuf>, String> {
+	let save = |name: &str, source: &str| -> Result<PathBuf, String> {
+		let file = dir.join(name);
+		fsx::write_text_atomic(&file, source).map_err(|err| fsx::node_error_message(&err, "open", &file))?;
+		Ok(file)
+	};
+	let file = save(run_file(language), &runner_source(code, &question["fn"], question["examples"].items(), language, mark))?;
+	Ok(match language {
+		MockLanguage::Javascript => vec!["--require".into(), save(BEFORE_FILE, &before_source(&question["fn"]))?, file],
+		MockLanguage::Python => vec![file],
+	})
+}
+
 /// Runs the learner's code on a code question's examples: a run outcome (core `read_run`).
 /// `vars` (`run_vars`) hold the program that runs it. `signal` stops it, as does dropping the
 /// future, and a quit through `runs`.
@@ -244,13 +258,15 @@ pub(crate) async fn run_examples(runs: &OwnRuns, tmp: &Path, vars: &[(OsString, 
 	let examples = question["examples"].items();
 	let mark = format!("__godspeed_{}__", ids::uuid());
 	let dir = make_run_dir(tmp)?;
-	let file = dir.join(run_file(language));
-	if let Err(err) = fsx::write_text_atomic(&file, &runner_source(code, &question["fn"], examples, language, &mark)) {
-		fsx::remove_leftover(&dir);
-		return Err(fsx::node_error_message(&err, "open", &file));
-	}
+	let program = match save_program(&dir, question, code, language, &mark) {
+		Ok(program) => program,
+		Err(err) => {
+			fsx::remove_leftover(&dir);
+			return Err(err);
+		}
+	};
 	let mut spawn = Command::new(&command[0]);
-	spawn.args(&command[1..]).arg(&file).current_dir(&dir).env_clear().envs(run_env(vars.iter().cloned())).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+	spawn.args(&command[1..]).args(&program).current_dir(&dir).env_clear().envs(run_env(vars.iter().cloned())).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
 	#[cfg(unix)]
 	spawn.process_group(0);
 	hide_window(&mut spawn);
