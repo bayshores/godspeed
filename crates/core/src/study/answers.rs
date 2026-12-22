@@ -93,7 +93,7 @@ pub fn collect_answers(chat_id: &str, messages: &[Json]) -> Vec<Json> {
 						continue;
 					}
 					if ad["dontKnow"].truthy() {
-						out.push(build_open_answer(chat_id, call_id, &call, ad, "dontKnow"));
+						out.push(Json::Obj(build_open_answer(chat_id, call_id, &call, ad, "dontKnow")));
 					} else if is_answer_data(ad) {
 						open_answered.insert(call_id, OpenAnswered { call, details: ad });
 					}
@@ -148,6 +148,8 @@ fn review_answer(details: &Json) -> Option<Json> {
 }
 
 /// Builds the recorded answer entry for a teacher-graded `explain`/`recall`/`write_code` item.
+/// One graded partly right weighs as much as a problem solved with hints, and `partial` tells
+/// them apart.
 fn open_graded_answer(chat_id: &str, call_id: &str, answered: &OpenAnswered, grade: &Json) -> Option<Json> {
 	let outcome = match grade["outcome"].as_str()? {
 		"right" => "right",
@@ -155,10 +157,14 @@ fn open_graded_answer(chat_id: &str, call_id: &str, answered: &OpenAnswered, gra
 		"wrong" => "wrong",
 		_ => return None,
 	};
-	Some(build_open_answer(chat_id, call_id, &answered.call, answered.details, outcome))
+	let mut answer = build_open_answer(chat_id, call_id, &answered.call, answered.details, outcome);
+	if outcome == "hinted" {
+		answer.insert("partial", true);
+	}
+	Some(Json::Obj(answer))
 }
 
-fn build_open_answer(chat_id: &str, call_id: &str, call: &Call, ad: &Json, outcome: &'static str) -> Json {
+fn build_open_answer(chat_id: &str, call_id: &str, call: &Call, ad: &Json, outcome: &'static str) -> Obj {
 	let node_id = call.args["nodeId"].as_str().filter(|s| !s.is_empty());
 	let confidence = ad["confidence"].as_f64().filter(|_| outcome != "dontKnow");
 	let mut a = Obj::new();
@@ -177,7 +183,7 @@ fn build_open_answer(chat_id: &str, call_id: &str, call: &Call, ad: &Json, outco
 		a.insert("level", u32::from(confidence_level(c)));
 	}
 	a.insert("answeredAt", or_json(&ad["answeredAt"], ""));
-	Json::Obj(a)
+	a
 }
 
 /// The answer a result `details` makes for its call, or None when it is not graded.
@@ -253,6 +259,7 @@ pub(crate) fn answer_ref(a: &Json) -> Json {
 	r.insert("chatId", a["chatId"].clone());
 	r.insert("toolCallId", a["toolCallId"].clone());
 	r.insert("outcome", a["outcome"].clone());
+	r.insert_present("partial", a.get("partial"));
 	if a["level"].truthy() {
 		r.insert("level", a["level"].clone());
 	}
@@ -261,12 +268,14 @@ pub(crate) fn answer_ref(a: &Json) -> Json {
 }
 
 /// The counts over graded answers and their right rate ("I don't know" counts as not right, a
-/// problem solved with hints as HINTED_WEIGHT of a right one).
+/// problem solved with hints or an answer graded partly right as HINTED_WEIGHT of a right one).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tally {
 	pub answered: usize,
 	pub right: usize,
 	pub hinted: usize,
+	/// Those of `hinted` that are answers graded partly right.
+	pub partial: usize,
 	pub wrong: usize,
 	pub dont_know: usize,
 	pub rate: Option<f64>,
@@ -274,26 +283,33 @@ pub struct Tally {
 
 impl Tally {
 	pub fn of<'a>(answers: impl IntoIterator<Item = &'a Json>) -> Tally {
-		let (mut right, mut hinted, mut wrong, mut dont_know) = (0, 0, 0, 0);
+		let (mut right, mut hinted, mut partial, mut wrong, mut dont_know) = (0, 0, 0, 0, 0);
 		for a in answers {
 			match a["outcome"].as_str() {
 				Some("right") => right += 1,
-				Some("hinted") => hinted += 1,
+				Some("hinted") => {
+					hinted += 1;
+					partial += usize::from(a["partial"].truthy());
+				}
 				Some("wrong") => wrong += 1,
 				_ => dont_know += 1,
 			}
 		}
 		let answered = right + hinted + wrong + dont_know;
 		let rate = (answered > 0).then(|| (right as f64 + HINTED_WEIGHT * hinted as f64) / answered as f64);
-		Tally { answered, right, hinted, wrong, dont_know, rate }
+		Tally { answered, right, hinted, partial, wrong, dont_know, rate }
 	}
 
-	/// The tally keys, in the order the payload shows them; `hinted` only when there are some.
+	/// The tally keys, in the order the payload shows them; `hinted` and `partial` only when there
+	/// are some.
 	pub fn insert_into(&self, o: &mut Obj) {
 		o.insert("answered", self.answered);
 		o.insert("right", self.right);
 		if self.hinted > 0 {
 			o.insert("hinted", self.hinted);
+		}
+		if self.partial > 0 {
+			o.insert("partial", self.partial);
 		}
 		o.insert("wrong", self.wrong);
 		o.insert("dontKnow", self.dont_know);
@@ -456,5 +472,7 @@ mod tests {
 		assert_eq!((got[0]["toolCallId"].as_str(), got[0]["outcome"].as_str(), got[0]["level"].as_i64()), (Some("e1"), Some("hinted"), Some(4)));
 		assert_eq!((got[1]["toolCallId"].as_str(), got[1]["outcome"].as_str(), got[1]["level"].as_i64()), (Some("w1"), Some("wrong"), Some(5)));
 		assert_eq!((got[2]["toolCallId"].as_str(), got[2]["outcome"].as_str(), got[2].get("level")), (Some("e2"), Some("dontKnow"), None));
+		assert_eq!((answer_ref(&got[0]).get("partial"), answer_ref(&got[1]).get("partial")), (Some(&json!(true)), None));
+		assert_eq!(stringify(&Tally::of(&got[..1]).to_json()), r#"{"answered":1,"right":0,"hinted":1,"partial":1,"wrong":0,"dontKnow":0,"rate":0.6}"#);
 	}
 }

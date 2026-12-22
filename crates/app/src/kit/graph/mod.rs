@@ -234,6 +234,7 @@ mod tests {
 				answers: Vec::new(),
 				right: usize::from(phase),
 				hinted: 0,
+				partial: 0,
 				answered: 4,
 				rate: None,
 				latest: Some(crate::records::space_study::Outcome::Right),

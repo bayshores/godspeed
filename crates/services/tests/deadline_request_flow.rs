@@ -103,6 +103,56 @@ async fn a_request_that_links_files_ends_quietly_and_one_that_changes_nothing_sa
 	assert_eq!(stringify(&view["failed"]), r#"{"kind":"about","said":"They don't say what the midterm is like."}"#);
 }
 
+/// The first interview's guide is asked for, and the second's while that runs. The files are written
+/// as space info, so no facts are made from them.
+#[tokio::test]
+async fn a_second_interview_s_study_guide_never_replaces_the_first_one_s() {
+	let f = Fixture::new();
+	let spaces = &f.app.stores.spaces;
+	let space_id = spaces.create_space(&json!({ "name": "Backend jobs" })).unwrap()["id"].as_str().unwrap().to_owned();
+	let interview = |name: &str| add_space_deadline(&f.app, &space_id, &json!({ "kind": "interview", "name": name, "date": "2099-03-02" })).unwrap()["id"].as_str().unwrap().to_owned();
+	let asked = |deadline_id: &str| {
+		let sent = f.agent.sent();
+		let mut texts = sent.iter().rev().filter(|m| m["type"].as_str() == Some("send")).map(|m| m["content"][0]["text"].str_or_empty().to_owned());
+		texts.find(|text| text.contains(deadline_id)).expect("the agent was asked")
+	};
+	let (phone, onsite, last) = (interview("Phone screen"), interview("Onsite: day 1"), interview("Final round"));
+	for name in ["Study guide.md", "Onsite- day 1 study guide.md"] {
+		let write = call("add_space_file", json!({ "space_id": space_id, "name": name, "text": format!("What {name} says."), "kind": "info" }));
+		f.agent.push(vec![FakeStep::Calls(vec![write]), says("Wrote it.")]);
+	}
+	for deadline in [&phone, &onsite] {
+		request_deadline(&f.app, &space_id, deadline, RequestKind::Guide).unwrap();
+	}
+	for deadline in [&phone, &onsite] {
+		ended(&f.app, &space_id, deadline).await;
+	}
+	assert!(asked(&phone).contains("add_space_file as \"Study guide.md\""));
+	assert!(asked(&onsite).contains("add_space_file as \"Onsite- day 1 study guide.md\""), "the first one's name was promised");
+
+	let files = spaces.get_space(&space_id).unwrap()["files"].items().to_vec();
+	assert_eq!(files.len(), 2);
+	for (deadline, name) in [(&phone, "Study guide.md"), (&onsite, "Onsite- day 1 study guide.md")] {
+		let file = files.iter().find(|file| file["name"].as_str() == Some(name)).expect("the tool took the name");
+		spaces.update_deadline(&space_id, deadline, &json!({ "fileIds": [file["id"]] })).unwrap();
+	}
+	for (deadline, name) in [(&phone, "Study guide.md"), (&last, "Final round study guide.md")] {
+		f.agent.push(vec![says("Nothing to add.")]);
+		request_deadline(&f.app, &space_id, deadline, RequestKind::Guide).unwrap();
+		ended(&f.app, &space_id, deadline).await;
+		assert!(asked(deadline).contains(&format!("add_space_file as \"{name}\"")), "an interview's own guide is written again, another's is not");
+	}
+
+	let write = call("add_space_file", json!({ "space_id": space_id, "name": "What it's like.md", "text": "Two coding rounds.", "kind": "info" }));
+	f.agent.push(vec![FakeStep::Calls(vec![write]), says("Wrote it.")]);
+	for (deadline, name) in [(&phone, "What it's like.md"), (&last, "Final round what it's like.md")] {
+		f.agent.push(vec![says("Nothing to add.")]);
+		request_deadline(&f.app, &space_id, deadline, RequestKind::About).unwrap();
+		ended(&f.app, &space_id, deadline).await;
+		assert!(asked(deadline).contains(&format!("add_space_file as \"{name}\"")), "one interview's What it's like never replaces another's");
+	}
+}
+
 #[tokio::test]
 async fn a_check_adds_and_links_in_one_run_and_undo_puts_both_back() {
 	let f = Fixture::new();

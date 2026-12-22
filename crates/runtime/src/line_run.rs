@@ -7,17 +7,12 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gs_base::clock;
 use parking_lot::Mutex;
-use tokio::io::{AsyncRead, AsyncReadExt};
 
+use crate::outputs::{drain, until_ended};
 use crate::own_runs::OwnRuns;
 use crate::process::{AgentProcess, Launch};
 use crate::session::Runtime;
-
-/// How long a line that ended is still read from: what it left running outside its own group
-/// may hold its outputs open for good.
-const LINGER_MS: i64 = 1000;
 
 /// How a line's run ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,14 +61,6 @@ impl Tail {
 	}
 }
 
-async fn drain(mut pipe: impl AsyncRead + Unpin, tail: &Mutex<Tail>) {
-	let mut chunk = vec![0u8; 16 * 1024];
-	// A pipe that breaks has given what it had.
-	while let Ok(read @ 1..) = pipe.read(&mut chunk).await {
-		tail.lock().push(&chunk[..read]);
-	}
-}
-
 impl Runtime {
 	/// Runs `line` from `folder` with the environment the agent gets (the learner's terminal
 	/// PATH), for at most `limit_ms`, and keeps the last `keep` bytes it printed. The line is on
@@ -84,7 +71,7 @@ impl Runtime {
 			// A stand-in agent has no environment of its own.
 			None => std::env::vars_os().collect(),
 		};
-		let ((mut process, stdout, stderr), listed) = runs.start(None, || {
+		let ((process, stdout, stderr), listed) = runs.start(None, || {
 			let started = AgentProcess::start_reading(&Launch::shell(line), &vars, Some(folder))?;
 			let leader = started.0.id();
 			Ok((started, leader))
@@ -92,31 +79,15 @@ impl Runtime {
 		let tail = Mutex::new(Tail { bytes: Vec::new(), keep, cut: false });
 		let began = Instant::now();
 		let ended = async move {
-			let status = process.status().await;
-			// What the line started may still hold its outputs open: it ends with the line.
-			drop(process);
+			let status = process.run_to_end().await;
 			drop(listed);
 			status
 		};
-		let status = {
-			let mut read = std::pin::pin!(async {
-				tokio::join!(drain(stdout, &tail), drain(stderr, &tail));
-			});
-			// Past the limit the run is dropped, which ends the line and all it started.
-			let status = clock::within(limit_ms, async {
-				let mut ended = std::pin::pin!(ended);
-				tokio::select! {
-					status = &mut ended => (status, false),
-					() = &mut read => (ended.await, true),
-				}
-			})
-			.await;
-			// Outside the limit: a line that ended in time did not time out.
-			if matches!(status, Some((_, false))) {
-				clock::within(LINGER_MS, &mut read).await;
-			}
-			status.map(|(status, _)| status)
+		let read = async {
+			tokio::join!(drain(stdout, |chunk| tail.lock().push(chunk)), drain(stderr, |chunk| tail.lock().push(chunk)));
 		};
+		// Past the limit the run is dropped, which ends the line and all it started.
+		let status = until_ended(limit_ms, ended, read).await;
 		let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
 		let output = tail.into_inner().text();
 		Ok(match status {

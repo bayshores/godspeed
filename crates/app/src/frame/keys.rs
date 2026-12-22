@@ -418,8 +418,8 @@ impl Frame {
 			window.focus(&self.focus, cx);
 			return;
 		}
-		if self.in_lesson() && self.lesson.read(cx).is_steering_approval() {
-			self.lesson.update(cx, |lesson, cx| lesson.close_approval_steer(window, cx));
+		if self.in_lesson() && let Some(card) = self.lesson.read(cx).steer_on_top(window, cx) {
+			self.lesson.update(cx, |lesson, cx| lesson.close_approval_steer(&card, window, cx));
 			return;
 		}
 		if self.in_graph() {

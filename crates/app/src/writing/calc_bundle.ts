@@ -43,14 +43,19 @@ const UNFINISHED = /"(D|Integrate|Limit|Sum|Product|Error|Derivative)"/;
 function calculate(ce: ComputeEngine, calc: Calculation): CalcAnswer | null {
 	const values: Record<string, Expr> = {};
 	for (const def of calc.defs) {
-		const value = substitute(ce.parse(def.latex), values).evaluate();
+		const value = substitute(read(ce, def.latex), values).evaluate();
 		if (value.isValid && value.unknowns.length === 0) values[def.name] = value;
 		else delete values[def.name];
 	}
-	const input = ce.parse(calc.latex);
+	const input = read(ce, calc.latex);
 	if (!input.isValid) return null;
 	const expr = substitute(input, values);
 	return calc.kind === "solve" ? solve(expr, calc.variable) : value(ce, expr, calc.latex);
+}
+
+/** Reads LaTeX. The engine takes digits in brackets after a decimal for repeating ones (2.5(4) = 2.5444…), where a learner multiplies. */
+function read(ce: ComputeEngine, latex: string): Expr {
+	return ce.parse(latex.replace(/(\d\.[\d\s]*|\.\d[\d\s]*)((?:\\left\s*)?\()/g, "$1\\cdot $2"));
 }
 
 function substitute(expr: Expr, values: Record<string, Expr>): Expr {
@@ -83,6 +88,8 @@ function numberAnswer(result: Expr): CalcAnswer | null {
 	if (result.isInteger) {
 		const digits = tidy(result.toLatex(LATEX));
 		if (/^-?\d+$/.test(digits) && digits.replace("-", "").length <= MAX_INTEGER_DIGITS) return { latex: digits, plain: digits };
+		// A decimal that came out whole (2.5*4), which the engine writes as "10.0".
+		if (Number.isSafeInteger(re)) return { latex: String(re), plain: String(re) };
 		return { latex: `\\approx ${decimal(re).latex}`, plain: null };
 	}
 	if (isDecimal(result)) return decimal(re);
@@ -113,9 +120,9 @@ function tidy(latex: string): string {
 	return latex.replaceAll("\\exponentialE", "e").replaceAll("\\imaginaryI", "i").replaceAll("\\,", "").trim();
 }
 
-/** The same characters in another order (spacing and \cdot aside). */
+/** The same numbers and signs in another order (spacing and \cdot aside). Numbers count whole, since 21*6 has the digits of 126. */
 function sameUpToOrder(a: string, b: string): boolean {
-	const norm = (s: string) => [...s.replace(/\\cdot|\\left|\\right|[\s{}]/g, "")].sort().join("");
+	const norm = (s: string) => (s.replace(/\s/g, "").replace(/\\cdot|\\left|\\right|[{}]/g, " ").match(/\d+(?:\.\d+)?|[^\s\d]/g) ?? []).sort().join(" ");
 	return norm(a) === norm(b);
 }
 

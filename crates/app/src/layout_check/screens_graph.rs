@@ -44,6 +44,7 @@ pub(super) fn fact(id: &str, topic: &str, name: &str, stmt: &str, born: &str, in
 		answers,
 		right,
 		hinted,
+		partial: 0,
 		answered,
 		rate,
 		latest,
@@ -83,11 +84,11 @@ pub(super) fn populated_graph_fixture() -> GraphData {
 		fact("f_clt", "t_clt", "Central limit theorem", "Normalized sums of i.i.d. finite-variance variables converge to $\\mathcal{N}(0, 1)$.", "src_ch4", false, vec![]),
 	];
 	let topics = vec![
-		GraphTopicRecord { id: "t_basics".into(), name: "Probability Basics".into(), members: vec!["f_sample".into(), "f_axioms".into(), "f_union".into(), "f_indep".into()], ungrouped: false, column: 0, status: TopicStatus::Strong, rate: Some(0.95), right: 5, hinted: 0, answered: 5, sure_misses: 0 },
-		GraphTopicRecord { id: "t_bayes".into(), name: "Conditional & Bayes".into(), members: vec!["f_cond".into(), "f_total".into(), "f_bayes".into(), "f_prior".into()], ungrouped: false, column: 1, status: TopicStatus::Shaky, rate: Some(0.67), right: 6, hinted: 1, answered: 9, sure_misses: 2 },
-		GraphTopicRecord { id: "t_rv".into(), name: "Random Variables".into(), members: vec!["f_pmf".into(), "f_cdf".into(), "f_pdf".into()], ungrouped: false, column: 1, status: TopicStatus::Shaky, rate: Some(0.75), right: 1, hinted: 1, answered: 2, sure_misses: 0 },
-		GraphTopicRecord { id: "t_exp".into(), name: "Expectation & Variance".into(), members: vec!["f_exp".into(), "f_var".into(), "f_cov".into()], ungrouped: false, column: 2, status: TopicStatus::Shaky, rate: Some(0.75), right: 3, hinted: 0, answered: 4, sure_misses: 1 },
-		GraphTopicRecord { id: "t_clt".into(), name: "Limit Theorems".into(), members: vec!["f_lln".into(), "f_clt".into()], ungrouped: false, column: 3, status: TopicStatus::Untested, rate: None, right: 0, hinted: 0, answered: 0, sure_misses: 0 },
+		GraphTopicRecord { id: "t_basics".into(), name: "Probability Basics".into(), members: vec!["f_sample".into(), "f_axioms".into(), "f_union".into(), "f_indep".into()], ungrouped: false, column: 0, status: TopicStatus::Strong, rate: Some(0.95), right: 5, hinted: 0, partial: 0, answered: 5, sure_misses: 0 },
+		GraphTopicRecord { id: "t_bayes".into(), name: "Conditional & Bayes".into(), members: vec!["f_cond".into(), "f_total".into(), "f_bayes".into(), "f_prior".into()], ungrouped: false, column: 1, status: TopicStatus::Shaky, rate: Some(0.67), right: 6, hinted: 1, partial: 0, answered: 9, sure_misses: 2 },
+		GraphTopicRecord { id: "t_rv".into(), name: "Random Variables".into(), members: vec!["f_pmf".into(), "f_cdf".into(), "f_pdf".into()], ungrouped: false, column: 1, status: TopicStatus::Shaky, rate: Some(0.75), right: 1, hinted: 1, partial: 0, answered: 2, sure_misses: 0 },
+		GraphTopicRecord { id: "t_exp".into(), name: "Expectation & Variance".into(), members: vec!["f_exp".into(), "f_var".into(), "f_cov".into()], ungrouped: false, column: 2, status: TopicStatus::Shaky, rate: Some(0.75), right: 3, hinted: 0, partial: 0, answered: 4, sure_misses: 1 },
+		GraphTopicRecord { id: "t_clt".into(), name: "Limit Theorems".into(), members: vec!["f_lln".into(), "f_clt".into()], ungrouped: false, column: 3, status: TopicStatus::Untested, rate: None, right: 0, hinted: 0, partial: 0, answered: 0, sure_misses: 0 },
 	];
 	let topic_links = vec![
 		GraphTopicLink { from: "t_basics".into(), to: "t_bayes".into(), weight: 3 },
@@ -571,6 +572,7 @@ pub(super) fn large_space_graph_fixture() -> GraphData {
 			rate,
 			right,
 			hinted: 0,
+			partial: 0,
 			answered,
 			sure_misses: 0,
 		});
@@ -1118,6 +1120,7 @@ fn calc_sketched_path() -> crate::records::space_study::Path {
 		rate: None,
 		right: 0,
 		hinted: 0,
+		partial: 0,
 		answered: 0,
 		after: after.iter().map(|s| (*s).to_owned().into()).collect(),
 		graph_topic: None,
@@ -1310,8 +1313,8 @@ fn mixed_sketched_path_keeps_real_facts_and_empty_space_stays_empty() {
 		fact("f_taylor", "t_extra_taylor", "Taylor polynomial", "Local polynomial approximation from derivatives.", "chat_calc", true, vec![ans(Outcome::Hinted, Some(now), Some(3))]),
 	];
 	let real_topics = vec![
-		GraphTopicRecord { id: "t_lim_real".into(), name: "Limits and limit laws".into(), members: vec!["f_eps".into(), "f_squeeze".into()], ungrouped: false, column: 0, status: TopicStatus::Strong, rate: Some(0.9), right: 2, hinted: 0, answered: 2, sure_misses: 0 },
-		GraphTopicRecord { id: "t_extra_taylor".into(), name: "Taylor Series".into(), members: vec!["f_taylor".into()], ungrouped: false, column: 1, status: TopicStatus::Shaky, rate: Some(0.5), right: 0, hinted: 1, answered: 1, sure_misses: 0 },
+		GraphTopicRecord { id: "t_lim_real".into(), name: "Limits and limit laws".into(), members: vec!["f_eps".into(), "f_squeeze".into()], ungrouped: false, column: 0, status: TopicStatus::Strong, rate: Some(0.9), right: 2, hinted: 0, partial: 0, answered: 2, sure_misses: 0 },
+		GraphTopicRecord { id: "t_extra_taylor".into(), name: "Taylor Series".into(), members: vec!["f_taylor".into()], ungrouped: false, column: 1, status: TopicStatus::Shaky, rate: Some(0.5), right: 0, hinted: 1, partial: 0, answered: 1, sure_misses: 0 },
 	];
 	let merged = crate::derive::space_sky::graph_topics(
 		Some(&mixed_path),

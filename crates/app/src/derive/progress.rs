@@ -66,10 +66,12 @@ pub(crate) fn last_worked_words(at: &str, now_ms: i64) -> Option<String> {
 	})
 }
 
-/// "3 of 4 right", and the problems solved with hints apart: "2 of 4 right, 1 solved with hints".
+/// "3 of 4 right", and apart the problems solved with hints and the answers graded partly right:
+/// "2 of 5 right, 1 solved with hints, 1 partly right".
 pub(crate) fn right_words(tally: Tally) -> String {
-	let hinted = if tally.hinted > 0 { format!(", {} solved with hints", tally.hinted) } else { String::new() };
-	format!("{} of {} right{hinted}", tally.right, tally.answered)
+	let part = |count: usize, words: &str| if count > 0 { format!(", {count} {words}") } else { String::new() };
+	let hinted = part(tally.hinted.saturating_sub(tally.partial), "solved with hints");
+	format!("{} of {} right{hinted}{}", tally.right, tally.answered, part(tally.partial, "partly right"))
 }
 
 #[cfg(test)]
@@ -119,8 +121,11 @@ mod tests {
 	}
 
 	#[test]
-	fn right_words_reports_hinted_count() {
+	fn right_words_tells_hints_and_partly_right_apart() {
 		let tally = |outcomes: &[&str]| Tally::of(&outcomes.iter().map(|outcome| json!({ "outcome": *outcome })).collect::<Vec<_>>());
 		assert_eq!(right_words(tally(&["right", "hinted", "wrong", "dontKnow"])), "1 of 4 right, 1 solved with hints");
+		let partial = json!({ "outcome": "hinted", "partial": true });
+		assert_eq!(right_words(Tally::of([&partial])), "0 of 1 right, 1 partly right");
+		assert_eq!(right_words(Tally::of([&json!({ "outcome": "hinted" }), &partial])), "0 of 2 right, 1 solved with hints, 1 partly right");
 	}
 }

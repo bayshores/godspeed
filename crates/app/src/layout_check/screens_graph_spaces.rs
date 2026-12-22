@@ -35,7 +35,7 @@ const SPACE_ID: &str = "spc_prob";
 const LOOSE: &str = "ungrouped";
 
 fn topic(id: &str, name: &str, members: &[&str], column: i32) -> GraphTopicRecord {
-	GraphTopicRecord { id: id.into(), name: name.into(), members: members.iter().map(|m| (*m).into()).collect(), ungrouped: id == LOOSE, column, status: TopicStatus::Untested, rate: None, right: 0, hinted: 0, answered: 0, sure_misses: 0 }
+	GraphTopicRecord { id: id.into(), name: name.into(), members: members.iter().map(|m| (*m).into()).collect(), ungrouped: id == LOOSE, column, status: TopicStatus::Untested, rate: None, right: 0, hinted: 0, partial: 0, answered: 0, sure_misses: 0 }
 }
 
 /// A small graph of the space `scope` whose topics are `(id, name, facts)`.

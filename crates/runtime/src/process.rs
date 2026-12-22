@@ -11,9 +11,11 @@ use std::sync::Arc;
 use gs_base::child_env::{self, HOMEBREW_BIN_DIRS, find_in, hide_window, login_shell, program_vars};
 use gs_base::{clock, tasks};
 use gs_core::spaces::agent_folder::FolderAgent;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
+
+use crate::outputs::{drain, until_ended};
 
 /// What the learner reads when a program godspeed starts is not on this computer.
 const NO_CODEX: &str = "godspeed couldn't find Codex on this computer.";
@@ -357,29 +359,19 @@ impl AgentEnv {
 }
 
 /// Runs `launch` in its own process group / Windows job object, drains stdout and stderr
-/// concurrently, and returns exit status plus stdout within `ms`. Timeout or drop kills the whole
-/// process tree.
+/// concurrently, and returns exit status plus stdout within `ms`. Its end, a timeout or a drop kills
+/// the whole process tree, so a program it left running does not hold up the answer.
 async fn collect_output(launch: &Launch, vars: &[(OsString, OsString)], ms: i64) -> Option<Result<(std::process::ExitStatus, String), String>> {
-	let (mut process, mut stdout, mut stderr) = match AgentProcess::start_reading(launch, vars, None) {
+	let (process, stdout, stderr) = match AgentProcess::start_reading(launch, vars, None) {
 		Ok(started) => started,
 		Err(err) => return Some(Err(err)),
 	};
-	let reading = async {
-		let mut out = Vec::new();
-		let mut sink = tokio::io::sink();
-		let read_out = stdout.read_to_end(&mut out);
-		let drain_err = tokio::io::copy(&mut stderr, &mut sink);
-		let (out_res, err_res, status_res) = tokio::join!(read_out, drain_err, process.status());
-		out_res.map_err(|e| e.to_string())?;
-		err_res.map_err(|e| e.to_string())?;
-		let status = status_res?;
-		Ok((status, String::from_utf8_lossy(&out).into_owned()))
+	let mut out = Vec::new();
+	let read = async {
+		tokio::join!(drain(stdout, |chunk| out.extend_from_slice(chunk)), drain(stderr, |_| ()));
 	};
-	let outcome = clock::within(ms, reading).await;
-	if outcome.is_none() {
-		drop(process);
-	}
-	outcome
+	let status = until_ended(ms, process.run_to_end(), read).await?;
+	Some(status.map(|status| (status, String::from_utf8_lossy(&out).into_owned())))
 }
 
 /// What a program prints with `args`, along with its exit status, within `ms`. Its input is closed.
@@ -518,6 +510,12 @@ impl AgentProcess {
 	pub async fn status(&mut self) -> Result<std::process::ExitStatus, String> {
 		self.child.wait().await.map_err(|err| format!("its end could not be read: {err}"))
 	}
+
+	/// Waits for the program to end, then ends what it left running, which may still hold its
+	/// outputs open.
+	pub(crate) async fn run_to_end(mut self) -> Result<std::process::ExitStatus, String> {
+		self.status().await
+	}
 }
 
 impl Drop for AgentProcess {
@@ -605,6 +603,18 @@ mod tests {
 
 	fn vars(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
 		pairs.iter().map(|(key, value)| (OsString::from(key), OsString::from(value))).collect()
+	}
+
+	/// Whether the process `pid` ends within 5 seconds.
+	#[cfg(unix)]
+	async fn ends(pid: i32) -> bool {
+		let pid = rustix::process::Pid::from_raw(pid).unwrap();
+		let gone = async {
+			while rustix::process::test_kill_process(pid).is_ok() {
+				clock::sleep(20).await;
+			}
+		};
+		clock::within(5_000, gone).await.is_some()
 	}
 
 	#[test]
@@ -718,15 +728,9 @@ mod tests {
 		let launch = Launch { program: "/bin/sh".into(), args: vec!["-c".into(), "sleep 30 & echo $!; wait".into()] };
 		let (process, _stdin, stdout) = AgentProcess::start("test sleeper", &launch, &vars(&[("PATH", "/usr/bin:/bin")])).unwrap();
 		let child = BufReader::new(stdout).lines().next_line().await.unwrap().unwrap().parse::<i32>().unwrap();
-		let alive = |pid: i32| rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap()).is_ok();
-		assert!(alive(child));
+		assert!(rustix::process::test_kill_process(rustix::process::Pid::from_raw(child).unwrap()).is_ok());
 		drop(process);
-		let gone = clock::within(5_000, async {
-			while alive(child) {
-				clock::sleep(20).await;
-			}
-		});
-		assert!(gone.await.is_some(), "the shell's own child ended with it");
+		assert!(ends(child).await, "the shell's own child ended with it");
 	}
 
 	#[test]
@@ -825,13 +829,21 @@ mod tests {
 		assert!(err.contains("took too long"), "{err}");
 		let pid = std::fs::read_to_string(&pid_file).unwrap().trim().parse::<i32>().unwrap();
 		let _ = std::fs::remove_file(&pid_file);
-		let alive = |p: i32| rustix::process::test_kill_process(rustix::process::Pid::from_raw(p).unwrap()).is_ok();
-		let gone = clock::within(5_000, async {
-			while alive(pid) {
-				clock::sleep(20).await;
-			}
-		});
-		assert!(gone.await.is_some(), "grandchild {pid} should be killed on probe timeout");
+		assert!(ends(pid).await, "grandchild {pid} should be killed on probe timeout");
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_program_the_profile_leaves_running_does_not_lose_the_login_shells_path() {
+		let shell = crate::stand_ins::Programs::new("profile-job");
+		let dir = shell.0.display().to_string();
+		// It is started as `sh -l -i -c <what prints the PATH>`. The sleep holds the shell's output open.
+		let shell = shell.add("sh", &format!("sleep 30 &\necho $! > '{dir}/left'\nPATH=/first/bin\nexport PATH\nexec /bin/sh -c \"$4\"\n"));
+		let env = AgentEnv::asking(vars(&[("SHELL", &format!("{dir}/sh")), ("PATH", "/usr/bin:/bin"), ("HOME", &dir)]));
+		let path = env_value(&env.vars().await, "PATH").unwrap();
+		assert!(env.is_ready().await && path.starts_with("/first/bin:"), "the shell's answer was thrown away: {path}");
+		let left = std::fs::read_to_string(shell.0.join("left")).unwrap().trim().parse().unwrap();
+		assert!(ends(left).await, "the program the profile started ({left}) outlived the look at the PATH");
 	}
 
 	#[test]

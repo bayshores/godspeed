@@ -741,6 +741,7 @@ mod tests {
 			assert_eq!(drawn_math(prices), Vec::<String>::new(), "{prices}");
 		}
 		assert_eq!(drawn_math("It costs $4 and $x$ more, $2y$ in all"), ["2y", "x"]);
+		assert_eq!(drawn_math("The fixed cost is $500 ($F$) and each unit costs $20 ($v$)."), ["v", "F"]);
 		for unchanged in ["It costs $5.", "$2x$ and $x$", "`$4` and $x$"] {
 			assert_eq!(transform_math_delimiters(unchanged), unchanged);
 		}

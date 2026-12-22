@@ -33,7 +33,7 @@ use super::space_actions::Mark;
 use crate::App;
 use crate::app::agent_actions::record_check_undo;
 use crate::app::settings_record::teacher_name;
-use crate::graph::study_start::path_for;
+use crate::graph::study_start::{path_for, path_lessons};
 use crate::jobs::job_agent::job_agent;
 use crate::outcome::{Outcome, Stop, refuse};
 use crate::turns::homework::has_homework_lesson;
@@ -150,7 +150,10 @@ impl CheckWrites {
 					change.after = d.clone();
 					change.list_on = change.list_on.take().or(list_on);
 				}
-				_ => copies.deadlines.push((id.to_owned(), DeadlineChange { before: was.cloned(), after: d.clone(), list_on })),
+				_ => {
+					let waiting = before.get("waitingDeadline").filter(|w| w["id"].as_str() == Some(id)).cloned();
+					copies.deadlines.push((id.to_owned(), DeadlineChange { before: was.cloned(), after: d.clone(), list_on, waiting }));
+				}
 			}
 		}
 		for key in CHECK_FIELDS {
@@ -209,7 +212,7 @@ pub(crate) fn detect_pending_in(app: &Arc<App>, spaces: &[Json], now: i64) -> Ha
 	let (busy, checking) = {
 		let running = app.spaces.requests.running.lock();
 		skip.extend(running.deadlines.keys().cloned());
-		let busy: HashSet<String> = running.deadlines.values().map(|(_, space)| space.clone()).collect();
+		let busy: HashSet<String> = running.deadlines.values().map(|request| request.space_id.clone()).collect();
 		(busy, running.checking.clone())
 	};
 	let cooling = app.spaces.checks.cooling.lock().clone();
@@ -290,7 +293,7 @@ fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) -> bool {
 	{
 		let mut running = app.spaces.requests.running.lock();
 		// Two approvals that arrive together both get here.
-		if running.checking.is_some() || running.deadlines.values().any(|(_, s)| *s == space_id) {
+		if running.checking.is_some() || running.deadlines.values().any(|request| request.space_id == space_id) {
 			return false;
 		}
 		running.checking = Some(space_id.clone());
@@ -371,7 +374,8 @@ fn has_work(app: &App, space_id: &str, deadline_id: &str, change: &DeadlineChang
 /// Undoes a check's changes that are still as it left them: a deadline it added is removed, any
 /// other goes back to its copy from before. `{ undone, changedSince, inUse }`: how many went
 /// back, the names of deadlines (or keys of fields) the learner changed since or between two of the
-/// check's writes, and the names of deadlines kept for the learner's work on them (`has_work`). A
+/// check's writes, and the names of deadlines kept for the learner's work on them (`has_work`), with
+/// "path" when a lesson already teaches a topic the check added, which would lose its place. A
 /// run is undone once, and the activity log lists it as the learner's. One whose saves failed can be
 /// undone again, which goes on where it stopped.
 pub fn undo_check(app: &Arc<App>, space_id: &str, run_id: &str) -> Outcome<Json> {
@@ -389,6 +393,12 @@ pub fn undo_check(app: &Arc<App>, space_id: &str, run_id: &str) -> Outcome<Json>
 		app.spaces.checks.keep(run);
 	}
 	answer
+}
+
+/// The ids of the topics `after`'s path has and `before`'s lacks.
+fn new_topics<'a>(before: &Json, after: &'a Json) -> Vec<&'a str> {
+	let had = |id: &str| before["topics"].items().iter().any(|t| t["id"].as_str() == Some(id));
+	after["topics"].items().iter().filter_map(|t| t["id"].as_str()).filter(|id| !had(id)).collect()
 }
 
 /// `undo_check` for a run taken out of the list, under its space's lock.
@@ -412,7 +422,7 @@ fn undo_run(app: &Arc<App>, run: &mut CheckRun) -> Outcome<Json> {
 			in_use.push(name);
 			continue;
 		}
-		if app.stores.spaces.restore_deadline(space_id, id, &change.after, change.before.as_ref(), change.list_on.as_deref())? {
+		if app.stores.spaces.restore_deadline(space_id, id, &change.after, change.before.as_ref(), change.list_on.as_deref(), change.waiting.as_ref())? {
 			run.put_back.push(id.clone());
 		} else {
 			changed_since.push(name);
@@ -425,6 +435,11 @@ fn undo_run(app: &Arc<App>, run: &mut CheckRun) -> Outcome<Json> {
 		let now = app.stores.spaces.get_space(space_id).map(|s| s[*key].clone());
 		if edited || now.as_ref() != Some(after) {
 			changed_since.push((*key).to_owned());
+			continue;
+		}
+		let added = if *key == "path" { new_topics(before, after) } else { Vec::new() };
+		if !added.is_empty() && !path_lessons(app, space_id, &added).is_empty() {
+			in_use.push((*key).to_owned());
 			continue;
 		}
 		let mut patch = Obj::new();
@@ -457,13 +472,14 @@ impl Drop for CheckEnd {
 mod tests {
 	use gs_base::events::Event;
 	use gs_base::fsx;
-	use gs_core::spaces::deadline_requests::requested_deadline;
+	use gs_core::spaces::deadline_requests::{RequestKind, requested_deadline};
 	use gs_core::spaces::problem_list::{ListOwner, problems_of};
 	use gs_core::spaces::space_tools::ToolOutcome;
 	use gs_runtime::Usage;
 	use gs_runtime::fake::{FakeAgent, FakeStep};
 	use tokio::sync::mpsc::UnboundedReceiver;
 
+	use super::super::deadline_requests::PageRequest;
 	use super::*;
 	use crate::app::agent_actions::recent_agent_actions;
 	use crate::app::agents::use_runtime;
@@ -528,7 +544,8 @@ mod tests {
 		let (space_id, exam) = space_with_exam(&app);
 		let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 		runtime.block_on(async {
-			app.spaces.requests.running.lock().deadlines.insert("ddl_other".to_owned(), (gs_core::spaces::deadline_requests::RequestKind::Guide, space_id.clone()));
+			let request = PageRequest { kind: RequestKind::Coverage, space_id: space_id.clone(), file_name: None };
+			app.spaces.requests.running.lock().deadlines.insert("ddl_other".to_owned(), request);
 			check_spaces(&app, clock::now_ms());
 			assert!(app.spaces.checks.pending.lock().is_empty(), "a page request runs on the space");
 			app.spaces.requests.running.lock().deadlines.clear();
@@ -844,6 +861,66 @@ mod tests {
 		assert_eq!(undo_check(&app, &space_id, checked.payload["run"].str_or_empty()).unwrap()["undone"], json!(2));
 		let back = app.stores.spaces.get_space(&space_id).unwrap();
 		assert_eq!((back["path"]["topics"].items().len(), back["description"].clone()), (3, json!("")));
+	}
+
+	#[tokio::test]
+	async fn undo_keeps_a_grown_path_once_a_lesson_teaches_a_topic_it_added() {
+		let root = scratch_dir("space-checks-path-studied");
+		let app = test_app(&root);
+		let topics = |count: usize| (0..count).map(|i| json!({ "name": format!("Topic {i}"), "covers": "c" })).collect::<Vec<_>>();
+		let start = json!({ "goal": "backend developer", "topics": [{ "id": "pth_0", "name": "Topic 0", "covers": "c" }] });
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Backend", "path": start })).unwrap()["id"].str_or_empty().to_owned();
+		let lesson_on = |topic: &str| {
+			let lesson = app.stores.chats.create_chat("Study", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+			app.stores.chats.save_tree(&lesson, &json!({ "nodes": [{ "id": topic, "title": "Topic" }], "edges": [] })).unwrap();
+		};
+		lesson_on("pth_0");
+		for (studied, answer, left) in [(false, json!({ "undone": 2, "changedSince": [], "inUse": [] }), 1), (true, json!({ "undone": 1, "changedSince": [], "inUse": ["path"] }), 3)] {
+			let (writes, actions) = check_run(&app, &space_id);
+			let went = actions("update_space", json!({ "space_id": space_id, "path": { "goal": "backend developer", "topics": topics(3) }, "description": "From roadmap.sh" })).await;
+			assert!(matches!(went, ToolOutcome::Ok { .. }));
+			let run = kept_run(&app, &space_id, &writes);
+			if studied {
+				lesson_on(app.stores.spaces.get_space(&space_id).unwrap()["path"]["topics"][2]["id"].str_or_empty());
+			}
+			assert_eq!(undo_check(&app, &space_id, &run).unwrap(), answer, "a lesson on a topic from before the check does not count");
+			let space = app.stores.spaces.get_space(&space_id).unwrap();
+			assert_eq!((space["path"]["topics"].items().len(), space["description"].str_or_empty()), (left, ""), "the description goes back either way");
+		}
+	}
+
+	#[tokio::test]
+	async fn undo_leaves_an_old_preps_interview_waiting_for_its_date_again() {
+		let root = scratch_dir("space-checks-waiting");
+		let app = test_app(&root);
+		let (space_id, _) = space_with_exam(&app);
+		let waiting = json!({ "id": "ddl_0a1b2c3d4e5f", "name": "Larkspur loop", "aboutFileId": "f1", "fileIds": ["f1"] });
+		app.stores.spaces.rewrite_space(&space_id, |r| {
+			let mut next = r.clone();
+			next.try_set("waitingDeadline", waiting.clone()).unwrap();
+			next
+		}).unwrap();
+		let before = app.stores.spaces.get_space(&space_id).unwrap();
+		for edited in [false, true] {
+			let (writes, actions) = check_run(&app, &space_id);
+			let added = actions("add_space_deadline", json!({ "space_id": space_id, "deadlines": [{ "kind": "interview", "name": "Onsite", "date": "2099-01-20" }] })).await;
+			assert!(matches!(added, ToolOutcome::Ok { .. }));
+			actions("update_space_deadline", json!({ "space_id": space_id, "deadline_id": "ddl_0a1b2c3d4e5f", "time": "14:00" })).await;
+			assert!(app.stores.spaces.get_space(&space_id).unwrap().get("waitingDeadline").is_none(), "the interview took its place");
+			let run = kept_run(&app, &space_id, &writes);
+			if edited {
+				app.stores.spaces.update_deadline(&space_id, "ddl_0a1b2c3d4e5f", &json!({ "name": "Final round" })).unwrap();
+			}
+			let undone = undo_check(&app, &space_id, &run).unwrap();
+			let after = app.stores.spaces.get_space(&space_id).unwrap();
+			if edited {
+				assert_eq!(undone, json!({ "undone": 0, "changedSince": ["Onsite"], "inUse": [] }));
+				assert!(after.get("waitingDeadline").is_none(), "it still has its date");
+			} else {
+				assert_eq!(undone, json!({ "undone": 1, "changedSince": [], "inUse": [] }));
+				assert_eq!((&after["waitingDeadline"], &after["deadlines"]), (&waiting, &before["deadlines"]));
+			}
+		}
 	}
 
 	/// What the next check to end announces.

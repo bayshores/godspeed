@@ -351,8 +351,8 @@ fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLin
 			let taught_here = |fact: &str| taught_by.get(fact).is_some_and(|by| !by.is_disjoint(&sources));
 			let covered: Vec<&(&Json, TopicView)> = grouped.iter().filter(|(t, _)| t["members"].items().iter().filter_map(Json::as_str).any(taught_here)).collect();
 			let views: Vec<&TopicView> = covered.iter().map(|(_, v)| v).collect();
-			let mut weakest = views.clone();
-			weakest.sort_by(|a, b| a.rate.unwrap_or(0.0).partial_cmp(&b.rate.unwrap_or(0.0)).unwrap_or(Ordering::Equal).then_with(|| locale::compare(&a.name, &b.name)));
+			let mut weakest = covered.clone();
+			weakest.sort_by(|(_, a), (_, b)| a.rate.unwrap_or(0.0).partial_cmp(&b.rate.unwrap_or(0.0)).unwrap_or(Ordering::Equal).then_with(|| locale::compare(&a.name, &b.name)));
 			let deadline_id = d["id"].str_or_empty();
 			let rates = views.iter().map(|t| t.rate.unwrap_or(0.0)).fold(0.0, |sum, r| sum + r);
 
@@ -392,15 +392,7 @@ fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLin
 				"topics",
 				weakest
 					.iter()
-					.map(|t| {
-						let mut topic = gs_json::json!({ "id": t.id, "name": t.name, "rate": t.rate, "status": t.status.as_str() });
-						if finished_today.contains(t.id.as_str())
-							&& let Some(o) = topic.as_obj_mut()
-						{
-							o.insert("finishedToday", true);
-						}
-						topic
-					})
+					.map(|(topic, view)| deadline_topic(view, topic["members"].items(), taught_here, finished_today.contains(view.id.as_str())))
 					.collect::<Json>(),
 			);
 			if let Some(next) = continue_study_for(deadline_id, deadline_sessions) {
@@ -418,6 +410,25 @@ fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLin
 			Json::Obj(o)
 		})
 		.collect()
+}
+
+/// `{id, name, rate, status[, finishedToday: true][, taughtFacts]}` for one topic of a deadline.
+/// `taughtFacts` names the topic's facts that the deadline's files teach, in member order, and is
+/// left out when they teach every one.
+fn deadline_topic(view: &TopicView, members: &[Json], taught_here: impl Fn(&str) -> bool, finished_today: bool) -> Json {
+	let mut o = Obj::new();
+	o.insert("id", view.id.as_str());
+	o.insert("name", view.name.as_str());
+	o.insert("rate", view.rate);
+	o.insert("status", view.status.as_str());
+	if finished_today {
+		o.insert("finishedToday", true);
+	}
+	let taught: Vec<Json> = members.iter().filter(|id| id.as_str().is_some_and(&taught_here)).cloned().collect();
+	if taught.len() < members.len() {
+		o.insert("taughtFacts", taught);
+	}
+	Json::Obj(o)
 }
 
 #[cfg(test)]
@@ -750,5 +761,21 @@ mod tests {
 		}
 		assert_eq!(studied("another")["path"]["nextId"], json!("pth_git"));
 		assert_eq!(studied("another")["deadlines"][0]["topics"][0].get("finishedToday"), None);
+	}
+
+	#[test]
+	fn a_deadlines_topic_names_the_facts_its_files_teach_when_not_all_are() {
+		let fact = |id: &str, source: &str| json!({ "id": id, "name": id, "statement": id, "provenance": [{ "chatId": source, "messageId": "" }] });
+		let exam = |id: &str, files: Json| json!({ "id": id, "kind": "exam", "name": id, "date": "2026-11-20", "done": false, "fileIds": files });
+		let progress = derive_progress(&json!({
+			"spaceId": "spc_a", "today": "2026-11-16", "chains": [], "lessons": [],
+			"facts": [fact("f_1", "src_3"), fact("f_2", "src_7"), fact("f_3", "src_3"), fact("f_4", "src_7")],
+			"topics": { "topics": [{ "id": "tpc_trees", "name": "Trees", "members": ["f_1", "f_2", "f_3", "f_4"] }] },
+			"files": [{ "id": "file_3", "name": "Lecture 3.pdf", "sourceId": "src_3" }, { "id": "file_7", "name": "Lecture 7.pdf", "sourceId": "src_7" }],
+			"deadlines": [exam("second", json!(["file_7"])), exam("whole", json!(["file_3", "file_7"]))],
+		}));
+		let taught = |id: &str| progress["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(id)).unwrap()["topics"][0].get("taughtFacts").cloned();
+		assert_eq!(taught("second"), Some(json!(["f_2", "f_4"])));
+		assert_eq!(taught("whole"), None, "its files teach every fact of the topic");
 	}
 }

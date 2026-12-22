@@ -92,6 +92,7 @@ pub(crate) fn graph_topics(path: Option<&Path>, graph: TopicGraph) -> GraphTopic
 					answers: Vec::new(),
 					right: 0,
 					hinted: 0,
+					partial: 0,
 					answered: usize::from(topic.rate.is_some()),
 					rate: topic.rate,
 					latest: None,
@@ -100,16 +101,17 @@ pub(crate) fn graph_topics(path: Option<&Path>, graph: TopicGraph) -> GraphTopic
 				.collect();
 			(stars, true)
 		};
-		let (status, rate, right, hinted, answered, sure_misses) = match graph_topic.filter(|_| use_lent) {
+		let (status, rate, right, hinted, partial, answered, sure_misses) = match graph_topic.filter(|_| use_lent) {
 			Some(gt) => (
 				if topic.answered > 0 { topic.status } else { gt.status },
 				topic.rate.or(gt.rate),
 				topic.right.max(gt.right),
 				topic.hinted.max(gt.hinted),
+				topic.partial.max(gt.partial),
 				topic.answered.max(gt.answered),
 				gt.sure_misses,
 			),
-			None => (topic.status, topic.rate, topic.right, topic.hinted, topic.answered, 0),
+			None => (topic.status, topic.rate, topic.right, topic.hinted, topic.partial, topic.answered, 0),
 		};
 		sky.topics.push(GraphTopicRecord {
 			id: topic.id.clone(),
@@ -121,6 +123,7 @@ pub(crate) fn graph_topics(path: Option<&Path>, graph: TopicGraph) -> GraphTopic
 			rate,
 			right,
 			hinted,
+			partial,
 			answered,
 			sure_misses,
 		});
@@ -195,6 +198,7 @@ mod tests {
 				answers: Vec::new(),
 				right: 0,
 				hinted: 0,
+				partial: 0,
 				answered: 0,
 				rate: None,
 				latest: None,
@@ -211,6 +215,7 @@ mod tests {
 			rate: None,
 			right: 0,
 			hinted: 0,
+			partial: 0,
 			answered: 0,
 			sure_misses: 0,
 		};
@@ -242,6 +247,7 @@ mod tests {
 			rate,
 			right: 0,
 			hinted: 0,
+			partial: 0,
 			answered: usize::from(rate.is_some()),
 			after: after.iter().map(|on| (*on).to_owned().into()).collect(),
 			graph_topic: graph_topic.map(|id| id.to_owned().into()),

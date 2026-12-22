@@ -36,6 +36,7 @@ use crate::records::activity::ActivitySnapshot;
 use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::lesson::{BackgroundJob, LiveWork, WorkStep};
+use crate::records::lesson_approvals::ApprovalItem;
 use gs_core::session::turn_cause::TurnCause;
 
 #[test]
@@ -115,7 +116,7 @@ fn check_permission_steering_and_escape() {
 
 			click_in_sight(&mut cx, window, ctl("lesson", "instead"));
 			settle(&mut cx, window);
-			assert!(cx.update(|cx| page.read(cx).is_steering_approval()), "Instead… did not open steering field");
+			assert!(is_steering(&mut cx, window, &page), "Instead… did not open steering field");
 			cx.update_window(window, |_, window, cx| window.input("Use the textbook slides instead", cx)).unwrap();
 			settle(&mut cx, window);
 			if !reduce_motion && width == 1500. {
@@ -128,7 +129,7 @@ fn check_permission_steering_and_escape() {
 			let esc = Keystroke::parse("escape").unwrap();
 			cx.update_window(window, |_, window, cx| window.dispatch_keystroke(esc, cx)).unwrap();
 			settle(&mut cx, window);
-			assert!(!cx.update(|cx| page.read(cx).is_steering_approval()), "Esc did not close approval steering");
+			assert!(!is_steering(&mut cx, window, &page), "Esc did not close approval steering");
 			assert!(cx.update(|cx| page.read(cx).has_approval()), "Esc should keep the approval card open");
 
 			// Re-open, type and click Send -> clears card and records alternative step.
@@ -153,11 +154,16 @@ fn load_waiting_plan(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 	page
 }
 
-/// The words in the open box of the first waiting card.
-fn steering_words(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>) -> Option<String> {
+/// Whether Esc would close a waiting card's box.
+fn is_steering(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>) -> bool {
+	cx.update_window(window, |_, window, cx| page.read(cx).steer_on_top(window, cx).is_some()).unwrap()
+}
+
+/// The words in the open box of the waiting card at `at`.
+fn steering_words(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>, at: usize) -> Option<String> {
 	cx.update(|cx| {
 		let lesson = page.read(cx);
-		let card = lesson.work.as_ref()?.approvals.first()?;
+		let card = lesson.work.as_ref()?.approvals.get(at)?;
 		Some(lesson.approvals.steering_field(&card.id)?.read(cx).value().to_string())
 	})
 }
@@ -179,13 +185,13 @@ fn a_waiting_plan_keeps_its_choices_while_another_chat_shows() {
 		cx.update(|cx| page.update(cx, |page, cx| page.open_chat(id.into(), None, None, Vec::new(), &crate::view_state::ViewState::default(), cx)));
 	};
 	open(&mut cx, "chat_other");
-	assert!(cx.update(|cx| page.read(cx).approvals.steer.is_none()), "one chat's box is open in another");
+	assert!(cx.update(|cx| page.read(cx).approvals.steers.is_empty()), "one chat's box is open in another");
 	open(&mut cx, CHAT_ID);
-	assert!(!cx.update(|cx| page.read(cx).is_steering_approval()), "Esc would close a box whose card is not back yet");
+	assert!(!is_steering(&mut cx, window, &page), "Esc would close a box whose card is not back yet");
 	load_waiting_plan(&mut cx, window, &frame);
 	assert_eq!(ticked(&mut cx, window, ctl("lesson", "plan-item-slides")), Some(false), "a step taken out is picked again");
 	assert_eq!(ticked(&mut cx, window, ctl("lesson", "plan-item-hw7")), Some(true));
-	assert_eq!(steering_words(&mut cx, &page).as_deref(), Some("Only the homework"), "the words begun in the card's box are lost");
+	assert_eq!(steering_words(&mut cx, &page, 0).as_deref(), Some("Only the homework"), "the words begun in the card's box are lost");
 
 	// A deleted chat's choices go with it.
 	open(&mut cx, "chat_other");
@@ -193,6 +199,52 @@ fn a_waiting_plan_keeps_its_choices_while_another_chat_shows() {
 	open(&mut cx, CHAT_ID);
 	load_waiting_plan(&mut cx, window, &frame);
 	assert_eq!(ticked(&mut cx, window, ctl("lesson", "plan-item-slides")), Some(true), "a deleted chat's choices were kept");
+}
+
+/// Two cards can wait at once, such as the reply's own and a background job's. Each keeps its own
+/// box and words, and a key acts on the card it belongs to.
+#[test]
+fn each_waiting_card_keeps_its_own_note() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	let job = ApprovalItem { id: "appr_job".into(), ..lesson_fixture::approval_item() };
+	let work = LiveWork { live: true, cause: Some(TurnCause::Message), steps: Vec::new(), approvals: vec![lesson_fixture::approval_item(), job], jobs: Vec::new(), reading_file_id: None };
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_work(work, true, cx)));
+	play_for(&mut cx, window, QUIET);
+	let press = |cx: &mut HeadlessAppContext, control: &str| {
+		click_in_sight(cx, window, ctl("lesson", control));
+		settle(cx, window);
+	};
+	let write = |cx: &mut HeadlessAppContext, words: &str| {
+		cx.update_window(window, |_, window, cx| window.input(words, cx)).unwrap();
+		settle(cx, window);
+	};
+	let esc = |cx: &mut HeadlessAppContext| {
+		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+		settle(cx, window);
+	};
+
+	press(&mut cx, "instead");
+	write(&mut cx, "Only the homework");
+	press(&mut cx, "instead-1");
+	assert_eq!(steering_words(&mut cx, &page, 0).as_deref(), Some("Only the homework"), "the second card's box emptied the first one's");
+	assert_eq!(steering_words(&mut cx, &page, 1).as_deref(), Some(""));
+
+	// Esc closes only the box with the keyboard.
+	esc(&mut cx);
+	assert_eq!(steering_words(&mut cx, &page, 1), None);
+	assert_eq!(steering_words(&mut cx, &page, 0).as_deref(), Some("Only the homework"));
+
+	press(&mut cx, "instead-1");
+	write(&mut cx, "Skip the figure");
+	press(&mut cx, "instead-send-1");
+	let waiting = |cx: &mut HeadlessAppContext| cx.update(|cx| page.read(cx).work.as_ref().unwrap().approvals.iter().map(|card| card.id.to_string()).collect::<Vec<_>>());
+	assert_eq!(waiting(&mut cx), ["appr_search"], "Send answered another card than its own");
+	assert_eq!(steering_words(&mut cx, &page, 0).as_deref(), Some("Only the homework"), "sending one note dropped the other");
+
+	esc(&mut cx);
+	assert!(!is_steering(&mut cx, window, &page), "Esc did not close the last open box");
+	assert_eq!(waiting(&mut cx), ["appr_search"]);
 }
 
 fn check_empty_chat_composer_ready() {
@@ -323,7 +375,7 @@ fn check_box_after_settings(env: &mut LiveEnv, chat_id: &SharedString) {
 	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.go(Place::SavedLesson(chat_id.clone()), cx)));
 	env.until("the waiting card to come back", |cx, frame| cx.update(|cx| frame.read(cx).lesson().read(cx).has_approval()));
 	let page = env.cx.update(|cx| env.frame.read(cx).lesson().clone());
-	assert_eq!(steering_words(&mut env.cx, &page).as_deref(), Some("Skip shell commands and explain directly"), "a look at Settings emptied the card's box");
+	assert_eq!(steering_words(&mut env.cx, &page, 0).as_deref(), Some("Skip shell commands and explain directly"), "a look at Settings emptied the card's box");
 }
 
 #[test]

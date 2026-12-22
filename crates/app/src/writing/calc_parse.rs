@@ -1,9 +1,12 @@
 //! Pure Rust parser for the writing boxes' inline `=` calculator:
 //! finds a calculation at the caret (an expression ending in `=` or `solve <equation>`),
-//! gathers prior-line variable definitions (`x = 3`), converts plain typing into LaTeX for
-//! the compute engine, and computes the text edit applied when keeping an answer.
+//! gathers prior-line variable definitions (`x = 3`), and computes the text edit applied when
+//! keeping an answer.
 
 use gs_json::{Json, json};
+
+use super::calc_latex::{convert, typed_latex};
+use super::calc_tokens::{Token, constant_latex, function_latex, is_calc_token, is_diff_word, is_minus, is_special, is_times, line_tokens, math_spans};
 
 /// A letter given a value on a line above (`x = 3`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,422 +75,99 @@ pub(crate) struct AnswerEdit {
 	pub(crate) insert: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MathSpan<'a> {
-	from: usize,
-	to: usize,
-	latex: &'a str,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Token {
-	Num(String),
-	Word(String),
-	Op(char),
-	Space,
-	Math(String),
-	Other(char),
-}
-
-/// The `$...$` pieces, left to right (one line, never starting or ending with whitespace, closing
-/// `$` not followed by an ASCII digit, `\$` treated as a literal dollar).
-fn math_spans(text: &str) -> Vec<MathSpan<'_>> {
-	let mut spans = Vec::new();
-	let mut open: Option<usize> = None;
-	let bytes = text.as_bytes();
-	for (i, ch) in text.char_indices() {
-		if ch == '\n' {
-			open = None;
-		}
-		if ch != '$' || (i > 0 && bytes[i - 1] == b'\\') {
-			continue;
-		}
-		let next = text[i + 1..].chars().next();
-		let can_open = next.is_some_and(|c| !c.is_whitespace() && c != '$');
-		let Some(start) = open else {
-			if can_open {
-				open = Some(i);
-			}
-			continue;
-		};
-		let latex = &text[start + 1..i];
-		if latex.chars().next_back().is_some_and(char::is_whitespace) || next.is_some_and(|c| c.is_ascii_digit()) {
-			open = can_open.then_some(i);
-			continue;
-		}
-		spans.push(MathSpan { from: start, to: i + 1, latex });
-		open = None;
-	}
-	spans
-}
-
-/// How TeX writes the function named `word`, such as "sin", if it is one.
-pub(super) fn function_latex(word: &str) -> Option<&'static str> {
-	Some(match word {
-		"sin" => "\\sin",
-		"cos" => "\\cos",
-		"tan" => "\\tan",
-		"sec" => "\\sec",
-		"csc" => "\\csc",
-		"cot" => "\\cot",
-		"arcsin" | "asin" => "\\arcsin",
-		"arccos" | "acos" => "\\arccos",
-		"arctan" | "atan" => "\\arctan",
-		"sinh" => "\\sinh",
-		"cosh" => "\\cosh",
-		"tanh" => "\\tanh",
-		"ln" => "\\ln",
-		"log" => "\\log",
-		"exp" => "\\exp",
-		_ => return None,
-	})
-}
-
-fn constant_latex(word: &str) -> Option<&'static str> {
-	Some(match word {
-		"pi" => "\\pi",
-		"inf" | "infinity" => "\\infty",
-		_ => return None,
-	})
-}
-
-fn is_special(word: &str) -> bool {
-	matches!(word, "sqrt" | "abs" | "int")
-}
-
-fn is_diff_word(word: &str) -> bool {
-	let bytes = word.as_bytes();
-	bytes.len() == 2 && bytes[0] == b'd' && bytes[1].is_ascii_alphabetic()
-}
-
-fn is_op_char(ch: char) -> bool {
-	"+-−*×·⋅/÷^_()|!%°²³√π∞=".contains(ch)
-}
-
-/// Scans a number with an optional scientific exponent (`1e3`, `2.5E-4`) at the start of `s`.
-fn scan_number(s: &str) -> Option<&str> {
-	let bytes = s.as_bytes();
-	let mut i = 0;
-	if i < bytes.len() && bytes[i].is_ascii_digit() {
-		while i < bytes.len() && bytes[i].is_ascii_digit() {
-			i += 1;
-		}
-		if i < bytes.len() && bytes[i] == b'.' {
-			i += 1;
-			while i < bytes.len() && bytes[i].is_ascii_digit() {
-				i += 1;
-			}
-		}
-	} else if bytes.len() >= 2 && bytes[0] == b'.' && bytes[1].is_ascii_digit() {
-		i = 2;
-		while i < bytes.len() && bytes[i].is_ascii_digit() {
-			i += 1;
-		}
-	} else {
-		return None;
-	}
-	if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
-		let mut j = i + 1;
-		if j < bytes.len() && matches!(bytes[j], b'+' | b'-') {
-			j += 1;
-		}
-		let digit_start = j;
-		while j < bytes.len() && bytes[j].is_ascii_digit() {
-			j += 1;
-		}
-		if j > digit_start && !bytes.get(j).is_some_and(u8::is_ascii_alphabetic) {
-			i = j;
-		}
-	}
-	Some(&s[..i])
-}
-
-fn tokenize(text: &str) -> Vec<Token> {
-	let mut tokens = Vec::new();
-	let mut i = 0;
-	while i < text.len() {
-		let rest = &text[i..];
-		if let Some(num) = scan_number(rest) {
-			tokens.push(Token::Num(num.to_owned()));
-			i += num.len();
-			continue;
-		}
-		let Some(ch) = rest.chars().next() else { break };
-		if ch.is_ascii_alphabetic() {
-			let len = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
-			tokens.push(Token::Word(rest[..len].to_owned()));
-			i += len;
-		} else if ch.is_whitespace() {
-			if !matches!(tokens.last(), Some(Token::Space)) {
-				tokens.push(Token::Space);
-			}
-			i += ch.len_utf8();
-		} else {
-			tokens.push(if is_op_char(ch) { Token::Op(ch) } else { Token::Other(ch) });
-			i += ch.len_utf8();
-		}
-	}
-	tokens
-}
-
-fn line_tokens(line: &str) -> Vec<Token> {
-	let mut tokens = Vec::new();
-	let mut last = 0;
-	for span in math_spans(line) {
-		tokens.extend(tokenize(&line[last..span.from]));
-		tokens.push(Token::Math(span.latex.to_owned()));
-		last = span.to;
-	}
-	tokens.extend(tokenize(&line[last..]));
-	tokens
-}
-
-fn is_calc_token(tok: &Token) -> bool {
-	match tok {
-		Token::Other(_) => false,
-		Token::Op(op) => *op != '=',
-		Token::Word(w) => w.len() == 1 || function_latex(w).is_some() || constant_latex(w).is_some() || is_special(w) || is_diff_word(w),
-		Token::Math(latex) => !latex.contains('='),
-		Token::Num(_) | Token::Space => true,
-	}
-}
-
-fn number_latex(v: &str) -> String {
-	if let Some(idx) = v.find(['e', 'E']) {
-		format!("{}\\times10^{{{}}}", &v[..idx], &v[idx + 1..])
-	} else {
-		v.to_owned()
-	}
-}
-
-fn skip_spaces(tokens: &[Token], i: &mut usize) {
-	while matches!(tokens.get(*i), Some(Token::Space)) {
-		*i += 1;
-	}
-}
-
-/// Maximum nested group / argument recursion depth allowed in `convert`.
-const MAX_PARSE_DEPTH: usize = 32;
-
-fn parse_group(tokens: &[Token], i: &mut usize, nest: usize) -> Option<String> {
-	if nest >= MAX_PARSE_DEPTH {
-		return None;
-	}
-	let mut level = 0_usize;
-	for (j, tok) in tokens.iter().enumerate().skip(*i) {
-		if matches!(tok, Token::Op('(')) {
-			level += 1;
-		} else if matches!(tok, Token::Op(')')) {
-			level = level.saturating_sub(1);
-			if level == 0 {
-				let inner = convert_inner(&tokens[*i + 1..j], false, nest + 1)?;
-				*i = j + 1;
-				return Some(inner);
-			}
-		}
-	}
-	None
-}
-
-fn parse_argument(tokens: &[Token], i: &mut usize, nest: usize) -> Option<String> {
-	if nest >= MAX_PARSE_DEPTH {
-		return None;
-	}
-	let mut signs = String::new();
-	loop {
-		skip_spaces(tokens, i);
-		match tokens.get(*i) {
-			Some(Token::Op('-' | '−')) => {
-				signs.push('-');
-				*i += 1;
-			}
-			Some(Token::Op('+')) => {
-				*i += 1;
-			}
-			_ => break,
-		}
-	}
-	let tok = tokens.get(*i)?;
-	let body = if matches!(tok, Token::Op('(')) {
-		parse_group(tokens, i, nest + 1)?
-	} else {
-		*i += 1;
-		match tok {
-			Token::Num(v) => number_latex(v),
-			Token::Math(latex) => latex.clone(),
-			Token::Op('π') => "\\pi".to_owned(),
-			Token::Word(w) => constant_latex(w).map(str::to_owned).or_else(|| (w.len() == 1).then(|| w.clone()))?,
-			_ => return None,
-		}
-	};
-	Some(format!("{signs}{body}"))
-}
-
-fn convert_word(tokens: &[Token], i: &mut usize, integral: &mut bool, nest: usize, out: &mut String) -> Option<()> {
-	let Token::Word(w) = &tokens[*i] else { return None };
-	if w == "d"
-		&& matches!(tokens.get(*i + 1), Some(Token::Op('/')))
-		&& let Some(Token::Word(after)) = tokens.get(*i + 2)
-		&& is_diff_word(after)
-	{
-		out.push_str(&format!("\\frac{{d}}{{{after}}}"));
-		*i += 3;
-		return Some(());
-	}
-	*i += 1;
-	if let Some(f) = function_latex(w) {
-		out.push_str(f);
-		out.push(' ');
-	} else if let Some(c) = constant_latex(w) {
-		out.push_str(c);
-		out.push(' ');
-	} else if w == "sqrt" {
-		let arg = parse_argument(tokens, i, nest + 1)?;
-		out.push_str(&format!("\\sqrt{{{arg}}}"));
-	} else if w == "abs" {
-		skip_spaces(tokens, i);
-		if !matches!(tokens.get(*i), Some(Token::Op('('))) {
-			return None;
-		}
-		let inner = parse_group(tokens, i, nest + 1)?;
-		out.push_str(&format!("\\left|{inner}\\right|"));
-	} else if w == "int" {
-		*integral = true;
-		if matches!(tokens.get(*i), Some(Token::Op('_'))) {
-			*i += 1;
-			let lower = parse_argument(tokens, i, nest + 1)?;
-			if !matches!(tokens.get(*i), Some(Token::Op('^'))) {
-				return None;
-			}
-			*i += 1;
-			let upper = parse_argument(tokens, i, nest + 1)?;
-			out.push_str(&format!("\\int_{{{lower}}}^{{{upper}}} "));
-		} else {
-			out.push_str("\\int ");
-		}
-	} else if *integral && is_diff_word(w) {
-		out.push_str(&format!("\\,{w}"));
-	} else if w.len() == 1 {
-		out.push_str(w);
-	} else {
-		return None;
-	}
-	Some(())
-}
-
-struct OpState<'a> {
-	allow_equals: bool,
-	depth: i32,
-	bars: usize,
-	nest: usize,
-	out: &'a mut String,
-}
-
-fn convert_op(tokens: &[Token], i: &mut usize, state: &mut OpState<'_>) -> Option<()> {
-	let Token::Op(op) = tokens[*i] else { return None };
-	*i += 1;
-	match op {
-		'+' | '-' | '!' => state.out.push(op),
-		'−' => state.out.push('-'),
-		'*' | '×' | '·' | '⋅' => state.out.push_str("\\cdot "),
-		'/' | '÷' => state.out.push('/'),
-		'(' => {
-			state.depth += 1;
-			if state.depth as usize + state.nest > MAX_PARSE_DEPTH {
-				return None;
-			}
-			state.out.push('(');
-		}
-		')' => {
-			state.depth -= 1;
-			if state.depth < 0 {
-				return None;
-			}
-			state.out.push(')');
-		}
-		'|' => {
-			state.bars += 1;
-			state.out.push('|');
-		}
-		'%' => state.out.push_str("\\%"),
-		'°' => state.out.push_str("^{\\circ}"),
-		'²' => state.out.push_str("^{2}"),
-		'³' => state.out.push_str("^{3}"),
-		'π' => state.out.push_str("\\pi "),
-		'∞' => state.out.push_str("\\infty "),
-		'√' => {
-			let arg = parse_argument(tokens, i, state.nest + 1)?;
-			state.out.push_str(&format!("\\sqrt{{{arg}}}"));
-		}
-		'^' => {
-			let arg = parse_argument(tokens, i, state.nest + 1)?;
-			state.out.push_str(&format!("^{{{arg}}}"));
-		}
-		'=' => {
-			if !state.allow_equals {
-				return None;
-			}
-			state.out.push('=');
-		}
-		_ => return None,
-	}
-	Some(())
-}
-
-fn convert(tokens: &[Token], allow_equals: bool) -> Option<String> {
-	convert_inner(tokens, allow_equals, 0)
-}
-
-fn convert_inner(tokens: &[Token], allow_equals: bool, nest: usize) -> Option<String> {
-	if nest >= MAX_PARSE_DEPTH {
-		return None;
-	}
-	let mut out = String::new();
-	let mut state = OpState { allow_equals, depth: 0, bars: 0, nest, out: &mut out };
-	let mut integral = false;
-	let mut i = 0_usize;
-
-	while i < tokens.len() {
-		match &tokens[i] {
-			Token::Other(_) => return None,
-			Token::Space => {
-				state.out.push(' ');
-				i += 1;
-			}
-			Token::Num(v) => {
-				state.out.push_str(&number_latex(v));
-				i += 1;
-			}
-			Token::Math(latex) => {
-				state.out.push('{');
-				state.out.push_str(latex);
-				state.out.push('}');
-				i += 1;
-			}
-			Token::Word(_) => convert_word(tokens, &mut i, &mut integral, state.nest, state.out)?,
-			Token::Op(_) => convert_op(tokens, &mut i, &mut state)?,
-		}
-	}
-
-	let (depth, bars) = (state.depth, state.bars);
-	let latex = out.trim();
-	(depth == 0 && bars.is_multiple_of(2) && !latex.is_empty()).then(|| latex.to_owned())
-}
-
+/// Whether a calculation cannot start with `tok`.
 fn bad_start(tok: &Token) -> bool {
-	matches!(tok, Token::Space) || matches!(tok, Token::Op(op) if "*×·⋅/÷^)!%°²³".contains(*op))
+	match tok {
+		Token::Space => true,
+		Token::Op(op) => is_times(*op) || "/÷^)!%°²³".contains(*op),
+		_ => false,
+	}
+}
+
+/// Whether a bracket closes in `tokens` that did not open there, as after a list's mark (`a) 2+2`).
+fn closes_an_unopened_bracket(tokens: &[Token]) -> bool {
+	let mut open = 0_i32;
+	tokens.iter().any(|tok| {
+		match tok {
+			Token::Op('(') => open += 1,
+			Token::Op(')') => open -= 1,
+			_ => {}
+		}
+		open < 0
+	})
+}
+
+/// Whether `tok` is a word such as "do" in a sentence, not the `dx` of an integral or a `d/dx`.
+fn is_word_like_dx(before: &[Token], tok: &Token) -> bool {
+	matches!(tok, Token::Word(w) if is_diff_word(w))
+		&& !matches!(before, [.., Token::Word(d), Token::Op('/')] if d == "d")
+		&& !before.iter().any(|tok| matches!(tok, Token::Word(w) if w == "int"))
 }
 
 /// Whether `tok` joins what stands on its two sides into one calculation.
 fn is_joining(tok: &Token) -> bool {
-	matches!(tok, Token::Op(c) | Token::Other(c) if "+-−±*×·⋅/÷^_".contains(*c))
+	matches!(tok, Token::Op(c) | Token::Other(c) if is_minus(*c) || is_times(*c) || "+＋－±∙•/÷^_".contains(*c))
+}
+
+/// Whether `word` takes the sum after it into a longer one, as in `3 times 4 + 1`. `before` is what
+/// stands before the word: "of" also only names a sum, as in "the sum of 3 + 4".
+fn is_joining_word(word: &str, before: Option<&Token>) -> bool {
+	let word = word.to_ascii_lowercase();
+	match word.as_str() {
+		"times" | "plus" | "minus" | "over" | "mod" | "choose" | "twice" | "power" | "root" => true,
+		"by" => matches!(before, Some(Token::Word(w)) if matches!(w.to_ascii_lowercase().as_str(), "divided" | "multiplied")),
+		"of" | "off" => match before {
+			Some(Token::Num(_) | Token::Math(_) | Token::Op('%' | ')')) => true,
+			Some(Token::Other(c)) => is_value_sign(*c),
+			Some(Token::Word(w)) => is_part_or_power(&w.to_ascii_lowercase()),
+			_ => false,
+		},
+		_ => is_special(&word) || function_latex(&word).is_some(),
+	}
+}
+
+/// Whether "of" after `word` works on the value that follows it, as in "half of 10 + 2".
+fn is_part_or_power(word: &str) -> bool {
+	let one = word.strip_suffix('s').unwrap_or(word);
+	let is_part = matches!(one, "half" | "third" | "quarter" | "fourth" | "fifth" | "sixth" | "seventh" | "eighth" | "ninth" | "tenth" | "hundredth" | "thousandth" | "percent");
+	is_part || matches!(one, "root" | "power" | "square" | "cube" | "sine" | "cosine" | "tangent" | "logarithm") || function_latex(word).is_some()
+}
+
+/// Whether `c` is a fraction, a raised or lowered sign, a root or a sum sign that the calculator does
+/// not read, but that works on what follows it (`½(6)`, `log₂(8)`, `∛(8 + 19)`).
+fn is_value_sign(c: char) -> bool {
+	matches!(c, '¹' | '¼'..='¾' | '⁰'..='₎' | '⅐'..='⅟' | '∛' | '∜' | '∂' | '∏' | '∑' | '∫')
+}
+
+/// Whether `dropped`, which ends in `c`, a sign the calculator does not read, goes on in the sum that
+/// `next` starts.
+fn joins_after_a_sign(dropped: &[Token], c: char, next: &Token) -> bool {
+	let touching = !matches!(dropped.last(), Some(Token::Space));
+	let last = dropped.iter().rposition(|tok| !matches!(tok, Token::Space)).unwrap_or(0);
+	let before = dropped[..last].iter().rev().find(|tok| !matches!(tok, Token::Space));
+	let next_opens = matches!(next, Token::Op('('));
+	match c {
+		// The mark in `f'(2)`, not a quote before the sum.
+		'\'' | '′' | '″' | '’' => touching && next_opens && matches!(dropped.iter().rev().find(|tok| !matches!(tok, Token::Other('\'' | '′' | '″' | '’'))), Some(Token::Word(_))),
+		']' | '}' => touching || next_opens,
+		// A Greek letter is a name in a formula, and a comma or a colon inside a number is part of it.
+		_ => {
+			let in_a_number = matches!(next, Token::Num(_)) && last > 0 && matches!(dropped[last - 1], Token::Num(_));
+			// A long dash, or another sign that may work on the number before it.
+			let is_unknown_sign = !c.is_ascii() && !c.is_alphabetic() && !"，。：；、！？…”»）】」』".contains(c);
+			let goes_on = is_unknown_sign && matches!(before, Some(Token::Num(_) | Token::Math(_) | Token::Op(')')));
+			touching && (in_a_number || ('Α'..='ω').contains(&c)) || goes_on || is_value_sign(c) || before.is_some_and(is_joining)
+		}
+	}
 }
 
 /// Whether the calculation starting at `tokens[s]` is only the tail of a longer one, as `500` is in
 /// `1,000 + 500`, or `3 + 4` in `rate * 3 + 4`. Its answer would be wrong for what was typed.
 fn cut_from_a_longer_sum(tokens: &[Token], s: usize) -> bool {
 	let dropped = &tokens[..s];
-	let Some(last) = dropped.iter().rposition(|tok| !matches!(tok, Token::Space)) else { return false };
+	let spaced_minus = matches!(tokens[s], Token::Op(op) if is_minus(op)) && matches!(tokens.get(s + 1), Some(Token::Space));
+	// At a line's start such a sign may mark a list's row or belong to the number.
+	let Some(last) = dropped.iter().rposition(|tok| !matches!(tok, Token::Space)) else { return spaced_minus };
 	let touching = last + 1 == s;
 	let mut open = 0_usize;
 	// A bracket that closes nothing is a list's, as in `a) 2+2`.
@@ -506,24 +186,22 @@ fn cut_from_a_longer_sum(tokens: &[Token], s: usize) -> bool {
 	// A sign that adds to or takes from what stands before it, not one that belongs to its number.
 	let adds_on = match tokens[s] {
 		Token::Op('+') => true,
-		Token::Op('-' | '−') => touching || after_a_group || matches!(tokens.get(s + 1), Some(Token::Space)),
+		Token::Op(op) if is_minus(op) => touching || after_a_group || spaced_minus,
 		_ => false,
 	};
 	let before = dropped[..last].iter().rev().find(|tok| !matches!(tok, Token::Space));
 	let joined = match &dropped[last] {
 		Token::Op('=') => false,
 		_ if adds_on => true,
-		// A line may start with a star or a dash that only marks a list's row.
+		// A line may start with a star or a dot that only marks a list's row.
 		tok if is_joining(tok) => before.is_some(),
-		Token::Word(w) => touching || is_special(w) || function_latex(w).is_some(),
+		Token::Word(w) => touching || is_joining_word(w, before),
 		Token::Num(_) | Token::Math(_) | Token::Op('²' | '³' | '°' | '%') => touching,
+		// `(a) (3+4)` is a part's label and its sum, or a product.
+		Token::Op(')') if matches!(&dropped[..last], [.., Token::Op('('), Token::Word(w)] if w.len() == 1) => touching || matches!(tokens[s], Token::Op('(' | '|')),
 		Token::Op(')') => touching && after_a_group,
 		Token::Op('√') => true,
-		// A Greek letter is a name in a formula, and a comma or a colon inside a number is part of it.
-		Token::Other(c) => {
-			let in_a_number = matches!(tokens[s], Token::Num(_)) && last > 0 && matches!(dropped[last - 1], Token::Num(_));
-			touching && (in_a_number || ('Α'..='ω').contains(c)) || before.is_some_and(is_joining)
-		}
+		Token::Other(c) => joins_after_a_sign(dropped, *c, &tokens[s]),
 		_ => false,
 	};
 	joined || open > 0
@@ -535,15 +213,36 @@ fn line_at(text: &str, pos: usize) -> (usize, usize) {
 	(start, end)
 }
 
-/// What a line says after the number of a list's row (`2. 3+4`). Only a space after the dot makes it
-/// one, since `2.5` and `2.+3` are parts of a sum.
+/// What a line says after the number of a list's row (`2. 3+4`) and the label of a part (`(a) 3+4`).
+/// Only a space after the dot makes it a row's number, since `2.5` and `2.+3` are parts of a sum.
 fn after_list_mark(line: &str) -> &str {
 	let row = line.trim_start();
 	let rest = row.trim_start_matches(|c: char| c.is_ascii_digit());
-	match rest.strip_prefix('.') {
+	let text = match rest.strip_prefix('.') {
 		Some(after) if rest.len() < row.len() && after.starts_with(char::is_whitespace) => after.trim_start(),
 		_ => line,
+	};
+	after_part_label(text).unwrap_or(text)
+}
+
+/// What stands after the label of a part, when a space and the start of a sum follow it. The engine
+/// would multiply by the label. `(2) (3+4)` and `(2) - 3` stay a sum of their own.
+fn after_part_label(text: &str) -> Option<&str> {
+	let (label, after) = text.trim_start().strip_prefix('(')?.split_once(')')?;
+	let is_number = matches!(label.len(), 1 | 2) && label.bytes().all(|b| b.is_ascii_digit());
+	let is_letter = label.len() == 1 && label.bytes().all(|b| b.is_ascii_alphabetic());
+	let is_roman = matches!(label.len(), 2..=4) && label.bytes().all(|b| b"ivx".contains(&b));
+	if !(is_number || is_letter || is_roman) || !after.starts_with(char::is_whitespace) {
+		return None;
 	}
+	let sum = after.trim_start();
+	let mut signs = sum.chars();
+	let starts_a_sum = match signs.next()? {
+		'(' | '|' => !is_number,
+		c if is_minus(c) => signs.next().is_some_and(|next| !next.is_whitespace()),
+		c => c.is_ascii_alphanumeric() || "√π.$".contains(c),
+	};
+	starts_a_sum.then_some(sum)
 }
 
 /// Whether the `=` after `before_eq` belongs to a comparison (`<=`, `!=`, `==`).
@@ -613,7 +312,7 @@ fn assigned_value(rhs: &str, is_latex: bool) -> Option<String> {
 		if is_chain && (may_name_another_letter(&tokens) || is_latex && !is_one_latex_value(&tokens)) {
 			return None;
 		}
-		values.push(if is_latex { part.trim().to_owned() } else { convert(&tokens, false)? });
+		values.push(if is_latex { typed_latex(part)? } else { convert(&tokens, false)? });
 	}
 	let value = values.pop()?;
 	// An exact answer is kept beside its decimal, which the engine cannot take as one value.
@@ -650,7 +349,7 @@ fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]
 		}
 		return Some(Calculation {
 			kind: CalcKind::Value,
-			latex: latex.to_owned(),
+			latex: typed_latex(latex)?,
 			variable: None,
 			defs: defs.to_vec(),
 			at: line_start + last.to - 1,
@@ -666,7 +365,7 @@ fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]
 	let mark = &before_eq[..before_eq.len() - after_list_mark(before_eq).len()];
 	let first = line_tokens(mark).len();
 	let mut from = tokens.len();
-	while from > first && is_calc_token(&tokens[from - 1]) {
+	while from > first && is_calc_token(&tokens[from - 1]) && !is_word_like_dx(&tokens[..from - 1], &tokens[from - 1]) {
 		from -= 1;
 	}
 	for s in from..tokens.len() {
@@ -677,7 +376,8 @@ fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]
 			let whole = !cut_from_a_longer_sum(&tokens, s);
 			return whole.then(|| Calculation { kind: CalcKind::Value, latex, variable: None, defs: defs.to_vec(), at: caret, in_piece: false });
 		}
-		if matches!(tokens[s], Token::Op('(' | '|')) {
+		// What follows is only the tail of a sum that has no clear reading.
+		if matches!(tokens[s], Token::Op('(' | '|')) || !closes_an_unopened_bracket(&tokens[s..]) {
 			return None;
 		}
 	}
@@ -825,6 +525,81 @@ mod tests {
 	}
 
 	#[test]
+	fn offers_nothing_after_a_word_or_a_sign_that_goes_on_the_sum() {
+		for tail in [
+			"20% of 50 * 2 =",
+			"20% of 50 + 10 =",
+			"half of 10 + 2 =",
+			"½ of 10 + 2 =",
+			"square root of 16 + 9 =",
+			"3 times 4 + 1 =",
+			"3 Plus 4 * 2 =",
+			"3 minus 4 * 2 =",
+			"3 over 4 + 2 =",
+			"9 mod 4 + 2 =",
+			"8 divided by 2 + 2 =",
+			"Sin 30 * 2 =",
+			"½(6)(4) =",
+			"½ * 4 =",
+			"∛(8 + 19) =",
+			"3 ∙ 4 + 1 =",
+			"rate – 3 + 4 =",
+			"wait – 3 + 4 =",
+			"– 3 + 4 =",
+			"- 2+2 =",
+			"log₂(8 + 8) =",
+			"log₂ 8 + 1 =",
+			"x₁(3+4) =",
+			"f'(2) + 1 =",
+			"f''(2) + 1 =",
+			"f’(2) + 1 =",
+			"[2 + 3] (4 + 1) =",
+			"[2 + 3]4 + 1 =",
+			"{2 + 3}(4) + 1 =",
+			"∑(3+4) =",
+			"10 \u{2014} 3 + 2 =",
+			"3 ＋ 4 + 1 =",
+			"3 ⊗ 4 + 1 =",
+			"one sixth of 12 + 1 =",
+			"cosine of 0 + 1 =",
+			"10% off 50 * 2 =",
+			"5 choose 2 + 1 =",
+			"twice 3 + 4 =",
+		] {
+			assert_eq!(at(tail), None, "{tail}");
+		}
+	}
+
+	#[test]
+	fn offers_nothing_for_the_tail_of_a_sum_with_no_clear_reading() {
+		for tail in ["2 3 + 1 =", "10 % 3 + 1 =", "sin 30° / 2 + 1 =", "3 + log 100 / 2 =", "1) sin 30° / 2 =", "1/2 (9.8)(3)^2 =", "x = 1/2 (4) =", "$1/2(9.8)(3)^2=$", "$1/2\\left(4\\right)=$"] {
+			assert_eq!(at(tail), None, "{tail}");
+		}
+	}
+
+	#[test]
+	fn a_part_label_is_not_counted_in_the_sum() {
+		for (line, latex) in [
+			("(a) 2+2 =", "2+2"),
+			("(i) 2+2 =", "2+2"),
+			("(2) 3+4 =", "3+4"),
+			("3. (b) √9 + 1 =", "\\sqrt{9} + 1"),
+			("(ii) (3+4) =", "(3+4)"),
+			("(2) (3+4) =", "(2) (3+4)"),
+			("(2)(3+4) =", "(2)(3+4)"),
+			("(2) - 3 =", "(2) - 3"),
+			("(2) + 3 =", "(2) + 3"),
+			("(a)(3+4) =", "(a)(3+4)"),
+		] {
+			assert_eq!(at(line).map(|c| c.latex).as_deref(), Some(latex), "{line}");
+		}
+		for unclear in ["(a) (3+4)*2 =", "(a) -3 + 4 =", "(a) |2-5| + 1 ="] {
+			assert_eq!(at(unclear), None, "{unclear}");
+		}
+		assert_eq!(x_after("(a) x = 3").as_deref(), Some("3"));
+	}
+
+	#[test]
 	fn words_and_list_marks_before_a_whole_calculation_are_left_out() {
 		for (line, latex) in [
 			("a) 2+2 =", "2+2"),
@@ -843,6 +618,18 @@ mod tests {
 			(" 10. (3+4)*2 =", "(3+4)\\cdot 2"),
 			("2.5 + 1 =", "2.5 + 1"),
 			("2.+3 =", "2.+3"),
+			("• 2+2 =", "2+2"),
+			("do 3+4 =", "3+4"),
+			("if I do 2^10 =", "2^{10}"),
+			("I do d/dx x^2 =", "\\frac{d}{dx} x^{2}"),
+			("so int 2x dx =", "\\int  2x \\,dx"),
+			("'(2+2)*3 =", "(2+2)\\cdot 3"),
+			("wait \u{2014} 2+2 =", "2+2"),
+			("第3题：2+2 =", "2+2"),
+			("(ii) |3-5| =", "|3-5|"),
+			("the sum of 3 + 4 =", "3 + 4"),
+			("the value of 3 + 4 =", "3 + 4"),
+			("the product of 3 * 4 =", "3 \\cdot  4"),
 		] {
 			assert_eq!(at(line).map(|c| c.latex).as_deref(), Some(latex), "{line}");
 		}
@@ -882,6 +669,7 @@ mod tests {
 			("1. x = 3", "3"),
 			("1. x = 3\n2. $x = 4$", "4"),
 			("x = 3\nx == 5", "3"),
+			("x = 3\nx = 2 1/2", "(2+1/2)"),
 		] {
 			assert_eq!(x_after(lines).as_deref(), Some(value), "{lines}");
 		}

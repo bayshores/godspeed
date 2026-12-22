@@ -6,12 +6,14 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use gs_base::{clock, fsx, tasks};
+use gs_base::{fsx, tasks};
 use gs_core::spaces::agent_folder::FolderAgent;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::process::{ChildStderr, ChildStdout};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::health::{NODE_DOWNLOAD, at_least, floor, found_version};
+use crate::outputs::until_ended;
 use crate::process::{AgentEnv, AgentProcess, Launch, binary_name, printed};
 use crate::session::Runtime;
 
@@ -89,7 +91,6 @@ impl Runtime {
 		let (process, stdout, stderr) = AgentProcess::start_reading(&Launch::shell(command), &vars, None)?;
 		let (done, ended) = oneshot::channel();
 		let (told, lines) = mpsc::unbounded_channel();
-		let ran = async move { tokio::join!(read_lines(stdout, &told), read_lines(stderr, &told)) };
 		let env_after = env.clone();
 		let checked = async move {
 			let launch = match existing_launch {
@@ -103,7 +104,7 @@ impl Runtime {
 			let vars_after = env_after.vars().await;
 			new_enough(binary_name(agent), &launch, &vars_after, floor(agent)).await
 		};
-		tasks::detach("agent update", watch(process, ran, checked, done));
+		tasks::detach("agent update", watch(process, (stdout, stderr), told, checked, done));
 		Ok(Update::Running { command, lines, ended })
 	}
 }
@@ -162,14 +163,17 @@ async fn new_enough(name: &str, launch: &Launch, vars: &[(OsString, OsString)], 
 }
 
 /// Waits for the update to end, or the 10 minutes to pass, then ends it if it still runs (by its
-/// own process group or job) and says how it ended. `ran` gives the last line of its output and
-/// of its error output; a failure shows the error's, which names what went wrong.
-async fn watch(mut process: AgentProcess, ran: impl Future<Output = (Option<String>, Option<String>)>, checked: impl Future<Output = Result<(), String>>, done: oneshot::Sender<Result<(), String>>) {
-	let finished = clock::within(UPDATE_MS, async { tokio::join!(ran, process.status()) }).await;
-	drop(process);
-	let result = match finished {
+/// own process group or job) and says how it ended. A failure shows the last line of its error
+/// output (`outputs` is its output, then its error output), which names what went wrong.
+async fn watch(process: AgentProcess, outputs: (ChildStdout, ChildStderr), told: mpsc::UnboundedSender<String>, checked: impl Future<Output = Result<(), String>>, done: oneshot::Sender<Result<(), String>>) {
+	let (mut out, mut err) = (None, None);
+	let (last_out, last_err) = (&mut out, &mut err);
+	let read = async move {
+		tokio::join!(read_lines(outputs.0, &told, last_out), read_lines(outputs.1, &told, last_err));
+	};
+	let result = match until_ended(UPDATE_MS, process.run_to_end(), read).await {
 		None => Err(format!("the update didn't finish within {} minutes", UPDATE_MS / 60_000)),
-		Some(((out, err), status)) => {
+		Some(status) => {
 			let last = err.or(out);
 			match status {
 				Ok(status) if status.success() => checked.await.map_err(|why| last.unwrap_or(why)),
@@ -182,18 +186,16 @@ async fn watch(mut process: AgentProcess, ran: impl Future<Output = (Option<Stri
 	let _ = done.send(result);
 }
 
-/// Tells each line a program prints, and gives the last. A progress line redrawn with carriage
+/// Tells each line a program prints, and keeps the last. A progress line redrawn with carriage
 /// returns counts as what it last shows.
-async fn read_lines(out: impl AsyncRead + Unpin, told: &mpsc::UnboundedSender<String>) -> Option<String> {
+async fn read_lines(out: impl AsyncRead + Unpin, told: &mpsc::UnboundedSender<String>, last: &mut Option<String>) {
 	let mut lines = BufReader::new(out).lines();
-	let mut last = None;
 	while let Ok(Some(line)) = lines.next_line().await {
 		let Some(line) = line.split('\r').map(str::trim).rfind(|part| !part.is_empty()) else { continue };
 		// Whoever started it may have stopped listening.
 		let _ = told.send(line.to_owned());
-		last = Some(line.to_owned());
+		*last = Some(line.to_owned());
 	}
-	last
 }
 
 #[cfg(all(test, unix))]

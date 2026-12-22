@@ -3,7 +3,9 @@
 
 pub(crate) mod attachments;
 pub(crate) mod calc_engine;
+mod calc_latex;
 pub(crate) mod calc_parse;
+mod calc_tokens;
 mod math_band;
 mod plain_words;
 pub(crate) mod row;

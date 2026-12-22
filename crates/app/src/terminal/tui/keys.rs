@@ -4,6 +4,28 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use super::editor::{Key, Press};
 
+/// The letters the editor uses with Ctrl, each with what its key types on a Russian or Ukrainian, a
+/// Greek, a Hebrew and an Arabic keyboard layout. The Arabic layouts differ on the C key.
+const SAME_KEY: [(char, &str); 11] = [
+	('a', "фαשش"),
+	('b', "иβנز"),
+	('c', "сψבؤذ"),
+	('d', "вδגي"),
+	('e', "уεקث"),
+	('f', "аφכب"),
+	('h', "рηיا"),
+	('j', "оξחت"),
+	('k', "лκלن"),
+	('u', "гθוع"),
+	('w', "цς׳ص"),
+];
+
+/// The editor's letter on the key that typed `letter`. A terminal with the kitty keyboard protocol
+/// sends Ctrl with the letter the keyboard layout types, so Ctrl+C is not always a Latin c.
+fn latin_letter(letter: char) -> char {
+	SAME_KEY.iter().find(|(_, others)| others.contains(letter)).map_or(letter, |(latin, _)| *latin)
+}
+
 /// The editor's key for a key event; None for a key being let go.
 pub(super) fn editor_key(event: &KeyEvent) -> Option<Key> {
 	if event.kind == KeyEventKind::Release {
@@ -11,7 +33,11 @@ pub(super) fn editor_key(event: &KeyEvent) -> Option<Key> {
 	}
 	let held = |modifier: KeyModifiers| event.modifiers.contains(modifier);
 	let (ctrl, meta, shift) = (held(KeyModifiers::CONTROL), held(KeyModifiers::ALT), held(KeyModifiers::SHIFT));
-	let press = match event.code {
+	let code = match event.code {
+		KeyCode::Char(letter) if ctrl => KeyCode::Char(latin_letter(letter)),
+		code => code,
+	};
+	let press = match code {
 		// A raw terminal sends Ctrl+J as the line feed itself.
 		KeyCode::Char('j') if ctrl => return Some(Key::plain(Press::Newline)),
 		KeyCode::Enter if shift => return Some(Key::plain(Press::Newline)),
@@ -47,6 +73,16 @@ mod tests {
 		assert_eq!(key(KeyCode::Left, KeyModifiers::NONE), Some(Key::plain(Press::Left)));
 		assert_eq!(key(KeyCode::F(5), KeyModifiers::NONE), Some(Key::plain(Press::Other)));
 		assert_eq!(key(KeyCode::Esc, KeyModifiers::NONE), Some(Key::plain(Press::Other)));
+	}
+
+	#[test]
+	fn ctrl_finds_its_letter_on_another_keyboard_layout_and_typing_keeps_the_layouts_own() {
+		// The C key of the Russian, Greek, Hebrew and two Arabic layouts.
+		for letter in ['\u{441}', '\u{3c8}', '\u{5d1}', '\u{624}', '\u{630}'] {
+			assert_eq!(key(KeyCode::Char(letter), KeyModifiers::CONTROL), Some(Key { ctrl: true, ..Key::plain(Press::Char('c')) }), "{letter}");
+			assert_eq!(key(KeyCode::Char(letter), KeyModifiers::NONE), Some(Key::plain(Press::Char(letter))), "{letter} is typed");
+		}
+		assert_eq!(key(KeyCode::Char('\u{43e}'), KeyModifiers::CONTROL), Some(Key::plain(Press::Newline)), "the J key of the Russian layout");
 	}
 
 	#[test]

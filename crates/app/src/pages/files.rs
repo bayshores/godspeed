@@ -105,6 +105,7 @@ impl FilesPage {
 	pub(crate) fn retry_preview(&mut self, cx: &mut Context<Self>) {
 		if let Some(target) = self.preview_target.clone() {
 			self.preview_pdf_error = None;
+			self.error = None;
 			self.load_preview(target, cx);
 			cx.notify();
 		}
@@ -233,15 +234,16 @@ impl FilesPage {
 		});
 	}
 
+	/// Shows the space file `file_id` in the OS file browser. The page says only how the last press went.
 	pub(crate) fn reveal_space_file(&mut self, file_id: &str, cx: &mut Context<Self>) {
+		self.error = None;
+		cx.notify();
 		let Some((path, _)) = self.app.as_ref().and_then(|app| space_file_place(app, self.space_id.as_deref()?, file_id)) else {
 			self.error = Some("Can't find this file on your computer.".into());
-			cx.notify();
 			return;
 		};
 		if let Err(why) = reveal_or_open_path(&path, true) {
 			self.error = Some(why.into());
-			cx.notify();
 		}
 	}
 
@@ -368,6 +370,24 @@ mod tests {
 			assert!(matches!(page.preview, Some(Read::Ready(FilePreviewData::Pdf { .. }))), "the pages being read are gone");
 			page.preview_read("f_pdf".into(), Err("No such file".to_owned()), cx);
 			assert!(matches!(page.preview, Some(Read::Failed(_))), "a file that went is said");
+		});
+	}
+
+	#[gpui_kit::test]
+	fn a_file_that_is_back_on_disk_is_no_longer_said_to_be_gone(cx: &mut TestAppContext) {
+		let (_scratch, app) = scratch_app();
+		let space_id: SharedString = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap()["id"].str_or_empty().to_owned().into();
+		let entry = json!({ "id": "f_note", "origin": "copied", "name": "note.txt", "path": "f_note/note.txt", "kind": "study", "contentFp": "x", "status": "ready", "addedAt": "t" });
+		app.stores.spaces.save_files(&space_id, vec![entry], &[]).unwrap();
+		let path = app.stores.spaces.files_dir(&space_id).unwrap().join("f_note/note.txt");
+		let page = cx.new(|_| FilesPage::new(WeakEntity::new_invalid(), Some(app.clone())));
+		page.update(cx, |page, cx| {
+			page.space_id = Some(space_id.clone());
+			page.reveal_space_file("f_note", cx);
+			assert_eq!(page.error.as_deref(), Some("Can't find this file on your computer."));
+			write_atomic(&path, b"back", None).unwrap();
+			page.reveal_space_file("f_note", cx);
+			assert_eq!(page.error, None, "the file manager shows the file, and the page still says it is gone");
 		});
 	}
 

@@ -457,15 +457,15 @@ mod tests {
 
 	fn mk_fixture() -> (Vec<GraphTopicRecord>, Vec<GraphTopicLink>, Vec<GraphFactRecord>, Vec<GraphChainRecord>) {
 		let topics = vec![
-			GraphTopicRecord { id: "t_prob".into(), name: "Probability".into(), members: vec!["f1".into(), "f2".into()], ungrouped: false, column: 0, status: TopicStatus::Strong, rate: Some(0.9), right: 9, hinted: 0, answered: 10, sure_misses: 0 },
-			GraphTopicRecord { id: "t_bayes".into(), name: "Bayes' Theorem".into(), members: vec!["f3".into(), "f4".into()], ungrouped: false, column: 1, status: TopicStatus::Shaky, rate: Some(0.6), right: 3, hinted: 0, answered: 5, sure_misses: 1 },
+			GraphTopicRecord { id: "t_prob".into(), name: "Probability".into(), members: vec!["f1".into(), "f2".into()], ungrouped: false, column: 0, status: TopicStatus::Strong, rate: Some(0.9), right: 9, hinted: 0, partial: 0, answered: 10, sure_misses: 0 },
+			GraphTopicRecord { id: "t_bayes".into(), name: "Bayes' Theorem".into(), members: vec!["f3".into(), "f4".into()], ungrouped: false, column: 1, status: TopicStatus::Shaky, rate: Some(0.6), right: 3, hinted: 0, partial: 0, answered: 5, sure_misses: 1 },
 		];
 		let links = vec![GraphTopicLink { from: "t_prob".into(), to: "t_bayes".into(), weight: 2 }];
 		let facts = vec![
-			GraphFactRecord { id: "f1".into(), name: "Sample space".into(), statement: "Set of all outcomes.".into(), topic_id: Some("t_prob".into()), born: None, in_lessons: true, answers: vec![GraphAnswer { outcome: Outcome::Right, answered_at: None, level: None }], right: 1, hinted: 0, answered: 1, rate: Some(1.0), latest: Some(Outcome::Right), moon_phase: 1 },
-			GraphFactRecord { id: "f2".into(), name: "Event".into(), statement: "Subset of sample space.".into(), topic_id: Some("t_prob".into()), born: None, in_lessons: true, answers: vec![], right: 0, hinted: 0, answered: 0, rate: None, latest: None, moon_phase: 0 },
-			GraphFactRecord { id: "f3".into(), name: "Conditional".into(), statement: "P(A|B) = P(A and B) / P(B).".into(), topic_id: Some("t_bayes".into()), born: None, in_lessons: true, answers: vec![], right: 0, hinted: 0, answered: 0, rate: None, latest: None, moon_phase: 0 },
-			GraphFactRecord { id: "f4".into(), name: "Bayes".into(), statement: "Inverts conditional probability.".into(), topic_id: Some("t_bayes".into()), born: None, in_lessons: false, answers: vec![], right: 0, hinted: 0, answered: 0, rate: None, latest: None, moon_phase: 0 },
+			GraphFactRecord { id: "f1".into(), name: "Sample space".into(), statement: "Set of all outcomes.".into(), topic_id: Some("t_prob".into()), born: None, in_lessons: true, answers: vec![GraphAnswer { outcome: Outcome::Right, answered_at: None, level: None }], right: 1, hinted: 0, partial: 0, answered: 1, rate: Some(1.0), latest: Some(Outcome::Right), moon_phase: 1 },
+			GraphFactRecord { id: "f2".into(), name: "Event".into(), statement: "Subset of sample space.".into(), topic_id: Some("t_prob".into()), born: None, in_lessons: true, answers: vec![], right: 0, hinted: 0, partial: 0, answered: 0, rate: None, latest: None, moon_phase: 0 },
+			GraphFactRecord { id: "f3".into(), name: "Conditional".into(), statement: "P(A|B) = P(A and B) / P(B).".into(), topic_id: Some("t_bayes".into()), born: None, in_lessons: true, answers: vec![], right: 0, hinted: 0, partial: 0, answered: 0, rate: None, latest: None, moon_phase: 0 },
+			GraphFactRecord { id: "f4".into(), name: "Bayes".into(), statement: "Inverts conditional probability.".into(), topic_id: Some("t_bayes".into()), born: None, in_lessons: false, answers: vec![], right: 0, hinted: 0, partial: 0, answered: 0, rate: None, latest: None, moon_phase: 0 },
 		];
 		let chains = vec![GraphChainRecord { premises: vec!["f3".into()], conclusion: "f4".into() }];
 		(topics, links, facts, chains)

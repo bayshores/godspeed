@@ -78,8 +78,8 @@ pub fn list_mocks(app: &Arc<App>, space_id: &str, deadline_id: Option<&str>) -> 
 }
 
 /// What a deadline's mock is written from: its topics, the ones that most need work first, each
-/// with up to FACTS_PER_TOPIC facts (`{name, status, facts: [{id, statement}]}`, FACTS_MAX facts in
-/// all).
+/// with up to FACTS_PER_TOPIC facts, those the deadline's files teach first (`{name, status, facts:
+/// [{id, statement}]}`, FACTS_MAX facts in all).
 fn deadline_topics(app: &App, space_id: &str, deadline_id: &str) -> Result<Vec<Json>, String> {
 	let Some(progress) = progress_for(app, space_id, None)? else { return Ok(Vec::new()) };
 	let Some(deadline) = progress["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadline_id)) else { return Ok(Vec::new()) };
@@ -89,8 +89,13 @@ fn deadline_topics(app: &App, space_id: &str, deadline_id: &str) -> Result<Vec<J
 	let mut out = Vec::new();
 	for t in deadline["topics"].items() {
 		let Some(topic) = topics.get(t["id"].str_or_empty()) else { continue };
-		let facts: Vec<Json> = topic["members"].items()
+		// The writer sees only these few, so a topic that runs over many files must not fill them
+		// with facts that are not on this deadline.
+		let taught = t["taughtFacts"].items();
+		let others = topic["members"].items().iter().filter(|id| !taught.contains(id));
+		let facts: Vec<Json> = taught
 			.iter()
+			.chain(others)
 			.filter_map(|id| Some(json!({ "id": id, "statement": statements.get(id.as_str()?)? })))
 			.take(FACTS_PER_TOPIC.min(left))
 			.collect();

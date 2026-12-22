@@ -52,6 +52,16 @@ async fn an_update_that_fails_or_leaves_the_agent_old_says_its_last_line_of_erro
 	}
 }
 
+/// The sleep holds the update's output open, as a helper an installer starts can.
+#[tokio::test]
+async fn an_update_ends_though_a_program_it_started_goes_on() {
+	let programs = claude("update-helper", "sleep 30 & echo 2.1.340 > \"$dir/version\"; echo 'Updated.'");
+	let began = std::time::Instant::now();
+	let (_, lines, ended) = ran(programs.claude_runtime(None).update().await).await;
+	assert_eq!((lines, ended), (vec!["Updated.".to_owned()], Ok(())));
+	assert!(began.elapsed().as_secs() < 20, "the update waited for the program it left running");
+}
+
 /// A stand-in program at `file` under the folder, with `codex` on the PATH linking to it, as npm
 /// and Homebrew link the programs they install.
 fn linked_codex(programs: Programs, file: &str) -> Programs {

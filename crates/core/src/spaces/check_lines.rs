@@ -16,6 +16,8 @@ pub struct DeadlineChange {
 	pub after: Json,
 	/// The file that took the deadline's own problem list in between (`list_handed_to`).
 	pub list_on: Option<String>,
+	/// The space's `waitingDeadline` when the check gave it its date: it became this deadline.
+	pub waiting: Option<Json>,
 }
 
 /// One space field a check changed (`path` or `description`), before and after.
@@ -98,13 +100,13 @@ mod tests {
 	}
 
 	fn changed(before: Json, after: Json) -> DeadlineChange {
-		DeadlineChange { before: Some(before), after, list_on: None }
+		DeadlineChange { before: Some(before), after, list_on: None, waiting: None }
 	}
 
 	#[test]
 	fn each_change_reads_as_one_plain_line() {
 		let final_exam = json!({ "id": "d1", "kind": "exam", "name": "Final", "date": "2026-12-10", "fileIds": ["f_w1"] });
-		let added = DeadlineChange { before: None, after: json!({ "id": "d2", "kind": "homework", "name": "HW 5", "date": "2026-11-20", "time": "23:59", "fileIds": [] }), list_on: None };
+		let added = DeadlineChange { before: None, after: json!({ "id": "d2", "kind": "homework", "name": "HW 5", "date": "2026-11-20", "time": "23:59", "fileIds": [] }), list_on: None, waiting: None };
 		let linked = changed(final_exam.clone(), json!({ "id": "d1", "kind": "exam", "name": "Final", "date": "2026-12-10", "fileIds": ["f_w1", "f_w7"] }));
 		let left_out = changed(final_exam.clone(), json!({ "id": "d1", "kind": "exam", "name": "Final", "date": "2026-12-10", "fileIds": [], "leftOutIds": ["f_w1", "f_w7"] }));
 		let moved = changed(json!({ "id": "d3", "kind": "exam", "name": "Midterm", "date": "2026-11-30", "fileIds": [] }), json!({ "id": "d3", "kind": "exam", "name": "Midterm 1", "date": "2026-12-03", "fileIds": [] }));

@@ -14,15 +14,19 @@ use gs_agent::tools::fn_tool::FnTool;
 use gs_agent::tools::space_actions::{SpaceActions, deadline_request_tools};
 use gs_base::events::EventKind;
 use gs_base::tasks::detach;
+use gs_base::text::composed;
 use gs_base::clock;
 use gs_core::contracts::chat::TALK_CHAT_ID;
 use gs_core::spaces::deadline_requests::{AskedRecord, RequestKind, RequestedDeadline, asked_deadline_ids, request_text, requested_deadline};
+use gs_core::spaces::space_shortcuts::unique_name;
 use gs_core::spaces::space_tools::ToolOutcome;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::RunError;
 use gs_json::{Json, json, stringify};
 use parking_lot::Mutex;
 
+use super::files::{deadlines_linking, is_teachers_copy, is_unseen};
+use super::old_sheets::name_part;
 use super::space_actions::{Mark, space_actions};
 use super::space_checks::CheckWrites;
 use crate::App;
@@ -45,11 +49,19 @@ struct Failed {
 
 pub(crate) const BUSY: &str = "The teacher is still working on this deadline.";
 
+/// A page request that runs now.
+pub(super) struct PageRequest {
+	pub kind: RequestKind,
+	pub space_id: String,
+	/// The file it writes: until it is there, no other request takes its name.
+	pub file_name: Option<String>,
+}
+
 /// What runs now.
 #[derive(Default)]
 pub(super) struct Running {
-	/// Page requests by deadline id: their kind and space.
-	pub deadlines: HashMap<String, (RequestKind, String)>,
+	/// Page requests by deadline id.
+	pub deadlines: HashMap<String, PageRequest>,
 	/// The space godspeed checks; one check at a time.
 	pub checking: Option<String>,
 }
@@ -88,7 +100,7 @@ fn links(app: &App, space_id: &str, deadline_id: &str) -> String {
 /// what it covers change.
 pub fn deadline_request_view(app: &App, space_id: &str, deadline_id: &str) -> Json {
 	let state = &app.spaces.requests;
-	let running = state.running.lock().deadlines.get(deadline_id).map(|(kind, _)| kind.name());
+	let running = state.running.lock().deadlines.get(deadline_id).map(|request| request.kind.name());
 	let mut failed = state.failed.lock();
 	if failed.get(deadline_id).is_some_and(|f| f.links != links(app, space_id, deadline_id)) {
 		failed.remove(deadline_id);
@@ -150,15 +162,39 @@ fn changed(app: &App, deadline: &RequestedDeadline) {
 	app.events.emit(EventKind::ActivityChanged, json!({}));
 }
 
+/// The file a request writes for a deadline: `usual`, or that name with the deadline's before it.
+/// A write by the name of a file the teacher wrote replaces it, so a name is free only while no
+/// file has it but this deadline's own, and no running request (`promised`) is about to write it.
+fn free_file_name<'a>(usual: &str, space: &'a Json, deadline: &RequestedDeadline, promised: impl Iterator<Item = &'a str>) -> String {
+	let own = |file: &Json| {
+		let linked = deadlines_linking(space, file["id"].str_or_empty());
+		is_teachers_copy(file) && !linked.is_empty() && linked.iter().all(|d| d["id"].as_str() == Some(deadline.id.as_str()))
+	};
+	let others = space["files"].items().iter().filter(|file| !own(file)).map(|file| file["name"].str_or_empty());
+	let mut taken: HashSet<String> = others.chain(promised).map(|name| composed(name).to_lowercase()).collect();
+	if !taken.contains(&usual.to_lowercase()) {
+		return usual.to_owned();
+	}
+	let name = composed(&deadline.name.replace(is_unseen, ""));
+	unique_name(&format!("{} {}", name_part(&name), usual.to_lowercase()), &mut taken)
+}
+
 /// Starts the run unless one already runs on the deadline or godspeed checks its space.
 fn start(app: &Arc<App>, kind: RequestKind, deadline: RequestedDeadline) -> bool {
-	{
+	let file_name = {
 		let mut running = app.spaces.requests.running.lock();
 		if running.deadlines.contains_key(&deadline.id) || running.checking.as_deref() == Some(deadline.space_id.as_str()) {
 			return false;
 		}
-		running.deadlines.insert(deadline.id.clone(), (kind, deadline.space_id.clone()));
-	}
+		let file_name = kind.file_name().map(|usual| {
+			// Read under the lock: a file that was written just now is in it, or still promised.
+			let space = app.stores.spaces.get_space(&deadline.space_id).unwrap_or_default();
+			let others = running.deadlines.values().filter(|other| other.space_id == deadline.space_id);
+			free_file_name(usual, &space, &deadline, others.filter_map(|other| other.file_name.as_deref()))
+		});
+		running.deadlines.insert(deadline.id.clone(), PageRequest { kind, space_id: deadline.space_id.clone(), file_name: file_name.clone() });
+		file_name
+	};
 	app.spaces.requests.failed.lock().remove(&deadline.id);
 	let label = format!("Deadline: {} {}", deadline.space_name, deadline.name);
 	app.spaces.requests.rows.lock().push(json!({ "id": deadline.id, "title": label, "startedAt": clock::now_ms() }));
@@ -166,7 +202,7 @@ fn start(app: &Arc<App>, kind: RequestKind, deadline: RequestedDeadline) -> bool
 
 	let writes = Arc::new(RunWrites::default());
 	let tools = deadline_request_tools(&writing_actions(app, writes.clone(), Mark::Asked), kind != RequestKind::Coverage);
-	let request = DeadlineRequest { label, prompt: request_text(kind, std::slice::from_ref(&deadline)), tools: tools.into_iter().map(FnTool::into_arc).collect(), abort: Abort::new() };
+	let request = DeadlineRequest { label, prompt: request_text(kind, std::slice::from_ref(&deadline), file_name.as_deref()), tools: tools.into_iter().map(FnTool::into_arc).collect(), abort: Abort::new() };
 	let end = RequestEnd { app: app.clone(), deadline };
 	detach("deadline-request", async move {
 		let outcome = run_deadline_request(job_agent(&end.app).as_ref(), request).await;

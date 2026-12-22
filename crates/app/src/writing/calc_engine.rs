@@ -233,4 +233,62 @@ mod tests {
 		assert_eq!(answer_latex("x = 5\nx = 1,000\nx + 1 ="), None);
 		assert_eq!(answer_latex("2. -3 + 4 =").as_deref(), Some("1"));
 	}
+
+	#[test]
+	fn answers_what_was_typed_and_not_what_the_engine_would_read() {
+		for (typed, expected) in [
+			("2.5(4) =", "10"),
+			("2.5 (4) =", "10"),
+			("9.8(2) =", "19.6"),
+			("0.5(10) =", "5"),
+			("$2.5(4)=$", "10"),
+			("$2.5\\left(4\\right)=$", "10"),
+			("x = 2.5(4)\nx + 1 =", "11"),
+			("2 3/4 =", "2.75"),
+			("1 1/2 + 2 1/4 =", "3.75"),
+			("1 000 + 2 =", "1002"),
+			("x = 2 1/2\nx * 2 =", "5"),
+			("cos 60° * 10 =", "5"),
+			("ln 2 * 3 =", "2.079441542"),
+			("sin pi/3 =", "0.8660254038"),
+			("sin^2 30° =", "0.25"),
+			("sin² 30° =", "0.25"),
+			("sin(30°) * 2 =", "1"),
+			("log2(8) =", "3"),
+			("log2 8 =", "3"),
+			("log10(100) =", "2"),
+			("log(100) =", "2"),
+			("log100 =", "2"),
+			("a = 5\n(a) 2+2 =", "4"),
+			("(2) 3+4 =", "7"),
+			("(2) (3+4) =", "14"),
+			("10 – 3 + 2 =", "9"),
+			("2^3! =", "64"),
+			("(2^3)! =", "40320"),
+			("4^50% =", "2"),
+			("2^-(1+2) =", "0.125"),
+			("5.(4) =", "20"),
+			("if I do 2^10 =", "1024"),
+			("(1/2)(9.8)(3)^2 =", "44.1"),
+		] {
+			// An exact answer stands before its decimal.
+			let answer = answer_latex(typed).unwrap_or_default();
+			assert_eq!(answer.rsplit("\\approx ").next(), Some(expected), "{typed}: {answer}");
+		}
+	}
+
+	#[test]
+	fn a_decimal_that_comes_out_whole_is_not_only_near_its_answer() {
+		for (typed, expected) in [("2.5 * 4 =", "10"), ("0.1 * 20 =", "2"), ("20% * 50 =", "10"), ("2.5 * -4 =", "-10")] {
+			assert_eq!(answer_latex(typed).as_deref(), Some(expected), "{typed}");
+		}
+	}
+
+	#[test]
+	fn an_answer_with_the_digits_that_were_typed_still_shows() {
+		for (typed, expected) in [("21 * 6 =", "126"), ("3 * 51 =", "153"), ("8 * 86 =", "688"), ("21x * 6 =", "126x")] {
+			assert_eq!(answer_latex(typed).as_deref(), Some(expected), "{typed}");
+		}
+		assert_eq!(answer_latex("x^2 * 3 ="), None);
+	}
 }

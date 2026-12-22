@@ -101,7 +101,7 @@ pub(crate) fn topic_count_line(fact_count: usize, topic: &GraphTopicRecord) -> S
 	let right = if topic.answered == 0 {
 		"not tested".to_owned()
 	} else {
-		right_words(Tally { answered: topic.answered, right: topic.right, hinted: topic.hinted, wrong: 0, dont_know: 0, rate: topic.rate })
+		right_words(topic.tally())
 	};
 	format!("{fact_count} {word}, {right}")
 }
@@ -117,7 +117,7 @@ pub(crate) fn answer_line(fact: &GraphFactRecord) -> String {
 	if fact.answers.is_empty() {
 		return "Not asked yet".to_owned();
 	}
-	let tally = Tally { answered: fact.answered, right: fact.right, hinted: fact.hinted, wrong: 0, dont_know: 0, rate: fact.rate };
+	let tally = Tally { answered: fact.answered, right: fact.right, hinted: fact.hinted, partial: fact.partial, wrong: 0, dont_know: 0, rate: fact.rate };
 	let base = right_words(tally);
 	match fact.answers.last().and_then(|a| a.answered_at) {
 		Some(ms) => format!("{base}, last asked {} {}", weekday(ms), month_day(&local_day(ms))),
@@ -496,6 +496,7 @@ mod tests {
 			rate: Some(0.75),
 			right: 3,
 			hinted: 0,
+			partial: 0,
 			answered: 4,
 			sure_misses: 1,
 		}
@@ -512,6 +513,7 @@ mod tests {
 			answers: vec![GraphAnswer { outcome: Outcome::Right, answered_at: None, level: None }],
 			right: 1,
 			hinted: 0,
+			partial: 0,
 			answered: 1,
 			rate: Some(1.0),
 			latest: Some(Outcome::Right),

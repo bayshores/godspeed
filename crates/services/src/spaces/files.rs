@@ -27,6 +27,7 @@ use super::{SpaceOutcome, fail, no_space};
 use crate::App;
 use crate::graph::extraction_runs::extraction_statuses;
 use crate::turns::attachments::attached_pdf_name;
+use crate::turns::files_lesson::covers;
 
 /// The extraction_running refusal for the agent, and for the learner who moves the file to the Trash.
 pub(crate) const AGENT_FILE_READING_REFUSAL: &str = "This file is still being turned into facts. Try again once that is done.";
@@ -39,6 +40,17 @@ pub fn source_id_for(space_id: &str, file_id: &str) -> String {
 
 pub(super) fn file_in<'a>(record: &'a Json, file_id: &str) -> Option<&'a Json> {
 	record["files"].items().iter().find(|f| f["id"].as_str() == Some(file_id))
+}
+
+/// The space's deadlines that use the file, the interview still waiting for its date included.
+pub(super) fn deadlines_linking<'a>(record: &'a Json, file_id: &str) -> Vec<&'a Json> {
+	record["deadlines"].items().iter().chain([&record["waitingDeadline"]]).filter(|d| covers(d, file_id)).collect()
+}
+
+/// A character a file name must not hold: a control character, or one that turns the writing
+/// around (a right-to-left override), which can make a name look like another.
+pub(super) fn is_unseen(c: char) -> bool {
+	c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 pub(super) fn new_file_id() -> String {

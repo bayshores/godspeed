@@ -47,8 +47,17 @@ pub(crate) struct GraphTopicRecord {
 	pub(crate) rate: Option<f64>,
 	pub(crate) right: usize,
 	pub(crate) hinted: usize,
+	/// Those of `hinted` that are answers graded partly right.
+	pub(crate) partial: usize,
 	pub(crate) answered: usize,
 	pub(crate) sure_misses: u32,
+}
+
+impl GraphTopicRecord {
+	/// The counts its score is worded from; the misses are not told apart here.
+	pub(crate) fn tally(&self) -> Tally {
+		Tally { answered: self.answered, right: self.right, hinted: self.hinted, partial: self.partial, wrong: 0, dont_know: 0, rate: self.rate }
+	}
 }
 
 /// A weighted dependency edge between two topics.
@@ -71,6 +80,8 @@ pub(crate) struct GraphFactRecord {
 	pub(crate) answers: Vec<GraphAnswer>,
 	pub(crate) right: usize,
 	pub(crate) hinted: usize,
+	/// Those of `hinted` that are answers graded partly right.
+	pub(crate) partial: usize,
 	pub(crate) answered: usize,
 	pub(crate) rate: Option<f64>,
 	pub(crate) latest: Option<Outcome>,
@@ -244,6 +255,7 @@ fn parse_topic(raw: &Json) -> GraphTopicRecord {
 		rate: raw["rate"].as_f64(),
 		right: count("right"),
 		hinted: count("hinted"),
+		partial: count("partial"),
 		answered: count("answered"),
 		sure_misses,
 	}
@@ -265,6 +277,7 @@ fn parse_fact(raw: &Json) -> GraphFactRecord {
 		answers,
 		right: tally.right,
 		hinted: tally.hinted,
+		partial: tally.partial,
 		answered: tally.answered,
 		rate: tally.rate,
 		latest,

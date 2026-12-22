@@ -5,6 +5,7 @@ use gs_core::spaces::file_state::FileKind;
 use gs_core::spaces::space_tools::ToolOutcome;
 use gs_json::{Json, json};
 
+use crate::spaces::files::{deadlines_linking, is_unseen};
 use crate::spaces::{add_file_from_path, add_made_file, set_file_kind, tie_file_to_lesson, write_agent_file};
 use crate::app::agent_folder::{made_path, shortcut_path_problem};
 use super::{SpaceActions, change, no_space};
@@ -12,20 +13,21 @@ use super::{SpaceActions, change, no_space};
 /// The longest text add_space_file writes.
 const WRITTEN_TEXT_MAX: usize = 20_000;
 
-/// A written file's name: a plain name ending in .md, or None when it has folders or control
-/// characters (a right-to-left override among them, which can make a name look like another).
+/// A written file's name: a plain name ending in .md, or None when it has folders or characters
+/// that do not show.
 fn written_file_name(name: &str) -> Option<String> {
-	let bidi = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-	if name.contains(['/', '\\']) || name.chars().any(|c| c.is_control() || bidi(c)) {
+	if name.contains(['/', '\\']) || name.contains(is_unseen) {
 		return None;
 	}
 	let clean = safe_name(name);
 	Some(if clean.to_lowercase().ends_with(".md") { clean } else { format!("{clean}.md") })
 }
 
-/// The activity verb for a file the agent wrote or built.
-fn changing(replaced: bool) -> &'static str {
-	if replaced { "Changing" } else { "Adding" }
+/// What the agent hears about a file whose contents it replaced: the deadlines that use it, since
+/// one of them may have needed the old text.
+fn replaced_note(record: &Json, file_id: &str) -> String {
+	let names: Vec<&str> = deadlines_linking(record, file_id).iter().map(|d| d["name"].str_or_empty()).collect();
+	if names.is_empty() { "Replaced the earlier file.".to_owned() } else { format!("Replaced the earlier file. It is linked to: {}.", names.join(", ")) }
 }
 
 impl SpaceActions {
@@ -39,7 +41,7 @@ impl SpaceActions {
 		{
 			return ToolOutcome::Err(format!("No lesson \"{lesson}\" in this space. Use list_lessons."));
 		}
-		let (file, verb) = if args["name"].truthy() && args.get("text").is_some_and(|t| t.as_str().is_some()) {
+		let (file, replaced) = if args["name"].truthy() && args.get("text").is_some_and(|t| t.as_str().is_some()) {
 			match self.write_space_file(&record, args["name"].str_or_empty(), args["text"].str_or_empty(), kind) {
 				Ok(written) => written,
 				Err(error) => return ToolOutcome::Err(error),
@@ -50,8 +52,8 @@ impl SpaceActions {
 			}
 			// A file built in the godspeed folder's made/ is the agent's own: its next build replaces it.
 			let added = match made_path(&self.app, path) {
-				Some(made_from) => add_made_file(&self.app, space_id, path, &made_from, kind).map(|(file, replaced)| (file, changing(replaced))),
-				None => add_file_from_path(&self.app, space_id, path, kind).map(|file| (file, "Adding")).map_err(|failure| failure.error),
+				Some(made_from) => add_made_file(&self.app, space_id, path, &made_from, kind),
+				None => add_file_from_path(&self.app, space_id, path, kind).map(|file| (file, false)).map_err(|failure| failure.error),
 			};
 			match added {
 				Ok(added) => added,
@@ -61,14 +63,16 @@ impl SpaceActions {
 			return ToolOutcome::Err("Give path, or name and text.".to_owned());
 		};
 		let file = lesson_id.and_then(|lesson| tie_file_to_lesson(&self.app, space_id, file["id"].str_or_empty(), lesson)).unwrap_or(file);
-		let label = format!("{verb} {}", file["name"].str_or_empty());
+		let label = format!("{} {}", if replaced { "Changing" } else { "Adding" }, file["name"].str_or_empty());
+		let note = if replaced { replaced_note(&record, file["id"].str_or_empty()) } else { "Added.".to_owned() };
 		let change = change(label, &Json::from(space_id), "file", file["id"].str_or_empty(), "/space/files");
-		self.done(json!({ "file": file, "note": "Added." }), vec![change])
+		self.done(json!({ "file": file, "note": note }), vec![change])
 	}
 
 	/// Writes a file from text: one it wrote before by that name is replaced and keeps its id; the
-	/// learner's own file by that name is never written over.
-	fn write_space_file(&self, record: &Json, name: &str, text: &str, kind: FileKind) -> Result<(Json, &'static str), String> {
+	/// learner's own file by that name is never written over. Ok holds the file and whether it was
+	/// replaced.
+	fn write_space_file(&self, record: &Json, name: &str, text: &str, kind: FileKind) -> Result<(Json, bool), String> {
 		let Some(file_name) = written_file_name(name) else { return Err("Give a plain file name like \"Study guide.md\", with no folders or control characters.".to_owned()) };
 		if text.trim().is_empty() {
 			return Err("The text is empty.".to_owned());
@@ -76,8 +80,7 @@ impl SpaceActions {
 		if text.chars().count() > WRITTEN_TEXT_MAX {
 			return Err("The text is longer than 20,000 characters. Shorten it or split it into two files.".to_owned());
 		}
-		let (file, replaced) = write_agent_file(&self.app, record["id"].str_or_empty(), &file_name, &gs_base::text::utf8_bytes(text), kind)?;
-		Ok((file, changing(replaced)))
+		write_agent_file(&self.app, record["id"].str_or_empty(), &file_name, &gs_base::text::utf8_bytes(text), kind)
 	}
 
 	pub fn set_space_file_kind(&self, args: &Json) -> ToolOutcome {

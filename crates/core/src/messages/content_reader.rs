@@ -124,12 +124,14 @@ fn display_dollar_close(text: &[u16], eol: Option<usize>, size: usize) -> Option
 
 /// Whether the dollar that would open inline math is a price's own sign ("$4 and a muffin costs
 /// $3"): a digit follows it, and the dollar that would close the math opens a price or a formula of
-/// its own, or ends a reply still being written. Reads the characters after the opener, before the
+/// its own, or ends a reply still being written. A space or an opening bracket before that dollar
+/// says it opens, since no formula ends there. Reads the characters after the opener, before the
 /// closer and after the closer.
 pub fn is_price(after_open: Option<char>, before_close: Option<char>, after_close: Option<char>) -> bool {
 	let opens_next = |c: char| !c.is_whitespace() && !matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')');
+	let left_open = |c: char| c.is_whitespace() || matches!(c, '(' | '[');
 	after_open.is_some_and(|c| c.is_ascii_digit())
-		&& (after_close.is_some_and(|c| c.is_ascii_digit()) || (before_close.is_some_and(char::is_whitespace) && after_close.is_none_or(opens_next)))
+		&& (after_close.is_some_and(|c| c.is_ascii_digit()) || (before_close.is_some_and(left_open) && after_close.is_none_or(opens_next)))
 }
 
 /// Where inline math opened by `size` dollars closes: the next run of exactly `size` unescaped
@@ -257,7 +259,9 @@ mod tests {
 			assert_eq!(spans(prose), [format!("p:{prose}")]);
 		}
 		assert_eq!(spans("It costs $5 and $x$ more"), ["p:It costs $5 and ", "m:$x$", "p: more"]);
-		for math in ["$2x$", "$5$", "$2x = 4 $.", "$ x $", "$2x$, so", "$\\sim$30"] {
+		assert_eq!(spans("$12 ($x$ tickets)"), ["p:$12 (", "m:$x$", "p: tickets)"]);
+		assert_eq!(spans("$12 [$x$ tickets]"), ["p:$12 [", "m:$x$", "p: tickets]"]);
+		for math in ["$2x$", "$5$", "$2(x+1)$", "$2x = 4 $.", "$ x $", "$2x$, so", "$\\sim$30"] {
 			assert_eq!(spans(math)[0].chars().next(), Some('m'), "{math}");
 		}
 	}

@@ -527,6 +527,7 @@ mod tests {
 					answers: vec![GraphAnswer { outcome: Outcome::Right, answered_at: None, level: None }],
 					right: 1,
 					hinted: 0,
+					partial: 0,
 					answered: 1,
 					rate: Some(1.0),
 					latest: Some(Outcome::Right),
@@ -543,6 +544,7 @@ mod tests {
 				rate: Some(0.7),
 				right: 2,
 				hinted: 0,
+				partial: 0,
 				answered: 3,
 				sure_misses: 0,
 			});
@@ -623,6 +625,7 @@ mod tests {
 					answers: vec![GraphAnswer { outcome: Outcome::Right, answered_at: None, level: None }],
 					right: 1,
 					hinted: 0,
+					partial: 0,
 					answered: 1,
 					rate: Some(1.0),
 					latest: Some(Outcome::Right),
@@ -639,6 +642,7 @@ mod tests {
 				rate: Some(0.7),
 				right: 2,
 				hinted: 0,
+				partial: 0,
 				answered: 3,
 				sure_misses: 0,
 			});

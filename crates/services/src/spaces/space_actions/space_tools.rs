@@ -300,6 +300,11 @@ mod tests {
 		assert_eq!(rows[0].page, format!("/space/deadline/{deadline_id}"), "the row opens the deadline's page");
 		let (read, _) = value(actions.read_space(&json!({ "space_id": space_id })));
 		assert_eq!(read["deadlines"][0]["about"], json!({ "id": about["file"]["id"], "name": "What it's like.md" }));
+		assert_eq!((guide["note"].as_str(), again["note"].as_str()), (Some("Added."), Some("Replaced the earlier file.")));
+		for name in ["What it's like.md", "Study guide.md"] {
+			let (over, _) = write(name, "The next interview's.", "info");
+			assert_eq!(over["note"], json!("Replaced the earlier file. It is linked to: Onsite."), "{name}");
+		}
 		let (cleared, _) = value(actions.update_space_deadline(&json!({ "space_id": space_id, "deadline_id": deadline_id, "about_file_id": null })));
 		assert!(cleared["deadline"].get("aboutFileId").is_none());
 	}

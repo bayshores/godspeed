@@ -265,7 +265,8 @@ pub fn apply_remove_deadline(record: &mut Json, deadline_id: &str, now: &str) ->
 
 /// Restores (or removes, when `back` is None) a deadline only while it still equals `expected`.
 /// `list_on` is the file that took the deadline's own problem list since `back`, which gives it back.
-pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &Json, back: Option<&Json>, list_on: Option<&str>, now: &str) -> bool {
+/// `waiting` is the `waitingDeadline` a removed deadline came from, which waits for a date again.
+pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &Json, back: Option<&Json>, list_on: Option<&str>, waiting: Option<&Json>, now: &str) -> bool {
 	let mut deadlines = record["deadlines"].as_arr().cloned().unwrap_or_default();
 	let Some(at) = deadlines.iter().position(|d| d["id"].as_str() == Some(deadline_id) && d == expected) else {
 		return false;
@@ -281,6 +282,9 @@ pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &J
 		}
 		None => {
 			deadlines.remove(at);
+			if let (Some(waiting), Some(obj)) = (waiting, record.as_obj_mut()) {
+				obj.insert("waitingDeadline", waiting.clone());
+			}
 		}
 	}
 	set_deadlines(record, deadlines, now);
@@ -386,7 +390,7 @@ mod tests {
 		let before = record["deadlines"][0].clone();
 		let after = apply_update_deadline(&mut record, "ddl_1", &json!({ "assignmentFileId": "f1" }), "t3").unwrap();
 		apply_save_problems(&mut record, owner, &list(true), "t4").unwrap();
-		assert!(apply_restore_deadline(&mut record, "ddl_1", &after, Some(&before), Some("f1"), "t5"));
+		assert!(apply_restore_deadline(&mut record, "ddl_1", &after, Some(&before), Some("f1"), None, "t5"));
 		assert!(record["deadlines"][0].get("assignmentFileId").is_none());
 		assert_eq!(Json::Arr(problems_of(&record, owner).to_vec()), list(true));
 		assert!(record["files"][0].get("problems").is_none());
@@ -399,8 +403,8 @@ mod tests {
 		assert_eq!(added["id"], json!("ddl_1"));
 		let updated = apply_update_deadline(&mut record, "ddl_1", &json!({ "date": "2026-12-05" }), "2026-01-03T00:00:00.000Z").unwrap();
 		assert_eq!(updated["date"], json!("2026-12-05"));
-		assert!(!apply_restore_deadline(&mut record, "ddl_1", &added, Some(&added), None, "t"));
-		assert!(apply_restore_deadline(&mut record, "ddl_1", &updated, Some(&added), None, "t"));
+		assert!(!apply_restore_deadline(&mut record, "ddl_1", &added, Some(&added), None, None, "t"));
+		assert!(apply_restore_deadline(&mut record, "ddl_1", &updated, Some(&added), None, None, "t"));
 		assert!(apply_remove_deadline(&mut record, "ddl_1", "t"));
 		assert!(!apply_remove_deadline(&mut record, "ddl_1", "t"));
 

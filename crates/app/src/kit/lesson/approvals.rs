@@ -30,7 +30,7 @@ type OnAllow = Rc<dyn Fn(SharedString, bool, &mut App)>;
 type OnApprovePlan = Rc<dyn Fn(SharedString, &mut App)>;
 type OnToggleItem = Rc<dyn Fn(SharedString, SharedString, &mut App)>;
 type OnOpenSteer = Rc<dyn Fn(SharedString, SharedString, &mut Window, &mut App)>;
-type OnSteerWindow = Rc<dyn Fn(&mut Window, &mut App)>;
+type OnSteer = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
 /// Interactive callbacks for rendering a shared Permission or Plan approval card on any page.
 pub(crate) struct ApprovalActions {
@@ -38,8 +38,8 @@ pub(crate) struct ApprovalActions {
 	pub(crate) on_approve_plan: OnApprovePlan,
 	pub(crate) on_toggle_item: OnToggleItem,
 	pub(crate) on_open_steer: OnOpenSteer,
-	pub(crate) on_close_steer: OnSteerWindow,
-	pub(crate) on_submit_steer: OnSteerWindow,
+	pub(crate) on_close_steer: OnSteer,
+	pub(crate) on_submit_steer: OnSteer,
 }
 
 /// Current per-card UI state (checked flags for plan items and any open steering field).
@@ -95,11 +95,11 @@ pub(crate) fn approval_card(page: &Entity<LessonPage>, item: &ApprovalItem, at: 
 		},
 		on_close_steer: {
 			let p = page.clone();
-			Rc::new(move |window, cx| p.update(cx, |page, cx| page.close_approval_steer(window, cx)))
+			Rc::new(move |id, window, cx| p.update(cx, |page, cx| page.close_approval_steer(id, window, cx)))
 		},
 		on_submit_steer: {
 			let p = page.clone();
-			Rc::new(move |window, cx| p.update(cx, |page, cx| page.submit_approval_steer(window, cx)))
+			Rc::new(move |id, window, cx| p.update(cx, |page, cx| page.submit_approval_steer(id, window, cx)))
 		},
 	};
 	approval_card_with("lesson", item, at, state, actions, window, cx)
@@ -159,7 +159,7 @@ fn permission_body(
 		);
 	}
 	if let Some(input) = steering {
-		out.push(instead_box(page_name, actions, input, suffix, window, cx));
+		out.push(instead_box(page_name, actions, &item.id, input, suffix, window, cx));
 		return out;
 	}
 	let (on_deny, deny_id) = (actions.on_allow.clone(), item.id.clone());
@@ -220,7 +220,7 @@ fn plan_body(
 	}
 
 	if let Some(input) = steering {
-		out.push(instead_box(page_name, actions, input, suffix, window, cx));
+		out.push(instead_box(page_name, actions, &item.id, input, suffix, window, cx));
 		return out;
 	}
 
@@ -297,19 +297,28 @@ fn plan_item_row(
 		.into_any_element()
 }
 
-fn instead_box(page_name: &'static str, actions: &ApprovalActions, input: &Entity<InputState>, suffix: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The open steering box of the card `approval_id`.
+fn instead_box(
+	page_name: &'static str,
+	actions: &ApprovalActions,
+	approval_id: &SharedString,
+	input: &Entity<InputState>,
+	suffix: &str,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
 	let can_send = !input.read(cx).value().trim().is_empty();
 	let field_el = field(page_name, &format!("instead-input{suffix}"), input, None, window, cx);
-	let on_close = actions.on_close_steer.clone();
-	let back = keys::quiet(page_name, &format!("instead-cancel{suffix}"), "Back", cx).on_click(move |_, window, cx| on_close(window, cx));
+	let (on_close, back_id) = (actions.on_close_steer.clone(), approval_id.clone());
+	let back = keys::quiet(page_name, &format!("instead-cancel{suffix}"), "Back", cx).on_click(move |_, window, cx| on_close(&back_id, window, cx));
 	let send_key = if suffix.is_empty() {
 		keys::main(page_name, &format!("instead-send{suffix}"), "Send", cx)
 	} else {
 		keys::plain(page_name, &format!("instead-send{suffix}"), "Send", cx)
 	};
 	let send_el: AnyElement = if can_send {
-		let on_submit = actions.on_submit_steer.clone();
-		send_key.on_click(move |_, window, cx| on_submit(window, cx)).into_any_element()
+		let (on_submit, send_id) = (actions.on_submit_steer.clone(), approval_id.clone());
+		send_key.on_click(move |_, window, cx| on_submit(&send_id, window, cx)).into_any_element()
 	} else {
 		send_key.disabled(true).into_any_element()
 	};

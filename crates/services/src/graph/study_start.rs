@@ -120,18 +120,20 @@ pub(crate) struct PathStudy {
 	pub note: String,
 }
 
+/// The space's lessons whose plan holds any of these path topics.
+pub(crate) fn path_lessons(app: &App, space_id: &str, topic_ids: &[&str]) -> HashSet<String> {
+	let chats = app.stores.chats.list_space_chats(space_id);
+	let ids = chats.iter().filter_map(|c| c["id"].as_str());
+	ids.filter(|id| lesson_tree_node_ids(app, id).iter().any(|node| topic_ids.contains(&node.as_str()))).map(str::to_owned).collect()
+}
+
 /// None when the space's path has no such topic.
 pub(crate) fn path_study_for(app: &App, space_id: &str, topic_id: &str) -> Result<Option<PathStudy>, String> {
 	let Some(path) = path_for(app, space_id)? else { return Ok(None) };
 	let topics = path["topics"].items();
 	let Some(at) = topics.iter().position(|t| t["id"].as_str() == Some(topic_id)) else { return Ok(None) };
 	let t = &topics[at];
-	let lessons: HashSet<String> = app.stores.chats.list_space_chats(space_id)
-		.iter()
-		.filter_map(|c| c["id"].as_str())
-		.filter(|id| lesson_tree_node_ids(app, id).iter().any(|node| node == topic_id))
-		.map(str::to_owned)
-		.collect();
+	let lessons = path_lessons(app, space_id, &[topic_id]);
 	let graph = graph_of(app, Some(space_id))?;
 	let picks: Vec<Json> = graph
 		.nodes
@@ -145,6 +147,7 @@ pub(crate) fn path_study_for(app: &App, space_id: &str, topic_id: &str) -> Resul
 		topic.insert(key, t[key].clone());
 	}
 	topic.insert_present("material", t.get("material"));
+	topic.insert_present("latestWrong", t.get("latestWrong"));
 	topic.insert("factIds", picks.iter().map(|p| p["id"].clone()).collect::<Json>());
 	let note = path_lesson_note(path["goal"].str_or_empty(), at + 1, topics.len(), t["covers"].str_or_empty());
 	Ok(Some(PathStudy { topic: Json::Obj(topic), picks, note }))
@@ -238,6 +241,32 @@ mod tests {
 
 		study_session(&app, &space_id, &deadline_id, &["pth_cv"], &[]);
 		assert_eq!(planned(&app, &space_id, &deadline_id), ["tpc_gd", "tpc_ms", "tpc_of", "tpc_rg"], "Study moves on to the others");
+	}
+
+	#[test]
+	fn a_path_topic_answered_wrong_last_opens_as_latest_wrong() {
+		let root = scratch_dir("study-start-path-wrong");
+		let app = test_app(&root);
+		let path = json!({ "goal": "backend developer", "topics": [{ "id": "pth_git", "name": "Git", "covers": "Commits." }, { "id": "pth_http", "name": "HTTP", "covers": "Methods." }] });
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Backend", "path": path })).unwrap()["id"].str_or_empty().to_owned();
+		let quiz = |node: &str, n: usize, right: bool| {
+			let id = format!("q-{node}-{n}");
+			let details = json!({ "kind": "quiz", "correct": right, "answeredAt": format!("2026-11-10T10:0{n}:00.000Z") });
+			[
+				json!({ "role": "assistant", "id": format!("m-{id}"), "content": [{ "type": "toolCall", "id": id, "name": "quiz", "arguments": { "type": "check", "nodeId": node } }] }),
+				json!({ "role": "toolResult", "id": format!("r-{id}"), "toolCallId": id, "toolName": "quiz", "content": [], "details": details, "isError": false }),
+			]
+		};
+		let chat_id = app.stores.chats.create_chat("Study", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let answers = [quiz("pth_git", 1, true), quiz("pth_git", 2, false), quiz("pth_http", 3, false), quiz("pth_http", 4, false), quiz("pth_http", 5, true)].concat();
+		app.stores.chats.save_messages(&chat_id, &answers).unwrap();
+
+		let standing = |id: &str| {
+			let topic = path_study_for(&app, &space_id, id).unwrap().unwrap().topic;
+			(topic["status"].clone(), topic.get("latestWrong").cloned())
+		};
+		assert_eq!(standing("pth_git"), (json!("weak"), Some(json!(true))));
+		assert_eq!(standing("pth_http"), (json!("weak"), None), "right again since");
 	}
 
 	#[test]

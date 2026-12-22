@@ -176,6 +176,19 @@ fn ctrl_c_with_words_clears_them_and_sends_nothing() {
 }
 
 #[test]
+fn ctrl_c_and_ctrl_d_work_on_a_russian_keyboard_layout() {
+	let (mut tui, _) = opened();
+	kind(&mut tui, "привет");
+	assert!(matches!(ctrl(&mut tui, '\u{441}'), Then::Stay));
+	assert_eq!(tui.editor.text(), "", "the key marked C is Ctrl+C on any layout");
+	assert_eq!(sent(ctrl(&mut tui, '\u{441}')), FromTerminal::Interrupt);
+	assert!(matches!(ctrl(&mut tui, '\u{441}'), Then::Leave(code) if code == ExitCode::from(130)));
+
+	let (mut tui, _) = opened();
+	assert!(matches!(ctrl(&mut tui, '\u{432}'), Then::Leave(code) if code == ExitCode::SUCCESS), "the key marked D leaves with nothing typed");
+}
+
+#[test]
 fn ctrl_c_on_a_line_brought_back_starts_the_arrows_again_after_the_newest_line() {
 	let (mut tui, _) = opened();
 	for line in ["first", "second"] {

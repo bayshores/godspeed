@@ -61,10 +61,12 @@ pub(crate) struct PathSpec<'a> {
 }
 
 /// Draws the `"What to study"` glass panel with readiness meter (when topics exist) and topic rows.
+/// Only a deadline still ahead has days to study in; a done or passed one lists its topics as they
+/// stand.
 pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let ahead = !spec.deadline.done && !spec.past;
-	let plan = plan_days(spec.today, &spec.deadline.date, &spec.progress.topics);
-	let all_strong = plan.is_empty() && !spec.progress.topics.is_empty() && spec.progress.topics.iter().all(|t| status_of(t) == TopicStatus::Strong);
+	let plan = if ahead { plan_days(spec.today, &spec.deadline.date, &spec.progress.topics) } else { Vec::new() };
+	let all_strong = ahead && plan.is_empty() && !spec.progress.topics.is_empty() && spec.progress.topics.iter().all(|t| status_of(t) == TopicStatus::Strong);
 	let needs_guide = ahead && spec.deadline.kind.as_ref() == "interview" && spec.progress.topics.is_empty() && spec.material.reading == 0 && spec.progress.file_facts == 0;
 
 	// A plan whose only day is empty has nothing left to plan, so its topics are listed as they stand.
@@ -171,11 +173,6 @@ fn weakest_first_rows(plan: &[Json], color_index: usize, tallies: &HashMap<Share
 			let tname = t["name"].str_or_empty().to_owned();
 			let status = status_of(t);
 			let dot_color = status_color(status, cx);
-			let tally_text = tallies
-				.get(tid)
-				.filter(|t| t.answered > 0)
-				.map(|t| right_words(Tally { answered: t.answered as usize, right: t.right as usize, hinted: t.hinted as usize, wrong: 0, dont_know: 0, rate: None }))
-				.unwrap_or_else(|| "not tested".to_owned());
 			let day_cell = if t_idx == 0 { day_head.clone() } else { String::new() };
 			let day_w = px(7.4 * f32::from(tokens.type_.count.size)).max(px(96.));
 			rows.push(
@@ -194,7 +191,7 @@ fn weakest_first_rows(plan: &[Json], color_index: usize, tallies: &HashMap<Share
 					)
 					.child(div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(dot_color))
 					.child(div().flex_1().min_w_0().child(Words::new(tname, Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("ramp-t-{tid}")).wraps()))
-					.child(rate_words(tally_text, tid, cx))
+					.child(rate_words(tallies.get(tid), tid, cx))
 					.into_any_element(),
 			);
 		}
@@ -203,7 +200,11 @@ fn weakest_first_rows(plan: &[Json], color_index: usize, tallies: &HashMap<Share
 }
 
 /// A topic's rate at a row's end: its own width while the row has room, wrapped when it has not.
-fn rate_words(tally: String, tid: &str, cx: &App) -> AnyElement {
+fn rate_words(tally: Option<&TopicTallyRecord>, tid: &str, cx: &App) -> AnyElement {
+	let tally = tally.filter(|t| t.answered > 0).map_or_else(
+		|| "not tested".to_owned(),
+		|t| right_words(Tally { answered: t.answered as usize, right: t.right as usize, hinted: t.hinted as usize, partial: t.partial as usize, wrong: 0, dont_know: 0, rate: None }),
+	);
 	div().min_w_0().child(Words::new(tally, Role::Ui, cx.look().tokens.text.two).wraps().named(DETAIL_PAGE, &format!("ramp-r-{tid}"))).into_any_element()
 }
 
@@ -216,11 +217,6 @@ fn flat_topic_rows(topics: &[Json], tallies: &HashMap<SharedString, TopicTallyRe
 			let tname = t["name"].str_or_empty().to_owned();
 			let status = status_of(t);
 			let dot_color = status_color(status, cx);
-			let tally_text = tallies
-				.get(tid)
-				.filter(|t| t.answered > 0)
-				.map(|t| right_words(Tally { answered: t.answered as usize, right: t.right as usize, hinted: t.hinted as usize, wrong: 0, dont_know: 0, rate: None }))
-				.unwrap_or_else(|| "not tested".to_owned());
 			h_flex()
 				.w_full()
 				.min_w_0()
@@ -230,7 +226,7 @@ fn flat_topic_rows(topics: &[Json], tallies: &HashMap<SharedString, TopicTallyRe
 				.gap(px(12.))
 				.child(div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(dot_color))
 				.child(div().flex_1().min_w_0().child(Words::new(tname, Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("ramp-t-{tid}")).wraps()))
-				.child(rate_words(tally_text, tid, cx))
+				.child(rate_words(tallies.get(tid), tid, cx))
 				.into_any_element()
 		})
 		.collect();

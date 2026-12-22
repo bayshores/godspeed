@@ -201,6 +201,7 @@ mod tests {
 							answers: Vec::new(),
 							right: 0,
 							hinted: 0,
+							partial: 0,
 							answered: 0,
 							rate: None,
 							latest: None,
@@ -209,7 +210,7 @@ mod tests {
 						id.into()
 					})
 					.collect();
-				GraphTopicRecord { id: tid.clone().into(), name: tid.into(), members, ungrouped: false, column: 0, status: TopicStatus::Untested, rate: None, right: 0, hinted: 0, answered: 0, sure_misses: 0 }
+				GraphTopicRecord { id: tid.clone().into(), name: tid.into(), members, ungrouped: false, column: 0, status: TopicStatus::Untested, rate: None, right: 0, hinted: 0, partial: 0, answered: 0, sure_misses: 0 }
 			})
 			.collect()
 	}

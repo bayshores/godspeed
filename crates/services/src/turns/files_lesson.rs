@@ -100,7 +100,7 @@ fn space_of(app: &App, space_id: Option<&str>, file_ids: &[String]) -> Result<Js
 
 /// Whether the deadline covers the file: one it names, its assignment or its about file, never
 /// one it leaves out.
-fn covers(deadline: &Json, file_id: &str) -> bool {
+pub(crate) fn covers(deadline: &Json, file_id: &str) -> bool {
 	let named = |key: &str| deadline[key].as_str() == Some(file_id);
 	let listed = deadline["fileIds"].items().iter().any(|f| f.as_str() == Some(file_id));
 	let left_out = deadline["leftOutIds"].items().iter().any(|f| f.as_str() == Some(file_id));

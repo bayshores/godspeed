@@ -10,7 +10,7 @@ use gs_json::{Json, Obj};
 use super::answers::{HINTED_WEIGHT, Tally};
 use super::memory::{mastery_status, recency_rate, topic_memory};
 use super::progress::status_color;
-use super::study::study_tier;
+use super::study::{is_latest_wrong, study_tier};
 
 /// Key used to deduplicate answers shared between a Path node and its matching Graph topic.
 fn answer_identity(a: &Json) -> (&str, &str, &str) {
@@ -31,8 +31,8 @@ pub fn with_graph_topics(ids: &HashSet<String>, graph_topics: &HashMap<&str, &st
 }
 
 /// `{goal, topics: [{id, name, covers[, material][, after][, graphTopicId], answered, right[,
-/// hinted], wrong, dontKnow, rate, status, color}], nextId}` for a saved path, over every graded
-/// answer of the space (reconciled with the answers of the Graph topic of the same name,
+/// hinted][, partial], wrong, dontKnow, rate, status[, latestWrong: true], color}], nextId}` for a
+/// saved path, over every graded answer of the space (reconciled with the answers of the Graph topic of the same name,
 /// `graph_topics` by path topic, without double-counting) and `studied_today` (the plan nodes of
 /// the Study sessions created today and the topics finished today).
 pub(crate) fn path_progress(path: &Json, answers: &[&Json], graph_topics: &HashMap<&str, &str>, graph_answers: &HashMap<&str, Vec<&Json>>, studied_today: &HashSet<String>, today: &str) -> Json {
@@ -84,6 +84,9 @@ pub(crate) fn path_progress(path: &Json, answers: &[&Json], graph_topics: &HashM
 			}
 			tally.insert_into(&mut o);
 			o.insert("status", status.as_str());
+			if is_latest_wrong(status.as_str(), list.last().and_then(|a| a["outcome"].as_str())) {
+				o.insert("latestWrong", true);
+			}
 			o.insert("color", status_color(tally.rate, status));
 			Json::Obj(o)
 		})
@@ -140,6 +143,18 @@ mod tests {
 		let got2 = path_progress(&path(), &two_rights.iter().collect::<Vec<_>>(), &HashMap::new(), &HashMap::new(), &HashSet::new(), "2026-11-16");
 		assert_eq!(got2["topics"][0]["status"], json!("strong"), "two right answers reach strong");
 		assert_eq!(got["goal"], json!("backend developer"));
+	}
+
+	#[test]
+	fn a_weak_topic_is_latest_wrong_only_while_its_newest_answer_is() {
+		let latest_wrong = |outcomes: &[&str]| {
+			let answers: Vec<Json> = outcomes.iter().map(|o| answer("pth_git", o)).collect();
+			let got = path_progress(&path(), &answers.iter().collect::<Vec<_>>(), &HashMap::new(), &HashMap::new(), &HashSet::new(), "2026-11-16");
+			(got["topics"][0]["status"].clone(), got["topics"][0].get("latestWrong").cloned())
+		};
+		assert_eq!(latest_wrong(&["right", "wrong"]), (json!("weak"), Some(json!(true))));
+		assert_eq!(latest_wrong(&["wrong", "wrong", "right"]), (json!("weak"), None));
+		assert_eq!(latest_wrong(&[]), (json!("untested"), None));
 	}
 
 	#[test]

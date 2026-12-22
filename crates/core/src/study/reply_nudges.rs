@@ -77,14 +77,18 @@ pub fn prose_words(text: &str) -> usize {
 /// is a message he typed, or an answer graded wrong or "I don't know" (a prediction is never
 /// graded). A go-ahead, a right answer or no input since the last reply: none.
 /// So is the goal that opens the lesson: the first reply to it may hold the worked example.
-pub fn short_reply_input(messages: &[Json]) -> Option<String> {
-	let missed = |answer: &Json| matches!(answer_outcome(answer), Some("wrong" | "dontKnow"));
+/// `graded_wrong` holds the calls whose written answer the running turn graded wrong: its grades
+/// are not in the record yet.
+pub fn short_reply_input(messages: &[Json], graded_wrong: &[String]) -> Option<String> {
+	// "I don't know" on a written answer is a miss too, though it is never graded.
+	let missed = |answer: &Json| matches!(answer_outcome(answer), Some("wrong" | "dontKnow")) || (answer["dontKnow"].truthy() && !answer["dismissed"].truthy());
+	let wrong_in_turn = |m: &Json| graded_wrong.iter().any(|id| m["toolCallId"].as_str() == Some(id));
 	for (at, m) in messages.iter().enumerate().rev() {
 		let id = || Some(m["id"].as_str().map_or_else(|| at.to_string(), str::to_owned));
 		match Role::of(m) {
 			Some(Role::User) => return messages[..at].iter().any(|earlier| Role::Assistant.is(earlier)).then(id).flatten(),
 			Some(Role::Assistant) => return None,
-			Some(Role::ToolResult) if is_answer_data(&m["details"]) => return (missed(&m["details"]) && !to_prediction(messages, m)).then(id).flatten(),
+			Some(Role::ToolResult) if is_answer_data(&m["details"]) => return ((missed(&m["details"]) || wrong_in_turn(m)) && !to_prediction(messages, m)).then(id).flatten(),
 			Some(Role::Custom) if is_custom(m, "review") => return missed(&m["details"]["answer"]).then(id).flatten(),
 			Some(Role::Custom) if is_learner_pick(m) || is_custom(m, "keep-going") => return None,
 			_ => {}
@@ -151,27 +155,43 @@ mod tests {
 	fn a_typed_message_or_a_missed_answer_wants_a_short_reply() {
 		let note = json!({ "role": "custom", "customType": "app-note", "content": "x" });
 		let replied = json!({ "role": "assistant", "content": [{ "type": "text", "text": "Because." }] });
-		assert_eq!(short_reply_input(&[typed("m0"), replied, typed("m1"), note]).as_deref(), Some("m1"), "an app note is no input");
+		assert_eq!(short_reply_input(&[typed("m0"), replied, typed("m1"), note], &[]).as_deref(), Some("m1"), "an app note is no input");
 		let wrong = answered("m2", "check", json!({ "kind": "quiz", "correct": false }));
-		assert_eq!(short_reply_input(&wrong).as_deref(), Some("m2"));
+		assert_eq!(short_reply_input(&wrong, &[]).as_deref(), Some("m2"));
 		let unsure = answered("m3", "check", json!({ "kind": "quiz", "dontKnow": true }));
-		assert_eq!(short_reply_input(&unsure).as_deref(), Some("m3"));
+		assert_eq!(short_reply_input(&unsure, &[]).as_deref(), Some("m3"));
 		let review = json!({ "id": "m4", "role": "custom", "customType": "review", "details": { "answer": { "kind": "quiz", "correct": false } } });
-		assert_eq!(short_reply_input(&[review]).as_deref(), Some("m4"));
+		assert_eq!(short_reply_input(&[review], &[]).as_deref(), Some("m4"));
+	}
+
+	#[test]
+	fn a_missed_written_answer_wants_a_short_reply() {
+		let unsure = |details: Json| short_reply_input(&answered("m1", "check", details), &[]);
+		assert_eq!(unsure(json!({ "kind": "code", "dontKnow": true })).as_deref(), Some("m1"));
+		assert_eq!(unsure(json!({ "kind": "explain", "dontKnow": true })).as_deref(), Some("m1"));
+		assert_eq!(unsure(json!({ "kind": "code", "dontKnow": true, "dismissed": true })), None);
+		assert_eq!(unsure(json!({ "kind": "explain", "dontKnow": true, "questionType": "predict" })), None);
+
+		let written = answered("m2", "check", json!({ "kind": "explain", "text": "It shrinks." }));
+		assert_eq!(short_reply_input(&written, &[]), None, "not graded wrong");
+		assert_eq!(short_reply_input(&written, &["q1".to_owned()]).as_deref(), Some("m2"));
+		assert_eq!(short_reply_input(&written, &["q0".to_owned()]), None, "the grade is of another answer");
+		let guess = answered("m3", "predict", json!({ "kind": "explain", "text": "It shrinks." }));
+		assert_eq!(short_reply_input(&guess, &["q1".to_owned()]), None);
 	}
 
 	#[test]
 	fn a_right_answer_a_prediction_or_a_click_wants_none() {
-		assert_eq!(short_reply_input(&answered("m1", "check", json!({ "kind": "quiz", "correct": true }))), None);
-		assert_eq!(short_reply_input(&answered("m1", "predict", json!({ "kind": "quiz", "correct": false }))), None);
-		assert_eq!(short_reply_input(&answered("m1", "check", json!({ "kind": "quiz", "correct": false, "questionType": "predict" }))), None);
+		assert_eq!(short_reply_input(&answered("m1", "check", json!({ "kind": "quiz", "correct": true })), &[]), None);
+		assert_eq!(short_reply_input(&answered("m1", "predict", json!({ "kind": "quiz", "correct": false })), &[]), None);
+		assert_eq!(short_reply_input(&answered("m1", "check", json!({ "kind": "quiz", "correct": false, "questionType": "predict" })), &[]), None);
 		for click in ["practice-next", "keep-going", "opener-answer"] {
-			assert_eq!(short_reply_input(&[typed("m1"), json!({ "role": "custom", "customType": click, "content": "" })]), None, "{click}");
+			assert_eq!(short_reply_input(&[typed("m1"), json!({ "role": "custom", "customType": click, "content": "" })], &[]), None, "{click}");
 		}
 		let replied = json!({ "role": "assistant", "content": [{ "type": "text", "text": "Because." }] });
-		assert_eq!(short_reply_input(&[typed("m1"), replied]), None, "already answered");
-		assert_eq!(short_reply_input(&[typed("m1")]), None, "the goal that opens the lesson");
-		assert_eq!(short_reply_input(&[]), None);
+		assert_eq!(short_reply_input(&[typed("m1"), replied], &[]), None, "already answered");
+		assert_eq!(short_reply_input(&[typed("m1")], &[]), None, "the goal that opens the lesson");
+		assert_eq!(short_reply_input(&[], &[]), None);
 	}
 
 	#[test]

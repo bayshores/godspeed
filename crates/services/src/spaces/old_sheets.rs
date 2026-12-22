@@ -211,8 +211,7 @@ fn newest_pdf(sheet: &OldSheet, record: &Json) -> Result<PathBuf, &'static str> 
 }
 
 /// "<deadline> cheat sheet.pdf", "<space> cheat sheet.pdf" for a sheet on the whole space, or
-/// "Cheat sheet.pdf" when that name is gone. The name is cut to `NAME_BYTES` and made safe on
-/// every OS, as the godspeed folder's shortcuts are.
+/// "Cheat sheet.pdf" when that name is gone.
 fn sheet_name(space: &Json, deadline_id: &str) -> String {
 	let named = if deadline_id == SPACE_SHEET_ID {
 		space["name"].as_str()
@@ -220,9 +219,15 @@ fn sheet_name(space: &Json, deadline_id: &str) -> String {
 		space["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadline_id)).and_then(|d| d["name"].as_str())
 	};
 	match named.map(str::trim).filter(|name| !name.is_empty()) {
-		Some(name) => format!("{} cheat sheet.pdf", safe_entry_name(cut_to(name, NAME_BYTES))),
+		Some(name) => format!("{} cheat sheet.pdf", name_part(name)),
 		None => "Cheat sheet.pdf".to_owned(),
 	}
+}
+
+/// A deadline's or space's name as part of a file name: cut to `NAME_BYTES` and made safe on every
+/// OS, as the godspeed folder's shortcuts are.
+pub(super) fn name_part(name: &str) -> String {
+	safe_entry_name(cut_to(name, NAME_BYTES))
 }
 
 /// `text` cut to at most `bytes`, at the end of a character.
@@ -371,7 +376,7 @@ mod tests {
 		// Removed by the learner or the teacher, and undone the way a check's Undo removes a deadline it added.
 		crate::spaces::remove_space_deadline(&app, &space_id, &deadlines[0]).unwrap();
 		let added = app.stores.spaces.get_space(&space_id).unwrap()["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadlines[1].as_str())).unwrap().clone();
-		assert!(app.stores.spaces.restore_deadline(&space_id, &deadlines[1], &added, None, None).unwrap());
+		assert!(app.stores.spaces.restore_deadline(&space_id, &deadlines[1], &added, None, None, None).unwrap());
 		assert!(app.stores.spaces.get_space(&space_id).unwrap()["deadlines"].items().is_empty());
 		assert!(sheets.join(format!("{}.json", deadlines[0])).is_file() && sheets.join(format!("{}.json", deadlines[1])).is_file(), "the records stay");
 

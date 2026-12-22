@@ -16,6 +16,7 @@ mod jsonrpc;
 mod line_run;
 mod login;
 mod models;
+mod outputs;
 mod own_runs;
 mod pending;
 mod pipes;

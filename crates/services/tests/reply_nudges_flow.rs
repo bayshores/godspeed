@@ -57,7 +57,7 @@ fn reply(text: &str, calls: &[(&str, Json)]) -> Json {
 
 /// The notes a reply's words leave for the next one.
 fn notes(fx: &Fixture, chat_id: &str, text: &str, calls: &[(&str, Json)]) -> Vec<String> {
-	reply_notes(&fx.app, chat_id, &reply(text, calls), text)
+	reply_notes(&fx.app, chat_id, &reply(text, calls), text, &[])
 }
 
 fn note(n: Nudge) -> String {

@@ -108,8 +108,7 @@ pub(crate) fn topic_pane(
 	let mut detail_rows: Vec<AnyElement> = Vec::new();
 	if sketched {
 		if topic.answered > 0 {
-			let tally = gs_core::study::Tally { answered: topic.answered, right: topic.right, hinted: topic.hinted, wrong: 0, dont_know: 0, rate: topic.rate };
-			head_left = head_left.child(Words::new(right_words(tally), Role::Count, tokens.text.two).named(PAGE, "topic-score"));
+			head_left = head_left.child(Words::new(right_words(topic.tally()), Role::Count, tokens.text.two).named(PAGE, "topic-score"));
 			if let Some(covers) = covers {
 				detail_rows.push(Words::new(covers.to_owned(), Role::Ui, tokens.text.two).named(PAGE, "topic-covers").wraps().into_any_element());
 			}

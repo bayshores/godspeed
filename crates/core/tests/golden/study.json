@@ -21549,13 +21549,37 @@
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_044a606bbce9",
+									"n_3fb0e6681ee5",
+									"n_b9f91b15d1ef",
+									"n_429d78801e7b",
+									"n_d1f072afc2d7",
+									"n_d954d768a0d9",
+									"n_5c41f0a76eed",
+									"n_9c849090b26a",
+									"n_558d46e133d7"
+								]
 							},
 							{
 								"id": "tpc_b27b5da3a8",
 								"name": "Buvufopaz–wezujewab",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_dc44b25401cc",
+									"n_19b94c89ff32",
+									"n_ab897775fadf",
+									"n_5d34d85fd31c",
+									"n_d68dbb8890fd",
+									"n_34002d71d38e",
+									"n_02dc62881d2b",
+									"n_1572e48e7025",
+									"n_5e4c2d77792b",
+									"n_3c65aafcf6de",
+									"n_8502ec2d9db3"
+								]
 							},
 							{
 								"id": "tpc_f046cbb890",
@@ -21567,49 +21591,145 @@
 								"id": "tpc_c1e00fe5aa",
 								"name": "Fulak and jeka",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_6c71f0c060ca",
+									"n_fa8f1dee87f0",
+									"n_6e6354d1e215",
+									"n_9b5b7a3789d5",
+									"n_6c9195a7dd72",
+									"n_7d6c18a71b6e",
+									"n_3b7831b7db01",
+									"n_eb3736355b8d",
+									"n_0a90e9e3fed7",
+									"n_9d60337df095",
+									"n_ab20a7d54ae0",
+									"n_408c6c6df22a",
+									"n_36f638610a22",
+									"n_558a36b1d2fa",
+									"n_aafd51af6d9c"
+								]
 							},
 							{
 								"id": "tpc_511f6ec273",
 								"name": "Fuvawagupol vohewigalen",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_e9a94d6eb440",
+									"n_b85ec7c14344",
+									"n_223d43cb98e6",
+									"n_41fd216c8e36",
+									"n_4b635696d540",
+									"n_e5222585f148",
+									"n_553e2b7db198"
+								]
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_64c2213df108",
+									"n_b68efc6703ee",
+									"n_f9a13363042e"
+								]
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_934e84d69faf",
+									"n_c044f6af9c2d",
+									"n_d0ba27a5c00b",
+									"n_d30b5811e8bd",
+									"n_b922f60010ac",
+									"n_d767f5c724cc",
+									"n_3b6e2c310090",
+									"n_0d0ae8ff05c1",
+									"n_39424d4ccbdb",
+									"n_c665742d5a53",
+									"n_0adf3374087b",
+									"n_db26cb065cc6",
+									"n_623feb8b701e",
+									"n_ab20903059a4"
+								]
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_b249dc05e5a0",
+									"n_79d058fe941c",
+									"n_6a294c513e0d",
+									"n_699daf3fdaab",
+									"n_edaea89aafdd",
+									"n_207276627adc"
+								]
 							},
 							{
 								"id": "tpc_90ce8c8890",
 								"name": "Jidojide zakivac and tujusam",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_4a9414c8756c",
+									"n_cd929b10ad6b",
+									"n_bf1833e68e15",
+									"n_c4d844a88fab",
+									"n_7f1d911fdfdc",
+									"n_f970f2b6c794",
+									"n_a6951e24d097",
+									"n_698b59f4af34",
+									"n_34f7d6f0ef3d",
+									"n_190655c9434b",
+									"n_fbba6ef5dcec",
+									"n_001324c69cdd",
+									"n_f761d7dacb84"
+								]
 							},
 							{
 								"id": "tpc_a11484f940",
 								"name": "Nabor' fozosod",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_3100d9a57f36",
+									"n_98f604faef9a",
+									"n_bc8106c4eede",
+									"n_8c83e60125ea",
+									"n_c5aed0df6eb2",
+									"n_93433fa08f14",
+									"n_a424568d88ca",
+									"n_683e6c0287ca",
+									"n_0c7d4d205169",
+									"n_9c73e36e392b",
+									"n_6d6eb34f4203"
+								]
 							},
 							{
 								"id": "tpc_1cfb897970",
 								"name": "Nokicob into gadow",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_035f0efc0020",
+									"n_290f76cd67d4",
+									"n_75a448e1aea8",
+									"n_e974759d3c43",
+									"n_cfd6d54dee07",
+									"n_609f00fda81d",
+									"n_5df31bf92b8e",
+									"n_d0ff900eedcb",
+									"n_2dac452a2599",
+									"n_db9d07cedb31",
+									"n_10ebf0895ef4"
+								]
 							},
 							{
 								"id": "tpc_043d7dd69f",
@@ -21621,13 +21741,33 @@
 								"id": "tpc_a6a47deb73",
 								"name": "Safoca lodonove",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_7cbbd1f05cd9",
+									"n_8789a2cd910c",
+									"n_e43585a435dd",
+									"n_836881c8d431",
+									"n_0284c48887bc",
+									"n_2b5b92955eab",
+									"n_d221c9a3461e",
+									"n_140d2673ff90",
+									"n_cd6978d26581",
+									"n_5991052605f0",
+									"n_3da002f3d271",
+									"n_cec08997ae33",
+									"n_1f34927d79fe"
+								]
 							},
 							{
 								"id": "tpc_37299e6353",
 								"name": "Safoca sohotitozitu",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_c010b20a8885",
+									"n_2c1ff65f4072",
+									"n_e224fd039ae1"
+								]
 							},
 							{
 								"id": "tpc_fe86670b03",
@@ -21639,25 +21779,82 @@
 								"id": "tpc_06e240096d",
 								"name": "Sohotitozitu and wavicanobume",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_e563df6b113c",
+									"n_d7952d4014f3",
+									"n_9feac346fabe",
+									"n_4df94efdc6b1",
+									"n_2503232e887d",
+									"n_009c9559a102",
+									"n_31940e0994ea",
+									"n_59242275eca6",
+									"n_f303e1b44c5b",
+									"n_1f5214d3fe74",
+									"n_b7cef1ab94c2",
+									"n_3ccda2b402f0",
+									"n_05e4018a8af6",
+									"n_98446bb2d79e",
+									"n_91cd66c0e712"
+								]
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_a6f76fb1e398",
+									"n_656fae180f91",
+									"n_d1b9cf248fc0",
+									"n_e2dc57f4f208",
+									"n_cd211e8fb07a",
+									"n_e821647c412e",
+									"n_47674d0da852",
+									"n_7e9cc94513ca",
+									"n_1ddb72264bd7",
+									"n_1aa8e0997113",
+									"n_9ad329ef7b86",
+									"n_815eac757b11",
+									"n_8ac7f4b11fad"
+								]
 							},
 							{
 								"id": "tpc_5a47fef091",
 								"name": "Teb and kiniful ruwoz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_cfc5a6be1af0",
+									"n_bdf82c1ab706",
+									"n_ba2345559f62",
+									"n_de0c369e0344",
+									"n_e4f74c656d84",
+									"n_6ff483c56a97",
+									"n_78635b648acc",
+									"n_1291899363b9",
+									"n_e82f4ab5d314",
+									"n_fc7fe362538b",
+									"n_63212767c8f3",
+									"n_a62c33fbae55",
+									"n_c96a37dd2fb6",
+									"n_dbbf5bf98916",
+									"n_9645bd7ce687"
+								]
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_07327ab1adb1",
+									"n_6931aaece5ed",
+									"n_e8dee59fd66c",
+									"n_f07db2a16f92",
+									"n_0503c9ff0d62",
+									"n_9fa4fb94a84d"
+								]
 							},
 							{
 								"id": "tpc_77d978e87f",
@@ -21669,13 +21866,46 @@
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8e7456c64c87",
+									"n_1600d56a2d88",
+									"n_c8744d772e2d",
+									"n_a3dfdffe8832",
+									"n_b4a8ae101048",
+									"n_8652454ad568",
+									"n_109d38d829ad",
+									"n_cdbdcf4c1a4c",
+									"n_d8a82dd1c7f5",
+									"n_c0621e7d5a60",
+									"n_bed18f29a66a"
+								]
 							},
 							{
 								"id": "tpc_99c92e6649",
 								"name": "Vohewigalen rufoso",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_ee0acb26dd88",
+									"n_78e6d499a0b3",
+									"n_c30af69f643f",
+									"n_35a3f783b310",
+									"n_90f0677b5735",
+									"n_eb729e8258fd",
+									"n_afc7d26325c5",
+									"n_3df711c317e4",
+									"n_f3a949d31c6f",
+									"n_b61a5c2203c3",
+									"n_f657b94a95c8",
+									"n_cef2c6bbb20f",
+									"n_b90ab27c73d8",
+									"n_cbc673e43064",
+									"n_447ec9e196ad",
+									"n_d51ddf0d832a",
+									"n_a0c96ac5073d",
+									"n_4b863ae14205"
+								]
 							},
 							{
 								"id": "tpc_7817cbcc14",
@@ -21687,7 +21917,17 @@
 								"id": "tpc_62ace65990",
 								"name": "Zakivac with jocibodoju",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_2ce92420aee0",
+									"n_c4c1b5a50444",
+									"n_2cf316f0a5b3",
+									"n_4e9aad7afa69",
+									"n_586a75001282",
+									"n_887b37e904c6",
+									"n_df6928f1d3c3",
+									"n_49e8006d381e"
+								]
 							},
 							{
 								"id": "tpc_fa35c52612",
@@ -21867,55 +22107,128 @@
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_044a606bbce9",
+									"n_3fb0e6681ee5",
+									"n_b9f91b15d1ef",
+									"n_429d78801e7b",
+									"n_d1f072afc2d7",
+									"n_b49beee52897",
+									"n_a55d6c0e4b5f"
+								]
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_64c2213df108",
+									"n_b68efc6703ee",
+									"n_f9a13363042e"
+								]
 							},
 							{
 								"id": "tpc_33d55cfb8f",
 								"name": "Guko tedozapiba",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_6ab02b3b4af3"
+								]
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_934e84d69faf",
+									"n_c044f6af9c2d",
+									"n_0adf3374087b",
+									"n_b7ebf37525c7",
+									"n_4fbf0b88209c"
+								]
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_b249dc05e5a0",
+									"n_79d058fe941c",
+									"n_6a294c513e0d",
+									"n_699daf3fdaab",
+									"n_edaea89aafdd",
+									"n_207276627adc",
+									"n_23a2273e5531",
+									"n_1c6ad6e28363",
+									"n_7dc9f94f569f",
+									"n_67a8dc7b1124",
+									"n_f31516b43918",
+									"n_3edef67b46fa"
+								]
 							},
 							{
 								"id": "tpc_fe86670b03",
 								"name": "Safoca tobuhimuw",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_300c26063237"
+								]
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8ac7f4b11fad"
+								]
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_07327ab1adb1",
+									"n_6931aaece5ed",
+									"n_e8dee59fd66c",
+									"n_f07db2a16f92",
+									"n_0503c9ff0d62",
+									"n_9fa4fb94a84d",
+									"n_bfd4c29d2acf",
+									"n_28f8d9d7c4f3",
+									"n_bfecfc643bc8"
+								]
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8e7456c64c87",
+									"n_1600d56a2d88",
+									"n_c8744d772e2d",
+									"n_a3dfdffe8832",
+									"n_b4a8ae101048",
+									"n_8652454ad568",
+									"n_109d38d829ad",
+									"n_cdbdcf4c1a4c",
+									"n_d8a82dd1c7f5",
+									"n_c0621e7d5a60",
+									"n_bed18f29a66a",
+									"n_9ecb467f492f",
+									"n_c938f75cb79b",
+									"n_a4d706449ec8",
+									"n_f1484bbfc6c3",
+									"n_3c000c69c977"
+								]
 							}
 						],
 						"problems": {
@@ -37554,31 +37867,49 @@
 								"id": "tpc_71014f41c5",
 								"name": "Bezehulej",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_36f1ae0f86b0"
+								]
 							},
 							{
 								"id": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_5e2224e0ab72",
+									"n_0ab4ad9fb8e3"
+								]
 							},
 							{
 								"id": "tpc_6656c1ae5e",
 								"name": "Jojumedaf with cit",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_4eb2999bdec2",
+									"n_28dd763095d8"
+								]
 							},
 							{
 								"id": "tpc_aea5224b35",
 								"name": "Jugazavuca himo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_a4f5fca5989f"
+								]
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_6b53fa7602bf",
+									"n_e4e9d41d75f4"
+								]
 							},
 							{
 								"id": "tpc_f3db70a9f9",
@@ -37590,13 +37921,19 @@
 								"id": "tpc_c72a1fe2d1",
 								"name": "terefe and vuru",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_fcba46fafa78"
+								]
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_55d7e05d9f78"
+								]
 							}
 						]
 					},
@@ -37867,25 +38204,66 @@
 								"id": "tpc_71014f41c5",
 								"name": "Bezehulej",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_a9a1535ba7cc",
+									"n_e6809348b198",
+									"n_e03ad8590abe",
+									"n_2d883c4c0da6",
+									"n_75ba45a23274",
+									"n_5cce2b56699b",
+									"n_d2b522613513",
+									"n_cf7e8133a050",
+									"n_dcbbd72852c7",
+									"n_08a83e4d4997",
+									"n_560d86a26410",
+									"n_36f1ae0f86b0"
+								]
 							},
 							{
 								"id": "tpc_f14b79ce1b",
 								"name": "Bubesic",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_cf24f7820e72",
+									"n_78ed2790bd01",
+									"n_9d11cf608c0a",
+									"n_a05a72bdc55a"
+								]
 							},
 							{
 								"id": "tpc_5324d30986",
 								"name": "C zakivac",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_2d9fa37bb6a2",
+									"n_c8b3cd83ba58",
+									"n_0d13a5edd699",
+									"n_174fb2f945c0",
+									"n_47a62cd9e8f3",
+									"n_2ab1541279b8"
+								]
 							},
 							{
 								"id": "tpc_d722cdf9e7",
 								"name": "Fekohunu and samatu",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_42e2f2ce609b",
+									"n_b8170802ebdb",
+									"n_339a2a46e354",
+									"n_2e69b20ccd38",
+									"n_c16aafc7d696",
+									"n_697e76e28736",
+									"n_62789397a922",
+									"n_c16e7757a196",
+									"n_d13274bb3e7f",
+									"n_93246a72002a",
+									"n_800311eef25a"
+								]
 							},
 							{
 								"id": "tpc_a7d757f743",
@@ -37897,67 +38275,168 @@
 								"id": "tpc_fcc0a3f977",
 								"name": "Jeruwik dolapasew",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_ba2dc78f6692",
+									"n_64c87cd8743e",
+									"n_9491b13ead5f",
+									"n_2d5c07a4e65d",
+									"n_7179c2340af4"
+								]
 							},
 							{
 								"id": "tpc_425436b48a",
 								"name": "JUZOK and Nejewol",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_b0f7e5c00c5e",
+									"n_3334010c3b30",
+									"n_889233659004",
+									"n_ff1d07316032",
+									"n_15b5b2a40bb3",
+									"n_59dd50407ec5",
+									"n_66f4299778b2",
+									"n_da2caae16779"
+								]
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_82fe3e787b9d",
+									"n_d0b31d49d01a",
+									"n_6b53fa7602bf",
+									"n_c58c0cac5375"
+								]
 							},
 							{
 								"id": "tpc_e1f06334f3",
 								"name": "Lavinefo-reguzi zakivac",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_55962f25dbd4",
+									"n_11529bbbae61",
+									"n_7ca9e8f3f67d"
+								]
 							},
 							{
 								"id": "tpc_b903ad8d64",
 								"name": "Node kokufejig",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_c4167714de12",
+									"n_111c78ad2a8b",
+									"n_33746aff507a",
+									"n_95425ef004b2",
+									"n_be6e9faad437",
+									"n_80a9e3901bfc",
+									"n_f5a08ba05702",
+									"n_24ebf5c7b892"
+								]
 							},
 							{
 								"id": "tpc_776f3c0c34",
 								"name": "Pobimum caman in C",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_1cbbbb845e1a",
+									"n_1cb834190cb8",
+									"n_8dc6be91ce2f",
+									"n_ccbc61dfe8c6",
+									"n_6e29e1b033af",
+									"n_549ae77bf879",
+									"n_751d5d69f1e3",
+									"n_75d7b4f056da",
+									"n_df1a3c0423f5",
+									"n_817dcce249fc",
+									"n_02f100762c0c",
+									"n_fd4ff2f2bf8c",
+									"n_4a2c54dce04a"
+								]
 							},
 							{
 								"id": "tpc_c72a1fe2d1",
 								"name": "terefe and vuru",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_88548d961d25",
+									"n_8101b99dc377",
+									"n_a6a58d807f3a",
+									"n_87d525123687",
+									"n_fcba46fafa78",
+									"n_c56102d8c049",
+									"n_159c7980329b"
+								]
 							},
 							{
 								"id": "tpc_0bde7f4d8b",
 								"name": "Terefe kinekewowedebo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_5d3d4d244d0d",
+									"n_fbf2fd464dca",
+									"n_786c5a16ee0a",
+									"n_d80a48450bda"
+								]
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_beffe6cb8083",
+									"n_d744dc9098bf",
+									"n_53bfbb8806fe",
+									"n_2742f023148f",
+									"n_1b7459f810b1",
+									"n_982222795d55",
+									"n_fec81d550d8b",
+									"n_d2b54fffc80b",
+									"n_ac1b9c944c94",
+									"n_81a2f72b9d56"
+								]
 							},
 							{
 								"id": "tpc_57149842a1",
 								"name": "VOB-8",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_833fb864e002",
+									"n_155e77a2ac66",
+									"n_b865978d537e",
+									"n_bd07ee75547d",
+									"n_2758dfb36f99",
+									"n_50caf54f19b0",
+									"n_6429424be461",
+									"n_2a657e05abe3"
+								]
 							},
 							{
 								"id": "tpc_445f4c9615",
 								"name": "Vori and witeba",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_be7a228b515a",
+									"n_26ae229ba824",
+									"n_4823464e96fa",
+									"n_34d7d201d1b3",
+									"n_576063dcf605",
+									"n_09f912a0c1c8",
+									"n_3a84093934a2",
+									"n_5f5bf30237ee",
+									"n_ff7cd9eb14a9"
+								]
 							}
 						]
 					}
@@ -39666,13 +40145,37 @@
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_044a606bbce9",
+									"n_3fb0e6681ee5",
+									"n_b9f91b15d1ef",
+									"n_429d78801e7b",
+									"n_d1f072afc2d7",
+									"n_d954d768a0d9",
+									"n_5c41f0a76eed",
+									"n_9c849090b26a",
+									"n_558d46e133d7"
+								]
 							},
 							{
 								"id": "tpc_b27b5da3a8",
 								"name": "Buvufopaz–wezujewab",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_dc44b25401cc",
+									"n_19b94c89ff32",
+									"n_ab897775fadf",
+									"n_5d34d85fd31c",
+									"n_d68dbb8890fd",
+									"n_34002d71d38e",
+									"n_02dc62881d2b",
+									"n_1572e48e7025",
+									"n_5e4c2d77792b",
+									"n_3c65aafcf6de",
+									"n_8502ec2d9db3"
+								]
 							},
 							{
 								"id": "tpc_f046cbb890",
@@ -39684,49 +40187,145 @@
 								"id": "tpc_c1e00fe5aa",
 								"name": "Fulak and jeka",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_6c71f0c060ca",
+									"n_fa8f1dee87f0",
+									"n_6e6354d1e215",
+									"n_9b5b7a3789d5",
+									"n_6c9195a7dd72",
+									"n_7d6c18a71b6e",
+									"n_3b7831b7db01",
+									"n_eb3736355b8d",
+									"n_0a90e9e3fed7",
+									"n_9d60337df095",
+									"n_ab20a7d54ae0",
+									"n_408c6c6df22a",
+									"n_36f638610a22",
+									"n_558a36b1d2fa",
+									"n_aafd51af6d9c"
+								]
 							},
 							{
 								"id": "tpc_511f6ec273",
 								"name": "Fuvawagupol vohewigalen",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_e9a94d6eb440",
+									"n_b85ec7c14344",
+									"n_223d43cb98e6",
+									"n_41fd216c8e36",
+									"n_4b635696d540",
+									"n_e5222585f148",
+									"n_553e2b7db198"
+								]
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_64c2213df108",
+									"n_b68efc6703ee",
+									"n_f9a13363042e"
+								]
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_934e84d69faf",
+									"n_c044f6af9c2d",
+									"n_d0ba27a5c00b",
+									"n_d30b5811e8bd",
+									"n_b922f60010ac",
+									"n_d767f5c724cc",
+									"n_3b6e2c310090",
+									"n_0d0ae8ff05c1",
+									"n_39424d4ccbdb",
+									"n_c665742d5a53",
+									"n_0adf3374087b",
+									"n_db26cb065cc6",
+									"n_623feb8b701e",
+									"n_ab20903059a4"
+								]
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_b249dc05e5a0",
+									"n_79d058fe941c",
+									"n_6a294c513e0d",
+									"n_699daf3fdaab",
+									"n_edaea89aafdd",
+									"n_207276627adc"
+								]
 							},
 							{
 								"id": "tpc_90ce8c8890",
 								"name": "Jidojide zakivac and tujusam",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_4a9414c8756c",
+									"n_cd929b10ad6b",
+									"n_bf1833e68e15",
+									"n_c4d844a88fab",
+									"n_7f1d911fdfdc",
+									"n_f970f2b6c794",
+									"n_a6951e24d097",
+									"n_698b59f4af34",
+									"n_34f7d6f0ef3d",
+									"n_190655c9434b",
+									"n_fbba6ef5dcec",
+									"n_001324c69cdd",
+									"n_f761d7dacb84"
+								]
 							},
 							{
 								"id": "tpc_a11484f940",
 								"name": "Nabor' fozosod",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_3100d9a57f36",
+									"n_98f604faef9a",
+									"n_bc8106c4eede",
+									"n_8c83e60125ea",
+									"n_c5aed0df6eb2",
+									"n_93433fa08f14",
+									"n_a424568d88ca",
+									"n_683e6c0287ca",
+									"n_0c7d4d205169",
+									"n_9c73e36e392b",
+									"n_6d6eb34f4203"
+								]
 							},
 							{
 								"id": "tpc_1cfb897970",
 								"name": "Nokicob into gadow",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_035f0efc0020",
+									"n_290f76cd67d4",
+									"n_75a448e1aea8",
+									"n_e974759d3c43",
+									"n_cfd6d54dee07",
+									"n_609f00fda81d",
+									"n_5df31bf92b8e",
+									"n_d0ff900eedcb",
+									"n_2dac452a2599",
+									"n_db9d07cedb31",
+									"n_10ebf0895ef4"
+								]
 							},
 							{
 								"id": "tpc_043d7dd69f",
@@ -39738,13 +40337,33 @@
 								"id": "tpc_a6a47deb73",
 								"name": "Safoca lodonove",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_7cbbd1f05cd9",
+									"n_8789a2cd910c",
+									"n_e43585a435dd",
+									"n_836881c8d431",
+									"n_0284c48887bc",
+									"n_2b5b92955eab",
+									"n_d221c9a3461e",
+									"n_140d2673ff90",
+									"n_cd6978d26581",
+									"n_5991052605f0",
+									"n_3da002f3d271",
+									"n_cec08997ae33",
+									"n_1f34927d79fe"
+								]
 							},
 							{
 								"id": "tpc_37299e6353",
 								"name": "Safoca sohotitozitu",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_c010b20a8885",
+									"n_2c1ff65f4072",
+									"n_e224fd039ae1"
+								]
 							},
 							{
 								"id": "tpc_fe86670b03",
@@ -39756,25 +40375,82 @@
 								"id": "tpc_06e240096d",
 								"name": "Sohotitozitu and wavicanobume",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_e563df6b113c",
+									"n_d7952d4014f3",
+									"n_9feac346fabe",
+									"n_4df94efdc6b1",
+									"n_2503232e887d",
+									"n_009c9559a102",
+									"n_31940e0994ea",
+									"n_59242275eca6",
+									"n_f303e1b44c5b",
+									"n_1f5214d3fe74",
+									"n_b7cef1ab94c2",
+									"n_3ccda2b402f0",
+									"n_05e4018a8af6",
+									"n_98446bb2d79e",
+									"n_91cd66c0e712"
+								]
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_a6f76fb1e398",
+									"n_656fae180f91",
+									"n_d1b9cf248fc0",
+									"n_e2dc57f4f208",
+									"n_cd211e8fb07a",
+									"n_e821647c412e",
+									"n_47674d0da852",
+									"n_7e9cc94513ca",
+									"n_1ddb72264bd7",
+									"n_1aa8e0997113",
+									"n_9ad329ef7b86",
+									"n_815eac757b11",
+									"n_8ac7f4b11fad"
+								]
 							},
 							{
 								"id": "tpc_5a47fef091",
 								"name": "Teb and kiniful ruwoz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_cfc5a6be1af0",
+									"n_bdf82c1ab706",
+									"n_ba2345559f62",
+									"n_de0c369e0344",
+									"n_e4f74c656d84",
+									"n_6ff483c56a97",
+									"n_78635b648acc",
+									"n_1291899363b9",
+									"n_e82f4ab5d314",
+									"n_fc7fe362538b",
+									"n_63212767c8f3",
+									"n_a62c33fbae55",
+									"n_c96a37dd2fb6",
+									"n_dbbf5bf98916",
+									"n_9645bd7ce687"
+								]
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_07327ab1adb1",
+									"n_6931aaece5ed",
+									"n_e8dee59fd66c",
+									"n_f07db2a16f92",
+									"n_0503c9ff0d62",
+									"n_9fa4fb94a84d"
+								]
 							},
 							{
 								"id": "tpc_77d978e87f",
@@ -39786,13 +40462,46 @@
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8e7456c64c87",
+									"n_1600d56a2d88",
+									"n_c8744d772e2d",
+									"n_a3dfdffe8832",
+									"n_b4a8ae101048",
+									"n_8652454ad568",
+									"n_109d38d829ad",
+									"n_cdbdcf4c1a4c",
+									"n_d8a82dd1c7f5",
+									"n_c0621e7d5a60",
+									"n_bed18f29a66a"
+								]
 							},
 							{
 								"id": "tpc_99c92e6649",
 								"name": "Vohewigalen rufoso",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_ee0acb26dd88",
+									"n_78e6d499a0b3",
+									"n_c30af69f643f",
+									"n_35a3f783b310",
+									"n_90f0677b5735",
+									"n_eb729e8258fd",
+									"n_afc7d26325c5",
+									"n_3df711c317e4",
+									"n_f3a949d31c6f",
+									"n_b61a5c2203c3",
+									"n_f657b94a95c8",
+									"n_cef2c6bbb20f",
+									"n_b90ab27c73d8",
+									"n_cbc673e43064",
+									"n_447ec9e196ad",
+									"n_d51ddf0d832a",
+									"n_a0c96ac5073d",
+									"n_4b863ae14205"
+								]
 							},
 							{
 								"id": "tpc_7817cbcc14",
@@ -39804,7 +40513,17 @@
 								"id": "tpc_62ace65990",
 								"name": "Zakivac with jocibodoju",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_2ce92420aee0",
+									"n_c4c1b5a50444",
+									"n_2cf316f0a5b3",
+									"n_4e9aad7afa69",
+									"n_586a75001282",
+									"n_887b37e904c6",
+									"n_df6928f1d3c3",
+									"n_49e8006d381e"
+								]
 							},
 							{
 								"id": "tpc_fa35c52612",
@@ -39984,55 +40703,128 @@
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_044a606bbce9",
+									"n_3fb0e6681ee5",
+									"n_b9f91b15d1ef",
+									"n_429d78801e7b",
+									"n_d1f072afc2d7",
+									"n_b49beee52897",
+									"n_a55d6c0e4b5f"
+								]
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_64c2213df108",
+									"n_b68efc6703ee",
+									"n_f9a13363042e"
+								]
 							},
 							{
 								"id": "tpc_33d55cfb8f",
 								"name": "Guko tedozapiba",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_6ab02b3b4af3"
+								]
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_934e84d69faf",
+									"n_c044f6af9c2d",
+									"n_0adf3374087b",
+									"n_b7ebf37525c7",
+									"n_4fbf0b88209c"
+								]
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_b249dc05e5a0",
+									"n_79d058fe941c",
+									"n_6a294c513e0d",
+									"n_699daf3fdaab",
+									"n_edaea89aafdd",
+									"n_207276627adc",
+									"n_23a2273e5531",
+									"n_1c6ad6e28363",
+									"n_7dc9f94f569f",
+									"n_67a8dc7b1124",
+									"n_f31516b43918",
+									"n_3edef67b46fa"
+								]
 							},
 							{
 								"id": "tpc_fe86670b03",
 								"name": "Safoca tobuhimuw",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_300c26063237"
+								]
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8ac7f4b11fad"
+								]
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_07327ab1adb1",
+									"n_6931aaece5ed",
+									"n_e8dee59fd66c",
+									"n_f07db2a16f92",
+									"n_0503c9ff0d62",
+									"n_9fa4fb94a84d",
+									"n_bfd4c29d2acf",
+									"n_28f8d9d7c4f3",
+									"n_bfecfc643bc8"
+								]
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8e7456c64c87",
+									"n_1600d56a2d88",
+									"n_c8744d772e2d",
+									"n_a3dfdffe8832",
+									"n_b4a8ae101048",
+									"n_8652454ad568",
+									"n_109d38d829ad",
+									"n_cdbdcf4c1a4c",
+									"n_d8a82dd1c7f5",
+									"n_c0621e7d5a60",
+									"n_bed18f29a66a",
+									"n_9ecb467f492f",
+									"n_c938f75cb79b",
+									"n_a4d706449ec8",
+									"n_f1484bbfc6c3",
+									"n_3c000c69c977"
+								]
 							}
 						],
 						"problems": {
@@ -40812,13 +41604,37 @@
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_044a606bbce9",
+									"n_3fb0e6681ee5",
+									"n_b9f91b15d1ef",
+									"n_429d78801e7b",
+									"n_d1f072afc2d7",
+									"n_d954d768a0d9",
+									"n_5c41f0a76eed",
+									"n_9c849090b26a",
+									"n_558d46e133d7"
+								]
 							},
 							{
 								"id": "tpc_b27b5da3a8",
 								"name": "Buvufopaz–wezujewab",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_dc44b25401cc",
+									"n_19b94c89ff32",
+									"n_ab897775fadf",
+									"n_5d34d85fd31c",
+									"n_d68dbb8890fd",
+									"n_34002d71d38e",
+									"n_02dc62881d2b",
+									"n_1572e48e7025",
+									"n_5e4c2d77792b",
+									"n_3c65aafcf6de",
+									"n_8502ec2d9db3"
+								]
 							},
 							{
 								"id": "tpc_f046cbb890",
@@ -40830,49 +41646,145 @@
 								"id": "tpc_c1e00fe5aa",
 								"name": "Fulak and jeka",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_6c71f0c060ca",
+									"n_fa8f1dee87f0",
+									"n_6e6354d1e215",
+									"n_9b5b7a3789d5",
+									"n_6c9195a7dd72",
+									"n_7d6c18a71b6e",
+									"n_3b7831b7db01",
+									"n_eb3736355b8d",
+									"n_0a90e9e3fed7",
+									"n_9d60337df095",
+									"n_ab20a7d54ae0",
+									"n_408c6c6df22a",
+									"n_36f638610a22",
+									"n_558a36b1d2fa",
+									"n_aafd51af6d9c"
+								]
 							},
 							{
 								"id": "tpc_511f6ec273",
 								"name": "Fuvawagupol vohewigalen",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_e9a94d6eb440",
+									"n_b85ec7c14344",
+									"n_223d43cb98e6",
+									"n_41fd216c8e36",
+									"n_4b635696d540",
+									"n_e5222585f148",
+									"n_553e2b7db198"
+								]
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_64c2213df108",
+									"n_b68efc6703ee",
+									"n_f9a13363042e"
+								]
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_934e84d69faf",
+									"n_c044f6af9c2d",
+									"n_d0ba27a5c00b",
+									"n_d30b5811e8bd",
+									"n_b922f60010ac",
+									"n_d767f5c724cc",
+									"n_3b6e2c310090",
+									"n_0d0ae8ff05c1",
+									"n_39424d4ccbdb",
+									"n_c665742d5a53",
+									"n_0adf3374087b",
+									"n_db26cb065cc6",
+									"n_623feb8b701e",
+									"n_ab20903059a4"
+								]
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_b249dc05e5a0",
+									"n_79d058fe941c",
+									"n_6a294c513e0d",
+									"n_699daf3fdaab",
+									"n_edaea89aafdd",
+									"n_207276627adc"
+								]
 							},
 							{
 								"id": "tpc_90ce8c8890",
 								"name": "Jidojide zakivac and tujusam",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_4a9414c8756c",
+									"n_cd929b10ad6b",
+									"n_bf1833e68e15",
+									"n_c4d844a88fab",
+									"n_7f1d911fdfdc",
+									"n_f970f2b6c794",
+									"n_a6951e24d097",
+									"n_698b59f4af34",
+									"n_34f7d6f0ef3d",
+									"n_190655c9434b",
+									"n_fbba6ef5dcec",
+									"n_001324c69cdd",
+									"n_f761d7dacb84"
+								]
 							},
 							{
 								"id": "tpc_a11484f940",
 								"name": "Nabor' fozosod",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_3100d9a57f36",
+									"n_98f604faef9a",
+									"n_bc8106c4eede",
+									"n_8c83e60125ea",
+									"n_c5aed0df6eb2",
+									"n_93433fa08f14",
+									"n_a424568d88ca",
+									"n_683e6c0287ca",
+									"n_0c7d4d205169",
+									"n_9c73e36e392b",
+									"n_6d6eb34f4203"
+								]
 							},
 							{
 								"id": "tpc_1cfb897970",
 								"name": "Nokicob into gadow",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_035f0efc0020",
+									"n_290f76cd67d4",
+									"n_75a448e1aea8",
+									"n_e974759d3c43",
+									"n_cfd6d54dee07",
+									"n_609f00fda81d",
+									"n_5df31bf92b8e",
+									"n_d0ff900eedcb",
+									"n_2dac452a2599",
+									"n_db9d07cedb31",
+									"n_10ebf0895ef4"
+								]
 							},
 							{
 								"id": "tpc_043d7dd69f",
@@ -40884,13 +41796,33 @@
 								"id": "tpc_a6a47deb73",
 								"name": "Safoca lodonove",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_7cbbd1f05cd9",
+									"n_8789a2cd910c",
+									"n_e43585a435dd",
+									"n_836881c8d431",
+									"n_0284c48887bc",
+									"n_2b5b92955eab",
+									"n_d221c9a3461e",
+									"n_140d2673ff90",
+									"n_cd6978d26581",
+									"n_5991052605f0",
+									"n_3da002f3d271",
+									"n_cec08997ae33",
+									"n_1f34927d79fe"
+								]
 							},
 							{
 								"id": "tpc_37299e6353",
 								"name": "Safoca sohotitozitu",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_c010b20a8885",
+									"n_2c1ff65f4072",
+									"n_e224fd039ae1"
+								]
 							},
 							{
 								"id": "tpc_fe86670b03",
@@ -40902,25 +41834,82 @@
 								"id": "tpc_06e240096d",
 								"name": "Sohotitozitu and wavicanobume",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_e563df6b113c",
+									"n_d7952d4014f3",
+									"n_9feac346fabe",
+									"n_4df94efdc6b1",
+									"n_2503232e887d",
+									"n_009c9559a102",
+									"n_31940e0994ea",
+									"n_59242275eca6",
+									"n_f303e1b44c5b",
+									"n_1f5214d3fe74",
+									"n_b7cef1ab94c2",
+									"n_3ccda2b402f0",
+									"n_05e4018a8af6",
+									"n_98446bb2d79e",
+									"n_91cd66c0e712"
+								]
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_a6f76fb1e398",
+									"n_656fae180f91",
+									"n_d1b9cf248fc0",
+									"n_e2dc57f4f208",
+									"n_cd211e8fb07a",
+									"n_e821647c412e",
+									"n_47674d0da852",
+									"n_7e9cc94513ca",
+									"n_1ddb72264bd7",
+									"n_1aa8e0997113",
+									"n_9ad329ef7b86",
+									"n_815eac757b11",
+									"n_8ac7f4b11fad"
+								]
 							},
 							{
 								"id": "tpc_5a47fef091",
 								"name": "Teb and kiniful ruwoz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_cfc5a6be1af0",
+									"n_bdf82c1ab706",
+									"n_ba2345559f62",
+									"n_de0c369e0344",
+									"n_e4f74c656d84",
+									"n_6ff483c56a97",
+									"n_78635b648acc",
+									"n_1291899363b9",
+									"n_e82f4ab5d314",
+									"n_fc7fe362538b",
+									"n_63212767c8f3",
+									"n_a62c33fbae55",
+									"n_c96a37dd2fb6",
+									"n_dbbf5bf98916",
+									"n_9645bd7ce687"
+								]
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_07327ab1adb1",
+									"n_6931aaece5ed",
+									"n_e8dee59fd66c",
+									"n_f07db2a16f92",
+									"n_0503c9ff0d62",
+									"n_9fa4fb94a84d"
+								]
 							},
 							{
 								"id": "tpc_77d978e87f",
@@ -40932,13 +41921,46 @@
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8e7456c64c87",
+									"n_1600d56a2d88",
+									"n_c8744d772e2d",
+									"n_a3dfdffe8832",
+									"n_b4a8ae101048",
+									"n_8652454ad568",
+									"n_109d38d829ad",
+									"n_cdbdcf4c1a4c",
+									"n_d8a82dd1c7f5",
+									"n_c0621e7d5a60",
+									"n_bed18f29a66a"
+								]
 							},
 							{
 								"id": "tpc_99c92e6649",
 								"name": "Vohewigalen rufoso",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_ee0acb26dd88",
+									"n_78e6d499a0b3",
+									"n_c30af69f643f",
+									"n_35a3f783b310",
+									"n_90f0677b5735",
+									"n_eb729e8258fd",
+									"n_afc7d26325c5",
+									"n_3df711c317e4",
+									"n_f3a949d31c6f",
+									"n_b61a5c2203c3",
+									"n_f657b94a95c8",
+									"n_cef2c6bbb20f",
+									"n_b90ab27c73d8",
+									"n_cbc673e43064",
+									"n_447ec9e196ad",
+									"n_d51ddf0d832a",
+									"n_a0c96ac5073d",
+									"n_4b863ae14205"
+								]
 							},
 							{
 								"id": "tpc_7817cbcc14",
@@ -40950,7 +41972,17 @@
 								"id": "tpc_62ace65990",
 								"name": "Zakivac with jocibodoju",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_2ce92420aee0",
+									"n_c4c1b5a50444",
+									"n_2cf316f0a5b3",
+									"n_4e9aad7afa69",
+									"n_586a75001282",
+									"n_887b37e904c6",
+									"n_df6928f1d3c3",
+									"n_49e8006d381e"
+								]
 							},
 							{
 								"id": "tpc_fa35c52612",
@@ -41130,55 +42162,128 @@
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_044a606bbce9",
+									"n_3fb0e6681ee5",
+									"n_b9f91b15d1ef",
+									"n_429d78801e7b",
+									"n_d1f072afc2d7",
+									"n_b49beee52897",
+									"n_a55d6c0e4b5f"
+								]
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_64c2213df108",
+									"n_b68efc6703ee",
+									"n_f9a13363042e"
+								]
 							},
 							{
 								"id": "tpc_33d55cfb8f",
 								"name": "Guko tedozapiba",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_6ab02b3b4af3"
+								]
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_934e84d69faf",
+									"n_c044f6af9c2d",
+									"n_0adf3374087b",
+									"n_b7ebf37525c7",
+									"n_4fbf0b88209c"
+								]
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_b249dc05e5a0",
+									"n_79d058fe941c",
+									"n_6a294c513e0d",
+									"n_699daf3fdaab",
+									"n_edaea89aafdd",
+									"n_207276627adc",
+									"n_23a2273e5531",
+									"n_1c6ad6e28363",
+									"n_7dc9f94f569f",
+									"n_67a8dc7b1124",
+									"n_f31516b43918",
+									"n_3edef67b46fa"
+								]
 							},
 							{
 								"id": "tpc_fe86670b03",
 								"name": "Safoca tobuhimuw",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_300c26063237"
+								]
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8ac7f4b11fad"
+								]
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_07327ab1adb1",
+									"n_6931aaece5ed",
+									"n_e8dee59fd66c",
+									"n_f07db2a16f92",
+									"n_0503c9ff0d62",
+									"n_9fa4fb94a84d",
+									"n_bfd4c29d2acf",
+									"n_28f8d9d7c4f3",
+									"n_bfecfc643bc8"
+								]
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8e7456c64c87",
+									"n_1600d56a2d88",
+									"n_c8744d772e2d",
+									"n_a3dfdffe8832",
+									"n_b4a8ae101048",
+									"n_8652454ad568",
+									"n_109d38d829ad",
+									"n_cdbdcf4c1a4c",
+									"n_d8a82dd1c7f5",
+									"n_c0621e7d5a60",
+									"n_bed18f29a66a",
+									"n_9ecb467f492f",
+									"n_c938f75cb79b",
+									"n_a4d706449ec8",
+									"n_f1484bbfc6c3",
+									"n_3c000c69c977"
+								]
 							}
 						],
 						"problems": {
@@ -41959,13 +43064,37 @@
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_044a606bbce9",
+									"n_3fb0e6681ee5",
+									"n_b9f91b15d1ef",
+									"n_429d78801e7b",
+									"n_d1f072afc2d7",
+									"n_d954d768a0d9",
+									"n_5c41f0a76eed",
+									"n_9c849090b26a",
+									"n_558d46e133d7"
+								]
 							},
 							{
 								"id": "tpc_b27b5da3a8",
 								"name": "Buvufopaz–wezujewab",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_dc44b25401cc",
+									"n_19b94c89ff32",
+									"n_ab897775fadf",
+									"n_5d34d85fd31c",
+									"n_d68dbb8890fd",
+									"n_34002d71d38e",
+									"n_02dc62881d2b",
+									"n_1572e48e7025",
+									"n_5e4c2d77792b",
+									"n_3c65aafcf6de",
+									"n_8502ec2d9db3"
+								]
 							},
 							{
 								"id": "tpc_f046cbb890",
@@ -41977,49 +43106,145 @@
 								"id": "tpc_c1e00fe5aa",
 								"name": "Fulak and jeka",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_6c71f0c060ca",
+									"n_fa8f1dee87f0",
+									"n_6e6354d1e215",
+									"n_9b5b7a3789d5",
+									"n_6c9195a7dd72",
+									"n_7d6c18a71b6e",
+									"n_3b7831b7db01",
+									"n_eb3736355b8d",
+									"n_0a90e9e3fed7",
+									"n_9d60337df095",
+									"n_ab20a7d54ae0",
+									"n_408c6c6df22a",
+									"n_36f638610a22",
+									"n_558a36b1d2fa",
+									"n_aafd51af6d9c"
+								]
 							},
 							{
 								"id": "tpc_511f6ec273",
 								"name": "Fuvawagupol vohewigalen",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_e9a94d6eb440",
+									"n_b85ec7c14344",
+									"n_223d43cb98e6",
+									"n_41fd216c8e36",
+									"n_4b635696d540",
+									"n_e5222585f148",
+									"n_553e2b7db198"
+								]
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_64c2213df108",
+									"n_b68efc6703ee",
+									"n_f9a13363042e"
+								]
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_934e84d69faf",
+									"n_c044f6af9c2d",
+									"n_d0ba27a5c00b",
+									"n_d30b5811e8bd",
+									"n_b922f60010ac",
+									"n_d767f5c724cc",
+									"n_3b6e2c310090",
+									"n_0d0ae8ff05c1",
+									"n_39424d4ccbdb",
+									"n_c665742d5a53",
+									"n_0adf3374087b",
+									"n_db26cb065cc6",
+									"n_623feb8b701e",
+									"n_ab20903059a4"
+								]
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_b249dc05e5a0",
+									"n_79d058fe941c",
+									"n_6a294c513e0d",
+									"n_699daf3fdaab",
+									"n_edaea89aafdd",
+									"n_207276627adc"
+								]
 							},
 							{
 								"id": "tpc_90ce8c8890",
 								"name": "Jidojide zakivac and tujusam",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_4a9414c8756c",
+									"n_cd929b10ad6b",
+									"n_bf1833e68e15",
+									"n_c4d844a88fab",
+									"n_7f1d911fdfdc",
+									"n_f970f2b6c794",
+									"n_a6951e24d097",
+									"n_698b59f4af34",
+									"n_34f7d6f0ef3d",
+									"n_190655c9434b",
+									"n_fbba6ef5dcec",
+									"n_001324c69cdd",
+									"n_f761d7dacb84"
+								]
 							},
 							{
 								"id": "tpc_a11484f940",
 								"name": "Nabor' fozosod",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_3100d9a57f36",
+									"n_98f604faef9a",
+									"n_bc8106c4eede",
+									"n_8c83e60125ea",
+									"n_c5aed0df6eb2",
+									"n_93433fa08f14",
+									"n_a424568d88ca",
+									"n_683e6c0287ca",
+									"n_0c7d4d205169",
+									"n_9c73e36e392b",
+									"n_6d6eb34f4203"
+								]
 							},
 							{
 								"id": "tpc_1cfb897970",
 								"name": "Nokicob into gadow",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_035f0efc0020",
+									"n_290f76cd67d4",
+									"n_75a448e1aea8",
+									"n_e974759d3c43",
+									"n_cfd6d54dee07",
+									"n_609f00fda81d",
+									"n_5df31bf92b8e",
+									"n_d0ff900eedcb",
+									"n_2dac452a2599",
+									"n_db9d07cedb31",
+									"n_10ebf0895ef4"
+								]
 							},
 							{
 								"id": "tpc_043d7dd69f",
@@ -42031,13 +43256,33 @@
 								"id": "tpc_a6a47deb73",
 								"name": "Safoca lodonove",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_7cbbd1f05cd9",
+									"n_8789a2cd910c",
+									"n_e43585a435dd",
+									"n_836881c8d431",
+									"n_0284c48887bc",
+									"n_2b5b92955eab",
+									"n_d221c9a3461e",
+									"n_140d2673ff90",
+									"n_cd6978d26581",
+									"n_5991052605f0",
+									"n_3da002f3d271",
+									"n_cec08997ae33",
+									"n_1f34927d79fe"
+								]
 							},
 							{
 								"id": "tpc_37299e6353",
 								"name": "Safoca sohotitozitu",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_c010b20a8885",
+									"n_2c1ff65f4072",
+									"n_e224fd039ae1"
+								]
 							},
 							{
 								"id": "tpc_fe86670b03",
@@ -42049,25 +43294,82 @@
 								"id": "tpc_06e240096d",
 								"name": "Sohotitozitu and wavicanobume",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_e563df6b113c",
+									"n_d7952d4014f3",
+									"n_9feac346fabe",
+									"n_4df94efdc6b1",
+									"n_2503232e887d",
+									"n_009c9559a102",
+									"n_31940e0994ea",
+									"n_59242275eca6",
+									"n_f303e1b44c5b",
+									"n_1f5214d3fe74",
+									"n_b7cef1ab94c2",
+									"n_3ccda2b402f0",
+									"n_05e4018a8af6",
+									"n_98446bb2d79e",
+									"n_91cd66c0e712"
+								]
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_a6f76fb1e398",
+									"n_656fae180f91",
+									"n_d1b9cf248fc0",
+									"n_e2dc57f4f208",
+									"n_cd211e8fb07a",
+									"n_e821647c412e",
+									"n_47674d0da852",
+									"n_7e9cc94513ca",
+									"n_1ddb72264bd7",
+									"n_1aa8e0997113",
+									"n_9ad329ef7b86",
+									"n_815eac757b11",
+									"n_8ac7f4b11fad"
+								]
 							},
 							{
 								"id": "tpc_5a47fef091",
 								"name": "Teb and kiniful ruwoz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_cfc5a6be1af0",
+									"n_bdf82c1ab706",
+									"n_ba2345559f62",
+									"n_de0c369e0344",
+									"n_e4f74c656d84",
+									"n_6ff483c56a97",
+									"n_78635b648acc",
+									"n_1291899363b9",
+									"n_e82f4ab5d314",
+									"n_fc7fe362538b",
+									"n_63212767c8f3",
+									"n_a62c33fbae55",
+									"n_c96a37dd2fb6",
+									"n_dbbf5bf98916",
+									"n_9645bd7ce687"
+								]
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_07327ab1adb1",
+									"n_6931aaece5ed",
+									"n_e8dee59fd66c",
+									"n_f07db2a16f92",
+									"n_0503c9ff0d62",
+									"n_9fa4fb94a84d"
+								]
 							},
 							{
 								"id": "tpc_77d978e87f",
@@ -42079,13 +43381,46 @@
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8e7456c64c87",
+									"n_1600d56a2d88",
+									"n_c8744d772e2d",
+									"n_a3dfdffe8832",
+									"n_b4a8ae101048",
+									"n_8652454ad568",
+									"n_109d38d829ad",
+									"n_cdbdcf4c1a4c",
+									"n_d8a82dd1c7f5",
+									"n_c0621e7d5a60",
+									"n_bed18f29a66a"
+								]
 							},
 							{
 								"id": "tpc_99c92e6649",
 								"name": "Vohewigalen rufoso",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_ee0acb26dd88",
+									"n_78e6d499a0b3",
+									"n_c30af69f643f",
+									"n_35a3f783b310",
+									"n_90f0677b5735",
+									"n_eb729e8258fd",
+									"n_afc7d26325c5",
+									"n_3df711c317e4",
+									"n_f3a949d31c6f",
+									"n_b61a5c2203c3",
+									"n_f657b94a95c8",
+									"n_cef2c6bbb20f",
+									"n_b90ab27c73d8",
+									"n_cbc673e43064",
+									"n_447ec9e196ad",
+									"n_d51ddf0d832a",
+									"n_a0c96ac5073d",
+									"n_4b863ae14205"
+								]
 							},
 							{
 								"id": "tpc_7817cbcc14",
@@ -42097,7 +43432,17 @@
 								"id": "tpc_62ace65990",
 								"name": "Zakivac with jocibodoju",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_2ce92420aee0",
+									"n_c4c1b5a50444",
+									"n_2cf316f0a5b3",
+									"n_4e9aad7afa69",
+									"n_586a75001282",
+									"n_887b37e904c6",
+									"n_df6928f1d3c3",
+									"n_49e8006d381e"
+								]
 							},
 							{
 								"id": "tpc_fa35c52612",
@@ -42277,55 +43622,128 @@
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_044a606bbce9",
+									"n_3fb0e6681ee5",
+									"n_b9f91b15d1ef",
+									"n_429d78801e7b",
+									"n_d1f072afc2d7",
+									"n_b49beee52897",
+									"n_a55d6c0e4b5f"
+								]
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_64c2213df108",
+									"n_b68efc6703ee",
+									"n_f9a13363042e"
+								]
 							},
 							{
 								"id": "tpc_33d55cfb8f",
 								"name": "Guko tedozapiba",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_6ab02b3b4af3"
+								]
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_934e84d69faf",
+									"n_c044f6af9c2d",
+									"n_0adf3374087b",
+									"n_b7ebf37525c7",
+									"n_4fbf0b88209c"
+								]
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_b249dc05e5a0",
+									"n_79d058fe941c",
+									"n_6a294c513e0d",
+									"n_699daf3fdaab",
+									"n_edaea89aafdd",
+									"n_207276627adc",
+									"n_23a2273e5531",
+									"n_1c6ad6e28363",
+									"n_7dc9f94f569f",
+									"n_67a8dc7b1124",
+									"n_f31516b43918",
+									"n_3edef67b46fa"
+								]
 							},
 							{
 								"id": "tpc_fe86670b03",
 								"name": "Safoca tobuhimuw",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_300c26063237"
+								]
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8ac7f4b11fad"
+								]
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_07327ab1adb1",
+									"n_6931aaece5ed",
+									"n_e8dee59fd66c",
+									"n_f07db2a16f92",
+									"n_0503c9ff0d62",
+									"n_9fa4fb94a84d",
+									"n_bfd4c29d2acf",
+									"n_28f8d9d7c4f3",
+									"n_bfecfc643bc8"
+								]
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_8e7456c64c87",
+									"n_1600d56a2d88",
+									"n_c8744d772e2d",
+									"n_a3dfdffe8832",
+									"n_b4a8ae101048",
+									"n_8652454ad568",
+									"n_109d38d829ad",
+									"n_cdbdcf4c1a4c",
+									"n_d8a82dd1c7f5",
+									"n_c0621e7d5a60",
+									"n_bed18f29a66a",
+									"n_9ecb467f492f",
+									"n_c938f75cb79b",
+									"n_a4d706449ec8",
+									"n_f1484bbfc6c3",
+									"n_3c000c69c977"
+								]
 							}
 						],
 						"problems": {
@@ -42804,31 +44222,49 @@
 								"id": "tpc_71014f41c5",
 								"name": "Bezehulej",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_36f1ae0f86b0"
+								]
 							},
 							{
 								"id": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_5e2224e0ab72",
+									"n_0ab4ad9fb8e3"
+								]
 							},
 							{
 								"id": "tpc_6656c1ae5e",
 								"name": "Jojumedaf with cit",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_4eb2999bdec2",
+									"n_28dd763095d8"
+								]
 							},
 							{
 								"id": "tpc_aea5224b35",
 								"name": "Jugazavuca himo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_a4f5fca5989f"
+								]
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_6b53fa7602bf",
+									"n_e4e9d41d75f4"
+								]
 							},
 							{
 								"id": "tpc_f3db70a9f9",
@@ -42840,13 +44276,19 @@
 								"id": "tpc_c72a1fe2d1",
 								"name": "terefe and vuru",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_fcba46fafa78"
+								]
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_55d7e05d9f78"
+								]
 							}
 						]
 					},
@@ -43117,25 +44559,66 @@
 								"id": "tpc_71014f41c5",
 								"name": "Bezehulej",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_a9a1535ba7cc",
+									"n_e6809348b198",
+									"n_e03ad8590abe",
+									"n_2d883c4c0da6",
+									"n_75ba45a23274",
+									"n_5cce2b56699b",
+									"n_d2b522613513",
+									"n_cf7e8133a050",
+									"n_dcbbd72852c7",
+									"n_08a83e4d4997",
+									"n_560d86a26410",
+									"n_36f1ae0f86b0"
+								]
 							},
 							{
 								"id": "tpc_f14b79ce1b",
 								"name": "Bubesic",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_cf24f7820e72",
+									"n_78ed2790bd01",
+									"n_9d11cf608c0a",
+									"n_a05a72bdc55a"
+								]
 							},
 							{
 								"id": "tpc_5324d30986",
 								"name": "C zakivac",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_2d9fa37bb6a2",
+									"n_c8b3cd83ba58",
+									"n_0d13a5edd699",
+									"n_174fb2f945c0",
+									"n_47a62cd9e8f3",
+									"n_2ab1541279b8"
+								]
 							},
 							{
 								"id": "tpc_d722cdf9e7",
 								"name": "Fekohunu and samatu",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_42e2f2ce609b",
+									"n_b8170802ebdb",
+									"n_339a2a46e354",
+									"n_2e69b20ccd38",
+									"n_c16aafc7d696",
+									"n_697e76e28736",
+									"n_62789397a922",
+									"n_c16e7757a196",
+									"n_d13274bb3e7f",
+									"n_93246a72002a",
+									"n_800311eef25a"
+								]
 							},
 							{
 								"id": "tpc_a7d757f743",
@@ -43147,67 +44630,168 @@
 								"id": "tpc_fcc0a3f977",
 								"name": "Jeruwik dolapasew",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_ba2dc78f6692",
+									"n_64c87cd8743e",
+									"n_9491b13ead5f",
+									"n_2d5c07a4e65d",
+									"n_7179c2340af4"
+								]
 							},
 							{
 								"id": "tpc_425436b48a",
 								"name": "JUZOK and Nejewol",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_b0f7e5c00c5e",
+									"n_3334010c3b30",
+									"n_889233659004",
+									"n_ff1d07316032",
+									"n_15b5b2a40bb3",
+									"n_59dd50407ec5",
+									"n_66f4299778b2",
+									"n_da2caae16779"
+								]
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_82fe3e787b9d",
+									"n_d0b31d49d01a",
+									"n_6b53fa7602bf",
+									"n_c58c0cac5375"
+								]
 							},
 							{
 								"id": "tpc_e1f06334f3",
 								"name": "Lavinefo-reguzi zakivac",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_55962f25dbd4",
+									"n_11529bbbae61",
+									"n_7ca9e8f3f67d"
+								]
 							},
 							{
 								"id": "tpc_b903ad8d64",
 								"name": "Node kokufejig",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_c4167714de12",
+									"n_111c78ad2a8b",
+									"n_33746aff507a",
+									"n_95425ef004b2",
+									"n_be6e9faad437",
+									"n_80a9e3901bfc",
+									"n_f5a08ba05702",
+									"n_24ebf5c7b892"
+								]
 							},
 							{
 								"id": "tpc_776f3c0c34",
 								"name": "Pobimum caman in C",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_1cbbbb845e1a",
+									"n_1cb834190cb8",
+									"n_8dc6be91ce2f",
+									"n_ccbc61dfe8c6",
+									"n_6e29e1b033af",
+									"n_549ae77bf879",
+									"n_751d5d69f1e3",
+									"n_75d7b4f056da",
+									"n_df1a3c0423f5",
+									"n_817dcce249fc",
+									"n_02f100762c0c",
+									"n_fd4ff2f2bf8c",
+									"n_4a2c54dce04a"
+								]
 							},
 							{
 								"id": "tpc_c72a1fe2d1",
 								"name": "terefe and vuru",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_88548d961d25",
+									"n_8101b99dc377",
+									"n_a6a58d807f3a",
+									"n_87d525123687",
+									"n_fcba46fafa78",
+									"n_c56102d8c049",
+									"n_159c7980329b"
+								]
 							},
 							{
 								"id": "tpc_0bde7f4d8b",
 								"name": "Terefe kinekewowedebo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_5d3d4d244d0d",
+									"n_fbf2fd464dca",
+									"n_786c5a16ee0a",
+									"n_d80a48450bda"
+								]
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_beffe6cb8083",
+									"n_d744dc9098bf",
+									"n_53bfbb8806fe",
+									"n_2742f023148f",
+									"n_1b7459f810b1",
+									"n_982222795d55",
+									"n_fec81d550d8b",
+									"n_d2b54fffc80b",
+									"n_ac1b9c944c94",
+									"n_81a2f72b9d56"
+								]
 							},
 							{
 								"id": "tpc_57149842a1",
 								"name": "VOB-8",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_833fb864e002",
+									"n_155e77a2ac66",
+									"n_b865978d537e",
+									"n_bd07ee75547d",
+									"n_2758dfb36f99",
+									"n_50caf54f19b0",
+									"n_6429424be461",
+									"n_2a657e05abe3"
+								]
 							},
 							{
 								"id": "tpc_445f4c9615",
 								"name": "Vori and witeba",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_be7a228b515a",
+									"n_26ae229ba824",
+									"n_4823464e96fa",
+									"n_34d7d201d1b3",
+									"n_576063dcf605",
+									"n_09f912a0c1c8",
+									"n_3a84093934a2",
+									"n_5f5bf30237ee",
+									"n_ff7cd9eb14a9"
+								]
 							}
 						]
 					}
@@ -52917,31 +54501,49 @@
 								"id": "tpc_71014f41c5",
 								"name": "Bezehulej",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_36f1ae0f86b0"
+								]
 							},
 							{
 								"id": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_5e2224e0ab72",
+									"n_0ab4ad9fb8e3"
+								]
 							},
 							{
 								"id": "tpc_6656c1ae5e",
 								"name": "Jojumedaf with cit",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_4eb2999bdec2",
+									"n_28dd763095d8"
+								]
 							},
 							{
 								"id": "tpc_aea5224b35",
 								"name": "Jugazavuca himo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_a4f5fca5989f"
+								]
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_6b53fa7602bf",
+									"n_e4e9d41d75f4"
+								]
 							},
 							{
 								"id": "tpc_f3db70a9f9",
@@ -52953,13 +54555,19 @@
 								"id": "tpc_c72a1fe2d1",
 								"name": "terefe and vuru",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_fcba46fafa78"
+								]
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_55d7e05d9f78"
+								]
 							}
 						]
 					},
@@ -53230,25 +54838,66 @@
 								"id": "tpc_71014f41c5",
 								"name": "Bezehulej",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_a9a1535ba7cc",
+									"n_e6809348b198",
+									"n_e03ad8590abe",
+									"n_2d883c4c0da6",
+									"n_75ba45a23274",
+									"n_5cce2b56699b",
+									"n_d2b522613513",
+									"n_cf7e8133a050",
+									"n_dcbbd72852c7",
+									"n_08a83e4d4997",
+									"n_560d86a26410",
+									"n_36f1ae0f86b0"
+								]
 							},
 							{
 								"id": "tpc_f14b79ce1b",
 								"name": "Bubesic",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_cf24f7820e72",
+									"n_78ed2790bd01",
+									"n_9d11cf608c0a",
+									"n_a05a72bdc55a"
+								]
 							},
 							{
 								"id": "tpc_5324d30986",
 								"name": "C zakivac",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_2d9fa37bb6a2",
+									"n_c8b3cd83ba58",
+									"n_0d13a5edd699",
+									"n_174fb2f945c0",
+									"n_47a62cd9e8f3",
+									"n_2ab1541279b8"
+								]
 							},
 							{
 								"id": "tpc_d722cdf9e7",
 								"name": "Fekohunu and samatu",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_42e2f2ce609b",
+									"n_b8170802ebdb",
+									"n_339a2a46e354",
+									"n_2e69b20ccd38",
+									"n_c16aafc7d696",
+									"n_697e76e28736",
+									"n_62789397a922",
+									"n_c16e7757a196",
+									"n_d13274bb3e7f",
+									"n_93246a72002a",
+									"n_800311eef25a"
+								]
 							},
 							{
 								"id": "tpc_a7d757f743",
@@ -53260,67 +54909,168 @@
 								"id": "tpc_fcc0a3f977",
 								"name": "Jeruwik dolapasew",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_ba2dc78f6692",
+									"n_64c87cd8743e",
+									"n_9491b13ead5f",
+									"n_2d5c07a4e65d",
+									"n_7179c2340af4"
+								]
 							},
 							{
 								"id": "tpc_425436b48a",
 								"name": "JUZOK and Nejewol",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_b0f7e5c00c5e",
+									"n_3334010c3b30",
+									"n_889233659004",
+									"n_ff1d07316032",
+									"n_15b5b2a40bb3",
+									"n_59dd50407ec5",
+									"n_66f4299778b2",
+									"n_da2caae16779"
+								]
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_82fe3e787b9d",
+									"n_d0b31d49d01a",
+									"n_6b53fa7602bf",
+									"n_c58c0cac5375"
+								]
 							},
 							{
 								"id": "tpc_e1f06334f3",
 								"name": "Lavinefo-reguzi zakivac",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_55962f25dbd4",
+									"n_11529bbbae61",
+									"n_7ca9e8f3f67d"
+								]
 							},
 							{
 								"id": "tpc_b903ad8d64",
 								"name": "Node kokufejig",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_c4167714de12",
+									"n_111c78ad2a8b",
+									"n_33746aff507a",
+									"n_95425ef004b2",
+									"n_be6e9faad437",
+									"n_80a9e3901bfc",
+									"n_f5a08ba05702",
+									"n_24ebf5c7b892"
+								]
 							},
 							{
 								"id": "tpc_776f3c0c34",
 								"name": "Pobimum caman in C",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_1cbbbb845e1a",
+									"n_1cb834190cb8",
+									"n_8dc6be91ce2f",
+									"n_ccbc61dfe8c6",
+									"n_6e29e1b033af",
+									"n_549ae77bf879",
+									"n_751d5d69f1e3",
+									"n_75d7b4f056da",
+									"n_df1a3c0423f5",
+									"n_817dcce249fc",
+									"n_02f100762c0c",
+									"n_fd4ff2f2bf8c",
+									"n_4a2c54dce04a"
+								]
 							},
 							{
 								"id": "tpc_c72a1fe2d1",
 								"name": "terefe and vuru",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_88548d961d25",
+									"n_8101b99dc377",
+									"n_a6a58d807f3a",
+									"n_87d525123687",
+									"n_fcba46fafa78",
+									"n_c56102d8c049",
+									"n_159c7980329b"
+								]
 							},
 							{
 								"id": "tpc_0bde7f4d8b",
 								"name": "Terefe kinekewowedebo",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_5d3d4d244d0d",
+									"n_fbf2fd464dca",
+									"n_786c5a16ee0a",
+									"n_d80a48450bda"
+								]
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_beffe6cb8083",
+									"n_d744dc9098bf",
+									"n_53bfbb8806fe",
+									"n_2742f023148f",
+									"n_1b7459f810b1",
+									"n_982222795d55",
+									"n_fec81d550d8b",
+									"n_d2b54fffc80b",
+									"n_ac1b9c944c94",
+									"n_81a2f72b9d56"
+								]
 							},
 							{
 								"id": "tpc_57149842a1",
 								"name": "VOB-8",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_833fb864e002",
+									"n_155e77a2ac66",
+									"n_b865978d537e",
+									"n_bd07ee75547d",
+									"n_2758dfb36f99",
+									"n_50caf54f19b0",
+									"n_6429424be461",
+									"n_2a657e05abe3"
+								]
 							},
 							{
 								"id": "tpc_445f4c9615",
 								"name": "Vori and witeba",
 								"rate": null,
-								"status": "untested"
+								"status": "untested",
+								"taughtFacts": [
+									"n_be7a228b515a",
+									"n_26ae229ba824",
+									"n_4823464e96fa",
+									"n_34d7d201d1b3",
+									"n_576063dcf605",
+									"n_09f912a0c1c8",
+									"n_3a84093934a2",
+									"n_5f5bf30237ee",
+									"n_ff7cd9eb14a9"
+								]
 							}
 						]
 					}

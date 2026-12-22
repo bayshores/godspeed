@@ -43,6 +43,15 @@ impl RequestKind {
 			RequestKind::About => "about",
 		}
 	}
+
+	/// The file the request writes, while no other file has the name.
+	pub fn file_name(self) -> Option<&'static str> {
+		match self {
+			RequestKind::Coverage => None,
+			RequestKind::Guide => Some(GUIDE_FILE_NAME),
+			RequestKind::About => Some(ABOUT_FILE_NAME),
+		}
+	}
 }
 
 /// A deadline a request is about.
@@ -389,9 +398,10 @@ pub fn check_text(space: &Json, reasons: &[Reason]) -> String {
 	out
 }
 
-/// The request for the agent.
-pub fn request_text(kind: RequestKind, deadlines: &[RequestedDeadline]) -> String {
+/// The request for the agent. `file_name` is the file it writes, when it writes one.
+pub fn request_text(kind: RequestKind, deadlines: &[RequestedDeadline], file_name: Option<&str>) -> String {
 	let list = deadlines.iter().map(line).collect::<Vec<_>>().join("\n");
+	let file_name = file_name.unwrap_or_default();
 	match kind {
 		RequestKind::Coverage => format!(
 			"Work out what {} from the space's own files (a practice exam or review sheet, the syllabus schedule, announcements) \
@@ -400,10 +410,10 @@ pub fn request_text(kind: RequestKind, deadlines: &[RequestedDeadline]) -> Strin
 		),
 		RequestKind::Guide => format!(
 			"Write a study guide for this deadline from the space's own files: the topics to know and how to practice each. \
-			Add it with add_space_file as {GUIDE_FILE_NAME} (kind study), then add its id to the deadline's file_ids with update_space_deadline, keeping the ids already there.\n{list}"
+			Add it with add_space_file as \"{file_name}\" (kind study), then add its id to the deadline's file_ids with update_space_deadline, keeping the ids already there.\n{list}"
 		),
 		RequestKind::About => format!(
-			"Rewrite what this deadline is like. Write it with add_space_file as {ABOUT_FILE_NAME} (kind info) and set it as the deadline's about_file_id with update_space_deadline.\n{list}"
+			"Rewrite what this deadline is like. Write it with add_space_file as \"{file_name}\" (kind info) and set it as the deadline's about_file_id with update_space_deadline.\n{list}"
 		),
 	}
 }
@@ -442,13 +452,16 @@ mod tests {
 	#[test]
 	fn each_request_names_its_deadlines() {
 		let found = unlinked_deadlines(&[space()], "2026-10-30", &HashSet::new());
-		let text = request_text(RequestKind::Coverage, &found[..1]);
+		let text = request_text(RequestKind::Coverage, &found[..1], None);
 		assert!(text.starts_with("Work out what this deadline covers from the space's own files"));
 		assert!(text.ends_with("source for the file you went by.\n- Midterm in CSE 21 (space_id cls_a, deadline_id d1, due 2026-11-02 10:00)"));
-		assert!(request_text(RequestKind::Coverage, &found).contains("each of these deadlines covers"));
+		assert!(request_text(RequestKind::Coverage, &found, None).contains("each of these deadlines covers"));
 		let linked = requested_deadline(&space(), &space()["deadlines"][2]);
-		assert!(request_text(RequestKind::Guide, &[linked]).ends_with("keeping the ids already there.\n- Linked in CSE 21 (space_id cls_a, deadline_id d3, due 2026-11-05, 1 file linked)"));
-		assert!(request_text(RequestKind::About, &found[..1]).contains("add_space_file as What it's like.md (kind info)"));
+		let linked = [linked];
+		assert!(request_text(RequestKind::Guide, &linked, RequestKind::Guide.file_name()).contains("add_space_file as \"Study guide.md\" (kind study)"));
+		assert!(request_text(RequestKind::Guide, &linked, Some("Linked study guide.md")).contains("add_space_file as \"Linked study guide.md\" (kind study)"));
+		assert!(request_text(RequestKind::Guide, &linked, Some("Linked study guide.md")).ends_with("keeping the ids already there.\n- Linked in CSE 21 (space_id cls_a, deadline_id d3, due 2026-11-05, 1 file linked)"));
+		assert!(request_text(RequestKind::About, &found[..1], RequestKind::About.file_name()).contains("add_space_file as \"What it's like.md\" (kind info)"));
 	}
 
 	#[test]

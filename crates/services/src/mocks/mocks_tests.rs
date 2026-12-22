@@ -527,6 +527,38 @@ async fn a_mock_left_waiting_for_its_questions_by_a_restart_asks_for_them_once_a
 }
 
 #[tokio::test]
+async fn a_mock_asks_the_facts_its_deadlines_files_teach_before_a_topics_others() {
+	use gs_store::graph::Ledger;
+	let root = scratch_dir("mocks-own-facts-first");
+	let app = test_app(&root);
+	let space_id = app.stores.spaces.create_space(&json!({ "name": "Data Structures" })).unwrap()["id"].str_or_empty().to_owned();
+	let scope = Some(space_id.as_str());
+	let file = |id: &str| json!({ "id": id, "origin": "copied", "name": id, "path": id, "kind": "study", "contentFp": "", "status": "ready", "addedAt": "t" });
+	app.stores.spaces.rewrite_space(&space_id, |r| {
+		let mut next = r.clone();
+		next.as_obj_mut().unwrap().insert("files", json!([file("f_lec3"), file("f_lec7")]));
+		next
+	}).unwrap();
+	let mut members = Vec::new();
+	for (file_id, lecture, facts) in [("f_lec3", 3, 5), ("f_lec7", 7, 2)] {
+		let source = crate::spaces::source_id_for(&space_id, file_id);
+		for n in 1..=facts {
+			let id = format!("n_{lecture}_{n}");
+			let statement = format!("Lecture {lecture} says {n}.");
+			app.stores.graphs.append(scope, Ledger::Nodes, &json!({ "id": id, "name": id, "statement": statement, "aliases": [], "createdAt": "t", "provenance": [{ "chatId": source, "messageId": "" }] })).unwrap();
+			members.push(id);
+		}
+	}
+	app.stores.graphs.append(scope, Ledger::Topics, &json!({ "at": "t", "topics": [{ "id": "tpc_trees", "name": "Trees", "members": members }] })).unwrap();
+	let midterm = app.stores.spaces.add_deadline(&space_id, &json!({ "kind": "exam", "name": "Midterm 2", "date": "2026-11-24", "fileIds": ["f_lec7"] })).unwrap()["id"].str_or_empty().to_owned();
+	let agent = stand_in(&app);
+	ready_mock(&app, &agent, &space_id, &midterm, None).await;
+	let prompt = last_asked(&agent);
+	let given: Vec<&str> = prompt.lines().filter_map(|line| line.split_once(": Lecture ").map(|(_, fact)| fact)).collect();
+	assert_eq!(given, ["7 says 1.", "7 says 2.", "3 says 1.", "3 says 2.", "3 says 3."], "{prompt}");
+}
+
+#[tokio::test]
 async fn a_space_level_mock_runs_without_any_deadline_from_path_topics() {
 	let root = scratch_dir("mocks-space-level");
 	let app = test_app(&root);

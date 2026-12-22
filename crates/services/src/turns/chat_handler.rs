@@ -6,6 +6,7 @@
 //! `active_turns`. Sending the event only acknowledges.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -42,7 +43,7 @@ use super::lesson_problems::problems_view;
 use super::lesson_session::{SessionPlan, SessionPlanFacts, opener, settle_turn_session};
 use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesson_setup};
 use super::test_watch;
-use super::reply_nudges::{add_notes, reply_notes, take_notes};
+use super::reply_nudges::{self, add_notes, take_notes};
 use super::review::askable;
 use super::learner_sent::{OnTheirWay, SentFrom, told_sent};
 use super::turn_service::{persist_turn, trigger_extraction};
@@ -323,7 +324,6 @@ fn cites_check(app: &Arc<App>, chat_id: &str) -> TextCheck {
 /// Builds the turn on the chat's agent session and starts it as a background object.
 fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json, landed: Landed) -> Result<(), String> {
 	let Landed { record, appends, merged, cause, starting } = landed;
-	let kind = ChatKind::of(&record);
 	// Try again runs again from before a failed or stopped reply, on a new session.
 	let fresh = matches!(input, TurnInput::Chat(ChatInput::Continue));
 	let context: Vec<Json> = if fresh { retry_context(&merged).to_vec() } else { merged.clone() };
@@ -375,11 +375,8 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		approve: Some(approvals::approve_turn(app, chat_id.to_owned())),
 	});
 
-	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str()));
-	// First: the watch has ended by the time the tool shows as a step.
-	turn.on_desk(test_watch::desk_listener(app, chat_id, works_in));
-	turn.on_desk(turn_work::desk_listener(app, chat_id));
-	let steps = collect_usage_and_notes(app, chat_id, kind == ChatKind::Chat, &turn);
+	follow_turn(app, chat_id, &record, works_in, &turn);
+	let steps = collect_usage(&turn);
 
 	let steerable = !side_turn || held_open;
 	// Restored before attaching the handle, so a disk failure aborts startup via `StartingTurn`.
@@ -434,23 +431,25 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	Ok(())
 }
 
-/// Collects finished assistant step usage and queues Chat reply notes for the next turn.
-fn collect_usage_and_notes(app: &Arc<App>, chat_id: &str, chat: bool, turn: &SessionTurn) -> Arc<Mutex<Vec<Json>>> {
+/// Hears the turn for what shows while it works, and for the notes a Chat's replies call for.
+fn follow_turn(app: &Arc<App>, chat_id: &str, record: &Json, works_in: PathBuf, turn: &SessionTurn) {
+	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str()));
+	// First: the watch has ended by the time the tool shows as a step.
+	turn.on_desk(test_watch::desk_listener(app, chat_id, works_in));
+	turn.on_desk(turn_work::desk_listener(app, chat_id));
+	if ChatKind::of(record) == ChatKind::Chat {
+		turn.subscribe(reply_nudges::listener(app, chat_id));
+	}
+}
+
+/// Collects the usage of each finished assistant step.
+fn collect_usage(turn: &SessionTurn) -> Arc<Mutex<Vec<Json>>> {
 	let steps: Arc<Mutex<Vec<Json>>> = Arc::default();
 	let sink = steps.clone();
-	let (notes_app, notes_chat) = (Arc::downgrade(app), chat_id.to_owned());
 	turn.subscribe(Arc::new(move |event: &AgentEvent| {
 		let AgentEvent::MessageEnd(message) = event else { return };
-		if !Role::Assistant.is(message) {
-			return;
-		}
-		if message.get("usage").is_some() && message["stopReason"].as_str() != Some("aborted") {
+		if Role::Assistant.is(message) && message.get("usage").is_some() && message["stopReason"].as_str() != Some("aborted") {
 			sink.lock().push(CallUsage::from_model_usage(&message["usage"]).to_json());
-		}
-		let text: String = message["content"].items().iter().filter(|b| b["type"].as_str() == Some("text")).map(|b| b["text"].str_or_empty()).collect();
-		// The prose checks apply to Chat sessions.
-		if let Some(app) = notes_app.upgrade().filter(|_| chat && !text.trim().is_empty()) {
-			add_notes(&app, &notes_chat, reply_notes(&app, &notes_chat, message, &text));
 		}
 	}));
 	steps

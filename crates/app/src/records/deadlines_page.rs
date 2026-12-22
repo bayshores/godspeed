@@ -73,11 +73,13 @@ pub(crate) struct DeadlineAboutData {
 	pub(crate) text: String,
 }
 
-/// Per-topic right/hinted/answered tally for tooltips and Path ramp rows.
+/// Per-topic tally for tooltips and Path ramp rows; `partial` is the part of `hinted` that was
+/// graded partly right.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TopicTallyRecord {
 	pub(crate) right: u32,
 	pub(crate) hinted: u32,
+	pub(crate) partial: u32,
 	pub(crate) answered: u32,
 }
 
@@ -205,6 +207,7 @@ fn parse_topic_tallies(progress_json: &Json) -> HashMap<SharedString, TopicTally
 				TopicTallyRecord {
 					right: t["right"].as_f64().unwrap_or(0.0) as u32,
 					hinted: t["hinted"].as_f64().unwrap_or(0.0) as u32,
+					partial: t["partial"].as_f64().unwrap_or(0.0) as u32,
 					answered: t["answered"].as_f64().unwrap_or(0.0) as u32,
 				},
 			))

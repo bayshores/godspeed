@@ -3,7 +3,7 @@
 
 use gs_core::messages::content_reader::{ContentSpan, SpanKind, read_content_spans};
 
-use super::calc_parse::function_latex;
+use super::calc_tokens::function_latex;
 
 /// What may stand between the end of one word and the space after it.
 const CLOSING: [char; 15] = [',', '.', ';', ':', '!', '?', ')', '，', '。', '、', '；', '：', '！', '？', '）'];

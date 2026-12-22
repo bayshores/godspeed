@@ -172,9 +172,9 @@ pub(super) fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
 		work_on_next: Vec::new(),
 	};
 	let topic_tallies = HashMap::from([
-		(SharedString::from("t1"), TopicTallyRecord { right: 9, hinted: 1, answered: 10 }),
-		(SharedString::from("t2"), TopicTallyRecord { right: 5, hinted: 2, answered: 8 }),
-		(SharedString::from("t3"), TopicTallyRecord { right: 2, hinted: 1, answered: 6 }),
+		(SharedString::from("t1"), TopicTallyRecord { right: 9, hinted: 1, partial: 0, answered: 10 }),
+		(SharedString::from("t2"), TopicTallyRecord { right: 5, hinted: 2, partial: 0, answered: 8 }),
+		(SharedString::from("t3"), TopicTallyRecord { right: 2, hinted: 1, partial: 0, answered: 6 }),
 	]);
 	let coverage = HashMap::from([
 		(SharedString::from("f1"), FileCoverage { facts: 8, in_lessons: 6 }),
@@ -496,6 +496,7 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 	says_when_its_mocks_could_not_be_read(now_ms, pictures);
 	lists_its_topics_when_today_has_nothing_left(now_ms);
 	a_topic_not_strong_yet_is_never_called_strong(now_ms);
+	only_a_deadline_ahead_plans_days_to_study(now_ms);
 }
 
 /// Sparse overdue deadline (no files, no topics, no mocks, no about) passes layout and Tab reach at all four widths.
@@ -593,6 +594,29 @@ fn a_topic_not_strong_yet_is_never_called_strong(now_ms: i64) {
 	};
 	assert_eq!(with_status("shaky"), [true, false], "a shaky topic called strong");
 	assert_eq!(with_status("strong"), [true, true], "no word that every topic is strong");
+}
+
+/// A done deadline, or one passed earlier today, lists its topics with no day to study them on and
+/// asks for no more study.
+fn only_a_deadline_ahead_plans_days_to_study(now_ms: i64) {
+	let drawn = |status: &str, change: fn(&mut DeadlineDetailData, i64)| {
+		let mut detail = sample_exam_detail(now_ms);
+		detail.progress.topics = vec![json!({ "id": "t2", "name": "Bayes", "rate": 0.6, "status": status })];
+		change(&mut detail, now_ms);
+		shows_words(detail, now_ms, &["ramp-t-t2", "plan-day-0-0", "path-note"])
+	};
+	let done = |detail: &mut DeadlineDetailData, _: i64| {
+		detail.deadline.done = true;
+		detail.progress.done = true;
+	};
+	let passed = |detail: &mut DeadlineDetailData, now_ms: i64| {
+		detail.deadline.date = detail.today.clone();
+		detail.deadline.due_ms = Some(now_ms - 1);
+	};
+	assert_eq!(drawn("shaky", |_, _| {}), [true, true, false], "a deadline ahead has no plan");
+	assert_eq!(drawn("shaky", done), [true, false, false], "a done deadline still has a plan");
+	assert_eq!(drawn("shaky", passed), [true, false, false], "a passed deadline still has a plan");
+	assert_eq!(drawn("strong", done), [true, false, false], "a done deadline still asks for study");
 }
 
 /// A deadline page whose space's progress could not be read says so with Try again, and offers no

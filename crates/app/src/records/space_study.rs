@@ -65,6 +65,8 @@ pub(crate) struct PathTopic {
 	pub(crate) rate: Option<f64>,
 	pub(crate) right: usize,
 	pub(crate) hinted: usize,
+	/// Those of `hinted` that are answers graded partly right.
+	pub(crate) partial: usize,
 	pub(crate) answered: usize,
 	/// The ids of the path's topics it builds on.
 	pub(crate) after: Vec<SharedString>,
@@ -90,6 +92,7 @@ impl Path {
 					rate,
 					right: count(topic, "right"),
 					hinted: count(topic, "hinted"),
+					partial: count(topic, "partial"),
 					answered: count(topic, "answered"),
 					after: topic["after"].items().iter().filter_map(|id| Some(id.as_str()?.to_owned().into())).collect(),
 					graph_topic: topic["graphTopicId"].as_str().map(|id| id.to_owned().into()),

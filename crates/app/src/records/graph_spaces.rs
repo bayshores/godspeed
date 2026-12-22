@@ -134,13 +134,14 @@ mod tests {
 			answers: Vec::new(),
 			right: 0,
 			hinted: 0,
+			partial: 0,
 			answered: 0,
 			rate: None,
 			latest: None,
 			moon_phase: 0,
 		};
 		let members = facts.iter().map(|id| SharedString::from(*id)).collect();
-		let topic = GraphTopicRecord { id: topic.into(), name: topic.into(), members, ungrouped: false, column: 0, status: TopicStatus::Untested, rate: None, right: 0, hinted: 0, answered: 0, sure_misses: 0 };
+		let topic = GraphTopicRecord { id: topic.into(), name: topic.into(), members, ungrouped: false, column: 0, status: TopicStatus::Untested, rate: None, right: 0, hinted: 0, partial: 0, answered: 0, sure_misses: 0 };
 		GraphData { scope: scope.map(Into::into), topics: vec![topic], facts: facts.iter().map(fact).collect(), min_facts_for_topics: 7, ..GraphData::default() }
 	}
 
