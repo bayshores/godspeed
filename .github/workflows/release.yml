@@ -593,11 +593,10 @@ jobs:
       - run: node scripts/fetch-pdfium.mjs
       - if: runner.os == 'Linux'
         run: node scripts/fetch-onnxruntime.mjs
-      # CI runs these on the Mac only.
       - name: The gpui app's tests
         timeout-minutes: 60
         run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a cargo test -p gs-app; else cargo test -p gs-app; fi
+          if [[ "$RUNNER_OS" == Linux ]]; then scripts/test-gpui-linux.sh; else cargo test -p gs-app; fi
       # The whole self-test, its lessons played on the stand-in teacher, on a throwaway home and data.
       # The app looks for Claude Code before it starts the stand-in teacher, so a stand-in answers
       # its setup checks: on the Mac and Linux in ~/.local/bin, on Windows through an npm-style shim.

@@ -405,10 +405,12 @@ describe("release gate: workflow wiring", () => {
 		const ci: any = yaml.load(fs.readFileSync(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8"));
 		const steps = ci.jobs.desktop.steps as any[];
 		const winTests = steps.find((step) => step.if === "runner.os == 'Windows'" && /cargo test -p gs-app/.test(step.run ?? ""));
-		const linuxTests = steps.find((step) => step.if === "runner.os == 'Linux'" && /xvfb-run -a cargo test -p gs-app/.test(step.run ?? ""));
+		const linuxTests = steps.find((step) => step.if === "runner.os == 'Linux'" && /scripts\/test-gpui-linux\.sh/.test(step.run ?? ""));
 		const linuxPkgs = steps.find((step) => step.if === "runner.os == 'Linux'" && /apt-get install/.test(step.run ?? ""));
 		assert.ok(winTests, "ci.yml desktop job should run cargo test -p gs-app on Windows");
-		assert.ok(linuxTests, "ci.yml desktop job should run xvfb-run -a cargo test -p gs-app on Linux");
+		assert.ok(linuxTests, "ci.yml desktop job should run scripts/test-gpui-linux.sh on Linux");
+		const script = fs.readFileSync(path.join(repoRoot, "scripts", "test-gpui-linux.sh"), "utf8");
+		assert.match(script, /runuser -u learner -- xvfb-run -a cargo test -p gs-app/, "root ignores file permissions, so the tests run as an ordinary user");
 		for (const pkg of ["unzip", "xvfb", "xauth", "mesa-vulkan-drivers", "libvulkan1"]) {
 			assert.ok(new RegExp(`\\b${pkg}\\b`).test(linuxPkgs?.run ?? ""), `ci.yml Linux desktop packages must include ${pkg}`);
 		}

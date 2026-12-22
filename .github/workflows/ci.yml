@@ -267,7 +267,6 @@ jobs:
         if: runner.os == 'Linux'
         with:
           node-version: "26"
-      # Run Linux gs-app tests in CI too (not only at tag release) under xvfb-run.
       - name: The gpui app's tests (Linux)
         if: runner.os == 'Linux'
         timeout-minutes: 40
@@ -276,7 +275,7 @@ jobs:
           node scripts/fetch-model.mjs
           node scripts/fetch-pdfium.mjs
           node scripts/fetch-onnxruntime.mjs
-          xvfb-run -a cargo test -p gs-app
+          scripts/test-gpui-linux.sh
 
   # The gpui app's tests and its layout check, on the Mac, split across 3 balanced shards.
   window:
