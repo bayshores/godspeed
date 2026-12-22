@@ -34,7 +34,7 @@ use crate::records::lesson_items::{AnsweredRecord, RecordItem};
 
 const SHOTS_ENV: &str = "GS_CHAT_FIRST_SHOTS_DIR";
 pub(super) const SLIDE_FILE: &str = "f_l1";
-const SLIDE_NAME: &str = "Lecture 04 Slides.pdf";
+pub(super) const SLIDE_NAME: &str = "Lecture 04 Slides.pdf";
 
 const CHAT_STEP_ONE: &str = "A test for a rare disease is right $99\\%$ of the time, and $1\\%$ of people have the disease. **Bayes' rule** turns $P(+ \\mid D)$ into $P(D \\mid +)$ [[f_0123456789ab/p. 12/Lecture 04 Slides.pdf]].\n\n$$\nP(D \\mid +) = \\frac{P(+ \\mid D)\\,P(D)}{P(+ \\mid D)\\,P(D) + P(+ \\mid \\neg D)\\,P(\\neg D)}\n$$\n\nCounting out of 10,000 people makes the base rate clear: 99 sick people and 99 healthy people test positive, so $P(D \\mid +) \\approx 50\\%$.";
 

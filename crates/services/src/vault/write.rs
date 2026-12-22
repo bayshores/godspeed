@@ -3,7 +3,6 @@
 //! note handed over with `godspeed: keep` gets its keys and mistake lines.
 
 use std::collections::{HashMap, HashSet};
-use std::io;
 use std::path::Path;
 
 use gs_base::text::composed;
@@ -12,88 +11,26 @@ use gs_core::spaces::space_shortcuts::{safe_entry_name, unique_name};
 use gs_core::spaces::today_note::{day_label, local_day};
 use gs_core::vault::base_file::base_text;
 use gs_core::vault::frontmatter::{Doc, Owner, scalar_block};
-use gs_core::vault::mistakes::{MAX_KINDS, Mistake, line_kind};
+use gs_core::vault::mistakes::{Mistake, line_kind};
 use gs_core::vault::note_file::{self, Merged, NoteData, Source, note_name};
 use gs_core::vault::note_keys::{OWNER_KEY, confidence_word};
 use gs_core::vault::note_record::{NoteState, written_fields, written_of};
-use gs_core::vault::note_tool::{LINKS_MAX, MISTAKE_KIND_MAX, MISTAKE_TEXT_MAX, RECALL_MAX, TEXT_MAX, TITLE_MAX};
 use gs_core::vault::sections::{Kind, Sections};
 use gs_json::{Json, json};
 
 use super::record::{WAS_KEPT, is_handed_over_at, mark_file_gone, mark_handed_over, mark_removed, space_folder, state_at, state_of};
+use super::request::Request;
+use super::search::is_note_path;
 use super::source::source_for;
 use super::topic_data::{TopicFacts, space_topics};
+use super::unwritten::{Unwritten, io_failure, read_failure};
 use super::waiting::{joined, without_refs};
 use super::{NO_VAULT, VaultError, log, notes_changed, reread, rescan, with_reader};
 use crate::App;
-use crate::spaces::space_actions::{CLOSED_SPACE, MISSING_SPACE_ID, no_space_text};
+use crate::spaces::space_actions::{CLOSED_SPACE, no_space_text};
 
 const REMOVED: &str = "The learner removed this note, so it is not written again unless they ask with Note this.";
 const OUT_OF_SIGHT: &str = "This note is not where godspeed left it, and the vault has more notes than godspeed reads, so it cannot be found. It is not written again unless the learner asks with Note this.";
-
-/// What the teacher sent, checked against the limits.
-struct Request {
-	space_id: String,
-	topic_id: String,
-	title: Option<String>,
-	text: Option<String>,
-	recall: Option<String>,
-	mistakes: Vec<(String, String)>,
-	/// The ids the notes block gave the mistakes, so a later block leaves them out.
-	mistake_ids: Vec<String>,
-	source: Option<String>,
-	links: Vec<String>,
-	covered_by: Option<String>,
-	/// The learner asked for this note, so a note they removed is written again.
-	asked: bool,
-	/// Typed at a lesson end; the tools cannot send it.
-	words: Option<String>,
-}
-
-fn limited(args: &Json, key: &str, max: usize) -> Result<Option<String>, String> {
-	match args[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-		Some(s) if s.chars().count() > max => Err(format!("{key} is at most {max} characters.")),
-		Some(s) => Ok(Some(s.to_owned())),
-		None => Ok(None),
-	}
-}
-
-fn required(args: &Json, key: &str) -> Result<String, String> {
-	args[key].as_str().filter(|s| !s.is_empty()).map(str::to_owned).ok_or_else(|| format!("{key} is needed."))
-}
-
-impl Request {
-	fn parse(args: &Json) -> Result<Request, String> {
-		let mistakes = args["mistakes"].items().iter().map(|m| Ok((limited(m, "kind", MISTAKE_KIND_MAX)?.ok_or("Each mistake needs a kind.")?, limited(m, "text", MISTAKE_TEXT_MAX)?.ok_or("Each mistake needs text.")?))).collect::<Result<Vec<_>, String>>()?;
-		if mistakes.len() > MAX_KINDS {
-			return Err(format!("Send at most {MAX_KINDS} mistakes."));
-		}
-		let mistake_ids = args["mistakes"].items().iter().filter_map(|m| m["id"].as_str().filter(|id| !id.is_empty()).map(str::to_owned)).collect();
-		let links: Vec<String> = args["links"].items().iter().filter_map(|l| l.as_str().map(str::to_owned)).collect();
-		if links.len() > LINKS_MAX {
-			return Err(format!("Link at most {LINKS_MAX} notes."));
-		}
-		let request = Request {
-			space_id: args["space_id"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).ok_or_else(|| MISSING_SPACE_ID.to_owned())?,
-			topic_id: required(args, "topic_id")?,
-			title: limited(args, "title", TITLE_MAX)?,
-			text: limited(args, "text", TEXT_MAX)?,
-			recall: limited(args, "recall", RECALL_MAX)?,
-			mistakes,
-			mistake_ids,
-			source: args["source"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
-			links,
-			covered_by: args["covered_by"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
-			asked: args["asked"].truthy(),
-			words: None,
-		};
-		let alongside = request.title.is_some() || request.text.is_some() || request.recall.is_some() || !request.mistakes.is_empty() || request.source.is_some() || !request.links.is_empty();
-		if request.covered_by.is_some() && alongside {
-			return Err("Send nothing else with covered_by.".to_owned());
-		}
-		Ok(request)
-	}
-}
 
 /// The vault folder Settings names, when there is one.
 pub(crate) fn picked_vault(app: &App) -> bool {
@@ -123,23 +60,6 @@ struct Seen {
 	capped: bool,
 }
 
-const DISK_FULL: &str = "The disk is full, so the note was not written.";
-const READ_ONLY: &str = "The vault or the note cannot be written to: it is read-only or godspeed has no permission for it.";
-const NOT_WRITTEN: &str = "The note could not be written";
-
-fn io_failure(err: &io::Error) -> String {
-	match fsx::error_code(err) {
-		Some("ENOSPC") => DISK_FULL.to_owned(),
-		Some("EROFS" | "EACCES" | "EPERM") => READ_ONLY.to_owned(),
-		_ => format!("{NOT_WRITTEN}: {err}"),
-	}
-}
-
-/// What the learner reads when a write the disk refused leaves its note waiting.
-fn disk_failure(why: &str) -> Option<&'static str> {
-	[(DISK_FULL, "The disk is full."), (READ_ONLY, "The folder or the note is read-only."), (NOT_WRITTEN, "The note could not be written.")].into_iter().find(|(prefix, _)| why.starts_with(prefix)).map(|(_, line)| line)
-}
-
 /// "Nov 20" for today.
 fn today_label() -> String {
 	let label = day_label(&local_day(clock::now_ms()));
@@ -162,7 +82,7 @@ pub(super) fn is_icloud_placeholder(vault: &Path, rel: &str) -> bool {
 enum Outcome {
 	Done(Json),
 	Refused(String),
-	/// The vault cannot be reached; the request waits in the record.
+	/// The note cannot be written now; the request waits in the record.
 	Waits,
 }
 
@@ -170,36 +90,45 @@ enum Outcome {
 /// `status` is written, updated, linked or waiting. A request of the topic that still waits is
 /// written with this one.
 pub(crate) fn write_vault_note(app: &App, args: &Json) -> Result<Json, String> {
-	let sent = Request::parse(args)?;
+	write_note(app, args).map_err(Unwritten::message)
+}
+
+/// `write_vault_note`, telling a refusal from a failure that may pass.
+pub(super) fn write_note(app: &App, args: &Json) -> Result<Json, Unwritten> {
+	let sent = Request::parse(args).map_err(Unwritten::Refused)?;
 	let pending = app.stores.vault_notes.read()["notes"][sent.topic_id.as_str()]["pending"].clone();
 	if pending.is_null() {
 		return write_request(app, sent, args);
 	}
 	let write_with = |waiting: &Json| {
 		let both = joined(waiting, args);
-		write_request(app, Request::parse(&both)?, &both)
+		write_request(app, Request::parse(&both).map_err(Unwritten::Refused)?, &both)
 	};
-	write_with(&pending).or_else(|why| {
-		// Its links and source were not checked while the vault was away.
-		let bare = without_refs(&pending);
-		if bare == pending {
-			return Err(why);
+	// Its links and source were not checked while the vault was away.
+	let bare = without_refs(&pending);
+	match write_with(&pending) {
+		Err(Unwritten::Refused(why)) if bare != pending => {
+			log(&format!("waiting note for {} tried without its links and source", sent.topic_id), &why);
+			write_with(&bare)
 		}
-		log(&format!("waiting note for {} tried without its links and source", sent.topic_id), &why);
-		write_with(&bare)
-	})
+		written => written,
+	}
 }
 
-fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, String> {
+fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, Unwritten> {
 	let setting = super::setup::setting(app)?;
-	let vault = setting.path.ok_or(NO_VAULT)?;
-	let space = app.stores.spaces.get_space(&req.space_id).ok_or_else(|| no_space_text(&req.space_id))?;
+	let vault = setting.path.ok_or_else(|| NO_VAULT.to_owned())?;
+	let no_space = || {
+		let why = no_space_text(&req.space_id);
+		if app.stores.spaces.existing_record_file(&req.space_id).is_some() { Unwritten::NotNow { why, line: "The space could not be read." } } else { Unwritten::Refused(why) }
+	};
+	let space = app.stores.spaces.get_space(&req.space_id).ok_or_else(no_space)?;
 	if space["closed"].truthy() {
-		return Err(CLOSED_SPACE.to_owned());
+		return Err(CLOSED_SPACE.to_owned().into());
 	}
-	let topics = space_topics(app, &req.space_id)?.ok_or_else(|| no_space_text(&req.space_id))?;
-	let topic = topics.into_iter().find(|t| t.id == req.topic_id).ok_or_else(|| format!("No topic \"{}\" in this space. Use read_space.", req.topic_id))?;
-	let source = req.source.as_deref().map(|id| source_for(app, &space, Path::new(&vault), id)).transpose()?;
+	let topics = space_topics(app, &req.space_id).map_err(|why| Unwritten::NotNow { why, line: "The space's topics could not be read." })?.ok_or_else(no_space)?;
+	let topic = topics.into_iter().find(|t| t.id == req.topic_id).ok_or_else(|| Unwritten::Refused(format!("No topic \"{}\" in this space. Use read_space.", req.topic_id)))?;
+	let source = req.source.as_deref().map(|id| source_for(app, &space, Path::new(&vault), id)).transpose().map_err(Unwritten::Refused)?;
 	let space_name = space["name"].str_or_empty().to_owned();
 	let note_title = req.title.clone().unwrap_or_else(|| topic.name.clone());
 	let record = app.stores.vault_notes.read();
@@ -224,14 +153,14 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, String> {
 	let mut refused = None;
 	let outcome = match seen {
 		Ok(seen) => match place(app, Path::new(&vault), &req, &space_name, &note_title, &topic, source, seen) {
-			Ok(outcome) => outcome,
-			Err(why) => {
-				refused = Some(disk_failure(&why).ok_or(why)?);
+			Err(Unwritten::NotNow { line, .. }) if req.worth_keeping() => {
+				refused = Some(line);
 				Outcome::Waits
 			}
+			placed => placed?,
 		},
 		Err(VaultError::Missing) => Outcome::Waits,
-		Err(err) => return Err(err.message()),
+		Err(err) => return Err(Unwritten::NotNow { why: err.message(), line: "The folder could not be read." }),
 	};
 	match outcome {
 		Outcome::Done(answer) => {
@@ -243,7 +172,7 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, String> {
 		}
 		Outcome::Refused(why) => {
 			notes_changed(app);
-			Err(why)
+			Err(Unwritten::Refused(why))
 		}
 		Outcome::Waits => {
 			app.stores.vault_notes.update(|rec| keep_waiting(rec, &req, args, refused, &note_title))?;
@@ -254,7 +183,7 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, String> {
 }
 
 /// Keeps the request until the vault takes it, with the note's name for the failure notice.
-/// `refused` is why the disk would not; "Try again" repeats the write.
+/// `refused` is why it was not written; "Try again" repeats the write.
 fn keep_waiting(rec: &mut Json, req: &Request, args: &Json, refused: Option<&str>, name: &str) -> Result<(), String> {
 	let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
 	let mut note = notes.get(&req.topic_id).cloned().unwrap_or_else(|| json!({ "spaceId": req.space_id, "state": NoteState::Active.as_str() }));
@@ -284,13 +213,13 @@ fn current_path(note: &Json, vault: &Path, seen: &Seen) -> Option<String> {
 
 /// Matches the topic with the learner's note at `covered`. Their own is only linked. One they handed
 /// over is recorded as theirs before anything is written to it, and None says that `place` writes it.
-fn cover(app: &App, vault: &Path, req: &Request, covered: &str, topic: &TopicFacts, seen: &Seen) -> Result<Option<Outcome>, String> {
+fn cover(app: &App, vault: &Path, req: &Request, covered: &str, topic: &TopicFacts, seen: &Seen) -> Result<Option<Outcome>, Unwritten> {
 	let handed_over = seen.covered == Some(Covered::Kept);
 	if handed_over {
 		// A note that cannot be changed is refused before it is recorded.
 		text_to_change(vault, covered)?;
 	}
-	app.stores.vault_notes.update(|rec| {
+	let recorded = app.stores.vault_notes.update(|rec| {
 		let existing = &rec["notes"][req.topic_id.as_str()];
 		if stays_removed(existing, req, seen) {
 			return Ok(Some(Outcome::Refused(REMOVED.to_owned())));
@@ -308,21 +237,26 @@ fn cover(app: &App, vault: &Path, req: &Request, covered: &str, topic: &TopicFac
 		}
 		save_note(rec, req, covered, NoteState::Yours, None, None);
 		Ok(Some(Outcome::Done(answer("linked", covered, topic, &[]))))
-	})
+	});
+	recorded.map_err(Unwritten::from)
 }
 
 #[expect(clippy::too_many_arguments, reason = "the one caller holds each of these apart, and a struct made only to carry them would be a type with one use")]
-fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &str, topic: &TopicFacts, source: Option<Source>, seen: Seen) -> Result<Outcome, String> {
+fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &str, topic: &TopicFacts, source: Option<Source>, seen: Seen) -> Result<Outcome, Unwritten> {
 	for link in &req.links {
 		let name = composed(link).to_lowercase();
 		if !seen.link_names.contains(&name) && !recorded_names(app).contains(&name) {
-			return Err(format!("There is no note named \"{link}\" to link to."));
+			return Err(Unwritten::Refused(format!("There is no note named \"{link}\" to link to.")));
 		}
 	}
 	if let Some(path) = &req.covered_by
 		&& !matches!(seen.covered, Some(Covered::Learner | Covered::Kept))
 	{
-		return Err(format!("covered_by must be the path of one of the learner's notes, and {path} is not."));
+		// A note that could not be read is not among the ones seen, but it may be the learner's.
+		if seen.covered.is_none() && is_note_path(path) && vault.join(path).is_file() {
+			text_to_change(vault, path)?;
+		}
+		return Err(Unwritten::Refused(format!("covered_by must be the path of one of the learner's notes, and {path} is not.")));
 	}
 	let data = NoteData {
 		title: note_title.to_owned(),
@@ -345,7 +279,7 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 	{
 		return Ok(outcome);
 	}
-	app.stores.vault_notes.update(|rec| {
+	let placed = app.stores.vault_notes.update(|rec| {
 		let existing = rec["notes"][req.topic_id.as_str()].clone();
 		if stays_removed(&existing, req, &seen) {
 			return Ok(Outcome::Refused(REMOVED.to_owned()));
@@ -370,12 +304,16 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 			}
 			return create(rec, vault, req, &data, topic, seen).map(Outcome::Done);
 		};
-		let text = fsx::read_text(&vault.join(&rel)).map_err(|e| format!("The note {rel} could not be read: {e}"))?;
+		let text = fsx::read_text(&vault.join(&rel)).map_err(|e| read_failure(&rel, &e))?;
 		let Some(owner) = Doc::parse(&text).owner() else {
 			save_note(rec, req, &rel, NoteState::Yours, None, Some(&text));
 			return Ok(Outcome::Done(answer("linked", &rel, topic, &[])));
 		};
-		let text = text_to_change(vault, &rel)?;
+		let text = match text_to_change(vault, &rel) {
+			Ok(text) => text,
+			Err(Unwritten::Refused(why)) => return Ok(Outcome::Refused(why)),
+			Err(Unwritten::NotNow { why, .. }) => return Err(why),
+		};
 		let last = written_of(&existing);
 		let kept = state_at(&existing, &rel, &text) == NoteState::Kept;
 		let mut merged = if kept { note_file::merge_handed_over(&text, &data, &last) } else { note_file::merge(&text, &data, &last) }.ok_or("The note has no godspeed key.")?;
@@ -388,14 +326,15 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 		let mut left: Vec<String> = merged.kept_keys.clone();
 		left.extend(merged.kept_sections.iter().cloned());
 		Ok(Outcome::Done(answer("updated", &rel, topic, &left)))
-	})
+	});
+	placed.map_err(Unwritten::from)
 }
 
 /// The text of a note that is about to be written back. In any encoding but UTF-8 its accented
 /// letters would be lost for good, so such a note is refused.
-pub(super) fn text_to_change(vault: &Path, rel: &str) -> Result<String, String> {
-	let bytes = std::fs::read(vault.join(rel)).map_err(|e| format!("The note {rel} could not be read: {e}"))?;
-	String::from_utf8(bytes).map_err(|_| format!("The note {rel} is not saved as UTF-8, so godspeed does not change it. The learner can save it as UTF-8 in their editor."))
+pub(super) fn text_to_change(vault: &Path, rel: &str) -> Result<String, Unwritten> {
+	let bytes = std::fs::read(vault.join(rel)).map_err(|e| read_failure(rel, &e))?;
+	String::from_utf8(bytes).map_err(|_| Unwritten::Refused(format!("The note {rel} is not saved as UTF-8, so godspeed does not change it. The learner can save it as UTF-8 in their editor.")))
 }
 
 /// The note's text with the topic's id in place of `keep`.
@@ -407,7 +346,7 @@ fn with_topic(text: &str, topic_id: &str) -> String {
 
 /// A note handed over with `godspeed: keep` gets the topic's id in place of `keep`.
 pub(super) fn hand_over(vault: &Path, rel: &str, topic_id: &str) -> Result<(), String> {
-	let text = with_topic(&text_to_change(vault, rel)?, topic_id);
+	let text = with_topic(&text_to_change(vault, rel).map_err(Unwritten::message)?, topic_id);
 	fsx::write_text_over(&vault.join(rel), &text).map_err(|e| io_failure(&e))
 }
 
@@ -521,6 +460,7 @@ fn answer(status: &str, rel: &str, topic: &TopicFacts, kept: &[String]) -> Json 
 mod tests {
 	use super::super::test_support::Fixture;
 	use super::*;
+	use crate::spaces::space_actions::MISSING_SPACE_ID;
 
 	#[test]
 	fn a_first_note_makes_the_space_folder_with_one_base_file() {
@@ -831,13 +771,6 @@ mod tests {
 		write_vault_note(&fx.app, &fx.request("t2", json!({ "text": "y", "links": ["Binary search", "sorting"] }))).unwrap();
 		let text = fx.read("CSE 21/Pigeonhole.md");
 		assert!(text.contains("[[Binary search]]") && text.contains("[[sorting]]"), "{text}");
-	}
-
-	#[test]
-	fn a_full_disk_or_a_read_only_vault_is_said_in_plain_words() {
-		assert_eq!(io_failure(&io::Error::from_raw_os_error(28)), "The disk is full, so the note was not written.");
-		assert!(io_failure(&io::Error::from_raw_os_error(30)).contains("read-only"));
-		assert!(io_failure(&io::Error::from(io::ErrorKind::InvalidData)).starts_with("The note could not be written"));
 	}
 
 	#[test]

@@ -33,6 +33,8 @@ pub struct App {
 	/// The teacher's round of work, for Follow's slip.
 	/// The learner's agent program, which runs the lessons.
 	pub agents: app::agents::AgentsState,
+	/// The runs of the learner's own code in flight, which a quit ends.
+	pub own_runs: gs_runtime::OwnRuns,
 	pub turns: turns::TurnsState,
 	pub jobs: jobs::JobsState,
 	pub spaces: spaces::SpacesState,
@@ -58,6 +60,7 @@ impl App {
 			pdf: gs_pdf::worker::Pdf::from_env(&paths.resources),
 			search: gs_search::index::Search::new(&paths),
 			agents: Default::default(),
+			own_runs: Default::default(),
 			turns: Default::default(),
 			jobs: Default::default(),
 			spaces: Default::default(),

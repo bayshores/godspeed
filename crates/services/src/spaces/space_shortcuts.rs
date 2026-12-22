@@ -363,7 +363,7 @@ pub(crate) fn watch_shortcuts(app: &Arc<App>, folder: impl Fn(&App) -> Option<Pa
 		loop {
 			let timer = async {
 				match due {
-					Some(at) => clock::sleep_until(at).await,
+					Some(at) => clock::sleep(at - clock::now_ms()).await,
 					None => std::future::pending().await,
 				}
 			};

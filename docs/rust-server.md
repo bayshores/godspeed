@@ -58,7 +58,7 @@ Use `gs_base::re::Re::new(pattern, flags)` with the pattern as the screens' JS w
 
 ### Time goes through the app clock
 
-`clock::now_ms()` is the time in ms; `clock::sleep(ms)` and `clock::sleep_until(t)` wait. Tests move this clock (`GODSPEED_CONTRACT_NOW`, `GODSPEED_CONTRACT_CLOCK_FILE`); a real-time timer would miss the jump. `clippy.toml` refuses `SystemTime::now`, tokio's `sleep`, `sleep_until`, `interval` and `timeout`, `fs::write` and `stdout`. A repeating timer loops over `sleep_until(due)` with `due += period`.
+`clock::now_ms()` is the time in ms; `clock::sleep(ms)` waits a length of time and `clock::sleep_until(t)` for a time of day. When the computer's clock is set back, only the second waits longer. Tests move this clock (`GODSPEED_CONTRACT_NOW`, `GODSPEED_CONTRACT_CLOCK_FILE`); a real-time timer would miss the jump. `clippy.toml` refuses `SystemTime::now`, tokio's `sleep`, `sleep_until`, `interval` and `timeout`, `fs::write` and `stdout`. A repeating timer loops over `sleep`.
 
 ### Files
 
@@ -134,6 +134,7 @@ Locks outside `LockKey`, each guarding one piece of memory or one task:
 | `SpacesState::shortcut_sync` | one shortcut sync at a time (it rewrites the manifest) | Never while a `LockKey` is held; the sync reads spaces inside it, which takes `LockKey::Space` briefly |
 | `ExtractionState::graph_lock` | one graph extraction at a time (async mutex) | Never while a `LockKey` is held (a guard cannot cross an `.await`); the extraction takes graph and chat locks inside it |
 | `TurnsState::carrying_talk` | one carry-over of the terminal's old chats at a time, and one naming again of a chat an older build named by a paste's wrapper, so two reads of the talk list never carry a chat over or rename it twice | Before any chat lock, never while a `LockKey` is held; the carry-over writes chat records inside it |
+| `App::own_runs` (`gs_runtime::OwnRuns`) | the list of the learner's own programs in flight (mock examples and a coding problem's test), which a quit ends: on a Mac nothing is dropped at the end, so no other code would | While such a program starts, so a quit never misses one; nothing else is locked while it is held |
 | `ONE_AT_A_TIME` in `reindex_kept_pages` | one kept-page re-index at a time (async mutex) | Never while a `LockKey` is held; the index reads spaces inside it |
 
 ### Holding a lock

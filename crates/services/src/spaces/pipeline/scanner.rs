@@ -50,7 +50,7 @@ pub fn start_space_scanner(app: &Arc<App>) {
 	detach("spaces", async move {
 		let mut due = clock::now_ms() + SCAN_PERIOD_MS;
 		loop {
-			clock::sleep_until(due).await;
+			clock::sleep(due - clock::now_ms()).await;
 			due = clock::now_ms() + SCAN_PERIOD_MS;
 			crate::spaces::folder_watch::sync_folder_watchers(&timer);
 			for summary in timer.stores.spaces.list_spaces() {

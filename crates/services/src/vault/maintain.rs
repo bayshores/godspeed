@@ -11,8 +11,9 @@ use gs_core::vault::note_record::NoteState;
 use gs_json::{Json, json};
 
 use super::record::{follow_folders, is_handed_over_at, mark_found, mark_handed_over, mark_removed, state_of};
+use super::unwritten::Unwritten;
 use super::waiting::without_refs;
-use super::write::{hand_over, is_icloud_placeholder, picked_vault, text_to_change, write_vault_note};
+use super::write::{hand_over, is_icloud_placeholder, picked_vault, text_to_change, write_note, write_vault_note};
 use super::{log, notes_changed, reread, rescan, with_reader};
 use crate::App;
 
@@ -122,7 +123,7 @@ fn take_over_kept(app: &App) -> Result<bool, String> {
 			}
 			// A note that cannot be changed is refused before it is recorded.
 			if let Err(why) = text_to_change(Path::new(&vault), &path) {
-				log("note not taken over", &why);
+				log("note not taken over", &why.message());
 				continue;
 			}
 			app.stores.vault_notes.update(|rec| mark_handed_over(rec, topic, space_id, &path))?;
@@ -149,24 +150,35 @@ fn take_over_kept(app: &App) -> Result<bool, String> {
 }
 
 /// Writes each request that waited for the vault. One for a closed space waits until the learner
-/// opens it again. One the teacher could no longer make (its topic is gone) is dropped with a log
-/// line.
+/// opens it again. One that is refused (its topic is gone) is dropped with a log line. One that
+/// failed for a reason that may pass stays, with that reason for the notice.
 fn write_waiting(app: &App) -> Result<bool, String> {
 	let record = app.stores.vault_notes.read();
 	let closed = |request: &Json| app.stores.spaces.get_space(request["space_id"].str_or_empty().trim()).is_some_and(|space| space["closed"].truthy());
 	let waiting: Vec<(String, Json)> = record["notes"].as_obj().into_iter().flatten().filter(|(_, n)| !n["pending"].is_null() && !closed(&n["pending"])).map(|(t, n)| (t.to_owned(), n["pending"].clone())).collect();
 	for (topic, request) in &waiting {
-		// `write_vault_note` adds what the record still holds, and leaves the links and source out only
+		// `write_note` adds what the record still holds, and leaves the links and source out only
 		// when they are refused. Sent whole, this request would put them back.
-		if let Err(why) = write_vault_note(app, &without_refs(request)) {
-			log(&format!("waiting note for {topic} dropped"), &why);
-			app.stores.vault_notes.update(|rec| {
-				if let Some(note) = rec.get_mut("notes").and_then(Json::as_obj_mut).and_then(|n| n.get_mut(topic)).and_then(Json::as_obj_mut) {
-					note.remove("pending");
-				}
-				Ok(())
-			})?;
+		let Err(unwritten) = write_note(app, &without_refs(request)) else { continue };
+		let line = match &unwritten {
+			Unwritten::Refused(_) => None,
+			Unwritten::NotNow { line, .. } => Some(*line),
+		};
+		// The reason is logged and saved once, not at every check.
+		if line.is_some() && record["notes"][topic.as_str()]["failure"].as_str() == line {
+			continue;
 		}
+		log(&format!("waiting note for {topic} {}", if line.is_some() { "still waits" } else { "dropped" }), &unwritten.message());
+		app.stores.vault_notes.update(|rec| {
+			let Some(note) = rec.get_mut("notes").and_then(Json::as_obj_mut).and_then(|n| n.get_mut(topic)).and_then(Json::as_obj_mut) else { return Ok(()) };
+			if let Some(line) = line {
+				note.insert("failure", line);
+			} else {
+				note.remove("pending");
+				note.remove("failure");
+			}
+			Ok(())
+		})?;
 	}
 	Ok(!waiting.is_empty())
 }
@@ -342,6 +354,124 @@ mod tests {
 		let why = write_vault_note(&fx.app, &fx.request("t1", json!({ "covered_by": "Binary search.md" }))).unwrap_err();
 		assert!(why.contains("UTF-8"), "{why}");
 		assert_eq!(std::fs::read(&file).unwrap(), bytes);
+	}
+
+	/// Sends a request while the vault is away, so it waits, and puts the vault back.
+	fn send_while_away(fx: &Fixture, extra: Json) {
+		let aside = fx.vault.with_file_name("Notes-aside");
+		std::fs::rename(&fx.vault, &aside).unwrap();
+		let answer = write_vault_note(&fx.app, &fx.request("t1", extra)).unwrap();
+		assert_eq!(answer["status"].as_str(), Some("waiting"));
+		std::fs::rename(&aside, &fx.vault).unwrap();
+	}
+
+	/// The names in the failure notice and its reason, when notes wait.
+	fn notice(fx: &Fixture) -> Option<(Vec<String>, String)> {
+		super::super::vault_status(&fx.app).unwrap().waiting.map(|waiting| (waiting.names, waiting.why))
+	}
+
+	fn waits_for(why: &str) -> Option<(Vec<String>, String)> {
+		Some((vec!["Binary search".to_owned()], why.to_owned()))
+	}
+
+	#[cfg(unix)]
+	fn set_readable(file: &Path, readable: bool) {
+		use std::os::unix::fs::PermissionsExt;
+		std::fs::set_permissions(file, std::fs::Permissions::from_mode(if readable { 0o644 } else { 0o000 })).unwrap();
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_waiting_note_whose_file_cannot_be_read_stays_until_it_can() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "First words." }))).unwrap();
+		send_while_away(&fx, json!({ "text": "Kept for later." }));
+		let file = fx.vault.join("CSE 21/Binary search.md");
+		set_readable(&file, false);
+		minute_check(&fx.app);
+		assert_eq!(fx.app.stores.vault_notes.read()["notes"]["t1"]["pending"]["text"].as_str(), Some("Kept for later."));
+		assert_eq!(notice(&fx), waits_for("The note could not be read."));
+		set_readable(&file, true);
+		minute_check(&fx.app);
+		assert!(fx.read("CSE 21/Binary search.md").contains("Kept for later."));
+		assert_eq!(notice(&fx), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_waiting_link_to_the_learners_note_stays_until_that_note_can_be_read() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		fx.write("Mine/Halving.md", "My own words.\n");
+		let file = fx.vault.join("Mine/Halving.md");
+		set_readable(&file, false);
+		send_while_away(&fx, json!({ "covered_by": "Mine/Halving.md" }));
+		minute_check(&fx.app);
+		assert_eq!(notice(&fx), waits_for("The note could not be read."));
+		set_readable(&file, true);
+		minute_check(&fx.app);
+		let note = fx.app.stores.vault_notes.read()["notes"]["t1"].clone();
+		assert_eq!((note["state"].as_str(), note["path"].as_str(), note["pending"].is_null()), (Some("yours"), Some("Mine/Halving.md"), true));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_key_refresh_of_a_note_that_cannot_be_read_does_not_wait() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve the range." }))).unwrap();
+		set_readable(&fx.vault.join("CSE 21/Binary search.md"), false);
+		minute_check(&fx.app);
+		assert!(fx.app.stores.vault_notes.read()["keyUpdates"][fx.space_id.as_str()].as_str().is_some(), "the refresh ran");
+		assert_eq!(notice(&fx), None);
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "recall": "Why halve?" }))).unwrap();
+		assert_eq!(answer["status"].as_str(), Some("waiting"));
+		assert_eq!(notice(&fx), waits_for("The note could not be read."));
+	}
+
+	#[test]
+	fn a_waiting_note_stays_while_the_spaces_topics_or_the_space_cannot_be_read() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		send_while_away(&fx, json!({ "text": "Kept for later." }));
+		let nodes = gs_base::config::GraphFiles::new(&fx.app.stores.spaces.graph_dir(&fx.space_id).unwrap()).nodes;
+		let space = fx.app.stores.spaces.existing_record_file(&fx.space_id).unwrap();
+		let kept = fx.vault.with_file_name("kept");
+		// A folder in the ledger's place cannot be read as a file on any system.
+		std::fs::rename(&nodes, &kept).unwrap();
+		std::fs::create_dir(&nodes).unwrap();
+		minute_check(&fx.app);
+		assert_eq!(notice(&fx), waits_for("The space's topics could not be read."));
+		std::fs::remove_dir(&nodes).unwrap();
+		std::fs::rename(&kept, &nodes).unwrap();
+
+		std::fs::rename(&space, &kept).unwrap();
+		gs_base::fsx::write_text_atomic(&space, "{ broken").unwrap();
+		minute_check(&fx.app);
+		assert_eq!(notice(&fx), waits_for("The space could not be read."));
+		std::fs::rename(&kept, &space).unwrap();
+		minute_check(&fx.app);
+		assert!(fx.read("CSE 21/Binary search.md").contains("Kept for later."));
+		assert_eq!(notice(&fx), None);
+	}
+
+	#[test]
+	fn a_waiting_note_that_is_refused_for_good_is_dropped() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let waits = || !fx.app.stores.vault_notes.read()["notes"]["t1"]["pending"].is_null();
+		send_while_away(&fx, json!({ "covered_by": "Missing.md" }));
+		minute_check(&fx.app);
+		assert!(!waits(), "no such note of the learner's");
+
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "First words." }))).unwrap();
+		send_while_away(&fx, json!({ "text": "Kept for later." }));
+		let bytes = b"---\ngodspeed: t1\n---\nCaf\xe9\n";
+		gs_base::fsx::write_atomic(&fx.vault.join("CSE 21/Binary search.md"), bytes, None).unwrap();
+		minute_check(&fx.app);
+		assert!(!waits(), "a note that is not UTF-8 is never changed");
+
+		send_while_away(&fx, json!({ "text": "Kept for later." }));
+		std::fs::remove_file(fx.vault.join("CSE 21/Binary search.md")).unwrap();
+		minute_check(&fx.app);
+		assert!(!waits(), "the learner removed the note");
+		assert_eq!(notice(&fx), None);
 	}
 
 	#[test]

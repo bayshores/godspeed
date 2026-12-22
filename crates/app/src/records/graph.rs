@@ -4,11 +4,11 @@
 //! resolves fact source files on disk.
 
 use std::collections::HashMap;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
+use gs_base::encoding::{decode_text, looks_binary};
 use gs_base::fsx::plain_reason;
 use gs_core::graph::topics::MIN_FACTS_FOR_TOPICS;
 use gs_core::spaces::file_state::{FileKind, FileStatus};
@@ -438,11 +438,15 @@ pub(crate) async fn import_notes_files(app: Arc<gs_services::App>, paths: Vec<Pa
 	let mut results = Vec::new();
 	for path in paths {
 		let file_name = path.file_name().and_then(|n| n.to_str()).map_or_else(|| path.display().to_string(), ToOwned::to_owned);
-		let text = match std::fs::read_to_string(&path) {
-			Ok(content) => content,
-			Err(err) => {
-				eprintln!("[graph] could not read the notes {}: {err}", path.display());
-				let reason = if err.kind() == ErrorKind::InvalidData { "It isn't plain text." } else { plain_reason(&err) };
+		// All the bytes are looked at, not only the first: a PDF can start with a long stretch of letters.
+		let text = match std::fs::read(&path) {
+			Ok(bytes) if !looks_binary(&bytes) => decode_text(&bytes),
+			unread => {
+				let (why, reason) = match unread {
+					Ok(_) => ("it is not text".to_owned(), "It isn't plain text."),
+					Err(err) => (err.to_string(), plain_reason(&err)),
+				};
+				eprintln!("[graph] could not read the notes {}: {why}", path.display());
 				results.push(NotesImportResult { file_name, error: Some(format!("Couldn't read it. {reason}")) });
 				continue;
 			}
@@ -487,6 +491,23 @@ mod tests {
 	use gs_base::config::Paths;
 
 	use super::*;
+	use crate::records::feed::tests::{RUNTIME, scratch_app};
+
+	/// The notes here are blank, so an import that reads them ends well without asking the agent.
+	#[test]
+	fn notes_in_utf16_or_an_older_encoding_are_read_and_a_pdf_is_not() {
+		let (_scratch, app) = scratch_app();
+		let pdf = [b"%PDF-1.7\n".as_slice(), &[b'a'; 9000], b"\0\xff"].concat();
+		let files: [(&str, &[u8]); 3] = [("utf16.txt", b"\xff\xfe\n\0"), ("latin.txt", b"\xa0"), ("slides.pdf", &pdf)];
+		let paths = files.map(|(name, bytes)| {
+			let path = app.paths.tmp.join(name);
+			gs_base::fsx::write_atomic(&path, bytes, None).unwrap();
+			path
+		});
+		let read: Vec<_> = RUNTIME.block_on(import_notes_files(app.clone(), paths.to_vec())).into_iter().map(|file| (file.file_name, file.error)).collect();
+		let refused = Some("Couldn't read it. It isn't plain text.".to_owned());
+		assert_eq!(read, [("utf16.txt".to_owned(), None), ("latin.txt".to_owned(), None), ("slides.pdf".to_owned(), refused)]);
+	}
 
 	#[test]
 	fn loads_graph_data_and_deletes_node_through_live_services() {

@@ -27,6 +27,7 @@ use crate::derive::space_page::{Held, Large, SpaceWords, large};
 use crate::frame::Frame;
 use crate::kit::bar_sheet;
 use crate::kit::dialog::{self, Modal, Open};
+use crate::kit::one_window::file_place::FilePlace;
 use crate::kit::one_window::right_column::RightGapData;
 use crate::motion::scroll::{self, Glide};
 use crate::records::Read;
@@ -46,7 +47,7 @@ pub(crate) struct ProgressPage {
 	/// Another space was opened, so the page goes back to its top on its next draw.
 	back_to_top: bool,
 	side_scroll: ScrollHandle,
-	file_body_scroll: ScrollHandle,
+	pub(crate) file_place: Rc<FilePlace>,
 	/// The open file covers the page as last drawn.
 	file_over: bool,
 	/// While the open file has taken the keys of the page it covers: its own, and the focus it gives
@@ -96,7 +97,7 @@ impl ProgressPage {
 			scroll_glide: Glide::default(),
 			back_to_top: false,
 			side_scroll: ScrollHandle::new(),
-			file_body_scroll: ScrollHandle::new(),
+			file_place: Rc::default(),
 			file_over: false,
 			file_cover: None,
 			file_stood_beside: false,
@@ -127,8 +128,8 @@ impl ProgressPage {
 			self.earlier.reset();
 			self.all_deadlines = false;
 			self.back_to_top = true;
-			// Another space's file opens at its top, at rest.
-			scroll::place(&self.file_body_scroll, px(0.));
+			// Another space's file opens on its page.
+			self.file_place.ask();
 			self.mock_modal = None;
 			self.enlarged_file = None;
 			self._mock_check = Task::ready(());
@@ -254,8 +255,6 @@ impl ProgressPage {
 		opened_from_chat: bool,
 		cx: &mut Context<Self>,
 	) {
-		// A file opens at its top, at rest.
-		scroll::place(&self.file_body_scroll, px(0.));
 		// A file just opened takes the keys where it covers the page.
 		self.file_stood_beside = false;
 		// A file opened while the pane leaves keeps the pane open.
@@ -304,7 +303,7 @@ pub(crate) struct ProgressModel {
 	pub(crate) space: SpaceRef,
 	pub(crate) scroll: ScrollHandle,
 	pub(crate) side_scroll: ScrollHandle,
-	pub(crate) file_body_scroll: ScrollHandle,
+	pub(crate) file_place: Rc<FilePlace>,
 	pub(crate) shown: Read<Shown>,
 	/// Its tab's place among the open spaces, so a tab switch slides the words from the side the
 	/// learner came from.
@@ -415,7 +414,7 @@ impl ProgressModel {
 			space,
 			scroll: state.scroll.clone(),
 			side_scroll: state.side_scroll.clone(),
-			file_body_scroll: state.file_body_scroll.clone(),
+			file_place: state.file_place.clone(),
 			shown,
 			tab,
 			ask_model,

@@ -111,6 +111,9 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, guard: &Protected, abor
 			}
 			false
 		});
+		if let Some(error) = walked.root_error {
+			return Err(error);
+		}
 		(timed_out, aborted, unreached_dirs) = (walked.timed_out, walked.aborted, walked.unreached_dirs);
 	} else {
 		let ext = req.path.extension().map_or_else(String::new, |ext| format!(".{}", ext.to_string_lossy().to_ascii_lowercase()));
@@ -127,7 +130,7 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, guard: &Protected, abor
 		if meta.len() > MAX_FILE_BYTES {
 			return Ok(Json::Str(format!("File is {}, over the {} grep limit. Use read with offset/limit instead.", format_size(meta.len()), format_size(MAX_FILE_BYTES))));
 		}
-		if is_binary_file(&req.path).unwrap_or(true) {
+		if is_binary_file(&req.path)? {
 			return Ok(Json::Str("Binary file, not searched. For a PDF, dispatch a pdf job if you have that tool.".to_owned()));
 		}
 		let name = req.path.file_name().unwrap_or_default().to_string_lossy().into_owned();

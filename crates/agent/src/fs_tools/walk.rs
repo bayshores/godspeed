@@ -16,12 +16,14 @@ const EXCLUDED_DIR_NAMES: [&str; 6] = ["node_modules", ".git", "Library", "AppDa
 const MAX_LISTED_UNREACHED: usize = 20;
 
 /// Why a walk ended early, which top-level folders under the search root were never entered
-/// when it timed out, and whether a `Library` directory was skipped during the walk.
+/// when it timed out, whether a `Library` directory was skipped during the walk, and why the
+/// search root itself could not be read.
 pub(super) struct Walked {
 	pub timed_out: bool,
 	pub aborted: bool,
 	pub unreached_dirs: Vec<String>,
 	pub skipped_library: bool,
+	pub root_error: Option<String>,
 }
 
 struct Walk<'a, F> {
@@ -50,7 +52,7 @@ pub(super) fn walk_files_within(root: &Path, abort: &Abort, guard: &Protected, t
 		real_root: real_path(root),
 		deadline: clock::now_ms() + timeout_ms,
 		visit,
-		out: Walked { timed_out: false, aborted: false, unreached_dirs: Vec::new(), skipped_library: false },
+		out: Walked { timed_out: false, aborted: false, unreached_dirs: Vec::new(), skipped_library: false, root_error: None },
 	};
 	if abort.is_aborted() {
 		walk.out.aborted = true;
@@ -113,8 +115,17 @@ impl<F: FnMut(&str, &str) -> bool> Walk<'_, F> {
 		if !is_root && self.stop() {
 			return true;
 		}
-		// An unreadable folder is skipped.
-		let Ok(items) = read_dir_items(read_from) else { return false };
+		let items = match read_dir_items(read_from) {
+			Ok(items) => items,
+			// An unreadable folder below the root is skipped. The root was named by the caller, who
+			// must not take it for an empty folder.
+			Err(error) => {
+				if is_root {
+					self.out.root_error = Some(error);
+				}
+				return false;
+			}
+		};
 		for (idx, item) in items.iter().enumerate() {
 			if self.stop() {
 				if is_root && self.out.timed_out {

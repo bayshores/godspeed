@@ -510,6 +510,28 @@ async fn grep_words_bad_patterns_and_files_like_node() {
 }
 
 #[tokio::test]
+#[cfg(unix)]
+async fn find_and_grep_say_why_a_named_path_cannot_be_read() {
+	if can_ignore_permissions() {
+		return;
+	}
+	let dir = TempDir::new("search-locked");
+	dir.put("folder/a.txt", "x\n");
+	dir.put("notes.txt", "x\n");
+	dir.put("open.txt", "x\n");
+	dir.lock("folder");
+	dir.lock("notes.txt");
+	let (find, grep) = (find_tool(test_protected()), grep_tool(None, test_protected()));
+	let refused = format!("Cannot read directory: EACCES: permission denied, scandir '{}'", dir.text("folder"));
+	assert_eq!(err(&find, json!({ "pattern": "*", "path": dir.text("folder") })).await, refused);
+	assert_eq!(err(&grep, json!({ "pattern": "x", "path": dir.text("folder") })).await, refused);
+	assert_eq!(err(&grep, json!({ "pattern": "x", "path": dir.text("notes.txt") })).await, format!("EACCES: permission denied, open '{}'", dir.text("notes.txt")));
+	// Below the folder that was named, what cannot be read is skipped and the search goes on.
+	assert_eq!(ok(&find, json!({ "pattern": "*", "path": dir.text("") })).await, "notes.txt\nopen.txt");
+	assert_eq!(ok(&grep, json!({ "pattern": "x", "path": dir.text("") })).await, "open.txt:1: x");
+}
+
+#[tokio::test]
 async fn grep_cuts_long_lines_and_big_output() {
 	let dir = TempDir::new("grep-long");
 	dir.put("long.txt", format!("hit {}\n", "z".repeat(600)));

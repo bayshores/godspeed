@@ -207,6 +207,8 @@ fn take_over_entry(app: &Arc<App>, space_id: &str, read: &ReadFile, unmatched: &
 						&& let Some(obj) = f.as_obj_mut()
 					{
 						obj.insert("origin", "linked");
+						// In the learner's folder it is the learner's file, also when the teacher wrote it.
+						obj.remove("written");
 						obj.insert("name", read.file["name"].clone());
 						obj.insert("path", read.file["path"].clone());
 						// Without a signature the next scan reads an entry whose file was looked for in vain.
@@ -319,7 +321,7 @@ mod tests {
 	use super::*;
 	use crate::app::test_support::{Scratch, scratch_dir, test_app};
 	use crate::graph::extraction_runs::runs;
-	use crate::spaces::files::{patch_file, source_id_for};
+	use crate::spaces::files::{patch_file, source_id_for, write_agent_file};
 	use crate::spaces::folder::{scan_linked_folder, unlink_folder};
 	use crate::spaces::state::SeenFile;
 
@@ -378,6 +380,18 @@ mod tests {
 		space.triage_during(|| {}).await;
 		assert_eq!(space.listed(), [row("f_copy", "linked")]);
 		assert!(!space.copy.exists(), "the folder's file replaces the copy");
+	}
+
+	#[tokio::test]
+	async fn a_teachers_file_put_in_the_folder_becomes_the_learners() {
+		let space = CopyAndTwin::new("triage-written").await;
+		patch_file(&space.app, &space.id, "f_copy", &[("written", Some(true.into()))]).unwrap();
+		space.triage_during(|| {}).await;
+		assert_eq!(space.listed(), [row("f_copy", "linked")]);
+		let record = space.app.stores.spaces.get_space(&space.id).unwrap();
+		assert!(record["files"][0].get("written").is_none(), "{record:?}");
+		let refused = write_agent_file(&space.app, &space.id, "week1.md", b"# Week 1, again\n", FileKind::Study).expect_err("the teacher never writes over the learner's file");
+		assert!(refused.contains("already has a file named week1.md"), "{refused}");
 	}
 
 	#[tokio::test]

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gs_base::{fsx, locale};
+use gs_base::locale;
 use gs_engine::turn::tool::Tool;
 use gs_json::Json;
 
@@ -46,7 +46,7 @@ pub fn ls_tool(protected: Arc<Protected>) -> Arc<dyn Tool> {
 
 fn list(dir: &Path, limit: usize, guard: &Protected) -> Result<Json, String> {
 	existing_dir(dir)?;
-	let mut entries = read_dir_items(dir).map_err(|e| format!("Cannot read directory: {}", fsx::node_error_message(&e, "scandir", dir)))?;
+	let mut entries = read_dir_items(dir)?;
 	// Case-insensitive; names that differ only in case keep their byte order.
 	entries.sort_by(|a, b| locale::compare(&a.name.to_lowercase(), &b.name.to_lowercase()));
 

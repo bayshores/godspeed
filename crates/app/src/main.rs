@@ -169,6 +169,9 @@ fn install_shown_services(
 		// Before the data folder is let go of, and here rather than in the window's own quit hook,
 		// since on a Mac a reply can run on with no window open.
 		gs_services::turns::active_turns::save_before_quit(&quit_app);
+		// A Mac quits without dropping the runs of the learner's own code, and their time limits end
+		// with this process, so an endless loop would run on.
+		quit_app.own_runs.stop_all();
 		finish_quit(quit_data.clone(), quit_locks.clone(), quit_updater.clone())
 	})
 	.detach();

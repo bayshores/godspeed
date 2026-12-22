@@ -185,11 +185,13 @@ pub(super) struct DirItem {
 	pub file_type: Option<FileType>,
 }
 
-/// A folder's entries in byte order of their names, the order libuv's scandir gives.
-pub(super) fn read_dir_items(dir: &Path) -> io::Result<Vec<DirItem>> {
+/// A folder's entries in byte order of their names, the order libuv's scandir gives. Err is the
+/// message ls, find and grep give for a folder that cannot be read.
+pub(super) fn read_dir_items(dir: &Path) -> Result<Vec<DirItem>, String> {
+	let failed = |e: io::Error| format!("Cannot read directory: {}", fsx::node_error_message(&e, "scandir", dir));
 	let mut items = Vec::new();
-	for entry in std::fs::read_dir(dir)? {
-		let entry = entry?;
+	for entry in std::fs::read_dir(dir).map_err(failed)? {
+		let entry = entry.map_err(failed)?;
 		items.push(DirItem { name: entry.file_name().to_string_lossy().into_owned(), file_type: entry.file_type().ok() });
 	}
 	items.sort_by(|a, b| a.name.cmp(&b.name));

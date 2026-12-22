@@ -88,7 +88,8 @@ pub fn init_from_env() -> Result<(), String> {
 	Ok(())
 }
 
-/// Moves the clock forward and wakes every sleeper in due order to check again.
+/// Moves the clock on by `by_ms`, or back when it is negative, and wakes every sleeper in due order
+/// to check again.
 pub fn advance(by_ms: i64) {
 	CLOCK.offset.fetch_add(by_ms, Ordering::SeqCst);
 	let woken = std::mem::take(&mut *CLOCK.sleepers.lock());
@@ -97,10 +98,11 @@ pub fn advance(by_ms: i64) {
 	}
 }
 
-/// `setTimeout`'s delay: below 1 ms or above 2^31-1 ms counts as 1.
+/// `setTimeout`'s delay: below 1 ms or above 2^31-1 ms counts as 1. It never takes longer than that,
+/// also when the computer's clock is set back meanwhile.
 pub async fn sleep(ms: i64) {
 	let delay = if (1..=2_147_483_647).contains(&ms) { ms } else { 1 };
-	sleep_until(now_ms() + delay).await;
+	wait(now_ms() + delay, delay).await;
 }
 
 /// `work`'s output, or None when it takes longer than `ms`.
@@ -120,21 +122,28 @@ fn timer(left: i64) -> Duration {
 	Duration::from_millis(left.clamp(0, LONGEST_TIMER_MS) as u64)
 }
 
-/// Ends once the app clock reaches `due` (ms since the epoch).
-#[expect(clippy::disallowed_methods, reason = "the app clock's own sleep, which every other wait goes through")]
+/// Ends once the app clock reaches `due` (ms since the epoch). For a time of day only: with the
+/// computer's clock set back, it is that much further off. A wait of some length is a `sleep`.
 pub async fn sleep_until(due: i64) {
+	wait(due, i64::MAX).await;
+}
+
+/// Ends once the app clock reaches `due`, or once timers of `longest` ms in all ran to their end.
+#[expect(clippy::disallowed_methods, reason = "the app clock's own sleep, which every other wait goes through")]
+async fn wait(due: i64, mut longest: i64) {
 	loop {
 		let (tx, rx) = oneshot::channel();
 		let key = (due, CLOCK.seq.fetch_add(1, Ordering::SeqCst));
 		// Registered before reading the clock, so a jump in between still wakes this sleep.
 		CLOCK.sleepers.lock().insert(key, tx);
 		let _registered = Registered(key);
-		let left = due - now_ms();
+		let left = longest.min(due - now_ms());
 		if left <= 0 {
 			return;
 		}
+		let run = timer(left);
 		tokio::select! {
-			() = tokio::time::sleep(timer(left)) => {}
+			() = tokio::time::sleep(run) => longest -= run.as_millis() as i64,
 			_ = rx => {}
 		}
 	}

@@ -374,12 +374,11 @@ pub(crate) fn space_right_file_data<'a>(
 	let enlarge_files = model.files_page.clone();
 	let enlarge_page = model.page.clone();
 	let enlarge_fid = open.file_id.clone();
-	let enlarge_pg = open.page.max(1);
 	let on_enlarge = Some(Rc::new(move |window: &mut Window, cx: &mut App| {
 		let bytes = {
 			let fp = enlarge_files.read(cx);
 			match fp.preview.as_ref().and_then(Read::ready) {
-				Some(FilePreviewData::Pdf { .. }) => fp.preview_pdf_pages.get(&(enlarge_fid.clone(), enlarge_pg)).cloned(),
+				Some(FilePreviewData::Pdf { .. }) => fp.preview_pdf_pages.get(&(enlarge_fid.clone(), fp.preview_pdf_page)).cloned(),
 				Some(FilePreviewData::Image { bytes, .. }) => Some(bytes.clone()),
 				_ => None,
 			}
@@ -404,10 +403,9 @@ pub(crate) fn space_right_file_data<'a>(
 	RightFileData {
 		file_id: open.file_id.clone(),
 		name,
-		page: open.page.max(1),
 		files_page: &model.files_page,
 		hovered_citation_page,
-		body_scroll: &model.file_body_scroll,
+		place: &model.file_place,
 		on_close,
 		on_page,
 		on_enlarge,

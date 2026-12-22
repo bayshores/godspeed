@@ -430,7 +430,7 @@ pub async fn run_mock_examples(app: &Arc<App>, space_id: &str, mock_id: &str, qu
 		(question, language)
 	};
 	let vars = run_vars(app, &[language]).await;
-	run_examples(&app.paths.tmp, &vars, &question, code, language, None).await.map_err(Stop::Throw)
+	run_examples(&app.own_runs, &app.paths.tmp, &vars, &question, code, language, None).await.map_err(Stop::Throw)
 }
 
 #[cfg(test)]

@@ -7,12 +7,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window, px};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window};
 
 use super::lesson::LessonPage;
 pub(crate) use super::lesson_state::{CitationOpened, HoveredCitation, LessonDialogKind};
 use crate::bridge;
-use crate::derive::lesson_dock::{LessonDocument, ProblemPlace, cited_file, document_choices, problem_place, scroll_target, shown_document};
+use crate::derive::lesson_dock::{LessonDocument, ProblemPlace, cited_file, document_choices, problem_place, shown_document};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
 use crate::kit::pane::PaneGlide;
@@ -108,17 +108,23 @@ impl LessonPanels {
 		self.documents.clear();
 		self.list_file_id = None;
 		self.picked_doc_id = None;
-		self.doc_page = 1;
-		// The view is another chat's, so its pages start from their top.
-		self.doc_scroll = ScrollHandle::new();
-		self.doc_glide = Glide::default();
+		self.document_to_top();
 		self.dock_glide = None;
 		self.doc_pages.clear();
-		self.failed_doc_pages.clear();
 		self.doc_tasks.clear();
 		self.docs_load = Task::ready(());
 		self.docs_wait = None;
 		self._export = Task::ready(());
+	}
+
+	/// Puts the Document panel at the top of its document, at rest, as another document comes on
+	/// show. The scroll handle is a new one, since the old one can still hold a cited page that no
+	/// draw has moved to yet.
+	fn document_to_top(&mut self) {
+		self.doc_page = 1;
+		self.doc_scroll = ScrollHandle::new();
+		self.doc_glide = Glide::default();
+		self.failed_doc_pages.clear();
 	}
 
 	/// The dock's width as of this frame while it glides, moved on once before anything reads the
@@ -140,8 +146,8 @@ impl LessonPanels {
 	}
 
 	/// Takes a newly read list of documents. A PDF written over keeps its id, so the pages kept or
-	/// on their way from it as it was are dropped, as are those of a file that left. Gives the files
-	/// written over.
+	/// on their way from it as it was are dropped, as are those of a file that left. When the
+	/// document on show left, the next one opens at its top. Gives the files written over.
 	fn take_documents(&mut self, documents: Vec<LessonDocument>) -> Vec<SharedString> {
 		let same = |old: &LessonDocument| documents.iter().any(|new| new.id == old.id && new.version == old.version);
 		let mut changed: Vec<SharedString> = self.documents.iter().filter(|old| !same(old)).map(|old| old.id.clone()).collect();
@@ -149,7 +155,11 @@ impl LessonPanels {
 		self.failed_doc_pages.retain(|(id, _)| !changed.contains(id));
 		self.doc_tasks.retain(|(id, _), _| !changed.contains(id));
 		changed.retain(|id| documents.iter().any(|new| new.id == *id && new.version.is_some()));
+		let shown = self.shown_doc().map(|doc| doc.id.clone());
 		self.documents = documents;
+		if shown.is_some_and(|id| self.shown_doc().is_none_or(|doc| doc.id != id)) {
+			self.document_to_top();
+		}
 		changed
 	}
 
@@ -449,10 +459,7 @@ impl LessonPage {
 	/// Selects a different PDF file inside the Document panel.
 	pub(crate) fn pick_document(&mut self, file_id: SharedString, cx: &mut Context<Self>) {
 		self.panels.picked_doc_id = Some(file_id);
-		self.panels.doc_page = 1;
-		// Another document opens at its top, at rest.
-		scroll::place(&self.panels.doc_scroll, px(0.));
-		self.panels.failed_doc_pages.clear();
+		self.panels.document_to_top();
 		self.ensure_document_pages_loaded(cx);
 		self.read_documents_again(cx);
 		self.keep_dock(cx);
@@ -548,15 +555,10 @@ impl LessonPage {
 		self.panels.picked_doc_id = Some(file_id.clone());
 		self.panels.doc_page = page_num;
 		let (scroll, at) = (&self.panels.doc_scroll, page_num - 1);
-		match scroll.bounds_for_item(at).filter(|_| showing) {
-			// The document already shows: its pages glide to the cited one, laid out as last drawn.
-			Some(page) => {
-				let view = scroll.bounds();
-				let target = scroll_target(f32::from(page.top() - view.top()), f32::from(page.size.height), None, f32::from(view.size.height), f32::from(scroll.max_offset().y));
-				self.panels.doc_glide.to(px(target));
-			}
-			// The panel opens now or later, or on another document: it opens on the cited page, at rest.
-			None => scroll::place_at_item(scroll, at),
+		// A document that already shows glides to the cited page, laid out as last drawn. Otherwise the
+		// panel opens now or later, or on another document: it opens on the cited page, at rest.
+		if !(showing && self.panels.doc_glide.to_item(scroll, at)) {
+			scroll::place_at_item(scroll, at);
 		}
 		true
 	}
@@ -652,6 +654,8 @@ impl LessonPage {
 
 #[cfg(test)]
 mod tests {
+	use gpui_kit::px;
+
 	use super::*;
 
 	#[test]
@@ -669,9 +673,8 @@ mod tests {
 		assert!(!panels.doc_pages.contains_key(&("doc-a".into(), 1)), "distant page evicted");
 	}
 
-	#[test]
-	fn a_pdf_written_over_loses_its_kept_pages_and_the_others_keep_theirs() {
-		let doc = |id: &str, version: Option<&str>| LessonDocument {
+	fn doc(id: &str, version: Option<&str>) -> LessonDocument {
+		LessonDocument {
 			id: id.to_owned().into(),
 			name: "Notes".into(),
 			path: None,
@@ -679,7 +682,11 @@ mod tests {
 			pages: Some(2),
 			aspect: None,
 			version: version.map(|version| version.to_owned().into()),
-		};
+		}
+	}
+
+	#[test]
+	fn a_pdf_written_over_loses_its_kept_pages_and_the_others_keep_theirs() {
 		let mut panels = LessonPanels::new();
 		assert!(panels.take_documents(vec![doc("doc-a", Some("1")), doc("doc-b", Some("1")), doc("doc-c", Some("1"))]).is_empty(), "a first list has nothing written over");
 		for id in ["doc-a", "doc-b", "doc-c"] {
@@ -694,6 +701,24 @@ mod tests {
 		assert_eq!(kept("doc-a"), (false, false, false), "pages of the file as it was are kept");
 		assert_eq!(kept("doc-b"), (true, true, true), "an unchanged file lost its pages");
 		assert_eq!(kept("doc-c"), (false, false, false));
+	}
+
+	#[test]
+	fn the_next_document_opens_at_its_top_when_the_shown_one_leaves() {
+		let mut panels = LessonPanels::new();
+		panels.picked_doc_id = Some("doc-b".into());
+		panels.doc_page = 30;
+		scroll::place(&panels.doc_scroll, px(1800.));
+		let place = |panels: &LessonPanels| (panels.shown_doc().map(|doc| doc.id.to_string()), panels.doc_page, panels.doc_scroll.offset().y);
+
+		panels.take_documents(vec![doc("doc-a", Some("1")), doc("doc-b", Some("1"))]);
+		assert_eq!(place(&panels), (Some("doc-b".to_owned()), 30, px(-1800.)), "a first list moved a panel that already had its place");
+		panels.take_documents(vec![doc("doc-b", Some("2"))]);
+		assert_eq!(place(&panels), (Some("doc-b".to_owned()), 30, px(-1800.)), "a document still on show lost its place");
+		panels.doc_glide.to(px(900.));
+		panels.take_documents(vec![doc("doc-a", Some("1"))]);
+		assert_eq!(place(&panels), (Some("doc-a".to_owned()), 1, px(0.)), "the next document stands where the one that left stood");
+		assert!(!panels.doc_glide.gliding(), "a glide in the document that left moves the next one");
 	}
 
 	#[test]

@@ -19,6 +19,7 @@ use gs_core::mocks::mock_run::{RUN_SECONDS, read_run, run_file, runner_source};
 use gs_engine::turn::abort::Abort;
 use gs_json::{Json, json};
 use gs_runtime::process::env_value;
+use gs_runtime::{OwnRun, OwnRuns};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 
@@ -179,15 +180,15 @@ async fn remove_run_dir(dir: &Path) {
 /// away): its processes, then its folder, which Windows keeps while a program in it runs. One
 /// left behind never holds up the answer.
 struct Cleanup {
-	/// Taken only on drop.
-	child: Option<Child>,
+	/// The program and its place on the list of runs. Taken only on drop.
+	program: Option<(Child, OwnRun)>,
 	dir: PathBuf,
 }
 
 impl Drop for Cleanup {
 	fn drop(&mut self) {
 		// Without a runtime the program is killed as it drops (kill_on_drop).
-		let (Some(mut child), Ok(_)) = (self.child.take(), tokio::runtime::Handle::try_current()) else { return };
+		let (Some((mut child, listed)), Ok(_)) = (self.program.take(), tokio::runtime::Handle::try_current()) else { return };
 		let dir = self.dir.clone();
 		detach("mock", async move {
 			// The program is ended last: Windows walks the process tree from it, and its open handle
@@ -199,6 +200,8 @@ impl Drop for Cleanup {
 			}
 			drop(child);
 			remove_run_dir(&dir).await;
+			// Listed until here, so a quit in between ends what is left.
+			drop(listed);
 		});
 	}
 }
@@ -231,8 +234,9 @@ async fn aborted(signal: Option<&Abort>) {
 }
 
 /// Runs the learner's code on a code question's examples: a run outcome (core `read_run`).
-/// `vars` (`run_vars`) hold the program that runs it. `signal` stops it, as does dropping the future.
-pub(crate) async fn run_examples(tmp: &Path, vars: &[(OsString, OsString)], question: &Json, code: &str, language: MockLanguage, signal: Option<&Abort>) -> Result<Json, String> {
+/// `vars` (`run_vars`) hold the program that runs it. `signal` stops it, as does dropping the
+/// future, and a quit through `runs`.
+pub(crate) async fn run_examples(runs: &OwnRuns, tmp: &Path, vars: &[(OsString, OsString)], question: &Json, code: &str, language: MockLanguage, signal: Option<&Abort>) -> Result<Json, String> {
 	let command = match command_for(language, vars) {
 		Ok(command) => command,
 		Err(missing) => return Ok(stopped(missing)),
@@ -250,8 +254,13 @@ pub(crate) async fn run_examples(tmp: &Path, vars: &[(OsString, OsString)], ques
 	#[cfg(unix)]
 	spawn.process_group(0);
 	hide_window(&mut spawn);
-	let mut child = match child_env::start(&mut spawn) {
-		Ok(child) => child,
+	let started = runs.start(Some(&dir), || {
+		let child = child_env::start(&mut spawn).map_err(|err| err.to_string())?;
+		let leader = child.id();
+		Ok((child, leader))
+	});
+	let (mut child, listed) = match started {
+		Ok(started) => started,
 		Err(_) => {
 			fsx::remove_leftover(&dir);
 			return Ok(read_run("", "", &mark, examples));
@@ -259,8 +268,8 @@ pub(crate) async fn run_examples(tmp: &Path, vars: &[(OsString, OsString)], ques
 	};
 	let shown_dir = format!("{}{}", dir.to_string_lossy(), std::path::MAIN_SEPARATOR);
 	let (out, err, pid) = (child.stdout.take(), child.stderr.take(), child.id());
-	let mut run = Cleanup { child: Some(child), dir };
-	let (Some(out), Some(err), Some(child)) = (out, err, run.child.as_mut()) else { return Err("the run had no output".to_owned()) };
+	let mut run = Cleanup { program: Some((child, listed)), dir };
+	let (Some(out), Some(err), Some((child, _))) = (out, err, run.program.as_mut()) else { return Err("the run had no output".to_owned()) };
 	let finished = async {
 		// What the program started may still hold its output open: end it all once the program
 		// itself is done, so its output closes too.

@@ -11,12 +11,13 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, ImageSource, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
+use gpui_kit::{AnyElement, App, Entity, ImageSource, ScrollEvent, SharedString, TestSupportExt as _, Window, div, img, px};
 
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::os::open::file_browser_name;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
+use crate::kit::one_window::file_place::FilePlace;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
@@ -41,11 +42,10 @@ pub(crate) type OnPageChange = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub(crate) struct RightFileData<'a> {
 	pub(crate) file_id: SharedString,
 	pub(crate) name: SharedString,
-	pub(crate) page: usize,
 	pub(crate) files_page: &'a Entity<FilesPage>,
 	/// Cited page currently hovered in the chat stream (`110 ms` header bar tether illumination).
 	pub(crate) hovered_citation_page: Option<usize>,
-	pub(crate) body_scroll: &'a ScrollHandle,
+	pub(crate) place: &'a Rc<FilePlace>,
 	pub(crate) on_close: OnPress,
 	pub(crate) on_page: OnPageChange,
 	pub(crate) on_enlarge: Option<OnPress>,
@@ -57,6 +57,7 @@ struct FileSnapshot {
 	preview: Option<Read<FilePreviewData>>,
 	md_raw: bool,
 	md_view: Option<Entity<TeacherText>>,
+	pdf_page: usize,
 	pdf_pages: Vec<(usize, Arc<[u8]>)>,
 	pdf_error: Option<SharedString>,
 	action_error: Option<SharedString>,
@@ -73,10 +74,7 @@ pub(crate) fn right_file_view(
 ) -> AnyElement {
 	let snap = read_snapshot(file.files_page, &file.file_id, cx);
 	let pdf_info = match &snap.preview {
-		Some(Read::Ready(FilePreviewData::Pdf { page_count, .. })) => {
-			let total = (*page_count).max(1);
-			Some((file.page.clamp(1, total), total))
-		}
+		Some(Read::Ready(FilePreviewData::Pdf { page_count, .. })) => Some((snap.pdf_page, (*page_count).max(1))),
 		_ => None,
 	};
 	let can_enlarge = matches!(
@@ -93,29 +91,50 @@ pub(crate) fn right_file_view(
 			.child(Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "action-error").wraps())
 	});
 
-	let content = preview_body(file, &snap, space_color, window, cx);
+	// The parts are the view's own children, so it can go to one of them. Any other kind of file is
+	// one part.
+	let shown = pdf_info.map_or_else(|| vec![1], |(_, total)| shown_pages(&snap, file.hovered_citation_page, total));
+	let parts = preview_body(file, &snap, &shown, space_color, window, cx).into_iter().map(|part| div().w_full().flex_none().child(part));
 	let sheet_bg = cx.look().tokens.surface.sheet;
 	let body: AnyElement = if scrollable {
+		let ready = matches!(snap.preview, Some(Read::Ready(_)));
+		if ready {
+			let at = shown.iter().position(|page| *page == snap.pdf_page).unwrap_or(0);
+			// A strip is no page yet: the view waits for the page itself before it measures.
+			let full = |page: &usize| *page == snap.pdf_page || snap.pdf_pages.iter().any(|(drawn, _)| drawn == page);
+			let pages = shown.iter().map(|page| Some(*page).filter(full)).collect();
+			file.place.settle((&file.file_id, file.hovered_citation_page), (pages, at), window, cx);
+		}
+		let (laid, wheeled) = (file.place.clone(), file.place.clone());
 		let scroller = div()
+			.on_children_prepainted(move |_, _, _| laid.laid())
 			.id(reg_fills("scroll:ow-file:body", "scrolls document pages to the foot"))
 			.flex_1()
 			.min_h_0()
 			.w_full()
+			.flex()
+			.flex_col()
+			.gap(px(10.))
 			.overflow_y_scroll()
-			.track_scroll(file.body_scroll)
+			.track_scroll(&file.place.scroll)
+			// A file still loading has nothing to scroll, so a wheel then is no answer to its page.
+			.when(ready, |scroller| scroller.on_scroll(move |_: &ScrollEvent, _, _| wheeled.wheeled()))
 			// The scrollbar's gutter is the room on the right.
 			.pl(px(12.))
 			.pb(px(16.))
-			.child(content)
+			.children(parts)
 			.test_support();
-		with_edge_fades(scroller, file.body_scroll, sheet_bg).flex_1().min_h_0().into_any_element()
+		with_edge_fades(scroller, &file.place.scroll, sheet_bg).flex_1().min_h_0().into_any_element()
 	} else {
 		div()
 			.id(reg_fills("ow-file:body", "scrolls document pages to the foot"))
 			.w_full()
+			.flex()
+			.flex_col()
+			.gap(px(10.))
 			.px(px(12.))
 			.pb(px(16.))
-			.child(content)
+			.children(parts)
 			.test_support()
 			.into_any_element()
 	};
@@ -153,6 +172,7 @@ fn read_snapshot(files_page: &Entity<FilesPage>, file_id: &SharedString, cx: &Ap
 		preview: if matches_target { state.preview.clone() } else { None },
 		md_raw: state.preview_md_raw,
 		md_view: if matches_target { state.preview_md_view.clone() } else { None },
+		pdf_page: state.preview_pdf_page,
 		pdf_pages,
 		pdf_error: if matches_target { state.preview_pdf_error.clone() } else { None },
 		action_error: state.error.clone(),
@@ -253,14 +273,17 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, (ca
 		.into_any_element()
 }
 
+/// What the pane shows of the file, top to bottom: a card for each of a PDF's `shown` pages, or one
+/// part.
 fn preview_body(
 	file: &RightFileData<'_>,
 	snap: &FileSnapshot,
+	shown: &[usize],
 	space_color: Option<usize>,
 	window: &mut Window,
 	cx: &mut App,
-) -> AnyElement {
-	match &snap.preview {
+) -> Vec<AnyElement> {
+	let part = match &snap.preview {
 		None | Some(Read::Waiting { .. }) => div()
 			.w_full()
 			.py(px(36.))
@@ -280,8 +303,8 @@ fn preview_body(
 				.child(h_flex().child(retry))
 				.into_any_element()
 		}
-		Some(Read::Ready(FilePreviewData::Pdf { name, page_count, aspect })) => {
-			pdf_pages_stack(file, snap, (name.as_ref(), *page_count, *aspect), space_color, window, cx)
+		Some(Read::Ready(FilePreviewData::Pdf { name, aspect, .. })) => {
+			return pdf_cards(file, snap, (name.as_ref(), *aspect), shown, space_color, window, cx);
 		}
 		Some(Read::Ready(FilePreviewData::Markdown { text, .. })) => {
 			markdown_card(file.files_page, text.clone(), snap.md_raw, snap.md_view.clone(), window, cx)
@@ -293,37 +316,31 @@ fn preview_body(
 			.child(Words::new(reason.clone(), Role::Body, cx.look().tokens.text.two).named(PAGE, "binary").wraps())
 			.test_support()
 			.into_any_element(),
-	}
+	};
+	vec![part]
 }
 
-fn pdf_pages_stack(
+/// The pages of a PDF of `total` pages that have a card, in order: the current one, those already
+/// drawn, and the one a pointed-at citation names.
+fn shown_pages(snap: &FileSnapshot, hovered: Option<usize>, total: usize) -> Vec<usize> {
+	let others = snap.pdf_pages.iter().map(|(page, _)| *page).chain(hovered).filter(|page| (1..=total).contains(page));
+	std::iter::once(snap.pdf_page).chain(others).collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+fn pdf_cards(
 	file: &RightFileData<'_>,
 	snap: &FileSnapshot,
-	(name, page_count, aspect): (&str, usize, f32),
+	(name, aspect): (&str, f32),
+	shown: &[usize],
 	space_color: Option<usize>,
 	window: &mut Window,
 	cx: &mut App,
-) -> AnyElement {
-	let total = page_count.max(1);
-	let cur = file.page.clamp(1, total);
-	let mut shown: BTreeSet<usize> = BTreeSet::new();
-	shown.insert(cur);
-	for &(p, _) in &snap.pdf_pages {
-		if p >= 1 && p <= total {
-			shown.insert(p);
-		}
-	}
-	if let Some(hovered) = file.hovered_citation_page
-		&& hovered >= 1
-		&& hovered <= total
-	{
-		shown.insert(hovered);
-	}
-
+) -> Vec<AnyElement> {
+	let cur = snap.pdf_page;
 	let is_slides = aspect > 1.05;
-	let cards: Vec<AnyElement> = shown
-		.into_iter()
-		.map(|page_num| {
+	shown
+		.iter()
+		.map(|&page_num| {
 			let bytes = snap.pdf_pages.iter().find(|(p, _)| *p == page_num).map(|(_, b)| b);
 			let err = (page_num == cur).then_some(snap.pdf_error.as_deref()).flatten();
 			let tethered = file.hovered_citation_page == Some(page_num);
@@ -336,9 +353,7 @@ fn pdf_pages_stack(
 				cx,
 			)
 		})
-		.collect();
-
-	v_flex().id(reg("ow-file:pdf")).w_full().gap(px(10.)).children(cards).test_support().into_any_element()
+		.collect()
 }
 
 fn warm_paper_page_card(
@@ -396,8 +411,11 @@ fn warm_paper_page_card(
 			.child(Words::new(err.to_owned(), Role::Ui, tokens.error_ink()).named(PAGE, "pdf-error").wraps())
 			.into_any_element()
 	} else {
+		// As tall as the page will be, so the pages under it do not move as it lands. A page only
+		// pointed at is a strip, which does not push the page being read away.
 		div()
 			.w_full()
+			.when(is_current, |wait| wait.aspect_ratio(aspect.clamp(0.4, 2.5)))
 			.px(px(14.))
 			.py(px(20.))
 			.flex()

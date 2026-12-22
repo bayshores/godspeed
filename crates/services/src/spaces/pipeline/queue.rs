@@ -20,7 +20,7 @@ use gs_transcribe::run::{TranscribeError, transcribe_recording};
 
 use super::indexing::index_for_search;
 use crate::spaces::space_card::{space_file_path, transcript_path_of};
-use crate::spaces::files::{Patch, drop_from_search, drop_source_facts, file_in, patch_file, source_id_for};
+use crate::spaces::files::{Patch, drop_from_search, drop_source_facts, file_in, is_teachers_copy, patch_file, source_id_for};
 use crate::spaces::folder::stat_sig;
 use crate::spaces::text_cache::{drop_file_texts, read_cached_text, write_cached_text};
 use crate::App;
@@ -192,7 +192,7 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 	if file["approvedForFacts"].truthy() && !still_approved {
 		patch_file(app, space_id, file_id, &[("approvedForFacts", None)]);
 	}
-	let approved = still_approved || file["written"].truthy();
+	let approved = still_approved || is_teachers_copy(file);
 	if file["contentFp"].str_or_empty() == fp && FileStatus::of(file) == Some(FileStatus::Ready) && (file["sourceId"].truthy() || (file["factsSkipped"].truthy() && !approved)) {
 		// Touched, not changed.
 		if file["statSig"] != sig.clone().unwrap_or_default() {
@@ -670,6 +670,21 @@ mod tests {
 		patch_file(&app, &space_id, &id, &[("status", Some(FileStatus::Failed.into())), ("error", Some("Operation timed out".into()))]);
 		retry_file(&app, &space_id, &id).unwrap();
 		assert_eq!(settled_file(&app, &space_id, "Week 1.md").await["status"], json!("waiting-approval"));
+	}
+
+	#[tokio::test]
+	async fn a_changed_folder_file_waits_for_the_learner_even_with_the_teachers_mark() {
+		let root = scratch_dir("linked-written");
+		let app = test_app(&root);
+		let folder = root.join("notes");
+		std::fs::create_dir_all(&folder).unwrap();
+		fsx::write_text_atomic(&folder.join("Guide.md"), "Cells divide in four phases.").unwrap();
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.spaces.update_space(&space_id, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
+		let guide = json!({ "id": "f1", "origin": "linked", "name": "Guide.md", "path": "Guide.md", "kind": "study", "contentFp": "old", "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z", "written": true });
+		app.stores.spaces.save_files(&space_id, vec![guide], &[]).unwrap();
+		enqueue_file(&app, &space_id, "f1");
+		assert_eq!(settled_file(&app, &space_id, "Guide.md").await["status"], json!("waiting-approval"));
 	}
 
 	/// Where a reading is asked whether its file is logistics.

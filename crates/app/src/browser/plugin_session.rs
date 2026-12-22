@@ -8,6 +8,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
 use gs_json::{Json, json};
 use gs_services::plugins::{ask_agent, storage_get, storage_set};
+use tokio::sync::oneshot;
 
 use super::page_window::{PageEvent, PageWindow};
 use super::plugin_talk::{Handshake, HostCall, PluginTalk, rpc_ok_empty, tool_err_reply, tool_ok_reply};
@@ -39,10 +40,18 @@ pub(crate) struct PluginSession {
 	_page: Subscription,
 	_limit: Task<()>,
 	next_call: u64,
-	host_calls: HashMap<u64, (Task<()>, Option<Task<()>>)>,
+	/// The calls being answered, each with what an `ask_agent` holds besides.
+	host_calls: HashMap<u64, (Task<()>, Option<Asked>)>,
 	/// The newest call that saved each storage key. Saves run on separate threads, so an older
 	/// one that lands late must not overwrite a newer one.
 	saved: Arc<Mutex<HashMap<String, u64>>>,
+}
+
+/// What a waiting `ask_agent` holds. Dropped, the page is told of no progress and the agent's work
+/// stops.
+struct Asked {
+	_progress: Option<Task<()>>,
+	_waiting: oneshot::Sender<()>,
 }
 
 impl EventEmitter<PluginSessionEvent> for PluginSession {}
@@ -142,7 +151,7 @@ impl PluginSession {
 		let id = self.plugin_id.clone();
 		self.next_call = self.next_call.wrapping_add(1);
 		let slot = self.next_call;
-		let (task, progress) = match call {
+		let (task, asked) = match call {
 			HostCall::OpenLink { id: rpc_id, url } => {
 				if !page.read(cx).is_active(cx) {
 					page.read(cx).post(&PluginTalk::host_refused(&rpc_id, "godspeed opens a link only after a click in the plugin."));
@@ -216,11 +225,12 @@ impl PluginSession {
 				None,
 			),
 			HostCall::AskAgent { id: rpc_id, prompt, schema, progress_token } => {
-				let progress = progress_token.map(|token| spawn_progress(page.clone(), token, cx));
+				let _progress = progress_token.map(|token| spawn_progress(page.clone(), token, cx));
+				let (_waiting, work) = ask_while_waited(app, id, prompt, schema);
 				let run = bridge::run(
 					cx,
 					"plugin-ask-agent",
-					async move { ask_agent(&app, &id, &prompt, &schema).await.map_err(stop_text) },
+					work,
 					move |this, result, cx| {
 						this.host_calls.remove(&slot);
 						let reply = match result {
@@ -231,11 +241,24 @@ impl PluginSession {
 						page.read(cx).post(&reply);
 					},
 				);
-				(run, progress)
+				(run, Some(Asked { _progress, _waiting }))
 			}
 		};
-		self.host_calls.insert(slot, (task, progress));
+		self.host_calls.insert(slot, (task, asked));
 	}
+}
+
+/// The agent's work on a request, which goes on only while the sender is held: a task that `bridge`
+/// started runs on when its view drops it.
+fn ask_while_waited(app: Arc<gs_services::App>, id: String, prompt: String, schema: Json) -> (oneshot::Sender<()>, impl Future<Output = Result<Json, String>> + Send + 'static) {
+	let (waiting, left) = oneshot::channel();
+	let work = async move {
+		tokio::select! {
+			answer = ask_agent(&app, &id, &prompt, &schema) => answer.map_err(stop_text),
+			_ = left => Err("The plugin was closed.".to_owned()),
+		}
+	};
+	(waiting, work)
 }
 
 fn spawn_progress(page: Entity<PageWindow>, token: Json, cx: &mut Context<PluginSession>) -> Task<()> {
@@ -248,4 +271,42 @@ fn spawn_progress(page: Entity<PageWindow>, token: Json, cx: &mut Context<Plugin
 			cx.update(|cx| page.read(cx).post(&notice));
 		}
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_base::fsx;
+	use gs_runtime::fake::{FakeAgent, FakeStep};
+	use gs_services::app::agents::use_runtime;
+	use gs_services::jobs::observability::activity_feed;
+	use gs_services::plugins::install_from_folder;
+
+	use super::*;
+	use crate::records::feed::tests::{RUNTIME, scratch_app};
+
+	#[test]
+	fn a_closed_plugins_request_stops_and_the_plugin_may_ask_again() {
+		let (_root, app) = scratch_app();
+		let folder = app.paths.tmp.join("asker");
+		let manifest = json!({ "id": "asker", "name": "Asker", "version": "0.1.0", "description": "Asks.", "author": "me", "entry": "index.html", "lesson": { "label": "Asker" }, "uses": ["agent"] });
+		fsx::write_text_atomic(&folder.join("manifest.json"), &gs_json::stringify(&manifest)).unwrap();
+		fsx::write_text_atomic(&folder.join("index.html"), "<!doctype html>").unwrap();
+		install_from_folder(&app, folder.to_str().unwrap()).unwrap();
+		use_runtime(&app, FakeAgent::new(vec![vec![FakeStep::Silence], vec![FakeStep::Silence]]).runtime());
+		let asked = |app: &Arc<gs_services::App>| activity_feed(app)["requests"].items().len();
+		for _ in 0..2 {
+			let (waiting, work) = ask_while_waited(app.clone(), "asker".to_owned(), "hi".to_owned(), json!({ "type": "object" }));
+			// The request begins on its first poll, so it runs once the second branch is polled.
+			let (answer, during) = RUNTIME.block_on(async {
+				tokio::join!(biased; work, async {
+					let during = asked(&app);
+					drop(waiting);
+					during
+				})
+			});
+			assert_eq!(during, 1, "the agent works on the request while the plugin waits");
+			assert_eq!(answer, Err("The plugin was closed.".to_owned()), "the request is not refused as a second one");
+			assert_eq!(asked(&app), 0, "nothing is left of it once the plugin closed");
+		}
+	}
 }

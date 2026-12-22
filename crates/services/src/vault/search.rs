@@ -68,10 +68,14 @@ pub(crate) fn search_vault(app: &App, args: &Json) -> Result<Json, String> {
 	.map_err(|e| e.message())
 }
 
-/// One note whole. The path is relative to the vault and stays inside it.
+/// `path` names a Markdown file relative to the vault and stays inside it.
+pub(super) fn is_note_path(path: &str) -> bool {
+	Path::new(path).components().all(|c| matches!(c, Component::Normal(_))) && path.to_lowercase().ends_with(".md")
+}
+
+/// One note whole.
 fn read_note(vault: &Path, path: &str) -> Result<Json, String> {
-	let inside = Path::new(path).components().all(|c| matches!(c, Component::Normal(_))) && path.to_lowercase().ends_with(".md");
-	if !inside {
+	if !is_note_path(path) {
 		return Err("That path is not a note in the vault. Use a path from a query, relative to the vault.".to_owned());
 	}
 	let text = fsx::read_text(&vault.join(path)).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "There is no note at that path.".to_owned() } else { format!("The note could not be read: {e}") })?;

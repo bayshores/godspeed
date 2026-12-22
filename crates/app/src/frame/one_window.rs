@@ -68,6 +68,7 @@ impl Frame {
 		self.view_state.set_open_right_file(&workspace_key, Some(OpenRightFile { file_id: file_id.clone(), page, opened_from_chat }));
 		self.view_state.set_right_tab(&workspace_key, RightTab::File);
 		self.files.update(cx, |files, cx| files.preview_space_file_at(&workspace_key, file_id.clone(), page, cx));
+		self.progress.read(cx).file_place.ask();
 		let name = self.space_file_name(&workspace_key, &file_id, cx);
 		self.ask_page.update(cx, |ask, cx| ask.set_inline_file(Some((file_id, name)), cx));
 		self.changes.progress += 1;
@@ -133,6 +134,7 @@ impl Frame {
 			self.view_state.set_open_right_file(&workspace_key, Some(open));
 		}
 		self.files.update(cx, |files, cx| files.set_preview_pdf_page(page, cx));
+		self.progress.read(cx).file_place.ask();
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
 		cx.notify();

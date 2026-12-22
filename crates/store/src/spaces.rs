@@ -156,7 +156,7 @@ impl SpaceStore {
 	}
 
 	/// Which record file currently exists on disk (`space.json`, else legacy `class.json`).
-	pub(crate) fn existing_record_file(&self, id: &str) -> Option<PathBuf> {
+	pub fn existing_record_file(&self, id: &str) -> Option<PathBuf> {
 		let file = self.record_file(id).ok()?;
 		if file.is_file() {
 			return Some(file);

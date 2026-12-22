@@ -68,6 +68,9 @@ fn find_within(dir: &Path, pattern: &str, limit: usize, guard: &Protected, abort
 		matches.push(relative.to_owned());
 		false
 	});
+	if let Some(error) = walked.root_error {
+		return Err(error);
+	}
 
 	if walked.aborted {
 		return Ok(Json::Str(if matches.is_empty() {

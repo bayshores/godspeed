@@ -1,9 +1,9 @@
 //! The scrolls the app makes by itself, in the whole window: a cited page in the open Document
-//! panel, Search's lit row walked out of sight, a space's page and the sidebar's lists going back to
-//! their top as a switch of spaces slides its words, and the Plan tab going back to its top for a
-//! new problem. Each glides over many frames on the Zen spring, never a whole move in one frame,
-//! comes to rest at its place and then asks for no frames. Every third frame is kept as a picture
-//! (`scroll-<what>-<frame>`) to be watched.
+//! panel, the page asked for in the open file, Search's lit row walked out of sight, a space's page
+//! and the sidebar's lists going back to their top as a switch of spaces slides its words, and the
+//! Plan tab going back to its top for a new problem. Each glides over many frames on the Zen
+//! spring, never a whole move in one frame, comes to rest at its place and then asks for no frames.
+//! Every third frame is kept as a picture (`scroll-<what>-<frame>`) to be watched.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,8 +16,10 @@ use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, file_mark};
 use super::lesson_views::load_arrival;
 use super::progress_views::{FULL, SPARSE, two_full};
 use super::reach::{click_in_sight, region_bounds};
+use super::screens_chat_first_shots::{SLIDE_FILE, SLIDE_NAME, open_space_chat};
 use super::screens_lesson_panels::seed_panels;
 use super::screens_one_window::{PROB, SPAN, one_window_snapshot};
+use super::screens_one_window_p2::seed_pdf_preview;
 use super::screens_problem_choices::spin_problem;
 use super::screens_search::{listed, with_chats};
 use super::{frames_asked_at_rest, open_in, open_whole_in, reach_tab, settle, views};
@@ -130,6 +132,102 @@ fn a_cited_page_in_the_open_document_panel_glides_into_sight() {
 	// Words that change where they stand fade briefly under Reduce Motion.
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
+}
+
+/// The open file opens on its page. Previous page, Next page and a mark in the chat each glide its
+/// view to the page they ask for, which is the one the count shows, though that page had no card
+/// yet. The learner's wheel takes the view over, and the same page asked for again brings it back.
+#[test]
+fn a_page_asked_for_in_the_open_file_glides_into_sight() {
+	const PREV: &str = "prev-page";
+	const NEXT: &str = "next-page";
+	for reduce in [false, true] {
+		let now = clock::now_ms();
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(560.)), move |_| one_window_snapshot(now, 4, true, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+		cx.update(|cx| cx.set_reduce_motion(reduce));
+		let mark = |cx: &mut HeadlessAppContext, page: usize| cx.update(|cx| frame.update(cx, |frame, cx| frame.open_right_file(PROB.into(), "f_l1".into(), page, true, cx)));
+		mark(&mut cx, 5);
+		seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04.pdf", (5, 31), &[1, 2, 3, 5, 6, 7, 8, 9]);
+		settle(&mut cx, window);
+		let scroll = cx.update(|cx| frame.read(cx).progress().read(cx).file_place.scroll.clone());
+		// How far the top of a page's card is over the view's.
+		let over = |cx: &mut HeadlessAppContext, page: usize| f32::from(scroll.bounds().top() - bounds(cx, window, reg(&format!("ow-file:page-head-{page}"))).top());
+		let opened = over(&mut cx, 5);
+		assert!(opened.abs() < 1., "the file did not open on its page: it is {opened} over the view's top");
+
+		// Page 4 has no card until it is asked for, and page 5 stays where it is as that one comes.
+		for (by, to) in [(PREV, 4), (NEXT, 5), ("mark", 6)] {
+			let from = over(&mut cx, 5);
+			if by == "mark" {
+				mark(&mut cx, to);
+			} else {
+				cx.update_window(window, |_, window, cx| window.click(ctl("ow-file", by), cx)).unwrap();
+			}
+			let places = film(&mut cx, window, &format!("scroll-file-{to}{}", if reduce { "-reduced" } else { "" }), |cx| over(cx, 5));
+			let rests = places[places.len() - 1];
+			if reduce {
+				assert!(places.iter().skip(1).all(|place| (place - rests).abs() < 0.01), "{by}: under Reduce Motion the file's view was not there at once: {places:?}");
+			} else {
+				glided(by, from, &places, zen_step((rests - from).abs()));
+			}
+			let under = -over(&mut cx, to);
+			assert!((0. ..=17.).contains(&under), "{by}: page {to} rests {under} under the view's top");
+			assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), to, "{by}: the count shows another page");
+			// The page's picture arrives, so its card stays once another page is asked for.
+			seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04.pdf", (to, 31), &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+			settle(&mut cx, window);
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{by}: the open file asks for frames at rest (reduce {reduce})");
+		}
+		if reduce {
+			continue;
+		}
+
+		cx.update_window(window, |_, window, cx| window.click(ctl("ow-file", NEXT), cx)).unwrap();
+		for _ in 0..5 {
+			next_frame(&mut cx, window);
+		}
+		let middle = scroll.bounds().center();
+		wheel(&mut cx, window, middle, 30.);
+		let left = down(&scroll);
+		let after = film(&mut cx, window, "scroll-file-taken", |_| down(&scroll));
+		assert!(after.iter().all(|place| (place - left).abs() < 0.5), "the file's view was pulled back from the learner at {left}: {after:?}");
+		assert!(-over(&mut cx, 7) > 17., "the wheel did not stop the view short of its page");
+		mark(&mut cx, 7);
+		settle(&mut cx, window);
+		let under = -over(&mut cx, 7);
+		assert!((0. ..=17.).contains(&under), "the page asked for again rests {under} under the view's top");
+	}
+}
+
+/// Pointing at a mark for an earlier page shows that page as a strip, so the page being read hardly
+/// moves. The mark clicked, the view still reaches the page, though it had only the strip to go by.
+#[test]
+fn a_page_pointed_at_does_not_push_away_the_page_being_read() {
+	let (mut cx, window, frame) = open_space_chat(1440., 560., clock::now_ms(), None);
+	let open = |cx: &mut HeadlessAppContext, page: usize| cx.update(|cx| frame.update(cx, |frame, cx| frame.open_right_file(PROB.into(), SLIDE_FILE.into(), page, true, cx)));
+	open(&mut cx, 12);
+	seed_pdf_preview(&mut cx, &frame, SLIDE_FILE, SLIDE_NAME, (12, 31), &[12]);
+	settle(&mut cx, window);
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	let head = |cx: &mut HeadlessAppContext, page: usize| f32::from(bounds(cx, window, reg(&format!("ow-file:page-head-{page}"))).top());
+	let scroll = cx.update(|cx| frame.read(cx).progress().read(cx).file_place.scroll.clone());
+	let view_top = f32::from(scroll.bounds().top());
+	let read = head(&mut cx, 12);
+	for (page, words) in [(2, "p. 2"), (20, "p. 20")] {
+		cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(Some(&file_mark(SLIDE_FILE, words, SLIDE_NAME)), cx)));
+		settle(&mut cx, window);
+		let moved = head(&mut cx, 12) - read;
+		assert!((0. ..=120.).contains(&moved), "pointing at page {page} moved the page being read by {moved}");
+		open(&mut cx, page);
+		settle(&mut cx, window);
+		let under = head(&mut cx, page) - view_top;
+		// The last page may be too short to reach the top.
+		let at_end = page == 20 && (down(&scroll) - f32::from(scroll.max_offset().y)).abs() < 0.5;
+		assert!((0. ..=17.).contains(&under) || at_end, "page {page} rests {under} under the view's top, short of the end");
+		cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(None, cx)));
+		open(&mut cx, 12);
+		settle(&mut cx, window);
+	}
 }
 
 /// A mark for page 30 of a long document opens the panel there before any page has loaded. The

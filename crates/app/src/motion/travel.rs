@@ -89,7 +89,7 @@ pub(crate) struct PageTravel {
 /// singleton `ProgressPage`, so cross-space jumps keep `solo_arrive` (since `arrive()` already
 /// switched `ProgressPage` to the destination space). Stepping within the same space (`StepIn` /
 /// `StepOut`) keeps `ProgressPage` on the same space and can cross-fade both layers unless a
-/// right-side file (`FilesPage` / `file_body_scroll`) is visible on both.
+/// right-side file (`FilesPage` / `FilePlace`) is visible on both.
 fn shares_page_entity(a: &Place, b: &Place, way: TravelWay, right_file_open: bool) -> bool {
 	if matches!(
 		(a, b),

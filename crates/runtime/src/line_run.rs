@@ -11,6 +11,7 @@ use gs_base::clock;
 use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
+use crate::own_runs::OwnRuns;
 use crate::process::{AgentProcess, Launch};
 use crate::session::Runtime;
 
@@ -75,21 +76,26 @@ async fn drain(mut pipe: impl AsyncRead + Unpin, tail: &Mutex<Tail>) {
 
 impl Runtime {
 	/// Runs `line` from `folder` with the environment the agent gets (the learner's terminal
-	/// PATH), for at most `limit_ms`, and keeps the last `keep` bytes it printed. Err when the
-	/// line cannot be started at all.
-	pub async fn run_line(&self, line: &str, folder: &Path, limit_ms: i64, keep: usize) -> Result<LineRun, String> {
+	/// PATH), for at most `limit_ms`, and keeps the last `keep` bytes it printed. The line is on
+	/// `runs` until it ended. Err when the line cannot be started at all.
+	pub async fn run_line(&self, runs: &OwnRuns, line: &str, folder: &Path, limit_ms: i64, keep: usize) -> Result<LineRun, String> {
 		let vars: Arc<[(OsString, OsString)]> = match self.env() {
 			Some(env) => env.vars().await,
 			// A stand-in agent has no environment of its own.
 			None => std::env::vars_os().collect(),
 		};
-		let (mut process, stdout, stderr) = AgentProcess::start_reading(&Launch::shell(line), &vars, Some(folder))?;
+		let ((mut process, stdout, stderr), listed) = runs.start(None, || {
+			let started = AgentProcess::start_reading(&Launch::shell(line), &vars, Some(folder))?;
+			let leader = started.0.id();
+			Ok((started, leader))
+		})?;
 		let tail = Mutex::new(Tail { bytes: Vec::new(), keep, cut: false });
 		let began = Instant::now();
 		let ended = async move {
 			let status = process.status().await;
 			// What the line started may still hold its outputs open: it ends with the line.
 			drop(process);
+			drop(listed);
 			status
 		};
 		let status = {
@@ -127,7 +133,7 @@ mod tests {
 
 	async fn run(line: &str, limit_ms: i64, keep: usize) -> LineRun {
 		let folder = std::env::temp_dir();
-		FakeAgent::default().runtime().run_line(line, &folder, limit_ms, keep).await.unwrap()
+		FakeAgent::default().runtime().run_line(&OwnRuns::default(), line, &folder, limit_ms, keep).await.unwrap()
 	}
 
 	#[tokio::test]
@@ -143,7 +149,7 @@ mod tests {
 	#[tokio::test]
 	async fn a_line_runs_from_its_folder() {
 		let folder = std::env::temp_dir().canonicalize().unwrap();
-		let there = FakeAgent::default().runtime().run_line("pwd -P", &folder, 10_000, 1024).await.unwrap();
+		let there = FakeAgent::default().runtime().run_line(&OwnRuns::default(), "pwd -P", &folder, 10_000, 1024).await.unwrap();
 		assert_eq!(there.output.trim_end(), folder.to_string_lossy());
 	}
 
@@ -174,6 +180,24 @@ mod tests {
 			std::thread::sleep(std::time::Duration::from_millis(50));
 		}
 		panic!("the program the line started ({started}) outlived the stopped run");
+	}
+
+	#[tokio::test]
+	async fn a_quit_ends_the_line_in_flight_and_lets_no_other_start() {
+		let (runtime, runs, folder) = (FakeAgent::default().runtime(), OwnRuns::default(), std::env::temp_dir());
+		// The line starts on its first poll, so it runs once the second branch is polled.
+		let (line, ()) = tokio::join!(biased; runtime.run_line(&runs, "sleep 30; echo late", &folder, 20_000, 1024), async { runs.stop_all() });
+		let line = line.unwrap();
+		assert_eq!((line.code, line.timed_out, line.output.as_str()), (None, false, ""), "it was ended by the quit, not by its limit");
+		let refused = runtime.run_line(&runs, "echo late", &folder, 20_000, 1024).await;
+		assert!(refused.is_err(), "a line started after the quit would outlive the app: {refused:?}");
+	}
+
+	#[tokio::test]
+	async fn a_line_that_ended_leaves_the_list() {
+		let (runtime, runs, folder) = (FakeAgent::default().runtime(), OwnRuns::default(), std::env::temp_dir());
+		runtime.run_line(&runs, "true", &folder, 10_000, 1024).await.unwrap();
+		assert_eq!(runs.listed(), 0, "its process id may go to another program");
 	}
 
 	#[tokio::test]

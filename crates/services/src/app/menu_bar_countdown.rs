@@ -55,7 +55,7 @@ async fn run(app: Arc<App>, shell: ShellLink, mut events: UnboundedReceiver<Even
 				}
 			}
 			() = app.misc.settings_saved.notified() => on = general_switch_on(&app, "menuBarCountdown"),
-			() = clock::sleep_until(now - now.rem_euclid(MINUTE_MS) + MINUTE_MS) => {}
+			() = clock::sleep(MINUTE_MS - now.rem_euclid(MINUTE_MS)) => {}
 		}
 	}
 }

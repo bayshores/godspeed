@@ -4,7 +4,7 @@
 //! While letters still show behind the words laid out, it chases the caret instead, so the view
 //! never shows room the letters have not reached. Any other scroll the app makes glides on the Zen
 //! spring (`Glide`), or, for content that is replaced, is at its place at once (`place`). While the
-//! learner reads, the chat's view also keeps what they read in its place (`ReadingPlace`).
+//! learner reads, the chat and the open file also keep what they read in its place (`ReadingPlace`).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{App, Pixels, ScrollHandle, Window, point, px};
 
 use super::spring::{Channel, Spring, ZEN};
+use crate::derive::lesson_dock::scroll_target;
 
 /// One swing in 0.55 s, critically damped, as the lab picked: the view speeds up and slows down
 /// over about half a second, by under 2 points a frame at 120 frames a second for a check card 232
@@ -114,11 +115,12 @@ const FRAME: f64 = 1. / 120.;
 const HELD: f64 = 0.05;
 
 /// A scroll the app makes by itself: Find showing a found place, a cited page in the Document
-/// panel, a row of Search or of Move lesson walked out of sight, a space's page and the sidebar's
-/// lists going back to their top as a switch slides their words, the chat going back to an answer
-/// or pinning a new check to its top, and the Plan tab going back to its top for a new problem. The
-/// view glides there on the Zen spring from where it is, and a new place asked on the way is taken
-/// at the speed the view has, so it never snaps. Under Reduce Motion the view is there at once, and
+/// panel, the page asked for in the open file, a row of Search or of Move lesson walked out of
+/// sight, a space's page and the sidebar's lists going back to their top as a switch slides their
+/// words, the chat going back to an answer or pinning a new check to its top, and the Plan tab
+/// going back to its top for a new problem. The view glides there on the Zen spring from where it
+/// is, and a new place asked on the way is taken at the speed the view has, so it never snaps.
+/// Under Reduce Motion the view is there at once, and
 /// a place a screen or more away is reached from a screen short of it, where the view is put at
 /// once, so the glide is never longer than a screen's. (The chat's follow differs: a screen or more
 /// from its end, it puts the view at the end at once.) The draw of what holds the view moves it
@@ -147,6 +149,15 @@ impl Glide {
 		let mut glide = self.0.get();
 		glide.asked = Some(f64::from(y));
 		self.0.set(glide);
+	}
+
+	/// Sends `handle`'s view to its child `at`, where the last draw laid that out; whether it had.
+	pub(crate) fn to_item(&self, handle: &ScrollHandle, at: usize) -> bool {
+		let Some(item) = handle.bounds_for_item(at) else { return false };
+		let view = handle.bounds();
+		let target = scroll_target(f32::from(item.top() - view.top()), f32::from(item.size.height), None, f32::from(view.size.height), f32::from(handle.max_offset().y));
+		self.to(px(target));
+		true
 	}
 
 	/// Sends the view it moved to `y` instead, as the place it is sent to moves, if nothing else has
@@ -265,9 +276,9 @@ pub(crate) fn in_sight((top, bottom): (Pixels, Pixels), scrolled: Pixels, height
 }
 
 /// Keeps what the learner reads where it stands as the blocks above it change height: a block that
-/// comes near the view is built for the first time in place of a guess at its height, and a new
-/// width rewraps every block. The block is held inside the layout that finds the new heights, so no
-/// frame shows the text away from its place.
+/// comes near the view is built for the first time in place of a guess at its height, a new width
+/// rewraps every block, and a page of the open file comes or goes. The block is held inside the
+/// layout that finds the new heights, so no frame shows the text away from its place.
 #[derive(Default)]
 pub(crate) struct ReadingPlace {
 	/// The block each of the view's children showed in the last draw, or none for a gap.
@@ -287,6 +298,11 @@ impl ReadingPlace {
 	/// Notes where a draw laid `handle`'s view out.
 	pub(crate) fn laid(&self, handle: &ScrollHandle) {
 		self.laid.set(handle.offset().y);
+	}
+
+	/// Whether the last draw's children showed the same `blocks`, so its layout holds their places.
+	pub(crate) fn drew(&self, blocks: &[Option<usize>]) -> bool {
+		self.drawn.borrow().as_slice() == blocks
 	}
 
 	/// Holds the first block in `handle`'s view that this draw builds too, for a draw whose children

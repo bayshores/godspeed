@@ -8,12 +8,14 @@ mod maintain;
 mod notes_list;
 mod pass;
 mod record;
+mod request;
 mod search;
 mod setup;
 mod source;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod topic_data;
+mod unwritten;
 mod waiting;
 mod write;
 

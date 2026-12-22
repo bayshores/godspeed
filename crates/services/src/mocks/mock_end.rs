@@ -83,7 +83,7 @@ pub(crate) fn ask_grades(app: &Arc<App>, space_id: &str, mock: &Json) -> Result<
 			}
 			if let Some(language) = code_language(q) {
 				let code = mock["answers"][q["id"].str_or_empty()]["text"].str_or_empty();
-				let run = run_examples(&task_app.paths.tmp, &vars, q, code, language, Some(&signal)).await?;
+				let run = run_examples(&task_app.own_runs, &task_app.paths.tmp, &vars, q, code, language, Some(&signal)).await?;
 				runs.insert(q["id"].str_or_empty(), run);
 			}
 		}

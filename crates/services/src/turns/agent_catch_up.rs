@@ -39,12 +39,18 @@ fn catch_up_lessons(app: &Arc<App>, now: i64) -> Result<(), String> {
 		}
 		let idle_for = time::parse_date(record["updatedAt"].str_or_empty()).map(|at| now - at);
 		match idle_for {
-			Some(idle) if idle < LEFTOVER_IDLE_MS => extract_when_idle(app, id, scope, LEFTOVER_IDLE_MS - idle),
+			Some(idle) if idle < LEFTOVER_IDLE_MS => extract_when_idle(app, id, scope, quiet_left(idle)),
 			// NaN compares false in the TS, so an unreadable time extracts now.
 			_ => run_extraction(app, id),
 		}
 	}
 	Ok(())
+}
+
+/// How much of the quiet time is left for a lesson last used `idle` ms ago. A time in the future
+/// (the computer's clock was set back since) counts as just now.
+fn quiet_left(idle: i64) -> i64 {
+	LEFTOVER_IDLE_MS - idle.max(0)
 }
 
 /// At start (the server's, or the app's shown window).
@@ -77,6 +83,12 @@ mod tests {
 		};
 		assert!(handed(), "the start hands the lesson out");
 		assert!(handed(), "and so does the next call, in case the first run failed");
+	}
+
+	#[test]
+	fn a_lesson_never_waits_longer_than_the_quiet_time() {
+		assert_eq!(quiet_left(60_000), LEFTOVER_IDLE_MS - 60_000);
+		assert_eq!(quiet_left(-24 * 60 * 60_000), LEFTOVER_IDLE_MS, "the clock was set back a day after the lesson");
 	}
 
 	#[tokio::test]

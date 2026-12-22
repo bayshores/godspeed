@@ -4,6 +4,7 @@
 //! sidebar (`kit::space_sidebar`) stands outside the page, at the window's left.
 
 pub(crate) mod chats_rail;
+pub(crate) mod file_place;
 pub(crate) mod file_row;
 pub(crate) mod files_column;
 mod made_list;

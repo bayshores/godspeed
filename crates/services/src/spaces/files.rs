@@ -133,6 +133,12 @@ pub fn add_copied_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8])
 	add_file(app, space_id, name, bytes, None, false, true)
 }
 
+/// Whether the teacher wrote `file` and it is still the space's own copy. A file of the linked
+/// folder is the learner's, also one saved with the teacher's mark.
+pub(super) fn is_teachers_copy(file: &Json) -> bool {
+	file["written"].truthy() && file["origin"].str_or_empty() == "copied"
+}
+
 /// A file the agent writes from text (add_space_file with name and text, import_notes), marked
 /// `written`: a later write by that name replaces only such a file and keeps its id, and the
 /// learner's own file by that name is never written over. Ok holds the file and whether it was
@@ -141,7 +147,7 @@ pub(crate) fn write_agent_file(app: &Arc<App>, space_id: &str, name: &str, bytes
 	let record = app.stores.spaces.get_space(space_id);
 	let same = record.as_ref().and_then(|r| file_named(r, name)).cloned();
 	let written = match same {
-		Some(file) if file["written"] == Json::Bool(true) => replace_copied_file(app, space_id, file["id"].str_or_empty(), bytes, kind).map(|f| (f, true)),
+		Some(file) if is_teachers_copy(&file) => replace_copied_file(app, space_id, file["id"].str_or_empty(), bytes, kind).map(|f| (f, true)),
 		Some(_) => return Err(format!("This space already has a file named {name} that this tool can't replace. Pick another name, or ask the learner to remove the old one.")),
 		None => add_file(app, space_id, name, bytes, Some(kind), true, false).map(|f| (f, false)),
 	};

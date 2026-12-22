@@ -501,6 +501,11 @@ impl AgentProcess {
 		Ok((process, stdout, stderr))
 	}
 
+	/// The program's process id, until its end was waited for.
+	pub fn id(&self) -> Option<u32> {
+		self.child.id()
+	}
+
 	/// Waits for the program to end, and says how it ended.
 	pub async fn ended(&mut self) -> String {
 		match self.status().await {
@@ -517,14 +522,24 @@ impl AgentProcess {
 
 impl Drop for AgentProcess {
 	fn drop(&mut self) {
-		// Never 1: kill(-1) reaches every process of the account.
 		#[cfg(unix)]
-		if let Some(pid) = self.pid.and_then(|pid| i32::try_from(pid).ok()).filter(|pid| *pid > 1).and_then(rustix::process::Pid::from_raw) {
-			// A group that already ended is no error.
-			let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-		}
+		kill_group(self.pid);
 	}
 }
+
+/// Ends the process group that `leader` leads.
+#[cfg(unix)]
+pub(crate) fn kill_group(leader: Option<u32>) {
+	// Never 1: kill(-1) reaches every process of the account.
+	if let Some(pid) = leader.and_then(|pid| i32::try_from(pid).ok()).filter(|pid| *pid > 1).and_then(rustix::process::Pid::from_raw) {
+		// A group that already ended is no error.
+		let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+	}
+}
+
+/// Windows has no process groups. A quit there drops the services' runtime, which ends the programs.
+#[cfg(not(unix))]
+pub(crate) fn kill_group(_leader: Option<u32>) {}
 
 /// cmd does not split its command line the way other Windows programs do, so it gets its
 /// arguments as written (see `Launch::shell`).

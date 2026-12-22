@@ -52,15 +52,12 @@ pub(super) fn assert_clean(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 	settle(cx, window);
 }
 
-fn seed_pdf_preview(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, file_id: &str, name: &str, page: usize, total: usize) {
+/// Shows the PDF `file_id` of `total` pages at `page` in the file pane, with a picture of each page
+/// of `drawn`.
+pub(super) fn seed_pdf_preview(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, file_id: &str, name: &str, (page, total): (usize, usize), drawn: &[usize]) {
 	let target = SharedString::from(file_id.to_owned());
 	let bytes: Arc<[u8]> = Arc::from(PAGE_BYTES);
-	let mut pages = HashMap::new();
-	for p in 1..=total.min(total) {
-		if p == page || p == page.saturating_sub(1) || p == page + 1 || p == 1 {
-			pages.insert((target.clone(), p), bytes.clone());
-		}
-	}
+	let pages: HashMap<_, _> = drawn.iter().map(|page| ((target.clone(), *page), bytes.clone())).collect();
 	cx.update(|cx| {
 		let files = frame.read(cx).files().clone();
 		files.update(cx, |f, cx| {
@@ -95,7 +92,7 @@ fn check_file_pane_screen_and_flows(now: i64) {
 	// A file pressed in the sidebar opens in the pane, and the sidebar beside the page stays.
 	click_and_settle(&mut cx, window, ctl("sidebar", "file-f_l1"));
 	cx.update(|cx| frame.update(cx, |f, cx| f.set_right_file_page(PROB.into(), 12, cx)));
-	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", 12, 31);
+	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", (12, 31), &[1, 11, 12, 13]);
 	settle(&mut cx, window);
 
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place, "Opening a file must stay on Space");
@@ -107,7 +104,7 @@ fn check_file_pane_screen_and_flows(now: i64) {
 	assert!(shows(&mut cx, window, ctl("ow-right", "file-close")), "Close button missing");
 	assert!(shows(&mut cx, window, ctl("study", "ask")), "The space's Ask box missing beside the file");
 	let (pages, name, close) = cx
-		.update_window(window, |_, window, _| (window.find(reg("ow-file:pdf")).bounds(), window.find(reg("ow-file:name")).bounds(), window.find(ctl("ow-right", "file-close")).bounds()))
+		.update_window(window, |_, window, _| (window.find(reg("ow-file:page-head-12")).bounds(), window.find(reg("ow-file:name")).bounds(), window.find(ctl("ow-right", "file-close")).bounds()))
 		.unwrap();
 	assert!((pages.left() - name.left()).abs() < px(0.5) && (pages.right() - close.right()).abs() < px(0.5), "the pages {pages:?} do not end level with the head, {name:?} to {close:?}");
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-1440");
@@ -134,6 +131,21 @@ fn check_file_pane_screen_and_flows(now: i64) {
 	assert!(cx.update(|cx| frame.read(cx).view_state().open_right_file(PROB).is_none()), "× did not close the file");
 	assert!(!shows(&mut cx, window, reg("ow-file:view")), "File pane stayed after closing");
 	assert!(shows(&mut cx, window, ctl("progress", "lesson")), "The space's page must stay");
+}
+
+/// A file opened past its last page, by a mark or a page kept from a longer file, shows its last
+/// page, and Enlarge opens that one.
+#[test]
+fn a_file_opened_past_its_last_page_enlarges_its_last_page() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 4, true, false), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+	cx.update(|cx| frame.update(cx, |f, cx| f.open_right_file(PROB.into(), "f_l1".into(), 40, true, cx)));
+	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04.pdf", (10, 10), &[10]);
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, reg("ow-file:page-head-10")), "the last page does not show");
+	assert!(!shows(&mut cx, window, reg("ow-file:page-head-40")), "a page the file does not have shows");
+	click_and_settle(&mut cx, window, ctl("ow-file", "enlarge"));
+	assert!(cx.update(|cx| frame.read(cx).progress().read(cx).has_open_modal()), "Enlarge opened nothing");
 }
 
 fn check_graph_whole_window_and_file_chip(now: i64) {
@@ -251,7 +263,7 @@ fn check_1280_file_pane_and_leave_reset(now: i64) {
 	// page 992 wide or wider, so the sidebar is closed for it.
 	hide_sidebar(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |f, cx| f.open_right_file(PROB.into(), "f_l1".into(), 12, false, cx)));
-	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", 12, 31);
+	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", (12, 31), &[1, 11, 12, 13]);
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("ow-file", "print")), "a PDF in the pane has no Print key");
 	// Print and Show in Finder are two plain keys of one row, with one room beside their words.

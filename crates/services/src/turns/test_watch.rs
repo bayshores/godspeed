@@ -323,7 +323,7 @@ fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Option<Stamp>) -> bool 
 	tasks::detach("problem test", async move {
 		let agent = runtime(&app);
 		let line = tokio::select! {
-			line = agent.run_line(&problem.1.command, &folder, LIMIT_MS, KEEP_BYTES) => line,
+			line = agent.run_line(&app.own_runs, &problem.1.command, &folder, LIMIT_MS, KEEP_BYTES) => line,
 			// A newer run began, or the watch ended: the dropped run ends its programs.
 			_ = stopped => return,
 		};
