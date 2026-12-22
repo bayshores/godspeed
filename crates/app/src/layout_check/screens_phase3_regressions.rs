@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::Focusable as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
@@ -16,15 +16,16 @@ use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, choice_question, file_mark, pla
 use super::screens_chat_first_shots::{SLIDE_FILE, bounds_of, has_ancestor, open_space_chat};
 use super::screens_one_window::{OS, PROB, one_window_snapshot, shows};
 use super::scroll_glides::{bounds, cite};
-use super::{click_and_settle, open_in, resize, settle};
+use super::{click_and_settle, max_channel_diff, open_in, resize, sample_pixel, settle};
 use crate::derive::lesson::Verdict;
 use crate::derive::lesson_dock::LessonDocument;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::motion::moment::Moment;
-use crate::pages::lesson::{Block, Work};
+use crate::pages::lesson::{Block, LessonPage, Work};
 use crate::pages::{Place, SpacePage};
 use crate::reading::SourceOpened;
+use crate::reading::cite::Source;
 use crate::records::Read;
 use crate::records::lesson::{ChoiceOption, PendingQuestion, QuestionKind};
 use crate::records::lesson_questions::ChoiceSpec;
@@ -158,6 +159,62 @@ fn the_document_panel_opens_at_the_page_cited_while_the_window_was_wide() {
 	assert!((0. ..40.).contains(&from_top), "page 20 is not at the panel's top: it is {from_top} from it");
 }
 
+/// A mark of the slides' page 12 that quotes words from it.
+fn quoting_mark() -> Source {
+	Source::File { file_id: SLIDE_FILE.into(), range: "p. 12".into(), name: "Lecture 04 Slides.pdf".into(), quote: Some("healthy positives outnumber".into()) }
+}
+
+/// How much the middle of the quoted words changes on the drawn `page` once they are found there.
+fn marker_change(cx: &mut HeadlessAppContext, window: AnyWindowHandle, lesson: &Entity<LessonPage>, page: ElementId) -> u8 {
+	let before = headless::capture(cx, window);
+	cx.update(|cx| {
+		lesson.update(cx, |p, cx| {
+			p.panels.quoted.as_mut().expect("the quoted words did not reach the opened page").boxes = vec![[0.25, 0.4, 0.5, 0.1]];
+			cx.notify();
+		});
+	});
+	settle(cx, window);
+	let after = headless::capture(cx, window);
+	let at = bounds(cx, window, page);
+	let (x, y) = (at.left() + at.size.width * 0.5, at.top() + at.size.height * 0.45);
+	max_channel_diff(sample_pixel(&before, x, y), sample_pixel(&after, x, y))
+}
+
+#[test]
+fn the_words_a_mark_quotes_are_marked_in_the_file_tab_until_something_else_opens() {
+	let (mut cx, window, frame) = open_space_chat(1440., 900., clock::now_ms(), None);
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	cite(&mut cx, &lesson, quoting_mark());
+	settle(&mut cx, window);
+	let change = marker_change(&mut cx, window, &lesson, reg("ow-file:pdf-page-12"));
+	assert!(change >= 12, "the quoted words are not marked in the File tab ({change})");
+
+	let marked = |cx: &mut HeadlessAppContext| cx.update(|cx| lesson.read(cx).panels.quoted.is_some());
+	cite(&mut cx, &lesson, file_mark(SLIDE_FILE, "p. 12", "Lecture 04 Slides.pdf"));
+	assert!(!marked(&mut cx), "a mark that quotes nothing kept the last mark's words");
+	cite(&mut cx, &lesson, quoting_mark());
+	assert!(marked(&mut cx));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.open_right_file(PROB.into(), "f_l2".into(), 1, true, cx)));
+	assert!(!marked(&mut cx), "another file kept the words marked");
+	cite(&mut cx, &lesson, quoting_mark());
+	assert!(marked(&mut cx));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.close_right_file(PROB.into(), true, cx)));
+	assert!(!marked(&mut cx), "the closed file kept the words marked");
+}
+
+#[test]
+fn the_words_a_mark_quotes_are_marked_in_a_narrow_windows_document_panel_until_it_closes() {
+	let (mut cx, window, frame) = open_space_chat(900., 900., clock::now_ms(), None);
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| lesson.update(cx, |p, _| p.panels.doc_pages.insert((SLIDE_FILE.into(), 12), Arc::from(PAGE_BYTES))));
+	cite(&mut cx, &lesson, quoting_mark());
+	settle(&mut cx, window);
+	let change = marker_change(&mut cx, window, &lesson, reg("doc-panel:page-12"));
+	assert!(change >= 12, "the quoted words are not marked in the Document panel ({change})");
+	cx.update(|cx| lesson.update(cx, |p, cx| p.toggle_document(cx)));
+	assert!(cx.update(|cx| lesson.read(cx).panels.quoted.is_none()), "the closed panel kept the words marked");
+}
+
 /// Under 960 pt the chat has no right column, and the Document panel shows only the lesson's PDFs.
 #[test]
 fn a_mark_a_narrow_window_cannot_show_keeps_the_chat_and_says_why() {
@@ -184,8 +241,7 @@ fn an_unsorted_chat_with_pdfs_opens_the_document_dock_not_a_broken_right_file() 
 				name: "Reading notes.pdf".into(),
 				path: None,
 				pdf: true,
-				pages: Some(4),
-				aspect: Some(0.77),
+				aspects: Some([0.77; 4].into()),
 				version: None,
 			}];
 			p.panels.doc_pages.insert(("doc_loose".into(), 2), Arc::from(PAGE_BYTES));

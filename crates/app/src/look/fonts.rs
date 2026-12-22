@@ -10,6 +10,9 @@ use std::borrow::Cow;
 
 use gpui_kit::App;
 
+/// Geist Regular, which sets the interface, and a plugin's page too (`browser::plugin_look`).
+pub(crate) const UI_REGULAR: &[u8] = include_bytes!("../../fonts/geist/Geist-Regular.ttf");
+
 /// Monaspace Neon Regular, which sets code.
 const MONO_REGULAR: &[u8] = include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Regular.otf");
 
@@ -21,7 +24,7 @@ pub(crate) const FIGURE_SIGNS: &[u8] = include_bytes!("../../fonts/figure-signs/
 /// Every bundled face, also loaded into the figure renderer's font list so figures share the page's faces.
 pub(crate) const FILES: [&[u8]; 9] = [
 	include_bytes!("../../fonts/geist/Geist-Light.ttf"),
-	include_bytes!("../../fonts/geist/Geist-Regular.ttf"),
+	UI_REGULAR,
 	include_bytes!("../../fonts/geist/Geist-Medium.ttf"),
 	include_bytes!("../../fonts/literata/Literata-Light.ttf"),
 	include_bytes!("../../fonts/literata/Literata-Regular.ttf"),

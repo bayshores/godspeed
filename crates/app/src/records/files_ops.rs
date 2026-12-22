@@ -10,7 +10,7 @@ use gs_services::outcome::Stop;
 use gs_services::spaces::proposals::build_file_facts;
 use gs_services::spaces::space_card::{space_file_folder, space_file_path};
 use gs_services::spaces::{
-	SpaceFailure, add_copied_file, link_first_folder, link_folder, move_tree_entry, trash_tree_entry, tree_file_preview, tree_pdf_page,
+	SpaceFailure, add_copied_file, link_first_folder, link_folder, move_tree_entry, trash_file, trashed_together, tree_file_preview, tree_pdf_page,
 };
 use gs_services::vault::vault_status;
 
@@ -76,8 +76,15 @@ pub(crate) fn move_entry_now(app: &Arc<gs_services::App>, space_id: &str, from_r
 	move_tree_entry(app, space_id, from_rel, to_rel).map(|_| ()).map_err(failure_text)
 }
 
-pub(crate) fn trash_entry_now(app: &Arc<gs_services::App>, space_id: &str, rel_path: &str) -> Result<(), String> {
-	trash_tree_entry(app, space_id, rel_path).map_err(failure_text)
+pub(crate) fn trash_file_now(app: &Arc<gs_services::App>, space_id: &str, file_id: &str) -> Result<(), String> {
+	trash_file(app, space_id, file_id).map_err(failure_text)
+}
+
+/// The names of the files that go to the Trash with a file, its own among them. Empty when it is
+/// no longer in the space.
+pub(crate) fn names_trashed_with(app: &gs_services::App, space_id: &str, file_id: &str) -> Vec<String> {
+	let record = app.stores.spaces.get_space(space_id).unwrap_or_default();
+	trashed_together(&record, file_id).into_iter().map(|file| file["name"].str_or_empty().to_owned()).collect()
 }
 
 /// Where a space file is on this computer: its full path, and the folder it belongs in (the

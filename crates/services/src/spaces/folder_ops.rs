@@ -12,7 +12,7 @@ use gs_files::text::is_readable_space_file;
 use gs_files::walk::is_ignored_name;
 use gs_json::{Json, json};
 
-use super::files::{drop_file, import_running, mutate_files};
+use super::files::{LIST_NOT_SAVED, drop_file, import_running, mutate_files};
 use super::folder_watch::suppress_watch_echo;
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
 use crate::App;
@@ -202,9 +202,27 @@ fn retarget_moved_file(
 	file
 }
 
+#[cfg(not(test))]
+use trash::delete as to_trash;
+
+/// Tests fill no real Trash: the file goes to `trashed-<name>` beside the folder it was in.
+#[cfg(test)]
+fn to_trash(abs: &Path) -> std::io::Result<()> {
+	let folder = abs.parent().expect("a file in a folder");
+	fsx::rename_over(abs, &folder.with_file_name(format!("trashed-{}", abs.file_name().expect("a file with a name").to_string_lossy())))
+}
+
+/// Moves what is at `abs`, which the learner knows as `name`, to the OS Trash / Recycle Bin.
+pub(super) fn move_to_trash(abs: &Path, name: &str) -> SpaceOutcome<()> {
+	to_trash(abs).map_err(|err| {
+		eprintln!("[spaces] could not move {} to the Trash: {err}", abs.display());
+		SpaceFailure::thrown(format!("Couldn't move {name} to the Trash."))
+	})
+}
+
 /// Moves a file or folder inside the linked folder to the OS Trash / Recycle Bin and drops any
 /// tracked SpaceFiles inside it.
-pub fn trash_tree_entry(app: &Arc<App>, space_id: &str, rel_path: &str) -> SpaceOutcome<()> {
+pub(super) fn trash_tree_entry(app: &Arc<App>, space_id: &str, rel_path: &str) -> SpaceOutcome<()> {
 	let (record, root) = linked_root_of(app, space_id)?;
 	let parts = validate_rel_path(rel_path, false)?;
 	let norm = parts.join("/");
@@ -230,21 +248,19 @@ pub fn trash_tree_entry(app: &Arc<App>, space_id: &str, rel_path: &str) -> Space
 	}
 
 	suppress_watch_echo(app, space_id);
-	trash::delete(&abs).map_err(|err| {
-		eprintln!("[spaces] could not move {} to the Trash: {err}", abs.display());
-		SpaceFailure::thrown(format!("Couldn't move {} to the Trash.", parts[parts.len() - 1]))
-	})?;
+	move_to_trash(&abs, parts[parts.len() - 1])?;
 
 	// Drop .tex sources before their PDFs so a .tex is never queued on its own.
 	let (sources, rest): (Vec<&Json>, Vec<&Json>) = affected.iter().partition(|f| f["pdfId"].truthy());
+	let mut saved = true;
 	for file in sources.into_iter().chain(rest) {
-		drop_file(app, &record, file, true);
+		saved &= drop_file(app, &record, file, true);
 	}
 	if let Some(seen) = app.spaces.seen_files.lock().get_mut(space_id) {
 		seen.retain(|k, _| k != &norm && !k.starts_with(&prefix));
 	}
 	app.events.emit(EventKind::FolderTreeChanged, json!({ "spaceId": space_id }));
-	Ok(())
+	if saved { Ok(()) } else { fail("save_failed", LIST_NOT_SAVED) }
 }
 
 #[cfg(test)]
@@ -387,5 +403,23 @@ mod tests {
 		assert!(move_tree_entry(&app, &id, "A", "A/B").is_err());
 		assert!(trash_tree_entry(&app, &id, "").is_err());
 		assert!(trash_tree_entry(&app, &id, "../linked").is_err());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_linked_file_in_the_trash_whose_leaving_is_not_saved_is_an_error() {
+		let dir = scratch_dir("tree-trash-unsaved");
+		let folder = dir.join("linked");
+		std::fs::create_dir_all(&folder).unwrap();
+		fsx::write_atomic(&folder.join("notes.md"), b"# Chapter 1", None).unwrap();
+		let app = test_app(&dir);
+		let id = app.stores.spaces.create_space(&json!({ "name": "Physics" })).unwrap()["id"].str_or_empty().to_owned();
+		link_folder(&app, &id, folder.to_str().unwrap()).unwrap();
+		let space_dir = app.paths.spaces.join(&id);
+		set_writable(&space_dir, false);
+		let refused = trash_tree_entry(&app, &id, "notes.md");
+		set_writable(&space_dir, true);
+		assert_eq!(refused.unwrap_err().code, "save_failed");
+		assert!(dir.join("trashed-notes.md").is_file(), "the file did not go to the Trash");
 	}
 }

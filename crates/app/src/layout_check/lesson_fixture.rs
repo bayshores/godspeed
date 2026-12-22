@@ -29,7 +29,7 @@ pub(super) const REPLY_STREAM: &str = "Most people guess near 99%, because the t
 
 /// A source mark of `range` in the file `name`, whose id is `file_id`.
 pub(super) fn file_mark(file_id: &str, range: &str, name: &str) -> Source {
-	Source::File { file_id: file_id.to_owned(), range: range.to_owned(), name: name.to_owned() }
+	Source::File { file_id: file_id.to_owned(), range: range.to_owned(), name: name.to_owned(), quote: None }
 }
 
 /// A long reply to stream: a paragraph, then the first step's text with its formula and its code.

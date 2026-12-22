@@ -1,6 +1,6 @@
 //! Pure models for the lesson's docked Document panel, citation jumps and Lesson stats.
 
-use std::collections::HashMap;
+use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_base::text::composed;
@@ -45,11 +45,25 @@ pub(crate) struct LessonDocument {
 	pub(crate) name: SharedString,
 	pub(crate) path: Option<SharedString>,
 	pub(crate) pdf: bool,
-	pub(crate) pages: Option<usize>,
-	pub(crate) aspect: Option<f32>,
+	/// Each page's width over its height, which its sheet, the page count and a jump to a page all
+	/// go by; none when the PDF did not open.
+	pub(crate) aspects: Option<Arc<[f32]>>,
 	/// Another one once the PDF is written over; none while it can't be read.
 	pub(crate) version: Option<SharedString>,
 }
+
+impl LessonDocument {
+	/// How many pages the PDF has; none when it did not open.
+	pub(crate) fn pages(&self) -> Option<usize> {
+		self.aspects.as_ref().map(|aspects| aspects.len())
+	}
+}
+
+/// Where something lies on a PDF page: its left, top, width and height, as fractions of the page.
+pub(crate) type PageSpot = [f32; 4];
+
+/// A page's number, from 1, and the places marked on it.
+pub(crate) type PageMarks = (usize, Vec<PageSpot>);
 
 /// A box on a PDF page, as fractions `[0, 1]` of the page.
 #[derive(Clone, Debug, PartialEq)]
@@ -93,20 +107,6 @@ pub(crate) fn problem_place(piece: Option<(SharedString, Vec<PageBox>)>, page: O
 		(Some(page), Some(file_id)) => Some(ProblemPlace { file_id: SharedString::from(file_id.to_owned()), page, boxes: Vec::new() }),
 		_ => None,
 	}
-}
-
-/// Aspect ratio (width over height) for each page of `file_id`: pages holding a problem box use
-/// their own aspect, and every other page uses `aspect`.
-pub(crate) fn page_aspects(pages: usize, aspect: f32, place: Option<&ProblemPlace>, file_id: &str) -> Vec<f32> {
-	let mut own = HashMap::new();
-	if let Some(place) = place
-		&& place.file_id.as_ref() == file_id
-	{
-		for box_ in &place.boxes {
-			own.insert(box_.page, box_.aspect);
-		}
-	}
-	(1..=pages).map(|page| own.get(&page).copied().unwrap_or(aspect)).collect()
 }
 
 /// The 1-based page in view: the last page whose top sits at or above the viewport reading line.
@@ -196,7 +196,7 @@ mod tests {
 	use super::*;
 
 	fn doc(id: &str, name: &str, pdf: bool) -> LessonDocument {
-		LessonDocument { id: SharedString::from(id.to_owned()), name: SharedString::from(name.to_owned()), path: None, pdf, pages: pdf.then_some(4), aspect: pdf.then_some(0.75), version: None }
+		LessonDocument { id: SharedString::from(id.to_owned()), name: SharedString::from(name.to_owned()), path: None, pdf, aspects: pdf.then(|| [0.75; 4].into()), version: None }
 	}
 
 	#[test]
@@ -215,7 +215,7 @@ mod tests {
 	}
 
 	#[test]
-	fn document_choices_shown_document_place_and_aspects_match_document_model() {
+	fn document_choices_shown_document_and_place_match_document_model() {
 		let docs = vec![doc("f_notes", "Notes", false), doc("f_hw", "HW 1", true), doc("f_key", "Key", true)];
 		let pdfs = document_choices(&docs);
 		assert_eq!(pdfs.len(), 2);
@@ -227,8 +227,6 @@ mod tests {
 		let part = |page: usize| PageBox { page, aspect: 1.2, x: 0.1, y: 0.2, w: 0.8, h: 0.4 };
 		let place = problem_place(Some((SharedString::from("f_hw"), vec![part(2), part(3)])), Some(1), Some("f_hw")).expect("piece place");
 		assert_eq!((place.page, place.boxes.len()), (2, 2));
-		assert_eq!(page_aspects(3, 0.75, Some(&place), "f_hw"), vec![0.75, 1.2, 1.2]);
-		assert_eq!(page_aspects(3, 0.75, Some(&place), "f_key"), vec![0.75, 0.75, 0.75]);
 
 		let fallback = problem_place(None, Some(3), Some("f_hw")).expect("list fallback");
 		assert_eq!(fallback.page, 3);

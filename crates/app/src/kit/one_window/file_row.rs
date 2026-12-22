@@ -166,8 +166,8 @@ fn more_key(page: &str, file: &LeftFileRow, cx: &App) -> Key {
 	keys::icon(page, &format!("more-{}", file.id), PixelGlyph::More, "More", cx).list_row().h(px(CHAT_ROW))
 }
 
-/// The row's More key and the tools under it. Renaming and the Trash act inside a linked folder,
-/// so a file copied into the space has neither.
+/// The row's More key and the tools under it. Renaming acts inside a linked folder, so a file
+/// copied into the space has no Rename.
 fn more_menu(file: &LeftFileRow, space: &SharedString, tools: &Entity<SpaceFileTools>, keys: FocusHandle, window: &mut Window, cx: &mut App) -> AnyElement {
 	let trigger = more_key(PAGE, file, cx).with_focus(keys);
 	let id = menu_id(file);
@@ -190,11 +190,11 @@ fn more_menu(file: &LeftFileRow, space: &SharedString, tools: &Entity<SpaceFileT
 			items.push(item("show", format!("Show in {}", file_browser_name()).into(), false, Rc::new(move |_, cx| t.update(cx, |tools, cx| tools.show(&sp, &id, cx)))));
 			if file.linked {
 				let linked = LinkedFile { space: space.clone(), path: file.path.clone(), name: file.name.clone() };
-				let (t, id, renamed) = (tools.clone(), file.id.clone(), linked.clone());
-				items.push(item("rename", "Rename".into(), false, Rc::new(move |window, cx| t.update(cx, |tools, cx| tools.start_rename(id.clone(), renamed.clone(), window, cx)))));
-				let t = tools.clone();
-				items.push(item("trash", "Move to Trash".into(), true, Rc::new(move |window, cx| t.update(cx, |tools, cx| tools.ask_trash(linked.clone(), window, cx)))));
+				let (t, id) = (tools.clone(), file.id.clone());
+				items.push(item("rename", "Rename".into(), false, Rc::new(move |window, cx| t.update(cx, |tools, cx| tools.start_rename(id.clone(), linked.clone(), window, cx)))));
 			}
+			let (t, sp, trashed) = (tools.clone(), space.clone(), file.clone());
+			items.push(item("trash", "Move to Trash".into(), true, Rc::new(move |window, cx| t.update(cx, |tools, cx| tools.ask_trash(sp.clone(), trashed.clone(), window, cx)))));
 			items
 		},
 		window,
@@ -235,12 +235,13 @@ pub(crate) fn trash_dialog(tools: &Entity<SpaceFileTools>, window: &mut Window, 
 	}
 	let ask = tools.update(cx, |tools, _| tools.trash.take())?;
 	let (cancel, confirm) = (tools.clone(), tools.clone());
+	let (title, body) = ask.words();
 	let drawn = dialog::ask_first(
 		&ask.open,
 		AskFirst {
 			name: "file-trash",
-			title: format!("Move {} to Trash?", ask.file.name).into(),
-			body: "This file moves to your Trash and leaves this space along with its facts. You can restore it from Trash later.".into(),
+			title,
+			body,
 			action: "Move to Trash".into(),
 			danger: true,
 			busy: ask.busy,

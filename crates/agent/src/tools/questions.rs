@@ -126,7 +126,7 @@ const NODE_ID_RULE: &str = "Set `nodeId` (required) to a node id from this sessi
 fn explain_description(name: &str, with_node: bool) -> String {
 	let node = if with_node { NODE_ID_RULE } else { "" };
 	format!(
-		"Ask the learner to EXPLAIN in their own words (graded free-recall check, no options). Commit the full `correctAnswer` (reasoning included) before they see it; they see it on submit. On return, call `grade_answer` strictly against your commitment before giving feedback. {node}ONE question per turn: call {name} once, then end your turn."
+		"Ask the learner to EXPLAIN in their own words (graded free-recall check, no options). Commit the full `correctAnswer` (reasoning included) before they see it; nothing of it shows on submit, and once they have a verdict the card they open names it. On return, call `grade_answer` strictly against your commitment before giving feedback. {node}ONE question per turn: call {name} once, then end your turn."
 	)
 }
 

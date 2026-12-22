@@ -13,9 +13,11 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, ImageSource, ScrollEvent, SharedString, TestSupportExt as _, Window, div, img, px};
 
+use crate::derive::lesson_dock::{PageMarks, PageSpot};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::os::open::file_browser_name;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::lesson::figure::quoted_mark;
 use crate::kit::lesson::figure_image::{PictureState, inked_image, inked_image_state};
 use crate::kit::one_window::file_place::FilePlace;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -45,6 +47,8 @@ pub(crate) struct RightFileData<'a> {
 	pub(crate) files_page: &'a Entity<FilesPage>,
 	/// Cited page currently hovered in the chat stream (`110 ms` header bar tether illumination).
 	pub(crate) hovered_citation_page: Option<usize>,
+	/// The page the opened source mark cites, and where the words it quotes stand on it.
+	pub(crate) quoted: Option<PageMarks>,
 	pub(crate) place: &'a Rc<FilePlace>,
 	pub(crate) on_close: OnPress,
 	pub(crate) on_page: OnPageChange,
@@ -338,8 +342,9 @@ fn pdf_cards(
 			let bytes = snap.pdf_pages.iter().find(|(p, _)| *p == page_num).map(|(_, b)| b);
 			let err = (page_num == cur).then_some(snap.pdf_error.as_deref()).flatten();
 			let tethered = file.hovered_citation_page == Some(page_num);
+			let quoted = file.quoted.as_ref().filter(|(page, _)| *page == page_num).map(|(_, boxes)| boxes.as_slice()).unwrap_or_default();
 			warm_paper_page_card(
-				(name, page_num, is_slides, aspect),
+				(name, page_num, is_slides, aspect, quoted),
 				(bytes, err, page_num == cur, tethered),
 				space_color,
 				&file.on_page,
@@ -351,7 +356,7 @@ fn pdf_cards(
 }
 
 fn warm_paper_page_card(
-	(name, page_num, is_slides, aspect): (&str, usize, bool, f32),
+	(name, page_num, is_slides, aspect, quoted): (&str, usize, bool, f32, &[PageSpot]),
 	(bytes, pdf_error, is_current, tethered): (Option<&Arc<[u8]>>, Option<&str>, bool, bool),
 	space_color: Option<usize>,
 	on_page: &OnPageChange,
@@ -391,11 +396,13 @@ fn warm_paper_page_card(
 		};
 		div()
 			.id(reg(&format!("ow-file:pdf-page-{page_num}")))
+			.relative()
 			.w_full()
 			.aspect_ratio(page_aspect)
 			.overflow_hidden()
 			.rounded_b(radius)
 			.child(img(ImageSource::Render(picture)).size_full())
+			.children(quoted.iter().map(|at| quoted_mark(*at, cx)))
 			.test_support()
 			.into_any_element()
 	} else if let Some(err) = pdf_error {

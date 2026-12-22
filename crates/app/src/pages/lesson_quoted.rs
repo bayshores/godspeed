@@ -1,0 +1,66 @@
+//! The words a source mark quotes, looked for on the page the mark opens and marked there. The File
+//! tab and the Document panel both draw them from here.
+
+use gpui_kit::{Context, SharedString, Task};
+
+use super::lesson::LessonPage;
+use crate::bridge;
+use crate::derive::lesson_dock::{PageMarks, PageSpot};
+use crate::reading::cite::Source;
+use crate::records::lesson_panels::fetch_quote_boxes;
+
+/// The words the source mark opened last quotes, and where they stand on its page.
+pub(crate) struct QuotedWords {
+	file_id: SharedString,
+	page: usize,
+	words: String,
+	/// Empty until the words are found, and when they are not on the page.
+	pub(crate) boxes: Vec<PageSpot>,
+	/// Dropped with the words, so no late answer marks another file.
+	_read: Task<()>,
+}
+
+impl QuotedWords {
+	/// The page and the places to mark on it, when `file_id` is the file the words are in.
+	pub(crate) fn on_file(&self, file_id: &SharedString) -> Option<PageMarks> {
+		(self.file_id == *file_id).then(|| (self.page, self.boxes.clone()))
+	}
+}
+
+impl LessonPage {
+	/// Takes the words `source` quotes in place of the last mark's, and looks for them on `page_num`
+	/// of `file_id`, where the mark opens. A mark that quotes nothing, or names no page, has none.
+	pub(super) fn mark_quoted_words(&mut self, source: &Source, file_id: &SharedString, page_num: usize, cx: &mut Context<Self>) {
+		let quote = match source {
+			Source::File { quote, .. } if source.page().is_some() => quote.clone(),
+			_ => None,
+		};
+		self.panels.quoted = quote.map(|words| QuotedWords { file_id: file_id.clone(), page: page_num, words, boxes: Vec::new(), _read: Task::ready(()) });
+		self.find_quoted_words(cx);
+	}
+
+	/// Looks for the quoted words on their page, as when the mark opens and when files change.
+	pub(super) fn find_quoted_words(&mut self, cx: &mut Context<Self>) {
+		let (Some(app), Some(quoted)) = (self.app.clone(), &mut self.panels.quoted) else { return };
+		let (file_id, page_num, words) = (quoted.file_id.clone(), quoted.page, quoted.words.clone());
+		let id = file_id.to_string();
+		quoted._read = bridge::run(cx, "lesson-quoted-words", async move { fetch_quote_boxes(&app, &id, page_num, &words).await }, move |page, result, cx| {
+			let boxes = result.and_then(|read| read).unwrap_or_else(|why| {
+				eprintln!("[lesson-panels] could not look for the quoted words on page {page_num} of {file_id}: {why}");
+				Vec::new()
+			});
+			if let Some(quoted) = &mut page.panels.quoted {
+				quoted.boxes = boxes;
+				cx.notify();
+			}
+		});
+	}
+
+	/// The file shown beside the chat is `file_id` now, or none: words quoted from another file are
+	/// no longer marked.
+	pub(crate) fn file_shown(&mut self, file_id: Option<&SharedString>, cx: &mut Context<Self>) {
+		if self.panels.quoted.take_if(|quoted| Some(&quoted.file_id) != file_id).is_some() {
+			cx.notify();
+		}
+	}
+}

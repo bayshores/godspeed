@@ -16,7 +16,8 @@ use super::lesson_views::load_arrival;
 use super::reach::{click_in_sight, show_open_problem};
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_moves::new_space;
-use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, sample_pixel, settle, tab_to, views};
+use super::scroll_glides::{bounds, cite, wheel};
+use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, open_whole_in, sample_pixel, settle, tab_to, views};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox};
 use crate::headless;
 use crate::kit::one_window::TWO_COL_AT;
@@ -24,8 +25,9 @@ use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::pages::lesson::{Block, LessonPage, Waits};
 use crate::reading::SourceOpened;
-use crate::records::lesson_panels::LessonStatsData;
-use crate::records::lesson_sheets::{OpenProblem, ProblemPiece};
+use crate::records::lesson::LessonLoad;
+use crate::records::lesson_panels::{LessonDocumentsSnapshot, LessonStatsData};
+use crate::records::lesson_sheets::{LessonExtras, OpenProblem, ProblemPiece};
 use crate::view_state::RightTab;
 
 /// A file that leaves the space leaves the open lesson's Document panel too, also while the spaces'
@@ -55,8 +57,7 @@ fn sample_documents() -> Vec<LessonDocument> {
 			name: SharedString::from("Week 6 slides"),
 			path: Some(SharedString::from("Week 6 slides.pdf")),
 			pdf: true,
-			pages: Some(3),
-			aspect: Some(1200. / 640.),
+			aspects: Some([1200. / 640.; 3].into()),
 			version: None,
 		},
 		LessonDocument {
@@ -64,8 +65,7 @@ fn sample_documents() -> Vec<LessonDocument> {
 			name: SharedString::from("Problem set 6"),
 			path: Some(SharedString::from("Problem set 6.pdf")),
 			pdf: true,
-			pages: Some(2),
-			aspect: Some(1200. / 640.),
+			aspects: Some([1200. / 640.; 2].into()),
 			version: None,
 		},
 	]
@@ -284,7 +284,7 @@ fn check_a_read_only_chat_keeps_its_problem(cx: &mut HeadlessAppContext, window:
 
 #[test]
 fn a_document_page_that_could_not_be_drawn_says_so_on_its_sheet() {
-	let (mut cx, window, frame) = super::open_whole_in(size(px(880.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let (mut cx, window, frame) = open_whole_in(size(px(880.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let page = seed_panels(&mut cx, &frame);
 	cx.update(|cx| {
 		page.update(cx, |page, _| {
@@ -314,6 +314,97 @@ fn a_document_page_that_could_not_be_drawn_says_so_on_its_sheet() {
 	assert!(breaches.is_empty(), "failed document page breaches:\n{}", breaches.join("\n"));
 }
 
+/// Reads the lesson again with a problem open that is printed on page `at` of the slides.
+fn read_problem_on(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>, at: usize, bytes: Option<Arc<[u8]>>) {
+	let mut piece = slides_piece(bytes);
+	piece.parts[0].page = at;
+	let problem = OpenProblem {
+		tool_call_id: format!("p_{at}").into(),
+		number: Some(at.to_string().into()),
+		statement: "Find the limit.".into(),
+		part: None,
+		piece: Some(piece),
+		choices: None,
+		figure: None,
+		test: None,
+	};
+	let extras = LessonExtras { open_problem: Some(problem), ..Default::default() };
+	let load = LessonLoad { record: None, model: None, effort: None, extras, work: Default::default(), failure: None, running: false, reviews: Vec::new() };
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_load(load, cx)));
+}
+
+/// The Document panel counts page `at`, and its sheet starts at the view's top.
+fn check_panel_is_on(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, at: usize, when: &str) {
+	settle(cx, window);
+	let (doc_page, scroll) = cx.update(|cx| (page.read(cx).panels.doc_page, page.read(cx).panels.doc_scroll.clone()));
+	assert_eq!(doc_page, at, "the panel counts another page {when}");
+	let from_top = f32::from(bounds(cx, window, reg(&format!("doc-panel:page-{at}"))).top() - scroll.bounds().top());
+	assert!((-1. ..40.).contains(&from_top), "page {at} is {from_top} from the panel's top {when}");
+}
+
+/// A chat beside slides of 20 pages, in a window too narrow for the right column.
+fn open_beside_long_slides() -> (HeadlessAppContext, AnyWindowHandle, Entity<LessonPage>) {
+	let (mut cx, window, frame) = open_whole_in(size(px(880.), px(460.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = seed_panels(&mut cx, &frame);
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.panels.documents[0].aspects = Some([1200. / 640.; 20].into());
+			page.set_fixture_waits(Waits::Nothing(None), cx);
+		});
+	});
+	settle(&mut cx, window);
+	(cx, window, page)
+}
+
+#[test]
+fn the_document_panel_goes_to_the_open_problem_and_then_stays_where_the_learner_went() {
+	let picture = || Some(Arc::from(PAGE_BYTES));
+	let (mut cx, window, page) = open_beside_long_slides();
+	let offset = |cx: &mut HeadlessAppContext| cx.update(|cx| page.read(cx).panels.doc_scroll.offset().y);
+	let away = |cx: &mut HeadlessAppContext| {
+		let view = cx.update(|cx| page.read(cx).panels.doc_scroll.bounds());
+		wheel(cx, window, view.center(), 500.);
+		settle(cx, window);
+	};
+	read_problem_on(&mut cx, &page, 4, picture());
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("head", "document"));
+	check_panel_is_on(&mut cx, window, &page, 4, "as it opens");
+
+	read_problem_on(&mut cx, &page, 9, picture());
+	check_panel_is_on(&mut cx, window, &page, 9, "once another problem opens");
+	away(&mut cx);
+	let read = offset(&mut cx);
+	read_problem_on(&mut cx, &page, 9, picture());
+	settle(&mut cx, window);
+	assert_eq!(offset(&mut cx), read, "reading the same problem again took the learner's place in the document");
+
+	// A problem's place is known only once its picture is here.
+	read_problem_on(&mut cx, &page, 14, None);
+	cx.update(|cx| page.update(cx, |page, cx| page.set_problem_picture(&"p_14".into(), Arc::from(PAGE_BYTES), cx)));
+	check_panel_is_on(&mut cx, window, &page, 14, "once the problem's picture is here");
+	read_problem_on(&mut cx, &page, 12, None);
+	cite(&mut cx, &page, file_mark("f_slides", "p. 2", "Week 6 slides.pdf"));
+	cx.update(|cx| page.update(cx, |page, cx| page.set_problem_picture(&"p_12".into(), Arc::from(PAGE_BYTES), cx)));
+	check_panel_is_on(&mut cx, window, &page, 2, "after a press on a source mark, as the problem's picture comes late");
+}
+
+#[test]
+fn a_document_panel_kept_open_opens_on_the_open_problem() {
+	let (mut cx, window, page) = open_beside_long_slides();
+	let slides = cx.update(|cx| page.read(cx).panels.documents.clone());
+	cx.update(|cx| {
+		page.update(cx, |page, _| {
+			page.panels.documents.clear();
+			page.panels.restore_dock(Some(&json!({ "panel": "document" })));
+		});
+	});
+	read_problem_on(&mut cx, &page, 6, Some(Arc::from(PAGE_BYTES)));
+	settle(&mut cx, window);
+	cx.update(|cx| page.update(cx, |page, cx| page.show_documents(LessonDocumentsSnapshot { documents: slides, list_file_id: None }, cx)));
+	check_panel_is_on(&mut cx, window, &page, 6, "as the lesson opens");
+}
+
 fn check_docks_citation_jump_and_resize_across_widths() {
 	let cases = [
 		(WIDTHS[0].0, WIDTHS[0].1),
@@ -323,7 +414,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 		(WIDTHS[3].0, WIDTHS[3].1),
 	];
 	for (window_width, expected_width) in cases {
-		let (mut cx, window, frame) = super::open_whole_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let (mut cx, window, frame) = open_whole_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 		let page = seed_panels(&mut cx, &frame);
 		settle(&mut cx, window);
 
@@ -432,8 +523,7 @@ fn homework_pdf_problem_beside_the_doc_panel_renders_cleanly() {
 		name: SharedString::from("HW 3 Portrait"),
 		path: Some(SharedString::from("HW 3.pdf")),
 		pdf: true,
-		pages: Some(2),
-		aspect: Some(612.0 / 792.0),
+		aspects: Some([612.0 / 792.0; 2].into()),
 		version: None,
 	}];
 	let pages = HashMap::from([
@@ -488,8 +578,7 @@ fn homework_pdf_problem_beside_the_doc_panel_renders_cleanly() {
 		name: SharedString::from("HW 3 Portrait"),
 		path: Some(SharedString::from("HW 3.pdf")),
 		pdf: true,
-		pages: Some(2),
-		aspect: Some(612.0 / 792.0),
+		aspects: Some([612.0 / 792.0; 2].into()),
 		version: None,
 	}];
 	let pages_d = HashMap::from([

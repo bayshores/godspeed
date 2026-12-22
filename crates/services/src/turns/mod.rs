@@ -79,6 +79,8 @@ pub struct TurnsState {
 	notes: Mutex<HashMap<String, Vec<String>>>,
 	/// Each lesson's open agent session (lesson-session).
 	sessions: Mutex<HashMap<String, lesson_session::Kept>>,
+	/// The page shapes of each PDF a Document panel showed, by its path (lesson_problems).
+	page_shapes: Mutex<HashMap<String, lesson_problems::PageShapes>>,
 	/// Numbers each use of an open session, so an idle timer can tell whether its session was used since.
 	session_uses: AtomicU64,
 	/// One carry-over of the terminal's old chats at a time, so two reads of the list at once

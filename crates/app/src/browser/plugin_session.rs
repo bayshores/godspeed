@@ -11,9 +11,11 @@ use gs_services::plugins::{ask_agent, storage_get, storage_set};
 use tokio::sync::oneshot;
 
 use super::page_window::{PageEvent, PageWindow};
+use super::plugin_look;
 use super::plugin_talk::{Handshake, HostCall, PluginTalk, rpc_ok_empty, tool_err_reply, tool_ok_reply};
 use super::scheme::Page;
 use crate::bridge;
+use crate::look::ActiveLook as _;
 use crate::records::files_ops::stop_text;
 use crate::records::plugins_runtime::read_space_snapshot;
 
@@ -72,7 +74,7 @@ impl PluginSession {
 		};
 		let theme = if cx.theme().mode.is_dark() { "dark" } else { "light" };
 		let shown = PageWindow::open(page, show, cx)?;
-		let talk = PluginTalk::new(view["values"].clone(), context, theme);
+		let talk = PluginTalk::new(view["values"].clone(), context, theme, plugin_look::styles(&cx.look().tokens));
 		Ok(cx.new(|cx| {
 			let _limit = cx.spawn(async move |this, cx| {
 				cx.background_executor().timer(READY_WITHIN).await;

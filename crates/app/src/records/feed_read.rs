@@ -9,6 +9,7 @@ use gs_core::spaces::new_files::is_recent;
 use gs_core::spaces::space_record::summarize;
 use gs_core::spaces::sync_overview::SpaceSyncStatus;
 
+use super::JsonExt as _;
 use super::Read;
 use super::feed::{Feed, bump};
 use super::files::parse_space_file;
@@ -60,7 +61,8 @@ pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str, notes_folder
 		}
 	};
 	let due_reviews = gs_services::turns::review::due_reviews_for(app, Some(id)).map_or(0, |items| items.len());
-	let extras = SpaceProgressExtras { due_reviews, made_mocks, notes_is_obsidian: notes_folder.obsidian, vault_root: notes_folder.root.clone(), space_files };
+	let waiting_interview = record.as_ref().and_then(|r| r["waitingDeadline"]["name"].trimmed_shared());
+	let extras = SpaceProgressExtras { due_reviews, made_mocks, notes_is_obsidian: notes_folder.obsidian, vault_root: notes_folder.root.clone(), space_files, waiting_interview };
 	Ok(Some(SpaceProgress::from_payload(&payload).with_record(line.as_ref(), notes.as_ref(), extras)))
 }
 
@@ -191,6 +193,29 @@ mod tests {
 		assert!(progress.notes_is_obsidian);
 		let page = progress.notes.first().expect("the note's page");
 		assert_eq!(page.path.as_deref(), Some(vault.join("MATH 2400/Fourier series.md").to_string_lossy().as_ref()));
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn an_interview_with_no_date_is_read_until_its_date_is_added() {
+		let root = std::env::temp_dir().join(format!("gs-feed-waiting-{}", ids::uuid()));
+		let paths = Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.join("res"));
+		let app = gs_services::App::new(paths, None);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Larkspur loop" })).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores
+			.spaces
+			.rewrite_space(&space_id, |record| {
+				let mut next = record.clone();
+				next.as_obj_mut().unwrap().insert("waitingDeadline", json!({ "id": "ddl_0a1b2c3d4e5f", "name": "Larkspur onsite", "fileIds": [] }));
+				next
+			})
+			.unwrap();
+		let waiting = || space_progress(&app, &space_id, &notes_folder(&app, "test")).unwrap().unwrap().waiting_interview;
+		assert_eq!(waiting().as_deref(), Some("Larkspur onsite"));
+
+		let dated = json!({ "id": "ddl_0a1b2c3d4e5f", "kind": "interview", "name": "Larkspur onsite", "date": "2099-11-24" });
+		gs_services::spaces::add_space_deadline(&app, &space_id, &dated).unwrap();
+		assert_eq!(waiting(), None);
 		let _ = std::fs::remove_dir_all(&root);
 	}
 }

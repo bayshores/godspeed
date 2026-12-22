@@ -14,7 +14,7 @@ use gs_core::messages::content_reader::{SpanKind, read_content_spans};
 use super::unfold::unfold_for_find;
 use super::verdict::verdict_chip;
 use crate::derive::learner_files::LearnerFile;
-use crate::derive::lesson::Verdict;
+use crate::derive::lesson::{ANSWER_WAS, Verdict};
 use crate::kit::glass;
 use crate::kit::message_files::message_files;
 use crate::kit::keys::{Key, KeyKind};
@@ -92,9 +92,9 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 	let (flash_tone, flash) = card_flash(block, released, window, cx);
 
-	let (plate_fill, right_fill, wrong_fill, text_one, text_two, right) = {
+	let (plate_fill, right_fill, wrong_fill, a_ink, q_ink) = {
 		let t = &cx.look().tokens;
-		(t.glass.card.fill, t.glass.right.fill, t.glass.wrong.fill, t.text.one, t.text.two, t.status.right)
+		(t.glass.card.fill, t.glass.right.fill, t.glass.wrong.fill, t.text.one, t.text.two)
 	};
 	let rest_fill = match block.verdict {
 		Some(Verdict::Right) => tint::over(right_fill.opacity(0.14), plate_fill),
@@ -102,8 +102,6 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		_ => plate_fill,
 	};
 	let card_bg = flash_tone.map_or(rest_fill, |tone| rest_fill.interpolate(&tone, flash));
-	let q_ink = text_two;
-	let a_ink = text_one;
 
 	let verdict_chip = block.verdict.map(|verdict| {
 		let opacity = match (released, verdict == Verdict::Skipped) {
@@ -129,8 +127,10 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink).into_any_element();
 	let toggle_state = open_state.clone();
+	// A missed prediction has no tag, so the folded card itself names the right answer.
+	let missed = (!open && block.verdict.is_none()).then(|| right_answer(block, at, true, window, cx)).flatten();
 	// The key reaches below over the card's room only when nothing follows its line.
-	let below = if open || block.thinking.is_some() { CARD_GAP } else { CARD_Y };
+	let below = if open || missed.is_some() || block.thinking.is_some() { CARD_GAP } else { CARD_Y };
 	// Folded, the arrow is centered in the key: where the key reaches less far below the line than
 	// above it, the difference goes above the arrow, so the arrow stays on the line.
 	let chevron = if open { beside_first(chevron, line).mt(px(CARD_Y)) } else { div().flex_none().mt(px(CARD_Y - below)).child(chevron) };
@@ -159,7 +159,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.children(compact_answer)
 		.child(toggle_btn);
 
-	let details = open.then(|| answered_details(block, (at, show_given), (a_ink, right), answer_lit, window, cx));
+	let details = open.then(|| answered_details(block, (at, show_given), a_ink, answer_lit, window, cx));
 	let thinking = block
 		.thinking
 		.as_ref()
@@ -175,6 +175,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.py(px(CARD_Y))
 		.gap(px(CARD_GAP))
 		.child(head)
+		.children(missed)
 		.children(details)
 		.children(thinking)
 		.test_support()
@@ -213,31 +214,45 @@ pub(crate) fn aside(line: &SharedString, at: usize, lit: Vec<(Range<usize>, High
 
 /// What the opened card shows under its question: what kind it was, the learner's answer, the right
 /// one when the learner missed it or wrote it otherwise, the other options in a quieter ink, and why.
-fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), (a_ink, status_right): (Hsla, Hsla), answer_lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), a_ink: Hsla, answer_lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let quiet = cx.look().tokens.text.two;
 	let more = block.more.as_ref();
 	let kind = more.map(|more| Words::new(more.kind.clone(), Role::Ui, quiet).named("lesson", &format!("answered-{at}-kind")));
 	let given = show_given.then(|| shown_answer(block, at, a_ink, answer_lit, window, cx)).flatten();
-	let written_otherwise = block.typed_right.as_ref().is_some_and(|right| block.typed_answer.as_ref() != Some(right));
-	let names_right = |verdict: &Verdict| match verdict {
-		Verdict::Right => written_otherwise,
-		Verdict::Skipped => false,
-		_ => true,
-	};
-	let right = block.verdict.filter(names_right).and_then(|_| {
-		let right_el = if let Some(text) = &block.right_text {
-			tool_text(&format!("answered-{at}-right"), text, (Role::Talk, a_ink, false), Vec::new(), window, cx)
-		} else if let Some(typed) = &block.typed_right {
-			drawn(typed, &format!("answered-{at}-right"), (Role::Talk, a_ink, false), Vec::new(), window, cx)
-		} else {
-			return None;
-		};
-		Some(h_flex().items_center().gap(px(8.)).child(PixelIcon::new(PixelGlyph::Check).color(status_right)).child(div().flex_1().min_w_0().child(right_el)))
-	});
+	let right = right_answer(block, at, false, window, cx);
 	let others = more.map_or(&[][..], |more| more.others.as_slice()).iter().enumerate();
 	let others: Vec<AnyElement> = others.map(|(nth, other)| tool_text(&format!("answered-{at}-other-{nth}"), other, (Role::Talk, quiet, false), Vec::new(), window, cx)).collect();
 	let explanation = more.and_then(|more| more.explanation.as_ref()).map(|text| tool_text(&format!("answered-{at}-explanation"), text, (Role::Talk, a_ink, false), Vec::new(), window, cx));
 	v_flex().w_full().pt(px(6.)).gap(px(8.)).children(kind).children(given).children(right).children(others).children(explanation).into_any_element()
+}
+
+/// The right answer, after a miss or a right answer written otherwise. A missed prediction is not
+/// marked, so words stand before its right answer instead of the check. `folded` puts it on one line.
+fn right_answer(block: &AnsweredBlock, at: usize, folded: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let named = match block.verdict {
+		Some(Verdict::Right) => block.typed_right.as_ref().is_some_and(|right| block.typed_answer.as_ref() != Some(right)),
+		verdict => verdict != Some(Verdict::Skipped),
+	};
+	if !named {
+		return None;
+	}
+	let (ink, quiet, status_right) = (cx.look().tokens.text.one, cx.look().tokens.text.two, cx.look().tokens.status.right);
+	let name = format!("answered-{at}-right");
+	let role = if folded { Role::Ui } else { Role::Talk };
+	let words = match (&block.right_text, &block.typed_right) {
+		(Some(text), _) => tool_text(&name, text, (role, ink, folded), Vec::new(), window, cx),
+		(None, Some(typed)) if folded => drawn_on_a_line(typed, &name, ink, Vec::new(), window, cx),
+		(None, Some(typed)) => drawn(typed, &name, (role, ink, false), Vec::new(), window, cx),
+		(None, None) => return None,
+	};
+	let row = h_flex().w_full().gap(px(8.));
+	let row = if block.verdict.is_some() {
+		row.items_center().child(PixelIcon::new(PixelGlyph::Check).color(status_right))
+	} else {
+		let label = Words::new(ANSWER_WAS, role, quiet).named("lesson", &format!("{name}-was"));
+		row.items_start().child(div().flex_none().child(label))
+	};
+	Some(row.child(div().flex_1().min_w_0().child(words)).into_any_element())
 }
 
 /// The folded card's answer, on one line cut to its room.
@@ -246,14 +261,19 @@ fn summary_answer(block: &AnsweredBlock, at: usize, ink: Hsla, lit: Vec<(Range<u
 		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Ui, ink).named("lesson", &format!("answered-{at}")).cut().highlighted(lit).into_any_element());
 	}
 	if let Some(typed) = &block.typed_answer {
-		let answer = drawn(typed, &format!("answered-{at}"), (Role::Ui, ink, true), lit, window, cx);
-		if typed.laid.is_none() {
-			return Some(answer);
-		}
-		// Drawn math has no ellipsis: the row shows its start and clips the rest, on purpose.
-		return Some(clipping(div(), &format!("lesson:answered-{at}-typed")).w_full().min_w_0().child(answer).test_support().into_any_element());
+		return Some(drawn_on_a_line(typed, &format!("answered-{at}"), ink, lit, window, cx));
 	}
 	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Ui, ink, true), lit, window, cx))
+}
+
+/// A typed answer on the one line of a folded card.
+fn drawn_on_a_line(typed: &TypedMath, name: &str, ink: Hsla, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let answer = drawn(typed, name, (Role::Ui, ink, true), lit, window, cx);
+	if typed.laid.is_none() {
+		return answer;
+	}
+	// Drawn math has no ellipsis: the row shows its start and clips the rest, on purpose.
+	clipping(div(), &format!("lesson:{name}-typed")).w_full().min_w_0().child(answer).test_support().into_any_element()
 }
 
 /// Converts simple inline TeX (percentages, conditional bars, basic operators/Greek letters) into

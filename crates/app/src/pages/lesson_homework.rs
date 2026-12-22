@@ -10,6 +10,7 @@ use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson::{Block, LessonPage, Waits};
 use crate::bridge;
+use crate::derive::lesson_dock::{ProblemPlace, problem_place};
 use crate::motion::moment::Moment;
 use crate::motion::scroll;
 use crate::records::lesson_sheets::{EndNotesData, LessonExtras, OpenProblem, PosedProblem, ProblemListItem, fetch_problem_piece_png};
@@ -165,6 +166,9 @@ impl LessonPage {
 		self.homework.stays_with_deadline = extras.stays_with_deadline;
 		self.apply_end_notes(extras.end_notes, live_vault_update, cx);
 		self.maybe_load_problem_piece(cx);
+		if prev_id != next_id && self.panels.document_open() {
+			self.aim_at_open_problem(cx);
+		}
 	}
 
 	/// Applies updated vault notes, gliding the strip in when a live `VaultNotesChanged` read
@@ -219,20 +223,48 @@ impl LessonPage {
 			"lesson-problem-piece",
 			async move { fetch_problem_piece_png(&app, &piece_req).await },
 			move |page, result, cx| match result {
-				Ok(Ok(bytes)) => {
-					if let Some(open) = &mut page.homework.open_problem
-						&& open.tool_call_id == call_id
-						&& let Some(piece) = &mut open.piece
-					{
-						piece.bytes = Some(bytes);
-						cx.notify();
-					}
-				}
+				Ok(Ok(bytes)) => page.set_problem_picture(&call_id, bytes, cx),
 				Ok(Err(why)) | Err(why) => {
 					eprintln!("[lesson] could not render printed problem piece: {why}");
 				}
 			},
 		);
+	}
+
+	/// Shows the open problem as its printed page, unless another problem opened since it was asked for.
+	pub(crate) fn set_problem_picture(&mut self, call_id: &SharedString, bytes: Arc<[u8]>, cx: &mut Context<Self>) {
+		if let Some(open) = &mut self.homework.open_problem
+			&& open.tool_call_id == *call_id
+			&& let Some(piece) = &mut open.piece
+		{
+			piece.bytes = Some(bytes);
+			if self.panels.problem_to_aim {
+				self.aim_at_open_problem(cx);
+			}
+			cx.notify();
+		}
+	}
+
+	/// Where the open problem is printed inside the lesson's documents, if known.
+	pub(crate) fn open_problem_place(&self) -> Option<ProblemPlace> {
+		let open = self.homework.open_problem.as_ref()?;
+		// Without its picture the piece is not known to be there still: its file may have changed.
+		let piece = open.piece.as_ref().filter(|piece| piece.bytes.is_some()).map(|piece| (piece.file_id.clone(), piece.places()));
+		let list_page = open.number.as_ref().and_then(|num| self.homework.problem_list.iter().find(|item| &item.number == num).and_then(|item| item.page));
+		problem_place(piece, list_page, self.panels.list_file_id.as_deref())
+	}
+
+	/// Puts the Document panel, open or about to open, on the open problem's page. A problem whose
+	/// picture is still on its way may not say its page yet (`open_problem_place`), so the panel goes
+	/// there as the picture comes, and one in a file not listed yet as the documents are read,
+	/// unless it is sent or scrolled elsewhere first.
+	pub(super) fn aim_at_open_problem(&mut self, cx: &mut Context<Self>) {
+		let place = self.open_problem_place();
+		let aimed = place.as_ref().is_some_and(|place| self.aim_document(&place.file_id, place.page));
+		if aimed && self.panels.document_open() {
+			self.ensure_document_pages_loaded(cx);
+		}
+		self.panels.problem_to_aim = (place.is_some() && !aimed) || self.homework.open_problem.as_ref().and_then(|open| open.piece.as_ref()).is_some_and(|piece| piece.bytes.is_none());
 	}
 
 	/// Fetches the page picture of each closed problem not asked for yet, the newest first, since a

@@ -148,12 +148,40 @@ fn xml_text(xml: &str, run: &Re) -> String {
 	trim(&BLANK_LINES.replace(&out, "\n\n")).to_owned()
 }
 
+/// A Word document with tracked changes still holds the words, symbols and equations that were
+/// deleted (`w:del`) or moved to another place (`w:moveFrom`). They are taken out as a whole, as if
+/// the changes were accepted. Such a passage may hold another, and an empty mark, which says that a
+/// paragraph's end was deleted or moved, holds nothing.
+fn without_removed(xml: &str) -> String {
+	let mut kept = String::with_capacity(xml.len());
+	let mut depth = 0usize;
+	for (i, piece) in xml.split('<').enumerate() {
+		let tag = piece.split('>').next().unwrap_or_default();
+		let ends = tag.starts_with('/');
+		let name = tag.trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next();
+		let is_mark = matches!(name, Some("w:del" | "w:moveFrom")) && !tag.ends_with('/');
+		if is_mark && !ends {
+			depth += 1;
+		}
+		if depth == 0 {
+			if i > 0 {
+				kept.push('<');
+			}
+			kept.push_str(piece);
+		}
+		if is_mark && ends {
+			depth = depth.saturating_sub(1);
+		}
+	}
+	kept
+}
+
 fn docx_text(zip: &Zip) -> Result<String, String> {
 	let doc = match zip.read_text("word/document.xml")? {
 		Some(doc) => doc,
 		None => renamed_document(zip)?.ok_or(NOT_OFFICE)?,
 	};
-	Ok(xml_text(&doc, &WORD_RUN))
+	Ok(xml_text(&without_removed(&doc), &WORD_RUN))
 }
 
 /// The main part of a Word file that gives it another name, such as word/document2.xml. None when
@@ -336,6 +364,36 @@ mod tests {
 	fn symbols_and_fixed_hyphens_are_read() {
 		let body = r#"<w:p><w:r><w:t xml:space="preserve">x </w:t></w:r><w:r><w:sym w:font="Symbol" w:char="F0A3"/></w:r><w:r><w:t xml:space="preserve"> 5, pages 5</w:t><w:noBreakHyphen/><w:t>3</w:t></w:r></w:p>"#;
 		assert_eq!(word(body), "x \u{2264} 5, pages 5-3");
+	}
+
+	/// A paragraph with one run of words.
+	fn line(text: &str) -> String {
+		format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>")
+	}
+
+	#[test]
+	fn a_moved_paragraph_is_read_only_at_its_new_place() {
+		let moved = |mark: &str| format!(r#"<w:p><w:{mark}RangeStart w:id="0" w:name="move1"/><w:{mark} w:id="1" w:author="Ada"><w:r><w:t>Step three</w:t></w:r></w:{mark}><w:{mark}RangeEnd w:id="0"/></w:p>"#);
+		assert_eq!(word(&format!("{}{}{}", moved("moveTo"), line("Step one"), moved("moveFrom"))), "Step three\nStep one");
+		let empty_mark = r#"<w:p><w:pPr><w:rPr><w:moveFrom w:id="3" w:author="Ada"/></w:rPr></w:pPr><w:r><w:t>Stays</w:t></w:r></w:p>"#;
+		assert_eq!(word(&format!("{empty_mark}{}{}", line("Stays too"), moved("moveFrom"))), "Stays\nStays too");
+	}
+
+	#[test]
+	fn deleted_symbols_and_equations_are_not_read() {
+		let del = |held: &str| format!(r#"<w:del w:id="1" w:author="Ada">{held}</w:del>"#);
+		let around = |held: &str| word(&format!("<w:p><w:r><w:t>A</w:t></w:r>{held}<w:r><w:t>B</w:t></w:r></w:p>"));
+		let symbol = r#"<w:r><w:delText>old </w:delText><w:sym w:font="Symbol" w:char="F0A3"/><w:noBreakHyphen/></w:r>"#;
+		assert_eq!(around(&del(symbol)), "AB");
+		let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+		assert_eq!(around(&del(&format!("<m:oMath>{}</m:oMath>", run("x")))), "AB");
+		assert_eq!(around(&format!("<m:oMath>{}{}</m:oMath>", del(&run("x")), run("y"))), "AyB");
+		let nested = del(&format!("<m:oMath><m:f><m:fPr><m:ctrlPr>{}</m:ctrlPr></m:fPr><m:num>{}</m:num></m:f></m:oMath>", del("<w:rPr/>"), run("x")));
+		assert_eq!(around(&nested), "AB");
+		let emptied = format!("<m:oMath><m:f><m:num>{}</m:num><m:den>{}</m:den></m:f></m:oMath>", del(&run("x")), del(&run("y")));
+		assert_eq!(around(&emptied), "AB");
+		let empty_mark = r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Ada"/></w:rPr></w:pPr><w:r><w:t>Stays</w:t></w:r></w:p>"#;
+		assert_eq!(word(&format!("{empty_mark}{}<w:p>{}</w:p>", line("Stays too"), del(symbol))), "Stays\nStays too");
 	}
 
 	#[test]

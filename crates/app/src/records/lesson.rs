@@ -17,6 +17,7 @@ use gs_core::session::plan_tree::ordered_plan_ids;
 use gs_core::session::practice_outcomes::waits_after_give_up;
 #[cfg(unix)]
 use gs_core::session::problem_testing::open_test;
+use gs_core::session::question_core::is_prediction;
 use gs_core::session::teacher_steps::StepNames;
 #[cfg(test)]
 use gs_core::session::tool_activity::NoStepNames;
@@ -388,9 +389,10 @@ fn project_plan(tree: Option<&Json>, messages: &[Json], plan_state: &LessonPlanS
 }
 
 /// Each plan step's answered questions in order:
-/// the call id, and whether it was right, or None for an ungraded explain answer.
+/// the call id, and whether it was right, or None for a prediction, which is never marked, and for
+/// an ungraded explain answer.
 fn step_answers(messages: &[Json]) -> HashMap<String, Vec<(SharedString, Option<bool>)>> {
-	let mut asked: HashMap<&str, (&str, &str)> = HashMap::new();
+	let mut asked: HashMap<&str, (&str, &str, &Json)> = HashMap::new();
 	let mut grades: HashMap<&str, bool> = HashMap::new();
 	for msg in messages.iter().filter(|m| Role::ToolResult.is(m) && is_ok_tool_result(m) && m["toolName"].as_str() == Some(GRADE_ANSWER_TOOL)) {
 		if let Some(target_id) = msg["details"]["targetCallId"].as_str()
@@ -407,17 +409,18 @@ fn step_answers(messages: &[Json]) -> HashMap<String, Vec<(SharedString, Option<
 					if let (Some(tool), Some(node)) = (call["name"].as_str(), call["arguments"]["nodeId"].as_str())
 						&& (tool == "quiz" || is_open_graded_tool(tool))
 					{
-						asked.insert(call["id"].str_or_empty(), (tool, node));
+						asked.insert(call["id"].str_or_empty(), (tool, node, &call["arguments"]));
 					}
 				}
 			}
 			Some(Role::ToolResult) if is_ok_tool_result(msg) => {
 				let call_id = msg["toolCallId"].str_or_empty();
-				let (Some((tool, node)), details) = (asked.get(call_id), &msg["details"]) else { continue };
+				let (Some((tool, node, args)), details) = (asked.get(call_id), &msg["details"]) else { continue };
 				if details["dismissed"].truthy() {
 					continue;
 				}
 				let outcome = match (details["dontKnow"].truthy(), is_open_graded_tool(tool)) {
+					_ if is_prediction(args, details) => None,
 					(true, _) => Some(false),
 					(false, true) => grades.get(call_id).copied(),
 					(false, false) => match details["correct"].as_bool() {
@@ -462,7 +465,6 @@ mod tests {
 	use gs_services::turns::learner_sent::SentFrom;
 
 	use super::*;
-	use crate::derive::lesson::Verdict;
 	use crate::records::lesson_questions::build_choice_answer;
 
 	#[test]
@@ -482,6 +484,16 @@ mod tests {
 		let answers = step_answers(&messages);
 		assert_eq!(step_jump(&answers["a"]), Some(StepJump { to: "e1".into(), right: Some((1, 2)) }));
 		assert_eq!(step_jump(&[(SharedString::from("e1"), None)]), Some(StepJump { to: "e1".into(), right: None }));
+	}
+
+	#[test]
+	fn a_step_goes_back_to_its_prediction_and_never_counts_it() {
+		let call = |id: &str, kind: &str| json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": "quiz", "arguments": { "nodeId": "a", "type": kind, "question": "Q?" } }] });
+		let result = |id: &str, details: Json| json!({ "role": "toolResult", "toolCallId": id, "content": [], "details": details });
+		let mut messages = vec![call("p1", "predict"), result("p1", json!({ "correct": false })), call("p2", "predict"), result("p2", json!({ "dontKnow": true, "correct": false }))];
+		assert_eq!(step_jump(&step_answers(&messages)["a"]), Some(StepJump { to: "p1".into(), right: None }));
+		messages.extend([call("c1", "check"), result("c1", json!({ "correct": true }))]);
+		assert_eq!(step_jump(&step_answers(&messages)["a"]), Some(StepJump { to: "p1".into(), right: Some((1, 1)) }));
 	}
 
 	#[test]
@@ -515,7 +527,7 @@ mod tests {
 		let right_idx = pending.right_indices()[0];
 		assert_eq!(pending.choices()[right_idx].label.as_ref(), "4");
 		let (right_json, verdict) = build_choice_answer(&pending, &[right_idx], false, Some(4), "", None);
-		assert_eq!(verdict, Some(Verdict::Right));
+		assert_eq!(verdict, None, "a prediction is not marked");
 		assert_eq!(right_json["correct"], json!(true));
 		assert_eq!(right_json["confidence"], json!(80.0));
 	}

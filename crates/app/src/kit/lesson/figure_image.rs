@@ -28,7 +28,7 @@ pub(crate) enum PictureState {
 	Failed,
 }
 
-fn rgb(color: Hsla) -> Rgb {
+pub(crate) fn rgb(color: Hsla) -> Rgb {
 	let color = color.to_rgb();
 	[color.r, color.g, color.b].map(|part| (part.clamp(0., 1.) * 255.).round() as u8)
 }

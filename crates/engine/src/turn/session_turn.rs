@@ -254,6 +254,11 @@ impl SessionTurn {
 		self.state.lock().received
 	}
 
+	/// Whether the agent hears the words of a refusal with it (`Session::hears_refusals`).
+	pub fn hears_refusals(&self) -> bool {
+		self.state.lock().session.as_ref().is_none_or(|session| session.hears_refusals())
+	}
+
 	/// Why the turn ended in `End::Failed`, if it did.
 	pub fn end_error(&self) -> Option<String> {
 		self.state.lock().end_error.clone()

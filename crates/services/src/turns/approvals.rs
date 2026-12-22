@@ -5,6 +5,7 @@
 use std::sync::{Arc, Weak};
 
 use gs_base::ids;
+use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::approval_card::approval_card;
 use gs_engine::turn::job_session::Approve;
 use gs_engine::turn::session_turn::ask_json;
@@ -13,10 +14,12 @@ use gs_runtime::{Ask, Verdict};
 use parking_lot::Mutex;
 use tokio::sync::oneshot;
 
-use super::active_turns::accepts_turn_approvals;
+use super::active_turns::{accepts_turn_approvals, running_turn};
+use super::learner_sent::SentFrom;
 use super::turn_work::lesson_work_changed;
 use crate::App;
 use crate::app::settings_record::teacher_name;
+use crate::jobs::{park_steers, steer_live_chat};
 
 const DENY: Verdict = Verdict { allow: false, message: None };
 
@@ -200,12 +203,30 @@ pub(crate) fn cancel_turn(app: &App, chat_id: &str) {
 	deliver_cancelled(app, chat_id, take_turn(app, chat_id));
 }
 
+/// Sends the learner's `note` on a refused permission question as a line of theirs, to an agent
+/// whose refusal holds no words. Only the window's card takes a note. A turn that takes no lines
+/// saves it as it ends, and the next turn reads it.
+fn send_note(app: &App, chat_id: &str, note: &str) {
+	let line = new_user_steer(note, &format!("steer_{}", ids::uuid()));
+	if !steer_live_chat(app, chat_id, line.clone(), SentFrom::Window) {
+		park_steers(app, chat_id, vec![line]);
+	}
+}
+
 /// The learner's answer to a Plan Card or permission question on `chat_id` (whether from the
 /// running turn or one of its background jobs); false when none waits there by `approval_id`.
 pub fn answer_approval(app: &App, chat_id: &str, approval_id: &str, allow: bool, message: Option<String>, selected_ids: Option<Vec<String>>) -> bool {
 	let Some(waiting) = remove_entry(app, chat_id, approval_id) else { return false };
 	match waiting.reply {
 		Reply::Permission(tx) => {
+			// Sent before the refusal, so the turn cannot end between the two.
+			if !allow
+				&& waiting.owner == Owner::Turn
+				&& let Some(note) = message.as_deref().map(str::trim).filter(|note| !note.is_empty())
+				&& running_turn(app, chat_id).is_some_and(|handle| !handle.turn().hears_refusals())
+			{
+				send_note(app, chat_id, note);
+			}
 			let _ = tx.send(Verdict { allow, message });
 		}
 		Reply::Plan(tx) => {

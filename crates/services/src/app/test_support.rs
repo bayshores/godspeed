@@ -52,12 +52,22 @@ pub fn test_app_with_shell(root: &Path) -> (Arc<App>, mpsc::UnboundedReceiver<To
 	(app_on(root, Some(link)), rx)
 }
 
+/// A `test_app` that opens real PDFs. None on a machine without the pdfium library.
+pub fn pdfium_app(root: &Path) -> Option<Arc<App>> {
+	Some(app_with(root, gs_pdf::test_support::pdfium_dir()?, None))
+}
+
 fn app_on(root: &Path, shell: Option<ShellLink>) -> Arc<App> {
+	app_with(root, root.join("res"), shell)
+}
+
+fn app_with(root: &Path, res: PathBuf, shell: Option<ShellLink>) -> Arc<App> {
 	for name in ["data", "home", "tmp", "res"] {
 		std::fs::create_dir_all(root.join(name)).expect("the scratch folder is writable");
 	}
-	App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.join("res")), shell)
+	App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), res), shell)
 }
+
 /// The folder the search model loads from: the repo root (which holds `models/`), or on Linux a
 /// scratch folder symlinking `models/` and `.stage/libonnxruntime.so`.
 #[cfg(not(target_os = "linux"))]

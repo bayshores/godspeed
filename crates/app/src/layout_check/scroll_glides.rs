@@ -238,7 +238,7 @@ fn a_cited_page_stays_in_view_as_the_pages_around_it_load() {
 	let page = seed_panels(&mut cx, &frame);
 	cx.update(|cx| {
 		page.update(cx, |page, _| {
-			page.panels.documents[0].pages = Some(40);
+			page.panels.documents[0].aspects = Some([1200. / 640.; 40].into());
 			page.panels.doc_pages.clear();
 		});
 	});
@@ -262,6 +262,43 @@ fn a_cited_page_stays_in_view_as_the_pages_around_it_load() {
 	wheel(&mut cx, window, scroll.bounds().center(), -4.);
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| page.read(cx).panels.doc_page), 30);
+}
+
+/// The page count and a jump to a page go by each page's own shape, so slides after a tall title
+/// page are not taken for tall pages too.
+#[test]
+fn a_cited_page_stays_in_view_in_a_document_with_pages_of_two_shapes() {
+	let (mut cx, window, frame) = open_whole_in(size(px(880.), px(460.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = seed_panels(&mut cx, &frame);
+	cx.update(|cx| {
+		page.update(cx, |page, _| {
+			let mut aspects = [1200. / 640.; 12];
+			aspects[0] = 612. / 792.;
+			page.panels.documents[0].aspects = Some(aspects.into());
+			page.panels.doc_pages.clear();
+		});
+	});
+	settle(&mut cx, window);
+	cite(&mut cx, &page, file_mark("f_slides", "p. 8", "Week 6 slides.pdf"));
+	settle(&mut cx, window);
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			for near in 2..=12 {
+				page.panels.insert_doc_page(("f_slides".into(), near), Arc::from(PAGE_BYTES));
+			}
+			cx.notify();
+		});
+	});
+	settle(&mut cx, window);
+	let scroll = cx.update(|cx| page.read(cx).panels.doc_scroll.clone());
+	let from_top = f32::from(bounds(&mut cx, window, reg("doc-panel:page-8")).top() - scroll.bounds().top());
+	assert!((0. ..40.).contains(&from_top), "page 8 left the panel's top as pages loaded: it is {from_top} from it");
+	let heights = [1, 8].map(|at| f32::from(bounds(&mut cx, window, reg(&format!("doc-panel:page-{at}"))).size.height));
+	assert!(heights[0] > 2. * heights[1], "the tall page and a wide one are {heights:?} tall");
+
+	wheel(&mut cx, window, scroll.bounds().center(), -4.);
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| page.read(cx).panels.doc_page), 8, "the page count names another page than the one in view");
 }
 
 /// How far the rows of Search's list have scrolled up: the first row's top, laid out above the list

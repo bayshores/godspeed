@@ -1,6 +1,7 @@
 //! One background job on the learner's own agent: a session of its own that is not kept, the
 //! job's input, godspeed's tools for the job run through a `ToolHost`, and the agent's last text
-//! as what the job made. It ends with the agent's turn (after an optional follow-up turn), at
+//! as what the job made. It ends with the agent's turn (after an optional follow-up turn, and one
+//! that carries the learner's words on a refusal to an agent whose refusal holds none), at
 //! Stop, past its model-call cap, or after 10 minutes without a word from the agent.
 
 use std::fmt;
@@ -95,6 +96,8 @@ struct Run {
 	calls: usize,
 	text: String,
 	capped: bool,
+	/// The learner's words on questions they refused, for an agent whose refusal holds none.
+	notes: Vec<Part>,
 }
 
 /// Runs `job` in a new session on `runtime`, working in `cwd`, to its end.
@@ -122,12 +125,23 @@ pub async fn run_once(runtime: &Runtime, cwd: &Path, job: OneOff) -> Result<Fini
 		() = abort.aborted() => return Err(RunError::Aborted),
 		opened = runtime.open(spec) => opened.map_err(RunError::Failed)?,
 	};
-	let mut run = Run { job, calls: 0, text: String::new(), capped: false };
+	let mut run = Run { job, calls: 0, text: String::new(), capped: false, notes: Vec::new() };
 	let mut input = std::mem::take(&mut run.job.input);
 	let mut follow_up = run.job.follow_up.take();
 	loop {
 		session.send(&input).await.map_err(RunError::Failed)?;
 		run.turn(&session).await?;
+		let mut notes = std::mem::take(&mut run.notes);
+		if !notes.is_empty() {
+			if !run.capped {
+				// The last text is what the job made, so the agent writes it again, with room for that call.
+				notes.push(Part::Text("Go on with the task, then write your whole final answer again.".to_owned()));
+				run.job.max_calls = run.job.max_calls.max(run.calls + 1);
+				input = notes;
+				continue;
+			}
+			eprintln!("[job] the job reached its last model call, so the agent was not sent the learner's words on what they refused");
+		}
 		let was_capped = run.capped;
 		match follow_up.take().and_then(|follow_up| follow_up(&run.text, was_capped)) {
 			Some(more) => {
@@ -183,6 +197,12 @@ impl Run {
 						(Some(approve), false) => unless_aborted(&abort, session, approve(ask)).await?,
 						_ => Verdict { allow: false, message: None },
 					};
+					if !verdict.allow
+						&& !session.hears_refusals()
+						&& let Some(note) = verdict.message.as_deref().map(str::trim).filter(|note| !note.is_empty())
+					{
+						self.notes.push(Part::Text(format!("The learner did not allow that and wrote: {note}")));
+					}
 					let _ = reply.send(verdict);
 				}
 				SessionEvent::Usage(usage) => self.used(session, usage).await,

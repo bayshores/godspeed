@@ -11,7 +11,7 @@ use crate::messages::role::{Role, is_custom};
 use super::progress::{answer_outcome, is_answer_data};
 use crate::messages::pending::{is_graded_tool, is_open_graded_tool, is_question_tool};
 use crate::session::practice_outcomes::{Outcome, practice_outcomes};
-use crate::session::question_core::{confidence_level, normalize_quiz_type};
+use crate::session::question_core::{confidence_level, is_prediction};
 
 /// How much a problem solved with hints counts toward a rate: one alone reads shaky, not strong.
 pub(crate) const HINTED_WEIGHT: f64 = 0.6;
@@ -89,7 +89,7 @@ pub fn collect_answers(chat_id: &str, messages: &[Json]) -> Vec<Json> {
 				} else if let Some(call) = open_calls.remove(call_id) {
 					turn.clear();
 					let ad = &m["details"];
-					if ad["dismissed"].truthy() || normalize_quiz_type(&or_json(&ad["questionType"], call.args["type"].clone())) == Some("predict") {
+					if ad["dismissed"].truthy() || is_prediction(call.args, ad) {
 						continue;
 					}
 					if ad["dontKnow"].truthy() {
@@ -184,7 +184,7 @@ fn build_open_answer(chat_id: &str, call_id: &str, call: &Call, ad: &Json, outco
 fn graded_answer(chat_id: &str, call_id: &str, call: &Call, ad: &Json) -> Option<Json> {
 	let outcome = answer_outcome(ad)?;
 	// A prediction is a guess at what hasn't been taught yet: no evidence either way.
-	if normalize_quiz_type(&or_json(&ad["questionType"], call.args["type"].clone())) == Some("predict") {
+	if is_prediction(call.args, ad) {
 		return None;
 	}
 	let node_id = call.args["nodeId"].as_str().filter(|s| !s.is_empty());

@@ -8,12 +8,12 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, ScrollEvent, ScrollHandle, TestSupportExt as _, Window, div, img, px};
 
-use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox, ProblemPlace, dock_first_width, dock_max_width, dock_width, document_choices, page_aspects, page_at};
+use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox, PageMarks, ProblemPlace, dock_first_width, dock_max_width, dock_width, document_choices, page_at};
 use crate::frame::Frame;
 use crate::kit::choice::{ChoiceOption, SelectSpec, select_on_page};
 use crate::kit::glass;
 use crate::kit::keys;
-use crate::kit::lesson::figure::problem_outline;
+use crate::kit::lesson::figure::{problem_outline, quoted_mark};
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::pane::{PaneBounds, PaneEdge, PaneSpec, resizable_pane};
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
@@ -37,9 +37,10 @@ pub(crate) struct DocPanelView<'a> {
 
 /// Renders the docked Document panel inside `kit::pane::resizable_pane`.
 pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let (docs, shown, doc_page, printed, (scroll, glide), place, (cached_pages, failed_pages)) = {
+	let (docs, shown, doc_page, printed, (scroll, glide), place, (cached_pages, failed_pages), quoted) = {
 		let state = view.page.read(cx);
 		let shown = state.panels.shown_doc()?.clone();
+		let quoted = state.panels.quoted.as_ref().and_then(|quoted| quoted.on_file(&shown.id));
 		(
 			state.panels.documents.clone(),
 			shown,
@@ -48,6 +49,7 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 			(state.panels.doc_scroll.clone(), state.panels.doc_glide.clone()),
 			state.open_problem_place(),
 			(state.panels.doc_pages.clone(), state.panels.failed_doc_pages.clone()),
+			quoted,
 		)
 	};
 	glide.drive(&scroll, window, cx);
@@ -58,7 +60,7 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 	let bounds = PaneBounds { initial, min: DOCK_MIN_W, max: max_w };
 
 	let header = doc_header(view.page, &pdfs, &shown, doc_page, window, cx);
-	let body = doc_body(DocBody { page: view.page, shown: &shown, printed, scroll: &scroll, place: place.as_ref(), cached: &cached_pages, failed: &failed_pages, accent: view.accent }, cx);
+	let body = doc_body(DocBody { page: view.page, shown: &shown, printed, scroll: &scroll, place: place.as_ref(), cached: &cached_pages, failed: &failed_pages, quoted, accent: view.accent }, cx);
 	let tokens = &cx.look().tokens;
 	let inner = v_flex()
 		.id(reg_fills("lesson:doc-panel", "docked document panel fills the lesson height"))
@@ -97,7 +99,7 @@ fn dock_edge(frame: &Entity<Frame>, page: &Entity<LessonPage>, width: f32) -> Pa
 }
 
 fn doc_header(page: &Entity<LessonPage>, pdfs: &[LessonDocument], shown: &LessonDocument, doc_page: usize, window: &mut Window, cx: &mut App) -> AnyElement {
-	let count = shown.pages.map(|total| format!("Page {} of {total}", doc_page.clamp(1, total.max(1))));
+	let count = shown.pages().map(|total| format!("Page {} of {total}", doc_page.clamp(1, total)));
 	let left: AnyElement = if pdfs.len() > 1 {
 		let picked = pdfs.iter().position(|d| d.id == shown.id);
 		let ids: Vec<_> = pdfs.iter().map(|d| d.id.clone()).collect();
@@ -147,6 +149,8 @@ struct DocBody<'a> {
 	cached: &'a std::collections::HashMap<(gpui_kit::SharedString, usize), std::sync::Arc<[u8]>>,
 	/// The pages that could not be drawn.
 	failed: &'a std::collections::HashSet<(gpui_kit::SharedString, usize)>,
+	/// The page the opened source mark cites, and where the words it quotes stand on it.
+	quoted: Option<PageMarks>,
 	accent: Hsla,
 }
 
@@ -156,14 +160,14 @@ fn page_tops(aspects: &[f32], width: f32) -> Vec<f32> {
 	let mut tops = Vec::with_capacity(aspects.len());
 	for aspect in aspects {
 		tops.push(next);
-		next += width / aspect.clamp(0.4, 2.5) + PAGES_GAP;
+		next += width / aspect + PAGES_GAP;
 	}
 	tops
 }
 
 fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
-	let DocBody { page, shown, printed, scroll, place, cached, failed, accent } = body;
-	let Some(total) = shown.pages.filter(|&n| n > 0) else {
+	let DocBody { page, shown, printed, scroll, place, cached, failed, quoted, accent } = body;
+	let Some(aspects) = shown.aspects.clone() else {
 		let tokens = &cx.look().tokens;
 		return div()
 			.flex_1()
@@ -171,30 +175,22 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 			.child(Words::new("Couldn't open this document.", Role::Body, tokens.text.two).named("doc-panel", "empty").wraps())
 			.into_any_element();
 	};
-	let aspect_default = shown.aspect.unwrap_or(0.77).clamp(0.4, 2.5);
-	let aspects = page_aspects(total, aspect_default, place, &shown.id);
-	let watch_aspects = aspects.clone();
 	let active_boxes: Vec<PageBox> = place.filter(|p| p.file_id == shown.id).map(|p| p.boxes.clone()).unwrap_or_default();
-	let mut items = Vec::with_capacity(total);
-	for (idx, aspect) in aspects.into_iter().enumerate() {
+	let mut items = Vec::with_capacity(aspects.len());
+	for (idx, &aspect) in aspects.iter().enumerate() {
 		let page_num = idx + 1;
 		let key = (shown.id.clone(), page_num);
 		let picture = cached.get(&key).and_then(|bytes| inked_image(bytes, printed, cx));
 		let tokens = &cx.look().tokens;
-		let overlays = active_boxes.iter().filter(|b| b.page == page_num).map(|b| problem_outline(b, accent, cx));
+		let marks = quoted.iter().filter(|(page, _)| *page == page_num).flat_map(|(_, boxes)| boxes).map(|at| quoted_mark(*at, cx));
+		let overlays = marks.chain(active_boxes.iter().filter(|b| b.page == page_num).map(|b| problem_outline(b, accent, cx)));
 		let page_el = if let Some(picture) = picture {
-			let natural = picture.size(0);
-			let page_aspect = if natural.width.0 > 0 && natural.height.0 > 0 {
-				(natural.width.0 as f32 / natural.height.0 as f32).clamp(0.4, 2.5)
-			} else {
-				aspect.clamp(0.4, 2.5)
-			};
 			div()
 				.id(reg(&format!("doc-panel:page-{page_num}")))
 				.relative()
 				.w_full()
 				.flex_none()
-				.aspect_ratio(page_aspect)
+				.aspect_ratio(aspect)
 				.rounded(tokens.radius.row)
 				.overflow_hidden()
 				.child(img(ImageSource::Render(picture)).size_full())
@@ -212,7 +208,7 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 				.w_full()
 				.flex_none()
 				// A page still loading keeps its whole room, so the pages below stay where the view was sent.
-				.aspect_ratio(aspect.clamp(0.4, 2.5))
+				.aspect_ratio(aspect)
 				.p(px(16.))
 				.relative()
 				.child(glass::backdrop(tokens.glass.card))
@@ -237,7 +233,7 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 		.track_scroll(scroll)
 		.on_scroll(move |_: &ScrollEvent, _, cx| {
 			let bounds = watch_scroll.bounds();
-			let tops = page_tops(&watch_aspects, (f32::from(bounds.size.width) - PAGES_LEFT).max(120.0));
+			let tops = page_tops(&aspects, (f32::from(bounds.size.width) - PAGES_LEFT).max(120.0));
 			let current = page_at(&tops, (-f32::from(watch_scroll.offset().y)).max(0.0), f32::from(bounds.size.height));
 			watch_page.update(cx, |p, cx| p.set_doc_page(current, cx));
 		})

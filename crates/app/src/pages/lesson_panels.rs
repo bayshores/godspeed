@@ -10,9 +10,10 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window};
 
 use super::lesson::LessonPage;
+use super::lesson_quoted::QuotedWords;
 pub(crate) use super::lesson_state::{CitationOpened, HoveredCitation, LessonDialogKind};
 use crate::bridge;
-use crate::derive::lesson_dock::{LessonDocument, ProblemPlace, cited_file, document_choices, problem_place, shown_document};
+use crate::derive::lesson_dock::{LessonDocument, cited_file, document_choices, shown_document};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
 use crate::kit::pane::PaneGlide;
@@ -21,7 +22,7 @@ use crate::os::open::open_external_url;
 use crate::reading::cite::Source;
 use crate::view_state::{OpenRightFile, dock_key};
 use gs_json::{Json, Obj};
-use crate::records::lesson_panels::{LessonStatsData, fetch_doc_page_png, read_documents_from};
+use crate::records::lesson_panels::{LessonDocumentsSnapshot, LessonStatsData, fetch_doc_page_png, read_documents_from};
 
 impl EventEmitter<CitationOpened> for LessonPage {}
 
@@ -65,12 +66,16 @@ pub(crate) struct LessonPanels {
 	pub(crate) doc_scroll: ScrollHandle,
 	/// The page view's glide to a cited page.
 	pub(crate) doc_glide: Glide,
+	/// The panel is to go to the open problem once its picture is here (`aim_at_open_problem`).
+	pub(super) problem_to_aim: bool,
 	/// The dock's width on its way back to its first width, while its edge is double-clicked.
 	dock_glide: Option<PaneGlide>,
 	pub(crate) doc_pages: HashMap<(SharedString, usize), Arc<[u8]>>,
 	/// Pages that could not be drawn since the document was opened, so their sheets say it.
 	pub(crate) failed_doc_pages: HashSet<(SharedString, usize)>,
 	doc_tasks: HashMap<(SharedString, usize), Task<()>>,
+	/// The words the opened source mark quotes, marked on their page.
+	pub(crate) quoted: Option<QuotedWords>,
 	docs_load: Task<()>,
 	/// The wait before the documents are read again, while the spaces' files change.
 	docs_wait: Option<Task<()>>,
@@ -90,10 +95,12 @@ impl LessonPanels {
 			doc_page: 1,
 			doc_scroll: ScrollHandle::new(),
 			doc_glide: Glide::default(),
+			problem_to_aim: false,
 			dock_glide: None,
 			doc_pages: HashMap::new(),
 			failed_doc_pages: HashSet::new(),
 			doc_tasks: HashMap::new(),
+			quoted: None,
 			docs_load: Task::ready(()),
 			docs_wait: None,
 			_export: Task::ready(()),
@@ -112,6 +119,7 @@ impl LessonPanels {
 		self.dock_glide = None;
 		self.doc_pages.clear();
 		self.doc_tasks.clear();
+		self.quoted = None;
 		self.docs_load = Task::ready(());
 		self.docs_wait = None;
 		self._export = Task::ready(());
@@ -124,6 +132,7 @@ impl LessonPanels {
 		self.doc_page = 1;
 		self.doc_scroll = ScrollHandle::new();
 		self.doc_glide = Glide::default();
+		self.problem_to_aim = false;
 		self.failed_doc_pages.clear();
 	}
 
@@ -141,6 +150,7 @@ impl LessonPanels {
 	/// Cancels in-flight reads of the documents and their pages when leaving the lesson.
 	pub(crate) fn cancel_doc_loads(&mut self) {
 		self.doc_tasks.clear();
+		self.quoted = None;
 		self.docs_load = Task::ready(());
 		self.docs_wait = None;
 	}
@@ -219,15 +229,6 @@ impl LessonPage {
 	/// True while the inline title rename field is active in the lesson head.
 	pub(crate) fn is_renaming(&self) -> bool {
 		self.panels.rename.is_some()
-	}
-
-	/// Where the open problem is printed inside the lesson's documents, if known.
-	pub(crate) fn open_problem_place(&self) -> Option<ProblemPlace> {
-		let open = self.homework.open_problem.as_ref()?;
-		// Without its picture the piece is not known to be there still: its file may have changed.
-		let piece = open.piece.as_ref().filter(|piece| piece.bytes.is_some()).map(|piece| (piece.file_id.clone(), piece.places()));
-		let list_page = open.number.as_ref().and_then(|num| self.homework.problem_list.iter().find(|item| &item.number == num).and_then(|item| item.page));
-		problem_place(piece, list_page, self.panels.list_file_id.as_deref())
 	}
 
 	/// Enters inline title rename (from clicking the title, pressing `F2`, or picking Rename in More).
@@ -352,19 +353,27 @@ impl LessonPage {
 					return;
 				}
 				match result {
-					Ok(snap) => {
-						let written_over = page.panels.take_documents(snap.documents);
-						page.panels.list_file_id = snap.list_file_id;
-						page.redraw_problem_piece(&written_over, cx);
-						if page.panels.document_open() {
-							page.ensure_document_pages_loaded(cx);
-						}
-						cx.notify();
-					}
+					Ok(snap) => page.show_documents(snap, cx),
 					Err(why) => eprintln!("[lesson-panels] could not read documents for {chat_id}: {why}"),
 				}
 			},
 		);
+	}
+
+	/// Shows the documents just read. A panel kept open from the last visit opens with the first of
+	/// them, on the open problem.
+	pub(crate) fn show_documents(&mut self, snap: LessonDocumentsSnapshot, cx: &mut Context<Self>) {
+		let was_open = self.panels.document_open();
+		let written_over = self.panels.take_documents(snap.documents);
+		self.panels.list_file_id = snap.list_file_id;
+		self.redraw_problem_piece(&written_over, cx);
+		if self.panels.document_open() {
+			if !was_open || self.panels.problem_to_aim {
+				self.aim_at_open_problem(cx);
+			}
+			self.ensure_document_pages_loaded(cx);
+		}
+		cx.notify();
 	}
 
 	/// Reads the documents again on their own: a file can change on disk with no word of it.
@@ -393,6 +402,7 @@ impl LessonPage {
 					if landed {
 						page.panels.docs_wait = None;
 						page.read_documents_again(cx);
+						page.find_quoted_words(cx);
 					}
 					landed
 				});
@@ -426,11 +436,16 @@ impl LessonPage {
 			cx.notify();
 			return;
 		}
+		if !self.panels.document_asked {
+			self.aim_at_open_problem(cx);
+		}
 		self.panels.document_asked = !self.panels.document_asked;
 		if self.panels.document_open() {
 			self.panels.failed_doc_pages.clear();
 			self.ensure_document_pages_loaded(cx);
 			self.read_documents_again(cx);
+		} else {
+			self.file_shown(None, cx);
 		}
 		self.keep_dock(cx);
 		cx.notify();
@@ -440,6 +455,7 @@ impl LessonPage {
 	pub(crate) fn close_dock(&mut self, cx: &mut Context<Self>) {
 		self.panels.dock_glide = None;
 		if std::mem::take(&mut self.panels.document_asked) {
+			self.file_shown(None, cx);
 			self.keep_dock(cx);
 			cx.notify();
 		}
@@ -458,6 +474,7 @@ impl LessonPage {
 
 	/// Selects a different PDF file inside the Document panel.
 	pub(crate) fn pick_document(&mut self, file_id: SharedString, cx: &mut Context<Self>) {
+		self.file_shown(Some(&file_id), cx);
 		self.panels.picked_doc_id = Some(file_id);
 		self.panels.document_to_top();
 		self.ensure_document_pages_loaded(cx);
@@ -481,7 +498,7 @@ impl LessonPage {
 		}
 		let found = cited_file(file_id, name, &files).or_else(|| unread.then(|| SharedString::from(file_id.clone())))?;
 		let page = source.page().unwrap_or(1);
-		let pages = documents.iter().find(|doc| doc.id == found).and_then(|doc| doc.pages);
+		let pages = documents.iter().find(|doc| doc.id == found).and_then(LessonDocument::pages);
 		Some((found, pages.map_or(page, |last| page.min(last).max(1))))
 	}
 
@@ -520,6 +537,7 @@ impl LessonPage {
 			if self.aim_document(file_id, page_num) && self.panels.document_open() {
 				self.ensure_document_pages_loaded(cx);
 			}
+			self.mark_quoted_words(source, file_id, page_num, cx);
 			cx.emit(CitationOpened {
 				workspace_key: key,
 				file: OpenRightFile { file_id: file_id.clone(), page: page_num, opened_from_chat: true },
@@ -530,6 +548,7 @@ impl LessonPage {
 		if let Some((file_id, page_num)) = &found
 			&& self.open_source_in_document(file_id, *page_num, cx)
 		{
+			self.mark_quoted_words(source, file_id, *page_num, cx);
 			return;
 		}
 		let words = if self.space.is_none() {
@@ -544,16 +563,16 @@ impl LessonPage {
 
 	/// Picks `file_id` at `page_num` for the Document panel, open or not, when it is one of the
 	/// lesson's PDFs, and says whether it is.
-	fn aim_document(&mut self, file_id: &SharedString, page_num: usize) -> bool {
-		if !document_choices(&self.panels.documents).iter().any(|doc| doc.id == *file_id) {
-			return false;
-		}
+	pub(super) fn aim_document(&mut self, file_id: &SharedString, page_num: usize) -> bool {
+		let Some(doc) = document_choices(&self.panels.documents).into_iter().find(|doc| doc.id == *file_id) else { return false };
+		let page_num = doc.pages().map_or(page_num, |last| page_num.min(last));
 		let showing = !self.in_wide_workspace.get() && self.panels.document_open() && self.panels.shown_doc().is_some_and(|shown| shown.id == *file_id);
 		if !showing {
 			self.panels.failed_doc_pages.clear();
 		}
 		self.panels.picked_doc_id = Some(file_id.clone());
 		self.panels.doc_page = page_num;
+		self.panels.problem_to_aim = false;
 		let (scroll, at) = (&self.panels.doc_scroll, page_num - 1);
 		// A document that already shows glides to the cited page, laid out as last drawn. Otherwise the
 		// panel opens now or later, or on another document: it opens on the cited page, at rest.
@@ -579,6 +598,7 @@ impl LessonPage {
 	/// Updates the 1-based page counter shown in the Document panel header as the learner scrolls,
 	/// and fetches nearby pages for longer PDFs.
 	pub(crate) fn set_doc_page(&mut self, page_num: usize, cx: &mut Context<Self>) {
+		self.panels.problem_to_aim = false;
 		if self.panels.doc_page != page_num {
 			self.panels.doc_page = page_num;
 			self.ensure_document_pages_loaded(cx);
@@ -586,11 +606,11 @@ impl LessonPage {
 		}
 	}
 
-	fn ensure_document_pages_loaded(&mut self, cx: &mut Context<Self>) {
+	pub(super) fn ensure_document_pages_loaded(&mut self, cx: &mut Context<Self>) {
 		let (Some(app), Some(expected_chat), Some(doc)) = (self.app.clone(), self.chat_id.clone(), self.panels.shown_doc()) else {
 			return;
 		};
-		let Some(page_count) = doc.pages.filter(|&n| n > 0) else { return };
+		let Some(page_count) = doc.pages() else { return };
 		let file_id = doc.id.clone();
 		let center = self.panels.doc_page.clamp(1, page_count);
 		let mut order: Vec<usize> = (1..=page_count).collect();
@@ -679,8 +699,7 @@ mod tests {
 			name: "Notes".into(),
 			path: None,
 			pdf: true,
-			pages: Some(2),
-			aspect: None,
+			aspects: Some([0.77; 2].into()),
 			version: version.map(|version| version.to_owned().into()),
 		}
 	}

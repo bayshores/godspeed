@@ -120,7 +120,7 @@ pub(super) fn answered_text(from: SentFrom, answer: &Json, answered: &AnsweredRe
 	} else {
 		chosen.join(", ")
 	};
-	let verdict = answered.verdict.map(|verdict| format!("\n{}", verdict_text(verdict, answered.right_text.as_deref())));
+	let verdict = verdict_text(answered.verdict, answered.right_text.as_deref()).map(|text| format!("\n{text}"));
 	format!("You answered in {}: {given}{}", sent_where(from), verdict.unwrap_or_default())
 }
 
@@ -288,7 +288,8 @@ pub(super) fn typed_under(question: &PendingQuestion, line: &str, read_file: imp
 	// The window's "I don't know" key, on every question it is on there.
 	if words == DONT_KNOW_KEY {
 		let (answer, verdict) = build_dont_know_answer(question);
-		return Typed::Answer(answer, verdict.map(|verdict| verdict_text(verdict, right_answer(question).as_deref())));
+		let said = verdict_text(verdict, right_when_missed(question, &answer).as_deref());
+		return Typed::Answer(answer, said);
 	}
 	let refused = || Typed::Refused(how_to_answer(question));
 	match &question.kind {
@@ -301,7 +302,8 @@ pub(super) fn typed_under(question: &PendingQuestion, line: &str, read_file: imp
 				None => return Typed::Message,
 			};
 			let (answer, verdict) = build_choice_answer(question, &picked, false, None, "", other);
-			Typed::Answer(answer, verdict.map(|verdict| verdict_text(verdict, right_answer(question).as_deref())))
+			let said = verdict_text(verdict, right_when_missed(question, &answer).as_deref());
+			Typed::Answer(answer, said)
 		}
 		QuestionKind::Written(_) if marked && !words.is_empty() => Typed::Answer(build_written_answer(question, words, false), None),
 		QuestionKind::Code(_) if marked && !words.is_empty() => match read_file(words).filter(|code| !code.trim().is_empty()) {
@@ -333,16 +335,19 @@ fn picked_options(line: &str, options: usize) -> Option<Vec<usize>> {
 }
 
 /// A graded choice's verdict in the app's own words, with the `right` answer after any other
-/// verdict than "Right".
-fn verdict_text(verdict: Verdict, right: Option<&str>) -> String {
-	match right.filter(|_| verdict != Verdict::Right) {
-		Some(right) => format!("{}. The answer: {right}", verdict.word()),
-		None => format!("{}.", verdict.word()),
+/// verdict than "Right". A missed prediction has no verdict, so only its right answer is said.
+fn verdict_text(verdict: Option<Verdict>, right: Option<&str>) -> Option<String> {
+	let right = right.filter(|_| verdict != Some(Verdict::Right)).map(|right| format!("The answer: {right}"));
+	match (verdict, right) {
+		(Some(verdict), Some(right)) => Some(format!("{}. {right}", verdict.word())),
+		(Some(verdict), None) => Some(format!("{}.", verdict.word())),
+		(None, right) => right,
 	}
 }
 
-fn right_answer(question: &PendingQuestion) -> Option<SharedString> {
-	right_answer_text(question.choices(), question.right_indices())
+/// The right options of a graded choice that `answer` missed.
+fn right_when_missed(question: &PendingQuestion, answer: &Json) -> Option<SharedString> {
+	right_answer_text(question.choices(), question.right_indices()).filter(|_| answer["correct"].as_bool() == Some(false))
 }
 
 /// A permission card: what the teacher wants to do, on what, and how to answer.
@@ -540,6 +545,16 @@ mod tests {
 	}
 
 	#[test]
+	fn a_prediction_names_the_answer_when_missed_and_is_never_marked() {
+		let quiz = build_pending_question("call_5", None, "quiz", &json!({ "type": "predict", "question": "2 + 2?", "options": [{ "label": "3", "value": "A" }, { "label": "4", "value": "B" }], "correctAnswer": "B" }));
+		let right_at = quiz.right_indices()[0];
+		let said = |line: &str| answered(typed_under(&quiz, line, no_file)).1;
+		assert_eq!(said(&(right_at + 1).to_string()), None);
+		assert_eq!(said(&(2 - right_at).to_string()).as_deref(), Some("The answer: 4"));
+		assert_eq!(said("?").as_deref(), Some("The answer: 4"));
+	}
+
+	#[test]
 	fn written_and_code_questions_take_marked_words_or_a_file_of_the_folder() {
 		let explain = build_pending_question("call_3", None, "explain", &json!({ "question": "Why does swap need pointers?" }));
 		let how = "Type /answer and your words. Type ? if you don't know.";
@@ -609,8 +624,9 @@ mod tests {
 		let wrong = json!({ "answers": [{ "index": 1, "label": "An int" }] });
 		assert_eq!(answered_text(SentFrom::Terminal(3), &wrong, &card(Some("An int"), false, Some(Verdict::Wrong))), "You answered in another terminal: 1. An int\nWrong. The answer: A pointer");
 		assert_eq!(answered_text(SentFrom::Window, &json!({ "dontKnow": true }), &card(None, true, Some(Verdict::DidntKnow))), "You answered in godspeed: I don't know\nDidn't know. The answer: A pointer");
+		assert_eq!(answered_text(SentFrom::Window, &wrong, &card(Some("An int"), false, None)), "You answered in godspeed: 1. An int\nThe answer: A pointer", "a missed prediction");
 		let and_words = json!({ "answers": [{ "index": 1, "label": "An int" }], "other": "only sometimes" });
-		assert_eq!(answered_text(SentFrom::Window, &and_words, &card(Some("An int, only sometimes"), false, None)), "You answered in godspeed: 1. An int, only sometimes");
+		assert_eq!(answered_text(SentFrom::Window, &and_words, &AnsweredRecord { right_text: None, ..card(Some("An int, only sometimes"), false, None) }), "You answered in godspeed: 1. An int, only sometimes");
 		let written = AnsweredRecord { is_choice: false, options: Vec::new(), right_text: None, ..card(Some("It holds an address."), false, None) };
 		assert_eq!(answered_text(SentFrom::Window, &json!({ "text": "It holds an address." }), &written), "You answered in godspeed: It holds an address.", "the teacher's grade comes in its words");
 	}

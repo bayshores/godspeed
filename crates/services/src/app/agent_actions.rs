@@ -10,6 +10,7 @@ use gs_base::events::EventKind;
 use gs_base::re::Re;
 use gs_base::{clock, ids, text, time};
 use gs_core::records::agent_actions::LABEL_MAX;
+use gs_core::session::question_core::is_prediction;
 use gs_json::{Json, Obj, json};
 
 use crate::App;
@@ -165,9 +166,10 @@ fn answer_tally(label: &str) -> Option<(usize, usize)> {
 }
 
 /// A graded answer (quiz questions; others are graded by the agent later) as the learner's
-/// entry. Answers to a lesson's questions in a row add up: "Answered 2 of 3 right".
+/// entry. Answers to a lesson's questions in a row add up: "Answered 2 of 3 right". A prediction is
+/// not marked, so it is no entry.
 pub fn record_answer(app: &App, lesson: &Json, answer: &Json) {
-	if answer["kind"].as_str() != Some("quiz") || answer["dismissed"].truthy() {
+	if answer["kind"].as_str() != Some("quiz") || answer["dismissed"].truthy() || is_prediction(&Json::Null, answer) {
 		return;
 	}
 	let dont_know = answer["dontKnow"].truthy();
@@ -320,6 +322,7 @@ mod tests {
 		record_answer(&app, &lesson, &json!({ "kind": "quiz", "correct": false }));
 		record_answer(&app, &lesson, &json!({ "kind": "quiz", "correct": true, "dontKnow": true }));
 		record_answer(&app, &lesson, &json!({ "kind": "open", "text": "x" }));
+		record_answer(&app, &lesson, &json!({ "kind": "quiz", "correct": false, "questionType": "predict" }));
 		assert_eq!(labels(&app), ["Answered 1 of 3 right"]);
 		record_answer(&app, &json!({ "id": "chat_b" }), &json!({ "kind": "quiz", "dontKnow": true }));
 		assert_eq!(labels(&app)[0], "Didn't know");

@@ -10,6 +10,7 @@ use gpui_kit::{Context, Entity, SharedString, Task, WeakEntity, Window};
 
 use crate::bridge;
 use crate::frame::Frame;
+use crate::pages::space_files::tell;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::files::FilePreviewData;
@@ -240,9 +241,9 @@ impl FilesPage {
 		}
 	}
 
-	/// Prints the space file `file_id` with the system's print dialog. Print stays busy until the
-	/// dialog closes.
-	pub(crate) fn print_space_file(&mut self, file_id: &SharedString, window: &Window, cx: &mut Context<Self>) {
+	/// Prints the space file `file_id`, called `name`, with the system's print dialog. Print stays busy
+	/// until the dialog closes.
+	pub(crate) fn print_space_file(&mut self, file_id: &SharedString, name: SharedString, window: &Window, cx: &mut Context<Self>) {
 		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else { return };
 		if self.printing {
 			return;
@@ -267,21 +268,23 @@ impl FilesPage {
 						.spawn(async move |page, cx| {
 							let printed = printing.await;
 							// A page that is gone has no one to tell.
-							let _ = page.update(cx, |page, cx| page.printed(printed, cx));
+							let _ = page.update(cx, |page, cx| page.printed(&name, printed, cx));
 						})
 						.detach(),
-					Err(why) => page.printed(Err(why), cx),
+					Err(why) => page.printed(&name, Err(why), cx),
 				}
 			},
 		)
 		.detach();
 	}
 
-	fn printed(&mut self, printed: Result<(), String>, cx: &mut Context<Self>) {
+	/// The print of the file called `name` ended. A failure is a notice, since another file or page may
+	/// be open by now.
+	fn printed(&mut self, name: &str, printed: Result<(), String>, cx: &mut Context<Self>) {
 		self.printing = false;
 		if let Err(why) = printed {
 			eprintln!("[files] print failed: {why}");
-			self.error = Some(SharedString::from(format!("Couldn't print: {why}")));
+			tell(&self.frame, format!("Couldn't print {name}: {why}").into(), true, cx);
 		}
 		cx.notify();
 	}
@@ -324,6 +327,28 @@ mod tests {
 		assert_eq!(pages.len(), MAX_PREVIEW_PDF_PAGES);
 		assert!(!pages.contains_key(&(target.clone(), 1)));
 		assert!(pages.contains_key(&(target, MAX_PREVIEW_PDF_PAGES + 4)));
+	}
+
+	/// The print's file may no longer be the open one, so its failure is never said on the page.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_failed_print_says_which_file_it_was_in_a_notice() {
+		use crate::{headless, records::feed::Snapshot};
+		let mut cx = headless::context();
+		let (_window, frame) = headless::open(&mut cx, gpui_kit::size(gpui_kit::px(1440.), gpui_kit::px(900.)), |window, cx| {
+			cx.new(|cx| Frame::fixed(Snapshot::waiting(cx.background_executor().now()), window, cx))
+		});
+		cx.update(|cx| {
+			let files = frame.read(cx).files().clone();
+			files.update(cx, |page, cx| {
+				page.printing = true;
+				page.preview_target = Some("f_open".into());
+				page.printed("Notes.pdf", Err("The printer is off.".to_owned()), cx);
+				assert_eq!(page.error, None, "the open file says another file's print failed");
+				assert!(!page.printing, "Print stays busy after a failed print");
+			});
+			assert_eq!(frame.read(cx).notice_words(), ["Couldn't print Notes.pdf: The printer is off."]);
+		});
 	}
 
 	#[gpui_kit::test]

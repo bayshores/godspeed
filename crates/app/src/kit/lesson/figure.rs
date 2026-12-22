@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, Hsla, ImageSource, Pixels, SharedString, TestSupportExt as _, Window, div, img, pattern_slash, px, relative};
 
 use super::figure_image::{VisualState, cached_visual, figure_inks, inked_image, picture_on, shown_svg};
-use crate::derive::lesson_dock::PageBox;
+use crate::derive::lesson_dock::{PageBox, PageSpot};
 use crate::derive::lesson_layout::figure_size;
 use crate::kit::figure_sheet::{figure_key, figure_sheet};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
@@ -137,18 +137,20 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name:
 	figure_sheet(&format!("lesson:{name}"), vec![download.into_any_element(), enlarge.into_any_element()], picture, cx)
 }
 
+/// A box over a page's picture at `at`, kept inside the picture.
+fn over_page([x, y, w, h]: PageSpot) -> Div {
+	let (x, y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+	div().absolute().left(relative(x)).top(relative(y)).w(relative(w.clamp(0.0, 1.0 - x))).h(relative(h.clamp(0.0, 1.0 - y)))
+}
+
 /// The outline of the open problem on a printed page, at `at` of the picture it is laid over.
 pub(super) fn problem_outline(at: &PageBox, accent: Hsla, cx: &App) -> Div {
-	let (x, y) = (at.x.clamp(0.0, 1.0), at.y.clamp(0.0, 1.0));
-	div()
-		.absolute()
-		.left(relative(x))
-		.top(relative(y))
-		.w(relative(at.w.clamp(0.0, 1.0 - x)))
-		.h(relative(at.h.clamp(0.0, 1.0 - y)))
-		.border_2()
-		.border_color(accent)
-		.rounded(cx.look().tokens.radius.mark_key)
+	over_page([at.x, at.y, at.w, at.h]).border_2().border_color(accent).rounded(cx.look().tokens.radius.mark_key)
+}
+
+/// The highlighter over words a source mark quotes, at `at` of the page's picture.
+pub(crate) fn quoted_mark(at: PageSpot, cx: &App) -> Div {
+	over_page(at).bg(cx.look().tokens.surface.highlight)
 }
 
 /// What an enlarged page is drawn from: its picture, whether it shows as printed, the open problem's

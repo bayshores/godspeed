@@ -8,11 +8,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
 
 use crate::bridge;
+use crate::derive::one_window::LeftFileRow;
 use crate::frame::Frame;
 use crate::kit::dialog;
 use crate::kit::notice::NoticeSpec;
 use crate::later::update_later;
-use crate::records::files_ops::{move_entry_now, reveal_or_open_path, space_file_place, trash_entry_now};
+use crate::records::files_ops::{move_entry_now, names_trashed_with, reveal_or_open_path, space_file_place, trash_file_now};
 
 const NOT_FOUND: &str = "Can't find this file on your computer.";
 
@@ -26,10 +27,32 @@ pub(crate) struct LinkedFile {
 
 /// The question before a file moves to the Trash.
 pub(crate) struct TrashAsk {
-	pub(crate) file: LinkedFile,
+	space: SharedString,
+	file: LeftFileRow,
+	/// The names of the files that go: a .tex and its PDF go together.
+	names: Vec<String>,
 	pub(crate) open: dialog::Open,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
+}
+
+impl TrashAsk {
+	/// The question's title and its words.
+	pub(crate) fn words(&self) -> (SharedString, SharedString) {
+		trash_words(&self.file.name, self.file.linked, &self.names)
+	}
+}
+
+/// The title and the words of the question before `name` goes to the Trash with the files `names`.
+/// A linked file put back from the Trash is in its folder again, so in the space; one copied into
+/// the space has to be added again.
+fn trash_words(name: &str, linked: bool, names: &[String]) -> (SharedString, SharedString) {
+	if let [first, second] = names {
+		let body = format!("{first} and {second} belong together, so both move to your Trash and leave this space along with their facts. To have them back, take them out of the Trash and add them again.");
+		return ("Move 2 files to Trash?".into(), body.into());
+	}
+	let back = if linked { "You can restore it from Trash later." } else { "To have it back, take it out of the Trash and add it again." };
+	(format!("Move {name} to Trash?").into(), format!("This file moves to your Trash and leaves this space along with its facts. {back}").into())
 }
 
 pub(crate) struct SpaceFileTools {
@@ -134,9 +157,10 @@ impl SpaceFileTools {
 		});
 	}
 
-	pub(crate) fn ask_trash(&mut self, file: LinkedFile, window: &mut Window, cx: &mut Context<Self>) {
+	pub(crate) fn ask_trash(&mut self, space: SharedString, file: LeftFileRow, window: &mut Window, cx: &mut Context<Self>) {
 		let back = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
-		self.trash = Some(TrashAsk { file, open: dialog::Open::new(back, window, cx), busy: false, error: None });
+		let names = self.app.as_ref().map(|app| names_trashed_with(app, &space, &file.id)).unwrap_or_default();
+		self.trash = Some(TrashAsk { space, file, names, open: dialog::Open::new(back, window, cx), busy: false, error: None });
 		cx.notify();
 	}
 
@@ -155,9 +179,9 @@ impl SpaceFileTools {
 		let Some(ask) = self.trash.as_mut().filter(|ask| !ask.busy) else { return };
 		ask.busy = true;
 		ask.error = None;
-		let (file, window) = (ask.file.clone(), window.window_handle());
+		let (space, file_id, window) = (ask.space.clone(), ask.file.id.clone(), window.window_handle());
 		cx.notify();
-		self._trash = bridge::read(cx, "file-trash", move || trash_entry_now(&app, &file.space, &file.path), move |tools, trashed, cx| {
+		self._trash = bridge::read(cx, "file-trash", move || trash_file_now(&app, &space, &file_id), move |tools, trashed, cx| {
 			let Some(ask) = tools.trash.as_mut() else { return };
 			ask.busy = false;
 			match trashed.and_then(|done| done) {
@@ -181,4 +205,21 @@ pub(super) fn tell(frame: &WeakEntity<Frame>, words: SharedString, error: bool, 
 pub(crate) fn copy_with_notice(frame: &WeakEntity<Frame>, text: String, said: SharedString, cx: &mut App) {
 	cx.write_to_clipboard(ClipboardItem::new_string(text));
 	tell(frame, said, false, cx);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_trash_question_names_every_file_that_goes_and_how_to_have_it_back() {
+		let (title, body) = trash_words("HW 3.pdf", false, &["HW 3.tex".to_owned(), "HW 3.pdf".to_owned()]);
+		assert_eq!(title, "Move 2 files to Trash?");
+		assert!(body.starts_with("HW 3.tex and HW 3.pdf belong together"), "{body}");
+
+		let (title, copied) = trash_words("Notes.md", false, &["Notes.md".to_owned()]);
+		assert_eq!(title, "Move Notes.md to Trash?");
+		assert!(copied.ends_with("add it again."), "{copied}");
+		assert!(trash_words("Notes.md", true, &["Notes.md".to_owned()]).1.ends_with("You can restore it from Trash later."));
+	}
 }

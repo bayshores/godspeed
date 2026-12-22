@@ -14,7 +14,7 @@ use super::citations::cites_in_words;
 use super::message_id::new_message_id;
 use crate::contracts::chat::{HANDOFF_TEXT, conclude_ack_text, NEXT_PROBLEM_TEXT, WRONG_ANSWER_NOTE, open_problem_text};
 use crate::contracts::ideas::{IdeaOn, IdeaPick, idea_text};
-use crate::session::question_core::{coerce_correct_answer, compact_answer_for_model, normalize_quiz_type};
+use crate::session::question_core::{coerce_correct_answer, compact_answer_for_model, is_prediction};
 use crate::study::progress::answer_outcome;
 use super::tool_calls;
 
@@ -199,7 +199,7 @@ fn wrong_answer_feedback(answer: &Json, question_input: Option<&Json>) -> Option
 	if answer_outcome(answer) != Some("wrong") {
 		return None;
 	}
-	if question_input.is_some_and(|q| normalize_quiz_type(&q["type"]) == Some("predict")) {
+	if is_prediction(question_input.unwrap_or(&Json::Null), answer) {
 		return None;
 	}
 	let picked = picked_option_labels(answer);

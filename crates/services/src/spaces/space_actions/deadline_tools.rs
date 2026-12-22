@@ -128,7 +128,7 @@ impl SpaceActions {
 			if d["date"].as_str().is_some_and(|date| saved_done(date, &today)) {
 				init.insert("done", true);
 			}
-			// An interview takes an old prep's waiting deadline, as the window's Add the date does.
+			// An interview is the date an old prep's waiting deadline was missing, so it takes its place.
 			if d["kind"].as_str() == Some("interview")
 				&& let Some(waiting) = self.app.stores.spaces.get_space(space_id).and_then(|r| r["waitingDeadline"]["id"].as_str().map(str::to_owned))
 			{

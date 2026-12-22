@@ -115,7 +115,7 @@ impl SpacePages {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::app::test_support::{pdfium_app, scratch_dir};
 	use crate::turns::lesson_problems::lesson_problem_list;
 
 	const WORKSHEET: &str = "f_aaaaaaaaaaaa";
@@ -128,9 +128,8 @@ mod tests {
 	/// homework deadline on the worksheet.
 	/// None when there is no pdfium to read the PDFs with.
 	fn world(label: &str) -> Option<(crate::app::test_support::Scratch, Arc<App>, String, String)> {
-		std::env::var_os("LH_PDFIUM_PATH")?;
 		let root = scratch_dir(label);
-		let app = test_app(&root);
+		let app = pdfium_app(&root)?;
 		let space = app.stores.spaces.create_space(&json!({ "name": "Made-up Space" })).unwrap();
 		let id = space["id"].str_or_empty().to_owned();
 		let dir = app.stores.spaces.files_dir(&id).unwrap();

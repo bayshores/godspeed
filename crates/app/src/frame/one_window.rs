@@ -71,6 +71,7 @@ impl Frame {
 		self.view_state.set_open_right_file(&workspace_key, Some(OpenRightFile { file_id: file_id.clone(), page, opened_from_chat }));
 		self.view_state.set_right_tab(&workspace_key, RightTab::File);
 		self.files.update(cx, |files, cx| files.preview_space_file_at(&workspace_key, file_id.clone(), page, cx));
+		self.lesson.update(cx, |lesson, cx| lesson.file_shown(Some(&file_id), cx));
 		self.progress.read(cx).file_place.ask();
 		let name = self.space_file_name(&workspace_key, &file_id, cx);
 		self.ask_page.update(cx, |ask, cx| ask.set_inline_file(Some((file_id, name)), cx));
@@ -93,6 +94,7 @@ impl Frame {
 	/// `Plan` if active or `Deadlines` otherwise; another tab the learner picked stays.
 	pub(crate) fn close_right_file(&mut self, workspace_key: SharedString, has_active_plan: bool, cx: &mut Context<Self>) {
 		self.view_state.set_open_right_file(&workspace_key, None);
+		self.lesson.update(cx, |lesson, cx| lesson.file_shown(None, cx));
 		if self.view_state.state().right_tab(&workspace_key) == RightTab::File {
 			self.view_state.set_right_tab(&workspace_key, if has_active_plan { RightTab::Plan } else { RightTab::Deadlines });
 		}

@@ -11,14 +11,14 @@ use gs_core::session::prices::session_cost;
 use gs_core::session::question_core::question_skip_input;
 use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
-use gs_services::spaces::citations::cited_page;
+use gs_services::spaces::citations::{cited_page, quote_boxes};
 use gs_services::turns::chats::{delete_chat_session, session_coverage};
 use gs_services::turns::compaction::agent_summarize_at_tokens;
 use gs_services::turns::lesson_events::{DismissOutcome, dismiss_problem};
 use gs_services::turns::lesson_problems::documents_view;
 
 use super::JsonExt;
-use crate::derive::lesson_dock::LessonDocument;
+use crate::derive::lesson_dock::{LessonDocument, PageSpot};
 use crate::records::lesson::{PendingQuestion, QuestionKind};
 
 /// Summary figures shown in the Lesson stats pop-up card.
@@ -43,6 +43,13 @@ pub(crate) struct LessonDocumentsSnapshot {
 pub(crate) async fn fetch_doc_page_png(app: &Arc<gs_services::App>, file_id: &str, page_num: usize) -> Result<Arc<[u8]>, String> {
 	let query = PieceQuery { crop: None, w: Some("1000"), ink: None };
 	cited_page(app, file_id, &page_num.to_string(), query).await.map(|b| Arc::<[u8]>::from(b.as_slice())).map_err(|err| format!("{err:?}"))
+}
+
+/// Where the words `quote` stand on a page of a space's PDF, a box for each line they run over.
+pub(crate) async fn fetch_quote_boxes(app: &Arc<gs_services::App>, file_id: &str, page_num: usize, quote: &str) -> Result<Vec<PageSpot>, String> {
+	let page = u32::try_from(page_num).map_err(|err| err.to_string())?;
+	let boxes = quote_boxes(app, file_id, page, quote).await?;
+	Ok(boxes.iter().map(|at| [at.x as f32, at.y as f32, at.w as f32, at.h as f32]).collect())
 }
 
 /// Deletes `chat_id` while preserving graph facts, returning any server refusal message.
@@ -119,8 +126,7 @@ pub(crate) async fn read_documents_from(app: &Arc<gs_services::App>, chat: Arc<J
 			name: d["name"].shared(),
 			path: d["path"].as_str().map(|s| SharedString::from(s.to_owned())),
 			pdf: d["pdf"].truthy(),
-			pages: d["pages"].as_f64().map(|n| n as usize),
-			aspect: d["aspect"].as_f64().map(|n| n as f32),
+			aspects: d["aspects"].as_arr().map(|pages| pages.iter().map(|aspect| (aspect.as_f64().unwrap_or(0.77) as f32).clamp(0.4, 2.5)).collect()),
 			version: d["version"].opt_shared(),
 		})
 		.collect();

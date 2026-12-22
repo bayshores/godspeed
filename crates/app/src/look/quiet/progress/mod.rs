@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, FocusHandle, KeyDownEvent, SharedString, TestSup
 
 use self::mock_dialog::draw_new_mock_dialog;
 use super::sparse;
+use crate::derive::lesson_dock::PageMarks;
 use crate::derive::space_dialog::REOPEN;
 use crate::derive::space_page::{Large, Rect, STARTING_HEIGHTS, drawn, file_pane, fits_beside, stacked_at, stacked_for_up, up_of};
 use crate::kit::ask::quick_check::quick_check_card;
@@ -94,7 +95,7 @@ fn page_of(model: &ProgressModel, shown: &Shown, room: Room, outgoing: bool, win
 	let file = shows_right_file(model.right_tab, model.open_right_file.is_some(), model.deadlines_have_something())
 		.then(|| open_right_file(model, shown))
 		.flatten()
-		.map(|(open, name)| space_right_file_data(model, (&open, name), false, None));
+		.map(|(open, name)| space_right_file_data(model, (&open, name), false, (None, None)));
 	let (width, height) = (f32::from(room.size.width), f32::from(room.size.height));
 	// The page's width once the sidebar beside it rests, which its layout and corner card plan for.
 	let rest_w = width - model.page.read(cx).motion.sidebar_to_come;
@@ -336,6 +337,7 @@ pub(crate) fn space_right_deadlines_body(
 			gap: model.right_gap.as_ref(),
 			featured_deadline: shown.featured_deadline.as_ref(),
 			later_deadlines: &shown.later_deadlines,
+			waiting_interview: shown.waiting_interview.as_ref(),
 			frame: &model.frame,
 			horizontal_featured,
 		},
@@ -351,12 +353,13 @@ pub(crate) fn open_right_file(model: &ProgressModel, shown: &Shown) -> Option<(O
 	Some((open, name))
 }
 
-/// Builds `RightFileData` for `open`, a file of this space, named `name`.
+/// Builds `RightFileData` for `open`, a file of this space, named `name`. A chat also gives the page
+/// of the citation pointed at, and where the words the opened one quotes stand.
 pub(crate) fn space_right_file_data<'a>(
 	model: &'a ProgressModel,
 	(open, name): (&OpenRightFile, SharedString),
 	has_active_plan: bool,
-	hovered_citation_page: Option<usize>,
+	(hovered_citation_page, quoted): (Option<usize>, Option<PageMarks>),
 ) -> RightFileData<'a> {
 	let sp_id = model.space.id.clone();
 	let close_page = model.page.clone();
@@ -389,9 +392,9 @@ pub(crate) fn space_right_file_data<'a>(
 	}) as Rc<dyn Fn(&mut Window, &mut App)>);
 
 	let print_files = model.files_page.clone();
-	let print_fid = open.file_id.clone();
+	let (print_fid, print_name) = (open.file_id.clone(), name.clone());
 	let on_print = Rc::new(move |window: &mut Window, cx: &mut App| {
-		print_files.update(cx, |p, cx| p.print_space_file(&print_fid, window, cx));
+		print_files.update(cx, |p, cx| p.print_space_file(&print_fid, print_name.clone(), window, cx));
 	});
 
 	let reveal_files = model.files_page.clone();
@@ -405,6 +408,7 @@ pub(crate) fn space_right_file_data<'a>(
 		name,
 		files_page: &model.files_page,
 		hovered_citation_page,
+		quoted,
 		place: &model.file_place,
 		on_close,
 		on_page,

@@ -35,7 +35,8 @@ const SHORT_NAME_MAX_CHARS: usize = 22;
 /// A source a mark points at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Source {
-	File { file_id: String, range: String, name: String },
+	/// `quote` holds the words the mark quotes from that place.
+	File { file_id: String, range: String, name: String, quote: Option<String> },
 	Web { url: String },
 }
 
@@ -57,7 +58,8 @@ impl Source {
 		first.parse::<usize>().ok().filter(|&page| page > 0)
 	}
 
-	/// Two marks of one place in one file are one source, whatever name each gives the file.
+	/// Two marks of one place in one file are one source, whatever name each gives the file and
+	/// whatever words each quotes.
 	fn same(&self, other: &Self) -> bool {
 		match (self, other) {
 			(Self::File { file_id, range, .. }, Self::File { file_id: their_id, range: their_range, .. }) => file_id == their_id && range == their_range,
@@ -167,17 +169,25 @@ fn tighten_file_cite_punctuation(shown: &str, sources: &[Source]) -> String {
 }
 
 /// The text with each mark swapped for a numbered tag, and the sources by number (tag n is
-/// `sources[n - 1]`). A passage id the server never checked shows nothing.
+/// `sources[n - 1]`), with the first quote any mark of that place has. A passage id the server never
+/// checked shows nothing.
 pub(crate) fn number_marks(text: &str) -> (String, Vec<Source>) {
 	let mut sources: Vec<Source> = Vec::new();
 	let shown = replace_cite_marks(text, |mark| {
 		let source = match mark {
 			CiteMark::Passage { .. } => return String::new(),
-			CiteMark::File { file_id, range, name, .. } => Source::File { file_id, range, name },
+			CiteMark::File { file_id, range, name, quote } => Source::File { file_id, range, name, quote },
 			CiteMark::Web { url } => Source::Web { url },
 		};
 		let number = match sources.iter().position(|known| known.same(&source)) {
-			Some(at) => at + 1,
+			Some(at) => {
+				if let (Some(Source::File { quote: kept, .. }), Source::File { quote, .. }) = (sources.get_mut(at), source)
+					&& kept.is_none()
+				{
+					*kept = quote;
+				}
+				at + 1
+			}
 			None => {
 				sources.push(source);
 				sources.len()
@@ -397,6 +407,14 @@ mod tests {
 	}
 
 	#[test]
+	fn a_source_keeps_the_first_quote_any_of_its_marks_has() {
+		let text = "One [[f_0123456789ab/p. 2/a.pdf]]. Two [[f_0123456789ab/p. 2/a.pdf|force equals mass]]. Three [[f_0123456789ab/p. 2/a.pdf|times acceleration]]. Four [[f_0123456789ab/p. 3/a.pdf]].";
+		let (_, sources) = number_marks(text);
+		let quotes: Vec<_> = sources.iter().map(|source| (source.page(), if let Source::File { quote, .. } = source { quote.as_deref() } else { None })).collect();
+		assert_eq!(quotes, [(Some(2), Some("force equals mass")), (Some(3), None)]);
+	}
+
+	#[test]
 	fn short_file_name_handles_multibyte_utf8_without_panicking() {
 		assert_eq!(short_file_name("café-b.md"), "café-b");
 		assert_eq!(short_file_name("ノート.docx"), "ノート");
@@ -407,13 +425,13 @@ mod tests {
 
 	#[test]
 	fn chip_label_formats_slides_and_files_and_skips_web_urls() {
-		let slide = Source::File { file_id: "f1".into(), range: "p. 12".into(), name: "Week 6 slides.pdf".into() };
+		let slide = Source::File { file_id: "f1".into(), range: "p. 12".into(), name: "Week 6 slides.pdf".into(), quote: None };
 		assert_eq!(chip_label(&slide).as_deref(), Some("Slide 12"));
 
-		let slide_range = Source::File { file_id: "f1".into(), range: "pp. 12-14".into(), name: "Lecture deck.pptx".into() };
+		let slide_range = Source::File { file_id: "f1".into(), range: "pp. 12-14".into(), name: "Lecture deck.pptx".into(), quote: None };
 		assert_eq!(chip_label(&slide_range).as_deref(), Some("Slides 12-14"));
 
-		let notes = Source::File { file_id: "f2".into(), range: "p. 5".into(), name: "Chapter 4 notes.pdf".into() };
+		let notes = Source::File { file_id: "f2".into(), range: "p. 5".into(), name: "Chapter 4 notes.pdf".into(), quote: None };
 		assert_eq!(chip_label(&notes).as_deref(), Some("Chapter 4 notes, p. 5"));
 
 		let web = Source::Web { url: "https://example.com".into() };
@@ -423,7 +441,7 @@ mod tests {
 	#[test]
 	fn only_a_range_of_pages_or_slides_is_called_slides_and_names_a_page() {
 		let read = |range: &str, name: &str| {
-			let source = Source::File { file_id: "f1".into(), range: range.into(), name: name.into() };
+			let source = Source::File { file_id: "f1".into(), range: range.into(), name: name.into(), quote: None };
 			(chip_label(&source).unwrap(), source.page())
 		};
 		assert_eq!(read("lines 1\u{2013}22", "Week 3 slides.md"), ("Week 3 slides, lines 1\u{2013}22".to_owned(), None));

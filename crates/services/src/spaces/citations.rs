@@ -11,6 +11,7 @@ use gs_core::contracts::space::name_of;
 use gs_core::messages::quote_find::{QuoteMiss, check_quote};
 use gs_files::fingerprint::fingerprint_file;
 use gs_json::Json;
+use gs_pdf::text::QuoteBox;
 use gs_search::index::PassageRef;
 
 use super::space_card::space_file_path;
@@ -148,12 +149,20 @@ pub async fn cited_page(app: &App, file_id: &str, page: &str, piece: PieceQuery<
 	}
 }
 
+/// Where the words a mark quotes stand on `page` of a cited space PDF, a box for each line they run
+/// over; none for another kind of file, or when the page does not hold them.
+pub async fn quote_boxes(app: &App, file_id: &str, page: u32, quote: &str) -> Result<Vec<QuoteBox>, String> {
+	let Some(path) = pdf_on_disk(app, file_id) else { return Ok(Vec::new()) };
+	let quote = quote.to_owned();
+	app.pdf.quote_boxes(Path::new(&path), page, move |text| check_quote(text, &quote).ok()).await
+}
+
 #[cfg(test)]
 mod tests {
 	use gs_json::{json, stringify};
 
 	use super::*;
-	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::app::test_support::{pdfium_app, scratch_dir, test_app};
 
 	#[test]
 	fn the_note_names_removed_marks_then_each_dropped_quote() {
@@ -335,6 +344,23 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn quoted_words_are_found_on_the_page_of_their_mark() {
+		let root = scratch_dir("cites-quote-boxes");
+		let Some(app) = pdfium_app(&root) else { return };
+		make_space(&app);
+		let on = |page: u32, quote: &'static str| {
+			let app = app.clone();
+			async move { quote_boxes(&app, SLIDES, page, quote).await.unwrap() }
+		};
+		let found = on(2, "force equals mass").await;
+		let [at] = found.as_slice() else { panic!("one line of words has one box: {found:?}") };
+		assert!(at.x >= 0. && at.y >= 0. && at.w > 0. && at.h > 0. && at.x + at.w <= 1. && at.y + at.h <= 1., "the box leaves its page: {at:?}");
+		assert_eq!(on(2, "force equals weight").await, [], "words that are not on the page are marked");
+		assert_eq!(on(1, "force equals mass").await, [], "words of another page are marked");
+		assert_eq!(quote_boxes(&app, NOTES, 1, "line one").await, Ok(vec![]), "only a PDF has pages to mark");
+	}
+
+	#[tokio::test]
 	async fn a_pdf_with_other_bytes_is_another_version() {
 		let root = scratch_dir("cites-version");
 		let app = test_app(&root);
@@ -352,11 +378,8 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_piece_of_a_page_is_drawn_to_the_width_asked_and_kept_for_the_next_ask() {
-		if std::env::var_os("LH_PDFIUM_PATH").is_none() {
-			return;
-		}
 		let root = scratch_dir("cites-piece");
-		let app = test_app(&root);
+		let Some(app) = pdfium_app(&root) else { return };
 		make_space(&app);
 		let id = app.stores.spaces.list_space_records()[0]["id"].as_str().unwrap().to_owned();
 		std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../pdf/tests/fixtures/worksheet.pdf"), app.stores.spaces.files_dir(&id).unwrap().join("slides.pdf")).unwrap();

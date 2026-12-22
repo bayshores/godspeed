@@ -404,7 +404,7 @@ mod tests {
 		let record = space.app.stores.spaces.get_space(&space.id).unwrap();
 		assert!(record["files"][0].get("written").is_none(), "{record:?}");
 		let refused = write_agent_file(&space.app, &space.id, "week1.md", b"# Week 1, again\n", FileKind::Study).expect_err("the teacher never writes over the learner's file");
-		assert!(refused.contains("already has a file named week1.md"), "{refused}");
+		assert!(refused.contains("week1.md is a file in the learner's linked folder"), "{refused}");
 	}
 
 	#[tokio::test]

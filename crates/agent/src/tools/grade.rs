@@ -9,7 +9,7 @@ use gs_base::{text, time};
 use gs_core::contracts::chat::GRADE_ANSWER_TOOL;
 use gs_core::messages::pending::is_open_graded_tool;
 use gs_core::messages::role::{Role, is_ok_tool_result};
-use gs_core::session::question_core::normalize_quiz_type;
+use gs_core::session::question_core::is_prediction;
 use gs_core::session::schema::{object, one_of_literals, string};
 use gs_engine::turn::messages::text_block;
 use gs_engine::turn::tool_execute::invalid_input_result;
@@ -72,7 +72,7 @@ fn find_target(messages: &[Json], already_graded: &HashSet<String>, wanted: Opti
 			call_id: id.to_owned(),
 			tool: tool.to_owned(),
 			node_id: args["nodeId"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
-			is_predict: normalize_quiz_type(if details["questionType"].is_null() { &args["type"] } else { &details["questionType"] }) == Some("predict"),
+			is_predict: is_prediction(args, details),
 		});
 	}
 	match wanted.map(text::trim).filter(|s| !s.is_empty()) {

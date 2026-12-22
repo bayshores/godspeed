@@ -48,6 +48,8 @@ pub(crate) struct SpaceProgress {
 	pub(crate) notes_is_obsidian: bool,
 	/// Space files read from the space record for the One Window left Files column.
 	pub(crate) space_files: Vec<SpaceFile>,
+	/// The interview of an old prep saved with no day: its name, until the teacher adds its date.
+	pub(crate) waiting_interview: Option<SharedString>,
 }
 
 /// Summary of one mock exam belonging to a space for the right-column `Made` list.
@@ -96,6 +98,7 @@ pub(crate) struct SpaceProgressExtras {
 	pub(crate) notes_is_obsidian: bool,
 	pub(crate) vault_root: Option<String>,
 	pub(crate) space_files: Vec<SpaceFile>,
+	pub(crate) waiting_interview: Option<SharedString>,
 }
 
 /// Earliest unstudied study file in the space (`payload["nextUp"]`).
@@ -268,11 +271,12 @@ impl SpaceProgress {
 			made_mocks: Vec::new(),
 			notes_is_obsidian: false,
 			space_files,
+			waiting_interview: None,
 		}
 	}
 
 	/// With the note of `record`, the space's line in the space list, the pages of its `notes`
-	/// folder listing, and its concurrent `extras` (mocks, files).
+	/// folder listing, and its concurrent `extras` (mocks, files, an interview with no date).
 	pub(crate) fn with_record(self, record: Option<&Json>, notes: Option<&Json>, extras: SpaceProgressExtras) -> SpaceProgress {
 		let space_files = if extras.space_files.is_empty() { self.space_files } else { extras.space_files };
 		let mut notes = notes.map(NotePage::list).unwrap_or_default();
@@ -290,6 +294,7 @@ impl SpaceProgress {
 			made_mocks: extras.made_mocks,
 			notes_is_obsidian: extras.notes_is_obsidian,
 			space_files,
+			waiting_interview: extras.waiting_interview,
 			..self
 		}
 	}

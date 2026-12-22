@@ -179,7 +179,7 @@ fn click_mark(cx: &mut HeadlessAppContext, window: AnyWindowHandle, teacher: &En
 
 /// The source `MARKED` cites, with the file's id, which tells it from another file of its name.
 fn marked_source() -> Source {
-	Source::File { file_id: "f_0123456789ab".into(), range: "p. 12".into(), name: "Week 6 slides.pdf".into() }
+	Source::File { file_id: "f_0123456789ab".into(), range: "p. 12".into(), name: "Week 6 slides.pdf".into(), quote: None }
 }
 
 #[test]

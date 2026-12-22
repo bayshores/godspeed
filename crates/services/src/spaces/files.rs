@@ -19,6 +19,7 @@ use gs_files::text::{is_readable_space_file, looks_like_text};
 use gs_json::{Json, Obj, json};
 
 use super::folder::remove_copy_dir;
+use super::folder_ops::{move_to_trash, trash_tree_entry};
 use super::space_card::space_file_path;
 use super::pipeline::enqueue_file;
 use super::text_cache::drop_file_texts;
@@ -27,7 +28,7 @@ use crate::App;
 use crate::graph::extraction_runs::extraction_statuses;
 use crate::turns::attachments::attached_pdf_name;
 
-/// The extraction_running refusal for the agent.
+/// The extraction_running refusal for the agent, and for the learner who moves the file to the Trash.
 pub(crate) const AGENT_FILE_READING_REFUSAL: &str = "This file is still being turned into facts. Try again once that is done.";
 
 /// The notes-source id a space file's facts are born under: unique per space + file, so the same
@@ -148,7 +149,8 @@ pub(crate) fn write_agent_file(app: &Arc<App>, space_id: &str, name: &str, bytes
 	let same = record.as_ref().and_then(|r| file_named(r, name)).cloned();
 	let written = match same {
 		Some(file) if is_teachers_copy(&file) => replace_copied_file(app, space_id, file["id"].str_or_empty(), bytes, kind).map(|f| (f, true)),
-		Some(_) => return Err(format!("This space already has a file named {name} that this tool can't replace. Pick another name, or ask the learner to remove the old one.")),
+		Some(file) if file["origin"].str_or_empty() == "linked" => return Err(format!("{name} is a file in the learner's linked folder, which this tool can't replace. Pick another name.")),
+		Some(_) => return Err(format!("This space already has a file named {name} that this tool can't replace. Pick another name, or ask the learner to pick Move to Trash in the menu on the old file's row in the sidebar.")),
 		None => add_file(app, space_id, name, bytes, Some(kind), true, false).map(|f| (f, false)),
 	};
 	written.map_err(|failure| failure.error)
@@ -336,25 +338,44 @@ pub(crate) fn retry_file(app: &Arc<App>, space_id: &str, file_id: &str) -> Space
 	Ok(())
 }
 
-/// Removes a file and its facts, and a PDF's .tex with it (the two are one item). A copied file's
-/// copy is deleted; a linked file is refused (it would come back on the next scan).
-#[cfg(test)]
-fn remove_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome<()> {
-	let record = app.stores.spaces.get_space(space_id);
-	let Some((record, file)) = record.and_then(|r| file_in(&r, file_id).cloned().map(|f| (r, f))) else {
-		return fail("not_found", "No such space file");
+/// The files that go to the Trash with `file_id`: the file itself and, for one copied into the
+/// space, the other of a .tex and its PDF, since the two are one item. The .tex comes first, so it
+/// is never left without its PDF and read on its own. Empty when the space has no such file.
+pub fn trashed_together<'a>(record: &'a Json, file_id: &str) -> Vec<&'a Json> {
+	let Some(file) = file_in(record, file_id) else { return Vec::new() };
+	if file["origin"].str_or_empty() == "linked" {
+		return vec![file];
+	}
+	let pdf_id = file["pdfId"].as_str().unwrap_or(file_id);
+	let mut together: Vec<&Json> = record["files"].items().iter().filter(|f| f["id"].as_str() == Some(pdf_id) || f["pdfId"].as_str() == Some(pdf_id)).collect();
+	together.sort_by_key(|f| !f["pdfId"].truthy());
+	together
+}
+
+/// Moves a file of the space, and those `trashed_together` with it, to the computer's Trash and
+/// takes them out of the space with their facts. A copy no longer on the computer only leaves the
+/// space.
+pub fn trash_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome<()> {
+	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
+	let Some(file) = file_in(&record, file_id) else {
+		return fail("not_found", "This file is no longer in the space.");
 	};
 	if file["origin"].str_or_empty() == "linked" {
-		return fail("linked_file", "This file is in your linked folder. Remove it from the folder (or switch it to space info) instead.");
+		return trash_tree_entry(app, space_id, file["path"].str_or_empty());
 	}
-	if import_running(app, space_id, &file) {
-		return fail("extraction_running", "This file is being turned into facts. Try again when it finishes.");
+	let together = trashed_together(&record, file_id);
+	if together.iter().any(|f| import_running(app, space_id, f)) {
+		return fail("extraction_running", AGENT_FILE_READING_REFUSAL);
 	}
-	// The .tex first, so it is never left without its PDF and read on its own. Pairs are one to one.
-	if let Some(source) = record["files"].items().iter().find(|f| f["pdfId"].as_str() == Some(file_id)) {
-		drop_file(app, &record, source, true);
+	for file in together {
+		// A place that cannot be read counts as there, so the move to the Trash says what is wrong.
+		if let Some(copy) = space_file_path(app, &record, file).filter(|copy| Path::new(copy).try_exists().unwrap_or(true)) {
+			move_to_trash(Path::new(&copy), file["name"].str_or_empty())?;
+		}
+		if !drop_file(app, &record, file, true) {
+			return fail("save_failed", LIST_NOT_SAVED);
+		}
 	}
-	drop_file(app, &record, &file, true);
 	Ok(())
 }
 
@@ -382,8 +403,8 @@ pub(super) fn drop_from_search(app: &Arc<App>, space_id: &str, file_id: &str) {
 
 /// The removal: facts, transcript, copy, list entry. Facts go by `source_id_for`, so an import
 /// that never saved its id leaves nothing. `listed` puts it in the Recent changes (not when a
-/// folder is unlinked).
-pub(super) fn drop_file(app: &Arc<App>, record: &Json, file: &Json, listed: bool) {
+/// folder is unlinked). False when the list could not be saved, so the entry is still in it.
+pub(super) fn drop_file(app: &Arc<App>, record: &Json, file: &Json, listed: bool) -> bool {
 	let space_id = record["id"].str_or_empty();
 	let file_id = file["id"].str_or_empty();
 	if let Err(err) = drop_source_facts(app, space_id, &source_id_for(space_id, file_id)) {
@@ -395,7 +416,7 @@ pub(super) fn drop_file(app: &Arc<App>, record: &Json, file: &Json, listed: bool
 		remove_copy_dir(app, space_id, file_id);
 	}
 	let removed = if listed { vec![json!({ "id": file_id, "name": file["name"], "at": time::iso_now() })] } else { Vec::new() };
-	mutate_files(app, space_id, |files| files.into_iter().filter(|f| f["id"].as_str() != Some(file_id)).collect(), &removed);
+	mutate_files(app, space_id, |files| files.into_iter().filter(|f| f["id"].as_str() != Some(file_id)).collect(), &removed).is_some()
 }
 
 #[cfg(test)]
@@ -481,20 +502,61 @@ mod tests {
 		assert!(app.spaces.queued.lock().contains(&format!("{id}:f1")), "the new text is never read");
 	}
 
-	#[tokio::test]
-	async fn a_tex_is_paired_with_its_pdf_and_removed_with_it() {
-		let root = scratch_dir("tex-pair");
-		let app = test_app(&root);
-		let space = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
-		let id = space["id"].as_str().unwrap().to_owned();
+	/// A space with a .tex, its PDF and a file of its own, whose copies are not on the disk.
+	fn space_with_a_tex_pair(app: &Arc<App>) -> String {
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
 		let file = |fid: &str, name: &str| json!({ "id": fid, "origin": "copied", "name": name, "path": format!("{fid}/{name}"), "kind": "study", "contentFp": "", "status": "pending", "addedAt": "2030-01-01T00:00:00.000Z" });
-		app.stores.spaces.save_files(&id, vec![file("f_tex", "HW 3.tex"), file("f_pdf", "HW 3.pdf"), file("f_notes", "Notes.md")], &[]).unwrap();
-		let saved = mutate_files(&app, &id, |files| files, &[]).unwrap();
-		assert_eq!(saved["files"][0]["pdfId"].as_str(), Some("f_pdf"));
-		remove_file(&app, &id, "f_pdf").unwrap();
-		let left = app.stores.spaces.get_space(&id).unwrap();
-		let names: Vec<&str> = left["files"].items().iter().map(|f| f["name"].str_or_empty()).collect();
-		assert_eq!(names, ["Notes.md"]);
+		app.stores.spaces.save_files(&id, vec![file("f_pdf", "HW 3.pdf"), file("f_tex", "HW 3.tex"), file("f_notes", "Notes.md")], &[]).unwrap();
+		let saved = mutate_files(app, &id, |files| files, &[]).unwrap();
+		assert_eq!(saved["files"][1]["pdfId"].as_str(), Some("f_pdf"));
+		id
+	}
+
+	fn names<'a>(files: impl IntoIterator<Item = &'a Json>) -> Vec<String> {
+		files.into_iter().map(|f| f["name"].str_or_empty().to_owned()).collect()
+	}
+
+	#[tokio::test]
+	async fn a_tex_and_its_pdf_go_to_the_trash_together_and_free_their_names() {
+		for picked in ["f_pdf", "f_tex"] {
+			let root = scratch_dir(&format!("trash-{picked}"));
+			let app = test_app(&root);
+			let id = space_with_a_tex_pair(&app);
+			let record = app.stores.spaces.get_space(&id).unwrap();
+			assert_eq!(names(trashed_together(&record, picked)), ["HW 3.tex", "HW 3.pdf"], "{picked}");
+			assert_eq!(names(trashed_together(&record, "f_notes")), ["Notes.md"]);
+
+			trash_file(&app, &id, picked).unwrap();
+			assert_eq!(names(app.stores.spaces.get_space(&id).unwrap()["files"].items()), ["Notes.md"], "{picked}");
+			assert_eq!(trash_file(&app, &id, picked).unwrap_err().code, "not_found");
+			add_copied_file(&app, &id, "HW 3.pdf", b"%PDF-1.4\nsecond").unwrap();
+		}
+	}
+
+	#[tokio::test]
+	async fn a_copied_file_goes_to_the_trash_and_is_not_deleted() {
+		let root = scratch_dir("trash-copy");
+		let app = test_app(&root);
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = add_copied_file(&app, &id, "Notes.md", b"# Sets").unwrap();
+		trash_file(&app, &id, file["id"].str_or_empty()).unwrap();
+		assert_eq!(std::fs::read(app.stores.spaces.files_dir(&id).unwrap().join("trashed-Notes.md")).unwrap(), b"# Sets");
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_file_whose_leaving_is_not_saved_is_an_error() {
+		use crate::app::test_support::set_writable;
+
+		let root = scratch_dir("trash-save-fails");
+		let app = test_app(&root);
+		let id = space_with_a_tex_pair(&app);
+		let space_dir = app.paths.spaces.join(&id);
+		set_writable(&space_dir, false);
+		let refused = trash_file(&app, &id, "f_notes");
+		set_writable(&space_dir, true);
+		assert_eq!(refused.unwrap_err().code, "save_failed");
+		assert_eq!(app.stores.spaces.get_space(&id).unwrap()["files"].items().len(), 3);
 	}
 
 	#[test]

@@ -334,6 +334,56 @@ fn open_ended_written_and_ungraded_option_questions_are_never_judged_locally() {
 }
 
 #[test]
+fn a_sent_prediction_shows_no_verdict_whatever_was_picked() {
+	let options = json!([{ "label": "2^n" }, { "label": "n!" }]);
+	let quiz = build_pending_question("q_predict", None, "quiz", &json!({ "type": "predict", "question": "Which grows faster?", "options": options, "correctAnswer": "n!" }));
+	for pick in 0..2 {
+		let (mut cx, window, frame) = open_space_chat(1440., 900., clock::now_ms(), Some(quiz.clone()));
+		click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{pick}")));
+		cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "answer"), cx)).unwrap();
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		let state = cx.update(|cx| match &frame.read(cx).lesson().read(cx).waits {
+			Waits::Asking(a) => (a.sent.is_some(), a.judged.is_some()),
+			_ => (false, false),
+		});
+		assert_eq!(state, (true, false), "choice {pick} of a prediction is judged");
+		for at in 0..2 {
+			assert!(!shows(&mut cx, window, ElementId::Name(format!("txt:lesson:choice-{at}-verdict").into())), "choice {at} of a prediction has a verdict");
+		}
+	}
+}
+
+/// A missed prediction names the right answer under its folded line and once in the opened card,
+/// with no verdict tag either way.
+#[test]
+fn a_missed_prediction_names_the_right_answer_under_its_line_at_all_four_widths() {
+	let words = |kind: &str, name: &str| ElementId::Name(format!("{kind}:lesson:answered-0-{name}").into());
+	for (width, _) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(width), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let mut record = space_chat_record(None, None);
+		let missed = AnsweredRecord { question: "How likely is the disease?".into(), given_text: Some("About 50%".into()), verdict: None, thinking: None, more: None, ..answered_choice("q_missed") };
+		record.items = vec![RecordItem::Answered(missed)];
+		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(record, false, cx)));
+		settle(&mut cx, window);
+		// The folded card cuts its lines to one, and the open card wraps them.
+		for (state, kind) in [("folded", "cut"), ("open", "txt")] {
+			cx.update_window(window, |_, window, _| {
+				let card = window.find(reg("lesson:answered-0")).bounds();
+				let (question, right) = (window.find(words(kind, "q")).bounds(), window.find(words(kind, "right")).bounds());
+				assert!(right.top() >= question.bottom() && right.bottom() <= card.bottom(), "{state} at {width}: the right answer {right:?} is not under {question:?} in {card:?}");
+			})
+			.unwrap();
+			assert!(shows(&mut cx, window, words("txt", "right-was")), "{state} at {width}: nothing says which answer is the right one");
+			assert!(!shows(&mut cx, window, words("txt", "verdict")), "{state} at {width}: a prediction has a verdict tag");
+			assert_clean(&mut cx, window, width, &format!("verdict-prediction {state} at {width}"));
+			export_shot(&mut cx, window, &format!("verdict-prediction-{state}-{width}"));
+			click_and_settle(&mut cx, window, ctl("lesson", "answered-toggle-0"));
+		}
+	}
+}
+
+#[test]
 fn a_wrong_typed_answer_says_what_the_answer_was_on_a_row_of_its_own() {
 	let (mut cx, window, frame) = open_space_chat(1440., 900., clock::now_ms(), Some(typed_question()));
 	let page = cx.update(|cx| frame.read(cx).lesson().clone());

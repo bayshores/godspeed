@@ -75,12 +75,15 @@ pub(crate) fn structure_text(name: &str, set: Vec<(String, String)>, held: impl 
 	Part::default().with(whole).text
 }
 
-/// The text of what is inside an `m:oMath` element, its character references read by `decode`.
+/// The text of what is inside an `m:oMath` element, its character references read by `decode`. One
+/// with no characters, such as an empty fraction or one whose characters were deleted, has none.
 pub(crate) fn equation_text(xml: &str, decode: impl Fn(&str) -> String) -> String {
 	let mut current = Part::default();
 	let mut outer: Vec<Part> = Vec::new();
+	let mut has_characters = false;
 	for token in TOKEN.captures_iter(xml) {
 		if let Some(text) = token.get(1) {
+			has_characters = true;
 			current.text.push_str(&decode(&text));
 		} else if let Some(name) = token.get(3) {
 			let closes = token.get(2).is_some_and(|slash| !slash.is_empty());
@@ -105,7 +108,7 @@ pub(crate) fn equation_text(xml: &str, decode: impl Fn(&str) -> String) -> Strin
 	while let Some(parent) = outer.pop() {
 		current = parent.with(current);
 	}
-	current.text
+	if has_characters { current.text } else { String::new() }
 }
 
 #[cfg(test)]

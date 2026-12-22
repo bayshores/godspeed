@@ -296,7 +296,8 @@ fn verdict_from_core(verdict: ChoiceVerdict) -> Verdict {
 }
 
 /// Builds a graded choice (`quiz`, `probe`, opener, review) or ungraded option-list
-/// (`ask_user_question`) answer payload and its local verdict.
+/// (`ask_user_question`) answer payload and its local verdict. A prediction has no verdict: the
+/// payload says whether it was right, for the teacher only.
 pub(crate) fn build_choice_answer(
 	question: &PendingQuestion,
 	picked: &[usize],
@@ -325,7 +326,7 @@ pub(crate) fn build_choice_answer(
 	};
 	let submission = ChoiceSubmission { picked, dont_know, confidence_level: sure, thinking, other };
 	let (payload, verdict) = grade_choice_answer(&spec, &submission);
-	(payload, verdict.map(verdict_from_core))
+	(payload, verdict.filter(|_| question_type != Some("predict")).map(verdict_from_core))
 }
 
 /// Builds the answer the "I don't know" key gives `question`, with a graded choice's verdict.
@@ -476,6 +477,18 @@ mod tests {
 		assert!(code.is_code());
 		assert_eq!(code.tag(), Some("Code"));
 		assert_eq!(code.code_spec().map(|s| s.language.as_ref()), Some("cpp"));
+	}
+
+	#[test]
+	fn a_prediction_has_no_verdict_and_the_teacher_is_still_told_whether_it_was_right() {
+		let quiz = build_pending_question("call_p", None, "quiz", &json!({ "type": "predict", "question": "Which is prime?", "options": [{ "label": "9" }, { "label": "11" }], "correctAnswer": "11" }));
+		let right = quiz.right_indices()[0];
+		for (picked, correct) in [(right, true), (1 - right, false)] {
+			let (payload, verdict) = build_choice_answer(&quiz, &[picked], false, None, "", None);
+			assert_eq!((verdict, &payload["correct"], &payload["questionType"]), (None, &json!(correct), &json!("predict")));
+		}
+		let (payload, verdict) = build_dont_know_answer(&quiz);
+		assert_eq!((verdict, &payload["dontKnow"]), (None, &json!(true)));
 	}
 
 	#[test]

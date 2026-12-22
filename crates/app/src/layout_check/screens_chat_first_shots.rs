@@ -259,8 +259,7 @@ pub(super) fn seed_slide_doc_and_preview(cx: &mut HeadlessAppContext, frame: &En
 				name: SLIDE_NAME.into(),
 				path: None,
 				pdf: true,
-				pages: Some(31),
-				aspect: Some(1.42),
+				aspects: Some([1.42; 31].into()),
 				version: None,
 			}];
 			cx.notify();

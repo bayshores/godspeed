@@ -6,6 +6,7 @@ mod demo;
 mod gtk_host;
 pub(crate) mod headless_probe;
 mod page_window;
+mod plugin_look;
 mod plugin_session;
 mod plugin_talk;
 mod scheme;

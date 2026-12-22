@@ -65,6 +65,8 @@ pub(crate) struct PluginTalk {
 	context: Json,
 	/// Active app look theme (`"dark"` or `"light"`), handed over in `hostContext.theme`.
 	theme: &'static str,
+	/// The app's colors, fonts and corners (`plugin_look::styles`), handed over in `hostContext.styles`.
+	styles: Json,
 	/// Serialized `context` last sent to the plugin at initialize or host-context-changed.
 	sent_context: Option<String>,
 	initialized: bool,
@@ -74,8 +76,8 @@ pub(crate) struct PluginTalk {
 }
 
 impl PluginTalk {
-	pub(crate) fn new(values: Json, context: Json, theme: &'static str) -> Self {
-		Self { values, context, theme, sent_context: None, initialized: false, handshake: Handshake::Waiting, logged: Vec::new() }
+	pub(crate) fn new(values: Json, context: Json, theme: &'static str, styles: Json) -> Self {
+		Self { values, context, theme, styles, sent_context: None, initialized: false, handshake: Handshake::Waiting, logged: Vec::new() }
 	}
 
 	/// Updates `get_context` data and returns a `ui/notifications/host-context-changed` notice
@@ -198,7 +200,7 @@ impl PluginTalk {
 					"protocolVersion": PROTOCOL_VERSION,
 					"hostInfo": { "name": "godspeed", "version": gs_base::config::VERSION },
 					"hostCapabilities": { "openLinks": {}, "serverTools": {} },
-					"hostContext": { "theme": self.theme, "displayMode": "inline", "availableDisplayModes": ["inline"], "platform": "desktop", "settings": self.values },
+					"hostContext": { "theme": self.theme, "styles": self.styles, "displayMode": "inline", "availableDisplayModes": ["inline"], "platform": "desktop", "settings": self.values },
 				}))
 			}
 			_ if !self.initialized => Err((INVALID_REQUEST, "Send ui/initialize first.".to_owned())),
@@ -225,12 +227,13 @@ mod tests {
 
 	#[test]
 	fn a_tool_call_before_the_handshake_is_refused_and_after_it_answered() {
-		let mut talk = PluginTalk::new(json!({ "loud": false }), json!({ "topic": "Bayes" }), "dark");
+		let mut talk = PluginTalk::new(json!({ "loud": false }), json!({ "topic": "Bayes" }), "dark", json!({ "variables": { "--font-sans": "Geist" } }));
 		let early = talk.answer(&request(1, "tools/call", json!({ "name": "get_context" }))).unwrap();
 		assert_eq!(early["error"]["code"].as_f64(), Some(-32600.));
 		let init = talk.answer(&request(2, "ui/initialize", json!({}))).unwrap();
 		assert_eq!(init["result"]["hostContext"]["theme"].as_str(), Some("dark"));
 		assert_eq!(init["result"]["hostContext"]["settings"]["loud"], json!(false));
+		assert_eq!(init["result"]["hostContext"]["styles"]["variables"]["--font-sans"].as_str(), Some("Geist"));
 		assert_eq!(talk.answer(&json!({ "jsonrpc": "2.0", "method": "ui/notifications/initialized" })), None);
 		assert_eq!(talk.handshake, Handshake::Ready);
 		let context = talk.answer(&request(3, "tools/call", json!({ "name": "get_context" }))).unwrap();
@@ -239,14 +242,14 @@ mod tests {
 
 	#[test]
 	fn initialize_reports_light_theme_when_app_is_in_light_mode() {
-		let mut talk = PluginTalk::new(json!({}), json!({}), "light");
+		let mut talk = PluginTalk::new(json!({}), json!({}), "light", json!({}));
 		let init = talk.answer(&request(1, "ui/initialize", json!({}))).unwrap();
 		assert_eq!(init["result"]["hostContext"]["theme"].as_str(), Some("light"));
 	}
 
 	#[test]
 	fn other_tools_and_methods_and_foreign_messages_are_refused() {
-		let mut talk = PluginTalk::new(json!({}), json!({}), "dark");
+		let mut talk = PluginTalk::new(json!({}), json!({}), "dark", json!({}));
 		talk.answer(&request(1, "ui/initialize", json!({})));
 		let storage = talk.answer(&request(2, "tools/call", json!({ "name": "storage_get" }))).unwrap();
 		assert_eq!(storage["error"]["code"].as_f64(), Some(-32602.));
@@ -260,7 +263,7 @@ mod tests {
 
 	#[test]
 	fn context_refresh_and_host_call_permissions_enforce_manifest_uses() {
-		let mut talk = PluginTalk::new(json!({}), json!({ "space": { "id": "spc_1", "name": "Prob" }, "topic": "Bayes" }), "dark");
+		let mut talk = PluginTalk::new(json!({}), json!({ "space": { "id": "spc_1", "name": "Prob" }, "topic": "Bayes" }), "dark", json!({}));
 		talk.answer(&request(1, "ui/initialize", json!({})));
 		talk.answer(&json!({ "jsonrpc": "2.0", "method": "ui/notifications/initialized" }));
 		assert_eq!(talk.set_context(json!({ "space": { "id": "spc_1", "name": "Prob" }, "topic": "Bayes" })), None);
@@ -292,7 +295,7 @@ mod tests {
 
 	#[test]
 	fn logged_messages_are_capped_at_max_logged() {
-		let mut talk = PluginTalk::new(json!({}), json!({}), "dark");
+		let mut talk = PluginTalk::new(json!({}), json!({}), "dark", json!({}));
 		for i in 0..300 {
 			talk.answer(&json!({ "jsonrpc": "2.0", "method": "notifications/message", "params": { "seq": i } }));
 		}

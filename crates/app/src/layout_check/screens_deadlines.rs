@@ -1,6 +1,5 @@
-//! Headless Mac layout checks for the Space Deadlines tab (Coming up, GapRow, WaitingDeadline,
-//! Done or past), the Edit deadline dialog (validation, discard prompt, segmented kind,
-//! date/time pickers, file checkboxes), and the Deadline detail page (head readiness strip,
+//! Headless Mac layout checks for the Edit deadline dialog (validation, discard prompt, segmented
+//! kind, date/time pickers, file checkboxes), and the Deadline detail page (head readiness strip,
 //! AboutSheet, HomeworkCard, CoversSheet, PathSheet ramp + Mocks + inline MockBox, Lessons card)
 //! across all four widths.
 

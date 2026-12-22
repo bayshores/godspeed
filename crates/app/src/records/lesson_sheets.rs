@@ -9,7 +9,7 @@ use std::sync::Arc;
 use gpui_kit::SharedString;
 use gs_base::tasks;
 use gs_core::messages::native_messages::{active_problem_of, user_facing_text_of};
-use gs_core::messages::role::Role;
+use gs_core::messages::role::{Role, is_custom};
 use gs_core::session::question_core::posed_statement;
 use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
@@ -272,11 +272,24 @@ pub(crate) fn extract_visual_result(msg: &Json) -> Option<VisualFigure> {
 	if msg["toolName"].as_str() != Some("visual") {
 		return None;
 	}
-	let call_id = msg["toolCallId"].str_or_empty();
+	figure_of(msg["toolCallId"].str_or_empty(), &msg["details"])
+}
+
+/// Extracts a `VisualFigure` from an older lesson, where a background job drew the figure: the
+/// `visual` tool result says only that the job was sent, and a later message brings the drawing.
+pub(crate) fn extract_visual_steer(msg: &Json) -> Option<VisualFigure> {
 	let details = &msg["details"];
-	let svg = details["svg"].as_str()?;
+	if !is_custom(msg, "subagent-steer") || details["kind"].as_str() != Some("visual") {
+		return None;
+	}
+	figure_of(details["toolCallId"].str_or_empty(), &details["result"])
+}
+
+/// The figure `result` holds for the call `call_id`: drawn, or with why it could not be drawn.
+fn figure_of(call_id: &str, result: &Json) -> Option<VisualFigure> {
+	let svg = result["svg"].as_str()?;
 	if svg.is_empty() {
-		let notes = details["notes"].as_str().unwrap_or("The figure could not be drawn.");
+		let notes = result["notes"].as_str().unwrap_or("The figure could not be drawn.");
 		return Some(VisualFigure { tool_call_id: SharedString::from(call_id.to_owned()), svg: SharedString::default(), failed: Some(SharedString::from(notes.to_owned())) });
 	}
 	Some(drawn_figure(call_id, svg))

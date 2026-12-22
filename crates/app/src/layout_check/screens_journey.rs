@@ -276,8 +276,7 @@ fn homework_pdf_problem_shows_its_page_over_the_chat_beside_the_document_panel()
 		name: SharedString::from("Problem set 6"),
 		path: Some(SharedString::from("Problem set 6.pdf")),
 		pdf: true,
-		pages: Some(2),
-		aspect: Some(1200. / 640.),
+		aspects: Some([1200. / 640.; 2].into()),
 		version: None,
 	}];
 	let bytes: Arc<[u8]> = Arc::from(PAGE_BYTES);

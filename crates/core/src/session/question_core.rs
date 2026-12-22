@@ -85,6 +85,12 @@ pub fn normalize_quiz_type(raw: &Json) -> Option<&'static str> {
 	}
 }
 
+/// Whether a question was a prediction, which is never marked right or wrong. The saved answer says
+/// so; an older one does not, and its call's arguments do.
+pub fn is_prediction(args: &Json, details: &Json) -> bool {
+	normalize_quiz_type(if details["questionType"].is_null() { &args["type"] } else { &details["questionType"] }) == Some("predict")
+}
+
 /// Models sometimes send `options` as a JSON-encoded string. A string that parses to an array
 /// becomes that array; anything else comes back untouched so validation reports it.
 pub fn parse_options_if_string(options: Option<&Json>) -> Option<Json> {
@@ -368,7 +374,7 @@ fn explain_fields() -> Vec<(&'static str, Json)> {
 		("question", string("The single question to ask. ONE question per turn: ask, then end your turn \u{2014} the answer determines the next.")),
 		(
 			"correctAnswer",
-			string("REQUIRED. The full correct answer in your own words, reasoning included \u{2014} COMMITTED before the learner ever sees the question. The commitment is immutable: when his answer returns, grade it strictly against this text \u{2014} never revise the commitment after seeing his words, and never mark a wrong answer right to be kind. It is shown to him on submit; your next reply grades the nuance of what he wrote."),
+			string("REQUIRED. The full correct answer in your own words, reasoning included \u{2014} COMMITTED before the learner ever sees the question. The commitment is immutable: when his answer returns, grade it strictly against this text \u{2014} never revise the commitment after seeing his words, and never mark a wrong answer right to be kind. Nothing of it shows on submit: your next reply grades the nuance of what he wrote. Once he has a verdict (your grade, or that he did not know), the card he opens names it, unless he wrote the same words."),
 		),
 		("details", string(DETAILS)),
 	]
@@ -489,6 +495,23 @@ mod tests {
 		assert_eq!(normalize_quiz_type(&json!("check")), Some("check"));
 		assert_eq!(normalize_quiz_type(&json!("Predict")), None);
 		assert_eq!(normalize_quiz_type(&json!(1)), None);
+	}
+
+	#[test]
+	fn a_prediction_is_told_by_its_answer_and_else_by_its_call() {
+		let (predict, check, silent) = (json!({ "questionType": "predict" }), json!({ "questionType": "check" }), json!({ "kind": "quiz" }));
+		assert!(is_prediction(&json!({ "type": "check" }), &predict));
+		assert!(!is_prediction(&json!({ "type": "predict" }), &check));
+		assert!(is_prediction(&json!({ "type": "predict" }), &silent));
+		assert!(!is_prediction(&json!({}), &silent));
+	}
+
+	#[test]
+	fn a_free_recalls_right_answer_is_told_to_show_only_after_its_grade() {
+		let schema = explain_input_object();
+		let told = schema["properties"]["correctAnswer"]["description"].str_or_empty();
+		assert!(told.contains("Nothing of it shows on submit"), "{told}");
+		assert!(told.contains("Once he has a verdict (your grade, or that he did not know), the card he opens names it"), "{told}");
 	}
 
 	#[test]

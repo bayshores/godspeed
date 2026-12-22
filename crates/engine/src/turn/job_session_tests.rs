@@ -185,6 +185,22 @@ async fn permission_questions_go_to_approve_and_without_it_are_refused() {
 	assert_eq!(verdicts, [Some(true), Some(false)]);
 }
 
+/// Antigravity's refusal holds no words, so the learner's note goes to the job as its next turn.
+#[tokio::test]
+async fn a_note_with_a_refusal_goes_to_an_antigravity_job_as_its_next_turn() {
+	let bash = FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "latexmk sheet.tex" }) };
+	let agent = FakeAgent::new(vec![vec![bash, FakeStep::Usage(USED), text("Could not.")], vec![FakeStep::Usage(USED), text("Used the other tool.")]]);
+	// The first turn takes the only model call, and the note's turn still gets one.
+	let mut watched = job(1);
+	watched.approve = Some(Arc::new(|_| Box::pin(async { Verdict { allow: false, message: Some("use the other tool".to_owned()) } })));
+	let finished = run_once(&agent.antigravity_runtime(), Path::new("/jobs/1"), watched).await.unwrap();
+	assert_eq!((finished.text.as_str(), finished.capped), ("Used the other tool.", false));
+	let prompts: Vec<Json> = agent.sent().into_iter().filter(|m| m["method"].as_str() == Some("session/prompt")).collect();
+	assert_eq!(prompts.len(), 2);
+	let note = gs_json::stringify(&prompts[1]);
+	assert!(note.contains("use the other tool") && note.contains("write your whole final answer again"), "{note}");
+}
+
 #[tokio::test]
 async fn a_failed_turn_and_a_failing_tool_start_fail_the_job() {
 	let agent = FakeAgent::new(vec![vec![FakeStep::Fail("overloaded".to_owned())], vec![tool("note"), text("never written")]]);

@@ -497,6 +497,12 @@ impl Session {
 		matches!(self.link, Link::Codex(_))
 	}
 
+	/// Whether the words of a refusal (`Verdict::message`) reach the agent with it. Antigravity is
+	/// told only which option was picked, so godspeed sends it the learner's words as new input.
+	pub fn hears_refusals(&self) -> bool {
+		!matches!(self.link, Link::Antigravity(_))
+	}
+
 	/// Adds input to the running turn: Codex folds it into that turn (`turn/steer`). Claude Code
 	/// and Antigravity take new input only as their next turn, so godspeed sends it then.
 	pub async fn steer(&self, input: &[Part]) -> Result<(), String> {

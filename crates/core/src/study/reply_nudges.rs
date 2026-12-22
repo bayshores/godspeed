@@ -11,7 +11,7 @@ use super::progress::{answer_outcome, is_answer_data};
 use crate::messages::role::{Role, is_custom};
 use crate::messages::native_messages::is_learner_pick;
 use crate::messages::tool_calls;
-use crate::session::question_core::normalize_quiz_type;
+use crate::session::question_core::is_prediction;
 
 /// What a reply's words are sent back for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -83,7 +83,7 @@ pub fn short_reply_input(messages: &[Json]) -> Option<String> {
 		match Role::of(m) {
 			Some(Role::User) => return messages[..at].iter().any(|earlier| Role::Assistant.is(earlier)).then(id).flatten(),
 			Some(Role::Assistant) => return None,
-			Some(Role::ToolResult) if is_answer_data(&m["details"]) => return (missed(&m["details"]) && !is_prediction(messages, m)).then(id).flatten(),
+			Some(Role::ToolResult) if is_answer_data(&m["details"]) => return (missed(&m["details"]) && !to_prediction(messages, m)).then(id).flatten(),
 			Some(Role::Custom) if is_custom(m, "review") => return missed(&m["details"]["answer"]).then(id).flatten(),
 			Some(Role::Custom) if is_learner_pick(m) || is_custom(m, "keep-going") => return None,
 			_ => {}
@@ -92,12 +92,11 @@ pub fn short_reply_input(messages: &[Json]) -> Option<String> {
 	None
 }
 
-/// Whether an answer is to a prediction: its own question type, else its call's.
-fn is_prediction(messages: &[Json], answer: &Json) -> bool {
+/// Whether an answer is to a prediction, by its own question type, else its call's.
+fn to_prediction(messages: &[Json], answer: &Json) -> bool {
 	let call_id = answer["toolCallId"].as_str();
 	let call = messages.iter().filter(|m| Role::Assistant.is(m)).flat_map(tool_calls).find(|b| b["id"].as_str() == call_id);
-	let kind = if answer["details"]["questionType"].is_null() { call.map_or(&Json::Null, |b| &b["arguments"]["type"]) } else { &answer["details"]["questionType"] };
-	normalize_quiz_type(kind) == Some("predict")
+	is_prediction(call.map_or(&Json::Null, |b| &b["arguments"]), &answer["details"])
 }
 
 /// The nudges a reply's words call for.

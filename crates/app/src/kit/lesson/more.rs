@@ -287,7 +287,7 @@ pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teach
 			dialog::ask_first(&modal.open, ask, cancel, confirm, window, cx)
 		}
 		LessonDialogKind::DeleteLesson => {
-			let body: SharedString = format!("Delete \"{title}\"? This cannot be undone.").into();
+			let body: SharedString = format!("Delete \"{title}\"? Any facts it added stay in the Graph. This cannot be undone.").into();
 			let ask = AskFirst { name: "lesson-delete", title: "Delete lesson?".into(), body, action: "Delete".into(), danger: true, busy, error };
 			dialog::ask_first(&modal.open, ask, cancel, confirm, window, cx)
 		}

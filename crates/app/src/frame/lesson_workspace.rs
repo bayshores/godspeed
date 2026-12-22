@@ -153,7 +153,8 @@ fn render_space_chat(
 	last_file.update(cx, |last, _| *last = if right_room.shows() { shown_file.clone() } else { None });
 	let open_file = shown_file.as_ref().map(|(open, name)| {
 		let hovered_page = lesson_model.hovered_citation_page(Some(&open.file_id), cx);
-		quiet::space_right_file_data(progress_model, (open, name.clone()), has_active_plan, hovered_page)
+		let quoted = lesson_model.page.read(cx).panels.quoted.as_ref().and_then(|quoted| quoted.on_file(&open.file_id));
+		quiet::space_right_file_data(progress_model, (open, name.clone()), has_active_plan, (hovered_page, quoted))
 	});
 	let tab = resolve_right_tab(progress_model.right_tab, has_active_plan, open_file.is_some(), has_deadlines);
 	let pad = page_pad(room.size.width, window.viewport_size().width - room.size.width, window, cx);
@@ -393,8 +394,12 @@ mod tests {
 	}
 
 	fn open_frame(w: f32, h: f32, place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+		open_showing(sample_snapshot(), w, h, place)
+	}
+
+	fn open_showing(snapshot: Snapshot, w: f32, h: f32, place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 		let mut cx = headless::context();
-		let (window, frame) = headless::open(&mut cx, size(px(w), px(h)), |window, cx| cx.new(|cx| Frame::fixed(sample_snapshot(), window, cx)));
+		let (window, frame) = headless::open(&mut cx, size(px(w), px(h)), |window, cx| cx.new(|cx| Frame::fixed(snapshot, window, cx)));
 		cx.update(|cx| frame.update(cx, |f, cx| f.open_at(place, cx)));
 		settle(&mut cx, window);
 		(cx, window, frame)
@@ -698,6 +703,29 @@ mod tests {
 		assert!(mid > 15. && mid < RIGHT_COL_W - 15., "the right column did not glide out: {mid} wide in the middle");
 		settle(&mut cx, window);
 		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_none(), "the right column stayed with nothing left in it");
+	}
+
+	#[test]
+	fn an_interview_with_no_date_shows_in_the_right_column() {
+		let mut snapshot = sample_snapshot();
+		let extras = SpaceProgressExtras { waiting_interview: Some("Larkspur onsite".into()), ..Default::default() };
+		snapshot.progress.insert("spc_os".into(), Read::Ready(SpaceProgress::default().with_record(None, None, extras)));
+		let (mut cx, window, frame) = open_showing(snapshot, 1440., 900., Place::SavedLesson("chat_os".into()));
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |p, cx| p.apply_record(chat_record("chat_os", "Paging", Some("spc_os"), false), false, cx));
+		});
+		settle(&mut cx, window);
+		assert!(region_w(&mut cx, window, "reg:ow:lesson:right|").is_some(), "the interview did not bring the right column");
+		let card = region(&mut cx, window, "reg:progress:deadlines-card");
+		let row = region(&mut cx, window, "reg:progress:waiting-interview");
+		assert!(card.contains(&row.origin) && card.contains(&row.bottom_right()), "the interview's row is not inside its card: {row:?} in {card:?}");
+		let name = region(&mut cx, window, "txt:progress:waiting-interview-name");
+		let date = region(&mut cx, window, "txt:progress:waiting-interview-date");
+		let how = region(&mut cx, window, "txt:progress:waiting-interview-how");
+		assert!(name.right() <= date.left() && date.right() <= row.right(), "the name and its date lie over each other: {name:?} and {date:?}");
+		assert!(how.top() >= name.bottom() && how.bottom() <= row.bottom(), "how to give the date is not under the name: {how:?} and {name:?}");
+		headless::save_picture(&mut cx, window, "space-chat-waiting-interview-1440");
 	}
 
 	fn region(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str) -> Bounds<Pixels> {

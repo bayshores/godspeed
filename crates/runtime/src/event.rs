@@ -70,7 +70,8 @@ pub enum Ask {
 	Elicitation { server: String, message: String },
 }
 
-/// The learner's answer to an `Ask`. A refusal's message goes to the agent.
+/// The learner's answer to an `Ask`. A refusal's message goes to the agent with it when
+/// `Session::hears_refusals`; otherwise the learner's own words go as new input.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Verdict {
 	pub allow: bool,

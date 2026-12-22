@@ -171,6 +171,7 @@ fn prob_progress_fixture(now: i64, due_reviews: usize) -> SpaceProgress {
 			notes_is_obsidian: true,
 			vault_root: Some("/Users/learner/Vault".into()),
 			space_files: prob_files,
+			waiting_interview: None,
 		},
 	)
 }

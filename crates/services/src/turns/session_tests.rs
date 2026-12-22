@@ -274,6 +274,31 @@ async fn a_message_sent_during_the_turn_goes_to_codex_in_the_same_turn() {
 	assert_eq!(fx.messages()[steer_at + 1]["content"][0]["text"].as_str(), Some("after"));
 }
 
+/// Antigravity's answer to a permission question holds no words, so the learner's note goes to it
+/// as the next turn. The other agents hear the note with the refusal, and never twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_with_a_refusal_reaches_every_agent_once() {
+	const NOTE: &str = "use the notes in week 3";
+	let refused = |label: &'static str, runtime: fn(&FakeAgent) -> Runtime| async move {
+		let fx = lesson_on(label, None, vec![vec![bash(), text("first")], vec![text("second")]], runtime);
+		fx.say("Look at my folder").await;
+		let id = fx.approval().await;
+		assert!(answer_approval(&fx.app, &fx.chat_id, &id, false, Some(NOTE.to_owned()), None));
+		fx.settled().await;
+		fx
+	};
+	let agy = refused("session-refusal-note-agy", FakeAgent::antigravity_runtime).await;
+	assert_eq!(agy.replies(), ["first", "second"]);
+	let prompts = agy.requests("session/prompt");
+	assert_eq!(prompts.len(), 2);
+	assert!(gs_json::stringify(&prompts[1]).contains(NOTE), "{:?}", prompts[1]);
+	assert_eq!(agy.messages().iter().filter(|m| Role::User.is(m) && m["content"].as_str() == Some(NOTE)).count(), 1, "the note shows in the chat as the learner's line");
+
+	let claude = refused("session-refusal-note", FakeAgent::runtime).await;
+	assert_eq!(claude.replies(), ["first"], "no turn follows for the note");
+	assert_eq!(claude.sent("approval")[0]["message"].as_str(), Some(NOTE));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_the_agent_cannot_go_on_with_rolls_over_to_a_new_one() {
 	let fx = lesson("session-resume", None, vec![vec![text("hello")], vec![FakeStep::Fail("No conversation found".to_owned())], vec![text("again")]]);

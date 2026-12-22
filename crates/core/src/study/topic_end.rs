@@ -18,7 +18,7 @@ use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use crate::messages::tool_calls;
 use crate::session::plan::{LessonPlanState, RecordScan, stop_in};
 use crate::session::practice_outcomes::Outcome;
-use crate::session::question_core::{QUIZ_TOOL, normalize_quiz_type};
+use crate::session::question_core::{QUIZ_TOOL, is_prediction};
 
 const MINUTE_MS: f64 = time::MINUTE_MS as f64;
 /// A longer gap between lesson events counts as this long.
@@ -147,7 +147,7 @@ pub fn finished_topics(messages: &[Json]) -> Vec<(String, bool)> {
 				}
 			}
 			Some(QUIZ_TOOL) => {
-				let predict = normalize_quiz_type(if m["details"]["questionType"].is_null() { &args["type"] } else { &m["details"]["questionType"] }) == Some("predict");
+				let predict = is_prediction(args, &m["details"]);
 				match answer_outcome(&m["details"]) {
 					Some(_) if predict => {}
 					Some(outcome) => set(args["nodeId"].as_str(), (outcome == "right").then_some(true)),
@@ -155,15 +155,13 @@ pub fn finished_topics(messages: &[Json]) -> Vec<(String, bool)> {
 				}
 			}
 			Some(name) if is_open_graded_tool(name) && m["details"]["dontKnow"].truthy() => {
-				let predict = normalize_quiz_type(&args["type"]) == Some("predict");
-				if !predict {
+				if !is_prediction(args, &m["details"]) {
 					set(args["nodeId"].as_str(), None);
 				}
 			}
 			Some(GRADE_ANSWER_TOOL) => {
 				let target = m["details"]["targetCallId"].as_str().and_then(|id| calls.get(id).copied()).unwrap_or(&Json::Null);
-				let predict = normalize_quiz_type(&target["type"]) == Some("predict");
-				if !predict {
+				if !is_prediction(target, &Json::Null) {
 					let node = m["details"]["nodeId"].as_str().or_else(|| target["nodeId"].as_str());
 					let outcome = m["details"]["outcome"].as_str();
 					set(node, (outcome == Some("right")).then_some(true));

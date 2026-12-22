@@ -350,6 +350,8 @@ pub(crate) struct Shown {
 	pub(crate) total_space_chats: usize,
 	pub(crate) featured_deadline: Option<FeaturedDeadline>,
 	pub(crate) later_deadlines: Vec<LaterDeadline>,
+	/// The name of an interview the teacher has no date for yet.
+	pub(crate) waiting_interview: Option<SharedString>,
 	/// Urgent deadline badge (`"3d"`, `"today"`, `"late"`) when a deadline is due within 7 days.
 	pub(crate) urgent_deadline_badge: Option<SharedString>,
 	pub(crate) made: Vec<MadeItem>,
@@ -434,10 +436,11 @@ impl ProgressModel {
 		}
 	}
 
-	/// Whether the right side's `Deadlines` tab has something of the space's own to show: a deadline
-	/// or the teacher's question about one.
+	/// Whether the right side's `Deadlines` tab has something of the space's own to show: a deadline,
+	/// an interview with no date yet or the teacher's question about a deadline.
 	pub(crate) fn deadlines_have_something(&self) -> bool {
-		self.right_gap.is_some() || self.shown.ready().is_some_and(|shown| shown.featured_deadline.is_some() || !shown.later_deadlines.is_empty())
+		self.right_gap.is_some()
+			|| self.shown.ready().is_some_and(|shown| shown.featured_deadline.is_some() || !shown.later_deadlines.is_empty() || shown.waiting_interview.is_some())
 	}
 }
 
@@ -489,6 +492,7 @@ fn shown_space(
 		total_space_chats,
 		featured_deadline,
 		later_deadlines,
+		waiting_interview: progress.waiting_interview.clone(),
 		urgent_deadline_badge,
 		made,
 		left_files,

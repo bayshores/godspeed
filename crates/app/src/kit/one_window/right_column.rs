@@ -1,7 +1,7 @@
 //! A space's right-column `Deadlines` hug-content cards:
 //! 1. Teacher question card (`glide_open`) when a gap exists.
 //! 2. Compact hug-content `Deadlines` card: featured next-due well + `30 px` `Study` key + later
-//!    deadline rows. A deadline is added by telling the teacher.
+//!    deadline rows, and an interview with no date yet. A deadline is added by telling the teacher.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -38,6 +38,8 @@ pub(crate) struct RightColumnSpec<'a> {
 	pub(crate) gap: Option<&'a RightGapData>,
 	pub(crate) featured_deadline: Option<&'a FeaturedDeadline>,
 	pub(crate) later_deadlines: &'a [LaterDeadline],
+	/// The name of an interview the teacher has no date for yet.
+	pub(crate) waiting_interview: Option<&'a SharedString>,
 	pub(crate) frame: &'a Entity<Frame>,
 	/// True in narrow stacked layouts (`< 960 px`), keeping featured deadline row compact.
 	pub(crate) horizontal_featured: bool,
@@ -46,7 +48,7 @@ pub(crate) struct RightColumnSpec<'a> {
 /// Renders the hug-content `Deadlines` card without an outer scroll container (for plugging
 /// directly into `right_workspace_column`).
 pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let has_deadlines_card = spec.featured_deadline.is_some() || !spec.later_deadlines.is_empty();
+	let has_deadlines_card = spec.featured_deadline.is_some() || !spec.later_deadlines.is_empty() || spec.waiting_interview.is_some();
 
 	let gap_el = {
 		let card = spec
@@ -66,14 +68,13 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 		let featured = spec
 			.featured_deadline
 			.map(|dl| featured_deadline_well(spec.page, dl, spec.horizontal_featured, spec.frame, window, cx));
-		let later = (!spec.later_deadlines.is_empty()).then(|| {
-			let rows: Vec<AnyElement> = spec
-				.later_deadlines
-				.iter()
-				.map(|dl| later_deadline_row(spec.page, dl, spec.frame, window, cx))
-				.collect();
-			v_flex().w_full().gap(px(2.)).children(rows)
-		});
+		let mut rows: Vec<AnyElement> = spec
+			.later_deadlines
+			.iter()
+			.map(|dl| later_deadline_row(spec.page, dl, spec.frame, window, cx))
+			.collect();
+		rows.extend(spec.waiting_interview.map(|name| waiting_interview_row(spec.page, name, cx)));
+		let later = (!rows.is_empty()).then(|| v_flex().w_full().gap(px(2.)).children(rows));
 		let tokens = &cx.look().tokens;
 		sheet(cx)
 			.id(reg(&format!("{}:deadlines-card", spec.page)))
@@ -290,5 +291,26 @@ fn later_deadline_row(
 				.child(Words::new(dl.date_label.clone(), Role::Count, date_ink).named(page, &format!("dl-date-{}", dl.id))),
 		)
 		.on_click(go_to(frame, Place::Deadline(dl.id.clone()), window))
+		.into_any_element()
+}
+
+/// An interview with no date yet, and how to give it one. It has no page to open, so it is no key.
+fn waiting_interview_row(page: &'static str, name: &SharedString, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let head = h_flex()
+		.w_full()
+		.items_center()
+		.gap(px(10.))
+		.child(div().flex_1().min_w_0().child(Words::new(name.clone(), Role::Ui, tokens.text.one).named(page, "waiting-interview-name").wraps()))
+		.child(div().flex_none().child(Words::new("No date yet", Role::Count, tokens.text.two).named(page, "waiting-interview-date")));
+	v_flex()
+		.id(reg(&format!("{page}:waiting-interview")))
+		.w_full()
+		.px(px(6.))
+		.py(px(5.))
+		.gap(px(4.))
+		.child(head)
+		.child(Words::new("Tell your teacher the date.", Role::Ui, tokens.text.two).named(page, "waiting-interview-how").wraps())
+		.test_support()
 		.into_any_element()
 }

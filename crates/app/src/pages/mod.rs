@@ -28,6 +28,7 @@ pub(crate) mod lesson_next;
 pub(crate) mod lesson_homework;
 pub(crate) mod lesson_panels;
 mod lesson_plan;
+mod lesson_quoted;
 mod lesson_review;
 pub(crate) mod lesson_sent;
 mod lesson_stream;

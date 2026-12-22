@@ -11,7 +11,7 @@ use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLE
 use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
-use gs_core::session::question_core::{confidence_level, normalize_quiz_type};
+use gs_core::session::question_core::{confidence_level, is_prediction};
 use gs_core::session::teacher_steps::StepNames;
 use gs_core::session::tool_activity::{ToolCategory, failed_label, format_tool_call, format_tool_output, show_tool_inline};
 use gs_json::{Json, Obj};
@@ -19,7 +19,7 @@ use gs_json::{Json, Obj};
 use super::JsonExt as _;
 use super::lesson::PlanStep;
 use super::lesson_questions::{choice_options_descriptions_and_right, question_tag, right_answer_text};
-use super::lesson_sheets::{PosedProblem, VisualFigure, extract_visual_result, posed_problem};
+use super::lesson_sheets::{PosedProblem, VisualFigure, extract_visual_result, extract_visual_steer, posed_problem};
 use super::plugins_runtime::{DemoArtifact, extract_demo_steer};
 use crate::derive::learner_files::{LearnerFile, learner_said};
 use crate::derive::lesson::{Verdict, discarded_line};
@@ -35,7 +35,9 @@ pub(crate) struct AnsweredRecord {
 	pub(crate) is_code: bool,
 	pub(crate) given_text: Option<SharedString>,
 	pub(crate) dont_know: bool,
+	/// None while the answer is not graded, and on a prediction, which is never marked.
 	pub(crate) verdict: Option<Verdict>,
+	/// None until the answer is graded. With no verdict it is the right answer to a missed prediction.
 	pub(crate) right_text: Option<SharedString>,
 	pub(crate) thinking: Option<SharedString>,
 	pub(crate) more: Option<AnsweredMore>,
@@ -296,6 +298,8 @@ pub(super) fn project_items(
 					items.push(RecordItem::Thinking { id, text });
 				} else if let Some(demo) = extract_demo_steer(msg) {
 					items.push(RecordItem::Demo(demo));
+				} else if let Some(visual) = extract_visual_steer(msg) {
+					items.push(RecordItem::Visual(visual));
 				}
 			}
 		}
@@ -351,18 +355,22 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 		let chosen = labels.chain(details["other"].as_str()).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join(", ");
 		[Some(chosen.as_str()), details["code"].as_str(), details["text"].as_str()].into_iter().flatten().find(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
-	let verdict = if dont_know {
+	let outcome = if dont_know {
 		Some(Verdict::DidntKnow)
 	} else {
 		details["correct"].as_bool().map(|right| if right { Verdict::Right } else { Verdict::Wrong }).or(teacher_verdict)
 	};
-	let right_text = if is_choice {
+	let predicts = is_prediction(args, details);
+	let verdict = outcome.filter(|_| !predicts);
+	let right_text = if outcome.is_none() || (predicts && outcome == Some(Verdict::Right)) {
+		None
+	} else if is_choice {
 		right_answer_text(&choices, &right)
 	} else {
 		args["correctAnswer"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
 	let thinking = details["thinking"].trimmed_shared().or_else(|| details["note"].trimmed_shared());
-	let more = verdict.filter(|_| normalize_quiz_type(&args["type"]) != Some("predict")).map(|_| {
+	let more = verdict.map(|_| {
 		let sure = if dont_know { None } else { details["confidence"].as_f64() };
 		let kind = question_tag(tool_name, None);
 		let picked: Vec<&str> = details["answers"].items().iter().filter_map(|a| a["label"].as_str()).collect();
@@ -466,6 +474,26 @@ mod tests {
 	}
 
 	#[test]
+	fn a_prediction_has_no_verdict_and_names_the_right_answer_only_when_missed() {
+		let quiz = json!({ "type": "predict", "question": "Which is prime?", "options": [{ "label": "9", "value": "a" }, { "label": "11", "value": "b" }], "correctAnswer": "b" });
+		let shown = |tool: &str, args: &Json, details: Json, grade: Option<Verdict>| {
+			let card = project_answered("q1", tool, args, &details, grade);
+			(card.verdict, card.right_text.map(|text| text.to_string()))
+		};
+		assert_eq!(shown("quiz", &quiz, json!({ "answers": [{ "label": "11" }], "correct": true }), None), (None, None));
+		let named = (None, Some("11".to_owned()));
+		assert_eq!(shown("quiz", &quiz, json!({ "answers": [{ "label": "9" }], "correct": false }), None), named);
+		assert_eq!(shown("quiz", &quiz, json!({ "dontKnow": true, "correct": false }), None), named);
+		assert_eq!(shown("quiz", &quiz, json!({ "dismissed": true }), None), (Some(Verdict::Skipped), None));
+
+		let written = |kind: &str| json!({ "type": kind, "question": "Why?", "correctAnswer": "It halves." });
+		let said = json!({ "text": "Not sure" });
+		assert_eq!(shown("explain", &written("check"), said.clone(), None), (None, None), "an answer not graded yet gives nothing away");
+		assert_eq!(shown("explain", &written("check"), said.clone(), Some(Verdict::Wrong)), (Some(Verdict::Wrong), Some("It halves.".to_owned())));
+		assert_eq!(shown("explain", &written("predict"), said, Some(Verdict::Wrong)), (None, Some("It halves.".to_owned())));
+	}
+
+	#[test]
 	fn a_turn_that_only_poses_a_problem_has_spoken() {
 		let chat = json!({
 			"id": "chat_pose",
@@ -496,7 +524,7 @@ mod tests {
 		let record = project_chat(&chat);
 		assert_eq!(record.items[..2], [RecordItem::UpNext("Factorials".into()), RecordItem::Lead("Next, factorials.".into())]);
 		let Some(RecordItem::Answered(answered)) = record.items.get(2) else { panic!("the opener's answer is a row: {:?}", record.items) };
-		assert_eq!((answered.verdict, answered.given_text.as_deref(), answered.right_text.as_deref()), (Some(Verdict::Wrong), Some("2^n"), Some("n!")));
+		assert_eq!((answered.verdict, answered.given_text.as_deref(), answered.right_text.as_deref()), (None, Some("2^n"), Some("n!")), "a missed prediction names the answer and is not marked");
 		assert!(record.pending.is_none(), "an answered opener waits no more");
 	}
 
@@ -518,6 +546,26 @@ mod tests {
 		assert!(matches!(&record.items[0], RecordItem::Answered(a) if a.thinking.as_deref() == Some("Checked base rate.")));
 		assert!(matches!(&record.items[1], RecordItem::Answered(a) if a.thinking.as_deref() == Some("Legacy note field.")));
 		assert!(matches!(&record.items[2], RecordItem::Thinking { id, text } if id.as_ref() == "pt_1" && text.as_ref() == "Try splitting by cases."));
+	}
+
+	/// An older lesson's figures came in messages of their own, after the `visual` call's result.
+	#[test]
+	fn an_older_lessons_figures_show_where_they_came() {
+		let sent = |id: &str| json!({ "role": "toolResult", "toolCallId": id, "toolName": "visual", "isError": false, "content": [], "details": "Dispatched. The figure arrives as a new message when ready." });
+		let came = |id: &str, result: Json| json!({ "role": "custom", "customType": "subagent-steer", "content": "", "details": { "jobId": "job_1", "kind": "visual", "toolCallId": id, "result": result } });
+		let call = |id: &str| json!({ "type": "toolCall", "id": id, "name": "visual", "arguments": { "brief": "A number line" } });
+		let svg = "<svg viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>";
+		let chat = json!({ "messages": [
+			{ "role": "assistant", "content": [call("v1"), call("v2"), call("v3")] },
+			sent("v1"),
+			sent("v2"),
+			sent("v3"),
+			{ "role": "custom", "customType": "subagent-abort", "content": "", "details": { "jobId": "job_1", "kind": "visual", "toolCallId": "v1", "aborted": true } },
+			came("v2", json!({ "svg": svg, "notes": "The figure is correct." })),
+			came("v3", json!({ "svg": "", "notes": "It took too long." })),
+		] });
+		let figure = |id: &'static str, svg: &'static str, failed: Option<&'static str>| RecordItem::Visual(VisualFigure { tool_call_id: id.into(), svg: svg.into(), failed: failed.map(SharedString::from) });
+		assert_eq!(project_chat(&chat).items, [figure("v2", svg, None), figure("v3", "", Some("It took too long."))]);
 	}
 
 	#[test]

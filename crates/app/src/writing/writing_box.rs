@@ -419,7 +419,8 @@ impl WritingBox {
 		}
 	}
 
-	/// Files or images on the clipboard are attached. Text goes on to the input as usual.
+	/// Files are attached, and so is a picture that comes without words. Words go on to the input as
+	/// usual, also when a picture of them comes along, as Excel on Windows copies its cells.
 	fn paste_files(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
 		let Some(clipboard) = cx.read_from_clipboard() else { return };
 		let mut paths: Vec<PathBuf> = Vec::new();
@@ -430,6 +431,10 @@ impl WritingBox {
 				ClipboardEntry::Image(image) => images.push(image.clone()),
 				ClipboardEntry::String(_) => {}
 			}
+		}
+		let has_words = clipboard.entries().iter().any(|entry| matches!(entry, ClipboardEntry::String(words) if !words.text.trim().is_empty()));
+		if paths.is_empty() && has_words {
+			return;
 		}
 		if !paths.is_empty() || !images.is_empty() {
 			cx.stop_propagation();
@@ -514,7 +519,7 @@ impl Render for WritingBox {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
 	use gpui_kit::test::TestWindowExt as _;
-	use gpui_kit::{AnyWindowHandle, ClipboardItem, ExternalPaths, FileDropEvent, HeadlessAppContext, PlatformInput, size};
+	use gpui_kit::{AnyWindowHandle, ClipboardItem, ExternalPaths, FileDropEvent, HeadlessAppContext, Image, ImageFormat, PlatformInput, size};
 	use gs_base::ids;
 
 	use super::*;
@@ -626,6 +631,37 @@ mod tests {
 		});
 		assert_eq!(names, ["notes.pdf"]);
 		assert_eq!(value, "typed");
+		if let Some(parent) = file.parent() {
+			let _ = std::fs::remove_dir_all(parent);
+		}
+	}
+
+	/// Windows hands over every form of a copy: Excel's cells as words and as a picture of them.
+	#[test]
+	fn a_picture_is_pasted_only_when_no_words_come_with_it() {
+		let picture = || ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, b"\x89PNG\r\n\x1a\n".to_vec()));
+		let words = |text: &str| ClipboardEntry::from(text.to_owned());
+		let file = temp_file("notes.pdf", b"%PDF-1.4\n");
+		let files = ClipboardEntry::ExternalPaths(ExternalPaths(vec![file.clone()].into()));
+		let cases = [
+			(vec![words("a b"), picture()], vec![], "a b"),
+			(vec![picture()], vec!["pasted-1.png"], ""),
+			(vec![words(" \r\n"), picture()], vec!["pasted-1.png"], ""),
+			(vec![files, words("notes.pdf")], vec!["notes.pdf"], ""),
+		];
+		for (entries, attached, typed) in cases {
+			let mut cx = headless::context();
+			let (window, writing) = open(&mut cx);
+			cx.update(|cx| cx.write_to_clipboard(ClipboardItem { entries }));
+			cx.update_window(window, |_, window, cx| window.press("cmd-v", cx)).unwrap();
+			cx.run_until_parked();
+			let (names, value) = cx.update(|cx| {
+				let writing = writing.read(cx);
+				(writing.tray.files().iter().map(|f| f.attachment.name.clone()).collect::<Vec<_>>(), writing.text(cx).to_string())
+			});
+			assert_eq!(names, attached);
+			assert_eq!(value, typed);
+		}
 		if let Some(parent) = file.parent() {
 			let _ = std::fs::remove_dir_all(parent);
 		}

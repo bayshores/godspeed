@@ -14,7 +14,7 @@ use gs_json::{Json, Obj};
 
 use crate::messages::role::{Role, is_custom};
 use super::code_question::fenced_code;
-use super::question_core::posed_statement;
+use super::question_core::{is_prediction, posed_statement};
 use gs_json::js_text::{js_string, or_empty};
 use crate::contracts::chat::TOPIC_DONE_TOOL;
 use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, SEND_TO_USER_TOOL, failed_output_call_ids, user_facing_text_of};
@@ -65,20 +65,30 @@ fn text_thinking_line(details: &Json) -> Option<String> {
 	thinking_of(details).as_str().filter(|t| !t.is_empty()).map(|t| format!("*(their thinking: {t})*"))
 }
 
-/// How the learner answered a quiz: skipped, did not know, right or wrong, or in their own words,
-/// then their thinking.
-fn quiz_answer_lines(details: &Json) -> Vec<String> {
+/// What the learner picked: the chosen options' labels, then their own option's words.
+fn chosen_labels(details: &Json) -> Vec<String> {
+	let labels = details["answers"].items().iter().map(|a| or_empty(a.get("label")));
+	labels.chain(trimmed(&details["other"]).map(str::to_owned)).collect()
+}
+
+/// How the learner answered the quiz posed with `args`: skipped, did not know, right or wrong, or
+/// in their own words, then their thinking. A prediction says only what they chose: it is not marked.
+fn quiz_answer_lines(args: &Json, details: &Json) -> Vec<String> {
 	let mut lines = Vec::new();
+	let (predicts, chosen) = (is_prediction(args, details), chosen_labels(details));
+	let correct = if predicts { None } else { details["correct"].as_bool() };
 	if details["dismissed"] == Json::Bool(true) {
 		lines.push("The learner skipped this check.".to_owned());
 	} else if details["dontKnow"] == Json::Bool(true) {
 		lines.push("The learner did not know.".to_owned());
-	} else if details["correct"] == Json::Bool(true) {
+	} else if correct == Some(true) {
 		lines.push("The learner answered correctly.".to_owned());
-	} else if details["correct"] == Json::Bool(false) {
+	} else if correct == Some(false) {
 		lines.push("The learner answered incorrectly.".to_owned());
 	} else if let Some(text) = trimmed(&details["text"]) {
 		lines.push(format!("The learner answered in their own words: {text}"));
+	} else if predicts && !chosen.is_empty() {
+		lines.push(format!("The learner chose: {}", chosen.join(", ")));
 	}
 	lines.extend(text_thinking_line(details));
 	lines
@@ -91,10 +101,10 @@ fn opener_blocks(opener: &Json) -> Vec<String> {
 	blocks
 }
 
-/// The learner's answer to an opener (a null answer is a skip), in the quiz's words.
-fn opener_answer_block(details: &Json) -> Option<String> {
+/// The learner's answer to an opener's quiz (a null answer is a skip), in the quiz's words.
+fn opener_answer_block(quiz: &Json, details: &Json) -> Option<String> {
 	let answer = &details["answer"];
-	let lines = if answer.is_null() { vec!["The learner skipped this check.".to_owned()] } else { quiz_answer_lines(answer) };
+	let lines = if answer.is_null() { vec!["The learner skipped this check.".to_owned()] } else { quiz_answer_lines(quiz, answer) };
 	(!lines.is_empty()).then(|| format!("### Learner\n\n{}", lines.join("\n\n")))
 }
 
@@ -115,7 +125,7 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static st
 		};
 		let question = if details["questionText"].as_str().is_some_and(|q| !q.is_empty()) { &details["questionText"] } else { &Json::Null };
 		let mut body = vec![question_line(question)];
-		body.extend(quiz_answer_lines(details));
+		body.extend(quiz_answer_lines(call_args, details));
 		return Some((heading, body));
 	}
 
@@ -158,8 +168,7 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static st
 	if tool == Some("ask_user_question") {
 		let question = if details["questionText"].as_str().is_some_and(|q| !q.is_empty()) { &details["questionText"] } else { &Json::Null };
 		let mut body = vec![question_line(question)];
-		let mut chosen: Vec<String> = details["answers"].items().iter().map(|a| or_empty(a.get("label"))).collect();
-		chosen.extend(trimmed(&details["other"]).map(str::to_owned));
+		let chosen = chosen_labels(details);
 		if let Some(text) = trimmed(&details["text"]) {
 			body.push(format!("The learner answered: {text}"));
 		} else if !chosen.is_empty() {
@@ -203,8 +212,9 @@ fn message_markdown(message: &Json, ctx: &MarkdownContext) -> Option<String> {
 			}
 		}
 		// Only answers to a shown opener; any other is refused when sent.
-		Some(Role::Custom) if is_custom(message, "opener-answer") && message["details"]["topicDoneCallId"].as_str().is_some_and(|id| ctx.openers.contains_key(id)) => {
-			parts.extend(opener_answer_block(&message["details"]));
+		Some(Role::Custom) if is_custom(message, "opener-answer") => {
+			let opener = message["details"]["topicDoneCallId"].as_str().and_then(|id| ctx.openers.get(id));
+			parts.extend(opener.and_then(|opener| opener_answer_block(&opener["quiz"], &message["details"])));
 		}
 		_ => {}
 	}
@@ -298,7 +308,7 @@ mod tests {
 		let note = custom("app-note", "[Resumed] He came back to this session after a stop.", json!({}));
 		let text = session_markdown(&[opener_stored(), vec![kept.clone(), note, answered]].concat(), None);
 		assert!(
-			text.ends_with("### Concluded\n\n**Solved.** Right.\n\n### Teacher\n\nNow split the data.\n\n### Quiz\n\n**Q:** How much can the score move?\n\n### Learner\n\nThe learner answered correctly.\n\n*(their thinking: small folds)*"),
+			text.ends_with("### Concluded\n\n**Solved.** Right.\n\n### Teacher\n\nNow split the data.\n\n### Quiz\n\n**Q:** How much can the score move?\n\n### Learner\n\nThe learner chose: A lot\n\n*(their thinking: small folds)*"),
 			"{text}"
 		);
 		let skipped = custom("opener-answer", "[Opener] Cross-validation: he skipped it.", json!({ "topicDoneCallId": "t1", "answer": null }));
@@ -315,6 +325,17 @@ mod tests {
 			result("topic_done", "t", json!({})),
 		];
 		assert_eq!(session_markdown(&messages, None), "### Quiz\n\n**Q:** Why?\n\nThe learner answered in their own words: It bends\n\n*(their thinking: waves)*");
+	}
+
+	#[test]
+	fn a_prediction_says_what_the_learner_chose_and_never_right_or_wrong() {
+		let call = |id: &str, kind: &str| assistant(json!([{ "type": "toolCall", "id": id, "name": "quiz", "arguments": { "type": kind } }]));
+		let missed = json!({ "questionText": "Which grows faster?", "answers": [{ "index": 1, "label": "2^n" }], "correct": false });
+		let messages = [call("p", "predict"), result("quiz", "p", missed.clone()), call("c", "check"), result("quiz", "c", missed)];
+		assert_eq!(
+			session_markdown(&messages, None),
+			"### Quiz\n\n**Q:** Which grows faster?\n\nThe learner chose: 2^n\n\n### Quiz\n\n**Q:** Which grows faster?\n\nThe learner answered incorrectly."
+		);
 	}
 
 	#[test]

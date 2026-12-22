@@ -84,8 +84,8 @@ pub fn stays_with_deadline(app: &App, record: &Json) -> bool {
 /// lesson's assignment file, or every file of a lesson on files still in its space. Each is `{ id,
 /// name, path, pdf }`, `name` as lessons show it and `path` null when its folder is gone; a PDF
 /// that can be read has `version`, another one once it is written over, and one that opens also
-/// `pages` and `aspect`, its first page's width over its height. `listFileId` is the file the
-/// problem list is printed in, null once it has left the space. Empty for any other lesson.
+/// `aspects`, each page's width over its height. `listFileId` is the file the problem list is
+/// printed in, null once it has left the space. Empty for any other lesson.
 pub async fn documents_view(app: &App, record: &Json) -> Json {
 	let empty = json!({ "documents": [], "listFileId": null });
 	let Some((space_id, of)) = list_of(record) else { return empty };
@@ -104,14 +104,14 @@ pub async fn documents_view(app: &App, record: &Json) -> Json {
 			// Read before the pages, so a write in between shows as another version at the next read.
 			// A file with no version is not there to open either, and that failure is logged below.
 			let version = stat_sig(Path::new(path)).ok();
+			let aspects = page_aspects(app, path, version.as_deref()).await;
 			if let (Some(version), Some(o)) = (version, document.as_obj_mut()) {
 				o.insert("version", version);
 			}
-			match app.pdf.pdf_shape(Path::new(path)).await {
-				Ok(shape) => {
+			match aspects {
+				Ok(aspects) => {
 					if let Some(o) = document.as_obj_mut() {
-						o.insert("pages", shape.page_count);
-						o.insert("aspect", shape.aspect);
+						o.insert("aspects", Json::Arr(aspects.iter().copied().map(Json::from).collect()));
 					}
 				}
 				// The panel says it could not load this file; the reason is kept here.
@@ -121,6 +121,38 @@ pub async fn documents_view(app: &App, record: &Json) -> Json {
 		documents.push(document);
 	}
 	json!({ "documents": documents, "listFileId": of.file(&space).map_or(Json::Null, |f| f["id"].clone()) })
+}
+
+/// A PDF's page shapes and the file's `version` they were read from.
+pub(super) struct PageShapes {
+	version: String,
+	aspects: Arc<[f64]>,
+}
+
+/// Each page's width over its height in the PDF at `path`. The lesson asks often and a long book has
+/// many pages to open, so they are read again only once the file has another `version`.
+async fn page_aspects(app: &App, path: &str, version: Option<&str>) -> Result<Arc<[f64]>, String> {
+	let held = app.turns.page_shapes.lock().get(path).filter(|held| Some(held.version.as_str()) == version).map(|held| held.aspects.clone());
+	if let Some(aspects) = held {
+		return Ok(aspects);
+	}
+	let file = Path::new(path);
+	let aspects: Arc<[f64]> = match app.pdf.pdf_page_sizes(file).await {
+		Ok(sizes) if !sizes.is_empty() => sizes.iter().map(|(width, height)| width / height).collect(),
+		// One page that can't be read fails them all, so every page takes the first one's shape and
+		// the other pages can still be read.
+		sizes => {
+			let shape = app.pdf.pdf_shape(file).await?;
+			if let Err(err) = sizes {
+				eprintln!("[lesson documents] couldn't read every page's size in {path}: {err}");
+			}
+			std::iter::repeat_n(shape.aspect, shape.page_count as usize).collect()
+		}
+	};
+	if let Some(version) = version {
+		app.turns.page_shapes.lock().insert(path.to_owned(), PageShapes { version: version.to_owned(), aspects: aspects.clone() });
+	}
+	Ok(aspects)
 }
 
 struct SpaceProblems {
@@ -174,7 +206,7 @@ impl ProblemList for SpaceProblems {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::app::test_support::{pdfium_app, scratch_dir, test_app};
 	use crate::spaces::list_open_deadlines;
 
 	fn sheet(id: &str, name: &str) -> Json {
@@ -202,6 +234,21 @@ mod tests {
 		assert_eq!(list_open_deadlines(&app)[0]["problems"], record["files"][0]["problems"]);
 	}
 
+	/// A PDF of empty pages, each `(width, height)` in points.
+	fn blank_pdf(pages: &[(u32, u32)]) -> String {
+		let kids: Vec<String> = (0..pages.len()).map(|at| format!("{} 0 R", at + 3)).collect();
+		let mut objects = vec!["<</Type/Catalog/Pages 2 0 R>>".to_owned(), format!("<</Type/Pages/Count {}/Kids[{}]>>", pages.len(), kids.join(" "))];
+		objects.extend(pages.iter().map(|(width, height)| format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 {width} {height}]>>")));
+		let mut pdf = "%PDF-1.4\n".to_owned();
+		let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+		for (at, object) in objects.iter().enumerate() {
+			table += &format!("{:010} 00000 n \n", pdf.len());
+			pdf += &format!("{} 0 obj\n{object}\nendobj\n", at + 1);
+		}
+		let start = pdf.len();
+		pdf + &table + &format!("trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1)
+	}
+
 	#[test]
 	fn a_lesson_on_files_works_on_its_first_files_list() {
 		let root = scratch_dir("lesson-problems-files");
@@ -225,16 +272,9 @@ mod tests {
 	async fn the_document_panel_lists_the_lessons_files_with_a_pdfs_pages_and_names_the_lists_file() {
 		let root = scratch_dir("lesson-documents");
 		// The pages come from pdfium; a run without the library checks the rest.
-		let pdfium = gs_pdf::test_support::pdfium_dir();
-		let app = match pdfium.clone() {
-			Some(res) => {
-				for name in ["data", "home", "tmp"] {
-					std::fs::create_dir_all(root.join(name)).unwrap();
-				}
-				App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), res), None)
-			}
-			None => test_app(&root),
-		};
+		let with_pdfium = pdfium_app(&root);
+		let pdfium = with_pdfium.is_some();
+		let app = with_pdfium.unwrap_or_else(|| test_app(&root));
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
 		let dir = app.stores.spaces.files_dir(&space_id).unwrap();
 		std::fs::create_dir_all(&dir).unwrap();
@@ -248,13 +288,12 @@ mod tests {
 		let view = documents_view(&app, &lesson).await;
 		assert_eq!(view["listFileId"], json!("f_test"));
 		let documents = view["documents"].items();
-		let shown: Vec<_> = documents.iter().map(|d| (d["id"].str_or_empty(), d["name"].str_or_empty(), d["pdf"].as_bool(), d["pages"].as_f64())).collect();
+		let shown: Vec<_> = documents.iter().map(|d| (d["id"].str_or_empty(), d["name"].str_or_empty(), d["pdf"].as_bool(), d["aspects"].as_arr().map(Vec::len))).collect();
 		assert_eq!(
 			shown,
-			[("f_test", "Midterm 2022", Some(true), pdfium.as_ref().map(|_| 3.0)), ("f_key", "Midterm 2022 key", Some(true), None), ("f_notes", "Notes", Some(false), None)],
+			[("f_test", "Midterm 2022", Some(true), pdfium.then_some(3)), ("f_key", "Midterm 2022 key", Some(true), None), ("f_notes", "Notes", Some(false), None)],
 			"a file gone from the space is left out, and a PDF that does not open has no pages"
 		);
-		assert_eq!(documents[0]["aspect"].as_f64().is_some_and(|a| a > 0.0), pdfium.is_some());
 		assert!(documents[0]["path"].str_or_empty().ends_with("Midterm 2022.pdf"));
 
 		let deadline_id = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "HW6", "kind": "homework", "date": "2099-01-15", "assignmentFileId": "f_test" })).unwrap()["id"].str_or_empty().to_owned();
@@ -266,6 +305,30 @@ mod tests {
 		let moved = documents_view(&app, &json!({ "kind": "study", "spaceId": space_id, "fileIds": ["f_gone", "f_key"] })).await;
 		assert_eq!(moved["documents"].items().iter().map(|d| d["id"].str_or_empty()).collect::<Vec<_>>(), ["f_key"]);
 		assert_eq!(moved["listFileId"], Json::Null, "the list's file left the space: the next file is not taken for it");
+	}
+
+	#[tokio::test]
+	async fn every_page_of_a_pdf_has_its_own_shape_read_once_per_version() {
+		let root = scratch_dir("lesson-document-shapes");
+		let Some(app) = pdfium_app(&root) else { return };
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		let dir = app.stores.spaces.files_dir(&space_id).unwrap();
+		std::fs::create_dir_all(&dir).unwrap();
+		let mut file = sheet("f_slides", "Slides.pdf");
+		file.as_obj_mut().unwrap().insert("path", "Slides.pdf");
+		app.stores.spaces.save_files(&space_id, vec![file], &[]).unwrap();
+		let lesson = json!({ "kind": "study", "spaceId": space_id, "fileIds": ["f_slides"] });
+		let write = |pages: &[(u32, u32)]| crate::app::disk::write_file_atomic(&dir.join("Slides.pdf"), &blank_pdf(pages)).unwrap();
+		let shapes = async || documents_view(&app, &lesson).await["documents"][0]["aspects"].clone();
+
+		write(&[(600, 800), (960, 480)]);
+		assert_eq!(shapes().await, json!([0.75, 2.0]), "a wide page after a tall one has the tall one's shape");
+		for held in app.turns.page_shapes.lock().values_mut() {
+			held.aspects = [0.5].into();
+		}
+		assert_eq!(shapes().await, json!([0.5]), "an unchanged PDF was read again");
+		write(&[(600, 800), (960, 480), (400, 400)]);
+		assert_eq!(shapes().await, json!([0.75, 2.0, 1.0]), "a PDF written over kept its old pages");
 	}
 
 	#[tokio::test]
