@@ -8,6 +8,7 @@ use gpui_kit::{Context, Global, SharedString};
 use super::Frame;
 use crate::pages::ask::{AskPage, ask_draft_key};
 use crate::pages::lesson::LessonPage;
+use crate::pages::lesson_sent;
 use crate::writing::attachments::WaitingFiles;
 
 #[derive(Default)]
@@ -28,7 +29,8 @@ impl Frame {
 		cx.set_global(KeptFiles { chats, ask });
 	}
 
-	/// Puts the files a closed window kept into this new one's boxes.
+	/// Puts the files a closed window kept into this new one's boxes, and what was sent from it and
+	/// refused since.
 	pub(super) fn take_kept_files(&mut self, cx: &mut Context<Self>) {
 		let KeptFiles { chats, ask } = std::mem::take(cx.default_global::<KeptFiles>());
 		self.lesson.update(cx, |lesson, _| lesson.hold_files(chats));
@@ -36,5 +38,8 @@ impl Frame {
 			let saved = self.lesson_draft(&ask_draft_key());
 			self.ask_page.update(cx, |page, cx| page.put_files_back(saved, ask, cx));
 		}
+		// Later, since the drafts and the notice need this frame, which is still being made.
+		let lesson = self.lesson.clone();
+		cx.defer(move |cx| lesson_sent::give_refused(&lesson, cx));
 	}
 }

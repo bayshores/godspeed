@@ -7,12 +7,13 @@ use gs_base::clock;
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
+use gs_base::time;
 use gs_core::contracts::chat::{TALK_CHAT_ID, extracts_facts};
 use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_core::spaces::space_record::{fits_into, is_bare, is_unnamed, is_untouched};
 use gs_json::{Json, json};
 
-use super::space_card::apply_space_card;
+use super::space_card::messages_with_space_card;
 use super::files::{source_id_for};
 use super::pipeline::queue_waiting_files_of;
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
@@ -379,17 +380,16 @@ fn move_under_locks(app: &Arc<App>, chat_id: &str, target: &str) -> SpaceOutcome
 	if from == Some(target) {
 		return Ok(Moved { space, was_unsorted: false, rebuild_facts: false, saved: Ok(()) });
 	}
+	// The new card is made before anything changes: a target whose graph cannot be read refuses the
+	// move, and the lesson stays whole where it is.
+	let messages = messages_with_space_card(app, &record, &space).map_err(SpaceFailure::thrown)?;
 	// The facts go first: a lesson whose facts are gone is read again at the next start, while facts
 	// left behind in the old graph would stay there for good.
 	delete_chat_from_graph(app, from, chat_id, ChatDeleteMode::DeleteNodes).map_err(SpaceFailure::thrown)?;
-	let saved = app
-		.stores
-		.chats
-		.set_chat_space(chat_id, Some(target))
-		.and_then(|_| apply_space_card(app, chat_id, &space))
-		// A session that goes on reads only what came after the last message it saw, so it would
-		// never read the new card.
-		.and_then(|()| app.stores.chats.set_agent_session(chat_id, &Json::Null));
+	// A session that goes on reads only what came after the last message it saw, so it would never
+	// read the new card.
+	let with_space = [("messages", Json::from(messages)), ("updatedAt", Json::from(time::iso_now())), ("agentSession", Json::Null)];
+	let saved = app.stores.chats.set_chat_space(chat_id, Some(target), &with_space).map(drop);
 	// Settings only for a chat that extracts facts, as in Node: a read can save an old file anew.
 	let rebuild_facts = extracts_facts(&record) && app.stores.settings.effective_settings().is_ok_and(|s| s["graph"]["enabled"].truthy());
 	Ok(Moved { space, was_unsorted: from.is_none(), rebuild_facts, saved })
@@ -612,6 +612,37 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn a_move_whose_new_card_cannot_be_made_changes_nothing_and_works_once_it_can() {
+		use gs_store::graph::Ledger;
+
+		let root = scratch_dir("move-no-card");
+		let app = test_app(&root);
+		let space = |name: &str| app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].str_or_empty().to_owned();
+		let (algebra, sets) = (space("Algebra"), space("Sets"));
+		let chat_id = app.stores.chats.create_chat("Groups", Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		move_chat_to_space(&app, &chat_id, &algebra).await.unwrap();
+		app.stores.chats.set_agent_session(&chat_id, &json!({ "agent": "claude", "id": "ses_1", "promptHash": "h", "seen": "m_1" })).unwrap();
+		let read = json!({ "chatId": chat_id, "fp": "f", "tokens": 7, "foldedAt": "2030-01-01T00:00:00.000Z" });
+		app.stores.graphs.append(Some(&algebra), Ledger::Coverage, &read).unwrap();
+		let before = app.stores.chats.get_chat(&chat_id).unwrap();
+
+		// A folder in the ledger's place reads as an error on every system.
+		let ledger = app.paths.spaces.join(&sets).join("graph/nodes.jsonl");
+		std::fs::create_dir_all(&ledger).unwrap();
+		assert!(move_chat_to_space(&app, &chat_id, &sets).await.is_err());
+		assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap(), before, "a refused move left the chat half moved");
+		assert_eq!(app.stores.graphs.read(Some(&algebra), Ledger::Coverage).unwrap().len(), 1, "a refused move took the chat out of its graph");
+
+		std::fs::remove_dir(&ledger).unwrap();
+		move_chat_to_space(&app, &chat_id, &sets).await.unwrap();
+		let moved = app.stores.chats.get_chat(&chat_id).unwrap();
+		assert_eq!(moved["spaceId"].as_str(), Some(sets.as_str()));
+		let cards: Vec<String> = moved["messages"].items().iter().filter(|m| m["customType"].as_str() == Some("space-context")).map(gs_json::stringify).collect();
+		assert!(cards.len() == 1 && cards[0].contains("Sets"), "{cards:?}");
+		assert!(moved["agentSession"].is_null(), "the session goes on, so the teacher never reads the new card");
+	}
+
+	#[tokio::test]
 	async fn a_homework_lesson_stays_in_the_space_of_its_deadline() {
 		let root = scratch_dir("move-homework");
 		let app = test_app(&root);
@@ -632,7 +663,7 @@ mod tests {
 
 		// One that is away from its deadline, or in no space, can go to it.
 		for from in [Some(sets.as_str()), None] {
-			app.stores.chats.set_chat_space(&chat_id, from).unwrap();
+			app.stores.chats.set_chat_space(&chat_id, from, &[]).unwrap();
 			move_chat_to_space(&app, &chat_id, &algebra).await.unwrap();
 			assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap()["spaceId"].as_str(), Some(algebra.as_str()));
 		}

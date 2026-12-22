@@ -45,6 +45,12 @@ pub(crate) fn any_shown(cx: &App) -> bool {
 	sheets(cx).iter().any(|id| popup::is_shown(id, cx))
 }
 
+/// Closes every open menu and pop-up card but the sheets under their keys.
+pub(crate) fn close_others(window: &mut Window, cx: &mut App) {
+	let kept = sheets(cx).to_vec();
+	popup::close_all_but(&kept, window, cx);
+}
+
 /// The sheet `id`, `width` wide at the usual text size and wider by as much as a larger one grows its
 /// words, under `key`. `on_open` runs as it opens, before its first frame.
 pub(crate) fn sheet(

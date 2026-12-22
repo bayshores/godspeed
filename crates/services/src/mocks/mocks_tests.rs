@@ -3,6 +3,7 @@
 //! resumed, ended by End mock or by its time, graded, and removed; a paused mock is never ended
 //! by its old end time.
 
+use gs_base::events::EventKind;
 use gs_base::{clock, fsx};
 use gs_core::mocks::mock::parse_mock_code;
 use gs_runtime::fake::{FakeAgent, FakeStep};
@@ -241,6 +242,68 @@ async fn a_paused_mock_refuses_saves_and_runs_stays_paused_past_its_old_end_and_
 	settled(&app, &space_id, &mock_id).await;
 	let graded_prompt = last_asked(&agent);
 	assert!(graded_prompt.contains(" Paused 1 time, 120 minutes in total."), "{graded_prompt}");
+}
+
+/// Lets the waiting tasks run, with this thread's clock held at `at`.
+async fn wake_at(at: i64) {
+	let _held = clock::hold_on_this_thread(at);
+	// A jump of nothing has every sleep read the held time.
+	clock::advance(0);
+	for _ in 0..1000 {
+		tokio::task::yield_now().await;
+	}
+}
+
+#[tokio::test]
+async fn a_timed_mock_ends_when_its_time_runs_out_with_nobody_reading_it() {
+	let root = scratch_dir("mocks-unseen-end");
+	let app = test_app(&root);
+	let (space_id, onsite, _) = interview_space(&app);
+	let agent = stand_in(&app);
+	let mock_id = ready_mock(&app, &agent, &space_id, &onsite, Some(5)).await;
+	let saved = |app: &App| app.stores.mocks.read_mock(&space_id, &mock_id).unwrap().unwrap();
+	let ends = |app: &App| time::parse_date(saved(app)["endsAt"].str_or_empty()).unwrap();
+	change_mock(&app, &space_id, &mock_id, MockAction::Start).unwrap();
+	let first_end = ends(&app);
+	wake_at(first_end + 9_999).await;
+	assert_eq!(mock_state(&saved(&app)), MockState::Running, "the last save still has its grace");
+
+	// Paused a minute in and resumed at its old end, so it ends 4 minutes after that.
+	{
+		let _held = clock::hold_on_this_thread(first_end - 240_000);
+		change_mock(&app, &space_id, &mock_id, MockAction::Pause).unwrap();
+	}
+	{
+		let _held = clock::hold_on_this_thread(first_end);
+		change_mock(&app, &space_id, &mock_id, MockAction::Resume).unwrap();
+	}
+	let end = ends(&app);
+	assert_eq!(end, first_end + 240_000);
+	wake_at(first_end + 10_000).await;
+	assert_eq!(mock_state(&saved(&app)), MockState::Running, "its first wait ends nothing after a pause");
+
+	let mut events = app.events.subscribe();
+	wake_at(end + 10_000).await;
+	assert_eq!(saved(&app)["endedAt"], Json::from(time::iso(end)), "ended by itself, at its time");
+	let told = std::iter::from_fn(|| events.try_recv().ok()).any(|e| e.kind == EventKind::MocksChanged && e.payload["spaceId"].as_str() == Some(space_id.as_str()));
+	assert!(told, "the open pages read it again");
+}
+
+#[tokio::test]
+async fn a_mock_still_running_at_the_next_start_ends_when_its_time_runs_out() {
+	let root = scratch_dir("mocks-restart-running");
+	let before = test_app(&root);
+	let (space_id, onsite, _) = interview_space(&before);
+	let agent = stand_in(&before);
+	let mock_id = ready_mock(&before, &agent, &space_id, &onsite, Some(5)).await;
+	// Written straight to its file, so the app before the restart waits for nothing.
+	let end = clock::now_ms() + 300_000;
+	edited(&before, &space_id, &mock_id, json!({ "startedAt": ago(0), "endsAt": time::iso(end) }));
+
+	let app = test_app(&root);
+	ask_waiting_mocks(&app);
+	wake_at(end + 10_000).await;
+	assert_eq!(app.stores.mocks.read_mock(&space_id, &mock_id).unwrap().unwrap()["endedAt"], Json::from(time::iso(end)));
 }
 
 #[tokio::test]

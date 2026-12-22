@@ -1,7 +1,8 @@
 //! EPUB books to text. An EPUB is a zip: `META-INF/container.xml` names the package file, whose
 //! spine lists its sections (XHTML files) in reading order. Each section with text is headed
 //! "--- Section N ---" like PDF pages. Headings, paragraphs and list items are lines, in the
-//! book's order; scripts, styles, pictures and navigation are left out.
+//! book's order, with powers and formulas marked; scripts, styles, pictures and navigation are
+//! left out.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -10,9 +11,10 @@ use std::sync::LazyLock;
 use gs_base::encoding::decode_text;
 use gs_base::posix;
 use gs_base::re::Re;
-use gs_base::text::{from_utf8_lossy, trim, trim_end};
+use gs_base::text::from_utf8_lossy;
 
-use crate::entities::decode_entities;
+use crate::epub_lines::Lines;
+use crate::html_names::{attr, decode_html};
 use crate::ioerr::read_file;
 use crate::zipfile::Zip;
 
@@ -36,54 +38,6 @@ static ROOTFILE: LazyLock<Re> = LazyLock::new(|| Re::new(r"<(?:\w+:)?rootfile\b[
 static ITEM: LazyLock<Re> = LazyLock::new(|| Re::new(r"<(?:\w+:)?item\b[^>]*>", "g"));
 static ITEMREF: LazyLock<Re> = LazyLock::new(|| Re::new(r"<(?:\w+:)?itemref\b[^>]*>", "g"));
 static ENCRYPTION_METHOD: LazyLock<Re> = LazyLock::new(|| Re::new(r"<(?:\w+:)?EncryptionMethod\b[^>]*>", "g"));
-static ATTR: LazyLock<Re> = LazyLock::new(|| Re::new(r#"([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#, "g"));
-
-/// HTML's named characters that books use most. XML itself knows only the first five.
-fn named_entity(name: &str) -> Option<&'static str> {
-	Some(match name {
-		"amp" => "&",
-		"lt" => "<",
-		"gt" => ">",
-		"quot" => "\"",
-		"apos" => "'",
-		"nbsp" => " ",
-		"shy" => "",
-		"ndash" => "\u{2013}",
-		"mdash" => "\u{2014}",
-		"hellip" => "\u{2026}",
-		"lsquo" => "\u{2018}",
-		"rsquo" => "\u{2019}",
-		"ldquo" => "\u{201c}",
-		"rdquo" => "\u{201d}",
-		"laquo" => "\u{ab}",
-		"raquo" => "\u{bb}",
-		"copy" => "\u{a9}",
-		"reg" => "\u{ae}",
-		"trade" => "\u{2122}",
-		"deg" => "\u{b0}",
-		"times" => "\u{d7}",
-		"divide" => "\u{f7}",
-		"minus" => "\u{2212}",
-		"plusmn" => "\u{b1}",
-		"middot" => "\u{b7}",
-		"bull" => "\u{2022}",
-		"sect" => "\u{a7}",
-		"para" => "\u{b6}",
-		"euro" => "\u{20ac}",
-		"pound" => "\u{a3}",
-		_ => return None,
-	})
-}
-
-fn decode_html(text: &str) -> String {
-	decode_entities(text, named_entity)
-}
-
-/// An attribute's value in a tag, entities decoded.
-fn attr(tag: &str, name: &str) -> Option<String> {
-	let m = ATTR.captures_iter(tag).into_iter().find(|m| m.get(1).as_deref() == Some(name))?;
-	m.get(2).or_else(|| m.get(3)).map(|value| decode_html(&value))
-}
 
 /// A part's text without a byte order mark.
 fn read_text(zip: &Zip, name: &str) -> Result<Option<String>, String> {
@@ -151,46 +105,6 @@ fn spine_parts(zip: &Zip) -> Result<Vec<String>, String> {
 		.filter(|name| zip.has(name))
 		.collect();
 	if parts.is_empty() { Err(NOT_EPUB.to_owned()) } else { Ok(parts) }
-}
-
-/// One section's lines as they are read.
-#[derive(Default)]
-struct Lines {
-	lines: Vec<String>,
-	line: String,
-	pre: usize,
-}
-
-impl Lines {
-	/// Text as HTML shows it: runs of white space are one space, except inside <pre>. Control
-	/// characters (`&#0;`) are dropped.
-	fn push(&mut self, text: &str) {
-		let text: String = text.chars().filter(|c| !c.is_control() || c.is_whitespace()).collect();
-		if self.pre > 0 {
-			let mut rows = text.split('\n');
-			self.line.push_str(rows.next().unwrap_or_default());
-			for row in rows {
-				self.end_line();
-				self.line.push_str(row);
-			}
-			return;
-		}
-		for c in text.chars() {
-			if !c.is_whitespace() {
-				self.line.push(c);
-			} else if !self.line.ends_with(' ') {
-				self.line.push(' ');
-			}
-		}
-	}
-
-	fn end_line(&mut self) {
-		let line = if self.pre > 0 { trim_end(&self.line) } else { trim(&self.line) };
-		if !line.is_empty() {
-			self.lines.push(line.to_owned());
-		}
-		self.line.clear();
-	}
 }
 
 /// Where the tag that `s` starts with ends (its '>'), past quoted attribute values.
@@ -279,16 +193,17 @@ fn section_text(xhtml: &str) -> String {
 		}
 		if name == "pre" || BLOCKS.contains(&name.as_str()) {
 			out.end_line();
+		} else {
+			out.inline_tag(&name, tag);
 		}
 		if name == "pre" {
-			out.pre = if closing { out.pre.saturating_sub(1) } else { out.pre + usize::from(!empty) };
+			out.pre_tag(tag);
 		}
 	}
 	if skip.is_none() {
 		out.push(&decode_html(rest));
 	}
-	out.end_line();
-	out.lines.join("\n")
+	out.finish()
 }
 
 fn book_text(buf: Vec<u8>) -> Result<String, String> {
@@ -402,6 +317,56 @@ mod tests {
 		let package = r#"<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>"#;
 		let zip = zip_of(&[("META-INF/container.xml", CONTAINER.as_bytes()), ("OEBPS/content.opf", package.as_bytes()), ("OEBPS/a.xhtml", &le), ("OEBPS/b.xhtml", &be)]);
 		assert_eq!(book_text(zip), Ok("--- Section 1 ---\nCaf\u{e9} \u{3b1}\n\n--- Section 2 ---\nCaf\u{e9} \u{3b1}".to_owned()));
+	}
+
+	#[test]
+	fn powers_and_indexes_are_marked() {
+		assert_eq!(section_text("<p>2<sup>10</sup> and the 1<sup>st</sup> H<sub>2</sub>O, a<sub>n+1</sub>.</p>"), "2^(10) and the 1st H2O, a_(n+1).");
+		assert_eq!(section_text("<p>e<sup>x<sup>2</sup></sup> x<sup></sup>, 10 <sup> 3 </sup> m</p>"), "e^(x^(2)) x, 10 ^(3) m");
+		assert_eq!(section_text("<p>one 2<sup>10</p><p>two</p>"), "one 2^(10)\ntwo");
+	}
+
+	#[test]
+	fn a_notes_number_is_no_power() {
+		assert_eq!(section_text("<p>As she said<sup>[<a href=\"#fn1\">1</a>]</sup> and wrote<a href=\"#fn2\"><sup>2</sup></a>.</p>"), "As she said[1] and wrote2.");
+		assert_eq!(section_text("<p>He wrote<a href=\"#fn3\">\n<sup>3</sup>\n</a>so.</p>"), "He wrote3 so.");
+		assert_eq!(section_text("<p><a href=\"two.xhtml\">The 2<sup>10</sup> rule</a></p>"), "The 2^(10) rule");
+	}
+
+	/// The text of a paragraph with this formula.
+	fn formula(inside: &str) -> String {
+		section_text(&format!("<p>So <m:math>{inside}</m:math> holds.</p>"))
+	}
+
+	#[test]
+	fn formulas_keep_their_structure() {
+		assert_eq!(formula("<m:mfrac>\n <m:mn>1</m:mn>\n <m:mn>2</m:mn>\n</m:mfrac>"), "So (1)/(2) holds.");
+		assert_eq!(formula("<m:semantics><m:msup><m:mrow><m:mi>x</m:mi></m:mrow><m:mn>2</m:mn></m:msup><m:annotation>x^2</m:annotation></m:semantics>"), "So x^(2) holds.");
+		assert_eq!(formula("<m:msup><m:mrow/><m:mn>2</m:mn></m:msup><m:msubsup><m:mi>x</m:mi><m:mi>i</m:mi><m:mn>2</m:mn></m:msubsup>"), "So ^(2)x_(i)^(2) holds.");
+		assert_eq!(formula("<m:msqrt><m:mi>x</m:mi><m:mo>+</m:mo><m:mn>1</m:mn></m:msqrt><m:mroot><m:mi>x</m:mi><m:mn>3</m:mn></m:mroot>"), "So \u{221a}(x+1)\u{221a}[3](x) holds.");
+		assert_eq!(formula("<m:mfenced open=\"[\" close=\"]\" separators=\"; |\">\n<m:mi>a</m:mi>\n<m:mi>b</m:mi>\n<m:mi>c</m:mi><m:mi>d</m:mi></m:mfenced><m:mfenced><m:mi>x</m:mi><m:mi>y</m:mi></m:mfenced>"), "So [a;b|c|d](x,y) holds.");
+		assert_eq!(formula("<m:munderover><m:mo>&sum;</m:mo><m:mi>i</m:mi><m:mi>n</m:mi></m:munderover><m:mfrac linethickness=\"0\"><m:mi>n</m:mi><m:mi>k</m:mi></m:mfrac>"), "So \u{2211}_(i)^(n)(n) choose (k) holds.");
+	}
+
+	#[test]
+	fn a_formulas_table_keeps_its_rows_and_cells() {
+		let row = |cells: &[&str]| format!("<m:mtr>\n{}</m:mtr>\n", cells.iter().map(|cell| format!(" <m:mtd>{cell}</m:mtd>\n")).collect::<String>());
+		let matrix = format!("<m:mo>(</m:mo><m:mtable>\n{}{}</m:mtable><m:mo>)</m:mo>", row(&["<m:mn>1</m:mn>", "<m:mn>2</m:mn>"]), row(&["<m:mn>3</m:mn>", "<m:mn>4</m:mn>"]));
+		assert_eq!(formula(&matrix), "So (1, 2; 3, 4) holds.");
+		let steps = format!("<m:mtable>{}{}</m:mtable>", row(&["<m:mi>x</m:mi>", "<m:mo>=</m:mo><m:mn>1</m:mn>"]), row(&["", "<m:mo>=</m:mo><m:mn>2</m:mn>"]));
+		assert_eq!(formula(&steps), "So x=1; =2 holds.");
+	}
+
+	#[test]
+	fn a_damaged_formula_keeps_its_text() {
+		assert_eq!(formula("<m:msup><m:mi>x</m:mi></m:msup>"), "So x holds.");
+		assert_eq!(section_text("<p>So <math><msup><mi>x</mi><mn>2</p><p>Next</p>"), "So x^(2)\nNext");
+	}
+
+	#[test]
+	fn named_characters_are_read_and_hyphenation_points_dropped() {
+		assert_eq!(section_text("<p>caf&eacute; &alpha; &le; &rarr; &unknown;</p>"), "caf\u{e9} \u{3b1} \u{2264} \u{2192} &unknown;");
+		assert_eq!(section_text("<p>algo&#173;rithm algo\u{ad}rithm algo&shy;rithm</p>"), "algorithm algorithm algorithm");
 	}
 
 	#[test]

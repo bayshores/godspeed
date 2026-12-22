@@ -1,6 +1,6 @@
 //! Word (.docx) and PowerPoint (.pptx) files to text. Both are zip archives of XML; the text is
 //! pulled out with the same patterns the TypeScript uses (no layout, no images), and an equation
-//! as one line of text. Slides come in presentation order, headed "--- Slide N ---" like PDF pages,
+//! as one line of text, with powers and indexes marked. Slides come in presentation order, headed "--- Slide N ---" like PDF pages,
 //! with each slide's notes after it.
 
 use std::path::Path;
@@ -13,12 +13,34 @@ use gs_base::text::trim;
 use crate::entities::decode_entities;
 use crate::ioerr::read_file;
 use crate::office_math::equation_text;
+use crate::raised::{Level, RunText};
+use crate::symbol_font::symbol_char;
 use crate::zipfile::Zip;
 
 const NOT_OFFICE: &str = "This file can't be opened as a Word or PowerPoint file. Save it again as .docx, .pptx or PDF.";
 
-static WORD_RUN: LazyLock<Re> = LazyLock::new(|| Re::new(r"<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<m:oMath(?:\s[^>]*)?>([\s\S]*?)<\/m:oMath>|<w:tab\/>|<w:(?:br|cr)\b[^>]*>|<\/w:p>", "g"));
-static SLIDE_RUN: LazyLock<Re> = LazyLock::new(|| Re::new(r"<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>|<m:oMath(?:\s[^>]*)?>([\s\S]*?)<\/m:oMath>|<a:br\b[^>]*>|<\/a:p>", "g"));
+/// What Word documents and slides write the same way: an equation, and content saved in more than
+/// one form.
+const EITHER: &str = r"<m:oMath(?:\s[^>]*)?>(?<equation>[\s\S]*?)<\/m:oMath>|<(?<ends>\/?)mc:(?<form>AlternateContent|Choice|Fallback)\b(?:[^>]*[^\/>])?>";
+/// A run says after its start that it stands raised or lowered. With tracked changes it also keeps
+/// the look it had before (`w:rPrChange`), which is passed over as a whole.
+static WORD_RUN: LazyLock<Re> = LazyLock::new(|| {
+	Re::new(
+		&format!(
+			r#"<w:t(?:\s[^>]*)?>(?<text>[^<]*)<\/w:t>|(?<run><w:r(?:\s[^>]*)?>)|<w:vertAlign\b[^>]*"(?:(?<raised>superscript)|(?<lowered>subscript))"[^>]*>|(?<old><w:rPrChange\b[^>]*[^\/>]>[\s\S]*?<\/w:rPrChange>)|<w:sym\b(?<symbol>[^>]*)>|(?<hyphen><w:noBreakHyphen\b[^>]*>)|{EITHER}|<w:tab\/>|<w:(?:br|cr)\b[^>]*>|<\/w:p>"#
+		),
+		"g",
+	)
+});
+/// A run on a slide says how far it is raised, below 0 when it is lowered.
+static SLIDE_RUN: LazyLock<Re> = LazyLock::new(|| {
+	Re::new(
+		&format!(
+			r#"<a:t(?:\s[^>]*)?>(?<text>[^<]*)<\/a:t>|(?<run><a:(?:r|fld)(?:\s[^>]*)?>)|<a:rPr\b[^>]*\bbaseline="(?:(?<raised>0*[1-9])|(?<lowered>-0*[1-9]))|{EITHER}|<a:br\b[^>]*>|<\/a:p>"#
+		),
+		"g",
+	)
+});
 static BLANK_BEFORE_BREAK: LazyLock<Re> = LazyLock::new(|| Re::new(r"[ \t]+\n", "g"));
 static BLANK_LINES: LazyLock<Re> = LazyLock::new(|| Re::new(r"\n{3,}", "g"));
 static RELATIONSHIP: LazyLock<Re> = LazyLock::new(|| Re::new(r"<Relationship\b[^>]*>", "g"));
@@ -59,22 +81,70 @@ fn decoded(text: &str) -> String {
 	decode_entities(text, entity_text)
 }
 
+/// Content such as a text box is saved in several forms (`mc:AlternateContent`): choices for newer
+/// programs and a fallback for old ones. Only the first form that has text is read.
+#[derive(Default)]
+struct Forms {
+	/// Each block of forms that is open, true once one of its forms gave text.
+	read: Vec<bool>,
+	/// How many forms deep we are in one that is passed over.
+	passing: usize,
+}
+
+impl Forms {
+	fn step(&mut self, form: &str, ends: bool) {
+		match (form == "AlternateContent", ends) {
+			// A form that is passed over may hold blocks of its own.
+			(true, _) if self.passing > 0 => {}
+			(true, true) => {
+				self.read.pop();
+			}
+			(true, false) => self.read.push(false),
+			(false, true) => self.passing = self.passing.saturating_sub(1),
+			(false, false) if self.passing > 0 || self.read.last() == Some(&true) => self.passing += 1,
+			(false, false) => {}
+		}
+	}
+}
+
 /// Text runs and equations in reading order: breaks and tabs keep their spacing, paragraphs end a
 /// line.
 fn xml_text(xml: &str, run: &Re) -> String {
-	let mut out = String::new();
+	let mut out = RunText::default();
+	let mut forms = Forms::default();
+	let mut level = None;
 	for m in run.captures_iter(xml) {
-		if let Some(text) = m.get(1) {
-			out.push_str(&decoded(&text));
-		} else if let Some(equation) = m.get(2) {
-			out.push_str(&equation_text(&equation, decoded));
-		} else if m.as_string().contains("tab") {
-			out.push('\t');
-		} else {
-			out.push('\n');
+		let is = |name: &str| m.name(name).is_some();
+		if let Some(form) = m.name("form") {
+			forms.step(&form, m.name("ends").as_deref() == Some("/"));
+			continue;
 		}
+		if forms.passing > 0 || is("old") {
+			continue;
+		}
+		if is("run") || is("raised") || is("lowered") {
+			level = if is("run") { None } else { Some(if is("raised") { Level::Raised } else { Level::Lowered }) };
+			continue;
+		}
+		let (level, text) = if let Some(text) = m.name("text") {
+			(level, decoded(&text))
+		} else if let Some(symbol) = m.name("symbol") {
+			(level, symbol_char(&symbol).map(String::from).unwrap_or_default())
+		} else if is("hyphen") {
+			(level, "-".to_owned())
+		} else if let Some(equation) = m.name("equation") {
+			(None, equation_text(&equation, decoded))
+		} else if m.as_string().contains("tab") {
+			(None, "\t".to_owned())
+		} else {
+			(None, "\n".to_owned())
+		};
+		if !text.trim().is_empty() {
+			forms.read.fill(true);
+		}
+		out.push(level, &text);
 	}
-	let out = BLANK_BEFORE_BREAK.replace(&out, "\n");
+	let out = BLANK_BEFORE_BREAK.replace(&out.finish(), "\n");
 	trim(&BLANK_LINES.replace(&out, "\n\n")).to_owned()
 }
 
@@ -217,6 +287,55 @@ mod tests {
 		assert_eq!(docx_text(&open(&[("word/document.xml", half)])), Ok("(a<b)/(2)\nNext".to_owned()));
 		let deck = open(&[("ppt/presentation.xml", "<p:presentation/>"), ("ppt/slides/slide1.xml", &solve("a"))]);
 		assert_eq!(pptx_text(&deck), Ok("--- Slide 1 ---\nSolve x+1=3 for x".to_owned()));
+	}
+
+	fn word(body: &str) -> String {
+		docx_text(&open(&[("word/document.xml", body)])).unwrap()
+	}
+
+	fn slide(body: &str) -> String {
+		pptx_text(&open(&[("ppt/presentation.xml", "<p:presentation/>"), ("ppt/slides/slide1.xml", body)])).unwrap().replace("--- Slide 1 ---\n", "")
+	}
+
+	#[test]
+	fn a_raised_run_reads_as_a_power() {
+		let raised = r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>10</w:t></w:r>"#;
+		assert_eq!(word(&format!("<w:p><w:r><w:t>2</w:t></w:r>{raised}<w:r><w:t> bytes</w:t></w:r></w:p>")), "2^(10) bytes");
+		let water = r#"<w:p><w:r><w:t>H</w:t></w:r><w:r w:rsidR="1"><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r><w:r><w:t>O</w:t></w:r></w:p>"#;
+		assert_eq!(word(water), "H2O");
+		let runs = r#"<a:p><a:r><a:rPr baseline="0"/><a:t>10</a:t></a:r><a:r><a:rPr lang="en" baseline="30000"/><a:t>-3</a:t></a:r><a:r><a:rPr lang="en"/><a:t> and a</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>n+1</a:t></a:r></a:p>"#;
+		assert_eq!(slide(runs), "10^(-3) and a_(n+1)");
+	}
+
+	#[test]
+	fn only_a_runs_own_look_now_raises_it() {
+		let paragraph_mark = r#"<w:p><w:pPr><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:pPr><w:r><w:t>Two</w:t></w:r></w:p>"#;
+		assert_eq!(word(paragraph_mark), "Two");
+		let was_raised = r#"<w:p><w:r><w:t>x</w:t></w:r><w:r><w:rPr><w:rPrChange w:id="1" w:author="Ada"><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:rPrChange></w:rPr><w:t>2</w:t></w:r></w:p>"#;
+		assert_eq!(word(was_raised), "x2");
+	}
+
+	/// Content saved as a new form and a fallback.
+	fn forms(choice: &str, fallback: &str) -> String {
+		format!(r#"<mc:AlternateContent><mc:Choice Requires="wps">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#)
+	}
+
+	#[test]
+	fn a_text_box_is_read_once() {
+		let boxed = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+		let page = |body: &str| format!("<w:p>{}{body}{}</w:p>", boxed("A "), boxed(" z"));
+		assert_eq!(word(&page(&forms(&boxed("Boxed"), &boxed("Boxed")))), "A Boxed z");
+		let nested = forms(&boxed("In"), &boxed("In"));
+		let outer = format!("{}{nested}", boxed("Out "));
+		assert_eq!(word(&page(&forms(&outer, &outer))), "A Out In z");
+		assert_eq!(word(&page(&forms("<w:drawing/>", &boxed("Only here")))), "A Only here z");
+		assert_eq!(slide(&forms("<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>", "<a:r><a:t>picture</a:t></a:r>")), "x");
+	}
+
+	#[test]
+	fn symbols_and_fixed_hyphens_are_read() {
+		let body = r#"<w:p><w:r><w:t xml:space="preserve">x </w:t></w:r><w:r><w:sym w:font="Symbol" w:char="F0A3"/></w:r><w:r><w:t xml:space="preserve"> 5, pages 5</w:t><w:noBreakHyphen/><w:t>3</w:t></w:r></w:p>"#;
+		assert_eq!(word(body), "x \u{2264} 5, pages 5-3");
 	}
 
 	#[test]

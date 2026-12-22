@@ -39,7 +39,7 @@ pub(crate) const MARGIN: f32 = 16.;
 /// Room above and below a notice's key, which makes the pill as tall as the corner card's title row.
 pub(crate) const PILL_PAD_Y: f32 = 6.;
 /// Room between two notices, and between the notices and the card under them.
-const GAP: f32 = 8.;
+pub(crate) const GAP: f32 = 8.;
 
 /// What a caller hands `NoticeStack::push` to raise a notice.
 pub(crate) struct NoticeSpec {

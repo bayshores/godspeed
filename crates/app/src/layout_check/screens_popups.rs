@@ -17,7 +17,7 @@ use gs_base::ids;
 use gs_json::json;
 
 use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, settle, views};
+use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, place, settle, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::dialog::{self, Card, Open};
@@ -26,6 +26,7 @@ use crate::kit::menu::{self, MenuItem};
 use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
 use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::popup;
+use crate::kit::search;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
@@ -108,6 +109,48 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	assert!(shows(&mut cx, window, reg("dialog:space-dialog")), "reopening space menu programmatically did not light Edit space");
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
+}
+
+/// A page change closes an open menu, however the page changed, and the keys go where the move
+/// sends them. A sheet under the top bar stays.
+#[test]
+fn a_page_change_closes_an_open_menu_and_keeps_an_open_sheet() {
+	let space = Place::Space { id: "spc_prob".into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), space.clone());
+	settle(&mut cx, window);
+	let menu = reg("menu:app-menu");
+	let open_menu = |cx: &mut HeadlessAppContext| {
+		click_and_settle(cx, window, ctl("nav", "app"));
+		assert!(shows(cx, window, reg("menu:app-menu")), "the app menu did not open");
+	};
+
+	open_menu(&mut cx);
+	press(&mut cx, window, "secondary-,");
+	settle(&mut cx, window);
+	assert_eq!(place(&mut cx, &frame), Place::Settings);
+	assert!(!shows(&mut cx, window, menu.clone()), "the menu stayed open over Settings");
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+	assert_eq!(place(&mut cx, &frame), space, "Esc did not reach Settings");
+
+	// A move no key asked for, as Follow's.
+	open_menu(&mut cx);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, menu.clone()), "the menu stayed open as the page changed by itself");
+
+	open_menu(&mut cx);
+	press(&mut cx, window, "secondary-n");
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, menu), "the menu stayed open over the new chat");
+	cx.update_window(window, |_, window, cx| window.input("hi", cx)).unwrap();
+	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).typed(cx)), "hi", "the closing menu took the keys from the Ask box");
+
+	assert!(cx.update_window(window, |_, window, cx| popup::open(search::SHEET, window, cx)).unwrap());
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+	settle(&mut cx, window);
+	assert!(cx.update(|cx| popup::is_open(search::SHEET, cx)), "the page change closed Search");
 }
 
 /// Menu rows are 40 pt apart with words 12 pt in, and none

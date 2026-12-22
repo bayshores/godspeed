@@ -49,7 +49,7 @@ fn is_plain_learner_message(m: &Json) -> bool {
 /// A compaction marker, a plan-ended/plan-resumed marker, or a UI-only marker (a plan block, a
 /// problem dismissal, Keep going): bookkeeping that lands between a question and the next learner
 /// message without being part of either.
-pub(super) fn is_bookkeeping(m: &Json) -> bool {
+pub(crate) fn is_bookkeeping(m: &Json) -> bool {
 	let custom_type = m["customType"].as_str();
 	Role::Custom.is(m) && (matches!(custom_type, Some("compaction" | PLAN_ENDED | PLAN_RESUMED)) || is_ui_only(custom_type))
 }

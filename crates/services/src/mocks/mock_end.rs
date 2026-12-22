@@ -1,13 +1,15 @@
 //! A mock's end (mock-end.ts), by End mock or by its time limit, and the request for its grades.
-//! A timed mock whose time ran out while nobody was looking is ended the next time it or its
-//! deadline's mocks are read, so it never shows as running, takes answers or holds back the next
-//! mock past its time. A paused mock is never ended that way: its time is not running.
+//! A timed mock is ended when its time runs out, whether or not its page is open, and one whose
+//! time ran out while godspeed was closed the next time it is read. So it never shows as running,
+//! takes answers or holds back the next mock past its time. A paused mock is never ended that way:
+//! its time is not running.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gs_agent::subagents::mock_writer::{MockRequest, grade_mock};
 use gs_base::locks::LockKey;
+use gs_base::tasks::detach;
 use gs_base::{clock, time};
 use gs_core::mocks::mock::{MockLanguage, MockState, end_mock, is_answered, mock_state, seconds_left};
 use gs_core::mocks::mock_requests::grade_request_text;
@@ -128,6 +130,24 @@ pub(crate) fn is_over(mock: &Json) -> bool {
 /// The mock, ended first when its time ran out; None once it is removed.
 pub(crate) fn end_if_over(app: &Arc<App>, space_id: &str, mock: Json) -> Result<Option<Json>, String> {
 	if is_over(&mock) { finish(app, space_id, &mock) } else { Ok(Some(mock)) }
+}
+
+/// Ends a running timed mock when its time runs out and the grace for its last save is over, from
+/// whatever page the learner is on. By then a paused, ended or removed mock has nothing to end, and
+/// a resumed one has its own wait.
+pub(crate) fn end_at_its_time(app: &Arc<App>, space_id: &str, mock: &Json) {
+	let Some(ends) = mock["endsAt"].as_str().and_then(time::parse_date) else { return };
+	// The wait can last hours, so it does not keep a closed app's stores alive.
+	let (app, space_id, mock_id) = (Arc::downgrade(app), space_id.to_owned(), mock["id"].str_or_empty().to_owned());
+	detach("mocks", async move {
+		clock::sleep_until(ends + LATE_SAVE_MS).await;
+		let Some(app) = app.upgrade() else { return };
+		let _guard = app.locks.lock(LockKey::Space(&space_id));
+		let ended = app.stores.mocks.read_mock(&space_id, &mock_id).and_then(|mock| mock.map_or(Ok(None), |mock| end_if_over(&app, &space_id, mock)));
+		if let Err(error) = ended {
+			eprintln!("[mocks] couldn't end {mock_id} at its time: {error}");
+		}
+	});
 }
 
 /// The space's mocks by number, each ended first when its time ran out.

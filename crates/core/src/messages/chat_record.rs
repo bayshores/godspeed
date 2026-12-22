@@ -4,8 +4,7 @@
 use gs_base::text;
 use gs_json::{Json, Obj};
 
-use super::lesson_markers::is_ui_only;
-use super::native_messages::{active_problem_checked, is_cut_reply, must_answer_first_checked};
+use super::native_messages::{active_problem_checked, is_bookkeeping, is_cut_reply, must_answer_first_checked};
 use super::phases::{first_phase, phase_at3_lh};
 use super::role::{Role, is_custom};
 use crate::contracts::chat::ChatKind;
@@ -122,7 +121,7 @@ pub fn summarize_chat(record: &Json) -> Option<Json> {
 	let answered = messages
 		.iter()
 		.rev()
-		.find(|m| !is_ui_only(m["customType"].as_str()))
+		.find(|m| !is_bookkeeping(m))
 		.is_some_and(|m| Role::Assistant.is(m) && !is_cut_reply(m));
 	let has_plan = has_plan(record) || has_study_context(record) || record["deadlineId"].as_str().is_some_and(|s| !s.is_empty());
 	summary.insert("messageCount", messages.len());

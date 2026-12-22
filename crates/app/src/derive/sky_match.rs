@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::SharedString;
+use gs_base::text::composed;
 
 use crate::records::graph::GraphTopicRecord;
 
@@ -40,7 +41,7 @@ const STEP_PREFIXES: &[&str] = &["step", "part", "topic", "unit", "module", "cha
 
 /// Lowercase alphanumeric words of `text` with apostrophes folded and leading `"step N"` stripped.
 fn normalize_words(text: &str) -> Vec<String> {
-	let cleaned: String = text.chars().filter(|&ch| ch != '\'' && ch != '\u{2019}').collect();
+	let cleaned: String = composed(text).chars().filter(|&ch| ch != '\'' && ch != '\u{2019}').collect();
 	let mut words: Vec<String> = cleaned
 		.split(|ch: char| !ch.is_alphanumeric())
 		.filter(|word| !word.is_empty())

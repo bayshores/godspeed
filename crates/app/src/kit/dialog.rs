@@ -83,7 +83,10 @@ impl Open {
 	pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) {
 		if self.closing.is_none() {
 			self.closing = Some(Moment::now(cx));
-			window.focus(&self.back_to, cx);
+			// One that closes by itself, as after its save, may lie under another that has the keys.
+			if self.keys.contains_focused(window, cx) {
+				window.focus(&self.back_to, cx);
+			}
 		}
 	}
 

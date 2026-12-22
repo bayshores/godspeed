@@ -82,6 +82,19 @@ fn starts(line: &str, after_quote: bool) -> Option<Kind> {
 	}
 }
 
+/// Each line of `body` with the section it starts, if any. A line in a code block starts none.
+fn lines_with_starts(body: &str) -> impl Iterator<Item = (&str, Option<Kind>)> {
+	let (mut in_code, mut after_quote) = (false, false);
+	body.split_inclusive('\n').map(move |line| {
+		let started = if in_code { None } else { starts(line, after_quote) };
+		if line.trim_start().starts_with("```") {
+			in_code = !in_code;
+		}
+		after_quote = line.starts_with('>');
+		(line, started)
+	})
+}
+
 /// A section is godspeed's only while this hash is the one it last wrote.
 pub(crate) fn hash(text: &str) -> String {
 	sha256_text(&normal(text))
@@ -90,18 +103,12 @@ pub(crate) fn hash(text: &str) -> String {
 impl Sections {
 	pub fn parse(body: &str, eol: &'static str) -> Sections {
 		let mut chunks: Vec<Chunk> = Vec::new();
-		let (mut in_code, mut after_quote) = (false, false);
-		for line in body.split_inclusive('\n') {
-			let started = if in_code { None } else { starts(line, after_quote) };
+		for (line, started) in lines_with_starts(body) {
 			match (started, chunks.last_mut()) {
 				(Some(kind), _) => chunks.push(Chunk { kind, text: line.to_owned() }),
 				(None, Some(last)) => last.text.push_str(line),
 				(None, None) => chunks.push(Chunk { kind: Kind::Other, text: line.to_owned() }),
 			}
-			if line.trim_start().starts_with("```") {
-				in_code = !in_code;
-			}
-			after_quote = line.starts_with('>');
 		}
 		let mut seen = Vec::new();
 		for chunk in &mut chunks {
@@ -194,8 +201,17 @@ pub(crate) fn recall_text(question: &str) -> String {
 	format!("> [!recall] Without looking at your notes\n{}", lines.join("\n"))
 }
 
+/// A heading or callout in the text that would start a section becomes one that does not, or the
+/// next read would end this section there and take it for the learner's own edit.
 pub(crate) fn in_short_text(text: &str) -> String {
-	format!("## In short\n{}", text.trim())
+	let text: String = lines_with_starts(text.trim())
+		.map(|(line, started)| match started {
+			None => line.to_owned(),
+			Some(_) if line.starts_with('#') => format!("#{line}"),
+			Some(_) => line.replacen("[!", "\\[!", 1),
+		})
+		.collect();
+	format!("## In short\n{text}")
 }
 
 pub(crate) fn my_words_text(words: &str) -> String {
@@ -252,6 +268,15 @@ mod tests {
 	fn headings_inside_a_code_fence_do_not_split() {
 		let s = Sections::parse("## In short\n```\n## Related\n```\n", "\n");
 		assert!(!s.has(Kind::Related));
+	}
+
+	#[test]
+	fn the_short_text_stays_one_section_and_a_plain_one_is_kept_as_it_is() {
+		let written = in_short_text("A.\n\n## Related\nB.\n\n> [!recall] C?\n> [!recall] D?\n\n```\n## In code\n```\n### Deeper");
+		assert_eq!(written, "## In short\nA.\n\n### Related\nB.\n\n> \\[!recall] C?\n> [!recall] D?\n\n```\n## In code\n```\n### Deeper");
+		assert_eq!(Sections::parse(&written, "\n").hash_of(Kind::InShort), Some(hash(&written)));
+		let plain = "A.\n\n- one\n- two\n\n> [!note] Text\n\n#tag";
+		assert_eq!(in_short_text(plain), format!("## In short\n{plain}"));
 	}
 
 	#[test]

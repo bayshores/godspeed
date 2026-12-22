@@ -351,6 +351,16 @@ mod tests {
 	}
 
 	#[test]
+	fn a_short_text_with_a_heading_is_rewritten_whole() {
+		let with_text = |text: &str| NoteData { text: Some(text.to_owned()), ..data() };
+		let first = build("tpc_9f2", &with_text("A.\n\n## Example\nB."));
+		assert!(first.text.contains("## In short\nA.\n\n### Example\nB.\n\n## My words\n"), "{}", first.text);
+		let merged = merge(&first.text, &with_text("C."), &first.written).unwrap();
+		assert!(merged.kept_sections.is_empty(), "{:?}", merged.kept_sections);
+		assert!(merged.text.contains("## In short\nC.\n\n## My words\n") && !merged.text.contains("Example"), "{}", merged.text);
+	}
+
+	#[test]
 	fn my_words_is_never_touched() {
 		let mut d = data();
 		d.words = Some("New words".to_owned());

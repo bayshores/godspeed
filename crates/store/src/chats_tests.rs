@@ -181,7 +181,7 @@ fn the_old_talk_chat_is_only_read() {
 	assert_eq!(fx.store.save_tree("chat_talk", &json!({})), kept);
 	assert_eq!(fx.store.append_turn_usage("chat_talk", &json!({ "id": "t" })), kept);
 	assert_eq!(fx.store.rename_chat("chat_talk", "Mine").map(drop), kept);
-	assert_eq!(fx.store.set_chat_space("chat_talk", Some("sp_1")).map(drop), kept);
+	assert_eq!(fx.store.set_chat_space("chat_talk", Some("sp_1"), &[]).map(drop), kept);
 	assert_eq!(fx.store.save_attachment("chat_talk", "x.pdf", b"%PDF").map(drop), kept);
 	assert_eq!(fx.store.delete_chat("chat_talk"), Ok(false));
 	assert_eq!(std::fs::read_to_string(fx.file("chat_talk")).unwrap(), text);
@@ -270,7 +270,7 @@ fn summary_marks_structured_lessons_with_has_plan_from_turn_one() {
 }
 
 #[test]
-fn a_chat_is_answered_when_its_newest_non_ui_only_message_is_a_whole_reply() {
+fn a_chat_is_answered_when_its_newest_message_that_is_no_marker_is_a_whole_reply() {
 	let fx = Fixture::new();
 	let chat = fx.store.create_chat("What is due?", Some(ChatKind::Chat.name()), None, None, &[]).unwrap();
 	let id = chat["id"].as_str().unwrap();
@@ -282,18 +282,14 @@ fn a_chat_is_answered_when_its_newest_non_ui_only_message_is_a_whole_reply() {
 		fx.store.save_messages(id, &[asked.clone(), json!({ "role": "assistant", "content": [], "stopReason": stop })]).unwrap();
 		assert_eq!(answered(), json!(whole), "{stop}");
 	}
-	// Trailing UI-only markers (such as review) do not clear answered.
-	fx.store
-		.save_messages(
-			id,
-			&[
-				asked,
-				json!({ "role": "assistant", "content": [], "stopReason": "stop" }),
-				json!({ "role": "custom", "customType": "review", "content": "", "details": {} }),
-			],
-		)
-		.unwrap();
-	assert_eq!(answered(), json!(true));
+	// A marker after the reply, such as the one a shortened chat gets, changes nothing.
+	for marker in ["review", "compaction", "plan-ended", "plan-resumed"] {
+		for (stop, whole) in [("stop", true), ("aborted", false)] {
+			let messages = [asked.clone(), json!({ "role": "assistant", "content": [], "stopReason": stop }), json!({ "role": "custom", "customType": marker, "content": "", "details": {} })];
+			fx.store.save_messages(id, &messages).unwrap();
+			assert_eq!(answered(), json!(whole), "{marker} after {stop}");
+		}
+	}
 }
 
 #[test]
@@ -319,7 +315,7 @@ fn writers_keep_updated_at_where_the_typescript_does() {
 	let fx = Fixture::new();
 	fx.seed(old("chat_a", "2026-01-02T00:00:00.000Z"));
 	fx.store.rename_chat("chat_a", "New").unwrap();
-	fx.store.set_chat_space("chat_a", Some("cls_1")).unwrap();
+	fx.store.set_chat_space("chat_a", Some("cls_1"), &[]).unwrap();
 	fx.store.set_chat_deadline("chat_a", "ddl_1").unwrap();
 	fx.store.save_tree("chat_a", &json!({ "nodes": [] })).unwrap();
 	fx.store.append_turn_usage("chat_a", &json!({ "id": "t1", "tokens": 1 })).unwrap();
@@ -333,7 +329,7 @@ fn writers_keep_updated_at_where_the_typescript_does() {
 	assert_eq!(record["deadlineId"], json!("ddl_1"));
 	assert_eq!(record["messages"].as_arr().unwrap().len(), 1);
 	assert_eq!(keys(&record), ["id", "title", "createdAt", "updatedAt", "messages", "version", "spaceId", "deadlineId", "tree", "turns"]);
-	let cleared = fx.store.set_chat_space("chat_a", None).unwrap();
+	let cleared = fx.store.set_chat_space("chat_a", None, &[]).unwrap();
 	assert!(cleared.get("spaceId").is_none());
 	fx.store.save_messages("chat_a", &[json!({ "role": "user", "content": "hi" })]).unwrap();
 	let saved = fx.store.get_chat("chat_a").unwrap();
@@ -451,7 +447,7 @@ fn list_chats_combines_lessons_and_chats_and_excludes_archived_talk() {
 	assert_eq!(fx.store.get_chat(&chat_id).unwrap()["title"], json!("Renamed chat"));
 	fx.store.rename_chat(&chat_id, "   ").unwrap();
 	assert_eq!(fx.store.get_chat(&chat_id).unwrap()["title"], json!("Untitled lesson"));
-	fx.store.set_chat_space(&chat_id, None).unwrap();
+	fx.store.set_chat_space(&chat_id, None, &[]).unwrap();
 	assert!(fx.store.get_chat(&chat_id).unwrap()["spaceId"].is_null());
 	assert_eq!(fx.store.delete_chat(&chat_id), Ok(true));
 	assert!(fx.store.get_chat(&chat_id).is_none());

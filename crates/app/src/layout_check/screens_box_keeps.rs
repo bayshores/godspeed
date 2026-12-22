@@ -5,9 +5,11 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString, px, size};
+use gs_base::clock;
 use gs_core::contracts::chat::ChatKind;
 use gs_json::json;
 use gs_services::turns::review::due_reviews_for;
@@ -15,14 +17,14 @@ use gs_services::turns::review::due_reviews_for;
 use super::lesson_fixture::PAGE_BYTES;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_moves::{go, new_space, writing};
-use super::{HEIGHT, place, settle};
+use super::{HEIGHT, open, place, settle, views};
 use crate::derive::lesson_box::BoxAction;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::ctl;
 use crate::os::menus::CloseWindow;
 use crate::pages::lesson::{Asking, Block, Failed, LessonPage, Waits};
-use crate::pages::{Place, SpacePage};
+use crate::pages::{Place, SpacePage, lesson_sent};
 use crate::records::lesson::PendingQuestion;
 use crate::records::lesson_questions::review_pending_question;
 use crate::records::send::NOT_SENT;
@@ -384,6 +386,132 @@ fn a_send_refused_after_leaving_its_chat_keeps_the_words_and_says_why() {
 			assert_eq!(cx.update(|cx| writing.read(cx).text(cx)), WORDS);
 			assert!(cx.update(|cx| writing.read(cx).has_files()), "the file did not go back in its chat's box");
 		}
+	}
+}
+
+/// A window on `chat` whose drafts are the saved ones. Nothing runs yet that waited to.
+fn open_on(cx: &mut HeadlessAppContext, app: &Arc<gs_services::App>, chat: &SharedString) -> (AnyWindowHandle, Entity<Frame>) {
+	headless::open(cx, size(px(1500.), px(HEIGHT)), |window, cx| {
+		let store = ViewStateStore::load(ViewStateStore::path_in(&app.paths.data));
+		cx.new(|cx| {
+			let mut frame = Frame::launch(app.clone(), store, false, None, window, cx);
+			frame.open_at(Place::SavedLesson(chat.clone()), cx);
+			frame
+		})
+	})
+}
+
+/// A window that has just sent `words` with a file the services refuse, before the answer lands.
+fn just_sent(cx: &mut HeadlessAppContext, app: &Arc<gs_services::App>, chat: &SharedString, words: &str) -> (AnyWindowHandle, Entity<Frame>) {
+	let (window, frame) = open_on(cx, app, chat);
+	settle(cx, window);
+	let writing = writing(cx, &frame);
+	attach(cx, window, &writing, file_in(app, "cut.jpg", b"\xff\xd8\xff\xe0 cut"));
+	cx.update(|cx| {
+		writing.update(cx, |writing, cx| writing.set_text(words.to_owned(), cx));
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.press(BoxAction::Send, cx));
+		assert_eq!(writing.read(cx).text(cx), "", "Send left the words in the box");
+	});
+	(window, frame)
+}
+
+fn close(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx)).unwrap();
+	assert!(cx.update(|cx| cx.windows().is_empty()), "the window stayed open");
+}
+
+/// A closed window is let go, whichever pages it showed. On the Mac the app runs on, and a window
+/// kept in memory would go on taking the answers meant for the next one.
+#[test]
+fn a_closed_window_is_let_go() {
+	let space: SharedString = "spc_prob".into();
+	let of_space = |page| Place::Space { id: space.clone(), page };
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), of_space(SpacePage::Progress));
+	let mock = Place::Mock { space: space.clone(), mock: "mock_11223344".into() };
+	let places = [of_space(SpacePage::Graph), Place::Graph, Place::Settings, Place::NewSpace, Place::Deadline("dl_mid".into()), mock, Place::SavedLesson("chat_bayes".into())];
+	for to in places {
+		go(&mut cx, window, &frame, to);
+	}
+	let (kept, lesson) = cx.update(|cx| (frame.downgrade(), frame.read(cx).lesson().downgrade()));
+	drop(frame);
+	close(&mut cx, window);
+	kept.assert_released();
+	lesson.assert_released();
+}
+
+/// On the Mac the app runs on with its window closed. A send refused after that is back in its
+/// chat's box, words and file, in the window open by then or else in the next one, which says why.
+/// Words typed there meanwhile stay.
+#[test]
+fn a_send_refused_after_its_window_closed_is_back_in_the_next_windows_box() {
+	const WORDS: &str = "What does this page say?";
+	const NEWER: &str = "And this one?";
+	for refused_first in [true, false] {
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let chat = new_chat(&app, &space_id, "Eigenvalues");
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (window, frame) = just_sent(&mut cx, &app, &chat, WORDS);
+		drop(frame);
+		close(&mut cx, window);
+		if refused_first {
+			let refused = (0..200).any(|_| {
+				cx.background_executor.advance_clock(Duration::from_millis(20));
+				cx.run_until_parked();
+				std::thread::sleep(Duration::from_millis(15));
+				cx.update(lesson_sent::refused_waiting) == 1
+			});
+			assert!(refused, "the refusal was lost with its window");
+		}
+
+		let (window, frame) = open_on(&mut cx, &app, &chat);
+		let writing = writing(&mut cx, &frame);
+		if !refused_first {
+			cx.update(|cx| writing.update(cx, |writing, cx| writing.set_text(NEWER.to_owned(), cx)));
+		}
+		let kept = if refused_first { WORDS.to_owned() } else { format!("{WORDS}\n\n{NEWER}") };
+		wait_until(&mut cx, window, "the refused send and the notice", |cx| {
+			cx.update(|cx| {
+				let (frame, writing) = (frame.read(cx), writing.read(cx));
+				writing.text(cx) == kept.as_str() && writing.has_files() && frame.notice_words().iter().any(|words| words.contains("Can't read cut.jpg."))
+			})
+		});
+		assert_eq!(cx.update(|cx| writing.read(cx).tray().files().len()), 1, "the file came back twice");
+		assert_eq!(cx.update(|cx| frame.read(cx).lesson_draft(&chat).unwrap_or_default().composer), kept, "the words are no saved draft");
+	}
+}
+
+/// Words that have not reached their chat as godspeed quits are that chat's draft at the next
+/// start, ahead of newer ones, with the window open or closed.
+#[test]
+fn words_on_their_way_as_the_app_quits_are_the_chats_draft() {
+	const WORDS: &str = "What is this step?";
+	const NEWER: &str = "And the next one?";
+	for window_open in [true, false] {
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let chat = new_chat(&app, &space_id, "Eigenvalues");
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (window, frame) = just_sent(&mut cx, &app, &chat, WORDS);
+		if window_open {
+			cx.update(|cx| {
+				let lesson = frame.read(cx).lesson().clone();
+				lesson.update(cx, |page, cx| {
+					page.writing.update(cx, |writing, cx| writing.set_text(NEWER.to_owned(), cx));
+					page.persist_draft(cx);
+				});
+			});
+		} else {
+			drop(frame);
+			close(&mut cx, window);
+		}
+		cx.update(|cx| lesson_sent::keep_unsaved(&app, cx));
+		let saved = ViewStateStore::load(ViewStateStore::path_in(&app.paths.data));
+		let kept = if window_open { format!("{WORDS}\n\n{NEWER}") } else { WORDS.to_owned() };
+		assert_eq!(saved.state().drafts.get(chat.as_ref()).map(|draft| draft.composer.clone()), Some(kept), "the words were lost with the app");
 	}
 }
 

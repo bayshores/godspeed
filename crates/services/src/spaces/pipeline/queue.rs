@@ -441,7 +441,7 @@ pub(super) async fn file_text(app: &Arc<App>, space_id: &str, file: &Json, abs: 
 	if !recording && !DOCUMENT_EXTENSIONS.contains(&extension_of(name).as_str()) {
 		return read().await;
 	}
-	if let Some(cached) = read_cached_text(app, space_id, file_id, fp) {
+	if let Some(cached) = read_cached_text(app, space_id, file_id, name, fp) {
 		return Ok(cached);
 	}
 	let text = if recording {
@@ -455,7 +455,7 @@ pub(super) async fn file_text(app: &Arc<App>, space_id: &str, file: &Json, abs: 
 	};
 	// Removed, or its space deleted, during the read: saving would bring its folder back.
 	if still_there(app, space_id, file_id) {
-		write_cached_text(app, space_id, file_id, fp, &text);
+		write_cached_text(app, space_id, file_id, name, fp, &text);
 	}
 	Ok(text)
 }

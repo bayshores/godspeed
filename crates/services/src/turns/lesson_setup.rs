@@ -503,7 +503,7 @@ mod tests {
 		assert!(before.result["content"][0]["text"].str_or_empty().contains("dispatch a pdf job"), "{before:?}");
 
 		// After moving the chat into the space mid-session, live lookup redirects read and grep directly to read_passage.
-		app.stores.chats.set_chat_space(&chat_id, Some(&space_id)).unwrap();
+		app.stores.chats.set_chat_space(&chat_id, Some(&space_id), &[]).unwrap();
 		let after_read = setup.host.call(&json!({ "id": "c2", "name": "read", "arguments": { "path": pdf_path } }), &Abort::new()).await;
 		let read_text = after_read.result["content"][0]["text"].str_or_empty();
 		assert!(read_text.contains(&format!("read_passage(file_id: \"{file_id}\", range: \"p. 1\")")), "{after_read:?}");

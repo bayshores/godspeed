@@ -13,6 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Bounds, Context, DisplayId, Div, Entity, MouseButton, Pixels, PlatformDisplay, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowOptions, point, px, size};
 
 use super::Frame;
+use super::pages::Models;
 use crate::pages::mock::MockPage;
 use crate::view_state::{SavedWindow, WindowMode};
 
@@ -40,7 +41,7 @@ pub(crate) struct MainWindow {
 /// The app's main window. A plugin's window, a demo's, and the hidden one a demo is tested in are
 /// open windows too. GPUI Kit wraps the frame in its own root view, so the frame is looked for
 /// inside that root. A window that is being updated is not found.
-fn main_window(cx: &App) -> Option<(AnyWindowHandle, Entity<Frame>)> {
+pub(crate) fn main_window(cx: &App) -> Option<(AnyWindowHandle, Entity<Frame>)> {
 	cx.windows().into_iter().find_map(|window| {
 		let root = window.downcast::<Root>()?.read(cx).ok()?;
 		Some((window, root.view().clone().downcast::<Frame>().ok()?))
@@ -313,6 +314,9 @@ impl Frame {
 	fn finish_window_close(&mut self, bounds: SavedWindow, cx: &mut Context<Self>) {
 		self.mock.update(cx, MockPage::save_before_closing);
 		self.keep_waiting_files(cx);
+		// The kept models and page drawings hold the frame, which would live on with no window.
+		self.models = Models::default();
+		self.place.set_instant(self.place.shown().clone());
 		if let Some(bar) = self.bar.clone() {
 			bar.update(cx, crate::lesson_bar::LessonBar::close_all_windows);
 		}

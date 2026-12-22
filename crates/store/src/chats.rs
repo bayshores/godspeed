@@ -346,15 +346,22 @@ impl ChatStore {
 		Ok(file)
 	}
 
-	/// Sets or clears the lesson's space. Quiet like a rename (`updatedAt` stays put), but it
-	/// changes which list the lesson shows in, so it announces `chats-changed`.
-	pub fn set_chat_space(&self, id: &str, space_id: Option<&str>) -> Result<Json, String> {
-		let record = self.update(id, |record| match space_id.filter(|c| !c.is_empty()) {
-			Some(space_id) => set_field(record, "spaceId", space_id),
-			None => {
-				if let Some(o) = record.as_obj_mut() {
-					o.remove("spaceId");
+	/// Sets or clears the lesson's space, and the `fields` that change with it, in one save: a
+	/// save cut short never leaves the lesson in one space with what belongs to another. Quiet
+	/// like a rename (`updatedAt` stays put unless it is among `fields`), but it changes which list
+	/// the lesson shows in, so it announces `chats-changed`.
+	pub fn set_chat_space(&self, id: &str, space_id: Option<&str>, fields: &[(&str, Json)]) -> Result<Json, String> {
+		let record = self.update(id, |record| {
+			match space_id.filter(|c| !c.is_empty()) {
+				Some(space_id) => set_field(record, "spaceId", space_id),
+				None => {
+					if let Some(o) = record.as_obj_mut() {
+						o.remove("spaceId");
+					}
 				}
+			}
+			for (key, value) in fields {
+				set_field(record, key, value.clone());
 			}
 		})?;
 		self.events.emit(EventKind::ChatsChanged, json!({}));

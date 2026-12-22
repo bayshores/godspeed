@@ -67,7 +67,7 @@ fn pop_ups_of_a_short_window_stay_inside_it_and_under_the_bars() {
 }
 
 /// The lower edge of the lowest bar.
-fn lowest_bar(window: &gpui_kit::Window) -> Pixels {
+pub(super) fn lowest_bar(window: &gpui_kit::Window) -> Pixels {
 	Bar::ALL.iter().filter_map(|bar| window.try_find(reg(bar.name())).map(|el| el.bounds().bottom())).fold(px(0.), Pixels::max)
 }
 

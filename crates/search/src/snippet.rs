@@ -6,7 +6,9 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use gs_base::re::collapse_spaces;
-use gs_base::text;
+use gs_base::text::{composed, trim};
+
+use crate::keyword::is_unspaced;
 
 /// Passages up to this length (in Unicode characters) are shown in full without ellipsis.
 const WHOLE_PASSAGE_MAX_CHARS: usize = 800;
@@ -31,9 +33,9 @@ fn is_token_char(ch: char) -> bool {
 	ch.is_alphanumeric() || matches!(ch, '+' | '±' | '×' | '÷' | '≤' | '≥' | '≠' | '≈' | '∑' | '∫' | '√' | '∞')
 }
 
-/// Whole words in `text` as `(start_char, end_char, lowercased_word)`, keeping math and code
-/// symbols (`+`, `≤`) attached like the keyword index, whose counts are looked up by these words.
-/// Character indices refer to `text` itself, so Unicode case expansion (such as `İ`) never shifts
+/// Whole words in `text` as `(start_char, end_char, lowercased_word)`, split as the keyword index
+/// splits them, whose counts are looked up by these words: math and code symbols (`+`, `≤`) stay
+/// attached, and each Chinese, Japanese or Thai character is its own word. Character indices refer to `text` itself, so Unicode case expansion (such as `İ`) never shifts
 /// slice positions.
 fn word_spans(text: &str) -> Vec<(usize, usize, String)> {
 	let mut out = Vec::new();
@@ -41,12 +43,16 @@ fn word_spans(text: &str) -> Vec<(usize, usize, String)> {
 	let mut total_chars = 0;
 	for (char_idx, (byte_idx, ch)) in text.char_indices().enumerate() {
 		total_chars = char_idx + 1;
-		if is_token_char(ch) {
-			if start.is_none() {
-				start = Some((char_idx, byte_idx));
-			}
-		} else if let Some((s_char, s_byte)) = start.take() {
+		let alone = is_unspaced(ch);
+		if (alone || !is_token_char(ch))
+			&& let Some((s_char, s_byte)) = start.take()
+		{
 			out.push((s_char, char_idx, text[s_byte..byte_idx].to_lowercase()));
+		}
+		if alone {
+			out.push((char_idx, char_idx + 1, ch.to_string()));
+		} else if is_token_char(ch) && start.is_none() {
+			start = Some((char_idx, byte_idx));
 		}
 	}
 	if let Some((s_char, s_byte)) = start {
@@ -99,18 +105,23 @@ fn is_space_at(flat: &str, offsets: &[usize], char_idx: usize) -> bool {
 		.is_some_and(char::is_whitespace)
 }
 
+/// `text` in one form, however it keeps its accents and hides its hyphenation points.
+fn plain_form(text: &str) -> String {
+	composed(text).replace('\u{ad}', "")
+}
+
 /// Whitespace-collapsed passage text: the whole passage up to 800 characters, otherwise a
 /// 600-character window centered on the rarest whole-word query match.
 pub(crate) fn snippet_of(raw: &str, query: &str, doc_freq: impl Fn(&str) -> Option<usize>) -> String {
-	let collapsed = collapse_spaces(raw);
-	let flat = text::trim(&collapsed);
+	let collapsed = collapse_spaces(&plain_form(raw));
+	let flat = trim(&collapsed);
 	let mut offsets: Vec<usize> = flat.char_indices().map(|(byte_idx, _)| byte_idx).collect();
 	offsets.push(flat.len());
 	let len = offsets.len() - 1;
 	if len <= WHOLE_PASSAGE_MAX_CHARS {
 		return flat.to_owned();
 	}
-	let anchor = best_anchor(flat, query, doc_freq);
+	let anchor = best_anchor(flat, &plain_form(query), doc_freq);
 	let (mut start, mut end) = match anchor {
 		Some((m_start, m_end)) => {
 			let center = m_start + (m_end - m_start) / 2;
@@ -132,7 +143,7 @@ pub(crate) fn snippet_of(raw: &str, query: &str, doc_freq: impl Fn(&str) -> Opti
 		}
 	}
 	let slice = offsets.get(start).zip(offsets.get(end)).and_then(|(&a, &b)| flat.get(a..b)).unwrap_or_default();
-	format!("{}{}{}", if start > 0 { "…" } else { "" }, text::trim(slice), if end < len { "…" } else { "" })
+	format!("{}{}{}", if start > 0 { "…" } else { "" }, trim(slice), if end < len { "…" } else { "" })
 }
 
 #[cfg(test)]
@@ -204,6 +215,15 @@ mod tests {
 		let passage = format!("Opening summary of the lecture. {} the final paragraph has the word the. {}", "body ".repeat(140), "end ".repeat(100));
 		let s = plain(&passage, "what is on the quantum");
 		assert!(s.starts_with("Opening summary"), "must not jump to stop word 'the': {s}");
+	}
+
+	#[test]
+	fn a_word_the_index_finds_is_shown_however_it_is_written() {
+		let far = |word: &str| format!("Opening. {}{word}{}", "filler ".repeat(100), " tail".repeat(100));
+		let chinese = format!("开始。{}光合作用{}", "的是在有".repeat(200), "的是在有".repeat(200));
+		assert!(plain(&chinese, "光合").contains("光合作用"), "each character is a word");
+		assert!(plain(&far("re\u{301}visions"), "r\u{e9}visions").contains("r\u{e9}visions"), "a separate accent");
+		assert!(plain(&far("algo\u{ad}rithm"), "algorithm").contains("algorithm"), "a hyphenation point");
 	}
 
 	#[test]

@@ -139,12 +139,14 @@ impl GraphStores {
 		let append_checkpoints = delta.rewrite_checkpoints.is_none() && !delta.append_checkpoints.is_empty();
 		let has_appends = append_nodes || append_chains || append_coverage || append_checkpoints;
 
+		// A delete takes the bookkeeping first: a stop partway leaves a lesson counted as not read, so
+		// it is read again, and never one counted as read whose facts are gone.
 		let mut batch: Vec<(&Path, Vec<u8>)> = Vec::new();
 		for (file, rows) in [
-			(&files.nodes, &delta.rewrite_nodes),
-			(&files.chains, &delta.rewrite_chains),
 			(&files.coverage, &delta.rewrite_coverage),
 			(&files.sessions, &delta.rewrite_checkpoints),
+			(&files.nodes, &delta.rewrite_nodes),
+			(&files.chains, &delta.rewrite_chains),
 		] {
 			if let Some(records) = rows {
 				batch.push((file.as_path(), format_jsonl(records)));
@@ -189,7 +191,7 @@ impl GraphStores {
 				let first = batch[0].0;
 				fsx::write_atomic_batch(batch.iter().map(|(file, bytes)| (*file, bytes.as_slice()))).map_err(|err| fsx::node_error_message(&err, "open", first))?;
 			}
-			// Checkpoints and coverage land only after all node/chain writes succeeded.
+			// New checkpoints and coverage land only after all node/chain writes succeeded.
 			if append_coverage {
 				append_lines(&files.coverage, &delta.append_coverage)?;
 			}
@@ -468,6 +470,8 @@ fn write_source_map(files: &GraphFiles, map: Obj, cache: &FileCache<PathBuf, Opt
 
 #[cfg(test)]
 mod tests {
+	use gs_core::graph::graph_deletion::{ChatDeleteMode, delete_chat_traces};
+
 	use super::*;
 
 	#[test]
@@ -507,6 +511,30 @@ mod tests {
 		let ids: Vec<String> = store.read(None, Ledger::Nodes).unwrap().iter().map(|n| n["id"].str_or_empty().to_owned()).collect();
 		assert_eq!(ids, ["n1", "n2", "n3"]);
 		assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 4, "no blank line is added");
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn a_delete_cut_short_at_the_facts_leaves_the_lesson_counted_as_not_read() {
+		let dir = std::env::temp_dir().join(format!("gs-graph-cut-short-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let paths = Paths::new(dir.clone(), dir.join("godspeed"), dir.join("tmp"), dir.join("res"));
+		let store = GraphStores::new(&paths, &Locks::new());
+		let from_chat = json!([{ "chatId": "c1", "messageId": "m1" }]);
+		store.append(None, Ledger::Nodes, &json!({ "id": "n1", "name": "a", "statement": "s", "aliases": [], "createdAt": "t", "provenance": from_chat })).unwrap();
+		store.append(None, Ledger::Coverage, &json!({ "chatId": "c1", "fp": "f", "tokens": 7, "foldedAt": "t" })).unwrap();
+		store.append(None, Ledger::Checkpoints, &json!({ "chatId": "c1", "foldedAt": "t" })).unwrap();
+		let nodes = paths.graph.join("nodes.jsonl");
+		let failed = store.apply(None, |ledgers| {
+			let plan = delete_chat_traces(ledgers, "c1", ChatDeleteMode::DeleteNodes);
+			// A folder that holds something takes the ledger's place, so nothing can be renamed over it.
+			std::fs::remove_file(&nodes).unwrap();
+			std::fs::create_dir_all(nodes.join("held")).unwrap();
+			Ok(plan)
+		});
+		assert!(failed.is_err(), "the facts could not be written, and nobody was told");
+		assert!(store.read(None, Ledger::Coverage).unwrap().is_empty(), "the lesson still counts as read, so its facts are never read again");
+		assert!(store.read(None, Ledger::Checkpoints).unwrap().is_empty());
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 

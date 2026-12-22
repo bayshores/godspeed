@@ -16,11 +16,11 @@ use gs_shell_rpc::ToShell;
 
 use super::progress_views::{FULL, progress_full};
 use super::rules::{self, Found};
-use super::{HEIGHT, frames_asked_at_rest, open, place, settle, views};
+use super::{HEIGHT, click_and_settle, frames_asked_at_rest, open, place, settle, views};
 use crate::frame::{Frame, window as frame_window};
 use crate::headless;
 use crate::kit::keymap::{GoToGraph, OpenSettings, SearchChats, ShowShortcuts, Study};
-use crate::kit::reg;
+use crate::kit::{ctl, reg};
 use crate::magnifier::Camera;
 use crate::os::mac::countdown::CountdownAction;
 use crate::os::menus::{AboutApp, BringAllToFront, CheckForUpdates, EnsureWindow, GoProgress, ZoomIn, ZoomOut, ZoomReset, register_reopen_handlers};
@@ -224,6 +224,51 @@ fn a_menu_item_leaves_the_page_behind_an_open_dialog_alone() {
 	settle(&mut cx, window);
 	assert_eq!(place(&mut cx, &frame), Place::Settings, "Go to Graph moved the page behind the open dialog");
 	assert!(shows(&mut cx, window, reg("dialog:shortcuts")), "Go to Graph closed the open dialog");
+}
+
+/// The list and About open on top of a dialog that is open, one of the two at a time, and Esc
+/// closes them before it. A dialog that opens after them lies on top of them.
+#[test]
+fn the_shortcuts_list_and_about_open_on_top_of_an_open_dialog() {
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Settings);
+	settle(&mut cx, window);
+	let show_sync = |cx: &mut HeadlessAppContext| {
+		cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.show_sync_dialog(window, cx))).unwrap();
+		settle(cx, window);
+	};
+	// The dialogs drawn: Sync files, the list, About.
+	let drawn = |cx: &mut HeadlessAppContext| ["dialog:sync-files", "dialog:shortcuts", "dialog:about"].map(|name| shows(cx, window, reg(name)));
+	show_sync(&mut cx);
+	dispatch(&mut cx, window, AboutApp);
+	assert_eq!(drawn(&mut cx), [true, false, true], "About did not open over Sync files");
+	dispatch(&mut cx, window, ShowShortcuts);
+	assert_eq!(drawn(&mut cx), [true, true, false], "the list did not open in place of About");
+	// A press lands on what is drawn on top.
+	click_and_settle(&mut cx, window, ctl("shortcuts", "close"));
+	assert_eq!(drawn(&mut cx), [true, false, false], "Sync files lies over the list's close key");
+	dispatch(&mut cx, window, ShowShortcuts);
+	press(&mut cx, window, "escape");
+	assert_eq!(drawn(&mut cx), [true, false, false], "Esc did not close the list alone");
+	press(&mut cx, window, "escape");
+	assert_eq!(drawn(&mut cx), [false, false, false], "Sync files did not get the keys back");
+
+	dispatch(&mut cx, window, ShowShortcuts);
+	show_sync(&mut cx);
+	click_and_settle(&mut cx, window, ctl("sync-files", "close"));
+	assert_eq!(drawn(&mut cx), [false, true, false], "the list lies over the dialog opened after it");
+	press(&mut cx, window, "escape");
+
+	// Closed by itself under the list, as after its save, Sync files leaves the list the keys.
+	show_sync(&mut cx);
+	dispatch(&mut cx, window, ShowShortcuts);
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.close_sync_dialog(window, cx))).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(drawn(&mut cx), [false, true, false]);
+	press(&mut cx, window, "escape");
+	assert_eq!(drawn(&mut cx), [false, false, false], "Esc did not close the list");
+	assert_eq!(place(&mut cx, &frame), Place::Settings, "Esc went to the page behind the list");
+	press(&mut cx, window, "escape");
+	assert_ne!(place(&mut cx, &frame), Place::Settings, "the window did not get the keys back");
 }
 
 /// The Mac's menu bar stays while first-run setup covers the window: About opens over setup at

@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use gpui_kit::SharedString;
+use gs_base::text::composed;
 use gs_core::contracts::space::UNSORTED;
 use gs_json::Json;
 
@@ -50,15 +51,20 @@ pub(crate) struct SearchGroup {
 	pub(crate) lessons: Vec<MatchedLesson>,
 }
 
+/// The words of `query` as a name is searched for them.
+pub(crate) fn typed_words(query: &str) -> Vec<String> {
+	composed(query).split_whitespace().map(str::to_lowercase).collect()
+}
+
 /// Scores `title` against space-separated `query` tokens:
 /// exact match 100, prefix 60, substring `30 - min(index, 27)`, plus 50 when the joined query
 /// appears verbatim. None when any token is missing; `Some(0)` when `query` is blank.
 pub(crate) fn fuzzy_score(query: &str, title: &str) -> Option<i32> {
-	let tokens: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+	let tokens = typed_words(query);
 	if tokens.is_empty() {
 		return Some(0);
 	}
-	let hay = title.to_lowercase();
+	let hay = composed(title).to_lowercase();
 	let mut total = 0_i32;
 	for token in &tokens {
 		if hay == *token {
@@ -79,9 +85,10 @@ pub(crate) fn fuzzy_score(query: &str, title: &str) -> Option<i32> {
 }
 
 /// Sorted, non-overlapping UTF-8 byte ranges in `title` matching `query`'s tokens, for drawing
-/// matched words in text-1 and the rest in text-2. Empty when `query` is blank.
+/// matched words in text-1 and the rest in text-2. Empty when `query` is blank. The ranges are of
+/// the title given, so it must be `composed` for an accented word to be found in it.
 pub(crate) fn match_ranges(query: &str, title: &str) -> Vec<Range<usize>> {
-	let tokens: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+	let tokens = typed_words(query);
 	if tokens.is_empty() || title.is_empty() {
 		return Vec::new();
 	}
@@ -139,10 +146,11 @@ pub(crate) fn search_groups(lessons: &[LessonSummary], spaces: &[Space], (query,
 	}
 	let mut groups: Vec<SearchGroup> = Vec::new();
 	for (_, lesson) in scored {
+		let title = composed(&lesson.title);
 		let matched = MatchedLesson {
 			id: lesson.id.clone(),
-			title: lesson.title.clone(),
-			highlights: match_ranges(query, &lesson.title),
+			highlights: match_ranges(query, &title),
+			title: title.into(),
 			day: day_word(&lesson.updated_at, now_ms).into(),
 		};
 		if let Some(group) = groups.iter_mut().find(|group| group.space_id == lesson.space_id) {
@@ -219,6 +227,16 @@ mod tests {
 		let only = search_groups(&lessons, &spaces, ("", true), 0);
 		assert_eq!(only.iter().map(|g| g.space_name.as_ref()).collect::<Vec<_>>(), vec!["Unsorted"], "opened from the Menu, Search holds only the unsorted chats");
 		assert_eq!(search_groups(&lessons, &spaces, ("log", true), 0)[0].lessons.iter().map(|l| l.id.as_ref()).collect::<Vec<_>>(), vec!["c3"]);
+	}
+
+	#[test]
+	fn a_title_with_separate_accents_is_found_and_its_word_lit() {
+		let lessons = [sample("c1", "Mes re\u{301}visions", None)];
+		for typed in ["r\u{e9}visions", "re\u{301}visions"] {
+			let groups = search_groups(&lessons, &[], (typed, false), 0);
+			let found = &groups[0].lessons[0];
+			assert_eq!((found.title.as_ref(), found.highlights.first()), ("Mes r\u{e9}visions", Some(&(4..14))));
+		}
 	}
 
 	#[test]

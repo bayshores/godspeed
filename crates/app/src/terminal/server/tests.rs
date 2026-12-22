@@ -1792,7 +1792,7 @@ fn a_turn_heard_late_keeps_its_own_messages_and_waiting_check_across_an_index_sh
 	messages.push(json!({ "role": "assistant", "content": [{ "type": "text", "text": "First turn reply." }], "timestamp": 1 }));
 	turn_leaving(&desk, &chat_id, &messages, &Json::Null);
 
-	// Insert a space-context message at index 0 (as apply_space_card does) and pose a waiting
+	// Insert a space-context message at index 0 (as a move into a space does) and pose a waiting
 	// check in turn 2 before the terminal hears turn 1 settle.
 	messages.insert(0, json!({ "role": "custom", "customType": "space-context", "content": "Space card" }));
 	let ask = json!({ "question": "Turn two check?", "options": [{ "label": "Yes" }, { "label": "No" }] });

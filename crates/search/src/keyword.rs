@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use gs_base::re::Re;
+use gs_base::text::composed;
 
 use crate::log::js_log;
 
@@ -25,12 +26,37 @@ pub struct KeywordIndex {
 	postings: HashMap<String, Vec<(usize, u32)>>,
 }
 
-/// `text` with a space for each Markdown mark that is not punctuation, and for each tab: the
-/// keyword index splits words only at spaces and punctuation, so `malloc` in backticks would be
-/// another word than malloc. Every text the app indexes goes through this, and so does every query.
-/// `tokenize` itself splits as MiniSearch does, which its recorded cases check.
+/// Whether `ch` belongs to Chinese, Japanese or Thai, which put no space between words. Korean does.
+pub(crate) fn is_unspaced(ch: char) -> bool {
+	matches!(ch,
+		// Thai letters, vowels and digits.
+		'\u{e01}'..='\u{e3a}' | '\u{e40}'..='\u{e5b}'
+		// Hiragana and Katakana, half-width ones too.
+		| '\u{3041}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '\u{ff66}'..='\u{ff9f}'
+		// Chinese characters.
+		| '\u{3005}' | '\u{3007}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
+}
+
+/// `text` as the keyword index reads it. The index splits words only at spaces and punctuation, so:
+/// - each Markdown mark that is not punctuation, and each tab, is a space, or `malloc` in backticks
+///   would be another word than malloc;
+/// - a soft hyphen, which books hide inside long words, is taken out;
+/// - an accent is joined to its letter, however the text keeps it;
+/// - each Chinese, Japanese and Thai character is its own word, or a whole sentence would be one.
+///
+/// Every text the app indexes goes through this, and so does every query. `tokenize` itself splits
+/// as MiniSearch does, which its recorded cases check.
 pub(crate) fn without_marks(text: &str) -> String {
-	text.replace(['`', '=', '|', '~', '^', '$', '<', '>', '\t'], " ")
+	let mut out = String::with_capacity(text.len());
+	for ch in composed(text).chars() {
+		match ch {
+			'\u{ad}' => {}
+			'`' | '=' | '|' | '~' | '^' | '$' | '<' | '>' | '\t' => out.push(' '),
+			_ if is_unspaced(ch) => out.extend([' ', ch, ' ']),
+			_ => out.push(ch),
+		}
+	}
+	out
 }
 
 pub(crate) fn tokenize(text: &str) -> Vec<String> {
@@ -148,6 +174,14 @@ mod tests {
 		assert!(keyword_ranking(&i, "", 10).is_empty());
 		assert!(keyword_ranking(&i, "zebra", 10).is_empty());
 		assert_eq!(keyword_ranking(&i, "the", 1), vec!["b"]);
+	}
+
+	#[test]
+	fn a_soft_hyphen_does_not_split_a_word() {
+		let text = without_marks("photo\u{ad}syn\u{ad}thesis");
+		let i = keyword_index([("a", text.as_str())]).unwrap();
+		assert_eq!(keyword_ranking(&i, "photosynthesis", 5), vec!["a"]);
+		assert_eq!(keyword_ranking(&i, "photo\u{ad}synthesis", 5), vec!["a"]);
 	}
 
 	#[test]

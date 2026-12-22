@@ -6,19 +6,21 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, FocusHandle, Role as A11yRole, ScrollHandle, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::choice::{OnPickIndex, arrow_picks};
-use super::ctl;
 use super::dialog::{self, CANCEL, Card, Open};
 use super::keys::{self, Key, KeyKind};
 use super::focus;
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
+use super::scroll_edges::under_panel_fades;
 use super::words::{Role, Words};
+use super::{ctl, reg};
 use crate::derive::space_dialog::ALL_CLOSED;
 use crate::look::ActiveLook as _;
+use crate::motion::scroll::{self, Glide};
 use crate::records::spaces::Space;
 
 const NAME: &str = "move-lesson";
@@ -62,9 +64,30 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 	let picked_at = options.iter().position(|(id, _)| Some(id) == target.as_ref()).unwrap_or(0);
 	let handles: Vec<FocusHandle> = (0..options.len()).map(|at| focus::handle(&ctl(NAME, &format!("space-{at}")), window, cx).tab_stop(at == picked_at)).collect();
 	let (ids, arrow_pick): (Vec<SharedString>, OnPickSpace) = (options.iter().map(|(id, _)| id.clone()).collect(), pick.clone());
+	let (list, glide) = window
+		.use_keyed_state("move-lesson:list", cx, |_, _| {
+			let list = ScrollHandle::new();
+			// A long list opens on the picked row, under the row before it, which the edge may fade.
+			if picked_at > 1 {
+				scroll::place_at_item(&list, picked_at - 1);
+			}
+			(list, Glide::default())
+		})
+		.read(cx)
+		.clone();
+	glide.drive(&list, window, cx);
+	let moved = list.clone();
 	let on_index: OnPickIndex = Rc::new(move |at, window, cx| {
 		if let Some(id) = ids.get(at) {
 			arrow_pick(id.clone(), window, cx);
+		}
+		// The row the arrows went to comes into sight, clear of the fade at the edge.
+		if let Some(row) = moved.bounds_for_item(at) {
+			let (view, fade) = (moved.bounds(), px(pixel::DITHER_BAND));
+			let (top, bottom) = (row.top() - view.top() - fade, row.bottom() - view.top() + fade);
+			if let Some(to) = scroll::in_sight((top, bottom), glide.resting(&moved), view.size.height) {
+				glide.to(to);
+			}
 		}
 	});
 	let arrows = arrow_picks(handles.clone(), picked_at, (&["up", "left"], &["down", "right"]), on_index);
@@ -91,24 +114,33 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 		move_key = move_key.on_click(move |_, window, cx| confirm(window, cx));
 	}
 	let error = error.map(|why| Words::new(why, Role::Ui, cx.look().tokens.error_ink()).named(NAME, "error").wraps());
+	// The rows shrink to scroll once the card meets the window's foot, so Cancel and Move stay in
+	// reach. The box cuts off what passes its edges, so it reaches out to leave room there for a
+	// row's light and ring.
+	let ring = tokens.ring.outside;
+	let group = v_flex()
+		.id(reg("scroll:move-lesson"))
+		.role(A11yRole::RadioGroup)
+		.aria_label("Space")
+		.px(px(12.))
+		.py(ring)
+		.flex_shrink_1()
+		.min_h_0()
+		.overflow_y_scroll()
+		.track_scroll(&list)
+		.children(rows)
+		.children(no_spaces)
+		.when(!busy, |group| group.on_key_down(arrows))
+		.test_support();
 	let body = v_flex()
 		.w_full()
+		.max_h(dialog::body_room(window, cx))
 		.gap(px(14.))
-		.child(Words::new(title, Role::Body, bar.ink).named(NAME, "title").cut())
-		.child(
-			v_flex()
-				.id(ElementId::Name(format!("{NAME}:spaces").into()))
-				.role(A11yRole::RadioGroup)
-				.aria_label("Space")
-				.w_full()
-				.children(rows)
-				.children(no_spaces)
-				.when(!busy, |group| group.on_key_down(arrows))
-				.test_support(),
-		)
+		.child(div().w_full().flex_none().child(Words::new(title, Role::Body, bar.ink).named(NAME, "title").cut()))
+		.child(under_panel_fades(group, &list).flex_initial().mx(px(-12.)).my(-ring))
 		.child(Words::new(if is_lesson { LESSON_NOTE } else { TALK_NOTE }, Role::Ui, bar.muted).named(NAME, "note").wraps())
 		.children(error)
-		.child(h_flex().w_full().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(move_key))
+		.child(h_flex().w_full().flex_none().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(move_key))
 		.into_any_element();
 	let heading = if is_lesson { "Move lesson to another space" } else { "Move chat to another space" };
 	let card = Card { name: NAME, title: heading.into(), width: dialog::width(tokens.dialog.width, window, cx), body, has_cancel: true };

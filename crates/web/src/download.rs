@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gs_base::{fsx, ids, num};
 
-use crate::fetch::{USER_AGENT, is_pdf_url};
+use crate::fetch::{USER_AGENT, is_pdf};
 use crate::http;
 
 /// PDFs run bigger than pages: arxiv papers are routinely 5 to 20 MB.
@@ -21,7 +21,7 @@ pub async fn download_pdf(url: &str, dir: &Path) -> Result<PathBuf, String> {
 		return Err(http::status_error(&response));
 	}
 	let content_type = http::header(&response, "content-type").unwrap_or_default();
-	if !content_type.to_ascii_lowercase().contains("application/pdf") && !is_pdf_url(url) {
+	if !is_pdf(url, &response, &content_type) {
 		let kind = content_type.split(';').next().filter(|k| !k.is_empty()).unwrap_or("unknown");
 		return Err(format!("Not a PDF (content-type {kind})"));
 	}

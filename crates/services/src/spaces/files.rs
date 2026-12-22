@@ -8,6 +8,7 @@ use gs_base::config::is_absolute;
 use gs_base::hash::sha256_text;
 use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
+use gs_base::text::composed;
 use gs_base::{events::EventKind, fsx, ids, time};
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::spaces::lecture_transcript::recordings_to_recheck;
@@ -170,12 +171,12 @@ pub(super) fn copied_entry(id: &str, name: &str, kind: Option<FileKind>, written
 	file
 }
 
-/// The space's file saved under `name`, upper and lower case alike, its linked folder's files
-/// included, since the Files list shows both by name. The learner's copies and the teacher's
-/// writes both match names this way.
+/// The space's file saved under `name`, upper and lower case alike and however the name keeps its
+/// accents, its linked folder's files included, since the Files list shows both by name. The
+/// learner's copies and the teacher's writes both match names this way.
 fn file_named<'a>(record: &'a Json, name: &str) -> Option<&'a Json> {
-	let clean = safe_name(name);
-	record["files"].items().iter().find(|f| f["name"].str_or_empty().eq_ignore_ascii_case(&clean))
+	let clean = composed(&safe_name(name));
+	record["files"].items().iter().find(|f| composed(f["name"].str_or_empty()).eq_ignore_ascii_case(&clean))
 }
 
 /// `kind`: the kind the agent gave, which stays; None for the learner's own file, which its first
@@ -237,12 +238,16 @@ pub(crate) fn replace_copied_file(app: &Arc<App>, space_id: &str, file_id: &str,
 	if import_running(app, space_id, &file) {
 		return fail("extraction_running", AGENT_FILE_READING_REFUSAL);
 	}
+	// Marked as not read before the new contents land: a stop in between leaves a file the next
+	// start reads, never new text under the old facts.
+	let patched = patch_file(app, space_id, file_id, &[("kind", Some(kind.into())), ("kindChosen", Some(true.into())), ("approvedForFacts", Some(true.into())), ("status", Some(FileStatus::Pending.into())), ("contentFp", Some("".into())), ("error", None)]);
 	if let Some(abs) = space_file_path(app, &record, &file)
 		&& let Err(err) = fsx::write_atomic(Path::new(&abs), bytes, None)
 	{
+		// The old contents are still there with their facts, so their marks go back.
+		patch_file(app, space_id, file_id, &["kind", "kindChosen", "approvedForFacts", "status", "contentFp", "error"].map(|key| (key, file.get(key).cloned())));
 		return Err(super::SpaceFailure::thrown(fsx::node_error_message(&err, "open", Path::new(&abs))));
 	}
-	let patched = patch_file(app, space_id, file_id, &[("kind", Some(kind.into())), ("kindChosen", Some(true.into())), ("approvedForFacts", Some(true.into())), ("status", Some(FileStatus::Pending.into())), ("contentFp", Some("".into())), ("error", None)]);
 	enqueue_file(app, space_id, file_id);
 	Ok(patched.unwrap_or(file))
 }
@@ -399,6 +404,13 @@ mod tests {
 	}
 
 	#[test]
+	fn a_file_name_is_taken_however_it_keeps_its_accents() {
+		let record = json!({ "files": [{ "id": "f_cv", "name": "Re\u{301}sume\u{301}.pdf" }] });
+		assert_eq!(file_named(&record, "r\u{e9}sum\u{e9}.pdf").map(|file| &file["id"]), Some(&json!("f_cv")));
+		assert_eq!(file_named(&record, "resume.pdf"), None);
+	}
+
+	#[test]
 	fn a_file_added_as_its_space_goes_leaves_no_copy() {
 		let root = scratch_dir("add-copy");
 		let app = test_app(&root);
@@ -432,6 +444,35 @@ mod tests {
 		drop(held);
 		assert_eq!(replace.join().unwrap().map(drop), Err("not_found".to_owned()));
 		assert!(!app.paths.spaces.join(&id).exists());
+	}
+
+	#[tokio::test]
+	async fn a_replaced_file_is_marked_as_not_read_first_and_a_failed_write_puts_its_marks_back() {
+		let root = scratch_dir("replace-order");
+		let app = test_app(&root);
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = json!({ "id": "f1", "origin": "copied", "name": "Guide.md", "path": "f1/Guide.md", "kind": "info", "contentFp": "old", "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z", "written": true });
+		app.stores.spaces.save_files(&id, vec![file], &[]).unwrap();
+		let saved = || file_in(&app.stores.spaces.get_space(&id).unwrap(), "f1").unwrap().clone();
+		let before = saved();
+		let replace = || replace_copied_file(&app, &id, "f1", b"# Mitosis, again\n", FileKind::Study);
+
+		// A folder that holds something is in the file's place, so nothing can be written over it.
+		let copy = app.stores.spaces.files_dir(&id).unwrap().join("f1/Guide.md");
+		std::fs::create_dir_all(copy.join("held")).unwrap();
+		let mut events = app.events.subscribe();
+		assert!(replace().is_err());
+		assert!(events.try_recv().is_ok_and(|e| e.kind == EventKind::SpacesChanged), "the file was not marked before its new text was written");
+		assert_eq!(saved(), before, "the old text lost its marks");
+		assert!(app.spaces.queued.lock().is_empty(), "the old text is read again");
+
+		std::fs::remove_dir_all(&copy).unwrap();
+		replace().unwrap();
+		// The queue's task has not run yet: this test's thread has not awaited anything.
+		let after = saved();
+		assert_eq!((after["status"].as_str(), after["contentFp"].as_str()), (Some("pending"), Some("")), "{after:?}");
+		assert_eq!(std::fs::read(&copy).unwrap(), b"# Mitosis, again\n");
+		assert!(app.spaces.queued.lock().contains(&format!("{id}:f1")), "the new text is never read");
 	}
 
 	#[tokio::test]

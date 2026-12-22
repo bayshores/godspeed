@@ -1,4 +1,5 @@
 //! A GET the way Node's fetch does it: up to 20 redirects, no proxy, Node's wording for failures.
+//! One difference: a page's text is read in the encoding it names, where Node always takes UTF-8.
 //! Private and local addresses are refused (crate::guard). Dropping the future cancels the
 //! request, which is how the tool guard's timeout and Stop work.
 
@@ -6,6 +7,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use gs_base::clock;
+use gs_base::encoding::decode_named;
+use gs_base::text::from_utf8_lossy;
 use reqwest::{Client, Response, Url};
 
 use crate::guard;
@@ -90,9 +93,43 @@ pub(crate) async fn read_body(mut response: Response, max_bytes: usize, too_larg
 	}
 }
 
-/// `response.text()`: UTF-8 whatever the charset says, a leading BOM dropped.
+/// How much of a page is searched for the tag that names its encoding, as browsers do.
+const META_BYTES: usize = 1024;
+
+/// The body as text, in the encoding its content type names, or a `<meta>` tag of the HTML page.
 pub(crate) async fn read_text(response: Response, max_bytes: usize, too_large: &str) -> Result<String, String> {
+	let content_type = header(&response, "content-type").unwrap_or_default();
 	let body = read_body(response, max_bytes, too_large).await?;
-	let body = body.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&body);
-	Ok(gs_base::text::from_utf8_lossy(body))
+	let by_tag = if content_type.contains("html") { meta_charset(&body) } else { None };
+	Ok(decode_named(&body, charset(&content_type).into_iter().chain(by_tag)))
+}
+
+/// The encoding named after `charset=` in a content type or a tag, in quotes or not.
+fn charset(text: &str) -> Option<String> {
+	let text = text.to_ascii_lowercase();
+	let value = text.split_once("charset")?.1.trim_start().strip_prefix('=')?;
+	let name = value.trim_start().trim_start_matches(['"', '\'']).split([' ', '"', '\'', ';', ',', '/']).next()?;
+	(!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The encoding that the first `<meta>` tag with one names, in either form HTML has.
+fn meta_charset(page: &[u8]) -> Option<String> {
+	let head = from_utf8_lossy(&page[..page.len().min(META_BYTES)]).to_ascii_lowercase();
+	head.split("<meta").skip(1).find_map(|rest| charset(rest.split('>').next()?))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_encoding_is_found_in_a_content_type_and_in_a_meta_tag() {
+		assert_eq!(charset("text/html; Charset=\"ISO-8859-1\"; x=y").as_deref(), Some("iso-8859-1"));
+		assert_eq!(charset("text/html; charset="), None);
+		assert_eq!(charset("text/html"), None);
+		let tag = |page: &str| meta_charset(page.as_bytes());
+		assert_eq!(tag("<head><meta name=viewport content=x><META charset='Shift_JIS'/>").as_deref(), Some("shift_jis"));
+		assert_eq!(tag("<meta http-equiv=\"Content-Type\" content=\"text/html; charset=windows-1251\">").as_deref(), Some("windows-1251"));
+		assert_eq!(tag("<meta name=viewport><p>charset=gb2312</p>"), None, "words of the page name no encoding");
+	}
 }

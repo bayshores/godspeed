@@ -114,6 +114,22 @@ impl LessonDraft {
 	pub(crate) fn is_empty(&self) -> bool {
 		self.composer.trim().is_empty() && self.questions.values().all(QuestionDraft::is_empty)
 	}
+
+	/// Takes back what was sent and never reached the chat: the words go ahead of any typed since,
+	/// and the answer waits under its question unless a newer one is begun.
+	fn put_back(&mut self, words: Option<String>, answer: Option<(SharedString, QuestionDraft)>) {
+		if let Some(words) = words {
+			self.composer = words_before(words, &self.composer);
+		}
+		if let Some((call_id, held)) = answer {
+			self.questions.entry(call_id.to_string()).or_insert(held);
+		}
+	}
+}
+
+/// The `words` put back in a box that may hold `newer` ones, so that neither is lost.
+pub(crate) fn words_before(words: String, newer: &str) -> String {
+	if newer.trim().is_empty() { words } else { format!("{words}\n\n{newer}") }
 }
 
 /// The persisted state of the window and its views.
@@ -442,6 +458,13 @@ impl ViewStateStore {
 		}
 	}
 
+	/// Puts what was sent to `chat_id` and never reached it back in that lesson's saved draft.
+	pub(crate) fn put_back(&mut self, chat_id: &str, words: Option<String>, answer: Option<(SharedString, QuestionDraft)>) {
+		let mut draft = self.state.drafts.get(chat_id).cloned().unwrap_or_default();
+		draft.put_back(words, answer);
+		self.set_draft(chat_id.to_owned(), draft);
+	}
+
 	/// Writes any pending in-memory changes synchronously.
 	pub(crate) fn flush(&mut self) {
 		if self.dirty {
@@ -608,6 +631,23 @@ mod tests {
 		fn drop(&mut self) {
 			let _ = std::fs::remove_dir_all(&self.0);
 		}
+	}
+
+	/// What never reached its chat goes back ahead of newer words and never over a newer answer.
+	#[test]
+	fn what_was_not_sent_goes_back_beside_what_is_newer() {
+		let answer = |at: usize| QuestionDraft { selected: vec![at], ..QuestionDraft::default() };
+		let mut store = ViewStateStore::in_memory();
+		store.put_back("chat_1", Some("What is a set?".to_owned()), Some((SharedString::from("q_1"), answer(0))));
+		let draft = store.state().drafts["chat_1"].clone();
+		assert_eq!((draft.composer.as_str(), &draft.questions["q_1"]), ("What is a set?", &answer(0)));
+
+		store.put_back("chat_1", Some("Wait.".to_owned()), Some((SharedString::from("q_1"), answer(1))));
+		let draft = &store.state().drafts["chat_1"];
+		assert_eq!((draft.composer.as_str(), &draft.questions["q_1"]), ("Wait.\n\nWhat is a set?", &answer(0)));
+
+		store.put_back("chat_2", None, None);
+		assert!(!store.state().drafts.contains_key("chat_2"), "an empty draft was kept");
 	}
 
 	#[test]

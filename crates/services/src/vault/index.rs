@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
 use gs_base::fsx;
+use gs_base::text::composed;
 use gs_core::vault::frontmatter::{Doc, Owner};
 use gs_core::vault::note_keys::{SPACE_KEY, STANDING_KEY};
 use gs_files::walk::walk_markdown;
@@ -156,20 +157,20 @@ impl VaultReader {
 		self.notes_with(|n| n.owner == Some(Owner::Keep))
 	}
 
-	/// The notes named `name` (any case), in path order.
+	/// The notes named `name` (any case, however it keeps its accents), in path order.
 	pub fn paths_named(&self, name: &str) -> Vec<&str> {
-		let lower = name.to_lowercase();
-		self.notes_with(|n| n.name.to_lowercase() == lower)
+		let lower = composed(name).to_lowercase();
+		self.notes_with(|n| composed(&n.name).to_lowercase() == lower)
 	}
 
-	/// The note names, lowercase.
+	/// The note names, composed and lowercase.
 	pub fn names(&self) -> HashSet<String> {
-		self.notes.values().map(|n| n.name.to_lowercase()).collect()
+		self.notes.values().map(|n| composed(&n.name).to_lowercase()).collect()
 	}
 
-	/// The file names (`name.md`), lowercase, for choosing a new note's name vault-wide.
+	/// The file names (`name.md`), composed and lowercase, for choosing a new note's name vault-wide.
 	pub fn file_names(&self) -> HashSet<String> {
-		self.notes.values().map(|n| format!("{}.md", n.name.to_lowercase())).collect()
+		self.names().into_iter().map(|name| format!("{name}.md")).collect()
 	}
 
 	fn notes_with(&self, keep: impl Fn(&Note) -> bool) -> Vec<&str> {
@@ -236,6 +237,15 @@ mod tests {
 		let hits = reader.search("pigeonhole", 10);
 		assert_eq!(hits.len(), 2);
 		assert!(hits.iter().any(|h| h.name == "Mine" && h.owner == VaultOwner::Kept));
+	}
+
+	#[test]
+	fn a_note_whose_file_name_has_separate_accents_is_found_by_its_name() {
+		let vault = Vault::new();
+		vault.write("Re\u{301}visions.md", "Chapitre 2\n");
+		let reader = vault.reader();
+		assert_eq!(reader.paths_named("r\u{e9}visions").len(), 1);
+		assert!(reader.names().contains("r\u{e9}visions"));
 	}
 
 	#[test]

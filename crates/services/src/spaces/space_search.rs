@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gs_agent::tools::space::SpaceSearch;
+use gs_base::text::composed;
 use gs_json::Json;
 use gs_pdf::may_hold_broken_formulas;
 use gs_search::index::PassageRef;
@@ -35,7 +36,8 @@ pub(crate) fn read_space_passage(app: &App, space_id: &str, files: &[Json], at: 
 	if let Some(file_id) = requested_file_id(at)
 		&& !files.iter().any(|f| f["id"].as_str() == Some(file_id))
 	{
-		if let Some(by_name) = files.iter().find(|f| f["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(file_id))) {
+		let name = composed(file_id);
+		if let Some(by_name) = files.iter().find(|f| f["name"].as_str().is_some_and(|n| composed(n).eq_ignore_ascii_case(&name))) {
 			return format!("\"{file_id}\" is a file name, not a file id. Call read_passage with file_id \"{}\" instead.", by_name["id"].str_or_empty());
 		}
 		return "That file was removed from the space.".to_owned();

@@ -103,13 +103,16 @@ pub(crate) fn whats_new_overlay(
 		.id(reg("scroll:whats-new:list"))
 		.w_full()
 		.max_h(px(460.))
+		.flex_shrink(1.)
+		.min_h_0()
 		.overflow_y_scroll()
 		.gap(px(18.))
 		.children(sections)
 		.test_support();
 	let got_it = keys::main(DIALOG_NAME, "done", "Got it", cx).on_click(move |_, window, cx| foot_close(window, cx));
-	let foot = h_flex().w_full().justify_end().pt(px(8.)).child(got_it);
-	let body = v_flex().w_full().gap(px(14.)).child(body_scroll).child(foot).into_any_element();
+	let foot = h_flex().w_full().flex_none().justify_end().pt(px(8.)).child(got_it);
+	// The notes shrink to scroll once the card meets the window's foot, so Got it stays in reach.
+	let body = v_flex().w_full().max_h(dialog::body_room(window, cx)).gap(px(14.)).child(body_scroll).child(foot).into_any_element();
 	let open = slot.as_mut()?.open.take()?;
 	let rendered = dialog::draw(
 		&open,

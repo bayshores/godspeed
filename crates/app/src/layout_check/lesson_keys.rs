@@ -608,6 +608,38 @@ fn enter_and_space_press_the_control_with_the_keys_and_not_the_walked_choice() {
 	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(_))), "Enter on Skip did not skip the question");
 }
 
+/// The question behind an open menu or pop-up card holds still, and takes its keys back after.
+#[test]
+fn the_questions_keys_do_nothing_behind_an_open_menu_or_the_stats_card() {
+	let mut lesson = Opened::at(WIDE);
+	let answer = |lesson: &mut Opened| {
+		let sure = lesson.read(|page| if let Waits::Asking(asking) = &page.waits { asking.sure } else { None });
+		(lesson.picks(), sure, lesson.sent())
+	};
+	lesson.key("1");
+	let before = answer(&mut lesson);
+	assert_eq!(before.0, [0], "1 did not pick the first choice");
+
+	lesson.press_on("head", "more");
+	assert!(lesson.shows(reg("menu:lesson-more")), "More did not open the lesson's menu");
+	for key in ["2", "right"] {
+		lesson.key(key);
+		assert_eq!(answer(&mut lesson), before, "{key} changed the answer behind the open menu");
+	}
+
+	lesson.press_on("menu", "lesson-stats");
+	assert!(lesson.shows(reg("card:lesson-stats")), "Lesson stats did not open");
+	for key in ["2", "enter"] {
+		lesson.key(key);
+		assert_eq!(answer(&mut lesson), before, "{key} changed or sent the answer behind Lesson stats");
+	}
+
+	lesson.key("escape");
+	assert!(!lesson.shows(reg("card:lesson-stats")), "Esc did not close Lesson stats");
+	lesson.key("2");
+	assert_eq!(lesson.picks(), [1], "2 picked nothing once the card was closed");
+}
+
 #[test]
 fn space_after_an_arrow_picks_the_choice_walked_to() {
 	let mut lesson = Opened::at(WIDE);

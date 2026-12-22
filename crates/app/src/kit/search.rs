@@ -239,14 +239,7 @@ impl SearchState {
 	/// every head and row is `row_h` tall.
 	fn lit_in_sight(&self, row_h: Pixels, scrolled: Pixels) -> Option<Pixels> {
 		let top = row_h * self.child_of(self.cursor.lit?) as f32;
-		let view = self.scroll.bounds().size.height;
-		if top < scrolled {
-			Some(top)
-		} else if top + row_h > scrolled + view {
-			Some(top + row_h - view)
-		} else {
-			None
-		}
+		scroll::in_sight((top, top + row_h), scrolled, self.scroll.bounds().size.height)
 	}
 }
 

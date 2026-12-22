@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use gs_base::clock;
+use gs_base::text::composed;
 use gs_core::spaces::today_note::local_day;
 use gs_core::vault::note_record::NoteState;
 use gs_json::{Json, json};
@@ -98,7 +99,7 @@ fn follow_files(app: &App) -> Result<bool, String> {
 /// first: a note with the topic's id that no record calls the learner's would count as godspeed's.
 fn take_over_kept(app: &App) -> Result<bool, String> {
 	let Some(vault) = super::setup::setting(app)?.path else { return Ok(false) };
-	let kept = with_reader(app, |r| r.kept_paths().into_iter().filter_map(|p| Some((p.to_owned(), r.note(p)?.name.to_lowercase()))).collect::<Vec<_>>()).map_err(|e| e.message())?;
+	let kept = with_reader(app, |r| r.kept_paths().into_iter().filter_map(|p| Some((p.to_owned(), composed(&r.note(p)?.name).to_lowercase()))).collect::<Vec<_>>()).map_err(|e| e.message())?;
 	if kept.is_empty() {
 		return Ok(false);
 	}
@@ -106,7 +107,7 @@ fn take_over_kept(app: &App) -> Result<bool, String> {
 	for space in app.stores.spaces.list_space_records().iter().filter(|s| !s["closed"].truthy()) {
 		let space_id = space["id"].str_or_empty();
 		let snapshot = app.stores.graphs.read_topics(Some(space_id))?.unwrap_or(Json::Null);
-		topics.extend(snapshot["topics"].items().iter().map(|t| (t["id"].str_or_empty().to_owned(), t["name"].str_or_empty().to_lowercase(), space_id.to_owned())));
+		topics.extend(snapshot["topics"].items().iter().map(|t| (t["id"].str_or_empty().to_owned(), composed(t["name"].str_or_empty()).to_lowercase(), space_id.to_owned())));
 	}
 	let mut changed = false;
 	for (path, name) in kept {

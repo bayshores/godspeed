@@ -180,16 +180,8 @@ mod tests {
 
 		// Wait until all 3 files finish local search indexing.
 		for _ in 0..400 {
-			let rec = app.stores.spaces.get_space(&space_id).unwrap();
-			let indexed = [&f1, &f2, &f3].iter().all(|fid| {
-				rec["files"]
-					.items()
-					.iter()
-					.find(|f| f["id"].as_str() == Some(fid.as_str()))
-					.and_then(|f| f["contentFp"].as_str())
-					.is_some_and(|fp| !fp.is_empty() && app.search.is_file_indexed(&space_id, fid, fp))
-			});
-			if indexed {
+			let indexed = app.search.file_extents(&space_id);
+			if [&f1, &f2, &f3].iter().all(|id| indexed.get(id.as_str()).is_some()) {
 				break;
 			}
 			clock::sleep(25).await;

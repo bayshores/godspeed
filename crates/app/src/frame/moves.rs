@@ -278,6 +278,8 @@ impl Frame {
 	/// and a lesson its record load and live stream.
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
 		self.magnifier = crate::magnifier::UNMAGNIFIED;
+		// Before the keys go to the page, so a menu that closes does not take them back.
+		self.close_menus_for(place, cx);
 		let skip_focus = std::mem::take(&mut self.skip_arrive_focus);
 		let new_space = self.new_space.take().is_some_and(|new| matches!(place, Place::Space { id, page: SpacePage::Progress } if *id == new));
 		if new_space {

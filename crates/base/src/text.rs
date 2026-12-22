@@ -5,6 +5,7 @@
 use std::cmp::Ordering;
 
 use gs_json::lone;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::re::collapse_spaces;
 
@@ -12,6 +13,13 @@ use crate::re::collapse_spaces;
 pub fn capitalized(words: &str) -> String {
 	let mut letters = words.chars();
 	letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+/// `s` with each accent joined to its letter (Unicode's composed form, NFC). A file name often keeps
+/// "é" as an "e" and a separate accent, which looks the same but is other text, so a name is compared
+/// with a name or a typed word in this form.
+pub fn composed(s: &str) -> String {
+	s.nfc().collect()
 }
 
 /// UTF-16 units of one char: 2 above U+FFFF, 1 for a stand-in (it is one lone unit).
@@ -115,6 +123,13 @@ mod tests {
 		let cut = one_line(&"word ".repeat(20), 40);
 		assert_eq!(cut.chars().count(), 40);
 		assert!(cut.ends_with("word…"));
+	}
+
+	#[test]
+	fn composed_joins_an_accent_to_its_letter() {
+		assert_eq!(composed("Re\u{301}sume\u{301}.pdf"), "R\u{e9}sum\u{e9}.pdf");
+		assert_eq!(composed("\u{1112}\u{1161}\u{11ab}"), "\u{d55c}", "a Korean syllable kept as its parts");
+		assert_eq!(composed("notes 3.pdf"), "notes 3.pdf");
 	}
 
 	#[test]

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::SharedString;
+use gs_base::text::composed;
 use gs_core::contracts::space::display_name;
 
 /// Minimum width of a docked panel beside a lesson.
@@ -145,12 +146,18 @@ pub(crate) fn scroll_target(page_top: f32, page_height: f32, box_: Option<&PageB
 /// new id, so an unknown id falls back to the name: the whole name, else the name without its
 /// extension, which is how the lesson's documents are named.
 pub(crate) fn cited_file(file_id: &str, name: &str, files: &[(SharedString, SharedString)]) -> Option<SharedString> {
-	let stem = display_name(name);
+	let name = composed(name);
+	let stem = display_name(&name);
 	files
 		.iter()
 		.find(|(id, _)| id.as_ref() == file_id)
-		.or_else(|| files.iter().find(|(_, own)| own.eq_ignore_ascii_case(name)))
-		.or_else(|| files.iter().find(|(_, own)| own.eq_ignore_ascii_case(&stem) || display_name(own).eq_ignore_ascii_case(&stem)))
+		.or_else(|| files.iter().find(|(_, own)| composed(own).eq_ignore_ascii_case(&name)))
+		.or_else(|| {
+			files.iter().find(|(_, own)| {
+				let own = composed(own);
+				own.eq_ignore_ascii_case(&stem) || display_name(&own).eq_ignore_ascii_case(&stem)
+			})
+		})
 		.map(|(id, _)| id.clone())
 }
 
@@ -240,6 +247,9 @@ mod tests {
 		assert_eq!(found("f_gone", "homework 3.PDF", &homework).as_deref(), Some("f_pdf"), "the whole name before the name without its extension");
 		assert_eq!(found("f_gone", "Week 6. Trees.pdf", &[("f_doc", "Week 6. Trees")]).as_deref(), Some("f_doc"), "a document, named without its extension");
 		assert_eq!(found("f_gone", "Syllabus.pdf", &homework), None);
+		let accented = [("f_cv", "Re\u{301}sume\u{301}.pdf")];
+		assert_eq!(found("f_gone", "r\u{e9}sum\u{e9}.pdf", &accented).as_deref(), Some("f_cv"), "a name with separate accents");
+		assert_eq!(found("f_gone", "r\u{e9}sum\u{e9}", &accented).as_deref(), Some("f_cv"));
 	}
 
 	#[test]

@@ -16,7 +16,7 @@ use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchChats, ShowShortcuts, Study, ToggleSidebar, ToggleThinking};
 use crate::kit::lesson::choices::{ChoiceKeyInput, parse_choice_key};
 use crate::kit::one_window::right_col_w;
-use crate::kit::{bar_sheet, shortcuts};
+use crate::kit::{bar_sheet, popup, shortcuts};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::os::bug_report;
@@ -178,6 +178,10 @@ impl Frame {
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			return;
 		}
+		// A menu or a pop-up card over the page answers its own keys, and the page behind it none.
+		if popup::any_open("", cx) {
+			return;
+		}
 		// Under a sheet of the top bar's the page behind takes no keys, though Follow may move it.
 		let under_sheet = bar_sheet::any_shown(cx);
 		if self.in_lesson() && !self.has_modal_other_than_enlarged(cx) && !under_sheet && self.lesson.update(cx, |page, cx| page.enlarged_key_down(event, cx)) {
@@ -294,6 +298,10 @@ impl Frame {
 		if self.shortcuts.as_ref().is_some_and(|open| !open.closing()) {
 			return;
 		}
+		// One of the two cards at a time: closed first, About gives the keys back to what had them.
+		if let Some(about) = &mut self.about {
+			about.close(window, cx);
+		}
 		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());
 		self.shortcuts = Some(Open::new(back_to, window, cx));
 		cx.notify();
@@ -323,6 +331,9 @@ impl Frame {
 	pub(crate) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.about.as_ref().is_some_and(|open| !open.closing()) {
 			return;
+		}
+		if let Some(shortcuts) = &mut self.shortcuts {
+			shortcuts.close(window, cx);
 		}
 		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());
 		self.about = Some(Open::new(back_to, window, cx));
@@ -355,6 +366,13 @@ impl Frame {
 		};
 		Some(dialog::draw(open, card, close, window, cx))
 	}
+
+	/// Whether a dialog opened after the shortcuts list or About has the keys, so it lies over them.
+	pub(super) fn cards_covered(&self, window: &Window, cx: &App) -> bool {
+		let mut open = [&self.shortcuts, &self.about].into_iter().flatten().filter(|open| !open.closing()).peekable();
+		open.peek().is_some() && dialog::has_keys(window, cx) && !open.any(|open| open.keys().contains_focused(window, cx))
+	}
+
 	/// Esc that no dialog, menu or pop-up took: it hides the menu row, leaves a field, or else
 	/// closes the page's own thing, leaves Settings, or in a lesson stops the reply or asks to
 	/// skip or discard.
@@ -377,6 +395,10 @@ impl Frame {
 		}
 		// Any other dialog takes its own Esc, except while it is busy. The page behind it holds still.
 		if dialog::has_keys(window, cx) {
+			return;
+		}
+		// A menu or pop-up that is open without the keys, as after ⌘F, is still the top thing.
+		if popup::close_all(window, cx) {
 			return;
 		}
 		if self.corner.spot.close() {

@@ -1,7 +1,7 @@
 //! What the frame keeps in `view-state.json`: text size, Follow, pane widths, unsent drafts
 //! and the views the learner picked.
 
-use gpui_kit::{App, Context, WeakEntity};
+use gpui_kit::{App, Context, SharedString, WeakEntity};
 use gs_json::Json;
 
 use super::Frame;
@@ -10,7 +10,7 @@ use crate::derive::spaces::new_files;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 use crate::view_state::{
-	DEFAULT_TEXT_SIZE, LessonDraft, RightTab, ViewState, dock_key, files_collapsed_key, files_new_dismissed_key, files_seen_key,
+	DEFAULT_TEXT_SIZE, LessonDraft, QuestionDraft, RightTab, ViewState, dock_key, files_collapsed_key, files_new_dismissed_key, files_seen_key,
 	files_view_key, sidebar_open_key, step_text_size,
 };
 
@@ -67,6 +67,11 @@ impl Frame {
 	/// Saves or prunes the unsent draft for lesson `chat_id` in `view-state.json`.
 	pub(crate) fn save_lesson_draft(&mut self, chat_id: String, draft: LessonDraft) {
 		self.view_state.set_draft(chat_id, draft);
+	}
+
+	/// Puts what was sent to lesson `chat_id` and never reached it back in its saved draft.
+	pub(crate) fn put_back_draft(&mut self, chat_id: &str, words: Option<String>, answer: Option<(SharedString, QuestionDraft)>) {
+		self.view_state.put_back(chat_id, words, answer);
 	}
 
 	/// Keeps, or with None forgets, a view the learner picked, in `view-state.json`.

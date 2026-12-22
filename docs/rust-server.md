@@ -40,6 +40,8 @@ Data files and the records the services hand out are `gs_json::Json` (`Null | Bo
 
 Where JS counts UTF-16 units (stored offsets, the screens), use `gs_base::text`: `len16`, `slice16`, `last_index_of16`, `cmp16`, `trim` with JS whitespace, `pad_start`. Never `s.len()` for a JS `.length`.
 
+A file name may keep "é" as an "e" and a separate accent. Compare a name with a name or a typed word in the form `gs_base::text::composed` gives, on both sides.
+
 ### Regexes are JS regexes
 
 Use `gs_base::re::Re::new(pattern, flags)` with the pattern as the screens' JS writes it. It runs on UTF-16 units, so `.` and `\w` act like V8. Never use the `regex` crate.

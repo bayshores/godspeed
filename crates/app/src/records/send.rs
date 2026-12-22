@@ -7,8 +7,8 @@ use gs_base::ids;
 use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_core::messages::native_messages::new_user_steer;
 use gs_services::jobs::steer_live_chat;
-use gs_services::turns::learner_sent::SentFrom;
-use gs_services::turns::{TurnStartOutcome, handle_chat_input};
+use gs_services::turns::learner_sent::{OnTheirWay, SentFrom};
+use gs_services::turns::{TurnStartOutcome, handle_tracked_input};
 
 /// Shown when a message could not be sent and the services gave no learner-facing sentence.
 pub(crate) const NOT_SENT: &str = "Your message didn't go through.";
@@ -40,7 +40,12 @@ impl NotSent {
 /// sentence when the services worded it for the learner ("b.pdf is not a PDF."), otherwise with
 /// `NOT_SENT`, with the reason logged.
 pub(crate) async fn send_input(app: &Arc<gs_services::App>, chat_id: &str, input: ChatInput, from: SentFrom) -> Result<(), NotSent> {
-	let outcome = handle_chat_input(app, chat_id, TurnInput::Chat(input), Some(from)).await;
+	send_tracked(app, chat_id, input, from, OnTheirWay::default()).await
+}
+
+/// `send_input` for a sender that may take the words back while they are on their `way`.
+pub(crate) async fn send_tracked(app: &Arc<gs_services::App>, chat_id: &str, input: ChatInput, from: SentFrom, way: OnTheirWay) -> Result<(), NotSent> {
+	let outcome = handle_tracked_input(app, chat_id, TurnInput::Chat(input), Some(from), way).await;
 	let sentence = match &outcome {
 		TurnStartOutcome::Accepted => return Ok(()),
 		TurnStartOutcome::ForLearner(sentence) => sentence.clone(),

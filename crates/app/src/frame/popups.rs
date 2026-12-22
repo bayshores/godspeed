@@ -9,6 +9,7 @@ use gpui_kit::{AnyElement, App, Context, SharedString, Task, Window};
 use super::Frame;
 use crate::later::update_later;
 use crate::bridge;
+use crate::kit::bar_sheet;
 use crate::kit::dialog::{self, AskFirst, Open};
 use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
 use crate::kit::popup::{self, OnAction};
@@ -39,6 +40,15 @@ impl Frame {
 	pub(crate) fn show_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if !popup::open(search::SHEET, window, cx) {
 			eprintln!("[search] Search did not open on {:?}: its key in the top bar is not drawn", self.place.shown());
+		}
+	}
+
+	/// Closes the menus and pop-up cards of the page the window leaves for `next`, since the keys go
+	/// to the new page. A sheet under the top bar is no part of a page, so it stays. It runs once the
+	/// move has returned, as the move can come from one of the pop-ups.
+	pub(super) fn close_menus_for(&self, next: &Place, cx: &mut Context<Self>) {
+		if self.place.shown() != next {
+			update_later(self.window, cx.entity(), cx, |_, window, cx| bar_sheet::close_others(window, cx));
 		}
 	}
 

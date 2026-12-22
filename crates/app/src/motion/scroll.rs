@@ -114,17 +114,17 @@ const FRAME: f64 = 1. / 120.;
 const HELD: f64 = 0.05;
 
 /// A scroll the app makes by itself: Find showing a found place, a cited page in the Document
-/// panel, Search's lit row walked out of sight, a space's page and the sidebar's lists going back to
-/// their top as a switch slides their words, the chat going back to an answer or pinning a new
-/// check to its top, and the Plan tab going back to its top for a new problem. The view glides
-/// there on the Zen spring from where it is, and a new place asked on the way is taken at the speed
-/// the view has, so it never snaps. Under Reduce Motion the view is there at once, and a place a
-/// screen or more away is reached from a screen short of it, where the view is put at once, so the
-/// glide is never longer than a screen's. (The chat's follow differs: a screen or more from its
-/// end, it puts the view at the end at once.) The draw of what holds the view moves it (`drive`),
-/// before the draw builds what the view shows, and asks for frames only while it moves. A scroll
-/// by anything else on the way (the learner's wheel or trackpad, the scrollbar, another scroll)
-/// takes the view over at once. Clones are the same glide.
+/// panel, a row of Search or of Move lesson walked out of sight, a space's page and the sidebar's
+/// lists going back to their top as a switch slides their words, the chat going back to an answer
+/// or pinning a new check to its top, and the Plan tab going back to its top for a new problem. The
+/// view glides there on the Zen spring from where it is, and a new place asked on the way is taken
+/// at the speed the view has, so it never snaps. Under Reduce Motion the view is there at once, and
+/// a place a screen or more away is reached from a screen short of it, where the view is put at
+/// once, so the glide is never longer than a screen's. (The chat's follow differs: a screen or more
+/// from its end, it puts the view at the end at once.) The draw of what holds the view moves it
+/// (`drive`), before the draw builds what the view shows, and asks for frames only while it moves.
+/// A scroll by anything else on the way (the learner's wheel or trackpad, the scrollbar, another
+/// scroll) takes the view over at once. Clones are the same glide.
 #[derive(Clone, Default)]
 pub(crate) struct Glide(Rc<Cell<Gliding>>);
 
@@ -250,6 +250,18 @@ pub(crate) fn place(handle: &ScrollHandle, y: Pixels) {
 /// view that opens now on a place it has not laid out yet.
 pub(crate) fn place_at_item(handle: &ScrollHandle, index: usize) {
 	handle.scroll_to_top_of_item(index);
+}
+
+/// Where a view `height` tall and scrolled down by `scrolled` goes so that what lies from `top` to
+/// `bottom` in it is whole in sight, or `None` where it already is.
+pub(crate) fn in_sight((top, bottom): (Pixels, Pixels), scrolled: Pixels, height: Pixels) -> Option<Pixels> {
+	if top < scrolled {
+		Some(top)
+	} else if bottom > scrolled + height {
+		Some(bottom - height)
+	} else {
+		None
+	}
 }
 
 /// Keeps what the learner reads where it stands as the blocks above it change height: a block that

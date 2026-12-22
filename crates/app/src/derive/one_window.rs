@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::SharedString;
+use gs_base::text::composed;
 use gs_core::mocks::mock::MockState;
 use gs_core::spaces::file_groups::file_groups;
 use gs_core::spaces::new_files::is_recent;
@@ -363,6 +364,16 @@ pub(crate) fn urgent_deadline_badge(open_deadlines: &[&Deadline], now_ms: i64) -
 	has_late.then(|| SharedString::from("late"))
 }
 
+/// The typed `filter` as `holds` looks for it.
+fn needle_of(filter: &str) -> String {
+	composed(filter.trim()).to_lowercase()
+}
+
+/// Whether `name` holds `needle`, in any case and however the name keeps its accents.
+fn holds(name: &str, needle: &str) -> bool {
+	composed(name).to_lowercase().contains(needle)
+}
+
 /// Merges the saved sessions and progress lesson rows of one space for a left `Chats` rail, sorted
 /// newest-first, live-filtered by `filter`, and capped to `limit` when not filtering.
 pub(crate) fn left_chats(
@@ -372,7 +383,7 @@ pub(crate) fn left_chats(
 	filter: &str,
 	limit: Option<usize>,
 ) -> (Vec<LeftChatRow>, usize) {
-	let needle = filter.trim().to_lowercase();
+	let needle = needle_of(filter);
 	let by_chat: HashMap<&str, &LessonRow> = progress_lessons.iter().map(|row| (row.chat_id.as_ref(), *row)).collect();
 	let mut all: Vec<(SharedString, LeftChatRow)> = Vec::new();
 	let mut seen: HashSet<&str> = HashSet::new();
@@ -390,7 +401,7 @@ pub(crate) fn left_chats(
 		seen.insert(item.id.as_ref());
 		let matched = by_chat.get(item.id.as_ref());
 		let title = matched.map_or_else(|| item.title.clone(), |r| r.title.clone());
-		if !needle.is_empty() && !title.to_lowercase().contains(&needle) {
+		if !needle.is_empty() && !holds(&title, &needle) {
 			continue;
 		}
 		let (steps_done, steps_total) = steps_of(matched);
@@ -400,7 +411,7 @@ pub(crate) fn left_chats(
 		if seen.contains(row.chat_id.as_ref()) {
 			continue;
 		}
-		if !needle.is_empty() && !row.title.to_lowercase().contains(&needle) {
+		if !needle.is_empty() && !holds(&row.title, &needle) {
 			continue;
 		}
 		let (steps_done, steps_total) = steps_of(Some(row));
@@ -441,7 +452,7 @@ pub(crate) fn is_new_folder_file(file: &SpaceFile, now_ms: i64) -> bool {
 /// ungrouped files, filtering live when `filter` is non-empty. The teacher's files are under Made
 /// instead.
 pub(crate) fn space_file_groups(files: &[SpaceFile], filter: &str, new_ids: &HashSet<&str>) -> LeftFilesView {
-	let needle = filter.trim().to_lowercase();
+	let needle = needle_of(filter);
 	let raw: Vec<Json> = files.iter().filter(|f| !f.written).map(|f| f.raw.clone()).collect();
 	if raw.is_empty() {
 		return LeftFilesView::default();
@@ -452,7 +463,7 @@ pub(crate) fn space_file_groups(files: &[SpaceFile], filter: &str, new_ids: &Has
 	let mut root_files = Vec::new();
 
 	for g in grouped {
-		let group_matches = !needle.is_empty() && g.label.to_lowercase().contains(&needle);
+		let group_matches = !needle.is_empty() && holds(&g.label, &needle);
 		let mut rows = Vec::new();
 		for item in &g.items {
 			for f in &item.files {
@@ -461,7 +472,7 @@ pub(crate) fn space_file_groups(files: &[SpaceFile], filter: &str, new_ids: &Has
 				if name.is_empty() {
 					continue;
 				}
-				if !needle.is_empty() && !group_matches && !name.to_lowercase().contains(&needle) {
+				if !needle.is_empty() && !group_matches && !holds(name, &needle) {
 					continue;
 				}
 				rows.push(LeftFileRow {
@@ -593,6 +604,19 @@ mod tests {
 		assert_eq!(filtered.groups[0].files.len(), 1);
 		assert_eq!(filtered.groups[0].files[0].id.as_ref(), "f1");
 		assert!(filtered.root_files.is_empty());
+	}
+
+	#[test]
+	fn names_with_separate_accents_are_found_by_the_typed_word() {
+		let file = |id: &str, name: &str| parse_space_file(&json!({ "id": id, "name": name, "kind": "study", "origin": "copied", "path": name }));
+		let files = [file("f1", "Re\u{301}sume\u{301}.pdf"), file("f2", "Notes.pdf")];
+		for typed in ["r\u{e9}sum\u{e9}", "re\u{301}sume\u{301}"] {
+			let found = space_file_groups(&files, typed, &HashSet::new());
+			let names: Vec<&str> = found.groups.iter().flat_map(|g| &g.files).chain(&found.root_files).map(|f| f.name.as_ref()).collect();
+			assert_eq!(names, ["Re\u{301}sume\u{301}.pdf"], "the name is drawn as it is stored");
+		}
+		let chat = LessonSummary { id: "c1".into(), title: "Re\u{301}visions".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T14:00:00Z".into(), folder: None };
+		assert_eq!(left_chats(&[chat], &[], "spc_1", "r\u{e9}vis", None).1, 1);
 	}
 
 	#[test]

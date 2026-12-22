@@ -19,7 +19,7 @@ use gs_core::mocks::mock::{MockLanguage, MockState, MockView, is_timed, mock_for
 use gs_core::mocks::mock_requests::mock_request_text;
 use gs_json::{Json, js_number, json};
 
-use super::mock_end::{ask_grades, current_mocks, deadline_of, end_if_over, finish, is_over, mock_label, mock_target};
+use super::mock_end::{ask_grades, current_mocks, deadline_of, end_at_its_time, end_if_over, finish, is_over, mock_label, mock_target};
 use super::mock_runner::{run_examples, run_vars};
 use super::mock_runs::{cancel_run, changed, is_running, mock_run_key, run_error, start_run};
 use crate::App;
@@ -249,7 +249,7 @@ fn ask_questions(app: &Arc<App>, space_id: &str, mock: &Json) -> Result<(), Stri
 /// At start (the server's, or the app's shown window), every mock still waiting for its questions or
 /// its grades asks for them again, since a request goes with the process that sent it: one made or
 /// ended before the stop, and one whose time ran out while godspeed was closed (ended now). With no
-/// agent picked, each waits for one.
+/// agent picked, each waits for one. A mock still running is ended when its time runs out.
 pub fn ask_waiting_mocks(app: &Arc<App>) {
 	for record in app.stores.spaces.list_space_records() {
 		let space_id = record["id"].str_or_empty();
@@ -271,6 +271,10 @@ pub fn ask_waiting_mocks(app: &Arc<App>) {
 			let asked = match mock_state(&mock) {
 				MockState::Writing => ask_questions(app, space_id, &mock),
 				MockState::Grading => ask_grades(app, space_id, &mock),
+				MockState::Running => {
+					end_at_its_time(app, space_id, &mock);
+					continue;
+				}
 				_ => continue,
 			};
 			if let Err(error) = asked {
@@ -329,7 +333,9 @@ pub fn change_mock(app: &Arc<App>, space_id: &str, mock_id: &str, change: MockAc
 			if state != MockState::Ready {
 				return refuse("This mock can't be started.");
 			}
-			app.stores.mocks.write_mock(space_id, &start_mock(&mock, now))?;
+			let running = start_mock(&mock, now);
+			app.stores.mocks.write_mock(space_id, &running)?;
+			end_at_its_time(app, space_id, &running);
 			changed(app, space_id);
 		}
 		MockAction::Answer { question_id, answer } => {
@@ -348,7 +354,9 @@ pub fn change_mock(app: &Arc<App>, space_id: &str, mock_id: &str, change: MockAc
 			if state != MockState::Paused {
 				return refuse("This mock isn't paused.");
 			}
-			app.stores.mocks.write_mock(space_id, &resume_mock(&mock, now))?;
+			let running = resume_mock(&mock, now);
+			app.stores.mocks.write_mock(space_id, &running)?;
+			end_at_its_time(app, space_id, &running);
 			changed(app, space_id);
 		}
 		MockAction::End => {

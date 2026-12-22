@@ -15,7 +15,7 @@ use gs_json::Json;
 use super::queue::{TextError, file_text, still_there};
 use crate::spaces::files::file_in;
 use crate::spaces::space_card::{space_file_path, transcript_path_of};
-use crate::spaces::text_cache::read_kept_pages;
+use crate::spaces::text_cache::{read_kept_pages, reading_of};
 use crate::App;
 
 /// Puts this version of a file (study or info) in the space's search index. `text` is the
@@ -58,11 +58,11 @@ pub(super) async fn index_for_search(app: &Arc<App>, space_id: &str, file: &Json
 }
 
 /// The version the index records: the file's fingerprint, and with kept pages also a hash of them,
-/// so a newly kept page brings one new index and an unchanged set none. A caption file's says how
-/// its cues are read, so one indexed by a version that missed words is indexed again.
+/// so a newly kept page brings one new index and an unchanged set none. A file whose reading has
+/// changed says how it is read, so one indexed by a version that misread it is indexed again.
 fn indexed_fp(name: &str, fp: &str, kept: &BTreeMap<u32, String>) -> String {
-	if is_transcript_file(name) {
-		return format!("{fp}+cues2");
+	if let Some(reading) = reading_of(name) {
+		return format!("{fp}+{reading}");
 	}
 	if kept.is_empty() {
 		return fp.to_owned();
@@ -135,19 +135,31 @@ mod tests {
 			let record = app.stores.spaces.get_space(&space_id).unwrap();
 			let file = file_in(&record, &file_id).unwrap();
 			fp = file["contentFp"].str_or_empty().to_owned();
-			if !fp.is_empty() && app.search.is_file_indexed(&space_id, &file_id, &fp) {
+			if !fp.is_empty() && app.search.is_file_indexed(&space_id, &file_id, &indexed_fp("Sample Book.epub", &fp, &BTreeMap::new())) {
 				break;
 			}
 			clock::sleep(50).await;
 		}
 		assert_eq!(app.search.file_extents(&space_id).get(&file_id), Some(&Json::from("2 sections")));
-		let saved = read_cached_text(&app, &space_id, &file_id, &fp).unwrap();
+		assert!(!app.search.is_file_indexed(&space_id, &file_id, &fp), "an index that recorded only the file is made again");
+		let saved = read_cached_text(&app, &space_id, &file_id, "Sample Book.epub", &fp).unwrap();
 		assert_eq!(
 			saved,
 			"--- Section 1 ---\nSets\nA set is a collection of distinct objects, called its elements.\nThe empty set has no elements & is written \u{2205}.\n\n--- Section 2 ---\nLogic\nA proposition is a statement that is either true or false.\nConjunction: p and q\nDisjunction: p or q"
 		);
 		let second = app.search.passages_at(&space_id, &PassageRef::Place { file_id: file_id.clone(), range: "section 2".into() });
 		assert_eq!((second.len(), second[0]["range"].as_str(), second[0]["text"].as_str().map(|t| t.starts_with("Logic\nA proposition"))), (1, Some("section 2"), Some(true)));
+	}
+
+	#[test]
+	fn a_file_misread_by_an_older_version_is_indexed_again() {
+		let none = BTreeMap::new();
+		for name in ["Notes.txt", "Lecture.srt", "Handout.docx"] {
+			assert!(!["fp1", "fp1+cues2"].contains(&indexed_fp(name, "fp1", &none).as_str()), "{name}");
+		}
+		for name in ["Lecture.pdf", "Lecture.mp4"] {
+			assert_eq!(indexed_fp(name, "fp1", &none), "fp1", "{name} takes long to read, and reads the same");
+		}
 	}
 
 	async fn wait_indexed(app: &App, space_id: &str, file_id: &str, fp: &str) {
@@ -186,7 +198,7 @@ mod tests {
 		let fp = gs_base::hash::sha256_hex(&pdf)[..16].to_owned();
 		let file_id = add_copied_file(&app, &space_id, "Lecture 1.pdf", &pdf).unwrap()["id"].as_str().unwrap().to_owned();
 		// The PDF's text, saved before the queue first runs, so no PDF library is needed here.
-		write_cached_text(&app, &space_id, &file_id, &fp, "--- Page 1 ---\nOne.\n--- Page 2 ---\nForce is F \u{25a0} ma.");
+		write_cached_text(&app, &space_id, &file_id, "Lecture 1.pdf", &fp, "--- Page 1 ---\nOne.\n--- Page 2 ---\nForce is F \u{25a0} ma.");
 		wait_indexed(&app, &space_id, &file_id, &fp).await;
 		let file = || file_in(&app.stores.spaces.get_space(&space_id).unwrap(), &file_id).unwrap().clone();
 		for _ in 0..400 {
@@ -216,7 +228,7 @@ mod tests {
 		let fp = gs_base::hash::sha256_hex(&pdf)[..16].to_owned();
 		let file_id = write_agent_file(&app, &space_id, "Lecture 1.pdf", &pdf, FileKind::Info).unwrap().0["id"].as_str().unwrap().to_owned();
 		// The PDF's text, saved before the queue first runs, so no PDF library is needed here.
-		write_cached_text(&app, &space_id, &file_id, &fp, "--- Page 1 ---\nOne.\n--- Page 2 ---\nForce is F \u{25a0} ma.\n--- Page 3 ---\nThree.");
+		write_cached_text(&app, &space_id, &file_id, "Lecture 1.pdf", &fp, "--- Page 1 ---\nOne.\n--- Page 2 ---\nForce is F \u{25a0} ma.\n--- Page 3 ---\nThree.");
 		wait_indexed(&app, &space_id, &file_id, &fp).await;
 		let page_two = || app.search.passages_at(&space_id, &PassageRef::Place { file_id: file_id.clone(), range: "p. 2".into() }).remove(0);
 		let before = page_two();
@@ -252,7 +264,7 @@ mod tests {
 		let changed = [pdf.as_slice(), b"\n% changed\n"].concat();
 		let new_fp = gs_base::hash::sha256_hex(&changed)[..16].to_owned();
 		replace_copied_file(&app, &space_id, &file_id, &changed, FileKind::Info).unwrap();
-		write_cached_text(&app, &space_id, &file_id, &new_fp, "--- Page 1 ---\nOne.\n--- Page 2 ---\nForce, changed.\n--- Page 3 ---\nThree.");
+		write_cached_text(&app, &space_id, &file_id, "Lecture 1.pdf", &new_fp, "--- Page 1 ---\nOne.\n--- Page 2 ---\nForce, changed.\n--- Page 3 ---\nThree.");
 		wait_indexed(&app, &space_id, &file_id, &new_fp).await;
 		assert_eq!(page_two()["text"].as_str(), Some("Force, changed."));
 		assert!(kept_pages_at(&app, Some(&space_id), Path::new(&abs)).await.unwrap().pages.is_empty());

@@ -1,9 +1,12 @@
 //! An equation of Word or PowerPoint (Office Math) as one line of text. The file keeps fractions,
 //! powers and brackets as elements around the characters, so without them 1/2 would read "12".
+//! A book's MathML is written in the same forms.
 
 use std::sync::LazyLock;
 
 use gs_base::re::Re;
+
+use crate::raised::Level;
 
 static TOKEN: LazyLock<Re> = LazyLock::new(|| {
 	Re::new(
@@ -38,8 +41,8 @@ impl Part {
 			// A fraction with no bar is a binomial coefficient.
 			(_, "den") if self.value("type", "bar") == "noBar" => format!(" choose ({text})"),
 			(_, "den") => format!("/({text})"),
-			(_, "sup") | ("limUpp", "lim") => format!("^({text})"),
-			(_, "sub" | "lim") => format!("_({text})"),
+			(_, "sup") | ("limUpp", "lim") => Level::Raised.mark(text),
+			(_, "sub" | "lim") => Level::Lowered.mark(text),
 			(_, "deg") => format!("[{text}]"),
 			(_, "rad") => format!("√{text}"),
 			(_, "nary") => format!("{}{text}", inner.value("chr", "∫")),
@@ -61,6 +64,15 @@ impl Part {
 /// The accent goes on every letter it stands over.
 fn marked(text: &str, accent: &str) -> String {
 	text.chars().map(|c| format!("{c}{accent}")).collect()
+}
+
+/// A structure that another format names, written the same way. `name` and `set` are the element
+/// and its settings as Office Math calls them, `held` the elements in it with their text, in the
+/// order Office Math keeps them.
+pub(crate) fn structure_text(name: &str, set: Vec<(String, String)>, held: impl IntoIterator<Item = (&'static str, String)>) -> String {
+	let empty = Part { name: name.to_owned(), set, ..Part::default() };
+	let whole = held.into_iter().fold(empty, |part, (name, text)| part.with(Part { name: name.to_owned(), text, ..Part::default() }));
+	Part::default().with(whole).text
 }
 
 /// The text of what is inside an `m:oMath` element, its character references read by `decode`.

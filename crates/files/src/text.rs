@@ -178,18 +178,20 @@ mod tests {
 	}
 
 	#[test]
-	fn text_and_captions_saved_as_utf16_are_read() {
-		let dir = std::env::temp_dir().join(format!("gs-files-utf16-{}", gs_base::ids::uuid()));
+	fn text_and_captions_not_saved_as_utf8_are_read() {
+		let dir = std::env::temp_dir().join(format!("gs-files-encodings-{}", gs_base::ids::uuid()));
 		std::fs::create_dir_all(&dir).unwrap();
-		let read = |name: &str, ext: &str, words: &str| {
+		let read = |name: &str, ext: &str, bytes: &[u8]| {
 			let file = dir.join(name);
-			let bytes: Vec<u8> = [0xff, 0xfe].into_iter().chain(words.encode_utf16().flat_map(u16::to_le_bytes)).collect();
-			gs_base::fsx::write_atomic(&file, &bytes, None).unwrap();
+			gs_base::fsx::write_atomic(&file, bytes, None).unwrap();
 			non_pdf_text(&file, name, ext)
 		};
-		let notes = read("notes.txt", ".txt", "Caf\u{e9} notes");
-		let captions = read("talk.srt", ".srt", "1\r\n00:00:01,000 --> 00:00:02,000\r\nCells divide.\r\n");
+		let utf16 = |words: &str| -> Vec<u8> { [0xff, 0xfe].into_iter().chain(words.encode_utf16().flat_map(u16::to_le_bytes)).collect() };
+		let notes = read("notes.txt", ".txt", &utf16("Caf\u{e9} notes"));
+		let captions = read("talk.srt", ".srt", &utf16("1\r\n00:00:01,000 --> 00:00:02,000\r\nCells divide.\r\n"));
+		let older_captions = read("cours.srt", ".srt", b"1\r\n00:00:01,000 --> 00:00:02,000\r\nLa cellule est divis\xe9e.\r\n");
 		std::fs::remove_dir_all(&dir).unwrap();
 		assert_eq!((notes, captions), (Ok("Caf\u{e9} notes".to_owned()), Ok("Cells divide.".to_owned())));
+		assert_eq!(older_captions, Ok("La cellule est divis\u{e9}e.".to_owned()));
 	}
 }

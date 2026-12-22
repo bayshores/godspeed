@@ -107,7 +107,9 @@ fn covers(deadline: &Json, file_id: &str) -> bool {
 	(listed || named("assignmentFileId") || named("aboutFileId")) && !left_out
 }
 
-/// The newest unfinished study lesson whose first file is `file_id`.
+/// The newest study lesson whose first file is `file_id` and which is unfinished, or has no plan
+/// and does not end in a whole reply. A lesson with a plan goes by its plan alone, so one whose
+/// plan was ended or finished stays closed whatever its last message is.
 fn unfinished_on(app: &App, space_id: &str, file_id: &str) -> Result<Option<String>, String> {
 	let mut on_file = HashSet::new();
 	let mut unstarted = HashSet::new();
@@ -128,17 +130,19 @@ fn unfinished_on(app: &App, space_id: &str, file_id: &str) -> Result<Option<Stri
 	Ok(progress["lessons"]
 		.items()
 		.iter()
-		.filter_map(|l| l["chatId"].as_str().map(|id| (id, l["unfinished"].truthy())))
-		.find(|(id, unfinished)| on_file.contains(*id) && (*unfinished || unstarted.contains(*id)))
+		.filter_map(|l| l["chatId"].as_str().map(|id| (id, l)))
+		.find(|(id, l)| on_file.contains(*id) && (l["unfinished"].truthy() || (l.get("step").is_none() && unstarted.contains(*id))))
 		.map(|(id, _)| id.to_owned()))
 }
 
 #[cfg(test)]
 mod tests {
+	use gs_core::session::compaction::new_compaction_marker;
 	use gs_json::json;
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::turns::chats::end_chat_plan;
 
 	fn file(id: &str, name: &str) -> Json {
 		json!({ "id": id, "origin": "copied", "name": name, "path": name, "kind": "info", "contentFp": "x", "status": "ready", "addedAt": "t" })
@@ -186,6 +190,42 @@ mod tests {
 		let other = start(&app, &["f_key", "f_test"], None);
 		assert!(matches!(&other, DeadlineLesson::New { opening, .. } if *opening == (IdeaPick::Study, IdeaOn::File("Key.pdf".into()))), "another first file is another lesson: {other:?}");
 		assert_eq!(chat_of(&app, &other)["title"], json!("Key"));
+	}
+
+	/// What a second start on the file gives once the first lesson has a plan of `topics` and holds
+	/// `messages`, its plan ended when `end`.
+	fn second_start(name: &str, topics: &[&str], messages: &[Json], end: bool) -> DeadlineLesson {
+		let app = test_app(&scratch_dir(name));
+		space(&app);
+		let first = chat_of(&app, &start(&app, &["f_test"], None))["id"].str_or_empty().to_owned();
+		if !topics.is_empty() {
+			let nodes: Vec<Json> = topics.iter().map(|&t| json!({ "id": t, "title": t })).collect();
+			app.stores.chats.save_tree(&first, &json!({ "nodes": nodes, "edges": [] })).unwrap();
+		}
+		app.stores.chats.save_messages(&first, messages).unwrap();
+		if end {
+			assert!(!end_chat_plan(&app, &first).unwrap().is_empty(), "the plan was running");
+		}
+		start(&app, &["f_test"], None)
+	}
+
+	#[test]
+	fn a_lesson_whose_plan_was_ended_or_finished_gives_way_to_a_new_one() {
+		let user = json!({ "role": "user", "content": "Go." });
+		let reply = |stop: &str| json!({ "role": "assistant", "content": [{ "type": "text", "text": "Sure." }], "stopReason": stop });
+		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "type": "check", "nodeId": "a", "question": "Q?" } }] });
+		let answer = json!({ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": false, "details": { "kind": "quiz", "correct": true, "answers": [] } });
+		let shortened = new_compaction_marker("What was said.", &json!({}));
+		let is_new = |lesson: &DeadlineLesson| matches!(lesson, DeadlineLesson::New { .. });
+
+		let waiting = [user.clone(), quiz.clone()];
+		assert!(!is_new(&second_start("files-lesson-plan-runs", &["a", "b"], &waiting, false)), "a running plan goes on");
+		assert!(is_new(&second_start("files-lesson-ended-at-question", &["a", "b"], &waiting, true)), "ended while a question waited");
+		assert!(is_new(&second_start("files-lesson-ended-after-reply", &["a", "b"], &[user.clone(), reply("stop")], true)), "ended after a reply");
+		let finished = [user.clone(), quiz, answer, reply("stop"), shortened.clone()];
+		assert!(is_new(&second_start("files-lesson-finished", &["a"], &finished, false)), "finished, then shortened");
+		assert!(is_new(&second_start("files-lesson-no-plan", &[], &[user.clone(), reply("stop"), shortened], false)), "answered with no plan, then shortened");
+		assert!(!is_new(&second_start("files-lesson-failed-start", &[], &[user, reply("aborted")], false)), "its first reply failed");
 	}
 
 	#[test]

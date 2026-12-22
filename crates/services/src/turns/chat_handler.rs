@@ -44,7 +44,7 @@ use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesso
 use super::test_watch;
 use super::reply_nudges::{add_notes, reply_notes, take_notes};
 use super::review::askable;
-use super::learner_sent::{SentFrom, told_sent};
+use super::learner_sent::{OnTheirWay, SentFrom, told_sent};
 use super::turn_service::{persist_turn, trigger_extraction};
 use super::turn_work;
 use crate::App;
@@ -103,14 +103,17 @@ type StartFuture = Pin<Box<dyn Future<Output = TurnStartOutcome> + Send>>;
 /// was steered). Runs on its own task once polled: a request whose client went away is dropped at
 /// its next await, and the learner's input must still be saved and its turn run.
 pub fn handle_chat_input(app: &Arc<App>, chat_id: &str, input: TurnInput, from: Option<SentFrom>) -> StartFuture {
-	let (app, chat_id) = (app.clone(), chat_id.to_owned());
-	let saved = Arc::new(AtomicBool::new(false));
-	let saves = saved.clone();
-	Box::pin(async move { gs_base::tasks::spawn("chat", async move { run(&app, &chat_id, input, from, &saves).await }).await.unwrap_or_else(|err| task_failed(err, saved.load(Ordering::SeqCst))) })
+	handle_tracked_input(app, chat_id, input, from, OnTheirWay::default())
 }
 
-/// `saved` is set once the input is in the record, so a panic after that says so.
-async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput, from: Option<SentFrom>, saved: &AtomicBool) -> TurnStartOutcome {
+/// `handle_chat_input` for a sender that may take the words back while they are on their `way`.
+pub fn handle_tracked_input(app: &Arc<App>, chat_id: &str, input: TurnInput, from: Option<SentFrom>, way: OnTheirWay) -> StartFuture {
+	let (app, chat_id) = (app.clone(), chat_id.to_owned());
+	let saves = way.clone();
+	Box::pin(async move { gs_base::tasks::spawn("chat", async move { run(&app, &chat_id, input, from, &saves).await }).await.unwrap_or_else(|err| task_failed(err, way.arrived())) })
+}
+
+async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput, from: Option<SentFrom>, way: &OnTheirWay) -> TurnStartOutcome {
 	// An older build's Talk chat is kept as it was.
 	if chat_id == TALK_CHAT_ID {
 		return TurnStartOutcome::Refused(TALK_REPLACED.to_owned());
@@ -147,12 +150,11 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput, from: Option<SentF
 	// model). It runs before the appends and begin_turn, and the record is read again after it.
 	ensure_compacted(app, &compaction_deps(&effective), chat_id);
 
-	let landed = match write_ahead(app, chat_id, &input, &attachments, from) {
+	let landed = match write_ahead(app, chat_id, &input, &attachments, from, way) {
 		Ok(landed) => landed,
 		Err(outcome) => return outcome,
 	};
 	arriving.turn_began();
-	saved.store(true, Ordering::SeqCst);
 	match start_turn(app, chat_id, &input, &effective, landed) {
 		Ok(()) => TurnStartOutcome::Accepted,
 		Err(err) => {
@@ -188,10 +190,18 @@ struct Landed {
 	starting: StartingTurn,
 }
 
+/// Saves the chat's `messages`, the input among them, unless its sender took it back.
+fn save_input(app: &App, chat_id: &str, messages: &[Json], way: &OnTheirWay) -> Result<(), TurnStartOutcome> {
+	way.save(|| app.stores.chats.save_messages(chat_id, messages)).map_err(|err| {
+		eprintln!("[chat {chat_id}] write-ahead persist failed: {err}");
+		TurnStartOutcome::Refused(NOT_SAVED.to_owned())
+	})
+}
+
 /// Turns the input into record appends and writes them ahead of the turn, under the chat's lock,
 /// then tells the views who sent it, before its turn starts. Err is how the input ends without a
 /// turn (refusals, the deferred answer, a busy chat).
-fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[Json], from: Option<SentFrom>) -> Result<Landed, TurnStartOutcome> {
+fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[Json], from: Option<SentFrom>, way: &OnTheirWay) -> Result<Landed, TurnStartOutcome> {
 	let _guard = app.locks.lock(LockKey::Chat(chat_id));
 	let Some(mut record) = app.stores.chats.get_chat(chat_id) else { return Err(TurnStartOutcome::Refused(UNKNOWN_CHAT.to_owned())) };
 	// His own input goes on from a stop that waits: Keep going is saved first, so the sitting and
@@ -259,10 +269,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 	if let TurnInput::Chat(ChatInput::Answer { answer, .. }) = input
 		&& sibling_waits
 	{
-		if let Err(err) = app.stores.chats.save_messages(chat_id, &merged) {
-			eprintln!("[chat {chat_id}] write-ahead persist failed: {err}");
-			return Err(TurnStartOutcome::Refused(NOT_SAVED.to_owned()));
-		}
+		save_input(app, chat_id, &merged, way)?;
 		record_answer(app, &record, answer);
 		if let Some(from) = from {
 			told_sent(app, chat_id, from, &appends, false);
@@ -277,13 +284,12 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		eprintln!("[chat {chat_id}] turn already in flight — request rejected");
 		return Err(TurnStartOutcome::Busy);
 	};
-	if let Err(err) = app.stores.chats.save_messages(chat_id, &merged) {
-		eprintln!("[chat {chat_id}] write-ahead persist failed: {err}");
+	if let Err(refused) = save_input(app, chat_id, &merged, way) {
 		drop(_guard);
 		// The begun turn is announced and settled, as Node's begin and end did.
 		turn_started(app, &starting);
 		drop(starting);
-		return Err(TurnStartOutcome::Refused(NOT_SAVED.to_owned()));
+		return Err(refused);
 	}
 	if let Some(from) = from {
 		starting.settle_unstarted_with(NOT_STARTED);
@@ -556,6 +562,11 @@ mod tests {
 
 	fn text(text: &str) -> TurnInput {
 		TurnInput::Chat(ChatInput::Text { text: text.to_owned(), attachments: None, about: None })
+	}
+
+	/// Writes `input` ahead for a sender that never takes it back.
+	fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[Json], from: Option<SentFrom>) -> Result<Landed, TurnStartOutcome> {
+		super::write_ahead(app, chat_id, input, attachments, from, &OnTheirWay::default())
 	}
 
 	fn saved(app: &App, chat_id: &str, text: &str) -> bool {

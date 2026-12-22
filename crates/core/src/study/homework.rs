@@ -1,5 +1,6 @@
 //! Homework: an assignment's problems, worked one at a time (homework.ts).
 
+use gs_base::text::composed;
 use gs_json::{Json, Obj, json};
 
 use crate::contracts::space::{display_name, extension_of, is_recording_file};
@@ -81,7 +82,7 @@ fn name_tokens(text: &str) -> Vec<String> {
 		current.clear();
 		*kind = None;
 	};
-	for ch in text.chars() {
+	for ch in composed(text).chars() {
 		if ch.is_ascii_digit() {
 			if kind != Some(true) {
 				flush(&mut current, &mut kind, &mut tokens);
@@ -367,6 +368,13 @@ mod tests {
 	fn listed(deadline_name: &str, files: &[&str]) -> Vec<String> {
 		let files: Vec<Json> = files.iter().map(|name| json!({ "id": format!("id of {name}"), "name": *name })).collect();
 		matching_assignment_files(deadline_name, &files).into_iter().map(|(name, _)| name.to_owned()).collect()
+	}
+
+	#[test]
+	fn a_file_name_with_separate_accents_matches_the_typed_name() {
+		assert_eq!(listed("\u{dc}bung 3", &["U\u{308}bung 3.pdf", "U\u{308}bung 4.pdf"]), ["U\u{308}bung 3.pdf"]);
+		assert_eq!(listed("U\u{308}bung 3", &["\u{dc}bung 3.pdf"]), ["\u{dc}bung 3.pdf"]);
+		assert_eq!(listed("\u{acfc}\u{c81c} 3", &["\u{1100}\u{116a}\u{110c}\u{1166} 3.pdf"]), ["\u{1100}\u{116a}\u{110c}\u{1166} 3.pdf"]);
 	}
 
 	#[test]

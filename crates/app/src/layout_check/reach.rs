@@ -56,7 +56,8 @@ pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, co
 				let scroll = window.find(region.clone());
 				assert!(scroll.visible(), "{control:?} is in {region:?}, which is not shown");
 				let (shown, wanted) = (scroll.bounds(), found.bounds());
-				let card = window.try_find(reg("corner-card")).map(|card| card.bounds());
+				// A card the control is part of holds its region, so it takes no room from it.
+				let card = window.try_find(reg("corner-card")).filter(|_| rules::corner_card(found.path()).is_none()).map(|card| card.bounds());
 				// The foot of the room the region shows above the card where it stands across `left..right`.
 				let clear_bottom = |left: Pixels, right: Pixels| card.filter(|card| card.left() < right && card.right() > left).map_or(shown.bottom(), |card| shown.bottom().min(card.top()).max(shown.top()));
 				let clear_mid = |left: Pixels, right: Pixels| shown.top() + (clear_bottom(left, right) - shown.top()) / 2.;

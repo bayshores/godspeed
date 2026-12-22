@@ -342,7 +342,7 @@ async fn a_chat_from_the_terminal_goes_on_with_its_session() {
 	let old_id = terminal_chat(&fx);
 	all_sessions(&fx.app);
 	// In a space without a move, which would clear the session.
-	fx.app.stores.chats.set_chat_space(&old_id, fx.record()["spaceId"].as_str()).unwrap();
+	fx.app.stores.chats.set_chat_space(&old_id, fx.record()["spaceId"].as_str(), &[]).unwrap();
 	ask_where_we_were(&fx, &old_id).await;
 	assert_eq!(opens(&fx)[0]["resume"], json!(A), "it goes on with the terminal's session");
 	let sent = fx.sends().remove(0);

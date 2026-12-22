@@ -58,8 +58,9 @@ impl ActiveTurns {
 /// The longest an input waits for a stopped turn to end before it is refused as a busy chat's.
 const STOPPED_END_MS: i64 = 10_000;
 
-/// The longest quitting waits for the locks of the chats whose lines it saves, all of them together.
-const QUIT_WAIT: Duration = Duration::from_millis(500);
+/// The longest quitting waits for the locks of the chats whose lines it saves, all of them
+/// together, and as long again for the inputs being saved.
+pub const QUIT_WAIT: Duration = Duration::from_millis(500);
 
 /// How many settled chat snapshots `ActiveTurns` keeps in memory for late readers.
 const MAX_SETTLED_SNAPSHOTS: usize = 16;
@@ -543,8 +544,8 @@ mod tests {
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::jobs::steer_live_chat;
-	use crate::turns::chat_handler::{TurnStartOutcome, handle_chat_input};
-	use crate::turns::learner_sent::SentFrom;
+	use crate::turns::chat_handler::{TurnStartOutcome, handle_chat_input, handle_tracked_input};
+	use crate::turns::learner_sent::{OnTheirWay, SentFrom};
 	use crate::turns::stand_in::{Lesson, bash, lesson, lesson_in, lesson_on, text, tool};
 
 	fn dummy_handle() -> TurnHandle {
@@ -893,6 +894,29 @@ mod tests {
 		fx.settled().await;
 		assert_eq!(fx.sends(), Vec::<String>::new());
 		assert_eq!(fx.messages().iter().filter(|m| m["content"].as_str() == Some("Teach me sets")).count(), 1, "the message stays in the chat");
+	}
+
+	/// Words sent right after Stop wait for the stopped turn. Taken back as godspeed quits, they are
+	/// not saved once that turn ends after all, and words already saved are not taken back.
+	#[tokio::test(flavor = "multi_thread")]
+	async fn words_taken_back_while_they_wait_for_a_stopped_turn_never_reach_the_chat() {
+		let fx = lesson("active-turns-take-back", None, vec![vec![text("Sets are groups.")]]);
+		let send = |words: &str, way: &OnTheirWay| gs_base::tasks::spawn("test", handle_tracked_input(&fx.app, &fx.chat_id, TurnInput::Chat(ChatInput::Text { text: words.to_owned(), attachments: None, about: None }), Some(SentFrom::Window), way.clone()));
+		let in_chat = |words: &str| fx.messages().iter().filter(|m| m["content"].as_str() == Some(words)).count();
+		let stopped = begin_turn(&fx.app, &fx.chat_id, TurnCause::Message).unwrap();
+		assert!(abort_turn(&fx.app, &fx.chat_id));
+		let way = OnTheirWay::default();
+		let sent = send("What is a set?", &way);
+		assert!(way.take_back(Instant::now()), "the words were on their way");
+		drop(stopped);
+		assert!(matches!(sent.await.unwrap(), TurnStartOutcome::Refused(_)));
+		assert_eq!(in_chat("What is a set?"), 0, "words taken back were saved too");
+
+		let way = OnTheirWay::default();
+		assert_eq!(send("And a map?", &way).await.unwrap(), TurnStartOutcome::Accepted);
+		assert!(!way.take_back(Instant::now()), "saved words were taken back too");
+		assert_eq!(in_chat("And a map?"), 1);
+		fx.settled().await;
 	}
 
 	/// What waits for a stopped turn to end is let go as it ends, and waits for no other turn.

@@ -2,11 +2,16 @@
 
 mod entities;
 mod epub;
+mod epub_lines;
 pub mod fingerprint;
+mod html_names;
 mod inflate;
 mod ioerr;
+mod mathml;
 pub mod office;
 mod office_math;
+mod raised;
+mod symbol_font;
 pub mod text;
 pub mod walk;
 pub mod zipfile;

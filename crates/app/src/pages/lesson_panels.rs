@@ -47,9 +47,9 @@ pub(crate) struct LessonDialogModal {
 /// Maximum rendered PDF page PNGs cached at once in the lesson Document panel.
 const MAX_DOC_PAGES: usize = 24;
 
-/// How long the space's files hold still before the documents are read again: a scan changes them
-/// in a burst, and each read opens the PDFs.
-const FILES_AT_REST: Duration = Duration::from_millis(250);
+/// How long changes to the spaces' files gather before the documents are read again: a scan changes
+/// the files in a burst, and each read opens the PDFs.
+const CHANGES_GATHER: Duration = Duration::from_secs(1);
 
 /// All lesson head, More menu, and docked panel state held by `LessonPage`.
 pub(crate) struct LessonPanels {
@@ -71,7 +71,9 @@ pub(crate) struct LessonPanels {
 	/// Pages that could not be drawn since the document was opened, so their sheets say it.
 	pub(crate) failed_doc_pages: HashSet<(SharedString, usize)>,
 	doc_tasks: HashMap<(SharedString, usize), Task<()>>,
-	_docs_load: Task<()>,
+	docs_load: Task<()>,
+	/// The wait before the documents are read again, while the spaces' files change.
+	docs_wait: Option<Task<()>>,
 	pub(super) _export: Task<()>,
 }
 
@@ -92,7 +94,8 @@ impl LessonPanels {
 			doc_pages: HashMap::new(),
 			failed_doc_pages: HashSet::new(),
 			doc_tasks: HashMap::new(),
-			_docs_load: Task::ready(()),
+			docs_load: Task::ready(()),
+			docs_wait: None,
 			_export: Task::ready(()),
 		}
 	}
@@ -113,7 +116,8 @@ impl LessonPanels {
 		self.doc_pages.clear();
 		self.failed_doc_pages.clear();
 		self.doc_tasks.clear();
-		self._docs_load = Task::ready(());
+		self.docs_load = Task::ready(());
+		self.docs_wait = None;
 		self._export = Task::ready(());
 	}
 
@@ -131,7 +135,8 @@ impl LessonPanels {
 	/// Cancels in-flight reads of the documents and their pages when leaving the lesson.
 	pub(crate) fn cancel_doc_loads(&mut self) {
 		self.doc_tasks.clear();
-		self._docs_load = Task::ready(());
+		self.docs_load = Task::ready(());
+		self.docs_wait = None;
 	}
 
 	/// Takes a newly read list of documents. A PDF written over keeps its id, so the pages kept or
@@ -328,7 +333,7 @@ impl LessonPage {
 	/// Refreshes the Document list from an already loaded chat record without re-reading disk.
 	pub(super) fn reload_documents_from(&mut self, chat_id: SharedString, chat: Arc<Json>, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		self.panels._docs_load = bridge::run(
+		self.panels.docs_load = bridge::run(
 			cx,
 			"lesson-docs-read",
 			async move { read_documents_from(&app, chat).await },
@@ -356,21 +361,37 @@ impl LessonPage {
 	fn read_documents_again(&mut self, cx: &mut Context<Self>) {
 		let (Some(app), Some(chat_id)) = (self.app.clone(), self.chat_id.clone()) else { return };
 		let id = chat_id.to_string();
-		self.panels._docs_load = bridge::read(cx, "lesson-docs-chat", move || app.stores.chats.get_chat(&id), move |page, read, cx| match read {
+		self.panels.docs_load = bridge::read(cx, "lesson-docs-chat", move || app.stores.chats.get_chat(&id), move |page, read, cx| match read {
 			Ok(Some(chat)) => page.reload_documents_from(chat_id, Arc::new(chat), cx),
 			Ok(None) => eprintln!("[lesson-panels] no saved lesson {chat_id} to read documents for"),
 			Err(why) => eprintln!("[lesson-panels] could not read {chat_id} for its documents: {why}"),
 		});
 	}
 
-	/// The files of a space changed: the documents are read again once the last change of a burst is
-	/// `FILES_AT_REST` old.
+	/// The files of a space changed: the documents are read again after `CHANGES_GATHER`, and that
+	/// read sees every change made until then. A change never starts the wait over or drops a read
+	/// under way, so a long import still shows the list.
 	pub(super) fn space_files_changed(&mut self, cx: &mut Context<Self>) {
-		self.panels._docs_load = cx.spawn(async move |page, cx| {
-			cx.background_executor().timer(FILES_AT_REST).await;
-			// Err only when the page is gone, and then no list is left to read.
-			let _ = page.update(cx, |page, cx| page.read_documents_again(cx));
-		});
+		if self.panels.docs_wait.is_some() {
+			return;
+		}
+		self.panels.docs_wait = Some(cx.spawn(async move |page, cx| {
+			loop {
+				cx.background_executor().timer(CHANGES_GATHER).await;
+				let read = page.update(cx, |page, cx| {
+					let landed = page.panels.docs_load.is_ready();
+					if landed {
+						page.panels.docs_wait = None;
+						page.read_documents_again(cx);
+					}
+					landed
+				});
+				// Err only when the page is gone, and then no list is left to read.
+				if read.unwrap_or(true) {
+					return;
+				}
+			}
+		}));
 	}
 
 	/// Keeps which panel this lesson shows, so it is there when the lesson opens again.

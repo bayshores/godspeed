@@ -1,7 +1,7 @@
 //! The markers that tell the teacher where a session came from: the map picks, the study topics
 //! and the space card. The model reads their text; the view reads `details`.
 
-use gs_base::text;
+use gs_base::text::{self, composed};
 use gs_json::{Json, json};
 
 use crate::spaces::file_state::{FileKind, FileStatus};
@@ -118,9 +118,9 @@ pub fn format_space_files(files: &[Json], linked_folder: Option<&str>, name_filt
 	if files.is_empty() && needle.is_none() {
 		return String::new();
 	}
-	let needle_lower = needle.map(str::to_lowercase);
+	let needle_lower = needle.map(|name| composed(name).to_lowercase());
 	let matched: Vec<&Json> = match &needle_lower {
-		Some(q) => files.iter().filter(|f| f["name"].str_or_empty().to_lowercase().contains(q)).collect(),
+		Some(q) => files.iter().filter(|f| composed(f["name"].str_or_empty()).to_lowercase().contains(q)).collect(),
 		None => files.iter().collect(),
 	};
 	if matched.is_empty() {
@@ -197,6 +197,13 @@ mod tests {
 		);
 		assert_eq!(message["details"], json!({ "propositions": picks.to_vec(), "chains": ["a → b"] }));
 		assert_eq!(new_graph_context_message(&[], &[])["details"]["chains"], json!([]));
+	}
+
+	#[test]
+	fn the_file_list_finds_a_name_with_separate_accents() {
+		let files = [json!({ "id": "f_1", "name": "Re\u{301}sume\u{301}.pdf", "status": "ready" }), json!({ "id": "f_2", "name": "Notes.pdf", "status": "ready" })];
+		let listed = format_space_files(&files, None, Some("r\u{e9}sum\u{e9}"));
+		assert!(listed.contains("f_1") && !listed.contains("f_2"), "{listed}");
 	}
 
 	#[test]

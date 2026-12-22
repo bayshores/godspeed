@@ -129,6 +129,29 @@ mod tests {
 	}
 
 	#[test]
+	fn words_of_languages_without_spaces_are_found() {
+		let index = VaultIndex::new(vec![
+			entry("Search.md", "\u{4e8c}\u{5206}\u{67e5}\u{627e}\u{7b97}\u{6cd5}\u{9700}\u{8981}\u{6709}\u{5e8f}\u{6570}\u{7ec4}\u{3002}", VaultOwner::Learner),
+			entry("Kana.md", "\u{3053}\u{308c}\u{306f}\u{30b0}\u{30e9}\u{30d5}\u{3067}\u{3059}", VaultOwner::Learner),
+			entry("Thai.md", "\u{e19}\u{e35}\u{e48}\u{e04}\u{e37}\u{e2d}\u{e01}\u{e23}\u{e32}\u{e1f}", VaultOwner::Learner),
+			entry("Korean.md", "\u{adf8}\u{b798}\u{d504} \u{c774}\u{b860}", VaultOwner::Learner),
+		]);
+		let found = |query: &str| index.search(query, 5).into_iter().map(|hit| hit.path).collect::<Vec<_>>();
+		assert_eq!(found("\u{4e8c}\u{5206}\u{67e5}\u{627e}"), ["Search.md"]);
+		assert_eq!(found("\u{30b0}\u{30e9}\u{30d5}"), ["Kana.md"]);
+		assert_eq!(found("\u{e01}\u{e23}\u{e32}\u{e1f}"), ["Thai.md"]);
+		assert_eq!(found("\u{adf8}\u{b798}\u{d504}"), ["Korean.md"]);
+		assert!(found("\u{adf8}").is_empty(), "Korean puts spaces between words, so a word stays whole");
+	}
+
+	#[test]
+	fn a_name_with_separate_accents_is_found_by_the_typed_word() {
+		let index = VaultIndex::new(vec![entry("Re\u{301}visions.md", "Chapitre 2", VaultOwner::Learner)]);
+		assert_eq!(index.search("r\u{e9}visions", 5).len(), 1);
+		assert_eq!(index.search("re\u{301}visions", 5).len(), 1);
+	}
+
+	#[test]
 	fn a_snippet_is_at_most_200_characters() {
 		let index = VaultIndex::new(vec![entry("Long.md", &"é".repeat(500), VaultOwner::Learner)]);
 		assert_eq!(index.note("Long.md").unwrap().snippet.chars().count(), 200);

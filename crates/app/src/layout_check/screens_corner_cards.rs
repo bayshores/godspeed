@@ -474,14 +474,14 @@ fn corner_cards_live_wiring_answers_gaps_handles_overdue_and_starts_real_chats()
 	}
 	h.until("CSE 29's asked card to leave", |cx, window, _| !shows(cx, window, reg("gap-notice")));
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(space_page(&prob_id), cx)));
-	h.open_until("the multi-overdue notice on the space's page", reg("overdue-notice-list"));
+	h.open_until("the multi-overdue notice on the space's page", reg("scroll:overdue-notice"));
 
 	// 2. Multi-overdue notice: tick PS4 -> Mark done -> PS4 saved done, notice drops to single Lab 2 -> Not yet persists.
 	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", &format!("check-{ps4_id}")));
 	settle(&mut h.cx, h.window);
 	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", "done"));
 	h.until("PS4 marked done and Lab 2 shown alone", |cx, window, _| {
-		shows(cx, window, reg("overdue-notice")) && !shows(cx, window, reg("overdue-notice-list"))
+		shows(cx, window, reg("overdue-notice")) && !shows(cx, window, reg("scroll:overdue-notice"))
 	});
 	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", "not-yet"));
 	let lab2_check = lab2_id.clone();

@@ -44,7 +44,7 @@ pub use active_turns::{abort_turn, attach_turn, clear_turn_failure, is_turn_runn
 pub use gs_engine::turn::ui_stream::{StreamToolCall, TurnStreamEvent};
 pub use agent_catch_up::catch_up;
 pub use approvals::answer_approval;
-pub use chat_handler::{TurnStartOutcome, handle_chat_input};
+pub use chat_handler::{TurnStartOutcome, handle_chat_input, handle_tracked_input};
 pub use lesson_setup::every_turn_rules_for;
 pub use lessons::create_lesson;
 

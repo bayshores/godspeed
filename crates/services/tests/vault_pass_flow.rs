@@ -297,7 +297,7 @@ async fn a_lesson_moved_while_its_notes_wait_is_sent_for_its_new_space() {
 		if topics_at_once {
 			put_topics(&f.app, &other, &[("t1", "Binary search")]);
 		}
-		f.app.stores.chats.set_chat_space(&chat, Some(&other)).unwrap();
+		f.app.stores.chats.set_chat_space(&chat, Some(&other), &[]).unwrap();
 		f.will_write(&[]);
 		assert!(take_block(&f.app, &f.space_id).await.is_none(), "the old space has nothing to send");
 		if !topics_at_once {

@@ -353,6 +353,11 @@ mod tests {
 		let bayesian = LessonFocus { active_step: None, done_steps: Vec::new(), lesson_title: Some("Understanding the Chain rule in depth".into()) };
 		assert_eq!(match_lesson_topics_slice(&calc.topics, &bayesian).active, HashSet::from(["c_chain".to_owned()]));
 
+		let accented = LessonFocus { active_step: None, done_steps: Vec::new(), lesson_title: Some("Re\u{301}visions".into()) };
+		let mut french = calc1_graph();
+		french.topics[0].name = "R\u{e9}visions".into();
+		assert_eq!(match_lesson_topics_slice(&french.topics, &accented).active, HashSet::from(["c_fn".to_owned()]), "an accent kept apart from its letter");
+
 		let by_id = LessonFocus { active_step: Some("c_mvt".into()), done_steps: Vec::new(), lesson_title: None };
 		assert_eq!(match_lesson_topics_slice(&calc.topics, &by_id).active, HashSet::from(["c_mvt".to_owned()]));
 

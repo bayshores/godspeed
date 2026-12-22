@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use gpui_kit::SharedString;
+use gs_base::text::composed;
 use gs_base::time::parse_date;
 use gs_core::contracts::space::is_calendar_date;
 use gs_core::mocks::mock::MockState;
@@ -12,6 +13,7 @@ use gs_core::spaces::today_note::{clock_label, day_label, local_day};
 use gs_json::{Json, Obj};
 
 use crate::derive::progress::due_passed;
+use crate::derive::search::typed_words;
 use crate::derive::time_left;
 use crate::kit::date::parse_time;
 use crate::records::deadlines_page::{DeadlineRequestView, LostWithDeadline, MockSummaryRecord, SpaceDeadlineRecord};
@@ -146,7 +148,7 @@ pub(crate) fn toggle_file_id(current: &[SharedString], file_id: &SharedString, s
 
 /// Filters dialog files by space-separated words (case-insensitive).
 pub(crate) fn filter_dialog_files<'a>(files: &'a [&'a SpaceFile], query: &str) -> Vec<&'a SpaceFile> {
-	let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+	let words = typed_words(query);
 	if words.is_empty() {
 		return files.to_vec();
 	}
@@ -154,7 +156,7 @@ pub(crate) fn filter_dialog_files<'a>(files: &'a [&'a SpaceFile], query: &str) -
 		.iter()
 		.copied()
 		.filter(|f| {
-			let lower = f.name.to_lowercase();
+			let lower = composed(&f.name).to_lowercase();
 			words.iter().all(|w| lower.contains(w.as_str()))
 		})
 		.collect()
@@ -280,7 +282,10 @@ pub(crate) fn mock_day_label(iso: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+	use gs_json::json;
+
 	use super::*;
+	use crate::records::files::parse_space_file;
 
 	fn sample_deadline(id: &str, kind: &str, date: &str, done: bool) -> SpaceDeadlineRecord {
 		let due_ms = parse_date(&format!("{date}T23:59:59.999"));
@@ -328,6 +333,14 @@ mod tests {
 		let mut edit = draft_from(&saved);
 		edit.file_ids = vec!["f2".into()];
 		assert_eq!(gs_json::stringify(&update_body_json(&saved, &edit)), r#"{"addFileIds":["f2"],"removeFileIds":["f1"]}"#);
+	}
+
+	#[test]
+	fn a_file_name_with_separate_accents_is_found_by_the_typed_word() {
+		let files = ["Re\u{301}sume\u{301}.pdf", "Notes.pdf"].map(|name| parse_space_file(&json!({ "id": name, "name": name })));
+		let listed: Vec<&SpaceFile> = files.iter().collect();
+		assert_eq!(filter_dialog_files(&listed, "r\u{e9}sum\u{e9}"), [&files[0]]);
+		assert_eq!(filter_dialog_files(&listed, "re\u{301}sume\u{301} pdf"), [&files[0]]);
 	}
 
 	#[test]

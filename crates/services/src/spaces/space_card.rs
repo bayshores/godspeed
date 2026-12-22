@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use gs_agent::fs_tools::fs_shared::SpaceFileMatch;
 use gs_base::config::resolve;
 use gs_base::fsx;
-use gs_base::locks::LockKey;
 use gs_core::messages::role::is_custom;
 use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::space::is_recording_file;
@@ -159,14 +158,12 @@ pub(crate) fn chat_space_card(app: &App, record: &Json) -> Result<Json, String> 
 	Ok(card)
 }
 
-/// Puts (or replaces) a lesson's space card: the first space-context marker is swapped for the
-/// new space's card; a lesson without one gets it as its first message. Under the lesson's lock,
-/// so a message saved meanwhile is not written over.
-pub(crate) fn apply_space_card(app: &App, chat_id: &str, record: &Json) -> Result<(), String> {
-	let _held = app.locks.lock(LockKey::Chat(chat_id));
-	let Some(chat) = app.stores.chats.get_chat(chat_id) else { return Ok(()) };
+/// The messages of the lesson `chat` with the card of the space `record`: the first space-context
+/// marker is swapped for it; a lesson without one gets it as its first message. The caller holds
+/// the lesson's lock until it has saved them, so a message saved meanwhile is not written over.
+pub(crate) fn messages_with_space_card(app: &App, chat: &Json, record: &Json) -> Result<Vec<Json>, String> {
 	let mut messages = chat["messages"].as_arr().cloned().unwrap_or_default();
-	let card = if ChatKind::of(&chat) == ChatKind::Chat { chat_space_card(app, record) } else { space_card_for(app, record) };
+	let card = if ChatKind::of(chat) == ChatKind::Chat { chat_space_card(app, record) } else { space_card_for(app, record) };
 	let mut card = new_space_context_message(&card?);
 	match messages.iter().position(|m| is_custom(m, "space-context")) {
 		Some(at) => {
@@ -177,7 +174,7 @@ pub(crate) fn apply_space_card(app: &App, chat_id: &str, record: &Json) -> Resul
 		}
 		None => messages.insert(0, card),
 	}
-	app.stores.chats.save_messages(chat_id, &messages)
+	Ok(messages)
 }
 
 #[cfg(test)]

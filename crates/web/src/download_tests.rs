@@ -64,6 +64,22 @@ async fn a_pdf_address_is_enough_when_the_type_is_octet_stream() {
 }
 
 #[tokio::test]
+async fn a_pdf_address_after_a_redirect_is_enough_unless_a_page_came_back() {
+	let folder = Folder::new();
+	let server = serve(|path| match path {
+		"/get" => Some(Route::redirect("/files/a.pdf")),
+		"/files/a.pdf" => Some(Route::ok("application/octet-stream", b"%PDF")),
+		"/open" => Some(Route::redirect("/viewer/a.pdf")),
+		"/viewer/a.pdf" => Some(Route::ok("text/html", b"<html>")),
+		_ => None,
+	})
+	.await;
+	let saved = download_pdf(&format!("{}/get", server.origin), &folder.0).await.unwrap();
+	assert_eq!(std::fs::read(saved).unwrap(), b"%PDF");
+	assert_eq!(download_pdf(&format!("{}/open", server.origin), &folder.0).await.unwrap_err(), "Not a PDF (content-type text/html)");
+}
+
+#[tokio::test]
 async fn other_content_is_refused_with_its_type() {
 	let folder = Folder::new();
 	let html = Route::ok("text/html; charset=utf-8", b"<html>");

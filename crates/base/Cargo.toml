@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 gs-json.workspace = true
+encoding_rs.workspace = true
 getrandom.workspace = true
 icu_collator.workspace = true
 icu_locale_core.workspace = true
@@ -16,6 +17,7 @@ parking_lot = { workspace = true, features = ["arc_lock"] }
 regress.workspace = true
 sha2.workspace = true
 tokio.workspace = true
+unicode-normalization.workspace = true
 
 [features]
 lock-order-check = []

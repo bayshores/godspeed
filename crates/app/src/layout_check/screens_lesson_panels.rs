@@ -28,7 +28,8 @@ use crate::records::lesson_panels::LessonStatsData;
 use crate::records::lesson_sheets::{OpenProblem, ProblemPiece};
 use crate::view_state::RightTab;
 
-/// A file that leaves the space leaves the open lesson's Document panel too.
+/// A file that leaves the space leaves the open lesson's Document panel too, also while the spaces'
+/// files go on changing, as in a long import: a change never starts the wait for the read over.
 #[test]
 fn the_document_list_is_read_again_when_the_spaces_files_change() {
 	let (_scratch, app) = silent_scratch_app();
@@ -41,8 +42,10 @@ fn the_document_list_is_read_again_when_the_spaces_files_change() {
 	wait_until(&mut cx, window, "the lesson's document", |cx| listed(cx) == 1);
 
 	app.stores.spaces.save_files(&space_id, vec![], &[]).unwrap();
-	app.events.emit(EventKind::SpacesChanged, json!({}));
-	wait_until(&mut cx, window, "the document list to be read again", |cx| listed(cx) == 0);
+	wait_until(&mut cx, window, "the document list to be read again", |cx| {
+		app.events.emit(EventKind::SpacesChanged, json!({}));
+		listed(cx) == 0
+	});
 }
 
 fn sample_documents() -> Vec<LessonDocument> {
@@ -106,7 +109,7 @@ pub(super) fn seed_panels(cx: &mut HeadlessAppContext, frame: &gpui_kit::Entity<
 /// moved out of every space.
 fn pick_the_last_space_from_the_keys(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	let group = cx.update_window(window, |_, window, _| {
-		let group = window.find(gpui_kit::ElementId::Name("move-lesson:spaces".into()));
+		let group = window.find(reg("scroll:move-lesson"));
 		(group.role(), group.label().map(str::to_owned))
 	});
 	assert_eq!(group.unwrap(), (Some(gpui_kit::Role::RadioGroup), Some("Space".to_owned())), "the rows are not one radio group named Space");

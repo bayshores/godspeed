@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use gs_base::fsx;
+use gs_core::contracts::space::{extension_of, is_recording_file};
 
 use super::space_card::transcript_path_of;
 use crate::App;
@@ -15,9 +16,16 @@ fn text_cache_dir(app: &App, space_id: &str) -> Option<PathBuf> {
 	Some(app.stores.spaces.files_dir(space_id).ok()?.join("texts"))
 }
 
-/// ".v2": texts saved before PDF line breaks were kept are not reused.
-fn text_cache_path(app: &App, space_id: &str, file_id: &str, fp: &str) -> Option<PathBuf> {
-	Some(text_cache_dir(app, space_id)?.join(format!("{file_id}.{fp}.v2.txt")))
+/// How this kind of file is read now, None for a PDF or a recording, which take long to read and
+/// read the same as before. What was made from an older reading of a file, its saved text and its
+/// search index, is made again.
+pub(super) fn reading_of(name: &str) -> Option<&'static str> {
+	(extension_of(name) != ".pdf" && !is_recording_file(name)).then_some("v3")
+}
+
+/// ".v2": a PDF's text saved before its line breaks were kept is not reused.
+fn text_cache_path(app: &App, space_id: &str, file_id: &str, name: &str, fp: &str) -> Option<PathBuf> {
+	Some(text_cache_dir(app, space_id)?.join(format!("{file_id}.{fp}.{}.txt", reading_of(name).unwrap_or("v2"))))
 }
 
 /// Kept pages are named `<file_id>.<fp>.p<N>.md`.
@@ -25,8 +33,8 @@ fn kept_page_prefix(file_id: &str, fp: &str) -> String {
 	format!("{file_id}.{fp}.p")
 }
 
-pub(super) fn read_cached_text(app: &App, space_id: &str, file_id: &str, fp: &str) -> Option<String> {
-	fsx::read_text(&text_cache_path(app, space_id, file_id, fp)?).ok()
+pub(super) fn read_cached_text(app: &App, space_id: &str, file_id: &str, name: &str, fp: &str) -> Option<String> {
+	fsx::read_text(&text_cache_path(app, space_id, file_id, name, fp)?).ok()
 }
 
 /// Every kept page number saved in a space's text-cache folder, read in one directory scan
@@ -79,9 +87,9 @@ fn drop_cached_texts(app: &App, space_id: &str, file_id: &str, keep_fp: Option<&
 
 /// Saves one version's text, replacing older versions' texts and kept pages. Best effort: a failed
 /// write only costs a re-read next time.
-pub(super) fn write_cached_text(app: &App, space_id: &str, file_id: &str, fp: &str, text: &str) {
+pub(super) fn write_cached_text(app: &App, space_id: &str, file_id: &str, name: &str, fp: &str, text: &str) {
 	drop_cached_texts(app, space_id, file_id, Some(fp));
-	let Some(file) = text_cache_path(app, space_id, file_id, fp) else { return };
+	let Some(file) = text_cache_path(app, space_id, file_id, name, fp) else { return };
 	if let Err(err) = fsx::write_text_atomic(&file, text) {
 		eprintln!("[spaces] could not save text of {file_id}: {err}");
 	}
@@ -106,7 +114,7 @@ mod tests {
 		let app = test_app(&root);
 		let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Made-up Space" })).unwrap()["id"].as_str().unwrap().to_owned();
 		let (file, other) = ("f_aaaaaaaaaaaa", "f_bbbbbbbbbbbb");
-		write_cached_text(&app, &space, file, "fp1", "--- Page 1 ---\nOne");
+		write_cached_text(&app, &space, file, "Lecture.pdf", "fp1", "--- Page 1 ---\nOne");
 		write_kept_page(&app, &space, file, "fp1", 2, "$$e^{i\\pi} = -1$$").unwrap();
 		write_kept_page(&app, &space, file, "fp1", 12, "Twelve").unwrap();
 		write_kept_page(&app, &space, other, "fp1", 2, "Not this file").unwrap();
@@ -116,12 +124,29 @@ mod tests {
 		assert_eq!(listed.get(&format!("{other}.fp1")), Some(&HashSet::from([2])));
 		assert!(read_kept_pages(&app, &space, file, "fp2").is_empty());
 		// The same version read again keeps its pages; a new version drops them.
-		write_cached_text(&app, &space, file, "fp1", "--- Page 1 ---\nOne");
+		write_cached_text(&app, &space, file, "Lecture.pdf", "fp1", "--- Page 1 ---\nOne");
 		assert_eq!(read_kept_pages(&app, &space, file, "fp1").len(), 2);
-		write_cached_text(&app, &space, file, "fp2", "--- Page 1 ---\nOne, changed");
+		write_cached_text(&app, &space, file, "Lecture.pdf", "fp2", "--- Page 1 ---\nOne, changed");
 		assert!(read_kept_pages(&app, &space, file, "fp1").is_empty());
-		assert_eq!(read_cached_text(&app, &space, file, "fp2").as_deref(), Some("--- Page 1 ---\nOne, changed"));
+		assert_eq!(read_cached_text(&app, &space, file, "Lecture.pdf", "fp2").as_deref(), Some("--- Page 1 ---\nOne, changed"));
 		drop_file_texts(&app, &space, other);
 		assert!(read_kept_pages(&app, &space, other, "fp1").is_empty());
+	}
+
+	#[test]
+	fn a_text_from_an_older_reading_is_not_reused() {
+		let root = scratch_dir("older-reading");
+		let app = test_app(&root);
+		let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Made-up Space" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let file = "f_aaaaaaaaaaaa";
+		let saved = text_cache_dir(&app, &space).unwrap().join(format!("{file}.fp1.v2.txt"));
+		fsx::write_text_atomic(&saved, "210").unwrap();
+		assert_eq!(read_cached_text(&app, &space, file, "Lecture.pdf", "fp1").as_deref(), Some("210"));
+		for name in ["Handout.docx", "Slides.PPTX", "Book.epub", "Notes.txt", "Lecture.srt"] {
+			assert_eq!(read_cached_text(&app, &space, file, name, "fp1"), None, "{name}");
+		}
+		write_cached_text(&app, &space, file, "Handout.docx", "fp1", "2^(10)");
+		assert_eq!(read_cached_text(&app, &space, file, "Handout.docx", "fp1").as_deref(), Some("2^(10)"));
+		assert!(!saved.exists(), "the older text goes");
 	}
 }

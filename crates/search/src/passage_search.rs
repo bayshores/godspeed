@@ -445,6 +445,14 @@ mod tests {
 	}
 
 	#[test]
+	fn a_file_name_with_separate_accents_is_found_by_the_typed_word() {
+		let rows = vec![row("f1:1", "f1", "p. 1", "Templates and smart pointers."), row("f2:1", "f2", "p. 1", "Master theorem work per level.")];
+		let files = vec![json!({ "id": "f1", "name": "Notes.pdf" }), json!({ "id": "f2", "name": "Re\u{301}sume\u{301}.pdf" })];
+		let (out, hits) = search_passages(&table_of(rows, &["f1", "f2"]), &files, "r\u{e9}sum\u{e9}", None, 5).unwrap();
+		assert_eq!(hits.first().map(|hit| &hit["id"]), Some(&json!("f2:1")), "{out}");
+	}
+
+	#[test]
 	fn a_word_inside_markdown_marks_is_found_and_leads_its_snippet() {
 		let long = format!("Pointers first. {} Then `malloc` with n=5 cells. {}", "background ".repeat(90), "closing ".repeat(90));
 		let rows = vec![row("f1:1", "f1", "p. 1", &long), row("f2:1", "f2", "p. 1", "Pointers again.")];

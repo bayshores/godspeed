@@ -115,29 +115,6 @@ impl TableCache {
 
 type LoadingMap = HashMap<PathBuf, Arc<Mutex<()>>>;
 
-/// Loads `base` once per concurrent cold miss, updating `tables`.
-fn load_table_dedup(tables: &Mutex<TableCache>, loading: &Mutex<LoadingMap>, base: &Path) -> Arc<Table> {
-	if let Some(table) = tables.lock().get(base) {
-		return table;
-	}
-	let slot = loading.lock().entry(base.to_owned()).or_default().clone();
-	let table = {
-		let _held = slot.lock();
-		if let Some(table) = tables.lock().get(base) {
-			table
-		} else {
-			let table = Arc::new(table::load(base));
-			tables.lock().get_or_insert(base.to_owned(), table)
-		}
-	};
-	drop(slot);
-	let mut map = loading.lock();
-	if map.get(base).is_some_and(|entry| Arc::strong_count(entry) == 1) {
-		map.remove(base);
-	}
-	table
-}
-
 /// Flush a batched passages table to disk after this many file updates so long imports stay
 /// durable without rewriting the whole multi-MB table on every single file.
 const BATCH_FLUSH_EVERY: usize = 8;
@@ -177,6 +154,40 @@ impl TableStore {
 			saving: Mutex::default(),
 			batches: Mutex::default(),
 		}
+	}
+
+	/// The newest table that is not in the cache: a batch's unsaved one, or the one on disk. The
+	/// cache may drop a batch's table when other spaces' tables come in, and the disk does not have
+	/// that batch's files yet.
+	fn newest_uncached(&self, base: &Path) -> Arc<Table> {
+		let unsaved = || self.batches.lock().get(base).and_then(|state| state.dirty.clone());
+		unsaved().unwrap_or_else(|| {
+			let saved = Arc::new(table::load(base));
+			// A batch may have written during the load, and its table is newer than the files.
+			unsaved().unwrap_or(saved)
+		})
+	}
+
+	/// The table of `base`, loaded once per concurrent cold miss and cached.
+	fn read(&self, base: &Path) -> Arc<Table> {
+		if let Some(table) = self.tables.lock().get(base) {
+			return table;
+		}
+		let slot = self.loading.lock().entry(base.to_owned()).or_default().clone();
+		let table = {
+			let _held = slot.lock();
+			let cached = self.tables.lock().get(base);
+			cached.unwrap_or_else(|| {
+				let table = self.newest_uncached(base);
+				self.tables.lock().get_or_insert(base.to_owned(), table)
+			})
+		};
+		drop(slot);
+		let mut map = self.loading.lock();
+		if map.get(base).is_some_and(|entry| Arc::strong_count(entry) == 1) {
+			map.remove(base);
+		}
+		table
 	}
 
 	fn writer(&self, base: &Path) -> Arc<tokio::sync::Mutex<()>> {
@@ -258,30 +269,29 @@ impl TableStore {
 	/// A writer's kept rows and vectors. The cached table is taken apart in place when no search
 	/// holds it: a rebuild writes its table once per file, and a freed copy of the vectors each
 	/// time added up to hundreds of MB that macOS took minutes to reclaim. A read before the new
-	/// table is cached loads the old files, which are still whole then.
+	/// table is cached gets the batch's unsaved table or the old files, which are still whole then.
 	fn take_rows_in_place(&self, base: &Path, keep: impl Fn(&Json) -> bool) -> (Vec<Arc<Json>>, Vec<f32>) {
-		let table = self.tables.lock().remove(base).unwrap_or_else(|| Arc::new(table::load(base)));
+		let cached = self.tables.lock().remove(base);
+		let table = cached.unwrap_or_else(|| self.newest_uncached(base));
 		match Arc::try_unwrap(table) {
 			Ok(table) => table.into_kept_rows(keep),
 			Err(shared) => shared.keep_rows(keep),
 		}
 	}
 
-	/// Persists `table` on disk on a blocking thread (serialized per path by `saving`). When
-	/// `publish` is true, inserts `table` into `self.tables` on `Ok(())` while still holding the
-	/// per-path I/O lock so a cancelled writer can never overwrite a newer writer's cached table.
+	/// Persists `table` on disk on a blocking thread (serialized per path by `saving`), then inserts
+	/// it into `self.tables` while still holding the per-path I/O lock, so a cancelled writer can
+	/// never overwrite a newer writer's cached table.
 	/// On failure, drops `table` (and any superseded `flushed_dirty` entry) from cache so the next
 	/// read reloads the untouched files on disk. This is the sole production caller of
 	/// `table::save` in `crates/search/src/`.
-	fn save_table(&self, base: &Path, table: &Arc<Table>, publish: bool, flushed_dirty: Option<&Arc<Table>>) -> Result<(), String> {
+	fn save_table(&self, base: &Path, table: &Arc<Table>, flushed_dirty: Option<&Arc<Table>>) -> Result<(), String> {
 		let slot = self.saving.lock().entry(base.to_owned()).or_default().clone();
 		let saved = {
 			let _io = slot.lock();
 			match table::save(base, table) {
 				Ok(()) => {
-					if publish {
-						self.tables.lock().insert(base.to_owned(), table.clone());
-					}
+					self.tables.lock().insert(base.to_owned(), table.clone());
 					Ok(())
 				}
 				Err(err) => {
@@ -331,7 +341,7 @@ impl TableStore {
 		let caller = Arc::downgrade(&live);
 		let result = gs_base::tasks::spawn_blocking("search", move || {
 			let _turn = turn;
-			let saved = store.save_table(&base_owned, &saving, false, None);
+			let saved = store.save_table(&base_owned, &saving, None);
 			if let Err(err) = &saved
 				&& caller.strong_count() == 0
 			{
@@ -426,7 +436,7 @@ impl Search {
 
 	/// A table from disk, cached and deduplicated across concurrent cold misses.
 	pub(crate) fn read_table(&self, base: &Path) -> Arc<Table> {
-		load_table_dedup(&self.store.tables, &self.store.loading, base)
+		self.store.read(base)
 	}
 
 	/// Async table read: returns cached tables immediately and offloads cold disk loads to a
@@ -436,7 +446,7 @@ impl Search {
 			return Ok(table);
 		}
 		let (store, base) = (self.store.clone(), base.to_owned());
-		gs_base::tasks::spawn_blocking("search", move || load_table_dedup(&store.tables, &store.loading, &base)).await.map_err(|e| e.to_string())
+		gs_base::tasks::spawn_blocking("search", move || store.read(&base)).await.map_err(|e| e.to_string())
 	}
 
 	/// Forget a cached table (its files stay). Preserves any active batch depth so a failed save
@@ -475,7 +485,7 @@ impl Search {
 				}
 				BatchWrite::WriteNow { flushed_dirty } => flushed_dirty,
 			};
-			let saved = store.save_table(&base, &table, true, flushed_dirty.as_ref());
+			let saved = store.save_table(&base, &table, flushed_dirty.as_ref());
 			if let Err(err) = &saved
 				&& caller.strong_count() == 0
 			{
@@ -505,7 +515,7 @@ impl Search {
 		let live = Arc::new(());
 		let caller = Arc::downgrade(&live);
 		let result = gs_base::tasks::spawn_blocking("search", move || {
-			let saved = store.save_table(&base_owned, &saving, true, flushed_dirty.as_ref());
+			let saved = store.save_table(&base_owned, &saving, flushed_dirty.as_ref());
 			if let Err(err) = &saved
 				&& caller.strong_count() == 0
 			{
@@ -640,15 +650,14 @@ mod tests {
 		let base = dir.join("search").join("facts");
 		let row = Arc::new(gs_json::json!({ "id": "n1", "hash": "abc" }));
 		table::save(&base, &Table::new(vec![row], vec![0.25; DIMS], gs_json::Obj::new())).unwrap();
-		let tables = Arc::new(Mutex::new(TableCache::with_limit(TABLE_CACHE_MAX_BYTES)));
-		let loading = Arc::new(Mutex::new(LoadingMap::new()));
+		let store = Arc::new(TableStore::new());
 		let barrier = Arc::new(std::sync::Barrier::new(4));
 		let handles: Vec<_> = (0..4)
 			.map(|_| {
-				let (tables, loading, base, barrier) = (tables.clone(), loading.clone(), base.clone(), barrier.clone());
+				let (store, base, barrier) = (store.clone(), base.clone(), barrier.clone());
 				std::thread::spawn(move || {
 					barrier.wait();
-					load_table_dedup(&tables, &loading, &base)
+					store.read(&base)
 				})
 			})
 			.collect();
@@ -656,13 +665,14 @@ mod tests {
 		for other in &results[1..] {
 			assert!(Arc::ptr_eq(&results[0], other), "all threads share the single loaded Arc");
 		}
-		assert!(loading.lock().is_empty(), "per-path load slot is cleaned up");
+		assert!(store.loading.lock().is_empty(), "per-path load slot is cleaned up");
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 
 	async fn wait_for_table_file(base: &Path) {
 		let json = base.with_extension("json");
-		for _ in 0..200 {
+		// A busy test machine's disk can take seconds.
+		for _ in 0..3000 {
 			if json.exists() {
 				return;
 			}
@@ -703,6 +713,37 @@ mod tests {
 		let row = Arc::new(gs_json::json!({ "id": "p1", "text": "after" }));
 		s.write_table_async(&base2, Table::new(vec![row], vec![0.1; DIMS], gs_json::Obj::new())).await.unwrap();
 		assert!(base2.with_extension("json").exists(), "writes after dropped batch are not stuck deferred");
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[tokio::test]
+	async fn a_batch_keeps_its_unsaved_files_when_the_cache_drops_the_table() {
+		let dir = std::env::temp_dir().join(format!("gs-search-evicted-{}", gs_base::ids::uuid()));
+		let s = Search::new(&Paths::new(dir.clone(), dir.clone(), dir.clone(), dir.clone()));
+		*s.store.tables.lock() = TableCache::with_limit(1);
+		let base = s.passages_file("spc_1");
+		let text = "Force is F = ma.";
+		// The seeded row has the vector of the same text, so no model runs.
+		let row = Arc::new(gs_json::json!({ "id": "f_seed:1", "fileId": "f_seed", "text": text, "hash": hash_of(text) }));
+		table::save(&base, &Table::new(vec![row], vec![0.1; DIMS], gs_json::Obj::new())).unwrap();
+		let other_space = |store: &TableStore| store.tables.lock().insert(PathBuf::from("other"), Arc::new(Table::new(Vec::new(), Vec::new(), gs_json::Obj::new())));
+
+		let batch = s.begin_passage_batch("spc_1");
+		s.index_space_file("spc_1", "f_a", "a.txt", "v1", text, || Some(())).await.unwrap();
+		other_space(&s.store);
+		assert!(s.is_file_indexed("spc_1", "f_a", "v1"), "a read finds the unsaved file");
+		let store = s.store.clone();
+		s.index_space_file("spc_1", "f_b", "b.txt", "v1", text, move || {
+			other_space(&store);
+			Some(())
+		})
+		.await
+		.unwrap();
+		batch.flush().await.unwrap();
+
+		let saved = table::load(&base);
+		let files: Vec<&str> = saved.rows.iter().map(|row| field(row, "fileId")).collect();
+		assert_eq!(files, ["f_seed", "f_a", "f_b"]);
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 

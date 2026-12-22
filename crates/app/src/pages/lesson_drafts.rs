@@ -8,6 +8,7 @@ use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
 use super::lesson::{Asking, LessonModel, LessonPage, LessonPlanSnapshot, Waits};
+use super::lesson_sent::Held;
 use crate::derive::ideas::IdeaFacts;
 use crate::derive::spaces::move_offer;
 use crate::frame::Frame;
@@ -15,7 +16,7 @@ use crate::kit::lesson::code_question::{CodeEditorBox, CodeEvent};
 use crate::records::feed::Snapshot;
 use crate::records::lesson::KeptItem;
 use crate::records::spaces::SpaceRef;
-use crate::view_state::{LessonDraft, QuestionDraft};
+use crate::view_state::{LessonDraft, QuestionDraft, words_before};
 use crate::writing::attachments::{DraftAttachment, WaitingFiles};
 use crate::writing::{BoxEvent, MathBand, WritingBox, put_words};
 
@@ -240,9 +241,25 @@ impl LessonPage {
 		}
 	}
 
+	/// Puts sent words back in the box, ahead of any typed since.
+	pub(super) fn put_words_back(&mut self, words: String, cx: &mut Context<Self>) {
+		self.writing.update(cx, |box_, cx| {
+			let words = words_before(words, &box_.text(cx));
+			box_.set_text(words, cx);
+		});
+	}
+
+	/// Gives what a refused send `held` back to its chat, whether or not that one is open.
+	pub(super) fn keep_unsent(&mut self, chat_id: &SharedString, held: Held, why: String, cx: &mut Context<Self>) {
+		if let Some(answer) = held.answer {
+			self.keep_refused_answer(chat_id, answer, cx);
+		}
+		self.keep_refused(chat_id, held.words, held.files, why, cx);
+	}
+
 	/// A send of `chat_id` was refused after the learner left it. A notice says why, and the files
-	/// and the words wait in that chat's box, the words unless newer ones are there.
-	pub(super) fn keep_refused(&mut self, chat_id: &SharedString, words: Option<String>, files: Vec<DraftAttachment>, why: String, cx: &mut Context<Self>) {
+	/// and the words wait in that chat's box, ahead of any newer ones.
+	fn keep_refused(&mut self, chat_id: &SharedString, words: Option<String>, files: Vec<DraftAttachment>, why: String, cx: &mut Context<Self>) {
 		if self.chat_id.as_ref() == Some(chat_id) {
 			self.writing.update(cx, |box_, cx| box_.restore_drafts(files, cx));
 		} else if !files.is_empty() {
@@ -252,13 +269,11 @@ impl LessonPage {
 		}
 		if let Some(words) = words {
 			if self.chat_id.as_ref() == Some(chat_id) {
-				if self.writing.read(cx).text(cx).trim().is_empty() {
-					self.writing.update(cx, |box_, cx| box_.set_text(words, cx));
-					self.persist_draft(cx);
-				}
+				self.put_words_back(words, cx);
+				self.persist_draft(cx);
 			} else if let Some(frame) = self.frame.upgrade() {
 				let id = chat_id.to_string();
-				cx.defer(move |cx| frame.update(cx, |frame, _| give_back(frame, id, words)));
+				cx.defer(move |cx| frame.update(cx, |frame, _| frame.put_back_draft(&id, Some(words), None)));
 			}
 		}
 		self.push_notice(why, true, cx);
@@ -267,17 +282,11 @@ impl LessonPage {
 	/// An answer sent in `chat_id` was refused after the learner left it. It waits under its question
 	/// there, picks and code included, unless a newer answer is begun, and shows at once when the
 	/// learner is already back.
-	pub(super) fn keep_refused_answer(&mut self, chat_id: &SharedString, (call_id, held): (SharedString, QuestionDraft), cx: &mut Context<Self>) {
+	fn keep_refused_answer(&mut self, chat_id: &SharedString, (call_id, held): (SharedString, QuestionDraft), cx: &mut Context<Self>) {
 		if self.chat_id.as_ref() != Some(chat_id) {
 			if let Some(frame) = self.frame.upgrade() {
 				let id = chat_id.to_string();
-				cx.defer(move |cx| {
-					frame.update(cx, |frame, _| {
-						let mut draft = frame.lesson_draft(&id).unwrap_or_default();
-						draft.questions.entry(call_id.to_string()).or_insert(held);
-						frame.save_lesson_draft(id, draft);
-					});
-				});
+				cx.defer(move |cx| frame.update(cx, |frame, _| frame.put_back_draft(&id, None, Some((call_id, held)))));
 			}
 			return;
 		}
@@ -309,15 +318,6 @@ impl LessonPage {
 		let dropped = self.saved_draft.as_mut().and_then(|draft| draft.questions.remove(call_id.as_ref()));
 		self.persist_draft(cx);
 		dropped.map(|draft| (call_id.clone(), draft))
-	}
-}
-
-/// Puts refused words back in the draft of a chat that is not the open one, unless new ones are there.
-fn give_back(frame: &mut Frame, id: String, words: String) {
-	let mut draft = frame.lesson_draft(&id).unwrap_or_default();
-	if draft.composer.trim().is_empty() {
-		draft.composer = words;
-		frame.save_lesson_draft(id, draft);
 	}
 }
 

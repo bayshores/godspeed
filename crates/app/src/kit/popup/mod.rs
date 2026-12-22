@@ -320,8 +320,14 @@ pub(crate) fn open(id: &str, window: &mut Window, cx: &mut App) -> bool {
 
 /// Closes every open pop-up, returning focus where it was. True when there was one.
 pub(crate) fn close_all(window: &mut Window, cx: &mut App) -> bool {
+	close_all_but(&[], window, cx)
+}
+
+/// As `close_all`, leaving the pop-ups with an id in `kept` as they are.
+pub(crate) fn close_all_but(kept: &[&str], window: &mut Window, cx: &mut App) -> bool {
 	let Some(registry) = cx.try_global::<PopupRegistry>() else { return false };
-	let open: Vec<_> = registry.0.values().filter_map(|(state, parent)| Some((state.upgrade()?, *parent))).filter(|(state, _)| state.read(cx).open).collect();
+	let others = registry.0.iter().filter(|(id, _)| !kept.contains(&id.as_ref()));
+	let open: Vec<_> = others.filter_map(|(_, (state, parent))| Some((state.upgrade()?, *parent))).filter(|(state, _)| state.read(cx).open).collect();
 	for (state, parent) in &open {
 		state.update(cx, |state, cx| state.close(window, cx));
 		cx.notify(*parent);

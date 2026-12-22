@@ -13,9 +13,11 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Pixels, SharedString, Size, Stateful, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, Div, Pixels, SharedString, Size, Stateful, TestSupportExt as _, Window, div, px};
 
+use super::dialog;
 use super::keys::{self, Key, KeyKind};
+use super::notice::{GAP, MARGIN};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, TipPlace, Words};
@@ -48,6 +50,14 @@ pub(crate) struct Drawn {
 pub(crate) fn card(name: &str, cx: &App) -> Stateful<Div> {
 	let tokens = &cx.look().tokens;
 	v_flex().id(reg(name)).relative().w(tokens.card.width).p(tokens.card.padding).gap(px(8.))
+}
+
+/// The most height a card may take in the window: from its foot to under the top bar, less the room
+/// of one notice, which stacks over the card in a narrow window. A card with a list that grows takes
+/// it as its limit and scrolls the list.
+pub(crate) fn most_height(window: &Window, cx: &App) -> Pixels {
+	let notice = cx.look().tokens.size.title_row + px(GAP);
+	window.viewport_size().height - dialog::bar_height(cx) - px(MARGIN * 2.) - notice
 }
 
 /// A card's head: its title at the section size, with the `×` close key at its right end when

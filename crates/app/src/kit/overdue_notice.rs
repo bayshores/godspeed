@@ -6,12 +6,13 @@ use std::collections::HashSet;
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role as A11yRole, ScrollHandle, SharedString, TestSupportExt as _, Toggled, Window, div, px, transparent_black};
 
 use super::corner_card::{self, Drawn};
 use super::keys::{Key, KeyKind};
 use super::marks::{check_box, empty_box_ring};
 use super::popup::OnAction;
+use super::scroll_edges::under_panel_fades;
 use super::words::{Role, Words};
 use super::{ctl, reg};
 use crate::frame::{Frame, mark_done};
@@ -58,13 +59,29 @@ pub(crate) fn overdue_notice(model: OverdueModel, on_close: Option<OnAction>, wi
 			.iter()
 			.map(|(d, color)| check_row(&model, d, *color, window, cx))
 			.collect();
-		v_flex().id(reg("overdue-notice-list")).w_full().gap(px(4.)).children(rows).test_support()
+		let scroll = window.use_keyed_state("overdue-notice:scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
+		// The rows shrink to scroll once the card is as tall as it may be, so its keys stay in the
+		// window. The box cuts off what passes its edges, so it reaches out to leave room there for a
+		// row's light and ring.
+		let ring = cx.look().tokens.ring.outside;
+		let list = v_flex()
+			.id(reg("scroll:overdue-notice"))
+			.px(px(12.))
+			.py(ring)
+			.gap(px(4.))
+			.flex_shrink_1()
+			.min_h_0()
+			.overflow_y_scroll()
+			.track_scroll(&scroll)
+			.children(rows)
+			.test_support();
+		under_panel_fades(list, &scroll).flex_initial().mx(px(-12.)).my(-ring)
 	});
 	// The tick rows each name their own space.
 	let space = if multi { None } else { space_line(&model, &first.0, cx) };
 	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, error_ink).named("overdue-notice", "error").wraps());
 	let actions = overdue_actions(&model, first, multi, &active_ticked, &unticked, cx);
-	let card = corner_card::card("overdue-notice", cx).child(head).children(space).children(list).children(error).child(actions).test_support();
+	let card = corner_card::card("overdue-notice", cx).max_h(corner_card::most_height(window, cx)).child(head).children(space).children(list).children(error).child(actions).test_support();
 	Some(Drawn { title, card: card.into_any_element() })
 }
 

@@ -161,9 +161,11 @@ fn install_shown_services(
 	let quit_data = app.paths.data.clone();
 	let quit_locks = locks.clone();
 	let quit_updater = updater.clone();
-	cx.on_app_quit(move |_| {
+	cx.on_app_quit(move |cx| {
 		#[cfg(target_os = "macos")]
 		os::mac::countdown::remove();
+		// Before the replies' lines are saved: a line that steers a reply is among them, or is a draft.
+		pages::lesson_sent::keep_unsaved(&quit_app, cx);
 		// Before the data folder is let go of, and here rather than in the window's own quit hook,
 		// since on a Mac a reply can run on with no window open.
 		gs_services::turns::active_turns::save_before_quit(&quit_app);

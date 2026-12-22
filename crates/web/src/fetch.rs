@@ -1,7 +1,7 @@
 //! Web pages as text for the researcher (fetchAndExtract, isPdfUrl and USER_AGENT in web.ts).
 //! The caller cuts the result into work pages and words the failure.
 
-use reqwest::Url;
+use reqwest::{Response, Url};
 
 use crate::{http, jina, markdown};
 
@@ -15,6 +15,13 @@ const PDF_POINTER: &str = "web_fetch: this URL is a PDF document \u{2014} call w
 /// servers often send PDFs as octet-stream.
 pub(crate) fn is_pdf_url(url: &str) -> bool {
 	Url::parse(url).is_ok_and(|u| u.path().to_ascii_lowercase().ends_with(".pdf"))
+}
+
+/// Whether the answer to `url` is a PDF, by its type or its address. The address after redirects
+/// counts too, except for a page: a web viewer's address can end in .pdf.
+pub(crate) fn is_pdf(url: &str, response: &Response, content_type: &str) -> bool {
+	let kind = content_type.to_ascii_lowercase();
+	kind.contains("application/pdf") || is_pdf_url(url) || (!kind.contains("html") && is_pdf_url(&http::final_url(response)))
 }
 
 /// Only http(s) addresses are fetched.
@@ -39,7 +46,7 @@ pub(crate) async fn extract(url: &str, reader_url: &str) -> Result<String, Strin
 	let source_line = format!("Source: {} (HTTP {})", http::final_url(&response), response.status().as_u16());
 
 	let content_type = http::header(&response, "content-type").unwrap_or_default();
-	if content_type.contains("application/pdf") || is_pdf_url(url) {
+	if is_pdf(url, &response, &content_type) {
 		return Ok(PDF_POINTER.to_owned());
 	}
 	if ["image/", "audio/", "video/", "zip", "octet-stream"].iter().any(|kind| content_type.contains(kind)) {

@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 
+use gs_base::text::composed;
 use gs_base::{clock, fsx};
 use gs_core::spaces::space_shortcuts::{safe_entry_name, unique_name};
 use gs_core::spaces::today_note::{day_label, local_day};
@@ -313,7 +314,8 @@ fn cover(app: &App, vault: &Path, req: &Request, covered: &str, topic: &TopicFac
 #[expect(clippy::too_many_arguments, reason = "the one caller holds each of these apart, and a struct made only to carry them would be a type with one use")]
 fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &str, topic: &TopicFacts, source: Option<Source>, seen: Seen) -> Result<Outcome, String> {
 	for link in &req.links {
-		if !seen.link_names.contains(&link.to_lowercase()) && !recorded_names(app).contains(&link.to_lowercase()) {
+		let name = composed(link).to_lowercase();
+		if !seen.link_names.contains(&name) && !recorded_names(app).contains(&name) {
 			return Err(format!("There is no note named \"{link}\" to link to."));
 		}
 	}
@@ -409,10 +411,11 @@ pub(super) fn hand_over(vault: &Path, rel: &str, topic_id: &str) -> Result<(), S
 	fsx::write_text_over(&vault.join(rel), &text).map_err(|e| io_failure(&e))
 }
 
-/// File names of the notes godspeed recorded, for `links` to the notes of the same lesson.
+/// File names of the notes godspeed recorded, composed and lowercase, for `links` to the notes of
+/// the same lesson.
 fn recorded_names(app: &App) -> HashSet<String> {
 	let rec = app.stores.vault_notes.read();
-	rec["notes"].as_obj().into_iter().flatten().filter_map(|(_, n)| n["path"].as_str()).map(|p| p.rsplit('/').next().unwrap_or(p).trim_end_matches(".md").to_lowercase()).collect()
+	rec["notes"].as_obj().into_iter().flatten().filter_map(|(_, n)| n["path"].as_str()).map(|p| composed(p.rsplit('/').next().unwrap_or(p).trim_end_matches(".md")).to_lowercase()).collect()
 }
 
 fn write_file(vault: &Path, rel: &str, before: &str, merged: &Merged) -> Result<(), String> {
@@ -422,11 +425,12 @@ fn write_file(vault: &Path, rel: &str, before: &str, merged: &Merged) -> Result<
 	fsx::write_text_over(&vault.join(rel), &merged.text).map_err(|e| io_failure(&e))
 }
 
-/// A name for a new file or folder in `dir` that nothing has. The disk is asked too, since it can
-/// hold the same name in another form of its accented letters.
-fn free_name(dir: &Path, name: &str, taken: &mut HashSet<String>) -> String {
+/// A name for a new file or folder in `dir` that neither `dir` nor `taken` (composed and lowercase)
+/// has. The disk is asked too, since it can take two names for the same one.
+fn free_name(dir: &Path, name: &str, mut taken: HashSet<String>) -> String {
+	taken.extend(std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| composed(&e.file_name().to_string_lossy()).to_lowercase()));
 	loop {
-		let pick = unique_name(name, taken);
+		let pick = unique_name(&composed(name), &mut taken);
 		if std::fs::symlink_metadata(dir.join(&pick)).is_err() {
 			return pick;
 		}
@@ -438,15 +442,11 @@ fn create(rec: &mut Json, vault: &Path, req: &Request, data: &NoteData, topic: &
 	let folder = match &folder_known {
 		Some(folder) => folder.clone(),
 		None => {
-			let mut taken: HashSet<String> = rec["folders"].as_obj().into_iter().flatten().filter_map(|(_, v)| v.as_str().map(str::to_lowercase)).collect();
-			taken.extend(std::fs::read_dir(vault).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()));
-			free_name(vault, &safe_entry_name(&data.space), &mut taken)
+			let taken = rec["folders"].as_obj().into_iter().flatten().filter_map(|(_, v)| v.as_str().map(|v| composed(v).to_lowercase())).collect();
+			free_name(vault, &safe_entry_name(&data.space), taken)
 		}
 	};
-	// Include real filenames on disk so unindexed notes (past the index cap or unreadable) are never overwritten.
-	let mut taken_files = seen.taken_files;
-	taken_files.extend(std::fs::read_dir(vault.join(&folder)).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()));
-	let file = free_name(&vault.join(&folder), &note_file::file_name(&data.title), &mut taken_files);
+	let file = free_name(&vault.join(&folder), &note_file::file_name(&data.title), seen.taken_files);
 	let rel = format!("{folder}/{file}");
 	let built = note_file::build(&topic.id, data);
 	std::fs::create_dir_all(vault.join(&folder)).map_err(|e| io_failure(&e))?;
@@ -840,8 +840,6 @@ mod tests {
 		assert!(io_failure(&io::Error::from(io::ErrorKind::InvalidData)).starts_with("The note could not be written"));
 	}
 
-	/// On a Mac's disk, "é" as one letter and as "e" with an accent are the same name.
-	#[cfg(target_os = "macos")]
 	#[test]
 	fn an_accented_name_stored_in_the_other_form_is_taken() {
 		let fx = Fixture::new(&[("t1", "Caf\u{e9}"), ("t2", "Sorting")]);
@@ -850,6 +848,12 @@ mod tests {
 		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Coffee." }))).unwrap();
 		assert_eq!(answer["path"].as_str(), Some("CSE 21/Caf\u{e9} (2).md"));
 		assert_eq!(fx.read("CSE 21/Cafe\u{301}.md"), "mine");
+
+		// The learner's note may be in any folder, or a note's link could mean either.
+		let fx = Fixture::new(&[("t1", "Caf\u{e9}")]);
+		fx.write("Drinks/Cafe\u{301}.md", "mine");
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Coffee." }))).unwrap();
+		assert_eq!(answer["path"].as_str(), Some("CSE 21/Caf\u{e9} (2).md"));
 
 		let fx = Fixture::new(&[("t1", "Beans")]);
 		fx.app.stores.spaces.update_space(&fx.space_id, &json!({ "name": "Caf\u{e9}" })).unwrap();

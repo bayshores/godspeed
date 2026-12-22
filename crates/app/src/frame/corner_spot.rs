@@ -19,7 +19,7 @@ use super::Frame;
 use super::check_offer::OfferAnswer;
 use crate::derive::corner_card::{CardForm, CornerCard, card_to_show, form_at_rest, gap_to_show, overdue_to_ask, room_beside, title_max_width};
 use crate::derive::space_page::Rect;
-use crate::kit::corner_card::{Drawn, Stand, title_row};
+use crate::kit::corner_card::{Drawn, Stand, most_height, title_row};
 use crate::kit::corner_room;
 use crate::kit::gap_notice::{GapCardModel, gap_card};
 use crate::kit::notice::{Corner, MARGIN, Pop, SpotCard};
@@ -54,6 +54,7 @@ struct MeasureKey {
 	rem_bits: u32,
 	card_w_bits: u32,
 	card_pad_bits: u32,
+	most_h_bits: u32,
 }
 
 /// Cached layout sizes for the active corner card so scroll frames never re-measure unchanged trees.
@@ -437,7 +438,7 @@ fn resolve_form(held: &Held, whole: Size<Pixels>, under: &Under, window: &Window
 	}
 }
 
-/// Builds the cache key for `card` at the window's current zoom, scale and card tokens.
+/// Builds the cache key for `card` at the window's current zoom, scale and height, and the card tokens.
 fn measure_key(card: &CardModel, text_size: f32, window: &Window, cx: &App) -> MeasureKey {
 	let tokens = &cx.look().tokens;
 	MeasureKey {
@@ -448,6 +449,7 @@ fn measure_key(card: &CardModel, text_size: f32, window: &Window, cx: &App) -> M
 		rem_bits: f32::from(window.rem_size()).to_bits(),
 		card_w_bits: f32::from(tokens.card.width).to_bits(),
 		card_pad_bits: f32::from(tokens.card.padding).to_bits(),
+		most_h_bits: f32::from(most_height(window, cx)).to_bits(),
 	}
 }
 

@@ -470,7 +470,7 @@ mod tests {
 		assert_eq!(refused["content"][0]["text"], json!(format!("This chat writes notes only for its own space, {}.", fx.space_id)));
 		let written = run_fn(&tools, "write_vault_note", json!({ "topic_id": "t1", "text": "Sets hold things." })).await;
 		assert!(written.get("isError").is_none(), "{written:?}");
-		fx.app.stores.chats.set_chat_space(&chat_id, None).unwrap();
+		fx.app.stores.chats.set_chat_space(&chat_id, None, &[]).unwrap();
 		let moved = run_fn(&tools, "write_vault_note", json!({ "topic_id": "t1", "text": "Sets hold things." })).await;
 		assert_eq!(moved["content"][0]["text"], json!("This chat is in no space now, so it writes no notes."));
 	}

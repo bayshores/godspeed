@@ -522,7 +522,7 @@ async fn a_demo_waits_while_its_chat_is_in_no_space() {
 	let root = scratch_dir("jobs-no-space");
 	let app = test_app(&root);
 	write_chat(&app, CHAT, side_question_record());
-	app.stores.chats.set_chat_space(CHAT, None).unwrap();
+	app.stores.chats.set_chat_space(CHAT, None, &[]).unwrap();
 	write_job(&app, "job_d", json!({ "kind": "demo", "status": "done", "activity": "finished", "result": { "title": "Slider", "html": "<p>x</p>", "notes": "n" }, "delivery": { "kind": "result", "status": "pending" } }));
 	saving_runner(&app, TurnStartOutcome::ForLearner(IN_NO_SPACE.to_owned()));
 	deliver_job_result(&app, steer_for(&app, "job_d"));
@@ -548,7 +548,7 @@ async fn resume_while_parking_pump_is_still_in_pumping_restarts_and_delivers() {
 	let root = scratch_dir("jobs-repump-race");
 	let app = test_app(&root);
 	write_chat(&app, CHAT, side_question_record());
-	app.stores.chats.set_chat_space(CHAT, None).unwrap();
+	app.stores.chats.set_chat_space(CHAT, None, &[]).unwrap();
 	write_job(&app, "job_d", json!({ "kind": "demo", "status": "done", "activity": "finished", "result": { "title": "Slider", "html": "<p>x</p>", "notes": "n" }, "delivery": { "kind": "result", "status": "pending" } }));
 	saving_runner(&app, TurnStartOutcome::Accepted);
 
@@ -607,7 +607,7 @@ async fn a_finished_pdf_brief_delivers_as_a_side_turn_and_keeps_the_open_quiz() 
 	]);
 	// A turn runs only in a chat in a space.
 	let space = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap();
-	app.stores.chats.set_chat_space(CHAT, space["id"].as_str()).unwrap();
+	app.stores.chats.set_chat_space(CHAT, space["id"].as_str(), &[]).unwrap();
 	write_job(&app, "job_pdf", json!({
 		"kind": "pdf",
 		"input": { "path": "/Users/a/CSE29 Guide.pdf", "question": "PS5?" },

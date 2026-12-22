@@ -701,14 +701,18 @@ impl Render for Frame {
 			self.ask_drawn(window, cx),
 			self.render_sync_modal(window, cx),
 		);
+		// The list and About open over whatever dialog is open, and only a dialog opened after them
+		// lies over them.
+		let cards = [shortcuts, about].into_iter().flatten().collect::<Vec<_>>();
+		let (under, over) = if self.cards_covered(window, cx) { (cards, Vec::new()) } else { (Vec::new(), cards) };
 		Frame::answering(div().size_full().track_focus(&self.focus), self.first_run.onboarding.is_none(), cx)
 			.child(quiet::frame(parts, window, cx))
 			.children(notices)
-			.children(shortcuts)
-			.children(about)
+			.children(under)
 			.children(crate::kit::bar_sheet::recede(window, cx))
 			.children(ask)
 			.children(sync_modal)
 			.children(page_modals)
+			.children(over)
 	}
 }

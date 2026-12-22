@@ -139,6 +139,45 @@ async fn a_pdf_page_does_not_call_the_reader() {
 }
 
 #[tokio::test]
+async fn a_redirect_to_a_pdf_points_to_the_pdf_tool_and_one_to_a_viewer_page_is_read() {
+	let viewer = format!("<html><head><title>Viewer</title></head><body><article><p>{}</p></article></body></html>", "Heaps keep the smallest key on top. ".repeat(20));
+	let server = serve(move |path| match path {
+		"/get" => Some(Route::redirect("/files/a.pdf")),
+		"/files/a.pdf" => Some(Route::ok("application/octet-stream", b"%PDF-1.4")),
+		"/open" => Some(Route::redirect("/viewer/a.pdf")),
+		"/viewer/a.pdf" => Some(Route::ok("text/html", viewer.as_bytes())),
+		_ => None,
+	})
+	.await;
+	let pointer = extract(&format!("{}/get", server.origin), "http://127.0.0.1:1/").await.unwrap();
+	assert!(pointer.starts_with("web_fetch: this URL is a PDF document"), "{pointer}");
+	let page = extract(&format!("{}/open", server.origin), "http://127.0.0.1:1/").await.unwrap();
+	assert!(page.contains("Heaps keep the smallest key on top."), "{page}");
+}
+
+#[tokio::test]
+async fn a_page_is_read_in_the_encoding_it_names() {
+	let words = |before: &[u8], word: &[u8]| -> Vec<u8> { [before, word, b" ", "and more plain words ".repeat(20).as_bytes(), b"</p></article></body></html>"].concat() };
+	let by_tag = words(b"<html><head><meta charset=\"windows-1251\"><title>Page</title></head><body><article><p>", b"\xcf\xf0\xe8\xe2\xe5\xf2");
+	let server = serve(move |path| match path {
+		"/header" => Some(Route::ok("text/plain; charset=iso-8859-1", b"caf\xe9")),
+		"/unnamed" => Some(Route::ok("text/plain", b"caf\xe9")),
+		"/tag" => Some(Route::ok("text/html", &by_tag)),
+		"/tag-and-unknown-header" => Some(Route::ok("text/html; charset=nonsense", &by_tag)),
+		_ => None,
+	})
+	.await;
+	let read = async |path: &str| extract(&format!("{}{path}", server.origin), "http://127.0.0.1:1/").await.unwrap();
+	for path in ["/header", "/unnamed"] {
+		assert!(read(path).await.ends_with("caf\u{e9}"), "{path}");
+	}
+	for path in ["/tag", "/tag-and-unknown-header"] {
+		let page = read(path).await;
+		assert!(page.contains("\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442} and more plain words"), "{path}: {page}");
+	}
+}
+
+#[tokio::test]
 async fn a_chunked_body_over_the_limit_stops_without_buffering_the_rest() {
 	let mut route = Route::ok("text/plain", &vec![b'a'; 5 * 1024 * 1024 + 1]);
 	route.chunked = true;
