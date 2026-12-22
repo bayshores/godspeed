@@ -454,6 +454,13 @@ fn strip(row: Bounds<Pixels>, y: Pixels) -> Bounds<Pixels> {
 	Bounds { origin: point(row.left() + row.size.width * 0.55, y - px(1.5)), size: size(px(30.), px(3.)) }
 }
 
+/// How much brighter `picture` is on the menu's `fill` than one row under it, where no fill stands:
+/// near enough that the page behind the sheet's glass looks the same at both.
+fn lit_over_below(picture: &Picture, fill: Bounds<Pixels>) -> f32 {
+	let [on, below] = [fill.center().y, fill.center().y + fill.size.height].map(|y| per_sample(ink_of(picture, strip(fill, y)), strip(fill, y)));
+	on - below
+}
+
 /// Plays `script` in a 1100 by 600 window over thirty chats, a step a frame: a key (`<` is Backspace)
 /// is pressed on its frame and a `None` is a frame the window draws only if it asked for it. Gives
 /// every frame's look, and keeps pictures of the first sixty when `pictures` is set.
@@ -472,8 +479,7 @@ fn film(script: &[Option<&str>], pictures: bool) -> Vec<Look> {
 	let density = per_sample(ink_of(&picture, sample.1) - ink_of(&picture, beside(sample.1)), sample.1);
 	let fill_at = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("lit:search".into())).map(|fill| fill.bounds())).unwrap();
 	let fill = fill_at(&mut cx).expect("no lit fill at rest");
-	let off = rest.iter().map(|(_, title, _)| title.center().y).max_by(|a, b| (*a - fill.center().y).abs().partial_cmp(&(*b - fill.center().y).abs()).unwrap()).unwrap();
-	let full = per_sample(ink_of(&picture, strip(fill, fill.center().y)) - ink_of(&picture, strip(fill, off)), strip(fill, off));
+	let full = lit_over_below(&picture, fill);
 	assert!(density > 20. && full > 10., "nothing to follow: words {density}, fill {full}");
 
 	let mut looks: Vec<Look> = Vec::new();
@@ -508,7 +514,7 @@ fn film(script: &[Option<&str>], pictures: bool) -> Vec<Look> {
 				RowLook { top: f32::from(title.top()), room_top: room.map_or(f32::from(title.top()), |room| f32::from(room.top())), shown, words, inside, id }
 			})
 			.collect();
-		let fill = fill_at(&mut cx).map(|fill| (fill, ((per_sample(ink_of(&picture, strip(fill, fill.center().y)), strip(fill, off)) - per_sample(ink_of(&picture, strip(fill, off)), strip(fill, off))) / full).clamp(0., 1.5)));
+		let fill = fill_at(&mut cx).map(|fill| (fill, (lit_over_below(&picture, fill) / full).clamp(0., 1.5)));
 		looks.push(Look { rows, fill });
 	}
 	looks

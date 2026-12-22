@@ -78,9 +78,6 @@ pub(crate) fn tokens() -> Tokens {
 		notice: NoticeLook { fill: black(0.26), height: px(40.), radius: px(13.), square: px(8.) },
 		field: FieldLook {
 			height: px(40.),
-			fill: black(0.20),
-			focused: black(0.30),
-			focus_border: white(0.32),
 			radius: px(10.),
 			side: px(12.),
 			error_gap: px(6.),

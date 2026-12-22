@@ -105,7 +105,6 @@ impl WritingBox {
 		}
 	}
 
-	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn input(&self) -> &Entity<TextareaState> {
 		&self.input
 	}

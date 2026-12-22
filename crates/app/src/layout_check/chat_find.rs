@@ -603,9 +603,11 @@ fn film_find_bar(cx: &mut HeadlessAppContext, window: AnyWindowHandle, (name, ac
 		if frame % 3 == 0 {
 			headless::save_picture(cx, window, &format!("{name}-{frame:03}"));
 		}
-		let start = bounds_named(cx, window, "ctl:head:find-field").map(|field| f32::from(field.left()));
+		let field = bounds_named(cx, window, "ctl:head:find-field");
 		let picture = headless::capture(cx, window);
-		film.frames.push((start, parts.iter().map(|(_, bounds, open)| ink(&picture, *bounds) / open).collect()));
+		// The field's bright edge crosses the places its keys rest in, where no key shows yet.
+		let shown = |bounds: Bounds<Pixels>, open: f32| if field.is_some_and(|field| field.intersects(&bounds)) { 0. } else { ink(&picture, bounds) / open };
+		film.frames.push((field.map(|field| f32::from(field.left())), parts.iter().map(|(_, bounds, open)| shown(*bounds, *open)).collect()));
 		let Some(room) = bounds_named(cx, window, "reg:clip:bar-find-tail") else { continue };
 		for (part, bounds, _) in parts {
 			let cut = f32::from(room.left() - bounds.left()).max(f32::from(bounds.right() - room.right()));

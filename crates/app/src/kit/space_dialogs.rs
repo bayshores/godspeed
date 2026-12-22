@@ -4,17 +4,17 @@
 use std::rc::Rc;
 
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::input::{InputState, Textarea};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::contracts::space::{Replies, SPACE_ICONS};
 use gs_core::records::teaching_areas::RULES_MAX;
 
 use super::chips::{item_chip, remove_key, saved_by};
 use super::choice::{ChoiceOption, segmented};
 use super::dialog::{self, Card, FootQuestion};
-use super::field::field;
+use super::field::{area_box, field};
 use super::keys::{self, Key, KeyKind};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
@@ -23,7 +23,6 @@ use super::words::{Role, Words, in_role};
 use super::{ctl, reg};
 use crate::derive::space_dialog::SignatureKind;
 use crate::look::ActiveLook as _;
-use crate::motion::{self, Travel};
 use crate::pages::space_dialog::{SpaceDialogAsk, SpaceDialogState};
 use crate::reading::math_line;
 
@@ -96,27 +95,14 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 		.child(Words::new("Name", Role::Ui, cx.look().tokens.bar.muted).named(PAGE, "name-label"))
 		.child(field(PAGE, "name", &name_input, None, window, cx));
 
-	let desc_focused = desc_input.read(cx).focus_handle(cx).is_focused(window);
-	let move_focus = cx.look().moves.focus;
-	let (fill_rest, fill_focused, radius) = {
-		let f = &cx.look().tokens.field;
-		(f.fill, f.focused, f.radius)
-	};
-	let desc_fill = window.with_element_namespace(ctl(PAGE, "description"), |window| {
-		motion::to("fill", if desc_focused { fill_focused } else { fill_rest }, move_focus, Travel::Tone, window, cx)
-	});
+	let corner = (cx.look().tokens.field.radius, cx.look().tokens.field.side);
+	let desc_box = area_box(ctl(PAGE, "description"), &desc_input, corner, |area| area, window, cx).min_h(px(60.)).test_support();
 	let tokens = &cx.look().tokens;
-	let desc_area = Textarea::new(&desc_input)
-		.appearance(false)
-		.font_family(tokens.fonts.ui)
-		.text_size(tokens.type_.body.size)
-		.line_height(tokens.type_.body.line)
-		.text_color(tokens.text.one);
 	let desc_block = v_flex()
 		.w_full()
 		.gap(px(6.))
 		.child(Words::new("Description", Role::Ui, tokens.bar.muted).named(PAGE, "desc-label"))
-		.child(div().id(ctl(PAGE, "description")).w_full().min_h(px(60.)).px(px(10.)).py(px(8.)).rounded(radius).bg(desc_fill).child(desc_area).test_support());
+		.child(desc_box);
 
 	v_flex()
 		.w_full()

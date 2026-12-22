@@ -1,5 +1,5 @@
 //! Control styles filled from the look's tokens: hanging bar-dark menus, borderless floating
-//! pop-up cards and notices (lifted with ambient shadow), well fields with 2 px focus edge,
+//! pop-up cards and notices (lifted with ambient shadow), typing fields,
 //! switches, segmented choices, select lists, folds, pane edges and file drops.
 
 use gpui_kit::{Hsla, Pixels};
@@ -36,12 +36,9 @@ pub(crate) struct NoticeLook {
 	pub(crate) square: Pixels,
 }
 
-/// A one-line field: 40 px tall, borderless notched well at rest, 2 px inset focus frame.
+/// A one-line field's sizes; its glass is `GlassLooks::well`.
 pub(crate) struct FieldLook {
 	pub(crate) height: Pixels,
-	pub(crate) fill: Hsla,
-	pub(crate) focused: Hsla,
-	pub(crate) focus_border: Hsla,
 	pub(crate) radius: Pixels,
 	/// Its empty sides around what is typed.
 	pub(crate) side: Pixels,

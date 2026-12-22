@@ -247,8 +247,8 @@ fn field_types_steps_fill_shows_error_and_esc_blurs() {
 	let (mut cx, window, view) = open_fields(1500.);
 	assert!(shows(&mut cx, window, ElementId::Name("txt:fields:code-error".into())), "error line not shown");
 	let (bounds, rest_tone, focused_tone) = cx.update_window(window, |_, window, cx| {
-		let look = &cx.look().tokens.field;
-		(window.find(ctl(PAGE, "name")).bounds(), headless::pixel_of(look.fill), headless::pixel_of(look.focused))
+		let look = &cx.look().tokens.glass;
+		(window.find(ctl(PAGE, "name")).bounds(), headless::pixel_of(look.well.fill), headless::pixel_of(look.well_focus.fill))
 	}).unwrap();
 	let corner = Bounds::new(point(bounds.left() + px(6.), bounds.top() + px(6.)), size(px(6.), px(6.)));
 	assert_eq!(headless::differing(&headless::picture(&mut cx, window, "fields-input-rest"), corner, rest_tone, 4), 0, "unfocused field did not paint rest fill");

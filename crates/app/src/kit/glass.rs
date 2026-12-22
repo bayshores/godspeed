@@ -72,11 +72,10 @@ pub(crate) fn between(a: Glass, b: Glass, t: f32) -> Glass {
 		(None, None) => None,
 	};
 	let (tint, frost) = (layer(a.tint, b.tint), layer(a.frost, b.frost));
-	let gone_rim = |rim: Rim| Rim { top: gone(rim.top), bottom: gone(rim.bottom) };
 	let rim = match (a.rim, b.rim) {
 		(Some(from), Some(to)) => Some(mix_rim(from, to, t)),
-		(Some(from), None) => Some(mix_rim(from, gone_rim(from), t)),
-		(None, Some(to)) => Some(mix_rim(gone_rim(to), to, t)),
+		(Some(from), None) => Some(mix_rim(from, from.faded(0.), t)),
+		(None, Some(to)) => Some(mix_rim(to.faded(0.), to, t)),
 		(None, None) => None,
 	};
 	let fill = if a.fill.a == 0. { gone(b.fill) } else { a.fill };

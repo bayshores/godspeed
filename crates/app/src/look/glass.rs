@@ -10,6 +10,13 @@ pub(crate) struct Rim {
 	pub(crate) bottom: Hsla,
 }
 
+impl Rim {
+	/// The rim with `share` of its strength.
+	pub(crate) fn faded(self, share: f32) -> Self {
+		Self { top: self.top.opacity(share), bottom: self.bottom.opacity(share) }
+	}
+}
+
 /// The light from above on a fill: how much lighter it is at its top, and darker at its bottom,
 /// than its value, as a change of its alpha.
 #[derive(Clone, Copy, PartialEq, Debug)]

@@ -12,11 +12,11 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, MouseButton, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Focusable as _, MouseButton, TestSupportExt as _, Window, div, px};
 
 use super::top_bar::{BarWord, between_looks};
 use crate::kit::words::{Role, Words, bar_width_of};
-use crate::kit::{bar_tile, clipping, ctl, field, glass, pixel};
+use crate::kit::{bar_tile, clipping, ctl, field, glass};
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
 use crate::motion::way_back::{self, Way};
@@ -104,7 +104,9 @@ fn reveal_opacity(tail_room: f32, from_right: f32, item_w: f32) -> f32 {
 
 /// The rounded Find well, sized to `well_w` with all four corners intact, cross-fading the key's
 /// `"Find"` (`find_op`) with the field, and the input at `tone`, the field's and its keys' one fade.
-fn find_well(field: &Entity<InputState>, well_w: f32, (find_op, tone): (f32, f32), cx: &App) -> AnyElement {
+fn find_well(field: &Entity<InputState>, well_w: f32, (find_op, tone): (f32, f32), window: &mut Window, cx: &mut App) -> AnyElement {
+	let focused = field.read(cx).focus_handle(cx).is_focused(window);
+	let ground = field::typing_glass(ctl("head", "find-field"), focused, cx.look().tokens.field.radius, window, cx);
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	let input_op = tone;
@@ -115,7 +117,7 @@ fn find_well(field: &Entity<InputState>, well_w: f32, (find_op, tone): (f32, f32
 		div().absolute().inset_0().px(px(bar_tile::PAD_X)).flex().items_center().opacity(find_op).child(Words::new("Find", Role::Ui, bar.ink).fixed())
 	});
 	let tile_bg = (find_op > 0.01).then(|| div().absolute().inset_0().opacity(find_op).child(glass::backdrop(tokens.glass.tile)));
-	let well_bg = div().absolute().inset_0().opacity(1. - find_op).child(pixel::notched_backdrop(bar.ink.opacity(0.1), None));
+	let well_bg = div().absolute().inset_0().opacity(1. - find_op).child(glass::backdrop(ground));
 	div()
 		.id(ctl("head", "find-field"))
 		.relative()
@@ -159,9 +161,9 @@ fn find_tile(find: &BarFind, sizes: FindSizes, way: Option<Way>, window: &mut Wi
 	let tone = way_back::tone("head:find-tone", fade, if whole { 1. } else { 0. }, if whole { cx.look().moves.key } else { Move::NONE }, window, cx);
 	// The key's word shows again only as the room is all but shut, the same way back.
 	let find_op = growing.map_or(0., |_| (1. - share * (sizes.field_w - sizes.closed_w) / 28.).clamp(0., 1.));
+	let well = find_well(field, well_w, (find_op, tone), window, cx);
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let well = find_well(field, well_w, (find_op, tone), cx);
 	if growing.is_some() && tail_room <= 0.5 {
 		return h_flex().flex_none().items_center().child(well).into_any_element();
 	}

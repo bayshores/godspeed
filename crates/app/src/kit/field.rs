@@ -1,22 +1,23 @@
-//! One-line text field with an optional error line, plus the shared `.lh-well` field box used by
-//! text, date, and time fields. A field is a dark glass well at rest; as it takes the keyboard it
-//! darkens and its rim comes up, keeping its size.
+//! The boxes the learner types in: the one-line field with an optional error line, whose well the
+//! text, date and time fields share, and the box for several lines. All lie on one glass
+//! (`typing_glass`): a dark well at rest, which darkens as its rim comes up when it takes the
+//! keyboard, keeping its size.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::{Size, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, Focusable as _, Hsla, Pixels, SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px};
+use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Entity, Focusable as _, Hsla, MouseButton, Pixels, SharedString, Stateful, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
 use super::ctl;
 use super::error_line::{bar_field_error, field_error};
 use super::{glass, pixel, popup};
 use super::words::Role;
 use crate::look::ActiveLook as _;
-use crate::look::glass::{Glass, Rim};
+use crate::look::glass::Glass;
 use crate::look::tint::mix;
 use crate::motion::{self, Travel};
 
@@ -29,14 +30,47 @@ pub(crate) struct WellSpec<'a> {
 	pub(crate) error: Option<SharedString>,
 }
 
-/// Shared `.lh-well` field box: 40 px tall, borderless 2 px notched well at rest, and a 2 px
-/// inset `--ring` frame fading in over 110 ms when focused, with optional error line below.
+/// Shared field box: 40 px tall on the typing boxes' glass, with an optional error line below.
 pub(crate) fn well(spec: WellSpec<'_>, inner: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (fill, height) = {
-		let f = &cx.look().tokens.field;
-		(f.fill, f.height)
+	let height = cx.look().tokens.field.height;
+	well_with(spec, (height, false), inner, window, cx)
+}
+
+/// The glass under every box the learner types in, with corners of `radius`: the dark well, which
+/// darkens as its rim comes up while the box `id` holds the keyboard.
+pub(crate) fn typing_glass(id: ElementId, focused: bool, radius: Pixels, window: &mut Window, cx: &mut App) -> Glass {
+	let (mv, rest, focus) = {
+		let look = cx.look();
+		(look.moves.focus, look.tokens.glass.well, look.tokens.glass.well_focus)
 	};
-	well_with(spec, fill, (height, false), inner, window, cx)
+	let held = window.with_element_namespace(id, |window| motion::to("ring", if focused { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.));
+	let rim = focus.rim.filter(|_| held > 0.01).map(|rim| rim.faded(held));
+	Glass { fill: mix(rest.fill, focus.fill, held), rim, radius, ..focus }
+}
+
+/// The box `id` for words over several lines on the typing boxes' glass, its corners of `radius` and
+/// its words starting `side` in from its edge, in the interface's body type unless `style` changes it.
+pub(crate) fn area_box(id: ElementId, state: &Entity<TextareaState>, (radius, side): (Pixels, Pixels), style: impl FnOnce(Textarea) -> Textarea, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+	let focused = state.read(cx).focus_handle(cx).is_focused(window);
+	let ground = typing_glass(id.clone(), focused, radius, window, cx);
+	let tokens = &cx.look().tokens;
+	let body = tokens.type_.body;
+	let area = Textarea::new(state).appearance(false).font_family(tokens.fonts.ui).text_size(body.size).line_height(body.line).text_color(tokens.text.one);
+	// gpui's text area always pads its words itself, so the box adds only the rest.
+	let inset = div().id(id).relative().w_full().px(side - Size::Medium.input_px()).py(side - Size::Medium.input_py());
+	focused_by_press(inset, state).child(glass::backdrop(ground)).child(style(area))
+}
+
+/// Gives `state` the keyboard for a press anywhere on `el`: its text area is only as tall as its
+/// lines, so the room around it would take no press.
+pub(crate) fn focused_by_press(el: Stateful<Div>, state: &Entity<TextareaState>) -> Stateful<Div> {
+	let state = state.clone();
+	el.cursor_text().on_mouse_down(MouseButton::Left, move |_, window, cx| {
+		if !window.default_prevented() {
+			state.update(cx, |state, cx| state.focus(window, cx));
+			window.prevent_default();
+		}
+	})
 }
 
 fn bar_field_height(bar_h: Pixels) -> Pixels {
@@ -92,19 +126,13 @@ fn bar_error_pill(
 	Some(deferred(anchored().position(point(left, top)).child(pill)).with_priority(105).into_any_element())
 }
 
-fn well_with(spec: WellSpec<'_>, rest_fill: gpui_kit::Hsla, (height, floating_error): (Pixels, bool), inner: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
+fn well_with(spec: WellSpec<'_>, (height, floating_error): (Pixels, bool), inner: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ctl(spec.page, spec.thing);
-	let (move_focus, focus, radius, side, error_color, error_gap) = {
-		let look = cx.look();
-		let f = &look.tokens.field;
-		(look.moves.focus, look.tokens.glass.well_focus, f.radius, f.side, look.tokens.error_ink(), f.error_gap)
+	let (radius, side, error_color, error_gap) = {
+		let tokens = &cx.look().tokens;
+		(tokens.field.radius, tokens.field.side, tokens.error_ink(), tokens.field.error_gap)
 	};
-	let ring_alpha = window.with_element_namespace(id.clone(), |window| {
-		motion::to("ring", if spec.focused { 1. } else { 0. }, move_focus, Travel::Tone, window, cx).clamp(0., 1.)
-	});
-	// The well darkens and its rim comes up as it takes the keyboard.
-	let rim = focus.rim.filter(|_| ring_alpha > 0.01).map(|rim| Rim { top: rim.top.opacity(ring_alpha), bottom: rim.bottom.opacity(ring_alpha) });
-	let shown = Glass { fill: mix(rest_fill, focus.fill, ring_alpha), rim, radius, ..focus };
+	let shown = typing_glass(id.clone(), spec.focused, radius, window, cx);
 	let box_el = div()
 		.id(id)
 		.relative()
@@ -143,7 +171,7 @@ enum FieldPlace {
 	Bar,
 }
 
-/// A one-line field nested inside a `.lh-sheet`, stepping down to `tokens.surface.well`.
+/// A one-line field on a sheet.
 pub(crate) fn field(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
 	field_with((page, thing), state, error, FieldPlace::Sheet, 1., window, cx)
 }
@@ -184,10 +212,10 @@ pub(crate) fn bar_input(state: &Entity<InputState>, role: Role, color: Hsla, hei
 fn field_with((page, thing): (&str, &str), state: &Entity<InputState>, error: Option<SharedString>, place: FieldPlace, inner_opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let focused = state.read(cx).focus_handle(cx).is_focused(window);
 	let tokens = &cx.look().tokens;
-	let (fill, height, floating_error, fixed_scale) = match place {
-		FieldPlace::Sheet => (tokens.field.fill, tokens.field.height, false, false),
-		FieldPlace::SheetHeader => (tokens.field.fill, tokens.field.height, true, false),
-		FieldPlace::Bar => (tokens.surface.page_well, bar_field_height(tokens.size.bar_h), true, true),
+	let (height, floating_error, fixed_scale) = match place {
+		FieldPlace::Sheet => (tokens.field.height, false, false),
+		FieldPlace::SheetHeader => (tokens.field.height, true, false),
+		FieldPlace::Bar => (bar_field_height(tokens.size.bar_h), true, true),
 	};
 	let input = if fixed_scale {
 		bar_input(state, Role::Body, tokens.text.one, height, px(4.), cx).px(px(0.))
@@ -201,5 +229,5 @@ fn field_with((page, thing): (&str, &str), state: &Entity<InputState>, error: Op
 			.px(px(0.))
 	};
 	let inner = div().flex_1().min_w_0().when(inner_opacity < 1., |el| el.overflow_hidden().opacity(inner_opacity)).child(input);
-	well_with(WellSpec { page, thing, focused, full_width: true, error }, fill, (height, floating_error), inner, window, cx)
+	well_with(WellSpec { page, thing, focused, full_width: true, error }, (height, floating_error), inner, window, cx)
 }

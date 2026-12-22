@@ -9,7 +9,7 @@ use super::glass::{self, push_white, pushed};
 use super::keys::KeyKind;
 use super::press;
 use crate::look::ActiveLook as _;
-use crate::look::glass::{Glass, Light, Rim};
+use crate::look::glass::{Glass, Light};
 use crate::motion::{self, Travel};
 
 /// One frame of a key: its glass, its tone (0 at rest, 1 under the pointer, 2 held) and its press
@@ -86,7 +86,7 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		};
 		let share = input.fill_share;
 		let fade = |tone: Hsla| tone.opacity(share);
-		let glass = Glass { fill: fade(shown.fill), light: Light { top: shown.light.top * share, bottom: shown.light.bottom * share }, tint: shown.tint.map(fade), rim: shown.rim.map(|rim| Rim { top: fade(rim.top), bottom: fade(rim.bottom) }), frost: shown.frost.map(fade), ..shown };
+		let glass = Glass { fill: fade(shown.fill), light: Light { top: shown.light.top * share, bottom: shown.light.bottom * share }, tint: shown.tint.map(fade), rim: shown.rim.map(|rim| rim.faded(share)), frost: shown.frost.map(fade), ..shown };
 		KeyFrame { glass, press: held, hover_t }
 	})
 }

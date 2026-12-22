@@ -8,17 +8,17 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Focusable as _, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::files_column::{KeyCallback, PAGE, SpaceRows};
 use crate::derive::one_window::LeftChatRow;
+use crate::kit::field::typing_glass;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::changing::{Named, changing_box, changing_unless_same, crossing, newest};
-use crate::kit::{ROW_GAP, ctl, reg};
+use crate::kit::{ROW_GAP, ctl, glass, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding_pick;
 use crate::motion::glide::comes_and_goes;
@@ -199,9 +199,6 @@ pub(super) fn head_plus(thing: &str, tip: &'static str, cx: &App) -> Key {
 /// Above and below the key in a list's head, so the heads of two lists side by side are one height.
 pub(crate) const HEAD_ROOM: f32 = 4.;
 
-/// Where a field's own text starts inside it: the kit's side padding for a field of its size.
-const FIELD_INSET: f32 = 10.;
-
 /// The gap between the Find field and its clear key.
 const FIND_GAP: f32 = 8.;
 
@@ -216,6 +213,8 @@ pub(super) fn find_well(page: &str, input: &Entity<InputState>, has_query: bool,
 	// The clear key comes and goes with its room, so the field's width glides as it does.
 	let clear = keys::close(page, "find-clear", cx).tip("Clear").aria_label("Clear").on_click(move |_, window, cx| on_clear(window, cx)).into_any_element();
 	let clear_btn = comes_and_goes(&format!("{page}:find-clear"), has_query, px(FIND_GAP), Some(clear), window, cx);
+	let focused = input.read(cx).focus_handle(cx).is_focused(window);
+	let ground = typing_glass(ctl(page, "find"), focused, cx.look().tokens.field.radius, window, cx);
 	let tokens = &cx.look().tokens;
 
 	h_flex()
@@ -227,7 +226,7 @@ pub(super) fn find_well(page: &str, input: &Entity<InputState>, has_query: bool,
 		.px(px(10.))
 		.gap(px(FIND_GAP))
 		.items_center()
-		.child(pixel::notched_backdrop(tokens.surface.page_well, None))
+		.child(glass::backdrop(ground))
 		.child(Icon::new(IconName::Search).size(px(14.)).flex_none().text_color(tokens.text.three))
 		.child(
 			div()
@@ -239,11 +238,12 @@ pub(super) fn find_well(page: &str, input: &Entity<InputState>, has_query: bool,
 				.flex()
 				.items_center()
 				.test_support()
-				.when(empty, |field| field.child(div().absolute().inset_0().pl(px(FIELD_INSET)).flex().items_center().child(Words::new(FIND, Role::Ui, tokens.text.two).named(page, "find-words").cut())))
+				.when(empty, |field| field.child(div().absolute().inset_0().flex().items_center().child(Words::new(FIND, Role::Ui, tokens.text.two).named(page, "find-words").cut())))
 				.child(
 					Input::new(input)
 						.aria_label(FIND)
 						.appearance(false)
+						.px(px(0.))
 						.text_size(tokens.type_.ui.size)
 						.line_height(tokens.type_.ui.line)
 						.text_color(tokens.text.one),

@@ -1,6 +1,7 @@
 //! GPUI Kit's theme, kept in step with the look, so the Kit's ready widgets (the text view, the
 //! inputs, the thin 8 px square scrollbars) match it. The look's own widgets read the tokens.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::{ScrollbarMode, ScrollbarMotion, ScrollbarStyles, ScrollbarTheme, Theme as BaseTheme};
@@ -34,6 +35,12 @@ pub(super) fn apply(tokens: &Tokens, cx: &mut App) {
 		// theme's radii are set back to square below, and the lesson table pins its own.
 		theme.radius = tokens.radius.key;
 		theme.radius_lg = px(0.);
+		// The code editor lies on its box's glass: nothing behind its line numbers (its lines wrap,
+		// so none slides under them), and no band on the current line, which the Kit paints twice under
+		// the numbers and counts on a solid ground there to hide.
+		let code = &mut Arc::make_mut(&mut theme.highlight_theme).style;
+		let clear = Some(transparent_black());
+		(code.editor_gutter_background, code.editor_active_line) = (clear, clear);
 		set_tinted(theme, tokens.text, tokens.glass.lit.fill, tokens.tint, tokens.panel());
 	});
 	// The update above copies the radius into the Kit's base theme too; its text views and scroll

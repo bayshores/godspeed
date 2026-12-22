@@ -172,9 +172,9 @@ pub(crate) struct Surfaces {
 	pub(crate) page: Hsla,
 	/// A sheet or card fill (`--lh-sheet` / `--card`).
 	pub(crate) sheet: Hsla,
-	/// A field or segmented well nested inside a sheet (`page`, stepping down from `sheet`).
+	/// A block set into a sheet.
 	pub(crate) well: Hsla,
-	/// A field or segmented well directly on the bare page (`sheet`, stepping up from `page`).
+	/// A select list directly on the bare page.
 	pub(crate) page_well: Hsla,
 	/// Standard border (`--border`).
 	pub(crate) border: Hsla,

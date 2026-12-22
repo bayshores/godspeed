@@ -6,10 +6,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, Focusable as _, FontWeight, KeyDownEvent, Pixels, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, FontWeight, KeyDownEvent, Pixels, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 
 use super::choice_keys::how_sure;
@@ -17,10 +17,9 @@ use super::choices::choices;
 use super::code_question;
 use super::seen::LessonSeen;
 use super::turn::typed_answer;
-use crate::kit::glass;
+use crate::kit::{field, glass};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuItem};
-use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::tool_words::tool_words;
@@ -135,7 +134,7 @@ pub(crate) fn check_card(
 	div().w_full().pt(moves.rise * (1. - risen)).opacity(shown).child(card).into_any_element()
 }
 
-/// Multi-line borderless `surface.well` input owned by the check card (`ctl:lesson:check-input`).
+/// Multi-line input on the typing boxes' glass, owned by the check card (`ctl:lesson:check-input`).
 /// A written question's answer (not `compact`, the box under a choice question) is drawn as math
 /// above it while it is typed, when the chat shows a `math_band`.
 fn written_answer_box(
@@ -147,35 +146,13 @@ fn written_answer_box(
 	cx: &mut App,
 ) -> AnyElement {
 	let id = ctl("lesson", "check-input");
-	let focused = written_input.read(cx).focus_handle(cx).is_focused(window);
-	let (move_focus, well_bg, ring, radius, font, body_size, body_line, ink) = {
-		let look = cx.look();
-		let t = &look.tokens;
-		(look.moves.focus, t.surface.well, t.field.focus_border, t.field.radius, t.fonts.ui, t.type_.body.size, t.type_.body.line, t.text.one)
-	};
-	let ring_alpha = window.with_element_namespace(id.clone(), |window| {
-		motion::to("ring", if focused { 1. } else { 0. }, move_focus, Travel::Tone, window, cx).clamp(0., 1.)
-	});
-	let inset_border = (ring_alpha > 0.01).then_some(ring.opacity(ring_alpha));
-	let textarea = Textarea::new(written_input)
-		.appearance(false)
-		.font_family(font)
-		.text_size(body_size)
-		.line_height(body_line)
-		.text_color(ink);
+	let (radius, side) = (cx.look().tokens.field.radius, cx.look().tokens.field.side);
 	let min_h = if compact { px(64.) } else { px(88.) };
 	let submit_page = page.clone();
-	let well = div()
-		.id(id)
+	let well = field::area_box(id, written_input, (radius, side), |area| area, window, cx)
 		.role(A11yRole::TextInput)
 		.aria_label("Your answer")
-		.relative()
-		.w_full()
 		.min_h(min_h)
-		.px(px(12.))
-		.py(px(10.))
-		.rounded(radius)
-		.child(pixel::notched_backdrop(well_bg, inset_border))
 		.on_key_down(move |event: &KeyDownEvent, _, cx| {
 			let m = &event.keystroke.modifiers;
 			if event.keystroke.key == "enter" && (m.platform || m.control) {
@@ -183,7 +160,6 @@ fn written_answer_box(
 				cx.stop_propagation();
 			}
 		})
-		.child(textarea)
 		.test_support()
 		.into_any_element();
 	if compact || !math_band {

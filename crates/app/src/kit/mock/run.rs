@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Editor, Textarea};
+use gpui_kit::component::input::Editor;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, TestSupportExt as _, Window, div, px};
@@ -21,6 +21,7 @@ use crate::derive::mock::{CodeFn, MockExample, example_call, example_line};
 use crate::kit::rise_in::rise_in;
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::corner_room;
+use crate::kit::field::{area_box, typing_glass};
 use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel;
@@ -192,26 +193,10 @@ fn example_well(fn_spec: &CodeFn, ex: &MockExample, idx: usize, cx: &App) -> Any
 		.into_any_element()
 }
 
-fn text_answer(page: &Entity<MockPage>, window: &mut Window, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
+fn text_answer(page: &Entity<MockPage>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let input = page.read(cx).text_input.clone();
-	let focused = input.read(cx).focus_handle(cx).is_focused(window);
-	let textarea = Textarea::new(&input)
-		.appearance(false)
-		.font_family(tokens.fonts.ui)
-		.text_size(tokens.type_.talk.size)
-		.line_height(tokens.type_.talk.line)
-		.text_color(tokens.text.one);
-	div()
-		.id(ctl("mock", "text-answer"))
-		.w_full()
-		.min_h(px(210.))
-		.p(px(16.))
-		.relative()
-		.child(glass::backdrop(if focused { tokens.glass.well_focus } else { tokens.glass.well }))
-		.child(textarea)
-		.test_support()
-		.into_any_element()
+	let radius = cx.look().tokens.glass.well.radius;
+	area_box(ctl("mock", "text-answer"), &input, (radius, px(16.)), |area| area, window, cx).min_h(px(210.)).test_support().into_any_element()
 }
 
 fn code_answer(
@@ -231,6 +216,8 @@ fn code_answer(
 		)
 	};
 	let tools = code_tools(page, language, confirm_start_over, window, cx);
+	let focused = editor.read(cx).focus_handle(cx).is_focused(window);
+	let ground = typing_glass(ctl("mock", "code-editor"), focused, cx.look().tokens.field.radius, window, cx);
 	let tokens = &cx.look().tokens;
 	let editor_well = div()
 		.id(ctl("mock", "code-editor"))
@@ -241,7 +228,7 @@ fn code_answer(
 			div()
 				.w_full()
 				.relative()
-				.child(pixel::notched_backdrop(tokens.surface.well, None))
+				.child(glass::backdrop(ground))
 				.p(px(8.))
 				.child(
 					Editor::new(&editor)

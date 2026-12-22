@@ -5,10 +5,11 @@
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Focusable as _, SharedString, Subscription, TestSupportExt as _, Window, div, px};
 
 use crate::derive::lesson::Verdict;
-use crate::kit::{ctl, reg};
+use crate::kit::field::typing_glass;
+use crate::kit::{ctl, glass, reg};
 use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -108,16 +109,15 @@ impl Render for CodeEditorBox {
 			});
 			self.loading = false;
 		}
+		let focused = self.state.read(cx).focus_handle(cx).is_focused(window);
+		let ground = typing_glass(ctl("lesson", "code-editor"), focused, cx.look().tokens.field.radius, window, cx);
 		let tokens = &cx.look().tokens;
 		let lang_badge = language_display(self.language.as_ref());
 		v_flex()
 			.id(reg("lesson:code-editor"))
 			.w_full()
-			.rounded(tokens.radius.field)
-			.bg(tokens.surface.well)
-			.border_2()
-			.border_color(tokens.surface.edge)
-			.overflow_hidden()
+			.relative()
+			.child(glass::backdrop(ground))
 			.child(
 				h_flex()
 					.w_full()

@@ -1,6 +1,6 @@
-//! The writing row Ask and the lesson share: a notched well holding the writing box, a row of keys
+//! The writing row Ask and the lesson share: a dark glass well holding the writing box, a row of keys
 //! under the box (the box's `+` and one leading key at the left, the page's keys at the right), and
-//! one notched error well above it with an optional retry key. The row glides as it grows or
+//! one error well above it with an optional retry key. The row glides as it grows or
 //! shrinks. The pages pass their own keys; this file knows no page.
 
 use std::rc::Rc;
@@ -9,15 +9,16 @@ use std::time::Duration;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Focusable as _, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::kit::keys::{DISABLED, Key, KeyKind};
-use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, field, glass, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
+use crate::look::glass::Glass;
 use crate::motion::glide::{comes_and_goes, glide, glide_open_held};
 use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
@@ -65,6 +66,9 @@ pub(crate) struct WritingRow {
 /// The room between the row's keys.
 pub(crate) const KEYS_GAP: Pixels = px(8.);
 
+/// The least room the words stand in, whatever the text size, so the box is never too short to press.
+const WORDS_H: Pixels = px(44.);
+
 /// The writing row of `row.page`.
 pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) -> AnyElement {
 	let WritingRow { page, writing, leading, trailing, failure, dim, allow_one_row, framed } = row;
@@ -72,6 +76,10 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 	let empty = !writing.read(cx).has_text(cx) && !writing.read(cx).has_files();
 	let one_row = empty && is_short(window) && allow_one_row;
 	let attach = attach_key(page, &writing, window, cx);
+	let focused = writing.read(cx).input().read(cx).focus_handle(cx).is_focused(window);
+	let radius = cx.look().tokens.glass.well.radius;
+	let ground = field::typing_glass(ctl(page, "writing"), focused, radius, window, cx);
+	let ground = Glass { fill: ground.fill.opacity(framed), rim: ground.rim.map(|rim| rim.faded(framed)), ..ground };
 	let tokens = &cx.look().tokens;
 	let controls = if one_row {
 		h_flex().min_h(px(40.)).flex_shrink(1.).min_w_0().items_center().gap(KEYS_GAP).children(attach).children(leading).children(trailing)
@@ -94,10 +102,12 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 	// The text field pads its words as gpui's medium input does; pulled out by as much, they start
 	// on the keys' left edge, and over keys of their own the row's inset above them. Beside the keys
 	// they stay centered on them and clear of them.
-	let field = div()
-		.id(ctl(page, "writing"))
+	let field = field::focused_by_press(div().id(ctl(page, "writing")), writing.read(cx).input())
+		.flex()
+		.flex_col()
+		.min_h(WORDS_H)
 		.ml(-Size::Medium.input_px())
-		.when(one_row, |field| field.flex_1().min_w(px(160.)))
+		.when(one_row, |field| field.flex_1().min_w(px(160.)).justify_center())
 		.when(!one_row, |field| field.mr(-Size::Medium.input_px()).mt(-Size::Medium.input_py()))
 		.child(writing)
 		.test_support();
@@ -109,7 +119,7 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 		.flex()
 		.when(one_row, |well| well.flex_row().items_center())
 		.when(!one_row, |well| well.flex_col())
-		.when(framed > 0., |well| well.child(pixel::notched_backdrop(tokens.surface.hover.opacity(framed), None)))
+		.when(framed > 0., |well| well.child(glass::backdrop(ground)))
 		// The same inset on every side, the panel's corner less the keys': when the panel frames the
 		// row alone, the keys' corners run parallel to its own.
 		.p(tokens.glass.panel.radius - tokens.radius.key)
@@ -194,15 +204,14 @@ fn failure_well(page: &str, failure: Option<Failure>, window: &mut Window, cx: &
 fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -> AnyElement {
 	let retry = failure.retry.map(|key| faded_key(page, key, true, false, None, window, cx));
 	let tokens = &cx.look().tokens;
-	h_flex()
+	inset(cx)
 		.id(reg(&format!("{page}:error")))
-		.relative()
+		.flex()
 		.w_full()
 		.items_center()
 		.gap(px(12.))
 		.px(px(14.))
 		.py(px(10.))
-		.child(pixel::notched_backdrop(tokens.surface.hover, None))
 		.child(div().flex_1().min_w_0().child(Words::new(failure.sentence, Role::Ui, tokens.error_ink()).named(page, "error").wraps()))
 		.children(retry)
 		.test_support()

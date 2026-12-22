@@ -4,12 +4,12 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::input::Textarea;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Focusable as _, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
 use super::corner_room;
+use super::field::area_box;
 use super::settings_teaching::PAGE;
 use crate::derive::settings_agent::{instruction_parts, part_display_name};
 use crate::kit::keys::{self, Key, KeyKind};
@@ -42,7 +42,6 @@ pub(crate) fn draw(page: &Entity<SettingsTeachingPage>, room: Room, window: &mut
 	};
 	let parts = instruction_parts(&segs);
 	let has_override = parts.iter().any(|part| part.path == active_part && part.override_text.is_some());
-	let focused = input.read(cx).focus_handle(cx).is_focused(window);
 	let side = cx.look().tokens.space.page_side.at(room.width);
 
 	let back_page = page.clone();
@@ -58,26 +57,9 @@ pub(crate) fn draw(page: &Entity<SettingsTeachingPage>, room: Room, window: &mut
 
 	let picks = draw_picks(page, &parts, &active_part, if f32::from(room.size.width) >= WIDE_AT { 4 } else { 3 }, cx);
 	let tokens = &cx.look().tokens;
-
-	let editor = div()
-		.id(ctl(PAGE, "instructions-editor"))
-		.w_full()
-		.h(px(360.))
-		.p(px(12.))
-		.rounded(tokens.radius.field)
-		.border_2()
-		.border_color(if focused { tokens.ring.color } else { tokens.surface.well })
-		.bg(if focused { tokens.field.focused } else { tokens.surface.well })
-		.child(
-			Textarea::new(&input)
-				.appearance(false)
-				.h_full()
-				.font_family(tokens.fonts.mono)
-				.text_size(tokens.type_.ui.size)
-				.line_height(tokens.type_.body.line)
-				.text_color(tokens.text.one),
-		)
-		.test_support();
+	let (corner, mono, size) = ((tokens.field.radius, tokens.field.side), tokens.fonts.mono, tokens.type_.ui.size);
+	let editor = area_box(ctl(PAGE, "instructions-editor"), &input, corner, |area| area.h_full().font_family(mono).text_size(size), window, cx).h(px(360.)).test_support();
+	let tokens = &cx.look().tokens;
 
 	let footer = draw_instructions_footer(page, has_override, dirty, ask, busy, cx);
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "instructions-error").wraps());
