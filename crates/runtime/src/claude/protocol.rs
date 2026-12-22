@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 
 use crate::event::{Ask, End, OWN_TOOL_OUTPUT_MAX, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict, cap_utf8, token_count};
@@ -208,6 +209,8 @@ pub(crate) struct Reading {
 	open_text_block: Option<Option<i64>>,
 	/// godspeed asked the turn to stop.
 	pub interrupting: bool,
+	/// Claude Code's sign-in was refused, so the turn's error is the app's own sentence.
+	signed_out: bool,
 }
 
 /// Extracts bounded text output from a Claude `tool_result` block's `content` field, handling both
@@ -303,6 +306,8 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 	}
 	match message["type"].as_str() {
 		Some("stream_event") => read_stream_event(&message["event"], reading, &mut events),
+		// Its words name a command of Claude Code's own window, which godspeed has not.
+		Some("assistant") if signed_out(message) => reading.signed_out = true,
 		Some("assistant") => {
 			let mut calls = Vec::new();
 			for block in message["message"]["content"].items() {
@@ -345,6 +350,7 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 			let why = if errors.is_empty() { format!("the turn ended with {subtype}") } else { errors };
 			let end = match subtype {
 				"success" if !message["is_error"].truthy() => End::Completed,
+				"success" if reading.signed_out => End::Failed(FolderAgent::Claude.not_signed_in()),
 				"success" => End::Failed(message["result"].as_str().unwrap_or("Claude Code reported an error").to_owned()),
 				// An interrupted turn reports an error; it was godspeed's own Stop.
 				"error_during_execution" if reading.interrupting => End::Interrupted,

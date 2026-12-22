@@ -54,7 +54,7 @@ async fn claude_code_updates_from_the_card_one_update_at_a_time() {
 	assert_eq!(start_update(&app).await.unwrap()["state"].as_str(), Some("running"));
 	assert_eq!(read("starts"), "started\n");
 
-	// It finishes, tells so, and the check finds the new version.
+	// It finishes, tells so with the agent's name, and the check finds the new version.
 	fsx::write_text_atomic(&dir.join("go"), "").unwrap();
 	let view = view_when(&app, |view| up_to_date(view).0 == "passed" && view["checking"] == Json::Bool(false)).await;
 	assert_eq!((up_to_date(&view).1, view["update"].clone(), view["failing"].clone()), ("2.1.340", Json::Null, Json::Null));
@@ -62,10 +62,10 @@ async fn claude_code_updates_from_the_card_one_update_at_a_time() {
 	assert_eq!(
 		told,
 		[
-			running,
-			r#"{"state":"running","line":"Current version: 2.1.327","command":"claude update"}"#,
-			r#"{"state":"running","line":"Successfully updated from 2.1.327 to version 2.1.340","command":"claude update"}"#,
-			r#"{"state":"done","line":"Successfully updated from 2.1.327 to version 2.1.340","command":"claude update"}"#,
+			r#"{"state":"running","line":null,"command":"claude update","agent":"claude"}"#,
+			r#"{"state":"running","line":"Current version: 2.1.327","command":"claude update","agent":"claude"}"#,
+			r#"{"state":"running","line":"Successfully updated from 2.1.327 to version 2.1.340","command":"claude update","agent":"claude"}"#,
+			r#"{"state":"done","line":"Successfully updated from 2.1.327 to version 2.1.340","command":"claude update","agent":"claude"}"#,
 		]
 	);
 

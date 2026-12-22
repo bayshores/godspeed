@@ -14,7 +14,9 @@ use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
 use crate::kit::popup::{self, OnAction};
 use crate::kit::search;
 use crate::kit::space_dialogs;
+use crate::pages::Place;
 use crate::pages::space_dialog::SpaceDialogState;
+use crate::records::spaces::Space;
 
 /// Which destructive action an "Ask first" dialog is asking about.
 pub(super) enum AskKind {
@@ -81,9 +83,25 @@ impl Frame {
 		cx.notify();
 	}
 
+	/// The space the shown page leaves with when it is closed or deleted: a space's own page, or a
+	/// deadline's. A chat stays open when its space closes, so it has none here.
+	fn shown_page_space<'a>(&'a self, cx: &'a App) -> Option<&'a SharedString> {
+		match self.place.shown() {
+			Place::Deadline(id) => self.deadline_detail.read(cx).space_of(id),
+			place => place.space(),
+		}
+	}
+
+	/// The shown page's space while the list has it closed.
+	pub(super) fn shown_closed_space<'a>(&self, cx: &'a App) -> Option<&'a Space> {
+		let id = self.shown_page_space(cx)?;
+		self.feed.read(cx).data().spaces.ready()?.iter().find(|space| space.id == *id && space.closed)
+	}
+
 	/// Shared post-close cleanup across the sidebar menu, gap card, and Edit space dialog.
 	pub(crate) fn finish_closed_space(&mut self, space_id: SharedString, name: SharedString, color: usize, cx: &mut Context<Self>) {
-		if self.place.shown().space() == Some(&space_id) {
+		self.feed.update(cx, |feed, cx| feed.close_space(&space_id, cx));
+		if self.shown_page_space(cx) == Some(&space_id) {
 			self.go_start(cx);
 		}
 		self.say_closed(space_id, &name, color, cx);
@@ -106,21 +124,24 @@ impl Frame {
 	/// The shown page's space was closed without this window, as by a change on disk: the window
 	/// says so as its own close does, before it leaves.
 	pub(super) fn say_shown_space_closed(&mut self, cx: &mut Context<Self>) {
-		let Some(id) = self.place.shown().space().cloned() else { return };
-		let closed = self.feed.read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|space| space.id == id && space.closed).map(|space| (space.name.clone(), space.color_index)));
-		if let Some((name, color)) = closed {
+		let closed = self.shown_closed_space(cx).map(|space| (space.id.clone(), space.name.clone(), space.color_index));
+		if let Some((id, name, color)) = closed {
 			self.say_closed(id, &name, color, cx);
 		}
 	}
 
-	/// Shared post-delete cleanup: drops what `view-state.json` kept for the space and its lessons, and
-	/// leaves the space.
+	/// Shared post-delete cleanup: leaves the space and its chats, then drops what `view-state.json`
+	/// kept for them, as a page keeps its views once more when the window leaves it.
 	pub(crate) fn finish_deleted_space(&mut self, space_id: SharedString, lesson_ids: &[String], cx: &mut Context<Self>) {
-		self.drop_lesson_drafts(lesson_ids, cx);
-		self.drop_space_views(&space_id);
-		if self.place.shown().space() == Some(&space_id) {
+		let deleted = |id: &str| lesson_ids.iter().any(|lesson| lesson == id);
+		let leaves = self.shown_page_space(cx) == Some(&space_id) || matches!(self.place.shown(), Place::SavedLesson(id) if deleted(id));
+		self.feed.update(cx, |feed, cx| feed.drop_space(&space_id, cx));
+		if leaves {
 			self.go_start(cx);
 		}
+		self.forget_removed(deleted);
+		self.drop_lesson_drafts(lesson_ids, cx);
+		self.drop_space_views(&space_id);
 	}
 
 	fn finish_delete_space(&mut self, space_id: SharedString, result: Result<Result<Vec<String>, String>, String>, cx: &mut Context<Self>) {

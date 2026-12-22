@@ -10,15 +10,21 @@ use gs_core::study::progress::TopicStatus;
 use super::canvas_paint::{PaintState, cluster_alpha};
 use super::topic_hsla;
 use crate::derive::graph::Rect;
-use crate::derive::graph_layout::{Cluster, MARK_W, NAME_PX};
+use crate::derive::graph_layout::{Cluster, MARK_W, NAME_PX, NameSide};
 use crate::kit::words::shape_single_line;
 use crate::look::ActiveLook as _;
+
+/// The room a name needs on every side of the box under its squares, past what it needs to stay
+/// there, before it comes back from over them: a name at the edge of its room does not flip
+/// between the two.
+const SIDE_SLACK: f32 = 8.;
 
 /// Smooth visibility fade state for one topic label.
 #[derive(Clone, Copy, Debug)]
 struct LabelFade {
 	value: f32,
 	target: f32,
+	side: NameSide,
 	last: Instant,
 }
 
@@ -28,38 +34,51 @@ struct LabelFade {
 pub(crate) struct LabelCache {
 	fades: HashMap<String, LabelFade>,
 	widths_for: (u32, u32),
-	widths: HashMap<(String, u16, bool, SharedString), f32>,
+	reaches: HashMap<(String, u16, bool, SharedString), (f32, f32)>,
 }
 
 impl LabelCache {
 	pub(crate) fn clear(&mut self) {
 		self.fades.clear();
 		self.widths_for = (0, 0);
-		self.widths.clear();
+		self.reaches.clear();
 	}
 
 	fn sync_sky_size(&mut self, sky_size: (u32, u32)) {
 		if self.widths_for != sky_size {
 			self.widths_for = sky_size;
-			self.widths.clear();
+			self.reaches.clear();
 		}
 	}
 
-	/// Advances `topic_id`'s fade toward `wants_visible` (`1.` or `0.`) at `now` using the look's
-	/// `(enter_ms, leave_ms)` durations, returning `(alpha, still_fading)`. First-seen labels start
-	/// at rest so pages open with zero motion.
-	fn advance_fade(&mut self, topic_id: &str, wants_visible: bool, must_show: bool, (enter_ms, leave_ms): (f32, f32), now: Instant) -> (f32, bool) {
-		if must_show {
-			self.fades.insert(topic_id.to_owned(), LabelFade { value: 1., target: 1., last: now });
-			return (1., false);
+	/// The side of its squares `topic_id`'s name is drawn on, none while it is hidden.
+	pub(crate) fn shown_side(&self, topic_id: &str) -> Option<NameSide> {
+		self.fades.get(topic_id).filter(|fade| fade.value > 0.001).map(|fade| fade.side)
+	}
+
+	/// Advances `topic_id`'s fade toward its place `wanted` (`None` hides it) at `now` using the
+	/// look's `(enter_ms, leave_ms)` durations, returning `(alpha, side drawn on, still_fading)`.
+	/// A name changing sides fades out where it is, then in on the other side. First-seen labels
+	/// start at rest so pages open with zero motion.
+	fn advance_fade(&mut self, topic_id: &str, wanted: Option<NameSide>, must_show: bool, (enter_ms, leave_ms): (f32, f32), now: Instant) -> (f32, NameSide, bool) {
+		let first = if wanted.is_some() { 1. } else { 0. };
+		let entry = self.fades.entry(topic_id.to_owned()).or_insert(LabelFade { value: first, target: first, side: wanted.unwrap_or_default(), last: now });
+		if let Some(side) = wanted
+			&& entry.value <= 0.001
+		{
+			entry.side = side;
 		}
-		let goal = if wants_visible { 1. } else { 0. };
-		let entry = self.fades.entry(topic_id.to_owned()).or_insert(LabelFade { value: goal, target: goal, last: now });
+		let stays = wanted == Some(entry.side);
+		if must_show && stays {
+			*entry = LabelFade { value: 1., target: 1., last: now, ..*entry };
+			return (1., entry.side, false);
+		}
+		let goal = if stays { 1. } else { 0. };
 		let was_moving = (entry.value - entry.target).abs() > 0.001;
 		if !was_moving {
 			entry.last = now;
 			entry.target = goal;
-			return (entry.value, (entry.value - entry.target).abs() > 0.001);
+			return (entry.value, entry.side, (entry.value - entry.target).abs() > 0.001);
 		}
 		let dt_ms = now.saturating_duration_since(entry.last).as_secs_f32() * 1000.;
 		entry.last = now;
@@ -73,28 +92,49 @@ impl LabelCache {
 		}
 		if (entry.value - entry.target).abs() <= 0.001 {
 			entry.value = entry.target;
-			(entry.value, false)
+			// Faded out to change sides, it still has to come in on the other one.
+			(entry.value, entry.side, wanted.is_some() && !stays)
 		} else {
-			(entry.value, true)
+			(entry.value, entry.side, true)
 		}
 	}
 
-	fn label_width(&mut self, k: &Cluster, font_px: f32, has_mark: bool, font: &Font, window: &Window) -> f32 {
+	/// `name_reach` of `k`'s name, its lines measured once at each size.
+	fn label_reach(&mut self, k: &Cluster, font_px: f32, has_mark: bool, font: &Font, window: &Window) -> (f32, f32) {
 		let key = (k.topic_id.clone(), (font_px * 2.).round() as u16, has_mark, font.family.clone());
-		if let Some(&w) = self.widths.get(&key) {
-			return w;
+		if let Some(&reach) = self.reaches.get(&key) {
+			return reach;
 		}
-		let w = k
-			.text
-			.iter()
-			.enumerate()
-			.map(|(i, line)| {
-				let shaped = shape_single_line(line, px(font_px), font.clone(), Hsla::default(), window);
-				f32::from(shaped.width) + if i == 0 && has_mark { MARK_W } else { 0. }
-			})
-			.fold(0.0f32, f32::max);
-		self.widths.insert(key, w);
-		w
+		let widths = k.text.iter().map(|line| f32::from(shape_single_line(line, px(font_px), font.clone(), Hsla::default(), window).width));
+		let reach = name_reach(widths, has_mark);
+		self.reaches.insert(key, reach);
+		reach
+	}
+}
+
+/// How far a name whose lines are `widths` wide reaches left and right of its middle: the words of
+/// every line are centered on it, and the status square hangs left of the first line's.
+fn name_reach(widths: impl Iterator<Item = f32>, has_mark: bool) -> (f32, f32) {
+	widths.enumerate().fold((0.0f32, 0.0f32), |(left, right), (i, w)| {
+		let mark = if i == 0 && has_mark { MARK_W } else { 0. };
+		(left.max(w / 2. + mark), right.max(w / 2.))
+	})
+}
+
+/// The side of its squares a name goes on, `None` when neither has room. `free` tells whether a side
+/// has room with so many points to spare. A name stays under its squares while it can, and one
+/// over them comes back only once there is room to spare under them, and never while it
+/// `must_show`: the name under the pointer does not move away from it.
+fn pick_side(shown: Option<NameSide>, must_show: bool, free: impl Fn(NameSide, f32) -> bool) -> Option<NameSide> {
+	use NameSide::{Above, Below};
+	if shown == Some(Above) && free(Above, 0.) && (must_show || !free(Below, SIDE_SLACK)) {
+		Some(Above)
+	} else if free(Below, 0.) {
+		Some(Below)
+	} else if free(Above, 0.) {
+		Some(Above)
+	} else {
+		must_show.then_some(Below)
 	}
 }
 
@@ -104,13 +144,22 @@ fn rest_name_zoom_alpha(k: f32) -> f32 {
 	t * t * (3. - 2. * t)
 }
 
-/// Priority-ordered, screen-space collision-faded topic labels driven by live `proj.k`.
-pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-	let view_w = f32::from(bounds.size.width);
-	let bottom_limit = st.scene.frame.base_room.y1 - if st.note.is_some() { 40. } else { 16. };
-	let rest_zoom = rest_name_zoom_alpha(st.proj.k);
-	let few_matches = st.matches.as_ref().is_some_and(|m| m.topics.len() <= 8);
+/// The box around `k`'s squares on screen.
+fn disc_box(st: &PaintState, k: &Cluster) -> Rect {
+	let (sx, sy) = st.proj.screen(k.cx, k.cy);
+	let sr = k.r * st.proj.k + 4.;
+	Rect { x0: sx - sr, x1: sx + sr, y0: sy - sr, y1: sy + sr }
+}
 
+/// Whether a name at `at`, over `k`'s squares, is inside the picture and off every other topic's
+/// squares. Close in there is never room: a topic's figure reaches past its disc.
+fn room_above(st: &PaintState, k: &Cluster, at: Rect) -> bool {
+	!st.near && at.y0 >= st.names_top(&k.topic_id) && !st.scene.sky.clusters.iter().any(|other| other.topic_id != k.topic_id && at.collides(disc_box(st, other), 0., 0.))
+}
+
+/// The topics to name, the first to take their room first, each with its tier: the picked and the
+/// pointed at (0), found by Find (1), then the rest (2).
+fn names_in_order(st: &PaintState, rest_zoom: f32) -> Vec<(u8, bool, usize, &Cluster)> {
 	let mut order: Vec<(u8, bool, usize, &Cluster)> = st
 		.scene
 		.sky
@@ -136,13 +185,19 @@ pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, windo
 		.collect();
 
 	order.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| b.2.cmp(&a.2)).then_with(|| a.3.topic_id.cmp(&b.3.topic_id)));
+	order
+}
+
+/// Priority-ordered, screen-space collision-faded topic labels driven by live `proj.k`.
+pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+	let view_w = f32::from(bounds.size.width);
+	let bottom_limit = st.scene.frame.base_room.y1 - if st.note.is_some() { 40. } else { 16. };
+	let rest_zoom = rest_name_zoom_alpha(st.proj.k);
+	let few_matches = st.matches.as_ref().is_some_and(|m| m.topics.len() <= 8);
+	let order = names_in_order(st, rest_zoom);
 
 	let mut placed: Vec<Rect> = Vec::with_capacity(order.len() + 1);
-	let dragged_disc = st.dragged_topic.as_deref().and_then(|id| st.scene.sky.cluster(id)).map(|dk| {
-		let (dsx, dsy) = st.proj.screen(dk.cx, dk.cy);
-		let sr = dk.r * st.proj.k + 4.;
-		Rect { x0: dsx - sr, x1: dsx + sr, y0: dsy - sr, y1: dsy + sr }
-	});
+	let dragged_disc = st.dragged_topic.as_deref().and_then(|id| st.scene.sky.cluster(id)).map(|k| disc_box(st, k));
 	let font_family: SharedString = cx.look().tokens.fonts.ui.into();
 	let font = Font { family: font_family, ..Font::default() };
 	let hover = cx.look().moves.hover;
@@ -177,26 +232,30 @@ pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, windo
 		}
 
 		let has_mark = k.status != TopicStatus::Untested;
-		let max_w = labels.label_width(k, font_px, has_mark, &font, window);
+		let (left, right) = labels.label_reach(k, font_px, has_mark, &font, window);
 
 		let x0 = if tier == 2 {
-			let x0 = sx - max_w / 2.;
-			if x0 < 6. || x0 + max_w > view_w - 6. {
+			if sx - left < 6. || sx + right > view_w - 6. {
 				continue;
 			}
-			x0
+			sx - left
 		} else {
-			(sx - max_w / 2.).clamp(8., (view_w - max_w - 8.).max(8.))
+			(sx - left).clamp(8., (view_w - left - right - 8.).max(8.))
 		};
-		let y0 = sy;
-		let rect = Rect { x0, x1: x0 + max_w, y0, y1: y0 + total_h };
+		let below = Rect { x0, x1: x0 + left + right, y0: sy, y1: sy + total_h };
+		let hub_y = st.proj.screen(k.cx, k.cy).1;
 		let must_show = tier == 0 || (tier == 1 && few_matches);
-		let blocked_by_drag = !must_show && dragged_disc.is_some_and(|d| rect.collides(d, 4., 4.));
-		let wants_visible = must_show || (!blocked_by_drag && !placed.iter().any(|p| rect.collides(*p, 6., 4.)));
-		if wants_visible {
-			placed.push(rect);
+		let dragged = dragged_disc.filter(|_| !must_show);
+		let free = |side: NameSide, spare: f32| {
+			let at = side.place(below, hub_y);
+			let clear = !placed.iter().any(|p| at.collides(*p, 6. + spare, 4. + spare)) && !dragged.is_some_and(|d| at.collides(d, 4. + spare, 4. + spare));
+			clear && (side == NameSide::Below || room_above(st, k, at))
+		};
+		let wanted = pick_side(labels.shown_side(&k.topic_id), must_show, free);
+		if let Some(side) = wanted {
+			placed.push(side.place(below, hub_y));
 		}
-		let (fade_alpha, fading) = labels.advance_fade(&k.topic_id, wants_visible, must_show, fade_ms, st.now);
+		let (fade_alpha, side, fading) = labels.advance_fade(&k.topic_id, wanted, must_show, fade_ms, st.now);
 		any_fading |= fading;
 		let alpha = base_alpha * fade_alpha;
 		if alpha <= 0.005 {
@@ -205,7 +264,7 @@ pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, windo
 
 		let tokens = &cx.look().tokens;
 		let color = if tier == 0 { tokens.text.one.opacity(alpha) } else { tokens.text.two.opacity(alpha) };
-		paint_cluster_label(k, (x0, y0, max_w, font_px, line_h), (alpha, has_mark, color, &font), bounds, window, cx);
+		paint_cluster_label(k, (x0 + left, side.place(below, hub_y).y0, font_px, line_h), (alpha, has_mark, color, &font), bounds, window, cx);
 	}
 	drop(labels);
 	if any_fading {
@@ -213,9 +272,10 @@ pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, windo
 	}
 }
 
+/// Paints `k`'s name from `y0` down, the words of its lines centered on `mid_x`.
 fn paint_cluster_label(
 	k: &Cluster,
-	(x0, y0, max_w, font_px, line_h): (f32, f32, f32, f32, f32),
+	(mid_x, y0, font_px, line_h): (f32, f32, f32, f32),
 	(alpha, has_mark, color, font): (f32, bool, Hsla, &Font),
 	bounds: Bounds<Pixels>,
 	window: &mut Window,
@@ -223,8 +283,7 @@ fn paint_cluster_label(
 ) {
 	let shaped: Vec<_> = k.text.iter().map(|line| shape_single_line(line, px(font_px), font.clone(), color, window)).collect();
 	if has_mark && let Some(first) = shaped.first() {
-		let first_w = f32::from(first.width) + MARK_W;
-		let mark_x = x0 + (max_w - first_w) / 2.;
+		let mark_x = mid_x - f32::from(first.width) / 2. - MARK_W;
 		let mark_y = y0 + (line_h - 8.) / 2.;
 		let sq = Bounds::new(bounds.origin + point(px(mark_x), px(mark_y)), size(px(8.), px(8.)));
 		window.paint_quad(fill(sq, topic_hsla(k.status, k.rate, cx).opacity(alpha)));
@@ -234,11 +293,9 @@ fn paint_cluster_label(
 		}
 	}
 	for (idx, line) in shaped.into_iter().enumerate() {
-		let mark_off = if idx == 0 && has_mark { MARK_W } else { 0. };
-		let line_w = f32::from(line.width) + mark_off;
-		let line_x = x0 + (max_w - line_w) / 2.;
+		let line_x = mid_x - f32::from(line.width) / 2.;
 		let line_y = y0 + idx as f32 * line_h;
-		let _ = line.paint(bounds.origin + point(px(line_x + mark_off), px(line_y)), px(line_h), TextAlign::Left, None, window, cx);
+		let _ = line.paint(bounds.origin + point(px(line_x), px(line_y)), px(line_h), TextAlign::Left, None, window, cx);
 	}
 }
 
@@ -301,24 +358,67 @@ mod tests {
 		let mut cache = LabelCache::default();
 		let t0 = Instant::now();
 		let fade_ms = (100., 100.);
+		let below = NameSide::Below;
 		// First frame opens at rest without asking for animation frames.
-		assert_eq!(cache.advance_fade("t_a", true, false, fade_ms, t0), (1., false));
-		assert_eq!(cache.advance_fade("t_b", false, false, fade_ms, t0), (0., false));
+		assert_eq!(cache.advance_fade("t_a", Some(below), false, fade_ms, t0), (1., below, false));
+		assert_eq!(cache.advance_fade("t_b", None, false, fade_ms, t0), (0., below, false));
 
 		// Occluding a visible label seconds later begins a fade instead of snapping to 0.
 		let t1 = t0 + std::time::Duration::from_secs(5);
-		let (a1, fading1) = cache.advance_fade("t_a", false, false, fade_ms, t1);
+		let (a1, _, fading1) = cache.advance_fade("t_a", None, false, fade_ms, t1);
 		assert_eq!(a1, 1.);
 		assert!(fading1);
 
 		let t2 = t1 + std::time::Duration::from_millis(50);
-		let (a2, fading2) = cache.advance_fade("t_a", false, false, fade_ms, t2);
+		let (a2, _, fading2) = cache.advance_fade("t_a", None, false, fade_ms, t2);
 		assert!((a2 - 0.5).abs() < 0.05, "expected midpoint fade, got {a2}");
 		assert!(fading2);
 
 		let t3 = t1 + std::time::Duration::from_millis(105);
-		let (a3, fading3) = cache.advance_fade("t_a", false, false, fade_ms, t3);
+		let (a3, _, fading3) = cache.advance_fade("t_a", None, false, fade_ms, t3);
 		assert_eq!(a3, 0.);
 		assert!(!fading3);
+	}
+
+	#[test]
+	fn a_name_changing_sides_fades_out_where_it_is_then_in_on_the_other_side() {
+		let mut cache = LabelCache::default();
+		let t0 = Instant::now();
+		cache.advance_fade("t_a", Some(NameSide::Below), false, (100., 100.), t0);
+		let mut seen = Vec::new();
+		for frame in 1..60u64 {
+			let step = cache.advance_fade("t_a", Some(NameSide::Above), false, (100., 100.), t0 + std::time::Duration::from_millis(frame * 10));
+			seen.push(step);
+			if !step.2 {
+				break;
+			}
+		}
+		assert_eq!(seen.last(), Some(&(1., NameSide::Above, false)), "the name did not arrive on the other side: {seen:?}");
+		let turned = seen.iter().position(|(_, side, _)| *side == NameSide::Above).unwrap();
+		assert!(seen[turned].0 <= 0.001 && seen[turned - 1].0 <= 0.001, "the name jumped sides while it showed: {seen:?}");
+	}
+
+	#[test]
+	fn a_name_goes_over_its_squares_when_the_room_under_them_is_taken_and_does_not_flip_back_and_forth() {
+		use NameSide::{Above, Below};
+		// `spare` is the room under the squares past what the name needs, negative when it is taken.
+		let pick = |shown, must_show, spare: f32, above: bool| pick_side(shown, must_show, move |side, more| if side == Below { spare >= more } else { above });
+		assert_eq!(pick(None, false, 20., true), Some(Below));
+		assert_eq!(pick(Some(Below), false, -1., true), Some(Above));
+		assert_eq!(pick(Some(Below), false, -1., false), None);
+		// At the edge of its room, a name stays on the side it is on.
+		assert_eq!(pick(Some(Above), false, 1., true), Some(Above));
+		assert_eq!(pick(Some(Below), false, 1., true), Some(Below));
+		assert_eq!(pick(Some(Above), false, SIDE_SLACK, true), Some(Below));
+		// The name under the pointer stays where it is, and always shows.
+		assert_eq!(pick(Some(Above), true, 20., true), Some(Above));
+		assert_eq!(pick(Some(Below), true, -1., false), Some(Below));
+	}
+
+	#[test]
+	fn the_status_square_hangs_left_of_words_centered_on_one_middle() {
+		assert_eq!(name_reach([80., 60.].into_iter(), true), (40. + MARK_W, 40.));
+		assert_eq!(name_reach([40., 100.].into_iter(), true), (50., 50.));
+		assert_eq!(name_reach([80.].into_iter(), false), (40., 40.));
 	}
 }

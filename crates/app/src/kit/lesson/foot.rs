@@ -1,28 +1,30 @@
 //! The lesson's foot: the always-chat writing row with Ideas at its left,
 //! model picker, Stop while the teacher works, the line that marks the lesson's end, the Next key
 //! after a problem given up or a failed start, and ONE Send key (`ctl:lesson:send`) that always
-//! emits `ChatInput::Text` (or mid-turn steer) and never grades a check card. A chat in no space
-//! has, in its place, the key that moves it into one.
+//! emits `ChatInput::Text` (or mid-turn steer) and never grades a check card. While the agent cannot
+//! run, a failed reply shows the agent's setup card in place of its line. A chat in no space has, in
+//! the row's place, the key that moves it into one.
 
 use std::rc::Rc;
 
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 
 use super::turn::TurnParts;
+use crate::kit::agent_card::draw_agent_compact;
 use crate::kit::ideas_card::{IdeasSpec, OnAsk, ideas_card};
 use crate::kit::model_key::{ModelKeySpec, model_key};
 use crate::kit::rise_in::rise_since;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::{Failure, KEYS_GAP, RowKey, WritingRow, send_key, space_row_key, writing_row};
 use crate::look::ActiveLook as _;
-use crate::motion::glide::comes_and_goes;
+use crate::motion::glide::{comes_and_goes, glide_open_held};
 use crate::motion::swap::Swap;
 use crate::look::moves::Move;
 use crate::motion::{self, Travel};
-use crate::pages::lesson::{LessonPage, Waits};
+use crate::pages::lesson::{Failed, LessonPage, Waits};
 use crate::derive::lesson::LAST_TOPIC;
 use crate::pages::lesson_state::LessonDialogKind;
 use crate::derive::lesson_box::{BoxAction, BrightKey};
@@ -101,22 +103,33 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		cx,
 	));
 
-	let failure = parts.failure.filter(|_| !parts.view.busy).map(|sentence| {
+	let failed = parts.failure.filter(|_| !parts.view.busy);
+	let setup = parts.page.read(cx).setup.clone();
+	let cannot_run = failed.is_some_and(Failed::is_reply) && setup.read(cx).cannot_run();
+	let setup_card = glide_open_held(
+		"lesson:setup",
+		cannot_run.then_some(setup),
+		|setup, window, cx| div().w_full().pb(px(10.)).children(draw_agent_compact(&setup, window, cx)).into_any_element(),
+		window,
+		cx,
+	);
+	let failure = failed.filter(|_| !cannot_run).map(|failed| {
 		let page = parts.page.clone();
-		let retry = RowKey {
+		let retry = failed.has_key().then(|| RowKey {
 			thing: "retry",
 			words: "Try again".into(),
 			bright: parts.view.bright == BrightKey::Retry,
 			off: false,
 			on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::retry)),
-		};
-		Failure { sentence: sentence.clone(), retry: Some(retry) }
+		});
+		Failure { sentence: failed.line.clone(), retry }
 	});
-	writing_row(
+	let row = writing_row(
 		WritingRow { page: PAGE, writing: parts.writing.clone(), leading: ideas, trailing, failure, dim: false, allow_one_row: parts.width >= px(520.), framed: 1. },
 		window,
 		cx,
-	)
+	);
+	v_flex().w_full().flex_none().child(setup_card).child(row).into_any_element()
 }
 
 /// A chat in no space reads as it was; to go on with it the learner first moves it into a space.

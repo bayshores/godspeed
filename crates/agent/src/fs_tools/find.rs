@@ -29,7 +29,7 @@ pub fn find_tool(protected: Arc<Protected>) -> Arc<dyn Tool> {
 	FnTool::server(
 		"find",
 		format!(
-			"Search for files by glob pattern (case is ignored; supports *, **, ?, [...], and {{a,b}}). Returns matching file paths relative to the search directory. Ignores node_modules, .git, and Library directories unless named explicitly. Output is truncated to {DEFAULT_LIMIT} results or {} (whichever is hit first).",
+			"Search for files by glob pattern (case is ignored; supports *, **, ?, [...], and {{a,b}}). Returns matching file paths relative to the search directory. Ignores node_modules, .git, Library and AppData directories unless named explicitly. Output is truncated to {DEFAULT_LIMIT} results or {} (whichever is hit first).",
 			output_limit()
 		),
 		parameters,

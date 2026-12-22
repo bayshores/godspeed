@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use gs_base::encoding::decode_text;
 use gs_base::posix;
 use gs_base::re::Re;
 use gs_base::text::{from_utf8_lossy, trim, trim_end};
@@ -84,19 +85,9 @@ fn attr(tag: &str, name: &str) -> Option<String> {
 	m.get(2).or_else(|| m.get(3)).map(|value| decode_html(&value))
 }
 
-fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
-	let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|pair| unit(*pair)).collect();
-	String::from_utf16_lossy(&units)
-}
-
-/// A part's text: UTF-8, or UTF-16 when it starts with that byte order mark.
+/// A part's text without a byte order mark.
 fn read_text(zip: &Zip, name: &str) -> Result<Option<String>, String> {
-	Ok(zip.read(name)?.map(|bytes| match bytes.as_slice() {
-		[0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes),
-		[0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes),
-		[0xef, 0xbb, 0xbf, rest @ ..] => from_utf8_lossy(rest),
-		_ => from_utf8_lossy(&bytes),
-	}))
+	Ok(zip.read(name)?.map(|bytes| decode_text(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))))
 }
 
 /// `%XX` escapes decoded (hrefs in the package are URLs).
@@ -334,45 +325,7 @@ pub(crate) fn epub_text(file: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	/// A zip of stored (not compressed) files, in this order.
-	fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
-		let (mut out, mut central) = (Vec::new(), Vec::new());
-		for (name, body) in files {
-			let name = name.as_bytes();
-			let at = u32::try_from(out.len()).unwrap();
-			let name_len = u16::try_from(name.len()).unwrap().to_le_bytes();
-			out.extend(b"PK\x03\x04");
-			out.extend([0; 22]);
-			out.extend(name_len);
-			out.extend([0; 2]);
-			out.extend(name);
-			out.extend(*body);
-			central.extend(b"PK\x01\x02");
-			central.extend([0; 16]);
-			central.extend(u32::try_from(body.len()).unwrap().to_le_bytes());
-			central.extend([0; 4]);
-			central.extend(name_len);
-			central.extend([0; 12]);
-			central.extend(at.to_le_bytes());
-			central.extend(name);
-		}
-		let count = u16::try_from(files.len()).unwrap().to_le_bytes();
-		let (central_at, central_len) = (u32::try_from(out.len()).unwrap(), u32::try_from(central.len()).unwrap());
-		out.extend(central);
-		out.extend(b"PK\x05\x06");
-		out.extend([0; 4]);
-		out.extend(count);
-		out.extend(count);
-		out.extend(central_len.to_le_bytes());
-		out.extend(central_at.to_le_bytes());
-		out.extend([0; 2]);
-		out
-	}
-
-	fn text_zip(files: &[(&str, &str)]) -> Vec<u8> {
-		zip_of(&files.iter().map(|(name, body)| (*name, body.as_bytes())).collect::<Vec<_>>())
-	}
+	use crate::zipfile::test_zip::{text_zip, zip_of};
 
 	const CONTAINER: &str = r#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
 	const PACKAGE: &str = r#"<package><manifest>

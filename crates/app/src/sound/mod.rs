@@ -1,24 +1,27 @@
 //! Sound effects and procedural brown noise for the desktop app.
 //!
 //! Embeds the bundled MP3 cues from `crates/app/assets/sounds/`, respects Settings -> General's `sounds` and
-//! `startupSound` switches, opens the OS audio stream lazily on demand, releases it ~50 ms after
-//! playback finishes so the computer can sleep, and degrades to silence when no audio device
-//! exists or during hidden/test runs.
+//! `startupSound` switches, opens the OS audio stream lazily on demand, opens it again after its
+//! device went away, releases it ~50 ms after playback finishes so the computer can sleep, and
+//! degrades to silence when no audio device exists or during hidden/test runs.
 
 pub(crate) mod brown_noise;
 pub(crate) mod done;
 
 use std::collections::HashSet;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rodio::cpal;
+use rodio::cpal::traits::{DeviceTrait as _, HostTrait as _};
 use rodio::decoder::DecoderError;
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
+use rodio::{CpalError, CpalErrorKind, Decoder, DeviceSinkBuilder, DeviceSinkError, MixerDeviceSink, Player};
 
-use self::brown_noise::{GainRamp, NoiseSource, NoiseState, SAMPLE_RATE, StereoLoop};
+use self::brown_noise::{FADE_SECS, GainRamp, NoiseSource, NoiseState, SAMPLE_RATE, StereoLoop};
 
 /// How long an idle output stream stays open after all effects and Noise finish before being
 /// dropped so the system can sleep.
@@ -221,7 +224,50 @@ fn spawn_worker() -> Sender<Command> {
 	tx
 }
 
+/// Opens an audio output that sets the flag when it stops for good.
+type OpenOutput = fn(&Arc<AtomicBool>) -> Result<MixerDeviceSink, DeviceSinkError>;
+
+/// Opens the default output device, or the first other one that opens when it does not. rodio's own
+/// call for this takes no error callback, so a lost device would go unseen.
+fn open_output(lost: &Arc<AtomicBool>) -> Result<MixerDeviceSink, DeviceSinkError> {
+	let lost = lost.clone();
+	// The stream is never dropped in here, since cpal can deadlock on that.
+	let on_error = move |err: CpalError| {
+		eprintln!("[sound] audio stream error: {err}");
+		if stops_output(err.kind()) {
+			lost.store(true, Ordering::Release);
+		}
+	};
+	DeviceSinkBuilder::from_default_device().and_then(|builder| builder.with_error_callback(on_error.clone()).open_stream()).or_else(|default_err| {
+		let devices = match cpal::default_host().output_devices() {
+			Ok(devices) => devices,
+			Err(err) => {
+				eprintln!("[sound] could not list the audio outputs: {err}");
+				return Err(default_err);
+			}
+		};
+		devices
+			// ALSA's "null" device opens and plays to nobody.
+			.filter(|device| device.description().is_ok_and(|about| about.driver().is_some_and(|driver| driver != "null")))
+			.find_map(|device| DeviceSinkBuilder::from_device(device).and_then(|builder| builder.with_error_callback(on_error.clone()).open_sink_or_fallback()).ok())
+			.ok_or(default_err)
+	})
+}
+
+/// Whether a stream that reported `kind` plays nothing from then on. On Windows cpal's playing
+/// thread ends at the first failed system call, whatever kind that failure gets.
+fn stops_output(kind: CpalErrorKind) -> bool {
+	match kind {
+		CpalErrorKind::DeviceNotAvailable | CpalErrorKind::StreamInvalidated => true,
+		CpalErrorKind::DeviceChanged | CpalErrorKind::RealtimeDenied | CpalErrorKind::Xrun => false,
+		_ => cfg!(target_os = "windows"),
+	}
+}
+
 struct OutputState {
+	open: OpenOutput,
+	/// Set from the stream's own thread when the open output stopped for good.
+	lost: Arc<AtomicBool>,
 	sink: Option<MixerDeviceSink>,
 	effects: Vec<Player>,
 	noise: Option<(Player, Arc<Mutex<GainRamp>>)>,
@@ -231,13 +277,13 @@ struct OutputState {
 }
 
 impl OutputState {
-	fn new() -> OutputState {
-		OutputState { sink: None, effects: Vec::new(), noise: None, noise_loop: None, open_failed: false, idle_since: None }
+	fn new(open: OpenOutput) -> OutputState {
+		OutputState { open, lost: Arc::default(), sink: None, effects: Vec::new(), noise: None, noise_loop: None, open_failed: false, idle_since: None }
 	}
 
 	fn ensure_sink(&mut self) -> Option<&MixerDeviceSink> {
 		if self.sink.is_none() {
-			match DeviceSinkBuilder::open_default_sink() {
+			match (self.open)(&self.lost) {
 				Ok(mut sink) => {
 					sink.log_on_drop(false);
 					self.sink = Some(sink);
@@ -253,6 +299,23 @@ impl OutputState {
 			}
 		}
 		self.sink.as_ref()
+	}
+
+	/// Lets go of an output that stopped for good, whose players would otherwise wait on it
+	/// forever, and starts Noise again on a new one when it was on.
+	fn replace_lost_output(&mut self) {
+		if !self.lost.load(Ordering::Acquire) {
+			return;
+		}
+		let noise_on = self.noise.take().is_some_and(|(_, ramp)| ramp.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_on());
+		self.effects.clear();
+		self.sink = None;
+		self.idle_since = None;
+		// Only now, so a last error of the stream dropped above does not count against the next one.
+		self.lost.store(false, Ordering::Release);
+		if noise_on {
+			self.fade_noise(true, FADE_SECS);
+		}
 	}
 
 	fn play_effect(&mut self, sound: Sound) {
@@ -311,9 +374,10 @@ impl OutputState {
 }
 
 fn worker_loop(rx: mpsc::Receiver<Command>) {
-	let mut state = OutputState::new();
+	let mut state = OutputState::new(open_output);
 	loop {
 		let next = if state.sink.is_some() { rx.recv_timeout(IDLE_RELEASE) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+		state.replace_lost_output();
 		match next {
 			Ok(Command::Play(sound)) => state.play_effect(sound),
 			Ok(Command::NoiseFade { on, seconds }) => state.fade_noise(on, seconds),
@@ -340,6 +404,47 @@ mod tests {
 			assert!(!samples.is_empty(), "{sound:?} decoded to zero samples");
 			assert!(samples.iter().all(|s| s.is_finite()), "{sound:?} decoded non-finite PCM");
 		}
+	}
+
+	/// A state with Noise on, over a mixer no device reads, and a device that will not open.
+	fn noise_on_a_dead_output() -> OutputState {
+		let two = std::num::NonZero::new(2).unwrap();
+		let (mixer, _) = rodio::mixer::mixer(two, std::num::NonZero::new(SAMPLE_RATE).unwrap());
+		let mut ramp = GainRamp::new();
+		ramp.fade_to(true, FADE_SECS, SAMPLE_RATE);
+		let ramp = Arc::new(Mutex::new(ramp));
+		let player = Player::connect_new(&mixer);
+		player.append(NoiseSource::new(StereoLoop::generate(16), ramp.clone()));
+		let mut state = OutputState::new(|_| Err(DeviceSinkError::NoDevice));
+		state.noise = Some((player, ramp));
+		state
+	}
+
+	#[test]
+	fn a_lost_output_is_let_go_and_noise_asks_for_a_new_one() {
+		let mut state = noise_on_a_dead_output();
+		state.replace_lost_output();
+		state.reap_idle();
+		assert!(state.noise.is_some() && !state.open_failed, "an output that still plays is left alone");
+
+		state.lost.store(true, Ordering::Release);
+		state.replace_lost_output();
+		assert!(state.noise.is_none() && state.sink.is_none(), "the dead output's players are gone");
+		assert!(state.open_failed, "Noise was on, so a device was asked for");
+		assert!(!state.lost.load(Ordering::Acquire), "the next output starts unmarked");
+
+		let mut fading_out = noise_on_a_dead_output();
+		fading_out.fade_noise(false, FADE_SECS);
+		fading_out.lost.store(true, Ordering::Release);
+		fading_out.replace_lost_output();
+		assert!(fading_out.noise.is_none() && !fading_out.open_failed, "Noise that was turned off stays off");
+	}
+
+	#[test]
+	fn only_an_error_that_ends_the_stream_counts_as_a_lost_output() {
+		assert!(stops_output(CpalErrorKind::DeviceNotAvailable) && stops_output(CpalErrorKind::StreamInvalidated));
+		assert!(!stops_output(CpalErrorKind::DeviceChanged) && !stops_output(CpalErrorKind::Xrun));
+		assert_eq!(stops_output(CpalErrorKind::BackendError), cfg!(target_os = "windows"));
 	}
 
 	#[test]

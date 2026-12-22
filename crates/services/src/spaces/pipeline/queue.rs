@@ -93,7 +93,7 @@ fn graph_enabled(app: &App) -> bool {
 	app.stores.settings.effective_settings().is_ok_and(|s| s["graph"]["enabled"].truthy())
 }
 
-pub(super) fn still_there(app: &App, space_id: &str, file_id: &str) -> bool {
+pub(crate) fn still_there(app: &App, space_id: &str, file_id: &str) -> bool {
 	app.stores.spaces.get_space(space_id).is_some_and(|r| file_in(&r, file_id).is_some())
 }
 
@@ -102,6 +102,16 @@ pub(super) fn still_there(app: &App, space_id: &str, file_id: &str) -> bool {
 pub(super) enum TextError {
 	WhisperMissing(String),
 	Failed(String),
+}
+
+impl TextError {
+	/// The status a file with no text is saved with, and the reason shown with it.
+	fn status_and_reason(self) -> (FileStatus, String) {
+		match self {
+			TextError::WhisperMissing(message) => (FileStatus::NeedsWhisper, message),
+			TextError::Failed(message) => (FileStatus::Failed, message),
+		}
+	}
 }
 
 /// Brings one file's facts up to date with its current content and kind:
@@ -175,12 +185,10 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 	}
 	let text = match file_text(app, space_id, file, abs, &fp).await {
 		Ok(text) => text,
-		Err(TextError::WhisperMissing(message)) => {
-			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::NeedsWhisper.into())), ("contentFp", fp_json), ("approvedForFacts", None), ("error", Some(message.into()))]);
-			return Ok(());
-		}
-		Err(TextError::Failed(message)) => {
-			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Failed.into())), ("contentFp", fp_json), ("approvedForFacts", None), ("error", Some(message.into()))]);
+		Err(err) => {
+			let (status, reason) = err.status_and_reason();
+			// With its signature, or the folder scan would queue the same unreadable file every minute.
+			patch_file(app, space_id, file_id, &[("status", Some(status.into())), ("contentFp", fp_json), ("statSig", sig), ("approvedForFacts", None), ("error", Some(reason.into()))]);
 			return Ok(());
 		}
 	};
@@ -238,14 +246,14 @@ async fn process_info_file(
 	}
 	let name = file["name"].str_or_empty();
 	// Recordings are never transcribed for search or space info alone; read an existing transcript if one is present.
-	let text = if is_recording_file(name) {
-		transcript_path_of(app, space_id, file_id).filter(|t| t.exists()).and_then(|t| fsx::read_text(&t).ok())
+	let (text, status, error) = if is_recording_file(name) {
+		(transcript_path_of(app, space_id, file_id).filter(|t| t.exists()).and_then(|t| fsx::read_text(&t).ok()), FileStatus::Ready, None)
 	} else {
 		match file_text(app, space_id, file, abs, fp).await {
-			Ok(text) => Some(text),
-			Err(TextError::WhisperMissing(message) | TextError::Failed(message)) => {
-				eprintln!("[spaces] could not read info file {name}: {message}");
-				None
+			Ok(text) => (Some(text), FileStatus::Ready, None),
+			Err(err) => {
+				let (status, reason) = err.status_and_reason();
+				(None, status, Some(reason))
 			}
 		}
 	};
@@ -256,7 +264,7 @@ async fn process_info_file(
 		space_id,
 		file_id,
 		&[
-			("status", Some(FileStatus::Ready.into())),
+			("status", Some(status.into())),
 			("contentFp", fp_json),
 			("statSig", sig),
 			("sourceId", None),
@@ -265,7 +273,7 @@ async fn process_info_file(
 			("estimatedTokens", tokens),
 			("approvedForFacts", None),
 			("factsSkipped", None),
-			("error", None),
+			("error", error.map(Json::from)),
 		],
 	);
 	if let Some(text) = text.as_deref() {
@@ -429,12 +437,15 @@ pub(super) async fn file_text(app: &Arc<App>, space_id: &str, file: &Json, abs: 
 #[cfg(test)]
 mod tests {
 	use gs_base::clock;
+	use gs_core::spaces::sync_overview::{SyncItemKind, space_sync_status};
 	use gs_json::json;
 	use gs_runtime::fake::{FakeAgent, FakeStep};
 
 	use super::*;
 	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::spaces::files::retry_file;
+	use crate::spaces::folder::scan_linked_folder;
 	use crate::spaces::{add_copied_file, add_file_from_path, set_file_kind, write_agent_file};
 
 	#[test]
@@ -457,6 +468,65 @@ mod tests {
 		assert!(!app.spaces.queues.lock().contains_key("s1"));
 		assert_eq!(app.spaces.queued.lock().iter().collect::<Vec<_>>(), ["s2:f2"]);
 		assert!(app.spaces.queues.lock().contains_key("s2"));
+	}
+
+	/// The space's file named `name`, once no file waits in a queue.
+	async fn settled_file(app: &App, space_id: &str, name: &str) -> Json {
+		for _ in 0..400 {
+			let record = app.stores.spaces.get_space(space_id).unwrap();
+			let file = record["files"].items().iter().find(|f| f["name"].as_str() == Some(name));
+			if let Some(file) = file.filter(|f| !FileStatus::of(f).is_some_and(FileStatus::is_waiting))
+				&& app.spaces.queues.lock().is_empty()
+			{
+				return file.clone();
+			}
+			clock::sleep(10).await;
+		}
+		panic!("{name} was never read");
+	}
+
+	#[tokio::test]
+	async fn space_info_that_cannot_be_read_says_why() {
+		let root = scratch_dir("unreadable-info");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let id = add_copied_file(&app, &space_id, "Syllabus.docx", b"not a Word file").unwrap()["id"].as_str().unwrap().to_owned();
+		let as_study = settled_file(&app, &space_id, "Syllabus.docx").await;
+		assert_eq!(as_study["status"], json!("failed"));
+
+		set_file_kind(&app, &space_id, &id, FileKind::Info).unwrap();
+		let as_info = settled_file(&app, &space_id, "Syllabus.docx").await;
+		assert_eq!((&as_info["kind"], &as_info["status"], &as_info["error"]), (&json!("info"), &json!("failed"), &as_study["error"]));
+		let status = space_sync_status(&app.stores.spaces.get_space(&space_id).unwrap(), None, 0);
+		assert_eq!(status.items.iter().map(|item| (item.name.as_str(), item.kind, item.error.as_deref())).collect::<Vec<_>>(), [("Syllabus.docx", SyncItemKind::FailedRead, as_study["error"].as_str())]);
+
+		// A recording with no transcript is ready as it is: it is never transcribed for space info alone.
+		write_agent_file(&app, &space_id, "Lecture 1.mp3", b"sound", FileKind::Info).unwrap();
+		let recording = settled_file(&app, &space_id, "Lecture 1.mp3").await;
+		assert_eq!((&recording["status"], recording.get("error")), (&json!("ready"), None));
+	}
+
+	#[tokio::test]
+	async fn an_unreadable_linked_file_is_read_again_only_when_asked() {
+		let root = scratch_dir("unreadable-linked");
+		let app = test_app(&root);
+		let folder = root.join("notes");
+		let broken = folder.join("Notes.docx");
+		std::fs::create_dir_all(&folder).unwrap();
+		fsx::write_text_atomic(&broken, "not a Word file").unwrap();
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.spaces.update_space(&space_id, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
+		scan_linked_folder(&app, &space_id, true);
+		let failed = settled_file(&app, &space_id, "Notes.docx").await;
+		assert_eq!((failed["status"].as_str(), failed["statSig"].as_str()), (Some("failed"), Some(stat_sig(&broken).unwrap().as_str())));
+
+		scan_linked_folder(&app, &space_id, true);
+		assert!(app.spaces.queued.lock().is_empty(), "the scan queued a file that did not change");
+
+		retry_file(&app, &space_id, failed["id"].as_str().unwrap()).unwrap();
+		assert_eq!(app.spaces.queued.lock().len(), 1);
+		let again = settled_file(&app, &space_id, "Notes.docx").await;
+		assert_eq!((&again["status"], &again["error"]), (&failed["status"], &failed["error"]));
 	}
 
 	#[test]

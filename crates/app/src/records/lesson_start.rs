@@ -241,7 +241,7 @@ mod tests {
 		assert_eq!(hw.first_line, Some(FirstLine::Idea(IdeaPick::WorkOnIt, IdeaOn::Deadline("PS4".to_owned()))));
 
 		let missing = RUNTIME.block_on(run_start(app, LessonStartRequest::Typed { space_id: Some("spc_missing".into()), title: "Sets".to_owned(), picks: Vec::new() }));
-		assert_eq!(missing.unwrap_err(), "No such space");
+		assert_eq!(missing.unwrap_err(), "That space was closed or deleted.");
 	}
 
 	#[test]

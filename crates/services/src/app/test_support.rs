@@ -33,6 +33,13 @@ pub fn scratch_dir(label: &str) -> Scratch {
 	Scratch(dir)
 }
 
+/// Makes a folder read-only, so nothing can be saved in it, or writable again.
+#[cfg(unix)]
+pub fn set_writable(dir: &Path, writable: bool) {
+	use std::os::unix::fs::PermissionsExt;
+	std::fs::set_permissions(dir, std::fs::Permissions::from_mode(if writable { 0o755 } else { 0o555 })).expect("the scratch folder's mode can change");
+}
+
 /// An `App` whose data, home, tmp and resources folders are `root`'s `data`, `home`, `tmp` and
 /// `res`.
 pub fn test_app(root: &Path) -> Arc<App> {

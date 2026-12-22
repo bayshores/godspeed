@@ -40,8 +40,8 @@ pub(crate) fn insert_stopping_place(out: &mut Obj, state: &Json) {
 	}
 }
 
-/// The deadline's session last worked in: a lesson's `updatedAt` moves only when a message of
-/// its conversation is saved.
+/// The deadline's session last worked in: a lesson's `updatedAt` moves only when a message is
+/// saved in it, not with a Quick check answer given on the space's page.
 fn last_worked<'a>(deadline_id: &str, sessions: &'a [Json]) -> Option<&'a Json> {
 	latest_session(deadline_id, sessions, "updatedAt")
 }

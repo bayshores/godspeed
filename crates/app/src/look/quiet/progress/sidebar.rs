@@ -139,7 +139,7 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 		});
 	});
 	let (frame, id) = (model.frame.clone(), space.clone());
-	let on_open_chat = Rc::new(move |chat_id: SharedString, _: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.open_sidebar_chat(id.clone(), chat_id, cx)));
+	let on_open_chat = Rc::new(move |chat_id: SharedString, window: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.open_sidebar_chat(id.clone(), chat_id, window, cx)));
 	let (frame, id) = (model.frame.clone(), space.clone());
 	let on_add_files = Rc::new(move |_: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.add_files_to_space(id.clone(), cx)));
 	let (frame, id) = (model.frame.clone(), space.clone());

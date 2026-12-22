@@ -7,6 +7,9 @@ use std::sync::Arc;
 
 use gs_base::events::EventKind;
 use gs_base::fsx;
+use gs_core::contracts::space::extension_of;
+use gs_files::text::is_readable_space_file;
+use gs_files::walk::is_ignored_name;
 use gs_json::{Json, json};
 
 use super::files::{drop_file, import_running, mutate_files};
@@ -88,6 +91,21 @@ fn linked_root_of(app: &App, space_id: &str) -> SpaceOutcome<(Json, PathBuf)> {
 	Ok((record, root))
 }
 
+/// Why a file of the space can't take the name `to_name`: the folder scan leaves a file with such a
+/// name out, so it would leave the space and lose its facts. None when it can.
+fn unreadable_name_problem(app: &App, abs_from: &Path, from: &str, to_name: &str) -> Option<String> {
+	let readable = is_readable_space_file(to_name, || app.spaces.text_checks.file_looks_like_text(abs_from)) != Some(false);
+	if readable && !is_ignored_name(to_name) {
+		return None;
+	}
+	let ext = extension_of(from);
+	Some(if ext.is_empty() || ext == extension_of(to_name) {
+		"godspeed can't read a file with this name. Pick another name.".to_owned()
+	} else {
+		format!("Keep the {ext} at the end of the name, or godspeed can't read the file.")
+	})
+}
+
 /// Renames or moves a file or folder inside the linked folder, updating tracked SpaceFile entries
 /// atomically so facts, deadlines and problem lists stay intact.
 pub fn move_tree_entry(app: &Arc<App>, space_id: &str, from_rel: &str, to_rel: &str) -> SpaceOutcome<Json> {
@@ -109,7 +127,8 @@ pub fn move_tree_entry(app: &Arc<App>, space_id: &str, from_rel: &str, to_rel: &
 	let to_name = validate_entry_name(to_parts[to_parts.len() - 1])?;
 	let abs_to_parent = resolve_dir_inside(&root, &to_parent_rel)?;
 	let abs_to = abs_to_parent.join(to_name);
-	if abs_to.exists() {
+	// Where the disk ignores case, a name changed only in its case finds the entry itself.
+	if abs_to.exists() && fsx::real_path(&abs_to).as_ref() != Some(&abs_from) {
 		return fail("already_exists", format!("\"{to_name}\" already exists at that destination"));
 	}
 
@@ -119,11 +138,19 @@ pub fn move_tree_entry(app: &Arc<App>, space_id: &str, from_rel: &str, to_rel: &
 			if (p == norm_from || p.starts_with(&prefix)) && import_running(app, space_id, file) {
 				return fail("extraction_running", "A file here is still being turned into facts. Try again in a moment.");
 			}
+			if p == norm_from
+				&& let Some(problem) = unreadable_name_problem(app, &abs_from, &norm_from, to_name)
+			{
+				return fail("unreadable_name", problem);
+			}
 		}
 	}
 
 	suppress_watch_echo(app, space_id);
-	std::fs::rename(&abs_from, &abs_to).map_err(|err| SpaceFailure::thrown(fsx::node_error_message(&err, "rename", &abs_from)))?;
+	std::fs::rename(&abs_from, &abs_to).map_err(|err| {
+		eprintln!("[spaces] {}", fsx::node_error_message(&err, "rename", &abs_from));
+		SpaceFailure::thrown(format!("Couldn't rename {}. {}", from_parts[from_parts.len() - 1], fsx::plain_reason(&err)))
+	})?;
 
 	// Update any tracked SpaceFile paths & stat signatures immediately so facts stay bound.
 	let new_prefix = format!("{norm_to}/");
@@ -207,7 +234,10 @@ pub fn trash_tree_entry(app: &Arc<App>, space_id: &str, rel_path: &str) -> Space
 	}
 
 	suppress_watch_echo(app, space_id);
-	trash::delete(&abs).map_err(|err| SpaceFailure::thrown(format!("Could not move to Trash: {err}")))?;
+	trash::delete(&abs).map_err(|err| {
+		eprintln!("[spaces] could not move {} to the Trash: {err}", abs.display());
+		SpaceFailure::thrown(format!("Couldn't move {} to the Trash.", parts[parts.len() - 1]))
+	})?;
 
 	// Drop .tex sources before their PDFs so a .tex is never queued on its own.
 	let (sources, rest): (Vec<&Json>, Vec<&Json>) = affected.iter().partition(|f| f["pdfId"].truthy());
@@ -224,6 +254,8 @@ pub fn trash_tree_entry(app: &Arc<App>, space_id: &str, rel_path: &str) -> Space
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[cfg(unix)]
+	use crate::app::test_support::set_writable;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::spaces::link_folder;
 
@@ -258,6 +290,74 @@ mod tests {
 		let after_dir = app.stores.spaces.get_space(&id).unwrap();
 		assert_eq!(after_dir["files"][0]["id"].str_or_empty(), file_id);
 		assert_eq!(after_dir["files"][0]["path"].str_or_empty(), "Module 1/lec1.md");
+	}
+
+	/// A space linked to a folder that holds `name`, and the id of that file.
+	fn linked_space(root: &Path, name: &str, bytes: &[u8]) -> (Arc<App>, PathBuf, String, String) {
+		let folder = root.join("linked");
+		fsx::write_atomic(&folder.join(name), bytes, None).unwrap();
+		let app = test_app(root);
+		let id = app.stores.spaces.create_space(&json!({ "name": "Physics" })).unwrap()["id"].str_or_empty().to_owned();
+		link_folder(&app, &id, folder.to_str().unwrap()).unwrap();
+		let file_id = app.stores.spaces.get_space(&id).unwrap()["files"][0]["id"].str_or_empty().to_owned();
+		assert!(!file_id.is_empty());
+		(app, folder, id, file_id)
+	}
+
+	fn names_in(folder: &Path) -> Vec<String> {
+		let mut names: Vec<String> = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+		names.sort();
+		names
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_rename_the_disk_refuses_says_so_in_plain_words() {
+		let dir = scratch_dir("tree-refused");
+		let (app, folder, id, _) = linked_space(&dir, "notes.md", b"# Bayes");
+		set_writable(&folder, false);
+		let refused = move_tree_entry(&app, &id, "notes.md", "week 1.md");
+		set_writable(&folder, true);
+		assert_eq!(refused.unwrap_err().error, "Couldn't rename notes.md. godspeed has no permission to do this.");
+		assert_eq!(names_in(&folder), ["notes.md"]);
+	}
+
+	#[test]
+	fn a_file_never_takes_a_name_the_folder_scan_leaves_out() {
+		let dir = scratch_dir("tree-ext");
+		let (app, folder, id, file_id) = linked_space(&dir, "Lecture 1.pdf", b"%PDF-1.4\n\x00\x01");
+		for name in ["Bayes", "Lecture 1.2"] {
+			let refused = move_tree_entry(&app, &id, "Lecture 1.pdf", name).unwrap_err();
+			assert_eq!((refused.code.as_str(), refused.error.as_str()), ("unreadable_name", "Keep the .pdf at the end of the name, or godspeed can't read the file."), "{name}");
+		}
+		let refused = move_tree_entry(&app, &id, "Lecture 1.pdf", "~$Lecture 1.pdf").unwrap_err();
+		assert_eq!(refused.error, "godspeed can't read a file with this name. Pick another name.");
+		assert_eq!(names_in(&folder), ["Lecture 1.pdf"]);
+
+		move_tree_entry(&app, &id, "Lecture 1.pdf", "Bayes.pdf").unwrap();
+		let file = app.stores.spaces.get_space(&id).unwrap()["files"][0].clone();
+		assert_eq!((file["id"].as_str(), file["path"].as_str()), (Some(file_id.as_str()), Some("Bayes.pdf")));
+	}
+
+	#[test]
+	fn a_text_file_can_lose_its_extension_since_it_still_reads_as_text() {
+		let dir = scratch_dir("tree-text");
+		let (app, folder, id, _) = linked_space(&dir, "notes.md", b"# Chapter 1\nHello");
+		move_tree_entry(&app, &id, "notes.md", "notes").unwrap();
+		assert_eq!(names_in(&folder), ["notes"]);
+	}
+
+	#[test]
+	fn a_name_can_change_only_in_its_case_but_never_takes_another_files_name() {
+		let dir = scratch_dir("tree-case");
+		let (app, folder, id, file_id) = linked_space(&dir, "notes.md", b"# Chapter 1\nHello");
+		move_tree_entry(&app, &id, "notes.md", "Notes.md").unwrap();
+		assert_eq!(names_in(&folder), ["Notes.md"]);
+		let file = app.stores.spaces.get_space(&id).unwrap()["files"][0].clone();
+		assert_eq!((file["id"].as_str(), file["path"].as_str()), (Some(file_id.as_str()), Some("Notes.md")));
+
+		fsx::write_atomic(&folder.join("week1.md"), b"# Week 1", None).unwrap();
+		assert_eq!(move_tree_entry(&app, &id, "Notes.md", "week1.md").unwrap_err().code, "already_exists");
 	}
 
 	#[test]

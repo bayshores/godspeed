@@ -113,6 +113,23 @@ fn esc_closes_a_dialog_then_a_menu_one_per_press() {
 	}
 }
 
+/// The list's close key also closes the menu the list was opened from, so the keys the list gives
+/// back have no control on the screen to go to, and the window hears them.
+#[test]
+fn the_keys_work_after_the_list_is_closed_over_an_open_menu() {
+	let (mut cx, window, _frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Settings);
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	press(&mut cx, window, "?");
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, list()) && shows(&mut cx, window, ctl("menu", "settings")), "the list and the menu are not both open");
+	click_and_settle(&mut cx, window, ctl("shortcuts", "close"));
+	assert!(!shows(&mut cx, window, list()), "the close key did not close the list");
+	press(&mut cx, window, "?");
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, list()), "`?` did nothing after the list was closed over an open menu");
+}
+
 /// The list's card bounds between frames of its hanging reveal: `(top, height)`.
 fn card_box(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<(f32, f32)> {
 	cx.update_window(window, |_, window, cx| {
@@ -138,6 +155,13 @@ fn the_list_rises_in_and_leaves() {
 	assert!(first_h < mid_h && mid_h < rest_h, "hanging dialog did not reveal top-down: {first_h}, {mid_h}, {rest_h}");
 	click_and_settle(&mut cx, window, ctl("shortcuts", "close"));
 	assert!(card_box(&mut cx, window).is_none(), "the close key did not close the list");
+}
+
+/// Tab goes to the next control everywhere, so the list names it only where it does something else.
+#[test]
+fn the_list_names_tab_only_for_the_calculator() {
+	let on_tab: Vec<_> = ACTIONS.iter().filter(|action| action.key == "tab").map(|action| action.id).collect();
+	assert_eq!(on_tab, ["calculator-keep"]);
 }
 
 #[test]

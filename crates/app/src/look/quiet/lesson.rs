@@ -40,6 +40,9 @@ const SHEET_SIDE_WIDE: f32 = 28.;
 const SHEET_SIDE_NARROW: f32 = 16.;
 const SHEET_TOP: f32 = 8.;
 const SHEET_FOOT: f32 = 20.;
+/// The title key's room beside its words. The key hangs out of the column by as much, so the title
+/// starts on the lesson text's left edge.
+const TITLE_KEY_PX: f32 = 8.;
 
 /// The shortest reading line a chat's column keeps to leave the sky room beside its pair, at the usual
 /// text size: about 45 letters, where comfortable reading starts.
@@ -210,7 +213,7 @@ fn sheet_header(model: &LessonModel, seen: &LessonSeen, window: &mut Window, cx:
 		let tokens = &cx.look().tokens;
 		if hidden {
 			let words = Words::new(title, Role::Section, tokens.text.one).medium().cut().no_tip();
-			let leaving = div().min_w_0().flex_shrink(1.).h(tokens.size.key).px(px(8.)).flex().items_center().opacity(title_op).child(words);
+			let leaving = div().min_w_0().flex_shrink(1.).h(tokens.size.key).ml(px(-TITLE_KEY_PX)).px(px(TITLE_KEY_PX)).flex().items_center().opacity(title_op).child(words);
 			Some(motion::inert(leaving).into_any_element())
 		} else {
 			let rename_page = model.page.clone();
@@ -219,12 +222,12 @@ fn sheet_header(model: &LessonModel, seen: &LessonSeen, window: &mut Window, cx:
 				.min_w_0()
 				.flex_shrink(1.)
 				.h(tokens.size.key)
-				.px(px(8.))
+				.px(px(TITLE_KEY_PX))
 				.aria_label(title.clone())
 				.cut_tip(title, "head:where", TipPlace::AboveWithin)
 				.child(words)
 				.on_click(move |_, window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)));
-			let wrap = div().min_w_0().flex_shrink(1.).flex().items_center().when(title_op < 1., |el| el.opacity(title_op)).child(key);
+			let wrap = div().min_w_0().flex_shrink(1.).ml(px(-TITLE_KEY_PX)).flex().items_center().when(title_op < 1., |el| el.opacity(title_op)).child(key);
 			Some(wrap.into_any_element())
 		}
 	} else {
@@ -255,7 +258,7 @@ fn folder_row(folder: &SharedString, cx: &App) -> AnyElement {
 	let path = folder.clone();
 	let words = Words::new(folder_line(folder), Role::Ui, cx.look().tokens.text.two).named("lesson", "folder").cut().no_tip();
 	let line = div().id("lesson-folder").min_w_0().child(words).tooltip(move |window, cx| tip(path.clone(), window, cx));
-	h_flex().w_full().max_w(px(measure(cx))).mx_auto().flex_none().px(px(8.)).pb(px(8.)).child(line).into_any_element()
+	h_flex().w_full().max_w(px(measure(cx))).mx_auto().flex_none().pb(px(8.)).child(line).into_any_element()
 }
 
 /// Fixed-height flex chat column: wide header and the compact plan bar while no right column

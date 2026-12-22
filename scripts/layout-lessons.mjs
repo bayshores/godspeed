@@ -157,6 +157,7 @@ const CODE_QUIZ = {
 /** A lesson whose question is answered in the code editor, which starts with the teacher's code. */
 const CODE_WRITE_TOPIC = "Writing the solver";
 const CODE_WRITE = {
+	nodeId: "first-step",
 	question: "Finish `solveLinear` so it returns the number that solves $ax + b = c$.",
 	language: "javascript",
 	starter: "function solveLinear(a, b, c) {\n\t// undo the adding, then the multiplying\n\t\n}\n\nconsole.log(solveLinear(2, 3, 11)); // 4",

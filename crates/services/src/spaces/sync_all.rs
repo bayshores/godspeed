@@ -97,7 +97,7 @@ pub fn apply_sync_selection(
 }
 
 /// Marks a manual-upload space as "Up to date", snoozing its file reminder for `MANUAL_SNOOZE_DAYS`.
-pub fn snooze_manual_sync(app: &App, space_id: &str) -> Result<(), String> {
+pub fn snooze_manual_sync(app: &Arc<App>, space_id: &str) -> Result<(), String> {
 	let until_ms = clock::now_ms() + MANUAL_SNOOZE_DAYS * time::DAY_MS;
 	let until = time::iso(until_ms);
 	update_space(app, space_id, &json!({ "fileCheckSnoozedUntil": until }))
@@ -106,7 +106,7 @@ pub fn snooze_manual_sync(app: &App, space_id: &str) -> Result<(), String> {
 }
 
 /// Mutes or unmutes file-update reminders for a space.
-pub fn set_file_reminders_muted(app: &App, space_id: &str, muted: bool) -> Result<(), String> {
+pub fn set_file_reminders_muted(app: &Arc<App>, space_id: &str, muted: bool) -> Result<(), String> {
 	update_space(app, space_id, &json!({ "fileRemindersMuted": muted }))
 		.map(|_| ())
 		.map_err(|failure| failure.error)

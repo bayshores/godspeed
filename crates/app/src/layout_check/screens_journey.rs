@@ -269,6 +269,7 @@ fn homework_pdf_problem_shows_its_page_over_the_chat_beside_the_document_panel()
 			lesson.chat_id.as_deref() == Some(seeded.chat_id.as_str()) && !lesson.blocks.is_empty() && lesson.panels.stats.total_messages > 0
 		})
 	});
+	assert!(cx.update(|cx| frame.read(cx).lesson().read(cx).homework.stays_with_deadline), "a homework lesson of a deadline in its space can be moved away from it");
 
 	let docs = vec![LessonDocument {
 		id: SharedString::from("f_hw1"),

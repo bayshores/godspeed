@@ -94,3 +94,47 @@ impl Zip {
 		Ok(self.read(name)?.map(|bytes| from_utf8_lossy(&bytes)))
 	}
 }
+
+/// Zip archives for the tests of this crate.
+#[cfg(test)]
+pub(crate) mod test_zip {
+	/// A zip of stored (not compressed) files, in this order.
+	pub(crate) fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+		let (mut out, mut central) = (Vec::new(), Vec::new());
+		for (name, body) in files {
+			let name = name.as_bytes();
+			let at = u32::try_from(out.len()).unwrap();
+			let name_len = u16::try_from(name.len()).unwrap().to_le_bytes();
+			out.extend(b"PK\x03\x04");
+			out.extend([0; 22]);
+			out.extend(name_len);
+			out.extend([0; 2]);
+			out.extend(name);
+			out.extend(*body);
+			central.extend(b"PK\x01\x02");
+			central.extend([0; 16]);
+			central.extend(u32::try_from(body.len()).unwrap().to_le_bytes());
+			central.extend([0; 4]);
+			central.extend(name_len);
+			central.extend([0; 12]);
+			central.extend(at.to_le_bytes());
+			central.extend(name);
+		}
+		let count = u16::try_from(files.len()).unwrap().to_le_bytes();
+		let (central_at, central_len) = (u32::try_from(out.len()).unwrap(), u32::try_from(central.len()).unwrap());
+		out.extend(central);
+		out.extend(b"PK\x05\x06");
+		out.extend([0; 4]);
+		out.extend(count);
+		out.extend(count);
+		out.extend(central_len.to_le_bytes());
+		out.extend(central_at.to_le_bytes());
+		out.extend([0; 2]);
+		out
+	}
+
+	/// `zip_of` with files of text.
+	pub(crate) fn text_zip(files: &[(&str, &str)]) -> Vec<u8> {
+		zip_of(&files.iter().map(|(name, body)| (*name, body.as_bytes())).collect::<Vec<_>>())
+	}
+}

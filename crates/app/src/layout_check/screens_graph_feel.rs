@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, Point, TouchPhase, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, Entity, Font, HeadlessAppContext, Pixels, Point, TouchPhase, point, px, size};
 use gs_base::clock;
 
 use super::screens_graph::prepare_space_graph;
@@ -13,9 +13,12 @@ use super::screens_magnified::{down, scroll, send, to, up};
 use super::screens_state::pinch_event;
 use super::{frames_asked_at_rest, open_in, settle, step_frame, views};
 use crate::derive::graph::{Cam, home_cam, project};
+use crate::derive::graph_layout::{MARK_W, NAME_PX};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::marks::{Noted, take_noted};
+use crate::kit::words::shape_single_line;
+use crate::look::ActiveLook as _;
 use crate::pages::{Place, SpacePage};
 
 const SPACE_ID: &str = "spc_prob";
@@ -364,6 +367,33 @@ fn a_topic_answers_a_press_like_a_key_squeezed_and_whiter() {
 		step_frame(&mut cx, window);
 	}
 	assert!(stars(&mut cx, window).iter().all(|s| (f32::from(s.bounds.size.width) - side).abs() < 1e-3), "a squeeze stayed after the press ended");
+}
+
+#[test]
+fn a_topics_status_square_hangs_left_of_its_centered_name() {
+	let (mut cx, window, frame, _) = open_graph();
+	take_noted();
+	step_frame(&mut cx, window);
+	let squares: Vec<Noted> = take_noted().into_iter().filter(|mark| mark.name == "topic").collect();
+	let (middle, _) = topic_on_screen(&mut cx, &frame, "t_exp");
+	let (line, k) = cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let scene = g.last_scene.borrow();
+		let scene = scene.as_ref().expect("the Graph drew a scene");
+		let cam = g.cam.unwrap_or_else(|| home_cam(scene.frame));
+		(scene.sky.cluster("t_exp").expect("the topic is drawn").text[0].clone(), project(cam, scene.frame).k)
+	});
+	let words = cx
+		.update_window(window, |_, window, cx| {
+			let font = Font { family: cx.look().tokens.fonts.ui.into(), ..Font::default() };
+			let size = ((NAME_PX * k).clamp(11., 14.) * 2.).round() * 0.5;
+			shape_single_line(&line, px(size), font, gpui_kit::black(), window).width
+		})
+		.unwrap();
+	let off = |square: &Noted| f32::from(square.bounds.center().x - middle.x).hypot(f32::from(square.bounds.center().y - middle.y));
+	let square = squares.iter().min_by(|a, b| off(a).total_cmp(&off(b))).expect("a named topic shows its status square");
+	let gap = f32::from(middle.x - words / 2. - square.bounds.left());
+	assert!((gap - MARK_W).abs() < 0.6, "the square starts {gap} points left of the centered words, not {MARK_W}");
 }
 
 fn distance(a: &Noted, b: &Noted) -> f32 {

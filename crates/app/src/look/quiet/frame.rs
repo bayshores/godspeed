@@ -17,6 +17,7 @@ use crate::frame::{Frame, PeekAt, go_to};
 use crate::kit::pan_zoom::Through;
 use crate::kit::settings::{tab_key, tab_row_sliding};
 use crate::kit::backdrop::backdrop;
+use crate::kit::words::TipPlace;
 use crate::kit::{follow_slip, reg, reg_fills, space_sidebar};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{FrameParts, Head, Width};
@@ -134,6 +135,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let frame_scroll = parts.frame.clone();
 	let frame_clear_lit = parts.frame.clone();
 	// The sidebar stands beside the page or lies over it; it is not drawn once it has slid away.
+	// Open, it is drawn from its first frame, so its Find field can take the keys at once.
 	// Shut, a band at the window's left edge brings it to peek.
 	let peek = |at: PeekAt| -> space_sidebar::OnPeek {
 		let frame = parts.frame.clone();
@@ -141,7 +143,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	};
 	let (mut spacer, mut under_page, mut panel, mut resize) = (None, None, None, None);
 	let peek_band = parts.sidebar.as_ref().filter(|sidebar| sidebar.here && (!sidebar.open || sidebar.peeking)).map(|_| space_sidebar::peek_band(peek(PeekAt::Edge)));
-	if let Some(sidebar) = parts.sidebar.as_ref().filter(|sidebar| sidebar.shown > 0.001) {
+	if let Some(sidebar) = parts.sidebar.as_ref().filter(|sidebar| sidebar.open || sidebar.shown > 0.001) {
 		let lists = sidebar_lists(sidebar, window, cx);
 		let slide = sidebar.slide();
 		let frame = parts.frame.clone();
@@ -234,7 +236,11 @@ fn plugin_tabs_bar(
 	};
 	let mut picked_idx = None;
 	let mut tabs: Vec<AnyElement> = vec![
+		// The space's name gives way, so the plugins' tabs beside it stay in sight.
 		tab_key("head", "tab-space", space.name.clone(), false, cx)
+			.min_w_0()
+			.flex_shrink(1.)
+			.cut_tip(space.name.clone(), "head:tab-space", TipPlace::Default)
 			.on_click({
 				let space = space.id.clone();
 				window.listener_for(frame, move |frame, _: &ClickEvent, _, cx| frame.open_space(&space, cx))

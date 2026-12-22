@@ -24,8 +24,8 @@ impl Global for CornerRoom {}
 /// window `window` big. `parts` is None when the page is loading or failed and has no parts to tell.
 /// `file` is the open file pane's natural bounds (without shrinking for a whole card), kept apart
 /// from `title_obstacles` because the drawn pane always ends cleanly above a resting title row.
-/// `title_obstacles` holds the actual drawn words and panel active-controls bounds for the current
-/// resting-title layout so the collapsed title row yields sideways to real controls.
+/// `title_obstacles` holds the words' and the panel's boxes as drawn now, so the collapsed title row
+/// yields sideways to them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PageParts {
 	pub(crate) space: SharedString,
@@ -48,8 +48,8 @@ impl PageParts {
 		self.parts.as_ref().map(|parts| parts.iter().copied().chain(self.file).map(|part| self.shift(part)).collect())
 	}
 
-	/// The page's actual drawn words and panel active-controls boxes in the window's points, used to
-	/// yield the collapsed title row horizontally without overlapping active controls.
+	/// The page's words' and panel's boxes as drawn, in the window's points, which the collapsed title
+	/// row yields to sideways.
 	pub(crate) fn title_obstacles_in_window(&self) -> Vec<Rect> {
 		self.title_obstacles.iter().copied().map(|part| self.shift(part)).collect()
 	}

@@ -1,7 +1,7 @@
 //! One Window `"What's on it"` glass panel on the Deadline detail page:
 //! - Header row: `"What's on it"` left + `Pick files` key right (or both actions below when empty).
 //! - Clean checklist rows with check squares (clicking toggles file inclusion), plus recessed
-//!   `"Not on it, but before ..."` suggestions, collapsible `"N left out"`, and
+//!   `"Not on it, but before ..."` suggestions, the rest behind `"Show N left out"`, and
 //!   `Ask <teacher> to check`.
 
 use std::collections::HashMap;
@@ -71,7 +71,7 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 	let left_toggle = (!spec.material.left_out.is_empty()).then(|| {
 		let p = spec.page.clone();
 		let action = if spec.show_left_out { "Hide" } else { "Show" };
-		keys::plain(DETAIL_PAGE, "left-out-toggle", format!("{} left out, {action}", spec.material.left_out.len()), cx)
+		keys::plain(DETAIL_PAGE, "left-out-toggle", format!("{action} {} left out", spec.material.left_out.len()), cx)
 			.px(px(12.))
 			.on_click(move |_, _, cx| p.update(cx, DeadlineDetailPage::toggle_left_out))
 	});
@@ -164,6 +164,8 @@ fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, cx: &App) -> AnyE
 		.min_w_0()
 		.min_h(tokens.size.key)
 		.px(px(6.))
+		// The key's glass reaches past its words, so the facts end at the sheet's own edge.
+		.mr(px(-6.))
 		.py(px(4.))
 		.gap(px(12.))
 		.justify_between()
@@ -299,7 +301,6 @@ fn day_suggestion_row(day: &MaterialDay, actions: Option<AnyElement>, cx: &App) 
 		.items_center()
 		.gap(px(10.))
 		.py(px(4.))
-		.child(div().size(px(16.)).flex_none().rounded(tokens.radius.mark_key).bg(tokens.surface.hover))
 		.children(date_el)
 		.child(div().flex_1().min_w_0().child(Words::new(day.title.clone(), Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("dt-{}", day.key)).cut()))
 		.children(actions)

@@ -9,7 +9,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, point, px, size};
 use gs_base::clock;
 
-use super::screens_graph::{check_settled, prepare_empty_graph, prepare_space_graph};
+use super::screens_graph::{check_settled, populated_graph_fixture, prepare_empty_graph, prepare_space_graph};
 use super::{click_and_settle, hide_sidebar, open_in, settle, views};
 use crate::derive::graph::{Cam, PanelPlace, home_cam, project};
 use crate::frame::Frame;
@@ -18,6 +18,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
 use crate::pages::{Place, SpacePage};
+use crate::view_state::TEXT_SIZES;
 
 const SPACE_ID: &str = "spc_prob";
 /// The window shapes every Graph picture is taken at.
@@ -313,4 +314,52 @@ fn zoomed_in_the_camera_keeps_its_topic_when_the_window_narrows() {
 	let canvas = cx.update(|cx| frame.read(cx).graph().read(cx).last_canvas_bounds.get());
 	assert!(canvas.contains(&spot), "the topic the camera was in on left the view when the window narrowed: at {spot:?}, the picture {canvas:?}");
 	headless::save_picture(&mut cx, window, "graph-zoomed-narrowed-720x900");
+}
+
+/// A long file name on the key to a fact's source, and a long error under the keys, leave the fact's
+/// and the topic's own name room to be read, under the picture and in its place, at the usual and
+/// the largest text size.
+#[test]
+fn a_long_file_name_or_error_never_squeezes_a_panels_name() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let error = "Couldn't open the file. It may have been moved or renamed since its facts were read, so add it to the space again.";
+	for (shape, scale) in [((860., 900.), 1.), ((1100., 440.), 1.), ((860., 900.), TEXT_SIZES[TEXT_SIZES.len() - 1])] {
+		let (width, height) = shape;
+		let tag = format!("{} at {scale}", tag_of(shape));
+		let (mut cx, window, frame) = open_in(size(px(width), px(height)), |_| views::with_data(clock::now_ms()), place.clone());
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(scale, cx)));
+		hide_sidebar(&mut cx, window);
+		let graph = cx.update(|cx| frame.read(cx).graph().clone());
+		let mut data = populated_graph_fixture();
+		let sources = &mut data.snapshot.as_mut().expect("the fixture has a snapshot").file_sources;
+		sources.insert("src_notes".to_owned(), format!("/notes/{}.pdf", "lecture on counting ".repeat(5).trim_end()));
+		cx.update(|cx| graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), data, cx)));
+		settle(&mut cx, window);
+
+		for fact in [true, false] {
+			cx.update(|cx| {
+				graph.update(cx, |g, cx| {
+					if fact { g.pick_fact("f_union".into(), cx) } else { g.pick_topic(Some("t_bayes".into()), cx) }
+					g.source_error = Some(error.into());
+					cx.notify();
+				});
+			});
+			wait(&mut cx, window);
+			let name = if fact { "fact-name" } else { "topic-name" };
+			let (named, key) = cx
+				.update_window(window, |_, window, _| {
+					let named = window.find(ElementId::Name(format!("txt:graph:{name}").into())).bounds();
+					(named, window.try_find(ctl("graph", "source-fact")).map(|key| key.bounds()))
+				})
+				.unwrap();
+			assert!(named.size.width >= px(220.), "the {name} is squeezed to {:?} ({tag})", named.size.width);
+			if let Some(key) = key.filter(|_| fact) {
+				assert!(key.size.width <= px(340.), "the source key is {:?} wide ({tag})", key.size.width);
+				assert!(named.right() <= key.left() || named.bottom() <= key.top(), "the source key {key:?} lies over the fact's name {named:?} ({tag})");
+			}
+			if scale == 1. {
+				check_settled(&mut cx, window, &frame, Width::of(px(width)), "graph-long-names");
+			}
+		}
+	}
 }

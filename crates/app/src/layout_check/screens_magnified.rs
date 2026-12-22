@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use gs_base::clock;
 
-use super::{open, settle, views};
+use super::{open, sample_pixel, settle, views};
 use crate::frame::Frame;
 use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
@@ -210,6 +210,10 @@ fn the_page_draws_magnified_while_the_bar_stays() {
 		let soft = soft_share(&shown, drawn);
 		assert!(soft < plain_soft * 0.75, "the key's words at {zoom}x have a soft edge share of {soft}, against {plain_soft} at 100%: it is stretched, not redrawn");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("magnifier:mini-map")).is_some()).unwrap(), "no mini-map at {zoom}x");
+		// The map's frame is dark glass over the dark background, never a pale slab over the page's keys.
+		let map = bounds_of(&mut cx, window, reg("magnifier:mini-map"));
+		let rim = sample_pixel(&shown, map.left() - px(3.), map.center().y);
+		assert!(rim.0[..3].iter().all(|&channel| channel < 110), "the mini-map's frame is a pale slab at {zoom}x: {rim:?}");
 	}
 	magnify(&mut cx, window, &frame, magnifier::UNMAGNIFIED);
 	let back = headless::picture(&mut cx, window, "magnified-back-to-1x");

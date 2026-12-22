@@ -9,6 +9,7 @@ use tokio::sync::oneshot;
 
 use super::menus::EnsureWindow;
 use super::notify;
+use crate::frame::window::MainWindow;
 use crate::pages::Place;
 use crate::route;
 
@@ -82,9 +83,9 @@ pub(crate) fn start(mut rx: UnboundedReceiver<ToShell>, ensure_window: EnsureWin
 }
 
 #[cfg(target_os = "macos")]
-fn handle_countdown_action(action: super::mac::countdown::CountdownAction, ensure_window: &EnsureWindow, cx: &mut App) {
+pub(crate) fn handle_countdown_action(action: super::mac::countdown::CountdownAction, ensure_window: &EnsureWindow, cx: &mut App) {
 	match action {
-		super::mac::countdown::CountdownAction::OpenPage(page) => open_page_in_window(&page, ensure_window, cx),
+		super::mac::countdown::CountdownAction::OpenPage(page) => open_page_in_window(&page, true, ensure_window, cx),
 		super::mac::countdown::CountdownAction::OpenWindow => {
 			let _ = ensure_window(cx);
 		}
@@ -92,12 +93,14 @@ fn handle_countdown_action(action: super::mac::countdown::CountdownAction, ensur
 	}
 }
 
-fn open_page_in_window(page: &str, ensure_window: &EnsureWindow, cx: &mut App) {
-	let target = parse_shell_page(page);
-	if let Some((window, frame)) = ensure_window(cx) {
-		let _ = window.update(cx, |_, _, cx| {
-			frame.update(cx, |frame, cx| frame.go(target, cx));
-		});
+/// Brings the window forward, and takes it to `page` when the learner asked for that page or the
+/// window was only opened now. A window that was open already follows the teacher by itself
+/// (`frame/follow.rs`), which never leaves unsent words or a running mock.
+fn open_page_in_window(page: &str, learner_asked: bool, ensure_window: &EnsureWindow, cx: &mut App) {
+	if let Some(MainWindow { frame, made_now, .. }) = ensure_window(cx)
+		&& (learner_asked || made_now)
+	{
+		frame.update(cx, |frame, cx| frame.go(parse_shell_page(page), cx));
 	}
 }
 
@@ -133,7 +136,7 @@ fn dispatch_common(msg: ToShell, ensure_window: &EnsureWindow, probes: &Unbounde
 				let _ = reply.send(shown);
 			});
 		}
-		ToShell::ShowWindow { page } => open_page_in_window(&page, ensure_window, cx),
+		ToShell::ShowWindow { page, learner_asked } => open_page_in_window(&page, learner_asked, ensure_window, cx),
 		ToShell::Demo { html, probe, reply } => {
 			if let Err(mpsc::error::SendError(ProbeJob::Demo { reply, .. })) = probes.send(ProbeJob::Demo { html, probe, reply }) {
 				let _ = reply.send(Err("headless demo runner stopped".to_owned()));
@@ -180,13 +183,13 @@ mod tests {
 			let row = CountdownRow { text: "Quiz 2 is tomorrow".into(), page: "/space/deadline/dl_1?space=spc_1".into() };
 			shell.send(ToShell::MenuBarCountdown { title: Some("1d".into()), rows: vec![row.clone()] });
 			shell.send(ToShell::MenuBarCountdownOff);
-			shell.send(ToShell::ShowWindow { page: "/space/files?space=spc_1".into() });
+			shell.send(ToShell::ShowWindow { page: "/space/files?space=spc_1".into(), learner_asked: true });
 
 			let ToShell::MenuBarCountdown { title, rows } = rx.recv().await.expect("countdown message") else { panic!("expected MenuBarCountdown") };
 			assert_eq!(title.as_deref(), Some("1d"));
 			assert_eq!(rows, vec![row]);
 			assert!(matches!(rx.recv().await.expect("countdown off message"), ToShell::MenuBarCountdownOff));
-			let ToShell::ShowWindow { page } = rx.recv().await.expect("show window message") else { panic!("expected ShowWindow") };
+			let ToShell::ShowWindow { page, learner_asked: true } = rx.recv().await.expect("show window message") else { panic!("expected ShowWindow") };
 			assert_eq!(page, "/space/files?space=spc_1");
 
 			// 2. Notify round-trip resolves `shell.notify(...)`.

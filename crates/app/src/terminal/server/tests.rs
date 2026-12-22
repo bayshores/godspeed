@@ -296,7 +296,7 @@ fn an_old_folder_chat_takes_a_new_space_and_one_deleted_meanwhile_leaves_none_be
 	desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap();
 	let mut screen = desk.terminal();
 	screen.read_to(PROMPT);
-	assert!(desk.app.stores.chats.delete_chat(&chat_id));
+	assert_eq!(desk.app.stores.chats.delete_chat(&chat_id), Ok(true));
 	screen.type_line("2");
 	assert_eq!(screen.read_to(PROMPT), format!("That chat was deleted.\n{ASK_TOPIC}\n> "));
 	assert_eq!(desk.app.stores.spaces.list_spaces().len(), 1, "a space was made for a chat that is gone");
@@ -333,12 +333,48 @@ fn a_space_closed_or_a_chat_deleted_in_the_window_meanwhile_asks_again() {
 	desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap();
 	let mut screen = desk.terminal();
 	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nBack in \"Swap\" with {teacher}.\nWhich space is it for?\n  1. CSE 29\n  2. A new space\n> "));
-	assert!(desk.app.stores.chats.delete_chat(&chat_id));
+	assert_eq!(desk.app.stores.chats.delete_chat(&chat_id), Ok(true));
 	screen.type_line("1");
 	assert_eq!(screen.read_to(PROMPT), format!("That chat was deleted.\n{ASK_TOPIC}\n> "), "the deleted chat's question went on");
 	desk.agent.push(vec![says("A loop repeats.")]);
 	screen.type_line("Loops");
 	assert_eq!(screen.read_to(PROMPT), "A loop repeats.\n\n> ", "the new chat did not begin in the space picked");
+}
+
+/// The window may delete the chat a terminal shows. The next line, and an empty Enter that would
+/// send a kept one again, says so once and begins a new chat's questions, with nothing kept.
+#[test]
+fn a_line_to_a_chat_deleted_in_the_window_says_so_and_a_new_chat_begins() {
+	let desk = Desk::new("deleted");
+	let teacher = teacher_name(&desk.app);
+	let folder = desk.code.to_string_lossy().into_owned();
+	let deleted = format!("That chat was deleted.\nA new chat with {teacher}, in Code.\n{ASK_TOPIC}\n> ");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Where do we start?")]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	let first = folder_chat(&desk.app, &folder).unwrap()["id"].str_or_empty().to_owned();
+
+	// Signed out, a line waits for an empty Enter, and its chat goes meanwhile.
+	teacher_on(&desk, desk.agent.signed_out_runtime());
+	screen.type_line("What is a pointer?");
+	screen.read_to(PROMPT);
+	teacher_on(&desk, desk.agent.runtime());
+	assert_eq!(desk.app.stores.chats.delete_chat(&first), Ok(true));
+	screen.type_line("");
+	assert_eq!(screen.read_to(PROMPT), deleted, "a deleted chat's line was offered again");
+	screen.type_line("");
+	assert_eq!(screen.read_to(PROMPT), "> ", "the deleted chat's line was kept");
+
+	desk.agent.push(vec![says("A loop repeats.")]);
+	screen.type_line("Loops");
+	assert_eq!(screen.read_to(PROMPT), "A loop repeats.\n\n> ");
+	let second = folder_chat(&desk.app, &folder).expect("the folder has its new chat")["id"].str_or_empty().to_owned();
+	assert_ne!(second, first);
+	assert_eq!(desk.app.stores.chats.delete_chat(&second), Ok(true));
+	screen.type_line("When does it end?");
+	assert_eq!(screen.read_to(PROMPT), deleted, "a line to a deleted chat did not say so");
 }
 
 /// A space named `name`, closed.
@@ -443,7 +479,7 @@ fn a_folder_inside_a_spaces_linked_folder_begins_its_chat_there_and_opens_it_in_
 	assert_eq!(again.read_to(PROMPT), format!("godspeed\nBack in \"Pointers in C\" with {teacher}, in CSE 29.\n{due}\n{HOW_TO_BEGIN_ANOTHER}\n\nA pointer holds an address.\n\n> "));
 	again.type_line("/open");
 	assert_eq!(again.read_to(PROMPT), "> ");
-	let Ok(ToShell::ShowWindow { page }) = shell.try_recv() else { panic!("the window was not asked to come forward") };
+	let Ok(ToShell::ShowWindow { page, learner_asked: true }) = shell.try_recv() else { panic!("the window was not asked to come forward") };
 	assert_eq!(page, format!("/chat/{}?space={space_id}", chat["id"].str_or_empty()));
 }
 

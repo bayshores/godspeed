@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::space_gaps::Gap;
 
+use crate::derive::deadline_keys::{can_study, can_work_on};
 use crate::derive::one_window::{FeaturedDeadline, LaterDeadline};
 use crate::frame::{Frame, go_to};
 use crate::kit::glass;
@@ -220,11 +221,13 @@ fn featured_deadline_well(
 		.on_click(go_to(frame, Place::Deadline(dl.id.clone()), window));
 
 	let (study_frame, study_sp, study_dl, study_hw) = (frame.clone(), dl.space_id.clone(), dl.id.clone(), dl.homework);
-	let study_btn = Key::new(ctl(page, "featured-study"), KeyKind::Tile)
-		.snug()
-		.px(px(12.))
-		.child(Words::new("Study", Role::Key, tokens.text.one).named(page, "featured-study"))
-		.on_click(move |_, _, cx| study_frame.update(cx, |f, cx| f.start_deadline_lesson(study_sp.clone(), study_dl.clone(), study_hw, cx)));
+	let study_btn = (can_work_on(dl.homework, false) || can_study(false, dl.late)).then(|| {
+		Key::new(ctl(page, "featured-study"), KeyKind::Tile)
+			.snug()
+			.px(px(12.))
+			.child(Words::new("Study", Role::Key, tokens.text.one).named(page, "featured-study"))
+			.on_click(move |_, _, cx| study_frame.update(cx, |f, cx| f.start_deadline_lesson(study_sp.clone(), study_dl.clone(), study_hw, cx)))
+	});
 
 	let row = h_flex()
 		.w_full()
@@ -233,7 +236,7 @@ fn featured_deadline_well(
 		.justify_between()
 		.gap(px(8.))
 		.child(details)
-		.child(study_btn);
+		.children(study_btn);
 
 	inset(cx).w_full().p(px(10.)).child(row).into_any_element()
 }
@@ -262,6 +265,8 @@ fn later_deadline_row(
 			.items_center()
 			.child(Words::new("late", Role::Small, ink).named(page, &format!("dl-late-{}", dl.id)))
 	});
+	// A space's own color may be green, which would call a passed day fine.
+	let date_ink = if dl.late { tokens.error_ink() } else { spot };
 
 	Key::new(ctl(page, &format!("deadline-{}", dl.id)), KeyKind::Row)
 		.list_row()
@@ -286,7 +291,7 @@ fn later_deadline_row(
 				.items_center()
 				.gap(px(8.))
 				.children(late_chip)
-				.child(Words::new(dl.date_label.clone(), Role::Count, spot).named(page, &format!("dl-date-{}", dl.id))),
+				.child(Words::new(dl.date_label.clone(), Role::Count, date_ink).named(page, &format!("dl-date-{}", dl.id))),
 		)
 		.on_click(go_to(frame, Place::Deadline(dl.id.clone()), window))
 		.into_any_element()

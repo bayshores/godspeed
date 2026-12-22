@@ -99,6 +99,17 @@ impl MockStore {
 		Ok(mocks)
 	}
 
+	/// Whether the space's mocks folder holds anything: a mock, one set aside as damaged, or one a
+	/// newer build saved. A space is removed by this answer, so a folder that cannot be listed
+	/// counts as holding some. Takes no lock.
+	pub fn holds_any(&self, space_id: &str) -> bool {
+		match self.mocks_dir(space_id).map(|dir| names_in(&dir)) {
+			Ok(Ok(names)) => !names.is_empty(),
+			Ok(Err(err)) => err.kind() != io::ErrorKind::NotFound,
+			Err(_) => true,
+		}
+	}
+
 	pub fn write_mock(&self, space_id: &str, mock: &Json) -> Result<(), String> {
 		let file = self.mock_file(space_id, mock["id"].str_or_empty())?;
 		let mut record = Obj::new();
@@ -163,6 +174,7 @@ mod tests {
 		let (store, spaces) = store("list");
 		let format = json!({ "questions": 4 });
 		assert_eq!(store.list_mocks(SPACE).unwrap(), Vec::<Json>::new());
+		assert!(!store.holds_any(SPACE), "a space with no mocks folder holds none");
 		let second = new_mock("mock_00000002", Some("ddl_a"), 2.0, &format, "2026-11-12T09:00:00.000Z");
 		let first = new_mock("mock_00000001", Some("ddl_a"), 1.0, &format, "2026-11-11T09:00:00.000Z");
 		store.write_mock(SPACE, &second).unwrap();
@@ -179,6 +191,10 @@ mod tests {
 		let newer = json!({ "version": 3, "id": "mock_00000003" });
 		fsx::write_text_atomic(&spaces.join(SPACE).join("mocks/mock_00000003.json"), &gs_json::stringify(&newer)).unwrap();
 		assert_eq!(store.read_mock(SPACE, "mock_00000003").unwrap(), None, "a newer build's mock");
+		store.remove_mock(SPACE, "mock_00000002").unwrap();
+		assert!(ns(&store).is_empty() && store.holds_any(SPACE), "a newer build's mock is not counted");
+		store.remove_mock(SPACE, "mock_00000003").unwrap();
+		assert!(!store.holds_any(SPACE), "the empty folder its last mock left counts as holding one");
 		std::fs::remove_dir_all(spaces.parent().unwrap()).unwrap();
 	}
 
@@ -189,6 +205,7 @@ mod tests {
 		fsx::write_text_atomic(&file, "{ not json").unwrap();
 		assert_eq!(store.read_mock(SPACE, "mock_0000000a").unwrap(), None);
 		assert!(!file.exists(), "kept aside under another name");
+		assert!(store.list_mocks(SPACE).unwrap().is_empty() && store.holds_any(SPACE), "a mock kept aside is not counted");
 		assert_eq!(store.read_mock(SPACE, "../space").unwrap_err(), "Invalid mock id: ../space");
 		assert_eq!(store.list_mocks("../..").unwrap_err(), "Invalid space id: ../..");
 		std::fs::remove_dir_all(spaces.parent().unwrap()).unwrap();
@@ -203,10 +220,11 @@ mod tests {
 		store.write_mock(SPACE, &new_mock("mock_00000001", Some("ddl_a"), 1.0, &json!({ "questions": 2 }), "2026-11-11T09:00:00.000Z")).unwrap();
 		let dir = spaces.join(SPACE).join("mocks");
 		std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
-		let (locked, unlocked) = (store.list_mocks(SPACE), store.list_mocks_unlocked(SPACE));
+		let (locked, unlocked, held) = (store.list_mocks(SPACE), store.list_mocks_unlocked(SPACE), store.holds_any(SPACE));
 		std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 		assert!(locked.as_ref().is_err_and(|why| why.starts_with("EACCES") && why.contains("scandir")), "locked read: {locked:?}");
 		assert!(unlocked.is_err(), "unlocked read: {unlocked:?}");
+		assert!(held, "a folder that cannot be listed counts as holding no mock");
 		std::fs::remove_dir_all(spaces.parent().unwrap()).unwrap();
 	}
 

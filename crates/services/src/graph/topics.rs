@@ -151,7 +151,9 @@ async fn group_once(app: &Arc<App>, space_id: &str) -> Result<(), String> {
 	}
 
 	let current: Vec<Json> = resolve_topics(last.as_ref(), &fact_ids).into_iter().filter(|t| !t["ungrouped"].truthy()).collect();
-	let whole = current.is_empty() || app.graph.topics.0.lock().whole.contains(space_id);
+	// This run takes the ask, so an import that ends while the model works asks again.
+	let asked_whole = app.graph.topics.0.lock().whole.remove(space_id);
+	let whole = current.is_empty() || asked_whole;
 	let (current, loose) = if whole {
 		(current, None)
 	} else {
@@ -179,8 +181,9 @@ async fn group_once(app: &Arc<App>, space_id: &str) -> Result<(), String> {
 		notes: taken.as_ref().map(|t| t.riding()),
 	};
 	let grouped = group_topics(job_agent(app).as_ref(), input).await;
+	let answered = grouped.is_ok();
 	if let Some(taken) = taken {
-		taken.done(app, grouped.is_ok());
+		taken.done(app, answered);
 	}
 	// The space lock: a space delete that stopped this run finishes before the run ends.
 	let _guard = app.locks.lock(LockKey::Space(space_id));
@@ -190,6 +193,11 @@ async fn group_once(app: &Arc<App>, space_id: &str) -> Result<(), String> {
 		Err(err) => Err(err.to_string()),
 		Ok(topics) => write_topics(app, space_id, topics),
 	};
+	// Nothing was written, so the next run still has to group every fact. A deleted space has none.
+	let written = answered && result.is_ok();
+	if asked_whole && !written && app.stores.spaces.get_space(space_id).is_some() {
+		app.graph.topics.0.lock().whole.insert(space_id.to_owned());
+	}
 	runs(app).finish_background_graph_run(&app.events, &run_key);
 	result
 }
@@ -200,28 +208,94 @@ fn write_topics(app: &App, space_id: &str, topics: Vec<Json>) -> Result<(), Stri
 	if app.stores.spaces.get_space(space_id).is_none() {
 		return Ok(());
 	}
-	app.stores.graphs.append(Some(space_id), Ledger::Topics, &json!({ "at": time::iso_now(), "topics": topics }))?;
-	app.graph.topics.0.lock().whole.remove(space_id);
-	Ok(())
+	app.stores.graphs.append(Some(space_id), Ledger::Topics, &json!({ "at": time::iso_now(), "topics": topics }))
 }
 
 #[cfg(test)]
 mod tests {
+	use gs_agent::subagents::bg_llm_semaphore::acquire_bg_llm_slot;
+	use gs_agent::subagents::job_agent::Priority;
+	use gs_runtime::fake::{FakeAgent, FakeStep};
 	use gs_store::graph::Ledger;
 
 	use super::*;
+	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
+
+	fn fact(id: &str) -> Json {
+		json!({ "id": id, "name": id, "statement": format!("{id} holds."), "aliases": [], "createdAt": "t", "provenance": [{ "chatId": "c", "messageId": "" }] })
+	}
+
+	/// A space whose graph holds four facts and no topics yet.
+	fn space_with_facts(app: &App) -> String {
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		for id in ["n_a", "n_b", "n_c", "n_d"] {
+			app.stores.graphs.append(Some(&space_id), Ledger::Nodes, &fact(id)).unwrap();
+		}
+		space_id
+	}
+
+	fn asked_whole(app: &App, space_id: &str) -> bool {
+		app.graph.topics.0.lock().whole.contains(space_id)
+	}
+
+	/// The grouper's turn that puts every fact it is given in one topic.
+	fn submits(members: &[&str]) -> Vec<FakeStep> {
+		vec![FakeStep::Tool { name: "submit_topics".to_owned(), args: json!({ "topics": [{ "name": "Lines", "members": members.to_vec() }] }) }]
+	}
+
+	#[tokio::test]
+	async fn an_import_that_ends_during_a_run_still_gets_its_whole_grouping() {
+		let root = scratch_dir("topics-whole-asked");
+		let app = test_app(&root);
+		let space_id = space_with_facts(&app);
+		let agent = FakeAgent::new(vec![submits(&["n_a", "n_b", "n_c", "n_d"]), submits(&["n_a", "n_b", "n_c", "n_d", "n_e"])]);
+		use_runtime(&app, agent.runtime());
+
+		// With every job slot taken, the first run has read the graph and waits for the model.
+		let mut slots = Vec::new();
+		for _ in 0..3 {
+			slots.push(acquire_bg_llm_slot(&app.jobs.pool, Priority::Own, None).await.unwrap());
+		}
+		let first = gs_base::tasks::spawn("test", {
+			let (app, space_id) = (app.clone(), space_id.clone());
+			async move { group_once(&app, &space_id).await }
+		});
+		while runs(&app).statuses().is_empty() {
+			tokio::task::yield_now().await;
+		}
+		app.stores.graphs.append(Some(&space_id), Ledger::Nodes, &fact("n_e")).unwrap();
+		schedule_whole_topic_grouping(&app, &space_id);
+		drop(slots);
+		first.await.unwrap().unwrap();
+		assert!(asked_whole(&app, &space_id), "the run that was already going did not see the import");
+
+		group_once(&app, &space_id).await.unwrap();
+		let sent = agent.sent();
+		let last = sent.iter().rev().find(|m| m["type"].as_str() == Some("send")).unwrap();
+		let prompt = last["content"][0]["text"].str_or_empty();
+		assert!(prompt.contains("\n\nFacts (5)"), "every fact is grouped, not only the new one: {prompt}");
+		assert!(!asked_whole(&app, &space_id));
+	}
+
+	#[tokio::test]
+	async fn a_whole_grouping_that_fails_is_asked_for_again() {
+		let root = scratch_dir("topics-whole-fails");
+		let app = test_app(&root);
+		let space_id = space_with_facts(&app);
+		let agent = FakeAgent::new(vec![vec![FakeStep::Fail("The model is down.".to_owned())]]);
+		use_runtime(&app, agent.runtime());
+		schedule_whole_topic_grouping(&app, &space_id);
+		assert!(group_once(&app, &space_id).await.is_err());
+		assert!(asked_whole(&app, &space_id));
+	}
 
 	#[tokio::test]
 	async fn a_new_fact_with_a_grouped_neighbor_joins_its_topic_with_no_job() {
 		let root = scratch_dir("topics");
 		let app = test_app(&root);
-		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let space_id = space_with_facts(&app);
 		let scope = Some(space_id.as_str());
-		let fact = |id: &str| json!({ "id": id, "name": id, "statement": format!("{id} holds."), "aliases": [], "createdAt": "t", "provenance": [{ "chatId": "c", "messageId": "" }] });
-		for id in ["n_a", "n_b", "n_c", "n_d"] {
-			app.stores.graphs.append(scope, Ledger::Nodes, &fact(id)).unwrap();
-		}
 		let topics = json!([{ "id": "tpc_1", "name": "Lines", "members": ["n_a", "n_b"], "material": "concept" }, { "id": "tpc_2", "name": "Slopes", "members": ["n_c", "n_d"] }]);
 		app.stores.graphs.append(scope, Ledger::Topics, &json!({ "at": "t", "topics": topics })).unwrap();
 		app.stores.graphs.append(scope, Ledger::Nodes, &fact("n_new")).unwrap();

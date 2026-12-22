@@ -6,6 +6,7 @@ use std::ops::Range;
 use gpui_kit::{App, HighlightStyle, SharedString};
 
 use super::band::find_tone;
+use crate::look::ActiveLook as _;
 
 /// The byte ranges where `word` shows in `text`, ignoring the case of ASCII letters, without
 /// overlaps.
@@ -32,7 +33,8 @@ pub(crate) fn places(text: &str, word: &str) -> Vec<Range<usize>> {
 pub(crate) type Lights = Vec<Vec<(Range<usize>, HighlightStyle)>>;
 
 /// How Find lights `word` in words drawn outside the teacher's text, as a passage lights it: each
-/// of `words`' places, counted in order across them all, the one numbered `shown` strongly.
+/// of `words`' places, counted in order across them all, the one numbered `shown` strongly and in
+/// full words, since some of these words are quiet ones that would not read on the stronger tone.
 pub(crate) fn lights(words: &[SharedString], word: &str, shown: Option<usize>, cx: &App) -> Lights {
 	let mut place = 0;
 	words
@@ -41,9 +43,9 @@ pub(crate) fn lights(words: &[SharedString], word: &str, shown: Option<usize>, c
 			places(text, word)
 				.into_iter()
 				.map(|range| {
-					let tone = find_tone(Some(place) == shown, cx);
+					let is_shown = Some(place) == shown;
 					place += 1;
-					(range, HighlightStyle { background_color: Some(tone), ..HighlightStyle::default() })
+					(range, HighlightStyle { background_color: Some(find_tone(is_shown, cx)), color: is_shown.then(|| cx.look().tokens.text.max), ..HighlightStyle::default() })
 				})
 				.collect()
 		})

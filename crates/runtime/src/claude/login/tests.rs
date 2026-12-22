@@ -71,12 +71,11 @@ mod stand_in {
 	}
 
 	#[tokio::test]
-	async fn a_sign_in_that_fails_says_how_it_ended() {
+	async fn a_sign_in_that_fails_says_so_in_plain_words() {
 		let folder = Folder::new("fails", "read -r code\necho 'OAuth login failed: invalid code' >&2\nexit 1\n");
 		let (login, _, ended) = start(&folder.env()).await.unwrap();
 		login.send_code("wrong").await.unwrap();
-		let why = ended.await.unwrap().unwrap_err();
-		assert!(why.starts_with("claude auth login ended with exit status: 1"), "{why}");
+		assert_eq!(ended.await.unwrap(), Err("The sign-in didn't work. Try again.".into()));
 	}
 
 	#[tokio::test]
@@ -97,11 +96,12 @@ mod stand_in {
 	}
 
 	#[tokio::test]
-	async fn a_claude_that_ends_before_its_link_says_so() {
+	async fn a_claude_that_ends_before_its_link_says_no_page_opened() {
 		let none = AgentEnv::fixed(vec![(OsString::from("PATH"), OsString::from("/nonexistent-gs"))]);
 		assert_eq!(start(&none).await.err(), Some(NO_CLAUDE.to_owned()));
-		let folder = Folder::with_script("no-link", "echo 'Not available'\nexit 2\n");
-		let why = start(&folder.env()).await.err().unwrap();
-		assert!(why.starts_with("claude auth login ended with exit status: 2"), "{why}");
+		for (name, exit) in [("no-link-failed", 2), ("no-link-done", 0)] {
+			let folder = Folder::with_script(name, &format!("echo 'Not available'\nexit {exit}\n"));
+			assert_eq!(start(&folder.env()).await.err().as_deref(), Some("The sign-in page didn't open. Check your internet connection and try again."), "exit {exit}");
+		}
 	}
 }

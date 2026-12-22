@@ -252,6 +252,35 @@ fn command_f_opens_the_sidebar_with_its_find_field_focused() {
 	}
 }
 
+/// A space that could not be read may draw no Find field, and the keys still do their work.
+#[test]
+fn command_f_on_a_space_that_could_not_be_read_keeps_the_keys_working() {
+	let unread = |_| {
+		let mut data = progress_full(clock::now_ms());
+		data.progress.insert(SPARSE.into(), Read::Failed("The space could not be read.".into()));
+		data
+	};
+	let (mut cx, window, frame) = open(WIDE, unread, progress(SPARSE));
+	settle(&mut cx, window);
+	for key in ["secondary-f", "secondary-,"] {
+		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(&mut cx, window);
+	}
+	assert_eq!(place(&mut cx, &frame), Place::Settings, "Open Settings did nothing after ⌘F");
+}
+
+/// The Find field leaves the screen with the keys in it, and the page takes them back.
+#[test]
+fn the_sidebars_key_opens_it_again_after_closing_it_over_its_find_field() {
+	let (mut cx, window, _frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	for (key, shown) in [("secondary-f", true), ("secondary-b", false), ("secondary-b", true)] {
+		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(&mut cx, window);
+		assert_eq!(sidebar_shown(&mut cx, window), shown, "the sidebar after {key}");
+	}
+}
+
 #[test]
 fn quick_check_button_opens_inline_quick_check_in_space() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));

@@ -28671,13 +28671,13 @@
 		"output": [
 			{
 				"skipped": [],
-				"output": "These are shortcuts to your space files in godspeed, grouped like the Files page.\n\nAdd, remove or switch files in the godspeed window, not here. godspeed keeps this folder up to date and removes only the shortcuts it made, so anything else you put here stays.\n"
+				"output": "These are shortcuts to your space files in godspeed, grouped like Files in a space's sidebar.\n\nAdd, remove or switch files in the godspeed window, not here. godspeed keeps this folder up to date and removes only the shortcuts it made, so anything else you put here stays.\n"
 			},
 			{
 				"skipped": [
 					"a.pdf"
 				],
-				"output": "These are shortcuts to your space files in godspeed, grouped like the Files page.\n\nAdd, remove or switch files in the godspeed window, not here. godspeed keeps this folder up to date and removes only the shortcuts it made, so anything else you put here stays.\n\nThese files couldn't get a shortcut on this computer:\n- a.pdf\n"
+				"output": "These are shortcuts to your space files in godspeed, grouped like Files in a space's sidebar.\n\nAdd, remove or switch files in the godspeed window, not here. godspeed keeps this folder up to date and removes only the shortcuts it made, so anything else you put here stays.\n\nThese files couldn't get a shortcut on this computer:\n- a.pdf\n"
 			},
 			{
 				"skipped": [
@@ -28685,7 +28685,7 @@
 					"b/c.pdf",
 					"😀.pdf"
 				],
-				"output": "These are shortcuts to your space files in godspeed, grouped like the Files page.\n\nAdd, remove or switch files in the godspeed window, not here. godspeed keeps this folder up to date and removes only the shortcuts it made, so anything else you put here stays.\n\nThese files couldn't get a shortcut on this computer:\n- a.pdf\n- b/c.pdf\n- 😀.pdf\n"
+				"output": "These are shortcuts to your space files in godspeed, grouped like Files in a space's sidebar.\n\nAdd, remove or switch files in the godspeed window, not here. godspeed keeps this folder up to date and removes only the shortcuts it made, so anything else you put here stays.\n\nThese files couldn't get a shortcut on this computer:\n- a.pdf\n- b/c.pdf\n- 😀.pdf\n"
 			}
 		]
 	},

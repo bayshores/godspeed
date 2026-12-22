@@ -22,14 +22,15 @@ use tokio::process::{Child, Command};
 
 const MAX_OUTPUT: usize = 1024 * 1024;
 
-/// The server's environment (`vars`) without the app's own variables (`child_env::app_variable`):
+/// The environment any program gets of the server's (`vars`, `child_env::program_vars`):
 /// LH_DESKTOP_API_SECRET opens the app's whole API, and the learner's program has no use for any.
 fn run_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<(OsString, OsString)> {
-	let mut env: Vec<(OsString, OsString)> = vars
+	let mut env: Vec<(OsString, OsString)> = child_env::program_vars(vars, std::env::consts::OS)
+		.into_iter()
 		.filter(|(key, _)| {
 			let key = key.to_string_lossy();
 			// The compile cache would gain a file for every run's new temp folder.
-			!child_env::app_variable(&key, std::env::consts::OS) && key != "NODE_COMPILE_CACHE" && key != "NODE_OPTIONS" && key != "PYTHONIOENCODING"
+			key != "NODE_COMPILE_CACHE" && key != "NODE_OPTIONS" && key != "PYTHONIOENCODING"
 		})
 		.collect();
 	// Python on Windows prints to a pipe in the old code page, so "→" would crash.

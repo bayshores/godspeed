@@ -103,7 +103,8 @@ pub(crate) fn group_facts(
 			FactSort::Facts => b.facts.len().cmp(&a.facts.len()).then(by_name),
 			FactSort::Created => b.newest_created_at.cmp(&a.newest_created_at).then(by_name),
 		};
-		a.label.is_none().cmp(&b.label.is_none()).then(by_sort)
+		// Two groups can share a name, so the key keeps their order the same on every read.
+		a.label.is_none().cmp(&b.label.is_none()).then(by_sort).then_with(|| cmp16(&a.key, &b.key))
 	});
 	for group in &mut groups {
 		group.facts.sort_by(|a, b| {
@@ -174,7 +175,7 @@ fn chain_line(fact_id: &str, chains: &[GraphChainRecord], names: &HashMap<&str, 
 
 /// Whether the fact's name, statement or an alias matches `q` as Search matches a chat's title
 /// (`fuzzy_score`), so Find on the Graph and All facts find the same facts.
-fn fact_matches(q: &str, fact: &GraphProposition) -> bool {
+pub(crate) fn fact_matches(q: &str, fact: &GraphProposition) -> bool {
 	[fact.name.as_ref(), fact.statement.as_ref()].into_iter().chain(fact.aliases.iter().map(AsRef::as_ref)).any(|text| fuzzy_score(q, text).is_some())
 }
 
@@ -257,6 +258,19 @@ mod tests {
 		assert_eq!(groups[1].count_line(), "3 facts");
 		let listed: usize = groups.iter().map(|g| g.facts.len()).sum();
 		assert_eq!(listed, facts.len());
+	}
+
+	#[test]
+	fn groups_with_the_same_name_keep_their_order() {
+		let facts = [("a", "src_2"), ("b", "src_1"), ("c", "gone_2"), ("d", "gone_1")].map(|(id, born)| prop(id, id, "s", Some(born), "2026-11-18T00:00:00Z"));
+		let files = HashMap::from([("src_1".to_owned(), "week1/notes.md".to_owned()), ("src_2".to_owned(), "week2/notes.md".to_owned())]);
+		for sort in [FactSort::Name, FactSort::Facts, FactSort::Created] {
+			// Each run builds a new map, whose order is random.
+			for _ in 0..50 {
+				let keys: Vec<String> = group_facts(&facts, &[], (&HashMap::new(), &files), "", sort).into_iter().map(|g| g.key).collect();
+				assert_eq!(keys, ["src_1", "src_2", "gone_1", "gone_2"]);
+			}
+		}
 	}
 
 	#[test]

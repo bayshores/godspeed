@@ -38,6 +38,11 @@ impl FolderAgent {
 			FolderAgent::Antigravity => "Antigravity",
 		}
 	}
+
+	/// What the learner reads when the agent is signed out, on its setup card and as a reply's error.
+	pub fn not_signed_in(self) -> String {
+		format!("{} isn't signed in.", self.label())
+	}
 }
 
 

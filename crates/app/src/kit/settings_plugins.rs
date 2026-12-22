@@ -79,10 +79,10 @@ pub(crate) fn draw_section(page: &Entity<SettingsPluginsPage>, wide: bool, windo
 
 	let nav = draw_plugin_list(page, &installed, picked_id.as_deref(), show_add, cx);
 	let detail: AnyElement = if show_add {
-		draw_add_sheet(page, &installed, &listed, &teacher, busy.as_deref(), error, cx)
+		draw_add_sheet(page, &installed, &listed, &teacher, (busy.as_deref(), error), window, cx)
 	} else if let Some(plugin) = picked_id.as_deref().and_then(|id| installed.iter().find(|p| p.id == id)) {
 		match &plugin.state {
-			InstalledPluginState::Loaded(_) => draw_plugin_sheet(page, plugin, &listed, &teacher, (asking_remove, busy.as_deref(), error), window, cx),
+			InstalledPluginState::Loaded(_) => draw_plugin_sheet(page, plugin, listed.ready().map_or(&[][..], Vec::as_slice), &teacher, (asking_remove, busy.as_deref(), error), window, cx),
 			InstalledPluginState::Broken { error: load_err } => draw_broken_sheet(page, plugin, load_err, asking_remove, busy.as_deref(), error, cx),
 		}
 	} else {

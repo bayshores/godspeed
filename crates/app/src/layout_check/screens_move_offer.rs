@@ -14,6 +14,7 @@ use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, lesson_fixture, open_in, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
+use crate::kit::lesson::more::lesson_more_items;
 use crate::kit::{ctl, reg};
 use crate::motion::moment::Moment;
 use crate::pages::Place;
@@ -84,6 +85,29 @@ pub(super) fn the_move_offer_stands_under_the_reply_at_all_four_widths_and_waits
 		settle(&mut cx, window);
 		assert!(!shows(&mut cx, window, reg(CARD)), "the offer stands while the teacher works at {width}");
 	}
+}
+
+/// A lesson that works on a deadline of its space can't move, so neither the card nor the More menu
+/// offers it.
+#[test]
+fn a_lesson_that_stays_with_its_deadline_is_offered_no_move() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), offer_snapshot, Place::SavedLesson(OFFER_CHAT.into()));
+	show_offer(&mut cx, window, &frame);
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	let has_move_row = |cx: &mut HeadlessAppContext| cx.update(|cx| lesson_more_items(&page, cx).iter().any(|row| row.id == "lesson-move"));
+	assert!(shows(&mut cx, window, reg(CARD)) && has_move_row(&mut cx));
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.homework.stays_with_deadline = true;
+			cx.notify();
+		});
+	});
+	settle(&mut cx, window);
+	cx.background_executor.advance_clock(Duration::from_secs(2));
+	cx.run_until_parked();
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg(CARD)), "the card offers a move the services refuse");
+	assert!(!has_move_row(&mut cx), "the More menu offers a move the services refuse");
 }
 
 /// Move it there moves the chat, the window follows it and the emptied new space goes. Keep it

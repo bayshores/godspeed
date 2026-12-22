@@ -147,7 +147,7 @@ fn notices(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<
 	cx.update(|cx| {
 		frame.update(cx, |frame, cx| {
 			frame.notify_notice(NoticeSpec { space_color: Some(2), words: "Closed Spanish.".into(), error: false, undo: Some(undo) }, cx);
-			frame.notify_notice(NoticeSpec { space_color: Some(0), words: "Couldn't mark it done. Try again.".into(), error: true, undo: None }, cx);
+			frame.notify_notice(NoticeSpec { space_color: Some(0), words: "Couldn't mark Problem set 4 done. Try again.".into(), error: true, undo: None }, cx);
 		});
 	});
 	settle(cx, window);

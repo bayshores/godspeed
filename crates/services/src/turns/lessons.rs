@@ -104,6 +104,12 @@ struct Start {
 	note: Option<String>,
 }
 
+/// The space a new chat or lesson goes in, which must be there and open. The caller holds the
+/// space's lock until its chat is saved.
+pub(super) fn open_space(app: &App, space_id: &str) -> Result<Json, NotFound> {
+	app.stores.spaces.get_space(space_id).filter(|space| !space["closed"].truthy()).ok_or(SPACE_GONE)
+}
+
 /// Creates a new plain chat named by the first line of `text`, inside `space_id`, which it needs.
 /// It opens with its space card (no `study-context`, no `tree`). The inner Err says to the learner
 /// why the space did not take it; the outer Err is a chat that could not be saved.
@@ -116,9 +122,9 @@ pub fn create_chat(app: &App, text: &str, space_id: Option<&str>) -> Result<Resu
 pub(super) fn create_chat_in(app: &App, text: &str, space_id: Option<&str>, folder: Option<&str>) -> Result<Result<Json, NotFound>, String> {
 	let Some(space_id) = space_id.filter(|id| !id.is_empty()) else { return Ok(Err(NO_SPACE)) };
 	let _space = app.locks.lock(LockKey::Space(space_id));
-	let cls = match app.stores.spaces.get_space(space_id) {
-		Some(space) if !space["closed"].truthy() => space,
-		_ => return Ok(Err(SPACE_GONE)),
+	let cls = match open_space(app, space_id) {
+		Ok(space) => space,
+		Err(gone) => return Ok(Err(gone)),
 	};
 	let (name, kind) = (crate::workspace::name::chat_name(text), ChatKind::Chat.name());
 	let chat = match folder {
@@ -136,7 +142,10 @@ pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<
 	// Held from the space check to the finished lesson: a space delete takes this lock too, so it
 	// sees the new lesson, never a lesson born into a space it already removed.
 	let _space = app.locks.lock(LockKey::Space(id));
-	let Some(cls) = app.stores.spaces.get_space(id) else { return Ok(Err(NotFound { code: "space_not_found", error: "No such space" })) };
+	let cls = match open_space(app, id) {
+		Ok(space) => space,
+		Err(gone) => return Ok(Err(gone)),
+	};
 	if let Some(deadline) = &input.for_deadline
 		&& !cls["deadlines"].items().iter().any(|d| d["id"].as_str() == Some(deadline))
 	{
@@ -525,7 +534,7 @@ mod tests {
 		std::thread::sleep(std::time::Duration::from_millis(100));
 		app.stores.spaces.delete_space(&space_id).unwrap();
 		drop(deleting);
-		assert_eq!(started.join().unwrap(), Err(NotFound { code: "space_not_found", error: "No such space" }));
+		assert_eq!(started.join().unwrap(), Err(SPACE_GONE));
 		assert!(app.stores.chats.list_chats().is_empty());
 	}
 

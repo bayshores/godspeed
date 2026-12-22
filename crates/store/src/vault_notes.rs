@@ -10,6 +10,7 @@
 //!     words: true once "My words" is written, skips: how many asks were skipped,
 //!     recall                                             the note's recall question
 //!     state: active | yours | kept | removed,
+//!     wasKept: true when the note was kept before its file was gone,
 //!     pending                                            the write_vault_note request waiting for the vault
 //! } }
 //! keyUpdates: { <space id>: "2026-11-20" }               the last key-only update of a space

@@ -5,13 +5,14 @@
 //! comes to rest at its place and then asks for no frames. Every third frame is kept as a picture
 //! (`scroll-<what>-<frame>`) to be watched.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollHandle, point, px, size};
 use gs_base::clock;
 
-use super::lesson_fixture::CHAT_ID;
+use super::lesson_fixture::{CHAT_ID, PAGE_BYTES};
 use super::lesson_views::load_arrival;
 use super::progress_views::{FULL, SPARSE, two_full};
 use super::reach::{click_in_sight, region_bounds};
@@ -128,6 +129,40 @@ fn a_cited_page_in_the_open_document_panel_glides_into_sight() {
 	// Words that change where they stand fade briefly under Reduce Motion.
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
+}
+
+/// A mark for page 30 of a long document opens the panel there before any page has loaded. The
+/// pages around it then load one by one, and the view stays on page 30.
+#[test]
+fn a_cited_page_stays_in_view_as_the_pages_around_it_load() {
+	let (mut cx, window, frame) = open_whole_in(size(px(880.), px(460.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = seed_panels(&mut cx, &frame);
+	cx.update(|cx| {
+		page.update(cx, |page, _| {
+			page.panels.documents[0].pages = Some(40);
+			page.panels.doc_pages.clear();
+		});
+	});
+	settle(&mut cx, window);
+	cite(&mut cx, &page, "Week 6 slides.pdf, p. 30");
+	settle(&mut cx, window);
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			for near in 24..=35 {
+				page.panels.insert_doc_page(("f_slides".into(), near), Arc::from(PAGE_BYTES));
+			}
+			cx.notify();
+		});
+	});
+	settle(&mut cx, window);
+	let scroll = cx.update(|cx| page.read(cx).panels.doc_scroll.clone());
+	let from_top = f32::from(bounds(&mut cx, window, reg("doc-panel:page-30")).top() - scroll.bounds().top());
+	assert!((0. ..40.).contains(&from_top), "page 30 left the panel's top as pages loaded: it is {from_top} from it");
+
+	// The page count is worked out from the scroll's place, so a small turn of the wheel keeps it.
+	wheel(&mut cx, window, scroll.bounds().center(), -4.);
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| page.read(cx).panels.doc_page), 30);
 }
 
 /// How far the rows of Search's list have scrolled up: the first row's top, laid out above the list

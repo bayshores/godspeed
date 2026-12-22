@@ -4,19 +4,20 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyElement, AnyWindowHandle, Context, Entity, HeadlessAppContext, Render, TestSupportExt as _, Window, div, px, size};
+use gpui_kit::{AnyElement, AnyWindowHandle, Context, ElementId, Entity, HeadlessAppContext, Render, TestSupportExt as _, Window, div, px, size};
 use gs_base::config::Paths;
 use gs_base::ids;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 
 use super::rules::{self, Found};
+use super::screens_journey::wait_until;
 use super::{HEIGHT, WIDTHS, frames_asked_at_rest, settle};
 use crate::headless;
 use crate::kit::agent_card::{AgentSetupState, draw_agent_compact};
@@ -32,10 +33,11 @@ use crate::os::terminal_command::CommandState;
 use crate::pages::settings_plugins::SettingsPluginsPage;
 use crate::pages::settings_teacher::SettingsTeacherPage;
 use crate::pages::settings_teaching::SettingsTeachingPage;
+use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::settings_agent::{
 	AgentCheckRow, AgentFailure, AgentFolderView, AgentHealthView, AgentLoginState, AgentUpdateState, PromptSegmentRecord, RememberedNoteRecord, TeachingSettingsView,
-	WebSearchRecord,
+	WebSearchRecord, read_agent_folder,
 };
 use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginState, ListedPluginRecord, LoadedPlugin, PluginSettingKind, PluginSettingSpec, PluginSourceRecord};
 
@@ -404,6 +406,40 @@ fn three_way_agent_switcher_fits_settings_and_compact_at_narrow_widths_and_zoom(
 	}
 }
 
+/// A sign-in that could not start is said once: on the Account row, not again as the card's error.
+/// Any other error still shows in red.
+#[test]
+fn a_sign_in_that_could_not_start_is_said_once_on_both_cards() {
+	let mut cx = headless::context();
+	let (window, harness) = headless::open(&mut cx, size(px(1440.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+	show_teacher(&mut cx, window, &harness, sample_teaching_fixture());
+	let reason = "The sign-in page didn't open. Check your internet connection and try again.";
+	let mut failed = ready_health();
+	failed.checks[1].state = "failed".to_owned();
+	failed.failing = Some(AgentFailure { check: "loggedIn".to_owned(), problem: "signedOut".to_owned(), reason: None, needs: None, link: None });
+	failed.login = Some(AgentLoginState::Failed { reason: reason.to_owned() });
+	let words = |name: &str| ElementId::Name(format!("txt:agent:{name}").into());
+	for (tab, tip, red) in [(Tab::Teacher, "account-tip", "error"), (Tab::Compact, "compact-tip", "compact-error")] {
+		for (error, red_shows) in [(reason, false), ("The page could not be opened.", true)] {
+			cx.update_window(window, |_, _, cx| {
+				harness.update(cx, |h, cx| {
+					h.tab = tab;
+					let setup = if tab == Tab::Compact { h.compact_agent.clone() } else { h.teacher.read(cx).agent_setup.clone() };
+					setup.update(cx, |s, cx| {
+						s.set_fixture(Some(failed.clone()), Some(sample_folder()), None, cx);
+						s.error = Some(error.into());
+					});
+					cx.notify();
+				});
+			})
+			.unwrap();
+			settle(&mut cx, window);
+			assert!(shows(&mut cx, window, words(tip)), "{tip} says why the sign-in did not start");
+			assert_eq!(shows(&mut cx, window, words(red)), red_shows, "{red} with \"{error}\"");
+		}
+	}
+}
+
 /// Shows the Teacher tab with a ready agent, the terminal command not installed, and `teaching`.
 fn show_teacher(
 	cx: &mut HeadlessAppContext,
@@ -525,7 +561,7 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	check_harness_rules(cx, window, "agent-compact-failed-update", width);
 }
 
-fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId) -> bool {
+fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
 	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
 }
 
@@ -587,6 +623,35 @@ fn check_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: 
 		.unwrap();
 		check_harness_rules(cx, window, name, width);
 	}
+	check_add_sheet_catalog(cx, window, harness, width);
+}
+
+/// The Add sheet says the listed plugins are installed only once it read the list. While the list
+/// loads or after it failed, the sheet says that, and a plugin from a folder can still be added.
+fn check_add_sheet_catalog(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {
+	let (installed, listed) = sample_plugins_fixture();
+	let states = [
+		("catalog-loading", Read::Waiting { since: Instant::now() }),
+		("catalog-error", Read::Failed("HTTP 503".to_owned())),
+		("catalog-empty", Read::Ready(listed.iter().filter(|entry| installed.iter().any(|plugin| plugin.id == entry.id)).cloned().collect())),
+	];
+	let lines = states.each_ref().map(|(line, _)| *line);
+	for (line, catalog) in states {
+		cx.update_window(window, |_, _, cx| {
+			harness.update(cx, |h, cx| {
+				h.plugins.update(cx, |p, cx| {
+					p.set_fixture(installed.clone(), Vec::new(), None, true, false, cx);
+					p.listed = catalog;
+				});
+			});
+		})
+		.unwrap();
+		check_harness_rules(cx, window, &format!("settings-plugins-add with {line}"), width);
+		let drawn: Vec<&str> = lines.into_iter().filter(|line| shows(cx, window, ElementId::Name(format!("txt:settings-plugins:{line}").into()))).collect();
+		assert_eq!(drawn, [line], "what the Add sheet says of the list at {width}");
+		assert_eq!(shows(cx, window, ctl("settings-plugins", "catalog-error-retry")), line == "catalog-error", "Try again at {width} with {line}");
+		assert!(shows(cx, window, ctl("settings-plugins", "folder-choose")), "From a folder at {width} with {line}");
+	}
 }
 
 fn temp_app(tag: &str) -> (PathBuf, Arc<gs_services::App>) {
@@ -621,6 +686,64 @@ fn live_settings_teacher_and_plugins_round_trip() {
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The start command editor holds one agent's command: it closes when another agent is picked, and
+/// a save asked for before it closed is kept for the agent it was opened for.
+#[test]
+fn a_start_command_is_never_saved_for_another_agent() {
+	let (dir, app) = temp_app("command");
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let (window, harness) = headless::open(&mut cx, size(px(1200.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(Some(app.clone()), window, cx)));
+	let teacher = cx.update(|cx| harness.read(cx).teacher.clone());
+	for save in [false, true] {
+		cx.update_window(window, |_, window, cx| {
+			let setup = teacher.read(cx).agent_setup.clone();
+			setup.update(cx, |s, cx| s.set_fixture(Some(ready_health()), Some(sample_folder()), None, cx));
+			teacher.update(cx, |t, cx| t.set_command_editor_open(true, "claude --verbose", window, cx));
+		})
+		.unwrap();
+		cx.run_until_parked();
+		assert_eq!(cx.update(|cx| teacher.read(cx).changing_command), Some(FolderAgent::Claude));
+		cx.update(|cx| {
+			if save {
+				teacher.update(cx, |t, cx| t.save_command(None, cx));
+			}
+			let setup = teacher.read(cx).agent_setup.clone();
+			setup.update(cx, |s, cx| s.set_fixture(Some(AgentHealthView { agent: FolderAgent::Codex, ..ready_health() }), Some(sample_folder()), None, cx));
+		});
+		cx.run_until_parked();
+		assert_eq!(cx.update(|cx| teacher.read(cx).changing_command), None, "the editor of Claude's command stayed open for Codex");
+	}
+	wait_until(&mut cx, window, "the start command to be saved", |cx| cx.update(|cx| !teacher.read(cx).busy));
+	let folder = read_agent_folder(&app);
+	assert_eq!((folder.start_command(FolderAgent::Claude), folder.start_command(FolderAgent::Codex)), (Some("claude --verbose"), None));
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Opening Settings looks the Tavily key up, which can take seconds: an answer that lands after the
+/// key was removed must not show the key again.
+#[test]
+fn a_removed_search_key_stays_gone_when_an_earlier_lookup_lands() {
+	let (dir, app) = temp_app("search-key");
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let (window, harness) = headless::open(&mut cx, size(px(1200.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(Some(app.clone()), window, cx)));
+	let teaching = cx.update(|cx| harness.read(cx).teaching.clone());
+	let (settings, segments, notes, old) = sample_teaching_fixture();
+	let lookup = cx.update(|cx| {
+		teaching.update(cx, |t, cx| {
+			t.set_fixture(settings, segments, notes, old.clone(), cx);
+			t.remove_tavily(cx);
+			t.search_gen
+		})
+	});
+	wait_until(&mut cx, window, "the search key to be removed", |cx| cx.update(|cx| !teaching.read(cx).busy));
+	cx.update(|cx| teaching.update(cx, |t, cx| t.land_web_search(lookup, Ok(old), cx)));
+	let shown = cx.update(|cx| teaching.read(cx).web_search.ready().map(|view| view.key_end.clone()));
+	assert_eq!(shown, Some(None), "the removed key came back");
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn exercise_live_teacher(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, app: &Arc<gs_services::App>, dir: &std::path::Path) {
 	// Teacher stays idle at app launch until Settings > Teacher is opened.
 	cx.update(|cx| {
@@ -645,9 +768,12 @@ fn exercise_live_teacher(cx: &mut HeadlessAppContext, window: AnyWindowHandle, h
 	.unwrap();
 	drain_live(cx);
 	cx.update(|cx| assert_eq!(harness.read(cx).teacher.read(cx).teacher_name.as_ref(), "Ada"));
-	cx.update_window(window, |_, _, cx| {
+	cx.update_window(window, |_, window, cx| {
 		let teacher = harness.read(cx).teacher.clone();
-		teacher.update(cx, |t, cx| t.save_command(Some("claude --verbose".to_owned()), cx));
+		teacher.update(cx, |t, cx| {
+			t.open_command_editor(window, cx);
+			t.save_command(Some("claude --verbose".to_owned()), cx);
+		});
 	})
 	.unwrap();
 	drain_live(cx);

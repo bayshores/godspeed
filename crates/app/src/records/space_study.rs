@@ -2,7 +2,8 @@
 //! confidence levels, the teacher's note and the notes pages.
 
 use gpui_kit::SharedString;
-use gs_core::study::progress::{TopicStatus, topic_status};
+use gs_core::study::deadline_plan::status_of;
+use gs_core::study::progress::TopicStatus;
 use gs_json::Json;
 
 use super::JsonExt;
@@ -83,7 +84,7 @@ impl Path {
 					id: topic["id"].shared(),
 					name: topic["name"].shared(),
 					covers: topic["covers"].shared(),
-					status: topic["status"].as_str().and_then(TopicStatus::parse).unwrap_or_else(|| topic_status(rate)),
+					status: status_of(topic),
 					rate,
 					right: count(topic, "right"),
 					hinted: count(topic, "hinted"),

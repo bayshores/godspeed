@@ -1,5 +1,5 @@
-//! The godspeed folder's spaces/: where each space file's shortcut goes, grouped like the Files
-//! page (spaces/<space>/<group>/<file>, closed spaces under spaces/Closed/). Names are
+//! The godspeed folder's spaces/: where each space file's shortcut goes, grouped like Files in a
+//! space's sidebar (spaces/<space>/<group>/<file>, closed spaces under spaces/Closed/). Names are
 //! made safe on every OS, and two of one name get " (2)".
 
 use std::collections::{HashMap, HashSet};
@@ -74,8 +74,8 @@ pub fn space_dirs(spaces: &[Json]) -> HashMap<String, Vec<String>> {
 	out
 }
 
-/// Every shortcut spaces/ should hold, in Files page order. Spaces are records with `id`,
-/// `name`, `closed` and `files`.
+/// Every shortcut spaces/ should hold, in the order of the sidebar's Files. Spaces are records
+/// with `id`, `name`, `closed` and `files`.
 pub fn shortcut_layout(spaces: &[Json]) -> Vec<Shortcut> {
 	let mut out = Vec::new();
 	let dirs = space_dirs(spaces);
@@ -102,7 +102,7 @@ pub fn shortcut_layout(spaces: &[Json]) -> Vec<Shortcut> {
 /// The note in spaces/, plus the files that couldn't get a shortcut.
 pub fn readme_text(skipped: &[String]) -> String {
 	let mut lines = vec![
-		"These are shortcuts to your space files in godspeed, grouped like the Files page.".to_owned(),
+		"These are shortcuts to your space files in godspeed, grouped like Files in a space's sidebar.".to_owned(),
 		String::new(),
 		"Add, remove or switch files in the godspeed window, not here. godspeed keeps this folder up to date and removes only the shortcuts it made, so anything else you put here stays.".to_owned(),
 	];

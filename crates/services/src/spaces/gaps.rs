@@ -5,7 +5,7 @@ use gs_core::spaces::space_gaps::{Gap, space_gap};
 use gs_core::spaces::today_note::local_day;
 use gs_json::Json;
 
-use super::deadline_requests::{change_record, read_record};
+use super::deadline_requests::read_record;
 use crate::App;
 use crate::outcome::{Outcome, refuse};
 
@@ -35,7 +35,7 @@ pub fn answer_gap(app: &App, space_id: &str, key: &str) -> Outcome<()> {
 	if !key.strip_prefix(space_id).is_some_and(|rest| rest.starts_with(':')) {
 		return refuse("Unknown gap");
 	}
-	change_record(app, |r| r.answer_gap(key));
+	app.stores.asked.update(|r| r.answer_gap(key))?;
 	Ok(())
 }
 
@@ -68,5 +68,14 @@ mod tests {
 		assert_eq!(later.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["Is CSE 29 over?"], "the next stage asks again");
 		answer_gap(&app, &space_id, &later[0].key).unwrap();
 		assert_eq!(read_record(&app).gap_asked.into_iter().collect::<Vec<_>>(), [later[0].key.clone()], "one key per space");
+	}
+
+	#[test]
+	fn an_answer_that_was_not_saved_is_an_error() {
+		let app = test_app(&scratch_dir("space-gaps-unsaved"));
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+		// A folder in the file's place makes every save fail.
+		std::fs::create_dir_all(app.paths.data.join("deadline-requests.json")).unwrap();
+		assert!(matches!(answer_gap(&app, &space_id, &format!("{space_id}:ddl:recent")), Err(crate::outcome::Stop::Throw(_))));
 	}
 }

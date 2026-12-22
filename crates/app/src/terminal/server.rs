@@ -18,7 +18,7 @@ use gs_core::session::problem_testing::TestRun;
 use gs_json::Json;
 use gs_services::app::teacher_name;
 use gs_services::spaces::fitting_space;
-use gs_services::turns::folder_chats::{chats_to_go_on_with, folder_chat, space_holding};
+use gs_services::turns::folder_chats::{CHAT_GONE, chats_to_go_on_with, folder_chat, space_holding};
 use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::review::due_reviews_for;
 use gs_services::turns::terminal_views::{TerminalView, open_terminal_view};
@@ -91,6 +91,7 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 	// Before the first read of the chat, so no turn begins or ends unseen.
 	let mut events = app.events.subscribe();
 	let mut terminal = Terminal::new(app, write, folder);
+	terminal.say("godspeed\n").await?;
 	terminal.open(new).await?;
 	let mut turn = terminal.join_turn().await?;
 	loop {
@@ -104,6 +105,13 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 				};
 				match FromTerminal::parse(&line) {
 					Some(FromTerminal::Line { text, shown }) => {
+						if terminal.lost_its_chat().await? {
+							// The line was for the deleted chat, and so was a stream not read to its end.
+							(terminal, turn) = (terminal.without_its_chat(), None);
+							terminal.say(&format!("{CHAT_GONE}\n")).await?;
+							terminal.open(true).await?;
+							continue;
+						}
 						terminal.typed(&text, shown).await?;
 						if terminal.joins_turn {
 							turn = terminal.join_turn().await?;
@@ -213,6 +221,20 @@ impl Terminal {
 		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, offered: None, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), following: None, streamed: None, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, owes_prompt: false, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
 	}
 
+	/// This terminal as one that shows no chat yet: nothing kept for its deleted chat, such as a
+	/// line to send again, goes into the next one. Its count of prints goes on.
+	fn without_its_chat(self) -> Terminal {
+		Terminal { prints: self.prints, ..Terminal::new(self.app, self.out, self.folder) }
+	}
+
+	/// Whether the window deleted the chat this terminal shows.
+	async fn lost_its_chat(&self) -> Result<bool, String> {
+		match self.chat_id() {
+			Some(chat_id) => self.is_gone(chat_id.to_owned()).await,
+			None => Ok(false),
+		}
+	}
+
 	async fn say(&mut self, text: &str) -> Result<(), String> {
 		if text.is_empty() {
 			return Ok(());
@@ -263,7 +285,6 @@ impl Terminal {
 		let teacher = teacher_name(&self.app);
 		let no_space = spaces.0.is_empty() && spaces.1.is_empty();
 		if let Some(chat) = found {
-			self.say("godspeed\n").await?;
 			if space.is_some() {
 				return self.come_back(&chat, space).await;
 			}
@@ -278,7 +299,7 @@ impl Terminal {
 			return self.say(&format!("{opening}\n{question}\n{PROMPT}")).await;
 		}
 		let named = space.as_ref().map(|(due, space)| (space.name.as_ref(), *due));
-		let mut lines = vec![format!("godspeed\n{}", opening_text(&teacher, None, named))];
+		let mut lines = vec![opening_text(&teacher, None, named)];
 		if let Some((_, space)) = &space {
 			self.space_id = Some(space.id.to_string());
 			lines.extend(self.topic_lines(&go_on));

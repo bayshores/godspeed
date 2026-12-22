@@ -198,8 +198,7 @@ fn node_title(record: &Json, id: &str) -> String {
 }
 
 /// "he picked A, It can move a lot, sure 3 of 5." with his thinking after it when he wrote some. "did
-/// not know" and "his thinking" are the words a quiz answer reads with in a past lesson
-/// (session_markdown).
+/// not know" is how a quiz answer reads in a past lesson too (session_markdown).
 fn picked_words(answer: &Json) -> String {
 	let thinking = if answer["thinking"].truthy() { format!(" His thinking: {}", js_string(Some(&answer["thinking"]))) } else { String::new() };
 	if answer["dontKnow"].truthy() {

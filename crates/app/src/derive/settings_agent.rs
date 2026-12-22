@@ -123,21 +123,37 @@ fn failure_of(h: &AgentHealthView, matches_check: impl Fn(&str) -> bool) -> Opti
 	h.failing.as_ref().filter(|f| matches_check(&f.check)).cloned()
 }
 
+/// The key that opens the page a failure is fixed on: its words and its link. The full card and
+/// Ask's card both read it, so the two name the page the same way.
+fn fix_page(f: &AgentFailure) -> Option<(&'static str, String)> {
+	let label = match f.problem.as_str() {
+		"noNode" => "Get Node.js",
+		"noHelper" => "Reinstall godspeed",
+		"freeAccount" => "See plans",
+		_ => return None,
+	};
+	f.link.clone().map(|link| (label, link))
+}
+
+fn fix_page_keys(f: &AgentFailure) -> Vec<RowKey> {
+	fix_page(f).map(|(label, href)| RowKey::Open { label, href }).into_iter().collect()
+}
+
 fn apply_version_failed(row: &mut CardRow, f: &AgentFailure, update: Option<&AgentUpdateState>) {
-	let open = |label: &'static str| f.link.clone().map_or_else(Vec::new, |href| vec![RowKey::Open { label, href }]);
+	let guide = f.link.clone().map(|href| RowKey::Open { label: "Guide", href });
 	match f.problem.as_str() {
 		"notInstalled" => {
 			if let Some(u) = update.filter(|u| u.state == "failed") {
 				row.fact = Some("Install didn't finish".to_owned());
 				row.tip = u.line.clone();
 				let mut keys = vec![RowKey::Update { label: "Try again" }];
-				keys.extend(open("Guide"));
+				keys.extend(guide);
 				row.keys = keys;
 				row.run_command = Some(u.command.clone());
 			} else {
 				row.fact = Some("Not installed".to_owned());
 				let mut keys = vec![RowKey::Update { label: "Install" }];
-				keys.extend(open("Guide"));
+				keys.extend(guide);
 				row.keys = keys;
 			}
 		}
@@ -160,11 +176,11 @@ fn apply_version_failed(row: &mut CardRow, f: &AgentFailure, update: Option<&Age
 				Some(needs) => format!("Needs Node.js {needs} or newer"),
 				None => "Needs a newer Node.js".to_owned(),
 			});
-			row.keys = open("Get Node.js");
+			row.keys = fix_page_keys(f);
 		}
 		"noHelper" => {
 			row.fact = Some("A part of godspeed is missing".to_owned());
-			row.keys = open("Reinstall godspeed");
+			row.keys = fix_page_keys(f);
 		}
 		_ => {
 			row.fact = Some("Couldn't check".to_owned());
@@ -180,20 +196,22 @@ const PAID_PLANS: &str = "Pro, Max or Ultra";
 
 fn apply_account_failed(row: &mut CardRow, f: &AgentFailure, login: Option<&AgentLoginState>) {
 	if let Some(AgentLoginState::Failed { reason }) = login {
-		row.fact = Some("Login didn't finish".to_owned());
+		row.fact = Some("Sign-in didn't finish".to_owned());
 		row.tip = Some(reason.clone());
 		row.keys = vec![RowKey::Login { label: "Try again" }];
 		return;
 	}
 	match f.problem.as_str() {
-		"signedOut" => row.keys = vec![RowKey::Login { label: "Log in" }],
+		"signedOut" => row.keys = vec![RowKey::Login { label: "Sign in" }],
 		"billsByUse" => {
 			row.fact = Some("Signed in with an API key; godspeed runs on your subscription plan".to_owned());
-			row.keys = vec![RowKey::Login { label: "Log in with your plan" }];
+			row.keys = vec![RowKey::Login { label: "Sign in with your plan" }];
 		}
 		"freeAccount" => {
-			row.fact = Some(format!("Free plan; teaching needs {PAID_PLANS}"));
-			row.keys = f.link.clone().map_or_else(Vec::new, |href| vec![RowKey::Open { label: "See plans", href }]);
+			row.fact = Some("Free plan".to_owned());
+			row.tip = Some(format!("Teaching needs {PAID_PLANS}."));
+			row.keys = fix_page_keys(f);
+			row.keys.push(RowKey::Login { label: "Use another account" });
 		}
 		_ => {
 			row.fact = Some("Couldn't check".to_owned());
@@ -299,9 +317,9 @@ pub(crate) fn compact_card(health: Option<&AgentHealthView>, update: Option<&Age
 				Some(needs) => format!("{agent} needs Node.js {needs} or newer."),
 				None => format!("{agent} needs a newer Node.js."),
 			},
-			"signedOut" => format!("{agent} isn't logged in."),
+			"signedOut" => h.agent.not_signed_in(),
 			"billsByUse" => format!("{agent} is billed by use."),
-			"freeAccount" => format!("{agent} needs {PAID_PLANS}."),
+			"freeAccount" => format!("{agent} is on the free plan."),
 			"noHelper" => "A part of godspeed is missing.".to_owned(),
 			_ => format!("godspeed couldn't check {agent}."),
 		}
@@ -315,7 +333,8 @@ pub(crate) enum SetupFix {
 	SignIn,
 	Update,
 	RunInstall,
-	Install { link: SharedString },
+	/// Opens the page the problem is fixed on.
+	Open { label: &'static str, link: SharedString },
 	Recheck,
 }
 
@@ -356,7 +375,7 @@ impl Default for AgentHealthSummary {
 }
 
 fn setup_failure_copy(label: &str, fail: &AgentFailure) -> (String, Option<String>, SetupFix) {
-	let install_or_recheck = || fail.link.as_deref().map_or(SetupFix::Recheck, |link| SetupFix::Install { link: SharedString::from(link.to_owned()) });
+	let open_or_recheck = || fix_page(fail).map_or(SetupFix::Recheck, |(label, link)| SetupFix::Open { label, link: link.into() });
 	match fail.problem.as_str() {
 		"notInstalled" => (
 			format!("{label} isn't installed yet."),
@@ -366,7 +385,7 @@ fn setup_failure_copy(label: &str, fail: &AgentFailure) -> (String, Option<Strin
 		"noNode" => (
 			"Node.js needs an update.".to_owned(),
 			fail.needs.as_ref().map(|n| format!("Needs Node.js {n} or newer.")).or_else(|| fail.reason.clone()),
-			install_or_recheck(),
+			open_or_recheck(),
 		),
 		"tooOld" => (format!("{label} needs an update."), fail.needs.as_ref().map(|n| format!("Version {n} or newer is required.")), SetupFix::Update),
 		"signedOut" => (format!("Sign in to {label} to start."), fail.reason.clone(), SetupFix::SignIn),
@@ -375,8 +394,8 @@ fn setup_failure_copy(label: &str, fail: &AgentFailure) -> (String, Option<Strin
 			fail.reason.clone().or_else(|| Some("Sign in with your subscription plan instead of an API key.".to_owned())),
 			SetupFix::SignIn,
 		),
-		"freeAccount" => (format!("{label} needs {PAID_PLANS}."), fail.reason.clone(), install_or_recheck()),
-		"noHelper" => ("godspeed needs to be reinstalled.".to_owned(), fail.reason.clone(), install_or_recheck()),
+		"freeAccount" => (format!("{label} needs {PAID_PLANS}."), fail.reason.clone(), open_or_recheck()),
+		"noHelper" => ("godspeed needs to be reinstalled.".to_owned(), fail.reason.clone(), open_or_recheck()),
 		_ => (format!("{label} isn't ready."), fail.reason.clone(), SetupFix::Recheck),
 	}
 }
@@ -607,8 +626,9 @@ mod tests {
 		let mut free_health = ready_health.clone();
 		free_health.checks[1].state = "failed".to_owned();
 		free_health.failing = Some(AgentFailure { check: "loggedIn".to_owned(), problem: "freeAccount".to_owned(), reason: None, needs: None, link: None });
-		assert_eq!(card_rows(Some(&free_health), None)[1].fact.as_deref(), Some("Free plan; teaching needs Pro, Max or Ultra"));
-		assert_eq!(compact_card(Some(&free_health), None).map(|card| card.sentence).as_deref(), Some("Claude Code needs Pro, Max or Ultra."));
+		let free_row = &card_rows(Some(&free_health), None)[1];
+		assert_eq!((free_row.fact.as_deref(), free_row.tip.as_deref()), (Some("Free plan"), Some("Teaching needs Pro, Max or Ultra.")));
+		assert_eq!(compact_card(Some(&free_health), None).map(|card| card.sentence).as_deref(), Some("Claude Code is on the free plan."));
 
 		let mut missing_health = ready_health.clone();
 		missing_health.checks[0].state = "failed".to_owned();
@@ -619,6 +639,64 @@ mod tests {
 		let busy_rows = card_rows(Some(&missing_health), Some(&installing));
 		assert_eq!(busy_rows[0].fact.as_deref(), Some("Installing"));
 		assert_eq!(busy_rows[0].tip.as_deref(), Some("Downloading..."));
+	}
+
+	#[test]
+	fn both_setup_cards_call_a_sign_in_the_same_thing() {
+		let failed_with = |problem: &str, login: Option<AgentLoginState>| AgentHealthView {
+			agent: FolderAgent::Claude,
+			checking: false,
+			own_command: false,
+			checks: vec![AgentCheckRow { check: "loggedIn".to_owned(), state: "failed".to_owned(), fact: None, failure: None }],
+			failing: Some(AgentFailure { check: "loggedIn".to_owned(), problem: problem.to_owned(), reason: None, needs: None, link: None }),
+			login,
+			update: None,
+		};
+		let signed_out = failed_with("signedOut", None);
+		assert_eq!(agent_health_summary(&signed_out, None).title.as_deref(), Some("Sign in to Claude Code to start."));
+		let card = compact_card(Some(&signed_out), None).expect("compact card shown");
+		assert_eq!((card.sentence.as_str(), card.row.keys[0].label()), ("Claude Code isn't signed in.", "Sign in"));
+
+		let by_use = failed_with("billsByUse", None);
+		assert_eq!(agent_health_summary(&by_use, None).detail.as_deref(), Some("Sign in with your subscription plan instead of an API key."));
+		assert_eq!(card_rows(Some(&by_use), None)[1].keys[0].label(), "Sign in with your plan");
+
+		let stopped = failed_with("signedOut", Some(AgentLoginState::Failed { reason: "The sign-in didn't work. Try again.".to_owned() }));
+		assert_eq!(card_rows(Some(&stopped), None)[1].fact.as_deref(), Some("Sign-in didn't finish"));
+	}
+
+	#[test]
+	fn a_page_that_fixes_the_agent_has_one_name_on_both_cards() {
+		for (check, problem, label) in [("node", "noNode", "Get Node.js"), ("helper", "noHelper", "Reinstall godspeed"), ("loggedIn", "freeAccount", "See plans")] {
+			let health = AgentHealthView {
+				agent: FolderAgent::Claude,
+				checking: false,
+				own_command: false,
+				checks: vec![AgentCheckRow { check: check.to_owned(), state: "failed".to_owned(), fact: None, failure: None }],
+				failing: Some(AgentFailure { check: check.to_owned(), problem: problem.to_owned(), reason: None, needs: None, link: Some("https://example.com".to_owned()) }),
+				login: None,
+				update: None,
+			};
+			let card = compact_card(Some(&health), None).expect("compact card shown");
+			assert_eq!(card.row.keys[0], RowKey::Open { label, href: "https://example.com".to_owned() });
+			assert_eq!(agent_health_summary(&health, None).fix, Some(SetupFix::Open { label, link: "https://example.com".into() }));
+		}
+	}
+
+	#[test]
+	fn a_free_account_can_be_changed_for_another_one() {
+		let health = AgentHealthView {
+			agent: FolderAgent::Claude,
+			checking: false,
+			own_command: false,
+			checks: vec![AgentCheckRow { check: "loggedIn".to_owned(), state: "failed".to_owned(), fact: None, failure: None }],
+			failing: Some(AgentFailure { check: "loggedIn".to_owned(), problem: "freeAccount".to_owned(), reason: None, needs: None, link: Some("https://example.com".to_owned()) }),
+			login: None,
+			update: None,
+		};
+		let keys = [RowKey::Open { label: "See plans", href: "https://example.com".to_owned() }, RowKey::Login { label: "Use another account" }];
+		assert_eq!(card_rows(Some(&health), None)[1].keys, keys);
+		assert_eq!(compact_card(Some(&health), None).expect("compact card shown").row.keys, keys);
 	}
 
 	#[test]
@@ -655,7 +733,7 @@ mod tests {
 		);
 		assert!(!no_node.askable);
 		assert_eq!(no_node.detail.as_deref(), Some("Needs Node.js 22 or newer."));
-		assert_eq!(no_node.fix, Some(SetupFix::Install { link: SharedString::from("https://nodejs.org") }));
+		assert_eq!(no_node.fix, Some(SetupFix::Open { label: "Get Node.js", link: SharedString::from("https://nodejs.org") }));
 
 		let bills = agent_health_summary(
 			&parse_health_view(&json!({
@@ -679,7 +757,7 @@ mod tests {
 			})),
 			None,
 		);
-		assert_eq!(free.fix, Some(SetupFix::Install { link: SharedString::from("https://claude.ai/upgrade") }));
+		assert_eq!(free.fix, Some(SetupFix::Open { label: "See plans", link: SharedString::from("https://claude.ai/upgrade") }));
 
 		let missing = agent_health_summary(
 			&parse_health_view(&json!({

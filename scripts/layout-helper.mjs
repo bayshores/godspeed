@@ -320,6 +320,7 @@ async function playTurn(session, texts) {
 	sdk(session.key, { type: "system", subtype: "init" });
 	if (session.job) return playJob(session, texts);
 	if (AGENT_STATE && fs.existsSync(AGENT_STATE) && fs.readFileSync(AGENT_STATE, "utf8").trim() === "signed-out") {
+		sdk(session.key, { type: "assistant", message: { content: [{ type: "text", text: "Not logged in · Please run /login" }] }, error: "authentication_failed" });
 		return sdk(session.key, { type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" });
 	}
 	if (session.talk && texts.some((text) => text.startsWith(SEED_CALL) || text.includes(TALK_HOLDS) || text.includes(TALK_ROUND))) {

@@ -103,7 +103,7 @@ pub(crate) fn check_card(
 		}
 		if let Some((answer, _)) = &asking.sent {
 			let verdict = asking.judged.and(asking.sent.as_ref()).map(|(_, verdict)| *verdict);
-			body.push(typed_answer(answer, verdict, asking.typed_right.as_ref(), cx));
+			body.push(typed_answer(answer, verdict, asking.typed_right.as_ref(), window, cx));
 		} else {
 			body.push(written_answer_box(page, written_input, false, math_band, window, cx));
 		}

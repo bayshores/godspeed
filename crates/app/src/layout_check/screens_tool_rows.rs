@@ -85,7 +85,7 @@ fn command_group(running: bool, is_error: bool) -> ToolGroupRecord {
 			tool_name: "Bash".into(),
 			category: ToolCategory::Command,
 			running_label: "Running a command".into(),
-			settled_label: "Ran a command".into(),
+			settled_label: if is_error { "The command failed" } else { "Ran a command" }.into(),
 			running,
 			is_error,
 			input_preview: Some("cargo test -p gs-core --lib tool_activity".into()),
@@ -362,6 +362,29 @@ fn live_turn_streams_inline_tool_between_paragraphs_and_preserves_space_name_aft
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 	assert!(breaches.is_empty(), "live settled tool row breaches:\n{}", breaches.join("\n"));
 	let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_live_tool_row_that_fails_says_so() {
+	let (mut cx, _window, _frame, page) = open_with_items(1440., vec![RecordItem::Teacher("Adding your deadline.".into())], true);
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			let call = gs_services::turns::StreamToolCall {
+				call_id: "call_add".into(),
+				tool_name: "add_space_deadline".into(),
+				category: ToolCategory::Space,
+				running_label: "Adding deadline “Midterm”".into(),
+				settled_label: "Added deadline “Midterm”".into(),
+				input_preview: None,
+				input_is_code: false,
+				copy_text: None,
+			};
+			page.handle_tool_start(call, cx);
+			page.handle_tool_end("call_add", true, Some("bad date".into()), false, cx);
+			let Some(Block::ToolGroup(group)) = page.blocks.last() else { panic!("expected tool group") };
+			assert_eq!(group.items[0].settled_label.as_ref(), "Couldn't add deadline “Midterm”");
+		});
+	});
 }
 
 #[test]

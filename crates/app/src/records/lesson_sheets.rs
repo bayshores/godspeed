@@ -11,7 +11,7 @@ use gs_core::messages::role::Role;
 use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
 use gs_services::spaces::citations::cited_page;
-use gs_services::turns::lesson_problems::problems_view;
+use gs_services::turns::lesson_problems::{problems_view, stays_with_deadline};
 use gs_services::turns::test_watch::{TestShown, test_shown};
 use gs_services::vault::lesson_vault_notes;
 
@@ -116,6 +116,8 @@ pub(crate) struct LessonExtras {
 	pub(crate) open_problem: Option<OpenProblem>,
 	pub(crate) problem_list: Vec<ProblemListItem>,
 	pub(crate) end_notes: Option<EndNotesData>,
+	/// The lesson works on a deadline of its space, so it can't move (`stays_with_deadline`).
+	pub(crate) stays_with_deadline: bool,
 }
 
 /// Formats a problem number as a heading: `"3"` -> `"Problem 3"`, `"Ex. 4"` -> `"Ex. 4"`.
@@ -138,7 +140,7 @@ pub(crate) fn read_lesson_extras_from(app: &Arc<gs_services::App>, chat_id: &str
 	let open_problem = extract_open_problem(raw, test_shown(app, raw, chat_id));
 	let problem_list = problems_view(app, raw).map(|v| parse_problem_list(&v)).unwrap_or_default();
 	let end_notes = read_end_notes(app, chat_id);
-	LessonExtras { open_problem, problem_list, end_notes }
+	LessonExtras { open_problem, problem_list, end_notes, stays_with_deadline: stays_with_deadline(app, raw) }
 }
 
 /// Extracts the active open problem (statement, active part, printed PDF piece, choices, and

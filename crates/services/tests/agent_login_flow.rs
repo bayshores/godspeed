@@ -71,7 +71,7 @@ async fn claude_code_signs_in_from_the_card_one_sign_in_at_a_time() {
 	start_login(&app).await.unwrap();
 	send_login_code(&app, "bad").await.unwrap();
 	let view = view_when(&app, |view| view["login"]["failed"].as_str().is_some()).await;
-	assert!(view["login"]["failed"].str_or_empty().starts_with("claude auth login ended with exit status: 1"), "{}", gs_json::stringify(&view["login"]));
+	assert_eq!(view["login"]["failed"].as_str(), Some("The sign-in didn't work. Try again."));
 
 	// Five minutes with no answer end it.
 	start_login(&app).await.unwrap();

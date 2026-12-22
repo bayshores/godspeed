@@ -7,9 +7,10 @@ use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, MouseButt
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gs_base::clock;
 
-use super::reach::region_bounds;
+use super::reach::{click_in_sight, region_bounds};
+use super::screens_files::{LINKED, with_a_linked_file};
 use super::screens_one_window::{PROB, one_window_snapshot};
-use super::space_page_motion::next_frame;
+use super::space_page_motion::{FRAME, next_frame};
 use super::{frames_asked_at_rest, hide_sidebar, open_in, settle, show_sidebar, sidebar_shown};
 use crate::kit::one_window::chats_rail::CHAT_ROW;
 use crate::kit::{ctl, popup};
@@ -47,7 +48,7 @@ fn first_tab(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> f32 {
 /// Moves the pointer to `at` and lets `ms` pass, a frame at a time.
 fn rest_pointer(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>, ms: u64) {
 	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: at, ..Default::default() }), cx)).unwrap();
-	for _ in 0..ms.div_ceil(16) {
+	for _ in 0..ms.div_ceil(FRAME.as_millis() as u64) {
 		next_frame(cx, window);
 	}
 }
@@ -111,6 +112,88 @@ fn resting_at_the_left_edge_peeks_the_sidebar_and_leaving_puts_it_away() {
 	cx.update_window(window, |_, window, cx| window.click(ctl("head", "sidebar"), cx)).unwrap();
 	rest_pointer(&mut cx, window, point(px(1000.), px(500.)), 800);
 	assert!(sidebar_shown(&mut cx, window), "the key pressed on a peek did not keep the sidebar open");
+}
+
+/// A window on a space whose sidebar is shut, with a file of its linked folder.
+fn open_shut() -> (HeadlessAppContext, AnyWindowHandle) {
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open_in(size(px(1440.), px(900.)), move |_| with_a_linked_file(now), Place::Space { id: PROB.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	hide_sidebar(&mut cx, window);
+	(cx, window)
+}
+
+/// Rests the pointer at the window's left edge until the sidebar peeks.
+fn peek(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	rest_pointer(cx, window, point(px(2.), px(500.)), 600);
+	assert!(sidebar_shown(cx, window), "the pointer resting at the left edge did not peek the sidebar");
+}
+
+/// Opens the linked file's menu in the peeking sidebar and gives where its Rename row is drawn.
+fn open_file_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Point<Pixels> {
+	let row = drawn(cx, window, ctl("sidebar", &format!("file-{LINKED}"))).expect("the sidebar shows the linked file");
+	rest_pointer(cx, window, row.center(), 300);
+	let more = ctl("sidebar", &format!("more-{LINKED}"));
+	click_in_sight(cx, window, more);
+	for _ in 0..10 {
+		next_frame(cx, window);
+	}
+	drawn(cx, window, ctl("menu", &format!("file-rename-{LINKED}"))).expect("the file's menu has a Rename row").center()
+}
+
+/// Typing in the peeking sidebar with the pointer still on it keeps it.
+#[test]
+fn typing_in_the_peeking_sidebar_keeps_it() {
+	let (mut cx, window) = open_shut();
+	peek(&mut cx, window);
+	cx.update_window(window, |_, window, cx| {
+		window.click(ctl("sidebar", "find"), cx);
+		window.input("L", cx);
+	})
+	.unwrap();
+	for _ in 0..40 {
+		next_frame(&mut cx, window);
+	}
+	assert!(sidebar_shown(&mut cx, window), "the sidebar went while the learner typed in it");
+	assert!(drawn(&mut cx, window, ctl("sidebar", "find-clear")).is_some(), "the letter did not reach the Find field");
+}
+
+/// A file's menu lies over the peeking sidebar: the pointer on the menu, or anywhere while it is
+/// open, keeps the sidebar. Once the menu closes with the pointer away, the sidebar goes.
+#[test]
+fn a_files_open_menu_keeps_the_peeking_sidebar_until_it_closes() {
+	let (mut cx, window) = open_shut();
+	peek(&mut cx, window);
+	let rename = open_file_menu(&mut cx, window);
+	let menu = format!("file-menu:{LINKED}");
+	for at in [rename, point(px(1000.), px(500.))] {
+		rest_pointer(&mut cx, window, at, 800);
+		assert!(sidebar_shown(&mut cx, window) && cx.update(|cx| popup::is_open(&menu, cx)), "the sidebar went with its menu open, the pointer at {at:?}");
+	}
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	assert!(!cx.update(|cx| popup::is_open(&menu, cx)), "Esc did not close the file's menu");
+	for _ in 0..40 {
+		next_frame(&mut cx, window);
+	}
+	assert!(!sidebar_shown(&mut cx, window), "the sidebar stayed after its menu closed with the pointer away");
+}
+
+/// A name half changed goes with the peeking sidebar: the next peek shows the file's row again.
+#[test]
+fn a_rename_left_in_the_peeking_sidebar_ends_as_it_goes() {
+	let (mut cx, window) = open_shut();
+	peek(&mut cx, window);
+	open_file_menu(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.click(ctl("menu", &format!("file-rename-{LINKED}")), cx)).unwrap();
+	for _ in 0..40 {
+		next_frame(&mut cx, window);
+	}
+	assert!(drawn(&mut cx, window, ctl("sidebar", "rename-save")).is_some(), "Rename did not put the field in the peeking sidebar's row");
+	rest_pointer(&mut cx, window, point(px(1000.), px(500.)), 800);
+	assert!(!sidebar_shown(&mut cx, window), "the sidebar stayed after the pointer left it");
+	peek(&mut cx, window);
+	assert!(drawn(&mut cx, window, ctl("sidebar", "rename-save")).is_none(), "the next peek still shows the rename field");
+	assert!(drawn(&mut cx, window, ctl("sidebar", &format!("file-{LINKED}"))).is_some(), "the next peek does not show the file's row");
 }
 
 /// Every chat and file row is one line, whatever its name's length.

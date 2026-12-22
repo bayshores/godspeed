@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gs_base::config::{is_absolute, resolve};
+use gs_base::encoding::looks_binary;
 use gs_base::{fsx, num, posix, text};
 use gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS;
 use gs_json::Json;
@@ -153,12 +154,12 @@ pub(crate) fn join_with_notices(mut lines: Vec<String>, mut notices: Vec<String>
 	if lines.is_empty() { suffix.trim_start().to_owned() } else { format!("{}{suffix}", lines.join("\n")) }
 }
 
-/// True if the first 8 KB hold a NUL byte (a binary file). Err is Node's message.
+/// Whether the first 8 KB look like a binary file. Err is Node's message.
 pub(crate) fn is_binary_file(file: &Path) -> Result<bool, String> {
 	let open = std::fs::File::open(file).map_err(|e| fsx::node_error_message(&e, "open", file))?;
 	let mut head = Vec::new();
 	open.take(8192).read_to_end(&mut head).map_err(|e| read_error(&e, file))?;
-	Ok(head.contains(&0))
+	Ok(looks_binary(&head))
 }
 
 /// A failed read of an open file: Node words it without the path.

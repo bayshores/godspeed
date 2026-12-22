@@ -148,16 +148,36 @@ fn collapse_newlines(body: &str) -> String {
 	out
 }
 
+/// `raw` with a backslash before each price's dollar that has another dollar after it, in `raw` or
+/// in `rest`. The Markdown parser pairs any two dollars, so it would draw the words between two
+/// prices as math.
+fn escape_prices(raw: &str, rest: &str) -> String {
+	let mut out = String::with_capacity(raw.len() + 2);
+	for (at, c) in raw.char_indices() {
+		let after = &raw[at + c.len_utf8()..];
+		let price = c == '$' && !raw[..at].ends_with('$') && !escaped(raw, at) && after.starts_with(|c: char| c.is_ascii_digit());
+		if price && (after.contains('$') || rest.contains('$')) {
+			out.push('\\');
+		}
+		out.push(c);
+	}
+	out
+}
+
 /// Converts legacy `\(...\)` and `\[...\]` into dollar math, unglues multi-line `$$...$$` display
-/// blocks, protects `\$` in single-dollar math and spaces `<` before tag-like characters. Never
-/// touches code spans or fenced code blocks.
+/// blocks, protects `\$` in single-dollar math, keeps prices as words and spaces `<` before
+/// tag-like characters. Never touches code spans or fenced code blocks.
 pub(crate) fn transform_math_delimiters(source: &str) -> String {
 	let markdown = unglue_display_blocks(source);
 	let mut out = String::with_capacity(markdown.len());
 	let mut offset = 0;
 	for span in read_content_spans(&markdown) {
 		match span {
-			ContentSpan::Prose(raw) | ContentSpan::Code { raw, .. } => {
+			ContentSpan::Prose(raw) => {
+				offset += raw.len();
+				out.push_str(&escape_prices(&raw, &markdown[offset..]));
+			}
+			ContentSpan::Code { raw, .. } => {
 				offset += raw.len();
 				out.push_str(&raw);
 			}
@@ -444,6 +464,9 @@ pub(crate) fn repair_math_for_display(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+	use markdown::mdast::Node;
+
+	use super::super::spans::{markdown_math_options, parse_mdast};
 	use super::*;
 
 	#[test]
@@ -520,6 +543,28 @@ mod tests {
 		let glued = "watch:\n\n$$\\begin{aligned}\nT(3) &= T(2) + c\\\\\nT(1) &= K + c\n\\end{aligned}$$\n\nPlug back up.";
 		assert_eq!(transform_math_delimiters(glued), "watch:\n\n$$\n\\begin{aligned}\nT(3) &= T(2) + c\\\\\nT(1) &= K + c\n\\end{aligned}\n$$\n\nPlug back up.");
 		for unchanged in ["a $$x^2$$ b", "$$x^2$$", "$$\nx^2\n$$", "```\n$$a\nb$$\n```"] {
+			assert_eq!(transform_math_delimiters(unchanged), unchanged);
+		}
+	}
+
+	#[test]
+	fn two_prices_in_a_sentence_never_become_math() {
+		let drawn_math = |source: &str| {
+			let mut math = Vec::new();
+			let mut pending = vec![parse_mdast(&transform_math_delimiters(source), &markdown_math_options()).expect("the text parses")];
+			while let Some(node) = pending.pop() {
+				if let Node::InlineMath(found) = &node {
+					math.push(found.value.clone());
+				}
+				pending.extend(node.children().cloned().unwrap_or_default());
+			}
+			math
+		};
+		for prices in ["A coffee costs $4 and a muffin costs $3.", "$5-$10", "$4, then $3 and $2", r"$4 and \$3"] {
+			assert_eq!(drawn_math(prices), Vec::<String>::new(), "{prices}");
+		}
+		assert_eq!(drawn_math("It costs $4 and $x$ more, $2y$ in all"), ["2y", "x"]);
+		for unchanged in ["It costs $5.", "$2x$ and $x$", "`$4` and $x$"] {
 			assert_eq!(transform_math_delimiters(unchanged), unchanged);
 		}
 	}

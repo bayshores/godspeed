@@ -19,14 +19,17 @@ use crate::pages::{Place, SpacePage};
 use crate::records::files_ops::{copy_paths_into_space, drop_into_space, link_first_folder_now};
 use crate::view_state::{OpenRightFile, RightTab};
 
-/// The native picker task owned by `Frame`.
+/// The native picker task owned by `Frame`, and the picks and drops still at work.
 pub(super) struct OneWindowTasks {
 	picker: Task<()>,
+	/// The space of each pick or drop still at work: its files are not in the space's record yet, so
+	/// a new space looks left as it was made until then.
+	pub(super) filling: Vec<SharedString>,
 }
 
 impl Default for OneWindowTasks {
 	fn default() -> Self {
-		Self { picker: Task::ready(()) }
+		Self { picker: Task::ready(()), filling: Vec::new() }
 	}
 }
 
@@ -104,6 +107,25 @@ impl Frame {
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
 		cx.notify();
+	}
+
+	/// Closes the file open in the space on show once it has left the space, as one moved to the
+	/// Trash has. The space's own record is asked too: a file just added can be open before the feed
+	/// lists it.
+	pub(super) fn close_gone_file(&mut self, cx: &mut Context<Self>) {
+		let Some(space) = self.shown_space(cx) else { return };
+		let Some(file_id) = self.view_state.state().open_right_file(&space).map(|open| open.file_id.clone()) else { return };
+		let Some(progress) = self.feed.read(cx).data().progress.get(&space).and_then(|read| read.ready()) else { return };
+		if progress.space_files.iter().any(|file| file.id == file_id) {
+			return;
+		}
+		let in_record = self.app.as_ref().is_some_and(|app| {
+			let record = app.stores.spaces.get_space(&space);
+			record.is_none_or(|record| record["files"].items().iter().any(|file| file["id"].as_str() == Some(&*file_id)))
+		});
+		if !in_record {
+			self.close_right_file(space, self.lesson_plan_active.2, cx);
+		}
 	}
 
 	/// Switches the active right-column mode (`Plan`, `File`, or `Deadlines`) for `workspace_key`.
@@ -250,10 +272,12 @@ impl Frame {
 	}
 
 	/// Runs a pick's or a drop's work on `space_id` and puts what it refused in a notice. Each runs
-	/// to its end, so a newer drop never drops an older one's notice.
+	/// to its end, so a newer drop never drops an older one's notice. A new space the learner left
+	/// meanwhile is kept for it, and removed here when nothing came in.
 	fn run_on_space(&mut self, label: &'static str, space_id: SharedString, work: impl FnOnce(&Arc<gs_services::App>, &str) -> Result<(), String> + Send + 'static, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let space = space_id.to_string();
+		self.one_window.filling.push(space_id.clone());
 		bridge::read(
 			cx,
 			label,
@@ -263,8 +287,79 @@ impl Frame {
 					eprintln!("[frame] {label} on space {space_id}: {why}");
 					frame.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, undo: None }, cx);
 				}
+				let filling = &mut frame.one_window.filling;
+				if let Some(at) = filling.iter().position(|id| *id == space_id) {
+					filling.swap_remove(at);
+				}
+				frame.drop_untouched_spaces(cx);
 			},
 		)
 		.detach();
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use std::sync::mpsc::channel;
+
+	use gpui_kit::{AppContext as _, px, size};
+	use gs_json::json;
+	use gs_services::spaces::{add_copied_file, add_new_space, drop_untouched_spaces};
+
+	use super::*;
+	use crate::frame::day_clock::tests::until;
+	use crate::headless;
+	use crate::records::feed::tests::scratch_app;
+
+	/// A new space the learner leaves while a file is on its way into it stays with the file, and
+	/// goes when the file was refused.
+	#[test]
+	fn a_new_space_left_early_waits_for_its_file() {
+		for refused in [false, true] {
+			let (_scratch, app) = scratch_app();
+			let id_of = |space: gs_json::Json| SharedString::from(space["id"].str_or_empty().to_owned());
+			let named = id_of(app.stores.spaces.create_space(&json!({ "name": "Wave Optics" })).unwrap());
+			let (filling, left) = (id_of(add_new_space(&app).unwrap()), id_of(add_new_space(&app).unwrap()));
+			let there = |id: &str| app.stores.spaces.get_space(id).is_some();
+			let page = |id: &SharedString| Place::Space { id: id.clone(), page: SpacePage::Progress };
+			let mut cx = headless::context();
+			cx.allow_parking();
+			let (_window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| {
+				cx.new(|cx| {
+					let mut frame = Frame::new(app.clone(), window, cx);
+					frame.open_at(page(&filling), cx);
+					frame
+				})
+			});
+			until(&mut cx, "the spaces", |cx| frame.read(cx).feed.read(cx).data().spaces.ready().is_some());
+
+			let (arrive, arrived) = channel::<()>();
+			let work = move |app: &Arc<gs_services::App>, space: &str| {
+				arrived.recv().map_err(|err| err.to_string())?;
+				if refused {
+					return Err("That file is too large.".to_owned());
+				}
+				add_copied_file(app, space, "notes.md", b"# Waves\n").map(drop).map_err(|failure| failure.error)
+			};
+			cx.update(|cx| {
+				frame.update(cx, |frame, cx| {
+					frame.run_on_space("test-add", filling.clone(), work, cx);
+					frame.go(page(&named), cx);
+				});
+			});
+			until(&mut cx, "the other new space to go", |_| !there(&left));
+			// One removal runs at a time: once this one has, the window's is over.
+			drop_untouched_spaces(&app, &[filling.to_string()]).unwrap();
+			assert!(there(&filling), "the space went before its file was in");
+
+			arrive.send(()).unwrap();
+			if refused {
+				until(&mut cx, "the space nothing came into to go", |_| !there(&filling));
+			} else {
+				until(&mut cx, "the file's work to end", |cx| frame.read(cx).one_window.filling.is_empty());
+				assert_eq!(drop_untouched_spaces(&app, &[]).unwrap(), Vec::<String>::new());
+				assert_eq!(app.stores.spaces.get_space(&filling).unwrap()["files"].items().len(), 1, "the file was lost");
+			}
+		}
 	}
 }

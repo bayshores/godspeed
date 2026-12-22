@@ -15,7 +15,8 @@ use crate::records::feed::Snapshot;
 use crate::records::lesson::KeptItem;
 use crate::records::spaces::SpaceRef;
 use crate::view_state::{LessonDraft, QuestionDraft};
-use crate::writing::{BoxEvent, MathBand, WritingBox};
+use crate::writing::attachments::DraftAttachment;
+use crate::writing::{BoxEvent, MathBand, WritingBox, put_words};
 
 /// The composer, card-owned written input, math preview band, and code editor wired to `LessonPage`.
 pub(super) struct LessonEditors {
@@ -133,10 +134,10 @@ impl LessonPage {
 	}
 
 	/// Puts any scheduled words into `self.written_input` inside render, where a `Window` is
-	/// available. `set_value` reports no change, so the math band is told here.
+	/// available. `put_words` reports no change, so the math band is told here.
 	pub(crate) fn flush_pending_written(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if let Some(text) = self.written_pending.take() {
-			self.written_input.update(cx, |input, cx| input.set_value(text, window, cx));
+			put_words(&self.written_input, text, window, cx);
 			self.written_math.update(cx, MathBand::redraw_now);
 		}
 	}
@@ -150,6 +151,27 @@ impl LessonPage {
 		{
 			self.writing.update(cx, |box_, cx| box_.set_text(draft.composer, cx));
 		}
+	}
+
+	/// Keeps the box's files in memory for the chat the page is about to leave.
+	pub(super) fn set_files_aside(&mut self, cx: &mut Context<Self>) {
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		let files = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
+		if !files.is_empty() {
+			self.waiting_files.insert(chat_id, files);
+		}
+	}
+
+	/// Puts back the files `chat_id`'s box held when the learner left it.
+	pub(super) fn restore_files(&mut self, chat_id: &SharedString, cx: &mut Context<Self>) {
+		if let Some(files) = self.waiting_files.remove(chat_id) {
+			self.writing.update(cx, |box_, cx| box_.restore_drafts(files, cx));
+		}
+	}
+
+	/// Drops the files that waited in the boxes of the deleted chats `chat_ids`.
+	pub(crate) fn drop_files(&mut self, chat_ids: &[String]) {
+		self.waiting_files.retain(|id, _| !chat_ids.iter().any(|gone| **gone == **id));
 	}
 
 	/// Restores saved question picks, confidence, written answer, or code for `asking` when a draft exists.
@@ -200,6 +222,38 @@ impl LessonPage {
 				frame.update(cx, |frame, _| frame.save_lesson_draft(id, draft));
 			});
 		}
+	}
+
+	/// A send of `chat_id` was refused after the learner left it. A notice says why, and the files
+	/// and the words wait in that chat's box, the words unless newer ones are there.
+	pub(super) fn keep_refused(&mut self, chat_id: &SharedString, words: Option<String>, files: Vec<DraftAttachment>, why: String, cx: &mut Context<Self>) {
+		if self.chat_id.as_ref() == Some(chat_id) {
+			self.writing.update(cx, |box_, cx| box_.restore_drafts(files, cx));
+		} else if !files.is_empty() {
+			let waiting = self.waiting_files.entry(chat_id.clone()).or_default();
+			let newer = std::mem::replace(waiting, files);
+			waiting.extend(newer);
+		}
+		if let Some(words) = words {
+			if self.chat_id.as_ref() == Some(chat_id) {
+				if self.writing.read(cx).text(cx).trim().is_empty() {
+					self.writing.update(cx, |box_, cx| box_.set_text(words, cx));
+					self.persist_draft(cx);
+				}
+			} else if let Some(frame) = self.frame.upgrade() {
+				let id = chat_id.to_string();
+				cx.defer(move |cx| {
+					frame.update(cx, |frame, _| {
+						let mut draft = frame.lesson_draft(&id).unwrap_or_default();
+						if draft.composer.trim().is_empty() {
+							draft.composer = words;
+							frame.save_lesson_draft(id, draft);
+						}
+					});
+				});
+			}
+		}
+		self.push_notice(why, true, cx);
 	}
 
 	/// Drops the saved question draft for `call_id` once answered and saves the updated draft.

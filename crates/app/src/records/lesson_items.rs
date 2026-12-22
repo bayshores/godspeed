@@ -12,7 +12,7 @@ use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
 use gs_core::session::teacher_steps::StepNames;
-use gs_core::session::tool_activity::{ToolCategory, format_tool_call, format_tool_output, show_tool_inline};
+use gs_core::session::tool_activity::{ToolCategory, failed_label, format_tool_call, format_tool_output, show_tool_inline};
 use gs_json::{Json, Obj};
 
 use super::JsonExt as _;
@@ -30,6 +30,8 @@ pub(crate) struct AnsweredRecord {
 	pub(crate) question: SharedString,
 	pub(crate) options: Vec<SharedString>,
 	pub(crate) is_choice: bool,
+	/// The learner answered in the code box.
+	pub(crate) is_code: bool,
 	pub(crate) given_text: Option<SharedString>,
 	pub(crate) dont_know: bool,
 	pub(crate) verdict: Option<Verdict>,
@@ -129,12 +131,13 @@ struct ToolCallSpec<'a> {
 fn build_tool_item(spec: ToolCallSpec<'_>, space_id: Option<&str>, names: &dyn StepNames) -> ToolCallItem {
 	let copy = format_tool_call(spec.tool_name, spec.args, spec.is_own, space_id, names);
 	let (output_preview, output_trimmed) = format_tool_output(spec.output);
+	let settled = if spec.is_error { failed_label(&copy.running, copy.category, output_preview.as_deref()) } else { copy.settled };
 	ToolCallItem {
 		call_id: SharedString::from(spec.call_id.to_owned()),
 		tool_name: SharedString::from(spec.tool_name.to_owned()),
 		category: copy.category,
 		running_label: SharedString::from(copy.running),
-		settled_label: SharedString::from(copy.settled),
+		settled_label: SharedString::from(settled),
 		running: false,
 		is_error: spec.is_error,
 		input_preview: copy.input_preview.map(SharedString::from),
@@ -296,6 +299,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 	let question = args["question"].shared();
 	let (choices, _, right) = choice_options_descriptions_and_right(args, None);
 	let is_choice = matches!(tool_name, "quiz" | "probe") || (tool_name == "ask_user_question" && !choices.is_empty());
+	let is_code = tool_name == "write_code";
 	let options: Vec<SharedString> = choices.iter().map(|c| c.label.clone()).collect();
 	if details["dismissed"].truthy() {
 		return AnsweredRecord {
@@ -303,6 +307,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 			question,
 			options,
 			is_choice,
+			is_code,
 			given_text: None,
 			dont_know: false,
 			verdict: Some(Verdict::Skipped),
@@ -313,15 +318,11 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 	let dont_know = details["dontKnow"].truthy();
 	let given_text = if dont_know {
 		None
-	} else if let Some(answers) = details["answers"].as_arr().filter(|a| !a.is_empty()) {
-		let joined = answers.iter().filter_map(|a| a["label"].as_str()).collect::<Vec<_>>().join(", ");
-		(!joined.is_empty()).then(|| SharedString::from(joined))
-	} else if let Some(code) = details["code"].as_str().filter(|c| !c.trim().is_empty()) {
-		Some(SharedString::from(code.to_owned()))
-	} else if let Some(other) = details["other"].as_str().filter(|t| !t.trim().is_empty()) {
-		Some(SharedString::from(other.to_owned()))
 	} else {
-		details["text"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
+		// The learner's own words can come with a pick, so both show.
+		let labels = details["answers"].items().iter().filter_map(|a| a["label"].as_str());
+		let chosen = labels.chain(details["other"].as_str()).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join(", ");
+		[Some(chosen.as_str()), details["code"].as_str(), details["text"].as_str()].into_iter().flatten().find(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
 	let verdict = if dont_know {
 		Some(Verdict::DidntKnow)
@@ -334,11 +335,12 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 		args["correctAnswer"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
 	let thinking = details["thinking"].trimmed_shared().or_else(|| details["note"].trimmed_shared());
-	AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, given_text, dont_know, verdict, right_text, thinking }
+	AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, is_code, given_text, dont_know, verdict, right_text, thinking }
 }
 
 #[cfg(test)]
 mod tests {
+	use gs_core::session::tool_activity::NoStepNames;
 	use gs_json::json;
 
 	use super::*;
@@ -435,6 +437,16 @@ mod tests {
 	}
 
 	#[test]
+	fn words_typed_beside_a_pick_show_with_it() {
+		let args = json!({ "question": "When do you study?", "options": [{ "label": "Mornings", "value": "am" }, { "label": "Evenings", "value": "pm" }] });
+		let given = |details: Json| project_answered("a1", "ask_user_question", &args, &details, None).given_text;
+		let picked = json!([{ "index": 1, "label": "Mornings", "value": "am" }]);
+		assert_eq!(given(json!({ "answers": picked.clone(), "other": "only on weekdays" })).as_deref(), Some("Mornings, only on weekdays"));
+		assert_eq!(given(json!({ "answers": picked })).as_deref(), Some("Mornings"));
+		assert_eq!(given(json!({ "answers": [], "other": "At noon" })).as_deref(), Some("At noon"));
+	}
+
+	#[test]
 	fn dismissed_question_projects_as_skipped_card() {
 		let chat = json!({
 			"id": "chat_skip",
@@ -511,6 +523,18 @@ mod tests {
 		assert!(second.items[0].input_is_code);
 		assert_eq!(second.items[1].tool_name.as_ref(), "plan_init");
 		assert!(second.items[1].is_error);
+		assert_eq!(second.items[1].settled_label.as_ref(), "Couldn't make a plan");
+	}
+
+	#[test]
+	fn a_failed_or_stopped_own_tool_does_not_read_as_done() {
+		let settled = |tool: &str, input: Json, output: &str| {
+			let output = Json::from(output);
+			let spec = ToolCallSpec { call_id: "b1", tool_name: tool, args: &input, output: &output, is_own: true, is_error: true };
+			build_tool_item(spec, None, &NoStepNames).settled_label
+		};
+		assert_eq!(settled("Bash", json!({ "command": "cargo test" }), "exit code 101").as_ref(), "The command failed");
+		assert_eq!(settled("Edit", json!({ "file_path": "a.rs" }), "Stopped").as_ref(), "Stopped changing files");
 	}
 
 	#[test]

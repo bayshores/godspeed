@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::Focusable as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{px, size};
+use gpui_kit::{HeadlessAppContext, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
@@ -157,6 +157,8 @@ fn rapid_chat_switch_preserves_written_question_draft_synchronously() {
 	settle(&mut cx, window);
 	let restored = cx.update(|cx| lesson.read(cx).written_text(cx));
 	assert_eq!(restored, "Bayes posterior draft", "returning to Chat A must restore its saved written draft");
+	let caret = cx.update(|cx| lesson.read(cx).written_input.read(cx).selected_range());
+	assert_eq!(caret, restored.len()..restored.len(), "the restored written draft must have the caret after its last letter");
 }
 
 /// A chat opened in place of one whose desk is up starts at rest: on no frame does that desk fold
@@ -244,6 +246,23 @@ fn new_chat_button_and_cmd_n_focus_overview_composer() {
 		})
 		.unwrap();
 	assert!(focused_cmd_n, "Cmd+N must leave focus inside the overview composer");
+}
+
+#[test]
+fn a_draft_a_new_chat_brings_back_is_typed_on_at_its_end() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_space_chat(1440., 900., now, None);
+	let new_chat = |cx: &mut HeadlessAppContext, words: &str| {
+		cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.go_new_chat(PROB.into(), false, window, cx))).unwrap();
+		settle(cx, window);
+		cx.update_window(window, |_, window, cx| window.input(words, cx)).unwrap();
+		settle(cx, window);
+	};
+	new_chat(&mut cx, "Explain");
+	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Graph, cx)));
+	settle(&mut cx, window);
+	new_chat(&mut cx, " recursion");
+	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).typed(cx)), "Explain recursion");
 }
 
 #[test]

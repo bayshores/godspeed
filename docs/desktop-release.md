@@ -14,6 +14,7 @@ Releases ship the gpui app (`crates/app`, binary `godspeed-app`). Installs of th
 
 - Each OS and each Mac chip builds its own app. Nothing is cross-built.
 - The app's updater (`crates/app/src/updater`) reads the same feed and trusts the same key as the Tauri app, so a Tauri install updates into the gpui app and on from there.
+- A Mac app opened straight from its disk image, or from the read-only copy macOS makes of a downloaded app that was never moved (App Translocation), cannot be replaced. It downloads no update, and Settings says "Move godspeed to your Applications folder to get updates."
 - Windows code signing is off on purpose. SmartScreen may warn about an unknown publisher on first install.
 - Linux builds run in an Ubuntu 22.04 container so the app runs on Ubuntu 22.04 and Debian 12. The Linux packager fails if `godspeed`, `claude-helper`, `libpdfium.so` or `libonnxruntime.so` needs glibc newer than 2.35 or libstdc++ newer than GLIBCXX 3.4.30.
 - The app links WebKitGTK 4.1, GTK 3, ALSA and xkbcommon-x11, and opens the Vulkan loader. The `.deb` lists them under `Depends` (`DEB_DEPENDS` in `scripts/gpui-package-common.mjs`), so apt installs them. The AppImage carries WebKitGTK, GTK and their libraries itself, built with the same linuxdeploy, gtk plugin and AppRun the Tauri app's was, so it also starts on a 22.04 that has only WebKitGTK 4.0.
@@ -41,6 +42,8 @@ CI builds, tests and self-tests both systems, and starts the installed packages 
 - dropping a real folder on onboarding
 - the Linux menu, print and its portal
 - a lone Alt, window keys and snap layouts, and the Edit menu on Windows
+- the name and icon on a deadline reminder on Windows
+- links, files, recordings and Python problems from the AppImage on a Linux newer than Ubuntu 22.04
 - the teacher sending a real message on Windows or Linux
 - the symlink fallback on a Windows account without Developer Mode, and hard links across drives
 
@@ -65,7 +68,7 @@ The packagers:
 | Packager | Does |
 |---|---|
 | `gpui-package-mac.mjs` | Builds `godspeed.app` (executable `godspeed`, bundle id `com.bayshores.godspeed`, `LSMinimumSystemVersion` 14.0, pdfium in `Contents/Frameworks`). With `APPLE_SIGNING_IDENTITY` it signs the library and the app with the hardened runtime, checks the Electron requirement, sends the app to Apple's notary service (`xcrun notarytool submit --wait`, with `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`) and staples the ticket. Only then does it make the `.app.tar.gz` (with `COPYFILE_DISABLE=1` and `--no-mac-metadata`, since both updaters unpack every entry into the bundle and a `._` file would break its signature), the hand-over zip and the DMG, and signs the DMG. Without an identity the app gets an ad-hoc signature and nothing is notarized. |
-| `gpui-package-win.mjs` | Stages `godspeed.exe`, `models/`, `agent/claude-helper.exe`, `pdfium.dll` and `icon.ico`, downloads Microsoft's WebView2 bootstrapper (its Authenticode signature must be Microsoft's) and runs `makensis` on `renderNsisScript`'s installer. |
+| `gpui-package-win.mjs` | Stages `godspeed.exe`, `models/`, `agent/claude-helper.exe`, `pdfium.dll` and `icon.ico`, downloads Microsoft's WebView2 bootstrapper (its Authenticode signature must be Microsoft's) and runs `makensis` on `renderNsisScript`'s installer. The installer also registers the app's id (`com.bayshores.godspeed`) with its name and icon, which Windows shows on a deadline reminder. A build started without the installer has no such entry, so Windows may show no reminder from it. |
 | `gpui-package-linux.mjs` | Builds an AppDir (`usr/bin/godspeed`, `usr/lib/godspeed/`), checks the glibc floor, builds the `.deb` with `dpkg-deb`, then the AppImage with linuxdeploy and its gtk plugin, which copy in WebKitGTK and every library it needs. |
 
 The checks job runs beside it on each OS, on its own runner, because its builds are debug builds:

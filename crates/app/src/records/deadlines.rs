@@ -93,6 +93,11 @@ impl Deadlines {
 		}
 	}
 
+	/// The deadline `id`, open or ticked done today.
+	pub(super) fn find(&self, id: &str) -> Option<&Deadline> {
+		self.open.iter().chain(&self.done_today).find(|deadline| deadline.id == id)
+	}
+
 	/// Attaches the overdue deadline ids the learner already answered "Not yet" to.
 	pub(crate) fn with_overdue_asked(mut self, asked: Vec<String>) -> Deadlines {
 		self.overdue_asked = asked.into_iter().map(SharedString::from).collect();

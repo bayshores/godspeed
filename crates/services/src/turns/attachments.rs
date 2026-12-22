@@ -8,7 +8,7 @@ use gs_base::base64;
 use gs_base::config::resolve;
 use gs_base::hash::sha256_hex;
 use gs_core::messages::attachments::{ChatAttachment, PdfReader, is_pdf_type, pdf_file_name, pdf_note, pdf_note_of};
-use gs_core::messages::input_events::ChatInputError;
+use gs_core::messages::input_events::{ChatInput, ChatInputError, TurnInput};
 use gs_json::{Json, json};
 
 use crate::App;
@@ -35,6 +35,14 @@ pub fn store_attachments(attachments: &[ChatAttachment], reader: PdfReader, save
 		parts.push(part);
 	}
 	Ok(parts)
+}
+
+/// The files the learner sent with `input`.
+pub(super) fn input_files(input: &TurnInput) -> Option<&[ChatAttachment]> {
+	match input {
+		TurnInput::Chat(ChatInput::Text { attachments, .. } | ChatInput::Answer { attachments, .. } | ChatInput::Side { attachments, .. }) => attachments.as_deref(),
+		_ => None,
+	}
 }
 
 fn pdf_part(name: &str, bytes: &[u8], reader: PdfReader, save_pdf: &mut SavePdf) -> Result<Json, AttachmentError> {

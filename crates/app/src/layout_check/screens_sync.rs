@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Keystroke, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, Keystroke, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
@@ -14,7 +14,7 @@ use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncSta
 use gs_json::json;
 
 use super::rules::{self, Found};
-use super::{HEIGHT, click_and_settle, frames_asked_at_rest, open_in, settle, views};
+use super::{HEIGHT, click_and_settle, frames_asked_at_rest, open_in, settle, ticked, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -104,10 +104,10 @@ pub(super) fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
 }
 
 fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
-	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let (found, silent, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), rules::silent_ticks(&window.elements()), window.viewport_size())).unwrap();
 	let part = rules::within(found, region);
 	assert!(!part.is_empty(), "{label}: region {region} not drawn");
-	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
+	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), silent].concat();
 	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 }
 
@@ -130,6 +130,7 @@ pub(super) fn global_file_sync_home_and_dialog_pass_at_all_widths_and_themes() {
 	LazyLock::force(&RUNTIME);
 	check_no_sync_word_in_the_bar();
 	check_sync_dialog_widths_themes_and_selection();
+	check_unread_files_say_why();
 	check_live_sync_service_round_trip();
 }
 
@@ -203,14 +204,22 @@ fn check_sync_dialog_widths_themes_and_selection() {
 	settle(&mut cx, window);
 	check_overlay(&mut cx, window, "reg:dialog:sync-files", "Sync dialog opened from Space menu");
 
+	// The space's box has no words in it, so it says which files it ticks.
+	let (space_box, file_box) = (ctl("sync-dialog", "space-cb-spc_cse29"), ctl("sync-dialog", "file-cb-spc_cse29-f_lec8"));
+	let space_box_name = cx.update_window(window, |_, window, _| window.find(space_box.clone()).label().map(str::to_owned)).unwrap();
+	assert_eq!(space_box_name.as_deref(), Some("All files in CSE 29"));
+	assert_eq!((ticked(&mut cx, window, space_box.clone()), ticked(&mut cx, window, file_box.clone())), (Some(true), Some(true)), "every file starts ticked");
+
 	// Uncheck one file (partial), advance mid-transition to exercise checkbox/row tone animation,
 	// settle to 0 frames at rest, then toggle whole space on/off/on.
-	cx.update_window(window, |_, window, cx| window.click(ctl("sync-dialog", "file-cb-spc_cse29-f_lec8"), cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.click(file_box.clone(), cx)).unwrap();
 	cx.background_executor.advance_clock(Duration::from_millis(40));
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "checkbox toggle asks frames at rest after settling");
-	click_and_settle(&mut cx, window, ctl("sync-dialog", "space-cb-spc_cse29"));
+	assert_eq!((ticked(&mut cx, window, space_box.clone()), ticked(&mut cx, window, file_box.clone())), (Some(false), Some(false)), "with one file left out, neither its box nor the space's says ticked");
+	click_and_settle(&mut cx, window, space_box.clone());
+	assert_eq!((ticked(&mut cx, window, space_box), ticked(&mut cx, window, file_box)), (Some(true), Some(true)), "the space's box ticks every file");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sync-dialog", "keep-searchable")).is_some()).unwrap());
 	click_and_settle(&mut cx, window, ctl("sync-dialog", "space-cb-spc_cse29"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sync-dialog", "keep-searchable")).is_none()).unwrap());
@@ -221,6 +230,37 @@ fn check_sync_dialog_widths_themes_and_selection() {
 	// Clicking Sync selected on a fixed frame closes the dialog cleanly.
 	click_and_settle(&mut cx, window, ctl("sync-dialog", "sync-selected"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:sync-files")).is_none()).unwrap());
+}
+
+/// A file that could not be read says why under its name at every width, so the learner knows what to
+/// do before a retry. A read that timed out says so in its tag and has no second line.
+fn check_unread_files_say_why() {
+	let now = clock::now_ms();
+	let unread = |id: &str, name: &str, error: &str| SyncFileItem {
+		file_id: id.into(),
+		name: name.into(),
+		kind: SyncItemKind::FailedRead,
+		error: Some(error.into()),
+		estimated_tokens: 0,
+		size_label: String::new(),
+	};
+	for width in [720., 1100., 1440.] {
+		let mut overview = mixed_sync_overview();
+		overview[0].items.extend([
+			unread("f_locked", "midterm-solutions.pdf", "This file is password-protected. Save a copy without a password."),
+			unread("f_talk", "lecture-09-recording.mp3", "Recordings need whisper.cpp and ffmpeg. Install both so that `whisper-cli` and `ffmpeg` are on your PATH, restart godspeed, then retry the file."),
+		]);
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+		seed_overview(&mut cx, window, &frame, overview);
+		open_sync_from_space_menu(&mut cx, window, "spc_prob");
+		settle(&mut cx, window);
+		check_overlay(&mut cx, window, "reg:dialog:sync-files", &format!("Sync files dialog with unread files at {width}"));
+		let drawn = |cx: &mut HeadlessAppContext, name: &'static str| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(name.into())).is_some()).unwrap();
+		for why in ["cut:sync-dialog:why-f_locked", "cut:sync-dialog:why-f_talk"] {
+			assert!(drawn(&mut cx, why), "{why} is not drawn at {width}");
+		}
+		assert!(!drawn(&mut cx, "cut:sync-dialog:why-f_mid"), "a timed-out read says so twice at {width}");
+	}
 }
 
 struct LiveEnv {

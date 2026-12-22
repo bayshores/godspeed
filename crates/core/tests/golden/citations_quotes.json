@@ -215,12 +215,31 @@
 		"name": "marks read: a quote opening math",
 		"output": {
 			"args": {
-				"text": "[[f_1a2b3c4d5e6f:7 \"costs $5 and $6\"]] after"
+				"text": "[[f_1a2b3c4d5e6f:7 \"adds $x$ and one\"]] after"
 			},
 			"result": {
 				"marks": [],
-				"swapped": "[[f_1a2b3c4d5e6f:7 \"costs $5 and $6\"]] after",
-				"words": "[[f_1a2b3c4d5e6f:7 \"costs $5 and $6\"]] after"
+				"swapped": "[[f_1a2b3c4d5e6f:7 \"adds $x$ and one\"]] after",
+				"words": "[[f_1a2b3c4d5e6f:7 \"adds $x$ and one\"]] after"
+			}
+		}
+	},
+	{
+		"name": "marks read: a quote with two prices",
+		"output": {
+			"args": {
+				"text": "[[f_1a2b3c4d5e6f:7 \"costs $5 and $6\"]] after"
+			},
+			"result": {
+				"marks": [
+					{
+						"kind": "passage",
+						"passageId": "f_1a2b3c4d5e6f:7",
+						"quote": "costs $5 and $6"
+					}
+				],
+				"swapped": "<1> after",
+				"words": " after"
 			}
 		}
 	},

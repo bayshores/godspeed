@@ -368,7 +368,7 @@ impl Terminal {
 	/// as the window puts the words back in its writing box. When the chat saved the words before
 	/// its reply failed to start, Enter asks for the reply instead.
 	async fn not_sent(&mut self, chat_id: &str, not_sent: &NotSent, line: HeldLine) -> Result<(), String> {
-		let why = if not_sent.outcome == TurnStartOutcome::NotStarted {
+		let why = if not_sent.saved() {
 			let what = match line.kind() {
 				LineKind::Message => "message",
 				LineKind::Answer => "answer",

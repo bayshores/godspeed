@@ -377,7 +377,7 @@ mod tests {
 		*app.plugins.list_file.lock() = Some(file);
 		// Nothing read yet, so even a listed id isn't found, and nothing is fetched.
 		assert_eq!(install_from_list(&app, "memes").await, not_listed);
-		listed_plugins(&app).await;
+		listed_plugins(&app).await.unwrap();
 		assert_eq!(install_from_list(&app, "other").await, not_listed);
 	}
 

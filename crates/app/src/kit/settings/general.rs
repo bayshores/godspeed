@@ -298,10 +298,10 @@ fn folders_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, cx: &App)
 fn updates_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, update: Option<&UpdateSnapshot>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let p_notes = page.clone();
 	let notes_btn = keys::quiet(PAGE, "release-notes", "Release notes", cx)
-		.px(px(0.))
 		.on_click(move |_, window, cx| p_notes.update(cx, |p, cx| p.open_release_notes(window, cx)));
 	let p_bug = page.clone();
 	let bug_btn = keys::plain(PAGE, "report-bug", "Report a bug", cx)
+		.snug()
 		.on_click(move |_, _, cx| p_bug.update(cx, SettingsPage::report_bug));
 
 	let update_state = update.map(|u| u.status);
@@ -314,13 +314,13 @@ fn updates_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, update: O
 			.on_click(move |_, window, cx| p_restart.update(cx, |p, cx| p.restart_to_update(window, cx)))
 			.into_any_element()
 	} else {
-		let busy_or_disabled = matches!(update_state, Some(UpdateStatus::Checking | UpdateStatus::Downloading | UpdateStatus::Disabled));
+		let busy_or_disabled = matches!(update_state, Some(UpdateStatus::Checking | UpdateStatus::Downloading | UpdateStatus::Disabled | UpdateStatus::MustMove));
 		let label = match update_state {
 			Some(UpdateStatus::Checking) => "Checking…",
 			Some(UpdateStatus::Downloading) => "Downloading…",
 			_ => "Check for updates",
 		};
-		let mut btn = keys::plain(PAGE, "update-check", label, cx);
+		let mut btn = keys::plain(PAGE, "update-check", label, cx).snug();
 		if busy_or_disabled {
 			btn = btn.disabled(true);
 		} else {

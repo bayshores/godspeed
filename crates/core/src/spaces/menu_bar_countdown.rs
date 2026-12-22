@@ -2,25 +2,27 @@
 //! not yet due, and a menu row for each of the next few. The shell only draws them.
 
 use gs_base::text::one_line;
-use gs_base::time::{DAY_MS, HOUR_MS, MINUTE_MS};
+use gs_base::time::{HOUR_MS, MINUTE_MS};
 use gs_json::Json;
 
 use crate::contracts::space::{due_at, is_upcoming};
 use crate::spaces::today_note::{due_sentence, local_day};
-use crate::study::progress::days_between;
+use crate::study::progress::{days_between, days_to_write};
 
 /// Rows the menu shows.
 const ROWS: usize = 5;
 /// A deadline's name is cut to this many characters.
 const NAME_MAX: usize = 40;
 
-/// "3d" from 24 hours left on (calendar days, as the deadline's page counts them), "5h" from an
-/// hour on, else "45m". None without a deadline to count to. `deadlines` come soonest first.
+/// "3d" from 24 hours left on (calendar days, as the deadline's page counts them, unless it is due
+/// this same day), "5h" from an hour on, else "45m". None without a deadline to count to.
+/// `deadlines` come soonest first.
 pub fn countdown_title(deadlines: &[Json], now_ms: i64) -> Option<String> {
 	let deadline = deadlines.iter().find(|d| is_upcoming(d, now_ms))?;
 	let left = due_at(deadline)? - now_ms;
-	Some(if left >= DAY_MS {
-		format!("{}d", days_between(&local_day(now_ms), deadline["date"].str_or_empty()))
+	let days = days_between(&local_day(now_ms), deadline["date"].str_or_empty());
+	Some(if let Some(days) = days_to_write(left, days) {
+		format!("{days}d")
 	} else if left >= HOUR_MS {
 		format!("{}h", left / HOUR_MS)
 	} else {
@@ -46,7 +48,7 @@ pub fn countdown_rows(deadlines: &[Json], now_ms: i64) -> Vec<(String, String)> 
 
 #[cfg(test)]
 mod tests {
-	use gs_base::time;
+	use gs_base::time::{self, DAY_MS};
 	use gs_json::json;
 
 	use super::*;

@@ -104,10 +104,10 @@ pub(crate) fn lesson_sheet_more(lesson: &Entity<LessonPage>, window: &mut Window
 }
 
 pub(crate) fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
-	let (waiting_question, has_open_problem, unsorted, can_end_plan) = {
+	let (waiting_question, has_open_problem, unsorted, can_end_plan, stays) = {
 		let state = lesson.read(cx);
 		let can_end = !state.unsorted() && state.plan_running && !state.plan_steps.is_empty() && !state.has_problem_list();
-		(state.waiting_question(), state.homework.open_problem.is_some(), state.unsorted(), can_end)
+		(state.waiting_question(), state.homework.open_problem.is_some(), state.unsorted(), can_end, state.homework.stays_with_deadline)
 	};
 	let mut items = Vec::new();
 	items.push(MenuItem {
@@ -132,20 +132,20 @@ pub(crate) fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<Me
 			move |_, cx| page.update(cx, |p, cx| p.export_markdown(cx))
 		}),
 	});
-	items.push(MenuItem {
-		id: "lesson-move".into(),
-		square: None,
-		label: if unsorted { MOVE_TO_A_SPACE } else { "Move to another space" }.into(),
-		end: None,
-		danger: false,
-		on_pick: Rc::new({
-			let page = lesson.clone();
-			move |window, cx| {
+	if !stays {
+		let page = lesson.clone();
+		items.push(MenuItem {
+			id: "lesson-move".into(),
+			square: None,
+			label: if unsorted { MOVE_TO_A_SPACE } else { "Move to another space" }.into(),
+			end: None,
+			danger: false,
+			on_pick: Rc::new(move |window, cx| {
 				let current = page.read(cx).space.clone();
 				page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::MoveSpace { picked: current }, window, cx));
-			}
-		}),
-	});
+			}),
+		});
+	}
 	items.push(MenuItem {
 		id: "lesson-stats".into(),
 		square: None,

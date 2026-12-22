@@ -11,7 +11,7 @@ use gs_core::records::settings_look::FOG_COLOR_START;
 use image::{Frame as ImageFrame, RgbaImage};
 
 use super::screens_settings::{prepare_settings, sample_settings};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, resize, rules, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, max_channel_diff, open_in, resize, rules, sample_pixel, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::settings::PAGE;
@@ -25,7 +25,7 @@ use crate::pages::{Place, SpacePage};
 use crate::records::settings_page::{AppearanceSettingsRecord, Background};
 
 const PICTURE: &str = "bg-0a1b2c3d.jpg";
-const MISSING: &str = "Your picture is missing. Pick it again.";
+const MISSING: &str = "Your picture is missing.";
 /// A plain color dark enough to be drawn as saved.
 const PLAIN: u32 = 0x1d2a3f;
 
@@ -90,13 +90,38 @@ fn appearance_holds_each_background_at_all_four_widths() {
 			let breaches = appearance_breaches(&mut cx, window, &frame, class);
 			assert!(breaches.is_empty(), "appearance {name} at {width}:\n{}", breaches.join("\n"));
 			let picture = matches!(background, Background::Picture(_));
-			assert_eq!(shows(&mut cx, window, ctl(PAGE, "bg-choose")), picture, "{name}: Choose another shows only for a picture");
+			assert_eq!(shows(&mut cx, window, ctl(PAGE, "bg-choose")), picture, "{name}: the key that chooses a picture shows only for a picture");
+			if picture {
+				let label = cx.update_window(window, |_, window, _| window.find(ctl(PAGE, "bg-choose")).label().map(str::to_owned)).unwrap();
+				assert_eq!(label.as_deref(), Some(if missing { "Choose a picture" } else { "Choose another" }), "{name}: the key's words");
+			}
 			assert_eq!(shows(&mut cx, window, ctl(PAGE, "bg-remove")), picture, "{name}: Remove shows only for a picture");
 			assert_eq!(shows(&mut cx, window, ctl(PAGE, "plain-hue")), matches!(background, Background::Color(_)), "{name}: the plain color's strips show only for a plain color");
 			assert_eq!(shows(&mut cx, window, ctl(PAGE, "fog-hue")), matches!(background, Background::Fog(_)), "{name}: the fog's strips show only for the fog");
 			assert_eq!(shows(&mut cx, window, "txt:settings:bg-missing".into()), missing, "{name}: the missing sentence");
 			let fog = cx.update(|cx| matches!(cx.look().backdrop, Backdrop::Fog(_)));
 			assert_eq!(fog, matches!(background, Background::Fog(_)) || missing, "{name}: the window draws the fog: {fog}");
+		}
+	}
+}
+
+/// With no plain color kept, its tile shows the color a click on it starts from: the middle of its
+/// picture is as even as the rest of it, with no plus drawn there.
+#[test]
+fn the_plain_color_tile_shows_a_color_before_one_is_picked() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::Settings);
+	prepare_settings(&mut cx, window, &frame);
+	show(&mut cx, window, &frame, &Background::Fog(FOG_COLOR_START), false);
+	let tile = cx.update_window(window, |_, window, _| window.find(ctl(PAGE, "bg-color")).bounds()).unwrap();
+	let picture = headless::picture(&mut cx, window, "appearance-plain-color-unpicked");
+	// The picture part starts 8 points inside the tile and is 56 high; the plus was 16 wide.
+	let middle = (tile.center().x, tile.top() + px(8. + 28.));
+	let beside = sample_pixel(&picture, middle.0 - px(24.), middle.1);
+	for x in -8..=8 {
+		for y in -8..=8 {
+			let here = sample_pixel(&picture, middle.0 + px(x as f32), middle.1 + px(y as f32));
+			assert!(max_channel_diff(here, beside) <= 4, "a mark is drawn {x}, {y} from the middle of the plain color's picture: {here:?} beside {beside:?}");
 		}
 	}
 }
@@ -593,7 +618,8 @@ pub(super) fn with_services() -> (crate::records::feed::tests::Scratch, Arc<gs_s
 	let (scratch, app) = crate::records::feed::tests::scratch_app();
 	let mut cx = headless::context();
 	let (window, frame) = headless::open(&mut cx, size(px(1200.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::new(app.clone(), window, cx)));
-	settle(&mut cx, window);
+	// The launch reads the saved look, which would take the place of one a test shows before it.
+	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).booted));
 	(scratch, app, cx, window, frame)
 }
 

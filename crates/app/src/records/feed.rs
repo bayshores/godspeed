@@ -22,7 +22,7 @@ use super::feed_read::{failed, progress_read, read_sound_settings, space_progres
 use super::files_ops::{NotesFolder, notes_folder};
 use super::progress::SpaceProgress;
 use super::spaces::Space;
-use super::ticks::Ticks;
+use super::ticks::{Ticks, failed_words};
 use crate::bridge;
 use crate::derive::search::LessonSummary;
 use crate::derive::space_page::{Held, Listed, empty_page, landing};
@@ -258,13 +258,14 @@ impl Feed {
 	/// save. Returns `false` when a save for `id` is already in flight. A fixed feed holds it, as
 	/// it saves nothing.
 	pub(crate) fn set_done(&mut self, id: &SharedString, done: bool, cx: &mut Context<Self>) -> bool {
-		let space = self.read_deadlines.as_ref().and_then(|read| read.open.iter().chain(&read.done_today).find(|deadline| deadline.id == *id).map(|deadline| deadline.space_id.to_string()));
+		let found = self.read_deadlines.as_ref().and_then(|read| read.find(id));
+		let (space, words) = (found.map(|deadline| deadline.space_id.to_string()), failed_words(found, done));
 		// One save at a time for a deadline: a second would take the first one's place unanswered.
 		if self.saving.contains_key(id) || !self.ticks.set_done(id, done.then(clock::now_ms)) {
 			return false;
 		}
 		self.lay_ticks(cx);
-		let (deadline, words) = (id.to_string(), if done { "Couldn't mark it done. Try again." } else { "Couldn't undo that. Try again." });
+		let deadline = id.to_string();
 		self.save(
 			id,
 			words,
@@ -285,10 +286,7 @@ impl Feed {
 	pub(crate) fn take_tick_failure(&mut self) -> Option<(Option<usize>, SharedString)> {
 		let (id, words) = self.ticks.take_failure()?;
 		let space_id = self.read_deadlines.as_ref().and_then(|read| {
-			read.open
-				.iter()
-				.chain(&read.done_today)
-				.find(|deadline| deadline.id == id)
+			read.find(&id)
 				.map(|deadline| &deadline.space_id)
 				.or_else(|| read.outlines.iter().find(|outline| outline.key == id).map(|outline| &outline.space_id))
 		});
@@ -310,7 +308,7 @@ impl Feed {
 		}
 		self.lay_ticks(cx);
 		let gap = key.to_string();
-		self.save(key, "Couldn't save that. Try again.", cx, space.map(|space| move |app: &Arc<gs_services::App>| gs_services::spaces::gaps::answer_gap(app, &space, &gap).map_err(|stop| format!("{stop:?}"))));
+		self.save(key, "Couldn't save that. Try again.".into(), cx, space.map(|space| move |app: &Arc<gs_services::App>| gs_services::spaces::gaps::answer_gap(app, &space, &gap).map_err(|stop| format!("{stop:?}"))));
 	}
 
 	/// Marks an overdue deadline as answered "Not yet" in memory (used by fixed frames and
@@ -330,7 +328,7 @@ impl Feed {
 	/// Saves the tick of `id` with `work`, then reads the deadlines again; a save that fails takes
 	/// the tick back and leaves `failed` to say so, as does a tick with no space to save it in (no
 	/// work). A fixed feed has no services, and holds the tick as saved.
-	fn save<W>(&mut self, id: &SharedString, failed: &'static str, cx: &mut Context<Self>, work: Option<W>)
+	fn save<W>(&mut self, id: &SharedString, failed: SharedString, cx: &mut Context<Self>, work: Option<W>)
 	where
 		W: FnOnce(&Arc<gs_services::App>) -> Result<(), String> + Send + 'static,
 	{
@@ -340,7 +338,7 @@ impl Feed {
 		};
 		let Some(work) = work else {
 			eprintln!("[feed] couldn't save the tick of {id}: it is in no space the deadlines' read lists");
-			self.ticks.failed(id, failed.into());
+			self.ticks.failed(id, failed);
 			self.lay_ticks(cx);
 			return;
 		};
@@ -354,7 +352,7 @@ impl Feed {
 				}
 				Err(why) => {
 					eprintln!("[feed] couldn't save the tick of {key}: {why}");
-					feed.ticks.failed(&key, failed.into());
+					feed.ticks.failed(&key, failed);
 					feed.lay_ticks(cx);
 				}
 			}
@@ -407,10 +405,8 @@ impl Feed {
 		match event.kind {
 			// A new list of spaces refreshes progress when it lands.
 			EventKind::SpacesChanged => {
-				self.read_spaces(true, cx);
-				self.read_deadlines(cx);
+				self.read_day(cx);
 				self.read_lessons(cx);
-				self.read_sync(cx);
 			}
 			// Chat-scoped record updates only affect lessons and the owning space's progress;
 			// unscoped record updates also cover settings (teacher name, sounds).
@@ -458,6 +454,14 @@ impl Feed {
 		}
 	}
 
+	/// Reads again what counts from the learner's day: the spaces, with every open one's progress,
+	/// the deadlines and what each space syncs.
+	pub(crate) fn read_day(&mut self, cx: &mut Context<Self>) {
+		self.read_spaces(true, cx);
+		self.read_deadlines(cx);
+		self.read_sync(cx);
+	}
+
 	/// Reads the spaces again, and gives the number of that read, which `spaces_landed` reaches once
 	/// it or a later read has landed. None for a fixed feed, which reads nothing.
 	pub(crate) fn reread_spaces(&mut self, cx: &mut Context<Self>) -> Option<u64> {
@@ -471,7 +475,7 @@ impl Feed {
 		self.spaces_landed
 	}
 
-	fn read_spaces(&mut self, refresh_progress: bool, cx: &mut Context<Self>) {
+	pub(super) fn read_spaces(&mut self, refresh_progress: bool, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.spaces_reads += 1;
 		let number = self.spaces_reads;
@@ -664,7 +668,7 @@ impl Feed {
 	}
 }
 
-fn bump(version: &mut u64) {
+pub(super) fn bump(version: &mut u64) {
 	*version = version.wrapping_add(1);
 }
 

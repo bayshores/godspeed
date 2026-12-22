@@ -9,11 +9,12 @@ use std::time::Duration;
 use gpui_kit::{Context, Entity, EntityId, SharedString, Task};
 use gs_base::events::EventKind;
 use gs_core::session::turn_cause::TurnCause;
+use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::{TurnStreamEvent, is_turn_running};
 use gs_services::workspace::{chat_effort_view, chat_model_view};
 
-use super::lesson::{AnsweredBlock, Block, LessonPage, Work};
-use super::lesson_turns::Failed;
+use super::lesson::{AnsweredBlock, Block, LessonPage, Waits, Work};
+use super::lesson_state::Failed;
 use super::live_stream::{LiveTurnHooks, LiveTurnStream, PassageStep, finish_passage, push_passage_delta};
 use crate::bridge;
 use crate::motion::moment::Moment;
@@ -31,6 +32,7 @@ impl LessonPage {
 		let Some(app) = self.app.clone() else { return };
 		let kinds: &'static [EventKind] = &[
 			EventKind::ChatsChanged,
+			EventKind::LearnerSent,
 			EventKind::TurnStarted,
 			EventKind::TurnSettled,
 			EventKind::LessonWork,
@@ -51,6 +53,16 @@ impl LessonPage {
 			match event.kind {
 				EventKind::ChatsChanged => {
 					if !page.sending && page.stream_chat.is_none() {
+						page.reload_chat(chat_id.clone(), cx);
+					}
+				}
+				// The record holds what was sent by now, from a terminal too. A question answered on
+				// this page keeps its judged card until the reply ends. A line that steers the running
+				// reply is saved only as it ends, so a read now would show nothing new.
+				EventKind::LearnerSent if event.payload["steer"].as_bool() == Some(true) => {}
+				EventKind::LearnerSent => {
+					let answered_here = SentFrom::of(&event.payload) == Some(SentFrom::Window) && matches!(&page.waits, Waits::Asking(asking) if asking.sent.is_some());
+					if !answered_here {
 						page.reload_chat(chat_id.clone(), cx);
 					}
 				}

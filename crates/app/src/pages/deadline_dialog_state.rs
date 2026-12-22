@@ -17,9 +17,8 @@ use crate::kit::date::{format_date, format_time, parse_date, parse_time};
 use crate::kit::deadlines::model::{
 	DeadlineDraft, draft_changed, draft_from, draft_problem, toggle_file_id, update_body_json,
 };
-use crate::derive::deadline_keys::kind_takes_mocks;
 use crate::kit::dialog;
-use crate::records::deadlines_page::{SpaceDeadlineRecord, count_deadline_mocks, remove_deadline_now, update_deadline_now};
+use crate::records::deadlines_page::{LostWithDeadline, SpaceDeadlineRecord, lost_with_deadline, remove_deadline_now, update_deadline_now};
 use crate::records::files::SpaceFile;
 
 /// Inline confirmation question in the dialog footer.
@@ -56,7 +55,8 @@ pub(crate) struct DeadlineDialogState {
 	pub(crate) time_enabled: bool,
 	pub(crate) open: Option<dialog::Open>,
 	pub(crate) asking: Option<DialogAsk>,
-	pub(crate) mock_count: usize,
+	/// What goes with the deadline, read when its removal is asked about.
+	pub(crate) lost: LostWithDeadline,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
 	on_saved: VoidAppCb,
@@ -139,7 +139,7 @@ impl DeadlineDialogState {
 			time_enabled,
 			open: Some(open),
 			asking: None,
-			mock_count: 0,
+			lost: LostWithDeadline::default(),
 			busy: false,
 			error: None,
 			on_saved: init.on_saved,
@@ -231,14 +231,12 @@ impl DeadlineDialogState {
 			return;
 		}
 		self.asking = Some(DialogAsk::Remove);
-		self.mock_count = 0;
-		if let Some(app) = self.app.clone()
-			&& kind_takes_mocks(&self.saved.kind)
-		{
-			let (space, deadline_id) = (self.space_id.to_string(), self.saved.id.to_string());
-			self._mutate = bridge::read(cx, "count-deadline-mocks", move || count_deadline_mocks(&app, &space, &deadline_id), |this, result, cx| {
-				if let Ok(count) = result {
-					this.mock_count = count;
+		self.lost = LostWithDeadline::default();
+		if let Some(app) = self.app.clone() {
+			let (space, deadline_id, kind) = (self.space_id.to_string(), self.saved.id.to_string(), self.saved.kind.to_string());
+			self._mutate = bridge::read(cx, "lost-with-deadline", move || lost_with_deadline(&app, &space, &deadline_id, &kind), |this, result, cx| {
+				if let Ok(lost) = result {
+					this.lost = lost;
 					cx.notify();
 				}
 			});

@@ -166,6 +166,7 @@ fn prob_progress_fixture(now: i64, due_reviews: usize) -> SpaceProgress {
 				solved: 6,
 				total: 8,
 				state: gs_core::mocks::mock::MockState::Graded,
+				failed: false,
 			}],
 			notes_is_obsidian: true,
 			vault_root: Some("/Users/learner/Vault".into()),
@@ -565,7 +566,7 @@ fn check_empty_made_space_and_actions(now: i64) {
 		|_| empty_made_snap(),
 		prob_place.clone(),
 		|cx, window, _| {
-			assert!(shows(cx, window, "cut:progress:space-name".into()), "the space's name must be the large words");
+			assert!(shows(cx, window, "txt:progress:space-name".into()), "the space's name must be the large words");
 			assert!(shows(cx, window, "cut:progress:note".into()), "the teacher's note is missing");
 			assert!(!shows(cx, window, "txt:progress:last-worked".into()), "the teacher's note must take the place of when it was last worked in");
 		},

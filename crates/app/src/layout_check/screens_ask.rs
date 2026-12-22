@@ -87,7 +87,8 @@ fn the_first_message_steps_into_its_chat_without_showing_the_overview() {
 	let space = app.stores.spaces.create_space(&gs_json::json!({ "name": "Calculus" })).unwrap()["id"].as_str().unwrap().to_owned();
 	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().map(Vec::len)) == Some(1));
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.clone().into(), page: SpacePage::Progress }, cx)));
-	settle(&mut cx, window);
+	// The page asks once its own read lands, on another thread.
+	settle_until(&mut cx, window, |cx| bounds_named(cx, window, "txt:progress:question").is_some());
 	assert!(bounds_named(&mut cx, window, "txt:progress:question").is_some(), "the empty space does not ask its question");
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
 	let ready = AgentHealthSummary { askable: true, title: None, detail: None, fix: None, ..unhealthy_setup() };
@@ -96,27 +97,26 @@ fn the_first_message_steps_into_its_chat_without_showing_the_overview() {
 	cx.update(|cx| writing.update(cx, |box_, cx| box_.set_text("hello".to_owned(), cx)));
 	settle(&mut cx, window);
 	cx.update(|cx| ask.update(cx, |page, cx| page.submit_box(cx)));
+	// Drawn before the window hears back from the thread that makes the chat, so the box is always
+	// checked while the chat is still made.
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	assert!(cx.update(|cx| ask.read(cx).sending()), "Send did not start a chat");
+	let ideas_off = cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "ideas")).map(|key| key.disabled() == Some(true))).unwrap();
+	assert_eq!(ideas_off, Some(true), "the first frame after Send held the box, its Ideas key still active");
 	let in_chat = |cx: &mut HeadlessAppContext| matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_));
 	// The chat is made on another thread, so the frames are drawn as it is.
-	let (mut at, mut making) = (0, 0);
+	let mut at = 0;
 	while !(in_chat(&mut cx) && bounds_named(&mut cx, window, "travel-out").is_none()) {
-		assert!(bounds_named(&mut cx, window, "cut:progress:space-name").is_none(), "frame {at} after Send showed the space's overview");
+		assert!(bounds_named(&mut cx, window, "txt:progress:space-name").is_none(), "frame {at} after Send showed the space's overview");
 		assert!(at < 3000, "the window did not step into the chat");
 		std::thread::sleep(Duration::from_millis(1));
 		super::step_frame(&mut cx, window);
 		at += 1;
-		// A frame drawn while the chat is still made shows the box as it is then.
-		if !in_chat(&mut cx) && cx.update(|cx| ask.read(cx).sending()) {
-			let ideas_off = cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "ideas")).map(|key| key.disabled() == Some(true))).unwrap();
-			assert_eq!(ideas_off, Some(true), "frame {at} after Send held the box, its Ideas key still active");
-			making += 1;
-		}
 	}
-	assert!(making > 0, "no frame was drawn while the chat was made, so the box was not checked");
 	// Back on the space's page, now holding the chat, the overview names the space.
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space.clone().into(), page: SpacePage::Progress }, cx)));
 	settle(&mut cx, window);
-	assert!(bounds_named(&mut cx, window, "cut:progress:space-name").is_some(), "the overview does not name the space, so the check saw nothing");
+	assert!(bounds_named(&mut cx, window, "txt:progress:space-name").is_some(), "the overview does not name the space, so the check saw nothing");
 }
 
 pub(super) fn unhealthy_setup() -> AgentHealthSummary {
@@ -185,7 +185,7 @@ fn a_failed_turn_shows_in_the_error_well_at_all_four_widths() {
 		let (mut cx, window, frame) = open_plain_chat(width, record);
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().clone();
-			lesson.update(cx, |page, cx| page.set_fixture_failure(Some(crate::pages::lesson_turns::Failed::line("model error")), cx));
+			lesson.update(cx, |page, cx| page.set_fixture_failure(Some(crate::pages::lesson_state::Failed::line("model error")), cx));
 		});
 		settle(&mut cx, window);
 		let mut breaches = check_frame_rules(&mut cx, window, class);
@@ -446,6 +446,8 @@ fn ask_setup_foot_three_way_switcher_fits_narrow_and_zoomed() {
 		let mut health = unhealthy_setup();
 		health.agent = "antigravity".into();
 		health.title = Some("Sign in to Antigravity to start.".into());
+		// The widest key the card can hold.
+		health.fix = Some(SetupFix::Open { label: "Reinstall godspeed", link: "https://learnatgodspeed.com".into() });
 		let (mut cx, window, frame) = open_space_with_fixture(width, AskFixture { models: sample_models(), health });
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(scale, cx)));
 		settle(&mut cx, window);

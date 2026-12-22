@@ -3,16 +3,18 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, px};
 
 use super::settings_plugins::PAGE;
 use crate::derive::settings_plugins::{addable_plugins, plugin_line};
+use crate::kit::error_line::error_line;
 use crate::kit::keys;
 use crate::kit::reg;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::settings_plugins::SettingsPluginsPage;
+use crate::records::Read;
 use crate::records::settings_plugins::{InstalledPluginRecord, ListedPluginRecord};
 
 pub(super) fn draw_empty_sheet(page: &Entity<SettingsPluginsPage>, cx: &App) -> AnyElement {
@@ -115,17 +117,12 @@ pub(super) fn draw_broken_sheet(
 		.into_any_element()
 }
 
-pub(super) fn draw_add_sheet(
-	page: &Entity<SettingsPluginsPage>,
-	installed: &[InstalledPluginRecord],
-	listed: &[ListedPluginRecord],
-	teacher: &str,
-	busy: Option<&str>,
-	error: Option<SharedString>,
-	cx: &App,
-) -> AnyElement {
+/// The listed plugins still to add, each with its Add key, or that every one is installed.
+fn draw_catalog(page: &Entity<SettingsPluginsPage>, addable: &[&ListedPluginRecord], teacher: &str, busy: Option<&str>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let addable = addable_plugins(listed, installed);
+	if addable.is_empty() {
+		return Words::new("All listed plugins are already installed.", Role::Ui, tokens.text.three).named(PAGE, "catalog-empty").wraps().into_any_element();
+	}
 	let catalog_rows: Vec<AnyElement> = addable
 		.iter()
 		.enumerate()
@@ -160,12 +157,29 @@ pub(super) fn draw_add_sheet(
 				.into_any_element()
 		})
 		.collect();
+	v_flex().w_full().gap(px(8.)).children(catalog_rows).into_any_element()
+}
 
-	let catalog_body: AnyElement = if catalog_rows.is_empty() {
-		Words::new("All listed plugins are already installed.", Role::Ui, tokens.text.three).named(PAGE, "catalog-empty").wraps().into_any_element()
-	} else {
-		v_flex().w_full().gap(px(8.)).children(catalog_rows).into_any_element()
+/// The Add sheet: the catalog as far as it is read, and a plugin from a folder, which needs no
+/// catalog and so shows also while it loads or after it failed.
+pub(super) fn draw_add_sheet(
+	page: &Entity<SettingsPluginsPage>,
+	installed: &[InstalledPluginRecord],
+	listed: &Read<Vec<ListedPluginRecord>>,
+	teacher: &str,
+	(busy, error): (Option<&str>, Option<SharedString>),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let catalog_body = match listed {
+		Read::Ready(listed) => draw_catalog(page, &addable_plugins(listed, installed), teacher, busy, cx),
+		Read::Waiting { .. } => Words::new("Loading plugins...", Role::Ui, cx.look().tokens.text.three).named(PAGE, "catalog-loading").into_any_element(),
+		Read::Failed(_) => {
+			let retry_page = page.clone();
+			error_line(PAGE, "catalog-error", "Couldn't load the plugin list.", move |_, cx| retry_page.update(cx, SettingsPluginsPage::reload_listed), window, cx)
+		}
 	};
+	let tokens = &cx.look().tokens;
 
 	let folder_page = page.clone();
 	let mut choose_btn = keys::plain(PAGE, "folder-choose", if busy == Some("folder") { "Adding..." } else { "Choose" }, cx);

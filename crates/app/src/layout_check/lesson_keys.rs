@@ -20,10 +20,12 @@ use gs_services::app::agent_folder::{agent_folder_view, set_folder_agent};
 use gs_services::app::agents::use_runtime;
 
 use super::lesson_fixture::{self, CHAT_ID, SPACE, choice_right};
-use super::lesson_views::{load_arrival, play_for, type_in};
+use super::lesson_views::{load_arrival, play_for, type_in, type_into};
 use super::reach::{click_in_sight, show_open_problem};
 use super::rules::{self, Found};
-use super::{HEIGHT, WIDE, check_frame_rules, frames_asked_at_rest, hide_sidebar, open, open_in, settle, tab_order, views};
+use super::screens_first_run::unready_health;
+use super::screens_settings_agent::{ready_health, sample_folder};
+use super::{HEIGHT, WIDE, WIDTHS, check_frame_rules, frames_asked_at_rest, hide_sidebar, open, open_in, settle, sidebar_shown, tab_order, tab_to, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
@@ -35,7 +37,7 @@ use crate::motion::moment::Moment;
 use crate::pages::lesson::{Answer, Asking, Block, Enlarged, LessonPage, Waits, Work};
 use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_panels::LessonDialogKind;
-use crate::pages::lesson_turns::Failed;
+use crate::pages::lesson_state::{Failed, TryAgain};
 use crate::pages::{Place, SpacePage};
 use crate::records::feed::tests::RUNTIME;
 use crate::records::lesson::{LessonLoad, LessonRecord, StepJump};
@@ -66,6 +68,22 @@ impl Opened {
 
 	fn press(&mut self, thing: &str) {
 		self.press_on("lesson", thing);
+	}
+
+	/// Presses `key` with the keys where they are.
+	fn key(&mut self, key: &str) {
+		self.cx.update_window(self.window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(&mut self.cx, self.window);
+	}
+
+	/// Tabs to the lesson's `thing`, so it has the keys.
+	fn tab_to(&mut self, thing: &str) {
+		tab_to(&mut self.cx, self.window, &ctl("lesson", thing));
+	}
+
+	/// The choices picked for the waiting question.
+	fn picks(&mut self) -> Vec<usize> {
+		self.read(|page| if let Waits::Asking(asking) = &page.waits { asking.picked_all.clone() } else { Vec::new() })
 	}
 
 	fn stuck(&mut self, menu_item: &str) {
@@ -171,6 +189,41 @@ fn the_plan_unfolds_and_the_page_shows_as_printed_and_back() {
 	assert!(narrow.shows(reg("lesson:narrow-plan-bar")), "narrow planned lesson did not show its 1-line plan bar");
 	assert!(narrow.shows(ElementId::Name("cut:lesson:plan-current".into())), "narrow plan bar did not show current step");
 	assert!(!narrow.shows(ctl("lesson", "end-plan")), "narrow plan bar should not show End plan");
+	// With every step done no step is named as the one in progress.
+	narrow.cx.update(|cx| {
+		narrow.page.update(cx, |page, cx| {
+			page.current = None;
+			page.plan_visited.fill(true);
+			cx.notify();
+		})
+	});
+	narrow.play(200);
+	assert!(narrow.shows(ElementId::Name("txt:lesson:plan-count".into())), "the finished plan lost its count");
+	assert!(!narrow.shows(ElementId::Name("cut:lesson:plan-current".into())), "the finished plan still names a step in progress");
+}
+
+/// Cmd+Enter comes past the locked Answer key, so the answer itself waits for the teacher.
+#[test]
+fn no_answer_is_sent_while_the_teacher_works() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press(&format!("choice-{}", choice_right()));
+	lesson.press("sure-3");
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			let work = Work { turn_live: true, cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None, jobs: Vec::new() };
+			page.set_fixture_work(Some(work), Vec::new(), cx);
+			page.submit_answer(cx);
+		})
+	});
+	assert_eq!(lesson.sent(), None, "the answer was sent while the teacher worked");
+	assert_eq!(lesson.picks(), [choice_right()], "the pick was lost");
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_work(None, Vec::new(), cx);
+			page.submit_answer(cx);
+		})
+	});
+	assert_eq!(lesson.sent(), Some(Answer::Picked(choice_right())));
 }
 
 #[test]
@@ -484,6 +537,55 @@ fn number_keys_pick_a_problems_choice_and_enter_sends_it() {
 	assert_eq!(lesson.plates().last().map(|said| said.contains('B')), Some(true), "the sent words do not name the choice B");
 }
 
+/// The key pressed is the one that acts, though the number keys walked on a choice before it.
+#[test]
+fn enter_and_space_press_the_control_with_the_keys_and_not_the_walked_choice() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.key("2");
+	lesson.tab_to("sure-4");
+	lesson.key("space");
+	assert_eq!(lesson.picks(), [1], "Space on How sure changed the pick");
+	assert_eq!(lesson.read(|page| if let Waits::Asking(asking) = &page.waits { asking.sure } else { None }), Some(4), "Space did not press How sure");
+	lesson.tab_to("skip");
+	lesson.key("enter");
+	assert_eq!(lesson.sent(), None, "Enter on Skip sent the picked choice");
+	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(_))), "Enter on Skip did not skip the question");
+}
+
+#[test]
+fn space_after_an_arrow_picks_the_choice_walked_to() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.tab_to("choice-0");
+	lesson.key("down");
+	lesson.key("space");
+	assert_eq!(lesson.picks(), [1], "Space did not pick the choice the arrow walked to");
+}
+
+#[test]
+fn enter_on_a_choice_picked_with_space_sends_it() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.tab_to("choice-0");
+	lesson.key("space");
+	assert_eq!(lesson.picks(), [0], "Space did not pick the choice with the keys");
+	lesson.key("enter");
+	assert_eq!(lesson.sent(), Some(Answer::Picked(0)));
+}
+
+/// The answer's box leaves the screen with the keys in it, and the page takes them back.
+#[test]
+fn the_apps_keys_work_after_a_written_answer_is_sent_from_its_box() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(lesson_fixture::typed_question()))), cx)));
+	lesson.play(300);
+	let answer_box = lesson.read(|page| page.written_input.clone());
+	type_into(&mut lesson.cx, lesson.window, &answer_box, "One half, since both groups are the same size.");
+	lesson.key("secondary-enter");
+	assert!(lesson.sent().is_some(), "the written answer was not sent");
+	let shown = sidebar_shown(&mut lesson.cx, lesson.window);
+	lesson.key("secondary-b");
+	assert_ne!(sidebar_shown(&mut lesson.cx, lesson.window), shown, "the sidebar's key did nothing once the answer's box was gone");
+}
+
 #[test]
 fn a_lessons_panel_is_there_when_a_lesson_opens_again() {
 	let mut lesson = Opened::at(WIDE);
@@ -631,7 +733,7 @@ impl Opened {
 #[test]
 fn a_pick_kept_for_try_again_lives_and_goes_with_its_line() {
 	let mut lesson = Opened::at(WIDE);
-	let kept = Failed { line: "Network error".into(), pick: Some((IdeaPick::QuizMe, IdeaOn::Chat("Sets".into()))) };
+	let kept = Failed { line: "Network error".into(), again: TryAgain::Pick(IdeaPick::QuizMe, IdeaOn::Chat("Sets".into())) };
 
 	// A reload keeps the line and its pick together, even when the record still holds an older
 	// turn's failure: the pick never reached the record, so it is the newer one.
@@ -656,13 +758,94 @@ fn a_pick_kept_for_try_again_lives_and_goes_with_its_line() {
 	assert_eq!(lesson.read(|page| page.work.as_ref().map(|work| work.cause)), Some(TurnCause::Message), "Try again sent a retry in place of the kept pick");
 }
 
+/// A line about words that never reached the record is about nothing the record can clear, and only
+/// a failed reply's own line follows the record.
+#[test]
+fn a_line_outlives_a_reload_only_while_the_record_cannot_know_of_it() {
+	let mut lesson = Opened::at(WIDE);
+	let saved = Failed::line("Turn failed");
+	let unsent = Failed { line: "Can't read cut.jpg.".into(), again: TryAgain::SendBox };
+	let keyless = Failed { line: "Couldn't save your review answer.".into(), again: TryAgain::Nothing };
+	for kept in [&unsent, &keyless] {
+		assert_eq!(lesson.keep_failure(kept, &|page, cx| page.apply_load(reload(None, None), cx)).as_ref(), Some(kept), "a reload took the line away");
+	}
+	assert_eq!(lesson.keep_failure(&unsent, &|page, cx| page.apply_load(reload(None, Some("Turn failed")), cx)), Some(unsent), "an older failed reply took the place of the unsent words' line");
+	assert_eq!(lesson.keep_failure(&keyless, &|page, cx| page.apply_load(reload(None, Some("Turn failed")), cx)), Some(saved.clone()), "a line with no key hid the failed reply's Try again");
+	assert_eq!(lesson.keep_failure(&saved, &|page, cx| page.apply_load(reload(None, None), cx)), None, "a failed reply's line outlived the failure");
+}
+
+/// Try again sends what was refused, which waits in the box, and asks for a failed reply without
+/// sending what the learner typed since.
+#[test]
+fn try_again_sends_the_box_after_a_refusal_and_leaves_it_after_a_failed_reply() {
+	let mut lesson = Opened::at(WIDE);
+	let fail = |lesson: &mut Opened, again: TryAgain| {
+		lesson.keep_failure(&Failed { line: "It failed.".into(), again }, &|_, _| {});
+		lesson.play(300);
+	};
+
+	fail(&mut lesson, TryAgain::SendBox);
+	lesson.press("retry");
+	assert!(!lesson.busy() && lesson.read(|page| page.failure.is_none()), "Try again over an emptied box started a turn or left the line");
+
+	type_in(&mut lesson.cx, lesson.window, &lesson.page, "What about Friday?");
+	fail(&mut lesson, TryAgain::SendBox);
+	lesson.press("retry");
+	assert_eq!(lesson.read(|page| page.work.as_ref().map(|work| work.cause)), Some(TurnCause::Message), "Try again did not send the refused words");
+	assert_eq!(lesson.plates().iter().filter(|words| *words == "What about Friday?").count(), 1);
+	lesson.play(300);
+	lesson.press("stop");
+
+	type_in(&mut lesson.cx, lesson.window, &lesson.page, "Half a tho");
+	fail(&mut lesson, TryAgain::Reply);
+	lesson.press("retry");
+	assert_eq!(lesson.read(|page| page.work.as_ref().map(|work| work.cause)), Some(TurnCause::Retry), "Try again did not ask for the reply again");
+	let page = lesson.page.clone();
+	assert_eq!(lesson.cx.update(|cx| page.read(cx).writing.read(cx).text(cx)), "Half a tho", "Try again took the words still being typed");
+}
+
+#[test]
+fn a_line_with_nothing_to_try_shows_no_key() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.keep_failure(&Failed { line: "Couldn't save your review answer.".into(), again: TryAgain::Nothing }, &|_, _| {});
+	lesson.play(600);
+	assert!(lesson.shows(reg("lesson:error")), "the line did not show");
+	assert!(!lesson.shows(ctl("lesson", "retry")), "Try again showed with nothing to try");
+}
+
+/// While the agent cannot run, trying a reply again cannot work, so the key that fixes the agent
+/// takes the line's place, and the line is back once it can.
+#[test]
+fn a_failed_reply_shows_the_agents_setup_card_while_the_agent_cannot_run() {
+	for (width, class) in WIDTHS {
+		let mut lesson = Opened::at(width);
+		let setup = lesson.read(|page| page.setup.clone());
+		lesson.cx.update(|cx| setup.update(cx, |setup, cx| setup.set_fixture(Some(unready_health()), Some(sample_folder()), None, cx)));
+		lesson.keep_failure(&Failed::line("Claude Code isn't signed in."), &|_, _| {});
+		lesson.play(600);
+		assert!(lesson.shows(reg("agent:compact")), "the setup card did not show at {width}");
+		assert!(!lesson.shows(reg("lesson:error")) && !lesson.shows(ctl("lesson", "retry")), "the line stayed beside the setup card at {width}");
+		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, class);
+		assert!(breaches.is_empty(), "setup card over the writing row at {width}:\n{}", breaches.join("\n"));
+
+		lesson.keep_failure(&Failed { line: "Can't read cut.jpg.".into(), again: TryAgain::SendBox }, &|_, _| {});
+		lesson.play(600);
+		assert!(lesson.shows(reg("lesson:error")) && !lesson.shows(reg("agent:compact")), "the setup card hid why the words were refused at {width}");
+
+		lesson.keep_failure(&Failed::line("Claude Code isn't signed in."), &|_, _| {});
+		lesson.cx.update(|cx| setup.update(cx, |setup, cx| setup.set_fixture(Some(ready_health()), Some(sample_folder()), None, cx)));
+		lesson.play(600);
+		assert!(lesson.shows(ctl("lesson", "retry")) && !lesson.shows(reg("agent:compact")), "Try again did not come back at {width}");
+	}
+}
+
 #[test]
 fn a_kept_pick_goes_once_its_step_or_problem_is_gone() {
 	let mut lesson = Opened::at(WIDE);
 	let running = lesson_fixture::empty_record();
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_load(reload(Some(running.clone()), None), cx)));
 	let step = lesson.read(|page| page.chat_fact().step).expect("the fixture's plan runs a step");
-	let on_step = Failed { line: "Network error".into(), pick: Some((IdeaPick::DrawIt, IdeaOn::Step(step.to_string()))) };
+	let on_step = Failed { line: "Network error".into(), again: TryAgain::Pick(IdeaPick::DrawIt, IdeaOn::Step(step.to_string())) };
 
 	// A reload while the step runs keeps it; one that finds the plan over drops it, for the
 	// record's own failure when it holds one.
@@ -687,7 +870,7 @@ fn a_kept_pick_goes_once_its_step_or_problem_is_gone() {
 
 	// Discard problem drops a pick on the problem it discards.
 	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, test: None };
-	let on_problem = Failed { line: "Network error".into(), pick: Some((IdeaPick::TeachMe, IdeaOn::Problem { number: Some("2".into()), warm_up: false })) };
+	let on_problem = Failed { line: "Network error".into(), again: TryAgain::Pick(IdeaPick::TeachMe, IdeaOn::Problem { number: Some("2".into()), warm_up: false }) };
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
 	lesson.keep_failure(&on_problem, &|_, _| {});
 	let page = lesson.page.clone();
@@ -1197,6 +1380,8 @@ fn open_book_your_turn_and_done_for_today_and_short_windows_fit_with_model_key()
 	let breaches = check_frame_rules(&mut cx, window, Width::Narrow);
 	assert!(breaches.is_empty(), "640x560 written question breaches:\n{}", breaches.join("\n"));
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "640x560 written question asked for frames");
+	let (column, answer) = cx.update_window(window, |_, window, _| (window.find(reg("scroll:lesson:column")).bounds(), window.find(ctl("lesson", "answer")).bounds())).unwrap();
+	assert!(answer.top() >= column.top() && answer.bottom() <= column.bottom(), "the Answer key {answer:?} is cut by the column {column:?}");
 	headless::save_picture(&mut cx, window, "lesson-short-written-640x560");
 }
 

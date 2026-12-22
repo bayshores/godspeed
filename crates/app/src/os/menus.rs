@@ -6,18 +6,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input;
-use gpui_kit::{Action, AnyWindowHandle, App, Context, Entity, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction, Window};
+use gpui_kit::{Action, App, Context, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction, Window};
 
 use super::{bug_report, open};
 use crate::frame::Frame;
+use crate::frame::window::MainWindow;
 #[cfg(target_os = "macos")]
 use crate::kit::keymap::{Back, Forward};
 use crate::kit::keymap::{GoToGraph, OpenSettings, SearchChats, ShowShortcuts, Study};
 use crate::pages::{Place, SpacePage};
 
-/// Callback that brings forward an existing main window or opens a fresh one, returning its handle
-/// and root `Frame` so menu actions invoked with no open window execute immediately on frame 0.
-pub(crate) type EnsureWindow = Rc<dyn Fn(&mut App) -> Option<(AnyWindowHandle, Entity<Frame>)>>;
+/// Callback that brings the main window forward or opens a fresh one, so what the learner picked
+/// can run on its `Frame` at once (`frame::window::bring_or_open` says when it may be called).
+pub(crate) type EnsureWindow = Rc<dyn Fn(&mut App) -> Option<MainWindow>>;
 
 gpui_kit::actions!(
 	godspeed_menu,
@@ -197,18 +198,14 @@ pub(crate) fn install(app: Arc<gs_services::App>, ensure_window: EnsureWindow, c
 	let folder_app = app.clone();
 	cx.on_action(move |_: &OpenGodspeedFolder, _| open_godspeed_folder(folder_app.clone()));
 
-	let bring_ensure = ensure_window.clone();
-	cx.on_action(move |_: &BringAllToFront, cx| {
-		let _ = bring_ensure(cx);
-		cx.activate(true);
-	});
-
 	register_reopen_handlers(&ensure_window, cx);
 }
 
-/// Registers global handlers that reopen the main window when all windows are closed on macOS and
-/// run the chosen menu action directly on the fresh `Frame` on frame 0.
+/// Registers global handlers for the menu actions that need the main window. A menu item gets here
+/// when the main window does not have the focus: on the Mac it can be closed, in the Dock, or
+/// behind a demo's window. It then comes forward, or opens, and runs the action.
 pub(crate) fn register_reopen_handlers(ensure_window: &EnsureWindow, cx: &mut App) {
+	reopen_and_run::<BringAllToFront>(ensure_window, |_, _, _| {}, cx);
 	reopen_and_run::<AboutApp>(ensure_window, Frame::show_about, cx);
 	reopen_and_run::<OpenSettings>(ensure_window, |frame, _, cx| frame.go(Place::Settings, cx), cx);
 	reopen_and_run::<CheckForUpdates>(ensure_window, |frame, _, cx| frame.open_settings_and_check_updates(cx), cx);
@@ -225,15 +222,17 @@ fn reopen_and_run<A: Action>(
 	cx: &mut App,
 ) {
 	let ensure = ensure_window.clone();
+	let run = Rc::new(run);
 	cx.on_action(move |_: &A, cx| {
-		if !cx.windows().is_empty() {
-			return;
-		}
-		if let Some((window, frame)) = ensure(cx) {
-			let _ = window.update(cx, |_, window, cx| {
-				frame.update(cx, |frame, cx| run(frame, window, cx));
-			});
-		}
+		let (ensure, run) = (ensure.clone(), run.clone());
+		// An action no part of the main window took still arrives inside that window's update.
+		cx.defer(move |cx| {
+			if let Some(MainWindow { window, frame, .. }) = ensure(cx)
+				&& let Err(err) = window.update(cx, |_, window, cx| frame.update(cx, |frame, cx| run(frame, window, cx)))
+			{
+				eprintln!("[menus] couldn't run a menu item in the window: {err}");
+			}
+		});
 	});
 }
 

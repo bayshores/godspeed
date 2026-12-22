@@ -43,7 +43,8 @@ fn dedup_key(row: &Json) -> DedupKey {
 
 /// Whether a file not yet in `table.files` can actually be indexed into passages. Recordings
 /// (unless already transcribed and indexed), `.tex` sources paired with a PDF, unsupported file
-/// types, and settled `ready` files with an empty `contentFp` are skipped by the indexing pipeline.
+/// types, and settled `ready` files with an empty `contentFp` are skipped by the indexing pipeline. A
+/// file that could not be read has no text to wait for.
 fn is_indexable_file(file: &Json, files: &[Json]) -> bool {
 	let name = field(file, "name");
 	let ext = extension_of(name);
@@ -53,7 +54,7 @@ fn is_indexable_file(file: &Json, files: &[Json]) -> bool {
 	if file["transcriptId"].truthy() || file["pdfId"].truthy() || tex_output_for(file, files).is_some() {
 		return false;
 	}
-	if matches!(FileStatus::of(file), Some(FileStatus::NeedsWhisper)) {
+	if matches!(FileStatus::of(file), Some(FileStatus::NeedsWhisper | FileStatus::Failed)) {
 		return false;
 	}
 	if FileStatus::of(file) == Some(FileStatus::Ready) && !file["contentFp"].truthy() {
@@ -346,9 +347,11 @@ mod tests {
 			json!({ "id": "f_ready_no_fp", "name": "Legacy Settled.pdf", "status": "ready" }),
 			json!({ "id": "f_ready_with_fp", "name": "Queued Reindex.pdf", "status": "ready", "contentFp": "d" }),
 			json!({ "id": "f_transcribed_mp4", "name": "Transcribed.mp4", "status": "ready", "contentFp": "c" }),
+			json!({ "id": "f_locked", "name": "Locked.pdf", "status": "failed", "contentFp": "e" }),
+			json!({ "id": "f_facts_failed", "name": "Facts Failed.pdf", "status": "failed", "contentFp": "f" }),
 		];
-		let table = table_of(vec![row("f_pdf:1", "f_pdf", "p. 1", "hi")], &["f_pdf", "f_notes_pdf", "f_transcribed_mp4"]);
-		assert_eq!(index_counts(&table, &files), (3, 6));
+		let table = table_of(vec![row("f_pdf:1", "f_pdf", "p. 1", "hi")], &["f_pdf", "f_notes_pdf", "f_transcribed_mp4", "f_facts_failed"]);
+		assert_eq!(index_counts(&table, &files), (4, 7), "a file whose text was indexed counts even when its facts failed");
 		assert!(!is_indexable_file(&files[1], &files), "paired tex with pdfId");
 		assert!(!is_indexable_file(&files[2], &files), "tex paired by tex_output_for");
 		assert!(!is_indexable_file(&files[4], &files), "mp4 video");
@@ -358,6 +361,7 @@ mod tests {
 		assert!(is_indexable_file(&files[8], &files), "standalone tex");
 		assert!(!is_indexable_file(&files[9], &files), "ready file missing contentFp");
 		assert!(is_indexable_file(&files[10], &files), "ready file with contentFp awaits indexing");
+		assert!(!is_indexable_file(&files[12], &files), "a file that could not be read");
 	}
 
 	#[test]

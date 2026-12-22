@@ -12,8 +12,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, FocusHandle, KeyDownEvent, SharedString, TestSupportExt as _, Window, div, px, size};
 
 use self::mock_dialog::draw_new_mock_dialog;
+use super::sparse;
 use crate::derive::space_dialog::REOPEN;
-use crate::derive::space_page::{Large, Rect, file_pane, fits_beside, stacked_for_up, up_of};
+use crate::derive::space_page::{Large, Rect, STARTING_HEIGHTS, drawn, file_pane, fits_beside, stacked_at, stacked_for_up, up_of};
 use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::corner_room::{self, PageParts};
 use crate::kit::one_window::middle_sheet::{one_window_composer, run_continue_target};
@@ -46,27 +47,33 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, outgoing: bool, window
 			model.page.update(cx, |p, _| p.motion.no_words(&model.space.id, model.tab));
 			corner_room::tell(PageParts { space: model.space.id.clone(), window: window.viewport_size(), whole: corner_room::whole(cx), room: room.size, parts: None, file: None, title_obstacles: Vec::new() }, window, cx);
 		}
+		let (width, height) = (f32::from(room.size.width), f32::from(room.size.height - corner_room::height(cx)));
 		let body = part(
 			(PAGE, "page"),
 			&model.shown,
 			|cx| {
-				v_flex()
-					.w_full()
-					.p(px(24.))
-					.gap(px(20.))
-					.child(block(px(460.), px(40.), cx))
-					.child(block(px(640.), px(140.), cx))
+				// The blocks stand where the page about to land draws its words and its panel.
+				let grow = cx.look().tokens.text_grow();
+				let (at, up) = drawn(width, height, STARTING_HEIGHTS, stacked_at(width, false, grow), grow);
+				let stand = |part: Rect| {
+					let part = part.scaled(up);
+					block(px(part.w), px(part.h), cx).absolute().left(px(part.x)).top(px(part.y))
+				};
+				div().relative().size_full().child(stand(at.words)).child(stand(at.panel))
 			},
 			|_, _, _| None,
 			("Couldn't load this space's progress.", &model.frame),
 			window,
 			cx,
 		);
-		return div()
-			.id(reg(&format!("{PAGE}:{}", room.width.name())))
-			.w_full()
-			.relative()
-			.children(body)
+		let page = if matches!(model.shown, Read::Failed(_)) {
+			let side = cx.look().tokens.space.page_side.at(room.width);
+			sparse(v_flex().size_full().items_center().px(side), v_flex().w_full().items_center().children(body), px(24.), cx)
+		} else {
+			div().size_full().children(body)
+		};
+		return page
+			.id(reg_fills(&format!("{PAGE}:{}", room.width.name()), "The space page's room, while it is read or could not be"))
 			.test_support()
 			.into_any_element();
 	}

@@ -12,7 +12,7 @@
 //!   this build refuses every read, because a store must never rewrite what it does not understand.
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -205,6 +205,20 @@ impl GraphStores {
 		Ok(self.read_ledger_cached(&files, ledger))
 	}
 
+	/// Whether a space's graph holds a fact. A space is removed by this answer, so a ledger that
+	/// cannot be read, or one of a newer build, counts as holding one. Takes no lock.
+	pub fn holds_facts(&self, space_id: &str) -> bool {
+		let Ok(files) = self.files(Some(space_id)) else { return true };
+		if self.assert_format(&files.format).is_err() {
+			return true;
+		}
+		// The ledger stays as an empty file once its last fact is deleted.
+		match std::fs::metadata(&files.nodes) {
+			Ok(ledger) => ledger.len() > 0,
+			Err(err) => err.kind() != std::io::ErrorKind::NotFound,
+		}
+	}
+
 	fn assert_format(&self, file: &Path) -> Result<(), String> {
 		let version = self.format_cache.load(file, file, || Some(stamped_version(file))).flatten();
 		check_graph_version(version)
@@ -332,13 +346,26 @@ fn format_jsonl(records: &[Json]) -> Vec<u8> {
 	text::utf8_bytes(&content).into_owned()
 }
 
+/// Adds `records` at the file's end. A line that an earlier write left without its line break (a
+/// full disk) gets one first, or it would take the first new record with it.
 fn append_lines(file: &Path, records: &[Json]) -> Result<(), String> {
-	let bytes = format_jsonl(records);
+	let mut bytes = format_jsonl(records);
 	std::fs::OpenOptions::new()
+		.read(true)
 		.create(true)
 		.append(true)
 		.open(file)
-		.and_then(|mut f| f.write_all(&bytes))
+		.and_then(|mut f| {
+			if f.metadata()?.len() > 0 {
+				let mut last = [0_u8];
+				f.seek(SeekFrom::End(-1))?;
+				f.read_exact(&mut last)?;
+				if last != *b"\n" {
+					bytes.insert(0, b'\n');
+				}
+			}
+			f.write_all(&bytes)
+		})
 		.map_err(|err| fsx::node_error_message(&err, "open", file))
 }
 
@@ -458,6 +485,45 @@ mod tests {
 			assert!(!Ledger::Topics.is_valid(&parse(&line).unwrap()), "{material}");
 		}
 		assert!(!Ledger::Checkpoints.is_valid(&Json::Null));
+	}
+
+	#[test]
+	fn a_record_added_after_a_half_written_line_is_kept() {
+		let dir = std::env::temp_dir().join(format!("gs-graph-half-line-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let paths = Paths::new(dir.clone(), dir.join("godspeed"), dir.join("tmp"), dir.join("res"));
+		let store = GraphStores::new(&paths, &Locks::new());
+		let node = |id: &str| json!({ "id": id, "name": "a", "statement": "s", "aliases": [], "createdAt": "t", "provenance": [] });
+		store.append(None, Ledger::Nodes, &node("n1")).unwrap();
+		let file = paths.graph.join("nodes.jsonl");
+		let whole = std::fs::read_to_string(&file).unwrap();
+		std::fs::write(&file, format!("{whole}{}", &whole[..20])).unwrap();
+		store.append(None, Ledger::Nodes, &node("n2")).unwrap();
+		store.append(None, Ledger::Nodes, &node("n3")).unwrap();
+		let ids: Vec<String> = store.read(None, Ledger::Nodes).unwrap().iter().map(|n| n["id"].str_or_empty().to_owned()).collect();
+		assert_eq!(ids, ["n1", "n2", "n3"]);
+		assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 4, "no blank line is added");
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn a_space_holds_facts_until_its_last_one_is_deleted_and_where_they_cannot_be_read() {
+		let dir = std::env::temp_dir().join(format!("gs-graph-holds-facts-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let paths = Paths::new(dir.clone(), dir.join("godspeed"), dir.join("tmp"), dir.join("res"));
+		let store = GraphStores::new(&paths, &Locks::new());
+		let space = "spc_0a1b2c3d";
+		assert!(!store.holds_facts(space), "a space with no graph");
+		let node = json!({ "id": "n1", "name": "a", "statement": "s", "aliases": [], "createdAt": "t", "provenance": [] });
+		store.append(Some(space), Ledger::Nodes, &node).unwrap();
+		assert!(store.holds_facts(space));
+		store.apply(Some(space), |_| Ok(((), GraphDelta { rewrite_nodes: Some(Vec::new()), ..GraphDelta::default() }))).unwrap();
+		assert!(!store.holds_facts(space), "the ledger its last fact left still counts");
+		let format = paths.spaces.join(space).join("graph").join("format.json");
+		std::fs::write(&format, format!("{{\"version\":{}}}", CURRENT_GRAPH_FORMAT_VERSION + 1000)).unwrap();
+		assert!(store.holds_facts(space), "a newer build's graph");
+		assert!(store.holds_facts("../space"));
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 
 	#[test]

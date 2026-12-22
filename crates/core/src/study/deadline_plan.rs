@@ -1,5 +1,5 @@
 //! The path to a deadline: the topics that still need work, weakest first, spread over the days
-//! until it is due (deadline-plan.ts). A topic is `{ id, name, rate, ... }` and stays whole.
+//! until it is due (deadline-plan.ts). A topic is `{ id, name, rate, status, ... }` and stays whole.
 
 use std::cmp::Ordering;
 
@@ -10,7 +10,7 @@ use super::progress::{TopicStatus, days_between, topic_status};
 
 /// Reads the topic's explicit `status` when present (carrying decay and min-evidence), else falls
 /// back to its rate.
-fn status_of(topic: &Json) -> TopicStatus {
+pub fn status_of(topic: &Json) -> TopicStatus {
 	topic["status"].as_str().and_then(TopicStatus::parse).unwrap_or_else(|| topic_status(topic["rate"].as_f64()))
 }
 

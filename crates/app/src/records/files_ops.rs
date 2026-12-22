@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
+use gs_base::fsx::plain_reason;
 use gs_services::app::reading_pages::ReadingError;
 use gs_services::outcome::Stop;
 use gs_services::spaces::proposals::build_file_facts;
@@ -13,12 +14,14 @@ use gs_services::spaces::{
 };
 use gs_services::vault::vault_status;
 
+use super::JsonExt as _;
 use super::files::{FilePreviewData, parse_file_preview};
 
-/// Reads inline preview metadata and text via `gs_services::spaces::tree_file_preview`.
-pub(crate) async fn read_file_preview(app: &Arc<gs_services::App>, space_id: &str, file_id: &str) -> Result<FilePreviewData, String> {
+/// Reads inline preview metadata and text via `gs_services::spaces::tree_file_preview`, and when the
+/// file on disk was last changed.
+pub(crate) async fn read_file_preview(app: &Arc<gs_services::App>, space_id: &str, file_id: &str) -> Result<(FilePreviewData, SharedString), String> {
 	let json = tree_file_preview(app, space_id, None, Some(file_id)).await.map_err(|err| err.error)?;
-	Ok(parse_file_preview(&json))
+	Ok((parse_file_preview(&json), json["modifiedAt"].shared()))
 }
 
 /// Renders one PDF page as PNG bytes via `gs_services::spaces::tree_pdf_page`.
@@ -38,7 +41,10 @@ pub(crate) fn copy_paths_into_space(app: &Arc<gs_services::App>, space_id: &str,
 
 fn copy_path_into_space(app: &Arc<gs_services::App>, space_id: &str, path: &Path) -> Result<(), String> {
 	let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| format!("Couldn't read file name for {}", path.display()))?;
-	let bytes = std::fs::read(path).map_err(|err| format!("Couldn't read {name}: {err}"))?;
+	let bytes = std::fs::read(path).map_err(|err| {
+		eprintln!("[files] could not read {}: {err}", path.display());
+		format!("Couldn't read {name}. {}", plain_reason(&err))
+	})?;
 	add_copied_file(app, space_id, name, &bytes).map(|_| ()).map_err(failure_text)
 }
 
@@ -154,6 +160,15 @@ mod tests {
 		let dir = std::env::temp_dir().join(format!("gs-files-ops-{label}-{}-{}", std::process::id(), clock::now_ms()));
 		std::fs::create_dir_all(&dir).unwrap();
 		dir
+	}
+
+	#[test]
+	fn a_file_that_cannot_be_read_is_named_with_a_plain_reason() {
+		let root = scratch_dir("unread");
+		let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		let refused = copy_paths_into_space(&app, "sp_any", &[root.join("gone.md")]);
+		assert_eq!(refused, Err("Couldn't read gone.md. It isn't there any more.".to_owned()));
+		std::fs::remove_dir_all(&root).unwrap();
 	}
 
 	#[test]

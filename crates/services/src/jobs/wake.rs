@@ -8,7 +8,8 @@
 //! every pending marker. A marker already in the transcript is never delivered twice.
 //!
 //! Job records own the obligation (`delivery: pending`), so recovery after a restart rebuilds
-//! the registry from them; learner steers (`steer_live_chat`) are memory-only.
+//! the registry from them. Learner steers (`steer_live_chat`) are in memory until their turn ends
+//! or the app quits, which saves the ones not in the record yet (`close_to_steers`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use gs_json::Json;
 use super::lifecycle::{finalize_job, restore_pending_deliveries};
 use super::pump::{chat_id_of, pump};
 use crate::App;
-use crate::turns::active_turns::live_agent;
+use crate::turns::active_turns::{close_turn, live_agent};
 use crate::turns::learner_sent::{SentFrom, told_sent};
 
 /// A test's stand-in for the wake turn: takes the chat and its steers.
@@ -45,7 +46,7 @@ pub(super) struct QueuedSteer {
 	pub(super) handed_to: Option<Arc<SessionTurn>>,
 }
 
-/// A learner steer parked until a run persists it.
+/// A learner steer parked until its turn ends or, when it could not be saved then, the next one.
 pub(super) struct UserSteer {
 	message: Json,
 	pub(super) handed_to: Option<Arc<SessionTurn>>,
@@ -59,7 +60,7 @@ pub(crate) struct Wake {
 	pub(super) fake_respawn: Option<FakeRespawn>,
 	/// chat id → markers awaiting delivery, in arrival order.
 	pub(super) queues: HashMap<String, Vec<QueuedSteer>>,
-	/// chat id → learner steers awaiting a run that persists them.
+	/// chat id → learner steers not yet known to be in the record.
 	pub(super) user_steers: HashMap<String, Vec<UserSteer>>,
 	/// Chats whose pump runs (one per chat).
 	pub(super) pumping: HashSet<String>,
@@ -243,8 +244,9 @@ pub(crate) fn prepare_turn_steers(app: &App, chat_id: &str, agent: &Arc<SessionT
 }
 
 /// The steer route's hand-off of the learner's `message`, sent `from` the window or a terminal:
-/// false when no turn is live (the route answers 409). The parked copy rides the chat's next run if
-/// this one ends before persisting it. The views hear who sent it as the turn takes it.
+/// false when no turn is live (the route answers 409). The parked copy is saved as the turn ends, or
+/// as the app quits, if the turn itself did not save it. The views hear who sent it as the
+/// turn takes it.
 pub fn steer_live_chat(app: &App, chat_id: &str, message: Json, from: SentFrom) -> bool {
 	{
 		let mut wake = app.jobs.wake.lock();
@@ -252,19 +254,22 @@ pub fn steer_live_chat(app: &App, chat_id: &str, message: Json, from: SentFrom) 
 		agent.steer(message.clone());
 		wake.user_steers.entry(chat_id.to_owned()).or_default().push(UserSteer { message: message.clone(), handed_to: Some(agent) });
 	}
-	told_sent(app, chat_id, from, &[message]);
+	told_sent(app, chat_id, from, &[message], true);
 	true
 }
 
-/// At settlement: learner steers the run persisted drop, the rest stay parked.
-pub(crate) fn reconcile_user_steers(app: &App, chat_id: &str, persisted: &[Json]) {
+/// As the chat's turn ends or the app quits, under the chat's lock: closes it to steers and takes
+/// the lines parked for it, in one hold of the lock, so a line sent meanwhile is either among them
+/// or turned away.
+/// None when no turn is active.
+pub(crate) fn close_to_steers(app: &App, chat_id: &str) -> Option<Vec<Json>> {
 	let mut wake = app.jobs.wake.lock();
-	let Some(queue) = wake.user_steers.get_mut(chat_id) else { return };
-	let ids: HashSet<Option<&str>> = persisted.iter().map(|m| m["id"].as_str()).collect();
-	queue.retain(|e| !ids.contains(&e.message["id"].as_str()));
-	if queue.is_empty() {
-		wake.user_steers.remove(chat_id);
-	}
+	close_turn(app, chat_id).then(|| wake.user_steers.remove(chat_id).unwrap_or_default().into_iter().map(|entry| entry.message).collect())
+}
+
+/// Parks lines that could not be saved as their turn ended: the chat's next turn takes them.
+pub(crate) fn park_steers(app: &App, chat_id: &str, lines: Vec<Json>) {
+	app.jobs.wake.lock().user_steers.entry(chat_id.to_owned()).or_default().extend(lines.into_iter().map(|message| UserSteer { message, handed_to: None }));
 }
 
 /// At settlement, with the run's persisted messages: markers it delivered are acknowledged;

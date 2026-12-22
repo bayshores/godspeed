@@ -47,6 +47,32 @@ impl MockPage {
 		self.saves.insert(key_id, task);
 	}
 
+	/// Saves every answer not saved yet, before the app quits or its window closes. It waits for
+	/// the writes, because the app may be gone before another thread finishes them.
+	pub(crate) fn save_before_closing(&mut self, cx: &mut Context<Self>) {
+		if !self.is_running() {
+			return;
+		}
+		if !self.active {
+			// From another page only a save still under way or refused is left, and the time away
+			// is not time spent on the question.
+			if self.unsaved.is_empty() {
+				return;
+			}
+			self.opened_at_ms = clock::now_ms();
+		}
+		let Some(app) = self.app.clone() else { return };
+		for (question_id, answer) in self.snapshot_all_pending_saves(cx) {
+			let action = MockAction::Answer { question_id: question_id.clone(), answer };
+			match change_mock_now(&app, &self.space_id, &self.mock_id, action) {
+				Ok(()) => {
+					self.unsaved.remove(&question_id);
+				}
+				Err(why) => eprintln!("[mock] couldn't save answer {question_id} of {} before closing: {why}", self.mock_id),
+			}
+		}
+	}
+
 	/// Moves to question index `index`, auto-saving the previous open question first.
 	pub(crate) fn select_question(&mut self, index: usize, cx: &mut Context<Self>) {
 		let total = self.view.ready().map_or(0, |v| v.mock.questions.len());
@@ -329,7 +355,10 @@ impl MockPage {
 					if let Some(frame) = this.frame.upgrade() {
 						cx.defer(move |cx| {
 							frame.update(cx, |frame, cx| match deadline {
-								Some(id) => frame.go(Place::Deadline(id), cx),
+								Some(id) => {
+									frame.go(Place::Deadline(id), cx);
+									frame.forget_removed(|id| expected_mock == *id);
+								}
 								None => frame.open_space_after_removing(Some(expected_space), Some(&expected_mock), cx),
 							});
 						});

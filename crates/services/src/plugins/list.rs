@@ -1,11 +1,11 @@
 //! godspeed's checked list of plugins (github.com/bayshores/godspeed-plugins). Each entry names a
 //! GitHub repository, one tag, and a copy of the fields of the manifest at that tag that the Add
-//! sheet shows and that were reviewed. A list that doesn't read is no list, never an error.
+//! sheet shows and that were reviewed. A list that doesn't read is an error, never an empty list.
 
 use std::sync::LazyLock;
 
 use gs_base::re::Re;
-use gs_json::{Json, json};
+use gs_json::Json;
 use gs_web::plugin_list::{TOO_LARGE, download_list};
 
 use super::manifest::check_listed;
@@ -14,14 +14,14 @@ use crate::App;
 /// The one list format this godspeed reads.
 const LIST_VERSION: i64 = 1;
 
-/// The well-formed entries of the list in `text`, the first of each id; empty for text that isn't
-/// JSON or a list of an unknown version. A bad entry is left out.
-fn parse_list(text: &str) -> Json {
-	let Ok(raw) = gs_json::parse(text) else { return no_list("it isn't JSON") };
+/// The well-formed entries of the list in `text`, the first of each id, or why the text is no list:
+/// it isn't JSON, or its version is unknown. A bad entry is left out.
+fn parse_list(text: &str) -> Result<Json, String> {
+	let Ok(raw) = gs_json::parse(text) else { return Err("it isn't JSON".to_owned()) };
 	if raw["version"].as_i64() != Some(LIST_VERSION) {
-		return no_list("its version is unknown");
+		return Err("its version is unknown".to_owned());
 	}
-	let Some(items) = raw["plugins"].as_arr() else { return no_list("plugins must be a list") };
+	let Some(items) = raw["plugins"].as_arr() else { return Err("plugins must be a list".to_owned()) };
 	let mut out: Vec<Json> = Vec::new();
 	for (at, item) in items.iter().enumerate() {
 		match check_entry(item) {
@@ -30,12 +30,7 @@ fn parse_list(text: &str) -> Json {
 			Err(problem) => eprintln!("[plugins] the list's plugins[{at}] is left out: {problem}"),
 		}
 	}
-	Json::from(out)
-}
-
-fn no_list(problem: &str) -> Json {
-	eprintln!("[plugins] the list isn't usable: {problem}");
-	json!([])
+	Ok(Json::from(out))
 }
 
 /// `{ id, repo, tag, path?, name, description, lesson?, space?, network, uses }`; `path` is the one
@@ -63,8 +58,9 @@ fn check_entry(raw: &Json) -> Result<Json, String> {
 }
 
 /// Reads the list again, so a newly listed plugin or tag shows without a restart. When the read
-/// fails, the last list this run read answers (empty before the first).
-pub async fn listed_plugins(app: &App) -> Json {
+/// fails, the last list this run read answers. Err when there is none, and for a list that isn't
+/// usable, which also takes the last one away: nothing installs from it any more.
+pub async fn listed_plugins(app: &App) -> Result<Json, String> {
 	let file = app.plugins.list_file.lock().clone();
 	let read = match file {
 		Some(file) => tokio::fs::read_to_string(file).await.map_err(|e| e.to_string()),
@@ -72,24 +68,23 @@ pub async fn listed_plugins(app: &App) -> Json {
 	};
 	let list = match read {
 		Ok(text) => parse_list(&text),
-		Err(problem) if problem == TOO_LARGE => no_list(&problem),
+		Err(problem) if problem == TOO_LARGE => Err(problem),
 		Err(problem) => {
 			eprintln!("[plugins] the list couldn't be read: {problem}");
-			return last_list(app);
+			return app.plugins.listed.lock().clone().ok_or(problem);
 		}
 	};
-	*app.plugins.listed.lock() = Some(list.clone());
+	if let Err(problem) = &list {
+		eprintln!("[plugins] the list isn't usable: {problem}");
+	}
+	*app.plugins.listed.lock() = list.as_ref().ok().cloned();
 	list
-}
-
-fn last_list(app: &App) -> Json {
-	app.plugins.listed.lock().clone().unwrap_or_else(|| json!([]))
 }
 
 /// The entry for the plugin `id` in the last list this run read, so an install takes what the
 /// Add sheet or the Update key showed.
 pub(crate) fn listed_entry(app: &App, id: &str) -> Option<Json> {
-	last_list(app).items().iter().find(|e| e["id"].as_str() == Some(id)).cloned()
+	app.plugins.listed.lock().as_ref()?.items().iter().find(|e| e["id"].as_str() == Some(id)).cloned()
 }
 
 /// Ok when the downloaded manifest has the `id`, `uses`, `network`, `lesson` and `space` the entry
@@ -110,7 +105,7 @@ pub(crate) fn same_as_reviewed(entry: &Json, manifest: &Json) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
-	use gs_json::stringify;
+	use gs_json::{json, stringify};
 
 	use super::*;
 
@@ -122,21 +117,21 @@ mod tests {
 
 	#[test]
 	fn a_good_list_keeps_only_the_known_fields() {
-		let list = parse_list(&list_of(&[MEMES]));
+		let list = parse_list(&list_of(&[MEMES])).unwrap();
 		assert_eq!(
 			stringify(&list),
 			r#"[{"id":"memes","name":"Memes","description":"Turns the question into a meme.","lesson":{"label":"Memes"},"network":["api.memegen.link"],"uses":["agent"],"repo":"808arc/meme-plugin","tag":"v0.2.0"}]"#
 		);
-		assert_eq!(parse_list(r#"{ "version": 1, "plugins": [] }"#), json!([]));
+		assert_eq!(parse_list(r#"{ "version": 1, "plugins": [] }"#), Ok(json!([])));
 		let in_folder = MEMES.replace(r#""tag": "v0.2.0","#, r#""tag": "memes-v1", "path": "memes-2","#);
-		assert_eq!(parse_list(&list_of(&[&in_folder]))[0]["path"], json!("memes-2"));
-		assert_eq!(parse_list(&list_of(&[&MEMES.replace(r#""stars": 5"#, r#""path": null"#)]))[0].get("path"), None);
+		assert_eq!(parse_list(&list_of(&[&in_folder])).unwrap()[0]["path"], json!("memes-2"));
+		assert_eq!(parse_list(&list_of(&[&MEMES.replace(r#""stars": 5"#, r#""path": null"#)])).unwrap()[0].get("path"), None);
 	}
 
 	#[test]
 	fn text_that_isn_t_a_version_1_list_is_no_list() {
 		for text in ["not json".to_owned(), list_of(&[MEMES]).replace(r#""version": 1"#, r#""version": 2"#), format!(r#"{{ "plugins": [{MEMES}] }}"#), r#"{ "version": 1, "plugins": {} }"#.to_owned()] {
-			assert_eq!(parse_list(&text), json!([]), "{text}");
+			assert!(parse_list(&text).is_err(), "{text}");
 		}
 	}
 
@@ -169,7 +164,7 @@ mod tests {
 		let quiz = MEMES.replace(r#""id": "memes""#, r#""id": "quiz""#);
 		let mut entries: Vec<&str> = bad.iter().map(String::as_str).collect();
 		entries.extend([MEMES, later.as_str(), quiz.as_str()]);
-		let list = parse_list(&list_of(&entries));
+		let list = parse_list(&list_of(&entries)).unwrap();
 		let kept: Vec<(&str, &str)> = list.items().iter().map(|e| (e["id"].str_or_empty(), e["tag"].str_or_empty())).collect();
 		assert_eq!(kept, [("memes", "v0.2.0"), ("quiz", "v0.2.0")]);
 	}
@@ -180,22 +175,24 @@ mod tests {
 		let app = crate::app::test_support::test_app(&root);
 		let file = root.join("plugins.json");
 		*app.plugins.list_file.lock() = Some(file.clone());
-		assert_eq!(listed_plugins(&app).await, json!([]), "no file and nothing read before");
+		assert!(listed_plugins(&app).await.is_err(), "no file and nothing read before");
 		gs_base::fsx::write_text_atomic(&file, &list_of(&[MEMES])).unwrap();
-		assert_eq!(listed_plugins(&app).await[0]["tag"], json!("v0.2.0"));
+		assert_eq!(listed_plugins(&app).await.unwrap()[0]["tag"], json!("v0.2.0"));
 		gs_base::fsx::write_text_atomic(&file, &list_of(&[&MEMES.replace("v0.2.0", "v0.3.0")])).unwrap();
-		assert_eq!(listed_plugins(&app).await[0]["tag"], json!("v0.3.0"));
+		assert_eq!(listed_plugins(&app).await.unwrap()[0]["tag"], json!("v0.3.0"));
 		std::fs::remove_file(&file).unwrap();
-		assert_eq!(listed_plugins(&app).await[0]["tag"], json!("v0.3.0"));
+		assert_eq!(listed_plugins(&app).await.unwrap()[0]["tag"], json!("v0.3.0"));
 		assert_eq!(listed_entry(&app, "memes").unwrap()["tag"], json!("v0.3.0"));
 		gs_base::fsx::write_text_atomic(&file, "not json").unwrap();
-		assert_eq!(listed_plugins(&app).await, json!([]));
+		assert!(listed_plugins(&app).await.is_err());
 		assert!(listed_entry(&app, "memes").is_none());
+		std::fs::remove_file(&file).unwrap();
+		assert!(listed_plugins(&app).await.is_err(), "an unusable list is never the last list read");
 	}
 
 	#[test]
 	fn the_manifest_must_ask_for_what_was_reviewed() {
-		let entry = parse_list(&list_of(&[MEMES]))[0].clone();
+		let entry = parse_list(&list_of(&[MEMES])).unwrap()[0].clone();
 		let manifest = |over: Json| {
 			let mut m = json!({ "id": "memes", "uses": ["agent"], "network": ["api.memegen.link"], "lesson": { "label": "Memes" }, "version": "9.9.9" });
 			for (key, value) in over.as_obj().unwrap().iter() {

@@ -57,6 +57,16 @@ pub(crate) struct WritingBox {
 
 impl EventEmitter<BoxEvent> for WritingBox {}
 
+/// Puts `words` in `input` with the caret after them, so typing goes on where they end. Setting a
+/// value tells no one and leaves a box of many lines with the caret at its start.
+pub(crate) fn put_words(input: &Entity<TextareaState>, words: String, window: &mut Window, cx: &mut App) {
+	let end = words.len();
+	input.update(cx, |input, cx| {
+		input.set_value(words, window, cx);
+		input.set_selected_range(end..end, cx);
+	});
+}
+
 impl WritingBox {
 	pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true));
@@ -156,14 +166,9 @@ impl WritingBox {
 	/// those words would leave it, so its page lights Send and keeps the draft.
 	pub(crate) fn begin(&mut self, start: &str, window: &mut Window, cx: &mut Context<Self>) {
 		let words = format!("{start}{}", self.text(cx));
-		let end = words.len();
 		self.pending_text = None;
 		self.clear_calc_state();
-		// Setting a value tells no one and leaves a box of many lines with the caret at its start.
-		self.input.update(cx, |input, cx| {
-			input.set_value(words, window, cx);
-			input.set_selected_range(end..end, cx);
-		});
+		put_words(&self.input, words, window, cx);
 		self.focus(window, cx);
 		cx.emit(BoxEvent::Changed);
 		cx.notify();
@@ -411,7 +416,7 @@ impl Render for WritingBox {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		if let Some(next_text) = self.pending_text.take() {
 			self.loading = true;
-			self.input.update(cx, |input, cx| input.set_value(next_text, window, cx));
+			put_words(&self.input, next_text, window, cx);
 			self.loading = false;
 		}
 		if std::mem::take(&mut self.placeholder_due) {
@@ -523,6 +528,19 @@ mod tests {
 		assert!(entered.get(), "Enter was not passed on");
 		let (placeholder, due) = cx.update(|cx| (writing.read(cx).placeholder.clone(), writing.read(cx).placeholder_due));
 		assert_eq!((placeholder.as_ref(), due), ("An answer or a question", false), "the placeholder was not handed to the box");
+	}
+
+	#[test]
+	fn typing_goes_on_after_words_put_back_into_the_box() {
+		let mut cx = headless::context();
+		let (window, writing) = open(&mut cx);
+		cx.update(|cx| writing.update(cx, |box_, cx| box_.set_text("Explain é".into(), cx)));
+		cx.update_window(window, |_, window, cx| {
+			window.render_frame(cx);
+			window.input(" recursion", cx);
+		})
+		.unwrap();
+		assert_eq!(cx.update(|cx| writing.read(cx).text(cx).to_string()), "Explain é recursion");
 	}
 
 	/// A typing hint is drawn only over an empty field: letters still being composed take it off.

@@ -1,8 +1,8 @@
-//! Moving the window between places: a key's move, Back and Forward through the places visited,
-//! starting real lessons through `gs_services`, and a page the teacher opens. Each move tells the
-//! services where the window is now, which triggers `lesson_left` when leaving a saved lesson.
+//! Moving the window between places: a key's move, starting real lessons through `gs_services`, and
+//! a page the teacher opens. Each move tells the services where the window is now, which triggers
+//! `lesson_left` when leaving a saved lesson.
 
-use gpui_kit::{App, Context, SharedString, Task};
+use gpui_kit::{App, Context, SharedString, Task, Window};
 use gs_base::tasks;
 use gs_json::json;
 use gs_services::app::window_page::{WindowPage, set_window_page};
@@ -37,6 +37,7 @@ impl Frame {
 		self.history.replace_current(place.clone());
 		self.place.set_instant(place);
 		self.sync_lesson_plan_right_column(cx);
+		self.close_gone_file(cx);
 		self.tell(cx);
 	}
 
@@ -94,6 +95,7 @@ impl Frame {
 		let space = space.filter(|id| self.space_is_open(id, cx)).or_else(|| self.start_space(cx));
 		let place = space.map_or(Place::NewSpace, |id| self.feed.read(cx).data().space_landing(&id, removed));
 		self.go(place, cx);
+		self.forget_removed(|id| Some(id) == removed);
 	}
 
 	/// Takes a window that just opened to the start place once the launch settings, the spaces, and
@@ -137,35 +139,23 @@ impl Frame {
 
 	/// Opens the saved chat `chat_id` for the learner, reopening its space first when it is closed so
 	/// the space's tab and rails come back with the chat. Only the learner's own actions use this:
-	/// Follow, Back and Forward never reopen a space.
-	pub(crate) fn open_saved_chat(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+	/// Follow, Back and Forward never reopen a space. The chat already shown stays as it is, with the
+	/// files waiting in its box.
+	pub(crate) fn open_saved_chat(&mut self, chat_id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
 		if let Some(space_id) = self.lesson_space_id(&chat_id, cx)
 			&& self.feed.read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| space.id == space_id && space.closed))
 		{
 			self.reopen_space(space_id, cx);
 		}
-		self.go(Place::SavedLesson(chat_id), cx);
-	}
-
-	/// The place before this one that is still there.
-	pub(crate) fn back(&mut self, cx: &mut Context<Self>) {
-		while let Some(place) = self.history.back() {
-			if !self.gone(&place, cx) {
-				return self.travel(place, cx);
-			}
+		let place = Place::SavedLesson(chat_id);
+		if *self.place.shown() == place {
+			self.close_sidebar_over(window, cx);
+		} else {
+			self.go(place, cx);
 		}
 	}
 
-	/// The place Back left that is still there.
-	pub(crate) fn forward(&mut self, cx: &mut Context<Self>) {
-		while let Some(place) = self.history.forward() {
-			if !self.gone(&place, cx) {
-				return self.travel(place, cx);
-			}
-		}
-	}
-
-	fn travel(&mut self, place: Place, cx: &mut Context<Self>) {
+	pub(super) fn travel(&mut self, place: Place, cx: &mut Context<Self>) {
 		// Any move, Back and Forward too, drops a space still waiting to open and the first place
 		// still to come.
 		self.pending_space = None;
@@ -194,11 +184,12 @@ impl Frame {
 			let has_deadlines = |id: &SharedString| self.models.progress.held(|key| key.3 == *id).is_some_and(|model| model.deadlines_have_something());
 			let shows_file = |id: &SharedString| crate::kit::one_window::right_switcher::shows_right_file(vs.right_tab(id), vs.open_right_file(id).is_some(), has_deadlines(id));
 			let right_file_open = from_space.as_ref().is_some_and(shows_file) && to_space.as_ref().is_some_and(shows_file);
-			if from_space != to_space {
-				self.drop_untouched_spaces(to_space.clone(), cx);
-			}
 			self.place.travel_to(place, &open_spaces, from_space.as_deref(), to_space.as_deref(), right_file_open, cx);
+			if from_space != to_space {
+				self.drop_untouched_spaces(cx);
+			}
 			self.sync_lesson_plan_right_column(cx);
+			self.close_gone_file(cx);
 			self.follow_on_navigate();
 			self.reload_activity(cx);
 			self.tell(cx);
@@ -208,11 +199,12 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Whether the shown page's space is gone. A page the window reached before the list had its
-	/// space open counts as gone only once a newer read of the spaces has landed.
+	/// Whether the shown page's space is gone, a deadline's page once the list has its space closed.
+	/// A page the window reached before the list had its space open counts as gone only once a newer
+	/// read of the spaces has landed.
 	pub(super) fn shown_gone(&self, cx: &App) -> bool {
 		let awaiting = self.unlisted.is_some_and(|read| self.feed.read(cx).spaces_landed() < read);
-		self.gone(self.place.shown(), cx) && !awaiting
+		(self.gone(self.place.shown(), cx) || self.shown_closed_space(cx).is_some()) && !awaiting
 	}
 
 	/// The open space the page shown belongs to: a space's own pages, a chat's space, a deadline's.

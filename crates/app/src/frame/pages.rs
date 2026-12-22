@@ -182,6 +182,7 @@ impl Frame {
 					space_id: space.clone(),
 					space_name,
 					plugin_id: plugin.clone(),
+					teacher: feed.data().teacher_name(),
 				});
 				Rc::new(move |room, _, _, cx| quiet::plugin_tab(&model, room, cx))
 			}

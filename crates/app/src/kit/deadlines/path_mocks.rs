@@ -15,8 +15,8 @@ use gs_core::mocks::mock::MockState;
 use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::spaces::today_note::day_label;
 use gs_core::study::Tally;
-use gs_core::study::deadline_plan::plan_days;
-use gs_core::study::progress::{TopicStatus, topic_status};
+use gs_core::study::deadline_plan::{plan_days, status_of};
+use gs_core::study::progress::TopicStatus;
 use gs_json::Json;
 
 use super::material::DeadlineMaterial;
@@ -60,10 +60,11 @@ pub(crate) struct PathSpec<'a> {
 pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let ahead = !spec.deadline.done && !spec.past;
 	let plan = plan_days(spec.today, &spec.deadline.date, &spec.progress.topics);
-	let all_strong = plan.is_empty() && !spec.progress.topics.is_empty() && spec.progress.topics.iter().all(|t| topic_status(t["rate"].as_f64()) == TopicStatus::Strong);
+	let all_strong = plan.is_empty() && !spec.progress.topics.is_empty() && spec.progress.topics.iter().all(|t| status_of(t) == TopicStatus::Strong);
 	let needs_guide = ahead && spec.deadline.kind.as_ref() == "interview" && spec.progress.topics.is_empty() && spec.material.reading == 0;
 
-	let rows_el = if !plan.is_empty() {
+	// A plan whose only day is empty has nothing left to plan, so its topics are listed as they stand.
+	let rows_el = if plan.iter().any(|day| !day["topics"].items().is_empty()) {
 		Some(weakest_first_rows(&plan, spec.color_index, spec.tallies, cx))
 	} else if !spec.progress.topics.is_empty() {
 		Some(flat_topic_rows(&spec.progress.topics, spec.tallies, cx))
@@ -86,7 +87,7 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, window: &mut Window, cx
 	}
 
 	let readiness = (!spec.progress.topics.is_empty()).then(|| {
-		let shares: Vec<_> = spec.progress.topics.iter().map(|t| (topic_status(t["rate"].as_f64()), 1.)).collect();
+		let shares: Vec<_> = spec.progress.topics.iter().map(|t| (status_of(t), 1.)).collect();
 		let (shares, filled) = tested_parts(shares, cx);
 		let bar = meter(&format!("dl-head-topics:{}", spec.deadline.id), &shares, filled, Some(px(8.)), window, cx);
 		let ink_two = cx.look().tokens.text.two;
@@ -158,7 +159,7 @@ fn weakest_first_rows(plan: &[Json], color_index: usize, tallies: &HashMap<Share
 		for (t_idx, t) in day["topics"].items().iter().enumerate() {
 			let tid = t["id"].str_or_empty();
 			let tname = t["name"].str_or_empty().to_owned();
-			let status = topic_status(t["rate"].as_f64());
+			let status = status_of(t);
 			let dot_color = status_color(status, cx);
 			let tally_text = tallies
 				.get(tid)
@@ -203,7 +204,7 @@ fn flat_topic_rows(topics: &[Json], tallies: &HashMap<SharedString, TopicTallyRe
 		.map(|t| {
 			let tid = t["id"].str_or_empty();
 			let tname = t["name"].str_or_empty().to_owned();
-			let status = topic_status(t["rate"].as_f64());
+			let status = status_of(t);
 			let dot_color = status_color(status, cx);
 			let tally_text = tallies
 				.get(tid)

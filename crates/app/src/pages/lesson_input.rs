@@ -2,7 +2,7 @@
 //! routing for `LessonPage`.
 
 
-use gpui_kit::{App, Context, SharedString, Window};
+use gpui_kit::{App, Context, SharedString};
 use gs_core::messages::attachments::ChatAttachment;
 use gs_core::messages::input_events::{About, ChatInput};
 use gs_core::session::turn_cause::{HINT_LINE, SIMPLER_LINE, TurnCause};
@@ -10,6 +10,7 @@ use gs_core::session::turn_cause::{HINT_LINE, SIMPLER_LINE, TurnCause};
 use super::lesson::{LessonPage, Waits};
 use super::lesson_next::NextKey;
 use crate::derive::lesson_box::{BoxAction, BoxView, lesson_box};
+use super::lesson_state::Failed;
 use super::lesson_turns::TurnRollback;
 use crate::derive::lesson_layout::problem_message;
 use crate::kit::lesson::choices::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, step_choice_keys};
@@ -77,35 +78,40 @@ impl LessonPage {
 		}
 	}
 
-	/// Handles keyboard choice-list walking (`1`-`9`, Up/Down, Space, Enter, Tab, Left/Right).
+	/// The choice row the keys walked to, of the waiting question or else of the open problem.
+	pub(crate) fn walked_choice(&self) -> Option<usize> {
+		match &self.waits {
+			Waits::Asking(asking) => asking.walked,
+			Waits::Nothing(_) => self.homework.problem_walked,
+		}
+	}
+
+	/// Handles keyboard choice-list walking (`1`-`9`, Up/Down, Space, Enter, Left/Right), starting
+	/// from `focused_row`, the row that has the keys, or else from the row walked to.
 	/// The open problem's choices take the same keys when no question waits; Enter sends the picks.
-	pub(crate) fn handle_choice_key(&mut self, input: ChoiceKeyInput, in_rows: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+	pub(crate) fn handle_choice_key(&mut self, input: ChoiceKeyInput, focused_row: Option<usize>, cx: &mut Context<Self>) -> bool {
 		if self.unsorted() {
 			return false;
 		}
 		let problem_choices = self.homework.problem_takes_picks(&self.waits).then(|| self.homework.open_problem.as_ref().and_then(|p| p.choices.as_ref()).map(|c| c.labels.len())).flatten();
-		let (count, walked, show_conf, has_pick, sure, can_submit, problem) = match (&self.waits, problem_choices) {
+		let (count, show_conf, has_pick, sure, can_submit, problem) = match (&self.waits, problem_choices) {
 			(Waits::Asking(asking), _) if asking.sent.is_none() && !asking.question.is_code() && asking.review_row.is_none() => {
 				let count = asking.question.choices().len();
 				let allow_busy = asking.question.is_review();
 				let can_submit = !asking.picked_all.is_empty() && (!self.busy() || allow_busy) && !self.sending;
-				(count, asking.walked, asking.question.show_confidence(), !asking.picked_all.is_empty(), asking.sure, can_submit, false)
+				(count, asking.question.show_confidence(), !asking.picked_all.is_empty(), asking.sure, can_submit, false)
 			}
 			(Waits::Nothing(_), Some(count)) => {
 				let has_pick = !self.homework.problem_picked.is_empty();
-				(count, self.homework.problem_walked, false, has_pick, None, has_pick && !self.busy() && !self.sending, true)
+				(count, false, has_pick, None, has_pick && !self.busy() && !self.sending, true)
 			}
 			_ => return false,
 		};
 		if count == 0 {
 			return false;
 		}
-		// Keep sequential Tab traversal untouched until the learner has walked a choice row.
-		if matches!(input, ChoiceKeyInput::Tab) && walked.is_none() {
-			return false;
-		}
-		let mut state = ChoiceKeyState { walked };
-		let effect = step_choice_keys(&mut state, input, count, in_rows || walked.is_some(), false, false, can_submit, show_conf, has_pick, sure);
+		let mut state = ChoiceKeyState { walked: focused_row.or_else(|| self.walked_choice()) };
+		let effect = step_choice_keys(&mut state, input, count, false, false, can_submit, show_conf, has_pick, sure);
 		if problem {
 			self.homework.problem_walked = state.walked;
 		} else if let Waits::Asking(asking) = &mut self.waits {
@@ -135,15 +141,6 @@ impl LessonPage {
 			}
 			ChoiceKeyEffect::Submit => {
 				self.submit_answer(cx);
-				true
-			}
-			ChoiceKeyEffect::LeaveRows => {
-				self.homework.problem_walked = None;
-				if let Waits::Asking(asking) = &mut self.waits {
-					asking.walked = None;
-				}
-				self.writing.update(cx, |box_, cx| box_.focus(window, cx));
-				cx.notify();
 				true
 			}
 		}
@@ -176,7 +173,7 @@ impl LessonPage {
 			has_files,
 			answer_ready,
 			next_waiting,
-			self.failure.is_some(),
+			self.failure.as_ref().is_some_and(Failed::has_key),
 		)
 	}
 
@@ -277,7 +274,7 @@ impl LessonPage {
 			_ => return,
 		};
 		match next {
-			NextKey::StartAgain => self.send_retry(cx),
+			NextKey::StartAgain => self.ask_again(cx),
 			NextKey::Go(_) => self.send_go_ahead(cx),
 		}
 	}
@@ -308,6 +305,7 @@ impl LessonPage {
 		if self.busy() {
 			self.send_stop(cx);
 		}
+		let written_text = Some(self.written_text(cx));
 		self.set_written_text(String::new());
 		self.clear_question_draft(&call_id, cx);
 		let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
@@ -321,7 +319,7 @@ impl LessonPage {
 		self.let_go_of_view();
 		self.dispatch_turn_input(
 			input,
-			TurnRollback { dismissed_waits: Some(prev), pushed_skipped, ..Default::default() },
+			TurnRollback { written_text, dismissed_waits: Some(prev), pushed_skipped, ..Default::default() },
 			TurnCause::Answer,
 			cx,
 		);

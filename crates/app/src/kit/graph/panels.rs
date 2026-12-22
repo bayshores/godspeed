@@ -157,7 +157,7 @@ pub(crate) fn topic_pane(
 					.justify_between()
 					.gap(px(16.))
 					.child(head_left)
-					.child(v_flex().flex_none().items_end().gap(px(6.)).child(h_flex().items_center().gap(px(8.)).child(action_row).child(close_key)).children(note_err)),
+					.child(v_flex().flex_none().items_end().gap(px(6.)).child(h_flex().items_center().gap(px(8.)).child(action_row).child(close_key)).children(note_err.map(|err| div().max_w(px(tokens.widen(240.))).child(err)))),
 			)
 			.children(details)
 			.into_any_element()
@@ -251,7 +251,9 @@ pub(crate) fn fact_pane(
 		words_col = words_col.child(h_flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).children(builds_chips).children(leads_chips));
 	}
 
-	let source_key = fact_source_key(model, data, fact, cx);
+	// Beside the words, the keys' column leaves them the room to be read.
+	let most_w = if stacked { 340. } else { tokens.widen(240.) };
+	let source_key = fact_source_key(model, data, fact, most_w, cx);
 	let source_err = model.source_error.clone().map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named(PAGE, "fact-source-err").wraps());
 
 	let del_page = model.page.clone();
@@ -277,7 +279,7 @@ pub(crate) fn fact_pane(
 	let close_page = model.page.clone();
 	let close_key = crate::kit::keys::close(PAGE, "close-fact", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
 
-	let actions = v_flex().items_end().gap(px(8.)).children(source_key).children(source_err).child(h_flex().items_center().gap(px(8.)).child(delete_key).children(study_key));
+	let actions = v_flex().max_w(px(most_w)).items_end().gap(px(8.)).children(source_key).children(source_err).child(h_flex().items_center().gap(px(8.)).child(delete_key).children(study_key));
 
 	let inner = if stacked {
 		v_flex()
@@ -404,7 +406,8 @@ fn topic_link_group(
 	Some(row.into_any_element())
 }
 
-fn fact_source_key(model: &GraphModel, data: &GraphData, fact: &GraphFactRecord, cx: &App) -> Option<AnyElement> {
+/// The key to where a fact came from, its file or lesson, its name cut at a key `most_w` wide.
+fn fact_source_key(model: &GraphModel, data: &GraphData, fact: &GraphFactRecord, most_w: f32, cx: &App) -> Option<AnyElement> {
 	let born = fact.born.as_deref()?;
 	let snap = data.snapshot.as_ref()?;
 	let tokens = &cx.look().tokens;
@@ -418,10 +421,11 @@ fn fact_source_key(model: &GraphModel, data: &GraphData, fact: &GraphFactRecord,
 		let icon = if is_pdf { IconName::File } else { IconName::Folder };
 		let key = Key::new(ctl(PAGE, "source-fact"), KeyKind::Tile)
 			.h(tokens.size.key)
+			.max_w(px(most_w))
 			.px(px(10.))
 			.gap(px(6.))
 			.child(Icon::new(icon).size(px(13.)).text_color(tokens.text.two))
-			.child(Words::new(name, Role::Ui, tokens.text.one).named(PAGE, "source-fact-name").cut())
+			.child(div().min_w_0().child(Words::new(name, Role::Ui, tokens.text.one).named(PAGE, "source-fact-name").cut()))
 			.on_click(move |_, _, cx| page.update(cx, |g, cx| g.open_fact_source(&fact_id, born_owned.clone(), Some(path_owned.clone()), false, cx)));
 		return Some(key.into_any_element());
 	}
@@ -429,10 +433,11 @@ fn fact_source_key(model: &GraphModel, data: &GraphData, fact: &GraphFactRecord,
 	let click = Rc::new(move |cx: &mut App| page.update(cx, |g, cx| g.open_fact_source(&fact_id, born_owned.clone(), None, true, cx)));
 	let key = Key::new(ctl(PAGE, "source-fact"), KeyKind::Tile)
 		.h(tokens.size.key)
+		.max_w(px(most_w))
 		.px(px(10.))
 		.gap(px(6.))
 		.child(PixelIcon::new(PixelGlyph::Pencil).size(px(14.)).color(tokens.text.two))
-		.child(Words::new(lesson_title.clone(), Role::Ui, tokens.text.one).named(PAGE, "source-fact-name").cut())
+		.child(div().min_w_0().child(Words::new(lesson_title.clone(), Role::Ui, tokens.text.one).named(PAGE, "source-fact-name").cut()))
 		.on_click(move |_, _, cx| click(cx));
 	Some(key.into_any_element())
 }

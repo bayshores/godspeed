@@ -447,6 +447,18 @@ pub fn node_error_message(err: &io::Error, syscall: &str, path: &Path) -> String
 	}
 }
 
+/// Why the disk refused a file, as a sentence for the learner. The caller logs the error itself.
+pub fn plain_reason(err: &io::Error) -> &'static str {
+	use io::ErrorKind as K;
+	match err.kind() {
+		K::StorageFull => "The disk is full.",
+		K::PermissionDenied => "godspeed has no permission to do this.",
+		K::ReadOnlyFilesystem => "The disk is read-only.",
+		K::NotFound => "It isn't there any more.",
+		_ => "The disk refused it.",
+	}
+}
+
 /// libuv's code and text for an error.
 fn describe(err: &io::Error) -> Option<(&'static str, &'static str)> {
 	use io::ErrorKind as K;
@@ -480,6 +492,14 @@ mod tests {
 		let d = std::env::temp_dir().join(format!("gs-base-fsx-{name}-{}", ids::uuid()));
 		std::fs::create_dir_all(&d).unwrap();
 		d
+	}
+
+	#[test]
+	fn a_plain_reason_has_no_error_code() {
+		let reason = |kind: io::ErrorKind| plain_reason(&io::Error::from(kind));
+		assert_eq!(reason(io::ErrorKind::StorageFull), "The disk is full.");
+		assert_eq!(reason(io::ErrorKind::NotFound), "It isn't there any more.");
+		assert_eq!(plain_reason(&io::Error::other("os error 5")), "The disk refused it.");
 	}
 
 	#[test]

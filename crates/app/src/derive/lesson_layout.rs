@@ -70,7 +70,7 @@ fn tag_of(part: &SheetPart) -> Option<PartTag> {
 		return Some(PartTag { step: opens.to_string(), number: None, problem: false });
 	}
 	let tool = part.kind.strip_prefix("tool-")?;
-	if !matches!(tool, "quiz" | "explain" | "problem") || part.failed_or_streaming {
+	if !matches!(tool, "quiz" | "explain" | "write_code" | "problem") || part.failed_or_streaming {
 		return None;
 	}
 	if let Some(node_id) = &part.node_id {
@@ -266,6 +266,15 @@ mod tests {
 		assert_eq!(hw_sheets[0].label.as_deref(), Some("1"));
 		assert_eq!(hw_sheets[1].label.as_deref(), Some("2b"));
 		assert_eq!(hw_sheets[1].rows, [SheetSlice { message_index: 1, from: 0, to: 2 }]);
+	}
+
+	#[test]
+	fn a_code_question_opens_its_own_step() {
+		let plan_numbers = HashMap::from([("n1".to_owned(), 1), ("n2".to_owned(), 2)]);
+		let asks = |name: &str, node: &str| vec![SheetPart::from_tool_call(&json!({ "id": node, "name": name, "arguments": { "nodeId": node } }), false)];
+		let sheets = step_sheets(&[asks("quiz", "n1"), asks("write_code", "n2")], &plan_numbers);
+		let labels: Vec<Option<&str>> = sheets.iter().map(|sheet| sheet.label.as_deref()).collect();
+		assert_eq!(labels, [Some("1"), Some("2")]);
 	}
 
 	#[test]

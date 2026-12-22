@@ -16,7 +16,7 @@ use gs_base::locks::LockKey;
 use gs_base::{ids, time};
 use gs_core::contracts::chat::{ChatKind, TALK_CHAT_ID, extracts_facts};
 use gs_core::messages::app_notes::app_note_for;
-use gs_core::messages::attachments::{ChatAttachment, PdfReader};
+use gs_core::messages::attachments::PdfReader;
 use gs_core::messages::input_events::{About, ChatInput, ChatInputError, TurnInput, input_appends};
 use gs_core::messages::native_messages::{dangling_question_of, has_probe_done, is_side_turn, open_question_held, retry_context};
 use gs_core::messages::role::Role;
@@ -32,9 +32,9 @@ use gs_engine::turn::ui_stream::{SettleError, TurnSpec, run_pi_turn};
 use gs_json::{Json, json};
 use parking_lot::Mutex;
 
-use super::active_turns::{StartingTurn, begin_turn, finish_turn, finish_turn_logged, remember_turn_failure, turn_started};
+use super::active_turns::{ArrivingInput, StartingTurn, begin_turn, finish_turn, finish_turn_logged, remember_turn_failure, turn_started};
 use super::approvals;
-use super::attachments::{AttachmentError, store_attachments};
+use super::attachments::{AttachmentError, input_files, store_attachments};
 use super::compaction::{compaction_deps, ensure_compacted, kick_chat_compaction};
 use super::folder_chats::{chat_folder, free_changes};
 use super::homework::due_today_line_for;
@@ -55,12 +55,14 @@ use crate::app::agents;
 use crate::app::today_note::today_note_for;
 use crate::graph::progress::lesson_ended;
 use crate::spaces::citations::{check_cites, mark_notes};
-use crate::jobs::{hand_off_eligible, note_steers_durable, prepare_turn_steers, reconcile_user_steers, settle_steers};
+use crate::jobs::{hand_off_eligible, note_steers_durable, prepare_turn_steers, settle_steers};
 
 /// The live update window of a turn's stream.
 const UPDATE_FLUSH_MS: i64 = 100;
 const NOT_SAVED: &str = "Your input could not be saved. Please try again.";
 const UNKNOWN_CHAT: &str = "Unknown chat";
+/// What the chat's page says, beside Try again, when what the learner sent is saved but got no turn.
+const NOT_STARTED: &str = "What you sent is saved, but the reply did not start.";
 /// Ask Teacher on a question from earlier that is no longer the open one.
 pub const REVIEW_NOT_OPEN: &str = "That question from earlier is not open";
 
@@ -104,14 +106,14 @@ pub fn handle_chat_input(app: &Arc<App>, chat_id: &str, input: TurnInput, from: 
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
 	let saved = Arc::new(AtomicBool::new(false));
 	let saves = saved.clone();
-	Box::pin(async move { gs_base::tasks::spawn("chat", async move { run(&app, &chat_id, input, from, &saves).await }).await.unwrap_or_else(|err| task_failed(err, saved.load(Ordering::SeqCst))) })
-}
-
-fn input_files(input: &TurnInput) -> Option<&[ChatAttachment]> {
-	match input {
-		TurnInput::Chat(ChatInput::Text { attachments, .. } | ChatInput::Answer { attachments, .. } | ChatInput::Side { attachments, .. }) => attachments.as_deref(),
-		_ => None,
-	}
+	Box::pin(async move {
+		let (of, id) = (app.clone(), chat_id.clone());
+		let outcome = gs_base::tasks::spawn("chat", async move { run(&of, &id, input, from, &saves).await }).await.unwrap_or_else(|err| task_failed(err, saved.load(Ordering::SeqCst)));
+		if from.is_some() && outcome == TurnStartOutcome::NotStarted {
+			remember_turn_failure(&app, &chat_id, NOT_STARTED);
+		}
+		outcome
+	})
 }
 
 /// `saved` is set once the input is in the record, so a panic after that says so.
@@ -125,6 +127,11 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput, from: Option<SentF
 	};
 	if let Some(why) = read_only(&chat) {
 		return TurnStartOutcome::ForLearner(why.to_owned());
+	}
+
+	let arriving = ArrivingInput::new(app, chat_id);
+	if from.is_some() {
+		arriving.after_stopped().await;
 	}
 
 	// The learner's files first: nothing may run between the record read below and the
@@ -151,6 +158,7 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput, from: Option<SentF
 		Ok(landed) => landed,
 		Err(outcome) => return outcome,
 	};
+	arriving.turn_began();
 	saved.store(true, Ordering::SeqCst);
 	match start_turn(app, chat_id, &input, &effective, landed) {
 		Ok(()) => TurnStartOutcome::Accepted,
@@ -264,7 +272,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		}
 		record_answer(app, &record, answer);
 		if let Some(from) = from {
-			told_sent(app, chat_id, from, &appends);
+			told_sent(app, chat_id, from, &appends, false);
 		}
 		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 		return Err(TurnStartOutcome::Accepted);
@@ -285,7 +293,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		return Err(TurnStartOutcome::Refused(NOT_SAVED.to_owned()));
 	}
 	if let Some(from) = from {
-		told_sent(app, chat_id, from, &appends);
+		told_sent(app, chat_id, from, &appends, false);
 	}
 	turn_started(app, &starting);
 	if let TurnInput::Chat(ChatInput::Answer { answer, .. }) = input {
@@ -470,13 +478,11 @@ struct Settle {
 }
 
 impl Settle {
-	/// Shared teardown for succeeded and failed settlement: reconciles already-persisted learner
-	/// steers before releasing `ActiveTurns` (so a turn started on `TurnSettled` cannot replay
-	/// them), atomically finishes the active turn (applying any parked dismissal and recording
+	/// Shared teardown for succeeded and failed settlement: atomically finishes the active turn
+	/// (applying any parked dismissal, saving the learner's lines it left out and recording
 	/// `failure`), then settles job steers.
 	fn complete(&self, app: &Arc<App>, persisted: &[Json], turn: Option<&Arc<SessionTurn>>, failure: Option<&str>) -> Result<(), String> {
 		let chat_id = self.chat_id.as_str();
-		reconcile_user_steers(app, chat_id, persisted);
 		match failure {
 			None => finish_turn(app, chat_id)?,
 			Some(text) => finish_turn_logged(app, chat_id, Some(text)),
@@ -486,7 +492,7 @@ impl Settle {
 	}
 
 	/// Persist and finish, in the order that makes "turn-settled" imply durable truth: persist,
-	/// usage, extraction, atomic parked-dismissal apply and turn release, steer reconciliation,
+	/// usage, extraction, atomic parked-dismissal apply and turn release, job steer settlement,
 	/// then vault queueing and the compaction kick.
 	fn finished(&self, app: &Arc<App>, turn_messages: &[Json], usage: Usage, extraction: Option<(Option<&str>, f64)>) -> Result<(), SettleError> {
 		let chat_id = self.chat_id.as_str();
@@ -538,11 +544,12 @@ impl Settle {
 #[cfg(test)]
 mod tests {
 	use gs_base::clock;
+	use gs_core::messages::attachments::ChatAttachment;
 	use gs_json::stringify;
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
-	use crate::turns::active_turns::{attach_turn, is_turn_running};
+	use crate::turns::active_turns::{attach_turn, is_turn_running, turn_failure};
 	use crate::turns::approvals::answer_approval;
 
 	fn lesson(app: &App) -> String {
@@ -612,6 +619,21 @@ mod tests {
 		let refused = (Ok(DismissOutcome::Refused(IN_NO_SPACE.to_owned())), Err(IN_NO_SPACE.to_owned()));
 		assert_eq!(outcomes, refused, "a writer took a chat in no space");
 		assert_eq!(app.stores.chats.get_chat(&chat_id).unwrap()["messages"], before, "a writer changed a chat in no space");
+	}
+
+	/// The input is in the record though its reply never began, so the chat's page says so instead
+	/// of the learner's words going back in the box.
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_saved_input_whose_reply_does_not_start_leaves_the_chat_saying_so() {
+		let root = scratch_dir("chat-reply-not-started");
+		let app = test_app(&root);
+		let chat_id = lesson(&app);
+		// A file where the chat's own folder goes keeps its turn from starting.
+		gs_base::fsx::write_text_atomic(&app.paths.chats.join(&chat_id), "").unwrap();
+		let sent = handle_chat_input(&app, &chat_id, text("What is a set?"), Some(SentFrom::Window)).await;
+		assert_eq!(sent, TurnStartOutcome::NotStarted);
+		assert!(saved(&app, &chat_id, "What is a set?"));
+		assert_eq!(turn_failure(&app, &chat_id).as_deref(), Some(NOT_STARTED));
 	}
 
 	#[tokio::test(flavor = "multi_thread")]
@@ -1057,7 +1079,7 @@ mod tests {
 	}
 
 	#[tokio::test(flavor = "multi_thread")]
-	async fn settle_reconciles_user_steers_before_waking_pending_jobs_on_both_paths() {
+	async fn settle_saves_user_steers_before_waking_pending_jobs() {
 		use gs_core::messages::native_messages::new_user_steer;
 		use gs_core::session::jobs::build_subagent_steer;
 		use gs_engine::turn::tool_host::ToolHost;
@@ -1091,7 +1113,7 @@ mod tests {
 		guard.mark_started();
 
 		let user_steer = new_user_steer("wait up", "steer_u1");
-		assert!(steer_live_chat(&app, &chat_id, user_steer.clone(), SentFrom::Window));
+		assert!(steer_live_chat(&app, &chat_id, user_steer, SentFrom::Window));
 		let job = app
 			.stores
 			.jobs
@@ -1126,9 +1148,10 @@ mod tests {
 			session: Arc::new(SessionPlanFacts { agent: "claude", hash: "h".into(), last_sent: None }),
 			session_settled: Arc::new(AtomicBool::new(true)),
 		};
-		settle.complete(&app, &[user_steer], Some(&turn), None).unwrap();
+		settle.complete(&app, &[], Some(&turn), None).unwrap();
 		assert!(!is_turn_running(&app, &chat_id));
-		assert_eq!(app.jobs.wake.lock().user_steers_len(&chat_id), 0, "persisted learner steer reconciled before job pump wakes");
+		assert!(saved(&app, &chat_id, "wait up"));
+		assert_eq!(app.jobs.wake.lock().user_steers_len(&chat_id), 0, "the learner's steer is saved before the job pump wakes");
 		for _ in 0..100 {
 			if seen_user_steers_on_wake.lock().is_some() {
 				break;

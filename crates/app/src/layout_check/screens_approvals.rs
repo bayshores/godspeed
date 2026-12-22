@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Keystroke, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, Keystroke, SharedString, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
@@ -60,6 +60,9 @@ fn check_plan_card_layout_and_toggles() {
 			});
 			play_for(&mut cx, window, QUIET);
 
+			let says_working = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:wait-sentence".into())).is_some()).unwrap();
+			assert!(!says_working(&mut cx), "the page says the teacher works while the plan card waits for the learner");
+
 			let mut breaches = check_frame_rules(&mut cx, window, class);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "plan card breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
@@ -89,6 +92,7 @@ fn check_plan_card_layout_and_toggles() {
 			settle(&mut cx, window);
 			assert!(!cx.update(|cx| page.read(cx).has_approval()), "Approve did not clear the plan card");
 			assert!(cx.update(|cx| page.read(cx).steps.iter().any(|s| s.as_ref() == "Approved the plan")));
+			assert!(says_working(&mut cx), "the line that says the teacher works did not come back after the plan was approved");
 		}
 	}
 }

@@ -1,5 +1,7 @@
 //! A space as the pages show it.
 
+use std::sync::Arc;
+
 use gpui_kit::SharedString;
 use gs_core::contracts::oklch::Oklch;
 use gs_core::contracts::space::{clean_space_tint, is_space_color};
@@ -65,7 +67,7 @@ pub(crate) enum SpaceColorPick {
 }
 
 /// Saves the color picked for the space `id`.
-pub(crate) fn save_space_color(app: &gs_services::App, id: &str, pick: SpaceColorPick) -> Result<(), String> {
+pub(crate) fn save_space_color(app: &Arc<gs_services::App>, id: &str, pick: SpaceColorPick) -> Result<(), String> {
 	let patch = match pick {
 		SpaceColorPick::Free(pick) => json!({ "tint": { "hue": pick.hue, "chroma": pick.chroma, "lightness": pick.lightness } }),
 		SpaceColorPick::Quick(index) => json!({ "color": index + 1 }),

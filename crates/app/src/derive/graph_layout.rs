@@ -120,6 +120,25 @@ impl Sky {
 	}
 }
 
+/// Which side of its squares a topic's name is on: under them, or over them where another name
+/// takes the room under them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum NameSide {
+	#[default]
+	Below,
+	Above,
+}
+
+impl NameSide {
+	/// The box of a name on this side of squares centered at `mid_y`, from its box `below` them.
+	pub(crate) fn place(self, below: Rect, mid_y: f32) -> Rect {
+		match self {
+			NameSide::Below => below,
+			NameSide::Above => Rect { y0: 2. * mid_y - below.y1, y1: 2. * mid_y - below.y0, ..below },
+		}
+	}
+}
+
 /// Bounding rectangle of a cluster's label centered under the disc.
 pub(crate) fn name_box(k: &Cluster) -> Rect {
 	Rect { x0: k.cx - k.text_w / 2., x1: k.cx + k.text_w / 2., y0: k.name_top, y1: k.name_top + k.text.len() as f32 * NAME_LINE }
@@ -223,7 +242,13 @@ fn wrap_name(name: &str, max_w: f32, mark: f32) -> (f32, Vec<String>) {
 	}
 	let first = words[..i].join(" ");
 	let rest = &words[i..];
-	let mut j = rest.len().saturating_sub(1).max(1);
+	// Only the first line is too long, or the rest is one word: nothing is left out, so no "…".
+	let whole = rest.join(" ");
+	if rest.len() == 1 || approx_text_width(&whole) <= max_w {
+		let w = (approx_text_width(&first) + mark).max(approx_text_width(&whole)).ceil();
+		return (w, vec![first, whole]);
+	}
+	let mut j = rest.len() - 1;
 	let mut second = format!("{}…", rest[..j].join(" "));
 	while j > 1 && approx_text_width(&second) > max_w {
 		j -= 1;
@@ -470,6 +495,16 @@ mod tests {
 	use super::*;
 	use crate::records::graph::GraphAnswer;
 	use crate::records::space_study::Outcome;
+
+	#[test]
+	fn a_name_ends_in_an_ellipsis_only_when_words_are_left_out() {
+		let lines = |name: &str| wrap_name(name, 144., MARK_W).1;
+		assert_eq!(lines("Immunohistochemistry basics"), ["Immunohistochemistry", "basics"]);
+		assert_eq!(lines("Compartmentalization in cells"), ["Compartmentalization", "in cells"]);
+		let long = lines("Compartmentalization in eukaryotic cells and their many organelles");
+		assert_eq!(long.len(), 2);
+		assert!(long[1].ends_with('…'), "words were left out and nothing says so: {long:?}");
+	}
 
 	fn make_graph(n_topics: usize) -> (Vec<GraphTopicRecord>, Vec<GraphTopicLink>, Vec<GraphFactRecord>) {
 		let mut topics = Vec::with_capacity(n_topics);

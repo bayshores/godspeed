@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gs_base::{fsx, text};
+use gs_base::encoding::{decode_text, looks_binary};
+use gs_base::fsx;
 use gs_json::{Json, json};
 
 use super::space_card::space_file_path;
@@ -69,11 +70,11 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 				"pageCount": shape.page_count,
 				"aspect": shape.aspect,
 			})),
-			Err(_) => Ok(json!({
+			Err(err) => Ok(json!({
 				"kind": "binary",
 				"name": name,
 				"modifiedAt": modified_at,
-				"reason": "This PDF could not be previewed here. Open it directly from its folder.",
+				"reason": if err == gs_pdf::LOCKED { gs_pdf::LOCKED } else { "This PDF could not be previewed here. Open it directly from its folder." },
 			})),
 		};
 	}
@@ -101,7 +102,7 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 			"kind": "binary",
 			"name": name,
 			"modifiedAt": modified_at,
-			"reason": "Audio recording. Open it in your file browser to play it, or ask a question about it below.",
+			"reason": "godspeed can't play recordings here. Open it from its folder to play it.",
 		}));
 	}
 
@@ -110,13 +111,13 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 			"kind": "binary",
 			"name": name,
 			"modifiedAt": modified_at,
-			"reason": "File is too large to preview inline. Use Open to view it.",
+			"reason": "This file is too large to show here. Open it from its folder.",
 		}));
 	}
 
 	let bytes = tokio::fs::read(&abs).await.map_err(|err| SpaceFailure::thrown(fsx::node_error_message(&err, "open", &abs)))?;
 	let sample = &bytes[..bytes.len().min(8192)];
-	if sample.contains(&0) {
+	if looks_binary(sample) {
 		return Ok(json!({
 			"kind": "binary",
 			"name": name,
@@ -125,7 +126,7 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 		}));
 	}
 
-	let contents = text::from_utf8_lossy(&bytes);
+	let contents = decode_text(&bytes);
 	let kind = if is_markdown(&abs) { "markdown" } else { "text" };
 	Ok(json!({
 		"kind": kind,
@@ -143,4 +144,57 @@ pub async fn tree_pdf_page(app: &Arc<App>, space_id: &str, rel_path: Option<&str
 	}
 	let meta = tokio::fs::metadata(&abs).await.ok().filter(std::fs::Metadata::is_file).ok_or(ReadingError::Refused("No such file"))?;
 	render_pdf_page(app, &abs, fsx::modified_ms(&meta), page).await
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::spaces::add_copied_file;
+
+	/// What the file pane gets for a file `name` of `bytes` in a space's linked folder.
+	async fn preview(name: &str, bytes: &[u8]) -> Json {
+		let root = scratch_dir("preview");
+		let app = test_app(&root);
+		let folder = root.join("linked");
+		fsx::write_atomic(&folder.join(name), bytes, None).unwrap();
+		let space = app.stores.spaces.create_space(&json!({ "name": "Physics" })).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.spaces.update_space(&space, &json!({ "linkedFolder": folder.to_str().unwrap() })).unwrap();
+		tree_file_preview(&app, &space, Some(name), None).await.unwrap()
+	}
+
+	#[tokio::test]
+	async fn a_utf16_file_shows_its_words() {
+		let bytes: Vec<u8> = [0xff, 0xfe].into_iter().chain("Caf\u{e9} notes".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+		let shown = preview("notes.txt", &bytes).await;
+		assert_eq!((shown["kind"].as_str(), shown["text"].as_str()), (Some("text"), Some("Caf\u{e9} notes")));
+	}
+
+	/// It needs pdfium.
+	#[tokio::test]
+	async fn a_locked_pdf_says_it_has_a_password() {
+		let Some(pdfium) = gs_pdf::test_support::pdfium_dir() else { return };
+		let root = scratch_dir("preview-locked");
+		for name in ["data", "home", "tmp"] {
+			std::fs::create_dir_all(root.join(name)).unwrap();
+		}
+		let app = App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), pdfium), None);
+		let space = app.stores.spaces.create_space(&json!({ "name": "Physics" })).unwrap()["id"].str_or_empty().to_owned();
+		let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../pdf/tests/fixtures/encrypted.pdf")).unwrap();
+		let file = add_copied_file(&app, &space, "midterm.pdf", &bytes).unwrap();
+		let shown = tree_file_preview(&app, &space, None, file["id"].as_str()).await.unwrap();
+		assert_eq!((shown["kind"].as_str(), shown["reason"].as_str()), (Some("binary"), Some(gs_pdf::LOCKED)));
+	}
+
+	#[tokio::test]
+	async fn a_file_the_pane_cannot_show_says_to_open_it_from_its_folder() {
+		let long = vec![b'a'; TEXT_MAX_BYTES as usize + 1];
+		for (name, bytes, reason) in [
+			("lecture.mp4", b"video".as_slice(), "godspeed can't play recordings here. Open it from its folder to play it."),
+			("long.txt", long.as_slice(), "This file is too large to show here. Open it from its folder."),
+		] {
+			let shown = preview(name, bytes).await;
+			assert_eq!((shown["kind"].as_str(), shown["reason"].as_str()), (Some("binary"), Some(reason)), "{name}");
+		}
+	}
 }

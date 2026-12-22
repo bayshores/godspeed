@@ -4,21 +4,30 @@
 use gs_base::text;
 use gs_json::Json;
 
+use super::question_core::PLAN_NODE_ID;
 use super::schema::{object, string};
 
-/// The write_code tool input.
+fn write_code_fields() -> Vec<(&'static str, Json)> {
+	vec![
+		("question", string("The task, in markdown: what to write, its signature and any rules. ONE question per turn: ask, then end your turn. His answer determines the next.")),
+		(
+			"language",
+			string("The language he writes in, as a lowercase name: \"c\" (the default when omitted), \"cpp\", or any other language name (the editor shows it as plain text, without highlighting)."),
+		),
+		("starter", string("Optional code the editor starts with (a signature, a skeleton, includes). Omit for an empty editor. Newlines as \\n.")),
+	]
+}
+
+/// The write_code tool input where no plan runs.
 pub fn write_code_input_schema() -> Json {
-	object(
-		&["question"],
-		vec![
-			("question", string("The task, in markdown: what to write, its signature and any rules. ONE question per turn: ask, then end your turn. His answer determines the next.")),
-			(
-				"language",
-				string("The language he writes in, as a lowercase name: \"c\" (the default when omitted), \"cpp\", or any other language name (the editor shows it as plain text, without highlighting)."),
-			),
-			("starter", string("Optional code the editor starts with (a signature, a skeleton, includes). Omit for an empty editor. Newlines as \\n.")),
-		],
-	)
+	object(&["question"], write_code_fields())
+}
+
+/// The Chat write_code input: the task also names the plan node it asks.
+pub fn plan_write_code_input_schema() -> Json {
+	let mut fields = vec![("nodeId", PLAN_NODE_ID.clone())];
+	fields.extend(write_code_fields());
+	object(&["nodeId", "question"], fields)
 }
 
 /// The authoring contract: a task must exist.

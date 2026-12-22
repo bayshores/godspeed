@@ -39,6 +39,14 @@ impl PaintState {
 	pub(super) fn shown(&self, topic_id: &str) -> f32 {
 		if self.others >= 1. || self.scene.sky.in_anchor(self.scope.as_deref(), topic_id) { 1. } else { self.others }
 	}
+
+	/// The highest a topic's name may stand: inside the picture, and in All spaces under its
+	/// space's name.
+	pub(super) fn names_top(&self, topic_id: &str) -> f32 {
+		let sky = &self.scene.sky;
+		let block = sky.by_topic.get(topic_id).and_then(|at| sky.blocks.iter().find(|block| block.clusters.contains(at)));
+		block.map_or(8., |block| (self.proj.screen(block.name_at.0, block.name_at.1).1 - NAME_GAP).max(8.))
+	}
 }
 
 /// Height of a space's name over its topics, in points.

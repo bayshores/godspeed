@@ -72,6 +72,11 @@ impl PlanCardSize {
 	}
 }
 
+/// The step a plan stands at: the current one, else the first not `done`. None once every step is.
+pub(crate) fn step_shown(current: Option<usize>, done: impl IntoIterator<Item = bool>) -> Option<usize> {
+	current.or_else(|| done.into_iter().position(|done| !done))
+}
+
 /// Focus step index for a study plan: active step, or last completed step when finished, or `0`.
 pub(crate) fn plan_focus_index(total: usize, current: Option<usize>, done: usize) -> usize {
 	if total == 0 {
@@ -279,6 +284,14 @@ mod tests {
 		// Dragging past 0 clamps to 1.
 		let clamped = dragged.after_drag(0, 16);
 		assert_eq!(clamped, PlanCardSize { compact: true, compact_rows: 1 });
+	}
+
+	#[test]
+	fn a_plan_stands_at_its_current_step_else_its_first_not_done_else_at_none() {
+		assert_eq!(step_shown(Some(2), [false, true, false]), Some(2));
+		assert_eq!(step_shown(None, [false, true, false]), Some(0));
+		assert_eq!(step_shown(None, [true, true, false]), Some(2));
+		assert_eq!(step_shown(None, [true, true, true]), None);
 	}
 
 	#[test]

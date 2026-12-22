@@ -12,12 +12,14 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
 use gs_base::config::Paths;
 use gs_base::ids;
+use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::app::agent_folder::set_folder_agent;
 use gs_services::app::agents::use_runtime;
 use gs_services::app::window_page::window_page;
-use gs_services::turns::is_turn_running;
+use gs_services::turns::learner_sent::SentFrom;
+use gs_services::turns::{TurnStartOutcome, handle_chat_input, is_turn_running};
 
 use super::lesson_views::type_in;
 use super::reach::click_in_sight;
@@ -27,8 +29,9 @@ use crate::headless;
 use crate::kit::ctl;
 use crate::look::compose::Width;
 use crate::pages::{Place, SpacePage};
-use crate::pages::lesson::{Block, Waits};
+use crate::pages::lesson::{Block, LessonPage, Waits};
 use crate::records::feed::tests::RUNTIME;
+use crate::records::lesson_questions::build_choice_answer;
 
 struct LiveHarness {
 	root: PathBuf,
@@ -348,6 +351,113 @@ fn answered_check_stays_above_streaming_reply_and_latest_never_flashes() {
 	});
 	assert!(answered_idx < reply_settled_idx);
 	assert_above(&mut h, check_el, crate::kit::reg(&format!("lesson:passage-{reply_settled_idx}")), "collapsed answered card above settled reply");
+}
+
+/// A reply that writes `words` and then waits on an approval, so it keeps running.
+fn held_reply(words: &str) -> Vec<FakeStep> {
+	vec![FakeStep::Text(words.to_owned()), FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "echo ok" }) }]
+}
+
+/// Opens a new lesson in a new space, whose first turn starts, and gives its chat.
+fn open_lesson(h: &mut LiveHarness) -> String {
+	let space = h.app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.study_topic(Some(space.into()), "Linear equations".to_owned(), cx)));
+	h.until("the lesson to open", |cx, frame| cx.update(|cx| matches!(frame_place(cx, frame), Place::SavedLesson(_))));
+	h.cx.update(|cx| match frame_place(cx, &h.frame) {
+		Place::SavedLesson(id) => id.to_string(),
+		other => panic!("expected SavedLesson, got {other:?}"),
+	})
+}
+
+/// Sends `input` to the chat as one of its terminals does, past the window.
+fn send_from_terminal(app: &Arc<gs_services::App>, chat_id: &str, input: ChatInput) {
+	let took = RUNTIME.block_on(handle_chat_input(app, chat_id, TurnInput::Chat(input), Some(SentFrom::Terminal(1))));
+	assert_eq!(took, TurnStartOutcome::Accepted);
+}
+
+/// Where the learner's `words` stand in the column, once for each time they show.
+fn plates_of(lesson: &LessonPage, words: &str) -> Vec<usize> {
+	(0..lesson.blocks.len()).filter(|&at| matches!(&lesson.blocks[at], Block::Plate(shown, _) if shown.as_ref() == words)).collect()
+}
+
+/// Whether the running reply has written a passage and waits on its approval.
+fn reply_is_held(lesson: &LessonPage) -> bool {
+	lesson.has_approval() && lesson.live_blocks_start.is_some_and(|start| lesson.blocks[start..].iter().any(|block| matches!(block, Block::Passage { .. })))
+}
+
+/// The learner's `words` show once, above the reply that still runs.
+fn assert_shown_once_above_the_reply(h: &mut LiveHarness, words: &str) {
+	h.cx.update(|cx| {
+		let lesson = frame_lesson(cx, &h.frame).read(cx);
+		let start = lesson.live_blocks_start.expect("the reply still runs");
+		let plates = plates_of(lesson, words);
+		assert!(plates.len() == 1 && plates[0] < start, "{words:?} shows at {plates:?}, and the running reply starts at {start}");
+	});
+}
+
+/// What the learner sends from a terminal shows in the window while its reply still runs: an
+/// answer closes the waiting question, and a message shows above the reply.
+#[test]
+fn what_a_terminal_sends_shows_in_the_window_while_the_reply_runs() {
+	const WORDS: &str = "And when it is negative?";
+	let mut h = LiveHarness::open(vec![vec![plan_step(), quiz_step()], held_reply("Right, $x = 4$."), held_reply("The same step works.")]);
+	let app = h.app.clone();
+	let chat_id = open_lesson(&mut h);
+	h.until("the first quiz", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame_lesson(cx, frame).read(cx);
+			!lesson.busy() && matches!(lesson.waits, Waits::Asking(_))
+		})
+	});
+	let (call_id, answer) = h.cx.update(|cx| {
+		let Waits::Asking(asking) = &frame_lesson(cx, &h.frame).read(cx).waits else { panic!("the quiz does not wait") };
+		let right: Vec<usize> = asking.question.choices().iter().position(|choice| choice.value.as_ref() == "4").into_iter().collect();
+		(asking.question.tool_call_id.to_string(), build_choice_answer(&asking.question, &right, false, None, "", None).0)
+	});
+	send_from_terminal(&app, &chat_id, ChatInput::Answer { tool_call_id: call_id.clone(), answer, attachments: None });
+	h.until("the terminal's answer above its running reply", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame_lesson(cx, frame).read(cx);
+			let answered = lesson.blocks.iter().any(|block| matches!(block, Block::Answered(done) if done.tool_call_id.as_ref() == call_id.as_str()));
+			reply_is_held(lesson) && answered && !matches!(lesson.waits, Waits::Asking(_))
+		})
+	});
+	assert!(is_turn_running(&app, &chat_id));
+	h.press("lesson", "allow");
+	h.until("the answer's reply to end", |cx, frame| !is_turn_running(&app, &chat_id) && cx.update(|cx| !frame_lesson(cx, frame).read(cx).busy()));
+
+	send_from_terminal(&app, &chat_id, ChatInput::Text { text: WORDS.to_owned(), attachments: None, about: None });
+	h.until("the terminal's message above its running reply", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame_lesson(cx, frame).read(cx);
+			reply_is_held(lesson) && !plates_of(lesson, WORDS).is_empty()
+		})
+	});
+	assert!(is_turn_running(&app, &chat_id));
+	assert_shown_once_above_the_reply(&mut h, WORDS);
+}
+
+/// A message sent right after Stop outlives the read that the stopped turn's end makes, and shows
+/// once while its own reply runs.
+#[test]
+fn a_message_sent_right_after_stop_stays_while_its_reply_runs() {
+	const WORDS: &str = "Start with fractions";
+	let mut h = LiveHarness::open(vec![vec![FakeStep::Silence], held_reply("Fractions it is.")]);
+	let app = h.app.clone();
+	let chat_id = open_lesson(&mut h);
+	h.until("the first reply to run", |cx, frame| is_turn_running(&app, &chat_id) && cx.update(|cx| frame_lesson(cx, frame).read(cx).busy()));
+	let lesson = h.cx.update(|cx| frame_lesson(cx, &h.frame));
+	h.press("lesson", "stop");
+	type_in(&mut h.cx, h.window, &lesson, WORDS);
+	h.press("lesson", "send");
+	h.until("the message above its running reply", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame_lesson(cx, frame).read(cx);
+			reply_is_held(lesson) && !plates_of(lesson, WORDS).is_empty()
+		})
+	});
+	assert!(is_turn_running(&app, &chat_id));
+	assert_shown_once_above_the_reply(&mut h, WORDS);
 }
 
 fn frame_lesson(cx: &gpui_kit::App, frame: &Entity<Frame>) -> Entity<crate::pages::lesson::LessonPage> {

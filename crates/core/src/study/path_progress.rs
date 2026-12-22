@@ -17,6 +17,19 @@ fn answer_identity(a: &Json) -> (&str, &str, &str) {
 	(a["chatId"].str_or_empty(), a["toolCallId"].str_or_empty(), a["answeredAt"].str_or_empty())
 }
 
+/// The Graph topic of each path topic's name, by path topic id, as a progress payload's `path`
+/// names them.
+pub fn graph_topics_of(path: &Json) -> HashMap<&str, &str> {
+	path["topics"].items().iter().filter_map(|t| Some((t["id"].as_str()?, t["graphTopicId"].as_str()?))).collect()
+}
+
+/// `ids` with the Graph topic of each path topic among them (`graph_topics` by path topic): a
+/// path topic and the Graph topic of its name are one topic, whichever id a lesson's plan used.
+pub fn with_graph_topics(ids: &HashSet<String>, graph_topics: &HashMap<&str, &str>) -> HashSet<String> {
+	let graph = ids.iter().filter_map(|id| graph_topics.get(id.as_str())).map(|id| (*id).to_owned());
+	ids.iter().cloned().chain(graph).collect()
+}
+
 /// `{goal, topics: [{id, name, covers[, material][, after][, graphTopicId], answered, right[,
 /// hinted], wrong, dontKnow, rate, status, color}], nextId}` for a saved path, over every graded
 /// answer of the space (reconciled with the answers of the Graph topic of the same name,
@@ -75,7 +88,9 @@ pub(crate) fn path_progress(path: &Json, answers: &[&Json], graph_topics: &HashM
 			Json::Obj(o)
 		})
 		.collect();
-	let next = topics.iter().min_by_key(|t| study_tier(t["status"].str_or_empty(), t["id"].str_or_empty(), studied_today)).map(|t| t["id"].clone());
+	// A lesson on the Graph topic of its name studied the path topic too.
+	let studied_as = |t: &Json| t["graphTopicId"].as_str().filter(|id| studied_today.contains(*id)).unwrap_or(t["id"].str_or_empty()).to_owned();
+	let next = topics.iter().min_by_key(|t| study_tier(t["status"].str_or_empty(), &studied_as(t), studied_today)).map(|t| t["id"].clone());
 	let mut out = Obj::new();
 	out.insert("goal", path["goal"].clone());
 	out.insert("topics", topics);

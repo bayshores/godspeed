@@ -1,4 +1,5 @@
-//! Opening a PDF and its pages the way pdf-ops.ts and headless.ts do, with pdf.js's error texts.
+//! Opening a PDF and its pages the way pdf-ops.ts and headless.ts do, with pdf.js's error texts,
+//! except a locked file's, which says what to do.
 
 use std::io;
 use std::path::Path;
@@ -8,6 +9,8 @@ use gs_base::fsx::{DATALESS_FILE_ERROR, is_dataless_file, node_error_message};
 use pdfium_render::prelude::{PdfDocument, PdfPage, PdfPageRenderRotation, PdfPoints, Pdfium, PdfiumError, PdfiumInternalError};
 
 pub(crate) const INVALID: &str = "Invalid PDF structure.";
+/// The error of a PDF that opens only with a password.
+pub const LOCKED: &str = "This file is password-protected. Save a copy without a password.";
 
 /// Reads PDF bytes with `fs.promises.readFile` error wording, failing fast on macOS online-only files.
 pub(crate) fn read_bytes(file: &Path) -> Result<Vec<u8>, String> {
@@ -38,7 +41,7 @@ pub(crate) fn parse(pdfium: &Pdfium, bytes: Vec<u8>) -> Result<PdfDocument<'_>, 
 		return Err("The PDF file is empty, i.e. its size is zero bytes.".to_owned());
 	}
 	pdfium.load_pdf_from_byte_vec(bytes, None).map_err(|e| match e {
-		PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => "No password given".to_owned(),
+		PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => LOCKED.to_owned(),
 		_ => INVALID.to_owned(),
 	})
 }

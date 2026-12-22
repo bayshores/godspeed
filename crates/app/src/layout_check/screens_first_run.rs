@@ -9,24 +9,29 @@
 //!   and `Restart godspeed?` confirmation dialog while a teacher turn is running.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext, PlatformInput, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext, PlatformInput, px, size};
 use gs_base::clock;
 use gs_core::spaces::agent_folder::FolderAgent;
 
 use super::reach::open_the_corner_card;
 use super::rules::{self, Found};
+use super::screens_journey::{silent_scratch_app, wait_until};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, reach, screens_settings, screens_settings_agent, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::settings::PAGE as SETTINGS_PAGE;
+use crate::kit::words::Role;
 use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
 use crate::pages::{Place, SpacePage};
-use crate::pages::onboarding::{OnboardingPicked, OnboardingStep};
+use crate::pages::onboarding::{OnboardingPage, OnboardingPicked, OnboardingStep};
 use crate::records::Read;
 use crate::records::activity::ActivitySnapshot;
 use crate::records::settings_agent::{AgentCheckRow, AgentFailure, AgentHealthView};
+use crate::records::settings_page::read_boot_launch;
 use crate::updater::{UpdateSnapshot, UpdateStatus};
 
 pub(super) fn unready_health() -> AgentHealthView {
@@ -176,9 +181,81 @@ fn onboarding_three_way_agent_switcher_fits_narrow_and_zoomed() {
 	}
 }
 
+/// First-run setup on its space step, saving in `app`. The window behind it has no services, so
+/// only setup makes spaces and saves settings.
+fn setup_on_space_step(app: &Arc<gs_services::App>) -> (HeadlessAppContext, AnyWindowHandle, Entity<OnboardingPage>) {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::new_learner(), Place::NewSpace);
+	cx.allow_parking();
+	let page = cx
+		.update_window(window, |_, window, cx| {
+			let page = cx.new(|cx| OnboardingPage::new(frame.downgrade(), Some(app.clone()), window, cx));
+			page.update(cx, |page, cx| page.next_to_space(window, cx));
+			page
+		})
+		.unwrap();
+	(cx, window, page)
+}
+
+/// Types `name` as the space's name and presses Continue.
+fn continue_with_name(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<OnboardingPage>, name: &str) {
+	cx.update_window(window, |_, window, cx| {
+		let input = page.read(cx).space_name_input.clone();
+		input.update(cx, |input, cx| input.set_value(name.to_owned(), window, cx));
+		page.update(cx, OnboardingPage::submit_space);
+	})
+	.unwrap();
+}
+
+/// A learner who quits on the last step comes back to the space they made, and is not asked to
+/// make it again.
+#[test]
+fn quitting_after_the_space_step_opens_the_next_launch_in_the_made_space() {
+	let (_scratch, app) = silent_scratch_app();
+	let (mut cx, window, page) = setup_on_space_step(&app);
+	assert!(read_boot_launch(&app).onboarding, "setup is over before a space is made");
+	continue_with_name(&mut cx, window, &page, "Algebra");
+	wait_until(&mut cx, window, "the last step", |cx| cx.update(|cx| page.read(cx).step) == OnboardingStep::Done);
+	let spaces = app.stores.spaces.list_spaces();
+	assert_eq!(spaces.len(), 1);
+	let next = read_boot_launch(&app);
+	assert!(!next.onboarding, "the next launch asks for a first space again");
+	assert_eq!(next.active_space.as_deref(), spaces[0]["id"].as_str(), "the next launch does not open the made space");
+}
+
+/// When a file cannot be added the step stays, and a name changed there is saved on the same space.
+/// An emptied name field keeps the space's name.
+#[test]
+fn a_name_changed_after_a_file_failed_is_saved_on_the_made_space() {
+	let names = |app: &gs_services::App| app.stores.spaces.list_spaces().iter().map(|space| space["name"].str_or_empty().to_owned()).collect::<Vec<_>>();
+	for (retyped, kept) in [("Algebra 2", "Algebra 2"), ("", "Algebra")] {
+		let (_scratch, app) = silent_scratch_app();
+		let (mut cx, window, page) = setup_on_space_step(&app);
+		cx.update(|cx| page.update(cx, |page, cx| page.set_picked_fixture(Some(OnboardingPicked::Files(vec![app.paths.home.join("gone.pdf")])), cx)));
+		continue_with_name(&mut cx, window, &page, "Algebra");
+		wait_until(&mut cx, window, "the failed file's line", |cx| cx.update(|cx| page.read(cx).error.is_some()));
+		let line = cx.update(|cx| page.read(cx).error.clone()).unwrap();
+		assert!(line.contains("gone.pdf") && line.contains("under Files in its sidebar"), "the line does not name the file and where files are added: {line}");
+		assert_eq!(cx.update(|cx| page.read(cx).step), OnboardingStep::Space);
+		assert_eq!(names(&app), ["Algebra"]);
+
+		continue_with_name(&mut cx, window, &page, retyped);
+		wait_until(&mut cx, window, "the last step", |cx| cx.update(|cx| page.read(cx).step) == OnboardingStep::Done);
+		assert_eq!(names(&app), [kept], "after typing {retyped:?}");
+	}
+}
+
 fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, width: f32, pictures: bool) {
 	let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
 	check_window_rules(cx, window, "onboarding-intro", width);
+	// The sentence stays on one line in the middle, under the mark and over the key.
+	cx.update_window(window, |_, window, cx| {
+		let sentence = window.find(ElementId::Name("txt:onboarding:intro-sub".into())).bounds();
+		let line = Role::Section.of(&cx.look().tokens).line;
+		assert!(sentence.size.height < line * 1.5, "the welcome sentence wraps at {width}: {sentence:?}");
+		let key = window.find(ctl("onboarding", "start")).bounds();
+		assert!((sentence.center().x - key.center().x).abs() < px(1.), "the welcome sentence is off the middle at {width}");
+	})
+	.unwrap();
 
 	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "start"), cx)).unwrap();
 	cx.update_window(window, |_, _, cx| {

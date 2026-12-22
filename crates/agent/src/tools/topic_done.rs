@@ -514,6 +514,22 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn a_right_code_answer_ends_its_topic() {
+		let messages = vec![
+			json!({ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "w1", "name": "write_code", "arguments": { "nodeId": "n3", "question": "Write f." } }], "timestamp": 1_000 }),
+			json!({ "role": "toolResult", "toolCallId": "w1", "toolName": "write_code", "details": { "kind": "code", "code": "int f;", "language": "c", "answeredAt": "2026-11-11T12:00:00Z" }, "isError": false, "timestamp": 2_000 }),
+		];
+		let plan = planned_record(plan_tree(), messages);
+		let gate = TurnGate::new(false);
+		let grade = crate::tools::grade::grade_answer_tool(&plan, Some(gate.clone())).into_arc();
+		let done_tool = topic_done_tool(plan, &gate, check_marks(), plan_nodes());
+		let graded = grade.execute(json!({ "outcome": "right", "note": "It compiles and returns the sum." }), ToolContext { tool_call_id: "g1".into(), abort: Abort::new() }).await.unwrap();
+		assert_eq!(graded["details"]["nodeId"], json!("n3"));
+		let done = call(&done_tool, sent()).await.unwrap();
+		assert_eq!(done["details"]["stop"]["nodeId"], json!("n3"));
+	}
+
+	#[tokio::test]
 	async fn options_sent_as_text_are_taken_and_end_the_turn() {
 		let (tool, gate) = tool_on(Vec::new());
 		concluded_now(&gate);

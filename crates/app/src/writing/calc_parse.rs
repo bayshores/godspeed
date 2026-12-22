@@ -86,7 +86,7 @@ enum Token {
 	Op(char),
 	Space,
 	Math(String),
-	Other,
+	Other(char),
 }
 
 /// The `$...$` pieces, left to right (one line, never starting or ending with whitespace, closing
@@ -121,7 +121,8 @@ fn math_spans(text: &str) -> Vec<MathSpan<'_>> {
 	spans
 }
 
-fn function_latex(word: &str) -> Option<&'static str> {
+/// How TeX writes the function named `word`, such as "sin", if it is one.
+pub(super) fn function_latex(word: &str) -> Option<&'static str> {
 	Some(match word {
 		"sin" => "\\sin",
 		"cos" => "\\cos",
@@ -222,7 +223,7 @@ fn tokenize(text: &str) -> Vec<Token> {
 			}
 			i += ch.len_utf8();
 		} else {
-			tokens.push(if is_op_char(ch) { Token::Op(ch) } else { Token::Other });
+			tokens.push(if is_op_char(ch) { Token::Op(ch) } else { Token::Other(ch) });
 			i += ch.len_utf8();
 		}
 	}
@@ -243,7 +244,7 @@ fn line_tokens(line: &str) -> Vec<Token> {
 
 fn is_calc_token(tok: &Token) -> bool {
 	match tok {
-		Token::Other => false,
+		Token::Other(_) => false,
 		Token::Op(op) => *op != '=',
 		Token::Word(w) => w.len() == 1 || function_latex(w).is_some() || constant_latex(w).is_some() || is_special(w) || is_diff_word(w),
 		Token::Math(latex) => !latex.contains('='),
@@ -448,7 +449,7 @@ fn convert_inner(tokens: &[Token], allow_equals: bool, nest: usize) -> Option<St
 
 	while i < tokens.len() {
 		match &tokens[i] {
-			Token::Other => return None,
+			Token::Other(_) => return None,
 			Token::Space => {
 				state.out.push(' ');
 				i += 1;
@@ -475,6 +476,57 @@ fn convert_inner(tokens: &[Token], allow_equals: bool, nest: usize) -> Option<St
 
 fn bad_start(tok: &Token) -> bool {
 	matches!(tok, Token::Space) || matches!(tok, Token::Op(op) if "*×·⋅/÷^)!%°²³".contains(*op))
+}
+
+/// Whether `tok` joins what stands on its two sides into one calculation.
+fn is_joining(tok: &Token) -> bool {
+	matches!(tok, Token::Op(c) | Token::Other(c) if "+-−±*×·⋅/÷^_".contains(*c))
+}
+
+/// Whether the calculation starting at `tokens[s]` is only the tail of a longer one, as `500` is in
+/// `1,000 + 500`, or `3 + 4` in `rate * 3 + 4`. Its answer would be wrong for what was typed.
+fn cut_from_a_longer_sum(tokens: &[Token], s: usize) -> bool {
+	let dropped = &tokens[..s];
+	let Some(last) = dropped.iter().rposition(|tok| !matches!(tok, Token::Space)) else { return false };
+	let touching = last + 1 == s;
+	let mut open = 0_usize;
+	// A bracket that closes nothing is a list's, as in `a) 2+2`.
+	let mut closed_a_group = false;
+	for tok in dropped {
+		match tok {
+			Token::Op('(') => open += 1,
+			Token::Op(')') => {
+				closed_a_group = open > 0;
+				open = open.saturating_sub(1);
+			}
+			_ => {}
+		}
+	}
+	let after_a_group = closed_a_group && matches!(dropped[last], Token::Op(')'));
+	// A sign that adds to or takes from what stands before it, not one that belongs to its number.
+	let adds_on = match tokens[s] {
+		Token::Op('+') => true,
+		Token::Op('-' | '−') => touching || after_a_group || matches!(tokens.get(s + 1), Some(Token::Space)),
+		_ => false,
+	};
+	let before = dropped[..last].iter().rev().find(|tok| !matches!(tok, Token::Space));
+	let joined = match &dropped[last] {
+		Token::Op('=') => false,
+		_ if adds_on => true,
+		// A line may start with a star or a dash that only marks a list's row.
+		tok if is_joining(tok) => before.is_some(),
+		Token::Word(w) => touching || is_special(w) || function_latex(w).is_some(),
+		Token::Num(_) | Token::Math(_) | Token::Op('²' | '³' | '°' | '%') => touching,
+		Token::Op(')') => touching && after_a_group,
+		Token::Op('√') => true,
+		// A Greek letter is a name in a formula, and a comma or a colon inside a number is part of it.
+		Token::Other(c) => {
+			let in_a_number = matches!(tokens[s], Token::Num(_)) && last > 0 && matches!(dropped[last - 1], Token::Num(_));
+			touching && (in_a_number || ('Α'..='ω').contains(c)) || before.is_some_and(is_joining)
+		}
+		_ => false,
+	};
+	joined || open > 0
 }
 
 fn line_at(text: &str, pos: usize) -> (usize, usize) {
@@ -545,7 +597,8 @@ fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]
 			continue;
 		}
 		if let Some(latex) = convert(&tokens[s..], false) {
-			return Some(Calculation { kind: CalcKind::Value, latex, variable: None, defs: defs.to_vec(), at: caret, in_piece: false });
+			let whole = !cut_from_a_longer_sum(&tokens, s);
+			return whole.then(|| Calculation { kind: CalcKind::Value, latex, variable: None, defs: defs.to_vec(), at: caret, in_piece: false });
 		}
 		if matches!(tokens[s], Token::Op('(' | '|')) {
 			return None;
@@ -659,6 +712,55 @@ mod tests {
 		assert_eq!(at("x <="), None);
 		assert_eq!(at("x !="), None);
 		assert_eq!(at("x =="), None);
+	}
+
+	#[test]
+	fn offers_nothing_for_the_tail_of_a_longer_calculation() {
+		for tail in [
+			"1,000 + 500 =",
+			"$1,000 + 500 =",
+			"x = 1,000 * 2 =",
+			"2,5 * 4 =",
+			"log_2(8) =",
+			"x_1 + 2 =",
+			"foo(2) + 1 =",
+			"rate * 3 + 4 =",
+			"rate + 3 * 2 =",
+			"rate - 3 + 4 =",
+			"rate-3 + 4 =",
+			"max(3, 4) + 2 =",
+			"max(3, 4) -2 =",
+			"max(3, 4)(2 + 1) =",
+			"max(3, 4 + 2 =",
+			"$5 + $2 * 3 =",
+			"5 ± 2 + 3 =",
+			"λ(2 + 3) =",
+			"sqrt sqrt(16) =",
+			"√sqrt(16) + 2 =",
+			"abs 3 + 4 =",
+			"2^sin(0) + 1 =",
+		] {
+			assert_eq!(at(tail), None, "{tail}");
+		}
+	}
+
+	#[test]
+	fn words_and_list_marks_before_a_whole_calculation_are_left_out() {
+		for (line, latex) in [
+			("a) 2+2 =", "2+2"),
+			("1) 2+2 =", "2+2"),
+			("(ii) 2+2 =", "2+2"),
+			("* 2+2 =", "2+2"),
+			("wait! 2+2 =", "2+2"),
+			("x, 2+2 =", "2+2"),
+			("x = 3 + 4 =", "3 + 4"),
+			("x = - 3 + 4 =", "- 3 + 4"),
+			("f(x, y) = 3 + 4 =", "3 + 4"),
+			("so -3 + 4 =", "-3 + 4"),
+			("答案是2+2 =", "2+2"),
+		] {
+			assert_eq!(at(line).map(|c| c.latex).as_deref(), Some(latex), "{line}");
+		}
 	}
 
 	#[test]

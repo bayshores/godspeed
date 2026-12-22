@@ -2,7 +2,9 @@
 //! learner writes, "N more" as a tile, the arrow tile at the end of the large words, an empty
 //! space's question whole at the largest text size, the teacher's note on one line and unfolding
 //! in place from its tile, the sidebar's full-size keys and its right edge left of the corner
-//! card, one corner card at a time, and a Made row's count level with its name.
+//! card, one corner card at a time, a Made row's word level with its name, a long deadline name
+//! whole, one column's shared right edge, the corner title clear of the panel, and a page that
+//! could not be read.
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, px, size};
@@ -13,7 +15,7 @@ use super::reach::{click_in_sight, every_key_clears_the_corner, region_bounds, s
 use super::rules;
 use super::screens_tab_row::found;
 use super::space_page_motion::next_frame;
-use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, show_sidebar, tab_to};
+use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, max_channel_diff, open_in, open_whole_in, sample_pixel, settle, show_sidebar, tab_to, views};
 use crate::headless;
 use crate::kit::one_window::chats_rail::CHAT_ROW;
 use crate::kit::{ctl, reg};
@@ -117,6 +119,84 @@ fn the_empty_spaces_question_shows_whole_at_the_largest_text_size() {
 		let cut: Vec<String> = rules::no_text_cut_off(&words).into_iter().filter(|breach| breach.contains("txt:progress:question ")).collect();
 		assert!(cut.is_empty(), "the question is cut at {width}:\n{}", cut.join("\n"));
 	}
+}
+
+/// A deadline's name longer than two lines shows whole, and stays beside the panel.
+#[test]
+fn a_long_deadline_name_takes_every_line_it_needs() {
+	let long = |now| {
+		let mut data = progress_full(now);
+		if let Read::Ready(lists) = &mut data.deadlines {
+			for deadline in lists.open.iter_mut().filter(|deadline| deadline.id == "dl_mid") {
+				deadline.name = "Midterm 2 on conditional probability, Bayes' rule, independence, random variables, expectation, variance and the law of total probability".into();
+			}
+		}
+		data
+	};
+	let (mut cx, window, _) = open_whole_in(size(px(1440.), px(HEIGHT)), |_| long(clock::now_ms()), space(FULL));
+	settle(&mut cx, window);
+	let title = drawn(&mut cx, window, ElementId::Name("txt:progress:nearest-title".into()));
+	let panel = drawn(&mut cx, window, reg("progress:panel"));
+	let line = cx.update(|cx| cx.look().tokens.type_.large.line);
+	assert!(title.size.height > line * 2.5, "the name takes {:?} at a line of {line:?}", title.size.height);
+	assert!(title.right() <= panel.left(), "the name {title:?} reaches the panel {panel:?}");
+}
+
+/// A page that opens in one column has its panel under its words from the start: the guess it is laid
+/// out by before it is measured is not glided away from over the words.
+#[test]
+fn a_page_opening_in_one_column_never_lays_its_panel_over_the_words() {
+	let (mut cx, window, _) = open_in(size(px(1100.), px(HEIGHT)), |_| progress_full(clock::now_ms()), space(FULL));
+	// The guess, then the measure.
+	next_frame(&mut cx, window);
+	for frame in 0..30 {
+		next_frame(&mut cx, window);
+		let words = drawn(&mut cx, window, reg("progress:words"));
+		let panel = drawn(&mut cx, window, reg("progress:panel"));
+		assert!(words.bottom() <= panel.top(), "frame {frame}: the panel {panel:?} lies over the words {words:?}");
+	}
+}
+
+/// In one column the rows' days end where the panel ends.
+#[test]
+fn in_one_column_a_rows_day_ends_at_the_panels_edge() {
+	let (mut cx, window, _) = open_in(size(px(1100.), px(HEIGHT)), |_| progress_full(clock::now_ms()), space(FULL));
+	settle(&mut cx, window);
+	let day = drawn(&mut cx, window, ElementId::Name("txt:progress:deadline-dl_quiz4-day".into()));
+	let panel = drawn(&mut cx, window, reg("progress:panel"));
+	assert!((day.right() - panel.right()).abs() <= px(0.5), "the day ends at {:?} and the panel at {:?}", day.right(), panel.right());
+}
+
+/// The corner card's title row gives way to the panel it stands beside, never lying on its edge.
+#[test]
+fn the_corner_title_stands_clear_of_the_panel() {
+	let mut beside = 0;
+	for (width, height) in [1000., 1100., 1700., 1800.].into_iter().flat_map(|width| [560., 640., 720.].map(|height| (width, height))) {
+		let (mut cx, window, _) = open_whole_in(size(px(width), px(height)), |_| progress_full(clock::now_ms()), space(FULL));
+		settle(&mut cx, window);
+		if !shows(&mut cx, window, reg("corner-title")) {
+			continue;
+		}
+		let card = drawn(&mut cx, window, reg("corner-card"));
+		let panel = drawn(&mut cx, window, reg("progress:panel"));
+		// Only a panel that leaves the title its least room can be cleared.
+		if panel.top() < card.bottom() && panel.bottom() > card.top() && card.right() - panel.right() > px(180.) {
+			beside += 1;
+			assert!(!card.intersects(&panel), "at {width}x{height} the title {card:?} lies on the panel {panel:?}");
+		}
+	}
+	assert!(beside > 0, "no window rests the title beside the panel");
+}
+
+/// A page that could not be read says so well below the top bar's tabs, over its key.
+#[test]
+fn a_page_that_could_not_be_read_says_so_in_the_middle_of_its_room() {
+	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), space(SPARSE));
+	settle(&mut cx, window);
+	let words = drawn(&mut cx, window, ElementId::Name("txt:progress:page-failed".into()));
+	let key = drawn(&mut cx, window, ctl("progress", "page-failed-retry"));
+	assert!(words.top() > px(200.), "the words stand right under the tabs, at {words:?}");
+	assert!(key.top() >= words.bottom(), "the key {key:?} is not under the words {words:?}");
 }
 
 /// The probability space with a teacher's note that fits on its line.
@@ -286,8 +366,8 @@ fn names(cards: &[Drawn]) -> Vec<&str> {
 /// title elsewhere, decided from the page's own boxes (its large words, its panel and an open file)
 /// by `room_beside` and `form_at_rest`. Where it rests whole, no key and no words of the page lie
 /// under it, the boxes the page told the corner are the ones drawn, and the same rule on the drawn
-/// boxes finds room. Where it rests as its title, no key of the Ask box lies under the title row, and
-/// every key of the page scrolls wholly clear of it. It never covers the top bar or a pop-up. Each
+/// boxes finds room. Where it rests as its title, no key of the Ask box lies under the title row on a
+/// page that fits its window, and every key of the page scrolls wholly clear of it. It never covers the top bar or a pop-up. Each
 /// window is asked with the teacher's card alone and with three wanting the corner, with and without
 /// a file open. Windows the owner names must rest as they do, so a change of layout cannot quietly
 /// make every window one form.
@@ -348,7 +428,9 @@ fn the_corner_card_rests_whole_only_clear_of_the_page_and_as_its_title_elsewhere
 					}
 				} else {
 					let title = cards[0].bounds;
-					breaches.extend(super::rules::keys_in(&found, "reg:study:writing").filter(|key| key.bounds.intersects(&title)).map(|key| format!("{shot}: the title row {title:?} lies over the Ask box's {} at {:?}", key.name, key.bounds)));
+					// A page taller than its window scrolls, so its keys clear the title as it does.
+					let scrolls = found.iter().any(|part| super::rules::region_base(&part.name) == boxes[1] && part.bounds.bottom() > px(h));
+					breaches.extend(super::rules::keys_in(&found, "reg:study:writing").filter(|key| !scrolls && key.bounds.intersects(&title)).map(|key| format!("{shot}: the title row {title:?} lies over the Ask box's {} at {:?}", key.name, key.bounds)));
 				}
 				every_key_clears_the_corner(&mut cx, window);
 			}
@@ -423,10 +505,18 @@ fn answering_the_corner_card_brings_the_next_once_it_has_left() {
 	}
 }
 
-/// A Made row's count stands level with its name's first line.
+/// The word at a Made row's end stands level with its name's first line.
 #[test]
-fn a_made_rows_count_is_level_with_its_name() {
-	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| progress_full(clock::now_ms()), space(FULL));
+fn a_made_rows_word_is_level_with_its_name() {
+	// Only an Obsidian vault's notes carry a word at their end.
+	let vault = |now| {
+		let mut data = progress_full(now);
+		if let Some(Read::Ready(progress)) = data.progress.get_mut(FULL) {
+			progress.notes_is_obsidian = true;
+		}
+		data
+	};
+	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| vault(clock::now_ms()), space(FULL));
 	settle(&mut cx, window);
 	show_sidebar(&mut cx, window);
 	let pairs: Vec<(Bounds<Pixels>, Bounds<Pixels>)> = cx
@@ -446,6 +536,6 @@ fn a_made_rows_count_is_level_with_its_name() {
 	let line = cx.update(|cx| f32::from(cx.look().tokens.type_.ui.line));
 	for (name, meta) in pairs {
 		let (name_mid, meta_mid) = (f32::from(name.top()) + line / 2., f32::from(meta.center().y));
-		assert!((name_mid - meta_mid).abs() <= 0.5, "a Made row's count sits {:.1} points off its name: {name:?} and {meta:?}", meta_mid - name_mid);
+		assert!((name_mid - meta_mid).abs() <= 0.5, "a Made row's word sits {:.1} points off its name: {name:?} and {meta:?}", meta_mid - name_mid);
 	}
 }

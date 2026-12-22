@@ -12,7 +12,7 @@ use super::protected::{Protected, real_path};
 /// Folders never entered: dependencies and repository data, and the home folder's caches, app
 /// support and trash. Only walks skip them; naming one as the path is allowed. Protected places
 /// are skipped too, and refused when named.
-const EXCLUDED_DIR_NAMES: [&str; 4] = ["node_modules", ".git", "Library", ".Trash"];
+const EXCLUDED_DIR_NAMES: [&str; 6] = ["node_modules", ".git", "Library", "AppData", ".Trash", "$RECYCLE.BIN"];
 const MAX_LISTED_UNREACHED: usize = 20;
 
 /// Why a walk ended early, which top-level folders under the search root were never entered
@@ -187,6 +187,8 @@ mod tests {
 		dir.put(".git/config", "");
 		dir.put("Library/skip.txt", "");
 		dir.put(".Trash/skip.txt", "");
+		dir.put("AppData/skip.txt", "");
+		dir.put("$RECYCLE.BIN/skip.txt", "");
 		dir.put(".ssh/id_rsa", "secret");
 		#[cfg(unix)]
 		{
@@ -274,6 +276,8 @@ mod tests {
 		let dir = TempDir::new("walk-root");
 		dir.put("node_modules/skip.txt", "");
 		assert_eq!(collect(&dir.path().join("node_modules"), &Abort::new()).0, ["skip.txt"]);
+		dir.put("AppData/skip.txt", "");
+		assert_eq!(collect(&dir.path().join("AppData"), &Abort::new()).0, ["skip.txt"]);
 		#[cfg(unix)]
 		{
 			dir.link("node_modules", "to-modules");

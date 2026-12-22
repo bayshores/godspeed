@@ -8,7 +8,7 @@
 //! and closes after 10 idle minutes. A reasoning effort the model does not offer is not sent, so
 //! the model's own default runs. Where the agent names that default (Codex) and the model offers
 //! it, a new or resumed session is sent it, since a resumed one would otherwise keep the effort it
-//! last had.
+//! last had. A resumed session is sent the agent's default model by name for the same reason.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -120,11 +120,11 @@ impl SessionPlan {
 		self.model.as_deref().filter(|model| *model != DEFAULT_PICK)
 	}
 
-	fn spec(&self, effort: Option<&str>, resume: Option<&str>) -> SessionSpec {
+	fn spec(&self, model: Option<&str>, effort: Option<&str>, resume: Option<&str>) -> SessionSpec {
 		SessionSpec {
 			cwd: self.cwd.clone(),
 			read_dirs: self.read_dirs.clone(),
-			model: self.wanted_model().map(str::to_owned),
+			model: model.map(str::to_owned),
 			effort: effort.map(str::to_owned),
 			instructions: self.prompt.clone(),
 			tools: self.tools.clone(),
@@ -165,28 +165,38 @@ async fn model_for(plan: &SessionPlan, wanted: Option<&str>) -> Option<Model> {
 	})
 }
 
+/// The name a session that goes on is given for its model. One given none keeps the model it last
+/// had, so the agent's own default is named too. None when that default is not known.
+fn named_model<'a>(chat_id: &str, agent: FolderAgent, wanted: Option<&'a str>, default_model_id: Option<&'a str>) -> Option<&'a str> {
+	let own_default = if agent == FolderAgent::Claude { Some(DEFAULT_PICK) } else { default_model_id };
+	let named = wanted.or(own_default);
+	if named.is_none() {
+		eprintln!("[chat {chat_id}] the session could not change back to the agent's default model: default model unknown");
+	}
+	named
+}
+
 /// The chat's open session, when it is the one named `id`, on `wanted` and `effort` from now on:
 /// a model or effort picked since its last turn applies from this one, including switching back to
-/// the agent's own default.
+/// the agent's own default. Antigravity runs a model it changes to at that model's own effort, so
+/// there the effort is sent again with every model change.
 fn kept(app: &App, chat_id: &str, id: &str, wanted: Option<&str>, default_model_id: Option<&str>, effort: Option<&str>) -> Option<Arc<Session>> {
 	let mut sessions = app.turns.sessions.lock();
 	let kept = sessions.get_mut(chat_id).filter(|k| k.session.native_id() == id)?;
 	kept.used = app.turns.session_uses.fetch_add(1, Ordering::SeqCst);
-	if kept.model.as_deref() != wanted {
-		let wire = match wanted {
-			Some(model) => Some(model),
-			None if kept.agent == FolderAgent::Claude => Some(DEFAULT_PICK),
-			None => default_model_id,
-		};
-		match wire {
-			Some(target) => match kept.session.set_model(target) {
-				Ok(()) => kept.model = wanted.map(str::to_owned),
-				Err(err) => eprintln!("[chat {chat_id}] the session could not change its model to {target}: {err}"),
-			},
-			None => eprintln!("[chat {chat_id}] the session could not change back to the agent's default model: default model unknown"),
+	let mut effort_lost = false;
+	if kept.model.as_deref() != wanted
+		&& let Some(target) = named_model(chat_id, kept.agent, wanted, default_model_id)
+	{
+		match kept.session.set_model(target) {
+			Ok(()) => {
+				kept.model = wanted.map(str::to_owned);
+				effort_lost = kept.agent == FolderAgent::Antigravity;
+			}
+			Err(err) => eprintln!("[chat {chat_id}] the session could not change its model to {target}: {err}"),
 		}
 	}
-	if kept.effort.as_deref() != effort {
+	if effort_lost || kept.effort.as_deref() != effort {
 		match kept.session.set_effort(effort) {
 			Ok(()) => kept.effort = effort.map(str::to_owned),
 			Err(err) => eprintln!("[chat {chat_id}] the session could not change its effort to {effort:?}: {err}"),
@@ -231,7 +241,10 @@ async fn open(app: &App, plan: &SessionPlan, opening: Opening) -> Result<Opened,
 		// A kept session holds what it took: a change it refused is tried again next turn.
 		let session = match kept(app, chat_id, id, wanted, default_model_id, effort) {
 			Some(session) => Ok(session),
-			None => plan.runtime.open(plan.spec(effort, Some(id))).await.map(Arc::new).inspect(|session| keep(app, plan, effort, session)),
+			None => {
+				let model = named_model(chat_id, plan.runtime.agent(), wanted, default_model_id);
+				plan.runtime.open(plan.spec(model, effort, Some(id))).await.map(Arc::new).inspect(|session| keep(app, plan, effort, session))
+			}
 		};
 		match session {
 			Ok(session) => {
@@ -240,7 +253,7 @@ async fn open(app: &App, plan: &SessionPlan, opening: Opening) -> Result<Opened,
 			Err(err) => eprintln!("[chat {chat_id}] the chat's session could not go on ({err}); a new one starts"),
 		}
 	}
-	let session = Arc::new(plan.runtime.open(plan.spec(effort, None)).await?);
+	let session = Arc::new(plan.runtime.open(plan.spec(wanted, effort, None)).await?);
 	keep(app, plan, effort, &session);
 	Ok(Opened { session, input: plan.input(None), knew: false })
 }
@@ -267,6 +280,7 @@ fn is_session_failure(error: &str) -> bool {
 		"authentication_failed",
 		"authentication required",
 		"not logged in",
+		"isn't signed in",
 		"unauthorized",
 		"the agent stopped",
 		"claude code stopped",
@@ -280,9 +294,9 @@ fn is_session_failure(error: &str) -> bool {
 }
 
 /// Settles the chat's stored agent session after a finished or failed turn. A session that
-/// compacted itself or hit a session-level failure is cleared and evicted from memory so the next
-/// turn starts fresh; otherwise a session that accepted input is saved at `seen` (never advancing
-/// past what it received).
+/// compacted itself, hit a session-level failure or was left before it said its turn was over is
+/// cleared and evicted from memory so the next turn starts fresh; otherwise a session that
+/// accepted input is saved at `seen` (never advancing past what it received).
 pub(super) fn settle_turn_session(
 	app: &Arc<App>,
 	chat_id: &str,
@@ -291,7 +305,7 @@ pub(super) fn settle_turn_session(
 	seen: Option<&str>,
 	reported: Option<&str>,
 ) {
-	let broken = turn.and_then(SessionTurn::end_error).as_deref().is_some_and(is_session_failure) || reported.is_some_and(is_session_failure);
+	let broken = turn.is_some_and(SessionTurn::left_unfinished) || turn.and_then(SessionTurn::end_error).as_deref().is_some_and(is_session_failure) || reported.is_some_and(is_session_failure);
 	let compacted = turn.is_some_and(SessionTurn::compacted) || broken;
 	let received = turn.is_some_and(SessionTurn::received_input);
 	let native_id = turn.filter(|_| received && seen.is_some()).and_then(SessionTurn::native_id);
@@ -299,10 +313,9 @@ pub(super) fn settle_turn_session(
 }
 
 /// After a turn: the session that ran it is saved on the record with the last message it saw (a
-/// turn that wrote nothing keeps the record as it was, and one that compacted its own history or
-/// hit a session-level failure clears the stored session and drops any cached subprocess right
-/// away), and healthy sessions close after 10 idle minutes, or at once when the learner picked
-/// another agent meanwhile.
+/// turn that wrote nothing keeps the record as it was, and one whose session cannot go on clears
+/// the stored session and drops any cached subprocess right away), and healthy sessions close
+/// after 10 idle minutes, or at once when the learner picked another agent meanwhile.
 fn settle_session(app: &Arc<App>, chat_id: &str, facts: &SessionPlanFacts, native_id: Option<String>, seen: Option<&str>, compacted: bool) {
 	if compacted {
 		if let Err(err) = app.stores.chats.set_agent_session(chat_id, &Json::Null) {
@@ -368,6 +381,7 @@ mod tests {
 			"Antigravity stopped: broken pipe",
 			"Authentication required (-32000)",
 			"Not logged in · Please run /login",
+			"Claude Code isn't signed in.",
 			"Claude Code took too long to start responding",
 		] {
 			assert!(is_session_failure(broken), "expected session failure: {broken}");

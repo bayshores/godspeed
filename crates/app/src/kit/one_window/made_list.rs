@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
 use super::chats_rail::{AFTER_SYMBOL, CHAT_ROW, ROW_SIDE, row_symbol};
-use super::files_column::KeyCallback;
+use super::files_column::{KeyCallback, ROW_PAD};
 use crate::derive::one_window::{MadeItem, MadeKind};
 use crate::frame::{Frame, go_to};
 use crate::kit::changing::Named;
@@ -58,7 +58,7 @@ fn made_row(
 		.min_w_0()
 		.min_h(px(CHAT_ROW))
 		.px(px(ROW_SIDE))
-		.py(px(5.))
+		.py(px(ROW_PAD))
 		.gap(px(AFTER_SYMBOL))
 		.child(row_symbol(icon_name, cx))
 		.child(div().flex_1().min_w_0().flex().child(title))

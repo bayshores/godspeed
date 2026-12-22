@@ -290,6 +290,12 @@ pub(crate) fn is_open(id: &str, cx: &App) -> bool {
 	registered(id, cx).is_some_and(|(state, _)| state.read(cx).open)
 }
 
+/// Whether a pop-up whose id starts with `prefix` is open, not leaving. Safe to call outside render.
+pub(crate) fn any_open(prefix: &str, cx: &App) -> bool {
+	cx.try_global::<PopupRegistry>()
+		.is_some_and(|registry| registry.0.iter().any(|(id, (state, _))| id.starts_with(prefix) && state.upgrade().is_some_and(|state| state.read(cx).open)))
+}
+
 /// How far the page behind the pop-up `id` has receded, from 0 to 1: it follows the pop-up's
 /// growing open and its leave, so a sheet and the page behind it move together.
 pub(crate) fn recede_share(id: &str, window: &mut Window, cx: &App) -> f32 {

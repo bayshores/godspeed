@@ -6,7 +6,7 @@
 //! Runs windowless (`LessonBar::fixed`, zero native OS windows opened) across all four widths.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 use gs_json::json;
 
@@ -83,12 +83,32 @@ pub(super) fn lesson_record_with_demos() -> crate::records::lesson::LessonRecord
 	}));
 	record.items.push(RecordItem::Demo(DemoArtifact {
 		id: SharedString::from("steer_fail_1"),
-		title: SharedString::from("Interactive demo"),
+		title: SharedString::from("What a positive test tells you when the illness is rare"),
 		html: SharedString::default(),
-		notes: Some(SharedString::from("The demo timed out while verifying its script.")),
+		notes: None,
 		failed: true,
 	}));
 	record
+}
+
+/// At the largest text a long space name gives way in the plugin page's tabs, so the open plugin's own
+/// tab stays whole in the window.
+#[test]
+fn a_long_space_name_leaves_the_plugins_tab_in_sight_at_the_largest_text() {
+	let now_ms = clock::now_ms();
+	let place = Place::Plugin { space: "spc_prob".into(), plugin: "flashcards".into() };
+	let (mut cx, window, frame) = open_in(size(px(720.), px(HEIGHT)), move |_| views::with_data(now_ms), place);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(2., cx)));
+	prepare_space_plugin(&mut cx, window, &frame);
+	cx.update_window(window, |_, window, _| {
+		let bounds = |id: ElementId| window.find(id).bounds();
+		let (space, plugin) = (bounds(ctl("head", "tab-space")), bounds(ctl("head", "tab-plugin-0")));
+		let words = bounds(ElementId::Name("cut:head:tab-plugin-0".into()));
+		assert!(space.right() <= plugin.left(), "the space's tab lies over the plugin's: {space:?}, {plugin:?}");
+		assert!(plugin.right() <= window.viewport_size().width, "the plugin's tab leaves the window: {plugin:?}");
+		assert!((plugin.size.width - words.size.width - px(28.)).abs() <= px(1.), "the plugin's tab is cut: {plugin:?}, its name {words:?}");
+	})
+	.unwrap();
 }
 
 /// Verifies lesson bar plugin words, inline DemoCards (ready, failed, error), and Space plugin
@@ -116,6 +136,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "plugin-0")).is_some()).unwrap(), "lesson bar plugin word missing at {width}");
 		}
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:demo-4")).is_some()).unwrap(), "ready DemoCard missing at {width}");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:demo-title-5".into())).is_some()).unwrap(), "the failed demo's name is missing at {width}");
 		let mut breaches = check_frame_rules(&mut cx, window, class);
 		let asked = frames_asked_at_rest(&mut cx, window);
 		if asked > 0 {
@@ -158,6 +179,12 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 		prepare_space_plugin(&mut cx_sp, window_sp, &frame_sp);
 		assert!(cx_sp.update_window(window_sp, |_, window, _| window.try_find(reg("plugin-tab:card")).is_some()).unwrap(), "plugin tab card missing at {width}");
 		assert!(cx_sp.update_window(window_sp, |_, window, _| window.try_find(ctl("head", "tab-plugin-0")).is_some()).unwrap(), "space header plugin tab missing at {width}");
+		// What it uses is a sentence after what it does, never a tile that looks like a key.
+		cx_sp.update_window(window_sp, |_, window, _| {
+			assert!(window.try_find(ElementId::Name("txt:plugin-tab:summary".into())).is_some(), "what the plugin does is missing at {width}");
+			assert!(window.try_find(ElementId::Name("txt:plugin-tab:use-0".into())).is_none(), "a tile names what the plugin uses at {width}");
+		})
+		.unwrap();
 		let mut sp_breaches = check_frame_rules(&mut cx_sp, window_sp, class);
 		let asked_sp = frames_asked_at_rest(&mut cx_sp, window_sp);
 		if asked_sp > 0 {

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px, transparent_black};
 
 use super::corner_card::{self, Drawn};
 use super::keys::{Key, KeyKind};
@@ -28,6 +28,8 @@ pub(crate) struct OverdueModel {
 	pub(crate) ticked: HashSet<SharedString>,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
+	/// The space whose page is open, which the card does not name again.
+	pub(crate) here: Option<SharedString>,
 }
 
 /// Draws the overdue deadline notice, or `None` when no overdue deadline needs asking. When
@@ -54,13 +56,15 @@ pub(crate) fn overdue_notice(model: OverdueModel, on_close: Option<OnAction>, wi
 		let rows: Vec<AnyElement> = model
 			.deadlines
 			.iter()
-			.map(|(d, color)| check_row(&model.frame, d, *color, model.ticked.contains(&d.id), model.busy, window, cx))
+			.map(|(d, color)| check_row(&model, d, *color, window, cx))
 			.collect();
 		v_flex().id(reg("overdue-notice-list")).w_full().gap(px(4.)).children(rows).test_support()
 	});
+	// The tick rows each name their own space.
+	let space = if multi { None } else { space_line(&model, &first.0, cx) };
 	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, error_ink).named("overdue-notice", "error").wraps());
 	let actions = overdue_actions(&model, first, multi, &active_ticked, &unticked, cx);
-	let card = corner_card::card("overdue-notice", cx).child(head).children(list).children(error).child(actions).test_support();
+	let card = corner_card::card("overdue-notice", cx).child(head).children(space).children(list).children(error).child(actions).test_support();
 	Some(Drawn { title, card: card.into_any_element() })
 }
 
@@ -105,24 +109,35 @@ fn overdue_actions(
 	corner_card::keys([not_yet_key, done_key]).into_any_element()
 }
 
-fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, checked: bool, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The space `deadline` belongs to, or `None` on that space's own page.
+fn space_line(model: &OverdueModel, deadline: &Deadline, cx: &App) -> Option<Div> {
+	if model.here.as_ref() == Some(&deadline.space_id) {
+		return None;
+	}
+	let words = Words::new(deadline.space_name.clone(), Role::Ui, cx.look().tokens.text.two).named("overdue-notice", &format!("space-{}", deadline.id)).cut();
+	Some(div().w_full().min_w_0().flex().child(words))
+}
+
+fn check_row(model: &OverdueModel, deadline: &Deadline, color_index: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+	let checked = model.ticked.contains(&deadline.id);
 	let tokens = &cx.look().tokens;
-	let (main_ink, quiet_ink, check_fg, fill, ring) = (tokens.bar.ink, tokens.text.two, tokens.text.on_space, tokens.spaces[color_index].fill, empty_box_ring(tokens));
+	let (main_ink, check_fg, fill, ring) = (tokens.bar.ink, tokens.text.on_space, tokens.spaces[color_index].fill, empty_box_ring(tokens));
 	let check_box = check_box(ElementId::Name(format!("check-box:overdue:{}", deadline.id).into()), checked, (fill, transparent_black(), check_fg), Some(ring), window, cx);
 	let thing = format!("check-{}", deadline.id);
 	let name_words = Words::new(deadline.name.clone(), Role::Body, main_ink).named("overdue-notice", &format!("name-{}", deadline.id)).cut();
-	let space_words = Words::new(deadline.space_name.clone(), Role::Ui, quiet_ink).named("overdue-notice", &format!("space-{}", deadline.id)).cut();
 	let mut row = corner_card::row(Key::new(ctl("overdue-notice", &thing), KeyKind::Bar))
+		.role(A11yRole::CheckBox)
+		.aria_toggled(if checked { Toggled::True } else { Toggled::False })
 		.min_w_0()
 		.gap(px(10.))
 		.child(check_box)
 		.min_h(cx.look().tokens.size.key)
 		.py(px(4.))
-		.child(v_flex().flex_1().min_w_0().child(div().w_full().min_w_0().flex().child(name_words)).child(div().w_full().min_w_0().flex().child(space_words)));
-	if busy {
+		.child(v_flex().flex_1().min_w_0().child(div().w_full().min_w_0().flex().child(name_words)).children(space_line(model, deadline, cx)));
+	if model.busy {
 		row = row.disabled(true);
 	} else {
-		let (frame, id) = (frame.clone(), deadline.id.clone());
+		let (frame, id) = (model.frame.clone(), deadline.id.clone());
 		row = row.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.toggle_overdue_tick(id.clone(), cx)));
 	}
 	row.into_any_element()

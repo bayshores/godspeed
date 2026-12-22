@@ -89,7 +89,7 @@ fn draw_start_command_row(page: &Entity<SettingsTeacherPage>, busy: bool, window
 		let s = page.read(cx);
 		let setup = s.agent_setup.read(cx);
 		let current = setup.folder.as_ref().and_then(|f| f.start_command(setup.current_agent())).map(str::to_owned);
-		(s.command_input.clone(), s.changing_command, current, setup.health.as_ref().is_some_and(takes_code))
+		(s.command_input.clone(), s.changing_command.is_some(), current, setup.health.as_ref().is_some_and(takes_code))
 	};
 	if !changing {
 		let open_page = page.clone();

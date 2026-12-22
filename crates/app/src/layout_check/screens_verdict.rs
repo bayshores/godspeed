@@ -15,6 +15,7 @@ use gs_json::json;
 
 use super::hover_contrast::PANEL_WORDS_FLOOR;
 use super::lesson_fixture::{CHAT_ID, choice_question, choice_right, typed_question};
+use super::lesson_views::type_into;
 use super::looks;
 use super::pixels::{middle_tone, pixel_contrast, pixels_in};
 use super::screens_chat_first_shots::{open_space_chat, space_chat_record};
@@ -151,7 +152,9 @@ fn submitting_a_graded_choice_wrong_marks_wrong_and_reveals_right_immediately() 
 
 	assert!(cx.update(|cx| matches!(&frame.read(cx).lesson().read(cx).waits, Waits::Asking(a) if a.judged.is_some())));
 	assert!(shows(&mut cx, window, ElementId::Name(format!("txt:lesson:choice-{wrong}-verdict").into())), "Wrong verdict word missing");
-	assert!(shows(&mut cx, window, ElementId::Name("txt:lesson:answer-was".into())), "The answer was line missing");
+	let choices = cx.update_window(window, |_, window, _| window.find(reg("lesson:choices")).bounds()).unwrap();
+	let last_plate = cx.update_window(window, |_, window, _| window.find(reg("lesson:choice-3")).bounds()).unwrap();
+	assert!((choices.bottom() - last_plate.bottom()).abs() < px(1.), "a line under the plates says again what they show: {choices:?} and {last_plate:?}");
 
 	let wrong_px = plate_tone(&mut cx, window, &format!("lesson:choice-{wrong}"));
 	let right_px = plate_tone(&mut cx, window, &format!("lesson:choice-{right}"));
@@ -225,6 +228,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			question: "What is the inverse relation $R^{-1}$ for $R = \\{(3, 2), (3, 4)\\}$?".into(),
 			options: vec!["{(2, 3), (4, 3)}".into(), "{(3, 2), (4, 3)}".into()],
 			is_choice: true,
+			is_code: false,
 			given_text: Some("{(2, 3), (4, 3)}".into()),
 			dont_know: false,
 			verdict: Some(Verdict::Right),
@@ -236,6 +240,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			question: "Roughly what is $P(D \\mid +)$ for a $1\\%$ base rate?".into(),
 			options: vec!["About 99%".into(), "About 50%".into(), "About 9%".into()],
 			is_choice: true,
+			is_code: false,
 			given_text: Some("About 99%".into()),
 			dont_know: false,
 			verdict: Some(Verdict::Wrong),
@@ -247,6 +252,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			question: "Compute the posterior probability $P(D \\mid +)$.".into(),
 			options: Vec::new(),
 			is_choice: false,
+			is_code: false,
 			given_text: Some("P(D | +) = 0.09".into()),
 			dont_know: false,
 			verdict: Some(Verdict::Partial),
@@ -258,6 +264,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 			question: "Check the symmetry property.".into(),
 			options: vec!["Symmetric".into(), "Antisymmetric".into()],
 			is_choice: true,
+			is_code: false,
 			given_text: None,
 			dont_know: false,
 			verdict: Some(Verdict::Skipped),
@@ -320,6 +327,58 @@ fn open_ended_written_and_ungraded_option_questions_are_never_judged_locally() {
 	});
 	assert_eq!(ask_state, (true, false), "ungraded ask_user_question with options must never set asking.judged locally");
 	assert!(!shows(&mut cx, window, ElementId::Name("txt:lesson:choice-0-verdict".into())), "ungraded option question must not render a Right/Wrong verdict");
+}
+
+#[test]
+fn a_wrong_typed_answer_says_what_the_answer_was_on_a_row_of_its_own() {
+	let (mut cx, window, frame) = open_space_chat(1440., 900., clock::now_ms(), Some(typed_question()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	let input = cx.update(|cx| page.read(cx).written_input.clone());
+	type_into(&mut cx, window, &input, "because the list is sorted");
+	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "answer"), cx)).unwrap();
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Wrong, None, cx)));
+	settle(&mut cx, window);
+	let words = |name: &str| ElementId::Name(format!("txt:lesson:{name}").into());
+	let (given, verdict, was) = cx
+		.update_window(window, |_, window, _| (window.find(words("typed-answer")).bounds(), window.find(words("typed-verdict")).bounds(), window.find(words("typed-answer-was")).bounds()))
+		.unwrap();
+	assert_eq!(was.left(), given.left(), "the two rows start at different places");
+	assert!(was.top() - given.bottom() >= px(13.), "the rows stand too close: {given:?} and {was:?}");
+	assert!(verdict.left() - given.right() < px(24.), "the verdict stands away from the answer: {given:?} and {verdict:?}");
+	let breaches = check_frame_rules(&mut cx, window, Width::Wide);
+	assert!(breaches.is_empty(), "typed answer breaches:\n{}", breaches.join("\n"));
+	export_shot(&mut cx, window, "verdict-typed-wrong");
+}
+
+#[test]
+fn an_answer_typed_in_words_is_cut_when_folded_and_wraps_when_open() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let mut record = space_chat_record(None, None);
+	record.items = vec![RecordItem::Answered(AnsweredRecord {
+		tool_call_id: "q_words".into(),
+		question: "Why does binary search work here?".into(),
+		options: Vec::new(),
+		is_choice: false,
+		is_code: false,
+		given_text: Some("Because the list is sorted, each comparison with the middle item tells you which half cannot hold the target, so you may throw that half away and look again in the other one, and a list that halves each time runs out after about log n steps.".into()),
+		dont_know: false,
+		verdict: Some(Verdict::Partial),
+		right_text: Some("The list is sorted, so each comparison removes half of it.".into()),
+		thinking: None,
+	})];
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(record, false, cx)));
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ElementId::Name("cut:lesson:answered-0".into())), "the folded card does not write the answer as words");
+
+	click_and_settle(&mut cx, window, ctl("lesson", "answered-toggle-0"));
+	let (card, answer) = cx
+		.update_window(window, |_, window, _| (window.find(reg("lesson:answered-0")).bounds(), window.find(ElementId::Name("txt:lesson:answered-0".into())).bounds()))
+		.unwrap();
+	assert!(answer.size.height > px(40.), "the long answer stays on one line: {answer:?}");
+	assert!(answer.left() >= card.left() && answer.right() <= card.right() && answer.bottom() <= card.bottom(), "the answer {answer:?} leaves its card {card:?}");
+	assert!(shows(&mut cx, window, ElementId::Name("txt:lesson:answered-0-right".into())), "the right answer is missing");
+	assert_clean(&mut cx, window, 1440., "verdict-typed-words");
 }
 
 #[test]
@@ -429,7 +488,7 @@ fn dont_know_on_graded_choice_reveals_right_immediately_without_fixture_verdict(
 	}
 
 	assert!(cx.update(|cx| matches!(&frame.read(cx).lesson().read(cx).waits, Waits::Asking(a) if a.judged.is_some())));
-	assert!(shows(&mut cx, window, ElementId::Name("txt:lesson:answer-was".into())), "I don't know line missing");
+	assert!(shows(&mut cx, window, ElementId::Name("txt:lesson:choices-didnt-know".into())), "I don't know line missing");
 	assert!(!shows(&mut cx, window, ElementId::Name(format!("txt:lesson:choice-{wrong}-verdict").into())), "stale pre-click pick must not show a Wrong verdict label on I don't know");
 
 	let right_px = plate_tone(&mut cx, window, &format!("lesson:choice-{right}"));

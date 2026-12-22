@@ -109,7 +109,7 @@ pub(crate) fn open_page(app: &App, caller: Option<&str>, args: &Json) -> ToolOut
 	let action = json!({ "label": format!("Opening {}", page.name), "spaceId": page.space_id, "target": page.target, "page": page.path, "open": true });
 	note_agent_action(app, caller, &action);
 	if let Some(shell) = &app.shell {
-		shell.send(gs_shell_rpc::ToShell::ShowWindow { page: with_space(&page) });
+		shell.send(gs_shell_rpc::ToShell::ShowWindow { page: with_space(&page), learner_asked: false });
 	}
 	let said = there.unwrap_or("Sent to the godspeed window; it may offer Go to instead if the learner is typing.");
 	ToolOutcome::Ok { value: json!({ "page": page.name, "note": said }), changes: Vec::new() }
@@ -120,7 +120,7 @@ pub(crate) fn open_page(app: &App, caller: Option<&str>, args: &Json) -> ToolOut
 pub fn bring_chat_forward(app: &App, chat_id: &str) -> Result<(), String> {
 	let page = page_for(app, &json!({ "page": "lesson", "lesson_id": chat_id }))?;
 	let shell = app.shell.as_ref().ok_or("this run has no window")?;
-	shell.send(gs_shell_rpc::ToShell::ShowWindow { page: with_space(&page) });
+	shell.send(gs_shell_rpc::ToShell::ShowWindow { page: with_space(&page), learner_asked: true });
 	Ok(())
 }
 
@@ -206,7 +206,7 @@ mod tests {
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
 		let chat_id = app.stores.chats.create_chat("Pointers", None, Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		bring_chat_forward(&app, &chat_id).unwrap();
-		let Ok(gs_shell_rpc::ToShell::ShowWindow { page }) = shell.try_recv() else { panic!("the window was not asked to come forward") };
+		let Ok(gs_shell_rpc::ToShell::ShowWindow { page, learner_asked: true }) = shell.try_recv() else { panic!("the window was not asked to come forward") };
 		assert_eq!(page, format!("/chat/{chat_id}?space={space_id}"));
 		assert!(recent_agent_actions(&app).is_empty(), "the learner's own open is no teacher's action");
 		assert!(bring_chat_forward(&app, "chat_gone").is_err() && shell.try_recv().is_err(), "a chat that is gone stays shut");

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::PAGE;
 use super::foot_slots::{FootPart, render_lines};
@@ -252,19 +252,21 @@ fn find_open_box(model: &GraphModel, (closed_w, field_w, open_w): (f32, f32, f32
 		div().absolute().inset_0().px(px(16.)).flex().items_center().opacity(find_op).child(Words::new(Part::Find.label(), Role::Key, ink))
 	});
 	let field_box = div().relative().flex_none().w(px(well_w)).child(input).children(fading_label);
+	// Closing gives the keys to the Find key before that is drawn again, so this row holds them for it.
+	let row = h_flex().flex_none().items_center().when(fade.is_some(), |row| row.track_focus(&model.find_key_focus)).child(field_box);
 	if growing.is_some() && tail_room <= 0.5 {
-		return h_flex().flex_none().items_center().child(field_box).into_any_element();
+		return row.into_any_element();
 	}
 	let close = keys::close(PAGE, "find-close", cx).tip("Close find").on_click(move |_, window, cx| page.update(cx, |g, cx| g.close_find(window, cx)));
 	if growing.is_none() {
 		let close = if kept < 1. { div().flex_none().opacity(kept).child(close).into_any_element() } else { close.into_any_element() };
-		return h_flex().flex_none().items_center().gap(px(FIND_CLOSE_GAP)).child(field_box).child(close).into_any_element();
+		return row.gap(px(FIND_CLOSE_GAP)).child(close).into_any_element();
 	}
 	let close_w = f32::from(key_h);
 	let close_op = ((tail_room - close_w * 0.72) / (close_w * 0.28).max(1.)).clamp(0., 1.) * kept;
 	let tail_inner = h_flex().absolute().right_0().top_0().bottom_0().items_center().pl(px(FIND_CLOSE_GAP)).opacity(close_op).child(close);
 	let tail = clipping(div(), "graph-find-tail").relative().flex_none().w(px(tail_room)).h(key_h).child(tail_inner).test_support();
-	h_flex().flex_none().items_center().child(field_box).child(tail).into_any_element()
+	row.child(tail).into_any_element()
 }
 
 fn whole_key(model: &GraphModel, cx: &App) -> AnyElement {
@@ -298,6 +300,8 @@ fn all_spaces_key(model: &GraphModel, window: &mut Window, cx: &mut App) -> AnyE
 	let mark = on_off(ElementId::Name("on-off:all-spaces".into()), if on { TickMark::Checked } else { TickMark::Empty }, window, cx);
 	let tokens = &cx.look().tokens;
 	Key::new(ctl(PAGE, "all-spaces"), KeyKind::Tile)
+		.role(A11yRole::CheckBox)
+		.aria_toggled(if on { Toggled::True } else { Toggled::False })
 		.w_full()
 		.h(tokens.size.key)
 		.px(px(16.))

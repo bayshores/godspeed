@@ -11,14 +11,24 @@ use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::spaces::work_weight::{check_weight_json, file_size_label, files_weight_json};
 use gs_json::{Json, json};
 
-use super::files::{drop_source_facts, file_in, patch_file};
-use super::pipeline::enqueue_file;
+use super::files::{LIST_NOT_SAVED, Patch, drop_source_facts, file_in, patch_file};
+use super::pipeline::{enqueue_file, still_there};
 use super::space_checks::pending_checks_in;
 use crate::App;
 use crate::outcome::{Outcome, refuse};
 
-fn queue_for_facts(app: &Arc<App>, space_id: &str, file_id: &str) {
-	patch_file(
+/// Saves the learner's choice about one file: an error when it was not saved, false when the file
+/// left the space meanwhile, which leaves nothing to save.
+fn save_choice(app: &Arc<App>, space_id: &str, file_id: &str, patch: Patch) -> Outcome<bool> {
+	if patch_file(app, space_id, file_id, patch).is_some() {
+		return Ok(true);
+	}
+	if still_there(app, space_id, file_id) { refuse(LIST_NOT_SAVED) } else { Ok(false) }
+}
+
+/// Approves a file's facts and queues it, once that is saved. False when the file left the space.
+fn queue_for_facts(app: &Arc<App>, space_id: &str, file_id: &str) -> Outcome<bool> {
+	let saved = save_choice(
 		app,
 		space_id,
 		file_id,
@@ -28,8 +38,11 @@ fn queue_for_facts(app: &Arc<App>, space_id: &str, file_id: &str) {
 			("factsSkipped", None),
 			("error", None),
 		],
-	);
-	enqueue_file(app, space_id, file_id);
+	)?;
+	if saved {
+		enqueue_file(app, space_id, file_id);
+	}
+	Ok(saved)
 }
 
 /// Every pending workspace proposal across all open spaces: waiting study files first, then
@@ -112,18 +125,28 @@ pub(crate) fn decide_files(app: &Arc<App>, space_id: &str, extract_ids: &[String
 	let Some(space) = app.stores.spaces.get_space(space_id) else {
 		return refuse("Unknown space");
 	};
+	let decided = save_decisions(app, space_id, &space, extract_ids, keep_searchable_ids);
+	// Told after an error too: the files decided before it are saved.
+	app.events.emit(EventKind::ProposalsChanged, json!({}));
+	let (extracted, kept) = decided?;
+	Ok(json!({ "extracted": extracted, "keptSearchable": kept }))
+}
+
+/// Saves each decision and counts the files queued for facts and those kept searchable. It stops at
+/// the first one that can't be saved.
+fn save_decisions(app: &Arc<App>, space_id: &str, space: &Json, extract_ids: &[String], keep_searchable_ids: &[String]) -> Outcome<(usize, usize)> {
 	let extract_set: HashSet<&str> = extract_ids.iter().map(String::as_str).collect();
 	let keep_set: HashSet<&str> = keep_searchable_ids.iter().map(String::as_str).filter(|id| !extract_set.contains(id)).collect();
 	let (mut extracted, mut kept) = (0usize, 0usize);
 	for id in keep_set {
-		let Some(file) = file_in(&space, id) else { continue };
+		let Some(file) = file_in(space, id) else { continue };
 		if FileKind::of(file) != Some(FileKind::Study) || FileStatus::of(file) != Some(FileStatus::WaitingApproval) {
 			continue;
 		}
 		if let Some(source_id) = file["sourceId"].as_str().filter(|s| !s.is_empty()) {
 			drop_source_facts(app, space_id, source_id)?;
 		}
-		patch_file(
+		let saved = save_choice(
 			app,
 			space_id,
 			id,
@@ -134,19 +157,17 @@ pub(crate) fn decide_files(app: &Arc<App>, space_id: &str, extract_ids: &[String
 				("sourceId", None),
 				("error", None),
 			],
-		);
-		kept += 1;
+		)?;
+		kept += usize::from(saved);
 	}
 	for id in extract_set {
-		let Some(file) = file_in(&space, id) else { continue };
+		let Some(file) = file_in(space, id) else { continue };
 		if FileKind::of(file) != Some(FileKind::Study) || FileStatus::of(file) != Some(FileStatus::WaitingApproval) {
 			continue;
 		}
-		queue_for_facts(app, space_id, id);
-		extracted += 1;
+		extracted += usize::from(queue_for_facts(app, space_id, id)?);
 	}
-	app.events.emit(EventKind::ProposalsChanged, json!({}));
-	Ok(json!({ "extracted": extracted, "keptSearchable": kept }))
+	Ok((extracted, kept))
 }
 
 /// Starts AI graph fact extraction on a single study file (e.g. from "Build facts" in the Files menu).
@@ -160,7 +181,9 @@ pub fn build_file_facts(app: &Arc<App>, space_id: &str, file_id: &str) -> Outcom
 	if FileKind::of(file) != Some(FileKind::Study) {
 		return refuse("Only study files can build graph facts.");
 	}
-	queue_for_facts(app, space_id, file_id);
+	if !queue_for_facts(app, space_id, file_id)? {
+		return refuse("Unknown file");
+	}
 	app.events.emit(EventKind::ProposalsChanged, json!({}));
 	Ok(())
 }
@@ -204,6 +227,31 @@ mod tests {
 		assert_eq!((updated["kind"].as_str(), updated["status"].as_str(), updated["factsSkipped"].as_bool()), (Some("study"), Some("ready"), Some(true)));
 		assert!(list_proposals(&app)["proposals"].items().is_empty());
 		assert!(agent.sent().is_empty(), "keeping searchable spends zero tokens");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_choice_that_is_not_saved_is_an_error_and_a_file_that_left_is_not() {
+		use crate::app::test_support::set_writable;
+
+		let root = scratch_dir("proposals-save-fails");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = json!({ "id": "f1", "origin": "copied", "name": "Notes.md", "path": "f1/Notes.md", "kind": "study", "contentFp": "x", "status": "waiting-approval", "addedAt": "2026-11-01T10:00:00.000Z" });
+		app.stores.spaces.save_files(&space_id, vec![file], &[]).unwrap();
+		let ids = ["f1".to_owned()];
+		let space_dir = app.paths.spaces.join(&space_id);
+		set_writable(&space_dir, false);
+		let extracted = decide_files(&app, &space_id, &ids, &[]).map(drop);
+		let kept = decide_files(&app, &space_id, &[], &ids).map(drop);
+		let built = build_file_facts(&app, &space_id, "f1");
+		set_writable(&space_dir, true);
+		for outcome in [extracted, kept, built] {
+			assert_eq!(outcome, refuse(LIST_NOT_SAVED));
+		}
+		assert!(app.spaces.queued.lock().is_empty(), "a file whose approval was not saved is not read");
+
+		assert_eq!(save_choice(&app, &space_id, "f_gone", &[("error", None)]), Ok(false));
 	}
 
 	#[tokio::test]

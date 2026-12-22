@@ -10,7 +10,9 @@ use gs_core::spaces::agent_folder::short_folder;
 use gs_core::vault::obsidian::vault_paths;
 use gs_json::Json;
 
-use super::{VaultError, maintain, notes_changed, rescan, with_reader};
+use super::index::VaultReader;
+use super::record::enter_vault;
+use super::{VaultError, log, maintain, notes_changed, rescan, with_reader};
 use crate::App;
 use crate::app::vault_settings::set_vault_field;
 
@@ -142,6 +144,7 @@ pub fn change_vault(app: &Arc<App>, body: &Json) -> Result<VaultStatus, String> 
 	if fields.is_empty() || fields.keys().any(|key| key != "path" && key != "words") {
 		return Err("Send path, words or both.".to_owned());
 	}
+	let before = setting(app)?.path;
 	for (key, value) in fields.iter() {
 		if let Some(folder) = value.as_str().filter(|_| key == "path")
 			&& !Path::new(folder).is_dir()
@@ -150,8 +153,14 @@ pub fn change_vault(app: &Arc<App>, body: &Json) -> Result<VaultStatus, String> 
 		}
 		set_vault_field(app, key, value.clone())?;
 	}
-	if fields.get("path").is_some() {
+	if let Some(path) = fields.get("path") {
 		super::clear_reader(app);
+		if let Some(folder) = path.as_str().filter(|folder| !before.is_some_and(|before| same_folder(&before, folder))) {
+			let entered = with_reader(app, VaultReader::topic_paths).map_err(|err| err.message()).and_then(|found| app.stores.vault_notes.update(|rec| enter_vault(rec, Path::new(folder), &found)));
+			if let Err(why) = entered {
+				log("notes of the old folder not settled", &why);
+			}
+		}
 	}
 	notes_changed(app);
 	vault_status(app)

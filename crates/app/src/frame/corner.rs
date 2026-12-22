@@ -114,7 +114,11 @@ impl Frame {
 					Err(refused) => return Ok(Err(refused.error)),
 				};
 				let chat_id = chat["id"].str_or_empty().to_owned();
-				send_input(&app, &chat_id, ChatInput::Text { text: prompt, attachments: None, about: None }, SentFrom::Window).await.map(|()| Ok(chat_id)).map_err(|not_sent| not_sent.sentence)
+				match send_input(&app, &chat_id, ChatInput::Text { text: prompt, attachments: None, about: None }, SentFrom::Window).await {
+					Err(not_sent) if !not_sent.saved() => Err(not_sent.sentence),
+					// A chat that holds the line but got no reply says so itself, with its own Try again.
+					_ => Ok(Ok(chat_id)),
+				}
 			},
 			move |frame, result, cx| {
 				frame.corner.asks.remove(&ask_id);

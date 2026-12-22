@@ -360,7 +360,7 @@
 			},
 			{
 				"name": "find",
-				"description": "Search for files by glob pattern (case is ignored; supports *, **, ?, [...], and {a,b}). Returns matching file paths relative to the search directory. Ignores node_modules, .git, and Library directories unless named explicitly. Output is truncated to 1000 results or 30,000 characters (whichever is hit first).",
+				"description": "Search for files by glob pattern (case is ignored; supports *, **, ?, [...], and {a,b}). Returns matching file paths relative to the search directory. Ignores node_modules, .git, Library and AppData directories unless named explicitly. Output is truncated to 1000 results or 30,000 characters (whichever is hit first).",
 				"parameters": {
 					"type": "object",
 					"required": [
@@ -386,7 +386,7 @@
 			},
 			{
 				"name": "grep",
-				"description": "Search file contents for a pattern. Returns matching lines with file paths and line numbers. Ignores node_modules, .git, and Library directories. Output is truncated to 100 matches or 30,000 characters (whichever is hit first). Long lines are truncated to 500 chars.",
+				"description": "Search file contents for a pattern. Returns matching lines with file paths and line numbers. Ignores node_modules, .git, Library and AppData directories. Output is truncated to 100 matches or 30,000 characters (whichever is hit first). Long lines are truncated to 500 chars.",
 				"parameters": {
 					"type": "object",
 					"required": [

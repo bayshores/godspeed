@@ -1175,43 +1175,43 @@
 	},
 	{
 		"name": "text encrypted.pdf",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "probe encrypted.pdf",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "shape encrypted.pdf",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "info encrypted.pdf",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "extract encrypted.pdf all",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "extract encrypted.pdf 2",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "extract encrypted.pdf 1,3",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "extract encrypted.pdf 1-2",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "extract encrypted.pdf 7",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "extract encrypted.pdf x",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "text truncated.pdf",
@@ -1905,15 +1905,15 @@
 	},
 	{
 		"name": "render encrypted.pdf default",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "render encrypted.pdf 72",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "render encrypted.pdf 144",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "render truncated.pdf default",
@@ -3711,91 +3711,91 @@
 	},
 	{
 		"name": "search encrypted.pdf \"force\" literal true",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"force\" literal false",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"needle\" literal true",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"needle\" literal false",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"NEEDLE\" literal true",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"NEEDLE\" literal false",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"page 1 line\" literal true",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"page 1 line\" literal false",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"alpha|beta\" literal true",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"alpha|beta\" literal false",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"zymurgy\" literal true",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"zymurgy\" literal false",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"^Page 3\" literal true",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"^Page 3\" literal false",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"line [1-2]$\" literal true",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"line [1-2]$\" literal false",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"a.b\" literal true",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"a.b\" literal false",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"$5\" literal true",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"$5\" literal false",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"(c)\" literal true",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search encrypted.pdf \"(c)\" literal false",
-		"error": "No password given"
+		"error": "This file is password-protected. Save a copy without a password."
 	},
 	{
 		"name": "search lines.pdf context 0",

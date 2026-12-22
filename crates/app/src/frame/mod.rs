@@ -1,15 +1,18 @@
 //! The window's root: the look's frame around the page of the place you are at. The frame holds
 //! the data folder's feed, where the window is and has been, the lesson page and the time the
-//! pages count from. `moves` takes the window between places, `pages` builds each place's page and
-//! head, `activity` keeps what the teacher's sheet lists, and `keys` answers the keys of the app's one list.
+//! pages count from, which `day_clock` moves on. `moves` takes the window between places,
+//! `history` goes back and forward, `pages` builds each place's page and head, `activity` keeps
+//! what the teacher's sheet lists, and `keys` answers the keys of the app's one list.
 
 mod activity;
 mod appearance;
 mod check_offer;
 mod corner;
 mod corner_spot;
+mod day_clock;
 mod first_run;
 mod follow;
+mod history;
 mod ideas;
 mod keys;
 mod lesson_workspace;
@@ -33,13 +36,13 @@ pub(crate) use sidebar::PeekAt;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui_kit::base::{History, apply_system_reduce_motion};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Pixels, SharedString, Subscription, Task, Window, div};
+use gpui_kit::{AnyWindowHandle, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Pixels, SharedString, Subscription, Task, WeakFocusHandle, Window, div};
 use gs_base::clock;
 use gs_base::events::EventKind;
+use gs_services::app::agent_health::recheck_failing;
 
 use self::activity::ActivityLive;
 use self::corner::CornerState;
@@ -50,7 +53,7 @@ use self::popups::AskModal;
 use self::sync_modal::SyncState;
 use crate::bridge;
 use crate::derive::space_page::Large;
-use crate::derive::time_left::{nearest_days, next_wake};
+use crate::derive::time_left::{LocalDay, nearest_days};
 use crate::kit::dialog::Open;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::kit::whats_new::WhatsNewModal;
@@ -92,6 +95,10 @@ pub(crate) struct Frame {
 	history: History<Place>,
 	/// The time the pages count from, moved on by the clock whenever some words on screen change.
 	now: i64,
+	/// The local day and time zone what is on screen was read for.
+	local_day: LocalDay,
+	/// When some words on screen next change (`next_wake`).
+	next_change: i64,
 	/// Live lesson work and job rows listed in the teacher's sheet, each with its monotonic row number.
 	watched: Vec<(u64, ActivityRow)>,
 	/// How many rows the teacher's sheet has been given.
@@ -211,6 +218,12 @@ pub(crate) struct Frame {
 	/// The window's place as last told to the services, each telling after the one before.
 	_telling: Task<()>,
 	_activation: Subscription,
+	/// The control that last had the keys while it was drawn.
+	drawn_keys: Option<WeakFocusHandle>,
+	/// A control given the keys before it is drawn, and the page it is to be drawn on.
+	keys_wait: Option<(WeakFocusHandle, Place)>,
+	/// Takes the keys back when the control that has them leaves the screen.
+	_lost_keys: Subscription,
 	/// Remembered window and view state in `<data>/view-state.json` (in-memory in hidden runs and tests).
 	view_state: ViewStateStore,
 	_bounds: Option<Subscription>,
@@ -226,7 +239,7 @@ pub(crate) struct Frame {
 	/// A window that just opened waits on the "+" page, drawn blank, until the launch settings
 	/// (`booted`) and the spaces are read, then goes to its first place: see `Frame::land`.
 	opening: bool,
-	booted: bool,
+	pub(crate) booted: bool,
 	/// Teacher reply settlement listener for the done sound.
 	_settled: Task<()>,
 	/// Upkeep check event listener (`EventKind::SpaceChecked`) for the corner Undo card.
@@ -292,10 +305,16 @@ impl Frame {
 	}
 
 	/// The window came to the front or left it. The Mac's Reduce motion switch is read again, so
-	/// turning it on in System Settings counts on return.
-	fn window_switched(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+	/// turning it on in System Settings counts on return. The time catches up, since the clock stood
+	/// still while the Mac slept. An agent that could not run is checked again, since the learner may
+	/// have put it right in the browser.
+	fn window_switched(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		self.menu_row.window_switched();
 		apply_system_reduce_motion(cx);
+		self.catch_up(cx);
+		if let Some(app) = self.app.as_ref().filter(|_| window.is_window_active()) {
+			recheck_failing(app);
+		}
 		cx.notify();
 	}
 
@@ -316,12 +335,15 @@ impl Frame {
 		let _bar_subs = bar.as_ref().map_or_else(Vec::new, |bar| Self::watch_bar(bar, cx));
 		let mut history = History::new();
 		history.push(Place::NewSpace);
+		let now = clock::now_ms();
 		let mut frame = Frame {
 			app,
 			feed,
 			place: PlaceSlot::new(Place::NewSpace),
 			history,
-			now: clock::now_ms(),
+			now,
+			local_day: LocalDay::at(now),
+			next_change: now,
 			watched: Vec::new(),
 			rows_added: 0,
 			teacher_sheet_kept: None,
@@ -384,6 +406,9 @@ impl Frame {
 			_activity_events: Task::ready(()),
 			_telling: Task::ready(()),
 			_activation,
+			drawn_keys: None,
+			keys_wait: None,
+			_lost_keys: Frame::take_lost_keys(window, cx),
 			view_state,
 			_bounds: None,
 			_save_state: Task::ready(()),
@@ -415,7 +440,7 @@ impl Frame {
 	/// failed tick save surfaces as a notice at the window's foot.
 	fn watch(feed: &Entity<Feed>, cx: &mut Context<Self>) -> Subscription {
 		cx.observe(feed, |frame, feed, cx| {
-			let prev_deadlines = frame.changes.feed.deadlines;
+			let prev = frame.changes.feed;
 			let versions = feed.read(cx).versions();
 			frame.changes.feed = versions;
 			let (sounds, teacher_ready) = {
@@ -452,38 +477,14 @@ impl Frame {
 				let space = frame.ambient_sky_space(cx);
 				frame.sync_ambient_sky(space, cx);
 			}
-			if versions.deadlines != prev_deadlines {
+			if versions.progress != prev.progress {
+				frame.close_gone_file(cx);
+			}
+			if versions.deadlines != prev.deadlines {
 				frame.tick(cx);
 			}
 			cx.notify();
 		})
-	}
-
-	/// Moves the time on, and sets the clock for the next change of any words the pages count.
-	fn tick(&mut self, cx: &mut Context<Self>) {
-		self.now = clock::now_ms();
-		// A held clock never moves; waiting on it would re-arm a 1 ms timer in a tight loop.
-		#[cfg(test)]
-		if clock::held() {
-			self._clock = None;
-			return;
-		}
-		let dues: Vec<i64> = self.feed.read(cx).data().deadlines.ready().map(|deadlines| deadlines.open.iter().filter_map(|deadline| deadline.due_ms).collect()).unwrap_or_default();
-		// The next change is always after now, so the wait is at least 1 ms.
-		let wait = Duration::from_millis(u64::try_from(next_wake(&dues, self.now) - self.now).unwrap_or(1));
-		self._clock = Some(cx.spawn(async move |frame, cx| {
-			cx.background_executor().timer(wait).await;
-			// The frame is gone only once its window has closed, and then nothing is left to draw.
-			frame
-				.update(cx, |frame, cx| {
-					let prev = frame.now;
-					frame.tick(cx);
-					if frame.now != prev {
-						cx.notify();
-					}
-				})
-				.unwrap_or_default();
-		}));
 	}
 
 	pub(crate) fn feed(&self) -> &Entity<Feed> {
@@ -631,6 +632,7 @@ pub(crate) fn act(frame: &Entity<Frame>, window: &Window, change: fn(&mut Frame,
 impl Render for Frame {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		crate::kit::glass::new_frame();
+		self.note_keys(window, cx);
 		let teacher = self.feed.read(cx).data().teacher_name();
 		if let Some(onboarding) = self.onboarding_drawn(&teacher, window, cx) {
 			crate::kit::dialog::set_top_bar(false, false, cx);

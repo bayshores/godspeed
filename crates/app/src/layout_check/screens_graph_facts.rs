@@ -228,7 +228,7 @@ fn a_delete_stopped_partway_asks_again_for_only_what_is_left() {
 	assert_eq!(names_asked(&mut cx, window), BAYES_CHAT.len());
 
 	// The service deleted the first fact, then refused the rest.
-	let stopped = DeleteNodesOutcome { deleted: vec!["f_cond".to_owned()], error: Some("Godspeed is still adding to your graph.".to_owned()) };
+	let stopped = DeleteNodesOutcome { deleted: vec!["f_cond".to_owned()], error: Some("godspeed is still adding to your graph.".to_owned()) };
 	cx.update(|cx| {
 		graph.update(cx, |g, cx| {
 			g.delete_ask.as_mut().expect("Delete asked").busy = true;
@@ -237,7 +237,7 @@ fn a_delete_stopped_partway_asks_again_for_only_what_is_left() {
 	});
 	settle(&mut cx, window);
 	let said = cx.update(|cx| graph.read(cx).delete_ask.as_ref().and_then(|ask| ask.error.clone()));
-	assert_eq!(said.as_deref(), Some("1 fact was deleted and 3 facts are left. Godspeed is still adding to your graph."));
+	assert_eq!(said.as_deref(), Some("1 fact was deleted and 3 facts are left. godspeed is still adding to your graph."));
 	assert_eq!(names_asked(&mut cx, window), 3, "the question names only the facts left");
 
 	// A change in the background takes another of them.
@@ -250,6 +250,37 @@ fn a_delete_stopped_partway_asks_again_for_only_what_is_left() {
 	wait(&mut cx, window);
 	assert_eq!(fact_ids(&mut cx, &frame), &all - &set(&BAYES_CHAT));
 	assert!(cx.update(|cx| graph.read(cx).delete_ask.is_none()), "the question is answered");
+}
+
+#[test]
+fn a_delete_that_fails_after_the_graph_is_left_is_said_in_a_notice() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	cx.update(|cx| {
+		graph.update(cx, |g, cx| {
+			g.ask_delete(vec![("f_bayes".to_owned(), "Bayes' theorem".to_owned())], AskedFrom::Panel, cx);
+			g.delete_ask.as_mut().expect("Delete asked").busy = true;
+		});
+		frame.update(cx, |frame, cx| frame.go(Place::Space { id: SPACE_ID.into(), page: SpacePage::Progress }, cx));
+	});
+	settle(&mut cx, window);
+	assert!(asked_from(&mut cx, &frame).is_none(), "leaving the Graph kept its question");
+
+	// Another question is asked before the first delete answers: the answer is not its own.
+	cx.update(|cx| {
+		graph.update(cx, |g, cx| {
+			g.ask_delete(vec![("f_union".to_owned(), "Inclusion-exclusion".to_owned())], AskedFrom::Panel, cx);
+			g.finish_delete(Err("The disk is full.".to_owned()), cx);
+		});
+	});
+	let said = cx.update(|cx| frame.read(cx).notice_words());
+	assert!(said.iter().any(|words| words.contains("The disk is full.")), "nothing says the delete failed: {said:?}");
+	let error = cx.update(|cx| graph.read(cx).delete_ask.as_ref().map(|ask| ask.error.clone()));
+	assert_eq!(error, Some(None), "the failure was put on another fact's question");
+	cx.update(|cx| graph.update(cx, |g, cx| g.finish_delete(Ok(DeleteNodesOutcome { deleted: vec!["f_bayes".to_owned()], error: None }), cx)));
+	assert_eq!(asked_from(&mut cx, &frame), Some((AskedFrom::Panel, false)), "another delete's answer closed the question");
 }
 
 #[test]

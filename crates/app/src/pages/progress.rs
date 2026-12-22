@@ -423,7 +423,7 @@ fn shown_space(
 ) -> Shown {
 	let id = &space.id;
 	let open: Vec<&Deadline> = deadlines.open.iter().filter(|deadline| &deadline.space_id == id).collect();
-	let continue_hero = space_continue_hero(space, progress, &open);
+	let continue_hero = space_continue_hero(space, progress, &open, now_ms);
 	let lesson_refs: Vec<&LessonRow> = progress.lessons.iter().collect();
 	let left_limit = (!earlier_expanded).then_some(SPACE_LEFT_CHATS_LIMIT);
 	let (left_chats, total_space_chats) = left_chats(sessions, &lesson_refs, id.as_ref(), find_query, left_limit);

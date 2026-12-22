@@ -380,8 +380,9 @@ async fn a_refused_sign_in_in_a_turn_is_told() {
 	let refused = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Not logged in · Please run /login" }] }, "parent_tool_use_id": null, "error": "authentication_failed" });
 	peer.send(&json!({ "type": "sdk", "session": "s1", "message": refused })).await;
 	peer.send(&json!({ "type": "sdk", "session": "s1", "message": { "type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login", "parent_tool_use_id": null } })).await;
-	let (_, end) = crate::test_peer::events_until_end(&session).await;
-	assert_eq!(end, End::Failed("Not logged in · Please run /login".into()));
+	let (events, end) = crate::test_peer::events_until_end(&session).await;
+	assert_eq!(end, End::Failed("Claude Code isn't signed in.".into()));
+	assert!(!events.iter().any(|event| matches!(event, SessionEvent::TextDone(_))), "the refusal came as the teacher's words");
 	assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 

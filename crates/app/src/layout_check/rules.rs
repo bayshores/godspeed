@@ -7,6 +7,7 @@ use gpui_kit::{Bounds, ElementId, Pixels, Point, Size, point, px};
 
 use crate::kit::corner_card::{ROW_REACH, TITLE_RIGHT_RESERVE};
 use crate::kit::keys::{CORNER_MARK, LIT_MARK, ROW_MARK};
+use crate::kit::marks::TICK_MARK;
 use crate::kit::pixel::DITHER_BAND;
 use crate::kit::popup::{Bar, POPUP_EDGE};
 use crate::kit::scroll_edges::{SCROLL_TRACK, SCROLLBAR_W};
@@ -1056,6 +1057,29 @@ pub(super) fn no_pills(elements: &[ElementSnapshot]) -> Vec<String> {
 		.collect()
 }
 
+/// A key that holds a check box or an on-off mark says aloud what it is and whether it is ticked, as
+/// VoiceOver reads it: it has a ticked state, and a name of its own or words in it.
+pub(super) fn silent_ticks(elements: &[ElementSnapshot]) -> Vec<String> {
+	elements
+		.iter()
+		.filter(|mark| matches!(mark.path().last(), Some(ElementId::Name(name)) if name.as_ref() == TICK_MARK))
+		.filter_map(|mark| {
+			let is = |id: &ElementId, kinds: &[&str]| matches!(id, ElementId::Name(name) if kinds.iter().any(|kind| name.starts_with(kind)));
+			let at = mark.path().iter().rposition(|id| is(id, &["ctl:"]))?;
+			let key_path = &mark.path()[..=at];
+			let key = elements.iter().find(|element| element.path() == key_path)?;
+			let named = key.label().is_some_and(|label| !label.is_empty()) || elements.iter().any(|words| words.path().starts_with(key_path) && words.path().last().is_some_and(|id| is(id, &["txt:", "cut:"])));
+			let missing = match (named, key.checked().is_some()) {
+				(true, true) => return None,
+				(true, false) => "whether it is ticked",
+				(false, true) => "its name",
+				(false, false) => "its name or whether it is ticked",
+			};
+			Some(format!("a check box that does not say {missing}: {}", kit_name(&key_path[at])?))
+		})
+		.collect()
+}
+
 /// A list row's least height, the shortest row when the owner decided that a list row keeps its
 /// height and is not held to a key's.
 const ROW_LEAST: f32 = 30.;
@@ -1421,6 +1445,43 @@ mod tests {
 			})
 			.unwrap();
 		assert_eq!(found, [format!("a pill, corners {raised:.0} on a key 40 high: ctl:probe:pill")], "only the key with a raised card's corners is a pill");
+	}
+
+	#[test]
+	fn a_key_with_a_check_box_says_its_name_and_whether_it_is_ticked() {
+		use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+		use gpui_kit::{AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Toggled, Window, div};
+
+		use crate::kit::ctl;
+		use crate::kit::keys::{Key, KeyKind};
+		use crate::kit::marks::bar_check_box;
+
+		struct Probe;
+		impl Render for Probe {
+			fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let mut key = |thing: &str| Key::new(ctl("probe", thing), KeyKind::Bar).size(px(40.)).child(bar_check_box(ElementId::Name(thing.to_owned().into()), true, window, cx));
+				let whole = key("whole").aria_label("Done").aria_toggled(Toggled::True);
+				let (no_state, no_name, bare) = (key("no-state").aria_label("Done"), key("no-name").aria_toggled(Toggled::False), key("bare"));
+				div().flex().gap(px(8.)).p(px(16.)).child(whole).child(no_state).child(no_name).child(bare)
+			}
+		}
+		let mut cx = crate::headless::context();
+		let (window, _) = crate::headless::open(&mut cx, size(px(480.), px(120.)), |_, cx| cx.new(|_| Probe));
+		let mut found = cx
+			.update_window(window, |_, window, cx| {
+				window.render_frame(cx);
+				silent_ticks(&window.elements())
+			})
+			.unwrap();
+		found.sort();
+		assert_eq!(
+			found,
+			[
+				"a check box that does not say its name or whether it is ticked: ctl:probe:bare",
+				"a check box that does not say its name: ctl:probe:no-name",
+				"a check box that does not say whether it is ticked: ctl:probe:no-state",
+			]
+		);
 	}
 
 	#[test]

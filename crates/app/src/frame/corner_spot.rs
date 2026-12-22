@@ -133,8 +133,8 @@ impl Spot {
 /// Where the page's parts would lie under the whole card.
 enum Under {
 	/// The space page's parts in the window's points: `all` includes an open file pane (so opening
-	/// a file keeps the card in its title row), while `obstacles` holds the actual drawn words and
-	/// panel active-controls boxes for the resting-title layout.
+	/// a file keeps the card in its title row), while `obstacles` holds the words' and the
+	/// panel's boxes as drawn, which the resting title yields to.
 	Parts { all: Vec<Rect>, obstacles: Vec<Rect> },
 	/// A page that does not tell: the card rests as its title.
 	Untold,
@@ -197,7 +197,7 @@ impl CardModel {
 				(m.gap.key.as_str(), m.gap.title.as_str(), m.gap.line.as_str(), m.gap.answer.as_str(), m.gap.close, m.teacher.as_ref(), m.busy, m.error.as_deref()).hash(&mut h);
 			}
 			Self::Overdue(m) => {
-				(m.deadlines.len(), m.busy, m.error.as_deref()).hash(&mut h);
+				(m.deadlines.len(), m.busy, m.error.as_deref(), m.here.as_deref()).hash(&mut h);
 				for (d, _) in &m.deadlines {
 					(d.id.as_ref(), d.name.as_ref(), d.space_name.as_ref()).hash(&mut h);
 				}
@@ -400,6 +400,7 @@ impl Frame {
 				ticked: self.corner.overdue_ticked.clone(),
 				busy: self.corner.overdue_busy,
 				error: self.corner.overdue_error.clone(),
+				here: self.place.shown().space().cloned(),
 			}));
 		}
 		cards

@@ -89,7 +89,7 @@ fn run(store: &ChatStore, step: &Json) -> Result<Json, String> {
 		"turnUsage" => store.append_turn_usage(id, &step["entry"]).map(|()| Json::Null),
 		"tree" => store.save_tree(id, &step["tree"]).map(|()| Json::Null),
 		"saveMessages" => store.save_messages(id, &[]).map(|()| Json::Null),
-		"delete" => Ok(Json::Bool(store.delete_chat(id))),
+		"delete" => store.delete_chat(id).map(Json::Bool),
 		"attachment" => {
 			let file = store.save_attachment(id, s(&step["name"]), &[1, 2, 3])?;
 			Ok(Json::from(gs_base::ids::hex(&std::fs::read(file).unwrap())))

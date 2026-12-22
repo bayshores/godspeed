@@ -9,6 +9,7 @@ pub mod clock;
 pub mod config;
 pub mod crash;
 pub mod data_lock;
+pub mod encoding;
 pub mod events;
 pub mod fsx;
 pub mod hash;

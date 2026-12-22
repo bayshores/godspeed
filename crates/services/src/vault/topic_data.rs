@@ -25,7 +25,7 @@ pub(crate) struct TopicFacts {
 /// The grouped topics of a space; None when the space does not exist.
 pub(crate) fn space_topics(app: &App, space_id: &str) -> Result<Option<Vec<TopicFacts>>, String> {
 	let Some(progress) = progress_for(app, space_id, None)? else { return Ok(None) };
-	let reviews = space_reviews(app, space_id);
+	let reviews = space_reviews(app, space_id).on_graph_topics(&progress);
 	let open: Vec<&Json> = progress["deadlines"].items().iter().filter(|d| !d["done"].truthy()).collect();
 	let topics = progress["topics"].items().iter().filter(|t| !t["ungrouped"].truthy()).map(|t| {
 		let id = t["id"].str_or_empty();
@@ -52,6 +52,7 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::vault::test_support::Fixture;
 
 	#[test]
 	fn an_unknown_space_has_no_topics() {
@@ -66,5 +67,22 @@ mod tests {
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].as_str().unwrap().to_owned();
 		assert!(space_topics(&app, &space_id).unwrap().unwrap().is_empty());
+	}
+
+	#[test]
+	fn an_answer_on_the_path_topic_of_its_name_schedules_a_topics_next_review() {
+		let fx = Fixture::new(&[("tpc_sets", "Sets")]);
+		fx.app.stores.spaces.rewrite_space(&fx.space_id, |r| {
+			let mut next = r.clone();
+			next.as_obj_mut().unwrap().insert("path", json!({ "goal": "math", "topics": [{ "id": "pth_sets", "name": "sets", "covers": "Unions." }] }));
+			next
+		}).unwrap();
+		let at = "2020-01-01T12:00:00.000Z";
+		let messages = json!([
+			{ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "type": "check", "nodeId": "pth_sets", "question": "?" } }] },
+			{ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": false, "details": { "kind": "quiz", "correct": true, "answeredAt": at } },
+		]);
+		fx.app.stores.chats.import_talk_chat("Sets", at, &json!({ "spaceId": fx.space_id, "messages": messages })).unwrap();
+		assert!(space_topics(&fx.app, &fx.space_id).unwrap().unwrap()[0].next_review.is_some());
 	}
 }

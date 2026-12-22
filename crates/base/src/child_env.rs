@@ -1,8 +1,9 @@
 //! What a program godspeed starts runs under: the app's own variables it must not inherit, the
 //! login shell that reads the learner's profile, finding programs on PATH, hiding Windows console
-//! windows, and the start itself. The agent runtime, mock runner and transcriber use them.
+//! windows, and the start itself. The agent runtime, mock runner, transcriber and the app's link
+//! opener use them.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -13,14 +14,42 @@ use tokio::process::{Child, Command};
 /// searched explicitly.
 pub const HOMEBREW_BIN_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 
-/// What an AppImage sets for itself; a program started from it must not inherit them.
-const APPIMAGE_VARIABLES: [&str; 12] = ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "LD_LIBRARY_PATH", "LD_PRELOAD", "GDK_PIXBUF_MODULE_FILE", "GIO_EXTRA_MODULES", "GSETTINGS_SCHEMA_DIR", "GTK_PATH", "GTK_EXE_PREFIX", "GTK_DATA_PREFIX"];
+/// What an AppImage sets for itself besides the paths into its own folder.
+const APPIMAGE_VARIABLES: [&str; 6] = ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_THEME", "PYTHONDONTWRITEBYTECODE"];
 
-/// Whether `key` is one of the app's own variables, which no program godspeed starts inherits:
-/// the server's (`LH_`), Tauri's, and on Linux what an AppImage sets.
-pub fn app_variable(key: &str, os: &str) -> bool {
-	let upper = key.to_ascii_uppercase();
-	upper.starts_with("LH_") || upper.starts_with("TAURI_") || (os == "linux" && APPIMAGE_VARIABLES.contains(&key))
+/// Whether `key` is one of the app's own variables: the server's (`LH_`) or Tauri's.
+fn app_variable(key: &OsStr) -> bool {
+	let upper = key.to_string_lossy().to_ascii_uppercase();
+	upper.starts_with("LH_") || upper.starts_with("TAURI_")
+}
+
+/// The app's environment (`vars`) as a program it starts gets it: without the app's own variables
+/// and, on Linux, without what an AppImage set for itself. With those, the program would load the
+/// AppImage's older libraries, and Python would look for its own modules in there and stop.
+pub fn program_vars(vars: impl IntoIterator<Item = (OsString, OsString)>, os: &str) -> Vec<(OsString, OsString)> {
+	let vars: Vec<_> = vars.into_iter().filter(|(key, _)| !app_variable(key)).collect();
+	let appdir = vars.iter().find(|(key, _)| os == "linux" && key == "APPDIR").map(|(_, value)| PathBuf::from(value));
+	// Every path lies inside an empty path or the root, so neither can be an AppImage's folder.
+	let Some(appdir) = appdir.filter(|dir| dir.has_root() && dir.parent().is_some()) else { return vars };
+	// The AppImage's start program writes its folder with links resolved, which APPDIR may not be.
+	let folders = [crate::fsx::real_path(&appdir).unwrap_or_else(|| appdir.clone()), appdir];
+	vars.into_iter()
+		.filter(|(key, _)| !APPIMAGE_VARIABLES.iter().any(|name| key == name))
+		.filter_map(|(key, value)| Some((key, without_folders(value, &folders)?)))
+		.collect()
+}
+
+/// A path, or a list of them, without those inside `folders`: an AppImage puts its own in front of
+/// the learner's. None when nothing is left.
+fn without_folders(value: OsString, folders: &[PathBuf]) -> Option<OsString> {
+	let inside = |path: &Path| folders.iter().any(|folder| path.starts_with(folder));
+	if !std::env::split_paths(&value).any(|path| inside(&path)) {
+		return Some(value);
+	}
+	// The AppImage leaves an empty path behind an unset variable, which would mean the current folder.
+	let kept = std::env::split_paths(&value).filter(|path| !path.as_os_str().is_empty() && !inside(path));
+	// Joining fails only on a path that holds the separator, and these were just split at it.
+	std::env::join_paths(kept).ok().filter(|left| !left.is_empty())
 }
 
 /// The shells that read the learner's profile the way `-l -i -c` expects; any other `$SHELL`
@@ -111,13 +140,72 @@ pub fn start(command: &mut Command) -> std::io::Result<Child> {
 mod tests {
 	use super::*;
 
+	/// What a program gets of `vars`, as `KEY=value`.
+	fn given(vars: &[(&str, &str)], os: &str) -> Vec<String> {
+		let vars = vars.iter().map(|(key, value)| (OsString::from(key), OsString::from(value)));
+		program_vars(vars, os).into_iter().map(|(key, value)| format!("{}={}", key.to_string_lossy(), value.to_string_lossy())).collect()
+	}
+
 	#[test]
-	fn the_apps_own_variables_are_known_and_appimage_ones_only_on_linux() {
-		assert!(app_variable("LH_DATA_DIR", "macos"));
-		assert!(app_variable("tauri_env_debug", "windows"));
-		assert!(app_variable("APPIMAGE", "linux"));
-		assert!(!app_variable("APPIMAGE", "macos"));
-		assert!(!app_variable("PATH", "linux"));
+	fn no_program_gets_the_apps_own_variables() {
+		for os in ["linux", "macos", "windows"] {
+			assert_eq!(given(&[("LH_DATA_DIR", "/d"), ("tauri_env_debug", "1"), ("PATH", "/bin")], os), ["PATH=/bin"], "{os}");
+		}
+	}
+
+	#[test]
+	fn a_program_started_from_an_appimage_gets_none_of_its_settings() {
+		let vars = [
+			("APPDIR", "/tmp/.mount_g"),
+			("APPIMAGE", "/home/me/godspeed.AppImage"),
+			("ARGV0", "./godspeed.AppImage"),
+			("OWD", "/home/me"),
+			("PYTHONHOME", "/tmp/.mount_g/usr/"),
+			("PYTHONDONTWRITEBYTECODE", "1"),
+			("GTK_THEME", "Adwaita:light"),
+			("GTK_PATH", "/tmp/.mount_g//usr/lib/gtk-3.0"),
+			("HOME", "/home/me"),
+			("DISPLAY", ":0"),
+			("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus"),
+		];
+		assert_eq!(given(&vars, "linux"), ["HOME=/home/me", "DISPLAY=:0", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"]);
+		assert_eq!(given(&vars, "macos").len(), vars.len(), "only Linux runs from an AppImage");
+	}
+
+	#[test]
+	fn without_an_appimage_the_learners_own_settings_stay() {
+		let own = [("PYTHONHOME", "/opt/python"), ("GTK_THEME", "Mine"), ("LD_LIBRARY_PATH", "/opt/cuda")];
+		assert_eq!(given(&own, "linux").len(), own.len());
+		for appdir in ["", "/"] {
+			assert_eq!(given(&[("APPDIR", appdir), ("PATH", "/bin")], "linux"), [format!("APPDIR={appdir}"), "PATH=/bin".to_owned()]);
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn the_learners_own_folders_stay_in_a_list_the_appimage_added_to() {
+		let vars = [
+			("APPDIR", "/tmp/.mount_g"),
+			("PATH", "/tmp/.mount_g/usr/bin/:/tmp/.mount_g/bin/:/usr/bin:/bin"),
+			("XDG_DATA_DIRS", "/tmp/.mount_g/usr/share/:/tmp/.mount_g/usr/share:/usr/share:"),
+			("LD_LIBRARY_PATH", "/tmp/.mount_g/usr/lib/:/opt/cuda"),
+			("PYTHONPATH", "/tmp/.mount_g/usr/share/pyshared/:"),
+			("MANPATH", "/tmp/.mount_gone::/usr/man"),
+		];
+		assert_eq!(given(&vars, "linux"), ["PATH=/usr/bin:/bin", "XDG_DATA_DIRS=/usr/share", "LD_LIBRARY_PATH=/opt/cuda", "MANPATH=/tmp/.mount_gone::/usr/man"]);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn the_appimages_folder_is_known_by_its_real_path_too() {
+		let scratch = std::env::temp_dir().join(format!("gs-base-child-env-appdir-{}", crate::ids::uuid()));
+		std::fs::create_dir_all(scratch.join("mount")).unwrap();
+		std::os::unix::fs::symlink(scratch.join("mount"), scratch.join("link")).unwrap();
+		let (link, real) = (scratch.join("link"), crate::fsx::real_path(&scratch.join("mount")).unwrap());
+		let vars = [("APPDIR", link.to_str().unwrap()), ("PYTHONHOME", real.to_str().unwrap()), ("GTK_PATH", link.to_str().unwrap())];
+		let left = given(&vars, "linux");
+		let _ = std::fs::remove_dir_all(&scratch);
+		assert!(left.is_empty(), "{left:?}");
 	}
 
 	#[test]

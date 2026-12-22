@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use gs_base::encoding::decode_text;
 use gs_base::hash::sha256_text;
 use gs_base::{fsx, tasks::detach};
 use gs_core::contracts::space::{extension_of, is_recording_file, is_transcript_file};
@@ -29,7 +30,7 @@ pub(super) async fn index_for_search(app: &Arc<App>, space_id: &str, file: &Json
 		return;
 	}
 	let source = if is_transcript_file(name) {
-		fsx::read_text(abs).map_err(|err| fsx::node_error_message(&err, "open", abs))
+		std::fs::read(abs).map(|bytes| decode_text(&bytes)).map_err(|err| fsx::node_error_message(&err, "open", abs))
 	} else if let Some(text) = text {
 		Ok(text.to_owned())
 	} else if is_recording_file(name) {
@@ -115,7 +116,7 @@ mod tests {
 	use crate::spaces::files::replace_copied_file;
 	use crate::spaces::space_search::space_search;
 	use crate::spaces::text_cache::{read_cached_text, write_cached_text};
-	use crate::spaces::{keep_page, kept_pages_at, write_agent_file};
+	use crate::spaces::{add_copied_file, keep_page, kept_pages_at, write_agent_file};
 
 	#[tokio::test]
 	async fn a_book_is_read_once_and_searched_by_section() {
@@ -153,6 +154,51 @@ mod tests {
 			clock::sleep(50).await;
 		}
 		panic!("{file_id} was not indexed as {fp}");
+	}
+
+	#[tokio::test]
+	async fn captions_saved_as_utf16_are_searched_by_their_words() {
+		let root = scratch_dir("utf16-captions");
+		let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+		let app = App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), search_resources(&root, repo)), None);
+		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let srt = "1\r\n00:00:01,000 --> 00:00:03,000\r\nCells divide.\r\n";
+		let bytes: Vec<u8> = [0xff, 0xfe].into_iter().chain(srt.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+		let fp = gs_base::hash::sha256_hex(&bytes)[..16].to_owned();
+		let file_id = write_agent_file(&app, &space_id, "Lecture 1.srt", &bytes, FileKind::Info).unwrap().0["id"].as_str().unwrap().to_owned();
+		wait_indexed(&app, &space_id, &file_id, &fp).await;
+		let found = app.search.passages_at(&space_id, &PassageRef::Place { file_id, range: "0:01".into() });
+		assert_eq!((found.len(), found[0]["text"].as_str()), (1, Some("Cells divide.")));
+	}
+
+	#[tokio::test]
+	async fn a_page_is_kept_while_its_pdf_waits_for_its_facts() {
+		let root = scratch_dir("kept-pages-waiting");
+		let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+		let app = App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), search_resources(&root, repo)), None);
+		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Physics" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let pdf = std::fs::read(repo.join("tests/fixtures/sample-3page.pdf")).unwrap();
+		let fp = gs_base::hash::sha256_hex(&pdf)[..16].to_owned();
+		let file_id = add_copied_file(&app, &space_id, "Lecture 1.pdf", &pdf).unwrap()["id"].as_str().unwrap().to_owned();
+		// The PDF's text, saved before the queue first runs, so no PDF library is needed here.
+		write_cached_text(&app, &space_id, &file_id, &fp, "--- Page 1 ---\nOne.\n--- Page 2 ---\nForce is F \u{25a0} ma.");
+		wait_indexed(&app, &space_id, &file_id, &fp).await;
+		let file = || file_in(&app.stores.spaces.get_space(&space_id).unwrap(), &file_id).unwrap().clone();
+		for _ in 0..400 {
+			if !FileStatus::of(&file()).is_some_and(FileStatus::is_waiting) {
+				break;
+			}
+			clock::sleep(10).await;
+		}
+		assert_eq!(FileStatus::of(&file()), Some(FileStatus::WaitingApproval));
+		let read = || (space_search(&app, &space_id).read_passage)(PassageRef::Place { file_id: file_id.clone(), range: "p. 2".into() });
+		assert!(read().contains("Formulas on p. 2"));
+
+		let abs = space_file_path(&app, &app.stores.spaces.get_space(&space_id).unwrap(), &file()).unwrap();
+		let kept = kept_pages_at(&app, Path::new(&abs)).await.unwrap();
+		keep_page(&app, &kept, 2, "Force is $F = ma$.").unwrap();
+		wait_indexed(&app, &space_id, &file_id, &indexed_fp(&fp, &read_kept_pages(&app, &space_id, &file_id, &fp))).await;
+		assert!(!read().contains("Formulas on"));
 	}
 
 	#[tokio::test]

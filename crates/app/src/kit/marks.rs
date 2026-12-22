@@ -8,7 +8,7 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, Hsla, Pixels, Window, div, px, transparent_black};
 #[cfg(all(test, target_os = "macos"))]
-use gpui_kit::Bounds;
+use gpui_kit::{Bounds, TestSupportExt as _};
 
 use crate::derive::all_facts::TickMark;
 use crate::look::ActiveLook as _;
@@ -56,6 +56,16 @@ pub(crate) fn noted(mark: Div, name: &'static str, ink: Hsla) -> Div {
 	mark.child(gpui_kit::canvas(|_, _, _| {}, move |bounds, (), window, _| note(name, bounds, ink, window)).absolute().inset_0())
 }
 
+/// The name of the mark a check box and an on-off mark carry for the layout gate, which holds the
+/// key around them to saying aloud whether it is ticked.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) const TICK_MARK: &str = "tick-mark";
+
+#[cfg(all(test, target_os = "macos"))]
+fn tick_mark() -> impl IntoElement {
+	div().id(TICK_MARK).absolute().test_support()
+}
+
 /// A 16 pt check box: `on` with a check in `mark` once checked, else `off`. Fill and check fade
 /// as the box is checked and cleared (`moves.done.check`); a box first drawn is already as it stands.
 /// `ring`, for an `off` that is see-through, is the empty box's ring, which fades out as it fills.
@@ -78,6 +88,8 @@ pub(crate) fn check_box(id: ElementId, checked: bool, (on, off, mark): (Hsla, Hs
 		.children((shown > 0.01).then(|| Icon::new(IconName::Check).size(px(11.)).text_color(mark.opacity(shown))));
 	#[cfg(all(test, target_os = "macos"))]
 	let check_box = if checked || off.a > 0. || ring.is_some() { noted(check_box, "check-box", if checked { on } else { ring.unwrap_or(off) }) } else { check_box };
+	#[cfg(all(test, target_os = "macos"))]
+	let check_box = check_box.child(tick_mark());
 	check_box
 }
 
@@ -139,7 +151,7 @@ pub(crate) fn on_off(id: ElementId, tick: TickMark, window: &mut Window, cx: &mu
 		.children((dash > 0.01).then(|| centered().child(div().w(px(8.)).h(px(2.)).rounded(radius).bg(one.opacity(dash)))))
 		.children((check > 0.01).then(|| centered().child(Icon::new(IconName::Check).size(px(16.)).text_color(one.opacity(check)))));
 	#[cfg(all(test, target_os = "macos"))]
-	let mark = noted(mark, "on-off", on_off_ink(tick, &cx.look().tokens));
+	let mark = noted(mark, "on-off", on_off_ink(tick, &cx.look().tokens)).child(tick_mark());
 	mark
 }
 

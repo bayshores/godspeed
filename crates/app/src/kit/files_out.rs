@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::{App, WeakEntity};
-use gs_base::fsx::write_atomic;
+use gs_base::fsx::{plain_reason, write_atomic};
 
 use super::notice::NoticeSpec;
 use crate::frame::Frame;
@@ -35,7 +35,7 @@ pub(crate) fn save_as(name: &str, bytes: Vec<u8>, frame: WeakEntity<Frame>, cx: 
 			Ok(()) => (format!("Saved {file}."), false),
 			Err(err) => {
 				eprintln!("[files-out] could not write {}: {err}", path.display());
-				(format!("Couldn't save {file}: {err}"), true)
+				(format!("Couldn't save {file}. {}", plain_reason(&err)), true)
 			}
 		};
 		cx.update(|cx| notice(&frame, words, error, cx));

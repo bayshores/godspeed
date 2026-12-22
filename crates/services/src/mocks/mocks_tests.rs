@@ -130,6 +130,22 @@ fn refusal<T: std::fmt::Debug>(outcome: Outcome<T>) -> String {
 	}
 }
 
+#[test]
+fn a_spaces_mocks_are_listed_newest_first_across_its_deadlines() {
+	let app = test_app(&scratch_dir("mocks-newest-first"));
+	let (space_id, onsite, homework) = interview_space(&app);
+	for (id, deadline, n, at) in [
+		("mock_00000001", &onsite, 1, "2026-11-01T10:00:00.000Z"),
+		("mock_00000002", &onsite, 2, "2026-11-02T10:00:00.000Z"),
+		("mock_00000003", &homework, 1, "2026-12-01T10:00:00.000Z"),
+	] {
+		app.stores.mocks.write_mock(&space_id, &json!({ "id": id, "deadlineId": deadline.as_str(), "n": n, "createdAt": at, "format": { "questions": 5 } })).unwrap();
+	}
+	let listed = list_mocks(&app, &space_id, None).unwrap();
+	let ids: Vec<&str> = listed.iter().map(|m| m["id"].str_or_empty()).collect();
+	assert_eq!(ids, ["mock_00000003", "mock_00000002", "mock_00000001"]);
+}
+
 #[tokio::test]
 async fn a_mock_is_written_from_its_deadline_taken_with_no_agent_and_graded() {
 	let root = scratch_dir("mocks-life");

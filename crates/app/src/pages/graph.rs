@@ -153,8 +153,11 @@ pub(crate) struct GraphPage {
 	pub(super) _load: Task<()>,
 	pub(super) _events: Task<()>,
 	pub(super) _source: Task<()>,
-	pub(super) _delete: Task<()>,
 	pub(super) _import: Task<()>,
+	/// How often the learner changed the layout, and whether a change is still being written: a
+	/// read of the saved layout that an edit overtook is out of date.
+	pub(super) layout_edits: u64,
+	pub(crate) layout_saving: bool,
 	pub(super) _layout_save: Task<()>,
 	_subs: [Subscription; 2],
 }
@@ -190,7 +193,10 @@ pub(crate) struct GraphModel {
 impl GraphModel {
 	pub(crate) fn new(feed: &Feed, frame: Entity<Frame>, page: Entity<GraphPage>, cx: &App) -> GraphModel {
 		let g = page.read(cx);
-		let matches = g.data.ready().and_then(|d| find_matches(&g.find_query, &d.topics, &d.facts));
+		let matches = g.data.ready().and_then(|d| {
+			let propositions = d.snapshot.as_ref().map_or(&[][..], |snapshot| snapshot.propositions.as_slice());
+			find_matches(&g.find_query, &d.topics, &d.facts, propositions)
+		});
 		GraphModel {
 			frame,
 			page: page.clone(),
@@ -326,8 +332,9 @@ impl GraphPage {
 			_load: Task::ready(()),
 			_events: events,
 			_source: Task::ready(()),
-			_delete: Task::ready(()),
 			_import: Task::ready(()),
+			layout_edits: 0,
+			layout_saving: false,
 			_layout_save: Task::ready(()),
 			_subs: [sub_find, sub_facts],
 		}
@@ -436,6 +443,8 @@ impl GraphPage {
 				*self.scene_cache.borrow_mut() = None;
 				self.settled_scene = None;
 			}
+			// The open space alone takes the view it had in the wide picture, so it flies whole again.
+			self.fly_whole(cx);
 			self.reload(cx);
 		} else if to_ambient {
 			self.fly_whole(cx);
@@ -473,14 +482,12 @@ impl GraphPage {
 		self.spaces = Spaces::One;
 		self.fade = None;
 		self.carry = None;
-		self.importing = false;
 		self.import_errors.clear();
 		self.unread.clear();
 		self.source_error = None;
 		self.fact_texts.clear();
 		self._source = Task::ready(());
-		self._delete = Task::ready(());
-		self._import = Task::ready(());
+		self.layout_saving = false;
 		self._layout_save = Task::ready(());
 	}
 
@@ -492,6 +499,7 @@ impl GraphPage {
 		let read_scope = scope.clone();
 		let wide = self.wide_read(cx);
 		let all = wide.is_some();
+		let layout_at = self.layout_read_at();
 		self._load = bridge::read(
 			cx,
 			"load-graph",
@@ -509,17 +517,7 @@ impl GraphPage {
 				}
 				match result {
 					Ok(Ok((data, unread, layout))) => {
-						if page.drag.is_none() {
-							let topic_ids: HashSet<&str> = data.topics.iter().map(|t| t.id.as_ref()).collect();
-							let next_layout: HashMap<String, [f32; 2]> = layout
-								.into_iter()
-								.filter(|(id, _)| topic_ids.contains(id.as_str()))
-								.collect();
-							if next_layout != page.custom_positions {
-								page.custom_positions = next_layout;
-								page.settled_scene = None;
-							}
-						}
+						page.land_layout(layout_at, layout, &data.topics);
 						page.landed(data, unread, cx);
 					}
 					Ok(Err(why)) | Err(why) => {

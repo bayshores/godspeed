@@ -34,6 +34,7 @@ pub(crate) fn update_status_text(snap: &UpdateSnapshot) -> Option<String> {
 		}),
 		UpdateStatus::Error => Some("Couldn’t check for updates. Try again later.".to_owned()),
 		UpdateStatus::Disabled => Some("Updates are not available in this build.".to_owned()),
+		UpdateStatus::MustMove => Some("Move godspeed to your Applications folder to get updates.".to_owned()),
 	}
 }
 
@@ -130,7 +131,7 @@ mod tests {
 	}
 
 	#[test]
-	fn update_status_text_covers_all_seven_states() {
+	fn update_status_text_covers_every_state() {
 		assert_eq!(update_status_text(&snap(UpdateStatus::Idle, None, None)), None);
 		assert_eq!(update_status_text(&snap(UpdateStatus::Checking, None, None)).as_deref(), Some("Checking for updates…"));
 		assert_eq!(
@@ -156,6 +157,10 @@ mod tests {
 		assert_eq!(
 			update_status_text(&snap(UpdateStatus::Disabled, None, None)).as_deref(),
 			Some("Updates are not available in this build.")
+		);
+		assert_eq!(
+			update_status_text(&snap(UpdateStatus::MustMove, None, None)).as_deref(),
+			Some("Move godspeed to your Applications folder to get updates.")
 		);
 	}
 }

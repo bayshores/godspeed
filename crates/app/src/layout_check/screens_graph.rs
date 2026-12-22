@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, px, size};
 use gs_base::clock;
 use gs_core::study::progress::TopicStatus;
@@ -14,8 +14,9 @@ use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::ctl;
+use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::{Place, SpacePage};
-use crate::records::graph::{GraphAnswer, GraphChainRecord, GraphData, GraphFactRecord, GraphProposition, GraphSnapshotView, GraphTopicFile, GraphTopicLink, GraphTopicRecord};
+use crate::records::graph::{GraphAnswer, GraphChainRecord, GraphData, GraphFactRecord, GraphProposition, GraphSnapshotView, GraphTopicFile, GraphTopicLink, GraphTopicRecord, NotesImportResult};
 use crate::records::space_study::Outcome;
 
 const SPACE_ID: &str = "spc_prob";
@@ -284,7 +285,7 @@ fn the_unsorted_groups_panels_have_no_study_key() {
 }
 
 #[test]
-fn tab_reaches_the_picture_the_arrows_move_between_topics_and_enter_opens_one() {
+fn tab_reaches_the_picture_the_arrows_move_between_topics_and_enter_or_space_opens_one() {
 	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
 	prepare_space_graph(&mut cx, window, &frame);
@@ -309,6 +310,107 @@ fn tab_reaches_the_picture_the_arrows_move_between_topics_and_enter_opens_one() 
 	assert!(moved.is_some(), "no arrow moved to another topic");
 	press(&mut cx, "enter");
 	assert_eq!(cx.update(|cx| graph.read(cx).selected_topic.clone()), moved, "Enter did not open the lit topic");
+	press(&mut cx, "space");
+	assert_eq!(cx.update(|cx| graph.read(cx).selected_topic.clone()), None, "Space did not close the open topic");
+	press(&mut cx, "space");
+	assert_eq!(cx.update(|cx| graph.read(cx).selected_topic.clone()), moved, "Space did not open the lit topic");
+}
+
+/// Where the middle of the topic at `index` is drawn, from the picture's corner, and its id.
+fn topic_place(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, index: usize) -> (String, (f32, f32)) {
+	cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let scene = g.last_scene.borrow().as_ref().expect("the picture is drawn").clone();
+		let cam = g.cam.unwrap_or_else(|| crate::derive::graph::home_cam(scene.frame));
+		let topic = &scene.sky.clusters[index];
+		(topic.topic_id.clone(), crate::derive::graph::project(cam, scene.frame).screen(topic.cx, topic.cy))
+	})
+}
+
+#[test]
+fn a_release_over_the_picture_whose_press_began_on_a_key_picks_and_closes_nothing() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	cx.update(|cx| graph.update(cx, |g, cx| g.pick_fact("f_bayes".into(), cx)));
+	settle_flight(&mut cx, window);
+	let open = |cx: &mut HeadlessAppContext| {
+		cx.update(|cx| {
+			let g = graph.read(cx);
+			(g.selected_topic.clone(), g.selected_fact.clone())
+		})
+	};
+	let before = open(&mut cx);
+	assert_eq!(before.1.as_deref(), Some("f_bayes"));
+
+	cx.update_window(window, |_, window, cx| {
+		let key = window.find(ctl("graph", "delete-fact")).bounds().center();
+		window.pointer_move(key, None, cx);
+		window.pointer_down(key, MouseButton::Left, cx);
+	})
+	.unwrap();
+	assert!(cx.update(|cx| graph.read(cx).drag.is_none()), "the key's press reached the picture");
+	let (_, over_topic) = topic_place(&mut cx, &frame, 0);
+	for (what, (x, y)) in [("empty sky", (-1000., -1000.)), ("a topic", over_topic)] {
+		cx.update(|cx| graph.update(cx, |g, cx| g.pointer_up(x, y, cx)));
+		assert_eq!(open(&mut cx), before, "letting go over {what} changed the open panel");
+	}
+}
+
+#[test]
+fn a_layout_read_that_an_edit_overtook_does_not_move_topics_back() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	cx.update(|cx| graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), large_space_graph_fixture(), cx)));
+	settle(&mut cx, window);
+	let (dragged, (x, y)) = topic_place(&mut cx, &frame, 0);
+	let old = HashMap::from([(dragged.clone(), [0.5, 0.5])]);
+	let topics = cx.update(|cx| graph.read(cx).data.ready().expect("the fixture is read").topics.clone());
+	let places = |cx: &mut HeadlessAppContext| cx.update(|cx| graph.read(cx).custom_positions.clone());
+
+	// The topic is dropped in a new place while a read of the old layout is still out.
+	let before_drop = cx.update(|cx| graph.read(cx).layout_read_at());
+	cx.update(|cx| {
+		graph.update(cx, |g, cx| {
+			g.pointer_down(x, y, cx);
+			g.pointer_move(x + 24., y + 6., cx);
+			g.pointer_up(x + 24., y + 6., cx);
+		});
+	});
+	let dropped = places(&mut cx);
+	assert!(dropped.contains_key(&dragged), "the drop did not move the topic");
+	cx.update(|cx| graph.update(cx, |g, _| g.land_layout(before_drop, old.clone(), &topics)));
+	assert_eq!(places(&mut cx), dropped, "a read from before the drop moved the topic back");
+
+	// A read that begins while the drop is still being written may read the old layout too.
+	cx.update(|cx| {
+		graph.update(cx, |g, _| {
+			g.layout_saving = true;
+			let while_saving = g.layout_read_at();
+			g.layout_saving = false;
+			g.land_layout(while_saving, old.clone(), &topics);
+		});
+	});
+	assert_eq!(places(&mut cx), dropped, "a read from before the drop was written moved the topic back");
+
+	let before_reset = cx.update(|cx| graph.read(cx).layout_read_at());
+	cx.update(|cx| {
+		graph.update(cx, |g, cx| {
+			g.reset_layout(cx);
+			g.land_layout(before_reset, old.clone(), &topics);
+		});
+	});
+	assert!(places(&mut cx).is_empty(), "a read from before the reset brought the old layout back");
+
+	cx.update(|cx| {
+		graph.update(cx, |g, _| {
+			let now = g.layout_read_at();
+			g.land_layout(now, old.clone(), &topics);
+		});
+	});
+	assert_eq!(places(&mut cx), old, "a read that nothing overtook is shown");
 }
 
 const LARGE_TOPIC_NAMES: [&str; 45] = [
@@ -478,6 +580,33 @@ fn graph_zoom_controls_step_and_reset_cleanly() {
 	settle(&mut cx, window);
 	let z_find = press_and_fly(&mut cx, "+");
 	assert!(z_find <= 1.001, "typing '+' while Find is open must not zoom the graph: z={z_find}");
+}
+
+/// A dialog left open on another page is not drawn on the Graph, so the Graph's bare keys work.
+#[test]
+fn a_dialog_left_open_on_another_page_takes_no_graph_keys() {
+	let space = |page| Place::Space { id: SPACE_ID.into(), page };
+	for from in [Place::SavedLesson(super::lesson_fixture::CHAT_ID.into()), space(SpacePage::Progress)] {
+		let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), from.clone());
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| {
+			let (lesson, progress) = (frame.read(cx).lesson().clone(), frame.read(cx).progress().clone());
+			if matches!(from, Place::SavedLesson(_)) {
+				lesson.update(cx, |page, cx| page.open_dialog(LessonDialogKind::DeleteLesson, window, cx));
+			} else {
+				progress.update(cx, |page, cx| page.open_take_mock(window, cx));
+			}
+			assert!(lesson.read(cx).has_open_modal() || progress.read(cx).has_open_modal(), "no dialog opened on {from:?}");
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space(SpacePage::Graph), cx)));
+		prepare_space_graph(&mut cx, window, &frame);
+		cx.update_window(window, |_, window, cx| window.press("+", cx)).unwrap();
+		settle_flight(&mut cx, window);
+		let zoom = cx.update(|cx| frame.read(cx).graph().read(cx).cam.map_or(1., |c| c.z));
+		assert!(zoom > 1.2, "a dialog left open on {from:?} took the Graph's + key: z={zoom}");
+	}
 }
 
 #[test]
@@ -1230,4 +1359,33 @@ fn sketched_path_graph_deep_zoom_and_drag_reset() {
 	settle_flight(&mut cx, window);
 	assert!(cx.update(|cx| frame.read(cx).graph().read(cx).custom_positions.is_empty()), "Reset layout must clear custom positions");
 	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-sketched-after-reset");
+}
+
+/// Notes picked for Unsorted are read to the end wherever the learner goes: a file that fails is
+/// named over Unsorted's Graph while it shows, else in a notice.
+#[test]
+fn an_import_outlives_a_visit_to_a_space_and_says_what_failed() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Graph);
+	prepare_no_space_graph(&mut cx, window, &frame);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	let failed = |name: &str| Ok(vec![NotesImportResult { file_name: name.to_owned(), error: Some("Couldn't read it. It isn't plain text.".to_owned()) }]);
+	cx.update(|cx| {
+		graph.update(cx, |g, _| g.importing = true);
+		frame.update(cx, |f, cx| f.open_at(Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph }, cx));
+	});
+	settle(&mut cx, window);
+	assert!(cx.update(|cx| graph.read(cx).importing), "opening a space forgot the import still running");
+
+	cx.update(|cx| graph.update(cx, |g, cx| g.finish_import(failed("scan.md"), cx)));
+	let (said, lines, importing) = cx.update(|cx| (frame.read(cx).notice_words(), graph.read(cx).import_errors.clone(), graph.read(cx).importing));
+	assert!(said.iter().any(|words| words.contains("scan.md: Couldn't read it.")), "nothing says the import failed: {said:?}");
+	assert!(lines.is_empty(), "a space's Graph shows Unsorted's import: {lines:?}");
+	assert!(!importing, "the import never ended");
+
+	cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::Graph, cx)));
+	settle(&mut cx, window);
+	cx.update(|cx| graph.update(cx, |g, cx| g.finish_import(failed("photo.md"), cx)));
+	let (said, lines) = cx.update(|cx| (frame.read(cx).notice_words(), graph.read(cx).import_errors.clone()));
+	assert!(lines.iter().any(|line| line.contains("photo.md")), "Unsorted's Graph does not name the file: {lines:?}");
+	assert!(!said.iter().any(|words| words.contains("photo.md")), "the file is named twice: {said:?}");
 }

@@ -13,6 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use gs_base::clock;
 use gs_base::fsx::make_temp_dir;
 use gs_base::re::Re;
 use gs_base::text::{slice16, trim};
@@ -36,6 +37,9 @@ use super::pi_run::{JobAgentOptions, OnActivity, OnUsage};
 use super::researcher::{ResearcherRunOptions, run_researcher_agent};
 use crate::fs_tools::fs_shared::resolve_source_path;
 use crate::fs_tools::protected::Protected;
+
+/// How long a finished job waits before each new try at saving its outcome.
+const SAVE_RETRY_WAITS_MS: [i64; 3] = [100, 300, 600];
 
 /// What the runner needs from the server: its stores, `deliver`, the agent the jobs run on, and the
 /// server state the runner reads.
@@ -200,8 +204,10 @@ impl JobRunner {
 		None
 	}
 
-	/// Saves the outcome and the pending delivery together, then hands the steer over.
-	fn finish_job(&self, job_id: &str, result: Json) {
+	/// Saves the outcome and the pending delivery together, then hands the steer over. A failed save
+	/// is tried again while the job still counts as live, since the sweep starts a job that ended
+	/// with no outcome from the beginning.
+	async fn finish_job(&self, job_id: &str, result: Json) {
 		let Some(job) = self.jobs().get_job(job_id) else { return };
 		// Aborted mid-run: no result and no steer; the abort path owns both.
 		if job["status"] != Json::from("running") {
@@ -216,13 +222,17 @@ impl JobRunner {
 			"finishedAt": time::iso_now(),
 			"delivery": { "kind": "result", "status": "pending" },
 		});
-		// An abort that lands after the check above owns the record and its steer.
-		match self.jobs().update_job_if(job_id, &patch, |now| now["status"] == Json::from("running")) {
-			Ok(Some(_)) => {}
-			Ok(None) => return,
-			Err(e) => {
-				eprintln!("[job {job_id}] update failed: {e}");
-				return;
+		let mut waits = SAVE_RETRY_WAITS_MS.into_iter();
+		loop {
+			// An abort that lands after the check above, or during a wait, owns the record and its steer.
+			match self.jobs().update_job_if(job_id, &patch, |now| now["status"] == Json::from("running")) {
+				Ok(Some(_)) => break,
+				Ok(None) => return,
+				Err(e) => {
+					eprintln!("[job {job_id}] update failed: {e}");
+					let Some(wait) = waits.next() else { return };
+					clock::sleep(wait).await;
+				}
 			}
 		}
 		let delivery = self.host.deliver(steer);
@@ -266,14 +276,14 @@ impl JobRunner {
 	}
 
 	/// The usual end of a failed run: unwind quietly when aborted, else record and steer.
-	fn fail(&self, job_id: &str, kind: JobKind, input: Option<&Json>, reason: &str, ctx: &LoopContext) {
+	async fn fail(&self, job_id: &str, kind: JobKind, input: Option<&Json>, reason: &str, ctx: &LoopContext) {
 		if ctx.abort.is_aborted() {
 			return;
 		}
 		if self.still_running(job_id) {
 			self.update(job_id, json!({ "error": reason }));
 		}
-		self.finish_job(job_id, failure_result(kind, input, reason));
+		self.finish_job(job_id, failure_result(kind, input, reason)).await;
 	}
 
 	async fn run_research_job(self: &Arc<Self>, job_id: &str, passed: Option<Json>, ctx: &LoopContext) {
@@ -282,7 +292,7 @@ impl JobRunner {
 		let input_ref = input.as_ref().unwrap_or(&Json::Null);
 		let Some(question) = input_ref["question"].as_str().filter(|q| !trim(q).is_empty()) else {
 			self.update(job_id, json!({ "error": "research question unavailable" }));
-			self.finish_job(job_id, json!({ "brief": "Research failed: the research question is unavailable.", "sources": [] }));
+			self.finish_job(job_id, json!({ "brief": "Research failed: the research question is unavailable.", "sources": [] })).await;
 			return;
 		};
 		let context = input_ref["context"].as_str().filter(|c| !trim(c).is_empty());
@@ -299,7 +309,7 @@ impl JobRunner {
 			Ok(dir) => dir,
 			Err(e) => {
 				eprintln!("[job {job_id}] no PDF folder: {e}");
-				return;
+				return self.fail(job_id, JobKind::Research, input.as_ref(), &format!("the job's folder could not be made: {e}"), ctx).await;
 			}
 		};
 		let fetched: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -338,9 +348,9 @@ impl JobRunner {
 			Ok(brief) => {
 				let brief = trim(&brief);
 				let sources = parse_sources(brief, &fetched.lock());
-				self.finish_job(job_id, json!({ "brief": brief, "sources": sources }));
+				self.finish_job(job_id, json!({ "brief": brief, "sources": sources })).await;
 			}
-			Err(e) => self.fail(job_id, JobKind::Research, input.as_ref(), &e.to_string(), ctx),
+			Err(e) => self.fail(job_id, JobKind::Research, input.as_ref(), &e.to_string(), ctx).await,
 		}
 		gs_base::fsx::remove_leftover(&pdf_dir);
 	}
@@ -355,9 +365,12 @@ impl JobRunner {
 		self.update(job_id, json!({ "activity": "building demo" }));
 		let result = run_demo_builder(title, brief, &self.job_agent_options(&job, ctx)).await;
 		if result["html"].as_str().is_none_or(str::is_empty) && self.still_running(job_id) {
-			self.update(job_id, json!({ "error": notes_or(&result, "demo build failed") }));
+			let why = notes_or(&result, "demo build failed");
+			// The lesson says only that the demo was not built, so the log is where the cause is read.
+			eprintln!("[job {job_id}] the demo was not built: {}", why.str_or_empty());
+			self.update(job_id, json!({ "error": why }));
 		}
-		self.finish_job(job_id, result);
+		self.finish_job(job_id, result).await;
 	}
 
 	async fn run_pdf_job(self: &Arc<Self>, job_id: &str, passed: Option<Json>, ctx: &LoopContext) {
@@ -376,7 +389,7 @@ impl JobRunner {
 		if FAILED.test(brief) && self.still_running(job_id) {
 			self.update(job_id, json!({ "error": FAILED.replace(brief, "") }));
 		}
-		self.finish_job(job_id, result);
+		self.finish_job(job_id, result).await;
 	}
 }
 

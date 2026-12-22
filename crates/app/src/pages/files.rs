@@ -24,6 +24,8 @@ pub(crate) struct FilesPage {
 	space_id: Option<SharedString>,
 	pub(crate) preview: Option<Read<FilePreviewData>>,
 	pub(crate) preview_target: Option<SharedString>,
+	/// When the previewed file was last changed on disk, as of what is shown.
+	preview_modified_at: SharedString,
 	pub(crate) preview_md_raw: bool,
 	pub(crate) preview_pdf_page: usize,
 	pub(crate) preview_pdf_pages: HashMap<(SharedString, usize), Arc<[u8]>>,
@@ -45,6 +47,7 @@ impl FilesPage {
 			space_id: None,
 			preview: None,
 			preview_target: None,
+			preview_modified_at: SharedString::default(),
 			preview_md_raw: false,
 			preview_pdf_page: 1,
 			preview_pdf_pages: HashMap::new(),
@@ -85,6 +88,8 @@ impl FilesPage {
 			} else {
 				cx.notify();
 			}
+			// The file may have been changed on disk since it was read.
+			self.read_preview(file_id, cx);
 			return;
 		}
 		self.preview_md_raw = false;
@@ -130,8 +135,16 @@ impl FilesPage {
 
 	fn load_preview(&mut self, file_id: SharedString, cx: &mut Context<Self>) {
 		self.preview_target = Some(file_id.clone());
+		if self.app.is_some() {
+			self.preview = Some(Read::Waiting { since: cx.background_executor().now() });
+		}
+		self.read_preview(file_id, cx);
+	}
+
+	/// Reads the file in the background. A preview already shown stays until the answer lands, and
+	/// is replaced only when the file changed on disk.
+	fn read_preview(&mut self, file_id: SharedString, cx: &mut Context<Self>) {
 		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else { return };
-		self.preview = Some(Read::Waiting { since: cx.background_executor().now() });
 		let space = space_id.to_string();
 		let load_id = file_id.clone();
 		self._read_preview = bridge::run(cx, "file-preview", async move { read_file_preview(&app, &space, &load_id).await }, move |page, result, cx| {
@@ -139,7 +152,12 @@ impl FilesPage {
 				return;
 			}
 			match result.and_then(|r| r) {
-				Ok(data) => {
+				Ok((_, modified_at)) if matches!(page.preview, Some(Read::Ready(_))) && page.preview_modified_at == modified_at => return,
+				Ok((data, modified_at)) => {
+					page.preview_modified_at = modified_at;
+					// The kept pages were drawn from the file as it was.
+					page.preview_pdf_pages.retain(|(id, _), _| id != &file_id);
+					page.preview_pdf_order.retain(|(id, _)| id != &file_id);
 					page.preview_md_view = match &data {
 						FilePreviewData::Markdown { text, .. } => Some(cx.new(|cx| TeacherText::new(text, None, cx))),
 						_ => None,
@@ -286,7 +304,14 @@ fn cache_preview_pdf_entry(
 
 #[cfg(test)]
 mod tests {
+	use std::time::{Duration, UNIX_EPOCH};
+
+	use gpui_kit::TestAppContext;
+	use gs_base::fsx::write_atomic;
+	use gs_json::json;
+
 	use super::*;
+	use crate::records::feed::tests::scratch_app;
 
 	#[test]
 	fn preview_pdf_cache_evicts_oldest_past_cap() {
@@ -299,5 +324,37 @@ mod tests {
 		assert_eq!(pages.len(), MAX_PREVIEW_PDF_PAGES);
 		assert!(!pages.contains_key(&(target.clone(), 1)));
 		assert!(pages.contains_key(&(target, MAX_PREVIEW_PDF_PAGES + 4)));
+	}
+
+	#[gpui_kit::test]
+	async fn a_file_changed_on_disk_shows_its_new_text_when_opened_again(cx: &mut TestAppContext) {
+		let (_scratch, app) = scratch_app();
+		// The services answer from tokio's threads, which wake this test's executor from outside it.
+		cx.executor().allow_parking();
+		let space_id: SharedString = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap()["id"].str_or_empty().to_owned().into();
+		let entry = json!({ "id": "f_note", "origin": "copied", "name": "note.txt", "path": "f_note/note.txt", "kind": "study", "contentFp": "x", "status": "ready", "addedAt": "t" });
+		app.stores.spaces.save_files(&space_id, vec![entry], &[]).unwrap();
+		let path = app.stores.spaces.files_dir(&space_id).unwrap().join("f_note/note.txt");
+		// Each write has its own time, so the two never share one on a coarse clock.
+		let write = |text: &str, secs: u64| {
+			write_atomic(&path, text.as_bytes(), None).unwrap();
+			std::fs::File::options().write(true).open(&path).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
+		};
+		let shows = |page: &FilesPage, wanted: &str| matches!(&page.preview, Some(Read::Ready(FilePreviewData::Text { text, .. })) if text.as_ref() == wanted);
+		let page = cx.new(|_| FilesPage::new(WeakEntity::new_invalid(), Some(app.clone())));
+		let open = |page: &mut FilesPage, cx: &mut Context<FilesPage>| page.preview_space_file_at(&space_id, "f_note".into(), 1, cx);
+
+		write("old text", 1_700_000_000);
+		page.update(cx, open);
+		cx.condition(&page, |page, _| shows(page, "old text")).await;
+
+		write("new text", 1_700_000_060);
+		page.update(cx, |page, cx| {
+			page.preview_pdf_pages.insert(("f_note".into(), 1), Arc::from(&[1_u8][..]));
+			open(page, cx);
+			assert!(shows(page, "old text"), "what is shown stays until the file is read again");
+		});
+		cx.condition(&page, |page, _| shows(page, "new text")).await;
+		assert!(page.read_with(cx, |page, _| page.preview_pdf_pages.is_empty()), "a page drawn from the old file is kept");
 	}
 }

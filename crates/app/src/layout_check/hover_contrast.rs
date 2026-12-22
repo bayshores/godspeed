@@ -669,7 +669,8 @@ fn check_floating_popups() {
 		let (mut cx, window, frame) = open_in(
 			size(px(1440.), px(HEIGHT)),
 			move |_| space_snapshot(now, CORAL_INDEX, true),
-			Place::Space { id: "spc_prob".into(), page: SpacePage::Progress },
+			// Another space's page, so the rows name the space of their deadlines.
+			Place::Space { id: "spc_span".into(), page: SpacePage::Progress },
 		);
 		cx.update(|cx| {
 			frame.update(cx, |f, cx| f.notify_notice(NoticeSpec { space_color: Some(CORAL_INDEX), words: "Couldn't sync CSE 29 files.".into(), error: true, undo: None }, cx));
@@ -944,9 +945,9 @@ fn check_onboarding_approval_verdicts_and_row_keys() {
 		record.pending = None;
 		record.plan = Default::default();
 		record.items = vec![
-			RecordItem::Answered(AnsweredRecord { tool_call_id: "a1".into(), question: "Q1".into(), options: Vec::new(), is_choice: false, given_text: Some("A1".into()), dont_know: false, verdict: Some(Verdict::Right), right_text: None, thinking: None }),
-			RecordItem::Answered(AnsweredRecord { tool_call_id: "a2".into(), question: "Q2".into(), options: Vec::new(), is_choice: false, given_text: Some("A2".into()), dont_know: false, verdict: Some(Verdict::Partial), right_text: None, thinking: None }),
-			RecordItem::Answered(AnsweredRecord { tool_call_id: "a3".into(), question: "Q3".into(), options: Vec::new(), is_choice: false, given_text: Some("A3".into()), dont_know: false, verdict: Some(Verdict::Wrong), right_text: Some("R3".into()), thinking: None }),
+			RecordItem::Answered(AnsweredRecord { tool_call_id: "a1".into(), question: "Q1".into(), options: Vec::new(), is_choice: false, is_code: false, given_text: Some("A1".into()), dont_know: false, verdict: Some(Verdict::Right), right_text: None, thinking: None }),
+			RecordItem::Answered(AnsweredRecord { tool_call_id: "a2".into(), question: "Q2".into(), options: Vec::new(), is_choice: false, is_code: false, given_text: Some("A2".into()), dont_know: false, verdict: Some(Verdict::Partial), right_text: None, thinking: None }),
+			RecordItem::Answered(AnsweredRecord { tool_call_id: "a3".into(), question: "Q3".into(), options: Vec::new(), is_choice: false, is_code: false, given_text: Some("A3".into()), dont_know: false, verdict: Some(Verdict::Wrong), right_text: Some("R3".into()), thinking: None }),
 			RecordItem::Concluded(ConcludedRecord { tool_call_id: "c1".into(), outcome: Some(Outcome::Solved), verdict: Some("Solved cleanly.".into()), solution: Some("Apply Bayes' rule directly.".into()) }),
 		];
 		cx.update(|cx| {
@@ -1043,7 +1044,7 @@ fn check_nearest_deadline_and_uncut_row() {
 
 	// The nearest deadline's large words sit straight on the fog, and on a lit tile under the pointer.
 	let row_b = bounds_of(&mut cx, window, ctl("progress", "nearest"));
-	let title_b = bounds_of(&mut cx, window, ElementId::Name("cut:progress:nearest-title".into()));
+	let title_b = bounds_of(&mut cx, window, ElementId::Name("txt:progress:nearest-title".into()));
 	let rest_pic = headless::picture(&mut cx, window, "hover-nearest-deadline-rest");
 	let row_rest = bg_pixel(&rest_pic, row_b);
 	assert_rendered_fg(&rest_pic, title_b, row_rest, 0.0, WORDS_FLOOR, "the nearest deadline at rest");

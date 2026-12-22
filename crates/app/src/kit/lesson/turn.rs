@@ -5,21 +5,20 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, WeakEntity, px};
+use gpui_kit::{AnyElement, App, Entity, Pixels, TestSupportExt as _, WeakEntity, Window, div, px};
 use gs_core::session::turn_cause::DONT_KNOW;
 use gs_services::app::agent_models::Model;
 
 use super::record::drawn;
 use crate::derive::ideas::{ChatFact, IdeaFacts};
-use crate::derive::lesson::Verdict;
+use crate::derive::lesson::{ANSWER_WAS, Verdict};
 use crate::frame::Frame;
 use crate::kit::pixel;
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
-use crate::pages::lesson::{Answer, LessonPage, Waits};
+use crate::pages::lesson::{Answer, Failed, LessonPage, Waits};
 use crate::derive::lesson_box::BoxView;
 use crate::writing::{TypedMath, WritingBox};
 
@@ -27,8 +26,8 @@ use crate::writing::{TypedMath, WritingBox};
 pub(crate) struct TurnParts<'a> {
 	pub(crate) page: &'a Entity<LessonPage>,
 	pub(crate) waits: &'a Waits,
-	/// Error line from the last failed turn or refused input.
-	pub(crate) failure: Option<&'a SharedString>,
+	/// The last failed turn or refused input: its line, and what its Try again does.
+	pub(crate) failure: Option<&'a Failed>,
 	/// Active space color index for the bright key fill.
 	pub(crate) space_color: Option<usize>,
 	pub(crate) view: BoxView,
@@ -52,12 +51,28 @@ pub(crate) struct TurnParts<'a> {
 
 /// A typed answer as it was sent, drawn on a notched well, with the verdict beside it once given
 /// and, for a wrong one, the right answer drawn under it.
-pub(super) fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&TypedMath>, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let given = match answer {
-		Answer::Typed(source) => drawn(source, tokens.text.one),
-		_ => Words::new(DONT_KNOW, Role::Talk, tokens.text.two).named("lesson", "typed-answer").into_any_element(),
+pub(super) fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&TypedMath>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (one, two) = (cx.look().tokens.text.one, cx.look().tokens.text.two);
+	// A formula keeps its own width. Words give way and wrap beside what shares their line, and
+	// words with math in them take all the room, which their math is fitted to.
+	let mut answer_of = |typed: &TypedMath, name: &str| {
+		let shown = drawn(typed, name, (Role::Talk, one, false), Vec::new(), window, cx);
+		if typed.laid.is_some() {
+			return shown;
+		}
+		let room = div().min_w_0().child(shown);
+		let room = if typed.markdown.is_some() { room.flex_1() } else { room.flex_shrink_1() };
+		room.into_any_element()
 	};
+	let given = match answer {
+		Answer::Typed(typed) => answer_of(typed, "typed-answer"),
+		_ => Words::new(DONT_KNOW, Role::Talk, two).named("lesson", "typed-answer").into_any_element(),
+	};
+	let right = verdict.filter(|verdict| !matches!(*verdict, Verdict::Right | Verdict::Skipped)).and(typed_right).map(|right| {
+		let label = Words::new(ANSWER_WAS, Role::Talk, two).named("lesson", "typed-answer-was");
+		h_flex().w_full().when(right.laid.is_none(), |row| row.items_start()).gap(px(8.)).child(label).child(answer_of(right, "typed-right"))
+	});
+	let tokens = &cx.look().tokens;
 	let word = verdict.map(|verdict| {
 		let color = match verdict {
 			Verdict::Right => tokens.status.right,
@@ -67,18 +82,14 @@ pub(super) fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_righ
 		};
 		Words::new(verdict.word(), Role::Key, color).named("lesson", "typed-verdict")
 	});
-	let right = verdict
-		.filter(|verdict| !matches!(*verdict, Verdict::Right | Verdict::Skipped))
-		.and(typed_right)
-		.map(|right| h_flex().gap(px(8.)).child(PixelIcon::new(PixelGlyph::Check).color(tokens.status.right)).child(drawn(right, tokens.text.one)));
 	v_flex()
 		.id(reg("lesson:typed-answer"))
 		.relative()
 		.w_full()
 		.p(px(14.))
-		.gap(px(8.))
+		.gap(px(14.))
 		.child(pixel::notched_backdrop(tokens.surface.well, None))
-		.child(h_flex().gap(px(12.)).child(given).children(word))
+		.child(h_flex().w_full().gap(px(12.)).child(given).children(word))
 		.children(right)
 		.test_support()
 		.into_any_element()

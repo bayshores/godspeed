@@ -1,30 +1,18 @@
-//! Live-turn stream attachment, streaming `TeacherText` delta application, turn abort, and
+//! Live-turn stream attachment, streaming `TeacherText` delta application, and
 //! draft-attachment conversion for `LessonPage`.
 
 use std::sync::Arc;
 
 use gpui_kit::{Context, Entity, SharedString, Task};
 use gs_core::messages::attachments::ChatAttachment;
-use gs_services::turns::{TurnStreamEvent, abort_turn, attach_turn, running_turn};
+use gs_services::turns::{TurnStreamEvent, attach_turn, running_turn};
 
-use crate::bridge;
 use crate::reading::TeacherText;
 use crate::writing::attachments::DraftAttachment;
 
 /// Converts draft attachments into the optional wire list expected by `ChatInput`.
 pub(super) fn attachments_of(drafts: &[DraftAttachment]) -> Option<Vec<ChatAttachment>> {
 	(!drafts.is_empty()).then(|| drafts.iter().map(|d| d.attachment.clone()).collect())
-}
-
-/// Aborts the live turn for `chat_id` off the UI thread, logging any failure under `tag`.
-pub(super) fn abort_chat_turn<V: 'static>(app: Arc<gs_services::App>, chat_id: &str, label: &'static str, tag: &'static str, cx: &mut Context<V>) {
-	let id = chat_id.to_owned();
-	bridge::read(cx, label, move || abort_turn(&app, &id), move |_, result, _| {
-		if let Err(why) = result {
-			eprintln!("[{tag}] abort_turn failed: {why}");
-		}
-	})
-	.detach();
 }
 
 /// What `push_passage_delta` did to the active streaming `TeacherText` slot.

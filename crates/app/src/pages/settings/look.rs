@@ -111,7 +111,7 @@ impl Default for LookState {
 
 /// The color a plain background starts from: the first space color's hue and strength (Blue, the
 /// window's color outside a space), as dark as a plain background is held.
-fn plain_start() -> u32 {
+pub(crate) fn plain_start() -> u32 {
 	rgb_of(Oklch { lightness: BACKGROUND_MAX_LIGHTNESS, ..oklch_of(SPACE_VIVID[0]) })
 }
 

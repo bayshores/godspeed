@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use gs_agent::tools::homework::ProblemList;
 use gs_core::spaces::problem_list::{ListOwner, lesson_list_owner, problems_of};
+use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::space::display_name;
 use gs_core::study::homework::merge_problems;
 use gs_json::{Json, json};
@@ -50,9 +51,14 @@ fn list_of(record: &Json) -> Option<(String, ListOf)> {
 	Some((space_id, of))
 }
 
-/// The tools' view of a lesson's problem list; None for a lesson without one.
+/// The tools' view of a lesson's problem list; None for a lesson without one. A lesson whose first
+/// file is not in its space (the lesson moved, or the file was removed) has none either: nothing
+/// could be saved to the list. A homework lesson always has one, since it is taught with it.
 pub(super) fn lesson_problem_list(app: &Arc<App>, record: &Json) -> Option<Arc<dyn ProblemList>> {
 	let (space_id, of) = list_of(record)?;
+	if matches!(of, ListOf::File(_)) {
+		of.file(&app.stores.spaces.get_space(&space_id)?)?;
+	}
 	Some(Arc::new(SpaceProblems { app: app.clone(), space_id, of }))
 }
 
@@ -65,6 +71,12 @@ pub fn problems_view(app: &App, record: &Json) -> Option<Json> {
 		deadline_of(&space, id)?;
 	}
 	Some(json!({ "problems": problems_of(&space, of.owner()) }))
+}
+
+/// Whether the lesson works on a deadline of its space, so it can't move to another one, where it
+/// could open no problem. One whose deadline is gone from its space, or in no space, can move.
+pub fn stays_with_deadline(app: &App, record: &Json) -> bool {
+	ChatKind::of(record) == ChatKind::Homework && problems_view(app, record).is_some()
 }
 
 /// What a lesson's Document panel shows, `{ documents, listFileId }`. `documents` are a homework
@@ -197,6 +209,8 @@ mod tests {
 		let record = app.stores.spaces.get_space(&space_id).unwrap();
 		assert_eq!(record["files"][0]["problems"][0]["done"], json!(true));
 		assert!(lesson_problem_list(&app, &json!({ "kind": "study", "spaceId": space_id })).is_none(), "a study lesson with no files has no list");
+		let moved = json!({ "kind": "study", "spaceId": space_id, "fileIds": ["f_of_another_space", "f_test"] });
+		assert!(lesson_problem_list(&app, &moved).is_none(), "a list no problem can be saved to is offered to the teacher");
 		assert!(problems_view(&app, &json!({ "kind": "practice", "spaceId": space_id, "fileIds": ["f_test"] })).is_none());
 	}
 

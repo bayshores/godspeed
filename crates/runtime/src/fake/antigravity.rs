@@ -231,6 +231,7 @@ impl Player {
 				});
 				self.advance(&session_id).await
 			}
+			wire::SESSION_CANCEL if self.agent.ignores_stop() => Ok(()),
 			wire::SESSION_CANCEL => self.finish(&session_id, "cancelled").await,
 			_ if message.get("id").is_some() => {
 				write_line(&mut self.out, &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": UNKNOWN_METHOD, "message": "not handled" } })).await

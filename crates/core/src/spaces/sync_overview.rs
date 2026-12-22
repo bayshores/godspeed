@@ -4,9 +4,11 @@
 use gs_base::time::{DAY_MS, parse_date};
 use gs_json::Json;
 
-use crate::contracts::space::is_space_color;
+use crate::contracts::space::{is_space_color, is_upcoming};
 use crate::spaces::file_state::{FileKind, FileStatus};
+use crate::spaces::today_note::local_day;
 use crate::spaces::work_weight::file_size_label;
+use crate::study::progress::days_between;
 
 /// Upcoming deadline window (days) in which a manual-upload space nudges if stale.
 const MANUAL_DEADLINE_WINDOW_DAYS: i64 = 5;
@@ -110,7 +112,7 @@ pub fn space_sync_status(space: &Json, folder_problem: Option<String>, now_ms: i
 			continue;
 		}
 		match status {
-			FileStatus::Failed => {
+			FileStatus::Failed | FileStatus::NeedsWhisper => {
 				items.push(SyncFileItem {
 					file_id: id.to_owned(),
 					name: name.to_owned(),
@@ -159,21 +161,15 @@ pub fn space_sync_status(space: &Json, folder_problem: Option<String>, now_ms: i
 fn manual_reminder_for(space: &Json, files: &[Json], now_ms: i64) -> Option<ManualReminder> {
 	let last_upload_ms = files.iter().filter_map(|f| f["addedAt"].as_str().and_then(parse_date)).max()?;
 	let days_since = ((now_ms - last_upload_ms).max(0)) / DAY_MS;
+	let today = local_day(now_ms);
 
 	// Check for an upcoming open deadline within MANUAL_DEADLINE_WINDOW_DAYS.
 	let mut soonest: Option<(String, i64)> = None;
 	for ddl in space["deadlines"].items() {
-		if ddl["done"].truthy() || ddl["doneAt"].truthy() {
+		if ddl["doneAt"].truthy() || !is_upcoming(ddl, now_ms) {
 			continue;
 		}
-		let Some(date_str) = ddl["date"].as_str() else { continue };
-		let Some(day_ms) = parse_date(date_str) else { continue };
-		// End of the deadline day so "today" is 0 days away, not negative.
-		let diff_ms = (day_ms + DAY_MS - 1) - now_ms;
-		if diff_ms < 0 {
-			continue;
-		}
-		let days_until = diff_ms / DAY_MS;
+		let days_until = days_between(&today, ddl["date"].str_or_empty());
 		if days_until <= MANUAL_DEADLINE_WINDOW_DAYS {
 			let name = ddl["name"].str_or_empty().to_owned();
 			if !name.is_empty() && soonest.as_ref().is_none_or(|(_, best)| days_until < *best) {
@@ -228,6 +224,22 @@ mod tests {
 	}
 
 	#[test]
+	fn a_recording_without_the_programs_it_needs_is_listed_with_its_reason() {
+		let space = json!({
+			"id": "s1",
+			"name": "CSE 29",
+			"files": [
+				{ "id": "f1", "name": "lecture-9.mp3", "kind": "study", "status": "needs-whisper", "error": "Recordings need whisper.cpp and ffmpeg.", "addedAt": "2026-12-03T00:00:00Z" }
+			]
+		});
+		let status = space_sync_status(&space, None, NOW);
+		assert_eq!(status.items.len(), 1);
+		assert_eq!(status.items[0].kind, SyncItemKind::FailedRead);
+		assert_eq!(status.items[0].error.as_deref(), Some("Recordings need whisper.cpp and ffmpeg."));
+		assert!(status.has_error());
+	}
+
+	#[test]
 	fn linked_space_folder_problem_counts_as_error_and_attention() {
 		let space = json!({
 			"id": "s1",
@@ -245,22 +257,46 @@ mod tests {
 
 	#[test]
 	fn manual_space_nudges_before_deadline_when_stale() {
+		// Local times, so the days are the same in every time zone.
+		let now = parse_date("2026-12-04T12:00").unwrap();
 		let space = json!({
 			"id": "s2",
 			"name": "BIO 101",
 			"files": [
-				{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-20T00:00:00Z" }
+				{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-20T12:00" }
 			],
 			"deadlines": [
 				{ "id": "d0", "name": "Done Quiz", "date": "2026-12-05", "done": true },
 				{ "id": "d1", "name": "Final", "date": "2026-12-07" }
 			]
 		});
-		let status = space_sync_status(&space, None, NOW);
+		let status = space_sync_status(&space, None, now);
 		assert_eq!(status.mode, SpaceSyncMode::ManualUploads);
 		assert_eq!(status.manual_reminder, Some(ManualReminder::BeforeDeadline { deadline_name: "Final".into(), days_until: 3, days_since_upload: 14 }));
 		assert_eq!(status.attention_count(), 1);
 		assert!(!status.has_error());
+	}
+
+	#[test]
+	fn manual_space_counts_a_deadlines_days_on_the_local_calendar_until_its_own_time() {
+		let days_until = |now: &str, time: Option<&str>| {
+			let space = json!({
+				"id": "s2",
+				"name": "BIO 101",
+				"files": [{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-12-01T12:00" }],
+				"deadlines": [{ "id": "d1", "name": "Final", "date": "2026-12-23", "time": time }]
+			});
+			match space_sync_status(&space, None, parse_date(now).unwrap()).manual_reminder {
+				Some(ManualReminder::BeforeDeadline { days_until, .. }) => Some(days_until),
+				_ => None,
+			}
+		};
+		assert_eq!(days_until("2026-12-22T00:30", None), Some(1), "just after midnight the day before");
+		assert_eq!(days_until("2026-12-22T23:30", None), Some(1), "late the evening before");
+		assert_eq!(days_until("2026-12-23T00:30", None), Some(0), "early on its day");
+		assert_eq!(days_until("2026-12-23T23:30", None), Some(0), "its own evening, with no time given");
+		assert_eq!(days_until("2026-12-23T09:00", Some("10:00")), Some(0), "before its time");
+		assert_eq!(days_until("2026-12-23T12:00", Some("10:00")), None, "past its time");
 	}
 
 	#[test]

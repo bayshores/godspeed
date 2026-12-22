@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
-use gs_json::{Json, Obj};
+use gs_json::{Json, Obj, json};
 
 use crate::bridge;
 use crate::derive::settings_agent::agent_ready;
@@ -54,6 +54,13 @@ pub(crate) fn picked_summary(picked: Option<&OnboardingPicked>) -> Option<String
 	}
 }
 
+/// The space made on the space step, with the name it was last saved under.
+#[derive(Clone)]
+pub(crate) struct MadeSpace {
+	id: SharedString,
+	name: String,
+}
+
 /// Live state for the full-window first-run Onboarding flow.
 pub(crate) struct OnboardingPage {
 	app: Option<Arc<gs_services::App>>,
@@ -64,7 +71,7 @@ pub(crate) struct OnboardingPage {
 	pub(crate) picked: Option<OnboardingPicked>,
 	/// Set when the space was created (for `activeSpace` on finish, and to let Continue proceed if
 	/// some optional files failed to link/copy).
-	pub(crate) made_space_id: Option<SharedString>,
+	pub(crate) made_space: Option<MadeSpace>,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
 	pub(crate) save_failed: bool,
@@ -106,7 +113,7 @@ impl OnboardingPage {
 			agent_setup,
 			space_name_input,
 			picked: None,
-			made_space_id: None,
+			made_space: None,
 			busy: false,
 			error: None,
 			save_failed: false,
@@ -123,7 +130,7 @@ impl OnboardingPage {
 	}
 
 	pub(crate) fn can_submit_space(&self, cx: &App) -> bool {
-		!self.busy && (!self.space_name_input.read(cx).value().trim().is_empty() || self.made_space_id.is_some())
+		!self.busy && (!self.space_name_input.read(cx).value().trim().is_empty() || self.made_space.is_some())
 	}
 
 	pub(crate) fn start_teacher(&mut self, cx: &mut Context<Self>) {
@@ -144,7 +151,7 @@ impl OnboardingPage {
 		if self.busy {
 			return;
 		}
-		self.made_space_id = None;
+		self.made_space = None;
 		self.error = None;
 		self.enter_done(cx);
 	}
@@ -212,81 +219,69 @@ impl OnboardingPage {
 		cx.notify();
 	}
 
-	/// Creates the first space and optionally links its folder or copies picked files, then moves to
-	/// `Done`. If the space was made earlier and new folder/files were picked, retries attaching them
-	/// before advancing; otherwise advances directly to `Done`.
+	/// Creates the first space, or saves a new name on the one already made, and adds the picked
+	/// folder or files, then moves to `Done`. With nothing new to save it goes straight there.
 	pub(crate) fn submit_space(&mut self, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
-		if let Some(space_id) = self.made_space_id.clone() {
-			let Some(picked) = self.picked.clone() else {
-				self.error = None;
-				self.enter_done(cx);
-				return;
-			};
-			let Some(app) = self.app.clone() else {
-				self.picked = None;
-				self.error = None;
-				self.enter_done(cx);
-				return;
-			};
-			self.busy = true;
-			self.error = None;
-			cx.notify();
-			let id = space_id.to_string();
-			self._action = Some(bridge::read(
-				cx,
-				"onboarding-attach-space",
-				move || Ok::<_, String>((id.clone(), attach_picked(&app, &id, picked))),
-				Self::finish_space_attach,
-			));
-			return;
-		}
-		let name = self.space_name_input.read(cx).value().trim().to_owned();
+		let made = self.made_space.clone();
+		let typed = self.space_name_input.read(cx).value().trim().to_owned();
+		let name = match &made {
+			// An emptied field keeps the name the space has.
+			Some(made) if typed.is_empty() => made.name.clone(),
+			_ => typed,
+		};
 		if name.is_empty() {
 			return;
 		}
+		self.error = None;
 		let Some(app) = self.app.clone() else {
-			self.made_space_id = Some("spc_onboard".into());
+			self.made_space = Some(MadeSpace { id: "spc_onboard".into(), name });
 			self.enter_done(cx);
 			return;
 		};
 		let picked = self.picked.clone();
+		if picked.is_none() && made.as_ref().is_some_and(|made| made.name == name) {
+			self.enter_done(cx);
+			return;
+		}
 		self.busy = true;
-		self.error = None;
 		cx.notify();
 		self._action = Some(bridge::read(
 			cx,
-			"onboarding-create-space",
+			"onboarding-save-space",
 			move || {
-				let mut init = Obj::new();
-				init.insert("name", name.as_str());
-				let space = app.stores.spaces.create_space(&Json::Obj(init))?;
-				let id = space["id"].str_or_empty().to_owned();
-				if id.is_empty() {
-					return Err("Couldn't create the space. Try again.".to_owned());
-				}
-				let attach_err = picked.and_then(|p| attach_picked(&app, &id, p));
-				Ok((id, attach_err))
+				let id = match made {
+					Some(made) => {
+						if made.name != name {
+							gs_services::spaces::update_space(&app, &made.id, &json!({ "name": name.as_str() })).map_err(|failure| failure.error)?;
+						}
+						made.id
+					}
+					None => create_first_space(&app, &name)?,
+				};
+				let failed = picked.and_then(|picked| attach_picked(&app, &id, picked));
+				Ok((MadeSpace { id, name }, failed))
 			},
-			Self::finish_space_attach,
+			Self::finish_space_save,
 		));
 	}
 
-	fn finish_space_attach(&mut self, res: Result<Result<(String, Option<String>), String>, String>, cx: &mut Context<Self>) {
+	/// An `Err` leaves `made_space` as it was, so Continue tries the same step again.
+	fn finish_space_save(&mut self, res: Result<Result<(MadeSpace, Option<String>), String>, String>, cx: &mut Context<Self>) {
 		self.busy = false;
 		match res.and_then(|inner| inner) {
-			Ok((id, None)) => {
-				self.made_space_id = Some(id.into());
+			Ok((made, failed)) => {
+				self.made_space = Some(made);
 				self.picked = None;
-				self.enter_done(cx);
-			}
-			Ok((id, Some(failed))) => {
-				self.made_space_id = Some(id.into());
-				self.picked = None;
-				self.error = Some(format!("The space was made, but some files didn't go in:\n{failed}\nYou can add them later on its Files page.").into());
-				cx.notify();
+				match failed {
+					None => self.enter_done(cx),
+					Some(failed) => {
+						self.error = Some(format!("The space was made, but not everything went in:\n{failed}\nYou can add files or a folder later, under Files in its sidebar.").into());
+						cx.notify();
+					}
+				}
 			}
 			Err(why) => {
 				self.error = Some(why.into());
@@ -305,13 +300,12 @@ impl OnboardingPage {
 		cx.notify();
 	}
 
-	/// Saves `general.onboarded = true` (and `activeSpace` when a space was created) and enters the
-	/// main workspace.
+	/// Saves that first-run setup is over and enters the main workspace.
 	pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
-		let space_id = self.made_space_id.clone();
+		let space_id = self.made_space.as_ref().map(|made| made.id.clone());
 		let Some(app) = self.app.clone() else {
 			if let Some(frame) = self.frame.upgrade() {
 				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.complete_onboarding(space_id, cx)));
@@ -321,16 +315,11 @@ impl OnboardingPage {
 		self.save_failed = false;
 		self.busy = true;
 		cx.notify();
-		let mut patch = Obj::new();
-		patch.insert("onboarded", true);
-		if let Some(id) = &space_id {
-			patch.insert("activeSpace", id.as_ref());
-		}
-		let body = Json::Obj(patch);
+		let active = space_id.clone();
 		self._action = Some(bridge::read(
 			cx,
 			"onboarding-finish",
-			move || patch_general_now(&app, &body),
+			move || save_onboarded(&app, active.as_deref()),
 			move |this, res, cx| {
 				this.busy = false;
 				match res.and_then(|inner| inner) {
@@ -364,6 +353,31 @@ impl OnboardingPage {
 		self.picked = picked;
 		cx.notify();
 	}
+}
+
+/// Saves `general.onboarded = true`, and `space_id` as the space the next launch opens.
+fn save_onboarded(app: &Arc<gs_services::App>, space_id: Option<&str>) -> Result<(), String> {
+	let mut patch = Obj::new();
+	patch.insert("onboarded", true);
+	if let Some(id) = space_id {
+		patch.insert("activeSpace", id);
+	}
+	patch_general_now(app, &Json::Obj(patch))
+}
+
+/// Makes the first space and gives its id. Setup counts as over from here, so a learner who quits
+/// before the last step comes back to this space and is not asked to make another.
+fn create_first_space(app: &Arc<gs_services::App>, name: &str) -> Result<SharedString, String> {
+	let space = app.stores.spaces.create_space(&json!({ "name": name }))?;
+	let id = space["id"].str_or_empty();
+	if id.is_empty() {
+		return Err("Couldn't create the space. Try again.".to_owned());
+	}
+	// The space is made all the same, and Start learning saves this again.
+	if let Err(why) = save_onboarded(app, Some(id)) {
+		eprintln!("[onboarding] couldn't save onboarded state with the new space: {why}");
+	}
+	Ok(id.to_owned().into())
 }
 
 fn attach_picked(app: &Arc<gs_services::App>, space_id: &str, picked: OnboardingPicked) -> Option<String> {

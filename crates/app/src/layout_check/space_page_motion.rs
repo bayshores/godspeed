@@ -24,7 +24,7 @@ use crate::records::feed::Snapshot;
 use crate::records::progress::SpaceProgress;
 
 /// One frame's step, short enough to see a 0.25 s move in several frames.
-const FRAME: Duration = Duration::from_millis(30);
+pub(super) const FRAME: Duration = Duration::from_millis(30);
 
 /// Draws the frame one step later.
 pub(super) fn next_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
@@ -86,9 +86,9 @@ fn the_page_travels_between_its_two_layouts_and_its_parts_never_cross() {
 
 #[test]
 fn a_tab_switch_slides_the_large_words_and_no_frame_is_without_them() {
-	let title = || ElementId::Name("cut:progress:nearest-title".into());
+	let title = || ElementId::Name("txt:progress:nearest-title".into());
 	// The words a switch replaces are drawn under names of their own, so no two parts share one.
-	let leaving = |name: &str| name.starts_with("cut:progress-leaving-") && name.ends_with(":nearest-title");
+	let leaving = |name: &str| name.starts_with("txt:progress-leaving-") && name.ends_with(":nearest-title");
 	for reduce in [false, true] {
 		let (mut cx, window, frame) = open_whole_in(size(px(1500.), px(HEIGHT)), |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		cx.update(|cx| cx.set_reduce_motion(reduce));
@@ -648,7 +648,7 @@ fn parts_both_pages_have_hold_still_through_two_quick_switches() {
 
 /// Where the large words and the sidebar's first chat row are drawn: their left edges.
 fn words_and_first_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (f32, Option<f32>) {
-	let words = f32::from(bounds(cx, window, ElementId::Name("cut:progress:nearest-title".into())).left());
+	let words = f32::from(bounds(cx, window, ElementId::Name("txt:progress:nearest-title".into())).left());
 	let row = cx
 		.update_window(window, |_, window, _| {
 			window.elements().iter().find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with("ctl:sidebar:chat-"))).map(|el| f32::from(el.bounds().left()))

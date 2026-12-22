@@ -321,8 +321,9 @@ function run(command, own, idle, started, done) {
 				if (group) process.kill(-group, signal);
 				else child.kill(signal);
 			} catch (error) {
-				// The job ended between the signal and its exit event; the exit event finishes up.
-				if (/** @type {NodeJS.ErrnoException} */ (error).code !== "ESRCH") throw error;
+				// The job ended between the signal and its exit event; the exit event finishes up. EPERM: as in stopStuck.
+				const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+				if (code !== "ESRCH" && code !== "EPERM") throw error;
 			}
 		});
 	}

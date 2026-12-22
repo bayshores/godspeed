@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::base::{HourCycle, TimeFieldEvent, TimeFieldState, TimePrecision};
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
@@ -271,7 +271,12 @@ fn date_and_time_open_calendar_pick_date_edit_time_and_esc_restores_focus() {
 	settle(&mut cx, window);
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
-	headless::save_picture(&mut cx, window, "fields-date-open-1500");
+	// The calendar hangs level with the field's own left edge, as a select's list does. The Kit's
+	// pop-up is not among the drawn elements, so its glass is read off the picture.
+	let (field, sheet) = cx.update_window(window, |_, window, cx| (window.find(ctl(PAGE, "due-date")).bounds(), headless::pixel_of(cx.theme().popover))).unwrap();
+	let edge = Bounds::new(point(field.left() + px(4.), field.bottom() + px(30.)), size(px(6.), px(40.)));
+	let picture = headless::picture(&mut cx, window, "fields-date-open-1500");
+	assert_eq!(headless::differing(&picture, edge, sheet, 4), 0, "the calendar does not begin at the field's left edge");
 	cx.update_window(window, |_, window, cx| {
 		let picker = view.read(cx).date_picker.clone();
 		picker.update(cx, |s, cx| s.set_date_time(Date::constant(2026, 12, 3).to_datetime(Time::constant(15, 45, 0, 0)), window, cx));

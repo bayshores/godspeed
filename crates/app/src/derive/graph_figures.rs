@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::graph::{InView, Proj, Rect, fact_is_lit};
-use super::graph_layout::{Cluster, Sky, Star, name_box, stable_hash};
+use super::graph_layout::{Cluster, NameSide, Sky, Star, name_box, stable_hash};
 use crate::records::graph::{GraphChainRecord, GraphFactRecord, GraphTopicLink};
 
 /// A routed edge as sampled `(x, y)` points, arrival unit direction `(ux, uy)`, and curve sign.
@@ -18,11 +18,11 @@ pub(crate) struct EdgeSeg {
 	pub(crate) bow_sign: f32,
 }
 
-/// Shared geometry for a quadratic arc trimmed to two clusters' disc boundaries.
+/// Shared geometry for a quadratic arc trimmed to two clusters' discs and names.
 #[derive(Clone, Copy)]
-struct ArcGeom {
-	a: (f32, f32),
-	z: (f32, f32),
+struct ArcGeom<'a> {
+	a: &'a Cluster,
+	z: &'a Cluster,
 	trim: (f32, f32),
 	nx: f32,
 	ny: f32,
@@ -30,8 +30,8 @@ struct ArcGeom {
 	dist: f32,
 }
 
-impl ArcGeom {
-	fn between(a: &Cluster, z: &Cluster) -> Option<Self> {
+impl<'a> ArcGeom<'a> {
+	fn between(a: &'a Cluster, z: &'a Cluster) -> Option<Self> {
 		let dx = z.cx - a.cx;
 		let dy = z.cy - a.cy;
 		let dist = dx.hypot(dy);
@@ -40,26 +40,43 @@ impl ArcGeom {
 		if dist <= ga + gz + 2. {
 			return None;
 		}
-		Some(Self { a: (a.cx, a.cy), z: (z.cx, z.cy), trim: (ga, gz), nx: -dy / dist, ny: dx / dist, bow: (dist * 0.12).min(36.), dist })
+		Some(Self { a, z, trim: (ga, gz), nx: -dy / dist, ny: dx / dist, bow: (dist * 0.12).min(36.), dist })
 	}
 
 	fn sample(self, bow_sign: f32) -> Vec<(f32, f32)> {
-		let mx = (self.a.0 + self.z.0) / 2. + self.nx * self.bow * bow_sign;
-		let my = (self.a.1 + self.z.1) / 2. + self.ny * self.bow * bow_sign;
+		let (a, z) = (self.a, self.z);
+		let mx = (a.cx + z.cx) / 2. + self.nx * self.bow * bow_sign;
+		let my = (a.cy + z.cy) / 2. + self.ny * self.bow * bow_sign;
 		let steps = ((self.dist / 8.).ceil() as usize).clamp(8, 32);
 		let mut pts = Vec::with_capacity(steps + 1);
 		for i in 0..=steps {
 			let t = i as f32 / steps as f32;
 			let u = 1. - t;
-			let x = u * u * self.a.0 + 2. * u * t * mx + t * t * self.z.0;
-			let y = u * u * self.a.1 + 2. * u * t * my + t * t * self.z.1;
-			if (x - self.a.0).hypot(y - self.a.1) < self.trim.0 || (x - self.z.0).hypot(y - self.z.1) < self.trim.1 {
+			let x = u * u * a.cx + 2. * u * t * mx + t * t * z.cx;
+			let y = u * u * a.cy + 2. * u * t * my + t * t * z.cy;
+			if (x - a.cx).hypot(y - a.cy) < self.trim.0 || (x - z.cx).hypot(y - z.cy) < self.trim.1 {
 				continue;
 			}
 			pts.push((x, y));
 		}
+		// The line starts past its first topic's name and stops before its last one's, with no stub
+		// between a topic's squares and its name. Two points always stay, so topics set close
+		// together keep their link.
+		let len = pts.len();
+		if len > 2 {
+			let from = pts.iter().rposition(|p| on_name(a, *p)).map_or(0, |at| at + 1).min(len - 2);
+			let to = pts.iter().position(|p| on_name(z, *p)).unwrap_or(len).clamp(from + 2, len);
+			pts.truncate(to);
+			pts.drain(..from);
+		}
 		pts
 	}
+}
+
+/// Whether a line through `(x, y)` would touch the name under `k`.
+fn on_name(k: &Cluster, (x, y): (f32, f32)) -> bool {
+	let nb = name_box(k);
+	x >= nb.x0 - 4. && x <= nb.x1 + 4. && y >= nb.y0 - 2. && y <= nb.y1 + 2.
 }
 
 /// Samples a single smooth quadratic arc between `from` and `to` using a fixed `bow_sign`,
@@ -87,7 +104,7 @@ pub(crate) fn update_rest_edges(base: &Sky, moved: &Sky, base_edges: &[EdgeSeg])
 	out
 }
 
-/// Routes a smooth curved edge between two clusters, trimmed to their disc boundaries.
+/// Routes a smooth curved edge between two clusters, trimmed to their discs and names.
 pub(crate) fn route_topic_link(sky: &Sky, from: &str, to: &str) -> Option<EdgeSeg> {
 	let a = sky.cluster(from)?;
 	let z = sky.cluster(to)?;
@@ -124,14 +141,11 @@ fn score_arc(sky: &Sky, ends: (&Cluster, &Cluster), pts: &[(f32, f32)], base_cos
 	let mut cost = base_cost;
 	for &(x, y) in pts {
 		for other in &sky.clusters {
-			if other.topic_id == a.topic_id || other.topic_id == z.topic_id {
-				continue;
-			}
-			if (x - other.cx).hypot(y - other.cy) < other.r + 6. {
+			let is_end = other.topic_id == a.topic_id || other.topic_id == z.topic_id;
+			if !is_end && (x - other.cx).hypot(y - other.cy) < other.r + 6. {
 				cost += 100.;
 			}
-			let nb = name_box(other);
-			if x >= nb.x0 - 4. && x <= nb.x1 + 4. && y >= nb.y0 - 2. && y <= nb.y1 + 2. {
+			if on_name(other, (x, y)) {
 				cost += 60.;
 			}
 		}
@@ -386,8 +400,17 @@ pub(crate) enum CanvasHit {
 	Topic(String),
 }
 
-/// Hit-tests a screen point `(sx, sy)` against stars first (when near or ungrouped), then topics.
-pub(crate) fn hit_test(sky: &Sky, proj: Proj, near: bool, places: &HashMap<String, (f32, f32)>, sx: f32, sy: f32) -> Option<CanvasHit> {
+/// Hit-tests a screen point `(sx, sy)` against stars first (when near or ungrouped), then topics,
+/// whose names are on the side `name_side` tells.
+pub(crate) fn hit_test(
+	sky: &Sky,
+	proj: Proj,
+	near: bool,
+	places: &HashMap<String, (f32, f32)>,
+	name_side: impl Fn(&str) -> NameSide,
+	sx: f32,
+	sy: f32,
+) -> Option<CanvasHit> {
 	let star_r = if near { 11.0f32 } else { (sky.s * proj.k * 0.5).clamp(4.5, 9.0) };
 	let mut best_star: Option<(f32, &str)> = None;
 	for k in &sky.clusters {
@@ -413,7 +436,7 @@ pub(crate) fn hit_test(sky: &Sky, proj: Proj, near: bool, places: &HashMap<Strin
 		if (sx - cx).hypot(sy - cy) <= k.r * proj.k + 8. {
 			return Some(CanvasHit::Topic(k.topic_id.clone()));
 		}
-		let nb = name_box(k);
+		let nb = name_side(&k.topic_id).place(name_box(k), k.cy);
 		let (x0, y0) = proj.screen(nb.x0, nb.y0);
 		let (x1, y1) = proj.screen(nb.x1, nb.y1);
 		if sx >= x0 - 6. && sx <= x1 + 6. && sy >= y0 - 4. && sy <= y1 + 4. {
@@ -472,7 +495,46 @@ mod tests {
 		let proj = project(home_cam(frame), frame);
 		let k = sky1.cluster("t_prob").unwrap();
 		let (sx, sy) = proj.screen(k.cx, k.cy);
-		assert_eq!(hit_test(&sky1, proj, false, &figs.places, sx, sy), Some(CanvasHit::Topic("t_prob".to_owned())));
+		let hit = |side: NameSide, sx: f32, sy: f32| hit_test(&sky1, proj, false, &figs.places, |_| side, sx, sy);
+		assert_eq!(hit(NameSide::Below, sx, sy), Some(CanvasHit::Topic("t_prob".to_owned())));
+
+		// A name answers the pointer on the side it is drawn.
+		let above = NameSide::Above.place(name_box(k), k.cy);
+		let (nx, ny) = proj.screen(k.cx, above.y0 + 1.);
+		assert_eq!(hit(NameSide::Above, nx, ny), Some(CanvasHit::Topic("t_prob".to_owned())));
+		assert_eq!(hit(NameSide::Below, nx, ny), None);
+	}
+
+	/// The fixture's sky with Bayes' Theorem centered `dy` under Probability.
+	fn stacked(dy: f32) -> Sky {
+		let (topics, links, facts, _) = mk_fixture();
+		let (sky, _) = fit_picture(&topics, &links, &facts, 1000., 600.);
+		let top = sky.cluster("t_prob").unwrap();
+		let at = HashMap::from([("t_bayes".to_owned(), (top.cx, top.cy + dy))]);
+		crate::derive::graph_drag::apply_cluster_positions(&sky, &at)
+	}
+
+	#[test]
+	fn a_link_starts_and_stops_clear_of_its_own_topics_names() {
+		let sky = stacked(220.);
+		let (top, low) = (sky.cluster("t_prob").unwrap(), sky.cluster("t_bayes").unwrap());
+		for (from, to) in [("t_prob", "t_bayes"), ("t_bayes", "t_prob")] {
+			let seg = route_topic_link(&sky, from, to).unwrap();
+			assert!(seg.pts.len() > 2, "the link from {from} lost its line");
+			for &(x, y) in &seg.pts {
+				assert!(y > name_box(top).y1 && y < low.cy - low.r, "the link from {from} touches a name or leaves a stub at ({x}, {y})");
+			}
+		}
+	}
+
+	#[test]
+	fn topics_set_close_together_keep_their_link() {
+		let far = stacked(220.);
+		let (top, low) = (far.cluster("t_prob").unwrap(), far.cluster("t_bayes").unwrap());
+		let sky = stacked(name_box(top).y1 - top.cy + low.r + 10.);
+		for (from, to) in [("t_prob", "t_bayes"), ("t_bayes", "t_prob")] {
+			assert!(route_topic_link(&sky, from, to).is_some_and(|seg| seg.pts.len() >= 2), "the link from {from} is gone");
+		}
 	}
 
 	#[test]

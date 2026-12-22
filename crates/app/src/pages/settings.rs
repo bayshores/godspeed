@@ -12,6 +12,8 @@ use gs_json::{Json, json};
 
 mod look;
 
+pub(crate) use look::plain_start;
+
 use super::settings_plugins::SettingsPluginsPage;
 use super::settings_teacher::SettingsTeacherPage;
 use super::settings_teaching::SettingsTeachingPage;

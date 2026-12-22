@@ -13,7 +13,7 @@ use gs_core::mocks::mock::{MockState, mock_answers, mock_state};
 use gs_core::session::plan::LessonPlanState;
 use gs_core::session::practice_outcomes::practice_outcomes_with_skipped;
 use gs_core::study::kept::{KeptSentence, kept_comebacks, kept_sentences};
-use gs_core::study::progress::{collect_answers, derive_progress, facts_by_message, facts_for_answer};
+use gs_core::study::progress::{collect_answers, derive_progress, facts_by_message, facts_for_answer, graph_topics_of};
 use gs_core::study::review::review_items;
 use gs_core::study::study::fact_space_order;
 use gs_core::study::topic_end::topic_stop_times;
@@ -132,6 +132,22 @@ pub(crate) struct SpaceReviews {
 	pub items: Vec<Json>,
 	pub kept: Vec<KeptSentence>,
 	pub comebacks: Vec<(String, i64)>,
+}
+
+impl SpaceReviews {
+	/// Moves every answer, outcome and question on a path topic to the Graph topic of its name, so
+	/// the schedule reads the two as one topic. `progress` is `progress_for` of the space.
+	pub(crate) fn on_graph_topics(mut self, progress: &Json) -> SpaceReviews {
+		let graph_topics = graph_topics_of(&progress["path"]);
+		for entry in self.answers.iter_mut().chain(&mut self.outcomes).chain(&mut self.items) {
+			if let Some(&topic) = entry["nodeId"].as_str().and_then(|node| graph_topics.get(node))
+				&& let Some(obj) = entry.as_obj_mut()
+			{
+				obj.insert("nodeId", topic);
+			}
+		}
+		self
+	}
 }
 
 pub(crate) fn space_reviews<'a>(app: &App, scope: impl Into<Option<&'a str>>) -> SpaceReviews {

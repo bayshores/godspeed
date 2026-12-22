@@ -1,9 +1,10 @@
 //! A teaching session as readable markdown
-//! (speaker headers, quiz and check-in blocks, tool notes) for the markdown export and the teacher
-//! panel's read_lesson tool. Every message that produces view lines produces a block, in the same order.
-//! A failed tool call renders nothing (retry context, not learning evidence), and custom markers
+//! (speaker headers, quiz and check-in blocks) for the markdown export and the teacher panel's
+//! read_lesson tool. Blocks keep the order of the messages. A failed tool call renders nothing
+//! (retry context, not learning evidence), and so does a tool with no block of its own: its name
+//! means nothing to the learner, who reads the export. Custom markers
 //! are invisible, same as the view, except what the agent was told: a shown opener's lead and
-//! question follow its topic_done, and his answer to it is a learner line.
+//! question follow its topic_done, and the answer to it is a learner line.
 //!
 //! Message-id anchors are not ported: every caller asked for the document without them.
 
@@ -14,7 +15,7 @@ use gs_json::{Json, Obj};
 use crate::messages::role::{Role, is_custom};
 use super::code_question::fenced_code;
 use super::question_core::posed_statement;
-use gs_json::js_text::{field_text, js_string, or_empty};
+use gs_json::js_text::{js_string, or_empty};
 use crate::contracts::chat::TOPIC_DONE_TOOL;
 use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, SEND_TO_USER_TOOL, failed_output_call_ids, user_facing_text_of};
 use super::practice_outcomes::{Outcome, conclusion_of};
@@ -61,11 +62,11 @@ fn thinking_of(details: &Json) -> &Json {
 
 /// The thinking note line for the question cards, which print it only when it is text.
 fn text_thinking_line(details: &Json) -> Option<String> {
-	thinking_of(details).as_str().filter(|t| !t.is_empty()).map(|t| format!("*(his thinking: {t})*"))
+	thinking_of(details).as_str().filter(|t| !t.is_empty()).map(|t| format!("*(their thinking: {t})*"))
 }
 
-/// How he answered a quiz: skipped, did not know, right or wrong, or in his own words, then his
-/// thinking.
+/// How the learner answered a quiz: skipped, did not know, right or wrong, or in their own words,
+/// then their thinking.
 fn quiz_answer_lines(details: &Json) -> Vec<String> {
 	let mut lines = Vec::new();
 	if details["dismissed"] == Json::Bool(true) {
@@ -77,7 +78,7 @@ fn quiz_answer_lines(details: &Json) -> Vec<String> {
 	} else if details["correct"] == Json::Bool(false) {
 		lines.push("The learner answered incorrectly.".to_owned());
 	} else if let Some(text) = trimmed(&details["text"]) {
-		lines.push(format!("The learner answered in his own words: {text}"));
+		lines.push(format!("The learner answered in their own words: {text}"));
 	}
 	lines.extend(text_thinking_line(details));
 	lines
@@ -90,15 +91,16 @@ fn opener_blocks(opener: &Json) -> Vec<String> {
 	blocks
 }
 
-/// His answer to an opener (a null answer is a skip), in the quiz's words.
+/// The learner's answer to an opener (a null answer is a skip), in the quiz's words.
 fn opener_answer_block(details: &Json) -> Option<String> {
 	let answer = &details["answer"];
 	let lines = if answer.is_null() { vec!["The learner skipped this check.".to_owned()] } else { quiz_answer_lines(answer) };
 	(!lines.is_empty()).then(|| format!("### Learner\n\n{}", lines.join("\n\n")))
 }
 
-/// One tool result's learner-visible outcome as a heading and body lines.
-fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> (&'static str, Vec<String>) {
+/// One tool result's learner-visible outcome as a heading and body lines; None for a tool that has
+/// no block of its own.
+fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static str, Vec<String>)> {
 	let details = &result["details"];
 	let tool = result["toolName"].as_str();
 	let call_id = result["toolCallId"].as_str();
@@ -114,7 +116,7 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> (&'static str, Vec<
 		let question = if details["questionText"].as_str().is_some_and(|q| !q.is_empty()) { &details["questionText"] } else { &Json::Null };
 		let mut body = vec![question_line(question)];
 		body.extend(quiz_answer_lines(details));
-		return (heading, body);
+		return Some((heading, body));
 	}
 
 	if tool == Some("write_code") {
@@ -129,20 +131,20 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> (&'static str, Vec<
 		}
 		let thinking = thinking_of(details);
 		if thinking.truthy() {
-			body.push(format!("*(his thinking: {})*", js_string(Some(thinking))));
+			body.push(format!("*(their thinking: {})*", js_string(Some(thinking))));
 		}
-		return ("Code", body);
+		return Some(("Code", body));
 	}
 
 	if tool == Some(PRACTICE_PROBLEM_TOOL) {
 		let statement = gs_base::text::trim(posed_statement(call_args, details));
-		return ("Problem", vec![if statement.is_empty() { "(no statement)" } else { statement }.to_owned()]);
+		return Some(("Problem", vec![if statement.is_empty() { "(no statement)" } else { statement }.to_owned()]));
 	}
 
 	if tool == Some(PRACTICE_CONCLUDE_TOOL) {
 		let ended = conclusion_of(ctx.messages, call_id.unwrap_or_default(), call_args);
 		if ended.outcome == Some(Outcome::Dismissed) {
-			return ("Concluded", vec!["The learner skipped this problem.".to_owned()]);
+			return Some(("Concluded", vec!["The learner skipped this problem.".to_owned()]));
 		}
 		let label = ended.outcome.map_or_else(|| "**Concluded.**".to_owned(), |outcome| format!("**{}.**", outcome.label()));
 		let mut body = vec![ended.verdict.map_or_else(|| label.clone(), |v| format!("{label} {v}"))];
@@ -150,7 +152,7 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> (&'static str, Vec<
 		if let Some(solution) = ended.solution {
 			body.push(format!("> **Model solution**\n>\n> {}", solution.replace('\n', "\n> ")));
 		}
-		return ("Concluded", body);
+		return Some(("Concluded", body));
 	}
 
 	if tool == Some("ask_user_question") {
@@ -166,15 +168,14 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> (&'static str, Vec<
 			body.push("The learner skipped this question.".to_owned());
 		}
 		body.extend(text_thinking_line(details));
-		return ("Question", body);
+		return Some(("Question", body));
 	}
 
-	// Other clean tool results are one line.
-	("Tool", vec![format!("*{} result delivered*", field_text(result, "toolName"))])
+	None
 }
 
-/// One message as a markdown block, or None when it renders nothing (a failed tool call, a bare
-/// marker, a message with no text).
+/// One message as a markdown block, or None when it renders nothing (a failed tool call, a tool
+/// with no block of its own, a bare marker, a message with no text).
 fn message_markdown(message: &Json, ctx: &MarkdownContext) -> Option<String> {
 	let mut parts: Vec<String> = Vec::new();
 	match Role::of(message) {
@@ -192,8 +193,9 @@ fn message_markdown(message: &Json, ctx: &MarkdownContext) -> Option<String> {
 			if message["isError"].truthy() || message["toolName"].as_str() == Some(SEND_TO_USER_TOOL) {
 				return None;
 			}
-			let (heading, body) = tool_result_body(message, ctx);
-			parts.push(format!("### {heading}\n\n{}", body.join("\n\n")));
+			if let Some((heading, body)) = tool_result_body(message, ctx) {
+				parts.push(format!("### {heading}\n\n{}", body.join("\n\n")));
+			}
 			if message["toolName"].as_str() == Some(TOPIC_DONE_TOOL)
 				&& let Some(opener) = message["toolCallId"].as_str().and_then(|id| ctx.openers.get(id))
 			{
@@ -248,7 +250,7 @@ mod tests {
 		];
 		assert_eq!(
 			session_markdown(&messages, Some("Lesson")),
-			"# Lesson\n\n### Learner\n\nhello\n\n### Teacher\n\nHi there\n\n### Quiz\n\n**Q:** Pick\n\nThe learner answered incorrectly.\n\n*(his thinking: hm)*\n\n### Tool\n\n*web result delivered*"
+			"# Lesson\n\n### Learner\n\nhello\n\n### Teacher\n\nHi there\n\n### Quiz\n\n**Q:** Pick\n\nThe learner answered incorrectly.\n\n*(their thinking: hm)*"
 		);
 		assert_eq!(session_markdown(&[], Some("")), "");
 	}
@@ -296,13 +298,23 @@ mod tests {
 		let note = custom("app-note", "[Resumed] He came back to this session after a stop.", json!({}));
 		let text = session_markdown(&[opener_stored(), vec![kept.clone(), note, answered]].concat(), None);
 		assert!(
-			text.ends_with("### Tool\n\n*topic_done result delivered*\n\n### Teacher\n\nNow split the data.\n\n### Quiz\n\n**Q:** How much can the score move?\n\n### Learner\n\nThe learner answered correctly.\n\n*(his thinking: small folds)*"),
+			text.ends_with("### Concluded\n\n**Solved.** Right.\n\n### Teacher\n\nNow split the data.\n\n### Quiz\n\n**Q:** How much can the score move?\n\n### Learner\n\nThe learner answered correctly.\n\n*(their thinking: small folds)*"),
 			"{text}"
 		);
 		let skipped = custom("opener-answer", "[Opener] Cross-validation: he skipped it.", json!({ "topicDoneCallId": "t1", "answer": null }));
 		assert!(session_markdown(&[opener_stored(), vec![kept, skipped]].concat(), None).ends_with("### Quiz\n\n**Q:** How much can the score move?\n\n### Learner\n\nThe learner skipped this check."));
 		let waiting = session_markdown(&opener_stored(), None);
 		assert!(waiting.ends_with("### Teacher\n\nNow split the data.\n\n### Quiz\n\n**Q:** How much can the score move?"), "the opener shows as soon as it is stored: {waiting}");
+	}
+
+	#[test]
+	fn a_tool_with_no_block_of_its_own_is_never_named() {
+		let messages = [
+			result("plan_init", "p", json!({})),
+			result("quiz", "q", json!({ "questionText": "Why?", "text": "It bends", "thinking": "waves" })),
+			result("topic_done", "t", json!({})),
+		];
+		assert_eq!(session_markdown(&messages, None), "### Quiz\n\n**Q:** Why?\n\nThe learner answered in their own words: It bends\n\n*(their thinking: waves)*");
 	}
 
 	#[test]
@@ -314,7 +326,7 @@ mod tests {
 		];
 		assert_eq!(
 			session_markdown(&messages, None),
-			"### Code\n\n**Q:** Write f\n\nThe learner wrote:\n\n```c\nint f();\n```\n\n*(his thinking: slow)*\n\n### Question\n\n**Q:** Which?\n\nThe learner chose: A, B, C\n\n### Question\n\n**Q:** (no question text)\n\nThe learner skipped this question."
+			"### Code\n\n**Q:** Write f\n\nThe learner wrote:\n\n```c\nint f();\n```\n\n*(their thinking: slow)*\n\n### Question\n\n**Q:** Which?\n\nThe learner chose: A, B, C\n\n### Question\n\n**Q:** (no question text)\n\nThe learner skipped this question."
 		);
 	}
 }

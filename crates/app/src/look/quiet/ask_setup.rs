@@ -146,12 +146,12 @@ fn fix_button(model: &SetupCard, fix: &SetupFix, cx: &App) -> Key {
 			.px(tokens.space.key_side)
 			.child(Words::new("Install", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_update(cx))),
-		SetupFix::Install { link } => {
+		SetupFix::Open { label, link } => {
 			let url = link.clone();
 			Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
-				.child(Words::new("Install", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
+				.child(Words::new(*label, Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
 				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.open_setup_link(&url, cx)))
 		}
 		SetupFix::Recheck => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)

@@ -270,6 +270,8 @@ export const WINDOWS_INSTALL = {
 	/** Its default value holds the folder, which the Tauri installer let a learner change. */
 	dirKey: `Software\\bayshores\\${APP_NAME}`,
 	uninstallKey: `Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${APP_NAME}`,
+	/** Names the app, with its icon, on the reminders it shows (`APP_ID` in crates/app/src/os/notify.rs). */
+	appIdKey: `Software\\Classes\\AppUserModelId\\${BUNDLE_ID}`,
 	uninstaller: "uninstall.exe",
 	shortcuts: [`$SMPROGRAMS\\${APP_NAME}.lnk`, `$DESKTOP\\${APP_NAME}.lnk`],
 	/** What the Tauri app installed beside godspeed.exe and this app no longer uses. */
@@ -405,6 +407,8 @@ no_tauri_leftovers:
   WriteRegStr HKCU "${w.uninstallKey}" "UninstallString" '"$INSTDIR\\${w.uninstaller}"'
   WriteRegDWORD HKCU "${w.uninstallKey}" "NoModify" 1
   WriteRegDWORD HKCU "${w.uninstallKey}" "NoRepair" 1
+  WriteRegStr HKCU "${w.appIdKey}" "DisplayName" "${APP_NAME}"
+  WriteRegStr HKCU "${w.appIdKey}" "IconUri" "$INSTDIR\\icon.ico"
   ; An update keeps the learner's shortcuts, which already open ${APP_NAME}.exe in this folder.
   StrCmp $IsUpdate "1" shortcuts_done
 ${w.shortcuts.map((lnk) => `  CreateShortCut "${lnk}" "${exe}"`).join("\n")}
@@ -421,6 +425,7 @@ ${uninstallLines}
   Delete "$INSTDIR\\${w.uninstaller}"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${w.uninstallKey}"
+  DeleteRegKey HKCU "${w.appIdKey}"
   DeleteRegKey HKCU "${w.dirKey}"
   DeleteRegKey /ifempty HKCU "Software\\bayshores"
 SectionEnd

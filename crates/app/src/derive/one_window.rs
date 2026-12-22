@@ -13,6 +13,7 @@ use gs_core::study::progress::TopicStatus;
 use gs_json::Json;
 
 use super::dates::{month_day, weekday};
+use super::progress::due_passed;
 use super::search::LessonSummary;
 use super::time_left::{self, calendar_days};
 use crate::records::spaces::SpaceRef;
@@ -136,11 +137,13 @@ impl LeftFilesView {
 	}
 }
 
-/// Picks the featured Continue row for one Space.
+/// Picks the featured Continue row for one Space. A deadline whose moment passed is offered only
+/// when it is homework and nothing is still to come: the teacher starts no lesson for the others.
 pub(crate) fn space_continue_hero(
 	space: &SpaceRef,
 	progress: &SpaceProgress,
 	open_deadlines: &[&Deadline],
+	now_ms: i64,
 ) -> Option<ContinueHero> {
 	if let Some(lesson) = progress.lessons.iter().find(|l| l.unfinished) {
 		return Some(ContinueHero {
@@ -165,7 +168,9 @@ pub(crate) fn space_continue_hero(
 			target: ContinueTarget::PathTopic { space_id: space.id.clone(), topic_id: topic.id.to_string() },
 		});
 	}
-	if let Some(dl) = open_deadlines.first().copied() {
+	let mut open = open_deadlines.iter().copied();
+	let to_come = open.clone().find(|dl| !due_passed(dl.due_ms, now_ms));
+	if let Some(dl) = to_come.or_else(|| open.find(|dl| has_problems(&dl.kind))) {
 		return Some(ContinueHero {
 			button_label: "Study",
 			title: dl.name.clone(),
@@ -209,6 +214,8 @@ pub(crate) fn made_rows(spaces: &[SpaceRef], progress_by_space: &HashMap<SharedS
 			let meta: SharedString = match mock.state {
 				MockState::Graded => format!("{} of {} right", mock.solved, mock.total).into(),
 				MockState::Running | MockState::Paused => "In progress".into(),
+				MockState::Grading if mock.failed => "Couldn't grade".into(),
+				MockState::Writing if mock.failed => "Couldn't write".into(),
 				MockState::Grading => "Grading".into(),
 				MockState::Writing => "Writing".into(),
 				MockState::Ready => "Ready".into(),
@@ -220,7 +227,8 @@ pub(crate) fn made_rows(spaces: &[SpaceRef], progress_by_space: &HashMap<SharedS
 				kind: MadeKind::Mock { space_id: space.id.clone(), mock_id: mock.id.clone() },
 			});
 		}
-		let notes_word = if prog.notes_is_obsidian { "Obsidian" } else { "Notes" };
+		// The row's name already ends in "notes", so only a page in Obsidian says more.
+		let notes_word = if prog.notes_is_obsidian { "Obsidian" } else { "" };
 		for note in &prog.notes {
 			let title: SharedString = if note.name.to_lowercase().ends_with("notes") {
 				note.name.clone()
@@ -282,7 +290,7 @@ fn build_featured_deadline(
 	prog: Option<&DeadlineProgress>,
 	now_ms: i64,
 ) -> FeaturedDeadline {
-	let late = dl.due_ms.is_some_and(|ms| ms <= now_ms);
+	let late = due_passed(dl.due_ms, now_ms);
 	let (count_num, count_unit) = match dl.due_ms {
 		Some(due) => {
 			let detail = time_left::long(due, now_ms);
@@ -343,7 +351,7 @@ pub(crate) fn urgent_deadline_badge(open_deadlines: &[&Deadline], now_ms: i64) -
 	for dl in open_deadlines {
 		let Some(due) = dl.due_ms else { continue };
 		let days = calendar_days(now_ms, due);
-		if days < 0 {
+		if due_passed(dl.due_ms, now_ms) {
 			has_late = true;
 		} else if days <= 7 {
 			soonest_upcoming = Some(soonest_upcoming.map_or(days, |best| best.min(days)));
@@ -489,7 +497,7 @@ mod tests {
 
 	use super::*;
 	use crate::records::files::parse_space_file;
-	use crate::records::progress::MadeMock;
+	use crate::records::progress::{MadeMock, WorkItem};
 	use crate::records::space_study::NotePage;
 
 	fn space_ref(id: &str, name: &str, color_index: usize) -> SpaceRef {
@@ -522,7 +530,7 @@ mod tests {
 				file("f_syl", "Syllabus.pdf", "2026-11-02T10:00:00.000Z", false),
 				file("f_new", "Bayes summary.pdf", "2026-12-01T10:00:00.000Z", true),
 			],
-			made_mocks: vec![MadeMock { id: "m1".into(), deadline_id: Some("dl_mid".into()), n: 1, title: "Midterm 2 mock 1".into(), solved: 6, total: 8, state: MockState::Graded }],
+			made_mocks: vec![MadeMock { id: "m1".into(), deadline_id: Some("dl_mid".into()), n: 1, title: "Midterm 2 mock 1".into(), solved: 6, total: 8, state: MockState::Graded, failed: false }],
 			notes: vec![NotePage { name: "Bayes' rule".into(), path: Some("Prob/Bayes.md".into()) }],
 			notes_is_obsidian: true,
 			..SpaceProgress::default()
@@ -545,7 +553,7 @@ mod tests {
 				("Midterm 2 cheat sheet.pdf", ""),
 				("Midterm 2 mock 1", "6 of 8 right"),
 				("Bayes' rule notes", "Obsidian"),
-				("Preterite verbs notes", "Notes")
+				("Preterite verbs notes", "")
 			]
 		);
 		assert_eq!(all[0].kind, MadeKind::File { file_id: "f_new".into() });
@@ -553,6 +561,16 @@ mod tests {
 		let listed = space_file_groups(&p1.space_files, "", &HashSet::new());
 		let names: Vec<&str> = listed.groups.iter().flat_map(|g| &g.files).chain(&listed.root_files).map(|f| f.name.as_ref()).collect();
 		assert_eq!(names, ["Syllabus.pdf"]);
+	}
+
+	#[test]
+	fn a_mock_the_teacher_could_not_write_or_grade_says_so() {
+		let mock = |id: &str, state: &str| json!({ "id": id, "n": 1, "state": state, "working": false, "error": "Usage limit reached", "format": { "questions": 5 } });
+		let made_mocks = MadeMock::from_summaries(&[mock("m1", "writing"), mock("m2", "grading")], &HashMap::new(), "Probability");
+		let progress = SpaceProgress { made_mocks, ..SpaceProgress::default() };
+		let rows = made_rows(&[space_ref("spc_1", "Probability", 2)], &HashMap::from([(SharedString::from("spc_1"), &progress)]));
+		let words: Vec<&str> = rows.iter().map(|row| row.meta.as_ref()).collect();
+		assert_eq!(words, ["Couldn't write", "Couldn't grade"]);
 	}
 
 	#[test]
@@ -597,6 +615,34 @@ mod tests {
 		assert_eq!(urgent_deadline_badge(&[&far_dl], now), None);
 		assert_eq!(urgent_deadline_badge(&[&late_dl], now).as_deref(), Some("late"));
 		assert_eq!(urgent_deadline_badge(&[], now), None);
+	}
+
+	#[test]
+	fn the_badge_calls_a_deadline_late_from_its_moment_not_from_the_next_day() {
+		let now = parse_date("2026-12-05T14:00").unwrap();
+		let passed = sample_deadline("dl_quiz", "spc_1", "Quiz 3", "2026-12-05T09:00");
+		let tonight = sample_deadline("dl_hw", "spc_1", "Homework 5", "2026-12-05T18:00");
+		let ahead = sample_deadline("dl_mid", "spc_1", "Midterm 2", "2026-12-08T12:00");
+		assert_eq!(urgent_deadline_badge(&[&passed, &ahead], now).as_deref(), Some("3d"));
+		assert_eq!(urgent_deadline_badge(&[&passed], now).as_deref(), Some("late"));
+		assert_eq!(urgent_deadline_badge(&[&passed, &tonight], now).as_deref(), Some("today"));
+	}
+
+	#[test]
+	fn the_lesson_tile_never_offers_a_passed_deadline_the_teacher_would_refuse() {
+		let now = parse_date("2026-12-05T14:00").unwrap();
+		let space = space_ref("spc_1", "Probability", 2);
+		let quiz = sample_deadline("dl_quiz", "spc_1", "Quiz 3", "2026-12-04T09:00");
+		let homework = Deadline { kind: "homework".into(), ..sample_deadline("dl_hw", "spc_1", "Homework 5", "2026-12-04T23:59") };
+		let exam = sample_deadline("dl_mid", "spc_1", "Midterm 2", "2026-12-08T12:00");
+		let progress = SpaceProgress {
+			work_on_next: vec![WorkItem { topic_id: "t1".into(), name: "Bayes' rule".into(), status: TopicStatus::Weak, rate: Some(0.25), right: 1, hinted: 0, answered: 4 }],
+			..SpaceProgress::default()
+		};
+		let title = |open: &[&Deadline]| space_continue_hero(&space, &progress, open, now).map(|hero| hero.title);
+		assert_eq!(title(&[&quiz, &homework, &exam]).as_deref(), Some("Midterm 2"));
+		assert_eq!(title(&[&quiz, &homework]).as_deref(), Some("Homework 5"), "passed homework is still worked on");
+		assert_eq!(title(&[&quiz]).as_deref(), Some("Bayes' rule"));
 	}
 
 	#[test]

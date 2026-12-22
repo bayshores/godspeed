@@ -125,6 +125,9 @@ struct State {
 	ended_by_tool: bool,
 	/// The session compacted its own history; the lesson rolls over at its next turn.
 	compacted: bool,
+	/// The turn was left before the agent said its native turn was over, so that end may still
+	/// come on the session.
+	left_unfinished: bool,
 	/// Child of `self.abort` (and of the active drain's abort), cancelled when a drain or turn ends
 	/// so waiting permission asks always unwind cleanly.
 	approval_abort: Abort,
@@ -239,6 +242,12 @@ impl SessionTurn {
 		self.state.lock().compacted
 	}
 
+	/// Whether the turn was left before the agent said it was over. The late end would end the next
+	/// turn on the same session, so the session cannot go on.
+	pub fn left_unfinished(&self) -> bool {
+		self.state.lock().left_unfinished
+	}
+
 	/// Whether the session this turn ended on accepted its input (`send` succeeded).
 	pub fn received_input(&self) -> bool {
 		self.state.lock().received
@@ -342,19 +351,39 @@ impl SessionTurn {
 		}
 	}
 
+	/// Opens a session, or None when Stop comes first, so a slow start never holds the chat.
+	async fn open_unless_stopped(&self, opening: Opening) -> Option<Result<Opened, String>> {
+		tokio::select! {
+			biased;
+			() = self.abort.aborted() => None,
+			opened = (self.open)(opening) => Some(opened),
+		}
+	}
+
 	/// Runs the turn to its end. Err only when no session could be opened.
 	pub async fn run(self: &Arc<Self>) -> Result<(), String> {
 		self.state.lock().running = true;
-		let mut opened = match (self.open)(Opening::GoOn).await {
-			Ok(opened) => opened,
-			Err(err) => {
-				self.state.lock().running = false;
-				self.model_calls.send_modify(|n| *n += 1);
-				return Err(err);
-			}
+		let ran = match self.open_unless_stopped(Opening::GoOn).await {
+			Some(Ok(opened)) => Ok(self.converse(opened).await),
+			Some(Err(err)) => Err(err),
+			None => Ok(End::Interrupted),
 		};
+		let ran = ran.map(|end| {
+			if let End::Failed(why) = &end {
+				self.state.lock().end_error = Some(why.clone());
+			}
+			self.state.lock().approval_abort.abort();
+			self.build(|b, emit| b.finish(&end, emit));
+		});
+		self.state.lock().running = false;
+		self.model_calls.send_modify(|n| *n += 1);
+		ran
+	}
+
+	/// The turn's native turns on `opened`, and on a new session when that one was lost.
+	async fn converse(self: &Arc<Self>, mut opened: Opened) -> End {
 		let mut retried = false;
-		let end = loop {
+		loop {
 			{
 				let mut state = self.state.lock();
 				state.session = Some(opened.session.clone());
@@ -378,12 +407,13 @@ impl SessionTurn {
 					state.session = None;
 					state.received = false;
 				}
-				match (self.open)(Opening::New).await {
-					Ok(fresh) => {
+				match self.open_unless_stopped(Opening::New).await {
+					Some(Ok(fresh)) => {
 						opened = fresh;
 						continue;
 					}
-					Err(err) => break End::Failed(err),
+					Some(Err(err)) => return End::Failed(err),
+					None => return End::Interrupted,
 				}
 			}
 			let held = {
@@ -391,7 +421,7 @@ impl SessionTurn {
 				if end == End::Completed && !state.ended_by_tool && !self.abort.is_aborted() { std::mem::take(&mut state.held) } else { Vec::new() }
 			};
 			if held.is_empty() {
-				break end;
+				return end;
 			}
 			opened.input = input_of(&held, None);
 			self.build(|b, emit| {
@@ -400,15 +430,7 @@ impl SessionTurn {
 					b.steer(message);
 				}
 			});
-		};
-		if let End::Failed(why) = &end {
-			self.state.lock().end_error = Some(why.clone());
 		}
-		self.state.lock().approval_abort.abort();
-		self.build(|b, emit| b.finish(&end, emit));
-		self.state.lock().running = false;
-		self.model_calls.send_modify(|n| *n += 1);
-		Ok(())
 	}
 
 	/// One native turn on `session`, to its end.
@@ -468,6 +490,7 @@ impl SessionTurn {
 		self.state.lock().approval_abort = approval_abort.clone();
 		let end = match self.wait_first_event(session).await {
 			None => {
+				self.state.lock().left_unfinished = true;
 				let session = session.clone();
 				tasks::detach("lesson turn", async move {
 					if let Err(err) = session.interrupt().await {

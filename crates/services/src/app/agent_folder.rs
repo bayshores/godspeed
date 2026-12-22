@@ -137,7 +137,7 @@ fn is_set_up(folder: &str) -> bool {
 	Path::new(folder).join(SETUP_STEPS).exists()
 }
 
-/// The folder in use, when it is set up, for the menu's Open godspeed Folder.
+/// The folder in use, when it is set up, for the menu's Open godspeed folder.
 pub fn set_up_folder(app: &App) -> Option<String> {
 	let folder = agent_folder(app);
 	is_set_up(&folder).then_some(folder)

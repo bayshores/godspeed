@@ -63,8 +63,12 @@ impl Run {
 	}
 }
 
-/// Tells the window where the update is.
-fn tell(app: &App, update: Json) {
+/// Tells the window where `agent`'s update is. It names the agent, since the learner may pick another
+/// one while this one updates.
+fn tell(app: &App, agent: FolderAgent, mut update: Json) {
+	if let Some(fields) = update.as_obj_mut() {
+		fields.insert("agent", agent.name());
+	}
 	app.events.emit(EventKind::AgentUpdate, update);
 }
 
@@ -104,7 +108,7 @@ pub async fn start_update(app: &Arc<App>) -> Result<Json, String> {
 	let run = Run { agent, id, stage, line: None, command };
 	let started = run.view();
 	*app.agents.update.run.lock() = Some(run);
-	tell(app, started.clone());
+	tell(app, agent, started.clone());
 	if let Some((mut lines, ended)) = running {
 		let weak = Arc::downgrade(app);
 		tasks::detach("agent update", async move {
@@ -117,7 +121,7 @@ pub async fn start_update(app: &Arc<App>) -> Result<Json, String> {
 					run.line = Some(line);
 					run.view()
 				};
-				tell(&app, told);
+				tell(&app, agent, told);
 			}
 			let result = ended.await.unwrap_or_else(|_| Err("the update stopped".to_owned()));
 			let Some(app) = weak.upgrade() else { return };
@@ -139,7 +143,7 @@ pub async fn start_update(app: &Arc<App>) -> Result<Json, String> {
 					}
 				}
 			};
-			tell(&app, told);
+			tell(&app, agent, told);
 			if done {
 				check_health(&app);
 			}

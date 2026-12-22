@@ -47,6 +47,9 @@ struct AgySession {
 
 #[derive(Default)]
 struct Turn {
+	/// True between a prompt and its answer. What the agent sends outside a turn, such as its
+	/// context usage as the session opens, is no part of a reply.
+	running: bool,
 	/// True once `SessionEvent::TurnStarted` has been emitted lazily for the current turn.
 	started: bool,
 	/// Buffered text of the active message block, flushed via `SessionEvent::TextDone`.
@@ -316,7 +319,7 @@ impl AgySessionLink {
 			}
 		}
 
-		*session.turn.lock() = Turn::default();
+		*session.turn.lock() = Turn { running: true, ..Turn::default() };
 
 		// Do NOT emit `TurnStarted` synchronously here: `SessionTurn::wait_first_event` relies on
 		// the first event arriving from the agent to detect a hung process or MCP handshake.
@@ -328,6 +331,7 @@ impl AgySessionLink {
 			if session.stopped.load(Ordering::Acquire) {
 				return;
 			}
+			turn.running = false;
 			session.ensure_started(&mut turn);
 			session.flush_text(&mut turn);
 			let end = match response {
@@ -458,6 +462,14 @@ impl State {
 		let mut cancel_after = false;
 		{
 			let mut turn = session.turn.lock();
+			if !turn.running {
+				return;
+			}
+			// Usage and updates godspeed does not read are no sign that the reply began. Usage is a
+			// running total, so what is passed over here comes with the next one.
+			if !turn.started && matches!(update, Update::Usage(_) | Update::Other) {
+				return;
+			}
 			session.ensure_started(&mut turn);
 			match update {
 				Update::TextChunk { message_id, text } => {

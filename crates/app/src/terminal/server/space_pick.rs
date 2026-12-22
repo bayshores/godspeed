@@ -111,10 +111,10 @@ impl Terminal {
 		self.say(&format!("{}\n{PROMPT}", lines.join("\n"))).await
 	}
 
-	/// Whether the window deleted the chat that did not move.
-	async fn is_gone(&self, chat_id: String) -> Result<bool, String> {
+	/// Whether the window deleted chat `chat_id`. Its record is not read: a damaged one is still there.
+	pub(super) async fn is_gone(&self, chat_id: String) -> Result<bool, String> {
 		let app = self.app.clone();
-		blocking("terminal command chat", move || app.stores.chats.get_chat(&chat_id).is_none()).await
+		blocking("terminal command chat", move || app.stores.chats.chat_version(&chat_id).is_none()).await
 	}
 
 	/// Goes on with `chat`, moved into `space` as the window's Move to a space moves one.

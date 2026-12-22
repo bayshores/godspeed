@@ -4,15 +4,20 @@
 //!
 //! Lock discipline: `ActiveTurns::inner` is a pure leaf lock (never held across disk I/O,
 //! `LockKey::Chat`, `Wake`, `Approvals`, or event emission). Finish paths hold `LockKey::Chat`
-//! while applying any parked dismissal and removing the active entry, eliminating the race window
-//! between dismissal parking and turn settlement.
+//! while applying any parked dismissal, saving the learner's lines the turn left out and removing
+//! the active entry, eliminating the race window between dismissal parking and turn settlement.
+//! Quitting saves those lines the same way, under the same lock.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
+use gs_base::clock;
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_core::messages::input_events::{DismissInput, dismiss_appends};
+use gs_core::messages::native_messages::dangling_question_of;
 use gs_core::session::turn_cause::TurnCause;
 use gs_engine::turn::session_turn::SessionTurn;
 use gs_engine::turn::ui_stream::TurnHandle;
@@ -23,14 +28,38 @@ use tokio::sync::Notify;
 use super::turn_work::{self, TurnWork};
 use super::{approvals, test_watch};
 use crate::App;
+use crate::jobs::{close_to_steers, park_steers};
 
 /// All in-flight turn state inside `TurnsState`.
 #[derive(Default)]
 pub(crate) struct ActiveTurns {
 	inner: Mutex<Inner>,
-	/// Notified when a turn attaches its handle or ends so `attach_turn` looks again.
-	attachable: Notify,
+	/// Notified when a turn attaches its handle or ends, or an input is no longer on its way, so
+	/// `attach_turn` and `ArrivingInput::after_stopped` look again.
+	changed: Notify,
 }
+
+impl ActiveTurns {
+	/// Waits until `look` finds something, looking again at each change.
+	async fn until<T>(&self, look: impl Fn(&Inner) -> Option<T>) -> T {
+		loop {
+			let changed = self.changed.notified();
+			tokio::pin!(changed);
+			changed.as_mut().enable();
+			let found = look(&self.inner.lock());
+			if let Some(found) = found {
+				return found;
+			}
+			changed.await;
+		}
+	}
+}
+
+/// The longest an input waits for a stopped turn to end before it is refused as a busy chat's.
+const STOPPED_END_MS: i64 = 10_000;
+
+/// The longest quitting waits for the locks of the chats whose lines it saves, all of them together.
+const QUIT_WAIT: Duration = Duration::from_millis(500);
 
 /// How many settled chat snapshots `ActiveTurns` keeps in memory for late readers.
 const MAX_SETTLED_SNAPSHOTS: usize = 16;
@@ -38,6 +67,8 @@ const MAX_SETTLED_SNAPSHOTS: usize = 16;
 #[derive(Default)]
 struct Inner {
 	turns: HashMap<String, ActiveTurn>,
+	/// The chat of each input on its way to a turn, and whether Stop was pressed meanwhile.
+	arriving: Vec<(String, Arc<AtomicBool>)>,
 	/// The kept notice of a chat whose last turn failed to settle.
 	failures: HashMap<String, String>,
 	/// How many turns each chat began since the app started.
@@ -51,6 +82,7 @@ struct ActiveTurn {
 	/// Its place among the chat's turns since the app started, as its events tell it.
 	number: u64,
 	phase: TurnPhase,
+	/// Stopped or ending: it takes no more approvals or steers.
 	aborted: bool,
 	work: TurnWork,
 	parked_dismissal: Option<DismissInput>,
@@ -75,16 +107,21 @@ pub struct StartingTurn {
 
 impl StartingTurn {
 	/// Transitions the active turn from `Starting` to `Running` with its `TurnHandle` and wakes
-	/// any waiting `attach_turn` callers. Keeps the guard armed until `mark_started`.
+	/// any waiting `attach_turn` callers. Keeps the guard armed until `mark_started`. A turn stopped
+	/// while its handle was being built stops here.
 	pub(crate) fn attach_handle(&self, handle: TurnHandle, steerable: bool) {
 		let Some(app) = &self.app else { return };
-		{
+		let stopped = {
 			let mut inner = app.turns.active.inner.lock();
-			if let Some(turn) = inner.turns.get_mut(&self.chat_id) {
-				turn.phase = TurnPhase::Running { handle, steerable };
-			}
+			inner.turns.get_mut(&self.chat_id).is_some_and(|turn| {
+				turn.phase = TurnPhase::Running { handle: handle.clone(), steerable };
+				turn.aborted
+			})
+		};
+		if stopped {
+			handle.abort();
 		}
-		app.turns.active.attachable.notify_waiters();
+		app.turns.active.changed.notify_waiters();
 	}
 
 	/// Disarms the guard once the running turn has started and settlement owns finishing it.
@@ -98,6 +135,51 @@ impl Drop for StartingTurn {
 		if let Some(app) = self.app.take() {
 			finish_turn_logged(&app, &self.chat_id, None);
 		}
+	}
+}
+
+/// An input on its way to a turn (its files are being stored, its chat shortened), so a Stop
+/// pressed before the turn begins still reaches it.
+pub(super) struct ArrivingInput {
+	app: Arc<App>,
+	chat_id: String,
+	stopped: Arc<AtomicBool>,
+}
+
+impl ArrivingInput {
+	pub(super) fn new(app: &Arc<App>, chat_id: &str) -> Self {
+		let stopped = Arc::<AtomicBool>::default();
+		app.turns.active.inner.lock().arriving.push((chat_id.to_owned(), stopped.clone()));
+		Self { app: app.clone(), chat_id: chat_id.to_owned(), stopped }
+	}
+
+	/// Waits for the chat's stopped turn to end, so words sent right after Stop are not refused for
+	/// it. An earlier input stopped on its way is waited for too, since its turn begins stopped.
+	pub(super) async fn after_stopped(&self) {
+		let ended = self.app.turns.active.until(|inner| {
+			let mut earlier = inner.arriving.iter().take_while(|(_, stopped)| !Arc::ptr_eq(stopped, &self.stopped));
+			let stopping = earlier.any(|(id, stopped)| *id == self.chat_id && stopped.load(Ordering::SeqCst)) || inner.turns.get(&self.chat_id).is_some_and(|turn| turn.aborted);
+			(!stopping).then_some(())
+		});
+		if clock::within(STOPPED_END_MS, ended).await.is_none() {
+			eprintln!("[chat {}] its stopped turn has not ended after {STOPPED_END_MS} ms", self.chat_id);
+		}
+	}
+
+	/// The input's turn began: a Stop pressed before that stops the turn now, and a later one finds
+	/// the turn itself.
+	pub(super) fn turn_began(self) {
+		if self.stopped.load(Ordering::SeqCst) {
+			abort_turn(&self.app, &self.chat_id);
+		}
+	}
+}
+
+impl Drop for ArrivingInput {
+	fn drop(&mut self) {
+		let active = &self.app.turns.active;
+		active.inner.lock().arriving.retain(|(_, stopped)| !Arc::ptr_eq(stopped, &self.stopped));
+		active.changed.notify_waiters();
 	}
 }
 
@@ -181,25 +263,73 @@ fn write_dismissal(app: &App, chat_id: &str, input: &DismissInput) -> Result<boo
 	Ok(true)
 }
 
+/// Saves the learner's `lines` that the ended turn left out of the record, while the caller holds
+/// `LockKey::Chat(chat_id)`, so they show in the chat and the next turn reads them. Returns
+/// `Ok(true)` when any was saved.
+fn write_left_steers(app: &App, chat_id: &str, lines: &[Json]) -> Result<bool, String> {
+	let record = app.stores.chats.get_chat(chat_id).ok_or("the chat could not be read")?;
+	let mut messages: Vec<Json> = record["messages"].as_arr().cloned().unwrap_or_default();
+	let mut left: Vec<Json> = lines.iter().filter(|line| !messages.iter().any(|m| m["id"] == line["id"])).cloned().collect();
+	if left.is_empty() {
+		return Ok(false);
+	}
+	// A plain message would close the question the reply ended with, so these go beside it.
+	if dangling_question_of(&messages).is_some() {
+		for line in left.iter_mut().filter_map(Json::as_obj_mut) {
+			line.insert("side", true);
+		}
+	}
+	messages.extend(left);
+	app.stores.chats.save_messages(chat_id, &messages)?;
+	Ok(true)
+}
+
+/// Closes the chat's turn to steers and saves the learner's lines it left out, while the caller
+/// holds `LockKey::Chat(chat_id)`. None when no turn is active, else whether a line was saved.
+fn close_and_save_steers(app: &App, chat_id: &str) -> Option<bool> {
+	let lines = close_to_steers(app, chat_id)?;
+	if lines.is_empty() {
+		return Some(false);
+	}
+	Some(write_left_steers(app, chat_id, &lines).unwrap_or_else(|err| {
+		eprintln!("[chat {chat_id}] the learner's lines were not saved and wait for the next turn: {err}");
+		park_steers(app, chat_id, lines);
+		false
+	}))
+}
+
+/// As the app quits: saves the learner's lines that running turns have not saved yet, since those
+/// turns may never end. It waits for no agent, and for busy chats no longer than `QUIT_WAIT`, so
+/// quitting never hangs.
+pub fn save_steers_before_quit(app: &App) {
+	let deadline = Instant::now() + QUIT_WAIT;
+	for chat_id in running_chat_ids(app) {
+		let Some(_chat_guard) = app.locks.try_lock_until(LockKey::Chat(&chat_id), deadline) else {
+			eprintln!("[chat {chat_id}] still busy as the app quits, so a line sent during its reply may not be saved");
+			continue;
+		};
+		close_and_save_steers(app, &chat_id);
+	}
+}
+
 fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_dismissal_error: bool) -> Result<(), String> {
-	let mut wrote_dismissal = false;
+	let mut record_changed = false;
 	let (settled, cancelled) = {
 		let _chat_guard = app.locks.lock(LockKey::Chat(chat_id));
 		let parked = app.turns.active.inner.lock().turns.get_mut(chat_id).and_then(|turn| turn.parked_dismissal.take());
 		if let Some(input) = parked {
 			match write_dismissal(app, chat_id, &input) {
-				Ok(wrote) => wrote_dismissal = wrote,
+				Ok(wrote) => record_changed = wrote,
 				Err(err) if propagate_dismissal_error => return Err(err),
 				Err(err) => eprintln!("[chat {chat_id}] parked dismissal failed: {err}"),
 			}
 		}
-		// Mark aborted and extract turn-owned approvals while still holding `LockKey::Chat` and
+		// Close the turn and extract turn-owned approvals while still holding `LockKey::Chat` and
 		// before removing `chat_id` from `inner.turns`, so no newly starting turn's approvals can
 		// ever be cancelled by this turn's teardown.
-		let had_turn = app.turns.active.inner.lock().turns.get_mut(chat_id).is_some_and(|turn| {
-			turn.aborted = true;
-			true
-		});
+		let saved_lines = close_and_save_steers(app, chat_id);
+		let had_turn = saved_lines.is_some();
+		record_changed |= saved_lines.unwrap_or(false);
 		let cancelled = had_turn.then(|| approvals::take_turn(app, chat_id));
 		// Read under the chat's lock, so no later input, replan, or insert is in the snapshot.
 		let snapshot = if had_turn { app.stores.chats.get_chat(chat_id).map(Arc::new) } else { None };
@@ -220,7 +350,7 @@ fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_
 		});
 		(settled, cancelled)
 	};
-	if wrote_dismissal {
+	if record_changed {
 		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 	}
 	if let Some(cancelled) = cancelled {
@@ -229,14 +359,15 @@ fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_
 	// Before the turn is told as settled: a /test typed on that word finds the folder let go.
 	test_watch::turn_ended(app, chat_id);
 	if let Some(settled) = settled {
-		app.turns.active.attachable.notify_waiters();
+		app.turns.active.changed.notify_waiters();
 		app.events.emit(EventKind::TurnSettled, settled.payload(chat_id));
 		turn_work::notify_turn_changed(app, chat_id);
 	}
 	Ok(())
 }
 
-/// Atomically applies any parked problem dismissal and finishes the active turn. If saving the
+/// Atomically applies any parked problem dismissal, saves the learner's lines the turn left out
+/// and finishes the active turn. If saving the
 /// parked dismissal fails, the active turn remains registered (with the failed dismissal cleared)
 /// and `Err` is returned so the caller's failure path can record the error before `TurnSettled`.
 pub(crate) fn finish_turn(app: &App, chat_id: &str) -> Result<(), String> {
@@ -291,13 +422,22 @@ pub fn running_turn(app: &App, chat_id: &str) -> Option<TurnHandle> {
 	}
 }
 
-/// The live agent of the chat's running turn when steers and job deliveries may ride it.
+/// The live agent of the chat's running turn when steers and job deliveries may ride it. None once
+/// the turn was stopped or is ending: it takes nothing more.
 pub(crate) fn live_agent(app: &App, chat_id: &str) -> Option<Arc<SessionTurn>> {
 	let inner = app.turns.active.inner.lock();
-	match &inner.turns.get(chat_id)?.phase {
+	match &inner.turns.get(chat_id).filter(|turn| !turn.aborted)?.phase {
 		TurnPhase::Running { handle, steerable: true } => Some(handle.turn().clone()),
 		TurnPhase::Starting | TurnPhase::Running { steerable: false, .. } => None,
 	}
+}
+
+/// Closes the chat's turn to steers and approvals as it ends. False when no turn is active.
+pub(crate) fn close_turn(app: &App, chat_id: &str) -> bool {
+	app.turns.active.inner.lock().turns.get_mut(chat_id).is_some_and(|turn| {
+		turn.aborted = true;
+		true
+	})
 }
 
 /// True while a turn is active for `chat_id` and has not been stopped.
@@ -310,36 +450,38 @@ pub(crate) fn accepts_turn_approvals(app: &App, chat_id: &str) -> bool {
 /// is still being built (its agent, its job deliveries) is waited for, so a view that reacts to
 /// "turn-started" gets the live turn, not the settled terminal.
 pub async fn attach_turn(app: &App, chat_id: &str, turn: Option<u64>) -> Option<(u64, TurnHandle)> {
-	loop {
-		let changed = app.turns.active.attachable.notified();
-		tokio::pin!(changed);
-		changed.as_mut().enable();
-		let ready = {
-			let inner = app.turns.active.inner.lock();
-			match inner.turns.get(chat_id).filter(|running| turn.is_none_or(|turn| turn == running.number)) {
-				Some(ActiveTurn { number, phase: TurnPhase::Running { handle, .. }, .. }) => Some(Some((*number, handle.clone()))),
-				Some(ActiveTurn { phase: TurnPhase::Starting, .. }) => None,
-				None => Some(None),
-			}
-		};
-		if let Some(handle) = ready {
-			return handle;
-		}
-		changed.await;
-	}
+	let ready = |inner: &Inner| match inner.turns.get(chat_id).filter(|running| turn.is_none_or(|turn| turn == running.number)) {
+		Some(ActiveTurn { number, phase: TurnPhase::Running { handle, .. }, .. }) => Some(Some((*number, handle.clone()))),
+		Some(ActiveTurn { phase: TurnPhase::Starting, .. }) => None,
+		None => Some(None),
+	};
+	app.turns.active.until(ready).await
 }
 
-/// The remote kill. False ("not_running") when no turn handle runs: nothing to abort.
+/// The remote kill. A turn whose handle is still being built stops as the handle attaches, and an
+/// input still on its way stops as its turn begins, also one that waits for a stopped turn to end.
+/// False when the chat has none of these: nothing to abort.
 pub fn abort_turn(app: &App, chat_id: &str) -> bool {
 	let handle = {
 		let mut inner = app.turns.active.inner.lock();
-		let Some(turn) = inner.turns.get_mut(chat_id) else { return false };
-		let TurnPhase::Running { handle, .. } = &turn.phase else { return false };
+		let mut stopped = false;
+		if inner.turns.get(chat_id).is_none_or(|turn| turn.aborted) {
+			for (_, stop) in inner.arriving.iter().filter(|(id, _)| id == chat_id) {
+				stop.store(true, Ordering::SeqCst);
+				stopped = true;
+			}
+		}
+		let Some(turn) = inner.turns.get_mut(chat_id) else { return stopped };
 		turn.aborted = true;
-		handle.clone()
+		match &turn.phase {
+			TurnPhase::Running { handle, .. } => Some(handle.clone()),
+			TurnPhase::Starting => None,
+		}
 	};
 	approvals::cancel_turn(app, chat_id);
-	handle.abort();
+	if let Some(handle) = handle {
+		handle.abort();
+	}
 	true
 }
 
@@ -373,13 +515,20 @@ pub(super) fn with_newest_work<R>(app: &App, f: impl FnOnce(&str, &TurnWork) -> 
 
 #[cfg(test)]
 mod tests {
+	use gs_core::messages::input_events::{ChatInput, TurnInput};
+	use gs_core::messages::native_messages::new_user_steer;
 	use gs_engine::turn::session_turn::SessionTurnSpec;
 	use gs_engine::turn::tool_host::ToolHost;
 	use gs_engine::turn::ui_stream::{TurnSpec, run_pi_turn};
 	use gs_runtime::Ask;
+	use gs_runtime::fake::FakeAgent;
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::jobs::steer_live_chat;
+	use crate::turns::chat_handler::{TurnStartOutcome, handle_chat_input};
+	use crate::turns::learner_sent::SentFrom;
+	use crate::turns::stand_in::{Lesson, bash, lesson, lesson_in, text, tool};
 
 	fn dummy_handle() -> TurnHandle {
 		let turn = SessionTurn::new(SessionTurnSpec {
@@ -496,7 +645,6 @@ mod tests {
 		assert_eq!(turn_failure(&app, "chat_a"), None, "an accepted begin clears the old notice");
 		assert!(begin_turn(&app, "chat_a", TurnCause::Message).is_none(), "one turn per chat");
 		assert!(is_turn_running(&app, "chat_a"));
-		assert!(!abort_turn(&app, "chat_a"), "Starting phase has no handle to abort yet");
 
 		guard.mark_started();
 		finish_turn(&app, "chat_a").unwrap();
@@ -645,6 +793,188 @@ mod tests {
 		assert!(approvals::answer_approval(&app, "chat_1", &job_id, true, None, None));
 		assert!(job_ask.await.allow);
 		drop(guard);
+	}
+
+	#[tokio::test]
+	async fn a_turn_stopped_before_its_handle_attaches_never_asks_the_agent() {
+		let app = test_app(&scratch_dir("active-turns-abort-starting"));
+		assert!(!abort_turn(&app, "chat_1"), "an idle chat has nothing to stop");
+		let guard = begin_turn(&app, "chat_1", TurnCause::Message).unwrap();
+		assert!(abort_turn(&app, "chat_1"));
+		let handle = dummy_handle();
+		guard.attach_handle(handle.clone(), true);
+		// The stand-in's session cannot open, so only a stopped turn ends without that error.
+		assert_eq!(handle.turn().run().await, Ok(()), "the turn went to its agent after Stop");
+		assert!(live_agent(&app, "chat_1").is_none(), "a stopped turn takes no steers");
+		drop(guard);
+	}
+
+	#[test]
+	fn a_stop_reaches_only_the_input_on_its_way_when_it_was_pressed() {
+		let app = test_app(&scratch_dir("active-turns-abort-arriving"));
+		let arriving = ArrivingInput::new(&app, "chat_1");
+		assert!(!abort_turn(&app, "chat_2"), "another chat has no input on its way");
+		assert!(abort_turn(&app, "chat_1"));
+		let guard = begin_turn(&app, "chat_1", TurnCause::Message).unwrap();
+		arriving.turn_began();
+		assert!(!accepts_turn_approvals(&app, "chat_1"), "the turn is stopped as it begins");
+		drop(guard);
+		assert!(!abort_turn(&app, "chat_1"), "the input is no longer on its way");
+
+		let next = ArrivingInput::new(&app, "chat_1");
+		let guard = begin_turn(&app, "chat_1", TurnCause::Message).unwrap();
+		next.turn_began();
+		assert!(accepts_turn_approvals(&app, "chat_1"), "an earlier Stop leaves the next input alone");
+		drop(guard);
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_stop_pressed_while_the_message_is_still_being_taken_keeps_it_from_the_agent() {
+		let fx = lesson("active-turns-stop-sending", None, vec![vec![text("Sets are groups.")]]);
+		// The message is saved under the chat's lock, so holding it keeps the turn from beginning.
+		let held = fx.app.locks.lock(LockKey::Chat(&fx.chat_id));
+		let stop = async {
+			for _ in 0..500 {
+				if abort_turn(&fx.app, &fx.chat_id) {
+					drop(held);
+					return;
+				}
+				gs_base::clock::sleep(10).await;
+			}
+			panic!("the stop never found the message");
+		};
+		tokio::join!(fx.say("Teach me sets"), stop);
+		fx.settled().await;
+		assert_eq!(fx.sends(), Vec::<String>::new());
+		assert_eq!(fx.messages().iter().filter(|m| m["content"].as_str() == Some("Teach me sets")).count(), 1, "the message stays in the chat");
+	}
+
+	/// What waits for a stopped turn to end is let go as it ends, and waits for no other turn.
+	#[tokio::test]
+	async fn an_input_waits_for_a_stopped_turn_to_end_and_for_no_other() {
+		let app = test_app(&scratch_dir("active-turns-after-stopped"));
+		let arriving = ArrivingInput::new(&app, "chat_1");
+		let guard = begin_turn(&app, "chat_1", TurnCause::Message).unwrap();
+		let waits = async |input: &ArrivingInput| {
+			tokio::select! {
+				biased;
+				() = input.after_stopped() => false,
+				() = std::future::ready(()) => true,
+			}
+		};
+		assert!(!waits(&arriving).await, "a turn that goes on is not waited for");
+		assert!(abort_turn(&app, "chat_1"));
+		assert!(waits(&arriving).await, "the input did not wait for the stopped turn");
+		let end = async { drop(guard) };
+		tokio::join!(arriving.after_stopped(), end);
+		assert!(!is_turn_running(&app, "chat_1"));
+		assert!(!waits(&arriving).await);
+
+		// An input stopped on its way holds the next one until its turn began and ended.
+		assert!(abort_turn(&app, "chat_1"));
+		let next = ArrivingInput::new(&app, "chat_1");
+		assert!(waits(&next).await, "the next input overtook the stopped one");
+		drop(arriving);
+		assert!(!waits(&next).await);
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_message_sent_while_a_stopped_turn_ends_goes_through_and_a_second_stop_reaches_it() {
+		let fx = lesson("active-turns-send-after-stop", None, vec![vec![text("Sets are groups.")]]);
+		let guard = begin_turn(&fx.app, &fx.chat_id, TurnCause::Message).unwrap();
+		assert!(abort_turn(&fx.app, &fx.chat_id));
+		let stop_again = async {
+			while fx.app.turns.active.inner.lock().arriving.is_empty() {
+				tokio::task::yield_now().await;
+			}
+			assert!(abort_turn(&fx.app, &fx.chat_id));
+			drop(guard);
+		};
+		tokio::join!(fx.say("Teach me sets"), stop_again);
+		fx.settled().await;
+		assert_eq!(fx.sends(), Vec::<String>::new(), "the second Stop missed the message");
+		assert_eq!(fx.messages().iter().filter(|m| m["content"].as_str() == Some("Teach me sets")).count(), 1, "the message stays in the chat");
+	}
+
+	/// The saved line `steer_1`, sent while the reply waited on a permission question.
+	fn left_line(fx: &Lesson) -> Json {
+		let lines: Vec<Json> = fx.messages().into_iter().filter(|m| m["id"].as_str() == Some("steer_1")).collect();
+		assert_eq!(lines.len(), 1, "the line is saved once: {lines:?}");
+		assert_eq!(fx.app.jobs.wake.lock().user_steers_len(&fx.chat_id), 0, "a saved line is not handed to a turn again");
+		lines[0].clone()
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_line_sent_during_a_reply_that_ends_with_a_question_is_saved_beside_it_and_read_next() {
+		let ask = tool("ask_user_question", json!({ "question": "Which part of sets?" }));
+		let fx = lesson("active-turns-steer-question", None, vec![vec![bash(), ask], vec![text("Unions, then.")]]);
+		fx.say("Teach me sets").await;
+		let id = fx.approval().await;
+		assert!(steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("what does stride mean?", "steer_1"), SentFrom::Window));
+		assert!(approvals::answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
+		fx.settled().await;
+		assert_eq!(left_line(&fx)["side"], json!(true));
+		let open = dangling_question_of(&fx.messages()).expect("the question still waits");
+
+		let answer = ChatInput::Answer { tool_call_id: open.tool_call_id, answer: json!({ "kind": "ask", "answers": [{ "label": "Unions", "value": "Unions" }] }), attachments: None };
+		assert_eq!(handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(answer), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
+		fx.settled().await;
+		let sends = fx.sends();
+		assert_eq!(sends.len(), 2, "{sends:?}");
+		assert_eq!(sends[1].matches("what does stride mean?").count(), 1, "{}", sends[1]);
+		left_line(&fx);
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_line_sent_during_a_reply_that_is_stopped_is_saved_and_the_stopped_turn_takes_no_more() {
+		let fx = lesson("active-turns-steer-stop", None, vec![vec![bash(), text("after")]]);
+		fx.say("Teach me sets").await;
+		fx.approval().await;
+		assert!(steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("shorter please", "steer_1"), SentFrom::Window));
+		assert!(abort_turn(&fx.app, &fx.chat_id));
+		assert!(!steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("too late", "steer_2"), SentFrom::Window));
+		fx.settled().await;
+		assert!(left_line(&fx)["side"].is_null(), "no question waits, so it is a plain message");
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_line_sent_during_a_reply_is_saved_as_the_app_quits_and_once_when_the_reply_ends_after_all() {
+		let root = scratch_dir("active-turns-quit");
+		let folder = root.to_path_buf();
+		let fx = lesson_in(test_app(&folder), root, None, vec![vec![bash(), text("first")], vec![text("second")]], FakeAgent::runtime);
+		fx.say("Teach me sets").await;
+		let id = fx.approval().await;
+		assert!(steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("shorter please", "steer_1"), SentFrom::Window));
+		save_steers_before_quit(&fx.app);
+		assert!(is_turn_running(&fx.app, &fx.chat_id), "quitting does not wait for the agent");
+
+		let reopened = test_app(&folder).stores.chats.get_chat(&fx.chat_id).unwrap();
+		let saved = reopened["messages"].items().iter().filter(|m| m["id"].as_str() == Some("steer_1")).count();
+		assert_eq!(saved, 1, "the line is in the chat the next start reads");
+		assert!(!steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("too late", "steer_2"), SentFrom::Window));
+
+		// The teacher takes the line after its first words, so the turn's own messages hold it too.
+		assert!(approvals::answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
+		fx.settled().await;
+		assert_eq!(fx.replies(), ["first", "second"]);
+		left_line(&fx);
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn quitting_gives_up_on_a_chat_another_thread_holds_and_leaves_its_line_waiting() {
+		let fx = lesson("active-turns-quit-busy", None, vec![vec![bash(), text("after")]]);
+		fx.say("Teach me sets").await;
+		fx.approval().await;
+		assert!(steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("shorter please", "steer_1"), SentFrom::Window));
+		{
+			let _held = fx.app.locks.lock(LockKey::Chat(&fx.chat_id));
+			let quitting = fx.app.clone();
+			std::thread::spawn(move || save_steers_before_quit(&quitting)).join().unwrap();
+		}
+		assert_eq!(fx.app.jobs.wake.lock().user_steers_len(&fx.chat_id), 1, "the line still waits for the turn's end");
+		assert!(abort_turn(&fx.app, &fx.chat_id));
+		fx.settled().await;
+		left_line(&fx);
 	}
 
 	#[tokio::test]

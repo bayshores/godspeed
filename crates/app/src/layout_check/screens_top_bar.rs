@@ -378,7 +378,7 @@ fn folded_tab_part(name: &str, shown: &BoxMap) -> bool {
 }
 
 /// The two full spaces, where the sparse one lists only the chat `chat_only`.
-fn one_chat_in_sparse(_: Instant) -> Snapshot {
+pub(super) fn one_chat_in_sparse(_: Instant) -> Snapshot {
 	let mut data = two_full(clock::now_ms());
 	data.progress.insert(SPARSE.into(), Read::Ready(SpaceProgress::default()));
 	if let Read::Ready(chats) = &mut data.lessons {
@@ -409,7 +409,7 @@ fn a_tab_opens_a_space_that_lists_only_one_chat_into_that_chat() {
 }
 
 /// Deleting the only chat of a space leaves for the space's page, though the chat list read before
-/// the delete still holds the chat.
+/// the delete still holds the chat. Back skips the deleted chat, and Forward returns.
 #[test]
 fn deleting_the_only_chat_of_a_space_opens_its_page() {
 	let (mut cx, window, frame) = open(1440., one_chat_in_sparse, Place::Space { id: FULL.into(), page: SpacePage::Progress });
@@ -427,4 +427,9 @@ fn deleting_the_only_chat_of_a_space_opens_its_page() {
 	.unwrap();
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: SPARSE.into(), page: SpacePage::Progress }, "deleting the space's only chat did not open the space's page");
+	for (page, way) in [(FULL, "Back"), (SPARSE, "Forward")] {
+		cx.update(|cx| frame.update(cx, |frame, cx| if page == FULL { frame.back(cx) } else { frame.forward(cx) }));
+		settle(&mut cx, window);
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: page.into(), page: SpacePage::Progress }, "{way} did not skip the deleted chat");
+	}
 }

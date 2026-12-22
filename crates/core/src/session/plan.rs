@@ -14,7 +14,7 @@ use crate::messages::role::Role;
 use crate::session::plan_tree::ordered_plan_ids;
 
 /// The tools whose calls tag position.
-pub(crate) const TAGGING_TOOLS: [&str; 3] = ["quiz", "explain", "problem"];
+pub(crate) const TAGGING_TOOLS: [&str; 4] = ["quiz", "explain", "write_code", "problem"];
 
 /// The derived view the plan panel renders.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -97,6 +97,11 @@ pub fn step_position(statuses: &[&str]) -> usize {
 	statuses.iter().position(|s| *s == "current").map_or_else(|| statuses.iter().filter(|s| **s == "visited").count(), |i| i + 1)
 }
 
+/// The step whose topic the lesson's `stop` finished, unless the learner kept going in it.
+pub fn finished_step(stop: Option<&Json>) -> Option<&str> {
+	stop.filter(|stop| !stop["keptGoing"].truthy())?["nodeId"].as_str()
+}
+
 /// Derives `StepBar` from precomputed `PlanStatuses` without rescanning the transcript.
 pub(crate) fn step_bar_from_statuses(tree: &Json, derived: &PlanStatuses, finished: Option<&str>) -> StepBar {
 	let order = ordered_plan_ids(tree);
@@ -166,6 +171,14 @@ mod tests {
 		assert_eq!(derived_node_status(&s, "b"), "visited");
 		assert_eq!(derived_node_status(&s, "c"), "upcoming");
 		assert!(statuses_of(&tree, &[]).current.is_none());
+	}
+
+	#[test]
+	fn a_code_question_moves_the_plan_like_any_other() {
+		let tree = json!({ "nodes": [{ "id": "a" }, { "id": "b" }], "edges": [] });
+		let s = statuses_of(&tree, &[call("quiz", "a"), call("write_code", "b")]);
+		assert_eq!(derived_node_status(&s, "a"), "visited");
+		assert_eq!(derived_node_status(&s, "b"), "current");
 	}
 
 	fn plan_call(id: &str) -> Json {

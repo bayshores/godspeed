@@ -35,8 +35,8 @@ fn want(status: TopicStatus) -> u8 {
 	}
 }
 
-/// `{notes: [page]}`, the weakest topic first and then by name. A removed note has no page. None
-/// when the space does not exist.
+/// `{notes: [page]}`, the weakest topic first and then by name. A removed note, or one that is
+/// not in this vault, has no page. None when the space does not exist.
 pub fn space_vault_notes(app: &App, space_id: &str) -> Result<Option<Json>, String> {
 	let Some(topics) = space_topics(app, space_id)? else { return Ok(None) };
 	let record = app.stores.vault_notes.read();
@@ -47,6 +47,9 @@ pub fn space_vault_notes(app: &App, space_id: &str) -> Result<Option<Json>, Stri
 		.filter(|(_, note)| note["spaceId"].as_str() == Some(space_id))
 		.filter_map(|(topic_id, note)| {
 			let kind = kind_of(NoteState::parse(note["state"].str_or_empty())?)?;
+			if note["path"].is_null() && note["pending"].is_null() {
+				return None;
+			}
 			let topic = topics.iter().find(|t| t.id == *topic_id)?;
 			Some((want(topic.status), page(topic, note, kind, !note["pending"].is_null())))
 		})

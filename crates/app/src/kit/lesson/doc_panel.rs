@@ -206,6 +206,8 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 				.id(reg(&format!("doc-panel:page-{page_num}")))
 				.w_full()
 				.flex_none()
+				// A page still loading keeps its whole room, so the pages below stay where the view was sent.
+				.aspect_ratio(aspect.clamp(0.4, 2.5))
 				.p(px(16.))
 				.relative()
 				.child(glass::backdrop(tokens.glass.card))
@@ -219,7 +221,7 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 	let watch_page = page.clone();
 	let room = EndRoom { top: px(0.), bottom: px(16.) };
 	let region = v_flex()
-		.id(reg("scroll:doc-panel:pages"))
+		.id(reg_fills("scroll:doc-panel:pages", "a page still loading keeps its whole room"))
 		.w_full()
 		.flex_1()
 		.min_h_0()

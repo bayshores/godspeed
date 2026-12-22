@@ -29,6 +29,9 @@ const ROW_PY: f32 = 6.;
 const ROW_INNER_GAP: f32 = 10.;
 const MARK_W: f32 = 16.;
 const MARK_H: f32 = 24.;
+/// A row of one line: its mark with the room above and below.
+const LINE_ROW_H: f32 = 36.;
+const _: () = assert!(LINE_ROW_H == MARK_H + 2. * ROW_PY);
 const NUM_PT: f32 = 2.;
 const CHECK_SZ: f32 = 13.;
 const DOT_SZ: f32 = 8.;
@@ -305,8 +308,10 @@ fn plan_step_row(
 			None => step.title.to_string(),
 		};
 		return Key::new(ctl("lesson", &format!("plan-{idx}-jump")), KeyKind::Row)
+			.list_row()
 			.w_full()
 			.min_w_0()
+			.min_h(px(LINE_ROW_H))
 			.p(px(0.))
 			.tip(tip)
 			.leaving(leaving)

@@ -20,16 +20,12 @@ impl AskedStore {
 		AskedRecord::read(&self.file.read())
 	}
 
-	/// Changes the record under the file's lock. A save that fails is logged: what was asked only
-	/// stops the same ask from coming twice.
-	pub fn update(&self, change: impl FnOnce(&mut AskedRecord)) {
-		let saved = self.file.update(|saved| {
+	/// Changes the record under the file's lock.
+	pub fn update(&self, change: impl FnOnce(&mut AskedRecord)) -> Result<(), String> {
+		self.file.update(|saved| {
 			let mut record = AskedRecord::read(saved);
 			change(&mut record);
 			Ok((Some(record.to_json()), ()))
-		});
-		if let Err(err) = saved {
-			eprintln!("[store] could not save what was asked: {err}");
-		}
+		})
 	}
 }

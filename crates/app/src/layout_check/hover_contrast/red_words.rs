@@ -129,3 +129,25 @@ fn red_words_keep_their_floor_in_a_well_on_a_tile_and_on_a_mocks_page() {
 	screens_mock::prepare_failed_write(&mut cx, window, &frame);
 	check_red_words(&mut cx, window, &frame, PANEL_WORDS_FLOOR, &["txt:mock:server-error"]);
 }
+
+/// A late deadline's date beside a space's chat is red, not the space's own color, which in a green
+/// space would call it fine.
+#[test]
+fn a_late_deadlines_date_is_red_in_a_green_space() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::SavedLesson(CHAT_ID.into()));
+	lesson_views::load_arrival(&mut cx, &frame);
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("ow-right", "tab-deadlines"));
+	unhover(&mut cx, window);
+	const DATE: &str = "txt:progress:dl-date-dl_ps4";
+	let date = bounds_of(&mut cx, window, ElementId::Name(DATE.into()));
+	let picture = headless::picture(&mut cx, window, "late-date-in-a-green-space");
+	let (red, green) = cx.update(|cx| {
+		let tokens = &cx.look().tokens;
+		(headless::pixel_of(tokens.error_ink()), headless::pixel_of(tokens.spaces[GREEN_INDEX].spot))
+	});
+	let far_from = |ink| headless::differing(&picture, date, ink, 60);
+	assert!(far_from(red) < far_from(green), "the late date is not drawn in red");
+	check_red_words(&mut cx, window, &frame, PANEL_WORDS_FLOOR, &[DATE]);
+}

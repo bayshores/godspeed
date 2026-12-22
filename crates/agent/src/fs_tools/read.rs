@@ -5,7 +5,8 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use gs_base::{fsx, text};
+use gs_base::encoding::decode_text;
+use gs_base::fsx;
 use gs_engine::turn::tool::Tool;
 use gs_engine::turn::tool_execute::{Image, ImageFileResult};
 use gs_json::Json;
@@ -83,7 +84,7 @@ fn read(file: &Path, offset: Option<i64>, limit: Option<i64>, lookup: Option<&Sp
 		let text = format!("Read image file [{}] \u{2014} {name} ({}), attached as an image.", picture.mime_type, format_size(picture.bytes.len() as u64));
 		return Ok(ImageFileResult { text, images: vec![Image { data: gs_base::base64::encode(&picture.bytes), mime_type: picture.mime_type.to_owned() }], details: None }.into());
 	}
-	read_text_slice(&text::from_utf8_lossy(&bytes), offset, limit).map(Json::Str)
+	read_text_slice(&decode_text(&bytes), offset, limit).map(Json::Str)
 }
 
 /// `fs.readFile`: Err is Node's message (a read of a folder has no path in it).

@@ -355,7 +355,7 @@ fn notice_rises_stacks_undoes_and_leaves_by_itself() {
 	let (first, second) = cx.update(|cx| {
 		frame.update(cx, |frame, cx| {
 			let first = frame.notify_notice(NoticeSpec { space_color: Some(2), words: "Closed Spanish.".into(), error: false, undo: Some(undo_cb) }, cx);
-			let second = frame.notify_notice(NoticeSpec { space_color: Some(0), words: "Couldn't mark it done. Try again.".into(), error: true, undo: None }, cx);
+			let second = frame.notify_notice(NoticeSpec { space_color: Some(0), words: "Couldn't mark Problem set 4 done. Try again.".into(), error: true, undo: None }, cx);
 			(first, second)
 		})
 	});

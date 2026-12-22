@@ -25,7 +25,7 @@ use gs_services::workspace::all_sessions;
 
 use super::reach::{click_in_sight, every_key_clears_the_corner, open_the_corner_card};
 use super::space_page_motion::next_frame;
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, ticked, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::notice::NoticeSpec;
@@ -181,14 +181,44 @@ pub(super) fn corner_cards_pass_layout_at_all_four_widths() {
 			open_the_corner_card(&mut cx, window);
 			assert!(shows(&mut cx, window, reg("overdue-notice")), "floating OverdueCard (multi={multi}) missing at {width}");
 			if multi {
-				click_in_sight(&mut cx, window, ctl("overdue-notice", "check-dl_ps4"));
+				let row = ctl("overdue-notice", "check-dl_ps4");
+				assert_eq!(ticked(&mut cx, window, row.clone()), Some(false), "a row starts unticked at {width}");
+				click_in_sight(&mut cx, window, row.clone());
 				settle(&mut cx, window);
+				assert_eq!(ticked(&mut cx, window, row), Some(true), "a pressed row says it is ticked at {width}");
 			}
 			let mut breaches = check_frame_rules(&mut cx, window, class);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "Floating OverdueCard (multi={multi}) at {width}:\n{}", breaches.join("\n"));
 		}
 	}
+}
+
+/// The overdue card names each deadline's space, except on that space's own page.
+#[test]
+fn the_overdue_card_names_a_space_only_away_from_its_page() {
+	let now = clock::now_ms();
+	let space_of = |id: &str| ElementId::Name(format!("cut:overdue-notice:space-{id}").into());
+	for multi in [false, true] {
+		for (page, ps4, lab3) in [("spc_span", true, false), ("spc_prob", false, multi)] {
+			let place = Place::Space { id: page.into(), page: SpacePage::Progress };
+			let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| floating_overdue_snapshot(now, multi), place);
+			settle(&mut cx, window);
+			open_the_corner_card(&mut cx, window);
+			assert!(shows(&mut cx, window, reg("overdue-notice")), "no overdue card on {page} (multi={multi})");
+			assert_eq!(shows(&mut cx, window, space_of("dl_ps4")), ps4, "the probability deadline's space on {page} (multi={multi})");
+			assert_eq!(shows(&mut cx, window, space_of("dl_lab3")), lab3, "the Spanish deadline's space on {page} (multi={multi})");
+		}
+	}
+}
+
+/// A page that leads nowhere says so over the key that leaves it.
+#[test]
+fn a_page_that_leads_nowhere_says_so_over_its_key() {
+	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Gone("/missing".into()));
+	settle(&mut cx, window);
+	let (words, key) = cx.update_window(window, |_, window, _| (window.find(ElementId::Name("txt:page:gone".into())).bounds(), window.find(ctl("page", "leave")).bounds())).unwrap();
+	assert!(words.bottom() <= key.top(), "the words {words:?} are not over the key {key:?}");
 }
 
 /// Where the notices' stack is drawn, if any is up.

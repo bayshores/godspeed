@@ -22,6 +22,7 @@ use crate::pages::{Place, SpacePage};
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::mock::{MockQuestion, MockViewRecord, QuestionBody, RunOutcomeRecord, read_mock_view};
+use crate::writing::put_words;
 
 const SAVE_EVERY: Duration = Duration::from_secs(4);
 const TICK_EVERY: Duration = Duration::from_secs(1);
@@ -43,7 +44,7 @@ pub(crate) struct MockPage {
 	pub(super) opened_at_ms: i64,
 	pub(crate) clock_left: Option<u64>,
 	pub(super) time_up_fired: bool,
-	active: bool,
+	pub(super) active: bool,
 	freeze_clock: bool,
 	pub(crate) action_busy: bool,
 	pub(crate) action_error: Option<SharedString>,
@@ -147,6 +148,8 @@ impl MockPage {
 		}
 		self.active = true;
 		if same {
+			// The time away from the page is not time spent on the question.
+			self.opened_at_ms = clock::now_ms();
 			self.subscribe_events(space, cx);
 			self.sync_loops(cx);
 			self.reload(cx);
@@ -196,10 +199,11 @@ impl MockPage {
 		};
 	}
 
-	/// Leaves the mock page: flushes any unsaved running answer and stops live loops.
+	/// Leaves the mock page: saves the open answer and the time spent on it, and stops live loops.
 	pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
 		self.active = false;
-		if self.dirty && self.is_running() {
+		// A pause or an end under way has sent the answers already, and would refuse one that comes after it.
+		if self.dirty || !self.action_busy {
 			self.save_current_answer(cx);
 		}
 		self._timer = Task::ready(());
@@ -260,7 +264,8 @@ impl MockPage {
 		if prev_state != Some(next_state) {
 			self.action_error = None;
 		}
-		if prev_state == Some(MockState::Paused) && next_state == MockState::Running {
+		// The time on the start page or in a pause is not time spent on the question.
+		if next_state == MockState::Running && prev_state.is_some_and(|prev| prev != MockState::Running) {
 			self.opened_at_ms = clock::now_ms();
 		}
 		if next_state != MockState::Running {
@@ -421,7 +426,7 @@ impl MockPage {
 	pub(crate) fn apply_pending_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if let Some(text) = self.pending_text_load.take() {
 			self.loading_inputs = true;
-			self.text_input.update(cx, |input, cx| input.set_value(text, window, cx));
+			put_words(&self.text_input, text, window, cx);
 			self.loading_inputs = false;
 		}
 		if let Some((lang, code)) = self.pending_code_load.take() {

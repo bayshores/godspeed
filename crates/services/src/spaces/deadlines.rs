@@ -4,6 +4,7 @@
 use std::io::Read as _;
 use std::sync::Arc;
 
+use gs_base::encoding::{decode_text, is_utf16};
 use gs_base::locks::LockKey;
 use gs_base::{locale, time};
 use gs_core::contracts::space::compare_deadlines;
@@ -65,7 +66,7 @@ pub fn deadline_about(app: &App, space_id: &str, deadline_id: &str) -> Option<Js
 	let record = app.stores.spaces.get_space(space_id)?;
 	let deadline = record["deadlines"].as_arr()?.iter().find(|d| d["id"].as_str() == Some(deadline_id))?;
 	let (file, path) = about_file(app, &record, deadline)?;
-	let text = String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned();
+	let text = decode_text(&std::fs::read(path).ok()?);
 	Some(json!({ "fileId": file["id"], "name": file["name"], "text": text }))
 }
 
@@ -88,6 +89,9 @@ fn reads_as_text(path: &str) -> bool {
 	let read = std::fs::File::open(path).and_then(|file| file.take(TEXT_PROBE).read_to_end(&mut head));
 	if read.is_err() {
 		return false;
+	}
+	if is_utf16(&head) {
+		return !decode_text(&head).trim().is_empty();
 	}
 	let text = match std::str::from_utf8(&head) {
 		Ok(text) => text,
@@ -172,6 +176,8 @@ mod tests {
 		};
 		assert!(reads_as_text(&file("notes.md", "Two coding rounds, an hour each.".as_bytes())));
 		assert!(!reads_as_text(&file("blank.md", b"  \n\t ")), "only spaces is no text");
+		assert!(reads_as_text(&file("windows.txt", b"\xff\xfeT\0w\0o\0")), "UTF-16 with its mark is text");
+		assert!(!reads_as_text(&file("blank.txt", b"\xff\xfe \0\n\0")), "only spaces is no text in UTF-16");
 		assert!(!reads_as_text(&file("about.pdf", b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj")), "a PDF is no text");
 		// A long file whose probe ends inside a character, with bytes past the probe never read.
 		let mut long = "a".repeat(TEXT_PROBE as usize - 1).into_bytes();
@@ -179,6 +185,19 @@ mod tests {
 		long.extend([0xff, 0xfe]);
 		assert!(reads_as_text(&file("long.md", &long)));
 		assert!(!reads_as_text(&root.join("gone.md").to_string_lossy()), "a file that is not there is no text");
+	}
+
+	#[test]
+	fn a_utf16_file_says_what_a_deadline_is_like() {
+		let root = scratch_dir("deadlines-about-utf16");
+		let app = test_app(&root);
+		let space = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
+		let id = space["id"].as_str().unwrap();
+		let bytes: Vec<u8> = [0xff, 0xfe].into_iter().chain("Two coding rounds.".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+		let file = crate::spaces::add_copied_file(&app, id, "about.txt", &bytes).unwrap();
+		let deadline = add_space_deadline(&app, id, &json!({ "kind": "interview", "name": "Onsite", "date": "2026-11-20", "aboutFileId": file["id"] })).unwrap();
+		let about = deadline_about(&app, id, deadline["id"].as_str().unwrap()).unwrap();
+		assert_eq!(about["text"].as_str(), Some("Two coding rounds."));
 	}
 
 	#[test]

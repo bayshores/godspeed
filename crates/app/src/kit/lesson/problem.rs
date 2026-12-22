@@ -9,18 +9,20 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, ImageSource, KeyDownEvent, Pixels, SharedString, TestSupportExt as _, Toggled, Window, div, img, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, ImageSource, Pixels, SharedString, TestSupportExt as _, Toggled, Window, div, img, px};
 use gs_core::session::question_core::choice_letter;
 
+use super::choice_keys::{row_focuses, row_keys};
 use super::figure::visual_figure;
 use super::figure_image::picture_on;
 use super::focus::{Shows, focus_over};
 use crate::derive::lesson::{WARM_UP, is_warm_up};
 use crate::derive::test_runs::TestWords;
 use crate::kit::figure_sheet::figure_key;
+use crate::kit::focus;
 use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::lesson::choices::{blended_glass, parse_choice_key};
+use crate::kit::lesson::choices::blended_glass;
 use crate::kit::pixel;
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
@@ -223,7 +225,9 @@ fn matches_part_prefix(paragraph: &str, part: &str) -> bool {
 	if target.is_empty() {
 		return false;
 	}
-	lower.starts_with(&format!("({target})")) || lower.starts_with(&format!("{target})")) || lower.starts_with(&format!("{target}.")) || lower.starts_with(&format!("part {target}"))
+	// "Part ii" and "Part 10" also start with "Part i" and "Part 1", so the part's name must end there.
+	let named = lower.strip_prefix(&format!("part {target}")).is_some_and(|rest| !rest.starts_with(char::is_alphanumeric));
+	named || lower.starts_with(&format!("({target})")) || lower.starts_with(&format!("{target})")) || lower.starts_with(&format!("{target}."))
 }
 
 fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, seen: &ProblemSeen, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -231,6 +235,7 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, seen: &P
 	let ink = cx.look().tokens.text.one;
 	let labels: Vec<AnyElement> = choices.labels.iter().enumerate().map(|(at, label)| tool_words("lesson", &format!("problem-choice-{at}"), label, (Role::Talk, ink), window, cx)).collect();
 	let plates: Vec<Glass> = (0..choices.labels.len()).map(|at| blended_glass(&ctl("lesson", &format!("problem-choice-{at}")), picked.contains(&at), window, cx)).collect();
+	let focuses = row_focuses("problem-choice", choices.labels.len(), window, cx);
 	let tokens = &cx.look().tokens;
 	let hint = choices.multi_select.then(|| Words::new("Select all that apply", Role::Ui, tokens.text.two).named("lesson", "problem-multi-hint"));
 	let rows = labels.into_iter().enumerate().map(|(at, label)| {
@@ -250,27 +255,36 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, seen: &P
 			.corner(tokens.radius.block)
 			.aria_toggled(if selected { Toggled::True } else { Toggled::False })
 			.disabled(resting)
+			.with_focus(focuses[at].clone())
 			.child(mark)
 			.child(div().flex_1().min_w_0().child(label))
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick_problem_choice(at, cx)));
 		// Picked, it glides to the lit glass as a check's choice does, though the one lit key is still Send.
-		let ring = (walked == Some(at) && !selected).then(|| div().absolute().inset_0().rounded(tokens.radius.block).border_2().border_color(tokens.text.three));
+		let ring = (walked == Some(at) && !selected && !focus::within(&focuses[at], window, cx)).then(|| div().absolute().inset_0().rounded(tokens.radius.block).border_2().border_color(tokens.text.three));
 		div().relative().w_full().child(glass::backdrop(plates[at])).children(ring).child(key)
 	});
-	let page_keys = page.clone();
 	v_flex()
 		.id(reg("lesson:problem-choices"))
 		.w_full()
 		.gap(px(8.))
-		.on_key_down(move |event: &KeyDownEvent, window, cx| {
-			if let Some(input) = parse_choice_key(event)
-				&& page_keys.update(cx, |page, cx| page.handle_choice_key(input, true, window, cx))
-			{
-				cx.stop_propagation();
-			}
-		})
 		.children(hint)
 		.children(rows)
+		.capture_key_down(row_keys(page.clone(), focuses))
 		.test_support()
 		.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_paragraph_is_the_part_only_when_the_whole_name_matches() {
+		for (paragraph, part) in [("Part i. Show it", "i"), ("Part 1: find x", "(1)"), ("Part a: find x", "a"), ("Part a", "a"), ("(b) Find y", "b"), ("2. Find z", "2")] {
+			assert!(matches_part_prefix(paragraph, part), "{paragraph:?} is part {part:?}");
+		}
+		for (paragraph, part) in [("Part ii. Show it", "i"), ("Part 10: find x", "1"), ("Part and parcel", "a"), ("Part a: find x", "")] {
+			assert!(!matches_part_prefix(paragraph, part), "{paragraph:?} is not part {part:?}");
+		}
+	}
 }

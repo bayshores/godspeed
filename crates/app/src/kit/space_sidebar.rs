@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer, resize_handle};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Axis, Div, DragMoveEvent, ElementId, Entity, FocusHandle, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Axis, Div, DragMoveEvent, ElementId, Entity, FocusHandle, HoverListenerMode, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::frame::Frame;
 use crate::kit::backdrop::{RECEDE, veil};
@@ -120,6 +120,8 @@ pub(crate) fn panel(lists: AnyElement, slide: &Slide<'_>, on_hover: OnPeek, cx: 
 		// do not show through.
 		.child(if over > 0.001 { glass::over_words(glass) } else { glass::backdrop(glass) })
 		.child(lists)
+		// Typing in the panel does not count as the pointer leaving it.
+		.hover_listener_mode(HoverListenerMode::InputModalityIndependent)
 		.on_hover(move |over, _, cx| on_hover(*over, cx));
 	let panel = match slide.keys {
 		Some(keys) => panel.track_focus(keys),

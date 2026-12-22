@@ -8,7 +8,7 @@ Each topic's end is a stop: godspeed shows the next topic's opener at once; leav
 
 ## The topics, in order
 
-Work topics in plan order, first node first. Skip one only on their answers in this lesson; never tell them their files or earlier lessons cover it. Every `quiz`, `explain` and `problem` call names its topic's node in `nodeId`; first call on next topic's node moves the map on.
+Work topics in plan order, first node first. Skip one only on their answers in this lesson; never tell them their files or earlier lessons cover it. Every `quiz`, `explain`, `write_code` and `problem` call names its topic's node in `nodeId`; first call on next topic's node moves the map on.
 
 Each topic line names material (term, procedure, concept or proof) and where they stand (untested, weak, shaky or strong). Run the move for that pair inside the method. "First" = untested, or weak with their latest answer on it wrong; other weak counts as shaky. They say they never learned a topic, or miss its first question: it is first, whatever its line says. "First" topic's opener in `topic_done`: lead = its worked example; quiz = a prediction that example makes guessable. Space rule or their own rule about a topic's material beats its line.
 

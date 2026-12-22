@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 
-use gs_base::child_env::{self, HOMEBREW_BIN_DIRS, app_variable, find_in, hide_window, login_shell};
+use gs_base::child_env::{self, HOMEBREW_BIN_DIRS, find_in, hide_window, login_shell, program_vars};
 use gs_base::{clock, tasks};
 use gs_core::spaces::agent_folder::FolderAgent;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -56,14 +56,14 @@ pub(crate) fn antigravity_vars(vars: &[(OsString, OsString)]) -> Vec<(OsString, 
 	out
 }
 
-/// The agent's environment: the app's own, less the app's variables, godspeed's own
-/// (`GODSPEED_`), and any API key.
+/// The agent's environment: what any program gets (`program_vars`), less godspeed's own
+/// (`GODSPEED_`) and any API key.
 fn agent_vars(base: impl IntoIterator<Item = (OsString, OsString)>, os: &str) -> Vec<(OsString, OsString)> {
 	let dropped = |key: &str| {
 		let upper = key.to_ascii_uppercase();
-		app_variable(key, os) || upper.starts_with("GODSPEED_") || API_KEYS.contains(&upper.as_str())
+		upper.starts_with("GODSPEED_") || API_KEYS.contains(&upper.as_str())
 	};
-	base.into_iter().filter(|(key, _)| !key.to_str().is_some_and(dropped)).collect()
+	program_vars(base, os).into_iter().filter(|(key, _)| !key.to_str().is_some_and(dropped)).collect()
 }
 
 /// Marks the PATH in the login shell's output, which may also hold what the learner's profile
@@ -547,12 +547,13 @@ mod tests {
 			("GOOGLE_CLOUD_LOCATION", "us-central1"),
 			("GOOGLE_CLOUD_QUOTA_PROJECT", "quota"),
 			("ANTHROPIC_MODEL", "m"),
-			("APPIMAGE", "/x.AppImage"),
+			("APPDIR", "/tmp/.mount_g"),
+			("PYTHONHOME", "/tmp/.mount_g/usr/"),
 			("HOME", "/h"),
 		]);
 		let kept = |os: &str| agent_vars(base.clone(), os).into_iter().map(|(key, _)| key.into_string().unwrap()).collect::<Vec<_>>();
 		assert_eq!(kept("linux"), ["PATH", "ANTHROPIC_MODEL", "HOME"]);
-		assert_eq!(kept("macos"), ["PATH", "ANTHROPIC_MODEL", "APPIMAGE", "HOME"], "only Linux runs from an AppImage");
+		assert_eq!(kept("macos"), ["PATH", "ANTHROPIC_MODEL", "APPDIR", "PYTHONHOME", "HOME"], "only Linux runs from an AppImage");
 	}
 
 	#[test]

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::kit::ROW_GAP;
 
 /// Every row named under `prefix` on each frame of a film, as its top and height.
 type Tops = Vec<BTreeMap<String, (f32, f32)>>;
@@ -308,4 +309,52 @@ fn a_press_where_the_clear_key_will_stand_does_not_close_the_sidebar() {
 	}
 	let panel = drawn(&mut cx, window, "reg:sidebar|").into_values().next().expect("the sidebar is not drawn");
 	assert!(f32::from(panel.right()) > 100., "a press where the clear key will stand closed the sidebar: its panel ends at {}", f32::from(panel.right()));
+}
+
+/// A long Files list under many chats, at the usual and at larger text sizes: as the lists scroll
+/// 100 points at a time, the rows in sight stand a gap apart with no empty stretch between or under
+/// them, and each moves by just what was scrolled, whatever rows above it come and go.
+#[test]
+fn a_long_files_list_has_no_empty_stretch_and_never_jumps_as_it_scrolls() {
+	const STEP: f32 = 100.;
+	for (text_size, chats) in [(1., 40), (1.5, 40), (2., 20)] {
+		let (mut cx, window, frame) = open_space(1440.);
+		click(&mut cx, window, ctl("sidebar", "all-sessions"));
+		let now = clock::now_ms();
+		change_chats(&mut cx, &frame, |list| list.extend((0..chats).map(|n| chat(&format!("chat_x{n}"), PROB, now - n * DAY_MS))));
+		change_files(&mut cx, &frame, |files| files.extend((10..70).map(|n| parse_space_file(&file_json(&format!("f_x{n}"), &format!("Lecture {n}: Variance.pdf"), "lecture", false, now)))));
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(text_size, cx)));
+		settle(&mut cx, window);
+		show_sidebar(&mut cx, window);
+
+		let sight = cx.update_window(window, |_, window, _| window.find(reg("scroll:sidebar")).bounds()).unwrap();
+		let (above, under) = (f32::from(sight.top()), f32::from(sight.bottom()));
+		let start = top(&mut cx, window, reg("sidebar:head")) - above;
+		let scroll = cx.update(|cx| frame.read(cx).progress().read(cx).files_scroll.clone());
+		let mut before: BTreeMap<String, f32> = BTreeMap::new();
+		for step in 0..14 {
+			scroll.set_offset(gpui_kit::point(px(0.), px(-start - step as f32 * STEP)));
+			step_frame(&mut cx, window);
+			let what = format!("at text size {text_size}, {} points down the files", step as f32 * STEP);
+			let mut rows: Vec<(String, f32, f32)> = drawn(&mut cx, window, &format!("room:sidebar:{PROB}:"))
+				.into_iter()
+				.filter(|(name, _)| name.contains(":file-") || name.contains(":group-"))
+				.map(|(name, at)| (name, f32::from(at.top()), f32::from(at.bottom())))
+				.collect();
+			rows.sort_by(|one, other| one.1.total_cmp(&other.1));
+			for pair in rows.windows(2) {
+				let ((upper, _, end), (lower, next, _)) = (&pair[0], &pair[1]);
+				if *next > above && *end < under {
+					assert!(next - end <= ROW_GAP + 0.5, "{what}: {:.1} empty points between {upper} and {lower}", next - end);
+				}
+			}
+			assert!(rows.last().is_some_and(|(_, _, end)| *end >= under), "{what}: the rows end above the foot of the sidebar: {:?}", rows.last());
+			for (name, now, _) in &rows {
+				if let Some(was) = before.get(name) {
+					assert!((was - now - STEP).abs() < 0.5, "{what}: {name} moved {:.1} points as the lists scrolled {STEP}", was - now);
+				}
+			}
+			before = rows.into_iter().map(|(name, at, _)| (name, at)).collect();
+		}
+	}
 }

@@ -21541,132 +21541,158 @@
 							{
 								"id": "tpc_af8be5be8d",
 								"name": "Bilicevefako jimulewok",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_b27b5da3a8",
 								"name": "Buvufopaz–wezujewab",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_f046cbb890",
 								"name": "Cituravozu wipisogas",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_c1e00fe5aa",
 								"name": "Fulak and jeka",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_511f6ec273",
 								"name": "Fuvawagupol vohewigalen",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_90ce8c8890",
 								"name": "Jidojide zakivac and tujusam",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_a11484f940",
 								"name": "Nabor' fozosod",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1cfb897970",
 								"name": "Nokicob into gadow",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_043d7dd69f",
 								"name": "Nujehuza",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_a6a47deb73",
 								"name": "Safoca lodonove",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_37299e6353",
 								"name": "Safoca sohotitozitu",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_fe86670b03",
 								"name": "Safoca tobuhimuw",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_06e240096d",
 								"name": "Sohotitozitu and wavicanobume",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a47fef091",
 								"name": "Teb and kiniful ruwoz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_77d978e87f",
 								"name": "Tufawewatuner vacejanije",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_99c92e6649",
 								"name": "Vohewigalen rufoso",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_7817cbcc14",
 								"name": "Zahufuhato sohotitozitu",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_62ace65990",
 								"name": "Zakivac with jocibodoju",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_fa35c52612",
 								"name": "Zanuhosi hehubopobe",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						]
 					},
@@ -21817,32 +21843,38 @@
 							{
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						],
 						"problems": {
@@ -37454,27 +37486,32 @@
 							{
 								"id": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_aea5224b35",
 								"name": "Jugazavuca himo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_f3db70a9f9",
 								"name": "Navovinug and bifilup",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						]
 					},
@@ -37743,82 +37780,98 @@
 							{
 								"id": "tpc_71014f41c5",
 								"name": "Bezehulej",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_f14b79ce1b",
 								"name": "Bubesic",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5324d30986",
 								"name": "C zakivac",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_d722cdf9e7",
 								"name": "Fekohunu and samatu",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_a7d757f743",
 								"name": "Gapufo turudiju",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_fcc0a3f977",
 								"name": "Jeruwik dolapasew",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_425436b48a",
 								"name": "JUZOK and Nejewol",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_e1f06334f3",
 								"name": "Lavinefo-reguzi zakivac",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_b903ad8d64",
 								"name": "Node kokufejig",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_776f3c0c34",
 								"name": "Pobimum caman in C",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_c72a1fe2d1",
 								"name": "terefe and vuru",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_0bde7f4d8b",
 								"name": "Terefe kinekewowedebo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_57149842a1",
 								"name": "VOB-8",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_445f4c9615",
 								"name": "Vori and witeba",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						]
 					}
@@ -39519,132 +39572,158 @@
 							{
 								"id": "tpc_af8be5be8d",
 								"name": "Bilicevefako jimulewok",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_b27b5da3a8",
 								"name": "Buvufopaz–wezujewab",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_f046cbb890",
 								"name": "Cituravozu wipisogas",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_c1e00fe5aa",
 								"name": "Fulak and jeka",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_511f6ec273",
 								"name": "Fuvawagupol vohewigalen",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_90ce8c8890",
 								"name": "Jidojide zakivac and tujusam",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_a11484f940",
 								"name": "Nabor' fozosod",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1cfb897970",
 								"name": "Nokicob into gadow",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_043d7dd69f",
 								"name": "Nujehuza",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_a6a47deb73",
 								"name": "Safoca lodonove",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_37299e6353",
 								"name": "Safoca sohotitozitu",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_fe86670b03",
 								"name": "Safoca tobuhimuw",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_06e240096d",
 								"name": "Sohotitozitu and wavicanobume",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a47fef091",
 								"name": "Teb and kiniful ruwoz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_77d978e87f",
 								"name": "Tufawewatuner vacejanije",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_99c92e6649",
 								"name": "Vohewigalen rufoso",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_7817cbcc14",
 								"name": "Zahufuhato sohotitozitu",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_62ace65990",
 								"name": "Zakivac with jocibodoju",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_fa35c52612",
 								"name": "Zanuhosi hehubopobe",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						]
 					},
@@ -39795,32 +39874,38 @@
 							{
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						],
 						"problems": {
@@ -40591,132 +40676,158 @@
 							{
 								"id": "tpc_af8be5be8d",
 								"name": "Bilicevefako jimulewok",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_b27b5da3a8",
 								"name": "Buvufopaz–wezujewab",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_f046cbb890",
 								"name": "Cituravozu wipisogas",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_c1e00fe5aa",
 								"name": "Fulak and jeka",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_511f6ec273",
 								"name": "Fuvawagupol vohewigalen",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_90ce8c8890",
 								"name": "Jidojide zakivac and tujusam",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_a11484f940",
 								"name": "Nabor' fozosod",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1cfb897970",
 								"name": "Nokicob into gadow",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_043d7dd69f",
 								"name": "Nujehuza",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_a6a47deb73",
 								"name": "Safoca lodonove",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_37299e6353",
 								"name": "Safoca sohotitozitu",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_fe86670b03",
 								"name": "Safoca tobuhimuw",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_06e240096d",
 								"name": "Sohotitozitu and wavicanobume",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a47fef091",
 								"name": "Teb and kiniful ruwoz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_77d978e87f",
 								"name": "Tufawewatuner vacejanije",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_99c92e6649",
 								"name": "Vohewigalen rufoso",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_7817cbcc14",
 								"name": "Zahufuhato sohotitozitu",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_62ace65990",
 								"name": "Zakivac with jocibodoju",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_fa35c52612",
 								"name": "Zanuhosi hehubopobe",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						]
 					},
@@ -40867,32 +40978,38 @@
 							{
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						],
 						"problems": {
@@ -41664,132 +41781,158 @@
 							{
 								"id": "tpc_af8be5be8d",
 								"name": "Bilicevefako jimulewok",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_b27b5da3a8",
 								"name": "Buvufopaz–wezujewab",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_f046cbb890",
 								"name": "Cituravozu wipisogas",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_c1e00fe5aa",
 								"name": "Fulak and jeka",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_511f6ec273",
 								"name": "Fuvawagupol vohewigalen",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_90ce8c8890",
 								"name": "Jidojide zakivac and tujusam",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_a11484f940",
 								"name": "Nabor' fozosod",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1cfb897970",
 								"name": "Nokicob into gadow",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_043d7dd69f",
 								"name": "Nujehuza",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_a6a47deb73",
 								"name": "Safoca lodonove",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_37299e6353",
 								"name": "Safoca sohotitozitu",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_fe86670b03",
 								"name": "Safoca tobuhimuw",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_06e240096d",
 								"name": "Sohotitozitu and wavicanobume",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_870be1dbed",
 								"name": "Susaluvi bevad",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a47fef091",
 								"name": "Teb and kiniful ruwoz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_77d978e87f",
 								"name": "Tufawewatuner vacejanije",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_99c92e6649",
 								"name": "Vohewigalen rufoso",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_7817cbcc14",
 								"name": "Zahufuhato sohotitozitu",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_62ace65990",
 								"name": "Zakivac with jocibodoju",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_fa35c52612",
 								"name": "Zanuhosi hehubopobe",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						]
 					},
@@ -41940,32 +42083,38 @@
 							{
 								"id": "tpc_c7babcce98",
 								"name": "Bulubi lize dejipumifuv",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_1461aace45",
 								"name": "Tebumesuto gupomiwo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_206bf3a9e5",
 								"name": "Vobodih and macohibuz",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						],
 						"problems": {
@@ -42417,27 +42566,32 @@
 							{
 								"id": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_aea5224b35",
 								"name": "Jugazavuca himo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_f3db70a9f9",
 								"name": "Navovinug and bifilup",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						]
 					},
@@ -42706,82 +42860,98 @@
 							{
 								"id": "tpc_71014f41c5",
 								"name": "Bezehulej",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_f14b79ce1b",
 								"name": "Bubesic",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5324d30986",
 								"name": "C zakivac",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_d722cdf9e7",
 								"name": "Fekohunu and samatu",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_a7d757f743",
 								"name": "Gapufo turudiju",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_fcc0a3f977",
 								"name": "Jeruwik dolapasew",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_425436b48a",
 								"name": "JUZOK and Nejewol",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_e1f06334f3",
 								"name": "Lavinefo-reguzi zakivac",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_b903ad8d64",
 								"name": "Node kokufejig",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_776f3c0c34",
 								"name": "Pobimum caman in C",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_c72a1fe2d1",
 								"name": "terefe and vuru",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_0bde7f4d8b",
 								"name": "Terefe kinekewowedebo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_57149842a1",
 								"name": "VOB-8",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_445f4c9615",
 								"name": "Vori and witeba",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						]
 					}
@@ -52460,27 +52630,32 @@
 							{
 								"id": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_aea5224b35",
 								"name": "Jugazavuca himo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_f3db70a9f9",
 								"name": "Navovinug and bifilup",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						]
 					},
@@ -52749,82 +52924,98 @@
 							{
 								"id": "tpc_71014f41c5",
 								"name": "Bezehulej",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_f14b79ce1b",
 								"name": "Bubesic",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_5324d30986",
 								"name": "C zakivac",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_d722cdf9e7",
 								"name": "Fekohunu and samatu",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_a7d757f743",
 								"name": "Gapufo turudiju",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_fcc0a3f977",
 								"name": "Jeruwik dolapasew",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_425436b48a",
 								"name": "JUZOK and Nejewol",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_0db27f26b7",
 								"name": "Kasesuja and gupaputam",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_e1f06334f3",
 								"name": "Lavinefo-reguzi zakivac",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_b903ad8d64",
 								"name": "Node kokufejig",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_776f3c0c34",
 								"name": "Pobimum caman in C",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_c72a1fe2d1",
 								"name": "terefe and vuru",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_0bde7f4d8b",
 								"name": "Terefe kinekewowedebo",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_660304abc1",
 								"name": "The nolud",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_57149842a1",
 								"name": "VOB-8",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							},
 							{
 								"id": "tpc_445f4c9615",
 								"name": "Vori and witeba",
-								"rate": null
+								"rate": null,
+								"status": "untested"
 							}
 						]
 					}
@@ -54066,7 +54257,8 @@
 							{
 								"id": "T3",
 								"name": "Three",
-								"rate": 0
+								"rate": 0,
+								"status": "weak"
 							}
 						]
 					},
@@ -54136,12 +54328,14 @@
 							{
 								"id": "T2",
 								"name": "Two",
-								"rate": 0
+								"rate": 0,
+								"status": "weak"
 							},
 							{
 								"id": "T1",
 								"name": "One",
-								"rate": 0.5405405405405405
+								"rate": 0.5405405405405405,
+								"status": "weak"
 							}
 						],
 						"continueStudy": {

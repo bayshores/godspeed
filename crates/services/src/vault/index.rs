@@ -33,6 +33,8 @@ pub(crate) struct Note {
 
 pub(crate) struct VaultReader {
 	root: PathBuf,
+	/// The learner's home folder, whose own `Library` holds no notes.
+	home: PathBuf,
 	notes: HashMap<String, Arc<Note>>,
 	/// The vault holds more notes than `MAX_VAULT_NOTES`.
 	pub capped: bool,
@@ -58,15 +60,15 @@ fn owner_of(note: &Note) -> VaultOwner {
 
 impl VaultReader {
 	/// Reads the vault at `root`; Err when the folder cannot be read.
-	pub fn open(root: &Path) -> io::Result<VaultReader> {
-		let walk = walk_markdown(root, MAX_VAULT_NOTES)?;
+	pub fn open(root: &Path, home: &Path) -> io::Result<VaultReader> {
+		let walk = walk_markdown(root, home, MAX_VAULT_NOTES)?;
 		let mut notes = HashMap::with_capacity(walk.files.len());
 		for rel in walk.files {
 			if let Ok(note) = read_note(root, &rel) {
 				notes.insert(rel, Arc::new(note));
 			}
 		}
-		Ok(VaultReader { root: root.to_owned(), notes, capped: walk.capped, index: OnceLock::new() })
+		Ok(VaultReader { root: root.to_owned(), home: home.to_owned(), notes, capped: walk.capped, index: OnceLock::new() })
 	}
 
 	pub fn root(&self) -> &Path {
@@ -82,7 +84,7 @@ impl VaultReader {
 	/// `Ok(Some(next))` with the updated snapshot. Err only when the vault folder itself cannot be
 	/// read.
 	pub fn rescan_snapshot(&self) -> io::Result<Option<VaultReader>> {
-		let walk = walk_markdown(&self.root, MAX_VAULT_NOTES)?;
+		let walk = walk_markdown(&self.root, &self.home, MAX_VAULT_NOTES)?;
 		let mut changed = walk.capped != self.capped;
 		let mut next: HashMap<String, Arc<Note>> = HashMap::with_capacity(walk.files.len());
 		let mut reused = 0usize;
@@ -105,7 +107,7 @@ impl VaultReader {
 		if !changed && reused == self.notes.len() {
 			return Ok(None);
 		}
-		Ok(Some(VaultReader { root: self.root.clone(), notes: next, capped: walk.capped, index: OnceLock::new() }))
+		Ok(Some(VaultReader { root: self.root.clone(), home: self.home.clone(), notes: next, capped: walk.capped, index: OnceLock::new() }))
 	}
 
 	/// Builds a new snapshot with `rel` reread after godspeed wrote it.
@@ -119,17 +121,29 @@ impl VaultReader {
 				notes.remove(rel);
 			}
 		}
-		VaultReader { root: self.root.clone(), notes, capped: self.capped, index: OnceLock::new() }
+		VaultReader { root: self.root.clone(), home: self.home.clone(), notes, capped: self.capped, index: OnceLock::new() }
 	}
 
 	pub fn note(&self, path: &str) -> Option<&Note> {
 		self.notes.get(path).map(Arc::as_ref)
 	}
 
-	/// The path of the note whose `godspeed` key is `topic_id`; the first in path order when a
-	/// learner copied one.
-	pub fn path_of_topic(&self, topic_id: &str) -> Option<&str> {
-		self.notes_with(|n| n.owner == Some(Owner::Topic(topic_id.to_owned()))).into_iter().next()
+	/// The path of the note whose `godspeed` key is `topic_id`. The learner may have copied it, so
+	/// the `recorded` path wins while its note has the key, then the first in path order.
+	pub fn path_of_topic(&self, topic_id: &str, recorded: Option<&str>) -> Option<&str> {
+		let paths = self.notes_with(|n| n.owner == Some(Owner::Topic(topic_id.to_owned())));
+		paths.iter().find(|path| recorded == Some(**path)).or(paths.first()).copied()
+	}
+
+	/// The first note in path order of each topic a `godspeed` key names, by topic id.
+	pub fn topic_paths(&self) -> HashMap<String, String> {
+		let mut out = HashMap::new();
+		for path in self.notes_with(|n| matches!(n.owner, Some(Owner::Topic(_)))) {
+			if let Some(Owner::Topic(id)) = self.note(path).and_then(|n| n.owner.as_ref()) {
+				out.entry(id.clone()).or_insert_with(|| path.to_owned());
+			}
+		}
+		out
 	}
 
 	/// The notes handed over with `godspeed: keep`, in path order.
@@ -188,6 +202,10 @@ mod tests {
 			fs::create_dir_all(file.parent().unwrap()).unwrap();
 			fsx::write_text_atomic(&file, text).unwrap();
 		}
+
+		pub fn reader(&self) -> VaultReader {
+			VaultReader::open(&self.0, Path::new("/home")).unwrap()
+		}
 	}
 
 	impl Drop for Vault {
@@ -203,11 +221,11 @@ mod tests {
 		vault.write("Mine.md", "---\ngodspeed: keep\n---\nPigeonhole principle.\n");
 		vault.write("Loose.md", "Pigeonhole again.\n");
 		vault.write("notes.txt", "pigeonhole but not markdown");
-		let reader = VaultReader::open(&vault.0).unwrap();
+		let reader = vault.reader();
 		assert_eq!(reader.len(), 3);
 		let note = reader.note("CSE 21/Binary search.md").unwrap();
 		assert_eq!((note.space.as_deref(), note.standing.as_deref()), (Some("CSE 21"), Some("ok")));
-		assert_eq!(reader.path_of_topic("tpc_1"), Some("CSE 21/Binary search.md"));
+		assert_eq!(reader.path_of_topic("tpc_1", None), Some("CSE 21/Binary search.md"));
 		assert_eq!(reader.kept_paths(), ["Mine.md"]);
 		assert_eq!(reader.paths_named("loose"), ["Loose.md"]);
 		let hits = reader.search("pigeonhole", 10);
@@ -221,7 +239,7 @@ mod tests {
 		for i in 0..MAX_VAULT_NOTES + 3 {
 			fs::File::create(vault.0.join(format!("n{i:05}.md"))).unwrap();
 		}
-		let reader = VaultReader::open(&vault.0).unwrap();
+		let reader = vault.reader();
 		assert_eq!(reader.len(), MAX_VAULT_NOTES);
 		assert!(reader.capped);
 	}
@@ -231,7 +249,7 @@ mod tests {
 		let vault = Vault::new();
 		vault.write("A.md", "alpha text");
 		vault.write("B.md", "beta text");
-		let reader = VaultReader::open(&vault.0).unwrap();
+		let reader = vault.reader();
 		assert!(reader.rescan_snapshot().unwrap().is_none(), "nothing changed");
 		// A file whose time and size are kept is not reread, so a swapped same-size body stays unseen.
 		let a = vault.0.join("A.md");
@@ -257,10 +275,10 @@ mod tests {
 	#[test]
 	fn a_missing_vault_is_an_error_and_a_lost_one_keeps_the_old_notes() {
 		let gone = std::env::temp_dir().join(format!("gs-vault-gone-{}", gs_base::ids::uuid()));
-		assert!(VaultReader::open(&gone).is_err());
+		assert!(VaultReader::open(&gone, Path::new("/home")).is_err());
 		let vault = Vault::new();
 		vault.write("A.md", "alpha");
-		let reader = VaultReader::open(&vault.0).unwrap();
+		let reader = vault.reader();
 		fs::remove_dir_all(&vault.0).unwrap();
 		assert!(reader.rescan_snapshot().is_err());
 		assert_eq!(reader.len(), 1);
@@ -270,13 +288,13 @@ mod tests {
 	fn a_note_written_by_godspeed_is_seen_after_a_reread() {
 		let vault = Vault::new();
 		vault.write("A.md", "alpha");
-		let reader = VaultReader::open(&vault.0).unwrap();
+		let reader = vault.reader();
 		vault.write("Sub/B.md", "---\ngodspeed: tpc_9\n---\nbeta");
 		let reader = reader.reread_snapshot("Sub/B.md");
-		assert_eq!(reader.path_of_topic("tpc_9"), Some("Sub/B.md"));
+		assert_eq!(reader.path_of_topic("tpc_9", None), Some("Sub/B.md"));
 		assert_eq!(reader.search("beta", 5).len(), 1);
 		fs::remove_file(vault.0.join("Sub/B.md")).unwrap();
 		let reader = reader.reread_snapshot("Sub/B.md");
-		assert_eq!(reader.path_of_topic("tpc_9"), None);
+		assert_eq!(reader.path_of_topic("tpc_9", None), None);
 	}
 }

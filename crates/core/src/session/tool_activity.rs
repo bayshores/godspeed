@@ -11,14 +11,14 @@ use super::approval_card::{CHANGE_TOOLS, own_tool_subject};
 use super::lesson_steps::{LessonCall, lesson_call, with_default_space};
 use super::question_core::QUIZ_TOOL;
 use super::teacher_steps::{
-	INTERNAL_OWN_TOOLS, StepNames, mcp_tool_target, normalize_own_tool, own_tool_input_step, present_to_past, quoted,
+	INTERNAL_OWN_TOOLS, RoundCall, StepNames, mcp_tool_target, normalize_own_tool, own_tool_input_step, present_to_past, quoted, round_call,
 };
 use super::tool_preview::{cap_preview, codex_changes_preview, compact_json_preview, godspeed_input_preview};
 pub use super::tool_preview::format_tool_output;
 use super::tool_switches::VISUAL_TOOL;
 use crate::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
 use crate::contracts::space::base_name;
-use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
+use crate::messages::native_messages::{HOMEWORK_PART_TOOL, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use crate::messages::pending::is_question_tool;
 use crate::records::agent_actions::LABEL_MAX;
 
@@ -55,6 +55,9 @@ pub struct ToolRowCopy {
 	pub copy_text: Option<String>,
 }
 
+/// The output a tool still running gets when its turn is stopped.
+pub const TOOL_STOPPED: &str = "Stopped";
+
 /// No-op `StepNames` fallback for tests and fixtures without a live `App`.
 pub struct NoStepNames;
 
@@ -82,7 +85,7 @@ const HIDDEN_GODSPEED_TOOLS: [&str; 20] = [
 	"recall",
 	"write_code",
 	PRACTICE_PROBLEM_TOOL,
-	"part",
+	HOMEWORK_PART_TOOL,
 	PRACTICE_CONCLUDE_TOOL,
 	"post_problems",
 	VISUAL_TOOL,
@@ -189,7 +192,7 @@ fn godspeed_category(tool: &str, args: &Json) -> ToolCategory {
 		}
 		"read_passage" | "read_lesson" | "read" | "ls" | "pdf" => ToolCategory::File,
 		"research" => ToolCategory::Web,
-		"remember" | "forget" | "save_rule" => ToolCategory::Note,
+		"remember" | "forget" | "save_rule" | "write_vault_note" => ToolCategory::Note,
 		_ => ToolCategory::Other,
 	}
 }
@@ -223,7 +226,77 @@ fn godspeed_mutation_labels(tool: &str, args: &Json, names: &dyn StepNames) -> (
 		"import_notes" => ("Importing notes".to_owned(), "Imported notes".to_owned(), ToolCategory::Note),
 		"open_page" => ("Opening page".to_owned(), "Opened page".to_owned(), ToolCategory::Space),
 		"show_page" => ("Opening page".to_owned(), "Opened page".to_owned(), ToolCategory::File),
-		other => (format!("Running {other}"), format!("Ran {other}"), ToolCategory::Other),
+		other => {
+			let running = match round_call(other, args, names) {
+				Some(RoundCall::Step(step)) => step.text,
+				_ => hidden_tool_label(other).map_or_else(|| format!("Running {other}"), str::to_owned),
+			};
+			let settled = present_to_past(&running);
+			(running, settled, godspeed_category(other, args))
+		}
+	}
+}
+
+/// What a hidden tool was doing. Its row shows only when it failed, so `failed_label` reads this.
+fn hidden_tool_label(tool: &str) -> Option<&'static str> {
+	Some(match tool {
+		PRACTICE_PROBLEM_TOOL => "Opening a problem",
+		HOMEWORK_PART_TOOL => "Opening a part of the problem",
+		PRACTICE_CONCLUDE_TOOL => "Closing the problem",
+		"post_problems" => "Adding the problems",
+		VISUAL_TOOL => "Drawing a picture",
+		"plan_init" | "propose_plan" => "Making a plan",
+		"plan_update" => "Updating the plan",
+		TOPIC_DONE_TOOL => "Finishing the topic",
+		"probe_done" => "Finishing the first questions",
+		"work_plan" => "Listing the steps",
+		GRADE_ANSWER_TOOL => "Grading your answer",
+		_ => return None,
+	})
+}
+
+/// The settled label of a call that failed or was stopped, from the words it showed while it ran.
+/// `output` is the call's preview.
+pub fn failed_label(running: &str, category: ToolCategory, output: Option<&str>) -> String {
+	const VERBS: [(&str, &str); 26] = [
+		("Adding", "add"),
+		("Building", "build"),
+		("Changing", "change"),
+		("Checking", "check"),
+		("Closing", "close"),
+		("Creating", "create"),
+		("Drawing", "draw"),
+		("Finishing", "finish"),
+		("Forgetting", "forget"),
+		("Grading", "grade"),
+		("Importing", "import"),
+		("Linking", "link"),
+		("Listing", "list"),
+		("Looking", "look"),
+		("Making", "make"),
+		("Opening", "open"),
+		("Reading", "read"),
+		("Remembering", "remember"),
+		("Removing", "remove"),
+		("Renaming", "rename"),
+		("Running", "run"),
+		("Saving", "save"),
+		("Searching", "search"),
+		("Unlinking", "unlink"),
+		("Updating", "update"),
+		("Using", "use"),
+	];
+	if output == Some(TOOL_STOPPED) {
+		return one_line(&format!("Stopped {}", lower_first(running)), LABEL_MAX);
+	}
+	// A command that failed did run.
+	if category == ToolCategory::Command {
+		return "The command failed".to_owned();
+	}
+	let (verb, rest) = running.split_once(' ').unwrap_or((running, ""));
+	match VERBS.iter().find(|(doing, _)| *doing == verb) {
+		Some((_, base)) => one_line(&format!("Couldn't {base} {rest}"), LABEL_MAX),
+		None => "This step failed".to_owned(),
 	}
 }
 
@@ -399,6 +472,35 @@ mod tests {
 		let agy_edit = format_tool_call("edit_file", &json!({ "Path": "src/lib.rs" }), true, None, &SampleNames);
 		assert_eq!((agy_edit.running.as_str(), agy_edit.settled.as_str(), agy_edit.input_preview.as_deref()), ("Changing files", "Changed files", Some("src/lib.rs")));
 		assert!(!show_tool_inline("command_status", true, false));
+	}
+
+	#[test]
+	fn a_failed_call_says_so_in_plain_words() {
+		let failed = |tool: &str, args: Json, is_own: bool, output: &str| {
+			let copy = format_tool_call(tool, &args, is_own, Some("spc_1"), &SampleNames);
+			failed_label(&copy.running, copy.category, Some(output))
+		};
+		for tool in HIDDEN_GODSPEED_TOOLS.into_iter().chain(INLINE_GODSPEED_TOOLS).chain([GRADE_ANSWER_TOOL]) {
+			if !show_tool_inline(tool, false, true) {
+				continue;
+			}
+			let label = failed(tool, json!({}), false, "bad input");
+			assert!(label.starts_with("Couldn't ") && !label.starts_with("Couldn't run ") && !label.contains('_'), "{tool}: {label}");
+		}
+		assert_eq!(failed("add_space_deadline", json!({ "name": "Midterm" }), false, "bad date"), "Couldn't add deadline “Midterm”");
+		assert_eq!(failed("write_vault_note", json!({ "title": "Limits" }), false, "no folder"), "Couldn't save “Limits” to Obsidian");
+		assert_eq!(failed("Edit", json!({ "file_path": "a.rs" }), true, "no match"), "Couldn't change files");
+		assert_eq!(failed("Bash", json!({ "command": "cargo test" }), true, "exit code 101"), "The command failed");
+		assert_eq!(failed("Edit", json!({ "file_path": "a.rs" }), true, TOOL_STOPPED), "Stopped changing files");
+		assert_eq!(failed("Bash", json!({ "command": "cargo test" }), true, TOOL_STOPPED), "Stopped running a command");
+		let long = failed("add_space_deadline", json!({ "name": "word ".repeat(40) }), false, "bad date");
+		assert!(text::len16(&long) <= LABEL_MAX, "{long}");
+	}
+
+	#[test]
+	fn a_saved_rule_settles_in_plain_words() {
+		let rule = format_tool_call("save_rule", &json!({}), false, None, &SampleNames);
+		assert_eq!((rule.running.as_str(), rule.settled.as_str(), rule.category), ("Saving a teaching rule", "Saved a teaching rule", ToolCategory::Note));
 	}
 
 	#[test]

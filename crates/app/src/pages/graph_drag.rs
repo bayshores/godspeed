@@ -1,7 +1,7 @@
 //! Pointer interactions, direct cluster dragging, live collision nudging, spring-driven
 //! neighbor/settle/reset motion, and `layout.json` persistence for `GraphPage`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -12,10 +12,11 @@ use crate::bridge;
 use crate::derive::graph::{Cam, home_cam, is_near, pan_by, pitch_of, project, zoomed};
 use crate::derive::graph_drag::{apply_cluster_positions, nudge_around_drag, resolve_custom_positions};
 use crate::derive::graph_figures::{CanvasHit, Figures, hit_test, update_rest_edges};
-use crate::derive::graph_layout::Sky;
+use crate::derive::graph_layout::{NameSide, Sky};
 use crate::derive::haptic::cluster_moved;
 use crate::motion::spring::{Channel, Spring, ZEN, seconds_between};
 use crate::os::haptic;
+use crate::records::graph::GraphTopicRecord;
 
 /// Critically damped spring for neighboring clusters gliding aside during a drag and settling on drop.
 const NUDGE_SPRING: Spring = Spring { response: 0.18, damping: 1.0 };
@@ -199,36 +200,47 @@ impl GraphPage {
 		} else {
 			self.cluster_springs = None;
 		}
-		if let Some(app) = self.app.clone() {
-			let scope = self.scope.as_ref().map(|s| s.to_string());
-			self._layout_save = bridge::read(
-				cx,
-				"clear-graph-layout",
-				move || app.stores.graphs.clear_layout(scope.as_deref()),
-				|_, res, _| {
-					if let Ok(Err(why)) | Err(why) = res {
-						eprintln!("[graph] clear layout failed: {why}");
-					}
-				},
-			);
-		}
+		self.save_layout("clear-graph-layout", |app, scope| app.stores.graphs.clear_layout(scope), cx);
 		cx.notify();
 	}
 
-	fn persist_layout(&mut self, cx: &mut Context<Self>) {
+	/// Writes a change the learner made to the layout, through `write`.
+	fn save_layout(&mut self, label: &'static str, write: impl FnOnce(&gs_services::App, Option<&str>) -> Result<(), String> + Send + 'static, cx: &mut Context<Self>) {
+		self.layout_edits = self.layout_edits.wrapping_add(1);
 		let Some(app) = self.app.clone() else { return };
 		let scope = self.scope.as_ref().map(|s| s.to_string());
-		let positions = self.custom_positions.clone();
+		self.layout_saving = true;
 		self._layout_save = bridge::read(
 			cx,
-			"save-graph-layout",
-			move || app.stores.graphs.write_layout(scope.as_deref(), &positions),
-			|_, res, _| {
+			label,
+			move || write(&app, scope.as_deref()),
+			move |page, res, _| {
+				page.layout_saving = false;
 				if let Ok(Err(why)) | Err(why) = res {
-					eprintln!("[graph] save layout failed: {why}");
+					eprintln!("[graph] {label} failed: {why}");
 				}
 			},
 		);
+	}
+
+	/// The edit a read of the saved layout beginning now holds, or none while an edit is still
+	/// being written, since the read may come before the write.
+	pub(crate) fn layout_read_at(&self) -> Option<u64> {
+		(!self.layout_saving).then_some(self.layout_edits)
+	}
+
+	/// The saved layout of `topics` landing, from a read that began at `read_at`. A layout the
+	/// learner changed since is newer than the read, so it stays.
+	pub(crate) fn land_layout(&mut self, read_at: Option<u64>, layout: HashMap<String, [f32; 2]>, topics: &[GraphTopicRecord]) {
+		if self.drag.is_some() || read_at != Some(self.layout_edits) {
+			return;
+		}
+		let topic_ids: HashSet<&str> = topics.iter().map(|t| t.id.as_ref()).collect();
+		let next_layout: HashMap<String, [f32; 2]> = layout.into_iter().filter(|(id, _)| topic_ids.contains(id.as_str())).collect();
+		if next_layout != self.custom_positions {
+			self.custom_positions = next_layout;
+			self.settled_scene = None;
+		}
 	}
 
 	/// Starts a pointer press on the canvas (may become a cluster drag, pan drag, or click).
@@ -246,7 +258,7 @@ impl GraphPage {
 					return None;
 				}
 				let proj = project(cam, scene.frame);
-				let CanvasHit::Topic(topic_id) = hit_test(&scene.sky, proj, false, &scene.figures.places, sx, sy)? else {
+				let CanvasHit::Topic(topic_id) = hit_test(&scene.sky, proj, false, &scene.figures.places, |id| self.name_side(id), sx, sy)? else {
 					return None;
 				};
 				let k = scene.sky.cluster(&topic_id)?;
@@ -416,14 +428,13 @@ impl GraphPage {
 
 	/// Finishes a pointer press: commits a cluster drag (letting springs finish settling +
 	/// auto-save), finishes a pan drag, or picks the hit topic/fact if the pointer did not drag.
+	/// A release whose press began elsewhere, as on a panel's key slid off to cancel, does nothing.
 	pub(crate) fn pointer_up(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) {
-		let finished = self.drag.take();
 		self.pointer = Some((sx, sy));
-		if let Some(drag) = &finished {
-			self.end_press(drag, cx);
-		}
-		if finished.as_ref().is_some_and(|d| d.moved) {
-			if let Some(cd) = finished.and_then(|d| d.cluster)
+		let Some(drag) = self.drag.take() else { return };
+		self.end_press(&drag, cx);
+		if drag.moved {
+			if let Some(cd) = drag.cluster
 				&& !cd.last_targets.is_empty()
 			{
 				let settled = cd.last_targets;
@@ -447,13 +458,14 @@ impl GraphPage {
 					let now = cx.background_executor().now();
 					springs.set_targets(now, &settled, None, Some(NUDGE_SPRING));
 				}
-				self.persist_layout(cx);
+				let positions = self.custom_positions.clone();
+				self.save_layout("save-graph-layout", move |app, scope| app.stores.graphs.write_layout(scope, &positions), cx);
 				cx.notify();
 			}
 			return;
 		}
 		// The press that stopped a coast was no click.
-		if finished.as_ref().is_some_and(|d| d.stopped_coast) {
+		if drag.stopped_coast {
 			return;
 		}
 		match self.hit_at(sx, sy) {
@@ -467,12 +479,17 @@ impl GraphPage {
 		}
 	}
 
+	/// The side of its squares the topic's name is drawn on.
+	fn name_side(&self, topic_id: &str) -> NameSide {
+		self.labels.borrow().shown_side(topic_id).unwrap_or_default()
+	}
+
 	fn hit_at(&self, sx: f32, sy: f32) -> Option<CanvasHit> {
 		let guard = self.last_scene.borrow();
 		let scene = guard.as_ref()?;
 		let cam = self.cam.unwrap_or_else(|| home_cam(scene.frame));
 		let near = is_near(pitch_of(cam, scene.frame, scene.nn), cam.z);
-		let hit = hit_test(&scene.sky, project(cam, scene.frame), near, &scene.figures.places, sx, sy)?;
+		let hit = hit_test(&scene.sky, project(cam, scene.frame), near, &scene.figures.places, |id| self.name_side(id), sx, sy)?;
 		let hit = match hit {
 			CanvasHit::Fact(fid) => match scene.sky.star(&fid) {
 				Some(star) if scene.sketched_topics.contains(&star.topic_id) => CanvasHit::Topic(star.topic_id.clone()),

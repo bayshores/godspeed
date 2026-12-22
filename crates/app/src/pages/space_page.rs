@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use gpui_kit::{App, SharedString};
 
-use crate::derive::space_page::{SpaceWords, down_of, stacked_at, up_of};
+use crate::derive::space_page::{STARTING_HEIGHTS, SpaceWords, down_of, stacked_at, up_of};
 use crate::kit::space_page::Measured;
 use crate::look::ActiveLook as _;
 use crate::motion::seconds_since;
@@ -56,8 +56,7 @@ pub(crate) struct SpaceMotion {
 
 impl SpaceMotion {
 	pub(crate) fn new(cx: &App) -> SpaceMotion {
-		// Before its first layout the page is about as tall as the approved one.
-		SpaceMotion { epoch: cx.background_executor().now(), stacked: None, pane: None, cover: None, closing_pane: None, words: None, blank: None, slide: false, empty: None, switched: false, crossing: false, laid: None, begun: false, measured: Rc::new(Cell::new((172., 210., 0., 172.))), sidebar_to_come: 0. }
+		SpaceMotion { epoch: cx.background_executor().now(), stacked: None, pane: None, cover: None, closing_pane: None, words: None, blank: None, slide: false, empty: None, switched: false, crossing: false, laid: None, begun: false, measured: Rc::new(Cell::new(STARTING_HEIGHTS)), sidebar_to_come: 0. }
 	}
 
 	fn now(&self, cx: &App) -> f64 {

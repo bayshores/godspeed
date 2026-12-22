@@ -38,7 +38,7 @@ const APP_MENU: [(&str, Option<&str>); 5] = [
 	("Keyboard shortcuts", Some("shortcuts")),
 	("Release notes", None),
 	("Report a bug", None),
-	("Open godspeed Folder", None),
+	("Open godspeed folder", None),
 ];
 
 pub(super) fn space_more_control(
@@ -254,7 +254,7 @@ pub(super) fn noise_word(parts: &FrameParts, window: &Window, cx: &App) -> Optio
 /// The magnifier: Search's key, and its sheet under it while open.
 pub(super) fn search_key(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let frame = parts.frame.clone();
-	let on_pick: search::OnPick = Rc::new(move |chat_id, _, cx| frame.update(cx, |frame, cx| frame.open_saved_chat(chat_id, cx)));
+	let on_pick: search::OnPick = Rc::new(move |chat_id, window, cx| frame.update(cx, |frame, cx| frame.open_saved_chat(chat_id, window, cx)));
 	search::key((&parts.frame, &parts.feed, parts.now_ms), on_pick, window, cx)
 }
 
@@ -292,7 +292,7 @@ fn app_menu_items(frame: &Entity<Frame>, feed: &Entity<Feed>, closed: &[Space], 
 						frame.update(cx, |frame, cx| frame.show_whats_new(None, window, cx));
 					} else if name == "Report a bug" {
 						crate::os::bug_report::open();
-					} else if name == "Open godspeed Folder" {
+					} else if name == "Open godspeed folder" {
 						frame.read(cx).open_godspeed_folder();
 					}
 				}),

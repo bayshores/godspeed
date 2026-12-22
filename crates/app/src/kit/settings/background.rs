@@ -24,9 +24,9 @@ use crate::kit::{ctl, sheet};
 use crate::look::ActiveLook as _;
 use crate::look::ground::{Backdrop, plain, plain_pick};
 use crate::look::tint::{free_color, held_lightness};
-use gs_core::contracts::oklch::{Oklch, oklch_of};
+use gs_core::contracts::oklch::{Oklch, oklch_of, rgb_of};
 use crate::motion::glide::glide;
-use crate::pages::settings::SettingsPage;
+use crate::pages::settings::{SettingsPage, plain_start};
 use crate::records::settings_page::{AppearanceSettingsRecord, Background, BackgroundKind};
 
 /// The least a tile is wide: two side by side fill the 340 wide controls column inside its card,
@@ -41,8 +41,8 @@ const TILE_MIN_H: f32 = 96.;
 /// its start sits on.
 pub(crate) const DARK_STOPS: usize = percent(DARKNESS_MAX) - percent(DARKNESS_LEAST) + 1;
 pub(crate) const DARK_START_STOP: usize = percent(DARKNESS_START) - percent(DARKNESS_LEAST);
-/// The darkness slider marks its least and its start.
-const DARK_MARKS: [usize; 2] = [0, DARK_START_STOP];
+/// The darkness slider marks its start.
+const DARK_MARKS: [usize; 1] = [DARK_START_STOP];
 
 /// A share of 0 to 1 as a whole percent.
 const fn percent(share: f64) -> usize {
@@ -79,7 +79,11 @@ pub(crate) fn background_card(page: &Entity<SettingsPage>, frame: &Entity<Frame>
 				BackgroundKind::Fog => Some(draft(kind).map_or_else(|| Backdrop::fog(appearance.fog), |pick| Backdrop::Fog(free_color(pick)))),
 				BackgroundKind::SeeThrough => Some(Backdrop::SeeThrough),
 				BackgroundKind::Picture => kept.clone().map(Backdrop::Picture),
-				BackgroundKind::Color => appearance.color.map(|rgb| Backdrop::Color(draft(kind).map_or_else(|| plain(rgb), |pick| plain(gs_core::contracts::oklch::rgb_of(pick))))),
+				// With no color kept, the tile shows the one a click on it starts from.
+				BackgroundKind::Color => {
+					let rgb = draft(kind).map_or_else(|| appearance.color.unwrap_or_else(plain_start), rgb_of);
+					Some(Backdrop::Color(plain(rgb)))
+				}
 			};
 			let p = page.clone();
 			tile(kind, shown, kind == picked, cx).pending(kind == BackgroundKind::Picture && choosing).on_click(move |_, window, cx| p.update(cx, |p, cx| p.pick_background(kind, window, cx))).into_any_element()
@@ -104,7 +108,7 @@ pub(crate) fn background_card(page: &Entity<SettingsPage>, frame: &Entity<Frame>
 }
 
 /// One background as a tile: a small picture of it as the window would draw it now, and its name.
-/// With nothing to show yet (no picture chosen, no color picked) the picture's place holds a plus.
+/// With no picture chosen yet, the picture's place holds a plus.
 fn tile(kind: BackgroundKind, shown: Option<Backdrop>, picked: bool, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let corner = tokens.radius.mark_key;
@@ -138,6 +142,8 @@ fn tile(kind: BackgroundKind, shown: Option<Backdrop>, picked: bool, cx: &App) -
 /// the row's end.
 fn picture_keys(page: &Entity<SettingsPage>, problem: Option<SharedString>, choosing: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	// A missing picture has none behind it to pick another in place of.
+	let choose_label = if problem.is_some() { "Choose a picture" } else { "Choose another" };
 	let problem = problem.map(|why| Words::new(why, Role::Ui, tokens.error_ink()).named(PAGE, "bg-missing").wraps());
 	let (choose, remove) = (page.clone(), page.clone());
 	let keys = h_flex()
@@ -145,7 +151,7 @@ fn picture_keys(page: &Entity<SettingsPage>, problem: Option<SharedString>, choo
 		.flex_wrap()
 		.justify_end()
 		.gap(px(8.))
-		.child(keys::plain(PAGE, "bg-choose", "Choose another", cx).disabled(choosing).on_click(move |_, window, cx| choose.update(cx, |p, cx| p.choose_picture(window, cx))))
+		.child(keys::plain(PAGE, "bg-choose", choose_label, cx).disabled(choosing).on_click(move |_, window, cx| choose.update(cx, |p, cx| p.choose_picture(window, cx))))
 		.child(keys::plain(PAGE, "bg-remove", "Remove", cx).disabled(choosing).on_click(move |_, _, cx| remove.update(cx, SettingsPage::remove_picture)));
 	v_flex().w_full().gap(px(12.)).children(problem).child(keys).into_any_element()
 }
@@ -173,8 +179,7 @@ fn strips(page: &Entity<SettingsPage>, name: &'static str, pick: Oklch, of: fn(u
 	)
 }
 
-/// The darkness: a slider from its least to its most in steps of 1%, marked at the least and the
-/// start. The
+/// The darkness: a slider from its least to its most in steps of 1%, marked at the start. The
 /// window follows while it is dragged, and one field is saved when it is let go.
 fn darkness(page: &Entity<SettingsPage>, dark: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let least = percent(DARKNESS_LEAST);
@@ -207,5 +212,5 @@ fn darkness(page: &Entity<SettingsPage>, dark: f32, window: &mut Window, cx: &mu
 		window,
 		cx,
 	));
-	div().w_full().pt(px(16.)).child(slider_row("Darkness", "dark", pct, track, text_one)).into_any_element()
+	div().w_full().pt(px(16.)).child(slider_row("Darkness", Role::Ui, "dark", pct, track, text_one)).into_any_element()
 }

@@ -14,8 +14,14 @@ pub struct WhisperMissingError {
 
 impl fmt::Display for WhisperMissingError {
 	fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-		write!(f, "Recordings need whisper.cpp and ffmpeg. Run `{SPEECH_TOOL_INSTALL}`, then retry the file.")
+		write!(f, "Recordings need whisper.cpp and ffmpeg. {}, then retry the file.", how_to_install(std::env::consts::OS))
 	}
+}
+
+/// How to get both programs on the system named `os`. Only a Mac is told to use Homebrew. Elsewhere
+/// they come from many places, and godspeed finds them on the PATH it started with.
+fn how_to_install(os: &str) -> String {
+	if os == "macos" { format!("Run `{SPEECH_TOOL_INSTALL}`") } else { "Install both so that `whisper-cli` and `ffmpeg` are on your PATH, restart godspeed".to_owned() }
 }
 
 impl std::error::Error for WhisperMissingError {}
@@ -83,8 +89,12 @@ mod tests {
 	}
 
 	#[test]
-	fn the_missing_error_carries_the_install_hint() {
+	fn the_missing_error_carries_the_install_hint_of_its_system() {
+		assert_eq!(how_to_install("macos"), "Run `brew install whisper-cpp ffmpeg`");
+		for os in ["windows", "linux"] {
+			assert!(!how_to_install(os).contains("brew"), "{os} has no brew");
+		}
 		let err = WhisperMissingError { missing: vec!["ffmpeg"] };
-		assert_eq!(err.to_string(), "Recordings need whisper.cpp and ffmpeg. Run `brew install whisper-cpp ffmpeg`, then retry the file.");
+		assert_eq!(err.to_string(), format!("Recordings need whisper.cpp and ffmpeg. {}, then retry the file.", how_to_install(std::env::consts::OS)));
 	}
 }

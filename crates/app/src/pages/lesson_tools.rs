@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui_kit::{Context, SharedString};
+use gs_core::session::tool_activity::failed_label;
 use gs_services::turns::StreamToolCall;
 
 use super::lesson::{Block, LessonPage};
@@ -77,7 +78,7 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	pub(super) fn handle_tool_end(&mut self, call_id: &str, is_error: bool, output_preview: Option<String>, output_trimmed: bool, cx: &mut Context<Self>) {
+	pub(crate) fn handle_tool_end(&mut self, call_id: &str, is_error: bool, output_preview: Option<String>, output_trimmed: bool, cx: &mut Context<Self>) {
 		let Some(start) = self.live_blocks_start else { return };
 		let preview = output_preview.map(SharedString::from);
 		let blocks = Rc::make_mut(&mut self.blocks);
@@ -89,6 +90,9 @@ impl LessonPage {
 			{
 				item.running = false;
 				item.is_error = is_error;
+				if is_error {
+					item.settled_label = SharedString::from(failed_label(&item.running_label, item.category, preview.as_deref()));
+				}
 				item.output_preview = preview;
 				item.output_trimmed = output_trimmed;
 				changed = true;

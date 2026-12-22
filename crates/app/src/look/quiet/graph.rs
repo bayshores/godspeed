@@ -286,7 +286,7 @@ fn build_chrome_layer(
 		PanelPlace::Alone => (l.room_h - l.top_h - l.foot_h - ALONE_PAD * 2.).max(120.),
 	};
 	let fit = PanelFit {
-		stacked: l.room_w < PANEL_STACK_W || l.side,
+		stacked: cx.look().tokens.laid_width(l.room_w) < PANEL_STACK_W || l.side,
 		alone: l.alone,
 		most: match l.place {
 			PanelPlace::Side => room_most,

@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Pixels, ScrollHandle, SharedString, Size, TestSupportExt as _, Window, div, px};
 
 pub(crate) use self::panel::Panel;
-use crate::derive::space_page::{Large, Layout, Rect, SpaceWords, drawn, stacked_at};
+use crate::derive::space_page::{Large, Layout, Rect, STARTING_HEIGHTS, SpaceWords, drawn, stacked_at};
 use crate::kit::changing::with_the_words;
 use crate::kit::glass::scaled_from_corner;
 use crate::kit::reg_fills;
@@ -79,8 +79,8 @@ pub(crate) struct WordKeys {
 
 /// Where a space page's words and panel lie for corner-card placement: `under_whole` gives their
 /// bounds at rest with the whole corner card under the page (to choose whole vs title form), and
-/// `title_obstacles` gives the actual drawn words and panel active-controls bounds for the current
-/// resting-title layout (to yield the collapsed title row sideways).
+/// `title_obstacles` gives them as drawn now, over the resting title row (to yield the collapsed
+/// title row sideways).
 pub(crate) struct SpaceParts {
 	pub(crate) under_whole: [Rect; 2],
 	pub(crate) title_obstacles: [Rect; 2],
@@ -92,9 +92,10 @@ pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App)
 	let (words_h, panel_rest, hang, words_to) = page.measured.get();
 	// The height the words come to, which centers one column, moves with a switch's words as the
 	// panel's room does, and glides on a resting page. A switch carrying the layout across holds the
-	// column's height still, as the layout itself carries the parts between their places.
-	let words_to = page.column_words_to.unwrap_or_else(|| with_the_words(PAGE, "words-to", words_to, &page.words, window, cx));
-	let framed = page.panel.framed;
+	// column's height still, as the layout itself carries the parts between their places. A page not
+	// measured yet has only a guess, which it leaves at once, so the panel never starts over the words.
+	let guessed = page.measured.get() == STARTING_HEIGHTS;
+	let words_to = page.column_words_to.unwrap_or_else(|| if guessed { words_to } else { with_the_words(PAGE, "words-to", words_to, &page.words, window, cx) });
 	let (panel, moving) = panel::panel(page.panel, page.words.clone(), window, cx);
 	let heights = (words_h, panel_rest + moving, hang, words_to);
 	let grow = cx.look().tokens.text_grow();
@@ -127,7 +128,7 @@ pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App)
 		.relative()
 		.w(px(w / up))
 		.h(px(at.height))
-		.child(place(at.words.x - words::ROW_SIDE, at.words.y, at.words.w + words::ROW_SIDE).child(words).on_prepaint(keep(0)))
+		.child(place(at.words.x - words::ROW_SIDE, at.words.y, at.words.w + 2. * words::ROW_SIDE).child(words).on_prepaint(keep(0)))
 		.child(place(at.panel.x, at.panel.y, at.panel.w).child(panel).children(page.under_panel.map(|keys| div().pt(px(UNDER_PANEL)).child(keys))).on_prepaint(keep(1)))
 		.test_support();
 	let page_el = div()
@@ -139,22 +140,13 @@ pub(crate) fn space_page(page: SpacePage<'_>, window: &mut Window, cx: &mut App)
 		.child(div().h(page.foot))
 		.test_support()
 		.into_any_element();
-	let title_obstacles = drawn_controls(&at, up, framed).map(|part| Rect { x: part.x + page.shift, ..part });
+	let title_obstacles = drawn_parts(&at, up).map(|part| Rect { x: part.x + page.shift, ..part });
 	(page_el, SpaceParts { under_whole: drawn_parts(&under_whole, whole_up), title_obstacles })
 }
 
-/// The words' and the panel's boxes as drawn `up` times larger: the words reach out by their rows' side.
+/// The words' and the panel's boxes as drawn `up` times larger: the words reach out by their rows' side
+/// at both ends.
 fn drawn_parts(at: &Layout, up: f32) -> [Rect; 2] {
-	let words = Rect { x: at.words.x - words::ROW_SIDE, w: at.words.w + words::ROW_SIDE, ..at.words };
+	let words = Rect { x: at.words.x - words::ROW_SIDE, w: at.words.w + 2. * words::ROW_SIDE, ..at.words };
 	[words.scaled(up), at.panel.scaled(up)]
-}
-
-/// The actual drawn words box and panel active-controls box as drawn `up` times larger: words keep
-/// their full right edge, while the panel insets by its outer frame padding plus the composer's
-/// 16 pt horizontal padding so the collapsed title row yields to real controls.
-fn drawn_controls(at: &Layout, up: f32, framed: f32) -> [Rect; 2] {
-	let words = Rect { x: at.words.x - words::ROW_SIDE, w: at.words.w + words::ROW_SIDE, ..at.words };
-	let panel_inset = framed * panel::PAD + 16.;
-	let panel = Rect { w: (at.panel.w - panel_inset).max(0.), ..at.panel };
-	[words.scaled(up), panel.scaled(up)]
 }

@@ -14,7 +14,7 @@ use crate::App;
 use crate::outcome::{Outcome, Stop, refuse};
 
 /// What Appearance says while the window draws the fog in place of the learner's picture.
-const PICTURE_MISSING: &str = "Your picture is missing. Pick it again.";
+const PICTURE_MISSING: &str = "Your picture is missing.";
 /// The one sentence for a file that cannot be the background. HEIC is read only on the Mac.
 #[cfg(target_os = "macos")]
 const PICTURE_REFUSED: &str = "Pick a PNG, JPEG, HEIC or WebP picture of up to 40 MB.";
@@ -32,11 +32,11 @@ pub async fn choose_background_picture(app: &Arc<App>, source: PathBuf) -> Outco
 }
 
 fn choose_now(app: &Arc<App>, source: &Path) -> Outcome<Json> {
-	let size = std::fs::metadata(source).map_err(|err| Stop::Refuse(fsx::node_error_message(&err, "stat", source)))?.len();
+	let size = std::fs::metadata(source).map_err(|err| Stop::Throw(fsx::node_error_message(&err, "stat", source)))?.len();
 	if size > MAX_PICTURE_BYTES {
 		return refuse(PICTURE_REFUSED);
 	}
-	let bytes = std::fs::read(source).map_err(|err| Stop::Refuse(fsx::node_error_message(&err, "open", source)))?;
+	let bytes = std::fs::read(source).map_err(|err| Stop::Throw(fsx::node_error_message(&err, "open", source)))?;
 	let Some(soft) = soften_backdrop(&bytes).or_else(|| soften_backdrop(&converted(app, source)?)) else { return refuse(PICTURE_REFUSED) };
 	let name = app.stores.backgrounds.save(&soft)?;
 	let why = match patch_settings_section(app, "look", &json!({ "backdrop": { "kind": "picture", "picture": name } })) {
@@ -161,7 +161,8 @@ mod tests {
 		let big = root.join("big.png");
 		std::fs::File::create(&big).unwrap().set_len(MAX_PICTURE_BYTES + 1).unwrap();
 		assert_eq!(refusal(choose_background_picture(&app, big).await), PICTURE_REFUSED);
-		assert!(refusal(choose_background_picture(&app, root.join("gone.png")).await).starts_with("ENOENT"));
+		let gone = choose_background_picture(&app, root.join("gone.png")).await;
+		assert!(matches!(gone, Err(Stop::Throw(_))), "the learner would read a system error: {gone:?}");
 		assert!(app.stores.settings.read_settings().unwrap().is_none(), "nothing saved");
 	}
 

@@ -62,6 +62,12 @@ describe("the packaged Claude helper binary", () => {
 	});
 });
 
+describe("the app's id on Windows", () => {
+	it("is the one the installer registers", () => {
+		assert.deepEqual(strings(read("crates/app/src/os/notify.rs"), "APP_ID"), strings(read("scripts/gpui-package-common.mjs"), "BUNDLE_ID"));
+	});
+});
+
 describe("the looks sweep's list script", () => {
 	it("names the text-size passes as the sweep does", () => {
 		const sweep = read("crates/app/src/layout_check/looks_sweep.rs");

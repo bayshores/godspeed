@@ -111,7 +111,7 @@ fn the_old_talk_chat_is_only_read() {
 	assert_eq!(fx.store.rename_chat("chat_talk", "Mine").map(drop), kept);
 	assert_eq!(fx.store.set_chat_space("chat_talk", Some("sp_1")).map(drop), kept);
 	assert_eq!(fx.store.save_attachment("chat_talk", "x.pdf", b"%PDF").map(drop), kept);
-	assert!(!fx.store.delete_chat("chat_talk"));
+	assert_eq!(fx.store.delete_chat("chat_talk"), Ok(false));
 	assert_eq!(std::fs::read_to_string(fx.file("chat_talk")).unwrap(), text);
 	assert_eq!(std::fs::read_dir(fx.store.dir.join("chat_talk")).unwrap().count(), 1);
 	assert_eq!(std::fs::read(fx.store.dir.join("chat_talk/0123456789ab-Notes.pdf")).unwrap(), b"%PDF-1.4 made up");
@@ -128,7 +128,7 @@ fn legacy_talk_chats_are_included_in_chat_lists_and_space_lists() {
 	assert_eq!(fx.store.list_chats().len(), 1);
 	assert_eq!(fx.store.list_space_chats("sp_1").len(), 1);
 	assert_eq!(fx.store.list_space_chats("sp_1")[0]["id"], json!(id));
-	assert!(fx.store.delete_chat(id));
+	assert_eq!(fx.store.delete_chat(id), Ok(true));
 }
 
 #[test]
@@ -253,11 +253,13 @@ fn writers_keep_updated_at_where_the_typescript_does() {
 	fx.store.append_turn_usage("chat_a", &json!({ "id": "t1", "tokens": 1 })).unwrap();
 	fx.store.append_turn_usage("chat_a", &json!({ "id": "t1", "tokens": 2 })).unwrap();
 	fx.store.append_turn_usage("chat_a", &json!({ "id": "t2" })).unwrap();
+	fx.store.save_messages_quietly("chat_a", &[json!({ "role": "custom", "customType": "review" })]).unwrap();
 	let record = fx.store.get_chat("chat_a").unwrap();
 	assert_eq!(record["updatedAt"], json!("2026-01-02T00:00:00.000Z"));
 	assert_eq!((record["title"].as_str(), record["spaceId"].as_str()), (Some("New"), Some("cls_1")));
 	assert_eq!(record["turns"], json!([{ "id": "t1", "tokens": 1 }, { "id": "t2" }]));
 	assert_eq!(record["deadlineId"], json!("ddl_1"));
+	assert_eq!(record["messages"].as_arr().unwrap().len(), 1);
 	assert_eq!(keys(&record), ["id", "title", "createdAt", "updatedAt", "messages", "version", "spaceId", "deadlineId", "tree", "turns"]);
 	let cleared = fx.store.set_chat_space("chat_a", None).unwrap();
 	assert!(cleared.get("spaceId").is_none());
@@ -287,7 +289,7 @@ fn the_list_is_newest_first_with_summaries_that_follow_writes() {
 	assert_eq!((list[0]["kind"].as_str(), list[0]["messageCount"].as_i64(), list[0]["pendingQuestion"].as_bool(), list[0]["pendingProblem"].as_bool()), (Some("teach"), Some(1), Some(false), Some(false)));
 	fx.store.rename_chat("chat_a", "Renamed").unwrap();
 	assert_eq!(fx.store.list_chats()[1]["title"], json!("Renamed"));
-	assert!(fx.store.delete_chat("chat_a"));
+	assert_eq!(fx.store.delete_chat("chat_a"), Ok(true));
 	assert_eq!(fx.store.list_chats().len(), 1);
 }
 
@@ -326,16 +328,34 @@ fn delete_removes_the_record_and_its_folder_once() {
 	assert_eq!(fx.store.save_attachment(&id, "dir/a.png", b"x").unwrap_err(), "Invalid attachment name: dir/a.png");
 	assert_eq!(fx.store.save_attachment("../x", "a.png", b"x").unwrap_err(), "Invalid chat id: ../x");
 	let mut changes = fx.events.subscribe();
-	assert!(fx.store.delete_chat(&id));
+	assert_eq!(fx.store.delete_chat(&id), Ok(true));
 	assert_eq!(changes.try_recv().unwrap().kind, EventKind::ChatsChanged);
 	assert!(!fx.file(&id).exists() && !file.exists());
-	assert!(!fx.store.delete_chat(&id) && !fx.store.delete_chat("../x"));
+	assert_eq!((fx.store.delete_chat(&id), fx.store.delete_chat("../x")), (Ok(false), Ok(false)));
 	assert!(changes.try_recv().is_err());
 	// A file where the folder would be goes with the record, as rmSync takes it.
 	fx.seed(old("chat_f", "x"));
 	fsx::write_text_atomic(&fx.store.dir.join("chat_f"), "file").unwrap();
-	assert!(fx.store.delete_chat("chat_f"));
+	assert_eq!(fx.store.delete_chat("chat_f"), Ok(true));
 	assert!(!fx.store.dir.join("chat_f").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_chat_whose_record_cannot_be_removed_says_so_and_stays_whole() {
+	use std::os::unix::fs::PermissionsExt;
+
+	let fx = Fixture::new();
+	let id = fx.store.create_chat("t", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+	let sent = fx.store.save_attachment(&id, "a.png", b"png").unwrap();
+	let mut changes = fx.events.subscribe();
+	std::fs::set_permissions(&fx.store.dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+	let failed = fx.store.delete_chat(&id);
+	std::fs::set_permissions(&fx.store.dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+	assert!(failed.is_err(), "a chat that stayed reads as {failed:?}");
+	assert!(fx.store.get_chat(&id).is_some() && sent.exists());
+	assert!(changes.try_recv().is_err(), "a chat that stayed was announced as removed");
+	assert_eq!(fx.store.delete_chat(&id), Ok(true));
 }
 
 #[test]
@@ -361,10 +381,10 @@ fn list_chats_combines_lessons_and_chats_and_excludes_archived_talk() {
 	assert_eq!(fx.store.get_chat(&chat_id).unwrap()["title"], json!("Untitled lesson"));
 	fx.store.set_chat_space(&chat_id, None).unwrap();
 	assert!(fx.store.get_chat(&chat_id).unwrap()["spaceId"].is_null());
-	assert!(fx.store.delete_chat(&chat_id));
+	assert_eq!(fx.store.delete_chat(&chat_id), Ok(true));
 	assert!(fx.store.get_chat(&chat_id).is_none());
 	assert!(fx.store.rename_chat("chat_talk", "No").is_err());
-	assert!(!fx.store.delete_chat("chat_talk"));
+	assert_eq!(fx.store.delete_chat("chat_talk"), Ok(false));
 }
 
 fn plain_chat(fx: &Fixture) -> String {

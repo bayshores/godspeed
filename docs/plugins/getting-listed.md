@@ -48,4 +48,4 @@ An entry is the repository, the tag, `path` for a plugin in a folder, and these 
 | The tag's zip | A single wrapping folder (as GitHub's zips have) is removed, and hidden files such as `.github` are left out. A name landing outside the plugin's folder refuses the whole tag. |
 | The copied fields | Checked by [the manifest's rules](manifest.md). |
 | The manifest at the tag | Its `id`, `uses`, `network`, `lesson` and `space` must equal the entry's, else the add or update is refused and nothing is kept, so a tag can't ask for more than was reviewed or show elsewhere. |
-| The list | An entry that breaks a rule is left out; of two with one id the first is kept. A list that isn't JSON, has a `version` other than 1 or is over 256 KB reads as empty. |
+| The list | An entry that breaks a rule is left out; of two with one id the first is kept. A list that isn't JSON, has a `version` other than 1 or is over 256 KB is not used: the Add sheet says the list could not be loaded. |

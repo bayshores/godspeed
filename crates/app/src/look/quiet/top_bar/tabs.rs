@@ -173,8 +173,7 @@ pub(super) fn rest_width(tab: &Tab, crumb: f32, window: &Window, cx: &App) -> f3
 }
 
 fn width_with(tab: &Tab, name: f32, crumb: f32, at_rest: bool, window: &Window, cx: &App) -> f32 {
-	// A tab with a crumb ends at the crumb's own padding, not its own.
-	let crumb = if tab.crumb { crumb - (PAD_X - INSIDE_GAP) } else { 0. };
+	let crumb = if tab.crumb { crumb } else { 0. };
 	2. * PAD_X + name + tail_width(tab, at_rest, window, cx) + crumb
 }
 
@@ -234,7 +233,6 @@ pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<A
 	let label = std::iter::once(tab.name().to_string()).chain(tab.tags.iter().filter(|tag| !tag.no_room).map(|tag| tag.words.to_string())).collect::<Vec<_>>().join(", ");
 	let mut key = bar_tile::tile("nav", &thing, cx)
 		.aria_label(label)
-		.pr(px(if tab.crumb { INSIDE_GAP } else { PAD_X }))
 		.child(name_box)
 		.children(tags)
 		.on_click(on_tab_click(frame, tab))
@@ -331,13 +329,13 @@ fn crumb_fixed(parts: &FrameParts, (show_lesson_crumb, in_tab): (bool, bool), wi
 }
 
 /// The least room the open tab's crumb keeps in the compact look: its parts that cannot shrink,
-/// its link at its floor and its compact padding.
+/// its link at its floor and the padding at its end.
 pub(super) fn crumb_least(parts: &FrameParts, (show_lesson_crumb, in_tab): (bool, bool), window: &Window, cx: &App) -> f32 {
 	let Some((fixed, has_more)) = crumb_fixed(parts, (show_lesson_crumb, in_tab), window, cx) else { return 0. };
 	if has_more && lesson_crumb_hidden(parts, in_tab, cx) {
 		return fixed;
 	}
-	fixed + LINK_FLOOR + if has_more { 0. } else { 8. }
+	fixed + LINK_FLOOR + if has_more { 0. } else { PAD_X }
 }
 
 /// The open tab's crumb, after a "›" when `in_tab` (or on its own lit glass tile when not, for a
@@ -352,7 +350,7 @@ pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, (wide, s
 		Head::Mock { mock, .. } => mock_bar_crumb(&parts.frame, mock, ink, wide, window, cx),
 		_ => return None,
 	};
-	let pad = if has_more { 0. } else { between_looks(8., PAD_X, wide) };
+	let pad = if has_more { 0. } else { PAD_X };
 	let tile_h = cx.look().tokens.size.bar_tile_h();
 	// The crumb's name gives way first, but never past the parts that cannot shrink, or they would
 	// spill out over the tile after the tab.

@@ -136,7 +136,10 @@ fn a_chat_begun_in_a_terminal_names_its_folder_under_its_title_and_draws_no_math
 		assert!(sheet.contains(&line.origin) && sheet.contains(&line.bottom_right()), "the folder line sits in the sheet at {width}: {line:?} in {sheet:?}");
 		if width >= TWO_COL_AT {
 			let title = cx.update_window(window, |_, window, _| window.find(ctl("head", "title")).bounds()).unwrap();
-			assert!(line.top() >= title.bottom() && line.left() >= title.left(), "the folder line sits under the title at {width}: {line:?}, title {title:?}");
+			assert!(line.top() >= title.bottom(), "the folder line sits under the title at {width}: {line:?}, title {title:?}");
+			// The title, the folder and the writing row under the text start on one left edge.
+			let (name, turn) = cx.update_window(window, |_, window, _| (window.find(ElementId::Name("cut:head:where".into())).bounds(), window.find(reg("lesson:turn")).bounds())).unwrap();
+			assert!((name.left() - turn.left()).abs() < px(0.5) && (line.left() - turn.left()).abs() < px(0.5), "the title {name:?}, the folder {line:?} and the column {turn:?} start apart at {width}");
 		}
 		headless::save_picture(&mut cx, window, &format!("folder-chat-{width}"));
 		let breaches = check_frame_rules(&mut cx, window, class);

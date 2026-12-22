@@ -509,7 +509,7 @@
 						{
 							"path": "spaces/READ ME.txt",
 							"type": "file",
-							"text": "These are shortcuts to your space files in godspeed, grouped like the Files page.\n\nAdd, remove or switch files in the godspeed window, not here. godspeed keeps this folder up to date and removes only the shortcuts it made, so anything else you put here stays.\n"
+							"text": "These are shortcuts to your space files in godspeed, grouped like Files in a space's sidebar.\n\nAdd, remove or switch files in the godspeed window, not here. godspeed keeps this folder up to date and removes only the shortcuts it made, so anything else you put here stays.\n"
 						}
 					],
 					"copies": [
@@ -601,7 +601,7 @@
 						{
 							"path": "spaces/READ ME.txt",
 							"type": "file",
-							"text": "These are shortcuts to your space files in godspeed, grouped like the Files page.\n\nAdd, remove or switch files in the godspeed window, not here. godspeed keeps this folder up to date and removes only the shortcuts it made, so anything else you put here stays.\n"
+							"text": "These are shortcuts to your space files in godspeed, grouped like Files in a space's sidebar.\n\nAdd, remove or switch files in the godspeed window, not here. godspeed keeps this folder up to date and removes only the shortcuts it made, so anything else you put here stays.\n"
 						},
 						{
 							"path": "spaces/mine.txt",

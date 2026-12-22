@@ -9,6 +9,7 @@ use gpui_kit::base::{ElementExt as _, Interpolate as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, HighlightStyle, Hsla, SharedString, TestSupportExt as _, Window, div, px, relative};
+use gs_core::messages::content_reader::{SpanKind, read_content_spans};
 
 use super::unfold::unfold_for_find;
 use super::verdict::{outcome_chip, verdict_chip};
@@ -117,6 +118,10 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	});
 
 	let role = if open { Role::Talk } else { Role::Ui };
+	// Open, the question may take many lines: the badge and the arrow stand beside its first.
+	let line = role.of(&cx.look().tokens).line;
+	let beside_first = |part: AnyElement| div().flex_none().h(line).flex().items_center().child(part);
+	let verdict_chip = verdict_chip.map(|chip| if open { beside_first(chip).into_any_element() } else { chip });
 	let summary_question = tool_text(&format!("answered-{at}-q"), &block.question, (role, q_ink, !open), question_lit, window, cx);
 
 	let show_given = block.shows_given();
@@ -124,7 +129,8 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	let compact_answer = (!open && show_given).then(|| summary_answer(block, at, a_ink, answer_lit.clone(), window, cx)).flatten();
 	let compact_answer = compact_answer.map(|answer| div().max_w(relative(0.42)).min_w_0().child(answer).on_prepaint(move |drawn, _, _| answer_room.set([answer_room.get()[0], Some(drawn.size.width)])));
 
-	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink);
+	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink).into_any_element();
+	let chevron = if open { beside_first(chevron).mt(px(CARD_Y)).into_any_element() } else { chevron };
 	let toggle_state = open_state.clone();
 	// It reaches below over the card's room only when nothing follows its line.
 	let below = if open || block.thinking.is_some() { CARD_GAP } else { CARD_Y };
@@ -133,6 +139,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.mb(px(-below))
 		.w(cx.look().tokens.size.key)
 		.justify_center()
+		.when(open, |key| key.items_start())
 		.tip(if open { "Hide details" } else { "Show details" })
 		.child(chevron)
 		.on_click(move |_, _, cx| {
@@ -145,7 +152,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	let head = h_flex()
 		.w_full()
 		.min_w_0()
-		.items_center()
+		.map(|row| if open { row.items_start() } else { row.items_center() })
 		.gap(px(10.))
 		.children(verdict_chip)
 		.child(div().flex_1().min_w_0().child(summary_question).on_prepaint(move |drawn, _, _| rooms.set([Some(drawn.size.width), rooms.get()[1]])))
@@ -257,7 +264,7 @@ fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), (a_i
 		let right_el = if let Some(text) = &block.right_text {
 			tool_text(&format!("answered-{at}-right"), text, (Role::Talk, a_ink, false), Vec::new(), window, cx)
 		} else if let Some(typed) = &block.typed_right {
-			drawn(typed, a_ink)
+			drawn(typed, &format!("answered-{at}-right"), (Role::Talk, a_ink, false), Vec::new(), window, cx)
 		} else {
 			return None;
 		};
@@ -272,58 +279,77 @@ fn summary_answer(block: &AnsweredBlock, at: usize, ink: Hsla, lit: Vec<(Range<u
 		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Ui, ink).named("lesson", &format!("answered-{at}")).cut().highlighted(lit).into_any_element());
 	}
 	if let Some(typed) = &block.typed_answer {
+		let answer = drawn(typed, &format!("answered-{at}"), (Role::Ui, ink, true), lit, window, cx);
+		if typed.laid.is_none() {
+			return Some(answer);
+		}
 		// Drawn math has no ellipsis: the row shows its start and clips the rest, on purpose.
-		return Some(clipping(div(), &format!("lesson:answered-{at}-typed")).w_full().min_w_0().child(drawn(typed, ink)).test_support().into_any_element());
+		return Some(clipping(div(), &format!("lesson:answered-{at}-typed")).w_full().min_w_0().child(answer).test_support().into_any_element());
 	}
 	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Ui, ink, true), lit, window, cx))
 }
 
 /// Converts simple inline TeX (percentages, conditional bars, basic operators/Greek letters) into
 /// a readable single-line string so folded check summaries truncate cleanly with an ellipsis (`…`).
-/// Returns `None` for structural TeX (`\begin{...}`, `\frac`, `\sqrt`, etc.) so matrices and tall
-/// formulas still render with real math layout.
+/// Returns `None` for any other command (`\begin{...}`, `\frac`, `\sqrt`, etc.) so matrices and
+/// tall formulas still render with real math layout.
 fn simple_inline_math_text(text: &str) -> Option<String> {
-	const COMPLEX: [&str; 12] = ["\\begin{", "\\frac", "\\sqrt", "\\sum", "\\int", "\\prod", "\\lim", "\\matrix", "\\cases", "\\overline", "\\hat", "\\vec"];
-	if COMPLEX.iter().any(|cmd| text.contains(cmd)) {
-		return None;
+	// Only the dollars around math go: a price keeps its own.
+	let text: String = read_content_spans(text).into_iter().map(|span| if span.kind == SpanKind::Math { span.raw.trim_matches('$').to_owned() } else { span.raw }).collect();
+	let mut parts = text.split('\\');
+	let mut plain = parts.next()?.to_owned();
+	for part in parts {
+		// A command is read by its whole name: `\neg` also starts with `\ne`, and `\cdots` with `\cdot`.
+		let (name, rest) = part.split_at(part.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(part.len()));
+		if !name.is_empty() {
+			plain.push_str(simple_symbol(name)?);
+		} else if !rest.starts_with('%') {
+			return None;
+		}
+		plain.push_str(rest);
 	}
-	let stripped = text
-		.replace("$$", "")
-		.replace('$', "")
-		.replace("\\%", "%")
-		.replace("\\mid", "|")
-		.replace("\\cdot", "·")
-		.replace("\\times", "×")
-		.replace("\\approx", "≈")
-		.replace("\\leq", "≤")
-		.replace("\\le", "≤")
-		.replace("\\geq", "≥")
-		.replace("\\ge", "≥")
-		.replace("\\neq", "≠")
-		.replace("\\ne", "≠")
-		.replace("\\neg", "¬")
-		.replace("\\rightarrow", "→")
-		.replace("\\to", "→")
-		.replace("\\pm", "±")
-		.replace("\\alpha", "α")
-		.replace("\\beta", "β")
-		.replace("\\lambda", "λ")
-		.replace("\\theta", "θ")
-		.replace("\\pi", "π")
-		.replace("\\sigma", "σ")
-		.replace("\\mu", "μ");
-	if stripped.contains('\\') {
-		return None;
-	}
-	Some(stripped.split_whitespace().collect::<Vec<_>>().join(" "))
+	Some(plain.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The character that shows the TeX command `name` in a line of plain text.
+fn simple_symbol(name: &str) -> Option<&'static str> {
+	Some(match name {
+		"mid" => "|",
+		"cdot" => "·",
+		"times" => "×",
+		"approx" => "≈",
+		"leq" | "le" => "≤",
+		"geq" | "ge" => "≥",
+		"neq" | "ne" => "≠",
+		"neg" => "¬",
+		"rightarrow" | "to" => "→",
+		"pm" => "±",
+		"alpha" => "α",
+		"beta" => "β",
+		"lambda" => "λ",
+		"theta" => "θ",
+		"pi" => "π",
+		"sigma" => "σ",
+		"mu" => "μ",
+		_ => return None,
+	})
+}
+
+/// Words with nothing in them to draw: on one line cut to its room, or wrapping, with the places
+/// Find lights in them, `lit`.
+fn as_written(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla, bool), lit: Vec<(Range<usize>, HighlightStyle)>) -> AnyElement {
+	// Each line break gives way to one space, so the places keep their offsets.
+	let text = if one_line { SharedString::from(text.replace(['\r', '\n'], " ")) } else { text.clone() };
+	let words = Words::new(text, role, ink).named("lesson", name).highlighted(lit);
+	let words = if one_line { words.cut() } else { words.wraps() };
+	words.into_any_element()
 }
 
 /// Words a tool wrote, with any math in them drawn: on one line cut to its room, or wrapping with
 /// the math fitted to the card. Plain words carry the places Find lights in them, `lit`.
 fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla, bool), lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
 	if is_plain(text) {
-		let words = Words::new(text.clone(), role, ink).named("lesson", name).highlighted(lit);
-		return if one_line { words.cut() } else { words.wraps() }.into_any_element();
+		return as_written(name, text, (role, ink, one_line), lit);
 	}
 	if !one_line {
 		return tool_words("lesson", name, text, (role, ink), window, cx);
@@ -413,17 +439,18 @@ fn shown_answer(block: &AnsweredBlock, at: usize, ink: Hsla, lit: Vec<(Range<usi
 		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Talk, tokens.text.two).named("lesson", &format!("answered-{at}")).highlighted(lit).into_any_element());
 	}
 	if let Some(typed) = &block.typed_answer {
-		return Some(drawn(typed, ink));
+		return Some(drawn(typed, &format!("answered-{at}"), (Role::Talk, ink, false), lit, window, cx));
 	}
 	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Talk, ink, false), lit, window, cx))
 }
 
-/// Math typed as an answer, drawn as the writing box's band drew it, on a line of its own; source
-/// that cannot be drawn shows as it was typed.
-pub(crate) fn drawn(typed: &TypedMath, color: Hsla) -> AnyElement {
-	match &typed.laid {
-		Some(laid) => div().flex_none().child(Formula::new(laid.clone(), px(MATH_SIZE), color)).into_any_element(),
-		None => div().flex_none().text_color(color).child(typed.source.clone()).into_any_element(),
+/// A typed answer: math is drawn as the writing box's band drew it, on a line of its own, words
+/// have the math in them drawn, and anything else shows as it was typed.
+pub(super) fn drawn(typed: &TypedMath, name: &str, (role, ink, one_line): (Role, Hsla, bool), lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
+	match (&typed.laid, &typed.markdown) {
+		(Some(laid), _) => div().flex_none().child(Formula::new(laid.clone(), px(MATH_SIZE), ink)).into_any_element(),
+		(None, Some(markdown)) => tool_text(name, markdown, (role, ink, one_line), lit, window, cx),
+		(None, None) => as_written(name, &typed.source, (role, ink, one_line), lit),
 	}
 }
 
@@ -483,5 +510,24 @@ mod tests {
 		assert!(mid > 0. && mid < 1., "settles smoothly during second half: {mid}");
 		assert_eq!(flash_share(1., false), 0., "settled by 220 ms");
 		assert_eq!(flash_share(0.2, true), 0., "reduced motion skips inverse flash");
+	}
+
+	#[test]
+	fn simple_math_reads_each_command_by_its_whole_name() {
+		for (tex, plain) in [
+			("$\\neg p$", "¬ p"),
+			("$p \\to q$", "p → q"),
+			("$x \\ne y$ and $x \\neq z$", "x ≠ y and x ≠ z"),
+			("$$P(A \\mid B)$$ is 50\\%", "P(A | B) is 50%"),
+			("$2\\pi$", "2π"),
+		] {
+			assert_eq!(simple_inline_math_text(tex).as_deref(), Some(plain), "{tex}");
+		}
+		assert_eq!(simple_inline_math_text("$5").as_deref(), Some("$5"), "a price keeps its dollar");
+		assert_eq!(simple_inline_math_text("$5 and then $10").as_deref(), Some("$5 and then $10"));
+		// These only start like a simple command, or need real math layout.
+		for tex in ["$1 \\cdots n$", "$p \\leftrightarrow q$", "$x \\leftarrow y$", "$a \\pmod n$", "$\\top$", "$x \\gets 1$", "$\\frac{1}{2}$", "$\\{1\\}$"] {
+			assert_eq!(simple_inline_math_text(tex), None, "{tex}");
+		}
 	}
 }

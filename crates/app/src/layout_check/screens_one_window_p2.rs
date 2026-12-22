@@ -106,6 +106,10 @@ fn check_file_pane_screen_and_flows(now: i64) {
 	assert!(shows(&mut cx, window, ctl("ow-file", "reveal")), "Show in Finder button missing");
 	assert!(shows(&mut cx, window, ctl("ow-right", "file-close")), "Close button missing");
 	assert!(shows(&mut cx, window, ctl("study", "ask")), "The space's Ask box missing beside the file");
+	let (pages, name, close) = cx
+		.update_window(window, |_, window, _| (window.find(reg("ow-file:pdf")).bounds(), window.find(reg("ow-file:name")).bounds(), window.find(ctl("ow-right", "file-close")).bounds()))
+		.unwrap();
+	assert!((pages.left() - name.left()).abs() < px(0.5) && (pages.right() - close.right()).abs() < px(0.5), "the pages {pages:?} do not end level with the head, {name:?} to {close:?}");
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-1440");
 	headless::save_picture(&mut cx, window, "ow2-01-file-opened-1440");
 

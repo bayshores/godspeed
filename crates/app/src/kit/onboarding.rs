@@ -142,14 +142,17 @@ fn draw_intro(page: &Entity<OnboardingPage>, cx: &App) -> AnyElement {
 	v_flex()
 		.id(reg("onboarding:intro"))
 		.w_full()
-		.max_w(px(480.))
+		// Wide enough for the sentence on one line at any text size.
+		.max_w(px(tokens.widen(560.)))
 		.items_center()
 		.gap(px(20.))
 		.child(Words::new("godspeed", Role::Mark { narrow: false }, tokens.text.one).named(PAGE, "wordmark"))
 		.child(
-			Words::new("A quiet workspace where your teacher helps you learn deeply.", Role::Section, tokens.text.two)
-				.named(PAGE, "intro-sub")
-				.wraps(),
+			div().w_full().text_center().child(
+				Words::new("A quiet workspace where your teacher helps you learn deeply.", Role::Section, tokens.text.two)
+					.named(PAGE, "intro-sub")
+					.wraps(),
+			),
 		)
 		.child(div().pt(px(8.)).child(start))
 		.test_support()
@@ -310,9 +313,9 @@ fn draw_teacher_step(page: &Entity<OnboardingPage>, ready: bool, waiting: bool, 
 }
 
 fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (name_input, picked, made_id, busy, error, can_submit) = {
+	let (name_input, picked, space_made, busy, error, can_submit) = {
 		let s = page.read(cx);
-		(s.space_name_input.clone(), s.picked.clone(), s.made_space_id.clone(), s.busy, s.error.clone(), s.can_submit_space(cx))
+		(s.space_name_input.clone(), s.picked.clone(), s.made_space.is_some(), s.busy, s.error.clone(), s.can_submit_space(cx))
 	};
 	let summary = picked_summary(picked.as_ref());
 	let name_field = field(PAGE, "space-name", &name_input, None, window, cx);
@@ -362,7 +365,7 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "space-error").wraps().into_any_element());
 
-	let skip_btn = made_id.is_none().then(|| {
+	let skip_btn = (!space_made).then(|| {
 		let p_skip = page.clone();
 		keys::quiet(PAGE, "skip", "Skip", cx)
 			.disabled(busy)

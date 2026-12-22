@@ -52,7 +52,8 @@ const ACTIVE_CHECK_CACHE_KEY: usize = usize::MAX;
 /// Output of `reading_column`: items to scroll, and the block the view is asked to show.
 pub(crate) struct ColumnDraw {
 	pub(crate) items: Vec<AnyElement>,
-	pub(crate) scroll_to_item: Option<usize>,
+	/// The item, and how far under its top the view is to start.
+	pub(crate) scroll_to_item: Option<(usize, Pixels)>,
 }
 
 /// The view within this of the column's end is at the chat's end.
@@ -86,8 +87,8 @@ pub(crate) fn place_column(handle: &ScrollHandle, page: &Entity<LessonPage>, gli
 	let mut follow = moves.follow.get();
 	let placed = follow.let_go() && !gliding;
 	moves.follow.set(follow);
-	if let Some(block) = moves.to_block.take().and_then(|at| handle.bounds_for_item(at)) {
-		moves.glide.to(block.top() - handle.bounds().top());
+	if let Some((block, under)) = moves.to_block.take().and_then(|(at, under)| Some((handle.bounds_for_item(at)?, under))) {
+		moves.glide.to(block.top() + under - handle.bounds().top());
 	}
 	if !following {
 		moves.glide.drive(handle, window, cx);
@@ -467,13 +468,16 @@ pub(crate) fn reading_column(
 	// The offer waits for the teacher to be done, as the reply it stands under does.
 	let at_work = seen.work.as_ref().is_some_and(Work::is_waited_for);
 	// Folding, it keeps the space it last offered.
-	let offer = model.move_offer.clone().filter(|_| !at_work);
+	let offer = model.move_offer.clone().filter(|_| !at_work && !model.page.read(cx).homework.stays_with_deadline);
 	let offer = glide_open_held("lesson:move-offer", offer, |to, _, cx| div().w_full().pt(px(BLOCKS_APART)).child(move_offer_card(&model.page, &to, cx)).into_any_element(), window, cx);
 	items.push(div().w_full().max_w(px(measure(cx))).child(offer).into_any_element());
 	let notes_strip = end_notes_block(&model.page, seen.end_notes.as_ref(), seen.end_notes_arrived, color, window, cx);
 	items.push(div().w_full().max_w(px(measure(cx))).child(notes_strip).into_any_element());
 
-	let scroll_to_item = reveal_target.or_else(|| short_check_scroll.then_some(active_item_index).flatten());
+	// The room over a check's card is inside its item, as is the column's own room over the first
+	// item. The view starts at the card, so a short window has room for the keys at its foot.
+	let pinned_check = active_item_index.filter(|_| short_check_scroll).map(|at| (at, px(BLOCKS_APART)));
+	let scroll_to_item = reveal_target.map(|at| (at, px(0.))).or(pinned_check);
 	ColumnDraw { items, scroll_to_item }
 }
 

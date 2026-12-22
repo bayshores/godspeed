@@ -10,7 +10,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, Focusable as _, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::files_column::{KeyCallback, PAGE, SpaceRows};
+use super::files_column::{KeyCallback, PAGE, ROW_PAD, SpaceRows};
 use crate::derive::one_window::LeftChatRow;
 use crate::kit::field::typing_glass;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -273,7 +273,7 @@ fn chat_row(page: &str, row: &LeftChatRow, active: bool, rest_ink: Hsla, spot: H
 		.min_w_0()
 		.min_h(px(CHAT_ROW))
 		.px(px(ROW_SIDE))
-		.py(px(5.))
+		.py(px(ROW_PAD))
 		.gap(px(AFTER_SYMBOL))
 		.corner(tokens.radius.row)
 		.child(row_symbol(IconName::MessageCircle, cx))

@@ -105,9 +105,13 @@ pub(super) fn read_record(app: &App) -> AskedRecord {
 	app.stores.asked.read()
 }
 
-/// Changes the record and saves it; a failed save is only logged.
+/// Changes the record for a note of what godspeed itself asked. A failed save is only logged: such a
+/// note just stops the same ask from coming twice. An answer the learner gives is saved with
+/// `stores.asked` directly, so a failed save reaches the screen.
 pub(super) fn change_record(app: &App, change: impl FnOnce(&mut AskedRecord)) {
-	app.stores.asked.update(change);
+	if let Err(err) = app.stores.asked.update(change) {
+		eprintln!("[spaces] could not save what was asked: {err}");
+	}
 }
 
 /// The deadline ids asked about: the record's and the old Talk chat's (read only, never written).
@@ -130,9 +134,9 @@ pub fn not_yet(app: &App, space_id: &str, deadline_id: &str) -> Outcome<()> {
 	if !space["deadlines"].items().iter().any(|d| d["id"].as_str() == Some(deadline_id)) {
 		return refuse("Unknown deadline");
 	}
-	change_record(app, |r| {
+	app.stores.asked.update(|r| {
 		r.overdue_asked.insert(deadline_id.to_owned());
-	});
+	})?;
 	Ok(())
 }
 
@@ -289,5 +293,14 @@ mod tests {
 		assert_eq!(overdue_asked(&app), [exam]);
 		assert!(read_record(&app).asked.contains("d_old"), "a version 1 record keeps what it asked");
 		assert_eq!(not_yet(&app, &space_id, "ddl_nope"), Err(crate::outcome::Stop::Refuse("Unknown deadline".to_owned())));
+	}
+
+	#[test]
+	fn a_not_yet_that_was_not_saved_is_an_error() {
+		let (app, exam) = one_exam("deadline-requests-not-yet-unsaved");
+		let space_id = app.stores.spaces.list_space_records()[0]["id"].str_or_empty().to_owned();
+		// A folder in the file's place makes every save fail.
+		std::fs::create_dir_all(app.paths.data.join("deadline-requests.json")).unwrap();
+		assert!(matches!(not_yet(&app, &space_id, &exam), Err(crate::outcome::Stop::Throw(_))));
 	}
 }

@@ -6,11 +6,13 @@ use std::sync::Arc;
 use gs_base::clock;
 use gs_base::tasks::{detach, spawn_blocking};
 use gs_core::spaces::file_state::FileStatus;
+use gs_json::Json;
 
 use super::enqueue_file;
 use super::indexing::index_unindexed_files;
 use crate::spaces::folder::scan_linked_folder;
 use crate::App;
+use crate::graph::topics::schedule_topic_grouping;
 
 /// How long after launch the catch-up of unfinished files waits.
 const STARTUP_SCAN_DELAY_MS: i64 = 10_000;
@@ -19,13 +21,19 @@ const SCAN_PERIOD_MS: i64 = 60_000;
 /// Queues every file left waiting or unfinished (app start, the graph turned back on).
 pub(crate) fn queue_waiting_files(app: &Arc<App>) {
 	for record in app.stores.spaces.list_space_records() {
-		if record["closed"].truthy() {
-			continue;
-		}
-		for file in record["files"].items() {
-			if FileStatus::of(file).is_some_and(FileStatus::is_waiting) {
-				enqueue_file(app, record["id"].str_or_empty(), file["id"].str_or_empty());
-			}
+		queue_waiting_files_of(app, &record);
+	}
+}
+
+/// Queues the files one space left waiting or unfinished. A closed space's wait until it is
+/// reopened.
+pub(crate) fn queue_waiting_files_of(app: &Arc<App>, record: &Json) {
+	if record["closed"].truthy() {
+		return;
+	}
+	for file in record["files"].items() {
+		if FileStatus::of(file).is_some_and(FileStatus::is_waiting) {
+			enqueue_file(app, record["id"].str_or_empty(), file["id"].str_or_empty());
 		}
 	}
 }
@@ -69,14 +77,16 @@ pub fn start_space_scanner(app: &Arc<App>) {
 	});
 }
 
-/// Waiting files queued, linked folders rescanned, the spaces checked and unindexed files
-/// indexed. The agent jobs run on is there from the start, so the spaces are checked now rather
-/// than at the first minute's scan.
+/// Waiting files queued, linked folders rescanned, a topic grouping asked for, the spaces checked
+/// and unindexed files indexed. A grouping the last run of the app still owed was only in memory;
+/// one on a space whose facts are all grouped asks no model. The agent jobs run on is there from
+/// the start, so the spaces are checked now rather than at the first minute's scan.
 async fn scan_at_start(app: &Arc<App>) {
 	queue_waiting_files(app);
 	for record in app.stores.spaces.list_space_records() {
 		if !record["closed"].truthy() {
 			scan_linked_folder(app, record["id"].str_or_empty(), false);
+			schedule_topic_grouping(app, record["id"].str_or_empty());
 		}
 	}
 	let check_app = app.clone();
@@ -96,6 +106,18 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::graph::topics::topic_grouping_pending;
+
+	#[tokio::test]
+	async fn each_open_space_is_asked_at_the_start_for_a_grouping_the_last_run_owed() {
+		let app = test_app(&scratch_dir("scan-owed-grouping"));
+		let space = |name: &str| app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].str_or_empty().to_owned();
+		let (open, closed) = (space("Algebra"), space("Sets"));
+		app.stores.spaces.update_space(&closed, &json!({ "closed": true })).unwrap();
+		scan_at_start(&app).await;
+		assert!(topic_grouping_pending(&app, &open));
+		assert!(!topic_grouping_pending(&app, &closed));
+	}
 
 	#[tokio::test]
 	async fn the_spaces_are_checked_at_the_start() {

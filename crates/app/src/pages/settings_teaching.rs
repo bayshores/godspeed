@@ -62,7 +62,7 @@ pub(crate) struct SettingsTeachingPage {
 	read_gen: u64,
 	/// Saves started. A read begun before or during one leaves the saved settings alone.
 	saves: u64,
-	search_gen: u64,
+	pub(crate) search_gen: u64,
 	_read: Option<Task<()>>,
 	_search_read: Option<Task<()>>,
 	pub(super) _action: Option<Task<()>>,
@@ -172,17 +172,27 @@ impl SettingsTeachingPage {
 			cx,
 			"load web search",
 			async move { read_web_search(app).await },
-			move |this, res, cx| {
-				if this.search_gen != token {
-					return;
-				}
-				this.web_search = match res {
-					Ok(Ok(v)) => Read::Ready(v),
-					Ok(Err(e)) | Err(e) => Read::Failed(e),
-				};
-				cx.notify();
-			},
+			move |this, res, cx| this.land_web_search(token, res.and_then(|read| read), cx),
 		));
+	}
+
+	/// Shows a lookup's answer, unless a later lookup or key change replaced it.
+	pub(crate) fn land_web_search(&mut self, token: u64, res: Result<WebSearchRecord, String>, cx: &mut Context<Self>) {
+		if self.search_gen != token {
+			return;
+		}
+		self.web_search = match res {
+			Ok(v) => Read::Ready(v),
+			Err(e) => Read::Failed(e),
+		};
+		cx.notify();
+	}
+
+	/// Shows the key just saved or removed. A lookup still out holds the old key, so it is dropped.
+	fn key_changed(&mut self, view: WebSearchRecord) {
+		self.search_gen = self.search_gen.wrapping_add(1);
+		self.web_search = Read::Ready(view);
+		self.changing_tavily = false;
 	}
 
 	pub(crate) fn open_tavily_signup(&mut self, url: &str, cx: &mut Context<Self>) {
@@ -410,8 +420,7 @@ impl SettingsTeachingPage {
 				this.busy = false;
 				match res {
 					Ok(Ok(view)) => {
-						this.web_search = Read::Ready(view);
-						this.changing_tavily = false;
+						this.key_changed(view);
 						let _ = window_handle.update(cx, |_, window, cx| {
 							this.tavily_input.update(cx, |input, cx| input.set_value("", window, cx));
 						});
@@ -438,10 +447,7 @@ impl SettingsTeachingPage {
 			|this, res, cx| {
 				this.busy = false;
 				match res {
-					Ok(Ok(view)) => {
-						this.web_search = Read::Ready(view);
-						this.changing_tavily = false;
-					}
+					Ok(Ok(view)) => this.key_changed(view),
 					Ok(Err(err)) | Err(err) => this.tavily_error = Some(err.into()),
 				}
 				cx.notify();

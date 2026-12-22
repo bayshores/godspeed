@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use parking_lot::lock_api::ArcReentrantMutexGuard;
 use parking_lot::{Mutex, RawMutex, RawThreadId, ReentrantMutex};
@@ -83,6 +84,15 @@ impl Locks {
 	/// comes after this one. It never waits, so it is not checked against the order.
 	pub fn try_lock(&self, key: LockKey<'_>) -> Option<Guard> {
 		let inner = self.entry(&key).try_lock_arc()?;
+		Some(self.guard(key, inner))
+	}
+
+	/// The lock, waited for until `deadline` at most: for a caller that must never hang on it. A
+	/// free lock is taken even when the deadline has passed.
+	pub fn try_lock_until(&self, key: LockKey<'_>, deadline: Instant) -> Option<Guard> {
+		#[cfg(any(test, feature = "lock-order-check"))]
+		order::check(&key);
+		let inner = self.entry(&key).try_lock_arc_until(deadline)?;
 		Some(self.guard(key, inner))
 	}
 
@@ -177,6 +187,23 @@ mod tests {
 		assert!(locks.try_lock(LockKey::Space("a")).is_some(), "the same thread gets it again");
 		let l3 = locks.clone();
 		assert!(std::thread::spawn(move || l3.try_lock(LockKey::Space("a")).is_none()).join().unwrap(), "another thread doesn't wait for it");
+	}
+
+	#[test]
+	fn a_lock_waited_for_until_a_deadline_is_given_up_at_it() {
+		let locks = Locks::new();
+		let past = Instant::now();
+		let held = locks.lock(LockKey::Chat("a"));
+		let others = locks.clone();
+		std::thread::spawn(move || {
+			assert!(others.try_lock_until(LockKey::Chat("a"), past).is_none(), "another thread holds it");
+			assert!(others.try_lock_until(LockKey::Chat("b"), past).is_some(), "a free lock is taken past the deadline");
+		})
+		.join()
+		.unwrap();
+		drop(held);
+		assert!(locks.try_lock_until(LockKey::Chat("a"), past).is_some());
+		assert!(locks.held.lock().is_empty());
 	}
 
 	#[test]

@@ -7,13 +7,14 @@
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Focusable as _, MouseButton, NavigationDirection, SharedString, Window, px};
+use gpui_kit::{AnyElement, App, Context, Div, Focusable as _, MouseButton, NavigationDirection, SharedString, Subscription, Window, px};
 use gs_base::config::VERSION;
 
 use super::Frame;
 use crate::derive::space_page::fits_beside;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchChats, ShowShortcuts, Study, ToggleSidebar, ToggleThinking};
+use crate::kit::lesson::choices::{ChoiceKeyInput, parse_choice_key};
 use crate::kit::one_window::right_col_w;
 use crate::kit::{bar_sheet, shortcuts};
 use crate::kit::words::{Role, Words};
@@ -88,6 +89,47 @@ impl Frame {
 			.on_key_down(cx.listener(Self::on_frame_key_down))
 	}
 
+	/// Notes which control had the keys in the frame now on screen, before the next one is drawn.
+	pub(super) fn note_keys(&mut self, window: &Window, cx: &mut Context<Self>) {
+		if let Some(focused) = window.focused(cx).filter(|focused| self.focus.contains(focused, window)) {
+			self.drawn_keys = Some(focused.downgrade());
+		}
+		if self.keys_wait.is_some() {
+			cx.defer_in(window, Self::give_waited_keys);
+		}
+	}
+
+	/// Gives the keys to the control they wait for, once it is drawn. Another page, or keys the
+	/// learner has moved since, ends the wait.
+	fn give_waited_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some((waited, place)) = self.keys_wait.take() else { return };
+		let Some(control) = waited.upgrade() else { return };
+		if place != *self.place.shown() || !self.focus.is_focused(window) {
+			return;
+		}
+		if self.focus.contains(&control, window) {
+			window.focus(&control, cx);
+		} else {
+			self.keys_wait = Some((waited, place));
+		}
+	}
+
+	/// The keys of a control that leaves the screen go to the nearest thing still drawn around it, as
+	/// a dialog is, else to the window: with the keys nowhere, the window hears no key of the list.
+	/// Keys given to a control that is still to be drawn, as Find's field is while it comes in, wait
+	/// for it with the window, since it may never be drawn, as a menu closed under a dialog is not.
+	pub(super) fn take_lost_keys(window: &mut Window, cx: &mut Context<Self>) -> Subscription {
+		cx.on_focus_lost(window, |frame, window, cx| {
+			if let Some(waited) = window.focused(cx).filter(|focused| frame.drawn_keys.as_ref().is_none_or(|drawn| *drawn != *focused)) {
+				frame.keys_wait = Some((waited.downgrade(), frame.place.shown().clone()));
+				window.focus(&frame.focus, cx);
+				return;
+			}
+			let keys = window.focus_lost_restore_target(cx).unwrap_or_else(|| frame.focus.clone());
+			window.focus(&keys, cx);
+		})
+	}
+
 	fn on_frame_key_down(&mut self, event: &gpui_kit::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			return;
@@ -119,18 +161,20 @@ impl Frame {
 		if !self.in_lesson() {
 			return;
 		}
-		let Some(input) = crate::kit::lesson::choices::parse_choice_key(event) else {
+		let Some(input) = parse_choice_key(event) else {
 			return;
 		};
-		if !matches!(input, crate::kit::lesson::choices::ChoiceKeyInput::Tab)
-			&& self.lesson.update(cx, |page, cx| page.handle_choice_key(input, false, window, cx))
-		{
+		let focused = window.focused(cx);
+		// Enter and Space press the control that has the keys, so they reach the choices only while none has.
+		let presses = matches!(input, ChoiceKeyInput::Enter | ChoiceKeyInput::Space);
+		let on_control = focused.as_ref().is_some_and(|focused| focused.tab_stop);
+		if !(presses && on_control) && self.lesson.update(cx, |page, cx| page.handle_choice_key(input, None, cx)) {
 			cx.stop_propagation();
 			return;
 		}
 		// Enter on the page itself, not on a focused key, presses the writing row's next key.
-		let on_page = window.focused(cx).is_none_or(|focused| focused == self.focus);
-		if on_page && matches!(input, crate::kit::lesson::choices::ChoiceKeyInput::Enter) && self.lesson.update(cx, crate::pages::lesson::LessonPage::enter_away) {
+		let on_page = focused.is_none_or(|focused| focused == self.focus);
+		if on_page && matches!(input, ChoiceKeyInput::Enter) && self.lesson.update(cx, crate::pages::lesson::LessonPage::enter_away) {
 			cx.stop_propagation();
 		}
 	}
@@ -287,9 +331,7 @@ impl Frame {
 		if self.hide_menu_row(cx) {
 			return;
 		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. } | Place::SavedLesson(_))
-			&& self.progress.read(cx).has_open_modal()
-		{
+		if self.progress_dialog_drawn(cx) {
 			self.progress.update(cx, |p, cx| {
 				p.close_enlarged_file(window, cx);
 				p.close_mock_dialog(window, cx);

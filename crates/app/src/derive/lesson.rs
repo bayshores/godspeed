@@ -100,15 +100,24 @@ fn capital_problem_name(number: &str) -> String {
 	chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
-/// "The answer was C, About 9%.": the right choices by their place and words. None when no choice
-/// is right.
+/// What stands before the right answer on a judged check.
+pub(crate) const ANSWER_WAS: &str = "The answer was";
+
+/// "The answer was C, About 9%.": the right choices by their place and words, with one mark at the
+/// end whether or not a choice ends in its own. None when no choice is right.
 pub(crate) fn answer_was(right: &[(usize, &str)]) -> Option<String> {
 	if right.is_empty() {
 		return None;
 	}
 	let letters: Vec<String> = right.iter().map(|(at, _)| choice_letter(*at).to_string()).collect();
-	let labels: Vec<&str> = right.iter().map(|(_, label)| *label).collect();
-	Some(format!("The answer was {}, {}.", letters.join(" and "), labels.join(" and ")))
+	let labels: Vec<&str> = right
+		.iter()
+		.map(|(_, label)| label.trim())
+		.map(|label| label.strip_suffix('.').filter(|rest| !rest.ends_with('.')).unwrap_or(label))
+		.collect();
+	let words = labels.join(" and ");
+	let stop = if words.ends_with(['.', '?', '!', '…']) { "" } else { "." };
+	Some(format!("{ANSWER_WAS} {}, {words}{stop}", letters.join(" and ")))
 }
 
 /// The line at the last topic's stop, the lesson's end mark.
@@ -179,6 +188,10 @@ mod tests {
 	fn the_answer_line_names_each_right_choice_by_letter_and_words() {
 		assert_eq!(answer_was(&[(2, "About 9%")]).as_deref(), Some("The answer was C, About 9%."));
 		assert_eq!(answer_was(&[(0, "x"), (3, "y")]).as_deref(), Some("The answer was A and D, x and y."));
+		assert_eq!(answer_was(&[(2, "It halves.")]).as_deref(), Some("The answer was C, It halves."));
+		assert_eq!(answer_was(&[(0, "It halves."), (1, "It doubles.")]).as_deref(), Some("The answer was A and B, It halves and It doubles."));
+		assert_eq!(answer_was(&[(1, "Is it even?")]).as_deref(), Some("The answer was B, Is it even?"));
+		assert_eq!(answer_was(&[(1, "1, 2, 3...")]).as_deref(), Some("The answer was B, 1, 2, 3..."));
 		assert_eq!(answer_was(&[]), None);
 	}
 

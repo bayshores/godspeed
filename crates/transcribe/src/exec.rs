@@ -16,10 +16,7 @@ const MAX_BUFFER: usize = 16 * 1024 * 1024;
 pub(crate) async fn run_program(program: &Path, args: &[OsString]) -> Result<(), String> {
 	let name = program.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
 	let failed = |detail: String| format!("{name} failed: {detail}");
-	let mut command = Command::new(program);
-	command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-	child_env::hide_window(&mut command);
-	let mut child = child_env::start(&mut command).map_err(|err| failed(spawn_message(program, &err)))?;
+	let mut child = child_env::start(&mut command(program, args)).map_err(|err| failed(spawn_message(program, &err)))?;
 	let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
 	let overflow = Notify::new();
 	let drained = async { tokio::join!(capture(stdout, "stdout", &overflow), capture(stderr, "stderr", &overflow)) };
@@ -40,6 +37,15 @@ pub(crate) async fn run_program(program: &Path, args: &[OsString]) -> Result<(),
 	let lines: Vec<&str> = text::trim(&stderr_text).split('\n').collect();
 	let tail = lines[lines.len().saturating_sub(3)..].join(" ");
 	Err(failed(if tail.is_empty() { problem } else { tail }))
+}
+
+/// `program` with the environment every program godspeed starts gets, ended when dropped.
+fn command(program: &Path, args: &[OsString]) -> Command {
+	let mut command = Command::new(program);
+	command.args(args).env_clear().envs(child_env::program_vars(std::env::vars_os(), std::env::consts::OS));
+	command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+	child_env::hide_window(&mut command);
+	command
 }
 
 /// Node's `err.message` for a program that did not start.
@@ -99,6 +105,12 @@ mod tests {
 		let scratch = Scratch::new("exec");
 		let args: Vec<OsString> = args.iter().map(OsString::from).collect();
 		run_program(&script(&scratch, body), &args).await
+	}
+
+	#[test]
+	fn a_program_gets_only_the_environment_chosen_for_it() {
+		let shown = format!("{:?}", command(Path::new("/bin/ffmpeg"), &[]).as_std());
+		assert!(shown.starts_with("env -i "), "the app's whole environment was passed on");
 	}
 
 	#[tokio::test]

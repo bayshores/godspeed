@@ -197,7 +197,7 @@ static QUESTION_ROLE: LazyLock<Json> = LazyLock::new(|| {
 	)
 });
 
-static PLAN_NODE_ID: LazyLock<Json> = LazyLock::new(|| {
+pub(super) static PLAN_NODE_ID: LazyLock<Json> = LazyLock::new(|| {
 	string(
 		"Required while a plan is running: a node id from this session's plan map ([Study plan] or plan_init). Leave out in a plain chat with no plan.",
 	)

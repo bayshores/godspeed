@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use gs_json::{Json, Obj, json};
 
-use super::{LessonPlanState, PlanStatuses, StepBar, TAGGING_TOOLS, is_plan_written, step_bar_from_statuses};
+use super::{LessonPlanState, PlanStatuses, StepBar, TAGGING_TOOLS, finished_step, is_plan_written, step_bar_from_statuses};
 use crate::contracts::chat::TOPIC_DONE_TOOL;
 use crate::messages::lesson_markers::{PLAN_ENDED, PLAN_RESUMED};
 use crate::messages::native_messages::PRACTICE_CONCLUDE_TOOL;
@@ -569,11 +569,7 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 	let resumable_end_index = (!running && paused.is_some() && fallback_tree.is_some()).then_some(resumable_end_index).flatten();
 	let statuses = if fallback_tree.is_some() { active.to_statuses() } else { PlanStatuses::default() };
 	let stop = active.build_stop(fallback_tree);
-	let finished = stop
-		.as_ref()
-		.filter(|s| !s["keptGoing"].truthy())
-		.and_then(|s| s["nodeId"].as_str());
-	let step_bar: Option<StepBar> = fallback_tree.map(|t| step_bar_from_statuses(t, &statuses, finished));
+	let step_bar: Option<StepBar> = fallback_tree.map(|t| step_bar_from_statuses(t, &statuses, finished_step(stop.as_ref())));
 	LessonPlanState {
 		running,
 		active_start: active.start,

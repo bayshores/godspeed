@@ -30,7 +30,7 @@ const MAX_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// The seven updater states shown by Settings and the update banner.
+/// The updater states shown by Settings and the update banner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UpdateStatus {
 	Idle,
@@ -40,6 +40,8 @@ pub(crate) enum UpdateStatus {
 	UpToDate,
 	Error,
 	Disabled,
+	/// No update can replace the app where it is now (`install::must_move`).
+	MustMove,
 }
 
 impl UpdateStatus {
@@ -52,6 +54,7 @@ impl UpdateStatus {
 			UpdateStatus::UpToDate => "up-to-date",
 			UpdateStatus::Error => "error",
 			UpdateStatus::Disabled => "disabled",
+			UpdateStatus::MustMove => "must-move",
 		}
 	}
 }
@@ -93,6 +96,8 @@ pub(crate) struct UpdaterConfig {
 	pub(crate) settings_path: PathBuf,
 	pub(crate) target: Option<PlatformTarget>,
 	pub(crate) allow_in_debug: bool,
+	/// The running program; None when the system does not say.
+	pub(crate) exe: Option<PathBuf>,
 }
 
 impl UpdaterConfig {
@@ -104,6 +109,7 @@ impl UpdaterConfig {
 			settings_path: data_dir.join("settings.json"),
 			target: PlatformTarget::current(),
 			allow_in_debug: false,
+			exe: std::env::current_exe().inspect_err(|err| eprintln!("updater: couldn't locate the running program: {err}")).ok(),
 		}
 	}
 }
@@ -115,7 +121,7 @@ struct UpdaterCore {
 
 impl UpdaterCore {
 	fn try_begin(&mut self) -> bool {
-		if self.busy || self.shown.status == UpdateStatus::Disabled {
+		if self.busy || matches!(self.shown.status, UpdateStatus::Disabled | UpdateStatus::MustMove) {
 			return false;
 		}
 		self.busy = true;
@@ -151,11 +157,15 @@ impl UpdaterHandle {
 	/// Starts the updater with explicit `config`; `spawn_loop` controls whether the daily task runs.
 	pub(crate) fn start_with_config(config: UpdaterConfig, spawn_loop: bool) -> Self {
 		let initial = match disabled_reason(&config) {
-			None => UpdateStatus::Idle,
 			Some(why) => {
 				eprintln!("updater: disabled ({why})");
 				UpdateStatus::Disabled
 			}
+			None if config.exe.as_deref().is_some_and(install::must_move) => {
+				eprintln!("updater: off until the app is moved to the Applications folder (it runs from a read-only place)");
+				UpdateStatus::MustMove
+			}
+			None => UpdateStatus::Idle,
 		};
 		let snap = UpdateSnapshot::initial(initial);
 		let (watch_tx, _) = watch::channel(snap.clone());
@@ -409,6 +419,8 @@ mod tests {
 
 		let mut core = UpdaterCore { shown: UpdateSnapshot::initial(UpdateStatus::Disabled), busy: false };
 		assert!(!core.try_begin());
+		core.shown = UpdateSnapshot::initial(UpdateStatus::MustMove);
+		assert!(!core.try_begin());
 		core.shown = UpdateSnapshot::initial(UpdateStatus::Idle);
 		assert!(core.try_begin());
 		assert!(!core.try_begin());
@@ -448,10 +460,29 @@ mod tests {
 				settings_path: dir.join("settings.json"),
 				target: Some(PlatformTarget::DarwinAarch64),
 				allow_in_debug: true,
+				exe: None,
 			},
 			false,
 		);
 		assert_eq!(empty_key.snapshot().status, UpdateStatus::Disabled);
+	}
+
+	#[test]
+	fn an_app_that_must_move_first_never_checks_for_an_update() {
+		let handle = UpdaterHandle::start_with_config(
+			UpdaterConfig {
+				endpoint: "http://127.0.0.1:0/latest.json".to_owned(),
+				pubkey: TEST_PUBKEY_PLAIN.to_owned(),
+				current_version: "0.6.83".to_owned(),
+				settings_path: PathBuf::new(),
+				target: Some(PlatformTarget::DarwinAarch64),
+				allow_in_debug: true,
+				exe: Some(PathBuf::from("/private/var/folders/x/AppTranslocation/ID/d/godspeed.app/Contents/MacOS/godspeed")),
+			},
+			false,
+		);
+		LazyLock::force(&RUNTIME).block_on(handle.run_check(true));
+		assert_eq!((handle.snapshot().status, handle.snapshot().revision), (UpdateStatus::MustMove, 0));
 	}
 
 	#[test]
@@ -488,6 +519,7 @@ mod tests {
 					settings_path: dir.join("settings.json"),
 					target: Some(PlatformTarget::DarwinAarch64),
 					allow_in_debug: true,
+					exe: None,
 				},
 				false,
 			);

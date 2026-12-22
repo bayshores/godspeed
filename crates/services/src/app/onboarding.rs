@@ -1,7 +1,7 @@
 //! First-launch onboarding: who sees it. `boot_info` asks on every launch; the answer lives in
 //! settings.json as `general.onboarded`:
-//! - true: done (finished, or an existing user who skipped it);
-//! - false: in progress, shown until the learner finishes it;
+//! - true: done (finished, its first space made, or an existing user who skipped it);
+//! - false: in progress, shown until the learner makes the first space in it or finishes it;
 //! - absent: decided here, once. Someone an older godspeed let in through its outside door has
 //!   its access token (data/mcp-token), so is an existing user and skips it; everyone else gets it.
 //!

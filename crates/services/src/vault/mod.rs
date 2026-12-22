@@ -7,12 +7,14 @@ mod lesson_tool;
 mod maintain;
 mod notes_list;
 mod pass;
+mod record;
 mod search;
 mod setup;
 mod source;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod topic_data;
+mod waiting;
 mod write;
 
 use std::io;
@@ -103,7 +105,7 @@ fn with_reader<T>(app: &App, read: impl FnOnce(&VaultReader) -> T) -> Result<T, 
 		match existing {
 			Some(snap) => snap,
 			None => {
-				let opened = Arc::new(VaultReader::open(root_path).map_err(|err| VaultError::of(&err))?);
+				let opened = Arc::new(VaultReader::open(root_path, &app.paths.home).map_err(|err| VaultError::of(&err))?);
 				let mut slot = app.vault.reader.lock();
 				if slot.generation == generation {
 					slot.snapshot = Some(Arc::clone(&opened));
@@ -131,7 +133,7 @@ fn rescan(app: &App) -> Result<bool, VaultError> {
 			Some(updated) => (true, Some(Arc::new(updated))),
 			None => (false, None),
 		},
-		None => (true, Some(Arc::new(VaultReader::open(root_path).map_err(|err| VaultError::of(&err))?))),
+		None => (true, Some(Arc::new(VaultReader::open(root_path, &app.paths.home).map_err(|err| VaultError::of(&err))?))),
 	};
 	if let Some(next) = next {
 		let mut slot = app.vault.reader.lock();
@@ -154,13 +156,17 @@ fn reread(app: &App, rel: &str) -> Result<(), VaultError> {
 	};
 	let next = match existing {
 		Some(current) => Arc::new(current.reread_snapshot(rel)),
-		None => Arc::new(VaultReader::open(root_path).map_err(|err| VaultError::of(&err))?),
+		None => Arc::new(VaultReader::open(root_path, &app.paths.home).map_err(|err| VaultError::of(&err))?),
 	};
 	let mut slot = app.vault.reader.lock();
 	if slot.generation == generation {
 		slot.snapshot = Some(next);
 	}
 	Ok(())
+}
+
+fn log(what: &str, err: &str) {
+	eprintln!("[vault] {what}: {err}");
 }
 
 fn notes_changed(app: &App) {
@@ -188,5 +194,18 @@ mod tests {
 		let _held = fx.app.vault.scanning.lock();
 		let count = with_reader(&fx.app, |r| r.search("pigeonhole", 5).len()).unwrap();
 		assert_eq!(count, 1);
+	}
+
+	#[test]
+	fn notes_in_a_folder_named_library_are_searched_but_not_the_home_folders_own() {
+		let fx = Fixture::new(&[]);
+		fx.write("Library/Reading.md", "pigeonhole principle");
+		rescan(&fx.app).unwrap();
+		assert_eq!(with_reader(&fx.app, |r| r.search("pigeonhole", 5).len()), Ok(1));
+		let home = &fx.app.paths.home;
+		std::fs::create_dir_all(home.join("Library")).unwrap();
+		std::fs::write(home.join("Library/Cache.md"), "pigeonhole principle").unwrap();
+		setup::change_vault(&fx.app, &gs_json::json!({ "path": home.to_string_lossy() })).unwrap();
+		assert_eq!(with_reader(&fx.app, |r| r.search("pigeonhole", 5).len()), Ok(0));
 	}
 }

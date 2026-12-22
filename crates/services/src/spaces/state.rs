@@ -49,7 +49,7 @@ pub struct SpacesState {
 	pub(super) shortcut_sync: Mutex<()>,
 	pub(super) text_checks: TextChecks,
 	pub(super) speech_model: ModelDownload,
-	pub(super) watcher: Mutex<Option<super::folder_watch::FolderWatcher>>,
+	pub(super) folder_watch: super::folder_watch::FolderWatch,
 	/// Held while a new space gets its first chat and while the new spaces left as made are
 	/// removed, so one is never removed before its chat is saved.
 	pub(super) new_spaces: Mutex<()>,

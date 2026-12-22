@@ -34,9 +34,10 @@ impl SentFrom {
 	}
 }
 
-/// Tells every view that `from` sent chat `chat_id` the input that added `messages` to its record.
-pub(crate) fn told_sent(app: &App, chat_id: &str, from: SentFrom, messages: &[Json]) {
-	app.events.emit(EventKind::LearnerSent, json!({ "chatId": chat_id, "from": from.to_json(), "messages": messages.to_vec() }));
+/// Tells every view that `from` sent chat `chat_id` the input that added `messages`. The record
+/// holds them by now, or gets them as the running turn ends when they `steer` it.
+pub(crate) fn told_sent(app: &App, chat_id: &str, from: SentFrom, messages: &[Json], steer: bool) {
+	app.events.emit(EventKind::LearnerSent, json!({ "chatId": chat_id, "from": from.to_json(), "messages": messages.to_vec(), "steer": steer }));
 }
 
 #[cfg(test)]
@@ -55,7 +56,7 @@ mod tests {
 		assert_ne!(first.sent_from(), SentFrom::Window);
 		let mut events = app.events.subscribe();
 		for from in [first.sent_from(), SentFrom::Window] {
-			told_sent(&app, &chat_id, from, &[json!({ "role": "user", "content": "yes" })]);
+			told_sent(&app, &chat_id, from, &[json!({ "role": "user", "content": "yes" })], false);
 			let told = events.try_recv().unwrap();
 			assert_eq!((told.kind, told.payload["chatId"].as_str(), SentFrom::of(&told.payload)), (EventKind::LearnerSent, Some(chat_id.as_str()), Some(from)));
 			assert_eq!(told.payload["messages"][0]["content"], json!("yes"));

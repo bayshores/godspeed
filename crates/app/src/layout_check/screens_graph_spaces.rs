@@ -13,7 +13,8 @@ use super::screens_graph::{ans, assert_picked_cluster_in_room, check_settled, fa
 use super::screens_graph_feel::stars;
 use super::screens_graph_shapes::{SHAPES, SHORT, tag_of, topic_on_screen, wait};
 use super::screens_magnified::{down, scroll, send, to, up};
-use super::{click_and_settle, frames_asked_at_rest, open_in, settle, step_frame, views};
+use super::screens_space_sky::sky_data;
+use super::{click_and_settle, frames_asked_at_rest, open_in, settle, step_frame, ticked, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::ctl;
@@ -22,6 +23,7 @@ use crate::pages::graph::GraphModel;
 use crate::pages::graph_camera::FLIGHT_MS;
 use crate::pages::graph_spaces::Spaces;
 use crate::pages::{Place, SpacePage};
+use crate::derive::graph::home_cam;
 use crate::derive::graph_layout::fit_spaces;
 use crate::records::graph::{GraphData, GraphTopicRecord};
 use crate::records::graph_spaces::join_spaces;
@@ -105,6 +107,7 @@ pub(super) fn all_spaces_widens_and_narrows_without_a_jump_at_every_shape() {
 
 		click_and_settle(&mut cx, window, ctl("graph", "all-spaces"));
 		assert_eq!(graph_spaces(&mut cx, &frame), Spaces::All, "the key turns All spaces on ({tag})");
+		assert_eq!(ticked(&mut cx, window, ctl("graph", "all-spaces")), Some(true), "the key says All spaces is on ({tag})");
 		land(&mut cx, window, &frame, all_spaces_fixture());
 		holds_still(&mut cx, &frame, alone, &format!("widening, the first frame ({tag})"));
 		check_settled(&mut cx, window, &frame, class, "graph-all-spaces");
@@ -116,6 +119,7 @@ pub(super) fn all_spaces_widens_and_narrows_without_a_jump_at_every_shape() {
 		click_and_settle(&mut cx, window, ctl("graph", "all-spaces"));
 		wait(&mut cx, window);
 		assert_eq!(graph_spaces(&mut cx, &frame), Spaces::One, "after the flight back the open space is read alone ({tag})");
+		assert_eq!(ticked(&mut cx, window, ctl("graph", "all-spaces")), Some(false), "the key says All spaces is off ({tag})");
 		holds_still(&mut cx, &frame, alone, &format!("the flight back ({tag})"));
 		land(&mut cx, window, &frame, populated_graph_fixture());
 		holds_still(&mut cx, &frame, alone, &format!("narrowing, the first frame alone ({tag})"));
@@ -398,4 +402,29 @@ pub(super) fn all_spaces_is_not_kept_past_the_graph() {
 		(g.spaces, g.data.ready().is_some_and(|data| !data.blocks.is_empty()))
 	});
 	assert_eq!((spaces, wide), (Spaces::One, false), "coming back, the Graph reads the open space alone");
+}
+
+/// The Graph left with All spaces on opens again on the whole of the open space, never at the small
+/// size the space had among the others.
+#[test]
+fn left_from_all_spaces_the_open_space_is_whole_again() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| sky_data(clock::now_ms(), None), place.clone());
+	prepare_space_graph(&mut cx, window, &frame);
+	click_and_settle(&mut cx, window, ctl("graph", "all-spaces"));
+	land(&mut cx, window, &frame, all_spaces_fixture());
+	wait(&mut cx, window);
+
+	cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::Space { id: SPACE_ID.into(), page: SpacePage::Progress }, cx)));
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |f, cx| f.open_at(place, cx)));
+	wait(&mut cx, window);
+	let (cam, home) = cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		assert!(g.data.ready().is_some_and(|data| data.blocks.is_empty() && !data.facts.is_empty()), "the open space alone is not drawn");
+		let scene = g.last_scene.borrow();
+		let home = home_cam(scene.as_ref().expect("the Graph drew a scene").frame);
+		(g.cam.unwrap_or(home), home)
+	});
+	assert!((cam.z - home.z).abs() < 0.01 && (cam.x - home.x).abs() < 1. && (cam.y - home.y).abs() < 1., "the open space is not whole: {cam:?}, whole is {home:?}");
 }

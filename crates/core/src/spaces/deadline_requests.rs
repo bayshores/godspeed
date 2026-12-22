@@ -320,14 +320,17 @@ fn reason_lines(reasons: &[Reason]) -> Vec<String> {
 /// Plain human-readable reason lines shown to the learner on a space-check proposal card (no ids).
 pub fn learner_reason_lines(reasons: &[Reason]) -> Vec<String> {
 	let mut lines = Vec::new();
-	let mut unweighed: Vec<(&str, usize)> = Vec::new();
+	// Two deadlines can share a name, and then the same file is a reason for each: count it once.
+	let mut unweighed: Vec<(&str, HashSet<&str>)> = Vec::new();
 	for reason in reasons {
 		match reason {
 			Reason::Unlinked(d) => lines.push(format!("{} has no linked study files yet", d.name)),
 			Reason::Info { name, .. } => lines.push(format!("New or updated info file: {name}")),
-			Reason::Unweighed { deadline_name, .. } => match unweighed.iter_mut().find(|(n, _)| *n == deadline_name.as_str()) {
-				Some((_, count)) => *count += 1,
-				None => unweighed.push((deadline_name.as_str(), 1)),
+			Reason::Unweighed { deadline_name, file_id, .. } => match unweighed.iter_mut().find(|(n, _)| *n == deadline_name.as_str()) {
+				Some((_, files)) => {
+					files.insert(file_id.as_str());
+				}
+				None => unweighed.push((deadline_name.as_str(), HashSet::from([file_id.as_str()]))),
 			},
 			Reason::Path { left, .. } => {
 				let suffix = if *left == 1 { "1 topic left" } else { "few topics left" };
@@ -335,8 +338,8 @@ pub fn learner_reason_lines(reasons: &[Reason]) -> Vec<String> {
 			}
 		}
 	}
-	for (name, count) in unweighed {
-		let files = if count == 1 { "1 new study file".to_owned() } else { format!("{count} new study files") };
+	for (name, files) in unweighed {
+		let files = if files.len() == 1 { "1 new study file".to_owned() } else { format!("{} new study files", files.len()) };
 		lines.push(format!("{files} to check against {name}"));
 	}
 	lines
@@ -541,6 +544,15 @@ mod tests {
 		assert!(reasons(&path(10, 7), &marked).is_empty(), "the same list is asked once");
 		assert!(reasons(&path(10, 10), &marked).is_empty(), "the same list with all strong");
 		assert_eq!(reasons(&path(11, 9), &marked).len(), 1, "a list that grew counts again");
+	}
+
+	#[test]
+	fn the_check_card_counts_a_file_once_for_deadlines_with_one_name() {
+		let new_file = |deadline_id: &str, file_id: &str| Reason::Unweighed { deadline_id: deadline_id.to_owned(), deadline_name: "Quiz".to_owned(), file_id: file_id.to_owned(), file_name: format!("{file_id}.pdf") };
+		let one = [new_file("d1", "f_w7"), new_file("d2", "f_w7")];
+		assert_eq!(learner_reason_lines(&one), ["1 new study file to check against Quiz"]);
+		let two = [new_file("d1", "f_w7"), new_file("d1", "f_w8"), new_file("d2", "f_w7")];
+		assert_eq!(learner_reason_lines(&two), ["2 new study files to check against Quiz"]);
 	}
 
 	#[test]

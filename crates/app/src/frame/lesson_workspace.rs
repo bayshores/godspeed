@@ -259,7 +259,7 @@ fn build_right_plan(snap: LessonPlanSnapshot, lesson_page: &Entity<LessonPage>, 
 		.enumerate()
 		.map(|(idx, title)| {
 			let current = snap.current == Some(idx);
-			let done = !current && (snap.visited.get(idx).copied().unwrap_or(false) || idx < snap.done);
+			let done = !current && snap.visited.get(idx).copied().unwrap_or(false);
 			let jump = snap.jumps.get(idx).and_then(|j| j.as_ref());
 			RightPlanStep {
 				id: SharedString::from(format!("step-{idx}")),
@@ -324,12 +324,13 @@ mod tests {
 	use gs_core::spaces::today_note::local_day;
 	use gs_json::json;
 
+	use super::{LessonPage, LessonPlanSnapshot, build_right_plan};
 	use crate::derive::search::LessonSummary;
 	use crate::frame::Frame;
 	use crate::headless;
 	use crate::kit::one_window::{COL_GAP, RIGHT_COL_W, SHELL_PAD};
 	use crate::look::quiet::chat_widest;
-	use crate::kit::reg;
+	use crate::kit::{ctl, reg};
 	use crate::pages::lesson::CitationOpened;
 	use crate::pages::Place;
 	use crate::records::Read;
@@ -456,6 +457,77 @@ mod tests {
 			after_give_up: false,
 			open_problem: false,
 			sheet_labels: HashMap::new(),
+		}
+	}
+
+	/// The page of a lesson that stands at its third step, whose teacher passed over the first.
+	fn skipping_lesson(running: bool) -> (HeadlessAppContext, Entity<LessonPage>) {
+		let (mut cx, _, frame) = open_frame(1440., 900., Place::SavedLesson("chat_sp".into()));
+		let mut record = chat_record("chat_sp", "Bayes rule check", Some("spc_prob"), true);
+		(record.plan.current, record.plan_running, record.at_end) = (Some(2), running, !running);
+		for (at, step) in record.plan.steps.iter_mut().enumerate() {
+			step.visited = at == 1;
+		}
+		let page = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| page.update(cx, |page, cx| page.apply_record(record, false, cx)));
+		(cx, page)
+	}
+
+	fn titles(steps: &[SharedString]) -> Vec<String> {
+		steps.iter().map(ToString::to_string).collect()
+	}
+
+	#[test]
+	fn a_step_the_teacher_passed_over_is_not_marked_done() {
+		let (mut cx, page) = skipping_lesson(true);
+		let (done, focus) = cx.update(|cx| {
+			let lesson = page.read(cx);
+			let snap = LessonPlanSnapshot {
+				steps: lesson.plan_steps.clone(),
+				jumps: lesson.plan_jumps.clone(),
+				links: Vec::new(),
+				visited: lesson.plan_visited.clone(),
+				done: lesson.done,
+				current: lesson.current,
+				is_homework: false,
+				problems: Vec::new(),
+				open_problem_number: None,
+			};
+			let done: Vec<bool> = build_right_plan(snap, &page, cx).steps.iter().map(|step| step.done).collect();
+			(done, lesson.sky_focus())
+		});
+		assert_eq!(done, [false, true, false]);
+		assert_eq!(titles(&focus.done_steps), ["Bayes inversion"]);
+		assert_eq!(focus.active_step.as_deref(), Some("Base rate traps"));
+	}
+
+	#[test]
+	fn a_finished_lesson_keeps_its_last_topic_lit_on_the_graph() {
+		let (mut cx, page) = skipping_lesson(false);
+		let focus = cx.update(|cx| page.read(cx).sky_focus());
+		assert_eq!(titles(&focus.done_steps), ["Bayes inversion", "Base rate traps"]);
+		assert!(focus.active_step.is_none());
+	}
+
+	#[test]
+	fn a_passed_exam_beside_the_chat_offers_no_study_key() {
+		// The teacher refuses to study for a deadline whose moment has passed. Homework goes on past it.
+		for (kind, day_offset, studied) in [("exam", 3, true), ("exam", -1, false), ("homework", -1, true)] {
+			let mut cx = headless::context();
+			let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| {
+				let date = local_day(clock::now_ms() + day_offset * DAY_MS);
+				let deadline = json!({ "id": "dl_mid", "spaceId": "spc_prob", "spaceName": "Probability", "name": "Midterm 2", "kind": kind, "date": date });
+				let snapshot = Snapshot { deadlines: Read::Ready(Deadlines::from_lists(&[deadline], &[], &[])), ..sample_snapshot() };
+				cx.new(|cx| Frame::fixed(snapshot, window, cx))
+			});
+			cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::SavedLesson("chat_sp".into()), cx)));
+			settle(&mut cx, window);
+			let page = cx.update(|cx| frame.read(cx).lesson().clone());
+			cx.update(|cx| page.update(cx, |page, cx| page.apply_record(chat_record("chat_sp", "Bayes rule check", Some("spc_prob"), false), false, cx)));
+			settle(&mut cx, window);
+			let shows = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("progress", thing)).is_some()).unwrap();
+			assert!(shows(&mut cx, "featured-deadline"), "{kind} {day_offset} days away is missing beside the chat");
+			assert_eq!(shows(&mut cx, "featured-study"), studied, "{kind} {day_offset} days away");
 		}
 	}
 

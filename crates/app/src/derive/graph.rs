@@ -6,10 +6,11 @@ use std::collections::{HashMap, HashSet};
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::Tally;
 
+use crate::derive::all_facts::fact_matches;
 use crate::derive::dates::{month_day, weekday};
 use crate::derive::progress::right_words;
 use crate::derive::search::fuzzy_score;
-use crate::records::graph::{GraphChainRecord, GraphFactRecord, GraphTopicLink, GraphTopicRecord};
+use crate::records::graph::{GraphChainRecord, GraphFactRecord, GraphProposition, GraphTopicLink, GraphTopicRecord};
 use crate::records::space_study::Outcome;
 
 /// A star is never drawn bigger than this on screen; only gaps keep growing.
@@ -46,18 +47,20 @@ pub(crate) struct FindMatches {
 }
 
 /// What Find lights: topics whose name matches or that hold a matching fact, and facts
-/// matching by name, statement, or belonging to a matched topic. A text matches as Search matches
-/// a chat's title (`fuzzy_score`): it holds every typed word, in any case.
-pub(crate) fn find_matches(query: &str, topics: &[GraphTopicRecord], facts: &[GraphFactRecord]) -> Option<FindMatches> {
+/// matching by name, statement or another name, or belonging to a matched topic. A text matches as
+/// Search matches a chat's title (`fuzzy_score`): it holds every typed word, in any case. The other
+/// names are in `propositions` alone, which hold no fact of a topic the teacher only sketched.
+pub(crate) fn find_matches(query: &str, topics: &[GraphTopicRecord], facts: &[GraphFactRecord], propositions: &[GraphProposition]) -> Option<FindMatches> {
 	if query.trim().is_empty() {
 		return None;
 	}
 	let hit = |text: &str| fuzzy_score(query, text).is_some();
 	let named: HashSet<String> = topics.iter().filter(|t| hit(&t.name)).map(|t| t.id.to_string()).collect();
+	let known: HashSet<&str> = propositions.iter().filter(|p| fact_matches(query, p)).map(|p| p.id.as_ref()).collect();
 	let mut hits = FindMatches { topics: named.clone(), facts: HashSet::new() };
 	for f in facts {
 		let in_named = f.topic_id.as_deref().is_some_and(|tid| named.contains(tid));
-		if !in_named && !hit(&f.name) && !hit(&f.statement) {
+		if !in_named && !known.contains(f.id.as_ref()) && !hit(&f.name) && !hit(&f.statement) {
 			continue;
 		}
 		hits.facts.insert(f.id.to_string());
@@ -515,19 +518,36 @@ mod tests {
 			sample_fact("f1", "t1", "Prior", "Initial belief."),
 			sample_fact("f2", "t2", "BFS", "Uses a queue."),
 		];
-		assert!(find_matches("  ", &topics, &facts).is_none());
-		let hit = find_matches("bayes", &topics, &facts).unwrap();
+		assert!(find_matches("  ", &topics, &facts, &[]).is_none());
+		let hit = find_matches("bayes", &topics, &facts, &[]).unwrap();
 		assert!(hit.topics.contains("t1"));
 		assert!(hit.facts.contains("f1"));
 		assert!(!hit.topics.contains("t2"));
 
-		let hit_stmt = find_matches("queue", &topics, &facts).unwrap();
+		let hit_stmt = find_matches("queue", &topics, &facts, &[]).unwrap();
 		assert!(hit_stmt.topics.contains("t2"));
 		assert!(hit_stmt.facts.contains("f2"));
 
 		// Search's rule: every typed word, in any order; skipped letters do not match.
-		assert!(find_matches("queue uses", &topics, &facts).unwrap().facts.contains("f2"));
-		assert!(find_matches("qeue", &topics, &facts).unwrap().facts.is_empty());
+		assert!(find_matches("queue uses", &topics, &facts, &[]).unwrap().facts.contains("f2"));
+		assert!(find_matches("qeue", &topics, &facts, &[]).unwrap().facts.is_empty());
+	}
+
+	#[test]
+	fn find_lights_a_fact_by_the_other_names_all_facts_finds_it_by() {
+		let topics = vec![sample_topic("t1", "Expectation")];
+		let facts = vec![sample_fact("f1", "t1", "Law of total expectation", "Average the averages of each case.")];
+		let stored = GraphProposition {
+			id: "f1".into(),
+			name: "Law of total expectation".into(),
+			statement: "Average the averages of each case.".into(),
+			aliases: vec!["LOTUS".into()],
+			created_at: "2026-12-01T10:00:00.000Z".into(),
+			born: None,
+		};
+		assert!(fact_matches("lotus", &stored));
+		let hit = find_matches("lotus", &topics, &facts, &[stored]).unwrap();
+		assert!(hit.facts.contains("f1") && hit.topics.contains("t1"));
 	}
 
 	#[test]

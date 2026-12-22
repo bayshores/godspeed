@@ -43,6 +43,7 @@ mod view_state;
 mod writing;
 
 use std::io::IsTerminal as _;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -72,21 +73,10 @@ fn open_window(app: Arc<gs_services::App>, mode: Mode, updater: Option<UpdaterHa
 		.map_err(|err| format!("cannot open the window: {err}"))
 }
 
-fn bring_or_open_window(app: &Arc<gs_services::App>, updater: &Option<UpdaterHandle>, cx: &mut App) -> Option<(AnyWindowHandle, Entity<Frame>)> {
-	if let Some(window) = cx.windows().first().copied() {
-		let _ = window.update(cx, |_, window, _| window.activate_window());
-		cx.activate(true);
-		return window.downcast::<Frame>().and_then(|typed| typed.entity(cx).ok()).map(|frame| (window, frame));
-	}
-	let opened = match open_window(app.clone(), Mode::Shown, updater.clone(), cx) {
-		Ok(pair) => Some(pair),
-		Err(err) => {
-			eprintln!("[window] {err}");
-			None
-		}
-	};
-	cx.activate(true);
-	opened
+fn bring_or_open_window(app: &Arc<gs_services::App>, updater: &Option<UpdaterHandle>, cx: &mut App) -> Option<frame_window::MainWindow> {
+	frame_window::bring_or_open(cx, |cx| {
+		open_window(app.clone(), Mode::Shown, updater.clone(), cx).inspect_err(|err| eprintln!("[window] {err}")).ok()
+	})
 }
 
 /// The Mac's reopen: the Dock icon clicked while no window shows. Launched with reopen as its first
@@ -168,27 +158,32 @@ fn install_shown_services(
 	}
 	watch_single_instance(app.clone(), updater.clone(), locks, cx);
 	let quit_app = app.clone();
+	let quit_data = app.paths.data.clone();
 	let quit_locks = locks.clone();
 	let quit_updater = updater.clone();
 	cx.on_app_quit(move |_| {
 		#[cfg(target_os = "macos")]
 		os::mac::countdown::remove();
-		let app = quit_app.clone();
-		let data = app.paths.data.clone();
-		let locks = quit_locks.clone();
-		let updater = quit_updater.clone();
-		async move {
-			let _ = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await;
-			// Release both `<data>/app.sock` and `<data>/lock` before spawning a relaunched bundle.
-			locks.release_all();
-			older_apps::remove_pid(&data);
-			if let Some(updater) = updater {
-				let restart = updater.should_restart_on_quit();
-				updater.install_on_quit(restart);
-			}
-		}
+		// Before the data folder is let go of, and here rather than in the window's own quit hook,
+		// since on a Mac a reply can run on with no window open.
+		gs_services::turns::active_turns::save_steers_before_quit(&quit_app);
+		finish_quit(quit_data.clone(), quit_locks.clone(), quit_updater.clone())
 	})
 	.detach();
+}
+
+/// Lets go of the data folder and installs a waiting update. gpui drops a quit hook's work that is
+/// not done within 200 ms, so nothing here may wait: the install would be skipped. An open lesson
+/// is not told that its window closed, since the next start finds its missing vault notes by
+/// itself (`vault::pass::catch_up`).
+async fn finish_quit(data: PathBuf, locks: Arc<RunLocks>, updater: Option<UpdaterHandle>) {
+	// Release both `<data>/app.sock` and `<data>/lock` before spawning a relaunched bundle.
+	locks.release_all();
+	older_apps::remove_pid(&data);
+	if let Some(updater) = updater {
+		let restart = updater.should_restart_on_quit();
+		updater.install_on_quit(restart);
+	}
 }
 
 /// Exits with `code`. The search model's thread is kept out of ONNX Runtime first, since an exit
@@ -364,14 +359,6 @@ fn main() -> ExitCode {
 	application.run(move |cx| boot_inside_app(boot, run_paths, needs_backup, run_updater, run_locks, run_live_app, cx));
 	// Ensure both `<data>/app.sock` and `<data>/lock` are released on shutdown.
 	locks.release_all();
-	// Tell the services the window closed so any open lesson queues its vault notes pass.
-	if let Ok(slot) = live_app.lock()
-		&& let Some(app) = slot.as_ref().cloned()
-	{
-		runtime.block_on(async {
-			let _ = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await;
-		});
-	}
 	// Windows and Linux end here, and what still runs is answered at once instead of held.
 	gs_services::rest_before_exit();
 	ExitCode::SUCCESS
@@ -379,9 +366,27 @@ fn main() -> ExitCode {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
+	use futures_util::FutureExt as _;
 	use gs_base::config::Paths;
 
 	use super::*;
+
+	/// gpui gives a quit hook's work a moment and then drops it, so it has to be done the first time
+	/// it runs, with nothing waited for.
+	#[test]
+	fn quitting_lets_go_of_the_data_folder_without_waiting_for_anything() {
+		let root = std::env::temp_dir().join(format!("gs-quit-{}", gs_base::ids::uuid()));
+		let data = root.join("data");
+		std::fs::create_dir_all(&data).unwrap();
+		older_apps::write_pid(&data);
+		let locks = Arc::new(RunLocks { instance: Mutex::new(None), data_lock: Mutex::new(Some(std::fs::File::open(&data).unwrap())) });
+		assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2, "the data folder and the pid file");
+
+		assert!(finish_quit(data, locks.clone(), None).now_or_never().is_some());
+		assert!(locks.data_lock.lock().unwrap().is_none());
+		assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "the pid file is gone");
+		let _ = std::fs::remove_dir_all(&root);
+	}
 
 	/// Launched with "reopen" as its first event, the Mac asks for the window before startup. Once
 	/// the look is on, a reopen is let through again.

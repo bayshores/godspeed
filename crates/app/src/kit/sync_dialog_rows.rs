@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role as A11yRole, SharedString, Toggled, Window, div, px};
 use gs_core::spaces::linked_folder::folder_source;
 use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncStatus, SyncFileItem, SyncItemKind};
 
@@ -38,6 +38,9 @@ fn space_checkbox(space: &SpaceSyncStatus, all_checked: bool, disabled: bool, fr
 	let ids: Vec<String> = space.items.iter().map(|i| i.file_id.clone()).collect();
 	let cb = bar_check_box(ElementId::Name(format!("sync-cb:space:{}", space.space_id).into()), all_checked, window, cx);
 	let mut key = Key::new(ctl(PAGE, &format!("space-cb-{}", space.space_id)), KeyKind::Bar)
+		.role(A11yRole::CheckBox)
+		.aria_label(format!("All files in {}", space.space_name))
+		.aria_toggled(if all_checked { Toggled::True } else { Toggled::False })
 		.size(cx.look().tokens.size.key)
 		.ml(px(-12.))
 		.flex_none()
@@ -310,13 +313,16 @@ fn file_row(space_id: &str, item: &SyncFileItem, has_size_col: bool, view: &Sync
 	let checked = !view.unchecked.contains(&(space_id.to_owned(), item.file_id.clone()));
 	let disabled = view.busy || view.scanning;
 
+	let timed_out = item.error.as_deref().is_some_and(|e| e.to_ascii_lowercase().contains("timed out"));
 	let (tag_text, tag_color) = match item.kind {
-		SyncItemKind::FailedRead => {
-			let timed_out = item.error.as_deref().is_some_and(|e| e.to_ascii_lowercase().contains("timed out"));
-			(if timed_out { "Timed out, retry" } else { "Read failed, retry" }, cx.look().tokens.error_ink())
-		}
+		SyncItemKind::FailedRead => (if timed_out { "Timed out, retry" } else { "Could not be read" }, cx.look().tokens.error_ink()),
 		SyncItemKind::WaitingApproval => ("Waiting for facts", bar.muted),
 	};
+	// A locked file or a missing program fails again on every retry until the learner acts on it, so
+	// the row says why. The tag already says that a read timed out.
+	let why = item.error.clone().filter(|_| !timed_out).map(|error| {
+		Words::new(error, Role::Ui, bar.muted).named(PAGE, &format!("why-{}", item.file_id)).clamped(3).tip_place(TipPlace::AboveWithin)
+	});
 
 	let size_el = has_size_col.then(|| {
 		let label = (item.kind == SyncItemKind::WaitingApproval && !item.size_label.is_empty()).then(|| {
@@ -337,30 +343,44 @@ fn file_row(space_id: &str, item: &SyncFileItem, has_size_col: bool, view: &Sync
 	// Inside the `-8 px` horizontal bleed list, `px(8.)` gives crisp hover breathing room while
 	// keeping the 16 px checkbox on the space checkbox rail and the file name at 30 px.
 	let mut key = Key::new(ctl(PAGE, &format!("file-cb-{space_id}-{}", item.file_id)), KeyKind::Bar)
+		.role(A11yRole::CheckBox)
+		.aria_toggled(if checked { Toggled::True } else { Toggled::False })
 		.w_full()
-		.h(cx.look().tokens.size.key)
 		.px(px(8.))
+		.py(px(6.))
 		.gap(px(14.))
 		.disabled(disabled)
 		.child(cb)
 		.child(
-			div()
+			v_flex()
 				.flex_1()
 				.min_w_0()
 				.child(
-					Words::new(item.name.clone(), Role::Ui, name_color)
-						.named(PAGE, &format!("file-{}", item.file_id))
-						.cut()
-						.tip_place(TipPlace::AboveWithin),
-				),
-		)
-		.child(
-			h_flex()
-				.flex_none()
-				.items_center()
-				.gap(px(12.))
-				.child(Words::new(tag_text, Role::Ui, tag_color).named(PAGE, &format!("tag-{}", item.file_id)))
-				.children(size_el),
+					h_flex()
+						.w_full()
+						.items_center()
+						.gap(px(14.))
+						.child(
+							div()
+								.flex_1()
+								.min_w_0()
+								.child(
+									Words::new(item.name.clone(), Role::Ui, name_color)
+										.named(PAGE, &format!("file-{}", item.file_id))
+										.cut()
+										.tip_place(TipPlace::AboveWithin),
+								),
+						)
+						.child(
+							h_flex()
+								.flex_none()
+								.items_center()
+								.gap(px(12.))
+								.child(Words::new(tag_text, Role::Ui, tag_color).named(PAGE, &format!("tag-{}", item.file_id)))
+								.children(size_el),
+						),
+				)
+				.children(why),
 		);
 	if !disabled {
 		key = key.on_click(move |_, _, cx| frame.update(cx, |f, cx| f.sync_toggle_file(&sid, &fid, cx)));

@@ -730,6 +730,20 @@ fn the_keyboard_reaches_every_tile_of_the_bar() {
 	}
 }
 
+/// In the compact bar, whose tabs hold no tag, the "›" stands as far from the space's name as from
+/// the crumb, and the crumb ends as far from the tab's end.
+#[test]
+fn the_open_tabs_crumb_has_even_room_around_its_arrow_and_at_its_end() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open(1000., move |_| with_spaces(1, now), Place::Deadline("dl_mid".into()));
+	super::screens_deadlines::prepare_deadline_detail(&mut cx, window, &frame);
+	let mut at = |name: &str| bounds_named(&mut cx, window, name).unwrap_or_else(|| panic!("{name} is drawn"));
+	let (tab, name, arrow, crumb) = (at("tab-tile:space:spc_prob"), at("cut:nav:space-spc_prob"), at("txt:top-bar:crumb-sep"), at("cut:head:where"));
+	for (what, room) in [("before the arrow", arrow.left() - name.right()), ("after the arrow", crumb.left() - arrow.right()), ("at the end", tab.right() - crumb.right())] {
+		assert!((f32::from(room) - PAD_X).abs() <= 1., "the room {what} is {room:?}, not {PAD_X}");
+	}
+}
+
 #[test]
 fn a_right_click_on_a_tab_that_is_not_open_opens_its_menu_and_moves_no_tile() {
 	let now = clock::now_ms();

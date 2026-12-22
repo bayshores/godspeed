@@ -33,6 +33,7 @@ use crate::records::feed::tests::RUNTIME;
 use crate::records::spaces::Space;
 
 const LONG_RULE: &str = "Briefly explain any math term (e.g. invariant, inductive step) in plain words the first time it comes up.";
+const TYPED_RULE: &str = "Use metric units";
 
 #[test]
 pub(super) fn space_dialogs_and_progress_completion_pass_at_all_four_widths() {
@@ -118,6 +119,25 @@ fn check_edit_space_dialog() {
 	assert!(cx.update(|cx| dialog.read(cx).has_unsaved(cx)), "picking Short should be an unsaved change");
 	click_and_settle(&mut cx, window, ctl("space-dialog", "replies-longer"));
 	assert!(!cx.update(|cx| dialog.read(cx).has_unsaved(cx)), "picking Longer again leaves nothing to save");
+
+	// Esc with a rule typed but not added yet asks first and keeps the rule.
+	cx.update_window(window, |_, window, cx| {
+		dialog.update(cx, |s, cx| {
+			s.rule_input.update(cx, |input, cx| {
+				input.focus(window, cx);
+				input.set_value(TYPED_RULE, window, cx);
+			});
+		});
+		window.press("escape", cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-dialog:discard")).is_some()).unwrap(), "Esc with a typed rule should ask Discard");
+	assert!(cx.update(|cx| dialog.read(cx).rules.iter().any(|rule| rule == TYPED_RULE)), "the typed rule was lost");
+	click_and_settle(&mut cx, window, ctl("space-dialog", "discard-keep"));
+	cx.update(|cx| dialog.update(cx, |s, cx| s.remove_rule(TYPED_RULE, cx)));
+	settle(&mut cx, window);
+	assert!(!cx.update(|cx| dialog.read(cx).has_unsaved(cx)), "with the typed rule removed there is nothing to save");
 
 	// Dirtying a field and pressing Cancel asks "Discard your changes?" before closing (Esc is the motion test's).
 	click_and_settle(&mut cx, window, ctl("space-dialog", "icon-cpu"));

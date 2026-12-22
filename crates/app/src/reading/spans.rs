@@ -1,6 +1,7 @@
 //! Source-preserving Markdown content boundaries: splits text into prose, native/escaped code
 //! blocks and math spans (both native `$`/`$$` and legacy `\(`/`\[`), keeping exact byte offsets.
 
+use gs_core::messages::content_reader::is_price;
 use markdown::mdast::Node;
 use markdown::{Constructs, ParseOptions};
 
@@ -223,7 +224,8 @@ fn find_inline_dollar_close(text: &str, start: usize, count: usize, barrier: usi
 		if bytes[j] == b'$' && !escaped(text, j) {
 			let n = leading_run(&bytes[j..], b'$');
 			if n == count {
-				return Some((j, j + n));
+				let price = count == 1 && is_price(text[start..].chars().next(), text[..j].chars().next_back(), text[j + n..].chars().next());
+				return (!price).then_some((j, j + n));
 			}
 			j += n;
 		} else {

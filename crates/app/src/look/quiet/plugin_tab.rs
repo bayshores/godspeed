@@ -1,11 +1,12 @@
 //! Quiet host view for a Space plugin tab (`Place::Plugin { space, plugin }`).
 //! The plugin itself runs on demand in `browser::PluginSession`'s dedicated Wry `PageWindow`;
-//! this tab shows its title, capabilities, live window status, and Open/Focus/Close controls.
+//! this tab shows its title, what it does and uses, live window status, and Open/Focus/Close controls.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, px};
 
+use crate::derive::settings_plugins::plugin_line;
 use crate::kit::corner_room;
 use crate::frame::Frame;
 use crate::kit::keys;
@@ -25,6 +26,7 @@ pub(crate) struct PluginTabModel {
 	pub(crate) space_id: SharedString,
 	pub(crate) space_name: SharedString,
 	pub(crate) plugin_id: SharedString,
+	pub(crate) teacher: SharedString,
 }
 
 /// Renders the Space plugin tab host view, or `"This page doesn't exist."` when the plugin is
@@ -49,29 +51,9 @@ pub(crate) fn plugin_tab(model: &PluginTabModel, room: Room, cx: &mut App) -> An
 	let (status_line, status_color) = match &status {
 		PluginWindowStatus::Closed => (SharedString::from("Opens in its own window so the browser uses no memory until needed."), tokens.text.two),
 		PluginWindowStatus::Opening => (SharedString::from("Opening plugin window..."), tokens.text.two),
-		PluginWindowStatus::Open => (SharedString::from("Open in its own window."), tokens.status.right),
+		PluginWindowStatus::Open => (SharedString::from(format!("{} is open in its own window.", shown.name)), tokens.status.right),
 		PluginWindowStatus::Failed(why) => (SharedString::from(format!("{} didn't load: {why}", shown.name)), tokens.error_ink()),
 	};
-
-	let uses_chips: Vec<AnyElement> = shown
-		.uses
-		.iter()
-		.enumerate()
-		.map(|(i, cap)| {
-			let label = match cap.as_ref() {
-				"space" => "Reads this space",
-				"agent" => "Uses your teacher",
-				other => other,
-			};
-			div()
-				.px(px(8.))
-				.py(px(3.))
-				.rounded(tokens.radius.key)
-				.bg(tokens.surface.hover)
-				.child(Words::new(label, Role::Ui, tokens.text.two).named(PAGE, &format!("use-{i}")))
-				.into_any_element()
-		})
-		.collect();
 
 	let (open_bar, pid, sid, sname) = (bar_entity.clone(), shown.id.clone(), model.space_id.clone(), model.space_name.clone());
 	let primary_label = match status {
@@ -105,9 +87,8 @@ pub(crate) fn plugin_tab(model: &PluginTabModel, room: Room, cx: &mut App) -> An
 				.w_full()
 				.gap(px(4.))
 				.child(Words::new(shown.name.clone(), Role::Display, tokens.text.one).named(PAGE, "name"))
-				.children(shown.summary.map(|sum| Words::new(sum, Role::Body, tokens.text.two).named(PAGE, "summary").wraps())),
+				.children(shown.summary.map(|sum| Words::new(plugin_line(&sum, &shown.network, &shown.uses, &model.teacher), Role::Body, tokens.text.two).named(PAGE, "summary").wraps())),
 		)
-		.children((!uses_chips.is_empty()).then(|| h_flex().w_full().flex_wrap().gap(px(6.)).children(uses_chips)))
 		.child(Words::new(status_line, Role::Ui, status_color).named(PAGE, "status").wraps())
 		.child(h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(primary_btn).children(close_btn))
 		.test_support();

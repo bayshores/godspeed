@@ -80,7 +80,8 @@ pub(crate) fn tab_row_sliding(
 	div().id(id).role(A11yRole::TabList).relative().w_full().child(strip)
 }
 
-/// One tab tile for `tab_row_sliding`: a glass tile, lit by the row's gliding fill while picked.
+/// One tab tile for `tab_row_sliding`: a glass tile, lit by the row's gliding fill while picked. In a
+/// tab let narrower than its name, the name fades at its end.
 pub(crate) fn tab_key(page: &str, thing: &str, label: impl Into<SharedString>, picked: bool, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let fg = if picked { tokens.text.one } else { tokens.text.two };
@@ -94,8 +95,8 @@ pub(crate) fn tab_key(page: &str, thing: &str, label: impl Into<SharedString>, p
 		.px(px(14.))
 		.corner(tokens.radius.key)
 		.lead(
-			Words::new(text.clone(), Role::Section, fg).upright().named(page, thing),
-			Words::new(text, Role::Section, tokens.text.one).upright().named(page, thing),
+			Words::new(text.clone(), Role::Section, fg).upright().named(page, thing).fades().publish_cut(),
+			Words::new(text, Role::Section, tokens.text.one).upright().named(page, thing).fades().publish_cut(),
 		)
 }
 
@@ -180,7 +181,11 @@ pub(crate) fn folder_line(status: &VaultStatus, browser: &str) -> String {
 	let notes = if status.notes == 1 { "1 note".to_owned() } else { format!("{} notes", status.notes) };
 	let capped = if status.capped { " That is as many as godspeed reads, so the rest are not searched." } else { "" };
 	if status.obsidian {
-		let parent = status.folder.as_ref().map_or("", |f| f.parent.as_str());
+		// `~` stands for the home folder in a path, and alone it reads as nothing.
+		let parent = match status.folder.as_ref().map_or("", |f| f.parent.as_str()) {
+			"~" => "your home folder",
+			parent => parent,
+		};
 		format!("In {parent}, {notes}.{capped} Each space gets a folder in it.")
 	} else {
 		format!("{notes}.{capped} It is not an Obsidian folder, so notes open in {browser}.")
@@ -209,6 +214,23 @@ mod tests {
 		assert_eq!(filter_fonts("default"), vec![None]);
 		assert_eq!(filter_fonts("georgia"), vec![Some("Georgia")]);
 		assert!(filter_fonts("nonexistent-font").is_empty());
+	}
+
+	#[test]
+	fn a_vault_in_the_home_folder_is_said_in_words() {
+		let status = |parent: &str| VaultStatus {
+			folder: Some(VaultFolder { path: "/Users/learner/Notes".into(), name: "Notes".into(), short: "~/Notes".into(), parent: parent.into() }),
+			words: "teacher".into(),
+			obsidian: true,
+			vaults: Vec::new(),
+			notes: 12,
+			capped: false,
+			state: VaultHealth::Ok,
+			message: None,
+			waiting: None,
+		};
+		assert_eq!(folder_line(&status("~"), "Finder"), "In your home folder, 12 notes. Each space gets a folder in it.");
+		assert_eq!(folder_line(&status("~/Documents"), "Finder"), "In ~/Documents, 12 notes. Each space gets a folder in it.");
 	}
 
 	#[test]

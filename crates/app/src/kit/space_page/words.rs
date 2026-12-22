@@ -59,17 +59,16 @@ pub(super) fn words(layers: Vec<Layer<Rc<SpaceWords>>>, width: f32, keys: WordKe
 		part.on_prepaint(move |bounds, _, _| heading.set(heading.get() + f32::from(bounds.size.height)))
 	};
 	let large = adds(changing(PAGE, &layers, |words, named| Some(large_words(&words.large, named.live.then_some(&open), &named.page, cx))));
-	// The lines under the large words stand inside their side room at both ends.
-	let room = width - ROW_SIDE;
 	let drawn: &Window = window;
-	let fits = |note: &str, cx: &App| f32::from(width_of(note, Role::Section, drawn, cx)) <= room + 0.5;
+	let fits = |note: &str, cx: &App| f32::from(width_of(note, Role::Section, drawn, cx)) <= width + 0.5;
 	let note_row = Rc::new(Cell::new(None));
 	let fold = NoteFold { fits: &fits, whole: &whole_note, turn, note_row: &note_row };
 	let under = adds(changing(PAGE, &layers, |words, named| under_lines(&words.large, named, &fold, cx)));
 	let rows = adds(changing(PAGE, &layers, |words, named| deadline_rows(&words.large, &named.page, named.live.then_some((&on_deadline, &all_deadlines)), cx)));
 	v_flex()
 		.id(reg(&format!("{PAGE}:words")))
-		.w(px(width + ROW_SIDE))
+		// The rows' glass reaches past the words by its side at both ends, so the words keep `width`.
+		.w(px(width + 2. * ROW_SIDE))
 		.child(glide(&format!("{PAGE}-large"), large, window, cx))
 		.child(hang_from(glide(&format!("{PAGE}-under"), under, window, cx), note_row, hanging.clone(), cx))
 		.child(glide(&format!("{PAGE}-rows"), rows, window, cx))
@@ -81,27 +80,24 @@ pub(super) fn words(layers: Vec<Layer<Rc<SpaceWords>>>, width: f32, keys: WordKe
 /// (`open`), whose hover and press show on its row and on the tile.
 fn large_words(large: &Large, open: Option<&OnDeadline>, page: &str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let words = |text, thing| Words::new(text, Role::Large, tokens.text.one).named(page, thing);
-	// A name or a title can be any length, so it stops at two lines. The question is the app's own
-	// short sentence: at a larger text size or on a narrower page it takes every line it needs.
-	let line = |text, thing| words(text, thing).clamped(2);
 	let Large::Deadline { nearest, .. } = large else {
-		let only = match large {
-			Large::Space { name, .. } => line(name.clone(), "space-name"),
-			_ => words(EMPTY_QUESTION.into(), "question").wraps(),
+		let (text, thing) = match large {
+			Large::Space { name, .. } => (name.clone(), "space-name"),
+			_ => (EMPTY_QUESTION.into(), "question"),
 		};
+		let only = Words::new(text, Role::Large, tokens.text.one).named(page, thing).wraps();
 		return div().px(px(ROW_SIDE)).py(px(LARGE_Y)).child(only).into_any_element();
 	};
 	let (title, day, page) = (nearest.title.clone(), nearest.day.clone(), page.to_owned());
 	let arrow = format!("{page}:nearest-arrow");
 	// The arrow ends the last line, or goes under it where the line leaves no room. The line takes only
-	// its words' width, which clamped words would not by themselves. Under the pointer and pressed,
+	// its words' width, which wrapping words would not by themselves. Under the pointer and pressed,
 	// the words lift to the brightest tier with the key's white, as a source mark's do, so they keep
 	// their floor over the brightest picture.
 	let lines = move |wash: f32, cx: &App| {
 		let tokens = &cx.look().tokens;
 		let ink = tokens.text.one.interpolate(&tokens.text.max, wash.clamp(0., 1.));
-		let line = |text, thing| Words::new(text, Role::Large, ink).named(&page, thing).clamped(2);
+		let line = |text, thing| Words::new(text, Role::Large, ink).named(&page, thing).wraps();
 		let title = line(title, "nearest-title");
 		let (first, last) = match day {
 			Some(day) => (Some(title), line(day, "nearest-day")),

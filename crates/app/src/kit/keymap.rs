@@ -72,7 +72,7 @@ const fn mac_menu(id: &'static str, label: &'static str, key: &'static str, acti
 	KeyAction { id, label, scope: Scope::Global, key, fires: Some(action), mac_only: true }
 }
 
-pub(crate) static ACTIONS: [KeyAction; 19] = [
+pub(crate) static ACTIONS: [KeyAction; 18] = [
 	fires("open-settings", "Open Settings", Scope::Global, "mod+,", || Box::new(OpenSettings)),
 	fires("chats-search", "Search chats", Scope::Global, "mod+shift+f", || Box::new(SearchChats)),
 	fires("jump-graph", "Go to Graph", Scope::Global, "mod+g", || Box::new(GoToGraph)),
@@ -82,7 +82,6 @@ pub(crate) static ACTIONS: [KeyAction; 19] = [
 	fires("toggle-user-thinking", "Show or hide all your thinking", Scope::Chat, "mod+t", || Box::new(ToggleThinking)),
 	fires("find", "Find", Scope::Global, "mod+f", || Box::new(Find)),
 	fires("shortcuts", "Show keyboard shortcuts", Scope::Global, "?", || Box::new(ShowShortcuts)),
-	listed("question-focus", "Move between your thinking and the answers", Scope::Chat, "tab"),
 	listed("question-next-row", "Next answer", Scope::Chat, "arrowdown"),
 	listed("question-prev-row", "Previous answer", Scope::Chat, "arrowup"),
 	listed("question-pick-row", "Pick answer", Scope::Chat, "space"),

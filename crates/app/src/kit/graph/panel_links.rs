@@ -38,9 +38,9 @@ pub(super) fn topic_files_group(
 		let page = model.page.clone();
 		let (tid, fid) = (topic_id.clone(), f.file_id.clone());
 		let tip = if f.from_facts {
-			format!("Open {} in Files", f.file_name)
+			format!("Open {}", f.file_name)
 		} else {
-			format!("Open {} in Files (linked locally, searchable)", f.file_name)
+			format!("Open {} (linked locally, searchable)", f.file_name)
 		};
 		row = row.child(
 			Key::new(ctl(PAGE, &format!("topic-file-chip-{i}")), KeyKind::Tile)

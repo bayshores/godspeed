@@ -18,10 +18,15 @@ const LINK_MS: i64 = 15_000;
 /// How long the learner has to finish signing in.
 const LOGIN_MS: i64 = 5 * 60_000;
 
+/// What the learner reads when no sign-in page opened. The log says how the program ended.
+const NO_PAGE: &str = "The sign-in page didn't open. Check your internet connection and try again.";
+
 pub(crate) type Ended = oneshot::Receiver<Result<(), String>>;
 
 /// A running CLI OAuth login child (`claude auth login` or `agy login --no-browser`).
 pub(crate) struct CliLogin {
+	/// Names the program in the log.
+	label: &'static str,
 	stdin: AsyncMutex<ChildStdin>,
 	/// Sending, or dropping it with the login, ends the child.
 	cancel: Mutex<Option<oneshot::Sender<()>>>,
@@ -32,18 +37,20 @@ impl CliLogin {
 		let (process, stdin, stdout, stderr) = AgentProcess::start_both(label, launch, vars)?;
 		let (link, linked) = oneshot::channel();
 		let (cancel, cancelled) = oneshot::channel();
-		let (done, mut ended) = oneshot::channel();
+		let (done, ended) = oneshot::channel();
 		tasks::detach(label, watch(label, process, stdout, stderr, link, cancelled, done));
-		let login = CliLogin { stdin: AsyncMutex::new(stdin), cancel: Mutex::new(Some(cancel)) };
+		let login = CliLogin { label, stdin: AsyncMutex::new(stdin), cancel: Mutex::new(Some(cancel)) };
 		match clock::within(LINK_MS, linked).await {
 			Some(Ok(url)) => Ok((login, url, ended)),
-			// It ended without printing a link.
-			Some(Err(_)) => Err(match (&mut ended).await {
-				Ok(Err(why)) => why,
-				_ => format!("{label} printed no sign-in link"),
-			}),
+			Some(Err(_)) => {
+				eprintln!("[{label}] it ended without printing a sign-in link");
+				Err(NO_PAGE.to_owned())
+			}
 			// Dropping `login` ends the child.
-			None => Err(format!("{label} printed no sign-in link within {} seconds", LINK_MS / 1000)),
+			None => {
+				eprintln!("[{label}] it printed no sign-in link within {} seconds", LINK_MS / 1000);
+				Err(NO_PAGE.to_owned())
+			}
 		}
 	}
 
@@ -58,7 +65,10 @@ impl CliLogin {
 			input.write_all(format!("{code}\n").as_bytes()).await?;
 			input.flush().await
 		};
-		wrote.await.map_err(|err| format!("the sign-in has ended: {err}"))
+		wrote.await.map_err(|err| {
+			eprintln!("[{}] the code could not be sent: {err}", self.label);
+			"The sign-in has ended. Try again.".to_owned()
+		})
 	}
 
 	pub fn cancel(&self) {
@@ -92,8 +102,11 @@ async fn watch(
 			status = clock::within(LOGIN_MS, finishing) => match status {
 				None => Err(format!("the sign-in didn't finish within {} minutes", LOGIN_MS / 60_000)),
 				Some(Ok(status)) if status.success() => Ok(()),
-				Some(Ok(status)) => Err(format!("{label} ended with {status}")),
-				Some(Err(err)) => Err(err),
+				Some(ended) => {
+					let how = ended.map_or_else(|err| err, |status| status.to_string());
+					eprintln!("[{label}] ended with {how}");
+					Err("The sign-in didn't work. Try again.".to_owned())
+				}
 			},
 		}
 	};

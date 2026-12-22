@@ -3,14 +3,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_kit::Context;
+use gpui_kit::{Context, SharedString};
 use gs_base::clock;
 use gs_core::spaces::new_files::is_recent;
 use gs_core::spaces::space_record::summarize;
 use gs_core::spaces::sync_overview::SpaceSyncStatus;
 
 use super::Read;
-use super::feed::Feed;
+use super::feed::{Feed, bump};
 use super::files::parse_space_file;
 use super::files_ops::NotesFolder;
 use super::progress::{MadeMock, SpaceProgress, SpaceProgressExtras};
@@ -96,6 +96,27 @@ pub(super) fn spaces_with_found(app: &gs_services::App) -> Vec<Space> {
 }
 
 impl Feed {
+	/// Takes the deleted space `id` out of the list.
+	pub(crate) fn drop_space(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+		self.change_spaces(|spaces| spaces.retain(|space| space.id != *id), cx);
+	}
+
+	/// Marks the space `id`, which was just closed, as closed.
+	pub(crate) fn close_space(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+		self.change_spaces(|spaces| spaces.iter_mut().filter(|space| space.id == *id).for_each(|space| space.closed = true), cx);
+	}
+
+	/// Changes the list at once as the services just did, so nothing opens a space that is gone
+	/// before the list is read again. The new read takes the place of one that began before.
+	fn change_spaces(&mut self, change: impl FnOnce(&mut Vec<Space>), cx: &mut Context<Self>) {
+		if let Read::Ready(spaces) = &mut self.data.spaces {
+			change(spaces);
+			bump(&mut self.versions.spaces);
+		}
+		self.read_spaces(true, cx);
+		cx.notify();
+	}
+
 	/// Latest multi-space file-sync status across all open spaces.
 	pub(crate) fn sync_overview(&self) -> &[SpaceSyncStatus] {
 		&self.sync_overview

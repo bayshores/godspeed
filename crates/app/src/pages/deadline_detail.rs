@@ -38,6 +38,9 @@ pub(crate) struct DeadlineDetailPage {
 	pub(crate) deadline_id: Option<SharedString>,
 	active: bool,
 	pub(crate) record: Read<Option<Rc<DeadlineDetailData>>>,
+	/// The deadline's space, once read. It outlasts the record, which a read after the space was
+	/// deleted finds gone.
+	space_id: Option<SharedString>,
 	data_version: u64,
 	material_cache: RefCell<Option<(u64, Rc<DeadlineMaterial>)>>,
 	pub(crate) show_left_out: bool,
@@ -66,11 +69,7 @@ impl DeadlineDetailPage {
 		let events = app
 			.as_ref()
 			.map(|app| {
-				bridge::on_event(&app.events, DETAIL_EVENTS, cx, |page, _, cx| {
-					if page.active {
-						page.reload(cx);
-					}
-				})
+				bridge::on_event(&app.events, DETAIL_EVENTS, cx, |page: &mut Self, _, cx| page.reload_shown(cx))
 			})
 			.unwrap_or_else(|| Task::ready(()));
 		Self {
@@ -79,6 +78,7 @@ impl DeadlineDetailPage {
 			deadline_id: None,
 			active: false,
 			record: Read::Waiting { since: cx.background_executor().now() },
+			space_id: None,
 			data_version: 0,
 			material_cache: RefCell::new(None),
 			show_left_out: false,
@@ -114,6 +114,7 @@ impl DeadlineDetailPage {
 			return;
 		}
 		self.deadline_id = Some(deadline_id.clone());
+		self.space_id = None;
 		self.show_left_out = false;
 		self.saving = false;
 		self.save_error = None;
@@ -141,6 +142,13 @@ impl DeadlineDetailPage {
 		self._read = Task::ready(());
 	}
 
+	/// Reads the deadline again while its page is the one shown.
+	pub(crate) fn reload_shown(&mut self, cx: &mut Context<Self>) {
+		if self.active {
+			self.reload(cx);
+		}
+	}
+
 	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
 		let (Some(app), Some(deadline_id)) = (self.app.clone(), self.deadline_id.clone()) else { return };
 		let id = deadline_id.to_string();
@@ -150,6 +158,9 @@ impl DeadlineDetailPage {
 			}
 			match result.and_then(|r| r) {
 				Ok(data) => {
+					if let Some(data) = &data {
+						page.space_id = Some(data.space_id.clone());
+					}
 					page.record = Read::Ready(data.map(Rc::new));
 				}
 				Err(why) => {
@@ -164,6 +175,11 @@ impl DeadlineDetailPage {
 
 	pub(crate) fn detail(&self) -> Option<&DeadlineDetailData> {
 		self.record.ready().and_then(|opt| opt.as_deref())
+	}
+
+	/// The space the deadline `id` is in, once this page has read it.
+	pub(crate) fn space_of(&self, id: &SharedString) -> Option<&SharedString> {
+		self.space_id.as_ref().filter(|_| self.deadline_id.as_ref() == Some(id))
 	}
 
 	/// Cached "What's on it" material grouping, recomputed only when the deadline record changes.
@@ -438,7 +454,12 @@ impl DeadlineDetailPage {
 			page.mock_busy = false;
 			page.removing_mock = None;
 			match result.and_then(|r| r) {
-				Ok(()) => page.reload(cx),
+				Ok(()) => {
+					if let Some(frame) = page.frame.upgrade() {
+						cx.defer(move |cx| frame.update(cx, |frame, _| frame.forget_removed(|id| mock_id == *id)));
+					}
+					page.reload(cx);
+				}
 				Err(why) => page.mock_error = Some(why.into()),
 			}
 			cx.notify();
@@ -449,6 +470,7 @@ impl DeadlineDetailPage {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_fixture(&mut self, data: DeadlineDetailData, cx: &mut Context<Self>) {
 		self.deadline_id = Some(data.deadline.id.clone());
+		self.space_id = Some(data.space_id.clone());
 		self.record = Read::Ready(Some(Rc::new(data)));
 		self.data_version = self.data_version.wrapping_add(1);
 		self.show_left_out = false;

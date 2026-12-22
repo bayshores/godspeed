@@ -240,14 +240,14 @@ pub fn run_approved_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
 }
 
 /// Marks a pending space check's reasons as asked, so the check is not proposed again until
-/// something new comes up.
+/// something new comes up. When that cannot be saved, the check stays proposed.
 pub fn skip_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
 	if app.stores.spaces.get_space(space_id).is_none() {
 		return refuse("Unknown space");
 	}
 	let detected = detect_pending(app, clock::now_ms());
 	if let Some(reasons) = detected.get(space_id) {
-		change_record(app, |r| r.mark(reasons));
+		app.stores.asked.update(|r| r.mark(reasons))?;
 	}
 	app.spaces.checks.pending.lock().remove(space_id);
 	app.events.emit(EventKind::ProposalsChanged, json!({}));
@@ -522,6 +522,20 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn a_late_deadline_the_check_moves_to_a_coming_day_is_open_again() {
+		let root = scratch_dir("space-checks-moved");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Wave Optics" })).unwrap()["id"].str_or_empty().to_owned();
+		let late = app.stores.spaces.add_deadline(&space_id, &json!({ "kind": "exam", "name": "Midterm", "date": "2001-03-02", "done": true })).unwrap()["id"].str_or_empty().to_owned();
+		assert!(crate::spaces::deadlines::list_open_deadlines(&app).is_empty());
+		let (_writes, actions) = check_run(&app, &space_id);
+		let moved = actions("update_space_deadline", json!({ "space_id": space_id, "deadline_id": late, "date": "2099-03-04" })).await;
+		assert!(matches!(moved, ToolOutcome::Ok { .. }));
+		let open = crate::spaces::deadlines::list_open_deadlines(&app);
+		assert_eq!((open.len(), open[0]["id"].as_str(), open[0]["done"].as_bool()), (1, Some(late.as_str()), Some(false)));
+	}
+
+	#[tokio::test]
 	async fn undo_puts_back_what_is_still_as_the_check_left_it() {
 		let root = scratch_dir("space-checks-undo");
 		let app = test_app(&root);
@@ -661,5 +675,17 @@ mod tests {
 		assert!(app.spaces.checks.pending.lock().is_empty());
 		assert_eq!(read_record(&app).asked.into_iter().collect::<Vec<_>>(), [exam]);
 		assert!(pending_checks_in(&app, &app.stores.spaces.list_space_records()).is_empty(), "skipped reasons are not proposed again");
+	}
+
+	#[tokio::test]
+	async fn a_skip_that_was_not_saved_is_an_error_and_keeps_the_check() {
+		let root = scratch_dir("space-checks-skip-unsaved");
+		let app = test_app(&root);
+		let (space_id, _) = space_with_exam(&app);
+		// A folder in the file's place makes every save fail.
+		std::fs::create_dir_all(app.paths.data.join("deadline-requests.json")).unwrap();
+		check_spaces(&app, clock::now_ms());
+		assert!(matches!(skip_check(&app, &space_id), Err(crate::outcome::Stop::Throw(_))));
+		assert!(app.spaces.checks.pending.lock().contains_key(&space_id));
 	}
 }

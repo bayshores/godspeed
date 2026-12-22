@@ -1,11 +1,12 @@
 //! Time left to a deadline in words.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use gpui_kit::SharedString;
-use gs_base::time::{DAY_MS, HOUR_MS, MINUTE_MS, parse_date};
+use gs_base::time::{DAY_MS, HOUR_MS, MINUTE_MS, local, parse_date};
 use gs_core::spaces::today_note::local_day;
-use gs_core::study::progress::days_between;
+use gs_core::study::progress::{days_between, days_to_write};
 
 use crate::records::deadlines::Deadline;
 
@@ -21,8 +22,8 @@ fn count_left(due_ms: i64, now_ms: i64) -> (String, String) {
 	let (from, to) = if late { (due_ms, now_ms) } else { (now_ms, due_ms) };
 	let gap = to - from;
 	let count = |n: i64, one: &str, many: &str| (n.to_string(), format!("{}{}", if n == 1 { one } else { many }, if late { " late" } else { "" }));
-	if gap >= DAY_MS {
-		count(calendar_days(from, to), "day", "days")
+	if let Some(days) = days_to_write(gap, calendar_days(from, to)) {
+		count(days, "day", "days")
 	} else if gap >= HOUR_MS {
 		count(gap / HOUR_MS, "hour", "hours")
 	} else {
@@ -99,6 +100,27 @@ pub(crate) fn next_wake(dues: &[i64], now_ms: i64) -> i64 {
 		}
 	});
 	changes.fold(next_midnight(now_ms), i64::min)
+}
+
+/// How long to wait before looking at the clock again on the way to `next_change`: a minute at
+/// most, since a wait stands still while the Mac sleeps, and never nothing.
+pub(crate) fn clock_step(next_change: i64, now_ms: i64) -> Duration {
+	Duration::from_millis((next_change - now_ms).clamp(1, MINUTE_MS).unsigned_abs())
+}
+
+/// The learner's day and how far their clock is from UTC. When either is another one, what was
+/// read for this one is out of date: reads count days, and turn a deadline's local time into a
+/// moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LocalDay {
+	day: String,
+	utc_offset_s: i32,
+}
+
+impl LocalDay {
+	pub(crate) fn at(now_ms: i64) -> LocalDay {
+		LocalDay { day: local_day(now_ms), utc_offset_s: local(now_ms).offset().seconds() }
+	}
 }
 
 /// Which of `open`, a space's open deadlines in the order they are due, its page names first: the
@@ -200,6 +222,21 @@ mod tests {
 		assert_eq!(next_wake(&[due], now()), due - DAY_MS + 1);
 		assert_eq!(count_left(due, due - DAY_MS), pair("1", "day"));
 		assert_eq!(count_left(due, due - DAY_MS + 1), pair("23", "hours"));
+	}
+
+	#[test]
+	fn the_clock_never_waits_over_a_minute_at_a_time_nor_not_at_all() {
+		assert_eq!(clock_step(now() + 23 * HOUR_MS, now()), Duration::from_secs(60));
+		assert_eq!(clock_step(now() + 20, now()), Duration::from_millis(20));
+		assert_eq!(clock_step(now() - HOUR_MS, now()), Duration::from_millis(1), "its moment passed while the Mac slept");
+	}
+
+	#[test]
+	fn another_day_or_time_zone_is_another_local_day() {
+		let day = LocalDay::at(now());
+		assert_eq!(day, LocalDay::at(at(11, 23, 59)));
+		assert_ne!(day, LocalDay::at(at(12, 0, 0)), "midnight passed");
+		assert_ne!(day, LocalDay { utc_offset_s: day.utc_offset_s + 3600, ..day.clone() }, "the same date in another time zone");
 	}
 
 	#[test]

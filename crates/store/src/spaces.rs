@@ -103,6 +103,9 @@ fn adopt_old_folder(old: &Path, spaces: &Path) {
 	}
 }
 
+/// The start of the name a deleted space's folder has until it is removed. `is_space_id` refuses it.
+const DELETED_PREFIX: &str = "deleted-";
+
 pub struct SpaceStore {
 	root: PathBuf,
 	/// data/classes, moved over once, before the store first reads (`adopt_old_folder`).
@@ -130,13 +133,9 @@ impl SpaceStore {
 		}
 	}
 
-	/// Moves data/classes over, once.
-	fn adopt_old_folder(&self) {
-		self.adopted.call_once(|| adopt_old_folder(&self.old_root, &self.root));
-	}
-
+	/// The spaces folder. Before the first read, data/classes is moved over.
 	pub(crate) fn root(&self) -> &Path {
-		self.adopt_old_folder();
+		self.adopted.call_once(|| adopt_old_folder(&self.old_root, &self.root));
 		&self.root
 	}
 
@@ -432,19 +431,57 @@ impl SpaceStore {
 		})
 	}
 
-	/// Deletes the space folder entirely (record, copied files, graph). False when unknown.
+	/// Deletes the space folder entirely (record, copied files, graph). False when unknown. On an
+	/// error the space is whole. For a space that holds no chats: one that does is set aside, then
+	/// its chats go, then its folder.
 	pub fn delete_space(&self, id: &str) -> Result<bool, String> {
+		let deleted = self.set_space_aside(id)?;
+		if deleted {
+			self.remove_set_aside(id);
+		}
+		Ok(deleted)
+	}
+
+	/// The step that deletes a space: its folder is renamed at once, before anything in it goes, so
+	/// on an error the space is whole. False when unknown.
+	pub fn set_space_aside(&self, id: &str) -> Result<bool, String> {
 		let dir = self.space_dir(id)?;
 		let _guard = self.locks.lock(LockKey::Space(id));
-		// A graph write in flight finishes first: a file added to the folder while it is being
-		// removed makes the removal fail and stay behind.
+		// A graph write in flight finishes first: it would make the folder again once it is renamed.
 		let _graph = self.locks.lock(LockKey::Graph(Some(id)));
 		if !dir.exists() {
 			return Ok(false);
 		}
-		self.cache.invalidate_after(id, || std::fs::remove_dir_all(&dir).map_err(|e| fsx::node_error_message(&e, "rm", &dir)))?;
+		self.remove_set_aside(id);
+		self.cache.invalidate_after(id, || fsx::rename_over(&dir, &self.set_aside_folder(id)).map_err(|e| fsx::node_error_message(&e, "rename", &dir)))?;
 		self.changed();
 		Ok(true)
+	}
+
+	fn set_aside_folder(&self, id: &str) -> PathBuf {
+		self.root().join(format!("{DELETED_PREFIX}{id}"))
+	}
+
+	/// Removes the folder of a space set aside.
+	pub fn remove_set_aside(&self, id: &str) {
+		fsx::remove_leftover(&self.set_aside_folder(id));
+	}
+
+	/// The spaces whose delete is not finished: their folder is still set aside, because the app
+	/// ended or a file in it was held open. A space whose record is there again (a backup put back)
+	/// is not deleted, so only its old folder goes.
+	pub fn unfinished_deletes(&self) -> Vec<String> {
+		// Before the first space there is no folder to read.
+		let Ok(entries) = std::fs::read_dir(self.root()) else { return Vec::new() };
+		let mut ids: Vec<String> = entries.flatten().filter_map(|entry| entry.file_name().to_string_lossy().strip_prefix(DELETED_PREFIX).filter(|id| is_space_id(id)).map(str::to_owned)).collect();
+		ids.retain(|id| {
+			let back = self.existing_record_file(id).is_some();
+			if back {
+				self.remove_set_aside(id);
+			}
+			!back
+		});
+		ids
 	}
 }
 

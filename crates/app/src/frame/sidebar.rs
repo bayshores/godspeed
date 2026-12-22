@@ -8,6 +8,7 @@ use gpui_kit::{App, Context, Entity, Pixels, SharedString, Task, Window, px};
 
 use super::Frame;
 use crate::kit::dialog::Open;
+use crate::kit::one_window::file_row;
 use crate::kit::pane::PaneGlide;
 use crate::kit::space_sidebar::{WIDTH_KEY, bounds, docks, slot_width};
 use crate::look::ActiveLook as _;
@@ -51,9 +52,10 @@ struct Peek {
 }
 
 impl Peek {
-	/// Whether the sidebar should show: only the edge brings it; the edge or the panel keeps it.
-	fn wanted(&self) -> bool {
-		self.edge || (self.shown && self.panel)
+	/// Whether the sidebar should show: only the edge brings it; the edge, the panel or a file's
+	/// open menu keeps it. That menu lies over the panel, so a pointer on it is off the panel.
+	fn wanted(&self, cx: &App) -> bool {
+		self.edge || (self.shown && (self.panel || file_row::menu_open(cx)))
 	}
 }
 
@@ -65,7 +67,13 @@ impl Frame {
 			PeekAt::Edge => self.sidebar_state.peek.edge = over,
 			PeekAt::Panel => self.sidebar_state.peek.panel = over,
 		}
-		let wanted = self.sidebar_state.peek.wanted();
+		self.settle_peek(cx);
+	}
+
+	/// Brings or takes away the peeking sidebar after its wait, where it does not yet stand as it
+	/// should. A name half changed does not wait in a sidebar that has gone.
+	fn settle_peek(&mut self, cx: &mut Context<Self>) {
+		let wanted = self.sidebar_state.peek.wanted(cx);
 		if wanted == self.sidebar_state.peek.shown {
 			self.sidebar_state.peek.settling = None;
 			return;
@@ -74,12 +82,17 @@ impl Frame {
 		self.sidebar_state.peek.settling = Some(cx.spawn(async move |frame, cx| {
 			cx.background_executor().timer(wait).await;
 			let _ = frame.update(cx, |frame, cx| {
+				let wanted = frame.sidebar_state.peek.wanted(cx);
 				let peek = &mut frame.sidebar_state.peek;
 				peek.settling = None;
-				if peek.wanted() != peek.shown {
-					peek.shown = !peek.shown;
-					cx.notify();
+				if wanted == peek.shown {
+					return;
 				}
+				peek.shown = wanted;
+				if !wanted {
+					frame.file_tools.update(cx, |tools, cx| tools.cancel_rename(cx));
+				}
+				cx.notify();
 			});
 		}));
 	}
@@ -226,12 +239,15 @@ impl Frame {
 	}
 
 	/// Opens a chat pressed in the sidebar. The chat is in the sidebar's space, which its page is
-	/// told before its record is read, so the sidebar stays through the load.
-	pub(crate) fn open_sidebar_chat(&mut self, space: SharedString, chat_id: SharedString, cx: &mut Context<Self>) {
+	/// told before its record is read, so the sidebar stays through the load. The chat already shown
+	/// stays as it is, with the files waiting in its box.
+	pub(crate) fn open_sidebar_chat(&mut self, space: SharedString, chat_id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
 		let place = Place::SavedLesson(chat_id);
-		if *self.place.shown() != place {
-			self.lesson_space_hint = Some(space);
+		if *self.place.shown() == place {
+			self.close_sidebar_over(window, cx);
+			return;
 		}
+		self.lesson_space_hint = Some(space);
 		self.go(place, cx);
 	}
 
@@ -259,6 +275,11 @@ impl Frame {
 		let kept = self.sidebar_open(window, cx);
 		if kept || here.is_none() {
 			self.sidebar_state.peek = Peek::default();
+		}
+		// A menu that closes with the pointer already off the panel sends no hover, so the peek is
+		// settled here too.
+		if self.sidebar_state.peek.settling.is_none() {
+			self.settle_peek(cx);
 		}
 		let peeking = self.sidebar_state.peek.shown;
 		let open = kept || peeking;

@@ -81,7 +81,14 @@ pub(crate) fn date_field(
 ) -> AnyElement {
 	let focused = state.read(cx).focus_handle(cx).contains_focused(window, cx);
 	let tokens = &cx.look().tokens;
+	let (side, height) = (tokens.field.side, tokens.field.height);
+	// The calendar hangs from the picker's own box, so that box is as large as the visible field.
 	let picker = DatePicker::new(state)
+		.flex()
+		.flex_col()
+		.justify_center()
+		.h(height)
+		.px(side)
 		.appearance(false)
 		.focus_ring(false)
 		.placeholder(placeholder)
@@ -89,7 +96,7 @@ pub(crate) fn date_field(
 		.text_size(tokens.type_.body.size)
 		.line_height(tokens.type_.body.line)
 		.text_color(tokens.text.one);
-	field::well(WellSpec { page, thing, focused, full_width: true, error }, div().flex_1().min_w_0().child(picker), window, cx)
+	field::well(WellSpec { page, thing, focused, full_width: true, error }, div().flex_1().min_w_0().mx(-side).child(picker), window, cx)
 }
 
 /// A Quiet segmented time field built on `gpui_kit::base::TimeField` (zero border), using

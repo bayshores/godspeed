@@ -4,6 +4,7 @@
 use gpui_kit::SharedString;
 
 use super::lesson::{Asking, LessonPage, Waits};
+use super::lesson_state::Failed;
 use crate::derive::ideas::{ChatFact, ChatProblem};
 use crate::derive::lesson::{go_ahead, is_warm_up};
 use crate::records::lesson::PendingQuestion;
@@ -43,10 +44,15 @@ impl LessonPage {
 		ChatFact { title: self.title().clone(), problem, step, deadline: self.deadline_id.clone(), ideas: self.ideas.clone() }
 	}
 
+	/// Whether the page shows a reply that failed, which only a new reply gets the lesson past.
+	pub(super) fn reply_failed(&self) -> bool {
+		self.failure.as_ref().is_some_and(Failed::is_reply)
+	}
+
 	/// Puts the lesson's go-ahead in Your turn once the teacher has spoken, or takes it away.
 	pub(super) fn refresh_go(&mut self) {
 		let go = go_ahead(self.kind, self.plan_running, self.has_problem_list(), (self.after_give_up, self.homework.open_problem.is_some()));
-		let free = self.teacher_spoke && !self.busy() && self.failure.is_none();
+		let free = self.teacher_spoke && !self.busy() && !self.reply_failed();
 		if let Waits::Nothing(slot @ (None | Some(NextKey::Go(_)))) = &mut self.waits
 			&& free
 		{

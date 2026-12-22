@@ -12,7 +12,7 @@ use gs_core::spaces::problem_list::problem_list;
 use gs_core::study::homework::{due_today_line, has_problems, homework_context_text};
 use gs_json::{Json, json};
 
-use super::lessons::{Created, NotFound};
+use super::lessons::{Created, NotFound, open_space};
 use crate::App;
 use crate::graph::study_start::deadline_topics_for;
 use crate::spaces::space_card::{space_card_for, space_file_path};
@@ -41,8 +41,9 @@ pub(crate) fn due_today_line_for(app: &App, lesson: &Json) -> Option<String> {
 pub(crate) fn create_homework(app: &Arc<App>, space_id: &str, deadline_id: &str) -> Result<Result<Created, NotFound>, String> {
 	// Held from the space check to the finished lesson, as in `create_lesson`.
 	let _guard = app.locks.lock(LockKey::Space(space_id));
-	let Some(space) = app.stores.spaces.get_space(space_id) else {
-		return Ok(Err(NotFound { code: "space_not_found", error: "No such space" }));
+	let space = match open_space(app, space_id) {
+		Ok(space) => space,
+		Err(gone) => return Ok(Err(gone)),
 	};
 	let Some(deadline) = deadline_of(&space, deadline_id).filter(|d| has_problems(d["kind"].str_or_empty())) else {
 		return Ok(Err(NotFound { code: "deadline_not_found", error: "No such homework or project" }));

@@ -5,7 +5,7 @@
 //! memory until the sitting ends. The open question is the next pick, so a reload shows the same
 //! one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
@@ -16,9 +16,11 @@ use gs_core::messages::input_events::stamped_quiz_answer;
 use gs_core::messages::lesson_markers::new_review_marker;
 use gs_core::session::plan::plan_running_now;
 use gs_core::study::kept::kept_for;
+use gs_core::study::progress::{graph_topics_of, with_graph_topics};
 use gs_core::study::review::{ReviewSitting, ReviewSpace, item_key, pick_reviews, review_window_open, teaching_topics};
 use gs_core::study::topic_end::{SITTING_GAP_MS, sitting_start};
 use gs_json::{Json, json};
+use gs_store::chats::ChatStore;
 
 use super::active_turns::is_turn_running;
 use crate::App;
@@ -79,10 +81,6 @@ fn scoped_node(chat_id: &str, node_id: &str) -> String {
 	format!("{chat_id}\u{0}{node_id}")
 }
 
-fn raw_node(scoped: &str) -> &str {
-	scoped.split_once('\u{0}').map_or(scoped, |(_, raw)| raw)
-}
-
 fn with_scoped_node(item: &Json, chat_id: &str) -> Json {
 	let mut copy = item.clone();
 	if let Some(node) = item["nodeId"].as_str().filter(|id| !id.is_empty())
@@ -123,15 +121,29 @@ fn scope_picks_with(
 	let rank = |t: &Json| t["members"].items().iter().filter_map(|m| m.as_str().and_then(|id| order.get(id))).min().copied().unwrap_or(usize::MAX);
 	let mut topics: Vec<Json> = progress["topics"].as_arr().cloned().unwrap_or_default();
 	topics.sort_by_key(rank);
+	let graph_topics = graph_topics_of(&progress["path"]);
+	let teaching = &with_graph_topics(teaching, &graph_topics);
 	let mut seen: HashSet<String> = topics.iter().filter_map(|t| t["id"].as_str().map(str::to_owned)).collect();
 	for path_topic in progress["path"]["topics"].items() {
-		if let Some(id) = path_topic["id"].as_str()
+		if let Some(id) = path_topic["id"].as_str().filter(|id| !graph_topics.contains_key(id))
 			&& seen.insert(id.to_owned())
 		{
 			topics.push(json!({ "id": id, "name": path_topic["name"] }));
 		}
 	}
 	let reviews = space_reviews(app, scope);
+	// The schedule names a topic by one id; a pick keeps the one its lesson used, which its marker
+	// and its kept sentences go by.
+	let asked_under: HashMap<String, Json> = reviews.items.iter().map(|i| (item_key(&i["of"]), i["nodeId"].clone())).collect();
+	let with_asked_node = |mut pick: Json| {
+		if let Some(node) = asked_under.get(&item_key(&pick["of"]))
+			&& let Some(obj) = pick.as_obj_mut()
+		{
+			obj.insert("nodeId", node.clone());
+		}
+		pick
+	};
+	let reviews = reviews.on_graph_topics(&progress);
 	if scope.is_none() {
 		let items: Vec<Json> = reviews.items.iter().map(|i| with_scoped_node(i, i["of"]["chatId"].str_or_empty())).collect();
 		let answers: Vec<Json> = reviews.answers.iter().map(|a| with_scoped_node(a, a["chatId"].str_or_empty())).collect();
@@ -160,15 +172,8 @@ fn scope_picks_with(
 			outcomes: &outcomes,
 			items: &items,
 		};
-		let mut picks = pick_reviews(&space, &ReviewSitting { teaching, deadline_id, skipped });
-		for pick in &mut picks {
-			if let Some(node) = pick["nodeId"].as_str().map(|s| raw_node(s).to_owned())
-				&& let Some(obj) = pick.as_obj_mut()
-			{
-				obj.insert("nodeId", node);
-			}
-		}
-		return Ok((picks, reviews));
+		let picks = pick_reviews(&space, &ReviewSitting { teaching, deadline_id, skipped });
+		return Ok((picks.into_iter().map(with_asked_node).collect(), reviews));
 	}
 	let space = ReviewSpace {
 		today: progress["today"].str_or_empty(),
@@ -179,7 +184,8 @@ fn scope_picks_with(
 		outcomes: &reviews.outcomes,
 		items: &reviews.items,
 	};
-	Ok((pick_reviews(&space, &ReviewSitting { teaching, deadline_id, skipped }), reviews))
+	let picks = pick_reviews(&space, &ReviewSitting { teaching, deadline_id, skipped });
+	Ok((picks.into_iter().map(with_asked_node).collect(), reviews))
 }
 
 /// Due spaced-repetition review questions (at most 3 per day) for a space or No-space, for inline
@@ -190,11 +196,13 @@ pub fn due_reviews_for(app: &App, scope: Option<&str>) -> Result<Vec<Json>, Stri
 }
 
 /// Shared save path for graded review answers from both in-lesson `answer_review` and inline
-/// Study `answer_quick_review`.
+/// Study `answer_quick_review`. `save` is `save_messages` for an answer given in the lesson and
+/// `save_messages_quietly` for one given outside it.
 fn write_review_answer(
 	app: &App,
 	chat_id: &str,
 	answer: &Json,
+	save: fn(&ChatStore, &str, &[Json]) -> Result<(), String>,
 	resolve: impl FnOnce(&Json) -> Result<Option<(Json, String, SpaceReviews)>, String>,
 ) -> Result<ReviewReply, String> {
 	let graded = answer["dontKnow"].truthy() || answer["correct"].as_bool().is_some();
@@ -213,7 +221,7 @@ fn write_review_answer(
 		}
 		let mut messages = record["messages"].as_arr().cloned().unwrap_or_default();
 		messages.push(new_review_marker(details));
-		app.stores.chats.save_messages(chat_id, &messages)?;
+		save(&app.stores.chats, chat_id, &messages)?;
 		record
 	};
 	record_answer(app, &record, answer);
@@ -231,7 +239,7 @@ pub fn answer_quick_review(app: &App, scope: Option<&str>, of: &Json, answer: &J
 	if target_chat_id.is_empty() {
 		return Ok(ReviewReply::UnknownLesson);
 	}
-	write_review_answer(app, target_chat_id, answer, |record| {
+	write_review_answer(app, target_chat_id, answer, ChatStore::save_messages_quietly, |record| {
 		if record["spaceId"].as_str() != scope {
 			return Ok(None);
 		}
@@ -279,7 +287,7 @@ fn asked_this_sitting(record: &Json, now: i64) -> Option<&Json> {
 /// its topic that was shown longest ago (`kept`, when there is one), and counted in the activity
 /// feed like any quiz answer of the lesson. Err: the lesson could not be saved.
 pub fn answer_review(app: &App, chat_id: &str, of: &Json, answer: &Json) -> Result<ReviewReply, String> {
-	write_review_answer(app, chat_id, answer, |record| {
+	write_review_answer(app, chat_id, answer, ChatStore::save_messages, |record| {
 		let Some(question) = askable(app, chat_id, record, of)? else { return Ok(None) };
 		let reviews = space_reviews(app, record["spaceId"].as_str());
 		let sitting = time::iso(sitting_start(&times(record), clock::now_ms() as f64) as i64);
@@ -360,5 +368,76 @@ mod tests {
 		assert_eq!(reply, ReviewReply::Done);
 		let after = due_reviews_for(&app, Some(&space_id)).unwrap();
 		assert!(after.is_empty(), "answered topic is no longer due today");
+	}
+
+	/// A lesson of the space last worked in at `at`, with one standalone question on `node`
+	/// answered right then; its id.
+	fn lesson_with_question(app: &App, space_id: &str, node: &str, at: &str) -> String {
+		let messages = json!([
+			{ "role": "assistant", "id": "m1", "timestamp": 1, "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {
+				"type": "check", "nodeId": node, "standalone": true, "question": "What is a commit?",
+				"options": [{ "label": "A snapshot" }, { "label": "A folder" }], "correctAnswer": "A snapshot", "explanation": "It records every file."
+			} }] },
+			{ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": false, "timestamp": 2,
+				"details": { "kind": "quiz", "correct": true, "answeredAt": at, "answers": [{ "index": 1, "label": "A snapshot" }] } },
+		]);
+		app.stores.chats.import_talk_chat("Git", at, &json!({ "spaceId": space_id, "messages": messages })).unwrap()["id"].str_or_empty().to_owned()
+	}
+
+	fn space_with_git_path(app: &App) -> String {
+		let path = json!({ "goal": "backend", "topics": [{ "id": "pth_git", "name": "Git", "covers": "Commits." }] });
+		app.stores.spaces.create_space(&json!({ "name": "Backend", "path": path })).unwrap()["id"].str_or_empty().to_owned()
+	}
+
+	fn right_answer() -> Json {
+		json!({ "kind": "quiz", "correct": true, "answers": [{ "index": 1, "label": "A snapshot" }] })
+	}
+
+	#[test]
+	fn a_path_topic_and_the_graph_topic_of_its_name_share_one_schedule() {
+		use gs_store::graph::Ledger;
+		let root = scratch_dir("review-path-and-graph");
+		let app = test_app(&root);
+		let space_id = space_with_git_path(&app);
+		let scope = Some(space_id.as_str());
+		let fact = json!({ "id": "n_git", "name": "Commits", "statement": "A commit is a snapshot.", "aliases": [], "createdAt": "t", "provenance": [] });
+		app.stores.graphs.append(scope, Ledger::Nodes, &fact).unwrap();
+		app.stores.graphs.append(scope, Ledger::Topics, &json!({ "at": "t", "topics": [{ "id": "tpc_git", "name": "git", "members": ["n_git"] }] })).unwrap();
+		let on_path = lesson_with_question(&app, &space_id, "pth_git", "2020-01-01T12:00:00.000Z");
+		lesson_with_question(&app, &space_id, "tpc_git", "2020-01-05T12:00:00.000Z");
+
+		let due = due_reviews_for(&app, scope).unwrap();
+		assert_eq!(due.len(), 1, "one topic is asked once: {due:?}");
+		assert_eq!(due[0]["of"]["chatId"].as_str(), Some(on_path.as_str()), "the question shown longest ago");
+		assert_eq!(due[0]["nodeId"], json!("pth_git"), "under the id its lesson used");
+
+		assert_eq!(answer_quick_review(&app, scope, &due[0]["of"], &right_answer()).unwrap(), ReviewReply::Done);
+		assert_eq!(due_reviews_for(&app, scope).unwrap(), Vec::<Json>::new(), "the other id is not due either");
+	}
+
+	#[test]
+	fn a_quick_review_answer_leaves_the_deadlines_last_worked_lesson() {
+		let root = scratch_dir("quick-review-deadline");
+		let app = test_app(&root);
+		let space_id = space_with_git_path(&app);
+		let deadline = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Final", "kind": "exam", "date": "2099-01-15" })).unwrap();
+		let deadline_id = deadline["id"].str_or_empty();
+		let chats = &app.stores.chats;
+
+		let finished = lesson_with_question(&app, &space_id, "pth_git", "2020-01-01T12:00:00.000Z");
+		chats.set_chat_deadline(&finished, deadline_id).unwrap();
+		chats.save_tree(&finished, &json!({ "nodes": [{ "id": "pth_git", "title": "Git" }], "edges": [] })).unwrap();
+		let mut messages = chats.get_chat(&finished).unwrap()["messages"].items().to_vec();
+		messages.push(json!({ "role": "custom", "customType": "plan-ended", "content": "[Plan ended]", "display": false, "details": {} }));
+		chats.save_messages_quietly(&finished, &messages).unwrap();
+		let tree = json!({ "nodes": [{ "id": "a", "title": "Branches" }, { "id": "b", "title": "Merges" }], "edges": [] });
+		let unfinished = chats.import_talk_chat("Branches", "2020-02-01T12:00:00.000Z", &json!({ "spaceId": space_id, "deadlineId": deadline_id, "tree": tree })).unwrap();
+
+		let continued = || progress_for(&app, space_id.as_str(), None).unwrap().unwrap()["deadlines"][0]["continueStudy"]["chatId"].clone();
+		assert_eq!(continued(), unfinished["id"]);
+		let due = due_reviews_for(&app, Some(&space_id)).unwrap();
+		assert_eq!(due[0]["of"]["chatId"].as_str(), Some(finished.as_str()));
+		assert_eq!(answer_quick_review(&app, Some(&space_id), &due[0]["of"], &right_answer()).unwrap(), ReviewReply::Done);
+		assert_eq!(continued(), unfinished["id"], "Study still reopens the unfinished lesson");
 	}
 }

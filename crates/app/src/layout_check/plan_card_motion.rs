@@ -177,6 +177,19 @@ fn middle_of(row: Bounds<Pixels>) -> f32 {
 }
 
 #[test]
+fn a_done_step_that_goes_back_to_its_answer_is_as_tall_as_one_that_does_not() {
+	let (mut cx, window, view) = open_probe(2, true);
+	change(&mut cx, &view, |probe| {
+		probe.plan.steps[0].jump_to = Some("answer".into());
+		probe.plan.on_jump_step = Some(Rc::new(|_, _, _| {}));
+	});
+	settle(&mut cx, window);
+	let pressed = bounds_of(&mut cx, window, ctl("lesson", "plan-0-jump")).expect("the row that can be pressed").size.height;
+	let plain = cell(&mut cx, window, 1).size.height;
+	assert!((pressed - plain).abs() < px(0.5), "a row that can be pressed is {pressed:?} tall and a plain one {plain:?}");
+}
+
+#[test]
 fn the_lit_fill_slides_to_the_step_the_plan_moves_on_to() {
 	let (mut cx, window, view) = open_probe(0, false);
 	let rows = rows_now(&mut cx, window);

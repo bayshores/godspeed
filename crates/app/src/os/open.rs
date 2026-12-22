@@ -148,15 +148,23 @@ fn launch_url(url: &str) -> Result<(), String> {
 	spawned.map_err(|err| format!("Couldn't open link: {err}"))
 }
 
-/// Hands `command` to the system. Under tests nothing starts, so no browser tab, Finder window or
-/// file opens on the machine running them: the command is kept for the checks to read instead.
-#[cfg(not(test))]
+/// Hands `command` to the system. On Linux the browser or file manager it opens must not load the
+/// libraries an AppImage brought for the app.
 fn start(command: &mut Command) -> std::io::Result<()> {
+	#[cfg(target_os = "linux")]
+	command.env_clear().envs(gs_base::child_env::program_vars(std::env::vars_os(), std::env::consts::OS));
+	spawn(command)
+}
+
+/// Under tests nothing starts, so no browser tab, Finder window or file opens on the machine
+/// running them: the command is kept for the checks to read instead.
+#[cfg(not(test))]
+fn spawn(command: &mut Command) -> std::io::Result<()> {
 	command.spawn().map(|_| ())
 }
 
 #[cfg(test)]
-fn start(command: &mut Command) -> std::io::Result<()> {
+fn spawn(command: &mut Command) -> std::io::Result<()> {
 	STARTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(format!("{command:?}"));
 	Ok(())
 }
@@ -203,6 +211,14 @@ mod tests {
 	fn a_link_opened_under_tests_is_kept_not_started() {
 		open_external_url("https://learnatgodspeed.com/kept").unwrap();
 		assert!(started().iter().any(|line| line.contains("https://learnatgodspeed.com/kept")), "{:?}", started());
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn what_opens_a_link_gets_only_the_environment_chosen_for_it() {
+		open_external_url("https://learnatgodspeed.com/environment").unwrap();
+		let opened = started().into_iter().find(|line| line.contains("https://learnatgodspeed.com/environment")).unwrap();
+		assert!(opened.starts_with("env -i "), "the app's whole environment was passed on");
 	}
 
 	#[test]

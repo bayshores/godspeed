@@ -81,7 +81,7 @@ pub(crate) fn demo_block(model: &LessonModel, demo: &DemoArtifact, at: usize, ca
 
 fn failed_demo_card(demo: &DemoArtifact, at: usize, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let note = demo.notes.clone().unwrap_or_else(|| SharedString::from("The demo could not be built."));
+	let note = demo.notes.clone().unwrap_or_else(|| SharedString::from("This demo couldn't be built."));
 	sheet(cx)
 		.id(reg(&format!("lesson:demo-{at}")))
 		.w_full()
@@ -94,14 +94,15 @@ fn failed_demo_card(demo: &DemoArtifact, at: usize, cx: &App) -> AnyElement {
 				.w_full()
 				.items_center()
 				.gap(px(8.))
-				.child(Words::new("Interactive demo", Role::Count, tokens.text.two).named("lesson", &format!("demo-tag-{at}")))
+				.child(div().min_w_0().child(Words::new(demo.title.clone(), Role::Section, tokens.text.one).named("lesson", &format!("demo-title-{at}")).wraps()))
 				.child(
 					div()
+						.flex_none()
 						.px(px(7.))
 						.py(px(2.))
 						.rounded(tokens.radius.block)
 						.bg(tokens.status.wrong_wash)
-						.child(Words::new("failed", Role::Small, tokens.status.wrong).named("lesson", &format!("demo-fail-{at}"))),
+						.child(Words::new("Failed", Role::Small, tokens.status.wrong).named("lesson", &format!("demo-fail-{at}"))),
 				),
 		)
 		.child(Words::new(note, Role::Ui, tokens.text.two).named("lesson", &format!("demo-note-{at}")).wraps())

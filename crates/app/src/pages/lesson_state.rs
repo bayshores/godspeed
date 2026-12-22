@@ -4,7 +4,8 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use gpui_kit::SharedString;
+use gpui_kit::{Pixels, SharedString};
+use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson_next::NextKey;
@@ -36,6 +37,12 @@ impl Work {
 	/// Whether the page waits on it: a turn runs, or a request waits for its answer.
 	pub(crate) fn is_waited_for(&self) -> bool {
 		self.turn_live || !self.approvals.is_empty()
+	}
+
+	/// Whether the page says the teacher works. Not over a tool row that says so itself, nor while a
+	/// request waits, since then it is the learner's turn.
+	pub(crate) fn says_teacher_works(&self, tool_running: bool) -> bool {
+		self.turn_live && !tool_running && self.approvals.is_empty()
 	}
 }
 
@@ -72,7 +79,7 @@ pub(crate) struct Asking {
 
 impl Asking {
 	pub(crate) fn new(question: PendingQuestion) -> Self {
-		let typed_right = question.typed_right().cloned().map(TypedMath::new);
+		let typed_right = question.typed_right().cloned().map(TypedMath::right);
 		Self {
 			question,
 			picked: None,
@@ -110,6 +117,44 @@ pub(crate) enum Answer {
 	DontKnow,
 }
 
+/// The page's error line, with what Try again beside it does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Failed {
+	pub(crate) line: SharedString,
+	pub(crate) again: TryAgain,
+}
+
+impl Failed {
+	/// A reply that failed: Try again asks for it again.
+	pub(crate) fn line(line: impl Into<SharedString>) -> Failed {
+		Failed { line: line.into(), again: TryAgain::Reply }
+	}
+
+	/// Whether a reply failed. Any other line is about something the record never held, so no read
+	/// of the record takes its place.
+	pub(crate) fn is_reply(&self) -> bool {
+		self.again == TryAgain::Reply
+	}
+
+	pub(crate) fn has_key(&self) -> bool {
+		self.again != TryAgain::Nothing
+	}
+}
+
+/// What Try again does. It lives inside its line, so whatever clears the line clears it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TryAgain {
+	/// Asks for the reply again: the record holds what the learner sent.
+	Reply,
+	/// Sends the writing box, where what was refused waits again.
+	SendBox,
+	/// Sends a pick from Ideas that never reached the record.
+	Pick(IdeaPick, IdeaOn),
+	/// No key shows: what was refused is pressed again where it stands, such as an answer on its card.
+	#[default]
+	Nothing,
+}
+
 /// An answered question drawn in the reading column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AnsweredBlock {
@@ -131,8 +176,8 @@ impl AnsweredBlock {
 		!(self.dont_know && self.verdict.is_some())
 	}
 
-	/// The learner's answer as its card writes it in words, if it does: math typed as an answer is
-	/// drawn instead.
+	/// The learner's answer as its card writes it in words, if it does: a typed answer that is math,
+	/// or has math in it, is drawn instead.
 	pub(crate) fn answer_words(&self) -> Option<SharedString> {
 		if !self.shows_given() {
 			return None;
@@ -140,19 +185,19 @@ impl AnsweredBlock {
 		if self.dont_know {
 			return Some(gs_core::session::turn_cause::DONT_KNOW.into());
 		}
-		self.answer_text.clone()
+		self.typed_answer.as_ref().map_or_else(|| self.answer_text.clone(), TypedMath::words)
 	}
 
 	pub(crate) fn from_record(record: AnsweredRecord) -> Self {
 		let (answer_text, typed_answer) = if record.is_choice || record.dont_know {
 			(record.given_text, None)
 		} else {
-			(None, record.given_text.map(TypedMath::new))
+			(None, record.given_text.map(if record.is_code { TypedMath::code } else { TypedMath::new }))
 		};
 		let (right_text, typed_right) = if record.is_choice {
 			(record.right_text, None)
 		} else {
-			(None, record.right_text.map(TypedMath::new))
+			(None, record.right_text.map(TypedMath::right))
 		};
 		Self {
 			tool_call_id: record.tool_call_id,
@@ -228,8 +273,8 @@ pub(crate) struct ColumnMoves {
 	/// Find's glide to a place it found, which every passage and Find's own reveal share.
 	pub(crate) find: Glide,
 	/// The block the view glides to once a layout has placed it, by its place among the column's
-	/// children.
-	pub(crate) to_block: Cell<Option<usize>>,
+	/// children, and how far under that child's top.
+	pub(crate) to_block: Cell<Option<(usize, Pixels)>>,
 	pub(crate) arrivals: Arrivals,
 }
 
@@ -271,8 +316,9 @@ impl crate::pages::lesson::LessonPage {
 				.iter()
 				.enumerate()
 				.filter(|&(idx, _)| {
-					let is_current = plan_active && self.current == Some(idx);
-					!is_current && (self.plan_visited.get(idx).copied().unwrap_or(false) || idx < self.done)
+					// The step the plan stood at is done too once the plan is over.
+					let is_current = self.current == Some(idx);
+					if is_current { !plan_active } else { self.plan_visited.get(idx).copied().unwrap_or(false) }
 				})
 				.map(|(_, title)| title.clone())
 				.collect()
@@ -287,8 +333,22 @@ impl crate::pages::lesson::LessonPage {
 #[cfg(test)]
 mod tests {
 	use gpui_kit::TestAppContext;
+	use gs_json::json;
 
 	use super::*;
+	use crate::records::lesson::project_chat;
+	use crate::records::lesson_items::RecordItem;
+
+	#[test]
+	fn code_read_back_from_the_record_shows_as_it_was_typed() {
+		let chat = json!({ "id": "chat_code", "kind": "study", "messages": [
+			{ "role": "assistant", "content": [{ "type": "toolCall", "id": "w1", "name": "write_code", "arguments": { "question": "Swap a and b.", "language": "python" } }], "timestamp": 1 },
+			{ "role": "toolResult", "toolCallId": "w1", "toolName": "write_code", "isError": false, "details": { "kind": "code", "code": "a, b = b, a", "language": "python" }, "timestamp": 2 }
+		] });
+		let items = project_chat(&chat).items;
+		let [RecordItem::Answered(answered)] = items.as_slice() else { panic!("expected one answered card: {items:?}") };
+		assert_eq!(AnsweredBlock::from_record(answered.clone()).answer_words().as_deref(), Some("a, b = b, a"));
+	}
 
 	#[gpui_kit::test]
 	fn arrivals_keep_what_came_until_its_block_goes_or_its_rise_is_long_over(cx: &mut TestAppContext) {

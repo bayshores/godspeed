@@ -12,6 +12,7 @@ use gs_base::tasks::detach;
 use gs_files::walk::is_ignored_path;
 use gs_json::json;
 use notify::{Event, EventKind as NotifyKind, RecommendedWatcher, RecursiveMode, Watcher};
+use parking_lot::Mutex;
 
 use super::folder::{SETTLE_MS, scan_linked_folder};
 use crate::App;
@@ -23,9 +24,20 @@ const SELF_SUPPRESS_MS: i64 = 750;
 /// Follow-up scan delay just past folder.rs's SETTLE_MS so newly dropped files finish settling.
 const SETTLE_FOLLOWUP_MS: i64 = SETTLE_MS + 1_000;
 
-/// Live watcher state kept inside `SpacesState`.
-pub(super) struct FolderWatcher {
-	watcher: RecommendedWatcher,
+/// Live watcher state kept inside `SpacesState`. Starting or stopping a watch waits for the
+/// watcher's own thread, and that thread may be reporting a change just then. So the lock a report
+/// takes (`marks`) is never held while the watcher is called.
+#[derive(Default)]
+pub(super) struct FolderWatch {
+	/// Locked only by `sync_folder_watchers`, for its whole run and before `marks`.
+	watcher: Mutex<Option<RecommendedWatcher>>,
+	/// Locked for a moment at a time.
+	marks: Mutex<WatchMarks>,
+}
+
+/// What a reported change is checked against.
+#[derive(Default)]
+struct WatchMarks {
 	/// Active watched canonical/resolved root path per space id.
 	watched: HashMap<String, PathBuf>,
 	/// Latest debounce generation per space id (only the newest timer fires).
@@ -38,9 +50,7 @@ pub(super) struct FolderWatcher {
 
 /// Marks `space_id` as just edited by godspeed itself so the OS echo does not double-scan.
 pub(super) fn suppress_watch_echo(app: &App, space_id: &str) {
-	if let Some(state) = app.spaces.watcher.lock().as_mut() {
-		state.suppress_until.insert(space_id.to_owned(), clock::now_ms() + SELF_SUPPRESS_MS);
-	}
+	app.spaces.folder_watch.marks.lock().suppress_until.insert(space_id.to_owned(), clock::now_ms() + SELF_SUPPRESS_MS);
 }
 
 /// Synchronizes OS watchers with every open space that currently has a linked folder.
@@ -58,58 +68,46 @@ pub(super) fn sync_folder_watchers(app: &Arc<App>) {
 		})
 		.collect();
 
-	let mut guard = app.spaces.watcher.lock();
-	if guard.is_none() && desired.is_empty() {
-		return;
-	}
-	if guard.is_none() {
+	let mut held = app.spaces.folder_watch.watcher.lock();
+	if held.is_none() && !desired.is_empty() {
 		match create_watcher(app.clone()) {
-			Ok(w) => {
-				*guard = Some(FolderWatcher {
-					watcher: w,
-					watched: HashMap::new(),
-					generations: HashMap::new(),
-					suppress_until: HashMap::new(),
-					followup_scheduled: HashSet::new(),
-				});
-			}
+			Ok(made) => *held = Some(made),
 			Err(err) => {
 				eprintln!("[spaces] could not start folder watcher: {err}");
 				return;
 			}
 		}
 	}
-	let Some(state) = guard.as_mut() else { return };
+	let Some(watcher) = held.as_mut() else { return };
+	let marks = &app.spaces.folder_watch.marks;
+	// Only this function changes `watched`, and one run at a time, so the copy stays true.
+	let watched = marks.lock().watched.clone();
 
-	let to_remove: Vec<(String, PathBuf)> = state
-		.watched
-		.iter()
-		.filter(|(id, path)| desired.get(*id) != Some(*path))
-		.map(|(id, path)| (id.clone(), path.clone()))
-		.collect();
-	for (id, old_path) in to_remove {
-		state.watched.remove(&id);
-		if !state.watched.values().any(|p| p == &old_path)
-			&& let Err(err) = state.watcher.unwatch(&old_path)
-		{
+	for (id, old_path) in watched.iter().filter(|(id, path)| desired.get(*id) != Some(*path)) {
+		let still_used = {
+			let mut state = marks.lock();
+			state.watched.remove(id);
+			state.watched.values().any(|p| p == old_path)
+		};
+		if !still_used && let Err(err) = watcher.unwatch(old_path) {
 			eprintln!("[spaces] could not unwatch {}: {err}", old_path.display());
 		}
 	}
 
 	for (id, path) in desired {
-		if state.watched.get(&id) == Some(&path) {
+		if watched.get(&id) == Some(&path) || !path.is_dir() {
 			continue;
 		}
-		if !path.is_dir() {
-			continue;
-		}
-		let already = state.watched.values().any(|p| p == &path);
-		if already {
-			state.watched.insert(id, path);
-		} else if let Err(err) = state.watcher.watch(&path, RecursiveMode::Recursive) {
+		// Listed before the watch starts, so a change reported at once finds its space.
+		let already = {
+			let mut state = marks.lock();
+			let already = state.watched.values().any(|p| p == &path);
+			state.watched.insert(id.clone(), path.clone());
+			already
+		};
+		if !already && let Err(err) = watcher.watch(&path, RecursiveMode::Recursive) {
 			eprintln!("[spaces] could not watch {}: {err}", path.display());
-		} else {
-			state.watched.insert(id, path);
+			marks.lock().watched.remove(&id);
 		}
 	}
 }
@@ -134,21 +132,22 @@ fn create_watcher(app: Arc<App>) -> notify::Result<RecommendedWatcher> {
 }
 
 fn matching_spaces(app: &App, paths: &[PathBuf]) -> Vec<String> {
-	let guard = app.spaces.watcher.lock();
-	let Some(state) = guard.as_ref() else { return Vec::new() };
 	let now = clock::now_ms();
+	// Copied out of the lock: looking a folder up on a paused Google Drive can hang.
+	let roots: Vec<(String, PathBuf)> = {
+		let state = app.spaces.folder_watch.marks.lock();
+		let listening = state.watched.iter().filter(|(id, _)| state.suppress_until.get(*id).is_none_or(|until| now >= *until));
+		listening.map(|(id, root)| (id.clone(), root.clone())).collect()
+	};
 	let mut hits = Vec::new();
-	for (space_id, root) in &state.watched {
-		if state.suppress_until.get(space_id).is_some_and(|until| now < *until) {
-			continue;
-		}
-		let canon_root = gs_base::fsx::real_path(root).unwrap_or_else(|| root.clone());
+	for (space_id, root) in roots {
+		let canon_root = gs_base::fsx::real_path(&root).unwrap_or_else(|| root.clone());
 		let relevant = paths.iter().any(|p| {
-			let rel = p.strip_prefix(root).or_else(|_| p.strip_prefix(&canon_root));
+			let rel = p.strip_prefix(&root).or_else(|_| p.strip_prefix(&canon_root));
 			rel.is_ok_and(|r| !is_ignored_path(r))
 		});
 		if relevant {
-			hits.push(space_id.clone());
+			hits.push(space_id);
 		}
 	}
 	hits
@@ -156,8 +155,7 @@ fn matching_spaces(app: &App, paths: &[PathBuf]) -> Vec<String> {
 
 fn schedule_debounced_refresh(app: &Arc<App>, space_id: String) {
 	let generation = {
-		let mut guard = app.spaces.watcher.lock();
-		let Some(state) = guard.as_mut() else { return };
+		let mut state = app.spaces.folder_watch.marks.lock();
 		let entry = state.generations.entry(space_id.clone()).or_insert(0);
 		*entry += 1;
 		*entry
@@ -165,13 +163,7 @@ fn schedule_debounced_refresh(app: &Arc<App>, space_id: String) {
 	let app = app.clone();
 	detach("spaces-watch", async move {
 		clock::sleep(WATCH_DEBOUNCE_MS).await;
-		let is_latest = app
-			.spaces
-			.watcher
-			.lock()
-			.as_ref()
-			.and_then(|s| s.generations.get(&space_id).copied())
-			== Some(generation);
+		let is_latest = app.spaces.folder_watch.marks.lock().generations.get(&space_id) == Some(&generation);
 		if !is_latest {
 			return;
 		}
@@ -202,19 +194,13 @@ fn schedule_settle_followup(app: &Arc<App>, space_id: String) {
 	if settling <= 0.0 {
 		return;
 	}
-	{
-		let mut guard = app.spaces.watcher.lock();
-		let Some(state) = guard.as_mut() else { return };
-		if !state.followup_scheduled.insert(space_id.clone()) {
-			return;
-		}
+	if !app.spaces.folder_watch.marks.lock().followup_scheduled.insert(space_id.clone()) {
+		return;
 	}
 	let app = app.clone();
 	detach("spaces-watch", async move {
 		clock::sleep(SETTLE_FOLLOWUP_MS).await;
-		if let Some(state) = app.spaces.watcher.lock().as_mut() {
-			state.followup_scheduled.remove(&space_id);
-		}
+		app.spaces.folder_watch.marks.lock().followup_scheduled.remove(&space_id);
 		let scan_app = app.clone();
 		let scan_id = space_id.clone();
 		if let Err(err) = gs_base::tasks::spawn_blocking("spaces-watch-settle", move || {
@@ -226,4 +212,73 @@ fn schedule_settle_followup(app: &Arc<App>, space_id: String) {
 		}
 		app.events.emit(EventKind::FolderTreeChanged, json!({ "spaceId": space_id }));
 	});
+}
+
+#[cfg(test)]
+mod tests {
+	use std::sync::atomic::{AtomicBool, Ordering};
+	use std::sync::mpsc;
+	use std::time::Duration;
+
+	use super::*;
+	use crate::app::test_support::{scratch_dir, test_app};
+
+	/// Longer than the work can take, so a run that waits for good fails instead of hanging.
+	const GIVE_UP: Duration = Duration::from_secs(30);
+
+	#[test]
+	fn a_reported_change_never_waits_for_a_sync() {
+		let root = scratch_dir("watch-report");
+		let app = test_app(&root);
+		app.spaces.folder_watch.marks.lock().watched.insert("busy".to_owned(), root.to_path_buf());
+		let syncing = app.spaces.folder_watch.watcher.lock();
+		let (tx, rx) = mpsc::channel();
+		let (reporter, changed) = (app.clone(), root.join("week1.md"));
+		std::thread::spawn(move || {
+			let hits = matching_spaces(&reporter, &[changed]);
+			schedule_debounced_refresh(&reporter, "busy".to_owned());
+			suppress_watch_echo(&reporter, "busy");
+			let _ = tx.send(hits);
+		});
+		assert_eq!(rx.recv_timeout(GIVE_UP), Ok(vec!["busy".to_owned()]));
+		drop(syncing);
+	}
+
+	#[test]
+	fn folders_are_linked_and_unlinked_while_files_change_in_another() {
+		let root = scratch_dir("watch-busy");
+		let app = test_app(&root);
+		let (busy, other) = (root.join("busy"), root.join("other"));
+		std::fs::create_dir_all(&busy).unwrap();
+		std::fs::create_dir_all(&other).unwrap();
+		let space = |name: &str| app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].as_str().unwrap().to_owned();
+		let (first, second) = (space("Algebra"), space("Biology"));
+		app.stores.spaces.update_space(&first, &json!({ "linkedFolder": busy.to_string_lossy() })).unwrap();
+		sync_folder_watchers(&app);
+		assert_eq!(app.spaces.folder_watch.marks.lock().watched.get(&first), Some(&busy));
+
+		let stop = Arc::new(AtomicBool::new(false));
+		let (writer_stop, file) = (stop.clone(), busy.join("week1.md"));
+		let writer = std::thread::spawn(move || {
+			while !writer_stop.load(Ordering::Relaxed) {
+				gs_base::fsx::write_text_atomic(&file, "Sets and functions.").unwrap();
+			}
+		});
+		let (tx, rx) = mpsc::channel();
+		let (linker, id, folder) = (app.clone(), second.clone(), other.to_string_lossy().into_owned());
+		std::thread::spawn(move || {
+			for _ in 0..25 {
+				for linked in [json!(folder), json!(null)] {
+					linker.stores.spaces.update_space(&id, &json!({ "linkedFolder": linked })).unwrap();
+					sync_folder_watchers(&linker);
+				}
+			}
+			let _ = tx.send(());
+		});
+		let done = rx.recv_timeout(GIVE_UP);
+		stop.store(true, Ordering::Relaxed);
+		writer.join().unwrap();
+		assert_eq!(done, Ok(()), "linking a folder waited for good");
+		assert_eq!(app.spaces.folder_watch.marks.lock().watched.keys().collect::<Vec<_>>(), [&first]);
+	}
 }

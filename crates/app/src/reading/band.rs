@@ -37,9 +37,10 @@ pub(super) fn marked_objects(source: &str) -> Vec<Range<usize>> {
 	objects
 }
 
-/// Find's tone behind a place it found, stronger behind the one it shows.
+/// Find's tone behind a place it found, stronger behind the one it shows, and dark enough there
+/// that the page's light words still read on it.
 pub(super) fn find_tone(shown: bool, cx: &App) -> Hsla {
-	cx.look().tokens.status.soon.opacity(if shown { 0.6 } else { 0.25 })
+	cx.look().tokens.status.soon.opacity(if shown { 0.25 } else { 0.1 })
 }
 
 /// What lies behind the objects of one text, by where they were written in its source. The text

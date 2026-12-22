@@ -62,7 +62,9 @@ pub fn compose_feed<J: Borrow<Json>>(now: i64, chats: &[Json], all_jobs: &[J], r
 		for job in by_chat.get(chat["id"].str_or_empty()).map_or(&[][..], Vec::as_slice) {
 			let updated_at = job["updatedAt"].str_or_empty();
 			let recent = time::parse_date(updated_at).is_some_and(|at| now - at < FAILED_JOB_WINDOW_MS);
-			if job["status"].as_str() == Some("error") && recent {
+			// A job the learner stopped is saved as an error too, but it did not fail.
+			let stopped = job["delivery"]["kind"].as_str() == Some("abort");
+			if job["status"].as_str() == Some("error") && recent && !stopped {
 				let error = job["error"].as_str().map(text::trim).filter(|e| !e.is_empty()).unwrap_or("Something went wrong");
 				failed.push(json!({ "id": job["id"].clone(), "kind": job["kind"].clone(), "chatId": job["chatId"].clone(), "title": title.clone(), "error": error, "at": updated_at }));
 			}
@@ -123,6 +125,15 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+
+	#[test]
+	fn a_job_the_learner_stopped_is_not_listed_as_failed() {
+		let at = "2026-11-18T10:00:00.000Z";
+		let job = |id: &str, delivery: &str| json!({ "id": id, "kind": "research", "chatId": "c", "status": "error", "error": "why", "updatedAt": at, "delivery": { "kind": delivery, "status": "delivered" } });
+		let feed = compose_feed(time::parse_date(at).unwrap(), &[json!({ "id": "c", "title": "Optics" })], &[job("stopped", "abort"), job("failed", "result")], &[]);
+		let failed: Vec<&str> = feed["failed"].items().iter().map(|row| row["id"].str_or_empty()).collect();
+		assert_eq!(failed, ["failed"]);
+	}
 
 	#[tokio::test]
 	async fn activity_feed_attaches_the_job_subject_while_keeping_the_lesson_title() {

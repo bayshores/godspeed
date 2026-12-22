@@ -9,14 +9,15 @@ use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::messages::input_events::ChatInput;
 use gs_core::session::question_core::question_answer_input;
 use gs_core::session::turn_cause::TurnCause;
-use gs_services::turns::clear_turn_failure;
 use gs_services::turns::learner_sent::SentFrom;
+use gs_services::turns::{abort_turn, clear_turn_failure};
 
 use super::lesson::{Answer, AnsweredBlock, Asking, Block, LessonPage, Waits};
 use super::lesson_input::learner_message_input;
 use super::lesson_next::NextKey;
+use super::lesson_state::{Failed, TryAgain};
 use crate::derive::lesson_box::BoxAction;
-use super::live_stream::{abort_chat_turn, attachments_of};
+use super::live_stream::attachments_of;
 use crate::bridge;
 use crate::derive::learner_files::{LearnerFile, draft_files};
 use crate::derive::lesson::Verdict;
@@ -28,20 +29,6 @@ use crate::sound::Sound;
 use crate::writing::TypedMath;
 use crate::writing::attachments::DraftAttachment;
 
-/// The page's error line, with the pick from Ideas whose send failed before the record kept it,
-/// which Try again sends. The pick lives inside its line, so whatever clears the line clears it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Failed {
-	pub(crate) line: SharedString,
-	pub(crate) pick: Option<(IdeaPick, IdeaOn)>,
-}
-
-impl Failed {
-	pub(crate) fn line(line: impl Into<SharedString>) -> Failed {
-		Failed { line: line.into(), pick: None }
-	}
-}
-
 /// Local optimistic UI state rolled back if `send_input` fails before write-ahead.
 #[derive(Default)]
 pub(super) struct TurnRollback {
@@ -51,8 +38,8 @@ pub(super) struct TurnRollback {
 	pub(super) pushed_plate: bool,
 	pub(super) dismissed_waits: Option<Waits>,
 	pub(super) pushed_skipped: Option<SharedString>,
-	/// A pick from Ideas, kept for Try again.
-	pub(super) pick: Option<(IdeaPick, IdeaOn)>,
+	/// What Try again does when nothing goes back in the writing box.
+	pub(super) again: TryAgain,
 	/// True when this dispatch submitted an answer on `self.waits` so rollback clears `sent` and `judged`.
 	pub(super) clear_sent: bool,
 }
@@ -112,6 +99,11 @@ impl LessonPage {
 		if asking.sent.is_some() || self.unsorted() {
 			return;
 		}
+		// Cmd+Enter in the card comes here past its locked Answer key. A From earlier question is
+		// no part of the teacher's turn, so it may be answered meanwhile.
+		if self.sending || (self.busy() && !asking.question.is_review()) {
+			return;
+		}
 		let written_text = self.written_text(cx).trim().to_owned();
 		let call_id = asking.question.tool_call_id.clone();
 		let opener_call_id = asking.question.opener_call_id.clone();
@@ -136,11 +128,10 @@ impl LessonPage {
 
 		if asking.question.is_choice() {
 			let picked = asking.picked_all.clone();
-			let allow_other = asking.question.allow_other();
-			if picked.is_empty() && !(allow_other && !written_text.is_empty()) {
+			let other = (asking.question.allow_other() && !written_text.is_empty()).then_some(written_text.as_str());
+			if picked.is_empty() && other.is_none() {
 				return;
 			}
-			let other = (picked.is_empty() && allow_other).then_some(written_text.as_str());
 			let (payload, maybe_verdict) = build_choice_answer(&asking.question, &picked, false, asking.sure, "", other);
 			let verdict = maybe_verdict.unwrap_or(Verdict::Right);
 			if other.is_some() {
@@ -196,6 +187,7 @@ impl LessonPage {
 		let review_of = asking.question.review_of().cloned();
 		let review_raw = asking.question.review_raw().cloned();
 		let (payload, maybe_verdict) = build_dont_know_answer(&asking.question);
+		let written_text = Some(self.written_text(cx));
 		self.set_written_text(String::new());
 		if let Waits::Asking(asking) = &mut self.waits {
 			asking.sent = Some((Answer::DontKnow, Verdict::DidntKnow));
@@ -209,7 +201,7 @@ impl LessonPage {
 			return;
 		}
 		let input = question_answer_input(&call_id, opener_call_id.as_deref(), payload);
-		let rollback = TurnRollback { clear_sent: true, ..Default::default() };
+		let rollback = TurnRollback { written_text, clear_sent: true, ..Default::default() };
 		self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 	}
 
@@ -252,12 +244,12 @@ impl LessonPage {
 		let attachments = attachments_of(&drafts);
 		let files = draft_files(attachments.as_deref().unwrap_or_default());
 		let input = learner_message_input(&self.waits, self.plan_running, words.to_string(), attachments);
-		let (dismissed_waits, pushed_skipped) = self.pass_check(&input, cx);
+		let passed = self.pass_check(&input, cx);
 		let pushed_plate = !words.is_empty() || !files.is_empty();
 		if pushed_plate {
 			self.push_plate(words.clone(), files, cx);
 		}
-		let rollback = TurnRollback { text: (!words.is_empty()).then(|| words.to_string()), drafts, pushed_plate, dismissed_waits, pushed_skipped, ..TurnRollback::default() };
+		let rollback = TurnRollback { text: (!words.is_empty()).then(|| words.to_string()), drafts, pushed_plate, ..passed };
 		self.dispatch_turn_input(input, rollback, cause, cx);
 	}
 
@@ -267,13 +259,12 @@ impl LessonPage {
 	pub(crate) fn send_idea(&mut self, pick: IdeaPick, on: IdeaOn, cx: &mut Context<Self>) {
 		// Ideas is inactive while the teacher works, so only a press that raced it lands here.
 		if self.busy() || self.sending {
-			self.failure = Some(Failed::line(NOT_SENT));
+			self.failure = Some(Failed { line: NOT_SENT.into(), again: TryAgain::Pick(pick, on) });
 			cx.notify();
 			return;
 		}
 		let input = ChatInput::Idea { pick, on: on.clone() };
-		let (dismissed_waits, pushed_skipped) = self.pass_check(&input, cx);
-		let rollback = TurnRollback { dismissed_waits, pushed_skipped, pick: Some((pick, on)), ..TurnRollback::default() };
+		let rollback = TurnRollback { again: TryAgain::Pick(pick, on), ..self.pass_check(&input, cx) };
 		self.dispatch_turn_input(input, rollback, TurnCause::Message, cx);
 	}
 
@@ -281,16 +272,17 @@ impl LessonPage {
 	/// the learner's `input` arrives; gives back what puts it back if the send fails. Whether the
 	/// input may pass the record's question is the record's word (`must_answer_first`) and core's
 	/// (`ChatInput::skips_any_question`).
-	pub(super) fn pass_check(&mut self, input: &ChatInput, cx: &mut Context<Self>) -> (Option<Waits>, Option<SharedString>) {
+	pub(super) fn pass_check(&mut self, input: &ChatInput, cx: &mut Context<Self>) -> TurnRollback {
 		if !self.plan_running {
 			self.dismiss_idle_review(cx);
 		}
-		let Waits::Asking(asking) = &self.waits else { return (None, None) };
+		let Waits::Asking(asking) = &self.waits else { return TurnRollback::default() };
 		// A next-topic opener and a From earlier card are the app's, not the record's question.
 		if (self.must_answer_first && !input.skips_any_question()) || asking.sent.is_some() || asking.question.opener_call_id.is_some() || asking.question.is_review() {
-			return (None, None);
+			return TurnRollback::default();
 		}
 		let call_id = asking.question.tool_call_id.clone();
+		let written_text = Some(self.written_text(cx));
 		self.set_written_text(String::new());
 		let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
 		let pushed_skipped = matches!(&prev, Waits::Asking(prev_asking) if self.push_optimistic_skipped(prev_asking, cx)).then(|| call_id.clone());
@@ -298,10 +290,11 @@ impl LessonPage {
 		self.waits_changed = Some(Moment::now(cx));
 		self.let_go_of_view();
 		self.sync_writing_box(cx);
-		(Some(prev), pushed_skipped)
+		TurnRollback { written_text, dismissed_waits: Some(prev), pushed_skipped, ..TurnRollback::default() }
 	}
 
 	pub(super) fn send_steer(&mut self, words: SharedString, cx: &mut Context<Self>) {
+		self.failure = None;
 		self.homework.dismiss_notes_on_send();
 		let Some(app) = self.app.clone() else {
 			// Fixed-snapshot test mode: record steer step locally.
@@ -319,6 +312,13 @@ impl LessonPage {
 			move || steer(&app, &chat, &words, SentFrom::Window),
 			move |page, result, cx| {
 				if page.chat_id.as_ref() != Some(&chat_id) {
+					// The learner has left the chat, so its words wait there for them.
+					if let Err(why) = &result {
+						eprintln!("[lesson] steer failed: {why}");
+					}
+					if !matches!(result, Ok(true)) {
+						page.keep_refused(&chat_id, Some(fallback.to_string()), Vec::new(), NOT_SENT.to_owned(), cx);
+					}
 					return;
 				}
 				match result {
@@ -334,10 +334,13 @@ impl LessonPage {
 					Err(why) => {
 						eprintln!("[lesson] steer failed: {why}");
 						// The box was cleared as they were sent: they go back, unless something new is in it.
+						let mut again = TryAgain::Nothing;
 						if page.writing.read(cx).text(cx).trim().is_empty() {
 							page.writing.update(cx, |box_, cx| box_.set_text(fallback.to_string(), cx));
+							page.persist_draft(cx);
+							again = TryAgain::SendBox;
 						}
-						page.failure = Some(Failed::line(NOT_SENT));
+						page.failure = Some(Failed { line: NOT_SENT.into(), again });
 						cx.notify();
 					}
 				}
@@ -356,7 +359,8 @@ impl LessonPage {
 		self.sending = false;
 		self.tell_frame_work(cx);
 		cx.notify();
-		abort_chat_turn(app, &chat_id, "lesson-stop", "lesson", cx);
+		// Told at once, so what is sent next comes after the stop.
+		abort_turn(&app, &chat_id);
 	}
 
 	fn stop_local(&mut self, cx: &mut Context<Self>) {
@@ -394,7 +398,7 @@ impl LessonPage {
 		let prompt = match first {
 			FirstLine::Typed(prompt) => prompt,
 			FirstLine::Idea(pick, on) => {
-				let rollback = TurnRollback { pick: Some((pick, on.clone())), ..TurnRollback::default() };
+				let rollback = TurnRollback { again: TryAgain::Pick(pick, on.clone()), ..TurnRollback::default() };
 				return self.dispatch_turn_input(ChatInput::Idea { pick, on }, rollback, TurnCause::First, cx);
 			}
 		};
@@ -410,27 +414,25 @@ impl LessonPage {
 	}
 
 	pub(super) fn send_retry(&mut self, cx: &mut Context<Self>) {
-		let kept = self.failure.take().and_then(|failed| failed.pick);
+		match self.failure.take().map(|failed| failed.again) {
+			Some(TryAgain::Reply) => self.ask_again(cx),
+			// The box as it now stands: emptied since, it sends nothing and only the line goes.
+			Some(TryAgain::SendBox) => self.press(BoxAction::Send, cx),
+			Some(TryAgain::Pick(pick, on)) => self.send_idea(pick, on, cx),
+			Some(TryAgain::Nothing) | None => {}
+		}
+		cx.notify();
+	}
+
+	/// Asks for the reply to what the record holds, never sending anything again.
+	pub(super) fn ask_again(&mut self, cx: &mut Context<Self>) {
 		if let Some(app) = self.app.clone()
 			&& let Some(chat_id) = self.chat_id.clone()
 		{
 			clear_turn_failure(&app, &chat_id);
 		}
-		// A pick that never reached the record goes again.
-		if let Some((pick, on)) = kept {
-			return self.send_idea(pick, on, cx);
-		}
-		let has_draft = {
-			let writing = self.writing.read(cx);
-			writing.has_text(cx) || writing.has_files()
-		};
-		// A first line the record never kept is back in the box; once the record holds the
-		// learner's first line or pick, Try again runs that again instead.
-		if self.unstarted && has_draft {
-			self.press(BoxAction::Send, cx);
-			return;
-		}
-		self.dispatch_turn_input(ChatInput::Continue, TurnRollback::default(), TurnCause::Retry, cx);
+		let rollback = TurnRollback { again: TryAgain::Reply, ..TurnRollback::default() };
+		self.dispatch_turn_input(ChatInput::Continue, rollback, TurnCause::Retry, cx);
 	}
 
 	pub(super) fn dispatch_turn_input(&mut self, input: ChatInput, rollback: TurnRollback, cause: TurnCause, cx: &mut Context<Self>) {
@@ -446,22 +448,46 @@ impl LessonPage {
 		self.failure = None;
 		self.begin_local_work(cause, cx);
 		let id = chat_id.to_string();
-		self._send = bridge::run(
+		self.sends = self.sends.wrapping_add(1);
+		let send = self.sends;
+		bridge::run(
 			cx,
 			"lesson-send",
-			async move { send_input(&app, &id, input, SentFrom::Window).await.map_err(|not_sent| not_sent.sentence) },
+			async move { send_input(&app, &id, input, SentFrom::Window).await },
 			move |page, result, cx| {
-				page.sending = false;
-				if page.chat_id.as_ref() != Some(&chat_id) {
+				let moved_on = page.sends != send;
+				let result = match result {
+					// The chat holds what was sent, so nothing goes back in the box: its failure line
+					// asks for the reply again.
+					Ok(Err(not_sent)) if not_sent.saved() => {
+						if !moved_on {
+							page.sending = false;
+							page.clear_turn_work();
+							page.reload_chat(chat_id, cx);
+						}
+						return;
+					}
+					Ok(sent) => sent.map_err(|not_sent| not_sent.sentence),
+					Err(why) => Err(why),
+				};
+				if moved_on {
+					if let Err(why) = result {
+						// A typed answer waits in the chat's box too: its question is not on the page.
+						let words = rollback.text.or(rollback.written_text.filter(|words| !words.trim().is_empty()));
+						page.keep_refused(&chat_id, words, rollback.drafts, why, cx);
+					}
 					return;
 				}
+				page.sending = false;
 				match result {
-					Ok(Ok(())) => {
+					Ok(()) => {
 						page.attach_live_stream(chat_id, cx);
 					}
-					Ok(Err(why)) | Err(why) => {
+					Err(why) => {
 						page.clear_turn_work();
-						if rollback.pushed_plate && matches!(page.blocks.last(), Some(Block::Plate(..))) {
+						// A read of the record meanwhile may have dropped the plate, and an older one stays.
+						let words = rollback.text.as_deref().unwrap_or_default();
+						if rollback.pushed_plate && matches!(page.blocks.last(), Some(Block::Plate(shown, _)) if shown.as_ref() == words) {
 							Rc::make_mut(&mut page.blocks).pop();
 						}
 						if let Some(call_id) = rollback.pushed_skipped {
@@ -473,10 +499,12 @@ impl LessonPage {
 							page.waits = waits;
 							page.waits_changed = Some(Moment::now(cx));
 						}
+						let mut again = rollback.again;
 						if let Some(text) = rollback.text
 							&& page.writing.read(cx).text(cx).trim().is_empty()
 						{
 							page.writing.update(cx, |box_, cx| box_.set_text(text, cx));
+							again = TryAgain::SendBox;
 						}
 						if let Some(written) = rollback.written_text
 							&& page.written_text(cx).trim().is_empty()
@@ -485,6 +513,7 @@ impl LessonPage {
 						}
 						if !rollback.drafts.is_empty() {
 							page.writing.update(cx, |box_, cx| box_.restore_drafts(rollback.drafts, cx));
+							again = TryAgain::SendBox;
 						}
 						if rollback.clear_sent
 							&& let Waits::Asking(asking) = &mut page.waits
@@ -493,14 +522,17 @@ impl LessonPage {
 							asking.sent = None;
 							asking.judged = None;
 						}
-						page.failure = Some(Failed { line: SharedString::from(why), pick: rollback.pick });
+						page.failure = Some(Failed { line: why.into(), again });
 						page.sync_writing_box(cx);
+						// Words put back by the app tell of no change, and the saved draft was emptied.
+						page.persist_draft(cx);
 						page.tell_frame_work(cx);
 						cx.notify();
 					}
 				}
 			},
-		);
+		)
+		.detach();
 	}
 }
 
@@ -551,6 +583,7 @@ mod mac_fixtures {
 				if let Some(visited) = self.plan_visited.get_mut(step) {
 					*visited = true;
 				}
+				self.current = self.current.filter(|at| *at != step);
 				self.lit = Some((step, Moment::now(cx)));
 			}
 			self.tell_frame_work(cx);

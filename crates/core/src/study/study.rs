@@ -306,7 +306,7 @@ const RECHECK_DAYS: i64 = 7;
 /// not answered for `RECHECK_DAYS` days, or all its topics once every one is strong, the plan is
 /// over, or today has nothing left. A topic in `reviewed` (it has a question from earlier it may still be asked) comes
 /// back through review instead, so it is never rechecked here. `deadline` is a progress deadline (`date`, `topics` of
-/// `{ id, name, rate }`); `topics` are the progress topics (`id`, `status`, `answers` oldest
+/// `{ id, name, rate, status }`); `topics` are the progress topics (`id`, `status`, `answers` oldest
 /// first).
 pub fn deadline_study_topic_ids(today: &str, deadline: &Json, topics: &[Json], reviewed: &HashSet<String>) -> Vec<String> {
 	let deadline_topics = deadline["topics"].items();

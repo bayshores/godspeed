@@ -8,7 +8,7 @@ use gs_base::clock;
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{load_arrival, play_for};
 use super::reach::{click_in_sight, show_open_problem};
-use super::{HEIGHT, WIDTHS, check_problem_shown, frames_asked_at_rest, open_in, resize, settle, views};
+use super::{HEIGHT, WIDTHS, check_problem_shown, frames_asked_at_rest, open_in, resize, settle, tab_to, views};
 use crate::derive::lesson_box::BoxAction;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -62,6 +62,16 @@ impl Opened {
 	fn press(&mut self, control: &str) {
 		click_in_sight(&mut self.cx, self.window, ctl("lesson", control));
 		self.rest();
+	}
+
+	/// Presses `key` with the keys where they are.
+	fn key(&mut self, key: &str) {
+		self.cx.update_window(self.window, |_, window, cx| window.press(key, cx)).unwrap();
+		self.rest();
+	}
+
+	fn picks(&mut self) -> Vec<usize> {
+		self.cx.update(|cx| self.page.read(cx).homework.problem_picked.clone())
 	}
 
 	fn rest(&mut self) {
@@ -131,6 +141,31 @@ fn a_number_key_picks_a_choice_of_the_problem_in_the_right_column() {
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("3", cx)).unwrap();
 	lesson.rest();
 	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).homework.problem_picked.clone()), [2], "3 did not pick the third choice");
+}
+
+#[test]
+fn space_after_an_arrow_picks_the_problems_choice_walked_to_and_enter_sends_it() {
+	let mut lesson = Opened::at(WIDTHS[2], HEIGHT);
+	tab_to(&mut lesson.cx, lesson.window, &ctl("lesson", "problem-choice-0"));
+	lesson.key("down");
+	lesson.key("space");
+	assert_eq!(lesson.picks(), [1], "Space did not pick the choice the arrow walked to");
+	lesson.key("enter");
+	assert_eq!(lesson.last_plate().as_deref(), Some("I picked B."));
+}
+
+/// The view over the chat has the keys itself, and no control in it does, so Space and Enter are the choices'.
+#[test]
+fn space_and_enter_reach_the_choices_of_the_problem_shown_over_the_chat() {
+	let mut lesson = Opened::at(WIDTHS[0], HEIGHT);
+	show_open_problem(&mut lesson.cx, lesson.window);
+	assert!(lesson.cx.update(|cx| lesson.page.read(cx).has_open_modal()), "Open did not show the problem over the chat");
+	lesson.key("down");
+	lesson.key("down");
+	lesson.key("space");
+	assert_eq!(lesson.picks(), [1], "Space did not pick the choice the arrows walked to");
+	lesson.key("enter");
+	assert_eq!(lesson.last_plate().as_deref(), Some("I picked B."));
 }
 
 /// Over the chat, the problem still takes the page's choice keys: a number picks.

@@ -5,7 +5,15 @@
 
 use gpui_kit::SharedString;
 
-use super::deadlines::Deadlines;
+use super::deadlines::{Deadline, Deadlines};
+
+/// What the page says when the save that marks `deadline` done, or takes that back, fails. It
+/// names the deadline, since the learner may be on another page by then. None is one no read lists.
+pub(super) fn failed_words(deadline: Option<&Deadline>, done: bool) -> SharedString {
+	let name = deadline.map_or("that deadline", |deadline| deadline.name.as_ref());
+	let words = if done { format!("Couldn't mark {name} done. Try again.") } else { format!("Couldn't undo {name}. Try again.") };
+	words.into()
+}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ticks {
@@ -178,13 +186,21 @@ mod tests {
 	fn a_failed_save_takes_the_tick_back_and_says_so_until_the_next_tick() {
 		let mut ticks = Ticks::default();
 		ticks.set_done(&"a".into(), Some(7));
-		ticks.failed(&"a".into(), "Couldn't mark it done. Try again.".into());
+		ticks.failed(&"a".into(), "Couldn't mark Problem set 4 done. Try again.".into());
 		assert_eq!(ids(&ticks.over(&read()).open), vec!["a", "b", "c"]);
-		assert_eq!(ticks.take_failure().map(|(_, words)| words).as_deref(), Some("Couldn't mark it done. Try again."));
+		assert_eq!(ticks.take_failure().map(|(_, words)| words).as_deref(), Some("Couldn't mark Problem set 4 done. Try again."));
 		assert!(ticks.take_failure().is_none());
-		ticks.failed(&"a".into(), "Couldn't mark it done. Try again.".into());
+		ticks.failed(&"a".into(), "Couldn't mark Problem set 4 done. Try again.".into());
 		ticks.set_done(&"b".into(), Some(8));
 		assert!(ticks.take_failure().is_none());
+	}
+
+	#[test]
+	fn a_failed_save_names_its_deadline() {
+		let lists = Deadlines::from_lists(&[json!({ "id": "a", "name": "Problem set 4" })], &[json!({ "id": "b", "name": "Lab 2", "done": true })], &[]);
+		assert_eq!(failed_words(lists.find("a"), true), "Couldn't mark Problem set 4 done. Try again.");
+		assert_eq!(failed_words(lists.find("b"), false), "Couldn't undo Lab 2. Try again.");
+		assert_eq!(failed_words(lists.find("gone"), true), "Couldn't mark that deadline done. Try again.");
 	}
 
 	#[test]

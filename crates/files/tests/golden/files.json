@@ -12,7 +12,7 @@
 			},
 			{
 				"raw": "WEBVTT - with a title\nKind: captions\nNOTE a note\nNOTEBOOK is dropped too\nSTYLE\n::cue { color: red }\n\nWEBVTTX\n00:00:00.000 --> 00:00:01.000 align:start\nWEBVTT\n12\n  padded   ﻿\n",
-				"text": "Kind: captions\n::cue { color: red }\nWEBVTTX\npadded"
+				"text": "12\npadded"
 			},
 			{
 				"raw": "a\rb\r\rc\n\n\nc\nc\n<b></b>\n<i> </i>\n 42 \n4 2\n-->\nx --> y\n",

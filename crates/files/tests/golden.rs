@@ -47,6 +47,8 @@ fn unhex(h: &str) -> Vec<u8> {
 	(0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect()
 }
 
+/// The case with a titled header differs from the recording on purpose: a spoken number inside a
+/// cue is kept, and WebVTT lines outside cues are left out.
 #[test]
 fn captions_match_node() {
 	for c in golden("transcripts") {

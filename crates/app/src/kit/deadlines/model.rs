@@ -14,7 +14,7 @@ use gs_json::{Json, Obj};
 use crate::derive::progress::due_passed;
 use crate::derive::time_left;
 use crate::kit::date::parse_time;
-use crate::records::deadlines_page::{DeadlineRequestView, MockSummaryRecord, SpaceDeadlineRecord};
+use crate::records::deadlines_page::{DeadlineRequestView, LostWithDeadline, MockSummaryRecord, SpaceDeadlineRecord};
 use crate::records::files::SpaceFile;
 
 pub(crate) const DETAIL_PAGE: &str = "deadline";
@@ -221,13 +221,16 @@ pub(crate) fn status_line(d: &SpaceDeadlineRecord, now_ms: i64) -> String {
 	"Soon".to_owned()
 }
 
-/// Note shown under "Remove {deadline}?" when the deadline has mocks.
-pub(crate) fn mocks_removed_line(count: usize) -> Option<String> {
-	match count {
+/// Note shown under "Remove {deadline}?" when something goes with the deadline.
+pub(crate) fn lost_with_deadline_line(lost: LostWithDeadline) -> Option<String> {
+	let mocks = match lost.mocks {
 		0 => None,
 		1 => Some("Its mock is removed too.".to_owned()),
 		n => Some(format!("Its {n} mocks are removed too.")),
-	}
+	};
+	let homework = lost.homework_lesson.then(|| "Its homework lesson can open no more problems.".to_owned());
+	let lines: Vec<String> = mocks.into_iter().chain(homework).collect();
+	(!lines.is_empty()).then(|| lines.join(" "))
 }
 
 /// What the live request banner says while the teacher runs a deadline request.
@@ -264,6 +267,7 @@ pub(crate) fn request_failed_line(state: &DeadlineRequestView, ask_error: Option
 pub(crate) fn mock_row_line(mock: &MockSummaryRecord) -> String {
 	match mock.state {
 		MockState::Writing => if mock.error.is_some() { "Couldn't write".to_owned() } else { "Writing...".to_owned() },
+		MockState::Ready if mock.questions == 1 => "1 question".to_owned(),
 		MockState::Ready => format!("{} questions", mock.questions),
 		MockState::Running => "In progress".to_owned(),
 		MockState::Paused => "Paused".to_owned(),
@@ -325,10 +329,32 @@ mod tests {
 	}
 
 	#[test]
-	fn request_failed_and_mocks_removed_wording() {
-		assert_eq!(mocks_removed_line(0), None);
-		assert_eq!(mocks_removed_line(1).as_deref(), Some("Its mock is removed too."));
-		assert_eq!(mocks_removed_line(3).as_deref(), Some("Its 3 mocks are removed too."));
+	fn a_ready_mock_says_how_many_questions_it_has() {
+		let ready = |questions| MockSummaryRecord {
+			id: "mock_1".into(),
+			deadline_id: "d1".into(),
+			n: 1,
+			state: MockState::Ready,
+			questions,
+			minutes: None,
+			created_at: String::new(),
+			ended_at: None,
+			solved: None,
+			working: false,
+			error: None,
+		};
+		assert_eq!(mock_row_line(&ready(1)), "1 question");
+		assert_eq!(mock_row_line(&ready(5)), "5 questions");
+	}
+
+	#[test]
+	fn request_failed_and_lost_with_deadline_wording() {
+		let line = |mocks: usize, homework_lesson: bool| lost_with_deadline_line(LostWithDeadline { mocks, homework_lesson });
+		assert_eq!(line(0, false), None);
+		assert_eq!(line(1, false).as_deref(), Some("Its mock is removed too."));
+		assert_eq!(line(3, false).as_deref(), Some("Its 3 mocks are removed too."));
+		assert_eq!(line(0, true).as_deref(), Some("Its homework lesson can open no more problems."));
+		assert_eq!(line(1, true).as_deref(), Some("Its mock is removed too. Its homework lesson can open no more problems."));
 
 		let state = DeadlineRequestView {
 			running: None,

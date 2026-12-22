@@ -176,6 +176,7 @@ pub(crate) fn finish(mode: Mode, paths: Paths, installed: bool) -> Started {
 		(None, None)
 	};
 	let app = gs_services::App::new(paths, shell);
+	gs_services::spaces::finish_space_deletes(&app);
 	if mode == Mode::Shown {
 		gs_services::app::menu_bar_countdown::start_menu_bar_countdown(&app);
 		gs_services::app::deadline_reminder::start_deadline_reminders(&app);

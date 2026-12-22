@@ -152,7 +152,7 @@ pub async fn send_login_code(app: &Arc<App>, code: &str) -> Result<(), LoginErro
 	control.send_code(code).await.map_err(LoginError::Refused)
 }
 
-/// Ends the running sign-in; the card shows Log in again.
+/// Ends the running sign-in; the card shows Sign in again.
 pub async fn cancel_login(app: &Arc<App>) -> Result<(), LoginError> {
 	let Some(control) = take_running(&mut app.agents.login.signing.lock()) else { return Err(LoginError::NoLogin) };
 	told(app);

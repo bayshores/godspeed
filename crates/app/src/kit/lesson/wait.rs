@@ -82,7 +82,7 @@ pub(crate) fn wait_block(
 	let active = work
 		.filter(|work| work.is_waited_for())
 		.filter(|work| {
-			let shows_sentence = work.turn_live && !has_running_tool_group && work.writing.is_none();
+			let shows_sentence = work.says_teacher_works(has_running_tool_group) && work.writing.is_none();
 			let shows_reading = work.turn_live && work.reading.is_some();
 			let shows_approvals = !work.approvals.is_empty();
 			shows_sentence || shows_reading || shows_approvals
@@ -97,7 +97,7 @@ pub(crate) fn wait_block(
 			let risen = work.opened.at(moves.wait, Duration::ZERO, Travel::Place, window, cx);
 			let faded = work.opened.at(moves.wait, Duration::ZERO, Travel::Tone, window, cx);
 			let gone = work.writing.map_or(0., |began| began.at(moves.sentence, Duration::ZERO, Travel::Tone, window, cx));
-			let sentence = (work.turn_live && !tool_running && gone < 1.)
+			let sentence = (work.says_teacher_works(tool_running) && gone < 1.)
 				.then(|| div().w_full().opacity(1. - gone).child(sentence(&wait_sentence(teacher, work.cause, has_steps), cx)));
 			let reading = work.reading.as_ref().filter(|_| work.turn_live).map(|figure| reading_row(figure, work.opened, window, cx));
 			let cards: Vec<AnyElement> = work.approvals.iter().enumerate().map(|(at, item)| approval_card(page, item, at, window, cx)).collect();

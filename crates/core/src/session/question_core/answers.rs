@@ -92,7 +92,8 @@ pub fn resolve_choices(args: &Json, shuffle_seed: Option<&str>) -> ResolvedChoic
 	let right = choices
 		.iter()
 		.enumerate()
-		.filter(|(_, opt)| coerced.iter().any(|want| want == &opt.value || want == &opt.label))
+		// A label counts only when no option has that key: one option's label can be another's key.
+		.filter(|(_, opt)| coerced.iter().any(|want| want == &opt.value || (want == &opt.label && !keys.contains(want))))
 		.map(|(i, _)| i)
 		.collect();
 	ResolvedChoices { choices, right }
@@ -182,9 +183,7 @@ fn ask_choice_answer(
 	if let Some(obj) = out.as_obj_mut() {
 		if submission.dont_know {
 			obj.insert("other", DONT_KNOW);
-		} else if sorted.is_empty()
-			&& let Some(own) = submission.other.map(str::trim).filter(|s| !s.is_empty())
-		{
+		} else if let Some(own) = submission.other.map(str::trim).filter(|s| !s.is_empty()) {
 			obj.insert("other", own);
 		}
 		if !thinking_clean.is_empty() && (submission.dont_know || !sorted.is_empty()) {
@@ -344,6 +343,20 @@ mod tests {
 	}
 
 	#[test]
+	fn a_label_that_is_another_options_key_is_not_a_right_answer() {
+		let options = json!([
+			{ "label": "0", "value": "1" },
+			{ "label": "1", "value": "2" },
+			{ "label": "2", "value": "3" },
+			{ "label": "3", "value": "4" }
+		]);
+		let by_key = resolve_choices(&json!({ "options": options.clone(), "correctAnswer": "2" }), None);
+		assert_eq!(by_key.right, vec![1], "only the option whose key is 2");
+		let by_label = resolve_choices(&json!({ "options": options, "correctAnswer": "0" }), None);
+		assert_eq!(by_label.right, vec![0], "a label that is no option's key still names its option");
+	}
+
+	#[test]
 	fn grade_choice_answer_handles_quiz_multi_select_dont_know_and_ask_other() {
 		let choices = [
 			ChoicePair { label: "2", value: "2" },
@@ -395,6 +408,13 @@ mod tests {
 		assert_eq!(ask_other["kind"], json!("ask"));
 		assert_eq!(ask_other["other"], json!("custom"));
 		assert!(ask_other.get("thinking").is_none());
+
+		let (picked_and_typed, _) = grade_choice_answer(
+			&ask_spec,
+			&ChoiceSubmission { picked: &[0], dont_know: false, confidence_level: None, thinking: "", other: Some(" only on weekdays ") },
+		);
+		assert_eq!(picked_and_typed["answers"], json!([{ "index": 1, "label": "2", "value": "2" }]));
+		assert_eq!(picked_and_typed["other"], json!("only on weekdays"), "words typed beside a pick are sent with it");
 	}
 
 	#[test]

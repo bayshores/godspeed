@@ -65,6 +65,8 @@ pub fn list_mocks(app: &Arc<App>, space_id: &str, deadline_id: Option<&str>) -> 
 	let mut mocks = current_mocks(app, space_id)?;
 	mocks.retain(|m| deadline_id.is_none_or(|d| m["deadlineId"].as_str() == Some(d)));
 	mocks.reverse();
+	// Each deadline numbers its own mocks, so only the time orders one deadline's among another's.
+	mocks.sort_by(|a, b| b["createdAt"].str_or_empty().cmp(a["createdAt"].str_or_empty()));
 	Ok(mocks.iter().map(|m| summary(app, space_id, m)).collect())
 }
 

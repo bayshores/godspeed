@@ -82,6 +82,14 @@ fn godspeeds_own_settings_stay_out_of_the_learners_program() {
 	assert_eq!(env, [("PATH", "/bin"), ("HOME", "/h"), ("PYTHONIOENCODING", "utf-8")].map(|(k, v)| (k.to_owned(), v.to_owned())));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn an_appimages_python_folder_stays_out_of_the_learners_program() {
+	let vars = [("APPDIR", "/tmp/.mount_g"), ("PYTHONHOME", "/tmp/.mount_g/usr/")];
+	let env = run_env(vars.into_iter().map(|(k, v)| (k.into(), v.into())));
+	assert_eq!(env, vec![(OsString::from("PYTHONIOENCODING"), OsString::from("utf-8"))]);
+}
+
 #[tokio::test]
 async fn the_program_gets_nothing_to_read_and_pythons_prints_in_utf8() {
 	let read = js(&question(), "function add() { return require('node:fs').readFileSync(0, 'utf8'); }").await;

@@ -40,25 +40,21 @@ pub(super) fn let_go(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: P
 	settle(cx, window);
 }
 
-/// The darkness slider marks its least and its start. A knob dragged onto the least taps once, one
-/// dragged within that stop or onto an unmarked stop is silent, and letting go taps nothing more.
+/// The darkness slider marks only its start. A knob dragged onto it taps once, one dragged within
+/// that stop or onto an unmarked stop, the least one among them, is silent, and letting go taps
+/// nothing more.
 #[test]
 fn a_slider_taps_once_when_its_knob_comes_onto_a_marked_stop() {
-	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::Settings);
-	prepare_settings(&mut cx, window, &frame);
-	show(&mut cx, window, &frame, &Background::Fog(FOG_COLOR_START), false);
-	let track = cx.update_window(window, |_, window, _| window.find(reg("settings:darkness-slider")).bounds()).unwrap();
-	let along = |share: f32| point(track.left() + track.size.width * share, track.center().y);
-
+	let (mut cx, window, over) = rested_slider();
 	let before = taps::so_far();
-	press(&mut cx, window, along(0.97));
-	drag_to(&mut cx, window, along(0.6));
+	press(&mut cx, window, over(50));
+	drag_to(&mut cx, window, over(40));
+	drag_to(&mut cx, window, over(0));
 	assert_eq!(taps::so_far(), before, "an unmarked stop tapped");
-	drag_to(&mut cx, window, along(0.));
-	assert_eq!(taps::so_far(), before + 1, "the knob coming onto the least stop did not tap once");
-	drag_to(&mut cx, window, along(0.) + point(px(1.), px(0.)));
-	let_go(&mut cx, window, along(0.));
+	drag_to(&mut cx, window, over(DARK_START_STOP));
+	assert_eq!(taps::so_far(), before + 1, "the knob coming onto the start stop did not tap once");
+	drag_to(&mut cx, window, over(DARK_START_STOP) + point(px(1.), px(0.)));
+	let_go(&mut cx, window, over(DARK_START_STOP));
 	assert_eq!(taps::so_far(), before + 1, "staying on the stop, then letting go, tapped again");
 }
 

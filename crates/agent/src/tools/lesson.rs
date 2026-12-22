@@ -139,7 +139,7 @@ pub fn chat_tools(ctx: &ChatToolContext, enabled: Option<&Json>) -> Vec<FnTool> 
 	if free_recall(enabled) {
 		tools.push(chat_explain_tool(&ctx.teacher.plan, &order));
 	}
-	tools.extend([ask_user_question_tool(), chat_write_code_tool(&ctx.teacher.plan), grade_answer_tool(&ctx.teacher.plan, Some(gate.clone()))]);
+	tools.extend([ask_user_question_tool(), chat_write_code_tool(&ctx.teacher.plan, &order), grade_answer_tool(&ctx.teacher.plan, Some(gate.clone()))]);
 	let lookup = ctx.lookup_file.clone().filter(|_| ctx.workspace_tools.iter().any(|t| t.name() == "read_passage"));
 	tools.extend(file_tools_with_lookup(lookup, &ctx.teacher.protected));
 	tools.push(plan_init_tool(&ctx.teacher.plan));

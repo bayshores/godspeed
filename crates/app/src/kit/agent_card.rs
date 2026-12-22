@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::agent_folder::FolderAgent;
 
 pub(crate) use super::agent_card_state::AgentSetupState;
@@ -66,6 +66,12 @@ pub(crate) fn agent_switcher(spec: AgentSwitcher<'_>, window: &mut Window, cx: &
 	)
 }
 
+/// The card's error line, left out when a row already says it: a sign-in that could not start is
+/// kept on the Account row and also answered to the key that started it.
+fn error_beside(error: Option<SharedString>, rows: &[CardRow]) -> Option<SharedString> {
+	error.filter(|msg| rows.iter().all(|row| row.tip.as_deref() != Some(&**msg)))
+}
+
 /// Renders the full Quiet agent setup card (agent switcher and status rows).
 pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (agent, rows, error, busy, copied) = {
@@ -74,7 +80,8 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, window: &mut Wind
 		let update = s.update.as_ref().or_else(|| health.and_then(|h| h.update.as_ref()));
 		let agent = s.current_agent();
 		let rows = card_rows(health, update);
-		(agent, rows, s.error.clone(), s.busy, s.copied)
+		let error = error_beside(s.error.clone(), &rows);
+		(agent, rows, error, s.busy, s.copied)
 	};
 
 	let pick_state = state.clone();
@@ -115,6 +122,7 @@ pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut W
 		(s.current_agent(), compact_card(health, update)?, s.error.clone(), s.busy, s.copied)
 	};
 	let row = compact.row;
+	let error = error_beside(error, std::slice::from_ref(&row));
 	let switch_state = state.clone();
 	let switcher = agent_switcher(
 		AgentSwitcher {

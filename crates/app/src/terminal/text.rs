@@ -99,23 +99,24 @@ pub(super) fn sent_text(from: SentFrom, words: &str, files: &[LearnerFile]) -> S
 }
 
 /// A question answered in the window or in another terminal: the answer as the window shows it, a
-/// pick with its number, then the verdict as this terminal words its own. `answer` is what was
-/// sent, `answered` the record's item for it.
+/// pick with its number and any words typed beside it, then the verdict as this terminal words its
+/// own. `answer` is what was sent, `answered` the record's item for it.
 pub(super) fn answered_text(from: SentFrom, answer: &Json, answered: &AnsweredRecord) -> String {
-	let picks: Vec<String> = answer["answers"]
+	let chosen: Vec<String> = answer["answers"]
 		.items()
 		.iter()
 		.map(|pick| match pick["index"].as_i64() {
 			Some(number) => format!("{number}. {}", pick["label"].str_or_empty()),
 			None => pick["label"].str_or_empty().to_owned(),
 		})
+		.chain(answer["other"].as_str().map(str::to_owned))
 		.collect();
 	let given = if answered.dont_know {
 		DONT_KNOW.to_owned()
-	} else if picks.is_empty() {
+	} else if chosen.is_empty() {
 		answered.given_text.as_deref().unwrap_or_default().to_owned()
 	} else {
-		picks.join(", ")
+		chosen.join(", ")
 	};
 	let verdict = answered.verdict.map(|verdict| format!("\n{}", verdict_text(verdict, answered.right_text.as_deref())));
 	format!("You answered in {}: {given}{}", sent_where(from), verdict.unwrap_or_default())
@@ -586,12 +587,14 @@ mod tests {
 
 	#[test]
 	fn an_answer_given_elsewhere_prints_as_the_window_shows_it_with_a_picks_number_and_its_verdict() {
-		let card = |given: Option<&str>, dont_know, verdict| AnsweredRecord { tool_call_id: "q".into(), question: "Which holds an address?".into(), options: vec!["An int".into(), "A pointer".into()], is_choice: true, given_text: given.map(Into::into), dont_know, verdict, right_text: Some("A pointer".into()), thinking: None };
+		let card = |given: Option<&str>, dont_know, verdict| AnsweredRecord { tool_call_id: "q".into(), question: "Which holds an address?".into(), options: vec!["An int".into(), "A pointer".into()], is_choice: true, is_code: false, given_text: given.map(Into::into), dont_know, verdict, right_text: Some("A pointer".into()), thinking: None };
 		let picked = json!({ "answers": [{ "index": 2, "label": "A pointer" }] });
 		assert_eq!(answered_text(SentFrom::Window, &picked, &card(Some("A pointer"), false, Some(Verdict::Right))), "You answered in godspeed: 2. A pointer\nRight.");
 		let wrong = json!({ "answers": [{ "index": 1, "label": "An int" }] });
 		assert_eq!(answered_text(SentFrom::Terminal(3), &wrong, &card(Some("An int"), false, Some(Verdict::Wrong))), "You answered in another terminal: 1. An int\nWrong. The answer: A pointer");
 		assert_eq!(answered_text(SentFrom::Window, &json!({ "dontKnow": true }), &card(None, true, Some(Verdict::DidntKnow))), "You answered in godspeed: I don't know\nDidn't know. The answer: A pointer");
+		let and_words = json!({ "answers": [{ "index": 1, "label": "An int" }], "other": "only sometimes" });
+		assert_eq!(answered_text(SentFrom::Window, &and_words, &card(Some("An int, only sometimes"), false, None)), "You answered in godspeed: 1. An int, only sometimes");
 		let written = AnsweredRecord { is_choice: false, options: Vec::new(), right_text: None, ..card(Some("It holds an address."), false, None) };
 		assert_eq!(answered_text(SentFrom::Window, &json!({ "text": "It holds an address." }), &written), "You answered in godspeed: It holds an address.", "the teacher's grade comes in its words");
 	}

@@ -282,6 +282,9 @@ pub(crate) fn stacked_for_up(up: f32) -> f32 {
 	1. - up.clamp(0., 1.).powf(0.25)
 }
 
+/// The parts' heights `drawn` takes before a page's first layout: about those of a usual page.
+pub(crate) const STARTING_HEIGHTS: (f32, f32, f32, f32) = (172., 210., 0., 172.);
+
 /// The page in a room `w` by `h` as drawn: where its parts sit at one size, and how much larger a
 /// very wide window draws them about the page's top left corner. A larger text size (`grow`, 1 at the usual one) lays the page out as a window `grow` times
 /// narrower would at the usual size, then `grow` times larger, so each part holds as many words.

@@ -12,8 +12,10 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, Focusable as _, HeadlessAppContext, MouseMoveEvent, Pixels, PlatformInput, ScrollHandle, point, px, size};
 use gs_base::clock;
 
+use super::hover_contrast::PANEL_WORDS_FLOOR;
 use super::lesson_fixture::{CHAT_ID, SPACE, plain_chat_record};
 use super::lesson_views::{load_arrival, play_for, type_in};
+use super::pixels::contrast_span;
 use super::reach::click_in_sight;
 use super::screens_one_window::one_window_snapshot;
 use super::scroll_glides::{down, wheel};
@@ -23,6 +25,7 @@ use super::{WIDE, open, open_in, settle, sidebar_shown, step_asked, views};
 use crate::derive::lesson::Verdict;
 use crate::headless::{self, Picture};
 use crate::kit::ctl;
+use crate::look::ActiveLook as _;
 use crate::look::derive_theme::luminance;
 use crate::pages::Place;
 use crate::pages::lesson::{AnsweredBlock, Block, LessonPage};
@@ -306,6 +309,63 @@ fn find_counts_a_message_the_learner_sends_at_once() {
 	headless::save_picture(&mut cx, window, "find-sent-message");
 }
 
+/// The word Find is at reads on Find's stronger tone wherever it stands: in the teacher's words, in
+/// the learner's message and in a folded card, whose question is in the quiet ink.
+#[test]
+fn the_word_find_is_at_reads_on_its_tone_in_a_passage_a_message_and_a_card() {
+	let (mut cx, window, page, column) = long_chat(false);
+	let first = cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			let text = page.new_passage("wombat", cx);
+			let blocks = Rc::make_mut(&mut page.blocks);
+			let first = blocks.len();
+			blocks.push(Block::Passage { label: None, text });
+			blocks.push(Block::Plate("wombat".into(), Vec::new()));
+			blocks.push(Block::Answered(card("wombat")));
+			cx.notify();
+			first
+		})
+	});
+	settle(&mut cx, window);
+	find(&mut cx, window, &page, "wombat");
+	assert_eq!(found(&mut cx, &page).0, vec![(first, 0), (first + 1, 0), (first + 2, 0)], "Find did not find the three wombats");
+	for (name, at) in [("txt:reading:prose".to_owned(), first), (format!("txt:lesson:plate-{}", first + 1), first + 1), (format!("cut:lesson:answered-{}-q", first + 2), first + 2)] {
+		asked_frames(&mut cx, window, &column, &format!("find-reads-{at}"), 240);
+		settle(&mut cx, window);
+		assert_eq!(found(&mut cx, &page).1, Some((at, 0)), "Find is not at {name}");
+		let picture = headless::picture(&mut cx, window, &format!("find-reads-{at}-rest"));
+		// The passage is the last of the chat's, so the lowest.
+		let words = cx
+			.update_window(window, |_, window, _| {
+				let drawn = window.elements().iter().filter(|el| matches!(el.path().last(), Some(ElementId::Name(id)) if *id == name)).map(|el| el.bounds()).collect::<Vec<_>>();
+				drawn.into_iter().max_by(|a, b| f32::from(a.top()).total_cmp(&f32::from(b.top())))
+			})
+			.unwrap()
+			.unwrap_or_else(|| panic!("{name} is not drawn"));
+		// The start of the word, inside Find's tone.
+		let start = Bounds { origin: words.origin + point(px(1.), px(4.)), size: size(px(28.), px(16.)) };
+		let (ratio, ink, tone) = contrast_span(&picture, start).unwrap();
+		assert!(ratio >= PANEL_WORDS_FLOOR, "{name}: the found word reads at {ratio:.2} to 1, {ink:?} on {tone:?}");
+		cx.update(|cx| page.update(cx, |page, cx| page.find_step(true, cx)));
+	}
+}
+
+/// A right answer's card asking `question`.
+fn card(question: &str) -> AnsweredBlock {
+	AnsweredBlock {
+		tool_call_id: "tc_long".into(),
+		question: question.to_owned().into(),
+		options: vec!["The base rate".into(), "The test".into()],
+		answer_text: Some("The base rate".into()),
+		typed_answer: None,
+		dont_know: false,
+		verdict: Some(Verdict::Right),
+		right_text: Some("The base rate".into()),
+		typed_right: None,
+		thinking: None,
+	}
+}
+
 /// Where a check with a long question sits in the chat, by its block.
 const CARD_AT: usize = 20;
 
@@ -320,19 +380,7 @@ fn going_to_a_place_a_folded_cards_line_cuts_off_opens_the_card() {
 		let (mut cx, window, page, column) = long_chat(false);
 		cx.update(|cx| {
 			page.update(cx, |page, cx| {
-				let card = AnsweredBlock {
-					tool_call_id: "tc_long".into(),
-					question: LONG_QUESTION.into(),
-					options: vec!["The base rate".into(), "The test".into()],
-					answer_text: Some("The base rate".into()),
-					typed_answer: None,
-					dont_know: false,
-					verdict: Some(Verdict::Right),
-					right_text: Some("The base rate".into()),
-					typed_right: None,
-					thinking: None,
-				};
-				Rc::make_mut(&mut page.blocks).insert(CARD_AT, Block::Answered(card));
+				Rc::make_mut(&mut page.blocks).insert(CARD_AT, Block::Answered(card(LONG_QUESTION)));
 				cx.notify();
 			});
 		});
@@ -350,6 +398,10 @@ fn going_to_a_place_a_folded_cards_line_cuts_off_opens_the_card() {
 			let words = shows(&mut cx, "txt");
 			assert!(words.is_some() && shows(&mut cx, "cut").is_none(), "going to {word:?}, past the folded line's cut, did not open the card");
 			assert!(words.is_some_and(|words| words.top() >= view.top() && words.bottom() <= view.bottom()), "the opened card's question is not wholly in view: {words:?} in {view:?}");
+			// The badge stands beside the question's first line, not at the middle of them all.
+			let badge = bounds_named(&mut cx, window, &format!("txt:lesson:answered-{CARD_AT}-verdict"));
+			let line = cx.update(|cx| cx.look().tokens.type_.talk.line);
+			assert!(words.zip(badge).is_some_and(|(words, badge)| words.size.height > 1.5 * line && (badge.center().y - words.top() - line / 2.).abs() < px(1.)), "the badge {badge:?} is not beside the first line of the question {words:?}");
 		} else {
 			assert!(shows(&mut cx, "cut").is_some(), "going to {word:?}, which the folded line shows, opened the card");
 		}
@@ -374,6 +426,7 @@ fn counting_again_opens_no_folded_card() {
 		question: LONG_QUESTION.into(),
 		options: vec!["The base rate".into(), "The test".into()],
 		is_choice: true,
+		is_code: false,
 		given_text: Some("The base rate".into()),
 		dont_know: false,
 		verdict: Some(Verdict::Right),
@@ -408,6 +461,7 @@ fn replacing_a_targeted_card_at_the_same_index_opens_no_other_card() {
 			question: question.into(),
 			options: vec!["The base rate".into(), "The test".into()],
 			is_choice: true,
+			is_code: false,
 			given_text: Some("The base rate".into()),
 			dont_know: false,
 			verdict: Some(Verdict::Right),

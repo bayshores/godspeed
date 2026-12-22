@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use gs_core::session::argument_heal::heal_encoded_arguments;
-use gs_core::session::code_question::{write_code_input_problems, write_code_input_schema};
+use gs_core::session::code_question::{plan_write_code_input_schema, write_code_input_problems, write_code_input_schema};
 use gs_core::session::plan_step_bar::skipped_node;
 use gs_core::session::question_core::{
 	ask_input_schema, ask_option_problems, explain_input_base, explain_input_object, explain_input_problems, normalize_quiz_type, parse_options_if_string, probe_quiz_input_schema, quiz_input_object, quiz_input_problems,
@@ -200,10 +200,15 @@ fn quiz_type_problem(raw: &Json) -> Option<String> {
 	}
 }
 
-/// A question's authoring problems with its `type` and plan-node checks, then in Chat, once
-/// nothing else is wrong, its plan-order check.
+/// A question's authoring problems with its `type` and `with_node_checks`.
 fn with_plan_checks(mut problems: Vec<String>, known: &[String], args: &Json, order: Option<&PlanOrder>) -> Vec<String> {
 	problems.extend(quiz_type_problem(&args["type"]));
+	with_node_checks(problems, known, args, order)
+}
+
+/// A question's problems so far with its plan-node check, then in Chat, once nothing else is
+/// wrong, its plan-order check.
+fn with_node_checks(mut problems: Vec<String>, known: &[String], args: &Json, order: Option<&PlanOrder>) -> Vec<String> {
 	problems.extend(node_id_problem(known, args["nodeId"].str_or_empty()));
 	if let Some(order) = order.filter(|_| problems.is_empty()) {
 		problems.extend(order.refusal(args["nodeId"].str_or_empty()));
@@ -263,15 +268,16 @@ pub(crate) fn chat_explain_tool(ctx: &PlanContext, order: &Arc<PlanOrder>) -> Fn
 	.prepared(prepare_question_arguments)
 }
 
-/// The Chat code-writing tool: requires a running plan, then runs the code question checks.
-pub(crate) fn chat_write_code_tool(ctx: &PlanContext) -> FnTool {
-	let ctx = ctx.clone();
-	let description = "Ask the learner to WRITE CODE in an editor starting with `starter` (plus 'I don't know' and optional thinking). Returns {\"kind\":\"code\",\"code\":...,\"language\":...}; on return, call `grade_answer` before writing feedback. Requires a running plan; in a plain chat use quiz. ONE question per turn: call once, then end your turn.";
-	FnTool::immediate("write_code", description, write_code_input_schema(), move |args| {
+/// The Chat code-writing tool: requires a running plan, then runs the authoring, plan-node and
+/// plan-order checks. A code question has no `type`.
+pub(crate) fn chat_write_code_tool(ctx: &PlanContext, order: &Arc<PlanOrder>) -> FnTool {
+	let (ctx, order) = (ctx.clone(), order.clone());
+	let description = format!("Ask the learner to WRITE CODE in an editor starting with `starter` (plus 'I don't know' and optional thinking). Returns {{\"kind\":\"code\",\"code\":...,\"language\":...}}; on return, call `grade_answer` before writing feedback. Requires a running plan; in a plain chat use quiz. {NODE_ID_RULE}ONE question per turn: call once, then end your turn.");
+	FnTool::immediate("write_code", description, plan_write_code_input_schema(), move |args| {
 		if !plan_is_running(&ctx) {
 			return invalid_input_result("write_code", &[PLAN_REQUIRED_FOR_OPEN_QUESTION.to_owned()]);
 		}
-		verdict("write_code", &write_code_input_problems(&args))
+		verdict("write_code", &with_node_checks(write_code_input_problems(&args), &plan_node_ids(&ctx), &args, Some(order.as_ref())))
 	})
 	.sequential()
 }
@@ -309,8 +315,8 @@ mod tests {
 		json!({ "type": "check", "nodeId": node_id, "question": "Why?", "correctAnswer": "Because." })
 	}
 
-	fn code_args() -> Json {
-		json!({ "question": "Write f", "starter": "def f():", "language": "python" })
+	fn code_args(node_id: &str) -> Json {
+		json!({ "nodeId": node_id, "question": "Write f", "starter": "def f():", "language": "python" })
 	}
 
 	#[tokio::test]
@@ -319,7 +325,7 @@ mod tests {
 		let order = PlanOrder::new(&ctx);
 		let quiz = chat_quiz_tool(&ctx, &order);
 		let explain = chat_explain_tool(&ctx, &order);
-		let code = chat_write_code_tool(&ctx);
+		let code = chat_write_code_tool(&ctx, &order);
 
 		let ok = run(&quiz, bare_quiz_args()).await;
 		assert_eq!(ok["terminate"], json!(true), "{ok:?}");
@@ -329,7 +335,7 @@ mod tests {
 		assert_eq!(refused_explain["isError"], json!(true));
 		assert_eq!(refused_explain["details"]["problems"][0].as_str(), Some(PLAN_REQUIRED_FOR_OPEN_QUESTION));
 
-		let refused_code = run(&code, code_args()).await;
+		let refused_code = run(&code, code_args("alpha")).await;
 		assert_eq!(refused_code["isError"], json!(true));
 		assert_eq!(refused_code["details"]["problems"][0].as_str(), Some(PLAN_REQUIRED_FOR_OPEN_QUESTION));
 	}
@@ -343,12 +349,12 @@ mod tests {
 		let init = plan_init_tool(&ctx);
 		let quiz = chat_quiz_tool(&ctx, &order);
 		let explain = chat_explain_tool(&ctx, &order);
-		let code = chat_write_code_tool(&ctx);
+		let code = chat_write_code_tool(&ctx, &order);
 
 		assert!(!plan_is_running(&ctx));
 		assert_eq!(run(&quiz, bare_quiz_args()).await["terminate"], json!(true));
 		assert_eq!(run(&explain, explain_args("old")).await["isError"], json!(true));
-		assert_eq!(run(&code, code_args()).await["isError"], json!(true));
+		assert_eq!(run(&code, code_args("old")).await["isError"], json!(true));
 
 		let wrote = run(&init, json!({ "mermaid": "graph TD\n  fresh[Fresh]" })).await;
 		assert_eq!(wrote["details"]["ok"], json!(true), "{wrote:?}");
@@ -361,7 +367,25 @@ mod tests {
 		with_node.as_obj_mut().unwrap().insert("nodeId", "fresh");
 		assert_eq!(run(&quiz, with_node).await["terminate"], json!(true));
 		assert_eq!(run(&explain, explain_args("fresh")).await["terminate"], json!(true));
-		assert_eq!(run(&code, code_args()).await["terminate"], json!(true));
+		assert_eq!(run(&code, code_args("fresh")).await["terminate"], json!(true));
+	}
+
+	#[tokio::test]
+	async fn a_code_question_names_its_plan_node_and_keeps_the_plan_order() {
+		let tree = json!({ "nodes": [{ "id": "alpha" }, { "id": "beta" }], "edges": [] });
+		let ctx = planned_record(tree, Vec::new());
+		let code = chat_write_code_tool(&ctx, &PlanOrder::new(&ctx));
+		assert_eq!(code.parameters()["required"], json!(["nodeId", "question"]));
+
+		for unknown in ["", "gamma"] {
+			let refused = run(&code, code_args(unknown)).await;
+			assert_eq!(refused["isError"], json!(true), "{refused:?}");
+			assert!(refused["details"]["problems"][0].str_or_empty().contains("matches no node"), "{refused:?}");
+		}
+		let skipping = run(&code, code_args("beta")).await;
+		assert!(skipping["details"]["problems"][0].str_or_empty().contains("comes first"), "{skipping:?}");
+		assert_eq!(run(&code, code_args("beta")).await["terminate"], json!(true), "a skip sent again goes through");
+		assert_eq!(run(&code, code_args("alpha")).await["terminate"], json!(true));
 	}
 
 	#[tokio::test]

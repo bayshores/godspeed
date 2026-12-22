@@ -2,7 +2,7 @@
 
 Logging is one tagged line per event on stderr, for example `[chat <id>]` on turn services, `[extraction <id>]` on the pipeline, `[job <id>]` on runners.
 
-The activity feed shows running work: `services::jobs::observability` feeds the activity feed, shown in the teacher's sheet. It starts with what needs the learner and the Ask page chats that work, wait or have replied while their page is shut (from `talk_chats`, [8.1.8](08.1.8-the-ask-pages-chat.md#the-teachers-sheet)), then running jobs, extraction runs, deadline requests, recently failed jobs and per-run usage in tokens, then the teacher's recent changes (changes that read the same, one after another, are one row with a count). Stop on a row calls `abort_job`, `abort_extraction` or `abort_turn`.
+The activity feed shows running work: `services::jobs::observability` feeds the activity feed, shown in the teacher's sheet. It starts with what needs the learner and the Ask page chats that work, wait or have replied while their page is shut (from `talk_chats`, [8.1.8](08.1.8-the-ask-pages-chat.md#the-teachers-sheet)), then running jobs, extraction runs, deadline requests, recently failed jobs (a job the learner stopped is not one) and per-run usage in tokens, then the teacher's recent changes (changes that read the same, one after another, are one row with a count). Stop on a row calls `abort_job`, `abort_extraction` or `abort_turn`.
 
 ### 10.1 The events bus
 
@@ -25,7 +25,7 @@ List: `EventKind` in `crates/base/src/events.rs`.
 | `activity-changed` | `{}` | an extraction run changed phase, a deadline request, space check, topic grouping or plugin question started or ended, or a chat's first terminal opened or its last one left (`agent::extraction::extraction_runs`, `services::spaces::deadline_requests`, `services::spaces::space_checks`, `services::graph::topics`, `services::plugins::ask`, `services::turns::terminal_views`) |
 | `chats-changed` | `{}` | a lesson was created, renamed, moved to another space or deleted. The lesson list and the space's progress read it |
 | `spaces-changed` | `{}` | a space was created, edited, closed or deleted, or its files changed |
-| `learner-sent` | `{chatId, from, messages}` | the services took an input of the learner's: a message, an answer or a steer, with who sent it (`from`: `"window"` or a terminal view's number, `SentFrom`) and the messages it added. Told after the write-ahead is saved and before `turn-started` (`services::turns::learner_sent::told_sent`); a steer as the live turn takes it (`steer_live_chat`). The terminals print what another sent |
+| `learner-sent` | `{chatId, from, messages, steer}` | the services took an input of the learner's: a message, an answer or a steer, with who sent it (`from`: `"window"` or a terminal view's number, `SentFrom`) and the messages it added. `steer` is true for a line that went into the running reply, which the record gets as that turn ends. Told after the write-ahead is saved and before `turn-started` (`services::turns::learner_sent::told_sent`); a steer as the live turn takes it (`steer_live_chat`). The terminals print what another sent, and the lesson page reads the record again unless the line is a steer, so words sent from a terminal show before their reply ends |
 | `record-changed` | `{chatId}` | a lesson record changed without a turn: a problem discard, an answer to a question from earlier, a kept sentence's part dropped or brought back, an answer that leaves a sibling question open, or a finished compaction. The review calls and `drop_kept_part` also emit it during a turn |
 | `agent-action` | action | a new line in activity log (`services::app::agent_actions`, saved in `data/agent-actions.json`) |
 | `rules-changed` | `{saved?}` | a teaching rule was saved, undone or edited (`services::app::agent_rules`). `saved` carries the rule when the teacher saved it from the Ask page's chat |
@@ -38,7 +38,7 @@ List: `EventKind` in `crates/base/src/events.rs`.
 | `teacher-work` | `{}` | the teacher's round of work (an Ask page chat's turn) began, gained a step or ended (`services::turns::turn_work`); the frame reads it with `teacher_work` |
 | `lesson-work` | `{chatId}` | a lesson's running turn began, gained a step or a plan, or ended (`services::turns::turn_work`); the lesson's desk reads it with `lesson_work` |
 | `agent-health` | `{}` | a check of the picked agent began or ended, or its sign-in started, ended or failed (`services::app::agent_health`, `agent_login`); the setup card reads it with `health_view` |
-| `agent-update` | `{state, line, command}` | the picked agent's update started, printed a line (`running`), finished (`done`) or failed (`failed`, with its last line); `command` is what it runs (`services::app::agent_update`), which the setup card offers to copy |
+| `agent-update` | `{state, line, command, agent}` | an agent's update started, printed a line (`running`), finished (`done`) or failed (`failed`, with its last line); `command` is what it runs (`services::app::agent_update`), which the setup card offers to copy; `agent` is the agent it updates, and the card shows only the picked one's |
 
 ### 10.3 Rules for emitters
 

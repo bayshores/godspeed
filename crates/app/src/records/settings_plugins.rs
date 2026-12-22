@@ -91,10 +91,14 @@ pub(crate) struct ListedPluginRecord {
 	pub(crate) uses: Vec<String>,
 }
 
+/// The strings of a JSON list, in order; none when it is not a list.
+pub(super) fn list_of(list: &Json) -> Vec<String> {
+	list.strs().into_iter().map(str::to_owned).collect()
+}
+
 pub(crate) fn parse_installed_plugin(raw: &Json) -> InstalledPluginRecord {
 	let id = raw["id"].str_or_empty().to_owned();
 	let folder = raw["folder"].str_or_empty().to_owned();
-	let list_of = |v: &Json| v.items().iter().filter_map(|x| x.as_str().map(str::to_owned)).collect::<Vec<_>>();
 	let state = if let Some(manifest) = raw["manifest"].as_obj() {
 		let m = Json::Obj(manifest.clone());
 		let settings = m["settings"]
@@ -146,7 +150,6 @@ pub(crate) fn parse_installed_plugin(raw: &Json) -> InstalledPluginRecord {
 }
 
 pub(crate) fn parse_listed_plugin(raw: &Json) -> ListedPluginRecord {
-	let list_of = |v: &Json| v.items().iter().filter_map(|x| x.as_str().map(str::to_owned)).collect::<Vec<_>>();
 	ListedPluginRecord {
 		id: raw["id"].str_or_empty().to_owned(),
 		repo: raw["repo"].str_or_empty().to_owned(),
@@ -163,9 +166,9 @@ pub(crate) fn read_installed_plugins(app: &gs_services::App) -> Result<Vec<Insta
 	Ok(list_plugins(app)?.items().iter().map(parse_installed_plugin).collect())
 }
 
-pub(crate) async fn read_listed_plugins(app: Arc<gs_services::App>) -> Vec<ListedPluginRecord> {
-	let raw = listed_plugins(&app).await;
-	raw.items().iter().map(parse_listed_plugin).collect()
+pub(crate) async fn read_listed_plugins(app: Arc<gs_services::App>) -> Result<Vec<ListedPluginRecord>, String> {
+	let raw = listed_plugins(&app).await?;
+	Ok(raw.items().iter().map(parse_listed_plugin).collect())
 }
 
 pub(crate) fn change_plugin_state(app: &gs_services::App, id: &str, enabled: Option<bool>, values: Option<(String, Json)>) -> Result<InstalledPluginRecord, String> {

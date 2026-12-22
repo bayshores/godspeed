@@ -15,18 +15,17 @@ use gs_agent::tools::vault_note::{WriteVaultNote, write_vault_note_tool};
 use gs_agent::vault::notes_block::{Block, Entry, Mistake, Section, Topic, Words, notes_block};
 use gs_base::tasks::detach;
 use gs_base::{clock, fsx, time};
-use gs_core::vault::frontmatter::Doc;
 use gs_core::vault::note_file::note_name;
 use gs_core::vault::note_keys::confidence_word;
-use gs_core::vault::note_record::{NoteState, written_of};
+use gs_core::vault::note_record::NoteState;
 use gs_core::vault::note_tool::{ASKS_MAX, LINKS_MAX, WORDS_MAX};
 use gs_engine::turn::tool::Tool;
-use gs_core::vault::sections::{Kind, Sections};
 use gs_json::{Json, json};
 use gs_search::vault::VaultOwner;
 use parking_lot::Mutex;
 
 use super::notes_list::{kind_of, page};
+use super::record::written_sections;
 use super::topic_data::{TopicFacts, space_topics};
 use super::write::{picked_vault, write_vault_note};
 use super::{notes_changed, setup, with_reader};
@@ -300,14 +299,7 @@ fn file_stem(path: &str) -> String {
 /// The sections of an existing note that are still godspeed's, with their text.
 fn godspeed_sections(vault: &Path, rel: &str, note: &Json) -> Vec<Section> {
 	let Ok(text) = fsx::read_text(&vault.join(rel)) else { return Vec::new() };
-	let doc = Doc::parse(&text);
-	let sections = Sections::parse(&doc.body, doc.eol());
-	let last = written_of(note);
-	[Kind::Recall, Kind::InShort, Kind::Related, Kind::Check]
-		.into_iter()
-		.filter(|kind| sections.hash_of(*kind).is_some_and(|hash| last.sections.get(kind.name()) == Some(&hash)))
-		.filter_map(|kind| Some(Section { name: kind.name().to_owned(), text: sections.text_of(kind)? }))
-		.collect()
+	written_sections(note, &text).into_iter().map(|(kind, text)| Section { name: kind.name().to_owned(), text }).collect()
 }
 
 /// The block for the lessons' new answers; None when no topic needs a note.
@@ -368,7 +360,7 @@ struct Context<'a> {
 impl Context<'_> {
 	async fn topic(&self, facts: &TopicFacts, note: &Json) -> Topic {
 		let Context { app, vault, space_id, space, mistakes, record } = *self;
-		let found = with_reader(app, |r| r.path_of_topic(&facts.id).map(str::to_owned)).ok().flatten().or_else(|| note["path"].as_str().filter(|p| Path::new(vault).join(p).is_file()).map(str::to_owned));
+		let found = with_reader(app, |r| r.path_of_topic(&facts.id, note["path"].as_str()).map(str::to_owned)).ok().flatten().or_else(|| note["path"].as_str().filter(|p| Path::new(vault).join(p).is_file()).map(str::to_owned));
 		let entry = match &found {
 			Some(rel) => Entry::Update(godspeed_sections(Path::new(vault), rel, note)),
 			None => Entry::New,

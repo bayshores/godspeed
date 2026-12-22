@@ -23,11 +23,17 @@ pub(crate) fn steer(app: &Arc<gs_services::App>, chat_id: &str, words: &str, fro
 pub(crate) struct NotSent {
 	/// What the learner reads.
 	pub(crate) sentence: String,
-	/// How the services turned it away. Only the terminal command, which Windows has not, reads it:
-	/// it takes the words into a turn that began meanwhile, or asks again for a reply that did not
-	/// start.
-	#[cfg(unix)]
+	/// How the services turned it away. Outside this file only the terminal command, which Windows
+	/// has not, reads it: it takes the words into a turn that began meanwhile.
 	pub(crate) outcome: TurnStartOutcome,
+}
+
+impl NotSent {
+	/// Whether the chat holds the input and only its reply did not start: it is never sent again,
+	/// and Try again asks for the reply.
+	pub(crate) fn saved(&self) -> bool {
+		self.outcome == TurnStartOutcome::NotStarted
+	}
 }
 
 /// Sends `input` to `chat_id`, sent `from` the window or a terminal. A refusal comes back with its
@@ -43,9 +49,5 @@ pub(crate) async fn send_input(app: &Arc<gs_services::App>, chat_id: &str, input
 			NOT_SENT.to_owned()
 		}
 	};
-	Err(NotSent {
-		sentence,
-		#[cfg(unix)]
-		outcome,
-	})
+	Err(NotSent { sentence, outcome })
 }

@@ -7,6 +7,7 @@ use gs_json::Json;
 pub use super::answers::{collect_answers, facts_by_message, facts_for_answer};
 pub use super::derive_progress::derive_progress;
 pub use super::fact_progress::{fact_from, fact_mark};
+pub use super::path_progress::{graph_topics_of, with_graph_topics};
 
 /// The topic ramp, red to green: CSS colors, so each background keeps them readable.
 const RAMP_COLORS: [&str; 5] = ["var(--lh-ramp-1)", "var(--lh-ramp-2)", "var(--lh-ramp-3)", "var(--lh-ramp-4)", "var(--lh-ramp-5)"];
@@ -83,6 +84,13 @@ pub fn days_between(today: &str, date: &str) -> i64 {
 	num::math_round(utc(date) - utc(today)) as i64
 }
 
+/// The calendar days to write for a time `gap_ms` long that spans `days` of them. None when it is
+/// written in hours: under 24 hours, or on the 25-hour day the clocks go back, when 24 hours can
+/// be left before the same date ends.
+pub fn days_to_write(gap_ms: i64, days: i64) -> Option<i64> {
+	(gap_ms >= time::DAY_MS && days >= 1).then_some(days)
+}
+
 /// Days from Jan 1 to the first of month `m` (1-based; overflowing months roll into later years
 /// like Date.UTC).
 fn month_offset(y: i64, m: i64) -> i64 {
@@ -120,6 +128,13 @@ mod tests {
 		assert_eq!(answer_outcome(&json!({ "kind": "quiz", "correct": true })), Some("right"));
 		assert_eq!(answer_outcome(&json!({ "kind": "quiz" })), None);
 		assert_eq!(answer_outcome(&json!({ "kind": "explain", "correct": true })), None);
+	}
+
+	#[test]
+	fn a_time_is_written_in_days_only_when_it_reaches_another_date() {
+		assert_eq!(days_to_write(25 * time::HOUR_MS, 1), Some(1));
+		assert_eq!(days_to_write(time::DAY_MS - 1, 1), None, "tomorrow, but under 24 hours away");
+		assert_eq!(days_to_write(time::DAY_MS + 29 * time::MINUTE_MS, 0), None, "00:30 to 23:59 on the day the clocks go back");
 	}
 
 	#[test]

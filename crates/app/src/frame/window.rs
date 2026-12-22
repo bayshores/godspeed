@@ -1,5 +1,5 @@
-//! The main window's options, the parts of it that move it, and restoring and saving its bounds
-//! through `view_state`.
+//! The main window's options, finding it among the open windows, the parts of it that move it, and
+//! restoring and saving its bounds through `view_state`.
 //!
 //! On launch in a shown window, saved bounds are validated to be finite, at least the minimum
 //! window size, and intersecting at least one active display; invalid or off-screen bounds fall
@@ -8,10 +8,12 @@
 
 use std::time::Duration;
 
+use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Div, MouseButton, Pixels, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowOptions, point, px, size};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Div, Entity, MouseButton, Pixels, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowOptions, point, px, size};
 
 use super::Frame;
+use crate::pages::mock::MockPage;
 use crate::view_state::{SavedWindow, WindowMode};
 
 /// The default window size when no valid saved bounds exist.
@@ -26,6 +28,41 @@ pub(crate) const MAC_TITLE_STRIP: f32 = 28.;
 /// default there is 30, which makes motion look choppy on battery; frames are drawn only while
 /// something moves, so the cost is small.
 const LOW_POWER_FRAME: Duration = Duration::from_micros(16_667);
+
+/// The main window, after it was asked to come forward.
+pub(crate) struct MainWindow {
+	pub(crate) window: AnyWindowHandle,
+	pub(crate) frame: Entity<Frame>,
+	/// True when no main window was open, so this one was opened for the call.
+	pub(crate) made_now: bool,
+}
+
+/// The app's main window. A plugin's window, a demo's, and the hidden one a demo is tested in are
+/// open windows too. GPUI Kit wraps the frame in its own root view, so the frame is looked for
+/// inside that root. A window that is being updated is not found.
+fn main_window(cx: &App) -> Option<(AnyWindowHandle, Entity<Frame>)> {
+	cx.windows().into_iter().find_map(|window| {
+		let root = window.downcast::<Root>()?.read(cx).ok()?;
+		Some((window, root.view().clone().downcast::<Frame>().ok()?))
+	})
+}
+
+/// Brings the main window forward, out of the Dock too, or opens one with `open` when there is
+/// none. Never call it from inside a window's own update (`cx.defer` runs after one), where the
+/// main window is not found and a second one would open.
+pub(crate) fn bring_or_open(cx: &mut App, open: impl FnOnce(&mut App) -> Option<(AnyWindowHandle, Entity<Frame>)>) -> Option<MainWindow> {
+	let main = match main_window(cx) {
+		Some((window, frame)) => {
+			if let Err(err) = window.update(cx, |_, window, _| window.activate_window()) {
+				eprintln!("[window] couldn't bring the window forward: {err}");
+			}
+			Some(MainWindow { window, frame, made_now: false })
+		}
+		None => open(cx).map(|(window, frame)| MainWindow { window, frame, made_now: true }),
+	};
+	cx.activate(true);
+	main
+}
 
 fn min_size() -> Size<Pixels> {
 	size(px(MIN_SIZE.0), px(MIN_SIZE.1))
@@ -182,8 +219,9 @@ fn overlaps(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 }
 
 impl Frame {
-	/// Registers the main-window close hook (closing any open plugin/demo browser windows and
-	/// flushing `view_state`) and watches window bounds changes when `view_state` backs a real file.
+	/// Registers the main-window close hook (closing any open plugin/demo browser windows, saving
+	/// a mock's open answer and flushing `view_state`) and the quit hook that saves that answer,
+	/// and watches window bounds changes when `view_state` backs a real file.
 	pub(super) fn watch_window_state(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Subscription> {
 		let weak = cx.weak_entity();
 		window.on_window_should_close(cx, move |window, cx| {
@@ -192,6 +230,12 @@ impl Frame {
 			let _ = weak.update(cx, |frame, cx| frame.finish_window_close(bounds, cx));
 			true
 		});
+		// Saved inside the hook itself: the work a quit hook hands back gets only a moment to finish.
+		cx.on_app_quit(|frame, cx| {
+			frame.mock.update(cx, MockPage::save_before_closing);
+			async {}
+		})
+		.detach();
 		if !self.view_state.has_path() {
 			return None;
 		}
@@ -206,6 +250,7 @@ impl Frame {
 	}
 
 	fn finish_window_close(&mut self, bounds: SavedWindow, cx: &mut Context<Self>) {
+		self.mock.update(cx, MockPage::save_before_closing);
 		if let Some(bar) = self.bar.clone() {
 			bar.update(cx, crate::lesson_bar::LessonBar::close_all_windows);
 		}
@@ -283,6 +328,39 @@ mod tests {
 	fn low_power_mode_draws_60_frames_a_second() {
 		let options = main_window_options(WindowBounds::Windowed(display(0., 0., 1280., 820.)), false);
 		assert_eq!(options.low_power_frame_interval, Some(Duration::from_micros(16_667)));
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn an_agent_put_right_elsewhere_is_ready_once_the_window_is_back_in_front() {
+		use gpui_kit::HeadlessAppContext;
+		use gs_json::Json;
+		use gs_services::app::agent_health::{check_health, health_view};
+		use gs_services::app::agents::use_runtime;
+
+		let (_scratch, app) = crate::records::feed::tests::scratch_app();
+		let agent = gs_runtime::fake::FakeAgent::default();
+		let mut cx = crate::headless::context();
+		cx.allow_parking();
+		let (window, _frame) = crate::headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::new(app.clone(), window, cx)));
+		let signed_out_becomes = |cx: &HeadlessAppContext, signed_out: bool| {
+			for _ in 0..500 {
+				cx.run_until_parked();
+				let view = health_view(&app);
+				if view["checking"] == Json::Bool(false) && view["failing"]["problem"].as_str().is_some() == signed_out {
+					return true;
+				}
+				std::thread::sleep(Duration::from_millis(10));
+			}
+			false
+		};
+		use_runtime(&app, agent.signed_out_runtime());
+		check_health(&app);
+		assert!(signed_out_becomes(&cx, true));
+
+		use_runtime(&app, agent.runtime());
+		cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
+		assert!(signed_out_becomes(&cx, false), "the return of the window did not check the agent again");
 	}
 
 	#[test]

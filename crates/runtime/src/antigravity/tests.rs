@@ -320,6 +320,36 @@ async fn lazy_turn_started_text_blocks_usage_deltas_and_permissions() {
 	assert_eq!(events_until_end(&session).await.1, End::Completed);
 }
 
+/// Antigravity reports its context usage as a session opens, and can send more before the reply
+/// begins. Neither may end the wait for a turn's first event.
+#[tokio::test]
+async fn usage_before_the_reply_does_not_start_the_turn() {
+	let (_rt, session, mut peer, _mcp) = open_test_session(Vec::new(), "agy-early").await;
+	let update = |update: Json| json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "agy-early", "update": update } });
+	let usage = |output: u64| update(json!({ "sessionUpdate": "usage_update", "_meta": { "antigravity": { "turnUsage": { "inputTokens": 100, "outputTokens": output } } } }));
+	let text = |text: &str| update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } }));
+
+	peer.send(&text("not part of a reply")).await;
+	peer.send(&usage(0)).await;
+	assert!(gs_base::clock::within(30, session.next()).await.is_none(), "nothing before a prompt is an event");
+
+	session.send(&[Part::Text("Hi".into())]).await.unwrap();
+	let prompt_req = peer.recv().await;
+	assert_eq!(prompt_req["method"].as_str(), Some("session/prompt"));
+	peer.send(&update(json!({ "sessionUpdate": "available_commands_update", "availableCommands": [] }))).await;
+	peer.send(&usage(5)).await;
+	assert!(gs_base::clock::within(30, session.next()).await.is_none(), "usage alone does not start the reply");
+
+	peer.send(&text("Hello")).await;
+	peer.send(&usage(20)).await;
+	peer.send(&json!({ "jsonrpc": "2.0", "id": prompt_req["id"], "result": { "stopReason": "end_turn" } })).await;
+	let (events, end) = events_until_end(&session).await;
+	assert_eq!(end, End::Completed);
+	assert!(matches!(events.first(), Some(SessionEvent::TurnStarted)), "{events:?}");
+	let used: Vec<Usage> = events.iter().filter_map(|event| if let SessionEvent::Usage(usage) = event { Some(*usage) } else { None }).collect();
+	assert_eq!(used, [Usage { input: 100, cached: 0, written: 0, output: 20 }], "the next report holds what was passed over");
+}
+
 #[tokio::test]
 async fn ending_godspeed_tool_filters_own_tool_and_cancels_turn() {
 	let tools = vec![ToolSpec {

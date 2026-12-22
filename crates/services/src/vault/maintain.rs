@@ -4,20 +4,16 @@
 
 use std::path::Path;
 
-use gs_base::{clock, fsx};
-use gs_core::vault::frontmatter::{Doc, scalar_block};
+use gs_base::clock;
 use gs_core::spaces::today_note::local_day;
-use gs_core::vault::note_keys::OWNER_KEY;
 use gs_core::vault::note_record::NoteState;
 use gs_json::{Json, json};
 
-use super::write::{is_icloud_placeholder, picked_vault, write_vault_note};
-use super::{notes_changed, reread, rescan, with_reader};
+use super::record::{WAS_KEPT, follow_folders, mark_found, mark_removed, state_of};
+use super::waiting::without_refs;
+use super::write::{hand_over, is_icloud_placeholder, picked_vault, write_vault_note};
+use super::{log, notes_changed, reread, rescan, with_reader};
 use crate::App;
-
-fn log(what: &str, err: &str) {
-	eprintln!("[vault] {what}: {err}");
-}
 
 /// Everything the vault needs once a minute, and again when the learner presses Try again.
 pub fn minute_check(app: &App) {
@@ -37,52 +33,60 @@ pub fn minute_check(app: &App) {
 }
 
 enum Seen {
-	Moved(String, String),
+	Found(String, String),
 	Gone(String),
 }
 
 /// A note godspeed wrote that is no longer at its recorded path is found again by its
-/// `godspeed` key. One that is simply gone is marked removed, but only when its folder is still
+/// `godspeed` key, and so is a removed one the learner put back. A space whose folder was renamed
+/// uses the new name. A note that is simply gone is marked removed, but only when its folder is still
 /// there, it is not an iCloud placeholder, and it is the only one gone: several at once mean a
 /// moved folder or a sync still running, not the learner deleting notes.
 fn follow_files(app: &App) -> Result<bool, String> {
 	let Some(vault) = super::setup::setting(app)?.path else { return Ok(false) };
 	let vault = Path::new(&vault);
-	let record = app.stores.vault_notes.read();
-	let mut seen = Vec::new();
-	for (topic, note) in record["notes"].as_obj().into_iter().flatten() {
-		let state = NoteState::parse(note["state"].str_or_empty());
-		let Some(path) = note["path"].as_str().filter(|_| matches!(state, Some(NoteState::Active | NoteState::Kept))) else { continue };
-		if vault.join(path).is_file() {
-			continue;
+	let mut record = app.stores.vault_notes.read();
+	let seen = with_reader(app, |r| {
+		let mut seen = Vec::new();
+		for (topic, note) in record["notes"].as_obj().into_iter().flatten() {
+			let Some(state) = state_of(note).filter(|state| *state != NoteState::Yours) else { continue };
+			let removed = state == NoteState::Removed;
+			let path = note["path"].as_str();
+			if !removed && path.is_some_and(|path| vault.join(path).is_file()) {
+				continue;
+			}
+			match r.path_of_topic(topic, path) {
+				Some(now) => seen.push(Seen::Found(topic.to_owned(), now.to_owned())),
+				None if !removed && path.is_some_and(|path| vault.join(path).parent().is_some_and(Path::is_dir) && !is_icloud_placeholder(vault, path)) => seen.push(Seen::Gone(topic.to_owned())),
+				None => {}
+			}
 		}
-		match with_reader(app, |r| r.path_of_topic(topic).map(str::to_owned)).map_err(|e| e.message())? {
-			Some(now) => seen.push(Seen::Moved(topic.to_owned(), now)),
-			None if vault.join(path).parent().is_some_and(Path::is_dir) && !is_icloud_placeholder(vault, path) => seen.push(Seen::Gone(topic.to_owned())),
-			None => {}
-		}
-	}
+		seen
+	})
+	.map_err(|e| e.message())?;
 	let gone = seen.iter().filter(|s| matches!(s, Seen::Gone(_))).count();
-	if seen.is_empty() {
+	// The copy tells whether a folder has to follow, so a minute with nothing new writes nothing.
+	if seen.is_empty() && !follow_folders(&mut record, vault) {
 		return Ok(false);
 	}
 	app.stores.vault_notes.update(|rec| {
 		let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
 		for item in &seen {
 			match item {
-				Seen::Moved(topic, now) => {
-					if let Some(note) = notes.get_mut(topic).and_then(Json::as_obj_mut) {
-						note.insert("path", now.as_str());
+				Seen::Found(topic, now) => {
+					if let Some(note) = notes.get_mut(topic) {
+						mark_found(note, vault, now)?;
 					}
 				}
 				Seen::Gone(topic) if gone == 1 => {
-					if let Some(note) = notes.get_mut(topic).and_then(Json::as_obj_mut) {
-						note.insert("state", NoteState::Removed.as_str());
+					if let Some(note) = notes.get_mut(topic) {
+						mark_removed(note)?;
 					}
 				}
 				Seen::Gone(_) => {}
 			}
 		}
+		follow_folders(rec, vault);
 		Ok(())
 	})?;
 	Ok(true)
@@ -110,13 +114,18 @@ fn take_over_kept(app: &App) -> Result<bool, String> {
 		if known["notes"][topic.as_str()]["path"].as_str().is_some() {
 			continue;
 		}
-		let file = Path::new(&vault).join(&path);
-		let mut doc = Doc::parse(&fsx::read_text(&file).map_err(|e| e.to_string())?);
-		doc.set_block(OWNER_KEY, &scalar_block(OWNER_KEY, topic));
-		fsx::write_text_atomic(&file, &doc.render()).map_err(|e| e.to_string())?;
+		if let Err(why) = hand_over(Path::new(&vault), &path, topic) {
+			log("note not taken over", &why);
+			continue;
+		}
 		app.stores.vault_notes.update(|rec| {
 			let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
-			notes.insert(topic, json!({ "spaceId": space_id, "path": path, "state": NoteState::Kept.as_str(), "keys": {}, "sections": {}, "kinds": [] }));
+			// A request that waited for the vault stays, and is written next.
+			let mut note = notes.get(topic).cloned().unwrap_or_else(|| json!({}));
+			let fields = note.as_obj_mut().ok_or("vault-notes.json has a note that is not an object.")?;
+			fields.extend([("spaceId", Json::from(space_id)), ("path", Json::from(&path)), ("state", Json::from(NoteState::Kept.as_str())), ("keys", json!({})), ("sections", json!({})), ("kinds", json!([]))]);
+			fields.remove(WAS_KEPT);
+			notes.insert(topic, note);
 			Ok(())
 		})?;
 		let _ = reread(app, &path);
@@ -125,13 +134,17 @@ fn take_over_kept(app: &App) -> Result<bool, String> {
 	Ok(changed)
 }
 
-/// Writes each request that waited for the vault. One the teacher could no longer make (its
-/// topic is gone) is dropped with a log line.
+/// Writes each request that waited for the vault. One for a closed space waits until the learner
+/// opens it again. One the teacher could no longer make (its topic is gone) is dropped with a log
+/// line.
 fn write_waiting(app: &App) -> Result<bool, String> {
 	let record = app.stores.vault_notes.read();
-	let waiting: Vec<(String, Json)> = record["notes"].as_obj().into_iter().flatten().filter(|(_, n)| !n["pending"].is_null()).map(|(t, n)| (t.to_owned(), n["pending"].clone())).collect();
+	let closed = |request: &Json| app.stores.spaces.get_space(request["space_id"].str_or_empty().trim()).is_some_and(|space| space["closed"].truthy());
+	let waiting: Vec<(String, Json)> = record["notes"].as_obj().into_iter().flatten().filter(|(_, n)| !n["pending"].is_null() && !closed(&n["pending"])).map(|(t, n)| (t.to_owned(), n["pending"].clone())).collect();
 	for (topic, request) in &waiting {
-		if let Err(why) = write_vault_note(app, request) {
+		// `write_vault_note` adds what the record still holds, and leaves the links and source out only
+		// when they are refused. Sent whole, this request would put them back.
+		if let Err(why) = write_vault_note(app, &without_refs(request)) {
 			log(&format!("waiting note for {topic} dropped"), &why);
 			app.stores.vault_notes.update(|rec| {
 				if let Some(note) = rec.get_mut("notes").and_then(Json::as_obj_mut).and_then(|n| n.get_mut(topic)).and_then(Json::as_obj_mut) {
@@ -235,6 +248,35 @@ mod tests {
 		minute_check(&fx.app);
 		let record = fx.app.stores.vault_notes.read();
 		assert_eq!((record["notes"]["t1"]["state"].as_str(), record["notes"]["t2"]["state"].as_str()), (Some("active"), Some("active")));
+	}
+
+	#[test]
+	fn a_waiting_note_of_a_closed_space_waits_until_it_is_opened_again() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let aside = fx.vault.with_file_name("Notes-aside");
+		std::fs::rename(&fx.vault, &aside).unwrap();
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Kept for later." }))).unwrap();
+		std::fs::rename(&aside, &fx.vault).unwrap();
+		fx.app.stores.spaces.update_space(&fx.space_id, &json!({ "closed": true })).unwrap();
+		minute_check(&fx.app);
+		assert!(!fx.vault.join("CSE 21").exists());
+		fx.app.stores.spaces.update_space(&fx.space_id, &json!({ "closed": false })).unwrap();
+		minute_check(&fx.app);
+		assert!(fx.read("CSE 21/Binary search.md").contains("Kept for later."));
+	}
+
+	#[test]
+	fn a_keep_note_that_is_not_utf8_keeps_its_bytes_and_the_others_are_taken_over() {
+		let fx = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+		let (file, bytes) = (fx.vault.join("Binary search.md"), b"---\ngodspeed: keep\n---\nCaf\xe9\n");
+		gs_base::fsx::write_atomic(&file, bytes, None).unwrap();
+		fx.write("Pigeonhole.md", "---\ngodspeed: keep\n---\nMine.\n");
+		minute_check(&fx.app);
+		assert_eq!(std::fs::read(&file).unwrap(), bytes);
+		assert!(fx.read("Pigeonhole.md").contains("godspeed: t2"));
+		let why = write_vault_note(&fx.app, &fx.request("t1", json!({ "covered_by": "Binary search.md" }))).unwrap_err();
+		assert!(why.contains("UTF-8"), "{why}");
+		assert_eq!(std::fs::read(&file).unwrap(), bytes);
 	}
 
 	#[test]

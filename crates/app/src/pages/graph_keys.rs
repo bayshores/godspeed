@@ -1,6 +1,6 @@
 //! The Graph's keys: the picture is one stop of the Tab order,
 //! and while the keys are in it its stop is lit, the arrows move to the nearest topic that way,
-//! and Enter opens the lit one. Bare `+`/`=`, `-`, and `0` step or reset zoom from anywhere on
+//! and Enter or Space opens the lit one. Bare `+`/`=`, `-`, and `0` step or reset zoom from anywhere on
 //! the Graph page while the canvas is shown.
 
 use gpui_kit::{Context, KeyDownEvent, SharedString};
@@ -83,10 +83,10 @@ impl GraphPage {
 		true
 	}
 
-	/// An arrow moves from the stop to the nearest topic that way, and Enter opens the stop.
+	/// An arrow moves from the stop to the nearest topic that way, and Enter or Space opens the stop.
 	pub(crate) fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
 		let dir = direction(event.keystroke.key.as_str());
-		if dir.is_none() && event.keystroke.key != "enter" {
+		if dir.is_none() && !matches!(event.keystroke.key.as_str(), "enter" | "space") {
 			return false;
 		}
 		let next = {

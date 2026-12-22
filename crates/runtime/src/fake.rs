@@ -61,6 +61,9 @@ struct Script {
 	sent: Vec<Json>,
 	/// When set, Codex `turn/steer` requests signal this waiter and never reply (testing hung RPCs).
 	hung_steer: Option<Arc<tokio::sync::Notify>>,
+	/// When set, Antigravity goes on as if `session/cancel` never came (testing a turn left before
+	/// its end).
+	ignores_stop: bool,
 }
 
 impl FakeAgent {
@@ -114,6 +117,15 @@ impl FakeAgent {
 
 	pub(super) fn hung_steer(&self) -> Option<Arc<tokio::sync::Notify>> {
 		self.script.lock().hung_steer.clone()
+	}
+
+	/// Causes Antigravity to pass over `session/cancel`, for tests of a Stop it never answers.
+	pub fn ignore_stop(&self) {
+		self.script.lock().ignores_stop = true;
+	}
+
+	pub(super) fn ignores_stop(&self) -> bool {
+		self.script.lock().ignores_stop
 	}
 
 	/// A runtime on this agent, as Claude Code. It starts a new stand-in after the last one

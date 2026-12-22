@@ -180,7 +180,7 @@ async fn settlement_of_another_agent_leaves_a_marker_handed_elsewhere() {
 }
 
 #[tokio::test]
-async fn learner_steers_stay_parked_until_a_run_persists_them() {
+async fn a_turn_that_ends_saves_the_learner_steers_it_left_out() {
 	let root = scratch_dir("jobs");
 	let app = test_app(&root);
 	write_chat(&app, CHAT, Vec::new());
@@ -190,13 +190,35 @@ async fn learner_steers_stay_parked_until_a_run_persists_them() {
 	let first_guard = start_live(&app, CHAT, &first, true, None);
 	assert!(steer_live_chat(&app, CHAT, message.clone(), SentFrom::Window));
 	drop(first_guard);
-	reconcile_user_steers(&app, CHAT, &[]);
-	let second = agent(&app);
-	let _second_guard = start_live(&app, CHAT, &second, true, None);
-	let handed = |a: &Arc<SessionTurn>| app.jobs.wake.lock().user_steers[CHAT].iter().map(|e| held_by(&e.handed_to, a)).collect::<Vec<_>>();
-	assert_eq!(handed(&second), [true]);
-	reconcile_user_steers(&app, CHAT, &[message]);
+	assert_eq!(app.stores.chats.get_chat(CHAT).unwrap()["messages"], json!([message]));
 	assert!(!app.jobs.wake.lock().user_steers.contains_key(CHAT));
+
+	// One the turn saved itself is not saved again.
+	let second = agent(&app);
+	let second_guard = start_live(&app, CHAT, &second, true, None);
+	assert!(steer_live_chat(&app, CHAT, message.clone(), SentFrom::Window));
+	drop(second_guard);
+	assert_eq!(app.stores.chats.get_chat(CHAT).unwrap()["messages"], json!([message]));
+}
+
+#[tokio::test]
+async fn learner_steers_that_could_not_be_saved_go_to_the_next_turn() {
+	let root = scratch_dir("jobs");
+	let app = test_app(&root);
+	// A chat with no file cannot take them.
+	let first = agent(&app);
+	let first_guard = start_live(&app, CHAT, &first, true, None);
+	assert!(steer_live_chat(&app, CHAT, json!({ "id": "msg_steer", "role": "user", "content": "wait" }), SentFrom::Window));
+	drop(first_guard);
+	let handed = |a: &Arc<SessionTurn>| app.jobs.wake.lock().user_steers[CHAT].iter().map(|e| held_by(&e.handed_to, a)).collect::<Vec<_>>();
+	assert_eq!(handed(&first), [false]);
+
+	write_chat(&app, CHAT, Vec::new());
+	let second = agent(&app);
+	let second_guard = start_live(&app, CHAT, &second, true, None);
+	assert_eq!(handed(&second), [true]);
+	drop(second_guard);
+	assert_eq!(app.stores.chats.get_chat(CHAT).unwrap()["messages"][0]["id"], json!("msg_steer"));
 }
 
 #[tokio::test]
@@ -641,11 +663,10 @@ async fn hand_off_skips_unregistered_or_replaced_agent_so_briefs_never_orphan() 
 	finished_job(&app, "job_a");
 	let stale = agent(&app);
 	let stale_guard = start_live(&app, CHAT, &stale, true, None);
-	// Park a learner steer too so we confirm both queues ignore a stale agent.
-	assert!(steer_live_chat(&app, CHAT, json!({ "id": "msg_steer", "role": "user", "content": "wait" }), SentFrom::Window));
 	drop(stale_guard);
 	settle_steers(&app, CHAT, &[], false, Some(&stale));
-	app.jobs.wake.lock().user_steers.get_mut(CHAT).unwrap()[0].handed_to = None;
+	// Park a learner steer too so we confirm both queues ignore a stale agent.
+	park_steers(&app, CHAT, vec![json!({ "id": "msg_steer", "role": "user", "content": "wait" })]);
 
 	// Simulates pump reading `live_agent` right before settlement ended `stale`.
 	hand_off_eligible(&app, CHAT, &stale);

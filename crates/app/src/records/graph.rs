@@ -4,10 +4,12 @@
 //! No-space notes files, and resolves fact source files on disk.
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
+use gs_base::fsx::plain_reason;
 use gs_core::graph::topics::MIN_FACTS_FOR_TOPICS;
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::study::Tally;
@@ -469,7 +471,9 @@ pub(crate) async fn import_notes_files(app: Arc<gs_services::App>, paths: Vec<Pa
 		let text = match std::fs::read_to_string(&path) {
 			Ok(content) => content,
 			Err(err) => {
-				results.push(NotesImportResult { file_name, error: Some(format!("Couldn't read file: {err}")) });
+				eprintln!("[graph] could not read the notes {}: {err}", path.display());
+				let reason = if err.kind() == ErrorKind::InvalidData { "It isn't plain text." } else { plain_reason(&err) };
+				results.push(NotesImportResult { file_name, error: Some(format!("Couldn't read it. {reason}")) });
 				continue;
 			}
 		};

@@ -413,6 +413,42 @@ fn a_delete_waits_for_a_graph_write_and_leaves_no_folder() {
 	assert!(!root.join(&id).exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_space_whose_delete_fails_keeps_all_its_files() {
+	use std::os::unix::fs::PermissionsExt;
+
+	let (store, _, root) = store();
+	let id = store.create_space(&json!({ "name": "A" })).unwrap()["id"].as_str().unwrap().to_owned();
+	let copy = store.files_dir(&id).unwrap().join("f_1").join("week1.md");
+	fsx::write_text_atomic(&copy, "# Week 1").unwrap();
+
+	std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o555)).unwrap();
+	let failed = store.delete_space(&id);
+	std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+	assert!(failed.is_err());
+	assert!(copy.is_file(), "a delete that failed removed the learner's copy");
+	assert!(store.get_space(&id).is_some());
+
+	assert_eq!(store.delete_space(&id), Ok(true));
+	assert!(std::fs::read_dir(&root).unwrap().next().is_none(), "a deleted space left something behind");
+}
+
+#[test]
+fn a_space_set_aside_is_an_unfinished_delete_until_its_folder_goes() {
+	let (store, _, root) = store();
+	let id = store.create_space(&json!({ "name": "A" })).unwrap()["id"].as_str().unwrap().to_owned();
+	std::fs::create_dir_all(root.join("deleted-notes")).unwrap();
+	assert!(store.unfinished_deletes().is_empty(), "a folder that is no deleted space reads as one");
+
+	assert_eq!(store.set_space_aside(&id), Ok(true));
+	assert!(store.get_space(&id).is_none() && store.list_spaces().is_empty());
+	assert_eq!(store.unfinished_deletes(), [id.clone()]);
+	store.remove_set_aside(&id);
+	assert!(store.unfinished_deletes().is_empty());
+	assert_eq!(names(&root), ["deleted-notes"]);
+}
+
 /// A record in the shape it had before the renames (class.json, `archived`), with a color so reading
 /// it writes nothing.
 fn old_record(id: &str) -> String {

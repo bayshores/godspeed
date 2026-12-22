@@ -13,7 +13,7 @@ use super::turn::TurnParts;
 use crate::derive::ideas::{ChatFact, IdeaFacts};
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
-use crate::pages::lesson::{Arrivals, Block, LessonModel, LessonPage, Waits, Work};
+use crate::pages::lesson::{Arrivals, Block, Failed, LessonModel, LessonPage, Waits, Work};
 use crate::derive::lesson_box::BoxView;
 use crate::records::lesson_sheets::{EndNotesData, OpenProblem, ProblemListItem};
 use crate::writing::WritingBox;
@@ -28,14 +28,14 @@ pub(crate) struct LessonSeen {
 	pub(crate) plan_running: bool,
 	pub(crate) plan_steps: Vec<SharedString>,
 	pub(crate) plan_links: Vec<(usize, usize)>,
-	pub(crate) plan_done: usize,
+	pub(crate) plan_visited: Vec<bool>,
 	pub(crate) plan_current: Option<usize>,
 	pub(crate) plan_lit: Option<(usize, Moment)>,
 	/// The lesson rests at its last topic's stop.
 	pub(crate) at_end: bool,
 	/// The problem list, when the lesson works through one.
 	pub(crate) problem_list: Option<Vec<ProblemListItem>>,
-	pub(crate) failure: Option<SharedString>,
+	pub(crate) failure: Option<Failed>,
 	pub(crate) printed: bool,
 	pub(crate) open_problem: Option<OpenProblem>,
 	pub(crate) end_notes: Option<EndNotesData>,
@@ -88,12 +88,12 @@ impl LessonSeen {
 			plan_running: page.plan_running,
 			plan_steps: page.plan_steps.clone(),
 			plan_links: page.plan_links.clone(),
-			plan_done: page.done,
+			plan_visited: page.plan_visited.clone(),
 			plan_current: page.current,
 			plan_lit: page.lit,
 			at_end: page.at_end,
 			problem_list: page.has_problem_list().then(|| page.homework.problem_list.clone()),
-			failure: page.failure.as_ref().map(|failed| failed.line.clone()),
+			failure: page.failure.clone(),
 			printed: page.printed,
 			open_problem: page.homework.open_problem.clone(),
 			end_notes: page.homework.visible_end_notes(page.at_end).cloned(),
@@ -136,7 +136,7 @@ impl LessonSeen {
 		PlanAt {
 			steps: &self.plan_steps,
 			links: &self.plan_links,
-			done: self.plan_done,
+			visited: &self.plan_visited,
 			current: self.plan_current,
 			lit: self.plan_lit,
 			problems: self.problem_list.as_deref(),

@@ -18,7 +18,7 @@ use super::right_plan_resize::{
 };
 use super::right_plan_rows::{StepRowStyle, render_idle_rows, render_visual_rows};
 use crate::derive::plan_map::{INLINE_MAP_GAP, InlineMapFit, PlanLayout, RankDir, inline_map_fit, plan_branches};
-use crate::derive::plan_window::{PlanCardSize, homework_focus_index, plan_focus_index, visible_plan_window};
+use crate::derive::plan_window::{PlanCardSize, homework_focus_index, plan_focus_index, step_shown, visible_plan_window};
 use crate::kit::changing::crossing;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::plan_map::{InlinePlanMap, compact_layout_of, inline_plan_map_card};
@@ -86,14 +86,21 @@ impl RightPlanData {
 		(total > 0).then(|| SharedString::from(format!("{done}/{total}")))
 	}
 
-	/// Header word inside the `Plan` card (`Step N`, or `Problems`: the open one's card above
-	/// names it), never repeating `Plan` or the `done/total` count shown in the switcher tab above.
+	fn step_shown(&self) -> Option<usize> {
+		step_shown(self.current, self.steps.iter().map(|step| step.done))
+	}
+
+	/// Header word inside the `Plan` card (`Step N`, `Done` once every step is, or `Problems`: the
+	/// open one's card above names it), never repeating `Plan` or the `done/total` count shown in
+	/// the switcher tab above.
 	fn header_label(&self) -> SharedString {
 		if self.is_homework && !self.problems.is_empty() {
 			return SharedString::from("Problems");
 		}
-		let step_n = self.current.map(|i| i + 1).unwrap_or_else(|| (self.done + 1).min(self.total.max(1)));
-		SharedString::from(format!("Step {step_n}"))
+		match self.step_shown() {
+			None if self.total > 0 => SharedString::from("Done"),
+			shown => SharedString::from(format!("Step {}", shown.map_or(1, |at| at + 1))),
+		}
 	}
 }
 
@@ -358,7 +365,7 @@ fn plan_card_head(
 		.into_any_element()
 }
 
-/// Renders the hug-content `Plan` card (`Step N` header, optional `Map` fallback,
+/// Renders the hug-content `Plan` card (`Step N` or `Done` header, optional `Map` fallback,
 /// compact/expand toggle, k-nearest visible rows, tucked-step rail cues, and bottom drag handle).
 pub(crate) fn right_plan_card(
 	plan: &RightPlanData,
@@ -379,7 +386,7 @@ pub(crate) fn right_plan_card(
 	let focus = if homework {
 		homework_focus_index(plan.problems.iter().position(|p| p.open), plan.problems.iter().position(|p| !p.done), total)
 	} else {
-		plan_focus_index(total, plan.current, plan.done)
+		plan_focus_index(total, plan.step_shown(), plan.done)
 	};
 	let win = visible_plan_window(total, focus, plan_size.effective_max_visible(total));
 	let can_resize = total > 1;
@@ -491,4 +498,40 @@ pub(crate) fn right_kept_card(kept: &[KeptItem], window: &mut Window, cx: &mut A
 			.test_support()
 			.into_any_element(),
 	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_head_names_the_step_in_progress_and_says_done_once_every_step_is() {
+		let head = |current: Option<usize>, done: [bool; 3]| {
+			let step = |(at, done): (usize, bool)| RightPlanStep {
+				id: format!("step-{at}").into(),
+				title: "Bayes".into(),
+				done,
+				current: current == Some(at),
+				jump_to: None,
+				graded_right: None,
+			};
+			let plan = RightPlanData {
+				steps: done.into_iter().enumerate().map(step).collect(),
+				links: Vec::new(),
+				done: done.iter().filter(|done| **done).count(),
+				total: done.len(),
+				current,
+				is_homework: false,
+				problems: Vec::new(),
+				problems_blocked: None,
+				on_map: None,
+				on_jump_step: None,
+				on_pick_problem: None,
+			};
+			plan.header_label()
+		};
+		assert_eq!(head(Some(1), [true, false, false]).as_ref(), "Step 2");
+		assert_eq!(head(None, [true, true, false]).as_ref(), "Step 3");
+		assert_eq!(head(None, [true, true, true]).as_ref(), "Done");
+	}
 }

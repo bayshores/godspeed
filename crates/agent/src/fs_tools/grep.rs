@@ -4,9 +4,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use gs_base::encoding::decode_text;
 use gs_base::re::{self, Re};
 use gs_base::regexp::new_regexp;
-use gs_base::{clock, fsx, text};
+use gs_base::{clock, fsx};
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::tool::Tool;
 use gs_json::Json;
@@ -41,7 +42,7 @@ pub fn grep_tool(lookup: Option<SpaceFileLookup>, protected: Arc<Protected>) -> 
 	FnTool::server(
 		"grep",
 		format!(
-			"Search file contents for a pattern. Returns matching lines with file paths and line numbers. Ignores node_modules, .git, and Library directories. Output is truncated to {DEFAULT_LIMIT} matches or {} (whichever is hit first). Long lines are truncated to {GREP_MAX_LINE_LENGTH} chars.",
+			"Search file contents for a pattern. Returns matching lines with file paths and line numbers. Ignores node_modules, .git, Library and AppData directories. Output is truncated to {DEFAULT_LIMIT} matches or {} (whichever is hit first). Long lines are truncated to {GREP_MAX_LINE_LENGTH} chars.",
 			output_limit()
 		),
 		parameters,
@@ -266,7 +267,7 @@ fn read_searchable(file: &Path) -> Option<String> {
 	if size > MAX_FILE_BYTES || is_binary_file(file).unwrap_or(true) {
 		return None;
 	}
-	let content = text::from_utf8_lossy(&std::fs::read(file).ok()?);
+	let content = decode_text(&std::fs::read(file).ok()?);
 	Some(content.replace("\r\n", "\n").replace('\r', "\n"))
 }
 

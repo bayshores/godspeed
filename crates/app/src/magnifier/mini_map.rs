@@ -28,7 +28,7 @@ pub(crate) fn mini_map(cam: Camera, room: Room, opacity: f32, frame: &Entity<Fra
 	let (w, h) = if room.w >= room.h { (SIDE, SIDE * room.h / room.w) } else { (SIDE * room.w / room.h, SIDE) };
 	let part = shown_part(cam, room);
 	let tokens = &cx.look().tokens;
-	let (ink, paper) = (tokens.text.one, tokens.panel());
+	let (frame_fill, page_fill, part_fill) = (tokens.menu.fill, tokens.surface.well, tokens.text.one.opacity(0.25));
 	let dragging = window.use_keyed_state(ElementId::Name("magnifier:map-drag".into()), cx, |_, _| false);
 	let held = *dragging.read(cx);
 	let map_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
@@ -59,7 +59,8 @@ pub(crate) fn mini_map(cam: Camera, room: Room, opacity: f32, frame: &Entity<Fra
 		.relative()
 		.w(px(w))
 		.h(px(h))
-		.bg(paper.opacity(0.15))
+		.opacity(opacity)
+		.bg(page_fill)
 		.when(held, |map| map.cursor_grabbing())
 		.when(!held, |map| map.cursor_grab())
 		.on_prepaint(move |bounds, _, _| map_bounds.set(bounds))
@@ -78,7 +79,7 @@ pub(crate) fn mini_map(cam: Camera, room: Room, opacity: f32, frame: &Entity<Fra
 			}
 		})
 		.on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, _, cx| set(&drag_up, false, cx))
-		.child(div().absolute().left(px(part.x * w)).top(px(part.y * h)).w(px(part.w * w)).h(px(part.h * h)).bg(paper))
+		.child(div().absolute().left(px(part.x * w)).top(px(part.y * h)).w(px(part.w * w)).h(px(part.h * h)).bg(part_fill))
 		.test_support();
-	Some(div().absolute().bottom(px(INSET)).left(px(INSET)).p(px(PAD)).opacity(opacity).child(pixel::notched_backdrop(ink, None)).child(map).into_any_element())
+	Some(div().absolute().bottom(px(INSET)).left(px(INSET)).p(px(PAD)).child(pixel::popup_backdrop_at(frame_fill, opacity, cx)).child(map).into_any_element())
 }

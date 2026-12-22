@@ -8,6 +8,7 @@ use std::sync::Arc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
+use gs_core::spaces::agent_folder::FolderAgent;
 use gs_services::app::teacher_name;
 
 use crate::bridge;
@@ -26,7 +27,8 @@ pub(crate) struct SettingsTeacherPage {
 	pub(crate) setup_open: bool,
 	pub(crate) name_input: Entity<InputState>,
 	pub(crate) command_input: Entity<InputState>,
-	pub(crate) changing_command: bool,
+	/// The agent whose start command is being changed: the typed command is saved for this one.
+	pub(crate) changing_command: Option<FolderAgent>,
 	/// Where the command that opens a chat in a terminal is.
 	pub(crate) terminal_command: CommandState,
 	/// The terminal command was copied since the page was opened.
@@ -47,7 +49,14 @@ impl SettingsTeacherPage {
 	pub(crate) fn new(app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let initial_name = DEFAULT_TEACHER_NAME.to_owned();
 		let agent_setup = cx.new(|cx| AgentSetupState::new_deferred(app.clone(), window, cx));
-		let agent_sub = cx.observe(&agent_setup, |_, _, cx| cx.notify());
+		let agent_sub = cx.observe(&agent_setup, |this, setup, cx| {
+			// The editor holds one agent's command, so it closes when another agent is picked.
+			let agent = setup.read(cx).current_agent();
+			if this.changing_command.is_some_and(|changing| changing != agent) {
+				this.close_command_editor(cx);
+			}
+			cx.notify();
+		});
 		let name_clone = initial_name.clone();
 		let name_input = cx.new(|cx| InputState::new(window, cx).default_value(name_clone).placeholder(DEFAULT_TEACHER_NAME));
 		let command_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. claude --model sonnet"));
@@ -70,7 +79,7 @@ impl SettingsTeacherPage {
 			setup_open: false,
 			name_input,
 			command_input,
-			changing_command: false,
+			changing_command: None,
 			terminal_command: CommandState::Unavailable,
 			terminal_copied: false,
 			busy: false,
@@ -142,7 +151,7 @@ impl SettingsTeacherPage {
 	pub(crate) fn toggle_setup(&mut self, cx: &mut Context<Self>) {
 		self.setup_open = !self.setup_open;
 		if !self.setup_open {
-			self.changing_command = false;
+			self.changing_command = None;
 		}
 		cx.notify();
 	}
@@ -205,39 +214,36 @@ impl SettingsTeacherPage {
 	}
 
 	pub(crate) fn open_command_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let current = {
-			let setup = self.agent_setup.read(cx);
-			let agent = setup.current_agent();
-			setup.folder.as_ref().and_then(|f| f.start_command(agent)).unwrap_or_default().to_owned()
-		};
+		let setup = self.agent_setup.read(cx);
+		let agent = setup.current_agent();
+		let current = setup.folder.as_ref().and_then(|f| f.start_command(agent)).unwrap_or_default().to_owned();
 		self.command_input.update(cx, |input, cx| input.set_value(current, window, cx));
-		self.changing_command = true;
+		self.changing_command = Some(agent);
 		self.error = None;
 		cx.notify();
 	}
 
 	pub(crate) fn close_command_editor(&mut self, cx: &mut Context<Self>) {
-		self.changing_command = false;
+		self.changing_command = None;
 		self.error = None;
 		cx.notify();
 	}
 
 	/// Closes the inline custom start command editor if it is open.
 	pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
-		if !self.changing_command {
+		if self.changing_command.is_none() {
 			return false;
 		}
 		self.close_command_editor(cx);
 		true
 	}
 
-	/// Saves the typed custom start command for the active agent (or clears it when blank).
+	/// Saves the typed custom start command for the agent it was opened for (or clears it when blank).
 	pub(crate) fn save_command(&mut self, command_override: Option<String>, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
-		let Some(app) = self.app.clone() else { return };
-		let agent = self.agent_setup.read(cx).current_agent();
+		let (Some(app), Some(agent)) = (self.app.clone(), self.changing_command) else { return };
 		let command = command_override.unwrap_or_else(|| self.command_input.read(cx).value().trim().to_owned());
 		self.busy = true;
 		self.error = None;
@@ -250,7 +256,7 @@ impl SettingsTeacherPage {
 				this.busy = false;
 				match res {
 					Ok(Ok(folder)) => {
-						this.changing_command = false;
+						this.changing_command = None;
 						this.agent_setup.update(cx, |setup, cx| setup.apply_folder(folder, cx));
 					}
 					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
@@ -311,7 +317,7 @@ impl SettingsTeacherPage {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_command_editor_open(&mut self, open: bool, draft: &str, window: &mut Window, cx: &mut Context<Self>) {
 		self.setup_open |= open;
-		self.changing_command = open;
+		self.changing_command = open.then(|| self.agent_setup.read(cx).current_agent());
 		self.command_input.update(cx, |input, cx| input.set_value(draft.to_owned(), window, cx));
 		cx.notify();
 	}

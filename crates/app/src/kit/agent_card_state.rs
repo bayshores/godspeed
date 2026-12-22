@@ -6,6 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
 use gs_base::events::{Event, EventKind};
 use gs_core::spaces::agent_folder::FolderAgent;
+use gs_json::Json;
 
 use crate::bridge;
 use crate::records::settings_agent::{
@@ -49,6 +50,12 @@ fn resolve_update_state(
 		return (prev.cloned(), prev_agent);
 	}
 	(None, None)
+}
+
+/// The update an `agent-update` event tells, when it is the picked agent's. Another agent's update
+/// may still run after the learner picked this one, and must not show on this one's card.
+fn told_update(payload: &Json, picked: FolderAgent) -> Option<AgentUpdateState> {
+	parse_update(payload).filter(|_| payload["agent"].as_str() == Some(picked.name()))
 }
 
 impl AgentSetupState {
@@ -112,9 +119,10 @@ impl AgentSetupState {
 		match event.kind {
 			EventKind::AgentHealth => self.refresh_health(cx),
 			EventKind::AgentUpdate => {
-				if let Some(u) = parse_update(&event.payload) {
+				let agent = self.current_agent();
+				if let Some(u) = told_update(&event.payload, agent) {
 					self.update = Some(u);
-					self.update_agent = Some(self.current_agent());
+					self.update_agent = Some(agent);
 					cx.notify();
 				}
 			}
@@ -151,6 +159,11 @@ impl AgentSetupState {
 	/// Current agent chosen for the folder, defaulting to Claude Code before reads land.
 	pub(crate) fn current_agent(&self) -> FolderAgent {
 		self.health.as_ref().map(|h| h.agent).or_else(|| self.folder.as_ref().and_then(|f| f.picked_agent)).unwrap_or(FolderAgent::Claude)
+	}
+
+	/// Whether the last check found that the agent cannot run, so its compact card has something to say.
+	pub(crate) fn cannot_run(&self) -> bool {
+		self.health.as_ref().is_some_and(|health| health.failing.is_some())
 	}
 
 	/// Applies an updated folder view saved by the Teacher section (folder path or start command).
@@ -367,10 +380,21 @@ impl AgentSetupState {
 
 #[cfg(test)]
 mod tests {
+	use gs_json::json;
+
 	use super::*;
 
 	fn view(agent: FolderAgent, checking: bool, update: Option<AgentUpdateState>) -> AgentHealthView {
 		AgentHealthView { agent, checking, own_command: false, checks: Vec::new(), failing: None, login: None, update }
+	}
+
+	#[test]
+	fn only_the_picked_agents_update_is_taken_from_an_event() {
+		for state in ["running", "failed", "done"] {
+			let told = json!({ "state": state, "line": "Downloading...", "command": "claude update", "agent": "claude" });
+			assert_eq!(told_update(&told, FolderAgent::Codex), None, "Claude Code's {state} update on Codex's card");
+			assert_eq!(told_update(&told, FolderAgent::Claude).map(|update| update.state).as_deref(), Some(state));
+		}
 	}
 
 	#[test]

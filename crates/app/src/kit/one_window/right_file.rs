@@ -103,7 +103,8 @@ pub(crate) fn right_file_view(
 			.w_full()
 			.overflow_y_scroll()
 			.track_scroll(file.body_scroll)
-			.px(px(12.))
+			// The scrollbar's gutter is the room on the right.
+			.pl(px(12.))
 			.pb(px(16.))
 			.child(content)
 			.test_support();

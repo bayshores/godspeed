@@ -64,7 +64,7 @@ A learner who wants godspeed to keep one of their own notes adds `godspeed: keep
 | Folder missing or renamed | Notes and words wait in the record and are written when it is back | Settings: "Can't find this vault." or "Can't find this folder.", with "Pick folder again". A failure notice |
 | Not in Obsidian's list | Works the same | "Show in Finder" for "Open" |
 | Disk read-only or full | The old note stays whole and the new text waits | Notice: "Couldn't save A and B to Obsidian." (more than two: "A, B and 3 more"), the line "The disk is full." or "The folder is read-only.", and "Try again" (or "Settings" when the folder is gone) |
-| Note deleted | Marked removed under the minute check's rules (08.1.6). Never made again except by "Note this" | Nothing |
+| Note deleted | Marked removed under the minute check's rules (08.1.6). Never made again except by "Note this", and updated again when the learner puts the file back | Nothing |
 | `godspeed:` key taken out | The note is the learner's and never written again | Nothing |
 | Learner edited a section | That section is theirs and never rewritten. New mistakes still go at the end of "Mistakes to remember" | Their text, word for word |
 | Nothing worked on, or space closed or deleted | No block. godspeed never deletes a file in the folder | |

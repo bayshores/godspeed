@@ -221,6 +221,19 @@ async fn research_failures_and_sources() {
 }
 
 #[tokio::test]
+async fn a_research_job_without_a_temp_folder_fails_and_tells_the_teacher() {
+	let host = setup("research-no-tmp", Vec::new(), no_demo());
+	std::fs::remove_dir(&host.tmp).unwrap();
+	let id = job(&host, "research", Some(json!({ "question": "Q?" })));
+	let record = run(&host, &id).await;
+	assert_eq!(record["status"], Json::from("error"));
+	let brief = record["result"]["brief"].as_str().unwrap();
+	assert!(brief.starts_with("Research failed: the job's folder could not be made: "), "{brief}");
+	assert_eq!(record["delivery"], json!({ "kind": "result", "status": "pending" }));
+	assert_eq!(host.delivered.lock().len(), 1);
+}
+
+#[tokio::test]
 async fn unknown_kinds_missing_lessons_and_finished_jobs() {
 	let host = setup("odd", Vec::new(), no_demo());
 	let id = job(&host, "poem", None);
@@ -316,9 +329,35 @@ async fn a_failed_finish_save_does_not_deliver() {
 	let id = job(&host, "research", Some(json!({ "question": "Q?" })));
 	let jobs_dir = host.dir.join("data/jobs");
 	std::fs::set_permissions(&jobs_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-	create_job_runner(host.clone()).finish_job(&id, json!({ "brief": "Done.", "sources": [] }));
+	create_job_runner(host.clone()).finish_job(&id, json!({ "brief": "Done.", "sources": [] })).await;
 	std::fs::set_permissions(&jobs_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 	assert!(host.delivered.lock().is_empty(), "never deliver a result that failed to save");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_finish_save_that_fails_once_is_tried_again() {
+	use std::os::unix::fs::PermissionsExt;
+
+	let host = setup("finish-retry", Vec::new(), no_demo());
+	let id = job(&host, "research", Some(json!({ "question": "Q?" })));
+	let jobs_dir = host.dir.join("data/jobs");
+	let runner = create_job_runner(host.clone());
+	let finishing = runner.finish_job(&id, json!({ "brief": "Done.", "sources": [] }));
+	tokio::pin!(finishing);
+	std::fs::set_permissions(&jobs_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+	// One poll: the first save fails, and the job waits to try again.
+	tokio::select! {
+		biased;
+		() = &mut finishing => panic!("a failed save ended the job"),
+		() = std::future::ready(()) => {}
+	}
+	std::fs::set_permissions(&jobs_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+	finishing.await;
+	let record = host.jobs.get_job(&id).unwrap();
+	assert_eq!(record["status"], Json::from("done"));
+	assert_eq!(record["result"], json!({ "brief": "Done.", "sources": [] }));
+	assert_eq!(host.delivered.lock().len(), 1);
 }
 
 struct PanickingHost {

@@ -128,7 +128,7 @@ pub fn delete_graph_node(app: &App, node_id: &str, scope: Option<&str>) -> Resul
 	if runs(app).statuses().iter().any(|run| run.kind != RunKind::Topics) {
 		return Ok(Err(NodeDeleteRefusal {
 			code: "extraction_running",
-			error: "Godspeed is still adding to your graph. Try again when the teacher's sheet lists nothing running.",
+			error: "godspeed is still adding to your graph. Try again when the teacher's sheet lists nothing running.",
 		}));
 	}
 	let deleted = app.stores.graphs.apply(scope, |ledgers| {

@@ -21,7 +21,7 @@ const SKIPPED_EXAMPLES: usize = 3;
 pub(crate) const SKIPPED_DIRS: [&str; 4] = ["node_modules", ".git", "Library", ".Trash"];
 
 /// Hidden files (where Drive and editors keep temporary ones), Office lock files and editor backups.
-pub(crate) fn is_ignored_name(name: &str) -> bool {
+pub fn is_ignored_name(name: &str) -> bool {
 	name.starts_with('.') || name.starts_with("~$") || name.ends_with('~')
 }
 
@@ -84,16 +84,17 @@ pub fn walk_linked_folder(root: &Path, checks: &TextChecks, skip: &Skip) -> io::
 }
 
 /// Every Markdown file under `root`, at most `max`, by the same rules for hidden files and noise
-/// folders. Used to read an Obsidian vault, which has no supported-file or text checks to make.
-pub fn walk_markdown(root: &Path, max: usize) -> io::Result<Walk> {
+/// folders, but only the `Library` of the `home` folder is noise: any other one is the learner's.
+/// Used to read an Obsidian vault, which has no supported-file or text checks to make.
+pub fn walk_markdown(root: &Path, home: &Path, max: usize) -> io::Result<Walk> {
 	let mut walk = Walk::default();
-	visit(root, "", &Mode::Markdown { max }, false, &mut walk)?;
+	visit(root, "", &Mode::Markdown { max, home_library: &home.join("Library") }, false, &mut walk)?;
 	Ok(walk)
 }
 
 enum Mode<'a> {
 	Linked { checks: &'a TextChecks, skip: &'a Skip },
-	Markdown { max: usize },
+	Markdown { max: usize, home_library: &'a Path },
 }
 
 fn visit(dir: &Path, rel: &str, mode: &Mode, in_skipped: bool, walk: &mut Walk) -> io::Result<()> {
@@ -117,7 +118,8 @@ fn visit(dir: &Path, rel: &str, mode: &Mode, in_skipped: bool, walk: &mut Walk) 
 		let child_rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
 		let Ok(kind) = entry.file_type() else { continue };
 		if kind.is_dir() {
-			if SKIPPED_DIRS.contains(&name.as_str()) {
+			let learners_library = matches!(mode, Mode::Markdown { home_library, .. } if name == "Library" && entry.path() != *home_library);
+			if SKIPPED_DIRS.contains(&name.as_str()) && !learners_library {
 				continue;
 			}
 			let in_skipped = match mode {
@@ -133,7 +135,7 @@ fn visit(dir: &Path, rel: &str, mode: &Mode, in_skipped: bool, walk: &mut Walk) 
 			visit(&entry.path(), &child_rel, mode, in_skipped, walk)?;
 		} else if kind.is_file() {
 			match mode {
-				Mode::Markdown { max } => {
+				Mode::Markdown { max, .. } => {
 					if extension_of(&name) != ".md" {
 						continue;
 					}

@@ -3,7 +3,7 @@
 //! Preview), and the "What's new" dialog across all four widths.
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
 use gs_services::vault::{VaultFolder, VaultHealth, VaultStatus};
 
@@ -180,6 +180,22 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 	}
 }
 
+/// The Updates card's three keys keep room beside their words and stand on one line.
+#[test]
+fn the_update_keys_keep_their_sides_and_share_one_line() {
+	for width in [1500., 2200.] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Settings);
+		prepare_settings(&mut cx, window, &frame);
+		cx.update_window(window, |_, window, _| {
+			let [notes, bug, check] = ["release-notes", "report-bug", "update-check"].map(|thing| window.find(ctl(PAGE, thing)).bounds());
+			let words = window.find(ElementId::Name("txt:settings:release-notes".into())).bounds();
+			assert!(words.left() - notes.left() >= px(8.) && notes.right() - words.right() >= px(8.), "Release notes is squeezed at {width}: {words:?} in {notes:?}");
+			assert_eq!((notes.top(), bug.top()), (bug.top(), check.top()), "the update keys are not on one line at {width}");
+		})
+		.unwrap();
+	}
+}
+
 /// The font list opens 4 points under its key in a window tall enough to hold it there (rule 14;
 /// `a_floating_menu_opens_above_its_key_without_room_under_it` covers the other side).
 #[test]
@@ -352,7 +368,7 @@ fn escape_closes_settings_agent_sublayers_then_leaves_settings() {
 	.unwrap();
 	settle(&mut cx, window);
 	press_escape(&mut cx, window);
-	assert!(!cx.update(|cx| frame.read(cx).settings().read(cx).teacher.read(cx).changing_command));
+	assert!(cx.update(|cx| frame.read(cx).settings().read(cx).teacher.read(cx).changing_command.is_none()));
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Settings);
 	press_escape(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), origin);

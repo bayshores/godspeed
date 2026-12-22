@@ -12,7 +12,7 @@ use gpui_kit::{Anchor, Animation, AnimationExt as _, AnyElement, App, ElementId,
 use gs_core::contracts::space::{is_code_file, is_recording_file, is_transcript_file};
 
 use super::chats_rail::{AFTER_SYMBOL, CHAT_ROW, ROW_SIDE, row_symbol};
-use super::files_column::{KeyCallback, PAGE};
+use super::files_column::{KeyCallback, PAGE, ROW_PAD};
 use crate::derive::one_window::LeftFileRow;
 use crate::kit::dialog::{self, AskFirst};
 use crate::kit::field::field;
@@ -77,7 +77,7 @@ pub(super) fn file_row(row: FileRow<'_>, window: &mut Window, cx: &mut App) -> A
 		.min_h(px(CHAT_ROW))
 		.pl(px(left))
 		.pr(px(ROW_SIDE))
-		.py(px(5.))
+		.py(px(ROW_PAD))
 		.gap(px(AFTER_SYMBOL))
 		.child(row_symbol(file_symbol(&file.name), cx))
 		.child(div().flex_1().min_w_0().flex().child(name))
@@ -148,9 +148,17 @@ fn file_symbol(name: &str) -> IconName {
 	}
 }
 
+/// What the id of every file's tools menu starts with.
+const MENU: &str = "file-menu:";
+
 /// What a file's tools menu is registered as, so its More key and a right-click open the same one.
 fn menu_id(file: &LeftFileRow) -> SharedString {
-	format!("file-menu:{}", file.id).into()
+	format!("{MENU}{}", file.id).into()
+}
+
+/// Whether a file's tools menu is open.
+pub(crate) fn menu_open(cx: &App) -> bool {
+	popup::any_open(MENU, cx)
 }
 
 /// A file row's More key: inside its row, the row's height and a key wide, counted with its row.

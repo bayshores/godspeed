@@ -7,6 +7,7 @@ use gs_core::session::jobs::JobKind;
 use gs_json::{Json, json};
 
 use super::JsonExt;
+use super::settings_plugins::list_of;
 
 /// Where a plugin can appear (`manifest.lesson` vs `manifest.space`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +32,9 @@ pub(crate) struct ShownPlugin {
 	pub(crate) name: SharedString,
 	pub(crate) label: SharedString,
 	pub(crate) summary: Option<SharedString>,
-	pub(crate) uses: Vec<SharedString>,
+	/// The websites its page may reach, and what of godspeed it may use, as its manifest names them.
+	pub(crate) network: Vec<String>,
+	pub(crate) uses: Vec<String>,
 	/// Raw `{ id, manifest, values, ... }` view handed to `PluginSession::open`.
 	pub(crate) view: Json,
 }
@@ -52,17 +55,13 @@ pub(crate) fn plugins_at(listed: &Json, slot: PluginSlot) -> Vec<ShownPlugin> {
 			let name = manifest["name"].non_empty().unwrap_or(id);
 			let label = where_obj.get("label").and_then(JsonExt::non_empty).unwrap_or(name);
 			let summary = manifest["summary"].trimmed_shared().or_else(|| manifest["description"].trimmed_shared());
-			let uses = manifest["uses"]
-				.items()
-				.iter()
-				.filter_map(|u| u.as_str().map(|s| SharedString::from(s.to_owned())))
-				.collect();
 			Some(ShownPlugin {
 				id: SharedString::from(id.to_owned()),
 				name: SharedString::from(name.to_owned()),
 				label: SharedString::from(label.to_owned()),
 				summary,
-				uses,
+				network: list_of(&manifest["network"]),
+				uses: list_of(&manifest["uses"]),
 				view: view.clone(),
 			})
 		})
@@ -201,8 +200,9 @@ pub(crate) fn extract_demo_steer(msg: &Json) -> Option<DemoArtifact> {
 	let result = &details["result"];
 	let title = result["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("Interactive demo").to_owned();
 	let html = result["html"].str_or_empty().to_owned();
-	let notes = result["notes"].trimmed_shared();
 	let failed = html.is_empty();
+	// A failed build's notes are written for the log, so the card says it in its own words.
+	let notes = if failed { None } else { result["notes"].trimmed_shared() };
 	Some(DemoArtifact { id: SharedString::from(id), title: SharedString::from(title), html: SharedString::from(html), notes, failed })
 }
 
@@ -258,7 +258,8 @@ mod tests {
 		let fail = build_subagent_steer(&job, &json!({ "title": "Broken", "html": "", "notes": "Timed out." }));
 		let failed_demo = extract_demo_steer(&fail).expect("failed demo");
 		assert!(failed_demo.failed);
-		assert_eq!(failed_demo.notes.as_deref(), Some("Timed out."));
+		assert_eq!(failed_demo.title.as_ref(), "Broken");
+		assert_eq!(failed_demo.notes, None, "the card shows the build's raw notes");
 
 		let abort = build_abort_steer(&job);
 		let aborted_demo = extract_demo_steer(&abort).expect("aborted demo");

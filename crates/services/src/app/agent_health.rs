@@ -2,8 +2,9 @@
 //! plan (gs-runtime runs them). One check runs at a time; one asked for while it runs follows it.
 //! They run at start (the server's, or the app's shown window), when the agent or its start
 //! command changes, after a sign-in or an update, and when a lesson's or job's session could not
-//! start or the agent refused its sign-in.
-//! Each start and end is told with `agent-health`.
+//! start or the agent refused its sign-in. While one fails, they also run when the window comes back
+//! to the front, since the learner may have put it right in the browser.
+//! Each start and end is told with `agent-health`, except the start of a check at the window's return.
 
 use std::sync::Arc;
 
@@ -29,6 +30,9 @@ struct Checks {
 	running: bool,
 	/// Another check was asked for while one ran.
 	again: bool,
+	/// The running check was started by the window's return and does not show: the card would come
+	/// and go at every switch of windows.
+	quiet: bool,
 }
 
 /// Tells the window a check started, ended or changed what the card shows.
@@ -38,15 +42,45 @@ pub(super) fn told(app: &App) {
 
 /// Checks the picked agent, now or right after the check that runs.
 pub fn check_health(app: &Arc<App>) {
+	let (running, shows) = {
+		let mut checks = app.agents.health.0.lock();
+		let running = checks.running;
+		let shows = !running || checks.quiet;
+		(checks.running, checks.again, checks.quiet) = (true, running, false);
+		(running, shows)
+	};
+	if shows {
+		told(app);
+	}
+	if !running {
+		run_checks(app);
+	}
+}
+
+/// Checks the picked agent again if its last check failed, for the window's return to the front.
+/// The failure stays shown until the check ends. Nothing starts while a check, a sign-in or an
+/// update runs: the last two are about to change what a check finds.
+pub fn recheck_failing(app: &Arc<App>) {
+	let failing = {
+		let checks = app.agents.health.0.lock();
+		checks.last.as_ref().filter(|health| !checks.running && health.failing().is_some()).map(|health| health.agent)
+	};
+	let Some(agent) = failing else { return };
+	if login_view(app, agent)["url"].as_str().is_some() || update_view(app, agent)["state"].as_str() == Some("running") {
+		return;
+	}
 	{
 		let mut checks = app.agents.health.0.lock();
 		if checks.running {
-			checks.again = true;
 			return;
 		}
-		checks.running = true;
+		(checks.running, checks.quiet) = (true, true);
 	}
-	told(app);
+	run_checks(app);
+}
+
+/// Runs the check marked as running, and each one asked for meanwhile.
+fn run_checks(app: &Arc<App>) {
 	let app = Arc::downgrade(app);
 	tasks::detach("agent health", async move {
 		loop {
@@ -95,7 +129,7 @@ pub fn health_view(app: &Arc<App>) -> Json {
 	let own_command = start_command(app, agent).is_some();
 	let (last, checking) = {
 		let checks = app.agents.health.0.lock();
-		(checks.last.clone().filter(|health| health.agent == agent && health.own_command == own_command), checks.running)
+		(checks.last.clone().filter(|health| health.agent == agent && health.own_command == own_command), checks.running && !checks.quiet)
 	};
 	if last.is_none() && !checking {
 		check_health(app);
@@ -133,9 +167,11 @@ pub fn health_view(app: &Arc<App>) -> Json {
 mod tests {
 	use gs_base::clock;
 	use gs_json::stringify;
+	use gs_runtime::fake::FakeAgent;
 
 	use super::*;
 	use crate::app::agent_folder::set_folder_agent;
+	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
 
 	/// The view once the check running now has ended.
@@ -167,6 +203,48 @@ mod tests {
 			told += usize::from(event.kind == EventKind::AgentHealth);
 		}
 		assert_eq!(told, 2, "the check's start and end");
+	}
+
+	#[tokio::test]
+	async fn a_failing_check_runs_again_out_of_sight_when_the_window_comes_back() {
+		let root = scratch_dir("health-return");
+		let app = test_app(&root);
+		let agent = FakeAgent::default();
+		use_runtime(&app, agent.signed_out_runtime());
+		let problem = |view: &Json| view["failing"]["problem"].as_str().map(str::to_owned);
+		assert_eq!(problem(&checked(&app).await).as_deref(), Some("signedOut"));
+		use_runtime(&app, agent.runtime());
+
+		let mut events = app.events.subscribe();
+		recheck_failing(&app);
+		recheck_failing(&app);
+		let meanwhile = health_view(&app);
+		assert_eq!((problem(&meanwhile).as_deref(), &meanwhile["checking"]), (Some("signedOut"), &Json::Bool(false)), "the failure stays shown");
+		assert!(events.try_recv().is_err(), "the start is not told");
+		for _ in 0..500 {
+			if problem(&health_view(&app)).is_none() {
+				break;
+			}
+			clock::sleep(10).await;
+		}
+		assert_eq!(problem(&health_view(&app)), None);
+
+		recheck_failing(&app);
+		assert!(!app.agents.health.0.lock().running, "an agent that passed is not checked again");
+	}
+
+	#[tokio::test]
+	async fn a_check_asked_for_while_one_runs_out_of_sight_shows() {
+		let root = scratch_dir("health-asked");
+		let app = test_app(&root);
+		use_runtime(&app, FakeAgent::default().signed_out_runtime());
+		checked(&app).await;
+		recheck_failing(&app);
+		let mut events = app.events.subscribe();
+		check_health(&app);
+		assert_eq!(health_view(&app)["checking"], Json::Bool(true));
+		assert_eq!(events.try_recv().map(|event| event.kind).ok(), Some(EventKind::AgentHealth));
+		checked(&app).await;
 	}
 
 	#[tokio::test]

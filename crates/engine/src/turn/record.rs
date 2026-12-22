@@ -14,6 +14,7 @@ use gs_core::messages::lead_in::end_lead_in;
 use gs_core::messages::lesson_markers::{OWN_TOOL_MARKER, new_own_tool_marker};
 use gs_core::messages::native_messages::{HOMEWORK_PART_TOOL, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use gs_core::messages::role::{Role, is_custom};
+use gs_core::session::tool_activity::TOOL_STOPPED;
 use super::events::AgentEvent;
 use super::messages::tool_calls;
 
@@ -78,6 +79,9 @@ struct PendingOwnTool {
 /// The assistant message being written, and the results of its calls so far.
 struct Step {
 	message: Json,
+	/// Where its message goes among the turn's messages: before the own-tool markers that start
+	/// while it is open.
+	start: usize,
 	/// Its `message_start` went out.
 	shown: bool,
 	/// A result came in: the message is whole, and new words or calls start the next step.
@@ -164,7 +168,7 @@ impl TranscriptBuilder {
 			Some(step) => step,
 			None => {
 				self.flush_steered(emit);
-				Step { message: self.new_message(), shown: false, closed: false, ended: false, result_ids: Vec::new(), open_text: false, announced: Vec::new() }
+				Step { message: self.new_message(), start: self.messages.len(), shown: false, closed: false, ended: false, result_ids: Vec::new(), open_text: false, announced: Vec::new() }
 			}
 		};
 		self.step.insert(step)
@@ -296,7 +300,11 @@ impl TranscriptBuilder {
 			emit(AgentEvent::MessageStart(message.clone()));
 		}
 		emit(AgentEvent::MessageEnd(message));
-		self.messages.push(step.message.clone());
+		let start = step.start;
+		self.messages.insert(start, step.message.clone());
+		for pending in self.pending_own.iter_mut().filter(|pending| pending.msg_idx >= start) {
+			pending.msg_idx += 1;
+		}
 	}
 
 	/// A call's result message: the message with the call is whole now.
@@ -345,7 +353,8 @@ impl TranscriptBuilder {
 
 	/// Records an agent-owned tool call starting as a UI-only marker in chronological order.
 	/// If the active step holds text with no open godspeed calls, closes it first so the preceding
-	/// paragraph settles above the tool row and later text begins below it.
+	/// paragraph settles above the tool row and later text begins below it. A step with open calls
+	/// stays open, and `close` puts its message before the marker.
 	pub fn own_tool_start(&mut self, raw_id: &str, name: &str, input: &Json, emit: &mut dyn FnMut(AgentEvent)) {
 		let call_id = self.claim(raw_id);
 		let should_close_text = self.step.as_ref().is_some_and(|step| {
@@ -398,7 +407,7 @@ impl TranscriptBuilder {
 		let interrupted = !matches!(end, End::Completed);
 		let fallback_output = match end {
 			End::Completed => None,
-			End::Interrupted => Some(Json::Str("Stopped".to_owned())),
+			End::Interrupted => Some(Json::Str(TOOL_STOPPED.to_owned())),
 			End::Failed(why) => Some(Json::Str(why.clone())),
 		};
 		for pending in std::mem::take(&mut self.pending_own) {
@@ -663,6 +672,27 @@ mod tests {
 		});
 		let u = &messages[0]["usage"];
 		assert_eq!((u["input"].as_f64(), u["cacheRead"].as_f64(), u["cacheWrite"].as_f64(), u["output"].as_f64()), (Some(150.0), Some(1_400.0), Some(650.0), Some(50.0)));
+	}
+
+	#[test]
+	fn an_own_tool_started_beside_an_open_godspeed_call_stays_below_the_steps_words() {
+		let (_, messages) = played(|b, emit| {
+			b.delta("Let me look at both.", emit);
+			b.announce_call("c1", "read_space", &json!({}), emit);
+			b.own_tool_start("r1", "Read", &json!({ "file_path": "a.rs" }), emit);
+			b.own_tool_start("w1", "WebSearch", &json!({ "query": "limits" }), emit);
+			// One ends while the step is open, the other after the step's message went in.
+			b.own_tool_end("r1", Some(Json::Str("fn main() {}".into())), false, emit);
+			b.tool_call("c1", "read_space", &json!({}), emit);
+			b.tool_result(json!({ "role": "toolResult", "toolCallId": "c1" }), emit);
+			b.own_tool_end("w1", Some(Json::Str("A page about limits".into())), false, emit);
+			b.finish(&End::Completed, emit)
+		});
+		assert_eq!(messages.len(), 4, "{messages:?}");
+		assert_eq!(messages[0]["content"][0]["text"], json!("Let me look at both."));
+		assert_eq!((&messages[1]["details"]["callId"], &messages[1]["details"]["output"]), (&json!("r1"), &json!("fn main() {}")));
+		assert_eq!((&messages[2]["details"]["callId"], &messages[2]["details"]["output"]), (&json!("w1"), &json!("A page about limits")));
+		assert_eq!(messages[3]["toolCallId"], json!("c1"));
 	}
 
 	#[test]

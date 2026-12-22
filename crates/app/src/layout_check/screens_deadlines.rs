@@ -7,14 +7,14 @@
 use std::collections::HashMap;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 use gs_base::time::DAY_MS;
 use gs_core::mocks::mock::MockState;
 use gs_core::spaces::today_note::local_day;
 use gs_json::json;
 
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, rules, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, rules, settle, tab_order, ticked, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::deadlines::model::DETAIL_PAGE;
@@ -374,6 +374,7 @@ fn check_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> V
 	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
 	let card = rules::within(found, "reg:dialog:deadline-dialog");
 	let mut breaches = [rules::inside_the_window(&card, viewport), rules::not_covered(&card), rules::no_text_cut_off(&card), rules::hollow_boxes(&card)].concat();
+	breaches.extend(cx.update_window(window, |_, window, _| rules::silent_ticks(&window.elements())).unwrap());
 	breaches.extend(tab_order::check_dialog_reach(cx, window, "reg:dialog:deadline-dialog"));
 	breaches
 }
@@ -415,6 +416,11 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 		}
 		// Mutate draft via kind click -> Cancel asks "Discard your changes?".
 		if (width - 1500.).abs() < 1. {
+			let done = ctl("deadline-dialog", "done");
+			assert_eq!(ticked(&mut cx, window, done.clone()), Some(false), "a deadline still to come says its Done box is not ticked");
+			super::reach::click_in_sight(&mut cx, window, done.clone());
+			settle(&mut cx, window);
+			assert_eq!(ticked(&mut cx, window, done), Some(true), "a pressed Done box says it is ticked");
 			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "kind-quiz"), cx)).unwrap();
 			settle(&mut cx, window);
 			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "cancel"), cx)).unwrap();
@@ -481,6 +487,8 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 	check_homework_detail(now_ms, pictures);
 	says_when_its_progress_could_not_be_read(now_ms, pictures);
 	says_when_its_mocks_could_not_be_read(now_ms, pictures);
+	lists_its_topics_when_today_has_nothing_left(now_ms);
+	a_topic_not_strong_yet_is_never_called_strong(now_ms);
 }
 
 /// Sparse overdue deadline (no files, no topics, no mocks, no about) passes layout and Tab reach at all four widths.
@@ -542,6 +550,44 @@ fn says_when_its_mocks_could_not_be_read(now_ms: i64, pictures: bool) {
 	}
 }
 
+/// Whether the exam's page, drawn at 1500 with `detail`, shows each of the words named `names`.
+fn shows_words(detail: DeadlineDetailData, now_ms: i64, names: &[&str]) -> Vec<bool> {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	cx.update_window(window, |_, _, cx| {
+		let page = frame.read(cx).deadline_detail().clone();
+		page.update(cx, |p, cx| p.set_fixture(detail, cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);
+	assert!(breaches.is_empty(), "deadline detail at 1500:\n{}", breaches.join("\n"));
+	cx.update_window(window, |_, window, _| names.iter().map(|name| window.try_find(gpui_kit::ElementId::Name(format!("txt:{DETAIL_PAGE}:{name}").into())).is_some()).collect()).unwrap()
+}
+
+/// Due tomorrow with every topic left finished today, "What to study" lists the topics, not an
+/// empty day.
+fn lists_its_topics_when_today_has_nothing_left(now_ms: i64) {
+	let mut detail = sample_exam_detail(now_ms);
+	detail.today = "2026-12-21".to_owned();
+	detail.deadline.date = "2026-12-22".to_owned();
+	detail.progress.topics = ["t2", "t3"].map(|id| json!({ "id": id, "name": id, "rate": 0.6, "status": "shaky", "finishedToday": true })).to_vec();
+	assert_eq!(shows_words(detail, now_ms, &["path-title", "ramp-t-t2", "ramp-t-t3"]), [true; 3], "What to study has no topics in it");
+}
+
+/// A topic right only once is not strong, so a page with nothing planned does not say every topic
+/// is.
+fn a_topic_not_strong_yet_is_never_called_strong(now_ms: i64) {
+	let with_status = |status: &str| {
+		let mut detail = sample_exam_detail(now_ms);
+		detail.today = "2026-12-21".to_owned();
+		detail.deadline.date = "2026-12-20".to_owned();
+		detail.progress.topics = vec![json!({ "id": "t2", "name": "Bayes", "rate": 1.0, "status": status })];
+		shows_words(detail, now_ms, &["ramp-t-t2", "path-note"])
+	};
+	assert_eq!(with_status("shaky"), [true, false], "a shaky topic called strong");
+	assert_eq!(with_status("strong"), [true, true], "no word that every topic is strong");
+}
+
 /// A deadline page whose space's progress could not be read says so with Try again, and offers no
 /// mock.
 fn says_when_its_progress_could_not_be_read(now_ms: i64, pictures: bool) {
@@ -566,6 +612,32 @@ fn says_when_its_progress_could_not_be_read(now_ms: i64, pictures: bool) {
 	if pictures {
 		headless::save_picture(&mut cx, window, "deadline-detail-no-progress-1500");
 	}
+}
+
+/// "What's on it" keeps one left edge and one right edge: a file's facts end where "Pick files"
+/// ends, a day left out begins where its heading begins, and the key says what it shows.
+#[test]
+fn whats_on_it_keeps_its_edges() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	prepare_deadline_detail(&mut cx, window, &frame);
+	let words = |thing: &str| ElementId::Name(format!("txt:{DETAIL_PAGE}:{thing}").into());
+	let (facts, pick, head, day, toggle) = cx
+		.update_window(window, |_, window, _| {
+			let days = format!("txt:{DETAIL_PAGE}:dd-");
+			let day = window.elements().into_iter().find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with(&days)));
+			(
+				window.find(words("cov-meta-f1")).bounds(),
+				window.find(ctl(DETAIL_PAGE, "covers-pick")).bounds(),
+				window.find(words("not-incl-head")).bounds(),
+				day.expect("a day that is not on it").bounds(),
+				window.find(ctl(DETAIL_PAGE, "left-out-toggle")).label().map(|label| label.to_string()),
+			)
+		})
+		.unwrap();
+	assert!((facts.right() - pick.right()).abs() <= px(0.5), "the facts end at {:?} and Pick files at {:?}", facts.right(), pick.right());
+	assert!((day.left() - head.left()).abs() <= px(0.5), "the day begins at {:?} and its heading at {:?}", day.left(), head.left());
+	assert_eq!(toggle.as_deref(), Some("Show 1 left out"));
 }
 
 /// In its last hour the status line counts minutes, and its digits keep one width, so the line

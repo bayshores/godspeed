@@ -126,6 +126,7 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 		.await
 		.expect("the turn must be interrupted once send finishes, not hang on Silence");
 	assert_eq!(end, End::Interrupted);
+	assert!(!turn.left_unfinished(), "the agent said its turn was over, so the session can go on");
 }
 
 #[tokio::test]
@@ -594,6 +595,49 @@ async fn stop_during_hung_startup_unwinds_promptly_instead_of_waiting_for_startu
 		.await
 		.expect("Stop must unwind a hung startup within the post-abort grace instead of waiting 60s");
 	assert_eq!(end, End::Interrupted);
+	assert!(turn.left_unfinished(), "the agent's own end may still come on the session");
+}
+
+#[tokio::test]
+async fn stop_ends_the_turn_while_its_session_still_opens() {
+	// The lesson's own session is slow to open, or the new one that replaces a lost session is.
+	for slow in [Opening::GoOn, Opening::New] {
+		let runtime = Arc::new(gs_runtime::fake::FakeAgent::new(Vec::new()).runtime());
+		let waiting = Arc::new(tokio::sync::Notify::new());
+		let on_wait = waiting.clone();
+		let turn = SessionTurn::new(SessionTurnSpec {
+			open: Box::new(move |opening| {
+				let (runtime, on_wait) = (runtime.clone(), on_wait.clone());
+				Box::pin(async move {
+					if opening == slow {
+						on_wait.notify_one();
+						return std::future::pending().await;
+					}
+					let session = Arc::new(runtime.open(test_spec()).await?);
+					session.close_events().await;
+					Ok(Opened { session, input: vec![Part::Text("hi".to_owned())], knew: true })
+				})
+			}),
+			host: ToolHost::new(Vec::new(), HashSet::new()),
+			check_text: Box::new(str::to_owned),
+			model: agent_model(),
+			used_tool_call_ids: Vec::new(),
+			refuse_asks: None,
+			allow_asks: None,
+			approve: None,
+		});
+		let running = tasks::spawn("test-stop-open", {
+			let turn = turn.clone();
+			async move { turn.run().await }
+		});
+		clock::within(2_000, waiting.notified()).await.expect("the turn must ask for its session");
+		turn.abort();
+		let result = clock::within(2_000, running).await.expect("Stop must end a turn whose session is still opening").unwrap();
+		assert_eq!(result, Ok(()), "{slow:?}: a stop is not a failure");
+		assert!(!turn.is_running());
+		assert_eq!((turn.end_error(), turn.native_id()), (None, None), "{slow:?}");
+		assert_eq!(turn.messages().last().and_then(|m| m["stopReason"].as_str()), Some("aborted"), "{slow:?}");
+	}
 }
 
 #[tokio::test]

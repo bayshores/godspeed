@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_core::mocks::mock::MockState;
-use gs_core::study::progress::{TopicStatus, topic_status};
+use gs_core::study::deadline_plan::status_of;
+use gs_core::study::progress::TopicStatus;
 use gs_json::Json;
 
 use super::JsonExt;
@@ -59,6 +60,8 @@ pub(crate) struct MadeMock {
 	pub(crate) solved: usize,
 	pub(crate) total: usize,
 	pub(crate) state: MockState,
+	/// The teacher's last try at writing or grading it failed.
+	pub(crate) failed: bool,
 }
 
 impl MadeMock {
@@ -78,7 +81,8 @@ impl MadeMock {
 					.filter(|name| !name.is_empty())
 					.unwrap_or(if space_name.is_empty() { "Practice" } else { space_name });
 				let title = SharedString::from(format!("{base} mock {n}"));
-				Some(Self { id, deadline_id, n, title, solved, total, state })
+				let failed = item["error"].non_empty().is_some();
+				Some(Self { id, deadline_id, n, title, solved, total, state, failed })
 			})
 			.collect()
 	}
@@ -202,7 +206,7 @@ pub(crate) struct DeadlineProgress {
 impl DeadlineProgress {
 	/// Its topics' statuses, weakest first.
 	pub(crate) fn statuses(&self) -> Vec<TopicStatus> {
-		self.topics.iter().map(|topic| topic_status(topic["rate"].as_f64())).collect()
+		self.topics.iter().map(status_of).collect()
 	}
 }
 
@@ -366,7 +370,7 @@ mod tests {
 			"files": [{ "id": "f1" }, { "id": "f2" }],
 			"path": { "goal": "Vectors first", "nextId": "t2", "topics": [{ "id": "t1", "name": "Sets" }, { "id": "t2", "name": "Vectors" }] },
 			"deadlines": [
-				{ "id": "dl_1", "date": "2026-12-01", "daysUntil": 3, "files": [{ "id": "f1" }], "ready": 0.4, "topics": [{ "id": "a", "rate": 0.2 }], "continueStudy": { "chatId": "c", "stop": { "at": "2026-11-26T12:00:00.000Z", "next": "Bayes" } } },
+				{ "id": "dl_1", "date": "2026-12-01", "daysUntil": 3, "files": [{ "id": "f1" }], "ready": 0.4, "topics": [{ "id": "a", "rate": 0.2, "status": "weak" }, { "id": "b", "rate": 1.0, "status": "shaky" }], "continueStudy": { "chatId": "c", "stop": { "at": "2026-11-26T12:00:00.000Z", "next": "Bayes" } } },
 				{ "id": "dl_2", "date": "2026-12-03", "studyEndedToday": true, "problems": { "done": 2, "total": 7 }, "continueStudy": { "chatId": "d", "inTopic": "Trees" } }
 			],
 			"lessons": [{ "chatId": "c", "title": "Recursion", "kind": "study", "updatedAt": "2026-11-26T12:00:00.000Z", "unfinished": true, "step": { "done": 2, "total": 5 }, "answers": [{ "answeredAt": "2026-11-26T11:00:00.000Z" }], "deadlineId": "dl_1" }]
@@ -376,7 +380,8 @@ mod tests {
 		assert_eq!((progress.files, progress.next_up.as_deref()), (2, Some("Vectors")));
 		let [first, second] = progress.deadlines.as_slice() else { panic!("two deadlines") };
 		assert_eq!((first.continue_study, first.continue_next.as_deref(), first.days_until, first.has_files, first.ready), (Some(time::parse_date("2026-11-26T12:00:00.000Z")), Some("Bayes"), 3, true, Some(0.4)));
-		assert_eq!((first.topics.len(), second.continue_study, second.continue_in.as_deref(), second.study_ended_today), (1, Some(None), Some("Trees"), true));
+		assert_eq!(first.statuses(), [TopicStatus::Weak, TopicStatus::Shaky], "a topic right only once is shaky, whatever its rate");
+		assert_eq!((first.topics.len(), second.continue_study, second.continue_in.as_deref(), second.study_ended_today), (2, Some(None), Some("Trees"), true));
 		assert_eq!(second.problems, Some(Count { done: 2, total: 7 }));
 		assert_eq!(progress.work_on_next, vec![WorkItem { topic_id: "t1".into(), name: "Sets".into(), status: TopicStatus::Weak, rate: Some(0.25), right: 0, hinted: 0, answered: 0 }]);
 		let lesson = &progress.lessons[0];

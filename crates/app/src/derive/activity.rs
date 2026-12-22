@@ -4,7 +4,9 @@ use std::collections::HashSet;
 
 use gpui_kit::SharedString;
 use gs_base::time::{self, DAY_MS, MINUTE_MS, parse_date};
+use gs_core::study::progress::days_to_write;
 
+use super::time_left::calendar_days;
 use crate::records::deadlines::Deadline;
 
 /// Stable key for one background run so a later run of the same source never inherits abort state.
@@ -201,28 +203,28 @@ pub(crate) fn recent_rows(actions: &[AgentActionRecord], space_name_of: impl Fn(
 }
 
 /// How long ago `at_ms` was: `now`, `2 minutes ago`, `1 hour ago`, `yesterday`, `3 days ago`
-/// inside a week, and the date after (`December 2`, with the year when it is not this one). Empty
-/// for a time that was never read.
+/// inside a week, and the date after (`December 2`, with the year when it is not this one). Days
+/// are counted on the calendar. Empty for a time that was never read.
 pub(crate) fn ago_label(at_ms: i64, now_ms: i64) -> String {
 	if at_ms <= 0 {
 		return String::new();
 	}
 	let mins = (now_ms - at_ms) / MINUTE_MS;
 	let hours = mins / 60;
-	let days = hours / 24;
 	if mins < 1 {
 		"now".to_owned()
 	} else if mins < 60 {
 		format!("{} ago", count(mins, "minute"))
-	} else if hours < 24 {
-		format!("{} ago", count(hours, "hour"))
-	} else if days == 1 {
-		"yesterday".to_owned()
-	} else if days < 7 {
-		format!("{days} days ago")
 	} else {
-		let (at, now) = (time::local(at_ms), time::local(now_ms));
-		at.strftime(if at.year() == now.year() { "%B %-d" } else { "%B %-d, %Y" }).to_string()
+		match days_to_write(now_ms - at_ms, calendar_days(at_ms, now_ms)) {
+			None => format!("{} ago", count(hours, "hour")),
+			Some(1) => "yesterday".to_owned(),
+			Some(days) if days < 7 => format!("{days} days ago"),
+			Some(_) => {
+				let (at, now) = (time::local(at_ms), time::local(now_ms));
+				at.strftime(if at.year() == now.year() { "%B %-d" } else { "%B %-d, %Y" }).to_string()
+			}
+		}
 	}
 }
 
@@ -459,6 +461,9 @@ mod tests {
 		assert_eq!(ago_label(now - DAY_MS, now), "yesterday");
 		assert_eq!(ago_label(now - 3 * DAY_MS, now), "3 days ago");
 		assert_eq!(ago_label(now - 10 * DAY_MS, now), "November 19");
+		let wednesday = parse_date("2026-11-25T10:00").unwrap();
+		assert_eq!(ago_label(parse_date("2026-11-23T23:00").unwrap(), wednesday), "2 days ago", "35 hours can hold two midnights");
+		assert_eq!(ago_label(parse_date("2026-11-24T09:00").unwrap(), wednesday), "yesterday");
 		assert_eq!(past_label("Adding HW 5"), "Added HW 5");
 		assert_eq!(past_label("Opened notes"), "Opened notes");
 		assert_eq!(fmt_tokens(45_231), "45.2k");

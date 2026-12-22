@@ -7,14 +7,14 @@ use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, KeyDownEvent, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::question_core::choice_letter;
 
 pub(crate) use super::choice_keys::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, parse_choice_key, step_choice_keys};
-use super::choice_keys::how_sure;
+use super::choice_keys::{how_sure, row_focuses, row_keys};
 use super::verdict::verdict_ink;
 use super::{code_question, review};
-use crate::derive::lesson::{Verdict, answer_was};
+use crate::derive::lesson::Verdict;
 use crate::kit::focus;
 use crate::kit::glass::{self, pushed};
 use crate::kit::rise_in::rise_since;
@@ -77,6 +77,7 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 	let open = asking.sent.is_none() && (!busy || asking.question.is_review());
 	let moves = cx.look().moves.lesson;
 	let opened = asking.opened;
+	let focuses = row_focuses("choice", if open { options.len() } else { 0 }, window, cx);
 
 	let rows: Vec<AnyElement> = options
 		.iter()
@@ -101,7 +102,7 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 			let delay = Duration::from_millis(choice_rise_delay_ms(at));
 			let (rise_alpha, rise_place) = opened.map_or((1., 1.), |m| (m.at(moves.turn, delay, Travel::Tone, window, cx), m.at(moves.turn, delay, Travel::Place, window, cx)));
 			let desc = asking.question.option_description(at).map(AsRef::as_ref);
-			let walked = open && asking.walked == Some(at);
+			let walked = open && asking.walked == Some(at) && !focus::within(&focuses[at], window, cx);
 			let inner = row(page, at, option.label.as_ref(), desc, (picked, multi, open, walked), (mark, judged.map(|(_, moment)| moment), beside), window, cx);
 			div().w_full().flex_1().flex().flex_col().pt(px(6. * (1. - rise_place))).opacity(rise_alpha).child(inner).into_any_element()
 		})
@@ -119,27 +120,20 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 	// While open, `How sure?` takes `Stuck?`'s left slot inside `check_card`'s footer; keep the
 	// settled confidence blocks visible here only after submission.
 	let sure = (asking.sent.is_some() && asking.question.show_confidence() && asking.sure.is_some()).then(|| how_sure(page, asking, width, window, cx));
-	let after = judged.and_then(|((answer, verdict), _)| after_line(asking, answer, *verdict, window, cx));
+	// The plates show which answers were right and wrong, so the only line under them is for no answer.
+	let didnt_know = matches!(judged, Some(((Answer::DontKnow, _), _))).then(|| Words::new(Verdict::DidntKnow.word(), Role::Body, quiet).named("lesson", "choices-didnt-know"));
 
-	let page_keys = page.clone();
 	v_flex()
 		.id(reg("lesson:choices"))
 		.w_full()
 		.gap(px(APART))
-		.on_key_down(move |event: &KeyDownEvent, window, cx| {
-			if let Some(input) = parse_choice_key(event) {
-				let handled = page_keys.update(cx, |page, cx| page.handle_choice_key(input, true, window, cx));
-				if handled {
-					cx.stop_propagation();
-				}
-			}
-		})
+		.capture_key_down(row_keys(page.clone(), focuses))
 		.children(review_head)
 		.children(details)
 		.children(multi_hint)
 		.children(lines)
 		.children(sure)
-		.children(after)
+		.children(didnt_know)
 		.test_support()
 		.into_any_element()
 }
@@ -263,7 +257,7 @@ pub(crate) fn blended_glass(id: &ElementId, picked: bool, window: &mut Window, c
 }
 
 /// An open choice's plate, pressed as a key is: a key's glass that the pointer whitens and a press
-/// squeezes, the lit glass once picked, and a ring while the keys walk on it unpicked.
+/// squeezes, the lit glass once picked, and a ring while the keys walk on it unpicked from elsewhere.
 fn open_choice_plate(
 	page: &Entity<LessonPage>,
 	at: usize,
@@ -338,20 +332,6 @@ fn choice_verdict(thing: &str, mark: Mark, plate_glass: Glass, judged: Option<Mo
 		.items_center()
 		.child(Words::new(said, Role::Key, fg).named("lesson", &format!("{thing}-verdict")).medium());
 	rise_since(label, judged, window, cx)
-}
-
-fn after_line(asking: &Asking, answer: &Answer, verdict: Verdict, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let line = match (answer, verdict) {
-		(Answer::DontKnow, _) => SharedString::from(Verdict::DidntKnow.word()),
-		(_, Verdict::Wrong) => {
-			let options = asking.question.choices();
-			let right: Vec<(usize, &str)> = asking.question.right_indices().iter().filter_map(|at| options.get(*at).map(|opt| (*at, opt.label.as_ref()))).collect();
-			answer_was(&right)?.into()
-		}
-		_ => return None,
-	};
-	let ink = cx.look().tokens.text.two;
-	Some(tool_words("lesson", "answer-was", &line, (Role::Body, ink), window, cx))
 }
 
 #[cfg(test)]

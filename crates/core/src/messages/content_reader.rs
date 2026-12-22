@@ -122,8 +122,18 @@ fn display_dollar_close(text: &[u16], eol: Option<usize>, size: usize) -> Option
 	None
 }
 
+/// Whether the dollar that would open inline math is a price's own sign ("$4 and a muffin costs
+/// $3"): a digit follows it, and the dollar that would close the math opens a price or a formula of
+/// its own, or ends a reply still being written. Reads the characters after the opener, before the
+/// closer and after the closer.
+pub fn is_price(after_open: Option<char>, before_close: Option<char>, after_close: Option<char>) -> bool {
+	let opens_next = |c: char| !c.is_whitespace() && !matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')');
+	after_open.is_some_and(|c| c.is_ascii_digit())
+		&& (after_close.is_some_and(|c| c.is_ascii_digit()) || (before_close.is_some_and(char::is_whitespace) && after_close.is_none_or(opens_next)))
+}
+
 /// Where inline math opened by `size` dollars closes: the next run of exactly `size` unescaped
-/// dollars from `from`, before `barrier` or a blank line.
+/// dollars from `from`, before `barrier` or a blank line. A price's dollar opens nothing.
 fn inline_dollar_close(text: &[u16], from: usize, size: usize, barrier: usize) -> Option<(usize, usize)> {
 	let mut j = from;
 	while j < text.len() {
@@ -133,7 +143,8 @@ fn inline_dollar_close(text: &[u16], from: usize, size: usize, barrier: usize) -
 		if text[j] == DOLLAR && !escaped(text, j) {
 			let n = run_length(text, j, DOLLAR);
 			if n == size {
-				return Some((j, j + n));
+				let at = |i: usize| text.get(i).and_then(|&u| char::from_u32(u.into()));
+				return (size > 1 || !is_price(at(from), at(j - 1), at(j + n))).then_some((j, j + n));
 			}
 			j += n;
 		} else {
@@ -238,6 +249,17 @@ mod tests {
 		assert_eq!(spans(r"a \$x$ b"), [r"p:a \$x$ b"]);
 		// Math opened first takes the backtick in.
 		assert_eq!(spans("$a `$` b$"), ["m:$a `$", "p:` b$"]);
+	}
+
+	#[test]
+	fn two_prices_are_prose_and_formulas_stay_math() {
+		for prose in ["A coffee costs $4 and a muffin costs $3.", "$5-$10", "$4, then $3 and $2", "A coffee costs $4 and a muffin costs $"] {
+			assert_eq!(spans(prose), [format!("p:{prose}")]);
+		}
+		assert_eq!(spans("It costs $5 and $x$ more"), ["p:It costs $5 and ", "m:$x$", "p: more"]);
+		for math in ["$2x$", "$5$", "$2x = 4 $.", "$ x $", "$2x$, so", "$\\sim$30"] {
+			assert_eq!(spans(math)[0].chars().next(), Some('m'), "{math}");
+		}
 	}
 
 	#[test]

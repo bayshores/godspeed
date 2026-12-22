@@ -11,7 +11,7 @@ use gs_base::{clock, ids};
 use gs_json::json;
 
 use super::lesson_fixture::{CHAT_ID, arrival_record};
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, tab_to, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, popup, reg, teacher_sheet};
@@ -137,6 +137,27 @@ fn assert_clean_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle, fram
 }
 
 #[test]
+fn words_typed_beside_a_pick_are_sent_with_it() {
+	let question = build_pending_question(
+		"call_ask_1",
+		None,
+		"ask_user_question",
+		&json!({ "question": "When do you study?", "options": [{ "label": "Mornings", "value": "am" }, { "label": "Evenings", "value": "pm" }] }),
+	);
+	let (mut cx, _window, frame) = open_lesson_with_question(WIDTHS[0].0, question, None);
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| {
+			page.pick(0, cx);
+			page.set_written_text("only on weekdays".into());
+			page.submit_answer(cx);
+			assert!(matches!(&page.waits, Waits::Asking(asking) if matches!(asking.sent, Some((Answer::Picked(0), _)))), "the pick is sent");
+			assert_eq!(page.written_text(cx), "", "the typed words left with the pick");
+		});
+	});
+}
+
+#[test]
 pub(super) fn question_screens_pass_layout_at_the_four_widths() {
 	// 1. Multi-choice question layout across all 4 widths + screenshot at 1500.
 	for (width, class) in WIDTHS {
@@ -225,6 +246,33 @@ fn a_choice_key_picks_nothing_under_the_teachers_sheet() {
 	assert!(picked.is_empty(), "\"1\" picked {picked:?} in the lesson behind the teacher's sheet");
 }
 
+/// "1" picks no choice in the lesson behind the Space color and Sync files dialogs.
+#[test]
+fn a_choice_key_picks_nothing_behind_the_color_and_sync_dialogs() {
+	for dialog in ["Space color", "Sync files"] {
+		let (mut cx, window, frame) = open_lesson_with_question(1500., multi_choice_question(), None);
+		cx.update_window(window, |_, window, cx| {
+			frame.update(cx, |frame, cx| {
+				frame.take_keys(window, cx);
+				if dialog == "Sync files" {
+					frame.show_sync_dialog(window, cx);
+				} else {
+					frame.open_space_color("spc_prob".into(), window, cx);
+				}
+			});
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| window.press("1", cx)).unwrap();
+		settle(&mut cx, window);
+		let picked = cx.update(|cx| match &frame.read(cx).lesson().read(cx).waits {
+			Waits::Asking(asking) => asking.picked_all.clone(),
+			_ => Vec::new(),
+		});
+		assert!(picked.is_empty(), "\"1\" picked {picked:?} in the lesson behind {dialog}");
+	}
+}
+
 #[test]
 fn multi_choice_keyboard_walk_and_thinking_toggle_work_in_lesson() {
 	let (mut cx, window, frame) = open_lesson_with_question(1500., multi_choice_question(), None);
@@ -257,6 +305,21 @@ fn multi_choice_keyboard_walk_and_thinking_toggle_work_in_lesson() {
 	assert!(!cx.update(|cx| frame.read(cx).lesson().read(cx).show_thinking));
 	cx.update_window(window, |_, window, cx| window.press("cmd-t", cx)).unwrap();
 	assert!(cx.update(|cx| frame.read(cx).lesson().read(cx).show_thinking));
+}
+
+#[test]
+fn space_after_an_arrow_picks_only_the_walked_choice_of_a_pick_all_question() {
+	let (mut cx, window, frame) = open_lesson_with_question(1500., multi_choice_question(), None);
+	tab_to(&mut cx, window, &ctl("lesson", "choice-0"));
+	for key in ["down", "space"] {
+		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(&mut cx, window);
+	}
+	let picked = cx.update(|cx| match &frame.read(cx).lesson().read(cx).waits {
+		Waits::Asking(asking) => asking.picked_all.clone(),
+		_ => Vec::new(),
+	});
+	assert_eq!(picked, [1], "Space did not pick the one choice the arrow walked to");
 }
 
 #[test]

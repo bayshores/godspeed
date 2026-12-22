@@ -55,7 +55,7 @@ fn snapshot_with_space(cx: &HeadlessAppContext) -> Snapshot {
 fn sample_plan() -> LessonPlan {
 	LessonPlan {
 		steps: vec![
-			PlanStep { id: "s1".into(), title: "Base rates".into(), jump: None, visited: false },
+			PlanStep { id: "s1".into(), title: "Base rates".into(), jump: None, visited: true },
 			PlanStep { id: "s2".into(), title: "False positives".into(), jump: None, visited: false },
 			PlanStep { id: "s3".into(), title: "Bayes' rule".into(), jump: None, visited: false },
 		],
@@ -102,6 +102,7 @@ fn sample_record_with_choice() -> LessonRecord {
 				tool_call_id: "q_prev_1".into(),
 				question: "Out of 10,000 people with 1% prevalence, how many have the condition?".into(),
 				is_choice: true,
+				is_code: false,
 				options: vec!["10".into(), "100".into(), "1,000".into()],
 				given_text: Some("100".into()),
 				dont_know: false,

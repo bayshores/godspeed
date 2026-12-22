@@ -21,6 +21,7 @@ use crate::derive::mock::{CodeFn, MockExample, ResultVerdict, SavedAnswer};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
+use crate::os::menus::CloseWindow;
 use crate::pages::Place;
 use crate::records::feed::Snapshot;
 use crate::records::feed::tests::{self as feed_tests, Scratch};
@@ -452,6 +453,126 @@ fn check_live_untimed_mock_starts_as_it_opens_and_ends_without_asking() {
 	click_and_settle(&mut cx, window, ctl("mock", "end-now"));
 	wait_until(&mut cx, window, "Grading state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Grading)));
 	assert!(!shown(&mut cx, reg("dialog:mock-end")), "ending with every question written asks nothing");
+}
+
+fn one_text_question() -> gs_json::Json {
+	json!([{ "id": "q1", "title": "Bayes' rule", "statement": "Compute $P(A \\mid B)$.", "kind": "text" }])
+}
+
+/// What the services hold as the answer to q1.
+fn saved_answer(app: &gs_services::App, space_id: &str, mock_id: &str) -> gs_json::Json {
+	app.stores.mocks.read_mock(space_id, mock_id).unwrap().unwrap()["answers"]["q1"].clone()
+}
+
+fn is_running(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> bool {
+	cx.update(|cx| frame.read(cx).mock().read(cx).is_running())
+}
+
+/// Words typed after the last timed save are kept when the app quits or its window closes.
+#[test]
+fn quitting_or_closing_the_window_saves_the_words_typed_last() {
+	for close in [false, true] {
+		let LiveMock { _scratch, app, space_id, mock_id, mut cx, window, frame } = open_live_mock(json!({ "questions": 1 }), one_text_question());
+		wait_until(&mut cx, window, "Running state", |cx| is_running(cx, &frame));
+		cx.update_window(window, |_, window, cx| {
+			let input = frame.read(cx).mock().read(cx).text_input.clone();
+			input.update(cx, |s, cx| s.set_value("By Bayes' rule.", window, cx));
+		})
+		.unwrap();
+		assert_eq!(saved_answer(&app, &space_id, &mock_id)["text"].as_str(), None, "the words were saved before the app closed");
+		if close {
+			cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx)).unwrap();
+			cx.run_until_parked();
+		} else {
+			cx.update(|cx| cx.shutdown());
+		}
+		assert_eq!(saved_answer(&app, &space_id, &mock_id)["text"].as_str(), Some("By Bayes' rule."), "the last words were lost (window closed: {close})");
+	}
+}
+
+/// A question's time is the time its page was open: leaving saves it with nothing typed, and the
+/// hours on another page are not added, on the way back or when the app quits from there.
+#[test]
+fn time_away_from_a_mock_is_not_time_spent_on_its_question() {
+	const MINUTE: i64 = 60_000;
+	const AWAY: i64 = 180 * MINUTE;
+	let opened = gs_base::time::parse_date("2026-11-11T10:00:00.000Z").unwrap();
+	let _opened = clock::hold_on_this_thread(opened);
+	let LiveMock { _scratch, app, space_id, mock_id, mut cx, window, frame } = open_live_mock(json!({ "questions": 1 }), one_text_question());
+	wait_until(&mut cx, window, "Running state", |cx| is_running(cx, &frame));
+	let seconds = || saved_answer(&app, &space_id, &mock_id)["seconds"].as_f64();
+	let go = |cx: &mut HeadlessAppContext, place: Place| {
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+		settle(cx, window);
+	};
+
+	let _left = clock::hold_on_this_thread(opened + MINUTE);
+	go(&mut cx, Place::Settings);
+	wait_until(&mut cx, window, "the first minute to be saved", |_| seconds() == Some(60.));
+
+	let _back = clock::hold_on_this_thread(opened + MINUTE + AWAY);
+	go(&mut cx, Place::Mock { space: space_id.clone().into(), mock: mock_id.clone().into() });
+	let _left_again = clock::hold_on_this_thread(opened + 2 * MINUTE + AWAY);
+	go(&mut cx, Place::Settings);
+	wait_until(&mut cx, window, "the second minute to be saved", |_| seconds().is_some_and(|saved| saved > 60.));
+	assert_eq!(seconds(), Some(120.), "the time on another page was counted");
+
+	let _quit = clock::hold_on_this_thread(opened + 2 * MINUTE + 2 * AWAY);
+	cx.update(|cx| cx.shutdown());
+	assert_eq!(seconds(), Some(120.), "the time on another page was counted at the quit");
+}
+
+/// The time a timed mock's start page was open before Start is not time spent on its first question.
+#[test]
+fn time_on_the_start_page_is_not_time_spent_on_the_first_question() {
+	const WAITED: i64 = 20 * 60_000;
+	let opened = gs_base::time::parse_date("2026-11-11T10:00:00.000Z").unwrap();
+	let _opened = clock::hold_on_this_thread(opened);
+	let LiveMock { _scratch, app, space_id, mock_id, mut cx, window, frame } = open_live_mock(json!({ "questions": 1, "minutes": 30 }), one_text_question());
+	wait_until(&mut cx, window, "Ready state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Ready)));
+
+	let _started = clock::hold_on_this_thread(opened + WAITED);
+	let page = cx.update(|cx| frame.read(cx).mock().clone());
+	cx.update(|cx| page.update(cx, |page, cx| page.start_mock(cx)));
+	wait_until(&mut cx, window, "Running state", |cx| is_running(cx, &frame) && cx.update(|cx| !page.read(cx).action_busy));
+
+	let _left = clock::hold_on_this_thread(opened + WAITED + 5_000);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+	let seconds = || saved_answer(&app, &space_id, &mock_id)["seconds"].as_f64();
+	wait_until(&mut cx, window, "the time to be saved", |_| seconds().is_some_and(|saved| saved > 0.));
+	assert_eq!(seconds(), Some(5.), "the wait on the start page was counted");
+}
+
+/// A removed mock is no place to go back to, removed from its own page or from its deadline's.
+#[test]
+fn back_never_opens_a_removed_mock() {
+	for from_deadline in [false, true] {
+		let LiveMock { _scratch, app: _app, space_id, mock_id, mut cx, window, frame } = open_live_mock(json!({ "questions": 1 }), one_text_question());
+		wait_until(&mut cx, window, "Running state", |cx| is_running(cx, &frame));
+		let mock = Place::Mock { space: space_id.into(), mock: mock_id.clone().into() };
+		let deadline = Place::Deadline(cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().and_then(|view| view.deadline_id.clone())).unwrap());
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+		settle(&mut cx, window);
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(mock, cx)));
+		settle(&mut cx, window);
+		wait_until(&mut cx, window, "the mock again", |cx| is_running(cx, &frame));
+
+		let mocks_listed = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).deadline_detail().read(cx).detail().map(|detail| detail.mocks.len()));
+		if from_deadline {
+			cx.update(|cx| frame.update(cx, |frame, cx| frame.go(deadline.clone(), cx)));
+			wait_until(&mut cx, window, "the deadline's mock", |cx| mocks_listed(cx) == Some(1));
+			let page = cx.update(|cx| frame.read(cx).deadline_detail().clone());
+			cx.update(|cx| page.update(cx, |page, cx| page.confirm_remove_mock(mock_id.into(), cx)));
+		} else {
+			let page = cx.update(|cx| frame.read(cx).mock().clone());
+			cx.update(|cx| page.update(cx, |page, cx| page.remove_mock(cx)));
+		}
+		wait_until(&mut cx, window, "the deadline without the mock", |cx| mocks_listed(cx) == Some(0));
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), deadline);
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.back(cx)));
+		settle(&mut cx, window);
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Settings, "Back did not skip the removed mock (removed from its deadline: {from_deadline})");
+	}
 }
 
 fn capture_review_screenshots() {

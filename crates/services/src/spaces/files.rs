@@ -107,6 +107,15 @@ pub(super) fn patch_file(app: &Arc<App>, space_id: &str, file_id: &str, patch: P
 	file_in(&next, file_id).cloned()
 }
 
+/// Said when a change to a file could not be saved.
+pub(super) const LIST_NOT_SAVED: &str = "Could not save the file list.";
+
+/// `patch_file` for a change the learner or the teacher asked for: one that was not saved is an
+/// error, never told as done.
+fn save_file_change(app: &Arc<App>, space_id: &str, file_id: &str, patch: Patch) -> SpaceOutcome<Json> {
+	patch_file(app, space_id, file_id, patch).map_or_else(|| fail("save_failed", LIST_NOT_SAVED), Ok)
+}
+
 /// Why a file can't be copied into a space; None when it can.
 pub(crate) fn copied_file_problem(name: &str, bytes: &[u8]) -> Option<String> {
 	let clean = safe_name(name);
@@ -190,7 +199,8 @@ fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Opti
 	let Ok(dir) = app.stores.spaces.files_dir(space_id) else { return no_space() };
 	let abs = dir.join(&id).join(&clean);
 	if let Err(err) = fsx::write_atomic(&abs, bytes, None) {
-		return Err(super::SpaceFailure::thrown(fsx::node_error_message(&err, "open", &abs)));
+		eprintln!("[spaces] {}", fsx::node_error_message(&err, "open", &abs));
+		return Err(super::SpaceFailure::thrown(format!("Couldn't save {clean}. {}", fsx::plain_reason(&err))));
 	}
 	let file = Json::Obj(copied_entry(&id, &clean, kind, written));
 	let added = file.clone();
@@ -208,7 +218,7 @@ fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Opti
 		if let Err(err) = std::fs::remove_dir_all(dir.join(&id)) {
 			eprintln!("[spaces] could not remove unsaved copy {}: {err}", dir.join(&id).display());
 		}
-		return fail("save_failed", "Could not save the file list.");
+		return fail("save_failed", LIST_NOT_SAVED);
 	}
 	enqueue_file(app, space_id, &id);
 	Ok(file)
@@ -287,7 +297,7 @@ pub(crate) fn set_file_kind(app: &Arc<App>, space_id: &str, file_id: &str, kind:
 	};
 	let chosen = [("kindChosen", Some(Json::from(true))), ("sortedAsInfo", None)];
 	if FileKind::of(&file) == Some(kind) {
-		return Ok(patch_file(app, space_id, file_id, &chosen).unwrap_or(file));
+		return save_file_change(app, space_id, file_id, &chosen);
 	}
 	let patch = [
 		chosen[0].clone(),
@@ -298,17 +308,18 @@ pub(crate) fn set_file_kind(app: &Arc<App>, space_id: &str, file_id: &str, kind:
 		("transcriptId", None),
 		("error", None),
 	];
-	let patched = patch_file(app, space_id, file_id, &patch);
+	let saved = save_file_change(app, space_id, file_id, &patch)?;
 	enqueue_file(app, space_id, file_id);
-	Ok(patched.unwrap_or(file))
+	Ok(saved)
 }
 
-/// Runs a failed (or any) file again.
+/// Reads a failed (or any) file again. Reading costs no tokens and a retry approves nothing more: a
+/// study file nobody approved waits for the learner before its facts are built.
 pub(crate) fn retry_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome<()> {
 	if app.stores.spaces.get_space(space_id).and_then(|r| file_in(&r, file_id).cloned()).is_none() {
 		return fail("not_found", "No such space file");
 	}
-	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("approvedForFacts", Some(true.into())), ("factsSkipped", None), ("contentFp", Some("".into())), ("error", None)]);
+	save_file_change(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("factsSkipped", None), ("contentFp", Some("".into())), ("error", None)])?;
 	enqueue_file(app, space_id, file_id);
 	Ok(())
 }
@@ -448,7 +459,7 @@ mod tests {
 	#[cfg(unix)]
 	#[test]
 	fn a_file_whose_list_save_fails_leaves_no_copy() {
-		use std::os::unix::fs::PermissionsExt;
+		use crate::app::test_support::set_writable;
 
 		let root = scratch_dir("add-save-fails");
 		let app = test_app(&root);
@@ -458,12 +469,47 @@ mod tests {
 		let files_dir = app.stores.spaces.files_dir(&id).unwrap();
 		std::fs::create_dir_all(&files_dir).unwrap();
 		// Read-only space dir: the copy lands in writable files/, then saving space.json fails.
-		std::fs::set_permissions(&space_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+		set_writable(&space_dir, false);
 		let result = add_copied_file(&app, &id, "week1.md", b"# Week 1\n");
-		std::fs::set_permissions(&space_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+		set_writable(&space_dir, true);
 		let failure = result.expect_err("a failed list save must fail the add");
 		assert_eq!(failure.code, "save_failed");
 		assert!(std::fs::read_dir(&files_dir).unwrap().next().is_none(), "the unsaved copy is removed");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_change_to_a_file_that_is_not_saved_is_an_error() {
+		use crate::app::test_support::set_writable;
+
+		let root = scratch_dir("change-save-fails");
+		let app = test_app(&root);
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = json!({ "id": "f1", "origin": "copied", "name": "Syllabus.pdf", "path": "f1/Syllabus.pdf", "kind": "study", "contentFp": "x", "status": "failed", "addedAt": "2030-01-01T00:00:00.000Z" });
+		app.stores.spaces.save_files(&id, vec![file], &[]).unwrap();
+		let space_dir = app.paths.spaces.join(&id);
+		set_writable(&space_dir, false);
+		let moved = set_file_kind(&app, &id, "f1", FileKind::Info).map(drop);
+		let kept = set_file_kind(&app, &id, "f1", FileKind::Study).map(drop);
+		let retried = retry_file(&app, &id, "f1");
+		set_writable(&space_dir, true);
+		for outcome in [moved, kept, retried] {
+			assert_eq!(outcome.unwrap_err().code, "save_failed");
+		}
+		assert!(app.spaces.queued.lock().is_empty(), "a file whose change was not saved is not read again");
+	}
+
+	#[tokio::test]
+	async fn a_retried_study_file_is_not_approved_for_facts_by_the_retry() {
+		let app = test_app(&scratch_dir("retry-approval"));
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = json!({ "id": "f1", "origin": "copied", "name": "week1.pdf", "path": "f1/week1.pdf", "kind": "study", "contentFp": "x", "status": "failed", "error": "Operation timed out", "addedAt": "2030-01-01T00:00:00.000Z" });
+		app.stores.spaces.save_files(&id, vec![file], &[]).unwrap();
+		retry_file(&app, &id, "f1").unwrap();
+		// The queue's task has not run yet: this test's thread has not awaited anything.
+		let saved = file_in(&app.stores.spaces.get_space(&id).unwrap(), "f1").unwrap().clone();
+		assert_eq!((saved["status"].as_str(), saved.get("error"), saved.get("approvedForFacts")), (Some("pending"), None, None), "{saved:?}");
+		assert!(app.spaces.queued.lock().contains(&format!("{id}:f1")), "the file is read again");
 	}
 
 	#[test]

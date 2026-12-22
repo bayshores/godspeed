@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_base::clock;
+use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::space::due_at;
 use gs_core::mocks::mock::MockState;
 use gs_core::spaces::deadline_requests::RequestKind;
@@ -22,6 +23,7 @@ use super::JsonExt as _;
 use super::files::{FileCoverage, SpaceFile, parse_progress_files, parse_space_file};
 use super::files_ops::stop_text;
 use super::progress::{DeadlineProgress, LessonRow, SpaceProgress};
+use crate::derive::deadline_keys::kind_takes_mocks;
 
 /// One problem row attached to a homework or project deadline.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -300,9 +302,20 @@ pub(crate) fn remove_deadline_now(app: &Arc<gs_services::App>, space_id: &str, d
 	remove_space_deadline(app, space_id, deadline_id).map_err(write_error)
 }
 
-/// Counts mocks tied to `deadline_id` for the Remove-deadline confirmation note.
-pub(crate) fn count_deadline_mocks(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str) -> usize {
-	list_mocks(app, space_id, Some(deadline_id)).map(|list| list.len()).unwrap_or(0)
+/// What the learner loses with a deadline, for the note under the question that asks to remove it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LostWithDeadline {
+	pub(crate) mocks: usize,
+	/// A homework lesson works on the deadline's problems. It stays, and can open none of them.
+	pub(crate) homework_lesson: bool,
+}
+
+/// Reads what goes with the deadline `deadline_id` of kind `kind`.
+pub(crate) fn lost_with_deadline(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, kind: &str) -> LostWithDeadline {
+	LostWithDeadline {
+		mocks: if kind_takes_mocks(kind) { list_mocks(app, space_id, Some(deadline_id)).map_or(0, |list| list.len()) } else { 0 },
+		homework_lesson: app.stores.chats.list_space_chats(space_id).iter().any(|chat| ChatKind::of(chat) == ChatKind::Homework && chat["deadlineId"].as_str() == Some(deadline_id)),
+	}
 }
 
 /// Asks the teacher to run a deadline request (`coverage`, `guide`, or `about`).
@@ -395,6 +408,12 @@ mod tests {
 		assert!(detail.about.as_ref().is_some_and(|a| a.text.contains("Two coding rounds")));
 		assert_eq!(detail.request.running, None);
 		assert!(detail.mocks.is_empty());
+
+		let lost = || lost_with_deadline(&app, &space_id, &added.id, &added.kind);
+		app.stores.chats.create_chat("Prepare", Some("study"), Some(&space_id), Some(added.id.as_ref()), &[]).unwrap();
+		assert_eq!(lost(), LostWithDeadline::default(), "only a homework lesson works on the deadline's problems");
+		app.stores.chats.create_chat("Work on it", Some("homework"), Some(&space_id), Some(added.id.as_ref()), &[]).unwrap();
+		assert_eq!(lost(), LostWithDeadline { mocks: 0, homework_lesson: true });
 
 		let removed_mocks = remove_deadline_now(&app, &space_id, &added.id).unwrap();
 		assert_eq!(removed_mocks, 0);

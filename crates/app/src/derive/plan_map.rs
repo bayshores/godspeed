@@ -305,7 +305,14 @@ fn layout_nodes(
 	let mut links_out = Vec::new();
 	for (from, to) in routed {
 		let Some(edge) = g.edge(&from.to_string(), &to.to_string(), None) else { continue };
-		let route: Vec<P> = edge.points.iter().map(|p| (p.x as f32, p.y as f32)).collect();
+		let mut route: Vec<P> = edge.points.iter().map(|p| (p.x as f32, p.y as f32)).collect();
+		// Dagre ends a link where it crosses the box's outline on the way to its center, which can be
+		// at a corner. One that comes from the left ends at the middle of the left side instead.
+		if let (RankDir::LR, Some(b), [.., prev, last]) = (dir, &boxes[to], route.as_mut_slice())
+			&& prev.0 < b.x
+		{
+			*last = (b.x, b.y + b.h / 2.);
+		}
 		let Some((path, end, toward)) = link_path(&route, boxes[to].as_ref(), arrow) else { continue };
 		links_out.push(LinkLine { from, to, path, end, toward });
 	}
@@ -516,6 +523,19 @@ mod tests {
 		}
 		assert!(layout.width >= boxes.iter().map(|b| b.x + b.w).fold(0., f32::max) - layout.origin.0);
 		assert_eq!(plan_layout(&[], &[], m, est_measure(8.5)).unwrap(), PlanLayout::default());
+	}
+
+	#[test]
+	fn links_into_one_step_end_at_the_middle_of_its_left_side() {
+		let links = [(0, 1), (0, 2), (1, 3), (2, 3)];
+		let full = plan_layout(&["Counting", "Conditional probability", "Independence", "Bayes rule"], &links, sample_metrics(), est_measure(8.5)).unwrap();
+		let compact = compact_plan_layout(4, &links, CompactMetrics::for_scale(15., 4, RankDir::LR), RankDir::LR).unwrap();
+		for layout in [full, compact] {
+			for link in &layout.links {
+				let target = layout.boxes[link.to].as_ref().unwrap();
+				assert!(link.end.0 < target.x && (link.end.1 - target.y - target.h / 2.).abs() < 2., "the link {}->{} ends at {:?}, off the middle of the side of {target:?}", link.from, link.to, link.end);
+			}
+		}
 	}
 
 	#[test]

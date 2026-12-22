@@ -13,7 +13,7 @@ use crate::derive::follow::{
 	open_waits, page_name, safe_page, same_place, slip_view,
 };
 use crate::kit::{popup, search, teacher_sheet};
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::pages::activity::FollowSlipModel;
 use crate::route;
 
@@ -69,15 +69,23 @@ impl Frame {
 			|| popup::is_shown(search::SHEET, cx)
 			|| self.ask.is_some()
 			|| self.space_dialog.is_some()
+			|| self.space_color.is_some()
+			|| self.sync_dialog_open()
 			|| self.whats_new.is_some()
 			|| self.first_run.onboarding.is_some()
 			|| self.first_run.restart_ask.is_some()
-			|| self.progress.read(cx).has_open_modal()
-			|| self.lesson.read(cx).panels.dialog.is_some()
+			|| self.progress_dialog_drawn(cx)
+			|| (self.in_lesson() && self.lesson.read(cx).panels.dialog.is_some())
 			|| self.file_tools.read(cx).trash.is_some()
 			|| self.mock.read(cx).confirm_end.is_some()
 			|| self.deadline_detail.read(cx).dialog.is_some()
 			|| self.graph.read(cx).all_facts.is_some()
+	}
+
+	/// A space's own dialog, or a picture made large, is on the screen: over the space's page or
+	/// beside a chat. On another page it is not drawn, so it takes no keys there.
+	pub(super) fn progress_dialog_drawn(&self, cx: &gpui_kit::App) -> bool {
+		matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. } | Place::SavedLesson(_)) && self.progress.read(cx).has_open_modal()
 	}
 
 	pub(super) fn has_open_modal(&self, cx: &gpui_kit::App) -> bool {

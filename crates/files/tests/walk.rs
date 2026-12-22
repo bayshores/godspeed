@@ -3,13 +3,14 @@
 mod support;
 
 use std::fs;
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use gs_files::text::TextChecks;
 use gs_files::walk::{Skip, walk_linked_folder, walk_markdown};
 use support::{TempDir, write};
 
-fn set_modified(file: &std::path::Path, time: SystemTime) {
+fn set_modified(file: &Path, time: SystemTime) {
 	fs::File::options().write(true).open(file).unwrap().set_modified(time).unwrap();
 }
 
@@ -96,10 +97,23 @@ fn a_markdown_walk_lists_only_md_files_up_to_the_cap_and_passes_over_hidden_fold
 	fs::create_dir(dir.path().join(".obsidian")).unwrap();
 	write(dir.path().join(".obsidian/Hidden.md"), "no");
 	write(dir.path().join("Other/data.txt"), "no");
-	let all = walk_markdown(dir.path(), 100).unwrap();
+	let all = walk_markdown(dir.path(), Path::new("/home"), 100).unwrap();
 	assert_eq!(all.files, ["CSE 21/Extra.md", "CSE 21/Mine.md", "CSE 21/Sorting.md", "Other/Loose.md", "Other/Written.md", "Top.md"]);
 	assert!(!all.capped);
-	let some = walk_markdown(dir.path(), 4).unwrap();
+	let some = walk_markdown(dir.path(), Path::new("/home"), 4).unwrap();
 	assert_eq!(some.files.len(), 4);
 	assert!(some.capped);
+}
+
+#[test]
+fn a_markdown_walk_reads_a_library_folder_except_the_home_folders_own() {
+	let dir = TempDir::new();
+	for folder in ["Library", "Notes/Library", "node_modules"] {
+		fs::create_dir_all(dir.path().join(folder)).unwrap();
+		write(dir.path().join(folder).join("a.md"), "a");
+	}
+	let files = |home: &Path| walk_markdown(dir.path(), home, 100).unwrap().files;
+	assert_eq!(files(Path::new("/home")), ["Library/a.md", "Notes/Library/a.md"]);
+	assert_eq!(files(dir.path()), ["Notes/Library/a.md"], "the learner picked the home folder");
+	assert!(walk_linked_folder(dir.path(), &TextChecks::default(), &Skip::default()).unwrap().files.is_empty());
 }

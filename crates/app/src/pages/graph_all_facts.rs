@@ -145,24 +145,15 @@ impl GraphPage {
 		let Some(ask) = self.delete_ask.as_mut().filter(|ask| !ask.busy) else { return };
 		// Each fact is deleted in the space it was in when asked; All spaces mixes them.
 		let homes: Vec<(String, Option<String>)> = ask.nodes.iter().map(|fact| (fact.id.clone(), fact.space.clone())).collect();
+		ask.busy = true;
+		ask.error = None;
+		cx.notify();
 		let Some(app) = self.app.clone() else {
 			self.delete_in_fixture(homes.into_iter().map(|(id, _)| id).collect(), cx);
 			return;
 		};
-		ask.busy = true;
-		ask.error = None;
-		cx.notify();
-		let scope = self.scope.clone();
-		self._delete = bridge::read(
-			cx,
-			"delete-graph-nodes",
-			move || delete_graph_nodes(&app, &homes),
-			move |page, result, cx| {
-				if page.scope == scope {
-					page.finish_delete(result, cx);
-				}
-			},
-		);
+		// Detached, so its answer lands even once the learner is on another page or in another space.
+		bridge::read(cx, "delete-graph-nodes", move || delete_graph_nodes(&app, &homes), Self::finish_delete).detach();
 	}
 
 	/// The headless tests have no services: the delete is applied to the fixture in memory.
@@ -195,7 +186,8 @@ impl GraphPage {
 	}
 
 	/// A delete's answer: what went leaves the question, so a second try sends only what is left,
-	/// and a stop partway says how many went and how many are left.
+	/// and a stop partway says how many went and how many are left. Leaving the Graph drops the
+	/// question, so an error then is a notice, and a question asked since is left alone.
 	pub(crate) fn finish_delete(&mut self, result: Result<DeleteNodesOutcome, String>, cx: &mut Context<Self>) {
 		let (went, error) = match result {
 			Ok(outcome) => (outcome.deleted, outcome.error),
@@ -206,14 +198,18 @@ impl GraphPage {
 			self.reload(cx);
 		}
 		let Some(why) = error else {
-			self.delete_ask = None;
+			if self.delete_ask.as_ref().is_some_and(|ask| ask.busy) {
+				self.delete_ask = None;
+			}
 			cx.notify();
 			return;
 		};
-		if let Some(ask) = &mut self.delete_ask {
+		if let Some(ask) = self.delete_ask.as_mut().filter(|ask| ask.busy) {
 			ask.nodes.retain(|fact| !went.contains(&fact.id));
 			ask.busy = false;
 			ask.error = Some(if went.is_empty() { why } else { delete_stopped(went.len(), ask.nodes.len(), &why) }.into());
+		} else {
+			self.say_error(format!("Couldn't finish deleting from the Graph. {why}"), cx);
 		}
 		cx.notify();
 	}

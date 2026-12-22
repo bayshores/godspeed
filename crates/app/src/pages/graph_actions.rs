@@ -12,13 +12,14 @@ use crate::bridge;
 use crate::derive::graph::zoomed;
 use crate::derive::space_sky::Teach;
 use crate::kit::files_in::{self, PickOptions};
+use crate::kit::notice::NoticeSpec;
 use crate::pages::Place;
 use crate::reading::TeacherText;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::Read;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::graph::GraphData;
-use crate::records::graph::{import_notes_files, resolve_fact_file, show_file_on_disk};
+use crate::records::graph::{NotesImportResult, import_notes_files, resolve_fact_file, show_file_on_disk};
 
 impl GraphPage {
 	/// Opens or focuses the foot's Find field (`⌘F` or clicking Find).
@@ -163,7 +164,7 @@ impl GraphPage {
 						let word = if count == 1 { "file" } else { "files" };
 						let msg: SharedString = format!("Building facts for {count} {word}.").into();
 						if let Some(frame) = page.frame.upgrade() {
-							let notice = crate::kit::notice::NoticeSpec { space_color: None, words: msg, error: false, undo: None };
+							let notice = NoticeSpec { space_color: None, words: msg, error: false, undo: None };
 							cx.defer(move |cx| _ = frame.update(cx, |f, cx| f.notify_notice(notice, cx)));
 						}
 						page.reload(cx);
@@ -223,38 +224,40 @@ impl GraphPage {
 
 	/// Runs notes import on `paths` for the No-space graph.
 	pub(crate) fn import_notes_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-		if paths.is_empty() || self.importing || self.scope.is_some() {
+		if paths.is_empty() || self.importing {
 			return;
 		}
 		let Some(app) = self.app.clone() else { return };
 		self.importing = true;
 		self.import_errors.clear();
 		cx.notify();
-		let scope = self.scope.clone();
-		self._import = bridge::run(
-			cx,
-			"import-notes",
-			async move { import_notes_files(app, paths).await },
-			move |page, result, cx| {
-				if page.scope != scope {
-					return;
-				}
-				page.importing = false;
-				match result {
-					Ok(outcomes) => {
-						page.import_errors = outcomes
-							.into_iter()
-							.filter_map(|r| r.error.map(|e| SharedString::from(format!("{}: {e}", r.file_name))))
-							.collect();
-						page.reload(cx);
-					}
-					Err(why) => {
-						page.import_errors = vec![SharedString::from(why)];
-					}
-				}
-				cx.notify();
-			},
-		);
+		self._import = bridge::run(cx, "import-notes", async move { import_notes_files(app, paths).await }, Self::finish_import);
+	}
+
+	/// An import's answer. The learner may have left Unsorted's Graph, whose lines name the files
+	/// that failed, so away from it they are named in a notice.
+	pub(crate) fn finish_import(&mut self, result: Result<Vec<NotesImportResult>, String>, cx: &mut Context<Self>) {
+		self.importing = false;
+		let failed: Vec<String> = match result {
+			Ok(outcomes) => outcomes.into_iter().filter_map(|file| file.error.map(|why| format!("{}: {why}", file.file_name))).collect(),
+			Err(why) => vec![why],
+		};
+		if self.active && self.scope.is_none() {
+			self.import_errors = failed.into_iter().map(SharedString::from).collect();
+		} else if !failed.is_empty() {
+			self.say_error(format!("Couldn't add notes to the Graph. {}", failed.join(" ")), cx);
+		}
+		self.reload(cx);
+		cx.notify();
+	}
+
+	/// Says in a notice what failed once the place that would show it is gone.
+	pub(super) fn say_error(&self, words: String, cx: &mut Context<Self>) {
+		eprintln!("[graph] {words}");
+		let notice = NoticeSpec { space_color: None, words: words.into(), error: true, undo: None };
+		if let Err(gone) = self.frame.update(cx, |frame, cx| frame.notify_notice(notice, cx)) {
+			eprintln!("[graph] no window to say so in: {gone}");
+		}
 	}
 
 	/// Returns or creates a cached `TeacherText` entity for rendering a fact's statement with math.

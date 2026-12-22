@@ -200,6 +200,12 @@ impl ChatStore {
 		.map(drop)
 	}
 
+	/// Saves the message list with an answer the learner gave outside the lesson. That is not work
+	/// in it, so `updatedAt` stays put.
+	pub fn save_messages_quietly(&self, id: &str, messages: &[Json]) -> Result<(), String> {
+		self.update(id, |record| set_field(record, "messages", messages.to_vec())).map(drop)
+	}
+
 	/// Saves the session plan tree. Like a rename it is not conversation activity, so the
 	/// sidebar order stays put.
 	pub fn save_tree(&self, id: &str, tree: &Json) -> Result<(), String> {
@@ -260,33 +266,25 @@ impl ChatStore {
 		Ok(record)
 	}
 
-	/// Deletes the record and its folder. False when the id is unknown. The lesson's graph traces
-	/// and jobs are the route's job.
-	pub fn delete_chat(&self, id: &str) -> bool {
+	/// Deletes the record, then its folder. False when the id is unknown. On an error the record and
+	/// its folder are whole. The lesson's graph traces and jobs are the route's job.
+	pub fn delete_chat(&self, id: &str) -> Result<bool, String> {
 		let _guard = self.locks.lock(LockKey::Chat(id));
 		if is_old_talk(id) {
-			return false;
+			return Ok(false);
 		}
-		let (Ok(file), Ok(dir)) = (self.chat_file(id), self.chat_dir(id)) else { return false };
-		let removed = self.summaries.invalidate_after(id, || {
-			if std::fs::remove_file(&file).is_err() {
-				return false;
-			}
-			fsx::remove_leftover_temps(&file);
-			// Like rmSync(dir, { recursive, force }): a missing folder is fine, and a file or link
-			// in its place goes too.
-			match std::fs::symlink_metadata(&dir) {
-				Err(err) => err.kind() == std::io::ErrorKind::NotFound,
-				Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&dir).is_ok(),
-				Ok(_) => std::fs::remove_file(&dir).is_ok(),
-			}
-		});
-		if !removed {
-			return false;
+		let (Ok(file), Ok(dir)) = (self.chat_file(id), self.chat_dir(id)) else { return Ok(false) };
+		match self.summaries.invalidate_after(id, || std::fs::remove_file(&file)) {
+			Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+			Err(err) => return Err(fsx::node_error_message(&err, "unlink", &file)),
+			Ok(()) => {}
 		}
+		// The chat is gone with its record, so what can't be removed now is only a leftover.
+		fsx::remove_leftover_temps(&file);
+		fsx::remove_leftover(&dir);
 		// Announced only for a real removal.
 		self.events.emit(EventKind::ChatsChanged, json!({}));
-		true
+		Ok(true)
 	}
 
 	/// The lesson's folder for files the learner sent, made when missing: its agent session may read

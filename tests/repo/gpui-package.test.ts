@@ -93,7 +93,14 @@ describe("standalone GPUI packaging templates and naming", () => {
 		assert.ok(nsi.includes('WriteUninstaller "$INSTDIR\\uninstall.exe"'));
 		assert.ok(nsi.includes('CreateShortCut "$SMPROGRAMS\\godspeed.lnk" "$INSTDIR\\godspeed.exe"'));
 		assert.ok(nsi.includes('CreateShortCut "$DESKTOP\\godspeed.lnk" "$INSTDIR\\godspeed.exe"'));
-		assert.ok(!nsi.includes(BUNDLE_ID), "no uninstall entry under the bundle id beside Tauri's");
+		assert.ok(!nsi.includes(`Uninstall\\${BUNDLE_ID}`), "no uninstall entry under the bundle id beside Tauri's");
+
+		// Windows shows no reminder from an app id it does not know, so an update registers it too.
+		const appId = 'HKCU "Software\\Classes\\AppUserModelId\\com.bayshores.godspeed"';
+		for (const value of ['"DisplayName" "godspeed"', '"IconUri" "$INSTDIR\\icon.ico"']) {
+			const at = nsi.indexOf(`WriteRegStr ${appId} ${value}`);
+			assert.ok(at > 0 && at < nsi.indexOf('StrCmp $IsUpdate "1" shortcuts_done'), value);
+		}
 
 		// An update keeps shortcuts and skips WebView2; the Tauri leftovers go only from a Tauri folder.
 		assert.ok(nsi.indexOf('StrCmp $IsUpdate "1" shortcuts_done') < nsi.indexOf("CreateShortCut"));
@@ -116,6 +123,7 @@ describe("standalone GPUI packaging templates and naming", () => {
 		assert.ok(uninstall.includes('RMDir /r "$INSTDIR\\models"'));
 		assert.ok(uninstall.includes('RMDir "$INSTDIR"'));
 		assert.ok(!uninstall.includes('RMDir /r "$INSTDIR"'));
+		assert.ok(uninstall.includes(`DeleteRegKey ${appId}`));
 	});
 
 	it("lets no packager write its own files into the downloads folder", () => {

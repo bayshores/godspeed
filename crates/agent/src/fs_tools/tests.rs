@@ -333,6 +333,20 @@ async fn read_refuses_binaries() {
 }
 
 #[tokio::test]
+async fn read_and_grep_take_utf16_text() {
+	let dir = TempDir::new("read-utf16");
+	let notes: Vec<u8> = [0xff, 0xfe].into_iter().chain("Heaps\r\nA heap is a tree.".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+	dir.put("notes.txt", notes);
+	let read = ok(&read_tool(None, test_protected()), json!({ "path": dir.text("notes.txt") })).await;
+	assert!(read.contains("A heap is a tree."), "{read}");
+	let grep = grep_tool(None, test_protected());
+	for path in [dir.text("notes.txt"), dir.path().to_str().unwrap().to_owned()] {
+		let found = ok(&grep, json!({ "pattern": "a tree", "path": path })).await;
+		assert!(found.contains("A heap is a tree."), "{found}");
+	}
+}
+
+#[tokio::test]
 async fn read_words_failures_like_node() {
 	let dir = TempDir::new("read-fail");
 	dir.put("sub/x.txt", "x");

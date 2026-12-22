@@ -17,7 +17,7 @@ use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::pages::lesson::{LessonPage, Waits, Work};
 use crate::pages::lesson_next::NextKey;
-use crate::pages::lesson_turns::Failed;
+use crate::pages::lesson_state::Failed;
 
 pub(super) const LESSON_ARMS: usize = 16;
 

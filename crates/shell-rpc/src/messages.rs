@@ -14,9 +14,10 @@ pub enum ToShell {
 	/// Show a system notification (a deadline reminder) unless the window has the focus.
 	/// Answers whether the notification went to the system.
 	Notify { title: String, body: String, reply: oneshot::Sender<bool> },
-	/// The agent opened a page: bring the window forward, and send a window made again (or still
-	/// loading) to `page`, an app path with its `?space=`.
-	ShowWindow { page: String },
+	/// Bring the window forward for `page`, an app path with its `?space=`. A window opened for this
+	/// goes there. One that was open goes there only when `learner_asked`: a page the agent opened
+	/// reaches it as an activity entry, which never leaves unsent words.
+	ShowWindow { page: String, learner_asked: bool },
 	/// The menu bar item (Mac): the time left to the nearest deadline beside the logo, or the logo
 	/// alone, and a menu row for each coming deadline.
 	MenuBarCountdown { title: Option<String>, rows: Vec<CountdownRow> },

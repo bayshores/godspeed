@@ -2,7 +2,7 @@
 //! note the learner already wrote. The learner's own files are only ever read, except that a
 //! note handed over with `godspeed: keep` gets its keys and mistake lines.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 
@@ -19,9 +19,11 @@ use gs_core::vault::note_tool::{LINKS_MAX, MISTAKE_KIND_MAX, MISTAKE_TEXT_MAX, R
 use gs_core::vault::sections::{Kind, Sections};
 use gs_json::{Json, json};
 
+use super::record::{WAS_KEPT, mark_removed, space_folder, state_at};
 use super::source::source_for;
 use super::topic_data::{TopicFacts, space_topics};
-use super::{NO_VAULT, VaultError, notes_changed, reread, rescan, with_reader};
+use super::waiting::{joined, without_refs};
+use super::{NO_VAULT, VaultError, log, notes_changed, reread, rescan, with_reader};
 use crate::App;
 use crate::spaces::space_actions::{CLOSED_SPACE, MISSING_SPACE_ID, no_space_text};
 
@@ -112,6 +114,8 @@ struct Seen {
 	covered: Option<Covered>,
 	has_space_note: bool,
 	taken_files: HashSet<String>,
+	/// Where the note of each topic is, by topic id.
+	topic_paths: HashMap<String, String>,
 	link_names: HashSet<String>,
 }
 
@@ -159,9 +163,27 @@ enum Outcome {
 }
 
 /// Writes the note for `args` and answers `{status, name, path, confidence, next_review?, kept?}`.
-/// `status` is written, updated, linked or waiting.
+/// `status` is written, updated, linked or waiting. A request of the topic that still waits is
+/// written with this one.
 pub(crate) fn write_vault_note(app: &App, args: &Json) -> Result<Json, String> {
-	write_request(app, Request::parse(args)?, args)
+	let sent = Request::parse(args)?;
+	let pending = app.stores.vault_notes.read()["notes"][sent.topic_id.as_str()]["pending"].clone();
+	if pending.is_null() {
+		return write_request(app, sent, args);
+	}
+	let write_with = |waiting: &Json| {
+		let both = joined(waiting, args);
+		write_request(app, Request::parse(&both)?, &both)
+	};
+	write_with(&pending).or_else(|why| {
+		// Its links and source were not checked while the vault was away.
+		let bare = without_refs(&pending);
+		if bare == pending {
+			return Err(why);
+		}
+		log(&format!("waiting note for {} tried without its links and source", sent.topic_id), &why);
+		write_with(&bare)
+	})
 }
 
 fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, String> {
@@ -176,10 +198,12 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, String> {
 	let source = req.source.as_deref().map(|id| source_for(app, &space, Path::new(&vault), id)).transpose()?;
 	let space_name = space["name"].str_or_empty().to_owned();
 	let note_title = req.title.clone().unwrap_or_else(|| topic.name.clone());
+	let record = app.stores.vault_notes.read();
+	let recorded = record["notes"][topic.id.as_str()]["path"].as_str();
 
 	let seen = match rescan(app) {
 		Ok(_) => with_reader(app, |r| Seen {
-			found: r.path_of_topic(&topic.id).map(str::to_owned),
+			found: r.path_of_topic(&topic.id, recorded).map(str::to_owned),
 			covered: req.covered_by.as_deref().and_then(|p| r.note(p)).map(|n| match n.owner {
 				None => Covered::Learner,
 				Some(Owner::Keep) => Covered::Kept,
@@ -187,6 +211,7 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, String> {
 			}),
 			has_space_note: !r.paths_named(&space_name).is_empty(),
 			taken_files: r.file_names(),
+			topic_paths: r.topic_paths(),
 			link_names: r.names(),
 		}),
 		Err(err) => Err(err),
@@ -273,7 +298,7 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 	app.stores.vault_notes.update(|rec| {
 		let existing = rec["notes"][req.topic_id.as_str()].clone();
 		let state = NoteState::parse(existing["state"].str_or_empty()).unwrap_or(NoteState::Active);
-		if state == NoteState::Removed && !req.asked {
+		if state == NoteState::Removed && !req.asked && seen.found.is_none() {
 			return Ok(Outcome::Refused(REMOVED.to_owned()));
 		}
 		let recorded = existing["path"].as_str().map(str::to_owned);
@@ -297,29 +322,21 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 					return Ok(Outcome::Waits);
 				}
 				if vault.join(&gone).parent().is_some_and(Path::is_dir) {
-					rec.get_mut("notes")
-						.and_then(Json::as_obj_mut)
-						.and_then(|n| n.get_mut(&req.topic_id))
-						.ok_or("vault-notes.json lost the note.")?
-						.try_set("state", NoteState::Removed.as_str())?;
+					mark_removed(rec.get_mut("notes").and_then(|n| n.get_mut(&req.topic_id)).ok_or("vault-notes.json lost the note.")?)?;
 					return Ok(Outcome::Refused(REMOVED.to_owned()));
 				}
 			}
-			return create(rec, vault, req, &data, topic, seen.taken_files).map(Outcome::Done);
+			return create(rec, vault, req, &data, topic, seen).map(Outcome::Done);
 		};
 		let text = fsx::read_text(&vault.join(&rel)).map_err(|e| format!("The note {rel} could not be read: {e}"))?;
-		let last = written_of(&existing);
-		let doc_owner = Doc::parse(&text).owner();
-		let kept = state == NoteState::Kept || handed;
-		let merged = match doc_owner {
-			None => {
-				save_note(rec, req, &rel, NoteState::Yours, None, Some(&text));
-				return Ok(Outcome::Done(answer("linked", &rel, topic, &[])));
-			}
-			Some(Owner::Keep) | Some(Owner::Topic(_)) if kept => note_file::merge_handed_over(&text, &data, &last),
-			_ => note_file::merge(&text, &data, &last),
+		if Doc::parse(&text).owner().is_none() {
+			save_note(rec, req, &rel, NoteState::Yours, None, Some(&text));
+			return Ok(Outcome::Done(answer("linked", &rel, topic, &[])));
 		}
-		.ok_or("The note has no godspeed key.")?;
+		let text = text_to_change(vault, &rel)?;
+		let last = written_of(&existing);
+		let kept = handed || state_at(&existing, &rel, &text) == NoteState::Kept;
+		let merged = if kept { note_file::merge_handed_over(&text, &data, &last) } else { note_file::merge(&text, &data, &last) }.ok_or("The note has no godspeed key.")?;
 		let new_state = if kept { NoteState::Kept } else { NoteState::Active };
 		write_file(vault, &rel, &text, &merged)?;
 		save_note(rec, req, &rel, new_state, Some(&merged), Some(&merged.text));
@@ -329,12 +346,18 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 	})
 }
 
+/// The text of a note that is about to be written back. In any encoding but UTF-8 its accented
+/// letters would be lost for good, so such a note is refused.
+fn text_to_change(vault: &Path, rel: &str) -> Result<String, String> {
+	let bytes = std::fs::read(vault.join(rel)).map_err(|e| format!("The note {rel} could not be read: {e}"))?;
+	String::from_utf8(bytes).map_err(|_| format!("The note {rel} is not saved as UTF-8, so godspeed does not change it. The learner can save it as UTF-8 in their editor."))
+}
+
 /// A note handed over with `godspeed: keep` gets the topic's id in place of `keep`.
-fn hand_over(vault: &Path, rel: &str, topic_id: &str) -> Result<(), String> {
-	let file = vault.join(rel);
-	let mut doc = Doc::parse(&fsx::read_text(&file).map_err(|e| format!("The note {rel} could not be read: {e}"))?);
+pub(super) fn hand_over(vault: &Path, rel: &str, topic_id: &str) -> Result<(), String> {
+	let mut doc = Doc::parse(&text_to_change(vault, rel)?);
 	doc.set_block(OWNER_KEY, &scalar_block(OWNER_KEY, topic_id));
-	fsx::write_text_atomic(&file, &doc.render()).map_err(|e| io_failure(&e))
+	fsx::write_text_atomic(&vault.join(rel), &doc.render()).map_err(|e| io_failure(&e))
 }
 
 /// File names of the notes godspeed recorded, for `links` to the notes of the same lesson.
@@ -350,19 +373,31 @@ fn write_file(vault: &Path, rel: &str, before: &str, merged: &Merged) -> Result<
 	fsx::write_text_atomic(&vault.join(rel), &merged.text).map_err(|e| io_failure(&e))
 }
 
-fn create(rec: &mut Json, vault: &Path, req: &Request, data: &NoteData, topic: &TopicFacts, mut taken_files: HashSet<String>) -> Result<Json, String> {
-	let folder_known = rec["folders"][req.space_id.as_str()].as_str().map(str::to_owned);
+/// A name for a new file or folder in `dir` that nothing has. The disk is asked too, since it can
+/// hold the same name in another form of its accented letters.
+fn free_name(dir: &Path, name: &str, taken: &mut HashSet<String>) -> String {
+	loop {
+		let pick = unique_name(name, taken);
+		if std::fs::symlink_metadata(dir.join(&pick)).is_err() {
+			return pick;
+		}
+	}
+}
+
+fn create(rec: &mut Json, vault: &Path, req: &Request, data: &NoteData, topic: &TopicFacts, seen: Seen) -> Result<Json, String> {
+	let folder_known = space_folder(rec, vault, &seen.topic_paths, &req.space_id)?;
 	let folder = match &folder_known {
 		Some(folder) => folder.clone(),
 		None => {
 			let mut taken: HashSet<String> = rec["folders"].as_obj().into_iter().flatten().filter_map(|(_, v)| v.as_str().map(str::to_lowercase)).collect();
 			taken.extend(std::fs::read_dir(vault).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()));
-			unique_name(&safe_entry_name(&data.space), &mut taken)
+			free_name(vault, &safe_entry_name(&data.space), &mut taken)
 		}
 	};
 	// Include real filenames on disk so unindexed notes (past the index cap or unreadable) are never overwritten.
+	let mut taken_files = seen.taken_files;
 	taken_files.extend(std::fs::read_dir(vault.join(&folder)).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()));
-	let file = unique_name(&note_file::file_name(&data.title), &mut taken_files);
+	let file = free_name(&vault.join(&folder), &note_file::file_name(&data.title), &mut taken_files);
 	let rel = format!("{folder}/{file}");
 	let built = note_file::build(&topic.id, data);
 	std::fs::create_dir_all(vault.join(&folder)).map_err(|e| io_failure(&e))?;
@@ -393,6 +428,9 @@ fn save_note(rec: &mut Json, req: &Request, rel: &str, state: NoteState, merged:
 		fields.insert("spaceId", req.space_id.as_str());
 		fields.insert("path", rel);
 		fields.insert("state", state.as_str());
+		if state == NoteState::Kept {
+			fields.remove(WAS_KEPT);
+		}
 		if let Some(merged) = merged {
 			for (key, value) in written_fields(&merged.written) {
 				fields.insert(key, value);
@@ -500,6 +538,46 @@ mod tests {
 		let record = fx.app.stores.vault_notes.read();
 		assert!(record["notes"]["t1"]["pending"].is_null());
 		assert!(fx.read("CSE 21/Binary search.md").contains("Kept for later."));
+	}
+
+	#[test]
+	fn two_requests_for_a_missing_vault_are_both_in_the_note() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let aside = fx.vault.with_file_name("Notes-aside");
+		std::fs::rename(&fx.vault, &aside).unwrap();
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve the range." }))).unwrap();
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "mistakes": [{ "id": "m1", "kind": "Off by one", "text": "Counted n steps." }] }))).unwrap();
+		std::fs::rename(&aside, &fx.vault).unwrap();
+		// A write that comes before the minute check does not lose them either.
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "recall": "Why halve?" }))).unwrap();
+		let text = fx.read("CSE 21/Binary search.md");
+		assert!(text.contains("Halve the range.") && text.contains("Off by one") && text.contains("Why halve?"), "{text}");
+		assert!(fx.app.stores.vault_notes.read()["notes"]["t1"]["pending"].is_null());
+	}
+
+	#[test]
+	fn a_waiting_note_is_written_without_a_link_that_is_not_there() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let aside = fx.vault.with_file_name("Notes-aside");
+		std::fs::rename(&fx.vault, &aside).unwrap();
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve the range.", "links": ["Nope"] }))).unwrap();
+		assert_eq!(answer["status"].as_str(), Some("waiting"));
+		std::fs::rename(&aside, &fx.vault).unwrap();
+		super::super::minute_check(&fx.app);
+		let text = fx.read("CSE 21/Binary search.md");
+		assert!(text.contains("Halve the range.") && !text.contains("Nope"), "{text}");
+	}
+
+	#[test]
+	fn a_copy_the_learner_made_is_left_alone() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve the range." }))).unwrap();
+		let copy = fx.read("CSE 21/Binary search.md");
+		fx.write("CSE 21/Binary search 1.md", &copy);
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "recall": "Why halve?" }))).unwrap();
+		assert_eq!(answer["path"].as_str(), Some("CSE 21/Binary search.md"));
+		assert!(fx.read("CSE 21/Binary search.md").contains("Why halve?"));
+		assert_eq!(fx.read("CSE 21/Binary search 1.md"), copy);
 	}
 
 	#[test]
@@ -651,6 +729,24 @@ mod tests {
 		assert_eq!(io_failure(&io::Error::from_raw_os_error(28)), "The disk is full, so the note was not written.");
 		assert!(io_failure(&io::Error::from_raw_os_error(30)).contains("read-only"));
 		assert!(io_failure(&io::Error::from(io::ErrorKind::InvalidData)).starts_with("The note could not be written"));
+	}
+
+	/// On a Mac's disk, "é" as one letter and as "e" with an accent are the same name.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn an_accented_name_stored_in_the_other_form_is_taken() {
+		let fx = Fixture::new(&[("t1", "Caf\u{e9}"), ("t2", "Sorting")]);
+		write_vault_note(&fx.app, &fx.request("t2", json!({ "text": "Sort it." }))).unwrap();
+		fx.write("CSE 21/Cafe\u{301}.md", "mine");
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Coffee." }))).unwrap();
+		assert_eq!(answer["path"].as_str(), Some("CSE 21/Caf\u{e9} (2).md"));
+		assert_eq!(fx.read("CSE 21/Cafe\u{301}.md"), "mine");
+
+		let fx = Fixture::new(&[("t1", "Beans")]);
+		fx.app.stores.spaces.update_space(&fx.space_id, &json!({ "name": "Caf\u{e9}" })).unwrap();
+		fx.write("Cafe\u{301}/Mine.md", "mine");
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Roasted." }))).unwrap();
+		assert_eq!(answer["path"].as_str(), Some("Caf\u{e9} (2)/Beans.md"));
 	}
 
 	#[test]

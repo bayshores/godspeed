@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::chats_rail::{CHAT_ROW, ChatsRailSpec, HEAD_ROOM, ROW_SIDE, chats_section, find_well, head_plus};
+use super::chats_rail::{CHAT_ROW, ChatsRailSpec, HEAD_ROOM, ROW_SIDE, UNDER_HEAD, chats_section, find_well, head_plus};
 use super::file_row::{FileRow, file_row};
 use super::made_list::{made_head, made_list};
 use crate::derive::one_window::{LeftChatRow, LeftFileRow, LeftFilesView, MadeItem};
@@ -28,6 +28,7 @@ use crate::kit::writing_row::OnPress;
 use crate::kit::changing::{Named, changing, changing_box, newest, with_the_words};
 use crate::kit::{ROW_GAP, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
+use crate::look::tokens::Tokens;
 use crate::motion::fill::sliding_pick;
 use crate::motion::rows::{Slot, listed, room_line};
 use crate::motion::{Travel, to};
@@ -109,16 +110,29 @@ pub(crate) fn sidebar_lists(spec: SidebarListsSpec<'_>, window: &mut Window, cx:
 		spec.on_drop_paths,
 		cx,
 	);
-	let lists = v_flex().w_full().min_h_full().when(spec.down > px(0.), |lists| lists.min_h(spec.scroll.bounds().size.height + spec.down)).gap(px(14.)).pb(px(12.)).child(chats).child(files_drop);
+	let lists = v_flex().w_full().min_h_full().when(spec.down > px(0.), |lists| lists.min_h(spec.scroll.bounds().size.height + spec.down)).gap(px(LISTS_GAP)).pb(px(12.)).child(chats).child(files_drop);
 	let scroller = div().id(reg("scroll:sidebar")).flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(spec.scroll).child(lists).test_support();
 	let body = under_panel_fades(scroller, spec.scroll).flex_1().min_h_0();
 	v_flex().w_full().h_full().min_h_0().min_w_0().gap(px(8.)).child(find).child(body).into_any_element()
 }
 
-/// Where the files list starts in the scroll when it follows `chats` chat rows, near enough for
-/// drawing only the rows in sight.
-fn below_chats(chats: usize) -> f32 {
-	80. + chats as f32 * 38.
+/// Between the Chats list and the Files list.
+const LISTS_GAP: f32 = 14.;
+
+/// Above and below the words of a list row.
+pub(super) const ROW_PAD: f32 = 5.;
+
+/// How high a row of the Files list comes out at the text size in use. The hidden rows are counted
+/// with it, so the list never moves as rows come into sight.
+fn row_height(tokens: &Tokens) -> f32 {
+	CHAT_ROW.max(f32::from(tokens.type_.ui.line) + 2. * ROW_PAD)
+}
+
+/// Where the files list starts in the scroll when it follows `chats` chat rows and their Show all
+/// row, near enough for drawing only the rows in sight. A chat's row is as high as a file's.
+fn below_chats(chats: usize, tokens: &Tokens) -> f32 {
+	let heads = 2. * (f32::from(tokens.size.key) + 2. * HEAD_ROOM);
+	heads + 3. * UNDER_HEAD + LISTS_GAP + (chats + 1) as f32 * (row_height(tokens) + ROW_GAP)
 }
 
 /// The files list, under a head whose key adds files. The list is as tall as the rows it shows
@@ -157,7 +171,7 @@ fn files_list(spec: &SidebarListsSpec<'_>, rows: &SpaceRows<'_>, named: &Named, 
 	let (radius, ink) = (tokens.radius.row, tokens.text.three);
 	let (listed, picked) = build_file_rows(spec, rows, named, (spot, filtering, moving), window, cx);
 	let none_found = no_matching_files(&named.page, rows.space, rows.files_view.is_empty() && filtering, ink, moving, window, cx);
-	let gap = to(format!("files-gap:{}", rows.space), if listed.is_empty() && none_found.is_none() { 0. } else { 6. }, cx.look().moves.glide, Travel::Place, window, cx);
+	let gap = to(format!("files-gap:{}", rows.space), if listed.is_empty() && none_found.is_none() { 0. } else { UNDER_HEAD }, cx.look().moves.glide, Travel::Place, window, cx);
 	let list = v_flex().w_full().gap(px(ROW_GAP)).children(listed).children(none_found);
 	div().w_full().pt(px(gap)).child(sliding_pick(&format!("{}-files:{}", named.page, rows.space), list, picked, radius, window, cx)).into_any_element()
 }
@@ -252,8 +266,6 @@ fn build_file_rows(
 	cx: &mut App,
 ) -> (Vec<AnyElement>, Option<usize>) {
 	const CULL_MIN: usize = 24;
-	const GROUP_ROW_H: f32 = 34.;
-	const FILE_ROW_H: f32 = CHAT_ROW;
 	const OVERSCAN_PX: f32 = 360.;
 
 	let (page, live) = (named.page.as_str(), named.live);
@@ -280,13 +292,14 @@ fn build_file_rows(
 	// on gradually instead of in one frame.
 	let root_drawn = slots.iter().take_while(|slot| matches!(slot.row.what, FileEntryOf::File { in_group: false, .. })).count() > 0;
 	let first_head = slots.iter().position(|slot| matches!(slot.row.what, FileEntryOf::Head { .. }));
+	let head_pad = |at: usize| if first_head == Some(at) && root_drawn { 8. } else { 0. };
 	let glide = cx.look().moves.glide;
 	let render = |at: usize, slot: &Slot<FileEntry>, window: &mut Window, cx: &mut App| {
 		let id = room_id(&slot.row.id);
 		let row = match &slot.row.what {
 			FileEntryOf::Head { key, label, expanded } => {
 				let head = group_header(page, rows.space, (key, label), *expanded, &spec.on_toggle_group, window, cx).leaving(!live || !slot.shown).into_any_element();
-				let pad = to(format!("files-head-pad:{}:{}", rows.space, slot.row.id), if first_head == Some(at) && root_drawn { 8. } else { 0. }, glide, Travel::Place, window, cx);
+				let pad = to(format!("files-head-pad:{}:{}", rows.space, slot.row.id), head_pad(at), glide, Travel::Place, window, cx);
 				div().w_full().pt(px(pad)).child(head).into_any_element()
 			}
 			FileEntryOf::File { file, in_group } => file_row(
@@ -314,24 +327,29 @@ fn build_file_rows(
 	// Each row with whether it is the picked one, so a row that has gone never shifts the fill's place.
 	let drawn: Vec<(bool, AnyElement)> = if slots.len() > CULL_MIN {
 		let raw = ViewportBand::from_scroll(spec.scroll, OVERSCAN_PX).unwrap_or(ViewportBand { top: 0., bottom: 1200. });
-		let files_from = below_chats(rows.chats.len());
+		let tokens = &cx.look().tokens;
+		let (row_h, files_from) = (row_height(tokens), below_chats(rows.chats.len(), tokens));
+		// The name's field is taller than a row, so the row being renamed is always drawn.
+		let renaming = spec.file_tools.read(cx).renaming();
 		let band = ViewportBand { top: (raw.top - files_from).max(0.), bottom: (raw.bottom - files_from).max(600.) };
 		// A row leaving takes only the room it has left, so one above the view closing never moves
 		// the rows in it.
-		let planned = plan_viewport(slots.len(), ROW_GAP, band, |idx| {
+		let planned = plan_viewport(slots.len(), 0., band, |idx| {
 			let slot = &slots[idx];
-			match &slot.row.what {
-				FileEntryOf::Head { .. } => (GROUP_ROW_H * slot.share, idx == 0),
+			let (pad, pinned) = match &slot.row.what {
+				FileEntryOf::Head { .. } => (head_pad(idx), idx == 0),
 				FileEntryOf::File { file, .. } => (
-					FILE_ROW_H * slot.share,
-					idx <= 1 || rows.selected_file_id == Some(file.id.as_ref()) || reading_id == Some(file.id.as_ref()),
+					0.,
+					idx <= 1 || rows.selected_file_id == Some(file.id.as_ref()) || reading_id == Some(file.id.as_ref()) || renaming == Some(&file.id),
 				),
-			}
+			};
+			((pad + row_h + ROW_GAP) * slot.share, pinned)
 		});
 		planned
 			.into_iter()
 			.filter_map(|slot| match slot {
-				ViewportSlot::Gap(h) => Some((false, div().w_full().flex_none().h(px(h)).into_any_element())),
+				// The spacer takes the place of the rows and the gaps between them.
+				ViewportSlot::Gap(h) => Some((false, div().w_full().flex_none().h(px((h - ROW_GAP).max(0.))).into_any_element())),
 				ViewportSlot::Item(idx) => render(idx, &slots[idx], window, cx).map(|row| (selected(&slots[idx]), row)),
 			})
 			.collect()
@@ -357,7 +375,7 @@ fn group_header(page: &str, space: &SharedString, (key, label): (&SharedString, 
 		.w_full()
 		.min_h(px(CHAT_ROW))
 		.px(px(ROW_SIDE))
-		.py(px(5.))
+		.py(px(ROW_PAD))
 		.gap(px(AFTER_CHEVRON))
 		.aria_expanded(expanded)
 		.child(chevron)

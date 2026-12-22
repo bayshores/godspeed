@@ -13,7 +13,7 @@ use super::continue_study::{continue_study_for, ended_today_for, insert_stopping
 use super::fact_progress::{file_coverage, from_lesson, next_up_file};
 use super::homework::{latest_homework, problems_done};
 use super::memory::{mastery_status, recency_rate, topic_memory};
-use super::path_progress::path_progress;
+use super::path_progress::{path_progress, with_graph_topics};
 use super::progress::{days_between, status_color};
 use super::topic_links::{TopicLink, topic_columns, topic_links};
 use super::work_on_next::{TopicView, status_counts, work_on_next};
@@ -134,7 +134,7 @@ pub fn derive_progress(input: &Json) -> Json {
 	let file_work = file_work(input, &lesson_rows);
 
 	let grouped: Vec<(&Json, TopicView)> = topics.iter().filter(|t| !t["ungrouped"].truthy()).map(|t| (t, TopicView::of(t))).collect();
-	let deadlines = deadline_rows(input, &grouped, &links);
+	let deadlines = deadline_rows(input, &grouped, &links, &path_to_graph);
 
 	let grouped_views: Vec<&TopicView> = grouped.iter().map(|(_, v)| v).collect();
 	let mut overall = Obj::new();
@@ -161,8 +161,7 @@ pub fn derive_progress(input: &Json) -> Json {
 	out.insert("overall", Json::Obj(overall));
 	out.insert("totals", Tally::of(all_answers.iter().copied()).to_json());
 	if input["path"].as_obj().is_some() {
-		let studied_today: HashSet<String> = input["studiedToday"].items().iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
-		out.insert("path", path_progress(&input["path"], &all_answers, &path_to_graph, &topic_answers, &studied_today, today));
+		out.insert("path", path_progress(&input["path"], &all_answers, &path_to_graph, &topic_answers, &input["studiedToday"].strs().into_iter().map(str::to_owned).collect(), today));
 	}
 	Json::Obj(out)
 }
@@ -326,8 +325,9 @@ fn is_unfinished(lesson: &Json, tally: &Tally, input: &Json, deadlines: &HashMap
 }
 
 /// The deadlines, soonest first: the topics born in each one's files, how ready they are, and what
-/// to work on next. The "Ungrouped" bucket is never a recommendation.
-fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLink]) -> Vec<Json> {
+/// to work on next. The "Ungrouped" bucket is never a recommendation. `path_to_graph` is the Graph
+/// topic of each path topic's name: finishing the path topic finishes it.
+fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLink], path_to_graph: &HashMap<&str, &str>) -> Vec<Json> {
 	let facts = input["facts"].items();
 	let born_in: HashMap<&str, Option<&str>> = facts.iter().map(|f| (f["id"].str_or_empty(), birth_session_of(f))).collect();
 	let input_files = input["files"].items();
@@ -336,7 +336,7 @@ fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLin
 	let today = input["today"].str_or_empty();
 	let deadline_sessions = input["deadlineSessions"].items();
 	let homework_sessions = input["homeworkSessions"].items();
-	let finished_today: HashSet<&str> = input["finishedToday"].items().iter().filter_map(Json::as_str).collect();
+	let finished_today = with_graph_topics(&input["finishedToday"].strs().into_iter().map(str::to_owned).collect(), path_to_graph);
 	let about: HashSet<&str> = input["aboutDeadlines"].items().iter().filter_map(Json::as_str).collect();
 	let open_mocks: HashSet<&str> = input["openMockDeadlines"].items().iter().filter_map(Json::as_str).collect();
 
@@ -393,7 +393,7 @@ fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLin
 				weakest
 					.iter()
 					.map(|t| {
-						let mut topic = gs_json::json!({ "id": t.id, "name": t.name, "rate": t.rate });
+						let mut topic = gs_json::json!({ "id": t.id, "name": t.name, "rate": t.rate, "status": t.status.as_str() });
 						if finished_today.contains(t.id.as_str())
 							&& let Some(o) = topic.as_obj_mut()
 						{
@@ -425,6 +425,7 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
+	use crate::study::study::deadline_study_topic_ids;
 
 	/// A space with one lesson per `lessons` entry and the given deadlines and sessions; its lesson
 	/// rows by chat id.
@@ -626,6 +627,33 @@ mod tests {
 	}
 
 	#[test]
+	fn a_deadline_plans_and_studies_a_topic_right_only_once_or_faded() {
+		let answer = |id: &str, fact: &str, outcome: &str, day: &str| json!({ "chatId": "mock_0a1b2c3d", "toolCallId": id, "tool": "mock", "factIds": [fact], "outcome": outcome, "answeredAt": format!("{day}T12:00:00") });
+		let fact = |id: &str| json!({ "id": id, "name": id, "statement": id, "provenance": [{ "chatId": "src_1", "messageId": "" }] });
+		let deadline_with = |right: Json| {
+			let mut answers = vec![answer("q1", "f_a", "wrong", "2026-11-12")];
+			answers.extend(right.items().iter().cloned());
+			let progress = derive_progress(&json!({
+				"spaceId": "spc_a", "today": "2026-11-13", "facts": [fact("f_a"), fact("f_b")], "chains": [],
+				"topics": { "topics": [{ "id": "t_a", "name": "A", "members": ["f_a"] }, { "id": "t_b", "name": "B", "members": ["f_b"] }] },
+				"files": [{ "id": "file_1", "name": "Week 1.pdf", "sourceId": "src_1" }],
+				"deadlines": [{ "id": "d1", "kind": "exam", "name": "Final", "date": "2026-11-14", "done": false, "fileIds": ["file_1"] }],
+				"lessons": [], "mockAnswers": answers,
+			}));
+			(progress["deadlines"][0].clone(), progress["topics"].items().to_vec())
+		};
+		for (right, why) in [
+			(json!([answer("q2", "f_b", "right", "2026-11-12")]), "right only once"),
+			(json!([answer("q2", "f_b", "right", "2026-01-10"), answer("q3", "f_b", "right", "2026-01-11")]), "faded since January"),
+		] {
+			let (deadline, topics) = deadline_with(right);
+			let last = &deadline["topics"][1];
+			assert_eq!((last["id"].clone(), last["rate"].clone(), last["status"].clone()), (json!("t_b"), json!(1.0), json!("shaky")), "{why}");
+			assert_eq!(deadline_study_topic_ids("2026-11-13", &deadline, &topics, &HashSet::new()), ["t_a", "t_b"], "{why}");
+		}
+	}
+
+	#[test]
 	fn a_study_answer_counts_for_its_topic_before_its_lesson_has_facts() {
 		let input = json!({
 			"spaceId": "spc_a", "today": "2026-11-13",
@@ -679,5 +707,31 @@ mod tests {
 		assert_eq!((progress["topics"][0]["answered"].clone(), progress["topics"][0]["right"].clone()), (json!(3), json!(2)));
 		assert_eq!((progress["path"]["topics"][0]["answered"].clone(), progress["path"]["topics"][0]["right"].clone()), (json!(3), json!(2)));
 		assert_eq!(progress["path"]["topics"][0]["material"], json!("concept"));
+	}
+
+	#[test]
+	fn a_topic_studied_today_as_path_or_graph_topic_is_not_offered_again_today() {
+		let git = |node: &str| json!([{ "chatId": "chat_1", "messageId": "m1", "contextMessageIds": [], "toolCallId": "q1", "tool": "quiz", "nodeId": node, "outcome": "right", "answeredAt": "2026-11-16T12:00:00" }]);
+		let studied = |node: &str| {
+			derive_progress(&json!({
+				"spaceId": "spc_a", "today": "2026-11-16", "chains": [],
+				"facts": [{ "id": "f_git", "name": "Commits", "statement": "A commit is a snapshot.", "provenance": [{ "chatId": "src_1", "messageId": "" }] }],
+				"topics": { "topics": [{ "id": "tpc_git", "name": "Git", "members": ["f_git"] }] },
+				"path": { "goal": "backend", "topics": [{ "id": "pth_git", "name": "git", "covers": "Commits." }, { "id": "pth_http", "name": "HTTP", "covers": "Methods." }] },
+				"files": [{ "id": "file_1", "name": "Week 1.pdf", "sourceId": "src_1" }],
+				"deadlines": [{ "id": "d1", "kind": "exam", "name": "Final", "date": "2026-11-20", "done": false, "fileIds": ["file_1"] }],
+				"lessons": [lesson("chat_1", "study", json!({ "answers": git(node) }))],
+				"finishedToday": [node], "studiedToday": [node],
+			}))
+		};
+		for node in ["pth_git", "tpc_git"] {
+			let progress = studied(node);
+			let covered = &progress["deadlines"][0]["topics"][0];
+			assert_eq!((covered["id"].clone(), covered["status"].clone()), (json!("tpc_git"), json!("shaky")), "right once: still on both plans, {node}");
+			assert_eq!(covered["finishedToday"], json!(true), "the deadline's plan moves on, {node}");
+			assert_eq!(progress["path"]["nextId"], json!("pth_http"), "the path moves on, {node}");
+		}
+		assert_eq!(studied("another")["path"]["nextId"], json!("pth_git"));
+		assert_eq!(studied("another")["deadlines"][0]["topics"][0].get("finishedToday"), None);
 	}
 }

@@ -29,7 +29,7 @@ use crate::app::agents::use_runtime;
 use crate::app::test_support::scratch_dir;
 use crate::jobs::steer_live_chat;
 use crate::spaces::{add_file_from_path, write_agent_file};
-use crate::workspace::set_chat_model;
+use crate::workspace::{set_chat_effort, set_chat_model};
 
 const QUESTIONS: &str = "1. What is the score?\n2. Which lambda wins?";
 
@@ -438,6 +438,85 @@ async fn a_kept_lesson_session_resets_back_to_default_on_claude_and_codex() {
 	let sent = |field: &str| codex.requests("turn/start").iter().map(|start| start["params"][field].clone()).collect::<Vec<_>>();
 	assert_eq!(sent("model"), [Json::Null, json!("gpt-6.1-sol"), Json::Null]);
 	assert_eq!(sent("effort"), [Json::Null, json!("medium"), Json::Null]);
+}
+
+/// A session keeps the model it last had when it is opened again, so a chat set back to Default
+/// while its session was closed names the agent's default as it resumes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lesson_set_back_to_default_resumes_its_session_on_the_agents_default_model() {
+	async fn resumed(label: &str, picked: &str, runtime: fn(&FakeAgent) -> Runtime) -> Lesson {
+		let fx = lesson_on(label, None, vec![vec![text("One.")], vec![text("Two.")]], runtime);
+		set_chat_model(&fx.app, &fx.chat_id, Some(picked)).unwrap();
+		fx.say("Start").await;
+		fx.settled().await;
+		// As after a restart: the session is no longer open, so the lesson resumes it.
+		fx.app.turns.sessions.lock().clear();
+		set_chat_model(&fx.app, &fx.chat_id, None).unwrap();
+		fx.say("Back to default").await;
+		fx.settled().await;
+		fx
+	}
+
+	let claude = resumed("session-resume-default-claude", "sonnet", FakeAgent::runtime).await;
+	let opens = claude.sent("open");
+	assert_eq!((opens.len(), opens[1]["resume"].is_null()), (2, false), "the second turn resumed the session");
+	assert_eq!(opens[1]["model"], json!("default"));
+
+	let codex = resumed("session-resume-default-codex", "gpt-6-luna", FakeAgent::codex_runtime).await;
+	let resumes = codex.requests("thread/resume");
+	assert_eq!(resumes.len(), 1);
+	assert_eq!(resumes[0]["params"]["model"], json!("gpt-6.1-sol"));
+
+	let agy = resumed("session-resume-default-agy", "gemini-pro-orchestrator-neon", FakeAgent::antigravity_runtime).await;
+	assert_eq!(agy.requests("session/resume").len(), 1);
+	let models: Vec<String> = config_options(&agy).into_iter().filter(|option| option.starts_with("model=")).collect();
+	assert_eq!(models, ["model=gemini-pro-orchestrator-neon", "model=gemini-4-neon"]);
+}
+
+/// The options Antigravity was given for the lesson's own session, in order, as "option=value".
+fn config_options(fx: &Lesson) -> Vec<String> {
+	let session = fx.requests("session/prompt")[0]["params"]["sessionId"].clone();
+	fx.requests("session/set_config_option").iter().map(|m| &m["params"]).filter(|params| params["sessionId"] == session).map(|params| format!("{}={}", params["configId"].str_or_empty(), params["value"].str_or_empty())).collect()
+}
+
+/// Antigravity runs a model it changes to at that model's own effort, so the learner's effort is
+/// sent again after the model.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_antigravity_lesson_keeps_its_effort_when_the_model_changes() {
+	let fx = lesson_on("session-agy-effort", None, vec![vec![text("One.")], vec![text("Two.")]], FakeAgent::antigravity_runtime);
+	set_chat_effort(&fx.app, &fx.chat_id, Some("low")).unwrap();
+	fx.say("Start").await;
+	fx.settled().await;
+	set_chat_model(&fx.app, &fx.chat_id, Some("gemini-4-neon")).unwrap();
+	fx.say("On this model").await;
+	fx.settled().await;
+	assert_eq!(config_options(&fx), ["thought_level=low", "model=gemini-4-neon", "thought_level=low"]);
+}
+
+/// Stop leaves a turn the agent has not ended. Its late end would end the next reply, so the next
+/// turn runs on a new session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_left_before_its_end_is_not_gone_on_with() {
+	let fx = lesson_on("session-left-unfinished", None, vec![vec![FakeStep::Silence], vec![text("Sets, then.")]], FakeAgent::antigravity_runtime);
+	fx.agent.ignore_stop();
+	fx.say("Teach me sets").await;
+	for _ in 0..500 {
+		if !fx.requests("session/prompt").is_empty() {
+			break;
+		}
+		clock::sleep(10).await;
+	}
+	assert!(abort_turn(&fx.app, &fx.chat_id));
+	fx.settled().await;
+	assert!(fx.record()["agentSession"].is_null(), "the record names no session to resume");
+	assert!(!fx.app.turns.sessions.lock().contains_key(&fx.chat_id), "closed");
+
+	fx.say("Again").await;
+	fx.settled().await;
+	let prompts = fx.requests("session/prompt");
+	assert_eq!(prompts.len(), 2);
+	assert_ne!(prompts[0]["params"]["sessionId"], prompts[1]["params"]["sessionId"]);
+	assert_eq!(fx.replies().last().map(String::as_str), Some("Sets, then."));
 }
 
 /// Try again after a failed reply runs on from the record on a new session: the agent hears the

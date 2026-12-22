@@ -5,10 +5,10 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 use gs_core::spaces::file_state::FileKind;
 
-use super::model::{FILE_FILTER_FROM, KIND_OPTIONS, file_day_label, filter_dialog_files, mocks_removed_line};
+use super::model::{FILE_FILTER_FROM, KIND_OPTIONS, file_day_label, filter_dialog_files, lost_with_deadline_line};
 use crate::kit::marks::bar_check_box;
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::date::{date_field, time_field};
@@ -177,6 +177,8 @@ fn file_check_row(file: &SpaceFile, checked: bool, note: Option<String>, busy: b
 	let checkbox = bar_check_box(ElementId::Name(format!("check-box:deadline-file:{}", file.id).into()), checked, window, cx);
 	let note_el = note.map(|n| Words::new(n, Role::Ui, bar.muted).named(DIALOG_PAGE, &format!("fday-{}", file.id)));
 	let mut key = Key::new(ctl(DIALOG_PAGE, &format!("file-{}", file.id)), KeyKind::Bar)
+		.role(A11yRole::CheckBox)
+		.aria_toggled(if checked { Toggled::True } else { Toggled::False })
 		.w_full()
 		.h(cx.look().tokens.size.key)
 		.px(px(8.))
@@ -194,7 +196,14 @@ fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, w
 	let bar = cx.look().tokens.bar;
 	let checkbox = bar_check_box(ElementId::Name("check-box:deadline-done".into()), done, window, cx);
 	let e = entity.clone();
-	let mut key = Key::new(ctl(DIALOG_PAGE, "done"), KeyKind::Bar).h(cx.look().tokens.size.key).px(px(6.)).gap(px(8.)).child(checkbox).child(Words::new("Done", Role::Ui, bar.ink).named(DIALOG_PAGE, "done"));
+	let mut key = Key::new(ctl(DIALOG_PAGE, "done"), KeyKind::Bar)
+		.role(A11yRole::CheckBox)
+		.aria_toggled(if done { Toggled::True } else { Toggled::False })
+		.h(cx.look().tokens.size.key)
+		.px(px(6.))
+		.gap(px(8.))
+		.child(checkbox)
+		.child(Words::new("Done", Role::Ui, bar.ink).named(DIALOG_PAGE, "done"));
 	if !busy {
 		key = key.on_click(move |_, _, cx| e.update(cx, DeadlineDialogState::toggle_done));
 	}
@@ -202,9 +211,9 @@ fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, w
 }
 
 fn dialog_footer(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (asking, saved_name, mock_count, busy) = {
+	let (asking, saved_name, lost, busy) = {
 		let s = entity.read(cx);
-		(s.asking, s.saved.name.clone(), s.mock_count, s.busy)
+		(s.asking, s.saved.name.clone(), s.lost, s.busy)
 	};
 	match asking {
 		Some(DialogAsk::Discard) => {
@@ -215,7 +224,7 @@ fn dialog_footer(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: 
 		}
 		Some(DialogAsk::Remove) => {
 			let line = format!("Remove {saved_name}? This can't be undone.").into();
-			let ask = FootQuestion { page: DIALOG_PAGE, ask: "remove", line, note: mocks_removed_line(mock_count).map(Into::into), keep: "Cancel", go: "Remove deadline", quiet: false, busy };
+			let ask = FootQuestion { page: DIALOG_PAGE, ask: "remove", line, note: lost_with_deadline_line(lost).map(Into::into), keep: "Cancel", go: "Remove deadline", quiet: false, busy };
 			let (e_keep, e_go) = (entity.clone(), entity.clone());
 			let foot = dialog::foot_question(ask, move |_, cx| e_keep.update(cx, DeadlineDialogState::cancel_ask), move |window, cx| e_go.update(cx, |d, cx| d.confirm_remove(window, cx)), window, cx);
 			div().w_full().pt(px(8.)).child(foot).into_any_element()

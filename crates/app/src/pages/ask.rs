@@ -125,12 +125,9 @@ impl AskPage {
 			self.sending = false;
 			self.send_error = None;
 			let draft_text = saved_draft.map(|d| d.composer).unwrap_or_default();
-			self.writing.update(cx, |box_, cx| {
-				box_.clear(cx);
-				if !draft_text.is_empty() {
-					box_.set_text(draft_text, cx);
-				}
-			});
+			// Only the words: the box is the same one on every space's page, and its files, which no
+			// draft keeps, still wait in it.
+			self.writing.update(cx, |box_, cx| box_.set_text(draft_text, cx));
 			self.sync_writing_box(cx);
 		}
 		self.reload_quick_check(resolved_space, cx);

@@ -29,7 +29,8 @@ An entry with no action (`listed` in the registry) is a key one surface owns, li
 
 ## Rules
 
-- Tab moves focus as usual, through buttons and links too. An open question claims Tab from its rows (see below).
+- Tab moves focus as usual, through buttons, links and the rows of an open question too.
+- When the control with the focus leaves the screen, the focus goes to the nearest thing still drawn around it, such as its dialog, and else to the page (`take_lost_keys` in `crates/app/src/frame/keys.rs`). A control given the focus before it is drawn gets it once it is on the screen; until then the page has it.
 - In a text field only shortcuts with a modifier fire, like ⌘B. Bare keys, `?` included, type normally.
 - One Esc does one thing. The top open layer handles it first: a dialog, a menu or pop-up, the focused field's own action, then the page's own. A sidebar lying over the page is above the chat's Find, and a chat's open Find is a layer over the chat, so Esc closes the sidebar first, then Find, and only then stops a running reply (`dismiss` in `crates/app/src/frame/keys.rs`). With Find open, Esc closes Find wherever the focus is, and the composer keeps its caret; from Find's own field the focus goes to the window.
 - In Settings, Esc closes any open inline editor, confirmation, or full-page instructions view in the active tab first; with nothing open inside Settings, Esc leaves Settings for the previous page (or the start space when there is no earlier page).
@@ -80,16 +81,16 @@ The Graph page's picture (`crates/app/src/pages/graph_keys.rs`) is one Tab stop:
 
 ## Question rows
 
-While a question is open, the lesson's question card owns these keys (`crates/app/src/kit/lesson/choice_keys.rs`). The rows of a choice problem use the same keys; there Enter sends and Tab moves to the field in the lesson's writing row. They work only when focus is not in a text field, never with a modifier held, and never in a read-only chat (one in no space), whose keys show switched off.
+While a question is open, the lesson's question card owns these keys (`crates/app/src/kit/lesson/choice_keys.rs`). The rows of a choice problem use the same keys; there Enter sends. They work only when focus is not in a text field, never with a modifier held, and never in a read-only chat (one in no space), whose keys show switched off.
 
 | Key | What it does |
 |---|---|
 | 1 to 9 | Picks that option. Pressed again on a one-answer question, clears the pick. |
-| ↑/↓ | Walk the options. Stops at the ends. |
+| ↑/↓ | Walk the options, from the option that has the focus if one does, and take the focus along. Stops at the ends. |
 | ←/→ | Change the "How sure?" level on a quiz, once an answer is picked. |
-| Space | Acts on the walked row like a click. |
-| Enter | Submits the walked choice on the in-stream check card (`Answer`), once there is a pick. In a written check's "Your answer" field, ⌘Enter (Ctrl+Enter on Windows and Linux) submits the answer. |
-| Tab | From the rows, moves focus out of the choices to the check card controls and foot composer. With nothing focused, moves focus into the rows. |
+| Space | Acts on the walked row like a click. With the focus on another control, such as Skip, it presses that control. |
+| Enter | Submits the walked choice on the in-stream check card (`Answer`), once there is a pick. With the focus on another control, it presses that control. In a written check's "Your answer" field, ⌘Enter (Ctrl+Enter on Windows and Linux) submits the answer. |
+| Tab | Moves the focus to the next control in the page's order: through the options, then the check card's controls and the foot composer. |
 
 From the written check field, Tab moves on as usual to Stuck?, Skip, and Answer.
 

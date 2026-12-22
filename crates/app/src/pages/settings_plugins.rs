@@ -26,7 +26,7 @@ pub(crate) struct SettingsPluginsPage {
 	app: Option<Arc<gs_services::App>>,
 	pub(crate) teacher_name: SharedString,
 	pub(crate) plugins: Read<Vec<InstalledPluginRecord>>,
-	pub(crate) listed: Vec<ListedPluginRecord>,
+	pub(crate) listed: Read<Vec<ListedPluginRecord>>,
 	pub(crate) picked_id: Option<String>,
 	pub(crate) show_add: bool,
 	pub(crate) asking_remove: bool,
@@ -48,7 +48,7 @@ impl SettingsPluginsPage {
 			app,
 			teacher_name: DEFAULT_TEACHER_NAME.into(),
 			plugins: Read::Waiting { since: Instant::now() },
-			listed: Vec::new(),
+			listed: Read::Waiting { since: Instant::now() },
 			picked_id: None,
 			show_add: false,
 			asking_remove: false,
@@ -102,8 +102,13 @@ impl SettingsPluginsPage {
 		));
 	}
 
-	fn reload_listed(&mut self, cx: &mut Context<Self>) {
+	/// Reads the catalog again. One already read stays shown meanwhile.
+	pub(crate) fn reload_listed(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
+		if self.listed.ready().is_none() {
+			self.listed = Read::Waiting { since: Instant::now() };
+			cx.notify();
+		}
 		self.listed_gen = self.listed_gen.wrapping_add(1);
 		let token = self.listed_gen;
 		self._listed_read = Some(bridge::run(
@@ -114,10 +119,11 @@ impl SettingsPluginsPage {
 				if this.listed_gen != token {
 					return;
 				}
-				if let Ok(listed) = res {
-					this.listed = listed;
-					cx.notify();
-				}
+				this.listed = match res {
+					Ok(Ok(listed)) => Read::Ready(listed),
+					Ok(Err(err)) | Err(err) => Read::Failed(err),
+				};
+				cx.notify();
 			},
 		));
 	}
@@ -387,7 +393,7 @@ impl SettingsPluginsPage {
 		cx: &mut Context<Self>,
 	) {
 		self.plugins = Read::Ready(plugins);
-		self.listed = listed;
+		self.listed = Read::Ready(listed);
 		self.picked_id = picked_id.map(str::to_owned);
 		self.show_add = show_add;
 		self.asking_remove = asking_remove;

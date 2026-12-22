@@ -6,7 +6,7 @@ use gs_json::Json;
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
 
 use super::lesson::{Asking, LessonPage, Waits};
-use super::lesson_turns::Failed;
+use super::lesson_state::{Failed, TryAgain};
 use crate::bridge;
 use crate::derive::lesson::Verdict;
 use crate::kit::lesson::review::from_earlier_row;
@@ -66,6 +66,26 @@ impl LessonPage {
 		}
 	}
 
+	/// A From earlier answer was not saved. Its card opens again, or goes with a question that is
+	/// `closed`, and the line says why. The line has no key, since the card sends the answer.
+	fn give_back_review(&mut self, of: &Json, closed: bool, line: &'static str, cx: &mut Context<Self>) {
+		if let Waits::Asking(asking) = &mut self.waits
+			&& asking.question.review_of() == Some(of)
+		{
+			if closed {
+				self.waits = Waits::Nothing(None);
+				self.waits_changed = Some(Moment::now(cx));
+			} else {
+				asking.sent = None;
+				asking.review_row = None;
+				asking.judged = None;
+			}
+		}
+		self.failure = Some(Failed { line: line.into(), again: TryAgain::Nothing });
+		self.sync_writing_box(cx);
+		cx.notify();
+	}
+
 	/// Saves a From earlier review answer via `gs_services::turns::review::answer_review` without
 	/// waking the teacher agent, and displays its `FromEarlierRow` card.
 	pub(super) fn send_review_answer(&mut self, of: Json, payload: Json, _verdict: Verdict, review_raw: Option<Json>, cx: &mut Context<Self>) {
@@ -84,6 +104,10 @@ impl LessonPage {
 			asking.review_row = Some(Box::new(row));
 			asking.judged = Some(Moment::now(cx));
 		}
+		// The line about an answer that was not saved goes as the learner answers again.
+		if self.failure.as_ref().is_some_and(|failed| !failed.has_key()) {
+			self.failure = None;
+		}
 		self.play_verdict_sound(review_key, review_verdict, cx);
 		self.sync_writing_box(cx);
 		cx.notify();
@@ -91,6 +115,7 @@ impl LessonPage {
 		let Some(app) = self.app.clone() else { return };
 		let Some(chat_id) = self.chat_id.clone() else { return };
 		let id = chat_id.to_string();
+		let asked = of.clone();
 		let task = bridge::read(
 			cx,
 			"lesson-review-answer",
@@ -101,28 +126,12 @@ impl LessonPage {
 				}
 				match result {
 					Ok(Ok(ReviewReply::Done)) => {}
-					Ok(Ok(ReviewReply::NotOpen | ReviewReply::UnknownLesson)) => {
-						page.waits = Waits::Nothing(None);
-						page.waits_changed = Some(Moment::now(cx));
-						page.failure = Some(Failed::line("That question from earlier is no longer open."));
-						page.sync_writing_box(cx);
-						cx.notify();
-					}
-					Ok(Ok(ReviewReply::NotAnAnswer)) => {
-						if let Waits::Asking(asking) = &mut page.waits {
-							asking.sent = None;
-							asking.review_row = None;
-							asking.judged = None;
-						}
-						page.failure = Some(Failed::line("Your review answer wasn't accepted. Try again."));
-						page.sync_writing_box(cx);
-						cx.notify();
-					}
+					Ok(Ok(ReviewReply::NotOpen | ReviewReply::UnknownLesson)) => page.give_back_review(&asked, true, "That question from earlier is no longer open.", cx),
+					Ok(Ok(ReviewReply::NotAnAnswer)) => page.give_back_review(&asked, false, "Your review answer wasn't accepted. Try again.", cx),
 					Ok(Ok(ReviewReply::Next(_))) => {}
 					Err(why) | Ok(Err(why)) => {
 						eprintln!("[lesson] answer_review failed: {why}");
-						page.failure = Some(Failed::line("Couldn't save your review answer."));
-						cx.notify();
+						page.give_back_review(&asked, false, "Couldn't save your review answer.", cx);
 					}
 				}
 			},

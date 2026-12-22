@@ -1,6 +1,6 @@
 //! Lesson deletion and the per-lesson coverage read (chats.ts). Deleting refuses while a turn or a
 //! live job runs, true-cancels the lesson's extraction and waits it out, then purges the graph
-//! traces, the jobs and the record under the lesson's lock.
+//! traces, the record and the jobs under the lesson's lock.
 
 use std::sync::Arc;
 
@@ -109,8 +109,9 @@ fn no_lesson() -> Refusal {
 	Refusal { code: "not_found", error: "No such lesson" }
 }
 
-/// Deletes a lesson: the gates, then ledgers, jobs and the record (last, so a crash leaves a
-/// deletable lesson, never live traces of a deleted one).
+/// Deletes a lesson: the gates, then the ledgers and the record (in that order, so a crash leaves a
+/// deletable lesson, never live traces of a deleted one), then the jobs. A record that can't go
+/// keeps its jobs, and nothing reads the jobs of a lesson that is gone.
 pub async fn delete_chat_session(app: &Arc<App>, chat_id: &str, mode: ChatDeleteMode) -> Result<Result<Deleted, Refusal>, String> {
 	// On its own task: a request whose client goes away is dropped at its next await, and once the
 	// wind-down has aborted the lesson's extraction the delete must still finish.
@@ -137,12 +138,20 @@ async fn run_delete(app: &Arc<App>, chat_id: &str, mode: ChatDeleteMode) -> Resu
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(Err(no_lesson())) };
 	let scope = record["spaceId"].as_str();
 	let stats = delete_chat_from_graph(app, scope, chat_id, mode)?;
-	let jobs_removed = app.stores.jobs.delete_jobs_for_chat(chat_id);
-	if app.stores.chats.delete_chat(chat_id) {
-		discard_chat_deliveries(app, chat_id);
-		clear_turn_failure(app, chat_id);
-	}
+	app.stores.chats.delete_chat(chat_id).map_err(|err| {
+		eprintln!("[chat {chat_id}] could not delete the chat: {err}");
+		"Couldn't delete this chat. Try again.".to_owned()
+	})?;
+	let jobs_removed = forget_deleted_chat(app, chat_id);
 	Ok(Ok(Deleted { mode, stats: stats.to_json(), jobs_removed, graph_revision: graph_revision(app, scope) }))
+}
+
+/// Removes what is left of a chat whose record is gone: its job records, and what the services keep
+/// in memory of it. How many jobs there were.
+pub(crate) fn forget_deleted_chat(app: &App, chat_id: &str) -> usize {
+	discard_chat_deliveries(app, chat_id);
+	clear_turn_failure(app, chat_id);
+	app.stores.jobs.delete_jobs_for_chat(chat_id)
 }
 
 /// Ends the active study plan in `chat_id` without starting a turn: dismisses any waiting check
@@ -313,7 +322,7 @@ pub fn session_coverage(app: &Arc<App>, record: &Json) -> Result<Json, String> {
 	}
 	let running = extraction_statuses(app).iter().any(|run| run["kind"].as_str() == Some("chat") && run["chatId"].as_str() == Some(chat_id));
 	Ok(json!({
-		"totalMessages": cov.slots.len(),
+		"totalMessages": cov.covered_count + cov.uncovered_count,
 		"coveredCount": cov.covered_count,
 		"uncoveredCount": cov.uncovered_count,
 		"coveredTokens": cov.covered_tokens,
@@ -327,7 +336,9 @@ pub fn session_coverage(app: &Arc<App>, record: &Json) -> Result<Json, String> {
 mod tests {
 	use std::time::Duration;
 
+	use gs_core::graph::coverage::message_fingerprint;
 	use gs_json::stringify;
+	use gs_store::jobs::CreateJobInit;
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
@@ -425,6 +436,44 @@ mod tests {
 
 		let refused = delete_chat_session(&app, TALK_CHAT_ID, ChatDeleteMode::DeleteNodes).await.unwrap().err().unwrap();
 		assert_eq!(refused.code, "talk_kept");
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_delete_whose_record_cannot_be_removed_says_so_and_keeps_the_chat_and_its_jobs() {
+		use crate::app::test_support::set_writable;
+
+		let root = scratch_dir("delete-fails-chat");
+		let app = test_app(&root);
+		let chat_id = app.stores.chats.create_chat("Sets", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let job = app.stores.jobs.create_job(&CreateJobInit { kind: "pdf", chat_id: &chat_id, tool_call_id: "c1", activity: None, input: None }).unwrap();
+		app.stores.jobs.update_job(job["id"].str_or_empty(), &json!({ "status": "done", "result": { "brief": "ok" } })).unwrap();
+		set_writable(&app.paths.chats, false);
+		let failed = delete_chat_session(&app, &chat_id, ChatDeleteMode::PreserveGraph).await;
+		set_writable(&app.paths.chats, true);
+		assert_eq!(failed.err().as_deref(), Some("Couldn't delete this chat. Try again."));
+		assert!(app.stores.chats.get_chat(&chat_id).is_some());
+		assert_eq!(app.stores.jobs.list_jobs(&chat_id).len(), 1, "a chat that stayed lost its jobs");
+
+		let deleted = delete_chat_session(&app, &chat_id, ChatDeleteMode::PreserveGraph).await.unwrap().unwrap_or_else(|refusal| panic!("{refusal:?}"));
+		assert_eq!(deleted.jobs_removed, 1);
+		assert!(app.stores.chats.get_chat(&chat_id).is_none() && app.stores.jobs.list_jobs(&chat_id).is_empty());
+	}
+
+	#[test]
+	fn the_covered_messages_reach_the_total_once_every_teacher_message_is_read() {
+		let root = scratch_dir("coverage-full");
+		let app = test_app(&root);
+		let reply = json!({ "id": "m2", "role": "assistant", "content": [{ "type": "text", "text": "A set holds each thing once." }] });
+		let record = json!({ "id": "chat_sets", "messages": [{ "id": "m1", "role": "user", "content": "What is a set?" }, reply.clone()] });
+		let counts = || {
+			let coverage = session_coverage(&app, &record).unwrap();
+			(coverage["coveredCount"].as_f64(), coverage["totalMessages"].as_f64())
+		};
+		assert_eq!(counts(), (Some(0.), Some(1.)));
+		let read = json!({ "chatId": "chat_sets", "fp": message_fingerprint(&reply, None), "tokens": 7, "foldedAt": "2030-01-01T00:00:00.000Z" });
+		app.stores.graphs.append(None, Ledger::Coverage, &read).unwrap();
+		assert_eq!(counts(), (Some(1.), Some(1.)), "the learner's own message counts as one never read");
 	}
 
 	/// A study chat in a space of its own, since a chat in no space takes no write.

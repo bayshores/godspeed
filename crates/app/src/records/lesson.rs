@@ -8,10 +8,11 @@ use std::sync::Arc;
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::{ChatKind, GRADE_ANSWER_TOOL};
 use gs_core::contracts::ideas::IdeaPick;
+use gs_core::messages::lesson_markers::is_ui_only;
 use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, is_learner_pick, must_answer_first_with};
 use gs_core::messages::pending::is_open_graded_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
-use gs_core::session::plan::LessonPlanState;
+use gs_core::session::plan::{LessonPlanState, finished_step};
 use gs_core::session::plan_tree::ordered_plan_ids;
 use gs_core::session::practice_outcomes::waits_after_give_up;
 #[cfg(unix)]
@@ -49,7 +50,7 @@ pub(crate) struct PlanStep {
 	pub(crate) title: SharedString,
 	/// Where the step goes back to once done.
 	pub(crate) jump: Option<StepJump>,
-	/// The teacher asked about it before the current step.
+	/// Done: the teacher asked about it before the current step, or its topic is finished.
 	pub(crate) visited: bool,
 }
 
@@ -231,8 +232,17 @@ pub(crate) fn read_settled_lesson(app: &Arc<gs_services::App>, chat_id: &str, se
 	}
 }
 
+/// Whether a message saved after a failed reply leaves that failure standing: a line or a job's
+/// result that came during the reply is saved after it and answers nothing, and a compaction or a
+/// marker of the app's is no reply. Closing the problem lets the failure go.
+fn leaves_failure(message: &Json) -> bool {
+	let kind = message["customType"].as_str();
+	Role::User.is(message) || (is_ui_only(kind) && kind != Some("problem-dismissed")) || matches!(kind, Some("compaction" | "subagent-steer" | "subagent-abort"))
+}
+
+/// The failure the chat's newest reply ended with.
 fn persisted_failure(raw: Option<&Json>) -> Option<SharedString> {
-	raw.and_then(|chat| chat["messages"].items().last())
+	raw.and_then(|chat| chat["messages"].items().iter().rev().find(|message| !leaves_failure(message)))
 		.filter(|message| Role::Assistant.is(message) && message["stopReason"].as_str() == Some("error"))
 		.map(|message| SharedString::from(message["errorMessage"].as_str().unwrap_or("An error occurred.").to_owned()))
 }
@@ -352,6 +362,10 @@ fn project_plan(tree: Option<&Json>, messages: &[Json], plan_state: &LessonPlanS
 	};
 	let done = plan_state.step_bar.as_ref().map_or(0, |bar| bar.done);
 	let statuses = &plan_state.statuses;
+	let stands_at = statuses.current.as_deref();
+	// A step whose topic is finished is done, as the step bar counts it, and no step is current
+	// until the next one is asked about.
+	let finished = finished_step(plan_state.stop.as_ref()).filter(|id| stands_at == Some(*id));
 	let nodes = tree["nodes"].items();
 	let answers = step_answers(messages);
 	let steps: Vec<PlanStep> = ordered_plan_ids(tree)
@@ -359,11 +373,11 @@ fn project_plan(tree: Option<&Json>, messages: &[Json], plan_state: &LessonPlanS
 		.filter_map(|id| {
 			let node = nodes.iter().rev().find(|n| n["id"].str_or_empty() == id)?;
 			let title = node["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(id);
-			let (jump, visited) = (answers.get(id).and_then(|list| step_jump(list)), statuses.visited.contains(id));
+			let (jump, visited) = (answers.get(id).and_then(|list| step_jump(list)), statuses.visited.contains(id) || finished == Some(id));
 			Some(PlanStep { id: SharedString::from(id.to_owned()), title: SharedString::from(title.to_owned()), jump, visited })
 		})
 		.collect();
-	let current = statuses.current.as_deref().and_then(|curr| steps.iter().position(|step| step.id.as_ref() == curr));
+	let current = stands_at.filter(|_| finished.is_none()).and_then(|curr| steps.iter().position(|step| step.id.as_ref() == curr));
 	let place = |id: Option<&str>| steps.iter().position(|step| Some(step.id.as_ref()) == id);
 	let links = tree["edges"].items().iter().filter_map(|e| Some((place(e["from"].as_str())?, place(e["to"].as_str())?))).collect();
 	LessonPlan { steps, done, current, links }
@@ -503,6 +517,30 @@ mod tests {
 	}
 
 	#[test]
+	fn a_step_whose_topic_is_finished_is_done_and_no_longer_current() {
+		let plan = |kept_going: bool| {
+			let mut messages = vec![
+				json!({ "role": "user", "content": "Equations", "timestamp": 1 }),
+				json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "nodeId": "b", "question": "What is x?" } }], "timestamp": 2 }),
+				json!({ "role": "toolResult", "toolCallId": "t1", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1, "stop": { "kind": "topic", "nodeId": "b", "activeMinutes": 5, "at": "2026-11-18T10:00:00.000Z" } }, "timestamp": 3 }),
+			];
+			if kept_going {
+				messages.push(json!({ "role": "custom", "customType": "keep-going", "content": "", "display": true, "details": { "stopOf": "t1", "at": "2026-11-18T10:05:00.000Z" }, "timestamp": 4 }));
+			}
+			let tree = json!({
+				"nodes": [{ "id": "a", "title": "Subtract" }, { "id": "b", "title": "Divide" }, { "id": "c", "title": "Check" }],
+				"edges": [{ "from": "a", "to": "b" }, { "from": "b", "to": "c" }]
+			});
+			project_chat(&json!({ "id": "chat_1", "kind": "study", "tree": tree, "messages": messages })).plan
+		};
+		let visited = |plan: &LessonPlan| plan.steps.iter().map(|step| step.visited).collect::<Vec<_>>();
+		let finished = plan(false);
+		assert_eq!((finished.current, finished.done, visited(&finished)), (None, 1, vec![false, true, false]), "the count and the steps marked done disagree");
+		let kept = plan(true);
+		assert_eq!((kept.current, kept.done, visited(&kept)), (Some(1), 0, vec![false, false, false]));
+	}
+
+	#[test]
 	fn a_practice_or_homework_check_must_be_answered_first_and_a_chat_s_may_be_passed() {
 		let waiting = |kind: &str| {
 			let quiz = json!({ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "What is x?", "options": [{ "label": "4" }, { "label": "7" }], "correctAnswer": "4" } });
@@ -584,6 +622,82 @@ mod tests {
 			let recovered = read_lesson(&app, &chat_id);
 			assert_eq!(recovered.failure, None, "retry clears persisted failure");
 			assert!(recovered.record.as_ref().is_some_and(|r| r.teacher_spoke));
+		});
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn only_a_new_reply_or_a_closed_problem_ends_a_failed_reply_s_line() {
+		use gs_core::messages::lesson_markers::new_review_marker;
+
+		let failure_after = |later: Json| persisted_failure(Some(&json!({ "messages": [
+			{ "role": "user", "content": "What is a limit?" },
+			{ "role": "assistant", "content": [], "stopReason": "error", "errorMessage": "overloaded" },
+			later
+		] })));
+		let custom = |kind: &str| json!({ "role": "custom", "customType": kind, "content": "" });
+		assert_eq!(failure_after(new_review_marker(json!({}))).as_deref(), Some("overloaded"), "a From earlier answer hid the failure");
+		for kind in ["compaction", "own-tool", "subagent-steer", "subagent-abort"] {
+			assert_eq!(failure_after(custom(kind)).as_deref(), Some("overloaded"), "{kind} hid the failure");
+		}
+		for kind in ["problem-dismissed", "plan-ended", "opener-answer"] {
+			assert_eq!(failure_after(custom(kind)), None, "{kind} left the failure");
+		}
+		assert_eq!(failure_after(json!({ "role": "assistant", "content": [], "stopReason": "stop" })), None, "a finished reply left the failure");
+	}
+
+	/// A line sent while the teacher writes is saved after the reply that failed, and hides neither
+	/// the failure nor its Try again.
+	#[test]
+	fn a_line_left_by_a_failed_reply_does_not_hide_the_failure() {
+		use gs_core::messages::input_events::{ChatInput, TurnInput};
+		use gs_core::messages::native_messages::new_user_steer;
+		use gs_runtime::fake::{FakeAgent, FakeStep};
+		use gs_services::turns::{TurnStartOutcome, answer_approval, handle_chat_input};
+
+		let root = std::env::temp_dir().join(format!("gs-lesson-left-{}", ids::uuid()));
+		std::fs::create_dir_all(root.join("data")).unwrap();
+		crate::records::feed::tests::RUNTIME.block_on(async {
+			let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+			let agent = FakeAgent::new(vec![
+				vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "ls" }) }, FakeStep::Fail("Network cut out.".to_owned())],
+				vec![FakeStep::Text("Recovered cleanly.".to_owned())],
+			]);
+			let runtime = agent.runtime();
+			gs_services::app::agent_folder::set_folder_agent(&app, runtime.agent()).unwrap();
+			gs_services::app::agents::use_runtime(&app, runtime);
+			let space = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap();
+			let chat_id = app.stores.chats.create_chat("Limits", Some("study"), space["id"].as_str(), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+			let input = TurnInput::Chat(ChatInput::Text { text: "Check limits".to_owned(), attachments: None, about: None });
+			assert_eq!(handle_chat_input(&app, &chat_id, input, Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
+			for _ in 0..200 {
+				if !read_work(&app, &chat_id).approvals.is_empty() {
+					break;
+				}
+				gs_base::clock::sleep(15).await;
+			}
+			let asked = read_work(&app, &chat_id).approvals.first().map(|approval| approval.id.to_string()).expect("the reply asks for approval");
+			assert!(gs_services::jobs::steer_live_chat(&app, &chat_id, new_user_steer("shorter please", "steer_1"), SentFrom::Window));
+			assert!(answer_approval(&app, &chat_id, &asked, true, None, None));
+			for _ in 0..200 {
+				if !is_turn_running(&app, &chat_id) {
+					break;
+				}
+				gs_base::clock::sleep(15).await;
+			}
+			let saved = app.stores.chats.get_chat(&chat_id).unwrap();
+			assert_eq!(saved["messages"].items().last().and_then(|message| message["id"].as_str()), Some("steer_1"), "the line is saved after the failed reply");
+			assert!(read_lesson(&app, &chat_id).failure.is_some(), "the line hid the failure");
+			#[cfg(unix)]
+			assert!(read_settled_lesson(&app, &chat_id, &SettledTurn { turn: 1, messages: None, failure: None }).failure.is_some(), "the line hid the failure from the terminal");
+			assert_eq!(handle_chat_input(&app, &chat_id, TurnInput::Chat(ChatInput::Continue), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
+			for _ in 0..200 {
+				if !is_turn_running(&app, &chat_id) {
+					break;
+				}
+				gs_base::clock::sleep(15).await;
+			}
+			assert_eq!(read_lesson(&app, &chat_id).failure, None, "the next reply ends the failure");
 		});
 		let _ = std::fs::remove_dir_all(&root);
 	}

@@ -75,6 +75,7 @@ mod screens_pan_zoom;
 mod screens_plan_resize;
 mod screens_plugins_demos;
 mod screens_move_offer;
+mod screens_moves;
 mod screens_plus_page;
 mod screens_popup_motion;
 mod screens_switch;
@@ -122,7 +123,8 @@ mod window_drag;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, Pixels, Size, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, Size, px, size};
+use gs_base::clock;
 
 use self::pixels::{differing_from, max_channel_diff, sample_pixel};
 use self::rules::Found;
@@ -293,6 +295,11 @@ fn resize(cx: &mut HeadlessAppContext, window: AnyWindowHandle, to: Size<Pixels>
 	assert_eq!(took, to, "the window did not take its new size");
 }
 
+/// Whether the check box or on-off key `control` says it is ticked, as VoiceOver reads it.
+fn ticked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) -> Option<bool> {
+	cx.update_window(window, |_, window, _| window.find(control).checked()).unwrap()
+}
+
 /// Presses Tab until `control`, or a part of it, has the focus.
 fn tab_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &ElementId) {
 	for _ in 0..120 {
@@ -348,13 +355,13 @@ fn overlay_breaches(found: Vec<Found>, viewport: Size<Pixels>, region: &str) -> 
 }
 
 /// The frame's elements, read into what the rules check; that no view lights two keys, no corner
-/// card holds a lit key and no key is a pill; and the least heights of a key and of a top bar tile.
+/// card holds a lit key, no key is a pill and no check box is silent; and the least heights of a key and of a top bar tile.
 /// A key's least is its height at the usual text size: a larger one grows keys past it.
 fn read_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (Vec<Found>, Vec<String>, Size<Pixels>, rules::KeyHeights) {
 	cx.update_window(window, |_, window, cx| {
 		let tokens = &cx.look().tokens;
 		let elements = window.elements();
-		let lit = [rules::lit_breaches(&elements), rules::no_pills(&elements)].concat();
+		let lit = [rules::lit_breaches(&elements), rules::no_pills(&elements), rules::silent_ticks(&elements)].concat();
 		let least = rules::KeyHeights { key: crate::look::quiet::tokens().size.key, bar: tokens.size.bar_tile_h() };
 		(Found::all(&elements), lit, window.viewport_size(), least)
 	})
@@ -455,14 +462,15 @@ fn try_again_on_the_plus_page_asks_for_the_failed_reads_again() {
 	assert_eq!(waiting, (true, true), "Try again did not read the spaces and the deadlines again");
 }
 
-/// A read out for less than 150 ms leaves its part as bare dotted page; one out for longer shows blocks.
+/// A read out for less than 150 ms leaves its part as bare dotted page; one out for longer shows
+/// blocks, where the page that lands draws its parts.
 #[test]
 fn placeholders_show_only_once_a_read_has_waited_150_ms() {
 	// The window is fog, not one color, so each picture is held against one of a read that has just
 	// begun, which draws no blocks.
 	let sample = |waited: Duration, name: &str| {
 		let (mut cx, window, _frame) = open(1500., |now| Snapshot::waiting(now - waited), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
-		let part = cx.update_window(window, |_, window, _| window.find(reg("progress:wide")).bounds()).unwrap();
+		let part = cx.update_window(window, |_, window, _| reach::region_bounds(window, "reg:progress:wide")).unwrap().expect("the waiting page");
 		(headless::picture(&mut cx, window, name), part)
 	};
 	let (bare, part) = sample(Duration::ZERO, "placeholders-bare");
@@ -473,5 +481,10 @@ fn placeholders_show_only_once_a_read_has_waited_150_ms() {
 	// At 100 ms the space page's blocks are kept unseen; at 200 ms they fill a much larger area.
 	assert!(unseen < 5_000, "unexpected placeholder blocks drawn before 150 ms ({unseen} pixels differ)");
 	assert!(shown > unseen + 20_000, "placeholder blocks were not drawn after 150 ms (unseen={unseen}, shown={shown})");
+	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	let panel = cx.update_window(window, |_, window, _| window.find(reg("progress:panel")).bounds()).unwrap();
+	let middle = Bounds::centered_at(panel.center(), size(px(80.), px(80.)));
+	let there = differing_from(&shown_pic, &bare, middle, 4);
+	assert!(there > 1_000, "no block stands where the page draws its panel ({there} pixels differ)");
 }
 

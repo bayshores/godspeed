@@ -179,8 +179,7 @@ fn safe_relative_path(raw: &Path, strip_top: bool) -> Result<PathBuf, String> {
 }
 
 /// Locates the enclosing `.app` bundle from an executable path (`.../godspeed.app/Contents/MacOS/godspeed`).
-#[cfg_attr(not(any(test, target_os = "macos")), expect(dead_code, reason = "used on macOS updater installs and unit tests"))]
-pub(crate) fn mac_bundle_from_exe(exe: &Path) -> Option<PathBuf> {
+fn mac_bundle_from_exe(exe: &Path) -> Option<PathBuf> {
 	let macos_dir = exe.parent()?;
 	if macos_dir.file_name().and_then(|n| n.to_str()) != Some("MacOS") {
 		return None;
@@ -191,6 +190,33 @@ pub(crate) fn mac_bundle_from_exe(exe: &Path) -> Option<PathBuf> {
 	}
 	let bundle = contents_dir.parent()?;
 	bundle.extension().and_then(|e| e.to_str()).filter(|e| e.eq_ignore_ascii_case("app")).map(|_| bundle.to_path_buf())
+}
+
+/// Whether no update can replace the app running from `exe` until the learner moves it. A Mac app
+/// opened from its disk image sits on a read-only volume, and so does the copy macOS makes of a
+/// downloaded app that was never moved (App Translocation). An administrator cannot write there
+/// either.
+pub(crate) fn must_move(exe: &Path) -> bool {
+	mac_bundle_from_exe(exe)
+		.is_some_and(|bundle| bundle.components().any(|part| part.as_os_str() == "AppTranslocation") || on_read_only_volume(&bundle))
+}
+
+#[cfg(target_os = "macos")]
+fn on_read_only_volume(path: &Path) -> bool {
+	match rustix::fs::statvfs(path) {
+		Ok(volume) => volume.f_flag.contains(rustix::fs::StatVfsMountFlags::RDONLY),
+		Err(err) => {
+			// Taken for writable, so an update is still offered and its install says what is wrong.
+			eprintln!("[updater] couldn't read the volume of {}: {err}", path.display());
+			false
+		}
+	}
+}
+
+/// Only a Mac runs an app from its download.
+#[cfg(not(target_os = "macos"))]
+fn on_read_only_volume(_path: &Path) -> bool {
+	false
 }
 
 /// Quotes `text` safely for POSIX `/bin/sh` using single quotes.
@@ -233,6 +259,9 @@ fn install_macos(version: &str, bytes: &[u8], restart: bool) -> Result<(), Strin
 	use std::process::Command;
 
 	let exe = std::env::current_exe().map_err(|err| format!("couldn't locate executable: {err}"))?;
+	if must_move(&exe) {
+		return Err(format!("the app runs from a read-only place, so it cannot be replaced: {}", exe.display()));
+	}
 	let bundle = mac_bundle_from_exe(&exe).ok_or_else(|| format!("executable is not inside a .app bundle: {}", exe.display()))?;
 	let parent = bundle.parent().ok_or("bundle has no parent folder")?;
 	let stamp = format!("{}-{}", version, gs_base::ids::uuid());
@@ -587,6 +616,23 @@ mod tests {
 		assert!(is_deb(b"!<arch>\ndebian-binary   1700000000  0     0     100644  4         `\n2.0\n"));
 		assert!(!is_deb(b"\x7fELF"));
 		assert!(!is_deb(b"!<arch>\nother"));
+	}
+
+	#[test]
+	fn an_app_opened_from_its_download_must_move_and_an_installed_one_need_not() {
+		assert!(must_move(Path::new("/private/var/folders/x/AppTranslocation/ID/d/godspeed.app/Contents/MacOS/godspeed")));
+		assert!(!must_move(Path::new("/Applications/godspeed.app/Contents/MacOS/godspeed")));
+		assert!(!must_move(Path::new("/tmp/target/debug/godspeed-app")));
+	}
+
+	/// The Mac's own system volume is read-only, as a disk image is. A folder that only needs an
+	/// administrator is no reason to move.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_read_only_volume_is_told_from_a_folder_that_needs_an_administrator() {
+		assert!(on_read_only_volume(Path::new("/System/Applications")));
+		assert!(!on_read_only_volume(Path::new("/Library")));
+		assert!(!on_read_only_volume(&std::env::temp_dir()));
 	}
 
 	#[test]

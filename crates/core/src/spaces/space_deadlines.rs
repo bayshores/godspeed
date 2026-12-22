@@ -5,9 +5,11 @@ use std::collections::HashSet;
 
 use gs_base::re::collapse_spaces;
 use gs_base::text;
+use gs_base::time::parse_date;
 use gs_json::{Json, Obj, stringify};
 
 use super::page_piece::check_piece;
+use super::today_note::local_day;
 use crate::contracts::space::{SpaceDeadlineError, MAX_FILE_PROBLEMS, is_calendar_date, is_clock_time, is_deadline_kind};
 use crate::study::progress::days_between;
 
@@ -189,6 +191,16 @@ pub(crate) fn new_deadline(known: &HashSet<String>, init: &Json, id: String) -> 
 	Ok(with_files(Json::Obj(base), file_ids, left_out, false))
 }
 
+/// Whether a done deadline stays done when `patch` moves it. One saved done as a late add was
+/// never ticked and has no `doneAt`, so its new date decides again. An unreadable `now` keeps it.
+fn stays_done(prev: &Json, patch: &Json, now: &str) -> bool {
+	let moved_to = patch["date"].as_str().filter(|date| prev["date"].as_str() != Some(*date));
+	match (moved_to, parse_date(now)) {
+		(Some(date), Some(now_ms)) if prev.get("doneAt").is_none() => saved_done(date, &local_day(now_ms)),
+		_ => true,
+	}
+}
+
 /// The deadline `prev` with `patch` applied. `now` stamps a newly ticked deadline.
 pub(crate) fn changed_deadline(known: &HashSet<String>, prev: &Json, patch: &Json, now: &str) -> Result<Json, SpaceDeadlineError> {
 	// A cleared field is `null` in the patch; a missing one keeps what the deadline had.
@@ -212,7 +224,7 @@ pub(crate) fn changed_deadline(known: &HashSet<String>, prev: &Json, patch: &Jso
 	let assignment = file_field("assignmentFileId")?;
 	let about = file_field("aboutFileId")?;
 	let prev_done = prev["done"].as_bool() == Some(true);
-	let done = patch["done"].as_bool().unwrap_or(prev_done);
+	let done = patch["done"].as_bool().unwrap_or_else(|| prev_done && stays_done(prev, patch, now));
 	// Ticking stamps the time; unticking clears it; leaving it alone keeps it.
 	let done_at = if !done {
 		None
@@ -318,6 +330,22 @@ mod tests {
 		assert_eq!(again["doneAt"], Json::from("NOW"));
 		let unticked = changed_deadline(&known(), &ticked, &json!({ "done": false, "time": null, "source": null }), "T").unwrap();
 		assert_eq!(stringify(&unticked), r#"{"id":"d","kind":"exam","name":"Mid","date":"2026-11-02","fileIds":["f1"],"done":false,"leftOutIds":["f2"]}"#);
+	}
+
+	#[test]
+	fn a_late_add_that_moves_is_open_again_and_a_ticked_deadline_stays_done() {
+		let now = "2026-11-22T12:00:00.000Z";
+		let late = json!({ "id": "d", "kind": "exam", "name": "Mid", "date": "2026-10-13", "fileIds": [], "done": true });
+		let after = |prev: &Json, patch: Json, now: &str| changed_deadline(&known(), prev, &patch, now).unwrap()["done"].clone();
+		assert_eq!(after(&late, json!({ "date": "2026-12-22" }), now), json!(false), "its new date is still to come");
+		assert_eq!(after(&late, json!({ "date": "2026-10-20" }), now), json!(true), "its new date is long past too");
+		assert_eq!(after(&late, json!({ "date": "2026-10-13", "name": "Midterm" }), now), json!(true), "it did not move");
+		assert_eq!(after(&late, json!({ "date": "2026-12-22", "done": true }), now), json!(true), "the change says it is done");
+		assert_eq!(after(&late, json!({ "date": "2026-12-22" }), "T"), json!(true), "an unreadable time decides nothing");
+		let mut ticked = late.clone();
+		ticked.as_obj_mut().unwrap().insert("doneAt", "2026-10-12T09:00:00.000Z");
+		let moved = changed_deadline(&known(), &ticked, &json!({ "date": "2026-12-22" }), now).unwrap();
+		assert_eq!((moved["done"].clone(), moved["doneAt"].clone()), (json!(true), ticked["doneAt"].clone()));
 	}
 
 	#[test]

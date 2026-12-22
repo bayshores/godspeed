@@ -33,9 +33,11 @@ pub(crate) const LEFTOVER_IDLE_MS: i64 = 5 * 60_000;
 /// - each message gets an id;
 /// - a cleanly posed question's placeholder result is never saved (the record ends at the
 ///   unanswered call); an errored question call is (the model's retry context);
+/// - a message the record already holds is not saved again (a learner's line saved as the app
+///   quits, whose turn ends after all);
 /// - in a Study lesson, one keep-check verdict per new quiz that carries a keep.
 ///
-/// Returns the stamped new messages. Err is `SettleError::NotSaved`.
+/// Returns the stamped new messages, also those the record already held. Err is `SettleError::NotSaved`.
 pub fn persist_turn(app: &App, chat_id: &str, base_count: usize, turn_messages: &[Json]) -> Result<Vec<Json>, SettleError> {
 	save_turn(app, chat_id, base_count, turn_messages).map_err(|err| {
 		eprintln!("[chat {chat_id}] persist failed: {err}");
@@ -55,7 +57,8 @@ fn save_turn(app: &App, chat_id: &str, base_count: usize, turn_messages: &[Json]
 		stamped.push(if message["id"].truthy() { message.clone() } else { with_id(message) });
 	}
 	let messages = record["messages"].items();
-	let transcript: Vec<Json> = messages.iter().chain(&stamped).cloned().collect();
+	let unsaved = stamped.iter().filter(|new| !messages.iter().any(|saved| saved["id"] == new["id"]));
+	let transcript: Vec<Json> = messages.iter().chain(unsaved).cloned().collect();
 	let tree = record.get("tree").filter(|t| !t.is_null());
 	// Only a Chat quiz takes a keep; one sent to another lesson's quiz is ignored.
 	let study = ChatKind::of(&record) == ChatKind::Chat;
@@ -188,5 +191,20 @@ mod tests {
 		assert_eq!(saved.len(), 3);
 		assert_eq!(saved[2]["isError"], json!(true));
 		assert_eq!(persist_turn(&app, "chat_gone", 0, &[]).unwrap_err(), SettleError::NotSaved);
+	}
+
+	#[test]
+	fn a_line_already_in_the_record_is_not_saved_again_and_is_still_told_as_the_turns() {
+		let root = scratch_dir("persist-saved-line");
+		let app = test_app(&root);
+		let id = app.stores.chats.create_chat("t", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let line = json!({ "id": "steer_1", "role": "user", "content": "shorter please", "timestamp": 1 });
+		app.stores.chats.save_messages(&id, std::slice::from_ref(&line)).unwrap();
+		let reply = json!({ "id": "msg_reply", "role": "assistant", "content": [{ "type": "text", "text": "Sets." }], "stopReason": "stop" });
+		let stamped = persist_turn(&app, &id, 0, &[line, reply]).unwrap();
+		assert_eq!(stamped.len(), 2);
+		let record = app.stores.chats.get_chat(&id).unwrap();
+		let saved: Vec<Option<&str>> = record["messages"].items().iter().map(|m| m["id"].as_str()).collect();
+		assert_eq!(saved, [Some("steer_1"), Some("msg_reply")]);
 	}
 }

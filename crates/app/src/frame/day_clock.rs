@@ -1,0 +1,138 @@
+//! The clock the pages count from. It moves on when some words on screen change, and a new local
+//! day or time zone has what was read for the old one read again.
+
+use gpui_kit::Context;
+use gs_base::clock;
+
+use super::Frame;
+use crate::derive::time_left::{LocalDay, clock_step, next_wake};
+
+impl Frame {
+	/// Moves the time on, and sets the clock for the next change of any words the pages count.
+	pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
+		self.now = clock::now_ms();
+		let local_day = LocalDay::at(self.now);
+		if self.local_day != local_day {
+			// Kept before the reads, since the deadlines tick again as they land.
+			self.local_day = local_day;
+			self.feed.update(cx, |feed, cx| feed.read_day(cx));
+			self.deadline_detail.update(cx, |page, cx| page.reload_shown(cx));
+		}
+		let dues: Vec<i64> = self.feed.read(cx).data().deadlines.ready().map(|deadlines| deadlines.open.iter().filter_map(|deadline| deadline.due_ms).collect()).unwrap_or_default();
+		self.next_change = next_wake(&dues, self.now);
+		// A held clock never moves; waiting on it would re-arm a 1 ms timer in a tight loop.
+		#[cfg(test)]
+		if clock::held() {
+			self._clock = None;
+			return;
+		}
+		self._clock = Some(cx.spawn(async move |frame, cx| {
+			loop {
+				let Ok(wait) = frame.read_with(cx, |frame, _| clock_step(frame.next_change, clock::now_ms())) else { return };
+				cx.background_executor().timer(wait).await;
+				// The frame is gone only once its window has closed, and then nothing is left to draw.
+				if frame.update(cx, Frame::catch_up).unwrap_or(true) {
+					return;
+				}
+			}
+		}));
+	}
+
+	/// Ticks when the planned change has passed, or the local day or time zone is another one, and
+	/// says whether it did. The time stays as it is otherwise, since pages are built again when it
+	/// moves. With no clock set, as when a test froze it, nothing moves.
+	pub(super) fn catch_up(&mut self, cx: &mut Context<Self>) -> bool {
+		let now = clock::now_ms();
+		let behind = self._clock.is_some() && (now >= self.next_change || self.local_day != LocalDay::at(now));
+		if behind {
+			self.tick(cx);
+			cx.notify();
+		}
+		behind
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(super) mod tests {
+	use std::time::Duration;
+
+	use gpui_kit::{App, AppContext as _, HeadlessAppContext, Task, px, size};
+	use gs_base::time::{DAY_MS, parse_date};
+	use gs_json::json;
+
+	use super::*;
+	use crate::headless;
+	use crate::pages::Place;
+	use crate::records::Read;
+	use crate::records::feed::{Snapshot, tests::scratch_app};
+
+	#[test]
+	fn a_window_back_in_front_moves_the_time_on_only_when_the_words_have_changed() {
+		let moment = |text: &str| parse_date(text).unwrap();
+		let opened = moment("2026-12-15T10:00:00Z");
+		let _opened = clock::hold_on_this_thread(opened);
+		let mut cx = headless::context();
+		let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| {
+			let since = cx.background_executor().now();
+			cx.new(|cx| Frame::fixed(Snapshot::waiting(since), window, cx))
+		});
+		// A held clock sets no wait, so the test stands one in for the wait the Mac slept through.
+		let mut back = |waiting: bool| {
+			cx.update_window(window, |_, window, cx| {
+				frame.update(cx, |frame, cx| {
+					frame._clock = waiting.then(|| Task::ready(()));
+					frame.window_switched(window, cx);
+					frame.now
+				})
+			})
+			.unwrap()
+		};
+		let _soon = clock::hold_on_this_thread(moment("2026-12-15T11:00:00Z"));
+		assert_eq!(back(true), opened, "no words changed within the hour");
+		let slept = moment("2026-12-18T09:00:00Z");
+		let _slept = clock::hold_on_this_thread(slept);
+		assert_eq!(back(false), opened, "a frozen clock stays");
+		assert_eq!(back(true), slept);
+	}
+
+	#[test]
+	fn a_new_day_reads_the_deadlines_and_the_open_deadline_page_again() {
+		let (_scratch, app) = scratch_app();
+		let space = app.stores.spaces.create_space(&json!({ "name": "Wave Optics" })).unwrap()["id"].str_or_empty().to_owned();
+		let exam = app.stores.spaces.add_deadline(&space, &json!({ "kind": "exam", "name": "Final", "date": "2099-03-02" })).unwrap()["id"].str_or_empty().to_owned();
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (_window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::new(app, window, cx)));
+		until(&mut cx, "the window to open on its first place", |cx| !frame.read(cx).opening && frame.read(cx).feed.read(cx).data().deadlines.ready().is_some());
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Deadline(exam.into()), cx)));
+		let page = cx.update(|cx| frame.read(cx).deadline_detail.clone());
+		until(&mut cx, "the deadline's page", |cx| page.read(cx).record.ready().is_some());
+
+		let before = cx.update(|cx| {
+			page.update(cx, |page, _| page.record = Read::Failed("yesterday's read".to_owned()));
+			frame.update(cx, |frame, cx| {
+				let before = frame.feed.read(cx).versions();
+				assert!(!frame.catch_up(cx), "it is still the same day");
+				frame.local_day = LocalDay::at(frame.now - DAY_MS);
+				assert!(frame.catch_up(cx));
+				before
+			})
+		});
+		until(&mut cx, "the new day's reads", |cx| {
+			let after = frame.read(cx).feed.read(cx).versions();
+			after.deadlines > before.deadlines && after.progress > before.progress && page.read(cx).record.ready().is_some()
+		});
+	}
+
+	pub(crate) fn until(cx: &mut HeadlessAppContext, what: &str, done: impl Fn(&App) -> bool) {
+		for _ in 0..200 {
+			cx.background_executor.advance_clock(Duration::from_millis(20));
+			cx.run_until_parked();
+			if cx.update(|cx| done(cx)) {
+				return;
+			}
+			std::thread::sleep(Duration::from_millis(10));
+		}
+		panic!("waited for {what}");
+	}
+}

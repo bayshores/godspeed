@@ -225,7 +225,11 @@ impl SpaceDialogState {
 		if self.asking.is_some() {
 			self.asking = None;
 			cx.notify();
-		} else if self.has_unsaved(cx) {
+			return;
+		}
+		// Esc and a press on the dim leave the cursor in the field, so a typed rule is not yet in the list.
+		self.commit_rule(window, cx);
+		if self.has_unsaved(cx) {
 			self.asking = Some(SpaceDialogAsk::Discard);
 			cx.notify();
 		} else {

@@ -7,7 +7,8 @@ use super::note_file::Written;
 
 /// Where a note stands. `Active`: godspeed writes it. `Yours`: the learner took the `godspeed`
 /// key out, so it is theirs. `Kept`: the learner's own note handed over with `godspeed: keep`.
-/// `Removed`: the file is gone and is never made again, except by "Note this".
+/// `Removed`: the file is gone and is never made again, except by "Note this". It is updated again
+/// once the learner puts the file back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoteState {
 	Active,

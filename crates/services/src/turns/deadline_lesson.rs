@@ -115,6 +115,19 @@ mod tests {
 	}
 
 	#[test]
+	fn a_closed_space_takes_no_new_lesson_on_its_deadlines() {
+		let root = scratch_dir("deadline-lesson-closed");
+		let app = test_app(&root);
+		let space_id = space(&app);
+		let (exam, homework) = (deadline(&app, &space_id, "exam", "2099-01-15"), deadline(&app, &space_id, "homework", "2099-01-15"));
+		app.stores.spaces.update_space(&space_id, &json!({ "closed": true })).unwrap();
+		for (deadline_id, work_on) in [(&exam, false), (&homework, true)] {
+			assert_eq!(deadline_lesson(&app, &space_id, deadline_id, work_on).unwrap(), Err("That space was closed or deleted.".to_owned()));
+		}
+		assert!(app.stores.chats.list_space_chats(&space_id).is_empty(), "a refused lesson left a chat");
+	}
+
+	#[test]
 	fn refuses_what_the_window_offers_no_key_for() {
 		let root = scratch_dir("deadline-lesson-refusals");
 		let app = test_app(&root);

@@ -215,15 +215,15 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Win
 		window,
 		cx,
 	));
-	slider_row("Text size", "size", pct, track, text_one)
+	slider_row("Text size", Role::Section, "size", pct, track, text_one)
 }
 
-/// A slider under its name, with its value at the row's end.
-pub(super) fn slider_row(name: &'static str, thing: &str, value: String, track: gpui_kit::Div, ink: gpui_kit::Hsla) -> AnyElement {
+/// A slider under its name in `role`, with its value at the row's end.
+pub(super) fn slider_row(name: &'static str, role: Role, thing: &str, value: String, track: gpui_kit::Div, ink: gpui_kit::Hsla) -> AnyElement {
 	v_flex()
 		.w_full()
 		.gap(px(8.))
-		.child(Words::new(name, Role::Section, ink).named(PAGE, &format!("{thing}-lbl")))
+		.child(Words::new(name, role, ink).named(PAGE, &format!("{thing}-lbl")))
 		.child(
 			h_flex()
 				.w_full()
