@@ -3,8 +3,9 @@
 //! tokio thread and its result comes back to the view; events from `app.events` come back the
 //! same way. Both arrive through futures that do not care which executor polls them (a tokio
 //! `JoinHandle` and a tokio channel), so gpui's own executor awaits them.
-//! A result whose view is gone is dropped, so what the learner sends to a chat goes through
-//! `pages/lesson_sent.rs` instead, which outlives the page.
+//! A result whose view is gone is dropped. So what the learner sends to a chat goes through
+//! `pages/lesson_sent.rs` instead, which outlives the page, and files they pick or drop keep what
+//! was refused in `frame/kept_files.rs`.
 
 use gpui_kit::{Context, Task};
 use gs_base::events::{Event, EventKind, Events};

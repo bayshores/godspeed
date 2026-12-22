@@ -68,6 +68,9 @@ pub(super) struct SessionPlan {
 	pub due_today: Option<String>,
 	/// Whether to load the learner's own agent skills, plugins, and MCP servers for this chat.
 	pub use_own_tools: bool,
+	/// Whether the agent may use its own web search. The instructions name the switch while it is
+	/// off, so a change of it changes their hash and opens a new session.
+	pub web_search: bool,
 }
 
 /// What a turn's settle needs of its plan.
@@ -132,6 +135,7 @@ impl SessionPlan {
 			persist: true,
 			builtin_tools: None,
 			use_own_tools: self.use_own_tools,
+			web_search: self.web_search,
 		}
 	}
 

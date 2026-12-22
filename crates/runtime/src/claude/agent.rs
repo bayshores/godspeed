@@ -160,8 +160,11 @@ impl SessionLink {
 
 impl State {
 	fn write(&self, message: &gs_json::Json) {
+		// The helper reads with Node's readline, which also ends a line at U+2028 and U+2029. JSON
+		// holds them only inside strings, where their escapes mean the same text.
+		let line = stringify(message).replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
 		// Gone only once the helper has stopped, which the reader reports.
-		let _ = self.out.send(stringify(message));
+		let _ = self.out.send(line);
 	}
 
 	fn session(&self, key: &str) -> Option<Arc<Open>> {

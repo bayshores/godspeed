@@ -154,7 +154,13 @@ pub(crate) struct UpdaterHandle {
 impl UpdaterHandle {
 	/// Starts the updater for `data_dir` and begins the startup + 24-hour check loop when enabled.
 	pub(crate) fn start(data_dir: &Path) -> Self {
-		Self::start_with_config(UpdaterConfig::for_data_dir(data_dir), true)
+		let config = UpdaterConfig::for_data_dir(data_dir);
+		// Off the window's thread, since a temp folder can hold very many files.
+		#[cfg(target_os = "windows")]
+		if disabled_reason(&config).is_none() {
+			let _task = tasks::spawn_blocking("updater cleanup", || install::remove_old_installers(&std::env::temp_dir()));
+		}
+		Self::start_with_config(config, true)
 	}
 
 	/// Starts the updater with explicit `config`; `spawn_loop` controls whether the daily task runs.

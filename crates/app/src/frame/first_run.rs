@@ -104,10 +104,15 @@ impl Frame {
 		self.apply_update_snapshot(UpdateSnapshot { status: UpdateStatus::UpToDate, version: None, percent: None, revision: next_rev }, cx);
 	}
 
-	/// Opens Settings -> General and immediately kicks off a manual update check.
-	pub(crate) fn open_settings_and_check_updates(&mut self, cx: &mut Context<Self>) {
+	/// Opens Settings -> General.
+	pub(super) fn open_general_settings(&mut self, cx: &mut Context<Self>) {
 		self.settings.update(cx, |page, cx| page.select_section(SettingsSection::General, cx));
 		self.go(Place::Settings, cx);
+	}
+
+	/// Opens Settings -> General and immediately kicks off a manual update check.
+	pub(crate) fn open_settings_and_check_updates(&mut self, cx: &mut Context<Self>) {
+		self.open_general_settings(cx);
 		self.check_for_updates(cx);
 	}
 

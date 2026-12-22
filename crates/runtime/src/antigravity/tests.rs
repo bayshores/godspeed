@@ -688,6 +688,7 @@ async fn live_agy_end_to_end_smoke() {
 			persist: false,
 			builtin_tools: None,
 			use_own_tools: false,
+			web_search: true,
 		})
 		.await
 		.expect("open() failed");

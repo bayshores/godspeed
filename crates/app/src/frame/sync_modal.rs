@@ -3,19 +3,21 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use gpui_kit::{AnyElement, Context, SharedString, Task, Window};
+use gpui_kit::{AnyElement, App, Context, SharedString, Task, Window};
 use gs_core::spaces::sync_overview::SyncItemKind;
 use gs_services::spaces::sync_all::{apply_sync_selection, scan_all_linked_folders, set_file_reminders_muted, snooze_manual_sync};
 
 use super::Frame;
+use super::one_window::{add_files, say_if_refused};
+use super::window::main_window;
 use crate::bridge;
 use crate::kit::dialog::Open;
 use crate::kit::files_in::PickOptions;
 use crate::kit::notice::NoticeSpec;
 use crate::kit::sync_dialog::{SyncDialogView, file_noun, sync_dialog};
 use crate::later::update_later;
-use crate::records::files_ops::copy_paths_into_space;
 
 /// Global Sync files modal state.
 #[derive(Default)]
@@ -171,7 +173,7 @@ impl Frame {
 							frame.feed.update(cx, |feed, cx| feed.reload_sync(cx));
 							update_later(frame.window, cx.entity(), cx, |frame, window, cx| frame.close_sync_dialog(window, cx));
 							let notice = sync_applied_notice(n_extract, n_keep, n_retry);
-							frame.notify_notice(NoticeSpec { space_color: None, words: notice, error: false, undo: None }, cx);
+							frame.notify_notice(NoticeSpec { space_color: None, words: notice, error: false, key: None }, cx);
 						}
 						Err(why) => {
 							if let Some(modal) = &mut frame.sync.modal {
@@ -247,7 +249,7 @@ impl Frame {
 			return;
 		}
 		let options = PickOptions { files: true, directories: false, multiple: true, prompt: Some("Add files".into()) };
-		self.pick_for_space(space_id.to_owned().into(), options, |frame, space, paths, cx| frame.sync_copy_paths(&space, paths, cx), cx);
+		self.pick_for_space(space_id.to_owned().into(), options, take_picked, cx);
 	}
 
 	/// Says why no picker opened: in the dialog while it is up, as it covers the notices.
@@ -256,7 +258,7 @@ impl Frame {
 			modal.error = Some(why);
 			cx.notify();
 		} else {
-			self.notify_notice(NoticeSpec { space_color: None, words: why, error: true, undo: None }, cx);
+			self.notify_notice(NoticeSpec { space_color: None, words: why, error: true, key: None }, cx);
 		}
 	}
 
@@ -264,13 +266,13 @@ impl Frame {
 		if paths.is_empty() {
 			return;
 		}
+		let Some(app) = self.app.clone() else { return };
 		// The file picker can stay open past the dialog: the files still go in, and a notice says
 		// what was refused.
 		if !self.sync_dialog_open() {
-			self.run_add_files(space_id.to_owned().into(), paths, cx);
+			add_files(&app, space_id.to_owned().into(), paths, say_if_refused, cx);
 			return;
 		}
-		let Some(app) = self.app.clone() else { return };
 		let Some(modal) = &mut self.sync.modal else { return };
 		// The file picker can stay open while a scan or a save begins.
 		if modal.busy || modal.scanning {
@@ -281,22 +283,20 @@ impl Frame {
 		}
 		modal.busy = true;
 		modal.error = None;
-		let sid = space_id.to_owned();
-		modal._task = bridge::read(
-			cx,
-			"sync-copy-files",
-			move || copy_paths_into_space(&app, &sid, &paths),
-			|frame, result, cx| {
+		let frame = cx.weak_entity();
+		let show = move |result: Result<(), String>, cx: &mut App| {
+			// The window can close while the dialog is still busy.
+			let Some(frame) = frame.upgrade() else { return say_if_refused(result, cx) };
+			frame.update(cx, |frame, cx| {
 				if let Some(modal) = &mut frame.sync.modal {
 					modal.busy = false;
-					if let Err(why) = result.and_then(|r| r) {
-						modal.error = Some(why.into());
-					}
+					modal.error = result.err().map(SharedString::from);
 				}
 				frame.feed.update(cx, |feed, cx| feed.reload_sync(cx));
 				cx.notify();
-			},
-		);
+			});
+		};
+		add_files(&app, space_id.to_owned().into(), paths, show, cx);
 		cx.notify();
 	}
 
@@ -323,6 +323,15 @@ impl Frame {
 			window,
 			cx,
 		))
+	}
+}
+
+/// Files picked with the dialog's Add files: the window open now takes them, whose dialog may show,
+/// and with none open they go in all the same.
+fn take_picked(app: &Arc<gs_services::App>, space_id: SharedString, paths: Vec<PathBuf>, cx: &mut App) {
+	match main_window(cx) {
+		Some((_, frame)) => frame.update(cx, |frame, cx| frame.sync_copy_paths(&space_id, paths, cx)),
+		None => add_files(app, space_id, paths, say_if_refused, cx),
 	}
 }
 

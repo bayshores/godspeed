@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use gs_base::re::Re;
-use gs_base::text::composed;
+use gs_base::text::{composed, split_word_break};
 
 use crate::log::js_log;
 
@@ -41,14 +41,23 @@ pub(crate) fn is_unspaced(ch: char) -> bool {
 /// - each Markdown mark that is not punctuation, and each tab, is a space, or `malloc` in backticks
 ///   would be another word than malloc;
 /// - a soft hyphen, which books hide inside long words, is taken out;
+/// - a word split at a line end is there whole too, beside its halves, which may be words of their
+///   own (`well-known`);
 /// - an accent is joined to its letter, however the text keeps it;
 /// - each Chinese, Japanese and Thai character is its own word, or a whole sentence would be one.
 ///
 /// Every text the app indexes goes through this, and so does every query. `tokenize` itself splits
 /// as MiniSearch does, which its recorded cases check.
 pub(crate) fn without_marks(text: &str) -> String {
+	let text = composed(text);
 	let mut out = String::with_capacity(text.len());
-	for ch in composed(text).chars() {
+	for (at, ch) in text.char_indices() {
+		let from = text[at..].chars();
+		if let Some(length) = split_word_break(out.chars().next_back(), from.clone()) {
+			let half = out.trim_end_matches(char::is_alphanumeric).len();
+			let whole: String = out[half..].chars().chain(from.skip(length).filter(|&c| c != '\u{ad}').take_while(|c| c.is_alphanumeric())).collect();
+			out.extend([" ", whole.as_str(), " "]);
+		}
 		match ch {
 			'\u{ad}' => {}
 			'`' | '=' | '|' | '~' | '^' | '$' | '<' | '>' | '\t' => out.push(' '),
@@ -182,6 +191,16 @@ mod tests {
 		let i = keyword_index([("a", text.as_str())]).unwrap();
 		assert_eq!(keyword_ranking(&i, "photosynthesis", 5), vec!["a"]);
 		assert_eq!(keyword_ranking(&i, "photo\u{ad}synthesis", 5), vec!["a"]);
+	}
+
+	#[test]
+	fn a_word_split_at_a_line_end_is_found_whole_and_by_its_halves() {
+		assert_eq!(tokenize(&without_marks("regu-\nlarization helps")), vec!["regu", "regularization", "larization", "helps"]);
+		assert_eq!(tokenize(&without_marks("a well-known fact")), vec!["a", "well", "known", "fact"]);
+		let split = without_marks("a well-\nknown photo\u{ad}syn-\nthe\u{ad}sis");
+		let i = keyword_index([("a", split.as_str())]).unwrap();
+		assert_eq!(keyword_ranking(&i, "photosynthesis", 5), vec!["a"]);
+		assert_eq!(keyword_ranking(&i, "known", 5), vec!["a"]);
 	}
 
 	#[test]

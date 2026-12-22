@@ -2,6 +2,7 @@
 //! reader can't see: spacing and line ends, a word split at a line end, ligatures and curly
 //! quotes. Offsets are UTF-16 units, as the window counts them.
 
+use gs_base::text::{is_hyphen, split_word_break};
 use gs_json::lone::to_utf16;
 
 /// The longest quote, in UTF-16 units.
@@ -34,16 +35,13 @@ fn is_space(unit: u16) -> bool {
 	matches!(unit, 0x09..=0x0d | 0x20 | 0xa0 | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x3000 | 0xfeff)
 }
 
-fn is_letter(unit: u16) -> bool {
-	char::from_u32(u32::from(unit)).is_some_and(char::is_alphabetic)
+/// The character a unit is; half of a character that takes two is no letter, space or mark.
+fn char_of(unit: u16) -> char {
+	char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
 fn is_word(unit: u16) -> bool {
-	unit == u16::from(b'_') || char::from_u32(u32::from(unit)).is_some_and(char::is_alphanumeric)
-}
-
-fn is_lower(unit: u16) -> bool {
-	char::from_u32(u32::from(unit)).is_some_and(char::is_lowercase)
+	unit == u16::from(b'_') || char_of(unit).is_alphanumeric()
 }
 
 /// What a unit reads as when matching: ligatures spelled out, curly quotes straight.
@@ -59,10 +57,6 @@ fn plain(unit: u16) -> Option<&'static str> {
 		0x201c..=0x201f | 0x2033 => "\"",
 		_ => return None,
 	})
-}
-
-fn is_hyphen(unit: u16) -> bool {
-	matches!(unit, 0x2d | 0xad | 0x2010)
 }
 
 /// The text as it is matched, for each of its units the offset in `text` it came from, and
@@ -88,22 +82,11 @@ fn fold_for_match(text: &str) -> (Vec<u16>, Vec<usize>, Vec<bool>) {
 			}
 			continue;
 		}
-		if is_hyphen(unit) && i > 0 && is_letter(units[i - 1]) {
-			let mut j = i + 1;
-			while j < units.len() && is_space(units[j]) && units[j] != 0x0a {
-				j += 1;
-			}
-			if units.get(j) == Some(&0x0a) {
-				j += 1;
-				while j < units.len() && is_space(units[j]) {
-					j += 1;
-				}
-				if units.get(j).is_some_and(|&u| is_lower(u)) {
-					i = j;
-					dropped_hyphen = true;
-					continue;
-				}
-			}
+		// Every character of the break is one unit, so its length counts units too.
+		if let Some(length) = split_word_break(units[..i].last().map(|&u| char_of(u)), units[i..].iter().map(|&u| char_of(u))) {
+			i += length;
+			dropped_hyphen = true;
+			continue;
 		}
 		match plain(unit) {
 			Some(spelled) => {
@@ -130,7 +113,7 @@ fn match_end(hay: &[u16], soft: &[bool], needle: &[u16], at: usize) -> Option<us
 	let (mut h, mut n) = (at, 0);
 	let mut skipped = false;
 	while n < needle.len() {
-		if !skipped && h > at && soft.get(h) == Some(&true) && is_hyphen(needle[n]) {
+		if !skipped && h > at && soft.get(h) == Some(&true) && is_hyphen(char_of(needle[n])) {
 			n += 1 + usize::from(needle.get(n + 1) == Some(&u16::from(b' ')));
 			skipped = true;
 			continue;

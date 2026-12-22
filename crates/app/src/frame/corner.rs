@@ -131,12 +131,12 @@ impl Frame {
 					Ok(Ok(Err(refused))) => {
 						eprintln!("[ask] the space {space_id} took no chat: {refused}");
 						frame.asked_refused(&line, cx);
-						frame.notify_notice(NoticeSpec { space_color: None, words: refused.into(), error: true, undo: None }, cx);
+						frame.notify_notice(NoticeSpec { space_color: None, words: refused.into(), error: true, key: None }, cx);
 					}
 					Ok(Err(why)) | Err(why) => {
 						eprintln!("[ask] couldn't ask the teacher: {why}");
 						frame.note_unsent_ask(line, space_id, cx);
-						frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't reach the teacher. Try again.".into(), error: true, undo: None }, cx);
+						frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't reach the teacher. Try again.".into(), error: true, key: None }, cx);
 					}
 				}
 			},

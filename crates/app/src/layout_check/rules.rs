@@ -1647,7 +1647,7 @@ mod tests {
 		let saved = path(&["reg:dialog:space", "ctl:space:save", LIT_MARK]);
 		let restart = path(&["reg:corner-slot", "reg:update-banner", "ctl:settings:update-restart", LIT_MARK]);
 		assert_eq!(corner_card(&restart).as_deref(), Some("reg:update-banner"), "a card is the first region in the corner slot");
-		assert_eq!(corner_card(&path(&["reg:notices", "ctl:notice:undo"])), None, "a notice that leaves by itself stands outside the corner slot and is not a card");
+		assert_eq!(corner_card(&path(&["reg:notices", "ctl:notice:key"])), None, "a notice that leaves by itself stands outside the corner slot and is not a card");
 		assert!(lit_per_view([send.as_slice(), model.as_slice(), saved.as_slice()].into_iter()).is_empty(), "the page, a pop-up and a dialog each light one");
 		assert_eq!(lit_per_view([send.as_slice(), other.as_slice()].into_iter()), ["two lit keys in one view, the page: ctl:ask:send, ctl:ask:keep"]);
 	}

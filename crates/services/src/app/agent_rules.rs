@@ -1,6 +1,7 @@
 //! Teaching rules an agent saves on its own. The rule goes into the same list the learner edits
 //! (Settings, Teacher for every lesson; Edit space for one space); agent-rules.json only marks
-//! it as the agent's. The learner can undo or edit it from the chat, the notice or Settings.
+//! it as the agent's. The learner can undo it from the notice, or change it
+//! in one of those two places.
 
 use gs_base::events::EventKind;
 use gs_base::locks::{Guard, LockKey};
@@ -106,7 +107,7 @@ fn outcome(app: &App, place: &Json, rule: &str) -> Json {
 	json!({ "ok": true, "rule": rule, "for": rule_for(place, name.as_deref()), "where": where_label(place, name.as_deref()) })
 }
 
-fn save(app: &App, text: &str, place: &Json, agent: Option<&str>) -> Result<Json, RuleFailure> {
+fn save(app: &App, text: &str, place: &Json) -> Result<Json, RuleFailure> {
 	let rule = clean_line(text, RULE_MAX_CHARS);
 	if rule.is_empty() {
 		return Err(too_long());
@@ -129,19 +130,14 @@ fn save(app: &App, text: &str, place: &Json, agent: Option<&str>) -> Result<Json
 		marks.push(json!({ "where": place, "text": rule, "at": time::iso_now() }));
 		Ok((Some(marks), ()))
 	})?;
-	let event = match agent.filter(|a| !a.is_empty()) {
-		Some(agent) => json!({ "saved": { "text": rule, "where": place, "label": label, "agent": agent } }),
-		None => json!({}),
-	};
-	app.events.emit(EventKind::RulesChanged, event);
+	app.events.emit(EventKind::RulesChanged, json!({ "saved": { "text": rule, "where": place } }));
 	Ok(saved)
 }
 
-/// Save a rule for the learner. With `agent` (the agent's name, from a chat)
-/// the window shows a notice; a lesson shows it in the chat. Ok has `rule`, `for` and `where`; Err
-/// is the message for the agent.
-pub fn save_rule_by_agent(app: &App, text: &str, place: &Json, agent: Option<&str>) -> Result<Json, String> {
-	save(app, text, place, agent).map_err(|failure| failure.message().to_owned())
+/// Save a rule for the learner. The window shows a notice with Undo for every new rule. Ok has
+/// `rule`, `for` and `where`; Err is the message for the agent.
+pub fn save_rule_by_agent(app: &App, text: &str, place: &Json) -> Result<Json, String> {
+	save(app, text, place).map_err(|failure| failure.message().to_owned())
 }
 
 /// Undo: take the rule out of its list. False when it isn't there.
@@ -196,16 +192,16 @@ mod tests {
 		let root = scratch_dir("rules-save");
 		let app = test_app(&root);
 		let mut events = app.events.subscribe();
-		let saved = save_rule_by_agent(&app, "  Keep   it short ", &area(), Some("Codex")).unwrap();
+		let saved = save_rule_by_agent(&app, "  Keep   it short ", &area()).unwrap();
 		assert_eq!(stringify(&saved), r#"{"ok":true,"rule":"Keep it short","for":"every lesson","where":"Every lesson"}"#);
 		assert_eq!(stringify(&rules_in_settings(&app)), r#"{"teaching":["Keep it short"]}"#);
 		let marks = agent_saved_rules(&app).unwrap();
 		assert_eq!((marks.len(), marks[0]["text"].as_str()), (1, Some("Keep it short")));
 		assert_eq!(
 			stringify(&events.try_recv().unwrap().payload),
-			r#"{"saved":{"text":"Keep it short","where":{"area":"teaching"},"label":"Every lesson","agent":"Codex"}}"#
+			r#"{"saved":{"text":"Keep it short","where":{"area":"teaching"}}}"#
 		);
-		save_rule_by_agent(&app, "Keep it short", &area(), None).unwrap();
+		save_rule_by_agent(&app, "Keep it short", &area()).unwrap();
 		assert_eq!(saved_marks(&app).len(), 1);
 		assert!(events.try_recv().is_err());
 	}
@@ -221,7 +217,7 @@ mod tests {
 				let (app, start, place) = (app.clone(), start.clone(), place.clone());
 				std::thread::spawn(move || {
 					start.wait();
-					save_rule_by_agent(&app, &rule, &place, None).unwrap();
+					save_rule_by_agent(&app, &rule, &place).unwrap();
 				})
 			};
 			let threads = [save(format!("A{round}")), save(format!("B{round}"))];
@@ -238,13 +234,13 @@ mod tests {
 	fn refusals_use_the_agents_words() {
 		let root = scratch_dir("rules-refuse");
 		let app = test_app(&root);
-		assert_eq!(save_rule_by_agent(&app, " \n ", &area(), None).unwrap_err(), "A rule is one line of 1 to 200 characters.");
-		assert_eq!(save_rule_by_agent(&app, "x", &json!({ "spaceId": "cls_gone" }), None).unwrap_err(), "No such space.");
+		assert_eq!(save_rule_by_agent(&app, " \n ", &area()).unwrap_err(), "A rule is one line of 1 to 200 characters.");
+		assert_eq!(save_rule_by_agent(&app, "x", &json!({ "spaceId": "cls_gone" })).unwrap_err(), "No such space.");
 		for n in 0..RULES_MAX {
-			save_rule_by_agent(&app, &format!("Rule {n}"), &area(), None).unwrap();
+			save_rule_by_agent(&app, &format!("Rule {n}"), &area()).unwrap();
 		}
 		assert_eq!(
-			save_rule_by_agent(&app, "One more", &area(), None).unwrap_err(),
+			save_rule_by_agent(&app, "One more", &area()).unwrap_err(),
 			"Every lesson already has 20 rules, the most it can hold. Tell the learner, and ask which one to remove in Settings."
 		);
 	}
@@ -253,7 +249,7 @@ mod tests {
 	fn undoing_a_rule_removes_it_and_its_mark() {
 		let root = scratch_dir("rules-remove");
 		let app = test_app(&root);
-		save_rule_by_agent(&app, "Be brief", &area(), None).unwrap();
+		save_rule_by_agent(&app, "Be brief", &area()).unwrap();
 		assert!(!remove_rule(&app, &area(), "Not there").unwrap());
 		assert!(remove_rule(&app, &area(), "Be brief").unwrap());
 		assert!(rules_in_settings(&app)["teaching"].is_null());
@@ -265,7 +261,7 @@ mod tests {
 	fn marks_for_rules_changed_in_settings_are_dropped() {
 		let root = scratch_dir("rules-stale");
 		let app = test_app(&root);
-		save_rule_by_agent(&app, "Be brief", &area(), None).unwrap();
+		save_rule_by_agent(&app, "Be brief", &area()).unwrap();
 		write_list(&app, &area(), &["Be shorter".to_owned()]).unwrap();
 		assert!(agent_saved_rules(&app).unwrap().is_empty());
 		assert!(saved_marks(&app).is_empty());
@@ -277,7 +273,7 @@ mod tests {
 		let app = test_app(&root);
 		let space = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
 		let place = json!({ "spaceId": space["id"] });
-		let saved = save_rule_by_agent(&app, "Show every step", &place, Some("Codex")).unwrap();
+		let saved = save_rule_by_agent(&app, "Show every step", &place).unwrap();
 		assert_eq!((saved["for"].as_str(), saved["where"].as_str()), (Some("Algebra"), Some("Lessons in Algebra")));
 		assert_eq!(stringify(&app.stores.spaces.get_space(space["id"].as_str().unwrap()).unwrap()["rules"]), r#"["Show every step"]"#);
 		assert!(rules_in_settings(&app).is_null());

@@ -181,9 +181,18 @@ impl LessonPage {
 		std::mem::take(&mut self.waiting_files)
 	}
 
-	/// Gives a page that has opened no chat yet the files a closed window's boxes held.
-	pub(crate) fn hold_files(&mut self, files: HashMap<SharedString, WaitingFiles>) {
-		self.waiting_files = files;
+	/// Gives each chat the files kept for it since its window closed: the box of the open chat takes
+	/// its own at once, and the others wait until their chat opens.
+	pub(crate) fn hold_files(&mut self, kept: HashMap<SharedString, WaitingFiles>, cx: &mut Context<Self>) {
+		for (chat_id, files) in kept {
+			if self.chat_id.as_ref() == Some(&chat_id) {
+				self.writing.update(cx, |box_, cx| box_.put_files_back(files, cx));
+			} else {
+				let waiting = self.waiting_files.entry(chat_id).or_default();
+				waiting.ready.extend(files.ready);
+				waiting.unread.extend(files.unread);
+			}
+		}
 	}
 
 	/// Drops the files that waited in the boxes of the deleted chats `chat_ids`.

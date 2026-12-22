@@ -138,7 +138,7 @@ fn space_tools(app: &Arc<App>, space_id: &str) -> SpaceToolContext {
 	}
 }
 
-/// save_rule: the rule joins the learner's rules; the chat shows it with Undo and Edit.
+/// save_rule: the rule joins the learner's rules, and the window shows a notice with Undo.
 fn save_rule(app: &Arc<App>, lesson_scope: Option<&str>) -> SaveRule {
 	let (app, lesson_scope) = (app.clone(), lesson_scope.map(str::to_owned));
 	Arc::new(move |rule, scope, area| {
@@ -148,8 +148,8 @@ fn save_rule(app: &Arc<App>, lesson_scope: Option<&str>) -> SaveRule {
 			(true, Some(space_id)) => json!({ "spaceId": space_id }),
 			(false, _) => json!({ "area": area.unwrap_or(DEFAULT_RULE_AREA) }),
 		};
-		match save_rule_by_agent(&app, rule, &place, None) {
-			Ok(saved) => json!({ "saved": true, "rule": saved["rule"], "for": saved["for"], "where": place, "note": "Saved. The learner sees it in the chat and can undo or edit it." }),
+		match save_rule_by_agent(&app, rule, &place) {
+			Ok(saved) => json!({ "saved": true, "rule": saved["rule"], "for": saved["for"], "where": place, "note": "Saved. The learner sees a notice and can undo it there, or change it later in Settings, Teacher (one space's rule: in Edit space)." }),
 			Err(error) => Json::from(error),
 		}
 	})
@@ -252,6 +252,45 @@ mod tests {
 	fn setup_of(app: &Arc<App>, record: &Json, effective: &Json, teaching: bool) -> LessonSetup {
 		let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false, folder: None, look: false, learner_asks: false };
 		lesson_setup(app, record, effective, turn)
+	}
+
+	/// The full instructions list what the sessions started today read, so an edit there always
+	/// reaches the teacher. The other parts are listed only while they have a saved version.
+	#[test]
+	fn the_full_instructions_list_the_parts_new_sessions_read() {
+		use std::collections::BTreeSet;
+
+		use gs_agent::teacher::prompt_segments::all_segment_paths;
+
+		use crate::app::prompt_segments::{prompt_segments, reset_prompt_segment, save_prompt_segment};
+		use crate::turns::homework::create_homework;
+		use crate::turns::lessons::{CreateLessonInput, LessonStart, create_chat, create_lesson};
+
+		let root = scratch_dir("lesson-instruction-parts");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = json!({ "id": "f_test", "origin": "copied", "name": "Practice.pdf", "path": "Practice.pdf", "kind": "info", "contentFp": "x", "status": "ready", "addedAt": "t" });
+		app.stores.spaces.save_files(&space_id, vec![file], &[]).unwrap();
+		let deadline_id = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "HW6", "kind": "homework", "date": "2099-01-15" })).unwrap()["id"].str_or_empty().to_owned();
+		let on_files = CreateLessonInput { space_id: Some(space_id.clone()), start: LessonStart::Files { file_ids: vec!["f_test".to_owned()], title: None }, for_deadline: None };
+		let started = [create_chat(&app, "What is a limit?", Some(&space_id)).unwrap().unwrap(), create_lesson(&app, on_files).unwrap().unwrap().chat, create_homework(&app, &space_id, &deadline_id).unwrap().unwrap().chat];
+
+		let all = all_segment_paths();
+		let mark = |path: &str| format!("My version of {path}.");
+		for path in &all {
+			save_prompt_segment(&app, path, &mark(path)).unwrap();
+		}
+		let effective = app.stores.settings.effective_settings().unwrap();
+		let prompts = started.map(|record| setup_of(&app, &record, &effective, false).prompt);
+		let read: BTreeSet<String> = all.iter().filter(|path| prompts.iter().any(|prompt| prompt.contains(&mark(path)))).map(|path| (*path).to_owned()).collect();
+		let listed = || -> BTreeSet<String> { prompt_segments(&app)["segments"].items().iter().map(|s| s["path"].str_or_empty().to_owned()).collect() };
+
+		assert_eq!(listed().len(), all.len(), "every part with a saved version is listed");
+		for path in &all {
+			reset_prompt_segment(&app, path).unwrap();
+		}
+		assert_eq!(listed(), read);
+		assert!(read.contains("study/10-study.md") && !read.contains("teacher/10-planning.md"), "{read:?}");
 	}
 
 	/// A new lesson tool fails here until lesson_steps.rs says what it is on the lesson's desk: a

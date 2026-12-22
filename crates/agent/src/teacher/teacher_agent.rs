@@ -11,7 +11,7 @@ use gs_core::contracts::chat::TOPIC_DONE_TOOL;
 use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use gs_core::messages::pending::is_question_tool;
 use gs_core::session::folder_chat_note::WINDOW_ONLY_TOOLS;
-use gs_core::session::tool_switches::switched_off_tools_note;
+use gs_core::session::tool_switches::{switched_off_tools_note, web_search_on};
 use gs_engine::turn::tool::Tool;
 use gs_engine::turn::tool_host::ToolHost;
 use gs_json::Json;
@@ -64,6 +64,8 @@ impl<'a> AgentBuildOptions<'a> {
 pub struct LessonSetup {
 	pub prompt: String,
 	pub host: ToolHost,
+	/// Whether the agent may use its own web search as well. `prompt` says so when it may not.
+	pub web_search: bool,
 }
 
 /// The tools whose clean result ends the turn, so the learner's answer starts the next one: a
@@ -90,7 +92,7 @@ fn build_setup(kind: AgentKind, opts: AgentBuildOptions, tools: Vec<FnTool>) -> 
 	let stops = stop_tools(kind, &tools);
 	let refused = if opts.side_turn { side_turn_refused(&tools) } else { Vec::new() };
 	let host = ToolHost::new(tools.into_iter().map(FnTool::into_arc).collect(), stops).refuse(refused, SIDE_TURN_REFUSAL);
-	LessonSetup { prompt, host }
+	LessonSetup { prompt, host, web_search: web_search_on(opts.tool_toggles.as_ref()) }
 }
 
 /// The explicit registry when the caller passed one, else the built one. A folder chat's tools

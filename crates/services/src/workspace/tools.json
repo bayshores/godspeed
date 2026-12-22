@@ -176,7 +176,7 @@
 	{
 		"name": "save_rule",
 		"title": "Save a teaching rule",
-		"description": "Save a rule on how godspeed's teacher teaches this learner when they state a lasting preference (\"use Python for code examples\", \"shorter answers\"). Joins learner's rules in Settings, for every lesson or one space's lessons; applies from next turn. Not for one-off requests or facts about the learner (remember for those). Don't ask first: the godspeed window shows it with Undo and Edit.",
+		"description": "Save a rule on how godspeed's teacher teaches this learner when they state a lasting preference (\"use Python for code examples\", \"shorter answers\"). Joins learner's rules in Settings, for every lesson or one space's lessons; applies from next turn. Not for one-off requests or facts about the learner (remember for those). Don't ask first: the godspeed window shows a notice with Undo, and the learner can change it later in Settings, Teacher (one space's rule: in Edit space).",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -44,7 +44,7 @@ pub(crate) fn save_as(name: &str, bytes: Vec<u8>, frame: WeakEntity<Frame>, cx: 
 }
 
 fn notice(frame: &WeakEntity<Frame>, words: String, error: bool, cx: &mut App) {
-	let _ = frame.update(cx, |frame, cx| frame.notify_notice(NoticeSpec { space_color: None, words: words.into(), error, undo: None }, cx));
+	let _ = frame.update(cx, |frame, cx| frame.notify_notice(NoticeSpec { space_color: None, words: words.into(), error, key: None }, cx));
 }
 
 /// The panel opens in Downloads, where a browser's download would land, or else the home folder.

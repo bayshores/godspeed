@@ -11,7 +11,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use gs_base::clock;
 use gs_json::{Json, json};
-use gs_runtime::{Ask, End, Part, Runtime, Session, SessionEvent, SessionSpec, ToolCall, ToolReply, Usage, Verdict};
+use gs_runtime::{Ask, End, Part, Runtime, Session, SessionEvent, SessionSpec, ToolCall, ToolReply, Usage, Verdict, WEB_SEARCH_TOOL};
 
 use super::abort::Abort;
 use super::tool_host::ToolHost;
@@ -113,6 +113,8 @@ pub async fn run_once(runtime: &Runtime, cwd: &Path, job: OneOff) -> Result<Fini
 		persist: false,
 		builtin_tools: Some(job.builtin_tools.clone()),
 		use_own_tools: false,
+		// Codex reads no list of built-in tools, so a job that lists no web search says so here.
+		web_search: job.builtin_tools.iter().any(|tool| tool == WEB_SEARCH_TOOL),
 	};
 	let abort = job.abort.clone();
 	let session = tokio::select! {

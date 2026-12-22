@@ -446,21 +446,23 @@ fn askable(note: &Json) -> bool {
 }
 
 /// The lesson's pages (the shape `notes_list::page` makes, in the order the topics were
-/// answered) and the asks it still owes: `{pages, asks: [{topicId, name, maxLength}]}`. None when
-/// the lesson does not exist.
+/// answered), the asks it still owes and whether a note could not be written:
+/// `{pages, asks: [{topicId, name, maxLength}], refused}`. None when the lesson does not exist.
 pub fn lesson_vault_notes(app: &App, chat_id: &str) -> Result<Option<Json>, String> {
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(None) };
-	let Some(space_id) = record["spaceId"].as_str().filter(|s| !s.is_empty()) else { return Ok(Some(json!({ "pages": [], "asks": [] }))) };
+	let Some(space_id) = record["spaceId"].as_str().filter(|s| !s.is_empty()) else { return Ok(Some(json!({ "pages": [], "asks": [], "refused": false }))) };
 	let known = space_topics(app, space_id)?.unwrap_or_default();
 	let saved = app.stores.vault_notes.read();
 	let sending = app.vault.pass.sending.lock().get(space_id).cloned().unwrap_or_default();
 	let queued = app.vault.pass.waiting.lock().get(space_id).is_some_and(|w| w.lessons.contains(chat_id));
 	let fresh: HashSet<String> = if queued { unsent_answers(app, &saved, chat_id)?.counts.into_iter().map(|(t, _)| t).collect() } else { HashSet::new() };
 	let mut pages = Vec::new();
+	let (missing, mut refused) = (setup::folder_missing(app), false);
 	for (id, _) in lesson_answered_topics(app, chat_id, None, &Json::Null)?.counts {
 		let Some(facts) = known.iter().find(|t| t.id == id) else { continue };
 		let note = &saved["notes"][id.as_str()];
 		let waiting = !note["pending"].is_null();
+		refused |= setup::was_refused(note, missing);
 		let kind = if note["path"].is_null() { None } else { NoteState::parse(note["state"].str_or_empty()).and_then(kind_of) };
 		match kind {
 			Some(kind) => pages.push(page(facts, note, kind, waiting)),
@@ -475,5 +477,5 @@ pub fn lesson_vault_notes(app: &App, chat_id: &str) -> Result<Option<Json>, Stri
 		.filter(|t| setup::setting(app).is_ok_and(|s| learner_writes(s.words)) && saved["notes"][*t]["path"].as_str().is_some() && askable(&saved["notes"][*t]))
 		.filter_map(|t| known.iter().find(|k| k.id == t).map(|k| json!({ "topicId": t, "name": k.name, "maxLength": WORDS_MAX })))
 		.collect();
-	Ok(Some(json!({ "pages": pages, "asks": asks })))
+	Ok(Some(json!({ "pages": pages, "asks": asks, "refused": refused })))
 }

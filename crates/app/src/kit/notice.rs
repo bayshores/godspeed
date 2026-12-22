@@ -1,12 +1,12 @@
 //! Notices: a line that rises centered at the window's foot, with an optional space color square and
-//! Undo key, leaves by itself after a few seconds, stacks cleanly when several arrive, and always
-//! reads out by its words (never an icon alone). The one corner card stands in the window's bottom
-//! right corner, as far in from the right edge as from the foot, whole or as its title
-//! (`kit/corner_card.rs`); where a centered notice would reach it, the notices stack over it there,
-//! and they glide between the two places as a card comes, grows, shrinks or goes. A notice and the
-//! corner card come in with the look's pop move (fading in while rising) and leave with its leave;
-//! under reduced motion both only fade, in their place, and the next corner card fades in over the one
-//! leaving.
+//! one key (Undo, Try again, Settings), leaves by itself after a few seconds with the window in
+//! front, stacks cleanly when several arrive, and always reads out by its words (never an icon alone). The one corner card
+//! stands in the window's bottom right corner, as far in from the right edge as from the foot,
+//! whole or as its title (`kit/corner_card.rs`); where a centered notice would reach it, the
+//! notices stack over it there, and they glide between the two places as a card comes, grows,
+//! shrinks or goes. A notice and the corner card come in with the look's pop move (fading in while
+//! rising) and leave with its leave; under reduced motion both only fade, in their place, and the
+//! next corner card fades in over the one leaving.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -30,7 +30,7 @@ use crate::motion::moment::Moment;
 
 type OnDismiss = Rc<dyn Fn(u64, &mut App)>;
 
-/// How long a notice stays before leaving by itself.
+/// How long a notice stays, with the window in front, before leaving by itself.
 pub(crate) const NOTICE_FOR: Duration = Duration::from_secs(6);
 /// Drawn over the page and under dialogs (10) and pop-ups (100).
 const LAYER: usize = 5;
@@ -46,7 +46,14 @@ pub(crate) struct NoticeSpec {
 	pub(crate) space_color: Option<usize>,
 	pub(crate) words: SharedString,
 	pub(crate) error: bool,
-	pub(crate) undo: Option<OnAction>,
+	pub(crate) key: Option<NoticeKey>,
+}
+
+/// The one key a notice may carry. Pressing it closes the notice and then runs `act`.
+#[derive(Clone)]
+pub(crate) struct NoticeKey {
+	pub(crate) label: SharedString,
+	pub(crate) act: OnAction,
 }
 
 struct Entry {
@@ -54,7 +61,7 @@ struct Entry {
 	space_color: Option<usize>,
 	words: SharedString,
 	error: bool,
-	undo: Option<OnAction>,
+	key: Option<NoticeKey>,
 	pop: Pop,
 	_timer: Task<()>,
 }
@@ -149,11 +156,18 @@ impl NoticeStack {
 			space_color: spec.space_color,
 			words: spec.words,
 			error: spec.error,
-			undo: spec.undo,
+			key: spec.key,
 			pop: Pop::now(cx),
 			_timer: make_timer(id),
 		});
 		id
+	}
+
+	/// Gives every notice still up its whole time again, with a timer built from its id.
+	pub(crate) fn restart(&mut self, make_timer: impl Fn(u64) -> Task<()>) {
+		for entry in self.entries.iter_mut().filter(|entry| !entry.pop.leaving()) {
+			entry._timer = make_timer(entry.id);
+		}
 	}
 
 	/// Whether notice `id` is on screen and not leaving.
@@ -259,13 +273,13 @@ fn draw_entry(entry: &Entry, max_w: Pixels, dismiss: &OnDismiss, window: &mut Wi
 	let word_color = words_color(entry.error, tokens);
 	let mark = entry.space_color.map(|color| square(color, cx).size(look.square));
 	let words = div().flex_shrink_1().min_w_0().child(Words::new(entry.words.clone(), Role::Body, word_color).named("notice", &format!("words-{id}")).wraps());
-	let undo = entry.undo.clone().map(|act| {
+	let key = entry.key.clone().map(|NoticeKey { label, act }| {
 		let dismiss = dismiss.clone();
 		let leaving = entry.pop.leaving();
-		let mut key = keys::Key::new(super::ctl("notice", &format!("undo-{id}")), keys::KeyKind::Tile)
+		let mut key = keys::Key::new(super::ctl("notice", &format!("key-{id}")), keys::KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(px(10.))
-			.child(Words::new("Undo", Role::Key, tokens.bar.ink).named("notice", &format!("undo-{id}")));
+			.child(Words::new(label, Role::Key, tokens.bar.ink).named("notice", &format!("key-{id}")));
 		if !leaving {
 			key = key.on_click(move |_, window, cx| {
 				dismiss(id, cx);
@@ -298,7 +312,7 @@ fn draw_entry(entry: &Entry, max_w: Pixels, dismiss: &OnDismiss, window: &mut Wi
 		.child(pixel::popup_backdrop(look.fill, cx))
 		.children(mark)
 		.child(words)
-		.children(undo)
+		.children(key)
 		.child(close)
 		.test_support();
 	if entry.pop.leaving() { card.into_any_element() } else { card.occlude().into_any_element() }

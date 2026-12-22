@@ -329,8 +329,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let context: Vec<Json> = if fresh { retry_context(&merged).to_vec() } else { merged.clone() };
 	let held_open = open_question_held(&context);
 	let side_turn = is_side_turn(&context) || (matches!(input, TurnInput::Steers(_)) && held_open);
-	let model = agent_model();
-	let model_id = agent_model_id();
+	let (model, model_id) = (agent_model(), agent_model_id());
 	let runtime = agents::runtime(app);
 	let agent = runtime.agent();
 	let teaching = has_probe_done(&merged);
@@ -362,6 +361,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		rules: every_turn_rules_for(app, &record, effective, figures),
 		due_today: due_today_line_for(app, &record),
 		use_own_tools: agent_use_own_tools(app),
+		web_search: setup.web_search,
 	};
 	let facts = plan.facts();
 	let turn = SessionTurn::new(SessionTurnSpec {
@@ -968,6 +968,7 @@ mod tests {
 							persist: true,
 							builtin_tools: None,
 							use_own_tools: false,
+							web_search: true,
 						};
 						let session = Arc::new(runtime.open(spec).await?);
 						Ok(Opened { session, input: vec![Part::Text("hi".into())], knew: false })
@@ -1073,7 +1074,7 @@ mod tests {
 		}
 		assert!(app.turns.sessions.lock().contains_key(&chat_poison), "seeded session is cached in memory");
 		let turn_open_failed = SessionTurn::new(SessionTurnSpec {
-			open: Box::new(|_| Box::pin(async { Ok(Opened { session: Arc::new(FakeAgent::new(vec![]).runtime().open(gs_runtime::SessionSpec { cwd: std::env::temp_dir(), read_dirs: Vec::new(), model: None, effort: None, instructions: String::new(), tools: Vec::new(), resume: None, persist: true, builtin_tools: None, use_own_tools: false }).await?), input: vec![Part::Text("hi".into())], knew: false }) })),
+			open: Box::new(|_| Box::pin(async { Ok(Opened { session: Arc::new(FakeAgent::new(vec![]).runtime().open(gs_runtime::SessionSpec { cwd: std::env::temp_dir(), read_dirs: Vec::new(), model: None, effort: None, instructions: String::new(), tools: Vec::new(), resume: None, persist: true, builtin_tools: None, use_own_tools: false, web_search: true }).await?), input: vec![Part::Text("hi".into())], knew: false }) })),
 			host: ToolHost::new(Vec::new(), Default::default()),
 			check_text: Box::new(|text: &str, _| text.to_owned()),
 			model: agent_model(),

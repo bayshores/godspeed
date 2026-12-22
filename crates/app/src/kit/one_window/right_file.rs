@@ -16,7 +16,7 @@ use gpui_kit::{AnyElement, App, Entity, ImageSource, ScrollEvent, SharedString, 
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::os::open::file_browser_name;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::lesson::figure_image::inked_image;
+use crate::kit::lesson::figure_image::{PictureState, inked_image, inked_image_state};
 use crate::kit::one_window::file_place::FilePlace;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::with_edge_fades;
@@ -284,13 +284,7 @@ fn preview_body(
 	cx: &mut App,
 ) -> Vec<AnyElement> {
 	let part = match &snap.preview {
-		None | Some(Read::Waiting { .. }) => div()
-			.w_full()
-			.py(px(36.))
-			.flex()
-			.justify_center()
-			.child(Words::new("Loading preview…", Role::Ui, cx.look().tokens.text.two).named(PAGE, "loading"))
-			.into_any_element(),
+		None | Some(Read::Waiting { .. }) => loading_line(cx),
 		Some(Read::Failed(why)) => {
 			let retry_page = file.files_page.clone();
 			let tokens = &cx.look().tokens;
@@ -310,7 +304,7 @@ fn preview_body(
 			markdown_card(file.files_page, text.clone(), snap.md_raw, snap.md_view.clone(), window, cx)
 		}
 		Some(Read::Ready(FilePreviewData::Text { text, .. })) => text_card(file.files_page, text.clone(), cx),
-		Some(Read::Ready(FilePreviewData::Image { bytes, .. })) => image_card(bytes, cx),
+		Some(Read::Ready(FilePreviewData::Image { bytes, .. })) => image_card(inked_image_state(bytes, true, cx), cx),
 		Some(Read::Ready(FilePreviewData::Binary { reason, .. })) => well_box(cx)
 			.id(reg("ow-file:binary"))
 			.child(Words::new(reason.clone(), Role::Body, cx.look().tokens.text.two).named(PAGE, "binary").wraps())
@@ -447,12 +441,25 @@ fn warm_paper_page_card(
 	}
 }
 
-fn image_card(bytes: &Arc<[u8]>, cx: &mut App) -> AnyElement {
-	let picture = inked_image(bytes, true, cx);
+/// The line that stands for a file still on its way.
+fn loading_line(cx: &App) -> AnyElement {
+	div()
+		.w_full()
+		.py(px(36.))
+		.flex()
+		.justify_center()
+		.child(Words::new("Loading preview…", Role::Ui, cx.look().tokens.text.two).named(PAGE, "loading"))
+		.into_any_element()
+}
+
+/// The picture file's card. Its decode is part of the same wait as the file's read, so the loading
+/// line stays until the picture is there.
+fn image_card(picture: PictureState, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let content: AnyElement = match picture {
-		Some(picture) => img(ImageSource::Render(picture)).max_w(px(320.)).max_h(px(440.)).rounded(tokens.radius.row).into_any_element(),
-		None => Words::new("Couldn't decode this image.", Role::Ui, tokens.text.two).named(PAGE, "img-err").into_any_element(),
+		PictureState::Pending => return loading_line(cx),
+		PictureState::Ready(picture) => img(ImageSource::Render(picture)).max_w(px(320.)).max_h(px(440.)).rounded(tokens.radius.row).into_any_element(),
+		PictureState::Failed => Words::new("Couldn't decode this image.", Role::Ui, tokens.text.two).named(PAGE, "img-err").into_any_element(),
 	};
 	div()
 		.id(reg("ow-file:image"))
@@ -528,4 +535,38 @@ fn text_card(files_page: &Entity<FilesPage>, text: SharedString, cx: &App) -> An
 		.child(well_box(cx).child(Words::new(text, Role::Code, cx.look().tokens.text.one).named(PAGE, "text-body").wraps()))
 		.test_support()
 		.into_any_element()
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::{Context, ElementId, Render, size};
+
+	use super::*;
+	use crate::headless;
+
+	struct Card(PictureState);
+
+	impl Render for Card {
+		fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			div().size_full().child(image_card(self.0.clone(), cx))
+		}
+	}
+
+	#[test]
+	fn a_picture_file_still_decoding_shows_the_loading_line_and_only_a_broken_one_the_error() {
+		for (picture, shown, other) in [(PictureState::Pending, "loading", "img-err"), (PictureState::Failed, "img-err", "loading")] {
+			let mut cx = headless::context();
+			let (window, _) = headless::open(&mut cx, size(px(400.), px(300.)), |_, cx| cx.new(|_| Card(picture)));
+			let mut shows = |thing: &str| {
+				cx.update_window(window, |_, window, cx| {
+					window.render_frame(cx);
+					window.try_find(ElementId::Name(format!("txt:{PAGE}:{thing}").into())).is_some()
+				})
+				.unwrap()
+			};
+			assert!(shows(shown), "{shown} is not shown");
+			assert!(!shows(other), "{other} shows too");
+		}
+	}
 }

@@ -1,4 +1,4 @@
-//! The teacher's tool switches. The learner has one, web research; a chat in a folder also runs
+//! The teacher's tool switches. The learner has one, web search; a chat in a folder also runs
 //! with the tools only the window can show switched off. Names are the model-facing tool names.
 
 use gs_json::Json;
@@ -22,13 +22,19 @@ pub fn filter_enabled_tools<T>(tools: Vec<(String, T)>, enabled: Option<&Json>) 
 	tools.into_iter().filter(|(name, _)| !switched_off(enabled, name)).collect()
 }
 
-/// One system-prompt line while the learner has web research switched off, so the doctrine's
+/// Whether the teacher may search the web. The Web search switch is kept under the research tool's
+/// name, and it covers the agent's own web search too.
+pub fn web_search_on(enabled: Option<&Json>) -> bool {
+	!switched_off(enabled, JobKind::Research.name())
+}
+
+/// One system-prompt line while the learner has web search switched off, so the doctrine's
 /// mentions of it don't send the model planning around a tool it no longer has. Empty otherwise.
 pub fn switched_off_tools_note(enabled: Option<&Json>) -> &'static str {
-	if switched_off(enabled, JobKind::Research.name()) {
-		"The learner switched off Web research (`research`) in Settings, so that tool is gone. Don't plan around it or offer it."
-	} else {
+	if web_search_on(enabled) {
 		""
+	} else {
+		"Web search is off: the learner switched it off in Settings. Don't search the web, plan around it or offer it. The `research` tool is gone too. You can still open a link they give you."
 	}
 }
 
@@ -48,9 +54,9 @@ mod tests {
 	}
 
 	#[test]
-	fn the_note_is_there_only_while_research_is_off() {
+	fn the_note_is_there_only_while_web_search_is_off() {
 		assert_eq!(switched_off_tools_note(None), "");
 		assert_eq!(switched_off_tools_note(Some(&json!({ "research": true }))), "");
-		assert!(switched_off_tools_note(Some(&json!({ "research": false }))).starts_with("The learner switched off Web research (`research`)"));
+		assert!(switched_off_tools_note(Some(&json!({ "research": false }))).starts_with("Web search is off"));
 	}
 }

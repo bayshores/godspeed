@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use gs_base::re::collapse_spaces;
-use gs_base::text::{composed, trim};
+use gs_base::text::{composed, split_word_break, trim};
 
 use crate::keyword::is_unspaced;
 
@@ -61,6 +61,19 @@ fn word_spans(text: &str) -> Vec<(usize, usize, String)> {
 	out
 }
 
+/// The words `flat` holds split at a line end, whole, each over both its halves in `words`: the
+/// keyword index finds them whole. `flat` holds a space for each line end, so a space counts as one.
+fn split_words(flat: &str, words: &[(usize, usize, String)]) -> Vec<(usize, usize, String)> {
+	let chars: Vec<char> = flat.chars().map(|ch| if ch == ' ' { '\n' } else { ch }).collect();
+	words
+		.windows(2)
+		.filter_map(|pair| {
+			let [(start, half, first), (_, end, second)] = pair else { return None };
+			split_word_break(chars[..*half].last().copied(), chars[*half..].iter().copied()).map(|_| (*start, *end, format!("{first}{second}")))
+		})
+		.collect()
+}
+
 /// Distinct lowercased whole words from a query, in order of first appearance.
 fn query_terms(query: &str) -> Vec<String> {
 	let mut seen = HashSet::new();
@@ -84,7 +97,9 @@ fn best_anchor(flat: &str, query: &str, doc_freq: impl Fn(&str) -> Option<usize>
 	let content: Vec<&str> = terms.iter().map(String::as_str).filter(|w| !is_stop_word(w)).collect();
 	let targets: HashSet<&str> = if content.is_empty() { terms.iter().map(String::as_str).collect() } else { content.into_iter().collect() };
 	let mut matches: HashMap<String, (usize, usize, usize)> = HashMap::new();
-	for (start, end, word) in word_spans(flat) {
+	let words = word_spans(flat);
+	let split = split_words(flat, &words);
+	for (start, end, word) in words.into_iter().chain(split) {
 		if !targets.contains(word.as_str()) {
 			continue;
 		}
@@ -224,6 +239,7 @@ mod tests {
 		assert!(plain(&chinese, "光合").contains("光合作用"), "each character is a word");
 		assert!(plain(&far("re\u{301}visions"), "r\u{e9}visions").contains("r\u{e9}visions"), "a separate accent");
 		assert!(plain(&far("algo\u{ad}rithm"), "algorithm").contains("algorithm"), "a hyphenation point");
+		assert!(plain(&far("representa-\ntion"), "representation").contains("representa- tion"), "a word split at a line end");
 	}
 
 	#[test]

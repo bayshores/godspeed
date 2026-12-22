@@ -18,10 +18,14 @@ pub struct Peer {
 }
 
 impl Peer {
+	/// The next line godspeed wrote.
+	pub async fn recv_line(&mut self) -> String {
+		clock::within(WAIT_MS, self.lines.next_line()).await.expect("godspeed wrote nothing").unwrap().expect("godspeed closed its end")
+	}
+
 	/// The next line godspeed wrote, as JSON.
 	pub async fn recv(&mut self) -> Json {
-		let line = clock::within(WAIT_MS, self.lines.next_line()).await.expect("godspeed wrote nothing").unwrap().expect("godspeed closed its end");
-		gs_json::parse(&line).unwrap()
+		gs_json::parse(&self.recv_line().await).unwrap()
 	}
 
 	/// Whether godspeed writes nothing for `ms`.
@@ -72,6 +76,7 @@ pub fn spec(resume: Option<&str>) -> SessionSpec {
 		persist: true,
 		builtin_tools: None,
 		use_own_tools: false,
+		web_search: true,
 	}
 }
 

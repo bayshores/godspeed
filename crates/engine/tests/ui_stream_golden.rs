@@ -107,7 +107,7 @@ async fn play(case: &Case) -> Json {
 				if !opens {
 					return Err("godspeed couldn't find Claude Code on this computer.".to_owned());
 				}
-				let spec = SessionSpec { cwd: std::env::temp_dir(), read_dirs: Vec::new(), model: None, effort: None, instructions: "P".to_owned(), tools: Vec::new(), resume: None, persist: false, builtin_tools: None, use_own_tools: false };
+				let spec = SessionSpec { cwd: std::env::temp_dir(), read_dirs: Vec::new(), model: None, effort: None, instructions: "P".to_owned(), tools: Vec::new(), resume: None, persist: false, builtin_tools: None, use_own_tools: false, web_search: true };
 				Ok(Opened { session: Arc::new(runtime.open(spec).await?), input: vec![Part::Text("again".to_owned())], knew: false })
 			})
 		}),

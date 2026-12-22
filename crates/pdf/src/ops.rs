@@ -3,7 +3,7 @@ use std::path::Path;
 
 use gs_base::re::{self, Re};
 use gs_base::regexp::new_regexp;
-use gs_base::text::{trim, trim_start};
+use gs_base::text::{split_word_break, trim, trim_end, trim_start};
 use gs_json::{Json, json};
 
 use crate::open::{page, page_count, page_size};
@@ -17,7 +17,7 @@ pub struct PdfShape {
 	pub aspect: f64,
 }
 
-/// One matching line: the page, the line (both from 1) and the lines around it.
+/// One match: its page, the line it starts on (both from 1) and the lines around it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PdfSearchHit {
 	pub page: u32,
@@ -112,7 +112,7 @@ impl Pdf {
 	}
 
 	/// Find `query` (a regex, or plain text when `literal`) on every page, ignoring case, with
-	/// `context_lines` (default 3) lines around each hit.
+	/// `context_lines` (default 3) lines around each hit. A match may run on to the next line.
 	pub async fn pdf_search(&self, file: &Path, query: &str, context_lines: Option<f64>, literal: bool) -> Result<Vec<PdfSearchHit>, String> {
 		let pattern = if literal {
 			Re::new(&re::escape(query), "i")
@@ -125,16 +125,33 @@ impl Pdf {
 			for number in 1..=page_count(doc) {
 				let text = page_text(&page(doc, number)?)?;
 				let lines: Vec<&str> = text.split('\n').collect();
-				for (at, line) in lines.iter().enumerate() {
-					if pattern.test(line) {
-						hits.push(PdfSearchHit { page: number, line: at as u32 + 1, context: context_around(&lines, at, context) });
-					}
-				}
+				hits.extend(matching_lines(&lines, &pattern).into_iter().map(|at| PdfSearchHit { page: number, line: at as u32 + 1, context: context_around(&lines, at, context) }));
 			}
 			Ok(hits)
 		})
 		.await
 	}
+}
+
+/// The lines `pattern` matches, counted from 0. A match over a line end counts on its first line,
+/// and only when neither of the two lines matches alone, so no words are found twice.
+fn matching_lines(lines: &[&str], pattern: &Re) -> Vec<usize> {
+	let alone: Vec<bool> = lines.iter().map(|line| pattern.test(line)).collect();
+	(0..lines.len()).filter(|&at| alone[at] || (alone.get(at + 1) == Some(&false) && matches_across(pattern, lines[at], lines[at + 1]))).collect()
+}
+
+/// Whether `pattern` matches `line` and `next` read as one line. A word split between them is read
+/// whole, and also with its hyphen, which may be its own (`well-known`).
+fn matches_across(pattern: &Re, line: &str, next: &str) -> bool {
+	let (line, next) = (trim_end(line), trim_start(next));
+	if pattern.test(&format!("{line} {next}")) {
+		return true;
+	}
+	let mut letters = line.chars();
+	let Some(last) = letters.next_back() else { return false };
+	let half = letters.as_str();
+	split_word_break(half.chars().next_back(), [last, '\n'].into_iter().chain(next.chars())).is_some()
+		&& (pattern.test(&format!("{half}{next}")) || pattern.test(&format!("{line}{next}")))
 }
 
 /// The lines from `context` before `at` to `context` after it, `slice` rules and all.
@@ -180,6 +197,27 @@ mod tests {
 		assert_eq!(parse_page_spec(" 2 , 1 ", 3), [1, 2]);
 		assert!(parse_page_spec("-2", 3).is_empty());
 		assert!(parse_page_spec("1-", 3).is_empty());
+	}
+
+	#[test]
+	fn a_match_over_a_line_end_counts_once_on_its_first_line() {
+		let found = |lines: &[&str], pattern: &str| matching_lines(lines, &Re::new(pattern, "i"));
+		let lines = ["The loop", " invariant holds. Regu-", "larization is a well-", "known term, Merge-", "Sort too"];
+		assert_eq!(found(&lines, "loop invariant"), [0]);
+		assert_eq!(found(&lines, "regularization"), [1]);
+		assert_eq!(found(&lines, "well-known term"), [2]);
+		assert_eq!(found(&lines, "mergesort"), [0; 0], "a capital letter does not go on with a word");
+		assert_eq!(found(&["a loop invariant and a loop", "invariant"], "loop invariant"), [0]);
+		assert_eq!(found(&["a loop", "invariant is a loop invariant"], "loop invariant"), [1], "a line that matches alone is the hit");
+	}
+
+	#[test]
+	fn line_start_and_end_patterns_match_single_lines() {
+		let found = |pattern: &str| matching_lines(&["First line", "second line", "third"], &Re::new(pattern, "i"));
+		assert_eq!(found("^second line$"), [1]);
+		assert_eq!(found("line$"), [0, 1]);
+		assert_eq!(found("^third"), [2]);
+		assert_eq!(found(""), [0, 1, 2]);
 	}
 
 	#[test]

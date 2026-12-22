@@ -27,8 +27,11 @@ const SETTINGS = { autoMemoryEnabled: false };
 /** Fixed title passed to the SDK so Claude Code does not fire background Haiku title calls. */
 const SESSION_TITLE = "godspeed";
 
+/** Claude Code's own web search. */
+const WEB_SEARCH_TOOL = "WebSearch";
+
 /** Built-in Claude Code tools allowed in an isolated lesson session. */
-const ISOLATED_LESSON_TOOLS = ["Bash", "Read", "Write", "Edit", "WebSearch", "WebFetch"];
+const ISOLATED_LESSON_TOOLS = ["Bash", "Read", "Write", "Edit", WEB_SEARCH_TOOL, "WebFetch"];
 
 /** Built-in tools blocked in isolated mode so deferred tool search is never advertised. */
 const ISOLATED_DISALLOWED_TOOLS = ["ToolSearch", "WaitForMcpServers"];
@@ -116,11 +119,13 @@ export function isIsolatedEnv(env = process.env) {
  *   `CLAUDE.md` files, user `outputStyle`, and user shell or HTTP hooks out of lessons so only
  *   godspeed's own SDK hooks run. Keeps Claude Code's own built-in tools and `ToolSearch`, except
  *   what would report after the turn has ended (`OWN_TOOLS_DISALLOWED_TOOLS`, `NO_LATER_TURNS`).
- * @param {{ claudePath?: string; launcher?: string; useOwnTools?: boolean; builtinTools?: string[] | null }} options
+ * - `webSearch: false` (the learner switched web search off) leaves `WebSearch` out in both modes.
+ *   `WebFetch` stays, for a link the learner gives.
+ * @param {{ claudePath?: string; launcher?: string; useOwnTools?: boolean; builtinTools?: string[] | null; webSearch?: boolean }} options
  * @param {string} label
  * @param {Record<string, string | undefined>} [env]
  */
-export function buildAgentOptions({ claudePath, launcher: command, useOwnTools = false, builtinTools }, label, env = process.env) {
+export function buildAgentOptions({ claudePath, launcher: command, useOwnTools = false, builtinTools, webSearch = true }, label, env = process.env) {
 	const allowOwn = Boolean(useOwnTools) && !isIsolatedEnv(env);
 	const common = {
 		title: SESSION_TITLE,
@@ -134,7 +139,7 @@ export function buildAgentOptions({ claudePath, launcher: command, useOwnTools =
 			settings: { ...SETTINGS, outputStyle: "default" },
 			managedSettings: { allowManagedHooksOnly: true, allowedHttpHookUrls: [], httpHookAllowedEnvVars: [] },
 			strictMcpConfig: false,
-			disallowedTools: [...OWN_TOOLS_DISALLOWED_TOOLS],
+			disallowedTools: webSearch ? [...OWN_TOOLS_DISALLOWED_TOOLS] : [...OWN_TOOLS_DISALLOWED_TOOLS, WEB_SEARCH_TOOL],
 			env: {
 				...env,
 				...NO_LATER_TURNS,
@@ -149,7 +154,7 @@ export function buildAgentOptions({ claudePath, launcher: command, useOwnTools =
 		settingSources: [],
 		settings: { ...SETTINGS },
 		strictMcpConfig: true,
-		tools: Array.isArray(builtinTools) ? [...builtinTools] : [...ISOLATED_LESSON_TOOLS],
+		tools: (Array.isArray(builtinTools) ? builtinTools : ISOLATED_LESSON_TOOLS).filter((tool) => webSearch || tool !== WEB_SEARCH_TOOL),
 		disallowedTools: [...ISOLATED_DISALLOWED_TOOLS],
 		env: {
 			...env,
@@ -244,7 +249,7 @@ export function serve({ input, output, query = sdkQuery }) {
 						// godspeed's own tools and the agent's own web search run without asking. The SDK
 						// says which server a tool is from; a configured server could reuse the name, never
 						// the source.
-						if ((mcpServer?.source === "sdk" && mcpServer.name === TOOL_SERVER) || (!mcpServer && tool === "WebSearch")) return { behavior: "allow", updatedInput: toolInput };
+						if ((mcpServer?.source === "sdk" && mcpServer.name === TOOL_SERVER) || (!mcpServer && tool === WEB_SEARCH_TOOL)) return { behavior: "allow", updatedInput: toolInput };
 						// A detached command would report after the turn has ended, where nothing shows it.
 						if (!mcpServer && tool === "Bash" && toolInput?.run_in_background === true) {
 							return { behavior: "deny", message: "Run this command in the foreground." };

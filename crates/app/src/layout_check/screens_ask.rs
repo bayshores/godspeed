@@ -678,7 +678,7 @@ fn a_space_closed_outside_the_window_says_so_keeps_the_words_and_undoes() {
 	assert_eq!(text.as_ref(), "What is a limit?", "the words typed were lost");
 	assert_eq!(line, None, "the box still says why a send failed in the space it left");
 
-	let undo = super::screens_tab_row::found(&mut cx, window).into_iter().find(|found| found.name.starts_with("ctl:notice:undo-")).expect("the notice offers Undo");
+	let undo = super::screens_tab_row::found(&mut cx, window).into_iter().find(|found| found.name.starts_with("ctl:notice:key-")).expect("the notice offers Undo");
 	click_and_settle(&mut cx, window, ElementId::Name(undo.name.into()));
 	settle_until(&mut cx, window, |cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|open| open.id.as_ref() == space && !open.closed))));
 	assert!(app.stores.spaces.get_space(&space).is_some_and(|record| record["closed"].as_bool() != Some(true)), "Undo did not reopen the space");

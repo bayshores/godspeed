@@ -56,7 +56,7 @@ impl Frame {
 		let data = self.feed.read(cx).data();
 		let space = data.spaces.ready().and_then(|spaces| spaces.iter().find(|s| s.id.as_ref() == space_id)).map_or_else(|| SharedString::from("the space"), |s| s.name.clone());
 		let words = format!("{} couldn't finish checking {space}.", data.teacher_name());
-		self.notify_notice(NoticeSpec { space_color: None, words: words.into(), error: true, undo: None }, cx);
+		self.notify_notice(NoticeSpec { space_color: None, words: words.into(), error: true, key: None }, cx);
 	}
 
 	/// Runs or skips the check offered for `space_id`. The offer stays, its keys faded, until the

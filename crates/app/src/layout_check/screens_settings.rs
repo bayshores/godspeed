@@ -5,7 +5,7 @@
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
-use gs_services::vault::{VaultFolder, VaultHealth, VaultStatus};
+use gs_services::vault::{VaultFolder, VaultHealth, VaultStatus, VaultWaiting};
 
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, reach, rules, screens_first_run, screens_settings_agent, settle, tab_order, views};
 use crate::frame::Frame;
@@ -294,6 +294,29 @@ fn settings_lights_one_key_while_an_update_waits_a_path_is_typed_or_a_code_is_as
 	assert_eq!(lit(&mut cx, window), ["ctl:agent:account-send-code"]);
 	set_login(&mut cx, None);
 	assert_eq!(lit(&mut cx, window), ["ctl:settings-teacher:save-command"]);
+}
+
+/// A note the disk refused, in a folder that is fine: Try again stands beside Open.
+#[test]
+fn a_refused_note_offers_try_again_beside_open() {
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(clock::now_ms()), Place::Settings);
+		let mut snap = sample_settings();
+		if let Some(vault) = &mut snap.vault {
+			vault.waiting = Some(VaultWaiting { why: "The disk is full, so the note was not written.".into(), names: vec!["Limits".into()] });
+		}
+		cx.update(|cx| {
+			let page = frame.read(cx).settings().clone();
+			page.update(cx, |p, cx| p.set_fixture(snap, SettingsSection::General, cx));
+		});
+		settle(&mut cx, window);
+		for (key, shown) in [("vault-retry", true), ("vault-open", true), ("vault-pick-again", false)] {
+			let found = cx.update_window(window, |_, window, _| window.try_find(ctl(PAGE, key)).is_some()).unwrap();
+			assert_eq!(found, shown, "{key} at {width}");
+		}
+		let breaches = check_frame_rules(&mut cx, window, class);
+		assert!(breaches.is_empty(), "a refused note at {width}:\n{}", breaches.join("\n"));
+	}
 }
 
 fn press_escape(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {

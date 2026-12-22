@@ -71,6 +71,13 @@ fn indexed_fp(name: &str, fp: &str, kept: &BTreeMap<u32, String>) -> String {
 	format!("{fp}+{}", &sha256_text(&pages)[..16])
 }
 
+/// Whether a file keeps the search index an older version made of these contents, though it is read
+/// another way now: reading a file that is only in the cloud would download it, so it is indexed
+/// again once it is on this computer.
+fn keeps_older_index(name: &str, has_older_index: bool, online_only: bool) -> bool {
+	reading_of(name).is_some() && has_older_index && online_only
+}
+
 /// Puts a file's newly kept page into search, in the background. These re-indexes run one at a
 /// time, each reading the kept pages when its turn comes, so the last one to run has every page.
 pub(in crate::spaces) fn reindex_kept_pages(app: &Arc<App>, space_id: &str, file_id: &str) {
@@ -99,8 +106,12 @@ pub(super) async fn index_unindexed_files(app: &Arc<App>) {
 			if !matches!(FileStatus::of(file), Some(FileStatus::Ready | FileStatus::WaitingApproval | FileStatus::Failed)) || !file["contentFp"].truthy() {
 				continue;
 			}
-			if let Some(abs) = space_file_path(app, &record, file).filter(|p| Path::new(p).exists()) {
-				index_for_search(app, space_id, file, Path::new(&abs), file["contentFp"].str_or_empty(), None).await;
+			let Some(abs) = space_file_path(app, &record, file).filter(|p| Path::new(p).exists()) else { continue };
+			let (abs, fp) = (Path::new(&abs), file["contentFp"].str_or_empty());
+			// The older version recorded only the fingerprint.
+			let has_older_index = app.search.is_file_indexed(space_id, file["id"].str_or_empty(), fp);
+			if !keeps_older_index(file["name"].str_or_empty(), has_older_index, fsx::is_dataless_file(abs)) {
+				index_for_search(app, space_id, file, abs, fp, None).await;
 			}
 		}
 		if let Err(err) = batch.flush().await {
@@ -162,6 +173,14 @@ mod tests {
 		}
 	}
 
+	#[test]
+	fn only_an_online_only_file_with_an_older_index_is_left_unread() {
+		assert!(keeps_older_index("Handout.docx", true, true));
+		assert!(!keeps_older_index("Handout.docx", true, false), "a file on this computer is read again");
+		assert!(!keeps_older_index("Handout.docx", false, true), "a file with no index of these contents is read, or search would never find it");
+		assert!(!keeps_older_index("Lecture.pdf", true, true), "a PDF is indexed from its saved text");
+	}
+
 	async fn wait_indexed(app: &App, space_id: &str, file_id: &str, fp: &str) {
 		for _ in 0..600 {
 			if app.search.is_file_indexed(space_id, file_id, fp) {
@@ -186,6 +205,12 @@ mod tests {
 		let found = app.search.passages_at(&space_id, &PassageRef::Place { file_id: file_id.clone(), range: "0:01".into() });
 		assert_eq!((found.len(), found[0]["text"].as_str()), (1, Some("Cells divide.")));
 		assert!(!app.search.is_file_indexed(&space_id, &file_id, &fp), "an index that recorded only the file is made again");
+
+		// An older version's index of a file on this computer is made again at the next start.
+		app.search.index_space_file(&space_id, &file_id, "Lecture 1.srt", &fp, "1\n00:00:01,000 --> 00:00:03,000\nMisread.\n", || Some(())).await.unwrap();
+		assert!(app.search.is_file_indexed(&space_id, &file_id, &fp));
+		index_unindexed_files(&app).await;
+		assert!(app.search.is_file_indexed(&space_id, &file_id, &indexed_fp("Lecture 1.srt", &fp, &BTreeMap::new())));
 	}
 
 	#[tokio::test]

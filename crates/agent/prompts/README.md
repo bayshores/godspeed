@@ -20,7 +20,7 @@ System prompts are composed per agent when the agent is built (`compose_instruct
 
 **After the fragments**, every agent's system prompt gets two optional parts, in this order (`teacher_agent.rs`):
 
-1. One note when the learner switched Web search off in Settings (`switched_off_tools_note` in `crates/core/src/session/tool_switches.rs`), so the model doesn't plan around `research`, which the fragments still mention. It is the one tool a learner can switch off, and the teacher, practice, homework and the prober all carry it. Web search on, no note.
+1. One note when the learner switched Web search off in Settings (`switched_off_tools_note` in `crates/core/src/session/tool_switches.rs`), so the model doesn't plan around `research` or its own web search, which are both off then and which the fragments still mention. It is the one switch of this kind, and the teacher, practice, homework and the prober all carry it. Web search on, no note.
 2. The learner's teaching rules (`learner_rules_section` in `crates/core/src/records/teaching_areas.rs`). A lesson's later turns repeat the same rules in a short block of their own (`every_turn_rules`, same file).
 
 Only numeric-prefix files load (`\d+-*.md`), so other files like this README never enter the model's prompt.

@@ -23,7 +23,7 @@ use crate::headless;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem};
-use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
+use crate::kit::notice::{NOTICE_FOR, NoticeKey, NoticeSpec};
 use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::popup;
 use crate::kit::search;
@@ -397,8 +397,8 @@ fn notice_rises_stacks_undoes_and_leaves_by_itself() {
 	});
 	let (first, second) = cx.update(|cx| {
 		frame.update(cx, |frame, cx| {
-			let first = frame.notify_notice(NoticeSpec { space_color: Some(2), words: "Closed Spanish.".into(), error: false, undo: Some(undo_cb) }, cx);
-			let second = frame.notify_notice(NoticeSpec { space_color: Some(0), words: "Couldn't mark Problem set 4 done. Try again.".into(), error: true, undo: None }, cx);
+			let first = frame.notify_notice(NoticeSpec { space_color: Some(2), words: "Closed Spanish.".into(), error: false, key: Some(NoticeKey { label: "Undo".into(), act: undo_cb }) }, cx);
+			let second = frame.notify_notice(NoticeSpec { space_color: Some(0), words: "Couldn't mark Problem set 4 done. Try again.".into(), error: true, key: None }, cx);
 			(first, second)
 		})
 	});
@@ -408,15 +408,21 @@ fn notice_rises_stacks_undoes_and_leaves_by_itself() {
 	assert!(shows(&mut cx, window, ElementId::Name(format!("txt:notice:words-{first}").into())), "notice is not readable by words");
 	headless::save_picture(&mut cx, window, "popups-notice-1500");
 	// Pressing Undo invokes the callback and dismisses the first notice.
-	click_and_settle(&mut cx, window, ctl("notice", &format!("undo-{first}")));
+	click_and_settle(&mut cx, window, ctl("notice", &format!("key-{first}")));
 	assert!(undone.get(), "Undo key did not run");
 	assert!(!shows(&mut cx, window, reg(&format!("notice:{first}"))), "Undo did not dismiss the notice");
 	assert!(shows(&mut cx, window, reg(&format!("notice:{second}"))), "second notice disappeared with the first");
-	// The second notice leaves by itself after NOTICE_FOR.
-	cx.background_executor.advance_clock(NOTICE_FOR + Duration::from_millis(50));
-	cx.run_until_parked();
-	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, reg("notices")), "notice did not leave by itself");
+	// The second notice waits for the window to come to the front, then leaves after NOTICE_FOR.
+	let pass = |cx: &mut HeadlessAppContext, time: Duration| {
+		cx.background_executor.advance_clock(time);
+		cx.run_until_parked();
+		settle(cx, window);
+		shows(cx, window, reg(&format!("notice:{second}")))
+	};
+	assert!(pass(&mut cx, NOTICE_FOR * 2), "a notice left while the window was not in front");
+	cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
+	assert!(pass(&mut cx, NOTICE_FOR / 2), "a notice left before the learner had its whole time");
+	assert!(!pass(&mut cx, NOTICE_FOR), "notice did not leave by itself");
 }
 
 #[test]
@@ -486,7 +492,7 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		let undo: crate::kit::popup::OnAction = Rc::new(|_, _| {});
-		cx.update(|cx| frame.update(cx, |frame, cx| frame.notify_notice(NoticeSpec { space_color: Some(2), words: "Closed Spanish.".into(), error: false, undo: Some(undo) }, cx)));
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.notify_notice(NoticeSpec { space_color: Some(2), words: "Closed Spanish.".into(), error: false, key: Some(NoticeKey { label: "Undo".into(), act: undo }) }, cx)));
 		settle(&mut cx, window);
 		check_overlay(&mut cx, window, "reg:notices", &format!("notice at {width}"));
 

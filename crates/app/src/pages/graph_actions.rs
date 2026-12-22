@@ -4,14 +4,18 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, WeakEntity, Window};
+use gs_base::tasks;
 
 use super::graph::GraphPage;
 use super::space_files::tell;
 use crate::bridge;
 use crate::derive::graph::zoomed;
 use crate::derive::space_sky::Teach;
+use crate::frame::kept_files::say_refused;
+use crate::frame::window::main_window;
 use crate::kit::files_in::{self, PickOptions};
 use crate::kit::notice::NoticeSpec;
 use crate::pages::Place;
@@ -21,6 +25,40 @@ use crate::records::Read;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::graph::GraphData;
 use crate::records::graph::{NotesImportResult, import_notes_files, resolve_fact_file, show_file_on_disk};
+
+/// Reads the notes files `paths` into Unsorted's Graph, and hands `page` the answer. With its window
+/// gone, a notice names the files that failed, in the window open now or in the next one.
+fn import_notes(app: Arc<gs_services::App>, paths: Vec<PathBuf>, page: WeakEntity<GraphPage>, cx: &mut App) {
+	let answer = tasks::spawn("import-notes", import_notes_files(app, paths));
+	cx.spawn(async move |cx| {
+		let result = answer.await.map_err(|err| format!("[import-notes] {err}"));
+		cx.update(|cx| {
+			if let Some(page) = page.upgrade() {
+				page.update(cx, |page, cx| page.finish_import(result, cx));
+				return;
+			}
+			let failed = failures(result);
+			if !failed.is_empty() {
+				let words = not_added(&failed);
+				eprintln!("[graph] {words}");
+				say_refused(words.into(), cx);
+			}
+		});
+	})
+	.detach();
+}
+
+/// The files an import could not take, each with why.
+fn failures(result: Result<Vec<NotesImportResult>, String>) -> Vec<String> {
+	match result {
+		Ok(outcomes) => outcomes.into_iter().filter_map(|file| file.error.map(|why| format!("{}: {why}", file.file_name))).collect(),
+		Err(why) => vec![why],
+	}
+}
+
+fn not_added(failed: &[String]) -> String {
+	format!("Couldn't add notes to the Graph. {}", failed.join(" "))
+}
 
 impl GraphPage {
 	/// Opens or focuses the foot's Find field (`⌘F` or clicking Find).
@@ -165,7 +203,7 @@ impl GraphPage {
 						let word = if count == 1 { "file" } else { "files" };
 						let msg: SharedString = format!("Building facts for {count} {word}.").into();
 						if let Some(frame) = page.frame.upgrade() {
-							let notice = NoticeSpec { space_color: None, words: msg, error: false, undo: None };
+							let notice = NoticeSpec { space_color: None, words: msg, error: false, key: None };
 							cx.defer(move |cx| _ = frame.update(cx, |f, cx| f.notify_notice(notice, cx)));
 						}
 						page.reload(cx);
@@ -215,12 +253,17 @@ impl GraphPage {
 		if self.importing || self.scope.is_some() {
 			return;
 		}
+		let Some(app) = self.app.clone() else { return };
 		let (page, failed) = (cx.weak_entity(), cx.weak_entity());
 		let options = PickOptions { files: true, directories: false, multiple: true, prompt: Some("Add notes files".into()) };
-		let on_pick = Rc::new(move |paths: Vec<PathBuf>, cx: &mut gpui_kit::App| {
-			let _ = page.update(cx, |p, cx| p.import_notes_paths(paths, cx));
+		let on_pick = Rc::new(move |paths: Vec<PathBuf>, cx: &mut App| {
+			// The Mac's picker outlives its window: the Graph of the window open now takes the notes.
+			match page.upgrade().or_else(|| main_window(cx).map(|(_, frame)| frame.read(cx).graph().clone())) {
+				Some(page) => page.update(cx, |p, cx| p.import_notes_paths(paths, cx)),
+				None => import_notes(app.clone(), paths, page.clone(), cx),
+			}
 		});
-		let on_fail = move |why: SharedString, cx: &mut gpui_kit::App| {
+		let on_fail = move |why: SharedString, cx: &mut App| {
 			let _ = failed.update(cx, |p, cx| p.say_error(why.to_string(), cx));
 		};
 		files_in::pick_paths(options, on_pick, on_fail, cx).detach();
@@ -240,21 +283,18 @@ impl GraphPage {
 		self.importing = true;
 		self.import_errors.clear();
 		cx.notify();
-		self._import = bridge::run(cx, "import-notes", async move { import_notes_files(app, paths).await }, Self::finish_import);
+		import_notes(app, paths, cx.weak_entity(), cx);
 	}
 
 	/// An import's answer. The learner may have left Unsorted's Graph, whose lines name the files
 	/// that failed, so away from it they are named in a notice.
 	pub(crate) fn finish_import(&mut self, result: Result<Vec<NotesImportResult>, String>, cx: &mut Context<Self>) {
 		self.importing = false;
-		let failed: Vec<String> = match result {
-			Ok(outcomes) => outcomes.into_iter().filter_map(|file| file.error.map(|why| format!("{}: {why}", file.file_name))).collect(),
-			Err(why) => vec![why],
-		};
+		let failed = failures(result);
 		if self.active && self.scope.is_none() {
 			self.import_errors = failed.into_iter().map(SharedString::from).collect();
 		} else if !failed.is_empty() {
-			self.say_error(format!("Couldn't add notes to the Graph. {}", failed.join(" ")), cx);
+			self.say_error(not_added(&failed), cx);
 		}
 		self.reload(cx);
 		cx.notify();

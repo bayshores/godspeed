@@ -41,8 +41,14 @@ impl Frame {
 	/// Handles a settled teacher reply, playing the done cue only while the window is inactive and
 	/// outside the collapse gap.
 	pub(super) fn turn_settled(&mut self, cx: &mut Context<Self>) {
-		let active = self.window.update(cx, |_, window, _| window.is_window_active()).unwrap_or(true);
+		let active = self.in_front(cx);
 		self.audio.on_turn_settled(active, clock::now_ms());
+	}
+
+	/// Whether the window has the learner's focus. Never call it from inside the window's own
+	/// update, where it cannot be asked and counts as in front.
+	pub(super) fn in_front(&self, cx: &mut Context<Self>) -> bool {
+		self.window.update(cx, |_, window, _| window.is_window_active()).unwrap_or(true)
 	}
 
 	/// Toggles procedural brown Noise from the sidebar's app row.

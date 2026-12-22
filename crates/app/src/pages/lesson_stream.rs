@@ -278,7 +278,8 @@ impl LessonPage {
 	/// Rebuilds the reading column from `items`, reusing unchanged `TeacherText` entities so
 	/// selections, Find highlights, parsed math, and subscriptions survive reloads. Returns the
 	/// indices of newly gained blocks (excluding live `ToolGroup`s already shown before settle).
-	pub(crate) fn rebuild_blocks(&mut self, items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SharedString>, running: bool, cx: &mut Context<Self>) -> Vec<usize> {
+	pub(crate) fn rebuild_blocks(&mut self, mut items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SharedString>, running: bool, cx: &mut Context<Self>) -> Vec<usize> {
+		self.keep_shown_files(&mut items);
 		let mut old_blocks = std::mem::take(Rc::make_mut(&mut self.blocks));
 		let prev_len = old_blocks.len();
 		let live_tail = self.live_blocks_start.take().map_or_else(Vec::new, |start| old_blocks.split_off(start.min(old_blocks.len())));

@@ -30,6 +30,18 @@ async fn send(session: &Session, peer: &mut Peer) {
 }
 
 #[tokio::test]
+async fn text_with_a_line_separator_reaches_the_helper_as_one_line() {
+	let (runtime, mut peers) = runtime(FolderAgent::Claude);
+	let mut peer = None;
+	let session = open(&runtime, &mut peer, &mut peers, None).await;
+	let text = "One\u{2028}two\u{2029}three";
+	session.send(&[Part::Text(text.into())]).await.unwrap();
+	let line = peer.as_mut().unwrap().recv_line().await;
+	assert!(!line.contains(['\u{2028}', '\u{2029}']), "Node's readline would cut this line: {line}");
+	assert_eq!(gs_json::parse(&line).unwrap()["content"][0]["text"].as_str(), Some(text));
+}
+
+#[tokio::test]
 async fn a_session_opens_with_godspeeds_tools_on_the_learners_own_claude() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
 	let spec = SessionSpec { read_dirs: vec!["/data/chats/c1".into()], effort: Some("high".into()), ..spec(None) };
@@ -48,6 +60,7 @@ async fn a_session_opens_with_godspeeds_tools_on_the_learners_own_claude() {
 				"resume": null,
 				"persist": true,
 				"useOwnTools": false,
+				"webSearch": true,
 				"systemPrompt": "You are a tutor inside godspeed.",
 				"tools": [{ "name": "quiz", "description": "Show the learner one quiz question.", "inputSchema": { "type": "object", "properties": { "question": { "type": "string" } }, "required": ["question"] } }],
 				"claudePath": "claude",
@@ -80,6 +93,21 @@ async fn a_session_with_own_tools_passes_use_own_tools_to_the_helper() {
 		assert_eq!(open["useOwnTools"], json!(true));
 		assert!(open["builtinTools"].is_null(), "builtinTools is omitted when unset");
 		peer.send(&json!({ "type": "opened", "session": "s1", "nativeId": "sess-own" })).await;
+		peer
+	});
+	drop(session.unwrap());
+	assert_eq!(peer.recv().await, json!({ "type": "close", "session": "s1" }));
+}
+
+#[tokio::test]
+async fn a_session_with_web_search_off_tells_the_helper() {
+	let (runtime, mut peers) = runtime(FolderAgent::Claude);
+	let spec = SessionSpec { web_search: false, ..spec(None) };
+	let (session, mut peer) = tokio::join!(runtime.open(spec), async {
+		let mut peer = peers.recv().await.unwrap();
+		let open = peer.recv().await;
+		assert_eq!(open["webSearch"], json!(false));
+		peer.send(&json!({ "type": "opened", "session": "s1", "nativeId": "sess-no-web" })).await;
 		peer
 	});
 	drop(session.unwrap());

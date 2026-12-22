@@ -164,20 +164,26 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatus, ui: &Va
 
 	let body: AnyElement = if let Some(folder) = &status.folder {
 		let line_color = if problem { tokens.error_ink() } else { tokens.text.two };
-		let actions: Vec<AnyElement> = if problem {
-			let (p_retry, p_pick) = (page.clone(), page.clone());
+		// A note the disk refused can be tried again in a folder that is fine otherwise.
+		let retry = (problem || status.waiting.is_some()).then(|| {
+			let p_retry = page.clone();
 			let mut retry = keys::plain(PAGE, "vault-retry", "Try again", cx);
-			let mut pick = keys::plain(PAGE, "vault-pick-again", "Pick folder again", cx);
 			if !busy {
 				retry = retry.on_click(move |_, _, cx| p_retry.update(cx, SettingsPage::retry_vault));
+			}
+			retry
+		});
+		let action = if problem {
+			let p_pick = page.clone();
+			let mut pick = keys::plain(PAGE, "vault-pick-again", "Pick folder again", cx);
+			if !busy {
 				pick = pick.on_click(move |_, window, cx| p_pick.update(cx, |p, cx| p.pick_vault_folder(window, cx)));
 			}
-			vec![retry.into_any_element(), pick.into_any_element()]
+			pick
 		} else {
 			let p_open = page.clone();
-			let open_btn = keys::quiet(PAGE, "vault-open", open_label(status.obsidian, browser), cx)
-				.on_click(move |_, _, cx| p_open.update(cx, SettingsPage::open_vault_folder));
-			vec![open_btn.into_any_element()]
+			keys::quiet(PAGE, "vault-open", open_label(status.obsidian, browser), cx)
+				.on_click(move |_, _, cx| p_open.update(cx, SettingsPage::open_vault_folder))
 		};
 		let p_unlink = page.clone();
 		let mut unlink = keys::quiet(PAGE, "vault-unlink", "Unlink", cx).snug().disabled(busy);
@@ -205,7 +211,7 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatus, ui: &Va
 					.child(Words::new(folder_line(status, browser), Role::Ui, line_color).named(PAGE, "vault-line").wraps())
 					.children(waiting_el),
 			)
-			.child(h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(actions).child(div().flex_1()).child(unlink))
+			.child(h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(retry).child(action).child(div().flex_1()).child(unlink))
 			.into_any_element()
 	} else {
 		let vault_btns: Vec<AnyElement> = status

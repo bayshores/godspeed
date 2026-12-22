@@ -485,61 +485,47 @@ pub(crate) fn agent_health_summary(view: &AgentHealthView, update: Option<&Agent
 
 // ─── Teaching model ──────────────────────────────────────────────────────────
 
-/// The texts the teacher reads before every lesson, in the order the full instructions list them.
-const INSTRUCTION_PARTS: [&str; 21] = [
-	"shared/10-voice.md",
-	"shared/11-learner-first.md",
-	"system-prompt.md",
-	"teacher/05-method.md",
-	"teacher/10-planning.md",
-	"teacher/20-teaching.md",
-	"teacher/28-predictions.md",
-	"shared/16-mental-model.md",
-	"shared/35-work-plan.md",
-	"teacher/30-question-principles.md",
-	"shared/20-question-tools.md",
-	"shared/25-confidence.md",
-	"prober/10-probe-doctrine.md",
-	"shared/15-accuracy.md",
-	"teacher/40-jobs.md",
-	"teacher/50-demos.md",
-	"shared/30-learner-files.md",
-	"shared/40-formatting.md",
-	"shared/12-space-context.md",
-	"shared/14-deadline-changes.md",
-	"shared/13-source-marks.md",
+/// Each text the full instructions can list and its name there, in their order. The services say
+/// which ones are listed: the ones a new chat or lesson reads, and any the learner has changed.
+const INSTRUCTION_PARTS: [(&str, &str); 29] = [
+	("shared/10-voice.md", "Voice"),
+	("shared/11-learner-first.md", "Your question first"),
+	("system-prompt.md", "The goal"),
+	("chat/10-chat.md", "Starting a chat"),
+	("study/10-study.md", "Teaching with a plan"),
+	("teacher/05-method.md", "Teaching method"),
+	("teacher/10-planning.md", "Planning"),
+	("teacher/20-teaching.md", "Step by step"),
+	("teacher/28-predictions.md", "Predict, then check"),
+	("shared/16-mental-model.md", "Thinking out loud"),
+	("shared/35-work-plan.md", "Work plan"),
+	("teacher/30-question-principles.md", "Good check questions"),
+	("shared/20-question-tools.md", "Question tools"),
+	("shared/25-confidence.md", "Confidence"),
+	("practice/20-hints.md", "Hints"),
+	("prober/10-probe-doctrine.md", "Finding your level"),
+	("shared/15-accuracy.md", "Accuracy"),
+	("teacher/40-jobs.md", "Research"),
+	("teacher/50-demos.md", "Demos and figures"),
+	("study/20-files.md", "Lessons on files"),
+	("homework/00-base.md", "Homework"),
+	("practice/00-base.md", "Practice sessions"),
+	("practice/10-doctrine.md", "Practice method"),
+	("shared/30-learner-files.md", "Your files"),
+	("shared/40-formatting.md", "Formatting"),
+	("chat/20-workspace.md", "Spaces and memory"),
+	("shared/12-space-context.md", "Space context"),
+	("shared/14-deadline-changes.md", "Deadline changes"),
+	("shared/13-source-marks.md", "Showing sources"),
 ];
 
 /// The prompt segments the full instructions list, in their order.
 pub(crate) fn instruction_parts(segments: &[PromptSegmentRecord]) -> Vec<&PromptSegmentRecord> {
-	INSTRUCTION_PARTS.iter().filter_map(|path| segments.iter().find(|s| s.path == *path)).collect()
+	INSTRUCTION_PARTS.iter().filter_map(|(path, _)| segments.iter().find(|s| s.path == *path)).collect()
 }
 
 pub(crate) fn part_display_name(path: &str) -> &str {
-	match path {
-		"shared/10-voice.md" => "Voice",
-		"shared/11-learner-first.md" => "Your question first",
-		"system-prompt.md" => "The goal",
-		"teacher/05-method.md" => "Teaching method",
-		"teacher/10-planning.md" => "Planning",
-		"teacher/20-teaching.md" => "Step by step",
-		"teacher/28-predictions.md" => "Predict, then check",
-		"shared/16-mental-model.md" => "Thinking out loud",
-		"shared/35-work-plan.md" => "Work plan",
-		"teacher/30-question-principles.md" => "Good check questions",
-		"shared/20-question-tools.md" => "Question tools",
-		"shared/25-confidence.md" => "Confidence",
-		"prober/10-probe-doctrine.md" => "Finding your level",
-		"shared/15-accuracy.md" => "Accuracy",
-		"teacher/40-jobs.md" => "Research",
-		"teacher/50-demos.md" => "Demos and figures",
-		"shared/30-learner-files.md" => "Your files",
-		"shared/40-formatting.md" => "Formatting",
-		"shared/12-space-context.md" => "Space context",
-		"shared/14-deadline-changes.md" => "Deadline changes",
-		"shared/13-source-marks.md" => "Showing sources",
-		other => other,
-	}
+	INSTRUCTION_PARTS.iter().find(|(part, _)| *part == path).map_or(path, |(_, name)| *name)
 }
 
 /// The patch that turns one tool on or off. A patch names only its own field, so a rule
@@ -625,7 +611,7 @@ mod tests {
 	use gs_json::stringify;
 
 	use super::*;
-	use crate::records::settings_agent::AgentCheckRow;
+	use crate::records::settings_agent::{AgentCheckRow, read_prompt_segments, save_prompt_override};
 
 	#[test]
 	fn agent_card_rows_cover_checking_ready_failed_and_login_waiting() {
@@ -896,6 +882,23 @@ mod tests {
 			Some(&AgentUpdateState { state: "failed".to_owned(), line: None, command: String::new(), link: None }),
 		);
 		assert_eq!(install_failed.update_failed.as_deref(), Some("Install failed."));
+	}
+
+	/// The services list each part a new session reads, and the others while they have a saved
+	/// version. A listed part with no name here would be missing from the page.
+	#[test]
+	fn every_part_the_services_can_list_has_a_place_and_a_name() {
+		let root = std::env::temp_dir().join(format!("gs-instruction-parts-{}", std::process::id()));
+		std::fs::create_dir_all(&root).unwrap();
+		let app = gs_services::App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		let listed = read_prompt_segments(&app);
+		assert_eq!(instruction_parts(&listed).len(), listed.len(), "every part a new session reads is on the page");
+		for (path, _) in INSTRUCTION_PARTS {
+			save_prompt_override(&app, path, "Mine.").unwrap();
+		}
+		let all = read_prompt_segments(&app);
+		assert_eq!((instruction_parts(&all).len(), all.len()), (INSTRUCTION_PARTS.len(), INSTRUCTION_PARTS.len()));
+		let _ = std::fs::remove_dir_all(root);
 	}
 
 	#[test]

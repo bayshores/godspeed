@@ -72,7 +72,7 @@ const SPACE_COLOR_SAVES: SaveWork<Frame, SpaceColorSave, ()> = SaveWork {
 			Some(part) if part.space == job.space => part.error = Some(NOT_SAVED.into()),
 			_ => {
 				let words = format!("Couldn't save the color of {}. Pick it again.", job.name).into();
-				frame.notify_notice(NoticeSpec { space_color: None, words, error: true, undo: None }, cx);
+				frame.notify_notice(NoticeSpec { space_color: None, words, error: true, key: None }, cx);
 			}
 		}
 		cx.notify();

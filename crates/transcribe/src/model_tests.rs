@@ -141,6 +141,18 @@ async fn a_downloaded_model_is_not_downloaded_again() {
 }
 
 #[tokio::test]
+async fn a_download_removes_what_one_cut_by_a_quit_left() {
+	let _turn = DOWNLOADS.lock().await;
+	let sandbox = Sandbox::new();
+	let models = sandbox.paths.data.join("models");
+	std::fs::rename(models.join("ggml-base.en.bin"), models.join("ggml-base.en.bin.tmp-0123abcd")).unwrap();
+	let (url, _) = serve(vec![Reply::Bytes("model bytes")]);
+	let file = ModelDownload::default().ensure_from(&sandbox.paths, &url).await.unwrap();
+	assert_eq!(std::fs::read_to_string(&file).unwrap(), "model bytes");
+	assert_eq!(std::fs::read_dir(&models).unwrap().count(), 1, "only the finished model is left");
+}
+
+#[tokio::test]
 async fn a_model_on_disk_is_returned_without_a_request_and_the_real_url_is_huggingfaces() {
 	assert_eq!(WHISPER_MODEL_URL, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin");
 	let sandbox = Sandbox::new();

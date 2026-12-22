@@ -448,3 +448,20 @@ test("GODSPEED_ISOLATE_AGENT forces isolated options and built-in allow-list eve
 	assert.deepEqual(job.tools, ["WebSearch"]);
 	assert.deepEqual(job.disallowedTools, ["ToolSearch", "WaitForMcpServers"]);
 });
+
+test("webSearch: false leaves WebSearch out with and without the learner's own tools, and keeps WebFetch", () => {
+	const env = { PATH: "/usr/bin" };
+	const own: Json = buildAgentOptions({ claudePath: "/bin/claude", useOwnTools: true, webSearch: false }, "s1", env);
+	assert.equal("tools" in own, false);
+	assert.deepEqual(own.disallowedTools, ["Monitor", "SendMessage", "WebSearch"]);
+	const isolated: Json = buildAgentOptions({ claudePath: "/bin/claude", webSearch: false }, "s1", env);
+	assert.deepEqual(isolated.tools, ["Bash", "Read", "Write", "Edit", "WebFetch"]);
+	assert.deepEqual(isolated.disallowedTools, ["ToolSearch", "WaitForMcpServers"]);
+});
+
+test("a session opened with webSearch: false starts Claude Code without WebSearch", async () => {
+	const { seen, send, next } = helper();
+	send(open("s_no_web", { claudePath: "/bin/claude", webSearch: false }));
+	await next();
+	assert.deepEqual(seen.options[0]!.tools, ["Bash", "Read", "Write", "Edit", "WebFetch"]);
+});

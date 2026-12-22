@@ -43,7 +43,7 @@ impl Frame {
 
 	/// Says that a mock key could not read whether a mock waits.
 	pub(crate) fn mocks_unread(&mut self, cx: &mut Context<Self>) {
-		self.notify_notice(NoticeSpec { space_color: None, words: "Couldn't read your mocks. Try again.".into(), error: true, undo: None }, cx);
+		self.notify_notice(NoticeSpec { space_color: None, words: "Couldn't read your mocks. Try again.".into(), error: true, key: None }, cx);
 	}
 
 	/// The deadline's unfinished mock `open`, else the mock's choices.

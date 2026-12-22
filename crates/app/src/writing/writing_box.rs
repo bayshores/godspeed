@@ -18,6 +18,7 @@ use super::attachments::{AttachmentTray, DraftAttachment, WaitingFiles, draw_tra
 use super::calc_engine::calculate_versioned;
 use super::calc_parse::{answer_edit, find_calculation};
 use super::row::{CalcPreview, draw_calc_preview, draw_input_row};
+use crate::frame::kept_files::keep_picked;
 use crate::kit::files_in::{DropSpec, PickOptions, drop_zone, pick_paths};
 
 /// How long typing must pause before working out an inline `=` calculation.
@@ -376,13 +377,14 @@ impl WritingBox {
 	}
 
 	/// Opens the picker for pictures and PDFs to add. The Mac's leaves the window free, so what is
-	/// picked is kept for the chat the picker was opened in.
+	/// picked is kept for the chat the picker was opened in, also when the window has closed.
 	pub(crate) fn open_picker(&mut self, cx: &mut Context<Self>) {
 		let (this, failed, asked_in) = (cx.weak_entity(), cx.weak_entity(), self.chat.clone());
 		pick_paths(
 			PickOptions { files: true, directories: false, multiple: true, prompt: Some(SharedString::from("Add pictures or PDFs")) },
 			Rc::new(move |paths, cx| {
-				let _ = this.update(cx, |box_, cx| match &asked_in {
+				let Some(this) = this.upgrade() else { return keep_picked(asked_in.clone(), paths, cx) };
+				this.update(cx, |box_, cx| match &asked_in {
 					Some(chat) if box_.chat.as_ref() != Some(chat) => cx.emit(BoxEvent::PickedFor { chat: chat.clone(), paths }),
 					_ => box_.attach_paths(&paths, cx),
 				});

@@ -54,6 +54,7 @@ pub(crate) fn open(session: &str, spec: &SessionSpec, program: &ClaudeProgram) -
 		"resume": spec.resume,
 		"persist": spec.persist,
 		"useOwnTools": use_own_tools,
+		"webSearch": spec.web_search,
 		"systemPrompt": spec.instructions,
 		"tools": tools,
 	});

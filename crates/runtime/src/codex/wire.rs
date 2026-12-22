@@ -37,9 +37,10 @@ pub(crate) fn initialize(version: &str) -> Json {
 /// Thread config overrides for Codex: isolated threads (background jobs, user setting off, or
 /// `GODSPEED_ISOLATE_AGENT`) disable apps, sub-agents, skills, and folder AGENTS.md. Interactive
 /// sessions with `use_own_tools` enabled load the learner's apps, skills (`~/.agents/skills`),
-/// sub-agents, and project instructions.
-fn thread_config(use_own_tools: bool) -> Json {
-	if use_own_tools && !crate::session::isolated_agent_env() {
+/// sub-agents, and project instructions. `web_search: "disabled"` takes Codex's own web search
+/// away in either; left out, Codex uses its default.
+fn thread_config(spec: &SessionSpec) -> Json {
+	let mut config = if spec.use_own_tools && !crate::session::isolated_agent_env() {
 		json!({
 			"features.apps": true,
 			"skills.include_instructions": true,
@@ -51,7 +52,13 @@ fn thread_config(use_own_tools: bool) -> Json {
 			"skills.include_instructions": false,
 			"project_doc_max_bytes": 0,
 		})
+	};
+	if !spec.web_search
+		&& let Some(obj) = config.as_obj_mut()
+	{
+		obj.insert("web_search", "disabled");
 	}
+	config
 }
 
 pub(crate) fn account_read() -> Json {
@@ -85,7 +92,7 @@ fn settings(spec: &SessionSpec) -> Obj {
 	settings.insert("sandbox", SANDBOX);
 	settings.insert("approvalPolicy", APPROVAL_POLICY);
 	settings.insert("developerInstructions", spec.instructions.clone());
-	settings.insert("config", thread_config(spec.use_own_tools));
+	settings.insert("config", thread_config(spec));
 	settings
 }
 
@@ -459,6 +466,17 @@ mod tests {
 		let isolated = SessionSpec { use_own_tools: false, ..crate::test_peer::spec(None) };
 		assert_eq!(thread_start(&isolated)["config"]["skills.include_instructions"], json!(false));
 		assert_eq!(thread_start(&isolated)["config"]["features.apps"], json!(false));
+	}
+
+	#[test]
+	fn a_thread_with_web_search_off_starts_and_resumes_without_it() {
+		for use_own_tools in [true, false] {
+			let on = SessionSpec { use_own_tools, ..crate::test_peer::spec(None) };
+			assert!(thread_start(&on)["config"].get("web_search").is_none(), "on, Codex uses its default");
+			let off = SessionSpec { web_search: false, ..on };
+			assert_eq!(thread_start(&off)["config"]["web_search"], json!("disabled"));
+			assert_eq!(thread_resume("thr_1", &off)["config"]["web_search"], json!("disabled"));
+		}
 	}
 
 	#[test]

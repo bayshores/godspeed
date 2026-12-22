@@ -2,31 +2,32 @@
 //! with the learner's saved version. A saved version is used in place of the source; deleting it
 //! brings the source back.
 
-use gs_agent::teacher::prompt_segments::{AgentKind, all_segment_paths, effective_prompt_segments};
+use gs_agent::teacher::prompt_segments::{AgentKind, PromptSegment, all_segment_paths, effective_prompt_segments};
 use gs_core::records::prompt_segments::is_valid_segment_path;
 use gs_json::{Json, json};
 
 use crate::App;
 use crate::outcome::{Outcome, Stop, refuse};
 
-/// Each segment of one agent's prompt with its source and the learner's saved version.
-fn effective_segments(app: &App, kind: AgentKind) -> Vec<Json> {
-	effective_prompt_segments(kind, &app.stores.prompt_overrides)
-		.into_iter()
-		.map(|s| json!({ "path": s.path, "sourceText": s.source_text, "overrideText": s.override_text, "shared": s.shared }))
-		.collect()
-}
+/// The agents a session started today runs on: a chat, which on files reads every part a chat
+/// can, and homework.
+const NEW_SESSIONS: [AgentKind; 2] = [AgentKind::ChatFiles, AgentKind::Homework];
+/// The agents only an older lesson still goes on with.
+const OLDER_SESSIONS: [AgentKind; 3] = [AgentKind::Teacher, AgentKind::Prober, AgentKind::Practice];
 
-/// Every segment the teacher and the level check compose; one both share is listed once.
+/// Every segment a new session composes, each listed once. One only older lessons read is listed
+/// while the learner has a saved version of it, so they can still see and reset that version.
 pub fn prompt_segments(app: &App) -> Json {
-	let mut listed: Vec<Json> = Vec::new();
-	for segment in effective_segments(app, AgentKind::Teacher).into_iter().chain(effective_segments(app, AgentKind::Prober)) {
-		match listed.iter_mut().find(|seen| seen["path"] == segment["path"]) {
-			Some(seen) => *seen = segment,
-			None => listed.push(segment),
+	let of = |kind| effective_prompt_segments(kind, &app.stores.prompt_overrides);
+	let older = OLDER_SESSIONS.into_iter().flat_map(of).filter(|s| s.override_text.is_some());
+	let mut listed: Vec<PromptSegment> = Vec::new();
+	for segment in NEW_SESSIONS.into_iter().flat_map(of).chain(older) {
+		if !listed.iter().any(|seen| seen.path == segment.path) {
+			listed.push(segment);
 		}
 	}
-	json!({ "segments": listed })
+	let segments: Vec<Json> = listed.into_iter().map(|s| json!({ "path": s.path, "sourceText": s.source_text, "overrideText": s.override_text, "shared": s.shared })).collect();
+	json!({ "segments": segments })
 }
 
 /// Saves the learner's version `text` of one segment.

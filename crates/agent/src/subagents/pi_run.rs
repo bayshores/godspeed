@@ -11,7 +11,7 @@ use gs_engine::turn::record::usage_json;
 use gs_engine::turn::tool::Tool;
 use gs_engine::turn::tool_host::ToolHost;
 use gs_json::Json;
-use gs_runtime::Part;
+use gs_runtime::{Part, WEB_SEARCH_TOOL};
 
 use super::headless::HeadlessApi;
 use super::job_agent::{JobAgent, Priority};
@@ -20,7 +20,7 @@ use super::job_agent::{JobAgent, Priority};
 pub(crate) type OnUsage = Arc<dyn Fn(&Json, &str) + Send + Sync>;
 
 /// Claude Code built-in tools allowed on the web researcher (keeps `WebSearch` plus MCP tools).
-pub(crate) const RESEARCH_BUILTIN_TOOLS: &[&str] = &["WebSearch"];
+pub(crate) const RESEARCH_BUILTIN_TOOLS: &[&str] = &[WEB_SEARCH_TOOL];
 
 pub(crate) fn builtin_list(tools: &[&str]) -> Vec<String> {
 	tools.iter().map(|t| (*t).to_owned()).collect()

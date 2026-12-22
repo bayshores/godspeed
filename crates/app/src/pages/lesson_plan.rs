@@ -8,7 +8,7 @@ use gpui_kit::{Context, SharedString, Window};
 use super::lesson::{Block, FixturePausedPlan, LessonPage, Waits};
 use super::lesson_next::NextKey;
 use crate::bridge;
-use crate::kit::notice::NoticeSpec;
+use crate::kit::notice::{NoticeKey, NoticeSpec};
 use crate::kit::popup::OnAction;
 use crate::motion::moment::Moment;
 
@@ -271,7 +271,7 @@ impl LessonPage {
 				if let Some(old) = prev_notice {
 					frame.dismiss_notice(old, cx);
 				}
-				frame.notify_notice(NoticeSpec { space_color, words: "Study plan ended.".into(), error: false, undo: Some(undo) }, cx)
+				frame.notify_notice(NoticeSpec { space_color, words: "Study plan ended.".into(), error: false, key: Some(NoticeKey { label: "Undo".into(), act: undo }) }, cx)
 			});
 			if let Some(page) = page_for_id.upgrade() {
 				page.update(cx, |page, _| {
@@ -300,7 +300,7 @@ fn undo_end_plan_on_frame(
 			move |frame, result, cx| {
 				if let Err(why) = result.and_then(|res| res) {
 					eprintln!("[lesson] couldn't undo end plan for {chat_id}: {why}");
-					let _ = frame.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, undo: None }, cx);
+					let _ = frame.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, key: None }, cx);
 				}
 			},
 		)

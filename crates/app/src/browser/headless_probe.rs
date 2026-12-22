@@ -60,6 +60,22 @@ const LOOPBACK_GUARD: &str = r#"(() => {
   };
 })();"#;
 
+/// Refuses the browser's storage, as the sandbox of the learner's window does, so a demo that needs
+/// it fails its check. The page is not served in that sandbox: WebKit then hides the text of every
+/// uncaught error, which the demo builder needs. WebKit also hides an error thrown by a script the
+/// app adds, but counts a function made with `new Function` as the page's own. A sandboxed page's
+/// cookie throws only in Windows' browser, the one that serves this page at an http address.
+const NO_STORAGE: &str = r#"(() => {
+  const refuse = (owner, name) => {
+    const why = name + " is not available: the demo runs in a sandbox";
+    const stop = new Function(`throw new DOMException("${why}", "SecurityError")`);
+    Object.defineProperty(owner, name, { get: stop, set: stop });
+  };
+  refuse(window, "localStorage");
+  refuse(window, "sessionStorage");
+  if (location.protocol === "http:") refuse(document, "cookie");
+})();"#;
+
 fn origin() -> String {
 	if cfg!(windows) { format!("http://{SCHEME}.localhost") } else { format!("{SCHEME}://localhost") }
 }
@@ -74,7 +90,7 @@ pub(crate) async fn run_demo(html: String, probe: Option<String>, cx: &mut Async
 	let (loaded_tx, mut loaded_rx) = unbounded_channel::<()>();
 	let (ipc_tx, mut ipc_rx) = unbounded_channel::<Json>();
 	let token = gs_base::ids::uuid();
-	let init_script = format!("{LOOPBACK_GUARD}\n{RECORDER}");
+	let init_script = format!("{LOOPBACK_GUARD}\n{RECORDER}\n{NO_STORAGE}");
 	let dims = (DEMO_SIZE.0 as f32, DEMO_SIZE.1 as f32);
 	let view = cx.update(|cx| ProbeWindow::open(Arc::from(html), init_script, dims, loaded_tx, ipc_tx, cx))?;
 

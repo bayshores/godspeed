@@ -37,7 +37,7 @@ use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::settings_agent::{
 	AgentCheckRow, AgentFailure, AgentFolderView, AgentHealthView, AgentLoginState, AgentUpdateState, PromptSegmentRecord, RememberedNoteRecord, TeachingSettingsView,
-	WebSearchRecord, read_agent_folder,
+	WebSearchRecord, read_agent_folder, read_prompt_segments, save_prompt_override,
 };
 use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginState, ListedPluginRecord, LoadedPlugin, PluginSettingKind, PluginSettingSpec, PluginSourceRecord};
 
@@ -1034,6 +1034,7 @@ fn exercise_live_teaching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, 
 	})
 	.unwrap();
 	drain_live(cx);
+	reset_a_part_only_older_lessons_read(cx, window, harness, app);
 
 	// Remembered note delete round-trip
 	let created = app.stores.agent_notes.add_agent_note("Likes geometric intuition first.", None).unwrap();
@@ -1045,6 +1046,31 @@ fn exercise_live_teaching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, 
 	.unwrap();
 	drain_live(cx);
 	cx.update(|cx| assert!(harness.read(cx).teaching.read(cx).notes.ready().is_some_and(Vec::is_empty)));
+}
+
+/// Once reset, such a part leaves the list, so the editor goes to the first part and its text.
+fn reset_a_part_only_older_lessons_read(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, app: &gs_services::App) {
+	const PART: &str = "teacher/10-planning.md";
+	save_prompt_override(app, PART, "Plan three steps.").unwrap();
+	let teaching = cx.update(|cx| harness.read(cx).teaching.clone());
+	cx.update_window(window, |_, window, cx| {
+		teaching.update(cx, |p, cx| {
+			p.segments = Read::Ready(read_prompt_segments(app));
+			p.open_instructions(window, cx);
+			p.switch_part(PART.to_owned(), window, cx);
+			assert_eq!(p.instructions_input.read(cx).value().to_string(), "Plan three steps.");
+			p.reset_active_part(window, cx);
+		});
+	})
+	.unwrap();
+	drain_live(cx);
+	cx.update(|cx| {
+		let page = teaching.read(cx);
+		let segs = page.segments.ready().expect("segments loaded");
+		assert!(segs.iter().all(|s| s.path != PART), "no new lesson reads it");
+		let shown = segs.iter().find(|s| s.path == page.active_part).expect("the open part is on the list");
+		assert_eq!(page.instructions_input.read(cx).value().to_string(), shown.source_text);
+	});
 }
 
 fn exercise_live_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, dir: &std::path::Path) {

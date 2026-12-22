@@ -154,7 +154,6 @@ pub(crate) struct GraphPage {
 	pub(super) _load: Task<()>,
 	pub(super) _events: Task<()>,
 	pub(super) _source: Task<()>,
-	pub(super) _import: Task<()>,
 	/// How often the learner changed the layout, and whether a change is still being written: a
 	/// read of the saved layout that an edit overtook is out of date.
 	pub(super) layout_edits: u64,
@@ -336,7 +335,6 @@ impl GraphPage {
 			_load: Task::ready(()),
 			_events: events,
 			_source: Task::ready(()),
-			_import: Task::ready(()),
 			layout_edits: 0,
 			layout_saving: false,
 			_layout_save: Task::ready(()),

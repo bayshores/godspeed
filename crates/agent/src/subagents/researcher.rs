@@ -185,6 +185,7 @@ mod tests {
 		assert_eq!(brief, "Brief.");
 		let open = fake.sent().into_iter().find(|m| m["type"].as_str() == Some("open")).expect("open message");
 		assert_eq!(open["builtinTools"], gs_json::json!(["WebSearch"]), "researcher allows only WebSearch as a built-in tool");
+		assert_eq!(open["webSearch"], gs_json::json!(true), "the helper leaves its web search in");
 		assert!(open.get("disallowedTools").is_none(), "block-list is replaced by builtinTools allow-list");
 	}
 }

@@ -22,7 +22,7 @@ use super::{
 use crate::derive::activity::ReadyLesson;
 use crate::derive::settings_agent::AgentHealthSummary;
 use crate::frame::Frame;
-use crate::kit::notice::NoticeSpec;
+use crate::kit::notice::{NoticeKey, NoticeSpec};
 use crate::kit::{ctl, popup};
 use crate::magnifier::Camera;
 use crate::motion::moment::Moment;
@@ -146,8 +146,8 @@ fn notices(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<
 	let undo: popup::OnAction = Rc::new(|_, _| {});
 	cx.update(|cx| {
 		frame.update(cx, |frame, cx| {
-			frame.notify_notice(NoticeSpec { space_color: Some(2), words: "Closed Spanish.".into(), error: false, undo: Some(undo) }, cx);
-			frame.notify_notice(NoticeSpec { space_color: Some(0), words: "Couldn't mark Problem set 4 done. Try again.".into(), error: true, undo: None }, cx);
+			frame.notify_notice(NoticeSpec { space_color: Some(2), words: "Closed Spanish.".into(), error: false, key: Some(NoticeKey { label: "Undo".into(), act: undo }) }, cx);
+			frame.notify_notice(NoticeSpec { space_color: Some(0), words: "Couldn't mark Problem set 4 done. Try again.".into(), error: true, key: None }, cx);
 		});
 	});
 	settle(cx, window);

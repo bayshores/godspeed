@@ -556,7 +556,7 @@ impl Frame {
 			return;
 		}
 		let space_color = space.and_then(|id| self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)).map(|s| s.color_index);
-		self.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
+		self.notify_notice(NoticeSpec { space_color, words, error: true, key: None }, cx);
 	}
 
 	/// Makes `space` the active space, the one Study and `⌘N` start in, and saves it as

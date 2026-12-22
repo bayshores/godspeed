@@ -128,13 +128,24 @@ pub fn vault_status(app: &App) -> Result<VaultStatus, String> {
 	Ok(VaultStatus { folder: Some(folder_view(&path, &home)), words, obsidian, vaults, notes, capped, state, message, waiting })
 }
 
+/// The picked folder is not there now.
+pub(super) fn folder_missing(app: &App) -> bool {
+	setting(app).ok().and_then(|s| s.path).is_some_and(|path| matches!(Path::new(&path).try_exists(), Ok(false)))
+}
+
+/// The note waits because it could not be written: its folder is `missing`, or a write failed. A
+/// note that waits without a reason (iCloud has not brought its file yet) is still on its way.
+pub(super) fn was_refused(note: &Json, missing: bool) -> bool {
+	!note["pending"].is_null() && (missing || note["failure"].truthy())
+}
+
 fn waiting_view(app: &App, missing: bool, obsidian: bool) -> Option<VaultWaiting> {
 	let record = app.stores.vault_notes.read();
-	let waiting: Vec<&Json> = record["notes"].as_obj().into_iter().flatten().map(|(_, note)| note).filter(|note| !note["pending"].is_null()).collect();
+	let waiting: Vec<&Json> = record["notes"].as_obj().into_iter().flatten().map(|(_, note)| note).filter(|note| was_refused(note, missing)).collect();
 	let missing_line = if obsidian { "Can't find this vault." } else { "Can't find this folder." };
 	let why = if missing { Some(missing_line) } else { waiting.iter().find_map(|note| note["failure"].as_str()) };
 	let names: Vec<String> = waiting.iter().filter_map(|note| note["title"].as_str()).map(str::to_owned).collect();
-	why.filter(|why| !why.is_empty() && !names.is_empty()).map(|why| VaultWaiting { why: why.to_owned(), names })
+	why.filter(|_| !names.is_empty()).map(|why| VaultWaiting { why: why.to_owned(), names })
 }
 
 /// Changes the vault setting one field at a time: `path` (a folder, or null to unlink) and
@@ -213,6 +224,25 @@ mod tests {
 		assert!(status.message.is_some());
 		let status = change_vault(&app, &json!({ "path": null })).unwrap();
 		assert_eq!((status.state, status.folder), (VaultHealth::None, None));
+	}
+
+	#[test]
+	fn only_a_note_that_could_not_be_written_is_told() {
+		let root = scratch_dir("vault-waiting");
+		let app = test_app(&root);
+		app.stores
+			.vault_notes
+			.update(|record| {
+				let notes = record.get_mut("notes").and_then(Json::as_obj_mut).unwrap();
+				notes.insert("t1", json!({ "title": "Limits", "pending": { "text": "x" }, "failure": "The disk is full." }));
+				notes.insert("t2", json!({ "title": "Series", "pending": { "text": "x" } }));
+				notes.insert("t3", json!({ "title": "Sets" }));
+				Ok(())
+			})
+			.unwrap();
+		let told = |missing| waiting_view(&app, missing, true).map(|waiting| (waiting.why, waiting.names.join(", ")));
+		assert_eq!(told(false), Some(("The disk is full.".to_owned(), "Limits".to_owned())));
+		assert_eq!(told(true), Some(("Can't find this vault.".to_owned(), "Limits, Series".to_owned())));
 	}
 
 	#[test]

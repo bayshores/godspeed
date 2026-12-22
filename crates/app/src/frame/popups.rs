@@ -11,7 +11,7 @@ use crate::later::update_later;
 use crate::bridge;
 use crate::kit::bar_sheet;
 use crate::kit::dialog::{self, AskFirst, Open};
-use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
+use crate::kit::notice::{NOTICE_FOR, NoticeKey, NoticeSpec};
 use crate::kit::popup::{self, OnAction};
 use crate::kit::search;
 use crate::kit::space_dialogs;
@@ -128,7 +128,7 @@ impl Frame {
 		let undo: OnAction = Rc::new(move |_, cx| {
 			frame.update(cx, |frame, cx| frame.reopen_space(reopen.clone(), cx));
 		});
-		let notice = self.notify_notice(NoticeSpec { space_color: Some(color), words: format!("Closed {name}.").into(), error: false, undo: Some(undo) }, cx);
+		let notice = self.notify_notice(NoticeSpec { space_color: Some(color), words: format!("Closed {name}.").into(), error: false, key: Some(NoticeKey { label: "Undo".into(), act: undo }) }, cx);
 		self.closed_said = Some((space_id, notice));
 	}
 
@@ -209,7 +209,7 @@ impl Frame {
 				}
 				Err(err) => {
 					eprintln!("[space] couldn't reopen {space_id}: {err}");
-					frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't reopen that space. Try again.".into(), error: true, undo: None }, cx);
+					frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't reopen that space. Try again.".into(), error: true, key: None }, cx);
 				}
 			},
 		);
@@ -296,22 +296,29 @@ impl Frame {
 
 	/// Raises a notice at the window's foot and schedules its automatic leave.
 	pub(crate) fn notify_notice(&mut self, spec: NoticeSpec, cx: &mut Context<Self>) -> u64 {
-		let id = self.notices.push(
-			spec,
-			|id| {
-				cx.spawn(async move |frame, cx| {
-					cx.background_executor().timer(NOTICE_FOR).await;
-					frame
-						.update(cx, |frame, cx| {
-							frame.dismiss_notice(id, cx);
-						})
-						.unwrap_or_default();
-				})
-			},
-			cx,
-		);
+		let id = self.notices.push(spec, |id| Self::notice_timer(id, cx), cx);
 		cx.notify();
 		id
+	}
+
+	/// Takes notice `id` away after its time, unless the window is not in front then: the learner
+	/// may not have seen it, so its time starts again as they come back (`window_switched`).
+	fn notice_timer(id: u64, cx: &Context<Self>) -> Task<()> {
+		cx.spawn(async move |frame, cx| {
+			cx.background_executor().timer(NOTICE_FOR).await;
+			frame
+				.update(cx, |frame, cx| {
+					if frame.in_front(cx) {
+						frame.dismiss_notice(id, cx);
+					}
+				})
+				.unwrap_or_default();
+		})
+	}
+
+	/// Starts the time of every notice again, as the window comes to the front.
+	pub(super) fn restart_notices(&mut self, cx: &Context<Self>) {
+		self.notices.restart(|id| Self::notice_timer(id, cx));
 	}
 
 	/// Dismisses notice `id`, starting its leave animation.

@@ -1,7 +1,8 @@
 //! Platform-specific update installation run on quit after services stop:
 //! - macOS: unpacks `.app.tar.gz` into a sibling staging dir, replaces the enclosing `.app` bundle
 //!   with backup/rollback (falling back to an admin prompt if not writable).
-//! - Windows: writes the verified `-setup.exe` to temp and launches NSIS in passive mode.
+//! - Windows: writes the verified `-setup.exe` to temp and launches NSIS in passive mode. It still
+//!   runs when this app quits, so a later start deletes the file.
 //! - Linux: atomically replaces `$APPIMAGE` when running as an AppImage, or installs the `.deb`
 //!   through `pkexec apt-get` when installed from one.
 //!
@@ -391,18 +392,41 @@ fn install_macos_privileged(bundle: &Path, staged: &Path, backup: &Path) -> Resu
 	Ok(())
 }
 
+/// How the name of an update's installer in the temp folder starts and ends.
+#[cfg(any(test, target_os = "windows"))]
+const INSTALLER_NAME: (&str, &str) = ("godspeed-update-", "-setup.exe");
+
+/// Deletes the installers of earlier updates, half-written ones too, from `dir`. One that is still running cannot be
+/// deleted, and goes at the next start.
+#[cfg(any(test, target_os = "windows"))]
+pub(super) fn remove_old_installers(dir: &Path) {
+	let entries = match std::fs::read_dir(dir) {
+		Ok(entries) => entries,
+		Err(err) => return eprintln!("[updater] couldn't look for old installers in {}: {err}", dir.display()),
+	};
+	let (start, end) = INSTALLER_NAME;
+	for entry in entries.flatten() {
+		let name = entry.file_name();
+		let name = name.to_string_lossy();
+		if name.starts_with(start) && name.contains(end) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+			gs_base::fsx::remove_leftover(&entry.path());
+		}
+	}
+}
+
 #[cfg(target_os = "windows")]
 fn install_windows(version: &str, bytes: &[u8], restart: bool) -> Result<(), String> {
 	use std::process::Command;
 
-	let installer = std::env::temp_dir().join(format!("godspeed-update-{version}-{}-setup.exe", gs_base::ids::uuid()));
+	let (start, end) = INSTALLER_NAME;
+	let installer = std::env::temp_dir().join(format!("{start}{version}-{}{end}", gs_base::ids::uuid()));
 	gs_base::fsx::write_atomic(&installer, bytes, None).map_err(|err| format!("couldn't write Windows installer: {err}"))?;
 	let mut cmd = Command::new(&installer);
 	cmd.arg("/P").arg("/UPDATE");
 	if restart {
 		cmd.arg("/R");
 	}
-	cmd.spawn().map_err(|err| format!("couldn't start Windows installer: {err}"))?;
+	cmd.spawn().inspect_err(|_| gs_base::fsx::remove_leftover(&installer)).map_err(|err| format!("couldn't start Windows installer: {err}"))?;
 	Ok(())
 }
 
@@ -676,6 +700,20 @@ mod tests {
 	fn a_missing_app_is_an_error_to_start() {
 		let gone = std::env::temp_dir().join(format!("gs-updater-gone-{}", gs_base::ids::uuid()));
 		assert!(start_app(&gone).is_err());
+	}
+
+	#[test]
+	fn only_installers_of_earlier_updates_are_deleted_from_the_temp_folder() {
+		let dir = std::env::temp_dir().join(format!("gs-updater-installers-{}", gs_base::ids::uuid()));
+		std::fs::create_dir_all(&dir).unwrap();
+		for name in ["godspeed-update-0.6.89-x-setup.exe", "godspeed-update-0.6.89-y-setup.exe.tmp-1f", "godspeed-update-notes.txt", "other-setup.exe"] {
+			gs_base::fsx::write_text_atomic(&dir.join(name), "x").unwrap();
+		}
+		remove_old_installers(&dir);
+		let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+		left.sort();
+		assert_eq!(left, ["godspeed-update-notes.txt", "other-setup.exe"]);
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 
 	#[test]

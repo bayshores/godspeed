@@ -106,6 +106,7 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 				persist: false,
 				builtin_tools: None,
 				use_own_tools: false,
+				web_search: true,
 			})
 			.await
 			.unwrap(),
@@ -294,6 +295,7 @@ fn test_spec() -> gs_runtime::SessionSpec {
 		persist: false,
 		builtin_tools: None,
 		use_own_tools: false,
+		web_search: true,
 	}
 }
 

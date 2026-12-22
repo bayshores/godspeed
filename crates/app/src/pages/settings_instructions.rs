@@ -19,7 +19,7 @@ pub(crate) enum InstructionsAsk {
 impl SettingsTeachingPage {
 	/// Opens the editor on the first text.
 	pub(crate) fn open_instructions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let first = self.segments.ready().and_then(|segs| instruction_parts(segs).first().map(|part| part.path.clone())).unwrap_or_default();
+		let first = self.first_part();
 		self.active_part.clear();
 		self.part_drafts.clear();
 		self.instructions_open = true;
@@ -27,6 +27,21 @@ impl SettingsTeachingPage {
 		self.instructions_error = None;
 		self.switch_part(first, window, cx);
 		cx.notify();
+	}
+
+	fn first_part(&self) -> String {
+		self.segments.ready().and_then(|segs| instruction_parts(segs).first().map(|part| part.path.clone())).unwrap_or_default()
+	}
+
+	/// What the editor shows for `path`: its unsaved draft, which is taken, else its saved text.
+	fn take_text(&mut self, path: &str) -> String {
+		self.part_drafts.remove(path).unwrap_or_else(|| {
+			self.segments
+				.ready()
+				.and_then(|segs| segs.iter().find(|s| s.path == path))
+				.map(|s| s.override_text.as_deref().unwrap_or(&s.source_text).to_owned())
+				.unwrap_or_default()
+		})
 	}
 
 	fn sync_active_draft(&mut self, cx: &App) {
@@ -42,13 +57,7 @@ impl SettingsTeachingPage {
 			return;
 		}
 		self.sync_active_draft(cx);
-		let next_text = self.part_drafts.remove(&path).unwrap_or_else(|| {
-			self.segments
-				.ready()
-				.and_then(|segs| segs.iter().find(|s| s.path == path))
-				.map(|s| s.override_text.as_deref().unwrap_or(&s.source_text).to_owned())
-				.unwrap_or_default()
-		});
+		let next_text = self.take_text(&path);
 		self.active_part = path;
 		self.instructions_ask = None;
 		self.instructions_error = None;
@@ -152,11 +161,16 @@ impl SettingsTeachingPage {
 				match res {
 					Ok(Ok(segs)) => {
 						this.part_drafts.remove(&reset_path);
-						let source = segs.iter().find(|s| s.path == reset_path).map(|s| s.source_text.clone()).unwrap_or_default();
+						let still_listed = segs.iter().any(|s| s.path == reset_path);
 						this.segments = Read::Ready(segs);
 						if this.active_part == reset_path {
+							// A part only older lessons read leaves the list once it is reset.
+							if !still_listed {
+								this.active_part = this.first_part();
+							}
+							let text = this.take_text(&this.active_part.clone());
 							let _ = window_handle.update(cx, |_, window, cx| {
-								this.instructions_input.update(cx, |input, cx| input.set_value(source, window, cx));
+								this.instructions_input.update(cx, |input, cx| input.set_value(text, window, cx));
 							});
 						}
 					}

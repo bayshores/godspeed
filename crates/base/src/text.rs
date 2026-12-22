@@ -66,6 +66,30 @@ pub fn is_js_space(c: char) -> bool {
 	matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
 
+/// True for the marks a word split at a line end may hold: a hyphen, a soft hyphen and U+2010.
+pub fn is_hyphen(c: char) -> bool {
+	matches!(c, '-' | '\u{ad}' | '\u{2010}')
+}
+
+/// How many characters stand between the halves of a word split at a line end: its hyphen, the
+/// line end and the spaces around it. `before` is the character before the hyphen, and `from` is
+/// the text from the hyphen on. None unless a letter stands before the hyphen and a lowercase
+/// letter follows the line end, since other hyphens there are the text's own (`Figure 3-`).
+pub fn split_word_break(before: Option<char>, from: impl IntoIterator<Item = char>) -> Option<usize> {
+	let mut from = from.into_iter();
+	if !before?.is_alphabetic() || !is_hyphen(from.next()?) {
+		return None;
+	}
+	let mut line_ended = false;
+	for (length, c) in (1..).zip(from) {
+		if !is_js_space(c) {
+			return (line_ended && c.is_lowercase()).then_some(length);
+		}
+		line_ended |= c == '\n';
+	}
+	None
+}
+
 /// `s.trim()`.
 pub fn trim(s: &str) -> &str {
 	s.trim_matches(is_js_space)
@@ -163,6 +187,20 @@ mod tests {
 		assert_eq!(trim_start("  x "), "x ");
 		assert_eq!(trim_end("  x "), "  x");
 		assert_eq!(pad_start("7", 2, '0'), "07");
+	}
+
+	#[test]
+	fn a_word_is_split_only_between_a_letter_and_a_lowercase_letter() {
+		let after = |before: char, from: &str| split_word_break(Some(before), from.chars());
+		assert_eq!(after('u', "-\nlarization"), Some(2));
+		assert_eq!(after('u', "\u{2010} \r\n  larization"), Some(6));
+		assert_eq!(after('3', "-\na"), None);
+		assert_eq!(after('l', "-\nKnown"), None);
+		assert_eq!(after('l', "- known"), None, "no line end");
+		assert_eq!(after('l', "-known"), None);
+		assert_eq!(after('l', "\nknown"), None, "no hyphen");
+		assert_eq!(after('l', "-\n"), None);
+		assert_eq!(split_word_break(None, "-\nknown".chars()), None);
 	}
 
 	#[test]

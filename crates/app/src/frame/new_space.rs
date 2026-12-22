@@ -4,6 +4,7 @@
 use gpui_kit::{Context, SharedString};
 
 use super::Frame;
+use super::one_window::Filling;
 use crate::bridge;
 use crate::kit::notice::NoticeSpec;
 use crate::pages::Place;
@@ -42,7 +43,7 @@ impl Frame {
 					eprintln!("[space] couldn't add a space: {err}");
 					// The "+" page says so itself, with Try again.
 					if *frame.place.shown() != Place::NewSpace {
-						frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't add a space. Try again.".into(), error: true, undo: None }, cx);
+						frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't add a space. Try again.".into(), error: true, key: None }, cx);
 					}
 				}
 			},
@@ -68,7 +69,8 @@ impl Frame {
 		if self.adding_space || *shown == Place::NewSpace {
 			return;
 		}
-		let keep: Vec<String> = self.travel_space_for(shown, cx).iter().chain(&self.pending_space).chain(&self.filling).map(SharedString::to_string).collect();
+		let filling = cx.default_global::<Filling>().0.clone();
+		let keep: Vec<String> = self.travel_space_for(shown, cx).iter().chain(&self.pending_space).chain(&filling).map(SharedString::to_string).collect();
 		bridge::read(
 			cx,
 			"drop untouched spaces",

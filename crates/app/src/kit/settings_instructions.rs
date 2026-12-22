@@ -1,4 +1,4 @@
-//! The full instructions editor of Settings → Teacher, laid over the tab: the way back, the 21
+//! The full instructions editor of Settings → Teacher, laid over the tab: the way back, the
 //! texts the teacher reads before every lesson as one grid of picks, and the text being changed
 //! with its Save and Reset.
 

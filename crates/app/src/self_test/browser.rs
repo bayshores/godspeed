@@ -2,6 +2,7 @@
 //! talked with, made to try the network and to leave its address, then closed. The run waits
 //! `WATCH` before the first window opens, before each one closes and after it closed, so a watcher
 //! can measure the app without a browser, with one, and whether each one's browser processes end.
+//! Last, the check a demo passes before it reaches a lesson runs on a demo with known faults.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,11 +11,13 @@ use std::time::{Duration, Instant};
 use gpui_kit::{App, AsyncApp, Entity, Subscription};
 
 use super::{Run, report};
+use crate::browser::headless_probe::run_demo;
 use crate::browser::{Handshake, PageEvent, PageWindow, READY_WITHIN};
 use crate::lesson_bar::LessonBar;
 
 pub(super) const PLUGIN: &str = "a hidden browser window shows the lesson's plugin";
 pub(super) const DEMO: &str = "a hidden browser window shows the lesson's demo";
+pub(super) const DEMO_CHECK: &str = "the demo check names an uncaught error and refuses storage";
 
 const WATCH: Duration = Duration::from_secs(3);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
@@ -30,6 +33,10 @@ const TRY_TO_LEAVE: &str = r#"(async () => {
 	parent.postMessage({ selfTest: { blockedBy } }, "*");
 	location.href = "https://example.invalid/away";
 })();"#;
+/// Each script is a fault of its own but the last, which works without storage and is none.
+const FAULTY_DEMO: &str = r#"<!doctype html><script>throw new Error("boom")</script>
+<script>localStorage.setItem("speed", "1")</script>
+<script>try { sessionStorage.setItem("speed", "1"); console.error("sessionStorage is open"); } catch {}</script>"#;
 const AWAY: &str = "https://example.invalid/away";
 
 /// What the page did when it tried to leave.
@@ -39,7 +46,8 @@ struct Tried {
 	left: Option<String>,
 }
 
-/// Opens, checks and closes the plugin, then the demo, reporting one line for each.
+/// Opens, checks and closes the plugin, then the demo, then runs the demo check, reporting one line
+/// for each.
 pub(super) fn check(bar: Entity<LessonBar>, run: Rc<RefCell<Run>>, started: Instant, cx: &mut App) {
 	cx.spawn(async move |cx| {
 		cx.background_executor().timer(WATCH).await;
@@ -47,6 +55,8 @@ pub(super) fn check(bar: Entity<LessonBar>, run: Rc<RefCell<Run>>, started: Inst
 		report(&run, PLUGIN, outcome);
 		let outcome = demo(&bar, started, cx).await;
 		report(&run, DEMO, outcome);
+		let outcome = demo_check(cx).await;
+		report(&run, DEMO_CHECK, outcome);
 	})
 	.detach();
 }
@@ -120,6 +130,14 @@ async fn demo(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) -> R
 		(format!("{summary}; GTK windows left {windows}, GTK events running {pumping}"), held && windows == 0 && !pumping)
 	};
 	if held { Ok(summary) } else { Err(format!("{summary}; errors {errors:?}")) }
+}
+
+/// The demo check must find both faults of `FAULTY_DEMO` with their text, and nothing else.
+async fn demo_check(cx: &mut AsyncApp) -> Result<String, String> {
+	let result = run_demo(FAULTY_DEMO.to_owned(), None, cx).await?;
+	let named = matches!(result.page_errors.as_slice(), [thrown, storage] if thrown.contains("boom") && storage.contains("localStorage"));
+	let found = format!("page errors {:?}, console errors {:?}", result.page_errors, result.console_errors);
+	if !result.ok && named && result.console_errors.is_empty() { Ok(found) } else { Err(found) }
 }
 
 /// Runs `TRY_TO_LEAVE` in the page and waits until it has posted and tried to leave.

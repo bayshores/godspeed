@@ -36,8 +36,8 @@ pub(crate) fn save_rule(call: &ToolCall<'_>, args: &Json) -> Json {
 		None => json!({ "area": args["area"].as_str().unwrap_or("teaching") }),
 	};
 	let rule = args["rule"].str_or_empty();
-	match crate::app::agent_rules::save_rule_by_agent(call.app, rule, &place, Some(call.caller.unwrap_or("Your agent"))) {
-		Ok(saved) => result(&json!({ "saved": saved["rule"], "for": saved["for"], "note": "The learner sees it in the godspeed window and can undo or edit it." })),
+	match crate::app::agent_rules::save_rule_by_agent(call.app, rule, &place) {
+		Ok(saved) => result(&json!({ "saved": saved["rule"], "for": saved["for"], "note": "The learner sees a notice in the godspeed window and can undo it there, or change it later in Settings, Teacher (one space's rule: in Edit space)." })),
 		Err(error) => failure(&error),
 	}
 }

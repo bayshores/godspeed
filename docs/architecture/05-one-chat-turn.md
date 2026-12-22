@@ -112,7 +112,7 @@ A learner message carries up to 5 pictures and PDFs: a lesson-box message (side 
 | PDFs | saved in `data/chats/<id>/`, with a short note in message giving path; 30 MB each |
 | Code | `core::messages::attachments`, `services::turns::attachments`, `crates/app/src/writing/attachments.rs` (button, tray, paste, drop) |
 
-An answer's files go into the question call's tool result (`new_answer_result`), so the agent gets them like a message's. Files waiting in a lesson's box stay in memory per lesson until sent: leaving the lesson keeps them, and so does closing the window on a Mac, where the app runs on (`crates/app/src/frame/kept_files.rs`). A send that is refused puts its files back there. Quitting the app drops them, those of a send still on its way too, and they are never written to disk.
+An answer's files go into the question call's tool result (`new_answer_result`), so the agent gets them like a message's. Files waiting in a lesson's box stay in memory per lesson until sent: leaving the lesson keeps them, and so does closing the window on a Mac, where the app runs on (`crates/app/src/frame/kept_files.rs`). The Mac's file picker outlives its window: a file picked after the close waits for the same box. A send that is refused puts its files back there. Quitting the app drops them, those of a send still on its way too, and they are never written to disk.
 
 ### Space and date context
 

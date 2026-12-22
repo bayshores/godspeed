@@ -14,7 +14,7 @@ mod first_run;
 mod follow;
 mod history;
 mod ideas;
-mod kept_files;
+pub(crate) mod kept_files;
 mod keys;
 mod lesson_workspace;
 mod magnify;
@@ -24,6 +24,7 @@ mod new_space;
 mod one_window;
 mod pages;
 mod saved;
+mod service_notices;
 mod sidebar;
 mod popups;
 mod sound;
@@ -51,6 +52,7 @@ use self::first_run::FirstRunState;
 use self::follow::FollowEngine;
 use self::pages::{Changes, Models};
 use self::popups::AskModal;
+use self::service_notices::ServiceNotices;
 use self::sync_modal::SyncState;
 use crate::bridge;
 use crate::derive::space_page::Large;
@@ -152,6 +154,8 @@ pub(crate) struct Frame {
 	background: appearance::BackgroundState,
 	/// Notices stacked at the window's foot.
 	notices: NoticeStack,
+	/// The notices about what the services did or could not do.
+	service_notices: ServiceNotices,
 	/// The corner card and what its keys do (`corner_spot.rs`, `corner.rs`).
 	corner: CornerState,
 	/// First-run onboarding, retired old-setup notice, and auto-updater UI state.
@@ -208,9 +212,6 @@ pub(crate) struct Frame {
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
 	_starting: Task<()>,
-	/// The space of each open picker and of each pick or drop still at work: its files are not in the
-	/// space's record yet, so a new space looks left as it was made until then.
-	filling: Vec<SharedString>,
 	/// The listener for live jobs and lesson work, which the teacher's sheet and key show.
 	_activity_events: Task<()>,
 	/// The window's place as last told to the services, each telling after the one before.
@@ -274,6 +275,7 @@ impl Frame {
 		frame._space_checked = space_checked;
 		frame._activity_events = frame.watch_activity_events(app.clone(), cx);
 		frame.watch_check_offers(&app, cx);
+		frame.watch_service_notices(&app, cx);
 		frame._boot = bridge::read(cx, "boot-launch", move || read_boot_launch(&app), Frame::finish_boot);
 		frame.tell(cx);
 		frame
@@ -306,8 +308,9 @@ impl Frame {
 		self.menu_row.window_switched();
 		apply_system_reduce_motion(cx);
 		self.catch_up(cx);
-		if let Some(app) = self.app.as_ref().filter(|_| window.is_window_active()) {
-			recheck_failing(app);
+		if window.is_window_active() {
+			self.restart_notices(cx);
+			self.app.as_ref().inspect(|app| recheck_failing(app));
 		}
 		cx.notify();
 	}
@@ -359,6 +362,7 @@ impl Frame {
 			appearance: AppearanceSettingsRecord::default(),
 			background: appearance::BackgroundState::default(),
 			notices: NoticeStack::default(),
+			service_notices: ServiceNotices::default(),
 			corner: CornerState::default(),
 			first_run: FirstRunState::default(),
 			activity_live: ActivityLive::default(),
@@ -392,7 +396,6 @@ impl Frame {
 			_active_space_save: Task::ready(()),
 			_watching: Task::ready(()),
 			_starting: Task::ready(()),
-			filling: Vec::new(),
 			_activity_events: Task::ready(()),
 			_telling: Task::ready(()),
 			_activation,
@@ -442,10 +445,10 @@ impl Frame {
 				frame.play_startup();
 			}
 			if let Some((space_color, words)) = feed.update(cx, |feed, _| feed.take_tick_failure()) {
-				frame.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
+				frame.notify_notice(NoticeSpec { space_color, words, error: true, key: None }, cx);
 			}
 			if let Some(words) = feed.update(cx, |feed, _| feed.take_pick_failure()) {
-				frame.notify_notice(NoticeSpec { space_color: None, words, error: true, undo: None }, cx);
+				frame.notify_notice(NoticeSpec { space_color: None, words, error: true, key: None }, cx);
 			}
 			if let Some(pending) = frame.pending_space.clone()
 				&& frame.space_page_ready(&pending, cx)
@@ -524,7 +527,7 @@ impl Frame {
 		vec![
 			cx.observe(bar, |_, _, cx| cx.notify()),
 			cx.subscribe(bar, |frame, _, notice: &LessonBarNotice, cx| {
-				frame.notify_notice(NoticeSpec { space_color: None, words: notice.words.clone(), error: notice.error, undo: None }, cx);
+				frame.notify_notice(NoticeSpec { space_color: None, words: notice.words.clone(), error: notice.error, key: None }, cx);
 			}),
 		]
 	}

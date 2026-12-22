@@ -27,6 +27,7 @@ use crate::App;
 use crate::app::agent_folder::{agent_folder, folder_agent, set_agent_models, set_folder_agent, set_up_agent_folder};
 use crate::app::agent_update::start_update;
 use crate::app::agents::use_runtime;
+use crate::app::patch_settings_section;
 use crate::app::test_support::scratch_dir;
 use crate::jobs::steer_live_chat;
 use crate::spaces::{add_file_from_path, write_agent_file};
@@ -606,6 +607,27 @@ async fn a_changed_godspeed_folder_rolls_over_to_a_session_that_works_in_it() {
 	assert_eq!(opened.len(), 2, "{opened:?}");
 	assert_eq!((opened[1]["cwd"].as_str(), opened[1]["resume"].clone()), (Some(moved.as_str()), Json::Null));
 	assert!(fx.sends()[1].contains("Teach me sets"), "{}", fx.sends()[1]);
+}
+
+/// Web search switched off in Settings reaches a chat that is already open: its next message opens
+/// a session in which the agent has no web search of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn web_search_switched_off_reaches_an_open_chat_with_its_next_message() {
+	let turns = || vec![vec![text("hello")], vec![text("again")]];
+	let claude = lesson("session-web-off", None, turns());
+	let codex = lesson_on("session-web-off-codex", None, turns(), FakeAgent::codex_runtime);
+	for fx in [&claude, &codex] {
+		fx.say("Teach me sets").await;
+		fx.settled().await;
+		patch_settings_section(&fx.app, "agent", &json!({ "tools": { "research": false } })).unwrap();
+		fx.say("more").await;
+		fx.settled().await;
+	}
+	let opened = claude.sent("open");
+	assert_eq!(opened.iter().map(|open| open["webSearch"].clone()).collect::<Vec<_>>(), [json!(true), json!(false)]);
+	assert!(opened[1]["systemPrompt"].str_or_empty().contains("Web search is off"), "the teacher is told");
+	let started = codex.requests("thread/start");
+	assert_eq!(started.iter().map(|start| start["params"]["config"]["web_search"].clone()).collect::<Vec<_>>(), [Json::Null, json!("disabled")]);
 }
 
 /// A PDF the learner attaches is saved in the chat's own folder, which the agent reads without

@@ -670,7 +670,7 @@ fn check_floating_popups() {
 			Place::Space { id: "spc_span".into(), page: SpacePage::Progress },
 		);
 		cx.update(|cx| {
-			frame.update(cx, |f, cx| f.notify_notice(NoticeSpec { space_color: Some(CORAL_INDEX), words: "Couldn't sync CSE 29 files.".into(), error: true, undo: None }, cx));
+			frame.update(cx, |f, cx| f.notify_notice(NoticeSpec { space_color: Some(CORAL_INDEX), words: "Couldn't sync CSE 29 files.".into(), error: true, key: None }, cx));
 		});
 		settle(&mut cx, window);
 		super::reach::open_the_corner_card(&mut cx, window);

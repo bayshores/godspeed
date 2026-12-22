@@ -16674,7 +16674,7 @@
 							"research": false
 						}
 					},
-					"output": "The learner switched off Web research (`research`) in Settings, so that tool is gone. Don't plan around it or offer it."
+					"output": "Web search is off: the learner switched it off in Settings. Don't search the web, plan around it or offer it. The `research` tool is gone too. You can still open a link they give you."
 				}
 			]
 		}

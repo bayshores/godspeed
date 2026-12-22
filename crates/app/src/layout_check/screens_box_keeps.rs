@@ -1,6 +1,6 @@
 //! What the writing box keeps: its files as the learner moves between pages, opens the shown chat
 //! again or closes the window and opens it again, a file still being read, and what comes back when a
-//! send or a review answer is refused.
+//! send or a review answer is refused. Also what the file pickers and drops of a closed window bring.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 use gs_core::contracts::chat::ChatKind;
 use gs_json::json;
@@ -20,8 +20,10 @@ use super::screens_moves::{go, new_space, writing};
 use super::{HEIGHT, open, place, settle, views};
 use crate::derive::lesson_box::BoxAction;
 use crate::frame::Frame;
+use crate::frame::kept_files::refusals_waiting;
 use crate::headless;
 use crate::kit::ctl;
+use crate::kit::files_in::tests::answer_picker;
 use crate::os::menus::CloseWindow;
 use crate::pages::lesson::{Asking, Block, Failed, LessonPage, Waits};
 use crate::pages::{Place, SpacePage, lesson_sent};
@@ -421,6 +423,24 @@ fn close(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	assert!(cx.update(|cx| cx.windows().is_empty()), "the window stayed open");
 }
 
+/// Runs the app on with its window closed until `done`.
+fn run_on(cx: &mut HeadlessAppContext, what: &str, done: impl Fn(&mut App) -> bool) {
+	let ended = (0..200).any(|_| {
+		cx.background_executor.advance_clock(Duration::from_millis(20));
+		cx.run_until_parked();
+		std::thread::sleep(Duration::from_millis(15));
+		cx.update(&done)
+	});
+	assert!(ended, "waited for {what} with no window open");
+}
+
+fn wait_for_notices(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, names: [&str; 2]) {
+	wait_until(cx, window, "a notice for each refused file", |cx| {
+		let said = cx.update(|cx| frame.read(cx).notice_words());
+		names.iter().all(|name| said.iter().any(|words| words.contains(name)))
+	});
+}
+
 /// A closed window is let go, whichever pages it showed. On the Mac the app runs on, and a window
 /// kept in memory would go on taking the answers meant for the next one.
 #[test]
@@ -457,13 +477,7 @@ fn a_send_refused_after_its_window_closed_is_back_in_the_next_windows_box() {
 		drop(frame);
 		close(&mut cx, window);
 		if refused_first {
-			let refused = (0..200).any(|_| {
-				cx.background_executor.advance_clock(Duration::from_millis(20));
-				cx.run_until_parked();
-				std::thread::sleep(Duration::from_millis(15));
-				cx.update(lesson_sent::refused_waiting) == 1
-			});
-			assert!(refused, "the refusal was lost with its window");
+			run_on(&mut cx, "the refusal to wait for a window", |cx| lesson_sent::refused_waiting(cx) == 1);
 		}
 
 		let (window, frame) = open_on(&mut cx, &app, &chat);
@@ -481,6 +495,123 @@ fn a_send_refused_after_its_window_closed_is_back_in_the_next_windows_box() {
 		assert_eq!(cx.update(|cx| writing.read(cx).tray().files().len()), 1, "the file came back twice");
 		assert_eq!(cx.update(|cx| frame.read(cx).lesson_draft(&chat).unwrap_or_default().composer), kept, "the words are no saved draft");
 	}
+}
+
+/// The Mac's file picker outlives its window. What is picked for a chat's box or for the Ask box
+/// after that is in the same box of the window open by then, or else of the next one, beside what
+/// waited there.
+#[test]
+fn files_picked_after_the_window_closed_are_in_their_boxes_in_the_next_one() {
+	const WORDS: &str = "Explain this problem.";
+	for opened_first in [false, true] {
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let chat = new_chat(&app, &space_id, "Eigenvalues");
+		let space = Place::Space { id: space_id.into(), page: SpacePage::Progress };
+		let ask_box = |cx: &mut HeadlessAppContext, frame: &Entity<Frame>| cx.update(|cx| frame.read(cx).ask_page().read(cx).writing().clone());
+		let (page, picked) = (file_in(&app, "page.png", PAGE_BYTES), file_in(&app, "picked.png", PAGE_BYTES));
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (window, frame) = open_on(&mut cx, &app, &chat);
+		settle(&mut cx, window);
+		let lesson = writing(&mut cx, &frame);
+		cx.update(|cx| lesson.update(cx, WritingBox::open_picker));
+		go(&mut cx, window, &frame, space.clone());
+		let ask = ask_box(&mut cx, &frame);
+		cx.update(|cx| ask.update(cx, |ask, cx| ask.set_text(WORDS.to_owned(), cx)));
+		attach(&mut cx, window, &ask, page);
+		cx.update(|cx| ask.update(cx, WritingBox::open_picker));
+		drop((frame, lesson, ask));
+		close(&mut cx, window);
+
+		let opened = opened_first.then(|| open_on(&mut cx, &app, &chat));
+		if let Some((window, _)) = &opened {
+			settle(&mut cx, *window);
+		}
+		for _ in 0..2 {
+			cx.update(|cx| answer_picker("Add pictures or PDFs", Ok(Some(vec![picked.clone()])), cx));
+		}
+		cx.run_until_parked();
+		let (window, frame) = opened.unwrap_or_else(|| open_on(&mut cx, &app, &chat));
+		let lesson = writing(&mut cx, &frame);
+		wait_for_file(&mut cx, window, &lesson);
+		assert_eq!(cx.update(|cx| lesson.read(cx).tray().files().len()), 1, "the chat's box has more than the file picked for it");
+		go(&mut cx, window, &frame, space);
+		let ask = ask_box(&mut cx, &frame);
+		wait_for_file(&mut cx, window, &ask);
+		let (words, files) = cx.update(|cx| (ask.read(cx).text(cx), ask.read(cx).tray().files().len()));
+		assert_eq!((words.as_ref(), files), (WORDS, 2), "the Ask box lost its words or a file");
+	}
+}
+
+/// Files picked for a space after its window closed go into the space all the same, and what was
+/// refused there or in Unsorted's Graph is said in the window open by then, or else in the next one.
+#[test]
+fn files_picked_after_the_window_closed_go_into_the_space_and_a_refusal_is_said() {
+	for opened_first in [false, true] {
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let chat = new_chat(&app, &space_id, "Eigenvalues");
+		let notes = file_in(&app, "notes.md", b"# Waves\n");
+		let missing = notes.with_file_name("missing.md");
+		let scan = file_in(&app, "scan.md", b"\x00\x01\x02 scan");
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (window, frame) = open_on(&mut cx, &app, &chat);
+		settle(&mut cx, window);
+		go(&mut cx, window, &frame, Place::Graph);
+		cx.update(|cx| {
+			frame.update(cx, |frame, cx| frame.add_files_to_space(space_id.clone().into(), cx));
+			let graph = frame.read(cx).graph().clone();
+			graph.update(cx, |graph, cx| graph.pick_import_notes(cx));
+		});
+		drop(frame);
+		close(&mut cx, window);
+
+		let opened = opened_first.then(|| open_on(&mut cx, &app, &chat));
+		if let Some((window, _)) = &opened {
+			settle(&mut cx, *window);
+		}
+		cx.update(|cx| {
+			answer_picker("Add files", Ok(Some(vec![notes, missing])), cx);
+			answer_picker("Add notes files", Ok(Some(vec![scan])), cx);
+		});
+		let (window, frame) = opened.unwrap_or_else(|| {
+			run_on(&mut cx, "both refusals to wait for a window", |cx| refusals_waiting(cx) == 2);
+			open_on(&mut cx, &app, &chat)
+		});
+		wait_for_notices(&mut cx, window, &frame, ["missing.md", "scan.md"]);
+		assert_eq!(app.stores.spaces.get_space(&space_id).unwrap()["files"].items().len(), 1, "the file picked was lost");
+	}
+}
+
+/// A copy still running as the window closes, from a drop or from the Sync files dialog, says what
+/// it refused in the next window.
+#[test]
+fn a_copy_refused_after_its_window_closed_is_said_in_the_next_one() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let chat = new_chat(&app, &space_id, "Eigenvalues");
+	let missing = |name: &str| vec![app.paths.settings_file.with_file_name(name)];
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let (window, frame) = open_on(&mut cx, &app, &chat);
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.show_sync_dialog(window, cx))).unwrap();
+	settle(&mut cx, window);
+	// Both copies start and the window closes in one step, so neither answer has come yet.
+	cx.update(|cx| {
+		frame.update(cx, |frame, cx| {
+			frame.drop_paths_into_space(space_id.clone().into(), missing("dropped.md"), cx);
+			frame.sync_copy_paths(&space_id, missing("synced.md"), cx);
+		});
+	});
+	drop(frame);
+	close(&mut cx, window);
+	run_on(&mut cx, "both refusals to wait for a window", |cx| refusals_waiting(cx) == 2);
+
+	let (window, frame) = open_on(&mut cx, &app, &chat);
+	wait_for_notices(&mut cx, window, &frame, ["dropped.md", "synced.md"]);
 }
 
 /// Words that have not reached their chat as godspeed quits are that chat's draft at the next

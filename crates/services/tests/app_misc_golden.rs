@@ -138,13 +138,13 @@ fn saved_rules_match_node() {
 	let (voice, mine, missing) = (place(json!({ "area": "voice" })), place(json!({ "spaceId": SPACE })), place(json!({ "spaceId": GONE })));
 	let marks = |app: &App| masked_marks(&agent_saved_rules(app).unwrap());
 	let outcomes = vec![
-		saved_rule(save_rule_by_agent(&app, "Be brief", &voice, Some("Claude"))),
-		saved_rule(save_rule_by_agent(&app, "Be brief", &voice, None)),
-		saved_rule(save_rule_by_agent(&app, "  Use   one\n line ", &voice, None)),
-		saved_rule(save_rule_by_agent(&app, "   ", &voice, None)),
-		saved_rule(save_rule_by_agent(&app, &"x".repeat(400), &voice, None)),
-		saved_rule(save_rule_by_agent(&app, "Show the proof first", &mine, Some("Codex"))),
-		saved_rule(save_rule_by_agent(&app, "Anything", &missing, None)),
+		saved_rule(save_rule_by_agent(&app, "Be brief", &voice)),
+		saved_rule(save_rule_by_agent(&app, "Be brief", &voice)),
+		saved_rule(save_rule_by_agent(&app, "  Use   one\n line ", &voice)),
+		saved_rule(save_rule_by_agent(&app, "   ", &voice)),
+		saved_rule(save_rule_by_agent(&app, &"x".repeat(400), &voice)),
+		saved_rule(save_rule_by_agent(&app, "Show the proof first", &mine)),
+		saved_rule(save_rule_by_agent(&app, "Anything", &missing)),
 		marks(&app),
 		Json::from(remove_rule(&app, &mine, "Show the proof first").unwrap()),
 		Json::from(remove_rule(&app, &mine, "Show the proof first").unwrap()),

@@ -45,6 +45,7 @@ use crate::pages::{Place, SpacePage};
 use crate::reading::cite::Source;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::lesson::{LessonLoad, LessonRecord, PendingQuestion, StepJump};
+use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
 use crate::view_state::{RightTab, dock_key};
 
@@ -413,6 +414,22 @@ fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it()
 	lesson.play(400);
 	assert!(!drawn(&mut lesson, "picture-overlay".into()), "Esc did not close the picture");
 	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc reached the lesson too");
+}
+
+/// The chat is read again several times in a turn, each time with the picture's bytes made anew.
+#[test]
+fn a_sent_picture_keeps_its_bytes_when_the_chat_is_read_again() {
+	let mut lesson = Opened::at(WIDE);
+	let mut read_again = || {
+		let mut record = lesson_fixture::plain_chat_record(CHAT_ID, "Bayes' rule", Some(SPACE), false);
+		record.items = vec![RecordItem::Learner("Is this right?".into(), vec![LearnerFile::Picture(vec![1u8, 2, 3].into())])];
+		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_record(record, false, cx)));
+		lesson
+			.read(|page| page.blocks.iter().find_map(|block| if let Block::Plate(_, files) = block { files.first().cloned() } else { None }))
+			.expect("the sent picture is in the chat")
+	};
+	let (LearnerFile::Picture(first), LearnerFile::Picture(again)) = (read_again(), read_again()) else { panic!("the sent file is not a picture") };
+	assert!(std::sync::Arc::ptr_eq(&first, &again), "the picture's bytes were replaced, so it is decoded again and blinks");
 }
 
 /// Puts a figure at the chat's end and gives its place among the blocks.
@@ -1198,7 +1215,7 @@ fn end_plan_menu_dialog_undo_notice_and_resume_card_work_at_wide_and_narrow() {
 			.elements()
 			.into_iter()
 			.find_map(|el| match el.path().last() {
-				Some(ElementId::Name(name)) if name.starts_with("ctl:notice:undo-") => Some(ElementId::Name(name.clone())),
+				Some(ElementId::Name(name)) if name.starts_with("ctl:notice:key-") => Some(ElementId::Name(name.clone())),
 				_ => None,
 			})
 	})

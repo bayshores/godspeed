@@ -33,5 +33,5 @@ pub use line_run::LineRun;
 pub use login::{Login, LoginControl};
 pub use models::Model;
 pub use own_runs::{OwnRun, OwnRuns};
-pub use session::{Runtime, Session, SessionSpec, ToolSpec};
+pub use session::{Runtime, Session, SessionSpec, ToolSpec, WEB_SEARCH_TOOL};
 pub use update::Update;

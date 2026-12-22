@@ -124,7 +124,8 @@ pub(crate) struct VaultNoteCard {
 	pub(crate) saving: bool,
 }
 
-/// End-of-lesson vault notes and status line (`"Saving to Obsidian"` / `"Saved to ..."`).
+/// End-of-lesson vault notes and status line (`"Saving to Obsidian"` / `"Saved to ..."` /
+/// `"Couldn't save to ..."`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EndNotesData {
 	pub(crate) pages: Vec<VaultNoteCard>,
@@ -327,7 +328,7 @@ pub(crate) fn read_end_notes(app: &gs_services::App, chat_id: &str) -> Option<En
 	(!data.pages.is_empty()).then_some(data)
 }
 
-/// Parses `{ pages }` from `lesson_vault_notes` into `EndNotesData`, joining relative note paths
+/// Parses `{ pages, refused }` from `lesson_vault_notes` into `EndNotesData`, joining relative note paths
 /// onto `vault_root` so clicking a chip opens the file directly in Obsidian or the file browser.
 pub(crate) fn parse_end_notes(raw: &Json, obsidian: bool, vault_root: Option<&str>) -> EndNotesData {
 	let pages: Vec<VaultNoteCard> = raw["pages"]
@@ -352,16 +353,24 @@ pub(crate) fn parse_end_notes(raw: &Json, obsidian: bool, vault_root: Option<&st
 			})
 		})
 		.collect();
-	let saved_line = saved_status_line(&pages, obsidian).map(SharedString::from);
+	let saved_line = saved_status_line(&pages, raw["refused"].truthy(), obsidian).map(SharedString::from);
 	EndNotesData { pages, saved_line, obsidian }
 }
 
-/// The status line in the saved-notes strip header.
-pub(crate) fn saved_status_line(pages: &[VaultNoteCard], obsidian: bool) -> Option<String> {
+/// The status line in the saved-notes strip header. `refused`: a note could not be written.
+pub(crate) fn saved_status_line(pages: &[VaultNoteCard], refused: bool, obsidian: bool) -> Option<String> {
 	if pages.is_empty() {
 		return None;
 	}
-	let verb = if pages.iter().any(|p| p.saving) { "Saving" } else { "Saved" };
+	let verb = if refused && pages.iter().any(|p| !p.saving) {
+		"Couldn't save every note"
+	} else if refused {
+		"Couldn't save"
+	} else if pages.iter().any(|p| p.saving) {
+		"Saving"
+	} else {
+		"Saved"
+	};
 	let dest = if obsidian { "Obsidian" } else { "notes folder" };
 	Some(format!("{verb} to {dest}"))
 }
@@ -526,6 +535,10 @@ mod tests {
 		// Compared as a path: Windows joins the two parts with a backslash.
 		assert_eq!(saving.pages[0].path.as_deref().map(std::path::Path::new), Some(std::path::Path::new("/vault").join("Prob/Bayes.md").as_path()));
 		assert_eq!(saving.pages[1].kind, NoteKind::Mine);
+		let refused = parse_end_notes(&json!({ "pages": raw["pages"], "refused": true }), true, None);
+		assert_eq!(refused.saved_line.as_deref(), Some("Couldn't save every note to Obsidian"), "a failed save is not still under way");
+		let none_saved = parse_end_notes(&json!({ "pages": [raw["pages"][1].clone()], "refused": true }), true, None);
+		assert_eq!(none_saved.saved_line.as_deref(), Some("Couldn't save to Obsidian"));
 		let done = parse_end_notes(&json!({ "pages": [raw["pages"][0].clone()] }), false, None);
 		assert_eq!(done.saved_line.as_deref(), Some("Saved to notes folder"));
 		assert!(done.pages[0].path.is_none(), "relative path without a vault root must not stay clickable");
@@ -617,6 +630,22 @@ mod tests {
 		let uri = crate::os::open::obsidian_open_uri(path);
 		assert!(uri.starts_with("obsidian://open?path="), "bad uri: {uri}");
 		assert!(uri.contains("Fourier%20series.md"), "uri missing encoded file name: {uri}");
+
+		let wait = |failure: Json| {
+			app.stores
+				.vault_notes
+				.update(|record| {
+					let note = record.get_mut("notes").and_then(|notes| notes.get_mut("t1")).unwrap();
+					note.try_set("pending", json!({ "text": "More." }))?;
+					note.try_set("failure", failure)
+				})
+				.unwrap();
+			read_end_notes(&app, &chat_id).unwrap().saved_line
+		};
+		assert_eq!(wait(json!("The disk is full, so the note was not written.")).as_deref(), Some("Couldn't save to Obsidian"));
+		assert_eq!(wait(Json::Null).as_deref(), Some("Saving to Obsidian"), "a note that waits without a reason is still on its way");
+		std::fs::remove_dir_all(&vault).unwrap();
+		assert_eq!(wait(Json::Null).as_deref(), Some("Couldn't save to notes folder"), "the folder is gone");
 
 		let _ = std::fs::remove_dir_all(&root);
 	}

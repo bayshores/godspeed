@@ -99,19 +99,19 @@ fn refresh_windows(cx: &mut App) {
 	}
 }
 
-/// Evicts the first dead entry, or else the least-recently-used entry, freeing its GPU texture.
-fn evict_picture_if_full(cx: &mut App) {
-	let evicted = {
-		let kept = cx.default_global::<Pictures>();
-		if kept.entries.len() < MAX_CACHED {
-			return;
+/// Makes room for one more picture: drops every entry whose bytes are gone, which nothing can ask
+/// for again, and the least-recently-used one if the cache is still full. Frees their GPU textures.
+fn make_room(cx: &mut App) {
+	let kept = cx.default_global::<Pictures>();
+	let (live, mut dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut kept.entries).into_iter().partition(|entry| entry.source.strong_count() > 0);
+	kept.entries = live;
+	if kept.entries.len() >= MAX_CACHED {
+		dropped.push(kept.entries.remove(0));
+	}
+	for entry in dropped {
+		if let PictureState::Ready(old) = entry.state {
+			free(old, cx);
 		}
-		let dead = kept.entries.iter().position(|e| e.source.strong_count() == 0);
-		let idx = dead.unwrap_or(0);
-		kept.entries.remove(idx)
-	};
-	if let PictureState::Ready(old) = evicted.state {
-		free(old, cx);
 	}
 }
 
@@ -132,7 +132,7 @@ fn request_picture(bytes: &Arc<[u8]>, ink: Ink, async_decode: bool, cx: &mut App
 	if let Some(state) = hit {
 		return state;
 	}
-	evict_picture_if_full(cx);
+	make_room(cx);
 	let source = Arc::downgrade(bytes);
 	let len = bytes.len();
 	if !async_decode {
@@ -472,6 +472,20 @@ mod tests {
 			assert_eq!(cache.entries.len(), MAX_CACHED);
 			assert!(cache.entries.iter().any(|e| e.matches(&first, None)), "LRU hit must stay resident");
 			assert!(!cache.entries.iter().any(|e| e.matches(&second, None)), "oldest untouched entry must evict");
+		});
+	}
+
+	#[gpui_kit::test]
+	fn a_picture_whose_bytes_are_gone_is_dropped_by_the_next_decode(cx: &mut TestAppContext) {
+		cx.update(|cx| {
+			let gone = sample_png(8, 4);
+			let _ = request_picture(&gone, None, false, cx);
+			drop(gone);
+			let next = sample_png(10, 6);
+			let _ = request_picture(&next, None, false, cx);
+			let cache = cx.default_global::<Pictures>();
+			assert_eq!(cache.entries.len(), 1, "a decoded copy nothing can ask for stayed in memory");
+			assert!(cache.entries[0].matches(&next, None));
 		});
 	}
 }

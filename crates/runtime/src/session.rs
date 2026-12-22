@@ -31,6 +31,9 @@ pub struct ToolSpec {
 	pub input_schema: Json,
 }
 
+/// Claude Code's name for its own web search, as `SessionSpec::builtin_tools` lists it.
+pub const WEB_SEARCH_TOOL: &str = "WebSearch";
+
 /// What a session opens with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionSpec {
@@ -59,6 +62,9 @@ pub struct SessionSpec {
 	/// Kept false for one-off background jobs and overridden to false when `GODSPEED_ISOLATE_AGENT`
 	/// is set in automated tests or sandboxes.
 	pub use_own_tools: bool,
+	/// Whether the agent may use its own web search. Off, Claude Code and Codex run without the
+	/// tool. Antigravity has no setting for it, so there only the instructions say it is off.
+	pub web_search: bool,
 }
 
 /// Environment variable that forces every agent session into isolated mode (no user skills,
