@@ -94,7 +94,7 @@ pub(crate) struct LessonPage {
 	/// A question waits that the learner must answer first, so a line sent now goes around it.
 	pub(super) must_answer_first: bool,
 	pub(super) teacher_spoke: bool,
-	/// The newest problem was given up or discarded, so the go-ahead waits while its solution is read.
+	/// The newest problem was given up or discarded, so the lesson waits for the learner's go-ahead.
 	pub(super) after_give_up: bool,
 	/// The lesson rests at its last topic's stop.
 	pub(crate) at_end: bool,

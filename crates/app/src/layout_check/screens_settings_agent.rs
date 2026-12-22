@@ -12,12 +12,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyElement, AnyWindowHandle, Context, ElementId, Entity, HeadlessAppContext, Render, TestSupportExt as _, Window, div, px, size};
 use gs_base::config::Paths;
+use gs_base::events::EventKind;
 use gs_base::ids;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 
 use super::rules::{self, Found};
-use super::screens_journey::wait_until;
+use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::{HEIGHT, WIDTHS, frames_asked_at_rest, settle};
 use crate::headless;
 use crate::kit::agent_card::{AgentSetupState, draw_agent_compact};
@@ -30,6 +31,8 @@ use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
 use crate::os::terminal_command::CommandState;
+use crate::pages::Place;
+use crate::pages::settings::SettingsSection;
 use crate::pages::settings_plugins::SettingsPluginsPage;
 use crate::pages::settings_teacher::SettingsTeacherPage;
 use crate::pages::settings_teaching::SettingsTeachingPage;
@@ -709,6 +712,22 @@ fn live_settings_teacher_and_plugins_round_trip() {
 	exercise_live_teaching(&mut cx, window, &harness, &app);
 	exercise_live_plugins(&mut cx, window, &harness, &dir);
 	let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A note the teacher remembers while Settings, Teacher is open joins the list on screen.
+#[test]
+fn a_note_remembered_while_the_teacher_tab_is_open_is_listed() {
+	let (_scratch, app) = silent_scratch_app();
+	let (mut cx, window, frame) = open_live(app.clone(), 1200., Place::Settings);
+	let teaching = cx.update(|cx| {
+		let page = frame.read(cx).settings().clone();
+		page.update(cx, |page, cx| page.select_section(SettingsSection::Teacher, cx));
+		page.read(cx).teaching.clone()
+	});
+	wait_until(&mut cx, window, "the empty list of notes", |cx| cx.update(|cx| teaching.read(cx).notes.ready().is_some_and(Vec::is_empty)));
+	app.stores.agent_notes.add_agent_note("Prefers proofs by picture.", None).unwrap();
+	app.events.emit(EventKind::AgentNotesChanged, json!({}));
+	wait_until(&mut cx, window, "the new note", |cx| cx.update(|cx| teaching.read(cx).notes.ready().is_some_and(|notes| notes.iter().any(|note| note.text == "Prefers proofs by picture."))));
 }
 
 /// The start command editor holds one agent's command: it closes when another agent is picked, and

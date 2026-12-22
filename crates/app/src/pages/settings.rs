@@ -27,7 +27,7 @@ use crate::records::settings_page::{
 	AppearanceSettingsRecord, SettingsSnapshot, general_bool_patch, patch_general_now, put_appearance_now, read_settings_snapshot, vault_path_body,
 };
 
-const SETTINGS_EVENTS: &[EventKind] = &[EventKind::RecordChanged, EventKind::VaultNotesChanged, EventKind::RulesChanged, EventKind::SpacesChanged];
+const SETTINGS_EVENTS: &[EventKind] = &[EventKind::RecordChanged, EventKind::VaultNotesChanged, EventKind::RulesChanged, EventKind::AgentNotesChanged, EventKind::SpacesChanged];
 
 /// Settings sections in the Linear-style sidebar order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

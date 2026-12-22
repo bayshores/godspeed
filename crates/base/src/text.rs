@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 
 use gs_json::lone;
 use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::{canonical_combining_class, compose};
 
 use crate::re::collapse_spaces;
 
@@ -20,6 +21,30 @@ pub fn capitalized(words: &str) -> String {
 /// with a name or a typed word in this form.
 pub fn composed(s: &str) -> String {
 	s.nfc().collect()
+}
+
+/// How many characters at the start of `from` make up its first letter: one, and the accents or the
+/// parts of a Korean syllable after it. `composed` gives the same text letter by letter as at once.
+pub fn letter_length(from: impl IntoIterator<Item = char>) -> usize {
+	let mut from = from.into_iter();
+	let Some(mut last) = from.next() else { return 0 };
+	let more = from.take_while(|&c| {
+		let joined = compose(last, c);
+		last = joined.unwrap_or(c);
+		joined.is_some() || canonical_combining_class(c) != 0
+	});
+	1 + more.count()
+}
+
+/// Whether `ch` belongs to Chinese, Japanese or Thai, which put no space between words. Korean does.
+pub fn is_unspaced(ch: char) -> bool {
+	matches!(ch,
+		// Thai letters, vowels and digits.
+		'\u{e01}'..='\u{e3a}' | '\u{e40}'..='\u{e5b}'
+		// Hiragana and Katakana, half-width ones too.
+		| '\u{3041}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '\u{ff66}'..='\u{ff9f}'
+		// Chinese characters.
+		| '\u{3005}' | '\u{3007}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
 }
 
 /// UTF-16 units of one char: 2 above U+FFFF, 1 for a stand-in (it is one lone unit).
@@ -154,6 +179,25 @@ mod tests {
 		assert_eq!(composed("Re\u{301}sume\u{301}.pdf"), "R\u{e9}sum\u{e9}.pdf");
 		assert_eq!(composed("\u{1112}\u{1161}\u{11ab}"), "\u{d55c}", "a Korean syllable kept as its parts");
 		assert_eq!(composed("notes 3.pdf"), "notes 3.pdf");
+	}
+
+	#[test]
+	fn a_letter_takes_in_its_accents_and_the_parts_of_its_syllable() {
+		let length = |text: &str| letter_length(text.chars());
+		assert_eq!((length(""), length("ab"), length("e\u{301}a")), (0, 1, 2));
+		assert_eq!(length("u\u{323}\u{31b}a"), 3, "two accents, whatever their order");
+		assert_eq!(length("x\u{323}a"), 2, "an accent with no joined form");
+		assert_eq!(length("\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}"), 3, "one Korean syllable");
+		for text in ["Tru\u{31b}\u{1a1}\u{300}ng ho\u{323}c", "a\u{307}\u{323}x\u{304}\u{323}", "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}", "か\u{3099}น้ำ \u{301}"] {
+			let chars: Vec<char> = text.chars().collect();
+			let (mut joined, mut at) = (String::new(), 0);
+			while at < chars.len() {
+				let length = letter_length(chars[at..].iter().copied());
+				joined += &composed(&chars[at..at + length].iter().collect::<String>());
+				at += length;
+			}
+			assert_eq!(joined, composed(text));
+		}
 	}
 
 	#[test]

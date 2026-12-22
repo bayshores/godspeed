@@ -35,9 +35,10 @@ pub(crate) fn probe_done_tool(ctx: &ProbeDoneContext, gate: &Arc<ProbeGate>) -> 
 		complete: every strand the lesson depends on is bracketed (a floor he reliably gets right AND a \
 		ceiling where it runs out), and his learning goal is concrete. The input IS the learner assessment \u{2014} \
 		one strand per dependency the lesson will rest on, with your read of where his edge sits on it \
-		(floor, ceiling, misconceptions, what to build from). It streams to the learner live and becomes \
-		the handoff artifact the teacher plans from. Refused while a question is still open, and after \
-		the probe is already concluded. After it succeeds, say your closing sentence and end your turn.";
+		(floor, ceiling, misconceptions, what to build from). It becomes the handoff artifact the \
+		teacher plans from; the learner never sees it. Refused while a question is still open, and after \
+		the probe is already concluded. After it succeeds, say in one or two plain \
+		sentences what he already knows and where the lesson starts, and end your turn.";
 	FnTool::server("probe_done", description, probe_done_input_schema(), move |_args, _ctx| {
 		let (ctx, gate) = (ctx.clone(), gate.clone());
 		async move {

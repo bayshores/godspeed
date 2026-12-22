@@ -6,9 +6,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use gs_base::re::collapse_spaces;
-use gs_base::text::{composed, split_word_break, trim};
-
-use crate::keyword::is_unspaced;
+use gs_base::text::{composed, is_unspaced, split_word_break, trim};
 
 /// Passages up to this length (in Unicode characters) are shown in full without ellipsis.
 const WHOLE_PASSAGE_MAX_CHARS: usize = 800;
@@ -163,6 +161,8 @@ pub(crate) fn snippet_of(raw: &str, query: &str, doc_freq: impl Fn(&str) -> Opti
 
 #[cfg(test)]
 mod tests {
+	use gs_core::messages::quote_find::check_quote;
+
 	use super::*;
 
 	fn plain(text: &str, query: &str) -> String {
@@ -188,6 +188,14 @@ mod tests {
 		assert!(windowed.contains("target"), "{windowed}");
 		let body_chars = windowed.trim_matches('…').chars().count();
 		assert!((550..=600).contains(&body_chars), "expected ~600 chars, got {body_chars}");
+	}
+
+	#[test]
+	fn words_copied_from_a_snippet_are_found_in_the_raw_passage() {
+		let raw = "Un cafe\u{301} noir,\nalgo\u{ad}rithm design";
+		let shown = plain(raw, "missing");
+		assert_eq!(shown, "Un caf\u{e9} noir, algorithm design");
+		assert_eq!(check_quote(raw, &shown), Ok((0, gs_base::text::len16(raw))));
 	}
 
 	#[test]

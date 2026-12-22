@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use gs_base::re::Re;
-use gs_base::text::{composed, split_word_break};
+use gs_base::text::{composed, is_unspaced, split_word_break};
 
 use crate::log::js_log;
 
@@ -24,17 +24,6 @@ pub struct KeywordIndex {
 	average: f64,
 	/// Each word's documents in the order they were added, with how often it occurs.
 	postings: HashMap<String, Vec<(usize, u32)>>,
-}
-
-/// Whether `ch` belongs to Chinese, Japanese or Thai, which put no space between words. Korean does.
-pub(crate) fn is_unspaced(ch: char) -> bool {
-	matches!(ch,
-		// Thai letters, vowels and digits.
-		'\u{e01}'..='\u{e3a}' | '\u{e40}'..='\u{e5b}'
-		// Hiragana and Katakana, half-width ones too.
-		| '\u{3041}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '\u{ff66}'..='\u{ff9f}'
-		// Chinese characters.
-		| '\u{3005}' | '\u{3007}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
 }
 
 /// `text` as the keyword index reads it. The index splits words only at spaces and punctuation, so:

@@ -20,7 +20,7 @@ fn text_cache_dir(app: &App, space_id: &str) -> Option<PathBuf> {
 /// read the same as before. What was made from an older reading of a file, its saved text and its
 /// search index, is made again.
 pub(super) fn reading_of(name: &str) -> Option<&'static str> {
-	(extension_of(name) != ".pdf" && !is_recording_file(name)).then_some("v3")
+	(extension_of(name) != ".pdf" && !is_recording_file(name)).then_some("v4")
 }
 
 /// ".v2": a PDF's text saved before its line breaks were kept is not reused.
@@ -141,6 +141,7 @@ mod tests {
 		let file = "f_aaaaaaaaaaaa";
 		let saved = text_cache_dir(&app, &space).unwrap().join(format!("{file}.fp1.v2.txt"));
 		fsx::write_text_atomic(&saved, "210").unwrap();
+		fsx::write_text_atomic(&saved.with_file_name(format!("{file}.fp1.v3.txt")), "DNA à RNA").unwrap();
 		assert_eq!(read_cached_text(&app, &space, file, "Lecture.pdf", "fp1").as_deref(), Some("210"));
 		for name in ["Handout.docx", "Slides.PPTX", "Book.epub", "Notes.txt", "Lecture.srt"] {
 			assert_eq!(read_cached_text(&app, &space, file, name, "fp1"), None, "{name}");

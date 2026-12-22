@@ -13,7 +13,7 @@ use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
 use gs_core::session::question_core::{confidence_level, is_prediction};
 use gs_core::session::teacher_steps::StepNames;
-use gs_core::session::tool_activity::{ToolCategory, failed_label, format_tool_call, format_tool_output, show_tool_inline};
+use gs_core::session::tool_activity::{ToolCategory, ToolRowEnd, failed_label, format_tool_call, show_tool_inline, tool_row_end};
 use gs_json::{Json, Obj};
 
 use super::JsonExt as _;
@@ -147,13 +147,15 @@ struct ToolCallSpec<'a> {
 	output: &'a Json,
 	is_own: bool,
 	is_error: bool,
+	/// The message that ended the background job this call started.
+	job_end: Option<&'a Json>,
 }
 
 /// Pre-formats one persisted tool call into a `ToolCallItem` on the background read thread.
 fn build_tool_item(spec: ToolCallSpec<'_>, space_id: Option<&str>, names: &dyn StepNames) -> ToolCallItem {
 	let copy = format_tool_call(spec.tool_name, spec.args, spec.is_own, space_id, names);
-	let (output_preview, output_trimmed) = format_tool_output(spec.output);
-	let settled = if spec.is_error { failed_label(&copy.running, copy.category, output_preview.as_deref()) } else { copy.settled };
+	let ToolRowEnd { output_preview, output_trimmed, is_error } = tool_row_end(spec.tool_name, spec.is_own, spec.output, spec.is_error, spec.job_end);
+	let settled = if is_error { failed_label(&copy.running, copy.category, output_preview.as_deref()) } else { copy.settled };
 	ToolCallItem {
 		call_id: SharedString::from(spec.call_id.to_owned()),
 		tool_name: SharedString::from(spec.tool_name.to_owned()),
@@ -161,7 +163,7 @@ fn build_tool_item(spec: ToolCallSpec<'_>, space_id: Option<&str>, names: &dyn S
 		running_label: SharedString::from(copy.running),
 		settled_label: SharedString::from(settled),
 		running: false,
-		is_error: spec.is_error,
+		is_error,
 		input_preview: copy.input_preview.map(SharedString::from),
 		input_is_code: copy.input_is_code,
 		copy_text: copy.copy_text.map(SharedString::from),
@@ -173,16 +175,21 @@ fn build_tool_item(spec: ToolCallSpec<'_>, space_id: Option<&str>, names: &dyn S
 struct MessageIndex<'a> {
 	calls: HashMap<&'a str, (&'a str, &'a Json)>,
 	grades: HashMap<&'a str, Verdict>,
+	/// The message that ended a background job, by the call that started the job.
+	job_ends: HashMap<&'a str, &'a Json>,
 }
 
-fn index_calls_and_grades(messages: &[Json]) -> MessageIndex<'_> {
+fn index_messages(messages: &[Json]) -> MessageIndex<'_> {
 	let mut calls: HashMap<&str, (&str, &Json)> = HashMap::new();
 	let mut grades: HashMap<&str, Verdict> = HashMap::new();
+	let mut job_ends: HashMap<&str, &Json> = HashMap::new();
 	for msg in messages {
 		if Role::Assistant.is(msg) {
 			for call in msg["content"].items().iter().filter(|b| b["type"].as_str() == Some("toolCall")) {
 				calls.insert(call["id"].str_or_empty(), (call["name"].str_or_empty(), &call["arguments"]));
 			}
+		} else if is_custom(msg, "subagent-steer") || is_custom(msg, "subagent-abort") {
+			job_ends.insert(msg["details"]["toolCallId"].str_or_empty(), msg);
 		} else if Role::ToolResult.is(msg)
 			&& is_ok_tool_result(msg)
 			&& msg["toolName"].as_str() == Some(GRADE_ANSWER_TOOL)
@@ -199,7 +206,7 @@ fn index_calls_and_grades(messages: &[Json]) -> MessageIndex<'_> {
 			}
 		}
 	}
-	MessageIndex { calls, grades }
+	MessageIndex { calls, grades, job_ends }
 }
 
 /// The reading column's items, and whether the teacher wrote any words. `steps` names an
@@ -212,7 +219,7 @@ pub(super) fn project_items(
 	space_id: Option<&str>,
 	names: &dyn StepNames,
 ) -> (Vec<RecordItem>, bool) {
-	let MessageIndex { calls, grades } = index_calls_and_grades(messages);
+	let MessageIndex { calls, grades, job_ends } = index_messages(messages);
 	let mut items = Vec::new();
 	let mut wrote = false;
 	for (msg_idx, msg) in messages.iter().enumerate() {
@@ -262,7 +269,7 @@ pub(super) fn project_items(
 				} else if ok && let Some(visual) = extract_visual_result(msg) {
 					items.push(RecordItem::Visual(visual));
 				} else if !tool_name.is_empty() && show_tool_inline(tool_name, false, !ok) {
-					let spec = ToolCallSpec { call_id, tool_name, args, output: msg, is_own: false, is_error: !ok };
+					let spec = ToolCallSpec { call_id, tool_name, args, output: msg, is_own: false, is_error: !ok, job_end: job_ends.get(call_id).copied() };
 					push_tool_item(&mut items, build_tool_item(spec, space_id, names));
 				}
 			}
@@ -272,7 +279,7 @@ pub(super) fn project_items(
 				let tool_name = details["tool"].str_or_empty();
 				let is_error = details["isError"].truthy();
 				if !tool_name.is_empty() && show_tool_inline(tool_name, true, is_error) {
-					let spec = ToolCallSpec { call_id, tool_name, args: &details["input"], output: &details["output"], is_own: true, is_error };
+					let spec = ToolCallSpec { call_id, tool_name, args: &details["input"], output: &details["output"], is_own: true, is_error, job_end: None };
 					push_tool_item(&mut items, build_tool_item(spec, space_id, names));
 				}
 			}
@@ -417,6 +424,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 
 #[cfg(test)]
 mod tests {
+	use gs_core::session::jobs::{build_abort_steer, build_subagent_steer};
 	use gs_core::session::tool_activity::NoStepNames;
 	use gs_json::json;
 
@@ -724,11 +732,40 @@ mod tests {
 	fn a_failed_or_stopped_own_tool_does_not_read_as_done() {
 		let settled = |tool: &str, input: Json, output: &str| {
 			let output = Json::from(output);
-			let spec = ToolCallSpec { call_id: "b1", tool_name: tool, args: &input, output: &output, is_own: true, is_error: true };
+			let spec = ToolCallSpec { call_id: "b1", tool_name: tool, args: &input, output: &output, is_own: true, is_error: true, job_end: None };
 			build_tool_item(spec, None, &NoStepNames).settled_label
 		};
 		assert_eq!(settled("Bash", json!({ "command": "cargo test" }), "exit code 101").as_ref(), "The command failed");
 		assert_eq!(settled("Edit", json!({ "file_path": "a.rs" }), "Stopped").as_ref(), "Stopped changing files");
+	}
+
+	#[test]
+	fn a_background_job_row_shows_its_result_and_never_the_note_for_the_teacher() {
+		let row = |kind: &str, args: Json, job_end: Option<Json>| {
+			let mut messages = vec![
+				json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": kind, "arguments": args }], "timestamp": 1 }),
+				json!({ "role": "toolResult", "toolCallId": "c1", "toolName": kind, "isError": false, "content": [{ "type": "text", "text": "Dispatched (job job_1). This call is fire-and-forget: continue your turn." }], "timestamp": 2 }),
+			];
+			messages.extend(job_end);
+			let items = project_chat(&json!({ "messages": messages })).items;
+			let [RecordItem::ToolGroup(group)] = items.as_slice() else { panic!("expected one tool row: {items:?}") };
+			let item = &group.items[0];
+			(item.settled_label.to_string(), item.output_preview.as_ref().map(ToString::to_string), item.is_error)
+		};
+		let job = |kind: &str| json!({ "id": "job_1", "kind": kind, "toolCallId": "c1" });
+		let research = |job_end: Option<Json>| row("research", json!({ "question": "What is a limit?" }), job_end);
+		assert_eq!(research(None), ("Checked the web".to_owned(), None, false));
+
+		let found = json!({ "brief": "A limit is a value.", "sources": [{ "title": "a.example", "url": "https://a.example/x" }, { "title": "b.example", "url": "https://b.example/y" }] });
+		let brief = "A limit is a value.\n\nSources:\nhttps://a.example/x\nhttps://b.example/y";
+		assert_eq!(research(Some(build_subagent_steer(&job("research"), &found))), ("Checked the web".to_owned(), Some(brief.to_owned()), false));
+
+		let failed = json!({ "brief": "Research failed: no network", "sources": [] });
+		assert_eq!(research(Some(build_subagent_steer(&job("research"), &failed))), ("Couldn't check the web".to_owned(), Some("Research failed: no network".to_owned()), true));
+		assert_eq!(research(Some(build_abort_steer(&job("research")))), ("Stopped checking the web".to_owned(), Some("Stopped".to_owned()), true));
+
+		let read = build_subagent_steer(&job("pdf"), &json!({ "brief": "Page 2 proves it.", "pagesRead": [2] }));
+		assert_eq!(row("pdf", json!({ "path": "HW7.pdf", "question": "q" }), Some(read)), ("Read HW7.pdf".to_owned(), Some("Page 2 proves it.".to_owned()), false));
 	}
 
 	#[test]

@@ -132,8 +132,7 @@ pub(crate) struct LessonRecord {
 	pub(crate) unstarted: bool,
 	/// The teacher wrote to the learner, or has a problem open for them.
 	pub(crate) teacher_spoke: bool,
-	/// The newest problem was given up or discarded: the lesson waits for the go-ahead while the
-	/// learner reads its solution.
+	/// The newest problem was given up or discarded, so the lesson waits for the learner's go-ahead.
 	pub(crate) after_give_up: bool,
 	pub(crate) open_problem: bool,
 	/// Hanging step or problem labels keyed by teacher-passage index (empty when <=1 sheet).

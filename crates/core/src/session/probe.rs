@@ -7,9 +7,9 @@ use gs_json::Json;
 use super::schema::{array, described, object, string};
 
 /// What the prober sees after probe_done. The assessment is the call's own arguments (durable in
-/// the transcript, shown to the learner), so echoing it would repeat the phase's largest payload
-/// in every later context.
-pub const PROBE_DONE_ACK_TEXT: &str = "Assessment recorded \u{2014} it is shown to the learner now and the teacher plans from it. Say your closing sentence and end your turn; the teaching phase takes over from here.";
+/// the transcript), so echoing it would repeat the phase's largest payload in every later context.
+/// No screen shows it, so the prober tells the learner what it found.
+pub const PROBE_DONE_ACK_TEXT: &str = "Assessment recorded; the teacher plans from it. The learner does not see it: say in one or two plain sentences what they already know and where the lesson starts, then end your turn. The teaching phase takes over from here.";
 
 /// The probe_done tool input: a list of dependency strands, each with a read of the learner's
 /// edge, and an optional summary.
@@ -43,6 +43,6 @@ mod tests {
 		let schema = probe_done_input_schema();
 		assert_eq!(stringify(&schema["required"]), r#"["assessment"]"#);
 		assert_eq!(schema["properties"]["assessment"]["properties"]["strands"]["minItems"].as_f64(), Some(1.0));
-		assert!(PROBE_DONE_ACK_TEXT.ends_with("takes over from here."));
+		assert!(PROBE_DONE_ACK_TEXT.contains("The learner does not see it") && PROBE_DONE_ACK_TEXT.ends_with("takes over from here."));
 	}
 }

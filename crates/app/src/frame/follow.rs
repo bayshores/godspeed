@@ -3,10 +3,11 @@
 
 use std::time::Duration;
 
-use gpui_kit::{App, Context, SharedString, Task};
+use gpui_kit::{App, Context, SharedString, Subscription, Task};
 use gs_base::clock;
 
 use super::Frame;
+use super::keys::in_text_field;
 use crate::derive::activity::{AgentActionRecord, TimelineRow, round_timeline};
 use crate::derive::follow::{
 	DONE_MS, FollowPause, FollowState, LitTargets, RESUME_MS, STEP_MS, SlipInput, TourStep, follow_pause, follow_visits, go_label, go_offer, held_still, move_waits, next_step,
@@ -33,10 +34,12 @@ pub(super) struct FollowEngine {
 	_tour: Task<()>,
 	_resume: Task<()>,
 	_done_hide: Task<()>,
+	/// Tells the frame of each key typed in a field.
+	_typing: Subscription,
 }
 
-impl Default for FollowEngine {
-	fn default() -> Self {
+impl FollowEngine {
+	pub(super) fn new(cx: &mut Context<Frame>) -> Self {
 		Self {
 			busy: None,
 			queue: Vec::new(),
@@ -51,8 +54,23 @@ impl Default for FollowEngine {
 			_tour: Task::ready(()),
 			_resume: Task::ready(()),
 			_done_hide: Task::ready(()),
+			_typing: hear_typing(cx),
 		}
 	}
+}
+
+/// Hears the keys typed in any field, so no field has to tell Follow itself. They are heard before
+/// the key bindings, since a field takes Backspace as one. A shortcut with Cmd or Ctrl is no typing.
+fn hear_typing(cx: &mut Context<Frame>) -> Subscription {
+	let frame = cx.weak_entity();
+	cx.intercept_keystrokes(move |event, window, cx| {
+		let key = &event.keystroke;
+		let types = key.key_char.is_some() || matches!(key.key.as_str(), "backspace" | "delete");
+		if types && !key.modifiers.platform && !key.modifiers.control && in_text_field(window) {
+			// A frame that is gone has no Follow left to pause.
+			let _ = frame.update(cx, |frame, cx| frame.note_typing(cx));
+		}
+	})
 }
 
 impl Frame {
@@ -253,7 +271,9 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Records that the learner is typing so Follow pauses for `RESUME_MS` before navigating.
+	/// Records that the learner is typing so Follow pauses for `RESUME_MS` before navigating. The
+	/// keys of every field come here (`hear_typing`). The Ask box tells its own changes too, so words
+	/// that come with no key press (pasted, dictated, or from an input method) count there.
 	pub(crate) fn note_typing(&mut self, cx: &mut Context<Self>) {
 		self.follow.busy = Some((clock::now_ms(), FollowPause::Type));
 		if !self.follow.queue.is_empty() {
@@ -374,11 +394,32 @@ impl Frame {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-	use gpui_kit::{AppContext as _, px, size};
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::{AppContext as _, Keystroke, px, size};
+	use gs_json::json;
 
 	use super::*;
+	use crate::frame::day_clock::tests::until;
 	use crate::headless;
-	use crate::records::feed::Snapshot;
+	use crate::records::feed::{Snapshot, tests::scratch_app};
+
+	/// A change to the space `spc_2`'s files, which Follow shows.
+	fn change(id: &str, at_ms: i64) -> AgentActionRecord {
+		AgentActionRecord {
+			id: id.to_owned().into(),
+			at: "".into(),
+			at_ms,
+			agent: "Claude".into(),
+			label: "Changed a file".into(),
+			space_id: Some("spc_2".into()),
+			target: None,
+			page: "/space/files".into(),
+			removed: false,
+			open: false,
+			background: false,
+			stay: false,
+		}
+	}
 
 	/// A space's Files and Deadlines are on its one page, so a change there from that page is no visit.
 	#[test]
@@ -439,20 +480,6 @@ mod tests {
 			let since = cx.background_executor().now();
 			cx.new(|cx| Frame::fixed(Snapshot::waiting(since), window, cx))
 		});
-		let change = |id: &str, at_ms: i64| AgentActionRecord {
-			id: id.to_owned().into(),
-			at: "".into(),
-			at_ms,
-			agent: "Claude".into(),
-			label: "Changed a file".into(),
-			space_id: Some("spc_2".into()),
-			target: None,
-			page: "/space/files".into(),
-			removed: false,
-			open: false,
-			background: false,
-			stay: false,
-		};
 		let now = clock::now_ms();
 		let mock = Place::Mock { space: "spc_1".into(), mock: "mock_1".into() };
 		for (opened, already_held, expected) in [
@@ -478,5 +505,51 @@ mod tests {
 			})
 			.unwrap();
 		}
+	}
+
+	/// The box for the notes folder's path stands for every field outside the Ask box.
+	#[test]
+	fn typing_in_a_field_holds_the_window_until_the_learner_stops() {
+		let (_scratch, app) = scratch_app();
+		let space: SharedString = app.stores.spaces.create_space(&json!({ "name": "Wave Optics" })).unwrap()["id"].str_or_empty().to_owned().into();
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::new(app, window, cx)));
+		until(&mut cx, "the window to open on its first place", |cx| !frame.read(cx).opening && frame.read(cx).feed.read(cx).data().spaces.ready().is_some());
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+		until(&mut cx, "the settings", |cx| frame.read(cx).settings.read(cx).record.ready().is_some());
+		cx.update_window(window, |_, window, cx| {
+			let settings = frame.read(cx).settings.clone();
+			settings.update(cx, |settings, cx| settings.open_vault_field(window, cx));
+			window.render_frame(cx);
+			assert!(in_text_field(window), "the keys are not in the field");
+		})
+		.unwrap();
+
+		let now = clock::now_ms();
+		let _typed = clock::hold_on_this_thread(now);
+		let mut busy_after = |keys: &'static str| {
+			cx.update_window(window, |_, window, cx| {
+				window.dispatch_keystroke(Keystroke::parse(keys).unwrap(), cx);
+				frame.update(cx, |frame, _| frame.follow.busy.take())
+			})
+			.unwrap()
+		};
+		assert_eq!(busy_after("cmd-a"), None, "a shortcut counted as typing");
+		let typing = Some((now, FollowPause::Type));
+		assert_eq!(busy_after("backspace"), typing);
+		assert_eq!(busy_after("n"), typing);
+
+		let visit = AgentActionRecord { space_id: Some(space.clone()), ..change("files", now) };
+		cx.update(|cx| {
+			frame.update(cx, |frame, cx| {
+				frame.follow.busy = typing;
+				frame.handle_agent_action(visit, cx);
+				assert_eq!(*frame.place.shown(), Place::Settings, "Follow took the window away from the field");
+				let _stopped = clock::hold_on_this_thread(now + RESUME_MS);
+				frame.pump_follow_tour(cx);
+				assert_eq!(*frame.place.shown(), Place::Space { id: space, page: SpacePage::Progress }, "Follow did not go on once the typing stopped");
+			});
+		});
 	}
 }

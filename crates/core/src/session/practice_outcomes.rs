@@ -65,8 +65,8 @@ impl Outcome {
 		}
 	}
 
-	/// Whether the learner gave it up (surrendered, or discarded it): the lesson then waits while
-	/// they read its solution.
+	/// Whether the learner gave it up (surrendered, or discarded it): the lesson then waits for
+	/// their go-ahead. Only a surrendered problem shows its solution.
 	pub fn gave_up(self) -> bool {
 		matches!(self, Outcome::Surrendered | Outcome::Dismissed)
 	}
@@ -89,7 +89,7 @@ impl Outcome {
 }
 
 /// Whether the lesson waits for the learner's go-ahead: the newest problem was given up or
-/// discarded, so its solution is read first, and the lesson has not moved on since.
+/// discarded, and the lesson has not moved on since.
 pub fn waits_after_give_up(messages: &[Json]) -> bool {
 	let mut args: HashMap<&str, &Json> = HashMap::new();
 	for m in messages.iter().filter(|m| Role::Assistant.is(m)) {

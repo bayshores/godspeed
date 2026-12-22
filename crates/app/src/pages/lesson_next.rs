@@ -13,8 +13,8 @@ use gs_core::contracts::chat::ChatKind;
 /// The key that moves the lesson on when nothing waits to be answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NextKey {
-	/// The go-ahead after a problem given up, in the lesson's own words ("Continue", "Next
-	/// problem"): the learner has read its solution.
+	/// The go-ahead after a problem given up or discarded, in the lesson's own words ("Continue",
+	/// "Next problem").
 	Go(SharedString),
 	StartAgain,
 }

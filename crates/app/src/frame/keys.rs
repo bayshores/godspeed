@@ -44,6 +44,11 @@ impl HeldKeys {
 	}
 }
 
+/// Whether the keys are in a field the learner types in.
+pub(super) fn in_text_field(window: &Window) -> bool {
+	window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField"))
+}
+
 impl Frame {
 	/// `root` answering every key of the list. Search's shortcut opens the sheet under the top
 	/// bar's magnifier, so it answers only where the bar is drawn (`searchable`), never during
@@ -175,7 +180,7 @@ impl Frame {
 	}
 
 	fn on_frame_key_down(&mut self, event: &gpui_kit::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
+		if in_text_field(window) {
 			return;
 		}
 		// A menu or a pop-up card over the page answers its own keys, and the page behind it none.
@@ -430,7 +435,7 @@ impl Frame {
 		// the page, whose Esc stops a running reply. A field leaves its own focus first, but with
 		// Find open the composer keeps its caret, so one Esc does one thing.
 		let finding = self.in_lesson() && self.lesson.read(cx).find.is_some();
-		if (!finding || self.sidebar_lies_over()) && window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
+		if (!finding || self.sidebar_lies_over()) && in_text_field(window) {
 			window.focus(&self.focus, cx);
 			return;
 		}

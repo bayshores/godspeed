@@ -378,7 +378,12 @@ mod tests {
 		/// Triages the new file, with `change` made while the file is being read.
 		async fn triage_during(&self, change: impl FnOnce()) {
 			let mut triage = Box::pin(triage_files(self.app.clone(), self.id.clone(), vec!["f_new".to_owned()], Vec::new(), GoneFiles { files: Vec::new(), stay: false, replaced: false }, false));
-			let reading = std::future::poll_fn(|cx| Poll::Ready(triage.as_mut().poll(cx).is_pending())).await;
+			let reading = std::future::poll_fn(|cx| {
+				// With this turn's budget spent, tokio hands over no result yet, however soon the file was read.
+				while std::pin::pin!(tokio::task::consume_budget()).poll(cx).is_ready() {}
+				Poll::Ready(triage.as_mut().poll(cx).is_pending())
+			})
+			.await;
 			assert!(reading, "the triage ended before the file was read");
 			change();
 			triage.await;

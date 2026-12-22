@@ -534,7 +534,7 @@ mod tests {
 		assert_eq!(conclude(&practice, "solved", Json::Null).await, conclude_result(&json!("solved")));
 		let given_up = conclude_ack_text(&json!("surrendered"), false);
 		assert!(given_up.contains("END YOUR TURN") && !given_up.contains("go on in this same reply"), "the learner reads the solution first");
-		assert_eq!(conclude_ack_text(&json!("dismissed"), false), given_up);
+		assert!(conclude_ack_text(&json!("dismissed"), false).contains("END YOUR TURN"), "a discarded problem waits too");
 	}
 
 	/// Practice's problem tool with figures drawn (unless `enabled` switches them off).

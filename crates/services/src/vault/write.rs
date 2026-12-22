@@ -18,7 +18,7 @@ use gs_core::vault::note_record::{NoteState, written_fields, written_of};
 use gs_core::vault::sections::{Kind, Sections};
 use gs_json::{Json, json};
 
-use super::record::{WAS_KEPT, is_handed_over_at, mark_file_gone, mark_handed_over, mark_removed, space_folder, state_at, state_of};
+use super::record::{WAS_KEPT, is_handed_over_at, mark_handed_over, mark_removed, mark_replaced, space_folder, state_at, state_of};
 use super::request::Request;
 use super::search::is_note_path;
 use super::source::source_for;
@@ -211,7 +211,8 @@ fn cover(app: &App, vault: &Path, req: &Request, covered: &str, topic: &TopicFac
 	}
 	let recorded = app.stores.vault_notes.update(|rec| {
 		let existing = &rec["notes"][req.topic_id.as_str()];
-		if stays_removed(existing, req, seen) {
+		// With `keep` the learner asked for the match, and it makes no deleted note again.
+		if !handed_over && stays_removed(existing, req, seen) {
 			return Ok(Some(Outcome::Refused(REMOVED.to_owned())));
 		}
 		// An earlier write that failed left the note recorded with `keep` still in it.
@@ -294,7 +295,7 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 					Missing::FolderGone => {}
 				}
 				// The new note is godspeed's. The one before it may be the learner's and turn up again.
-				mark_file_gone(note, state_of(&existing).unwrap_or(NoteState::Active))?;
+				mark_replaced(note, state_of(&existing).unwrap_or(NoteState::Active))?;
 			}
 			return create(rec, vault, req, &data, topic, seen).map(Outcome::Done);
 		};
@@ -583,6 +584,33 @@ mod tests {
 		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "again", "asked": true }))).unwrap();
 		assert_eq!(answer["status"].as_str(), Some("written"));
 		assert_eq!(fx.app.stores.vault_notes.read()["notes"]["t1"]["state"].as_str(), Some("active"));
+	}
+
+	#[test]
+	fn a_note_written_again_after_the_learner_deleted_it_needs_every_mistake_again() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let ids = || fx.app.stores.vault_notes.read()["notes"]["t1"]["mistakeIds"].clone();
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "mistakes": [{ "id": "m1", "kind": "Off by one", "text": "Counted n steps." }] }))).unwrap();
+		std::fs::remove_file(fx.vault.join("CSE 21/Binary search.md")).unwrap();
+		super::super::minute_check(&fx.app);
+		assert_eq!(ids(), json!(["m1"]), "a note the learner puts back still has its mistakes");
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "asked": true, "mistakes": [{ "id": "m2", "kind": "Wrong half", "text": "Kept the left half." }] }))).unwrap();
+		assert_eq!(ids(), json!(["m2"]));
+	}
+
+	#[test]
+	fn a_keep_note_covers_a_topic_whose_note_the_learner_deleted() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "x" }))).unwrap();
+		std::fs::remove_file(fx.vault.join("CSE 21/Binary search.md")).unwrap();
+		super::super::minute_check(&fx.app);
+		fx.write("Mine/Plain.md", "Not handed over.\n");
+		fx.write("Mine/Halving.md", "---\ngodspeed: keep\n---\nMy own words.\n");
+		assert_eq!(write_vault_note(&fx.app, &fx.request("t1", json!({ "covered_by": "Mine/Plain.md" }))).unwrap_err(), REMOVED);
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "covered_by": "Mine/Halving.md" }))).unwrap();
+		assert_eq!((answer["status"].as_str(), answer["path"].as_str()), (Some("updated"), Some("Mine/Halving.md")));
+		let text = fx.read("Mine/Halving.md");
+		assert!(text.contains("godspeed: t1\n") && text.ends_with("---\nMy own words.\n"), "{text}");
 	}
 
 	#[cfg(unix)]

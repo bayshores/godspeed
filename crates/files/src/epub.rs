@@ -1,8 +1,8 @@
 //! EPUB books to text. An EPUB is a zip: `META-INF/container.xml` names the package file, whose
 //! spine lists its sections (XHTML files) in reading order. Each section with text is headed
 //! "--- Section N ---" like PDF pages. Headings, paragraphs and list items are lines, in the
-//! book's order, with powers and formulas marked; scripts, styles, pictures and navigation are
-//! left out.
+//! book's order, with powers and formulas marked; scripts, styles, pictures, navigation and reading
+//! aids over characters are left out.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,8 +26,9 @@ const NO_TEXT: &str = "This book has no text to read, only pictures. Add a PDF o
 const MAX_BOOK_BYTES: usize = 128 * 1024 * 1024;
 /// Font obfuscation (IDPF's and Adobe's) scrambles only the fonts; the text stays readable.
 const FONT_OBFUSCATION: [&str; 2] = ["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"];
-/// Elements that hold no reading text.
-const SKIPPED: [&str; 8] = ["head", "script", "style", "nav", "template", "svg", "annotation", "annotation-xml"];
+/// Elements that hold no reading text. `rt`, `rp` and `rtc` hold how the characters of a `ruby`
+/// element are said, which would stand inside the word.
+const SKIPPED: [&str; 11] = ["head", "script", "style", "nav", "template", "svg", "annotation", "annotation-xml", "rt", "rp", "rtc"];
 /// Elements that start and end a line.
 const BLOCKS: [&str; 30] = [
 	"p", "h1", "h2", "h3", "h4", "h5", "h6", "div", "li", "dt", "dd", "blockquote", "tr", "td", "th", "table", "caption", "section", "article", "aside", "header", "footer", "figure",
@@ -128,6 +129,19 @@ fn tag_name(tag: &str) -> String {
 	name.rsplit(':').next().unwrap_or_default().to_ascii_lowercase()
 }
 
+/// Whether this tag ends a skipped element that was left open: a head ends where the body starts,
+/// and how characters are said ends at the next part of the `ruby` element, or where that element
+/// or the block around it ends.
+fn ends_left_open(skipped: &str, name: &str, closing: bool) -> bool {
+	match skipped {
+		"head" => name == "body" && !closing,
+		"rt" | "rp" | "rtc" if closing => name == "ruby" || BLOCKS.contains(&name),
+		"rt" | "rp" => matches!(name, "rb" | "rt" | "rp" | "rtc"),
+		"rtc" => matches!(name, "rb" | "rtc"),
+		_ => false,
+	}
+}
+
 /// A section's XHTML as lines of text.
 fn section_text(xhtml: &str) -> String {
 	let doc = xhtml.replace("\r\n", "\n");
@@ -172,8 +186,7 @@ fn section_text(xhtml: &str) -> String {
 		}
 		let (name, closing, empty) = (tag_name(tag), tag.starts_with('/'), tag.ends_with('/'));
 		if let Some((skipped, depth)) = &mut skip {
-			// A <head> left open ends where the body starts.
-			if *skipped == "head" && name == "body" && !closing {
+			if ends_left_open(skipped, &name, closing) {
 				skip = None;
 			} else {
 				if name == *skipped && !empty {
@@ -378,6 +391,16 @@ mod tests {
 	#[test]
 	fn an_unclosed_head_ends_at_the_body() {
 		assert_eq!(section_text("<html><head><title>T</title><body><p>Kept</p></body></html>"), "Kept");
+	}
+
+	#[test]
+	fn how_characters_are_said_is_left_out() {
+		assert_eq!(section_text("<p><ruby>日<rt>に</rt>本<rt>ほん</rt></ruby>の学校</p>"), "日本の学校");
+		assert_eq!(section_text("<p><ruby>日<rp>(</rp><rt>に</rt><rp>)</rp>本<rp>(</rp><rt>ほん</rt><rp>)</rp></ruby>の</p>"), "日本の");
+		assert_eq!(section_text("<p><ruby><rb>旧</rb><rb>金山</rb><rt>jiù</rt><rtc><rt>San</rt><rt>Francisco</rt></rtc></ruby>市</p>"), "旧金山市");
+		// HTML allows these elements without an end tag.
+		assert_eq!(section_text("<p><ruby><rb>日<rt>に<rb>本<rp>(<rt>ほん<rp>)</ruby>の<ruby>学<rtc><rt>がく</ruby>校</p><p>Next</p>"), "日本の学校\nNext");
+		assert_eq!(section_text("<p><ruby>日<rt>に</p><p>Next</p>"), "日\nNext");
 	}
 
 	#[test]

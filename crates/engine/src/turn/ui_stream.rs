@@ -12,7 +12,7 @@ use gs_base::clock;
 use gs_base::tasks::detach;
 use gs_core::messages::native_messages::user_facing_text_of;
 use gs_core::messages::role::Role;
-use gs_core::session::tool_activity::{NoStepNames, ToolCategory, format_tool_call, format_tool_output, show_tool_inline};
+use gs_core::session::tool_activity::{NoStepNames, ToolCategory, ToolRowEnd, format_tool_call, show_tool_inline, tool_row_end};
 use gs_json::Json;
 use parking_lot::Mutex;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -383,7 +383,7 @@ impl Turn {
 	}
 
 	fn push_tool_end(&self, call_id: String, tool_name: String, output: Option<Json>, is_own: bool, is_error: bool) {
-		let (output_preview, output_trimmed) = output.as_ref().map_or((None, false), format_tool_output);
+		let ToolRowEnd { output_preview, output_trimmed, is_error } = tool_row_end(&tool_name, is_own, output.as_ref().unwrap_or(&Json::Null), is_error, None);
 		let mut wire = self.wire.lock();
 		if wire.settled {
 			return;
@@ -640,5 +640,20 @@ mod tests {
 		assert!(matches!(&replayed[2], TurnStreamEvent::ToolEnd { call_id, .. } if call_id == "t1"));
 		assert_eq!(replayed[3], TurnStreamEvent::MessageEnd("Paragraph 2.".to_owned()));
 		assert_eq!(replayed[4], TurnStreamEvent::Done);
+	}
+
+	#[tokio::test]
+	async fn a_live_background_job_row_never_shows_the_note_for_the_teacher() {
+		let handle = dummy_handle(50);
+		let mut live = handle.subscribe();
+		handle.0.handle(AgentEvent::ToolExecutionStart { tool_call_id: "r1".into(), tool_name: "research".into(), args: json!({ "question": "What is a limit?" }) });
+		assert!(matches!(live.try_recv().ok(), Some(TurnStreamEvent::ToolStart(c)) if c.call_id == "r1"));
+		handle.0.handle(AgentEvent::ToolExecutionEnd {
+			tool_call_id: "r1".into(),
+			tool_name: "research".into(),
+			output: Some(json!({ "content": [{ "type": "text", "text": "Dispatched (job job_1). This call is fire-and-forget: continue your turn." }] })),
+			is_error: false,
+		});
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::ToolEnd { call_id: "r1".into(), is_error: false, output_preview: None, output_trimmed: false }));
 	}
 }

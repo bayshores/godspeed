@@ -11,7 +11,8 @@ use resvg::{tiny_skia, usvg};
 use crate::derive::lesson_layout::themed_figure;
 use crate::look::ActiveLook as _;
 
-/// Maximum cached decoded pictures and rasterized SVG figures kept in memory.
+/// Maximum cached decoded pictures and rasterized SVG figures kept in memory. Pictures on the
+/// screen stay past it: letting one go would decode it again on every frame.
 const MAX_CACHED: usize = 48;
 
 /// One color as 0 to 255 for red, green and blue.
@@ -74,6 +75,8 @@ struct PictureEntry {
 	source: Weak<[u8]>,
 	len: usize,
 	ink: Ink,
+	/// The window draw that last asked for it.
+	asked: u64,
 	generation: u64,
 	state: PictureState,
 }
@@ -87,6 +90,8 @@ impl PictureEntry {
 /// LRU cache of decoded page pieces keyed by live `Arc<[u8]>` identity + ink colors.
 #[derive(Default)]
 struct Pictures {
+	/// How many times the window has been drawn since the first picture.
+	draw: u64,
 	next_gen: u64,
 	entries: Vec<PictureEntry>,
 }
@@ -99,13 +104,27 @@ fn refresh_windows(cx: &mut App) {
 	}
 }
 
-/// Makes room for one more picture: drops every entry whose bytes are gone, which nothing can ask
-/// for again, and the least-recently-used one if the cache is still full. Frees their GPU textures.
-fn make_room(cx: &mut App) {
+/// A new draw of the window starts. Pictures kept past the limit because they were on the screen
+/// are let go once a whole draw has not asked for them.
+pub(crate) fn new_draw(cx: &mut App) {
+	if !cx.has_global::<Pictures>() {
+		return;
+	}
+	let kept = cx.default_global::<Pictures>();
+	kept.draw += 1;
+	if kept.entries.len() > MAX_CACHED {
+		shrink_to(MAX_CACHED, cx);
+	}
+}
+
+/// Drops every entry whose bytes are gone, which nothing can ask for again, then the
+/// least-recently-used ones past `limit` that neither this draw nor the one before asked for.
+/// Frees their GPU textures.
+fn shrink_to(limit: usize, cx: &mut App) {
 	let kept = cx.default_global::<Pictures>();
 	let (live, mut dropped): (Vec<_>, Vec<_>) = std::mem::take(&mut kept.entries).into_iter().partition(|entry| entry.source.strong_count() > 0);
 	kept.entries = live;
-	if kept.entries.len() >= MAX_CACHED {
+	while kept.entries.len() > limit && kept.entries[0].asked + 1 < kept.draw {
 		dropped.push(kept.entries.remove(0));
 	}
 	for entry in dropped {
@@ -121,7 +140,8 @@ fn request_picture(bytes: &Arc<[u8]>, ink: Ink, async_decode: bool, cx: &mut App
 	let hit = {
 		let kept = cx.default_global::<Pictures>();
 		if let Some(pos) = kept.entries.iter().position(|entry| entry.matches(bytes, ink)) {
-			let entry = kept.entries.remove(pos);
+			let mut entry = kept.entries.remove(pos);
+			entry.asked = kept.draw;
 			let state = entry.state.clone();
 			kept.entries.push(entry);
 			Some(state)
@@ -132,7 +152,7 @@ fn request_picture(bytes: &Arc<[u8]>, ink: Ink, async_decode: bool, cx: &mut App
 	if let Some(state) = hit {
 		return state;
 	}
-	make_room(cx);
+	shrink_to(MAX_CACHED - 1, cx);
 	let source = Arc::downgrade(bytes);
 	let len = bytes.len();
 	if !async_decode {
@@ -146,14 +166,14 @@ fn request_picture(bytes: &Arc<[u8]>, ink: Ink, async_decode: bool, cx: &mut App
 		let kept = cx.default_global::<Pictures>();
 		kept.next_gen = kept.next_gen.wrapping_add(1);
 		let generation = kept.next_gen;
-		kept.entries.push(PictureEntry { source, len, ink, generation, state: state.clone() });
+		kept.entries.push(PictureEntry { source, len, ink, asked: kept.draw, generation, state: state.clone() });
 		return state;
 	}
 	let generation = {
 		let kept = cx.default_global::<Pictures>();
 		kept.next_gen = kept.next_gen.wrapping_add(1);
 		let generation = kept.next_gen;
-		kept.entries.push(PictureEntry { source: source.clone(), len, ink, generation, state: PictureState::Pending });
+		kept.entries.push(PictureEntry { source: source.clone(), len, ink, asked: kept.draw, generation, state: PictureState::Pending });
 		generation
 	};
 	let bg_bytes = bytes.clone();
@@ -461,6 +481,7 @@ mod tests {
 		cx.update(|cx| {
 			let _ = request_picture(&second, None, false, cx);
 			for i in 0..MAX_CACHED {
+				new_draw(cx);
 				let buf = sample_png(4 + (i % 5) as u32, 4);
 				let _ = request_picture(&buf, None, false, cx);
 				if i == 0 {
@@ -472,6 +493,31 @@ mod tests {
 			assert_eq!(cache.entries.len(), MAX_CACHED);
 			assert!(cache.entries.iter().any(|e| e.matches(&first, None)), "LRU hit must stay resident");
 			assert!(!cache.entries.iter().any(|e| e.matches(&second, None)), "oldest untouched entry must evict");
+		});
+	}
+
+	#[gpui_kit::test]
+	fn more_pictures_than_the_cache_keeps_all_show_and_go_once_off_the_screen(cx: &mut TestAppContext) {
+		let shown: Vec<Arc<[u8]>> = (0..MAX_CACHED + 12).map(|_| sample_png(8, 4)).collect();
+		let draw = |cx: &mut TestAppContext| {
+			cx.update(|cx| {
+				new_draw(cx);
+				shown.iter().filter(|bytes| matches!(request_picture(bytes, None, true, cx), PictureState::Ready(_))).count()
+			})
+		};
+		draw(cx);
+		cx.run_until_parked();
+		for _ in 0..3 {
+			assert_eq!(draw(cx), shown.len(), "a picture on the screen was let go");
+			cx.run_until_parked();
+		}
+		cx.update(|cx| {
+			let decodes = cx.default_global::<Pictures>().next_gen;
+			assert_eq!(decodes, shown.len() as u64, "a picture on the screen was decoded again");
+			// The pictures are off the screen now, though the chat still holds their bytes.
+			new_draw(cx);
+			new_draw(cx);
+			assert_eq!(cx.default_global::<Pictures>().entries.len(), MAX_CACHED, "pictures off the screen stayed past the limit");
 		});
 	}
 

@@ -40,13 +40,15 @@ pub(super) fn is_handed_over_at(note: &Json, path: &str) -> bool {
 }
 
 /// The learner handed over the note at `path` for `topic`, so its body stays theirs. A request that
-/// waited for the vault stays, and is written next.
+/// waited for the vault stays, and is written next. The mistakes sent to a note that was there before
+/// are not in this one, so it needs them all.
 pub(super) fn mark_handed_over(rec: &mut Json, topic: &str, space_id: &str, path: &str) -> Result<(), String> {
 	let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
 	let mut note = notes.get(topic).cloned().unwrap_or_else(|| json!({}));
 	let fields = note.as_obj_mut().ok_or("vault-notes.json has a note that is not an object.")?;
 	fields.extend([("spaceId", Json::from(space_id)), ("path", Json::from(path)), ("state", Json::from(NoteState::Kept.as_str())), ("keys", json!({})), ("sections", json!({})), ("kinds", json!([]))]);
 	fields.remove(WAS_KEPT);
+	fields.remove("mistakeIds");
 	notes.insert(topic, note);
 	Ok(())
 }
@@ -97,7 +99,7 @@ pub(super) fn mark_found(note: &mut Json, vault: &Path, path: &str) -> Result<()
 
 /// The note's file is not at its path any more. A note that was the learner's own keeps that mark,
 /// so its body stays theirs when the file is found again.
-pub(super) fn mark_file_gone(note: &mut Json, state: NoteState) -> Result<(), String> {
+fn mark_file_gone(note: &mut Json, state: NoteState) -> Result<(), String> {
 	let kept = state_of(note) == Some(NoteState::Kept);
 	if kept {
 		// The learner may have handed over a note with godspeed's words in it. Those must not make it
@@ -120,6 +122,16 @@ pub(super) fn mark_removed(note: &mut Json) -> Result<(), String> {
 	mark_file_gone(note, NoteState::Removed)
 }
 
+/// The note's file is not found any more and the next note is a new file, so that one needs every
+/// mistake again.
+pub(super) fn mark_replaced(note: &mut Json, state: NoteState) -> Result<(), String> {
+	mark_file_gone(note, state)?;
+	if let Some(fields) = note.as_obj_mut() {
+		fields.remove("mistakeIds");
+	}
+	Ok(())
+}
+
 /// Each note `of` picks is not where the record says: its path follows the file `found` names,
 /// or, with `forget`, is forgotten, so the note is written again instead of counting as deleted.
 fn settle_missing(rec: &mut Json, vault: &Path, found: &HashMap<String, String>, forget: bool, of: impl Fn(&str, &Json) -> bool) -> Result<(), String> {
@@ -134,11 +146,9 @@ fn settle_missing(rec: &mut Json, vault: &Path, found: &HashMap<String, String>,
 		if !forget {
 			continue;
 		}
-		mark_file_gone(note, NoteState::Active)?;
+		mark_replaced(note, NoteState::Active)?;
 		if let Some(fields) = note.as_obj_mut() {
 			fields.remove("path");
-			// The next note is a new file, so it needs every mistake again.
-			fields.remove("mistakeIds");
 		}
 	}
 	Ok(())

@@ -6,12 +6,13 @@
 
 use std::sync::Arc;
 
+use gs_core::contracts::chat::HOMEWORK_CONCLUDE_ACK_TEXT;
 use gs_core::contracts::space::MAX_FILE_PROBLEMS;
 use gs_core::messages::native_messages::{HOMEWORK_PART_TOOL, active_problem_of};
 use gs_core::session::question_core::{problem_choice_fields, problem_choice_problems};
 use gs_core::study::homework::conclude_marks_done;
 use gs_engine::turn::messages::text_block;
-use gs_engine::turn::tool_execute::{conclude_result, invalid_input_result, problem_result};
+use gs_engine::turn::tool_execute::{invalid_input_result, problem_result};
 use gs_json::{Json, js_number, json, quote};
 use parking_lot::Mutex;
 
@@ -265,7 +266,7 @@ fn conclude_tool(ctx: &HomeworkToolContext, open: &Arc<Mutex<Option<String>>>) -
 		if conclude_marks_done(&args["outcome"]) {
 			homework.mark_done(&number);
 		}
-		conclude_result(&args["outcome"])
+		json!({ "content": [text_block(HOMEWORK_CONCLUDE_ACK_TEXT)], "details": null })
 	})
 	.sequential()
 }
@@ -285,7 +286,6 @@ mod tests {
 
 	use super::*;
 	use gs_base::clock;
-	use gs_core::contracts::chat::conclude_ack_text;
 
 	use crate::tools::plan::PlanContext;
 	use crate::tools::test_record::{FakePages, record};
@@ -340,9 +340,12 @@ mod tests {
 	#[tokio::test]
 	async fn a_conclude_goes_on_to_the_next_problem_with_no_stop() {
 		let two = json!([{ "number": "1" }, { "number": "2" }]);
-		for outcome in ["solved", "movedOn"] {
+		for outcome in ["solved", "solvedWithHints", "movedOn"] {
 			let out = conclude_one(outcome, two.clone()).await;
-			assert_eq!((&out["details"], out["content"][0]["text"].as_str()), (&Json::Null, Some(conclude_ack_text(&json!(outcome), false))), "{outcome}");
+			assert_eq!(out["details"], Json::Null, "{outcome}");
+			let said = out["content"][0]["text"].str_or_empty();
+			assert!(said.contains("go on in this same reply"), "{outcome}: {said}");
+			assert!(said.contains("Homework has no model solution") && !said.contains("Show solution"), "{outcome}: homework shows no solution: {said}");
 		}
 	}
 

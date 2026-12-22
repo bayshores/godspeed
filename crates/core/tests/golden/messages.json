@@ -2386,7 +2386,7 @@
 						"content": [
 							{
 								"type": "text",
-								"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
+								"text": "Problem discarded. The learner dropped it: only a line saying so stands in the chat, with no verdict and no solution, so never point them to one. END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one. Where they have a problem list, a pick from it is their go-ahead too."
 							}
 						],
 						"details": {
@@ -2489,7 +2489,7 @@
 						"content": [
 							{
 								"type": "text",
-								"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
+								"text": "Problem discarded. The learner dropped it: only a line saying so stands in the chat, with no verdict and no solution, so never point them to one. END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one. Where they have a problem list, a pick from it is their go-ahead too."
 							}
 						],
 						"details": {
@@ -4754,7 +4754,7 @@
 						"content": [
 							{
 								"type": "text",
-								"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
+								"text": "Problem discarded. The learner dropped it: only a line saying so stands in the chat, with no verdict and no solution, so never point them to one. END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one. Where they have a problem list, a pick from it is their go-ahead too."
 							}
 						],
 						"details": {
@@ -6556,7 +6556,7 @@
 							"content": [
 								{
 									"type": "text",
-									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
+									"text": "Problem discarded. The learner dropped it: only a line saying so stands in the chat, with no verdict and no solution, so never point them to one. END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one. Where they have a problem list, a pick from it is their go-ahead too."
 								}
 							],
 							"details": {
@@ -6635,7 +6635,7 @@
 							"content": [
 								{
 									"type": "text",
-									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
+									"text": "Problem discarded. The learner dropped it: only a line saying so stands in the chat, with no verdict and no solution, so never point them to one. END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one. Where they have a problem list, a pick from it is their go-ahead too."
 								}
 							],
 							"details": {
@@ -6742,7 +6742,7 @@
 							"content": [
 								{
 									"type": "text",
-									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
+									"text": "Problem discarded. The learner dropped it: only a line saying so stands in the chat, with no verdict and no solution, so never point them to one. END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one. Where they have a problem list, a pick from it is their go-ahead too."
 								}
 							],
 							"details": {
@@ -6803,7 +6803,7 @@
 							"content": [
 								{
 									"type": "text",
-									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
+									"text": "Problem discarded. The learner dropped it: only a line saying so stands in the chat, with no verdict and no solution, so never point them to one. END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one. Where they have a problem list, a pick from it is their go-ahead too."
 								}
 							],
 							"details": {
@@ -6893,7 +6893,7 @@
 							"content": [
 								{
 									"type": "text",
-									"text": "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
+									"text": "Problem discarded. The learner dropped it: only a line saying so stands in the chat, with no verdict and no solution, so never point them to one. END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one. Where they have a problem list, a pick from it is their go-ahead too."
 								}
 							],
 							"details": {

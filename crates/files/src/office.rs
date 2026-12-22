@@ -1,7 +1,8 @@
 //! Word (.docx) and PowerPoint (.pptx) files to text. Both are zip archives of XML; the text is
 //! pulled out with the same patterns the TypeScript uses (no layout, no images), and an equation
-//! as one line of text, with powers and indexes marked. Slides come in presentation order, headed "--- Slide N ---" like PDF pages,
-//! with each slide's notes after it.
+//! as one line of text, with powers and indexes marked. Slides come in presentation order, headed
+//! "--- Slide N ---" like PDF pages, with each slide's notes after it. A Word file's footnotes and
+//! endnotes come after its text.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -14,7 +15,9 @@ use crate::entities::decode_entities;
 use crate::ioerr::read_file;
 use crate::office_math::equation_text;
 use crate::raised::{Level, RunText};
-use crate::symbol_font::symbol_char;
+use crate::smart_art::shown_points;
+use crate::symbol_font::{RunFonts, symbol_char};
+use crate::word_notes::{notes_by_id, with_marks};
 use crate::zipfile::Zip;
 
 const NOT_OFFICE: &str = "This file can't be opened as a Word or PowerPoint file. Save it again as .docx, .pptx or PDF.";
@@ -22,21 +25,22 @@ const NOT_OFFICE: &str = "This file can't be opened as a Word or PowerPoint file
 /// What Word documents and slides write the same way: an equation, and content saved in more than
 /// one form.
 const EITHER: &str = r"<m:oMath(?:\s[^>]*)?>(?<equation>[\s\S]*?)<\/m:oMath>|<(?<ends>\/?)mc:(?<form>AlternateContent|Choice|Fallback)\b(?:[^>]*[^\/>])?>";
-/// A run says after its start that it stands raised or lowered. With tracked changes it also keeps
-/// the look it had before (`w:rPrChange`), which is passed over as a whole.
+/// A run says after its start that it stands raised or lowered, and its font. With tracked changes it
+/// also keeps the look it had before (`w:rPrChange`), which is passed over as a whole. So is the
+/// small text over East Asian characters that says how they are read (`w:rt`).
 static WORD_RUN: LazyLock<Re> = LazyLock::new(|| {
 	Re::new(
 		&format!(
-			r#"<w:t(?:\s[^>]*)?>(?<text>[^<]*)<\/w:t>|(?<run><w:r(?:\s[^>]*)?>)|<w:vertAlign\b[^>]*"(?:(?<raised>superscript)|(?<lowered>subscript))"[^>]*>|(?<old><w:rPrChange\b[^>]*[^\/>]>[\s\S]*?<\/w:rPrChange>)|<w:sym\b(?<symbol>[^>]*)>|(?<hyphen><w:noBreakHyphen\b[^>]*>)|{EITHER}|<w:tab\/>|<w:(?:br|cr)\b[^>]*>|<\/w:p>"#
+			r#"<w:t(?:\s[^>]*)?>(?<text>[^<]*)<\/w:t>|(?<run><w:r(?:\s[^>]*)?>)|<w:vertAlign\b[^>]*"(?:(?<raised>superscript)|(?<lowered>subscript))"[^>]*>|<(?<font>w:rFonts)\b[^>]*\bw:(?:ascii|hAnsi)="(?<typeface>[^"]*)"[^>]*>|(?<passed><w:rPrChange\b[^>]*[^\/>]>[\s\S]*?<\/w:rPrChange>|<w:rt(?:\s[^>]*)?>[\s\S]*?<\/w:rt>)|<w:sym\b(?<symbol>[^>]*)>|(?<hyphen><w:noBreakHyphen\b[^>]*>)|{EITHER}|<w:tab\/>|<w:(?:br|cr)\b[^>]*>|<\/w:p>"#
 		),
 		"g",
 	)
 });
-/// A run on a slide says how far it is raised, below 0 when it is lowered.
+/// A run on a slide says how far it is raised, below 0 when it is lowered, and its fonts.
 static SLIDE_RUN: LazyLock<Re> = LazyLock::new(|| {
 	Re::new(
 		&format!(
-			r#"<a:t(?:\s[^>]*)?>(?<text>[^<]*)<\/a:t>|(?<run><a:(?:r|fld)(?:\s[^>]*)?>)|<a:rPr\b[^>]*\bbaseline="(?:(?<raised>0*[1-9])|(?<lowered>-0*[1-9]))|{EITHER}|<a:br\b[^>]*>|<\/a:p>"#
+			r#"<a:t(?:\s[^>]*)?>(?<text>[^<]*)<\/a:t>|(?<run><a:(?:r|fld)(?:\s[^>]*)?>)|<a:rPr\b[^>]*\bbaseline="(?:(?<raised>0*[1-9])|(?<lowered>-0*[1-9]))|<(?<font>a:(?:latin|sym))\b[^>]*\btypeface="(?<typeface>[^"]*)"[^>]*>|{EITHER}|<a:br\b[^>]*>|<\/a:p>"#
 		),
 		"g",
 	)
@@ -113,21 +117,29 @@ fn xml_text(xml: &str, run: &Re) -> String {
 	let mut out = RunText::default();
 	let mut forms = Forms::default();
 	let mut level = None;
+	let mut fonts = RunFonts::default();
 	for m in run.captures_iter(xml) {
 		let is = |name: &str| m.name(name).is_some();
 		if let Some(form) = m.name("form") {
 			forms.step(&form, m.name("ends").as_deref() == Some("/"));
 			continue;
 		}
-		if forms.passing > 0 || is("old") {
+		if forms.passing > 0 || is("passed") {
 			continue;
 		}
 		if is("run") || is("raised") || is("lowered") {
 			level = if is("run") { None } else { Some(if is("raised") { Level::Raised } else { Level::Lowered }) };
+			if is("run") {
+				fonts = RunFonts::default();
+			}
+			continue;
+		}
+		if let (Some(element), Some(font)) = (m.name("font"), m.name("typeface")) {
+			fonts.name(&element, &font);
 			continue;
 		}
 		let (level, text) = if let Some(text) = m.name("text") {
-			(level, decoded(&text))
+			(level, fonts.shown(&decoded(&text)))
 		} else if let Some(symbol) = m.name("symbol") {
 			(level, symbol_char(&symbol).map(String::from).unwrap_or_default())
 		} else if is("hyphen") {
@@ -177,18 +189,56 @@ fn without_removed(xml: &str) -> String {
 }
 
 fn docx_text(zip: &Zip) -> Result<String, String> {
-	let doc = match zip.read_text("word/document.xml")? {
-		Some(doc) => doc,
+	let main = "word/document.xml";
+	let (part, doc) = match zip.read_text(main)? {
+		Some(doc) => (main.to_owned(), doc),
 		None => renamed_document(zip)?.ok_or(NOT_OFFICE)?,
 	};
-	Ok(xml_text(&without_removed(&doc), &WORD_RUN))
+	let rels = relationships(zip, &part)?;
+	let (doc, referred) = with_marks(&without_removed(&doc));
+	let mut notes = Vec::new();
+	for kind in ["footnote", "endnote"] {
+		let Some(rel) = rels.iter().find(|rel| rel.kind.ends_with(&format!("/{kind}s"))) else { continue };
+		let held = notes_by_id(&without_removed(&zip.read_text(&rel.target)?.unwrap_or_default()));
+		for note in referred.iter().filter(|note| note.kind == kind) {
+			let text = held.get(&note.id).map(|xml| xml_text(xml, &WORD_RUN)).unwrap_or_default();
+			if !text.is_empty() {
+				notes.push(format!("{} {text}", note.mark));
+			}
+		}
+	}
+	Ok(with_notes(vec![xml_text(&doc, &WORD_RUN), diagram_text(zip, &rels, &doc)?], &notes.join("\n")))
 }
 
-/// The main part of a Word file that gives it another name, such as word/document2.xml. None when
-/// the archive names no main part, or names one that is not a Word document (a renamed .pptx).
-fn renamed_document(zip: &Zip) -> Result<Option<String>, String> {
+/// These parts of a text and the notes, headed as such, each on lines of its own.
+fn with_notes(mut parts: Vec<String>, notes: &str) -> String {
+	if !notes.is_empty() {
+		parts.push(format!("Notes:\n{notes}"));
+	}
+	parts.retain(|part| !part.is_empty());
+	parts.join("\n")
+}
+
+/// The words of the SmartArt diagrams that `xml`, a slide or a Word document, shows, in that order.
+/// It holds only the ids of their parts.
+fn diagram_text(zip: &Zip, rels: &[Relationship], xml: &str) -> Result<String, String> {
+	let diagrams = rels.iter().filter(|rel| rel.kind.ends_with("/diagramData"));
+	let mut shown: Vec<(usize, &str)> = diagrams.filter_map(|rel| Some((xml.find(&format!(r#"r:dm="{}""#, rel.id))?, rel.target.as_str()))).collect();
+	shown.sort_unstable();
+	let mut lines = Vec::new();
+	for (_, part) in shown {
+		let points = shown_points(&zip.read_text(part)?.unwrap_or_default());
+		lines.extend(points.iter().map(|point| xml_text(point, &SLIDE_RUN)).filter(|text| !text.is_empty()));
+	}
+	Ok(lines.join("\n"))
+}
+
+/// The main part of a Word file that gives it another name, such as word/document2.xml, and its
+/// text. None when the archive names no main part, or names one that is not a Word document (a
+/// renamed .pptx).
+fn renamed_document(zip: &Zip) -> Result<Option<(String, String)>, String> {
 	let Some(main) = relationships(zip, "")?.into_iter().find(|rel| rel.kind.ends_with("/officeDocument")) else { return Ok(None) };
-	Ok(zip.read_text(&main.target)?.filter(|xml| xml.contains("<w:document")))
+	Ok(zip.read_text(&main.target)?.filter(|xml| xml.contains("<w:document")).map(|xml| (main.target, xml)))
 }
 
 struct Relationship {
@@ -255,16 +305,14 @@ fn pptx_text(zip: &Zip) -> Result<String, String> {
 	}
 	let mut texts = Vec::new();
 	for (i, part) in slides.iter().enumerate() {
-		let body = xml_text(&zip.read_text(part)?.unwrap_or_default(), &SLIDE_RUN);
-		let notes_part = relationships(zip, part)?.into_iter().map(|rel| rel.target).find(|target| target.contains("/notesSlides/"));
-		let notes = match notes_part {
+		let slide = zip.read_text(part)?.unwrap_or_default();
+		let rels = relationships(zip, part)?;
+		let notes = match rels.iter().find(|rel| rel.target.contains("/notesSlides/")) {
 			// The notes page repeats the slide number as a field: leave it out.
-			Some(notes_part) => xml_text(&FIELD.replace(&zip.read_text(&notes_part)?.unwrap_or_default(), ""), &SLIDE_RUN),
+			Some(rel) => xml_text(&FIELD.replace(&zip.read_text(&rel.target)?.unwrap_or_default(), ""), &SLIDE_RUN),
 			None => String::new(),
 		};
-		let notes = if notes.is_empty() { notes } else { format!("Notes:\n{notes}") };
-		let lines = [format!("--- Slide {} ---", i + 1), body, notes];
-		texts.push(lines.into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"));
+		texts.push(with_notes(vec![format!("--- Slide {} ---", i + 1), xml_text(&slide, &SLIDE_RUN), diagram_text(zip, &rels, &slide)?], &notes));
 	}
 	Ok(texts.join("\n\n"))
 }
@@ -416,5 +464,73 @@ mod tests {
 			("ppt/notesSlides/notesSlide2.xml", "<a:t>Say hi</a:t>"),
 		]);
 		assert_eq!(pptx_text(&zip), Ok("--- Slide 1 ---\nFirst\nNotes:\nSay hi\n\n--- Slide 2 ---\nSecond".to_owned()));
+	}
+
+	/// The relationships of a part, each with its id, the end of its type and its target.
+	fn rels(listed: &[(&str, &str, &str)]) -> String {
+		let one = |(id, kind, target): &(&str, &str, &str)| format!(r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>"#);
+		format!("<Relationships>{}</Relationships>", listed.iter().map(one).collect::<String>())
+	}
+
+	/// A diagram's data part with these points, "G1" shown before "Mitosis" although it was made later.
+	const CELL_CYCLE: &str = r#"<dgm:dataModel><dgm:ptLst><dgm:pt modelId="0" type="doc"><dgm:t><a:p><a:endParaRPr/></a:p></dgm:t></dgm:pt><dgm:pt modelId="1"><dgm:t><a:p><a:r><a:t>Mito</a:t></a:r><a:r><a:t>sis</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt modelId="2"><dgm:t><a:p><a:r><a:t>G1</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst><dgm:cxnLst><dgm:cxn modelId="3" srcId="0" destId="1" srcOrd="1"/><dgm:cxn modelId="4" srcId="0" destId="2" srcOrd="0"/></dgm:cxnLst></dgm:dataModel>"#;
+
+	/// A diagram as a slide or a document shows it.
+	fn diagram(id: &str) -> String {
+		format!(r#"<a:graphicData><dgm:relIds r:dm="{id}" r:lo="rId7" r:qs="rId8" r:cs="rId9"/></a:graphicData>"#)
+	}
+
+	#[test]
+	fn a_slides_diagram_is_read_before_its_notes() {
+		let other = r#"<dgm:ptLst><dgm:pt modelId="1"><dgm:t><a:p><a:r><a:t>First</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst>"#;
+		let zip = open(&[
+			("ppt/presentation.xml", "<p:presentation/>"),
+			("ppt/slides/slide1.xml", &format!("{}{}<a:p><a:r><a:t>The cell cycle</a:t></a:r></a:p>", diagram("rId3"), diagram("rId2"))),
+			("ppt/slides/_rels/slide1.xml.rels", &rels(&[("rId1", "notesSlide", "../notesSlides/notesSlide1.xml"), ("rId2", "diagramData", "../diagrams/data1.xml"), ("rId3", "diagramData", "../diagrams/data2.xml")])),
+			("ppt/diagrams/data1.xml", CELL_CYCLE),
+			("ppt/diagrams/data2.xml", other),
+			("ppt/notesSlides/notesSlide1.xml", "<a:t>Say hi</a:t>"),
+		]);
+		assert_eq!(pptx_text(&zip), Ok("--- Slide 1 ---\nThe cell cycle\nFirst\nG1\nMitosis\nNotes:\nSay hi".to_owned()));
+	}
+
+	#[test]
+	fn a_word_files_notes_and_diagrams_come_after_its_text() {
+		let refer = |kind: &str, id: u32| format!(r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:{kind}Reference w:id="{id}"/></w:r>"#);
+		let removed = |held: &str| format!(r#"<w:del w:id="1" w:author="Ada">{held}</w:del>"#);
+		let body = format!("<w:document><w:p>{}<w:r><w:t>The treaty</w:t></w:r>{}<w:r><w:t>, later</w:t></w:r>{}{}</w:p>{}{}</w:document>", removed(&refer("footnote", 1)), refer("footnote", 4), refer("footnote", 2), refer("endnote", 2), diagram("rId3"), removed(&diagram("rId4")));
+		let note = |kind: &str, id: i32, held: &str| format!(r#"<w:{kind} w:id="{id}"><w:p><w:r><w:{kind}Ref/></w:r>{held}</w:p></w:{kind}>"#);
+		let said = |text: &str| format!("<w:r><w:t> {text}</w:t></w:r>");
+		let line = r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#;
+		let footnotes = [line.to_owned(), note("footnote", 1, &said("Gone.")), note("footnote", 2, &said("In Paris.")), note("footnote", 4, &format!("{}{}", said("Signed in 1648."), removed(&said("Old."))))].concat();
+		for part in ["word/document.xml", "word/document2.xml"] {
+			let zip = open(&[
+				("_rels/.rels", &main_part(part)),
+				(part, &body),
+				(&format!("word/_rels/{}.rels", posix::basename(part)), &rels(&[("rId1", "footnotes", "footnotes.xml"), ("rId2", "endnotes", "endnotes.xml"), ("rId3", "diagramData", "diagrams/data1.xml"), ("rId4", "diagramData", "diagrams/data1.xml")])),
+				("word/footnotes.xml", &footnotes),
+				("word/endnotes.xml", &note("endnote", 2, &said("See the map."))),
+				("word/diagrams/data1.xml", CELL_CYCLE),
+			]);
+			let want = "The treaty (note 1), later (note 2) (endnote 1)\nG1\nMitosis\nNotes:\n(note 1) Signed in 1648.\n(note 2) In Paris.\n(endnote 1) See the map.";
+			assert_eq!(docx_text(&zip), Ok(want.to_owned()), "{part}");
+		}
+	}
+
+	#[test]
+	fn a_symbol_font_is_read_as_the_signs_it_draws() {
+		let run = |fonts: &str, text: &str| format!(r#"<a:r><a:rPr lang="en-US">{fonts}</a:rPr><a:t>{text}</a:t></a:r>"#);
+		let (symbol, arrows) = (r#"<a:sym typeface="Symbol" pitchFamily="18"/>"#, r#"<a:sym typeface="Wingdings"/>"#);
+		assert_eq!(slide(&format!("<a:p>{}{}{}</a:p>", run("", "DNA "), run(arrows, "à RNA "), run("", "à la"))), "DNA \u{2192} RNA à la");
+		assert_eq!(slide(&format!("<a:p>{}{}</a:p>", run(symbol, "\u{b3} 5, angle "), run(symbol, "&#xF061;"))), "\u{2265} 5, angle \u{3b1}");
+		assert_eq!(slide(&format!("<a:p>{}</a:p>", run(r#"<a:latin typeface="Symbol"/>"#, "a"))), "\u{3b1}");
+		let greek = r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr><w:t>&#xF061;</w:t></w:r><w:r><w:t> cells</w:t></w:r></w:p>"#;
+		assert_eq!(word(greek), "\u{3b1} cells");
+	}
+
+	#[test]
+	fn how_characters_are_said_is_left_out() {
+		let ruby = r#"<w:p><w:r><w:ruby><w:rubyPr><w:lid w:val="ja-JP"/></w:rubyPr><w:rt><w:r><w:t>かんじ</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>漢字</w:t></w:r></w:rubyBase></w:ruby></w:r><w:r><w:t>です</w:t></w:r></w:p>"#;
+		assert_eq!(word(ruby), "漢字です");
 	}
 }

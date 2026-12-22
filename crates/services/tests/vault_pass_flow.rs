@@ -7,7 +7,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gs_base::config::Paths;
+use gs_base::events::EventKind;
 use gs_base::{clock, ids, time};
+use gs_engine::turn::abort::Abort;
+use gs_engine::turn::tool::{Tool, ToolContext};
 use gs_json::{Json, json};
 use gs_runtime::Usage;
 use gs_runtime::fake::{FakeAgent, FakeStep};
@@ -18,7 +21,7 @@ use gs_services::graph::extraction_runs::runs;
 use gs_services::graph::topics::schedule_topic_grouping;
 use gs_services::turns::catch_up;
 use gs_services::turns::terminal_views::open_terminal_view;
-use gs_services::vault::{change_vault, lesson_left, lesson_vault_notes, minute_check, queue_lesson, reviewed, send_waiting, take_block};
+use gs_services::vault::{change_vault, lesson_left, lesson_vault_notes, minute_check, queue_lesson, refresh_keys_again, send_waiting, take_block};
 use gs_store::graph::Ledger;
 
 struct Fixture {
@@ -83,6 +86,16 @@ impl Fixture {
 			]);
 		}
 		self.app.stores.chats.save_messages(chat_id, &messages).unwrap();
+	}
+
+	fn close(&self, closed: bool) {
+		self.app.stores.spaces.update_space(&self.space_id, &json!({ "closed": closed })).unwrap();
+	}
+
+	/// Picks the vault, or unlinks it.
+	fn pick(&self, picked: bool) {
+		let path = if picked { Json::from(self.vault.to_string_lossy().into_owned()) } else { Json::Null };
+		change_vault(&self.app, &json!({ "path": path })).unwrap();
 	}
 
 	fn passes(&self) -> Json {
@@ -339,27 +352,62 @@ async fn notes_that_cannot_be_written_now_are_not_marked_as_sent() {
 	let f = Fixture::new(&[("t1", "Binary search")]);
 	let chat = f.lesson(&["t1"]);
 	f.grouping_on_its_way();
-	let close = |closed: bool| {
-		f.app.stores.spaces.update_space(&f.space_id, &json!({ "closed": closed })).unwrap();
-	};
-	let pick = |picked: bool| {
-		let path = if picked { Json::from(f.vault.to_string_lossy().into_owned()) } else { Json::Null };
-		change_vault(&f.app, &json!({ "path": path })).unwrap();
-	};
 	queue_lesson(&f.app, &chat);
-	close(true);
+	f.close(true);
 	assert!(take_block(&f.app, &f.space_id).await.is_none(), "the space is closed");
 	assert!(f.passes()[chat.as_str()].is_null());
-	close(false);
+	f.close(false);
 
 	queue_lesson(&f.app, &chat);
-	pick(false);
+	f.pick(false);
 	assert!(take_block(&f.app, &f.space_id).await.is_none(), "no folder is picked");
 	assert!(f.passes()[chat.as_str()].is_null());
-	pick(true);
+	f.pick(true);
 
 	queue_lesson(&f.app, &chat);
 	assert!(take_block(&f.app, &f.space_id).await.is_some(), "the answers were lost");
+}
+
+/// Writes the topic's note with a pass's own tool.
+async fn write_with(tool: Arc<dyn Tool>, topic: &str) -> Result<Json, String> {
+	let args = json!({ "topic_id": topic, "text": format!("What {topic} is.") });
+	tool.execute(args, ToolContext { tool_call_id: topic.to_owned(), abort: Abort::new() }).await
+}
+
+#[tokio::test]
+async fn notes_refused_while_their_pass_runs_are_sent_again() {
+	for (unlinked, back_in_time) in [(false, true), (true, true), (false, false)] {
+		let f = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+		let chat = f.lesson(&["t1", "t2"]);
+		let usable = |usable: bool| if unlinked { f.pick(usable) } else { f.close(!usable) };
+		f.grouping_on_its_way();
+		queue_lesson(&f.app, &chat);
+		let taken = take_block(&f.app, &f.space_id).await.expect("the grouping takes the block");
+		write_with(taken.riding().tool, "t1").await.unwrap();
+		usable(false);
+		write_with(taken.riding().tool, "t2").await.unwrap_err();
+		taken.done(&f.app, true);
+		assert!(f.passes()[chat.as_str()].is_null(), "marked as sent with a note missing");
+
+		let _after_the_wait = clock::hold_on_this_thread(clock::now_ms() + 11 * 60_000);
+		if !back_in_time {
+			let mut events = f.app.events.subscribe();
+			assert!(take_block(&f.app, &f.space_id).await.is_none(), "nothing is sent for a closed space");
+			assert!(events.try_recv().is_ok_and(|event| event.kind == EventKind::VaultNotesChanged), "the lesson end still says its notes are being saved");
+		}
+		usable(true);
+		if !back_in_time {
+			queue_lesson(&f.app, &chat);
+		}
+		let again = take_block(&f.app, &f.space_id).await.expect("the refused note was lost");
+		for topic in ["t1", "t2"] {
+			write_with(again.riding().tool, topic).await.unwrap();
+		}
+		again.done(&f.app, true);
+		assert!(f.passes()[chat.as_str()].as_str().is_some());
+		assert!(f.note_file("Pigeonhole.md").contains("What t2 is."));
+		assert_eq!(std::fs::read_dir(f.vault.join("CSE 21")).unwrap().count(), 3, "one file per topic and the Base file");
+	}
 }
 
 #[tokio::test]
@@ -466,7 +514,7 @@ async fn the_keys_follow_the_record_once_a_day_and_again_after_a_review() {
 	f.answer_wrong(&chat, &["t1"], "b");
 	minute_check(&f.app);
 	assert!(f.note_file("Binary search.md").contains("answered: 0 of 1 right"), "once a day: the first check already ran");
-	reviewed(&f.app, &f.space_id);
+	refresh_keys_again(&f.app, &f.space_id);
 	minute_check(&f.app);
 	assert!(f.note_file("Binary search.md").contains("answered: 0 of 2 right"), "a review asks for the keys again");
 }

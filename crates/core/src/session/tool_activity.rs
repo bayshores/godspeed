@@ -8,18 +8,19 @@ use gs_base::text::{self, one_line};
 use gs_json::Json;
 
 use super::approval_card::{CHANGE_TOOLS, own_tool_subject};
+use super::jobs::{JobKind, is_subagent_failure};
 use super::lesson_steps::{LessonCall, lesson_call, with_default_space};
 use super::question_core::QUIZ_TOOL;
 use super::teacher_steps::{
 	INTERNAL_OWN_TOOLS, RoundCall, StepNames, mcp_tool_target, normalize_own_tool, own_tool_input_step, present_to_past, quoted, round_call, step_verb,
 };
-use super::tool_preview::{cap_preview, codex_changes_preview, compact_json_preview, godspeed_input_preview};
-pub use super::tool_preview::format_tool_output;
+use super::tool_preview::{brief_preview, cap_preview, codex_changes_preview, compact_json_preview, format_tool_output, godspeed_input_preview};
 use super::tool_switches::VISUAL_TOOL;
 use crate::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
 use crate::contracts::space::base_name;
 use crate::messages::native_messages::{HOMEWORK_PART_TOOL, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use crate::messages::pending::is_question_tool;
+use crate::messages::role::is_custom;
 use crate::records::agent_actions::LABEL_MAX;
 
 /// Whether a tool call renders as an inline collapsible row in chat or stays hidden because it
@@ -255,6 +256,32 @@ fn hidden_tool_label(tool: &str) -> Option<&'static str> {
 	})
 }
 
+/// How a tool row reads once its call is over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolRowEnd {
+	pub output_preview: Option<String>,
+	pub output_trimmed: bool,
+	pub is_error: bool,
+}
+
+/// How the row of the call `name` ended, from what the call returned. A background job's call
+/// returns at once with a note for the teacher, which the row never shows: `job_end`, the message
+/// that later brings the job's result or says it was stopped, holds the row's text.
+pub fn tool_row_end(name: &str, is_own: bool, output: &Json, is_error: bool, job_end: Option<&Json>) -> ToolRowEnd {
+	// A call that failed started no job, and the agent's own tool of the same name is no godspeed job.
+	if is_own || is_error || JobKind::of(name).is_none() {
+		let (output_preview, output_trimmed) = format_tool_output(output);
+		return ToolRowEnd { output_preview, output_trimmed, is_error };
+	}
+	let Some(message) = job_end else { return ToolRowEnd { output_preview: None, output_trimmed: false, is_error: false } };
+	if is_custom(message, "subagent-abort") {
+		return ToolRowEnd { output_preview: Some(TOOL_STOPPED.to_owned()), output_trimmed: false, is_error: true };
+	}
+	let result = &message["details"]["result"];
+	let (output_preview, output_trimmed) = brief_preview(result);
+	ToolRowEnd { output_preview, output_trimmed, is_error: is_subagent_failure(name, result) }
+}
+
 /// The settled label of a call that failed or was stopped, from the words it showed while it ran.
 /// `output` is the call's preview.
 pub fn failed_label(running: &str, category: ToolCategory, output: Option<&str>) -> String {
@@ -386,6 +413,7 @@ fn lower_first(s: &str) -> String {
 mod tests {
 	use gs_json::json;
 
+	use super::super::jobs::{build_abort_steer, build_subagent_steer};
 	use super::super::tool_preview::PREVIEW_MAX_LINES;
 	use super::*;
 
@@ -508,5 +536,47 @@ mod tests {
 		let (preview, trimmed) = format_tool_output(&Json::Str(big));
 		assert!(trimmed);
 		assert_eq!(preview.unwrap().lines().count(), PREVIEW_MAX_LINES);
+	}
+
+	const DISPATCHED: &str = "Dispatched (job job_1). This call is fire-and-forget: continue your turn.";
+
+	#[test]
+	fn a_job_row_never_shows_the_note_for_the_teacher() {
+		let note = Json::from(DISPATCHED);
+		for tool in ["research", "pdf"] {
+			let end = tool_row_end(tool, false, &note, false, None);
+			assert_eq!((end.output_preview, end.is_error), (None, false), "{tool}");
+		}
+		let refused = tool_row_end("research", false, &Json::from("no question"), true, None);
+		assert_eq!((refused.output_preview.as_deref(), refused.is_error), (Some("no question"), true), "a call that started no job says why");
+		let own = tool_row_end("research", true, &Json::from("Found it"), false, None);
+		assert_eq!(own.output_preview.as_deref(), Some("Found it"), "the agent's own tool of the same name keeps its output");
+	}
+
+	#[test]
+	fn a_job_row_shows_how_the_job_ended() {
+		let note = Json::from(DISPATCHED);
+		let job = |kind: &str| json!({ "id": "job_1", "kind": kind, "toolCallId": "c1" });
+		let ended = |kind: &str, message: Json| {
+			let end = tool_row_end(kind, false, &note, false, Some(&message));
+			(end.output_preview.unwrap_or_default(), end.output_trimmed, end.is_error)
+		};
+		let sources = json!([{ "title": "A", "url": "https://a.example/x" }, { "title": "b.example", "url": "https://b.example/y" }]);
+		let found = json!({ "brief": "Limits are [defined here](https://a.example/x).", "sources": sources });
+		let shown = "Limits are [defined here](https://a.example/x).\n\nSources:\nhttps://b.example/y";
+		assert_eq!(ended("research", build_subagent_steer(&job("research"), &found)), (shown.to_owned(), false, false));
+		let read = json!({ "brief": "It converges [[f_1a2b3c4d5e6f/p. 2/lines.pdf]].", "pagesRead": [2] });
+		assert_eq!(ended("pdf", build_subagent_steer(&job("pdf"), &read)), ("It converges  (lines.pdf, p. 2).".to_owned(), false, false));
+		let failed = json!({ "brief": "Research failed: no network", "sources": [] });
+		assert_eq!(ended("research", build_subagent_steer(&job("research"), &failed)), ("Research failed: no network".to_owned(), false, true));
+		assert_eq!(ended("pdf", build_abort_steer(&job("pdf"))), (TOOL_STOPPED.to_owned(), false, true));
+	}
+
+	#[test]
+	fn a_long_brief_is_cut_and_keeps_its_sources() {
+		let result = json!({ "brief": "word ".repeat(10_000), "sources": [{ "title": "a.example", "url": "https://a.example/x" }] });
+		let (preview, trimmed) = brief_preview(&result);
+		assert!(trimmed);
+		assert!(preview.unwrap().ends_with("\n\nSources:\nhttps://a.example/x"));
 	}
 }

@@ -1,11 +1,11 @@
 {
-	"crates/agent/prompts/practice/00-base.md: Outcome surrendered or dismissed: closing words, then END YOUR TURN: no more tool calls that reply; next problem only on learner's explicit go-ahead (below).": "The one pause kept: after a problem given up or discarded, the learner reads its shown solution first.",
-	"crates/agent/prompts/practice/00-base.md: Concludes like any other: pause law applies, no new problem until explicit go-ahead.": "The one pause kept: after a problem given up or discarded, the learner reads its shown solution first.",
-	"crates/agent/prompts/study/10-study.md: Outcome surrendered or dismissed: closing words, end turn; they read its solution, and the next step waits for go-ahead ([NEXT PROBLEM] message or their own words).": "The one pause kept: after a problem given up or discarded, the learner reads its shown solution first.",
-	"crates/core/src/contracts/chat.rs: The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one).": "The one pause kept: after a problem given up or discarded, the learner reads its shown solution first. This is the conclude result after a give-up.",
+	"crates/agent/prompts/practice/00-base.md: Outcome surrendered or dismissed: closing words, then END YOUR TURN: no more tool calls that reply; next problem only on learner's explicit go-ahead (below).": "The one pause kept: after a problem given up, whose shown solution the learner reads first, or discarded.",
+	"crates/agent/prompts/practice/00-base.md: Concludes like any other: pause law applies, no new problem until explicit go-ahead.": "The one pause kept: after a problem given up, whose shown solution the learner reads first, or discarded.",
+	"crates/agent/prompts/study/10-study.md: Outcome surrendered or dismissed: closing words, end turn; they read a surrendered one's solution, and the next step waits for go-ahead ([NEXT PROBLEM] message or their own words).": "The one pause kept: after a problem given up, whose shown solution the learner reads first, or discarded.",
+	"crates/core/src/contracts/chat.rs: The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one).": "The one pause kept: after a problem given up, whose shown solution the learner reads first, or discarded. This is the conclude result after either.",
 	"crates/core/src/contracts/chat.rs: Never wait for a go-ahead.": "Tells the teacher the opposite: go on in the same reply.",
-	"crates/app/src/derive/lesson.rs: \"Continue\"": "The go-ahead in a plan lesson after a problem given up, once its solution is read.",
-	"crates/app/src/derive/lesson.rs: \"Next problem\"": "The go-ahead in practice after a problem given up, once its solution is read.",
+	"crates/app/src/derive/lesson.rs: \"Continue\"": "The go-ahead in a plan lesson after a problem given up, once its solution is read, or discarded.",
+	"crates/app/src/derive/lesson.rs: \"Next problem\"": "The go-ahead in practice after a problem given up, once its solution is read, or discarded.",
 	"crates/app/src/derive/one_window.rs: \"Continue\"": "The Continue hero on a space's page reopens an unfinished lesson; not a key inside a lesson.",
 	"crates/app/src/kit/onboarding.rs: \"Continue\"": "A first-launch setup step, not a lesson.",
 	"crates/app/src/look/quiet/deadline_detail.rs: \"Continue\"": "Reopens the deadline's unfinished study lesson; not a key inside a lesson."

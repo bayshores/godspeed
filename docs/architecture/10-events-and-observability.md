@@ -29,6 +29,7 @@ List: `EventKind` in `crates/base/src/events.rs`.
 | `record-changed` | `{chatId}` | a lesson record changed without a turn: a problem discard, an answer to a question from earlier, a kept sentence's part dropped or brought back, an answer that leaves a sibling question open, or a finished compaction. The review calls and `drop_kept_part` also emit it during a turn |
 | `agent-action` | action | a new line in activity log (`services::app::agent_actions`, saved in `data/agent-actions.json`) |
 | `rules-changed` | `{saved?}` | a teaching rule was saved, undone or edited (`services::app::agent_rules`). `saved` (`{text, where}`) carries a rule the teacher just saved, and the app shows a notice with Undo |
+| `agent-notes-changed` | `{}` | the teacher remembered or forgot a note about the learner (`services::workspace::tools::memory`). An open Settings page reads its list of notes again |
 | `graph-changed` | `{spaceId}` | a topic grouping was saved, or the learner deleted facts of the space (`services::graph::topics`, `services::graph::graph`). A deletion of many facts sends it once per space. The space's progress reads it |
 | `mocks-changed` | `{spaceId}` | one of a space's mocks changed, or a request for one started or ended (`services::mocks`). A saved mock answer is silent |
 | `files-added` | `{spaceId, files}` | a linked folder scan added files (`services::spaces::folder`). The app marks them as new |

@@ -72,22 +72,24 @@ pub(crate) struct PassState {
 }
 
 /// A block taken from the queue: it is finished with `done`, which marks the lessons as sent, or
-/// puts them back when the run failed.
+/// puts them back when the run failed or a note could not be taken.
 pub struct Taken {
 	app: Arc<App>,
 	space_id: String,
 	built: Built,
+	/// A note was refused because the space was closed or the folder unlinked during the run.
+	missed: Arc<AtomicBool>,
 }
 
 impl Taken {
 	/// The block and the tool that writes it, for the job that carries them.
 	pub fn riding(&self) -> RidingNotes {
-		RidingNotes { block: self.built.text.clone(), tool: notes_tool(&self.app, &self.space_id), topics: self.built.topics.len() }
+		RidingNotes { block: self.built.text.clone(), tool: notes_tool(&self.app, &self.space_id, &self.missed), topics: self.built.topics.len() }
 	}
 
 	pub fn done(self, app: &App, ok: bool) {
 		app.vault.pass.sending.lock().remove(&self.space_id);
-		if ok {
+		if ok && !self.missed.load(Ordering::SeqCst) {
 			mark_sent(app, &self.built);
 		} else {
 			let lessons = self.built.lessons.into_iter().map(|(lesson, _)| lesson).collect();
@@ -115,15 +117,17 @@ fn unsent_answers(app: &App, record: &Json, chat_id: &str) -> Result<AnsweredTop
 	lesson_answered_topics(app, chat_id, record["passes"][chat_id].as_str(), &record["noTopic"][chat_id])
 }
 
+/// Whether notes can be written for the space now: a folder is picked and the space is open.
+fn takes_notes(app: &App, space_id: &str) -> bool {
+	picked_vault(app) && app.stores.spaces.get_space(space_id).is_some_and(|space| !space["closed"].truthy())
+}
+
 /// The lesson's space, when its answers no pass has sent yet earned a note, the lesson has the
 /// vault (it began after one was picked) and the vault is still picked.
 fn earning_space(app: &App, chat_id: &str) -> Result<Option<String>, String> {
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(None) };
 	let Some(space_id) = record["spaceId"].as_str().filter(|s| !s.is_empty()) else { return Ok(None) };
-	if !record["vaultPicked"].truthy() || !picked_vault(app) {
-		return Ok(None);
-	}
-	if app.stores.spaces.get_space(space_id).is_none_or(|s| s["closed"].truthy()) {
+	if !record["vaultPicked"].truthy() || !takes_notes(app, space_id) {
 		return Ok(None);
 	}
 	let unsent = unsent_answers(app, &app.stores.vault_notes.read(), chat_id)?;
@@ -243,10 +247,13 @@ pub async fn take_block(app: &Arc<App>, space_id: &str) -> Option<Taken> {
 	let mut sending = app.vault.pass.sending.lock();
 	let Some(built) = built else {
 		sending.remove(space_id);
+		drop(sending);
+		// A lesson end shows a queued note as being saved, and none is now.
+		notes_changed(app);
 		return None;
 	};
 	sending.insert(space_id.to_owned(), built.topics.iter().cloned().collect());
-	Some(Taken { app: app.clone(), space_id: space_id.to_owned(), built })
+	Some(Taken { app: app.clone(), space_id: space_id.to_owned(), built, missed: Arc::default() })
 }
 
 /// Marks the lessons' answers as sent, but for the ones that have no topic yet: a later pass sends
@@ -268,14 +275,18 @@ fn mark_sent(app: &App, built: &Built) {
 }
 
 /// `write_vault_note` for the space's notes block: its space is fixed, and `asked` never counts,
-/// since no learner started a pass.
-fn notes_tool(app: &Arc<App>, space_id: &str) -> Arc<dyn Tool> {
-	let (call_app, space) = (app.clone(), space_id.to_owned());
+/// since no learner started a pass. `missed` is set once the space takes no notes any more.
+fn notes_tool(app: &Arc<App>, space_id: &str, missed: &Arc<AtomicBool>) -> Arc<dyn Tool> {
+	let (call_app, space, missed) = (app.clone(), space_id.to_owned(), missed.clone());
 	let write: WriteVaultNote = Arc::new(move |args: &Json| {
 		let mut args = args.clone();
 		args.try_set("space_id", space.as_str())?;
 		args.try_set("asked", false)?;
-		write_vault_note(&call_app, &args)
+		let written = write_vault_note(&call_app, &args);
+		if written.is_err() && !takes_notes(&call_app, &space) {
+			missed.store(true, Ordering::SeqCst);
+		}
+		written
 	});
 	Arc::new(write_vault_note_tool(write))
 }

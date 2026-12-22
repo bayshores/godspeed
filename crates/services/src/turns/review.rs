@@ -226,7 +226,7 @@ fn write_review_answer(
 	};
 	record_answer(app, &record, answer);
 	if let Some(space_id) = record["spaceId"].as_str() {
-		crate::vault::reviewed(app, space_id);
+		crate::vault::refresh_keys_again(app, space_id);
 	}
 	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 	Ok(ReviewReply::Done)

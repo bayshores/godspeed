@@ -1,19 +1,22 @@
 //! Finding the words a source mark quotes in its passage or on its page. Matching ignores what a
-//! reader can't see: spacing and line ends, a word split at a line end, ligatures and curly
-//! quotes. Offsets are UTF-16 units, as the window counts them.
+//! reader can't see: spacing and line ends, a word split at a line end, hidden hyphenation points,
+//! how an accent is stored, ligatures and curly quotes. Offsets are UTF-16 units, as the window counts them.
 
-use gs_base::text::{is_hyphen, split_word_break};
+use gs_base::text::{composed, is_hyphen, is_js_space, is_unspaced, len16, letter_length, split_word_break};
 use gs_json::lone::to_utf16;
 
 /// The longest quote, in UTF-16 units.
 const QUOTE_MAX: usize = 80;
+
+/// The fewest characters of a quote in a script that puts no space between words.
+const UNSPACED_MIN: usize = 4;
 
 /// Why a quote is not marked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuoteMiss {
 	/// It holds a bracket, backtick or `$`, which break the mark or open code or math.
 	Unsafe,
-	/// One plain word, or longer than `QUOTE_MAX`.
+	/// One plain word, too few characters of a script without spaces, or longer than `QUOTE_MAX`.
 	Shape,
 	Absent,
 	Twice,
@@ -24,15 +27,11 @@ impl QuoteMiss {
 	pub fn reason(self) -> &'static str {
 		match self {
 			QuoteMiss::Unsafe => "no [ ] backtick or $ in a quote; quote nearby plain words.",
-			QuoteMiss::Shape => "a quote is 2 or more words, or one code expression, at most 80 characters.",
+			QuoteMiss::Shape => "a quote is 2 or more words (4 or more characters in Chinese, Japanese or Thai), or one code expression, at most 80 characters.",
 			QuoteMiss::Absent => "not in that passage. Copy the words exactly.",
 			QuoteMiss::Twice => "found twice in that passage; quote a few more words.",
 		}
 	}
-}
-
-fn is_space(unit: u16) -> bool {
-	matches!(unit, 0x09..=0x0d | 0x20 | 0xa0 | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x3000 | 0xfeff)
 }
 
 /// The character a unit is; half of a character that takes two is no letter, space or mark.
@@ -44,67 +43,76 @@ fn is_word(unit: u16) -> bool {
 	unit == u16::from(b'_') || char_of(unit).is_alphanumeric()
 }
 
-/// What a unit reads as when matching: ligatures spelled out, curly quotes straight.
-fn plain(unit: u16) -> Option<&'static str> {
-	Some(match unit {
-		0xfb00 => "ff",
-		0xfb01 => "fi",
-		0xfb02 => "fl",
-		0xfb03 => "ffi",
-		0xfb04 => "ffl",
-		0xfb05 | 0xfb06 => "st",
-		0x2018..=0x201b | 0x2032 => "'",
-		0x201c..=0x201f | 0x2033 => "\"",
-		_ => return None,
-	})
+/// Whether a word runs on from one unit to the next. In a script without spaces no edge shows, so
+/// a quote may start or end beside any of its characters.
+fn word_runs_on(before: u16, after: u16) -> bool {
+	[before, after].into_iter().all(|unit| is_word(unit) && !is_unspaced(char_of(unit)))
 }
 
-/// The text as it is matched, for each of its units the offset in `text` it came from, and
-/// whether a hyphen was dropped right before it. A run of spaces and line ends is one space, none
-/// at either end; a hyphen that splits a word at a line end is dropped with the line end.
-fn fold_for_match(text: &str) -> (Vec<u16>, Vec<usize>, Vec<bool>) {
-	let units = to_utf16(text);
-	let (mut folded, mut from) = (Vec::with_capacity(units.len()), Vec::with_capacity(units.len()));
-	let mut soft = Vec::with_capacity(units.len());
-	let mut dropped_hyphen = false;
-	let mut i = 0;
-	while i < units.len() {
-		let unit = units[i];
-		if is_space(unit) {
-			let start = i;
-			while i < units.len() && is_space(units[i]) {
-				i += 1;
+/// Whether a line end beside this character hides no space: a script without spaces and its marks.
+fn needs_no_space(c: char) -> bool {
+	is_unspaced(c) || (matches!(c, '\u{3001}'..='\u{303f}' | '\u{ff01}'..='\u{ff64}') && !c.is_alphanumeric())
+}
+
+/// What a letter reads as when matching: accents joined, ligatures spelled out, curly quotes straight.
+fn plain(letter: &str) -> String {
+	let mut out = String::new();
+	for c in composed(letter).chars() {
+		let spelled = match c {
+			'\u{fb00}' => "ff",
+			'\u{fb01}' => "fi",
+			'\u{fb02}' => "fl",
+			'\u{fb03}' => "ffi",
+			'\u{fb04}' => "ffl",
+			'\u{fb05}' | '\u{fb06}' => "st",
+			'\u{2018}'..='\u{201b}' | '\u{2032}' => "'",
+			'\u{201c}'..='\u{201f}' | '\u{2033}' => "\"",
+			_ => {
+				out.push(c);
+				continue;
 			}
-			if !folded.is_empty() && i < units.len() {
-				folded.push(u16::from(b' '));
-				from.push(start);
-				soft.push(false);
-			}
-			continue;
-		}
-		// Every character of the break is one unit, so its length counts units too.
-		if let Some(length) = split_word_break(units[..i].last().map(|&u| char_of(u)), units[i..].iter().map(|&u| char_of(u))) {
-			i += length;
-			dropped_hyphen = true;
-			continue;
-		}
-		match plain(unit) {
-			Some(spelled) => {
-				for u in spelled.encode_utf16() {
-					folded.push(u);
-					from.push(i);
-					soft.push(std::mem::take(&mut dropped_hyphen));
-				}
-			}
-			None => {
-				folded.push(unit);
-				from.push(i);
-				soft.push(std::mem::take(&mut dropped_hyphen));
-			}
-		}
-		i += 1;
+		};
+		out.push_str(spelled);
 	}
-	(folded, from, soft)
+	out
+}
+
+/// The text as it is matched, for each of its units where in `text` the whole letter it came from
+/// starts and ends, and whether a hyphen was dropped right before it. A run of spaces and line ends
+/// is one space, none at either end or between two characters or marks of a script without spaces;
+/// a hyphen that splits a word at a line end is dropped with the line end, and so is every soft hyphen.
+fn fold_for_match(text: &str) -> (Vec<u16>, Vec<(usize, usize)>, Vec<bool>) {
+	let chars: Vec<char> = text.chars().collect();
+	let (mut folded, mut spans) = (Vec::with_capacity(chars.len()), Vec::with_capacity(chars.len()));
+	let mut soft = Vec::with_capacity(chars.len());
+	let mut dropped_hyphen = false;
+	// The last character kept, and where in `text` the next one starts.
+	let (mut before, mut start) = (None, 0);
+	let mut rest = chars.as_slice();
+	while let Some(&first) = rest.first() {
+		let (length, kept) = if is_js_space(first) {
+			let length = rest.iter().take_while(|&&c| is_js_space(c) || c == '\u{ad}').count();
+			let kept = before.zip(rest.get(length)).is_some_and(|(before, &after)| !(needs_no_space(before) && needs_no_space(after)));
+			(length, if kept { " ".to_owned() } else { String::new() })
+		} else if let Some(length) = split_word_break(before, rest.iter().copied()) {
+			dropped_hyphen = true;
+			(length, String::new())
+		} else if first == '\u{ad}' {
+			(1, String::new())
+		} else {
+			let length = letter_length(rest.iter().copied());
+			(length, plain(&rest[..length].iter().collect::<String>()))
+		};
+		let end = start + len16(&rest[..length].iter().collect::<String>());
+		for unit in to_utf16(&kept) {
+			folded.push(unit);
+			spans.push((start, end));
+			soft.push(std::mem::take(&mut dropped_hyphen));
+		}
+		before = kept.chars().next_back().or(before);
+		(rest, start) = (&rest[length..], end);
+	}
+	(folded, spans, soft)
 }
 
 /// Where `needle` ends in `hay` when it matches from `at`. Where the text dropped a line-end
@@ -131,20 +139,21 @@ fn unsafe_quote(quote: &str) -> bool {
 }
 
 /// Where `quote` sits in `text` as UTF-16 offsets `(start, end)`, when it is there exactly once.
-/// A quote that starts or ends with a letter or digit matches only where a word starts or ends.
+/// A quote that starts or ends with a letter or digit matches only where a word starts or ends,
+/// except beside a character of a script without spaces.
 fn find_once(text: &str, quote: &str) -> Result<(usize, usize), QuoteMiss> {
 	if unsafe_quote(quote) {
 		return Err(QuoteMiss::Unsafe);
 	}
 	let (needle, ..) = fold_for_match(quote);
 	let (Some(&first), Some(&last)) = (needle.first(), needle.last()) else { return Err(QuoteMiss::Absent) };
-	let (hay, from, soft) = fold_for_match(text);
-	let bounded = |at: usize, end: usize| (!is_word(first) || at == 0 || !is_word(hay[at - 1])) && (!is_word(last) || hay.get(end).is_none_or(|&u| !is_word(u)));
+	let (hay, spans, soft) = fold_for_match(text);
+	let bounded = |at: usize, end: usize| (at == 0 || !word_runs_on(hay[at - 1], first)) && hay.get(end).is_none_or(|&u| !word_runs_on(last, u));
 	let mut found = (0..hay.len()).filter_map(|at| match_end(&hay, &soft, &needle, at).filter(|&end| end > at && bounded(at, end)).map(|end| (at, end)));
 	match (found.next(), found.next()) {
 		(None, _) => Err(QuoteMiss::Absent),
 		(Some(_), Some(_)) => Err(QuoteMiss::Twice),
-		(Some((at, end)), None) => Ok((from[at], from[end - 1] + 1)),
+		(Some((at, end)), None) => Ok((spans[at].0, spans[end - 1].1)),
 	}
 }
 
@@ -155,11 +164,11 @@ fn places(text: &str, words: &str) -> Vec<((usize, usize), bool)> {
 	if needle.is_empty() {
 		return Vec::new();
 	}
-	let (hay, from, soft) = fold_for_match(text);
+	let (hay, spans, soft) = fold_for_match(text);
 	let units = to_utf16(text);
-	let starts_line = |at: usize| units[..from[at]].iter().rev().find(|&&u| !is_space(u) || u == 0x0a).is_none_or(|&u| u == 0x0a);
+	let starts_line = |at: usize| units[..spans[at].0].iter().rev().find(|&&u| !is_js_space(char_of(u)) || u == 0x0a).is_none_or(|&u| u == 0x0a);
 	let ends = |at: usize| match_end(&hay, &soft, &needle, at).filter(|&end| end > at);
-	(0..hay.len()).filter_map(|at| ends(at).map(|end| ((from[at], from[end - 1] + 1), starts_line(at)))).collect()
+	(0..hay.len()).filter_map(|at| ends(at).map(|end| ((spans[at].0, spans[end - 1].1), starts_line(at)))).collect()
 }
 
 /// Where the first words of something printed may sit in a page's `text`, as UTF-16 offsets: the
@@ -183,14 +192,16 @@ pub fn find_end(text: &str, words: &str, after: usize) -> Option<(usize, usize)>
 }
 
 /// `find_once` for a quote the agent wrote, which must also be 2 or more words, or one code
-/// expression (a word holding something other than letters and digits), at most `QUOTE_MAX` long.
+/// expression (a word holding something other than letters and digits), or `UNSPACED_MIN` characters
+/// of a script without spaces, at most `QUOTE_MAX` long.
 pub fn check_quote(passage: &str, quote: &str) -> Result<(usize, usize), QuoteMiss> {
 	if unsafe_quote(quote) {
 		return Err(QuoteMiss::Unsafe);
 	}
 	let words: Vec<&str> = quote.split_whitespace().collect();
 	let expression = words.len() == 1 && words[0].chars().any(|c| !c.is_alphanumeric());
-	if to_utf16(quote).len() > QUOTE_MAX || !(words.len() >= 2 || expression) {
+	let unspaced = composed(quote).chars().filter(|&c| is_unspaced(c)).count();
+	if len16(quote) > QUOTE_MAX || !(words.len() >= 2 || expression || unspaced >= UNSPACED_MIN) {
 		return Err(QuoteMiss::Shape);
 	}
 	find_once(passage, quote)
@@ -214,6 +225,8 @@ mod tests {
 		assert_eq!(folded("Figure 3-\nA"), "Figure 3- A");
 		assert_eq!(folded("well-\nKnown"), "well- Known");
 		assert_eq!(folded("e\u{fb03}cient \u{201c}fit\u{201d} isn\u{2019}t"), "efficient \"fit\" isn't");
+		assert_eq!(folded("algo\u{ad}rithm \u{ad} regu\u{ad}\nlarization"), "algorithm regularization");
+		assert_eq!(folded("合外\n力 F 与 质量"), "合外力 F 与质量", "no space inside Chinese, one beside a Latin word");
 	}
 
 	#[test]
@@ -283,6 +296,45 @@ mod tests {
 		// A quote that starts or ends with a mark other than a letter or digit may sit against a word.
 		assert_eq!(find_once("q = p->next;", "->next"), Ok((5, 11)));
 		assert_eq!(find_once("call f(x) now", "f("), Ok((5, 7)));
+	}
+
+	#[test]
+	fn an_accent_matches_however_it_is_stored() {
+		assert_eq!(find_once("le cafe\u{301} noir est", "caf\u{e9} noir"), Ok((3, 13)));
+		assert_eq!(find_once("le caf\u{e9} noir est", "cafe\u{301} noir"), Ok((3, 12)));
+		assert_eq!(find_once("un cafe\u{301}!", "un caf\u{e9}"), Ok((0, 8)), "the end takes in the last accent");
+		assert_eq!(find_once("un cafe\u{301}!", "un cafe"), Err(QuoteMiss::Absent), "another word");
+		assert_eq!(find_once("le cafe\u{301}-\nterie ouvre", "caf\u{e9}terie ouvre"), Ok((3, 21)), "split at a line end");
+		let vietnamese = "Tru\u{31b}\u{1a1}\u{300}ng ho\u{323}c mo\u{31b}\u{301}i";
+		assert_eq!(find_once(vietnamese, "h\u{1ecd}c m\u{1edb}i"), Ok((9, 19)));
+		// Two Korean syllables kept as their parts, then a word that runs on past the quote.
+		let korean = "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af} 책이";
+		assert_eq!(find_once(korean, "한글 책이"), Ok((0, 9)));
+		assert_eq!(find_once(korean, "한글 책"), Err(QuoteMiss::Absent));
+	}
+
+	#[test]
+	fn a_hidden_hyphenation_point_is_not_part_of_a_word() {
+		assert_eq!(check_quote("the algo\u{ad}rithm design", "algorithm design"), Ok((4, 21)));
+		assert_eq!(check_quote("the algorithm design", "algo\u{ad}rithm design"), Ok((4, 20)));
+	}
+
+	#[test]
+	fn a_phrase_in_a_script_without_spaces_is_found_inside_its_sentence() {
+		assert_eq!(check_quote("物体的加速度与合外力成正比。", "加速度与合外力成正比"), Ok((3, 13)));
+		assert_eq!(check_quote("物体的加速度与合外\n力成正比。", "加速度与合外力成正比"), Ok((3, 14)), "over a line end");
+		assert_eq!(check_quote("物体受合外，\n力成正比。", "合外，力成正比"), Ok((3, 11)), "after a mark at a line end");
+		assert_eq!(check_quote("これは運動の第二法則である。", "運動の第二法則"), Ok((3, 10)));
+		assert_eq!(check_quote("แรงเท่ากับมวลคูณความเร่ง", "มวลคูณ"), Ok((10, 16)));
+		assert_eq!(check_quote("物体的加速度", "力"), Err(QuoteMiss::Shape));
+		assert_eq!(check_quote("物体的加速度", "加速度"), Err(QuoteMiss::Shape));
+		// A digit or a Latin word still ends where it ends.
+		assert_eq!(find_once("学习第12章", "学习第1"), Err(QuoteMiss::Absent));
+		assert_eq!(find_once("用degree 12表示", "degree 1"), Err(QuoteMiss::Absent));
+		assert_eq!(find_once("用degree 12表示", "degree 12"), Ok((1, 10)));
+		let page = "1. 求加速\n度的大小。\n2. 求力。";
+		assert_eq!(find_starts(page, "1. 求加速度的大小"), [(0, 11)]);
+		assert_eq!(find_end(page, "2. 求力", 11), Some((13, 18)));
 	}
 
 	#[test]

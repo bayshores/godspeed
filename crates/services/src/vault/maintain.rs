@@ -118,7 +118,8 @@ fn take_over_kept(app: &App) -> Result<bool, String> {
 		// A check that was cut off left the note recorded with `keep` still in it.
 		let recorded = is_handed_over_at(&before, &path);
 		if !recorded {
-			if before["path"].as_str().is_some() {
+			// A note the learner deleted keeps its path, and theirs may take its place.
+			if before["path"].as_str().is_some() && state_of(&before) != Some(NoteState::Removed) {
 				continue;
 			}
 			// A note that cannot be changed is refused before it is recorded.
@@ -144,6 +145,7 @@ fn take_over_kept(app: &App) -> Result<bool, String> {
 			continue;
 		}
 		let _ = reread(app, &path);
+		refresh_keys_again(app, space_id);
 		changed = true;
 	}
 	Ok(changed)
@@ -184,7 +186,7 @@ fn write_waiting(app: &App) -> Result<bool, String> {
 
 /// Once a day per space, the notes it has are written again with no new words, so their
 /// `confidence`, `next_review` and `test` follow the record. A note whose file is gone is left
-/// for `follow_files`. A review the learner answered asks for it again the same day.
+/// for `follow_files`. `refresh_keys_again` asks for it again the same day.
 fn refresh_keys(app: &App) -> Result<bool, String> {
 	let Some(vault) = super::setup::setting(app)?.path else { return Ok(false) };
 	let vault = Path::new(&vault);
@@ -215,8 +217,9 @@ fn refresh_keys(app: &App) -> Result<bool, String> {
 	Ok(wrote)
 }
 
-/// A review was answered: the space's notes get their keys again at the next check.
-pub fn reviewed(app: &App, space_id: &str) {
+/// The space's notes get their keys again at the next refresh, also when today's ran: a review was
+/// answered, or the learner handed over a note, which has none yet.
+pub fn refresh_keys_again(app: &App, space_id: &str) {
 	let cleared = app.stores.vault_notes.update(|rec| {
 		if let Some(days) = rec.get_mut("keyUpdates").and_then(Json::as_obj_mut) {
 			days.remove(space_id);
@@ -224,7 +227,7 @@ pub fn reviewed(app: &App, space_id: &str) {
 		Ok(())
 	});
 	if let Err(why) = cleared {
-		log("review not marked", &why);
+		log("keys not asked for again", &why);
 	}
 }
 
@@ -244,6 +247,35 @@ mod tests {
 		assert!(fx.read("Notes/Something else.md").contains("godspeed: keep"), "left for the teacher");
 		let record = fx.app.stores.vault_notes.read();
 		assert_eq!((record["notes"]["t1"]["state"].as_str(), record["notes"]["t1"]["path"].as_str()), (Some("kept"), Some("Notes/Binary search.md")));
+	}
+
+	#[test]
+	fn a_keep_note_gets_every_key_at_the_check_that_takes_it_over() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		minute_check(&fx.app);
+		assert!(fx.app.stores.vault_notes.read()["keyUpdates"][fx.space_id.as_str()].as_str().is_some(), "today's refresh ran");
+		fx.write("Mine/Binary search.md", "---\ngodspeed: keep\n---\nMy own words.\n");
+		minute_check(&fx.app);
+		let text = fx.read("Mine/Binary search.md");
+		assert!(text.contains("godspeed: t1") && text.contains("confidence:") && text.ends_with("---\nMy own words.\n"), "{text}");
+	}
+
+	#[test]
+	fn a_keep_note_takes_the_place_of_a_note_the_learner_deleted() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let note = || fx.app.stores.vault_notes.read()["notes"]["t1"].clone();
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve it.", "mistakes": [{ "id": "m1", "kind": "Off by one", "text": "Counted n steps." }] }))).unwrap();
+		std::fs::remove_file(fx.vault.join("CSE 21/Binary search.md")).unwrap();
+		minute_check(&fx.app);
+		assert_eq!(note()["state"].as_str(), Some("removed"));
+		fx.write("Mine/Binary search.md", "---\ngodspeed: keep\n---\nMy own words.\n");
+		minute_check(&fx.app);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Teacher words." }))).unwrap();
+		let text = fx.read("Mine/Binary search.md");
+		assert!(text.contains("godspeed: t1") && text.ends_with("---\nMy own words.\n"), "{text}");
+		assert_eq!((note()["state"].as_str(), note()["path"].as_str()), (Some("kept"), Some("Mine/Binary search.md")));
+		assert!(note()["mistakeIds"].is_null(), "the mistakes of the deleted note are not in this one");
+		assert!(!fx.vault.join("CSE 21/Binary search.md").exists());
 	}
 
 	#[cfg(unix)]

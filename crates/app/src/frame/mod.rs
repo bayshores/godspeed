@@ -359,7 +359,7 @@ impl Frame {
 			corner: CornerState::default(),
 			first_run: FirstRunState::default(),
 			activity_live: ActivityLive::default(),
-			follow: FollowEngine::default(),
+			follow: FollowEngine::new(cx),
 			lesson_start: LessonStartState::default(),
 			_reopen: Task::ready(()),
 			_add_space: Task::ready(()),
@@ -614,6 +614,7 @@ pub(crate) fn act(frame: &Entity<Frame>, window: &Window, change: fn(&mut Frame,
 impl Render for Frame {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		crate::kit::glass::new_frame();
+		crate::kit::lesson::figure_image::new_draw(cx);
 		self.note_keys(window, cx);
 		let teacher = self.feed.read(cx).data().teacher_name();
 		if let Some(onboarding) = self.onboarding_drawn(&teacher, window, cx) {

@@ -5,10 +5,14 @@ use gs_base::text;
 use gs_json::{Json, stringify_pretty};
 
 use super::teacher_steps::StepNames;
+use crate::messages::citations::cites_in_words;
 
 /// Max lines and UTF-8 bytes kept in a pre-formatted unfolded preview.
 pub(super) const PREVIEW_MAX_LINES: usize = 22;
 const PREVIEW_MAX_BYTES: usize = 2048;
+/// The same for a background job's brief: its row is the only place the learner can read it.
+const BRIEF_MAX_LINES: usize = 200;
+const BRIEF_MAX_BYTES: usize = 16 * 1024;
 
 pub(super) fn godspeed_input_preview(tool: &str, args: &Json, names: &dyn StepNames) -> Option<String> {
 	match tool {
@@ -78,7 +82,7 @@ pub(super) fn compact_json_preview(value: &Json) -> Option<String> {
 }
 
 /// Formats a tool result's output once on a background thread, returning `(preview, trimmed)`.
-pub fn format_tool_output(value: &Json) -> (Option<String>, bool) {
+pub(super) fn format_tool_output(value: &Json) -> (Option<String>, bool) {
 	if value.is_null() {
 		return (None, false);
 	}
@@ -115,18 +119,40 @@ pub fn format_tool_output(value: &Json) -> (Option<String>, bool) {
 	(Some(capped), trimmed)
 }
 
-/// Caps text to `PREVIEW_MAX_LINES` lines and `PREVIEW_MAX_BYTES` UTF-8 bytes without splitting chars.
+/// The brief a background job ended with and whether it was cut. The sources that the text left
+/// does not name follow it, so a cut never takes them.
+pub(super) fn brief_preview(result: &Json) -> (Option<String>, bool) {
+	let brief = cites_in_words(result["brief"].str_or_empty());
+	let brief = brief.trim();
+	if brief.is_empty() {
+		return (None, false);
+	}
+	let (mut preview, trimmed) = cap_text(brief, BRIEF_MAX_LINES, BRIEF_MAX_BYTES);
+	let unnamed: Vec<&str> = result["sources"].items().iter().filter_map(|source| source["url"].as_str()).filter(|url| !preview.contains(url)).collect();
+	if !unnamed.is_empty() {
+		preview.push_str("\n\nSources:\n");
+		preview.push_str(&unnamed.join("\n"));
+	}
+	(Some(preview), trimmed)
+}
+
+/// Caps text to the size of an unfolded preview.
 pub(super) fn cap_preview(text: &str) -> (String, bool) {
+	cap_text(text, PREVIEW_MAX_LINES, PREVIEW_MAX_BYTES)
+}
+
+/// Caps text to `max_lines` lines and `max_bytes` UTF-8 bytes without splitting chars.
+fn cap_text(text: &str, max_lines: usize, max_bytes: usize) -> (String, bool) {
 	let mut out = String::new();
 	let mut trimmed = false;
 	for (idx, line) in text.lines().enumerate() {
-		if idx >= PREVIEW_MAX_LINES {
+		if idx >= max_lines {
 			trimmed = true;
 			break;
 		}
 		let needed = line.len() + usize::from(!out.is_empty());
-		if out.len() + needed > PREVIEW_MAX_BYTES {
-			let remain = PREVIEW_MAX_BYTES.saturating_sub(out.len() + usize::from(!out.is_empty()));
+		if out.len() + needed > max_bytes {
+			let remain = max_bytes.saturating_sub(out.len() + usize::from(!out.is_empty()));
 			if remain > 0 {
 				if !out.is_empty() {
 					out.push('\n');

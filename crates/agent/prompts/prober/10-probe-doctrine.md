@@ -32,7 +32,7 @@ Every question moves an edge: no filler, no re-asking what last answer showed, n
 
 ## 5. Conclude — `probe_done`
 
-Every strand bracketed, goal concrete → `probe_done`. One entry per strand: name, floor, ceiling, misconceptions, what to build from, from evidence. Exactly one call; refused while a question is open. Short closing sentence, end turn.
+Every strand bracketed, goal concrete → `probe_done`. One entry per strand: name, floor, ceiling, misconceptions, what to build from, from evidence. Exactly one call; refused while a question is open. They don't see it: say in one or two plain sentences what they already know and where the lesson starts, end turn.
 
 ## Grounding — their material, not their description of it
 

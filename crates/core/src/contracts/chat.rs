@@ -106,10 +106,17 @@ macro_rules! go_on {
 	};
 }
 
-/// After a problem they gave up or discarded: they read its solution first.
+/// How the teacher rests after a problem given up or discarded.
+macro_rules! wait_for_go_ahead {
+	() => {
+		"END YOUR TURN \u{2014} no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
+	};
+}
+
+/// After a problem they gave up: they read its solution first.
 macro_rules! wait_after_give_up {
 	() => {
-		"They gave this one up, so they read its solution first: say your closing words if useful, then END YOUR TURN — no further tool calls. The next problem waits for their go-ahead (a *Next problem* message, or their own words asking for the next one). Until then, answer their questions about this one."
+		concat!("They gave this one up, so they read its solution first: say your closing words if useful, then ", wait_for_go_ahead!())
 	};
 }
 
@@ -117,11 +124,29 @@ const CONCLUDE_ACK_TEXT: &str = concat!(seen_in_window!(), go_on!());
 const GIVEN_UP_ACK_TEXT: &str = concat!(seen_in_window!(), wait_after_give_up!());
 const FOLDER_CONCLUDE_ACK_TEXT: &str = concat!(seen_in_folder!(), go_on!());
 const FOLDER_GIVEN_UP_ACK_TEXT: &str = concat!(seen_in_folder!(), wait_after_give_up!());
+/// A discarded problem's, in every kind of lesson: the learner sees no card for it, in the window
+/// or in the terminal.
+const DISCARDED_ACK_TEXT: &str = concat!(
+	"Problem discarded. The learner dropped it: only a line saying so stands in the chat, with no verdict and no solution, so never point them to one. ",
+	wait_for_go_ahead!(),
+	" Where they have a problem list, a pick from it is their go-ahead too."
+);
+
+/// The homework conclude's result: its problems carry no solution, so its card shows the verdict
+/// alone.
+pub const HOMEWORK_CONCLUDE_ACK_TEXT: &str = concat!(
+	"Problem concluded. The learner sees your verdict on a card under their answer. Homework has no model solution, so none shows anywhere; never mention one. ",
+	go_on!()
+);
 
 /// The conclude's result text for its `outcome` (as the call names it), in a folder chat or not.
+/// Homework's own conclude answers with `HOMEWORK_CONCLUDE_ACK_TEXT` instead.
 pub fn conclude_ack_text(outcome: &Json, in_folder: bool) -> &'static str {
-	let gave_up = outcome.as_str().and_then(Outcome::parse).is_some_and(Outcome::gave_up);
-	match (gave_up, in_folder) {
+	let outcome = outcome.as_str().and_then(Outcome::parse);
+	if outcome == Some(Outcome::Dismissed) {
+		return DISCARDED_ACK_TEXT;
+	}
+	match (outcome.is_some_and(Outcome::gave_up), in_folder) {
 		(false, false) => CONCLUDE_ACK_TEXT,
 		(true, false) => GIVEN_UP_ACK_TEXT,
 		(false, true) => FOLDER_CONCLUDE_ACK_TEXT,
@@ -178,6 +203,16 @@ mod tests {
 		assert_eq!(ChatKind::Chat.name(), "study");
 		assert_eq!(ChatKind::Practice.name(), "practice");
 		assert_eq!(ChatKind::Homework.name(), "homework");
+	}
+
+	#[test]
+	fn a_discarded_problem_promises_no_verdict_and_no_solution() {
+		let discarded = conclude_ack_text(&json!("dismissed"), false);
+		assert_eq!(conclude_ack_text(&json!("dismissed"), true), discarded, "the terminal prints no solution either");
+		assert!(!discarded.contains("Show solution") && !discarded.contains("solution first") && !discarded.contains("sees your verdict"), "{discarded}");
+		assert!(discarded.contains("no verdict and no solution") && discarded.contains("END YOUR TURN"), "{discarded}");
+		let given_up = conclude_ack_text(&json!("surrendered"), false);
+		assert!(given_up.contains("Show solution") && given_up.contains("they read its solution first"), "{given_up}");
 	}
 
 	#[test]

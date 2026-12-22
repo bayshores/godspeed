@@ -124,7 +124,7 @@ pub(crate) fn answer_was(right: &[(usize, &str)]) -> Option<String> {
 pub(crate) const LAST_TOPIC: &str = "That was the last topic.";
 
 /// The go-ahead key's words in Your turn, or None. The lesson waits only after a problem the
-/// learner gave up or discarded, while they read its solution: a running plan continues, and
+/// learner gave up, while they read its solution, or discarded: a running plan continues, and
 /// practice asks for the next problem. A lesson with a problem list has none, since its rows
 /// open the next problem, and neither has a plain chat or an open problem.
 pub(crate) fn go_ahead(kind: ChatKind, plan_running: bool, problem_list: bool, (after_give_up, problem_open): (bool, bool)) -> Option<&'static str> {
