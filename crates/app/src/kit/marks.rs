@@ -93,11 +93,11 @@ pub(crate) fn check_box(id: ElementId, checked: bool, (on, off, mark): (Hsla, Hs
 	check_box
 }
 
-/// A check box on the bar's surfaces, a dialog's or a pop-up's: the bar's ink with a check once
+/// A check box on the bar's surfaces, a dialog's or a pop-up's: the bar's ink with a dark check once
 /// checked, else an empty box in `empty_box_ring`.
 pub(crate) fn bar_check_box(id: ElementId, checked: bool, window: &mut Window, cx: &mut App) -> Div {
 	let tokens = &cx.look().tokens;
-	let (on, mark, ring) = (tokens.bar.ink, tokens.bar.fill, empty_box_ring(tokens));
+	let (on, mark, ring) = (tokens.bar.ink, tokens.text.on_space, empty_box_ring(tokens));
 	check_box(id, checked, (on, transparent_black(), mark), Some(ring), window, cx)
 }
 

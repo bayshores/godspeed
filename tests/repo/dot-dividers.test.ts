@@ -11,6 +11,9 @@
  * such string divides with an en-dash (–) beside a space or between two `{...}` placeholders; one
  * between numbers or alone is not a divider. The other crates' strings are the teacher's prompts and
  * tool text, which the learner does not read.
+ *
+ * No such string holds a curly apostrophe (’) between two letters, or ends in three dots after a word
+ * where the rest write the one sign "…", so one card never shows both kinds.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -24,6 +27,7 @@ const DOTS = "·•∙⋅・‧⸱･◦";
 const DIVIDES = new RegExp(`(^|\\s)[${DOTS}]|[${DOTS}](\\s|$)|\\}[${DOTS}]\\{`);
 const EM_DASH = "—";
 const EN_DASH_DIVIDES = /\s–(\s|$)|(^|\s)–\s|\}–\{/;
+const OTHER_KIND = /\p{L}’\p{L}|[\p{L}}]\.\.\.$/u;
 const APP = "crates/app/";
 
 /** Whether a string or char token's value divides with a dot: a char that is a dot, or a dot beside a space or at the edge. */
@@ -52,6 +56,13 @@ function dashLines(text: string, code = readAppCode(text).code): number[] {
 	return rustTokens(text, code)
 		.filter((token) => /^(?:b|r#*|br#*)?["']/.test(token.text))
 		.filter((token) => stringValue(token.text).includes(EM_DASH) || EN_DASH_DIVIDES.test(stringValue(token.text)))
+		.map((token) => text.slice(0, token.at).split("\n").length);
+}
+
+/** The lines of `text`, in the code the app builds, whose strings hold a curly apostrophe or end a word in three dots. */
+function otherKindLines(text: string, code = readAppCode(text).code): number[] {
+	return rustTokens(text, code)
+		.filter((token) => /^(?:b|r#*|br#*)?"/.test(token.text) && OTHER_KIND.test(stringValue(token.text)))
 		.map((token) => text.slice(0, token.at).split("\n").length);
 }
 
@@ -91,6 +102,16 @@ describe("dot dividers", () => {
 		assert.deepEqual([...shown, ...said], [], `Use a comma, a period or two sentences, not an em-dash:\n${[...shown, ...said].join("\n")}`);
 		const source = ['let a = "Saved — open it";', 'let b = "\\u{2014}";', "// a — b", 'let c = "a - b";', 'let d = "Midterm – 3 days";', 'let e = format!("{a}–{b}");', 'let f = "pages 3–5";', 'let g = "–";', 'let h = "{name} –";'];
 		assert.deepEqual(dashLines(source.join("\n")), [1, 2, 5, 6, 9]);
+	});
+
+	it("write one kind of apostrophe and one kind of ellipsis in the gpui app", () => {
+		const shown = appSources()
+			.filter(({ file }) => file.startsWith(APP))
+			.flatMap(({ file, text, code }) => otherKindLines(text, code).map((line) => `${file}:${line}`));
+		const said = changelogHolding(JSON.parse(readFileSync(path.join(root, CHANGELOG), "utf-8")), OTHER_KIND);
+		assert.deepEqual([...shown, ...said], [], `Write a straight apostrophe (') and the one sign "…":\n${[...shown, ...said].join("\n")}`);
+		const source = ['let a = "You’re all set.";', 'let b = "You\'re all set.";', "// you’re", 'let c = text.replace(\'’\', "\'");', 'let d = "Saving...";', 'let e = format!("Opening {name}...");', 'let f = "tvly-...";', 'let g = "Saving…";'];
+		assert.deepEqual(otherKindLines(source.join("\n")), [1, 5, 6]);
 	});
 
 	it("are found however they are written, and not in a comment, a test or a dot between two words", () => {

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, SharedString, point, px, size};
 use gs_base::clock;
 use gs_base::time::DAY_MS;
 use gs_core::mocks::mock::MockState;
@@ -15,6 +15,7 @@ use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::spaces::today_note::local_day;
 use gs_json::json;
 
+use super::pixels::{contrast_span, max_channel_diff, pixels_in, sample_pixel};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, rules, settle, tab_order, ticked, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -706,6 +707,112 @@ fn whats_on_it_keeps_its_edges() {
 	assert!((facts.right() - pick.right()).abs() <= px(0.5), "the facts end at {:?} and Pick files at {:?}", facts.right(), pick.right());
 	assert!((day.left() - head.left()).abs() <= px(0.5), "the day begins at {:?} and its heading at {:?}", day.left(), head.left());
 	assert_eq!(toggle.as_deref(), Some("Show 1 left out"));
+}
+
+/// The room the key `ctl:<page>:<thing>` keeps beside its words, both sides together.
+fn room_beside_words(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &str, thing: &str) -> Pixels {
+	let words = ElementId::Name(format!("txt:{page}:{thing}").into());
+	cx.update_window(window, |_, window, _| window.find(ctl(page, thing)).bounds().size.width - window.find(words).bounds().size.width).unwrap()
+}
+
+/// Every key of "What's on it" keeps the same room beside its words, a lone "Add" as much as
+/// "Pick files".
+#[test]
+fn the_keys_of_whats_on_it_keep_the_same_room_beside_their_words() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	prepare_deadline_detail(&mut cx, window, &frame);
+	let on_page = format!("ctl:{DETAIL_PAGE}:");
+	let mut things: Vec<String> = cx
+		.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.into_iter()
+				.filter_map(|el| match el.path().last() {
+					Some(ElementId::Name(name)) => name.strip_prefix(&on_page).filter(|thing| thing.starts_with("add-day-") || thing.starts_with("leave-day-")).map(str::to_owned),
+					_ => None,
+				})
+				.collect()
+		})
+		.unwrap();
+	assert!(things.len() >= 2, "no day that is not on it is drawn");
+	things.extend(["covers-ask".to_owned(), "left-out-toggle".to_owned()]);
+	let pick = room_beside_words(&mut cx, window, DETAIL_PAGE, "covers-pick");
+	for thing in things {
+		let room = room_beside_words(&mut cx, window, DETAIL_PAGE, &thing);
+		assert!((room - pick).abs() <= px(0.5), "{thing} keeps {room:?} beside its words and Pick files {pick:?}");
+	}
+}
+
+/// The − and + of a mock's questions and minutes are square, as every key with one sign is.
+#[test]
+fn the_mock_boxs_step_keys_are_square() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	prepare_deadline_detail(&mut cx, window, &frame);
+	cx.update(|cx| {
+		frame.read(cx).deadline_detail().clone().update(cx, |page, cx| {
+			page.open_mock_box(cx);
+			page.set_mock_limited(true, cx);
+		});
+	});
+	settle(&mut cx, window);
+	for thing in ["mock-q-less", "mock-q-more", "mock-min-less", "mock-min-more"] {
+		let key = cx.update_window(window, |_, window, _| window.find(ctl(DETAIL_PAGE, thing)).bounds().size).unwrap();
+		assert!((key.width - key.height).abs() <= px(0.5), "{thing} is {:?} by {:?}", key.width, key.height);
+	}
+}
+
+/// How far into `field` its first letter begins.
+fn first_letter(picture: &headless::Picture, field: Bounds<Pixels>) -> Pixels {
+	let glass = sample_pixel(picture, field.left() + px(5.), field.center().y);
+	let mut at = px(5.);
+	while at < field.size.width {
+		let column = Bounds::new(point(field.left() + at, field.center().y - px(8.)), size(px(1.), px(16.)));
+		if pixels_in(picture, column).into_iter().any(|pixel| max_channel_diff(pixel, glass) >= 50) {
+			return at;
+		}
+		at += px(0.5);
+	}
+	field.size.width
+}
+
+/// The Edit dialog's parts share one left line and one ink: the date's words begin as far in as the
+/// name's, a set time reads as strongly as the date, the Done box stands under the fields' labels,
+/// and Clear time is a key like Remove deadline.
+#[test]
+fn the_edit_dialogs_fields_line_up_and_read_alike() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	prepare_deadline_detail(&mut cx, window, &frame);
+	super::reach::click_in_sight(&mut cx, window, ctl("head", "edit-deadline"));
+	settle(&mut cx, window);
+	let picture = headless::capture(&mut cx, window);
+	let bounds = |cx: &mut HeadlessAppContext, id: ElementId| cx.update_window(window, |_, window, _| window.find(id).bounds()).unwrap();
+	let part = |cx: &mut HeadlessAppContext, thing: &str| bounds(cx, ctl("deadline-dialog", thing));
+
+	let (name, date, time) = (part(&mut cx, "name"), part(&mut cx, "date"), part(&mut cx, "time"));
+	let (name_in, date_in) = (first_letter(&picture, name), first_letter(&picture, date));
+	assert!((name_in - date_in).abs() <= px(3.), "the name begins {name_in:?} into its field and the date {date_in:?}");
+
+	let strength = |field: Bounds<Pixels>| {
+		let words = Bounds::new(point(field.left() + px(6.), field.center().y - px(10.)), size(px(50.), px(20.)));
+		contrast_span(&picture, words).expect("the field is drawn").0
+	};
+	let (date_ink, time_ink) = (strength(date), strength(time));
+	assert!(time_ink >= date_ink * 0.85, "a set time reads at {time_ink:.2} and the date at {date_ink:.2}");
+
+	let label = bounds(&mut cx, ElementId::Name("txt:deadline-dialog:lbl-name".into()));
+	let done = part(&mut cx, "done");
+	assert!((done.left() + px(8.) - label.left()).abs() <= px(0.5), "the Done box stands at {:?} and the labels at {:?}", done.left() + px(8.), label.left());
+	// The fields scroll in a box that cuts off its sides, so it leaves room for a key's light there.
+	let scroller = bounds(&mut cx, reg("scroll:deadline-dialog"));
+	assert!(scroller.left() <= done.left() - px(3.5), "the Done key's light is cut off at {:?}", scroller.left());
+	let (remove, save) = (part(&mut cx, "remove"), part(&mut cx, "save"));
+	assert!((name.left() - remove.left()).abs() <= px(0.5) && (name.right() - save.right()).abs() <= px(0.5), "the fields run from {:?} to {:?} and the foot from {:?} to {:?}", name.left(), name.right(), remove.left(), save.right());
+
+	let (clear, removes) = (room_beside_words(&mut cx, window, "deadline-dialog", "clear-time"), room_beside_words(&mut cx, window, "deadline-dialog", "remove"));
+	assert!((clear - removes).abs() <= px(0.5), "Clear time keeps {clear:?} beside its words and Remove deadline {removes:?}");
 }
 
 /// A deadline whose every file was left out still shows them behind their key, each with "Add

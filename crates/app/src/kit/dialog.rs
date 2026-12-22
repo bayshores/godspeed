@@ -174,11 +174,7 @@ pub(crate) struct Card {
 	pub(crate) has_cancel: bool,
 }
 
-/// A rimless tile key in the bar's ink, for dialogs and pop-up cards.
-pub(crate) fn quiet_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	quiet_key_in(page, thing, words, cx.look().tokens.bar.ink, cx)
-}
-
+/// A key of words alone in `ink`, for the way on of a foot's question that throws away typed text.
 fn quiet_key_in(page: &str, thing: &str, words: impl Into<SharedString>, ink: Hsla, cx: &App) -> Key {
 	let words: SharedString = words.into();
 	Key::new(ctl(page, thing), KeyKind::Bar).aria_label(words.clone()).h(cx.look().tokens.size.key).px(px(12.)).child(Words::new(words, Role::Key, ink).named(page, thing))

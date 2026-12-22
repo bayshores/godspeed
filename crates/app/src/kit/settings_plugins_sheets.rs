@@ -48,7 +48,7 @@ pub(super) fn draw_remove_confirm(page: &Entity<SettingsPluginsPage>, plugin: &I
 			cx.notify();
 		});
 	});
-	let mut rm = keys::danger(PAGE, "remove-confirm", if busy == Some(plugin.id.as_str()) { "Removing..." } else { "Remove" }, cx);
+	let mut rm = keys::danger(PAGE, "remove-confirm", if busy == Some(plugin.id.as_str()) { "Removing…" } else { "Remove" }, cx);
 	if busy.is_some() {
 		rm = rm.disabled(true);
 	} else {
@@ -130,7 +130,7 @@ fn draw_catalog(page: &Entity<SettingsPluginsPage>, addable: &[&ListedPluginReco
 			let p = page.clone();
 			let id = entry.id.clone();
 			let adding = installing == Some(entry.id.as_str());
-			let mut add_btn = keys::plain(PAGE, &format!("catalog-add-{i}"), if adding { "Adding..." } else { "Add" }, cx);
+			let mut add_btn = keys::plain(PAGE, &format!("catalog-add-{i}"), if adding { "Adding…" } else { "Add" }, cx);
 			if installing.is_some() {
 				add_btn = add_btn.disabled(true);
 			} else {
@@ -173,7 +173,7 @@ pub(super) fn draw_add_sheet(
 ) -> AnyElement {
 	let catalog_body = match listed {
 		Read::Ready(listed) => draw_catalog(page, &addable_plugins(listed, installed), teacher, installing, cx),
-		Read::Waiting { .. } => Words::new("Loading plugins...", Role::Ui, cx.look().tokens.text.three).named(PAGE, "catalog-loading").into_any_element(),
+		Read::Waiting { .. } => Words::new("Loading plugins…", Role::Ui, cx.look().tokens.text.three).named(PAGE, "catalog-loading").into_any_element(),
 		Read::Failed(_) => {
 			let retry_page = page.clone();
 			error_line(PAGE, "catalog-error", "Couldn't load the plugin list.", move |_, cx| retry_page.update(cx, SettingsPluginsPage::reload_listed), window, cx)
@@ -182,7 +182,7 @@ pub(super) fn draw_add_sheet(
 	let tokens = &cx.look().tokens;
 
 	let folder_page = page.clone();
-	let mut choose_btn = keys::plain(PAGE, "folder-choose", if installing == Some("folder") { "Adding..." } else { "Choose" }, cx);
+	let mut choose_btn = keys::plain(PAGE, "folder-choose", if installing == Some("folder") { "Adding…" } else { "Choose" }, cx);
 	if installing.is_some() {
 		choose_btn = choose_btn.disabled(true);
 	} else {

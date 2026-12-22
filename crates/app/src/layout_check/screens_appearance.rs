@@ -14,6 +14,7 @@ use super::screens_settings::{prepare_settings, sample_settings};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, max_channel_diff, open_in, resize, rules, sample_pixel, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
+use crate::kit::glass::take_painted;
 use crate::kit::settings::PAGE;
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
@@ -124,6 +125,23 @@ fn the_plain_color_tile_shows_a_color_before_one_is_picked() {
 			assert!(max_channel_diff(here, beside) <= 4, "a mark is drawn {x}, {y} from the middle of the plain color's picture: {here:?} beside {beside:?}");
 		}
 	}
+}
+
+/// With no picture chosen, the well that holds the picture tile's plus has the corner of the other
+/// tiles' pictures.
+#[test]
+fn the_empty_picture_tile_has_the_corner_of_the_other_tiles() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now), Place::Settings);
+	prepare_settings(&mut cx, window, &frame);
+	take_painted();
+	show(&mut cx, window, &frame, &Background::Fog(FOG_COLOR_START), false);
+	let painted = take_painted();
+	let tile = cx.update_window(window, |_, window, _| window.find(ctl(PAGE, "bg-picture")).bounds()).unwrap();
+	// The picture part is 56 high, inside a tile of at least 96.
+	let well = painted.iter().find(|(bounds, _)| tile.contains(&bounds.center()) && (bounds.size.height - px(56.)).abs() < px(0.5));
+	let (_, well) = well.expect("the empty picture tile draws its well");
+	assert_eq!(well.radius, cx.update(|cx| cx.look().tokens.radius.mark_key), "the well's corner is not the pictures' corner");
 }
 
 /// Appearance every 20 points from 720 to 1500 wide and 600 high, with the plain color's strips

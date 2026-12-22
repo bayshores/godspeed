@@ -8,12 +8,13 @@ use std::time::Duration;
 
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, Stateful, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, ScrollHandle, Stateful, TestSupportExt as _, Window, div, px};
 
 use super::place::POPUP_EDGE;
 use super::{PopupPhase, Way, blend, least};
 use crate::kit::pixel;
 use crate::kit::reg;
+use crate::kit::scroll_edges::under_panel_fades;
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
 use crate::motion::{Travel, to};
@@ -45,7 +46,7 @@ impl Size {
 /// background. Hanging, it fades in and out in place at its bar, as a floating one does; floating,
 /// it is held to the room on its side of its key and scrolls inside (`capped`).
 pub(crate) fn surface(name: &str, look: Surface, phase: PopupPhase, hang: bool, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	let body = if hang { body } else { capped(name, &look, &phase, body, cx) };
+	let body = if hang { body } else { capped(name, &look, &phase, body, window, cx) };
 	let fade = hang.then(|| {
 		let enter = cx.look().moves.pop.enter;
 		hang_share(&phase, enter, window, cx)
@@ -97,12 +98,15 @@ pub(crate) fn sheet_surface(name: &str, look: Surface, phase: PopupPhase, body: 
 }
 
 /// A floating pop-up's body, no taller than the room on its side of the key or its own `most`, so
-/// it never covers its key or a bar: past that it scrolls. It keeps its head and two rows (`least`)
+/// it never covers its key or a bar: past that it scrolls, and its rows fade at the edge that cuts
+/// them, so a list held short shows that it goes on. It keeps its head and two rows (`least`)
 /// whatever the room, and `placed` turns it to the other side when even those do not fit.
-fn capped(name: &str, look: &Surface, phase: &PopupPhase, body: AnyElement, cx: &App) -> AnyElement {
+fn capped(name: &str, look: &Surface, phase: &PopupPhase, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let room = phase.room.map(|room| room - look.size.down * 2.);
 	let Some(most) = look.most.into_iter().chain(room).reduce(Pixels::min) else { return body };
-	div().id(reg(&format!("scroll:{name}"))).w_full().max_h(most.max(least(cx))).overflow_y_scroll().child(body).test_support().into_any_element()
+	let scroll = window.use_keyed_state(ElementId::Name(format!("popup-scroll:{name}").into()), cx, |_, _| ScrollHandle::new()).read(cx).clone();
+	let scroller = div().id(reg(&format!("scroll:{name}"))).w_full().max_h(most.max(least(cx))).overflow_y_scroll().track_scroll(&scroll).child(body).test_support();
+	under_panel_fades(scroller, &scroll).into_any_element()
 }
 
 /// How far a hanging pop-up has come in, from 0 to 1: it opens on `enter` and leaves on

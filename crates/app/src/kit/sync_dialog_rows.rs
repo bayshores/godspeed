@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role as A11yRole, SharedString, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Pixels, Role as A11yRole, SharedString, Toggled, Window, div, px};
 use gs_core::spaces::linked_folder::folder_source;
 use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncStatus, SyncFileItem, SyncItemKind};
 
@@ -21,6 +21,9 @@ use crate::motion::{self, Travel};
 
 /// Right-aligned width for waiting-file size labels so status text shares one vertical column.
 const SIZE_COL_W: f32 = 136.;
+
+/// How far a space's checkbox key reaches past its card's edge, so the mark inside stands on it.
+const CHECKBOX_PULL: f32 = 12.;
 
 pub(super) fn space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	match space.mode {
@@ -42,7 +45,7 @@ fn space_checkbox(space: &SpaceSyncStatus, all_checked: bool, disabled: bool, fr
 		.aria_label(format!("All files in {}", space.space_name))
 		.aria_toggled(if all_checked { Toggled::True } else { Toggled::False })
 		.size(cx.look().tokens.size.key)
-		.ml(px(-12.))
+		.ml(px(-CHECKBOX_PULL))
 		.flex_none()
 		.justify_center()
 		.disabled(disabled)
@@ -51,6 +54,13 @@ fn space_checkbox(space: &SpaceSyncStatus, all_checked: bool, disabled: bool, fr
 		key = key.on_click(move |_, _, cx| frame.update(cx, |f, cx| f.sync_toggle_space(&space_id, &ids, !all_checked, cx)));
 	}
 	key.into_any_element()
+}
+
+/// How far a card's second line goes in, so it starts under the space's name: past the name's
+/// square and, where the space lists files, the checkbox key before it.
+fn name_inset(space: &SpaceSyncStatus, cx: &App) -> Pixels {
+	let square = px(10. + 8.);
+	if space.items.is_empty() { square } else { cx.look().tokens.size.key - px(CHECKBOX_PULL) + px(8.) + square }
 }
 
 fn space_card_shell(cx: &App) -> Div {
@@ -130,9 +140,7 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 	});
 
 	let head_row = h_flex().w_full().items_center().justify_between().gap(px(10.)).child(head_left).children(count_el);
-	// Align subtitle directly with the space name text (18 px after square, or 48 px after checkbox + square).
-	let sub_pl = if space.items.is_empty() { px(18.) } else { px(48.) };
-	let sub_row = div().pl(sub_pl).child(Words::new(mode_text, Role::Ui, mode_color).named(PAGE, &format!("mode-{}", space.space_id)).wraps());
+	let sub_row = div().pl(name_inset(space, cx)).child(Words::new(mode_text, Role::Ui, mode_color).named(PAGE, &format!("mode-{}", space.space_id)).wraps());
 	let has_size_col = space.items.iter().any(|i| i.kind == SyncItemKind::WaitingApproval && !i.size_label.is_empty());
 	let file_rows: Vec<AnyElement> = space.items.iter().map(|item| file_row(&space.space_id, item, has_size_col, view, window, cx)).collect();
 	let files_list = (!file_rows.is_empty()).then(|| v_flex().mx(px(-8.)).pt(px(4.)).gap(px(2.)).children(file_rows));
@@ -238,12 +246,11 @@ fn manual_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 	right = right.child(add_btn);
 
 	let head_row = h_flex().w_full().flex_wrap().items_center().justify_between().gap_x(px(12.)).gap_y(px(8.)).child(head_left).child(right);
-	let sub_pl = if space.items.is_empty() { px(18.) } else { px(48.) };
 	let tone_mv = cx.look().moves.hover.enter;
 	let sub_color = window.with_element_namespace(ElementId::Name(format!("sync-sub:{}", space.space_id).into()), |window| {
 		motion::to("tone", mode_color, tone_mv, Travel::Tone, window, cx)
 	});
-	let sub_row = div().pl(sub_pl).child(Words::new(mode_text, Role::Ui, sub_color).named(PAGE, &format!("mode-{}", space.space_id)).wraps());
+	let sub_row = div().pl(name_inset(space, cx)).child(Words::new(mode_text, Role::Ui, sub_color).named(PAGE, &format!("mode-{}", space.space_id)).wraps());
 	let has_size_col = space.items.iter().any(|i| i.kind == SyncItemKind::WaitingApproval && !i.size_label.is_empty());
 	let file_rows: Vec<AnyElement> = space.items.iter().map(|item| file_row(&space.space_id, item, has_size_col, view, window, cx)).collect();
 	let files_list = (!file_rows.is_empty()).then(|| v_flex().mx(px(-8.)).pt(px(4.)).gap(px(2.)).children(file_rows));

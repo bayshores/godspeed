@@ -407,13 +407,29 @@ pub(super) fn tab_reaches_every_control_of_settings_once_in_order() {
 	walks(720., views::with_data, Place::Settings, |_, _, _| {});
 }
 
-/// How many pixels in the inset ring band along the key's top edge are the ring's tone.
-fn ring_pixels(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &ElementId, name: &str) -> usize {
+/// How many pixels are the ring's tone in the ring's band along the key's top edge: inside the key
+/// for an `inset` ring, outside it for the ring most keys have.
+fn ring_pixels(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &ElementId, inset: bool, name: &str) -> usize {
 	let (bounds, ring) = cx.update_window(window, |_, window, cx| (window.find(key.clone()).bounds(), cx.look().tokens.ring)).unwrap();
-	let band = Bounds::from_corners(gpui_kit::point(bounds.left() + px(6.), bounds.top()), gpui_kit::point(bounds.right() - px(6.), bounds.top() + ring.width));
+	let top = if inset { bounds.top() } else { bounds.top() - ring.outside };
+	let band = Bounds::from_corners(gpui_kit::point(bounds.left() + px(6.), top), gpui_kit::point(bounds.right() - px(6.), top + ring.width));
 	let picture = headless::picture(cx, window, name);
 	let total = (f32::from(band.size.width) * f32::from(band.size.height) * picture.scale * picture.scale) as usize;
 	total - headless::differing(&picture, band, headless::pixel_of(ring.color), 40)
+}
+
+/// Presses Tab from the top of the page until the control `name` has the keys, and lets its ring
+/// come in.
+fn tab_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit::Entity<Frame>, name: &str) {
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
+	for _ in 0..40 {
+		if focused(cx, window).as_deref() == Some(name) {
+			break;
+		}
+		press(cx, window, "tab");
+	}
+	assert_eq!(focused(cx, window).as_deref(), Some(name), "Tab did not reach {name}");
+	settle(cx, window);
 }
 
 #[test]
@@ -423,15 +439,29 @@ pub(super) fn the_ring_shows_after_tab_and_not_after_a_click() {
 	let (key, name) = (ctl("nav", "space-spc_prob"), "ctl:nav:space-spc_prob");
 	click_and_settle(&mut cx, window, key.clone());
 	assert_ne!(focused(&mut cx, window).as_deref(), Some(name), "a click gave the key the keys");
-	assert_eq!(ring_pixels(&mut cx, window, &key, "ring-after-click"), 0, "the ring shows after a click");
-	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
-	for _ in 0..20 {
-		if focused(&mut cx, window).as_deref() == Some(name) {
-			break;
-		}
-		press(&mut cx, window, "tab");
-	}
-	assert_eq!(focused(&mut cx, window).as_deref(), Some(name), "Tab did not reach the space's tab");
+	assert_eq!(ring_pixels(&mut cx, window, &key, true, "ring-after-click"), 0, "the ring shows after a click");
+	tab_to(&mut cx, window, &frame, name);
+	assert!(ring_pixels(&mut cx, window, &key, true, "ring-after-tab") > 0, "no ring after Tab");
+}
+
+/// The room of a word in the top bar cuts it only while the word comes, goes or grows: at rest the
+/// ring round it, which lies outside the key, shows along its side and not only at its corners.
+#[test]
+fn the_ring_round_a_word_of_the_bar_is_not_cut_by_its_room() {
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	assert!(ring_pixels(&mut cx, window, &key, "ring-after-tab") > 0, "no ring after Tab");
+	let key = ctl("head", "space-graph");
+	assert_eq!(ring_pixels(&mut cx, window, &key, false, "bar-word-ring-before-tab"), 0, "the ring shows before Tab");
+	tab_to(&mut cx, window, &frame, "ctl:head:space-graph");
+	assert!(ring_pixels(&mut cx, window, &key, false, "bar-word-ring-after-tab") > 0, "the word's room cuts the ring round it");
+}
+
+#[test]
+fn the_ring_round_a_key_of_the_graphs_foot_is_not_cut_by_its_room() {
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Graph });
+	settle(&mut cx, window);
+	let key = ctl("graph", "all-spaces");
+	assert_eq!(ring_pixels(&mut cx, window, &key, false, "graph-foot-ring-before-tab"), 0, "the ring shows before Tab");
+	tab_to(&mut cx, window, &frame, "ctl:graph:all-spaces");
+	assert!(ring_pixels(&mut cx, window, &key, false, "graph-foot-ring-after-tab") > 0, "the key's room cuts the ring round it");
 }

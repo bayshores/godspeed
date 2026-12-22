@@ -168,7 +168,7 @@ fn raise(kind: &str, frame: &Entity<Frame>, cx: &mut HeadlessAppContext) {
 	cx.update(|cx| {
 		frame.update(cx, |frame, cx| match kind {
 			"update" => frame.set_update_snapshot_fixture(Some(UpdateSnapshot { status: UpdateStatus::Downloaded, version: Some("0.6.87".to_owned()), percent: None, revision: 1 }), cx),
-			"old-setup" => frame.set_old_setup_fixture(true, false, "~/godspeed", cx),
+			"old-setup" => frame.set_old_setup_fixture(true, false, cx),
 			"check" => frame.push_space_check(
 				SpaceCheckCard { run: "chk_1".into(), space_id: CSE21.into(), lines: vec!["Added Homework 8".into(), "Moved the Final review to Friday".into()], said: Some("Read the new syllabus.".into()) },
 				cx,
@@ -300,4 +300,21 @@ fn zoomed_opened_corner_cards_keep_single_row_keys_and_wrapped_scope() {
 		breaches.extend(rules::no_text_cut_off(&rules::within(found, "reg:corner-card")).into_iter().map(|breach| format!("{what} at 150% zoom: {breach}")));
 	}
 	assert!(breaches.is_empty(), "a zoomed corner card overflowed:\n{}", breaches.join("\n"));
+}
+
+/// A space check's offer names its weight beside its title, level with the title's first line.
+#[test]
+fn a_check_offers_weight_stands_level_with_its_title() {
+	let data = nothing_coming_up(NAMES[0].0, NAMES[0].1, false);
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| data, space(CSE21));
+	raise("offer", &frame, &mut cx);
+	settle(&mut cx, window);
+	let (title, weight, line) = cx
+		.update_window(window, |_, window, cx| {
+			let words = |thing: &str| window.find(ElementId::Name(format!("txt:space-notice:{thing}").into())).bounds();
+			(words("title"), words("weight"), cx.look().tokens.type_.section.line)
+		})
+		.unwrap();
+	let off = f32::from(weight.center().y - (title.top() + line / 2.));
+	assert!(off.abs() <= 1., "the offer's weight stands {off} points off the title's first line");
 }

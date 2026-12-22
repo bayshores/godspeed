@@ -12,7 +12,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Bounds, Context, ElementId, Entity, HeadlessAppContext, IntoElement, Pixels, Render, ScrollHandle, SharedString, Window, div, point, px, size};
 use image::Rgba;
 
-use super::pixels::{max_channel_diff, pixels_in};
+use super::pixels::{drawn_middle, max_channel_diff, pixels_in};
+use super::screens_one_window_p2::apply_zoom;
 use super::{frames_asked_at_rest, settle, step_frame};
 use crate::derive::plan_window::PlanCardSize;
 use crate::headless::{self, Picture};
@@ -20,6 +21,7 @@ use crate::kit::one_window::right_plan::{RightPlanData, RightPlanStep};
 use crate::kit::one_window::right_plan_resize::OnPlanSize;
 use crate::kit::one_window::right_switcher::{RightWorkspaceModel, right_workspace_column};
 use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
 use crate::records::lesson::KeptItem;
 use crate::view_state::RightTab;
 
@@ -187,6 +189,22 @@ fn a_done_step_that_goes_back_to_its_answer_is_as_tall_as_one_that_does_not() {
 	let pressed = bounds_of(&mut cx, window, ctl("lesson", "plan-0-jump")).expect("the row that can be pressed").size.height;
 	let plain = cell(&mut cx, window, 1).size.height;
 	assert!((pressed - plain).abs() < px(0.5), "a row that can be pressed is {pressed:?} tall and a plain one {plain:?}");
+}
+
+/// A step's mark stands at the middle of its name's first line, however large the words are.
+#[test]
+fn a_steps_mark_stands_on_its_names_line_at_every_text_size() {
+	for text_size in [1., 1.25] {
+		let (mut cx, window, _) = open_probe(1, true);
+		apply_zoom(&mut cx, window, text_size);
+		let row = cell(&mut cx, window, 1);
+		let line = cx.update(|cx| cx.look().tokens.type_.ui.line);
+		let picture = headless::picture(&mut cx, window, &format!("plan-mark-line-{text_size}"));
+		let beside_line = Bounds { origin: row.origin + point(px(8.), px(6.)), size: size(px(16.), line) };
+		let dot = drawn_middle(&picture, beside_line).expect("the current step's dot");
+		let middle = f32::from(beside_line.center().y);
+		assert!((dot - middle).abs() < 1., "the dot's middle is at {dot} and its line's at {middle}, with words {text_size} times as large");
+	}
 }
 
 #[test]

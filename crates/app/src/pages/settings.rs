@@ -107,7 +107,7 @@ impl SettingsPage {
 			})
 			.unwrap_or_else(|| Task::ready(()));
 		let vault_path_input = cx.new(|cx| InputState::new(window, cx).placeholder("/Users/you/Notes"));
-		let font_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search fonts..."));
+		let font_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search fonts…"));
 		let sub_font = cx.subscribe_in(&font_search_input, window, |this, input, event, _, cx| {
 			if matches!(event, InputEvent::Change) {
 				this.font_query = input.read(cx).value().to_string();

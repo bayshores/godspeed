@@ -214,7 +214,36 @@ fn the_font_list_opens_under_its_key() {
 		.unwrap();
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 	assert!((f32::from(list.top() - key.bottom()) - 4.).abs() < 0.5, "the list is not 4 pt under its key: {list:?} {key:?}");
+	assert!((list.left() - key.left()).abs() < px(0.5) && (list.right() - key.right()).abs() < px(0.5), "the list's sides are not its key's: {list:?} {key:?}");
 	headless::save_picture(&mut cx, window, "settings-font-list-1500");
+
+	// Larger text grows the list's words, and the list still ends where its key does.
+	press_escape(&mut cx, window);
+	reach::click_in_sight(&mut cx, window, ctl(PAGE, "size-4"));
+	settle(&mut cx, window);
+	reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-trigger"));
+	settle(&mut cx, window);
+	let (key, list) = cx.update_window(window, |_, window, _| (window.find(ctl(PAGE, "font-trigger")).bounds(), window.find(reg("settings:font-menu")).bounds())).unwrap();
+	assert!(list.right() - key.right() < px(0.5), "larger text puts the list past its key: {list:?} {key:?}");
+}
+
+/// The font list marks the reading font in use with the check alone: the default's word shows only
+/// while another font is in use, so no row has two things after its name.
+#[test]
+fn the_font_list_marks_the_default_when_it_is_the_pick() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(1400.)), |_| views::with_data(clock::now_ms()), Place::Settings);
+	prepare_settings(&mut cx, window, &frame);
+	cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "nav-appearance"), cx)).unwrap();
+	settle(&mut cx, window);
+	let says_default = |cx: &mut HeadlessAppContext| {
+		reach::click_in_sight(cx, window, ctl(PAGE, "font-trigger"));
+		settle(cx, window);
+		cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:settings:font-def-tag".into())).is_some()).unwrap()
+	};
+	assert!(!says_default(&mut cx), "the default is in use, and its row says default instead of showing the check");
+	reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-opt-4"));
+	settle(&mut cx, window);
+	assert!(says_default(&mut cx), "another font is in use, and the default's row does not say which one it is");
 }
 
 /// A view lights one key, the one that finishes what the learner is doing (`keys::main`, found by

@@ -429,6 +429,9 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		assert!(cx.update_window(window, |_, window, cx| popup::open(crate::kit::lesson::more::LESSON_STATS_POPUP, window, cx)).unwrap());
 		settle(&mut cx, window);
 		check_overlay(&mut cx, window, "reg:card:lesson-stats", &format!("Lesson stats at {width}"));
+		// The card's own anchor draws nothing, so rule 14 does not see the More key it stands beside.
+		let (card, more) = cx.update_window(window, |_, window, _| (window.find(reg("card:lesson-stats")).bounds(), window.find(ctl("head", "more")).bounds())).unwrap();
+		assert!(card.top() >= more.bottom() - px(0.5), "Lesson stats starts at {:?}, over the More key that ends at {:?} at {width}", card.top(), more.bottom());
 
 		// 2. Ask first dialog (Delete space) at 4 widths.
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });

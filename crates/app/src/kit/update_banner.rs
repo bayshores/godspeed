@@ -32,7 +32,7 @@ pub(crate) fn update_status_text(snap: &UpdateSnapshot) -> Option<String> {
 			Some(v) => format!("Version {v} is ready. It will install when you quit the app."),
 			None => "An update is ready. It will install when you quit the app.".to_owned(),
 		}),
-		UpdateStatus::Error => Some("Couldn’t check for updates. Try again later.".to_owned()),
+		UpdateStatus::Error => Some("Couldn't check for updates. Try again later.".to_owned()),
 		UpdateStatus::Disabled => Some("Updates are not available in this build.".to_owned()),
 		UpdateStatus::MustMove => Some("Move godspeed to your Applications folder to get updates.".to_owned()),
 	}
@@ -152,7 +152,7 @@ mod tests {
 		);
 		assert_eq!(
 			update_status_text(&snap(UpdateStatus::Error, None, None)).as_deref(),
-			Some("Couldn’t check for updates. Try again later.")
+			Some("Couldn't check for updates. Try again later.")
 		);
 		assert_eq!(
 			update_status_text(&snap(UpdateStatus::Disabled, None, None)).as_deref(),

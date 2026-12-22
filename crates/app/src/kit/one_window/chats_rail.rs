@@ -20,6 +20,7 @@ use crate::kit::writing_row::OnPress;
 use crate::kit::changing::{Named, changing_box, changing_unless_same, crossing, newest};
 use crate::kit::{ROW_GAP, ctl, glass, reg};
 use crate::look::ActiveLook as _;
+use crate::look::tokens::Tokens;
 use crate::motion::fill::sliding_pick;
 use crate::motion::glide::comes_and_goes;
 use crate::motion::held;
@@ -199,6 +200,12 @@ pub(super) fn head_plus(thing: &str, tip: &'static str, cx: &App) -> Key {
 /// Above and below the key in a list's head, so the heads of two lists side by side are one height.
 pub(crate) const HEAD_ROOM: f32 = 4.;
 
+/// How high a list's head is: its key and the room above and below it. A head with no key is as
+/// high.
+pub(super) fn head_height(tokens: &Tokens) -> f32 {
+	f32::from(tokens.size.key) + 2. * HEAD_ROOM
+}
+
 /// The gap between the Find field and its clear key.
 const FIND_GAP: f32 = 8.;
 
@@ -260,7 +267,7 @@ fn chat_row(page: &str, row: &LeftChatRow, active: bool, rest_ink: Hsla, spot: H
 	let chat_id = row.id.clone();
 	let open = on_open.clone();
 	let title_ink = if active { tokens.text.one } else { rest_ink };
-	let title = Words::new(row.title.clone(), Role::Ui, title_ink).named(page, &format!("chat-{}", row.id)).cut().publish_cut();
+	let title = Words::new(row.title.clone(), Role::Ui, title_ink).named(page, &format!("chat-{}", row.id)).fades().publish_cut();
 	let title = if active { title.medium() } else { title };
 	let steps = (row.steps_total > 0).then(|| {
 		Words::new(format!("{} of {}", row.steps_done, row.steps_total), Role::Count, spot).named(page, &format!("chat-steps-{}", row.id))

@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use gpui_kit::base::{FocusableExt as _, HourCycle, TimeField, TimeFieldSegment, TimeFieldSegmentState, TimeFieldState, TimePrecision};
+use gpui_kit::component::Size;
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, Focusable as _, FontFeatures, SharedString, Window, div, px};
@@ -83,12 +84,13 @@ pub(crate) fn date_field(
 	let tokens = &cx.look().tokens;
 	let (side, height) = (tokens.field.side, tokens.field.height);
 	// The calendar hangs from the picker's own box, so that box is as large as the visible field.
+	// The picker always pads its words itself, so the box adds only the rest of the field's side.
 	let picker = DatePicker::new(state)
 		.flex()
 		.flex_col()
 		.justify_center()
 		.h(height)
-		.px(side)
+		.px(side - Size::Medium.input_px())
 		.appearance(false)
 		.focus_ring(false)
 		.placeholder(placeholder)
@@ -104,10 +106,9 @@ pub(crate) fn date_field(
 pub(crate) fn time_field(page: &str, thing: &str, state: &Entity<TimeFieldState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let focused = state.read(cx).focus_handle(cx).is_focused(window);
 	let tokens = &cx.look().tokens;
-	let (selected_bg, text_one, text_two, text_three, ui_font, body_size, body_line) = (
+	let (selected_bg, text_one, text_three, ui_font, body_size, body_line) = (
 		tokens.surface.selected,
 		tokens.text.one,
-		tokens.text.two,
 		tokens.text.three,
 		tokens.fonts.ui,
 		tokens.type_.body.size,
@@ -123,8 +124,7 @@ pub(crate) fn time_field(page: &str, thing: &str, state: &Entity<TimeFieldState>
 		.line_height(body_line)
 		.text_color(text_three)
 		.render_segment(move |segment: TimeFieldSegment, seg: TimeFieldSegmentState, _, _| {
-			let fg = if seg.is_selected() { text_one } else { text_two };
-			let seg_el = segment.px(px(3.)).py(px(1.)).rounded(px(4.)).text_color(fg);
+			let seg_el = segment.px(px(3.)).py(px(1.)).rounded(px(4.)).text_color(text_one);
 			let seg_el = if seg.is_selected() { seg_el.bg(selected_bg) } else { seg_el };
 			seg_el.into_any_element()
 		});

@@ -92,6 +92,16 @@ pub(super) fn middle_tone(pixels: Vec<Rgba<u8>>) -> Option<Rgba<u8>> {
 	Some(keyed.select_nth_unstable_by(middle, |a, b| a.0.total_cmp(&b.0)).1.1)
 }
 
+/// How far down the window the middle of what is drawn in `area` is, from the first row that differs
+/// from the area's own top left corner to the last, or `None` for an empty area.
+pub(super) fn drawn_middle(picture: &Picture, area: Bounds<Pixels>) -> Option<f32> {
+	let region = PixelRegion::of(picture, area)?;
+	let ground = Rgba(*region.rows().next()?.first()?);
+	let drawn: Vec<usize> = region.rows().enumerate().filter(|(_, row)| row.iter().any(|pixel| max_channel_diff(Rgba(*pixel), ground) > 40)).map(|(at, _)| at).collect();
+	let middle = (drawn.first()? + drawn.last()? + 1) as f32 / 2.;
+	Some((region.y0 as f32 + middle) / picture.scale)
+}
+
 /// Finds the median ground pixel and the strongest contrast against it inside `bounds` in one pass
 /// over the image bytes. Because WCAG contrast is strictly monotonic in luminance on each side of
 /// the ground, only the darkest and brightest pixels need to be compared against it.

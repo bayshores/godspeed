@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui_kit::{App, Bounds, Font, Hsla, PathBuilder, Pixels, Point, TextAlign, Window, fill, point, px, size};
+use gpui_kit::{App, Bounds, ContentMask, Font, Hsla, PathBuilder, Pixels, Point, TextAlign, Window, fill, point, px, size};
 
 use super::labels::{LabelCache, paint_cluster_names, paint_fact_tag};
 use super::reveal::ConstellationReveal;
@@ -62,8 +62,27 @@ pub(super) struct PaintState {
 const DIMMED: f32 = 0.35;
 /// A link between two topics at rest in Graph mode, as a share of the faintest words' color.
 const REST_LINK_ALPHA: f32 = 0.32;
+/// How much shows of a topic Find did not match.
+const UNFOUND: f32 = 0.16;
+
+/// How much of the topic `topic_id` shows while Find holds `matches`: all of it when it matches or
+/// is `picked`.
+fn find_fade(matches: Option<&FindMatches>, picked: Option<&str>, topic_id: &str) -> f32 {
+	let off = matches.is_some_and(|matches| picked != Some(topic_id) && !matches.topics.contains(topic_id));
+	if off { UNFOUND } else { 1. }
+}
+
+/// How much of the line between the topics `from` and `to` shows while Find holds `matches`: as much
+/// as the fainter of the two.
+fn line_find_fade(matches: Option<&FindMatches>, picked: Option<&str>, (from, to): (&str, &str)) -> f32 {
+	find_fade(matches, picked, from).min(find_fade(matches, picked, to))
+}
 
 impl PaintState {
+	fn line_find_fade(&self, line: &EdgeSeg) -> f32 {
+		line_find_fade(self.matches.as_ref(), self.selected_topic.as_deref(), (&line.from, &line.to))
+	}
+
 	/// How far the lit lines have come in: with the dim when the pointer lit them, whole for a pick.
 	fn lit_share(&self) -> f32 {
 		if self.dim_lead.is_some() { self.dim } else { 1. }
@@ -78,12 +97,6 @@ pub(super) fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, windo
 	let tokens = &cx.look().tokens;
 	let active_star = ensure_contrast(tokens.active_spot, &[tokens.page()], 3.05, tokens.page());
 
-	if !st.near {
-		paint_topic_edges(st, origin, active_star, window, cx);
-	} else {
-		paint_figure_edges(st, origin, window, cx);
-	}
-
 	let active_fact = st.hovered_fact.as_deref().or(st.selected_fact.as_deref());
 	let active_path: Option<(HashSet<String>, HashSet<String>)> = if st.near {
 		active_fact.and_then(|fid| {
@@ -96,11 +109,20 @@ pub(super) fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, windo
 	};
 
 	let inks = MoonInks::new(cx);
-	window.paint_layer(|window| {
-		for k in &st.scene.sky.clusters {
-			let ctx = StarCtx { active_fact, active_path: active_path.as_ref(), bounds, inks: &inks, active_star };
-			paint_cluster_stars(st, k, ctx, window, cx);
+	// The foot's words and see-through keys lie on the page itself, so the marks end where it starts.
+	let over_foot = Bounds::new(origin, size(bounds.size.width, px(st.scene.frame.base_room.y1)));
+	window.with_content_mask(Some(ContentMask { bounds: over_foot }), |window| {
+		if !st.near {
+			paint_topic_edges(st, origin, active_star, window, cx);
+		} else {
+			paint_figure_edges(st, origin, window, cx);
 		}
+		window.paint_layer(|window| {
+			for k in &st.scene.sky.clusters {
+				let ctx = StarCtx { active_fact, active_path: active_path.as_ref(), bounds: over_foot, inks: &inks, active_star };
+				paint_cluster_stars(st, k, ctx, window, cx);
+			}
+		});
 	});
 
 	paint_cluster_names(st, bounds, window, cx);
@@ -125,11 +147,9 @@ pub(super) fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, windo
 }
 
 pub(super) fn cluster_alpha(st: &PaintState, k: &Cluster) -> f32 {
-	if let Some(matches) = &st.matches {
-		let is_picked = st.selected_topic.as_deref() == Some(k.topic_id.as_str());
-		if !is_picked && !matches.topics.contains(&k.topic_id) {
-			return 0.16;
-		}
+	let found = find_fade(st.matches.as_ref(), st.selected_topic.as_deref(), &k.topic_id);
+	if found < 1. {
+		return found;
 	}
 	let rest = if k.muted { 0.72 } else { 1.0 };
 	if let Some(lead) = st.dim_lead.as_deref()
@@ -149,7 +169,7 @@ fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, active_star: Hsla, 
 	for seg in &st.scene.rest_edges {
 		let progress = st.reveal.edge_progress(&seg.from, &seg.to);
 		if progress > 0.005 {
-			stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.1), rest_color.opacity(st.shown(&seg.from)), window);
+			stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.1), rest_color.opacity(st.shown(&seg.from) * st.line_find_fade(seg)), window);
 		}
 	}
 	if !st.active_lesson_edges.is_empty() {
@@ -157,7 +177,7 @@ fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, active_star: Hsla, 
 		for seg in st.active_lesson_edges.iter() {
 			let progress = st.reveal.edge_progress(&seg.from, &seg.to);
 			if progress > 0.005 {
-				stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.3), active_color, window);
+				stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.3), active_color.opacity(st.line_find_fade(seg)), window);
 			}
 		}
 	}
@@ -183,7 +203,7 @@ fn paint_figure_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Windo
 	let active_fact = st.hovered_fact.as_deref().or(st.selected_fact.as_deref());
 	let overall = st.graph_share;
 	for (tid, lines) in &st.scene.figures.lines {
-		let shown = st.shown(tid) * overall;
+		let shown = st.shown(tid) * overall * find_fade(st.matches.as_ref(), st.selected_topic.as_deref(), tid);
 		if shown <= 0.005 {
 			continue;
 		}
@@ -415,5 +435,19 @@ fn paint_arrow(tip: Point<Pixels>, ux: f32, uy: f32, size_px: f32, color: Hsla, 
 	path.close();
 	if let Ok(built) = path.build() {
 		window.paint_path(built, color);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_line_shows_under_find_as_much_as_the_fainter_topic_at_its_ends() {
+		let found = FindMatches { topics: HashSet::from(["bayes".to_owned(), "basics".to_owned()]), facts: HashSet::new() };
+		assert_eq!(line_find_fade(None, None, ("bayes", "limits")), 1., "with Find shut every line shows");
+		assert_eq!(line_find_fade(Some(&found), None, ("bayes", "basics")), 1.);
+		assert_eq!(line_find_fade(Some(&found), None, ("bayes", "limits")), UNFOUND);
+		assert_eq!(line_find_fade(Some(&found), Some("limits"), ("bayes", "limits")), 1., "the picked topic shows as a found one does");
 	}
 }

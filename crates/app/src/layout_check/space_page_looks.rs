@@ -327,7 +327,7 @@ fn the_sidebar_over_the_page_ends_left_of_the_corner_card() {
 
 /// Makes the old-setup and update cards want the corner beside the teacher's, three cards in all.
 fn two_more_cards(frame: &mut crate::frame::Frame, cx: &mut gpui_kit::Context<crate::frame::Frame>) {
-	frame.set_old_setup_fixture(true, true, "~/godspeed", cx);
+	frame.set_old_setup_fixture(true, true, cx);
 	frame.set_update_snapshot_fixture(Some(UpdateSnapshot { status: UpdateStatus::Downloading, version: Some("0.7.0".to_owned()), percent: Some(42), revision: 1 }), cx);
 }
 
@@ -453,7 +453,7 @@ fn answering_the_corner_card_brings_the_next_once_it_has_left() {
 		cx.update(|cx| cx.set_reduce_motion(reduced));
 		cx.update(|cx| {
 			frame.update(cx, |frame, cx| {
-				frame.set_old_setup_fixture(true, true, "~/godspeed", cx);
+				frame.set_old_setup_fixture(true, true, cx);
 				frame.set_update_snapshot_fixture(Some(UpdateSnapshot { status: UpdateStatus::Downloaded, version: Some("0.7.0".to_owned()), percent: None, revision: 1 }), cx);
 			});
 		});

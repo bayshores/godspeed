@@ -55,6 +55,8 @@ pub(crate) struct PopupPhase {
 	/// it: down to the window's edge, or up to the lowest bar above the key. `surface` holds the
 	/// body inside it.
 	pub(crate) room: Option<Pixels>,
+	/// How wide its key was last drawn, for a pop-up that must not be wider than its key.
+	pub(crate) key_width: Option<Pixels>,
 }
 
 /// One time a pop-up was opened again while it still left: how it was opened, when it was sent
@@ -302,7 +304,7 @@ pub(crate) fn recede_share(id: &str, window: &mut Window, cx: &App) -> f32 {
 	let Some((state, _)) = registered(id, cx) else { return 0. };
 	let phase = {
 		let state = state.read(cx);
-		PopupPhase { open: state.open, opened: state.opened, closing: state.closing, resumed: state.resumed.clone(), open_gen: state.open_gen, room: None }
+		PopupPhase { open: state.open, opened: state.opened, closing: state.closing, resumed: state.resumed.clone(), open_gen: state.open_gen, room: None, key_width: None }
 	};
 	let enter = cx.look().moves.dialog.enter;
 	surface::hang_share(&phase, enter, window, cx)
@@ -466,12 +468,12 @@ where
 	let selected = trigger.is_selected() || is_open;
 	let trigger = trigger.selected(selected);
 	let trigger = if is_open { trigger.opened() } else { trigger };
-	let Placed { popup, anchor, sized, room } = placed(&spec, open_gen, trigger, window, cx);
+	let Placed { popup, anchor, sized, room, key_width } = placed(&spec, open_gen, trigger, window, cx);
 	let popup = wire_trigger(popup, &state, (spec.on_release, is_open, parent));
 	if !is_open && closing.is_none() {
 		return popup.into_any_element();
 	}
-	let phase = PopupPhase { open: is_open, opened, closing, resumed, open_gen, room };
+	let phase = PopupPhase { open: is_open, opened, closing, resumed, open_gen, room, key_width };
 	let (opacity, offset_y) = popup_motion(spec.hang, anchor, &phase, window, cx);
 	// A floating pop-up with no `tallest` is drawn unseen until the Kit has measured it in this
 	// opening: until then its side is not picked and its height not held to its room, so it may lie
@@ -595,7 +597,7 @@ mod tests {
 		};
 		let step = |cx: &mut gpui_kit::HeadlessAppContext| cx.background_executor.advance_clock(Duration::from_micros(8333));
 		let opened = cx.update(|cx| Moment::now(cx));
-		let mut phase = PopupPhase { open: true, opened: Some(opened), closing: None, resumed: Resumed::default(), open_gen: 1, room: None };
+		let mut phase = PopupPhase { open: true, opened: Some(opened), closing: None, resumed: Resumed::default(), open_gen: 1, room: None, key_width: None };
 		for _ in 0..40 {
 			step(&mut cx);
 			let (_, offset) = sample(&mut cx, &phase);

@@ -69,7 +69,7 @@ pub(crate) fn draw_section(page: &Entity<SettingsPluginsPage>, wide: bool, windo
 	let installed = match plugins {
 		Read::Ready(items) => items,
 		Read::Waiting { .. } => {
-			return Words::new("Loading plugins...", Role::Body, cx.look().tokens.text.two).named(PAGE, "loading").into_any_element();
+			return Words::new("Loading plugins…", Role::Body, cx.look().tokens.text.two).named(PAGE, "loading").into_any_element();
 		}
 		Read::Failed(_) => {
 			let retry_page = page.clone();
@@ -355,7 +355,7 @@ fn draw_plugin_footer(
 	let update_btn = has_update.then(|| {
 		let p = page.clone();
 		let id = plugin.id.clone();
-		let mut btn = keys::plain(PAGE, "update-plugin", if updating { "Updating..." } else { "Update" }, cx);
+		let mut btn = keys::plain(PAGE, "update-plugin", if updating { "Updating…" } else { "Update" }, cx);
 		if installing.is_some() {
 			btn = btn.disabled(true);
 		} else {

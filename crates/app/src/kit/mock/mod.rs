@@ -13,6 +13,9 @@ use crate::derive::mock::empty_line;
 use crate::kit::dialog::{AskFirst, ask_first};
 use crate::pages::mock::MockPage;
 
+/// The widest a mock's card in the page's middle draws, the same while it loads, waits and is paused.
+pub(crate) const CARD_W: f32 = 540.;
+
 /// Renders the "Ask first" confirmation dialog for ending a mock with a question still empty.
 pub(crate) fn end_dialog(page: &Entity<MockPage>, teacher: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if !page.update(cx, |mock, cx| mock.prune_end_dialog(window, cx)) {

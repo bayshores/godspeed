@@ -344,9 +344,11 @@ fn app_menu_items(frame: &Entity<Frame>, feed: &Entity<Feed>, closed: &[Space], 
 }
 
 /// The Graph page's top-bar words: only Add files on the Unsorted graph (Find lives in the foot).
+/// While that graph is empty its page has the key, so the bar shows only an import that runs.
 fn graph_bar_words(graph: &Entity<GraphPage>, window: &Window, cx: &App) -> Vec<BarWord> {
 	let page = graph.read(cx);
-	let import = page.scope.is_none().then(|| {
+	let on_page = page.data.ready().is_some_and(|data| data.is_empty()) && !page.importing;
+	let import = (page.scope.is_none() && !on_page).then(|| {
 		let label = if page.importing { "Adding…" } else { "Add files" };
 		let (graph, importing) = (graph.clone(), page.importing);
 		BarWord::new("graph:import-notes", bar_tile::words_width(label, window, cx), move |_, cx| {

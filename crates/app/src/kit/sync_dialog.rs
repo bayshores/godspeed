@@ -90,7 +90,7 @@ fn dialog_body(view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> 
 	let has_linked = view.overview.iter().any(|s| s.mode == SpaceSyncMode::LinkedFolder);
 	let scan_btn = has_linked.then(|| {
 		let frame = view.frame.clone();
-		let label = if view.scanning { "Scanning..." } else { "Scan folders" };
+		let label = if view.scanning { "Scanning…" } else { "Scan folders" };
 		let mut key = small_plate_key("scan-all", label, cx).disabled(view.busy || view.scanning);
 		if !view.busy && !view.scanning {
 			key = key.on_click(move |_, _, cx| frame.update(cx, Frame::sync_rescan_all));
@@ -182,7 +182,7 @@ fn dialog_footer(
 	});
 
 	let sync_label: SharedString = if view.busy {
-		"Applying...".into()
+		"Applying…".into()
 	} else if selected_count == 0 {
 		"Build facts".into()
 	} else if selected_waiting == 0 {

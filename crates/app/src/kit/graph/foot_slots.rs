@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div, px};
 
 use crate::derive::graph_foot::PART_GAP;
-use crate::kit::clipping;
+use crate::kit::clipping_while;
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::motion::spring::{Channel, ZEN};
@@ -245,8 +245,9 @@ fn foot_tile(
 	inert: bool,
 ) -> AnyElement {
 	let inner = if inert { motion::inert(div()) } else { div() }.id(ElementId::Name(format!("graph-foot-inner:{key}").into()));
-	let slot = clipping(div(), &format!("graph-foot:{key}")).flex_none().ml(px(-closed));
-	if room >= 1. && tone >= 1. && !resizing {
+	let still = room >= 1. && tone >= 1. && !resizing;
+	let slot = clipping_while(!still, div(), &format!("graph-foot:{key}")).flex_none().ml(px(-closed));
+	if still {
 		return slot.w(px(width)).child(inner.w_full().child(el)).test_support().into_any_element();
 	}
 	let inner = inner.absolute().top_0().bottom_0().left_0().flex().items_center().when_some(inner_w, |el, w| el.w(px(w)));

@@ -51,7 +51,6 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 
 	let p_pick = spec.page.clone();
 	let pick_btn = keys::plain(DETAIL_PAGE, "covers-pick", "Pick files", cx)
-		.px(px(14.))
 		.on_click(move |_, window, cx| p_pick.update(cx, |p, cx| p.open_edit(window, cx)));
 
 	let by_id: HashMap<&str, &SpaceFile> = spec.files.iter().map(|f| (f.id.as_ref(), f)).collect();
@@ -66,7 +65,7 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 	let not_included = (!spec.material.not_included.is_empty())
 		.then(|| not_included_box(spec.page, &spec.material.not_included, before, spec.saving, cx));
 	let (left_toggle, left_out_list) = left_out_parts(&spec, cx);
-	let ask_btn = ask_key(&spec, format!("Ask {} to check", spec.teacher_name), cx).px(px(12.));
+	let ask_btn = ask_key(&spec, format!("Ask {} to check", spec.teacher_name), cx);
 	let foot = h_flex()
 		.w_full()
 		.flex_wrap()
@@ -74,7 +73,7 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 		.justify_between()
 		.gap(px(8.))
 		.pt(px(4.))
-		.child(h_flex().items_center().gap(px(8.)).children(left_toggle.map(|key| key.px(px(12.)))))
+		.child(h_flex().items_center().gap(px(8.)).children(left_toggle))
 		.child(ask_btn);
 
 	let req_line = spec
@@ -229,16 +228,10 @@ fn empty_covers_section(spec: &CoversSpec<'_>, cx: &App) -> AnyElement {
 
 fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], before: &str, saving: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let sheet_key = |thing: &str, label: &str| {
-		Key::new(ctl(DETAIL_PAGE, thing), KeyKind::Tile)
-			.h(tokens.size.key)
-			.px(px(12.))
-			.child(Words::new(label, Role::Key, tokens.text.one).named(DETAIL_PAGE, thing))
-	};
 	let leave_all = (days.len() > 1).then(|| {
 		let p = page.clone();
 		let all_ids: Vec<SharedString> = days.iter().flat_map(|d| d.file_ids.iter().cloned()).collect();
-		let mut btn = sheet_key("leave-all-out", "Leave all out");
+		let mut btn = keys::plain(DETAIL_PAGE, "leave-all-out", "Leave all out", cx);
 		if !saving {
 			btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.save_files(all_ids.clone(), false, cx)));
 		}
@@ -248,8 +241,8 @@ fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], bef
 		.iter()
 		.map(|day| {
 			let (p_add, p_leave, ids_add, ids_leave) = (page.clone(), page.clone(), day.file_ids.clone(), day.file_ids.clone());
-			let mut add_btn = sheet_key(&format!("add-day-{}", day.key), "Add");
-			let mut leave_btn = sheet_key(&format!("leave-day-{}", day.key), "Leave out");
+			let mut add_btn = keys::plain(DETAIL_PAGE, &format!("add-day-{}", day.key), "Add", cx);
+			let mut leave_btn = keys::plain(DETAIL_PAGE, &format!("leave-day-{}", day.key), "Leave out", cx);
 			if !saving {
 				add_btn = add_btn.on_click(move |_, _, cx| p_add.update(cx, |p, cx| p.save_files(ids_add.clone(), true, cx)));
 				leave_btn = leave_btn.on_click(move |_, _, cx| p_leave.update(cx, |p, cx| p.save_files(ids_leave.clone(), false, cx)));

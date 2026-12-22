@@ -5,9 +5,10 @@
 //! its side until it closes.
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, HeadlessAppContext, Pixels, ScrollDelta, Size, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, ScrollDelta, Size, point, px, size};
 use gs_base::clock;
 
+use super::chat_find::ink;
 use super::lesson_fixture::{CHAT_ID, SPACE};
 use super::lesson_views::load_arrival;
 use super::reach::{click_in_sight, press_in_sight};
@@ -199,4 +200,28 @@ fn an_open_pop_up_keeps_its_side_when_the_room_turns_and_a_new_opening_takes_the
 	press_in_sight(&mut cx, window, key.clone());
 	let (below, _, _) = side_at_key(&mut cx, window, &key, &list);
 	assert!(!below, "the model list opened again below its key, on the side it was kept on, not the roomier side");
+}
+
+/// A pop-up held short fades its rows at the edge that cuts them, so it shows that it goes on: the
+/// same rows draw less there than in a window with room for the whole list.
+#[test]
+fn a_pop_up_held_short_fades_the_rows_at_its_foot() {
+	let (mut cx, window, _) = open_whole_in(size(px(1600.), px(1000.)), |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	press_in_sight(&mut cx, window, ctl("study", "model"));
+	let list = reg("menu:study-model");
+	let bounds = |cx: &mut HeadlessAppContext, id: &ElementId| cx.update_window(window, |_, window, _| window.find(id.clone()).bounds()).unwrap();
+	let whole = bounds(&mut cx, &list);
+	let clear = headless::picture(&mut cx, window, "pop-up-whole");
+	resize(&mut cx, window, size(px(1600.), px(MIN_SIZE.1)));
+	settle(&mut cx, window);
+	let (short, view) = (bounds(&mut cx, &list), bounds(&mut cx, &reg("scroll:menu:study-model")));
+	assert!(short.size.height < whole.size.height, "the list was not held short: {short:?}, whole {whole:?}");
+	let held = headless::picture(&mut cx, window, "pop-up-held-short");
+	// The last band of the rows in sight, and where the same rows are drawn in the whole list.
+	let foot = Bounds::from_corners(point(view.left(), view.bottom() - px(24.)), view.bottom_right());
+	let same = Bounds::new(foot.origin - short.origin + whole.origin, foot.size);
+	let (faded, drawn) = (ink(&held, foot), ink(&clear, same));
+	assert!(drawn > 0., "the list draws nothing where the short window cuts it");
+	assert!(faded < drawn * 0.85, "the rows end hard at the foot of the short list: {faded} of {drawn}");
 }

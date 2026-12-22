@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::base::Selectable;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, SharedString, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, Pixels, SharedString, Window, div, px};
 
 use super::foot::MOVE_TO_A_SPACE;
 use crate::derive::lesson_dock::{lesson_size_label, pages_label, plan_cost_label};
@@ -29,11 +29,12 @@ pub(crate) const LESSON_MORE_POPUP: &str = "lesson-more";
 /// Popup id for the Lesson stats pop-up card anchored beside More.
 pub(crate) const LESSON_STATS_POPUP: &str = "lesson-stats";
 
-/// Zero-size invisible trigger so the Lesson stats pop-up card anchors next to More without adding
-/// a duplicate keyboard Tab stop.
+/// Invisible trigger with no width, so the Lesson stats pop-up card anchors next to More without
+/// adding a duplicate keyboard Tab stop. It is as tall as More, so the card opens under that key.
 #[derive(IntoElement)]
 struct StatsAnchor {
 	open: bool,
+	height: Pixels,
 }
 
 impl Selectable for StatsAnchor {
@@ -51,7 +52,7 @@ impl popup::Trigger for StatsAnchor {}
 
 impl RenderOnce for StatsAnchor {
 	fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-		div().w(px(0.)).h(px(0.))
+		div().w(px(0.)).h(self.height)
 	}
 }
 
@@ -61,16 +62,17 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, ink: gpui_kit::Hsla, wind
 	let stats = lesson.read(cx).panels.stats.clone();
 	let items = lesson_more_items(lesson, cx);
 	let tokens = &cx.look().tokens;
+	let height = tokens.size.bar_tile_h();
 	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Bar)
 		.flex_none()
 		.w(px(BAR_MORE_W))
-		.h(tokens.size.bar_tile_h())
+		.h(height)
 		.justify_center()
 		.corner(tokens.radius.key)
 		.tip("Lesson actions")
 		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink));
 	let more_menu = menu::hanging(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);
-	let stats_card = popup::hanging_card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopRight, STATS_SIZE, move |_, _, cx| stats_body(&stats, cx), window, cx);
+	let stats_card = popup::hanging_card(LESSON_STATS_POPUP, StatsAnchor { open: false, height }, Anchor::TopRight, STATS_SIZE, move |_, _, cx| stats_body(&stats, cx), window, cx);
 	h_flex()
 		.flex_none()
 		.items_center()
@@ -86,6 +88,7 @@ pub(crate) fn lesson_sheet_more(lesson: &Entity<LessonPage>, window: &mut Window
 	let stats = lesson.read(cx).panels.stats.clone();
 	let items = lesson_more_items(lesson, cx);
 	let tokens = &cx.look().tokens;
+	let height = tokens.size.key;
 	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Tile)
 		.flex_none()
 		.size(tokens.size.key)
@@ -93,7 +96,7 @@ pub(crate) fn lesson_sheet_more(lesson: &Entity<LessonPage>, window: &mut Window
 		.tip("Lesson actions")
 		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(tokens.text.two));
 	let more_menu = menu::menu(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);
-	let stats_card = popup::card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopRight, move |_, _, cx| stats_body(&stats, cx), window, cx);
+	let stats_card = popup::card(LESSON_STATS_POPUP, StatsAnchor { open: false, height }, Anchor::TopRight, move |_, _, cx| stats_body(&stats, cx), window, cx);
 	h_flex()
 		.flex_none()
 		.items_center()
@@ -202,9 +205,9 @@ fn stats_body(stats: &LessonStatsData, cx: &App) -> AnyElement {
 	let size = lesson_size_label(stats.context_tokens, stats.summarize_at);
 	let paid = plan_cost_label(&stats.providers);
 	let coverage = if stats.extracting {
-		Some("Updating graph notes...".to_owned())
+		Some("Updating graph notes…".to_owned())
 	} else if stats.total_messages > 0 {
-		Some(format!("{} of {} messages covered", stats.covered_count, stats.total_messages))
+		Some(format!("{} of {} messages", stats.covered_count, stats.total_messages))
 	} else {
 		None
 	};

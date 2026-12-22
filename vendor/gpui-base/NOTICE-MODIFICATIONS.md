@@ -16,6 +16,14 @@ A streamed reply's letters show one after another at a steady pace behind the wo
 | `src/text/inline.rs` | Paints the caret after the words, and notes where. |
 | `src/text/mod.rs` | The `letter_reveal` module. |
 
+## What follows a formula at a line's end
+
+Where a line broke right after a formula, the sentence's period stood alone on the next line, and a space before the next words pushed them in from the left edge. After a word both stay on the word's line.
+
+| Where | Change |
+|---|---|
+| `src/text/inline_flow.rs` | `hanging_len` keeps the closing marks and spaces after an object on the object's line, though the text after an object is an item of its own. Unit test, which `node scripts/test-gpui-base-patch.mjs` runs. |
+
 ## Code block actions
 
 The actions a text view's caller puts on a fenced code block (the Copy key) stood on a fill of the code background, so the corner showed a box even when the key was hidden.

@@ -125,10 +125,10 @@ impl Role {
 	}
 }
 
-/// Where a cut label's full-text hover tooltip opens so it never covers neighboring controls.
+/// Where the tooltip of a key or a cut label opens, so it never covers neighboring controls.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum TipPlace {
-	/// Default GPUI tooltip placement under the pointer.
+	/// Under the key or label it names, or over it at the window's foot; with neither, under the pointer.
 	#[default]
 	Default,
 	/// Above the truncated label, capped to its own width so buttons to its right stay clear.
@@ -529,10 +529,20 @@ pub(crate) fn placed_tooltip(text: SharedString, anchor: Bounds<Pixels>, place: 
 	match place {
 		TipPlace::BelowBarAuto => {
 			let bar_bottom = super::popup::bar_edge(anchor, window, cx).unwrap_or(anchor.bottom());
-			AnyView::from(cx.new(|cx| PlacedTip { text, anchor, place: TipPlace::BelowBar(bar_bottom), born: Moment::now(cx) }))
+			AnyView::from(cx.new(|cx| PlacedTip { text, anchor, key: None, place: TipPlace::BelowBar(bar_bottom), born: Moment::now(cx) }))
 		}
-		TipPlace::Default | TipPlace::AboveWithin | TipPlace::BelowBar(_) => AnyView::from(cx.new(|cx| PlacedTip { text, anchor, place, born: Moment::now(cx) })),
+		TipPlace::Default | TipPlace::AboveWithin | TipPlace::BelowBar(_) => AnyView::from(cx.new(|cx| PlacedTip { text, anchor, key: None, place, born: Moment::now(cx) })),
 	}
+}
+
+/// The tip of a key in a bar that ends at `bar_bottom`. `key` holds where the key is drawn on the
+/// latest frame: the tip stays under the key as it moves, and is gone once the key has moved out
+/// from under a still pointer, as the "+" key does when the tab it made takes its place.
+pub(crate) fn bar_key_tooltip(text: SharedString, anchor: Bounds<Pixels>, key: Rc<Cell<Option<Bounds<Pixels>>>>, bar_bottom: Pixels, cx: &mut App) -> AnyView {
+	if text.is_empty() {
+		return empty_tooltip(cx);
+	}
+	AnyView::from(cx.new(|cx| PlacedTip { text, anchor, key: Some(key), place: TipPlace::BelowBar(bar_bottom), born: Moment::now(cx) }))
 }
 
 /// A tooltip under the pointer, in glass over the window's own background like every part that
@@ -579,11 +589,13 @@ fn track_cut_and_tip(
 	})
 }
 
-/// Anchored cut-text tooltip positioned relative to the truncated label's bounds so it never
+/// A tooltip placed by the bounds of the key or cut label it names, so it never
 /// covers neighboring action buttons (`Copy name` in Files, `Stop` in the teacher's sheet).
 struct PlacedTip {
 	text: SharedString,
 	anchor: Bounds<Pixels>,
+	/// Where the key it names is drawn on the latest frame, for a key that may move in its bar.
+	key: Option<Rc<CutCell>>,
 	place: TipPlace,
 	/// When the tip came up, which its fade-in counts from.
 	born: Moment,
@@ -591,6 +603,13 @@ struct PlacedTip {
 
 impl Render for PlacedTip {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		if let Some(key) = self.key.as_ref().and_then(|key| key.get()) {
+			// gpui drops a tip only when the pointer moves, so one whose key has left draws nothing.
+			if !key.contains(&window.mouse_position()) {
+				return div();
+			}
+			self.anchor = key;
+		}
 		// Tells gpui this tip draws something, which keeps the next one warm (`docs/gpui-vendored.md`).
 		window.tooltip_has_content();
 		let text_w = line_width(&self.text, Role::Small, false, true, window, cx);
@@ -638,8 +657,8 @@ impl Render for PlacedTip {
 			}
 			TipPlace::Default => {
 				// Under the pointer, kept inside the window's sides; above it where the window's foot
-				// leaves no room for its lines. A cut label's tip clears the label itself, under it
-				// or over it, so it never lies on the label's own words.
+				// leaves no room for its lines. A key's or cut label's tip clears the part itself, under
+				// it or over it, so it never lies on its sign or words.
 				let w = card_width(px(320.));
 				let left = (edge_pad - origin.x).max(px(0.).min(viewport.width - edge_pad - w - origin.x));
 				let lines = (f32::from(text_w) / f32::from(w - pad_x * 2.)).ceil().max(1.);

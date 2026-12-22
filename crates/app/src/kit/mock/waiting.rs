@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, px};
 use gs_core::mocks::mock::MockState;
 
+use super::CARD_W;
 use crate::derive::mock::{ended_by_time, format_line};
 use crate::kit::{ctl, marks};
 use crate::kit::keys::{self, Key, KeyKind};
@@ -35,7 +36,7 @@ pub(crate) fn mock_waiting(page: &Entity<MockPage>, view: &MockViewRecord, teach
 	sheet(cx)
 		.id(reg("mock:waiting"))
 		.w_full()
-		.max_w(px(540.))
+		.max_w(px(CARD_W))
 		.flex()
 		.flex_col()
 		.p(px(28.))
@@ -59,7 +60,7 @@ fn ready_body(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, bus
 			.into_any_element()
 	});
 	let start_page = page.clone();
-	let mut start_key = keys::main("mock", "start", if busy { "Starting..." } else { "Start the mock" }, cx).px(px(20.));
+	let mut start_key = keys::main("mock", "start", if busy { "Starting…" } else { "Start the mock" }, cx).px(px(20.));
 	if busy {
 		start_key = start_key.disabled(true);
 	} else {
@@ -113,7 +114,7 @@ fn working_or_failed_body(
 		out.push(Words::new(error.clone(), Role::Body, tokens.error_ink()).named("mock", "server-error").wraps().into_any_element());
 	}
 	let retry_page = page.clone();
-	let mut retry_key = keys::main("mock", "retry", if busy { "Retrying..." } else { "Try again" }, cx).px(px(20.));
+	let mut retry_key = keys::main("mock", "retry", if busy { "Retrying…" } else { "Try again" }, cx).px(px(20.));
 	if busy {
 		retry_key = retry_key.disabled(true);
 	} else {

@@ -487,6 +487,31 @@ fn long_saved_rules_stay_inside_their_rows_at_every_width() {
 	}
 }
 
+/// Asking before a saved note goes leaves the note as it stood, with the question on its own line
+/// under it, and puts the Delete that acts away from the one that asked, so a double click asks and
+/// no more.
+#[test]
+fn asking_before_a_note_goes_stands_under_the_note() {
+	for width in [640., 1100.] {
+		let mut cx = headless::context();
+		let (window, harness) = headless::open(&mut cx, size(px(width), px(4000.)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+		show_teacher(&mut cx, window, &harness, sample_teaching_fixture());
+		settle(&mut cx, window);
+		let bounds = |cx: &mut HeadlessAppContext, id: ElementId| cx.update_window(window, |_, window, _| window.find(id).bounds()).unwrap();
+		let words = |thing: &str| ElementId::Name(format!("txt:settings-teaching:{thing}").into());
+		let before = bounds(&mut cx, words("note-text-0"));
+		let asks = bounds(&mut cx, ctl("settings-teaching", "note-delete-0"));
+		cx.update_window(window, |_, window, cx| window.click(ctl("settings-teaching", "note-delete-0"), cx)).unwrap();
+		settle(&mut cx, window);
+		let after = bounds(&mut cx, words("note-text-0"));
+		assert!(after.size.height <= before.size.height, "the question squeezes the note at {width}: {before:?} then {after:?}");
+		let question = bounds(&mut cx, words("note-ask-0"));
+		assert!(question.top() >= after.bottom(), "the question is not under the note at {width}: {question:?} {after:?}");
+		let acts = bounds(&mut cx, ctl("settings-teaching", "note-confirm-0"));
+		assert!(!acts.intersects(&asks), "the second press of a double click deletes the note at {width}: {asks:?} {acts:?}");
+	}
+}
+
 fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {
 	show_teacher(cx, window, harness, sample_teaching_fixture());
 	check_harness_rules(cx, window, "settings-teacher-ready", width);

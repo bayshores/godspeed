@@ -6,10 +6,11 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, px, size};
 use gs_base::clock;
 use gs_core::study::progress::TopicStatus;
 
+use super::hover_contrast::hover_at;
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -545,6 +546,14 @@ fn graph_zoom_controls_step_and_reset_cleanly() {
 	if pictures {
 		headless::save_picture(&mut cx, window, "graph-small-zoomed-1500");
 	}
+
+	// The key's tip stands clear of the key, so its sign can still be read.
+	let key = cx.update_window(window, |_, window, _| window.find(ctl("graph", "zoom-in")).bounds()).unwrap();
+	hover_at(&mut cx, window, point(px(700.), px(300.)));
+	hover_at(&mut cx, window, key.center());
+	settle_flight(&mut cx, window);
+	let tip = cx.update_window(window, |_, window, _| window.find(ElementId::Name("cut-tip:card".into())).bounds()).unwrap();
+	assert!(!tip.intersects(&key), "the tip {tip:?} covers its key {key:?}");
 
 	click_and_settle(&mut cx, window, ctl("graph", "zoom-out"));
 	settle_flight(&mut cx, window);

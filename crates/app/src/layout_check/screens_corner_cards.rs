@@ -299,7 +299,7 @@ fn notices_travel_as_a_corner_card_comes_or_leaves_under_them() {
 	let notice = |frame: &Entity<Frame>, cx: &mut HeadlessAppContext| {
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.notify_notice(NoticeSpec { space_color: Some(5), words: "Closed Spanish.".into(), error: false, undo: None }, cx)));
 	};
-	let old_setup = |frame: &Entity<Frame>, cx: &mut HeadlessAppContext, up: bool| cx.update(|cx| frame.update(cx, |frame, cx| frame.set_old_setup_fixture(up, up, "~/godspeed", cx)));
+	let old_setup = |frame: &Entity<Frame>, cx: &mut HeadlessAppContext, up: bool| cx.update(|cx| frame.update(cx, |frame, cx| frame.set_old_setup_fixture(up, up, cx)));
 	let card = |cx: &mut HeadlessAppContext, window| cx.update_window(window, |_, window, _| window.find(reg("corner-card")).bounds()).unwrap();
 
 	let (mut cx, window, frame) = open_in(size(px(w), px(h)), quiet, place());

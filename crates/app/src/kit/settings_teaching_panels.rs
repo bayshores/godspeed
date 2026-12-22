@@ -26,7 +26,7 @@ pub(super) fn draw_search_key(page: &Entity<SettingsTeachingPage>, window: &mut 
 		(s.web_search.clone(), s.tavily_input.clone(), s.changing_tavily, s.checking_key, s.tavily_error.clone())
 	};
 	let inner: AnyElement = match search {
-		Read::Waiting { .. } => Words::new("Checking web search...", Role::Ui, cx.look().tokens.text.two).named(PAGE, "tavily-loading").into_any_element(),
+		Read::Waiting { .. } => Words::new("Checking web search…", Role::Ui, cx.look().tokens.text.two).named(PAGE, "tavily-loading").into_any_element(),
 		Read::Failed(msg) => Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "tavily-failed").wraps().into_any_element(),
 		Read::Ready(_) if changing => draw_key_editor(page, &tavily_input, checking, error, window, cx),
 		Read::Ready(record) => draw_key_row(page, &record, checking, error, cx),
@@ -85,7 +85,7 @@ fn draw_key_editor(
 ) -> AnyElement {
 	let input_el = field(PAGE, "tavily-input", tavily_input, error, window, cx);
 	let save_page = page.clone();
-	let save_btn = keys::main(PAGE, "tavily-save", if checking { "Checking..." } else { "Save key" }, cx).disabled(checking).on_click(move |_, window, cx| save_page.update(cx, |p, cx| p.save_tavily(window, cx)));
+	let save_btn = keys::main(PAGE, "tavily-save", if checking { "Checking…" } else { "Save key" }, cx).disabled(checking).on_click(move |_, window, cx| save_page.update(cx, |p, cx| p.save_tavily(window, cx)));
 	let cancel_page = page.clone();
 	// The service saves the key once the check accepts it, so Cancel could not keep its word then.
 	let cancel_btn = keys::quiet(PAGE, "tavily-cancel", "Cancel", cx).disabled(checking).on_click(move |_, _, cx| {
@@ -117,7 +117,7 @@ pub(crate) fn draw_remembered(page: &Entity<SettingsTeachingPage>, teacher: &str
 	};
 	let tokens = &cx.look().tokens;
 	let body: AnyElement = match notes {
-		Read::Waiting { .. } => Words::new("Loading notes...", Role::Body, tokens.text.two).named(PAGE, "notes-loading").into_any_element(),
+		Read::Waiting { .. } => Words::new("Loading notes…", Role::Body, tokens.text.two).named(PAGE, "notes-loading").into_any_element(),
 		Read::Failed(err) => Words::new(err, Role::Ui, tokens.error_ink()).named(PAGE, "notes-error").wraps().into_any_element(),
 		Read::Ready(items) if items.is_empty() => Words::new(format!("{teacher} hasn't saved any notes about you yet."), Role::Body, tokens.text.three).named(PAGE, "notes-empty").wraps().into_any_element(),
 		Read::Ready(items) => {
@@ -137,6 +137,8 @@ pub(crate) fn draw_remembered(page: &Entity<SettingsTeachingPage>, teacher: &str
 		.into_any_element()
 }
 
+/// One saved note with its Delete key. The question before a delete stands on its own line under the
+/// note, so it never squeezes the note's words.
 fn draw_remembered_row(
 	page: &Entity<SettingsTeachingPage>,
 	i: usize,
@@ -152,7 +154,7 @@ fn draw_remembered_row(
 		.gap(px(10.))
 		.children(note.space_name.map(|space| Words::new(space, Role::Ui, tokens.text.three).named(PAGE, &format!("note-space-{i}"))))
 		.child(Words::new(day, Role::Ui, tokens.text.three).named(PAGE, &format!("note-meta-{i}")));
-	let controls: AnyElement = if asking == Some(note.id.as_str()) {
+	let (delete, question) = if asking == Some(note.id.as_str()) {
 		let confirm_page = page.clone();
 		let cancel_page = page.clone();
 		let id = note.id.clone();
@@ -168,34 +170,32 @@ fn draw_remembered_row(
 				cx.notify();
 			});
 		});
-		h_flex()
-			.flex_none()
+		let question = h_flex()
+			.w_full()
+			.flex_wrap()
 			.items_center()
+			.justify_end()
 			.gap(px(8.))
 			.child(Words::new("Delete this note?", Role::Ui, tokens.text.two).named(PAGE, &format!("note-ask-{i}")))
 			.child(cancel)
-			.child(del)
-			.into_any_element()
+			.child(del);
+		(None, Some(question))
 	} else {
 		let ask_page = page.clone();
 		let id = note.id.clone();
-		keys::quiet(PAGE, &format!("note-delete-{i}"), "Delete", cx)
-			.on_click(move |_, _, cx| {
-				ask_page.update(cx, |p, cx| {
-					p.asking_note_delete = Some(id.clone());
-					cx.notify();
-				});
-			})
-			.into_any_element()
+		let delete = keys::quiet(PAGE, &format!("note-delete-{i}"), "Delete", cx).on_click(move |_, _, cx| {
+			ask_page.update(cx, |p, cx| {
+				p.asking_note_delete = Some(id.clone());
+				cx.notify();
+			});
+		});
+		(Some(delete), None)
 	};
-	h_flex()
+	let line = h_flex()
 		.w_full()
 		.items_center()
 		.justify_between()
 		.gap(px(12.))
-		.p(px(12.))
-		.rounded(tokens.radius.block)
-		.bg(tokens.surface.well)
 		.child(
 			v_flex()
 				.flex_1()
@@ -204,6 +204,14 @@ fn draw_remembered_row(
 				.child(Words::new(note.text, Role::Body, tokens.text.one).named(PAGE, &format!("note-text-{i}")).wraps())
 				.child(meta_row),
 		)
-		.child(controls)
+		.children(delete);
+	v_flex()
+		.w_full()
+		.gap(px(12.))
+		.p(px(12.))
+		.rounded(tokens.radius.block)
+		.bg(tokens.surface.well)
+		.child(line)
+		.children(question)
 		.into_any_element()
 }

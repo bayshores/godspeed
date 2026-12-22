@@ -78,7 +78,7 @@ fn summary_card(view: &MockViewRecord, lesson_start: &LessonStartState, wide: bo
 		.when(!wide, |el| el.w_full())
 		.flex()
 		.flex_col()
-		.p(px(24.))
+		.p(px(20.))
 		.gap(px(8.))
 		.child(score_block)
 		.children(used)
@@ -196,7 +196,7 @@ fn question_card(
 	});
 	let busy_here = lesson_start.busy_on.as_deref() == Some(q.id.as_str());
 	let any_busy = lesson_start.busy_on.is_some();
-	let go_label = if busy_here { format!("Opening with {teacher}...") } else { format!("Go over it with {teacher}") };
+	let go_label = if busy_here { format!("Opening with {teacher}…") } else { format!("Go over it with {teacher}") };
 	let go_page = page.clone();
 	let qid = q.id.clone();
 	let mut go_key = keys::plain("mock", &format!("go-over-{}", q.id), go_label, cx);

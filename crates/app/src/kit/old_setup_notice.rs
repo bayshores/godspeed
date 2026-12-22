@@ -13,13 +13,13 @@ use crate::look::ActiveLook as _;
 const PAGE: &str = "old-setup";
 
 /// Sentences describing what remains of the retired Claude Code plugin or Codex MCP block.
-pub(crate) fn old_setup_lines(plugin: bool, codex: bool, short: &str) -> Vec<String> {
+pub(crate) fn old_setup_lines(plugin: bool, codex: bool) -> Vec<String> {
 	let mut lines = Vec::new();
 	if plugin {
-		lines.push(format!("The old godspeed plugin is still on this computer. It lets Claude Code chats outside {short} use godspeed."));
+		lines.push("The old godspeed plugin is still on this computer. It lets Claude Code chats outside the godspeed folder use godspeed.".to_owned());
 	}
 	if codex {
-		lines.push(format!("An old godspeed entry is still in Codex's settings. It lets Codex chats outside {short} use godspeed."));
+		lines.push("An old godspeed entry is still in Codex's settings. It lets Codex chats outside the godspeed folder use godspeed.".to_owned());
 	}
 	lines
 }
@@ -47,7 +47,6 @@ fn split_sentence(text: &str) -> (&str, &str) {
 pub(crate) struct OldSetupNoticeModel {
 	pub(crate) plugin: bool,
 	pub(crate) codex: bool,
-	pub(crate) short: SharedString,
 	pub(crate) removed: Option<(bool, bool)>,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
@@ -58,7 +57,7 @@ pub(crate) struct OldSetupNoticeModel {
 /// Draws the corner pop-up card when a retired setup was detected (or just removed). When
 /// `on_close` is given (a card grown from its title row), the head includes the `×` close key.
 pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, on_close: Option<OnAction>, cx: &App) -> Option<Drawn> {
-	let lines = old_setup_lines(model.plugin, model.codex, model.short.as_ref());
+	let lines = old_setup_lines(model.plugin, model.codex);
 	if lines.is_empty() && model.removed.is_none() {
 		return None;
 	}
@@ -118,11 +117,11 @@ mod tests {
 
 	#[test]
 	fn old_setup_copy_matches_plugin_and_codex_combinations() {
-		assert!(old_setup_lines(false, false, "~/godspeed").is_empty());
-		let both = old_setup_lines(true, true, "~/godspeed");
+		assert!(old_setup_lines(false, false).is_empty());
+		let both = old_setup_lines(true, true);
 		assert_eq!(both.len(), 2);
-		assert!(both[0].contains("Claude Code chats outside ~/godspeed"));
-		assert!(both[1].contains("Codex chats outside ~/godspeed"));
+		assert!(both[0].contains("Claude Code chats outside the godspeed folder use godspeed."));
+		assert!(both[1].contains("Codex chats outside the godspeed folder use godspeed."));
 		assert_eq!(removed_note(true, false), "Removed. Restart any open Claude Code chats to finish.");
 		assert_eq!(removed_note(false, true), "Removed. Restart any open Codex chats to finish.");
 		assert_eq!(removed_note(true, true), "Removed. Restart any open Claude Code and Codex chats to finish.");

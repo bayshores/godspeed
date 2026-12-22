@@ -391,7 +391,7 @@ mod tests {
 	#[test]
 	fn only_the_picked_agents_update_is_taken_from_an_event() {
 		for state in ["running", "failed", "done"] {
-			let told = json!({ "state": state, "line": "Downloading...", "command": "claude update", "agent": "claude" });
+			let told = json!({ "state": state, "line": "Downloading…", "command": "claude update", "agent": "claude" });
 			assert_eq!(told_update(&told, FolderAgent::Codex), None, "Claude Code's {state} update on Codex's card");
 			assert_eq!(told_update(&told, FolderAgent::Claude).map(|update| update.state).as_deref(), Some(state));
 		}

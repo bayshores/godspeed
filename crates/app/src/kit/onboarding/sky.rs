@@ -1,9 +1,9 @@
-//! Animated constellation sky backdrop and breathing waiting dot for first-run Onboarding.
+//! Animated constellation sky backdrop for first-run Onboarding.
 
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Bounds, PathBuilder, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{AnyElement, App, Bounds, PathBuilder, Window, canvas, fill, point, px, size};
 
 use crate::look::ActiveLook as _;
 use crate::look::moves::Curve;
@@ -17,7 +17,6 @@ const OB_LINK_DRAW_MS: f32 = 350.;
 const OB_DIM_START_MS: f32 = 2000.;
 const OB_DIM_DUR_MS: f32 = 500.;
 const OB_INTRO_END_MS: f32 = OB_DIM_START_MS + OB_DIM_DUR_MS;
-const OB_PULSE_MS: u64 = 1600;
 
 /// 20 topic star coordinates `(x, y, side)` in the `1440×900` onboarding sky.
 const OB_DOTS: [(f32, f32, f32); 20] = [
@@ -114,15 +113,6 @@ fn ob_link_draw(step: OnboardingStep, elapsed_ms: f32, delay_ms: u64, reduced: b
 	motion::easing(OB_EASE_OUT).sample((active / OB_LINK_DRAW_MS).clamp(0., 1.))
 }
 
-/// Breathing opacity (`1.0 <-> 0.35`, `1.6 s`) for the waiting status dot.
-fn ob_pulse_opacity(phase: f32, reduced: bool) -> f32 {
-	if reduced {
-		return 1.0;
-	}
-	let wave = (1. + (std::f32::consts::TAU * phase).cos()) * 0.5;
-	0.35 + 0.65 * wave
-}
-
 #[derive(Clone, Copy)]
 struct SkyClock {
 	began: std::time::Instant,
@@ -205,19 +195,6 @@ pub(super) fn constellation_sky(step: OnboardingStep, window: &mut Window, cx: &
 	.into_any_element()
 }
 
-/// `1.6 s` breathing waiting dot (static under reduced motion).
-pub(super) fn breathing_dot(cx: &App) -> AnyElement {
-	let color = cx.look().tokens.text.one;
-	let dot = div().size(px(8.)).flex_none().bg(color);
-	if cx.reduce_motion() {
-		return dot.into_any_element();
-	}
-	dot.with_animation("onboarding:pulse", Animation::new(Duration::from_millis(OB_PULSE_MS)).repeat_synced(), move |el, delta| {
-		el.opacity(ob_pulse_opacity(delta, false))
-	})
-	.into_any_element()
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -239,11 +216,6 @@ mod tests {
 		assert!((ob_sky_opacity(OnboardingStep::Intro, 2500., false) - 0.12).abs() < 1e-4);
 		assert_eq!(ob_sky_opacity(OnboardingStep::Teacher, 0., false), 0.12);
 		assert_eq!(ob_sky_opacity(OnboardingStep::Done, 0., false), 0.20);
-
-		// Breathing dot oscillates between 0.35 and 1.0, and holds steady at 1.0 under reduced motion.
-		assert!((ob_pulse_opacity(0.0, false) - 1.0).abs() < 1e-4);
-		assert!((ob_pulse_opacity(0.5, false) - 0.35).abs() < 1e-4);
-		assert_eq!(ob_pulse_opacity(0.5, true), 1.0);
 
 		// Reduced motion shows settled final state immediately at 0 ms.
 		assert_eq!(ob_sky_opacity(OnboardingStep::Intro, 0., true), 0.12);

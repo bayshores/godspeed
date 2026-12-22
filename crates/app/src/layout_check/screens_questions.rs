@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString, point, px, size};
 use gs_base::{clock, ids};
 use gs_json::json;
 
@@ -322,6 +322,16 @@ fn space_after_an_arrow_picks_only_the_walked_choice_of_a_pick_all_question() {
 		_ => Vec::new(),
 	});
 	assert_eq!(picked, [1], "Space did not pick the one choice the arrow walked to");
+}
+
+/// Code that fits a code question's box has nothing below it to scroll to.
+#[test]
+fn a_code_questions_box_never_scrolls_into_empty_room() {
+	let (mut cx, window, frame) = open_lesson_with_question(1100., code_question(), None);
+	let editor = cx.update(|cx| frame.read(cx).lesson().read(cx).code_editor().read(cx).state().clone());
+	cx.update(|cx| editor.update(cx, |state, cx| state.set_scroll_offset(point(px(0.), px(-500.)), cx)));
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| editor.read(cx).scroll_offset().y), px(0.), "the code scrolled away under an empty box");
 }
 
 #[test]

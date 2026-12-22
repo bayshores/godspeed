@@ -1,6 +1,6 @@
 //! First-run Onboarding (`intro -> 1 Your teacher -> 2 Add your first space -> You're all set`):
 //! animated constellation sky backdrop (dot pop, link draw, dim to `0.12`), `360 ms` rise-in on
-//! step transitions, `1.6 s` breathing status dot while waiting, centered sheet cards, Literata
+//! step transitions, a turning mark while waiting, centered sheet cards, Literata
 //! Light titles, and numbered step badges.
 
 mod sky;
@@ -13,12 +13,13 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
-use self::sky::{OB_EASE_OUT, breathing_dot, constellation_sky};
+use self::sky::{OB_EASE_OUT, constellation_sky};
 use super::agent_card::{draw_agent_card, draw_agent_compact};
 use super::field::field;
 use super::files_in::{DropSpec, drop_zone};
 use super::glass;
 use super::keys::{self, Key, KeyKind};
+use super::marks;
 use super::popup;
 use super::sheet::sheet;
 use super::title_strip;
@@ -280,7 +281,7 @@ fn draw_teacher_step(page: &Entity<OnboardingPage>, ready: bool, waiting: bool, 
 		h_flex()
 			.items_center()
 			.gap(px(8.))
-			.child(breathing_dot(cx))
+			.child(marks::spinner(cx.look().tokens.text.two, px(14.)))
 			.child(Words::new("Checking…", Role::Ui, cx.look().tokens.text.two).named(PAGE, "teacher-waiting"))
 	});
 	let footer = if ready {
@@ -375,7 +376,7 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 	let cont_btn = keys::main(PAGE, "space-continue", if busy { "Adding…" } else { "Continue" }, cx)
 		.disabled(!can_submit)
 		.on_click(move |_, _, cx| p_save.update(cx, OnboardingPage::submit_space));
-	let pulse = waiting.then(|| breathing_dot(cx));
+	let pulse = waiting.then(|| marks::spinner(cx.look().tokens.text.two, px(14.)));
 	let footer = h_flex()
 		.w_full()
 		.items_center()
@@ -393,7 +394,7 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 	step_sheet(
 		2,
 		"Add your first space",
-		"Each space gets its own lessons and graph. Add files now or start from a goal.",
+		"Each space gets its own lessons and graph.",
 		Some(help),
 		body,
 		cx,
@@ -407,7 +408,7 @@ fn draw_done_step(page: &Entity<OnboardingPage>, teacher: &SharedString, ready: 
 	};
 	let compact = (!ready).then(|| draw_agent_compact(&setup, window, cx)).flatten();
 	let tokens = &cx.look().tokens;
-	let heading = if ready { "You’re all set." } else { "You’re almost set." };
+	let heading = if ready { "You're all set." } else { "You're almost set." };
 	// A learner who skipped the space lands in a new one made to type in, so every learner can.
 	let ready_line = ready.then(|| Words::new(format!("Ask {teacher} to teach you anything, or type a topic in godspeed."), Role::Section, tokens.text.two).named(PAGE, "done-sub").wraps());
 	let err_el = save_failed.then(|| Words::new("Couldn't save your setup.", Role::Ui, tokens.error_ink()).named(PAGE, "save-error").wraps());
@@ -419,7 +420,7 @@ fn draw_done_step(page: &Entity<OnboardingPage>, teacher: &SharedString, ready: 
 		.disabled(busy)
 		.on_click(move |_, _, cx| p_finish.update(cx, OnboardingPage::finish));
 
-	let wait_row = waiting.then(|| h_flex().items_center().gap(px(8.)).child(breathing_dot(cx)).child(Words::new("Finishing setup…", Role::Ui, tokens.text.two).named(PAGE, "done-waiting")));
+	let wait_row = waiting.then(|| h_flex().items_center().gap(px(8.)).child(marks::spinner(cx.look().tokens.text.two, px(14.))).child(Words::new("Finishing setup…", Role::Ui, tokens.text.two).named(PAGE, "done-waiting")));
 	sheet(cx)
 		.id(reg("onboarding:done"))
 		.w_full()

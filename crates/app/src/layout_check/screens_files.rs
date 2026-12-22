@@ -51,6 +51,19 @@ fn item(thing: &str, file: &str) -> ElementId {
 	ctl("menu", &format!("file-{thing}-{file}"))
 }
 
+/// Save and Cancel beside the name's field are keys of one kind: one size, on the same glass.
+fn save_and_cancel_are_one_kind(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
+	let (save, cancel, field) = cx.update_window(window, |_, window, _| (window.find(ctl("sidebar", "rename-save")).bounds(), window.find(ctl("sidebar", "rename-cancel")).bounds(), window.find(ctl("sidebar", "rename")).bounds())).unwrap();
+	assert_eq!(save.size, cancel.size, "Save and Cancel are not one size at {width}");
+	// Off both keys, so neither is lit by the pointer.
+	super::hover_contrast::hover_at(cx, window, field.center());
+	let picture = headless::picture(cx, window, &format!("file-rename-keys-{width}"));
+	// Between the sign and the rim, where only the key's own glass shows.
+	let glass = |key: gpui_kit::Bounds<gpui_kit::Pixels>| *picture.image.get_pixel((f32::from(key.center().x) * picture.scale) as u32, (f32::from(key.top() + px(6.)) * picture.scale) as u32);
+	let (save, cancel) = (glass(save), glass(cancel));
+	assert!(save.0.iter().zip(cancel.0).all(|(one, other)| one.abs_diff(other) <= 6), "Save has no tile like Cancel's at {width}: {save:?} beside {cancel:?}");
+}
+
 #[test]
 pub(super) fn a_file_rows_tools_pass_at_all_four_widths() {
 	let now = clock::now_ms();
@@ -78,6 +91,7 @@ pub(super) fn a_file_rows_tools_pass_at_all_four_widths() {
 			let breaches = check_frame_rules(&mut cx, window, class);
 			headless::save_picture(&mut cx, window, &format!("file-rename-{width}"));
 			assert!(breaches.is_empty(), "the rename field at {width}:\n{}", breaches.join("\n"));
+			save_and_cancel_are_one_kind(&mut cx, window, width);
 			if end == "cancel" {
 				click_and_settle(&mut cx, window, ctl("sidebar", "rename-cancel"));
 			} else {

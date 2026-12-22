@@ -184,14 +184,7 @@ impl Frame {
 			return;
 		}
 		if self.in_graph() {
-			let measured = self.page_bounds.get().size;
-			let room = if f32::from(measured.width) > 0. && f32::from(measured.height) > 0. {
-				(f32::from(measured.width), f32::from(measured.height))
-			} else {
-				let size = window.viewport_size();
-				(f32::from(size.width), f32::from(size.height))
-			};
-			if self.graph.update(cx, |graph, cx| graph.zoom_key_down(event, room, cx)) {
+			if self.graph.update(cx, |graph, cx| graph.zoom_key_down(event, cx)) {
 				cx.stop_propagation();
 			}
 			return;

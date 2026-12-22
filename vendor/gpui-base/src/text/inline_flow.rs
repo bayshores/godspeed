@@ -1,4 +1,4 @@
-// Modified for godspeed: the letter reveal's caret and its objects' fades (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal's caret and its objects' fades, and what hangs after an object at a line's end (NOTICE-MODIFICATIONS.md).
 use std::{
     cell::RefCell,
     ops::Range,
@@ -1673,10 +1673,15 @@ fn line_ranges(
 }
 
 fn hanging_len(flow: &FlowItems, ix: usize, end: usize) -> usize {
-    let Some((_, MeasureItem::Text { text, .. }, item)) = flow.over(&(ix..end)).next() else {
+    let Some((item_ix, MeasureItem::Text { text, .. }, item)) = flow.over(&(ix..end)).next() else {
         return 0;
     };
-    if ix == item.start {
+    // Modified for godspeed: the text after an object is an item of its own, and its first marks
+    // and spaces belong on the object's line as those after a word do.
+    let after_object = item_ix
+        .checked_sub(1)
+        .is_some_and(|before| matches!(flow.items[before], MeasureItem::Object { .. }));
+    if ix == item.start && !after_object {
         return 0;
     }
     let rest = &text[ix - item.start..end.min(item.end) - item.start];
@@ -2735,6 +2740,69 @@ mod tests {
         let wrapped: Vec<_> = wrapped.iter().map(|line| line.trim()).collect();
         assert_eq!(wrapped, ["Use", "transform_columns:a", "now"]);
     }
+
+    /// Modified for godspeed: a sentence's period, or the space before its next words, stays on the
+    /// line of the formula before it when the formula fills that line.
+    #[test]
+    fn a_period_or_space_after_an_object_as_wide_as_the_line_stays_on_it() {
+        use super::super::inline::test_draw::in_prepaint;
+        use super::super::inline::test_fonts::{BODY, WideMonoTextSystem};
+        use gpui::TestApp;
+
+        let mut app = TestApp::with_text_system(Arc::new(WideMonoTextSystem));
+        in_prepaint(&mut app, |window, cx| {
+            let style = TextStyle {
+                font_family: BODY.into(),
+                font_size: px(10.).into(),
+                ..Default::default()
+            };
+            for (after, hangs) in [(". Next", ". "), (" Next", " ")] {
+                let items = vec![
+                    MeasureItem::Object {
+                        text: "x² + y² = z²".into(),
+                        id: 0,
+                        renderer: Arc::new(|_, _, _| None),
+                        style: Default::default(),
+                    },
+                    MeasureItem::Text {
+                        text: after.into(),
+                        links: vec![],
+                        highlights: vec![],
+                    },
+                ];
+                // Where the object's line is, how wide the object is, and the texts with the
+                // lines they are on.
+                let mut laid = |width: Option<Pixels>| {
+                    let layout = layout_flow(&items, &[None, None], &style, width, window, cx);
+                    let mut object_at = (Pixels::ZERO, Pixels::ZERO);
+                    let mut texts = Vec::new();
+                    for fragment in &layout.fragments {
+                        match fragment {
+                            PositionedFragment::Object {
+                                object,
+                                selection_bounds,
+                                ..
+                            } => object_at = (selection_bounds.top(), object.metrics.size.width),
+                            PositionedFragment::Text {
+                                text,
+                                selection_bounds,
+                                ..
+                            } => texts.push((selection_bounds.top(), text.to_string())),
+                            PositionedFragment::Image { .. } => {}
+                        }
+                    }
+                    (object_at, texts)
+                };
+                let ((_, object_width), _) = laid(None);
+                let ((object_line, _), texts) = laid(Some(object_width + px(1.)));
+                let words: Vec<_> = texts.iter().map(|(_, text)| text.as_str()).collect();
+                assert_eq!(words, [hangs, "Next"], "after {after:?}");
+                assert_eq!(texts[0].0, object_line, "{hangs:?} left the object's line");
+                assert!(texts[1].0 > object_line, "the next words start a new line");
+            }
+        });
+    }
+
     #[test]
     fn long_inline_code_wraps_in_mixed_flow() {
         use super::super::inline::test_fonts::{BODY, MONO, WideMonoTextSystem};

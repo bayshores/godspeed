@@ -203,7 +203,7 @@ impl CardModel {
 				}
 			}
 			Self::Update(m) => (std::mem::discriminant(&m.snapshot.status), &m.snapshot.version, m.snapshot.percent).hash(&mut h),
-			Self::OldSetup(m) => (m.plugin, m.codex, m.short.as_ref(), m.removed, m.busy, m.error.as_deref()).hash(&mut h),
+			Self::OldSetup(m) => (m.plugin, m.codex, m.removed, m.busy, m.error.as_deref()).hash(&mut h),
 		}
 		h.finish()
 	}

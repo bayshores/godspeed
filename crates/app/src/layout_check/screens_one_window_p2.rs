@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::PAGE_BYTES;
@@ -254,6 +254,17 @@ fn check_1280_file_pane_and_leave_reset(now: i64) {
 	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", 12, 31);
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("ow-file", "print")), "a PDF in the pane has no Print key");
+	// Print and Show in Finder are two plain keys of one row, with one room beside their words.
+	let mut key = |thing: &str| {
+		cx.update_window(window, |_, window, _| {
+			let key = window.find(ctl("ow-file", thing)).bounds();
+			(key.top(), key.size.height, f32::from(key.size.width - window.find(ElementId::Name(format!("txt:ow-file:{thing}").into())).bounds().size.width))
+		})
+		.unwrap()
+	};
+	let (print, reveal) = (key("print"), key("reveal"));
+	assert_eq!((print.0, print.1), (reveal.0, reveal.1), "Print does not stand level with Show in Finder");
+	assert!((print.2 - reveal.2).abs() < 1., "Print has {} points beside its word, Show in Finder {}", print.2, reveal.2);
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-1280");
 	headless::save_picture(&mut cx, window, "ow2-06-file-opened-1280");
 	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));

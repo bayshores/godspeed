@@ -23,7 +23,6 @@ use crate::updater::{UpdateSnapshot, UpdateStatus, UpdaterHandle};
 struct OldSetupState {
 	plugin: bool,
 	codex: bool,
-	short: SharedString,
 	removed: Option<(bool, bool)>,
 	busy: bool,
 	error: Option<SharedString>,
@@ -118,7 +117,6 @@ impl Frame {
 			self.first_run.old_setup = Some(OldSetupState {
 				plugin: boot.old_setup_plugin,
 				codex: boot.old_setup_codex,
-				short: boot.godspeed_dir_short.clone(),
 				removed: None,
 				busy: false,
 				error: None,
@@ -276,7 +274,6 @@ impl Frame {
 			cards.push(CardModel::OldSetup(OldSetupNoticeModel {
 				plugin: old.plugin,
 				codex: old.codex,
-				short: old.short.clone(),
 				removed: old.removed,
 				busy: old.busy,
 				error: old.error.clone(),
@@ -321,12 +318,11 @@ impl Frame {
 
 	/// Seeds an old-setup notice in headless layout checks.
 	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn set_old_setup_fixture(&mut self, plugin: bool, codex: bool, short: &str, cx: &mut Context<Self>) {
+	pub(crate) fn set_old_setup_fixture(&mut self, plugin: bool, codex: bool, cx: &mut Context<Self>) {
 		self.first_run.old_setup = if plugin || codex {
 			Some(OldSetupState {
 				plugin,
 				codex,
-				short: short.to_owned().into(),
 				removed: None,
 				busy: false,
 				error: None,

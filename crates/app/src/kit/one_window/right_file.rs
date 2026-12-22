@@ -223,12 +223,7 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, (ca
 	// Shown for a PDF only.
 	let print_btn = pdf_info.map(|_| {
 		let on_print = file.on_print.clone();
-		Key::new(ctl(PAGE, "print"), KeyKind::Tile)
-			.snug()
-			.px(px(8.))
-			.disabled(printing)
-			.child(Words::new("Print", Role::Key, tokens.text.one).named(PAGE, "print"))
-			.on_click(move |_, window, cx| on_print(window, cx))
+		keys::plain(PAGE, "print", "Print", cx).disabled(printing).on_click(move |_, window, cx| on_print(window, cx))
 	});
 
 	let on_reveal = file.on_reveal.clone();
@@ -271,7 +266,7 @@ fn preview_body(
 			.py(px(36.))
 			.flex()
 			.justify_center()
-			.child(Words::new("Loading preview...", Role::Ui, cx.look().tokens.text.two).named(PAGE, "loading"))
+			.child(Words::new("Loading preview…", Role::Ui, cx.look().tokens.text.two).named(PAGE, "loading"))
 			.into_any_element(),
 		Some(Read::Failed(why)) => {
 			let retry_page = file.files_page.clone();

@@ -8,6 +8,7 @@ use gs_base::time::iso;
 use gs_json::json;
 
 use super::progress_views::{self, SPARSE};
+use super::hover_contrast::hover_at;
 use super::reach::click_in_sight;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::{check_frame_rules, open, settle, sidebar_shown};
@@ -233,6 +234,32 @@ fn the_plus_key_makes_a_space_to_type_in_and_an_untouched_one_goes_when_left() {
 	wait_until(&mut cx, window, "the first space's page", |cx| cx.update(|cx| frame.read(cx).place()) == Place::Space { id: algebra.clone().into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	assert!(app.stores.spaces.get_space(&used).is_some(), "a new space with a chat in it was removed");
+}
+
+/// The "+" key moves aside for the tab of the space it makes. A tip that waits or shows as it does
+/// goes with it: with the pointer still, none stays up under the new tab, naming a key that is no
+/// longer there.
+#[test]
+fn no_tip_of_the_plus_key_stays_under_the_tab_that_took_its_place() {
+	let (_scratch, app) = silent_scratch_app();
+	let algebra = app.stores.spaces.create_space(&json!({ "name": "Linear Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
+	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::Space { id: algebra.clone().into(), page: SpacePage::Progress });
+	let plus = ctl("nav", "add-space");
+	wait_until(&mut cx, window, "the \"+\" key", |cx| shows(cx, window, plus.clone()));
+	let tip = ElementId::Name("bar-tip:card".into());
+	let at = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.find(plus.clone()).bounds()).unwrap();
+	let pointer = at(&mut cx).center();
+	hover_at(&mut cx, window, pointer);
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, tip.clone()), "the \"+\" key shows no tip");
+
+	click_in_sight(&mut cx, window, plus.clone());
+	// A hand moves a little after a press, which asks for the tip again.
+	hover_at(&mut cx, window, pointer + gpui_kit::point(px(1.), px(0.)));
+	wait_for_made_space(&mut cx, window, &frame, &app, Some(&algebra));
+	settle(&mut cx, window);
+	assert!(!at(&mut cx).contains(&pointer), "the \"+\" key did not move aside");
+	assert!(!shows(&mut cx, window, tip), "the tip of the \"+\" key stayed under the new tab");
 }
 
 /// How far `send`'s look has come from `from` toward `to`: 0 for `from` itself, then each of

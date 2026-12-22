@@ -172,21 +172,16 @@ pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut W
 	)
 }
 
+/// A row's mark in its 16 point box, which stays when it is empty so the rows' names line up. A row
+/// with something to fix says so in words, never with a dot beside them.
 fn draw_mark(mark: RowMark, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let box_el = div().size(px(16.)).flex_none().flex().items_center().justify_center();
 	match mark {
 		RowMark::Tick => box_el.child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).into_any_element(),
-		RowMark::Busy => {
-			if cx.reduce_motion() {
-				box_el.child(div().size(px(6.)).rounded(tokens.radius.square).bg(tokens.text.three)).into_any_element()
-			} else {
-				box_el.child(marks::spinner(tokens.text.two, px(13.))).into_any_element()
-			}
-		}
-		RowMark::Need => box_el.child(div().size(px(7.)).rounded(tokens.radius.square).bg(tokens.status.wrong)).into_any_element(),
-		RowMark::Wait => box_el.child(div().size(px(7.)).rounded(tokens.radius.square).bg(tokens.status.soon)).into_any_element(),
-		RowMark::None => box_el.child(div().size(px(6.)).rounded(tokens.radius.square).bg(tokens.text.four)).into_any_element(),
+		// It stands still by itself under Reduce Motion.
+		RowMark::Busy => box_el.child(marks::spinner(tokens.text.two, px(13.))).into_any_element(),
+		RowMark::None => box_el.into_any_element(),
 	}
 }
 

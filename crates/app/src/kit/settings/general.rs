@@ -222,7 +222,7 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatus, ui: &Va
 			})
 			.collect();
 		let p_other = page.clone();
-		let mut other = keys::plain(PAGE, "vault-other", "Other folder...", cx);
+		let mut other = keys::plain(PAGE, "vault-other", "Other folder…", cx);
 		if !busy {
 			other = other.on_click(move |_, window, cx| p_other.update(cx, |p, cx| p.pick_vault_folder(window, cx)));
 		}

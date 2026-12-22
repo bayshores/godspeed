@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, point, px, size};
 use gs_base::clock;
 use gs_core::mocks::mock::{MockLanguage, MockState};
 use gs_json::json;
@@ -248,6 +248,35 @@ fn the_next_question_and_the_results_open_at_their_top() {
 	settle(&mut cx, window);
 	assert!(view.max_offset().y > px(50.), "the results are too short to scroll");
 	assert_eq!(view.offset().y, px(0.), "the results open scrolled down");
+}
+
+/// The card in the middle of a mock's page keeps its width from ready to paused, and the results'
+/// score starts as far into its card as each question does into its own.
+#[test]
+fn a_mocks_cards_keep_one_width_and_one_inset() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), with_data, mock_place());
+	let bounds = |cx: &mut HeadlessAppContext, id: ElementId| cx.update_window(window, |_, window, _| window.find(id).bounds()).unwrap();
+	prepare_ready(&mut cx, window, &frame);
+	let ready = bounds(&mut cx, reg("mock:waiting"));
+	prepare_paused(&mut cx, window, &frame);
+	let paused = bounds(&mut cx, reg("mock:paused"));
+	assert_eq!(ready.size.width, paused.size.width, "the card changes its width as the mock is paused");
+
+	prepare_results(&mut cx, window, &frame);
+	let score = bounds(&mut cx, ElementId::Name("txt:mock:solved".into())).left() - bounds(&mut cx, reg("mock:summary")).left();
+	let question = bounds(&mut cx, ctl("mock", "go-over-q1")).left() - bounds(&mut cx, reg("mock:result-q1")).left();
+	assert!((score - question).abs() <= px(0.5), "the score starts {score:?} into its card and a question's parts {question:?}");
+}
+
+/// Code that fits its box has nothing below it to scroll to.
+#[test]
+fn the_code_box_never_scrolls_into_empty_room() {
+	let (mut cx, window, frame) = open_in(size(px(1100.), px(HEIGHT)), with_data, mock_place());
+	prepare_running_code(&mut cx, window, &frame);
+	let editor = cx.update(|cx| frame.read(cx).mock().read(cx).code_editor.clone());
+	cx.update(|cx| editor.update(cx, |state, cx| state.set_scroll_offset(point(px(0.), px(-500.)), cx)));
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| editor.read(cx).scroll_offset().y), px(0.), "the code scrolled away under an empty box");
 }
 
 /// The scratch services with a fake agent that answers the review chat.

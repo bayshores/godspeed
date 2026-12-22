@@ -218,7 +218,6 @@ pub(crate) struct BootLaunch {
 	pub(crate) appearance: AppearanceSettingsRecord,
 	pub(crate) old_setup_plugin: bool,
 	pub(crate) old_setup_codex: bool,
-	pub(crate) godspeed_dir_short: SharedString,
 	/// The space the learner was last in (`general.activeSpace`), when it still exists.
 	pub(crate) active_space: Option<SharedString>,
 }
@@ -230,17 +229,11 @@ pub(crate) fn read_boot_launch(app: &Arc<gs_services::App>) -> BootLaunch {
 	let whats_new_since = info["whatsNewSince"].as_str().map(str::to_owned);
 	// No look when the settings could not be read, and the window starts on the fog.
 	let appearance = parse_appearance(&info["appearance"], &info["look"]);
-	let home = app.paths.home.to_string_lossy().into_owned();
 	let folder_view = gs_services::app::agent_folder::agent_folder_view(app);
 	let old_setup_plugin = folder_view["oldSetup"]["plugin"].as_bool() == Some(true);
 	let old_setup_codex = folder_view["oldSetup"]["codex"].as_bool() == Some(true);
-	let godspeed_path = folder_view["folder"]
-		.non_empty()
-		.map(str::to_owned)
-		.unwrap_or_else(|| app.paths.home.join("godspeed").to_string_lossy().into_owned());
-	let godspeed_dir_short = short_folder(&godspeed_path, &home).into();
 	let active_space = info["activeSpace"].as_str().map(|id| SharedString::from(id.to_owned()));
-	BootLaunch { onboarding, whats_new_since, appearance, old_setup_plugin, old_setup_codex, godspeed_dir_short, active_space }
+	BootLaunch { onboarding, whats_new_since, appearance, old_setup_plugin, old_setup_codex, active_space }
 }
 
 /// Removes any retired Claude Code plugin or Codex MCP entry left on disk.

@@ -144,7 +144,7 @@ fn request_banner(model: &DeadlineDetailModel, kind: RequestKind, cx: &App) -> A
 		.px(px(16.))
 		.py(px(12.))
 		.child(div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(tokens.spaces[model.color_index % tokens.spaces.len()].fill))
-		.child(Words::new(format!("{} is {}...", model.teacher, request_doing(kind)), Role::Ui, tokens.text.one).named(DETAIL_PAGE, "req-running").wraps())
+		.child(Words::new(format!("{} is {}…", model.teacher, request_doing(kind)), Role::Ui, tokens.text.one).named(DETAIL_PAGE, "req-running").wraps())
 		.test_support()
 		.into_any_element()
 }

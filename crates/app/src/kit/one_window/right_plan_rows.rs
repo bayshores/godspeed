@@ -28,10 +28,8 @@ const ROW_PX: f32 = 8.;
 const ROW_PY: f32 = 6.;
 const ROW_INNER_GAP: f32 = 10.;
 const MARK_W: f32 = 16.;
-const MARK_H: f32 = 24.;
-/// A row of one line: its mark with the room above and below.
-const LINE_ROW_H: f32 = 36.;
-const _: () = assert!(LINE_ROW_H == MARK_H + 2. * ROW_PY);
+/// The least height of a row that can be pressed; its words and the room round them make it taller.
+const LEAST_ROW_H: f32 = 30.;
 const NUM_PT: f32 = 2.;
 const CHECK_SZ: f32 = 13.;
 const DOT_SZ: f32 = 8.;
@@ -51,9 +49,10 @@ fn row_shell() -> Div {
 	h_flex().w_full().min_w_0().items_start().px(px(ROW_PX)).py(px(ROW_PY)).gap(px(ROW_INNER_GAP))
 }
 
-/// Shared mark box wrapper.
-fn mark_box() -> Div {
-	div().relative().w(px(MARK_W)).h(px(MARK_H)).flex_none()
+/// Shared mark box wrapper, as tall as one line of the row's words, so the mark stands beside the
+/// first line at every text size.
+fn mark_box(cx: &App) -> Div {
+	div().relative().w(px(MARK_W)).h(cx.look().tokens.type_.ui.line).flex_none()
 }
 
 /// Shared branching step / homework number column slot.
@@ -177,7 +176,7 @@ pub(super) fn render_visual_rows(plan: &RightPlanData, homework: bool, style: St
 			Mark::Current => div().size(px(DOT_SZ)).flex_none().rounded_full().bg(style.space_fill).into_any_element(),
 			Mark::Upcoming => div().size(px(DOT_SZ)).flex_none().rounded_full().bg(edge).into_any_element(),
 		};
-		mark_box().flex().items_center().justify_center().child(inner)
+		mark_box(cx).flex().items_center().justify_center().child(inner)
 	};
 	if homework {
 		plan.problems
@@ -231,7 +230,7 @@ fn mark(id: &str, state: Mark, space_fill: Hsla, window: &mut Window, cx: &mut A
 	let centered = || div().absolute().top_0().left_0().size_full().flex().items_center().justify_center();
 	let check = (done > 0.).then(|| centered().opacity(done).child(PixelIcon::new(PixelGlyph::Check).size(px(CHECK_SZ)).color(check_ink)));
 	let dot = (done < 1.).then(|| centered().opacity(1. - done).child(div().size(px(DOT_SZ)).flex_none().rounded_full().bg(mix(edge, space_fill, lit))));
-	mark_box().children(check).children(dot).into_any_element()
+	mark_box(cx).children(check).children(dot).into_any_element()
 }
 
 /// A step's or problem's words: cross-fades where they stand when text changes; ink eases and
@@ -311,7 +310,7 @@ fn plan_step_row(
 			.list_row()
 			.w_full()
 			.min_w_0()
-			.min_h(px(LINE_ROW_H))
+			.min_h(px(LEAST_ROW_H))
 			.p(px(0.))
 			.tip(tip)
 			.leaving(leaving)

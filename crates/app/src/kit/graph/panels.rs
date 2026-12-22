@@ -18,13 +18,13 @@ use super::panel_cache::{cached_fact_links, cached_topic_links};
 use super::panel_links::{fact_link_group, topic_files_group};
 use super::reveal::{CHIP_GAP_MS, MOON_GAP_MS, PanelMotion, step_chip_opacity};
 use super::{MoonInks, PAGE, moon_element, topic_mark};
-use crate::derive::graph::{answer_line, same_words, share_links, sure_miss_note, topic_count_line};
+use crate::derive::graph::{SLIP_TAB, answer_line, same_words, share_links, sure_miss_note, topic_count_line};
 use crate::derive::progress::right_words;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::sheet::{inset, sheet};
+use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, glass, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::glide::glide_open;
@@ -37,8 +37,6 @@ const LINK_BUDGET: usize = 6;
 /// The most a fact's panel grows to while it asks before a delete, so more of the fact shows over
 /// the question.
 const ASKING_MOST: f32 = 520.;
-/// Room between the key back to the topic and the fact's card under it.
-const TAB_GAP: f32 = 8.;
 /// A fact's moon in a topic's slip.
 const MOON: f32 = 22.;
 
@@ -138,16 +136,12 @@ pub(crate) fn topic_pane(
 	}
 	let details = (!detail_rows.is_empty()).then(|| v_flex().w_full().min_w_0().gap(px(10.)).children(detail_rows));
 
-	let inner = if stacked {
-		v_flex()
-			.w_full()
-			.gap(px(12.))
-			.child(h_flex().w_full().items_start().gap(px(8.)).child(head_left).child(close_key))
-			.children(details)
-			.child(v_flex().w_full().items_end().gap(px(8.)).children(note_err).child(action_row))
-			.into_any_element()
+	// In one column the keys stay under the part that scrolls, so a long topic never cuts them.
+	let (inner, keys) = if stacked {
+		let words = v_flex().w_full().gap(px(12.)).child(h_flex().w_full().items_start().gap(px(8.)).child(head_left).child(close_key)).children(details);
+		(words, Some(v_flex().w_full().pt(px(12.)).items_end().gap(px(8.)).children(note_err).child(action_row).into_any_element()))
 	} else {
-		v_flex()
+		let words = v_flex()
 			.w_full()
 			.gap(px(10.))
 			.child(
@@ -159,11 +153,11 @@ pub(crate) fn topic_pane(
 					.child(head_left)
 					.child(v_flex().flex_none().items_end().gap(px(6.)).child(h_flex().items_center().gap(px(8.)).child(action_row).child(close_key)).children(note_err.map(|err| div().max_w(px(tokens.widen(240.))).child(err)))),
 			)
-			.children(details)
-			.into_any_element()
+			.children(details);
+		(words, None)
 	};
 
-	panel_card("topic-pane", most, inner, None, cx)
+	panel_card("topic-pane", most, inner.into_any_element(), keys, cx)
 }
 
 fn topic_pane_actions(
@@ -318,7 +312,7 @@ pub(crate) fn fact_pane(
 	let inner = if alone { glide_open(&format!("graph-fact-body:{}", fact.id), ask.is_none(), inner, window, cx) } else { inner };
 	let tab = topic.map(|t| fact_topic_tab(model, t, cx));
 	let wanted = if ask.is_some() { most.max(ASKING_MOST) } else { most };
-	let tab_h = if tab.is_some() { f32::from(cx.look().tokens.size.key) + TAB_GAP } else { 0. };
+	let tab_h = if tab.is_some() { SLIP_TAB } else { 0. };
 	let most = wanted.min(room - tab_h);
 	v_flex().w_full().children(tab).child(panel_card("fact-pane", most, inner, Some(question), cx)).into_any_element()
 }
@@ -336,14 +330,17 @@ fn fact_topic_tab(model: &GraphModel, topic: &GraphTopicRecord, cx: &App) -> Any
 		.child(topic_mark(topic, cx))
 		.child(div().min_w_0().child(Words::new(topic.name.clone(), Role::Key, tokens.text.one).named(PAGE, "topic-tab-name").cut()))
 		.on_click(move |_, _, cx| back_page.update(cx, |g, cx| g.back_to_topic(cx)));
-	h_flex().w_full().pb(px(TAB_GAP)).child(back).into_any_element()
+	h_flex().w_full().h(px(SLIP_TAB)).items_start().child(back).into_any_element()
 }
 
-/// A panel's card, at most `most` tall: `inner` scrolls once the card meets that, and `foot` (the
-/// question before a delete) stays under it, always in sight.
+/// A panel's card, at most `most` tall: `inner` scrolls once the card meets that, and `foot` (a
+/// topic's keys, or the question before a delete) stays under it, always in sight. The card lies
+/// over the picture, so its glass lets no topic or name through.
 fn panel_card(name: &str, most: f32, inner: AnyElement, foot: Option<AnyElement>, cx: &App) -> AnyElement {
 	let body = div().id(reg(&format!("scroll:{PAGE}:{name}"))).w_full().flex_shrink(1.).min_h_0().overflow_y_scroll().child(inner).test_support();
-	sheet(cx)
+	div()
+		.relative()
+		.child(glass::over_words(cx.look().tokens.glass.panel))
 		.w_full()
 		.max_h(px(most))
 		.flex()

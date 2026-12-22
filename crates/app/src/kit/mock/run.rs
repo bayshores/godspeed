@@ -17,6 +17,7 @@ use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, TestSuppor
 use gs_core::mocks::mock::MockLanguage;
 use gs_core::mocks::mock_run::run_file;
 
+use super::CARD_W;
 use crate::derive::mock::{CodeFn, MockExample, example_call, example_line};
 use crate::kit::rise_in::rise_in;
 use crate::kit::choice::{ChoiceOption, segmented};
@@ -45,7 +46,7 @@ pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, cx: &A
 		(state.action_busy, state.action_error.clone())
 	};
 	let resume_page = page.clone();
-	let label = if busy { "Resuming..." } else { "Resume" };
+	let label = if busy { "Resuming…" } else { "Resume" };
 	let mut resume = keys::main("mock", "resume", label, cx).px(px(20.));
 	if busy {
 		resume = resume.disabled(true);
@@ -56,7 +57,7 @@ pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, cx: &A
 	sheet(cx)
 		.id(reg("mock:paused"))
 		.w_full()
-		.max_w(px(520.))
+		.max_w(px(CARD_W))
 		.flex()
 		.flex_col()
 		.p(px(28.))
@@ -330,7 +331,7 @@ fn examples_panel(
 	let mut run_key = Key::new(ctl("mock", "run-examples"), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(px(14.))
-		.child(Words::new(if running { "Running..." } else { "Run examples" }, Role::Key, tokens.text.one).named("mock", "run-examples"));
+		.child(Words::new(if running { "Running…" } else { "Run examples" }, Role::Key, tokens.text.one).named("mock", "run-examples"));
 	if running {
 		run_key = run_key.disabled(true);
 	} else {

@@ -99,6 +99,9 @@ fn pick_the_last_space_from_the_keys(cx: &mut HeadlessAppContext, window: AnyWin
 	// With the keys, the row wears no fill.
 	let row = cx.update_window(window, |_, window, _| window.find(last).bounds()).unwrap();
 	let shot = headless::picture(cx, window, "lesson-move-lesson-1500");
+	let picked_box = Bounds::new(point(row.left() + px(13.), row.center().y - px(7.)), size(px(14.), px(14.)));
+	let (ratio, _, _) = super::pixels::contrast_span(&shot, picked_box).expect("the picked row's box is drawn");
+	assert!(ratio >= super::hover_contrast::MARKS_FLOOR, "the check in the picked row's box stands at {ratio:.2} on its fill");
 	let card = *shot.image.get_pixel(((f32::from(row.right()) - 8.) * shot.scale) as u32, ((f32::from(row.bottom()) + 7.) * shot.scale) as u32);
 	let blank = Bounds::from_corners(point(row.right() - px(120.), row.top() + px(2.)), point(row.right() - px(4.), row.bottom() - px(2.)));
 	// The dialog's glass shades a little from its top to its foot, so a fill is a lift past that.
@@ -161,6 +164,8 @@ fn check_inline_rename_and_more_dialogs() {
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("card:lesson-stats")).is_some()).unwrap(), "Lesson stats card missing");
 	headless::save_picture(&mut cx, window, "lesson-stats-card-1500");
+	let high = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.find(ElementId::Name(format!("txt:stats:{thing}").into())).bounds().size.height).unwrap();
+	assert_eq!(high(&mut cx, "coverage"), high(&mut cx, "replies"), "the graph's coverage does not fit one line of the stats card");
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("card:lesson-stats")).is_none()).unwrap(), "Esc did not close stats card");

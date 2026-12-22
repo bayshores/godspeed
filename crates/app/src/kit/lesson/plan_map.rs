@@ -11,7 +11,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, FontWeight, Global, Hsla, MouseButton, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px};
 
-use super::plan::PlanAt;
+use super::plan::{PlanAt, plan_bar_key};
 use crate::derive::P;
 use crate::derive::plan_map::{ARROW_HEAD, CompactMetrics, HEAD_MOUTH, InlineMapFit, NodeMetrics, PlanLayout, RankDir, Seg, StepBox, compact_plan_layout, plan_branches, plan_layout};
 use crate::kit::dialog::{self, Card, Open};
@@ -111,14 +111,9 @@ pub(crate) fn plan_map_key(page: &Entity<LessonPage>, at: PlanAt<'_>, cx: &App) 
 	if !plan_branches(at.steps.len(), at.links) {
 		return None;
 	}
-	let tokens = &cx.look().tokens;
 	let page = page.clone();
-	let key = Key::new(ctl("lesson", "plan-map-open"), KeyKind::Tile)
-		.h(tokens.size.key)
-		.px(px(12.))
-		.gap(px(6.))
-		.child(PixelIcon::new(PixelGlyph::Branch).color(tokens.text.two))
-		.child(Words::new("Plan map", Role::Key, tokens.text.one).named("lesson", "plan-map-label"))
+	let icon = PixelIcon::new(PixelGlyph::Branch).color(cx.look().tokens.text.two);
+	let key = plan_bar_key("plan-map-open", icon, "Plan map", "plan-map-label", cx)
 		.on_click(move |_, window, cx| {
 			page.update(cx, |page, cx| page.enlarge(Enlarged::Plan, window, cx));
 		});

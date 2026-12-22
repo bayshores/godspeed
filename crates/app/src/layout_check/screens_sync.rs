@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext, Keystroke, PlatformInput, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext, Keystroke, PlatformInput, point, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
@@ -14,6 +14,8 @@ use gs_base::locks::LockKey;
 use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncStatus, SyncFileItem, SyncItemKind};
 use gs_json::json;
 
+use super::hover_contrast::MARKS_FLOOR;
+use super::pixels::contrast_span;
 use super::rules::{self, Found};
 use super::{HEIGHT, click_and_settle, frames_asked_at_rest, open_in, settle, ticked, views};
 use crate::frame::Frame;
@@ -197,6 +199,7 @@ fn check_sync_dialog_widths_themes_and_selection() {
 		if let Some(name) = tag {
 			headless::save_picture(&mut cx, window, name);
 		}
+		check_second_lines_and_ticks(&mut cx, window, width);
 		press_escape(&mut cx, window);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:sync-files")).is_none()).unwrap(), "Esc did not close Sync files dialog at {width}");
 	}
@@ -235,6 +238,21 @@ fn check_sync_dialog_widths_themes_and_selection() {
 	// Clicking Sync selected on a fixed frame closes the dialog cleanly.
 	click_and_settle(&mut cx, window, ctl("sync-dialog", "sync-selected"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:sync-files")).is_none()).unwrap());
+}
+
+/// Each space's second line starts under its name, with a check box before the name or without one,
+/// and the check in a ticked box shows on the box's fill.
+fn check_second_lines_and_ticks(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
+	let mut bounds = |id: ElementId| cx.update_window(window, |_, window, _| window.find(id).bounds()).unwrap();
+	for space in ["spc_cse29", "spc_bio"] {
+		let name = bounds(ElementId::Name(format!("cut:sync-dialog:name-{space}").into()));
+		let line = bounds(ElementId::Name(format!("txt:sync-dialog:mode-{space}").into()));
+		assert!((name.left() - line.left()).abs() <= px(0.5), "{space}'s name starts at {:?} and the line under it at {:?} at {width}", name.left(), line.left());
+	}
+	let middle = bounds(ctl("sync-dialog", "space-cb-spc_cse29")).center();
+	let in_the_box = Bounds::new(point(middle.x - px(6.), middle.y - px(6.)), size(px(12.), px(12.)));
+	let (ratio, _, _) = contrast_span(&headless::capture(cx, window), in_the_box).expect("the box is drawn");
+	assert!(ratio >= MARKS_FLOOR, "the check in a ticked box stands at {ratio:.2} on its fill at {width}");
 }
 
 /// A file that could not be read says why under its name at every width, so the learner knows what to

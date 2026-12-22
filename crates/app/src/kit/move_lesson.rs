@@ -118,7 +118,8 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 /// One pick of the radio group: a key row with the drawn box, the space's name and, for the space
 /// the lesson is in, "current" at the right.
 fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, busy: bool, (id, pick, keys): (SharedString, OnPickSpace, FocusHandle), cx: &App) -> AnyElement {
-	let bar = cx.look().tokens.bar;
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let thing = format!("space-{at}");
 	let face = if picked { pixel::notched_backdrop(bar.ink, None) } else { pixel::notched_backdrop(bar.fill, Some(bar.ink)) };
 	let check_box = div()
@@ -129,7 +130,7 @@ fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, bus
 		.items_center()
 		.justify_center()
 		.child(face)
-		.children(picked.then(|| PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar.fill)));
+		.children(picked.then(|| PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(tokens.text.on_space)));
 	let note = current.then(|| Words::new("current", Role::Ui, bar.muted).named(NAME, &format!("{thing}-current")));
 	Key::new(ctl(NAME, &thing), KeyKind::Row)
 		.role(A11yRole::RadioButton)

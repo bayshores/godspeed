@@ -111,10 +111,16 @@ pub(crate) fn reg(name: &str) -> ElementId {
 pub(crate) const ROW_GAP: f32 = 2.;
 
 /// `el` as a box that clips what it holds on purpose (math cut to its first row, the folded
-/// problem's excerpt), named `reg:clip:<name>`: the layout check calls no text cut off in it. The
-/// name and the clip come only together, so neither is set alone.
+/// problem's excerpt), named `reg:clip:<name>`: the layout check calls no text cut off in it.
 pub(crate) fn clipping(el: Div, name: &str) -> Stateful<Div> {
-	el.id(ElementId::Name(format!("reg:clip:{name}").into())).overflow_hidden()
+	clipping_while(true, el, name)
+}
+
+/// As `clipping`, for a room that opens, shuts or grows round a control: it clips only while it is
+/// `moving`, so the keyboard focus ring outside the control shows whole at rest. The name stays, so
+/// what it holds keeps its state.
+pub(crate) fn clipping_while(moving: bool, el: Div, name: &str) -> Stateful<Div> {
+	el.id(ElementId::Name(format!("reg:clip:{name}").into())).when(moving, |el| el.overflow_hidden())
 }
 
 /// A region allowed to stretch past what it holds, with `why` stating the reason, as `data-fills`

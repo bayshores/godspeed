@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui_kit::base::{ElementExt as _, Interpolate as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, HighlightStyle, Hsla, SharedString, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, HighlightStyle, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px, relative};
 use gs_core::messages::content_reader::{SpanKind, read_content_spans};
 
 use super::unfold::unfold_for_find;
@@ -37,8 +37,8 @@ use crate::writing::TypedMath;
 
 /// Drawn math beside a line of `Talk`, at its size and a little more.
 const MATH_SIZE: f32 = 18.;
-/// The answered card's room above and below its parts, and between them, which its Show details key
-/// reaches over.
+/// The room above and below the parts of an answered or concluded card, which the keys at its edge
+/// reach over, and the room between an answered card's parts.
 const CARD_Y: f32 = 10.;
 const CARD_GAP: f32 = 6.;
 /// Inverse flash duration: holds solid right/wrong for 110 ms, then settles over 110 ms.
@@ -120,8 +120,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	let role = if open { Role::Talk } else { Role::Ui };
 	// Open, the question may take many lines: the badge and the arrow stand beside its first.
 	let line = role.of(&cx.look().tokens).line;
-	let beside_first = |part: AnyElement| div().flex_none().h(line).flex().items_center().child(part);
-	let verdict_chip = verdict_chip.map(|chip| if open { beside_first(chip).into_any_element() } else { chip });
+	let verdict_chip = verdict_chip.map(|chip| if open { beside_first(chip, line).into_any_element() } else { chip });
 	let summary_question = tool_text(&format!("answered-{at}-q"), &block.question, (role, q_ink, !open), question_lit, window, cx);
 
 	let show_given = block.shows_given();
@@ -130,10 +129,12 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	let compact_answer = compact_answer.map(|answer| div().max_w(relative(0.42)).min_w_0().child(answer).on_prepaint(move |drawn, _, _| answer_room.set([answer_room.get()[0], Some(drawn.size.width)])));
 
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink).into_any_element();
-	let chevron = if open { beside_first(chevron).mt(px(CARD_Y)).into_any_element() } else { chevron };
 	let toggle_state = open_state.clone();
-	// It reaches below over the card's room only when nothing follows its line.
+	// The key reaches below over the card's room only when nothing follows its line.
 	let below = if open || block.thinking.is_some() { CARD_GAP } else { CARD_Y };
+	// Folded, the arrow is centered in the key: where the key reaches less far below the line than
+	// above it, the difference goes above the arrow, so the arrow stays on the line.
+	let chevron = if open { beside_first(chevron, line).mt(px(CARD_Y)) } else { div().flex_none().mt(px(CARD_Y - below)).child(chevron) };
 	let toggle_btn = Key::new(ctl("lesson", &format!("answered-toggle-{at}")), KeyKind::Row)
 		.held(px(CARD_Y))
 		.mb(px(-below))
@@ -182,6 +183,11 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	(card_bg, card)
 }
 
+/// `part` centered in the height of one `line`, so it stands beside the first line of words that wrap.
+fn beside_first(part: AnyElement, line: Pixels) -> Div {
+	div().flex_none().h(line).flex().items_center().child(part)
+}
+
 /// The wash a right or wrong answer's card flashes with, and how much of it shows now, from the
 /// moment the answer was released.
 fn card_flash(block: &AnsweredBlock, released: Option<Moment>, window: &mut Window, cx: &mut App) -> (Option<Hsla>, f32) {
@@ -209,7 +215,8 @@ pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window,
 		let t = &cx.look().tokens;
 		(t.glass.card.fill, t.text.one, t.text.two)
 	};
-	let chip = block.outcome.map(|outcome| outcome_chip(outcome.label(), outcome.solved(), &format!("concluded-{at}-outcome"), cx));
+	let line = Role::Talk.of(&cx.look().tokens).line;
+	let chip = block.outcome.map(|outcome| beside_first(outcome_chip(outcome.label(), outcome.solved(), &format!("concluded-{at}-outcome"), cx), line));
 	let verdict = block.verdict.as_ref().map(|verdict| {
 		let line = fitted_math(&format!("lesson-verdict-{at}"), verdict.clone(), window, cx);
 		in_role(Role::Talk, text_one, cx).w_full().child(line)
@@ -234,7 +241,8 @@ pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window,
 	});
 	let solution = block.solution.as_ref().filter(|_| open).map(|solution| {
 		let line = fitted_math(&format!("lesson-solution-{at}"), solution.clone(), window, cx);
-		in_role(Role::Talk, text_one, cx).w_full().pt(px(4.)).child(line)
+		// The key above reaches over the card's room, so the solution brings that room back.
+		in_role(Role::Talk, text_one, cx).w_full().pt(px(CARD_Y + 4.)).child(line)
 	});
 	let solution = glide(&format!("lesson:solution-{at}"), div().w_full().children(solution), window, cx);
 	v_flex()
@@ -242,11 +250,11 @@ pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window,
 		.relative()
 		.w_full()
 		.px(px(16.))
-		.py(px(10.))
+		.py(px(CARD_Y))
 		.gap(px(8.))
 		.child(pixel::notched_backdrop(plate_fill, None))
 		.child(h_flex().w_full().min_w_0().items_start().gap(px(10.)).children(chip).child(div().flex_1().min_w_0().children(verdict)))
-		.children(toggle.map(|toggle| h_flex().child(toggle)))
+		.children(toggle.map(|toggle| h_flex().mb(px(-CARD_Y)).child(toggle)))
 		.child(solution)
 		.test_support()
 		.into_any_element()
@@ -416,7 +424,8 @@ pub(crate) fn thinking_row(
 		glide(&format!("lesson:thinking-glide-{thing}"), div().w_full().children(body), window, cx)
 	};
 	let box_el = if in_card {
-		v_flex().id(reg(&format!("lesson:{thing}"))).relative().w_full().gap(px(4.)).child(h_flex().w_full().child(trigger)).child(body_el)
+		// Folded, the row is the card's last line, and its key reaches over the card's room.
+		v_flex().id(reg(&format!("lesson:{thing}"))).relative().w_full().when(!open, |row| row.mb(px(-CARD_Y))).gap(px(4.)).child(h_flex().w_full().child(trigger)).child(body_el)
 	} else {
 		let well_bg = cx.look().tokens.surface.well;
 		v_flex()

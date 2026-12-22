@@ -433,20 +433,17 @@ impl RenderOnce for Key {
 			});
 		} else if let Some(tip) = self.tip {
 			let words = words_now(tip, window, cx);
-			if self.kind.in_bar() {
-				let anchor = window.with_element_namespace(id.clone(), |window| window.use_keyed_state("bar-tip", cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone());
-				let seen = anchor.clone();
-				key = key.on_prepaint(move |bounds, _, _| seen.set(Some(bounds))).tooltip(move |window, cx| {
-					if let Some(bounds) = anchor.get()
-						&& let Some(bar_bottom) = super::popup::bar_edge(bounds, window, cx)
-					{
-						return super::words::placed_tooltip(words.borrow().clone(), bounds, TipPlace::BelowBar(bar_bottom), window, cx);
-					}
-					super::words::tip(words.borrow().clone(), window, cx)
-				});
-			} else {
-				key = key.tooltip(move |window, cx| super::words::tip(words.borrow().clone(), window, cx));
-			}
+			// The tip clears the key itself, so it never lies on the sign it explains.
+			let anchor = window.with_element_namespace(id.clone(), |window| window.use_keyed_state("tip-key", cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone());
+			let seen = anchor.clone();
+			let in_bar = self.kind.in_bar();
+			key = key.on_prepaint(move |bounds, _, _| seen.set(Some(bounds))).tooltip(move |window, cx| {
+				let bounds = anchor.get().unwrap_or_default();
+				if in_bar && let Some(bar_bottom) = super::popup::bar_edge(bounds, window, cx) {
+					return super::words::bar_key_tooltip(words.borrow().clone(), bounds, anchor.clone(), bar_bottom, cx);
+				}
+				super::words::placed_tooltip(words.borrow().clone(), bounds, TipPlace::Default, window, cx)
+			});
 		}
 		if self.kind == KeyKind::Bar && radius == px(0.) {
 			focus::take_inset_with(key.test_support(), &id, &keys, None, window, cx).into_any_element()
@@ -649,6 +646,12 @@ pub(crate) fn close(page: &str, thing: &str, cx: &App) -> Key {
 		.tip("Close")
 		.aria_label("Close")
 		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.one))
+}
+
+/// A square glass tile with one sign, such as the − and + around a number.
+pub(crate) fn sign(page: &str, thing: &str, sign: &'static str, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Tile).aria_label(sign).size(tokens.size.key).justify_center().child(Words::new(sign, Role::Key, tokens.text.one).named(page, thing))
 }
 
 /// The view's one main action: the lit tile, in a space or not, on a page or in a dialog.

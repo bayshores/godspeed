@@ -57,15 +57,17 @@ pub(crate) fn stop<'a>(sky: &'a Sky, keyed: Option<&str>, picked: Option<&str>) 
 impl GraphPage {
 	/// Bare `+`/`=`/`-`/`0` zoom shortcuts handled from the Graph page whenever the canvas is
 	/// visible (not under All facts, not on an empty graph, not behind a panel that takes the room).
-	pub(crate) fn zoom_key_down(&mut self, event: &KeyDownEvent, (room_w, room_h): (f32, f32), cx: &mut Context<Self>) -> bool {
+	pub(crate) fn zoom_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
 		if self.all_facts.is_some() {
 			return false;
 		}
-		if self.data.ready().is_none_or(|d| d.topics.is_empty() || d.facts.is_empty()) {
+		if self.data.ready().is_none_or(|data| data.is_empty()) {
 			return false;
 		}
 		let has_panel = self.selected_fact.is_some() || self.selected_topic.is_some();
-		if has_panel && panel_place(room_w.max(320.), room_h.max(240.)) == PanelPlace::Alone {
+		// The picture as last drawn knows the height over the foot, which decides where a panel goes.
+		let alone = self.last_scene.borrow().as_ref().is_some_and(|scene| panel_place(scene.frame.w, scene.frame.base_room.y1) == PanelPlace::Alone);
+		if has_panel && alone {
 			return false;
 		}
 		let mods = &event.keystroke.modifiers;

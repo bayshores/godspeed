@@ -368,14 +368,8 @@ fn mock_box_card(page: &Entity<DeadlineDetailPage>, state: MockBoxState<'_>, win
 
 fn stepper_row(label: &'static str, thing: &'static str, range: StepRange, value: i64, busy: bool, on_step: impl Fn(i64, &mut App) + Clone + 'static, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let mut less = Key::new(ctl(DETAIL_PAGE, &format!("{thing}-less")), KeyKind::Tile)
-		.h(tokens.size.key)
-		.px(px(10.))
-		.child(Words::new("−", Role::Key, tokens.text.one).named(DETAIL_PAGE, &format!("{thing}-less")));
-	let mut more = Key::new(ctl(DETAIL_PAGE, &format!("{thing}-more")), KeyKind::Tile)
-		.h(tokens.size.key)
-		.px(px(10.))
-		.child(Words::new("+", Role::Key, tokens.text.one).named(DETAIL_PAGE, &format!("{thing}-more")));
+	let mut less = keys::sign(DETAIL_PAGE, &format!("{thing}-less"), "−", cx);
+	let mut more = keys::sign(DETAIL_PAGE, &format!("{thing}-more"), "+", cx);
 	let on_less = on_step.clone();
 	if !busy && value > range.min {
 		less = less.on_click(move |_, _, cx| on_less(-range.step, cx));

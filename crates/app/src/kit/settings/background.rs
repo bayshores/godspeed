@@ -20,8 +20,9 @@ use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::slider::{self, DiscreteSliderSpec, Ticks};
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, sheet};
+use crate::kit::{ctl, glass};
 use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
 use crate::look::ground::{Backdrop, plain, plain_pick};
 use crate::look::tint::{free_color, held_lightness};
 use gs_core::contracts::oklch::{Oklch, oklch_of, rgb_of};
@@ -114,7 +115,16 @@ fn tile(kind: BackgroundKind, shown: Option<Backdrop>, picked: bool, cx: &App) -
 	let corner = tokens.radius.mark_key;
 	let picture = match shown {
 		Some(backdrop) => div().w_full().h(px(PICTURE_H)).child(backdrop::small(backdrop, corner)),
-		None => sheet::inset(cx).w_full().h(px(PICTURE_H)).flex().items_center().justify_center().child(PixelIcon::new(PixelGlyph::Plus).size(px(16.)).color(tokens.text.two)),
+		// A well with the pictures' own corner, so the four tiles match.
+		None => div()
+			.relative()
+			.w_full()
+			.h(px(PICTURE_H))
+			.flex()
+			.items_center()
+			.justify_center()
+			.child(glass::backdrop(Glass { radius: corner, ..tokens.glass.well }))
+			.child(PixelIcon::new(PixelGlyph::Plus).size(px(16.)).color(tokens.text.two)),
 	};
 	let ink = if picked { tokens.text.one } else { tokens.text.two };
 	Key::new(ctl(PAGE, slug(kind)), KeyKind::Tile)

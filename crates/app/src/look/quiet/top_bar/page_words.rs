@@ -25,7 +25,7 @@ use gpui_kit::{AnyElement, App, ElementId, SharedString, TestSupportExt as _, Wi
 
 use crate::derive::bar_tabs::riding_out;
 use crate::kit::bar_tile::GAP;
-use crate::kit::clipping;
+use crate::kit::clipping_while;
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::motion::spring::{Channel, ZEN};
@@ -321,13 +321,14 @@ struct Shown {
 	fade: Option<f32>,
 }
 
-/// A word in its room. At rest it is drawn as it is; growing it keeps its start and is cut at its
+/// A word in its room. At rest it is drawn as it is, uncut; growing it keeps its start and is cut at its
 /// end; coming or going it keeps its place at the room's end and is cut to the room. `inert`: it
 /// takes no click.
 fn word_tile(key: &str, word: AnyElement, shown: Shown, inert: bool, cx: &App) -> AnyElement {
 	let inner = if inert { motion::inert(div()) } else { div() }.id(ElementId::Name(format!("bar-word-tile:{key}").into()));
-	let slot = clipping(div(), &format!("bar-word:{key}")).flex_none().ml(px(-shown.closed));
-	if shown.room >= 1. && shown.tone >= 1. && !shown.growing {
+	let still = shown.room >= 1. && shown.tone >= 1. && !shown.growing;
+	let slot = clipping_while(!still, div(), &format!("bar-word:{key}")).flex_none().ml(px(-shown.closed));
+	if still {
 		return slot.child(inner.child(word)).test_support().into_any_element();
 	}
 	let inner = inner.absolute().top_0().bottom_0().flex().items_center();

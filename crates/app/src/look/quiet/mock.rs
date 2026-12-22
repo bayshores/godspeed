@@ -14,6 +14,7 @@ use crate::frame::{Frame, go_to};
 use crate::kit::{bar_tile, ctl};
 use crate::kit::error_line::error_line;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::mock::CARD_W;
 use crate::kit::mock::results::mock_results;
 use crate::kit::mock::run::{mock_paused, mock_run};
 use crate::kit::mock::waiting::mock_waiting;
@@ -171,7 +172,7 @@ fn placeholders(room: Room, cx: &App) -> AnyElement {
 	let blocks = v_flex()
 		.id(reg("mock:waiting-blocks"))
 		.w_full()
-		.max_w(px(520.))
+		.max_w(px(CARD_W))
 		.gap(px(14.))
 		.child(block(px(220.), px(24.), cx))
 		.child(block(px(360.), px(16.), cx))

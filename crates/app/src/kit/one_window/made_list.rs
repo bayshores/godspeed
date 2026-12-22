@@ -5,7 +5,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
-use super::chats_rail::{AFTER_SYMBOL, CHAT_ROW, ROW_SIDE, row_symbol};
+use super::chats_rail::{AFTER_SYMBOL, CHAT_ROW, ROW_SIDE, head_height, row_symbol};
 use super::files_column::{KeyCallback, ROW_PAD};
 use crate::derive::one_window::{MadeItem, MadeKind};
 use crate::frame::{Frame, go_to};
@@ -30,10 +30,10 @@ pub(super) fn made_list(named: &Named, items: &[MadeItem], open_file: &KeyCallba
 		.into_any_element()
 }
 
-/// The `Made` head.
+/// The `Made` head, as high as the heads of Chats and Files, which hold a key.
 pub(super) fn made_head(page: &str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	div().h(px(CHAT_ROW)).pl(px(ROW_SIDE)).flex().items_center().child(Words::new("Made", Role::Body, tokens.text.one).named(page, "made-head")).into_any_element()
+	div().h(px(head_height(tokens))).pl(px(ROW_SIDE)).flex().items_center().child(Words::new("Made", Role::Body, tokens.text.one).named(page, "made-head")).into_any_element()
 }
 
 fn made_row(

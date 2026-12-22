@@ -123,6 +123,8 @@ pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, on_close: Option
 		let meta = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(scope).child(weight).into_any_element();
 		(head, Some(meta))
 	} else {
+		// The weight stands level with the title's first line, also where a long title wraps.
+		let weight = div().flex_none().h(tokens.type_.section.line).flex().items_center().child(weight);
 		let head = h_flex()
 			.w_full()
 			.items_start()

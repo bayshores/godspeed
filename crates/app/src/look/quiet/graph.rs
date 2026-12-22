@@ -17,7 +17,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
 
 use crate::derive::graph::{
-	CamFrame, PANEL_SIDE_W, PANEL_STACK_W, PanelPlace, Rect, nothing_grouped, panel_place, room_above_slip, room_beside_panel, sorts_next_line,
+	CamFrame, PANEL_SIDE_W, PANEL_STACK_W, PanelPlace, Rect, SLIP_MOST, SLIP_TOP, nothing_grouped, panel_place, room_above_slip, room_beside_panel, sorts_next_line,
 };
 use crate::derive::graph_figures::{figures_of, rest_lines};
 use crate::derive::graph_layout::{fit_picture, fit_spaces, open_space_top, star_pitch};
@@ -45,8 +45,6 @@ use crate::records::graph::{GraphData, GraphFactRecord};
 const LOADING_AFTER: Duration = Duration::from_millis(240);
 /// A panel floating beside the picture keeps this far from the picture's top.
 const SIDE_TOP_ROOM: f32 = 24.;
-/// The gap over a slip docked under the picture.
-const SLIP_TOP: f32 = 8.;
 /// The room around a panel in the picture's place.
 const ALONE_PAD: f32 = 8.;
 /// Smooth reveal/cover duration for `graph_share` (CSS ease, max <= 0.05/frame at 120 Hz).
@@ -127,11 +125,10 @@ fn ready_layers(
 	cx: &mut App,
 ) -> (Option<AnyElement>, Option<AnyElement>) {
 	let model = sky.graph.as_ref();
-	let has_facts = !data.facts.is_empty();
 	let show_chrome = graph_share > 0.005;
 	let top = show_chrome.then(|| error_lines(model, pad_x, cx)).flatten();
 
-	if data.topics.is_empty() || !has_facts {
+	if data.is_empty() {
 		let chrome = show_chrome.then(|| {
 			let empty = v_flex().id(root_id).size_full().children(top).child(empty_graph(model, pad_x, cx)).test_support().into_any_element();
 			wrap_chrome(empty, graph_share, sky.in_graph)
@@ -148,11 +145,11 @@ fn ready_layers(
 	let selected_topic = show_chrome.then(|| model.selected_topic.as_deref().and_then(|id| data.topics.iter().find(|t| t.id.as_ref() == id))).flatten();
 	let selected_fact = show_chrome.then(|| model.selected_fact.as_deref().and_then(|id| data.facts.iter().find(|f| f.id.as_ref() == id))).flatten();
 	let has_panel = selected_fact.is_some() || selected_topic.is_some();
-	let place = panel_place(room_w, room_h);
+	let place = panel_place(room_w, base_room.y1);
 	let alone = has_panel && place == PanelPlace::Alone;
 	let side = place == PanelPlace::Side;
 	let top_h = if top.is_some() { 44. } else { 0. };
-	let under_est_h = (room_h * 0.36).clamp(180., 320.);
+	let under_est_h = (room_h * 0.36).clamp(180., SLIP_MOST);
 	let measured_slip = window.use_keyed_state("graph:under-slip-h", cx, |_, _| Rc::new(Cell::new(0.0_f32))).read(cx).clone();
 	let under_h = if measured_slip.get() > 40. { measured_slip.get() } else if has_panel && place == PanelPlace::Under { under_est_h } else { 0. };
 
@@ -290,7 +287,7 @@ fn build_chrome_layer(
 		alone: l.alone,
 		most: match l.place {
 			PanelPlace::Side => room_most,
-			PanelPlace::Under => room_most.min(320.),
+			PanelPlace::Under => room_most.min(SLIP_MOST),
 			PanelPlace::Alone => room_most.min(640.),
 		},
 		room: room_most,

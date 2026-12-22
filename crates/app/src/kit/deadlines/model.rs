@@ -262,12 +262,12 @@ pub(crate) fn request_failed_line(state: &DeadlineRequestView, ask_error: Option
 /// Short status text on a mock row in the path.
 pub(crate) fn mock_row_line(mock: &MockSummaryRecord) -> String {
 	match mock.state {
-		MockState::Writing => if mock.error.is_some() { "Couldn't write".to_owned() } else { "Writing...".to_owned() },
+		MockState::Writing => if mock.error.is_some() { "Couldn't write".to_owned() } else { "Writing…".to_owned() },
 		MockState::Ready if mock.questions == 1 => "1 question".to_owned(),
 		MockState::Ready => format!("{} questions", mock.questions),
 		MockState::Running => "In progress".to_owned(),
 		MockState::Paused => "Paused".to_owned(),
-		MockState::Grading => if mock.error.is_some() { "Couldn't grade".to_owned() } else { "Grading...".to_owned() },
+		MockState::Grading => if mock.error.is_some() { "Couldn't grade".to_owned() } else { "Grading…".to_owned() },
 		MockState::Graded => format!("{} of {}", mock.solved.unwrap_or(0), mock.questions),
 	}
 }

@@ -666,7 +666,7 @@ fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 /// Rule 3: a text lies inside its nearest control or region; a text marked cut, which ends where
 /// its room does, only up and down; inside a scrolling region only across, since the rest is reached
 /// by scrolling, and not at all in a wide formula's sideways scroll (`reg:sideways:`) or a box that
-/// clips on purpose (`reg:clip:`, made only by `kit::clipping`). Drawn math counts as text
+/// clips on purpose (`reg:clip:`, made only by `kit::clipping` and `kit::clipping_while`). Drawn math counts as text
 /// (`txt:math`).
 pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 	found

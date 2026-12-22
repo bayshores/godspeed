@@ -18,7 +18,7 @@ use crate::kit::dialog::{self, AskFirst};
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem};
-use crate::kit::pixel_icon::PixelGlyph;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::{self, OnAction};
 use crate::kit::words::{self, Role, TipPlace, Words};
 use crate::kit::{ctl, focus, reg};
@@ -206,6 +206,14 @@ fn more_menu(file: &LeftFileRow, space: &SharedString, tools: &Entity<SpaceFileT
 fn rename_row(tools: &Entity<SpaceFileTools>, left: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let input = tools.read(cx).name_input.clone();
 	let (save, cancel) = (tools.clone(), tools.clone());
+	let tokens = &cx.look().tokens;
+	// On a glass tile the size of Cancel's beside it, so both look like keys.
+	let save = Key::new(ctl(PAGE, "rename-save"), KeyKind::Tile)
+		.size(tokens.size.key)
+		.justify_center()
+		.tip("Save")
+		.child(PixelIcon::new(PixelGlyph::Check).size(px(12.)).color(tokens.text.one))
+		.on_click(move |_, _, cx| save.update(cx, |tools, cx| tools.commit_rename(cx)));
 	h_flex()
 		.w_full()
 		.min_w_0()
@@ -213,7 +221,7 @@ fn rename_row(tools: &Entity<SpaceFileTools>, left: f32, window: &mut Window, cx
 		.gap(px(6.))
 		.items_center()
 		.child(div().flex_1().min_w_0().child(field(PAGE, "rename", &input, None, window, cx)))
-		.child(keys::icon(PAGE, "rename-save", PixelGlyph::Check, "Save", cx).on_click(move |_, _, cx| save.update(cx, |tools, cx| tools.commit_rename(cx))))
+		.child(save)
 		.child(keys::close(PAGE, "rename-cancel", cx).tip("Cancel").aria_label("Cancel").on_click(move |_, _, cx| {
 			cancel.update(cx, |tools, cx| tools.cancel_rename(cx));
 		}))

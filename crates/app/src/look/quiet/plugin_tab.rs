@@ -50,7 +50,7 @@ pub(crate) fn plugin_tab(model: &PluginTabModel, room: Room, cx: &mut App) -> An
 
 	let (status_line, status_color) = match &status {
 		PluginWindowStatus::Closed => (SharedString::from("Opens in its own window so the browser uses no memory until needed."), tokens.text.two),
-		PluginWindowStatus::Opening => (SharedString::from("Opening plugin window..."), tokens.text.two),
+		PluginWindowStatus::Opening => (SharedString::from("Opening plugin window…"), tokens.text.two),
 		PluginWindowStatus::Open => (SharedString::from(format!("{} is open in its own window.", shown.name)), tokens.status.right),
 		PluginWindowStatus::Failed(why) => (SharedString::from(format!("{} didn't load: {why}", shown.name)), tokens.error_ink()),
 	};

@@ -34,7 +34,7 @@ pub(crate) fn draw_section(teacher: &Entity<SettingsTeacherPage>, teaching: &Ent
 			draw_teaching_card(teaching, &view, window, cx),
 			vec![draw_rules_card(teaching, &view, window, cx), draw_remembered(teaching, &view.teacher_name, cx)],
 		),
-		Read::Waiting { .. } => (Words::new("Loading how it teaches...", Role::Body, cx.look().tokens.text.two).named(PAGE, "loading").into_any_element(), Vec::new()),
+		Read::Waiting { .. } => (Words::new("Loading how it teaches…", Role::Body, cx.look().tokens.text.two).named(PAGE, "loading").into_any_element(), Vec::new()),
 		Read::Failed(_) => {
 			let retry = teaching.clone();
 			(error_line(PAGE, "load-error", "Couldn't load how it teaches.", move |_, cx| retry.update(cx, SettingsTeachingPage::reload), window, cx), Vec::new())

@@ -94,8 +94,9 @@ fn dialog_body(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &m
 		.child(done_el)
 		.children(err_el);
 	// The fields shrink to scroll once the card meets the window's foot, so the foot's keys stay
-	// in reach at every text size.
-	let scrollable = div().id(reg("scroll:deadline-dialog")).w_full().flex_shrink(1.).min_h_0().overflow_y_scroll().child(fields).test_support();
+	// in reach at every text size. The box cuts off what passes its sides, so it reaches into the
+	// dialog's padding to leave room there for a key's light and ring.
+	let scrollable = div().id(reg("scroll:deadline-dialog")).mx(px(-12.)).px(px(12.)).flex_shrink(1.).min_h_0().overflow_y_scroll().child(fields).test_support();
 	v_flex().w_full().max_h(dialog::body_room(window, cx)).gap(px(14.)).child(scrollable).child(div().w_full().flex_none().child(foot_el)).into_any_element()
 }
 
@@ -121,7 +122,7 @@ fn time_section(
 		return btn.into_any_element();
 	}
 	let e = entity.clone();
-	let mut clear = dialog::quiet_key(DIALOG_PAGE, "clear-time", "Clear time", cx);
+	let mut clear = keys::plain(DIALOG_PAGE, "clear-time", "Clear time", cx);
 	if !busy {
 		clear = clear.on_click(move |_, window, cx| e.update(cx, |d, cx| d.toggle_time(false, window, cx)));
 	}
@@ -200,7 +201,9 @@ fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, w
 		.role(A11yRole::CheckBox)
 		.aria_toggled(if done { Toggled::True } else { Toggled::False })
 		.h(cx.look().tokens.size.key)
-		.px(px(6.))
+		// The key's unseen padding reaches past the edge, so its box stands on the dialog's left line.
+		.px(px(8.))
+		.ml(px(-8.))
 		.gap(px(8.))
 		.child(checkbox)
 		.child(Words::new("Done", Role::Ui, bar.ink).named(DIALOG_PAGE, "done"));

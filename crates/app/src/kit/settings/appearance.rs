@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, ElementId, Entity, TestSupportExt as _, Window, div, px};
 
 use super::{PAGE, filter_fonts, settings_group};
 use crate::kit::field::field;
@@ -14,7 +14,7 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::{self, HostSpec};
 use crate::kit::slider::{self, DiscreteSliderSpec, Ticks};
 use crate::kit::words::{Role, Words, in_role};
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, marks, pixel, reg};
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::DEFAULT_READING_FONT;
 use crate::frame::Frame;
@@ -22,6 +22,11 @@ use crate::motion::fill;
 use crate::pages::settings::SettingsPage;
 use crate::records::settings_page::{AppearanceSettingsRecord, SettingsSnapshot};
 use crate::view_state::{TEXT_SIZES, snap_text_size};
+
+/// How wide the controls' column is beside the Preview, and the room at each side of the card in it
+/// that holds the reading font.
+const CONTROLS_W: f32 = 340.;
+const READING_SIDE: f32 = 24.;
 
 /// Nearest index in `TEXT_SIZES` for `text_size`.
 pub(crate) fn text_size_index(text_size: f32) -> usize {
@@ -35,13 +40,13 @@ pub(crate) fn appearance_section(page: &Entity<SettingsPage>, frame: &Entity<Fra
 	let reading_card = reading_card(page, &snap.appearance, text_size, window, cx);
 	let preview_card = live_preview_card(page, cx);
 
-	// The controls keep a 340 px column; the Preview takes the rest of the row.
+	// The controls keep their column; the Preview takes the rest of the row.
 	if wide {
 		h_flex()
 			.w_full()
 			.items_start()
 			.gap(px(24.))
-			.child(v_flex().w(px(340.)).flex_none().gap(px(24.)).child(background_card).child(reading_card))
+			.child(v_flex().w(px(CONTROLS_W)).flex_none().gap(px(24.)).child(background_card).child(reading_card))
 			.child(div().flex_1().min_w_0().child(preview_card))
 			.into_any_element()
 	} else {
@@ -58,7 +63,7 @@ fn reading_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsReco
 		.flex()
 		.flex_col()
 		.w_full()
-		.px(px(24.))
+		.px(px(READING_SIDE))
 		.pt(px(20.))
 		.pb(px(24.))
 		.gap(px(24.))
@@ -123,15 +128,17 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 			let label = fam.unwrap_or(DEFAULT_READING_FONT);
 			let picked = active_family == *fam;
 			let (p, chosen, ctrl) = (page.clone(), fam.map(str::to_owned), control.clone());
+			let lit = marks::arrives(ElementId::Name(format!("font-picked:{label}").into()), picked, window, cx);
 			let tokens = &cx.look().tokens;
-			let suffix = if fam.is_none() {
+			// A row has one thing after its name, and the pick's check comes before the default's word.
+			let suffix = if picked {
+				Some(PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(tokens.bar.ink.opacity(lit)).into_any_element())
+			} else if fam.is_none() {
 				Some(Words::new("default", Role::Ui, tokens.bar.muted).named(PAGE, "font-def-tag").into_any_element())
-			} else if picked {
-				Some(PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(tokens.bar.ink).into_any_element())
 			} else {
 				None
 			};
-			Key::new(ctl(PAGE, &format!("font-opt-{i}")), KeyKind::Bar)
+			let row = Key::new(ctl(PAGE, &format!("font-opt-{i}")), KeyKind::Bar)
 				.fill_share(0.)
 				.w_full()
 				.h(tokens.menu.row)
@@ -142,7 +149,13 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 				.on_click(move |_, window, cx| {
 					ctrl.close(window, cx);
 					p.update(cx, |p, cx| p.pick_font(chosen.clone(), cx));
-				})
+				});
+			// The picked row keeps the lit row's tone, as in every menu.
+			div()
+				.relative()
+				.w_full()
+				.when(picked, |picked| picked.child(pixel::notched_backdrop(tokens.menu.row_hover.opacity(lit), None)))
+				.child(row)
 				.into_any_element()
 		})
 		.collect();
@@ -168,13 +181,16 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 	}
 	let list = fill::hover_list("settings-font", rows, cx.look().tokens.menu.row_hover, window, cx);
 	let tokens = &cx.look().tokens.menu;
-	let look = popup::Surface { fill: tokens.fill, size: popup::Size::even(px(cx.look().tokens.widen(FONT_MENU_W)), tokens.padding), most: None };
+	// Larger text widens the list no further than its field.
+	let wide = px(cx.look().tokens.widen(FONT_MENU_W));
+	let width = phase.key_width.map_or(wide, |field| wide.min(field));
+	let look = popup::Surface { fill: tokens.fill, size: popup::Size::even(width, tokens.padding), most: None };
 	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(FONT_LIST_H)).overflow_y_scroll().child(list).test_support());
 	popup::surface("settings:font-menu", look, phase, false, body.into_any_element(), window, cx)
 }
 
-/// The font list's width, as Tauri's `w-[18rem]`.
-const FONT_MENU_W: f32 = 288.;
+/// The font list's width: the font field's own in the controls' column, so their sides line up.
+const FONT_MENU_W: f32 = CONTROLS_W - 2. * READING_SIDE;
 /// How tall the fonts under the search field grow before they scroll (`max-h-72`).
 const FONT_LIST_H: f32 = 288.;
 

@@ -54,7 +54,7 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 			.child(keys::plain(PAGE, "load-failed-retry", "Try again", cx).on_click(move |_, window, cx| retry_entity.update(cx, |s, cx| s.reload_edit(window, cx))))
 			.into_any_element()
 	} else if loading {
-		div().h(px(280.)).flex().items_center().justify_center().child(Words::new("Loading space...", Role::Body, cx.look().tokens.bar.muted).named(PAGE, "loading")).into_any_element()
+		div().h(px(280.)).flex().items_center().justify_center().child(Words::new("Loading space…", Role::Body, cx.look().tokens.bar.muted).named(PAGE, "loading")).into_any_element()
 	} else {
 		dialog_form(dialog_entity, teacher, busy, window, cx)
 	};

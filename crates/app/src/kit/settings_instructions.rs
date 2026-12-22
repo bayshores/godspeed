@@ -186,7 +186,7 @@ fn draw_instructions_footer(page: &Entity<SettingsTeachingPage>, has_override: b
 		})
 	});
 	let save_page = page.clone();
-	let mut save_btn = keys::main(PAGE, "instructions-save", if busy { "Saving..." } else { "Save" }, cx);
+	let mut save_btn = keys::main(PAGE, "instructions-save", if busy { "Saving…" } else { "Save" }, cx);
 	if busy || !dirty {
 		save_btn = save_btn.disabled(true);
 	} else {

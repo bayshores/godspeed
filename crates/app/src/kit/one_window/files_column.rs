@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::chats_rail::{CHAT_ROW, ChatsRailSpec, HEAD_ROOM, ROW_SIDE, UNDER_HEAD, chats_section, find_well, head_plus};
+use super::chats_rail::{CHAT_ROW, ChatsRailSpec, HEAD_ROOM, ROW_SIDE, UNDER_HEAD, chats_section, find_well, head_height, head_plus};
 use super::file_row::{FileRow, file_row};
 use super::made_list::{made_head, made_list};
 use crate::derive::one_window::{LeftChatRow, LeftFileRow, LeftFilesView, MadeItem};
@@ -131,8 +131,7 @@ fn row_height(tokens: &Tokens) -> f32 {
 /// Where the files list starts in the scroll when it follows `chats` chat rows and their Show all
 /// row, near enough for drawing only the rows in sight. A chat's row is as high as a file's.
 fn below_chats(chats: usize, tokens: &Tokens) -> f32 {
-	let heads = 2. * (f32::from(tokens.size.key) + 2. * HEAD_ROOM);
-	heads + 3. * UNDER_HEAD + LISTS_GAP + (chats + 1) as f32 * (row_height(tokens) + ROW_GAP)
+	2. * head_height(tokens) + 3. * UNDER_HEAD + LISTS_GAP + (chats + 1) as f32 * (row_height(tokens) + ROW_GAP)
 }
 
 /// The files list, under a head whose key adds files. The list is as tall as the rows it shows
@@ -204,13 +203,13 @@ fn made_section(spec: &SidebarListsSpec<'_>, finding: bool, window: &mut Window,
 	if share <= 0. && !layers.iter().any(|layer| made(&layer.words)) {
 		return None;
 	}
-	let head = div().w_full().h(px(CHAT_ROW * share)).overflow_hidden().opacity(share).child(made_head(PAGE, cx));
-	// The rows of a space left whose top was in sight, each one line under a gap.
-	let in_sight = ((f32::from(seen) - ROW_GAP) / (CHAT_ROW + ROW_GAP)).ceil().max(0.) as usize;
+	let head = div().w_full().h(px(head_height(&cx.look().tokens) * share)).overflow_hidden().opacity(share).child(made_head(PAGE, cx));
+	// The rows of a space left whose top was in sight, each one line, under the gap below the head.
+	let in_sight = ((f32::from(seen) - UNDER_HEAD) / (CHAT_ROW + ROW_GAP)).ceil().max(0.) as usize;
 	let rows = changing(PAGE, layers, |rows, named| {
 		made(rows).then(|| {
 			let shown = if named.live { rows.made } else { &rows.made[..in_sight.min(rows.made.len())] };
-			let list = div().w_full().pt(px(ROW_GAP)).child(made_list(named, shown, &spec.on_open_file, spec.frame, window, cx));
+			let list = div().w_full().pt(px(UNDER_HEAD)).child(made_list(named, shown, &spec.on_open_file, spec.frame, window, cx));
 			if named.live { list.into_any_element() } else { div().relative().top(held).h(seen).overflow_hidden().child(list).into_any_element() }
 		})
 	});

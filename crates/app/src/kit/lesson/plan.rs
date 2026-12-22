@@ -4,12 +4,11 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::derive::plan_window::step_shown;
-use crate::kit::figure_sheet::figure_key;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::plan_map::plan_map_key;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -47,6 +46,18 @@ fn lit_share(lit: Option<(usize, Moment)>, window: &mut Window, cx: &App) -> f32
 	(into * (1. - out)).clamp(0., 1.)
 }
 
+/// A key of the plan bar: Open, Map or Plan map, which stand side by side and so share one look.
+pub(super) fn plan_bar_key(thing: &str, icon: impl IntoElement, words: &'static str, words_name: &str, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl("lesson", thing), KeyKind::Tile)
+		.aria_label(words)
+		.h(tokens.size.key)
+		.px(px(12.))
+		.gap(px(6.))
+		.child(icon)
+		.child(Words::new(words, Role::Key, tokens.text.one).named("lesson", words_name))
+}
+
 /// Compact one-line plan bar for a chat with no right column: the open problem with Open, which
 /// shows it whole over the chat, and Map while a plan runs; else the problem list's next problem;
 /// else `Step N of M`, that step's title (separated by space, no dot dividers), and `Map`. Once
@@ -77,12 +88,7 @@ pub(crate) fn narrow_plan_bar(
 		running.then(|| plan_map_key(page, at, cx)).flatten().or_else(|| {
 			(running && at.steps.len() > 1).then(|| {
 				let map_page = page.clone();
-				Key::new(ctl("lesson", "plan-map-open"), KeyKind::Tile)
-					.h(tokens.size.key)
-					.px(px(10.))
-					.gap(px(6.))
-					.child(PixelIcon::new(PixelGlyph::Branch).color(tokens.text.two))
-					.child(Words::new("Map", Role::Key, tokens.text.one).named("lesson", "plan-map-label"))
+				plan_bar_key("plan-map-open", PixelIcon::new(PixelGlyph::Branch).color(tokens.text.two), "Map", "plan-map-label", cx)
 					.on_click(move |_, window, cx| map_page.update(cx, |page, cx| page.enlarge(Enlarged::Plan, window, cx)))
 					.into_any_element()
 			})
@@ -94,7 +100,8 @@ pub(crate) fn narrow_plan_bar(
 		let listed = at.problems.and_then(|problems| problems.iter().find(|p| Some(p.number.as_ref()) == number));
 		let title = listed.filter(|p| p.title != p.number).map(|p| p.title.clone());
 		let open_page = page.clone();
-		let open = figure_key("lesson", "problem-open", IconName::Maximize, "Open", tokens.text.two).on_click(move |_, window, cx| open_page.update(cx, |page, cx| page.enlarge(Enlarged::Problem, window, cx)));
+		let icon = Icon::new(IconName::Maximize).size(px(13.)).text_color(tokens.text.two);
+		let open = plan_bar_key("problem-open", icon, "Open", "problem-open", cx).on_click(move |_, window, cx| open_page.update(cx, |page, cx| page.enlarge(Enlarged::Problem, window, cx)));
 		let keys = h_flex().flex_none().items_center().gap(px(8.)).child(open).children(map_key()).into_any_element();
 		(problem_line(number, title), Some(keys))
 	} else if let Some(problems) = at.problems {

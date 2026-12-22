@@ -384,6 +384,10 @@ fn take_a_mock_opens_the_mock_dialog_and_makes_one_mock_with_nothing_sent_to_the
 	press_in_sight(&mut cx, window, ctl("menu", &format!("progress-ideas-target-{target}")));
 	press_row(&mut cx, window, "progress", "Take a mock…");
 	wait_until(&mut cx, window, "the space's mock dialog", |cx| cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "mock-start")).is_some()).unwrap());
+	for thing in ["mock-q-dec", "mock-q-inc"] {
+		let key = cx.update_window(window, |_, window, _| window.find(ctl("progress", thing)).bounds().size).unwrap();
+		assert!((key.width - key.height).abs() <= px(0.5), "{thing} is {:?} by {:?}, not square", key.width, key.height);
+	}
 	click_and_settle(&mut cx, window, ctl("progress", "mock-start"));
 	wait_until(&mut cx, window, "the new mock's page", |cx| cx.update(|cx| matches!(frame.read(cx).place(), Place::Mock { .. })));
 	assert_eq!(list_mocks(&app, &space, None).unwrap().len(), 1, "Write the mock should make exactly one mock");

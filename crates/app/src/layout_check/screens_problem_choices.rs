@@ -7,6 +7,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{load_arrival, play_for};
+use super::pixels::contrast_span;
 use super::reach::{click_in_sight, show_open_problem};
 use super::{HEIGHT, WIDTHS, check_problem_shown, frames_asked_at_rest, open_in, resize, settle, tab_to, views};
 use crate::derive::lesson_box::BoxAction;
@@ -230,6 +231,17 @@ fn a_problem_with_choices_opens_whole_over_a_short_window() {
 		assert!(lesson.shows(ctl("lesson", key)), "the plan bar lacks {key} with a problem open and a plan running");
 	}
 	assert!(!lesson.shows(ctl("lesson", "end-plan")), "the narrow plan bar should not show End plan");
+	// The two keys stand side by side, so they share their height, their side room and their tone.
+	let picture = headless::picture(&mut lesson.cx, lesson.window, "problem-bar-keys");
+	let mut look = |key: &str, words: &str| {
+		let words = ElementId::Name(format!("txt:lesson:{words}").into());
+		let (key, words) = lesson.cx.update_window(lesson.window, |_, window, _| (window.find(ctl("lesson", key)).bounds(), window.find(words).bounds())).unwrap();
+		let (contrast, ..) = contrast_span(&picture, words).expect("the key's words");
+		(f32::from(key.size.height), f32::from(key.right() - words.right()), contrast)
+	};
+	let (open, map) = (look("problem-open", "problem-open"), look("plan-map-open", "plan-map-label"));
+	assert!((open.0 - map.0).abs() < 0.5 && (open.1 - map.1).abs() < 0.5, "Open and Plan map differ in height or side room: {open:?} against {map:?}");
+	assert!((open.2 / map.2 - 1.).abs() < 0.2, "Open's words are not as bright as Plan map's: {open:?} against {map:?}");
 	lesson.check("short");
 	show_open_problem(&mut lesson.cx, lesson.window);
 	assert!(lesson.shows(choices()), "Open did not show the choices in a short window");

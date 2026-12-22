@@ -38,7 +38,7 @@ impl EventEmitter<CodeEvent> for CodeEditorBox {}
 
 impl CodeEditorBox {
 	pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-		let state = cx.new(|cx| EditorState::new(window, cx).language("c").folding(false));
+		let state = cx.new(|cx| EditorState::new(window, cx).language("c").folding(false).scroll_beyond_last_line(Some(0)));
 		let _change = cx.subscribe(&state, |this, _, event: &InputEvent, cx| {
 			if matches!(event, InputEvent::Change) && !this.loading {
 				cx.emit(CodeEvent::Changed);

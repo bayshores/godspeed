@@ -190,6 +190,11 @@ impl GraphData {
 		self.facts.iter().filter(|f| !self.fact_is_sketched(f)).count()
 	}
 
+	/// True while there is no picture to draw, so the page says how a graph starts.
+	pub(crate) fn is_empty(&self) -> bool {
+		self.topics.is_empty() || self.facts.is_empty()
+	}
+
 	/// True when the Graph snapshot holds at least one real proposition for the All facts sheet.
 	pub(crate) fn can_list_facts(&self) -> bool {
 		self.snapshot.as_ref().is_some_and(|s| !s.propositions.is_empty())

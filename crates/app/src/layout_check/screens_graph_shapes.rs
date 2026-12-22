@@ -6,27 +6,29 @@
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, Point, point, px, size};
 use gs_base::clock;
 
+use super::pixels::differing_from;
 use super::screens_graph::{check_settled, populated_graph_fixture, prepare_empty_graph, prepare_space_graph};
 use super::{click_and_settle, hide_sidebar, open_in, settle, views};
-use crate::derive::graph::{Cam, PanelPlace, home_cam, project};
+use crate::derive::graph::{Cam, PanelPlace, home_cam, panel_place, project};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
 use crate::pages::{Place, SpacePage};
+use crate::records::graph::GraphData;
 use crate::view_state::TEXT_SIZES;
 
 const SPACE_ID: &str = "spc_prob";
 /// The window shapes every Graph picture is taken at.
 pub(super) const SHAPES: [(f32, f32); 4] = [(720., 900.), (1100., 800.), (1440., 900.), (2200., 1100.)];
-/// Short rooms, one for each place a panel takes: a window zoomed in leaves the page this little.
-/// At 720 and 1100 the open space's long name puts the Graph's words on a second bar line, so the
-/// first two are 48 taller than the rooms they leave.
-pub(super) const SHORT: [((f32, f32), PanelPlace); 3] = [((1100., 608.), PanelPlace::Side), ((720., 608.), PanelPlace::Under), ((1100., 440.), PanelPlace::Alone)];
+/// Short rooms, with the place a panel takes in each: a window zoomed in leaves the page this
+/// little. At 720 and 1100 the open space's long name puts the Graph's words on a second bar line.
+pub(super) const SHORT: [((f32, f32), PanelPlace); 4] =
+	[((1100., 608.), PanelPlace::Side), ((720., 760.), PanelPlace::Under), ((720., 608.), PanelPlace::Alone), ((1100., 440.), PanelPlace::Alone)];
 
 pub(super) fn tag_of((width, height): (f32, f32)) -> String {
 	format!("{}x{}", width as u32, height as u32)
@@ -121,6 +123,13 @@ fn the_empty_unsorted_graph_takes_files_and_makes_no_chat() {
 	let has = |cx: &mut HeadlessAppContext, key: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("graph", key)).is_some()).unwrap();
 	assert!(!has(&mut cx, "empty-new-chat"), "every chat is in a space, so Unsorted makes none");
 	assert!(has(&mut cx, "empty-import-notes"), "Unsorted still takes notes");
+	assert!(!has(&mut cx, "import-notes"), "Add files shows once on the empty graph, not on the bar as well");
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.set_fixture(None, GraphData { scope: None, ..populated_graph_fixture() }, cx));
+	});
+	settle(&mut cx, window);
+	assert!(has(&mut cx, "import-notes"), "with facts on the graph, Add files is on the bar");
 }
 
 #[test]
@@ -155,7 +164,7 @@ pub(super) fn a_fact_and_its_question_stay_whole_in_short_rooms() {
 }
 
 /// A picked topic's slip, with its facts' moons each a key high, keeps every layout rule in the
-/// short rooms and in a window 720 by 600.
+/// short rooms and in a window 720 by 600. Its keys are never cut, and it never covers its topic.
 #[test]
 fn a_picked_topic_keeps_the_rules_in_short_rooms() {
 	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
@@ -172,6 +181,21 @@ fn a_picked_topic_keeps_the_rules_in_short_rooms() {
 		check_settled(&mut cx, window, &frame, Width::of(px(width)), "graph-short-topic");
 		let moons = cx.update_window(window, |_, window, _| window.try_find(ctl("graph", "topic-moon-0")).is_some()).unwrap();
 		assert!(moons, "the picked topic's slip shows no moon ({tag})");
+		let (study, body, foot) = cx
+			.update_window(window, |_, window, _| (window.find(ctl("graph", "study-topic")).bounds(), window.find(reg("scroll:graph:topic-pane")).bounds(), window.find(reg("graph:foot")).bounds()))
+			.unwrap();
+		assert!(study.top() >= body.bottom() - px(1.) || study.bottom() <= body.bottom() + px(1.), "Study is cut by the end of the slip's words: {study:?}, words {body:?} ({tag})");
+		assert!(study.bottom() <= foot.top(), "Study runs into the foot: {study:?}, foot {foot:?} ({tag})");
+		let place = cx.update(|cx| {
+			let g = frame.read(cx).graph().read(cx);
+			let scene = g.last_scene.borrow();
+			let room = scene.as_ref().expect("the Graph drew a scene").frame;
+			panel_place(room.w, room.base_room.y1)
+		});
+		if place != PanelPlace::Alone {
+			let (spot, _) = topic_on_screen(&mut cx, &frame, "t_bayes");
+			assert!(!body.contains(&spot), "the slip {body:?} covers its topic at {spot:?} ({tag})");
+		}
 		headless::save_picture(&mut cx, window, &format!("graph-short-topic-{tag}"));
 	}
 }
@@ -197,6 +221,68 @@ fn start_flight_into(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, topic_i
 			g.start_flight(target, cx);
 		});
 	});
+}
+
+/// Flies the camera in close with `topic_id` at `at` in the window, wherever that is.
+fn fly_so_it_sits(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, topic_id: &str, at: Point<Pixels>) {
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| {
+			let target = {
+				let canvas = g.last_canvas_bounds.get();
+				let scene = g.last_scene.borrow();
+				let s = scene.as_ref().expect("the Graph drew a scene");
+				let k = s.sky.cluster(topic_id).expect("the topic is drawn");
+				let over_it = Cam { z: s.top_zoom(), x: k.cx, y: k.cy };
+				let proj = project(over_it, s.frame);
+				let (x, y) = proj.screen(k.cx, k.cy);
+				let (right, down) = (f32::from(at.x - canvas.left()) - x, f32::from(at.y - canvas.top()) - y);
+				Cam { x: over_it.x - right / proj.k, y: over_it.y - down / proj.k, ..over_it }
+			};
+			g.start_flight(target, cx);
+		});
+	});
+	wait(cx, window);
+	let (spot, _) = topic_on_screen(cx, frame, topic_id);
+	assert!((spot.x - at.x).abs() <= px(1.) && (spot.y - at.y).abs() <= px(1.), "the topic flew to {spot:?}, not {at:?}");
+}
+
+/// The picture ends at the foot: no star, moon or line is drawn between or under the foot's keys.
+#[test]
+fn the_picture_never_runs_through_the_foot() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(720.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	hide_sidebar(&mut cx, window);
+	wait(&mut cx, window);
+	let foot = cx.update_window(window, |_, window, _| window.find(reg("graph:foot")).bounds()).unwrap();
+	// The foot's empty strip under its keys, where the picture alone could change a pixel.
+	let strip = Bounds::from_corners(point(foot.left(), foot.bottom() - px(14.)), foot.bottom_right());
+	let rest = headless::picture(&mut cx, window, "graph-foot-strip-rest");
+	fly_so_it_sits(&mut cx, window, &frame, "t_bayes", strip.center());
+	let close = headless::picture(&mut cx, window, "graph-foot-strip-close");
+	let drawn = differing_from(&rest, &close, strip, 8);
+	assert_eq!(drawn, 0, "{drawn} pixels of the picture show under the foot's keys");
+}
+
+/// A panel lies over the picture: no topic, name or line under it shows through its glass.
+#[test]
+fn no_topic_shows_through_the_panel_over_it() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	hide_sidebar(&mut cx, window);
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.pick_topic(Some("t_bayes".into()), cx));
+	});
+	wait(&mut cx, window);
+	let panel = cx.update_window(window, |_, window, _| window.find(reg("scroll:graph:topic-pane")).bounds()).unwrap();
+	let clear = headless::picture(&mut cx, window, "graph-panel-clear");
+	fly_so_it_sits(&mut cx, window, &frame, "t_bayes", panel.center());
+	let over = headless::picture(&mut cx, window, "graph-panel-over-topic");
+	let through = differing_from(&clear, &over, panel, 8);
+	assert_eq!(through, 0, "{through} pixels of the picture show through the panel");
 }
 
 /// The foot's counts change where they stand as the camera flies into a topic: the new words come up

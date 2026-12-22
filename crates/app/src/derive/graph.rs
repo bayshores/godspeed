@@ -29,8 +29,18 @@ pub(crate) const ZOOM_STEP: f32 = 1.35;
 const FILL: f32 = 0.6;
 /// Room kept above a topic's top star/moon when the topic is taller than the canvas.
 const TOP_ROOM: f32 = 18.;
-/// Below this room height a panel takes the picture's place.
-const PANEL_ALONE_H: f32 = 470.;
+/// The most a slip's card grows to under the picture.
+pub(crate) const SLIP_MOST: f32 = 320.;
+/// The gap over a slip docked under the picture.
+pub(crate) const SLIP_TOP: f32 = 8.;
+/// The key back to a fact's topic, over the fact's card, with the gap under it.
+pub(crate) const SLIP_TAB: f32 = 48.;
+/// The least height the picture keeps over a slip.
+const PICTURE_LEAST: f32 = 120.;
+/// The least height over the foot for a panel to float beside the picture.
+const PANEL_SIDE_MIN_H: f32 = 398.;
+/// The least height over the foot for a slip under the picture: the tallest slip and the picture.
+const PANEL_UNDER_MIN_H: f32 = SLIP_TOP + SLIP_TAB + SLIP_MOST + PICTURE_LEAST;
 /// From this room width a panel floats at the picture's left, leaving the picture room for a topic.
 const PANEL_SIDE_MIN_W: f32 = 1000.;
 /// Under this room width, and always beside the picture, a panel is one column.
@@ -96,12 +106,13 @@ pub(crate) fn topic_count_line(fact_count: usize, topic: &GraphTopicRecord) -> S
 	format!("{fact_count} {word}, {right}")
 }
 
-/// Sure-miss note under a topic's score when wrong answers were given at confidence 4 or 5.
+/// Sure-miss note under a topic's score when wrong answers were given at confidence 4 or 5, which
+/// the note never says as numbers: nothing on the panel explains them.
 pub(crate) fn sure_miss_note(topic: &GraphTopicRecord) -> Option<String> {
-	(topic.sure_misses > 0).then(|| format!("On {} of the misses you picked 4 or 5, so you felt sure.", topic.sure_misses))
+	(topic.sure_misses > 0).then(|| format!("You felt sure on {} of the misses.", topic.sure_misses))
 }
 
-/// A fact's answer line: `"Not asked yet"`, or `"1 of 3 right, last Fri Nov 20"`.
+/// A fact's answer line: `"Not asked yet"`, or `"1 of 3 right, last asked Friday Nov 20"`.
 pub(crate) fn answer_line(fact: &GraphFactRecord) -> String {
 	if fact.answers.is_empty() {
 		return "Not asked yet".to_owned();
@@ -109,7 +120,7 @@ pub(crate) fn answer_line(fact: &GraphFactRecord) -> String {
 	let tally = Tally { answered: fact.answered, right: fact.right, hinted: fact.hinted, wrong: 0, dont_know: 0, rate: fact.rate };
 	let base = right_words(tally);
 	match fact.answers.last().and_then(|a| a.answered_at) {
-		Some(ms) => format!("{base}, last {} {}", weekday(ms), month_day(&local_day(ms))),
+		Some(ms) => format!("{base}, last asked {} {}", weekday(ms), month_day(&local_day(ms))),
 		None => base,
 	}
 }
@@ -427,7 +438,7 @@ pub(crate) struct InView {
 	pub(crate) name: Option<String>,
 }
 
-/// Where a topic's or fact's panel goes in a room of `w` by `h`.
+/// Where a topic's or fact's panel goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PanelPlace {
 	/// Floating at the picture's left, the picture's free room beside it.
@@ -438,14 +449,11 @@ pub(crate) enum PanelPlace {
 	Alone,
 }
 
-pub(crate) fn panel_place(w: f32, h: f32) -> PanelPlace {
-	if h < PANEL_ALONE_H {
-		PanelPlace::Alone
-	} else if w >= PANEL_SIDE_MIN_W {
-		PanelPlace::Side
-	} else {
-		PanelPlace::Under
-	}
+/// The panel's place in a room `w` wide with `over_foot` of height above the foot, which takes one
+/// line or two.
+pub(crate) fn panel_place(w: f32, over_foot: f32) -> PanelPlace {
+	let (place, least) = if w >= PANEL_SIDE_MIN_W { (PanelPlace::Side, PANEL_SIDE_MIN_H) } else { (PanelPlace::Under, PANEL_UNDER_MIN_H) };
+	if over_foot < least { PanelPlace::Alone } else { place }
 }
 
 /// The canvas's free room beside a panel floating at `base_room`'s left.
@@ -455,7 +463,7 @@ pub(crate) fn room_beside_panel(base_room: Rect) -> Rect {
 
 /// The canvas's free room above a panel docked at `base_room`'s foot.
 pub(crate) fn room_above_slip(base_room: Rect, slip_h: f32) -> Rect {
-	Rect { y1: (base_room.y1 - slip_h).max(base_room.y0 + 120.).min(base_room.y1), ..base_room }
+	Rect { y1: (base_room.y1 - slip_h).max(base_room.y0 + PICTURE_LEAST).min(base_room.y1), ..base_room }
 }
 
 #[cfg(test)]
@@ -592,6 +600,16 @@ mod tests {
 	}
 
 	#[test]
+	fn the_panels_lines_say_sure_in_words_and_never_say_last_weekday() {
+		assert_eq!(sure_miss_note(&sample_topic("t1", "Bayes")).as_deref(), Some("You felt sure on 1 of the misses."));
+		let mut fact = sample_fact("f1", "t1", "Prior", "Initial belief.");
+		assert_eq!(answer_line(&fact), "1 of 1 right");
+		fact.answers[0].answered_at = Some(1_700_000_000_000);
+		let line = answer_line(&fact);
+		assert!(line.starts_with("1 of 1 right, last asked "), "the date reads as another day: {line}");
+	}
+
+	#[test]
 	fn link_sharing_and_same_words_behave_cleanly() {
 		assert_eq!(share_links(&[5, 3], 4), vec![2, 2]);
 		assert_eq!(share_links(&[1, 6], 4), vec![1, 3]);
@@ -630,7 +648,7 @@ mod tests {
 		let full = CamFrame::new((w, h), scale, (sky_w, sky_h));
 		assert_eq!(panel_place(w, h), PanelPlace::Side);
 		assert_eq!(panel_place(720., 852.), PanelPlace::Under);
-		assert_eq!(panel_place(1392., 400.), PanelPlace::Alone);
+		assert_eq!(panel_place(1392., 320.), PanelPlace::Alone);
 		let frame = CamFrame { room: room_beside_panel(full.base_room), ..full };
 		let nn = 22.0_f32;
 		let z_max = top_zoom(nn, frame);
@@ -654,6 +672,20 @@ mod tests {
 		assert!(!is_near(pitch_of(sketched, frame, nn), sketched.z), "sketched topic flight entered near-view");
 		let tiny = cam_on_sketched_topic((300., 200.), 50., 1, CamFrame::new((1400., 800.), 1.5, (600., 400.)), (22., 2.5));
 		assert!(tiny.z >= 1.0 && tiny.z <= 2.5);
+	}
+
+	/// Wherever a slip goes under the picture, the tallest one leaves the picture its room.
+	#[test]
+	fn a_slip_under_the_picture_never_reaches_into_the_pictures_room() {
+		for over_foot in 160..900 {
+			let base_room = Rect { x0: 24., x1: 696., y0: 0., y1: over_foot as f32 };
+			if panel_place(720., base_room.y1) == PanelPlace::Under {
+				let tallest = SLIP_TOP + SLIP_TAB + SLIP_MOST;
+				let picture = room_above_slip(base_room, tallest);
+				assert!(picture.y1 <= base_room.y1 - tallest, "with {over_foot} over the foot the picture ends at {}, under the slip", picture.y1);
+			}
+		}
+		assert_eq!(panel_place(720., 396.), PanelPlace::Alone, "a window 720 by 608 cannot hold both");
 	}
 
 	#[test]

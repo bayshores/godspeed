@@ -27,12 +27,11 @@ pub(crate) fn agent_short_label(agent: FolderAgent) -> &'static str {
 	}
 }
 
-/// Visual status mark on one agent card row.
+/// The mark before one agent card row's name: a check once it passed, a spinner while it runs. A row
+/// that waits for the learner has none, since its words say what to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowMark {
 	Tick,
-	Need,
-	Wait,
 	Busy,
 	None,
 }
@@ -247,7 +246,7 @@ pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentU
 		}
 		return match failure_of(h, is_version_check) {
 			Some(f) => {
-				let mut row = CardRow::bare("own", "Own start command", RowMark::Need);
+				let mut row = CardRow::bare("own", "Own start command", RowMark::None);
 				apply_version_failed(&mut row, &f, update);
 				vec![row]
 			}
@@ -271,7 +270,7 @@ pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentU
 		row.fact = Some(if installing { "Installed" } else { "Updated" }.to_owned());
 		row
 	} else if let Some(f) = &version_fail {
-		let mut row = CardRow::bare("version", "Version", RowMark::Need);
+		let mut row = CardRow::bare("version", "Version", RowMark::None);
 		apply_version_failed(&mut row, f, update);
 		row
 	} else if let Some(inst) = installed.filter(|c| c.state == "passed") {
@@ -286,7 +285,7 @@ pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentU
 	let logged_in = h.checks.iter().find(|c| c.check == "loggedIn");
 	let account_fail = failure_of(h, |c| c == "loggedIn");
 	let account_row = if let Some(AgentLoginState::Running { url, .. }) = &h.login {
-		let mut row = CardRow::bare("account", "Account", RowMark::Wait);
+		let mut row = CardRow::bare("account", "Account", RowMark::None);
 		row.fact = Some("Finish in your browser".to_owned());
 		row.signing = Some(SigningPanel {
 			takes_code: takes_code(h),
@@ -294,7 +293,7 @@ pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentU
 		});
 		row
 	} else if let Some(f) = &account_fail {
-		let mut row = CardRow::bare("account", "Account", RowMark::Need);
+		let mut row = CardRow::bare("account", "Account", RowMark::None);
 		apply_account_failed(&mut row, f, h.login.as_ref());
 		row
 	} else if let Some(ok) = logged_in.filter(|c| c.state == "passed") {
@@ -309,7 +308,7 @@ pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentU
 
 /// The compact cards' sentence while the agent's update runs.
 fn updating_words(agent: FolderAgent, installing: bool) -> String {
-	format!("{} {}...", update_verb(installing), agent.label())
+	format!("{} {}…", update_verb(installing), agent.label())
 }
 
 /// Compact one-sentence summary and fixing row while the agent cannot run.
@@ -332,7 +331,7 @@ pub(crate) fn compact_card(health: Option<&AgentHealthView>, update: Option<&Age
 	} else if update_state == Some("running") {
 		updating_words(h.agent, f.problem == "notInstalled")
 	} else if update_state == Some("done") && matches!(f.problem.as_str(), "notInstalled" | "tooOld") {
-		format!("Checking {agent}...")
+		format!("Checking {agent}…")
 	} else {
 		match f.problem.as_str() {
 			"notInstalled" => format!("{agent} isn't installed."),
@@ -654,6 +653,8 @@ mod tests {
 		signing_health.login = Some(AgentLoginState::Running { url: "https://example.com/login".to_owned(), code: true });
 		let compact = compact_card(Some(&signing_health), None).expect("compact card shown");
 		assert_eq!(compact.sentence, "Finish in your browser.");
+		let signing_row = &card_rows(Some(&signing_health), None)[1];
+		assert_eq!((signing_row.mark, signing_row.fact.as_deref()), (RowMark::None, Some("Finish in your browser")), "a sign-in under way says so in words alone");
 		assert!(compact.row.signing.as_ref().is_some_and(|s| s.takes_code));
 
 		let mut free_health = ready_health.clone();
@@ -668,10 +669,10 @@ mod tests {
 		missing_health.failing = Some(AgentFailure { check: "installed".to_owned(), problem: "notInstalled".to_owned(), reason: None, needs: None, link: Some("https://claude.ai".to_owned()) });
 		let missing_rows = card_rows(Some(&missing_health), None);
 		assert!(matches!(missing_rows[0].keys.first(), Some(RowKey::Update { label: "Install" })));
-		let installing = AgentUpdateState { state: "running".to_owned(), line: Some("Downloading...".to_owned()), command: "curl -fsSL https://claude.ai/install.sh | bash".to_owned(), link: None };
+		let installing = AgentUpdateState { state: "running".to_owned(), line: Some("Downloading…".to_owned()), command: "curl -fsSL https://claude.ai/install.sh | bash".to_owned(), link: None };
 		let busy_rows = card_rows(Some(&missing_health), Some(&installing));
 		assert_eq!(busy_rows[0].fact.as_deref(), Some("Installing"));
-		assert_eq!(busy_rows[0].tip.as_deref(), Some("Downloading..."));
+		assert_eq!(busy_rows[0].tip.as_deref(), Some("Downloading…"));
 	}
 
 	#[test]
@@ -736,12 +737,12 @@ mod tests {
 
 	#[test]
 	fn the_compact_card_says_an_update_runs_even_before_its_first_line() {
-		for (problem, before, running) in [("notInstalled", "Codex isn't installed.", "Installing Codex..."), ("tooOld", "Codex is too old.", "Updating Codex...")] {
+		for (problem, before, running) in [("notInstalled", "Codex isn't installed.", "Installing Codex…"), ("tooOld", "Codex is too old.", "Updating Codex…")] {
 			let health = version_failed(FolderAgent::Codex, problem);
 			let sentence = |update: Option<AgentUpdateState>| compact_card(Some(&health), update.as_ref()).expect("compact card shown").sentence;
 			assert_eq!(sentence(None), before);
 			assert_eq!(sentence(Some(update_in("running"))), running);
-			assert_eq!(sentence(Some(update_in("done"))), "Checking Codex...");
+			assert_eq!(sentence(Some(update_in("done"))), "Checking Codex…");
 			assert_eq!(sentence(Some(update_in("failed"))), before);
 			assert_eq!(agent_health_summary(&health, Some(&update_in("running"))).updating.as_deref(), Some(running), "Ask's card says it in the same words");
 		}

@@ -78,7 +78,7 @@ pub(crate) struct MockPage {
 impl MockPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let text_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer here.").auto_grow(6, 20).submit_on_enter(false));
-		let code_editor = cx.new(|cx| EditorState::new(window, cx).language("javascript").folding(false));
+		let code_editor = cx.new(|cx| EditorState::new(window, cx).language("javascript").folding(false).scroll_beyond_last_line(Some(0)));
 		let sub_text = cx.subscribe(&text_input, |this, state, event: &InputEvent, cx| match event {
 			InputEvent::Change if !this.loading_inputs => {
 				let text = state.read(cx).value().to_string();

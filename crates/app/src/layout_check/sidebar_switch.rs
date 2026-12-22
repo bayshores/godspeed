@@ -290,3 +290,17 @@ fn going_back_mid_slide_turns_the_rows_and_words_back() {
 		assert!(words.len() <= 2, "frame {at}: the large words are drawn {} times: {words:?}", words.len());
 	}
 }
+
+/// Every list's head in the sidebar stands as far over its first row, also Made's, which holds no
+/// key: from the head's words to the row's top is one distance.
+#[test]
+fn every_head_of_the_sidebar_stands_as_far_over_its_rows() {
+	let (mut cx, window, _frame) = window_at(1440., 1400., space(PROB));
+	let mut room = |head: &'static str, row: &'static str| {
+		let words = drawn_at(&mut cx, window, ElementId::Name(head.into()));
+		let first = parts(&mut cx, window, |name| name.starts_with(row)).iter().map(|(_, at)| at.top()).reduce(Pixels::min);
+		f32::from(first.unwrap_or_else(|| panic!("no {row} row")) - words.bottom())
+	};
+	let (chats, made) = (room("txt:sidebar:chats-head", "ctl:sidebar:chat-"), room("txt:sidebar:made-head", "ctl:sidebar:made-"));
+	assert!((chats - made).abs() < 0.5, "Made stands {made} points over its rows, Chats {chats}");
+}

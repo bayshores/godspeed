@@ -106,6 +106,8 @@ pub(super) struct Placed {
 	pub(super) sized: bool,
 	/// Once sized, the most height a floating one may take on its side of the key.
 	pub(super) room: Option<Pixels>,
+	/// How wide the key was last drawn.
+	pub(super) key_width: Option<Pixels>,
 }
 
 /// The Kit's pop-up around `trigger`. A hanging one is held down to the lower edge of the bar
@@ -156,6 +158,7 @@ pub(super) fn placed<T: Trigger>(spec: &HostSpec, open_gen: u64, trigger: T, win
 		let room = need.and(rooms).and_then(|rooms| sides(anchor, rooms)).map(|(here, _, _)| here);
 		(anchor, OFFSET, room)
 	};
+	let key_width = seen.get().key.map(|key| key.size.width);
 	// The layout check finds a pop-up's key by this region.
 	let key = div()
 		.id(reg(&format!("pop-key:{id}")))
@@ -173,7 +176,7 @@ pub(super) fn placed<T: Trigger>(spec: &HostSpec, open_gen: u64, trigger: T, win
 			let side = Some(seen.get()).filter(|seen| seen.opening == open_gen).and_then(|seen| seen.side);
 			seen.set(Seen { key: Some(key), size: Some(at.bounds.size), side, opening: open_gen, ..seen.get() });
 		});
-	Placed { popup, anchor, sized: size.is_some() || room.is_some(), room }
+	Placed { popup, anchor, sized: size.is_some() || room.is_some(), room, key_width }
 }
 
 /// The room a pop-up floating off a key has above and below it.
