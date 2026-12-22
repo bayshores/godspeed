@@ -13,10 +13,11 @@ use gs_json::json;
 
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, file_mark};
 use super::lesson_views::load_arrival;
-use super::reach::{click_in_sight, show_open_problem};
+use super::reach::{click_in_sight, press_in_sight, show_open_problem};
+use super::screens_haptics::{drag_to, let_go, press};
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_moves::new_space;
-use super::scroll_glides::{bounds, cite, wheel};
+use super::scroll_glides::{bounds, cite, down, next_frame, wheel};
 use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, open_whole_in, sample_pixel, settle, tab_to, views};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox};
 use crate::headless;
@@ -48,6 +49,34 @@ fn the_document_list_is_read_again_when_the_spaces_files_change() {
 		app.events.emit(EventKind::SpacesChanged, json!({}));
 		listed(cx) == 0
 	});
+}
+
+/// The Move dialog's note is the longer one, on what the graph loses, only for a chat whose facts
+/// move with it.
+#[test]
+fn the_move_dialog_speaks_of_facts_only_for_a_chat_that_gives_them() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let new_chat = |title: &str| app.stores.chats.create_chat(title, Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let (planned, plain) = (new_chat("Eigenvalues"), new_chat("When is office hour"));
+	app.stores.chats.save_tree(&planned, &json!({ "nodes": [{ "id": "n1", "title": "Characteristic polynomial" }], "edges": [] })).unwrap();
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(planned.into()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	let note_height = |cx: &mut HeadlessAppContext| {
+		press_in_sight(cx, window, ctl("head", "more"));
+		press_in_sight(cx, window, ctl("menu", "lesson-move"));
+		let height = bounds(cx, window, ElementId::Name("txt:move-lesson:note".into())).size.height;
+		press_in_sight(cx, window, ctl("move-lesson", "cancel"));
+		height
+	};
+	wait_until(&mut cx, window, "the planned chat", |cx| cx.update(|cx| page.read(cx).homework.gives_facts));
+	let on_facts = note_height(&mut cx);
+
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::SavedLesson(plain.into()), cx)));
+	wait_until(&mut cx, window, "the plain chat", |cx| cx.update(|cx| &*page.read(cx).title == "When is office hour"));
+	assert!(!cx.update(|cx| page.read(cx).homework.gives_facts), "a chat with no plan and no question gives facts");
+	let on_none = note_height(&mut cx);
+	assert!(on_none < on_facts, "a plain chat's note is as long as a lesson's: {on_none:?} and {on_facts:?}");
 }
 
 fn sample_documents() -> Vec<LessonDocument> {
@@ -403,6 +432,55 @@ fn a_document_panel_kept_open_opens_on_the_open_problem() {
 	settle(&mut cx, window);
 	cx.update(|cx| page.update(cx, |page, cx| page.show_documents(LessonDocumentsSnapshot { documents: slides, list_file_id: None }, cx)));
 	check_panel_is_on(&mut cx, window, &page, 6, "as the lesson opens");
+}
+
+/// The Document panel counts the page the view was scrolled to: the reading line, two fifths down
+/// the view, is on it or in the gap under it. Returns that page.
+fn check_counts_the_page_in_view(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, when: &str) -> usize {
+	let (at, view) = cx.update(|cx| (page.read(cx).panels.doc_page, page.read(cx).panels.doc_scroll.bounds()));
+	let line = view.top() + view.size.height * 0.4;
+	let shown = bounds(cx, window, reg(&format!("doc-panel:page-{at}")));
+	assert!(shown.top() <= line + px(1.) && line <= shown.bottom() + px(13.), "page {at} is counted {when}, but it lies at {shown:?} in a view at {view:?}");
+	at
+}
+
+/// The scrollbar moves the pages with no turn of the wheel, also while they glide to a cited page.
+#[test]
+fn the_document_panels_scrollbar_counts_the_page_it_shows() {
+	let (mut cx, window, page) = open_beside_long_slides();
+	press_in_sight(&mut cx, window, ctl("head", "document"));
+	let scroll = cx.update(|cx| page.read(cx).panels.doc_scroll.clone());
+	let view = scroll.bounds();
+	// The bar stands in the gutter right of the pages, its thumb at the top while they are.
+	let on_bar = |y: f32| point(view.right() + px(8.), view.top() + px(y));
+	let middle = f32::from(view.size.height) / 2.;
+
+	press(&mut cx, window, on_bar(10.));
+	assert!(down(&scroll) < 1., "the press missed the thumb");
+	drag_to(&mut cx, window, on_bar(middle));
+	let_go(&mut cx, window, on_bar(middle));
+	let at = check_counts_the_page_in_view(&mut cx, window, &page, "after a drag to the middle");
+	assert!((5..=16).contains(&at), "a drag to the bar's middle shows page {at} of 20");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the counted page asks for frames at rest");
+
+	press(&mut cx, window, on_bar(middle));
+	drag_to(&mut cx, window, on_bar(0.));
+	let_go(&mut cx, window, on_bar(0.));
+	assert_eq!((down(&scroll), check_counts_the_page_in_view(&mut cx, window, &page, "after a drag back")), (0., 1));
+
+	cite(&mut cx, &page, file_mark("f_slides", "p. 9", "Week 6 slides.pdf"));
+	for _ in 0..4 {
+		next_frame(&mut cx, window);
+	}
+	assert_eq!(cx.update(|cx| page.read(cx).panels.doc_page), 9, "the glide itself counts the pages it passes");
+	assert!(cx.update(|cx| page.read(cx).panels.doc_glide.gliding()), "the glide is over before the press");
+	// A press on the bar away from its thumb takes the pages there.
+	let foot = on_bar(f32::from(view.size.height) - 4.);
+	press(&mut cx, window, foot);
+	let_go(&mut cx, window, foot);
+	assert!((down(&scroll) - f32::from(scroll.max_offset().y)).abs() < 1., "the glide took the pages back from the scrollbar");
+	assert!(check_counts_the_page_in_view(&mut cx, window, &page, "after a press on the bar during a glide") > 16);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the counted page asks for frames at rest");
 }
 
 fn check_docks_citation_jump_and_resize_across_widths() {

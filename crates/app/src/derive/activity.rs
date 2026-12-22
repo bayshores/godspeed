@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use gpui_kit::SharedString;
 use gs_base::time::{self, DAY_MS, MINUTE_MS, parse_date};
 use gs_core::study::progress::days_to_write;
+use gs_services::turns::turn_work::StepOpens;
 
 use super::time_left::calendar_days;
 use crate::records::deadlines::Deadline;
@@ -317,6 +318,8 @@ pub(crate) struct TeacherStep {
 	pub(crate) id: SharedString,
 	pub(crate) at_ms: i64,
 	pub(crate) text: SharedString,
+	/// The file it read, which its row in Follow's slip opens.
+	pub(crate) opens: Option<StepOpens>,
 }
 
 /// Live round of work from `teacher_work`.
@@ -332,7 +335,7 @@ pub(crate) struct TeacherRound {
 /// One row of the teacher's round timeline, oldest first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TimelineRow {
-	Step { id: SharedString, at_ms: i64, text: SharedString },
+	Step { id: SharedString, at_ms: i64, text: SharedString, opens: Option<StepOpens> },
 	Change { id: SharedString, at_ms: i64, text: SharedString, action: Box<AgentActionRecord> },
 }
 
@@ -361,7 +364,7 @@ pub(crate) fn round_timeline(round: &TeacherRound, recent: &[AgentActionRecord])
 	let Some(since) = round.since_ms else {
 		return Vec::new();
 	};
-	let mut rows: Vec<TimelineRow> = round.steps.iter().map(|s| TimelineRow::Step { id: s.id.clone(), at_ms: s.at_ms, text: s.text.clone() }).collect();
+	let mut rows: Vec<TimelineRow> = round.steps.iter().map(|s| TimelineRow::Step { id: s.id.clone(), at_ms: s.at_ms, text: s.text.clone(), opens: s.opens.clone() }).collect();
 	for action in recent {
 		if is_agent_entry(action) && !action.background && action.at_ms >= since {
 			rows.push(TimelineRow::Change { id: action.id.clone(), at_ms: action.at_ms, text: action.label.clone(), action: Box::new(action.clone()) });
@@ -535,7 +538,7 @@ mod tests {
 			since_ms: Some(1_000),
 			chat_id: Some("t1".into()),
 			writing: false,
-			steps: vec![TeacherStep { id: "s1".into(), at_ms: 1_500, text: "Reading syllabus".into() }],
+			steps: vec![TeacherStep { id: "s1".into(), at_ms: 1_500, text: "Reading syllabus".into(), opens: None }],
 		};
 		let mut bg = action("a_bg", 1_600, "Claude", "Checked space", "/", None);
 		bg.background = true;

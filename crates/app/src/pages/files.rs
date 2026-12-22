@@ -148,35 +148,39 @@ impl FilesPage {
 		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else { return };
 		let space = space_id.to_string();
 		let load_id = file_id.clone();
-		self._read_preview = bridge::run(cx, "file-preview", async move { read_file_preview(&app, &space, &load_id).await }, move |page, result, cx| {
-			if page.preview_target.as_ref() != Some(&file_id) {
-				return;
-			}
-			match result.and_then(|r| r) {
-				Ok((_, modified_at)) if matches!(page.preview, Some(Read::Ready(_))) && page.preview_modified_at == modified_at => return,
-				Ok((data, modified_at)) => {
-					page.preview_modified_at = modified_at;
-					// The kept pages were drawn from the file as it was.
-					page.preview_pdf_pages.retain(|(id, _), _| id != &file_id);
-					page.preview_pdf_order.retain(|(id, _)| id != &file_id);
-					page.preview_md_view = match &data {
-						FilePreviewData::Markdown { text, .. } => Some(cx.new(|cx| TeacherText::new(text, None, cx))),
-						_ => None,
-					};
-					let pdf_pages = match &data {
-						FilePreviewData::Pdf { page_count, .. } => Some((*page_count).max(1)),
-						_ => None,
-					};
-					page.preview = Some(Read::Ready(data));
-					if let Some(max_pages) = pdf_pages {
-						page.preview_pdf_page = page.preview_pdf_page.clamp(1, max_pages);
-						page.load_pdf_page(file_id, page.preview_pdf_page, cx);
-					}
+		self._read_preview = bridge::run(cx, "file-preview", async move { read_file_preview(&app, &space, &load_id).await }, move |page, result, cx| page.preview_read(file_id, result.and_then(|r| r), cx));
+	}
+
+	fn preview_read(&mut self, file_id: SharedString, result: Result<(FilePreviewData, SharedString), String>, cx: &mut Context<Self>) {
+		if self.preview_target.as_ref() != Some(&file_id) {
+			return;
+		}
+		match result {
+			Ok((_, modified_at)) if matches!(self.preview, Some(Read::Ready(_))) && self.preview_modified_at == modified_at => return,
+			// The learner may be reading the pages on screen, and the PDF itself is as it was.
+			Err(why) if gs_pdf::may_open_later(&why) && matches!(self.preview, Some(Read::Ready(FilePreviewData::Pdf { .. }))) => return,
+			Ok((data, modified_at)) => {
+				self.preview_modified_at = modified_at;
+				// The kept pages were drawn from the file as it was.
+				self.preview_pdf_pages.retain(|(id, _), _| id != &file_id);
+				self.preview_pdf_order.retain(|(id, _)| id != &file_id);
+				self.preview_md_view = match &data {
+					FilePreviewData::Markdown { text, .. } => Some(cx.new(|cx| TeacherText::new(text, None, cx))),
+					_ => None,
+				};
+				let pdf_pages = match &data {
+					FilePreviewData::Pdf { page_count, .. } => Some((*page_count).max(1)),
+					_ => None,
+				};
+				self.preview = Some(Read::Ready(data));
+				if let Some(max_pages) = pdf_pages {
+					self.preview_pdf_page = self.preview_pdf_page.clamp(1, max_pages);
+					self.load_pdf_page(file_id, self.preview_pdf_page, cx);
 				}
-				Err(why) => page.preview = Some(Read::Failed(why)),
 			}
-			cx.notify();
-		});
+			Err(why) => self.preview = Some(Read::Failed(why)),
+		}
+		cx.notify();
 	}
 
 	pub(crate) fn set_preview_md_raw(&mut self, raw: bool, cx: &mut Context<Self>) {
@@ -348,6 +352,22 @@ mod tests {
 				assert!(!page.printing, "Print stays busy after a failed print");
 			});
 			assert_eq!(frame.read(cx).notice_words(), ["Couldn't print Notes.pdf: The printer is off."]);
+		});
+	}
+
+	#[gpui_kit::test]
+	fn a_pdf_on_screen_stays_when_its_file_goes_online_only(cx: &mut TestAppContext) {
+		let page = cx.new(|_| FilesPage::new(WeakEntity::new_invalid(), None));
+		page.update(cx, |page, cx| {
+			let gone = || Err(gs_base::fsx::DATALESS_FILE_ERROR.to_owned());
+			page.preview_target = Some("f_pdf".into());
+			page.preview_read("f_pdf".into(), gone(), cx);
+			assert!(matches!(&page.preview, Some(Read::Failed(why)) if why == gs_base::fsx::DATALESS_FILE_ERROR), "nothing was shown yet, so the reason is");
+			page.preview = Some(Read::Ready(FilePreviewData::Pdf { name: "Lecture 1.pdf".into(), page_count: 3, aspect: 0.75 }));
+			page.preview_read("f_pdf".into(), gone(), cx);
+			assert!(matches!(page.preview, Some(Read::Ready(FilePreviewData::Pdf { .. }))), "the pages being read are gone");
+			page.preview_read("f_pdf".into(), Err("No such file".to_owned()), cx);
+			assert!(matches!(page.preview, Some(Read::Failed(_))), "a file that went is said");
 		});
 	}
 

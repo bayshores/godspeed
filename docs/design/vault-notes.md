@@ -54,7 +54,7 @@ The server recomputes `confidence`, `answered`, `next_review` and `test` and the
 
 ### Handing a note to godspeed
 
-A learner who wants godspeed to keep one of their own notes adds `godspeed: keep` to its frontmatter. At the next minute check a file named like one space topic becomes godspeed's: the key becomes the topic's id, godspeed's keys are filled in and each section's hash is stored. The learner's "My words" and other keys stay theirs. A note with no matching name is left for the teacher to match at the next pass.
+A learner who wants godspeed to keep one of their own notes adds `godspeed: keep` to its frontmatter. At the next minute check a file already linked to a topic, or named like one space topic, becomes godspeed's: the key becomes the topic's id, godspeed's keys are filled in and each section's hash is stored. The learner's "My words" and other keys stay theirs. A note with no matching name is left for the teacher to match at the next pass.
 
 ## Every state and unhappy path
 

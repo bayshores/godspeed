@@ -14,6 +14,7 @@ path = "src/main.rs"
 gs-json.workspace = true
 gs-base.workspace = true
 gs-core.workspace = true
+gs-pdf.workspace = true
 gs-services.workspace = true
 gs-shell-rpc.workspace = true
 # The grammars give fenced code its colors in the teacher's text.
@@ -68,10 +69,9 @@ tar = "0.4.46"
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
 
-# The print dialog, the PDF's pages drawn for the printer, restoring a maximized window, and sending
+# The print dialog and the pages sent to the printer, restoring a maximized window, and sending
 # stderr to the log file.
 [target.'cfg(target_os = "windows")'.dependencies]
-gs-pdf.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_System_Console", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
 
 # Sends stderr to the log file (`os::log_file`). The terminal command draws its own input

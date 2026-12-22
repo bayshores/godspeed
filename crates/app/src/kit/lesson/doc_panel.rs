@@ -2,11 +2,13 @@
 //! exist, page counter (`Page X of Y`), rendered PDF page stack with open-problem highlight boxes,
 //! hosted in `kit::pane::resizable_pane` and persisted under `view_state["lesson-dock"]`.
 
+use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, ScrollEvent, ScrollHandle, TestSupportExt as _, Window, div, img, px};
+use gpui_kit::{AnyElement, App, Bounds, Entity, Hsla, ImageSource, Pixels, ScrollHandle, TestSupportExt as _, Window, div, img, px};
 
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox, PageMarks, ProblemPlace, dock_first_width, dock_max_width, dock_width, document_choices, page_at};
 use crate::frame::Frame;
@@ -37,7 +39,7 @@ pub(crate) struct DocPanelView<'a> {
 
 /// Renders the docked Document panel inside `kit::pane::resizable_pane`.
 pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let (docs, shown, doc_page, printed, (scroll, glide), place, (cached_pages, failed_pages), quoted) = {
+	let (docs, shown, doc_page, printed, (scroll, glide, laid), place, (cached_pages, failed_pages), quoted) = {
 		let state = view.page.read(cx);
 		let shown = state.panels.shown_doc()?.clone();
 		let quoted = state.panels.quoted.as_ref().and_then(|quoted| quoted.on_file(&shown.id));
@@ -46,13 +48,16 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 			shown,
 			state.panels.doc_page,
 			state.printed,
-			(state.panels.doc_scroll.clone(), state.panels.doc_glide.clone()),
+			(state.panels.doc_scroll.clone(), state.panels.doc_glide.clone(), state.panels.doc_laid.clone()),
 			state.open_problem_place(),
 			(state.panels.doc_pages.clone(), state.panels.failed_doc_pages.clone()),
 			quoted,
 		)
 	};
+	// A glide's last step ends it, so this asks before the step whether it was on its way.
+	let was_gliding = glide.gliding();
 	glide.drive(&scroll, window, cx);
+	let by_app = was_gliding && glide.holds(&scroll);
 	let pdfs: Vec<LessonDocument> = document_choices(&docs).into_iter().cloned().collect();
 	let max_w = dock_max_width(view.window_w);
 	let initial = dock_first_width(view.window_w);
@@ -60,7 +65,7 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 	let bounds = PaneBounds { initial, min: DOCK_MIN_W, max: max_w };
 
 	let header = doc_header(view.page, &pdfs, &shown, doc_page, window, cx);
-	let body = doc_body(DocBody { page: view.page, shown: &shown, printed, scroll: &scroll, place: place.as_ref(), cached: &cached_pages, failed: &failed_pages, quoted, accent: view.accent }, cx);
+	let body = doc_body(DocBody { page: view.page, shown: &shown, printed, scroll: &scroll, laid, by_app, place: place.as_ref(), cached: &cached_pages, failed: &failed_pages, quoted, accent: view.accent }, cx);
 	let tokens = &cx.look().tokens;
 	let inner = v_flex()
 		.id(reg_fills("lesson:doc-panel", "docked document panel fills the lesson height"))
@@ -145,8 +150,12 @@ struct DocBody<'a> {
 	shown: &'a LessonDocument,
 	printed: bool,
 	scroll: &'a ScrollHandle,
+	/// Where the last draw laid the pages out (`LessonPanels::doc_laid`).
+	laid: Rc<Cell<Option<(Pixels, Pixels)>>>,
+	/// The app's own glide put the view where this draw shows it.
+	by_app: bool,
 	place: Option<&'a ProblemPlace>,
-	cached: &'a std::collections::HashMap<(gpui_kit::SharedString, usize), std::sync::Arc<[u8]>>,
+	cached: &'a std::collections::HashMap<(gpui_kit::SharedString, usize), Arc<[u8]>>,
 	/// The pages that could not be drawn.
 	failed: &'a std::collections::HashSet<(gpui_kit::SharedString, usize)>,
 	/// The page the opened source mark cites, and where the words it quotes stand on it.
@@ -165,8 +174,28 @@ fn page_tops(aspects: &[f32], width: f32) -> Vec<f32> {
 	tops
 }
 
+/// Counts the page in view once a draw has laid the pages out, when the learner moved the view
+/// since the last one, by the wheel, the trackpad or the scrollbar. A move of the app's own keeps
+/// the page it went to, which near the document's end cannot reach the view's top, and so does a
+/// view that only a new size of the panel moved.
+fn count_page(page: &Entity<LessonPage>, scroll: &ScrollHandle, laid: Rc<Cell<Option<(Pixels, Pixels)>>>, by_app: bool, aspects: Arc<[f32]>) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
+	let (page, scroll) = (page.clone(), scroll.clone());
+	move |_, _, cx| {
+		let (offset, furthest) = (scroll.offset().y, scroll.max_offset().y);
+		let moved = laid.replace(Some((offset, furthest))).is_some_and(|(before, room)| before != offset && room == furthest);
+		if by_app || !moved {
+			return;
+		}
+		let view = scroll.bounds().size;
+		let tops = page_tops(&aspects, (f32::from(view.width) - PAGES_LEFT).max(120.0));
+		let current = page_at(&tops, (-f32::from(offset)).max(0.0), f32::from(view.height));
+		let page = page.clone();
+		cx.defer(move |cx| page.update(cx, |page, cx| page.set_doc_page(current, cx)));
+	}
+}
+
 fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
-	let DocBody { page, shown, printed, scroll, place, cached, failed, quoted, accent } = body;
+	let DocBody { page, shown, printed, scroll, laid, by_app, place, cached, failed, quoted, accent } = body;
 	let Some(aspects) = shown.aspects.clone() else {
 		let tokens = &cx.look().tokens;
 		return div()
@@ -218,10 +247,9 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 		};
 		items.push(page_el);
 	}
-	let watch_scroll = scroll.clone();
-	let watch_page = page.clone();
 	let room = EndRoom { top: px(0.), bottom: px(16.) };
 	let region = v_flex()
+		.on_children_prepainted(count_page(page, scroll, laid, by_app, aspects))
 		.id(reg_fills("scroll:doc-panel:pages", "a page still loading keeps its whole room"))
 		.w_full()
 		.flex_1()
@@ -231,12 +259,6 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 		.pb(room.bottom)
 		.overflow_y_scroll()
 		.track_scroll(scroll)
-		.on_scroll(move |_: &ScrollEvent, _, cx| {
-			let bounds = watch_scroll.bounds();
-			let tops = page_tops(&aspects, (f32::from(bounds.size.width) - PAGES_LEFT).max(120.0));
-			let current = page_at(&tops, (-f32::from(watch_scroll.offset().y)).max(0.0), f32::from(bounds.size.height));
-			watch_page.update(cx, |p, cx| p.set_doc_page(current, cx));
-		})
 		.children(items)
 		.test_support();
 	with_edge_fades_past(region, scroll, cx.look().tokens.surface.raised, room).flex_1().into_any_element()

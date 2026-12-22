@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_base::tasks;
+use gs_core::contracts::chat::extracts_facts;
 use gs_core::messages::native_messages::{active_problem_of, user_facing_text_of};
 use gs_core::messages::role::{Role, is_custom};
 use gs_core::session::question_core::posed_statement;
@@ -158,6 +159,8 @@ pub(crate) struct LessonExtras {
 	pub(crate) end_notes: Option<EndNotesData>,
 	/// The lesson works on a deadline of its space, so it can't move (`stays_with_deadline`).
 	pub(crate) stays_with_deadline: bool,
+	/// The chat gives its space's graph facts, which move with it (`extracts_facts`).
+	pub(crate) gives_facts: bool,
 }
 
 /// Formats a problem number as a heading: `"3"` -> `"Problem 3"`, `"Ex. 4"` -> `"Ex. 4"`.
@@ -180,7 +183,7 @@ pub(crate) fn read_lesson_extras_from(app: &Arc<gs_services::App>, chat_id: &str
 	let open_problem = extract_open_problem(raw, test_shown(app, raw, chat_id));
 	let problem_list = problems_view(app, raw).map(|v| parse_problem_list(&v)).unwrap_or_default();
 	let end_notes = read_end_notes(app, chat_id);
-	LessonExtras { open_problem, problem_list, end_notes, stays_with_deadline: stays_with_deadline(app, raw) }
+	LessonExtras { open_problem, problem_list, end_notes, stays_with_deadline: stays_with_deadline(app, raw), gives_facts: extracts_facts(raw) }
 }
 
 /// Extracts the active open problem (statement, active part, printed PDF piece, choices, and

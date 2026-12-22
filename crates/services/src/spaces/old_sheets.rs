@@ -371,7 +371,7 @@ mod tests {
 		// Removed by the learner or the teacher, and undone the way a check's Undo removes a deadline it added.
 		crate::spaces::remove_space_deadline(&app, &space_id, &deadlines[0]).unwrap();
 		let added = app.stores.spaces.get_space(&space_id).unwrap()["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadlines[1].as_str())).unwrap().clone();
-		assert!(app.stores.spaces.restore_deadline(&space_id, &deadlines[1], &added, None).unwrap());
+		assert!(app.stores.spaces.restore_deadline(&space_id, &deadlines[1], &added, None, None).unwrap());
 		assert!(app.stores.spaces.get_space(&space_id).unwrap()["deadlines"].items().is_empty());
 		assert!(sheets.join(format!("{}.json", deadlines[0])).is_file() && sheets.join(format!("{}.json", deadlines[1])).is_file(), "the records stay");
 

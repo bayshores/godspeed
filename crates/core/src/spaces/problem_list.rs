@@ -124,6 +124,29 @@ pub(crate) fn hand_list_to_file(files: &mut [Json], deadline: &mut Json) {
 	}
 }
 
+/// The file `hand_list_to_file` gave the deadline's own list to in one change, from the deadline
+/// before and after it. None when the list stayed where it was.
+pub fn list_handed_to(before: &Json, after: &Json) -> Option<String> {
+	let handed = !before["problems"].items().is_empty() && after["problems"].items().is_empty();
+	after["assignmentFileId"].as_str().filter(|_| handed).map(str::to_owned)
+}
+
+/// Undoes `hand_list_to_file` for the deadline at `at`, put back as it was before: the list moves
+/// back from the file `file_id` as it is now, with the problems done since. The file keeps a copy
+/// only while a deadline names it as its assignment. When the file or its list is gone, the
+/// deadline keeps the list it was put back with.
+pub(crate) fn take_list_back(files: &mut [Json], deadlines: &mut [Json], at: usize, file_id: &str) {
+	let Some(f) = position(files, file_id) else { return };
+	let list = files[f]["problems"].items().to_vec();
+	if list.is_empty() {
+		return;
+	}
+	put(&mut deadlines[at], list);
+	if !deadlines.iter().any(|d| d["assignmentFileId"].as_str() == Some(file_id)) {
+		put(&mut files[f], Vec::new());
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use gs_json::{json, stringify};
@@ -217,5 +240,36 @@ mod tests {
 		let mut no_file = json!({ "id": "d3", "problems": [problem("3", false)] });
 		hand_list_to_file(&mut files, &mut no_file);
 		assert_eq!(no_file["problems"], json!([problem("3", false)]));
+	}
+
+	#[test]
+	fn a_change_that_handed_a_list_on_names_the_file_that_got_it() {
+		let own = json!({ "id": "d1", "problems": [problem("1", false)] });
+		assert_eq!(list_handed_to(&own, &json!({ "id": "d1", "assignmentFileId": "f1" })).as_deref(), Some("f1"));
+		assert_eq!(list_handed_to(&own, &json!({ "id": "d1", "assignmentFileId": "f1", "problems": [problem("1", false)] })), None, "the file had its own list");
+		assert_eq!(list_handed_to(&json!({ "id": "d1" }), &json!({ "id": "d1", "assignmentFileId": "f1" })), None, "there was no list");
+	}
+
+	#[test]
+	fn a_handed_list_comes_back_as_it_is_now() {
+		let back = || vec![json!({ "id": "d1", "problems": [problem("1", false)] }), json!({ "id": "d2" })];
+		let worked_on = || vec![json!({ "id": "f1", "problems": [problem("1", true), problem("2", false)] }), json!({ "id": "f2" })];
+
+		let (mut files, mut deadlines) = (worked_on(), back());
+		take_list_back(&mut files, &mut deadlines, 0, "f1");
+		assert_eq!(deadlines[0]["problems"], json!([problem("1", true), problem("2", false)]));
+		assert!(files[0].get("problems").is_none(), "the list moves, so it is not there twice");
+
+		let (mut files, mut deadlines) = (worked_on(), back());
+		deadlines[1] = json!({ "id": "d2", "assignmentFileId": "f1" });
+		take_list_back(&mut files, &mut deadlines, 0, "f1");
+		assert_eq!(deadlines[0]["problems"], files[0]["problems"], "another deadline still reads the file's list");
+		assert_eq!(files, worked_on());
+
+		for without in ["f2", "gone"] {
+			let (mut files, mut deadlines) = (worked_on(), back());
+			take_list_back(&mut files, &mut deadlines, 0, without);
+			assert_eq!((files, deadlines), (worked_on(), back()), "{without} has no list, so the deadline keeps its own");
+		}
 	}
 }

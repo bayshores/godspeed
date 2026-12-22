@@ -22,7 +22,6 @@ use gs_base::text::{len16, slice16, trim};
 use gs_base::{clock, tasks};
 use gs_core::messages::citations::page_marks;
 use gs_core::session::schema::{boolean, no_arguments, object, string};
-use gs_core::spaces::kept_pages::with_kept_pages;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::tool::{Tool, ToolContext};
 use gs_engine::turn::tool_execute::{Image, ImageFileResult, server_execute};
@@ -49,7 +48,8 @@ Isolated context. Task gives the PDF path and question: all you know.
 
 Reading doctrine, always in this order:
 1. TRIAGE FIRST: call pdf_info. Returns page count plus per-page signals (text_length,
-   image_count, math_density). Read or render nothing before this.
+   image_count, math_density; written: answers and notes added to the page). Read or render
+   nothing before this.
 2. Strategy by size:
    - SHORT (≤ 10 pages): extract full text; render every page with meaningful math_density or
      images (read equations and diagrams visually, not as extracted text).
@@ -59,7 +59,9 @@ Reading doctrine, always in this order:
      pages. Never read a long document front-to-back.
 3. Page's extracted text looks math- or diagram-heavy, or garbled: RENDER it, read visually
    before concluding from it.
-4. Render DPI: 100 text-dominant pages, 150 default, 200 dense small print (math details,
+4. Page you extract or a search hits has written, even one marked kept: RENDER it too. Its
+   extracted text lists the answers and notes under [Written on this page]; only the picture shows which question each belongs to.
+5. Render DPI: 100 text-dominant pages, 150 default, 200 dense small print (math details,
    fine diagrams).
 
 Tool outputs may be error strings (file unreadable, invalid regex, no hits). Adapt: narrow page
@@ -71,11 +73,11 @@ FINAL assistant message is your whole deliverable, standing alone, in this forma
 (p. N). End with a line "Pages consulted: N, N, …" listing every page you extracted or rendered."#;
 
 /// Added to the prompt when the PDF is a space file whose pages can be kept.
-const KEEP_INSTRUCTIONS: &str = "\n\nRendered a page for its formulas and later lessons will need it: save the whole page once with save_page: its sentences as written, formulas in $...$ or $$...$$, no bold, nothing reordered (quoted words are matched against the page). Page marked kept in pdf_info is saved already: extract it, don't render it.";
+const KEEP_INSTRUCTIONS: &str = "\n\nRendered a page for its formulas and later lessons will need it: save the whole page once with save_page: its sentences as written, formulas in $...$ or $$...$$, no bold, nothing reordered (quoted words are matched against the page). Page marked kept in pdf_info is saved already: extract it, don't render it unless it has written.";
 
 /// Pages one job may keep.
 const SAVE_CAP: usize = 3;
-/// A save shorter than this share of a page's own text, on a page with more than
+/// A save shorter than this share of a page's own text (without what was written on it), on a page with more than
 /// `WHOLE_PAGE_FLOOR` characters of it, is part of the page; a scan has next to no text.
 const WHOLE_PAGE_SHARE: f64 = 0.4;
 const WHOLE_PAGE_FLOOR: usize = 400;
@@ -382,7 +384,7 @@ impl Reader {
 			return Ok(format!("ERROR: {refusal}"));
 		}
 		let own = self.pdf.pdf_extract(&self.path, &page.to_string()).await?;
-		let own_length = len16(own.split_once('\n').map_or("", |(_, text)| text));
+		let own_length = len16(own.split_once('\n').map_or("", |(_, text)| text.split(gs_pdf::WRITTEN_LEAD).next().unwrap_or(text)));
 		let length = len16(markdown);
 		if own_length > WHOLE_PAGE_FLOOR && (length as f64) < own_length as f64 * WHOLE_PAGE_SHARE {
 			return Ok(format!("ERROR: markdown is {length} characters, but the page's own text is {own_length}. Save the whole page, every sentence and formula on it."));
@@ -398,13 +400,15 @@ impl Reader {
 	}
 }
 
-/// pdf_info's text: the triage readout, with "kept" on each kept page.
+/// pdf_info's text: the triage readout, with how many answers and notes were written on a page that
+/// has any, and "kept" on each kept page.
 async fn pdf_info_text(pdf: &Pdf, path: &Path, kept: Option<&BTreeMap<u32, String>>) -> Result<String, String> {
 	let info = pdf.pdf_info(path).await?;
 	let mut lines = vec![format!("File: {}", info.path), format!("Pages: {} (mean text length/page: {})", info.page_count, info.mean_text_length)];
 	lines.extend(info.pages.iter().map(|p| {
+		let written = if p.written_count > 0 { format!(" written={}", p.written_count) } else { String::new() };
 		let mark = if kept.is_some_and(|k| k.contains_key(&p.page)) { " kept" } else { "" };
-		format!("p{}: len={} img={} math={}{mark}", p.page, p.text_length, p.image_count, to_fixed(p.math_density, 2))
+		format!("p{}: len={} img={} math={}{written}{mark}", p.page, p.text_length, p.image_count, to_fixed(p.math_density, 2))
 	}));
 	Ok(lines.join("\n"))
 }
@@ -414,7 +418,7 @@ async fn pdf_info_text(pdf: &Pdf, path: &Path, kept: Option<&BTreeMap<u32, Strin
 async fn pdf_extract_text(pdf: &Pdf, path: &Path, pages: &str, kept: Option<&BTreeMap<u32, String>>) -> Result<String, String> {
 	let text = pdf.pdf_extract(path, pages).await?;
 	let text = match kept {
-		Some(kept) => with_kept_pages(&text, kept),
+		Some(kept) => gs_pdf::with_kept_pages(&text, kept),
 		None => text,
 	};
 	if len16(&text) > EXTRACT_CAP {

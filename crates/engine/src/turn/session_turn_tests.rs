@@ -389,6 +389,77 @@ async fn transient_failure_does_not_retry_on_new_session_while_lost_session_does
 	assert_eq!(turn.messages()[0]["content"][0]["text"].as_str(), Some("recovered"));
 }
 
+/// A turn that goes on with a lesson on `runtime`, and which sessions it asks for.
+fn turn_that_goes_on(runtime: gs_runtime::Runtime) -> (Arc<SessionTurn>, Arc<Mutex<Vec<Opening>>>) {
+	let runtime = Arc::new(runtime);
+	let openings = Arc::new(Mutex::new(Vec::new()));
+	let seen = openings.clone();
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(move |opening| {
+			seen.lock().push(opening);
+			let runtime = runtime.clone();
+			Box::pin(async move {
+				let session = Arc::new(runtime.open(test_spec()).await?);
+				Ok(Opened { session, input: vec![Part::Text("hi".to_owned())], knew: opening == Opening::GoOn })
+			})
+		}),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
+		model: agent_model(),
+		used_tool_call_ids: Vec::new(),
+		refuse_asks: None,
+		allow_asks: None,
+		approve: None,
+	});
+	(turn, openings)
+}
+
+#[tokio::test]
+async fn a_turn_whose_agent_died_after_words_or_a_command_is_not_run_again() {
+	let words = gs_runtime::fake::FakeStep::Text("First half.".to_owned());
+	let command = gs_runtime::fake::FakeStep::OwnTool { name: "Bash".to_owned(), input: json!({ "command": "ls" }) };
+	for (step, text) in [(words, Some("First half.")), (command, None)] {
+		let agent = gs_runtime::fake::FakeAgent::new(vec![
+			vec![step, gs_runtime::fake::FakeStep::Fail("Codex stopped: exit 1".to_owned())],
+			vec![gs_runtime::fake::FakeStep::Text("Second reply.".to_owned())],
+		]);
+		let (turn, openings) = turn_that_goes_on(agent.runtime());
+		turn.run().await.unwrap();
+		assert_eq!(*openings.lock(), [Opening::GoOn], "after {text:?}");
+		let messages = turn.messages();
+		let replies: Vec<&Json> = messages.iter().filter(|m| m["role"].as_str() == Some("assistant")).collect();
+		assert_eq!(replies.len(), 1, "{messages:?}");
+		assert_eq!((replies[0]["content"][0]["text"].as_str(), replies[0]["errorMessage"].as_str()), (text, Some("Codex stopped: exit 1")));
+	}
+}
+
+#[tokio::test]
+async fn the_lines_a_lost_session_took_open_the_new_one_in_the_order_they_were_sent() {
+	let agent = gs_runtime::fake::FakeAgent::new(vec![
+		// A piece with no words in it is not a reply.
+		vec![gs_runtime::fake::FakeStep::Text(String::new()), gs_runtime::fake::FakeStep::Fail("Codex stopped: exit 1".to_owned())],
+		vec![gs_runtime::fake::FakeStep::Text("Both answered.".to_owned())],
+	]);
+	let (turn, openings) = turn_that_goes_on(agent.codex_runtime());
+	let line = |at: i64, words: &str| json!({ "id": format!("steer_{at}"), "role": "user", "content": words, "timestamp": at });
+	// Codex took the first and the third line; the second did not reach it.
+	turn.builder.lock().steer(line(1, "And arrays?"));
+	turn.state.lock().held.push(line(2, "And structs?"));
+	turn.builder.lock().steer(line(3, "And unions?"));
+	turn.run().await.unwrap();
+	assert_eq!(*openings.lock(), [Opening::GoOn, Opening::New]);
+	let messages = turn.messages();
+	let shown: Vec<&str> = messages.iter().filter_map(|m| m["id"].as_str().or(m["content"][0]["text"].as_str())).filter(|text| !text.is_empty()).collect();
+	assert_eq!(shown, ["steer_1", "steer_2", "steer_3", "Both answered."], "each line stands once, above the reply");
+	let sent: Vec<Vec<String>> = agent
+		.sent()
+		.iter()
+		.filter(|m| m["method"].as_str() == Some("turn/start"))
+		.map(|m| m["params"]["input"].items().iter().map(|part| part["text"].str_or_empty().to_owned()).collect())
+		.collect();
+	assert_eq!(sent, [vec!["hi"], vec!["hi", "And arrays?", "And structs?", "And unions?"]]);
+}
+
 struct WaitForAbort {
 	started: Arc<tokio::sync::Notify>,
 	saw_abort: Arc<std::sync::atomic::AtomicBool>,

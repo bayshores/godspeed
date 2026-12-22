@@ -19,6 +19,7 @@ use gs_base::tasks::detach;
 use gs_base::{clock, ids, time};
 use gs_core::spaces::check_lines::{DeadlineChange, FieldChange, change_lines};
 use gs_core::spaces::deadline_requests::{Reason, check_text, space_reasons};
+use gs_core::spaces::problem_list::list_handed_to;
 use gs_core::spaces::today_note::local_day;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::RunError;
@@ -128,9 +129,13 @@ impl CheckWrites {
 			if was == Some(d) {
 				continue;
 			}
+			let list_on = was.and_then(|was| list_handed_to(was, d));
 			match copies.deadlines.iter_mut().rfind(|(seen, _)| seen == id) {
-				Some((_, change)) if was == Some(&change.after) => change.after = d.clone(),
-				_ => copies.deadlines.push((id.to_owned(), DeadlineChange { before: was.cloned(), after: d.clone() })),
+				Some((_, change)) if was == Some(&change.after) => {
+					change.after = d.clone();
+					change.list_on = change.list_on.take().or(list_on);
+				}
+				_ => copies.deadlines.push((id.to_owned(), DeadlineChange { before: was.cloned(), after: d.clone(), list_on })),
 			}
 		}
 		for key in CHECK_FIELDS {
@@ -359,7 +364,11 @@ pub fn undo_check(app: &Arc<App>, space_id: &str, run_id: &str) -> Outcome<Json>
 	};
 	let Some(run) = run else { return refuse(GONE) };
 	let (mut undone, mut changed_since, mut in_use) = (0, Vec::new(), Vec::new());
-	for ((id, change), edited) in newest(&run.copies.deadlines, |(id, _)| id.as_str()) {
+	let mut deadlines = newest(&run.copies.deadlines, |(id, _)| id.as_str());
+	// One that gave its problem list to a file goes last: the list leaves the file only once no
+	// other deadline names it, and this run may have set the same file on several.
+	deadlines.sort_by_key(|((_, change), _)| change.list_on.is_some());
+	for ((id, change), edited) in deadlines {
 		let name = change.after["name"].str_or_empty().to_owned();
 		if edited {
 			changed_since.push(name);
@@ -369,7 +378,7 @@ pub fn undo_check(app: &Arc<App>, space_id: &str, run_id: &str) -> Outcome<Json>
 			in_use.push(name);
 			continue;
 		}
-		if app.stores.spaces.restore_deadline(space_id, id, &change.after, change.before.as_ref())? {
+		if app.stores.spaces.restore_deadline(space_id, id, &change.after, change.before.as_ref(), change.list_on.as_deref())? {
 			undone += 1;
 		} else {
 			changed_since.push(name);
@@ -412,6 +421,7 @@ mod tests {
 	use gs_base::events::Event;
 	use gs_base::fsx;
 	use gs_core::spaces::deadline_requests::requested_deadline;
+	use gs_core::spaces::problem_list::{ListOwner, problems_of};
 	use gs_core::spaces::space_tools::ToolOutcome;
 	use gs_runtime::Usage;
 	use gs_runtime::fake::{FakeAgent, FakeStep};
@@ -593,6 +603,41 @@ mod tests {
 		assert!(find(&hw5).is_none() && find(&hw6).is_some());
 		assert_eq!(find(&quiz_id).unwrap()["name"], json!("Quiz 1b"));
 		assert_eq!(undo_check(&app, &space_id, &run), Err(Stop::Refuse(GONE.to_owned())), "a run is undone once");
+	}
+
+	#[tokio::test]
+	async fn undo_gives_a_deadline_its_problem_list_back_with_what_was_solved_since() {
+		let root = scratch_dir("space-checks-undo-problems");
+		let app = test_app(&root);
+		let (space_id, exam) = space_with_exam(&app);
+		let spaces = &app.stores.spaces;
+		let mut files = spaces.get_space(&space_id).unwrap()["files"].items().to_vec();
+		let mut other_sheet = files[0].clone();
+		other_sheet.try_set("id", "f2").unwrap();
+		files.push(other_sheet);
+		spaces.save_files(&space_id, files, &[]).unwrap();
+		let homework = spaces.add_deadline(&space_id, &json!({ "kind": "homework", "name": "HW 1", "date": "2099-01-10" })).unwrap()["id"].str_or_empty().to_owned();
+		let list = |text: &str, done: bool| json!([{ "number": "1", "title": "1", "text": text, "done": done }]);
+		spaces.save_problems(&space_id, ListOwner::Deadline(&homework), &list("Pasted", false)).unwrap();
+		spaces.save_problems(&space_id, ListOwner::File("f2"), &list("Another sheet's", true)).unwrap();
+
+		// The check first picks the wrong sheet, which takes the list, then the right one. It also
+		// gives the wrong one to the exam.
+		let (writes, actions) = check_run(&app, &space_id);
+		for (deadline, file) in [(&homework, "f1"), (&exam, "f1"), (&homework, "f2")] {
+			let set = actions("update_space_deadline", json!({ "space_id": space_id, "deadline_id": deadline, "assignment_file_id": file })).await;
+			assert!(matches!(set, ToolOutcome::Ok { .. }));
+		}
+		spaces.save_problems(&space_id, ListOwner::File("f1"), &list("Pasted", true)).unwrap();
+		keep_run(&app, &space_id, std::mem::take(&mut *writes.check.as_ref().unwrap().copies.lock()), "Claude Code", None);
+		let run = app.spaces.checks.runs.lock().back().unwrap().id.clone();
+		assert_eq!(undo_check(&app, &space_id, &run).unwrap(), json!({ "undone": 2, "changedSince": [], "inUse": [] }));
+
+		let record = spaces.get_space(&space_id).unwrap();
+		assert_eq!(Json::Arr(problems_of(&record, ListOwner::Deadline(&homework)).to_vec()), list("Pasted", true));
+		assert!(problems_of(&record, ListOwner::Deadline(&exam)).is_empty());
+		assert!(problems_of(&record, ListOwner::File("f1")).is_empty(), "the list is kept once");
+		assert_eq!(Json::Arr(problems_of(&record, ListOwner::File("f2")).to_vec()), list("Another sheet's", true));
 	}
 
 	#[tokio::test]

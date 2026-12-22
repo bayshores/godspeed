@@ -45,8 +45,17 @@ pub(super) fn input_files(input: &TurnInput) -> Option<&[ChatAttachment]> {
 	}
 }
 
+/// Where a PDF's header may start: the PDF reader opens a file with other bytes before its header,
+/// such as an empty line a website's download left there, up to this many.
+const PDF_HEADER_WITHIN: usize = 1024;
+
+fn has_pdf_header(bytes: &[u8]) -> bool {
+	const HEADER: &[u8] = b"%PDF-";
+	bytes.windows(HEADER.len()).take(PDF_HEADER_WITHIN + 1).any(|at| at == HEADER)
+}
+
 fn pdf_part(name: &str, bytes: &[u8], reader: PdfReader, save_pdf: &mut SavePdf) -> Result<Json, AttachmentError> {
-	if !bytes.starts_with(b"%PDF-") {
+	if !has_pdf_header(bytes) {
 		return Err(AttachmentError::Input(ChatInputError(format!("{name} is not a PDF."))));
 	}
 	let path = save_pdf(&pdf_file_name(name, &sha256_hex(bytes)), bytes).map_err(AttachmentError::Save)?;
@@ -96,6 +105,23 @@ mod tests {
 		let err = store_attachments(&[file("c.png", "image/png", &fake)], PdfReader::PdfTool, &mut save).unwrap_err();
 		assert_eq!(err, AttachmentError::Input(ChatInputError("Can't read c.png.".to_owned())));
 		assert_eq!(saved.len(), 3);
+	}
+
+	#[test]
+	fn a_pdf_with_bytes_before_its_header_is_kept_as_it_came() {
+		let mut saved: Vec<Vec<u8>> = Vec::new();
+		let mut attach = |bytes: &[u8]| {
+			let mut save = |name: &str, bytes: &[u8]| {
+				saved.push(bytes.to_vec());
+				Ok(name.to_owned())
+			};
+			store_attachments(&[file("a.pdf", "application/pdf", &base64::encode(bytes))], PdfReader::PdfTool, &mut save).is_ok()
+		};
+		let (after_a_line, after_a_mark) = (b"\r\n%PDF-1.4 tiny".as_slice(), b"\xef\xbb\xbf%PDF-1.4 tiny".as_slice());
+		assert!(attach(after_a_line) && attach(after_a_mark));
+		let too_far = [vec![b' '; PDF_HEADER_WITHIN + 1], b"%PDF-1.4".to_vec()].concat();
+		assert!(!attach(&too_far) && !attach(b"%PDF") && !attach(b""));
+		assert_eq!(saved, [after_a_line, after_a_mark]);
 	}
 
 	#[test]

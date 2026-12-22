@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::{App, Context, SharedString, Subscription, Task};
 use gs_base::clock;
+use gs_services::turns::turn_work::StepOpens;
 
 use super::Frame;
 use super::keys::in_text_field;
@@ -13,6 +14,7 @@ use crate::derive::follow::{
 	DONE_MS, FollowPause, FollowState, LitTargets, RESUME_MS, STEP_MS, SlipInput, TourStep, follow_pause, follow_visits, go_label, go_offer, held_still, move_waits, next_step,
 	open_waits, page_name, safe_page, same_place, slip_view,
 };
+use crate::kit::notice::NoticeSpec;
 use crate::kit::{popup, search, teacher_sheet};
 use crate::pages::{Place, SpacePage};
 use crate::pages::activity::FollowSlipModel;
@@ -247,6 +249,18 @@ impl Frame {
 		self.follow.held = None;
 		self.follow.slip_open = false;
 		self.navigate_to_action(&action, true, cx);
+	}
+
+	/// Opens the file a pressed step of the slip read, at the page it read. The file can have left
+	/// its space since, which a notice says.
+	pub(crate) fn follow_open_file(&mut self, file: &StepOpens, cx: &mut Context<Self>) {
+		self.follow.slip_open = false;
+		let (space_id, file_id) = (SharedString::from(file.space_id.clone()), SharedString::from(file.file_id.clone()));
+		if self.file_gone(&space_id, &file_id, cx) {
+			self.notify_notice(NoticeSpec { space_color: None, words: "This file is no longer in the space.".into(), error: true, key: None }, cx);
+		} else {
+			self.open_space_file(space_id, file_id, file.page, cx);
+		}
 	}
 
 	/// Returns to the page Follow moved the learner away from.

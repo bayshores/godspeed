@@ -146,7 +146,7 @@ fn matching_spaces(app: &App, paths: &[PathBuf]) -> Vec<String> {
 		let canon_root = gs_base::fsx::real_path(&root).unwrap_or_else(|| root.clone());
 		let relevant = paths.iter().any(|p| {
 			let rel = p.strip_prefix(&root).or_else(|_| p.strip_prefix(&canon_root));
-			rel.is_ok_and(|r| !is_ignored_path(r))
+			rel.is_ok_and(|r| !is_ignored_path(&root, r, &app.paths.home))
 		});
 		if relevant {
 			hits.push(space_id);
@@ -244,6 +244,16 @@ mod tests {
 		});
 		assert_eq!(rx.recv_timeout(GIVE_UP), Ok(vec!["busy".to_owned()]));
 		drop(syncing);
+	}
+
+	#[test]
+	fn a_change_in_a_library_folder_counts_except_in_the_home_folders_own() {
+		let root = scratch_dir("watch-library");
+		let app = test_app(&root);
+		let home = root.join("home");
+		app.spaces.folder_watch.marks.lock().watched.insert("home".to_owned(), home.clone());
+		assert!(matching_spaces(&app, &[home.join("Library/Caches/a.md")]).is_empty(), "other programs write there all the time");
+		assert_eq!(matching_spaces(&app, &[home.join("Notes/Library/a.md")]), ["home"]);
 	}
 
 	#[test]

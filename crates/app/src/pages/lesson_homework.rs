@@ -21,6 +21,8 @@ pub(crate) struct LessonHomework {
 	pub(crate) problem_list: Vec<ProblemListItem>,
 	/// The lesson works on a deadline of its space, so its menu offers no move.
 	pub(crate) stays_with_deadline: bool,
+	/// The chat gives its space's graph facts, so its Move dialog says they move too.
+	pub(crate) gives_facts: bool,
 	/// Choice indices picked on an open problem that carries choices.
 	pub(crate) problem_picked: Vec<usize>,
 	/// The open problem's choice row walked to by the keys.
@@ -64,6 +66,7 @@ impl LessonHomework {
 			open_problem: None,
 			problem_list: Vec::new(),
 			stays_with_deadline: false,
+			gives_facts: false,
 			problem_picked: Vec::new(),
 			problem_walked: None,
 			problem_scroll: ScrollHandle::new(),
@@ -87,6 +90,7 @@ impl LessonHomework {
 		self.open_problem = None;
 		self.problem_list.clear();
 		self.stays_with_deadline = false;
+		self.gives_facts = false;
 		self.problem_picked.clear();
 		self.problem_walked = None;
 		self.end_notes = None;
@@ -169,6 +173,7 @@ impl LessonPage {
 		self.homework.open_problem = extras.open_problem;
 		self.homework.problem_list = extras.problem_list;
 		self.homework.stays_with_deadline = extras.stays_with_deadline;
+		self.homework.gives_facts = extras.gives_facts;
 		self.apply_end_notes(extras.end_notes, live_vault_update, cx);
 		self.maybe_load_problem_piece(cx);
 		if prev_id != next_id && self.panels.document_open() {

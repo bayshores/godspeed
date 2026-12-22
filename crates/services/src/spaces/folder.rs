@@ -224,7 +224,7 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) 
 		if !meta.is_dir() {
 			return Err(io::Error::other("not a folder"));
 		}
-		walk_linked_folder(Path::new(root), &app.spaces.text_checks, &skip)
+		walk_linked_folder(Path::new(root), &app.paths.home, &app.spaces.text_checks, &skip)
 	});
 	let walk = match walked {
 		Ok(walk) => walk,
@@ -523,14 +523,15 @@ mod tests {
 		// The shortcut is a plain file, which is how a scan sees a hard link on Windows.
 		let shortcut = crate::app::agent_folder::shortcuts_dir(&app).join("Algebra").join("week1.md");
 		let (programs, learners) = (root.join("home/AppData/Local/week1.md"), root.join("home/Notes/AppData/week2.md"));
-		for file in [&copy, &shortcut, &programs, &learners] {
+		let (mac_programs, reading) = (root.join("home/Library/Caches/week1.md"), root.join("home/Notes/Library/week3.md"));
+		for file in [&copy, &shortcut, &programs, &learners, &mac_programs, &reading] {
 			std::fs::create_dir_all(file.parent().unwrap()).unwrap();
 			fsx::write_text_atomic(file, "# Week 1\n\nSets and functions.\n").unwrap();
 		}
 		let copied = json!({ "id": "f_copy", "origin": "copied", "name": "week1.md", "path": "f_copy/week1.md", "kind": "study", "contentFp": "x", "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" });
 		app.stores.spaces.save_files(&id, vec![copied], &[]).unwrap();
 		app.stores.spaces.update_space(&id, &json!({ "linkedFolder": root.to_string_lossy() })).unwrap();
-		assert_eq!(paths_after_a_scan(&app, &id), ["f_copy/week1.md", "home/Notes/AppData/week2.md"]);
+		assert_eq!(paths_after_a_scan(&app, &id), ["f_copy/week1.md", "home/Notes/AppData/week2.md", "home/Notes/Library/week3.md"]);
 	}
 
 	#[test]

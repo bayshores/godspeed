@@ -62,6 +62,14 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 	let modified_at = gs_base::time::iso(fsx::modified_ms(&meta) as i64);
 
 	if is_pdf(&abs) {
+		if size == 0 {
+			return Ok(json!({
+				"kind": "binary",
+				"name": name,
+				"modifiedAt": modified_at,
+				"reason": "This PDF is empty.",
+			}));
+		}
 		return match app.pdf.pdf_shape(&abs).await {
 			Ok(shape) => Ok(json!({
 				"kind": "pdf",
@@ -74,7 +82,7 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 				"kind": "binary",
 				"name": name,
 				"modifiedAt": modified_at,
-				"reason": if err == gs_pdf::LOCKED { gs_pdf::LOCKED } else { "This PDF could not be previewed here. Open it directly from its folder." },
+				"reason": unshown_pdf_reason(&abs, err)?,
 			})),
 		};
 	}
@@ -136,6 +144,19 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 	}))
 }
 
+/// What the pane says about a PDF that did not open. An error that may pass is a failure instead, so
+/// the pane says the error's own words and offers to try again.
+fn unshown_pdf_reason(file: &Path, err: String) -> SpaceOutcome<&'static str> {
+	if gs_pdf::may_open_later(&err) {
+		return Err(SpaceFailure::thrown(err));
+	}
+	if err == gs_pdf::LOCKED {
+		return Ok(gs_pdf::LOCKED);
+	}
+	eprintln!("[spaces] could not preview {}: {err}", file.display());
+	Ok("This PDF could not be previewed here. Open it directly from its folder.")
+}
+
 /// Renders one page of a PDF inside a space as a PNG (reusing reading_pages's cache & renderer).
 pub async fn tree_pdf_page(app: &Arc<App>, space_id: &str, rel_path: Option<&str>, file_id: Option<&str>, page: i64) -> Result<Arc<Vec<u8>>, ReadingError> {
 	let (abs, _) = resolve_preview_target(app, space_id, rel_path, file_id).map_err(|_| ReadingError::Refused("No such file"))?;
@@ -168,6 +189,20 @@ mod tests {
 		let bytes: Vec<u8> = [0xff, 0xfe].into_iter().chain("Caf\u{e9} notes".encode_utf16().flat_map(u16::to_le_bytes)).collect();
 		let shown = preview("notes.txt", &bytes).await;
 		assert_eq!((shown["kind"].as_str(), shown["text"].as_str()), (Some("text"), Some("Caf\u{e9} notes")));
+	}
+
+	#[tokio::test]
+	async fn an_empty_pdf_says_so() {
+		let shown = preview("empty.pdf", b"").await;
+		assert_eq!((shown["kind"].as_str(), shown["reason"].as_str()), (Some("binary"), Some("This PDF is empty.")));
+	}
+
+	#[test]
+	fn an_online_only_pdf_fails_with_its_own_words_and_a_damaged_one_does_not() {
+		let reason = |err: &str| unshown_pdf_reason(Path::new("/linked/Lecture 1.pdf"), err.to_owned());
+		assert_eq!(reason(fsx::DATALESS_FILE_ERROR), Err(SpaceFailure::thrown(fsx::DATALESS_FILE_ERROR)));
+		assert_eq!(reason(gs_pdf::LOCKED), Ok(gs_pdf::LOCKED));
+		assert_eq!(reason("Invalid PDF structure."), Ok("This PDF could not be previewed here. Open it directly from its folder."));
 	}
 
 	/// It needs pdfium.

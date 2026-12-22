@@ -16,14 +16,18 @@ fn text_cache_dir(app: &App, space_id: &str) -> Option<PathBuf> {
 	Some(app.stores.spaces.files_dir(space_id).ok()?.join("texts"))
 }
 
-/// How this kind of file is read now, None for a PDF or a recording, which take long to read and
-/// read the same as before. What was made from an older reading of a file, its saved text and its
-/// search index, is made again.
+/// How this kind of file is read now, None for a recording, which takes long to read and reads the
+/// same as before. What was made from an older reading of a file, its saved text and its search
+/// index, is made again. A PDF has a count of its own, so a change to how other files are read
+/// never reads every PDF again.
 pub(super) fn reading_of(name: &str) -> Option<&'static str> {
-	(extension_of(name) != ".pdf" && !is_recording_file(name)).then_some("v4")
+	if is_recording_file(name) {
+		return None;
+	}
+	Some(if extension_of(name) == ".pdf" { "v3" } else { "v4" })
 }
 
-/// ".v2": a PDF's text saved before its line breaks were kept is not reused.
+/// A recording's text keeps the name ".v2", so the ones already saved are found.
 fn text_cache_path(app: &App, space_id: &str, file_id: &str, name: &str, fp: &str) -> Option<PathBuf> {
 	Some(text_cache_dir(app, space_id)?.join(format!("{file_id}.{fp}.{}.txt", reading_of(name).unwrap_or("v2"))))
 }
@@ -142,7 +146,10 @@ mod tests {
 		let saved = text_cache_dir(&app, &space).unwrap().join(format!("{file}.fp1.v2.txt"));
 		fsx::write_text_atomic(&saved, "210").unwrap();
 		fsx::write_text_atomic(&saved.with_file_name(format!("{file}.fp1.v3.txt")), "DNA à RNA").unwrap();
-		assert_eq!(read_cached_text(&app, &space, file, "Lecture.pdf", "fp1").as_deref(), Some("210"));
+		assert_eq!(read_cached_text(&app, &space, file, "Lecture.mp4", "fp1").as_deref(), Some("210"));
+		let pdf = "f_bbbbbbbbbbbb";
+		fsx::write_text_atomic(&saved.with_file_name(format!("{pdf}.fp1.v2.txt")), "Capital of France?").unwrap();
+		assert_eq!(read_cached_text(&app, &space, pdf, "Lecture.pdf", "fp1"), None, "a PDF's text without the answers written on it");
 		for name in ["Handout.docx", "Slides.PPTX", "Book.epub", "Notes.txt", "Lecture.srt"] {
 			assert_eq!(read_cached_text(&app, &space, file, name, "fp1"), None, "{name}");
 		}

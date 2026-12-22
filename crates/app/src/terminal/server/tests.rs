@@ -747,6 +747,8 @@ fn a_teacher_that_is_not_signed_in_is_said_as_the_ask_box_says_it_and_the_line_w
 	assert!(folder_chat(&desk.app, &desk.code.to_string_lossy()).is_none(), "no chat begins");
 	screen.type_line("");
 	assert_eq!(screen.read_to(PROMPT), not_ready, "the kept line still waits");
+	screen.type_line("/open");
+	assert_eq!(screen.read_to(PROMPT), "The chat begins with your first message.\n> ");
 	assert!(desk.agent.sent().is_empty(), "nothing reached the teacher");
 
 	teacher_on(&desk, desk.agent.runtime());
@@ -966,10 +968,29 @@ fn a_line_that_only_brings_up_a_card_leaves_the_kept_line_for_enter() {
 }
 
 #[test]
-fn a_line_that_is_not_y_or_n_under_a_card_on_screen_leaves_the_kept_line_for_enter() {
+fn a_command_leaves_the_kept_line_for_enter() {
+	let desk = Desk::new("kept-under-command");
+	let chat_id = create_folder_chat(&desk.app, "Swap", Some(&desk.space()), &desk.code.to_string_lossy()).unwrap().unwrap()["id"].str_or_empty().to_owned();
+	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
+	let kept = Some(HeldLine::Message("Why pointers?".to_owned()));
+	terminal.held = kept.clone();
+	for command in ["/open", "/move", "/test"] {
+		RUNTIME.block_on(terminal.typed(command, terminal.prints)).unwrap();
+		printed.read_to(PROMPT);
+		assert_eq!(terminal.held, kept, "after {command}");
+	}
+	desk.agent.push(vec![says("They hold addresses."), FakeStep::Silence]);
+	RUNTIME.block_on(terminal.typed("", terminal.prints)).unwrap();
+	agent_heard(&desk, "Why pointers?");
+	assert_eq!(terminal.held, None, "an empty Enter sent it");
+	assert!(abort_turn(&desk.app, &chat_id));
+}
+
+#[test]
+fn a_line_under_a_card_on_screen_leaves_the_kept_line_for_enter_y_included() {
 	let desk = Desk::new("kept-under-shown-card");
 	let chat_id = create_folder_chat(&desk.app, "Swap", Some(&desk.space()), &desk.code.to_string_lossy()).unwrap().unwrap()["id"].str_or_empty().to_owned();
-	desk.agent.push(vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) }, says("It compiles.")]);
+	desk.agent.push(vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) }, FakeStep::Silence]);
 	let window = ChatInput::Text { text: "Check my swap".to_owned(), attachments: None, about: None };
 	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
 	card_waits(&desk, &chat_id);
@@ -981,6 +1002,9 @@ fn a_line_that_is_not_y_or_n_under_a_card_on_screen_leaves_the_kept_line_for_ent
 	RUNTIME.block_on(terminal.typed("what is this?", terminal.prints)).unwrap();
 	assert_eq!(printed.read_to(PROMPT), "Type y or n.\n> ");
 	assert_eq!(terminal.held, Some(HeldLine::Message("Why pointers?".to_owned())), "a line that is not y or n keeps the kept line");
+	RUNTIME.block_on(terminal.typed("y", terminal.prints)).unwrap();
+	assert!(live_turn_work(&desk.app, &chat_id).approvals.is_empty(), "the y answered the card");
+	assert_eq!(terminal.held, Some(HeldLine::Message("Why pointers?".to_owned())), "a y answers the card and keeps the kept line");
 	assert!(abort_turn(&desk.app, &chat_id));
 }
 

@@ -84,15 +84,15 @@ impl Terminal {
 		if shown >= self.prints {
 			(self.line_ended, self.prompted) = (true, false);
 		}
-		// An empty line sends again, as what it was, the line the teacher could not take; a new
-		// line takes its place, unless all it does is bring up a card.
+		// An empty line sends again, as what it was, the line the teacher could not take. That line
+		// stays kept until another message or answer takes its place: a command, a pick of a space or
+		// a chat, a line under a permission card and one that is refused as an answer leave it.
 		let words = line.trim();
 		if words.is_empty()
 			&& let Some(held) = self.held.take()
 		{
 			return self.resend(held).await;
 		}
-		let held = self.held.take();
 		if self.asking {
 			return self.answer_space(words).await;
 		}
@@ -117,19 +117,15 @@ impl Terminal {
 		let work = live_turn_work(&self.app, &chat_id);
 		let running = is_turn_running(&self.app, &chat_id);
 		if let Some(approval) = work.approvals.iter().find_map(parse_approval) {
-			// Only a line typed once the card was on screen answers it; the kept line stays kept.
+			// Only a line typed once the card was on screen answers it.
 			match self.cards.get(approval.id.as_ref()) {
 				// Not printed here yet: it prints now. A card answered elsewhere meanwhile prints nothing.
 				None => {
-					self.held = held;
 					self.show_work().await?;
 					return if self.prompted { Ok(()) } else { self.say(PROMPT).await };
 				}
 				// Typed before the card printed, so the card and its prompt are under the line.
-				Some(&printed_at) if shown < printed_at => {
-					self.held = held;
-					return Ok(());
-				}
+				Some(&printed_at) if shown < printed_at => return Ok(()),
 				Some(_) => {}
 			}
 			return match yes_or_no(words) {
@@ -141,10 +137,7 @@ impl Terminal {
 					// A running turn goes on and prints. Work in the background prints nothing here.
 					if running { Ok(()) } else { self.say(PROMPT).await }
 				}
-				None => {
-					self.held = held;
-					self.say(&format!("Type y or n.\n{PROMPT}")).await
-				}
+				None => self.say(&format!("Type y or n.\n{PROMPT}")).await,
 			};
 		}
 		if words.is_empty() {
@@ -163,6 +156,7 @@ impl Terminal {
 			};
 		}
 		if running {
+			self.held = None;
 			return self.running_message(&chat_id, from, words).await;
 		}
 		let load = self.load(&chat_id).await?;
@@ -299,11 +293,15 @@ impl Terminal {
 	}
 
 	/// True when the teacher can take the learner's line now, as the Ask box reads it. Otherwise
-	/// says why in the Ask box's words and keeps `line` for an empty Enter.
+	/// says why in the Ask box's words and keeps `line` for an empty Enter. Either way a line kept
+	/// before is kept no more.
 	async fn teacher_takes(&mut self, line: &HeldLine) -> Result<bool, String> {
 		let app = self.app.clone();
 		let health = blocking("terminal command health", move || read_agent_health(&app)).await?;
-		let Some(why) = not_ready_text(&agent_health_summary(&health, None)) else { return Ok(true) };
+		let Some(why) = not_ready_text(&agent_health_summary(&health, None)) else {
+			self.held = None;
+			return Ok(true);
+		};
 		self.held = Some(line.clone());
 		self.say(&format!("{why}\n{PROMPT}")).await.map(|()| false)
 	}

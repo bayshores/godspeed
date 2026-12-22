@@ -8,7 +8,6 @@ use gs_base::encoding::decode_text;
 use gs_base::hash::sha256_text;
 use gs_base::{fsx, tasks::detach};
 use gs_core::contracts::space::{extension_of, is_recording_file, is_transcript_file};
-use gs_core::spaces::kept_pages::with_kept_pages;
 use gs_core::spaces::file_state::FileStatus;
 use gs_json::Json;
 
@@ -48,7 +47,7 @@ pub(super) async fn index_for_search(app: &Arc<App>, space_id: &str, file: &Json
 				let guard = check_app.locks.lock(gs_base::locks::LockKey::Space(&check_space));
 				still_there(&check_app, &check_space, &check_file).then_some(guard)
 			};
-			app.search.index_space_file(space_id, file_id, name, &indexed_fp, &with_kept_pages(&source, &kept), still_listed).await
+			app.search.index_space_file(space_id, file_id, name, &indexed_fp, &gs_pdf::with_kept_pages(&source, &kept), still_listed).await
 		}
 		Err(err) => Err(err),
 	};
@@ -61,14 +60,12 @@ pub(super) async fn index_for_search(app: &Arc<App>, space_id: &str, file: &Json
 /// so a newly kept page brings one new index and an unchanged set none. A file whose reading has
 /// changed says how it is read, so one indexed by a version that misread it is indexed again.
 fn indexed_fp(name: &str, fp: &str, kept: &BTreeMap<u32, String>) -> String {
-	if let Some(reading) = reading_of(name) {
-		return format!("{fp}+{reading}");
-	}
+	let read = reading_of(name).map_or_else(|| fp.to_owned(), |reading| format!("{fp}+{reading}"));
 	if kept.is_empty() {
-		return fp.to_owned();
+		return read;
 	}
 	let pages: String = kept.iter().map(|(page, markdown)| format!("{page}\n{}\n", sha256_text(markdown))).collect();
-	format!("{fp}+{}", &sha256_text(&pages)[..16])
+	format!("{read}+{}", &sha256_text(&pages)[..16])
 }
 
 /// Whether a file keeps the search index an older version made of these contents, though it is read
@@ -108,8 +105,7 @@ pub(super) async fn index_unindexed_files(app: &Arc<App>) {
 			}
 			let Some(abs) = space_file_path(app, &record, file).filter(|p| Path::new(p).exists()) else { continue };
 			let (abs, fp) = (Path::new(&abs), file["contentFp"].str_or_empty());
-			// The older version recorded only the fingerprint.
-			let has_older_index = app.search.is_file_indexed(space_id, file["id"].str_or_empty(), fp);
+			let has_older_index = app.search.is_file_indexed_in_any_reading(space_id, file["id"].str_or_empty(), fp);
 			if !keeps_older_index(file["name"].str_or_empty(), has_older_index, fsx::is_dataless_file(abs)) {
 				index_for_search(app, space_id, file, abs, fp, None).await;
 			}
@@ -165,12 +161,13 @@ mod tests {
 	#[test]
 	fn a_file_misread_by_an_older_version_is_indexed_again() {
 		let none = BTreeMap::new();
-		for name in ["Notes.txt", "Lecture.srt", "Handout.docx"] {
+		for name in ["Notes.txt", "Lecture.srt", "Handout.docx", "Lecture.pdf"] {
 			assert!(!["fp1", "fp1+cues2"].contains(&indexed_fp(name, "fp1", &none).as_str()), "{name}");
 		}
-		for name in ["Lecture.pdf", "Lecture.mp4"] {
-			assert_eq!(indexed_fp(name, "fp1", &none), "fp1", "{name} takes long to read, and reads the same");
-		}
+		assert_eq!(indexed_fp("Lecture.mp4", "fp1", &none), "fp1", "a recording takes long to read, and reads the same");
+		let kept = |markdown: &str| indexed_fp("Lecture.pdf", "fp1", &BTreeMap::from([(2, markdown.to_owned())]));
+		let read_only = indexed_fp("Lecture.pdf", "fp1", &none);
+		assert!(kept("One").starts_with(&read_only) && kept("One") != read_only && kept("One") != kept("Two"), "a PDF's index records its reading and its kept pages");
 	}
 
 	#[test]
@@ -178,7 +175,8 @@ mod tests {
 		assert!(keeps_older_index("Handout.docx", true, true));
 		assert!(!keeps_older_index("Handout.docx", true, false), "a file on this computer is read again");
 		assert!(!keeps_older_index("Handout.docx", false, true), "a file with no index of these contents is read, or search would never find it");
-		assert!(!keeps_older_index("Lecture.pdf", true, true), "a PDF is indexed from its saved text");
+		assert!(keeps_older_index("Lecture.pdf", true, true));
+		assert!(!keeps_older_index("Lecture.mp4", true, true), "a recording is indexed from its transcript");
 	}
 
 	async fn wait_indexed(app: &App, space_id: &str, file_id: &str, fp: &str) {
@@ -224,7 +222,7 @@ mod tests {
 		let file_id = add_copied_file(&app, &space_id, "Lecture 1.pdf", &pdf).unwrap()["id"].as_str().unwrap().to_owned();
 		// The PDF's text, saved before the queue first runs, so no PDF library is needed here.
 		write_cached_text(&app, &space_id, &file_id, "Lecture 1.pdf", &fp, "--- Page 1 ---\nOne.\n--- Page 2 ---\nForce is F \u{25a0} ma.");
-		wait_indexed(&app, &space_id, &file_id, &fp).await;
+		wait_indexed(&app, &space_id, &file_id, &indexed_fp("Lecture 1.pdf", &fp, &BTreeMap::new())).await;
 		let file = || file_in(&app.stores.spaces.get_space(&space_id).unwrap(), &file_id).unwrap().clone();
 		for _ in 0..400 {
 			if !FileStatus::of(&file()).is_some_and(FileStatus::is_waiting) {
@@ -254,7 +252,7 @@ mod tests {
 		let file_id = write_agent_file(&app, &space_id, "Lecture 1.pdf", &pdf, FileKind::Info).unwrap().0["id"].as_str().unwrap().to_owned();
 		// The PDF's text, saved before the queue first runs, so no PDF library is needed here.
 		write_cached_text(&app, &space_id, &file_id, "Lecture 1.pdf", &fp, "--- Page 1 ---\nOne.\n--- Page 2 ---\nForce is F \u{25a0} ma.\n--- Page 3 ---\nThree.");
-		wait_indexed(&app, &space_id, &file_id, &fp).await;
+		wait_indexed(&app, &space_id, &file_id, &indexed_fp("Lecture 1.pdf", &fp, &BTreeMap::new())).await;
 		let page_two = || app.search.passages_at(&space_id, &PassageRef::Place { file_id: file_id.clone(), range: "p. 2".into() }).remove(0);
 		let before = page_two();
 		let record = app.stores.spaces.get_space(&space_id).unwrap();
@@ -290,7 +288,7 @@ mod tests {
 		let new_fp = gs_base::hash::sha256_hex(&changed)[..16].to_owned();
 		replace_copied_file(&app, &space_id, &file_id, &changed, FileKind::Info).unwrap();
 		write_cached_text(&app, &space_id, &file_id, "Lecture 1.pdf", &new_fp, "--- Page 1 ---\nOne.\n--- Page 2 ---\nForce, changed.\n--- Page 3 ---\nThree.");
-		wait_indexed(&app, &space_id, &file_id, &new_fp).await;
+		wait_indexed(&app, &space_id, &file_id, &indexed_fp("Lecture 1.pdf", &new_fp, &BTreeMap::new())).await;
 		assert_eq!(page_two()["text"].as_str(), Some("Force, changed."));
 		assert!(kept_pages_at(&app, Some(&space_id), Path::new(&abs)).await.unwrap().pages.is_empty());
 		assert!(read_kept_pages(&app, &space_id, &file_id, &fp).is_empty());

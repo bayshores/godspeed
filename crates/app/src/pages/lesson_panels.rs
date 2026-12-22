@@ -2,12 +2,14 @@
 //! Service reads and projections live in `records::lesson_panels`; More dialogs and export live
 //! in `pages::lesson_actions`.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, ScrollHandle, SharedString, Subscription, Task, Window};
 
 use super::lesson::LessonPage;
 use super::lesson_quoted::QuotedWords;
@@ -66,6 +68,9 @@ pub(crate) struct LessonPanels {
 	pub(crate) doc_scroll: ScrollHandle,
 	/// The page view's glide to a cited page.
 	pub(crate) doc_glide: Glide,
+	/// The page view's offset and the furthest it could go as the last draw laid them out, or None
+	/// once the app has put the view elsewhere at once. An offset that differs was scrolled to.
+	pub(crate) doc_laid: Rc<Cell<Option<(Pixels, Pixels)>>>,
 	/// The panel is to go to the open problem once its picture is here (`aim_at_open_problem`).
 	pub(super) problem_to_aim: bool,
 	/// The dock's width on its way back to its first width, while its edge is double-clicked.
@@ -95,6 +100,7 @@ impl LessonPanels {
 			doc_page: 1,
 			doc_scroll: ScrollHandle::new(),
 			doc_glide: Glide::default(),
+			doc_laid: Rc::default(),
 			problem_to_aim: false,
 			dock_glide: None,
 			doc_pages: HashMap::new(),
@@ -132,6 +138,7 @@ impl LessonPanels {
 		self.doc_page = 1;
 		self.doc_scroll = ScrollHandle::new();
 		self.doc_glide = Glide::default();
+		self.doc_laid.set(None);
 		self.problem_to_aim = false;
 		self.failed_doc_pages.clear();
 	}
@@ -578,6 +585,7 @@ impl LessonPage {
 		// panel opens now or later, or on another document: it opens on the cited page, at rest.
 		if !(showing && self.panels.doc_glide.to_item(scroll, at)) {
 			scroll::place_at_item(scroll, at);
+			self.panels.doc_laid.set(None);
 		}
 		true
 	}

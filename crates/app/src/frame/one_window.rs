@@ -80,14 +80,15 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Navigates to `space_id`'s Space overview (when outside that space) and opens `file_id` in
-	/// its right-column `File` tab. Used by external links such as Graph and Deadline covers.
-	pub(crate) fn open_space_file(&mut self, space_id: SharedString, file_id: SharedString, cx: &mut Context<Self>) {
+	/// Navigates to `space_id`'s Space overview (when outside that space) and opens `file_id` at
+	/// the 1-based `page` in its right-column `File` tab. Used by external links such as Graph,
+	/// Deadline covers and a step of Follow's slip.
+	pub(crate) fn open_space_file(&mut self, space_id: SharedString, file_id: SharedString, page: usize, cx: &mut Context<Self>) {
 		let target_place = Place::Space { id: space_id.clone(), page: SpacePage::Progress };
 		if *self.place.shown() != target_place {
 			self.go(target_place, cx);
 		}
-		self.open_right_file(space_id, file_id, 1, false, cx);
+		self.open_right_file(space_id, file_id, page, false, cx);
 	}
 
 	/// Closes the right-column `File` tab for `workspace_key`. With that tab picked, it goes to
@@ -104,21 +105,26 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Closes the file open in the space on show once it has left the space, as one moved to the
-	/// Trash has. The space's own record is asked too: a file just added can be open before the feed
-	/// lists it.
+	/// Whether `file_id` has left `space`, as one moved to the Trash has. The space's own record is
+	/// asked too, since the feed can be behind on a file just added. A space the feed has not read
+	/// says nothing about its files.
+	pub(super) fn file_gone(&self, space: &SharedString, file_id: &SharedString, cx: &App) -> bool {
+		let Some(progress) = self.feed.read(cx).data().progress.get(space).and_then(|read| read.ready()) else { return false };
+		if progress.space_files.iter().any(|file| file.id == *file_id) {
+			return false;
+		}
+		let in_record = self.app.as_ref().is_some_and(|app| {
+			let record = app.stores.spaces.get_space(space);
+			record.is_none_or(|record| record["files"].items().iter().any(|file| file["id"].as_str() == Some(&**file_id)))
+		});
+		!in_record
+	}
+
+	/// Closes the file open in the space on show once it has left the space.
 	pub(super) fn close_gone_file(&mut self, cx: &mut Context<Self>) {
 		let Some(space) = self.shown_space(cx) else { return };
 		let Some(file_id) = self.view_state.state().open_right_file(&space).map(|open| open.file_id.clone()) else { return };
-		let Some(progress) = self.feed.read(cx).data().progress.get(&space).and_then(|read| read.ready()) else { return };
-		if progress.space_files.iter().any(|file| file.id == file_id) {
-			return;
-		}
-		let in_record = self.app.as_ref().is_some_and(|app| {
-			let record = app.stores.spaces.get_space(&space);
-			record.is_none_or(|record| record["files"].items().iter().any(|file| file["id"].as_str() == Some(&*file_id)))
-		});
-		if !in_record {
+		if self.file_gone(&space, &file_id, cx) {
 			self.close_right_file(space, self.lesson_plan_active.2, cx);
 		}
 	}

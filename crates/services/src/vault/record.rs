@@ -6,7 +6,8 @@ use std::path::Path;
 
 use gs_base::fsx;
 use gs_core::vault::frontmatter::Doc;
-use gs_core::vault::note_record::{NoteState, written_of};
+use gs_core::vault::note_file::Written;
+use gs_core::vault::note_record::{NoteState, written_fields, written_of};
 use gs_core::vault::sections::{Kind, Sections};
 use gs_json::{Json, Obj, json};
 
@@ -39,14 +40,18 @@ pub(super) fn is_handed_over_at(note: &Json, path: &str) -> bool {
 	state_of(note) == Some(NoteState::Kept) && note["path"].as_str() == Some(path)
 }
 
-/// The learner handed over the note at `path` for `topic`, so its body stays theirs. A request that
-/// waited for the vault stays, and is written next. The mistakes sent to a note that was there before
-/// are not in this one, so it needs them all.
-pub(super) fn mark_handed_over(rec: &mut Json, topic: &str, space_id: &str, path: &str) -> Result<(), String> {
+/// The learner handed over the note at `path`, which holds `text`, for `topic`, so its body stays
+/// theirs. When the record is about this same file, a key that still has the value godspeed gave it
+/// stays godspeed's, or it would keep that value for good. A request that waited for the vault
+/// stays, and is written next. The mistakes sent to a note that was there before are not in this
+/// one, so it needs them all.
+pub(super) fn mark_handed_over(rec: &mut Json, topic: &str, space_id: &str, path: &str, text: &str) -> Result<(), String> {
 	let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
 	let mut note = notes.get(topic).cloned().unwrap_or_else(|| json!({}));
+	let written = if note["path"].as_str() == Some(path) { written_of(&note).keys_still_in(text) } else { Written::default() };
 	let fields = note.as_obj_mut().ok_or("vault-notes.json has a note that is not an object.")?;
-	fields.extend([("spaceId", Json::from(space_id)), ("path", Json::from(path)), ("state", Json::from(NoteState::Kept.as_str())), ("keys", json!({})), ("sections", json!({})), ("kinds", json!([]))]);
+	fields.extend([("spaceId", Json::from(space_id)), ("path", Json::from(path)), ("state", Json::from(NoteState::Kept.as_str())), ("kinds", json!([]))]);
+	fields.extend(written_fields(&written));
 	fields.remove(WAS_KEPT);
 	fields.remove("mistakeIds");
 	notes.insert(topic, note);

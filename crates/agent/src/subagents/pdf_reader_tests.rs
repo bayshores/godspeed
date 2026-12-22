@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gs_json::{Json, json};
-use gs_pdf::test_support::shared_pdf;
+use gs_pdf::test_support::{pdf_of, shared_pdf, written_pdf};
 use gs_runtime::Usage;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use parking_lot::Mutex;
@@ -380,6 +380,22 @@ async fn a_page_is_saved_only_after_its_picture_is_shown() {
 	assert_eq!(*saved.lock(), [(2, "Two.".to_owned())]);
 }
 
+/// The typed answers are in the text the reader gets, and only a page that has some says so.
+#[tokio::test]
+async fn a_page_with_typed_answers_says_so() {
+	let Some(pdf) = shared_pdf() else { return };
+	let scratch = Scratch::new("written");
+	let path = scratch.path("worksheet.pdf");
+	gs_base::fsx::write_atomic(Path::new(&path), &written_pdf("Capital of France?"), None).unwrap();
+	let turn = vec![call(), tool("pdf_info", json!({})), call(), tool("pdf_extract", json!({ "pages": "1" })), call(), says("Paris (p. 1).")];
+	let (opts, agent, _) = job_agent_options(vec![turn], FakeHeadless::new(no_demo()));
+	run_pdf_reader_agent(&path, "", &pdf, &test_protected(), None, &opts).await;
+	let texts = result_texts(&agent);
+	assert!(texts[0].contains("p1: len=18 img=0 math=0.00 written=7"), "{}", texts[0]);
+	assert!(texts[1].contains("Capital of France?\n[Written on this page]\nParis\n"), "{}", texts[1]);
+	assert!(!pdf_info_text(&pdf, Path::new(&lines_pdf()), None).await.unwrap().contains("written"));
+}
+
 /// A one-page PDF holding `lines` in Helvetica.
 fn text_pdf(lines: &[String]) -> Vec<u8> {
 	let shown: String = lines.iter().map(|line| format!("({line}) Tj 0 -14 Td ")).collect();
@@ -391,19 +407,7 @@ fn text_pdf(lines: &[String]) -> Vec<u8> {
 		format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
 	];
-	let mut pdf = String::from("%PDF-1.4\n");
-	let mut offsets = Vec::new();
-	for (i, body) in objects.iter().enumerate() {
-		offsets.push(pdf.len());
-		pdf += &format!("{} 0 obj\n{body}\nendobj\n", i + 1);
-	}
-	let xref = pdf.len();
-	pdf += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
-	for offset in offsets {
-		pdf += &format!("{offset:010} 00000 n \n");
-	}
-	pdf += &format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1);
-	pdf.into_bytes()
+	pdf_of(&objects)
 }
 
 #[tokio::test]

@@ -565,7 +565,7 @@ mod tests {
 	#[test]
 	fn live_work_reads_the_snapshot_and_its_approval_subject() {
 		use gs_services::turns::turn_work::{RunningJob, WorkStep as Step};
-		let step = |text: &str| Step { id: "s1".to_owned(), at: 0, text: text.to_owned(), reads: Some(json!({ "kind": "text" })) };
+		let step = |text: &str| Step { id: "s1".to_owned(), at: 0, text: text.to_owned(), reads: Some(json!({ "kind": "text" })), opens: None };
 		let snapshot = LessonWorkSnapshot {
 			cause: Some(TurnCause::Answer),
 			steps: vec![step("Checking files"), step("")],

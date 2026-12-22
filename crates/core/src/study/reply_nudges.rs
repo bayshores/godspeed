@@ -55,7 +55,8 @@ pub fn prose_words(text: &str) -> usize {
 			}
 			continue;
 		}
-		if let Some(fence) = ["```", "~~~"].into_iter().find(|f| line.starts_with(f)) {
+		// Backticks later in the line close the code there, so it is part of a sentence.
+		if let Some(fence) = ["```", "~~~"].into_iter().find(|f| line.starts_with(f)).filter(|f| *f == "~~~" || !line.trim_start_matches('`').contains('`')) {
 			closing = Some(fence);
 			continue;
 		}
@@ -132,6 +133,7 @@ mod tests {
 		let reply = "Two words.\n\n```rust\nlet x = 1;\n```\n$$\na + b\n$$\n$$x = 2$$\n\\[\ny\n\\]\n\\[ z \\]\n| a | b |\n|---|---|\n| 1 | 2 |\nInline $x$ and `code` count.";
 		assert_eq!(prose_words(reply), 7);
 		assert_eq!(prose_words("~~~\nnever closed\nstill code"), 0);
+		assert_eq!(prose_words("```O(1)``` is the time.\nThree more words."), 7, "code that ends on its own line opens no block");
 	}
 
 	fn typed(id: &str) -> Json {

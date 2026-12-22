@@ -15,11 +15,13 @@ use gs_base::{clock, ids};
 use gs_core::session::turn_cause::TurnCause;
 use gs_json::json;
 use gs_services::turns::lessons::create_chat;
+use gs_services::turns::turn_work::StepOpens;
 
 use super::lesson_fixture;
 use super::pixels::{Seen, asked_film, bounds_of, crop, keep_film, mid_frames, never_cut, seen};
 use super::reach::click_in_sight;
 use super::screens_appearance::{settle_until, with_services};
+use super::screens_one_window::{PROB, one_window_snapshot};
 use super::screens_popups::click_outside;
 use super::screens_tab_row::waiting_chat;
 use super::{HEIGHT, SHEET_SIZES, WIDTHS, check_frame_rules, check_sheet, click_and_settle, frames_asked_at_rest, open_in, settle, step_frame, tab_order, teacher_key, views};
@@ -66,6 +68,11 @@ fn sample_action(id: &str, at_ms: i64, label: &str, page: &str, space: Option<&s
 	}
 }
 
+/// What a step that read `file_id` of the sample space at `page` opens.
+fn file_of_prob(file_id: &str, page: usize) -> Option<StepOpens> {
+	Some(StepOpens { space_id: PROB.to_owned(), file_id: file_id.to_owned(), page })
+}
+
 pub(super) fn rich_activity_snapshot(now: i64) -> ActivitySnapshot {
 	ActivitySnapshot {
 		feed: ActivityFeedData {
@@ -109,8 +116,8 @@ pub(super) fn rich_activity_snapshot(now: i64) -> ActivitySnapshot {
 			chat_id: Some("talk_work".into()),
 			writing: false,
 			steps: vec![
-				TeacherStep { id: "st_1".into(), at_ms: now - 40_000, text: "Reading Probability syllabus".into() },
-				TeacherStep { id: "st_2".into(), at_ms: now - 12_000, text: "Checking upcoming problem sets".into() },
+				TeacherStep { id: "st_1".into(), at_ms: now - 40_000, text: "Reading Probability syllabus".into(), opens: file_of_prob("f_syllabus", 1) },
+				TeacherStep { id: "st_2".into(), at_ms: now - 12_000, text: "Checking upcoming problem sets".into(), opens: None },
 			],
 		},
 		recent: vec![
@@ -300,6 +307,39 @@ fn the_follow_slip_passes_layout_at_the_four_widths() {
 			if !follow_on && (width - 1500.).abs() < 1. {
 				headless::save_picture(&mut cx, window, "follow-slip-inline-controls-1500");
 			}
+		}
+	}
+}
+
+/// In the slip's list a step that read a file is a key: it opens that file at the page read and
+/// shuts the list, or says the file has left the space. A step that opens nothing is plain words.
+#[test]
+fn a_file_read_step_of_the_slip_opens_its_file_at_the_page_read() {
+	let now = clock::now_ms();
+	for (file_id, there) in [("f_l1", true), ("f_gone", false)] {
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| one_window_snapshot(now, 0, false, false), Place::Settings);
+		let read = TeacherStep { opens: file_of_prob(file_id, 4), ..step(now - 15_000, "st_1", "Reading Lecture 04.pdf, page 4") };
+		let steps = vec![read, step(now - 10_000, "st_2", "Looking at your spaces"), step(now - 5_000, "st_3", "Checking your deadlines")];
+		round(&mut cx, &frame, (now, true), steps, Vec::new());
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("follow-slip", "line"));
+		assert!(shows(&mut cx, window, ElementId::Name("cut:follow-slip:past-1".into())), "the list leaves out a step that opens nothing");
+		assert!(!shows(&mut cx, window, ctl("follow-slip", "past-1")), "a step that opens nothing is a key");
+		let label = cx.update_window(window, |_, window, _| window.find(ctl("follow-slip", "past-0")).label().map(str::to_owned)).unwrap();
+		assert_eq!(label.as_deref(), Some("Reading Lecture 04.pdf, page 4"), "VoiceOver does not read the row's own words");
+
+		click_and_settle(&mut cx, window, ctl("follow-slip", "past-0"));
+		assert!(!shows(&mut cx, window, reg("follow-slip-list")), "the press left the list open");
+		let (place, open, said) = cx.update(|cx| {
+			let frame = frame.read(cx);
+			(frame.place(), frame.view_state().open_right_file(PROB).map(|open| (open.file_id.to_string(), open.page)), frame.notice_words())
+		});
+		if there {
+			assert_eq!((place, open), (Place::Space { id: PROB.into(), page: SpacePage::Progress }, Some((file_id.to_owned(), 4))));
+			assert!(said.is_empty(), "{said:?}");
+		} else {
+			assert_eq!((place, open), (Place::Settings, None), "a file that has left the space was opened");
+			assert_eq!(said, ["This file is no longer in the space."]);
 		}
 	}
 }
@@ -698,7 +738,7 @@ fn a_lesson_the_teacher_works_in_off_screen_has_its_tile() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	let snapshot = ActivitySnapshot {
-		round: TeacherRound { live: true, since_ms: Some(now - 20_000), chat_id: Some("chat_a".into()), writing: false, steps: vec![TeacherStep { id: "st_1".into(), at_ms: now - 10_000, text: "Reading HW7.pdf".into() }] },
+		round: TeacherRound { live: true, since_ms: Some(now - 20_000), chat_id: Some("chat_a".into()), writing: false, steps: vec![TeacherStep { id: "st_1".into(), at_ms: now - 10_000, text: "Reading HW7.pdf".into(), opens: None }] },
 		lessons: vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }],
 		..ActivitySnapshot::default()
 	};
@@ -773,7 +813,7 @@ fn round(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, (now, live): (i64, 
 }
 
 fn step(at: i64, id: &str, text: &str) -> TeacherStep {
-	TeacherStep { id: id.into(), at_ms: at, text: text.into() }
+	TeacherStep { id: id.into(), at_ms: at, text: text.into(), opens: None }
 }
 
 /// The tile of the round's chat, and what names the room of one of its lines.

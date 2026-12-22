@@ -266,7 +266,7 @@ impl Frame {
 		if in_chat || matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
 			self.progress.update(cx, |page, cx| page.open_right_file(space, file_id, 1, in_chat, cx));
 		} else {
-			self.open_space_file(space, file_id, cx);
+			self.open_space_file(space, file_id, 1, cx);
 		}
 	}
 

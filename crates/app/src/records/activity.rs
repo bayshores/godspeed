@@ -154,7 +154,7 @@ pub(crate) fn read_teacher_work(app: &gs_services::App) -> TeacherRound {
 		since_ms: Some(round.since).filter(|ms| *ms > 0),
 		chat_id: Some(round.chat_id.into()),
 		writing: round.writing,
-		steps: round.steps.into_iter().map(|step| TeacherStep { id: step.id.into(), at_ms: step.at, text: step.text.into() }).collect(),
+		steps: round.steps.into_iter().map(|step| TeacherStep { id: step.id.into(), at_ms: step.at, text: step.text.into(), opens: step.opens }).collect(),
 	}
 }
 

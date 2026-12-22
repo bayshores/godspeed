@@ -25,6 +25,13 @@ const STOPPED: &str = "The PDF reader stopped";
 /// How long reading a PDF off disk may take before failing cleanly (for example on a stalled cloud drive).
 const READ_TIMEOUT_MS: i64 = 30_000;
 const READ_TIMED_OUT: &str = "Timed out reading this PDF file. If it is stored in cloud storage, download it first, then try again.";
+
+/// True for a reading error that says nothing about the PDF itself: its file is online-only, or the
+/// read took too long. The same file may open at the next try.
+pub fn may_open_later(err: &str) -> bool {
+	err == fsx::DATALESS_FILE_ERROR || err == READ_TIMED_OUT
+}
+
 /// Recently opened PDFs kept on the pdfium thread so scrolling/multi-page reads avoid re-reading
 /// and re-parsing the entire file on every page.
 const DOC_CACHE_LIMIT: usize = 2;
@@ -285,6 +292,12 @@ mod tests {
 		let by_folder = Pdf::choose(None, resources);
 		assert_eq!(by_folder.library.parent(), Some(resources));
 		assert_eq!(by_folder.library, Pdf::new(resources).library);
+	}
+
+	#[test]
+	fn only_an_online_only_file_or_a_slow_read_may_open_later() {
+		assert!(may_open_later(fsx::DATALESS_FILE_ERROR) && may_open_later(READ_TIMED_OUT));
+		assert!(![crate::open::LOCKED, crate::open::INVALID, "EACCES: permission denied, open 'a.pdf'"].into_iter().any(may_open_later));
 	}
 
 	#[cfg(target_os = "macos")]

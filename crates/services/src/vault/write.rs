@@ -205,10 +205,8 @@ fn stays_removed(note: &Json, req: &Request, seen: &Seen) -> bool {
 /// over is recorded as theirs before anything is written to it, and None says that `place` writes it.
 fn cover(app: &App, vault: &Path, req: &Request, covered: &str, topic: &TopicFacts, seen: &Seen) -> Result<Option<Outcome>, Unwritten> {
 	let handed_over = seen.covered == Some(Covered::Kept);
-	if handed_over {
-		// A note that cannot be changed is refused before it is recorded.
-		text_to_change(vault, covered)?;
-	}
+	// A note that cannot be changed is refused before it is recorded.
+	let text = handed_over.then(|| text_to_change(vault, covered)).transpose()?;
 	let recorded = app.stores.vault_notes.update(|rec| {
 		let existing = &rec["notes"][req.topic_id.as_str()];
 		// With `keep` the learner asked for the match, and it makes no deleted note again.
@@ -226,8 +224,8 @@ fn cover(app: &App, vault: &Path, req: &Request, covered: &str, topic: &TopicFac
 		if let Some(Missing::Unreadable(why)) = recorded.map(|path| seen.sight.missing(vault, path)) {
 			return Err(why);
 		}
-		if handed_over {
-			mark_handed_over(rec, &req.topic_id, &req.space_id, covered)?;
+		if let Some(text) = &text {
+			mark_handed_over(rec, &req.topic_id, &req.space_id, covered, text)?;
 			return Ok(None);
 		}
 		save_note(rec, req, covered, NoteState::Yours, None, None);

@@ -58,6 +58,24 @@ pub struct WorkStep {
 	pub text: String,
 	/// The file and place it reads: `{name, path, kind, from, to, page}`.
 	pub reads: Option<Json>,
+	/// The space's file it read, which a press on the step opens.
+	pub opens: Option<StepOpens>,
+}
+
+/// A file of a space at the 1-based page a step read; page 1 for a file without pages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepOpens {
+	pub space_id: String,
+	pub file_id: String,
+	pub page: usize,
+}
+
+/// The file a step's `link` names. The link can carry a passage's number in place of a page, so the
+/// page comes from what the step `reads`.
+fn step_opens(link: &Json, reads: Option<&Json>) -> Option<StepOpens> {
+	let id = |key: &str| link[key].as_str().filter(|id| !id.is_empty()).map(str::to_owned);
+	let page = reads.and_then(|r| r["page"].as_i64()).and_then(|page| usize::try_from(page).ok());
+	Some(StepOpens { space_id: id("spaceId")?, file_id: id("fileId")?, page: page.unwrap_or(1) })
 }
 
 /// Tells the window the lesson's work changed, and whether it waits for the learner to allow
@@ -99,7 +117,8 @@ fn note_step(app: &App, chat_id: &str, step: TeacherStep, reads: Option<Json>) {
 		.or_else(|| step.link.as_ref().and_then(|l| l["fileId"].as_str()))
 		.filter(|id| !id.is_empty())
 		.map(str::to_owned);
-	let taken = WorkStep { id: ids::uuid_hex("step", 12), at: clock::now_ms(), text: step.text, reads };
+	let opens = step.link.as_ref().and_then(|link| step_opens(link, reads.as_ref()));
+	let taken = WorkStep { id: ids::uuid_hex("step", 12), at: clock::now_ms(), text: step.text, reads, opens };
 	let mut noted = false;
 	update(app, chat_id, |work| {
 		work.writing = false;
@@ -418,6 +437,21 @@ mod tests {
 		drop(guard);
 		assert_eq!(teacher_work(&app), None);
 		assert_eq!(round_told(&mut events), STEPS_MAX + 4 + 3 + 4, "began, each step, writing on, trailing toolCall off, writing on, next step (clears writing), ended");
+	}
+
+	#[test]
+	fn a_file_read_step_opens_its_file_at_the_page_read() {
+		let root = scratch_dir("turn-work-opens");
+		let app = test_app(&root);
+		let guard = begin_turn(&app, "chat_talk", TurnCause::First).unwrap();
+		let read = |link: Json, reads: Option<Json>| note_step(&app, "chat_talk", TeacherStep { text: "Reading HW7.pdf".to_owned(), link: Some(link) }, reads);
+		read(json!({ "spaceId": "spc_1", "fileId": "f_1", "name": "HW7.pdf", "passage": 12 }), Some(json!({ "kind": "pdf", "page": 7, "fileId": "f_1" })));
+		read(json!({ "spaceId": "spc_1", "fileId": "f_2", "name": "Week 7.md", "range": "lines 3-9" }), Some(json!({ "kind": "text", "page": null, "fileId": "f_2" })));
+		note_step(&app, "chat_talk", step("Looking at your spaces"), None);
+		let opens: Vec<_> = teacher_work(&app).unwrap().steps.into_iter().map(|step| step.opens).collect();
+		let file = |file_id: &str, page| Some(StepOpens { space_id: "spc_1".to_owned(), file_id: file_id.to_owned(), page });
+		assert_eq!(opens, [file("f_1", 7), file("f_2", 1), None], "the page read, not the passage's number; a file without pages at its start; no file, nothing to open");
+		drop(guard);
 	}
 
 	#[test]

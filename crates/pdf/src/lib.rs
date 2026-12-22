@@ -5,6 +5,7 @@
 //! `ops::parse_page_spec` and `ops::parse_int` are the free functions.
 
 mod info;
+mod kept_pages;
 mod open;
 
 pub mod ops;
@@ -15,10 +16,13 @@ pub mod render;
 pub mod test_support;
 pub mod text;
 pub mod worker;
+mod written;
 
 pub use info::{PdfInfo, may_hold_broken_formulas};
 pub use open::LOCKED;
 pub use ops::{PdfSearchHit, PdfShape};
 pub use piece::{FindWords, Found, Piece};
+pub use kept_pages::with_kept_pages;
 pub use render::{PageCrop, RenderedPdfPage};
-pub use worker::Pdf;
+pub use text::WRITTEN_LEAD;
+pub use worker::{Pdf, may_open_later};

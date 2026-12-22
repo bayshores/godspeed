@@ -280,8 +280,8 @@ fn page_of(range: &str) -> Option<&str> {
 }
 
 /// read_passage takes a passage id ("<file id>:<n>"), or a file id with a place. The page is named
-/// only when the place says it; the file is never read to find it. A click opens the passage in the
-/// source pop-up, so the link carries the space, the file, its name and the passage or place.
+/// only when the place says it; the file is never read to find it. A press on the step opens the file,
+/// so the link carries the space, the file, its name and the passage or place.
 fn read_passage(args: &Json, names: &dyn StepNames) -> TeacherStep {
 	let space_id = args["space_id"].str_or_empty();
 	let passage = args["passage_id"].as_str().filter(|p| !p.is_empty());

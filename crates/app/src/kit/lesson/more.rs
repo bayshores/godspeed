@@ -246,9 +246,9 @@ pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teach
 		lesson.update(cx, |page, _| page.panels.dialog = None);
 		return None;
 	}
-	let (title, current_space, busy_turn) = {
+	let (title, current_space, busy_turn, gives_facts) = {
 		let state = lesson.read(cx);
-		(state.title.clone(), state.space.clone(), state.busy())
+		(state.title.clone(), state.space.clone(), state.busy(), state.homework.gives_facts)
 	};
 	let modal = lesson.update(cx, |page, _| page.panels.dialog.take())?;
 	let (busy, error) = (modal.busy, modal.error.clone());
@@ -293,7 +293,7 @@ pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teach
 		}
 		LessonDialogKind::MoveSpace { picked } => {
 			let pick_page = lesson.clone();
-			let view = MoveLesson { open: &modal.open, title, is_lesson: true, spaces, from: current_space, target: picked.clone(), busy, error };
+			let view = MoveLesson { open: &modal.open, title, gives_facts, spaces, from: current_space, target: picked.clone(), busy, error };
 			let acts = MoveActions {
 				pick: Rc::new(move |target, _, cx| pick_page.update(cx, |p, cx| p.set_move_target(target, cx))),
 				cancel: Rc::new(cancel),

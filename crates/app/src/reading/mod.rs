@@ -22,4 +22,5 @@ pub(crate) use diagram::enlarged_diagram;
 pub(crate) use highlight::install_cpp_highlights;
 pub(crate) use math_nodes::{column_width, fitted_math, has_math, math_line, math_line_within, one_line_math, width_sensor};
 pub(crate) use find::{Lights, lights, places};
+pub(crate) use spans::paragraphs;
 pub(crate) use teacher_text::{DiagramOpened, FoundAgain, Reveal, SourceHovered, SourceOpened, TeacherText, reveal_in};

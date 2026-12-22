@@ -6,18 +6,34 @@ use pdfium_render::prelude::{PdfPage, PdfPoints, PdfRect, PdfRenderConfig};
 use crate::open::{INVALID, page, page_count, page_size};
 use crate::ops::parse_page_spec;
 use crate::worker::Pdf;
+use crate::written::written_on;
 
 const NO_PAGES: &str = "No pages selected \u{2014} page spec matched nothing.";
 
-/// A page's text with `\n` line ends and none at the very end. The text is what pdf.js gave:
+/// The line above what was written on a page after it was made.
+pub const WRITTEN_LEAD: &str = "[Written on this page]";
+
+/// A page's text for a reader: its own, then the answers and notes written on it.
+pub(crate) fn page_text(page: &PdfPage) -> Result<String, String> {
+	let mut parts = vec![printed_text(page)?];
+	let written = written_on(page);
+	if !written.is_empty() {
+		parts.push(WRITTEN_LEAD.to_owned());
+		parts.extend(written);
+	}
+	parts.retain(|part| !part.is_empty());
+	Ok(parts.join("\n"))
+}
+
+/// A page's own text with `\n` line ends and none at the very end. The text is what pdf.js gave:
 /// only what lies on the page, no spaces before a line end and no blank lines, a line end after a
 /// split word's hyphen, and pdf.js's Unicode normalization.
-pub(crate) fn page_text(page: &PdfPage) -> Result<String, String> {
+pub(crate) fn printed_text(page: &PdfPage) -> Result<String, String> {
 	page_units(page).map(|(units, _)| from_utf16(&units))
 }
 
-/// The page text's UTF-16 units, each with the box of the character it came from (none for a line
-/// end the text adds).
+/// The page's own text as UTF-16 units, each with the box of the character it came from (none for a
+/// line end the text adds).
 pub(crate) fn page_units(page: &PdfPage) -> Result<(Vec<u16>, Vec<Option<PdfRect>>), String> {
 	let text = page.text().map_err(|_| INVALID.to_owned())?;
 	let view = page.boundaries().bounding().ok().map(|b| b.bounds);
@@ -169,8 +185,7 @@ fn normalized(ch: char) -> Option<&'static str> {
 }
 
 impl Pdf {
-	/// Every page's text exactly as pdf-text-worker.mjs gives it: `--- Page N ---` then the
-	/// page's text, or the worker's error text. gs-files calls this; keep the signature.
+	/// Every page's text: `--- Page N ---`, then the page's text and what was written on it.
 	pub async fn text(&self, file: &Path) -> Result<String, String> {
 		self.pdf_extract(file, "all").await
 	}
@@ -194,9 +209,9 @@ impl Pdf {
 		.await
 	}
 
-	/// The boxes of the words `find` picks out of page `number`'s text (UTF-16 offsets into
-	/// exactly what `pdf_extract` gives for that page); none when it finds nothing, or the page
-	/// has no text (a scan).
+	/// The boxes of the words `find` picks out of page `number`'s own text (UTF-16 offsets into
+	/// what `pdf_extract` gives for that page, without the answers and notes written on it); none
+	/// when it finds nothing, or the page has no text (a scan).
 	pub async fn quote_boxes(&self, file: &Path, number: u32, find: impl FnOnce(&str) -> Option<(usize, usize)> + Send + 'static) -> Result<Vec<QuoteBox>, String> {
 		self.run_doc(file, move |doc| {
 			let page = page(doc, number)?;

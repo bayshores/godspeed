@@ -5,6 +5,7 @@ use std::fs::DirEntry;
 use std::io;
 use std::path::Path;
 
+use gs_base::fsx::real_path;
 use gs_base::locale;
 use gs_core::contracts::space::{MAX_LINKED_FILES, extension_of};
 
@@ -17,19 +18,32 @@ const GOOGLE_STUB_EXTENSIONS: [&str; 8] = [".gdoc", ".gsheet", ".gslides", ".gdr
 /// Names kept for files a folder holds that can't be read.
 const SKIPPED_EXAMPLES: usize = 3;
 
-/// Folders never walked inside a linked space folder.
-pub(crate) const SKIPPED_DIRS: [&str; 4] = ["node_modules", ".git", "Library", ".Trash"];
+/// Folders no walk reads, wherever they are.
+const SKIPPED_DIRS: [&str; 3] = ["node_modules", ".git", ".Trash"];
+
+/// Whether the folder `name` at `path` is noise. Only the `Library` of the `home` folder is, which
+/// holds the files of other programs: any other one is the learner's. The two are compared by their
+/// places on disk too, for a home folder reached through a link.
+fn is_noise_dir(name: &str, path: &Path, home: &Path) -> bool {
+	if name != "Library" {
+		return SKIPPED_DIRS.contains(&name);
+	}
+	let homes_own = home.join(name);
+	path == homes_own || real_path(path).is_some_and(|real| real_path(&homes_own) == Some(real))
+}
 
 /// Hidden files (where Drive and editors keep temporary ones), Office lock files and editor backups.
 pub fn is_ignored_name(name: &str) -> bool {
 	name.starts_with('.') || name.starts_with("~$") || name.ends_with('~')
 }
 
-/// True when any segment of `path` (relative to a linked folder root) is ignored or a noise directory.
-pub fn is_ignored_path(path: &Path) -> bool {
-	path.components().any(|c| {
+/// True when any segment of `rel` (a path under the linked folder `root`) is ignored or a noise directory.
+pub fn is_ignored_path(root: &Path, rel: &Path, home: &Path) -> bool {
+	let mut path = root.to_owned();
+	rel.components().any(|c| {
+		path.push(c);
 		let name = c.as_os_str().to_string_lossy();
-		is_ignored_name(&name) || SKIPPED_DIRS.contains(&name.as_ref())
+		is_ignored_name(&name) || is_noise_dir(&name, &path, home)
 	})
 }
 
@@ -88,30 +102,30 @@ impl Walk {
 }
 
 /// Every supported file under `root`. Hidden files, lock files, editor backups ("notes.md~") and
-/// noise folders are passed over; other files that can't be read are counted in `skipped`. An
-/// unreadable folder is not an empty one: the walk fails when the root can't be read (the error
-/// is for the caller to word, as `scandir`), and lists unreadable subfolders in `unreadable`.
-pub fn walk_linked_folder(root: &Path, checks: &TextChecks, skip: &Skip) -> io::Result<Walk> {
+/// noise folders (the `Library` of the `home` folder among them) are passed over; other files that
+/// can't be read are counted in `skipped`. An unreadable folder is not an empty one: the walk fails
+/// when the root can't be read (the error is for the caller to word, as `scandir`), and lists
+/// unreadable subfolders in `unreadable`.
+pub fn walk_linked_folder(root: &Path, home: &Path, checks: &TextChecks, skip: &Skip) -> io::Result<Walk> {
 	let mut walk = Walk::default();
-	visit(root, "", &Mode::Linked { checks, skip }, false, &mut walk)?;
+	visit(root, "", home, &Mode::Linked { checks, skip }, false, &mut walk)?;
 	Ok(walk)
 }
 
 /// Every Markdown file under `root`, at most `max`, by the same rules for hidden files and noise
-/// folders, but only the `Library` of the `home` folder is noise: any other one is the learner's.
-/// Used to read an Obsidian vault, which has no supported-file or text checks to make.
+/// folders. Used to read an Obsidian vault, which has no supported-file or text checks to make.
 pub fn walk_markdown(root: &Path, home: &Path, max: usize) -> io::Result<Walk> {
 	let mut walk = Walk::default();
-	visit(root, "", &Mode::Markdown { max, home_library: &home.join("Library") }, false, &mut walk)?;
+	visit(root, "", home, &Mode::Markdown { max }, false, &mut walk)?;
 	Ok(walk)
 }
 
 enum Mode<'a> {
 	Linked { checks: &'a TextChecks, skip: &'a Skip },
-	Markdown { max: usize, home_library: &'a Path },
+	Markdown { max: usize },
 }
 
-fn visit(dir: &Path, rel: &str, mode: &Mode, in_skipped: bool, walk: &mut Walk) -> io::Result<()> {
+fn visit(dir: &Path, rel: &str, home: &Path, mode: &Mode, in_skipped: bool, walk: &mut Walk) -> io::Result<()> {
 	let entries = match std::fs::read_dir(dir).and_then(|it| it.collect::<io::Result<Vec<DirEntry>>>()) {
 		Ok(entries) => entries,
 		Err(err) if rel.is_empty() => return Err(err),
@@ -132,8 +146,7 @@ fn visit(dir: &Path, rel: &str, mode: &Mode, in_skipped: bool, walk: &mut Walk) 
 		let child_rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
 		let Ok(kind) = entry.file_type() else { continue };
 		if kind.is_dir() {
-			let learners_library = matches!(mode, Mode::Markdown { home_library, .. } if name == "Library" && entry.path() != *home_library);
-			if SKIPPED_DIRS.contains(&name.as_str()) && !learners_library {
+			if is_noise_dir(&name, &entry.path(), home) {
 				continue;
 			}
 			let in_skipped = match mode {
@@ -146,10 +159,10 @@ fn visit(dir: &Path, rel: &str, mode: &Mode, in_skipped: bool, walk: &mut Walk) 
 				}
 				_ => in_skipped,
 			};
-			visit(&entry.path(), &child_rel, mode, in_skipped, walk)?;
+			visit(&entry.path(), &child_rel, home, mode, in_skipped, walk)?;
 		} else if kind.is_file() {
 			match mode {
-				Mode::Markdown { max, .. } => {
+				Mode::Markdown { max } => {
 					if extension_of(&name) != ".md" {
 						continue;
 					}

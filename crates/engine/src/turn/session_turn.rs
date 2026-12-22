@@ -20,7 +20,7 @@ use super::call_queue::CallQueue;
 use super::events::{AgentEvent, Listener};
 use super::job_session::Approve;
 use super::messages::{parts_of, tool_result_message};
-use super::record::{TranscriptBuilder, wrote_anything};
+use super::record::TranscriptBuilder;
 use super::tool_host::{HostReply, ToolHost};
 
 /// Which session a turn asks for: the lesson's own, or a new one that starts from the record.
@@ -31,8 +31,8 @@ pub enum Opening {
 }
 
 /// An open session and what the turn sends it first. `knew` is true when the session already
-/// held the lesson, so a first native turn that fails with nothing written is tried once more on
-/// a new session (a resume Claude Code or Codex could not do).
+/// held the lesson, so when it is lost before the turn wrote or ran anything, the turn is tried
+/// once more on a new session (a resume Claude Code or Codex could not do).
 pub struct Opened {
 	pub session: Arc<Session>,
 	pub input: Vec<Part>,
@@ -397,7 +397,7 @@ impl SessionTurn {
 				state.end_error = None;
 			}
 			let end = if self.abort.is_aborted() { End::Interrupted } else { self.native_turn(&opened.session, &opened.input).await };
-			let nothing = !wrote_anything(self.builder.lock().messages());
+			let nothing = !self.builder.lock().wrote_anything();
 			if let End::Failed(why) = &end
 				&& is_lost_session_error(why)
 				&& opened.knew
@@ -415,7 +415,7 @@ impl SessionTurn {
 				}
 				match self.open_unless_stopped(Opening::New).await {
 					Some(Ok(fresh)) => {
-						opened = fresh;
+						opened = self.with_lines_sent(fresh);
 						continue;
 					}
 					Some(Err(err)) => return End::Failed(err),
@@ -437,6 +437,20 @@ impl SessionTurn {
 				}
 			});
 		}
+	}
+
+	/// `fresh`, whose input also holds every line sent during the turn so far, in the order sent. It
+	/// never heard the ones the lost session took, and a line held back would come after later ones.
+	fn with_lines_sent(&self, mut fresh: Opened) -> Opened {
+		let mut lines = self.builder.lock().take_steered();
+		lines.append(&mut self.state.lock().held);
+		lines.sort_by_key(|line| line["timestamp"].as_i64());
+		fresh.input.extend(input_of(&lines, None));
+		let mut builder = self.builder.lock();
+		for line in lines {
+			builder.steer(line);
+		}
+		fresh
 	}
 
 	/// One native turn on `session`, to its end.

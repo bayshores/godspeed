@@ -6,8 +6,9 @@ use gs_json::{Json, json};
 use pdfium_render::prelude::{PdfPageObject, PdfPageObjectsCommon, PdfPageXObjectFormObject};
 
 use crate::open::{page, page_count};
-use crate::text::page_text;
+use crate::text::printed_text;
 use crate::worker::Pdf;
+use crate::written::written_on;
 
 /// The triage signals for one page.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,6 +18,9 @@ pub struct PdfPageInfo {
 	pub image_count: u32,
 	/// Fraction of math-flavoured characters, the render-this-page signal.
 	pub math_density: f64,
+	/// Answers and notes written on the page. Its text has their words, but only its picture shows
+	/// which question each one belongs to.
+	pub written_count: usize,
 }
 
 impl PdfPageInfo {
@@ -45,7 +49,7 @@ impl Pdf {
 			let mut total_text = 0;
 			for number in 1..=page_count {
 				let page = page(doc, number)?;
-				let text = page_text(&page)?;
+				let text = printed_text(&page)?;
 				let text_length = len16(&text);
 				total_text += text_length;
 				pages.push(PdfPageInfo {
@@ -53,6 +57,7 @@ impl Pdf {
 					text_length,
 					image_count: images_in(page.objects().iter()),
 					math_density: math_round(math_density(&text) * 10000.0) / 10000.0,
+					written_count: written_on(&page).len(),
 				});
 			}
 			let mean = math_round(total_text as f64 / f64::from(page_count.max(1)));

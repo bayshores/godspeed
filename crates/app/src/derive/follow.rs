@@ -395,8 +395,8 @@ mod tests {
 		assert!(go_offer(&recent, false, &Place::NewSpace, 10_000 + GO_OFFER_MS).is_none());
 
 		let rows = vec![
-			TimelineRow::Step { id: "s1".into(), at_ms: 1_000, text: "Read syllabus".into() },
-			TimelineRow::Step { id: "s2".into(), at_ms: 2_000, text: "Added HW 5".into() },
+			TimelineRow::Step { id: "s1".into(), at_ms: 1_000, text: "Read syllabus".into(), opens: None },
+			TimelineRow::Step { id: "s2".into(), at_ms: 2_000, text: "Added HW 5".into(), opens: None },
 		];
 		let live = slip_view(SlipInput { path: "/", panel_shut: true, live: true, writing: false, rows: &rows, ended_at: None, pause: None, offer: offer.clone(), open: false, now_ms: 3_000 }).unwrap();
 		assert_eq!(live.line.as_ref(), "Added HW 5");

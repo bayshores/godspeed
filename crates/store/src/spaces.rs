@@ -424,10 +424,11 @@ impl SpaceStore {
 	}
 
 	/// Puts a deadline back as it was, only while it still equals `now`: `back` replaces it, or
-	/// None removes it. False when it changed since or is gone.
-	pub fn restore_deadline(&self, id: &str, deadline_id: &str, now: &Json, back: Option<&Json>) -> Result<bool, String> {
+	/// None removes it. `list_on` is the file that took its own problem list meanwhile, which gives
+	/// it back. False when it changed since or is gone.
+	pub fn restore_deadline(&self, id: &str, deadline_id: &str, now: &Json, back: Option<&Json>, list_on: Option<&str>) -> Result<bool, String> {
 		self.mutate_space(id, true, |record| {
-			let restored = apply_restore_deadline(record, deadline_id, now, back, &time::iso_now());
+			let restored = apply_restore_deadline(record, deadline_id, now, back, list_on, &time::iso_now());
 			Ok((restored, restored))
 		})
 	}

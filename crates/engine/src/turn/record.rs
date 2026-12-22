@@ -148,6 +148,15 @@ impl TranscriptBuilder {
 		&self.messages
 	}
 
+	/// Whether the turn wrote or ran anything so far: words or a call, also in the message still
+	/// being written, or one of the agent's own tools.
+	pub fn wrote_anything(&self) -> bool {
+		let open = self.step.as_ref().map(|step| &step.message);
+		self.messages.iter().chain(open).any(|m| {
+			is_custom(m, OWN_TOOL_MARKER) || (Role::Assistant.is(m) && (!tool_calls(m).is_empty() || m["content"].items().iter().any(|b| !b["text"].str_or_empty().is_empty())))
+		})
+	}
+
 	fn new_message(&self) -> Json {
 		json!({
 			"role": Role::Assistant.as_str(),
@@ -177,7 +186,7 @@ impl TranscriptBuilder {
 
 	/// Sends the steered markers as messages of their own, in the order they came.
 	fn flush_steered(&mut self, emit: &mut dyn FnMut(AgentEvent)) {
-		for marker in std::mem::take(&mut self.steered) {
+		for marker in self.take_steered() {
 			emit(AgentEvent::MessageStart(marker.clone()));
 			emit(AgentEvent::MessageEnd(marker.clone()));
 			self.messages.push(marker);
@@ -197,6 +206,12 @@ impl TranscriptBuilder {
 		step.message.get_mut("content").and_then(Json::as_arr_mut).expect("content is a list")
 	}
 
+	/// Whether `text` holds no words and no message is being written. Such a piece opens none: the
+	/// steered markers would be filed above a reply that is not there.
+	fn opens_nothing(&self, text: &str) -> bool {
+		text.is_empty() && self.step.as_ref().is_none_or(|step| step.closed)
+	}
+
 	/// The words of the text block still being written, as the agent sent them.
 	pub fn open_words(&self) -> Option<&str> {
 		self.step.as_ref()?.open_text.as_deref()
@@ -205,6 +220,9 @@ impl TranscriptBuilder {
 	/// A piece of the reply's words as they are written. `checked`: the block's words with it, when
 	/// they were checked anew.
 	pub fn delta(&mut self, text: &str, checked: Option<String>, emit: &mut dyn FnMut(AgentEvent)) {
+		if self.opens_nothing(text) {
+			return;
+		}
 		let step = self.writing(emit);
 		if step.open_text.is_none() {
 			Self::blocks(step).push(json!({ "type": "text", "text": "" }));
@@ -221,6 +239,9 @@ impl TranscriptBuilder {
 
 	/// One message's whole words, checked: they replace what streamed.
 	pub fn text_done(&mut self, text: String, emit: &mut dyn FnMut(AgentEvent)) {
+		if self.opens_nothing(&text) {
+			return;
+		}
 		let step = self.writing(emit);
 		if step.open_text.is_some() {
 			if let Some(block) = Self::blocks(step).last_mut()
@@ -353,6 +374,11 @@ impl TranscriptBuilder {
 		self.steered.push(marker);
 	}
 
+	/// Takes back the markers that no step took, in the order they came.
+	pub fn take_steered(&mut self) -> Vec<Json> {
+		std::mem::take(&mut self.steered)
+	}
+
 	/// Leaves out the markers that no step took. A question ended the turn, and a line after it
 	/// would close it: the chat saves the line beside the question, and the next turn carries it.
 	pub fn drop_steered(&mut self) {
@@ -480,11 +506,6 @@ impl TranscriptBuilder {
 	}
 }
 
-/// Whether the turn wrote anything: words or a call.
-pub(crate) fn wrote_anything(messages: &[Json]) -> bool {
-	messages.iter().filter(|m| Role::Assistant.is(m)).any(|m| !tool_calls(m).is_empty() || m["content"].items().iter().any(|b| !b["text"].str_or_empty().is_empty()))
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -604,7 +625,21 @@ mod tests {
 			b.finish(&End::Failed("overloaded".to_owned()), emit)
 		});
 		assert_eq!((failed[0]["stopReason"].as_str(), failed[0]["errorMessage"].as_str(), failed[0]["content"].clone()), (Some("error"), Some("overloaded"), json!([])));
-		assert!(!wrote_anything(&failed));
+	}
+
+	#[test]
+	fn words_still_being_written_a_call_and_an_own_tool_count_as_written() {
+		let wrote = |play: fn(&mut TranscriptBuilder, &mut dyn FnMut(AgentEvent))| {
+			let mut builder = TranscriptBuilder::new(json!({}), []);
+			play(&mut builder, &mut |_| {});
+			builder.wrote_anything()
+		};
+		assert!(wrote(|b, emit| b.delta("Half a", None, emit)), "words in the open message");
+		assert!(wrote(|b, emit| drop(b.announce_call("c1", "quiz", &json!({}), emit))), "a call in the open message");
+		assert!(wrote(|b, emit| b.own_tool_start("r1", "Bash", &json!({ "command": "ls" }), emit)), "the agent's own tool");
+		assert!(!wrote(|b, emit| b.delta("", None, emit)), "a piece with no words in it");
+		assert!(!wrote(|b, _| b.steer(json!({ "id": "steer_1", "role": "user", "content": "also this" }))), "only the learner's line");
+		assert!(!wrote(|b, emit| b.finish(&End::Failed("overloaded".to_owned()), emit)), "a failure that wrote nothing");
 	}
 
 	#[test]

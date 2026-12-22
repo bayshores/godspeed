@@ -228,6 +228,40 @@ pub(super) fn code_ranges(text: &str) -> Vec<Range<usize>> {
 	literal_ranges(text, &options).into_iter().map(|r| r.start..r.end).collect()
 }
 
+/// The paragraphs of `text`, cut at its blank lines and trimmed. A blank line inside code cuts
+/// nothing, and a piece set in under a list item is set out again, so each piece can be drawn alone.
+pub(crate) fn paragraphs(text: &str) -> Vec<String> {
+	let code = code_ranges(text);
+	let in_code = |at: usize| code.iter().any(|range| range.start < at && at < range.end);
+	let cuts = text.match_indices("\n\n").map(|(at, _)| at).filter(|&at| !in_code(at));
+	let mut pieces = Vec::new();
+	let mut start = 0;
+	for end in cuts.chain([text.len()]) {
+		let piece = text[start..end].trim_end();
+		let words = piece.trim_start();
+		if !words.is_empty() {
+			let first = start + piece.len() - words.len();
+			// Code set in by spaces starts at them, and is code only while it keeps them.
+			pieces.push(if in_code(first) {
+				piece.trim_start_matches(['\r', '\n']).to_owned()
+			} else {
+				set_out(words, first - text[..first].rfind('\n').map_or(0, |at| at + 1))
+			});
+		}
+		start = end;
+	}
+	pieces
+}
+
+/// `text` with up to `by` spaces or tabs taken off the start of each line.
+fn set_out(text: &str, by: usize) -> String {
+	let lines = text.split('\n').map(|line| {
+		let blank = line.len() - line.trim_start_matches([' ', '\t']).len();
+		&line[blank.min(by)..]
+	});
+	lines.collect::<Vec<_>>().join("\n")
+}
+
 fn find_inline_dollar_close(text: &str, start: usize, count: usize, barrier: usize) -> Option<(usize, usize)> {
 	let bytes = text.as_bytes();
 	let mut j = start;
@@ -353,4 +387,34 @@ pub(super) fn map_math_content(text: &str, mut transform: impl FnMut(&str, bool)
 		}
 	}
 	out
+}
+
+#[cfg(test)]
+mod tests {
+	use super::paragraphs;
+
+	#[test]
+	fn a_blank_line_inside_code_does_not_cut_a_paragraph() {
+		let fence = "```c\nint a;\n\nint b;\n```";
+		assert_eq!(paragraphs(&format!("(a) Read this.\n\n{fence}\n\n(b) Fix it.\n")), ["(a) Read this.", fence, "(b) Fix it."]);
+		let open = "```c\nint a;\n\nint b;";
+		assert_eq!(paragraphs(&format!("Read this.\n\n{open}")), ["Read this.", open], "a fence that never closes is code to the end");
+	}
+
+	#[test]
+	fn code_set_in_by_spaces_keeps_them_and_stays_whole() {
+		assert_eq!(paragraphs("Read this.\n\n    int a;\n\n    int b;\n\nFix it."), ["Read this.", "    int a;\n\n    int b;", "Fix it."]);
+	}
+
+	#[test]
+	fn a_piece_set_in_under_a_list_item_is_set_out() {
+		assert_eq!(paragraphs("1. Look at this.\n\n    `malloc(4)` returns a pointer.\n    What is its type?"), ["1. Look at this.", "`malloc(4)` returns a pointer.\nWhat is its type?"]);
+		assert_eq!(paragraphs("1. Write this.\n\n    ```c\n    int a;\n\n      int b;\n    ```\n\n2. Stop."), ["1. Write this.", "```c\nint a;\n\n  int b;\n```", "2. Stop."]);
+	}
+
+	#[test]
+	fn every_other_blank_line_cuts_and_empty_pieces_go() {
+		assert_eq!(paragraphs("\n\n1. Find x.\n\n\n\n2. Find y.\n\n  Then stop. \n\n"), ["1. Find x.", "2. Find y.", "Then stop."]);
+		assert!(paragraphs(" \n\n ").is_empty());
+	}
 }

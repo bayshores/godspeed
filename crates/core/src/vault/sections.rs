@@ -2,7 +2,11 @@
 //! words", "Mistakes to remember", "Related" and the "Check yourself" callout. Text outside
 //! them (the learner's own headings, notes before the first section) is kept as it is.
 
+use std::ops::Range;
+
 use gs_base::hash::sha256_text;
+use markdown::ParseOptions;
+use markdown::mdast::Node;
 
 use super::frontmatter::{line_text, normal};
 
@@ -82,14 +86,31 @@ fn starts(line: &str, after_quote: bool) -> Option<Kind> {
 	}
 }
 
+/// Whether the last line of a fenced code block closes it: it holds the opening line's sign alone,
+/// at least as many times.
+fn is_closed(block: &str) -> bool {
+	let (Some(sign), Some((_, rest))) = (block.chars().next(), block.split_once('\n')) else { return false };
+	let opening = block.len() - block.trim_start_matches(sign).len();
+	rest.lines().next_back().map(str::trim).is_some_and(|last| last.len() >= opening && last.trim_start_matches(sign).is_empty())
+}
+
+/// The byte ranges of the closed code blocks outside lists and quotes. A line that could start a
+/// section ends a list or quote, so code in one never holds it. A block that is never closed runs to
+/// the end of the note, and is left out so the sections after it are still found.
+fn code_blocks(body: &str) -> Vec<Range<usize>> {
+	// Only MDX can fail to parse, and it is off.
+	let Ok(tree) = markdown::to_mdast(body, &ParseOptions::default()) else { return Vec::new() };
+	let blocks = tree.children().into_iter().flatten().filter(|node| matches!(node, Node::Code(_)));
+	blocks.filter_map(Node::position).map(|at| at.start.offset..at.end.offset).filter(|at| is_closed(&body[at.clone()])).collect()
+}
+
 /// Each line of `body` with the section it starts, if any. A line in a code block starts none.
 fn lines_with_starts(body: &str) -> impl Iterator<Item = (&str, Option<Kind>)> {
-	let (mut in_code, mut after_quote) = (false, false);
+	let code = code_blocks(body);
+	let (mut at, mut after_quote) = (0, false);
 	body.split_inclusive('\n').map(move |line| {
-		let started = if in_code { None } else { starts(line, after_quote) };
-		if line.trim_start().starts_with("```") {
-			in_code = !in_code;
-		}
+		let started = if code.iter().any(|block| block.contains(&at)) { None } else { starts(line, after_quote) };
+		at += line.len();
 		after_quote = line.starts_with('>');
 		(line, started)
 	})
@@ -266,8 +287,22 @@ mod tests {
 
 	#[test]
 	fn headings_inside_a_code_fence_do_not_split() {
-		let s = Sections::parse("## In short\n```\n## Related\n```\n", "\n");
-		assert!(!s.has(Kind::Related));
+		for code in ["```\n## Related\n```", "~~~\n## Related\n~~~", "````\n```\n## Related\n````", "```\r\n## Related\r\n```\r"] {
+			let body = format!("## In short\nCaf\u{e9}.\n\n{code}\n\n## My words\nMine\n");
+			let s = Sections::parse(&body, "\n");
+			assert!(!s.has(Kind::Related) && s.has(Kind::MyWords), "{code}");
+			assert_eq!(s.render(), body);
+		}
+	}
+
+	#[test]
+	fn code_on_one_line_in_a_list_or_never_closed_hides_no_later_heading() {
+		for code in ["```O(log n)```", "- ```python\n  x = 1\n  ```", "```\nnever closed", "````\nclosed by too few signs\n```"] {
+			let body = format!("## My words\n{code}\n\n## Related\n- [[A]]\n");
+			let s = Sections::parse(&body, "\n");
+			assert_eq!(s.list_lines(Kind::Related), ["- [[A]]"], "{code}");
+			assert_eq!(s.render(), body);
+		}
 	}
 
 	#[test]

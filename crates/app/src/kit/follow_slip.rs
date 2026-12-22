@@ -157,11 +157,29 @@ fn slip_controls(frame: &Entity<Frame>, model: &FollowSlipModel, window: &Window
 	h_flex().flex_none().items_center().gap(px(6.)).pr(px(10.)).children(go_btn).children(back_btn).child(toggle_btn).children(end_btn).into_any_element()
 }
 
+/// A row of the list that opens something: its words, with the chevron that says so.
+fn opening_row(thing: &str, text: &SharedString, cx: &App) -> Key {
+	let bar_t = cx.look().tokens.bar;
+	Key::new(ctl("follow-slip", thing), KeyKind::Bar)
+		.aria_label(text.clone())
+		.w_full()
+		.min_h(cx.look().tokens.size.key)
+		.px(px(6.))
+		.gap(px(8.))
+		.child(PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar_t.ink))
+		.child(div().flex_1().min_w_0().flex().child(Words::new(text.clone(), Role::Ui, bar_t.ink).named("follow-slip", thing).cut()))
+		.child(PixelIcon::new(PixelGlyph::Chevron).color(bar_t.muted))
+}
+
 fn past_row(frame: &Entity<Frame>, row: &TimelineRow, at: usize, cx: &App) -> AnyElement {
 	let bar_t = cx.look().tokens.bar;
 	let thing = format!("past-{at}");
 	match row {
-		TimelineRow::Step { text, .. } => h_flex()
+		TimelineRow::Step { text, opens: Some(file), .. } => {
+			let (frame, file) = (frame.clone(), file.clone());
+			opening_row(&thing, text, cx).on_click(move |_, _, cx| frame.update(cx, |f, cx| f.follow_open_file(&file, cx))).into_any_element()
+		}
+		TimelineRow::Step { text, opens: None, .. } => h_flex()
 			.w_full()
 			.min_h(px(30.))
 			.gap(px(8.))
@@ -172,16 +190,7 @@ fn past_row(frame: &Entity<Frame>, row: &TimelineRow, at: usize, cx: &App) -> An
 		TimelineRow::Change { text, action, .. } => {
 			let frame = frame.clone();
 			let action = action.as_ref().clone();
-			Key::new(ctl("follow-slip", &thing), KeyKind::Bar)
-				.w_full()
-				.min_h(cx.look().tokens.size.key)
-				.px(px(6.))
-				.gap(px(8.))
-				.child(PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar_t.ink))
-				.child(div().flex_1().min_w_0().flex().child(Words::new(text.clone(), Role::Ui, bar_t.ink).named("follow-slip", &thing).cut()))
-				.child(PixelIcon::new(PixelGlyph::Chevron).color(bar_t.muted))
-				.on_click(move |_, _, cx| frame.update(cx, |f, cx| f.follow_go(action.clone(), cx)))
-				.into_any_element()
+			opening_row(&thing, text, cx).on_click(move |_, _, cx| frame.update(cx, |f, cx| f.follow_go(action.clone(), cx))).into_any_element()
 		}
 	}
 }

@@ -3,6 +3,7 @@
 //! is the first card of the right column's Plan tab, and with no right column it opens over the
 //! chat from the plan bar.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -32,7 +33,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
 use crate::pages::lesson::{Enlarged, LessonPage};
-use crate::reading::{column_width, math_line_within, width_sensor};
+use crate::reading::{column_width, math_line_within, paragraphs, width_sensor};
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemPiece, problem_title};
 
 /// What the open problem is drawn from, read from its page in one go.
@@ -144,39 +145,46 @@ fn problem_content(page: &Entity<LessonPage>, seen: &ProblemSeen, accent: Hsla, 
 	let width = column_width("lesson:problem-text-w", window, cx);
 	let problem = &seen.problem;
 	let column = TextColumn { accent, width: &width, page };
-	let body = problem_body(problem, seen.printed, column, cx);
+	let body = problem_body(problem, seen.printed, column, window, cx);
 	let test = problem.test.as_ref().map(|test| problem_test(test, cx));
 	let figure = problem.figure.as_ref().map(|fig| visual_figure(page, fig, "problem-figure", accent, cx));
 	let choices = problem.choices.as_ref().map(|choices| problem_choices(page, choices, seen, window, cx));
 	v_flex().w_full().gap(px(14.)).child(body).children(test).children(figure).children(choices).into_any_element()
 }
 
-/// The paragraphs of a problem's statement.
-fn paragraphs(problem: &OpenProblem) -> impl Iterator<Item = &str> {
-	problem.statement.split("\n\n").map(str::trim).filter(|p| !p.is_empty())
+/// The paragraphs of a problem's `statement`, cut again only when the statement changes.
+fn kept_paragraphs(statement: &SharedString, window: &mut Window, cx: &mut App) -> Rc<[SharedString]> {
+	let kept = window.use_keyed_state("lesson:problem-paragraphs", cx, |_, _| (SharedString::default(), Rc::<[SharedString]>::default()));
+	kept.update(cx, |(cut, pieces), _| {
+		if cut != statement {
+			*cut = statement.clone();
+			*pieces = paragraphs(statement).into_iter().map(SharedString::from).collect();
+		}
+		pieces.clone()
+	})
 }
 
 /// One paragraph of a problem's statement, the part the learner is on marked at its left, its
 /// math fitted to the text column `width`.
-fn paragraph(problem: &OpenProblem, at: usize, para: &str, TextColumn { accent, width, .. }: TextColumn<'_>, cx: &App) -> AnyElement {
+fn paragraph(problem: &OpenProblem, at: usize, para: &SharedString, TextColumn { accent, width, .. }: TextColumn<'_>, cx: &App) -> AnyElement {
 	let active_part = problem.part.as_deref().is_some_and(|part| matches_part_prefix(para, part));
 	let room = if active_part { Arc::new(AtomicU32::new((f32::from_bits(width.load(Ordering::Relaxed)) - PART_INDENT).to_bits())) } else { width.clone() };
 	let line = in_role(Role::Reading, cx.look().tokens.text.one, cx)
 		.id(ElementId::Name(format!("txt:lesson:problem-paragraph-{at}").into()))
 		.w_full()
-		.child(math_line_within(("lesson-problem", at), SharedString::from(para.to_owned()), room))
+		.child(math_line_within(("lesson-problem", at), para.clone(), room))
 		.test_support();
 	if active_part { div().w_full().pl(px(PART_INDENT - 2.)).border_l_2().border_color(accent).child(line).into_any_element() } else { line.into_any_element() }
 }
 
-fn problem_body(problem: &OpenProblem, printed: bool, column: TextColumn<'_>, cx: &mut App) -> AnyElement {
+fn problem_body(problem: &OpenProblem, printed: bool, column: TextColumn<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	if let Some(piece) = &problem.piece
 		&& let Some(bytes) = &piece.bytes
 		&& let Some(picture) = problem_picture(piece, bytes, "problem-piece", (printed, column.accent), cx)
 	{
 		return picture;
 	}
-	let shown: Vec<AnyElement> = paragraphs(problem).enumerate().map(|(at, para)| paragraph(problem, at, para, column, cx)).collect();
+	let shown: Vec<AnyElement> = kept_paragraphs(&problem.statement, window, cx).iter().enumerate().map(|(at, para)| paragraph(problem, at, para, column, cx)).collect();
 	v_flex().id(reg("lesson:problem-statement")).w_full().gap(px(10.)).child(column.sensor()).children(shown).test_support().into_any_element()
 }
 
@@ -297,5 +305,12 @@ mod tests {
 		for (paragraph, part) in [("Part ii. Show it", "i"), ("Part 10: find x", "1"), ("Part and parcel", "a"), ("Part a: find x", "")] {
 			assert!(!matches_part_prefix(paragraph, part), "{paragraph:?} is not part {part:?}");
 		}
+	}
+
+	#[test]
+	fn a_line_of_code_that_looks_like_a_part_takes_no_mark() {
+		let statement = "(a) Read this.\n\n```c\nint a;\n\n(b);\n```\n\n(b) Fix it.";
+		let marked: Vec<String> = paragraphs(statement).into_iter().filter(|piece| matches_part_prefix(piece, "b")).collect();
+		assert_eq!(marked, ["(b) Fix it."]);
 	}
 }

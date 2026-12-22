@@ -10,9 +10,10 @@ use super::file_state::{FileKind, FileStatus};
 use super::file_series::{date_in_name, split_date, stem};
 use crate::contracts::space::{FILE_NOT_FOUND, is_recording_file, is_transcript_file, name_of};
 
-/// Captions, or another file (a PDF, notes) whose name says "transcript".
+/// Captions, or another file (a PDF, notes) whose name says "transcript". A longer word, as in
+/// "Lecture 7 Transcription", is a biology topic.
 fn reads_as_transcript(name: &str) -> bool {
-	static WORD: LazyLock<Re> = LazyLock::new(|| Re::new("transcript", "i"));
+	static WORD: LazyLock<Re> = LazyLock::new(|| Re::new(r"transcripts?(?![a-z])", "i"));
 	is_transcript_file(name) || (!is_recording_file(name) && WORD.test(name))
 }
 
@@ -75,17 +76,17 @@ pub fn transcript_for<'a>(recording: &Json, files: &'a [Json]) -> Option<&'a Jso
 }
 
 /// Recordings to process again after the file list changed: one whose transcript left (or
-/// became space info), or is of another part of the lecture, is transcribed after all, one that
-/// a better transcript now covers takes that, and a settled one a newly added transcript
-/// covers drops its own facts. Files still waiting or being read see the change when their turn
-/// comes, and a recording that is gone waits for the folder scan.
+/// became space info), is of another part of the lecture or does not read as one, is transcribed
+/// after all, one that a better transcript now covers takes that, and a settled one a newly added
+/// transcript covers drops its own facts. Files still waiting or being read see the change when
+/// their turn comes, and a recording that is gone waits for the folder scan.
 pub fn recordings_to_recheck(files: &[Json]) -> Vec<String> {
 	files
 		.iter()
 		.filter(|f| {
 			if f["transcriptId"].truthy() {
 				let taken = files.iter().find(|t| t["id"] == f["transcriptId"] && FileKind::of(t) == Some(FileKind::Study));
-				return taken.is_none_or(|t| are_other_parts(f, t)) || transcript_for(f, files).is_some_and(|t| t["id"] != f["transcriptId"]);
+				return taken.is_none_or(|t| are_other_parts(f, t) || !reads_as_transcript(name_of(t))) || transcript_for(f, files).is_some_and(|t| t["id"] != f["transcriptId"]);
 			}
 			!FileStatus::of(f).is_some_and(FileStatus::is_waiting) && f["error"].as_str() != Some(FILE_NOT_FOUND) && transcript_for(f, files).is_some()
 		})
@@ -108,6 +109,26 @@ mod tests {
 		let files = vec![file("r", "CSE 21 Lecture 3 2026-10-01.mp4", "study"), file("t", "Lecture 3 2026-10-01.srt", "study"), file("n", "Lecture 3 2026-10-01 transcript.pdf", "study")];
 		assert_eq!(transcript_for(&files[0], &files).map(|f| f["id"].clone()), Some(json!("t")));
 		assert!(transcript_for(&files[1], &files).is_none());
+	}
+
+	#[test]
+	fn slides_on_transcription_are_no_transcript() {
+		let recording = file("r", "Lecture 7.mp4", "study");
+		for (name, covers) in [
+			("Lecture 7 Transcription.pdf", false),
+			("Lecture 7 - Transcription and Translation.pptx", false),
+			("Lecture 7 Transcriptomics.pdf", false),
+			("Lecture 7 transcript.pdf", true),
+			("Lecture_7_transcript.docx", true),
+			("Lecture 7 Transcripts.pdf", true),
+			("LectureTranscript7 lecture 7.pdf", true),
+			("Lecture 7 VideoTranscript.pdf", true),
+		] {
+			let files = [recording.clone(), file("t", name, "study")];
+			assert_eq!(transcript_for(&recording, &files).is_some(), covers, "{name}");
+			let taken = json!({ "id": "r", "name": "Lecture 7.mp4", "kind": "study", "status": "ready", "transcriptId": "t" });
+			assert_eq!(recordings_to_recheck(&[taken, file("t", name, "study")]).is_empty(), covers, "a recording that took {name}");
+		}
 	}
 
 	#[test]

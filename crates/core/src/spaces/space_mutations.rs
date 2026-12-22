@@ -2,7 +2,7 @@
 
 use gs_json::{Json, Obj};
 
-use super::problem_list::{ListOwner, hand_list_to_file, with_problem_list};
+use super::problem_list::{ListOwner, hand_list_to_file, take_list_back, with_problem_list};
 use super::space_deadlines::{changed_deadline, checked_problems, file_ids_of, new_deadline};
 use super::space_record::clean_name;
 use super::space_work::{work_after_deadline, work_after_files};
@@ -264,13 +264,21 @@ pub fn apply_remove_deadline(record: &mut Json, deadline_id: &str, now: &str) ->
 }
 
 /// Restores (or removes, when `back` is None) a deadline only while it still equals `expected`.
-pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &Json, back: Option<&Json>, now: &str) -> bool {
+/// `list_on` is the file that took the deadline's own problem list since `back`, which gives it back.
+pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &Json, back: Option<&Json>, list_on: Option<&str>, now: &str) -> bool {
 	let mut deadlines = record["deadlines"].as_arr().cloned().unwrap_or_default();
 	let Some(at) = deadlines.iter().position(|d| d["id"].as_str() == Some(deadline_id) && d == expected) else {
 		return false;
 	};
 	match back {
-		Some(back) => deadlines[at] = back.clone(),
+		Some(back) => {
+			deadlines[at] = back.clone();
+			if let Some(file_id) = list_on
+				&& let Some(files) = record.get_mut("files").and_then(Json::as_arr_mut)
+			{
+				take_list_back(files, &mut deadlines, at, file_id);
+			}
+		}
 		None => {
 			deadlines.remove(at);
 		}
@@ -283,6 +291,7 @@ pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &J
 mod tests {
 	use gs_json::json;
 
+	use super::super::problem_list::problems_of;
 	use super::super::space_record::{is_bare, is_unnamed, is_untouched};
 	use super::*;
 
@@ -367,14 +376,31 @@ mod tests {
 	}
 
 	#[test]
+	fn a_restored_deadline_keeps_the_problems_done_since() {
+		let mut record = new_space_record("spc_1", &json!({ "name": "Calc" }), 1, "t0");
+		record.try_set("files", json!([{ "id": "f1" }])).unwrap();
+		apply_add_deadline(&mut record, &json!({ "kind": "homework", "name": "HW 1", "date": "2026-12-01" }), "ddl_1".into(), "t1").unwrap();
+		let owner = ListOwner::Deadline("ddl_1");
+		let list = |done: bool| json!([{ "number": "1", "title": "1", "text": "x", "done": done }, { "number": "2", "title": "2", "text": "y", "done": false }]);
+		apply_save_problems(&mut record, owner, &list(false), "t2").unwrap();
+		let before = record["deadlines"][0].clone();
+		let after = apply_update_deadline(&mut record, "ddl_1", &json!({ "assignmentFileId": "f1" }), "t3").unwrap();
+		apply_save_problems(&mut record, owner, &list(true), "t4").unwrap();
+		assert!(apply_restore_deadline(&mut record, "ddl_1", &after, Some(&before), Some("f1"), "t5"));
+		assert!(record["deadlines"][0].get("assignmentFileId").is_none());
+		assert_eq!(Json::Arr(problems_of(&record, owner).to_vec()), list(true));
+		assert!(record["files"][0].get("problems").is_none());
+	}
+
+	#[test]
 	fn deadline_and_work_mutations_update_record_purely() {
 		let mut record = new_space_record("spc_1", &json!({ "name": "Calc" }), 1, "2026-01-01T00:00:00.000Z");
 		let added = apply_add_deadline(&mut record, &json!({ "kind": "exam", "name": "Final", "date": "2026-12-01" }), "ddl_1".into(), "2026-01-02T00:00:00.000Z").unwrap();
 		assert_eq!(added["id"], json!("ddl_1"));
 		let updated = apply_update_deadline(&mut record, "ddl_1", &json!({ "date": "2026-12-05" }), "2026-01-03T00:00:00.000Z").unwrap();
 		assert_eq!(updated["date"], json!("2026-12-05"));
-		assert!(!apply_restore_deadline(&mut record, "ddl_1", &added, Some(&added), "t"));
-		assert!(apply_restore_deadline(&mut record, "ddl_1", &updated, Some(&added), "t"));
+		assert!(!apply_restore_deadline(&mut record, "ddl_1", &added, Some(&added), None, "t"));
+		assert!(apply_restore_deadline(&mut record, "ddl_1", &updated, Some(&added), None, "t"));
 		assert!(apply_remove_deadline(&mut record, "ddl_1", "t"));
 		assert!(!apply_remove_deadline(&mut record, "ddl_1", "t"));
 

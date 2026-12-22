@@ -50,6 +50,17 @@ pub struct Written {
 	pub sections: BTreeMap<String, String>,
 }
 
+impl Written {
+	/// What is still godspeed's in the note `text` once the learner handed it over: each key that is
+	/// as godspeed last wrote it, and no section, since the body is theirs.
+	pub fn keys_still_in(mut self, text: &str) -> Written {
+		let doc = Doc::parse(text);
+		self.keys.retain(|key, last| doc.block(key).is_some_and(|now| normal(&now.text) == *last));
+		self.sections.clear();
+		self
+	}
+}
+
 #[derive(Debug, Clone)]
 pub struct Merged {
 	pub text: String,
@@ -479,6 +490,29 @@ mod tests {
 	fn a_missing_mistakes_section_comes_back_for_new_lines() {
 		let (_, merged) = edit_and_merge("## Mistakes to remember\n- Bar count (Nov 20): counted k bars instead of k - 1\n\n", "", data());
 		assert!(merged.text.contains("## My words\nStars are units, bars are walls.\n\n## Mistakes to remember\n- Bar count (Nov 20): counted k bars instead of k - 1\n\n## Related"));
+	}
+
+	#[test]
+	fn code_in_my_words_leaves_one_mistakes_section_and_the_rest_up_to_date() {
+		for code in ["```O(log n)```", "- ```python\n  x = 1\n  ```", "```\nnever closed"] {
+			for eol in ["\n", "\r\n"] {
+				let b = built();
+				let text = b.text.replace("Stars are units, bars are walls.", &format!("Mine.\n\n{code}")).replace('\n', eol);
+				let mut merged = Merged { text, ..b };
+				for kind in ["off by one", "sign error"] {
+					let newer = NoteData { mistakes: vec![mistake(kind, "fix", "Nov 24")], ..changed() };
+					merged = merge(&merged.text, &newer, &merged.written).unwrap();
+				}
+				// The daily refresh of the keys brings no mistakes.
+				merged = merge(&merged.text, &NoteData { mistakes: Vec::new(), ..changed() }, &merged.written).unwrap();
+				let text = merged.text.replace("\r\n", "\n");
+				assert_eq!(text.matches("## Mistakes to remember").count(), 1, "{text}");
+				assert!(text.contains("mistakes:\n  - bar count\n  - off by one\n  - sign error\n"), "{text}");
+				assert!(text.contains("## Related\n- [[Other idea]]\n\n> [!example]- Check yourself: Other.pdf, page 2"), "{text}");
+				assert!(text.contains(&format!("## My words\nMine.\n\n{code}\n\n## Mistakes")), "{text}");
+				assert!(merged.kept_keys.is_empty() && merged.kept_sections.is_empty());
+			}
+		}
 	}
 
 	#[test]

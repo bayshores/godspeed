@@ -110,6 +110,14 @@ impl Search {
 		self.read_table(&self.passages_file(space_id)).files.get(file_id).is_some_and(|f| f["fp"] == Json::from(fp))
 	}
 
+	/// True when the space's index holds the file's contents `fp`, however they were read: the version
+	/// it records is the fingerprint, alone or with "+" and the reading it was made from.
+	pub fn is_file_indexed_in_any_reading(&self, space_id: &str, file_id: &str, fp: &str) -> bool {
+		let table = self.read_table(&self.passages_file(space_id));
+		let recorded = table.files.get(file_id).and_then(|f| f["fp"].as_str());
+		recorded.and_then(|recorded| recorded.strip_prefix(fp)).is_some_and(|reading| reading.is_empty() || reading.starts_with('+'))
+	}
+
 	/// Each indexed file's size ("98 pages", "52 min", "420 lines"), by file id.
 	pub fn file_extents(&self, space_id: &str) -> Obj {
 		self.read_table(&self.passages_file(space_id)).files.iter().map(|(id, f)| (id.clone(), f["extent"].clone())).collect()
@@ -502,6 +510,20 @@ mod tests {
 		let _after = writer.lock().await;
 		assert!(s.is_file_indexed(SPACE, "f_a", "v2"));
 		assert_eq!(stored(&s)["files"]["f_a"]["fp"], json!("v2"));
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[tokio::test]
+	async fn a_file_indexed_by_an_older_reading_still_counts_as_indexed() {
+		let (s, dir) = search("readings");
+		seed(&s);
+		for recorded in ["fp1", "fp1+v3", "fp1+cues2"] {
+			s.index_space_file(SPACE, "f_a", "a.txt", recorded, &notes(), || Some(())).await.unwrap();
+			assert!(s.is_file_indexed_in_any_reading(SPACE, "f_a", "fp1"), "{recorded}");
+			assert!(!s.is_file_indexed(SPACE, "f_a", "fp1+v4"), "the reading of now is still missing");
+			assert!(!s.is_file_indexed_in_any_reading(SPACE, "f_a", "fp"), "{recorded} is of other contents");
+			assert!(!s.is_file_indexed_in_any_reading(SPACE, "f_b", "fp1"));
+		}
 		std::fs::remove_dir_all(dir).unwrap();
 	}
 

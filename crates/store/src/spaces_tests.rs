@@ -186,12 +186,12 @@ fn a_deadline_goes_back_only_while_it_is_as_it_was_left() {
 	let before = store.add_deadline(&id, &json!({ "kind": "exam", "name": "Final", "date": "2026-12-01" })).unwrap();
 	let final_id = before["id"].as_str().unwrap().to_owned();
 	let after = store.update_deadline(&id, &final_id, &json!({ "date": "2026-12-03" })).unwrap();
-	assert!(!store.restore_deadline(&id, &final_id, &before, Some(&before)).unwrap(), "it is not as the check left it");
-	assert!(store.restore_deadline(&id, &final_id, &after, Some(&before)).unwrap());
+	assert!(!store.restore_deadline(&id, &final_id, &before, Some(&before), None).unwrap(), "it is not as the check left it");
+	assert!(store.restore_deadline(&id, &final_id, &after, Some(&before), None).unwrap());
 	assert_eq!(store.get_space(&id).unwrap()["deadlines"][0], before);
-	assert!(store.restore_deadline(&id, &final_id, &before, None).unwrap());
+	assert!(store.restore_deadline(&id, &final_id, &before, None, None).unwrap());
 	assert!(store.get_space(&id).unwrap()["deadlines"].items().is_empty());
-	assert!(!store.restore_deadline(&id, &final_id, &before, None).unwrap(), "gone");
+	assert!(!store.restore_deadline(&id, &final_id, &before, None, None).unwrap(), "gone");
 }
 
 #[test]
