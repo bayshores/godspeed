@@ -20,7 +20,7 @@ use super::glob::GlobMatcher;
 use super::protected::Protected;
 use crate::tools::fn_tool::FnTool;
 use gs_core::session::schema::{self, boolean, integer, string, string_min};
-use super::walk::{timeout_notice, walk_files};
+use super::walk::{LIBRARY_SKIPPED, timeout_notice, walk_files};
 
 const DEFAULT_LIMIT: usize = 100;
 /// Bigger files are skipped in a walk, and named by a message when asked for directly.
@@ -42,7 +42,7 @@ pub fn grep_tool(lookup: Option<SpaceFileLookup>, protected: Arc<Protected>) -> 
 	FnTool::server(
 		"grep",
 		format!(
-			"Search file contents for a pattern. Returns matching lines with file paths and line numbers. Ignores node_modules, .git, Library and AppData directories. Output is truncated to {DEFAULT_LIMIT} matches or {} (whichever is hit first). Long lines are truncated to {GREP_MAX_LINE_LENGTH} chars.",
+			"Search file contents for a pattern. Returns matching lines with file paths and line numbers. Ignores node_modules, .git, and the home folder's Library and AppData directories unless named explicitly. Output is truncated to {DEFAULT_LIMIT} matches or {} (whichever is hit first). Long lines are truncated to {GREP_MAX_LINE_LENGTH} chars.",
 			output_limit()
 		),
 		parameters,
@@ -101,7 +101,7 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, guard: &Protected, abor
 	let regex = new_regexp(&source, if req.ignore_case || inline_ci { "i" } else { "" })?;
 
 	let mut targets: Vec<Target> = Vec::new();
-	let (mut timed_out, mut aborted) = (false, false);
+	let (mut timed_out, mut aborted, mut skipped_library) = (false, false, false);
 	let mut unreached_dirs: Vec<String> = Vec::new();
 	if is_directory {
 		let glob = req.glob.as_deref().map(GlobMatcher::new);
@@ -114,7 +114,7 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, guard: &Protected, abor
 		if let Some(error) = walked.root_error {
 			return Err(error);
 		}
-		(timed_out, aborted, unreached_dirs) = (walked.timed_out, walked.aborted, walked.unreached_dirs);
+		(timed_out, aborted, unreached_dirs, skipped_library) = (walked.timed_out, walked.aborted, walked.unreached_dirs, walked.skipped_library);
 	} else {
 		let ext = req.path.extension().map_or_else(String::new, |ext| format!(".{}", ext.to_string_lossy().to_ascii_lowercase()));
 		if ext == ".pdf"
@@ -137,7 +137,7 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, guard: &Protected, abor
 		targets.push(Target { name, full: req.path.to_string_lossy().into_owned() });
 	}
 
-	let mut scan = Scan { req, regex: &regex, out: Vec::new(), out_chars: 0, output_capped: false, match_count: 0, limit_reached: false, lines_truncated: false, skipped_dataless: 0 };
+	let mut scan = Scan { req, regex: &regex, out: Vec::new(), out_chars: 0, output_capped: false, match_count: 0, limit_reached: false, lines_truncated: false, skipped_dataless: 0, skipped_library };
 	// The walk's deadline only bounds collecting; reading every collected file could run for
 	// minutes, so the scan has the same budget, checked per file.
 	let scan_deadline = clock::now_ms() + WALK_TIMEOUT_MS;
@@ -174,6 +174,8 @@ struct Scan<'a> {
 	limit_reached: bool,
 	lines_truncated: bool,
 	skipped_dataless: usize,
+	/// The walk passed over the home folder's `Library`.
+	skipped_library: bool,
 }
 
 impl Scan<'_> {
@@ -229,10 +231,14 @@ impl Scan<'_> {
 					notice
 				};
 			}
+			let mut skipped = Vec::new();
 			if self.skipped_dataless > 0 {
-				return format!("No matches found ({}).", dataless_note(self.skipped_dataless));
+				skipped.push(dataless_note(self.skipped_dataless));
 			}
-			return "No matches found".to_owned();
+			if self.skipped_library {
+				skipped.push(LIBRARY_SKIPPED.to_owned());
+			}
+			return if skipped.is_empty() { "No matches found".to_owned() } else { format!("No matches found ({}).", skipped.join("; ")) };
 		}
 		let limit_notice = format!("{} limit reached", output_limit());
 		let mut notices = Vec::new();
@@ -292,6 +298,7 @@ mod tests {
 			limit_reached: false,
 			lines_truncated: false,
 			skipped_dataless,
+			skipped_library: false,
 		};
 		assert_eq!(make(Vec::new(), 1).finish(false, false, &[]), "No matches found (1 online-only file skipped because it is not downloaded on this Mac yet).");
 		let timed_out = make(Vec::new(), 1).finish(false, true, &[]);

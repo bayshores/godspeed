@@ -1,3 +1,4 @@
+// Modified for godspeed: the selection and marks of right-to-left text (NOTICE-MODIFICATIONS.md).
 use crate::input::{
     DisplayMap, EditorLineNumberRenderer, FoldRange, InputExtras as _, InputModeKind,
     OverviewRulerLane,
@@ -1321,14 +1322,17 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         bounds: &Bounds<Pixels>,
     ) -> Option<Path> {
         let corners = Self::layout_range_corners(&range, last_layout)?;
-        let points = frame_outline_points(&corners);
         let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
         let mut builder = gpui::PathBuilder::fill();
-        builder.move_to(origin + *points.first()?);
-        for point in points.iter().skip(1) {
-            builder.line_to(origin + *point);
+        // Modified for godspeed: an outline for each group of pieces.
+        for group in outline_groups(&corners) {
+            let points = frame_outline_points(group);
+            builder.move_to(origin + *points.first()?);
+            for point in points.iter().skip(1) {
+                builder.line_to(origin + *point);
+            }
+            builder.close();
         }
-        builder.close();
         builder.build().ok()
     }
 
@@ -1364,19 +1368,22 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 let newline = is_last && range.start <= end && range.end > end;
                 if start_ix < end_ix || newline {
                     let row_x = line.row_x(row, last_layout.content_width);
-                    let left = row_x + shaped.x_for_index(start_ix.min(end) - offset);
-                    let right = row_x
-                        + if newline {
-                            shaped.width + last_layout.space_width
-                        } else {
-                            shaped.x_for_index(end_ix - offset)
-                        };
-                    corners.push(Corners {
-                        top_left: point(left, y),
-                        top_right: point(right, y),
-                        bottom_left: point(left, y + last_layout.line_height),
-                        bottom_right: point(right, y + last_layout.line_height),
-                    });
+                    // Modified for godspeed: where the text is drawn, in right-to-left text too.
+                    let covered = start_ix.min(end) - offset..end_ix - offset;
+                    let boxes = if newline {
+                        shaped.boxes_with_newline(covered, last_layout.space_width)
+                    } else {
+                        shaped.boxes_for_range(covered)
+                    };
+                    for piece in boxes {
+                        let (left, right) = (row_x + piece.start, row_x + piece.end);
+                        corners.push(Corners {
+                            top_left: point(left, y),
+                            top_right: point(right, y),
+                            bottom_left: point(left, y + last_layout.line_height),
+                            bottom_right: point(right, y + last_layout.line_height),
+                        });
+                    }
                 }
                 offset = end;
                 row_offset += 1;
@@ -1431,24 +1438,28 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     };
                     let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
                     let corners = pad_frame_corners(&corners, px(1.));
-                    let points = frame_outline_points(&corners)
-                        .into_iter()
-                        .map(|point| origin + point)
-                        .collect::<Vec<_>>();
-                    let (stroke_width, points) =
-                        snap_frame_outline(&points, px(1.), window.scale_factor());
-                    let points = clamp_frame_to_content_mask(points, stroke_width, content_mask);
-                    let Some(first) = points.first().copied() else {
-                        continue;
-                    };
-                    let mut builder = gpui::PathBuilder::stroke(stroke_width);
-                    builder.move_to(first);
-                    for point in points.iter().skip(1) {
-                        builder.line_to(*point);
-                    }
-                    builder.close();
-                    if let Ok(path) = builder.build() {
-                        frames.push((path, color));
+                    // Modified for godspeed: a frame for each group of pieces.
+                    for group in outline_groups(&corners) {
+                        let points = frame_outline_points(group)
+                            .into_iter()
+                            .map(|point| origin + point)
+                            .collect::<Vec<_>>();
+                        let (stroke_width, points) =
+                            snap_frame_outline(&points, px(1.), window.scale_factor());
+                        let points =
+                            clamp_frame_to_content_mask(points, stroke_width, content_mask);
+                        let Some(first) = points.first().copied() else {
+                            continue;
+                        };
+                        let mut builder = gpui::PathBuilder::stroke(stroke_width);
+                        builder.move_to(first);
+                        for point in points.iter().skip(1) {
+                            builder.line_to(*point);
+                        }
+                        builder.close();
+                        if let Ok(path) = builder.build() {
+                            frames.push((path, color));
+                        }
                     }
                 }
             }
@@ -3222,6 +3233,14 @@ fn print_points_as_svg_path(
             println!("L{},{}", p.x.as_f32() as i32, p.y.as_f32() as i32);
         }
     }
+}
+
+/// Modified for godspeed: the pieces one outline can go around: one on each row. Where text changes
+/// direction a row has several, and every further one begins an outline of its own.
+fn outline_groups(
+    corners: &[Corners<Point<Pixels>>],
+) -> impl Iterator<Item = &[Corners<Point<Pixels>>]> {
+    corners.chunk_by(|above, below| above.top_left.y != below.top_left.y)
 }
 
 fn frame_outline_points(corners: &[Corners<Point<Pixels>>]) -> Vec<Point<Pixels>> {
@@ -6907,6 +6926,20 @@ mod tests {
             assert!(second.get_ranges(cx).is_empty());
             window.draw(cx).clear(cx);
         });
+    }
+
+    /// Modified for godspeed.
+    #[test]
+    fn right_to_left_pieces_of_one_row_get_outlines_of_their_own() {
+        let piece = |left: f32, right: f32, top: f32| Corners {
+            top_left: point(px(left), px(top)),
+            top_right: point(px(right), px(top)),
+            bottom_left: point(px(left), px(top + 10.)),
+            bottom_right: point(px(right), px(top + 10.)),
+        };
+        let corners = [piece(0., 10., 0.), piece(20., 30., 0.), piece(0., 30., 10.)];
+        let groups: Vec<_> = outline_groups(&corners).collect();
+        assert_eq!(groups, [&corners[..1], &corners[1..]]);
     }
 
     #[test]

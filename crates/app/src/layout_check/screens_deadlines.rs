@@ -158,6 +158,7 @@ pub(super) fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
 		days_until: 3,
 		done: false,
 		has_files: true,
+		file_facts: 21,
 		can_take_mock: true,
 		topics,
 		ready: Some(0.65),
@@ -276,6 +277,7 @@ fn sample_empty_late_detail(now_ms: i64) -> DeadlineDetailData {
 		days_until: -6,
 		done: false,
 		has_files: false,
+		file_facts: 0,
 		can_take_mock: false,
 		topics: Vec::new(),
 		ready: None,
@@ -328,6 +330,7 @@ fn sample_homework_detail(now_ms: i64) -> DeadlineDetailData {
 		days_until: 5,
 		done: false,
 		has_files: true,
+		file_facts: 11,
 		can_take_mock: false,
 		topics: Vec::new(),
 		ready: None,
@@ -631,7 +634,7 @@ fn an_interview_with_facts_is_not_asked_for_a_study_guide() {
 		detail.progress.topics.clear();
 		detail.progress.ready = None;
 		if !with_facts {
-			detail.coverage.clear();
+			detail.progress.file_facts = 0;
 		}
 		cx.update_window(window, |_, _, cx| {
 			let page = frame.read(cx).deadline_detail().clone();
@@ -868,6 +871,7 @@ fn the_ask_keys_are_off_while_a_request_runs() {
 		let mut detail = sample_exam_detail(now_ms);
 		detail.deadline.kind = "interview".into();
 		detail.deadline.file_ids.clear();
+		detail.progress.file_facts = 0;
 		detail.progress.topics.clear();
 		detail.progress.ready = None;
 		detail.request.running = running;

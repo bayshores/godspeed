@@ -1,4 +1,5 @@
-// Modified for godspeed: the letter reveal's caret (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal's caret, and places in right-to-left text (NOTICE-MODIFICATIONS.md).
+pub(crate) mod right_to_left;
 mod selection_paint;
 
 use super::state::ParagraphRows;
@@ -24,7 +25,7 @@ use gpui::{
     ForegroundExecutor, Global, GlobalElementId, Half, HighlightStyle, Hitbox, HitboxBehavior,
     Hsla, InspectorElementId, LayoutId, MouseButton, MouseClickEvent, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyleRefinement, StyledText, Task,
-    TextAlign, TextLayout, TextRun, TextStyle, Window, point, px, size,
+    TextAlign, TextLayout, TextRun, TextStyle, Window, WrappedLineLayout, point, px, size,
 };
 
 use crate::{
@@ -383,6 +384,9 @@ pub(super) struct Inline {
     text_style: Option<TextStyle>,
     paint_origin: Option<Point<Pixels>>,
     selection_bounds: Option<Bounds<Pixels>>,
+    /// Modified for godspeed: whether the paragraph this text is a part of runs
+    /// from right to left. `None` when the text is the whole paragraph.
+    right_to_left: Option<bool>,
     /// What a triple click selects, when the text is one row of a wrapped
     /// inline flow: the whole paragraph, as its first and last rows.
     paragraph_rows: Option<ParagraphRows>,
@@ -595,10 +599,12 @@ impl InlineState {
     }
 }
 
+type ShapedLines = smallvec::SmallVec<[Arc<WrappedLineLayout>; 1]>;
+
 /// The native lines and placement of a completed paint. `TextLayout::clone`
 /// shares mutable measurement state; these immutable shaped lines do not.
 struct PaintedSelectionLayout {
-    lines: smallvec::SmallVec<[Arc<gpui::WrappedLineLayout>; 1]>,
+    lines: ShapedLines,
     bounds: Bounds<Pixels>,
     line_height: Pixels,
     len: usize,
@@ -651,6 +657,7 @@ pub(super) struct InlineSelectionProjection {
     text: SharedString,
     layout: PaintedSelectionLayout,
     selection_bounds: Option<Bounds<Pixels>>,
+    right_to_left: bool,
 }
 
 impl InlineSelectionProjection {
@@ -666,8 +673,14 @@ impl InlineSelectionProjection {
         let Some(source) = self.source.upgrade() else {
             return;
         };
-        let selection =
-            project_selection(&self.text, &self.layout, self.selection_bounds, start, end);
+        let selection = project_selection(
+            &self.text,
+            &self.layout,
+            self.selection_bounds,
+            self.right_to_left,
+            start,
+            end,
+        );
         if let Some(selection) = selection
             && let Ok(mut source) = source.lock()
         {
@@ -778,6 +791,7 @@ impl Inline {
             text_style: None,
             paint_origin: None,
             selection_bounds: None,
+            right_to_left: None,
             paragraph_rows: None,
             selection_source: None,
             range_backgrounds: Vec::new(),
@@ -814,6 +828,19 @@ impl Inline {
     pub(super) fn selection_bounds(mut self, bounds: Bounds<Pixels>) -> Self {
         self.selection_bounds = Some(bounds);
         self
+    }
+
+    /// Modified for godspeed: this text is a part of a paragraph that runs from
+    /// right to left, or of one that does not.
+    pub(super) fn right_to_left(mut self, right_to_left: bool) -> Self {
+        self.right_to_left = Some(right_to_left);
+        self
+    }
+
+    /// Modified for godspeed: which way a drag across this text reads.
+    fn reads_right_to_left(&self) -> bool {
+        self.right_to_left
+            .unwrap_or_else(|| right_to_left::starts_at_the_right(&self.text))
     }
 
     pub(super) fn paragraph_rows(mut self, rows: ParagraphRows) -> Self {
@@ -860,7 +887,7 @@ impl Inline {
         let bounds = text_layout.bounds();
         let line_height = text_layout.line_height();
         let glyphs = glyph_boxes(
-            text_layout,
+            &text_layout.line_layouts(),
             window.text_style().text_align,
             bounds.size.width,
         );
@@ -1070,6 +1097,7 @@ impl Inline {
                 &self.text,
                 text_layout,
                 self.selection_bounds,
+                self.reads_right_to_left(),
                 selection_start,
                 selection_end,
             ),
@@ -1105,14 +1133,17 @@ impl Inline {
         let mut y = origin.y;
         for line in lines {
             let layout = &line.unwrapped_layout;
-            let mut row_start = 0;
-            let row_ends = line
+            // Modified for godspeed: measured from glyph to glyph, since the
+            // glyphs of right-to-left text do not follow the text.
+            let mut row_left = Pixels::ZERO;
+            let row_rights = line
                 .wrap_boundaries
                 .iter()
-                .map(|boundary| layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
-                .chain([line.len()]);
-            for row_end in row_ends {
-                let mut width = layout.x_for_index(row_end) - layout.x_for_index(row_start);
+                .map(|boundary| &layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix])
+                .map(|glyph| glyph.position.x)
+                .chain([layout.width]);
+            for row_right in row_rights {
+                let mut width = row_right - row_left;
                 row_ix += 1;
                 if row_ix < row_count {
                     width += line_height.half();
@@ -1123,7 +1154,7 @@ impl Inline {
                     line_bounds.push(bounds);
                 }
                 y += line_height;
-                row_start = row_end;
+                row_left = row_right;
             }
         }
         line_bounds
@@ -1155,7 +1186,7 @@ impl Inline {
     /// Paint each range highlight behind the text of its range.
     fn paint_range_highlights(&self, text_layout: &TextLayout, window: &mut Window) {
         let glyphs = glyph_boxes(
-            text_layout,
+            &text_layout.line_layouts(),
             window.text_style().text_align,
             text_layout.bounds().size.width,
         );
@@ -1426,6 +1457,7 @@ impl Element for Inline {
                         text: self.text.clone(),
                         layout: copy_layout,
                         selection_bounds: self.selection_bounds,
+                        right_to_left: self.reads_right_to_left(),
                     }),
                     cx,
                 );
@@ -1601,17 +1633,21 @@ struct GlyphBox {
     right: Pixels,
 }
 
-/// The glyphs of `text_layout`, sorted by the text they draw, each placed
+/// The glyphs of `lines`, sorted by the text they draw, each placed
 /// the way GPUI paints it: every row aligned in `align_width` by `align`,
 /// and a glyph reaching to the next one on its row, or to the row's end.
 ///
 /// Glyphs are read in the order they paint, so right-to-left text, whose
 /// glyphs paint in the reverse order of its text, is placed as it shows.
-fn glyph_boxes(text_layout: &TextLayout, align: TextAlign, align_width: Pixels) -> Vec<GlyphBox> {
+fn glyph_boxes(
+    lines: &[Arc<WrappedLineLayout>],
+    align: TextAlign,
+    align_width: Pixels,
+) -> Vec<GlyphBox> {
     let mut boxes = Vec::new();
     let mut row = 0;
     let mut line_start = 0;
-    for line in text_layout.line_layouts() {
+    for line in lines {
         let layout = &line.unwrapped_layout;
         let glyphs = layout
             .runs
@@ -1765,6 +1801,8 @@ trait SelectionGeometry {
     fn line_height(&self) -> Pixels;
     fn rows_extent(&self) -> (Pixels, Pixels);
     fn position_for_index(&self, index: usize) -> Option<Point<Pixels>>;
+    /// Modified for godspeed: the shaped lines and where they start.
+    fn placed_lines(&self) -> (ShapedLines, Point<Pixels>);
 }
 
 impl SelectionGeometry for TextLayout {
@@ -1779,6 +1817,9 @@ impl SelectionGeometry for TextLayout {
     }
     fn position_for_index(&self, index: usize) -> Option<Point<Pixels>> {
         TextLayout::position_for_index(self, index)
+    }
+    fn placed_lines(&self) -> (ShapedLines, Point<Pixels>) {
+        (self.line_layouts(), self.bounds().origin)
     }
 }
 
@@ -1795,6 +1836,9 @@ impl SelectionGeometry for PaintedSelectionLayout {
     fn position_for_index(&self, index: usize) -> Option<Point<Pixels>> {
         self.position_for_index(index)
     }
+    fn placed_lines(&self) -> (ShapedLines, Point<Pixels>) {
+        (self.lines.clone(), self.bounds.origin)
+    }
 }
 
 /// Shared by paint and Copy: project the current gesture onto the same shaped
@@ -1803,6 +1847,7 @@ fn project_selection(
     text: &str,
     text_layout: &impl SelectionGeometry,
     selection_bounds: Option<Bounds<Pixels>>,
+    right_to_left: bool,
     selection_start: Point<Pixels>,
     selection_end: Point<Pixels>,
 ) -> Option<Selection> {
@@ -1821,6 +1866,21 @@ fn project_selection(
     }
     if band_top < rows_top && band_bottom >= rows_bottom && text_layout.len() >= text.len() {
         return Some((0..text.len()).into());
+    }
+
+    // Modified for godspeed: right-to-left text is tested glyph by glyph, where
+    // each one stands.
+    let (lines, origin) = text_layout.placed_lines();
+    if right_to_left::is_drawn_right_to_left(&lines, right_to_left) {
+        return right_to_left::selected_range(
+            &lines,
+            origin,
+            line_height,
+            selection_bounds,
+            right_to_left,
+            (selection_start, selection_end),
+        )
+        .map(Selection::from);
     }
 
     let row_left = text_layout.position_for_index(0).map(|origin| origin.x);
@@ -2234,8 +2294,8 @@ mod row_selection_tests {
                         let expected = text[range.clone()].trim_end_matches('\n');
                         for (start, end) in [(before, after), (after, before)] {
                             for selection in [
-                                project_selection(text, &layout, None, start, end),
-                                project_selection(text, &painted, None, start, end),
+                                project_selection(text, &layout, None, false, start, end),
+                                project_selection(text, &painted, None, false, start, end),
                             ] {
                                 let selection = selection.expect("the row is selected");
                                 let selected = &text[selection.start..selection.end];
@@ -2295,7 +2355,7 @@ mod range_highlight_tests {
             );
             let origin = point(px(7.), px(11.));
             element.prepaint_at(origin, window, cx);
-            let glyphs = glyph_boxes(&layout, align, layout.bounds().size.width);
+            let glyphs = glyph_boxes(&layout.line_layouts(), align, layout.bounds().size.width);
             let expected = range_boxes(&glyphs, range.clone());
             let mut selection_boxes = Vec::new();
             selection_paint::visit(&layout, align, range, layout.bounds(), &mut None, |rect| {
@@ -2495,9 +2555,10 @@ pub(super) mod test_fonts {
     use gpui::{
         Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, FontWeight, GlyphId, LineLayout,
         Pixels, PlatformTextSystem, RenderGlyphParams, ShapedGlyph, ShapedRun, Size,
-        TextRenderingMode, point, px, size,
+        TextRenderingMode, is_right_to_left, point, px, size,
     };
     use std::{borrow::Cow, cell::RefCell};
+    use unicode_bidi::{BidiInfo, Level};
 
     pub(crate) const BODY: &str = "Body";
     pub(crate) const MONO: &str = "Mono";
@@ -2525,6 +2586,47 @@ pub(super) mod test_fonts {
         pub(crate) fn width_of(text: &str, family: &str, font_size: Pixels) -> Pixels {
             let font_id = if family == MONO { MONO_ID } else { BODY_ID };
             font_size * (Self::advance_units(font_id) / UNITS_PER_EM) * text.chars().count() as f32
+        }
+
+        /// Modified for godspeed: puts the glyphs of `runs` in the order they
+        /// stand on the screen, as the platforms do for right-to-left text.
+        /// The spaces such a line ends with hang off its left edge, as Core
+        /// Text puts them.
+        fn in_screen_order(text: &str, font_size: Pixels, runs: Vec<ShapedRun>) -> Vec<ShapedRun> {
+            let glyphs: Vec<(FontId, ShapedGlyph)> = runs
+                .into_iter()
+                .flat_map(|run| {
+                    let font_id = run.font_id;
+                    run.glyphs.into_iter().map(move |glyph| (font_id, glyph))
+                })
+                .collect();
+            let bidi = BidiInfo::new(text, None);
+            let levels: Vec<Level> = glyphs
+                .iter()
+                .map(|(_, glyph)| bidi.levels[glyph.index])
+                .collect();
+            let advance = |font_id| font_size * (Self::advance_units(font_id) / UNITS_PER_EM);
+            let words_end = text.trim_end_matches(' ').len();
+            let mut position = px(0.);
+            if bidi.paragraphs[0].level.is_rtl() {
+                for (font_id, glyph) in &glyphs {
+                    if glyph.index >= words_end {
+                        position -= advance(*font_id);
+                    }
+                }
+            }
+            BidiInfo::reorder_visual(&levels)
+                .into_iter()
+                .map(|ix| {
+                    let (font_id, mut glyph) = glyphs[ix].clone();
+                    glyph.position.x = position;
+                    position += advance(font_id);
+                    ShapedRun {
+                        font_id,
+                        glyphs: vec![glyph],
+                    }
+                })
+                .collect()
         }
     }
 
@@ -2652,6 +2754,10 @@ pub(super) mod test_fonts {
                     glyphs,
                 });
                 run_start += run.len;
+            }
+            // Modified for godspeed.
+            if text.chars().any(is_right_to_left) {
+                shaped_runs = Self::in_screen_order(text, font_size, shaped_runs);
             }
             let metrics = self.font_metrics(BODY_ID);
             LineLayout {

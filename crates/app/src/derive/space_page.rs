@@ -396,6 +396,7 @@ mod tests {
 			days_until: 0,
 			done: false,
 			has_files: false,
+			file_facts: 0,
 			can_take_mock: false,
 			topics: Vec::new(),
 			ready,

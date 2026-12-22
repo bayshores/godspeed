@@ -1,3 +1,4 @@
+// Modified for godspeed: an object is selected in a right-to-left paragraph too (NOTICE-MODIFICATIONS.md).
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -12,7 +13,7 @@ use gpui::{
 };
 
 use super::{
-    InlineElement, TextViewMultiClickKind, inline::point_in_text_selection, state::LineSpan,
+    InlineElement, TextViewMultiClickKind, right_to_left::span_in_selection, state::LineSpan,
 };
 use crate::{GlobalState, touch_selection::caret_line_box};
 
@@ -151,6 +152,7 @@ impl MeasuredInlineObject {
 pub(super) struct InlineObjectSelectionProjection {
     selected: std::sync::Weak<Mutex<bool>>,
     bounds: Bounds<Pixels>,
+    right_to_left: bool,
 }
 
 impl InlineObjectSelectionProjection {
@@ -158,7 +160,7 @@ impl InlineObjectSelectionProjection {
         if let Some(selected) = self.selected.upgrade()
             && let Ok(mut selected) = selected.lock()
         {
-            *selected = object_in_selection(self.bounds, start, end);
+            *selected = span_in_selection(self.bounds, self.right_to_left, start, end);
         }
     }
 
@@ -171,20 +173,6 @@ impl InlineObjectSelectionProjection {
     }
 }
 
-fn object_in_selection(
-    bounds: Bounds<Pixels>,
-    start: gpui::Point<Pixels>,
-    end: gpui::Point<Pixels>,
-) -> bool {
-    point_in_text_selection(
-        bounds.origin,
-        bounds.size.width,
-        start,
-        end,
-        bounds.size.height,
-    )
-}
-
 /// Atomic selection wrapper that leaves child styling and interaction to GPUI.
 pub(super) struct InlineObject {
     id: ElementId,
@@ -193,6 +181,8 @@ pub(super) struct InlineObject {
     object: MeasuredInlineObject,
     selected: Arc<Mutex<bool>>,
     selection_bounds: Bounds<Pixels>,
+    /// Modified for godspeed: whether its paragraph runs from right to left.
+    right_to_left: bool,
     line_bounds: super::state::ParagraphRows,
     content: AnyElement,
     content_measured: bool,
@@ -208,6 +198,12 @@ impl InlineObject {
     ) -> Self {
         self.link = link;
         self.link_click_handler = handler;
+        self
+    }
+
+    /// Modified for godspeed: whether its paragraph runs from right to left.
+    pub fn right_to_left(mut self, right_to_left: bool) -> Self {
+        self.right_to_left = right_to_left;
         self
     }
 
@@ -228,6 +224,7 @@ impl InlineObject {
             object,
             selected,
             selection_bounds,
+            right_to_left: false,
             line_bounds,
             content,
             content_measured,
@@ -346,7 +343,7 @@ impl Element for InlineObject {
                     || state
                         .painted_selection_points(cx)
                         .is_some_and(|(start, end)| {
-                            object_in_selection(self.selection_bounds, start, end)
+                            span_in_selection(self.selection_bounds, self.right_to_left, start, end)
                         }))
         });
         if let Ok(mut value) = self.selected.lock() {
@@ -395,6 +392,7 @@ impl Element for InlineObject {
                         InlineObjectSelectionProjection {
                             selected: Arc::downgrade(&self.selected),
                             bounds: self.selection_bounds,
+                            right_to_left: self.right_to_left,
                         },
                     ),
                     cx,

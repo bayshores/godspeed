@@ -307,7 +307,7 @@ pub(super) fn project_items(
 			_ => {
 				if let Some(thinking) = project_thinking(msg, items.len()) {
 					items.push(thinking);
-				} else if let Some(demo) = extract_demo_steer(msg) {
+				} else if let Some(demo) = extract_demo_steer(msg, calls.get(msg["details"]["toolCallId"].str_or_empty()).map_or(&Json::Null, |(_, args)| *args)) {
 					items.push(RecordItem::Demo(demo));
 				} else if let Some(visual) = extract_visual_steer(msg) {
 					items.push(RecordItem::Visual(visual));
@@ -430,6 +430,7 @@ mod tests {
 
 	use super::*;
 	use crate::records::lesson::project_chat;
+	use crate::records::plugins_runtime::DemoOutcome;
 
 	#[test]
 	fn a_stopped_reply_ends_with_a_line_saying_so() {
@@ -766,6 +767,17 @@ mod tests {
 
 		let read = build_subagent_steer(&job("pdf"), &json!({ "brief": "Page 2 proves it.", "pagesRead": [2] }));
 		assert_eq!(row("pdf", json!({ "path": "HW7.pdf", "question": "q" }), Some(read)), ("Read HW7.pdf".to_owned(), Some("Page 2 proves it.".to_owned()), false));
+	}
+
+	#[test]
+	fn a_stopped_demo_keeps_the_name_the_teacher_gave_it() {
+		let messages = json!([
+			{ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "demo", "arguments": { "title": "Damped oscillator", "brief": "Vary the damping." } }], "timestamp": 1 },
+			build_abort_steer(&json!({ "id": "job_1", "kind": "demo", "toolCallId": "c1" })),
+		]);
+		let items = project_chat(&json!({ "messages": messages })).items;
+		let demos: Vec<_> = items.iter().filter_map(|item| if let RecordItem::Demo(demo) = item { Some((demo.title.to_string(), demo.outcome)) } else { None }).collect();
+		assert_eq!(demos, [("Damped oscillator".to_owned(), DemoOutcome::Stopped)]);
 	}
 
 	#[test]

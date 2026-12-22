@@ -163,6 +163,15 @@ pub(crate) fn read_space_snapshot(app: &gs_services::App, space_id: &str) -> Res
 	Ok(json!({ "facts": facts, "lessons": lessons }))
 }
 
+/// How the build of a demo ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DemoOutcome {
+	Ready,
+	Failed,
+	/// The learner stopped it.
+	Stopped,
+}
+
 /// An interactive HTML demo delivered into a lesson via a `subagent-steer` / `subagent-abort` message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DemoArtifact {
@@ -170,11 +179,12 @@ pub(crate) struct DemoArtifact {
 	pub(crate) title: SharedString,
 	pub(crate) html: SharedString,
 	pub(crate) notes: Option<SharedString>,
-	pub(crate) failed: bool,
+	pub(crate) outcome: DemoOutcome,
 }
 
-/// Extracts a `DemoArtifact` from a lesson steer or abort message (`details.kind == "demo"`).
-pub(crate) fn extract_demo_steer(msg: &Json) -> Option<DemoArtifact> {
+/// Extracts a `DemoArtifact` from a lesson steer or abort message (`details.kind == "demo"`). `asked`
+/// is what the teacher's call asked for, which names a demo that was stopped before it had a result.
+pub(crate) fn extract_demo_steer(msg: &Json, asked: &Json) -> Option<DemoArtifact> {
 	let details = &msg["details"];
 	if details["kind"].as_str() != Some(JobKind::Demo.name()) {
 		return None;
@@ -185,25 +195,21 @@ pub(crate) fn extract_demo_steer(msg: &Json) -> Option<DemoArtifact> {
 		.or_else(|| details["toolCallId"].non_empty())
 		.unwrap_or("demo")
 		.to_owned();
-	if is_custom(msg, "subagent-abort") {
-		return Some(DemoArtifact {
-			id: SharedString::from(id),
-			title: SharedString::from("Interactive demo"),
-			html: SharedString::default(),
-			notes: Some(SharedString::from("Demo was cancelled.")),
-			failed: true,
-		});
-	}
-	if !is_custom(msg, "subagent-steer") {
-		return None;
-	}
 	let result = &details["result"];
-	let title = result["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("Interactive demo").to_owned();
-	let html = result["html"].str_or_empty().to_owned();
-	let failed = html.is_empty();
+	let html = result["html"].shared();
+	let outcome = if is_custom(msg, "subagent-abort") {
+		DemoOutcome::Stopped
+	} else if !is_custom(msg, "subagent-steer") {
+		return None;
+	} else if html.is_empty() {
+		DemoOutcome::Failed
+	} else {
+		DemoOutcome::Ready
+	};
+	let title = result["title"].trimmed_shared().or_else(|| asked["title"].trimmed_shared()).unwrap_or_else(|| SharedString::from("Interactive demo"));
 	// A failed build's notes are written for the log, so the card says it in its own words.
-	let notes = if failed { None } else { result["notes"].trimmed_shared() };
-	Some(DemoArtifact { id: SharedString::from(id), title: SharedString::from(title), html: SharedString::from(html), notes, failed })
+	let notes = if outcome == DemoOutcome::Ready { result["notes"].trimmed_shared() } else { None };
+	Some(DemoArtifact { id: SharedString::from(id), title, html, notes, outcome })
 }
 
 #[cfg(test)]
@@ -247,23 +253,26 @@ mod tests {
 	}
 
 	#[test]
-	fn extract_demo_steer_handles_ready_failed_and_aborted_demos() {
+	fn extract_demo_steer_tells_ready_failed_and_stopped_demos_apart() {
 		let job = json!({ "id": "j_wave", "kind": "demo", "toolCallId": "c1" });
 		let ok = build_subagent_steer(&job, &json!({ "title": "Wave interference", "html": "<h1>Waves</h1>", "notes": "Drag sliders." }));
-		let demo = extract_demo_steer(&ok).expect("ready demo");
-		assert!(!demo.failed);
+		let asked = json!({ "title": "Damped oscillator", "brief": "Vary the damping." });
+		let demo = extract_demo_steer(&ok, &asked).expect("ready demo");
+		assert_eq!(demo.outcome, DemoOutcome::Ready);
 		assert_eq!(demo.title.as_ref(), "Wave interference");
 		assert_eq!(demo.html.as_ref(), "<h1>Waves</h1>");
 
 		let fail = build_subagent_steer(&job, &json!({ "title": "Broken", "html": "", "notes": "Timed out." }));
-		let failed_demo = extract_demo_steer(&fail).expect("failed demo");
-		assert!(failed_demo.failed);
+		let failed_demo = extract_demo_steer(&fail, &asked).expect("failed demo");
+		assert_eq!(failed_demo.outcome, DemoOutcome::Failed);
 		assert_eq!(failed_demo.title.as_ref(), "Broken");
 		assert_eq!(failed_demo.notes, None, "the card shows the build's raw notes");
 
 		let abort = build_abort_steer(&job);
-		let aborted_demo = extract_demo_steer(&abort).expect("aborted demo");
-		assert!(aborted_demo.failed);
+		let stopped_demo = extract_demo_steer(&abort, &asked).expect("stopped demo");
+		assert_eq!(stopped_demo.outcome, DemoOutcome::Stopped);
+		assert_eq!(stopped_demo.title.as_ref(), "Damped oscillator");
+		assert_eq!(extract_demo_steer(&abort, &Json::Null).expect("a stopped demo with no call").title.as_ref(), "Interactive demo");
 	}
 
 	#[test]

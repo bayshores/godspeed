@@ -116,8 +116,15 @@ writeIfChanged(
 	),
 );
 
-/** Each names the module its tests are in. */
-const FILTERS = ["text::", "input::indent::", "input::state::tests::godspeed::"];
+/** Each names the module its tests are in, or how the names of its tests begin. */
+const FILTERS = [
+	"text::",
+	"text_boundary::",
+	"input::indent::",
+	"input::state::tests::godspeed::",
+	"input::element::tests::right_to_left",
+	"input::display_map::text_wrapper::tests::right_to_left::",
+];
 const run = spawnSync("cargo", ["test", "--manifest-path", path.join(copy, "Cargo.toml"), "--features", "test-support", "--lib", "--", ...FILTERS], {
 	stdio: ["inherit", "pipe", "inherit"],
 	encoding: "utf-8",

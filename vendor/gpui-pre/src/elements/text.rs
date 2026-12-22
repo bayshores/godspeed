@@ -1,3 +1,4 @@
+// Modified for godspeed: the rows of right-to-left text (NOTICE-MODIFICATIONS.md).
 use crate::{
     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
@@ -963,11 +964,8 @@ impl TextLayout {
 
         for wrapped in self.0.borrow().as_ref().unwrap().lines.iter() {
             let mut seen = 0;
-            for boundary in wrapped.layout.wrap_boundaries.iter() {
-                let index = wrapped.layout.unwrapped_layout.runs[boundary.run_ix].glyphs
-                    [boundary.glyph_ix]
-                    .index;
-
+            // Modified for godspeed: right-to-left rows know where they start.
+            for index in wrapped.layout.row_starts() {
                 accumulator.push_str(&wrapped.text[seen..index]);
                 accumulator.push('\n');
                 seen = index;

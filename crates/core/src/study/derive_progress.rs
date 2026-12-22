@@ -10,7 +10,7 @@ use gs_json::{Json, Obj};
 use super::answers::{HINTED_WEIGHT, Tally, answer_ref, facts_by_message, facts_for_answer, is_overconfident};
 use super::calibration::calibration;
 use super::continue_study::{continue_study_for, ended_today_for, insert_stopping_place, plan_finished};
-use super::fact_progress::{file_coverage, from_lesson, next_up_file};
+use super::fact_progress::{file_coverage, from_lesson, next_up_file, sources_of};
 use super::homework::{latest_homework, problems_done};
 use super::memory::{mastery_status, recency_rate, topic_memory};
 use super::path_progress::{path_progress, with_graph_topics};
@@ -324,12 +324,13 @@ fn is_unfinished(lesson: &Json, tally: &Tally, input: &Json, deadlines: &HashMap
 	}
 }
 
-/// The deadlines, soonest first: the topics born in each one's files, how ready they are, and what
-/// to work on next. The "Ungrouped" bucket is never a recommendation. `path_to_graph` is the Graph
-/// topic of each path topic's name: finishing the path topic finishes it.
+/// The deadlines, soonest first: the topics each one's files teach, how ready they are, and what
+/// to work on next. `fileFacts` counts a fact that several of its files teach once. The "Ungrouped"
+/// bucket is never a recommendation. `path_to_graph` is the Graph topic of each path topic's name:
+/// finishing the path topic finishes it.
 fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLink], path_to_graph: &HashMap<&str, &str>) -> Vec<Json> {
 	let facts = input["facts"].items();
-	let born_in: HashMap<&str, Option<&str>> = facts.iter().map(|f| (f["id"].str_or_empty(), birth_session_of(f))).collect();
+	let taught_by: HashMap<&str, HashSet<&str>> = facts.iter().map(|f| (f["id"].str_or_empty(), sources_of(f))).collect();
 	let input_files = input["files"].items();
 	let source_of_file: HashMap<&str, &str> = input_files.iter().filter_map(|f| Some((f["id"].as_str()?, f["sourceId"].as_str()?))).collect();
 	let name_of_file: HashMap<&str, &Json> = input_files.iter().filter_map(|f| Some((f["id"].as_str()?, &f["name"]))).collect();
@@ -347,10 +348,8 @@ fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLin
 		.map(|d| {
 			let file_ids: Vec<&Json> = d["fileIds"].items().iter().collect();
 			let sources: HashSet<&str> = file_ids.iter().filter_map(|id| id.as_str().and_then(|id| source_of_file.get(id).copied())).filter(|s| !s.is_empty()).collect();
-			let covered: Vec<&(&Json, TopicView)> = grouped
-				.iter()
-				.filter(|(t, _)| t["members"].items().iter().any(|m| sources.contains(m.as_str().and_then(|id| born_in.get(id).copied().flatten()).unwrap_or(""))))
-				.collect();
+			let taught_here = |fact: &str| taught_by.get(fact).is_some_and(|by| !by.is_disjoint(&sources));
+			let covered: Vec<&(&Json, TopicView)> = grouped.iter().filter(|(t, _)| t["members"].items().iter().filter_map(Json::as_str).any(taught_here)).collect();
 			let views: Vec<&TopicView> = covered.iter().map(|(_, v)| v).collect();
 			let mut weakest = views.clone();
 			weakest.sort_by(|a, b| a.rate.unwrap_or(0.0).partial_cmp(&b.rate.unwrap_or(0.0)).unwrap_or(Ordering::Equal).then_with(|| locale::compare(&a.name, &b.name)));
@@ -384,6 +383,7 @@ fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLin
 					})
 					.collect::<Json>(),
 			);
+			o.insert("fileFacts", taught_by.keys().filter(|fact| taught_here(fact)).count());
 			o.insert("topicIds", covered.iter().map(|(t, _)| t["id"].clone()).collect::<Json>());
 			o.insert("counts", status_counts(views.iter().map(|v| &v.status)));
 			o.insert("workOnNext", work_on_next(&views, links));
@@ -651,6 +651,23 @@ mod tests {
 			assert_eq!((last["id"].clone(), last["rate"].clone(), last["status"].clone()), (json!("t_b"), json!(1.0), json!("shaky")), "{why}");
 			assert_eq!(deadline_study_topic_ids("2026-11-13", &deadline, &topics, &HashSet::new()), ["t_a", "t_b"], "{why}");
 		}
+	}
+
+	#[test]
+	fn a_deadline_covers_the_topics_its_files_only_repeat() {
+		let deadline = |files: Json, topics: Json| {
+			let progress = derive_progress(&json!({
+				"spaceId": "spc_a", "today": "2026-11-13", "chains": [], "topics": topics, "lessons": [],
+				"facts": [{ "id": "f_a", "name": "A", "statement": "A.", "provenance": [{ "chatId": "src_1", "messageId": "m1" }, { "chatId": "src_2", "messageId": "m1" }] }],
+				"files": [{ "id": "file_1", "name": "Slides.pdf", "kind": "study", "sourceId": "src_1" }, { "id": "file_2", "name": "Review.pdf", "kind": "study", "sourceId": "src_2" }],
+				"deadlines": [{ "id": "d1", "kind": "exam", "name": "Final", "date": "2026-11-14", "done": false, "fileIds": files }],
+			}));
+			(progress["deadlines"][0].clone(), progress["files"][1]["facts"].clone())
+		};
+		let (review, facts) = deadline(json!(["file_2"]), json!({ "topics": [{ "id": "t_a", "name": "A", "members": ["f_a"] }] }));
+		assert_eq!((review["topicIds"].clone(), review["canTakeMock"].clone(), facts), (json!(["t_a"]), json!(true), json!(1)), "the second file to teach the fact");
+		let (both, _) = deadline(json!(["file_1", "file_2"]), json!(null));
+		assert_eq!((both["topicIds"].clone(), both["fileFacts"].clone()), (json!([]), json!(1)), "one fact, though two of its files teach it");
 	}
 
 	#[test]

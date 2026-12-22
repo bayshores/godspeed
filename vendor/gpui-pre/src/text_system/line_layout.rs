@@ -1,3 +1,4 @@
+// Modified for godspeed: right-to-left text wraps and is clicked in its own order (NOTICE-MODIFICATIONS.md).
 use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
 use collections::{FxHashMap, FxHashSet};
 use itertools::Itertools;
@@ -13,7 +14,7 @@ use std::{
     },
 };
 
-use super::LineWrapper;
+use super::{LineWrapper, right_to_left::CaretRow};
 
 /// A laid out and styled line of text
 #[derive(Default, Debug)]
@@ -303,6 +304,10 @@ pub struct WrappedLineLayout {
 
     /// The width of the line, if it was wrapped
     pub wrap_width: Option<Pixels>,
+
+    /// Modified for godspeed: the rows of a line that holds right-to-left text,
+    /// and none for any other line.
+    pub(crate) right_to_left_rows: Vec<CaretRow>,
 }
 
 /// A boundary at which a line was wrapped
@@ -315,6 +320,47 @@ pub struct WrapBoundary {
 }
 
 impl WrappedLineLayout {
+    /// Modified for godspeed: wraps `text`, the rows of right-to-left text in
+    /// the order of the text rather than in the order its glyphs came.
+    fn new(
+        unwrapped_layout: Arc<LineLayout>,
+        text: &str,
+        wrap_width: Option<Pixels>,
+        max_lines: Option<usize>,
+        scratch: &mut WrapScratch,
+    ) -> Self {
+        let mut boundaries_of = |layout: &LineLayout| match wrap_width {
+            Some(width) => layout.compute_wrap_boundaries(text, width, max_lines, scratch),
+            None => SmallVec::new(),
+        };
+        if !unwrapped_layout.reads_right_to_left(text) {
+            return Self {
+                wrap_boundaries: boundaries_of(&unwrapped_layout),
+                unwrapped_layout,
+                wrap_width,
+                right_to_left_rows: Vec::new(),
+            };
+        }
+        let in_text_order = unwrapped_layout.in_text_order();
+        let row_starts: Vec<usize> = boundaries_of(&in_text_order)
+            .iter()
+            .map(|boundary| in_text_order.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
+            .collect();
+        let (unwrapped_layout, wrap_boundaries) = if row_starts.is_empty() {
+            (unwrapped_layout, SmallVec::new())
+        } else {
+            let (layout, boundaries) = unwrapped_layout.split_into_rows(text, &row_starts);
+            (Arc::new(layout), boundaries)
+        };
+        let right_to_left_rows = CaretRow::all(&unwrapped_layout, text, &row_starts);
+        Self {
+            unwrapped_layout,
+            wrap_boundaries,
+            wrap_width,
+            right_to_left_rows,
+        }
+    }
+
     /// The length of the underlying text, in utf8 bytes.
     pub fn len(&self) -> usize {
         self.unwrapped_layout.len
@@ -393,6 +439,19 @@ impl WrappedLineLayout {
     ) -> Result<usize, usize> {
         let wrapped_line_ix = (position.y / line_height) as usize;
 
+        // Modified for godspeed: right-to-left text knows its own places.
+        if !self.right_to_left_rows.is_empty() {
+            let Some(row) = self.right_to_left_rows.get(wrapped_line_ix) else {
+                return Err(0);
+            };
+            let index = row.index_for_x(position.x)?;
+            return Ok(if closest {
+                row.closest_index_for_x(position.x)
+            } else {
+                index
+            });
+        }
+
         let wrapped_line_start_index;
         let wrapped_line_start_x;
         if wrapped_line_ix > 0 {
@@ -445,6 +504,15 @@ impl WrappedLineLayout {
 
     /// Returns the pixel position for the given byte index.
     pub fn position_for_index(&self, index: usize, line_height: Pixels) -> Option<Point<Pixels>> {
+        // Modified for godspeed: right-to-left text knows its own places.
+        if !self.right_to_left_rows.is_empty() {
+            return self
+                .right_to_left_rows
+                .iter()
+                .enumerate()
+                .find(|(_, row)| index <= row.text.end)
+                .map(|(ix, row)| point(row.caret_x(index), ix as f32 * line_height));
+        }
         let mut line_start_ix = 0;
         let line_end_indices = self
             .wrap_boundaries
@@ -633,21 +701,14 @@ impl LineLayoutCache {
             drop(state);
             let text = SharedString::from(text);
             let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
-            let wrap_boundaries = if let Some(wrap_width) = wrap_width {
-                unwrapped_layout.compute_wrap_boundaries(
-                    text.as_ref(),
-                    wrap_width,
-                    max_lines,
-                    &mut self.wrap_scratch.borrow_mut(),
-                )
-            } else {
-                SmallVec::new()
-            };
-            let layout = Arc::new(WrappedLineLayout {
+            // Modified for godspeed: the rows of right-to-left text.
+            let layout = Arc::new(WrappedLineLayout::new(
                 unwrapped_layout,
-                wrap_boundaries,
+                text.as_ref(),
                 wrap_width,
-            });
+                max_lines,
+                &mut self.wrap_scratch.borrow_mut(),
+            ));
             let key = Arc::new(CacheKey {
                 text,
                 font_size,
@@ -707,6 +768,10 @@ impl LineLayoutCache {
             let mut layout = self
                 .platform_text_system
                 .layout_line(&text, font_size, runs);
+            // Modified for godspeed.
+            if !text.is_ascii() {
+                layout.start_at_the_left_edge();
+            }
 
             if let Some(force_width) = force_width {
                 apply_force_width_to_layout(&mut layout, force_width);
@@ -938,11 +1003,26 @@ mod tests {
         );
     }
 
+    /// Modified for godspeed: the rows follow the text, and the glyphs of each
+    /// row keep the order they stand in on the screen.
     #[test]
     fn test_wrap_right_to_left_text() {
-        for (text, indices, expected_boundaries) in [
-            ("אבג דהו", vec![11, 9, 7, 6, 4, 2, 0], vec![4]),
-            ("a אבג b", vec![0, 1, 6, 4, 2, 8, 9], vec![2, 6]),
+        for (text, indices, expected_rows) in [
+            (
+                "אבג דהו",
+                vec![11, 9, 7, 6, 4, 2, 0],
+                vec![vec![6, 4, 2, 0], vec![11, 9, 7]],
+            ),
+            (
+                "אבג דהו זחט",
+                vec![18, 16, 14, 13, 11, 9, 7, 6, 4, 2, 0],
+                vec![vec![6, 4, 2, 0], vec![13, 11, 9, 7], vec![18, 16, 14]],
+            ),
+            (
+                "a אבג b",
+                vec![0, 1, 6, 4, 2, 8, 9],
+                vec![vec![0, 1], vec![6, 4, 2, 8], vec![9]],
+            ),
         ] {
             let mut layout = make_layout(
                 indices
@@ -953,18 +1033,116 @@ mod tests {
             );
             layout.width = px(indices.len() as f32 * 10.);
             layout.len = text.len();
+            let wrapped = wrap(layout, text, 40.);
+            let glyphs = &wrapped.runs()[0].glyphs;
+            let mut starts: Vec<usize> = vec![0];
+            starts.extend(
+                wrapped
+                    .wrap_boundaries
+                    .iter()
+                    .map(|boundary| boundary.glyph_ix),
+            );
+            starts.push(glyphs.len());
+            let rows: Vec<Vec<usize>> = starts
+                .windows(2)
+                .map(|row| {
+                    glyphs[row[0]..row[1]]
+                        .iter()
+                        .map(|glyph| glyph.index)
+                        .collect()
+                })
+                .collect();
+            assert_eq!(rows, expected_rows, "{text:?}");
+        }
+    }
+
+    fn wrap(layout: LineLayout, text: &str, width: f32) -> WrappedLineLayout {
+        WrappedLineLayout::new(
+            Arc::new(layout),
+            text,
+            Some(px(width)),
+            None,
+            &mut WrapScratch::default(),
+        )
+    }
+
+    /// Modified for godspeed: each row starts at its left edge, a click and the
+    /// caret agree on the right-to-left text of a row, and the space a row ends
+    /// with takes no room.
+    #[test]
+    fn test_places_in_wrapped_right_to_left_text() {
+        let text = "אבג דהו";
+        let mut layout = make_layout(
+            [11, 9, 7, 6, 4, 2, 0]
+                .into_iter()
+                .enumerate()
+                .map(|(position, index)| glyph_at(position as f32 * 10., index))
+                .collect(),
+        );
+        layout.width = px(70.);
+        layout.len = text.len();
+        let wrapped = wrap(layout, text, 40.);
+        assert_eq!(wrapped.row_starts().as_slice(), &[7]);
+        assert_eq!(
+            glyph_x_positions(&wrapped.unwrapped_layout),
+            vec![0., 0., 10., 20., 30., 40., 50.]
+        );
+
+        let line_height = px(20.);
+        for (index, x, y) in [
+            (0, 30., 0.),
+            (2, 20., 0.),
+            (6, 0., 0.),
+            (9, 20., 20.),
+            (11, 10., 20.),
+            (13, 0., 20.),
+        ] {
+            let place = point(px(x), px(y));
             assert_eq!(
-                layout.compute_wrap_boundaries(text, px(40.), None, &mut WrapScratch::default()),
-                expected_boundaries
-                    .into_iter()
-                    .map(|glyph_ix| WrapBoundary {
-                        run_ix: 0,
-                        glyph_ix
-                    })
-                    .collect::<SmallVec<[WrapBoundary; 1]>>(),
-                "{text:?}",
+                wrapped.position_for_index(index, line_height),
+                Some(place),
+                "the place of {index}"
             );
         }
+        for (x, y, on, closest) in [
+            (28., 5., Ok(0), Ok(0)),
+            (22., 5., Ok(0), Ok(2)),
+            (28., 25., Ok(7), Ok(7)),
+            (2., 25., Ok(11), Ok(13)),
+            (45., 25., Err(7), Err(7)),
+            (-5., 25., Err(13), Err(13)),
+        ] {
+            let position = point(px(x), px(y));
+            assert_eq!(wrapped.index_for_position(position, line_height), on);
+            assert_eq!(
+                wrapped.closest_index_for_position(position, line_height),
+                closest
+            );
+        }
+    }
+
+    /// Modified for godspeed: text that runs left to right is wrapped with the
+    /// glyphs the platform gave.
+    #[test]
+    fn test_left_to_right_text_is_no_right_to_left_line() {
+        let mut layout = make_layout((0..7).map(|ix| glyph_at(ix as f32 * 10., ix)).collect());
+        layout.width = px(70.);
+        layout.len = 7;
+        let layout = Arc::new(layout);
+        let wrapped = WrappedLineLayout::new(
+            layout.clone(),
+            "abc def",
+            Some(px(40.)),
+            None,
+            &mut WrapScratch::default(),
+        );
+        assert!(Arc::ptr_eq(&wrapped.unwrapped_layout, &layout));
+        assert!(wrapped.right_to_left_rows.is_empty());
+        assert_eq!(wrapped.row_starts().as_slice(), &[4]);
+        assert_eq!(
+            wrapped.position_for_index(5, px(20.)),
+            Some(point(px(10.), px(20.)))
+        );
     }
 
     #[test]

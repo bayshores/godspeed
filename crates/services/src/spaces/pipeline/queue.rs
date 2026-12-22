@@ -181,6 +181,7 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 	let fp = fingerprint_file(abs).await?;
 	let sig = Some(Json::from(sig));
 	let fp_json = Some(Json::from(fp.as_str()));
+	drop_replaced_recording(app, space_id, file, &fp).await;
 
 	if FileKind::of(file) == Some(FileKind::Info) {
 		return process_info_file(app, space_id, file, abs, &fp, fp_json, sig).await;
@@ -255,6 +256,25 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 	}
 
 	import_study_facts(app, space_id, file, &fp_json, text, &local_pages, &estimated_tokens).await
+}
+
+/// Drops the transcript and the search entry of the recording that `file` held before these
+/// contents: neither says which recording it was made from, so both would be read as this one's.
+/// A recording whose text is saved for these contents keeps them and is never transcribed again, and
+/// one with no fingerprint noted, such as after a change of kind, may hold the same recording still.
+/// The file waits to be read from here on, so a quit before it was leaves it to the next start.
+async fn drop_replaced_recording(app: &Arc<App>, space_id: &str, file: &Json, fp: &str) {
+	let (name, file_id) = (file["name"].str_or_empty(), file["id"].str_or_empty());
+	let read_from = file["contentFp"].str_or_empty();
+	if !is_recording_file(name) || read_from.is_empty() || read_from == fp || read_cached_text(app, space_id, file_id, name, fp).is_some() {
+		return;
+	}
+	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into()))]);
+	drop_file_texts(app, space_id, file_id);
+	// Waited for, so it never takes out the entry this read makes.
+	if let Err(err) = app.search.drop_space_file(space_id, file_id).await {
+		eprintln!("[spaces] could not drop the replaced recording {file_id} from search: {err}");
+	}
 }
 
 async fn process_info_file(
@@ -472,6 +492,7 @@ mod tests {
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::spaces::files::retry_file;
 	use crate::spaces::folder::{ScanFor, scan_linked_folder};
+	use crate::spaces::space_card::readable_path;
 	use crate::spaces::{add_copied_file, add_file_from_path, set_file_kind, write_agent_file};
 
 	#[test]
@@ -530,6 +551,37 @@ mod tests {
 		write_agent_file(&app, &space_id, "Lecture 1.mp3", b"sound", FileKind::Info).unwrap();
 		let recording = settled_file(&app, &space_id, "Lecture 1.mp3").await;
 		assert_eq!((&recording["status"], recording.get("error")), (&json!("ready"), None));
+	}
+
+	#[tokio::test]
+	async fn a_transcript_stays_with_its_recording_and_goes_when_another_replaces_it() {
+		let root = scratch_dir("replaced-recording");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let added = add_copied_file(&app, &space_id, "Lecture 1.mp3", b"sound").unwrap();
+		let id = added["id"].as_str().unwrap();
+		let path = transcript_path_of(&app, &space_id, id).unwrap();
+		// Transcribed before the queue first runs, so nothing is transcribed here.
+		fsx::write_text_atomic(&path, "Cells divide.\n").unwrap();
+		write_cached_text(&app, &space_id, id, "Lecture 1.mp3", &gs_base::hash::sha256_hex(b"sound")[..16], "Cells divide.");
+		let transcript = |file: &Json| readable_path(&app, &app.stores.spaces.get_space(&space_id).unwrap(), file);
+		let as_study = settled_file(&app, &space_id, "Lecture 1.mp3").await;
+		assert_eq!((&as_study["status"], transcript(&as_study).is_some()), (&json!("waiting-approval"), true), "{as_study:?}");
+		// godspeed 0.5.8 and older saved the transcript alone.
+		drop_file_texts(&app, &space_id, id);
+		fsx::write_text_atomic(&path, "Cells divide.\n").unwrap();
+		set_file_kind(&app, &space_id, id, FileKind::Info).unwrap();
+		let as_info = settled_file(&app, &space_id, "Lecture 1.mp3").await;
+		assert_eq!((&as_info["status"], transcript(&as_info).is_some()), (&json!("ready"), true), "a new kind keeps the transcript: {as_info:?}");
+
+		let sound = space_file_path(&app, &app.stores.spaces.get_space(&space_id).unwrap(), &as_info).unwrap();
+		fsx::write_atomic(Path::new(&sound), b"another sound", None).unwrap();
+		drop_replaced_recording(&app, &space_id, &as_info, "the new fingerprint").await;
+		let waiting = file_in(&app.stores.spaces.get_space(&space_id).unwrap(), id).unwrap()["status"].clone();
+		assert_eq!((waiting, path.exists()), (json!("pending"), false), "a quit now would leave it as read");
+		enqueue_file(&app, &space_id, id);
+		let replaced = settled_file(&app, &space_id, "Lecture 1.mp3").await;
+		assert_eq!((&replaced["status"], transcript(&replaced)), (&json!("ready"), None), "the first recording's words are not this one's");
 	}
 
 	#[tokio::test]

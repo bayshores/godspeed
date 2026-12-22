@@ -20226,41 +20226,41 @@
 						"fileId": "f_93220e2309e7",
 						"name": "2026-09-28 Sohotitozitu (rilagipih lecture).pdf",
 						"displayName": "2026-09-28 Sohotitozitu (rilagipih lecture)",
-						"facts": 8,
-						"inLessons": 2,
-						"share": 0.25
-					},
-					{
-						"fileId": "f_c4191cff0a67",
-						"name": "2026-09-30 Wavicanobume (rilagipih lecture).pdf",
-						"displayName": "2026-09-30 Wavicanobume (rilagipih lecture)",
-						"facts": 5,
-						"inLessons": 1,
-						"share": 0.2
-					},
-					{
-						"fileId": "f_cb692814a4a9",
-						"name": "2026-10-02 Buvufopaz-Wezujewab (rilagipih lecture).pdf",
-						"displayName": "2026-10-02 Buvufopaz-Wezujewab (rilagipih lecture)",
 						"facts": 10,
 						"inLessons": 4,
 						"share": 0.4
 					},
 					{
+						"fileId": "f_c4191cff0a67",
+						"name": "2026-09-30 Wavicanobume (rilagipih lecture).pdf",
+						"displayName": "2026-09-30 Wavicanobume (rilagipih lecture)",
+						"facts": 15,
+						"inLessons": 5,
+						"share": 0.3333333333333333
+					},
+					{
+						"fileId": "f_cb692814a4a9",
+						"name": "2026-10-02 Buvufopaz-Wezujewab (rilagipih lecture).pdf",
+						"displayName": "2026-10-02 Buvufopaz-Wezujewab (rilagipih lecture)",
+						"facts": 11,
+						"inLessons": 4,
+						"share": 0.36363636363636365
+					},
+					{
 						"fileId": "f_2d91a60e711a",
 						"name": "2026-10-05 Kakogiserujuw Hehubopobe (rilagipih lecture).pdf",
 						"displayName": "2026-10-05 Kakogiserujuw Hehubopobe (rilagipih lecture)",
-						"facts": 6,
-						"inLessons": 0,
-						"share": 0
+						"facts": 17,
+						"inLessons": 6,
+						"share": 0.35294117647058826
 					},
 					{
 						"fileId": "f_8508ead122ef",
 						"name": "2026-10-07 Fulak goz Jeka (rilagipih lecture).pdf",
 						"displayName": "2026-10-07 Fulak goz Jeka (rilagipih lecture)",
-						"facts": 5,
-						"inLessons": 4,
-						"share": 0.8
+						"facts": 8,
+						"inLessons": 5,
+						"share": 0.625
 					},
 					{
 						"fileId": "f_80bcde9f477d",
@@ -20274,17 +20274,17 @@
 						"fileId": "f_cd844a5bffe6",
 						"name": "2026-10-12 Fuvawagupol Vohewigalen (rilagipih lecture).pdf",
 						"displayName": "2026-10-12 Fuvawagupol Vohewigalen (rilagipih lecture)",
-						"facts": 4,
-						"inLessons": 0,
-						"share": 0
+						"facts": 10,
+						"inLessons": 3,
+						"share": 0.3
 					},
 					{
 						"fileId": "f_7ec451cd4b5d",
 						"name": "2026-10-14 Safoca Tobuhimuw (rilagipih lecture).pdf",
 						"displayName": "2026-10-14 Safoca Tobuhimuw (rilagipih lecture)",
-						"facts": 6,
-						"inLessons": 3,
-						"share": 0.5
+						"facts": 11,
+						"inLessons": 4,
+						"share": 0.36363636363636365
 					},
 					{
 						"fileId": "f_3cad3ba85c67",
@@ -20306,193 +20306,193 @@
 						"fileId": "f_507674c95c14",
 						"name": "Feto 2 Jopojoh Fejudemofo_rilagipih.pdf",
 						"displayName": "Feto 2 Jopojoh Fejudemofo_rilagipih",
-						"facts": 0,
+						"facts": 2,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_e2b9da08da59",
 						"name": "2026-10-14 Feto 3 Fejudemofo (worupaw fejudemofo).pdf",
 						"displayName": "2026-10-14 Feto 3 Fejudemofo (worupaw fejudemofo)",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 4,
+						"inLessons": 1,
+						"share": 0.25
 					},
 					{
 						"fileId": "f_4ffed73e49cd",
 						"name": "06_Jidojide.pdf",
 						"displayName": "06_Jidojide",
-						"facts": 48,
-						"inLessons": 1,
-						"share": 0.020833333333333332
+						"facts": 75,
+						"inLessons": 12,
+						"share": 0.16
 					},
 					{
 						"fileId": "f_e6b868fe8f13",
 						"name": "07_Wuhikuse_Vohewigalen.pdf",
 						"displayName": "07_Wuhikuse_Vohewigalen",
-						"facts": 42,
-						"inLessons": 0,
-						"share": 0
+						"facts": 69,
+						"inLessons": 13,
+						"share": 0.18840579710144928
 					},
 					{
 						"fileId": "f_3f62be491b14",
 						"name": "Lecture01_2026-09-25-copy.srt",
 						"displayName": "Lecture01_2026-09-25-copy",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 7,
+						"inLessons": 5,
+						"share": 0.7142857142857143
 					},
 					{
 						"fileId": "f_772639a06e8b",
 						"name": "Lecture02_2026-09-28-copy.srt",
 						"displayName": "Lecture02_2026-09-28-copy",
-						"facts": 3,
-						"inLessons": 1,
-						"share": 0.3333333333333333
+						"facts": 13,
+						"inLessons": 6,
+						"share": 0.46153846153846156
 					},
 					{
 						"fileId": "f_c6577c8e3922",
 						"name": "Lecture03_2026-09-30-copy.srt",
 						"displayName": "Lecture03_2026-09-30-copy",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 10,
+						"inLessons": 2,
+						"share": 0.2
 					},
 					{
 						"fileId": "f_d9f9ff0ae0a9",
 						"name": "Lecture04_2026-10-02-copy.srt",
 						"displayName": "Lecture04_2026-10-02-copy",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 11,
+						"inLessons": 5,
+						"share": 0.45454545454545453
 					},
 					{
 						"fileId": "f_908422c71289",
 						"name": "Lecture05_2026-10-05-copy.srt",
 						"displayName": "Lecture05_2026-10-05-copy",
-						"facts": 4,
-						"inLessons": 0,
-						"share": 0
+						"facts": 19,
+						"inLessons": 5,
+						"share": 0.2631578947368421
 					},
 					{
 						"fileId": "f_36dabbdef6e9",
 						"name": "Lecture06_2026-10-07-copy.srt",
 						"displayName": "Lecture06_2026-10-07-copy",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 18,
+						"inLessons": 6,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_66dfb4c345bf",
 						"name": "Lecture07_2026-10-09-copy.srt",
 						"displayName": "Lecture07_2026-10-09-copy",
-						"facts": 5,
-						"inLessons": 0,
-						"share": 0
+						"facts": 16,
+						"inLessons": 5,
+						"share": 0.3125
 					},
 					{
 						"fileId": "f_fa703f26bf74",
 						"name": "Lecture08_2026-10-12-copy.srt",
 						"displayName": "Lecture08_2026-10-12-copy",
-						"facts": 7,
-						"inLessons": 0,
-						"share": 0
+						"facts": 16,
+						"inLessons": 1,
+						"share": 0.0625
 					},
 					{
 						"fileId": "f_70ca936aa392",
 						"name": "Lecture09_2026-10-14-copy.srt",
 						"displayName": "Lecture09_2026-10-14-copy",
-						"facts": 8,
-						"inLessons": 1,
-						"share": 0.125
+						"facts": 16,
+						"inLessons": 5,
+						"share": 0.3125
 					},
 					{
 						"fileId": "f_ddd4ac8c94a9",
 						"name": "Lecture10_2026-10-16-copy.srt",
 						"displayName": "Lecture10_2026-10-16-copy",
-						"facts": 3,
-						"inLessons": 0,
-						"share": 0
+						"facts": 15,
+						"inLessons": 7,
+						"share": 0.4666666666666667
 					},
 					{
 						"fileId": "f_4ce9854790a3",
 						"name": "2026-10-16 Susaluvi Bevad (rilagipih lecture).pdf",
 						"displayName": "2026-10-16 Susaluvi Bevad (rilagipih lecture)",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 14,
+						"inLessons": 7,
+						"share": 0.5
 					},
 					{
 						"fileId": "f_73f279dd5b3d",
 						"name": "2026-10-19 Hegopejed ho Galewebatef (rilagipih lecture).pdf",
 						"displayName": "2026-10-19 Hegopejed ho Galewebatef (rilagipih lecture)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 8,
+						"inLessons": 3,
+						"share": 0.375
 					},
 					{
 						"fileId": "f_390cee9a6cda",
 						"name": "2026-10-21 Vobodih (rilagipih lecture).pdf",
 						"displayName": "2026-10-21 Vobodih (rilagipih lecture)",
-						"facts": 7,
-						"inLessons": 2,
-						"share": 0.2857142857142857
+						"facts": 8,
+						"inLessons": 3,
+						"share": 0.375
 					},
 					{
 						"fileId": "f_ca0d90f3b470",
 						"name": "2026-10-23 Macohibuz (rilagipih lecture).pdf",
 						"displayName": "2026-10-23 Macohibuz (rilagipih lecture)",
-						"facts": 6,
-						"inLessons": 3,
-						"share": 0.5
+						"facts": 11,
+						"inLessons": 5,
+						"share": 0.45454545454545453
 					},
 					{
 						"fileId": "f_ecf0b30d702d",
 						"name": "2026-10-26 Hehap Gupomiwo goz Dosu Tumoteca (rilagipih lecture).pdf",
 						"displayName": "2026-10-26 Hehap Gupomiwo goz Dosu Tumoteca (rilagipih lecture)",
-						"facts": 11,
-						"inLessons": 2,
-						"share": 0.18181818181818182
+						"facts": 16,
+						"inLessons": 4,
+						"share": 0.25
 					},
 					{
 						"fileId": "f_a17c3e6b5e70",
 						"name": "2026-10-28 Jibokolel Tumoteca (rilagipih lecture).pdf",
 						"displayName": "2026-10-28 Jibokolel Tumoteca (rilagipih lecture)",
-						"facts": 6,
-						"inLessons": 0,
-						"share": 0
+						"facts": 11,
+						"inLessons": 1,
+						"share": 0.09090909090909091
 					},
 					{
 						"fileId": "f_03799a4da7d9",
 						"name": "2026-10-07 Feto 2 Fejudemofo (jopojoh fejudemofo rilagipih).pdf",
 						"displayName": "2026-10-07 Feto 2 Fejudemofo (jopojoh fejudemofo rilagipih)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 5,
+						"inLessons": 2,
+						"share": 0.4
 					},
 					{
 						"fileId": "f_d5e1a1dd6856",
 						"name": "2026-10-14 Feto 3 Fejudemofo (jopojoh fejudemofo rilagipih).pdf",
 						"displayName": "2026-10-14 Feto 3 Fejudemofo (jopojoh fejudemofo rilagipih)",
-						"facts": 2,
-						"inLessons": 1,
+						"facts": 10,
+						"inLessons": 5,
 						"share": 0.5
 					},
 					{
 						"fileId": "f_33d7640fd80a",
 						"name": "2026-10-21 Feto 4 Fejudemofo (worupaw fejudemofo).pdf",
 						"displayName": "2026-10-21 Feto 4 Fejudemofo (worupaw fejudemofo)",
-						"facts": 3,
-						"inLessons": 0,
-						"share": 0
+						"facts": 5,
+						"inLessons": 2,
+						"share": 0.4
 					},
 					{
 						"fileId": "f_85ff4f001959",
 						"name": "2026-10-21 Feto 4 Fejudemofo (jopojoh fejudemofo rilagipih).pdf",
 						"displayName": "2026-10-21 Feto 4 Fejudemofo (jopojoh fejudemofo rilagipih)",
-						"facts": 5,
-						"inLessons": 0,
-						"share": 0
+						"facts": 13,
+						"inLessons": 7,
+						"share": 0.5384615384615384
 					},
 					{
 						"fileId": "f_7c94cdb59a5c",
@@ -20514,129 +20514,129 @@
 						"fileId": "f_3d8538a8b766",
 						"name": "2026-09-25 Intro and Counting (lecture slides).pdf",
 						"displayName": "2026-09-25 Intro and Counting (lecture slides)",
-						"facts": 1,
-						"inLessons": 1,
-						"share": 1
+						"facts": 8,
+						"inLessons": 5,
+						"share": 0.625
 					},
 					{
 						"fileId": "f_85892b34f42c",
 						"name": "2026-09-28 Sohotitozitu (lecture bacuwu).pdf",
 						"displayName": "2026-09-28 Sohotitozitu (lecture bacuwu)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 11,
+						"inLessons": 3,
+						"share": 0.2727272727272727
 					},
 					{
 						"fileId": "f_1e5137873836",
 						"name": "2026-09-30 Wavicanobume (lecture bacuwu).pdf",
 						"displayName": "2026-09-30 Wavicanobume (lecture bacuwu)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 9,
+						"inLessons": 3,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_1bfda92431da",
 						"name": "2026-10-02 Buvufopaz-Wezujewab (lecture bacuwu).pdf",
 						"displayName": "2026-10-02 Buvufopaz-Wezujewab (lecture bacuwu)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 10,
+						"inLessons": 4,
+						"share": 0.4
 					},
 					{
 						"fileId": "f_4602d1e0ec4f",
 						"name": "2026-10-05 Kakogiserujuw Hehubopobe (lecture bacuwu).pdf",
 						"displayName": "2026-10-05 Kakogiserujuw Hehubopobe (lecture bacuwu)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 9,
+						"inLessons": 1,
+						"share": 0.1111111111111111
 					},
 					{
 						"fileId": "f_52efe936ad33",
 						"name": "2026-10-07 Fulak goz Jeka (lecture bacuwu).pdf",
 						"displayName": "2026-10-07 Fulak goz Jeka (lecture bacuwu)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 12,
+						"inLessons": 5,
+						"share": 0.4166666666666667
 					},
 					{
 						"fileId": "f_25d691320cd2",
 						"name": "2026-10-09 Vohewigalen (lecture bacuwu).pdf",
 						"displayName": "2026-10-09 Vohewigalen (lecture bacuwu)",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 14,
+						"inLessons": 4,
+						"share": 0.2857142857142857
 					},
 					{
 						"fileId": "f_518ca3dc3120",
 						"name": "2026-10-12 Fuvawagupol Vohewigalen (lecture bacuwu).pdf",
 						"displayName": "2026-10-12 Fuvawagupol Vohewigalen (lecture bacuwu)",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 11,
+						"inLessons": 1,
+						"share": 0.09090909090909091
 					},
 					{
 						"fileId": "f_bfc44b02b704",
 						"name": "2026-10-14 Safoca Tobuhimuw (lecture bacuwu).pdf",
 						"displayName": "2026-10-14 Safoca Tobuhimuw (lecture bacuwu)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 16,
+						"inLessons": 8,
+						"share": 0.5
 					},
 					{
 						"fileId": "f_0aa38b571a44",
 						"name": "2026-10-19 Hegopejed ho Galewebatef (lecture bacuwu).pdf",
 						"displayName": "2026-10-19 Hegopejed ho Galewebatef (lecture bacuwu)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 8,
+						"inLessons": 3,
+						"share": 0.375
 					},
 					{
 						"fileId": "f_3aacd7769c6e",
 						"name": "2026-10-21 Vobodih (lecture bacuwu).pdf",
 						"displayName": "2026-10-21 Vobodih (lecture bacuwu)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 8,
+						"inLessons": 3,
+						"share": 0.375
 					},
 					{
 						"fileId": "f_a7696f1f86f7",
 						"name": "2026-10-23 Macohibuz (lecture bacuwu).pdf",
 						"displayName": "2026-10-23 Macohibuz (lecture bacuwu)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 9,
+						"inLessons": 5,
+						"share": 0.5555555555555556
 					},
 					{
 						"fileId": "f_e70c277542db",
 						"name": "2026-10-26 Hehap Gupomiwo goz Dosu Tumoteca (lecture bacuwu).pdf",
 						"displayName": "2026-10-26 Hehap Gupomiwo goz Dosu Tumoteca (lecture bacuwu)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 13,
+						"inLessons": 2,
+						"share": 0.15384615384615385
 					},
 					{
 						"fileId": "f_ada4b653edcc",
 						"name": "2026-10-28 Jibokolel Tumoteca (lecture bacuwu).pdf",
 						"displayName": "2026-10-28 Jibokolel Tumoteca (lecture bacuwu)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 11,
+						"inLessons": 1,
+						"share": 0.09090909090909091
 					},
 					{
 						"fileId": "f_cca6fe3dc1a0",
 						"name": "2026-10-30 Guko Tedozapiba (lecture bacuwu).pdf",
 						"displayName": "2026-10-30 Guko Tedozapiba (lecture bacuwu)",
-						"facts": 6,
-						"inLessons": 0,
-						"share": 0
+						"facts": 15,
+						"inLessons": 2,
+						"share": 0.13333333333333333
 					},
 					{
 						"fileId": "f_ebb553add33b",
 						"name": "Moracuw_Suzinok.pdf",
 						"displayName": "Moracuw_Suzinok",
-						"facts": 6,
-						"inLessons": 0,
-						"share": 0
+						"facts": 21,
+						"inLessons": 7,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_68ecc8fc3fd5",
@@ -20650,9 +20650,9 @@
 						"fileId": "f_1b96c2d93fb1",
 						"name": "Moracuw_Kefabuset.pdf",
 						"displayName": "Moracuw_Kefabuset",
-						"facts": 5,
-						"inLessons": 3,
-						"share": 0.6
+						"facts": 26,
+						"inLessons": 12,
+						"share": 0.46153846153846156
 					},
 					{
 						"fileId": "f_12922176b334",
@@ -20666,33 +20666,33 @@
 						"fileId": "f_8f7c15420ccb",
 						"name": "NUFUHIL - MUS 21 Podu 1 (S1) lofu zonivemac 2026-10-26.pdf",
 						"displayName": "NUFUHIL - MUS 21 Podu 1 (S1) lofu zonivemac 2026-10-26",
-						"facts": 4,
-						"inLessons": 0,
-						"share": 0
+						"facts": 8,
+						"inLessons": 1,
+						"share": 0.125
 					},
 					{
 						"fileId": "f_7eb283b03751",
 						"name": "2026-11-04 Moracuw (reratenu suzinok).pdf",
 						"displayName": "2026-11-04 Moracuw (reratenu suzinok)",
-						"facts": 7,
-						"inLessons": 4,
-						"share": 0.5714285714285714
+						"facts": 15,
+						"inLessons": 7,
+						"share": 0.4666666666666667
 					},
 					{
 						"fileId": "f_0fa227ae6541",
 						"name": "2026-11-04 Midterm (practice exam).pdf",
 						"displayName": "2026-11-04 Midterm (practice exam)",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 11,
+						"inLessons": 4,
+						"share": 0.36363636363636365
 					},
 					{
 						"fileId": "f_a99f08fe2d77",
 						"name": "2026-11-04 Moracuw (reratenu kefabuset).pdf",
 						"displayName": "2026-11-04 Moracuw (reratenu kefabuset)",
-						"facts": 5,
-						"inLessons": 2,
-						"share": 0.4
+						"facts": 28,
+						"inLessons": 16,
+						"share": 0.5714285714285714
 					},
 					{
 						"fileId": "f_f3f2d7023275",
@@ -20706,23 +20706,23 @@
 						"fileId": "f_3f255b77bff9",
 						"name": "2026-10-30 Guko Tedozapiba (rilagipih lecture).pdf",
 						"displayName": "2026-10-30 Guko Tedozapiba (rilagipih lecture)",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 14,
+						"inLessons": 1,
+						"share": 0.07142857142857142
 					},
 					{
 						"fileId": "f_4907ef6eda0d",
 						"name": "2026-11-04 Feto 6 Fejudemofo (worupaw fejudemofo).pdf",
 						"displayName": "2026-11-04 Feto 6 Fejudemofo (worupaw fejudemofo)",
-						"facts": 0,
+						"facts": 6,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_627d83f4e0ff",
 						"name": "2026-11-02 Gamezufiz Vacejanije (lecture bacuwu).pdf",
 						"displayName": "2026-11-02 Gamezufiz Vacejanije (lecture bacuwu)",
-						"facts": 5,
+						"facts": 11,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -20730,7 +20730,7 @@
 						"fileId": "f_24c976f0d3a5",
 						"name": "2026-11-06 Tofice goz Sapezot (rilagipih lecture).pdf",
 						"displayName": "2026-11-06 Tofice goz Sapezot (rilagipih lecture)",
-						"facts": 11,
+						"facts": 16,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -20738,7 +20738,7 @@
 						"fileId": "f_a88b03a3c34f",
 						"name": "2026-11-06 Tofice goz Sapezot (lecture bacuwu).pdf",
 						"displayName": "2026-11-06 Tofice goz Sapezot (lecture bacuwu)",
-						"facts": 1,
+						"facts": 15,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -20746,9 +20746,9 @@
 						"fileId": "f_0b6f957e696d",
 						"name": "2026-11-02 Gamezufiz Vacejanije (rilagipih lecture).pdf",
 						"displayName": "2026-11-02 Gamezufiz Vacejanije (rilagipih lecture)",
-						"facts": 0,
+						"facts": 14,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_10ce65b972d3",
@@ -20906,127 +20906,127 @@
 						"fileId": "f_45ee14953f41",
 						"name": "MUS 21 Lecture 01 (2026-09-25) transcript.pdf",
 						"displayName": "MUS 21 Lecture 01 (2026-09-25) transcript",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 6,
+						"inLessons": 2,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_7375970c4cdb",
 						"name": "MUS 21 Lecture 02 (2026-09-28) transcript.pdf",
 						"displayName": "MUS 21 Lecture 02 (2026-09-28) transcript",
-						"facts": 3,
-						"inLessons": 0,
-						"share": 0
+						"facts": 11,
+						"inLessons": 5,
+						"share": 0.45454545454545453
 					},
 					{
 						"fileId": "f_303563f32f16",
 						"name": "MUS 21 Lecture 03 (2026-09-30) transcript.pdf",
 						"displayName": "MUS 21 Lecture 03 (2026-09-30) transcript",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 10,
+						"inLessons": 2,
+						"share": 0.2
 					},
 					{
 						"fileId": "f_57e8f4b54ff8",
 						"name": "MUS 21 Lecture 04 (2026-10-02) transcript.pdf",
 						"displayName": "MUS 21 Lecture 04 (2026-10-02) transcript",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 12,
+						"inLessons": 7,
+						"share": 0.5833333333333334
 					},
 					{
 						"fileId": "f_27b277778f64",
 						"name": "MUS 21 Lecture 05 (2026-10-05) transcript.pdf",
 						"displayName": "MUS 21 Lecture 05 (2026-10-05) transcript",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 13,
+						"inLessons": 5,
+						"share": 0.38461538461538464
 					},
 					{
 						"fileId": "f_d8ddb1949b9b",
 						"name": "MUS 21 Lecture 06 (2026-10-07) transcript.pdf",
 						"displayName": "MUS 21 Lecture 06 (2026-10-07) transcript",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 15,
+						"inLessons": 5,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_8f0533190981",
 						"name": "MUS 21 Lecture 07 (2026-10-09) transcript.pdf",
 						"displayName": "MUS 21 Lecture 07 (2026-10-09) transcript",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 22,
+						"inLessons": 8,
+						"share": 0.36363636363636365
 					},
 					{
 						"fileId": "f_6f45b9756c60",
 						"name": "MUS 21 Lecture 08 (2026-10-12) transcript.pdf",
 						"displayName": "MUS 21 Lecture 08 (2026-10-12) transcript",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 15,
+						"inLessons": 2,
+						"share": 0.13333333333333333
 					},
 					{
 						"fileId": "f_af6882128e08",
 						"name": "MUS 21 Lecture 09 (2026-10-14) transcript.pdf",
 						"displayName": "MUS 21 Lecture 09 (2026-10-14) transcript",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 14,
+						"inLessons": 6,
+						"share": 0.42857142857142855
 					},
 					{
 						"fileId": "f_8bec672e9870",
 						"name": "MUS 21 Lecture 10 (2026-10-16) transcript.pdf",
 						"displayName": "MUS 21 Lecture 10 (2026-10-16) transcript",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 13,
+						"inLessons": 7,
+						"share": 0.5384615384615384
 					},
 					{
 						"fileId": "f_6864ebe13bb9",
 						"name": "MUS 21 Lecture 11 (2026-10-19) transcript.pdf",
 						"displayName": "MUS 21 Lecture 11 (2026-10-19) transcript",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 9,
+						"inLessons": 3,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_095b752007d8",
 						"name": "MUS 21 Lecture 12 (2026-10-21) transcript.pdf",
 						"displayName": "MUS 21 Lecture 12 (2026-10-21) transcript",
-						"facts": 4,
-						"inLessons": 0,
-						"share": 0
+						"facts": 14,
+						"inLessons": 5,
+						"share": 0.35714285714285715
 					},
 					{
 						"fileId": "f_01924f089249",
 						"name": "MUS 21 Lecture 13 (2026-10-23) transcript.pdf",
 						"displayName": "MUS 21 Lecture 13 (2026-10-23) transcript",
-						"facts": 4,
-						"inLessons": 0,
-						"share": 0
+						"facts": 17,
+						"inLessons": 5,
+						"share": 0.29411764705882354
 					},
 					{
 						"fileId": "f_d38baeb35526",
 						"name": "MUS 21 Lecture 14 (2026-10-26) transcript.pdf",
 						"displayName": "MUS 21 Lecture 14 (2026-10-26) transcript",
-						"facts": 4,
-						"inLessons": 0,
-						"share": 0
+						"facts": 13,
+						"inLessons": 2,
+						"share": 0.15384615384615385
 					},
 					{
 						"fileId": "f_572cac327ed4",
 						"name": "MUS 21 Lecture 15 (2026-10-28) transcript.pdf",
 						"displayName": "MUS 21 Lecture 15 (2026-10-28) transcript",
-						"facts": 4,
-						"inLessons": 0,
-						"share": 0
+						"facts": 14,
+						"inLessons": 2,
+						"share": 0.14285714285714285
 					},
 					{
 						"fileId": "f_8d0aa7021061",
 						"name": "MUS 21 Lecture 16 (2026-10-30) transcript.pdf",
 						"displayName": "MUS 21 Lecture 16 (2026-10-30) transcript",
-						"facts": 5,
+						"facts": 18,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -21034,7 +21034,7 @@
 						"fileId": "f_8f3d418c3177",
 						"name": "MUS 21 Lecture 17 (2026-11-02) transcript.pdf",
 						"displayName": "MUS 21 Lecture 17 (2026-11-02) transcript",
-						"facts": 3,
+						"facts": 12,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -21042,16 +21042,16 @@
 						"fileId": "f_e9ed0d7583e6",
 						"name": "MUS 21 Lecture 19 (2026-11-06) transcript.pdf",
 						"displayName": "MUS 21 Lecture 19 (2026-11-06) transcript",
-						"facts": 2,
+						"facts": 18,
 						"inLessons": 0,
 						"share": 0
 					}
 				],
 				"nextUp": {
-					"fileId": "f_2d91a60e711a",
-					"name": "2026-10-05 Kakogiserujuw Hehubopobe (rilagipih lecture).pdf",
-					"displayName": "2026-10-05 Kakogiserujuw Hehubopobe (rilagipih lecture)",
-					"facts": 6,
+					"fileId": "f_3cad3ba85c67",
+					"name": "2026-09-30 Feto 1 Fejudemofo (worupaw fejudemofo).pdf",
+					"displayName": "2026-09-30 Feto 1 Fejudemofo (worupaw fejudemofo)",
+					"facts": 9,
 					"inLessons": 0,
 					"share": 0
 				},
@@ -21344,6 +21344,7 @@
 								"name": "NUFUHIL - MUS 21 Podu 1 (S1) lofu zonivemac 2026-10-26.pdf"
 							}
 						],
+						"fileFacts": 283,
 						"topicIds": [
 							"tpc_5a47fef091",
 							"tpc_90ce8c8890",
@@ -21786,19 +21787,23 @@
 								"name": "FA5_H26.pdf"
 							}
 						],
+						"fileFacts": 55,
 						"topicIds": [
+							"tpc_fe86670b03",
+							"tpc_870be1dbed",
 							"tpc_dc21b498e7",
 							"tpc_206bf3a9e5",
 							"tpc_1461aace45",
 							"tpc_c7babcce98",
 							"tpc_5a9b681fcc",
+							"tpc_33d55cfb8f",
 							"tpc_582e94ff1b"
 						],
 						"counts": {
 							"strong": 0,
 							"shaky": 0,
 							"weak": 0,
-							"untested": 6
+							"untested": 9
 						},
 						"workOnNext": [
 							{
@@ -21820,6 +21825,12 @@
 								"reason": ""
 							},
 							{
+								"topicId": "tpc_33d55cfb8f",
+								"name": "Guko tedozapiba",
+								"status": "untested",
+								"reason": ""
+							},
+							{
 								"topicId": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"status": "untested",
@@ -21828,6 +21839,18 @@
 							{
 								"topicId": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_fe86670b03",
+								"name": "Safoca tobuhimuw",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_870be1dbed",
+								"name": "Susaluvi bevad",
 								"status": "untested",
 								"reason": ""
 							},
@@ -21853,6 +21876,12 @@
 								"status": "untested"
 							},
 							{
+								"id": "tpc_33d55cfb8f",
+								"name": "Guko tedozapiba",
+								"rate": null,
+								"status": "untested"
+							},
+							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
@@ -21861,6 +21890,18 @@
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_fe86670b03",
+								"name": "Safoca tobuhimuw",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_870be1dbed",
+								"name": "Susaluvi bevad",
 								"rate": null,
 								"status": "untested"
 							},
@@ -21891,6 +21932,7 @@
 						"done": false,
 						"daysUntil": 28,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -36586,23 +36628,23 @@
 						"fileId": "f_7adad4c4c46e",
 						"name": "2026-10-02 vob8i2 - 29-pi26-b3.pdf",
 						"displayName": "2026-10-02 vob8i2 - 29-pi26-b3",
-						"facts": 6,
+						"facts": 11,
 						"inLessons": 3,
-						"share": 0.5
+						"share": 0.2727272727272727
 					},
 					{
 						"fileId": "f_785f8d8b1a33",
 						"name": "2026-10-05 vob8hunojime - 29-pi26-b4.pdf",
 						"displayName": "2026-10-05 vob8hunojime - 29-pi26-b4",
-						"facts": 7,
-						"inLessons": 2,
-						"share": 0.2857142857142857
+						"facts": 11,
+						"inLessons": 3,
+						"share": 0.2727272727272727
 					},
 					{
 						"fileId": "f_23ef03f40cd2",
 						"name": "2026-10-09 turudiju - 29-pi26-b6.pdf",
 						"displayName": "2026-10-09 turudiju - 29-pi26-b6",
-						"facts": 3,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36618,7 +36660,7 @@
 						"fileId": "f_5bfdf3256d47",
 						"name": "2026-10-14 demih-node - 29-pi26-b8.pdf",
 						"displayName": "2026-10-14 demih-node - 29-pi26-b8",
-						"facts": 13,
+						"facts": 14,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36626,7 +36668,7 @@
 						"fileId": "f_25b0a016753b",
 						"name": "29-pi26-b9.pdf",
 						"displayName": "29-pi26-b9",
-						"facts": 6,
+						"facts": 7,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36650,9 +36692,9 @@
 						"fileId": "f_9b354d442186",
 						"name": "feto3 - feto-3-fejudemofo-bacuwu.pdf",
 						"displayName": "feto3 - feto-3-fejudemofo-bacuwu",
-						"facts": 2,
+						"facts": 3,
 						"inLessons": 1,
-						"share": 0.5
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_8fa4a4d6b392",
@@ -36682,15 +36724,15 @@
 						"fileId": "f_75452637efe9",
 						"name": "20261005-ni-suzinok.pdf",
 						"displayName": "20261005-ni-suzinok",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 6,
+						"inLessons": 2,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_2d66123e46e9",
 						"name": "20261007-ni-suzinok.pdf",
 						"displayName": "20261007-ni-suzinok",
-						"facts": 6,
+						"facts": 9,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36698,25 +36740,25 @@
 						"fileId": "f_c8b7e2e9cad2",
 						"name": "20261009-ni-suzinok.pdf",
 						"displayName": "20261009-ni-suzinok",
-						"facts": 0,
+						"facts": 2,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_437927e0887c",
 						"name": "20261012-ni-suzinok.pdf",
 						"displayName": "20261012-ni-suzinok",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_7cae00a8c010",
 						"name": "20261014-ni-suzinok.pdf",
 						"displayName": "20261014-ni-suzinok",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_56106cde92c8",
@@ -36738,9 +36780,9 @@
 						"fileId": "f_6a09d2d58252",
 						"name": "29-pi26-b18.pdf",
 						"displayName": "29-pi26-b18",
-						"facts": 10,
+						"facts": 11,
 						"inLessons": 1,
-						"share": 0.1
+						"share": 0.09090909090909091
 					},
 					{
 						"fileId": "f_6fb1e4710963",
@@ -36754,7 +36796,7 @@
 						"fileId": "f_a667fc793e19",
 						"name": "gug_10-30-vuru_cavoral.txt",
 						"displayName": "gug_10-30-vuru_cavoral",
-						"facts": 3,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36762,7 +36804,7 @@
 						"fileId": "f_e9a4999245ba",
 						"name": "gug_10-30-vuru_vawape.c",
 						"displayName": "gug_10-30-vuru_vawape",
-						"facts": 4,
+						"facts": 8,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36770,7 +36812,7 @@
 						"fileId": "f_fd530d1afe9c",
 						"name": "gug_ni_suzinok_20261030-ni-suzinok.txt",
 						"displayName": "gug_ni_suzinok_20261030-ni-suzinok",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36778,7 +36820,7 @@
 						"fileId": "f_10ed5ed3cdf1",
 						"name": "gug_ni_suzinok_20261102-ni-suzinok.txt",
 						"displayName": "gug_ni_suzinok_20261102-ni-suzinok",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36786,7 +36828,7 @@
 						"fileId": "f_a08d92b8caeb",
 						"name": "29-pi26-b19.pdf",
 						"displayName": "29-pi26-b19",
-						"facts": 4,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36794,15 +36836,15 @@
 						"fileId": "f_597fc33ebbf5",
 						"name": "20261105-ni-suzinok.pdf",
 						"displayName": "20261105-ni-suzinok",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_e565c62d3392",
 						"name": "MUS 29 Fejudemofo Feto 6.pdf",
 						"displayName": "MUS 29 Fejudemofo Feto 6",
-						"facts": 3,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36810,7 +36852,7 @@
 						"fileId": "f_77aa53d73b3a",
 						"name": "2026-10-16 nolud - 29-pi26-b9.pdf",
 						"displayName": "2026-10-16 nolud - 29-pi26-b9",
-						"facts": 2,
+						"facts": 12,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36818,7 +36860,7 @@
 						"fileId": "f_3d34544f86e6",
 						"name": "2026-10-19 terefe - 29-pi26-b10.pdf",
 						"displayName": "2026-10-19 terefe - 29-pi26-b10",
-						"facts": 3,
+						"facts": 8,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36826,7 +36868,7 @@
 						"fileId": "f_d6a40ea29baf",
 						"name": "2026-10-26 bubesic - 29-pi26-b12.pdf",
 						"displayName": "2026-10-26 bubesic - 29-pi26-b12",
-						"facts": 5,
+						"facts": 8,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36834,7 +36876,7 @@
 						"fileId": "f_9560a5b26a22",
 						"name": "2026-11-02 ratas - 29-pi26-b18.pdf",
 						"displayName": "2026-11-02 ratas - 29-pi26-b18",
-						"facts": 2,
+						"facts": 12,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36842,7 +36884,7 @@
 						"fileId": "f_4ce862bbcaac",
 						"name": "2026-11-04 kifacozota - 29-pi26-b19.pdf",
 						"displayName": "2026-11-04 kifacozota - 29-pi26-b19",
-						"facts": 4,
+						"facts": 10,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36850,39 +36892,39 @@
 						"fileId": "f_e86bb4f46bae",
 						"name": "MUS29 - Cil 1 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 1 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 16,
-						"inLessons": 0,
-						"share": 0
+						"facts": 24,
+						"inLessons": 7,
+						"share": 0.2916666666666667
 					},
 					{
 						"fileId": "f_9b18fe5e3d2a",
 						"name": "MUS29 - Cil 2 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 2 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 19,
-						"inLessons": 0,
-						"share": 0
+						"facts": 31,
+						"inLessons": 5,
+						"share": 0.16129032258064516
 					},
 					{
 						"fileId": "f_3a5458344594",
 						"name": "MUS29 - Cil 3 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 3 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 10,
-						"inLessons": 0,
-						"share": 0
+						"facts": 17,
+						"inLessons": 1,
+						"share": 0.058823529411764705
 					},
 					{
 						"fileId": "f_5dae30d536e6",
 						"name": "MUS29 - Cil 4 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 4 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 6,
-						"inLessons": 0,
-						"share": 0
+						"facts": 11,
+						"inLessons": 2,
+						"share": 0.18181818181818182
 					},
 					{
 						"fileId": "f_c137cb3f733d",
 						"name": "MUS29 - Cil 5 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 5 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 17,
+						"facts": 26,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36890,7 +36932,7 @@
 						"fileId": "f_98681a052e35",
 						"name": "MUS29 - Cil 6 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 6 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 12,
+						"facts": 19,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36898,23 +36940,23 @@
 						"fileId": "f_82c60ee23908",
 						"name": "MUS29 - WU1 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU1 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 6,
-						"inLessons": 0,
-						"share": 0
+						"facts": 14,
+						"inLessons": 1,
+						"share": 0.07142857142857142
 					},
 					{
 						"fileId": "f_c9f97dfd6abc",
 						"name": "MUS29 - WU1 Jotakifivenu (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU1 Jotakifivenu (mus29.tamu, pedef 2026-11-06)",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 6,
+						"inLessons": 1,
+						"share": 0.16666666666666666
 					},
 					{
 						"fileId": "f_2246e23938ea",
 						"name": "MUS29 - WU2 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU2 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 5,
+						"facts": 12,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36922,7 +36964,7 @@
 						"fileId": "f_861c93ca41a3",
 						"name": "MUS29 - WU2 Jotakifivenu (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU2 Jotakifivenu (mus29.tamu, pedef 2026-11-06)",
-						"facts": 2,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36930,23 +36972,23 @@
 						"fileId": "f_88a2dbf57803",
 						"name": "MUS29 - WU3 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU3 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 12,
-						"inLessons": 3,
-						"share": 0.25
+						"facts": 18,
+						"inLessons": 5,
+						"share": 0.2777777777777778
 					},
 					{
 						"fileId": "f_581c03e50fdb",
 						"name": "20261016-ni-suzinok.pdf",
 						"displayName": "20261016-ni-suzinok",
-						"facts": 0,
+						"facts": 5,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_b47b63b58afb",
 						"name": "20261019-ni-suzinok.pdf",
 						"displayName": "20261019-ni-suzinok",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36954,7 +36996,7 @@
 						"fileId": "f_8610f57962a4",
 						"name": "20261023-ni-suzinok.txt",
 						"displayName": "20261023-ni-suzinok",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36962,7 +37004,7 @@
 						"fileId": "f_60f497fbf5cd",
 						"name": "20261026-ni-suzinok.txt",
 						"displayName": "20261026-ni-suzinok",
-						"facts": 2,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36970,7 +37012,7 @@
 						"fileId": "f_cc7acc7fcabc",
 						"name": "20261028-ni-suzinok.txt",
 						"displayName": "20261028-ni-suzinok",
-						"facts": 1,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36978,15 +37020,15 @@
 						"fileId": "f_ba5b5b92e2bd",
 						"name": "20261030-ni-suzinok.txt",
 						"displayName": "20261030-ni-suzinok",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_3589ca267e8b",
 						"name": "feto2 - vob8hunojime.c",
 						"displayName": "feto2 - vob8hunojime",
-						"facts": 3,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -36994,7 +37036,7 @@
 						"fileId": "f_55d2eaa0c5a1",
 						"name": "feto3 - befuzo.c",
 						"displayName": "feto3 - befuzo",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37002,15 +37044,15 @@
 						"fileId": "f_f20dcc901334",
 						"name": "feto4 - feto-4-fejudemofo-bacuwu.pdf",
 						"displayName": "feto4 - feto-4-fejudemofo-bacuwu",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_dd285b0a9cbf",
 						"name": "feto5 - 01_zufu_laduti.c",
 						"displayName": "feto5 - 01_zufu_laduti",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37018,7 +37060,7 @@
 						"fileId": "f_5b297c2e5915",
 						"name": "feto5 - 02_laduti.c",
 						"displayName": "feto5 - 02_laduti",
-						"facts": 3,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37026,7 +37068,7 @@
 						"fileId": "f_b0f732c1eb6b",
 						"name": "feto5 - 03_bikan.c",
 						"displayName": "feto5 - 03_bikan",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37034,15 +37076,15 @@
 						"fileId": "f_2a40a7cc7a20",
 						"name": "feto5 - feto-5-fejudemofo-bacuwu.pdf",
 						"displayName": "feto5 - feto-5-fejudemofo-bacuwu",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_6dbdecfffb28",
 						"name": "feto6 - 01_befuzo.c",
 						"displayName": "feto6 - 01_befuzo",
-						"facts": 4,
+						"facts": 7,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37050,15 +37092,15 @@
 						"fileId": "f_814690520638",
 						"name": "feto6 - 02_befuzo.c",
 						"displayName": "feto6 - 02_befuzo",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_f94d0cb2a776",
 						"name": "feto6 - MUS 29 Fejudemofo Feto 6.pdf",
 						"displayName": "feto6 - MUS 29 Fejudemofo Feto 6",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37066,7 +37108,7 @@
 						"fileId": "f_09fab32c43fc",
 						"name": "feto6 - gadadiha.sh",
 						"displayName": "feto6 - gadadiha",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37074,7 +37116,7 @@
 						"fileId": "f_6410fd920966",
 						"name": "feto6 - tagulat.sh",
 						"displayName": "feto6 - tagulat",
-						"facts": 2,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37082,23 +37124,23 @@
 						"fileId": "f_114c4f1d92de",
 						"name": "2026-09-25 fecirim - vori.c",
 						"displayName": "2026-09-25 fecirim - vori",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_ee49cd155d76",
 						"name": "2026-09-25 fecirim - cicah.c",
 						"displayName": "2026-09-25 fecirim - cicah",
-						"facts": 0,
+						"facts": 5,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_55e8bb6e5b4d",
 						"name": "2026-09-28 cevuwupu - cicah.c",
 						"displayName": "2026-09-28 cevuwupu - cicah",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37106,15 +37148,15 @@
 						"fileId": "f_ae72aaab100e",
 						"name": "2026-09-28 cevuwupu - poj_ho_nusalo.c",
 						"displayName": "2026-09-28 cevuwupu - poj_ho_nusalo",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_817cb01fff09",
 						"name": "2026-09-28 cevuwupu - sabiv.c",
 						"displayName": "2026-09-28 cevuwupu - sabiv",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37122,7 +37164,7 @@
 						"fileId": "f_fe5ab039ceb0",
 						"name": "2026-09-30 vob8 - lusorum.c",
 						"displayName": "2026-09-30 vob8 - lusorum",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37130,55 +37172,55 @@
 						"fileId": "f_04c5af42e71e",
 						"name": "2026-10-02 vob8i2 - ke_tajanifiz.c",
 						"displayName": "2026-10-02 vob8i2 - ke_tajanifiz",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_1d228ac1b98a",
 						"name": "2026-10-02 vob8i2 - jojocasiw.c",
 						"displayName": "2026-10-02 vob8i2 - jojocasiw",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 2,
+						"inLessons": 1,
+						"share": 0.5
 					},
 					{
 						"fileId": "f_0143b3dc1975",
 						"name": "20261102-ni-suzinok.txt",
 						"displayName": "20261102-ni-suzinok",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_8282595b7d3f",
 						"name": "20261105-ni-suzinok.pdf",
 						"displayName": "20261105-ni-suzinok",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_60cd7c726798",
 						"name": "2026-10-05 vob8hunojime - dunebefiz.c",
 						"displayName": "2026-10-05 vob8hunojime - dunebefiz",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 4,
+						"inLessons": 1,
+						"share": 0.25
 					},
 					{
 						"fileId": "f_1d9a9effae38",
 						"name": "2026-10-05 vob8hunojime - vob8hunojime.c",
 						"displayName": "2026-10-05 vob8hunojime - vob8hunojime",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_dcf8e0e16953",
 						"name": "2026-10-07 razuha-samatu - samatu.c",
 						"displayName": "2026-10-07 razuha-samatu - samatu",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37186,7 +37228,7 @@
 						"fileId": "f_d188fcf2e098",
 						"name": "2026-10-07 razuha-samatu - zejogirem.c",
 						"displayName": "2026-10-07 razuha-samatu - zejogirem",
-						"facts": 6,
+						"facts": 9,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37194,15 +37236,15 @@
 						"fileId": "f_df0630223ca4",
 						"name": "2026-10-09 turudiju - turudiju.c",
 						"displayName": "2026-10-09 turudiju - turudiju",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 4,
+						"inLessons": 1,
+						"share": 0.25
 					},
 					{
 						"fileId": "f_a464bc5a046d",
 						"name": "2026-10-12 fekohunu - fafecukuwimoz.c",
 						"displayName": "2026-10-12 fekohunu - fafecukuwimoz",
-						"facts": 2,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37210,15 +37252,15 @@
 						"fileId": "f_279d11a9519d",
 						"name": "2026-10-14 demih-node - node.c",
 						"displayName": "2026-10-14 demih-node - node",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 5,
+						"inLessons": 1,
+						"share": 0.2
 					},
 					{
 						"fileId": "f_a20100582521",
 						"name": "2026-10-16 nolud - nolud_hefa.c",
 						"displayName": "2026-10-16 nolud - nolud_hefa",
-						"facts": 3,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37226,7 +37268,7 @@
 						"fileId": "f_a03bd15e175c",
 						"name": "2026-10-16 nolud - binosa_teb.c",
 						"displayName": "2026-10-16 nolud - binosa_teb",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37234,7 +37276,7 @@
 						"fileId": "f_77148de9aa48",
 						"name": "2026-10-19 terefe - terefe.c",
 						"displayName": "2026-10-19 terefe - terefe",
-						"facts": 5,
+						"facts": 7,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37242,15 +37284,15 @@
 						"fileId": "f_664c1364f295",
 						"name": "2026-10-21 bomoga-kepoc - kepoc.c",
 						"displayName": "2026-10-21 bomoga-kepoc - kepoc",
-						"facts": 4,
-						"inLessons": 1,
-						"share": 0.25
+						"facts": 6,
+						"inLessons": 2,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_92918122cad7",
 						"name": "2026-10-21 bomoga-kepoc - bomoga.c",
 						"displayName": "2026-10-21 bomoga-kepoc - bomoga",
-						"facts": 3,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37258,15 +37300,15 @@
 						"fileId": "f_92c504011997",
 						"name": "2026-10-23 hufi-ribi - kepoc.c",
 						"displayName": "2026-10-23 hufi-ribi - kepoc",
-						"facts": 4,
-						"inLessons": 0,
-						"share": 0
+						"facts": 7,
+						"inLessons": 1,
+						"share": 0.14285714285714285
 					},
 					{
 						"fileId": "f_6ed2d07e7727",
 						"name": "2026-10-23 hufi-ribi - bo.c",
 						"displayName": "2026-10-23 hufi-ribi - bo",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37274,7 +37316,7 @@
 						"fileId": "f_41eba1646a03",
 						"name": "2026-10-26 bubesic - bubesic.c",
 						"displayName": "2026-10-26 bubesic - bubesic",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37282,15 +37324,15 @@
 						"fileId": "f_492cfc71ac62",
 						"name": "2026-10-28 vepibogicise - cavoral.txt",
 						"displayName": "2026-10-28 vepibogicise - cavoral",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_84f2f5d497d8",
 						"name": "2026-10-28 vepibogicise - vawape.c",
 						"displayName": "2026-10-28 vepibogicise - vawape",
-						"facts": 3,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -37298,15 +37340,15 @@
 						"fileId": "f_006de8679c1e",
 						"name": "2026-10-30 vuru - cavoral.txt",
 						"displayName": "2026-10-30 vuru - cavoral",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_7986a6f11ebe",
 						"name": "2026-10-30 vuru - vawape.c",
 						"displayName": "2026-10-30 vuru - vawape",
-						"facts": 3,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					}
@@ -37371,6 +37413,7 @@
 						"done": true,
 						"daysUntil": -4,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -37391,6 +37434,7 @@
 						"done": true,
 						"daysUntil": -4,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -37411,6 +37455,7 @@
 						"done": true,
 						"daysUntil": -3,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -37436,10 +37481,14 @@
 								"name": "MUS29 - Cil 6 (mus29.tamu, pedef 2026-11-06).pdf"
 							}
 						],
+						"fileFacts": 19,
 						"topicIds": [
 							"tpc_660304abc1",
 							"tpc_0db27f26b7",
+							"tpc_71014f41c5",
+							"tpc_c72a1fe2d1",
 							"tpc_aea5224b35",
+							"tpc_6656c1ae5e",
 							"tpc_c214d0d942",
 							"tpc_f3db70a9f9"
 						],
@@ -37447,7 +37496,7 @@
 							"strong": 0,
 							"shaky": 0,
 							"weak": 0,
-							"untested": 5
+							"untested": 8
 						},
 						"workOnNext": [
 							{
@@ -37469,8 +37518,26 @@
 								"reason": ""
 							},
 							{
+								"topicId": "tpc_71014f41c5",
+								"name": "Bezehulej",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_c72a1fe2d1",
+								"name": "terefe and vuru",
+								"status": "untested",
+								"reason": ""
+							},
+							{
 								"topicId": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_6656c1ae5e",
+								"name": "Jojumedaf with cit",
 								"status": "untested",
 								"reason": ""
 							},
@@ -37484,8 +37551,20 @@
 						"ready": 0,
 						"topics": [
 							{
+								"id": "tpc_71014f41c5",
+								"name": "Bezehulej",
+								"rate": null,
+								"status": "untested"
+							},
+							{
 								"id": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_6656c1ae5e",
+								"name": "Jojumedaf with cit",
 								"rate": null,
 								"status": "untested"
 							},
@@ -37504,6 +37583,12 @@
 							{
 								"id": "tpc_f3db70a9f9",
 								"name": "Navovinug and bifilup",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_c72a1fe2d1",
+								"name": "terefe and vuru",
 								"rate": null,
 								"status": "untested"
 							},
@@ -37653,6 +37738,7 @@
 								"name": "NUFUHIL - MUS 29 Feto 6 Nof lecture 2026-11-05.pdf"
 							}
 						],
+						"fileFacts": 119,
 						"topicIds": [
 							"tpc_445f4c9615",
 							"tpc_a7d757f743",
@@ -39079,10 +39165,10 @@
 				"grouping": false,
 				"minFactsForTopics": 4,
 				"nextUp": {
-					"fileId": "f_2d91a60e711a",
-					"name": "2026-10-05 Kakogiserujuw Hehubopobe (rilagipih lecture).pdf",
-					"displayName": "2026-10-05 Kakogiserujuw Hehubopobe (rilagipih lecture)",
-					"facts": 6,
+					"fileId": "f_3cad3ba85c67",
+					"name": "2026-09-30 Feto 1 Fejudemofo (worupaw fejudemofo).pdf",
+					"displayName": "2026-09-30 Feto 1 Fejudemofo (worupaw fejudemofo)",
+					"facts": 9,
 					"inLessons": 0,
 					"share": 0
 				},
@@ -39375,6 +39461,7 @@
 								"name": "NUFUHIL - MUS 21 Podu 1 (S1) lofu zonivemac 2026-10-26.pdf"
 							}
 						],
+						"fileFacts": 283,
 						"topicIds": [
 							"tpc_5a47fef091",
 							"tpc_90ce8c8890",
@@ -39817,19 +39904,23 @@
 								"name": "FA5_H26.pdf"
 							}
 						],
+						"fileFacts": 55,
 						"topicIds": [
+							"tpc_fe86670b03",
+							"tpc_870be1dbed",
 							"tpc_dc21b498e7",
 							"tpc_206bf3a9e5",
 							"tpc_1461aace45",
 							"tpc_c7babcce98",
 							"tpc_5a9b681fcc",
+							"tpc_33d55cfb8f",
 							"tpc_582e94ff1b"
 						],
 						"counts": {
 							"strong": 0,
 							"shaky": 0,
 							"weak": 0,
-							"untested": 6
+							"untested": 9
 						},
 						"workOnNext": [
 							{
@@ -39851,6 +39942,12 @@
 								"reason": ""
 							},
 							{
+								"topicId": "tpc_33d55cfb8f",
+								"name": "Guko tedozapiba",
+								"status": "untested",
+								"reason": ""
+							},
+							{
 								"topicId": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"status": "untested",
@@ -39859,6 +39956,18 @@
 							{
 								"topicId": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_fe86670b03",
+								"name": "Safoca tobuhimuw",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_870be1dbed",
+								"name": "Susaluvi bevad",
 								"status": "untested",
 								"reason": ""
 							},
@@ -39884,6 +39993,12 @@
 								"status": "untested"
 							},
 							{
+								"id": "tpc_33d55cfb8f",
+								"name": "Guko tedozapiba",
+								"rate": null,
+								"status": "untested"
+							},
+							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
@@ -39892,6 +40007,18 @@
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_fe86670b03",
+								"name": "Safoca tobuhimuw",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_870be1dbed",
+								"name": "Susaluvi bevad",
 								"rate": null,
 								"status": "untested"
 							},
@@ -39922,6 +40049,7 @@
 						"done": false,
 						"daysUntil": 39,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -40183,10 +40311,10 @@
 				"grouping": false,
 				"minFactsForTopics": 4,
 				"nextUp": {
-					"fileId": "f_2d91a60e711a",
-					"name": "2026-10-05 Kakogiserujuw Hehubopobe (rilagipih lecture).pdf",
-					"displayName": "2026-10-05 Kakogiserujuw Hehubopobe (rilagipih lecture)",
-					"facts": 6,
+					"fileId": "f_3cad3ba85c67",
+					"name": "2026-09-30 Feto 1 Fejudemofo (worupaw fejudemofo).pdf",
+					"displayName": "2026-09-30 Feto 1 Fejudemofo (worupaw fejudemofo)",
+					"facts": 9,
 					"inLessons": 0,
 					"share": 0
 				},
@@ -40479,6 +40607,7 @@
 								"name": "NUFUHIL - MUS 21 Podu 1 (S1) lofu zonivemac 2026-10-26.pdf"
 							}
 						],
+						"fileFacts": 283,
 						"topicIds": [
 							"tpc_5a47fef091",
 							"tpc_90ce8c8890",
@@ -40921,19 +41050,23 @@
 								"name": "FA5_H26.pdf"
 							}
 						],
+						"fileFacts": 55,
 						"topicIds": [
+							"tpc_fe86670b03",
+							"tpc_870be1dbed",
 							"tpc_dc21b498e7",
 							"tpc_206bf3a9e5",
 							"tpc_1461aace45",
 							"tpc_c7babcce98",
 							"tpc_5a9b681fcc",
+							"tpc_33d55cfb8f",
 							"tpc_582e94ff1b"
 						],
 						"counts": {
 							"strong": 0,
 							"shaky": 0,
 							"weak": 0,
-							"untested": 6
+							"untested": 9
 						},
 						"workOnNext": [
 							{
@@ -40955,6 +41088,12 @@
 								"reason": ""
 							},
 							{
+								"topicId": "tpc_33d55cfb8f",
+								"name": "Guko tedozapiba",
+								"status": "untested",
+								"reason": ""
+							},
+							{
 								"topicId": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"status": "untested",
@@ -40963,6 +41102,18 @@
 							{
 								"topicId": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_fe86670b03",
+								"name": "Safoca tobuhimuw",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_870be1dbed",
+								"name": "Susaluvi bevad",
 								"status": "untested",
 								"reason": ""
 							},
@@ -40988,6 +41139,12 @@
 								"status": "untested"
 							},
 							{
+								"id": "tpc_33d55cfb8f",
+								"name": "Guko tedozapiba",
+								"rate": null,
+								"status": "untested"
+							},
+							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
@@ -40996,6 +41153,18 @@
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_fe86670b03",
+								"name": "Safoca tobuhimuw",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_870be1dbed",
+								"name": "Susaluvi bevad",
 								"rate": null,
 								"status": "untested"
 							},
@@ -41026,6 +41195,7 @@
 						"done": false,
 						"daysUntil": 34,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -41288,10 +41458,10 @@
 				"grouping": true,
 				"minFactsForTopics": 4,
 				"nextUp": {
-					"fileId": "f_2d91a60e711a",
-					"name": "2026-10-05 Kakogiserujuw Hehubopobe (rilagipih lecture).pdf",
-					"displayName": "2026-10-05 Kakogiserujuw Hehubopobe (rilagipih lecture)",
-					"facts": 6,
+					"fileId": "f_3cad3ba85c67",
+					"name": "2026-09-30 Feto 1 Fejudemofo (worupaw fejudemofo).pdf",
+					"displayName": "2026-09-30 Feto 1 Fejudemofo (worupaw fejudemofo)",
+					"facts": 9,
 					"inLessons": 0,
 					"share": 0
 				},
@@ -41584,6 +41754,7 @@
 								"name": "NUFUHIL - MUS 21 Podu 1 (S1) lofu zonivemac 2026-10-26.pdf"
 							}
 						],
+						"fileFacts": 283,
 						"topicIds": [
 							"tpc_5a47fef091",
 							"tpc_90ce8c8890",
@@ -42026,19 +42197,23 @@
 								"name": "FA5_H26.pdf"
 							}
 						],
+						"fileFacts": 55,
 						"topicIds": [
+							"tpc_fe86670b03",
+							"tpc_870be1dbed",
 							"tpc_dc21b498e7",
 							"tpc_206bf3a9e5",
 							"tpc_1461aace45",
 							"tpc_c7babcce98",
 							"tpc_5a9b681fcc",
+							"tpc_33d55cfb8f",
 							"tpc_582e94ff1b"
 						],
 						"counts": {
 							"strong": 0,
 							"shaky": 0,
 							"weak": 0,
-							"untested": 6
+							"untested": 9
 						},
 						"workOnNext": [
 							{
@@ -42060,6 +42235,12 @@
 								"reason": ""
 							},
 							{
+								"topicId": "tpc_33d55cfb8f",
+								"name": "Guko tedozapiba",
+								"status": "untested",
+								"reason": ""
+							},
+							{
 								"topicId": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
 								"status": "untested",
@@ -42068,6 +42249,18 @@
 							{
 								"topicId": "tpc_582e94ff1b",
 								"name": "Gadazet cezokuz",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_fe86670b03",
+								"name": "Safoca tobuhimuw",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_870be1dbed",
+								"name": "Susaluvi bevad",
 								"status": "untested",
 								"reason": ""
 							},
@@ -42093,6 +42286,12 @@
 								"status": "untested"
 							},
 							{
+								"id": "tpc_33d55cfb8f",
+								"name": "Guko tedozapiba",
+								"rate": null,
+								"status": "untested"
+							},
+							{
 								"id": "tpc_dc21b498e7",
 								"name": "Hegopejed of galewebatef",
 								"rate": null,
@@ -42101,6 +42300,18 @@
 							{
 								"id": "tpc_5a9b681fcc",
 								"name": "Jibokolel tumoteca",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_fe86670b03",
+								"name": "Safoca tobuhimuw",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_870be1dbed",
+								"name": "Susaluvi bevad",
 								"rate": null,
 								"status": "untested"
 							},
@@ -42131,6 +42342,7 @@
 						"done": false,
 						"daysUntil": -38,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -42451,6 +42663,7 @@
 						"done": true,
 						"daysUntil": -6,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -42471,6 +42684,7 @@
 						"done": true,
 						"daysUntil": -6,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -42491,6 +42705,7 @@
 						"done": true,
 						"daysUntil": -5,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -42516,10 +42731,14 @@
 								"name": "MUS29 - Cil 6 (mus29.tamu, pedef 2026-11-06).pdf"
 							}
 						],
+						"fileFacts": 19,
 						"topicIds": [
 							"tpc_660304abc1",
 							"tpc_0db27f26b7",
+							"tpc_71014f41c5",
+							"tpc_c72a1fe2d1",
 							"tpc_aea5224b35",
+							"tpc_6656c1ae5e",
 							"tpc_c214d0d942",
 							"tpc_f3db70a9f9"
 						],
@@ -42527,7 +42746,7 @@
 							"strong": 0,
 							"shaky": 0,
 							"weak": 0,
-							"untested": 5
+							"untested": 8
 						},
 						"workOnNext": [
 							{
@@ -42549,8 +42768,26 @@
 								"reason": ""
 							},
 							{
+								"topicId": "tpc_71014f41c5",
+								"name": "Bezehulej",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_c72a1fe2d1",
+								"name": "terefe and vuru",
+								"status": "untested",
+								"reason": ""
+							},
+							{
 								"topicId": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_6656c1ae5e",
+								"name": "Jojumedaf with cit",
 								"status": "untested",
 								"reason": ""
 							},
@@ -42564,8 +42801,20 @@
 						"ready": 0,
 						"topics": [
 							{
+								"id": "tpc_71014f41c5",
+								"name": "Bezehulej",
+								"rate": null,
+								"status": "untested"
+							},
+							{
 								"id": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_6656c1ae5e",
+								"name": "Jojumedaf with cit",
 								"rate": null,
 								"status": "untested"
 							},
@@ -42584,6 +42833,12 @@
 							{
 								"id": "tpc_f3db70a9f9",
 								"name": "Navovinug and bifilup",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_c72a1fe2d1",
+								"name": "terefe and vuru",
 								"rate": null,
 								"status": "untested"
 							},
@@ -42733,6 +42988,7 @@
 								"name": "NUFUHIL - MUS 29 Feto 6 Nof lecture 2026-11-05.pdf"
 							}
 						],
+						"fileFacts": 119,
 						"topicIds": [
 							"tpc_445f4c9615",
 							"tpc_a7d757f743",
@@ -46578,23 +46834,23 @@
 						"fileId": "f_7adad4c4c46e",
 						"name": "2026-10-02 vob8i2 - 29-pi26-b3.pdf",
 						"displayName": "2026-10-02 vob8i2 - 29-pi26-b3",
-						"facts": 6,
+						"facts": 11,
 						"inLessons": 3,
-						"share": 0.5
+						"share": 0.2727272727272727
 					},
 					{
 						"fileId": "f_785f8d8b1a33",
 						"name": "2026-10-05 vob8hunojime - 29-pi26-b4.pdf",
 						"displayName": "2026-10-05 vob8hunojime - 29-pi26-b4",
-						"facts": 7,
-						"inLessons": 2,
-						"share": 0.2857142857142857
+						"facts": 11,
+						"inLessons": 3,
+						"share": 0.2727272727272727
 					},
 					{
 						"fileId": "f_23ef03f40cd2",
 						"name": "2026-10-09 turudiju - 29-pi26-b6.pdf",
 						"displayName": "2026-10-09 turudiju - 29-pi26-b6",
-						"facts": 3,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46610,7 +46866,7 @@
 						"fileId": "f_5bfdf3256d47",
 						"name": "2026-10-14 demih-node - 29-pi26-b8.pdf",
 						"displayName": "2026-10-14 demih-node - 29-pi26-b8",
-						"facts": 13,
+						"facts": 14,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46618,7 +46874,7 @@
 						"fileId": "f_25b0a016753b",
 						"name": "29-pi26-b9.pdf",
 						"displayName": "29-pi26-b9",
-						"facts": 6,
+						"facts": 7,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46642,9 +46898,9 @@
 						"fileId": "f_9b354d442186",
 						"name": "feto3 - feto-3-fejudemofo-bacuwu.pdf",
 						"displayName": "feto3 - feto-3-fejudemofo-bacuwu",
-						"facts": 2,
+						"facts": 3,
 						"inLessons": 1,
-						"share": 0.5
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_8fa4a4d6b392",
@@ -46674,15 +46930,15 @@
 						"fileId": "f_75452637efe9",
 						"name": "20261005-ni-suzinok.pdf",
 						"displayName": "20261005-ni-suzinok",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 6,
+						"inLessons": 2,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_2d66123e46e9",
 						"name": "20261007-ni-suzinok.pdf",
 						"displayName": "20261007-ni-suzinok",
-						"facts": 6,
+						"facts": 9,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46690,25 +46946,25 @@
 						"fileId": "f_c8b7e2e9cad2",
 						"name": "20261009-ni-suzinok.pdf",
 						"displayName": "20261009-ni-suzinok",
-						"facts": 0,
+						"facts": 2,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_437927e0887c",
 						"name": "20261012-ni-suzinok.pdf",
 						"displayName": "20261012-ni-suzinok",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_7cae00a8c010",
 						"name": "20261014-ni-suzinok.pdf",
 						"displayName": "20261014-ni-suzinok",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_56106cde92c8",
@@ -46730,9 +46986,9 @@
 						"fileId": "f_6a09d2d58252",
 						"name": "29-pi26-b18.pdf",
 						"displayName": "29-pi26-b18",
-						"facts": 10,
+						"facts": 11,
 						"inLessons": 1,
-						"share": 0.1
+						"share": 0.09090909090909091
 					},
 					{
 						"fileId": "f_6fb1e4710963",
@@ -46746,7 +47002,7 @@
 						"fileId": "f_a667fc793e19",
 						"name": "gug_10-30-vuru_cavoral.txt",
 						"displayName": "gug_10-30-vuru_cavoral",
-						"facts": 3,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46754,7 +47010,7 @@
 						"fileId": "f_e9a4999245ba",
 						"name": "gug_10-30-vuru_vawape.c",
 						"displayName": "gug_10-30-vuru_vawape",
-						"facts": 4,
+						"facts": 8,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46762,7 +47018,7 @@
 						"fileId": "f_fd530d1afe9c",
 						"name": "gug_ni_suzinok_20261030-ni-suzinok.txt",
 						"displayName": "gug_ni_suzinok_20261030-ni-suzinok",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46770,7 +47026,7 @@
 						"fileId": "f_10ed5ed3cdf1",
 						"name": "gug_ni_suzinok_20261102-ni-suzinok.txt",
 						"displayName": "gug_ni_suzinok_20261102-ni-suzinok",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46778,7 +47034,7 @@
 						"fileId": "f_a08d92b8caeb",
 						"name": "29-pi26-b19.pdf",
 						"displayName": "29-pi26-b19",
-						"facts": 4,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46786,15 +47042,15 @@
 						"fileId": "f_597fc33ebbf5",
 						"name": "20261105-ni-suzinok.pdf",
 						"displayName": "20261105-ni-suzinok",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_e565c62d3392",
 						"name": "MUS 29 Fejudemofo Feto 6.pdf",
 						"displayName": "MUS 29 Fejudemofo Feto 6",
-						"facts": 3,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46802,7 +47058,7 @@
 						"fileId": "f_77aa53d73b3a",
 						"name": "2026-10-16 nolud - 29-pi26-b9.pdf",
 						"displayName": "2026-10-16 nolud - 29-pi26-b9",
-						"facts": 2,
+						"facts": 12,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46810,7 +47066,7 @@
 						"fileId": "f_3d34544f86e6",
 						"name": "2026-10-19 terefe - 29-pi26-b10.pdf",
 						"displayName": "2026-10-19 terefe - 29-pi26-b10",
-						"facts": 3,
+						"facts": 8,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46818,7 +47074,7 @@
 						"fileId": "f_d6a40ea29baf",
 						"name": "2026-10-26 bubesic - 29-pi26-b12.pdf",
 						"displayName": "2026-10-26 bubesic - 29-pi26-b12",
-						"facts": 5,
+						"facts": 8,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46826,7 +47082,7 @@
 						"fileId": "f_9560a5b26a22",
 						"name": "2026-11-02 ratas - 29-pi26-b18.pdf",
 						"displayName": "2026-11-02 ratas - 29-pi26-b18",
-						"facts": 2,
+						"facts": 12,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46834,7 +47090,7 @@
 						"fileId": "f_4ce862bbcaac",
 						"name": "2026-11-04 kifacozota - 29-pi26-b19.pdf",
 						"displayName": "2026-11-04 kifacozota - 29-pi26-b19",
-						"facts": 4,
+						"facts": 10,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46842,39 +47098,39 @@
 						"fileId": "f_e86bb4f46bae",
 						"name": "MUS29 - Cil 1 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 1 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 16,
-						"inLessons": 0,
-						"share": 0
+						"facts": 24,
+						"inLessons": 7,
+						"share": 0.2916666666666667
 					},
 					{
 						"fileId": "f_9b18fe5e3d2a",
 						"name": "MUS29 - Cil 2 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 2 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 19,
-						"inLessons": 0,
-						"share": 0
+						"facts": 31,
+						"inLessons": 5,
+						"share": 0.16129032258064516
 					},
 					{
 						"fileId": "f_3a5458344594",
 						"name": "MUS29 - Cil 3 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 3 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 10,
-						"inLessons": 0,
-						"share": 0
+						"facts": 17,
+						"inLessons": 1,
+						"share": 0.058823529411764705
 					},
 					{
 						"fileId": "f_5dae30d536e6",
 						"name": "MUS29 - Cil 4 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 4 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 6,
-						"inLessons": 0,
-						"share": 0
+						"facts": 11,
+						"inLessons": 2,
+						"share": 0.18181818181818182
 					},
 					{
 						"fileId": "f_c137cb3f733d",
 						"name": "MUS29 - Cil 5 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 5 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 17,
+						"facts": 26,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46882,7 +47138,7 @@
 						"fileId": "f_98681a052e35",
 						"name": "MUS29 - Cil 6 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 6 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 12,
+						"facts": 19,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46890,23 +47146,23 @@
 						"fileId": "f_82c60ee23908",
 						"name": "MUS29 - WU1 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU1 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 6,
-						"inLessons": 0,
-						"share": 0
+						"facts": 14,
+						"inLessons": 1,
+						"share": 0.07142857142857142
 					},
 					{
 						"fileId": "f_c9f97dfd6abc",
 						"name": "MUS29 - WU1 Jotakifivenu (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU1 Jotakifivenu (mus29.tamu, pedef 2026-11-06)",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 6,
+						"inLessons": 1,
+						"share": 0.16666666666666666
 					},
 					{
 						"fileId": "f_2246e23938ea",
 						"name": "MUS29 - WU2 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU2 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 5,
+						"facts": 12,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46914,7 +47170,7 @@
 						"fileId": "f_861c93ca41a3",
 						"name": "MUS29 - WU2 Jotakifivenu (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU2 Jotakifivenu (mus29.tamu, pedef 2026-11-06)",
-						"facts": 2,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46922,23 +47178,23 @@
 						"fileId": "f_88a2dbf57803",
 						"name": "MUS29 - WU3 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU3 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 12,
-						"inLessons": 3,
-						"share": 0.25
+						"facts": 18,
+						"inLessons": 5,
+						"share": 0.2777777777777778
 					},
 					{
 						"fileId": "f_581c03e50fdb",
 						"name": "20261016-ni-suzinok.pdf",
 						"displayName": "20261016-ni-suzinok",
-						"facts": 0,
+						"facts": 5,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_b47b63b58afb",
 						"name": "20261019-ni-suzinok.pdf",
 						"displayName": "20261019-ni-suzinok",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46946,7 +47202,7 @@
 						"fileId": "f_8610f57962a4",
 						"name": "20261023-ni-suzinok.txt",
 						"displayName": "20261023-ni-suzinok",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46954,7 +47210,7 @@
 						"fileId": "f_60f497fbf5cd",
 						"name": "20261026-ni-suzinok.txt",
 						"displayName": "20261026-ni-suzinok",
-						"facts": 2,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46962,7 +47218,7 @@
 						"fileId": "f_cc7acc7fcabc",
 						"name": "20261028-ni-suzinok.txt",
 						"displayName": "20261028-ni-suzinok",
-						"facts": 1,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46970,15 +47226,15 @@
 						"fileId": "f_ba5b5b92e2bd",
 						"name": "20261030-ni-suzinok.txt",
 						"displayName": "20261030-ni-suzinok",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_3589ca267e8b",
 						"name": "feto2 - vob8hunojime.c",
 						"displayName": "feto2 - vob8hunojime",
-						"facts": 3,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46986,7 +47242,7 @@
 						"fileId": "f_55d2eaa0c5a1",
 						"name": "feto3 - befuzo.c",
 						"displayName": "feto3 - befuzo",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -46994,15 +47250,15 @@
 						"fileId": "f_f20dcc901334",
 						"name": "feto4 - feto-4-fejudemofo-bacuwu.pdf",
 						"displayName": "feto4 - feto-4-fejudemofo-bacuwu",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_dd285b0a9cbf",
 						"name": "feto5 - 01_zufu_laduti.c",
 						"displayName": "feto5 - 01_zufu_laduti",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47010,7 +47266,7 @@
 						"fileId": "f_5b297c2e5915",
 						"name": "feto5 - 02_laduti.c",
 						"displayName": "feto5 - 02_laduti",
-						"facts": 3,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47018,7 +47274,7 @@
 						"fileId": "f_b0f732c1eb6b",
 						"name": "feto5 - 03_bikan.c",
 						"displayName": "feto5 - 03_bikan",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47026,15 +47282,15 @@
 						"fileId": "f_2a40a7cc7a20",
 						"name": "feto5 - feto-5-fejudemofo-bacuwu.pdf",
 						"displayName": "feto5 - feto-5-fejudemofo-bacuwu",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_6dbdecfffb28",
 						"name": "feto6 - 01_befuzo.c",
 						"displayName": "feto6 - 01_befuzo",
-						"facts": 4,
+						"facts": 7,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47042,15 +47298,15 @@
 						"fileId": "f_814690520638",
 						"name": "feto6 - 02_befuzo.c",
 						"displayName": "feto6 - 02_befuzo",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_f94d0cb2a776",
 						"name": "feto6 - MUS 29 Fejudemofo Feto 6.pdf",
 						"displayName": "feto6 - MUS 29 Fejudemofo Feto 6",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47058,7 +47314,7 @@
 						"fileId": "f_09fab32c43fc",
 						"name": "feto6 - gadadiha.sh",
 						"displayName": "feto6 - gadadiha",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47066,7 +47322,7 @@
 						"fileId": "f_6410fd920966",
 						"name": "feto6 - tagulat.sh",
 						"displayName": "feto6 - tagulat",
-						"facts": 2,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47074,23 +47330,23 @@
 						"fileId": "f_114c4f1d92de",
 						"name": "2026-09-25 fecirim - vori.c",
 						"displayName": "2026-09-25 fecirim - vori",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_ee49cd155d76",
 						"name": "2026-09-25 fecirim - cicah.c",
 						"displayName": "2026-09-25 fecirim - cicah",
-						"facts": 0,
+						"facts": 5,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_55e8bb6e5b4d",
 						"name": "2026-09-28 cevuwupu - cicah.c",
 						"displayName": "2026-09-28 cevuwupu - cicah",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47098,15 +47354,15 @@
 						"fileId": "f_ae72aaab100e",
 						"name": "2026-09-28 cevuwupu - poj_ho_nusalo.c",
 						"displayName": "2026-09-28 cevuwupu - poj_ho_nusalo",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_817cb01fff09",
 						"name": "2026-09-28 cevuwupu - sabiv.c",
 						"displayName": "2026-09-28 cevuwupu - sabiv",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47114,7 +47370,7 @@
 						"fileId": "f_fe5ab039ceb0",
 						"name": "2026-09-30 vob8 - lusorum.c",
 						"displayName": "2026-09-30 vob8 - lusorum",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47122,55 +47378,55 @@
 						"fileId": "f_04c5af42e71e",
 						"name": "2026-10-02 vob8i2 - ke_tajanifiz.c",
 						"displayName": "2026-10-02 vob8i2 - ke_tajanifiz",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_1d228ac1b98a",
 						"name": "2026-10-02 vob8i2 - jojocasiw.c",
 						"displayName": "2026-10-02 vob8i2 - jojocasiw",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 2,
+						"inLessons": 1,
+						"share": 0.5
 					},
 					{
 						"fileId": "f_0143b3dc1975",
 						"name": "20261102-ni-suzinok.txt",
 						"displayName": "20261102-ni-suzinok",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_8282595b7d3f",
 						"name": "20261105-ni-suzinok.pdf",
 						"displayName": "20261105-ni-suzinok",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_60cd7c726798",
 						"name": "2026-10-05 vob8hunojime - dunebefiz.c",
 						"displayName": "2026-10-05 vob8hunojime - dunebefiz",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 4,
+						"inLessons": 1,
+						"share": 0.25
 					},
 					{
 						"fileId": "f_1d9a9effae38",
 						"name": "2026-10-05 vob8hunojime - vob8hunojime.c",
 						"displayName": "2026-10-05 vob8hunojime - vob8hunojime",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_dcf8e0e16953",
 						"name": "2026-10-07 razuha-samatu - samatu.c",
 						"displayName": "2026-10-07 razuha-samatu - samatu",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47178,7 +47434,7 @@
 						"fileId": "f_d188fcf2e098",
 						"name": "2026-10-07 razuha-samatu - zejogirem.c",
 						"displayName": "2026-10-07 razuha-samatu - zejogirem",
-						"facts": 6,
+						"facts": 9,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47186,15 +47442,15 @@
 						"fileId": "f_df0630223ca4",
 						"name": "2026-10-09 turudiju - turudiju.c",
 						"displayName": "2026-10-09 turudiju - turudiju",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 4,
+						"inLessons": 1,
+						"share": 0.25
 					},
 					{
 						"fileId": "f_a464bc5a046d",
 						"name": "2026-10-12 fekohunu - fafecukuwimoz.c",
 						"displayName": "2026-10-12 fekohunu - fafecukuwimoz",
-						"facts": 2,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47202,15 +47458,15 @@
 						"fileId": "f_279d11a9519d",
 						"name": "2026-10-14 demih-node - node.c",
 						"displayName": "2026-10-14 demih-node - node",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 5,
+						"inLessons": 1,
+						"share": 0.2
 					},
 					{
 						"fileId": "f_a20100582521",
 						"name": "2026-10-16 nolud - nolud_hefa.c",
 						"displayName": "2026-10-16 nolud - nolud_hefa",
-						"facts": 3,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47218,7 +47474,7 @@
 						"fileId": "f_a03bd15e175c",
 						"name": "2026-10-16 nolud - binosa_teb.c",
 						"displayName": "2026-10-16 nolud - binosa_teb",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47226,7 +47482,7 @@
 						"fileId": "f_77148de9aa48",
 						"name": "2026-10-19 terefe - terefe.c",
 						"displayName": "2026-10-19 terefe - terefe",
-						"facts": 5,
+						"facts": 7,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47234,15 +47490,15 @@
 						"fileId": "f_664c1364f295",
 						"name": "2026-10-21 bomoga-kepoc - kepoc.c",
 						"displayName": "2026-10-21 bomoga-kepoc - kepoc",
-						"facts": 4,
-						"inLessons": 1,
-						"share": 0.25
+						"facts": 6,
+						"inLessons": 2,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_92918122cad7",
 						"name": "2026-10-21 bomoga-kepoc - bomoga.c",
 						"displayName": "2026-10-21 bomoga-kepoc - bomoga",
-						"facts": 3,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47250,15 +47506,15 @@
 						"fileId": "f_92c504011997",
 						"name": "2026-10-23 hufi-ribi - kepoc.c",
 						"displayName": "2026-10-23 hufi-ribi - kepoc",
-						"facts": 4,
-						"inLessons": 0,
-						"share": 0
+						"facts": 7,
+						"inLessons": 1,
+						"share": 0.14285714285714285
 					},
 					{
 						"fileId": "f_6ed2d07e7727",
 						"name": "2026-10-23 hufi-ribi - bo.c",
 						"displayName": "2026-10-23 hufi-ribi - bo",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47266,7 +47522,7 @@
 						"fileId": "f_41eba1646a03",
 						"name": "2026-10-26 bubesic - bubesic.c",
 						"displayName": "2026-10-26 bubesic - bubesic",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47274,15 +47530,15 @@
 						"fileId": "f_492cfc71ac62",
 						"name": "2026-10-28 vepibogicise - cavoral.txt",
 						"displayName": "2026-10-28 vepibogicise - cavoral",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_84f2f5d497d8",
 						"name": "2026-10-28 vepibogicise - vawape.c",
 						"displayName": "2026-10-28 vepibogicise - vawape",
-						"facts": 3,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -47290,15 +47546,15 @@
 						"fileId": "f_006de8679c1e",
 						"name": "2026-10-30 vuru - cavoral.txt",
 						"displayName": "2026-10-30 vuru - cavoral",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_7986a6f11ebe",
 						"name": "2026-10-30 vuru - vawape.c",
 						"displayName": "2026-10-30 vuru - vawape",
-						"facts": 3,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					}
@@ -47363,6 +47619,7 @@
 						"done": true,
 						"daysUntil": -4,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -47383,6 +47640,7 @@
 						"done": true,
 						"daysUntil": -4,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -47403,6 +47661,7 @@
 						"done": true,
 						"daysUntil": -3,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -47428,6 +47687,7 @@
 								"name": "MUS29 - Cil 6 (mus29.tamu, pedef 2026-11-06).pdf"
 							}
 						],
+						"fileFacts": 19,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -47576,6 +47836,7 @@
 								"name": "NUFUHIL - MUS 29 Feto 6 Nof lecture 2026-11-05.pdf"
 							}
 						],
+						"fileFacts": 119,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -51730,23 +51991,23 @@
 						"fileId": "f_7adad4c4c46e",
 						"name": "2026-10-02 vob8i2 - 29-pi26-b3.pdf",
 						"displayName": "2026-10-02 vob8i2 - 29-pi26-b3",
-						"facts": 6,
+						"facts": 11,
 						"inLessons": 3,
-						"share": 0.5
+						"share": 0.2727272727272727
 					},
 					{
 						"fileId": "f_785f8d8b1a33",
 						"name": "2026-10-05 vob8hunojime - 29-pi26-b4.pdf",
 						"displayName": "2026-10-05 vob8hunojime - 29-pi26-b4",
-						"facts": 7,
-						"inLessons": 2,
-						"share": 0.2857142857142857
+						"facts": 11,
+						"inLessons": 3,
+						"share": 0.2727272727272727
 					},
 					{
 						"fileId": "f_23ef03f40cd2",
 						"name": "2026-10-09 turudiju - 29-pi26-b6.pdf",
 						"displayName": "2026-10-09 turudiju - 29-pi26-b6",
-						"facts": 3,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51762,7 +52023,7 @@
 						"fileId": "f_5bfdf3256d47",
 						"name": "2026-10-14 demih-node - 29-pi26-b8.pdf",
 						"displayName": "2026-10-14 demih-node - 29-pi26-b8",
-						"facts": 13,
+						"facts": 14,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51770,7 +52031,7 @@
 						"fileId": "f_25b0a016753b",
 						"name": "29-pi26-b9.pdf",
 						"displayName": "29-pi26-b9",
-						"facts": 6,
+						"facts": 7,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51794,9 +52055,9 @@
 						"fileId": "f_9b354d442186",
 						"name": "feto3 - feto-3-fejudemofo-bacuwu.pdf",
 						"displayName": "feto3 - feto-3-fejudemofo-bacuwu",
-						"facts": 2,
+						"facts": 3,
 						"inLessons": 1,
-						"share": 0.5
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_8fa4a4d6b392",
@@ -51826,15 +52087,15 @@
 						"fileId": "f_75452637efe9",
 						"name": "20261005-ni-suzinok.pdf",
 						"displayName": "20261005-ni-suzinok",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 6,
+						"inLessons": 2,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_2d66123e46e9",
 						"name": "20261007-ni-suzinok.pdf",
 						"displayName": "20261007-ni-suzinok",
-						"facts": 6,
+						"facts": 9,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51842,25 +52103,25 @@
 						"fileId": "f_c8b7e2e9cad2",
 						"name": "20261009-ni-suzinok.pdf",
 						"displayName": "20261009-ni-suzinok",
-						"facts": 0,
+						"facts": 2,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_437927e0887c",
 						"name": "20261012-ni-suzinok.pdf",
 						"displayName": "20261012-ni-suzinok",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_7cae00a8c010",
 						"name": "20261014-ni-suzinok.pdf",
 						"displayName": "20261014-ni-suzinok",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_56106cde92c8",
@@ -51882,9 +52143,9 @@
 						"fileId": "f_6a09d2d58252",
 						"name": "29-pi26-b18.pdf",
 						"displayName": "29-pi26-b18",
-						"facts": 10,
+						"facts": 11,
 						"inLessons": 1,
-						"share": 0.1
+						"share": 0.09090909090909091
 					},
 					{
 						"fileId": "f_6fb1e4710963",
@@ -51898,7 +52159,7 @@
 						"fileId": "f_a667fc793e19",
 						"name": "gug_10-30-vuru_cavoral.txt",
 						"displayName": "gug_10-30-vuru_cavoral",
-						"facts": 3,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51906,7 +52167,7 @@
 						"fileId": "f_e9a4999245ba",
 						"name": "gug_10-30-vuru_vawape.c",
 						"displayName": "gug_10-30-vuru_vawape",
-						"facts": 4,
+						"facts": 8,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51914,7 +52175,7 @@
 						"fileId": "f_fd530d1afe9c",
 						"name": "gug_ni_suzinok_20261030-ni-suzinok.txt",
 						"displayName": "gug_ni_suzinok_20261030-ni-suzinok",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51922,7 +52183,7 @@
 						"fileId": "f_10ed5ed3cdf1",
 						"name": "gug_ni_suzinok_20261102-ni-suzinok.txt",
 						"displayName": "gug_ni_suzinok_20261102-ni-suzinok",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51930,7 +52191,7 @@
 						"fileId": "f_a08d92b8caeb",
 						"name": "29-pi26-b19.pdf",
 						"displayName": "29-pi26-b19",
-						"facts": 4,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51938,15 +52199,15 @@
 						"fileId": "f_597fc33ebbf5",
 						"name": "20261105-ni-suzinok.pdf",
 						"displayName": "20261105-ni-suzinok",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_e565c62d3392",
 						"name": "MUS 29 Fejudemofo Feto 6.pdf",
 						"displayName": "MUS 29 Fejudemofo Feto 6",
-						"facts": 3,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51954,7 +52215,7 @@
 						"fileId": "f_77aa53d73b3a",
 						"name": "2026-10-16 nolud - 29-pi26-b9.pdf",
 						"displayName": "2026-10-16 nolud - 29-pi26-b9",
-						"facts": 2,
+						"facts": 12,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51962,7 +52223,7 @@
 						"fileId": "f_3d34544f86e6",
 						"name": "2026-10-19 terefe - 29-pi26-b10.pdf",
 						"displayName": "2026-10-19 terefe - 29-pi26-b10",
-						"facts": 3,
+						"facts": 8,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51970,7 +52231,7 @@
 						"fileId": "f_d6a40ea29baf",
 						"name": "2026-10-26 bubesic - 29-pi26-b12.pdf",
 						"displayName": "2026-10-26 bubesic - 29-pi26-b12",
-						"facts": 5,
+						"facts": 8,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51978,7 +52239,7 @@
 						"fileId": "f_9560a5b26a22",
 						"name": "2026-11-02 ratas - 29-pi26-b18.pdf",
 						"displayName": "2026-11-02 ratas - 29-pi26-b18",
-						"facts": 2,
+						"facts": 12,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51986,7 +52247,7 @@
 						"fileId": "f_4ce862bbcaac",
 						"name": "2026-11-04 kifacozota - 29-pi26-b19.pdf",
 						"displayName": "2026-11-04 kifacozota - 29-pi26-b19",
-						"facts": 4,
+						"facts": 10,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -51994,39 +52255,39 @@
 						"fileId": "f_e86bb4f46bae",
 						"name": "MUS29 - Cil 1 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 1 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 16,
-						"inLessons": 0,
-						"share": 0
+						"facts": 24,
+						"inLessons": 7,
+						"share": 0.2916666666666667
 					},
 					{
 						"fileId": "f_9b18fe5e3d2a",
 						"name": "MUS29 - Cil 2 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 2 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 19,
-						"inLessons": 0,
-						"share": 0
+						"facts": 31,
+						"inLessons": 5,
+						"share": 0.16129032258064516
 					},
 					{
 						"fileId": "f_3a5458344594",
 						"name": "MUS29 - Cil 3 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 3 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 10,
-						"inLessons": 0,
-						"share": 0
+						"facts": 17,
+						"inLessons": 1,
+						"share": 0.058823529411764705
 					},
 					{
 						"fileId": "f_5dae30d536e6",
 						"name": "MUS29 - Cil 4 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 4 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 6,
-						"inLessons": 0,
-						"share": 0
+						"facts": 11,
+						"inLessons": 2,
+						"share": 0.18181818181818182
 					},
 					{
 						"fileId": "f_c137cb3f733d",
 						"name": "MUS29 - Cil 5 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 5 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 17,
+						"facts": 26,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52034,7 +52295,7 @@
 						"fileId": "f_98681a052e35",
 						"name": "MUS29 - Cil 6 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - Cil 6 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 12,
+						"facts": 19,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52042,23 +52303,23 @@
 						"fileId": "f_82c60ee23908",
 						"name": "MUS29 - WU1 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU1 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 6,
-						"inLessons": 0,
-						"share": 0
+						"facts": 14,
+						"inLessons": 1,
+						"share": 0.07142857142857142
 					},
 					{
 						"fileId": "f_c9f97dfd6abc",
 						"name": "MUS29 - WU1 Jotakifivenu (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU1 Jotakifivenu (mus29.tamu, pedef 2026-11-06)",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 6,
+						"inLessons": 1,
+						"share": 0.16666666666666666
 					},
 					{
 						"fileId": "f_2246e23938ea",
 						"name": "MUS29 - WU2 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU2 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 5,
+						"facts": 12,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52066,7 +52327,7 @@
 						"fileId": "f_861c93ca41a3",
 						"name": "MUS29 - WU2 Jotakifivenu (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU2 Jotakifivenu (mus29.tamu, pedef 2026-11-06)",
-						"facts": 2,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52074,23 +52335,23 @@
 						"fileId": "f_88a2dbf57803",
 						"name": "MUS29 - WU3 (mus29.tamu, pedef 2026-11-06).pdf",
 						"displayName": "MUS29 - WU3 (mus29.tamu, pedef 2026-11-06)",
-						"facts": 12,
-						"inLessons": 3,
-						"share": 0.25
+						"facts": 18,
+						"inLessons": 5,
+						"share": 0.2777777777777778
 					},
 					{
 						"fileId": "f_581c03e50fdb",
 						"name": "20261016-ni-suzinok.pdf",
 						"displayName": "20261016-ni-suzinok",
-						"facts": 0,
+						"facts": 5,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_b47b63b58afb",
 						"name": "20261019-ni-suzinok.pdf",
 						"displayName": "20261019-ni-suzinok",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52098,7 +52359,7 @@
 						"fileId": "f_8610f57962a4",
 						"name": "20261023-ni-suzinok.txt",
 						"displayName": "20261023-ni-suzinok",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52106,7 +52367,7 @@
 						"fileId": "f_60f497fbf5cd",
 						"name": "20261026-ni-suzinok.txt",
 						"displayName": "20261026-ni-suzinok",
-						"facts": 2,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52114,7 +52375,7 @@
 						"fileId": "f_cc7acc7fcabc",
 						"name": "20261028-ni-suzinok.txt",
 						"displayName": "20261028-ni-suzinok",
-						"facts": 1,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52122,15 +52383,15 @@
 						"fileId": "f_ba5b5b92e2bd",
 						"name": "20261030-ni-suzinok.txt",
 						"displayName": "20261030-ni-suzinok",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_3589ca267e8b",
 						"name": "feto2 - vob8hunojime.c",
 						"displayName": "feto2 - vob8hunojime",
-						"facts": 3,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52138,7 +52399,7 @@
 						"fileId": "f_55d2eaa0c5a1",
 						"name": "feto3 - befuzo.c",
 						"displayName": "feto3 - befuzo",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52146,15 +52407,15 @@
 						"fileId": "f_f20dcc901334",
 						"name": "feto4 - feto-4-fejudemofo-bacuwu.pdf",
 						"displayName": "feto4 - feto-4-fejudemofo-bacuwu",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_dd285b0a9cbf",
 						"name": "feto5 - 01_zufu_laduti.c",
 						"displayName": "feto5 - 01_zufu_laduti",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52162,7 +52423,7 @@
 						"fileId": "f_5b297c2e5915",
 						"name": "feto5 - 02_laduti.c",
 						"displayName": "feto5 - 02_laduti",
-						"facts": 3,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52170,7 +52431,7 @@
 						"fileId": "f_b0f732c1eb6b",
 						"name": "feto5 - 03_bikan.c",
 						"displayName": "feto5 - 03_bikan",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52178,15 +52439,15 @@
 						"fileId": "f_2a40a7cc7a20",
 						"name": "feto5 - feto-5-fejudemofo-bacuwu.pdf",
 						"displayName": "feto5 - feto-5-fejudemofo-bacuwu",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_6dbdecfffb28",
 						"name": "feto6 - 01_befuzo.c",
 						"displayName": "feto6 - 01_befuzo",
-						"facts": 4,
+						"facts": 7,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52194,15 +52455,15 @@
 						"fileId": "f_814690520638",
 						"name": "feto6 - 02_befuzo.c",
 						"displayName": "feto6 - 02_befuzo",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_f94d0cb2a776",
 						"name": "feto6 - MUS 29 Fejudemofo Feto 6.pdf",
 						"displayName": "feto6 - MUS 29 Fejudemofo Feto 6",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52210,7 +52471,7 @@
 						"fileId": "f_09fab32c43fc",
 						"name": "feto6 - gadadiha.sh",
 						"displayName": "feto6 - gadadiha",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52218,7 +52479,7 @@
 						"fileId": "f_6410fd920966",
 						"name": "feto6 - tagulat.sh",
 						"displayName": "feto6 - tagulat",
-						"facts": 2,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52226,23 +52487,23 @@
 						"fileId": "f_114c4f1d92de",
 						"name": "2026-09-25 fecirim - vori.c",
 						"displayName": "2026-09-25 fecirim - vori",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_ee49cd155d76",
 						"name": "2026-09-25 fecirim - cicah.c",
 						"displayName": "2026-09-25 fecirim - cicah",
-						"facts": 0,
+						"facts": 5,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_55e8bb6e5b4d",
 						"name": "2026-09-28 cevuwupu - cicah.c",
 						"displayName": "2026-09-28 cevuwupu - cicah",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52250,15 +52511,15 @@
 						"fileId": "f_ae72aaab100e",
 						"name": "2026-09-28 cevuwupu - poj_ho_nusalo.c",
 						"displayName": "2026-09-28 cevuwupu - poj_ho_nusalo",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_817cb01fff09",
 						"name": "2026-09-28 cevuwupu - sabiv.c",
 						"displayName": "2026-09-28 cevuwupu - sabiv",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52266,7 +52527,7 @@
 						"fileId": "f_fe5ab039ceb0",
 						"name": "2026-09-30 vob8 - lusorum.c",
 						"displayName": "2026-09-30 vob8 - lusorum",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52274,55 +52535,55 @@
 						"fileId": "f_04c5af42e71e",
 						"name": "2026-10-02 vob8i2 - ke_tajanifiz.c",
 						"displayName": "2026-10-02 vob8i2 - ke_tajanifiz",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_1d228ac1b98a",
 						"name": "2026-10-02 vob8i2 - jojocasiw.c",
 						"displayName": "2026-10-02 vob8i2 - jojocasiw",
-						"facts": 0,
-						"inLessons": 0,
-						"share": null
+						"facts": 2,
+						"inLessons": 1,
+						"share": 0.5
 					},
 					{
 						"fileId": "f_0143b3dc1975",
 						"name": "20261102-ni-suzinok.txt",
 						"displayName": "20261102-ni-suzinok",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_8282595b7d3f",
 						"name": "20261105-ni-suzinok.pdf",
 						"displayName": "20261105-ni-suzinok",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_60cd7c726798",
 						"name": "2026-10-05 vob8hunojime - dunebefiz.c",
 						"displayName": "2026-10-05 vob8hunojime - dunebefiz",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 4,
+						"inLessons": 1,
+						"share": 0.25
 					},
 					{
 						"fileId": "f_1d9a9effae38",
 						"name": "2026-10-05 vob8hunojime - vob8hunojime.c",
 						"displayName": "2026-10-05 vob8hunojime - vob8hunojime",
-						"facts": 0,
+						"facts": 4,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_dcf8e0e16953",
 						"name": "2026-10-07 razuha-samatu - samatu.c",
 						"displayName": "2026-10-07 razuha-samatu - samatu",
-						"facts": 1,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52330,7 +52591,7 @@
 						"fileId": "f_d188fcf2e098",
 						"name": "2026-10-07 razuha-samatu - zejogirem.c",
 						"displayName": "2026-10-07 razuha-samatu - zejogirem",
-						"facts": 6,
+						"facts": 9,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52338,15 +52599,15 @@
 						"fileId": "f_df0630223ca4",
 						"name": "2026-10-09 turudiju - turudiju.c",
 						"displayName": "2026-10-09 turudiju - turudiju",
-						"facts": 1,
-						"inLessons": 0,
-						"share": 0
+						"facts": 4,
+						"inLessons": 1,
+						"share": 0.25
 					},
 					{
 						"fileId": "f_a464bc5a046d",
 						"name": "2026-10-12 fekohunu - fafecukuwimoz.c",
 						"displayName": "2026-10-12 fekohunu - fafecukuwimoz",
-						"facts": 2,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52354,15 +52615,15 @@
 						"fileId": "f_279d11a9519d",
 						"name": "2026-10-14 demih-node - node.c",
 						"displayName": "2026-10-14 demih-node - node",
-						"facts": 2,
-						"inLessons": 0,
-						"share": 0
+						"facts": 5,
+						"inLessons": 1,
+						"share": 0.2
 					},
 					{
 						"fileId": "f_a20100582521",
 						"name": "2026-10-16 nolud - nolud_hefa.c",
 						"displayName": "2026-10-16 nolud - nolud_hefa",
-						"facts": 3,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52370,7 +52631,7 @@
 						"fileId": "f_a03bd15e175c",
 						"name": "2026-10-16 nolud - binosa_teb.c",
 						"displayName": "2026-10-16 nolud - binosa_teb",
-						"facts": 2,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52378,7 +52639,7 @@
 						"fileId": "f_77148de9aa48",
 						"name": "2026-10-19 terefe - terefe.c",
 						"displayName": "2026-10-19 terefe - terefe",
-						"facts": 5,
+						"facts": 7,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52386,15 +52647,15 @@
 						"fileId": "f_664c1364f295",
 						"name": "2026-10-21 bomoga-kepoc - kepoc.c",
 						"displayName": "2026-10-21 bomoga-kepoc - kepoc",
-						"facts": 4,
-						"inLessons": 1,
-						"share": 0.25
+						"facts": 6,
+						"inLessons": 2,
+						"share": 0.3333333333333333
 					},
 					{
 						"fileId": "f_92918122cad7",
 						"name": "2026-10-21 bomoga-kepoc - bomoga.c",
 						"displayName": "2026-10-21 bomoga-kepoc - bomoga",
-						"facts": 3,
+						"facts": 4,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52402,15 +52663,15 @@
 						"fileId": "f_92c504011997",
 						"name": "2026-10-23 hufi-ribi - kepoc.c",
 						"displayName": "2026-10-23 hufi-ribi - kepoc",
-						"facts": 4,
-						"inLessons": 0,
-						"share": 0
+						"facts": 7,
+						"inLessons": 1,
+						"share": 0.14285714285714285
 					},
 					{
 						"fileId": "f_6ed2d07e7727",
 						"name": "2026-10-23 hufi-ribi - bo.c",
 						"displayName": "2026-10-23 hufi-ribi - bo",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52418,7 +52679,7 @@
 						"fileId": "f_41eba1646a03",
 						"name": "2026-10-26 bubesic - bubesic.c",
 						"displayName": "2026-10-26 bubesic - bubesic",
-						"facts": 1,
+						"facts": 3,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52426,15 +52687,15 @@
 						"fileId": "f_492cfc71ac62",
 						"name": "2026-10-28 vepibogicise - cavoral.txt",
 						"displayName": "2026-10-28 vepibogicise - cavoral",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_84f2f5d497d8",
 						"name": "2026-10-28 vepibogicise - vawape.c",
 						"displayName": "2026-10-28 vepibogicise - vawape",
-						"facts": 3,
+						"facts": 5,
 						"inLessons": 0,
 						"share": 0
 					},
@@ -52442,15 +52703,15 @@
 						"fileId": "f_006de8679c1e",
 						"name": "2026-10-30 vuru - cavoral.txt",
 						"displayName": "2026-10-30 vuru - cavoral",
-						"facts": 0,
+						"facts": 3,
 						"inLessons": 0,
-						"share": null
+						"share": 0
 					},
 					{
 						"fileId": "f_7986a6f11ebe",
 						"name": "2026-10-30 vuru - vawape.c",
 						"displayName": "2026-10-30 vuru - vawape",
-						"facts": 3,
+						"facts": 6,
 						"inLessons": 0,
 						"share": 0
 					}
@@ -52515,6 +52776,7 @@
 						"done": true,
 						"daysUntil": -4,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -52535,6 +52797,7 @@
 						"done": true,
 						"daysUntil": -4,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -52555,6 +52818,7 @@
 						"done": true,
 						"daysUntil": -3,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -52580,10 +52844,14 @@
 								"name": "MUS29 - Cil 6 (mus29.tamu, pedef 2026-11-06).pdf"
 							}
 						],
+						"fileFacts": 19,
 						"topicIds": [
 							"tpc_660304abc1",
 							"tpc_0db27f26b7",
+							"tpc_71014f41c5",
+							"tpc_c72a1fe2d1",
 							"tpc_aea5224b35",
+							"tpc_6656c1ae5e",
 							"tpc_c214d0d942",
 							"tpc_f3db70a9f9"
 						],
@@ -52591,7 +52859,7 @@
 							"strong": 0,
 							"shaky": 0,
 							"weak": 0,
-							"untested": 5
+							"untested": 8
 						},
 						"workOnNext": [
 							{
@@ -52613,8 +52881,26 @@
 								"reason": ""
 							},
 							{
+								"topicId": "tpc_71014f41c5",
+								"name": "Bezehulej",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_c72a1fe2d1",
+								"name": "terefe and vuru",
+								"status": "untested",
+								"reason": ""
+							},
+							{
 								"topicId": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
+								"status": "untested",
+								"reason": ""
+							},
+							{
+								"topicId": "tpc_6656c1ae5e",
+								"name": "Jojumedaf with cit",
 								"status": "untested",
 								"reason": ""
 							},
@@ -52628,8 +52914,20 @@
 						"ready": 0,
 						"topics": [
 							{
+								"id": "tpc_71014f41c5",
+								"name": "Bezehulej",
+								"rate": null,
+								"status": "untested"
+							},
+							{
 								"id": "tpc_c214d0d942",
 								"name": "Gucidofu and fesoge bava",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_6656c1ae5e",
+								"name": "Jojumedaf with cit",
 								"rate": null,
 								"status": "untested"
 							},
@@ -52648,6 +52946,12 @@
 							{
 								"id": "tpc_f3db70a9f9",
 								"name": "Navovinug and bifilup",
+								"rate": null,
+								"status": "untested"
+							},
+							{
+								"id": "tpc_c72a1fe2d1",
+								"name": "terefe and vuru",
 								"rate": null,
 								"status": "untested"
 							},
@@ -52797,6 +53101,7 @@
 								"name": "NUFUHIL - MUS 29 Feto 6 Nof lecture 2026-11-05.pdf"
 							}
 						],
+						"fileFacts": 119,
 						"topicIds": [
 							"tpc_445f4c9615",
 							"tpc_a7d757f743",
@@ -54235,6 +54540,7 @@
 								"name": "Syllabus"
 							}
 						],
+						"fileFacts": 2,
 						"topicIds": [
 							"T3"
 						],
@@ -54270,6 +54576,7 @@
 						"done": true,
 						"daysUntil": 2,
 						"files": [],
+						"fileFacts": 0,
 						"topicIds": [],
 						"counts": {
 							"strong": 0,
@@ -54299,6 +54606,7 @@
 								"name": "file9"
 							}
 						],
+						"fileFacts": 3,
 						"topicIds": [
 							"T1",
 							"T2"

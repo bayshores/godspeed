@@ -114,7 +114,8 @@ fn for_this_disk(name: &str, recorded: Json, case_sensitive: bool) -> Json {
 
 fn tools_for(root: &Path) -> Vec<Arc<dyn Tool>> {
 	let pdf = Pdf::new(Path::new("/nonexistent"));
-	let protected = Arc::new(Protected::new(&gs_base::config::home_dir(), &root.join("data")));
+	// `tree` holds a Library of its own, which only a home folder's search skips.
+	let protected = Arc::new(Protected::new(&root.join("tree"), &root.join("data")));
 	[read_tool(None, protected.clone()), ls_tool(protected.clone()), find_tool(protected.clone()), grep_tool(None, protected)].into_iter().chain(web_tools()).chain(create_pdf_read_tools(&pdf, &root.join("pdf-job"))).collect()
 }
 

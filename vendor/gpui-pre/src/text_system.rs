@@ -1,15 +1,18 @@
-// Modified for godspeed: text fading in keeps its shaping (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: text fading in keeps its shaping, and right-to-left text (NOTICE-MODIFICATIONS.md).
 mod font_fallbacks;
 mod font_features;
 mod line;
 mod line_layout;
 mod line_wrapper;
+// Modified for godspeed: the rows and caret places of right-to-left text.
+mod right_to_left;
 
 pub use font_fallbacks::*;
 pub use font_features::*;
 pub use line::*;
 pub use line_layout::*;
 pub use line_wrapper::*;
+pub use right_to_left::is_right_to_left;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

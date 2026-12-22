@@ -1,3 +1,4 @@
+// Modified for godspeed: colors and lines under right-to-left text (NOTICE-MODIFICATIONS.md).
 use crate::{
     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
     SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
@@ -57,15 +58,9 @@ impl ShapedLine {
             self.text.len(),
             "cannot split a shaped line with an adjusted length"
         );
-        let byte_ordered = self
-            .layout
-            .runs
-            .iter()
-            .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
-            .is_sorted();
         ShapedLineCursor {
             line: self,
-            unordered_remainder: (!byte_ordered).then(|| self.clone()),
+            unordered_remainder: (!self.layout.glyphs_follow_text()).then(|| self.clone()),
             byte_index: 0,
             run_index: 0,
             glyph_index: 0,
@@ -547,8 +542,11 @@ fn paint_line(
         let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
         let baseline_offset = point(px(0.), padding_top + layout.ascent);
         let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
-        let mut decoration_runs = decoration_runs.iter();
+        let all_decoration_runs = decoration_runs;
+        let mut decoration_runs = all_decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
+        // Modified for godspeed: the current style run starts here.
+        let mut run_start = 0;
         let mut run_end = 0;
         let mut color = black();
         let mut current_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> = None;
@@ -592,7 +590,7 @@ fn paint_line(
                             underline_style,
                             window,
                         );
-                        if glyph.index < run_end {
+                        if (run_start..run_end).contains(&glyph.index) {
                             underline_origin.x = origin.x;
                             underline_origin.y += line_height;
                         } else {
@@ -610,7 +608,7 @@ fn paint_line(
                             glyph_origin.x - strikethrough_origin.x,
                             strikethrough_style,
                         );
-                        if glyph.index < run_end {
+                        if (run_start..run_end).contains(&glyph.index) {
                             strikethrough_origin.x = origin.x;
                             strikethrough_origin.y += line_height;
                         } else {
@@ -633,7 +631,14 @@ fn paint_line(
                 let mut finished_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> =
                     None;
                 let mut finished_strikethrough: Option<(Point<Pixels>, StrikethroughStyle)> = None;
-                if glyph.index >= run_end {
+                // Modified for godspeed: the glyphs of right-to-left text go back in
+                // the text, so the style run of an earlier place is looked up from
+                // the first one again.
+                if glyph.index < run_start {
+                    decoration_runs = all_decoration_runs.iter();
+                    run_end = 0;
+                }
+                if glyph.index < run_start || glyph.index >= run_end {
                     let mut style_run = decoration_runs.next();
 
                     // ignore style runs that apply to a partial glyph
@@ -645,6 +650,7 @@ fn paint_line(
                         style_run = decoration_runs.next();
                     }
 
+                    run_start = run_end;
                     if let Some(style_run) = style_run {
                         let style_run_start = run_end;
                         if let Some((_, underline_style, underline_range)) = &mut current_underline
@@ -652,7 +658,10 @@ fn paint_line(
                             if style_run.underline.as_ref() != Some(underline_style) {
                                 finished_underline = current_underline.take();
                             } else {
-                                underline_range.end = style_run_start + style_run.len as usize;
+                                underline_range.start = underline_range.start.min(style_run_start);
+                                underline_range.end = underline_range
+                                    .end
+                                    .max(style_run_start + style_run.len as usize);
                             }
                         }
                         if let Some(run_underline) = style_run.underline.as_ref() {
@@ -807,8 +816,11 @@ fn paint_line_background(
     cx: &mut App,
 ) -> Result<()> {
     window.paint_layer(|window| {
-        let mut decoration_runs = decoration_runs.iter();
+        let all_decoration_runs = decoration_runs;
+        let mut decoration_runs = all_decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
+        // Modified for godspeed: the current style run starts here.
+        let mut run_start = 0;
         let mut run_end = 0;
         let mut current_background: Option<(Point<Pixels>, Hsla)> = None;
         let text_system = cx.text_system().clone();
@@ -845,7 +857,7 @@ fn paint_line_background(
                             },
                             *background_color,
                         ));
-                        if glyph.index < run_end {
+                        if (run_start..run_end).contains(&glyph.index) {
                             background_origin.x = origin.x;
                             background_origin.y += line_height;
                         } else {
@@ -866,7 +878,14 @@ fn paint_line_background(
                 prev_glyph_position = glyph.position;
 
                 let mut finished_background: Option<(Point<Pixels>, Hsla)> = None;
-                if glyph.index >= run_end {
+                // Modified for godspeed: the glyphs of right-to-left text go back in
+                // the text, so the style run of an earlier place is looked up from
+                // the first one again.
+                if glyph.index < run_start {
+                    decoration_runs = all_decoration_runs.iter();
+                    run_end = 0;
+                }
+                if glyph.index < run_start || glyph.index >= run_end {
                     let mut style_run = decoration_runs.next();
 
                     // ignore style runs that apply to a partial glyph
@@ -878,6 +897,7 @@ fn paint_line_background(
                         style_run = decoration_runs.next();
                     }
 
+                    run_start = run_end;
                     if let Some(style_run) = style_run {
                         if let Some((_, background_color)) = &mut current_background
                             && style_run.background_color.as_ref() != Some(background_color)
@@ -1269,6 +1289,7 @@ mod tests {
                             glyph_ix: 2,
                         }]),
                         wrap_width: Some(px(16.)),
+                        ..Default::default()
                     }),
                     text: line.text,
                     decoration_runs: line.decoration_runs.into_vec(),
@@ -1311,6 +1332,50 @@ mod tests {
                 );
                 assert_underline_primitives_eq(&window.next_frame.scene.underlines, &original);
             }
+        });
+    }
+
+    /// Modified for godspeed: the line under a word stands under that word when
+    /// the glyphs run from right to left.
+    #[gpui::test]
+    fn test_underline_of_right_to_left_text(cx: &mut TestAppContext) {
+        test_underline_handler_at_scales(cx, |window, cx| {
+            let style = UnderlineStyle {
+                thickness: px(1.),
+                color: Some(black()),
+                wavy: false,
+            };
+            let plain = DecorationRun {
+                len: 1,
+                color: black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let underlined = DecorationRun {
+                len: 2,
+                underline: Some(style),
+                ..plain.clone()
+            };
+            let mut line =
+                underline_test_line("abcd", &[plain.clone(), underlined, plain], false, window);
+            let layout = Arc::get_mut(&mut line.layout).unwrap();
+            let glyphs = layout.runs.iter_mut().flat_map(|run| &mut run.glyphs);
+            for (glyph, index) in glyphs.zip([3, 2, 1, 0]) {
+                glyph.index = index;
+            }
+            let mut strokes = Vec::new();
+            line.paint_with_underline_handler(
+                point(px(0.), px(0.)),
+                px(20.),
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+                |range, origin, width, _, _| strokes.push((range, origin.x, width)),
+            )
+            .unwrap();
+            assert_eq!(strokes, [(1..3, px(8.), px(16.))]);
         });
     }
 

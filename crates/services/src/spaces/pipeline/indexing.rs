@@ -124,7 +124,7 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, search_resources};
-	use crate::spaces::files::replace_copied_file;
+	use crate::spaces::files::{replace_copied_file, retry_file};
 	use crate::spaces::space_search::space_search;
 	use crate::spaces::text_cache::{read_cached_text, write_cached_text};
 	use crate::spaces::{add_copied_file, keep_page, kept_pages_at, write_agent_file};
@@ -209,6 +209,44 @@ mod tests {
 		assert!(app.search.is_file_indexed(&space_id, &file_id, &fp));
 		index_unindexed_files(&app).await;
 		assert!(app.search.is_file_indexed(&space_id, &file_id, &indexed_fp("Lecture 1.srt", &fp, &BTreeMap::new())));
+	}
+
+	#[tokio::test]
+	async fn a_replaced_recording_is_not_searched_by_the_words_of_the_one_before() {
+		let root = scratch_dir("replaced-recording-search");
+		let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+		let app = App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), search_resources(&root, repo)), None);
+		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let file_id = write_agent_file(&app, &space_id, "Lecture 1.mp3", b"sound", FileKind::Info).unwrap().0["id"].as_str().unwrap().to_owned();
+		// The recording's transcript, saved before the queue first runs, so nothing is transcribed here.
+		let fp_of = |bytes: &[u8]| gs_base::hash::sha256_hex(bytes)[..16].to_owned();
+		fsx::write_text_atomic(&transcript_path_of(&app, &space_id, &file_id).unwrap(), "Cells divide.\n").unwrap();
+		write_cached_text(&app, &space_id, &file_id, "Lecture 1.mp3", &fp_of(b"sound"), "Cells divide.");
+		wait_indexed(&app, &space_id, &file_id, &fp_of(b"sound")).await;
+
+		let new_fp = fp_of(b"another sound");
+		let mut record = app.stores.spaces.get_space(&space_id).unwrap();
+		let sound = space_file_path(&app, &record, file_in(&record, &file_id).unwrap()).unwrap();
+		fsx::write_atomic(Path::new(&sound), b"another sound", None).unwrap();
+		retry_file(&app, &space_id, &file_id).unwrap();
+		for _ in 0..400 {
+			record = app.stores.spaces.get_space(&space_id).unwrap();
+			if file_in(&record, &file_id).unwrap()["contentFp"].as_str() == Some(new_fp.as_str()) && app.spaces.queues.lock().is_empty() {
+				break;
+			}
+			clock::sleep(10).await;
+		}
+		let file = file_in(&record, &file_id).unwrap();
+		assert_eq!(file["contentFp"].as_str(), Some(new_fp.as_str()));
+		let files = record["files"].items();
+		let before = app.search.search_space_files(&space_id, files, "cells", 5).await.unwrap().0;
+		assert!(!before.contains("Cells divide"), "{before}");
+
+		// Its own transcript is indexed once it is made.
+		let abs = space_file_path(&app, &record, file).unwrap();
+		index_for_search(&app, &space_id, file, Path::new(&abs), &new_fp, Some("Rivers carve valleys.")).await;
+		let after = app.search.search_space_files(&space_id, files, "rivers", 5).await.unwrap().0;
+		assert!(after.contains("Rivers carve valleys") && !after.contains("Cells divide"), "{after}");
 	}
 
 	#[tokio::test]

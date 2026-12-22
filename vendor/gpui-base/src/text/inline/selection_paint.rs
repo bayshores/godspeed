@@ -1,3 +1,4 @@
+// Modified for godspeed: hands the glyph boxes the shaped lines (NOTICE-MODIFICATIONS.md).
 //! Paint a selection using the same glyph extents as text range highlights.
 use super::{GlyphBox, aligned_row_left, glyph_boxes, range_boxes};
 use gpui::{Bounds, Pixels, TextAlign, TextLayout, WrappedLineLayout, point, size};
@@ -50,7 +51,7 @@ pub(super) fn visit(
         });
         if stale {
             let mut rows = Vec::new();
-            for glyph in glyph_boxes(layout, align, width) {
+            for glyph in glyph_boxes(&lines, align, width) {
                 if glyph.row >= rows.len() {
                     rows.resize_with(glyph.row + 1, Row::default);
                 }

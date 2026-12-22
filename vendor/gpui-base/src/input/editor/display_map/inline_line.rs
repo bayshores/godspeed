@@ -1,5 +1,8 @@
+// Modified for godspeed: the caret, clicks and the selection in right-to-left text (NOTICE-MODIFICATIONS.md).
 //! A visual row whose offsets remain in source UTF-8 bytes.
 use gpui::{App, Pixels, Point, ShapedLine, SharedString, TextAlign, Window, point, px};
+// Modified for godspeed.
+use smallvec::{SmallVec, smallvec};
 use std::ops::Range;
 
 pub(crate) struct InlineFragment {
@@ -56,15 +59,56 @@ impl InputLine {
         }
     }
     pub(crate) fn x_for_index(&self, ix: usize) -> Pixels {
+        self.place(ix, |line, ix| line.x_for_index(ix))
+    }
+    /// Modified for godspeed: where the caret stands at `ix`, in right-to-left text too.
+    pub(crate) fn caret_x_for_index(&self, ix: usize) -> Pixels {
+        self.place(ix, |line, ix| line.caret_x_for_index(ix))
+    }
+    /// Modified for godspeed: the left and right edges of the pieces that draw `range`, from left
+    /// to right. There is always one at least, and several where the text changes direction.
+    pub(crate) fn boxes_for_range(&self, range: Range<usize>) -> SmallVec<[Range<Pixels>; 1]> {
         match &self.content {
-            Content::Text(line) => line.x_for_index(ix),
+            Content::Text(line) => line.boxes_for_range(range),
+            Content::Inline(_) => {
+                smallvec![self.x_for_index(range.start)..self.x_for_index(range.end)]
+            }
+        }
+    }
+    /// Modified for godspeed: the pieces of `range`, with a cell `newline_width` wide for the
+    /// newline after the row. It stands past the row's end: on the left in right-to-left text.
+    pub(crate) fn boxes_with_newline(
+        &self,
+        range: Range<usize>,
+        newline_width: Pixels,
+    ) -> SmallVec<[Range<Pixels>; 1]> {
+        let mut boxes = self.boxes_for_range(range);
+        boxes.retain(|piece| piece.start < piece.end);
+        if unicode_bidi::get_base_direction(self.text.as_ref()) == unicode_bidi::Direction::Rtl {
+            match boxes.first_mut() {
+                Some(first) if first.start <= px(0.) => first.start = -newline_width,
+                _ => boxes.insert(0, -newline_width..px(0.)),
+            }
+        } else {
+            let end = self.width + newline_width;
+            match boxes.last_mut() {
+                Some(last) if last.end >= self.width => last.end = end,
+                _ => boxes.push(self.width..end),
+            }
+        }
+        boxes
+    }
+    /// Modified for godspeed: the place of `ix`, which `in_line` finds inside a shaped line.
+    fn place(&self, ix: usize, in_line: impl Fn(&ShapedLine, usize) -> Pixels) -> Pixels {
+        match &self.content {
+            Content::Text(line) => in_line(line, ix),
             Content::Inline(fragments) => {
                 for f in fragments {
                     if ix < f.range.end {
                         return f.x
                             + f.text.as_ref().map_or(
                                 if ix <= f.range.start { px(0.) } else { f.width },
-                                |line| line.x_for_index(ix.saturating_sub(f.range.start)),
+                                |line| in_line(line, ix.saturating_sub(f.range.start)),
                             );
                     }
                 }
@@ -74,7 +118,8 @@ impl InputLine {
     }
     pub(crate) fn closest_index_for_x(&self, x: Pixels) -> usize {
         match &self.content {
-            Content::Text(line) => line.closest_index_for_x(x),
+            // Modified for godspeed.
+            Content::Text(line) => line.closest_caret_for_x(x),
             Content::Inline(fragments) => {
                 for f in fragments {
                     if x <= f.x + f.width {
@@ -84,7 +129,7 @@ impl InputLine {
                             } else {
                                 f.range.end
                             },
-                            |line| f.range.start + line.closest_index_for_x(x - f.x),
+                            |line| f.range.start + line.closest_caret_for_x(x - f.x),
                         );
                     }
                 }

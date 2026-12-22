@@ -1,3 +1,4 @@
+// Modified for godspeed: the caret, clicks and shown spaces in right-to-left text (NOTICE-MODIFICATIONS.md).
 use super::inline_line::InputLine;
 mod char_widths;
 mod measurements;
@@ -1465,8 +1466,10 @@ impl LineLayout {
             for (relative_offset, c) in wrapped_line.text.char_indices() {
                 if matches!(c, ' ' | '\t') {
                     let is_tab = c == '\t';
-                    let start_x = wrapped_line.x_for_index(relative_offset);
-                    let end_x = wrapped_line.x_for_index(relative_offset + c.len_utf8());
+                    // Modified for godspeed: where the space is drawn, in right-to-left text too.
+                    let boxes = wrapped_line
+                        .boxes_for_range(relative_offset..relative_offset + c.len_utf8());
+                    let (start_x, end_x) = (boxes[0].start, boxes[0].end);
                     // Center the indicator in the actual character's space
                     let x_position = if c == ' ' {
                         (start_x + end_x).half() - space_indicator_offset
@@ -1520,7 +1523,8 @@ impl LineLayout {
             };
 
             if matches {
-                let x = line.x_for_index(offset.saturating_sub(acc_len))
+                // Modified for godspeed: the caret's place, in right-to-left text too.
+                let x = line.caret_x_for_index(offset.saturating_sub(acc_len))
                     + self.row_x(i, last_layout.content_width);
                 return Some(point(x, offset_y));
             }
@@ -1544,7 +1548,9 @@ impl LineLayout {
 
         for (i, line) in self.wrapped_lines.iter().enumerate() {
             let x = x - self.row_x(i, last_layout.content_width);
-            if x <= line.width {
+            // Modified for godspeed: past the right edge is not the end of every line. The start of
+            // right-to-left text is there.
+            if x <= line.width || i + 1 == self.wrapped_lines.len() {
                 return acc_len + line.closest_index_for_x(x);
             }
             acc_len += line.len;
@@ -2302,6 +2308,101 @@ mod tests {
             cursor_bounds: None,
             text_align: TextAlign::Left,
             content_width: px(0.),
+        }
+    }
+
+    /// Modified for godspeed: the tests of right-to-left text.
+    mod right_to_left {
+        use super::*;
+
+        /// A line whose glyphs, ten pixels wide each, draw the places of `text` in `indices` from
+        /// left to right, the way the platform hands them over.
+        fn shaped_line(text: &'static str, indices: &[usize]) -> ShapedLine {
+            let glyph = |(position, index): (usize, &usize)| gpui::ShapedGlyph {
+                id: gpui::GlyphId(0),
+                position: point(px(position as f32 * 10.), px(0.)),
+                index: *index,
+                is_emoji: false,
+            };
+            let mut line = ShapedLine::default();
+            line.text = text.into();
+            *line = std::sync::Arc::new(gpui::LineLayout {
+                width: px(indices.len() as f32 * 10.),
+                runs: vec![gpui::ShapedRun {
+                    font_id: gpui::FontId(0),
+                    glyphs: indices.iter().enumerate().map(glyph).collect(),
+                }],
+                len: text.len(),
+                ..Default::default()
+            });
+            line
+        }
+
+        fn right_to_left_line() -> LineLayout {
+            let mut line_layout = LineLayout::new();
+            line_layout.set_wrapped_lines(smallvec::smallvec![shaped_line(
+                "אבג דהו",
+                &[11, 9, 7, 6, 4, 2, 0]
+            )]);
+            line_layout
+        }
+
+        #[test]
+        fn the_caret_and_clicks_follow_right_to_left_text() {
+            let line_layout = right_to_left_line();
+            let last_layout = test_last_layout(px(20.));
+
+            for (offset, x) in [(0, 70.), (2, 60.), (6, 40.), (11, 10.), (13, 0.)] {
+                assert_eq!(
+                    line_layout.position_for_index(offset, &last_layout, false),
+                    Some(point(px(x), px(0.))),
+                    "at {offset}"
+                );
+            }
+            for (x, offset) in [(-5., 13), (12., 11), (38., 6), (69., 0), (200., 0)] {
+                assert_eq!(
+                    line_layout.closest_index_for_x(px(x), &last_layout),
+                    offset,
+                    "at {x}"
+                );
+                assert_eq!(
+                    line_layout.closest_index_for_position(point(px(x), px(5.)), &last_layout),
+                    Some((offset, false)),
+                    "at {x}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_selected_newline_stands_left_of_right_to_left_text() {
+            let line_layout = right_to_left_line();
+            let row = &line_layout.wrapped_lines[0];
+            assert_eq!(row.boxes_for_range(2..6).to_vec(), [px(40.)..px(60.)]);
+            assert_eq!(
+                row.boxes_with_newline(6..13, px(5.)).to_vec(),
+                [px(-5.)..px(40.)]
+            );
+            assert_eq!(
+                row.boxes_with_newline(13..13, px(5.)).to_vec(),
+                [px(-5.)..px(0.)]
+            );
+
+            let english = InputLine::from(shaped_line("abc", &[0, 1, 2]));
+            assert_eq!(
+                english.boxes_with_newline(1..3, px(5.)).to_vec(),
+                [px(10.)..px(35.)]
+            );
+            assert_eq!(
+                english.boxes_with_newline(3..3, px(5.)).to_vec(),
+                [px(30.)..px(35.)]
+            );
+        }
+
+        #[test]
+        fn a_shown_space_stands_in_its_place_in_right_to_left_text() {
+            let line_layout =
+                right_to_left_line().with_whitespaces(Some(WhitespaceIndicators::default()));
+            assert_eq!(line_layout.whitespace_chars, [(0, px(35.), None)]);
         }
     }
 

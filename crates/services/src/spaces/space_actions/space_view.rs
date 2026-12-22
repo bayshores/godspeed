@@ -62,9 +62,9 @@ fn file_entry(app: &App, record: &Json, sizes: &Obj, f: &Json) -> Json {
 	Json::Obj(entry)
 }
 
-/// The space's deadlines: open deadlines carry their covered files by id and name, while done
-/// deadlines keep only id, name, date, done, and counts for their file lists so old exams do not
-/// bloat `read_space`.
+/// The space's deadlines: open deadlines carry their covered files and assignment sheet by id and
+/// name, while done deadlines keep only id, name, date, done, and counts for their file lists so
+/// old exams do not bloat `read_space`.
 fn deadline_entries(record: &Json) -> Vec<Json> {
 	let named = |ids: &Json| -> Vec<Json> {
 		ids.as_arr()
@@ -111,6 +111,9 @@ fn deadline_entries(record: &Json) -> Vec<Json> {
 			}
 			if d["aboutFileId"].truthy() {
 				entry.insert("about", named(&json!([d["aboutFileId"]]))[0].clone());
+			}
+			if d["assignmentFileId"].truthy() {
+				entry.insert("assignment", named(&json!([d["assignmentFileId"]]))[0].clone());
 			}
 			Json::Obj(entry)
 		})
@@ -282,6 +285,30 @@ mod tests {
 		// Explicit `files: false` with `name` still lists matching files because `name` implies `files: true`.
 		let (explicit_false, _) = value(actions(&app).read_space(&json!({ "space_id": space_id, "files": false, "name": "hw7" })));
 		assert_eq!(explicit_false["files"], filtered["files"]);
+	}
+
+	#[test]
+	fn an_open_deadline_names_its_assignment_sheet() {
+		let app = test_app(&scratch_dir("space-view-sheet"));
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
+		let sheet = json!({ "id": "f_sheet", "origin": "copied", "name": "final_version2.pdf", "path": "f_sheet/final_version2.pdf", "kind": "study", "contentFp": "", "status": "ready", "addedAt": "t" });
+		app.stores.spaces
+			.rewrite_space(&space_id, |r| {
+				let mut next = r.clone();
+				next.as_obj_mut().unwrap().insert("files", json!([sheet]));
+				next
+			})
+			.unwrap();
+		for deadline in [
+			json!({ "kind": "homework", "name": "HW 6", "date": "2099-11-20", "fileIds": [], "assignmentFileId": "f_sheet" }),
+			json!({ "kind": "homework", "name": "HW 7", "date": "2099-11-27", "fileIds": [] }),
+		] {
+			app.stores.spaces.add_deadline(&space_id, &deadline).unwrap();
+		}
+
+		let (view, _) = value(actions(&app).read_space(&json!({ "space_id": space_id })));
+		assert_eq!(view["deadlines"][0]["assignment"], json!({ "id": "f_sheet", "name": "final_version2.pdf" }));
+		assert!(view["deadlines"][1].get("assignment").is_none(), "{:?}", view["deadlines"][1]);
 	}
 
 	#[test]

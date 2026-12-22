@@ -40,6 +40,30 @@ gpui shapes text in runs and starts a new run wherever the color changes, so no 
 |---|---|
 | `src/text_system.rs` | `shapes_as_one`: colors that differ only in alpha, the underline's, the strikethrough's and the background's included, do not start a new shaping run, in `shape_text` and in the runs `layout_line` shapes. |
 
+## An ellipsis leaves signs whole
+
+A name too long for its room was cut before any character, so one that ended at a flag, a joined emoji or a letter with its accent apart showed a part of it before the ellipsis, which is another picture or another letter.
+
+| Where | Change |
+|---|---|
+| `src/text_system/line_wrapper.rs` | `should_truncate_line`, for a cut at the end, and `truncate_wrapped_line` cut only between graphemes, as `wrap_line` already breaks a line. `truncate_wrapped_line` also starts each line at one. Text in ASCII skips the look for them. A cut at the start or in the middle is unchanged. |
+
+The tests are `a_cut_keeps_signs_whole_on_one_line` and `a_cut_keeps_signs_whole_on_the_last_of_several_lines`, in the same file.
+
+## Right-to-left text
+
+The platform hands over a line's glyphs in the order they stand on the screen. gpui read them as the order of the text, so a wrapped paragraph of Hebrew or Arabic showed its end on the first row and its start on the last, the caret stood at the left edge for every place but the end, a click gave the end or the start, and an underline covered the wrong letters. A line whose glyphs follow the text takes the same path as before.
+
+| Where | Change |
+|---|---|
+| `src/text_system/right_to_left.rs` (new) | Which text is right-to-left (`is_right_to_left`), the glyphs put row by row, where the caret stands and which letter is at a place, the boxes of a range (`ShapedLine::caret_x_for_index`, `closest_caret_for_x`, `boxes_for_range`), the width of the text before a place (`LineLayout::advance_before`), and where each row starts (`WrappedLineLayout::row_starts`). Its unit tests. |
+| `src/text_system.rs` | The `right_to_left` module, and `is_right_to_left` made public. |
+| `src/text_system/line_layout.rs` | A wrapped line of right-to-left text breaks in the order of the text and keeps its caret places, which its places and clicks read. The space that Core Text hangs off the left edge is moved into the line (`start_at_the_left_edge`). Unit tests. |
+| `src/text_system/line.rs` | Colors, underlines, strikethroughs and backgrounds go by the place each glyph draws. Unit test. |
+| `src/elements/text.rs` | Reads the row starts from `row_starts`. |
+
+The tests are the ones with `right_to_left` in their name or their module's.
+
 ## Warm tooltip
 
 A tooltip waits 500 ms after the pointer comes onto its element. One asked for while another that shows something is on the screen, or within 1 s after one went off it, opens at once, as macOS's do. A press or a scroll that takes a tooltip away does not warm: the next one waits.

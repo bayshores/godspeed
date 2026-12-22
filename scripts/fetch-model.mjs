@@ -10,6 +10,8 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { download } from "./download.mjs";
+
 const MODEL = "Snowflake/snowflake-arctic-embed-xs";
 const REVISION = "d8c86521100d3556476a063fc2342036d45c106f";
 const FILES = {
@@ -26,12 +28,10 @@ for (const [name, expected] of Object.entries(FILES)) {
 	const target = path.join(dir, name);
 	if (fs.existsSync(target) && sha256(fs.readFileSync(target)) === expected) continue;
 	const url = `https://huggingface.co/${MODEL}/resolve/${REVISION}/${name}`;
-	const res = await fetch(url);
-	if (!res.ok) {
-		console.error(`[fetch-model] ${url}: HTTP ${res.status}`);
+	const bytes = await download("fetch-model", url).catch((error) => {
+		console.error(`[fetch-model] ${error.message}`);
 		process.exit(1);
-	}
-	const bytes = Buffer.from(await res.arrayBuffer());
+	});
 	if (sha256(bytes) !== expected) {
 		console.error(`[fetch-model] ${name}: sha256 mismatch, refusing to use it`);
 		process.exit(1);

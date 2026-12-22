@@ -8,25 +8,50 @@ use gpui_kit::{App, HighlightStyle, SharedString};
 use super::band::find_tone;
 use crate::look::ActiveLook as _;
 
-/// The byte ranges where `word` shows in `text`, ignoring the case of ASCII letters, without
-/// overlaps.
+/// The byte ranges where `word` shows in `text`, ignoring the case of letters, without overlaps.
+/// Each range starts and ends on a whole character.
 pub(crate) fn places(text: &str, word: &str) -> Vec<Range<usize>> {
-	let (hay, needle) = (text.as_bytes(), word.as_bytes());
 	let mut found = Vec::new();
-	if needle.is_empty() {
+	if word.is_empty() {
 		return found;
 	}
+	let folded: Vec<char> = word.chars().flat_map(without_case).collect();
+	// The lights are looked up while drawing, so plain ASCII is compared as bytes, which is quicker.
+	let is_ascii = text.is_ascii() && word.is_ascii();
 	let mut at = 0;
-	while at + needle.len() <= hay.len() {
-		// Bytes past ASCII must match exactly, so a match that starts on a character also ends on one.
-		if text.is_char_boundary(at) && hay[at..at + needle.len()].eq_ignore_ascii_case(needle) {
-			found.push(at..at + needle.len());
-			at += needle.len();
+	while at < text.len() {
+		let len = if is_ascii {
+			text.as_bytes().get(at..at + word.len()).filter(|part| part.eq_ignore_ascii_case(word.as_bytes())).map(<[u8]>::len)
 		} else {
-			at += 1;
+			matched_len(&text[at..], &folded)
+		};
+		if let Some(len) = len {
+			found.push(at..at + len);
 		}
+		at += len.unwrap_or_else(|| text[at..].chars().next().map_or(1, char::len_utf8));
 	}
 	found
+}
+
+/// How many bytes at the start of `rest` read as `folded`, a word without its case. A character
+/// that is several without its case matches with all of them or not at all.
+fn matched_len(rest: &str, folded: &[char]) -> Option<usize> {
+	let mut left = folded;
+	for (at, c) in rest.char_indices() {
+		if left.is_empty() {
+			return Some(at);
+		}
+		for c in without_case(c) {
+			left = left.strip_prefix(&[c])?;
+		}
+	}
+	left.is_empty().then_some(rest.len())
+}
+
+/// `c` in lowercase. The Greek sigma that ends a word counts as the other small one, since one
+/// capital stands for both.
+fn without_case(c: char) -> impl Iterator<Item = char> {
+	c.to_lowercase().map(|c| if c == 'ς' { 'σ' } else { c })
 }
 
 /// How Find lights each of a block's words: the ranges it marks in them and how.
@@ -59,6 +84,26 @@ mod tests {
 	#[test]
 	fn every_place_is_found_whatever_its_case() {
 		assert_eq!(places("Sum the sum. SUM!", "sum"), [0..3, 8..11, 13..16]);
+		assert!(places("sum", "summary").is_empty());
+	}
+
+	#[test]
+	fn the_case_of_letters_outside_english_is_ignored_too() {
+		assert_eq!(places("Энтропия растёт, энтропия!", "энтропия"), [0..16, 31..47]);
+		assert_eq!(places("École", "école"), vec![0..6]);
+		assert_eq!(places("école", "ÉCOLE"), vec![0..6]);
+		assert_eq!(places("Ωμέγα", "ωμέγα"), vec![0..10]);
+		assert_eq!(places("ΛΟΓΟΣ λόγος", "λογος"), vec![0..10]);
+		assert_eq!(places("ééé", "éé"), vec![0..4], "places overlap");
+	}
+
+	#[test]
+	fn a_letter_longer_without_its_case_matches_whole_or_not_at_all() {
+		// The Turkish dotted capital I is an i and a dot above in lowercase.
+		assert!(places("aİb", "i").is_empty());
+		assert!(places("aİb", "ai").is_empty());
+		assert_eq!(places("aİb", "İ"), vec![1..3]);
+		assert_eq!(places("aİb", "i\u{307}b"), vec![1..4]);
 	}
 
 	#[test]

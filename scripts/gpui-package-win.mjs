@@ -14,6 +14,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { download } from "./download.mjs";
 import {
 	APP_NAME,
 	REPO_ROOT,
@@ -36,9 +37,7 @@ const WEBVIEW2_BOOTSTRAPPER = "https://go.microsoft.com/fwlink/p/?LinkId=2124703
  */
 async function fetchWebView2Bootstrapper(dir) {
 	const file = path.join(dir, "MicrosoftEdgeWebview2Setup.exe");
-	const response = await fetch(WEBVIEW2_BOOTSTRAPPER);
-	if (!response.ok) throw new Error(`WebView2 bootstrapper download failed: HTTP ${response.status}`);
-	fs.writeFileSync(file, Buffer.from(await response.arrayBuffer()));
+	fs.writeFileSync(file, await download("gpui-package-win", WEBVIEW2_BOOTSTRAPPER));
 	if (process.platform === "win32") {
 		const check = `$s = Get-AuthenticodeSignature -LiteralPath '${file.replaceAll("'", "''")}'; "$($s.Status)|$($s.SignerCertificate.Subject)"`;
 		const answer = execFileSync("powershell", ["-NoProfile", "-Command", check], { encoding: "utf8" }).trim();

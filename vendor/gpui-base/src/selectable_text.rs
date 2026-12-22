@@ -1,3 +1,4 @@
+// Modified for godspeed: the selection in right-to-left text (NOTICE-MODIFICATIONS.md).
 use std::ops::Range;
 
 use gpui::{
@@ -7,7 +8,8 @@ use gpui::{
 };
 
 use crate::{
-    TextSelectionHandle, TextSelectionRegistration, TextSelectionRun, text::RevealHandlerFn,
+    TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
+    text::{RevealHandlerFn, right_to_left::range_quads},
 };
 
 /// Plain text that participates in the window-scoped [`TextSelection`](crate::TextSelection).
@@ -160,7 +162,11 @@ impl SelectableText {
         ) else {
             return;
         };
-        for bounds in selection_quad_bounds(start, end, layout.bounds(), layout.line_height()) {
+        // Modified for godspeed: right-to-left text is lit where its glyphs stand.
+        let quads = range_quads(layout, range).unwrap_or_else(|| {
+            selection_quad_bounds(start, end, layout.bounds(), layout.line_height())
+        });
+        for bounds in quads {
             window.paint_quad(PaintQuad {
                 bounds,
                 background: color.into(),

@@ -352,8 +352,7 @@ pub(crate) fn lesson_answered_topics(app: &App, chat_id: &str, since: Option<&st
 	Ok(out)
 }
 
-/// The space's files with the source id their facts are born under, and the problems listed for
-/// each.
+/// The space's files with the source id their facts carry, and the problems listed for each.
 pub(super) fn progress_files(record: Option<&Json>) -> Vec<Json> {
 	let Some(record) = record else { return Vec::new() };
 	let space_id = record["id"].str_or_empty();

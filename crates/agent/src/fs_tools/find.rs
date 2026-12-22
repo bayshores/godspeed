@@ -13,7 +13,7 @@ use super::glob::GlobMatcher;
 use super::protected::Protected;
 use crate::tools::fn_tool::FnTool;
 use gs_core::session::schema::{self, integer, string, string_min};
-use super::walk::{timeout_notice, walk_files_within};
+use super::walk::{LIBRARY_SKIPPED, timeout_notice, walk_files_within};
 
 const DEFAULT_LIMIT: usize = 1000;
 
@@ -29,7 +29,7 @@ pub fn find_tool(protected: Arc<Protected>) -> Arc<dyn Tool> {
 	FnTool::server(
 		"find",
 		format!(
-			"Search for files by glob pattern (case is ignored; supports *, **, ?, [...], and {{a,b}}). Returns matching file paths relative to the search directory. Ignores node_modules, .git, Library and AppData directories unless named explicitly. Output is truncated to {DEFAULT_LIMIT} results or {} (whichever is hit first).",
+			"Search for files by glob pattern (case is ignored; supports *, **, ?, [...], and {{a,b}}). Returns matching file paths relative to the search directory. Ignores node_modules, .git, and the home folder's Library and AppData directories unless named explicitly. Output is truncated to {DEFAULT_LIMIT} results or {} (whichever is hit first).",
 			output_limit()
 		),
 		parameters,
@@ -83,7 +83,7 @@ fn find_within(dir: &Path, pattern: &str, limit: usize, guard: &Protected, abort
 		return Ok(Json::Str(if walked.timed_out {
 			timeout_notice(dir, &walked.unreached_dirs, false)
 		} else if walked.skipped_library {
-			format!("No files found matching pattern in {} (Library, including Google Drive and iCloud, is skipped unless named explicitly.)", resolve(dir).display())
+			format!("No files found matching pattern in {} ({LIBRARY_SKIPPED}.)", resolve(dir).display())
 		} else {
 			format!("No files found matching pattern in {}", resolve(dir).display())
 		}));

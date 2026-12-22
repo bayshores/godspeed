@@ -1,5 +1,5 @@
 //! Headless Mac layout, interaction, and screenshot checks for plugins and demos:
-//! - Lesson bar plugin words (`LessonBar`) + inline `DemoCard` (ready, failed, and runtime error
+//! - Lesson bar plugin words (`LessonBar`) + inline `DemoCard` (ready, failed, stopped, and runtime error
 //!   with `"Send to teacher"`) in the lesson column.
 //! - Space header plugin tabs + Space plugin host view (`Place::Plugin`).
 //!
@@ -18,7 +18,7 @@ use crate::kit::{ctl, reg};
 use crate::lesson_bar::{LessonBar, PluginWindowStatus};
 use crate::pages::Place;
 use crate::records::lesson_items::RecordItem;
-use crate::records::plugins_runtime::{DemoArtifact, PluginSlot, plugins_at};
+use crate::records::plugins_runtime::{DemoArtifact, DemoOutcome, PluginSlot, plugins_at};
 
 fn sample_plugins_json() -> gs_json::Json {
 	json!([
@@ -79,14 +79,21 @@ pub(super) fn lesson_record_with_demos() -> crate::records::lesson::LessonRecord
 		title: SharedString::from("Bayes base-rate simulator"),
 		html: SharedString::from("<!doctype html><html><body><h1>Bayes</h1></body></html>"),
 		notes: Some(SharedString::from("Drag the prevalence and false-positive sliders to see P(D | +) move.")),
-		failed: false,
+		outcome: DemoOutcome::Ready,
 	}));
 	record.items.push(RecordItem::Demo(DemoArtifact {
 		id: SharedString::from("steer_fail_1"),
 		title: SharedString::from("What a positive test tells you when the illness is rare"),
 		html: SharedString::default(),
 		notes: None,
-		failed: true,
+		outcome: DemoOutcome::Failed,
+	}));
+	record.items.push(RecordItem::Demo(DemoArtifact {
+		id: SharedString::from("steer_stop_1"),
+		title: SharedString::from("Damped oscillator"),
+		html: SharedString::default(),
+		notes: None,
+		outcome: DemoOutcome::Stopped,
 	}));
 	record
 }
@@ -111,7 +118,7 @@ fn a_long_space_name_leaves_the_plugins_tab_in_sight_at_the_largest_text() {
 	.unwrap();
 }
 
-/// Verifies lesson bar plugin words, inline DemoCards (ready, failed, error), and Space plugin
+/// Verifies lesson bar plugin words, inline DemoCards (ready, failed, stopped, error), and Space plugin
 /// tab host view across all four widths without opening any native OS window.
 #[test]
 pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
@@ -119,7 +126,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
 
 	for (width, class) in WIDTHS {
-		// 1. Lesson with plugin words in the head + ready & failed DemoCards in the column.
+		// 1. Lesson with plugin words in the head + ready, failed & stopped DemoCards in the column.
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::SavedLesson(CHAT_ID.into()));
 		let bar = seed_fixture_bar(&mut cx, window, &frame);
 		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
@@ -137,6 +144,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 		}
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:demo-4")).is_some()).unwrap(), "ready DemoCard missing at {width}");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:demo-title-5".into())).is_some()).unwrap(), "the failed demo's name is missing at {width}");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:demo-ended-6".into())).is_some()).unwrap(), "the stopped demo's card is missing at {width}");
 		let mut breaches = check_frame_rules(&mut cx, window, class);
 		let asked = frames_asked_at_rest(&mut cx, window);
 		if asked > 0 {

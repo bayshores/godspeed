@@ -4,9 +4,10 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, Hsla, SharedString, TestSupportExt as _, div, px};
 
 use gs_core::session::download_slug::slugify;
+use gs_core::session::tool_activity::TOOL_STOPPED;
 
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::sheet::sheet;
@@ -15,7 +16,7 @@ use crate::kit::{ctl, reg};
 use crate::lesson_bar::LessonBar;
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonModel;
-use crate::records::plugins_runtime::DemoArtifact;
+use crate::records::plugins_runtime::{DemoArtifact, DemoOutcome};
 
 type ClickAction = Box<dyn Fn(&mut App)>;
 type SendErrorAction = Box<dyn Fn(SharedString, &mut App)>;
@@ -79,9 +80,10 @@ pub(crate) fn demo_block(model: &LessonModel, demo: &DemoArtifact, at: usize, ca
 	)
 }
 
-fn failed_demo_card(demo: &DemoArtifact, at: usize, cx: &App) -> AnyElement {
+/// The card of a demo that was never built: its name, how it ended on a small `(word, ink, fill)`
+/// badge, and `note` under them.
+fn unbuilt_demo_card(demo: &DemoArtifact, at: usize, (word, ink, fill): (&'static str, Hsla, Hsla), note: &'static str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let note = demo.notes.clone().unwrap_or_else(|| SharedString::from("This demo couldn't be built."));
 	sheet(cx)
 		.id(reg(&format!("lesson:demo-{at}")))
 		.w_full()
@@ -101,8 +103,8 @@ fn failed_demo_card(demo: &DemoArtifact, at: usize, cx: &App) -> AnyElement {
 						.px(px(7.))
 						.py(px(2.))
 						.rounded(tokens.radius.block)
-						.bg(tokens.status.wrong_wash)
-						.child(Words::new("Failed", Role::Small, tokens.error_ink_on_wash()).named("lesson", &format!("demo-fail-{at}"))),
+						.bg(fill)
+						.child(Words::new(word, Role::Small, ink).named("lesson", &format!("demo-ended-{at}"))),
 				),
 		)
 		.child(Words::new(note, Role::Ui, tokens.text.two).named("lesson", &format!("demo-note-{at}")).wraps())
@@ -140,10 +142,12 @@ fn error_banner(title: &str, msg: &SharedString, at: usize, can_send: bool, on_s
 
 /// Renders one inline sheet `DemoCard` in the lesson column.
 fn draw_demo_card(demo: &DemoArtifact, at: usize, state: &DemoCardState, actions: DemoCardActions, cx: &App) -> AnyElement {
-	if demo.failed {
-		return failed_demo_card(demo, at, cx);
-	}
 	let tokens = &cx.look().tokens;
+	match demo.outcome {
+		DemoOutcome::Ready => {}
+		DemoOutcome::Failed => return unbuilt_demo_card(demo, at, ("Failed", tokens.error_ink_on_wash(), tokens.status.wrong_wash), "This demo couldn't be built.", cx),
+		DemoOutcome::Stopped => return unbuilt_demo_card(demo, at, (TOOL_STOPPED, tokens.text.two, tokens.surface.well), "You stopped this demo.", cx),
+	}
 	let on_open = actions.on_open;
 	let open_label = if state.is_open { "Focus window" } else { "Open demo" };
 	let open_btn = Key::new(ctl("lesson", &format!("demo-open-{at}")), KeyKind::Tile)

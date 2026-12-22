@@ -1,4 +1,4 @@
-// Modified for godspeed: the letter reveal's module (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal's module, and right-to-left text (NOTICE-MODIFICATIONS.md).
 #[cfg(test)]
 mod block_surface_tests;
 mod document;
@@ -25,6 +25,7 @@ mod text_view;
 mod utils;
 
 use gpui::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};
+pub(crate) use inline::right_to_left;
 pub use inline_element::*;
 pub use markdown_ext::*;
 pub use node::{CodeBlock, TableData};

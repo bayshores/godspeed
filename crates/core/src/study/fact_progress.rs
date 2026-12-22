@@ -8,7 +8,6 @@ use gs_json::{Json, Obj};
 
 use crate::contracts::space::display_name;
 use crate::spaces::file_state::FileKind;
-use crate::graph::session_clusters::birth_session_of;
 
 /// A fact's mark: its latest answer's outcome, or None when untested.
 pub fn fact_mark(fact: &Json) -> Option<&str> {
@@ -52,16 +51,24 @@ pub fn fact_from(fact: &Json) -> &'static str {
 	}
 }
 
+/// Every lesson and file that teaches a fact, each once: the one it was born in and those that
+/// taught it again, whose repeat is only a line on the fact.
+pub(crate) fn sources_of(fact: &Json) -> HashSet<&str> {
+	fact["provenance"].items().iter().filter_map(|point| point["chatId"].as_str()).filter(|source| !source.is_empty()).collect()
+}
+
 /// Coverage for every study file, in the space's file order: `{ fileId, name, facts, inLessons,
-/// share }`.
+/// share }`. A fact two files teach counts for both.
 pub(crate) fn file_coverage(files: &[Json], facts: &[Json]) -> Vec<Json> {
 	let mut by_source: HashMap<&str, (usize, usize)> = HashMap::new();
 	for fact in facts {
-		let Some(born) = birth_session_of(fact).filter(|b| !b.is_empty()) else { continue };
-		let entry = by_source.entry(born).or_default();
-		entry.0 += 1;
-		if fact["provenance"].items().iter().any(from_lesson) {
-			entry.1 += 1;
+		let in_lesson = fact["provenance"].items().iter().any(from_lesson);
+		for source in sources_of(fact) {
+			let entry = by_source.entry(source).or_default();
+			entry.0 += 1;
+			if in_lesson {
+				entry.1 += 1;
+			}
 		}
 	}
 	files
@@ -131,5 +138,16 @@ mod tests {
 		let cov = file_coverage(&files, &facts);
 		assert_eq!(stringify(&Json::from(cov.clone())), r#"[{"fileId":"f1","name":"A","displayName":"A","facts":2,"inLessons":1,"share":0.5},{"fileId":"f3","name":"B","displayName":"B","facts":1,"inLessons":0,"share":0},{"fileId":"f4","name":"C","displayName":"C","facts":0,"inLessons":0,"share":null}]"#);
 		assert_eq!(next_up_file(&cov).map(|f| f["fileId"].as_str().unwrap()), Some("f3"));
+	}
+
+	#[test]
+	fn a_fact_taught_again_counts_once_for_each_file_that_teaches_it() {
+		let facts = [json!({ "id": "1", "provenance": [{ "chatId": "src_a", "messageId": "m1" }, { "chatId": "src_b", "messageId": "m2" }, { "chatId": "src_b", "messageId": "m3" }] })];
+		let files = [
+			json!({ "id": "f1", "name": "A", "kind": "study", "sourceId": "src_a" }),
+			json!({ "id": "f2", "name": "B", "kind": "study", "sourceId": "src_b" }),
+		];
+		let counts: Vec<_> = file_coverage(&files, &facts).iter().map(|f| f["facts"].as_f64()).collect();
+		assert_eq!(counts, [Some(1.0), Some(1.0)]);
 	}
 }

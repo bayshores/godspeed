@@ -220,7 +220,6 @@ fn detail_panels(
 		today: &detail.today,
 		tallies: &detail.topic_tallies,
 		material,
-		file_facts: detail.deadline.file_ids.iter().filter_map(|id| detail.coverage.get(id)).map(|file| file.facts).sum(),
 		space_facts: detail.space_facts,
 		past,
 		teacher_name: &model.teacher,

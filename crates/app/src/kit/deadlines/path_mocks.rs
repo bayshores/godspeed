@@ -50,8 +50,6 @@ pub(crate) struct PathSpec<'a> {
 	pub(crate) today: &'a str,
 	pub(crate) tallies: &'a HashMap<SharedString, TopicTallyRecord>,
 	pub(crate) material: &'a DeadlineMaterial,
-	/// How many facts the deadline's own files gave.
-	pub(crate) file_facts: usize,
 	/// How many facts its whole space has while none is in a topic yet, `None` once it has topics.
 	pub(crate) space_facts: Option<usize>,
 	pub(crate) past: bool,
@@ -67,7 +65,7 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, window: &mut Window, cx
 	let ahead = !spec.deadline.done && !spec.past;
 	let plan = plan_days(spec.today, &spec.deadline.date, &spec.progress.topics);
 	let all_strong = plan.is_empty() && !spec.progress.topics.is_empty() && spec.progress.topics.iter().all(|t| status_of(t) == TopicStatus::Strong);
-	let needs_guide = ahead && spec.deadline.kind.as_ref() == "interview" && spec.progress.topics.is_empty() && spec.material.reading == 0 && spec.file_facts == 0;
+	let needs_guide = ahead && spec.deadline.kind.as_ref() == "interview" && spec.progress.topics.is_empty() && spec.material.reading == 0 && spec.progress.file_facts == 0;
 
 	// A plan whose only day is empty has nothing left to plan, so its topics are listed as they stand.
 	let rows_el = if plan.iter().any(|day| !day["topics"].items().is_empty()) {
@@ -81,7 +79,7 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, window: &mut Window, cx
 	let note_text = if needs_guide {
 		Some(format!("Nothing is planned yet. A plan needs study files, and the posting only tells {} about the interview.", spec.teacher_name))
 	} else if rows_el.is_none() && ahead {
-		Some(path_note(spec.teacher_name, spec.progress.has_files, spec.material.reading, spec.file_facts, spec.space_facts))
+		Some(path_note(spec.teacher_name, spec.progress.has_files, spec.material.reading, spec.progress.file_facts, spec.space_facts))
 	} else if all_strong {
 		Some("Every topic is strong. Study them to keep it that way.".to_owned())
 	} else {

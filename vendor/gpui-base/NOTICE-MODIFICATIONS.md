@@ -59,6 +59,35 @@ A drag after a double-click released outside the field also took the double-clic
 | `src/input/base/state.rs` | A press forgets the word of an earlier double-click (`on_mouse_down`). Enter reads the indentation of the whole line, not of the visual row (`indent_of_next_line_at` and the bracket split in `enter`). Unit tests of these and of Up, in `tests::godspeed`, which `node scripts/test-gpui-base-patch.mjs` runs too. |
 | `src/input/base/movement.rs` | Up with a selection moves from the start of the selection (`move_vertical`). |
 
+## A double-click takes a whole word
+
+A double-click on a word in Greek, Hebrew, Arabic, Korean or Hindi selected one letter, and on a flag or a joined emoji a part of it. The text view and the text field each had their own copy of the rule, which knew only Latin and Cyrillic letters.
+
+| Where | Change |
+|---|---|
+| `src/text_boundary.rs` | A word is letters and digits of any script with spaces between its words. The range goes by graphemes, so marks stay with their letter and a sign of several characters is taken whole. In Chinese, Japanese, Thai, Lao, Khmer and Burmese a double-click takes one sign, as only a dictionary could find a word. Unit tests, which `node scripts/test-gpui-base-patch.mjs` runs too. |
+| `src/text/selection.rs` | The text view uses that rule instead of its own copy (`word_range_at`). |
+
+## Right-to-left text
+
+A selection was drawn between the caret places of its two ends, which in Hebrew or Arabic, or in a row that mixes them with English, is not where its letters stand. A drag over the text view took the wrong letters. In a paragraph with code or formulas, the parts of a right-to-left row stood in the order of an English one.
+
+| Where | Change |
+|---|---|
+| `src/input/editor/display_map/inline_line.rs` | The caret place, the boxes of a range, and the cell of a selected newline, which stands left of a right-to-left row. |
+| `src/input/editor/display_map/text_wrapper.rs` | The caret, clicks past a row's right edge and shown spaces use them. Unit tests, in `tests::right_to_left`. |
+| `src/input/base/element.rs` | A selection or a frame has several pieces on a row where the text changes direction, with an outline for each group (`outline_groups`). Unit test. |
+| `src/input/base/state.rs` | The bounds of a range, for the input method too, run from left to right (`left_to_right`). |
+| `src/text/inline/right_to_left.rs` (new) | Which text a drag selects, tested glyph by glyph, and the rectangles behind a range. Unit tests. |
+| `src/text/inline.rs` | Uses it for a paragraph that holds right-to-left text (`project_selection`), and measures each row from glyph to glyph (`text_line_bounds`). The test text system orders right-to-left glyphs as the platforms do. |
+| `src/text/inline/selection_paint.rs` | Hands `glyph_boxes` the shaped lines. |
+| `src/text/inline_flow/part_order.rs` (new) | Which way each part of a row runs, and where the parts of a right-to-left row stand, with a bracket between two of them turned around. Unit tests. |
+| `src/text/inline_flow.rs` | Cuts the text of a right-to-left row where it changes direction and places the parts by `PartOrder`. Unit test. |
+| `src/text/inline_object.rs` | A formula or image in a right-to-left paragraph is selected from its right edge. |
+| `src/text/mod.rs`, `src/text_selection.rs`, `src/selectable_text.rs` | Selectable text outside a text view selects and paints by the same rules. |
+
+`node scripts/test-gpui-base-patch.mjs` runs the unit tests.
+
 ## Bold text and streamed highlight fades
 
 Bold text over a translucent inherited text color (`a < 1.0`) lifts to full alpha (`a = 1.0`) while preserving the container's hue, so emphasis reads cleanly on dark glass surfaces without overriding blockquotes, headings, or opaque default themes. Range highlight backgrounds fade alongside streamed letter reveals so nothing paints ahead of revealed letters.

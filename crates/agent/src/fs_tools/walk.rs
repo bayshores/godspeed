@@ -9,15 +9,20 @@ use gs_engine::turn::abort::Abort;
 use super::fs_shared::{DirItem, WALK_TIMEOUT_MS, read_dir_items};
 use super::protected::{Protected, real_path};
 
-/// Folders never entered: dependencies and repository data, and the home folder's caches, app
-/// support and trash. Only walks skip them; naming one as the path is allowed. Protected places
-/// are skipped too, and refused when named.
-const EXCLUDED_DIR_NAMES: [&str; 6] = ["node_modules", ".git", "Library", "AppData", ".Trash", "$RECYCLE.BIN"];
+/// Folders never entered, wherever they are: dependencies, repository data and trash. Only walks
+/// skip them; naming one as the path is allowed. Protected places are skipped too, and refused
+/// when named.
+const EXCLUDED_DIR_NAMES: [&str; 4] = ["node_modules", ".git", ".Trash", "$RECYCLE.BIN"];
+/// Folders skipped the same way only directly in the home folder, where they hold the files of
+/// other programs. Any other folder with one of these names is the learner's own.
+const HOME_EXCLUDED_DIR_NAMES: [&str; 2] = ["Library", "AppData"];
+/// What an answer with no match says when the home folder's `Library` was skipped.
+pub(super) const LIBRARY_SKIPPED: &str = "Library, including Google Drive and iCloud, is skipped unless named explicitly";
 const MAX_LISTED_UNREACHED: usize = 20;
 
 /// Why a walk ended early, which top-level folders under the search root were never entered
-/// when it timed out, whether a `Library` directory was skipped during the walk, and why the
-/// search root itself could not be read.
+/// when it timed out, whether the home folder's `Library` was skipped during the walk, and
+/// why the search root itself could not be read.
 pub(super) struct Walked {
 	pub timed_out: bool,
 	pub aborted: bool,
@@ -31,6 +36,8 @@ struct Walk<'a, F> {
 	guard: &'a Protected,
 	/// The real form of the root, which every entry below it is a path under.
 	real_root: PathBuf,
+	/// The real form of the home folder.
+	real_home: PathBuf,
 	deadline: i64,
 	visit: F,
 	out: Walked,
@@ -50,6 +57,7 @@ pub(super) fn walk_files_within(root: &Path, abort: &Abort, guard: &Protected, t
 		abort,
 		guard,
 		real_root: real_path(root),
+		real_home: real_path(guard.home()),
 		deadline: clock::now_ms() + timeout_ms,
 		visit,
 		out: Walked { timed_out: false, aborted: false, unreached_dirs: Vec::new(), skipped_library: false, root_error: None },
@@ -65,7 +73,7 @@ pub(super) fn walk_files_within(root: &Path, abort: &Abort, guard: &Protected, t
 }
 
 /// Formats a timeout message that names the searched folder, any top-level folders not reached,
-/// and the rule that `Library` is skipped unless named explicitly.
+/// and the rule that the home folder's `Library` is skipped unless named explicitly.
 pub(super) fn timeout_notice(dir: &Path, unreached: &[String], partial: bool) -> String {
 	let skipped = if unreached.is_empty() {
 		String::new()
@@ -76,9 +84,9 @@ pub(super) fn timeout_notice(dir: &Path, unreached: &[String], partial: bool) ->
 	};
 	let shown = resolve(dir);
 	if partial {
-		format!("search timed out after 10s in {} (partial results).{skipped} Library (Google Drive, iCloud) is skipped unless named explicitly; narrow the directory", shown.display())
+		format!("search timed out after 10s in {} (partial results).{skipped} The home folder's Library (Google Drive, iCloud) is skipped unless named explicitly; narrow the directory", shown.display())
 	} else {
-		format!("Search timed out after 10s in {} with no matches yet.{skipped} Library (Google Drive, iCloud) is skipped unless named explicitly. Narrow the search to a subdirectory.", shown.display())
+		format!("Search timed out after 10s in {} with no matches yet.{skipped} The home folder's Library (Google Drive, iCloud) is skipped unless named explicitly. Narrow the search to a subdirectory.", shown.display())
 	}
 }
 
@@ -96,10 +104,15 @@ impl<F: FnMut(&str, &str) -> bool> Walk<'_, F> {
 		false
 	}
 
+	/// True when the walk never enters the folder `name`, which is at `below` under the root.
+	fn leaves_out(&self, name: &str, below: &str) -> bool {
+		EXCLUDED_DIR_NAMES.contains(&name) || (HOME_EXCLUDED_DIR_NAMES.contains(&name) && self.real_root.join(below) == self.real_home.join(name))
+	}
+
 	fn record_unreached(&mut self, remaining: &[DirItem]) {
 		for item in remaining {
 			let Some(kind) = item.file_type else { continue };
-			if !kind.is_dir() || EXCLUDED_DIR_NAMES.contains(&item.name.as_str()) {
+			if !kind.is_dir() || self.leaves_out(&item.name, &item.name) {
 				continue;
 			}
 			if self.guard.hides(&self.real_root.join(&item.name)) {
@@ -140,7 +153,7 @@ impl<F: FnMut(&str, &str) -> bool> Walk<'_, F> {
 				continue;
 			}
 			if kind.is_dir() {
-				if EXCLUDED_DIR_NAMES.contains(&item.name.as_str()) {
+				if self.leaves_out(&item.name, &below) {
 					if item.name == "Library" {
 						self.out.skipped_library = true;
 					}
@@ -232,6 +245,10 @@ mod tests {
 		assert_eq!(walked.unreached_dirs, ["Code", "Documents", "Downloads"]);
 		let notice = timeout_notice(dir.path(), &walked.unreached_dirs, false);
 		assert!(notice.contains("Code, Documents, Downloads"), "{notice}");
+		// The learner's own folder named Library is one the walk would have entered.
+		dir.put("Documents/Library/week3.md", "");
+		let below_home = walk_files_within(&dir.path().join("Documents"), &Abort::new(), &guard(dir.path()), -1, |_, _| false);
+		assert_eq!(below_home.unreached_dirs, ["Library"]);
 		assert!(notice.contains("Library (Google Drive, iCloud) is skipped unless named explicitly"), "{notice}");
 	}
 

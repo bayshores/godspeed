@@ -1,3 +1,4 @@
+// Modified for godspeed: a drag over right-to-left text (NOTICE-MODIFICATIONS.md).
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -15,6 +16,7 @@ use gpui::{
     point, px,
 };
 
+use crate::text::right_to_left::{is_drawn_right_to_left, selected_range, starts_at_the_right};
 use crate::text_boundary::{line_range_at, word_range_at};
 use crate::touch_selection::{
     EdgeDrag, SelectionEdge, TouchHandle, TouchSelectionSnapshot, caret_in_view, caret_line_box,
@@ -513,6 +515,21 @@ fn selection_range_for_run(
     }
     if band_top < rows_top && band_bottom >= rows_bottom {
         return Some(0..run.text.len());
+    }
+
+    // Modified for godspeed: right-to-left text is tested glyph by glyph, where
+    // each one stands.
+    let lines = run.layout.line_layouts();
+    let right_to_left = starts_at_the_right(&run.text);
+    if is_drawn_right_to_left(&lines, right_to_left) {
+        return selected_range(
+            &lines,
+            run.layout.bounds().origin,
+            line_height,
+            None,
+            right_to_left,
+            (selection_start, selection_end),
+        );
     }
 
     let mut range = None;

@@ -426,7 +426,8 @@ async fn find_matches_globs_and_skips_noise() {
 		dir.link("src", "linked");
 		dir.link("HW7_F26.pdf", "HW7_link.pdf");
 	}
-	let tool = find_tool(test_protected());
+	// This folder is the home folder, whose own Library is noise.
+	let tool = find_tool(Arc::new(Protected::new(dir.path(), &dir.path().join("data"))));
 	let find = |pattern: &str| ok(&tool, json!({ "pattern": pattern, "path": dir.text("") }));
 	assert_eq!(find("*.ts").await, "src/deep/util.spec.ts\nsrc/deep/util.ts\nsrc/main.ts");
 	assert_eq!(find("**/*.spec.ts").await, "src/deep/util.spec.ts");
@@ -459,6 +460,23 @@ async fn find_stops_at_its_limit() {
 	assert_eq!(ok(&tool, json!({ "pattern": "*", "path": dir.text(""), "limit": 3 })).await, "a\nb\nc\n\n[3 results limit reached]");
 	assert_eq!(err(&tool, json!({ "pattern": "*", "path": dir.text("a") })).await, format!("Not a directory: {}", dir.text("a")));
 	assert_eq!(err(&tool, json!({ "pattern": "*", "path": dir.text("zz") })).await, format!("Path not found: {}", dir.text("zz")));
+}
+
+#[tokio::test]
+async fn find_and_grep_read_the_learners_own_library_folder_and_say_the_homes_is_skipped() {
+	let dir = TempDir::new("library");
+	dir.put("Library/a.md", "malloc secretword\n");
+	dir.put("AppData/b.md", "malloc\n");
+	dir.put("School/Library/week3.md", "malloc\n");
+	dir.put("School/AppData/week4.md", "malloc\n");
+	let home = Arc::new(Protected::new(dir.path(), &dir.path().join("data")));
+	let (find, grep) = (find_tool(home.clone()), grep_tool(None, home));
+	assert_eq!(ok(&find, json!({ "pattern": "*.md", "path": dir.text("School") })).await, "AppData/week4.md\nLibrary/week3.md");
+	assert_eq!(ok(&grep, json!({ "pattern": "malloc", "path": dir.text("School") })).await, "AppData/week4.md:1: malloc\nLibrary/week3.md:1: malloc");
+	assert_eq!(ok(&find, json!({ "pattern": "*.md" })).await, "School/AppData/week4.md\nSchool/Library/week3.md");
+	assert_eq!(ok(&grep, json!({ "pattern": "secretword" })).await, "No matches found (Library, including Google Drive and iCloud, is skipped unless named explicitly).");
+	assert_eq!(ok(&grep, json!({ "pattern": "secretword", "path": dir.text("School") })).await, "No matches found");
+	assert_eq!(ok(&grep, json!({ "pattern": "secretword", "path": dir.text("Library") })).await, "a.md:1: malloc secretword");
 }
 
 // grep

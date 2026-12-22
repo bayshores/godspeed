@@ -19,6 +19,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { claudeHelperBinaryName } from "./build-claude-helper.mjs";
+import { download } from "./download.mjs";
 import {
 	APP_NAME,
 	REPO_ROOT,
@@ -120,9 +121,7 @@ export function verifyBinarySymbols(files) {
 async function fetchPinned(tool, file) {
 	const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 	if (!fs.existsSync(file) || hash(fs.readFileSync(file)) !== tool.sha256) {
-		const response = await fetch(tool.url);
-		if (!response.ok) throw new Error(`${tool.url} download failed: HTTP ${response.status}`);
-		const bytes = Buffer.from(await response.arrayBuffer());
+		const bytes = await download("gpui-package-linux", tool.url);
 		if (hash(bytes) !== tool.sha256) throw new Error(`${tool.url} does not match its pinned sha256`);
 		fs.writeFileSync(file, bytes);
 	}

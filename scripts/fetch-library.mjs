@@ -11,6 +11,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import { download } from "./download.mjs";
+
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 /** `member` is the library's path inside the .tgz or .nupkg (a zip) at `url`; `file` its name in .stage/. */
@@ -25,9 +27,7 @@ export async function fetchLibrary(tag, { url, archiveSha256, member, librarySha
 		return;
 	}
 
-	const res = await fetch(url);
-	if (!res.ok) fail(`${url}: HTTP ${res.status}`);
-	const bytes = Buffer.from(await res.arrayBuffer());
+	const bytes = await download(tag, url).catch((error) => fail(error.message));
 	const archive = path.basename(new URL(url).pathname);
 	if (sha256(bytes) !== archiveSha256) fail(`${archive}: sha256 mismatch, refusing to use it`);
 

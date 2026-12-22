@@ -1,5 +1,5 @@
 // Modified for godspeed: a press forgets the last selected word, and Enter keeps the indentation of
-// a wrapped line (NOTICE-MODIFICATIONS.md).
+// a wrapped line, and the bounds of right-to-left text (NOTICE-MODIFICATIONS.md).
 //! A text input field that allows the user to enter text.
 //!
 //! Based on the `Input` example from the `gpui` crate.
@@ -4504,6 +4504,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         let Some(end_pos) = end_pos else {
             return None;
         };
+        // Modified for godspeed.
+        let (start_pos, end_pos) = left_to_right(start_pos, end_pos);
 
         Some(Bounds::from_corners(
             last_bounds.origin + start_pos,
@@ -4815,6 +4817,16 @@ impl<M: InputModeKind> InputBaseState<M> {
             edit_range.start..new_end,
             &self.text,
         );
+    }
+}
+
+/// Modified for godspeed: two places of a range as the left and the right one, when they are on one
+/// row. In right-to-left text the later place stands to the left.
+fn left_to_right(start: Point<Pixels>, end: Point<Pixels>) -> (Point<Pixels>, Point<Pixels>) {
+    if start.y == end.y && end.x < start.x {
+        (end, start)
+    } else {
+        (start, end)
     }
 }
 
@@ -5378,7 +5390,9 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             let (_, _, origin) = self.line_and_position_for_offset(offset);
             origin.map(|origin| origin - line_number_origin)
         })?;
-        let mut end_origin = end_origin.unwrap_or(start_origin);
+        // Modified for godspeed.
+        let (start_origin, mut end_origin) =
+            left_to_right(start_origin, end_origin.unwrap_or(start_origin));
         // Ensure at same line.
         end_origin.y = start_origin.y;
         if end_origin.x <= start_origin.x {

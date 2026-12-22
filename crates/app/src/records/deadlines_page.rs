@@ -242,6 +242,7 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 		days_until: gs_core::study::progress::days_between(&today, &deadline.date),
 		done: deadline.done,
 		has_files: !deadline.file_ids.is_empty(),
+		file_facts: 0,
 		// Without the space's progress, which decides it, no mock is offered.
 		can_take_mock: false,
 		topics: Vec::new(),

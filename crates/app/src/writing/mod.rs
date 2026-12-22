@@ -104,6 +104,13 @@ mod tests {
 		assert_eq!(right.markdown.as_deref(), Some("**sorted** by key"));
 	}
 
+	#[test]
+	fn a_sentence_without_spaces_is_never_laid_out_as_one_formula() {
+		let sentence = "因为它是排好的，所以更快。";
+		assert_eq!(TypedMath::new(sentence.into()).words().as_deref(), Some(sentence));
+		assert_eq!(TypedMath::right(sentence.into()).markdown.as_deref(), Some(sentence));
+	}
+
 	fn laid(typed: &str) -> Laid {
 		lay_out_typed(typed).expect("a formula").expect("it lays out")
 	}

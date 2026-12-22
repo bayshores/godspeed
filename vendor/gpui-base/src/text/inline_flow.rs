@@ -1,4 +1,7 @@
-// Modified for godspeed: the letter reveal's caret and its objects' fades, and what hangs after an object at a line's end (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal's caret and its objects' fades, what hangs after an object at a line's end, and rows that run from right to left (NOTICE-MODIFICATIONS.md).
+mod part_order;
+
+use smallvec::{SmallVec, smallvec};
 use std::{
     cell::RefCell,
     ops::Range,
@@ -15,6 +18,7 @@ use gpui::{
     Window, img, point, prelude::FluentBuilder as _, px, relative, size,
 };
 
+use self::part_order::PartOrder;
 use super::state::ParagraphRows;
 use crate::text::text_view::{LinkClickHandlerFn, linked_image};
 
@@ -206,6 +210,8 @@ enum PositionedFragment {
         origin: gpui::Point<Pixels>,
         object: Box<MeasuredInlineObject>,
         selection_bounds: Bounds<Pixels>,
+        /// Modified for godspeed: whether its paragraph runs from right to left.
+        right_to_left: bool,
     },
     Text {
         item_ix: usize,
@@ -217,6 +223,8 @@ enum PositionedFragment {
         links: Vec<(Range<usize>, LinkMark)>,
         highlights: Vec<(Range<usize>, InlineHighlight)>,
         selection_bounds: Bounds<Pixels>,
+        /// Modified for godspeed: whether its paragraph runs from right to left.
+        right_to_left: bool,
         /// The rounded box behind a code span, relative to the flow.
         code_background: Option<CodeBox>,
     },
@@ -611,6 +619,7 @@ impl Element for InlineFlow {
                     origin,
                     object,
                     selection_bounds,
+                    right_to_left,
                 } => {
                     let InlineFlowItem::Object {
                         text,
@@ -640,6 +649,7 @@ impl Element for InlineFlow {
                         paragraph_rows,
                     )
                     .link(link.clone(), self.link_click_handler.clone())
+                    .right_to_left(*right_to_left)
                     .into_any_element();
                     element.prepaint_as_root(
                         bounds.origin + *origin,
@@ -668,6 +678,7 @@ impl Element for InlineFlow {
                     links,
                     highlights,
                     selection_bounds,
+                    right_to_left,
                     code_background,
                 } => {
                     let InlineFlowItem::Text {
@@ -734,6 +745,7 @@ impl Element for InlineFlow {
                             point(bounds.left(), bounds.top() + selection_bounds.top()),
                             size(bounds.size.width, selection_bounds.size.height),
                         ))
+                        .right_to_left(*right_to_left)
                         .paragraph_rows(paragraph_rows)
                         .paint_origin(bounds.origin + origin + point(insets.left, insets.top))
                         .into_any_element();
@@ -1108,6 +1120,8 @@ fn layout_measured_flow(
         wrap_width,
         window,
     );
+    // Modified for godspeed: a right-to-left row has its first part on the right.
+    let part_order = PartOrder::new(items);
     let mut fragments = Vec::new();
     let mut empty_lines = Vec::new();
     let mut max_width = Pixels::ZERO;
@@ -1132,6 +1146,10 @@ fn layout_measured_flow(
         let mut line_width = Pixels::ZERO;
         let mut line_ascent = body_baseline;
         let mut line_descent = line_height - body_baseline;
+        // Modified for godspeed.
+        let part_order = part_order
+            .as_ref()
+            .filter(|order| order.runs_right_to_left(line_range.start));
 
         for (item_ix, item, item_range) in flow.over(&line_range) {
             let (item_start, item_end) = (item_range.start, item_range.end);
@@ -1140,13 +1158,30 @@ fn layout_measured_flow(
                     let ranges = flow.text_ranges(item_ix);
                     let local_start = line_range.start.max(item_start) - item_start;
                     let local_end = line_range.end.min(item_end) - item_start;
-                    for (segment, scale) in ranges.sizes().overlapping(local_start..local_end) {
+                    // Modified for godspeed: a right-to-left row's text is cut where it
+                    // changes direction, and code spans stay whole.
+                    let sizes = ranges.sizes().overlapping(local_start..local_end);
+                    let pieces = sizes.iter().flat_map(|(segment, scale)| {
                         let start = local_start.max(segment.start);
                         let end = local_end.min(segment.end);
+                        let is_code = || {
+                            let mut styles = ranges.highlights.overlapping(start..end).iter();
+                            styles.any(|(_, h)| h.font_size_scale.is_some())
+                        };
+                        let pieces: SmallVec<[Range<usize>; 1]> = match part_order {
+                            Some(order) if start < end && !is_code() => order
+                                .pieces(item_start + start..item_start + end)
+                                .into_iter()
+                                .map(|piece| piece.start - item_start..piece.end - item_start)
+                                .collect(),
+                            _ => smallvec![start..end],
+                        };
+                        pieces.into_iter().map(move |piece| (piece, scale))
+                    });
+                    for (Range { start, end }, scale) in pieces {
                         if start >= end {
                             continue;
                         }
-                        let subtext = SharedString::from(text[start..end].to_string());
                         let mut highlights = slice_ranges(
                             ranges.highlights.overlapping(start..end),
                             start,
@@ -1159,11 +1194,19 @@ fn layout_measured_flow(
                             end,
                             |range, link| (range, link.clone()),
                         );
+                        let is_code = highlights.iter().any(|(_, h)| h.font_size_scale.is_some());
+                        // Modified for godspeed.
+                        let drawn = match part_order {
+                            Some(order) if !is_code => {
+                                order.drawn(item_start + start, &text[start..end])
+                            }
+                            _ => &text[start..end],
+                        };
+                        let subtext = SharedString::from(drawn.to_string());
                         let runs = text_runs(subtext.len(), text_style, &highlights);
                         let segment_font_size = font_size * *scale;
                         let shaped_line =
                             shape_line(subtext.clone(), segment_font_size, &runs, window);
-                        let is_code = highlights.iter().any(|(_, h)| h.font_size_scale.is_some());
                         let insets = code_insets(&highlights, segment_font_size, window.rem_size());
                         let width = shaped_line.width() + insets.left + insets.right;
                         // Measure the run by its glyph box. The body strut already
@@ -1196,7 +1239,9 @@ fn layout_measured_flow(
                             line_descent.max(glyph_size.height - baseline - body_overflow_below);
                         let trailing = subtext.len() - subtext.trim_end_matches(' ').len();
                         line_width += if trailing > 0 && item_start + end == line_range.end {
-                            shaped_line.x_for_index(subtext.len() - trailing)
+                            // Modified for godspeed: the width of the words, wherever
+                            // they stand.
+                            shaped_line.advance_before(subtext.len() - trailing)
                                 + insets.left
                                 + insets.right
                         } else {
@@ -1262,8 +1307,21 @@ fn layout_measured_flow(
                 ),
             ));
         }
+        // Modified for godspeed.
+        let left_edges = part_order.map(|order| {
+            let parts = line_fragments.iter().map(|fragment| {
+                let item = flow.starts[fragment.item_ix];
+                let text = item + fragment.source_range.start..item + fragment.source_range.end;
+                (text, fragment.size.width)
+            });
+            order.left_edges(parts, line_width)
+        });
+        let right_to_left = left_edges.is_some();
         let mut x = Pixels::ZERO;
-        for mut fragment in line_fragments {
+        for (fragment_ix, mut fragment) in line_fragments.into_iter().enumerate() {
+            if let Some(left_edges) = &left_edges {
+                x = left_edges[fragment_ix];
+            }
             // Give a text run's glyph box equal leading on both sides, as
             // much as the line allows: its glyphs are painted centered in the
             // box, so this keeps them on the line's baseline, and a body run
@@ -1288,6 +1346,7 @@ fn layout_measured_flow(
                     origin,
                     object,
                     selection_bounds,
+                    right_to_left,
                 },
                 LineFragmentKind::Text {
                     font_size,
@@ -1301,6 +1360,7 @@ fn layout_measured_flow(
                     size: fragment.size,
                     source_range: fragment.source_range,
                     selection_bounds,
+                    right_to_left,
                     font_size,
                     text,
                     links,
@@ -1980,7 +2040,8 @@ impl ShapedSpan {
                     Some(glyphs) => glyphs
                         .get(glyphs.partition_point(|(glyph, _)| *glyph < index))
                         .map_or(line.width(), |(_, x)| *x),
-                    None => line.x_for_index(index),
+                    // Modified for godspeed: the width of the text, wherever it stands.
+                    None => line.advance_before(index),
                 };
                 x_for_index(end - span_range.start) - x_for_index(start - span_range.start)
                     + *padding
@@ -3064,6 +3125,56 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// Modified for godspeed.
+    #[test]
+    fn the_parts_of_a_right_to_left_line_are_placed_from_its_right_edge() {
+        use super::super::inline::test_fonts::{BODY, MONO, WideMonoTextSystem};
+        use gpui::{Empty, TestApp};
+
+        let mut app = TestApp::with_text_system(Arc::new(WideMonoTextSystem));
+        let mut window = app.open_window(|_, _| Empty);
+        let style = TextStyle {
+            font_family: BODY.into(),
+            ..Default::default()
+        };
+        // Each has a code span between two words.
+        for (text, code, drawn) in [
+            ("אב let גד", 5..8, vec![" גד", "let", "אב "]),
+            ("ab let cd", 3..6, vec!["ab ", "let", " cd"]),
+            // Each bracket is drawn as the other one, so that both face the code.
+            ("אב (let).", 6..9, vec![".", "(", "let", "אב ("]),
+            ("ab (let).", 4..7, vec!["ab (", "let", ")."]),
+        ] {
+            let items = vec![MeasureItem::Text {
+                text: text.into(),
+                links: vec![],
+                highlights: vec![(
+                    code,
+                    InlineHighlight {
+                        font_family: Some(MONO.into()),
+                        font_size_scale: Some(0.875),
+                        ..Default::default()
+                    },
+                )],
+            }];
+            window.update(|_, window, cx| {
+                let layout = layout_flow(&items, &[None], &style, None, window, cx);
+                let mut fragments: Vec<_> = layout
+                    .fragments
+                    .iter()
+                    .map(|fragment| match fragment {
+                        PositionedFragment::Text { text, origin, .. } => (origin.x, text.as_ref()),
+                        _ => panic!("expected text"),
+                    })
+                    .collect();
+                fragments.sort_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap());
+                assert_eq!(fragments[0].0, Pixels::ZERO);
+                let texts: Vec<&str> = fragments.into_iter().map(|(_, text)| text).collect();
+                assert_eq!(texts, drawn);
+            });
+        }
     }
 
     #[test]

@@ -250,7 +250,7 @@ mod tests {
 		let many: Vec<String> = (0..400).map(|i| format!("folder_{i:03}/{}", "a".repeat(80))).collect();
 		let (kept, _) = cap_lines(&many);
 		let long_notice = format!(
-			"search timed out after 10s in /Users/learner. Top folders not reached: {}. Library (Google Drive, iCloud) is skipped unless named explicitly; narrow the directory",
+			"search timed out after 10s in /Users/learner. Top folders not reached: {}. The home folder's Library (Google Drive, iCloud) is skipped unless named explicitly; narrow the directory",
 			(0..20).map(|i| format!("LongFolderNameNumber{i:02}")).collect::<Vec<_>>().join(", ")
 		);
 		assert!(long_notice.chars().count() > FS_NOTICE_RESERVE);

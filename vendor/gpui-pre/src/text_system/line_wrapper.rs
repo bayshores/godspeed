@@ -1,3 +1,4 @@
+// Modified for godspeed: an ellipsis never cuts inside a sign (NOTICE-MODIFICATIONS.md).
 use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px};
 use collections::HashMap;
 use std::{borrow::Cow, iter, sync::Arc};
@@ -267,8 +268,14 @@ impl LineWrapper {
                 }
             }
             TruncateFrom::End => {
+                // Modified for godspeed: a cut stands only where a sign starts, so a flag, a joined
+                // emoji or an accented letter is kept or left out whole. In ASCII each character is
+                // a sign.
+                let is_ascii = line.is_ascii();
+                let mut sign_starts = line.grapheme_indices(true).map(|(ix, _)| ix).peekable();
                 for (ix, c) in line.char_indices() {
-                    if width + suffix_width < truncate_width {
+                    let starts_a_sign = is_ascii || sign_starts.next_if_eq(&ix).is_some();
+                    if starts_a_sign && width + suffix_width < truncate_width {
                         truncate_ix = ix;
                     }
 
@@ -442,8 +449,21 @@ impl LineWrapper {
         let mut indent: Option<u32> = None;
         let mut truncate_ix = 0usize;
 
+        // Modified for godspeed: a line starts and the text is cut only where a sign starts, as in
+        // `wrap_line`, so a flag, a joined emoji or an accented letter is kept or left out whole.
+        // In ASCII each character is a sign.
+        let is_ascii = text.is_ascii();
+        let mut sign_starts = text.grapheme_indices(true).map(|(ix, _)| ix).peekable();
+        let mut sign_ix = 0usize;
+        let mut sign_width = px(0.);
+
         let mut break_indices = Self::break_indices(&text).peekable();
         for (ix, c) in text.char_indices() {
+            let starts_a_sign = is_ascii || sign_starts.next_if_eq(&ix).is_some();
+            if starts_a_sign {
+                sign_ix = ix;
+                sign_width = px(0.);
+            }
             // Consume boundaries on newlines too, so skipping an empty line does not
             // leave the iterator stuck before subsequent text.
             let is_break = break_indices.next_if_eq(&ix).is_some();
@@ -477,8 +497,9 @@ impl LineWrapper {
             }
 
             let char_width = self.width_for_char(c);
+            sign_width += char_width;
 
-            if is_break && first_non_whitespace_ix.is_some() {
+            if is_break && starts_a_sign && first_non_whitespace_ix.is_some() {
                 last_candidate_ix = ix;
                 last_candidate_width = width;
             }
@@ -491,7 +512,7 @@ impl LineWrapper {
 
             if line < max_lines - 1 {
                 // Before the last line: replicate wrap_line's boundary logic.
-                if width > wrap_width && ix > last_wrap_ix {
+                if width > wrap_width && sign_ix > last_wrap_ix {
                     if let (None, Some(first_nw)) = (indent, first_non_whitespace_ix) {
                         indent = Some(Self::MAX_INDENT.min((first_nw - last_wrap_ix) as u32));
                     }
@@ -501,8 +522,8 @@ impl LineWrapper {
                         width -= last_candidate_width;
                         last_candidate_ix = 0;
                     } else {
-                        last_wrap_ix = ix;
-                        width = char_width;
+                        last_wrap_ix = sign_ix;
+                        width = sign_width;
                     }
 
                     if let Some(ind) = indent {
@@ -515,8 +536,11 @@ impl LineWrapper {
             } else {
                 // On the last line: track the furthest point where the affix
                 // still fits, and stop as soon as the line overflows.
-                if width + affix_width <= wrap_width {
-                    truncate_ix = ix + c.len_utf8();
+                let end = ix + c.len_utf8();
+                let ends_a_sign =
+                    is_ascii || sign_starts.peek().copied().unwrap_or(text.len()) == end;
+                if ends_a_sign && width + affix_width <= wrap_width {
+                    truncate_ix = end;
                 }
 
                 if width > wrap_width {
@@ -1184,6 +1208,91 @@ mod tests {
             "aa bbb cccc 🦀🦀🦀🦀…",
             "…",
         );
+    }
+
+    /// Modified for godspeed: names whose signs are of several characters: a flag, a joined emoji
+    /// and a letter with its accent apart.
+    const LONG_SIGNS: [&str; 3] = [
+        "aaaa🇫🇷🇩🇪bbbb",
+        "aaaa👩\u{200D}👩\u{200D}👧bbbb",
+        "aaaae\u{301}e\u{301}bbbb",
+    ];
+
+    /// Modified for godspeed: how much of `text` stands before its ellipsis in `cut`, or None when
+    /// it is not cut. It must end between two signs.
+    fn kept_whole_signs(text: &str, cut: &str) -> Option<usize> {
+        if cut == text {
+            return None;
+        }
+        let kept = cut
+            .strip_suffix('…')
+            .expect("a cut name ends in its ellipsis");
+        assert!(
+            text.starts_with(kept),
+            "{cut:?} is not the start of {text:?}"
+        );
+        let is_whole =
+            kept.len() == text.len() || text.grapheme_indices(true).any(|(ix, _)| ix == kept.len());
+        assert!(is_whole, "{cut:?} cuts inside a sign of {text:?}");
+        Some(kept.len())
+    }
+
+    /// Modified for godspeed.
+    #[test]
+    fn a_cut_keeps_signs_whole_on_one_line() {
+        let mut wrapper = build_wrapper();
+        for text in LONG_SIGNS {
+            let runs = generate_test_runs(&[text.len()]);
+            let full: Pixels = text.chars().map(|c| wrapper.width_for_char(c)).sum();
+            let mut kept = Vec::new();
+            let mut width = px(0.);
+            while width <= full {
+                let (cut, cut_runs) =
+                    wrapper.truncate_line(text.into(), width, "…", &runs, TruncateFrom::End);
+                assert_eq!(cut_runs.iter().map(|run| run.len).sum::<usize>(), cut.len());
+                kept.extend(kept_whole_signs(text, &cut));
+                width += px(1.);
+            }
+            assert_eq!(
+                kept.first(),
+                Some(&0),
+                "with no room only the ellipsis stands"
+            );
+            assert!(kept.is_sorted(), "a wider {text:?} shows less");
+            // The cut goes past the long signs too, not only before them.
+            assert!(
+                kept.iter().any(|kept| text[..*kept].ends_with('b')),
+                "{text:?}"
+            );
+        }
+    }
+
+    /// Modified for godspeed.
+    #[test]
+    fn a_cut_keeps_signs_whole_on_the_last_of_several_lines() {
+        let mut wrapper = build_wrapper();
+        for text in LONG_SIGNS {
+            let runs = generate_test_runs(&[text.len()]);
+            let full: Pixels = text.chars().map(|c| wrapper.width_for_char(c)).sum();
+            for max_lines in [2, 3] {
+                let mut cuts = 0;
+                let mut width = px(0.);
+                while width <= full {
+                    let (cut, cut_runs) = wrapper.truncate_wrapped_line(
+                        text.into(),
+                        width,
+                        max_lines,
+                        "…",
+                        &runs,
+                        TruncateFrom::End,
+                    );
+                    assert_eq!(cut_runs.iter().map(|run| run.len).sum::<usize>(), cut.len());
+                    cuts += usize::from(kept_whole_signs(text, &cut).is_some());
+                    width += px(1.);
+                }
+                assert!(cuts > 0, "{text:?} is never cut");
+            }
+        }
     }
 
     #[test]

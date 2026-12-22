@@ -6,13 +6,14 @@ use gs_core::messages::content_reader::{ContentSpan, SpanKind, read_content_span
 use super::calc_parse::function_latex;
 
 /// What may stand between the end of one word and the space after it.
-const CLOSING: [char; 7] = [',', '.', ';', ':', '!', '?', ')'];
+const CLOSING: [char; 15] = [',', '.', ';', ':', '!', '?', ')', '，', '。', '、', '；', '：', '！', '？', '）'];
 /// The marks a quoted word stands between.
 const QUOTES: [char; 6] = ['"', '\'', '“', '”', '‘', '’'];
 
 /// Whether `typed` reads as words: a price, code in backticks, a name from code ("left_child"), one
-/// word of its own ("sorted"), or two words side by side ("n log n", "3 apples"). Letters side by
-/// side ("a b", "2x dx") and one or two letters ("mg") stay a formula.
+/// word of its own ("sorted"), two words side by side ("n log n", "3 apples"), or a word in letters
+/// no formula uses ("有3个元素"). Letters side by side ("a b", "2x dx") and one or two letters ("mg")
+/// stay a formula.
 pub(super) fn reads_as_words(typed: &str) -> bool {
 	let spans = read_content_spans(typed);
 	let shows_as_words = |span: &ContentSpan| match span.kind {
@@ -32,6 +33,10 @@ pub(super) fn reads_as_words(typed: &str) -> bool {
 	let tokens: Vec<&str> = text.split_whitespace().collect();
 	// Beside a command an underscore is TeX's own.
 	if !command && tokens.iter().any(|token| has_a_name(token)) {
+		return true;
+	}
+	// Beside a command a longer word may name what the formula gives too.
+	if !command && tokens.iter().any(|token| has_a_word_no_formula_holds(token, marked)) {
 		return true;
 	}
 	match tokens.as_slice() {
@@ -118,6 +123,33 @@ fn has_a_name(token: &str) -> bool {
 		let parts: Vec<&str> = name.split('_').collect();
 		parts.windows(2).any(|pair| pair.iter().all(long))
 	})
+}
+
+/// Whether `token` has a word in letters no formula uses. Such a sentence may have no spaces, so its
+/// marks and digits stand in the same token. In a formula with a raised or lowered part (`marked`)
+/// a word of two letters names what it gives ("面积=πr^2"), and a longer one behind its last number
+/// or letter is the unit ("9π平方厘米"), which is five letters long at most ("千米每小时").
+fn has_a_word_no_formula_holds(token: &str, marked: bool) -> bool {
+	let is_of_a_word = |c: char| c.is_alphabetic() && is_never_in_a_formula(c);
+	let token = token.trim_end_matches(CLOSING);
+	let before = token.trim_end_matches(is_of_a_word);
+	let ends_in_a_unit = marked && before.ends_with(char::is_alphanumeric) && token[before.len()..].chars().count() <= 5;
+	let judged = if ends_in_a_unit { before } else { token };
+	judged.split(|c: char| !is_of_a_word(c)).any(|run| run.chars().count() >= if marked { 3 } else { 2 })
+}
+
+/// Whether `c` is from a script no formula uses, such as Chinese, Japanese, Korean, Thai, Hebrew,
+/// Arabic or Hindi. Latin, Greek and Cyrillic letters may each stand for a number.
+fn is_never_in_a_formula(c: char) -> bool {
+	matches!(c,
+		// Hebrew, Arabic, the scripts of India and Southeast Asia, Georgian, Ethiopic and Hangul's parts.
+		'\u{0590}'..='\u{1C7F}'
+		// Kana, Chinese characters and Yi, then whole Hangul syllables.
+		| '\u{3005}'..='\u{A4CF}' | '\u{AC00}'..='\u{D7A3}'
+		// The other forms of Chinese characters, Hebrew, Arabic, and half-width kana and Hangul.
+		| '\u{F900}'..='\u{FAFF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}' | '\u{FF66}'..='\u{FFDC}'
+		// The rarer Chinese characters.
+		| '\u{20000}'..='\u{3FFFF}')
 }
 
 /// Whether `token` alone is a word: letters only, at least three in a row, or "no".
@@ -210,6 +242,14 @@ mod tests {
 			"$5$",
 			"$2x+1",
 			"$n$ $k$",
+			"α + β",
+			"я + б",
+			"ℝ",
+			"面积=πr^2",
+			r"面积=\pi r^2",
+			r"圆的面积=\pi r^2",
+			"S=πr^2=9π平方厘米",
+			"v=3.2×10^5米每秒。",
 		] {
 			assert!(!reads_as_words(typed), "{typed}");
 		}
@@ -252,6 +292,19 @@ mod tests {
 			r"\frac{1}{2} because of the coin",
 			"$5",
 			"$5 and then $10",
+			"因为它是排好的，所以更快。",
+			"有3个元素",
+			"正确。",
+			"はい、そうです。",
+			"요소가 3개",
+			"เพราะเรียงแล้ว",
+			"כן, 3 איברים",
+			"نعم، 3 عناصر",
+			"हाँ, 3 तत्व",
+			"圆的面积=πr^2",
+			"x^2是一个偶函数",
+			"sorted。",
+			"yes， no",
 		] {
 			assert!(reads_as_words(typed), "{typed}");
 		}

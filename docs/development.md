@@ -125,6 +125,7 @@ To import notes while testing, use the app: a space's linked folder or the sideb
 | `fetch-pdfium.mjs` | Downloads pdfium's library for this OS into `.stage/`. |
 | `fetch-onnxruntime.mjs` | Downloads ONNX Runtime's library into `.stage/` (Linux). |
 | `fetch-library.mjs` | Shared download and checksum code for the two above. |
+| `download.mjs` | Downloads one file for the scripts above, and tries again up to three times after a network error or a 429 or 5xx answer. |
 | `make-icons.mjs` | Makes every other app icon file from `icon.icon`. Run it after changing the icon in Icon Composer and commit what it writes. See [The app icon](desktop-release.md#the-app-icon). |
 | `compile-icon.mjs` | Compiles the Mac app icon into `.stage/Assets.car`. |
 | `build-calc-bundle.mjs` | Builds the writing box's calculator script (`crates/app/src/writing/calc_bundle.ts` with the Compute Engine) into `calc_bundle.js.gz`, which the app embeds. Run it after changing the source or the engine's version and commit what it writes. |
