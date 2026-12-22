@@ -126,12 +126,12 @@ fn icon_field(dialog_entity: &Entity<SpaceDialogState>, picked: Option<&str>, te
 		let tile = |ink| div().size_full().relative().flex().items_center().justify_center().child(pixel::notched_backdrop(fill, None)).child(PixelIcon::new(PixelGlyph::SpaceIcon(id)).size(px(ICON)).color(ink));
 		let entity = dialog_entity.clone();
 		let chosen = SharedString::from(*id);
-		// The tile draws its own notched face, so the key under it stays clear.
+		// The tile draws its own face, picked or not, so the key under it stays clear.
 		let key = Key::new(ctl(PAGE, &format!("icon-{id}")), KeyKind::Bar)
 			.size(px(ICON_TILE))
-			.corner(px(0.))
+			.corner(tokens.radius.key)
 			.fill(gpui_kit::transparent_black())
-			.selected(is_picked)
+			.slid(is_picked)
 			.tip(*label)
 			.lead(tile(rest), tile(bar.ink));
 		if busy {

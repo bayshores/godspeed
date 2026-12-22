@@ -84,9 +84,9 @@ pub(super) fn mock_bar_crumb(
 	h_flex().min_w_0().items_center().gap(px(6.)).children(crumb).child(div().flex_none().pl(px(8.)).child(title)).into_any_element()
 }
 
-/// The mock's own words in the bar while it runs or is paused: the time left, Pause or Resume when it
-/// is timed, and End mock while paused or while a question is still empty. Once every question has an
-/// answer, the foot's lit `End mock` is the one key, so the bar does not repeat it.
+/// The mock's own words in the bar while it runs or is paused: the time left, Pause while a timed one
+/// runs, and End mock while paused or while a question is still empty. The bar never repeats a lit key of
+/// the page: the paused card's Resume, or the foot's End mock once every question has an answer.
 pub(super) fn mock_bar_words(page: &Entity<MockPage>, window: &Window, cx: &App) -> Vec<BarWord> {
 	let (clock_left, state, timed, busy, all_answered) = {
 		let s = page.read(cx);
@@ -122,10 +122,7 @@ pub(super) fn mock_bar_words(page: &Entity<MockPage>, window: &Window, cx: &App)
 			if busy { key.disabled(true) } else { key.on_click(move |_, window, cx| act(&page, window, cx)) }.into_any_element()
 		})
 	};
-	let pause = (timed && (is_running || is_paused)).then(|| {
-		let (thing, label) = if is_paused { ("resume-bar", "Resume") } else { ("pause", "Pause") };
-		key(thing, label, |page, _, cx| page.update(cx, MockPage::toggle_pause))
-	});
+	let pause = (timed && is_running).then(|| key("pause", "Pause", |page, _, cx| page.update(cx, MockPage::toggle_pause)));
 	let end = (is_paused || (is_running && !all_answered)).then(|| key("end", "End mock", |page, window, cx| page.update(cx, |m, cx| m.end_or_ask(window, cx))));
 	clock.into_iter().chain(pause).chain(end).collect()
 }

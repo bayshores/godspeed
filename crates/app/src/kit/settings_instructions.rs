@@ -126,6 +126,7 @@ fn draw_picks(page: &Entity<SettingsTeachingPage>, parts: &[&PromptSegmentRecord
 				.px(px(12.))
 				.child(div().flex_1().min_w_0().flex().child(if picked { words.medium() } else { words }.cut()))
 				.on_click(move |_, window, cx| switch_page.update(cx, |p, cx| p.switch_part(path.clone(), window, cx)));
+			let key = if part.override_text.is_some() { key.tip("Your version") } else { key };
 			div().flex_1().min_w_0().child(key).into_any_element()
 		})
 		.collect();

@@ -58,20 +58,21 @@ pub(crate) fn check_card(
 	let is_choice = asking.question.is_choice() && !is_code;
 	let inner_width = (width - px(CARD_PAD * 2.)).max(px(220.));
 	let tokens = &cx.look().tokens;
+	let text_scale = tokens.type_.question.size / tokens.base_type.question.size;
 	let (q_size, q_line) = if is_choice {
-		(px(22.), px(30.))
+		(22., 30.)
 	} else if asking.question.question.len() <= 140 && !is_short(window) {
-		(px(28.), px(36.))
+		(28., 36.)
 	} else {
-		(px(24.), px(32.))
+		(24., 32.)
 	};
 	let q_ink = if asking.sent.is_some() { tokens.text.two } else { tokens.text.one };
 	let prompt = in_role(Role::Question, q_ink, cx)
 		.id(reg("lesson:question"))
 		.flex_1()
 		.min_w_0()
-		.text_size(q_size)
-		.line_height(q_line)
+		.text_size(px(q_size * text_scale))
+		.line_height(px(q_line * text_scale))
 		.font_weight(FontWeight::LIGHT)
 		.child(math_line("lesson-question", asking.question.question.clone()))
 		.test_support();

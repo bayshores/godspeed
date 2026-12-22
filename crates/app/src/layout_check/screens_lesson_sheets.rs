@@ -354,6 +354,24 @@ fn a_question_in_a_short_window_keeps_its_first_choice_in_view() {
 	assert!(row.top() >= room.bottom() && row.bottom() <= px(560.), "the writing row {row:?} fell outside 560 pt");
 }
 
+#[test]
+fn a_question_follows_the_text_size() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	let mut record = lesson_fixture::arrival_record();
+	let mut question = lesson_fixture::choice_question();
+	question.question = "Which one is prime?".into();
+	record.pending = Some(question);
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(record, false, cx)));
+	let mut height_at = |size: f32| {
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(size, cx)));
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, _| f32::from(window.find(reg("lesson:question")).bounds().size.height)).unwrap()
+	};
+	let (small, usual, large) = (height_at(0.75), height_at(1.), height_at(1.5));
+	assert!(small < usual * 0.85 && large > usual * 1.3, "one line of a question is {small} tall at 75%, {usual} at 100% and {large} at 150%");
+}
+
 /// The QA's case the test above missed: a homework problem open while a choice question waits.
 /// The problem stays off the chat, so the prompt and first choice show in full at 720 by 560.
 #[test]

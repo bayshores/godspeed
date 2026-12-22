@@ -4,7 +4,7 @@
 //!   rounded answer writing well (or code editor + language switcher + Run examples), and foot
 //!   with `"<Teacher> stays quiet until the mock ends."` and one `Next question` tile, lit until
 //!   every question has something written, when `End mock` is the lit tile instead.
-//! - Top bar holds `<MM:SS> left`, `Pause`/`Resume`, and `End mock` until the foot's lit one
+//! - Top bar holds `<MM:SS> left`, `Pause` while it runs, and `End mock` until the foot's lit one
 //!   shows (no secondary exam bar).
 
 use std::rc::Rc;
@@ -63,7 +63,7 @@ pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, cx: &A
 		.gap(px(14.))
 		.child(Words::new(format!("Mock {} is paused", view.mock.n), Role::Display, tokens.text.one).named("mock", "paused-title").wraps())
 		.child(
-			Words::new("The questions are hidden and nothing is saved until you resume.", Role::Body, tokens.text.two)
+			Words::new("The clock is stopped and your answers are saved. The questions stay hidden until you resume.", Role::Body, tokens.text.two)
 				.named("mock", "paused-note")
 				.wraps(),
 		)
