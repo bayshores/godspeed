@@ -104,6 +104,8 @@ fn a_crowded_bar_shortens_names_before_it_drops_tags_and_drops_tags_before_it_fo
 		settle(&mut cx, window);
 		for width in [1100., 1280., 1440., 1600., 1920., 2200., 720.] {
 			resize(&mut cx, window, width);
+			// The tabs that fold ride out only once the bar is in its new form.
+			settle(&mut cx, window);
 			let picture = headless::picture(&mut cx, window, &format!("tab-names-{count}-spaces-{width}"));
 			let bar = drawn(&mut cx, window, count);
 			let at = format!("{count} spaces at {width}");

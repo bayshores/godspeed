@@ -90,7 +90,7 @@ impl GraphStores {
 	/// error, because a rewrite made from no records would empty it.
 	fn read_ledger_cached(&self, files: &GraphFiles, ledger: Ledger) -> Result<Arc<Vec<Json>>, String> {
 		let file = ledger.file(files);
-		let records = self.cache.try_load(file, file, || crate::text_if_there(file).map(|raw| raw.map(|raw| Arc::new(parse_ledger(&raw, ledger)))))?;
+		let records = self.cache.try_load(file, file, || fsx::text_if_there(file).map(|raw| raw.map(|raw| Arc::new(parse_ledger(&raw, ledger)))))?;
 		Ok(records.unwrap_or_default())
 	}
 
@@ -437,7 +437,7 @@ fn is_notes_source(value: &Json) -> bool {
 /// cannot be read is an error, because it may hold a newer build's stamp.
 fn stamped_version(file: &Path, cache: &FileCache<PathBuf, Option<f64>>) -> Result<Option<f64>, String> {
 	let version = |raw: String| parse(&raw).ok()?["version"].as_f64().filter(|v| v.is_finite() && v.fract() == 0.0);
-	let stamp = cache.try_load(file, file, || crate::text_if_there(file).map(|raw| raw.map(version)))?;
+	let stamp = cache.try_load(file, file, || fsx::text_if_there(file).map(|raw| raw.map(version)))?;
 	Ok(stamp.flatten())
 }
 

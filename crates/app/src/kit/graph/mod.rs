@@ -31,13 +31,24 @@ use crate::records::space_study::Outcome;
 /// Page prefix for every `ctl:` and `reg:` test id on the Graph page.
 pub(crate) const PAGE: &str = "graph";
 
-/// Quiet color for a topic's status square, lifted a hair over the marks' floor on the page at its
-/// lightest and on a panel.
-pub(crate) fn topic_hsla(status: TopicStatus, rate: Option<f64>, cx: &App) -> Hsla {
-	let tokens = &cx.look().tokens;
-	let strength = ramp_step(rate).filter(|_| status != TopicStatus::Untested);
-	let quiet = strength.map_or(tokens.text.three, |step| tokens.status.ramp[step.min(4)]);
-	ensure_contrast(quiet, &[tokens.page(), tokens.panel()], MARKS_FLOOR + 0.01, tokens.page())
+/// The quiet colors of a topic's status square, each lifted a hair over the marks' floor on the
+/// page at its lightest and on a panel, worked out once for all the squares of a frame.
+struct TopicInks {
+	ramp: [Hsla; 5],
+	untested: Hsla,
+}
+
+impl TopicInks {
+	fn new(cx: &App) -> TopicInks {
+		let tokens = &cx.look().tokens;
+		let lift = |ink: Hsla| ensure_contrast(ink, &[tokens.page(), tokens.panel()], MARKS_FLOOR + 0.01, tokens.page());
+		TopicInks { ramp: tokens.status.ramp.map(lift), untested: lift(tokens.text.three) }
+	}
+
+	fn of(&self, status: TopicStatus, rate: Option<f64>) -> Hsla {
+		let strength = ramp_step(rate).filter(|_| status != TopicStatus::Untested);
+		strength.map_or(self.untested, |step| self.ramp[step.min(4)])
+	}
 }
 
 /// Quiet color for a star in the far constellation view.
@@ -166,8 +177,8 @@ pub(crate) fn moon_element(fact: &GraphFactRecord, diameter: f32, inks: MoonInks
 }
 
 /// Small colored topic status square used in topic link chips and tabs.
-pub(crate) fn topic_mark(topic: &GraphTopicRecord, cx: &App) -> AnyElement {
-	crate::kit::marks::color_square(topic_hsla(topic.status, topic.rate, cx), cx).into_any_element()
+fn topic_mark(topic: &GraphTopicRecord, inks: &TopicInks, cx: &App) -> AnyElement {
+	crate::kit::marks::color_square(inks.of(topic.status, topic.rate), cx).into_any_element()
 }
 
 #[cfg(test)]

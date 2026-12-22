@@ -116,6 +116,14 @@ fn open_lesson_with_question(width: f32, question: PendingQuestion, store: Optio
 	(cx, window, frame)
 }
 
+/// The choices picked in the question the lesson waits on.
+fn picked(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Vec<usize> {
+	cx.update(|cx| match &frame.read(cx).lesson().read(cx).waits {
+		Waits::Asking(asking) => asking.picked_all.clone(),
+		_ => Vec::new(),
+	})
+}
+
 fn maybe_save_shot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, filename: &str) {
 	let Ok(dir) = std::env::var(SHOT_DIR_ENV) else { return };
 	let picture = headless::picture(cx, window, filename);
@@ -241,10 +249,7 @@ fn a_choice_key_picks_nothing_under_the_teachers_sheet() {
 	assert!(cx.update(|cx| popup::is_open(teacher_sheet::SHEET, cx)), "the teacher's sheet did not open");
 	cx.update_window(window, |_, window, cx| window.press("1", cx)).unwrap();
 	settle(&mut cx, window);
-	let picked = cx.update(|cx| match &frame.read(cx).lesson().read(cx).waits {
-		Waits::Asking(asking) => asking.picked_all.clone(),
-		_ => Vec::new(),
-	});
+	let picked = picked(&mut cx, &frame);
 	assert!(picked.is_empty(), "\"1\" picked {picked:?} in the lesson behind the teacher's sheet");
 }
 
@@ -267,10 +272,7 @@ fn a_choice_key_picks_nothing_behind_the_color_and_sync_dialogs() {
 		settle(&mut cx, window);
 		cx.update_window(window, |_, window, cx| window.press("1", cx)).unwrap();
 		settle(&mut cx, window);
-		let picked = cx.update(|cx| match &frame.read(cx).lesson().read(cx).waits {
-			Waits::Asking(asking) => asking.picked_all.clone(),
-			_ => Vec::new(),
-		});
+		let picked = picked(&mut cx, &frame);
 		assert!(picked.is_empty(), "\"1\" picked {picked:?} in the lesson behind {dialog}");
 	}
 }
@@ -317,10 +319,7 @@ fn space_after_an_arrow_picks_only_the_walked_choice_of_a_pick_all_question() {
 		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
 		settle(&mut cx, window);
 	}
-	let picked = cx.update(|cx| match &frame.read(cx).lesson().read(cx).waits {
-		Waits::Asking(asking) => asking.picked_all.clone(),
-		_ => Vec::new(),
-	});
+	let picked = picked(&mut cx, &frame);
 	assert_eq!(picked, [1], "Space did not pick the one choice the arrow walked to");
 }
 

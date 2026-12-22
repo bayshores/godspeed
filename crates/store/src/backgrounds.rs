@@ -35,11 +35,7 @@ impl BackgroundStore {
 	/// The picture's bytes; None when it is not there.
 	pub fn read(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
 		let Some(file) = self.path_of(name) else { return Ok(None) };
-		match std::fs::read(&file) {
-			Ok(bytes) => Ok(Some(bytes)),
-			Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-			Err(err) => Err(fsx::node_error_message(&err, "open", &file)),
-		}
+		fsx::if_there(std::fs::read(&file)).map_err(|err| fsx::node_error_message(&err, "open", &file))
 	}
 
 	/// Keeps a picture that does not decode aside as `<name>.corrupt-<ms>`, so no save replaces it.

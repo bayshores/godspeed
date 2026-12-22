@@ -4,7 +4,7 @@
 //! behind, and a project that switched the plugin on still loads them, so the app removes the
 //! files and the plugin's entries itself.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gs_base::fsx;
 use gs_core::spaces::old_setup::{without_json_entry, without_old_codex_server};
@@ -35,15 +35,11 @@ struct Locations {
 	codex_config: PathBuf,
 }
 
-fn env_or_home(key: &str, home: &Path, folder: &str) -> PathBuf {
-	std::env::var_os(key).map_or_else(|| home.join(folder), PathBuf::from)
-}
-
 impl Locations {
 	pub fn of(app: &App) -> Locations {
 		Locations {
-			plugins: env_or_home("CLAUDE_CONFIG_DIR", &app.paths.home, ".claude").join("plugins"),
-			codex_config: env_or_home("CODEX_HOME", &app.paths.home, ".codex").join("config.toml"),
+			plugins: app.paths.claude_folder.join("plugins"),
+			codex_config: app.paths.codex_folder.join("config.toml"),
 		}
 	}
 
@@ -91,6 +87,8 @@ pub fn remove_old_setup(app: &App) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+	use std::path::Path;
+
 	use super::*;
 	use crate::app::test_support::scratch_dir;
 

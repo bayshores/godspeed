@@ -12,7 +12,7 @@ use gs_base::clock;
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, file_mark};
 use super::lesson_views::load_arrival;
 use super::reach::{click_in_sight, show_open_problem};
-use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, settle, tab_to, views};
+use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, sample_pixel, settle, tab_to, views};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox};
 use crate::headless;
 use crate::kit::one_window::TWO_COL_AT;
@@ -531,7 +531,7 @@ fn a_problem_shown_as_its_whole_page_is_outlined_where_it_starts() {
 	// How many pixels the mark changes in the two points around a place of the page.
 	let changed = |x: f32, y: f32| {
 		let at = point(picture.left() + picture.size.width * x, picture.top() + picture.size.height * y);
-		let tone = *bare.image.get_pixel((f32::from(at.x) * bare.scale) as u32, (f32::from(at.y) * bare.scale) as u32);
+		let tone = sample_pixel(&bare, at.x, at.y);
 		headless::differing(&marked, Bounds::new(at, size(px(2.), px(2.))), tone, 24)
 	};
 	assert!(changed(0.5, 0.05) > 0, "no outline at the mark's top edge: {picture:?}");

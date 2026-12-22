@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use gs_base::encoding::decode_text;
+use gs_base::encoding::{decode_text, is_utf16};
 use gs_core::contracts::space::{extension_of, is_office_file, is_recording_file, is_supported_space_file, is_transcript_file, plain_text_extensions};
 use gs_core::spaces::caption_lines::{CaptionLine, caption_lines};
 use gs_pdf::worker::Pdf;
@@ -86,11 +86,14 @@ fn non_pdf_text(file: &Path, name: &str, ext: &str) -> Result<String, FileTextEr
 	Err(failed(format!("Unsupported file type: {ext}")))
 }
 
-/// True when these bytes (a file's start) read as UTF-8 text: no NUL byte and nothing that isn't
-/// UTF-8 (a character cut off at the end is fine). Empty is not text: an empty file has nothing
-/// to learn from.
+/// True when these bytes (a file's start) read as text: UTF-16 with its byte order mark, or no NUL
+/// byte and nothing that isn't UTF-8 (a character cut off at the end is fine). Empty is not text:
+/// an empty file has nothing to learn from.
 pub fn looks_like_text(bytes: &[u8]) -> bool {
 	let head = &bytes[..bytes.len().min(TEXT_SNIFF_BYTES)];
+	if is_utf16(head) {
+		return true;
+	}
 	if head.is_empty() || head.contains(&0) {
 		return false;
 	}
@@ -164,6 +167,14 @@ mod tests {
 	#[test]
 	fn a_line_of_spaces_does_not_end_a_cue() {
 		assert_eq!(transcript_to_text("WEBVTT\n\n00:01.000 --> 00:02.000\n \nCells<00:01.500><c> divide</c>\n"), "Cells divide");
+	}
+
+	#[test]
+	fn a_file_with_no_extension_may_be_utf16_text() {
+		let readable = |bytes: &[u8]| is_readable_space_file("notes", || Some(looks_like_text(bytes)));
+		assert_eq!(readable(b"\xff\xfeo\0k\0"), Some(true));
+		assert_eq!(readable(b"\xfe\xff\0o\0k"), Some(true));
+		assert_eq!(readable(b"o\0k\0"), Some(false), "a zero byte with no byte order mark is no text");
 	}
 
 	#[test]

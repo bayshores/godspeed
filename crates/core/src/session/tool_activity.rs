@@ -11,7 +11,7 @@ use super::approval_card::{CHANGE_TOOLS, own_tool_subject};
 use super::lesson_steps::{LessonCall, lesson_call, with_default_space};
 use super::question_core::QUIZ_TOOL;
 use super::teacher_steps::{
-	INTERNAL_OWN_TOOLS, RoundCall, StepNames, mcp_tool_target, normalize_own_tool, own_tool_input_step, present_to_past, quoted, round_call,
+	INTERNAL_OWN_TOOLS, RoundCall, StepNames, mcp_tool_target, normalize_own_tool, own_tool_input_step, present_to_past, quoted, round_call, step_verb,
 };
 use super::tool_preview::{cap_preview, codex_changes_preview, compact_json_preview, godspeed_input_preview};
 pub use super::tool_preview::format_tool_output;
@@ -258,34 +258,6 @@ fn hidden_tool_label(tool: &str) -> Option<&'static str> {
 /// The settled label of a call that failed or was stopped, from the words it showed while it ran.
 /// `output` is the call's preview.
 pub fn failed_label(running: &str, category: ToolCategory, output: Option<&str>) -> String {
-	const VERBS: [(&str, &str); 26] = [
-		("Adding", "add"),
-		("Building", "build"),
-		("Changing", "change"),
-		("Checking", "check"),
-		("Closing", "close"),
-		("Creating", "create"),
-		("Drawing", "draw"),
-		("Finishing", "finish"),
-		("Forgetting", "forget"),
-		("Grading", "grade"),
-		("Importing", "import"),
-		("Linking", "link"),
-		("Listing", "list"),
-		("Looking", "look"),
-		("Making", "make"),
-		("Opening", "open"),
-		("Reading", "read"),
-		("Remembering", "remember"),
-		("Removing", "remove"),
-		("Renaming", "rename"),
-		("Running", "run"),
-		("Saving", "save"),
-		("Searching", "search"),
-		("Unlinking", "unlink"),
-		("Updating", "update"),
-		("Using", "use"),
-	];
 	if output == Some(TOOL_STOPPED) {
 		return one_line(&format!("Stopped {}", lower_first(running)), LABEL_MAX);
 	}
@@ -293,9 +265,8 @@ pub fn failed_label(running: &str, category: ToolCategory, output: Option<&str>)
 	if category == ToolCategory::Command {
 		return "The command failed".to_owned();
 	}
-	let (verb, rest) = running.split_once(' ').unwrap_or((running, ""));
-	match VERBS.iter().find(|(doing, _)| *doing == verb) {
-		Some((_, base)) => one_line(&format!("Couldn't {base} {rest}"), LABEL_MAX),
+	match step_verb(running) {
+		Some((base, _, rest)) => one_line(&format!("Couldn't {base} {rest}"), LABEL_MAX),
 		None => "This step failed".to_owned(),
 	}
 }
@@ -495,6 +466,16 @@ mod tests {
 		assert_eq!(failed("Bash", json!({ "command": "cargo test" }), true, TOOL_STOPPED), "Stopped running a command");
 		let long = failed("add_space_deadline", json!({ "name": "word ".repeat(40) }), false, "bad date");
 		assert!(text::len16(&long) <= LABEL_MAX, "{long}");
+	}
+
+	#[test]
+	fn a_finished_call_never_reads_as_still_running() {
+		for tool in HIDDEN_GODSPEED_TOOLS.into_iter().chain(INLINE_GODSPEED_TOOLS).chain([GRADE_ANSWER_TOOL]) {
+			let copy = format_tool_call(tool, &json!({}), false, Some("spc_1"), &SampleNames);
+			assert_ne!(copy.settled, copy.running, "{tool}");
+		}
+		let plan = format_tool_call("plan_init", &json!({}), false, None, &SampleNames);
+		assert_eq!((plan.running.as_str(), plan.settled.as_str()), ("Making a plan", "Made a plan"));
 	}
 
 	#[test]

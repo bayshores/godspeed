@@ -11,7 +11,7 @@ use gs_json::Json;
 use crate::embed::DIMS;
 use crate::fusion::{KEYWORD_WEIGHT, VECTOR_WEIGHT, fuse_rankings, vector_ranking};
 use crate::index::{CANDIDATES, field, keywords_of};
-use crate::keyword::{keyword_index, tokenize};
+use crate::keyword::{keyword_index, tokenize, without_marks};
 use crate::passages::file_names;
 use crate::snippet::{is_stop_word, snippet_of};
 use crate::table::Table;
@@ -102,7 +102,7 @@ fn take_distinct_candidates<'a>(ids: impl IntoIterator<Item = &'a str>, by_id: &
 /// matching files with passages that already ranked in `preferred` placed ahead of document order.
 fn filename_ranking(table: &Table, files: &[Json], query: &str, preferred: &[String], depth: usize) -> Result<Vec<String>, String> {
 	let mut seen_terms = HashSet::new();
-	let content_terms: Vec<String> = tokenize(query)
+	let content_terms: Vec<String> = tokenize(&without_marks(query))
 		.into_iter()
 		.map(|t| t.to_lowercase())
 		.filter(|w| !w.is_empty() && !is_stop_word(w) && seen_terms.insert(w.clone()))
@@ -128,7 +128,7 @@ fn filename_ranking(table: &Table, files: &[Json], query: &str, preferred: &[Str
 			if id.is_empty() || name.is_empty() || !rows_by_file.contains_key(id) || !seen_files.insert(id) {
 				return None;
 			}
-			Some((id, display_name(name)))
+			Some((id, without_marks(&display_name(name))))
 		})
 		.collect();
 	if docs.is_empty() {
@@ -265,7 +265,7 @@ pub(crate) fn search_passages(table: &Table, files: &[Json], query: &str, query_
 		}
 		None => Vec::new(),
 	};
-	let by_keyword = take_distinct_candidates(keywords.search(query).into_iter().map(|(id, _)| id), &by_id, &row_keys, depth);
+	let by_keyword = take_distinct_candidates(keywords.search(&without_marks(query)).into_iter().map(|(id, _)| id), &by_id, &row_keys, depth);
 	let preferred = if query_vector.is_some() { fuse_rankings(&[(&by_vector, VECTOR_WEIGHT), (&by_keyword, KEYWORD_WEIGHT)]) } else { by_keyword.clone() };
 	let by_filename = filename_ranking(table, files, query, &preferred, depth)?;
 	let fused = if query_vector.is_some() {
@@ -441,6 +441,19 @@ mod tests {
 		for (query, want_file) in [("C++", "f_cpp"), ("b^d", "f_bd"), ("(n+1)", "f_n1")] {
 			let (sym_out, sym_hits) = search_passages(&table, &files, query, None, 5).unwrap();
 			assert_eq!(sym_hits[0]["fileId"], json!(want_file), "symbol filename query {query} must match: {sym_out}");
+		}
+	}
+
+	#[test]
+	fn a_word_inside_markdown_marks_is_found_and_leads_its_snippet() {
+		let long = format!("Pointers first. {} Then `malloc` with n=5 cells. {}", "background ".repeat(90), "closing ".repeat(90));
+		let rows = vec![row("f1:1", "f1", "p. 1", &long), row("f2:1", "f2", "p. 1", "Pointers again.")];
+		let files = vec![json!({ "id": "f1", "name": "Heap.md" }), json!({ "id": "f2", "name": "Stack.md" })];
+		let table = table_of(rows, &["f1", "f2"]);
+		for query in ["malloc", "`malloc`", "pointers malloc", "pointers n=5"] {
+			let (out, hits) = search_passages(&table, &files, query, None, 5).unwrap();
+			assert_eq!(hits[0]["id"], json!("f1:1"), "{query}: {out}");
+			assert!(out.contains("`malloc` with n=5 cells"), "{query}: {out}");
 		}
 	}
 

@@ -209,7 +209,7 @@ pub(crate) struct Reading {
 	open_text_block: Option<Option<i64>>,
 	/// godspeed asked the turn to stop.
 	pub interrupting: bool,
-	/// Claude Code's sign-in was refused, so the turn's error is the app's own sentence.
+	/// Claude Code's sign-in was refused, so the app's own sentence goes before the result's words.
 	signed_out: bool,
 	/// What Claude Code itself said went wrong (a plan limit, a lost connection), for a result
 	/// that does not say it.
@@ -312,7 +312,10 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 	match message["type"].as_str() {
 		Some("stream_event") => read_stream_event(&message["event"], reading, &mut events),
 		// Its words name a command of Claude Code's own window, which godspeed has not.
-		Some("assistant") if signed_out(message) => reading.signed_out = true,
+		Some("assistant") if signed_out(message) => {
+			reading.signed_out = true;
+			reading.notice = Some(FolderAgent::Claude.not_signed_in());
+		}
 		// Claude Code wrote this message, not the model: its words are the turn's error.
 		Some("assistant") if !message["error"].str_or_empty().is_empty() => {
 			let words = message["message"]["content"].items().iter().map(|block| block["text"].str_or_empty()).filter(|text| !text.trim().is_empty()).collect::<Vec<_>>().join("\n");
@@ -461,6 +464,10 @@ mod tests {
 		assert_eq!(end(&[&notice, &result("success", false)]), told, "a success with no reply");
 		assert_eq!(end(&[&notice, &result("error_max_turns", true)]), told);
 		assert_eq!(end(&[&answer, &notice, &result("success", false)]), Some(End::Completed), "the answer came before the notice");
+		let refused = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Please run /login" }] }, "parent_tool_use_id": null, "error": "authentication_failed" });
+		let signed_out = Some(End::Failed(FolderAgent::Claude.not_signed_in()));
+		assert_eq!(end(&[&refused, &result("success", false)]), signed_out, "a refused sign-in with no reply");
+		assert_eq!(end(&[&refused, &result("error_max_turns", true)]), signed_out);
 	}
 
 	#[test]

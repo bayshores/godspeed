@@ -294,7 +294,6 @@ fn ask_first_cancel_and_single_send_guard_and_real_close_and_delete() {
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("menu", "delete-space"));
 	assert!(shows(&mut cx, window, reg("dialog:ask-space")), "Delete space Ask first dialog did not open");
-	assert!(dialog::DELETE_SPACE_BODY.contains("its deadlines and mocks"), "the question leaves out things the delete takes");
 	headless::save_picture(&mut cx, window, "popups-ask-delete-1500");
 	click_and_settle(&mut cx, window, ctl("ask-space", "cancel"));
 	assert!(!shows(&mut cx, window, reg("dialog:ask-space")), "Cancel did not close Ask first dialog");

@@ -25,6 +25,14 @@ pub struct KeywordIndex {
 	postings: HashMap<String, Vec<(usize, u32)>>,
 }
 
+/// `text` with a space for each Markdown mark that is not punctuation, and for each tab: the
+/// keyword index splits words only at spaces and punctuation, so `malloc` in backticks would be
+/// another word than malloc. Every text the app indexes goes through this, and so does every query.
+/// `tokenize` itself splits as MiniSearch does, which its recorded cases check.
+pub(crate) fn without_marks(text: &str) -> String {
+	text.replace(['`', '=', '|', '~', '^', '$', '<', '>', '\t'], " ")
+}
+
 pub(crate) fn tokenize(text: &str) -> Vec<String> {
 	static SPACE_OR_PUNCTUATION: LazyLock<Re> = LazyLock::new(|| Re::new(r"[\n\r\p{Z}\p{P}]+", "u"));
 	SPACE_OR_PUNCTUATION.split(text).into_iter().flatten().collect()
@@ -113,9 +121,9 @@ impl KeywordIndex {
 	}
 }
 
-/// Ids in BM25+ order for the query's words (any word may match), at most `n`.
+/// Ids in BM25+ order for the query's words without their marks (any word may match), at most `n`.
 pub(crate) fn keyword_ranking(index: &KeywordIndex, query: &str, n: usize) -> Vec<String> {
-	index.search(query).into_iter().take(n).map(|(id, _)| id.to_owned()).collect()
+	index.search(&without_marks(query)).into_iter().take(n).map(|(id, _)| id.to_owned()).collect()
 }
 
 #[cfg(test)]

@@ -220,6 +220,7 @@ pub(crate) fn status_line(d: &SpaceDeadlineRecord, now_ms: i64) -> String {
 /// Note shown under "Remove {deadline}?" when something goes with the deadline.
 pub(crate) fn lost_with_deadline_line(lost: LostWithDeadline) -> Option<String> {
 	let mocks = match lost.mocks {
+		_ if lost.mocks_failed => Some("Its mocks couldn't be checked.".to_owned()),
 		0 => None,
 		1 => Some("Its mock is removed too.".to_owned()),
 		n => Some(format!("Its {n} mocks are removed too.")),
@@ -350,12 +351,14 @@ mod tests {
 
 	#[test]
 	fn request_failed_and_lost_with_deadline_wording() {
-		let line = |mocks: usize, homework_lesson: bool| lost_with_deadline_line(LostWithDeadline { mocks, homework_lesson });
+		let line = |mocks: usize, homework_lesson: bool| lost_with_deadline_line(LostWithDeadline { mocks, mocks_failed: false, homework_lesson });
 		assert_eq!(line(0, false), None);
 		assert_eq!(line(1, false).as_deref(), Some("Its mock is removed too."));
 		assert_eq!(line(3, false).as_deref(), Some("Its 3 mocks are removed too."));
 		assert_eq!(line(0, true).as_deref(), Some("Its homework lesson can open no more problems."));
 		assert_eq!(line(1, true).as_deref(), Some("Its mock is removed too. Its homework lesson can open no more problems."));
+		let unlisted = LostWithDeadline { mocks: 0, mocks_failed: true, homework_lesson: false };
+		assert_eq!(lost_with_deadline_line(unlisted).as_deref(), Some("Its mocks couldn't be checked."));
 
 		let state = DeadlineRequestView {
 			running: None,

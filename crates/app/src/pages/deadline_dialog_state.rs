@@ -235,10 +235,11 @@ impl DeadlineDialogState {
 		if let Some(app) = self.app.clone() {
 			let (space, deadline_id) = (self.space_id.to_string(), self.saved.id.to_string());
 			self._mutate = bridge::read(cx, "lost-with-deadline", move || lost_with_deadline(&app, &space, &deadline_id), |this, result, cx| {
-				if let Ok(lost) = result {
-					this.lost = lost;
-					cx.notify();
-				}
+				this.lost = result.unwrap_or_else(|why| {
+					eprintln!("[deadlines] couldn't check what goes with the deadline: {why}");
+					LostWithDeadline { mocks_failed: true, ..LostWithDeadline::default() }
+				});
+				cx.notify();
 			});
 		}
 		cx.notify();

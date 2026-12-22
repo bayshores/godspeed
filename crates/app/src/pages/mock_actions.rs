@@ -6,7 +6,7 @@ use gpui_kit::{Context, SharedString, Window, px};
 use gs_base::clock;
 use gs_core::mocks::mock::{MockLanguage, MockState};
 use gs_json::Json;
-use gs_services::mocks::mocks::MockAction;
+use gs_services::mocks::mocks::{MockAction, NOT_RUNNING, TIME_IS_UP};
 
 use super::Place;
 use super::mock::MockPage;
@@ -22,7 +22,7 @@ use crate::records::mock::{RunOutcomeRecord, change_mock_now, run_mock_examples_
 
 /// Whether the service refused because the mock has ended, so it takes no more answers.
 fn has_ended(why: &str) -> bool {
-	why.contains("Time is up.") || why.contains("isn't running")
+	matches!(why, TIME_IS_UP | NOT_RUNNING)
 }
 
 impl MockPage {

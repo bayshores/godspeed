@@ -4,13 +4,14 @@
 use std::io::Read as _;
 use std::sync::Arc;
 
-use gs_base::encoding::{decode_text, is_utf16};
+use gs_base::encoding::decode_text;
 use gs_base::locks::LockKey;
 use gs_base::{locale, time};
 use gs_core::contracts::space::compare_deadlines;
 use gs_core::spaces::problem_list::with_problem_lists;
 use gs_core::spaces::space_gaps::Gap;
 use gs_core::spaces::today_note::local_day;
+use gs_files::text::looks_like_text;
 use gs_json::{Json, json};
 use gs_store::spaces::SpaceError;
 
@@ -87,18 +88,7 @@ pub(crate) fn about_file<'a>(app: &App, record: &'a Json, deadline: &Json) -> Op
 fn reads_as_text(path: &str) -> bool {
 	let mut head = Vec::new();
 	let read = std::fs::File::open(path).and_then(|file| file.take(TEXT_PROBE).read_to_end(&mut head));
-	if read.is_err() {
-		return false;
-	}
-	if is_utf16(&head) {
-		return !decode_text(&head).trim().is_empty();
-	}
-	let text = match std::str::from_utf8(&head) {
-		Ok(text) => text,
-		Err(cut) if cut.error_len().is_none() => std::str::from_utf8(&head[..cut.valid_up_to()]).unwrap_or_default(),
-		Err(_) => return false,
-	};
-	!text.trim().is_empty()
+	read.is_ok() && looks_like_text(&head) && !decode_text(&head).trim().is_empty()
 }
 
 /// The deadlines `keep` picks from already-loaded open space records, soonest due first, each with
@@ -178,6 +168,7 @@ mod tests {
 		assert!(!reads_as_text(&file("blank.md", b"  \n\t ")), "only spaces is no text");
 		assert!(reads_as_text(&file("windows.txt", b"\xff\xfeT\0w\0o\0")), "UTF-16 with its mark is text");
 		assert!(!reads_as_text(&file("blank.txt", b"\xff\xfe \0\n\0")), "only spaces is no text in UTF-16");
+		assert!(!reads_as_text(&file("data.txt", b"T\0w\0o\0")), "zero bytes with no byte order mark are no text");
 		assert!(!reads_as_text(&file("about.pdf", b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj")), "a PDF is no text");
 		// A long file whose probe ends inside a character, with bytes past the probe never read.
 		let mut long = "a".repeat(TEXT_PROBE as usize - 1).into_bytes();

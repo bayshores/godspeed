@@ -119,8 +119,9 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 }
 
 /// Ends the delete of a space set aside: its lessons go, then its folder. The folder is the mark
-/// `finish_space_deletes` goes by, so it stays while a lesson of the space could not be removed.
-/// Returns the ids of the lessons removed.
+/// `finish_space_deletes` goes by, so it stays while a lesson of the space could not be removed, or
+/// a lesson file could not be read and so may be one of its own. The learner sees nothing of it: it
+/// only takes room on the disk, and each start tries again. Returns the ids of the lessons removed.
 fn finish_space_delete(app: &App, id: &str) -> Vec<String> {
 	let mut removed = Vec::new();
 	for lesson in app.stores.chats.list_space_chats(id) {
@@ -134,7 +135,7 @@ fn finish_space_delete(app: &App, id: &str) -> Vec<String> {
 			Err(err) => eprintln!("[spaces] {id}: could not delete its lesson {lesson_id}: {err}"),
 		}
 	}
-	if app.stores.chats.list_space_chats(id).is_empty() {
+	if !app.stores.chats.space_may_hold_chats(id) {
 		app.stores.spaces.remove_set_aside(id);
 	}
 	removed
@@ -537,6 +538,26 @@ mod tests {
 		assert!(app.stores.chats.get_chat(&chat_id).is_some());
 		assert_eq!(app.stores.spaces.unfinished_deletes(), [id], "the lesson that stayed is never tried again");
 
+		finish_space_deletes(&app);
+		assert!(app.stores.chats.get_chat(&chat_id).is_none() && app.stores.spaces.unfinished_deletes().is_empty());
+	}
+
+	#[test]
+	fn a_deleted_space_keeps_its_mark_while_a_lesson_file_cannot_be_read() {
+		let root = scratch_dir("delete-lesson-unreadable");
+		let app = test_app(&root);
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Sets", None, Some(&id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.spaces.set_space_aside(&id).unwrap();
+		// A folder in the file's place reads as an error on every system.
+		let (lesson, away) = (app.paths.chats.join(format!("{chat_id}.json")), root.join("lesson.json"));
+		std::fs::rename(&lesson, &away).unwrap();
+		std::fs::create_dir(&lesson).unwrap();
+		finish_space_deletes(&app);
+		assert_eq!(app.stores.spaces.unfinished_deletes(), [id], "nothing says the lesson is of a deleted space any more");
+
+		std::fs::remove_dir(&lesson).unwrap();
+		std::fs::rename(&away, &lesson).unwrap();
 		finish_space_deletes(&app);
 		assert!(app.stores.chats.get_chat(&chat_id).is_none() && app.stores.spaces.unfinished_deletes().is_empty());
 	}

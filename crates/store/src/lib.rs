@@ -24,18 +24,7 @@ use std::sync::Arc;
 
 use gs_base::config::Paths;
 use gs_base::events::Events;
-use gs_base::fsx;
 use gs_base::locks::Locks;
-
-/// A file's text, for a caller that may save over the file or keep what it read. None only when
-/// there is no such file.
-pub(crate) fn text_if_there(file: &Path) -> Result<Option<String>, String> {
-	match fsx::read_text(file) {
-		Ok(text) => Ok(Some(text)),
-		Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-		Err(err) => Err(fsx::node_error_message(&err, "open", file)),
-	}
-}
 
 /// The ids of the `<id>.json` files in `dir` (made if missing), sorted.
 pub(crate) fn json_ids_in(dir: &Path) -> Vec<String> {

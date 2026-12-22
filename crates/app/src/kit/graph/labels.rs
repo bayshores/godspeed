@@ -8,7 +8,7 @@ use gpui_kit::{App, Bounds, Font, Hsla, Pixels, SharedString, TextAlign, Window,
 use gs_core::study::progress::TopicStatus;
 
 use super::canvas_paint::{PaintState, cluster_alpha};
-use super::topic_hsla;
+use super::TopicInks;
 use crate::derive::graph::Rect;
 use crate::derive::graph_layout::{Cluster, MARK_W, NAME_PX, NameSide};
 use crate::kit::words::shape_single_line;
@@ -204,6 +204,7 @@ pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, windo
 	let fade_ms = (hover.enter.length.as_secs_f32() * 1000., hover.leave.length.as_secs_f32() * 1000.);
 	let mut labels = st.labels.borrow_mut();
 	labels.sync_sky_size((st.scene.sky.width.round() as u32, st.scene.sky.height.round() as u32));
+	let inks = TopicInks::new(cx);
 	let mut any_fading = false;
 
 	for (tier, _, _, k) in order {
@@ -264,7 +265,7 @@ pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, windo
 
 		let tokens = &cx.look().tokens;
 		let color = if tier == 0 { tokens.text.one.opacity(alpha) } else { tokens.text.two.opacity(alpha) };
-		paint_cluster_label(k, (x0 + left, side.place(below, hub_y).y0, font_px, line_h), (alpha, has_mark, color, &font), bounds, window, cx);
+		paint_cluster_label(k, (x0 + left, side.place(below, hub_y).y0, font_px, line_h), (alpha, has_mark.then(|| inks.of(k.status, k.rate)), color, &font), bounds, window, cx);
 	}
 	drop(labels);
 	if any_fading {
@@ -272,24 +273,27 @@ pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, windo
 	}
 }
 
-/// Paints `k`'s name from `y0` down, the words of its lines centered on `mid_x`.
+/// Paints `k`'s name from `y0` down, the words of its lines centered on `mid_x`, with its status
+/// square in the color `mark` before the first.
 fn paint_cluster_label(
 	k: &Cluster,
 	(mid_x, y0, font_px, line_h): (f32, f32, f32, f32),
-	(alpha, has_mark, color, font): (f32, bool, Hsla, &Font),
+	(alpha, mark, color, font): (f32, Option<Hsla>, Hsla, &Font),
 	bounds: Bounds<Pixels>,
 	window: &mut Window,
 	cx: &mut App,
 ) {
 	let shaped: Vec<_> = k.text.iter().map(|line| shape_single_line(line, px(font_px), font.clone(), color, window)).collect();
-	if has_mark && let Some(first) = shaped.first() {
+	if let Some(mark) = mark
+		&& let Some(first) = shaped.first()
+	{
 		let mark_x = mid_x - f32::from(first.width) / 2. - MARK_W;
 		let mark_y = y0 + (line_h - 8.) / 2.;
 		let sq = Bounds::new(bounds.origin + point(px(mark_x), px(mark_y)), size(px(8.), px(8.)));
-		window.paint_quad(fill(sq, topic_hsla(k.status, k.rate, cx).opacity(alpha)));
+		window.paint_quad(fill(sq, mark.opacity(alpha)));
 		#[cfg(all(test, target_os = "macos"))]
 		if alpha >= 1. {
-			crate::kit::marks::note("topic", sq, topic_hsla(k.status, k.rate, cx), window);
+			crate::kit::marks::note("topic", sq, mark, window);
 		}
 	}
 	for (idx, line) in shaped.into_iter().enumerate() {

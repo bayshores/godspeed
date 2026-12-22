@@ -153,8 +153,9 @@ impl GraphPage {
 			self.delete_in_fixture(homes.into_iter().map(|(id, _)| id).collect(), cx);
 			return;
 		};
+		let asked: Vec<String> = homes.iter().map(|(id, _)| id.clone()).collect();
 		// Detached, so its answer lands even once the learner is on another page or in another space.
-		bridge::read(cx, "delete-graph-nodes", move || delete_graph_nodes(&app, &homes), Self::finish_delete).detach();
+		bridge::read(cx, "delete-graph-nodes", move || delete_graph_nodes(&app, &homes), move |page, result, cx| page.finish_delete(&asked, result, cx)).detach();
 	}
 
 	/// The headless tests have no services: the delete is applied to the fixture in memory.
@@ -172,7 +173,7 @@ impl GraphPage {
 			}
 			self.apply_data(next, cx);
 		}
-		self.finish_delete(Ok(DeleteNodesOutcome { deleted: ids, error: None }), cx);
+		self.finish_delete(&ids, Ok(DeleteNodesOutcome { deleted: ids.clone(), error: None }), cx);
 	}
 
 	fn forget_deleted(&mut self, ids: &[String]) {
@@ -186,26 +187,28 @@ impl GraphPage {
 		}
 	}
 
-	/// A delete's answer: what went leaves the question, so a second try sends only what is left,
-	/// and a stop partway says how many went and how many are left. Leaving the Graph drops the
-	/// question, so an error then is a notice, and a question asked since is left alone.
-	pub(crate) fn finish_delete(&mut self, result: Result<DeleteNodesOutcome, String>, cx: &mut Context<Self>) {
+	/// The answer of the delete of `asked`: what went leaves the question, so a second try sends
+	/// only what is left, and a stop partway says how many went and how many are left. Leaving the
+	/// Graph drops the question, so an error then is a notice, and a question asked since is left
+	/// alone, its own delete running or not.
+	pub(crate) fn finish_delete(&mut self, asked: &[String], result: Result<DeleteNodesOutcome, String>, cx: &mut Context<Self>) {
 		let (went, error) = match result {
 			Ok(outcome) => (outcome.deleted, outcome.error),
 			Err(why) => (Vec::new(), Some(why)),
 		};
 		self.forget_deleted(&went);
+		let own = self.delete_ask.as_ref().is_some_and(|ask| ask.busy && ask.nodes.iter().map(|fact| &fact.id).eq(asked));
 		if !went.is_empty() {
 			self.reload(cx);
 		}
 		let Some(why) = error else {
-			if self.delete_ask.as_ref().is_some_and(|ask| ask.busy) {
+			if own {
 				self.delete_ask = None;
 			}
 			cx.notify();
 			return;
 		};
-		if let Some(ask) = self.delete_ask.as_mut().filter(|ask| ask.busy) {
+		if let Some(ask) = self.delete_ask.as_mut().filter(|_| own) {
 			Rc::make_mut(&mut ask.nodes).retain(|fact| !went.contains(&fact.id));
 			ask.busy = false;
 			ask.error = Some(if went.is_empty() { why } else { delete_stopped(went.len(), ask.nodes.len(), &why) }.into());

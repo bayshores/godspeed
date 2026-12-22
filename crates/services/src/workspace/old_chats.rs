@@ -159,14 +159,16 @@ fn pasted_message(app: &App, session: &str) -> Result<Option<String>, String> {
 /// since the session, whose file then stays under the old folder's name: one that is not under
 /// the name of the folder in use is looked for under every other. None when it is gone.
 fn session_text(app: &App, session: &str) -> Result<Option<String>, String> {
-	if let Some(raw) = unless_gone(fsx::read_text(&session_file(app, session)))? {
+	if let Some(raw) = fsx::text_if_there(&session_file(app, session))? {
 		return Ok(Some(raw));
 	}
-	let Some(folders) = unless_gone(std::fs::read_dir(projects_dir(&app.paths.home)))? else { return Ok(None) };
+	let projects = projects_dir(app);
+	let listed = |err: std::io::Error| fsx::node_error_message(&err, "scandir", &projects);
+	let Some(folders) = fsx::if_there(std::fs::read_dir(&projects)).map_err(listed)? else { return Ok(None) };
 	for folder in folders {
-		let folder = folder.map_err(|err| err.to_string())?.path();
+		let folder = folder.map_err(listed)?.path();
 		if folder.is_dir()
-			&& let Some(raw) = unless_gone(fsx::read_text(&folder.join(session_name(session))))?
+			&& let Some(raw) = fsx::text_if_there(&folder.join(session_name(session)))?
 		{
 			return Ok(Some(raw));
 		}
@@ -174,17 +176,8 @@ fn session_text(app: &App, session: &str) -> Result<Option<String>, String> {
 	Ok(None)
 }
 
-/// What was read, or None when there is nothing at its path.
-fn unless_gone<T>(read: std::io::Result<T>) -> Result<Option<T>, String> {
-	match read {
-		Ok(found) => Ok(Some(found)),
-		Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-		Err(err) => Err(err.to_string()),
-	}
-}
-
 fn session_file(app: &App, session: &str) -> PathBuf {
-	sessions_dir(&app.paths.home, &agent_folder(app)).join(session_name(session))
+	sessions_dir(&projects_dir(app), &agent_folder(app)).join(session_name(session))
 }
 
 fn session_name(session: &str) -> String {
@@ -192,15 +185,15 @@ fn session_name(session: &str) -> String {
 }
 
 /// Where Claude Code keeps a folder of sessions for each folder it ran in.
-fn projects_dir(home: &Path) -> PathBuf {
-	home.join(".claude").join("projects")
+fn projects_dir(app: &App) -> PathBuf {
+	app.paths.claude_folder.join("projects")
 }
 
-/// Claude Code's folder for the sessions it ran in `folder`: every character that is not a letter
-/// or a digit becomes "-".
-fn sessions_dir(home: &Path, folder: &str) -> PathBuf {
+/// The folder in `projects` for the sessions Claude Code ran in `folder`: every character that is
+/// not a letter or a digit becomes "-".
+fn sessions_dir(projects: &Path, folder: &str) -> PathBuf {
 	let name: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-	projects_dir(home).join(name)
+	projects.join(name)
 }
 
 /// What was said in a session file as `[{role, text, timestamp}]`: what the learner typed and what
@@ -261,6 +254,8 @@ fn is_claude_codes_own(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+	use gs_base::config::Paths;
+
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
 
@@ -342,6 +337,18 @@ mod tests {
 		save_words(&app, &mut chats);
 		let looked = |session: &str| chats.iter().find(|chat| chat["title"].as_str() == Some(session)).unwrap()["terminalRead"].truthy();
 		assert_eq!((looked(A), looked(B)), (true, false));
+		let why = session_text(&app, B).unwrap_err();
+		assert!(why.contains(&session_file(&app, B).display().to_string()), "the log says which file failed: {why}");
+	}
+
+	#[test]
+	fn a_session_is_looked_for_in_the_folder_claude_code_was_given() {
+		let root = scratch_dir("talk-claude-folder");
+		let mut paths = Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.join("res"));
+		paths.claude_folder = root.join("claude");
+		let app = App::new(paths, None);
+		fsx::write_text_atomic(&root.join("claude/projects/-a-folder").join(session_name(A)), "said").unwrap();
+		assert_eq!(session_text(&app, A), Ok(Some("said".to_owned())));
 	}
 
 	#[test]
@@ -353,7 +360,7 @@ mod tests {
 			app.stores.chats.import_talk_chat(session, &time::iso(1), &json!({ "terminalChat": session })).unwrap();
 		}
 		// A plain file beside the folders is passed over.
-		fsx::write_text_atomic(&projects_dir(&app.paths.home).join(".DS_Store"), "").unwrap();
+		fsx::write_text_atomic(&projects_dir(&app).join(".DS_Store"), "").unwrap();
 		let moved = root.join("moved").to_string_lossy().into_owned();
 		fsx::write_json_atomic(&app.paths.data.join("agent-folder.json"), &json!({ "folder": moved.as_str() })).unwrap();
 		assert_eq!(agent_folder(&app), moved);
@@ -370,7 +377,7 @@ mod tests {
 
 	#[test]
 	fn claude_names_a_folder_by_its_letters_and_digits() {
-		assert_eq!(sessions_dir(Path::new("/h"), "/Users/sam/god.speed"), PathBuf::from("/h/.claude/projects/-Users-sam-god-speed"));
+		assert_eq!(sessions_dir(Path::new("/h/.claude/projects"), "/Users/sam/god.speed"), PathBuf::from("/h/.claude/projects/-Users-sam-god-speed"));
 	}
 
 	#[test]

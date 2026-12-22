@@ -29,7 +29,8 @@ const SETTLE_FOLLOWUP_MS: i64 = SETTLE_MS + 1_000;
 /// takes (`marks`) is never held while the watcher is called.
 #[derive(Default)]
 pub(super) struct FolderWatch {
-	/// Locked only by `sync_folder_watchers`, for its whole run and before `marks`.
+	/// Locked only by `sync_folder_watchers`, for its whole run and before `marks`. A caller may hold
+	/// a space's lock, so nothing under this one waits for a space's lock.
 	watcher: Mutex<Option<RecommendedWatcher>>,
 	/// Locked for a moment at a time.
 	marks: Mutex<WatchMarks>,
@@ -55,6 +56,8 @@ pub(super) fn suppress_watch_echo(app: &App, space_id: &str) {
 
 /// Synchronizes OS watchers with every open space that currently has a linked folder.
 pub(super) fn sync_folder_watchers(app: &Arc<App>) {
+	// Before the spaces are read: a run that waited here with an older list would undo a newer one.
+	let mut held = app.spaces.folder_watch.watcher.lock();
 	let desired: HashMap<String, PathBuf> = app
 		.stores
 		.spaces
@@ -68,7 +71,6 @@ pub(super) fn sync_folder_watchers(app: &Arc<App>) {
 		})
 		.collect();
 
-	let mut held = app.spaces.folder_watch.watcher.lock();
 	if held.is_none() && !desired.is_empty() {
 		match create_watcher(app.clone()) {
 			Ok(made) => *held = Some(made),
@@ -242,6 +244,28 @@ mod tests {
 		});
 		assert_eq!(rx.recv_timeout(GIVE_UP), Ok(vec!["busy".to_owned()]));
 		drop(syncing);
+	}
+
+	#[test]
+	fn a_sync_that_waited_for_another_watches_the_folders_linked_by_then() {
+		let root = scratch_dir("watch-order");
+		let app = test_app(&root);
+		let (old, new) = (root.join("old"), root.join("new"));
+		std::fs::create_dir_all(&old).unwrap();
+		std::fs::create_dir_all(&new).unwrap();
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let link = |folder: &std::path::Path| app.stores.spaces.update_space(&id, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
+		link(&old);
+
+		let running = app.spaces.folder_watch.watcher.lock();
+		let waiting = app.clone();
+		let waiter = std::thread::spawn(move || sync_folder_watchers(&waiting));
+		// Long enough for the thread to reach the lock.
+		std::thread::sleep(Duration::from_millis(200));
+		link(&new);
+		drop(running);
+		waiter.join().unwrap();
+		assert_eq!(app.spaces.folder_watch.marks.lock().watched.get(&id), Some(&new), "the folder unlinked meanwhile is watched");
 	}
 
 	#[test]

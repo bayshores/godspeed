@@ -12,7 +12,7 @@ const QUOTES: [char; 6] = ['"', '\'', '“', '”', '‘', '’'];
 
 /// Whether `typed` reads as words: a price, code in backticks, a name from code ("left_child"), one
 /// word of its own ("sorted"), or two words side by side ("n log n", "3 apples"). Letters side by
-/// side ("x dx") and one or two letters ("mg") stay a formula.
+/// side ("a b", "2x dx") and one or two letters ("mg") stay a formula.
 pub(super) fn reads_as_words(typed: &str) -> bool {
 	let spans = read_content_spans(typed);
 	let shows_as_words = |span: &ContentSpan| match span.kind {
@@ -45,23 +45,44 @@ pub(super) fn reads_as_words(typed: &str) -> bool {
 /// stars of `a*b*c`.
 pub(super) fn words_with_math(typed: &str) -> Option<String> {
 	let spans = read_content_spans(typed);
+	let mut line = String::new();
 	let as_typed = |span: ContentSpan| match span.kind {
 		SpanKind::Prose => {
 			let mut words = String::with_capacity(span.raw.len());
 			for c in span.raw.chars() {
 				match c {
 					'*' | '_' | '<' | '>' | '~' | '#' | '[' => words.push('\\'),
+					_ if opens_a_block(&line, c) => words.push('\\'),
 					// Two spaces before a line break make Markdown keep it.
 					'\n' => words.push_str("  "),
 					_ => {}
 				}
 				words.push(c);
+				if c == '\n' {
+					line.clear();
+				} else {
+					line.push(c);
+				}
 			}
 			words
 		}
-		SpanKind::Code | SpanKind::Math => span.raw,
+		SpanKind::Code | SpanKind::Math => {
+			line.push_str(&span.raw);
+			span.raw
+		}
 	};
 	spans.iter().any(|span| span.kind == SpanKind::Math).then(|| spans.into_iter().map(as_typed).collect())
+}
+
+/// Whether Markdown may take `mark` for its own after `before` on its line: a list's sign or the dot
+/// of its number, or the line of signs that makes a heading of the line above.
+fn opens_a_block(before: &str, mark: char) -> bool {
+	let before = before.trim_start();
+	match mark {
+		'-' | '+' | '=' => before.is_empty(),
+		'.' | ')' => !before.is_empty() && before.chars().all(|c| c.is_ascii_digit()),
+		_ => false,
+	}
 }
 
 /// Whether a dollar in `prose` is a price's: a number follows it, and no more of a formula ("$5",
@@ -119,11 +140,17 @@ fn words_side_by_side(first: &str, second: &str, marked: bool, command: bool) ->
 	}
 	let before = left.trim_end_matches(|c: char| c.is_alphabetic() || matches!(c, '\'' | '’'));
 	let after = right.trim_start_matches(char::is_alphabetic);
-	let length = |word: &str| if marked && function_latex(word).is_some() { 0 } else { word.chars().count() };
+	let length = |word: &str| if is_a_differential(word) || (marked && function_latex(word).is_some()) { 0 } else { word.chars().count() };
 	let left = if before.ends_with('\\') { 0 } else { length(&left[before.len()..]) };
 	let right = length(&right[..right.len() - after.len()]);
 	let (short, long) = (left.min(right), left.max(right));
 	if command { short >= 2 && long >= 3 } else { long >= if marked { 3 } else { 2 } }
+}
+
+/// Whether `word` is d and one letter, as in "x dx" and "r dθ". "do" is a word and "dB" a unit.
+fn is_a_differential(word: &str) -> bool {
+	let mut rest = word.chars();
+	rest.next() == Some('d') && rest.next().is_some_and(char::is_alphabetic) && rest.next().is_none() && !matches!(word, "do" | "dB")
 }
 
 #[cfg(test)]
@@ -165,6 +192,11 @@ mod tests {
 			r"\frac{1}{3}",
 			r"\frac{1}{",
 			r"n \log n",
+			"x dx",
+			"2x dx",
+			"dx dy",
+			"r dθ",
+			"P dV",
 			r"\int x dx dy",
 			r"\text{the area is} 5",
 			r"1/3 + 1/6 = $\frac{1}{2}\approx 0.5$",
@@ -198,6 +230,9 @@ mod tests {
 			"O(n) time",
 			"3 apples",
 			"3 4",
+			"I do",
+			"5 dB",
+			"dx is small",
 			"x_1 and x_2",
 			"because the list is sorted",
 			"it is $x^2$",
@@ -217,5 +252,16 @@ mod tests {
 		assert_eq!(words_with_math("$5 and then $10"), None);
 		assert_eq!(words_with_math("a*b is $x^2$ too").as_deref(), Some(r"a\*b is $x^2$ too"));
 		assert_eq!(words_with_math("$x$ is 3\nso $y$ is 4").as_deref(), Some("$x$ is 3  \nso $y$ is 4"));
+	}
+
+	#[test]
+	fn a_typed_sign_or_number_never_starts_a_list() {
+		for (typed, markdown) in [
+			("- $x$ because the sign flips", r"\- $x$ because the sign flips"),
+			("$x$ is\n- 3\n  + 3\n=\n2. y\n3) z", "$x$ is  \n\\- 3  \n  \\+ 3  \n\\=  \n2\\. y  \n3\\) z"),
+			("$x$ - 3 + y = 2.5 (see 4)", "$x$ - 3 + y = 2.5 (see 4)"),
+		] {
+			assert_eq!(words_with_math(typed).as_deref(), Some(markdown));
+		}
 	}
 }

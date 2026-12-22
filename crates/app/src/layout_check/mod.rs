@@ -36,6 +36,7 @@ mod screens_appearance;
 mod screens_approvals;
 mod screens_ask;
 mod screens_bar_lines;
+mod screens_box_keeps;
 mod screens_calc;
 mod screens_chat_first_shots;
 mod screens_corner_cards;
@@ -298,6 +299,11 @@ fn resize(cx: &mut HeadlessAppContext, window: AnyWindowHandle, to: Size<Pixels>
 /// Whether the check box or on-off key `control` says it is ticked, as VoiceOver reads it.
 fn ticked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) -> Option<bool> {
 	cx.update_window(window, |_, window, _| window.find(control).checked()).unwrap()
+}
+
+/// The page the window shows.
+fn place(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Place {
+	cx.update(|cx| frame.read(cx).place())
 }
 
 /// Presses Tab until `control`, or a part of it, has the focus.

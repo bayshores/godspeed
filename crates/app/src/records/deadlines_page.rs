@@ -109,8 +109,8 @@ pub(crate) struct DeadlineDetailData {
 	pub(crate) today: String,
 	pub(crate) topic_tallies: HashMap<SharedString, TopicTallyRecord>,
 	pub(crate) coverage: HashMap<SharedString, FileCoverage>,
-	/// How many facts the whole space has, grouped into topics or not.
-	pub(crate) space_facts: usize,
+	/// How many facts the whole space has while none is in a topic yet, `None` once it has topics.
+	pub(crate) space_facts: Option<usize>,
 	pub(crate) lessons: Vec<LessonRow>,
 	pub(crate) about: Option<DeadlineAboutData>,
 	pub(crate) request: DeadlineRequestView,
@@ -260,7 +260,7 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 	});
 	let topic_tallies = payload.as_ref().map(parse_topic_tallies).unwrap_or_default();
 	let (coverage, _) = payload.as_ref().map(parse_progress_files).unwrap_or_default();
-	let space_facts = payload.as_ref().map_or(0, |p| p["facts"].items().len());
+	let space_facts = payload.as_ref().and_then(facts_before_topics);
 	let lessons = space_progress.lessons.into_iter().filter(|l| l.deadline_id.as_deref() == Some(deadline_id)).collect();
 
 	let request = parse_request_view(&deadline_request_view(app, &space_id, deadline_id));
@@ -305,10 +305,17 @@ pub(crate) fn remove_deadline_now(app: &Arc<gs_services::App>, space_id: &str, d
 	remove_space_deadline(app, space_id, deadline_id).map_err(write_error)
 }
 
+/// The facts of a space whose progress `payload` has none in a topic yet, or `None` once it has topics.
+fn facts_before_topics(payload: &Json) -> Option<usize> {
+	payload["topics"].items().iter().all(|t| t["ungrouped"].truthy()).then(|| payload["facts"].items().len())
+}
+
 /// What the learner loses with a deadline, for the note under the question that asks to remove it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LostWithDeadline {
 	pub(crate) mocks: usize,
+	/// The mocks could not be listed, so how many go is not known.
+	pub(crate) mocks_failed: bool,
 	/// A homework lesson works on the deadline's problems. It stays, and can open none of them.
 	pub(crate) homework_lesson: bool,
 }
@@ -316,8 +323,16 @@ pub(crate) struct LostWithDeadline {
 /// Reads what goes with the deadline `deadline_id`. A deadline changed to a kind that takes no mocks
 /// still has the ones made before.
 pub(crate) fn lost_with_deadline(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str) -> LostWithDeadline {
+	let (mocks, mocks_failed) = match list_mocks(app, space_id, Some(deadline_id)) {
+		Ok(list) => (list.len(), false),
+		Err(err) => {
+			eprintln!("[deadlines] couldn't list the mocks that go with {deadline_id}: {}", stop_text(err));
+			(0, true)
+		}
+	};
 	LostWithDeadline {
-		mocks: list_mocks(app, space_id, Some(deadline_id)).map_or(0, |list| list.len()),
+		mocks,
+		mocks_failed,
 		homework_lesson: app.stores.chats.list_space_chats(space_id).iter().any(|chat| ChatKind::of(chat) == ChatKind::Homework && chat["deadlineId"].as_str() == Some(deadline_id)),
 	}
 }
@@ -418,7 +433,7 @@ mod tests {
 		app.stores.chats.create_chat("Prepare", Some("study"), Some(&space_id), Some(added.id.as_ref()), &[]).unwrap();
 		assert_eq!(lost(), LostWithDeadline::default(), "only a homework lesson works on the deadline's problems");
 		app.stores.chats.create_chat("Work on it", Some("homework"), Some(&space_id), Some(added.id.as_ref()), &[]).unwrap();
-		assert_eq!(lost(), LostWithDeadline { mocks: 0, homework_lesson: true });
+		assert_eq!(lost(), LostWithDeadline { homework_lesson: true, ..LostWithDeadline::default() });
 
 		let removed_mocks = remove_deadline_now(&app, &space_id, &added.id).unwrap();
 		assert_eq!(removed_mocks, 0);
@@ -441,6 +456,36 @@ mod tests {
 		assert_eq!(remove_deadline_now(&app, &space_id, &exam.id).unwrap(), 1, "the removal takes the mock along");
 
 		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	/// With the mocks folder's read permission taken away, the question must not read as if the
+	/// deadline had no mocks.
+	#[cfg(unix)]
+	#[test]
+	fn mocks_that_cannot_be_listed_are_told_of_before_a_removal() {
+		use std::os::unix::fs::PermissionsExt;
+		let root = scratch_dir("mocks-unlisted");
+		let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		let exam = parse_space_deadline(&add_space_deadline(&app, &space_id, &json!({ "kind": "exam", "name": "Midterm", "date": "2026-12-20" })).unwrap());
+		let mock = json!({ "id": "mock_00000001", "deadlineId": exam.id.as_ref(), "n": 1, "createdAt": "2026-11-01T10:00:00.000Z", "format": { "questions": 5 } });
+		app.stores.mocks.write_mock(&space_id, &mock).unwrap();
+
+		let dir = app.paths.spaces.join(&space_id).join("mocks");
+		std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+		let lost = lost_with_deadline(&app, &space_id, &exam.id);
+		std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+		assert_eq!(lost, LostWithDeadline { mocks_failed: true, ..LostWithDeadline::default() });
+
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn the_spaces_facts_are_counted_only_while_none_is_in_a_topic() {
+		let facts = json!([{ "id": "a" }, { "id": "b" }]);
+		let loose = json!({ "id": "ungrouped", "ungrouped": true });
+		assert_eq!(facts_before_topics(&json!({ "facts": facts, "topics": [loose] })), Some(2));
+		assert_eq!(facts_before_topics(&json!({ "facts": facts, "topics": [{ "id": "t1" }, loose] })), None);
 	}
 
 	#[test]

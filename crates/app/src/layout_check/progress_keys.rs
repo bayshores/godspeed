@@ -14,7 +14,7 @@ use gs_json::json;
 
 use super::progress_views::{FULL, ON_A_PATH, SPARSE, many_deadlines, new_space, no_topics, progress_full};
 use super::reach::click_in_sight;
-use super::{HEIGHT, WIDE, open, settle, sidebar_shown, views};
+use super::{HEIGHT, WIDE, open, place, settle, sidebar_shown, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::keymap::Back;
@@ -30,10 +30,6 @@ type Data = fn(i64) -> Snapshot;
 
 fn progress(id: &str) -> Place {
 	Place::Space { id: id.into(), page: SpacePage::Progress }
-}
-
-fn place(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Place {
-	cx.update(|cx| frame.read(cx).place())
 }
 
 fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {

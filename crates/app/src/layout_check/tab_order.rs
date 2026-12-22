@@ -10,7 +10,7 @@ use super::lesson_views::{self, LessonShows};
 use super::progress_views::{FULL, progress_full};
 use super::rules;
 use super::screens_graph::prepare_space_graph;
-use super::{click_and_settle, open, settle, views};
+use super::{click_and_settle, open, settle, tab_to, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::ctl;
@@ -419,17 +419,10 @@ fn ring_pixels(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &Eleme
 	total - headless::differing(&picture, band, headless::pixel_of(ring.color), 40)
 }
 
-/// Presses Tab from the top of the page until the control `name` has the keys, and lets its ring
-/// come in.
-fn tab_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit::Entity<Frame>, name: &str) {
+/// Gives the keys to the top of the page, presses Tab to `control` and lets its ring come in.
+fn tab_from_the_top_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit::Entity<Frame>, control: &ElementId) {
 	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
-	for _ in 0..40 {
-		if focused(cx, window).as_deref() == Some(name) {
-			break;
-		}
-		press(cx, window, "tab");
-	}
-	assert_eq!(focused(cx, window).as_deref(), Some(name), "Tab did not reach {name}");
+	tab_to(cx, window, control);
 	settle(cx, window);
 }
 
@@ -437,11 +430,11 @@ fn tab_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit
 pub(super) fn the_ring_shows_after_tab_and_not_after_a_click() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	let (key, name) = (ctl("nav", "space-spc_prob"), "ctl:nav:space-spc_prob");
+	let key = ctl("nav", "space-spc_prob");
 	click_and_settle(&mut cx, window, key.clone());
-	assert_ne!(focused(&mut cx, window).as_deref(), Some(name), "a click gave the key the keys");
+	assert_ne!(focused(&mut cx, window), Some(key.to_string()), "a click gave the key the keys");
 	assert_eq!(ring_pixels(&mut cx, window, &key, true, "ring-after-click"), 0, "the ring shows after a click");
-	tab_to(&mut cx, window, &frame, name);
+	tab_from_the_top_to(&mut cx, window, &frame, &key);
 	assert!(ring_pixels(&mut cx, window, &key, true, "ring-after-tab") > 0, "no ring after Tab");
 }
 
@@ -453,7 +446,7 @@ fn the_ring_round_a_word_of_the_bar_is_not_cut_by_its_room() {
 	settle(&mut cx, window);
 	let key = ctl("head", "space-graph");
 	assert_eq!(ring_pixels(&mut cx, window, &key, false, "bar-word-ring-before-tab"), 0, "the ring shows before Tab");
-	tab_to(&mut cx, window, &frame, "ctl:head:space-graph");
+	tab_from_the_top_to(&mut cx, window, &frame, &key);
 	assert!(ring_pixels(&mut cx, window, &key, false, "bar-word-ring-after-tab") > 0, "the word's room cuts the ring round it");
 }
 
@@ -463,6 +456,6 @@ fn the_ring_round_a_key_of_the_graphs_foot_is_not_cut_by_its_room() {
 	prepare_space_graph(&mut cx, window, &frame);
 	let key = ctl("graph", "all-spaces");
 	assert_eq!(ring_pixels(&mut cx, window, &key, false, "graph-foot-ring-before-tab"), 0, "the ring shows before Tab");
-	tab_to(&mut cx, window, &frame, "ctl:graph:all-spaces");
+	tab_from_the_top_to(&mut cx, window, &frame, &key);
 	assert!(ring_pixels(&mut cx, window, &key, false, "graph-foot-ring-after-tab") > 0, "the key's room cuts the ring round it");
 }

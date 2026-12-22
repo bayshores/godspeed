@@ -8,6 +8,7 @@ use std::rc::Rc;
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Window};
 
 use super::graph::GraphPage;
+use super::space_files::tell;
 use crate::bridge;
 use crate::derive::graph::zoomed;
 use crate::derive::space_sky::Teach;
@@ -262,10 +263,7 @@ impl GraphPage {
 	/// Says in a notice what failed once the place that would show it is gone.
 	pub(super) fn say_error(&self, words: String, cx: &mut Context<Self>) {
 		eprintln!("[graph] {words}");
-		let notice = NoticeSpec { space_color: None, words: words.into(), error: true, undo: None };
-		if let Err(gone) = self.frame.update(cx, |frame, cx| frame.notify_notice(notice, cx)) {
-			eprintln!("[graph] no window to say so in: {gone}");
-		}
+		tell(&self.frame, words.into(), true, cx);
 	}
 
 	/// Returns or creates a cached `TeacherText` entity for rendering a fact's statement with math.

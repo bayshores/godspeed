@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::keyword::{KeywordIndex, keyword_index, keyword_ranking};
+use crate::keyword::{KeywordIndex, keyword_index, keyword_ranking, without_marks};
 
 /// Text kept per note, so a big vault stays small in memory (about 20 MB at 5,000 notes).
 pub const MAX_NOTE_CHARS: usize = 4_000;
@@ -48,13 +48,6 @@ pub struct VaultIndex {
 	words: KeywordIndex,
 }
 
-/// `text` with a space for each Markdown mark that is not punctuation, and for each tab: the
-/// keyword index splits words only at spaces and punctuation, so `malloc` in backticks would be
-/// another word than malloc.
-fn without_marks(text: &str) -> String {
-	text.replace(['`', '=', '|', '~', '^', '$', '<', '>', '\t'], " ")
-}
-
 /// A note's text cut to its first `n` characters.
 pub fn first_chars(text: &str, n: usize) -> String {
 	text.chars().take(n).collect()
@@ -87,7 +80,7 @@ impl VaultIndex {
 	/// Up to `n` notes for the query, best first. A search that matches nothing finds nothing; no
 	/// score is cut off.
 	pub fn search(&self, query: &str, n: usize) -> Vec<VaultHit> {
-		keyword_ranking(&self.words, &without_marks(query), n).iter().filter_map(|path| self.hits.get(path)).cloned().collect()
+		keyword_ranking(&self.words, query, n).iter().filter_map(|path| self.hits.get(path)).cloned().collect()
 	}
 
 	/// The note at `path` (relative to the vault), if it was indexed.

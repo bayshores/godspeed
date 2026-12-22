@@ -3,6 +3,8 @@
 //! - `LH_DATA_DIR`: every mutable record; unset, `data/` in the working directory.
 //! - `HOME` (Windows: `USERPROFILE`): `os.homedir()`; `TMPDIR` (Windows: `TEMP`, then `TMP`):
 //!   `os.tmpdir()`.
+//! - `CLAUDE_CONFIG_DIR`, `CODEX_HOME`: Claude Code's and Codex's own folders; unset, `~/.claude`
+//!   and `~/.codex`.
 //! - The working directory holds what ships beside the server: `ui/`, `models/`, `pdfjs-dist/`.
 //!
 //! Stores and services take a `Paths` instead of reading globals, so tests give each one its own
@@ -26,6 +28,10 @@ pub struct Paths {
 	/// The learner's prompt overrides, mirroring the source layout.
 	pub prompts_dir: PathBuf,
 	pub home: PathBuf,
+	/// Claude Code's own folder: its plugins, and its sessions under `projects/`.
+	pub claude_folder: PathBuf,
+	/// Codex's own folder, with its `config.toml`.
+	pub codex_folder: PathBuf,
 	/// The godspeed folder until the learner picks another: `~/godspeed`, or inside the data in a
 	/// development build.
 	pub default_agent_folder: PathBuf,
@@ -117,6 +123,12 @@ impl Paths {
 		let resources = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 		let data = env_path("LH_DATA_DIR").map_or_else(|| resources.join("data"), |p| resolve(&p));
 		let mut paths = Paths::new(data, home_dir(), tmp_dir(), resources);
+		if let Some(folder) = env_path("CLAUDE_CONFIG_DIR") {
+			paths.claude_folder = folder;
+		}
+		if let Some(folder) = env_path("CODEX_HOME") {
+			paths.codex_folder = folder;
+		}
 		// A development build keeps its folder inside its own data, so its space list never syncs
 		// over the installed app's ~/godspeed.
 		if cfg!(debug_assertions) {
@@ -132,6 +144,8 @@ impl Paths {
 			spaces: data.join("spaces"),
 			settings_file: data.join("settings.json"),
 			prompts_dir: data.join("prompts"),
+			claude_folder: home.join(".claude"),
+			codex_folder: home.join(".codex"),
 			default_agent_folder: home.join("godspeed"),
 			data,
 			home,

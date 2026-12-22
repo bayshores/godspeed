@@ -119,7 +119,7 @@ impl ChatStore {
 	/// about the record in it.
 	fn read_chat(&self, id: &str) -> Result<Option<Json>, String> {
 		let Ok(file) = self.chat_file(id) else { return Ok(None) };
-		Ok(crate::text_if_there(&file)?.and_then(|raw| usable_record(id, &raw)))
+		Ok(fsx::text_if_there(&file)?.and_then(|raw| usable_record(id, &raw)))
 	}
 
 	/// The record file's version (modified time and size), read without parsing it: what a cache

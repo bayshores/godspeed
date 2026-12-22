@@ -106,14 +106,7 @@ pub fn handle_chat_input(app: &Arc<App>, chat_id: &str, input: TurnInput, from: 
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
 	let saved = Arc::new(AtomicBool::new(false));
 	let saves = saved.clone();
-	Box::pin(async move {
-		let (of, id) = (app.clone(), chat_id.clone());
-		let outcome = gs_base::tasks::spawn("chat", async move { run(&of, &id, input, from, &saves).await }).await.unwrap_or_else(|err| task_failed(err, saved.load(Ordering::SeqCst)));
-		if from.is_some() && outcome == TurnStartOutcome::NotStarted {
-			remember_turn_failure(&app, &chat_id, NOT_STARTED);
-		}
-		outcome
-	})
+	Box::pin(async move { gs_base::tasks::spawn("chat", async move { run(&app, &chat_id, input, from, &saves).await }).await.unwrap_or_else(|err| task_failed(err, saved.load(Ordering::SeqCst))) })
 }
 
 /// `saved` is set once the input is in the record, so a panic after that says so.
@@ -280,7 +273,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 
 	// One turn per chat: a second request means a stale client raced a live one.
 	let cause = turn_cause(input, &messages);
-	let Some(starting) = begin_turn(app, chat_id, cause) else {
+	let Some(mut starting) = begin_turn(app, chat_id, cause) else {
 		eprintln!("[chat {chat_id}] turn already in flight — request rejected");
 		return Err(TurnStartOutcome::Busy);
 	};
@@ -293,6 +286,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		return Err(TurnStartOutcome::Refused(NOT_SAVED.to_owned()));
 	}
 	if let Some(from) = from {
+		starting.settle_unstarted_with(NOT_STARTED);
 		told_sent(app, chat_id, from, &appends, false);
 	}
 	turn_started(app, &starting);
@@ -549,7 +543,7 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
-	use crate::turns::active_turns::{attach_turn, is_turn_running, turn_failure};
+	use crate::turns::active_turns::{SettledTurn, attach_turn, is_turn_running, turn_failure};
 	use crate::turns::approvals::answer_approval;
 
 	fn lesson(app: &App) -> String {
@@ -622,7 +616,8 @@ mod tests {
 	}
 
 	/// The input is in the record though its reply never began, so the chat's page says so instead
-	/// of the learner's words going back in the box.
+	/// of the learner's words going back in the box. The settle tells it too, for a view that hears
+	/// of the turn only from its events.
 	#[tokio::test(flavor = "multi_thread")]
 	async fn a_saved_input_whose_reply_does_not_start_leaves_the_chat_saying_so() {
 		let root = scratch_dir("chat-reply-not-started");
@@ -630,10 +625,13 @@ mod tests {
 		let chat_id = lesson(&app);
 		// A file where the chat's own folder goes keeps its turn from starting.
 		gs_base::fsx::write_text_atomic(&app.paths.chats.join(&chat_id), "").unwrap();
+		let mut events = app.events.subscribe();
 		let sent = handle_chat_input(&app, &chat_id, text("What is a set?"), Some(SentFrom::Window)).await;
 		assert_eq!(sent, TurnStartOutcome::NotStarted);
 		assert!(saved(&app, &chat_id, "What is a set?"));
 		assert_eq!(turn_failure(&app, &chat_id).as_deref(), Some(NOT_STARTED));
+		let told: Vec<Option<String>> = std::iter::from_fn(|| events.try_recv().ok()).filter(|e| e.kind == EventKind::TurnSettled).map(|e| SettledTurn::of(&e.payload).unwrap().failure).collect();
+		assert_eq!(told, [Some(NOT_STARTED.to_owned())]);
 	}
 
 	#[tokio::test(flavor = "multi_thread")]

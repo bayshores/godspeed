@@ -53,22 +53,16 @@ pub(crate) fn step_confidence(current: Option<usize>, dir: i32) -> usize {
 }
 
 /// Pure keyboard reducer for choice lists and confidence arrows.
-#[expect(clippy::too_many_arguments, reason = "pure reducer taking the full keyboard context without side effects")]
 pub(crate) fn step_choice_keys(
 	state: &mut ChoiceKeyState,
 	input: ChoiceKeyInput,
 	count: usize,
-	in_text_field: bool,
-	has_modifier: bool,
 	can_submit: bool,
 	show_confidence: bool,
 	has_pick: bool,
 	sure: Option<usize>,
 ) -> ChoiceKeyEffect {
-	if count == 0 || has_modifier {
-		return ChoiceKeyEffect::None;
-	}
-	if in_text_field {
+	if count == 0 {
 		return ChoiceKeyEffect::None;
 	}
 	match input {
@@ -214,18 +208,16 @@ mod tests {
 	#[test]
 	fn choice_keys_walk_toggle_submit_and_step_confidence() {
 		let mut state = ChoiceKeyState::default();
-		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Space, 4, false, false, false, true, false, None), ChoiceKeyEffect::None, "plain space before walk keeps scrolling");
-		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Digit(2), 4, false, false, false, true, false, None), ChoiceKeyEffect::Toggle(1));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Space, 4, false, true, false, None), ChoiceKeyEffect::None, "plain space before walk keeps scrolling");
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Digit(2), 4, false, true, false, None), ChoiceKeyEffect::Toggle(1));
 		assert_eq!(state.walked, Some(1));
-		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowDown, 4, false, false, true, true, true, None), ChoiceKeyEffect::Walk(2));
-		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowDown, 4, false, false, true, true, true, None), ChoiceKeyEffect::Walk(3));
-		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowDown, 4, false, false, true, true, true, None), ChoiceKeyEffect::Walk(3), "clamped at last row");
-		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Space, 4, false, false, true, true, true, None), ChoiceKeyEffect::Toggle(3));
-		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowRight, 4, false, false, true, true, true, None), ChoiceKeyEffect::Rate(4));
-		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowLeft, 4, false, false, true, true, true, Some(4)), ChoiceKeyEffect::Rate(3));
-		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Enter, 4, false, false, true, true, true, Some(3)), ChoiceKeyEffect::Submit);
-		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Digit(1), 4, true, false, true, true, true, Some(3)), ChoiceKeyEffect::None, "keys ignored in text fields");
-		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Digit(1), 4, false, true, true, true, true, Some(3)), ChoiceKeyEffect::None, "modified keys ignored");
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowDown, 4, true, true, true, None), ChoiceKeyEffect::Walk(2));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowDown, 4, true, true, true, None), ChoiceKeyEffect::Walk(3));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowDown, 4, true, true, true, None), ChoiceKeyEffect::Walk(3), "clamped at last row");
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Space, 4, true, true, true, None), ChoiceKeyEffect::Toggle(3));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowRight, 4, true, true, true, None), ChoiceKeyEffect::Rate(4));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowLeft, 4, true, true, true, Some(4)), ChoiceKeyEffect::Rate(3));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Enter, 4, true, true, true, Some(3)), ChoiceKeyEffect::Submit);
 	}
 
 	#[test]

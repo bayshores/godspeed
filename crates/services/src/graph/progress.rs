@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gs_base::hash::sha256_text;
 use gs_base::{clock, time};
 use gs_core::contracts::chat::ChatKind;
-use gs_core::graph::chains::saved_targets_to_ids;
+use gs_core::graph::chains::target_ids;
 use gs_core::spaces::problem_list::with_problem_lists;
 use gs_core::spaces::today_note::local_day;
 use gs_core::mocks::mock::{MockState, mock_answers, mock_state};
@@ -19,7 +19,6 @@ use gs_core::study::review::review_items;
 use gs_core::study::study::fact_space_order;
 use gs_core::study::topic_end::topic_stop_times;
 use gs_json::{Json, Obj, json};
-use gs_store::graph::Ledger;
 use parking_lot::Mutex;
 
 use super::graph::graph_of;
@@ -31,7 +30,7 @@ use crate::spaces::{about_file, source_id_for};
 /// A lesson's graded answers, practice outcomes, questions from earlier, kept sentences and when
 /// they came back, and where its plan stands. Progress is read again after every background
 /// update, and parsing every lesson each time grows with the term, so each is kept while its
-/// record file is unchanged.
+/// record file is unchanged. Nothing in it is read from the graph, which changes on its own.
 struct Readout {
 	version: String,
 	answers: Vec<Json>,
@@ -56,15 +55,7 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 	if let Some(hit) = app.graph.readouts.0.lock().get(chat_id).filter(|hit| hit.version == version) {
 		return Some(hit.clone());
 	}
-	let mut record = app.stores.chats.get_chat(chat_id)?;
-	match app.stores.graphs.read(record["spaceId"].as_str(), Ledger::Nodes) {
-		Ok(nodes) => {
-			if let Some(messages) = record.get_mut("messages").and_then(Json::as_arr_mut) {
-				saved_targets_to_ids(messages, &nodes);
-			}
-		}
-		Err(why) => eprintln!("[progress] the problems of {chat_id} count by the names they were saved with: {why}"),
-	}
+	let record = app.stores.chats.get_chat(chat_id)?;
 	let messages = record["messages"].items();
 	let has_plan = !record["tree"]["nodes"].items().is_empty() && ChatKind::of(&record) != ChatKind::Practice;
 	let (outcomes, skipped) = practice_outcomes_with_skipped(messages);
@@ -200,8 +191,31 @@ pub(crate) fn hinted_problems(app: &App, space_id: &str) -> Vec<Json> {
 		.collect()
 }
 
+/// The facts a saved problem names, by id and each once: an older build saved the names the teacher
+/// sent.
+fn named_facts(named: &Json, nodes: &[Json]) -> Vec<Json> {
+	let mut ids = Vec::new();
+	for id in target_ids(named.items(), nodes) {
+		if !ids.contains(&id) {
+			ids.push(id);
+		}
+	}
+	ids
+}
+
+/// A lesson's answer with the facts it names by id.
+fn by_fact_id(answer: &Json, nodes: &[Json]) -> Json {
+	let mut answer = answer.clone();
+	if let Some(named) = answer.get_mut("factIds") {
+		*named = named_facts(named, nodes).into();
+	}
+	answer
+}
+
 /// Which topic each fact is in, and the facts each answer counts for.
 struct TopicLookup {
+	/// The space's facts.
+	nodes: Vec<Json>,
 	index: HashMap<String, Vec<String>>,
 	topic_of: HashMap<String, String>,
 	/// The grouped topics' ids.
@@ -220,7 +234,7 @@ impl TopicLookup {
 	/// The grouped topics an answer counts for: its facts' topics, else the topic of its plan node
 	/// (as the progress derivation counts it).
 	pub fn of_answer(&self, answer: &Json) -> Vec<String> {
-		let hit: Vec<String> = self.of_facts(&facts_for_answer(answer, &self.index)).into_iter().filter(|t| self.known.contains(t)).collect();
+		let hit: Vec<String> = self.of_facts(&facts_for_answer(&by_fact_id(answer, &self.nodes), &self.index)).into_iter().filter(|t| self.known.contains(t)).collect();
 		self.or_node(hit, answer)
 	}
 
@@ -237,8 +251,10 @@ impl TopicLookup {
 
 /// `progress` is `progress_for` of the space.
 fn topic_lookup(app: &App, space_id: &str, progress: &Json) -> Result<TopicLookup, String> {
+	let nodes = graph_of(app, Some(space_id))?.nodes;
 	Ok(TopicLookup {
-		index: facts_by_message(&graph_of(app, Some(space_id))?.nodes),
+		index: facts_by_message(&nodes),
+		nodes,
 		topic_of: progress["facts"].items().iter().filter_map(|f| Some((f["id"].as_str()?.to_owned(), f["topicId"].as_str()?.to_owned()))).collect(),
 		known: progress["topics"].items().iter().filter(|t| !t["ungrouped"].truthy()).filter_map(|t| t["id"].as_str().map(str::to_owned)).collect(),
 		graph_topics: graph_topics_of(&progress["path"]).into_iter().map(|(path, graph)| (path.to_owned(), graph.to_owned())).collect(),
@@ -263,7 +279,7 @@ pub(crate) fn space_mistakes(app: &App, space_id: &str, progress: &Json) -> Resu
 			out.push(json!({ "id": mistake_id(chat_id, a["toolCallId"].str_or_empty()), "text": a["question"], "kind": "wrong", "at": a["answeredAt"], "topicIds": topics }));
 		}
 		for o in readout.outcomes.iter().filter(|o| o["outcome"].as_str() == Some("solvedWithHints")) {
-			let targets: Vec<String> = o["targets"].items().iter().map(|t| t.str_or_empty().to_owned()).collect();
+			let targets: Vec<String> = named_facts(&o["targets"], &lookup.nodes).iter().map(|t| t.str_or_empty().to_owned()).collect();
 			out.push(json!({ "id": mistake_id(chat_id, o["problemCallId"].str_or_empty()), "text": o["statement"], "kind": "hint", "at": o["at"], "topicIds": lookup.or_node(lookup.of_facts(&targets), o) }));
 		}
 	}
@@ -378,7 +394,7 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 		}
 		let Some(readout) = lesson_readout(app, c["id"].str_or_empty()) else { continue };
 		let mut lesson = picked(c, &["id", "title", "kind", "updatedAt", "deadlineId", "fileIds", "pendingQuestion", "pendingProblem"]);
-		lesson.insert("answers", readout.answers.clone());
+		lesson.insert("answers", readout.answers.iter().map(|a| by_fact_id(a, &graph.nodes)).collect::<Vec<Json>>());
 		if let Some(plan) = &readout.plan {
 			lesson.insert("plan", plan.clone());
 		}
@@ -455,6 +471,8 @@ pub(super) fn studied_on(app: &App, space_id: &str, day: &str) -> HashSet<String
 
 #[cfg(test)]
 pub(super) mod tests {
+	use gs_store::graph::Ledger;
+
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
 
@@ -658,18 +676,60 @@ pub(super) mod tests {
 		assert_eq!((r["answered"].clone(), r.get("unfinished")), (json!(1), None), "a problem solved with hints counts as answered");
 	}
 
+	/// A space with one lesson, whose problem was saved with the name of the fact `n_rec`. Returns
+	/// the ids of the space and the lesson.
+	fn problem_saved_by_name(app: &App) -> (String, String) {
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Recurrences", Some("practice"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.chats.save_messages(&chat_id, &hinted("1", "rec", "recurrence relations")).unwrap();
+		(space_id, chat_id)
+	}
+
+	fn save_the_fact(app: &App, space_id: &str) {
+		let fact = json!({ "id": "n_rec", "name": "Recurrence relations", "statement": "They unroll.", "aliases": [], "createdAt": "t", "provenance": [] });
+		app.stores.graphs.append(Some(space_id), Ledger::Nodes, &fact).unwrap();
+	}
+
+	/// How many answers count for the space's one fact.
+	fn answers_of_the_fact(app: &App, space_id: &str) -> usize {
+		progress_for(app, space_id, None).unwrap().unwrap()["facts"][0]["answers"].items().len()
+	}
+
 	#[test]
 	fn a_problem_saved_with_a_facts_name_counts_for_that_fact() {
 		let root = scratch_dir("progress-target-names");
 		let app = test_app(&root);
-		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
-		let fact = json!({ "id": "n_rec", "name": "Recurrence relations", "statement": "They unroll.", "aliases": [], "createdAt": "t", "provenance": [] });
-		app.stores.graphs.append(Some(&space_id), Ledger::Nodes, &fact).unwrap();
-		let chat_id = app.stores.chats.create_chat("Recurrences", Some("practice"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
-		app.stores.chats.save_messages(&chat_id, &hinted("1", "rec", "recurrence relations")).unwrap();
-		let read = space_reviews(&app, space_id.as_str());
-		assert_eq!(read.outcomes[0]["targets"], json!(["n_rec"]));
-		assert_eq!(read.answers[0]["factIds"], json!(["n_rec"]));
+		let (space_id, chat_id) = problem_saved_by_name(&app);
+		progress_for(&app, space_id.as_str(), None).unwrap();
+		save_the_fact(&app, &space_id);
+		assert_eq!(answers_of_the_fact(&app, &space_id), 1, "the lesson was read before its fact was made");
+
+		let topic = json!({ "id": "tpc_rec", "name": "Recurrences", "members": ["n_rec"] });
+		app.stores.graphs.append(Some(&space_id), Ledger::Topics, &json!({ "at": "t", "topics": [topic] })).unwrap();
+		let progress = progress_for(&app, space_id.as_str(), None).unwrap().unwrap();
+		assert_eq!(space_mistakes(&app, &space_id, &progress).unwrap()[0]["topicIds"], json!(["tpc_rec"]));
+		assert_eq!(lesson_answered_topics(&app, &chat_id, None, &Json::Null).unwrap().counts, [("tpc_rec".to_owned(), 1)]);
+
+		let named = json!(["recurrence relations", "n_rec", "gone"]);
+		assert_eq!(named_facts(&named, &[json!({ "id": "n_rec", "name": "Recurrence relations" })]), [json!("n_rec"), json!("gone")], "a fact named twice counts once");
+	}
+
+	#[test]
+	fn a_lesson_read_while_its_graph_could_not_be_counts_for_its_facts_once_it_can() {
+		let root = scratch_dir("progress-graph-back");
+		let app = test_app(&root);
+		let (space_id, _) = problem_saved_by_name(&app);
+		save_the_fact(&app, &space_id);
+		// A folder in the file's place reads as an error on every system.
+		let (facts, away) = (app.paths.spaces.join(&space_id).join("graph").join("nodes.jsonl"), root.join("nodes.jsonl"));
+		std::fs::rename(&facts, &away).unwrap();
+		std::fs::create_dir(&facts).unwrap();
+		assert!(progress_for(&app, space_id.as_str(), None).is_err());
+		assert_eq!(space_reviews(&app, space_id.as_str()).answers.len(), 1, "the lesson itself reads");
+
+		std::fs::remove_dir(&facts).unwrap();
+		std::fs::rename(&away, &facts).unwrap();
+		assert_eq!(answers_of_the_fact(&app, &space_id), 1);
 	}
 
 	#[test]

@@ -239,8 +239,9 @@ pub(crate) fn applescript_quote(text: &str) -> String {
 /// `restart` is set. `exe` is the running program as it was found at the start, since on Linux a
 /// replaced program no longer has a path.
 pub(crate) fn install_verified(version: &str, bytes: &[u8], restart: bool, exe: Option<&Path>) -> Result<(), String> {
+	let exe = exe.ok_or("the running program is unknown");
 	#[cfg(target_os = "macos")]
-	let installed = install_macos(version, bytes);
+	let installed = exe.map_err(str::to_owned).and_then(|exe| install_macos(version, bytes, exe));
 	#[cfg(target_os = "windows")]
 	let installed = install_windows(version, bytes, restart);
 	#[cfg(target_os = "linux")]
@@ -250,10 +251,7 @@ pub(crate) fn install_verified(version: &str, bytes: &[u8], restart: bool, exe: 
 		let _ = (version, bytes);
 		Err("updates are not supported on this platform".to_owned())
 	};
-	start_after_install(installed, restart, cfg!(windows), || {
-		let exe = exe.ok_or("the running program is unknown")?;
-		start_app(&app_to_start(exe, gs_base::config::env_path("APPIMAGE")))
-	})
+	start_after_install(installed, restart, cfg!(windows), || start_app(&app_to_start(exe?, gs_base::config::env_path("APPIMAGE"))))
 }
 
 /// Runs `start` when the learner asked for a restart, and returns `installed`. After an install
@@ -300,15 +298,11 @@ fn start_app(app: &Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn install_macos(version: &str, bytes: &[u8]) -> Result<(), String> {
+fn install_macos(version: &str, bytes: &[u8], exe: &Path) -> Result<(), String> {
 	use std::os::unix::fs::PermissionsExt;
 	use std::process::Command;
 
-	let exe = std::env::current_exe().map_err(|err| format!("couldn't locate executable: {err}"))?;
-	if must_move(&exe) {
-		return Err(format!("the app runs from a read-only place, so it cannot be replaced: {}", exe.display()));
-	}
-	let bundle = mac_bundle_from_exe(&exe).ok_or_else(|| format!("executable is not inside a .app bundle: {}", exe.display()))?;
+	let bundle = mac_bundle_from_exe(exe).ok_or_else(|| format!("executable is not inside a .app bundle: {}", exe.display()))?;
 	let parent = bundle.parent().ok_or("bundle has no parent folder")?;
 	let stamp = format!("{}-{}", version, gs_base::ids::uuid());
 	let staging = parent.join(format!(".godspeed-update-staged-{stamp}"));

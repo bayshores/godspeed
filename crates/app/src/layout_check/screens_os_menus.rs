@@ -16,7 +16,7 @@ use gs_shell_rpc::ToShell;
 
 use super::progress_views::{FULL, progress_full};
 use super::rules::{self, Found};
-use super::{HEIGHT, frames_asked_at_rest, open, settle, views};
+use super::{HEIGHT, frames_asked_at_rest, open, place, settle, views};
 use crate::frame::{Frame, window as frame_window};
 use crate::headless;
 use crate::kit::keymap::{GoToGraph, OpenSettings, SearchChats, ShowShortcuts, Study};
@@ -36,10 +36,6 @@ fn dispatch(cx: &mut HeadlessAppContext, window: AnyWindowHandle, action: impl A
 fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
 	cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
 	settle(cx, window);
-}
-
-fn place(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Place {
-	cx.update(|cx| frame.read(cx).place())
 }
 
 fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {

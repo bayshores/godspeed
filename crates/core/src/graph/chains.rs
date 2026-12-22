@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet};
 use gs_base::text::cmp16;
 use gs_json::{Json, json};
 
-use crate::messages::native_messages::PRACTICE_PROBLEM_TOOL;
 use crate::messages::value_debris::strip_model_value_debris;
 
 /// The stored chains filtered to a selection: a chain rides along iff its conclusion and every
@@ -45,25 +44,14 @@ pub fn resolve_target_id(target: &str, nodes: &[Json]) -> Option<String> {
 		return Some(t);
 	}
 	let lower = t.to_lowercase();
-	nodes.iter().find(|n| n["name"].as_str().is_some_and(|name| strip_model_value_debris(name).to_lowercase() == lower)).and_then(|n| n["id"].as_str().map(str::to_owned))
+	// Every name is tried for a target that matches none, so the slow strip runs on likely ones only.
+	let is_named = |name: &str| name.to_lowercase().contains(&lower) && strip_model_value_debris(name).to_lowercase() == lower;
+	nodes.iter().find(|n| n["name"].as_str().is_some_and(is_named)).and_then(|n| n["id"].as_str().map(str::to_owned))
 }
 
 /// A problem's targets as proposition ids; one that matches nothing stays as it is.
 pub fn target_ids(target: &[Json], nodes: &[Json]) -> Vec<Json> {
 	target.iter().map(|t| t.as_str().and_then(|name| resolve_target_id(name, nodes)).map_or_else(|| t.clone(), Json::from)).collect()
-}
-
-/// Turns the targets of a lesson's saved problems into proposition ids. An older build saved the
-/// names the teacher sent, and answers are counted by id.
-pub fn saved_targets_to_ids(messages: &mut [Json], nodes: &[Json]) {
-	for block in messages.iter_mut().filter_map(|m| m.get_mut("content").and_then(Json::as_arr_mut)).flatten() {
-		if block["type"].as_str() == Some("toolCall")
-			&& block["name"].as_str() == Some(PRACTICE_PROBLEM_TOOL)
-			&& let Some(target) = block.get_mut("arguments").and_then(|args| args.get_mut("target")).and_then(Json::as_arr_mut)
-		{
-			*target = target_ids(target, nodes);
-		}
-	}
 }
 
 /// A chain as one line of proposition names: "Premise one, Premise two → Conclusion", or
@@ -105,12 +93,9 @@ mod tests {
 	}
 
 	#[test]
-	fn a_saved_problems_target_names_become_ids() {
+	fn a_target_that_matches_nothing_stays_as_it_is() {
 		let nodes = [node("n_1", "Bayes' rule"), node("n_2", "Odds")];
-		let call = |name: &str, target: Json| json!({ "role": "assistant", "content": [{ "type": "toolCall", "name": name, "arguments": { "target": target } }] });
-		let mut messages = [json!({ "role": "user", "content": "go" }), call("problem", json!(["bayes' rule", "n_2", "gone"])), call("other", json!(["Odds"]))];
-		saved_targets_to_ids(&mut messages, &nodes);
-		assert_eq!(messages, [json!({ "role": "user", "content": "go" }), call("problem", json!(["n_1", "n_2", "gone"])), call("other", json!(["Odds"]))]);
+		assert_eq!(target_ids(&[json!("bayes' rule"), json!("n_2"), json!("gone")], &nodes), [json!("n_1"), json!("n_2"), json!("gone")]);
 	}
 
 	#[test]

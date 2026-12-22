@@ -1,0 +1,330 @@
+//! What the writing box keeps: its files as the learner moves between pages or opens the shown
+//! chat again, a file still being read, and what comes back when a send or a review answer is
+//! refused.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString};
+use gs_core::contracts::chat::ChatKind;
+use gs_json::json;
+use gs_services::turns::review::due_reviews_for;
+
+use super::lesson_fixture::PAGE_BYTES;
+use super::screens_journey::{open_live, silent_scratch_app, wait_until};
+use super::screens_moves::{go, new_space, writing};
+use super::{place, settle};
+use crate::derive::lesson_box::BoxAction;
+use crate::kit::ctl;
+use crate::pages::lesson::{Asking, Block, Failed, LessonPage, Waits};
+use crate::pages::{Place, SpacePage};
+use crate::records::lesson_questions::review_pending_question;
+use crate::writing::WritingBox;
+
+/// Writes `bytes` as the file `name` beside the scratch app's settings.
+fn file_in(app: &gs_services::App, name: &str, bytes: &[u8]) -> PathBuf {
+	let path = app.paths.settings_file.with_file_name(name);
+	gs_base::fsx::write_atomic(&path, bytes, None).unwrap();
+	path
+}
+
+fn attach(cx: &mut HeadlessAppContext, window: AnyWindowHandle, writing: &Entity<WritingBox>, file: PathBuf) {
+	cx.update(|cx| writing.update(cx, |writing, cx| writing.attach_paths(&[file], cx)));
+	wait_for_file(cx, window, writing);
+}
+
+fn wait_for_file(cx: &mut HeadlessAppContext, window: AnyWindowHandle, writing: &Entity<WritingBox>) {
+	wait_until(cx, window, "the file to be attached", |cx| {
+		cx.update(|cx| {
+			let writing = writing.read(cx);
+			writing.has_files() && !writing.is_loading_files()
+		})
+	});
+}
+
+fn new_chat(app: &Arc<gs_services::App>, space_id: &str, title: &str) -> SharedString {
+	app.stores.chats.create_chat(title, Some("study"), Some(space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned().into()
+}
+
+/// The chat already shown, picked again in the sidebar or in Search, keeps the file waiting in its box.
+#[test]
+fn opening_the_chat_already_shown_keeps_its_attachments() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let chat = new_chat(&app, &space_id, "Eigenvalues");
+	let page = file_in(&app, "page.png", PAGE_BYTES);
+	let (mut cx, window, frame) = open_live(app, 1500., Place::SavedLesson(chat.clone()));
+	settle(&mut cx, window);
+	let writing = writing(&mut cx, &frame);
+	attach(&mut cx, window, &writing, page);
+
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.open_sidebar_chat(space_id.into(), chat.clone(), window, cx))).unwrap();
+	settle(&mut cx, window);
+	assert!(cx.update(|cx| writing.read(cx).has_files()), "the sidebar's row emptied the box of the chat it was in");
+
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.open_saved_chat(chat.clone(), window, cx))).unwrap();
+	settle(&mut cx, window);
+	assert!(cx.update(|cx| writing.read(cx).has_files()), "Search emptied the box of the chat it was in");
+	assert_eq!(place(&mut cx, &frame), Place::SavedLesson(chat));
+}
+
+/// The files waiting in a chat's box stay with that chat, and those in a space's Ask box stay in it,
+/// while the learner is on another page.
+#[test]
+fn the_files_waiting_in_a_box_are_there_when_the_learner_comes_back() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let first = new_chat(&app, &space_id, "Eigenvalues");
+	let second = new_chat(&app, &space_id, "Matrices");
+	let page = file_in(&app, "page.png", PAGE_BYTES);
+	let (mut cx, window, frame) = open_live(app, 1500., Place::SavedLesson(first.clone()));
+	settle(&mut cx, window);
+	let writing = writing(&mut cx, &frame);
+	attach(&mut cx, window, &writing, page.clone());
+	go(&mut cx, window, &frame, Place::SavedLesson(second));
+	assert!(!cx.update(|cx| writing.read(cx).has_files()), "the file went into another chat's box");
+	go(&mut cx, window, &frame, Place::SavedLesson(first));
+	assert!(cx.update(|cx| writing.read(cx).has_files()), "the chat's box lost its file");
+
+	let space = Place::Space { id: space_id.into(), page: SpacePage::Progress };
+	go(&mut cx, window, &frame, space.clone());
+	let ask = cx.update(|cx| frame.read(cx).ask_page().read(cx).writing().clone());
+	attach(&mut cx, window, &ask, page);
+	go(&mut cx, window, &frame, Place::Settings);
+	go(&mut cx, window, &frame, space);
+	assert!(cx.update(|cx| ask.read(cx).has_files()), "the Ask box lost its file");
+}
+
+/// A file still being read as the learner leaves its chat is read again when they come back, and
+/// never lands in the box of the chat they went to.
+#[test]
+fn a_file_still_being_read_waits_in_the_chat_it_was_added_to() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let first = new_chat(&app, &space_id, "Eigenvalues");
+	let second = new_chat(&app, &space_id, "Matrices");
+	let page = file_in(&app, "page.png", PAGE_BYTES);
+	let (mut cx, window, frame) = open_live(app, 1500., Place::SavedLesson(first.clone()));
+	settle(&mut cx, window);
+	let writing = writing(&mut cx, &frame);
+	for (away, other_chat) in [(Place::SavedLesson(second), true), (Place::Settings, false)] {
+		// Added and left in one step, so the read cannot have ended.
+		cx.update(|cx| {
+			writing.update(cx, |writing, cx| writing.attach_paths(std::slice::from_ref(&page), cx));
+			assert!(writing.read(cx).is_loading_files());
+			frame.update(cx, |frame, cx| frame.go(away, cx));
+		});
+		settle(&mut cx, window);
+		if other_chat {
+			assert!(!cx.update(|cx| writing.read(cx).has_files() || writing.read(cx).is_loading_files()), "the file went into another chat's box");
+		}
+		go(&mut cx, window, &frame, Place::SavedLesson(first.clone()));
+		wait_for_file(&mut cx, window, &writing);
+		assert_eq!(cx.update(|cx| writing.update(cx, |writing, cx| writing.take_drafts(cx).len())), 1, "the box holds its one file");
+	}
+}
+
+/// Words sent past a question take what was half typed as its answer off the page. When that send
+/// is refused, the question comes back with those words.
+#[test]
+fn a_refused_send_puts_the_half_typed_answer_back() {
+	const ANSWER: &str = "Mostly in the morn";
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let chat = new_chat(&app, &space_id, "My week");
+	let line = json!({ "role": "user", "id": "u1", "content": "Plan my week.", "timestamp": 1 });
+	let asked = json!({ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "q1", "name": "ask_user_question", "arguments": { "question": "When do you study?" } }], "timestamp": 2 });
+	app.stores.chats.save_messages(&chat, &[line, asked]).unwrap();
+	let cut = file_in(&app, "cut.jpg", b"\xff\xd8\xff\xe0 cut");
+	let (mut cx, window, frame) = open_live(app, 1500., Place::SavedLesson(chat));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	wait_until(&mut cx, window, "the question", |cx| cx.update(|cx| matches!(lesson.read(cx).waits, Waits::Asking(_))));
+	let writing = writing(&mut cx, &frame);
+	attach(&mut cx, window, &writing, cut);
+	cx.update(|cx| {
+		lesson.update(cx, |page, cx| {
+			page.set_written_text(ANSWER.to_owned());
+			page.press(BoxAction::Send, cx);
+			assert!(matches!(page.waits, Waits::Nothing(_)), "the send did not go past the question");
+			assert_eq!(page.written_text(cx), "");
+		});
+	});
+	wait_until(&mut cx, window, "the refusal", |cx| cx.update(|cx| lesson.read(cx).failure.is_some()));
+	cx.update(|cx| {
+		let page = lesson.read(cx);
+		assert!(matches!(page.waits, Waits::Asking(_)), "the question did not come back");
+		assert_eq!(page.written_text(cx), ANSWER, "the half typed answer was lost");
+		assert!(writing.read(cx).has_files(), "the file was lost");
+	});
+}
+
+/// Try again after a refused send sends the box as it stands, never an older turn: refused once
+/// more while it holds the unreadable file, and sent once when the learner takes that file out.
+#[test]
+fn try_again_after_a_refused_send_sends_the_words_once() {
+	const WORDS: &str = "What about Friday?";
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let chat = new_chat(&app, &space_id, "My week");
+	app.stores.chats.save_messages(&chat, &[json!({ "role": "user", "id": "u1", "content": "Plan my week.", "timestamp": 1 })]).unwrap();
+	let sent = |app: &gs_services::App| -> Vec<String> {
+		let record = app.stores.chats.get_chat(&chat).unwrap();
+		record["messages"].items().iter().filter(|message| message["role"].as_str() == Some("user")).map(gs_json::stringify).collect()
+	};
+	let cut = file_in(&app, "cut.jpg", b"\xff\xd8\xff\xe0 cut");
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(chat.clone()));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	wait_until(&mut cx, window, "the saved words", |cx| cx.update(|cx| !lesson.read(cx).blocks.is_empty()));
+	let writing = writing(&mut cx, &frame);
+	attach(&mut cx, window, &writing, cut);
+	cx.update(|cx| {
+		writing.update(cx, |writing, cx| writing.set_text(WORDS.to_owned(), cx));
+		lesson.update(cx, |page, cx| page.press(BoxAction::Send, cx));
+	});
+	for _ in 0..2 {
+		wait_until(&mut cx, window, "the refusal", |cx| cx.update(|cx| lesson.read(cx).failure.as_ref().is_some_and(|failed| failed.line.contains("cut.jpg"))));
+		assert_eq!(cx.update(|cx| writing.read(cx).text(cx)), WORDS, "the refused words were lost");
+		assert!(cx.update(|cx| writing.read(cx).has_files()), "the refused file was lost");
+		assert_eq!(sent(&app).len(), 1, "a refused message reached the record");
+		cx.update(|cx| lesson.update(cx, |page, cx| page.retry(cx)));
+	}
+	wait_until(&mut cx, window, "the third refusal", |cx| cx.update(|cx| lesson.read(cx).failure.is_some()));
+
+	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "remove-file-0"), cx)).unwrap();
+	settle(&mut cx, window);
+	cx.update(|cx| lesson.update(cx, |page, cx| page.retry(cx)));
+	wait_until(&mut cx, window, "the reply to end", |cx| sent(&app).len() > 1 && cx.update(|cx| !lesson.read(cx).busy()));
+	let words = sent(&app).iter().filter(|message| message.contains(WORDS)).count();
+	assert_eq!((sent(&app).len(), words), (2, 1), "Try again did not send the words exactly once");
+	assert_eq!(cx.update(|cx| writing.read(cx).text(cx)), "", "the sent words stayed in the box");
+}
+
+/// A From earlier answer the disk refuses opens its card again with a line and no Try again, and
+/// answering again saves it once.
+#[test]
+fn a_review_answer_that_was_not_saved_can_be_given_again() {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	let (_scratch, app) = silent_scratch_app();
+	let path = json!({ "goal": "backend", "topics": [{ "id": "pth_git", "name": "Git", "covers": "Commits." }] });
+	let space_id = app.stores.spaces.create_space(&json!({ "name": "Backend", "path": path })).unwrap()["id"].str_or_empty().to_owned();
+	let new_lesson = |title: &str| -> SharedString { app.stores.chats.create_chat(title, Some(ChatKind::Chat.name()), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned().into() };
+	let earlier = new_lesson("Git");
+	let asked = json!({ "role": "assistant", "id": "m1", "timestamp": 1, "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {
+		"type": "check", "nodeId": "pth_git", "standalone": true, "question": "What is a commit?",
+		"options": [{ "label": "A snapshot" }, { "label": "A folder" }], "correctAnswer": "A snapshot", "explanation": "It records every file."
+	} }] });
+	let answered = json!({ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": false, "timestamp": 2,
+		"details": { "kind": "quiz", "correct": true, "answeredAt": "2020-01-01T12:00:00.000Z", "answers": [{ "index": 1, "label": "A snapshot" }] } });
+	app.stores.chats.save_messages(&earlier, &[asked, answered]).unwrap();
+	let chat = new_lesson("Branches");
+	let due = due_reviews_for(&app, Some(&space_id)).unwrap();
+	let question = review_pending_question(&due[0]).expect("a question is due");
+	let saved = |app: &gs_services::App| {
+		let record = app.stores.chats.get_chat(&chat).unwrap();
+		record["messages"].items().iter().filter(|message| message["customType"].as_str() == Some("review")).count()
+	};
+
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(chat.clone()));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	wait_until(&mut cx, window, "the chat", |cx| cx.update(|cx| lesson.read(cx).is_record_loaded()));
+	cx.update(|cx| lesson.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(question))), cx)));
+	settle(&mut cx, window);
+
+	// A chat is saved through a new file beside it, which a read-only folder refuses.
+	let mode = |mode| std::fs::set_permissions(&app.paths.chats, std::fs::Permissions::from_mode(mode)).unwrap();
+	mode(0o555);
+	cx.update(|cx| {
+		lesson.update(cx, |page, cx| {
+			page.pick(0, cx);
+			page.rate(5, cx);
+			page.submit_answer(cx);
+		});
+	});
+	wait_until(&mut cx, window, "the refusal", |cx| cx.update(|cx| lesson.read(cx).failure.is_some()));
+	mode(0o755);
+	cx.update(|cx| {
+		let page = lesson.read(cx);
+		let Waits::Asking(asking) = &page.waits else { panic!("the question went away: {}", page.failure.as_ref().map_or("", |failed| failed.line.as_ref())) };
+		assert!(asking.sent.is_none() && asking.review_row.is_none() && asking.judged.is_none(), "the card stayed locked as answered");
+		assert!(!page.failure.as_ref().is_some_and(Failed::has_key), "Try again showed, which would ask the teacher for a reply");
+	});
+
+	cx.update(|cx| lesson.update(cx, |page, cx| page.submit_answer(cx)));
+	wait_until(&mut cx, window, "the answer to be saved", |_| saved(&app) > 0);
+	assert_eq!(saved(&app), 1, "the answer was saved twice");
+	assert!(cx.update(|cx| lesson.read(cx).failure.is_none()), "the line outlived the saved answer");
+}
+
+/// A refused send takes back only the plate it put on the page. A read of the record may have
+/// dropped that plate by then, and the learner's older words stay.
+#[test]
+fn a_refused_send_leaves_the_older_words_when_its_own_plate_is_already_gone() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let chat = new_chat(&app, &space_id, "My week");
+	app.stores.chats.save_messages(&chat, &[json!({ "role": "user", "id": "u1", "content": "Plan my week.", "timestamp": 1 })]).unwrap();
+	let cut = file_in(&app, "cut.jpg", b"\xff\xd8\xff\xe0 cut");
+	let (mut cx, window, frame) = open_live(app, 1500., Place::SavedLesson(chat));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	let shows_older = |page: &LessonPage| matches!(page.blocks.last(), Some(Block::Plate(words, _)) if words.as_ref() == "Plan my week.");
+	wait_until(&mut cx, window, "the saved words", |cx| cx.update(|cx| shows_older(lesson.read(cx))));
+	let writing = writing(&mut cx, &frame);
+	attach(&mut cx, window, &writing, cut);
+	cx.update(|cx| {
+		writing.update(cx, |writing, cx| writing.set_text("What about Friday?".to_owned(), cx));
+		lesson.update(cx, |page, cx| {
+			page.press(BoxAction::Send, cx);
+			Rc::make_mut(&mut page.blocks).pop();
+			assert!(shows_older(page), "the send put its own plate last");
+		});
+	});
+	wait_until(&mut cx, window, "the refusal", |cx| cx.update(|cx| lesson.read(cx).failure.is_some()));
+	assert!(cx.update(|cx| shows_older(lesson.read(cx))), "the refusal took the older words off the page");
+}
+
+/// A send the services refuse after the learner left its chat keeps its words as that chat's draft
+/// and its file in that chat's box, and a notice says why, on another chat and on a page that is no chat.
+#[test]
+fn a_send_refused_after_leaving_its_chat_keeps_the_words_and_says_why() {
+	const WORDS: &str = "What does this page say?";
+	for to_a_chat in [true, false] {
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let first = new_chat(&app, &space_id, "Eigenvalues");
+		let second = new_chat(&app, &space_id, "Matrices");
+		let cut = file_in(&app, "cut.jpg", b"\xff\xd8\xff\xe0 cut");
+		let to = if to_a_chat { Place::SavedLesson(second) } else { Place::Settings };
+		let (mut cx, window, frame) = open_live(app, 1500., Place::SavedLesson(first.clone()));
+		settle(&mut cx, window);
+		let writing = writing(&mut cx, &frame);
+		attach(&mut cx, window, &writing, cut);
+
+		cx.update(|cx| {
+			writing.update(cx, |writing, cx| writing.set_text(WORDS.to_owned(), cx));
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |page, cx| page.press(BoxAction::Send, cx));
+			assert!(!writing.read(cx).has_files(), "Send did not take the box's file");
+			frame.update(cx, |frame, cx| frame.go(to.clone(), cx));
+		});
+		wait_until(&mut cx, window, "the refused words and the notice", |cx| {
+			cx.update(|cx| {
+				let frame = frame.read(cx);
+				let kept = frame.lesson_draft(&first).is_some_and(|draft| draft.composer == WORDS);
+				kept && frame.notice_words().iter().any(|words| words.contains("Can't read cut.jpg."))
+			})
+		});
+		assert_eq!(place(&mut cx, &frame), to);
+		if to_a_chat {
+			let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+			assert!(cx.update(|cx| lesson.read(cx).failure.is_none()), "the other chat shows the refusal as its own");
+			assert_eq!(cx.update(|cx| writing.read(cx).text(cx)), "", "the words went into the other chat's box");
+			assert!(!cx.update(|cx| writing.read(cx).has_files()), "the file went into the other chat's box");
+			go(&mut cx, window, &frame, Place::SavedLesson(first));
+			assert_eq!(cx.update(|cx| writing.read(cx).text(cx)), WORDS);
+			assert!(cx.update(|cx| writing.read(cx).has_files()), "the file did not go back in its chat's box");
+		}
+	}
+}

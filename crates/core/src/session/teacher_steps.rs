@@ -206,28 +206,49 @@ pub fn own_tool_may_change_files(name: &str) -> bool {
 	!READ_ONLY_OWN_TOOLS.contains(&normalized) && !INTERNAL_OWN_TOOLS.contains(&name) && !INTERNAL_OWN_TOOLS.contains(&normalized)
 }
 
+/// The verbs a step's words start with: as it runs, in a sentence, and once done.
+const STEP_VERBS: [(&str, &str, &str); 26] = [
+	("Adding", "add", "Added"),
+	("Building", "build", "Built"),
+	("Changing", "change", "Changed"),
+	("Checking", "check", "Checked"),
+	("Closing", "close", "Closed"),
+	("Creating", "create", "Created"),
+	("Drawing", "draw", "Drew"),
+	("Finishing", "finish", "Finished"),
+	("Forgetting", "forget", "Forgot"),
+	("Grading", "grade", "Graded"),
+	("Importing", "import", "Imported"),
+	("Linking", "link", "Linked"),
+	("Listing", "list", "Listed"),
+	("Looking", "look", "Looked"),
+	("Making", "make", "Made"),
+	("Opening", "open", "Opened"),
+	("Reading", "read", "Read"),
+	("Remembering", "remember", "Remembered"),
+	("Removing", "remove", "Removed"),
+	("Renaming", "rename", "Renamed"),
+	("Running", "run", "Ran"),
+	("Saving", "save", "Saved"),
+	("Searching", "search", "Searched"),
+	("Unlinking", "unlink", "Unlinked"),
+	("Updating", "update", "Updated"),
+	("Using", "use", "Used"),
+];
+
+/// The verb a running step's words start with, in a sentence and once done, and the words after it.
+pub(super) fn step_verb(running: &str) -> Option<(&'static str, &'static str, &str)> {
+	let (verb, rest) = running.split_once(' ')?;
+	STEP_VERBS.iter().find(|(doing, ..)| *doing == verb).map(|(_, base, done)| (*base, *done, rest))
+}
+
 /// Converts a present-tense step sentence from `lesson_call` / `own_tool_input_step` to past tense.
 pub(crate) fn present_to_past(present: &str) -> String {
-	const REPLACEMENTS: [(&str, &str); 12] = [
-		("Looking at ", "Checked "),
-		("Looking in ", "Checked "),
-		("Looking for ", "Looked for "),
-		("Searching ", "Searched "),
-		("Reading ", "Read "),
-		("Checking ", "Checked "),
-		("Running ", "Ran "),
-		("Using ", "Used "),
-		("Changing ", "Changed "),
-		("Remembering ", "Remembered "),
-		("Forgetting ", "Forgot "),
-		("Saving ", "Saved "),
-	];
-	for (from, to) in REPLACEMENTS {
-		if let Some(rest) = present.strip_prefix(from) {
-			return format!("{to}{rest}");
-		}
+	// What the teacher looked at or in, it checked.
+	if let Some(rest) = present.strip_prefix("Looking at ").or_else(|| present.strip_prefix("Looking in ")) {
+		return format!("Checked {rest}");
 	}
-	present.to_owned()
+	step_verb(present).map_or_else(|| present.to_owned(), |(_, done, rest)| format!("{done} {rest}"))
 }
 
 /// A list of steps keeps this many; the oldest go first.

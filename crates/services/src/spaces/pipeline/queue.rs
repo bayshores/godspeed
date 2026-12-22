@@ -166,7 +166,14 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 	if FileKind::of(file) == Some(FileKind::Info) {
 		return process_info_file(app, space_id, file, abs, &fp, fp_json, sig).await;
 	}
-	let approved = file["approvedForFacts"].truthy() || file["written"].truthy();
+	// A failed read keeps the learner's approval for a retry, but only of the contents it was given
+	// for: with none noted, the file was approved before its first read.
+	let approved_fp = file["contentFp"].str_or_empty();
+	let still_approved = file["approvedForFacts"].truthy() && (approved_fp.is_empty() || approved_fp == fp);
+	if file["approvedForFacts"].truthy() && !still_approved {
+		patch_file(app, space_id, file_id, &[("approvedForFacts", None)]);
+	}
+	let approved = still_approved || file["written"].truthy();
 	if file["contentFp"].str_or_empty() == fp && FileStatus::of(file) == Some(FileStatus::Ready) && (file["sourceId"].truthy() || (file["factsSkipped"].truthy() && !approved)) {
 		// Touched, not changed.
 		if file["statSig"] != sig.clone().unwrap_or_default() {
@@ -188,7 +195,7 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 		Err(err) => {
 			let (status, reason) = err.status_and_reason();
 			// With its signature, or the folder scan would queue the same unreadable file every minute.
-			patch_file(app, space_id, file_id, &[("status", Some(status.into())), ("contentFp", fp_json), ("statSig", sig), ("approvedForFacts", None), ("error", Some(reason.into()))]);
+			patch_file(app, space_id, file_id, &[("status", Some(status.into())), ("contentFp", fp_json), ("statSig", sig), ("error", Some(reason.into()))]);
 			return Ok(());
 		}
 	};
@@ -363,7 +370,6 @@ async fn import_study_facts(
 						("sourceId", Some(source_id.as_str().into())),
 						("localPages", local_pages.clone()),
 						("estimatedTokens", estimated_tokens.clone()),
-						("approvedForFacts", None),
 						("error", Some(format!("{}: {}", err.outcome.as_str(), err.message).into())),
 					],
 				);
@@ -403,7 +409,7 @@ fn take_facts_from(app: &Arc<App>, record: &Json, file: &Json, transcript_id: Op
 	}
 	// Gone since the check: the scan handles it.
 	let sig = space_file_path(app, record, file).and_then(|p| stat_sig(Path::new(&p)).ok());
-	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Ready.into())), ("contentFp", Some("".into())), ("statSig", sig.map(Json::from)), ("sourceId", None), ("transcriptId", transcript_id.map(Json::from)), ("error", None)]);
+	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Ready.into())), ("contentFp", Some("".into())), ("statSig", sig.map(Json::from)), ("sourceId", None), ("transcriptId", transcript_id.map(Json::from)), ("approvedForFacts", None), ("error", None)]);
 }
 
 /// A file's text for the notes pipeline: a recording's or document's saved (or freshly made)
@@ -544,6 +550,65 @@ mod tests {
 		assert!(!sorts_on_read(&file(json!({ "contentFp": "abc" }))), "read before");
 		assert!(!sorts_on_read(&file(json!({ "name": "Lecture 1.vtt" }))));
 		assert!(!sorts_on_read(&file(json!({ "name": "Lecture 1.mp3" }))));
+	}
+
+	/// A copied study file, "Week 1.md", that waits for the learner. Returns its space's id and its own.
+	async fn waiting_file(app: &Arc<App>) -> (String, String) {
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let id = add_copied_file(app, &space_id, "Week 1.md", b"Cells divide.").unwrap()["id"].as_str().unwrap().to_owned();
+		assert_eq!(settled_file(app, &space_id, "Week 1.md").await["status"], json!("waiting-approval"));
+		(space_id, id)
+	}
+
+	/// `waiting_file` after the learner approved it and its facts could not be built.
+	async fn approved_file_that_failed(app: &Arc<App>, agent: &FakeAgent) -> (String, String) {
+		use_runtime(app, agent.runtime());
+		let (space_id, id) = waiting_file(app).await;
+		agent.push(vec![FakeStep::Fail("The model is down.".to_owned())]);
+		crate::spaces::proposals::decide_files(app, &space_id, std::slice::from_ref(&id), &[]).unwrap();
+		assert_eq!(settled_file(app, &space_id, "Week 1.md").await["status"], json!("failed"));
+		(space_id, id)
+	}
+
+	#[tokio::test]
+	async fn an_approved_file_that_failed_is_not_asked_about_again_on_retry() {
+		let root = scratch_dir("retry-approved");
+		let app = test_app(&root);
+		let agent = FakeAgent::default();
+		let (space_id, id) = approved_file_that_failed(&app, &agent).await;
+
+		agent.push(vec![FakeStep::Tool { name: "submit_findings".to_owned(), args: json!({ "propositions": [], "chains": [], "reteaches": [] }) }]);
+		retry_file(&app, &space_id, &id).unwrap();
+		let read = settled_file(&app, &space_id, "Week 1.md").await;
+		assert_eq!((&read["status"], read.get("approvedForFacts")), (&json!("ready"), None), "{read:?}");
+	}
+
+	#[tokio::test]
+	async fn an_approved_file_that_failed_and_then_changed_waits_for_the_learner_again() {
+		let root = scratch_dir("retry-changed");
+		let app = test_app(&root);
+		let agent = FakeAgent::default();
+		let (space_id, id) = approved_file_that_failed(&app, &agent).await;
+		let asked = || agent.sent().iter().filter(|m| m["type"].as_str() == Some("send")).count();
+		let before = asked();
+
+		let record = app.stores.spaces.get_space(&space_id).unwrap();
+		let copy = space_file_path(&app, &record, file_in(&record, &id).unwrap()).unwrap();
+		fsx::write_text_atomic(Path::new(&copy), "Cells divide in four phases.").unwrap();
+		retry_file(&app, &space_id, &id).unwrap();
+		let changed = settled_file(&app, &space_id, "Week 1.md").await;
+		assert_eq!((&changed["status"], changed.get("approvedForFacts")), (&json!("waiting-approval"), None), "{changed:?}");
+		assert_eq!(asked(), before, "contents nobody approved were sent to the agent");
+	}
+
+	#[tokio::test]
+	async fn a_failed_file_nobody_approved_waits_for_the_learner_on_retry() {
+		let root = scratch_dir("retry-unapproved");
+		let app = test_app(&root);
+		let (space_id, id) = waiting_file(&app).await;
+		patch_file(&app, &space_id, &id, &[("status", Some(FileStatus::Failed.into())), ("error", Some("Operation timed out".into()))]);
+		retry_file(&app, &space_id, &id).unwrap();
+		assert_eq!(settled_file(&app, &space_id, "Week 1.md").await["status"], json!("waiting-approval"));
 	}
 
 	/// Where a reading is asked whether its file is logistics.

@@ -234,7 +234,8 @@ fn packaged_data_dir(os: &str, home: &Path, appdata: Option<&Path>, xdg_config_h
 }
 
 /// Rebuilds `paths` for a packaged bundle, using the OS data folder unless `LH_DATA_DIR` was set
-/// and keeping `default_agent_folder` at `<home>/godspeed`.
+/// and keeping `default_agent_folder` at `<home>/godspeed`. Claude Code's and Codex's folders stay
+/// where the environment put them.
 fn packaged_paths(
 	paths: Paths,
 	packaged: PathBuf,
@@ -248,7 +249,7 @@ fn packaged_paths(
 	} else {
 		packaged_data_dir(os, &paths.home, appdata, xdg_config_home)
 	};
-	Paths::new(data, paths.home, paths.tmp, packaged)
+	Paths { claude_folder: paths.claude_folder, codex_folder: paths.codex_folder, ..Paths::new(data, paths.home, paths.tmp, packaged) }
 }
 
 /// Resolves the bundled resource folder relative to a packaged executable, returning `None` for
@@ -407,6 +408,8 @@ mod tests {
 	fn packaged_paths_uses_os_data_dir_unless_lh_data_dir_is_set() {
 		let mut base = Paths::new(PathBuf::from("/repo/data"), PathBuf::from("/Users/ada"), PathBuf::from("/tmp"), PathBuf::from("/repo"));
 		base.default_agent_folder = base.data.join("godspeed-folder");
+		base.claude_folder = PathBuf::from("/Users/ada/claude-work");
+		base.codex_folder = PathBuf::from("/Users/ada/codex-work");
 		let resources = PathBuf::from("/Applications/godspeed.app/Contents/Resources");
 
 		let default_pkg = packaged_paths(base.clone(), resources.clone(), "macos", false, None, None);
@@ -415,6 +418,8 @@ mod tests {
 		assert_eq!(default_pkg.settings_file, Path::new("/Users/ada/Library/Application Support/godspeed/data/settings.json"));
 		assert_eq!(default_pkg.resources, resources);
 		assert_eq!(default_pkg.default_agent_folder, Path::new("/Users/ada/godspeed"));
+		assert_eq!(default_pkg.claude_folder, Path::new("/Users/ada/claude-work"));
+		assert_eq!(default_pkg.codex_folder, Path::new("/Users/ada/codex-work"));
 
 		let mut override_base = Paths::new(PathBuf::from("/tmp/trial-data"), PathBuf::from("/tmp/trial-home"), PathBuf::from("/tmp"), PathBuf::from("/repo"));
 		override_base.default_agent_folder = override_base.data.join("godspeed-folder");

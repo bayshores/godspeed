@@ -314,12 +314,13 @@ pub(crate) fn set_file_kind(app: &Arc<App>, space_id: &str, file_id: &str, kind:
 }
 
 /// Reads a failed (or any) file again. Reading costs no tokens and a retry approves nothing more: a
-/// study file nobody approved waits for the learner before its facts are built.
+/// study file nobody approved waits for the learner before its facts are built. `contentFp` stays,
+/// since it says which contents an approval was given for.
 pub(crate) fn retry_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome<()> {
 	if app.stores.spaces.get_space(space_id).and_then(|r| file_in(&r, file_id).cloned()).is_none() {
 		return fail("not_found", "No such space file");
 	}
-	save_file_change(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("factsSkipped", None), ("contentFp", Some("".into())), ("error", None)])?;
+	save_file_change(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("factsSkipped", None), ("error", None)])?;
 	enqueue_file(app, space_id, file_id);
 	Ok(())
 }

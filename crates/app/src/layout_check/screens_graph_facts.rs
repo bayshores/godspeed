@@ -232,8 +232,10 @@ fn a_delete_stopped_partway_asks_again_for_only_what_is_left() {
 	let stopped = DeleteNodesOutcome { deleted: vec!["f_cond".to_owned()], error: Some("godspeed is still adding to your graph.".to_owned()) };
 	cx.update(|cx| {
 		graph.update(cx, |g, cx| {
-			g.delete_ask.as_mut().expect("Delete asked").busy = true;
-			g.finish_delete(Ok(stopped), cx);
+			let ask = g.delete_ask.as_mut().expect("Delete asked");
+			ask.busy = true;
+			let asked: Vec<String> = ask.nodes.iter().map(|fact| fact.id.clone()).collect();
+			g.finish_delete(&asked, Ok(stopped), cx);
 		});
 	});
 	settle(&mut cx, window);
@@ -269,19 +271,22 @@ fn a_delete_that_fails_after_the_graph_is_left_is_said_in_a_notice() {
 	settle(&mut cx, window);
 	assert!(asked_from(&mut cx, &frame).is_none(), "leaving the Graph kept its question");
 
-	// Another question is asked before the first delete answers: the answer is not its own.
+	// Another question is asked, and its delete starts, before the first delete answers: the answer
+	// is not its own.
+	let first = ["f_bayes".to_owned()];
 	cx.update(|cx| {
 		graph.update(cx, |g, cx| {
 			g.ask_delete(vec![("f_union".to_owned(), "Inclusion-exclusion".to_owned())], AskedFrom::Panel, cx);
-			g.finish_delete(Err("The disk is full.".to_owned()), cx);
+			g.delete_ask.as_mut().expect("Delete asked").busy = true;
+			g.finish_delete(&first, Err("The disk is full.".to_owned()), cx);
 		});
 	});
 	let said = cx.update(|cx| frame.read(cx).notice_words());
 	assert!(said.iter().any(|words| words.contains("The disk is full.")), "nothing says the delete failed: {said:?}");
 	let error = cx.update(|cx| graph.read(cx).delete_ask.as_ref().map(|ask| ask.error.clone()));
 	assert_eq!(error, Some(None), "the failure was put on another fact's question");
-	cx.update(|cx| graph.update(cx, |g, cx| g.finish_delete(Ok(DeleteNodesOutcome { deleted: vec!["f_bayes".to_owned()], error: None }), cx)));
-	assert_eq!(asked_from(&mut cx, &frame), Some((AskedFrom::Panel, false)), "another delete's answer closed the question");
+	cx.update(|cx| graph.update(cx, |g, cx| g.finish_delete(&first, Ok(DeleteNodesOutcome { deleted: first.to_vec(), error: None }), cx)));
+	assert_eq!(asked_from(&mut cx, &frame), Some((AskedFrom::Panel, true)), "another delete's answer closed the question");
 }
 
 #[test]

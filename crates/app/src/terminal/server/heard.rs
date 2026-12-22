@@ -10,6 +10,7 @@ use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::{TurnStreamEvent, is_turn_running};
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use super::typed::HeldLine;
 use super::{PROMPT, Terminal, blocking, next_stream_event};
 use crate::derive::learner_files::learner_said;
 use crate::derive::lesson::Verdict;
@@ -69,9 +70,11 @@ impl Terminal {
 			self.say_apart(&format!("{sent}\n\n")).await?;
 		}
 		let Some(chat_id) = self.chat_id().map(str::to_owned) else { return Ok(()) };
+		// A reply this terminal asked for that did not start was told as its line was turned away.
+		let told = matches!(self.held, Some(HeldLine::TryAgain { begun, .. }) if begun == settled.turn);
 		let (app, settled) = (self.app.clone(), settled.clone());
 		let load = blocking("terminal command read", move || read_settled_lesson(&app, &chat_id, &settled)).await?;
-		self.show(&load, streamed, load.failure.as_deref()).await
+		self.show(&load, streamed, load.failure.as_deref().filter(|_| !told)).await
 	}
 
 	/// The record changed with no turn of its own: prints what is new and what waits now. A running

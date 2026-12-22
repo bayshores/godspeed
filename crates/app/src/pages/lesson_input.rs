@@ -111,7 +111,7 @@ impl LessonPage {
 			return false;
 		}
 		let mut state = ChoiceKeyState { walked: focused_row.or_else(|| self.walked_choice()) };
-		let effect = step_choice_keys(&mut state, input, count, false, false, can_submit, show_conf, has_pick, sure);
+		let effect = step_choice_keys(&mut state, input, count, can_submit, show_conf, has_pick, sure);
 		if problem {
 			self.homework.problem_walked = state.walked;
 		} else if let Waits::Asking(asking) = &mut self.waits {

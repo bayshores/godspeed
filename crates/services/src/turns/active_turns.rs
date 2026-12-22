@@ -103,9 +103,16 @@ pub struct StartingTurn {
 	app: Option<Arc<App>>,
 	chat_id: String,
 	number: u64,
+	/// The notice the chat keeps when the turn never starts.
+	not_started: Option<&'static str>,
 }
 
 impl StartingTurn {
+	/// Should the turn never start, it settles with `notice` as its failure.
+	pub(super) fn settle_unstarted_with(&mut self, notice: &'static str) {
+		self.not_started = Some(notice);
+	}
+
 	/// Transitions the active turn from `Starting` to `Running` with its `TurnHandle` and wakes
 	/// any waiting `attach_turn` callers. Keeps the guard armed until `mark_started`. A turn stopped
 	/// while its handle was being built stops here.
@@ -133,7 +140,7 @@ impl StartingTurn {
 impl Drop for StartingTurn {
 	fn drop(&mut self) {
 		if let Some(app) = self.app.take() {
-			finish_turn_logged(&app, &self.chat_id, None);
+			finish_turn_logged(&app, &self.chat_id, self.not_started);
 		}
 	}
 }
@@ -203,7 +210,7 @@ pub fn begin_turn(app: &Arc<App>, chat_id: &str, cause: TurnCause) -> Option<Sta
 		);
 	}
 	turn_work::notify_turn_changed(app, chat_id);
-	Some(StartingTurn { app: Some(app.clone()), chat_id: chat_id.to_owned(), number })
+	Some(StartingTurn { app: Some(app.clone()), chat_id: chat_id.to_owned(), number, not_started: None })
 }
 
 /// Announces `TurnStarted` once write-ahead input is saved, so views reading the record on it see

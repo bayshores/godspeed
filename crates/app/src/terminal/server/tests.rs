@@ -1135,6 +1135,22 @@ fn an_enter_after_a_reply_that_did_not_start_asks_for_none_once_a_reply_came_fro
 	assert!(!is_turn_running(&desk.app, &chat_id));
 }
 
+#[test]
+fn a_reply_to_the_window_that_did_not_start_is_told_in_the_terminal() {
+	let desk = Desk::new("unstarted-window");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Where do we start?")]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	block_replies(&desk, &chat_id);
+	let window = ChatInput::Text { text: "What is a pointer?".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_err_and(|not_sent| not_sent.saved()));
+	let shown = screen.read_to(PROMPT);
+	assert_eq!(shown.matches("the reply did not start.").count(), 1, "{shown:?}");
+}
+
 /// A terminal whose chat saved "What is a pointer?" but whose reply did not start, its folder free
 /// again: an empty Enter there would ask for the reply.
 fn saved_but_not_started(desk: &Desk) -> (Screen, String) {

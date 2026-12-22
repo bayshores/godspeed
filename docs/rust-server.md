@@ -164,7 +164,7 @@ Locks outside `LockKey`, each guarding one piece of memory or one task:
 | `LH_PDFIUM_PATH` | pdfium's library file, when not in the resources folder. |
 | `LH_CLAUDE_HELPER` | Debug builds only: a script started in place of the Claude helper (the self-test names `scripts/layout-helper.mjs`). |
 | `GODSPEED_CONTRACT_NOW`, `GODSPEED_CONTRACT_CLOCK_FILE` | A fixed time for the app clock, which tests set. |
-| `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | Read where the TypeScript read them. |
+| `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | Claude Code's and Codex's own folders, where an older godspeed's plugin, config lines and terminal chats are looked for. Unset, `~/.claude` and `~/.codex`. |
 
 ### Start-up and writes
 

@@ -116,7 +116,9 @@ writeIfChanged(
 	),
 );
 
-const run = spawnSync("cargo", ["test", "--manifest-path", path.join(copy, "Cargo.toml"), "--features", "test-support", "--lib", "--", "text::", "input::indent::", "input::state::tests::godspeed::"], {
+/** Each names the module its tests are in. */
+const FILTERS = ["text::", "input::indent::", "input::state::tests::godspeed::"];
+const run = spawnSync("cargo", ["test", "--manifest-path", path.join(copy, "Cargo.toml"), "--features", "test-support", "--lib", "--", ...FILTERS], {
 	stdio: ["inherit", "pipe", "inherit"],
 	encoding: "utf-8",
 	maxBuffer: 64 * 1024 * 1024,
@@ -127,9 +129,10 @@ if (run.error || run.signal) {
 	console.error(`test-gpui-base-patch: cargo did not finish: ${run.error?.message ?? `stopped by ${run.signal}`}`);
 	process.exit(1);
 }
-// A filter that matches no test passes with none run, so the patch's tests must have run.
-if (run.status === 0 && !/test result: ok\. [1-9]\d* passed/.test(run.stdout)) {
-	console.error("test-gpui-base-patch: no test of the patch ran; the `text::`, `input::indent::` and `input::state::tests::godspeed::` filters match none.");
+// A filter that matches no test passes with none run, so each must have a passed test of its own.
+const unmatched = FILTERS.filter((filter) => !new RegExp(`^test ${filter}.* ok$`, "m").test(run.stdout));
+if (run.status === 0 && unmatched.length > 0) {
+	console.error(`test-gpui-base-patch: no test passed for ${unmatched.join(", ")}`);
 	process.exit(1);
 }
 process.exit(run.status ?? 1);

@@ -5,14 +5,13 @@
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, HeadlessAppContext, px, size};
 use gs_base::clock;
 
 use super::progress_views::{FULL, progress_full};
 use super::rules::{self, Found};
 use super::tab_order;
-use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, settle, sidebar_shown, views};
-use crate::frame::Frame;
+use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, place, settle, sidebar_shown, views};
 use crate::headless;
 use crate::kit::keymap::{ACTIONS, Back};
 use crate::kit::keys;
@@ -25,10 +24,6 @@ fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
 
 fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
 	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
-}
-
-fn place(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Place {
-	cx.update(|cx| frame.read(cx).place())
 }
 
 fn list() -> ElementId {

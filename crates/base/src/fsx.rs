@@ -426,20 +426,31 @@ fn set_aside(file: &Path) -> io::Result<()> {
 }
 
 /// A file's parsed JSON; a missing, unreadable or invalid file reads as None. Only for a file the
-/// app does not rewrite or a read that must not rename; every other data file uses
-/// `read_json_or_set_aside`.
+/// app does not rewrite or a read that must not rename: a data file the caller may save over uses
+/// `load_json`, and one it only reads uses `read_json_or_set_aside`.
 pub fn read_json(file: &Path) -> Option<Json> {
 	parse(&read_text(file).ok()?).ok()
+}
+
+/// What was read, or None when there is nothing at its path.
+pub fn if_there<T>(read: io::Result<T>) -> io::Result<Option<T>> {
+	match read {
+		Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+		read => read.map(Some),
+	}
+}
+
+/// A file's text, for a caller that may save over the file or keep what it read. None only when
+/// there is no such file; the error names the file.
+pub fn text_if_there(file: &Path) -> Result<Option<String>, String> {
+	if_there(read_text(file)).map_err(|err| node_error_message(&err, "open", file))
 }
 
 /// A data file's parsed JSON, for a caller that may save over the file. None means the file holds
 /// nothing to lose: it is missing, or it was not valid JSON and is kept aside. A file that is
 /// there but could not be read or kept aside is an error, and the caller must not save over it.
 pub fn load_json(file: &Path) -> io::Result<Option<Json>> {
-	let raw = match while_held(|| read_text(file)) {
-		Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-		raw => raw?,
-	};
+	let Some(raw) = if_there(while_held(|| read_text(file)))? else { return Ok(None) };
 	match parse(&raw) {
 		Ok(parsed) => Ok(Some(parsed)),
 		Err(_) => set_aside(file).map(|()| None),

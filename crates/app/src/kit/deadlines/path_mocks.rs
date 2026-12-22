@@ -50,9 +50,10 @@ pub(crate) struct PathSpec<'a> {
 	pub(crate) today: &'a str,
 	pub(crate) tallies: &'a HashMap<SharedString, TopicTallyRecord>,
 	pub(crate) material: &'a DeadlineMaterial,
-	/// How many facts the deadline's own files gave, and how many its whole space has.
+	/// How many facts the deadline's own files gave.
 	pub(crate) file_facts: usize,
-	pub(crate) space_facts: usize,
+	/// How many facts its whole space has while none is in a topic yet, `None` once it has topics.
+	pub(crate) space_facts: Option<usize>,
 	pub(crate) past: bool,
 	pub(crate) teacher_name: &'a str,
 	pub(crate) requesting: bool,
@@ -141,7 +142,7 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, window: &mut Window, cx
 }
 
 /// Why a deadline ahead has no topics to plan yet.
-fn path_note(teacher: &str, has_files: bool, reading: usize, file_facts: usize, space_facts: usize) -> String {
+fn path_note(teacher: &str, has_files: bool, reading: usize, file_facts: usize, space_facts: Option<usize>) -> String {
 	if !has_files {
 		return "A plan shows up once it knows what's on it.".to_owned();
 	}
@@ -149,8 +150,13 @@ fn path_note(teacher: &str, has_files: bool, reading: usize, file_facts: usize, 
 		return "Its files are still being read. The plan shows up once their facts are built.".to_owned();
 	}
 	if file_facts > 0 {
-		// Facts of its files that are in no topic yet: the Graph says the same about them.
-		return sorts_next_line(teacher, space_facts, MIN_FACTS_FOR_TOPICS);
+		// While the space has no topics, all its facts wait and the Graph says the same. After that
+		// only these do, however few they are.
+		return match (space_facts, file_facts) {
+			(Some(facts), _) => sorts_next_line(teacher, facts, MIN_FACTS_FOR_TOPICS),
+			(None, 1) => format!("{teacher} sorts this fact into a topic next."),
+			(None, own) => sorts_next_line(teacher, own, 0),
+		};
 	}
 	"Its files have no facts yet, so there is nothing to plan. Space info files never make facts.".to_owned()
 }
@@ -451,10 +457,12 @@ mod tests {
 	#[test]
 	fn the_note_says_no_facts_only_when_the_files_gave_none() {
 		let note = |reading, file_facts, space_facts| path_note("Quigley", true, reading, file_facts, space_facts);
-		assert_eq!(note(0, 0, 9), "Its files have no facts yet, so there is nothing to plan. Space info files never make facts.");
-		assert_eq!(note(0, 3, 3), "Topics appear once this space has 4 facts.");
-		assert_eq!(note(0, 3, 10), "Quigley sorts these 10 facts into topics next.");
-		assert_eq!(note(1, 3, 3), "Its files are still being read. The plan shows up once their facts are built.");
-		assert_eq!(path_note("Quigley", false, 0, 0, 9), "A plan shows up once it knows what's on it.");
+		assert_eq!(note(0, 0, Some(9)), "Its files have no facts yet, so there is nothing to plan. Space info files never make facts.");
+		assert_eq!(note(0, 3, Some(3)), "Topics appear once this space has 4 facts.");
+		assert_eq!(note(0, 3, Some(10)), "Quigley sorts these 10 facts into topics next.");
+		assert_eq!(note(0, 3, None), "Quigley sorts these 3 facts into topics next.", "a space with topics has only this deadline's facts to sort");
+		assert_eq!(note(0, 1, None), "Quigley sorts this fact into a topic next.");
+		assert_eq!(note(1, 3, Some(3)), "Its files are still being read. The plan shows up once their facts are built.");
+		assert_eq!(path_note("Quigley", false, 0, 0, Some(9)), "A plan shows up once it knows what's on it.");
 	}
 }

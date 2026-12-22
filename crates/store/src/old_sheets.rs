@@ -82,11 +82,7 @@ pub fn spaces_with_old_sheets(store: &SpaceStore) -> Result<Vec<SheetSpace>, Str
 /// The names in `folder`, sorted; None when it is not there.
 fn folder_names(folder: &Path) -> Result<Option<Vec<String>>, String> {
 	let listed = |err: io::Error| fsx::node_error_message(&err, "scandir", folder);
-	let entries = match std::fs::read_dir(folder) {
-		Ok(entries) => entries,
-		Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-		Err(err) => return Err(listed(err)),
-	};
+	let Some(entries) = fsx::if_there(std::fs::read_dir(folder)).map_err(listed)? else { return Ok(None) };
 	let mut names = Vec::new();
 	for entry in entries {
 		names.push(entry.map_err(listed)?.file_name().to_string_lossy().into_owned());

@@ -34,6 +34,10 @@ const ABOUT_MAX: i64 = 4000;
 const FACTS_PER_TOPIC: usize = 5;
 const FACTS_MAX: usize = 60;
 
+/// Why a mock that has ended takes no more answers. The mock's page knows by these that it ended.
+pub const TIME_IS_UP: &str = "Time is up.";
+pub const NOT_RUNNING: &str = "This mock isn't running.";
+
 fn done() -> Outcome<()> {
 	Ok(())
 }
@@ -302,7 +306,7 @@ pub enum MockAction {
 /// A running mock reached past its time: it ends now, and what came is refused.
 fn time_is_up<T>(app: &Arc<App>, space_id: &str, mock: &Json) -> Outcome<T> {
 	finish(app, space_id, mock)?;
-	refuse("Time is up.")
+	refuse(TIME_IS_UP)
 }
 
 /// Answers and code runs need a running mock with time left.
@@ -311,7 +315,7 @@ fn taking(app: &Arc<App>, space_id: &str, mock: &Json) -> Outcome<()> {
 		MockState::Paused => refuse("This mock is paused."),
 		MockState::Running if is_over(mock) => time_is_up(app, space_id, mock),
 		MockState::Running => done(),
-		_ => refuse("This mock isn't running."),
+		_ => refuse(NOT_RUNNING),
 	}
 }
 
@@ -349,7 +353,7 @@ pub fn change_mock(app: &Arc<App>, space_id: &str, mock_id: &str, change: MockAc
 		}
 		MockAction::End => {
 			if !matches!(state, MockState::Running | MockState::Paused) {
-				return refuse("This mock isn't running.");
+				return refuse(NOT_RUNNING);
 			}
 			finish(app, space_id, &mock)?;
 		}

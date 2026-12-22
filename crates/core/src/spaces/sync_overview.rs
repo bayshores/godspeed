@@ -172,7 +172,7 @@ fn manual_reminder_for(space: &Json, files: &[Json], now_ms: i64) -> Option<Manu
 	// Check for an upcoming open deadline within MANUAL_DEADLINE_WINDOW_DAYS.
 	let mut soonest: Option<(String, i64)> = None;
 	for ddl in space["deadlines"].items() {
-		if ddl["doneAt"].truthy() || !is_upcoming(ddl, now_ms) {
+		if !is_upcoming(ddl, now_ms) {
 			continue;
 		}
 		let days_until = days_between(&today, ddl["date"].str_or_empty());

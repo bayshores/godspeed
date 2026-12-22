@@ -498,25 +498,21 @@ fn check_live_services_exam_and_go_over() {
 /// An untimed mock has no ready page: it starts as it opens. With every question written, End mock
 /// is the foot's lit key, shown once, and ends the mock at once, with no dialog.
 fn check_live_untimed_mock_starts_as_it_opens_and_ends_without_asking() {
-	let questions = json!([{ "id": "q1", "title": "Bayes' rule", "statement": "Compute $P(A \\mid B)$.", "kind": "text" }]);
-	let LiveMock { _scratch, mut cx, window, frame, .. } = open_live_mock(json!({ "questions": 1 }), questions);
-	wait_until(&mut cx, window, "Running state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Running)));
+	let mut live = open_live_mock(json!({ "questions": 1 }), one_text_question());
+	let (window, frame) = (live.window, live.frame.clone());
+	wait_until(&mut live.cx, window, "Running state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Running)));
 	let shown = |cx: &mut HeadlessAppContext, id| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
-	assert!(!shown(&mut cx, ctl("mock", "start")), "an untimed mock has no Start key");
-	assert!(!shown(&mut cx, ctl("mock", "end-now")), "End mock is not the foot's key while a question is empty");
-	assert!(shown(&mut cx, ctl("mock", "end")), "the top bar holds End mock while a question is empty");
+	assert!(!shown(&mut live.cx, ctl("mock", "start")), "an untimed mock has no Start key");
+	assert!(!shown(&mut live.cx, ctl("mock", "end-now")), "End mock is not the foot's key while a question is empty");
+	assert!(shown(&mut live.cx, ctl("mock", "end")), "the top bar holds End mock while a question is empty");
 
-	cx.update_window(window, |_, window, cx| {
-		let input = frame.read(cx).mock().read(cx).text_input.clone();
-		input.update(cx, |s, cx| s.set_value("By Bayes' rule.", window, cx));
-	})
-	.unwrap();
-	settle(&mut cx, window);
-	assert!(shown(&mut cx, ctl("mock", "end-now")), "End mock is the lit key once every question has something written");
-	assert!(!shown(&mut cx, ctl("mock", "end")), "the top bar does not repeat the foot's End mock");
-	click_and_settle(&mut cx, window, ctl("mock", "end-now"));
-	wait_until(&mut cx, window, "Grading state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Grading)));
-	assert!(!shown(&mut cx, reg("dialog:mock-end")), "ending with every question written asks nothing");
+	write_words(&mut live);
+	settle(&mut live.cx, window);
+	assert!(shown(&mut live.cx, ctl("mock", "end-now")), "End mock is the lit key once every question has something written");
+	assert!(!shown(&mut live.cx, ctl("mock", "end")), "the top bar does not repeat the foot's End mock");
+	click_and_settle(&mut live.cx, window, ctl("mock", "end-now"));
+	wait_until(&mut live.cx, window, "Grading state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Grading)));
+	assert!(!shown(&mut live.cx, reg("dialog:mock-end")), "ending with every question written asks nothing");
 }
 
 fn one_text_question() -> gs_json::Json {
@@ -536,21 +532,18 @@ fn is_running(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> bool {
 #[test]
 fn quitting_or_closing_the_window_saves_the_words_typed_last() {
 	for close in [false, true] {
-		let LiveMock { _scratch, app, space_id, mock_id, mut cx, window, frame } = open_live_mock(json!({ "questions": 1 }), one_text_question());
-		wait_until(&mut cx, window, "Running state", |cx| is_running(cx, &frame));
-		cx.update_window(window, |_, window, cx| {
-			let input = frame.read(cx).mock().read(cx).text_input.clone();
-			input.update(cx, |s, cx| s.set_value("By Bayes' rule.", window, cx));
-		})
-		.unwrap();
-		assert_eq!(saved_answer(&app, &space_id, &mock_id)["text"].as_str(), None, "the words were saved before the app closed");
+		let mut live = open_live_mock(json!({ "questions": 1 }), one_text_question());
+		let (window, frame) = (live.window, live.frame.clone());
+		wait_until(&mut live.cx, window, "Running state", |cx| is_running(cx, &frame));
+		write_words(&mut live);
+		assert_eq!(saved_answer(&live.app, &live.space_id, &live.mock_id)["text"].as_str(), None, "the words were saved before the app closed");
 		if close {
-			cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx)).unwrap();
-			cx.run_until_parked();
+			live.cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx)).unwrap();
+			live.cx.run_until_parked();
 		} else {
-			cx.update(|cx| cx.shutdown());
+			live.cx.update(|cx| cx.shutdown());
 		}
-		assert_eq!(saved_answer(&app, &space_id, &mock_id)["text"].as_str(), Some("By Bayes' rule."), "the last words were lost (window closed: {close})");
+		assert_eq!(saved_answer(&live.app, &live.space_id, &live.mock_id)["text"].as_str(), Some(WORDS), "the last words were lost (window closed: {close})");
 	}
 }
 

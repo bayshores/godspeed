@@ -9,7 +9,7 @@ use gs_json::json;
 use super::reach::click_in_sight;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_one_window::{OS, PROB, SPAN, one_window_snapshot};
-use super::{frames_asked_at_rest, open_in, settle, step_frame};
+use super::{frames_asked_at_rest, open_in, place, settle, step_frame};
 use crate::frame::Frame;
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
@@ -73,10 +73,6 @@ fn press_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixe
 		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }), cx);
 	})
 	.unwrap();
-}
-
-fn place(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Place {
-	cx.update(|cx| frame.read(cx).place())
 }
 
 /// From Probability (many chats, files in groups, much made) to Operating Systems (two chats, two

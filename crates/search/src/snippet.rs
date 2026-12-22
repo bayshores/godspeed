@@ -27,13 +27,14 @@ pub(crate) fn is_stop_word(word: &str) -> bool {
 }
 
 fn is_token_char(ch: char) -> bool {
-	// Keep math and code symbols attached (C++, b^d, n+1) while splitting LaTeX `$` and markdown `` ` `` delimiters.
-	ch.is_alphanumeric() || matches!(ch, '+' | '=' | '^' | '~' | '<' | '>' | '|' | '±' | '×' | '÷' | '≤' | '≥' | '≠' | '≈' | '∑' | '∫' | '√' | '∞')
+	// Keep math and code symbols attached (C++, n+1), but not the marks `keyword::without_marks` takes out.
+	ch.is_alphanumeric() || matches!(ch, '+' | '±' | '×' | '÷' | '≤' | '≥' | '≠' | '≈' | '∑' | '∫' | '√' | '∞')
 }
 
 /// Whole words in `text` as `(start_char, end_char, lowercased_word)`, keeping math and code
-/// symbols (`+`, `^`, `=`) attached like `keyword::tokenize`. Character indices refer to `text`
-/// itself, so Unicode case expansion (such as `İ`) never shifts slice positions.
+/// symbols (`+`, `≤`) attached like the keyword index, whose counts are looked up by these words.
+/// Character indices refer to `text` itself, so Unicode case expansion (such as `İ`) never shifts
+/// slice positions.
 fn word_spans(text: &str) -> Vec<(usize, usize, String)> {
 	let mut out = Vec::new();
 	let mut start: Option<(usize, usize)> = None;
@@ -244,7 +245,7 @@ mod tests {
 		let stop_snip = plain(&stop_passage, "what is on the");
 		assert!(stop_snip.contains("What is on the board"), "{stop_snip}");
 
-		// Math and code symbol tokens stay whole words in snippets.
+		// Words with math and code symbols anchor the snippet.
 		let sym_passage = format!(
 			"Intro to C and loops. {} In C++ templates, we bound b^d using (n+1) steps. {}",
 			"background ".repeat(65),

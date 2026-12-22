@@ -8,7 +8,7 @@ use gs_base::clock;
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
 use super::screens_one_window::{PROB, one_window_snapshot};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, open_in, overlay_breaches, settle, show_sidebar, sidebar_shown, tab_order, window_breaches};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, max_channel_diff, open_in, overlay_breaches, sample_pixel, settle, show_sidebar, sidebar_shown, tab_order, window_breaches};
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
@@ -59,9 +59,9 @@ fn save_and_cancel_are_one_kind(cx: &mut HeadlessAppContext, window: AnyWindowHa
 	super::hover_contrast::hover_at(cx, window, field.center());
 	let picture = headless::picture(cx, window, &format!("file-rename-keys-{width}"));
 	// Between the sign and the rim, where only the key's own glass shows.
-	let glass = |key: gpui_kit::Bounds<gpui_kit::Pixels>| *picture.image.get_pixel((f32::from(key.center().x) * picture.scale) as u32, (f32::from(key.top() + px(6.)) * picture.scale) as u32);
+	let glass = |key: gpui_kit::Bounds<gpui_kit::Pixels>| sample_pixel(&picture, key.center().x, key.top() + px(6.));
 	let (save, cancel) = (glass(save), glass(cancel));
-	assert!(save.0.iter().zip(cancel.0).all(|(one, other)| one.abs_diff(other) <= 6), "Save has no tile like Cancel's at {width}: {save:?} beside {cancel:?}");
+	assert!(max_channel_diff(save, cancel) <= 6, "Save has no tile like Cancel's at {width}: {save:?} beside {cancel:?}");
 }
 
 #[test]

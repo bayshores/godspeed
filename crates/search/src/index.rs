@@ -18,7 +18,7 @@ use parking_lot::Mutex;
 
 use crate::embed::{DIMS, Embedder};
 use crate::fusion::{KEYWORD_WEIGHT, VECTOR_WEIGHT, fuse_rankings, vector_ranking};
-use crate::keyword::{KeywordIndex, keyword_index, keyword_ranking};
+use crate::keyword::{KeywordIndex, keyword_index, keyword_ranking, without_marks};
 use crate::table::{self, Table};
 
 /// The model's instruction for queries (documents get none).
@@ -573,7 +573,7 @@ pub(crate) fn keywords_of(table: &Table, docs: impl FnOnce() -> Vec<(String, Str
 	table
 		.keywords
 		.get_or_init(|| {
-			let docs = docs();
+			let docs: Vec<(String, String)> = docs().into_iter().map(|(id, text)| (id, without_marks(&text))).collect();
 			keyword_index(docs.iter().map(|(id, text)| (id.as_str(), text.as_str()))).map(Arc::new)
 		})
 		.clone()
