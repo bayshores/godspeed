@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use gs_base::re::Re;
 use gs_base::{num, text};
 use gs_core::contracts::space::{extension_of, is_transcript_file};
-use gs_core::spaces::caption_lines::{CaptionLine, caption_lines};
+use gs_core::spaces::caption_lines::{CaptionLine, caption_lines, cue_seconds};
 use gs_json::js_number as finite_number;
 use gs_json::lone::{from_utf16, to_utf16};
 
@@ -55,7 +55,7 @@ fn chunk_headed(text: &str, head: &Re, label: &str, unit: &str) -> ChunkedFile {
 	let mut chunks = Vec::new();
 	let mut count = 0f64;
 	for pair in parts[1..].chunks(2) {
-		let n = js_number_of(pair[0].as_deref().unwrap_or(""));
+		let n = pair[0].as_deref().and_then(|n| n.parse().ok()).unwrap_or(0.0);
 		count = count.max(n);
 		for piece in split_long(text::trim(pair[1].as_deref().unwrap_or("")), MAX_PASSAGE_CHARS) {
 			chunks.push(PassageChunk { range: format!("{label} {}", js_number(n)), from: n, to: n, text: piece });
@@ -118,13 +118,6 @@ fn hard_wrap(line: &str, max: usize) -> Vec<String> {
 	out
 }
 
-/// `Number(s)` for the digit, dot and comma strings captions and places hold: "" is 0, anything
-/// that is not a decimal is NaN.
-fn js_number_of(s: &str) -> f64 {
-	let s = text::trim(s);
-	if s.is_empty() { 0.0 } else { s.parse().unwrap_or(f64::NAN) }
-}
-
 /// `String(n)`: odd caption stamps make NaN and Infinity, which land in ranges as words.
 fn js_number(n: f64) -> String {
 	match n {
@@ -133,11 +126,6 @@ fn js_number(n: f64) -> String {
 		f64::NEG_INFINITY => "-Infinity".to_owned(),
 		_ => finite_number(n),
 	}
-}
-
-/// "00:01:02,500" / "01:02.500" to seconds.
-fn cue_seconds(stamp: &str) -> f64 {
-	text::trim(stamp).replacen(',', ".", 1).split(':').map(js_number_of).fold(0.0, |total, n| total * 60.0 + n)
 }
 
 struct Cue {
@@ -152,16 +140,10 @@ fn unix_lines(text: &str) -> String {
 }
 
 fn parse_cues(raw: &str) -> Vec<Cue> {
-	static TIMING: LazyLock<Re> = LazyLock::new(|| Re::new(r"^\s*([\d:.,]+)\s*-->\s*([\d:.,]+)", ""));
 	let mut cues: Vec<Cue> = Vec::new();
 	for line in caption_lines(raw) {
 		match line {
-			CaptionLine::Timing(line) => {
-				if let Some(timing) = TIMING.captures(&line) {
-					let stamp = |i| timing.get(i).unwrap_or_default();
-					cues.push(Cue { start: cue_seconds(&stamp(1)), end: cue_seconds(&stamp(2)), text: String::new() });
-				}
-			}
+			CaptionLine::Timing { start, end } => cues.push(Cue { start, end, text: String::new() }),
 			CaptionLine::Spoken(words) => {
 				if let Some(cue) = cues.last_mut() {
 					if !cue.text.is_empty() {
@@ -190,7 +172,6 @@ fn clock(seconds: f64) -> String {
 fn chunk_captions(raw: &str) -> ChunkedFile {
 	let mut chunks = Vec::new();
 	let mut window: Vec<Cue> = Vec::new();
-	let mut last = String::new();
 	let close = |window: &mut Vec<Cue>, chunks: &mut Vec<PassageChunk>| {
 		let (Some(first), Some(end)) = (window.first(), window.last()) else { return };
 		let (from, to) = (first.start, end.end);
@@ -199,11 +180,6 @@ fn chunk_captions(raw: &str) -> ChunkedFile {
 		window.clear();
 	};
 	for cue in parse_cues(raw) {
-		// Rolling captions repeat the previous line: keep it once.
-		if cue.text == last {
-			continue;
-		}
-		last.clone_from(&cue.text);
 		if let Some(first) = window.first()
 			&& (cue.end - first.start > CAPTION_WINDOW_MAX_S || window_chars(&window) + text::len16(&cue.text) > MAX_PASSAGE_CHARS)
 		{
@@ -273,12 +249,9 @@ pub fn range_span(range: &str) -> Option<(f64, f64)> {
 	const UNTIL: &str = r"\s*(?:[-–—]|to\b)\s*(?:[a-z]+\.?\s*)?";
 	static TIME: LazyLock<Re> = LazyLock::new(|| Re::new(&format!(r"(\d+(?::\d{{1,2}}){{1,2}})(?:{UNTIL}(\d+(?::\d{{1,2}}){{1,2}}))?"), "i"));
 	static NUMBER: LazyLock<Re> = LazyLock::new(|| Re::new(&format!(r"(\d+)(?:{UNTIL}(\d+))?"), "i"));
-	let (found, read): (_, fn(&str) -> f64) = match TIME.captures(range) {
-		Some(time) => (time, cue_seconds),
-		None => (NUMBER.captures(range)?, js_number_of),
-	};
-	let from = read(&found.get(1).unwrap_or_default());
-	let to = found.get(2).map(|end| read(&end)).filter(|&to| to >= from).unwrap_or(from);
+	let found = TIME.captures(range).or_else(|| NUMBER.captures(range))?;
+	let from = cue_seconds(&found.get(1).unwrap_or_default());
+	let to = found.get(2).map(|end| cue_seconds(&end)).filter(|&to| to >= from).unwrap_or(from);
 	Some((from, to))
 }
 
@@ -343,6 +316,13 @@ mod tests {
 	}
 
 	#[test]
+	fn words_of_rolling_captions_stand_once_in_their_passage() {
+		let vtt = "WEBVTT\n\n00:00.000 --> 00:02.000\n \nso today\n\n00:02.000 --> 00:04.000\nso today\nwe are\n\n00:04.000 --> 00:04.010\nwe are\n \n\n00:04.010 --> 00:06.000\nwe are\ngoing to\n";
+		let f = chunk_file("talk.vtt", vtt);
+		assert_eq!(f.chunks, vec![PassageChunk { range: "0:00–0:06".into(), from: 0.0, to: 6.0, text: "so today we are going to".into() }]);
+	}
+
+	#[test]
 	fn places_read_like_the_agent_writes_them() {
 		for (range, span) in [
 			("p. 12", (12.0, 12.0)),
@@ -361,7 +341,5 @@ mod tests {
 			assert_eq!(range_span(range), Some(span), "{range}");
 		}
 		assert_eq!(range_span("start"), None);
-		assert_eq!(cue_seconds("00:01:02,500"), 62.5);
-		assert!(cue_seconds("1,2,3").is_nan());
 	}
 }

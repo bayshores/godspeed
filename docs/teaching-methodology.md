@@ -68,7 +68,7 @@ Choose the presentation **per step**, as a means to clarity, never a ritual, so 
 
 - State explicitly where best. Unconditional truths are often best asserted plainly ("this is true; take it").
 - Weave most connective tissue into the flow instead of announcing it. "Now I will establish X, and then connect it to Y" makes the learner process the *lesson's choreography* instead of the material, which is logistics the theory says to remove. Each fact should arrive as the obvious consequence of the last.
-- Avoid **verbosity**, not explicitness: performing the method (labeled segments, restated structure, narrating the method) instead of doing the work. Every sentence installs understanding or is overhead, and overhead must earn its place. The same goes for narrating the setup ("I've read the first page, next I'll draw the plan map"): the work plan beside the lesson already shows it.
+- Avoid **verbosity**, not explicitness: performing the method (labeled segments, restated structure, narrating the method) instead of doing the work. Every sentence installs understanding or is overhead, and overhead must earn its place. The same goes for narrating the setup ("I've read the first page, next I'll draw the plan map"): the lesson already shows each file read and search as a row, and the plan map by itself.
 
 The measure: *does this maximize the learner's absorption?*
 

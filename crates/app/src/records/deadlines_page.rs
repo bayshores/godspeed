@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_base::clock;
-use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::space::due_at;
 use gs_core::mocks::mock::MockState;
 use gs_core::spaces::deadline_requests::RequestKind;
@@ -18,6 +17,7 @@ use gs_services::graph::progress::progress_for;
 use gs_services::mocks::mocks::{create_mock, delete_mock, list_mocks};
 use gs_services::spaces::deadline_requests::{deadline_request_view, request_deadline};
 use gs_services::spaces::{SpaceFailure, deadline_about, deadline_with_space, remove_space_deadline, update_space_deadline};
+use gs_services::turns::homework::has_homework_lesson;
 
 use super::JsonExt as _;
 use super::files::{FileCoverage, SpaceFile, parse_progress_files, parse_space_file};
@@ -333,7 +333,7 @@ pub(crate) fn lost_with_deadline(app: &Arc<gs_services::App>, space_id: &str, de
 	LostWithDeadline {
 		mocks,
 		mocks_failed,
-		homework_lesson: app.stores.chats.list_space_chats(space_id).iter().any(|chat| ChatKind::of(chat) == ChatKind::Homework && chat["deadlineId"].as_str() == Some(deadline_id)),
+		homework_lesson: has_homework_lesson(app, space_id, deadline_id),
 	}
 }
 

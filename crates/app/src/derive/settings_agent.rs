@@ -487,7 +487,7 @@ pub(crate) fn agent_health_summary(view: &AgentHealthView, update: Option<&Agent
 
 /// Each text the full instructions can list and its name there, in their order. The services say
 /// which ones are listed: the ones a new chat or lesson reads, and any the learner has changed.
-const INSTRUCTION_PARTS: [(&str, &str); 29] = [
+const INSTRUCTION_PARTS: [(&str, &str); 28] = [
 	("shared/10-voice.md", "Voice"),
 	("shared/11-learner-first.md", "Your question first"),
 	("system-prompt.md", "The goal"),
@@ -498,7 +498,6 @@ const INSTRUCTION_PARTS: [(&str, &str); 29] = [
 	("teacher/20-teaching.md", "Step by step"),
 	("teacher/28-predictions.md", "Predict, then check"),
 	("shared/16-mental-model.md", "Thinking out loud"),
-	("shared/35-work-plan.md", "Work plan"),
 	("teacher/30-question-principles.md", "Good check questions"),
 	("shared/20-question-tools.md", "Question tools"),
 	("shared/25-confidence.md", "Confidence"),

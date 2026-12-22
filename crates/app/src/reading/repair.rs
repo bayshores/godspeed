@@ -2,7 +2,11 @@
 //! tool-content recovery (`repair_math_for_display`).
 //! Source records are never rewritten.
 
-use super::spans::{ContentSpan, code_ranges, escaped, map_math_content, parse_fence_close, parse_fence_open, read_content_spans};
+use super::spans::{
+	ContentSpan, block_lead, code_ranges, escaped, is_list_marker, map_math_content, parse_fence_close, parse_fence_open,
+	read_content_spans,
+};
+use super::table_bars::{keep_in_cell, overfull_rows};
 use super::tex_scan::{
 	TexKind, can_parse_tex, known_tex_command, numeric_percent_escape, outside_tex_comments, recover_document_layout,
 	tex_ranges,
@@ -20,6 +24,23 @@ fn indented(text: &str, i: usize) -> bool {
 
 fn block_position(text: &str, i: usize) -> bool {
 	line_prefix(text, i).bytes().all(|b| b == b' ' || b == b'\t')
+}
+
+/// How many quote marks stand before `i` on its line, or None when words stand there too.
+fn quotes_before(text: &str, i: usize) -> Option<usize> {
+	let mut rest = line_prefix(text, i);
+	let mut quotes = 0;
+	loop {
+		let mut inner = &rest[block_lead(rest)..];
+		if let Some(quoted) = inner.strip_prefix('>') {
+			quotes += 1;
+			inner = quoted;
+		}
+		if inner.len() == rest.len() {
+			return rest.is_empty().then_some(quotes);
+		}
+		rest = inner;
+	}
 }
 
 /// Replaces literal `\$` inside single-dollar math with `\text{\textdollar}` so the Markdown
@@ -60,43 +81,49 @@ fn space_tags(body: &str) -> String {
 	out
 }
 
-/// How many bytes of `line` stand before its content: the indent, and a list marker if it has one.
-fn block_lead(line: &str) -> usize {
-	let mut content = line.trim_start_matches([' ', '\t']);
-	if is_list_marker(content) {
-		content = content.trim_start_matches(|c: char| c != ' ' && c != '\t').trim_start_matches([' ', '\t']);
-	}
-	line.len() - content.len()
-}
-
 /// The number of dollars on a line that holds only a display block's dollars.
 fn lone_dollars(line: &str) -> Option<usize> {
 	let run = line.trim();
 	(run.len() >= 2 && run.bytes().all(|b| b == b'$')).then_some(run.len())
 }
 
-/// The last row of a glued display block, without the `$$` that closes it.
-fn closing_row(line: &str) -> Option<&str> {
-	line.trim_end().strip_suffix("$$").filter(|row| !row.contains("$$"))
+/// The last row of a glued display block, and what follows the `$$` that closes it.
+fn closing_row(line: &str) -> Option<(&str, &str)> {
+	if let Some(row) = line.trim_end().strip_suffix("$$").filter(|row| !row.contains("$$") && !escaped(line, row.len())) {
+		return Some((row, ""));
+	}
+	let (row, after) = line.split_once("$$")?;
+	(!escaped(line, row.len()) && !after.starts_with('$') && !after.contains("$$")).then_some((row, after))
 }
 
 /// How many of the lines `after` belong to the multi-line display block that `first` opens, or 0
 /// when it opens none.
 fn display_rows(first: &str, after: &[&str]) -> usize {
 	let close = if let Some(open) = lone_dollars(first) {
-		after.iter().position(|line| lone_dollars(line).is_some_and(|run| run >= open))
-	} else if first.strip_prefix("$$").is_some_and(|row| !row.starts_with([' ', '\t']) && !row.contains("$$")) {
+		// The rows may be glued to the `$$` that closes them, but a blank line ends such a search.
+		let rows = if open == 2 { after.iter().take_while(|line| !line.trim().is_empty()).count() } else { 0 };
+		let closes = |(at, line): (usize, &&str)| lone_dollars(line).is_some_and(|run| run >= open) || (at < rows && closing_row(line).is_some());
+		after.iter().enumerate().position(closes)
+	} else if let Some(row) = first.strip_prefix("$$").filter(|row| !row.starts_with([' ', '\t']) && !row.contains("$$")) {
 		let end = after.iter().position(|line| line.trim().is_empty() || line.contains("$$"));
-		end.filter(|&at| closing_row(after[at]).is_some())
+		// With a dollar in its first row the parser reads math within a sentence, whose words may go on.
+		end.filter(|&at| closing_row(after[at]).is_some_and(|(_, words)| words.is_empty() || !row.contains('$')))
 	} else {
 		None
 	};
 	close.map_or(0, |at| at + 1)
 }
 
+/// `words` with a backslash before a mark that would start a list, a heading or a quote there.
+fn as_words(words: &str) -> String {
+	let mark = words.starts_with(['#', '>']) || (is_list_marker(words) && !words.starts_with(|c: char| c.is_ascii_digit()));
+	if mark { format!("\\{words}") } else { words.to_owned() }
+}
+
 /// Moves the `$$` of multi-line glued display blocks (`$$\begin{aligned}...\end{aligned}$$`) onto
-/// lines of their own and keeps every row inside the block's list step. One-line `$$...$$`, blocks
-/// already on lines of their own and code stay untouched.
+/// lines of their own and keeps every row inside the block's list step. Punctuation after the block
+/// joins its last row, and words after it get the next line. One-line `$$...$$`, blocks already on
+/// lines of their own and code stay untouched.
 fn unglue_display_blocks(markdown: &str) -> String {
 	if !markdown.contains("$$") {
 		return markdown.to_owned();
@@ -111,19 +138,31 @@ fn unglue_display_blocks(markdown: &str) -> String {
 		let (lead, formula) = lines[i].split_at(block_lead(lines[i]));
 		let last = if in_code(at, at + lines[i].len()) { i } else { i + display_rows(formula, &lines[i + 1..]) };
 		let end = at + lines[i..=last].iter().map(|line| line.len() + 1).sum::<usize>();
-		if last > i && lone_dollars(formula).is_none() && !in_code(at, end) {
+		let on_own_lines = lone_dollars(formula).is_some() && lone_dollars(lines[last]).is_some();
+		let closing = if last > i && !on_own_lines { closing_row(lines[last]) } else { None };
+		if let Some((row, after)) = closing.filter(|(_, after)| !in_code(at, end - 1 - after.len())) {
 			// A row that starts left of its list step would end the step, and the block with it.
 			let indent: String = lead.chars().map(|c| if c == '\t' { c } else { ' ' }).collect();
 			let inside = |row: &str| if row.starts_with(&indent) { row.to_owned() } else { format!("{indent}{row}") };
 			out.push(format!("{lead}$$"));
-			out.push(format!("{indent}{}", &formula[2..]));
+			let first = &formula[2..];
+			if !first.trim().is_empty() {
+				out.push(format!("{indent}{first}"));
+			}
 			for row in &lines[i + 1..last] {
 				out.push(inside(row));
 			}
-			if let Some(row) = closing_row(lines[last]).filter(|row| !row.trim().is_empty()) {
-				out.push(inside(row));
+			let after = after.trim_start();
+			let words = after.trim_start_matches(['.', ',', ';', ':', '!', '?', ')']);
+			let row = format!("{row}{}", &after[..after.len() - words.len()]);
+			if !row.trim().is_empty() {
+				out.push(inside(&row));
 			}
 			out.push(format!("{indent}$$"));
+			let words = words.trim_start();
+			if !words.is_empty() {
+				out.push(format!("{indent}{}", as_words(words)));
+			}
 		} else {
 			out.extend(lines[i..=last].iter().map(|line| (*line).to_owned()));
 		}
@@ -133,19 +172,31 @@ fn unglue_display_blocks(markdown: &str) -> String {
 	out.join("\n")
 }
 
-fn collapse_newlines(body: &str) -> String {
-	let mut out = String::with_capacity(body.len());
-	let mut first = true;
-	for line in body.split('\n') {
-		let trimmed = line.trim();
-		if trimmed.is_empty() {
-			continue;
+/// `body` on one line. A comment would take in all that is joined after it, so it goes. `quotes` is
+/// how many quote marks each line after the first starts with, which are no part of the formula.
+fn collapse_newlines(body: &str, quotes: usize) -> String {
+	if !body.contains('\n') {
+		return body.to_owned();
+	}
+	let mut rows = String::with_capacity(body.len());
+	let mut from = 0;
+	for comment in tex_ranges(body).into_iter().filter(|range| range.kind == TexKind::Comment) {
+		rows.push_str(&body[from..comment.start]);
+		rows.push('\n');
+		from = comment.end;
+	}
+	rows.push_str(&body[from..]);
+	let mut out = String::with_capacity(rows.len());
+	for (ix, line) in rows.split('\n').enumerate() {
+		let mut row = line.trim();
+		let marks = if ix == 0 { 0 } else { quotes };
+		for _ in 0..marks {
+			row = row.strip_prefix('>').map_or(row, str::trim_start);
 		}
-		if !first {
+		if !row.is_empty() && !out.is_empty() {
 			out.push(' ');
 		}
-		out.push_str(trimmed);
-		first = false;
+		out.push_str(row);
 	}
 	out
 }
@@ -167,12 +218,19 @@ fn escape_prices(raw: &str, rest: &str) -> String {
 }
 
 /// Converts legacy `\(...\)` and `\[...\]` into dollar math, unglues multi-line `$$...$$` display
-/// blocks, protects `\$` in single-dollar math, keeps prices as words and spaces `<` before
-/// tag-like characters. Never touches code spans or fenced code blocks.
+/// blocks, protects `\$` in single-dollar math, keeps prices as words, spaces `<` before tag-like
+/// characters and keeps a formula with a bar in one table cell. Never touches code spans or fenced
+/// code blocks.
 pub(crate) fn transform_math_delimiters(source: &str) -> String {
 	let markdown = unglue_display_blocks(source);
 	let mut out = String::with_capacity(markdown.len());
 	let mut offset = 0;
+	let rows = overfull_rows(&markdown);
+	let in_cell = |tex: String, at: usize| {
+		let row = rows.get(rows.partition_point(|row| row.end <= at)).filter(|row| row.start <= at);
+		// The parser finds no code in a row it cuts at the bars, so code is told by its open mark.
+		if row.is_some_and(|row| markdown[row.start..at].matches('`').count().is_multiple_of(2)) { keep_in_cell(&tex) } else { tex }
+	};
 	for span in read_content_spans(&markdown) {
 		match span {
 			ContentSpan::Prose(raw) => {
@@ -189,31 +247,37 @@ pub(crate) fn transform_math_delimiters(source: &str) -> String {
 				match open.as_str() {
 					"$" => {
 						out.push('$');
-						out.push_str(&replace_escaped_dollars(&space_tags(&body)));
+						let formula = replace_escaped_dollars(&space_tags(&body));
+						// Two lone dollars in neighboring cells have a space at the edge between them.
+						out.push_str(&if body.trim() == body { in_cell(formula, start) } else { formula });
 						out.push_str(&close);
 					}
 					"$$" => {
 						out.push_str(&open);
-						out.push_str(&space_tags(&body));
+						out.push_str(&in_cell(space_tags(&body), start));
 						out.push_str(&close);
 					}
 					"\\(" => {
 						let trimmed = body.trim();
-						if trimmed.is_empty() {
+						// At the start of a line, `$$` with a line break before its close opens a block.
+						let quotes = if trimmed.contains('\n') { quotes_before(&markdown, start) } else { None };
+						let formula = quotes.map_or_else(|| trimmed.to_owned(), |quotes| collapse_newlines(trimmed, quotes));
+						if formula.is_empty() {
 							out.push_str(&raw);
 						} else {
 							out.push_str("$$");
-							out.push_str(&space_tags(trimmed));
+							out.push_str(&in_cell(space_tags(&formula), start));
 							out.push_str("$$");
 						}
 					}
 					"\\[" => {
-						let trimmed = body.trim();
-						if trimmed.is_empty() {
+						let in_line = indented(&markdown, start);
+						let formula = if in_line { collapse_newlines(body.trim(), 0) } else { body.trim().to_owned() };
+						if formula.is_empty() {
 							out.push_str(&raw);
-						} else if indented(&markdown, start) {
+						} else if in_line {
 							out.push_str("$$");
-							out.push_str(&space_tags(&collapse_newlines(trimmed)));
+							out.push_str(&space_tags(&formula));
 							out.push_str("$$");
 						} else {
 							let before = if block_position(&markdown, start) { "" } else { "\n\n" };
@@ -221,7 +285,7 @@ pub(crate) fn transform_math_delimiters(source: &str) -> String {
 							let after = if end == markdown.len() || markdown.as_bytes()[end] == b'\n' { "" } else { "\n\n" };
 							out.push_str(before);
 							out.push_str("$$\n");
-							out.push_str(&space_tags(trimmed));
+							out.push_str(&space_tags(&formula));
 							out.push_str("\n$$");
 							out.push_str(after);
 						}
@@ -371,15 +435,6 @@ fn recover_command_runs(inner: &str, display: bool) -> String {
 
 fn heal_overescaped_commands(text: &str) -> String {
 	if text.contains("\\\\") { map_math_content(text, recover_command_runs) } else { text.to_owned() }
-}
-
-fn is_list_marker(line: &str) -> bool {
-	let bytes = line.as_bytes();
-	if matches!(bytes.first(), Some(b'-' | b'*' | b'+')) && matches!(bytes.get(1), Some(b' ' | b'\t')) {
-		return true;
-	}
-	let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-	digits > 0 && digits <= 9 && matches!(bytes.get(digits), Some(b'.' | b')')) && matches!(bytes.get(digits + 1), Some(b' ' | b'\t'))
 }
 
 fn split_important_callout(line: &str) -> Option<(&str, &str)> {
@@ -595,6 +650,55 @@ mod tests {
 	}
 
 	#[test]
+	fn words_after_a_glued_formula_stay_words() {
+		let glued = "$$\\begin{aligned}\na &= b\n\\end{aligned}$$";
+		let formula = r"\begin{aligned} a &= b \end{aligned}";
+		for (after, mark, words) in [
+			(".", ".", None),
+			(", where b is `3`", ",", Some("where b is ")),
+			(" where $5 is the price", "", Some("where $5 is the price")),
+			(" - which is b", "", Some("- which is b")),
+		] {
+			let mut drawn = vec![format!("{formula}{mark}")];
+			drawn.extend(words.map(str::to_owned));
+			drawn.push("Done".to_owned());
+			assert_eq!(drawn_blocks(&format!("{glued}{after}\n\nDone")), drawn, "{after}");
+		}
+		assert_eq!(drawn_blocks("$$a\n= b\n$$.\n\nDone"), ["a = b .", "Done"]);
+		assert_eq!(drawn_blocks("$$\na = b\n$$.\n\nDone"), ["a = b .", "Done"]);
+		assert_eq!(drawn_blocks("$$\na = b$$\n\nDone"), ["a = b", "Done"]);
+		assert_eq!(drawn_blocks("$$\na\n= b$$ where b is 3\n\nDone"), ["a = b", "where b is 3", "Done"]);
+		let opened_in_a_step = "1. Expand:\n\n   $$\n   a = b\n   $$, so a is b\n\n2. Next step";
+		assert_eq!(drawn_blocks(opened_in_a_step), ["list", "step", "Expand:", "a = b ,", "so a is b", "step", "Next step"]);
+		let in_a_step = "1. Expand:\n\n   $$\\begin{aligned}\n   a &= b\n   \\end{aligned}$$, so a is b\n\n2. Next step";
+		let with_comma = format!("{formula},");
+		assert_eq!(drawn_blocks(in_a_step), ["list", "step", "Expand:", with_comma.as_str(), "so a is b", "step", "Next step"]);
+	}
+
+	#[test]
+	fn a_formula_over_two_lines_that_starts_a_line_stays_in_its_sentence() {
+		for (source, expected) in [
+			("\\(a +\nb\\) then words", "$$a + b$$ then words"),
+			("1. \\(a +\n   b\\) then words", "1. $$a + b$$ then words"),
+			("> \\(a +\n> b\\) then words", "> $$a + b$$ then words"),
+			("> \\(a\n> > b\\) then words", "> $$a > b$$ then words"),
+			("> > \\(a +\n> > b\\) then words", "> > $$a + b$$ then words"),
+			("\\(a + % first\nb\\) then words", "$$a + b$$ then words"),
+			("  \\[a + % first\nb\\]", "  $$a + b$$"),
+			("\\(5\\% +\nb\\) then words", "$$5\\% + b$$ then words"),
+			("\\(a +  b\\) then words", "$$a +  b$$ then words"),
+			("See \\(a +\nb\\) then words", "See $$a +\nb$$ then words"),
+			("> See \\(a +\n> b\\) then words", "> See $$a +\n> b$$ then words"),
+			("\\(a +\nb", "\\(a +\nb"),
+		] {
+			assert_eq!(transform_math_delimiters(source), expected, "{source}");
+		}
+		let root = parse_mdast(&transform_math_delimiters("\\(a +\nb\\) then words"), &markdown_math_options()).expect("the text parses");
+		let Some([Node::Paragraph(paragraph)]) = root.children().map(Vec::as_slice) else { panic!("one paragraph, not {root:?}") };
+		assert!(matches!(paragraph.children.as_slice(), [Node::InlineMath(_), Node::Text(words)] if words.value == " then words"));
+	}
+
+	#[test]
 	fn a_reply_without_a_glued_formula_comes_out_as_it_went_in() {
 		for unchanged in [
 			"$$\na\n\nb\n$$\n\nSo\n\n$$\nc\n$$",
@@ -608,6 +712,13 @@ mod tests {
 			"Code:\n\n    $$a\n    b$$\n\nDone",
 			"`$$` and `echo $$`\n$$x$$",
 			"$$x stays open\n```sh\necho $$\n```",
+			"$$\\text{for $x$}\n= b$$ is short.",
+			"$$a\n= b$",
+			"$$a\n= \\$$ b",
+			"$$a\n= 5\\$$",
+			"$$\na\n= 5\\$$\n$$",
+			"$$\na\n\nb$$ c\n$$",
+			"$$$\na$$ b\n$$$",
 		] {
 			assert_eq!(transform_math_delimiters(unchanged), unchanged);
 		}

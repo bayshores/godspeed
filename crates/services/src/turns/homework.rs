@@ -27,6 +27,12 @@ pub(super) fn file_of<'a>(space: &'a Json, deadline: &Json) -> Option<&'a Json> 
 	space["files"].as_arr()?.iter().find(|f| f["id"].as_str() == Some(file_id))
 }
 
+/// Whether a homework lesson of the space works on the deadline's problems. It stays when the
+/// deadline goes, and can then open none of them.
+pub fn has_homework_lesson(app: &App, space_id: &str, deadline_id: &str) -> bool {
+	app.stores.chats.list_space_chats(space_id).iter().any(|chat| ChatKind::of(chat) == ChatKind::Homework && chat["deadlineId"].as_str() == Some(deadline_id))
+}
+
 /// The clock a homework lesson's turns end with on the day its deadline is due
 /// (`due_today_line`); None for any other lesson.
 pub(crate) fn due_today_line_for(app: &App, lesson: &Json) -> Option<String> {

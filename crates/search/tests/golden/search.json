@@ -308,7 +308,7 @@
 						"range": "3:47–4:49",
 						"from": 227.459,
 						"to": 289.872,
-						"text": "i'm not sure which button this is what happens if the destination is too small always check that it did not return null think about which mask you need before you write any code it will be a lot of f's in hex okay so always know how big your buffer is okay, back to the example"
+						"text": "i'm not sure which button this is what happens if the destination is too small always check that it did not return null always check that it did not return null think about which mask you need before you write any code it will be a lot of f's in hex okay so always know how big your buffer is okay, back to the example"
 					},
 					{
 						"range": "4:50–6:03",
@@ -368,7 +368,7 @@
 						"range": "14:43–15:45",
 						"from": 883.577,
 						"to": 945.483,
-						"text": "okay that's all I have for today, see you on Wednesday it will be a lot of f's in hex come to office hours if you get stuck local variables live on the stack and they go away when the function returns strcpy does the same walk but copies each byte as it goes run it again with a different input Is this here?"
+						"text": "okay that's all I have for today, see you on Wednesday it will be a lot of f's in hex come to office hours if you get stuck local variables live on the stack and they go away when the function returns local variables live on the stack and they go away when the function returns strcpy does the same walk but copies each byte as it goes run it again with a different input Is this here?"
 					},
 					{
 						"range": "15:46–16:46",
@@ -422,7 +422,7 @@
 						"range": "24:55–26:00",
 						"from": 1495.991,
 						"to": 1560.924,
-						"text": "so always know how big your buffer is yes, in the back come to office hours if you get stuck strcpy does the same walk but copies each byte as it goes so always know how big your buffer is let's go through the homework quickly see, it prints the number of bytes strcpy does the same walk but copies each byte as it goes"
+						"text": "so always know how big your buffer is yes, in the back come to office hours if you get stuck come to office hours if you get stuck strcpy does the same walk but copies each byte as it goes so always know how big your buffer is let's go through the homework quickly see, it prints the number of bytes strcpy does the same walk but copies each byte as it goes"
 					},
 					{
 						"range": "26:01–27:02",
@@ -494,7 +494,7 @@
 						"range": "38:16–39:18",
 						"from": 2296.807,
 						"to": 2358.793,
-						"text": "right, you write past the end and bad things happen so today we're going to talk about pointers that is pointer arithmetic and it is how you walk through an array let's go through the homework quickly that is pointer arithmetic and it is how you walk through an array so always know how big your buffer is so today we're going to talk about pointers welcome back, let's talk about git for a minute remember the bit operators from last time"
+						"text": "right, you write past the end and bad things happen right, you write past the end and bad things happen so today we're going to talk about pointers that is pointer arithmetic and it is how you walk through an array let's go through the homework quickly that is pointer arithmetic and it is how you walk through an array so always know how big your buffer is so today we're going to talk about pointers welcome back, let's talk about git for a minute remember the bit operators from last time"
 					},
 					{
 						"range": "39:19–40:23",
@@ -536,7 +536,7 @@
 						"range": "46:00–47:05",
 						"from": 2760.211,
 						"to": 2825.203,
-						"text": "shifting right by one divides by two for unsigned numbers now let's talk about memory Is this here? yes, in the back you do that with malloc and you give it back with free the string is stored as bytes and the last byte is zero i'm not sure which button this is and the star operator goes the other way, it follows the address if you get a merge conflict don't panic"
+						"text": "shifting right by one divides by two for unsigned numbers now let's talk about memory Is this here? yes, in the back you do that with malloc and you give it back with free you do that with malloc and you give it back with free the string is stored as bytes and the last byte is zero i'm not sure which button this is and the star operator goes the other way, it follows the address if you get a merge conflict don't panic"
 					},
 					{
 						"range": "47:06–48:10",
@@ -578,7 +578,7 @@
 						"range": "54:07–55:12",
 						"from": 3247.264,
 						"to": 3312.994,
-						"text": "so today we're going to talk about pointers remember the bit operators from last time shifting right by one divides by two for unsigned numbers always check that it did not return null malloc takes a number of bytes and returns a pointer what happens if the destination is too small shifting left by one is the same as multiplying by two good question, the compiler will not stop you okay does anyone have a question about that"
+						"text": "so today we're going to talk about pointers remember the bit operators from last time shifting right by one divides by two for unsigned numbers shifting right by one divides by two for unsigned numbers always check that it did not return null malloc takes a number of bytes and returns a pointer what happens if the destination is too small shifting left by one is the same as multiplying by two good question, the compiler will not stop you okay does anyone have a question about that"
 					},
 					{
 						"range": "55:14–56:24",
@@ -590,7 +590,7 @@
 						"range": "56:25–57:26",
 						"from": 3385.304,
 						"to": 3446.219,
-						"text": "shifting left by one is the same as multiplying by two the second one is the same idea but you shift first come to office hours if you get stuck you commit often and you push when something works sorry, give me a second to fix the slides shifting right by one divides by two for unsigned numbers let's try it, I will type it live and we will see what happens"
+						"text": "shifting left by one is the same as multiplying by two the second one is the same idea but you shift first come to office hours if you get stuck you commit often and you push when something works sorry, give me a second to fix the slides shifting right by one divides by two for unsigned numbers shifting right by one divides by two for unsigned numbers let's try it, I will type it live and we will see what happens"
 					},
 					{
 						"range": "57:31–58:36",
@@ -614,7 +614,7 @@
 						"range": "1:00:49–1:01:53",
 						"from": 3649.031,
 						"to": 3713.873,
-						"text": "think about which mask you need before you write any code sorry, give me a second to fix the slides right you commit often and you push when something works right, you write past the end and bad things happen come to office hours if you get stuck yeah the second one is the same idea but you shift first that is pointer arithmetic and it is how you walk through an array"
+						"text": "think about which mask you need before you write any code sorry, give me a second to fix the slides right you commit often and you push when something works right, you write past the end and bad things happen come to office hours if you get stuck come to office hours if you get stuck yeah the second one is the same idea but you shift first that is pointer arithmetic and it is how you walk through an array"
 					},
 					{
 						"range": "1:01:55–1:02:59",
@@ -659,124 +659,124 @@
 						"text": "see, it prints the number of bytes for signed numbers it depends on the machine, so avoid it that is a buffer overflow, and it is the source of a lot of real bugs let's look at an example with a string shifting left by one is the same as multiplying by two if you get a merge conflict don't panic that is a buffer overflow, and it is the source of a lot of real bugs shifting right by one divides by two for unsigned numbers"
 					},
 					{
-						"range": "1:09:56–1:11:05",
-						"from": 4196.131,
-						"to": 4265.107,
-						"text": "let's try it, I will type it live and we will see what happens okay does anyone have a question about that let's go through the homework quickly that is a buffer overflow, and it is the source of a lot of real bugs there is the stack and there is the heap let me write that on the board if you forget to free it, that is a memory leak so today we're going to talk about pointers the string is stored as bytes and the last byte is zero"
+						"range": "1:09:48–1:10:48",
+						"from": 4188.822,
+						"to": 4248.94,
+						"text": "shifting right by one divides by two for unsigned numbers let's try it, I will type it live and we will see what happens okay does anyone have a question about that let's go through the homework quickly that is a buffer overflow, and it is the source of a lot of real bugs there is the stack and there is the heap let me write that on the board if you forget to free it, that is a memory leak"
 					},
 					{
-						"range": "1:11:05–1:12:06",
-						"from": 4265.779,
-						"to": 4326.055,
-						"text": "the first problem asks you to pull out the low half of a number if you free it twice, that is a different bug and it is worse always check that it did not return null sorry, give me a second to fix the slides you have until Friday for the quiz and next Monday for the project Oh, did that work? let's look at an example with a string run it again with a different input good question, the compiler will not stop you okay, back to the example"
+						"range": "1:10:50–1:11:54",
+						"from": 4250.502,
+						"to": 4314.441,
+						"text": "so today we're going to talk about pointers the string is stored as bytes and the last byte is zero the first problem asks you to pull out the low half of a number if you free it twice, that is a different bug and it is worse always check that it did not return null sorry, give me a second to fix the slides you have until Friday for the quiz and next Monday for the project Oh, did that work? let's look at an example with a string run it again with a different input"
 					},
 					{
-						"range": "1:12:07–1:13:19",
-						"from": 4327.395,
-						"to": 4399.163,
-						"text": "malloc takes a number of bytes and returns a pointer remember the bit operators from last time shifting right by one divides by two for unsigned numbers what happens if the destination is too small and with a mask keeps the bits you want let's take a short break and come back in five minutes shifting right by one divides by two for unsigned numbers and with a mask keeps the bits you want welcome back, let's talk about git for a minute let's try it, I will type it live and we will see what happens"
+						"range": "1:11:55–1:12:58",
+						"from": 4315.605,
+						"to": 4378.753,
+						"text": "good question, the compiler will not stop you okay, back to the example malloc takes a number of bytes and returns a pointer remember the bit operators from last time shifting right by one divides by two for unsigned numbers what happens if the destination is too small and with a mask keeps the bits you want let's take a short break and come back in five minutes shifting right by one divides by two for unsigned numbers and with a mask keeps the bits you want"
 					},
 					{
-						"range": "1:13:19–1:14:21",
-						"from": 4399.887,
-						"to": 4461.726,
-						"text": "open the file, pick the lines you want, remove the markers and commit see, it prints the number of bytes or sets bits and xor flips them if you free it twice, that is a different bug and it is worse if you add one to a pointer it moves by the size of the thing it points to that's all I have for today, see you on Wednesday let me write that on the board you have until Friday for the quiz and next Monday for the project"
+						"range": "1:12:59–1:14:03",
+						"from": 4379.698,
+						"to": 4443.438,
+						"text": "welcome back, let's talk about git for a minute let's try it, I will type it live and we will see what happens open the file, pick the lines you want, remove the markers and commit see, it prints the number of bytes or sets bits and xor flips them if you free it twice, that is a different bug and it is worse if you add one to a pointer it moves by the size of the thing it points to"
 					},
 					{
-						"range": "1:14:23–1:15:26",
-						"from": 4463.726,
-						"to": 4526.874,
-						"text": "remember the bit operators from last time run it again with a different input let me write that on the board strcpy does the same walk but copies each byte as it goes so okay shifting left by one is the same as multiplying by two right, you write past the end and bad things happen if you want something to live longer you ask for it from the heap"
+						"range": "1:14:04–1:15:06",
+						"from": 4444.452,
+						"to": 4506.035,
+						"text": "that's all I have for today, see you on Wednesday let me write that on the board you have until Friday for the quiz and next Monday for the project remember the bit operators from last time run it again with a different input let me write that on the board strcpy does the same walk but copies each byte as it goes so okay"
 					},
 					{
-						"range": "1:15:27–1:16:31",
-						"from": 4527.385,
-						"to": 4591.739,
-						"text": "so today we're going to talk about pointers now let's talk about memory let's take a short break and come back in five minutes run it again with a different input if you free it twice, that is a different bug and it is worse malloc takes a number of bytes and returns a pointer so always know how big your buffer is"
+						"range": "1:15:06–1:16:09",
+						"from": 4506.866,
+						"to": 4569.765,
+						"text": "shifting left by one is the same as multiplying by two right, you write past the end and bad things happen if you want something to live longer you ask for it from the heap so today we're going to talk about pointers now let's talk about memory let's take a short break and come back in five minutes run it again with a different input if you free it twice, that is a different bug and it is worse"
 					},
 					{
-						"range": "1:16:32–1:17:40",
-						"from": 4592.284,
-						"to": 4660.19,
-						"text": "let's look at an example with a string C trusts you to do the right thing and with a mask keeps the bits you want there is the stack and there is the heap think about which mask you need before you write any code the tutors are really good at this stuff sorry, give me a second to fix the slides it will be a lot of f's in hex local variables live on the stack and they go away when the function returns"
+						"range": "1:16:20–1:17:20",
+						"from": 4580.765,
+						"to": 4640.929,
+						"text": "malloc takes a number of bytes and returns a pointer so always know how big your buffer is let's look at an example with a string C trusts you to do the right thing and with a mask keeps the bits you want there is the stack and there is the heap think about which mask you need before you write any code the tutors are really good at this stuff sorry, give me a second to fix the slides"
 					},
 					{
-						"range": "1:17:41–1:18:43",
-						"from": 4661.899,
-						"to": 4723.405,
-						"text": "okay does anyone have a question about that always check that it did not return null a pointer is just a variable that holds an address you have until Friday for the quiz and next Monday for the project good question, the compiler will not stop you let's take a short break and come back in five minutes"
+						"range": "1:17:22–1:18:23",
+						"from": 4642.259,
+						"to": 4703.223,
+						"text": "sorry, give me a second to fix the slides it will be a lot of f's in hex local variables live on the stack and they go away when the function returns okay does anyone have a question about that always check that it did not return null a pointer is just a variable that holds an address you have until Friday for the quiz and next Monday for the project"
 					},
 					{
-						"range": "1:18:44–1:19:45",
-						"from": 4724.323,
-						"to": 4785.279,
-						"text": "see, it prints the number of bytes and with a mask keeps the bits you want what happens if the destination is too small you commit often and you push when something works if you free it twice, that is a different bug and it is worse strcpy does the same walk but copies each byte as it goes let's try it, I will type it live and we will see what happens the string is stored as bytes and the last byte is zero"
+						"range": "1:18:23–1:19:38",
+						"from": 4703.678,
+						"to": 4778.121,
+						"text": "good question, the compiler will not stop you let's take a short break and come back in five minutes see, it prints the number of bytes and with a mask keeps the bits you want what happens if the destination is too small you commit often and you push when something works if you free it twice, that is a different bug and it is worse strcpy does the same walk but copies each byte as it goes let's try it, I will type it live and we will see what happens"
 					},
 					{
-						"range": "1:19:55–1:21:01",
-						"from": 4795.279,
-						"to": 4861.278,
-						"text": "yeah and now it compiles, great think about which mask you need before you write any code if you get a merge conflict don't panic good question, the compiler will not stop you malloc takes a number of bytes and returns a pointer let's look at an example with a string always check that it did not return null if you free it twice, that is a different bug and it is worse"
+						"range": "1:19:40–1:20:43",
+						"from": 4780.02,
+						"to": 4843.241,
+						"text": "the string is stored as bytes and the last byte is zero yeah and now it compiles, great think about which mask you need before you write any code if you get a merge conflict don't panic good question, the compiler will not stop you malloc takes a number of bytes and returns a pointer let's look at an example with a string"
 					},
 					{
-						"range": "1:21:02–1:22:09",
-						"from": 4862.833,
-						"to": 4929.56,
-						"text": "so always know how big your buffer is Is this here? if you add one to a pointer it moves by the size of the thing it points to good question, the compiler will not stop you the first problem asks you to pull out the low half of a number or sets bits and xor flips them it will be a lot of f's in hex let's take a short break and come back in five minutes"
+						"range": "1:20:43–1:21:50",
+						"from": 4843.668,
+						"to": 4910.419,
+						"text": "let's look at an example with a string always check that it did not return null if you free it twice, that is a different bug and it is worse so always know how big your buffer is Is this here? if you add one to a pointer it moves by the size of the thing it points to good question, the compiler will not stop you the first problem asks you to pull out the low half of a number or sets bits and xor flips them"
 					},
 					{
-						"range": "1:22:11–1:23:16",
-						"from": 4931.56,
-						"to": 4996.351,
-						"text": "C trusts you to do the right thing you commit often and you push when something works let me write that on the board and the star operator goes the other way, it follows the address you commit often and you push when something works let me write that on the board now let's talk about memory if you get a merge conflict don't panic"
+						"range": "1:21:51–1:23:05",
+						"from": 4911.038,
+						"to": 4985.333,
+						"text": "it will be a lot of f's in hex let's take a short break and come back in five minutes C trusts you to do the right thing you commit often and you push when something works let me write that on the board and the star operator goes the other way, it follows the address you commit often and you push when something works let me write that on the board"
 					},
 					{
-						"range": "1:23:21–1:24:24",
-						"from": 5001.351,
-						"to": 5064.617,
-						"text": "run it again with a different input the tutors are really good at this stuff C trusts you to do the right thing and now it compiles, great remember the bit operators from last time the second one is the same idea but you shift first let's take a short break and come back in five minutes and with a mask keeps the bits you want right"
+						"range": "1:23:07–1:24:12",
+						"from": 4987.188,
+						"to": 5052.102,
+						"text": "now let's talk about memory if you get a merge conflict don't panic run it again with a different input the tutors are really good at this stuff C trusts you to do the right thing and now it compiles, great remember the bit operators from last time the second one is the same idea but you shift first let's take a short break and come back in five minutes"
 					},
 					{
-						"range": "1:24:25–1:25:32",
-						"from": 5065.977,
-						"to": 5132.661,
-						"text": "now let's talk about memory remember the bit operators from last time okay that is pointer arithmetic and it is how you walk through an array and the star operator goes the other way, it follows the address there is the stack and there is the heap the tutors are really good at this stuff strlen walks along until it finds that zero um let's go through the homework quickly let me write that on the board and the star operator goes the other way, it follows the address"
+						"range": "1:24:13–1:25:15",
+						"from": 5053.601,
+						"to": 5115.773,
+						"text": "and with a mask keeps the bits you want right now let's talk about memory remember the bit operators from last time okay that is pointer arithmetic and it is how you walk through an array and the star operator goes the other way, it follows the address there is the stack and there is the heap the tutors are really good at this stuff strlen walks along until it finds that zero um"
 					},
 					{
-						"range": "1:25:34–1:26:43",
-						"from": 5134.454,
-						"to": 5203.085,
-						"text": "always check that it did not return null um let's take a short break and come back in five minutes welcome back, let's talk about git for a minute or sets bits and xor flips them there is the stack and there is the heap right, you write past the end and bad things happen C trusts you to do the right thing local variables live on the stack and they go away when the function returns if you free it twice, that is a different bug and it is worse for signed numbers it depends on the machine, so avoid it"
+						"range": "1:25:16–1:26:17",
+						"from": 5116.297,
+						"to": 5177.981,
+						"text": "let's go through the homework quickly let me write that on the board and the star operator goes the other way, it follows the address always check that it did not return null um let's take a short break and come back in five minutes welcome back, let's talk about git for a minute or sets bits and xor flips them there is the stack and there is the heap right, you write past the end and bad things happen C trusts you to do the right thing"
 					},
 					{
-						"range": "1:26:44–1:27:44",
-						"from": 5204.237,
-						"to": 5264.604,
-						"text": "i'm not sure which button this is and with a mask keeps the bits you want the first problem asks you to pull out the low half of a number i'm not sure which button this is strlen walks along until it finds that zero let me write that on the board"
+						"range": "1:26:19–1:27:23",
+						"from": 5179.137,
+						"to": 5243.055,
+						"text": "local variables live on the stack and they go away when the function returns if you free it twice, that is a different bug and it is worse for signed numbers it depends on the machine, so avoid it i'm not sure which button this is and with a mask keeps the bits you want the first problem asks you to pull out the low half of a number i'm not sure which button this is strlen walks along until it finds that zero"
 					},
 					{
-						"range": "1:27:46–1:28:51",
-						"from": 5266.32,
-						"to": 5331.299,
-						"text": "so today we're going to talk about pointers the first problem asks you to pull out the low half of a number what happens if the destination is too small let's take a short break and come back in five minutes okay and with a mask keeps the bits you want the tutors are really good at this stuff okay that is pointer arithmetic and it is how you walk through an array"
+						"range": "1:27:24–1:28:30",
+						"from": 5244.846,
+						"to": 5310.25,
+						"text": "strlen walks along until it finds that zero strlen walks along until it finds that zero let me write that on the board so today we're going to talk about pointers the first problem asks you to pull out the low half of a number what happens if the destination is too small let's take a short break and come back in five minutes okay and with a mask keeps the bits you want"
 					},
 					{
-						"range": "1:29:00–1:30:00",
-						"from": 5340.316,
-						"to": 5400.406,
-						"text": "if you forget to free it, that is a memory leak you do that with malloc and you give it back with free for signed numbers it depends on the machine, so avoid it yes, in the back let's take a short break and come back in five minutes malloc takes a number of bytes and returns a pointer C trusts you to do the right thing"
+						"range": "1:28:32–1:29:33",
+						"from": 5312.131,
+						"to": 5373.543,
+						"text": "the tutors are really good at this stuff okay that is pointer arithmetic and it is how you walk through an array that is pointer arithmetic and it is how you walk through an array if you forget to free it, that is a memory leak you do that with malloc and you give it back with free for signed numbers it depends on the machine, so avoid it yes, in the back"
 					},
 					{
-						"range": "1:30:02–1:31:09",
-						"from": 5402.406,
-						"to": 5469.956,
-						"text": "see, it prints the number of bytes good question, the compiler will not stop you the string is stored as bytes and the last byte is zero what happens if the destination is too small you commit often and you push when something works the first problem asks you to pull out the low half of a number see, it prints the number of bytes and the star operator goes the other way, it follows the address"
+						"range": "1:29:37–1:30:42",
+						"from": 5377.543,
+						"to": 5442.651,
+						"text": "let's take a short break and come back in five minutes malloc takes a number of bytes and returns a pointer C trusts you to do the right thing see, it prints the number of bytes good question, the compiler will not stop you the string is stored as bytes and the last byte is zero what happens if the destination is too small you commit often and you push when something works"
 					},
 					{
-						"range": "1:31:11–1:31:22",
-						"from": 5471.478,
+						"range": "1:30:49–1:31:22",
+						"from": 5449.651,
 						"to": 5482.194,
-						"text": "C trusts you to do the right thing let's look at an example with a string"
+						"text": "the first problem asks you to pull out the low half of a number see, it prints the number of bytes and the star operator goes the other way, it follows the address C trusts you to do the right thing let's look at an example with a string"
 					}
 				]
 			}
@@ -1500,75 +1500,75 @@
 				"hits": [
 					[
 						"bits-lecture.pdf.txt:7",
-						50.87088227030664
+						50.91163489083851
 					],
 					[
 						"bits-lecture.pdf.txt:14",
-						16.911316155623506
+						16.924834432417345
 					],
 					[
 						"bits-lecture.pdf.txt:6",
-						16.79408152364351
+						16.80813534981814
 					],
 					[
 						"bits-lecture.pdf.txt:1",
-						15.734662236983096
+						15.743844246261853
 					],
 					[
 						"bits-lecture.pdf.txt:8",
-						15.208169821274055
+						15.22394750411149
 					],
 					[
 						"bits-lecture.pdf.txt:2",
-						14.433927929899795
+						14.448948974908955
 					],
 					[
 						"bits-lecture.pdf.txt:12",
-						14.20786304975608
+						14.223723893612284
 					],
 					[
 						"bits-lecture.pdf.txt:13",
-						14.062559045085067
+						14.078932287884356
 					],
 					[
 						"bits-lecture.pdf.txt:11",
-						13.921365667287368
+						13.938216279323782
 					],
 					[
 						"bits-lecture.pdf.txt:9",
-						13.852256335826066
+						13.869333224754282
 					],
 					[
 						"bits-lecture.pdf.txt:10",
-						13.716909380566161
+						13.73441536860744
 					],
 					[
 						"bits-lecture.pdf.txt:4",
-						13.585260593141493
+						13.603166103639587
 					],
 					[
 						"bits-lecture.pdf.txt:5",
-						13.457160445416052
+						13.475437806273321
 					],
 					[
 						"bits-lecture.pdf.txt:3",
-						13.211047204416559
+						13.229992187739116
 					],
 					[
 						"git-lab.pdf.txt:19",
-						2.5213194501340275
+						2.526545724921025
 					],
 					[
 						"git-lab.pdf.txt:5",
-						2.470789069897104
+						2.476012640735943
 					],
 					[
 						"git-lab.pdf.txt:17",
-						2.4234254122726058
+						2.4286363817998096
 					],
 					[
 						"git-lab.pdf.txt:15",
-						2.3913717489196094
+						2.3965686619413176
 					]
 				]
 			},
@@ -1577,495 +1577,495 @@
 				"hits": [
 					[
 						"bits-lecture.pdf.txt:7",
-						287.86190441149427
+						287.9784509567667
 					],
 					[
 						"bits-lecture.pdf.txt:5",
-						102.06975727196402
+						102.08894436578055
 					],
 					[
 						"bits-lecture.pdf.txt:6",
-						80.2128323255971
+						80.18650600644898
 					],
 					[
 						"bits-lecture.pdf.txt:11",
-						74.08987962833189
+						74.09762747623441
 					],
 					[
 						"bits-lecture.pdf.txt:12",
-						72.55177915675469
+						72.54243320746218
 					],
 					[
 						"bits-lecture.pdf.txt:9",
-						57.39867461151575
+						57.38063024154032
 					],
 					[
 						"bits-lecture.pdf.txt:3",
-						43.11269619149119
+						43.17452091270369
 					],
 					[
 						"bits-lecture.pdf.txt:8",
-						37.922404473110916
+						37.90461269454502
 					],
 					[
 						"bits-lecture.pdf.txt:4",
-						37.305776501245184
+						37.27164448635864
 					],
 					[
 						"bits-lecture.pdf.txt:2",
-						36.68910867052722
+						36.66624063969348
 					],
 					[
 						"bits-lecture.pdf.txt:13",
-						35.745138779726005
+						35.727271244015924
 					],
 					[
 						"problem-set.txt:6",
-						34.90253061693666
+						34.900187471187046
 					],
 					[
 						"git-lab.pdf.txt:19",
-						33.84214070833196
+						33.813609694370925
 					],
 					[
 						"bits-lecture.pdf.txt:14",
-						32.49843617560278
+						32.522155378742255
 					],
 					[
 						"bits-lecture.pdf.txt:1",
-						29.49328647866148
+						29.51049737432796
 					],
 					[
 						"git-lab.pdf.txt:17",
-						27.231642018444262
+						27.20577326434738
 					],
 					[
 						"git-lab.pdf.txt:15",
-						26.819186370824347
+						26.801750081667855
 					],
 					[
 						"bits-lecture.pdf.txt:10",
-						25.71118031450321
+						25.74399380058999
 					],
 					[
 						"lecture-captions.srt:23",
-						22.56063784902392
+						22.583933097305668
 					],
 					[
 						"git-lab.pdf.txt:4",
-						15.312136816401363
+						15.277709878139804
 					],
 					[
 						"lecture-captions.srt:26",
-						15.052547014342146
+						15.018010597515115
 					],
 					[
 						"git-lab.pdf.txt:13",
-						14.549988914131774
+						14.511523170208386
 					],
 					[
 						"lecture-captions.srt:48",
-						14.437309193734983
-					],
-					[
-						"git-lab.pdf.txt:16",
-						14.330710392423816
+						14.407304586330179
 					],
 					[
 						"problem-set.txt:5",
-						14.330522635316267
+						14.299417133856608
+					],
+					[
+						"git-lab.pdf.txt:16",
+						14.29638417804345
 					],
 					[
 						"lecture-captions.srt:22",
-						14.106293381860457
+						14.086740070903236
 					],
 					[
 						"lecture-captions.srt:43",
-						13.767986095587949
+						13.7267099308044
 					],
 					[
 						"git-lab.pdf.txt:11",
-						13.592723175433346
+						13.5536739319226
 					],
 					[
 						"git-lab.pdf.txt:3",
-						13.374303556261616
-					],
-					[
-						"lecture-captions.srt:68",
-						13.143903175897522
+						13.343100177352275
 					],
 					[
 						"git-lab.pdf.txt:5",
-						12.989681596883589
-					],
-					[
-						"lecture-captions.srt:19",
-						12.466140770318932
-					],
-					[
-						"lecture-captions.srt:71",
-						12.440502087065054
-					],
-					[
-						"git-lab.pdf.txt:10",
-						12.285523108777014
-					],
-					[
-						"lecture-captions.srt:54",
-						12.172799933504175
-					],
-					[
-						"git-lab.pdf.txt:8",
-						11.915129279067479
-					],
-					[
-						"git-lab.pdf.txt:23",
-						11.757729828084766
-					],
-					[
-						"lecture-captions.srt:46",
-						11.340272089961111
-					],
-					[
-						"lecture-captions.srt:20",
-						11.294169421252263
-					],
-					[
-						"lecture-captions.srt:63",
-						11.160196788865875
-					],
-					[
-						"lecture-captions.srt:49",
-						11.042290252926424
-					],
-					[
-						"lecture-captions.srt:34",
-						10.991416534959427
-					],
-					[
-						"lecture-captions.srt:25",
-						10.864036817355718
-					],
-					[
-						"lecture-captions.srt:53",
-						8.248096416817212
-					],
-					[
-						"lecture-captions.srt:35",
-						7.122658717881593
-					],
-					[
-						"git-lab.pdf.txt:6",
-						6.831199736347356
-					],
-					[
-						"lecture-captions.srt:47",
-						6.370237061796935
-					],
-					[
-						"problem-set.txt:3",
-						6.081748570579091
-					],
-					[
-						"problem-set.txt:1",
-						5.835013766064644
-					],
-					[
-						"git-lab.pdf.txt:2",
-						5.734562238150349
-					],
-					[
-						"git-lab.pdf.txt:20",
-						5.607534501040314
-					],
-					[
-						"lecture-captions.srt:33",
-						5.574156736171048
-					],
-					[
-						"lecture-captions.srt:6",
-						5.4929323345242915
-					],
-					[
-						"lecture-captions.srt:59",
-						5.46882231588663
-					],
-					[
-						"lecture-captions.srt:4",
-						5.381154731652178
-					],
-					[
-						"problem-set.txt:4",
-						5.362394752843789
-					],
-					[
-						"lecture-captions.srt:30",
-						5.353157938467804
-					],
-					[
-						"problem-set.txt:2",
-						5.341525201524916
-					],
-					[
-						"lecture-captions.srt:31",
-						5.276989484631184
-					],
-					[
-						"lecture-captions.srt:55",
-						5.265921279201028
-					],
-					[
-						"lecture-captions.srt:12",
-						5.256084450695168
-					],
-					[
-						"lecture-captions.srt:73",
-						5.256000248584961
-					],
-					[
-						"lecture-captions.srt:79",
-						5.235425646820389
-					],
-					[
-						"lecture-captions.srt:44",
-						5.200166412718085
-					],
-					[
-						"lecture-captions.srt:50",
-						5.06312381629657
-					],
-					[
-						"lecture-captions.srt:81",
-						4.653424328170317
-					],
-					[
-						"git-lab.pdf.txt:1",
-						4.638212674206039
-					],
-					[
-						"lecture-captions.srt:70",
-						4.608899669280286
-					],
-					[
-						"lecture-captions.srt:56",
-						4.487541968197651
-					],
-					[
-						"git-lab.pdf.txt:21",
-						4.4580737525181116
-					],
-					[
-						"git-lab.pdf.txt:14",
-						4.407741923030386
-					],
-					[
-						"git-lab.pdf.txt:18",
-						4.4039992034116775
-					],
-					[
-						"lecture-captions.srt:13",
-						4.403813314686494
-					],
-					[
-						"lecture-captions.srt:24",
-						4.403813314686494
-					],
-					[
-						"lecture-captions.srt:15",
-						4.365047157764128
-					],
-					[
-						"lecture-captions.srt:27",
-						4.34772865992195
-					],
-					[
-						"lecture-captions.srt:14",
-						4.314356363178034
-					],
-					[
-						"lecture-captions.srt:67",
-						4.302816182571816
-					],
-					[
-						"lecture-captions.srt:2",
-						4.288938799857113
-					],
-					[
-						"git-lab.pdf.txt:12",
-						3.842838498818768
-					],
-					[
-						"lecture-captions.srt:5",
-						3.7411554487945855
-					],
-					[
-						"lecture-captions.srt:80",
-						3.7088242646205183
-					],
-					[
-						"lecture-captions.srt:62",
-						3.6389311302154517
-					],
-					[
-						"lecture-captions.srt:17",
-						3.5531666258094985
-					],
-					[
-						"lecture-captions.srt:72",
-						3.544569107025162
-					],
-					[
-						"lecture-captions.srt:3",
-						3.5175469939550568
-					],
-					[
-						"lecture-captions.srt:65",
-						3.5142681416427397
-					],
-					[
-						"lecture-captions.srt:1",
-						3.491150137685313
-					],
-					[
-						"lecture-captions.srt:66",
-						3.4635723846513984
-					],
-					[
-						"lecture-captions.srt:29",
-						3.426978593036318
-					],
-					[
-						"lecture-captions.srt:42",
-						3.38487178773494
-					],
-					[
-						"lecture-captions.srt:10",
-						3.356214673285693
-					],
-					[
-						"lecture-captions.srt:76",
-						2.476052432061912
-					],
-					[
-						"lecture-captions.srt:11",
-						1.5987609415995754
-					],
-					[
-						"lecture-captions.srt:21",
-						0.206388425721043
-					],
-					[
-						"lecture-captions.srt:36",
-						0.20497012543952114
-					],
-					[
-						"git-lab.pdf.txt:22",
-						0.20468137402271352
-					],
-					[
-						"lecture-captions.srt:38",
-						0.20334050638934745
-					],
-					[
-						"lecture-captions.srt:18",
-						0.20186752270095648
-					],
-					[
-						"lecture-captions.srt:64",
-						0.19855710707286423
-					],
-					[
-						"git-lab.pdf.txt:9",
-						0.19753204975490685
-					],
-					[
-						"lecture-captions.srt:52",
-						0.1964865832889881
-					],
-					[
-						"lecture-captions.srt:37",
-						0.19538226018513338
-					],
-					[
-						"lecture-captions.srt:41",
-						0.19264167558466713
+						12.959684005887233
 					],
 					[
 						"lecture-captions.srt:69",
-						0.19115728950096
+						12.574012054308014
 					],
 					[
-						"lecture-captions.srt:9",
-						0.18970216110662222
+						"lecture-captions.srt:19",
+						12.427504557856928
 					],
 					[
-						"lecture-captions.srt:39",
-						0.18828741001226132
+						"git-lab.pdf.txt:10",
+						12.25273118379835
 					],
 					[
-						"lecture-captions.srt:40",
-						0.18506373434612655
+						"lecture-captions.srt:54",
+						12.145463963333182
 					],
 					[
-						"lecture-captions.srt:75",
-						0.18506373434612655
+						"git-lab.pdf.txt:8",
+						11.880040892721716
 					],
 					[
-						"lecture-captions.srt:77",
-						0.17699615200511762
+						"git-lab.pdf.txt:23",
+						11.721802995762648
 					],
 					[
-						"lecture-captions.srt:78",
-						0.1766171841323703
+						"lecture-captions.srt:46",
+						11.295802234667942
 					],
 					[
-						"lecture-captions.srt:8",
-						0.1714508990097216
+						"lecture-captions.srt:20",
+						11.254389152781101
+					],
+					[
+						"lecture-captions.srt:49",
+						11.006639916760314
+					],
+					[
+						"lecture-captions.srt:34",
+						10.960881379693465
+					],
+					[
+						"lecture-captions.srt:71",
+						10.92200726063005
+					],
+					[
+						"lecture-captions.srt:25",
+						10.83414733477558
+					],
+					[
+						"lecture-captions.srt:53",
+						8.260777159309047
+					],
+					[
+						"lecture-captions.srt:35",
+						7.101395083067608
+					],
+					[
+						"git-lab.pdf.txt:6",
+						6.797699065632237
+					],
+					[
+						"lecture-captions.srt:80",
+						6.685807819000065
+					],
+					[
+						"lecture-captions.srt:47",
+						6.339147243063784
+					],
+					[
+						"problem-set.txt:3",
+						6.0551895540076215
+					],
+					[
+						"problem-set.txt:1",
+						5.81011754768392
+					],
+					[
+						"git-lab.pdf.txt:2",
+						5.706448318145809
+					],
+					[
+						"git-lab.pdf.txt:20",
+						5.578010635876035
+					],
+					[
+						"lecture-captions.srt:33",
+						5.544624045687038
+					],
+					[
+						"lecture-captions.srt:6",
+						5.466649498088142
+					],
+					[
+						"lecture-captions.srt:59",
+						5.442710630422794
+					],
+					[
+						"lecture-captions.srt:4",
+						5.3615794379680635
+					],
+					[
+						"problem-set.txt:4",
+						5.3364649963861
+					],
+					[
+						"lecture-captions.srt:30",
+						5.3215763476143305
+					],
+					[
+						"problem-set.txt:2",
+						5.314396160218373
+					],
+					[
+						"lecture-captions.srt:31",
+						5.249073492782217
+					],
+					[
+						"lecture-captions.srt:55",
+						5.247195506644064
+					],
+					[
+						"lecture-captions.srt:12",
+						5.228295693020973
+					],
+					[
+						"lecture-captions.srt:76",
+						5.203405535666321
+					],
+					[
+						"lecture-captions.srt:44",
+						5.181910809732777
+					],
+					[
+						"lecture-captions.srt:73",
+						5.146883331506767
+					],
+					[
+						"lecture-captions.srt:50",
+						5.034420007056662
+					],
+					[
+						"lecture-captions.srt:81",
+						4.65908355462916
+					],
+					[
+						"git-lab.pdf.txt:1",
+						4.610049949254147
+					],
+					[
+						"lecture-captions.srt:56",
+						4.454036947888357
+					],
+					[
+						"lecture-captions.srt:67",
+						4.433774458545954
+					],
+					[
+						"git-lab.pdf.txt:21",
+						4.430052467596553
+					],
+					[
+						"git-lab.pdf.txt:14",
+						4.377713182538338
+					],
+					[
+						"lecture-captions.srt:13",
+						4.37703811747954
+					],
+					[
+						"lecture-captions.srt:24",
+						4.37703811747954
+					],
+					[
+						"git-lab.pdf.txt:18",
+						4.373197677596053
+					],
+					[
+						"lecture-captions.srt:63",
+						4.3709620182339926
+					],
+					[
+						"lecture-captions.srt:70",
+						4.365887308842038
+					],
+					[
+						"lecture-captions.srt:15",
+						4.33549484436825
+					],
+					[
+						"lecture-captions.srt:72",
+						4.33307939015058
+					],
+					[
+						"lecture-captions.srt:27",
+						4.318298265166157
+					],
+					[
+						"lecture-captions.srt:14",
+						4.288283097802245
+					],
+					[
+						"lecture-captions.srt:2",
+						4.255552019637471
+					],
+					[
+						"git-lab.pdf.txt:12",
+						3.8129702438039796
 					],
 					[
 						"lecture-captions.srt:82",
-						0.1647092274341734
+						3.76565754973967
 					],
 					[
-						"lecture-captions.srt:32",
-						0.1603641750042541
+						"lecture-captions.srt:5",
+						3.706567863733019
 					],
 					[
-						"lecture-captions.srt:58",
-						0.1484222916693495
+						"lecture-captions.srt:62",
+						3.60303549982747
+					],
+					[
+						"lecture-captions.srt:65",
+						3.523868298113777
+					],
+					[
+						"lecture-captions.srt:17",
+						3.521879517761817
+					],
+					[
+						"lecture-captions.srt:3",
+						3.483374051625626
+					],
+					[
+						"lecture-captions.srt:66",
+						3.4798179765832216
+					],
+					[
+						"lecture-captions.srt:1",
+						3.457157945238588
+					],
+					[
+						"lecture-captions.srt:29",
+						3.4056974861657676
+					],
+					[
+						"lecture-captions.srt:42",
+						3.363999920846796
+					],
+					[
+						"lecture-captions.srt:64",
+						3.358077972568169
+					],
+					[
+						"lecture-captions.srt:10",
+						3.3231377075939568
+					],
+					[
+						"lecture-captions.srt:11",
+						1.6012446608995319
+					],
+					[
+						"lecture-captions.srt:21",
+						0.18602687003633414
+					],
+					[
+						"lecture-captions.srt:36",
+						0.1847561020461736
+					],
+					[
+						"git-lab.pdf.txt:22",
+						0.18452367626979652
+					],
+					[
+						"lecture-captions.srt:38",
+						0.18330553057199678
+					],
+					[
+						"lecture-captions.srt:18",
+						0.18197576069004076
+					],
+					[
+						"git-lab.pdf.txt:9",
+						0.17809853034019282
+					],
+					[
+						"lecture-captions.srt:52",
+						0.1771388542508927
+					],
+					[
+						"lecture-captions.srt:37",
+						0.17616201279078283
+					],
+					[
+						"lecture-captions.srt:41",
+						0.17369167095651333
+					],
+					[
+						"lecture-captions.srt:9",
+						0.17105554101249779
+					],
+					[
+						"lecture-captions.srt:39",
+						0.16976667911416546
+					],
+					[
+						"lecture-captions.srt:40",
+						0.1668755929794005
+					],
+					[
+						"lecture-captions.srt:79",
+						0.16567537982164218
+					],
+					[
+						"lecture-captions.srt:78",
+						0.16488769540064238
+					],
+					[
+						"lecture-captions.srt:75",
+						0.164497520887295
+					],
+					[
+						"lecture-captions.srt:68",
+						0.16410976123861076
 					],
 					[
 						"lecture-captions.srt:74",
-						0.14415141461330797
+						0.15664317750588688
+					],
+					[
+						"lecture-captions.srt:8",
+						0.15462798592157115
+					],
+					[
+						"lecture-captions.srt:77",
+						0.1472143459568553
+					],
+					[
+						"lecture-captions.srt:32",
+						0.14467396655509382
+					],
+					[
+						"lecture-captions.srt:58",
+						0.13387905125174904
 					],
 					[
 						"lecture-captions.srt:28",
-						0.13896995151749136
+						0.12538755772415816
 					],
 					[
 						"lecture-captions.srt:57",
-						0.13835954092824634
+						0.12483893263662935
 					],
 					[
 						"lecture-captions.srt:7",
-						0.13716184230835204
+						0.12376237151475357
 					],
 					[
 						"lecture-captions.srt:16",
-						0.13716184230835204
+						0.12376237151475357
 					],
 					[
 						"lecture-captions.srt:51",
-						0.13716184230835204
+						0.12376237151475357
 					],
 					[
 						"lecture-captions.srt:61",
-						0.13599401269043357
+						0.122712539670702
 					],
 					[
 						"lecture-captions.srt:60",
-						0.13374359985050246
+						0.12068917841494854
 					]
 				]
 			},
@@ -2074,151 +2074,151 @@
 				"hits": [
 					[
 						"lecture-captions.srt:43",
-						2.540741632284458
+						2.5431773624726164
 					],
 					[
 						"lecture-captions.srt:26",
-						2.51101105018305
+						2.5135695005603536
 					],
 					[
 						"lecture-captions.srt:21",
-						2.4600185580747427
-					],
-					[
-						"lecture-captions.srt:48",
-						2.3880597770509437
-					],
-					[
-						"lecture-captions.srt:35",
-						2.372821000501354
-					],
-					[
-						"lecture-captions.srt:15",
-						2.321477992646607
-					],
-					[
-						"lecture-captions.srt:46",
-						2.321477992646607
-					],
-					[
-						"lecture-captions.srt:31",
-						2.314385858674982
-					],
-					[
-						"lecture-captions.srt:47",
-						2.266336651831372
-					],
-					[
-						"lecture-captions.srt:50",
-						2.233637958269924
-					],
-					[
-						"lecture-captions.srt:37",
-						2.2209162782776772
-					],
-					[
-						"bits-lecture.pdf.txt:4",
-						2.0173938489056016
-					],
-					[
-						"lecture-captions.srt:5",
-						1.9890507857139683
-					],
-					[
-						"lecture-captions.srt:36",
-						1.9890507857139683
-					],
-					[
-						"lecture-captions.srt:70",
-						1.970779458593443
+						2.462255162319096
 					],
 					[
 						"lecture-captions.srt:80",
-						1.970779458593443
+						2.437736262182337
+					],
+					[
+						"lecture-captions.srt:48",
+						2.3905916106170735
+					],
+					[
+						"lecture-captions.srt:35",
+						2.3754114172300436
+					],
+					[
+						"lecture-captions.srt:15",
+						2.3242556549267452
+					],
+					[
+						"lecture-captions.srt:46",
+						2.3242556549267452
+					],
+					[
+						"lecture-captions.srt:31",
+						2.317188156707777
+					],
+					[
+						"lecture-captions.srt:47",
+						2.2692979979130734
+					],
+					[
+						"lecture-captions.srt:50",
+						2.2366997064601493
+					],
+					[
+						"lecture-captions.srt:37",
+						2.224015373769975
+					],
+					[
+						"bits-lecture.pdf.txt:4",
+						2.02005279434818
+					],
+					[
+						"lecture-captions.srt:5",
+						1.9917911018530656
+					],
+					[
+						"lecture-captions.srt:36",
+						1.9917911018530656
 					],
 					[
 						"lecture-captions.srt:6",
-						1.9529845877578185
+						1.9558204979490397
 					],
 					[
 						"lecture-captions.srt:59",
-						1.9442600372227063
-					],
-					[
-						"lecture-captions.srt:68",
-						1.9356477764448659
-					],
-					[
-						"lecture-captions.srt:7",
-						1.9104634647859564
-					],
-					[
-						"lecture-captions.srt:53",
-						1.9104634647859564
-					],
-					[
-						"lecture-captions.srt:40",
-						1.9022793620280725
-					],
-					[
-						"lecture-captions.srt:55",
-						1.8941973095595452
-					],
-					[
-						"lecture-captions.srt:76",
-						1.8783318145280687
-					],
-					[
-						"lecture-captions.srt:2",
-						1.8705447168642484
+						1.947117734420897
 					],
 					[
 						"lecture-captions.srt:72",
-						1.8705447168642484
+						1.9216699704783733
 					],
 					[
-						"lecture-captions.srt:66",
-						1.8628523564806247
+						"lecture-captions.srt:7",
+						1.9134006388941078
 					],
 					[
-						"lecture-captions.srt:3",
-						1.8552530149795596
+						"lecture-captions.srt:53",
+						1.9134006388941078
 					],
 					[
-						"lecture-captions.srt:12",
-						1.8552530149795596
+						"lecture-captions.srt:40",
+						1.9052346055810274
+					],
+					[
+						"lecture-captions.srt:55",
+						1.8971699469919232
+					],
+					[
+						"lecture-captions.srt:81",
+						1.8971699469919232
 					],
 					[
 						"lecture-captions.srt:65",
-						1.8477450152726598
+						1.881337295661621
 					],
 					[
-						"lecture-captions.srt:73",
-						1.8477450152726598
+						"lecture-captions.srt:76",
+						1.881337295661621
 					],
 					[
-						"lecture-captions.srt:79",
-						1.8477450152726598
+						"lecture-captions.srt:2",
+						1.8735656873790036
+					],
+					[
+						"lecture-captions.srt:66",
+						1.8735656873790036
+					],
+					[
+						"lecture-captions.srt:70",
+						1.8735656873790036
+					],
+					[
+						"lecture-captions.srt:3",
+						1.8583031932225385
+					],
+					[
+						"lecture-captions.srt:12",
+						1.8583031932225385
+					],
+					[
+						"lecture-captions.srt:69",
+						1.8583031932225385
 					],
 					[
 						"lecture-captions.srt:1",
-						1.8403267203468767
+						1.843403862850905
 					],
 					[
 						"lecture-captions.srt:19",
-						1.8329965320745798
+						1.8360863574237258
 					],
 					[
 						"lecture-captions.srt:49",
-						1.8329965320745798
+						1.8360863574237258
+					],
+					[
+						"lecture-captions.srt:73",
+						1.821707942229371
 					],
 					[
 						"lecture-captions.srt:54",
-						1.8045261807998356
+						1.8076617725517512
 					],
 					[
 						"lecture-captions.srt:10",
-						1.7642145483520566
+						1.7674054352580704
 					]
 				]
 			},
@@ -2227,151 +2227,151 @@
 				"hits": [
 					[
 						"lecture-captions.srt:43",
-						7.622224896853373
+						7.629532087417849
 					],
 					[
 						"lecture-captions.srt:26",
-						7.53303315054915
+						7.540708501681061
 					],
 					[
 						"lecture-captions.srt:21",
-						7.380055674224228
-					],
-					[
-						"lecture-captions.srt:48",
-						7.164179331152831
-					],
-					[
-						"lecture-captions.srt:35",
-						7.118463001504063
-					],
-					[
-						"lecture-captions.srt:15",
-						6.964433977939821
-					],
-					[
-						"lecture-captions.srt:46",
-						6.964433977939821
-					],
-					[
-						"lecture-captions.srt:31",
-						6.943157576024946
-					],
-					[
-						"lecture-captions.srt:47",
-						6.799009955494116
-					],
-					[
-						"lecture-captions.srt:50",
-						6.700913874809773
-					],
-					[
-						"lecture-captions.srt:37",
-						6.662748834833032
-					],
-					[
-						"bits-lecture.pdf.txt:4",
-						6.052181546716804
-					],
-					[
-						"lecture-captions.srt:5",
-						5.967152357141905
-					],
-					[
-						"lecture-captions.srt:36",
-						5.967152357141905
-					],
-					[
-						"lecture-captions.srt:70",
-						5.91233837578033
+						7.386765486957287
 					],
 					[
 						"lecture-captions.srt:80",
-						5.91233837578033
+						7.31320878654701
+					],
+					[
+						"lecture-captions.srt:48",
+						7.17177483185122
+					],
+					[
+						"lecture-captions.srt:35",
+						7.12623425169013
+					],
+					[
+						"lecture-captions.srt:15",
+						6.972766964780236
+					],
+					[
+						"lecture-captions.srt:46",
+						6.972766964780236
+					],
+					[
+						"lecture-captions.srt:31",
+						6.95156447012333
+					],
+					[
+						"lecture-captions.srt:47",
+						6.807893993739221
+					],
+					[
+						"lecture-captions.srt:50",
+						6.710099119380448
+					],
+					[
+						"lecture-captions.srt:37",
+						6.672046121309926
+					],
+					[
+						"bits-lecture.pdf.txt:4",
+						6.06015838304454
+					],
+					[
+						"lecture-captions.srt:5",
+						5.975373305559197
+					],
+					[
+						"lecture-captions.srt:36",
+						5.975373305559197
 					],
 					[
 						"lecture-captions.srt:6",
-						5.858953763273456
+						5.867461493847119
 					],
 					[
 						"lecture-captions.srt:59",
-						5.832780111668119
-					],
-					[
-						"lecture-captions.srt:68",
-						5.806943329334597
-					],
-					[
-						"lecture-captions.srt:7",
-						5.731390394357869
-					],
-					[
-						"lecture-captions.srt:53",
-						5.731390394357869
-					],
-					[
-						"lecture-captions.srt:40",
-						5.706838086084217
-					],
-					[
-						"lecture-captions.srt:55",
-						5.682591928678636
-					],
-					[
-						"lecture-captions.srt:76",
-						5.634995443584206
-					],
-					[
-						"lecture-captions.srt:2",
-						5.611634150592745
+						5.841353203262691
 					],
 					[
 						"lecture-captions.srt:72",
-						5.611634150592745
+						5.76500991143512
 					],
 					[
-						"lecture-captions.srt:66",
-						5.588557069441874
+						"lecture-captions.srt:7",
+						5.740201916682324
 					],
 					[
-						"lecture-captions.srt:3",
-						5.5657590449386785
+						"lecture-captions.srt:53",
+						5.740201916682324
 					],
 					[
-						"lecture-captions.srt:12",
-						5.5657590449386785
+						"lecture-captions.srt:40",
+						5.7157038167430825
+					],
+					[
+						"lecture-captions.srt:55",
+						5.69150984097577
+					],
+					[
+						"lecture-captions.srt:81",
+						5.69150984097577
 					],
 					[
 						"lecture-captions.srt:65",
-						5.54323504581798
+						5.644011886984863
 					],
 					[
-						"lecture-captions.srt:73",
-						5.54323504581798
+						"lecture-captions.srt:76",
+						5.644011886984863
 					],
 					[
-						"lecture-captions.srt:79",
-						5.54323504581798
+						"lecture-captions.srt:2",
+						5.620697062137011
+					],
+					[
+						"lecture-captions.srt:66",
+						5.620697062137011
+					],
+					[
+						"lecture-captions.srt:70",
+						5.620697062137011
+					],
+					[
+						"lecture-captions.srt:3",
+						5.574909579667615
+					],
+					[
+						"lecture-captions.srt:12",
+						5.574909579667615
+					],
+					[
+						"lecture-captions.srt:69",
+						5.574909579667615
 					],
 					[
 						"lecture-captions.srt:1",
-						5.52098016104063
+						5.530211588552715
 					],
 					[
 						"lecture-captions.srt:19",
-						5.49898959622374
+						5.508259072271177
 					],
 					[
 						"lecture-captions.srt:49",
-						5.49898959622374
+						5.508259072271177
+					],
+					[
+						"lecture-captions.srt:73",
+						5.465123826688113
 					],
 					[
 						"lecture-captions.srt:54",
-						5.413578542399507
+						5.422985317655254
 					],
 					[
 						"lecture-captions.srt:10",
-						5.29264364505617
+						5.302216305774211
 					]
 				]
 			},
@@ -2380,487 +2380,491 @@
 				"hits": [
 					[
 						"git-lab.pdf.txt:6",
-						0.09283586244159724
+						0.0719322656124008
 					],
 					[
 						"git-lab.pdf.txt:8",
-						0.09227844229339763
+						0.07150252484663952
 					],
 					[
 						"git-lab.pdf.txt:23",
-						0.09206822072986157
+						0.07134064857974742
 					],
 					[
 						"git-lab.pdf.txt:9",
-						0.09187735656801821
+						0.07119224794847819
 					],
 					[
 						"git-lab.pdf.txt:15",
-						0.09168696220247709
+						0.07104732830605075
 					],
 					[
 						"git-lab.pdf.txt:22",
-						0.0916605080335681
-					],
-					[
-						"lecture-captions.srt:76",
-						0.0914993636998883
-					],
-					[
-						"lecture-captions.srt:81",
-						0.09149346461230788
+						0.07102604844588879
 					],
 					[
 						"git-lab.pdf.txt:17",
-						0.09130908678492047
+						0.07075574839943499
 					],
 					[
 						"git-lab.pdf.txt:3",
-						0.0910621160087394
+						0.07056444648160097
 					],
 					[
 						"git-lab.pdf.txt:14",
-						0.0909472379947567
+						0.07047637929471212
 					],
 					[
 						"git-lab.pdf.txt:18",
-						0.09089982932918812
+						0.07043986682652419
 					],
 					[
 						"git-lab.pdf.txt:4",
-						0.0908804015108406
+						0.0704255918442019
 					],
 					[
 						"lecture-captions.srt:15",
-						0.09086845294311562
+						0.07041132712172604
 					],
 					[
 						"git-lab.pdf.txt:16",
-						0.0908176136562002
+						0.07037568838725973
 					],
 					[
 						"lecture-captions.srt:58",
-						0.09071680380439616
+						0.07029034763394094
 					],
 					[
 						"lecture-captions.srt:18",
-						0.09062989916703086
+						0.07022650703629982
 					],
 					[
 						"git-lab.pdf.txt:21",
-						0.09044725500393279
+						0.07009044577836143
 					],
 					[
 						"git-lab.pdf.txt:2",
-						0.09043006983165282
+						0.07007670024108908
 					],
 					[
 						"git-lab.pdf.txt:12",
-						0.0903739922552632
+						0.0700335095233959
 					],
 					[
 						"git-lab.pdf.txt:20",
-						0.09028968354210946
+						0.06996908198247208
 					],
 					[
 						"lecture-captions.srt:2",
-						0.09020911725974538
+						0.06990247068908911
 					],
 					[
 						"lecture-captions.srt:57",
-						0.09006162312507512
+						0.06978753806825795
 					],
 					[
 						"problem-set.txt:6",
-						0.0895200952032188
-					],
-					[
-						"lecture-captions.srt:66",
-						0.08932850853522087
-					],
-					[
-						"lecture-captions.srt:28",
-						0.08926169609382091
-					],
-					[
-						"git-lab.pdf.txt:5",
-						0.08911207019058423
-					],
-					[
-						"lecture-captions.srt:24",
-						0.08885661328688663
-					],
-					[
-						"problem-set.txt:2",
-						0.08867775203764873
-					],
-					[
-						"lecture-captions.srt:29",
-						0.08855581835411971
-					],
-					[
-						"problem-set.txt:3",
-						0.08842335259820083
-					],
-					[
-						"lecture-captions.srt:41",
-						0.08825757303442738
-					],
-					[
-						"problem-set.txt:4",
-						0.08825325797977294
-					],
-					[
-						"lecture-captions.srt:34",
-						0.08796184504787895
-					],
-					[
-						"git-lab.pdf.txt:13",
-						0.08792581557655542
-					],
-					[
-						"lecture-captions.srt:69",
-						0.08786382295885642
-					],
-					[
-						"lecture-captions.srt:7",
-						0.08780935395339286
-					],
-					[
-						"lecture-captions.srt:53",
-						0.08780935395339286
-					],
-					[
-						"lecture-captions.srt:56",
-						0.08780935395339286
-					],
-					[
-						"problem-set.txt:1",
-						0.08778096783939517
-					],
-					[
-						"lecture-captions.srt:33",
-						0.08773686094141493
-					],
-					[
-						"lecture-captions.srt:74",
-						0.08773686094141493
-					],
-					[
-						"lecture-captions.srt:25",
-						0.08766860265716978
-					],
-					[
-						"problem-set.txt:5",
-						0.08747068674274222
-					],
-					[
-						"lecture-captions.srt:44",
-						0.08725533250770165
-					],
-					[
-						"lecture-captions.srt:32",
-						0.08718530436431464
-					],
-					[
-						"lecture-captions.srt:45",
-						0.08714558456231486
-					],
-					[
-						"lecture-captions.srt:12",
-						0.0870361848213927
-					],
-					[
-						"lecture-captions.srt:63",
-						0.08692713163040341
-					],
-					[
-						"lecture-captions.srt:22",
-						0.08681842334528082
-					],
-					[
-						"lecture-captions.srt:52",
-						0.08671189252596383
-					],
-					[
-						"lecture-captions.srt:64",
-						0.08671005833234186
-					],
-					[
-						"git-lab.pdf.txt:10",
-						0.08653973554895307
-					],
-					[
-						"lecture-captions.srt:26",
-						0.0864943516397076
-					],
-					[
-						"lecture-captions.srt:11",
-						0.08621065379468736
-					],
-					[
-						"lecture-captions.srt:40",
-						0.08621065379468736
-					],
-					[
-						"lecture-captions.srt:75",
-						0.08621065379468736
-					],
-					[
-						"bits-lecture.pdf.txt:4",
-						0.08611380787827608
-					],
-					[
-						"git-lab.pdf.txt:11",
-						0.0860410029249178
-					],
-					[
-						"lecture-captions.srt:23",
-						0.08596528628529468
-					],
-					[
-						"lecture-captions.srt:67",
-						0.08596277408867084
-					],
-					[
-						"lecture-captions.srt:71",
-						0.08596277408867084
-					],
-					[
-						"lecture-captions.srt:50",
-						0.08585530334777323
-					],
-					[
-						"lecture-captions.srt:46",
-						0.08571669429794894
-					],
-					[
-						"lecture-captions.srt:10",
-						0.08564493602511476
-					],
-					[
-						"lecture-captions.srt:77",
-						0.08564493602511476
-					],
-					[
-						"lecture-captions.srt:60",
-						0.08559432325553738
-					],
-					[
-						"lecture-captions.srt:42",
-						0.08547239488900135
-					],
-					[
-						"bits-lecture.pdf.txt:3",
-						0.08523231476880536
-					],
-					[
-						"lecture-captions.srt:1",
-						0.08522985660993819
-					],
-					[
-						"lecture-captions.srt:48",
-						0.08494354569935347
-					],
-					[
-						"lecture-captions.srt:62",
-						0.0845150259982474
-					],
-					[
-						"lecture-captions.srt:16",
-						0.08437340597562722
-					],
-					[
-						"git-lab.pdf.txt:19",
-						0.084156750726223
-					],
-					[
-						"lecture-captions.srt:21",
-						0.0838164550717881
-					],
-					[
-						"lecture-captions.srt:78",
-						0.0838164550717881
-					],
-					[
-						"lecture-captions.srt:43",
-						0.08339874892011111
-					],
-					[
-						"lecture-captions.srt:73",
-						0.0832618504713189
-					],
-					[
-						"lecture-captions.srt:79",
-						0.0832618504713189
-					],
-					[
-						"lecture-captions.srt:19",
-						0.08298977061913226
-					],
-					[
-						"lecture-captions.srt:54",
-						0.08245237942840844
-					],
-					[
-						"lecture-captions.srt:8",
-						0.08228963833231823
-					],
-					[
-						"lecture-captions.srt:59",
-						0.08228963833231823
-					],
-					[
-						"lecture-captions.srt:51",
-						0.08163362174203558
-					],
-					[
-						"lecture-captions.srt:13",
-						0.08147171012874113
-					],
-					[
-						"bits-lecture.pdf.txt:13",
-						0.08136968480318003
-					],
-					[
-						"lecture-captions.srt:17",
-						0.08131062274639397
-					],
-					[
-						"lecture-captions.srt:55",
-						0.08131062274639397
-					],
-					[
-						"git-lab.pdf.txt:1",
-						0.0810385570425996
-					],
-					[
-						"lecture-captions.srt:20",
-						0.08083224352425018
-					],
-					[
-						"lecture-captions.srt:27",
-						0.0806743909196658
-					],
-					[
-						"lecture-captions.srt:3",
-						0.08051733178500625
-					],
-					[
-						"lecture-captions.srt:65",
-						0.08036106015252614
-					],
-					[
-						"bits-lecture.pdf.txt:10",
-						0.0803144202813996
-					],
-					[
-						"lecture-captions.srt:49",
-						0.08005085582085497
-					],
-					[
-						"lecture-captions.srt:5",
-						0.07929382461612214
-					],
-					[
-						"lecture-captions.srt:70",
-						0.07889491342930635
-					],
-					[
-						"lecture-captions.srt:80",
-						0.07889491342930635
-					],
-					[
-						"lecture-captions.srt:39",
-						0.07869740447847003
-					],
-					[
-						"lecture-captions.srt:37",
-						0.0785451327762392
-					],
-					[
-						"lecture-captions.srt:35",
-						0.07792005455178101
-					],
-					[
-						"lecture-captions.srt:30",
-						0.07679076827774685
-					],
-					[
-						"lecture-captions.srt:14",
-						0.07642376838925959
-					],
-					[
-						"bits-lecture.pdf.txt:12",
-						0.0758909099927576
-					],
-					[
-						"lecture-captions.srt:38",
-						0.07552606772733078
-					],
-					[
-						"lecture-captions.srt:9",
-						0.07482758977905203
-					],
-					[
-						"bits-lecture.pdf.txt:8",
-						0.07457872178888034
-					],
-					[
-						"bits-lecture.pdf.txt:9",
-						0.07457872178888034
-					],
-					[
-						"bits-lecture.pdf.txt:5",
-						0.07308077476678229
-					],
-					[
-						"lecture-captions.srt:36",
-						0.07283881940407293
-					],
-					[
-						"lecture-captions.srt:6",
-						0.07189195656210957
-					],
-					[
-						"lecture-captions.srt:4",
-						0.07143072233133431
-					],
-					[
-						"lecture-captions.srt:61",
-						0.07031156689457572
-					],
-					[
-						"lecture-captions.srt:31",
-						0.069449555044192
+						0.06937522237570823
 					],
 					[
 						"lecture-captions.srt:82",
-						0.06884256728519104
+						0.06937130032876106
 					],
 					[
-						"lecture-captions.srt:47",
-						0.06800770556908954
+						"lecture-captions.srt:28",
+						0.06916983387534978
 					],
 					[
-						"git-lab.pdf.txt:7",
-						0.06763057298929649
+						"git-lab.pdf.txt:5",
+						0.06906091094543014
 					],
 					[
-						"bits-lecture.pdf.txt:7",
-						0.0636427424475617
+						"lecture-captions.srt:24",
+						0.06885784670488007
 					],
 					[
-						"bits-lecture.pdf.txt:6",
-						0.062035210534595035
+						"lecture-captions.srt:77",
+						0.06880693917580089
 					],
 					[
-						"bits-lecture.pdf.txt:11",
-						0.062035210534595035
+						"problem-set.txt:2",
+						0.06872687547085189
+					],
+					[
+						"lecture-captions.srt:29",
+						0.06862616574895058
+					],
+					[
+						"lecture-captions.srt:76",
+						0.06862616574895058
+					],
+					[
+						"problem-set.txt:3",
+						0.06853032518931816
+					],
+					[
+						"problem-set.txt:4",
+						0.06839927516458787
+					],
+					[
+						"lecture-captions.srt:41",
+						0.06839643650483539
+					],
+					[
+						"lecture-captions.srt:34",
+						0.06816863441374993
+					],
+					[
+						"git-lab.pdf.txt:13",
+						0.06814562827653217
+					],
+					[
+						"lecture-captions.srt:7",
+						0.06804913637378444
+					],
+					[
+						"lecture-captions.srt:53",
+						0.06804913637378444
+					],
+					[
+						"lecture-captions.srt:56",
+						0.06804913637378444
+					],
+					[
+						"problem-set.txt:1",
+						0.06803591788325362
+					],
+					[
+						"lecture-captions.srt:33",
+						0.06799059694185179
+					],
+					[
+						"lecture-captions.srt:25",
+						0.06794273532722622
+					],
+					[
+						"problem-set.txt:5",
+						0.06779567264009238
+					],
+					[
+						"lecture-captions.srt:74",
+						0.0676917884904842
+					],
+					[
+						"lecture-captions.srt:44",
+						0.06762235707518445
+					],
+					[
+						"lecture-captions.srt:32",
+						0.0675704014298998
+					],
+					[
+						"lecture-captions.srt:45",
+						0.06753780999441057
+					],
+					[
+						"lecture-captions.srt:12",
+						0.06745352953107352
+					],
+					[
+						"lecture-captions.srt:67",
+						0.06739627450244462
+					],
+					[
+						"lecture-captions.srt:22",
+						0.06728576342793309
+					],
+					[
+						"lecture-captions.srt:52",
+						0.0672010686274066
+					],
+					[
+						"git-lab.pdf.txt:10",
+						0.06707452558223045
+					],
+					[
+						"lecture-captions.srt:26",
+						0.06703608268065435
+					],
+					[
+						"lecture-captions.srt:11",
+						0.06681491435758279
+					],
+					[
+						"lecture-captions.srt:40",
+						0.06681491435758279
+					],
+					[
+						"bits-lecture.pdf.txt:4",
+						0.06673669635599891
+					],
+					[
+						"lecture-captions.srt:81",
+						0.06671925150100577
+					],
+					[
+						"git-lab.pdf.txt:11",
+						0.06669020241728472
+					],
+					[
+						"lecture-captions.srt:64",
+						0.06662511570864615
+					],
+					[
+						"lecture-captions.srt:23",
+						0.06662228239157594
+					],
+					[
+						"lecture-captions.srt:50",
+						0.06654368664303288
+					],
+					[
+						"lecture-captions.srt:65",
+						0.06652896334380558
+					],
+					[
+						"lecture-captions.srt:46",
+						0.06643433429885255
+					],
+					[
+						"lecture-captions.srt:66",
+						0.06643433429885255
+					],
+					[
+						"lecture-captions.srt:10",
+						0.06638158339306756
+					],
+					[
+						"lecture-captions.srt:60",
+						0.06634004613592459
+					],
+					[
+						"lecture-captions.srt:78",
+						0.06634004613592459
+					],
+					[
+						"lecture-captions.srt:42",
+						0.06624609701639536
+					],
+					[
+						"lecture-captions.srt:69",
+						0.06624609701639536
+					],
+					[
+						"lecture-captions.srt:1",
+						0.06605920861890457
+					],
+					[
+						"bits-lecture.pdf.txt:3",
+						0.06605759122605144
+					],
+					[
+						"lecture-captions.srt:48",
+						0.06583509916878962
+					],
+					[
+						"lecture-captions.srt:62",
+						0.06550491011304153
+					],
+					[
+						"lecture-captions.srt:16",
+						0.06539578145100333
+					],
+					[
+						"git-lab.pdf.txt:19",
+						0.06523647892452733
+					],
+					[
+						"lecture-captions.srt:63",
+						0.06496385993306864
+					],
+					[
+						"lecture-captions.srt:79",
+						0.06496385993306864
+					],
+					[
+						"lecture-captions.srt:21",
+						0.06496153505991337
+					],
+					[
+						"lecture-captions.srt:70",
+						0.06485701336752468
+					],
+					[
+						"lecture-captions.srt:14",
+						0.06475061462500933
+					],
+					[
+						"lecture-captions.srt:43",
+						0.0646446608959881
+					],
+					[
+						"lecture-captions.srt:75",
+						0.0646446608959881
+					],
+					[
+						"lecture-captions.srt:19",
+						0.0643294420448734
+					],
+					[
+						"lecture-captions.srt:71",
+						0.06412147074768876
+					],
+					[
+						"lecture-captions.srt:73",
+						0.06412147074768876
+					],
+					[
+						"lecture-captions.srt:54",
+						0.06391521403395004
+					],
+					[
+						"lecture-captions.srt:8",
+						0.0637849462959223
+					],
+					[
+						"lecture-captions.srt:59",
+						0.0637849462959223
+					],
+					[
+						"lecture-captions.srt:35",
+						0.06353083482953975
+					],
+					[
+						"lecture-captions.srt:51",
+						0.06327930866681603
+					],
+					[
+						"lecture-captions.srt:13",
+						0.06315450277625721
+					],
+					[
+						"bits-lecture.pdf.txt:13",
+						0.06306805823634339
+					],
+					[
+						"lecture-captions.srt:17",
+						0.06303032855351912
+					],
+					[
+						"lecture-captions.srt:55",
+						0.06303032855351912
+					],
+					[
+						"git-lab.pdf.txt:1",
+						0.06282831849361942
+					],
+					[
+						"lecture-captions.srt:20",
+						0.06266154829857443
+					],
+					[
+						"lecture-captions.srt:27",
+						0.0625398533919317
+					],
+					[
+						"lecture-captions.srt:3",
+						0.06241876671189743
+					],
+					[
+						"bits-lecture.pdf.txt:10",
+						0.06225478253181341
+					],
+					[
+						"lecture-captions.srt:49",
+						0.06205911077234153
+					],
+					[
+						"lecture-captions.srt:80",
+						0.061623351547773535
+					],
+					[
+						"lecture-captions.srt:5",
+						0.06146807196344581
+					],
+					[
+						"lecture-captions.srt:39",
+						0.06100826067666589
+					],
+					[
+						"lecture-captions.srt:37",
+						0.06089797904564301
 					],
 					[
 						"lecture-captions.srt:72",
-						0.056130872814294054
+						0.06026142447744963
+					],
+					[
+						"lecture-captions.srt:30",
+						0.05953798950774784
+					],
+					[
+						"lecture-captions.srt:68",
+						0.058975360450431
+					],
+					[
+						"bits-lecture.pdf.txt:12",
+						0.058830877897988854
+					],
+					[
+						"lecture-captions.srt:38",
+						0.05856244540093982
+					],
+					[
+						"lecture-captions.srt:9",
+						0.0580235653132497
+					],
+					[
+						"bits-lecture.pdf.txt:8",
+						0.05781910968881918
+					],
+					[
+						"bits-lecture.pdf.txt:9",
+						0.05781910968881918
+					],
+					[
+						"bits-lecture.pdf.txt:5",
+						0.056663789568849696
+					],
+					[
+						"lecture-captions.srt:36",
+						0.056477144703213085
+					],
+					[
+						"lecture-captions.srt:6",
+						0.05574664665403665
+					],
+					[
+						"lecture-captions.srt:4",
+						0.05539075799076507
+					],
+					[
+						"lecture-captions.srt:61",
+						0.05452708150915698
+					],
+					[
+						"lecture-captions.srt:31",
+						0.053861717586124666
+					],
+					[
+						"lecture-captions.srt:47",
+						0.052748538148931344
+					],
+					[
+						"git-lab.pdf.txt:7",
+						0.05242863098100587
+					],
+					[
+						"bits-lecture.pdf.txt:7",
+						0.049352358531568476
+					],
+					[
+						"bits-lecture.pdf.txt:6",
+						0.04811149102126659
+					],
+					[
+						"bits-lecture.pdf.txt:11",
+						0.04811149102126659
 					]
 				]
 			},
@@ -2881,303 +2885,307 @@
 				"hits": [
 					[
 						"bits-lecture.pdf.txt:2",
-						9.908363827740489
+						9.865825740567256
 					],
 					[
 						"bits-lecture.pdf.txt:5",
-						9.698751148888672
+						9.65086057448684
 					],
 					[
 						"bits-lecture.pdf.txt:14",
-						9.653432665348843
+						9.613176211412856
 					],
 					[
 						"bits-lecture.pdf.txt:6",
-						9.556508573439725
+						9.517094508738317
 					],
 					[
 						"bits-lecture.pdf.txt:4",
-						9.325784727847534
+						9.288320315308269
 					],
 					[
 						"bits-lecture.pdf.txt:1",
-						4.16851272907398
+						4.170945277163065
 					],
 					[
 						"bits-lecture.pdf.txt:7",
-						3.783695457407958
+						3.7878258403012537
 					],
 					[
 						"bits-lecture.pdf.txt:12",
-						3.7640247425612214
+						3.768226684014597
 					],
 					[
 						"bits-lecture.pdf.txt:13",
-						3.725530011378947
+						3.7298677003612144
 					],
 					[
 						"bits-lecture.pdf.txt:11",
-						3.688124289937576
+						3.692588446187551
 					],
 					[
 						"bits-lecture.pdf.txt:8",
-						3.6698154680794803
+						3.674339570840513
 					],
 					[
 						"bits-lecture.pdf.txt:9",
-						3.6698154680794803
+						3.674339570840513
 					],
 					[
 						"bits-lecture.pdf.txt:10",
-						3.6339586128546997
+						3.6385963948983187
 					],
 					[
 						"bits-lecture.pdf.txt:3",
-						3.499942839991119
-					],
-					[
-						"git-lab.pdf.txt:6",
-						1.376600844793662
-					],
-					[
-						"git-lab.pdf.txt:8",
-						1.3725145942583352
-					],
-					[
-						"git-lab.pdf.txt:22",
-						1.3704832932144415
+						3.504961848530531
 					],
 					[
 						"lecture-captions.srt:51",
-						1.3625712569484527
+						1.4020171692292622
+					],
+					[
+						"git-lab.pdf.txt:6",
+						1.3457971099260642
+					],
+					[
+						"git-lab.pdf.txt:8",
+						1.3418226557306874
+					],
+					[
+						"git-lab.pdf.txt:22",
+						1.3398468674014203
 					],
 					[
 						"git-lab.pdf.txt:9",
-						1.3501551351797791
+						1.3199825694081138
 					],
 					[
 						"lecture-captions.srt:2",
-						1.3461911738207888
-					],
-					[
-						"git-lab.pdf.txt:23",
-						1.2991895438906778
-					],
-					[
-						"lecture-captions.srt:21",
-						1.2972154533150742
-					],
-					[
-						"git-lab.pdf.txt:20",
-						1.296992425297691
-					],
-					[
-						"git-lab.pdf.txt:18",
-						1.2883016268532788
-					],
-					[
-						"git-lab.pdf.txt:17",
-						1.275551386444137
-					],
-					[
-						"lecture-captions.srt:62",
-						1.2472679565131635
-					],
-					[
-						"git-lab.pdf.txt:2",
-						1.2341565092223117
-					],
-					[
-						"git-lab.pdf.txt:11",
-						1.2341565092223117
-					],
-					[
-						"git-lab.pdf.txt:12",
-						1.2316044518492775
-					],
-					[
-						"lecture-captions.srt:15",
-						1.2241603286720164
-					],
-					[
-						"lecture-captions.srt:65",
-						1.2130328743937364
+						1.3159788469746432
 					],
 					[
 						"lecture-captions.srt:49",
-						1.2057654182657904
+						1.300541045686012
+					],
+					[
+						"git-lab.pdf.txt:23",
+						1.2703945740555411
+					],
+					[
+						"git-lab.pdf.txt:20",
+						1.268256250905941
+					],
+					[
+						"lecture-captions.srt:21",
+						1.2680709725969264
+					],
+					[
+						"git-lab.pdf.txt:18",
+						1.2597975402580508
+					],
+					[
+						"git-lab.pdf.txt:17",
+						1.2473864077062669
+					],
+					[
+						"lecture-captions.srt:62",
+						1.2194868407588944
+					],
+					[
+						"git-lab.pdf.txt:2",
+						1.2069636163009088
+					],
+					[
+						"git-lab.pdf.txt:11",
+						1.2069636163009088
+					],
+					[
+						"git-lab.pdf.txt:12",
+						1.2044788144945078
+					],
+					[
+						"lecture-captions.srt:65",
+						1.2006706693659648
+					],
+					[
+						"lecture-captions.srt:15",
+						1.1970006902659531
 					],
 					[
 						"git-lab.pdf.txt:5",
-						1.1996783641916031
+						1.1733883465265005
 					],
 					[
 						"git-lab.pdf.txt:14",
-						1.1996783641916031
+						1.1733883465265005
 					],
 					[
 						"git-lab.pdf.txt:4",
-						1.161153727395816
+						1.1358578699234256
 					],
 					[
 						"problem-set.txt:2",
-						1.158992329527
+						1.1337517895147093
 					],
 					[
 						"git-lab.pdf.txt:16",
-						1.0953377523762935
+						1.0715352143112353
 					],
 					[
 						"git-lab.pdf.txt:3",
-						1.0871394943593906
+						1.0635444223433683
 					],
 					[
 						"git-lab.pdf.txt:21",
-						1.0764742706162216
+						1.0531479863164046
 					],
 					[
 						"git-lab.pdf.txt:13",
-						1.0661013561397354
+						1.0430352910202798
 					],
 					[
 						"git-lab.pdf.txt:15",
-						1.031932532133763
+						1.0097152568405772
 					],
 					[
 						"problem-set.txt:3",
-						1.031932532133763
+						1.0097152568405772
 					],
 					[
 						"lecture-captions.srt:6",
-						1.0298466159980237
+						1.0072551533299752
 					],
 					[
 						"lecture-captions.srt:48",
-						1.0252459914457306
+						1.002773196309315
 					],
 					[
 						"lecture-captions.srt:28",
-						1.0207045794582787
+						0.9983486612936389
 					],
 					[
 						"lecture-captions.srt:52",
-						1.0207045794582787
+						0.9983486612936389
 					],
 					[
 						"lecture-captions.srt:7",
-						1.007424403925535
+						0.9854087611475547
 					],
 					[
 						"lecture-captions.srt:16",
-						1.007424403925535
+						0.9854087611475547
 					],
 					[
 						"lecture-captions.srt:11",
-						1.0031087679584005
+						0.9812032222724434
 					],
 					[
 						"lecture-captions.srt:40",
-						1.0031087679584005
-					],
-					[
-						"lecture-captions.srt:75",
-						1.0031087679584005
+						0.9812032222724434
 					],
 					[
 						"lecture-captions.srt:55",
-						0.9988469450862666
-					],
-					[
-						"lecture-captions.srt:67",
-						0.9946379350255956
+						0.977049891773944
 					],
 					[
 						"lecture-captions.srt:29",
-						0.9904807621313576
+						0.9688960148409397
+					],
+					[
+						"lecture-captions.srt:63",
+						0.9688960148409397
 					],
 					[
 						"lecture-captions.srt:20",
-						0.9863744746430684
+						0.9648936063885603
 					],
 					[
 						"lecture-captions.srt:44",
-						0.9863744746430684
+						0.9648936063885603
 					],
 					[
 						"lecture-captions.srt:46",
-						0.9863744746430684
-					],
-					[
-						"lecture-captions.srt:45",
-						0.9823181439583459
+						0.9648936063885603
 					],
 					[
 						"lecture-captions.srt:66",
-						0.9823181439583459
+						0.9648936063885603
 					],
 					[
 						"problem-set.txt:1",
-						0.9821131688561876
+						0.9611103990821194
+					],
+					[
+						"lecture-captions.srt:45",
+						0.9609396808594068
 					],
 					[
 						"lecture-captions.srt:3",
-						0.9783108639328183
+						0.9570333626147123
 					],
 					[
 						"lecture-captions.srt:41",
-						0.9783108639328183
+						0.9570333626147123
 					],
 					[
 						"lecture-captions.srt:42",
-						0.9783108639328183
+						0.9570333626147123
 					],
 					[
 						"lecture-captions.srt:43",
-						0.9783108639328183
+						0.9570333626147123
 					],
 					[
-						"lecture-captions.srt:73",
-						0.9743517502052788
+						"lecture-captions.srt:75",
+						0.9570333626147123
+					],
+					[
+						"lecture-captions.srt:68",
+						0.9531737969758012
 					],
 					[
 						"lecture-captions.srt:38",
-						0.9627548764435032
+						0.9418673703705055
 					],
 					[
 						"lecture-captions.srt:26",
-						0.9589799976663164
+						0.938186666208306
+					],
+					[
+						"lecture-captions.srt:73",
+						0.938186666208306
 					],
 					[
 						"lecture-captions.srt:25",
-						0.9552491681471561
+						0.9345487345955706
 					],
 					[
 						"lecture-captions.srt:47",
-						0.9552491681471561
+						0.9345487345955706
 					],
 					[
 						"lecture-captions.srt:9",
-						0.9479166083775
+						0.9273982409818092
 					],
 					[
 						"lecture-captions.srt:32",
-						0.9372295386626637
+						0.9169753064002797
 					],
 					[
 						"lecture-captions.srt:50",
-						0.9372295386626637
+						0.9169753064002797
 					],
 					[
 						"lecture-captions.srt:37",
-						0.9303045164328505
+						0.9102206641938387
 					],
 					[
 						"problem-set.txt:4",
-						0.7904107116416185
+						0.7736381587019653
 					],
 					[
 						"problem-set.txt:5",
-						0.7863757176596855
+						0.7696949774769131
 					]
 				]
 			},
@@ -3186,479 +3194,483 @@
 				"hits": [
 					[
 						"bits-lecture.pdf.txt:9",
-						15.220758210993852
+						15.211198595233187
 					],
 					[
 						"bits-lecture.pdf.txt:10",
-						7.018465716776715
+						6.996742513217582
 					],
 					[
 						"problem-set.txt:3",
-						6.869605245091029
+						6.84401988206174
 					],
 					[
 						"problem-set.txt:2",
-						6.803890423175356
+						6.778798342135485
 					],
 					[
 						"problem-set.txt:1",
-						6.635271153672624
+						6.610079363478996
 					],
 					[
 						"problem-set.txt:6",
-						6.595193305451271
+						6.572757058544261
 					],
 					[
 						"problem-set.txt:4",
-						6.333813123186842
+						6.310972400081074
 					],
 					[
 						"problem-set.txt:5",
-						6.310250559080858
+						6.287570017654532
 					],
 					[
 						"bits-lecture.pdf.txt:14",
-						6.024087188060177
+						5.993654972153776
 					],
 					[
 						"bits-lecture.pdf.txt:8",
-						5.91776205561485
+						5.890767807651251
 					],
 					[
 						"lecture-captions.srt:5",
-						5.685965526238351
+						5.666407724294609
 					],
 					[
 						"lecture-captions.srt:59",
-						5.616074033911568
-					],
-					[
-						"lecture-captions.srt:35",
-						5.567521386691613
-					],
-					[
-						"lecture-captions.srt:56",
-						5.520180818085024
-					],
-					[
-						"lecture-captions.srt:7",
-						5.500416751432837
-					],
-					[
-						"lecture-captions.srt:75",
-						5.496950888430558
-					],
-					[
-						"lecture-captions.srt:76",
-						5.44119188213033
-					],
-					[
-						"lecture-captions.srt:45",
-						5.405708789305041
+						5.588263842286666
 					],
 					[
 						"lecture-captions.srt:67",
-						5.391996964561249
+						5.564075653617274
 					],
 					[
-						"lecture-captions.srt:44",
-						5.386614540978833
+						"lecture-captions.srt:35",
+						5.549899176580277
 					],
 					[
-						"lecture-captions.srt:60",
-						5.384991744905461
+						"lecture-captions.srt:56",
+						5.492951086818258
 					],
 					[
-						"lecture-captions.srt:12",
-						5.363402757473244
+						"lecture-captions.srt:7",
+						5.476325945856811
 					],
 					[
 						"lecture-captions.srt:65",
-						5.363043732405072
+						5.4125533462960895
+					],
+					[
+						"lecture-captions.srt:76",
+						5.4125533462960895
+					],
+					[
+						"lecture-captions.srt:45",
+						5.375972473646699
+					],
+					[
+						"lecture-captions.srt:44",
+						5.3632656662523885
+					],
+					[
+						"lecture-captions.srt:60",
+						5.358558421953202
+					],
+					[
+						"lecture-captions.srt:12",
+						5.337094298446563
+					],
+					[
+						"lecture-captions.srt:75",
+						5.319933003136298
 					],
 					[
 						"lecture-captions.srt:49",
-						5.23986374101022
+						5.223446328532326
 					],
 					[
 						"lecture-captions.srt:43",
-						0.12675877827657617
+						0.10686910183287746
 					],
 					[
 						"lecture-captions.srt:18",
-						0.12288072923292158
-					],
-					[
-						"lecture-captions.srt:71",
-						0.12226721726115322
+						0.10360893604697705
 					],
 					[
 						"lecture-captions.srt:10",
-						0.1222299199491863
-					],
-					[
-						"lecture-captions.srt:77",
-						0.1222299199491863
-					],
-					[
-						"lecture-captions.srt:52",
-						0.11960524563826551
-					],
-					[
-						"lecture-captions.srt:57",
-						0.11936578189547373
-					],
-					[
-						"lecture-captions.srt:53",
-						0.1188905301806058
-					],
-					[
-						"lecture-captions.srt:24",
-						0.11865472344881822
-					],
-					[
-						"lecture-captions.srt:66",
-						0.11749351436036569
-					],
-					[
-						"lecture-captions.srt:3",
-						0.11726477473824788
-					],
-					[
-						"lecture-captions.srt:63",
-						0.11703718202777792
-					],
-					[
-						"lecture-captions.srt:19",
-						0.11658540300989668
-					],
-					[
-						"lecture-captions.srt:26",
-						0.11613810949511577
+						0.1030687040128293
 					],
 					[
 						"lecture-captions.srt:74",
-						0.11607152519116522
+						0.10187457024702913
 					],
 					[
-						"lecture-captions.srt:80",
-						0.11490189809051754
+						"lecture-captions.srt:71",
+						0.10158999884286062
 					],
 					[
-						"bits-lecture.pdf.txt:3",
-						0.11461424769134072
+						"lecture-captions.srt:77",
+						0.10158999884286062
 					],
 					[
-						"lecture-captions.srt:6",
-						0.11432846282603844
+						"lecture-captions.srt:52",
+						0.1008550158104654
 					],
 					[
-						"lecture-captions.srt:8",
-						0.11404452540511144
+						"lecture-captions.srt:57",
+						0.10065423268619503
 					],
 					[
-						"lecture-captions.srt:68",
-						0.11376241757218462
+						"lecture-captions.srt:53",
+						0.1002557305576241
+					],
+					[
+						"lecture-captions.srt:24",
+						0.10005799600584903
 					],
 					[
 						"lecture-captions.srt:81",
-						0.11376241757218462
+						0.09986126222857943
 					],
 					[
-						"lecture-captions.srt:55",
-						0.11237871310743328
+						"lecture-captions.srt:66",
+						0.09927699013942975
 					],
 					[
-						"lecture-captions.srt:61",
-						0.11237871310743328
-					],
-					[
-						"git-lab.pdf.txt:5",
-						0.11225885827109938
-					],
-					[
-						"git-lab.pdf.txt:18",
-						0.11209621086521665
-					],
-					[
-						"lecture-captions.srt:29",
-						0.11183743852952463
-					],
-					[
-						"bits-lecture.pdf.txt:2",
-						0.11171682039529912
-					],
-					[
-						"lecture-captions.srt:2",
-						0.1115693513431724
-					],
-					[
-						"lecture-captions.srt:72",
-						0.1115693513431724
-					],
-					[
-						"lecture-captions.srt:27",
-						0.11130294293337975
-					],
-					[
-						"lecture-captions.srt:31",
-						0.11130294293337975
-					],
-					[
-						"lecture-captions.srt:41",
-						0.11103819758048003
+						"lecture-captions.srt:3",
+						0.09889234236354459
 					],
 					[
 						"lecture-captions.srt:42",
-						0.11103819758048003
+						0.09889234236354459
 					],
 					[
-						"lecture-captions.srt:79",
-						0.11077509976045627
+						"lecture-captions.srt:19",
+						0.09832252626205368
 					],
 					[
-						"bits-lecture.pdf.txt:12",
-						0.11052689238068591
+						"lecture-captions.srt:26",
+						0.09794733681820718
 					],
 					[
-						"lecture-captions.srt:1",
-						0.11051363414190664
+						"lecture-captions.srt:80",
+						0.09763213693374552
 					],
 					[
-						"lecture-captions.srt:38",
-						0.10999553912888532
+						"bits-lecture.pdf.txt:3",
+						0.09665762589780937
 					],
 					[
-						"lecture-captions.srt:69",
-						0.10999553912888532
+						"lecture-captions.srt:6",
+						0.09641792579434959
 					],
 					[
-						"bits-lecture.pdf.txt:13",
-						0.109751894876411
+						"lecture-captions.srt:8",
+						0.09617976645724532
 					],
 					[
-						"lecture-captions.srt:25",
-						0.10948379363070572
+						"lecture-captions.srt:72",
+						0.09547438590456699
 					],
 					[
-						"lecture-captions.srt:54",
-						0.10923026558461688
+						"lecture-captions.srt:55",
+						0.0947823503412817
 					],
 					[
-						"bits-lecture.pdf.txt:6",
-						0.10899105977129324
+						"lecture-captions.srt:61",
+						0.0947823503412817
 					],
 					[
-						"lecture-captions.srt:58",
-						0.10899105977129324
+						"git-lab.pdf.txt:5",
+						0.09469898639722375
 					],
 					[
-						"lecture-captions.srt:32",
-						0.10823145456423373
+						"git-lab.pdf.txt:18",
+						0.09456246177665098
 					],
 					[
-						"lecture-captions.srt:50",
-						0.10823145456423373
+						"lecture-captions.srt:29",
+						0.09432822133787949
 					],
 					[
-						"git-lab.pdf.txt:21",
-						0.1080406116678747
+						"lecture-captions.srt:63",
+						0.09432822133787949
 					],
 					[
-						"lecture-captions.srt:37",
-						0.1077410369870598
+						"bits-lecture.pdf.txt:2",
+						0.09420580971571385
 					],
 					[
-						"lecture-captions.srt:70",
-						0.10538632656837313
+						"lecture-captions.srt:2",
+						0.09410328460838437
 					],
 					[
-						"git-lab.pdf.txt:15",
-						0.10485530612911843
+						"lecture-captions.srt:27",
+						0.0938797487254222
 					],
 					[
-						"lecture-captions.srt:48",
-						0.10436553248421451
-					],
-					[
-						"lecture-captions.srt:28",
-						0.1040311120336214
-					],
-					[
-						"lecture-captions.srt:62",
-						0.10337081357051225
-					],
-					[
-						"lecture-captions.srt:16",
-						0.10304486313031451
-					],
-					[
-						"lecture-captions.srt:51",
-						0.10304486313031451
-					],
-					[
-						"lecture-captions.srt:40",
-						0.10272166461838536
-					],
-					[
-						"lecture-captions.srt:17",
-						0.10240118333033296
-					],
-					[
-						"bits-lecture.pdf.txt:1",
-						0.10211558815751635
-					],
-					[
-						"git-lab.pdf.txt:12",
-						0.10207265689774894
-					],
-					[
-						"lecture-captions.srt:30",
-						0.10176823650166478
-					],
-					[
-						"lecture-captions.srt:46",
-						0.10145570440960533
-					],
-					[
-						"lecture-captions.srt:73",
-						0.1005334855746646
-					],
-					[
-						"git-lab.pdf.txt:23",
-						0.10022089143716782
-					],
-					[
-						"lecture-captions.srt:34",
-						0.09993117486138857
-					],
-					[
-						"lecture-captions.srt:64",
-						0.09993117486138857
-					],
-					[
-						"git-lab.pdf.txt:13",
-						0.09982164228914187
-					],
-					[
-						"git-lab.pdf.txt:14",
-						0.09942669326334007
-					],
-					[
-						"lecture-captions.srt:47",
-						0.0990458587887464
-					],
-					[
-						"git-lab.pdf.txt:7",
-						0.0984966060249567
-					],
-					[
-						"bits-lecture.pdf.txt:7",
-						0.09268876267242877
-					],
-					[
-						"git-lab.pdf.txt:16",
-						0.09077917379852031
-					],
-					[
-						"git-lab.pdf.txt:1",
-						0.09055108238553138
-					],
-					[
-						"bits-lecture.pdf.txt:11",
-						0.0903475665165263
-					],
-					[
-						"git-lab.pdf.txt:6",
-						0.09032460355984673
-					],
-					[
-						"git-lab.pdf.txt:8",
-						0.0898764157454658
-					],
-					[
-						"git-lab.pdf.txt:19",
-						0.08943447687316829
-					],
-					[
-						"lecture-captions.srt:21",
-						0.08859054744020932
+						"lecture-captions.srt:31",
+						0.0938797487254222
 					],
 					[
 						"lecture-captions.srt:78",
-						0.08859054744020932
+						0.0938797487254222
 					],
 					[
-						"bits-lecture.pdf.txt:4",
-						0.08816629520531495
+						"lecture-captions.srt:41",
+						0.09365760064346182
 					],
 					[
-						"lecture-captions.srt:33",
-						0.08774779969872083
+						"lecture-captions.srt:69",
+						0.09365760064346182
 					],
 					[
-						"bits-lecture.pdf.txt:5",
-						0.08733494453943906
+						"lecture-captions.srt:68",
+						0.09343682747845468
 					],
 					[
-						"lecture-captions.srt:36",
-						0.08692761646257365
+						"lecture-captions.srt:1",
+						0.09321741650534372
 					],
 					[
-						"git-lab.pdf.txt:17",
-						0.08650540793225542
+						"bits-lecture.pdf.txt:12",
+						0.09320791846928414
 					],
 					[
-						"lecture-captions.srt:11",
-						0.08313543926315058
+						"lecture-captions.srt:38",
+						0.09278263101491643
 					],
 					[
-						"lecture-captions.srt:13",
-						0.08313543926315058
+						"bits-lecture.pdf.txt:13",
+						0.09255790717360178
 					],
 					[
-						"lecture-captions.srt:15",
-						0.0817485379918557
+						"lecture-captions.srt:25",
+						0.0923531454597667
 					],
 					[
-						"lecture-captions.srt:20",
-						0.0817485379918557
+						"lecture-captions.srt:54",
+						0.09214035996633711
+					],
+					[
+						"bits-lecture.pdf.txt:6",
+						0.09191970755648926
+					],
+					[
+						"lecture-captions.srt:58",
+						0.09191970755648926
+					],
+					[
+						"lecture-captions.srt:64",
+						0.0915096911935522
+					],
+					[
+						"lecture-captions.srt:32",
+						0.09130199237807553
+					],
+					[
+						"lecture-captions.srt:50",
+						0.09130199237807553
+					],
+					[
+						"git-lab.pdf.txt:21",
+						0.09115151131451037
+					],
+					[
+						"lecture-captions.srt:37",
+						0.09089031312755821
+					],
+					[
+						"git-lab.pdf.txt:15",
+						0.08847634578944592
+					],
+					[
+						"lecture-captions.srt:48",
+						0.08803832468495199
+					],
+					[
+						"lecture-captions.srt:28",
+						0.08775761027580337
+					],
+					[
+						"lecture-captions.srt:62",
+						0.08720331448786953
+					],
+					[
+						"lecture-captions.srt:16",
+						0.08692967294645453
+					],
+					[
+						"lecture-captions.srt:51",
+						0.08692967294645453
+					],
+					[
+						"lecture-captions.srt:40",
+						0.08665832970715928
+					],
+					[
+						"lecture-captions.srt:17",
+						0.086389255936078
+					],
+					[
+						"git-lab.pdf.txt:12",
+						0.08613011747545972
+					],
+					[
+						"bits-lecture.pdf.txt:1",
+						0.08609935182054347
+					],
+					[
+						"lecture-captions.srt:30",
+						0.0858578038545492
+					],
+					[
+						"lecture-captions.srt:79",
+						0.0858578038545492
+					],
+					[
+						"lecture-captions.srt:46",
+						0.08559537023827249
+					],
+					[
+						"lecture-captions.srt:70",
+						0.08559537023827249
 					],
 					[
 						"lecture-captions.srt:14",
-						0.08141235826335294
+						0.08533509545936482
+					],
+					[
+						"git-lab.pdf.txt:23",
+						0.08457428461840212
+					],
+					[
+						"lecture-captions.srt:34",
+						0.0843150605686455
+					],
+					[
+						"git-lab.pdf.txt:13",
+						0.0842387910762297
+					],
+					[
+						"git-lab.pdf.txt:14",
+						0.08390689393161076
+					],
+					[
+						"lecture-captions.srt:73",
+						0.08381732653625958
+					],
+					[
+						"lecture-captions.srt:47",
+						0.08357144443237335
+					],
+					[
+						"git-lab.pdf.txt:7",
+						0.08306460376823366
+					],
+					[
+						"bits-lecture.pdf.txt:7",
+						0.07819075245237105
+					],
+					[
+						"git-lab.pdf.txt:16",
+						0.07662355931635977
+					],
+					[
+						"git-lab.pdf.txt:1",
+						0.07643174477705734
+					],
+					[
+						"git-lab.pdf.txt:6",
+						0.07624128045031241
+					],
+					[
+						"bits-lecture.pdf.txt:11",
+						0.07622480052603824
+					],
+					[
+						"git-lab.pdf.txt:8",
+						0.0758643458069603
+					],
+					[
+						"git-lab.pdf.txt:19",
+						0.07549264409661502
+					],
+					[
+						"lecture-captions.srt:82",
+						0.07547661850525673
+					],
+					[
+						"lecture-captions.srt:21",
+						0.07474891976397036
+					],
+					[
+						"bits-lecture.pdf.txt:4",
+						0.0743924905449091
+					],
+					[
+						"lecture-captions.srt:33",
+						0.07404087449274532
+					],
+					[
+						"bits-lecture.pdf.txt:5",
+						0.07369397476690981
+					],
+					[
+						"lecture-captions.srt:36",
+						0.07335169710742652
+					],
+					[
+						"git-lab.pdf.txt:17",
+						0.07302852475347477
+					],
+					[
+						"lecture-captions.srt:11",
+						0.0701640807498076
+					],
+					[
+						"lecture-captions.srt:13",
+						0.0701640807498076
+					],
+					[
+						"lecture-captions.srt:15",
+						0.06899780940061162
+					],
+					[
+						"lecture-captions.srt:20",
+						0.06899780940061162
 					],
 					[
 						"lecture-captions.srt:22",
-						0.08042791891546215
+						0.06788703979483615
 					],
 					[
 						"lecture-captions.srt:9",
-						0.07856123497224526
+						0.06631658314041868
 					],
 					[
 						"git-lab.pdf.txt:9",
-						0.07391121366697949
+						0.06240247799990762
 					],
 					[
 						"git-lab.pdf.txt:10",
-						0.07246223169577083
+						0.06118222837710878
 					],
 					[
 						"git-lab.pdf.txt:11",
-						0.07109916049545652
+						0.06003407412490366
 					],
 					[
 						"git-lab.pdf.txt:3",
-						0.07023447459093801
+						0.05930559664073186
 					],
 					[
 						"git-lab.pdf.txt:20",
-						0.06879927664238059
+						0.058096257562949886
 					],
 					[
 						"git-lab.pdf.txt:4",
-						0.06517308272219628
+						0.055039505911259966
 					]
 				]
 			},
@@ -3667,187 +3679,183 @@
 				"hits": [
 					[
 						"git-lab.pdf.txt:19",
-						29.959904418400136
+						29.98895346386827
 					],
 					[
 						"git-lab.pdf.txt:6",
-						28.82399553624885
+						28.856060928249857
 					],
 					[
 						"git-lab.pdf.txt:7",
-						27.621924134102976
+						27.639632411879248
 					],
 					[
 						"git-lab.pdf.txt:20",
-						25.855541769085214
+						25.88498637003317
 					],
 					[
 						"git-lab.pdf.txt:5",
-						25.579975845888033
+						25.610213249610524
 					],
 					[
 						"git-lab.pdf.txt:13",
-						22.23390758721295
+						22.266920811769342
 					],
 					[
 						"lecture-captions.srt:37",
-						20.109704448568433
+						20.14607632446566
 					],
 					[
 						"lecture-captions.srt:74",
-						12.978539109499318
+						12.86284139821299
 					],
 					[
 						"lecture-captions.srt:52",
-						12.643271960050932
+						12.656876674922458
 					],
 					[
 						"git-lab.pdf.txt:10",
-						12.259035050491882
+						12.26614368955181
 					],
 					[
 						"git-lab.pdf.txt:11",
-						11.837204272320651
+						11.845772421971091
 					],
 					[
 						"git-lab.pdf.txt:9",
-						11.818381993138484
+						11.826931731803466
 					],
 					[
 						"git-lab.pdf.txt:18",
-						11.799736166190852
+						11.808877888902934
 					],
 					[
 						"git-lab.pdf.txt:23",
-						11.625165467511817
+						11.634785866996626
 					],
 					[
 						"git-lab.pdf.txt:3",
-						11.562844708621055
+						11.572565829032484
 					],
 					[
 						"git-lab.pdf.txt:21",
-						11.560218059239407
+						11.569581568992625
 					],
 					[
 						"git-lab.pdf.txt:2",
-						11.475138120562303
+						11.48500193927234
 					],
 					[
 						"git-lab.pdf.txt:22",
-						11.375606013651279
+						11.385659258461107
 					],
 					[
 						"git-lab.pdf.txt:12",
-						11.20328221161304
+						11.213341832453882
 					],
 					[
 						"git-lab.pdf.txt:4",
-						11.121092633366544
+						11.132199804054913
 					],
 					[
 						"git-lab.pdf.txt:8",
-						10.961740112464234
+						10.972686454350775
 					],
 					[
 						"git-lab.pdf.txt:17",
-						10.92598100014661
+						10.937694696772741
 					],
 					[
 						"git-lab.pdf.txt:14",
-						10.924274685599544
+						10.935377498249036
 					],
 					[
 						"git-lab.pdf.txt:16",
-						10.765201106146097
+						10.775536345454734
 					],
 					[
 						"git-lab.pdf.txt:15",
-						10.685796211608949
-					],
-					[
-						"lecture-captions.srt:81",
-						10.28097898740495
+						10.69827767622173
 					],
 					[
 						"lecture-captions.srt:10",
-						10.263999261410891
+						10.280767707819438
 					],
 					[
 						"lecture-captions.srt:51",
-						10.147215302643534
+						10.162815777924072
 					],
 					[
 						"lecture-captions.srt:24",
-						10.103746346406513
+						10.119442795543762
 					],
 					[
 						"lecture-captions.srt:55",
-						10.060819418989666
+						10.076608253792855
 					],
 					[
 						"lecture-captions.srt:61",
-						10.060819418989666
+						10.076608253792855
+					],
+					[
+						"lecture-captions.srt:81",
+						10.076608253792855
 					],
 					[
 						"lecture-captions.srt:71",
-						10.018424445103587
-					],
-					[
-						"git-lab.pdf.txt:1",
-						2.666095326447004
-					],
-					[
-						"lecture-captions.srt:39",
-						2.2440573477306294
-					],
-					[
-						"lecture-captions.srt:35",
-						2.204390483543604
-					],
-					[
-						"lecture-captions.srt:30",
-						2.148554144721759
-					],
-					[
-						"lecture-captions.srt:46",
-						2.139646772322725
-					],
-					[
-						"lecture-captions.srt:65",
-						2.1135670387132857
-					],
-					[
-						"lecture-captions.srt:47",
-						2.0721296545408263
-					],
-					[
-						"lecture-captions.srt:77",
-						2.018019633550531
-					],
-					[
-						"lecture-captions.srt:8",
-						1.9020404143635914
-					],
-					[
-						"lecture-captions.srt:16",
-						1.8689777347780512
-					],
-					[
-						"lecture-captions.srt:18",
-						1.8689777347780512
-					],
-					[
-						"lecture-captions.srt:29",
-						1.8375438235724286
+						9.675800165279885
 					],
 					[
 						"lecture-captions.srt:66",
-						1.8224005020850718
+						7.951967082880444
+					],
+					[
+						"git-lab.pdf.txt:1",
+						2.6697510120230667
+					],
+					[
+						"lecture-captions.srt:39",
+						2.2472753839975357
+					],
+					[
+						"lecture-captions.srt:35",
+						2.2077064523067027
+					],
+					[
+						"lecture-captions.srt:30",
+						2.151992003196194
+					],
+					[
+						"lecture-captions.srt:46",
+						2.1431023485262246
+					],
+					[
+						"lecture-captions.srt:77",
+						2.0837841958891934
+					],
+					[
+						"lecture-captions.srt:47",
+						2.0757040720999895
+					],
+					[
+						"lecture-captions.srt:8",
+						1.9048360566433846
+					],
+					[
+						"lecture-captions.srt:16",
+						1.871851128126045
+					],
+					[
+						"lecture-captions.srt:18",
+						1.871851128126045
+					],
+					[
+						"lecture-captions.srt:29",
+						1.8404840406581995
 					],
 					[
 						"lecture-captions.srt:32",
-						1.73875194338284
+						1.7418571149603064
 					]
 				]
 			},
@@ -3856,87 +3864,91 @@
 				"hits": [
 					[
 						"bits-lecture.pdf.txt:4",
-						15.708802331843962
+						15.491292318346517
 					],
 					[
 						"lecture-captions.srt:26",
-						14.160813434401899
+						13.970234011054536
 					],
 					[
 						"lecture-captions.srt:23",
-						5.010098696278872
+						5.014828783986087
 					],
 					[
 						"bits-lecture.pdf.txt:11",
-						4.5962262186828715
+						4.452903093975103
 					],
 					[
-						"lecture-captions.srt:48",
-						3.986419140170913
-					],
-					[
-						"lecture-captions.srt:13",
-						3.9003439424559803
+						"lecture-captions.srt:79",
+						4.159243872603458
 					],
 					[
 						"lecture-captions.srt:67",
-						3.867407173311528
+						4.0101221639570115
 					],
 					[
-						"lecture-captions.srt:71",
-						3.867407173311528
+						"lecture-captions.srt:48",
+						3.9922784278122685
+					],
+					[
+						"lecture-captions.srt:13",
+						3.906403234545425
 					],
 					[
 						"lecture-captions.srt:15",
-						3.8352767217830133
+						3.841470777336979
 					],
 					[
 						"lecture-captions.srt:14",
-						3.819504668621764
+						3.825729260059381
 					],
 					[
 						"lecture-captions.srt:34",
-						3.7582896934747914
+						3.7646249257358093
 					],
 					[
-						"lecture-captions.srt:78",
-						3.7359229071319215
+						"lecture-captions.srt:71",
+						3.7351441009290736
 					],
 					[
 						"lecture-captions.srt:6",
-						3.599326433886771
+						3.48923308574553
 					],
 					[
 						"lecture-captions.srt:59",
-						3.5832471951863454
+						3.473707136164953
 					],
 					[
 						"lecture-captions.srt:11",
-						3.5058773301666024
+						3.398986578201753
 					],
 					[
 						"lecture-captions.srt:76",
-						3.461742296391205
+						3.3563531747178716
 					],
 					[
 						"lecture-captions.srt:31",
-						3.433213846713897
+						3.328791634151088
 					],
 					[
 						"lecture-captions.srt:45",
-						3.433213846713897
+						3.328791634151088
 					],
 					[
 						"lecture-captions.srt:60",
-						3.433213846713897
+						3.328791634151088
+					],
+					[
+						"lecture-captions.srt:78",
+						3.328791634151088
 					],
 					[
 						"lecture-captions.srt:50",
-						3.2756286234517296
+						3.176494622366391
 					],
 					[
 						"lecture-captions.srt:37",
-						3.251425586630693
+						3.153095862885072
 					]
 				]
 			},
@@ -3961,67 +3973,67 @@
 				"hits": [
 					[
 						"problem-set.txt:6",
-						14.49222669156846
+						14.519750939560446
 					],
 					[
 						"problem-set.txt:2",
-						13.602935499085403
+						13.630915998765754
 					],
 					[
 						"problem-set.txt:1",
-						13.088559120872967
+						13.116527269662967
 					],
 					[
 						"problem-set.txt:3",
-						12.257365436866017
+						12.284003061099664
 					],
 					[
 						"problem-set.txt:4",
-						12.162195815695377
+						12.188781240277553
 					],
 					[
 						"problem-set.txt:5",
-						12.100108616976248
+						12.126655848965974
 					],
 					[
 						"bits-lecture.pdf.txt:9",
-						4.7887612119291
+						4.794664737054344
 					],
 					[
-						"lecture-captions.srt:78",
-						3.5048516268915795
-					],
-					[
-						"lecture-captions.srt:81",
-						3.3467285194968137
+						"lecture-captions.srt:82",
+						3.5435634034493853
 					],
 					[
 						"lecture-captions.srt:56",
-						3.3031849290262523
+						3.308263293217351
 					],
 					[
 						"lecture-captions.srt:40",
-						3.2890346427811954
-					],
-					[
-						"lecture-captions.srt:46",
-						3.2341655476295204
-					],
-					[
-						"lecture-captions.srt:73",
-						3.194744939974995
+						3.2941442489818127
 					],
 					[
 						"lecture-captions.srt:79",
-						3.194744939974995
+						3.252825880206361
+					],
+					[
+						"lecture-captions.srt:46",
+						3.239388795526852
+					],
+					[
+						"lecture-captions.srt:78",
+						3.2261144801280524
 					],
 					[
 						"lecture-captions.srt:34",
-						3.169244861944792
+						3.1745871596200663
+					],
+					[
+						"lecture-captions.srt:73",
+						3.1497269279282785
 					],
 					[
 						"lecture-captions.srt:64",
-						3.169244861944792
+						3.0900467602116692
 					]
 				]
 			},
@@ -4030,443 +4042,443 @@
 				"hits": [
 					[
 						"lecture-captions.srt:78",
-						176.45726836574525
-					],
-					[
-						"lecture-captions.srt:33",
-						147.2852409525608
+						166.18346067691985
 					],
 					[
 						"lecture-captions.srt:4",
-						147.10706862581407
+						148.3138918317901
+					],
+					[
+						"lecture-captions.srt:33",
+						146.82831656707737
 					],
 					[
 						"lecture-captions.srt:61",
-						146.633099762671
+						146.21740651604634
 					],
 					[
 						"lecture-captions.srt:8",
-						145.2885004953138
+						145.03828756702868
 					],
 					[
 						"lecture-captions.srt:17",
-						141.27503334716528
+						141.06361309467184
 					],
 					[
 						"lecture-captions.srt:28",
-						139.79673363595714
+						139.5556672944795
 					],
 					[
 						"lecture-captions.srt:56",
-						138.48742571536562
+						138.2783355796557
 					],
 					[
 						"lecture-captions.srt:42",
-						138.39625682182424
+						138.19587700456216
 					],
 					[
 						"lecture-captions.srt:11",
-						137.41457466757655
+						137.18799252128844
 					],
 					[
 						"lecture-captions.srt:31",
-						134.80086661831712
+						134.59941971172086
 					],
 					[
 						"lecture-captions.srt:54",
-						134.22538125146278
+						134.0565178773157
 					],
 					[
 						"lecture-captions.srt:9",
-						134.01047280835843
+						133.8242846800566
 					],
 					[
 						"lecture-captions.srt:32",
-						131.55898311407807
+						131.22016695175196
 					],
 					[
 						"lecture-captions.srt:37",
-						131.18668063403027
+						130.87733798329074
 					],
 					[
 						"lecture-captions.srt:1",
-						28.507661196586326
+						28.64043092039826
 					],
 					[
 						"lecture-captions.srt:18",
-						24.644933438433046
+						24.46577084753045
 					],
 					[
 						"lecture-captions.srt:29",
-						14.115688188290173
-					],
-					[
-						"lecture-captions.srt:72",
-						14.03893727216189
-					],
-					[
-						"git-lab.pdf.txt:1",
-						13.781010681537193
+						14.20012130391234
 					],
 					[
 						"lecture-captions.srt:69",
-						13.609437738975021
+						14.03362323084962
 					],
 					[
-						"problem-set.txt:6",
-						13.342313360153712
-					],
-					[
-						"lecture-captions.srt:60",
-						12.876867166169955
-					],
-					[
-						"lecture-captions.srt:13",
-						12.77558618410875
+						"git-lab.pdf.txt:1",
+						13.862876900492697
 					],
 					[
 						"lecture-captions.srt:73",
-						12.763162357018832
+						13.8628431814174
 					],
 					[
-						"git-lab.pdf.txt:2",
-						12.761348250356198
+						"problem-set.txt:6",
+						13.21865037317156
+					],
+					[
+						"lecture-captions.srt:60",
+						12.959398965345144
+					],
+					[
+						"lecture-captions.srt:72",
+						12.940766250460163
+					],
+					[
+						"lecture-captions.srt:13",
+						12.842128414739594
 					],
 					[
 						"lecture-captions.srt:47",
-						12.73730073519895
+						12.82805753047817
+					],
+					[
+						"git-lab.pdf.txt:2",
+						12.827152425347204
 					],
 					[
 						"lecture-captions.srt:12",
-						12.701738064095284
+						12.77872280455183
 					],
 					[
 						"git-lab.pdf.txt:18",
-						12.5910296745954
+						12.67267581175275
 					],
 					[
 						"lecture-captions.srt:14",
-						12.510796943681022
+						12.576916280233016
 					],
 					[
 						"lecture-captions.srt:41",
-						11.86504067262746
+						11.73217442319112
 					],
 					[
 						"lecture-captions.srt:22",
-						11.583116840075782
-					],
-					[
-						"git-lab.pdf.txt:13",
-						10.515528684193171
-					],
-					[
-						"lecture-captions.srt:57",
-						7.976246505068572
-					],
-					[
-						"lecture-captions.srt:40",
-						7.740175024562669
-					],
-					[
-						"git-lab.pdf.txt:10",
-						7.152345297983597
-					],
-					[
-						"lecture-captions.srt:46",
-						6.931750342069088
-					],
-					[
-						"git-lab.pdf.txt:3",
-						6.603742129609436
-					],
-					[
-						"git-lab.pdf.txt:20",
-						6.066152091651695
-					],
-					[
-						"lecture-captions.srt:76",
-						5.260167822687906
-					],
-					[
-						"lecture-captions.srt:24",
-						5.227529446949536
-					],
-					[
-						"lecture-captions.srt:70",
-						5.219789314576777
-					],
-					[
-						"lecture-captions.srt:30",
-						5.210224274673228
-					],
-					[
-						"git-lab.pdf.txt:6",
-						5.181330306404384
-					],
-					[
-						"lecture-captions.srt:55",
-						5.153247482677299
-					],
-					[
-						"lecture-captions.srt:79",
-						5.131576415221935
-					],
-					[
-						"git-lab.pdf.txt:21",
-						5.111427511637737
-					],
-					[
-						"lecture-captions.srt:49",
-						5.0986856232399225
-					],
-					[
-						"lecture-captions.srt:64",
-						5.0986856232399225
-					],
-					[
-						"lecture-captions.srt:25",
-						5.038158556080198
-					],
-					[
-						"lecture-captions.srt:75",
-						5.030667293458807
-					],
-					[
-						"git-lab.pdf.txt:12",
-						5.017087731420605
-					],
-					[
-						"lecture-captions.srt:15",
-						5.015567580695529
-					],
-					[
-						"lecture-captions.srt:44",
-						5.011173920335817
-					],
-					[
-						"lecture-captions.srt:34",
-						4.99904393595645
-					],
-					[
-						"bits-lecture.pdf.txt:2",
-						4.779433160628733
-					],
-					[
-						"bits-lecture.pdf.txt:11",
-						4.761929029339173
-					],
-					[
-						"git-lab.pdf.txt:17",
-						4.742410509128309
-					],
-					[
-						"bits-lecture.pdf.txt:5",
-						4.688214847994914
-					],
-					[
-						"git-lab.pdf.txt:5",
-						4.671938225737971
-					],
-					[
-						"bits-lecture.pdf.txt:13",
-						4.65646367016644
-					],
-					[
-						"lecture-captions.srt:52",
-						4.633813911119182
-					],
-					[
-						"lecture-captions.srt:81",
-						4.554292182889094
-					],
-					[
-						"lecture-captions.srt:2",
-						4.480056936795625
+						11.443638094599638
 					],
 					[
 						"lecture-captions.srt:71",
-						4.455220765522284
+						11.3157454015399
 					],
 					[
-						"lecture-captions.srt:43",
-						4.432308761656488
+						"git-lab.pdf.txt:13",
+						10.388504166443418
 					],
 					[
-						"lecture-captions.srt:63",
-						4.4200897728355315
+						"lecture-captions.srt:57",
+						7.797458518547598
 					],
 					[
-						"git-lab.pdf.txt:19",
-						4.384836347025696
+						"lecture-captions.srt:40",
+						7.752199600340907
 					],
 					[
-						"lecture-captions.srt:38",
-						4.356738320751977
+						"git-lab.pdf.txt:10",
+						7.202860234673987
 					],
 					[
-						"lecture-captions.srt:51",
-						4.342717016311483
+						"lecture-captions.srt:46",
+						6.793911932681258
 					],
 					[
-						"lecture-captions.srt:3",
-						4.3067933752305825
+						"git-lab.pdf.txt:3",
+						6.4892037737675885
 					],
 					[
-						"lecture-captions.srt:39",
-						4.2955397886985835
-					],
-					[
-						"lecture-captions.srt:16",
-						4.259983116934865
-					],
-					[
-						"lecture-captions.srt:19",
-						4.259598483993839
-					],
-					[
-						"lecture-captions.srt:66",
-						4.239952483247967
-					],
-					[
-						"lecture-captions.srt:77",
-						4.238342792385839
-					],
-					[
-						"lecture-captions.srt:10",
-						4.1673298348554955
-					],
-					[
-						"lecture-captions.srt:50",
-						4.141095586298152
-					],
-					[
-						"git-lab.pdf.txt:4",
-						4.120424153492647
-					],
-					[
-						"git-lab.pdf.txt:14",
-						4.047163504849823
-					],
-					[
-						"lecture-captions.srt:65",
-						4.04575726197732
-					],
-					[
-						"git-lab.pdf.txt:16",
-						3.8711066472675006
-					],
-					[
-						"bits-lecture.pdf.txt:10",
-						2.564889695546336
-					],
-					[
-						"problem-set.txt:1",
-						2.395143147776898
-					],
-					[
-						"lecture-captions.srt:7",
-						2.1853083485340816
-					],
-					[
-						"lecture-captions.srt:27",
-						2.0828100520406956
-					],
-					[
-						"bits-lecture.pdf.txt:8",
-						1.9264154505723161
-					],
-					[
-						"lecture-captions.srt:6",
-						0.5170504224236548
-					],
-					[
-						"lecture-captions.srt:35",
-						0.5033280238486846
-					],
-					[
-						"bits-lecture.pdf.txt:6",
-						0.5025038717907125
-					],
-					[
-						"lecture-captions.srt:62",
-						0.5024824139796236
-					],
-					[
-						"lecture-captions.srt:59",
-						0.4892514156664981
-					],
-					[
-						"lecture-captions.srt:53",
-						0.48535108201573707
-					],
-					[
-						"lecture-captions.srt:21",
-						0.4762780491174009
-					],
-					[
-						"lecture-captions.srt:68",
-						0.4644164037077605
-					],
-					[
-						"git-lab.pdf.txt:23",
-						0.46095971661480206
-					],
-					[
-						"lecture-captions.srt:20",
-						0.45546357066406623
-					],
-					[
-						"lecture-captions.srt:26",
-						0.4479909717808859
-					],
-					[
-						"lecture-captions.srt:58",
-						0.4449381183655304
-					],
-					[
-						"lecture-captions.srt:23",
-						0.43595163381349156
-					],
-					[
-						"lecture-captions.srt:36",
-						0.43306175882077347
-					],
-					[
-						"lecture-captions.srt:48",
-						0.4260551621682066
-					],
-					[
-						"git-lab.pdf.txt:11",
-						0.4175583240924775
-					],
-					[
-						"git-lab.pdf.txt:7",
-						0.40209623286623075
-					],
-					[
-						"git-lab.pdf.txt:8",
-						0.3669057204429382
+						"git-lab.pdf.txt:20",
+						6.109949435649536
 					],
 					[
 						"lecture-captions.srt:80",
-						0.35160793289090586
+						5.645643621648922
 					],
 					[
-						"bits-lecture.pdf.txt:3",
-						0.3500101197255614
+						"lecture-captions.srt:76",
+						5.311900653328305
 					],
 					[
-						"git-lab.pdf.txt:15",
-						0.3491388778282278
+						"lecture-captions.srt:24",
+						5.275396557795342
+					],
+					[
+						"lecture-captions.srt:30",
+						5.259792307255579
+					],
+					[
+						"git-lab.pdf.txt:6",
+						5.233658538519858
+					],
+					[
+						"lecture-captions.srt:55",
+						5.202769331673833
+					],
+					[
+						"git-lab.pdf.txt:21",
+						5.163476965787396
+					],
+					[
+						"lecture-captions.srt:25",
+						5.087203410868739
+					],
+					[
+						"git-lab.pdf.txt:12",
+						5.061008374905733
+					],
+					[
+						"lecture-captions.srt:44",
+						5.056896867189061
+					],
+					[
+						"lecture-captions.srt:34",
+						5.048110450433867
+					],
+					[
+						"lecture-captions.srt:49",
+						4.960433345083714
+					],
+					[
+						"lecture-captions.srt:75",
+						4.944733426956725
+					],
+					[
+						"lecture-captions.srt:15",
+						4.867577029653345
+					],
+					[
+						"git-lab.pdf.txt:17",
+						4.7847838044993685
+					],
+					[
+						"git-lab.pdf.txt:5",
+						4.707371773269858
+					],
+					[
+						"bits-lecture.pdf.txt:2",
+						4.648788805954783
+					],
+					[
+						"bits-lecture.pdf.txt:11",
+						4.643499472787995
+					],
+					[
+						"bits-lecture.pdf.txt:5",
+						4.578132834964169
+					],
+					[
+						"lecture-captions.srt:2",
+						4.534240217134974
+					],
+					[
+						"lecture-captions.srt:52",
+						4.531776575797297
+					],
+					[
+						"bits-lecture.pdf.txt:13",
+						4.529740047761818
+					],
+					[
+						"lecture-captions.srt:63",
+						4.49092262201826
+					],
+					[
+						"git-lab.pdf.txt:19",
+						4.431134123838673
+					],
+					[
+						"lecture-captions.srt:38",
+						4.409341449088236
+					],
+					[
+						"lecture-captions.srt:51",
+						4.387612955308237
+					],
+					[
+						"lecture-captions.srt:81",
+						4.362889528685803
+					],
+					[
+						"lecture-captions.srt:3",
+						4.354806164933441
+					],
+					[
+						"lecture-captions.srt:43",
+						4.334829641866914
+					],
+					[
+						"lecture-captions.srt:39",
+						4.3338002933195
+					],
+					[
+						"lecture-captions.srt:19",
+						4.307418538228804
+					],
+					[
+						"lecture-captions.srt:66",
+						4.301085493712204
+					],
+					[
+						"lecture-captions.srt:10",
+						4.216842087916454
+					],
+					[
+						"lecture-captions.srt:50",
+						4.188382733253447
+					],
+					[
+						"lecture-captions.srt:64",
+						4.188375329914276
+					],
+					[
+						"git-lab.pdf.txt:4",
+						4.1650399306911545
+					],
+					[
+						"lecture-captions.srt:16",
+						4.145593885493721
+					],
+					[
+						"lecture-captions.srt:77",
+						4.11644587682616
+					],
+					[
+						"git-lab.pdf.txt:14",
+						4.081276197010997
+					],
+					[
+						"lecture-captions.srt:65",
+						4.076125109874461
+					],
+					[
+						"lecture-captions.srt:70",
+						4.059287061887035
+					],
+					[
+						"git-lab.pdf.txt:16",
+						3.78735790095513
+					],
+					[
+						"bits-lecture.pdf.txt:10",
+						2.5662868538465666
+					],
+					[
+						"problem-set.txt:1",
+						2.40053989949242
+					],
+					[
+						"lecture-captions.srt:7",
+						2.1886680731338712
+					],
+					[
+						"lecture-captions.srt:27",
+						2.08620437741556
+					],
+					[
+						"bits-lecture.pdf.txt:8",
+						1.8468754297800256
 					],
 					[
 						"lecture-captions.srt:67",
-						0.33652081087332963
+						1.792258666103091
+					],
+					[
+						"lecture-captions.srt:6",
+						0.5409816417155632
+					],
+					[
+						"lecture-captions.srt:35",
+						0.526679587791905
+					],
+					[
+						"lecture-captions.srt:62",
+						0.5257998913886289
+					],
+					[
+						"bits-lecture.pdf.txt:6",
+						0.5257808309166191
+					],
+					[
+						"lecture-captions.srt:59",
+						0.5119939524647679
+					],
+					[
+						"lecture-captions.srt:53",
+						0.5079352611390751
+					],
+					[
+						"lecture-captions.srt:21",
+						0.49843182939259495
+					],
+					[
+						"git-lab.pdf.txt:23",
+						0.48257568535178086
+					],
+					[
+						"lecture-captions.srt:20",
+						0.47676453182026635
+					],
+					[
+						"lecture-captions.srt:68",
+						0.47338799589113795
+					],
+					[
+						"lecture-captions.srt:26",
+						0.4689822796785224
+					],
+					[
+						"lecture-captions.srt:58",
+						0.4657016651501746
+					],
+					[
+						"lecture-captions.srt:23",
+						0.45634472585503894
+					],
+					[
+						"lecture-captions.srt:36",
+						0.45333512403335297
+					],
+					[
+						"lecture-captions.srt:48",
+						0.4460370413778521
+					],
+					[
+						"git-lab.pdf.txt:11",
+						0.437269523573798
+					],
+					[
+						"git-lab.pdf.txt:7",
+						0.420838200188279
+					],
+					[
+						"git-lab.pdf.txt:8",
+						0.3843588399812732
+					],
+					[
+						"bits-lecture.pdf.txt:3",
+						0.3665623380299928
+					],
+					[
+						"git-lab.pdf.txt:15",
+						0.3658086319594569
+					],
+					[
+						"lecture-captions.srt:79",
+						0.3510202735857981
 					],
 					[
 						"git-lab.pdf.txt:22",
-						0.28500656577700756
+						0.2986732273844663
 					]
 				]
 			},
@@ -4475,495 +4487,495 @@
 				"hits": [
 					[
 						"lecture-captions.srt:1",
-						435.11592546091333
+						435.1112847708229
 					],
 					[
 						"lecture-captions.srt:22",
-						127.40331347824763
+						126.99779986037412
 					],
 					[
 						"lecture-captions.srt:54",
-						126.08761685435992
+						125.68880133140743
 					],
 					[
 						"git-lab.pdf.txt:2",
-						124.2736618101494
+						124.04309610854692
 					],
 					[
 						"lecture-captions.srt:9",
-						111.4186359528786
+						111.10768751870499
 					],
 					[
 						"lecture-captions.srt:17",
-						107.29460470808382
+						107.03455735867416
 					],
 					[
 						"git-lab.pdf.txt:17",
-						97.5582871669804
-					],
-					[
-						"lecture-captions.srt:63",
-						96.94590918631964
+						97.61077391037001
 					],
 					[
 						"git-lab.pdf.txt:20",
-						94.34993415042405
+						94.45658030635587
 					],
 					[
 						"lecture-captions.srt:11",
-						93.93744453324102
+						93.90757772732753
 					],
 					[
 						"git-lab.pdf.txt:6",
-						93.19752622501136
+						93.29234922308802
 					],
 					[
 						"lecture-captions.srt:8",
-						92.13694843723295
+						91.76999471846719
 					],
 					[
 						"git-lab.pdf.txt:18",
-						89.84898642248083
+						89.8372316898431
 					],
 					[
 						"lecture-captions.srt:32",
-						86.77366554101076
+						86.69664122619854
 					],
 					[
 						"lecture-captions.srt:20",
-						82.89178198675774
+						82.59191728308359
 					],
 					[
 						"lecture-captions.srt:3",
-						80.84040077179813
+						80.41229773957843
 					],
 					[
 						"git-lab.pdf.txt:13",
-						80.54583820814605
-					],
-					[
-						"lecture-captions.srt:38",
-						77.91968386387138
-					],
-					[
-						"git-lab.pdf.txt:14",
-						75.94003584214143
-					],
-					[
-						"git-lab.pdf.txt:21",
-						72.66570532678034
-					],
-					[
-						"lecture-captions.srt:13",
-						65.65066442166398
-					],
-					[
-						"lecture-captions.srt:14",
-						64.32509098561061
-					],
-					[
-						"lecture-captions.srt:60",
-						62.939720436480755
-					],
-					[
-						"git-lab.pdf.txt:4",
-						62.89027263341028
-					],
-					[
-						"git-lab.pdf.txt:22",
-						61.50972814211695
-					],
-					[
-						"git-lab.pdf.txt:10",
-						58.1618930754628
-					],
-					[
-						"git-lab.pdf.txt:15",
-						56.81332669030011
-					],
-					[
-						"lecture-captions.srt:41",
-						54.88948786430426
-					],
-					[
-						"lecture-captions.srt:36",
-						54.78975425531923
-					],
-					[
-						"lecture-captions.srt:53",
-						53.20356703224557
-					],
-					[
-						"lecture-captions.srt:4",
-						52.97253640209237
-					],
-					[
-						"lecture-captions.srt:19",
-						51.28963071894053
-					],
-					[
-						"lecture-captions.srt:66",
-						50.33451466693826
-					],
-					[
-						"lecture-captions.srt:37",
-						50.04524563421445
-					],
-					[
-						"git-lab.pdf.txt:19",
-						48.714188119763165
-					],
-					[
-						"lecture-captions.srt:39",
-						48.647562008826156
+						80.27676126764334
 					],
 					[
 						"lecture-captions.srt:78",
-						47.942904572478525
+						80.26907000434088
+					],
+					[
+						"lecture-captions.srt:38",
+						77.6748569373552
+					],
+					[
+						"git-lab.pdf.txt:14",
+						75.86797706076482
+					],
+					[
+						"git-lab.pdf.txt:21",
+						72.84416112313643
+					],
+					[
+						"lecture-captions.srt:13",
+						65.6195562908938
+					],
+					[
+						"lecture-captions.srt:14",
+						65.44344304098422
+					],
+					[
+						"git-lab.pdf.txt:4",
+						62.871998103044135
+					],
+					[
+						"lecture-captions.srt:60",
+						62.83411071911464
+					],
+					[
+						"git-lab.pdf.txt:22",
+						61.626029572910454
+					],
+					[
+						"git-lab.pdf.txt:10",
+						58.257844321350944
+					],
+					[
+						"git-lab.pdf.txt:15",
+						56.85570923464369
+					],
+					[
+						"lecture-captions.srt:41",
+						54.67628072429419
+					],
+					[
+						"lecture-captions.srt:36",
+						54.485723236528244
+					],
+					[
+						"lecture-captions.srt:4",
+						52.76310973380682
+					],
+					[
+						"lecture-captions.srt:53",
+						52.72687013015986
+					],
+					[
+						"lecture-captions.srt:19",
+						50.95601787301622
+					],
+					[
+						"lecture-captions.srt:37",
+						50.045562297789765
+					],
+					[
+						"lecture-captions.srt:39",
+						48.60530288340947
+					],
+					[
+						"git-lab.pdf.txt:19",
+						48.558138719525346
 					],
 					[
 						"lecture-captions.srt:51",
-						47.685261332066524
+						47.41567889372333
 					],
 					[
 						"lecture-captions.srt:47",
-						45.769175391159855
+						45.33896241874241
+					],
+					[
+						"lecture-captions.srt:63",
+						44.86800367833721
 					],
 					[
 						"lecture-captions.srt:61",
-						44.911137209466844
-					],
-					[
-						"git-lab.pdf.txt:12",
-						41.49625798097825
-					],
-					[
-						"lecture-captions.srt:62",
-						41.215556304722696
-					],
-					[
-						"lecture-captions.srt:24",
-						40.12909295237705
-					],
-					[
-						"lecture-captions.srt:42",
-						40.022019064282745
-					],
-					[
-						"lecture-captions.srt:23",
-						39.786144512154976
-					],
-					[
-						"git-lab.pdf.txt:5",
-						37.30605011726955
-					],
-					[
-						"lecture-captions.srt:28",
-						36.776903377358764
-					],
-					[
-						"lecture-captions.srt:57",
-						36.74914593820881
-					],
-					[
-						"lecture-captions.srt:56",
-						36.08223807158123
-					],
-					[
-						"lecture-captions.srt:16",
-						34.56943189525126
-					],
-					[
-						"git-lab.pdf.txt:3",
-						34.41749808831406
-					],
-					[
-						"lecture-captions.srt:40",
-						33.21123818472643
-					],
-					[
-						"lecture-captions.srt:27",
-						32.92808693437873
-					],
-					[
-						"lecture-captions.srt:7",
-						30.264288496029028
-					],
-					[
-						"lecture-captions.srt:10",
-						29.842414049859837
-					],
-					[
-						"lecture-captions.srt:79",
-						29.06052051382661
-					],
-					[
-						"lecture-captions.srt:50",
-						28.915606765481815
-					],
-					[
-						"lecture-captions.srt:49",
-						28.359704361829408
-					],
-					[
-						"lecture-captions.srt:33",
-						27.642953048156205
-					],
-					[
-						"lecture-captions.srt:35",
-						26.89016696102459
-					],
-					[
-						"lecture-captions.srt:71",
-						25.813787282664247
-					],
-					[
-						"lecture-captions.srt:31",
-						25.63772827253234
-					],
-					[
-						"git-lab.pdf.txt:8",
-						25.24369930551667
-					],
-					[
-						"lecture-captions.srt:68",
-						25.115370089804983
-					],
-					[
-						"lecture-captions.srt:65",
-						23.076622536211357
-					],
-					[
-						"git-lab.pdf.txt:11",
-						22.885736589621935
-					],
-					[
-						"git-lab.pdf.txt:23",
-						22.46469374956093
-					],
-					[
-						"lecture-captions.srt:74",
-						21.781604974939217
-					],
-					[
-						"lecture-captions.srt:80",
-						20.8953112648766
-					],
-					[
-						"lecture-captions.srt:30",
-						20.67963113763391
-					],
-					[
-						"lecture-captions.srt:77",
-						19.890779129055797
-					],
-					[
-						"git-lab.pdf.txt:1",
-						19.64079116461835
+						44.627768905504496
 					],
 					[
 						"lecture-captions.srt:67",
-						19.62257471075531
+						43.92816534716448
 					],
 					[
-						"lecture-captions.srt:45",
-						19.358720171053793
+						"lecture-captions.srt:79",
+						42.80291043455334
 					],
 					[
-						"lecture-captions.srt:34",
-						19.35586206551563
+						"lecture-captions.srt:23",
+						42.688747617137636
 					],
 					[
-						"git-lab.pdf.txt:9",
-						18.881320384098295
+						"git-lab.pdf.txt:12",
+						41.692470139949684
 					],
 					[
-						"problem-set.txt:6",
-						18.60280441019141
+						"lecture-captions.srt:62",
+						41.01320980382077
 					],
 					[
-						"lecture-captions.srt:46",
-						18.597015918753154
+						"lecture-captions.srt:24",
+						40.12857593172261
 					],
 					[
-						"lecture-captions.srt:2",
-						18.060463475710172
+						"lecture-captions.srt:42",
+						40.08225483761933
 					],
 					[
-						"bits-lecture.pdf.txt:10",
-						17.13475161165038
+						"git-lab.pdf.txt:5",
+						37.49516896224386
 					],
 					[
-						"git-lab.pdf.txt:16",
-						15.146181633973338
+						"lecture-captions.srt:28",
+						36.71538092192138
 					],
 					[
-						"lecture-captions.srt:12",
-						15.139431012307899
+						"lecture-captions.srt:57",
+						36.604118043309875
 					],
 					[
-						"lecture-captions.srt:25",
-						13.912047153795827
+						"lecture-captions.srt:56",
+						36.03284916104134
 					],
 					[
-						"problem-set.txt:2",
-						13.758052055379277
+						"lecture-captions.srt:16",
+						34.47691372541658
 					],
 					[
-						"bits-lecture.pdf.txt:3",
-						13.72365405539885
+						"git-lab.pdf.txt:3",
+						34.38006408584232
 					],
 					[
-						"lecture-captions.srt:5",
-						13.422846383147709
+						"lecture-captions.srt:66",
+						34.131525558902894
 					],
 					[
-						"lecture-captions.srt:81",
-						13.216794373988076
+						"lecture-captions.srt:40",
+						32.97646296776834
 					],
 					[
-						"problem-set.txt:3",
-						12.740781049645937
+						"lecture-captions.srt:27",
+						32.877633767550684
 					],
 					[
-						"lecture-captions.srt:73",
-						11.041159110704909
+						"lecture-captions.srt:7",
+						30.024176502695283
 					],
 					[
-						"lecture-captions.srt:55",
-						10.695871183848913
+						"lecture-captions.srt:10",
+						29.61887139409037
 					],
 					[
-						"lecture-captions.srt:26",
-						10.608292528202647
+						"lecture-captions.srt:68",
+						29.58246876657775
 					],
 					[
-						"lecture-captions.srt:18",
-						7.184038846056638
+						"lecture-captions.srt:50",
+						28.86321931449222
 					],
 					[
-						"lecture-captions.srt:72",
-						6.884917450566649
-					],
-					[
-						"lecture-captions.srt:44",
-						6.392972269033166
-					],
-					[
-						"problem-set.txt:4",
-						5.576500703214649
-					],
-					[
-						"problem-set.txt:5",
-						5.550578901042239
-					],
-					[
-						"problem-set.txt:1",
-						5.501954758168777
-					],
-					[
-						"lecture-captions.srt:69",
-						5.277871633932172
-					],
-					[
-						"lecture-captions.srt:15",
-						4.4391921289270675
-					],
-					[
-						"lecture-captions.srt:58",
-						4.258606929443744
-					],
-					[
-						"lecture-captions.srt:52",
-						4.2008933951079275
-					],
-					[
-						"lecture-captions.srt:21",
-						3.883315190112502
-					],
-					[
-						"lecture-captions.srt:48",
-						3.7681793791144944
+						"lecture-captions.srt:49",
+						28.16585979615155
 					],
 					[
 						"lecture-captions.srt:64",
-						3.610574012196892
+						28.1265190689321
 					],
 					[
-						"lecture-captions.srt:59",
-						3.354735773007867
+						"lecture-captions.srt:33",
+						27.51816926065792
 					],
 					[
-						"lecture-captions.srt:76",
-						2.669092793199901
+						"lecture-captions.srt:35",
+						26.593795663691402
 					],
 					[
-						"lecture-captions.srt:29",
-						2.663205702508364
+						"lecture-captions.srt:31",
+						25.538666068624334
 					],
 					[
-						"lecture-captions.srt:6",
-						1.4314318708410263
+						"git-lab.pdf.txt:8",
+						25.419729105245786
 					],
 					[
-						"bits-lecture.pdf.txt:9",
-						1.24234519778159
+						"lecture-captions.srt:71",
+						24.86570682487503
 					],
 					[
-						"lecture-captions.srt:82",
-						1.0698756140546493
+						"git-lab.pdf.txt:11",
+						23.01917991167109
 					],
 					[
-						"bits-lecture.pdf.txt:6",
-						0.9640831476949637
+						"git-lab.pdf.txt:23",
+						22.609873874645015
 					],
 					[
-						"bits-lecture.pdf.txt:11",
-						0.9640831476949637
+						"lecture-captions.srt:80",
+						20.6525503878889
 					],
 					[
-						"bits-lecture.pdf.txt:5",
-						0.9581642156913246
+						"lecture-captions.srt:30",
+						20.471103890073277
+					],
+					[
+						"lecture-captions.srt:34",
+						19.458406229306178
+					],
+					[
+						"lecture-captions.srt:45",
+						19.423080269542673
+					],
+					[
+						"git-lab.pdf.txt:1",
+						19.265233764443188
+					],
+					[
+						"git-lab.pdf.txt:9",
+						19.074877420097835
+					],
+					[
+						"lecture-captions.srt:46",
+						18.536381034342348
+					],
+					[
+						"problem-set.txt:6",
+						18.367266007617054
+					],
+					[
+						"lecture-captions.srt:2",
+						18.01897634666983
+					],
+					[
+						"bits-lecture.pdf.txt:10",
+						17.028522671574134
+					],
+					[
+						"git-lab.pdf.txt:16",
+						15.293380130042202
+					],
+					[
+						"lecture-captions.srt:12",
+						15.005140550147086
+					],
+					[
+						"lecture-captions.srt:25",
+						13.797074138438898
+					],
+					[
+						"problem-set.txt:2",
+						13.646729915910406
+					],
+					[
+						"bits-lecture.pdf.txt:3",
+						13.575473825095212
+					],
+					[
+						"lecture-captions.srt:5",
+						13.386465696828465
+					],
+					[
+						"lecture-captions.srt:55",
+						12.835102353525219
+					],
+					[
+						"problem-set.txt:3",
+						12.603646863896298
+					],
+					[
+						"lecture-captions.srt:73",
+						11.299477163302768
+					],
+					[
+						"lecture-captions.srt:81",
+						11.126589829921882
+					],
+					[
+						"lecture-captions.srt:26",
+						10.674581350740375
 					],
 					[
 						"lecture-captions.srt:75",
-						0.9453787840023824
+						10.085848227111558
 					],
 					[
-						"bits-lecture.pdf.txt:14",
-						0.42426615495617526
+						"lecture-captions.srt:82",
+						7.170547855616115
 					],
 					[
-						"bits-lecture.pdf.txt:4",
-						0.08611380787827608
+						"lecture-captions.srt:18",
+						7.153998235387708
 					],
 					[
-						"lecture-captions.srt:43",
-						0.08339874892011111
+						"lecture-captions.srt:72",
+						6.6793580233239656
 					],
 					[
-						"bits-lecture.pdf.txt:13",
-						0.08136968480318003
+						"lecture-captions.srt:74",
+						6.276966122593395
+					],
+					[
+						"lecture-captions.srt:44",
+						6.184442731487736
+					],
+					[
+						"lecture-captions.srt:69",
+						6.134425454794236
+					],
+					[
+						"problem-set.txt:4",
+						5.383238374329467
+					],
+					[
+						"problem-set.txt:5",
+						5.358443984845421
+					],
+					[
+						"problem-set.txt:1",
+						5.3081071380991744
 					],
 					[
 						"lecture-captions.srt:70",
-						0.07889491342930635
+						5.092157918105334
+					],
+					[
+						"lecture-captions.srt:77",
+						4.9684491646077955
+					],
+					[
+						"lecture-captions.srt:15",
+						4.3893283347958905
+					],
+					[
+						"lecture-captions.srt:58",
+						4.211808348311344
+					],
+					[
+						"lecture-captions.srt:52",
+						4.151294591987484
+					],
+					[
+						"lecture-captions.srt:21",
+						3.8234952419744115
+					],
+					[
+						"lecture-captions.srt:48",
+						3.707057925169389
+					],
+					[
+						"lecture-captions.srt:59",
+						3.312483723986145
+					],
+					[
+						"lecture-captions.srt:65",
+						3.2152731386335054
+					],
+					[
+						"lecture-captions.srt:29",
+						2.6827663233524994
+					],
+					[
+						"lecture-captions.srt:6",
+						1.4394351021737224
+					],
+					[
+						"bits-lecture.pdf.txt:9",
+						1.1646583094300205
+					],
+					[
+						"bits-lecture.pdf.txt:6",
+						0.9027502593017267
+					],
+					[
+						"bits-lecture.pdf.txt:11",
+						0.9027502593017267
+					],
+					[
+						"bits-lecture.pdf.txt:5",
+						0.8930764326471315
+					],
+					[
+						"bits-lecture.pdf.txt:14",
+						0.40733486614453696
+					],
+					[
+						"lecture-captions.srt:76",
+						0.06862616574895058
+					],
+					[
+						"bits-lecture.pdf.txt:4",
+						0.06673669635599891
+					],
+					[
+						"lecture-captions.srt:43",
+						0.0646446608959881
+					],
+					[
+						"bits-lecture.pdf.txt:13",
+						0.06306805823634339
 					],
 					[
 						"bits-lecture.pdf.txt:12",
-						0.0758909099927576
+						0.058830877897988854
 					],
 					[
 						"bits-lecture.pdf.txt:8",
-						0.07457872178888034
+						0.05781910968881918
 					],
 					[
 						"git-lab.pdf.txt:7",
-						0.06763057298929649
+						0.05242863098100587
 					],
 					[
 						"bits-lecture.pdf.txt:7",
-						0.0636427424475617
+						0.049352358531568476
 					]
 				]
 			},
@@ -4972,7 +4984,7 @@
 				"hits": [
 					[
 						"bits-lecture.pdf.txt:1",
-						34.16980181381822
+						34.1897417040162
 					]
 				]
 			}

@@ -1,8 +1,8 @@
 //! Where each teaching line of the guess, keep, stop and come-back work lands in the composed
 //! instructions: a line naming a Chat-only tool, field, stop or note only in Chat; the case-first,
 //! analogy, prediction and teach-first lines in Chat and ordinary lessons; the marks line in every
-//! lesson agent; the broken formulas line beside the work plan; the voice, terms, deadline claims
-//! and structure lines in every agent; the mid-lesson deadline tools sentence in every lesson
+//! lesson agent; the voice, terms, broken formulas, deadline claims and structure lines in every
+//! agent; the mid-lesson deadline tools sentence in every lesson
 //! agent except Chat; how to work from files only in a session on files. Each line is said once,
 //! and the sentences it replaced are gone. No size is pinned, so later prompt edits do not trip it.
 
@@ -34,7 +34,7 @@ const K: &str = "Quiz proves an idea the topic stands on: add `keep`, one senten
 /// No question lists in chat.
 const PROBLEMS: &str = "Problems go through `problem` and `conclude`, never chat prose. One question at a time; never a list of questions in a reply.";
 /// A broken formula is looked at before it is taught.
-const FORMULAS: &str = "Passage's formulas read broken → have page looked at with `pdf` before teaching from it.";
+const FORMULAS: &str = "Space PDFs: `read_passage` by file id and page range; `pdf` job only to see a page as drawn (formulas, figures) or a PDF outside the space.";
 /// E3, the memory phrase.
 const PHRASE: &str = "`keep.phrase` only when a short phrase makes the sentence easier to remember: well-known one (SOH CAH TOA) or one made from space's own words. Never look one up, never draw one. Else leave it out.";
 const B: &str = "In a plan step, space files have a worked example, figure or line of code for the first unconditional truth: give that case first, then state the truth it shows.";
@@ -137,8 +137,8 @@ fn the_terms_exam_claims_and_structure_lines_reach_every_agent() {
 }
 
 #[test]
-fn the_broken_formulas_line_reaches_the_agents_that_plan_their_reads() {
-	lands_in(FORMULAS, &[Prober, Teacher]);
+fn the_broken_formulas_line_reaches_every_agent() {
+	lands_in(FORMULAS, &EVERY);
 }
 
 #[test]

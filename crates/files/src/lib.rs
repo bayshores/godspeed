@@ -15,5 +15,6 @@ mod smart_art;
 mod symbol_font;
 pub mod text;
 pub mod walk;
+mod word_lists;
 mod word_notes;
 pub mod zipfile;

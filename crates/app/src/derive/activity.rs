@@ -158,6 +158,7 @@ pub(crate) fn past_label(label: &str) -> String {
 		"Linking" => Some("Linked"),
 		"Marking" => Some("Marked"),
 		"Moving" => Some("Moved"),
+		"Opening" => Some("Opened"),
 		"Reading" => Some("Read"),
 		"Removing" => Some("Removed"),
 		"Reopening" => Some("Reopened"),
@@ -468,6 +469,7 @@ mod tests {
 		assert_eq!(ago_label(parse_date("2026-11-23T23:00").unwrap(), wednesday), "2 days ago", "35 hours can hold two midnights");
 		assert_eq!(ago_label(parse_date("2026-11-24T09:00").unwrap(), wednesday), "yesterday");
 		assert_eq!(past_label("Adding HW 5"), "Added HW 5");
+		assert_eq!(past_label("Opening Midterm"), "Opened Midterm");
 		assert_eq!(past_label("Opened notes"), "Opened notes");
 		assert_eq!(fmt_tokens(45_231), "45.2k");
 	}

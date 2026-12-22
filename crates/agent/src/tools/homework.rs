@@ -224,7 +224,7 @@ fn posed_problem(homework: &dyn ProblemList, open: &Mutex<Option<String>>, args:
 fn part_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>>) -> FnTool {
 	let open = open.clone();
 	let parameters = object(&["part"], vec![("part", string("REQUIRED \u{2014} the part as the problem labels it, e.g. \"a\", \"b\", \"2\"."))]);
-	let description = "For a problem with parts: mark the part the learner works on now, when they start it. Their panel opens that part and folds the others. Doesn't end the turn.";
+	let description = "For a problem with parts: mark the part the learner works on now, when they start it. Their panel keeps the whole problem in view and names this part in its head; in a typed problem a line also marks the part's text. On a page picture nothing marks it, so say where on the page it is. Doesn't end the turn.";
 	FnTool::immediate(HOMEWORK_PART_TOOL, description, parameters, move |args| {
 		let Some(number) = open.lock().clone() else {
 			return invalid_input_result(HOMEWORK_PART_TOOL, &["no problem is open".to_owned()]);
@@ -312,6 +312,14 @@ mod tests {
 
 	fn test_protected() -> Arc<Protected> {
 		Arc::new(Protected::new(&std::env::temp_dir().join("gs-homework-home"), &std::env::temp_dir().join("gs-homework-data")))
+	}
+
+	/// The panel folds nothing, so the teacher must not count on it hiding the other parts.
+	#[test]
+	fn the_part_tool_says_what_the_panel_shows() {
+		let tool = run(&Arc::new(Deadline(Mutex::new(Vec::new()))), &FakePages::new(Err(String::new())), "part");
+		let words = tool.description();
+		assert!(!words.contains("folds") && words.contains("keeps the whole problem in view") && words.contains("say where on the page it is"), "{words}");
 	}
 
 	/// Problem 1 open, with `problems` in the list.

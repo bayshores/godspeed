@@ -1,7 +1,7 @@
 //! Finding one printed problem on its page and drawing that piece, on a two-page worksheet: a
 //! title, three problems (the second runs onto page 2) and a page number at each foot. A second
 //! file has a one-line part at a page's foot, pages in two columns and a page's head on its own. A
-//! third labels its problems with a word or with points beside the number.
+//! third labels its problems with a word, with points beside the number or with a part's letter.
 
 mod common;
 
@@ -98,11 +98,19 @@ async fn the_next_problems_number_is_not_the_problems_own_last_line() {
 
 #[tokio::test]
 async fn a_label_of_more_than_a_number_is_not_the_problems_own_last_line() {
-	let labels = [("Problem 1.", "Problem 2.", "Prove that"), ("Problem 2.", "3. (10 points)", "Count the steps"), ("3. (10 points)", "Problem 4.", "Show that")];
-	for (starts, label, words) in labels {
-		let Some(with) = piece_in("labels.pdf", 1, starts, Some(label)).await else { return };
-		let Some(without) = piece_in("labels.pdf", 1, starts, Some(words)).await else { return };
-		assert_eq!((pages(&without), without.mark), (vec![(1, false)], None), "{starts} ends before {label}");
+	let labels = [
+		(1, "Problem 1.", "Problem 2.", "Prove that"),
+		(1, "Problem 2.", "3. (10 points)", "Count the steps"),
+		(1, "3. (10 points)", "Problem 4.", "Show that"),
+		(3, "1(a)", "1(b)", "State the limit"),
+		(3, "1(b)", "(c)", "Draw the graph"),
+		(3, "(c)", "Exercise 4b", "Compare the two"),
+		(3, "Exercise 4b", "Problem 5a.", "Write the sum"),
+	];
+	for (page, starts, label, words) in labels {
+		let Some(with) = piece_in("labels.pdf", page, starts, Some(label)).await else { return };
+		let Some(without) = piece_in("labels.pdf", page, starts, Some(words)).await else { return };
+		assert_eq!((pages(&without), without.mark), (vec![(page, false)], None), "{starts} ends before {label}");
 		assert_eq!(without, with, "{starts}");
 	}
 }

@@ -1,6 +1,7 @@
 //! The learner's reading place in a long chat, in the whole window: scrolling up into blocks built
 //! for the first time, and a window that changes width, keep the words being read where they stand
-//! on every frame, while a dragged scrollbar still puts the view exactly where it asks.
+//! on every frame, while a dragged scrollbar still puts the view exactly where it asks. What the
+//! learner opened there is still open when they scroll back to it.
 
 use std::collections::BTreeMap;
 
@@ -8,14 +9,17 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, ScrollHandle, SharedString, px, size};
 use gs_base::clock;
 
-use super::lesson_fixture::{CHAT_ID, SPACE, plain_chat_record};
-use super::scroll_glides::{down, next_frame, wheel};
-use super::{HEIGHT, hide_sidebar, open_in, resize, settle, views};
+use super::lesson_fixture::{CHAT_ID, SPACE, answered_choice, plain_chat_record};
+use super::reach::press_in_sight;
+use super::screens_tool_rows::burst_group;
+use super::scroll_glides::{bounds, down, next_frame, wheel};
+use super::{HEIGHT, frames_asked_at_rest, hide_sidebar, open_in, resize, settle, views};
+use crate::kit::{ctl, reg};
 use crate::motion::scroll;
 use crate::pages::Place;
 use crate::pages::lesson::LessonPage;
 use crate::records::lesson::LessonRecord;
-use crate::records::lesson_items::RecordItem;
+use crate::records::lesson_items::{ConcludedRecord, RecordItem};
 use crate::records::lesson_sheets::PosedProblem;
 
 const PASSAGES: usize = 40;
@@ -150,6 +154,57 @@ fn a_problem_that_closes_above_the_view_moves_no_word_being_read() {
 		}
 	}
 	assert!(column.max_offset().y > foot, "the closed problem took no room above the view");
+}
+
+/// A chat this long does not draw its first cards while its end is in view. Back at them, each is as
+/// tall as the learner left it from the first frame, with no glide, and still folds.
+#[test]
+fn cards_the_learner_opened_are_still_open_when_they_scroll_back() {
+	const CARDS: [(&str, &str); 3] = [("answered-1", "answered-toggle-1"), ("concluded-2", "solution-2"), ("tool-group-3", "tool-group-3")];
+	let solution = Some("The legs are 3 and 4, so the hypotenuse is 5.".into());
+	let mut items = vec![
+		RecordItem::Learner("Go over this with me.".into(), Vec::new()),
+		RecordItem::Answered(answered_choice("q_far")),
+		RecordItem::Concluded(ConcludedRecord { tool_call_id: "p_far".into(), outcome: None, verdict: Some("You found the hypotenuse.".into()), solution }),
+		RecordItem::ToolGroup(burst_group(false)),
+	];
+	items.extend(passages());
+	let (mut cx, window, _, column) = at_end_of(items);
+	let heights = |cx: &mut HeadlessAppContext| CARDS.map(|(card, _)| f32::from(bounds(cx, window, reg(&format!("lesson:{card}"))).size.height));
+	let scroll_by = |cx: &mut HeadlessAppContext, up: f32| {
+		wheel(cx, window, column.bounds().center(), up);
+		next_frame(cx, window);
+	};
+
+	scroll_by(&mut cx, down(&column));
+	settle(&mut cx, window);
+	let folded = heights(&mut cx);
+	for (_, key) in CARDS {
+		press_in_sight(&mut cx, window, ctl("lesson", key));
+	}
+	let open = heights(&mut cx);
+	assert!(open.iter().zip(folded).all(|(open, folded)| *open > folded + 10.), "the cards did not open: {folded:?} to {open:?}");
+
+	scroll_by(&mut cx, -f32::from(column.max_offset().y));
+	settle(&mut cx, window);
+	for (_, key) in CARDS {
+		let drawn = cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", key)).is_some()).unwrap();
+		assert!(!drawn, "{key} is still drawn at the chat's end, so this checks nothing");
+	}
+
+	scroll_by(&mut cx, down(&column));
+	for frame in 0..30 {
+		let now = heights(&mut cx);
+		assert!(now.iter().zip(open).all(|(now, open)| (now - open).abs() < 1.), "frame {frame} back at the cards draws them {now:?} tall, not {open:?}");
+		next_frame(&mut cx, window);
+	}
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the open cards ask for frames at rest");
+	for (_, key) in CARDS {
+		press_in_sight(&mut cx, window, ctl("lesson", key));
+	}
+	let again = heights(&mut cx);
+	assert!(again.iter().zip(folded).all(|(now, folded)| (now - folded).abs() < 1.), "the cards did not fold again: {again:?}, not {folded:?}");
 }
 
 #[test]

@@ -292,10 +292,16 @@ fn the_app_closing_the_chat_leaves_and_keeps_the_words_typed() {
 #[test]
 fn a_send_that_fails_ends_the_chat_with_the_error() {
 	runtime().block_on(async {
-		let (chat, mut rig) = rig();
+		let (terminal, app) = UnixStream::pair().unwrap();
+		let terminal = terminal.into_std().unwrap();
+		let sending = terminal.try_clone().unwrap();
+		let (chat, mut rig) = rig_on(UnixStream::from_std(terminal).unwrap(), app);
 		let script = async {
 			assert_eq!(rig.heard().await, hello());
-			// The app goes, and the line is typed before the chat sees it go.
+			// The app goes, and the line is typed before the chat sees it go. Sending is shut here
+			// too: on a Mac, a program another test starts can hold a copy of the app's end, and the
+			// line would go through to it.
+			sending.shutdown(std::net::Shutdown::Write).unwrap();
 			rig.close_app();
 			rig.type_keys([KeyCode::Char('x'), KeyCode::Enter]);
 		};

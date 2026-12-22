@@ -13,6 +13,7 @@ use gs_services::app::agent_models::Model;
 
 pub(crate) use super::ask_model::{AskModel, SetupCard, new_chat_space};
 use super::ask_quick_check::AskQuickCheck;
+use super::lesson_sent::Held;
 use crate::bridge;
 use crate::derive::lesson_box::{ask_hint, typed_hint};
 use crate::derive::settings_agent::{AgentHealthSummary, agent_health_summary};
@@ -21,7 +22,7 @@ use crate::kit::agent_card::AgentSetupState;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::agent_models::AgentModels;
 use crate::records::feed::Feed;
-use crate::view_state::LessonDraft;
+use crate::view_state::{LessonDraft, words_before};
 use crate::writing::attachments::WaitingFiles;
 use crate::writing::{BoxEvent, WritingBox};
 
@@ -37,7 +38,8 @@ pub(crate) struct AskPage {
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(super) active: bool,
 	pub(super) watching_events: bool,
-	pub(super) sending: bool,
+	/// What the send whose chat is being made took out of the box; empty for a pick from Ideas.
+	pub(super) sending: Option<Held>,
 	pub(super) send_error: Option<SharedString>,
 	pub(super) writing: Entity<WritingBox>,
 	pub(super) health: AgentHealthSummary,
@@ -104,7 +106,7 @@ impl AskPage {
 			app,
 			active: false,
 			watching_events: false,
-			sending: false,
+			sending: None,
 			send_error: None,
 			writing,
 			health: AgentHealthSummary::default(),
@@ -130,11 +132,10 @@ impl AskPage {
 			self.send_error = None;
 		}
 		if !was_active {
-			self.sending = false;
 			self.send_error = None;
 			// Only the words: the box is the same one on every space's page, and its files, which no
 			// draft keeps, still wait in it.
-			self.put_words_back(saved_draft, cx);
+			self.put_saved_words(saved_draft, cx);
 			self.sync_writing_box(cx);
 		}
 		self.reload_quick_check(resolved_space, cx);
@@ -145,20 +146,31 @@ impl AskPage {
 		cx.notify();
 	}
 
-	fn put_words_back(&self, saved_draft: Option<LessonDraft>, cx: &mut Context<Self>) {
+	/// While a chat is being made the box keeps what was typed since: the saved draft holds the sent
+	/// words too, which would show again.
+	fn put_saved_words(&self, saved_draft: Option<LessonDraft>, cx: &mut Context<Self>) {
+		if self.sending() {
+			return;
+		}
 		let words = saved_draft.map(|d| d.composer).unwrap_or_default();
 		self.writing.update(cx, |box_, cx| box_.set_text(words, cx));
 	}
 
-	/// Takes the files waiting in the box as the window closes.
+	/// Takes the files waiting in the box as the window closes, and first those of a send whose chat
+	/// is still being made: with no window left to open that chat in, it is never sent there. Its
+	/// words are in the saved draft.
 	pub(crate) fn take_files(&mut self, cx: &mut Context<Self>) -> WaitingFiles {
-		self.writing.update(cx, WritingBox::take_files)
+		let mut files = self.writing.update(cx, WritingBox::take_files);
+		if let Some(held) = self.sending.take() {
+			files.ready.splice(..0, held.files);
+		}
+		files
 	}
 
 	/// Puts the files of a closed window's box in this one. The saved words go in first: a box that
 	/// takes files saves the words it holds, and an empty one would wipe the saved words.
 	pub(crate) fn put_files_back(&mut self, saved_draft: Option<LessonDraft>, files: WaitingFiles, cx: &mut Context<Self>) {
-		self.put_words_back(saved_draft, cx);
+		self.put_saved_words(saved_draft, cx);
 		self.writing.update(cx, |box_, cx| box_.put_files_back(files, cx));
 	}
 
@@ -289,11 +301,11 @@ impl AskPage {
 		self.quick_check.loaded_space.as_ref().is_some_and(|space| self.feed.read(cx).data().space_is_empty(space))
 	}
 
-	/// Whether the box types an empty space's answers as its hint: shown, empty, and with no file
-	/// open beside it.
+	/// Whether the box types an empty space's answers as its hint: shown, empty, with no file open
+	/// beside it, and with no send under way.
 	fn types_answers(&self, cx: &App) -> bool {
 		let box_ = self.writing.read(cx);
-		self.active && self.inline_file.is_none() && !box_.has_text(cx) && !box_.has_files() && self.in_empty_space(cx)
+		self.active && !self.sending() && self.inline_file.is_none() && !box_.has_text(cx) && !box_.has_files() && self.in_empty_space(cx)
 	}
 
 	/// Types the answers into the hint, over and over, until the box no longer types them. Under
@@ -327,9 +339,13 @@ impl AskPage {
 		})
 	}
 
-	/// The words in the box, as the draft kept for it.
+	/// The words in the box, as the draft kept for it. Sent words stay ahead of them until their chat
+	/// is made, so a window that closes before that loses none.
 	fn draft(&self, cx: &App) -> LessonDraft {
-		LessonDraft { composer: self.writing.read(cx).text(cx).to_string(), questions: Default::default() }
+		let typed = self.writing.read(cx).text(cx);
+		let sent = self.sending.as_ref().and_then(|held| held.words.clone());
+		let composer = sent.map_or_else(|| typed.to_string(), |sent| words_before(sent, &typed));
+		LessonDraft { composer, questions: Default::default() }
 	}
 
 	pub(super) fn persist_draft(&self, cx: &mut Context<Self>) {
@@ -349,7 +365,7 @@ impl AskPage {
 
 	/// Whether a chat sent from the box is being made, before the window opens it.
 	pub(crate) fn sending(&self) -> bool {
-		self.sending
+		self.sending.is_some()
 	}
 }
 
@@ -379,6 +395,11 @@ impl AskPage {
 		self.writing.update(cx, |box_, cx| box_.focus(window, cx));
 	}
 
+	/// Whether the box types an empty space's answers as its hint now.
+	pub(crate) fn typing_answers(&self) -> bool {
+		self.typing.is_some()
+	}
+
 	/// The failed send's line the box shows, if any.
 	pub(crate) fn failed_line(&self) -> Option<SharedString> {
 		self.send_error.clone()
@@ -402,7 +423,7 @@ impl AskPage {
 			s.busy = false;
 			s.error = None;
 		});
-		self.sending = false;
+		self.sending = None;
 		self.send_error = None;
 		self.sync_writing_box(cx);
 		cx.notify();

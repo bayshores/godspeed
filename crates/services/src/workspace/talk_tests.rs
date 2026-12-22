@@ -47,7 +47,6 @@ async fn a_chat_answers_with_workspace_tools_and_omits_vault_tools_without_a_vau
 	let tools: Vec<&str> = opened[0]["tools"].items().iter().filter_map(|t| t["name"].as_str()).collect();
 	assert!(tools.contains(&"create_space") && tools.contains(&"read_space") && tools.contains(&"set_space_note") && tools.contains(&"plan_init"), "{tools:?}");
 	assert!(!tools.contains(&"search_vault") && !tools.contains(&"write_vault_note"), "vault tools omitted when no vault is configured");
-	assert!(!tools.contains(&"work_plan"), "{tools:?}");
 
 	fx.say("Thanks").await;
 	fx.settled().await;

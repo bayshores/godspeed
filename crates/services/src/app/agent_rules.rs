@@ -121,7 +121,8 @@ fn save(app: &App, text: &str, place: &Json) -> Result<Json, RuleFailure> {
 	}
 	let label = saved["where"].str_or_empty();
 	if list.len() >= RULES_MAX {
-		return Err(RuleFailure::Refused(format!("{label} already has {RULES_MAX} rules, the most it can hold. Tell the learner, and ask which one to remove in Settings.")));
+		let screen = if place["spaceId"].as_str().is_some() { "Edit space" } else { "Settings, Teacher" };
+		return Err(RuleFailure::Refused(format!("{label} already has {RULES_MAX} rules, the most it can hold. Tell the learner, and ask which one to remove in {screen}.")));
 	}
 	write_list(app, place, &[list, vec![rule.clone()]].concat())?;
 	// A stale mark from a rule the learner removed in Settings is replaced, not doubled.
@@ -236,13 +237,17 @@ mod tests {
 		let app = test_app(&root);
 		assert_eq!(save_rule_by_agent(&app, " \n ", &area()).unwrap_err(), "A rule is one line of 1 to 200 characters.");
 		assert_eq!(save_rule_by_agent(&app, "x", &json!({ "spaceId": "cls_gone" })).unwrap_err(), "No such space.");
-		for n in 0..RULES_MAX {
-			save_rule_by_agent(&app, &format!("Rule {n}"), &area()).unwrap();
+		// Each full list names the screen that holds its rules.
+		let space = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
+		for (place, refusal) in [
+			(area(), "Every lesson already has 20 rules, the most it can hold. Tell the learner, and ask which one to remove in Settings, Teacher."),
+			(json!({ "spaceId": space["id"] }), "Lessons in Algebra already has 20 rules, the most it can hold. Tell the learner, and ask which one to remove in Edit space."),
+		] {
+			for n in 0..RULES_MAX {
+				save_rule_by_agent(&app, &format!("Rule {n}"), &place).unwrap();
+			}
+			assert_eq!(save_rule_by_agent(&app, "One more", &place).unwrap_err(), refusal);
 		}
-		assert_eq!(
-			save_rule_by_agent(&app, "One more", &area()).unwrap_err(),
-			"Every lesson already has 20 rules, the most it can hold. Tell the learner, and ask which one to remove in Settings."
-		);
 	}
 
 	#[test]

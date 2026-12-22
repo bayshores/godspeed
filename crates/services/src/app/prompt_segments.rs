@@ -81,7 +81,7 @@ mod tests {
 		assert_eq!(save_prompt_segment(&app, "teacher/notes.md", "x"), invalid());
 		assert_eq!(save_prompt_segment(&app, "talk/00-base.md", "x"), invalid());
 		assert_eq!(save_prompt_segment(&app, "teacher/98-gone.md", "x"), Err(Stop::Refuse("\"teacher/98-gone.md\" is not a current source segment".to_owned())));
-		assert_eq!(all_segment_paths().len(), 29);
+		assert_eq!(all_segment_paths().len(), 28);
 		assert_eq!(save_prompt_segment(&app, "system-prompt.md", ""), Ok(()));
 		assert_eq!(app.stores.prompt_overrides.list_overrides(), ["system-prompt.md"]);
 		assert_eq!(reset_prompt_segment(&app, "system-prompt.md"), Ok(()));

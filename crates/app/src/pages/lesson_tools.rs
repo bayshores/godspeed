@@ -9,16 +9,17 @@ use gs_core::session::tool_activity::failed_label;
 use gs_services::turns::StreamToolCall;
 
 use super::lesson::{Block, LessonPage};
+use super::lesson_homework::OpenPart;
 use crate::motion::moment::Moment;
 use crate::records::lesson_items::{ToolCallItem, ToolGroupRecord};
 
 impl LessonPage {
-	/// Records a tool row fold/unfold moment and lets go of scroll-follow so expanding near the
-	/// bottom of a chat does not trigger a false `scrolled_up` trip.
-	pub(crate) fn note_tool_toggle(&mut self, first_call_id: SharedString, cx: &mut Context<Self>) {
-		self.tool_toggle_moments.insert(first_call_id, Moment::now(cx));
+	/// Opens or folds a tool row, noting the moment, and lets go of scroll-follow so expanding near
+	/// the bottom of a chat does not trigger a false `scrolled_up` trip.
+	pub(crate) fn toggle_tool_row(&mut self, first_call_id: SharedString, cx: &mut Context<Self>) {
+		self.tool_toggle_moments.insert(first_call_id.clone(), Moment::now(cx));
 		self.let_go_of_view();
-		cx.notify();
+		self.toggle_part(OpenPart::Tools(first_call_id), cx);
 	}
 
 	/// Single-pass running inline tool check (only called while `turn_live` is true).

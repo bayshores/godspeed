@@ -24,6 +24,7 @@ use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
 use crate::motion::glide::glide_open_held;
 use crate::pages::lesson::LessonPage;
+use crate::pages::lesson_homework::OpenPart;
 use crate::reading::COPIED_FOR;
 use crate::records::lesson_items::{ToolCallItem, ToolGroupRecord};
 
@@ -54,8 +55,7 @@ pub(crate) fn tool_group_row(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let open_state = window.use_keyed_state(ElementId::Name(format!("tool-open:{}", group.first_call_id).into()), cx, |_, _| false);
-	let open = *open_state.read(cx);
+	let open = page.read(cx).homework.open_parts.contains(&OpenPart::Tools(group.first_call_id.clone()));
 
 	let any_running = group.items.iter().any(|item| item.running);
 	let any_error = group.items.iter().any(|item| item.is_error);
@@ -105,7 +105,6 @@ pub(crate) fn tool_group_row(
 		.justify_center()
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(degrees).color(text_three));
 
-	let toggle_state = open_state.clone();
 	let toggle_page = page.clone();
 	let toggle_id = group.first_call_id.clone();
 	let header = Key::new(ctl("lesson", &format!("tool-group-{at}")), KeyKind::Row)
@@ -120,13 +119,7 @@ pub(crate) fn tool_group_row(
 		.child(icon_el)
 		.child(div().flex_1().min_w_0().child(label_el))
 		.child(chevron)
-		.on_click(move |_, _, cx| {
-			toggle_state.update(cx, |v, cx| {
-				*v = !*v;
-				cx.notify();
-			});
-			toggle_page.update(cx, |p, cx| p.note_tool_toggle(toggle_id.clone(), cx));
-		});
+		.on_click(move |_, _, cx| toggle_page.update(cx, |page, cx| page.toggle_tool_row(toggle_id.clone(), cx)));
 
 	let body_key = format!("tool-group-body:{}", group.first_call_id);
 	let drawer = glide_open_held(

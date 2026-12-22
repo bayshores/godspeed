@@ -15,11 +15,12 @@ use gs_agent::subagents::deadline_request::{DeadlineRequest, run_deadline_reques
 use gs_agent::tools::fn_tool::FnTool;
 use gs_agent::tools::space_actions::space_check_tools;
 use gs_base::events::EventKind;
+use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
 use gs_base::{clock, ids, time};
 use gs_core::spaces::check_lines::{DeadlineChange, FieldChange, change_lines};
 use gs_core::spaces::deadline_requests::{Reason, check_text, space_reasons};
-use gs_core::spaces::problem_list::list_handed_to;
+use gs_core::spaces::problem_list::{list_handed_to, problem_list};
 use gs_core::spaces::today_note::local_day;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::RunError;
@@ -35,6 +36,7 @@ use crate::app::settings_record::teacher_name;
 use crate::graph::study_start::path_for;
 use crate::jobs::job_agent::job_agent;
 use crate::outcome::{Outcome, Stop, refuse};
+use crate::turns::homework::has_homework_lesson;
 
 /// A space whose check failed is not checked again for this long.
 const COOL_MS: i64 = 60 * 60_000;
@@ -80,6 +82,8 @@ struct CheckRun {
 	id: String,
 	space_id: String,
 	copies: Copies,
+	/// The deadlines (by id) and fields that an Undo put back before one of its saves failed.
+	put_back: Vec<String>,
 }
 
 /// The checks' state, in memory only: Undo is gone after a restart.
@@ -93,6 +97,17 @@ pub(crate) struct SpaceChecksState {
 	scanned_at: Mutex<Option<i64>>,
 	/// Pending check reasons detected locally (zero AI tokens), keyed by space id.
 	pending: Mutex<HashMap<String, Vec<Reason>>>,
+}
+
+impl SpaceChecksState {
+	/// Keeps a run for Undo as the newest, and lets the oldest go past `RUNS_KEPT`.
+	fn keep(&self, run: CheckRun) {
+		let mut runs = self.runs.lock();
+		runs.push_back(run);
+		if runs.len() > RUNS_KEPT {
+			runs.pop_front();
+		}
+	}
 }
 
 /// A check's writes: only to its space, only with the arguments `CHECK_WRITES` lists.
@@ -336,55 +351,77 @@ fn keep_run(app: &App, space_id: &str, mut copies: Copies, agent: &str, said: Op
 	let changes: Vec<DeadlineChange> = copies.deadlines.iter().map(|(_, c)| c.clone()).collect();
 	let lines = change_lines(&changes, &copies.fields, &names);
 	let id = ids::uuid_hex("chk", 12);
-	let mut runs = app.spaces.checks.runs.lock();
-	runs.push_back(CheckRun { id: id.clone(), space_id: space_id.to_owned(), copies });
-	if runs.len() > RUNS_KEPT {
-		runs.pop_front();
-	}
-	drop(runs);
+	app.spaces.checks.keep(CheckRun { id: id.clone(), space_id: space_id.to_owned(), copies, put_back: Vec::new() });
 	app.events.emit(EventKind::SpaceChecked, json!({ "run": id, "spaceId": space_id, "agent": agent, "lines": lines, "said": said }));
 }
 
-/// The deadline has a mock, which removing it would delete.
-fn has_work(app: &App, space_id: &str, deadline_id: &str) -> Result<bool, String> {
-	let mocks = app.stores.mocks.list_mocks(space_id)?;
-	Ok(mocks.iter().any(|m| m["deadlineId"].as_str() == Some(deadline_id)))
+/// Whether undoing `change` would take work from the learner. Removing an added deadline deletes
+/// its mocks and leaves its homework lesson without problems. Taking a sheet off another deadline
+/// does the same to its homework lesson when the problems are on that sheet and the deadline had
+/// none before.
+fn has_work(app: &App, space_id: &str, deadline_id: &str, change: &DeadlineChange) -> Result<bool, String> {
+	let Some(before) = &change.before else {
+		let mocks = app.stores.mocks.list_mocks(space_id)?;
+		return Ok(mocks.iter().any(|m| m["deadlineId"].as_str() == Some(deadline_id)) || has_homework_lesson(app, space_id, deadline_id));
+	};
+	let Some(space) = app.stores.spaces.get_space(space_id) else { return Ok(false) };
+	Ok(!problem_list(&space, &change.after).is_empty() && problem_list(&space, before).is_empty() && has_homework_lesson(app, space_id, deadline_id))
 }
 
 /// Undoes a check's changes that are still as it left them: a deadline it added is removed, any
 /// other goes back to its copy from before. `{ undone, changedSince, inUse }`: how many went
 /// back, the names of deadlines (or keys of fields) the learner changed since or between two of the
-/// check's writes, and the names of added deadlines kept for their mock. A run is undone once, and
-/// the activity log lists it as the learner's.
+/// check's writes, and the names of deadlines kept for the learner's work on them (`has_work`). A
+/// run is undone once, and the activity log lists it as the learner's. One whose saves failed can be
+/// undone again, which goes on where it stopped.
 pub fn undo_check(app: &Arc<App>, space_id: &str, run_id: &str) -> Outcome<Json> {
+	// Held to the end, so no lesson or mock starts on a deadline between the look for one and the
+	// deadline's removal.
+	let _guard = app.locks.lock(LockKey::Space(space_id));
 	let run = {
 		let mut runs = app.spaces.checks.runs.lock();
-		let Some(at) = runs.iter().position(|r| r.id == run_id && r.space_id == space_id) else { return refuse(GONE) };
-		runs.remove(at)
+		let at = runs.iter().position(|r| r.id == run_id && r.space_id == space_id);
+		at.and_then(|at| runs.remove(at))
 	};
-	let Some(run) = run else { return refuse(GONE) };
-	let (mut undone, mut changed_since, mut in_use) = (0, Vec::new(), Vec::new());
+	let Some(mut run) = run else { return refuse(GONE) };
+	let answer = undo_run(app, &mut run);
+	if answer.is_err() {
+		app.spaces.checks.keep(run);
+	}
+	answer
+}
+
+/// `undo_check` for a run taken out of the list, under its space's lock.
+fn undo_run(app: &Arc<App>, run: &mut CheckRun) -> Outcome<Json> {
+	let space_id = run.space_id.as_str();
+	let (mut changed_since, mut in_use) = (Vec::new(), Vec::new());
 	let mut deadlines = newest(&run.copies.deadlines, |(id, _)| id.as_str());
 	// One that gave its problem list to a file goes last: the list leaves the file only once no
 	// other deadline names it, and this run may have set the same file on several.
 	deadlines.sort_by_key(|((_, change), _)| change.list_on.is_some());
 	for ((id, change), edited) in deadlines {
+		if run.put_back.contains(id) {
+			continue;
+		}
 		let name = change.after["name"].str_or_empty().to_owned();
 		if edited {
 			changed_since.push(name);
 			continue;
 		}
-		if change.before.is_none() && has_work(app, space_id, id)? {
+		if has_work(app, space_id, id, change)? {
 			in_use.push(name);
 			continue;
 		}
 		if app.stores.spaces.restore_deadline(space_id, id, &change.after, change.before.as_ref(), change.list_on.as_deref())? {
-			undone += 1;
+			run.put_back.push(id.clone());
 		} else {
 			changed_since.push(name);
 		}
 	}
 	for (FieldChange { key, before, after }, edited) in newest(&run.copies.fields, |f| f.key) {
+		if run.put_back.iter().any(|done| done == key) {
+			continue;
+		}
 		let now = app.stores.spaces.get_space(space_id).map(|s| s[*key].clone());
 		if edited || now.as_ref() != Some(after) {
 			changed_since.push((*key).to_owned());
@@ -393,11 +430,11 @@ pub fn undo_check(app: &Arc<App>, space_id: &str, run_id: &str) -> Outcome<Json>
 		let mut patch = Obj::new();
 		patch.insert(*key, before.clone());
 		update_space(app, space_id, &Json::Obj(patch)).map_err(|f| Stop::Throw(f.error))?;
-		undone += 1;
+		run.put_back.push((*key).to_owned());
 	}
 	let name = app.stores.spaces.get_space(space_id).map(|s| s["name"].str_or_empty().to_owned()).unwrap_or_default();
 	record_check_undo(app, space_id, &name);
-	Ok(json!({ "undone": undone, "changedSince": changed_since, "inUse": in_use }))
+	Ok(json!({ "undone": run.put_back.len(), "changedSince": changed_since, "inUse": in_use }))
 }
 
 /// Ends a check however its task ends: it is forgotten and the change announced.
@@ -431,6 +468,8 @@ mod tests {
 	use crate::app::agent_actions::recent_agent_actions;
 	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::turns::homework::create_homework;
+	use crate::turns::lesson_problems::problems_view;
 
 	/// A space with a ready study file and an open exam with nothing linked: its id and the exam's.
 	fn space_with_exam(app: &Arc<App>) -> (String, String) {
@@ -520,6 +559,12 @@ mod tests {
 		let writes = Arc::new(RunWrites { check: Some(CheckWrites::new(space_id)), ..RunWrites::default() });
 		let actions = writing_actions(app, writes.clone(), Mark::Background);
 		(writes, actions)
+	}
+
+	/// Keeps what the run changed for Undo, and gives its id.
+	fn kept_run(app: &App, space_id: &str, writes: &RunWrites) -> String {
+		keep_run(app, space_id, std::mem::take(&mut *writes.check.as_ref().unwrap().copies.lock()), "Claude Code", None);
+		app.spaces.checks.runs.lock().back().unwrap().id.clone()
 	}
 
 	fn refusal(outcome: ToolOutcome) -> String {
@@ -629,8 +674,7 @@ mod tests {
 			assert!(matches!(set, ToolOutcome::Ok { .. }));
 		}
 		spaces.save_problems(&space_id, ListOwner::File("f1"), &list("Pasted", true)).unwrap();
-		keep_run(&app, &space_id, std::mem::take(&mut *writes.check.as_ref().unwrap().copies.lock()), "Claude Code", None);
-		let run = app.spaces.checks.runs.lock().back().unwrap().id.clone();
+		let run = kept_run(&app, &space_id, &writes);
 		assert_eq!(undo_check(&app, &space_id, &run).unwrap(), json!({ "undone": 2, "changedSince": [], "inUse": [] }));
 
 		let record = spaces.get_space(&space_id).unwrap();
@@ -638,6 +682,75 @@ mod tests {
 		assert!(problems_of(&record, ListOwner::Deadline(&exam)).is_empty());
 		assert!(problems_of(&record, ListOwner::File("f1")).is_empty(), "the list is kept once");
 		assert_eq!(Json::Arr(problems_of(&record, ListOwner::File("f2")).to_vec()), list("Another sheet's", true));
+	}
+
+	/// The check adds HW 7 with a sheet, puts one on HW 8, which had none, and swaps HW 9's for
+	/// another. The learner then works on all three.
+	#[tokio::test]
+	async fn undo_leaves_a_deadline_whose_homework_lesson_would_lose_its_problems() {
+		let root = scratch_dir("space-checks-undo-homework");
+		let app = test_app(&root);
+		let (space_id, _) = space_with_exam(&app);
+		let spaces = &app.stores.spaces;
+		let sheet = spaces.get_space(&space_id).unwrap()["files"][0].clone();
+		let files = ["f1", "f2", "f3", "f4"].map(|id| {
+			let mut file = sheet.clone();
+			file.try_set("id", id).unwrap();
+			file
+		});
+		spaces.save_files(&space_id, files.to_vec(), &[]).unwrap();
+		let list = |text: &str| json!([{ "number": "1", "title": "1", "text": text, "done": true }]);
+		spaces.save_problems(&space_id, ListOwner::File("f3"), &list("The first sheet's")).unwrap();
+		let homework = |name: &str| json!({ "kind": "homework", "name": name, "date": "2099-01-10" });
+		let hw8 = spaces.add_deadline(&space_id, &homework("HW 8")).unwrap()["id"].str_or_empty().to_owned();
+		let mut with_sheet = homework("HW 9");
+		with_sheet.try_set("assignmentFileId", "f3").unwrap();
+		let hw9 = spaces.add_deadline(&space_id, &with_sheet).unwrap()["id"].str_or_empty().to_owned();
+
+		let (writes, actions) = check_run(&app, &space_id);
+		let mut hw7 = homework("HW 7");
+		hw7.try_set("assignment_file_id", "f1").unwrap();
+		let ToolOutcome::Ok { value, .. } = actions("add_space_deadline", json!({ "space_id": space_id, "deadlines": [hw7] })).await else { panic!("not added") };
+		let hw7 = value["deadlines"][0]["id"].str_or_empty().to_owned();
+		for (deadline, file) in [(&hw8, "f2"), (&hw9, "f4")] {
+			let set = actions("update_space_deadline", json!({ "space_id": space_id, "deadline_id": deadline, "assignment_file_id": file })).await;
+			assert!(matches!(set, ToolOutcome::Ok { .. }));
+		}
+		let run = kept_run(&app, &space_id, &writes);
+
+		let lessons = [&hw7, &hw8, &hw9].map(|id| create_homework(&app, &space_id, id).unwrap().unwrap().chat);
+		for id in [&hw7, &hw8, &hw9] {
+			spaces.save_problems(&space_id, ListOwner::Deadline(id), &list("Solved since")).unwrap();
+		}
+		assert_eq!(undo_check(&app, &space_id, &run).unwrap(), json!({ "undone": 1, "changedSince": [], "inUse": ["HW 7", "HW 8"] }));
+		let shown = lessons.map(|lesson| problems_view(&app, &lesson).unwrap()["problems"].clone());
+		assert_eq!(shown, [list("Solved since"), list("Solved since"), list("The first sheet's")], "HW 9 has its own sheet's problems again");
+	}
+
+	/// With the mocks folder's read permission taken away, the added deadline cannot be removed
+	/// safely, after the exam was already put back.
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn an_undo_that_failed_half_way_can_be_done_again() {
+		use std::os::unix::fs::PermissionsExt;
+		let root = scratch_dir("space-checks-undo-again");
+		let app = test_app(&root);
+		let (space_id, exam) = space_with_exam(&app);
+		app.stores.mocks.write_mock(&space_id, &gs_core::mocks::mock::new_mock("mock_00000001", Some(&exam), 1.0, &json!({ "questions": 1 }), "t")).unwrap();
+		let before = app.stores.spaces.get_space(&space_id).unwrap();
+		let (writes, actions) = check_run(&app, &space_id);
+		actions("update_space_deadline", json!({ "space_id": space_id, "deadline_id": exam, "date": "2099-03-05" })).await;
+		actions("add_space_deadline", json!({ "space_id": space_id, "deadlines": [{ "kind": "homework", "name": "HW 5", "date": "2099-01-20" }] })).await;
+		let run = kept_run(&app, &space_id, &writes);
+
+		let dir = app.paths.spaces.join(&space_id).join("mocks");
+		std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+		let failed = undo_check(&app, &space_id, &run);
+		std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+		assert!(matches!(failed, Err(Stop::Throw(_))), "{failed:?}");
+		assert_eq!(undo_check(&app, &space_id, &run).unwrap(), json!({ "undone": 2, "changedSince": [], "inUse": [] }), "the exam put back the first time counts");
+		assert_eq!(app.stores.spaces.get_space(&space_id).unwrap()["deadlines"], before["deadlines"]);
+		assert_eq!(undo_check(&app, &space_id, &run), Err(Stop::Refuse(GONE.to_owned())), "a run is undone once");
 	}
 
 	#[tokio::test]

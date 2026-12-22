@@ -16,6 +16,9 @@ use crate::jsonrpc::UNKNOWN_METHOD;
 /// when no interrupt came.
 const SETTLE_MS: i64 = 100;
 
+/// The JSON-RPC code of a request refused as things stand, such as a steer with no turn to join.
+const INVALID_REQUEST: i64 = -32600;
+
 /// What a turn waits on: godspeed's answer to a request the agent sent.
 enum Waiting {
 	Call { request: Json, call: String, tool: String, args: Json },
@@ -160,6 +163,10 @@ impl Player {
 				if let Some(notify) = self.agent.hung_steer() {
 					notify.notify_one();
 					return Ok(());
+				}
+				let running = self.threads.get(&thread).and_then(|thread| thread.turn.as_ref()).is_some_and(|turn| params["expectedTurnId"].as_str() == Some(turn.id.as_str()));
+				if self.agent.refuses_steer() || !running {
+					return write_line(&mut self.out, &json!({ "id": id, "error": { "code": INVALID_REQUEST, "message": "no active turn to steer" } })).await;
 				}
 				self.respond(id, json!({ "turnId": params["expectedTurnId"] })).await
 			}

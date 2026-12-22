@@ -12,6 +12,7 @@ mod highlight;
 mod math_nodes;
 mod repair;
 mod spans;
+mod table_bars;
 mod teacher_text;
 #[cfg(all(test, target_os = "macos"))]
 mod teacher_text_tests;

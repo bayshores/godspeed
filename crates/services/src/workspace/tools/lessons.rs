@@ -1,5 +1,6 @@
 //! list_lessons and read_lesson: the learner's lessons, read directly.
 
+use gs_core::contracts::space::UNSORTED;
 use gs_core::records::newer_first;
 use gs_core::session::session_markdown::session_markdown;
 use gs_core::session::work_pages::{WORK_PAGE_BYTES, split_pages};
@@ -26,7 +27,7 @@ pub(crate) fn list_lessons(call: &ToolCall<'_>, args: &Json) -> Json {
 			let space_id = c["spaceId"].as_str().filter(|id| !id.is_empty());
 			let space_name = match space_id {
 				Some(id) => app.stores.spaces.get_space(id).and_then(|k| k["name"].as_str().map(str::to_owned)).unwrap_or_else(|| "Unknown space".to_owned()),
-				None => "No space".to_owned(),
+				None => UNSORTED.to_owned(),
 			};
 			let mut lesson = Obj::new();
 			lesson.insert_present("id", c.get("id"));

@@ -1,11 +1,11 @@
 //! What the teacher's tool calls show on a lesson's desk while it writes a reply: a step in plain
-//! words, the plan its work_plan call shows, or nothing (a question, a problem, a change the
+//! words, or nothing (a question, a problem, a change the
 //! lesson shows by itself). Godspeed's reads say what Follow's slip says; the file tools, the job
 //! tools and the PDF reader's progress have their own words. Pure: names come from the caller,
 //! and the caller finds a read file on the computer.
 
 use gs_base::text::{self, one_line};
-use gs_json::{Json, json};
+use gs_json::Json;
 
 use super::teacher_steps::{RoundCall, StepNames, TeacherStep, quoted, round_call};
 use crate::contracts::space::{base_name, extension_of, is_recording_file};
@@ -18,8 +18,6 @@ use super::tool_switches::VISUAL_TOOL;
 /// What one tool call in a lesson reply is for the desk.
 #[derive(Debug, PartialEq)]
 pub enum LessonCall {
-	/// work_plan's plan: `{items, done}`.
-	Plan(Json),
 	Step(TeacherStep),
 	/// A question, a problem, a change: the lesson text shows it.
 	Quiet,
@@ -35,7 +33,7 @@ pub enum StepFile {
 }
 
 /// The tools a lesson reply sends that the lesson text shows by itself.
-const QUIET_TOOLS: [&str; 22] = [
+const QUIET_TOOLS: [&str; 23] = [
 	QUIZ_TOOL,
 	"probe",
 	"ask_user_question",
@@ -58,6 +56,8 @@ const QUIET_TOOLS: [&str; 22] = [
 	"add_space_deadline",
 	"update_space_deadline",
 	"remove_space_deadline",
+	// No teacher has it now; older lessons hold its calls, and they show no row.
+	"work_plan",
 ];
 
 /// Workspace tools whose omitted, null, or blank `space_id` defaults to the active chat's space,
@@ -102,7 +102,6 @@ pub fn lesson_call(tool: &str, args: &Json, space_id: Option<&str>, names: &dyn 
 	let path = path_arg(args).map(base_name);
 	let step = |words: String| Some(LessonCall::Step(TeacherStep { text: one_line(&words, LABEL_MAX), link: None }));
 	match tool {
-		"work_plan" => Some(plan_of(args).map_or(LessonCall::Quiet, LessonCall::Plan)),
 		"read" => match (path, step_file(tool, args)) {
 			(Some(name), Some(StepFile::Path { from: Some(from), to: Some(to), .. })) => step(format!("Reading {name}, lines {from} to {to}")),
 			(Some(name), Some(StepFile::Path { from: Some(from), .. })) => step(format!("Reading {name}, from line {from}")),
@@ -148,13 +147,6 @@ pub fn step_file(tool: &str, args: &Json) -> Option<StepFile> {
 
 fn path_arg(args: &Json) -> Option<&str> {
 	args["path"].as_str().map(text::trim).filter(|p| !p.is_empty())
-}
-
-/// work_plan's items and how many are done, held to the items there are.
-fn plan_of(args: &Json) -> Option<Json> {
-	let items = args["items"].as_arr().filter(|items| !items.is_empty() && items.iter().all(|i| i.as_str().is_some_and(|s| !s.is_empty())))?;
-	let done = args["done"].as_f64()?;
-	Some(json!({ "items": items.clone(), "done": done.trunc().clamp(0.0, items.len() as f64) }))
 }
 
 /// The PDF reader's progress line ("pdf_extract: 3-5") about `name`, as a step and the first page
@@ -208,6 +200,8 @@ pub fn desk_kind(name: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+	use gs_json::json;
+
 	use super::*;
 
 	struct Names;
@@ -293,10 +287,8 @@ mod tests {
 	}
 
 	#[test]
-	fn work_plan_is_the_plan_and_what_the_lesson_shows_is_quiet() {
-		assert_eq!(call("work_plan", json!({ "items": ["Read PA4", "Find the bug", "Explain"], "done": 1 })), Some(LessonCall::Plan(json!({ "items": ["Read PA4", "Find the bug", "Explain"], "done": 1 }))));
-		assert_eq!(call("work_plan", json!({ "items": ["A", "B", "C"], "done": 7 })), Some(LessonCall::Plan(json!({ "items": ["A", "B", "C"], "done": 3 }))));
-		assert_eq!(call("work_plan", json!({ "items": [], "done": 0 })), Some(LessonCall::Quiet));
+	fn what_the_lesson_shows_by_itself_is_quiet() {
+		assert_eq!(call("work_plan", json!({ "items": ["Read PA4", "Find the bug", "Explain"], "done": 1 })), Some(LessonCall::Quiet), "an older lesson's plan");
 		for tool in QUIET_TOOLS {
 			assert_eq!(call(tool, json!({})), Some(LessonCall::Quiet), "{tool}");
 		}

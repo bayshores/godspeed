@@ -226,7 +226,7 @@ async fn propose_plan(call: &ToolCall<'_>, args: &Json) -> Json {
 #[cfg(test)]
 mod tests {
 	use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
-	use gs_core::contracts::space::{MAX_PATH_TOPICS, NOTE_MAX, PATH_GOAL_MAX, Replies};
+	use gs_core::contracts::space::{MAX_PATH_TOPICS, NOTE_MAX, PATH_GOAL_MAX, Replies, UNSORTED};
 	use gs_core::messages::input_events::{ChatInput, TurnInput};
 	use gs_core::records::agent_notes::NOTE_MAX_CHARS;
 	use gs_core::session::teacher_steps::{StepNames, round_call};
@@ -568,6 +568,18 @@ mod tests {
 		let null_space = run_fn(&loose_tools, "read_space", json!({ "space_id": null })).await;
 		assert_eq!(null_space["isError"], json!(true));
 		assert_eq!(null_space["content"][0]["text"], json!(MISSING_SPACE_ID));
+	}
+
+	/// The learner reads "Unsorted" on screen, so the teacher must not call the same place by another name.
+	#[tokio::test]
+	async fn a_lesson_in_no_space_is_listed_under_the_name_the_learner_sees() {
+		let root = scratch_dir("workspace-tools-unsorted");
+		let app = test_app(&root);
+		app.stores.chats.create_chat("Loose", Some("study"), None, None, &[]).unwrap();
+		let call = ToolCall { app: &app, caller: Some("Claude Code"), chat_id: None };
+		let reply = run_tool(&call, "list_lessons", &json!({})).await;
+		let listed = gs_json::parse(reply["content"][0]["text"].str_or_empty()).unwrap();
+		assert_eq!(listed["lessons"][0]["spaceName"], json!(UNSORTED), "{listed:?}");
 	}
 
 	#[tokio::test]

@@ -4,13 +4,13 @@
 //! behind, and a project that switched the plugin on still loads them, so the app removes the
 //! files and the plugin's entries itself.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gs_base::fsx;
 use gs_core::spaces::old_setup::{without_json_entry, without_old_codex_server};
 use gs_json::{Json, json};
 
-use super::disk::{remove_all, write_file_atomic};
+use super::disk::remove_all;
 use crate::App;
 
 const PLUGIN: &str = "godspeed@godspeed";
@@ -60,21 +60,26 @@ impl Locations {
 	}
 
 	/// Remove what is left of both. Open chats keep the plugin until they restart. Err is the
-	/// first thing that could not be removed, worded like Node's.
+	/// first thing that could not be removed, worded like Node's. The files are the learner's own, so
+	/// a linked one stays a link and each keeps its permissions.
 	pub fn remove_old_setup(&self) -> Result<(), String> {
 		for dir in self.plugin_folders() {
 			remove_all(&dir)?;
 		}
 		for (file, keys) in self.plugin_lists() {
 			if let Some(kept) = fsx::read_text(&file).ok().and_then(|text| without_json_entry(&text, &keys)) {
-				write_file_atomic(&file, &kept)?;
+				write_kept(&file, &kept)?;
 			}
 		}
 		if let Some(kept) = fsx::read_text(&self.codex_config).ok().and_then(|text| without_old_codex_server(&text)) {
-			write_file_atomic(&self.codex_config, &kept)?;
+			write_kept(&self.codex_config, &kept)?;
 		}
 		Ok(())
 	}
+}
+
+fn write_kept(file: &Path, kept: &str) -> Result<(), String> {
+	fsx::write_text_over(file, kept).map_err(|err| fsx::node_error_message(&err, "open", file))
 }
 
 pub fn old_setup(app: &App) -> OldSetup {
@@ -87,9 +92,8 @@ pub fn remove_old_setup(app: &App) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-	use std::path::Path;
-
 	use super::*;
+	use crate::app::disk::write_file_atomic;
 	use crate::app::test_support::scratch_dir;
 
 	const CODEX: &str = "model = \"x\"\n\n[mcp_servers.godspeed]\nurl = \"http://127.0.0.1:47613/api/mcp\"\n\n[other]\nb = 2\n";
@@ -120,5 +124,22 @@ mod tests {
 		assert_eq!(locations.old_setup(), OldSetup { plugin: false, codex: false });
 		assert_eq!(std::fs::read_to_string(locations.plugins.join("installed_plugins.json")).unwrap(), "{\n  \"plugins\": {\n    \"b\": 2\n  }\n}");
 		assert_eq!(std::fs::read_to_string(&locations.codex_config).unwrap(), "model = \"x\"\n\n[other]\nb = 2\n");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_linked_private_codex_config_stays_linked_and_private() {
+		use std::os::unix::fs::PermissionsExt;
+		let root = scratch_dir("old-setup-linked");
+		let locations = lay_out(&root);
+		let own = root.join("dotfiles/config.toml");
+		write_file_atomic(&own, CODEX).unwrap();
+		std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o600)).unwrap();
+		std::fs::remove_file(&locations.codex_config).unwrap();
+		std::os::unix::fs::symlink(&own, &locations.codex_config).unwrap();
+		locations.remove_old_setup().unwrap();
+		assert_eq!(std::fs::read_link(&locations.codex_config).unwrap(), own, "the link is still a link");
+		assert_eq!(std::fs::read_to_string(&own).unwrap(), "model = \"x\"\n\n[other]\nb = 2\n");
+		assert_eq!(std::fs::metadata(&own).unwrap().permissions().mode() & 0o777, 0o600);
 	}
 }

@@ -168,10 +168,9 @@ impl AttachmentTray {
 	}
 
 	/// Puts back files taken out before, ahead of any added since. They may come from another box, so
-	/// each gets an id of this one: Remove takes out every file with its id.
-	pub(crate) fn restore_drafts(&mut self, prev: Vec<DraftAttachment>) {
-		let room = MAX_ATTACHMENTS.saturating_sub(self.files.len());
-		let mut restored: Vec<DraftAttachment> = prev.into_iter().take(room).collect();
+	/// each gets an id of this one: Remove takes out every file with its id. None is left out, even
+	/// past `MAX_ATTACHMENTS`: the learner added each one and would not see which is gone.
+	pub(crate) fn restore_drafts(&mut self, mut restored: Vec<DraftAttachment>) {
 		for file in &mut restored {
 			file.id = self.next_id;
 			self.next_id += 1;
@@ -314,6 +313,23 @@ mod tests {
 		assert_eq!(tray.add_paths(std::slice::from_ref(&png)), None);
 		tray.remove(tray.files()[1].id);
 		assert_eq!(tray.files().len(), 1, "Remove on the new file took the old one too");
+		if let Some(parent) = png.parent() {
+			let _ = std::fs::remove_dir_all(parent);
+		}
+	}
+
+	/// A box filled again while its send was under way holds every file once that send is refused.
+	#[test]
+	fn files_put_back_beside_newer_ones_are_all_kept() {
+		let png = write_temp("sketch.png", b"\x89PNG\r\n\x1a\n");
+		let full = vec![png.clone(); MAX_ATTACHMENTS];
+		let mut tray = AttachmentTray::default();
+		assert_eq!(tray.add_paths(&full), None);
+		let sent = tray.take_drafts();
+		assert_eq!(tray.add_paths(&full), None);
+		tray.restore_drafts(sent);
+		assert_eq!(tray.files().len(), 2 * MAX_ATTACHMENTS, "a file was dropped without a word");
+		assert_eq!(tray.add_paths(std::slice::from_ref(&png)).as_deref(), Some(TOO_MANY_REFUSAL));
 		if let Some(parent) = png.parent() {
 			let _ = std::fs::remove_dir_all(parent);
 		}

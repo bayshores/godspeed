@@ -86,7 +86,7 @@ impl AskModel {
 		let lesson_busy = start.busy_on.is_some();
 		let lesson_error = start.error.clone();
 		let has_file_target = has_files || page.inline_file.is_some();
-		let can_send = !loading_files && page.health.askable && !page.sending && !lesson_busy && (has_text || has_file_target);
+		let can_send = !loading_files && page.health.askable && !page.sending() && !lesson_busy && (has_text || has_file_target);
 		let study_file_only = !has_text && has_file_target;
 
 		AskModel {
@@ -104,7 +104,7 @@ impl AskModel {
 			current_effort,
 			quick_check_open: page.quick_check.shown(),
 			ideas,
-			ideas_off: page.sending || lesson_busy,
+			ideas_off: page.sending() || lesson_busy,
 			space,
 		}
 	}

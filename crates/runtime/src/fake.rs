@@ -61,6 +61,8 @@ struct Script {
 	sent: Vec<Json>,
 	/// When set, Codex `turn/steer` requests signal this waiter and never reply (testing hung RPCs).
 	hung_steer: Option<Arc<tokio::sync::Notify>>,
+	/// When set, Codex refuses the next `turn/steer` request (testing a steer sent again).
+	refuses_next_steer: bool,
 	/// When set, Antigravity goes on as if `session/cancel` never came (testing a turn left before
 	/// its end).
 	ignores_stop: bool,
@@ -119,6 +121,16 @@ impl FakeAgent {
 
 	pub(super) fn hung_steer(&self) -> Option<Arc<tokio::sync::Notify>> {
 		self.script.lock().hung_steer.clone()
+	}
+
+	/// Causes Codex to refuse the next `turn/steer`, and take the ones after it.
+	pub fn refuse_next_steer(&self) {
+		self.script.lock().refuses_next_steer = true;
+	}
+
+	/// Whether the `turn/steer` that came is to be refused; the one after it is not.
+	pub(super) fn refuses_steer(&self) -> bool {
+		std::mem::take(&mut self.script.lock().refuses_next_steer)
 	}
 
 	/// Causes Antigravity to pass over `session/cancel`, for tests of a Stop it never answers.

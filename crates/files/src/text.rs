@@ -37,17 +37,13 @@ impl fmt::Display for FileTextError {
 }
 
 /// Strips a WebVTT / SRT transcript down to its words: no header, no cue numbers, no
-/// timestamps, no styling tags; consecutive duplicate lines (rolling captions) collapse.
+/// timestamps, no styling tags.
 pub fn transcript_to_text(raw: &str) -> String {
-	let mut out: Vec<String> = Vec::new();
-	for line in caption_lines(raw) {
-		if let CaptionLine::Spoken(words) | CaptionLine::Loose(words) = line
-			&& out.last() != Some(&words)
-		{
-			out.push(words);
-		}
-	}
-	out.join("\n")
+	let words = caption_lines(raw).into_iter().filter_map(|line| match line {
+		CaptionLine::Spoken(words) | CaptionLine::Loose(words) => Some(words),
+		CaptionLine::Timing { .. } => None,
+	});
+	words.collect::<Vec<_>>().join("\n")
 }
 
 /// The file's text for the notes pipeline. Unreadable files fail with a message; recordings with
@@ -162,6 +158,14 @@ mod tests {
 			let vtt = format!("{header}\nKind: captions\n\nSTYLE\n::cue {{\n  color: red;\n}}\n\nNOTE\nmade by hand\n\n{cues}");
 			assert_eq!(transcript_to_text(&vtt), "Cells divide.\n42", "{header:?}");
 		}
+	}
+
+	#[test]
+	fn a_cue_of_two_lines_shown_again_is_kept_once_and_words_said_again_are_kept() {
+		let cue = |times: &str| format!("{times}\nCells divide\nin two steps\n\n");
+		let vtt = |second: &str| format!("WEBVTT\n\n{}{}", cue("00:01.000 --> 00:03.000"), cue(second));
+		assert_eq!(transcript_to_text(&vtt("00:03.000 --> 00:05.000")), "Cells divide\nin two steps");
+		assert_eq!(transcript_to_text(&vtt("00:06.000 --> 00:08.000")), "Cells divide\nin two steps\nCells divide\nin two steps");
 	}
 
 	#[test]

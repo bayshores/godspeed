@@ -517,10 +517,10 @@ mod tests {
 	async fn a_file_indexed_by_an_older_reading_still_counts_as_indexed() {
 		let (s, dir) = search("readings");
 		seed(&s);
-		for recorded in ["fp1", "fp1+v3", "fp1+cues2"] {
+		for recorded in ["fp1", "fp1+v3", "fp1+v4", "fp1+cues2"] {
 			s.index_space_file(SPACE, "f_a", "a.txt", recorded, &notes(), || Some(())).await.unwrap();
 			assert!(s.is_file_indexed_in_any_reading(SPACE, "f_a", "fp1"), "{recorded}");
-			assert!(!s.is_file_indexed(SPACE, "f_a", "fp1+v4"), "the reading of now is still missing");
+			assert!(!s.is_file_indexed(SPACE, "f_a", "fp1+v5"), "the reading of now is still missing");
 			assert!(!s.is_file_indexed_in_any_reading(SPACE, "f_a", "fp"), "{recorded} is of other contents");
 			assert!(!s.is_file_indexed_in_any_reading(SPACE, "f_b", "fp1"));
 		}

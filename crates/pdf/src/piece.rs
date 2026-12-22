@@ -225,6 +225,8 @@ fn label_of(line: &str) -> Option<(LabelStyle, &str)> {
 	Some((style, label))
 }
 
+/// The letters taken for a part where a letter could also be a variable, such as n or t.
+const PART_LETTERS: std::ops::RangeInclusive<char> = 'a'..='h';
 const ROMAN: [&str; 10] = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"];
 
 /// The lines that label a problem's parts: the first way of labelling (in brackets before a
@@ -314,22 +316,38 @@ fn end_on(page: &PdfPage, text: &[u16], boxes: &[Option<PdfRect>], ends: &str, f
 }
 
 /// Whether what a line holds before the next problem's words is that problem's own number: "3.",
-/// "Problem 4." or "4. (10 points)". Any other words are the end of the problem before it.
+/// "Problem 4.", "Exercise 4b", "4. (10 points)", "1(b)" or "(b)". Any other words are the end of
+/// the problem before it.
 fn numbers_the_next(before: &str) -> bool {
 	let before = before.trim();
+	if let Some((number, part)) = before.strip_suffix(')').and_then(|rest| rest.split_once('('))
+		&& names_a_part(part)
+		&& number.chars().all(|c| c.is_ascii_digit() || c == '.')
+	{
+		return true;
+	}
 	let group = before.find(['(', '[']).filter(|&at| at > 0 && before[at..].find([')', ']']) == Some(before.len() - at - 1));
 	let label = &before[..group.unwrap_or(before.len())];
 	match label.split_whitespace().collect::<Vec<_>>().as_slice() {
 		// "3 (mod 5)" ends a sentence, so a number before brackets needs its own closing mark.
 		[number] => number.contains(|c: char| c.is_ascii_digit()) && (group.is_none() || number.ends_with(['.', ':', ')'])),
 		[word, number] => {
+			let number = number.trim_end_matches(['.', ':', ')']);
+			let digits = number.strip_suffix(|c: char| PART_LETTERS.contains(&c)).unwrap_or(number);
 			word.starts_with(char::is_uppercase)
 				&& word.chars().all(char::is_alphabetic)
-				&& number.starts_with(|c: char| c.is_ascii_digit())
-				&& number.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ':' | ')'))
+				&& digits.starts_with(|c: char| c.is_ascii_digit())
+				&& digits.ends_with(|c: char| c.is_ascii_digit())
+				&& digits.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ':' | ')'))
 		}
 		_ => false,
 	}
+}
+
+/// Whether what brackets hold is a part's label, "b" or "ii". "x" is not: after a number it is
+/// far more often a variable than part ten.
+fn names_a_part(label: &str) -> bool {
+	label != "x" && (ROMAN.contains(&label) || label.parse().is_ok_and(|letter: char| PART_LETTERS.contains(&letter)))
 }
 
 /// What a piece has on the pages after its first.
@@ -379,10 +397,10 @@ mod tests {
 
 	#[test]
 	fn a_problems_number_is_told_from_the_words_that_end_the_one_before() {
-		for number in ["2. ", "(2) ", "Q4: ", "Problem 4. ", "Problem 4 ", "Exercise 2.3 ", "4. (10 points) ", "Problem 4: [10 pts] ", "Problem 4 (10 points) "] {
+		for number in ["2. ", "(2) ", "Q4: ", "Problem 4. ", "Problem 4 ", "Exercise 2.3 ", "4. (10 points) ", "Problem 4: [10 pts] ", "Problem 4 (10 points) ", "1(b) ", "2.3(ii) ", "(b) ", "(iv) ", "Exercise 4b ", "Problem 1a. "] {
 			assert!(numbers_the_next(number), "{number:?} numbers the next problem");
 		}
-		for words in ["", "Show that ", "so x = 3. ", "at most 3. ", "is 3 (mod 5) ", "3 (mod 5) ", "for f(3) ", "See Problem 4. ", "Problem 4. (a) and (b) "] {
+		for words in ["", "Show that ", "so x = 3. ", "at most 3. ", "is 3 (mod 5) ", "3 (mod 5) ", "for f(3) ", "See Problem 4. ", "Problem 4. (a) and (b) ", "(a) and (b) ", "3(x) ", "3 (b) ", "(n) ", "Let 4n ", "Exercise b "] {
 			assert!(!numbers_the_next(words), "{words:?} ends the problem before");
 		}
 	}

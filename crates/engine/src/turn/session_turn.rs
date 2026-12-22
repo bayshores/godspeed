@@ -118,9 +118,9 @@ struct State {
 	received: bool,
 	/// Why the turn ended in `End::Failed`, if it did.
 	end_error: Option<String>,
-	/// Live `session.steer` requests currently in flight on a session that folds steers.
+	/// Hand-overs of `held` to the running native turn that have not finished.
 	steers_in_flight: usize,
-	/// Steers for the session's next native turn.
+	/// Steers the agent has not taken, in the order they were sent.
 	held: Vec<Json>,
 	/// A question for the learner ended the turn; held steers wait for his answer.
 	ended_by_tool: bool,
@@ -151,6 +151,8 @@ pub struct SessionTurn {
 	model_calls: watch::Sender<u64>,
 	/// Tracks live in-flight steers so `native_turn` settles them before finishing.
 	steers_idle: watch::Sender<usize>,
+	/// Held by the one hand-over that talks to the agent, so no steer passes an earlier one.
+	handing_over: tokio::sync::Mutex<()>,
 }
 
 struct SteerGuard(Arc<SessionTurn>);
@@ -217,6 +219,7 @@ impl SessionTurn {
 			abort,
 			model_calls: watch::Sender::new(0),
 			steers_idle: watch::Sender::new(0),
+			handing_over: tokio::sync::Mutex::default(),
 		})
 	}
 
@@ -304,21 +307,40 @@ impl SessionTurn {
 	/// A message for the running turn: a marker or the learner's words. Codex reads it in the
 	/// turn it runs; otherwise it goes as the session's next native turn, once this one ends.
 	pub fn steer(self: &Arc<Self>, message: Json) {
-		let mut state = self.state.lock();
-		let session = state.session.clone().filter(|session| session.folds_steers() && state.native && !self.abort.is_aborted());
-		let Some(session) = session else {
-			state.held.push(message);
-			return;
-		};
-		state.steers_in_flight += 1;
-		self.steers_idle.send_replace(state.steers_in_flight);
-		drop(state);
+		self.state.lock().held.push(message);
+		self.hand_over_held();
+	}
+
+	/// The session, while the native turn on it takes steers.
+	fn folding(&self, state: &State) -> Option<Arc<Session>> {
+		state.session.clone().filter(|session| session.folds_steers() && state.native && !state.ended_by_tool && !self.abort.is_aborted())
+	}
+
+	/// Hands every held steer to the running native turn, when it takes steers. The ones the agent
+	/// did not take go back in front of those sent since.
+	fn hand_over_held(self: &Arc<Self>) {
+		{
+			let mut state = self.state.lock();
+			if self.folding(&state).is_none() {
+				return;
+			}
+			state.steers_in_flight += 1;
+			self.steers_idle.send_replace(state.steers_in_flight);
+		}
 		// Build the guard before detaching so a task dropped before first poll still decrements.
 		let guard = SteerGuard(self.clone());
-		let input = input_of(std::slice::from_ref(&message), None);
-		let turn = self.clone();
 		tasks::detach("lesson turn", async move {
-			let _guard = guard;
+			let turn = &guard.0;
+			let _one_at_a_time = turn.handing_over.lock().await;
+			let (session, mut lines) = {
+				let mut state = turn.state.lock();
+				let Some(session) = turn.folding(&state) else { return };
+				(session, std::mem::take(&mut state.held))
+			};
+			if lines.is_empty() {
+				return;
+			}
+			let input = input_of(&lines, None);
 			let outcome = clock::within(STEER_TIMEOUT_MS, async {
 				tokio::select! {
 					biased;
@@ -329,10 +351,17 @@ impl SessionTurn {
 			.await
 			.unwrap_or_else(|| Err("timed out waiting for the agent to accept a steer".to_owned()));
 			match outcome {
-				Ok(()) => turn.builder.lock().steer(message),
+				Ok(()) => {
+					let mut builder = turn.builder.lock();
+					for line in lines {
+						builder.steer(line);
+					}
+				}
 				Err(err) => {
 					eprintln!("[lesson turn] a steer did not reach the agent: {err}");
-					turn.state.lock().held.push(message);
+					let mut state = turn.state.lock();
+					lines.append(&mut state.held);
+					state.held = lines;
 				}
 			}
 		});
@@ -439,12 +468,11 @@ impl SessionTurn {
 		}
 	}
 
-	/// `fresh`, whose input also holds every line sent during the turn so far, in the order sent. It
-	/// never heard the ones the lost session took, and a line held back would come after later ones.
+	/// `fresh`, whose input also holds every line sent during the turn so far, in the order sent: it
+	/// never heard the ones the lost session took, and those were sent before the held ones.
 	fn with_lines_sent(&self, mut fresh: Opened) -> Opened {
 		let mut lines = self.builder.lock().take_steered();
 		lines.append(&mut self.state.lock().held);
-		lines.sort_by_key(|line| line["timestamp"].as_i64());
 		fresh.input.extend(input_of(&lines, None));
 		let mut builder = self.builder.lock();
 		for line in lines {
@@ -522,6 +550,9 @@ impl SessionTurn {
 			Some(None) => End::Failed("the agent stopped".to_owned()),
 			Some(Some(SessionEvent::Ended(end))) => end,
 			Some(Some(first)) => {
+				// The agent may refuse a steer until its turn has begun, so the lines sent while the
+				// session opened go in now.
+				self.hand_over_held();
 				self.take(first, &mut calls);
 				self.start_calls_with(&mut calls, &ran_tx, &drain_abort);
 				loop {

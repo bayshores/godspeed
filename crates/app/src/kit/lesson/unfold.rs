@@ -9,17 +9,20 @@ use gpui_kit::{App, ElementId, Entity, Pixels, Window};
 
 use crate::kit::words::{Role, width_of};
 use crate::pages::lesson::{AnsweredBlock, LessonPage};
+use crate::pages::lesson_homework::OpenPart;
 
 /// The widths a folded card's question line and answer line were last drawn at.
 pub(super) type Rooms = Rc<Cell<[Option<Pixels>; 2]>>;
 
-/// Opens the card of `block` (`open`) when Find has just gone to a place in its words (`going`,
+/// Opens the card of `block` (`part`) when Find has just gone to a place in its words (`going`,
 /// in the question 0 or the answer 1) that its folded line cuts off. Gives the card's rooms, for
 /// its lines to keep their widths in as they are drawn.
-pub(super) fn unfold_for_find(page: &Entity<LessonPage>, block: &AnsweredBlock, going: Option<(usize, Range<usize>)>, open: &Entity<bool>, window: &mut Window, cx: &mut App) -> Rooms {
+pub(super) fn unfold_for_find(page: &Entity<LessonPage>, block: &AnsweredBlock, going: Option<(usize, Range<usize>)>, part: &OpenPart, window: &mut Window, cx: &mut App) -> Rooms {
 	let rooms = window.use_keyed_state(ElementId::Name(format!("answered-rooms:{}", block.tool_call_id).into()), cx, |_, _| Rooms::default()).read(cx).clone();
-	if cuts_off(page, block, (*open.read(cx), going), rooms.get(), window, cx) {
-		open.update(cx, |shown, _| *shown = true);
+	let open = page.read(cx).homework.open_parts.contains(part);
+	if cuts_off(page, block, (open, going), rooms.get(), window, cx) {
+		// The card is drawn open in this same draw, so no other is asked for.
+		page.update(cx, |page, _| page.homework.open_parts.insert(part.clone()));
 	}
 	rooms
 }

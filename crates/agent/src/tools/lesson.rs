@@ -23,7 +23,6 @@ use super::probe::{ProbeDoneContext, ProbeGate, probe_done_tool};
 use super::questions::{PlanOrder, ask_user_question_tool, chat_explain_tool, chat_quiz_tool, chat_write_code_tool, plan_node_ids, probe_explain_tool, probe_quiz_tool, teach_explain_tool, teach_quiz_tool, write_code_tool};
 use super::side::{LessonSide, file_tools, file_tools_with_lookup, filter_enabled};
 use super::topic_done::{CheckMarks, topic_done_tool};
-use super::work_plan::work_plan_tool;
 use crate::fs_tools::fs_shared::SpaceFileLookup;
 use crate::fs_tools::protected::Protected;
 
@@ -96,15 +95,15 @@ fn with_probe_gate(gate: &Arc<ProbeGate>, tool: FnTool) -> FnTool {
 	})
 }
 
-/// The prober's tools: the probe quiz (recall under free recall) and ask, the learner's files,
-/// research and pdf, the lesson's side tools, and probe_done. `enabled` drops any
+/// The prober's tools: the probe quiz (recall under free recall), ask, write_code and the
+/// grade_answer their typed answers need, the learner's files, research and pdf, the lesson's side tools, and probe_done. `enabled` drops any
 /// tool explicitly off; probe_done is added after the filter, since a prober that can never
 /// conclude is a lockout.
 pub fn prober_tools(ctx: &ProberToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let gate = Arc::new(ProbeGate::default());
 	let mut tools = vec![if free_recall(enabled) { probe_explain_tool() } else { probe_quiz_tool() }, ask_user_question_tool(), write_code_tool()];
+	tools.push(grade_answer_tool(&PlanContext::new(ctx.probe.chat_id.clone(), ctx.probe.chat_store.clone()), None));
 	tools.extend(file_tools(&ctx.side, &ctx.protected));
-	tools.push(work_plan_tool());
 	tools.extend([research_tool(&ctx.jobs), pdf_tool(&ctx.jobs)]);
 	tools.extend(ctx.side.tools());
 	let mut tools = filter_enabled(tools, enabled);
@@ -119,7 +118,6 @@ pub fn teacher_tools(ctx: &TeacherToolContext, enabled: Option<&Json>) -> Vec<Fn
 	let mut tools = vec![question, ask_user_question_tool(), write_code_tool(), grade_answer_tool(&ctx.plan, None)];
 	tools.extend(file_tools(&ctx.side, &ctx.protected));
 	tools.push(plan_init_tool(&ctx.plan));
-	tools.push(work_plan_tool());
 	tools.extend([research_tool(&ctx.jobs), demo_tool(&ctx.jobs), pdf_tool(&ctx.jobs)]);
 	tools.extend(ctx.side.tools());
 	heal_tool_record(filter_enabled(tools, enabled))
@@ -128,7 +126,7 @@ pub fn teacher_tools(ctx: &TeacherToolContext, enabled: Option<&Json>) -> Vec<Fn
 /// A chat session's tools: quiz (always available; validated against the plan while one runs),
 /// explain when free recall is on, ask_user_question, write_code, grade_answer, file tools,
 /// plan_init (always available), jobs, side tools, problem and conclude, topic_done, and the
-/// workspace tools supplied by services. Never includes work_plan.
+/// workspace tools supplied by services.
 pub fn chat_tools(ctx: &ChatToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let plan = ctx.teacher.plan.clone();
 	let plan_nodes: PlanNodes = Arc::new(move || plan_node_ids(&plan));
@@ -191,7 +189,7 @@ mod tests {
 	}
 
 	#[test]
-	fn chat_tools_always_carry_quiz_plan_init_and_workspace_without_work_plan() {
+	fn chat_tools_always_carry_quiz_plan_init_and_workspace() {
 		let ctx = chat_ctx();
 		let names = |enabled: Option<&Json>| chat_tools(&ctx, enabled).into_iter().map(|t| t.name().to_owned()).collect::<Vec<_>>();
 
@@ -200,17 +198,28 @@ mod tests {
 			assert!(default.contains(&wanted.to_owned()), "missing {wanted} in {default:?}");
 		}
 		assert!(!default.contains(&"explain".to_owned()));
-		assert!(!default.contains(&"work_plan".to_owned()));
 
 		let free = names(Some(&json!({ "explain": true, "demo": false })));
 		for wanted in ["quiz", "explain", "plan_init", "read_space"] {
 			assert!(free.contains(&wanted.to_owned()), "missing {wanted} in {free:?}");
 		}
 		assert!(!free.contains(&"demo".to_owned()));
-		assert!(!free.contains(&"work_plan".to_owned()));
+	}
 
-		let teacher_names: Vec<String> = teacher_tools(&ctx.teacher, None).into_iter().map(|t| t.name().to_owned()).collect();
-		assert!(teacher_names.contains(&"work_plan".to_owned()));
+	/// A typed answer is graded only through grade_answer, so whoever can ask for one holds it.
+	#[test]
+	fn every_agent_that_asks_for_a_typed_answer_can_grade_it() {
+		let ctx = chat_ctx();
+		let TeacherToolContext { plan, jobs, side, protected } = ctx.teacher.clone();
+		let probe = ProbeDoneContext { chat_id: plan.chat_id, chat_store: plan.chat_store, deliver: Arc::new(|_| {}) };
+		let prober = ProberToolContext { probe, jobs, side, protected };
+		for enabled in [None, Some(json!({ "explain": true }))] {
+			let enabled = enabled.as_ref();
+			for (agent, tools) in [("prober", prober_tools(&prober, enabled)), ("teacher", teacher_tools(&ctx.teacher, enabled)), ("chat", chat_tools(&ctx, enabled))] {
+				let has = |name: &str| tools.iter().any(|t| t.name() == name);
+				assert!(has("write_code") && has("grade_answer"), "{agent}, free recall {}", enabled.is_some());
+			}
+		}
 	}
 
 	#[tokio::test]

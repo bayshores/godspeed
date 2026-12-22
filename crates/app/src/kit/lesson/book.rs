@@ -321,7 +321,7 @@ fn render_lesson_block(
 			let spot = cx.look().tokens.spot(space_color);
 			(None, closed_problem(&model.page, posed, at, (seen.printed, spot), lit.collect(), window, cx), BLOCKS_APART)
 		}
-		Block::Concluded(block) => (None, concluded(block, at, window, cx), BLOCKS_APART),
+		Block::Concluded(block) => (None, concluded(&model.page, block, at, window, cx), BLOCKS_APART),
 		Block::Aside(line) => (None, aside(line, at, lit.next().unwrap_or_default(), cx), BLOCKS_APART),
 		Block::FromEarlier { id, row, .. } => {
 			let card = filed_card(&model.page, id, row, (at, lit.next().unwrap_or_default()), window, cx);

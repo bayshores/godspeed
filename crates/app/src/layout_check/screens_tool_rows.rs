@@ -41,7 +41,7 @@ use crate::records::feed::tests::RUNTIME;
 use crate::records::lesson::{BackgroundJob, LessonPlan, LessonRecord, LiveWork};
 use crate::records::lesson_items::{RecordItem, ToolCallItem, ToolGroupRecord};
 
-fn burst_group(running: bool) -> ToolGroupRecord {
+pub(super) fn burst_group(running: bool) -> ToolGroupRecord {
 	ToolGroupRecord {
 		first_call_id: "call_read_1".into(),
 		items: vec![

@@ -472,7 +472,7 @@
 				{
 					"path": "chat/20-workspace.md",
 					"shared": false,
-					"sourceSha": "6b8a85bcacbb4daa7407422da0a1917fce4566476d18a8da802357ae9f0edf87"
+					"sourceSha": "539eccbc9f89f6048f854d9e5822022979099533bbaa5544b8465d245967fc4b"
 				},
 				{
 					"path": "teacher/05-method.md",
@@ -598,7 +598,6 @@
 				"shared/20-question-tools.md",
 				"shared/25-confidence.md",
 				"shared/30-learner-files.md",
-				"shared/35-work-plan.md",
 				"shared/40-formatting.md",
 				"study/10-study.md",
 				"study/20-files.md",

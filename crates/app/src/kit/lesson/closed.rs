@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, HighlightStyle, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, HighlightStyle, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::question_core::choice_letter;
 
 use super::figure::visual_figure;
@@ -20,6 +20,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
 use crate::pages::lesson::LessonPage;
+use crate::pages::lesson_homework::OpenPart;
 use crate::reading::{Lights, fitted_math};
 use crate::records::lesson_items::ConcludedRecord;
 use crate::records::lesson_sheets::PosedProblem;
@@ -72,9 +73,9 @@ fn choice_row((at, nth): (usize, usize), label: &SharedString, (ink, quiet): (Hs
 
 /// How the teacher closed a problem, under the learner's answer, in the answered card's well: the
 /// outcome chip and verdict, and the model solution folded behind "Show solution".
-pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
-	let open_state = window.use_keyed_state(ElementId::Name(format!("solution-open:{}", block.tool_call_id).into()), cx, |_, _| false);
-	let open = *open_state.read(cx);
+pub(crate) fn concluded(page: &Entity<LessonPage>, block: &ConcludedRecord, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+	let part = OpenPart::Solution(block.tool_call_id.clone());
+	let open = page.read(cx).homework.open_parts.contains(&part);
 	let (plate_fill, text_one, text_two) = {
 		let t = &cx.look().tokens;
 		(t.glass.card.fill, t.text.one, t.text.two)
@@ -90,18 +91,14 @@ pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window,
 		let text_two = tokens.panel_ink(text_two, plate_fill, gpui_kit::white().opacity(tokens.glass.push.hover));
 		let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(text_two);
 		let words = if open { "Hide solution" } else { "Show solution" };
+		let toggle_page = page.clone();
 		Key::new(ctl("lesson", &format!("solution-{at}")), KeyKind::Row)
 			.items_center()
 			.gap(px(6.))
 			.px(px(8.))
 			.child(chevron)
 			.child(Words::new(words, Role::Ui, text_two))
-			.on_click(move |_, _, cx| {
-				open_state.update(cx, |v, cx| {
-					*v = !*v;
-					cx.notify();
-				});
-			})
+			.on_click(move |_, _, cx| toggle_page.update(cx, |page, cx| page.toggle_part(part.clone(), cx)))
 	});
 	let solution = block.solution.as_ref().filter(|_| open).map(|solution| {
 		let line = fitted_math(&format!("lesson-solution-{at}"), solution.clone(), window, cx);

@@ -294,7 +294,7 @@ mod tests {
 	}
 
 	/// A new lesson tool fails here until lesson_steps.rs says what it is on the lesson's desk: a
-	/// step, the plan, or nothing.
+	/// step or nothing.
 	#[test]
 	fn every_lesson_tool_is_decided_for_the_desk() {
 		use gs_core::session::lesson_steps::lesson_call;
@@ -311,7 +311,7 @@ mod tests {
 		let mut names: Vec<String> = ["study", "practice", "lesson"].iter().flat_map(|kind| names_for(&app, &lesson(kind), &effective)).collect();
 		names.extend(names_of(&app, &lesson("lesson"), &effective, true));
 		names.extend(names_for(&app, &homework, &effective));
-		for tool in ["post_problems", "part", "read", "pdf", "work_plan", "read_passage", "demo", "visual"] {
+		for tool in ["post_problems", "part", "read", "pdf", "read_passage", "demo", "visual"] {
 			assert!(names.iter().any(|n| n == tool), "{tool} is among the lesson tools: {names:?}");
 		}
 		for name in &names {
@@ -356,7 +356,6 @@ mod tests {
 			for tool in ["topic_done", "plan_init", "list_spaces", "read_space", "set_space_note", "add_space_deadline", "update_space_deadline", "remove_space_deadline", "propose_plan"] {
 				assert!(names.contains(&tool.to_owned()), "{tool} missing from {names:?}");
 			}
-			assert!(!names.contains(&"work_plan".to_owned()), "work_plan should not be in Chat: {names:?}");
 		}
 		for kind in ["practice", "lesson"] {
 			let names = tool_names(&app, kind);

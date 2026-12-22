@@ -3,7 +3,7 @@
 //! is also how a learner's saved version is keyed. Sorted by folder then file name, so a folder's
 //! fragments are already in the order they compose.
 
-pub(crate) const SOURCES: [(&str, &str); 29] = [
+pub(crate) const SOURCES: [(&str, &str); 28] = [
 	("system-prompt.md", include_str!("../../prompts/system-prompt.md")),
 	("chat/10-chat.md", include_str!("../../prompts/chat/10-chat.md")),
 	("chat/20-workspace.md", include_str!("../../prompts/chat/20-workspace.md")),
@@ -22,7 +22,6 @@ pub(crate) const SOURCES: [(&str, &str); 29] = [
 	("shared/20-question-tools.md", include_str!("../../prompts/shared/20-question-tools.md")),
 	("shared/25-confidence.md", include_str!("../../prompts/shared/25-confidence.md")),
 	("shared/30-learner-files.md", include_str!("../../prompts/shared/30-learner-files.md")),
-	("shared/35-work-plan.md", include_str!("../../prompts/shared/35-work-plan.md")),
 	("shared/40-formatting.md", include_str!("../../prompts/shared/40-formatting.md")),
 	("study/10-study.md", include_str!("../../prompts/study/10-study.md")),
 	("study/20-files.md", include_str!("../../prompts/study/20-files.md")),

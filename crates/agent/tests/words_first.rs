@@ -39,7 +39,7 @@ const ALL_KINDS: [AgentKind; 6] = [Prober, Teacher, Practice, Chat, ChatFiles, H
 /// and serialized tool schemas.
 const BANNED: [&str; 18] = [
 	"before writing any prose",
-	"call `work_plan` first",
+	"work_plan",
 	"open with `plot`",
 	"before bringing in",
 	"dispatch before",
@@ -58,9 +58,8 @@ const BANNED: [&str; 18] = [
 	"other deadline changes happen on the study page",
 ];
 
-/// Lowercase banned phrases specific to Chat and ChatFiles (which run workspace tools directly
-/// and do not carry work_plan).
-const CHAT_BANNED: [&str; 2] = ["outside lessons", "work_plan"];
+/// Lowercase banned phrases specific to Chat and ChatFiles (which run workspace tools directly).
+const CHAT_BANNED: [&str; 1] = ["outside lessons"];
 
 fn banned_in(text: &str) -> Vec<&'static str> {
 	let lower = text.to_ascii_lowercase();
@@ -246,20 +245,21 @@ fn every_lesson_tool_description_and_schema_stays_words_first_and_consistent() {
 			);
 		}
 	}
-	for required in ["work_plan", "plan_init", "pdf", "quiz", "explain", "probe", "recall", "conclude", "topic_done", "read_space", "search_space_files", "read_passage", "search_graph"] {
+	for required in ["plan_init", "pdf", "quiz", "explain", "probe", "recall", "conclude", "topic_done", "read_space", "search_space_files", "read_passage", "search_graph"] {
 		assert!(seen.contains(required), "expected to inspect tool `{required}` across lesson registries");
 	}
+	assert!(!seen.contains("work_plan"), "no screen shows its list, so no agent offers it");
 }
 
 #[test]
 fn the_words_first_checker_catches_reverted_regressions_and_passes_clean_text() {
 	let regressions: [(&str, &str); 18] = [
 		("Call `plan_init` silently BEFORE WRITING ANY PROSE, then begin with the first node.", "before writing any prose"),
-		("Reply needs more than one step: Call `work_plan` first with 3 to 6 short items.", "call `work_plan` first"),
+		("Reply needs more than one step: Call `work_plan` first with 3 to 6 short items.", "work_plan"),
 		("No plot yet in this topic. If its idea is a curve, Open with `plot`.", "open with `plot`"),
 		("Before bringing in a method, term or notation: search space files.", "before bringing in"),
 		("1. Dispatch before the fact crosses your lips, keep teaching.", "dispatch before"),
-		("Emit zero text before or between setup tool calls (`plan_init`, `work_plan`).", "emit zero text before"),
+		("Emit zero text before or between setup tool calls (`plan_init`).", "emit zero text before"),
 		("Space files: 2 study material, 1 space info. Find what's in them with search_space_files.", "find what's in them with search_space_files"),
 		("Note says space has no topics for this: Call `plan_init` silently with zero setup narration and start its first node.", "call `plan_init` silently with zero setup narration and start"),
 		("For off-map checks use ask_user_question.", "off-map checks use ask_user_question"),
@@ -284,7 +284,6 @@ fn the_words_first_checker_catches_reverted_regressions_and_passes_clean_text() 
 	}
 	assert!(banned_in("Write your opening sentences to the learner first, then search space files with search_space_files or read_passage when a step needs them.").is_empty());
 	assert_eq!(chat_banned_in("Other space changes happen outside lessons."), vec!["outside lessons"]);
-	assert_eq!(chat_banned_in("Emit zero narration about tool calls (`plan_init`, `work_plan`)."), vec!["work_plan"]);
 	assert!(chat_banned_in("Use workspace tools directly when a learner asks to update a space.").is_empty());
 	assert!(has_conclude_topic_done_contradiction("END YOUR TURN, with No Further Tool Calls. Then call topic_done in its own reply."));
 	assert!(!has_conclude_topic_done_contradiction("END YOUR TURN, with no further tool calls."));

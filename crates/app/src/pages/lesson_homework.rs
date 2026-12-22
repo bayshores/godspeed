@@ -15,6 +15,17 @@ use crate::motion::moment::Moment;
 use crate::motion::scroll;
 use crate::records::lesson_sheets::{EndNotesData, LessonExtras, OpenProblem, PosedProblem, ProblemListItem, fetch_problem_piece_png};
 
+/// A part of the reading column that shows folded until the learner opens it, by its tool call's id.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) enum OpenPart {
+	/// An answered card's details.
+	Answer(SharedString),
+	/// A closed problem's model solution.
+	Solution(SharedString),
+	/// A tool row's steps, by the first call in the row.
+	Tools(SharedString),
+}
+
 /// Homework, problem-list, vault-notes, filed-card, and scroll-rest state held by `LessonPage`.
 pub(crate) struct LessonHomework {
 	pub(crate) open_problem: Option<OpenProblem>,
@@ -51,6 +62,9 @@ pub(crate) struct LessonHomework {
 	/// The answered questions from earlier whose "Why?" is open: the one on screen by its question's
 	/// id, one in the reading column by its marker's.
 	pub(super) open_whys: HashSet<SharedString>,
+	/// The parts of the reading column the learner opened. The page holds them, since a long lesson
+	/// does not draw what is far out of view, and what is not drawn loses the state it keeps.
+	pub(crate) open_parts: HashSet<OpenPart>,
 	/// The page picture of each closed problem by its call id. None is one asked for that is not
 	/// here, so its words show and it is not asked for again in this visit.
 	pub(crate) closed_pieces: HashMap<SharedString, Option<Arc<[u8]>>>,
@@ -80,6 +94,7 @@ impl LessonHomework {
 			thinking_all: None,
 			thinking_rows: HashMap::new(),
 			open_whys: HashSet::new(),
+			open_parts: HashSet::new(),
 			closed_pieces: HashMap::new(),
 			_closed_load: None,
 			_piece_load: Task::ready(()),
@@ -103,6 +118,7 @@ impl LessonHomework {
 		self.thinking_all = None;
 		self.thinking_rows.clear();
 		self.open_whys.clear();
+		self.open_parts.clear();
 		self.closed_pieces.clear();
 		self._closed_load = None;
 		self._piece_load = Task::ready(());
@@ -401,6 +417,14 @@ impl LessonPage {
 	pub(crate) fn toggle_thinking_row(&mut self, key: SharedString, default_open: bool, cx: &mut Context<Self>) {
 		let open = self.is_thinking_open(key.as_ref(), default_open);
 		self.homework.thinking_rows.insert(key, !open);
+		cx.notify();
+	}
+
+	/// Opens a folded part of the reading column, or folds it again.
+	pub(crate) fn toggle_part(&mut self, part: OpenPart, cx: &mut Context<Self>) {
+		if !self.homework.open_parts.remove(&part) {
+			self.homework.open_parts.insert(part);
+		}
 		cx.notify();
 	}
 

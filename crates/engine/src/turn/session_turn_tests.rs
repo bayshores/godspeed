@@ -442,10 +442,10 @@ async fn the_lines_a_lost_session_took_open_the_new_one_in_the_order_they_were_s
 	]);
 	let (turn, openings) = turn_that_goes_on(agent.codex_runtime());
 	let line = |at: i64, words: &str| json!({ "id": format!("steer_{at}"), "role": "user", "content": words, "timestamp": at });
-	// Codex took the first and the third line; the second did not reach it.
+	// Codex took the first two lines; the third did not reach it.
 	turn.builder.lock().steer(line(1, "And arrays?"));
-	turn.state.lock().held.push(line(2, "And structs?"));
-	turn.builder.lock().steer(line(3, "And unions?"));
+	turn.builder.lock().steer(line(2, "And structs?"));
+	turn.state.lock().held.push(line(3, "And unions?"));
 	turn.run().await.unwrap();
 	assert_eq!(*openings.lock(), [Opening::GoOn, Opening::New]);
 	let messages = turn.messages();
@@ -588,9 +588,8 @@ async fn codex_steer_holds_before_send_and_falls_back_to_held_when_rpc_fails() {
 	// Before send() succeeds, native is false so steers stay in held (never dropped into builder).
 	let early = json!({ "id": "steer_early", "role": "user", "content": "before start" });
 	turn.steer(early.clone());
-	assert_eq!(turn.state.lock().held, [early]);
+	assert_eq!(turn.state.lock().held, std::slice::from_ref(&early));
 	assert!(turn.messages().is_empty());
-	turn.state.lock().held.clear();
 
 	// If native is true while Codex has no live turn id, session.steer fails: builder must NOT
 	// record the steer and it must fall back into state.held for retry/settlement.
@@ -598,7 +597,7 @@ async fn codex_steer_holds_before_send_and_falls_back_to_held_when_rpc_fails() {
 	let failed = json!({ "id": "steer_failed", "role": "user", "content": "missed window" });
 	turn.steer(failed.clone());
 	turn.wait_for_steers().await;
-	assert_eq!(turn.state.lock().held, [failed]);
+	assert_eq!(turn.state.lock().held, [early, failed]);
 	let mut events = Vec::new();
 	turn.builder.lock().finish(&End::Completed, &mut |e| events.push(e));
 	assert!(
@@ -752,6 +751,7 @@ async fn stop_unblocks_hung_codex_steer_promptly() {
 	clock::within(2_000, streaming.notified()).await.expect("turn must start streaming");
 	turn.steer(json!({ "id": "steer_hung", "role": "user", "content": "wait up" }));
 	clock::within(2_000, steer_seen.notified()).await.expect("turn/steer RPC must be in flight");
+	turn.steer(json!({ "id": "steer_later", "role": "user", "content": "one more" }));
 	turn.abort();
 	let result = clock::within(2_000, running)
 		.await
@@ -763,6 +763,71 @@ async fn stop_unblocks_hung_codex_steer_promptly() {
 		"an aborted hung steer must not be recorded as delivered in the transcript"
 	);
 	assert_eq!(turn.messages().last().and_then(|m| m["stopReason"].as_str()), Some("aborted"));
+	let held: Vec<Json> = turn.state.lock().held.iter().map(|line| line["id"].clone()).collect();
+	assert_eq!(held, [json!("steer_hung"), json!("steer_later")], "both lines are left, in the order they were sent");
+}
+
+/// The first line is sent while the session opens, the second once the reply waits on a question.
+#[tokio::test]
+async fn codex_hears_a_line_sent_while_the_session_opened_before_a_later_one() {
+	for refused in [false, true] {
+		let agent = gs_runtime::fake::FakeAgent::new(vec![vec![
+			gs_runtime::fake::FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "ls" }) },
+			gs_runtime::fake::FakeStep::Text("done".to_owned()),
+		]]);
+		if refused {
+			agent.refuse_next_steer();
+		}
+		let runtime = Arc::new(agent.codex_runtime());
+		let (asked, go) = (Arc::new(tokio::sync::Notify::new()), Arc::new(tokio::sync::Notify::new()));
+		let (on_ask, on_go) = (asked.clone(), go.clone());
+		let approve: Approve = Arc::new(move |_| {
+			on_ask.notify_one();
+			let on_go = on_go.clone();
+			Box::pin(async move {
+				on_go.notified().await;
+				Verdict { allow: true, message: None }
+			})
+		});
+		let turn = SessionTurn::new(SessionTurnSpec {
+			open: Box::new(move |_| {
+				let runtime = runtime.clone();
+				Box::pin(async move {
+					let session = Arc::new(runtime.open(test_spec()).await?);
+					Ok(Opened { session, input: vec![Part::Text("hi".to_owned())], knew: false })
+				})
+			}),
+			host: ToolHost::new(Vec::new(), HashSet::new()),
+			check_text: Box::new(|text: &str, _| text.to_owned()),
+			model: agent_model(),
+			used_tool_call_ids: Vec::new(),
+			refuse_asks: None,
+			allow_asks: None,
+			approve: Some(approve),
+		});
+		turn.steer(json!({ "id": "steer_1", "role": "user", "content": "use 3 examples" }));
+		let running = tasks::spawn("test-early-steer", {
+			let turn = turn.clone();
+			async move { turn.run().await }
+		});
+		clock::within(2_000, asked.notified()).await.expect("the agent must ask");
+		clock::within(2_000, turn.wait_for_steers()).await.expect("the first line must be handed over");
+		turn.steer(json!({ "id": "steer_2", "role": "user", "content": "no, use 4" }));
+		clock::within(2_000, turn.wait_for_steers()).await.expect("the second line must be handed over");
+		go.notify_one();
+		assert_eq!(clock::within(2_000, running).await.expect("the turn must end").unwrap(), Ok(()));
+
+		let inputs = |method: &str| -> Vec<Vec<String>> {
+			let sent = agent.sent().into_iter().filter(|m| m["method"].as_str() == Some(method));
+			sent.map(|m| m["params"]["input"].items().iter().map(|part| part["text"].str_or_empty().to_owned()).collect()).collect()
+		};
+		let second = if refused { vec!["use 3 examples", "no, use 4"] } else { vec!["no, use 4"] };
+		assert_eq!(inputs("turn/steer"), [vec!["use 3 examples"], second], "refused: {refused}");
+		assert_eq!(inputs("turn/start"), [vec!["hi"]], "refused: {refused}");
+		let messages = turn.messages();
+		let shown: Vec<&str> = messages.iter().filter_map(|m| m["id"].as_str().filter(|id| id.starts_with("steer_")).or(m["content"][0]["text"].as_str())).collect();
+		assert_eq!(shown, ["steer_1", "steer_2", "done"], "refused: {refused}");
+	}
 }
 
 /// A line after a question reads as the learner moving on from it.

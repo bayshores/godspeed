@@ -622,7 +622,7 @@ async fn question_cases() -> Vec<(&'static str, Json)> {
 	cases
 }
 
-/// The probe's gate and record, the plan and the work plan.
+/// The probe's gate and record, and the plan.
 async fn probe_and_plan_cases() -> Vec<(&'static str, Json)> {
 	let mut cases: Vec<(&'static str, Json)> = Vec::new();
 	let mut case = |name: &'static str, value: Json| cases.push((name, value));
@@ -671,10 +671,6 @@ async fn probe_and_plan_cases() -> Vec<(&'static str, Json)> {
 		"%% c\n\ngraph td\n x[ spaced ]\n",
 	];
 	case("plan: mermaid parser", plans.iter().map(|m| plan_result(m)).collect());
-
-	let w = world();
-	let reg = teacher_tools(&w.teacher("lesson"), None);
-	case("work plan", script(&reg, vec![("work_plan", json!({ "items": ["a", "b", "c"], "done": 1 })), ("work_plan", json!({ "items": ["a", "b", "c"], "done": 4 }))]).await);
 	cases
 }
 

@@ -6,17 +6,17 @@ use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_services::turns::lessons::create_chat;
 
 use super::ask::AskPage;
+use super::lesson_sent::Held;
 use crate::bridge;
 use crate::records::lesson_start::FirstLine;
 use crate::records::send::NOT_SENT;
-use crate::writing::attachments::DraftAttachment;
 
 impl AskPage {
 	/// Creates a unified chat from the overview composer (`Send` / `Study file` key, Enter, or
 	/// Cmd+Enter), clears the composer, opens the chat on `LessonPage`, and starts Turn 1 with the
 	/// typed text, attachments, and any open file context.
 	pub(crate) fn submit_box(&mut self, cx: &mut Context<Self>) {
-		if !self.health.askable || self.sending || self.writing.read(cx).is_loading_files() {
+		if !self.health.askable || self.sending() || self.writing.read(cx).is_loading_files() {
 			return;
 		}
 		if self.frame.upgrade().is_some_and(|frame| frame.read(cx).lesson_start_busy()) {
@@ -34,6 +34,8 @@ impl AskPage {
 			}
 			return;
 		}
+		self.writing.update(cx, |box_, cx| box_.clear(cx));
+		let words = (!typed.is_empty()).then(|| typed.clone());
 		let (title_seed, prompt) = if typed.is_empty() && !drafts.is_empty() {
 			let seed = drafts.first().map(|d| d.attachment.name.clone()).unwrap_or_else(|| "New chat".to_owned());
 			let prompt = self.inline_file.as_ref().map(|(_, file_name)| format!("Help me study {file_name}")).unwrap_or_default();
@@ -44,7 +46,7 @@ impl AskPage {
 		} else {
 			(typed.clone(), typed)
 		};
-		self.create_and_open_chat(title_seed, FirstLine::Typed(prompt), drafts, true, cx);
+		self.create_and_open_chat(title_seed, FirstLine::Typed(prompt), Held { words, files: drafts, answer: None }, cx);
 	}
 
 	/// Starts a chat named `title` that opens with a pick from Ideas, and opens it on `LessonPage`;
@@ -55,82 +57,93 @@ impl AskPage {
 			return;
 		}
 		// Ideas is inactive while a chat starts, so only a press that raced it lands here.
-		if self.sending || self.frame.upgrade().is_some_and(|frame| frame.read(cx).lesson_start_busy()) {
+		if self.sending() || self.frame.upgrade().is_some_and(|frame| frame.read(cx).lesson_start_busy()) {
 			self.send_error = Some(NOT_SENT.into());
 			cx.notify();
 			return;
 		}
-		self.create_and_open_chat(title.to_string(), FirstLine::Idea(pick, on), Vec::new(), false, cx);
+		self.create_and_open_chat(title.to_string(), FirstLine::Idea(pick, on), Held::default(), cx);
 	}
 
-	fn create_and_open_chat(&mut self, title_seed: String, first: FirstLine, drafts: Vec<DraftAttachment>, clear_box: bool, cx: &mut Context<Self>) {
+	/// Makes the chat and opens it with what the send took out of the box, `held`. When it cannot be
+	/// made, `held` goes back in the box, ahead of what was added since.
+	fn create_and_open_chat(&mut self, title_seed: String, first: FirstLine, held: Held, cx: &mut Context<Self>) {
 		let space = self.new_chat_space_id(cx);
 		let space_shared = space.clone().map(SharedString::from);
 		let sent_from = self.quick_check.loaded_space.clone();
 		self.send_error = None;
 
 		let Some(app) = self.app.clone() else {
-			if clear_box {
-				self.writing.update(cx, |box_, cx| box_.clear(cx));
-				self.persist_draft(cx);
-			}
-			if let Some(frame) = self.frame.upgrade() {
-				cx.defer(move |cx| {
-					frame.update(cx, |frame, cx| frame.open_started_chat(space_shared, "chat_local".to_owned(), Some(first), drafts, cx));
-				});
-			}
+			self.persist_draft(cx);
+			self.open_made_chat(space_shared, "chat_local".to_owned(), first, held, cx);
 			cx.notify();
 			return;
 		};
 
-		self.sending = true;
+		self.sending = Some(held);
+		self.persist_draft(cx);
 		cx.notify();
 		self._send = bridge::read(
 			cx,
 			"create-chat",
 			move || create_chat(&app, &title_seed, space.as_deref()),
 			move |page, result, cx| {
-				page.sending = false;
+				// The window closed meanwhile, and what was sent waits for the next one.
+				let Some(held) = page.sending.take() else { return };
 				let made = match result.and_then(|r| r) {
-					Ok(Ok(chat)) => Ok(chat),
+					Ok(Ok(chat)) => match chat["id"].str_or_empty() {
+						"" => Err(("the new chat has no id".to_owned(), NOT_SENT.into())),
+						id => Ok(id.to_owned()),
+					},
 					// The space was closed or deleted meanwhile: the learner reads why.
 					Ok(Err(refused)) => Err((refused.error.to_owned(), SharedString::from(refused.error))),
 					Err(why) => Err((why, NOT_SENT.into())),
 				};
 				match made {
-					Ok(chat) => {
-						let chat_id = chat["id"].str_or_empty().to_owned();
-						if chat_id.is_empty() {
-							if !drafts.is_empty() {
-								page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
-							}
-							page.send_error = Some(NOT_SENT.into());
-							cx.notify();
-							return;
-						}
-						if clear_box {
-							page.writing.update(cx, |box_, cx| box_.clear(cx));
-							page.persist_draft(cx);
-						}
-						if let Some(frame) = page.frame.upgrade() {
-							cx.defer(move |cx| {
-								frame.update(cx, |frame, cx| frame.open_started_chat(space_shared, chat_id, Some(first), drafts, cx));
-							});
-						}
+					Ok(chat_id) => {
+						page.persist_draft(cx);
+						page.open_made_chat(space_shared, chat_id, first, held, cx);
 					}
 					Err((why, shown)) => {
 						eprintln!("[ask] couldn't create chat: {why}");
-						if !drafts.is_empty() {
-							page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
-						}
 						// A box that moved to another space meanwhile is not told about this one.
-						if page.quick_check.loaded_space == sent_from {
-							page.send_error = Some(shown);
-						}
+						let shown = (page.quick_check.loaded_space == sent_from).then_some(shown);
+						page.put_sent_back(held, shown, cx);
 					}
 				}
 				cx.notify();
 			},
 		);
+	}
+
+	fn open_made_chat(&self, space: Option<SharedString>, chat_id: String, first: FirstLine, held: Held, cx: &mut Context<Self>) {
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| {
+				frame.update(cx, |frame, cx| frame.open_started_chat(space, chat_id, Some(first), held.files, cx));
+			});
+		}
+	}
+
+	/// Puts what a send that made no chat `held` back in the box, and says `why` under it.
+	fn put_sent_back(&mut self, held: Held, why: Option<SharedString>, cx: &mut Context<Self>) {
+		self.writing.update(cx, |box_, cx| {
+			if let Some(words) = held.words {
+				box_.put_words_back(words, cx);
+			}
+			box_.restore_drafts(held.files, cx);
+		});
+		self.persist_draft(cx);
+		self.sync_writing_box(cx);
+		if why.is_some() {
+			// Files put back count as a change of the box, which takes a failed send's line away, so
+			// the line comes after it.
+			let page = cx.entity();
+			cx.defer(move |cx| {
+				page.update(cx, |page, cx| {
+					page.send_error = why;
+					cx.notify();
+				});
+			});
+		}
 	}
 }

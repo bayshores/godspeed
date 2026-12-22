@@ -1,8 +1,8 @@
 //! Word (.docx) and PowerPoint (.pptx) files to text. Both are zip archives of XML; the text is
 //! pulled out with the same patterns the TypeScript uses (no layout, no images), and an equation
 //! as one line of text, with powers and indexes marked. Slides come in presentation order, headed
-//! "--- Slide N ---" like PDF pages, with each slide's notes after it. A Word file's footnotes and
-//! endnotes come after its text.
+//! "--- Slide N ---" like PDF pages, with each slide's notes after it. A Word file's automatic list
+//! numbers stand before their paragraphs, and its footnotes and endnotes come after its text.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -17,6 +17,7 @@ use crate::office_math::equation_text;
 use crate::raised::{Level, RunText};
 use crate::smart_art::shown_points;
 use crate::symbol_font::{RunFonts, symbol_char};
+use crate::word_lists::{ListNumbers, WordLists};
 use crate::word_notes::{notes_by_id, with_marks};
 use crate::zipfile::Zip;
 
@@ -27,11 +28,12 @@ const NOT_OFFICE: &str = "This file can't be opened as a Word or PowerPoint file
 const EITHER: &str = r"<m:oMath(?:\s[^>]*)?>(?<equation>[\s\S]*?)<\/m:oMath>|<(?<ends>\/?)mc:(?<form>AlternateContent|Choice|Fallback)\b(?:[^>]*[^\/>])?>";
 /// A run says after its start that it stands raised or lowered, and its font. With tracked changes it
 /// also keeps the look it had before (`w:rPrChange`), which is passed over as a whole. So is the
-/// small text over East Asian characters that says how they are read (`w:rt`).
+/// small text over East Asian characters that says how they are read (`w:rt`). A paragraph's look
+/// says which list it stands in.
 static WORD_RUN: LazyLock<Re> = LazyLock::new(|| {
 	Re::new(
 		&format!(
-			r#"<w:t(?:\s[^>]*)?>(?<text>[^<]*)<\/w:t>|(?<run><w:r(?:\s[^>]*)?>)|<w:vertAlign\b[^>]*"(?:(?<raised>superscript)|(?<lowered>subscript))"[^>]*>|<(?<font>w:rFonts)\b[^>]*\bw:(?:ascii|hAnsi)="(?<typeface>[^"]*)"[^>]*>|(?<passed><w:rPrChange\b[^>]*[^\/>]>[\s\S]*?<\/w:rPrChange>|<w:rt(?:\s[^>]*)?>[\s\S]*?<\/w:rt>)|<w:sym\b(?<symbol>[^>]*)>|(?<hyphen><w:noBreakHyphen\b[^>]*>)|{EITHER}|<w:tab\/>|<w:(?:br|cr)\b[^>]*>|<\/w:p>"#
+			r#"<w:t(?:\s[^>]*)?>(?<text>[^<]*)<\/w:t>|(?<paragraph><w:p(?:\s(?:[^>]*[^\/>])?)?>)|(?<look><w:pPr>[\s\S]*?<\/w:pPr>)|(?<run><w:r(?:\s[^>]*)?>)|<w:vertAlign\b[^>]*"(?:(?<raised>superscript)|(?<lowered>subscript))"[^>]*>|<(?<font>w:rFonts)\b[^>]*\bw:(?:ascii|hAnsi)="(?<typeface>[^"]*)"[^>]*>|(?<passed><w:rPrChange\b[^>]*[^\/>]>[\s\S]*?<\/w:rPrChange>|<w:rt(?:\s[^>]*)?>[\s\S]*?<\/w:rt>)|<w:sym\b(?<symbol>[^>]*)>|(?<hyphen><w:noBreakHyphen\b[^>]*>)|{EITHER}|<w:tab\/>|<w:(?:br|cr)\b[^>]*>|<\/w:p>"#
 		),
 		"g",
 	)
@@ -112,12 +114,13 @@ impl Forms {
 }
 
 /// Text runs and equations in reading order: breaks and tabs keep their spacing, paragraphs end a
-/// line.
-fn xml_text(xml: &str, run: &Re) -> String {
+/// line, and one in a list of `lists` starts with its number.
+fn xml_text(xml: &str, run: &Re, lists: &WordLists) -> String {
 	let mut out = RunText::default();
 	let mut forms = Forms::default();
 	let mut level = None;
 	let mut fonts = RunFonts::default();
+	let mut numbers = ListNumbers::new(lists);
 	for m in run.captures_iter(xml) {
 		let is = |name: &str| m.name(name).is_some();
 		if let Some(form) = m.name("form") {
@@ -125,6 +128,14 @@ fn xml_text(xml: &str, run: &Re) -> String {
 			continue;
 		}
 		if forms.passing > 0 || is("passed") {
+			continue;
+		}
+		if is("paragraph") {
+			numbers.start_paragraph();
+			continue;
+		}
+		if let Some(look) = m.name("look") {
+			numbers.look(&look);
 			continue;
 		}
 		if is("run") || is("raised") || is("lowered") {
@@ -149,15 +160,29 @@ fn xml_text(xml: &str, run: &Re) -> String {
 		} else if m.as_string().contains("tab") {
 			(None, "\t".to_owned())
 		} else {
+			if m.as_string() == "</w:p>" {
+				numbers.end_paragraph();
+			}
 			(None, "\n".to_owned())
 		};
 		if !text.trim().is_empty() {
 			forms.read.fill(true);
 		}
+		if !text.is_empty()
+			&& text != "\n"
+			&& let Some(label) = numbers.take_label()
+		{
+			out.push(None, &label);
+		}
 		out.push(level, &text);
 	}
 	let out = BLANK_BEFORE_BREAK.replace(&out.finish(), "\n");
 	trim(&BLANK_LINES.replace(&out, "\n\n")).to_owned()
+}
+
+/// The text of a slide, its notes or a diagram's point.
+fn slide_text(xml: &str) -> String {
+	xml_text(xml, &SLIDE_RUN, &WordLists::default())
 }
 
 /// A Word document with tracked changes still holds the words, symbols and equations that were
@@ -188,6 +213,12 @@ fn without_removed(xml: &str) -> String {
 	kept
 }
 
+/// The part of a Word file whose relationship has a type with this end, "" when it has none.
+fn part_of_kind(zip: &Zip, rels: &[Relationship], kind: &str) -> Result<String, String> {
+	let Some(rel) = rels.iter().find(|rel| rel.kind.ends_with(kind)) else { return Ok(String::new()) };
+	Ok(zip.read_text(&rel.target)?.unwrap_or_default())
+}
+
 fn docx_text(zip: &Zip) -> Result<String, String> {
 	let main = "word/document.xml";
 	let (part, doc) = match zip.read_text(main)? {
@@ -195,19 +226,21 @@ fn docx_text(zip: &Zip) -> Result<String, String> {
 		None => renamed_document(zip)?.ok_or(NOT_OFFICE)?,
 	};
 	let rels = relationships(zip, &part)?;
+	// These two parts hold none of the words, so a damaged one costs only the numbers of the lists.
+	let look = |kind| part_of_kind(zip, &rels, kind).unwrap_or_default();
+	let lists = WordLists::read(&look("/numbering"), &look("/styles"));
 	let (doc, referred) = with_marks(&without_removed(&doc));
 	let mut notes = Vec::new();
 	for kind in ["footnote", "endnote"] {
-		let Some(rel) = rels.iter().find(|rel| rel.kind.ends_with(&format!("/{kind}s"))) else { continue };
-		let held = notes_by_id(&without_removed(&zip.read_text(&rel.target)?.unwrap_or_default()));
+		let held = notes_by_id(&without_removed(&part_of_kind(zip, &rels, &format!("/{kind}s"))?));
 		for note in referred.iter().filter(|note| note.kind == kind) {
-			let text = held.get(&note.id).map(|xml| xml_text(xml, &WORD_RUN)).unwrap_or_default();
+			let text = held.get(&note.id).map(|xml| xml_text(xml, &WORD_RUN, &lists)).unwrap_or_default();
 			if !text.is_empty() {
 				notes.push(format!("{} {text}", note.mark));
 			}
 		}
 	}
-	Ok(with_notes(vec![xml_text(&doc, &WORD_RUN), diagram_text(zip, &rels, &doc)?], &notes.join("\n")))
+	Ok(with_notes(vec![xml_text(&doc, &WORD_RUN, &lists), diagram_text(zip, &rels, &doc)?], &notes.join("\n")))
 }
 
 /// These parts of a text and the notes, headed as such, each on lines of its own.
@@ -228,7 +261,7 @@ fn diagram_text(zip: &Zip, rels: &[Relationship], xml: &str) -> Result<String, S
 	let mut lines = Vec::new();
 	for (_, part) in shown {
 		let points = shown_points(&zip.read_text(part)?.unwrap_or_default());
-		lines.extend(points.iter().map(|point| xml_text(point, &SLIDE_RUN)).filter(|text| !text.is_empty()));
+		lines.extend(points.iter().map(|point| slide_text(point)).filter(|text| !text.is_empty()));
 	}
 	Ok(lines.join("\n"))
 }
@@ -309,10 +342,10 @@ fn pptx_text(zip: &Zip) -> Result<String, String> {
 		let rels = relationships(zip, part)?;
 		let notes = match rels.iter().find(|rel| rel.target.contains("/notesSlides/")) {
 			// The notes page repeats the slide number as a field: leave it out.
-			Some(rel) => xml_text(&FIELD.replace(&zip.read_text(&rel.target)?.unwrap_or_default(), ""), &SLIDE_RUN),
+			Some(rel) => slide_text(&FIELD.replace(&zip.read_text(&rel.target)?.unwrap_or_default(), "")),
 			None => String::new(),
 		};
-		texts.push(with_notes(vec![format!("--- Slide {} ---", i + 1), xml_text(&slide, &SLIDE_RUN), diagram_text(zip, &rels, &slide)?], &notes));
+		texts.push(with_notes(vec![format!("--- Slide {} ---", i + 1), slide_text(&slide), diagram_text(zip, &rels, &slide)?], &notes));
 	}
 	Ok(texts.join("\n\n"))
 }
@@ -515,6 +548,101 @@ mod tests {
 			let want = "The treaty (note 1), later (note 2) (endnote 1)\nG1\nMitosis\nNotes:\n(note 1) Signed in 1648.\n(note 2) In Paris.\n(endnote 1) See the map.";
 			assert_eq!(docx_text(&zip), Ok(want.to_owned()), "{part}");
 		}
+	}
+
+	/// The text of a Word file with this numbering part and these styles.
+	fn numbered(numbering: &str, styles: &str, body: &str) -> String {
+		let zip = open(&[
+			("word/document.xml", body),
+			("word/_rels/document.xml.rels", &rels(&[("rId1", "styles", "styles.xml"), ("rId2", "numbering", "numbering.xml")])),
+			("word/styles.xml", styles),
+			("word/numbering.xml", numbering),
+		]);
+		docx_text(&zip).unwrap()
+	}
+
+	#[test]
+	fn a_word_file_with_a_damaged_numbering_part_keeps_its_words() {
+		let mut file = crate::zipfile::test_zip::zip_of(&[
+			("word/document.xml", item(&in_list(1, 0), "Sum").as_bytes()),
+			("word/_rels/document.xml.rels", rels(&[("rId1", "numbering", "numbering.xml")]).as_bytes()),
+			("word/numbering.xml", b"<w:numbering/>"),
+		]);
+		// The last entry of the zip's list of parts names a way of packing that does not exist.
+		let entry = file.windows(4).rposition(|at| at == b"PK\x01\x02").unwrap();
+		file[entry + 10] = 99;
+		let zip = Zip::open(file, NOT_OFFICE).unwrap();
+		assert!(zip.read_text("word/numbering.xml").is_err());
+		assert_eq!(docx_text(&zip), Ok("Sum".to_owned()));
+	}
+
+	fn list_level(at: u32, format: &str, label: &str) -> String {
+		format!(r#"<w:lvl w:ilvl="{at}"><w:start w:val="1"/><w:numFmt w:val="{format}"/><w:lvlText w:val="{label}"/></w:lvl>"#)
+	}
+
+	/// What a paragraph says when it stands in a list itself.
+	fn in_list(list: u32, level: u32) -> String {
+		format!(r#"<w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{list}"/></w:numPr>"#)
+	}
+
+	fn item(look: &str, text: &str) -> String {
+		format!(r#"<w:p w:rsidR="00A1"><w:pPr>{look}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#)
+	}
+
+	#[test]
+	fn list_numbers_are_read_and_start_again_where_the_file_says() {
+		let numbering = format!(
+			r#"<w:numbering><w:abstractNum w:abstractNumId="0">{}{}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num></w:numbering>"#,
+			list_level(0, "decimal", "%1."),
+			list_level(1, "lowerLetter", "%2)")
+		);
+		let body = [
+			item(&in_list(1, 0), "Sum"),
+			item(&in_list(1, 1), "Even"),
+			item(&in_list(1, 1), "Odd"),
+			line("Use a pen."),
+			item(&in_list(1, 0), "Product"),
+			item(&in_list(1, 1), "Zero"),
+			line("Part B"),
+			item(&in_list(2, 0), "Graph"),
+			item(&in_list(1, 0), "Proof"),
+		];
+		assert_eq!(numbered(&numbering, "", &body.concat()), "1. Sum\na) Even\nb) Odd\nUse a pen.\n2. Product\na) Zero\nPart B\n1. Graph\n2. Proof");
+	}
+
+	#[test]
+	fn a_style_numbers_its_paragraphs_and_a_paragraph_can_refuse() {
+		let legal = list_level(1, "decimal", "%1.%2").replace("<w:lvlText", "<w:isLgl/><w:lvlText");
+		let numbering = format!(r#"<w:abstractNum w:abstractNumId="0">{}{legal}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#, list_level(0, "upperRoman", "%1"));
+		let styles = format!(
+			r#"<w:styles><w:style w:styleId="Heading1"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style><w:style w:styleId="Heading2"><w:pPr>{}</w:pPr></w:style><w:style w:styleId="Question"><w:basedOn w:val="Heading2"/></w:style></w:styles>"#,
+			in_list(1, 1)
+		);
+		let styled = |style: &str, rest: &str| format!(r#"<w:pStyle w:val="{style}"/>{rest}"#);
+		let had = format!(r#"<w:pPrChange w:id="1" w:author="Ada"><w:pPr>{}</w:pPr></w:pPrChange>"#, in_list(1, 0));
+		let deleted_end = r#"<w:rPr><w:del w:id="2" w:author="Ada"/></w:rPr>"#;
+		let empty = |look: &str| format!("<w:p><w:pPr>{look}</w:pPr></w:p>");
+		let body = [
+			item(&styled("Heading1", ""), "Intro"),
+			item(&styled("Heading2", ""), "Terms"),
+			item(&styled("Question", ""), "Why"),
+			item(&styled("Heading2", &in_list(0, 0)), "Plain"),
+			item(&had, "Was in a list"),
+			empty(&styled("Heading1", "")),
+			empty(&styled("Heading1", deleted_end)),
+			item(&styled("Heading1", ""), "End"),
+		];
+		assert_eq!(numbered(&numbering, &styles, &body.concat()), "I Intro\n1.1 Terms\n1.2 Why\nPlain\nWas in a list\n\nIII End");
+	}
+
+	#[test]
+	fn a_list_in_a_text_box_is_counted_once() {
+		let list = |id: u32, label: &str| format!(r#"<w:abstractNum w:abstractNumId="{id}">{}</w:abstractNum>"#, list_level(0, "decimal", label));
+		let numbering = format!(r#"{}{}<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num>"#, list(1, "%1."), list(2, "Step %1:"));
+		let boxed = item(&in_list(2, 0), "Boxed");
+		let around = format!("<w:p><w:pPr>{}</w:pPr><w:r>{}</w:r><w:r><w:t>Around</w:t></w:r></w:p>", in_list(1, 0), forms(&boxed, &boxed));
+		let body = [around, item(&in_list(2, 0), "Next"), item(&in_list(1, 0), "Last")];
+		assert_eq!(numbered(&numbering, "", &body.concat()), "Step 1: Boxed\n1. Around\nStep 2: Next\n2. Last");
 	}
 
 	#[test]

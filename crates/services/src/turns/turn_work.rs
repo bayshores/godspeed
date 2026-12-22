@@ -180,7 +180,7 @@ pub(crate) fn sync_chat_title_from_plan(app: &App, chat_id: &str) -> bool {
 	}
 }
 
-/// Hears the turn run godspeed's tools: a step per tool call, or a plan update.
+/// Hears the turn run godspeed's tools: a step per tool call.
 pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>) -> Listener {
 	let (app, chat_id, space_id) = (Arc::downgrade(app), chat_id.to_owned(), space_id.map(str::to_owned));
 	Arc::new(move |event: &AgentEvent| {
@@ -192,13 +192,6 @@ pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>) ->
 				}
 			}
 			AgentEvent::ToolExecutionStart { tool_name, args, .. } => match lesson_call(tool_name, args, space_id.as_deref(), &AppStepNames(&app)) {
-				Some(LessonCall::Plan(_)) => {
-					set_writing(&app, &chat_id, false);
-					update(&app, &chat_id, |work| {
-						work.reading_file_id = None;
-						true
-					});
-				}
 				Some(LessonCall::Step(step)) => {
 					let reads = step_reading(&app, tool_name, args, space_id.as_deref());
 					note_step(&app, &chat_id, step, reads);

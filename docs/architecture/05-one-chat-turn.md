@@ -104,7 +104,7 @@ The teacher draws a figure itself: `visual` takes the finished SVG, in every les
 
 ### Attachments
 
-A learner message carries up to 5 pictures and PDFs: a lesson-box message (side questions included) or an `explain`, `recall` or `ask_user_question` answer (`answer_takes_files`, `core::messages::pending`).
+A learner message carries up to 5 pictures and PDFs (more only when the files of a refused send went back beside newer ones): a lesson-box message (side questions included) or an `explain`, `recall` or `ask_user_question` answer (`answer_takes_files`, `core::messages::pending`).
 
 | Rule | Value |
 |---|---|

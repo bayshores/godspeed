@@ -1,6 +1,6 @@
 //! What the writing box keeps: its files as the learner moves between pages, opens the shown chat
 //! again or closes the window and opens it again, a file still being read, and what comes back when a
-//! send or a review answer is refused. Also when the words being typed are saved, and what the file
+//! send or a review answer is refused, or added while a new chat is being made. Also when the words being typed are saved, and what the file
 //! pickers and drops of a closed window bring.
 
 use std::path::PathBuf;
@@ -11,22 +11,25 @@ use std::time::Duration;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
+use gs_base::locks::LockKey;
 use gs_core::contracts::chat::ChatKind;
 use gs_json::json;
 use gs_services::turns::review::due_reviews_for;
 
 use super::lesson_fixture::PAGE_BYTES;
+use super::screens_ask::{sample_models, unhealthy_setup};
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_moves::{go, new_space, writing};
 use super::{HEIGHT, open, place, settle, views};
 use crate::derive::lesson_box::BoxAction;
+use crate::derive::settings_agent::AgentHealthSummary;
 use crate::frame::Frame;
 use crate::frame::kept_files::refusals_waiting;
 use crate::headless;
 use crate::kit::ctl;
 use crate::kit::files_in::tests::answer_picker;
 use crate::os::menus::CloseWindow;
-use crate::pages::ask::ask_draft_key;
+use crate::pages::ask::{AskFixture, ask_draft_key};
 use crate::pages::lesson::{Asking, Block, Failed, LessonPage, Waits};
 use crate::pages::{Place, SpacePage, lesson_sent};
 use crate::records::lesson::PendingQuestion;
@@ -773,6 +776,129 @@ fn words_whose_save_still_waits_are_saved_on_every_way_out() {
 		let kept = (way != "words sent").then(|| format!("{FIRST}{REST}"));
 		assert_eq!(saved_words(&app, &chat), kept, "{way}");
 	}
+}
+
+/// What the Ask box sends in the checks of a chat that is still being made, and what is typed after.
+const ASKED: &str = "What is a limit?";
+const ADDED: &str = "And a derivative?";
+
+/// Sends `ASKED` with a file from the Ask box of the space's page shown. The caller holds the space's
+/// lock, which the new chat waits for, so the send stays under way.
+fn send_from_ask(cx: &mut HeadlessAppContext, window: AnyWindowHandle, app: &gs_services::App, frame: &Entity<Frame>) -> Entity<WritingBox> {
+	let writing = cx.update(|cx| frame.read(cx).ask_page().read(cx).writing().clone());
+	type_on(cx, window, &writing, ASKED);
+	attach(cx, window, &writing, file_in(app, "page.png", PAGE_BYTES));
+	cx.update(|cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		let ready = AgentHealthSummary { askable: true, title: None, detail: None, fix: None, ..unhealthy_setup() };
+		ask.update(cx, |page, cx| {
+			page.set_fixture(AskFixture { models: sample_models(), health: ready }, cx);
+			page.submit_box(cx);
+			assert!(page.sending(), "Send did not start a chat");
+		});
+	});
+	settle(cx, window);
+	assert_eq!(ask_holds(cx, frame), (String::new(), 0, ASKED.to_owned()), "Send did not empty the box, or the sent words are no draft");
+	writing
+}
+
+/// Types `ADDED` and adds a second file.
+fn add_to_ask(cx: &mut HeadlessAppContext, window: AnyWindowHandle, app: &gs_services::App, writing: &Entity<WritingBox>) {
+	type_on(cx, window, writing, ADDED);
+	attach(cx, window, writing, file_in(app, "next.png", PAGE_BYTES));
+}
+
+/// The Ask box's words and how many files it holds, and the words of its draft.
+fn ask_holds(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> (String, usize, String) {
+	cx.update(|cx| {
+		let frame = frame.read(cx);
+		let writing = frame.ask_page().read(cx).writing().read(cx);
+		(writing.text(cx).to_string(), writing.tray().files().len(), frame.lesson_draft(&ask_draft_key()).unwrap_or_default().composer)
+	})
+}
+
+/// Words and a file added to the Ask box while the chat of its first send is made stay in it once
+/// that chat opens. A learner who goes elsewhere and back meanwhile finds the box empty, typing no
+/// answers, with Send still off.
+#[test]
+fn what_is_added_to_the_ask_box_while_its_chat_is_made_stays() {
+	for leaves in [false, true] {
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let space = Place::Space { id: space_id.clone().into(), page: SpacePage::Progress };
+		let (mut cx, window, frame) = open_live(app.clone(), 1500., space.clone());
+		wait_until(&mut cx, window, "the empty space's box to type its answers", |cx| cx.update(|cx| frame.read(cx).ask_page().read(cx).typing_answers()));
+		let held = app.locks.lock(LockKey::Space(&space_id));
+		let writing = send_from_ask(&mut cx, window, &app, &frame);
+		if leaves {
+			go(&mut cx, window, &frame, Place::Settings);
+			go(&mut cx, window, &frame, space);
+			assert_eq!(ask_holds(&mut cx, &frame), (String::new(), 0, ASKED.to_owned()), "the sent words are back in the box");
+			let (sending, typing) = cx.update(|cx| {
+				let ask = frame.read(cx).ask_page().read(cx);
+				(ask.sending(), ask.typing_answers())
+			});
+			assert!(sending, "a second Send could take the place of the first");
+			assert!(!typing, "the box types its answers while a send is under way");
+		}
+		add_to_ask(&mut cx, window, &app, &writing);
+		assert_eq!(ask_holds(&mut cx, &frame), (ADDED.to_owned(), 1, format!("{ASKED}\n\n{ADDED}")), "the draft lost the sent words");
+
+		drop(held);
+		wait_until(&mut cx, window, "the new chat to open", |cx| matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)));
+		assert_eq!(ask_holds(&mut cx, &frame), (ADDED.to_owned(), 1, ADDED.to_owned()), "opening the chat changed what was added since (leaves: {leaves})");
+		assert_eq!(app.stores.chats.list_chats().len(), 1, "one Send made more than one chat");
+	}
+}
+
+/// A send from the Ask box that makes no chat goes back in the box, words and file, ahead of what
+/// was added since, and the line under the box says that it failed.
+#[test]
+fn a_send_from_the_ask_box_that_makes_no_chat_goes_back_and_says_so() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	new_chat(&app, &space_id, "Eigenvalues");
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::Space { id: space_id.clone().into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	let held = app.locks.lock(LockKey::Space(&space_id));
+	let writing = send_from_ask(&mut cx, window, &app, &frame);
+	add_to_ask(&mut cx, window, &app, &writing);
+	refuse_chat_saves(&app, true);
+	drop(held);
+	wait_until(&mut cx, window, "the send to fail", |cx| !cx.update(|cx| frame.read(cx).ask_page().read(cx).sending()));
+	refuse_chat_saves(&app, false);
+	let both = format!("{ASKED}\n\n{ADDED}");
+	assert_eq!(ask_holds(&mut cx, &frame), (both.clone(), 2, both));
+	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).failed_line()), Some(NOT_SENT.into()), "nothing says the send failed");
+}
+
+/// A window closed while the chat of a send from the Ask box is still made sends nothing: the next
+/// window's Ask box has the sent words and file, ahead of what was added since.
+#[test]
+fn a_send_from_the_ask_box_waits_for_the_next_window_when_its_own_closes() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let chat = new_chat(&app, &space_id, "Eigenvalues");
+	let space = Place::Space { id: space_id.clone().into(), page: SpacePage::Progress };
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let (window, frame) = open_on(&mut cx, &app, &chat);
+	go(&mut cx, window, &frame, space.clone());
+	let held = app.locks.lock(LockKey::Space(&space_id));
+	let writing = send_from_ask(&mut cx, window, &app, &frame);
+	add_to_ask(&mut cx, window, &app, &writing);
+	drop((frame, writing));
+	close(&mut cx, window);
+
+	let (window, frame) = open_on(&mut cx, &app, &chat);
+	go(&mut cx, window, &frame, space.clone());
+	let both = format!("{ASKED}\n\n{ADDED}");
+	let kept = (both.clone(), 2, both);
+	assert_eq!(ask_holds(&mut cx, &frame), kept, "the next window's box lost words or a file");
+	drop(held);
+	wait_until(&mut cx, window, "the chat to be made", |_| app.stores.chats.list_chats().len() == 2);
+	assert_eq!(ask_holds(&mut cx, &frame), kept);
+	assert_eq!(place(&mut cx, &frame), space, "the closed window's send opened its chat in the next one");
 }
 
 /// An answer the disk refuses after the learner left its chat waits under its question there, picks

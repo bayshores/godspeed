@@ -16,7 +16,7 @@ use crate::kit::lesson::code_question::{CodeEditorBox, CodeEvent};
 use crate::records::feed::Snapshot;
 use crate::records::lesson::KeptItem;
 use crate::records::spaces::SpaceRef;
-use crate::view_state::{LessonDraft, QuestionDraft, words_before};
+use crate::view_state::{LessonDraft, QuestionDraft};
 use crate::writing::attachments::{DraftAttachment, WaitingFiles};
 use crate::writing::{BoxEvent, MathBand, WritingBox, put_words};
 
@@ -260,10 +260,7 @@ impl LessonPage {
 
 	/// Puts sent words back in the box, ahead of any typed since.
 	pub(super) fn put_words_back(&mut self, words: String, cx: &mut Context<Self>) {
-		self.writing.update(cx, |box_, cx| {
-			let words = words_before(words, &box_.text(cx));
-			box_.set_text(words, cx);
-		});
+		self.writing.update(cx, |box_, cx| box_.put_words_back(words, cx));
 	}
 
 	/// Gives what a refused send `held` back to its chat, whether or not that one is open.

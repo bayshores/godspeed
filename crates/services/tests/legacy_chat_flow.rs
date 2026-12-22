@@ -126,7 +126,6 @@ async fn legacy_talk_record_opens_and_runs_turns_cleanly() {
 	for expected in ["plan_init", "quiz", "read_space", "set_space_note", "add_space_deadline", "propose_plan"] {
 		assert!(talk_tools.iter().any(|t| t == expected), "missing {expected} in {talk_tools:?}");
 	}
-	assert!(!talk_tools.iter().any(|t| t == "work_plan"), "work_plan should not be offered: {talk_tools:?}");
 	let after_talk = fx.app.stores.chats.get_chat(&talk_id).unwrap();
 	assert!(!extracts_facts(&after_talk), "plain chat with no plan or checks still skips extraction");
 	assert!(after_talk["messages"].items().iter().any(|m| Role::Assistant.is(m) && gs_json::stringify(m).contains("no files in Algorithms")));

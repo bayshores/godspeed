@@ -7,6 +7,7 @@ How screens repair broken LaTeX and escaping in text the agent wrote into a tool
 | File | What it does |
 |---|---|
 | `crates/app/src/reading/repair.rs` | `repair_math_for_display`, the one entry point for display recovery, and `transform_math_delimiters`. |
+| `crates/app/src/reading/table_bars.rs` | Keeps a formula with a bar in one cell of its table row. |
 | `crates/app/src/reading/tex_scan.rs` | TeX command probes, environment and comment boundaries, document-level escape recovery (`recover_document_layout`) and the extra-layer code fence decode. |
 | `crates/app/src/reading/math_nodes.rs` | Applies the repair to the text before the math in it is laid out and drawn. |
 | `crates/agent/src/tools/heal.rs` | Argument shape healing, a separate step (below). |
@@ -75,7 +76,13 @@ Unbalanced, unsupported or ambiguous content is not rewritten into new math. Thi
 
 ### Display blocks with glued dollars
 
-Every lesson text, the teacher's prose included, goes through `transform_math_delimiters` (`crates/app/src/reading/repair.rs`). Besides turning `\(...\)` and `\[...\]` into dollar math, it fixes one authoring slip: a display block whose `$$` sits on the line of its first and last rows (`$$\begin{aligned}` ... `\end{aligned}$$`). Markdown opens a math block only at `$$` alone on its line, so this would show as raw TeX. The pass moves both `$$` onto lines of their own. In a list step it also keeps every row at least as far in as the step, since a row further left would end the step. Code, one-line `$$...$$` math and blocks already on their own lines stay as written.
+Every lesson text, the teacher's prose included, goes through `transform_math_delimiters` (`crates/app/src/reading/repair.rs`). Besides turning `\(...\)` and `\[...\]` into dollar math, it fixes one authoring slip: a display block whose `$$` sits on the line of its first and last rows (`$$\begin{aligned}` ... `\end{aligned}$$`). Markdown opens a math block only at `$$` alone on its line, so this would show as raw TeX. The pass moves both `$$` onto lines of their own. Punctuation right after the closing `$$` joins the formula's last row, and words after it start the next line. In a list step it also keeps every row at least as far in as the step, since a row further left would end the step. Code, one-line `$$...$$` math and blocks already on their own lines stay as written.
+
+A `\(...\)` formula that starts a line and breaks over two lines is written on one line for the same reason: its `$$` would open a block that never closes. Quote marks at the start of its later lines and TeX comments are left out, since they would end up inside the formula.
+
+### Bars in table rows
+
+Markdown cuts a table row into cells at every bar before it looks for math, so `| $P(A|B)$ | words |` would lose its last cell. In a row that would get more cells than its table has columns, `transform_math_delimiters` writes a formula's `|` as `\vert` and its `\|` as `\Vert`. A formula whose bars are all written `\|` cuts no cell and stays as it is. Where TeX takes no `\vert`, such as a column setting `{c|c}`, the bar is written `\|`, which Markdown turns back into a plain bar. In any other row `\|` keeps its Markdown meaning, one plain bar.
 
 ### Prices
 
@@ -93,4 +100,4 @@ A saved answer is shown with the display text the agent wrote in the original to
 
 ## Tests
 
-The repair's tests sit beside it in `crates/app/src/reading/repair.rs` and `crates/app/src/reading/tex_scan.rs`, with the labeled corpus in `crates/app/src/math/corpus_test.rs`.
+The repair's tests sit beside it in `crates/app/src/reading/repair.rs`, `crates/app/src/reading/table_bars.rs` and `crates/app/src/reading/tex_scan.rs`, with the labeled corpus in `crates/app/src/math/corpus_test.rs`.

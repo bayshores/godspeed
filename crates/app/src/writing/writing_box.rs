@@ -20,6 +20,7 @@ use super::calc_parse::{answer_edit, find_calculation};
 use super::row::{CalcPreview, draw_calc_preview, draw_input_row};
 use crate::frame::kept_files::keep_picked;
 use crate::kit::files_in::{DropSpec, PickOptions, drop_zone, pick_paths};
+use crate::view_state::words_before;
 
 /// How long typing must pause before working out an inline `=` calculation.
 const CALC_AFTER: Duration = Duration::from_millis(120);
@@ -166,6 +167,12 @@ impl WritingBox {
 		self.pending_text = Some(text);
 		self.clear_calc_state();
 		cx.notify();
+	}
+
+	/// Puts words that were sent and never reached a chat back, ahead of any typed since.
+	pub(crate) fn put_words_back(&mut self, words: String, cx: &mut Context<Self>) {
+		let words = words_before(words, &self.text(cx));
+		self.set_text(words, cx);
 	}
 
 	/// Puts `start`, the start of a sentence for the learner to finish, before any words already in

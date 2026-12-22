@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui_kit::base::{ElementExt as _, Interpolate as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, HighlightStyle, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Div, Entity, HighlightStyle, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px, relative};
 use gs_core::messages::content_reader::{SpanKind, read_content_spans};
 
 use super::unfold::unfold_for_find;
@@ -31,6 +31,7 @@ use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::motion::{Travel, easing};
 use crate::pages::lesson::{AnsweredBlock, LessonPage};
+use crate::pages::lesson_homework::OpenPart;
 use crate::reading::{Lights, has_math, math_line, one_line_math};
 use crate::writing::TypedMath;
 
@@ -86,9 +87,9 @@ pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, lit:
 pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, released: Option<Moment>, (lit, going): (Lights, Option<(usize, Range<usize>)>), window: &mut Window, cx: &mut App) -> (Hsla, AnyElement) {
 	let mut lit = lit.into_iter();
 	let (question_lit, answer_lit) = (lit.next().unwrap_or_default(), lit.next().unwrap_or_default());
-	let open_state = window.use_keyed_state(ElementId::Name(format!("answered-open:{}", block.tool_call_id).into()), cx, |_, _| false);
-	let rooms = unfold_for_find(page, block, going, &open_state, window, cx);
-	let open = *open_state.read(cx);
+	let part = OpenPart::Answer(block.tool_call_id.clone());
+	let rooms = unfold_for_find(page, block, going, &part, window, cx);
+	let open = page.read(cx).homework.open_parts.contains(&part);
 
 	let (flash_tone, flash) = card_flash(block, released, window, cx);
 
@@ -126,7 +127,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	let compact_answer = compact_answer.map(|answer| div().max_w(relative(0.42)).min_w_0().child(answer).on_prepaint(move |drawn, _, _| answer_room.set([answer_room.get()[0], Some(drawn.size.width)])));
 
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink).into_any_element();
-	let toggle_state = open_state.clone();
+	let toggle_page = page.clone();
 	// A missed prediction has no tag, so the folded card itself names the right answer.
 	let missed = (!open && block.verdict.is_none()).then(|| right_answer(block, at, true, window, cx)).flatten();
 	// The key reaches below over the card's room only when nothing follows its line.
@@ -142,12 +143,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.when(open, |key| key.items_start())
 		.tip(if open { "Hide details" } else { "Show details" })
 		.child(chevron)
-		.on_click(move |_, _, cx| {
-			toggle_state.update(cx, |v, cx| {
-				*v = !*v;
-				cx.notify();
-			});
-		});
+		.on_click(move |_, _, cx| toggle_page.update(cx, |page, cx| page.toggle_part(part.clone(), cx)));
 
 	let head = h_flex()
 		.w_full()

@@ -3,7 +3,7 @@
 << /Type /Catalog /Pages 2 0 R >>
 endobj
 2 0 obj
-<< /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >>
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R] /Count 3 >>
 endobj
 3 0 obj
 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
@@ -36,18 +36,39 @@ endobj
 7 0 obj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>
 endobj
+8 0 obj
+<< /Length 502 >>
+stream
+BT /F1 11 Tf
+1 0 0 1 72 680 Tm (1\(a\) Find the slope of the first line.) Tj
+1 0 0 1 90 660 Tm (Show each step.) Tj
+1 0 0 1 72 600 Tm (1\(b\) State the limit of the sum.) Tj
+1 0 0 1 90 580 Tm (Name the rule that gives it.) Tj
+1 0 0 1 72 520 Tm (\(c\) Draw the graph of both lines.) Tj
+1 0 0 1 90 500 Tm (Mark where they meet.) Tj
+1 0 0 1 72 440 Tm (Exercise 4b Compare the two areas.) Tj
+1 0 0 1 90 420 Tm (Say which one is larger.) Tj
+1 0 0 1 72 360 Tm (Problem 5a. Write the sum as a product.) Tj
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 8 0 R >>
+endobj
 xref
-0 8
+0 10
 0000000000 65535 f 
 0000000009 00000 n 
 0000000058 00000 n 
-0000000121 00000 n 
-0000000191 00000 n 
-0000000608 00000 n 
-0000000734 00000 n 
-0000000915 00000 n 
+0000000127 00000 n 
+0000000197 00000 n 
+0000000614 00000 n 
+0000000740 00000 n 
+0000000921 00000 n 
+0000001047 00000 n 
+0000001599 00000 n 
 trailer
-<< /Size 8 /Root 1 0 R >>
+<< /Size 10 /Root 1 0 R >>
 startxref
-1041
+1725
 %%EOF

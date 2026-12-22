@@ -126,6 +126,24 @@ pub(super) fn parse_fence_close(line: &str) -> Option<(u8, usize)> {
 	if rest[len..].bytes().all(|b| b == b' ' || b == b'\t') { Some((ch, len)) } else { None }
 }
 
+pub(super) fn is_list_marker(line: &str) -> bool {
+	let bytes = line.as_bytes();
+	if matches!(bytes.first(), Some(b'-' | b'*' | b'+')) && matches!(bytes.get(1), Some(b' ' | b'\t')) {
+		return true;
+	}
+	let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+	digits > 0 && digits <= 9 && matches!(bytes.get(digits), Some(b'.' | b')')) && matches!(bytes.get(digits + 1), Some(b' ' | b'\t'))
+}
+
+/// How many bytes of `line` stand before its content: the indent, and a list marker if it has one.
+pub(super) fn block_lead(line: &str) -> usize {
+	let mut content = line.trim_start_matches([' ', '\t']);
+	if is_list_marker(content) {
+		content = content.trim_start_matches(|c: char| c != ' ' && c != '\t').trim_start_matches([' ', '\t']);
+	}
+	line.len() - content.len()
+}
+
 /// Splits `text` into virtual lines at physical breaks or odd backslash runs before `n`/`r\n`.
 fn virtual_lines(text: &str) -> Vec<(usize, usize)> {
 	let bytes = text.as_bytes();
