@@ -8,9 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use gs_base::encoding::decode_text;
-use gs_base::re::strip_tags;
-use gs_base::text::trim;
 use gs_core::contracts::space::{extension_of, is_office_file, is_recording_file, is_supported_space_file, is_transcript_file, plain_text_extensions};
+use gs_core::spaces::caption_lines::{CaptionLine, caption_lines};
 use gs_pdf::worker::Pdf;
 use parking_lot::Mutex;
 
@@ -37,44 +36,16 @@ impl fmt::Display for FileTextError {
 	}
 }
 
-/// Strips a WebVTT / SRT transcript down to its spoken text: no header, no cue numbers, no
+/// Strips a WebVTT / SRT transcript down to its words: no header, no cue numbers, no
 /// timestamps, no styling tags; consecutive duplicate lines (rolling captions) collapse.
 pub fn transcript_to_text(raw: &str) -> String {
 	let mut out: Vec<String> = Vec::new();
-	// A cue runs from its timing line to the next empty line. Its lines are spoken, so there a
-	// number or a line that starts with NOTE or STYLE stays. A line of only spaces does not end
-	// it: YouTube's captions start a cue with one.
-	let mut in_cue = false;
-	let raw = raw.replace("\r\n", "\n").replace('\r', "\n");
-	let mut lines = raw.split('\n').peekable();
-	let is_header = |t: &str| t == "WEBVTT" || t.starts_with("WEBVTT ") || t.starts_with("WEBVTT\t");
-	// WebVTT puts every spoken line in a cue. What stands outside is a cue's name or part of a
-	// comment or style block.
-	let is_webvtt = lines.peek().is_some_and(|first| is_header(trim(first)));
-	while let Some(line) = lines.next() {
-		let t = trim(line);
-		if line.is_empty() {
-			in_cue = false;
-		} else if t.contains("-->") {
-			in_cue = true;
+	for line in caption_lines(raw) {
+		if let CaptionLine::Spoken(words) | CaptionLine::Loose(words) = line
+			&& out.last() != Some(&words)
+		{
+			out.push(words);
 		}
-		if t.is_empty() || t.contains("-->") {
-			continue;
-		}
-		if is_header(t) || (!in_cue && (is_webvtt || t.starts_with("NOTE") || t.starts_with("STYLE"))) {
-			continue;
-		}
-		// Some files have no blank line between cues, so a number right before a timing line is
-		// the next cue's number.
-		if t.bytes().all(|b| b.is_ascii_digit()) && (!in_cue || lines.peek().is_some_and(|next| next.contains("-->"))) {
-			continue;
-		}
-		let text = strip_tags(t);
-		let text = trim(&text);
-		if text.is_empty() || out.last().is_some_and(|last| last == text) {
-			continue;
-		}
-		out.push(text.to_owned());
 	}
 	out.join("\n")
 }
@@ -202,7 +173,7 @@ mod tests {
 		let read = |name: &str, ext: &str, words: &str| {
 			let file = dir.join(name);
 			let bytes: Vec<u8> = [0xff, 0xfe].into_iter().chain(words.encode_utf16().flat_map(u16::to_le_bytes)).collect();
-			std::fs::write(&file, bytes).unwrap();
+			gs_base::fsx::write_atomic(&file, &bytes, None).unwrap();
 			non_pdf_text(&file, name, ext)
 		};
 		let notes = read("notes.txt", ".txt", "Caf\u{e9} notes");

@@ -13,7 +13,7 @@ use gs_core::mocks::mock::{MockLanguage, MockState, end_mock, is_answered, mock_
 use gs_core::mocks::mock_requests::grade_request_text;
 use gs_json::{Json, Obj, js_number, json};
 
-use super::mock_runner::run_examples;
+use super::mock_runner::{run_examples, run_vars};
 use super::mock_runs::{changed, mock_run_key, start_run};
 use crate::App;
 use crate::graph::progress::progress_for;
@@ -69,15 +69,19 @@ pub(crate) fn ask_grades(app: &Arc<App>, space_id: &str, mock: &Json) -> Result<
 	let facts = fact_statements(app, space_id)?;
 	let (task_app, id, mock) = (app.clone(), space_id.to_owned(), mock.clone());
 	start_run(app, space_id, &mock_run_key(space_id, mock["id"].str_or_empty()), move |signal| async move {
+		let code_language = |q: &Json| MockLanguage::parse(&mock["answers"][q["id"].str_or_empty()]["language"]).filter(|_| q["kind"].as_str() == Some("code"));
+		let languages: Vec<MockLanguage> = answered.iter().filter_map(code_language).collect();
+		// Taken once for every answer, so a missing program has the login shell asked once.
+		let vars = run_vars(&task_app, &languages).await;
 		let mut runs = Obj::new();
 		for q in &answered {
 			// Removed meanwhile: the learner's programs need not run.
 			if signal.is_aborted() {
 				return Ok(());
 			}
-			let answer = &mock["answers"][q["id"].str_or_empty()];
-			if let (Some("code"), Some(language)) = (q["kind"].as_str(), MockLanguage::parse(&answer["language"])) {
-				let run = run_examples(&task_app.paths.tmp, q, answer["text"].str_or_empty(), language, Some(&signal)).await?;
+			if let Some(language) = code_language(q) {
+				let code = mock["answers"][q["id"].str_or_empty()]["text"].str_or_empty();
+				let run = run_examples(&task_app.paths.tmp, &vars, q, code, language, Some(&signal)).await?;
 				runs.insert(q["id"].str_or_empty(), run);
 			}
 		}

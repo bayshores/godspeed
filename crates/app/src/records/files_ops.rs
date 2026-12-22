@@ -88,11 +88,21 @@ pub(crate) fn space_file_place(app: &gs_services::App, space_id: &str, file_id: 
 	Some((space_file_path(app, &record, file)?, space_file_folder(app, &record, file)?))
 }
 
+/// The openers of `os::open` do nothing when `path` is gone, so the learner is told here. `what` is
+/// how the sentence names it.
+fn still_there(path: &str, what: &str) -> Result<(), String> {
+	if Path::new(path).exists() { Ok(()) } else { Err(format!("Can't find {what} on your computer.")) }
+}
+
+/// Shows a folder in Finder/File Explorer.
+pub(crate) fn show_folder(path: &str) -> Result<(), String> {
+	still_there(path, "this folder")?;
+	crate::os::open::show_in_folder(path)
+}
+
 /// Opens `path` with the OS default handler, or reveals it in Finder/File Explorer when `reveal`.
 pub(crate) fn reveal_or_open_path(path: &str, reveal: bool) -> Result<(), String> {
-	if !Path::new(path).exists() {
-		return Err("Can't find this file on your computer.".to_owned());
-	}
+	still_there(path, "this file")?;
 	if reveal { crate::os::open::show_in_folder(path) } else { crate::os::open::open_path(path) }
 }
 
@@ -127,7 +137,8 @@ pub(crate) fn resolve_vault_note_path(rel: &str, vault_root: Option<&str>) -> Op
 /// Opens a vault note or folder in Obsidian when `obsidian` is true, else reveals it in the system
 /// file browser.
 pub(crate) fn open_vault_path(path: &str, obsidian: bool) -> Result<(), String> {
-	if obsidian { crate::os::open::open_in_obsidian(path) } else { reveal_or_open_path(path, true) }
+	still_there(path, "this")?;
+	if obsidian { crate::os::open::open_in_obsidian(path) } else { crate::os::open::show_in_folder(path) }
 }
 
 fn failure_text(failure: SpaceFailure) -> String {
@@ -160,6 +171,17 @@ mod tests {
 		let dir = std::env::temp_dir().join(format!("gs-files-ops-{label}-{}-{}", std::process::id(), clock::now_ms()));
 		std::fs::create_dir_all(&dir).unwrap();
 		dir
+	}
+
+	#[test]
+	fn opening_a_missing_note_or_folder_says_it_cannot_be_found() {
+		let root = scratch_dir("missing");
+		let gone = root.join("gone").to_string_lossy().into_owned();
+		for obsidian in [true, false] {
+			assert_eq!(open_vault_path(&gone, obsidian), Err("Can't find this on your computer.".to_owned()));
+		}
+		assert_eq!(show_folder(&gone), Err("Can't find this folder on your computer.".to_owned()));
+		std::fs::remove_dir_all(&root).unwrap();
 	}
 
 	#[test]

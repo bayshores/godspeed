@@ -17,9 +17,10 @@ impl AgentActionsStore {
 		AgentActionsStore { file: AppFile::new(paths, locks, "agent-actions.json", 1) }
 	}
 
-	/// Oldest first. A missing file reads as no actions; a broken one is set aside.
-	pub fn read_agent_actions(&self) -> Vec<Json> {
-		parse_agent_actions(&self.file.read())
+	/// Oldest first. A missing file reads as no actions; a broken one is set aside. Err when the
+	/// file cannot be read, since the log is saved back whole.
+	pub fn read_agent_actions(&self) -> Result<Vec<Json>, String> {
+		self.file.update(|saved| Ok((None, parse_agent_actions(saved))))
 	}
 
 	pub fn write_agent_actions(&self, actions: &[Json]) -> Result<(), String> {

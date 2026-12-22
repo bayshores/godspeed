@@ -86,9 +86,12 @@ impl GraphStores {
 		Ok(GraphFiles::new(&dir))
 	}
 
-	fn read_ledger_cached(&self, files: &GraphFiles, ledger: Ledger) -> Arc<Vec<Json>> {
+	/// A ledger's valid records, none for a missing file. One that is there but cannot be read is an
+	/// error, because a rewrite made from no records would empty it.
+	fn read_ledger_cached(&self, files: &GraphFiles, ledger: Ledger) -> Result<Arc<Vec<Json>>, String> {
 		let file = ledger.file(files);
-		self.cache.load(file, file, || Some(Arc::new(parse_ledger(file, ledger)))).unwrap_or_default()
+		let records = self.cache.try_load(file, file, || crate::text_if_there(file).map(|raw| raw.map(|raw| Arc::new(parse_ledger(&raw, ledger)))))?;
+		Ok(records.unwrap_or_default())
 	}
 
 	/// Appends one record to a ledger. The family's format stamp is written first.
@@ -110,10 +113,10 @@ impl GraphStores {
 		let _guard = self.locks.lock(LockKey::Graph(scope));
 		let files = self.files(scope)?;
 		self.assert_format(&files.format)?;
-		let nodes = self.read_ledger_cached(&files, Ledger::Nodes);
-		let chains = self.read_ledger_cached(&files, Ledger::Chains);
-		let coverage = self.read_ledger_cached(&files, Ledger::Coverage);
-		let checkpoints = self.read_ledger_cached(&files, Ledger::Checkpoints);
+		let nodes = self.read_ledger_cached(&files, Ledger::Nodes)?;
+		let chains = self.read_ledger_cached(&files, Ledger::Chains)?;
+		let coverage = self.read_ledger_cached(&files, Ledger::Coverage)?;
+		let checkpoints = self.read_ledger_cached(&files, Ledger::Checkpoints)?;
 		let ledgers = GraphLedgers { nodes: &nodes, chains: &chains, coverage: &coverage, checkpoints: &checkpoints };
 		let (out, delta) = plan(&ledgers)?;
 		if !delta.is_empty() {
@@ -198,11 +201,11 @@ impl GraphStores {
 	}
 
 	/// The valid records of a ledger in append order. Err when the family is stamped newer than
-	/// this build.
+	/// this build, or when the ledger cannot be read.
 	pub fn read(&self, scope: Option<&str>, ledger: Ledger) -> Result<Arc<Vec<Json>>, String> {
 		let files = self.files(scope)?;
 		self.assert_format(&files.format)?;
-		Ok(self.read_ledger_cached(&files, ledger))
+		self.read_ledger_cached(&files, ledger)
 	}
 
 	/// Whether a space's graph holds a fact. A space is removed by this answer, so a ledger that
@@ -220,8 +223,7 @@ impl GraphStores {
 	}
 
 	fn assert_format(&self, file: &Path) -> Result<(), String> {
-		let version = self.format_cache.load(file, file, || Some(stamped_version(file))).flatten();
-		check_graph_version(version)
+		check_graph_version(stamped_version(file, &self.format_cache)?)
 	}
 
 	/// The newest topic snapshot, if any.
@@ -249,12 +251,13 @@ impl GraphStores {
 		Ok(self.read_source_map(&self.files(scope)?)?.into_iter().map(|(_, source)| source).collect())
 	}
 
-	/// sources.json as a map of id to record (caller must hold `LockKey::Graph`). Anything
-	/// unreadable is an empty map. A `__proto__` key is lost, as in JS, where assigning it sets
-	/// the prototype instead of a key.
+	/// sources.json as a map of id to record (caller must hold `LockKey::Graph`). A damaged file is
+	/// kept aside and gives an empty map; one that cannot be read is an error, because the map is
+	/// saved whole. A `__proto__` key is lost, as in JS, where assigning it sets the prototype
+	/// instead of a key.
 	fn read_source_map(&self, files: &GraphFiles) -> Result<Obj, String> {
 		self.assert_format(&files.format)?;
-		let parsed = fsx::read_json_or_set_aside(&files.sources).unwrap_or(Json::Null);
+		let parsed = fsx::load_json(&files.sources).map_err(|err| fsx::node_error_message(&err, "open", &files.sources))?.unwrap_or(Json::Null);
 		let mut map = Obj::new();
 		for (id, value) in entries(&parsed) {
 			if is_notes_source(value) && id != "__proto__" {
@@ -273,12 +276,13 @@ impl GraphStores {
 		self.format_cache.remove(&files.format);
 	}
 
-	/// Reads saved custom cluster positions (`topic_id -> [nx, ny]`) for `scope`.
+	/// Reads saved custom cluster positions (`topic_id -> [nx, ny]`) for `scope`. Err when the file
+	/// cannot be read, so no caller takes it for a scope with none saved.
 	pub fn read_layout(&self, scope: Option<&str>) -> Result<HashMap<String, [f32; 2]>, String> {
 		let _guard = self.locks.lock(LockKey::Graph(scope));
 		let files = self.files(scope)?;
 		self.assert_format(&files.format)?;
-		let Some(parsed) = fsx::read_json_or_set_aside(&files.layout) else {
+		let Some(parsed) = fsx::load_json(&files.layout).map_err(|err| fsx::node_error_message(&err, "open", &files.layout))? else {
 			return Ok(HashMap::new());
 		};
 		if parsed["version"].as_f64() != Some(1.0) {
@@ -301,22 +305,22 @@ impl GraphStores {
 		Ok(out)
 	}
 
-	/// Saves custom cluster positions (`topic_id -> [nx, ny]`) for `scope`. Removes `layout.json` when empty.
+	/// Saves custom cluster positions (`topic_id -> [nx, ny]`) for `scope` over the ones saved. A
+	/// topic `positions` leaves out keeps its place, because the picture may never have read it.
 	pub fn write_layout(&self, scope: Option<&str>, positions: &HashMap<String, [f32; 2]>) -> Result<(), String> {
 		let _guard = self.locks.lock(LockKey::Graph(scope));
 		let files = self.files(scope)?;
-		if positions.is_empty() {
-			return fsx::remove_if_present(&files.layout, "unlink");
-		}
+		let mut all = self.read_layout(scope)?;
+		all.extend(positions.iter().map(|(id, at)| (id.clone(), *at)));
 		if let Some(dir) = files.layout.parent() {
 			std::fs::create_dir_all(dir).map_err(|err| fsx::node_error_message(&err, "mkdir", dir))?;
 		}
 		ensure_graph_format(&files.format, &self.format_cache)?;
-		let mut keys: Vec<&String> = positions.keys().collect();
+		let mut keys: Vec<&String> = all.keys().collect();
 		keys.sort();
 		let mut pos_obj = Obj::new();
 		for id in keys {
-			let [x, y] = positions[id];
+			let [x, y] = all[id];
 			if x.is_finite() && y.is_finite() {
 				pos_obj.insert(id.clone(), json!([x as f64, y as f64]));
 			}
@@ -382,9 +386,8 @@ fn purge_legacy_ledgers(graph_dir: &Path) {
 	}
 }
 
-/// The valid records of a ledger file; Topics keeps only the newest.
-fn parse_ledger(file: &Path, ledger: Ledger) -> Vec<Json> {
-	let Ok(raw) = fsx::read_text(file) else { return Vec::new() };
+/// The valid records in a ledger's text; Topics keeps only the newest.
+fn parse_ledger(raw: &str, ledger: Ledger) -> Vec<Json> {
 	let mut valid: Vec<Json> = raw.split('\n').map(text::trim).filter(|line| !line.is_empty()).filter_map(|line| parse(line).ok()).filter(|record| ledger.is_valid(record)).collect();
 	if ledger == Ledger::Topics {
 		valid = valid.pop().into_iter().collect();
@@ -430,11 +433,12 @@ fn is_notes_source(value: &Json) -> bool {
 	has_strings(value, &["id", "filePath", "importedAt"])
 }
 
-/// The family's stamped format version; None when there is no sidecar or it is unusable (a
-/// corrupt sidecar reads as unstamped, not fatal).
-fn stamped_version(file: &Path) -> Option<f64> {
-	let parsed = fsx::read_json(file)?;
-	parsed["version"].as_f64().filter(|v| v.is_finite() && v.fract() == 0.0)
+/// The family's stamped format version; None when there is no sidecar or it is corrupt. One that
+/// cannot be read is an error, because it may hold a newer build's stamp.
+fn stamped_version(file: &Path, cache: &FileCache<PathBuf, Option<f64>>) -> Result<Option<f64>, String> {
+	let version = |raw: String| parse(&raw).ok()?["version"].as_f64().filter(|v| v.is_finite() && v.fract() == 0.0);
+	let stamp = cache.try_load(file, file, || crate::text_if_there(file).map(|raw| raw.map(version)))?;
+	Ok(stamp.flatten())
 }
 
 /// Err when the family was written by a newer build. Never writes.
@@ -450,7 +454,7 @@ fn check_graph_version(version: Option<f64>) -> Result<(), String> {
 
 /// Writes the stamp with the family's first write; afterwards it does nothing.
 fn ensure_graph_format(file: &Path, cache: &FileCache<PathBuf, Option<f64>>) -> Result<(), String> {
-	if cache.load(file, file, || Some(stamped_version(file))).flatten().is_some() {
+	if stamped_version(file, cache)?.is_some() {
 		return Ok(());
 	}
 	let stamp = format!("{}\n", stringify_pretty(&json!({ "version": CURRENT_GRAPH_FORMAT_VERSION }), "\t"));
@@ -497,7 +501,7 @@ mod tests {
 		store.append(None, Ledger::Nodes, &node("n1")).unwrap();
 		let file = paths.graph.join("nodes.jsonl");
 		let whole = std::fs::read_to_string(&file).unwrap();
-		std::fs::write(&file, format!("{whole}{}", &whole[..20])).unwrap();
+		gs_base::fsx::write_atomic(&file, format!("{whole}{}", &whole[..20]).as_bytes(), None).unwrap();
 		store.append(None, Ledger::Nodes, &node("n2")).unwrap();
 		store.append(None, Ledger::Nodes, &node("n3")).unwrap();
 		let ids: Vec<String> = store.read(None, Ledger::Nodes).unwrap().iter().map(|n| n["id"].str_or_empty().to_owned()).collect();
@@ -520,7 +524,7 @@ mod tests {
 		store.apply(Some(space), |_| Ok(((), GraphDelta { rewrite_nodes: Some(Vec::new()), ..GraphDelta::default() }))).unwrap();
 		assert!(!store.holds_facts(space), "the ledger its last fact left still counts");
 		let format = paths.spaces.join(space).join("graph").join("format.json");
-		std::fs::write(&format, format!("{{\"version\":{}}}", CURRENT_GRAPH_FORMAT_VERSION + 1000)).unwrap();
+		gs_base::fsx::write_atomic(&format, format!("{{\"version\":{}}}", CURRENT_GRAPH_FORMAT_VERSION + 1000).as_bytes(), None).unwrap();
 		assert!(store.holds_facts(space), "a newer build's graph");
 		assert!(store.holds_facts("../space"));
 		let _ = std::fs::remove_dir_all(&dir);

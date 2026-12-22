@@ -23,14 +23,29 @@ const APP_SOURCE: &str = "godspeed";
 /// The `agent` of what the learner did in the app.
 const LEARNER_SOURCE: &str = "you";
 
-/// Read from disk on first use, so the log survives a restart.
-fn with_list<R>(app: &App, f: impl FnOnce(&mut Vec<Json>) -> R) -> R {
+/// Read from disk on first use, so the log survives a restart. `f` also hears whether the log was
+/// read. When it was not, `f` works on an empty list that is neither kept nor saved, and the next
+/// use reads the file again.
+fn with_list<R>(app: &App, f: impl FnOnce(&mut Vec<Json>, bool) -> R) -> R {
 	let mut guard = app.misc.actions.lock();
-	f(guard.get_or_insert_with(|| app.stores.agent_actions.read_agent_actions()))
+	if let Some(list) = guard.as_mut() {
+		return f(list, true);
+	}
+	match app.stores.agent_actions.read_agent_actions() {
+		Ok(list) => f(guard.insert(list), true),
+		Err(err) => {
+			eprintln!("[agent-action] the activity log was not read: {err}");
+			f(&mut Vec::new(), false)
+		}
+	}
 }
 
-/// A failed save keeps the list in memory and never fails the change.
-fn save(app: &App, list: &[Json]) {
+/// A failed save keeps the list in memory and never fails the change. A list whose saved log was
+/// not read (`loaded` false) is not saved, or it would replace that log.
+fn save(app: &App, list: &[Json], loaded: bool) {
+	if !loaded {
+		return;
+	}
 	if let Err(err) = app.stores.agent_actions.write_agent_actions(list) {
 		eprintln!("[agent-action] saving failed: {err}");
 	}
@@ -50,7 +65,7 @@ fn is_recent(entry: &Json, now: i64) -> bool {
 }
 
 /// Change the newest entry in place (it adds up several events) and announce it again.
-fn update_newest(app: &App, list: &mut [Json], label: Option<&str>, now: i64) -> Json {
+fn update_newest(app: &App, list: &mut [Json], loaded: bool, label: Option<&str>, now: i64) -> Json {
 	let Some(last) = list.last_mut() else { return Json::Null };
 	if let Some(obj) = last.as_obj_mut() {
 		if let Some(label) = label {
@@ -58,7 +73,7 @@ fn update_newest(app: &App, list: &mut [Json], label: Option<&str>, now: i64) ->
 		}
 		obj.insert("at", time::iso(now));
 	}
-	save(app, list);
+	save(app, list, loaded);
 	list.last().cloned().unwrap_or(Json::Null)
 }
 
@@ -70,12 +85,12 @@ fn record_agent_action(app: &App, agent: Option<&str>, input: &Json, now: i64) -
 	let label = text::one_line(input["label"].str_or_empty(), LABEL_MAX);
 	let agent = agent.map(text::trim).filter(|a| !a.is_empty()).unwrap_or("Your agent");
 	let removed = input["removed"].truthy();
-	with_list(app, |list| {
+	with_list(app, |list, loaded| {
 		let repeat = !removed
 			&& !input["open"].truthy()
 			&& list.last().is_some_and(|last| last["label"].as_str() == Some(&label) && last["agent"].as_str() == Some(agent) && same_target(&last["target"], &input["target"]) && is_recent(last, now));
 		if repeat {
-			return update_newest(app, list, None, now);
+			return update_newest(app, list, loaded, None, now);
 		}
 		let mut action = Obj::new();
 		action.insert("id", ids::uuid_hex("act", 12));
@@ -98,7 +113,7 @@ fn record_agent_action(app: &App, agent: Option<&str>, input: &Json, now: i64) -
 		if list.len() > ACTIONS_MAX {
 			list.drain(..list.len() - ACTIONS_MAX);
 		}
-		save(app, list);
+		save(app, list, loaded);
 		app.events.emit(EventKind::AgentAction, action.clone());
 		action
 	})
@@ -106,7 +121,7 @@ fn record_agent_action(app: &App, agent: Option<&str>, input: &Json, now: i64) -
 
 /// The newest entry changes in place and goes out again.
 fn extend_newest(app: &App, label: &str, now: i64) {
-	let action = with_list(app, |list| update_newest(app, list, Some(label), now));
+	let action = with_list(app, |list, loaded| update_newest(app, list, loaded, Some(label), now));
 	app.events.emit(EventKind::AgentAction, action);
 }
 
@@ -121,7 +136,7 @@ pub fn record_folder_files(app: &App, space_id: &str, count: usize, from: &str) 
 	static LABEL: LazyLock<Re> = LazyLock::new(|| Re::new(r"^Added (\d+) files? from (.+)$", ""));
 	let now = clock::now_ms();
 	let label = |n: usize| format!("Added {n} {} from {from}", if n == 1 { "file" } else { "files" });
-	let merged = with_list(app, |list| {
+	let merged = with_list(app, |list, _| {
 		let last = list.last()?;
 		let found = (last["agent"].as_str() == Some(APP_SOURCE) && last["spaceId"].as_str() == Some(space_id) && is_recent(last, now))
 			.then(|| LABEL.captures(last["label"].str_or_empty()))
@@ -160,7 +175,7 @@ pub fn record_answer(app: &App, lesson: &Json, answer: &Json) {
 	let now = clock::now_ms();
 	let lesson_id = lesson["id"].str_or_empty();
 	let target = json!({ "kind": "lesson", "id": lesson_id });
-	let sum = with_list(app, |list| {
+	let sum = with_list(app, |list, _| {
 		let last = list.last()?;
 		(last["agent"].as_str() == Some(LEARNER_SOURCE) && same_target(&last["target"], &target) && is_recent(last, now)).then(|| answer_tally(last["label"].str_or_empty())).flatten()
 	});
@@ -203,7 +218,7 @@ pub(crate) fn record_check_undo(app: &App, space_id: &str, space_name: &str) {
 
 /// The saved actions, newest first.
 pub fn recent_agent_actions(app: &App) -> Vec<Json> {
-	with_list(app, |list| list.iter().rev().cloned().collect())
+	with_list(app, |list, _| list.iter().rev().cloned().collect())
 }
 
 #[cfg(test)]
@@ -233,7 +248,7 @@ mod tests {
 			r#"{"agent":"Claude Code","label":"Adding HW 5","at":"1970-01-01T00:00:01.000Z","open":true}"#
 		);
 		assert_eq!(events.try_recv().unwrap().payload, action);
-		assert_eq!(app.stores.agent_actions.read_agent_actions(), vec![action]);
+		assert_eq!(app.stores.agent_actions.read_agent_actions(), Ok(vec![action]));
 	}
 
 	#[test]
@@ -330,5 +345,24 @@ mod tests {
 		note_agent_action(&app, Some("Codex"), &lesson_action("Reading syllabus.pdf"));
 		let again = test_app(&root);
 		assert_eq!(labels(&again), ["Reading syllabus.pdf"]);
+	}
+
+	#[test]
+	fn a_log_that_could_not_be_read_is_not_replaced_by_the_next_action() {
+		let root = scratch_dir("actions-unread");
+		note_agent_action(&test_app(&root), Some("Codex"), &lesson_action("Reading syllabus.pdf"));
+		let (file, kept) = (root.join("data/agent-actions.json"), root.join("kept.json"));
+		// A folder in the file's place cannot be read as a file on any system.
+		std::fs::rename(&file, &kept).unwrap();
+		std::fs::create_dir(&file).unwrap();
+		let app = test_app(&root);
+		let mut events = app.events.subscribe();
+		note_agent_action(&app, Some("Codex"), &lesson_action("Adding HW 5"));
+		assert_eq!(events.try_recv().unwrap().payload["label"].as_str(), Some("Adding HW 5"), "the page still hears of it");
+		std::fs::remove_dir(&file).unwrap();
+		std::fs::rename(&kept, &file).unwrap();
+		note_agent_action(&app, Some("Codex"), &lesson_action("Adding HW 6"));
+		assert_eq!(labels(&app), ["Adding HW 6", "Reading syllabus.pdf"]);
+		assert_eq!(app.stores.agent_actions.read_agent_actions().unwrap().len(), 2);
 	}
 }

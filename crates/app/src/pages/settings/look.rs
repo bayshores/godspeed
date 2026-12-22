@@ -159,7 +159,7 @@ impl SettingsPage {
 		if self.look.choosing {
 			return;
 		}
-		let page = cx.entity().downgrade();
+		let (page, failed) = (cx.weak_entity(), cx.weak_entity());
 		self._picker = pick_paths(
 			PickOptions { files: true, directories: false, multiple: false, prompt: Some("Use as background".into()) },
 			Rc::new(move |paths, cx| {
@@ -167,6 +167,12 @@ impl SettingsPage {
 					let _ = page.update(cx, |page, cx| page.use_picture(path, cx));
 				}
 			}),
+			move |why, cx| {
+				let _ = failed.update(cx, |page, cx| {
+					page.look.picture_error = Some(why);
+					cx.notify();
+				});
+			},
 			cx,
 		);
 	}

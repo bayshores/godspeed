@@ -17,7 +17,7 @@ use gs_base::clock;
 use gs_core::contracts::chat::ChatKind;
 use image::{ImageFormat, Rgba, RgbaImage};
 
-use super::lesson_fixture::{CHAT_ID, choice_question, choice_right, typed_question};
+use super::lesson_fixture::{CHAT_ID, choice_question, choice_right, file_mark, typed_question};
 use super::screens_one_window::{PROB, one_window_snapshot, shows};
 use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, open_in, settle};
 use crate::derive::lesson_dock::LessonDocument;
@@ -314,7 +314,7 @@ fn space_chat_plan_file_and_checks() {
 	seed_slide_doc_and_preview(&mut cx, &frame, 12);
 	settle(&mut cx, window);
 	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
-	cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(Some("Lecture 04 Slides.pdf, p. 12"), cx)));
+	cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(Some(&file_mark(SLIDE_FILE, "p. 12", SLIDE_NAME)), cx)));
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, reg("ow-file:view")), "right File view missing");
 	assert!(shows(&mut cx, window, ctl("ow-right", "file-close")), "right File close key missing");

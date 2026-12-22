@@ -72,11 +72,7 @@ mod tests {
 	#[test]
 	fn an_answer_on_the_path_topic_of_its_name_schedules_a_topics_next_review() {
 		let fx = Fixture::new(&[("tpc_sets", "Sets")]);
-		fx.app.stores.spaces.rewrite_space(&fx.space_id, |r| {
-			let mut next = r.clone();
-			next.as_obj_mut().unwrap().insert("path", json!({ "goal": "math", "topics": [{ "id": "pth_sets", "name": "sets", "covers": "Unions." }] }));
-			next
-		}).unwrap();
+		fx.add_path(&[("pth_sets", "sets")]);
 		let at = "2020-01-01T12:00:00.000Z";
 		let messages = json!([
 			{ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "type": "check", "nodeId": "pth_sets", "question": "?" } }] },

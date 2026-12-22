@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::{Context, SharedString};
 use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
-use gs_core::messages::input_events::ChatInput;
+use gs_core::messages::input_events::{About, ChatInput};
 use gs_core::session::question_core::question_answer_input;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::turns::learner_sent::SentFrom;
@@ -271,8 +271,11 @@ impl LessonPage {
 	/// Sets aside a waiting check the learner went past without answering, as the server does when
 	/// the learner's `input` arrives; gives back what puts it back if the send fails. Whether the
 	/// input may pass the record's question is the record's word (`must_answer_first`) and core's
-	/// (`ChatInput::skips_any_question`).
+	/// (`ChatInput::skips_any_question`). An input that asks about the question on screen never does.
 	pub(super) fn pass_check(&mut self, input: &ChatInput, cx: &mut Context<Self>) -> TurnRollback {
+		if matches!(input, ChatInput::Side { .. } | ChatInput::Text { about: Some(About::Review { .. }), .. }) {
+			return TurnRollback::default();
+		}
 		if !self.plan_running {
 			self.dismiss_idle_review(cx);
 		}

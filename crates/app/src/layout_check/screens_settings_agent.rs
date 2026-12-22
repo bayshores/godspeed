@@ -552,7 +552,7 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 			let mut old_h = ready_health();
 			old_h.checks[0].state = "failed".to_owned();
 			old_h.failing = Some(AgentFailure { check: "upToDate".to_owned(), problem: "tooOld".to_owned(), reason: None, needs: Some("2.1.0".to_owned()), link: None });
-			let failed_update = AgentUpdateState { state: "failed".to_owned(), line: Some("Permission denied".to_owned()), command: "npm install -g @anthropic-ai/claude-code".to_owned() };
+			let failed_update = AgentUpdateState { state: "failed".to_owned(), line: Some("Permission denied".to_owned()), command: "npm install -g @anthropic-ai/claude-code".to_owned(), link: None };
 			h.compact_agent.update(cx, |s, cx| s.set_fixture(Some(old_h), Some(sample_folder()), Some(failed_update), cx));
 			cx.notify();
 		});
@@ -737,11 +737,116 @@ fn a_removed_search_key_stays_gone_when_an_earlier_lookup_lands() {
 			t.search_gen
 		})
 	});
-	wait_until(&mut cx, window, "the search key to be removed", |cx| cx.update(|cx| !teaching.read(cx).busy));
+	wait_until(&mut cx, window, "the search key to be removed", |cx| cx.update(|cx| !teaching.read(cx).checking_key));
 	cx.update(|cx| teaching.update(cx, |t, cx| t.land_web_search(lookup, Ok(old), cx)));
 	let shown = cx.update(|cx| teaching.read(cx).web_search.ready().map(|view| view.key_end.clone()));
 	assert_eq!(shown, Some(None), "the removed key came back");
 	let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The search key's check waits for Tavily, so the teaching choices still save meanwhile. The check
+/// can't be called back, so the key's editor stays, its Cancel locked, until the check ends.
+#[test]
+fn a_running_key_check_locks_only_the_keys_own_controls() {
+	let (dir, app) = temp_app("key-check");
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let (window, harness) = headless::open(&mut cx, size(px(1200.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(Some(app.clone()), window, cx)));
+	show_teacher(&mut cx, window, &harness, sample_teaching_fixture());
+	let teaching = cx.update(|cx| harness.read(cx).teaching.clone());
+	// A blank key is refused without asking Tavily, and its answer lands only after this update.
+	cx.update_window(window, |_, window, cx| {
+		teaching.update(cx, |t, cx| {
+			t.changing_tavily = true;
+			t.save_tavily(window, cx);
+			t.toggle_graph_enabled(false, cx);
+			assert!(t.escape(cx) && t.changing_tavily, "Escape closed the editor of a key that is still being checked");
+		});
+	})
+	.unwrap();
+	wait_until(&mut cx, window, "the key check and the switch's save to end", |cx| cx.update(|cx| !teaching.read(cx).checking_key && !teaching.read(cx).busy));
+	cx.update(|cx| {
+		let t = teaching.read(cx);
+		assert_eq!(t.settings.ready().map(|view| view.graph_enabled), Some(false), "the switch did nothing during the check");
+		assert!(t.tavily_error.is_some(), "the check's answer was dropped");
+	});
+	for checking in [true, false] {
+		cx.update(|cx| {
+			teaching.update(cx, |t, cx| {
+				t.checking_key = checking;
+				cx.notify();
+			});
+		});
+		settle(&mut cx, window);
+		assert_eq!(locked(&mut cx, window, ctl("settings-teaching", "tavily-cancel")), checking, "Cancel with a check running: {checking}");
+	}
+	assert!(cx.update(|cx| teaching.update(cx, |t, cx| t.escape(cx) && !t.changing_tavily)), "Escape closes the editor once the check ended");
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn locked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
+	cx.update_window(window, |_, window, _| window.find(id).disabled()).unwrap() == Some(true)
+}
+
+/// A download lands on whatever the learner opened meanwhile: the question about removing one
+/// plugin stays about that plugin, and the download's failure waits for the Add sheet.
+#[test]
+fn a_landing_plugin_leaves_another_plugins_sheet_alone() {
+	let mut cx = headless::context();
+	let (window, harness) = headless::open(&mut cx, size(px(1200.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+	let (installed, listed) = sample_plugins_fixture();
+	let plugins = cx.update(|cx| {
+		harness.update(cx, |h, cx| {
+			h.tab = Tab::Plugins;
+			cx.notify();
+			h.plugins.clone()
+		})
+	});
+	let start = |cx: &mut HeadlessAppContext, add: bool, asking: bool, installing: &str| {
+		cx.update(|cx| {
+			plugins.update(cx, |p, cx| {
+				p.set_fixture(installed.clone(), listed.clone(), Some("flashcards"), add, asking, cx);
+				p.installing = Some(installing.to_owned());
+			});
+		});
+		settle(cx, window);
+	};
+	let memes = InstalledPluginRecord { id: "memes".to_owned(), ..installed[1].clone() };
+
+	start(&mut cx, false, true, "memes");
+	assert!(!locked(&mut cx, window, ctl("settings-plugins", "remove-confirm")), "Remove is locked while another plugin downloads");
+	cx.update(|cx| {
+		plugins.update(cx, |p, cx| {
+			p.land_install(Ok(memes.clone()), cx);
+			assert_eq!((p.picked_id.as_deref(), p.asking_remove), (Some("flashcards"), true), "the question moved to the plugin that landed");
+		});
+	});
+
+	start(&mut cx, false, false, "memes");
+	cx.update(|cx| {
+		plugins.update(cx, |p, cx| {
+			p.land_install(Err("Couldn't download the plugin.".to_owned()), cx);
+			assert_eq!(p.sheet_error(), None, "another plugin's sheet shows the failure");
+			p.pick_plugin("latex-export".to_owned(), cx);
+			p.open_add(cx);
+			assert!(p.sheet_error().is_some(), "the Add sheet never shows the failure");
+			p.pick_plugin("flashcards".to_owned(), cx);
+			p.open_add(cx);
+			assert_eq!(p.sheet_error(), None, "a failure already seen came back");
+		});
+	});
+
+	start(&mut cx, true, false, "memes");
+	cx.update(|cx| {
+		plugins.update(cx, |p, cx| {
+			p.land_install(Ok(memes), cx);
+			assert_eq!((p.picked_id.as_deref(), p.show_add), (Some("memes"), false), "the open Add sheet shows the plugin it added");
+		});
+	});
+
+	// An update that lands would put a plugin removed meanwhile back.
+	start(&mut cx, false, false, "flashcards");
+	assert!(locked(&mut cx, window, ctl("settings-plugins", "remove-plugin")), "a plugin can be removed while it updates");
 }
 
 fn exercise_live_teacher(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, app: &Arc<gs_services::App>, dir: &std::path::Path) {
@@ -894,11 +999,16 @@ fn exercise_live_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle, h
 	cx.update(|cx| assert_eq!(harness.read(cx).plugins.read(cx).current_plugin().map(|x| x.id.as_str()), Some("demo-cards")));
 	cx.update_window(window, |_, _, cx| {
 		let plugins = harness.read(cx).plugins.clone();
-		plugins.update(cx, |p, cx| p.set_setting_value("demo-cards".to_owned(), "auto".to_owned(), Json::Bool(false), cx));
+		plugins.update(cx, |p, cx| {
+			// An install still running does not hold up another plugin's setting. This one fails.
+			p.install_folder("no-such-folder".to_owned(), cx);
+			p.set_setting_value("demo-cards".to_owned(), "auto".to_owned(), Json::Bool(false), cx);
+		});
 	})
 	.unwrap();
 	drain_live(cx);
 	cx.update(|cx| {
+		assert_eq!(harness.read(cx).plugins.read(cx).installing, None, "the setting's save dropped the running install");
 		let cur = harness.read(cx).plugins.read(cx).current_plugin().expect("installed plugin");
 		let InstalledPluginState::Loaded(loaded) = &cur.state else { panic!("expected loaded plugin") };
 		assert_eq!(loaded.values.get("auto"), Some(&Json::Bool(false)));

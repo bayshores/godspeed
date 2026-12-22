@@ -220,6 +220,8 @@ fn detail_panels(
 		today: &detail.today,
 		tallies: &detail.topic_tallies,
 		material,
+		file_facts: detail.deadline.file_ids.iter().filter_map(|id| detail.coverage.get(id)).map(|file| file.facts).sum(),
+		space_facts: detail.space_facts,
 		past,
 		teacher_name: &model.teacher,
 		requesting,
@@ -246,10 +248,13 @@ fn detail_panels(
 	if has_problems(&detail.deadline.kind) {
 		panels.push(homework_card(&model.page, &detail.deadline, &detail.progress, &detail.files, window, cx));
 	}
-	if let Some(el) = what_to_study_section(&path_spec, window, cx) {
+	// Without the progress nothing is known of the topics, and the panel above says so.
+	if !detail.progress_failed
+		&& let Some(el) = what_to_study_section(&path_spec, window, cx)
+	{
 		panels.push(el);
 	}
-	let show_covers = !(detail.deadline.kind == "interview" && detail.deadline.file_ids.is_empty());
+	let show_covers = !(detail.deadline.kind == "interview" && detail.deadline.file_ids.is_empty() && material.left_out.is_empty());
 	if show_covers {
 		panels.push(covers_sheet(
 			CoversSpec {

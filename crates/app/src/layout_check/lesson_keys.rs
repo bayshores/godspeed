@@ -25,6 +25,8 @@ use super::reach::{click_in_sight, show_open_problem};
 use super::rules::{self, Found};
 use super::screens_first_run::unready_health;
 use super::screens_settings_agent::{ready_health, sample_folder};
+use super::screens_study::due_question;
+use super::scroll_glides::cite;
 use super::{HEIGHT, WIDE, WIDTHS, check_frame_rules, frames_asked_at_rest, hide_sidebar, open, open_in, settle, sidebar_shown, tab_order, tab_to, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
@@ -39,8 +41,9 @@ use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::lesson_state::{Failed, TryAgain};
 use crate::pages::{Place, SpacePage};
+use crate::reading::cite::Source;
 use crate::records::feed::tests::RUNTIME;
-use crate::records::lesson::{LessonLoad, LessonRecord, StepJump};
+use crate::records::lesson::{LessonLoad, LessonRecord, PendingQuestion, StepJump};
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
 use crate::view_state::{RightTab, dock_key};
 
@@ -924,6 +927,62 @@ fn a_line_or_a_pick_sent_under_a_check_the_learner_must_answer_leaves_the_card_a
 	assert!(set_aside(&mut lesson) && lesson.busy(), "a problem picked under the check did not skip it and open");
 }
 
+/// Opens a chat with no plan where `question` waits, which a typed line may pass.
+fn plain_chat_asking(question: PendingQuestion) -> Opened {
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.apply_record(lesson_fixture::plain_chat_record(CHAT_ID, "Bayes' rule", Some(SPACE), false), false, cx);
+			page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(question))), cx);
+		})
+	});
+	lesson.play(600);
+	lesson
+}
+
+#[test]
+fn a_help_key_keeps_the_question_it_is_about_and_a_typed_line_passes_it() {
+	for question in [lesson_fixture::choice_question(), due_question()] {
+		for item in ["lesson-hint", "lesson-simpler"] {
+			let mut lesson = plain_chat_asking(question.clone());
+			lesson.stuck(item);
+			assert!(lesson.busy(), "{item} was not sent");
+			let waits = lesson.read(|page| matches!(&page.waits, Waits::Asking(asking) if asking.question.tool_call_id == question.tool_call_id && asking.sent.is_none()));
+			assert!(waits, "{item} took the question off the page");
+			assert!(!lesson.read(|page| page.blocks.iter().any(|block| matches!(block, Block::Answered(_)))), "{item} skipped the question");
+			lesson.press("stop");
+			type_in(&mut lesson.cx, lesson.window, &lesson.page, "Can we talk about something else?");
+			lesson.press("send");
+			assert!(lesson.read(|page| !matches!(page.waits, Waits::Asking(_))), "a typed line did not pass the question");
+		}
+	}
+}
+
+/// A card from earlier can be answered while the teacher works, and its Stuck? menu then holds only
+/// the row that works.
+#[test]
+fn the_stuck_menu_holds_no_help_row_while_the_teacher_works() {
+	for busy in [false, true] {
+		let mut lesson = plain_chat_asking(due_question());
+		if busy {
+			lesson.cx.update(|cx| {
+				lesson.page.update(cx, |page, cx| {
+					let work = Work { turn_live: true, cause: TurnCause::Message, number: None, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None, jobs: Vec::new() };
+					page.set_fixture_work(Some(work), Vec::new(), cx);
+				})
+			});
+			lesson.play(300);
+		}
+		lesson.press("hint");
+		assert!(lesson.shows(ctl("menu", "lesson-dont-know")), "busy {busy}: I don't know is missing");
+		for item in ["lesson-hint", "lesson-simpler"] {
+			assert_eq!(lesson.shows(ctl("menu", item)), !busy, "busy {busy}: {item}");
+		}
+		lesson.press_on("menu", "lesson-dont-know");
+		assert_eq!(lesson.sent(), Some(Answer::DontKnow), "busy {busy}: I don't know did nothing");
+	}
+}
+
 #[test]
 fn the_docked_turn_folds_to_its_well_and_opens_again() {
 	let mut lesson = Opened::at(720.);
@@ -1163,10 +1222,25 @@ impl Opened {
 }
 
 #[test]
-fn a_source_mark_opens_the_lessons_space() {
-	let source = Place::Space { id: SPACE.into(), page: SpacePage::Progress };
+fn a_source_mark_of_a_file_outside_the_space_keeps_the_chat_and_says_so() {
 	let mut lesson = Opened::at(WIDE);
-	assert_eq!(lesson.open_source(), source, "the mark did not open the lesson's space");
+	assert_eq!(lesson.open_source(), Place::SavedLesson(CHAT_ID.into()), "the mark left the chat");
+	let notices = lesson.cx.update(|cx| lesson.frame.read(cx).notice_words());
+	assert_eq!(notices, vec![SharedString::from("Couldn't open Week 6 slides.pdf. It isn't in this space's files.")]);
+}
+
+#[test]
+fn a_web_source_mark_opens_its_page_in_the_browser_and_keeps_the_chat() {
+	for (in_space, url) in [(true, "https://example.com/mark-in-a-space"), (false, "https://example.com/mark-in-no-space")] {
+		let mut lesson = Opened::at(WIDE);
+		if !in_space {
+			lesson.cx.update(|cx| lesson.page.update(cx, |page, _| page.space = None));
+		}
+		cite(&mut lesson.cx, &lesson.page, Source::Web { url: url.to_owned() });
+		lesson.cx.run_until_parked();
+		assert_eq!(lesson.place(), Place::SavedLesson(CHAT_ID.into()), "{url} left the chat");
+		assert!(crate::os::open::started().iter().any(|line| line.contains(url)), "{url} was not opened");
+	}
 }
 
 #[test]

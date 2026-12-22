@@ -36,7 +36,7 @@ pub(crate) struct DocPanelView<'a> {
 
 /// Renders the docked Document panel inside `kit::pane::resizable_pane`.
 pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let (docs, shown, doc_page, printed, (scroll, glide), place, cached_pages) = {
+	let (docs, shown, doc_page, printed, (scroll, glide), place, (cached_pages, failed_pages)) = {
 		let state = view.page.read(cx);
 		let shown = state.panels.shown_doc()?.clone();
 		(
@@ -46,7 +46,7 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 			state.printed,
 			(state.panels.doc_scroll.clone(), state.panels.doc_glide.clone()),
 			state.open_problem_place(),
-			state.panels.doc_pages.clone(),
+			(state.panels.doc_pages.clone(), state.panels.failed_doc_pages.clone()),
 		)
 	};
 	glide.drive(&scroll, window, cx);
@@ -57,7 +57,7 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 	let bounds = PaneBounds { initial, min: DOCK_MIN_W, max: max_w };
 
 	let header = doc_header(view.page, &pdfs, &shown, doc_page, window, cx);
-	let body = doc_body(DocBody { page: view.page, shown: &shown, printed, scroll: &scroll, place: place.as_ref(), cached: &cached_pages, accent: view.accent }, cx);
+	let body = doc_body(DocBody { page: view.page, shown: &shown, printed, scroll: &scroll, place: place.as_ref(), cached: &cached_pages, failed: &failed_pages, accent: view.accent }, cx);
 	let tokens = &cx.look().tokens;
 	let inner = v_flex()
 		.id(reg_fills("lesson:doc-panel", "docked document panel fills the lesson height"))
@@ -144,11 +144,24 @@ struct DocBody<'a> {
 	scroll: &'a ScrollHandle,
 	place: Option<&'a ProblemPlace>,
 	cached: &'a std::collections::HashMap<(gpui_kit::SharedString, usize), std::sync::Arc<[u8]>>,
+	/// The pages that could not be drawn.
+	failed: &'a std::collections::HashSet<(gpui_kit::SharedString, usize)>,
 	accent: Hsla,
 }
 
+/// How far down each page starts, in a column `width` wide.
+fn page_tops(aspects: &[f32], width: f32) -> Vec<f32> {
+	let mut next = 0.0;
+	let mut tops = Vec::with_capacity(aspects.len());
+	for aspect in aspects {
+		tops.push(next);
+		next += width / aspect.clamp(0.4, 2.5) + PAGES_GAP;
+	}
+	tops
+}
+
 fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
-	let DocBody { page, shown, printed, scroll, place, cached, accent } = body;
+	let DocBody { page, shown, printed, scroll, place, cached, failed, accent } = body;
 	let Some(total) = shown.pages.filter(|&n| n > 0) else {
 		let tokens = &cx.look().tokens;
 		return div()
@@ -164,7 +177,8 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 	let mut items = Vec::with_capacity(total);
 	for (idx, aspect) in aspects.into_iter().enumerate() {
 		let page_num = idx + 1;
-		let picture = cached.get(&(shown.id.clone(), page_num)).and_then(|bytes| inked_image(bytes, printed, cx));
+		let key = (shown.id.clone(), page_num);
+		let picture = cached.get(&key).and_then(|bytes| inked_image(bytes, printed, cx));
 		let boxes: Vec<&PageBox> = active_boxes.iter().filter(|b| b.page == page_num).collect();
 		let tokens = &cx.look().tokens;
 		let overlays = boxes.into_iter().map(|b| {
@@ -202,6 +216,11 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 				.test_support()
 				.into_any_element()
 		} else {
+			let words = if failed.contains(&key) {
+				Words::new("Couldn't open this page.", Role::Body, tokens.text.two).named("doc-panel", &format!("page-failed-{page_num}")).wraps()
+			} else {
+				Words::new(format!("Page {page_num}"), Role::Ui, tokens.text.three).named("doc-panel", &format!("page-label-{page_num}"))
+			};
 			div()
 				.id(reg(&format!("doc-panel:page-{page_num}")))
 				.w_full()
@@ -211,7 +230,7 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 				.p(px(16.))
 				.relative()
 				.child(glass::backdrop(tokens.glass.card))
-				.child(Words::new(format!("Page {page_num}"), Role::Ui, tokens.text.three).named("doc-panel", &format!("page-label-{page_num}")))
+				.child(words)
 				.test_support()
 				.into_any_element()
 		};
@@ -232,13 +251,7 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 		.track_scroll(scroll)
 		.on_scroll(move |_: &ScrollEvent, _, cx| {
 			let bounds = watch_scroll.bounds();
-			let content_w = (f32::from(bounds.size.width) - PAGES_LEFT).max(120.0);
-			let mut tops = Vec::with_capacity(watch_aspects.len());
-			let mut y = 0.0_f32;
-			for &a in &watch_aspects {
-				tops.push(y);
-				y += content_w / a.clamp(0.4, 2.5) + PAGES_GAP;
-			}
+			let tops = page_tops(&watch_aspects, (f32::from(bounds.size.width) - PAGES_LEFT).max(120.0));
 			let current = page_at(&tops, (-f32::from(watch_scroll.offset().y)).max(0.0), f32::from(bounds.size.height));
 			watch_page.update(cx, |p, cx| p.set_doc_page(current, cx));
 		})

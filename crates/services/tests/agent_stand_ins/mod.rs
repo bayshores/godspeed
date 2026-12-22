@@ -11,6 +11,7 @@ use gs_json::Json;
 use gs_runtime::Runtime;
 use gs_runtime::process::AgentEnv;
 use gs_services::App;
+use gs_services::app::agent_folder::set_folder_agent;
 use gs_services::app::agent_health::health_view;
 use gs_services::app::agents::use_runtime;
 
@@ -37,9 +38,31 @@ pub fn app(dir: &Path) -> Arc<App> {
 	program(dir, "node", "echo v26.9.0\n");
 	fsx::write_text_atomic(&dir.join("claude-helper.mjs"), "").unwrap();
 	let app = App::new(Paths::new(dir.join("data"), dir.join("home"), dir.join("tmp"), dir.to_path_buf()), None);
-	let env = AgentEnv::fixed(vec![(OsString::from("PATH"), OsString::from(format!("{}:/usr/bin:/bin", dir.display())))]);
-	use_runtime(&app, Runtime::claude(Arc::new(env), dir.join("claude-helper.mjs"), None));
+	use_runtime(&app, claude(dir));
 	app
+}
+
+/// The environment whose programs are the stand-ins in `dir`.
+fn env(dir: &Path) -> Arc<AgentEnv> {
+	Arc::new(AgentEnv::fixed(vec![(OsString::from("PATH"), OsString::from(format!("{}:/usr/bin:/bin", dir.display())))]))
+}
+
+/// Claude Code on the stand-ins in `dir`.
+pub fn claude(dir: &Path) -> Runtime {
+	Runtime::claude(env(dir), dir.join("claude-helper.mjs"), None)
+}
+
+/// Codex on the stand-ins in `dir`.
+pub fn codex(dir: &Path) -> Runtime {
+	Runtime::codex(env(dir), dir.join("codex-home"), None)
+}
+
+/// The learner picks `runtime`'s agent on the card; the view once its check has ended.
+pub async fn pick(app: &Arc<App>, runtime: Runtime) -> Json {
+	let agent = runtime.agent();
+	use_runtime(app, runtime);
+	set_folder_agent(app, agent).unwrap();
+	view_when(app, |view| view["agent"].as_str() == Some(agent.name()) && view["checking"] == Json::Bool(false)).await
 }
 
 /// The health view once `ready` says it is.

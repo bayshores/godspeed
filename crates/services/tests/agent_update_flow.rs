@@ -1,20 +1,22 @@
 //! Updating Claude Code from the setup card, on a stand-in `claude` that keeps its version in a
 //! file its `update` rewrites: one update at a time, each line told, a finished update checked
-//! again, a failure kept with the command until a check finds the agent new enough, and the 10
-//! minutes running out. One test, since it moves the app clock.
+//! again, a failure kept with the command until a check finds the agent new enough, the 10 minutes
+//! running out, and another agent updated meanwhile. One test, since it moves the app clock.
 #![cfg(unix)]
 
 mod agent_stand_ins;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use gs_base::events::EventKind;
 use gs_base::{clock, fsx};
 use gs_json::{Json, stringify};
+use gs_services::App;
 use gs_services::app::agent_health::check_health;
 use gs_services::app::agent_update::start_update;
 
-use agent_stand_ins::{MAX, alive, app, ended, folder, program, view_when};
+use agent_stand_ins::{MAX, alive, app, claude, codex, ended, folder, pick, program, view_when};
 
 /// `claude` saying the version in `version` and signed in on Max. Its `update` does what the
 /// word in `mode` says: `ok` waits for a `go` file then updates, `fail` fails, `hang` never ends.
@@ -48,7 +50,7 @@ async fn claude_code_updates_from_the_card_one_update_at_a_time() {
 
 	// One update at a time: a second start gives the running one.
 	mode("ok");
-	let running = r#"{"state":"running","line":null,"command":"claude update"}"#;
+	let running = r#"{"state":"running","line":null,"command":"claude update","link":null}"#;
 	assert_eq!(stringify(&start_update(&app).await.unwrap()), running);
 	view_when(&app, |view| view["update"]["line"].as_str() == Some("Current version: 2.1.327")).await;
 	assert_eq!(start_update(&app).await.unwrap()["state"].as_str(), Some("running"));
@@ -62,10 +64,10 @@ async fn claude_code_updates_from_the_card_one_update_at_a_time() {
 	assert_eq!(
 		told,
 		[
-			r#"{"state":"running","line":null,"command":"claude update","agent":"claude"}"#,
-			r#"{"state":"running","line":"Current version: 2.1.327","command":"claude update","agent":"claude"}"#,
-			r#"{"state":"running","line":"Successfully updated from 2.1.327 to version 2.1.340","command":"claude update","agent":"claude"}"#,
-			r#"{"state":"done","line":"Successfully updated from 2.1.327 to version 2.1.340","command":"claude update","agent":"claude"}"#,
+			r#"{"state":"running","line":null,"command":"claude update","link":null,"agent":"claude"}"#,
+			r#"{"state":"running","line":"Current version: 2.1.327","command":"claude update","link":null,"agent":"claude"}"#,
+			r#"{"state":"running","line":"Successfully updated from 2.1.327 to version 2.1.340","command":"claude update","link":null,"agent":"claude"}"#,
+			r#"{"state":"done","line":"Successfully updated from 2.1.327 to version 2.1.340","command":"claude update","link":null,"agent":"claude"}"#,
 		]
 	);
 
@@ -75,7 +77,7 @@ async fn claude_code_updates_from_the_card_one_update_at_a_time() {
 	mode("fail");
 	start_update(&app).await.unwrap();
 	let view = view_when(&app, |view| view["update"]["state"].as_str() == Some("failed")).await;
-	assert_eq!(stringify(&view["update"]), r#"{"state":"failed","line":"Error: EACCES: permission denied","command":"claude update"}"#);
+	assert_eq!(stringify(&view["update"]), r#"{"state":"failed","line":"Error: EACCES: permission denied","command":"claude update","link":null}"#);
 	fsx::write_text_atomic(&dir.join("version"), "2.1.340\n").unwrap();
 	check_health(&app);
 	view_when(&app, |view| view["update"] == Json::Null).await;
@@ -95,5 +97,29 @@ async fn claude_code_updates_from_the_card_one_update_at_a_time() {
 	let view = view_when(&app, |view| view["update"]["state"].as_str() == Some("failed")).await;
 	assert_eq!(view["update"]["line"].as_str(), Some("the update didn't finish within 10 minutes"));
 	assert!(ended(&pid).await, "the update's process ended");
+
+	each_agent_keeps_its_own_update(&app, &dir).await;
 	let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Codex, picked while Claude Code still updates, fails its own update. Neither agent's update
+/// takes the other's place, and Claude Code's passing check leaves Codex's failure.
+async fn each_agent_keeps_its_own_update(app: &Arc<App>, dir: &Path) {
+	program(dir, "codex", "echo 'codex-cli 0.42.0'\n");
+	program(dir, "npm", "case \"$1\" in\nroot) echo \"$dir\" ;;\ninstall) echo 'npm error EACCES' >&2; exit 1 ;;\nesac\n");
+	fsx::write_text_atomic(&dir.join("mode"), "ok").unwrap();
+	std::fs::remove_file(dir.join("go")).unwrap();
+	start_update(app).await.unwrap();
+	view_when(app, |view| view["update"]["line"].as_str() == Some("Current version: 2.1.327")).await;
+
+	assert_eq!(pick(app, codex(dir)).await["update"], Json::Null, "Claude Code's update is not Codex's");
+	start_update(app).await.unwrap();
+	let failed = |view: &Json| (view["update"]["state"].as_str() == Some("failed")).then(|| view["update"]["line"].str_or_empty().to_owned());
+	view_when(app, |view| failed(view).as_deref() == Some("npm error EACCES")).await;
+
+	let view = pick(app, claude(dir)).await;
+	assert_eq!((view["update"]["state"].as_str(), view["update"]["line"].as_str()), (Some("running"), Some("Current version: 2.1.327")));
+	fsx::write_text_atomic(&dir.join("go"), "").unwrap();
+	view_when(app, |view| up_to_date(view) == ("passed", "2.1.340") && view["update"] == Json::Null && view["checking"] == Json::Bool(false)).await;
+	assert_eq!(failed(&pick(app, codex(dir)).await).as_deref(), Some("npm error EACCES"));
 }

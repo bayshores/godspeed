@@ -271,7 +271,7 @@ impl SettingsTeacherPage {
 		if self.busy {
 			return;
 		}
-		let entity = cx.entity().downgrade();
+		let (entity, failed) = (cx.weak_entity(), cx.weak_entity());
 		self._picker = Some(pick_paths(
 			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Choose godspeed folder".into()) },
 			Rc::new(move |paths, cx| {
@@ -280,6 +280,12 @@ impl SettingsTeacherPage {
 					let _ = entity.update(cx, |this, cx| this.change_folder(path, cx));
 				}
 			}),
+			move |why, cx| {
+				let _ = failed.update(cx, |this, cx| {
+					this.error = Some(why);
+					cx.notify();
+				});
+			},
 			cx,
 		));
 	}

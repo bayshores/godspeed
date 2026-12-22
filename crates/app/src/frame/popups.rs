@@ -139,9 +139,15 @@ impl Frame {
 		if leaves {
 			self.go_start(cx);
 		}
-		self.forget_removed(deleted);
+		self.forget_removed(deleted, cx);
 		self.drop_lesson_drafts(lesson_ids, cx);
 		self.drop_space_views(&space_id);
+		// After the window left the page: leaving a mock sends its open answer once more.
+		self.mock.update(cx, |mock, _| {
+			if mock.space_id == space_id {
+				mock.forget_answers();
+			}
+		});
 	}
 
 	fn finish_delete_space(&mut self, space_id: SharedString, result: Result<Result<Vec<String>, String>, String>, cx: &mut Context<Self>) {
@@ -312,5 +318,38 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn ask_busy(&self) -> bool {
 		self.ask.as_ref().is_some_and(|modal| modal.busy)
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use gpui_kit::{px, size};
+
+	use super::*;
+	use crate::frame::day_clock::tests::until;
+	use crate::headless;
+	use crate::records::feed::tests::scratch_app;
+
+	#[test]
+	fn a_model_or_effort_that_is_not_saved_raises_a_notice() {
+		let (_scratch, app) = scratch_app();
+		// A full folder where the file goes: nothing can be saved over it.
+		std::fs::create_dir_all(app.paths.data.join("agent-folder.json").join("kept")).unwrap();
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (_window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::new(app, window, cx)));
+		let feed = cx.update(|cx| frame.read(cx).feed().clone());
+		cx.update(|cx| {
+			feed.update(cx, |feed, cx| feed.pick_default_model(Some("opus".into()), cx));
+		});
+		until(&mut cx, "the notice about the model", |cx| {
+			frame.read(cx).notice_words().iter().any(|words| words == "Couldn't change the model. Try again.") && feed.read(cx).data().models.default_model.is_none()
+		});
+		cx.update(|cx| {
+			feed.update(cx, |feed, cx| feed.pick_default_effort(Some("high".into()), cx));
+		});
+		until(&mut cx, "the notice about the effort", |cx| {
+			frame.read(cx).notice_words().iter().any(|words| words == "Couldn't change the effort. Try again.") && feed.read(cx).data().models.default_effort.is_none()
+		});
 	}
 }

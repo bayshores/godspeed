@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Context, Entity, HeadlessAppContext, ScrollHandle, TestSupportExt as _, Window, div, point, px, size};
 
+use super::cite::Source;
 use super::teacher_text::{FoundAgain, LETTER_FADE, LETTERS_A_SECOND, SourceOpened, TeacherText, reveal_in};
 use crate::headless;
 use crate::kit::reg;
@@ -166,7 +167,7 @@ fn a_passage_leaves_finds_glide_to_the_column_it_lies_in() {
 const MARKED: &str = "Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]]. Again [[f_0123456789ab/p. 12/Week 6 slides.pdf]].";
 
 /// Clicks the first mark numbered 1 and says what it opened.
-fn click_mark(cx: &mut HeadlessAppContext, window: AnyWindowHandle, teacher: &Entity<TeacherText>) -> Option<String> {
+fn click_mark(cx: &mut HeadlessAppContext, window: AnyWindowHandle, teacher: &Entity<TeacherText>) -> Option<Source> {
 	let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
 	let seen = opened.clone();
 	cx.update(|cx| cx.subscribe(teacher, move |_, SourceOpened(source), _| *seen.borrow_mut() = Some(source.clone())).detach());
@@ -176,11 +177,16 @@ fn click_mark(cx: &mut HeadlessAppContext, window: AnyWindowHandle, teacher: &En
 	opened.borrow().clone()
 }
 
+/// The source `MARKED` cites, with the file's id, which tells it from another file of its name.
+fn marked_source() -> Source {
+	Source::File { file_id: "f_0123456789ab".into(), range: "p. 12".into(), name: "Week 6 slides.pdf".into() }
+}
+
 #[test]
 fn a_clicked_source_mark_opens_its_source() {
 	let mut cx = headless::context();
 	let (window, teacher, _) = open(&mut cx, MARKED, 200.);
-	assert_eq!(click_mark(&mut cx, window, &teacher).as_deref(), Some("Week 6 slides.pdf, p. 12"));
+	assert_eq!(click_mark(&mut cx, window, &teacher), Some(marked_source()));
 }
 
 #[test]
@@ -193,7 +199,7 @@ fn a_streamed_mark_never_shows_its_brackets_and_is_numbered_once_whole() {
 		let shown = cx.update(|cx| teacher.read(cx).state.read(cx).rendered_text().as_str().to_owned());
 		assert!(!shown.contains("[[") && !shown.contains("f_0123"), "a piece showed a mark as written: {shown:?}");
 	}
-	assert_eq!(click_mark(&mut cx, window, &teacher).as_deref(), Some("Week 6 slides.pdf, p. 12"));
+	assert_eq!(click_mark(&mut cx, window, &teacher), Some(marked_source()));
 	cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(" Then [[f_0123", cx)));
 	cx.update(|cx| teacher.update(cx, TeacherText::finish));
 	settle(&mut cx, window);

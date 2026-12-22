@@ -40,6 +40,7 @@ const CHANGES: &[EventKind] = &[
 	EventKind::ProposalsChanged,
 	EventKind::VaultNotesChanged,
 	EventKind::MocksChanged,
+	EventKind::GraphChanged,
 	EventKind::AgentHealth,
 ];
 
@@ -445,7 +446,7 @@ impl Feed {
 			EventKind::FolderTreeChanged | EventKind::ProposalsChanged => {
 				self.read_sync(cx);
 			}
-			EventKind::VaultNotesChanged | EventKind::MocksChanged => match space_id {
+			EventKind::VaultNotesChanged | EventKind::MocksChanged | EventKind::GraphChanged => match space_id {
 				Some(space) => self.read_space_progress(space, cx),
 				None => self.read_progress(cx),
 			},
@@ -825,5 +826,21 @@ pub(crate) mod tests {
 		assert_eq!(after.spaces, before.spaces);
 		assert_eq!(after.deadlines, before.deadlines);
 		assert_eq!(after.lessons, before.lessons);
+	}
+
+	#[gpui_kit::test]
+	async fn a_deleted_fact_leaves_the_progress_the_feed_holds(cx: &mut TestAppContext) {
+		let (_scratch, app) = app_with_spaces(&["Calculus"]);
+		let space_id = app.stores.spaces.list_spaces()[0]["id"].str_or_empty().to_owned();
+		let graph = app.paths.spaces.join(&space_id).join("graph");
+		std::fs::create_dir_all(&graph).unwrap();
+		let fact = r#"{"id":"n_a","name":"Limit","statement":"A limit holds.","aliases":[],"createdAt":"2026-01-01T00:00:00.000Z","provenance":[]}"#;
+		gs_base::fsx::write_text_atomic(&graph.join("nodes.jsonl"), &format!("{fact}\n")).unwrap();
+		cx.executor().allow_parking();
+		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
+		let facts = |feed: &Feed| feed.data().progress.values().next().and_then(|read| read.ready()).map(|progress| progress.graph_topics.graph.facts.len());
+		cx.condition(&feed, |feed, _| facts(feed) == Some(1)).await;
+		gs_services::graph::graph::delete_graph_nodes(&app, &[("n_a".to_owned(), Some(space_id))]);
+		cx.condition(&feed, |feed, _| facts(feed) == Some(0)).await;
 	}
 }

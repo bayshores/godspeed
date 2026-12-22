@@ -55,7 +55,10 @@ pub(crate) enum AgentLoginState {
 pub(crate) struct AgentUpdateState {
 	pub(crate) state: String,
 	pub(crate) line: Option<String>,
+	/// Empty when no command could work yet.
 	pub(crate) command: String,
+	/// The page of what the learner installs first.
+	pub(crate) link: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +118,7 @@ pub(crate) fn parse_update(raw: &Json) -> Option<AgentUpdateState> {
 		state: state.to_owned(),
 		line: raw["line"].non_empty().map(str::to_owned),
 		command: raw["command"].str_or_empty().to_owned(),
+		link: raw["link"].non_empty().map(str::to_owned),
 	})
 }
 
@@ -216,7 +220,7 @@ pub(crate) fn save_start_command(app: &Arc<gs_services::App>, agent: FolderAgent
 }
 
 pub(crate) fn change_agent_folder(app: &Arc<gs_services::App>, folder: &str) -> Result<AgentFolderView, String> {
-	set_up_agent_folder(app, Some(folder)).map(|raw| parse_folder_view(&raw)).map_err(setup_err)
+	set_up_agent_folder(app, folder).map(|raw| parse_folder_view(&raw)).map_err(setup_err)
 }
 
 pub(crate) async fn start_agent_login(app: Arc<gs_services::App>) -> Result<String, String> {

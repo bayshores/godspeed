@@ -182,6 +182,12 @@ impl Runtime {
 		self.env()?.terminal_path().await
 	}
 
+	/// The variables the agent's programs start with, for finding and running the learner's own
+	/// (`AgentEnv::vars_with`). None for a stand-in agent.
+	pub async fn vars_with(&self, has_all: impl Fn(&[(OsString, OsString)]) -> bool) -> Option<Arc<[(OsString, OsString)]>> {
+		Some(self.env()?.vars_with(has_all).await)
+	}
+
 	pub(crate) fn env(&self) -> Option<&AgentEnv> {
 		match &self.start {
 			Start::Codex { env, .. } | Start::Claude { env, .. } | Start::Antigravity { env, .. } => Some(env),

@@ -1,6 +1,7 @@
 //! Signing Claude Code in from the setup card, on stand-in programs that print what the real
 //! `claude`, `claude auth login` and `node` print: one sign-in at a time, a code reaching its
 //! input, a finished sign-in checked again, a cancel, a failure, and the 5 minutes running out.
+//! A failure stays when another agent's check passes.
 //! One test, since it moves the app clock.
 #![cfg(unix)]
 
@@ -13,7 +14,7 @@ use gs_json::Json;
 use gs_services::app::agent_health::health_view;
 use gs_services::app::agent_login::{LoginError, cancel_login, send_login_code, start_login};
 
-use agent_stand_ins::{MAX, alive, app, ended, folder, program, view_when};
+use agent_stand_ins::{MAX, alive, app, claude, codex, ended, folder, pick, program, view_when};
 
 const LINK: &str = "https://claude.com/cai/oauth/authorize?code=true&client_id=c&state=s";
 
@@ -80,5 +81,14 @@ async fn claude_code_signs_in_from_the_card_one_sign_in_at_a_time() {
 	let view = view_when(&app, |view| view["login"]["failed"].as_str().is_some()).await;
 	assert_eq!(view["login"]["failed"].as_str(), Some("the sign-in didn't finish within 5 minutes"));
 	assert_eq!(read("starts").lines().count(), 4);
+
+	// Codex, picked meanwhile, is signed in. That says nothing about Claude Code's sign-in.
+	let account = r#"{"account":{"type":"chatgpt","planType":"plus"},"requiresOpenaiAuth":true}"#;
+	let answers = format!("read -r _; echo '{{\"id\":1,\"result\":{{}}}}'\nread -r _\nread -r _; echo '{{\"id\":2,\"result\":{account}}}'\ncat > /dev/null\n");
+	program(&dir, "codex", &format!("if [ \"$1\" = --version ]; then echo 'codex-cli 0.169.0'; exit 0; fi\n{answers}"));
+	let view = pick(&app, codex(&dir)).await;
+	assert_eq!((logged_in(&view).as_str(), view["login"].clone()), (Some("passed"), Json::Null));
+	let view = pick(&app, claude(&dir)).await;
+	assert_eq!(view["login"]["failed"].as_str(), Some("the sign-in didn't finish within 5 minutes"));
 	let _ = std::fs::remove_dir_all(&dir);
 }

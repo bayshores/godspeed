@@ -3,6 +3,7 @@
 //! minisign key format published by `scripts/release-feeds.mjs`.
 
 use gs_base::base64;
+use gs_base::config::env_path;
 use gs_core::records::changelog::{compare_versions, is_version};
 use gs_json::Json;
 use minisign_verify::{PublicKey, Signature};
@@ -42,15 +43,27 @@ pub(crate) enum PlatformTarget {
 }
 
 /// Where the `.deb` installs the app; an AppImage runs with `APPIMAGE` set instead.
-pub(crate) const DEB_BINARY: &str = "/usr/bin/godspeed";
+const DEB_BINARY: &str = "/usr/bin/godspeed";
 
 /// Whether this app runs as installed from the `.deb`, which updates from the feed's `.deb`.
 pub(crate) fn installed_from_deb() -> bool {
-	std::env::var_os("APPIMAGE").is_none_or(|value| value.is_empty()) && std::env::current_exe().is_ok_and(|exe| exe == std::path::Path::new(DEB_BINARY))
+	env_path("APPIMAGE").is_none() && std::env::current_exe().is_ok_and(|exe| exe == std::path::Path::new(DEB_BINARY))
+}
+
+/// The Linux download that can replace this app. An unpacked AppImage, or a program from anywhere
+/// else, has none: nothing could install it.
+#[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
+fn linux_target(from_appimage: bool, from_deb: bool) -> Option<PlatformTarget> {
+	match (from_appimage, from_deb) {
+		(true, _) => Some(PlatformTarget::LinuxX86_64),
+		(false, true) => Some(PlatformTarget::LinuxX86_64Deb),
+		(false, false) => None,
+	}
 }
 
 impl PlatformTarget {
-	/// Target for the running binary, or `None` on unsupported architectures.
+	/// Target for the running binary, or `None` where no update can be installed: on an unsupported
+	/// architecture, and in a Linux copy that is neither an AppImage nor the installed `.deb`.
 	pub(crate) fn current() -> Option<PlatformTarget> {
 		#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 		{
@@ -62,7 +75,7 @@ impl PlatformTarget {
 		}
 		#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 		{
-			Some(if installed_from_deb() { PlatformTarget::LinuxX86_64Deb } else { PlatformTarget::LinuxX86_64 })
+			linux_target(env_path("APPIMAGE").is_some(), installed_from_deb())
 		}
 		#[cfg(not(any(
 			all(target_os = "macos", target_arch = "aarch64"),
@@ -188,6 +201,13 @@ mod tests {
 		assert!(!is_newer_version("0.6.83", "0.6.83"));
 		assert!(!is_newer_version("0.6.84", "0.6.83"));
 		assert!(!is_newer_version("0.6.83", "not-a-version"));
+	}
+
+	#[test]
+	fn a_linux_copy_that_nothing_can_replace_has_no_target() {
+		assert_eq!(linux_target(true, false), Some(PlatformTarget::LinuxX86_64));
+		assert_eq!(linux_target(false, true), Some(PlatformTarget::LinuxX86_64Deb));
+		assert_eq!(linux_target(false, false), None);
 	}
 
 	#[test]

@@ -11,6 +11,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gs_core::graph::topics::MIN_FACTS_FOR_TOPICS;
 use gs_core::mocks::mock::MockState;
 use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::spaces::today_note::day_label;
@@ -22,6 +23,7 @@ use gs_json::Json;
 use super::material::DeadlineMaterial;
 use super::model::{DETAIL_PAGE, MINUTES_RANGE, QUESTIONS_RANGE, StepRange, mock_day_label, mock_row_line};
 use crate::derive::deadline_keys::kind_takes_mocks;
+use crate::derive::graph::sorts_next_line;
 use crate::derive::progress::right_words;
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, segmented};
@@ -48,6 +50,9 @@ pub(crate) struct PathSpec<'a> {
 	pub(crate) today: &'a str,
 	pub(crate) tallies: &'a HashMap<SharedString, TopicTallyRecord>,
 	pub(crate) material: &'a DeadlineMaterial,
+	/// How many facts the deadline's own files gave, and how many its whole space has.
+	pub(crate) file_facts: usize,
+	pub(crate) space_facts: usize,
 	pub(crate) past: bool,
 	pub(crate) teacher_name: &'a str,
 	pub(crate) requesting: bool,
@@ -61,7 +66,7 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, window: &mut Window, cx
 	let ahead = !spec.deadline.done && !spec.past;
 	let plan = plan_days(spec.today, &spec.deadline.date, &spec.progress.topics);
 	let all_strong = plan.is_empty() && !spec.progress.topics.is_empty() && spec.progress.topics.iter().all(|t| status_of(t) == TopicStatus::Strong);
-	let needs_guide = ahead && spec.deadline.kind.as_ref() == "interview" && spec.progress.topics.is_empty() && spec.material.reading == 0;
+	let needs_guide = ahead && spec.deadline.kind.as_ref() == "interview" && spec.progress.topics.is_empty() && spec.material.reading == 0 && spec.file_facts == 0;
 
 	// A plan whose only day is empty has nothing left to plan, so its topics are listed as they stand.
 	let rows_el = if plan.iter().any(|day| !day["topics"].items().is_empty()) {
@@ -75,7 +80,7 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, window: &mut Window, cx
 	let note_text = if needs_guide {
 		Some(format!("Nothing is planned yet. A plan needs study files, and the posting only tells {} about the interview.", spec.teacher_name))
 	} else if rows_el.is_none() && ahead {
-		Some(path_note(spec.progress, all_strong, spec.material).to_owned())
+		Some(path_note(spec.teacher_name, spec.progress.has_files, spec.material.reading, spec.file_facts, spec.space_facts))
 	} else if all_strong {
 		Some("Every topic is strong. Study them to keep it that way.".to_owned())
 	} else {
@@ -106,10 +111,9 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, window: &mut Window, cx
 	let tokens = &cx.look().tokens;
 	let guide_btn = needs_guide.then(|| {
 		let p = spec.page.clone();
-		let mut btn = keys::plain(DETAIL_PAGE, "ask-guide", format!("Ask {} for a study guide", spec.teacher_name), cx);
-		if !spec.requesting {
-			btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.request(RequestKind::Guide, cx)));
-		}
+		let btn = keys::plain(DETAIL_PAGE, "ask-guide", format!("Ask {} for a study guide", spec.teacher_name), cx)
+			.disabled(spec.requesting)
+			.on_click(move |_, _, cx| p.update(cx, |p, cx| p.request(RequestKind::Guide, cx)));
 		h_flex().w_full().child(btn)
 	});
 	let guide_err = (needs_guide && spec.guide_line.is_some()).then(|| {
@@ -136,17 +140,19 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, window: &mut Window, cx
 	)
 }
 
-fn path_note(progress: &DeadlineProgress, all_strong: bool, material: &DeadlineMaterial) -> &'static str {
-	if all_strong {
-		return "Every topic is strong. Study them to keep it that way.";
+/// Why a deadline ahead has no topics to plan yet.
+fn path_note(teacher: &str, has_files: bool, reading: usize, file_facts: usize, space_facts: usize) -> String {
+	if !has_files {
+		return "A plan shows up once it knows what's on it.".to_owned();
 	}
-	if !progress.has_files {
-		return "A plan shows up once it knows what's on it.";
+	if reading > 0 {
+		return "Its files are still being read. The plan shows up once their facts are built.".to_owned();
 	}
-	if material.reading > 0 {
-		return "Its files are still being read. The plan shows up once their facts are built.";
+	if file_facts > 0 {
+		// Facts of its files that are in no topic yet: the Graph says the same about them.
+		return sorts_next_line(teacher, space_facts, MIN_FACTS_FOR_TOPICS);
 	}
-	"Its files have no facts yet, so there is nothing to plan. Space info files never make facts."
+	"Its files have no facts yet, so there is nothing to plan. Space info files never make facts.".to_owned()
 }
 
 fn weakest_first_rows(plan: &[Json], color_index: usize, tallies: &HashMap<SharedString, TopicTallyRecord>, cx: &App) -> AnyElement {
@@ -442,4 +448,19 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 		.aria_label(remove)
 		.on_click(move |_, _, cx| p_rm.update(cx, |p, cx| p.ask_remove_mock(Some(mid.clone()), cx)));
 	h_flex().w_full().min_w_0().items_center().gap(px(6.)).child(open_key).child(rm_btn).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_note_says_no_facts_only_when_the_files_gave_none() {
+		let note = |reading, file_facts, space_facts| path_note("Quigley", true, reading, file_facts, space_facts);
+		assert_eq!(note(0, 0, 9), "Its files have no facts yet, so there is nothing to plan. Space info files never make facts.");
+		assert_eq!(note(0, 3, 3), "Topics appear once this space has 4 facts.");
+		assert_eq!(note(0, 3, 10), "Quigley sorts these 10 facts into topics next.");
+		assert_eq!(note(1, 3, 3), "Its files are still being read. The plan shows up once their facts are built.");
+		assert_eq!(path_note("Quigley", false, 0, 0, 9), "A plan shows up once it knows what's on it.");
+	}
 }

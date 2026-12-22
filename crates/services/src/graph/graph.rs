@@ -1,5 +1,5 @@
-//! The graph reads and single-node deletion (server/graph.ts): the home view, its cost pill, the
-//! revision stamp, the graph search, and deleting one node with everything that names it.
+//! The graph reads and node deletion (server/graph.ts): the home view, its cost pill, the
+//! revision stamp, the graph search, and deleting nodes with everything that names them.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -94,7 +94,7 @@ fn graph_dir_for(app: &App, scope: Option<&str>) -> Option<PathBuf> {
 }
 
 /// The newest modified time (ms) of the scope's ledgers: it moves on any graph write and never on
-/// a read. Deletions return it so the view knows to read again.
+/// a read.
 pub(crate) fn graph_revision(app: &App, scope: Option<&str>) -> f64 {
 	let Some(dir) = graph_dir_for(app, scope) else { return 0.0 };
 	let files = GraphFiles::new(&dir);
@@ -105,43 +105,57 @@ pub(crate) fn graph_revision(app: &App, scope: Option<&str>) -> f64 {
 		.fold(0.0, f64::max)
 }
 
-/// Why a node deletion was refused: a code and the message.
-pub struct NodeDeleteRefusal {
-	pub code: &'static str,
-	pub error: &'static str,
+/// What deleting some nodes came to: the ids that are gone, and why it stopped early, if it did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeleteNodesOutcome {
+	pub deleted: Vec<String>,
+	pub error: Option<String>,
 }
 
-/// The code of a deletion whose node is not there.
-const NOT_FOUND: &str = "not_found";
-
-impl NodeDeleteRefusal {
-	/// True when the node is not there to delete, as when it was deleted already.
-	pub fn gone(&self) -> bool {
-		self.code == NOT_FOUND
+/// Deletes each node in its own space, `(id, space)`, one at a time in order, stopping at the first
+/// refusal or error. A node not there to delete went already, in an earlier try or in the
+/// background, so it counts as deleted. The pages hear of the whole deletion once per space, not
+/// once per node, because each event makes them read their records again.
+pub fn delete_graph_nodes(app: &App, nodes: &[(String, Option<String>)]) -> DeleteNodesOutcome {
+	let mut outcome = DeleteNodesOutcome { deleted: Vec::new(), error: None };
+	let mut changed: Vec<Option<&str>> = Vec::new();
+	for (id, scope) in nodes {
+		let scope = scope.as_deref();
+		match delete_graph_node(app, id, scope) {
+			Ok(was_there) => {
+				outcome.deleted.push(id.clone());
+				if was_there && !changed.contains(&scope) {
+					changed.push(scope);
+				}
+			}
+			Err(why) => {
+				outcome.error = Some(why);
+				break;
+			}
+		}
 	}
+	if !changed.is_empty() {
+		app.events.emit(EventKind::RecordChanged, json!({}));
+	}
+	for space_id in changed.into_iter().flatten() {
+		app.events.emit(EventKind::GraphChanged, json!({ "spaceId": space_id }));
+	}
+	outcome
 }
 
-/// Deletes one node (or one `arg_` chain) and every chain naming it, in one ledger rewrite.
-/// Refused while any extraction is registered: a run in flight could re-add to the dying node.
-/// Topic grouping only reads facts, so it never blocks. `Ok(Ok({ stats, graphRevision }))`.
-pub fn delete_graph_node(app: &App, node_id: &str, scope: Option<&str>) -> Result<Result<Json, NodeDeleteRefusal>, String> {
+/// Deletes one node (or one `arg_` chain) and every chain naming it, in one ledger rewrite, and
+/// says whether it was there. Refused while any extraction is registered: a run in flight could
+/// re-add to the dying node. Topic grouping only reads facts, so it never blocks.
+fn delete_graph_node(app: &App, node_id: &str, scope: Option<&str>) -> Result<bool, String> {
 	if runs(app).statuses().iter().any(|run| run.kind != RunKind::Topics) {
-		return Ok(Err(NodeDeleteRefusal {
-			code: "extraction_running",
-			error: "godspeed is still adding to your graph. Try again when the teacher's sheet lists nothing running.",
-		}));
+		return Err("godspeed is still adding to your graph. Try again when the teacher's sheet lists nothing running.".to_owned());
 	}
-	let deleted = app.stores.graphs.apply(scope, |ledgers| {
+	app.stores.graphs.apply(scope, |ledgers| {
 		Ok(match delete_node_traces(ledgers, node_id) {
-			Some((stats, delta)) => (Some(stats), delta),
-			None => (None, GraphDelta::default()),
+			Some((_, delta)) => (true, delta),
+			None => (false, GraphDelta::default()),
 		})
-	})?;
-	let Some(stats) = deleted else {
-		return Ok(Err(NodeDeleteRefusal { code: NOT_FOUND, error: "No such node" }));
-	};
-	app.events.emit(EventKind::RecordChanged, json!({}));
-	Ok(Ok(json!({ "stats": { "chainsRemoved": stats.chains_removed }, "graphRevision": graph_revision(app, scope) })))
+	})
 }
 
 #[cfg(test)]
@@ -154,11 +168,29 @@ mod tests {
 	}
 
 	#[test]
-	fn a_node_not_there_is_refused_as_gone() {
+	fn a_node_not_there_counts_as_deleted_and_changes_nothing() {
 		let root = scratch_dir("delete-gone");
 		let app = test_app(&root);
-		let refused = delete_graph_node(&app, "n_missing", None).unwrap().expect_err("nothing is there to delete");
-		assert!(refused.gone());
+		let mut events = app.events.subscribe();
+		let outcome = delete_graph_nodes(&app, &[("n_missing".to_owned(), None)]);
+		assert_eq!(outcome, DeleteNodesOutcome { deleted: vec!["n_missing".to_owned()], error: None });
+		assert!(events.try_recv().is_err(), "no page has anything to read again");
+	}
+
+	#[test]
+	fn deleted_nodes_are_told_once_for_each_space() {
+		let root = scratch_dir("delete-told");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let space = Some(space_id.clone());
+		for (id, scope) in [("a", space.as_deref()), ("b", space.as_deref()), ("c", None)] {
+			app.stores.graphs.append(scope, Ledger::Nodes, &node(id, "2026-01-01T00:00:00.000Z")).unwrap();
+		}
+		let mut events = app.events.subscribe();
+		let outcome = delete_graph_nodes(&app, &[("a".to_owned(), space.clone()), ("b".to_owned(), space), ("c".to_owned(), None)]);
+		assert_eq!(outcome, DeleteNodesOutcome { deleted: ["a", "b", "c"].map(str::to_owned).to_vec(), error: None });
+		let told: Vec<(EventKind, Json)> = std::iter::from_fn(|| events.try_recv().ok()).map(|event| (event.kind, event.payload)).collect();
+		assert_eq!(told, [(EventKind::RecordChanged, json!({})), (EventKind::GraphChanged, json!({ "spaceId": space_id }))]);
 	}
 
 	#[tokio::test]

@@ -37,12 +37,18 @@ impl Frame {
 	}
 
 	/// Takes the chats and mocks whose ids are `removed` out of the history, so Back never opens an
-	/// empty page. The page shown stays, as the history counts from it.
-	pub(crate) fn forget_removed(&mut self, removed: impl Fn(&str) -> bool) {
+	/// empty page. The page shown stays, as the history counts from it. Called once the window left
+	/// a removed mock, because leaving one sends its open answer once more.
+	pub(crate) fn forget_removed(&mut self, removed: impl Fn(&str) -> bool, cx: &mut Context<Self>) {
 		let shown = self.place.shown();
 		self.history.retain(|place| match place {
 			Place::SavedLesson(id) | Place::Mock { mock: id, .. } => !removed(id) || place == shown,
 			_ => true,
+		});
+		self.mock.update(cx, |mock, _| {
+			if removed(&mock.mock_id) {
+				mock.forget_answers();
+			}
 		});
 	}
 }

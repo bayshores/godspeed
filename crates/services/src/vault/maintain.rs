@@ -41,7 +41,8 @@ enum Seen {
 /// `godspeed` key, and so is a removed one the learner put back. A space whose folder was renamed
 /// uses the new name. A note that is simply gone is marked removed, but only when its folder is still
 /// there, it is not an iCloud placeholder, and it is the only one gone: several at once mean a
-/// moved folder or a sync still running, not the learner deleting notes.
+/// moved folder or a sync still running, not the learner deleting notes. In a vault past the most
+/// notes read none is marked, since the note may be among the ones that were not read.
 fn follow_files(app: &App) -> Result<bool, String> {
 	let Some(vault) = super::setup::setting(app)?.path else { return Ok(false) };
 	let vault = Path::new(&vault);
@@ -57,7 +58,7 @@ fn follow_files(app: &App) -> Result<bool, String> {
 			}
 			match r.path_of_topic(topic, path) {
 				Some(now) => seen.push(Seen::Found(topic.to_owned(), now.to_owned())),
-				None if !removed && path.is_some_and(|path| vault.join(path).parent().is_some_and(Path::is_dir) && !is_icloud_placeholder(vault, path)) => seen.push(Seen::Gone(topic.to_owned())),
+				None if !removed && !r.capped && path.is_some_and(|path| vault.join(path).parent().is_some_and(Path::is_dir) && !is_icloud_placeholder(vault, path)) => seen.push(Seen::Gone(topic.to_owned())),
 				None => {}
 			}
 		}
@@ -236,6 +237,29 @@ mod tests {
 		let record = fx.app.stores.vault_notes.read();
 		assert_eq!(record["notes"]["t1"]["path"].as_str(), Some("Moved/Search.md"));
 		assert_eq!(record["notes"]["t2"]["state"].as_str(), Some("removed"));
+	}
+
+	#[test]
+	fn a_note_renamed_past_the_most_notes_read_is_neither_marked_removed_nor_written_twice() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		fx.fill_past_the_limit();
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "a" }))).unwrap();
+		let (file, renamed) = (fx.vault.join("CSE 21/Binary search.md"), fx.vault.join("CSE 21/Bisect.md"));
+		std::fs::rename(&file, &renamed).unwrap();
+		let state = || fx.app.stores.vault_notes.read()["notes"]["t1"]["state"].str_or_empty().to_owned();
+		minute_check(&fx.app);
+		assert_eq!(state(), "active");
+		let why = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "b" }))).unwrap_err();
+		assert!(why.contains("more notes than godspeed reads"), "{why}");
+		assert_eq!(state(), "active");
+		assert!(!file.exists(), "a second copy was written");
+
+		// Renamed back, it is followed again, also when it counted as removed.
+		fx.app.stores.vault_notes.update(|rec| mark_removed(rec.get_mut("notes").and_then(|notes| notes.get_mut("t1")).unwrap())).unwrap();
+		std::fs::rename(&renamed, &file).unwrap();
+		minute_check(&fx.app);
+		assert_eq!(state(), "active");
+		assert_eq!(write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "b" }))).unwrap()["status"].as_str(), Some("updated"));
 	}
 
 	#[test]

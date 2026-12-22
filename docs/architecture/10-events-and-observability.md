@@ -29,6 +29,7 @@ List: `EventKind` in `crates/base/src/events.rs`.
 | `record-changed` | `{chatId}` | a lesson record changed without a turn: a problem discard, an answer to a question from earlier, a kept sentence's part dropped or brought back, an answer that leaves a sibling question open, or a finished compaction. The review calls and `drop_kept_part` also emit it during a turn |
 | `agent-action` | action | a new line in activity log (`services::app::agent_actions`, saved in `data/agent-actions.json`) |
 | `rules-changed` | `{saved?}` | a teaching rule was saved, undone or edited (`services::app::agent_rules`). `saved` carries the rule when the teacher saved it from the Ask page's chat |
+| `graph-changed` | `{spaceId}` | a topic grouping was saved, or the learner deleted facts of the space (`services::graph::topics`, `services::graph::graph`). A deletion of many facts sends it once per space. The space's progress reads it |
 | `mocks-changed` | `{spaceId}` | one of a space's mocks changed, or a request for one started or ended (`services::mocks`). A saved mock answer is silent |
 | `files-added` | `{spaceId, files}` | a linked folder scan added files (`services::spaces::folder`). The app shows a notice |
 | `files-removed` | `{spaceId, files}` | files a linked folder no longer holds were dropped with their facts (`services::spaces::folder`). The app shows a notice |
@@ -38,7 +39,7 @@ List: `EventKind` in `crates/base/src/events.rs`.
 | `teacher-work` | `{}` | the teacher's round of work (an Ask page chat's turn) began, gained a step or ended (`services::turns::turn_work`); the frame reads it with `teacher_work` |
 | `lesson-work` | `{chatId}` | a lesson's running turn began, gained a step or a plan, or ended (`services::turns::turn_work`); the lesson's desk reads it with `lesson_work` |
 | `agent-health` | `{}` | a check of the picked agent began or ended, or its sign-in started, ended or failed (`services::app::agent_health`, `agent_login`); the setup card reads it with `health_view` |
-| `agent-update` | `{state, line, command, agent}` | an agent's update started, printed a line (`running`), finished (`done`) or failed (`failed`, with its last line); `command` is what it runs (`services::app::agent_update`), which the setup card offers to copy; `agent` is the agent it updates, and the card shows only the picked one's |
+| `agent-update` | `{state, line, command, link, agent}` | an agent's update started, printed a line (`running`), finished (`done`) or failed (`failed`, with its last line); `command` is what it runs (`services::app::agent_update`), which the setup card offers to copy; `link` is the page of what must be installed first, else null; `agent` is the agent it updates, and the card shows only the picked one's |
 
 ### 10.3 Rules for emitters
 

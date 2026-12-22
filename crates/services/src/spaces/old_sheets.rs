@@ -258,6 +258,7 @@ mod tests {
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::spaces::files::{add_made_file, drop_file, patch_file};
 	use crate::spaces::space_checks::pending_checks_in;
+	use crate::spaces::text_cache::write_cached_text;
 
 	/// A space named `name` with one exam per name in `deadlines`: its id and theirs.
 	fn space_with(app: &Arc<App>, name: &str, deadlines: &[&str]) -> (String, Vec<String>) {
@@ -721,6 +722,9 @@ mod tests {
 
 		assert_eq!(move_old_sheets(&app), 1);
 		let file_id = moved(&app, &space_id)[0]["id"].str_or_empty().to_owned();
+		// The sheet's text, saved before the queue first runs: the test's PDF holds no page to read.
+		let fp = gs_base::hash::sha256_hex(&bytes_of(&app, &space_id, &moved(&app, &space_id)[0]))[..16].to_owned();
+		write_cached_text(&app, &space_id, &file_id, &fp, "--- Page 1 ---\nInduction");
 		let status = || app.stores.spaces.get_space(&space_id).unwrap()["files"].items().iter().find(|f| f["id"].as_str() == Some(file_id.as_str())).unwrap()["status"].clone();
 		for _ in 0..400 {
 			if status() == json!("ready") {

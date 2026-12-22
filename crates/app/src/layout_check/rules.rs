@@ -989,6 +989,7 @@ fn is_hollow(band: f32, height: f32) -> bool {
 
 /// Hollow box: a region at least 160 by 120 pt has no empty band taller than 160 pt and than 35%
 /// of its height between two things it draws, unless it explicitly says why with `reg_fills`.
+/// A region whose only named part is a formula is a line of words around it, so it counts whole.
 pub(super) fn hollow_boxes(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
 	for region in found.iter().filter(|element| element.is(REGIONS)) {
@@ -1005,7 +1006,7 @@ pub(super) fn hollow_boxes(found: &[Found]) -> Vec<String> {
 			.filter(|item| {
 				item.inside(region)
 					&& (item.is(CONTROLS_AND_TEXTS)
-						|| (item.is(REGIONS) && !found.iter().any(|child| child.inside(item) && child.is(CONTROLS_AND_TEXTS))))
+						|| (item.is(REGIONS) && !found.iter().any(|child| child.inside(item) && child.is(CONTROLS_AND_TEXTS) && child.name != "txt:math")))
 			})
 			.filter_map(|item| {
 				let part = item.shown.intersect(&box_);
@@ -1210,6 +1211,16 @@ mod tests {
 			found_item("txt:card:only", &["reg:card", "txt:card:only"], (16., 240., 200., 24.)),
 		];
 		assert!(hollow_boxes(&one).is_empty(), "a box with one item has no band between two");
+		let question = |inside: &str| {
+			vec![
+				found_item("reg:card", &["reg:card"], (0., 0., 400., 600.)),
+				found_item("reg:card:question", &["reg:card", "reg:card:question"], (16., 16., 360., 500.)),
+				found_item(inside, &["reg:card", "reg:card:question", inside], (16., 16., 60., 24.)),
+				found_item("ctl:card:ok", &["reg:card", "ctl:card:ok"], (16., 550., 80., 32.)),
+			]
+		};
+		assert!(hollow_boxes(&question("txt:math")).iter().all(|breach| !breach.contains(" reg:card ")), "the words around a formula fill their region");
+		assert!(hollow_boxes(&question("txt:card:title")).iter().any(|breach| breach.contains(" reg:card ")), "a named title does not fill its region");
 	}
 
 	#[test]

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::SharedString;
+use gs_core::contracts::space::display_name;
 
 /// Minimum width of a docked panel beside a lesson.
 pub(crate) const DOCK_MIN_W: f32 = 320.0;
@@ -155,20 +156,18 @@ pub(crate) fn scroll_target(page_top: f32, page_height: f32, box_: Option<&PageB
 	goal.min(room).max(0.0).round()
 }
 
-/// Parses a `TeacherText` source label (`"Week 6 slides.pdf, p. 12"` or `"Notes.pdf, pp. 4-6"`)
-/// into `(file_name, start_page)`. Returns `None` for web URLs or labels without a page number.
-pub(crate) fn parse_source_citation(label: &str) -> Option<(String, usize)> {
-	let (name, range) = label.rsplit_once(", ")?;
-	let trimmed = range.trim();
-	let rest = trimmed
-		.strip_prefix("pp.")
-		.or_else(|| trimmed.strip_prefix("p."))
-		.or_else(|| trimmed.strip_prefix("pages"))
-		.or_else(|| trimmed.strip_prefix("page"))?
-		.trim_start();
-	let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-	let page = digits.parse::<usize>().ok().filter(|&p| p > 0)?;
-	Some((name.trim().to_owned(), page))
+/// The id of the file a citation names, among `files`, each an id and a name. The cited id decides:
+/// two files can share a name, and a renamed file keeps its id. A file removed and added again has a
+/// new id, so an unknown id falls back to the name: the whole name, else the name without its
+/// extension, which is how the lesson's documents are named.
+pub(crate) fn cited_file(file_id: &str, name: &str, files: &[(SharedString, SharedString)]) -> Option<SharedString> {
+	let stem = display_name(name);
+	files
+		.iter()
+		.find(|(id, _)| id.as_ref() == file_id)
+		.or_else(|| files.iter().find(|(_, own)| own.eq_ignore_ascii_case(name)))
+		.or_else(|| files.iter().find(|(_, own)| own.eq_ignore_ascii_case(&stem) || display_name(own).eq_ignore_ascii_case(&stem)))
+		.map(|(id, _)| id.clone())
 }
 
 fn page_count(tokens: f64) -> usize {
@@ -248,7 +247,21 @@ mod tests {
 	}
 
 	#[test]
-	fn page_at_scroll_target_citations_and_usage_labels() {
+	fn a_citation_finds_its_file_by_id_then_by_whole_name_then_without_the_extension() {
+		let files = |list: &[(&'static str, &'static str)]| list.iter().map(|(id, name)| (SharedString::from(*id), SharedString::from(*name))).collect::<Vec<_>>();
+		let found = |id: &str, name: &str, list: &[(&'static str, &'static str)]| cited_file(id, name, &files(list)).map(|id| id.to_string());
+
+		let weeks = [("f_week1", "slides.pdf"), ("f_week2", "slides.pdf")];
+		assert_eq!(found("f_week2", "slides.pdf", &weeks).as_deref(), Some("f_week2"), "two files of one name");
+		assert_eq!(found("f_week2", "Old name.pdf", &weeks).as_deref(), Some("f_week2"), "a renamed file");
+		let homework = [("f_tex", "Homework 3.tex"), ("f_pdf", "Homework 3.pdf")];
+		assert_eq!(found("f_gone", "homework 3.PDF", &homework).as_deref(), Some("f_pdf"), "the whole name before the name without its extension");
+		assert_eq!(found("f_gone", "Week 6. Trees.pdf", &[("f_doc", "Week 6. Trees")]).as_deref(), Some("f_doc"), "a document, named without its extension");
+		assert_eq!(found("f_gone", "Syllabus.pdf", &homework), None);
+	}
+
+	#[test]
+	fn page_at_scroll_target_and_usage_labels() {
 		let tops = [0.0, 600.0, 1200.0];
 		assert_eq!(page_at(&tops, 0.0, 500.0), 1);
 		assert_eq!(page_at(&tops, 400.0, 500.0), 2);
@@ -258,10 +271,6 @@ mod tests {
 		let box_ = PageBox { page: 2, aspect: 0.75, x: 0.0, y: 0.25, w: 1.0, h: 0.25 };
 		// box top = 800, box height = 200; 200 + 32 <= 500 -> 800 - (500 - 200)/3 = 700
 		assert_eq!(scroll_target(600.0, 800.0, Some(&box_), 500.0, 1800.0), 700.0);
-
-		assert_eq!(parse_source_citation("Week 6 slides.pdf, p. 12"), Some(("Week 6 slides.pdf".to_owned(), 12)));
-		assert_eq!(parse_source_citation("Notes.pdf, pp. 4-6"), Some(("Notes.pdf".to_owned(), 4)));
-		assert_eq!(parse_source_citation("https://example.com"), None);
 
 		assert_eq!(pages_label(40_000.0), "about 80 pages");
 		assert_eq!(pages_label(400.0), "about 1 page");

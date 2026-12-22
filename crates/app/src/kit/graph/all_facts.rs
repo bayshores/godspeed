@@ -253,7 +253,7 @@ fn foot(page: &Entity<GraphPage>, (picked, running): (usize, bool), ask: Option<
 	}
 	let shown = *last.read(cx);
 	let inner = match ask {
-		Some(ask) => delete_question(page, ask, &snap.chains, cx),
+		Some(ask) => delete_question(page, ask, &snap.chains, window, cx),
 		None => picked_line(page, shown, running, cx),
 	};
 	let well = inset(cx).w_full().child(inner);

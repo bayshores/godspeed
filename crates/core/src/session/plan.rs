@@ -1,7 +1,8 @@
 //! Where a lesson stands on its plan tree, derived in one linear pass over the transcript.
 //!
-//! Position comes from the tagged question CALLS in the transcript, never from their results: the
-//! latest tagged call's node is current, nodes of earlier tagged calls are visited.
+//! Position comes from the tagged question CALLS in the transcript, before any result arrives: the
+//! latest tagged call's node is current, nodes of earlier tagged calls are visited. Only a refused
+//! call (an error result) stops counting, because the learner never saw its question.
 
 mod fold;
 
@@ -488,6 +489,25 @@ mod tests {
 		assert_eq!(state.stop.as_ref().and_then(|s| s["kind"].as_str()), Some("end"));
 		assert_eq!(state.step_bar.as_ref().map(|b| (b.done, b.total, b.step)), Some((1, 1, 1)));
 		assert_eq!(state.resumable_end_index, None, "naturally completed plan is not resumable");
+	}
+
+	#[test]
+	fn a_refused_call_leaves_its_step_open() {
+		let tree = json!({ "nodes": [{ "id": "a", "title": "Sets" }, { "id": "b", "title": "Maps" }, { "id": "c", "title": "Groups" }, { "id": "d", "title": "Rings" }], "edges": [] });
+		let quiz = |id: &str, node: &str| json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": "quiz", "arguments": { "nodeId": node } }] });
+		let result = |id: &str, is_error: bool| json!({ "role": "toolResult", "toolCallId": id, "toolName": "quiz", "isError": is_error });
+		let mut messages = vec![plan_call("p1"), plan_result("p1", true, Some(tree.clone())), quiz("q1", "a"), result("q1", false), quiz("q2", "c")];
+		assert_eq!(statuses_of(&tree, &messages).current.as_deref(), Some("c"), "a call with no result yet counts");
+
+		messages.push(result("q2", true));
+		assert_eq!(statuses_of(&tree, &messages).current.as_deref(), Some("a"));
+
+		messages.extend([quiz("q3", "b"), result("q3", false)]);
+		let statuses = statuses_of(&tree, &messages);
+		assert_eq!((derived_node_status(&statuses, "b"), derived_node_status(&statuses, "c")), ("current", "upcoming"));
+		assert_eq!(crate::session::plan_step_bar::skipped_node(&tree, &messages, "d").as_deref(), Some("c"));
+		let three = json!({ "nodes": [{ "id": "a", "title": "Sets" }, { "id": "b", "title": "Maps" }, { "id": "c", "title": "Groups" }], "edges": [] });
+		assert!(topic_left_after(&messages, &three, "b"), "the refused step is still to teach");
 	}
 
 	#[test]

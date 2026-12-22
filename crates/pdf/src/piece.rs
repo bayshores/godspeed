@@ -59,8 +59,17 @@ pub enum Found {
 	/// The page has no words to speak of (a scan), so nothing can be looked for on it; the page's
 	/// width over its height.
 	Scan { aspect: f64 },
-	/// The first words are not on the page, or not just once; the page's own lines, to quote from.
-	Missing(Vec<String>),
+	/// The first words do not give one place on the page. `absent` when they are not on it at all;
+	/// `lines` are the page's own, to quote from.
+	Missing { lines: Vec<String>, absent: bool },
+}
+
+/// How words are looked for in a page's text, as UTF-16 offsets.
+pub struct FindWords {
+	/// Every place a problem's first words may start; only a single one is taken.
+	pub starts: fn(&str, &str) -> Vec<(usize, usize)>,
+	/// Where the words that follow the problem are, from an offset on.
+	pub end: fn(&str, &str, usize) -> Option<(usize, usize)>,
 }
 
 /// A page with fewer characters than this is a scan: what text it has is stray marks.
@@ -199,9 +208,8 @@ fn lines_of(page: &PdfPage, number: u32, text: &[u16], boxes: &[Option<PdfRect>]
 impl Pdf {
 	/// The piece of `file` that starts at the words `starts` on page `number` and ends before the
 	/// words `ends`, looked for after it on that page and then on the next ones; without them, or
-	/// when they are not found, it ends with its page. `find` gives where words sit in a text, as
-	/// UTF-16 offsets.
-	pub async fn find_piece(&self, file: &Path, number: u32, starts: String, ends: Option<String>, find: impl Fn(&str, &str) -> Option<(usize, usize)> + Send + 'static) -> Result<Found, String> {
+	/// when they are not found, it ends with its page.
+	pub async fn find_piece(&self, file: &Path, number: u32, starts: String, ends: Option<String>, find: FindWords) -> Result<Found, String> {
 		self.run_doc(file, move |doc| {
 			let first = page(doc, number)?;
 			let (text, boxes) = page_units(&first)?;
@@ -209,13 +217,16 @@ impl Pdf {
 			if whole.chars().filter(|c| !c.is_whitespace()).count() < SCAN_UNITS {
 				return Ok(Found::Scan { aspect: aspect_of(&first) });
 			}
-			let missing = || Found::Missing(whole.lines().take(MISSING_LINES).map(|line| line.chars().take(MISSING_LINE_UNITS).collect()).collect());
-			let Some((s0, s1)) = find(&whole, &starts) else { return Ok(missing()) };
-			let Some(start) = line_boxes(&first, &boxes, &text, s0, s1).into_iter().next() else { return Ok(missing()) };
+			let missing = |absent: bool| Found::Missing { lines: whole.lines().take(MISSING_LINES).map(|line| line.chars().take(MISSING_LINE_UNITS).collect()).collect(), absent };
+			let (s0, s1) = match (find.starts)(&whole, &starts).as_slice() {
+				&[place] => place,
+				places => return Ok(missing(places.is_empty())),
+			};
+			let Some(start) = line_boxes(&first, &boxes, &text, s0, s1).into_iter().next() else { return Ok(missing(false)) };
 			let look = Look::at(&first)?;
 			let aspect = aspect_of(&first);
 			let part = |crop: Option<PageCrop>, page: u32| crop.map(|crop| PiecePart { page, crop, aspect });
-			let end_here = ends.as_deref().and_then(|ends| find(&from_utf16(&text[s1..]), ends)).map(|(e0, e1)| (e0 + s1, e1 + s1));
+			let end_here = ends.as_deref().and_then(|ends| (find.end)(&whole, ends, s1));
 			if let Some((e0, e1)) = end_here {
 				let said = from_utf16(&text[s0..e0]).trim_end().to_owned();
 				let labels = part_labels(&lines_of(&first, number, &text, &boxes, s0, e0));
@@ -227,10 +238,10 @@ impl Pdf {
 					None => Piece { parts: vec![PiecePart { page: number, crop: PageCrop::WHOLE, aspect }], text: said, labels, mark: Some(start) },
 				}));
 			}
-			let Some(own) = part(look.crop(start.y, 1.0, false, true), number) else { return Ok(missing()) };
+			let Some(own) = part(look.crop(start.y, 1.0, false, true), number) else { return Ok(missing(false)) };
 			let mut lines = lines_of(&first, number, &text, &boxes, s0, text.len());
 			let mut piece = Piece { parts: vec![own], text: from_utf16(&text[s0..]), labels: Vec::new(), mark: None };
-			if let Some(more) = ends.as_deref().and_then(|ends| run_on(doc, number, ends, &find).transpose()).transpose()? {
+			if let Some(more) = ends.as_deref().and_then(|ends| run_on(doc, number, ends, find.end).transpose()).transpose()? {
 				piece.parts.extend(more.parts);
 				piece.text = [piece.text, more.text].join("\n").trim_end().to_owned();
 				lines.extend(more.lines);
@@ -251,13 +262,13 @@ struct RunOn {
 
 /// The rest of a piece on the pages after `number`, up to the words `ends`. None when the words
 /// are on none of the pages a piece may run over.
-fn run_on(doc: &PdfDocument, number: u32, ends: &str, find: &impl Fn(&str, &str) -> Option<(usize, usize)>) -> Result<Option<RunOn>, String> {
+fn run_on(doc: &PdfDocument, number: u32, ends: &str, find_end: fn(&str, &str, usize) -> Option<(usize, usize)>) -> Result<Option<RunOn>, String> {
 	let (mut parts, mut said, mut lines) = (Vec::new(), Vec::new(), Vec::new());
 	for next in number + 1..=(number + MAX_PAGES - 1).min(page_count(doc)) {
 		let page = page(doc, next)?;
 		let (text, boxes) = page_units(&page)?;
 		let look = Look::at(&page)?;
-		let end = find(&from_utf16(&text), ends);
+		let end = find_end(&from_utf16(&text), ends, 0);
 		let until = end.and_then(|(e0, e1)| line_boxes(&page, &boxes, &text, e0, e1).into_iter().next()).map(|end| end.y);
 		let upto = end.map_or(text.len(), |(e0, _)| e0);
 		if let Some(crop) = look.crop(0.0, until.unwrap_or(1.0), true, until.is_none()) {

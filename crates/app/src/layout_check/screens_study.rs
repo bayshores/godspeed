@@ -174,7 +174,7 @@ fn study_composer_typed_plain_chat_and_lesson_pass_layout() {
 }
 
 /// A due review question with three choices, the first right.
-fn due_question() -> crate::records::lesson::PendingQuestion {
+pub(super) fn due_question() -> crate::records::lesson::PendingQuestion {
 	crate::records::lesson_questions::review_pending_question(&json!({
 		"of": { "chatId": "chat_1", "messageId": "m1", "toolCallId": "q1" },
 		"nodeId": "tpc_bayes",

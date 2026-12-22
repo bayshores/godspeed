@@ -1,6 +1,7 @@
 //! Per-lesson draft persistence (`view_state::LessonDraft`), card-owned written input helpers,
 //! and `LessonModel` workspace accessors for `LessonPage`.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -17,6 +18,14 @@ use crate::records::spaces::SpaceRef;
 use crate::view_state::{LessonDraft, QuestionDraft};
 use crate::writing::attachments::DraftAttachment;
 use crate::writing::{BoxEvent, MathBand, WritingBox, put_words};
+
+/// The pictures and PDFs that wait in the box of a chat the learner left.
+#[derive(Default)]
+pub(super) struct WaitingFiles {
+	ready: Vec<DraftAttachment>,
+	/// Those still being read as the learner left, or picked since, which are read on the way back.
+	unread: Vec<PathBuf>,
+}
 
 /// The composer, card-owned written input, math preview band, and code editor wired to `LessonPage`.
 pub(super) struct LessonEditors {
@@ -37,6 +46,8 @@ impl LessonEditors {
 				cx.notify();
 			}
 			BoxEvent::Enter => page.enter(cx),
+			BoxEvent::PickedFor { chat, paths } => page.waiting_files.entry(chat.clone()).or_default().unread.extend_from_slice(paths),
+			BoxEvent::PickerFailed(why) => page.push_notice(why.to_string(), true, cx),
 		});
 		let written_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Your answer").auto_grow(3, 8).submit_on_enter(false));
 		let sub_written = cx.subscribe(&written_input, |page, _, event: &InputEvent, cx| {
@@ -156,17 +167,20 @@ impl LessonPage {
 	/// Keeps the box's files in memory for the chat the page is about to leave.
 	pub(super) fn set_files_aside(&mut self, cx: &mut Context<Self>) {
 		let Some(chat_id) = self.chat_id.clone() else { return };
-		let files = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
-		if !files.is_empty() {
+		let files = self.writing.update(cx, |box_, cx| WaitingFiles { ready: box_.take_drafts(cx), unread: box_.take_unread() });
+		if !files.ready.is_empty() || !files.unread.is_empty() {
 			self.waiting_files.insert(chat_id, files);
 		}
 	}
 
-	/// Puts back the files `chat_id`'s box held when the learner left it.
+	/// Hands the box to `chat_id` and puts back the files that wait for it.
 	pub(super) fn restore_files(&mut self, chat_id: &SharedString, cx: &mut Context<Self>) {
-		if let Some(files) = self.waiting_files.remove(chat_id) {
-			self.writing.update(cx, |box_, cx| box_.restore_drafts(files, cx));
-		}
+		let files = self.waiting_files.remove(chat_id).unwrap_or_default();
+		self.writing.update(cx, |box_, cx| {
+			box_.set_chat(chat_id.clone());
+			box_.restore_drafts(files.ready, cx);
+			box_.attach_paths(&files.unread, cx);
+		});
 	}
 
 	/// Drops the files that waited in the boxes of the deleted chats `chat_ids`.
@@ -230,7 +244,7 @@ impl LessonPage {
 		if self.chat_id.as_ref() == Some(chat_id) {
 			self.writing.update(cx, |box_, cx| box_.restore_drafts(files, cx));
 		} else if !files.is_empty() {
-			let waiting = self.waiting_files.entry(chat_id.clone()).or_default();
+			let waiting = &mut self.waiting_files.entry(chat_id.clone()).or_default().ready;
 			let newer = std::mem::replace(waiting, files);
 			waiting.extend(newer);
 		}
@@ -242,15 +256,7 @@ impl LessonPage {
 				}
 			} else if let Some(frame) = self.frame.upgrade() {
 				let id = chat_id.to_string();
-				cx.defer(move |cx| {
-					frame.update(cx, |frame, _| {
-						let mut draft = frame.lesson_draft(&id).unwrap_or_default();
-						if draft.composer.trim().is_empty() {
-							draft.composer = words;
-							frame.save_lesson_draft(id, draft);
-						}
-					});
-				});
+				cx.defer(move |cx| frame.update(cx, |frame, _| give_back(frame, id, words)));
 			}
 		}
 		self.push_notice(why, true, cx);
@@ -262,6 +268,15 @@ impl LessonPage {
 			draft.questions.remove(call_id);
 		}
 		self.persist_draft(cx);
+	}
+}
+
+/// Puts refused words back in the draft of a chat that is not the open one, unless new ones are there.
+fn give_back(frame: &mut Frame, id: String, words: String) {
+	let mut draft = frame.lesson_draft(&id).unwrap_or_default();
+	if draft.composer.trim().is_empty() {
+		draft.composer = words;
+		frame.save_lesson_draft(id, draft);
 	}
 }
 
@@ -298,15 +313,11 @@ impl LessonModel {
 		self.page.read(cx).kept.clone()
 	}
 
-	/// Page number of the citation chip currently hovered in chat when it matches `open_file_id`
-	/// (or has no resolved file id), for the right-column File viewer hover tether.
+	/// Page number of the citation chip currently hovered in chat when it cites `open_file_id`, for
+	/// the right-column File viewer hover tether.
 	pub(crate) fn hovered_citation_page(&self, open_file_id: Option<&SharedString>, cx: &App) -> Option<usize> {
 		let cite = self.page.read(cx).hovered_citation.as_ref()?;
-		if cite.file_id.is_none() || cite.file_id.as_ref() == open_file_id {
-			cite.page
-		} else {
-			None
-		}
+		(Some(&cite.file_id) == open_file_id).then_some(cite.page)
 	}
 }
 

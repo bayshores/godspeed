@@ -15,7 +15,7 @@ use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Global, Hsla, MouseButto
 use super::keys::{Key, KeyKind};
 use super::pixel;
 use super::words::{Role, Words};
-use super::{ctl, reg, title_strip};
+use super::{ctl, popup, reg, title_strip};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
@@ -71,6 +71,8 @@ pub(crate) struct Open {
 
 impl Open {
 	pub(crate) fn new(back_to: FocusHandle, window: &mut Window, cx: &mut App) -> Open {
+		// A pop-up is drawn over a dialog, so one left open would hide the dialog's close key.
+		let back_to = if popup::close_all(window, cx) { window.focused(cx).unwrap_or(back_to) } else { back_to };
 		let keys = cx.focus_handle();
 		window.focus(&keys, cx);
 		Open { keys, back_to, opened: Moment::now(cx), closing: None }
@@ -186,7 +188,7 @@ pub(crate) fn draw(open: &Open, card: Card, close: impl Fn(&mut Window, &mut App
 
 pub(crate) const CANCEL: &str = "Cancel";
 pub(crate) const DELETE_SPACE_ACTION: &str = "Delete space";
-pub(crate) const DELETE_SPACE_BODY: &str = "This permanently removes the space, all its lessons, its copied files, and its knowledge graph. A linked folder on your computer is not touched. This cannot be undone.";
+pub(crate) const DELETE_SPACE_BODY: &str = "This permanently removes the space, all its lessons, its deadlines and mocks, its copied files, and its knowledge graph. A linked folder on your computer is not touched. This cannot be undone.";
 
 /// A dialog foot that asks before something is lost, as Tauri's `FootQuestion` does: the question
 /// with an optional note, the way back, and the red way on. `quiet` draws the way on as a red word

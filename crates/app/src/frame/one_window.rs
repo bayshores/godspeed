@@ -1,11 +1,12 @@
 //! One Window frame actions: the open file and the right column of a space, Find (`⌘F`), Finder
-//! reveal, vault note launch, and native file/folder pickers.
+//! reveal, opening the godspeed folder, vault note launch, and native file/folder pickers.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
+use gpui_kit::{App, Context, Entity, SharedString, Window};
+use gs_services::app::agent_folder::working_folder;
 
 use super::Frame;
 use crate::bridge;
@@ -16,22 +17,8 @@ use crate::look::quiet;
 use crate::motion::travel::PageRenderer;
 use crate::pages::progress::ProgressModel;
 use crate::pages::{Place, SpacePage};
-use crate::records::files_ops::{copy_paths_into_space, drop_into_space, link_first_folder_now};
+use crate::records::files_ops::{copy_paths_into_space, drop_into_space, link_first_folder_now, open_vault_path, show_folder};
 use crate::view_state::{OpenRightFile, RightTab};
-
-/// The native picker task owned by `Frame`, and the picks and drops still at work.
-pub(super) struct OneWindowTasks {
-	picker: Task<()>,
-	/// The space of each pick or drop still at work: its files are not in the space's record yet, so
-	/// a new space looks left as it was made until then.
-	pub(super) filling: Vec<SharedString>,
-}
-
-impl Default for OneWindowTasks {
-	fn default() -> Self {
-		Self { picker: Task::ready(()), filling: Vec::new() }
-	}
-}
 
 impl Frame {
 	pub(super) fn build_progress_model(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> Rc<ProgressModel> {
@@ -207,7 +194,7 @@ impl Frame {
 	}
 
 	/// Reveals `space_id`'s linked folder in Finder / OS file explorer.
-	pub(crate) fn show_space_in_finder(&self, space_id: &SharedString, cx: &App) {
+	pub(crate) fn show_space_in_finder(&mut self, space_id: &SharedString, cx: &mut Context<Self>) {
 		let folder = self
 			.feed
 			.read(cx)
@@ -218,42 +205,80 @@ impl Frame {
 			.and_then(|s| s.linked_folder.as_ref())
 			.cloned();
 		if let Some(path) = folder
-			&& let Err(why) = crate::os::open::show_in_folder(&path)
+			&& let Err(why) = show_folder(&path)
 		{
 			eprintln!("[frame] couldn't show space folder {path}: {why}");
+			self.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, undo: None }, cx);
 		}
 	}
 
+	/// Opens the godspeed folder in the system file browser. A folder no session has opened yet is
+	/// set up first, so the menu item always has something to show.
+	pub(crate) fn open_godspeed_folder(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		bridge::read(
+			cx,
+			"open-godspeed-folder",
+			move || working_folder(&app).and_then(|folder| crate::os::open::open_path(&folder.to_string_lossy())),
+			|frame, result, cx| {
+				if let Err(why) = result.and_then(|opened| opened) {
+					eprintln!("[frame] couldn't open the godspeed folder: {why}");
+					frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't open the godspeed folder.".into(), error: true, undo: None }, cx);
+				}
+			},
+		)
+		.detach();
+	}
+
 	/// Opens a resolved vault note in Obsidian or the system file browser.
-	pub(crate) fn open_vault_note(&self, path: &str, obsidian: bool) {
-		if let Err(why) = crate::records::files_ops::open_vault_path(path, obsidian) {
+	pub(crate) fn open_vault_note(&mut self, path: &str, obsidian: bool, cx: &mut Context<Self>) {
+		if let Err(why) = open_vault_path(path, obsidian) {
 			eprintln!("[frame] couldn't open note {path}: {why}");
+			self.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, undo: None }, cx);
 		}
 	}
 
 	/// Opens the native file picker and copies selected files into `space_id`.
 	pub(crate) fn add_files_to_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
-		let entity = cx.entity();
-		self.one_window.picker = pick_paths(
-			PickOptions { files: true, directories: false, multiple: true, prompt: Some("Add files".into()) },
-			Rc::new(move |paths, cx| entity.update(cx, |frame, cx| frame.run_add_files(space_id.clone(), paths, cx))),
-			cx,
-		);
+		let options = PickOptions { files: true, directories: false, multiple: true, prompt: Some("Add files".into()) };
+		self.pick_for_space(space_id, options, Self::run_add_files, cx);
 	}
 
 	/// Opens the native folder picker and links the chosen folder to `space_id`.
 	pub(crate) fn link_folder_to_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
-		let entity = cx.entity();
-		self.one_window.picker = pick_paths(
-			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Link a folder".into()) },
+		let options = PickOptions { files: false, directories: true, multiple: false, prompt: Some("Link a folder".into()) };
+		self.pick_for_space(space_id, options, Self::run_link_folder, cx);
+	}
+
+	/// Opens a picker for `space_id` and hands what is picked to `take`. The Mac's picker leaves the
+	/// window free, so each picker answers for itself, and a new space the learner left meanwhile is
+	/// kept until it has.
+	pub(super) fn pick_for_space(&mut self, space_id: SharedString, options: PickOptions, take: fn(&mut Self, SharedString, Vec<PathBuf>, &mut Context<Self>), cx: &mut Context<Self>) {
+		self.filling.push(space_id.clone());
+		let (frame, failed, space) = (cx.weak_entity(), cx.weak_entity(), space_id.clone());
+		let picking = pick_paths(
+			options,
 			Rc::new(move |paths, cx| {
-				if let Some(path) = paths.into_iter().next() {
-					let folder = path.to_string_lossy().into_owned();
-					entity.update(cx, |frame, cx| frame.run_link_folder(space_id.clone(), folder, cx));
-				}
+				let _ = frame.update(cx, |frame, cx| take(frame, space.clone(), paths, cx));
 			}),
+			move |why, cx| {
+				let _ = failed.update(cx, |frame, cx| frame.say_no_picker(why, cx));
+			},
 			cx,
 		);
+		cx.spawn(async move |frame, cx| {
+			picking.await;
+			let _ = frame.update(cx, |frame, cx| frame.done_filling(&space_id, cx));
+		})
+		.detach();
+	}
+
+	/// One picker, pick or drop of `space_id` has ended: a new space nothing came into may go.
+	fn done_filling(&mut self, space_id: &SharedString, cx: &mut Context<Self>) {
+		if let Some(at) = self.filling.iter().position(|id| id == space_id) {
+			self.filling.swap_remove(at);
+		}
+		self.drop_untouched_spaces(cx);
 	}
 
 	/// Files and folders dropped on the sidebar's Files.
@@ -261,13 +286,14 @@ impl Frame {
 		self.run_on_space("one-window-drop", space_id, move |app, space| drop_into_space(app, space, &paths), cx);
 	}
 
-	fn run_add_files(&mut self, space_id: SharedString, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+	pub(super) fn run_add_files(&mut self, space_id: SharedString, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
 		if !paths.is_empty() {
 			self.run_on_space("one-window-add-files", space_id, move |app, space| copy_paths_into_space(app, space, &paths), cx);
 		}
 	}
 
-	fn run_link_folder(&mut self, space_id: SharedString, folder: String, cx: &mut Context<Self>) {
+	fn run_link_folder(&mut self, space_id: SharedString, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+		let Some(folder) = paths.first().map(|path| path.to_string_lossy().into_owned()) else { return };
 		self.run_on_space("one-window-link-folder", space_id, move |app, space| link_first_folder_now(app, space, &folder), cx);
 	}
 
@@ -277,7 +303,7 @@ impl Frame {
 	fn run_on_space(&mut self, label: &'static str, space_id: SharedString, work: impl FnOnce(&Arc<gs_services::App>, &str) -> Result<(), String> + Send + 'static, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let space = space_id.to_string();
-		self.one_window.filling.push(space_id.clone());
+		self.filling.push(space_id.clone());
 		bridge::read(
 			cx,
 			label,
@@ -287,11 +313,7 @@ impl Frame {
 					eprintln!("[frame] {label} on space {space_id}: {why}");
 					frame.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, undo: None }, cx);
 				}
-				let filling = &mut frame.one_window.filling;
-				if let Some(at) = filling.iter().position(|id| *id == space_id) {
-					filling.swap_remove(at);
-				}
-				frame.drop_untouched_spaces(cx);
+				frame.done_filling(&space_id, cx);
 			},
 		)
 		.detach();
@@ -302,36 +324,158 @@ impl Frame {
 mod tests {
 	use std::sync::mpsc::channel;
 
-	use gpui_kit::{AppContext as _, px, size};
+	use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
 	use gs_json::json;
 	use gs_services::spaces::{add_copied_file, add_new_space, drop_untouched_spaces};
 
 	use super::*;
 	use crate::frame::day_clock::tests::until;
 	use crate::headless;
-	use crate::records::feed::tests::scratch_app;
+	use crate::kit::files_in::tests::{Answer, answer_picker};
+	use crate::records::Read;
+	use crate::records::feed::{
+		Snapshot,
+		tests::{Scratch, scratch_app},
+	};
+	use crate::records::spaces::Space;
+
+	#[test]
+	fn a_linked_folder_or_note_that_is_gone_raises_a_notice() {
+		let gone = std::env::temp_dir().join(format!("gs-gone-{}", gs_base::ids::uuid())).to_string_lossy().into_owned();
+		let mut cx = headless::context();
+		let (_window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| {
+			let mut data = Snapshot::waiting(cx.background_executor().now());
+			data.spaces = Read::Ready(vec![Space::from_summary(&json!({ "id": "spc_1", "name": "Physics", "linkedFolder": gone.clone() }))]);
+			cx.new(|cx| Frame::fixed(data, window, cx))
+		});
+		cx.update(|cx| {
+			frame.update(cx, |frame, cx| {
+				frame.show_space_in_finder(&"spc_1".into(), cx);
+				assert_eq!(frame.notice_words(), ["Can't find this folder on your computer."]);
+				frame.open_vault_note(&gone, true, cx);
+				assert!(frame.notice_words().iter().any(|words| words == "Can't find this on your computer."), "{:?}", frame.notice_words());
+			});
+		});
+	}
+
+	/// The menu item sets up a folder no session has opened yet, and says when it cannot.
+	#[test]
+	fn opening_the_godspeed_folder_makes_it_first_or_says_it_cannot() {
+		for blocked in [false, true] {
+			let (_scratch, app) = scratch_app();
+			let folder = app.paths.default_agent_folder.clone();
+			if blocked {
+				gs_base::fsx::write_atomic(&folder, b"a file where the folder goes", None).unwrap();
+			}
+			let mut cx = headless::context();
+			cx.allow_parking();
+			let (_window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::new(app.clone(), window, cx)));
+			cx.update(|cx| frame.update(cx, |frame, cx| frame.open_godspeed_folder(cx)));
+			if blocked {
+				until(&mut cx, "the notice", |cx| frame.read(cx).notice_words().iter().any(|words| words == "Couldn't open the godspeed folder."));
+			} else {
+				let shown = folder.to_string_lossy();
+				until(&mut cx, "the folder to open", |_| crate::os::open::started().iter().any(|line| line.contains(&*shown)));
+				assert!(folder.is_dir());
+			}
+		}
+	}
+
+	fn page(id: &SharedString) -> Place {
+		Place::Space { id: id.clone(), page: SpacePage::Progress }
+	}
+
+	/// The window on the page of a new space, `filling`, beside a named space and `left`, another
+	/// new one.
+	struct OnNewSpace {
+		frame: Entity<Frame>,
+		cx: HeadlessAppContext,
+		app: Arc<gs_services::App>,
+		named: SharedString,
+		filling: SharedString,
+		left: SharedString,
+		_scratch: Scratch,
+	}
+
+	fn open_on_new_space() -> OnNewSpace {
+		let (scratch, app) = scratch_app();
+		let id_of = |space: gs_json::Json| SharedString::from(space["id"].str_or_empty().to_owned());
+		let named = id_of(app.stores.spaces.create_space(&json!({ "name": "Wave Optics" })).unwrap());
+		let (filling, left) = (id_of(add_new_space(&app).unwrap()), id_of(add_new_space(&app).unwrap()));
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (_window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| {
+			cx.new(|cx| {
+				let mut frame = Frame::new(app.clone(), window, cx);
+				frame.open_at(page(&filling), cx);
+				frame
+			})
+		});
+		until(&mut cx, "the spaces", |cx| frame.read(cx).feed.read(cx).data().spaces.ready().is_some());
+		OnNewSpace { frame, cx, app, named, filling, left, _scratch: scratch }
+	}
+
+	fn notes_file() -> PathBuf {
+		let dir = std::env::temp_dir().join(format!("gs-pick-{}", gs_base::ids::uuid()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let notes = dir.join("notes.md");
+		gs_base::fsx::write_atomic(&notes, b"# Waves\n", None).unwrap();
+		notes
+	}
+
+	/// A new space the learner leaves while its picker is open waits for the answer, and takes the
+	/// files even when another picker was opened since.
+	#[test]
+	fn a_new_space_left_early_waits_for_its_open_picker() {
+		let notes = notes_file();
+		let answers: [Answer; 3] = [Ok(Some(vec![notes.clone()])), Ok(None), Err(std::io::Error::other("no file chooser").into())];
+		for answer in answers {
+			let (picked, failed) = (matches!(answer, Ok(Some(_))), answer.is_err());
+			let OnNewSpace { _scratch, app, mut cx, frame, named, filling, left } = open_on_new_space();
+			let there = |id: &str| app.stores.spaces.get_space(id).is_some();
+			cx.update(|cx| {
+				frame.update(cx, |frame, cx| {
+					frame.add_files_to_space(filling.clone(), cx);
+					frame.go(page(&named), cx);
+					frame.add_files_to_space(named.clone(), cx);
+				});
+			});
+			until(&mut cx, "the other new space to go", |_| !there(&left));
+			// One removal runs at a time: once this one has, the window's is over.
+			drop_untouched_spaces(&app, &[filling.to_string()]).unwrap();
+			assert!(there(&filling), "the space went while its picker was open");
+
+			cx.update(|cx| answer_picker("Add files", answer, cx));
+			cx.run_until_parked();
+			let said = cx.update(|cx| frame.read(cx).notice_words());
+			assert_eq!(said.iter().any(|words| words == "Couldn't open the file picker."), failed, "{said:?}");
+			if picked {
+				until(&mut cx, "the file's work to end", |cx| !frame.read(cx).filling.contains(&filling));
+				assert_eq!(app.stores.spaces.get_space(&filling).unwrap()["files"].items().len(), 1, "the file was lost");
+			} else {
+				until(&mut cx, "the space nothing came into to go", |_| !there(&filling));
+			}
+		}
+		let _ = std::fs::remove_dir_all(notes.parent().unwrap());
+	}
+
+	#[test]
+	fn files_picked_after_the_sync_dialog_closed_still_go_into_the_space() {
+		let notes = notes_file();
+		let OnNewSpace { _scratch, app, mut cx, frame, named, .. } = open_on_new_space();
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.sync_copy_paths(&named, vec![notes.clone()], cx)));
+		until(&mut cx, "the file's work to end", |cx| frame.read(cx).filling.is_empty());
+		assert_eq!(app.stores.spaces.get_space(&named).unwrap()["files"].items().len(), 1, "the file was lost");
+		let _ = std::fs::remove_dir_all(notes.parent().unwrap());
+	}
 
 	/// A new space the learner leaves while a file is on its way into it stays with the file, and
 	/// goes when the file was refused.
 	#[test]
 	fn a_new_space_left_early_waits_for_its_file() {
 		for refused in [false, true] {
-			let (_scratch, app) = scratch_app();
-			let id_of = |space: gs_json::Json| SharedString::from(space["id"].str_or_empty().to_owned());
-			let named = id_of(app.stores.spaces.create_space(&json!({ "name": "Wave Optics" })).unwrap());
-			let (filling, left) = (id_of(add_new_space(&app).unwrap()), id_of(add_new_space(&app).unwrap()));
+			let OnNewSpace { _scratch, app, mut cx, frame, named, filling, left } = open_on_new_space();
 			let there = |id: &str| app.stores.spaces.get_space(id).is_some();
-			let page = |id: &SharedString| Place::Space { id: id.clone(), page: SpacePage::Progress };
-			let mut cx = headless::context();
-			cx.allow_parking();
-			let (_window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| {
-				cx.new(|cx| {
-					let mut frame = Frame::new(app.clone(), window, cx);
-					frame.open_at(page(&filling), cx);
-					frame
-				})
-			});
-			until(&mut cx, "the spaces", |cx| frame.read(cx).feed.read(cx).data().spaces.ready().is_some());
 
 			let (arrive, arrived) = channel::<()>();
 			let work = move |app: &Arc<gs_services::App>, space: &str| {
@@ -356,7 +500,7 @@ mod tests {
 			if refused {
 				until(&mut cx, "the space nothing came into to go", |_| !there(&filling));
 			} else {
-				until(&mut cx, "the file's work to end", |cx| frame.read(cx).one_window.filling.is_empty());
+				until(&mut cx, "the file's work to end", |cx| frame.read(cx).filling.is_empty());
 				assert_eq!(drop_untouched_spaces(&app, &[]).unwrap(), Vec::<String>::new());
 				assert_eq!(app.stores.spaces.get_space(&filling).unwrap()["files"].items().len(), 1, "the file was lost");
 			}

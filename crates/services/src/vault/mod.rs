@@ -32,6 +32,7 @@ pub use notes_list::space_vault_notes;
 pub use pass::{lesson_left, lesson_vault_notes, queue_lesson, send_waiting, take_block};
 pub(crate) use pass::chat_left;
 pub(crate) use pass::{PassState, catch_up};
+pub(crate) use record::may_be_learners;
 pub(crate) use search::search_vault;
 pub use setup::{VaultFolder, VaultHealth, VaultStatus, VaultWaiting, change_vault, retry_vault, vault_status};
 pub(crate) use setup::notes_in_obsidian;
@@ -204,7 +205,7 @@ mod tests {
 		assert_eq!(with_reader(&fx.app, |r| r.search("pigeonhole", 5).len()), Ok(1));
 		let home = &fx.app.paths.home;
 		std::fs::create_dir_all(home.join("Library")).unwrap();
-		std::fs::write(home.join("Library/Cache.md"), "pigeonhole principle").unwrap();
+		gs_base::fsx::write_atomic(&home.join("Library/Cache.md"), b"pigeonhole principle", None).unwrap();
 		setup::change_vault(&fx.app, &gs_json::json!({ "path": home.to_string_lossy() })).unwrap();
 		assert_eq!(with_reader(&fx.app, |r| r.search("pigeonhole", 5).len()), Ok(0));
 	}

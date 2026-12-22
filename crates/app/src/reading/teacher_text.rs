@@ -112,11 +112,11 @@ impl Reveal {
 	}
 }
 
-/// A source mark was clicked: its source as it reads in a line.
-pub(crate) struct SourceOpened(pub(crate) String);
+/// A source mark was clicked.
+pub(crate) struct SourceOpened(pub(crate) Source);
 
-/// A source citation chip was hovered or unhovered: its source label, or `None` when pointer left.
-pub(crate) struct SourceHovered(pub(crate) Option<String>);
+/// A source citation chip was hovered or unhovered: its source, or `None` when the pointer left.
+pub(crate) struct SourceHovered(pub(crate) Option<Source>);
 
 /// The text grew while Find looked for a word, and its places were found again.
 pub(crate) struct FoundAgain;
@@ -145,8 +145,8 @@ pub(crate) struct TeacherText {
 	marks: UnboundedSender<usize>,
 	/// Where a hovered source mark sends `Some(number)` on enter or `None` on leave.
 	hover_marks: UnboundedSender<Option<usize>>,
-	/// Last emitted hovered source label, to suppress duplicate hover events.
-	hovered_source: Option<String>,
+	/// Last emitted hovered source, to suppress duplicate hover events.
+	hovered_source: Option<Source>,
 	/// What Find looks for, empty while it is closed; the places it shows in the rendered text,
 	/// found in the text this long; and the one marked strongly.
 	word: String,
@@ -250,12 +250,12 @@ impl TeacherText {
 	fn open(&mut self, number: usize, cx: &mut Context<Self>) {
 		// The teacher's text can hold a tag written by hand, with any number in it.
 		if let Some(source) = number.checked_sub(1).and_then(|at| self.sources.get(at)) {
-			cx.emit(SourceOpened(source.label()));
+			cx.emit(SourceOpened(source.clone()));
 		}
 	}
 
 	fn hover(&mut self, number: Option<usize>, cx: &mut Context<Self>) {
-		let next = number.and_then(|n| n.checked_sub(1)).and_then(|at| self.sources.get(at)).map(Source::label);
+		let next = number.and_then(|n| n.checked_sub(1)).and_then(|at| self.sources.get(at)).cloned();
 		if self.hovered_source != next {
 			self.hovered_source = next.clone();
 			cx.emit(SourceHovered(next));

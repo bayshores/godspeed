@@ -80,7 +80,7 @@ pub fn learner_asks(input: &TurnInput) -> bool {
 }
 
 /// A help key's cause by the line it sent; any other line is a message.
-fn help_or_message(line: &str) -> TurnCause {
+pub fn help_or_message(line: &str) -> TurnCause {
 	match line {
 		HINT_LINE => TurnCause::Hint,
 		SIMPLER_LINE => TurnCause::Simpler,

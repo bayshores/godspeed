@@ -95,7 +95,7 @@ impl Frame {
 		let space = space.filter(|id| self.space_is_open(id, cx)).or_else(|| self.start_space(cx));
 		let place = space.map_or(Place::NewSpace, |id| self.feed.read(cx).data().space_landing(&id, removed));
 		self.go(place, cx);
-		self.forget_removed(|id| Some(id) == removed);
+		self.forget_removed(|id| Some(id) == removed, cx);
 	}
 
 	/// Takes a window that just opened to the start place once the launch settings, the spaces, and

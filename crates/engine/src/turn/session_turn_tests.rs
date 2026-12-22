@@ -797,3 +797,41 @@ async fn duplicate_tool_call_ids_in_one_turn_share_the_same_uniquified_id_across
 	result_ids.sort();
 	assert_eq!(result_ids, expected);
 }
+
+#[test]
+fn a_call_is_saved_with_the_arguments_its_tool_reads() {
+	// A schema that takes a string turns the number a teacher sends into text.
+	let schema = json!({ "type": "object", "properties": { "number": { "type": "string" }, "keep": { "type": "string" } }, "required": ["number"] });
+	let tool: Arc<dyn Tool> = Arc::new(Logged { name: "look", schema, log: Arc::new(Mutex::new(Vec::new())), go: Arc::new(Semaphore::new(0)) });
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+		host: ToolHost::new(vec![tool], HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		used_tool_call_ids: Vec::new(),
+		refuse_asks: None,
+		allow_asks: None,
+		approve: None,
+	});
+	let started = Arc::new(Mutex::new(Vec::new()));
+	let seen = started.clone();
+	turn.subscribe(Arc::new(move |event| {
+		if let AgentEvent::ToolExecutionStart { args, .. } = event {
+			seen.lock().push(args.clone());
+		}
+	}));
+	let call = |id: &str, args: Json| ToolCall { id: id.to_owned(), name: "look".to_owned(), args };
+	let sent = [call("c1", json!({ "number": 1 })), call("c2", json!({ "number": 2, "keep": 3 })), call("c3", json!({ "other": 1 }))];
+	let mut calls = CallQueue::new();
+	// The first is announced with its step before it runs, as Claude sends it; the others are not.
+	turn.take(SessionEvent::Calls(vec![sent[0].clone()]), &mut calls);
+	for call in sent {
+		let (reply, _answer) = oneshot::channel();
+		turn.take(SessionEvent::ToolCall { call, reply }, &mut calls);
+	}
+	turn.build(|b, emit| b.finish(&End::Completed, emit));
+	let expected = [json!({ "number": "1" }), json!({ "number": "2", "keep": 3 }), json!({ "other": 1 })];
+	let saved: Vec<Json> = turn.messages().iter().flat_map(|m| m["content"].items().iter().map(|block| block["arguments"].clone())).collect();
+	assert_eq!(saved, expected, "read as the tool reads them, `keep` as sent, and refused arguments as sent");
+	assert_eq!(*started.lock(), expected);
+}

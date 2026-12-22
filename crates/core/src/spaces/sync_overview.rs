@@ -66,6 +66,8 @@ pub struct SpaceSyncStatus {
 	pub linked_folder: Option<String>,
 	pub folder_problem: Option<String>,
 	pub items: Vec<SyncFileItem>,
+	/// Files godspeed is still reading. They need nothing from the learner.
+	pub reading: usize,
 	pub manual_reminder: Option<ManualReminder>,
 	pub muted: bool,
 	pub snoozed: bool,
@@ -104,6 +106,7 @@ pub fn space_sync_status(space: &Json, folder_problem: Option<String>, now_ms: i
 	let snoozed = space["fileCheckSnoozedUntil"].as_str().and_then(parse_date).is_some_and(|until| until > now_ms);
 
 	let mut items = Vec::new();
+	let mut reading = 0;
 	for file in files {
 		let Some(status) = FileStatus::of(file) else { continue };
 		let id = file["id"].str_or_empty();
@@ -134,6 +137,8 @@ pub fn space_sync_status(space: &Json, folder_problem: Option<String>, now_ms: i
 					size_label: file_size_label(pages, tokens),
 				});
 			}
+			// One that carries an error is parked until the Graph is on again, and nothing reads it.
+			_ if status.is_waiting() && file["error"].str_or_empty().is_empty() => reading += 1,
 			_ => {}
 		}
 	}
@@ -152,6 +157,7 @@ pub fn space_sync_status(space: &Json, folder_problem: Option<String>, now_ms: i
 		linked_folder,
 		folder_problem: if mode == SpaceSyncMode::LinkedFolder { folder_problem } else { None },
 		items,
+		reading,
 		manual_reminder,
 		muted,
 		snoozed,
@@ -221,6 +227,22 @@ mod tests {
 		assert!(status.has_error());
 		assert_eq!(status.attention_count(), 2);
 		assert!(status.manual_reminder.is_none());
+	}
+
+	#[test]
+	fn files_still_being_read_are_counted_and_need_no_attention() {
+		let space = json!({
+			"id": "s1",
+			"name": "CSE 29",
+			"files": [
+				{ "id": "f1", "name": "lecture-9.mp4", "kind": "study", "status": "pending", "addedAt": "2026-12-03T00:00:00Z" },
+				{ "id": "f2", "name": "notes.pdf", "kind": "study", "status": "extracting", "addedAt": "2026-12-03T00:00:00Z" },
+				{ "id": "f3", "name": "parked.pdf", "kind": "study", "status": "pending", "error": "The knowledge graph is turned off", "addedAt": "2026-12-03T00:00:00Z" },
+				{ "id": "f4", "name": "ok.pdf", "kind": "study", "status": "ready", "addedAt": "2026-12-03T00:00:00Z" }
+			]
+		});
+		let status = space_sync_status(&space, None, NOW);
+		assert_eq!((status.reading, status.attention_count()), (2, 0));
 	}
 
 	#[test]

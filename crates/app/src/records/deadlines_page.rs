@@ -110,6 +110,8 @@ pub(crate) struct DeadlineDetailData {
 	pub(crate) today: String,
 	pub(crate) topic_tallies: HashMap<SharedString, TopicTallyRecord>,
 	pub(crate) coverage: HashMap<SharedString, FileCoverage>,
+	/// How many facts the whole space has, grouped into topics or not.
+	pub(crate) space_facts: usize,
 	pub(crate) lessons: Vec<LessonRow>,
 	pub(crate) about: Option<DeadlineAboutData>,
 	pub(crate) request: DeadlineRequestView,
@@ -259,6 +261,7 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 	});
 	let topic_tallies = payload.as_ref().map(parse_topic_tallies).unwrap_or_default();
 	let (coverage, _) = payload.as_ref().map(parse_progress_files).unwrap_or_default();
+	let space_facts = payload.as_ref().map_or(0, |p| p["facts"].items().len());
 	let lessons = space_progress.lessons.into_iter().filter(|l| l.deadline_id.as_deref() == Some(deadline_id)).collect();
 
 	let request = parse_request_view(&deadline_request_view(app, &space_id, deadline_id));
@@ -280,6 +283,7 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 		today,
 		topic_tallies,
 		coverage,
+		space_facts,
 		lessons,
 		about,
 		request,

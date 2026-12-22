@@ -574,16 +574,21 @@ impl SessionTurn {
 				self.build(|b, emit| b.own_tool_end(&id, output, is_error, emit));
 			}
 			// The step's calls go in first, so they share one message.
-			SessionEvent::Calls(calls) => self.build(|b, emit| {
-				for call in &calls {
-					b.announce_call(&call.id, &call.name, &call.args, emit);
-				}
-			}),
+			SessionEvent::Calls(calls) => {
+				// Settled before the build, since a tool may read the lesson to prepare its arguments.
+				let settled: Vec<Json> = calls.iter().map(|call| self.host.settled_arguments(&call.name, &call.args)).collect();
+				self.build(|b, emit| {
+					for (call, args) in calls.iter().zip(&settled) {
+						b.announce_call(&call.id, &call.name, args, emit);
+					}
+				});
+			}
 			SessionEvent::ToolCall { call, reply } => {
+				let args = self.host.settled_arguments(&call.name, &call.args);
 				let block = self.build(|b, emit| {
-					let block = b.tool_call(&call.id, &call.name, &call.args, emit);
+					let block = b.tool_call(&call.id, &call.name, &args, emit);
 					emit(AgentEvent::TextEnd);
-					emit(AgentEvent::ToolExecutionStart { tool_call_id: block["id"].str_or_empty().to_owned(), tool_name: call.name.clone(), args: call.args.clone() });
+					emit(AgentEvent::ToolExecutionStart { tool_call_id: block["id"].str_or_empty().to_owned(), tool_name: call.name.clone(), args });
 					block
 				});
 				let alone = self.host.runs_alone(&call.name);

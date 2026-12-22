@@ -5,7 +5,7 @@
 use gpui_kit::{App, Context, SharedString};
 use gs_core::messages::attachments::ChatAttachment;
 use gs_core::messages::input_events::{About, ChatInput};
-use gs_core::session::turn_cause::{HINT_LINE, SIMPLER_LINE, TurnCause};
+use gs_core::session::turn_cause::{TurnCause, help_or_message};
 
 use super::lesson::{LessonPage, Waits};
 use super::lesson_next::NextKey;
@@ -238,13 +238,7 @@ impl LessonPage {
 		if self.busy() || self.sending {
 			return;
 		}
-		let cause = if words.as_ref() == HINT_LINE {
-			TurnCause::Hint
-		} else if words.as_ref() == SIMPLER_LINE {
-			TurnCause::Simpler
-		} else {
-			TurnCause::Message
-		};
+		let cause = help_or_message(&words);
 		self.send_learner_text(words, cause, cx);
 	}
 
@@ -326,12 +320,13 @@ impl LessonPage {
 	}
 }
 
-/// Routes a learner message according to what currently waits in Your turn. Always sends
-/// `ChatInput::Text`:
+/// Routes a learner message according to what currently waits in Your turn. A help line ("Give me a
+/// hint", "Explain it simpler") asks about the question on screen, so it never passes that question.
 /// - open next-topic opener -> `About::Opener(topic_done_call_id)`
-/// - open From earlier review while a study plan runs -> `About::Review { of, picked }`
+/// - open From earlier review while a study plan runs, or under a help line -> `About::Review { of, picked }`
+/// - a help line under any other open question -> `ChatInput::Side`
 /// - anything else (including an ignorable check, a waiting plan question that the server turns
-///   into a side question, or an idle plain-chat review) -> `about: None`
+///   into a side question, or an idle plain-chat review) -> `ChatInput::Text` with `about: None`
 pub(super) fn learner_message_input(waits: &Waits, plan_running: bool, text: String, attachments: Option<Vec<ChatAttachment>>) -> ChatInput {
 	if let Waits::Asking(asking) = waits
 		&& asking.sent.is_none()
@@ -339,12 +334,16 @@ pub(super) fn learner_message_input(waits: &Waits, plan_running: bool, text: Str
 		if let Some(opener_id) = &asking.question.opener_call_id {
 			return ChatInput::Text { text, attachments, about: Some(About::Opener(opener_id.to_string())) };
 		}
-		if plan_running
+		let help = help_or_message(&text) != TurnCause::Message;
+		if (plan_running || help)
 			&& let Some(of) = asking.question.review_of()
 		{
 			let choices = asking.question.choices();
 			let picked = asking.picked_all.iter().filter_map(|&at| choices.get(at).map(|c| c.label.to_string())).collect();
 			return ChatInput::Text { text, attachments, about: Some(About::Review { of: of.clone(), picked }) };
+		}
+		if help {
+			return ChatInput::Side { text, attachments };
 		}
 	}
 	ChatInput::Text { text, attachments, about: None }
@@ -352,6 +351,7 @@ pub(super) fn learner_message_input(waits: &Waits, plan_running: bool, text: Str
 
 #[cfg(test)]
 mod tests {
+	use gs_core::session::turn_cause::{HINT_LINE, SIMPLER_LINE};
 	use gs_json::json;
 
 	use super::*;
@@ -459,5 +459,29 @@ mod tests {
 			ChatInput::Text { text: "Look at this".to_owned(), attachments: Some(file), about: None },
 			"attachments stay on ChatInput::Text"
 		);
+	}
+
+	#[test]
+	fn a_help_line_asks_about_the_question_on_screen_and_never_passes_it() {
+		let quiz_args = json!({
+			"question": "What is P(D|+)?",
+			"options": [{ "label": "About 9%", "value": "9" }, { "label": "About 50%", "value": "50" }],
+			"correctAnswer": "9"
+		});
+		let waits = |question| Waits::Asking(Box::new(Asking::new(question)));
+		let quiz = waits(build_pending_question("q1", None, "quiz", &quiz_args));
+		let opener = waits(build_pending_question("td_1", Some("td_1"), "quiz", &quiz_args));
+		let of = json!({ "chatId": "c1", "toolCallId": "q1" });
+		let review = waits(review_pending_question(&json!({ "of": of.clone(), "topic": "Bayes", "quiz": quiz_args })).unwrap());
+		for line in [HINT_LINE, SIMPLER_LINE] {
+			for plan_running in [false, true] {
+				let sent = |waits: &Waits| learner_message_input(waits, plan_running, line.to_owned(), None);
+				let about = |about| ChatInput::Text { text: line.to_owned(), attachments: None, about };
+				assert_eq!(sent(&quiz), ChatInput::Side { text: line.to_owned(), attachments: None });
+				assert_eq!(sent(&opener), about(Some(About::Opener("td_1".to_owned()))));
+				assert_eq!(sent(&review), about(Some(About::Review { of: of.clone(), picked: Vec::new() })));
+				assert_eq!(sent(&Waits::Nothing(None)), about(None), "no question waits, as under an open problem");
+			}
+		}
 	}
 }

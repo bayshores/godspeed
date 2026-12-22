@@ -7,6 +7,7 @@ use std::sync::Arc;
 use gs_base::hash::sha256_text;
 use gs_base::{clock, time};
 use gs_core::contracts::chat::ChatKind;
+use gs_core::graph::chains::saved_targets_to_ids;
 use gs_core::spaces::problem_list::with_problem_lists;
 use gs_core::spaces::today_note::local_day;
 use gs_core::mocks::mock::{MockState, mock_answers, mock_state};
@@ -18,6 +19,7 @@ use gs_core::study::review::review_items;
 use gs_core::study::study::fact_space_order;
 use gs_core::study::topic_end::topic_stop_times;
 use gs_json::{Json, Obj, json};
+use gs_store::graph::Ledger;
 use parking_lot::Mutex;
 
 use super::graph::graph_of;
@@ -54,7 +56,15 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 	if let Some(hit) = app.graph.readouts.0.lock().get(chat_id).filter(|hit| hit.version == version) {
 		return Some(hit.clone());
 	}
-	let record = app.stores.chats.get_chat(chat_id)?;
+	let mut record = app.stores.chats.get_chat(chat_id)?;
+	match app.stores.graphs.read(record["spaceId"].as_str(), Ledger::Nodes) {
+		Ok(nodes) => {
+			if let Some(messages) = record.get_mut("messages").and_then(Json::as_arr_mut) {
+				saved_targets_to_ids(messages, &nodes);
+			}
+		}
+		Err(why) => eprintln!("[progress] the problems of {chat_id} count by the names they were saved with: {why}"),
+	}
 	let messages = record["messages"].items();
 	let has_plan = !record["tree"]["nodes"].items().is_empty() && ChatKind::of(&record) != ChatKind::Practice;
 	let (outcomes, skipped) = practice_outcomes_with_skipped(messages);
@@ -196,6 +206,8 @@ struct TopicLookup {
 	topic_of: HashMap<String, String>,
 	/// The grouped topics' ids.
 	known: HashSet<String>,
+	/// The Graph topic of each path topic's name, by path topic id.
+	graph_topics: HashMap<String, String>,
 }
 
 impl TopicLookup {
@@ -205,19 +217,21 @@ impl TopicLookup {
 		fact_ids.iter().filter_map(|id| self.topic_of.get(id)).filter(|t| !t.is_empty() && seen.insert(t.as_str())).cloned().collect()
 	}
 
-	/// The grouped topics an answer counts for: its facts' topics, else its plan node when that
-	/// is a topic (as the progress derivation counts it).
+	/// The grouped topics an answer counts for: its facts' topics, else the topic of its plan node
+	/// (as the progress derivation counts it).
 	pub fn of_answer(&self, answer: &Json) -> Vec<String> {
 		let hit: Vec<String> = self.of_facts(&facts_for_answer(answer, &self.index)).into_iter().filter(|t| self.known.contains(t)).collect();
 		self.or_node(hit, answer)
 	}
 
-	/// `topics`, or the plan node of `of` when that is a topic and `topics` is empty.
+	/// `topics`, or when it is empty the plan node of `of`: the node itself when that is a topic, or
+	/// the Graph topic of the path topic it is.
 	fn or_node(&self, topics: Vec<String>, of: &Json) -> Vec<String> {
-		match of["nodeId"].as_str().filter(|n| self.known.contains(*n)) {
-			Some(node) if topics.is_empty() => vec![node.to_owned()],
-			_ => topics,
+		if !topics.is_empty() {
+			return topics;
 		}
+		let topic = of["nodeId"].as_str().map(|node| self.graph_topics.get(node).map_or(node, String::as_str));
+		topic.filter(|id| self.known.contains(*id)).map(str::to_owned).into_iter().collect()
 	}
 }
 
@@ -227,6 +241,7 @@ fn topic_lookup(app: &App, space_id: &str, progress: &Json) -> Result<TopicLooku
 		index: facts_by_message(&graph_of(app, Some(space_id))?.nodes),
 		topic_of: progress["facts"].items().iter().filter_map(|f| Some((f["id"].as_str()?.to_owned(), f["topicId"].as_str()?.to_owned()))).collect(),
 		known: progress["topics"].items().iter().filter(|t| !t["ungrouped"].truthy()).filter_map(|t| t["id"].as_str().map(str::to_owned)).collect(),
+		graph_topics: graph_topics_of(&progress["path"]).into_iter().map(|(path, graph)| (path.to_owned(), graph.to_owned())).collect(),
 	})
 }
 
@@ -255,25 +270,50 @@ pub(crate) fn space_mistakes(app: &App, space_id: &str, progress: &Json) -> Resu
 	Ok(out)
 }
 
-/// The grouped topics a lesson's answers since `since` (an ISO time) count for, each with how
-/// many answers, the most answered first.
-pub(crate) fn lesson_answered_topics(app: &App, chat_id: &str, since: Option<&str>) -> Result<Vec<(String, usize)>, String> {
-	let Some(space_id) = app.stores.chats.get_chat(chat_id).and_then(|c| c["spaceId"].as_str().map(str::to_owned)) else { return Ok(Vec::new()) };
-	let Some(readout) = lesson_readout(app, chat_id) else { return Ok(Vec::new()) };
-	let Some(progress) = progress_for(app, space_id.as_str(), None)? else { return Ok(Vec::new()) };
+/// What a lesson's answers count for.
+#[derive(Default)]
+pub(crate) struct AnsweredTopics {
+	/// The grouped topics, each with how many answers, the most answered first.
+	pub counts: Vec<(String, usize)>,
+	/// The keys of the answers that have no grouped topic yet.
+	pub no_topic: Vec<String>,
+}
+
+/// One answer of a lesson. A question asked again later keeps its call id, so the time is part of
+/// the key.
+fn answer_key(answer: &Json) -> String {
+	format!("{} {}", answer["toolCallId"].str_or_empty(), answer["answeredAt"].str_or_empty())
+}
+
+/// What the lesson's answers since `since` (an ISO time) count for, together with the older ones
+/// whose keys `left` lists.
+pub(crate) fn lesson_answered_topics(app: &App, chat_id: &str, since: Option<&str>, left: &Json) -> Result<AnsweredTopics, String> {
+	let mut out = AnsweredTopics::default();
+	let Some(space_id) = app.stores.chats.get_chat(chat_id).and_then(|c| c["spaceId"].as_str().map(str::to_owned)) else { return Ok(out) };
+	let Some(readout) = lesson_readout(app, chat_id) else { return Ok(out) };
+	let Some(progress) = progress_for(app, space_id.as_str(), None)? else { return Ok(out) };
 	let lookup = topic_lookup(app, &space_id, &progress)?;
 	let since = since.and_then(time::parse_date);
-	let mut counts: Vec<(String, usize)> = Vec::new();
-	for answer in readout.answers.iter().filter(|a| since.is_none_or(|s| a["answeredAt"].as_str().and_then(time::parse_date).is_some_and(|at| at > s))) {
-		for topic in lookup.of_answer(answer) {
-			match counts.iter_mut().find(|(id, _)| *id == topic) {
+	let left: HashSet<&str> = left.items().iter().filter_map(Json::as_str).collect();
+	for answer in &readout.answers {
+		let key = answer_key(answer);
+		let is_new = since.is_none_or(|s| answer["answeredAt"].as_str().and_then(time::parse_date).is_some_and(|at| at > s));
+		if !is_new && !left.contains(key.as_str()) {
+			continue;
+		}
+		let topics = lookup.of_answer(answer);
+		if topics.is_empty() {
+			out.no_topic.push(key);
+		}
+		for topic in topics {
+			match out.counts.iter_mut().find(|(id, _)| *id == topic) {
 				Some((_, n)) => *n += 1,
-				None => counts.push((topic, 1)),
+				None => out.counts.push((topic, 1)),
 			}
 		}
 	}
-	counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-	Ok(counts)
+	out.counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+	Ok(out)
 }
 
 /// The space's files with the source id their facts are born under, and the problems listed for
@@ -616,6 +656,20 @@ pub(super) mod tests {
 		app.stores.chats.save_messages(&chat_id, &hinted("1", "rec", "n_rec")).unwrap();
 		let r = row(&app);
 		assert_eq!((r["answered"].clone(), r.get("unfinished")), (json!(1), None), "a problem solved with hints counts as answered");
+	}
+
+	#[test]
+	fn a_problem_saved_with_a_facts_name_counts_for_that_fact() {
+		let root = scratch_dir("progress-target-names");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		let fact = json!({ "id": "n_rec", "name": "Recurrence relations", "statement": "They unroll.", "aliases": [], "createdAt": "t", "provenance": [] });
+		app.stores.graphs.append(Some(&space_id), Ledger::Nodes, &fact).unwrap();
+		let chat_id = app.stores.chats.create_chat("Recurrences", Some("practice"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.chats.save_messages(&chat_id, &hinted("1", "rec", "recurrence relations")).unwrap();
+		let read = space_reviews(&app, space_id.as_str());
+		assert_eq!(read.outcomes[0]["targets"], json!(["n_rec"]));
+		assert_eq!(read.answers[0]["factIds"], json!(["n_rec"]));
 	}
 
 	#[test]

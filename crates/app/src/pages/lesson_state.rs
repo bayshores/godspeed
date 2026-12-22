@@ -218,9 +218,8 @@ impl AnsweredBlock {
 /// warm-paper File viewer hover tether (`110 ms`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HoveredCitation {
-	pub(crate) file_id: Option<SharedString>,
-	pub(crate) label: SharedString,
-	pub(crate) page: Option<usize>,
+	pub(crate) file_id: SharedString,
+	pub(crate) page: usize,
 }
 
 /// Emitted when a file/slide citation chip is clicked on a wide (`>= 960 pt`) chat so `Frame`

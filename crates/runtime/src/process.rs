@@ -94,7 +94,8 @@ async fn login_path(vars: &[(OsString, OsString)], os: &str) -> Result<String, S
 	marked_path(&stdout).map(str::to_owned).ok_or_else(|| "it printed no PATH".to_owned())
 }
 
-fn env_value(vars: &[(OsString, OsString)], name: &str) -> Option<String> {
+/// A variable's value, whatever the letter case of its name: Windows writes `Path`.
+pub fn env_value(vars: &[(OsString, OsString)], name: &str) -> Option<String> {
 	vars.iter()
 		.find(|(key, _)| key.to_str().is_some_and(|key| key.eq_ignore_ascii_case(name)))
 		.map(|(_, value)| value.to_string_lossy().into_owned())
@@ -113,8 +114,8 @@ fn extra_bin_dirs(vars: &[(OsString, OsString)]) -> Vec<String> {
 }
 
 /// Folders searched after `PATH` on Windows: `%USERPROFILE%\.local\bin` (where Claude Code's
-/// native PowerShell installer puts `claude.exe`) and `%LOCALAPPDATA%\agy\bin` (where Antigravity's
-/// installer puts `agy.exe`).
+/// native PowerShell installer puts `claude.exe`), `%LOCALAPPDATA%\agy\bin` (where Antigravity's
+/// installer puts `agy.exe`), and the folders of Node.js's installer and of npm's own installs.
 fn win_extra_bin_dirs(vars: &[(OsString, OsString)]) -> Vec<String> {
 	let mut dirs = Vec::new();
 	if let Some(profile) = env_value(vars, "USERPROFILE").filter(|profile| !profile.is_empty()) {
@@ -123,15 +124,22 @@ fn win_extra_bin_dirs(vars: &[(OsString, OsString)]) -> Vec<String> {
 	if let Some(local) = env_value(vars, "LOCALAPPDATA").filter(|local| !local.is_empty()) {
 		dirs.push(format!("{}\\agy\\bin", local.trim_end_matches(['\\', '/'])));
 	}
+	for (name, folder) in [("ProgramFiles", "nodejs"), ("APPDATA", "npm")] {
+		if let Some(base) = env_value(vars, name).filter(|base| !base.is_empty()) {
+			dirs.push(format!("{}\\{folder}", base.trim_end_matches(['\\', '/'])));
+		}
+	}
 	dirs
 }
 
-/// Appends Unix fallback folders missing from `PATH`, so child processes also find tools in
-/// `~/.local/bin` or Homebrew when the login-shell probe fails.
-fn with_fallback_path(vars: &mut Vec<(OsString, OsString)>) {
+/// Appends the fallback folders missing from `PATH`, so child processes also find tools in
+/// `~/.local/bin` or Homebrew when the login-shell probe fails, and on Windows, where a running
+/// app keeps the `PATH` it started with, Node.js and npm installed since.
+fn with_fallback_path(vars: &mut Vec<(OsString, OsString)>, os: &str) {
+	let (separator, extras) = if os == "windows" { (";", win_extra_bin_dirs(vars)) } else { (":", extra_bin_dirs(vars)) };
 	let current = env_value(vars, "PATH").unwrap_or_default();
-	let mut parts: Vec<String> = current.split(':').filter(|dir| !dir.is_empty()).map(str::to_owned).collect();
-	for dir in extra_bin_dirs(vars) {
+	let mut parts: Vec<String> = current.split(separator).filter(|dir| !dir.is_empty()).map(str::to_owned).collect();
+	for dir in extras {
 		if !parts.iter().any(|existing| existing == &dir) {
 			parts.push(dir);
 		}
@@ -139,7 +147,7 @@ fn with_fallback_path(vars: &mut Vec<(OsString, OsString)>) {
 	if parts.is_empty() {
 		return;
 	}
-	let joined = parts.join(":");
+	let joined = parts.join(separator);
 	vars.retain(|(key, _)| !key.to_str().is_some_and(|key| key.eq_ignore_ascii_case("PATH")));
 	vars.push(("PATH".into(), joined.into()));
 }
@@ -189,16 +197,27 @@ impl EnvCache {
 }
 
 /// The environment every agent program starts with. The login shell is asked on first use; a
-/// successful read is kept for the run, while a failed one falls back and tries again later.
+/// successful read is kept until `refresh`, while a failed one falls back and tries again later.
 #[derive(Default)]
 pub struct AgentEnv {
 	cache: Mutex<EnvCache>,
+	/// The variables a test starts from instead of the app's own.
+	#[cfg(test)]
+	base: Option<Vec<(OsString, OsString)>>,
 }
 
 impl AgentEnv {
 	pub async fn vars(&self) -> Vars {
 		let os = std::env::consts::OS;
-		self.resolve_with(os, clock::now_ms, || agent_vars(std::env::vars_os(), os), |vars, os| async move { login_path(&vars, &os).await }).await
+		self.resolve_with(os, clock::now_ms, || self.base(os), |vars, os| async move { login_path(&vars, &os).await }).await
+	}
+
+	fn base(&self, os: &str) -> Vec<(OsString, OsString)> {
+		#[cfg(test)]
+		if let Some(base) = &self.base {
+			return base.clone();
+		}
+		agent_vars(std::env::vars_os(), os)
 	}
 
 	async fn resolve_with<F, Fut>(&self, os: &str, now: impl Fn() -> i64, base: impl FnOnce() -> Vec<(OsString, OsString)>, probe: F) -> Vars
@@ -217,6 +236,7 @@ impl AgentEnv {
 		let mut vars = base();
 		// Windows apps get the account's PATH, and there is no login shell to ask.
 		if os == "windows" {
+			with_fallback_path(&mut vars, os);
 			let ready: Vars = Arc::from(vars);
 			*cache = EnvCache::Ready { vars: ready.clone(), terminal_path: None };
 			return ready;
@@ -225,14 +245,14 @@ impl AgentEnv {
 			Ok(path) => {
 				vars.retain(|(key, _)| !key.to_str().is_some_and(|key| key.eq_ignore_ascii_case("PATH")));
 				vars.push(("PATH".into(), path.clone().into()));
-				with_fallback_path(&mut vars);
+				with_fallback_path(&mut vars, os);
 				let ready: Vars = Arc::from(vars);
 				*cache = EnvCache::Ready { vars: ready.clone(), terminal_path: Some(path) };
 				ready
 			}
 			Err(err) => {
 				eprintln!("[agent-env] the login shell's PATH could not be read ({err}), so the app's own is used");
-				with_fallback_path(&mut vars);
+				with_fallback_path(&mut vars, os);
 				let fallback: Vars = Arc::from(vars);
 				*cache = EnvCache::Fallback { vars: fallback.clone(), failed_at: now() };
 				fallback
@@ -261,16 +281,43 @@ impl AgentEnv {
 		self.cache.lock().await.terminal_path()
 	}
 
-	/// Clears a cached login-shell environment probe so newly installed tools (and any PATH
-	/// additions written to shell profiles during install) are discovered without restarting.
-	/// Fixed test environments stay untouched.
-	pub(crate) async fn refresh(&self) {
-		let mut cache = self.cache.lock().await;
+	/// Whether a login shell's answer is held, which a program installed since may have outdated.
+	pub(crate) async fn is_ready(&self) -> bool {
+		matches!(*self.cache.lock().await, EnvCache::Ready { .. })
+	}
+
+	/// Asks the login shell again, so a program installed into a folder that is new to the shell's
+	/// `PATH` is found without restarting. True when the environment changed. A shell that does not
+	/// answer leaves the one held, and programs may start on that one meanwhile. Fixed test
+	/// environments stay untouched.
+	pub(crate) async fn refresh(&self) -> bool {
 		#[cfg(any(test, feature = "fake"))]
-		if matches!(*cache, EnvCache::Fixed(_)) {
-			return;
+		if matches!(*self.cache.lock().await, EnvCache::Fixed(_)) {
+			return false;
 		}
-		*cache = EnvCache::Unset;
+		let fresh = AgentEnv {
+			cache: Mutex::default(),
+			#[cfg(test)]
+			base: self.base.clone(),
+		};
+		let vars = fresh.vars().await;
+		let found = fresh.cache.into_inner();
+		if !matches!(found, EnvCache::Ready { .. }) {
+			return false;
+		}
+		let mut cache = self.cache.lock().await;
+		let changed = !matches!(&*cache, EnvCache::Ready { vars: held, .. } if *held == vars);
+		*cache = found;
+		changed
+	}
+
+	/// `vars` for a look at the programs on its `PATH`, which `has_all` answers. When one is
+	/// missing, the learner may have installed it since the login shell gave the answer held, so the
+	/// shell is asked again.
+	pub(crate) async fn vars_with(&self, has_all: impl Fn(&[(OsString, OsString)]) -> bool) -> Vars {
+		let held = self.is_ready().await;
+		let vars = self.vars().await;
+		if held && !has_all(&vars) && self.refresh().await { self.vars().await } else { vars }
 	}
 
 	/// A program on the agent's PATH, then in `~/.local/bin` and Homebrew's folders on Unix, or
@@ -513,7 +560,17 @@ fn hold(child: &mut Child, job: win32job::Job) -> Result<Option<win32job::Job>, 
 impl AgentEnv {
 	/// An environment that is not read from the app's, for tests with stand-in programs.
 	pub fn fixed(vars: Vec<(OsString, OsString)>) -> AgentEnv {
-		AgentEnv { cache: Mutex::new(EnvCache::Fixed(Arc::from(vars))) }
+		AgentEnv {
+			cache: Mutex::new(EnvCache::Fixed(Arc::from(vars))),
+			#[cfg(test)]
+			base: None,
+		}
+	}
+
+	/// An environment that asks the login shell `vars` names, and starts from `vars`.
+	#[cfg(all(test, unix))]
+	pub(crate) fn asking(vars: Vec<(OsString, OsString)>) -> AgentEnv {
+		AgentEnv { cache: Mutex::default(), base: Some(vars) }
 	}
 }
 
@@ -626,8 +683,16 @@ mod tests {
 	#[test]
 	fn fallback_path_appends_user_local_bin_and_homebrew_without_duplicates() {
 		let mut env = vars(&[("HOME", "/Users/ada"), ("PATH", "/usr/bin:/opt/homebrew/bin:/bin")]);
-		with_fallback_path(&mut env);
+		with_fallback_path(&mut env, "macos");
 		assert_eq!(env_value(&env, "PATH").as_deref(), Some("/usr/bin:/opt/homebrew/bin:/bin:/Users/ada/.local/bin:/usr/local/bin"));
+	}
+
+	#[tokio::test]
+	async fn a_windows_path_holds_the_folders_of_node_and_npm_before_they_are_installed() {
+		let base = || vars(&[("Path", r"C:\Windows;C:\Program Files\nodejs"), ("ProgramFiles", r"C:\Program Files"), ("APPDATA", r"C:\Users\ada\AppData\Roaming\")]);
+		let env = AgentEnv::default();
+		let ready = env.resolve_with("windows", || 0, base, |_, _| async { Err("Windows has no login shell to ask".to_owned()) }).await;
+		assert_eq!(env_value(&ready, "PATH").as_deref(), Some(r"C:\Windows;C:\Program Files\nodejs;C:\Users\ada\AppData\Roaming\npm"));
 	}
 
 	#[cfg(unix)]
@@ -720,9 +785,8 @@ mod tests {
 		assert!(gone.await.is_some(), "grandchild {pid} should be killed on probe timeout");
 	}
 
-	#[tokio::test]
-	async fn refresh_clears_probed_cache_and_windows_fallback_includes_local_bin() {
-		use std::sync::atomic::{AtomicUsize, Ordering};
+	#[test]
+	fn windows_searches_the_agents_own_install_folders() {
 		assert_eq!(
 			win_extra_bin_dirs(&vars(&[("USERPROFILE", r"C:\Users\ada\"), ("LOCALAPPDATA", r"C:\Users\ada\AppData\Local\")])),
 			vec![r"C:\Users\ada\.local\bin", r"C:\Users\ada\AppData\Local\agy\bin"]
@@ -730,23 +794,42 @@ mod tests {
 		assert_eq!(win_extra_bin_dirs(&vars(&[("USERPROFILE", r"C:\Users\ada\")])), vec![r"C:\Users\ada\.local\bin"]);
 		assert_eq!(win_extra_bin_dirs(&vars(&[("LOCALAPPDATA", r"C:\Users\ada\AppData\Local")])), vec![r"C:\Users\ada\AppData\Local\agy\bin"]);
 		assert_eq!(binary_name(FolderAgent::Antigravity), "agy");
-		let probes = AtomicUsize::new(0);
-		let env = AgentEnv::default();
-		let base = || vars(&[("PATH", "/usr/bin"), ("HOME", "/Users/ada")]);
-		let _ = env.resolve_with("macos", || 0, base, |_, _| {
-			probes.fetch_add(1, Ordering::SeqCst);
-			async { Ok("/first/bin".to_owned()) }
-		}).await;
-		env.refresh().await;
-		let after = env.resolve_with("macos", || 0, base, |_, _| {
-			probes.fetch_add(1, Ordering::SeqCst);
-			async { Ok("/second/bin".to_owned()) }
-		}).await;
-		assert_eq!(probes.load(Ordering::SeqCst), 2, "refresh triggers a fresh PATH probe");
-		assert!(env_value(&after, "PATH").unwrap().starts_with("/second/bin"));
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn refresh_takes_the_login_shells_new_path_and_keeps_the_one_held_when_it_gives_none() {
+		let shell = crate::stand_ins::Programs::new("refresh");
+		let env = shell.login_shell("/first/bin");
+		let path = async || env_value(&env.vars().await, "PATH").unwrap();
+		assert!(path().await.starts_with("/first/bin:"));
+		assert!(!env.refresh().await, "nothing changed");
+		shell.login_shell("/second/bin");
+		assert!(path().await.starts_with("/first/bin:"), "the held answer, until it is asked again");
+		assert!(env.refresh().await);
+		assert!(path().await.starts_with("/second/bin:"));
+		shell.login_shell("");
+		assert!(!env.refresh().await);
+		assert!(path().await.starts_with("/second/bin:"));
 
 		let fixed = AgentEnv::fixed(vars(&[("PATH", "/fixed")]));
-		fixed.refresh().await;
+		assert!(!fixed.refresh().await);
 		assert_eq!(env_value(&fixed.vars().await, "PATH").as_deref(), Some("/fixed"), "fixed test env stays untouched");
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_program_missing_from_the_held_path_has_the_login_shell_asked_once_more() {
+		let shell = crate::stand_ins::Programs::new("vars-with");
+		let env = shell.login_shell("/first/bin");
+		let asked = || std::fs::read_to_string(shell.0.join("asked")).unwrap().lines().count();
+		let holds = |dir: &'static str| move |vars: &[(OsString, OsString)]| env_value(vars, "PATH").unwrap().contains(dir);
+		env.vars_with(holds("/second/bin")).await;
+		assert_eq!(asked(), 1, "an answer just given is not asked for twice");
+		shell.login_shell("/second/bin");
+		assert!(holds("/first/bin")(&env.vars_with(holds("/first/bin")).await));
+		assert_eq!(asked(), 1, "nothing is missing");
+		assert!(holds("/second/bin")(&env.vars_with(holds("/second/bin")).await));
+		assert_eq!(asked(), 2);
 	}
 }

@@ -111,6 +111,15 @@ pub async fn within<T>(ms: i64, work: impl Future<Output = T>) -> Option<T> {
 	}
 }
 
+/// The longest one timer runs before the clock is read again. A timer stands still while the
+/// computer sleeps, so one for a whole day would end days late.
+const LONGEST_TIMER_MS: i64 = 10 * 60_000;
+
+/// How long the next timer runs with `left` ms to wait.
+fn timer(left: i64) -> Duration {
+	Duration::from_millis(left.clamp(0, LONGEST_TIMER_MS) as u64)
+}
+
 /// Ends once the app clock reaches `due` (ms since the epoch).
 #[expect(clippy::disallowed_methods, reason = "the app clock's own sleep, which every other wait goes through")]
 pub async fn sleep_until(due: i64) {
@@ -125,7 +134,7 @@ pub async fn sleep_until(due: i64) {
 			return;
 		}
 		tokio::select! {
-			() = tokio::time::sleep(Duration::from_millis(left as u64)) => {}
+			() = tokio::time::sleep(timer(left)) => {}
 			_ = rx => {}
 		}
 	}
@@ -187,6 +196,12 @@ mod tests {
 		}
 		assert_eq!(*order.lock(), ["a", "b", "late"]);
 		assert!(CLOCK.sleepers.lock().is_empty());
+	}
+
+	#[test]
+	fn a_long_wait_reads_the_clock_again_every_ten_minutes() {
+		assert_eq!(timer(24 * 60 * 60_000), Duration::from_secs(600));
+		assert_eq!(timer(5_000), Duration::from_secs(5));
 	}
 
 	#[test]

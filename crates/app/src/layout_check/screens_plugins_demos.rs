@@ -211,9 +211,13 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 			"space plugin open click failed at {width}"
 		);
 	}
+}
 
-	// Regression check: plugin reload tracks open lesson plugin by stable id across list shifts,
-	// closes disabled/removed plugins, and close_all_windows tears down all open windows.
+/// A reload keeps the lesson's open plugin through a shift of the list, and closes one that is
+/// gone. Closing all windows closes every plugin and demo.
+#[test]
+fn a_plugin_reload_keeps_the_open_plugin_and_closes_one_that_is_gone() {
+	let now_ms = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::SavedLesson(CHAT_ID.into()));
 	let bar = seed_fixture_bar(&mut cx, window, &frame);
 	cx.update(|cx| bar.update(cx, |b, cx| { b.toggle_plugin(1, true, cx); }));

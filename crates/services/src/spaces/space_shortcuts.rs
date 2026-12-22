@@ -26,12 +26,27 @@ fn manifest_path(folder: &Path) -> PathBuf {
 	folder.join(".godspeed").join("shortcuts.json")
 }
 
-/// The links (`{ path, target, ino? }`, kept as read) and folders the last sync made.
-fn read_manifest(folder: &Path) -> (Vec<Json>, Vec<String>) {
-	let Some(m) = fsx::read_json_or_set_aside(&manifest_path(folder)) else { return (Vec::new(), Vec::new()) };
-	let links = m["links"].as_arr().cloned().unwrap_or_default();
-	let dirs = m["dirs"].as_arr().map(|d| d.iter().map(|v| v.str_or_empty().to_owned()).collect()).unwrap_or_default();
-	(links, dirs)
+/// The links (`{ path, target, ino? }`) and folders the last sync made. The full paths are the ones
+/// of the folder the manifest names, so in a folder the learner moved since then they are read as
+/// the same places in `folder`.
+fn read_manifest(folder: &Path) -> Result<(Vec<Json>, Vec<String>), String> {
+	let file = manifest_path(folder);
+	let Some(m) = fsx::load_json(&file).map_err(|err| fsx::node_error_message(&err, "open", &file))? else { return Ok((Vec::new(), Vec::new())) };
+	// A manifest from before the folder was saved in it: its paths are used as they are.
+	let written_for = m["folder"].as_str().map_or(folder, Path::new);
+	let place_now = |path: &str| match Path::new(path).strip_prefix(written_for) {
+		Ok(rest) => rest.iter().fold(folder.to_path_buf(), |at, part| at.join(part)).to_string_lossy().into_owned(),
+		Err(_) => path.to_owned(),
+	};
+	let mut links = m["links"].as_arr().cloned().unwrap_or_default();
+	for made in &mut links {
+		let at = place_now(path_of(made));
+		if let Some(path) = made.get_mut("path") {
+			*path = Json::from(at);
+		}
+	}
+	let dirs = m["dirs"].as_arr().map(|d| d.iter().map(|v| place_now(v.str_or_empty())).collect()).unwrap_or_default();
+	Ok((links, dirs))
 }
 
 fn path_of(made: &Json) -> &str {
@@ -180,12 +195,16 @@ fn is_real_dir(p: &Path) -> bool {
 /// Makes `<folder>/spaces` match the spaces now: adds missing shortcuts, replaces changed ones,
 /// and removes the ones this made that are gone, then any folder it made that is left empty. A
 /// link that cannot be made fails the sync on macOS and Linux, and on Windows is listed in the
-/// README. `clear` empties it (the folder moved away).
+/// README. `clear` empties it (the learner picked another folder), and writes nothing in a folder
+/// this never made shortcuts in, or one that is gone.
 fn sync_shortcuts(app: &App, folder: &Path, clear: bool) -> Result<(), String> {
 	let root = folder.join("spaces");
 	// No manifest yet: a folder the learner just picked, whose own classes/ stays.
 	let synced_before = manifest_path(folder).exists();
-	let (old_links, old_dirs) = read_manifest(folder);
+	if clear && !synced_before {
+		return Ok(());
+	}
+	let (old_links, old_dirs) = read_manifest(folder)?;
 	let (spaces, targets) = if clear { (Vec::new(), HashMap::new()) } else { current_spaces(app) };
 	let mut want: Vec<(String, &Target)> = Vec::new();
 	for s in shortcut_layout(&spaces) {
@@ -269,6 +288,7 @@ fn sync_shortcuts(app: &App, folder: &Path, clear: bool) -> Result<(), String> {
 		let _ = remove_if_empty(&old_root, true);
 	}
 	let mut manifest = Obj::new();
+	manifest.insert("folder", folder.to_string_lossy().into_owned());
 	manifest.insert("links", links);
 	manifest.insert("dirs", dirs);
 	let file = manifest_path(folder);
@@ -389,7 +409,7 @@ mod tests {
 		write_manifest(&folder, &[&old, &space]);
 		sync_shortcuts_safely(&app, &folder, false);
 		assert!(!old.exists());
-		let (_, dirs) = read_manifest(&folder);
+		let (_, dirs) = read_manifest(&folder).unwrap();
 		assert!(dirs.is_empty());
 	}
 
@@ -424,22 +444,52 @@ mod tests {
 		sync_shortcuts_safely(&app, &folder, false);
 		assert!(std::fs::symlink_metadata(folder.join("classes")).unwrap().file_type().is_symlink());
 		assert!(elsewhere.join(".DS_Store").exists());
-		assert!(read_manifest(&folder).1.is_empty());
+		assert!(read_manifest(&folder).unwrap().1.is_empty());
+	}
+
+	/// An app with one space, "Linear Algebra", that holds one linked file, notes.md.
+	fn app_with_a_note(root: &Path, closed: bool) -> Arc<App> {
+		let linked = root.join("linked");
+		put(&linked.join("notes.md"), "x");
+		let file = json!({ "id": "f_a00000000001", "origin": "linked", "name": "notes.md", "path": "notes.md", "kind": "study", "contentFp": "", "status": "done", "addedAt": "2026-01-05T10:00:00.000Z" });
+		let space = json!({
+			"id": "cls_a", "name": "Linear Algebra", "description": "", "createdAt": "2026-01-05T10:00:00.000Z", "updatedAt": "2026-01-05T10:00:00.000Z",
+			"closed": closed, "linkedFolder": linked.to_string_lossy(), "deadlines": [], "color": 1, "version": 11, "files": [file],
+		});
+		put(&root.join("data").join("spaces").join("cls_a").join("space.json"), &stringify_pretty(&space, "\t"));
+		test_app(root)
+	}
+
+	#[test]
+	fn a_folder_moved_on_the_disk_keeps_its_shortcuts_in_step() {
+		let root = scratch_dir("shortcuts-moved");
+		let app = app_with_a_note(&root, false);
+		let (before, folder) = (root.join("godspeed"), root.join("moved"));
+		sync_shortcuts_safely(&app, &before, false);
+		let (made, _) = read_manifest(&before).unwrap();
+		assert_eq!(made.len(), 1);
+		let from_folder = Path::new(path_of(&made[0])).strip_prefix(&before).unwrap().to_path_buf();
+		std::fs::rename(&before, &folder).unwrap();
+
+		sync_shortcuts_safely(&app, &folder, false);
+		let (links, dirs) = read_manifest(&folder).unwrap();
+		assert_eq!(links.iter().map(|l| PathBuf::from(path_of(l))).collect::<Vec<_>>(), [folder.join(&from_folder)]);
+		assert!(!dirs.is_empty() && dirs.iter().all(|d| Path::new(d).starts_with(&folder)));
+		assert_eq!(std::fs::read_to_string(folder.join(&from_folder)).unwrap(), "x");
+
+		put(&folder.join("spaces").join("mine.txt"), "the learner's own file");
+		app.stores.spaces.save_files("cls_a", Vec::new(), &[]).unwrap();
+		sync_shortcuts_safely(&app, &folder, false);
+		assert!(std::fs::symlink_metadata(folder.join(&from_folder)).is_err(), "the shortcut of a removed file goes");
+		assert!(!folder.join("spaces").join("Linear Algebra").exists());
+		assert_eq!(std::fs::read_to_string(folder.join("spaces").join("mine.txt")).unwrap(), "the learner's own file");
 	}
 
 	/// A godspeed folder as a build from before the rename left it: a closed space's shortcut
 	/// under spaces/Archived/, which that build made and listed in its manifest.
 	#[cfg(unix)]
 	fn synced_under_archived(root: &Path) -> (Arc<App>, PathBuf) {
-		let linked = root.join("linked");
-		put(&linked.join("notes.md"), "x");
-		let file = json!({ "id": "f_a00000000001", "origin": "linked", "name": "notes.md", "path": "notes.md", "kind": "study", "contentFp": "", "status": "done", "addedAt": "2026-01-05T10:00:00.000Z" });
-		let space = json!({
-			"id": "cls_a", "name": "Linear Algebra", "description": "", "createdAt": "2026-01-05T10:00:00.000Z", "updatedAt": "2026-01-05T10:00:00.000Z",
-			"closed": true, "linkedFolder": linked.to_string_lossy(), "deadlines": [], "color": 1, "version": 11, "files": [file],
-		});
-		put(&root.join("data").join("spaces").join("cls_a").join("space.json"), &stringify_pretty(&space, "\t"));
-		let app = test_app(root);
+		let app = app_with_a_note(root, true);
 		let folder = root.join("godspeed");
 		sync_shortcuts_safely(&app, &folder, false);
 		let spaces = folder.join("spaces");
@@ -448,6 +498,25 @@ mod tests {
 		put(&manifest_path(&folder), &manifest);
 		assert!(manifest.contains("Archived") && !manifest.contains("Closed"));
 		(app, folder)
+	}
+
+	/// Read as empty, a manifest that cannot be read would be written over, and its shortcuts would
+	/// never be updated or removed again.
+	#[test]
+	#[cfg(unix)]
+	fn a_manifest_that_cannot_be_read_is_left_as_it_is() {
+		use std::os::unix::fs::PermissionsExt as _;
+		let root = scratch_dir("shortcuts-unreadable");
+		let app = app_with_a_note(&root, false);
+		let folder = root.join("godspeed");
+		sync_shortcuts_safely(&app, &folder, false);
+		let file = manifest_path(&folder);
+		let before = fsx::read_text(&file).unwrap();
+		let allow = |mode| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+		allow(0o000);
+		assert!(sync_shortcuts(&app, &folder, true).is_err());
+		allow(0o600);
+		assert_eq!(fsx::read_text(&file).unwrap(), before);
 	}
 
 	/// Every path under `dir` (links not followed), with each link's target.
@@ -475,7 +544,7 @@ mod tests {
 		sync_shortcuts_safely(&app, &folder, false);
 		let spaces = folder.join("spaces");
 		assert!(!spaces.join("Archived").exists());
-		let (links, dirs) = read_manifest(&folder);
+		let (links, dirs) = read_manifest(&folder).unwrap();
 		assert_eq!(links.len(), 1);
 		assert!(path_of(&links[0]).starts_with(&spaces.join("Closed").join("Linear Algebra").to_string_lossy().into_owned()));
 		assert_eq!(std::fs::read_to_string(path_of(&links[0])).unwrap(), "x");
@@ -546,19 +615,19 @@ mod tests {
 		let folder = root.join("godspeed");
 
 		sync_shortcuts_safely(&app, &folder, false);
-		let (links, _) = read_manifest(&folder);
+		let (links, _) = read_manifest(&folder).unwrap();
 		assert_eq!(links.len(), 1);
 		let shortcut = PathBuf::from(path_of(&links[0]));
 		assert_eq!(std::fs::read_to_string(&shortcut).unwrap(), "x");
 		let made_at = std::fs::symlink_metadata(&shortcut).unwrap().created().unwrap();
 
 		sync_shortcuts_safely(&app, &folder, false);
-		assert_eq!(read_manifest(&folder).0, links);
+		assert_eq!(read_manifest(&folder).unwrap().0, links);
 		assert_eq!(std::fs::symlink_metadata(&shortcut).unwrap().created().unwrap(), made_at);
 
 		sync_shortcuts_safely(&app, &folder, true);
 		assert!(std::fs::symlink_metadata(&shortcut).is_err());
-		assert!(read_manifest(&folder).0.is_empty());
+		assert!(read_manifest(&folder).unwrap().0.is_empty());
 	}
 
 	#[test]

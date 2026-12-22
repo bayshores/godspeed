@@ -69,7 +69,7 @@ fn save_turn(app: &App, chat_id: &str, base_count: usize, turn_messages: &[Json]
 	Ok(stamped)
 }
 
-/// A keep's source as its stored passage mark, when it is exactly one mark that points at a passage.
+/// A keep's source as its stored passage mark, when it is exactly one mark that points at a passage or a PDF page.
 fn passage_mark(app: &App, source: &str) -> Option<String> {
 	let checked = check_cites(app, source);
 	let mut passages = 0;

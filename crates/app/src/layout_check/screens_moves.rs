@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString};
 use gs_base::clock;
+use gs_core::contracts::chat::ChatKind;
 use gs_json::json;
 use gs_services::spaces::add_copied_file;
 use gs_services::turns::review::due_reviews_for;
@@ -235,12 +236,16 @@ fn writing(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Entity<Writing
 /// Writes `bytes` as the file `name` beside the scratch app's settings.
 fn file_in(app: &gs_services::App, name: &str, bytes: &[u8]) -> PathBuf {
 	let path = app.paths.settings_file.with_file_name(name);
-	std::fs::write(&path, bytes).unwrap();
+	gs_base::fsx::write_atomic(&path, bytes, None).unwrap();
 	path
 }
 
 fn attach(cx: &mut HeadlessAppContext, window: AnyWindowHandle, writing: &Entity<WritingBox>, file: PathBuf) {
 	cx.update(|cx| writing.update(cx, |writing, cx| writing.attach_paths(&[file], cx)));
+	wait_for_file(cx, window, writing);
+}
+
+fn wait_for_file(cx: &mut HeadlessAppContext, window: AnyWindowHandle, writing: &Entity<WritingBox>) {
 	wait_until(cx, window, "the file to be attached", |cx| {
 		cx.update(|cx| {
 			let writing = writing.read(cx);
@@ -304,6 +309,35 @@ fn the_files_waiting_in_a_box_are_there_when_the_learner_comes_back() {
 	go(&mut cx, window, &frame, Place::Settings);
 	go(&mut cx, window, &frame, space);
 	assert!(cx.update(|cx| ask.read(cx).has_files()), "the Ask box lost its file");
+}
+
+/// A file still being read as the learner leaves its chat is read again when they come back, and
+/// never lands in the box of the chat they went to.
+#[test]
+fn a_file_still_being_read_waits_in_the_chat_it_was_added_to() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let first = new_chat(&app, &space_id, "Eigenvalues");
+	let second = new_chat(&app, &space_id, "Matrices");
+	let page = file_in(&app, "page.png", PAGE_BYTES);
+	let (mut cx, window, frame) = open_live(app, 1500., Place::SavedLesson(first.clone()));
+	settle(&mut cx, window);
+	let writing = writing(&mut cx, &frame);
+	for (away, other_chat) in [(Place::SavedLesson(second), true), (Place::Settings, false)] {
+		// Added and left in one step, so the read cannot have ended.
+		cx.update(|cx| {
+			writing.update(cx, |writing, cx| writing.attach_paths(std::slice::from_ref(&page), cx));
+			assert!(writing.read(cx).is_loading_files());
+			frame.update(cx, |frame, cx| frame.go(away, cx));
+		});
+		settle(&mut cx, window);
+		if other_chat {
+			assert!(!cx.update(|cx| writing.read(cx).has_files() || writing.read(cx).is_loading_files()), "the file went into another chat's box");
+		}
+		go(&mut cx, window, &frame, Place::SavedLesson(first.clone()));
+		wait_for_file(&mut cx, window, &writing);
+		assert_eq!(cx.update(|cx| writing.update(cx, |writing, cx| writing.take_drafts(cx).len())), 1, "the box holds its one file");
+	}
 }
 
 /// Words sent past a question take what was half typed as its answer off the page. When that send
@@ -391,7 +425,7 @@ fn a_review_answer_that_was_not_saved_can_be_given_again() {
 	let (_scratch, app) = silent_scratch_app();
 	let path = json!({ "goal": "backend", "topics": [{ "id": "pth_git", "name": "Git", "covers": "Commits." }] });
 	let space_id = app.stores.spaces.create_space(&json!({ "name": "Backend", "path": path })).unwrap()["id"].str_or_empty().to_owned();
-	let new_lesson = |title: &str| -> SharedString { app.stores.chats.create_chat(title, None, Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned().into() };
+	let new_lesson = |title: &str| -> SharedString { app.stores.chats.create_chat(title, Some(ChatKind::Chat.name()), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned().into() };
 	let earlier = new_lesson("Git");
 	let asked = json!({ "role": "assistant", "id": "m1", "timestamp": 1, "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {
 		"type": "check", "nodeId": "pth_git", "standalone": true, "question": "What is a commit?",
@@ -428,7 +462,7 @@ fn a_review_answer_that_was_not_saved_can_be_given_again() {
 	mode(0o755);
 	cx.update(|cx| {
 		let page = lesson.read(cx);
-		let Waits::Asking(asking) = &page.waits else { panic!("the question went away") };
+		let Waits::Asking(asking) = &page.waits else { panic!("the question went away: {}", page.failure.as_ref().map_or("", |failed| failed.line.as_ref())) };
 		assert!(asking.sent.is_none() && asking.review_row.is_none() && asking.judged.is_none(), "the card stayed locked as answered");
 		assert!(!page.failure.as_ref().is_some_and(Failed::has_key), "Try again showed, which would ask the teacher for a reply");
 	});

@@ -63,18 +63,29 @@ pub(super) fn small_plate_key(thing: &str, words: impl Into<SharedString>, cx: &
 	keys::plain(PAGE, thing, words, cx).snug().px(px(12.))
 }
 
+pub(crate) fn file_noun(n: usize) -> &'static str {
+	if n == 1 { "file" } else { "files" }
+}
+
+/// The dialog's first line, and whether anything waits for the learner.
+fn summary_words(overview: &[SpaceSyncStatus]) -> (String, bool) {
+	let total_items: usize = overview.iter().map(SpaceSyncStatus::attention_count).sum();
+	if total_items > 0 {
+		let spaces_needing = overview.iter().filter(|s| s.attention_count() > 0).count();
+		let item_word = if total_items == 1 { "item" } else { "items" };
+		let space_word = if spaces_needing == 1 { "space" } else { "spaces" };
+		return (format!("{total_items} {item_word} across {spaces_needing} {space_word}"), true);
+	}
+	let reading: usize = overview.iter().map(|space| space.reading).sum();
+	let words = if reading > 0 { format!("Reading {reading} {}", file_noun(reading)) } else { "All spaces are up to date".to_owned() };
+	(words, false)
+}
+
 fn dialog_body(view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
 
-	let total_items: usize = view.overview.iter().map(SpaceSyncStatus::attention_count).sum();
-	let spaces_needing: usize = view.overview.iter().filter(|s| s.attention_count() > 0).count();
-	let summary_el = if total_items == 0 {
-		Words::new("All spaces are up to date", Role::Ui, bar.muted).named(PAGE, "summary")
-	} else {
-		let item_word = if total_items == 1 { "item" } else { "items" };
-		let space_word = if spaces_needing == 1 { "space" } else { "spaces" };
-		Words::new(format!("{total_items} {item_word} across {spaces_needing} {space_word}"), Role::Ui, bar.ink).named(PAGE, "summary")
-	};
+	let (summary, waits) = summary_words(view.overview);
+	let summary_el = Words::new(summary, Role::Ui, if waits { bar.ink } else { bar.muted }).named(PAGE, "summary");
 
 	let has_linked = view.overview.iter().any(|s| s.mode == SpaceSyncMode::LinkedFolder);
 	let scan_btn = has_linked.then(|| {
@@ -220,4 +231,30 @@ fn selection_stats(overview: &[SpaceSyncStatus], unchecked: &HashSet<(String, St
 		}
 	}
 	(count, waiting, tokens, spaces)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_first_line_never_says_up_to_date_while_files_are_being_read() {
+		let space = |reading, folder_problem: Option<&str>| SpaceSyncStatus {
+			space_id: "s_1".into(),
+			space_name: "Biology".into(),
+			color_index: 0,
+			mode: SpaceSyncMode::LinkedFolder,
+			linked_folder: Some("/tmp/biology".into()),
+			folder_problem: folder_problem.map(str::to_owned),
+			items: Vec::new(),
+			reading,
+			manual_reminder: None,
+			muted: false,
+			snoozed: false,
+		};
+		assert_eq!(summary_words(&[space(0, None), space(0, None)]), ("All spaces are up to date".to_owned(), false));
+		assert_eq!(summary_words(&[space(1, None), space(0, None)]), ("Reading 1 file".to_owned(), false));
+		assert_eq!(summary_words(&[space(2, None), space(1, None)]), ("Reading 3 files".to_owned(), false));
+		assert_eq!(summary_words(&[space(2, None), space(0, Some("missing"))]), ("1 item across 1 space".to_owned(), true), "what waits for the learner comes first");
+	}
 }

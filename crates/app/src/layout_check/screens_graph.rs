@@ -1376,6 +1376,10 @@ fn an_import_outlives_a_visit_to_a_space_and_says_what_failed() {
 	settle(&mut cx, window);
 	assert!(cx.update(|cx| graph.read(cx).importing), "opening a space forgot the import still running");
 
+	cx.update(|cx| graph.update(cx, |g, cx| g.import_notes_paths(vec!["late.md".into()], cx)));
+	let said = cx.update(|cx| frame.read(cx).notice_words());
+	assert!(said.iter().any(|words| words == "Wait for the last notes to finish, then add the files again."), "notes picked during an import were left out without a word: {said:?}");
+
 	cx.update(|cx| graph.update(cx, |g, cx| g.finish_import(failed("scan.md"), cx)));
 	let (said, lines, importing) = cx.update(|cx| (frame.read(cx).notice_words(), graph.read(cx).import_errors.clone(), graph.read(cx).importing));
 	assert!(said.iter().any(|words| words.contains("scan.md: Couldn't read it.")), "nothing says the import failed: {said:?}");

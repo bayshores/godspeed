@@ -2,7 +2,7 @@
 //! fills the one `Tokens` of the glass look, and `follow_tint` keeps its words in step with the
 //! open space's tint.
 
-use gpui_kit::{FontWeight, Hsla, Pixels, SharedString, rgb};
+use gpui_kit::{FontWeight, Hsla, Pixels, SharedString, rgb, transparent_black};
 
 use super::compose::Width;
 use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
@@ -93,10 +93,21 @@ impl Tokens {
 	}
 
 	/// The red of words on glass (an error, a late date, a failed or broken thing, a wrong verdict): made
-	/// only as light as a panel's 4.5 needs, at rest and under the pointer. Marks and a word on its own
-	/// red wash keep `status.wrong`.
+	/// only as light as a panel's 4.5 needs, at rest and under the pointer. Marks keep `status.wrong`.
 	pub(crate) fn error_ink(&self) -> Hsla {
 		self.error_ink
+	}
+
+	/// `error_ink` for a word on its own red wash (a late chip, a failed demo's), which lightens the
+	/// panel under it.
+	pub(crate) fn error_ink_on_wash(&self) -> Hsla {
+		let wash = super::tint::seen(self.menu.fill, self.page()).blend(self.status.wrong_wash);
+		self.panel_ink(self.status.wrong, wash, self.menu.row_hover)
+	}
+
+	/// `ink` for words on the lesson tile, whose white lightens the page under them.
+	pub(crate) fn ink_on_lesson(&self, ink: Hsla) -> Hsla {
+		self.panel_ink(ink, self.glass.lesson.fill, transparent_black())
 	}
 
 	/// The window's page at its lightest for this frame's tint, as seen: the floor contrast is

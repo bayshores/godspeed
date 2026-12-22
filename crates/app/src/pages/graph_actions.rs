@@ -214,17 +214,25 @@ impl GraphPage {
 		if self.importing || self.scope.is_some() {
 			return;
 		}
-		let page = cx.entity();
+		let (page, failed) = (cx.weak_entity(), cx.weak_entity());
 		let options = PickOptions { files: true, directories: false, multiple: true, prompt: Some("Add notes files".into()) };
 		let on_pick = Rc::new(move |paths: Vec<PathBuf>, cx: &mut gpui_kit::App| {
-			page.update(cx, |p, cx| p.import_notes_paths(paths, cx));
+			let _ = page.update(cx, |p, cx| p.import_notes_paths(paths, cx));
 		});
-		self._import = files_in::pick_paths(options, on_pick, cx);
+		let on_fail = move |why: SharedString, cx: &mut gpui_kit::App| {
+			let _ = failed.update(cx, |p, cx| p.say_error(why.to_string(), cx));
+		};
+		files_in::pick_paths(options, on_pick, on_fail, cx).detach();
 	}
 
 	/// Runs notes import on `paths` for the No-space graph.
 	pub(crate) fn import_notes_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-		if paths.is_empty() || self.importing {
+		if paths.is_empty() {
+			return;
+		}
+		// A second picker can answer while the notes of the first are still being read.
+		if self.importing {
+			self.say_error("Wait for the last notes to finish, then add the files again.".to_owned(), cx);
 			return;
 		}
 		let Some(app) = self.app.clone() else { return };

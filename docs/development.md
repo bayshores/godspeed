@@ -132,7 +132,7 @@ To import notes while testing, use the app: a space's linked folder or the sideb
 | `prune-builds.mjs` | `npm run prune`, above. |
 | `agent-health.mjs` | `npm run agent:health`, above. |
 | `heavy.mjs` | Runs a heavy job only when no other runs on the Mac. See [Heavy jobs on the Mac](#heavy-jobs-on-the-mac). |
-| `test-gpui-base-patch.mjs` | Runs the tests of the godspeed patch to GPUI Kit's text crate in `vendor/gpui-base`, in a copy cargo can test. `npm run rust:check` runs it. See [Updating GPUI Kit](gpui-vendored.md#updating-gpui-kit). |
+| `test-gpui-base-patch.mjs` | Runs the tests of the godspeed patch to GPUI Kit's base crate in `vendor/gpui-base`, in a copy cargo can test. `npm run rust:check` runs it. See [Updating GPUI Kit](gpui-vendored.md#updating-gpui-kit). |
 | `warm-worktree.mjs` | Gives a new worktree an APFS clone of a warm `target/debug` (from a worktree with the same `Cargo.lock` if there is one, else the one whose `godspeed-app` was built last, never one cargo is building in), without what it would rebuild anyway (godspeed's own packages) and without any built program. Its first build then takes about 4 minutes instead of about 20. The `post-checkout` hook runs it during `git worktree add`, which takes up to a minute longer and prints what it copied. Mac only. |
 | `worktree-builds.mjs` | The worktree list and the build folders cargo is using, for the two above. |
 | `gpui-package-mac.mjs`, `gpui-package-win.mjs`, `gpui-package-linux.mjs`, `gpui-package-common.mjs` | Package the app into the downloads a release publishes. See [Build pipeline](desktop-release.md#build-pipeline). |

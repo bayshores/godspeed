@@ -1,3 +1,4 @@
+// Modified for godspeed: Up starts at the start of a selection (NOTICE-MODIFICATIONS.md).
 use crate::input::InputModeKind;
 use gpui::{App, Context, Pixels, Point, Window};
 use sum_tree::Bias;
@@ -238,9 +239,9 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// Move every cursor vertically by `move_lines`.
     ///
-    /// When `collapse` is set, a non-empty selection first collapses to just
-    /// outside its start (up) or end (down) before moving, otherwise the cursor
-    /// offset is used.
+    /// When `collapse` is set, a non-empty selection first collapses to its
+    /// start (up) or end (down) before moving, otherwise the cursor offset is
+    /// used.
     fn move_vertical(
         &mut self,
         move_lines: isize,
@@ -268,8 +269,9 @@ impl<M: InputModeKind> InputBaseState<M> {
                         s.line_end_affinity_for(sel),
                     )
                 } else if move_lines < 0 {
-                    let e = s.previous_boundary(sel.start.saturating_sub(1));
-                    (e, s.preferred_column_for(e), false)
+                    // Modified for godspeed: a step back from a line's start is already the line
+                    // above, and Up would skip it.
+                    (sel.start, s.preferred_column_for(sel.start), false)
                 } else {
                     let e = s.next_boundary(sel.end.saturating_sub(1));
                     let affinity = s.line_end_affinity_at(e);

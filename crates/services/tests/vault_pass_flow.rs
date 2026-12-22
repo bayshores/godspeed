@@ -29,6 +29,18 @@ struct Fixture {
 	space_id: String,
 }
 
+/// Gives the space a fact and a topic per `(id, name)`. The topics replace the ones it had.
+fn put_topics(app: &App, space_id: &str, topics: &[(&str, &str)]) {
+	let at = time::iso(clock::now_ms());
+	let mut snapshot = Vec::new();
+	for (id, name) in topics {
+		let fact = json!({ "id": format!("f_{id}"), "name": name, "statement": name, "createdAt": at, "aliases": [], "provenance": [] });
+		app.stores.graphs.append(Some(space_id), Ledger::Nodes, &fact).unwrap();
+		snapshot.push(json!({ "id": id, "name": name, "members": [format!("f_{id}")] }));
+	}
+	app.stores.graphs.append(Some(space_id), Ledger::Topics, &json!({ "at": at, "topics": snapshot })).unwrap();
+}
+
 impl Fixture {
 	/// A space "CSE 21" with the `(id, name)` topics and an empty vault picked.
 	fn new(topics: &[(&str, &str)]) -> Fixture {
@@ -38,14 +50,7 @@ impl Fixture {
 		}
 		let app = App::new(Paths::new(dir.join("data"), dir.join("home"), dir.join("tmp"), dir.join("res")), None);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].as_str().unwrap().to_owned();
-		let at = time::iso(clock::now_ms());
-		let mut snapshot = Vec::new();
-		for (id, name) in topics {
-			let fact = json!({ "id": format!("f_{id}"), "name": name, "statement": name, "createdAt": at, "aliases": [], "provenance": [] });
-			app.stores.graphs.append(Some(&space_id), Ledger::Nodes, &fact).unwrap();
-			snapshot.push(json!({ "id": id, "name": name, "members": [format!("f_{id}")] }));
-		}
-		app.stores.graphs.append(Some(&space_id), Ledger::Topics, &json!({ "at": at, "topics": snapshot })).unwrap();
+		put_topics(&app, &space_id, topics);
 		let vault = dir.join("Notes");
 		change_vault(&app, &json!({ "path": vault.to_string_lossy() })).unwrap();
 		let agent = FakeAgent::default();
@@ -150,6 +155,32 @@ async fn a_block_with_no_grouping_on_its_way_goes_as_a_job_of_its_own_at_once() 
 }
 
 #[tokio::test]
+async fn an_answer_on_a_path_topic_earns_the_note_of_the_graph_topic_of_its_name() {
+	let f = Fixture::new(&[("tpc_sets", "Sets")]);
+	let path = json!({ "goal": "math", "topics": [{ "id": "pth_sets", "name": "sets", "covers": "Unions." }, { "id": "pth_maps", "name": "Maps", "covers": "Keys." }] });
+	let with_path = |record: &Json| {
+		let mut next = record.clone();
+		next.try_set("path", path).unwrap();
+		next
+	};
+	f.app.stores.spaces.rewrite_space(&f.space_id, with_path).unwrap();
+	let ungraphed = f.lesson(&["pth_maps"]);
+	queue_lesson(&f.app, &ungraphed);
+	settle().await;
+	assert!(f.jobs().is_empty(), "a path topic the Graph does not have yet earns no note");
+
+	let chat = f.lesson(&["pth_sets", "tpc_sets"]);
+	f.will_write(&["tpc_sets"]);
+	queue_lesson(&f.app, &chat);
+	sent(&f, &chat).await;
+	let (_, block) = f.jobs().remove(0);
+	assert!(block.contains(r#"wrong: "Question on pth_sets a?""#) && block.contains(r#"wrong: "Question on tpc_sets a?""#), "{block}");
+	assert!(f.note_file("Sets.md").contains("What tpc_sets is."));
+	let view = lesson_vault_notes(&f.app, &chat).unwrap().unwrap();
+	assert_eq!(view["pages"].items().len(), 1, "the two are one topic with one note");
+}
+
+#[tokio::test]
 async fn a_block_waits_while_its_lesson_is_read_into_the_graph() {
 	let f = Fixture::new(&[("t1", "Binary search")]);
 	let chat = f.lesson(&["t1"]);
@@ -190,6 +221,107 @@ async fn a_grouping_that_carried_the_block_marks_the_lesson_sent() {
 	queue_lesson(&f.app, &chat);
 	take_block(&f.app, &f.space_id).await.unwrap().done(&f.app, true);
 	assert!(f.passes()[chat.as_str()].as_str().is_some());
+}
+
+#[tokio::test]
+async fn an_answer_with_no_topic_yet_is_sent_once_when_it_has_one() {
+	let f = Fixture::new(&[("t1", "Binary search")]);
+	let chat = f.lesson(&["t1", "t2"]);
+	f.grouping_on_its_way();
+	queue_lesson(&f.app, &chat);
+	let first = take_block(&f.app, &f.space_id).await.unwrap();
+	let block = first.riding().block;
+	assert!(block.contains("Question on t1") && !block.contains("Question on t2"), "{block}");
+	first.done(&f.app, true);
+	queue_lesson(&f.app, &chat);
+	assert!(take_block(&f.app, &f.space_id).await.is_none(), "the second answer still has no topic");
+
+	put_topics(&f.app, &f.space_id, &[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+	queue_lesson(&f.app, &chat);
+	let second = take_block(&f.app, &f.space_id).await.expect("its topic came after the first pass");
+	let block = second.riding().block;
+	assert!(block.contains("Question on t2") && !block.contains("Question on t1"), "only the answer not sent yet goes: {block}");
+	second.done(&f.app, true);
+	queue_lesson(&f.app, &chat);
+	assert!(take_block(&f.app, &f.space_id).await.is_none(), "each answer is sent once");
+}
+
+#[tokio::test]
+async fn a_note_out_of_sight_in_a_vault_past_the_limit_is_not_asked_for_again() {
+	let f = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+	let first = f.lesson(&["t1"]);
+	f.will_write(&["t1"]);
+	queue_lesson(&f.app, &first);
+	sent(&f, &first).await;
+	// More notes than are read, in a folder that is read before the space's.
+	let many = f.vault.join("A many");
+	std::fs::create_dir_all(&many).unwrap();
+	for n in 0..=5_000 {
+		std::fs::File::create(many.join(format!("{n}.md"))).unwrap();
+	}
+	std::fs::rename(f.vault.join("CSE 21/Binary search.md"), f.vault.join("CSE 21/Bisect.md")).unwrap();
+	minute_check(&f.app);
+
+	let second = f.lesson(&["t1", "t2"]);
+	f.grouping_on_its_way();
+	queue_lesson(&f.app, &second);
+	let block = take_block(&f.app, &f.space_id).await.expect("the other topic has a note to write").riding().block;
+	assert!(block.contains("Question on t2") && !block.contains("Question on t1"), "{block}");
+}
+
+#[tokio::test]
+async fn a_lesson_moved_while_its_notes_wait_is_sent_for_its_new_space() {
+	// The new space may have the topics already, or get them once the lesson is read into its graph.
+	for topics_at_once in [true, false] {
+		let f = Fixture::new(&[("t1", "Binary search")]);
+		let chat = f.lesson(&["t1"]);
+		f.grouping_on_its_way();
+		queue_lesson(&f.app, &chat);
+		let other = f.app.stores.spaces.create_space(&json!({ "name": "CSE 30" })).unwrap()["id"].as_str().unwrap().to_owned();
+		if topics_at_once {
+			put_topics(&f.app, &other, &[("t1", "Binary search")]);
+		}
+		f.app.stores.chats.set_chat_space(&chat, Some(&other)).unwrap();
+		f.will_write(&[]);
+		assert!(take_block(&f.app, &f.space_id).await.is_none(), "the old space has nothing to send");
+		if !topics_at_once {
+			assert!(f.passes()[chat.as_str()].is_null(), "its answers were marked as sent and never were");
+			put_topics(&f.app, &other, &[("t1", "Binary search")]);
+			queue_lesson(&f.app, &chat);
+		}
+		sent(&f, &chat).await;
+		let jobs = f.jobs();
+		assert_eq!(jobs.len(), 1);
+		assert!(jobs[0].1.contains("Space CSE 30") && jobs[0].1.contains("Question on t1"), "{}", jobs[0].1);
+	}
+}
+
+#[tokio::test]
+async fn notes_that_cannot_be_written_now_are_not_marked_as_sent() {
+	let f = Fixture::new(&[("t1", "Binary search")]);
+	let chat = f.lesson(&["t1"]);
+	f.grouping_on_its_way();
+	let close = |closed: bool| {
+		f.app.stores.spaces.update_space(&f.space_id, &json!({ "closed": closed })).unwrap();
+	};
+	let pick = |picked: bool| {
+		let path = if picked { Json::from(f.vault.to_string_lossy().into_owned()) } else { Json::Null };
+		change_vault(&f.app, &json!({ "path": path })).unwrap();
+	};
+	queue_lesson(&f.app, &chat);
+	close(true);
+	assert!(take_block(&f.app, &f.space_id).await.is_none(), "the space is closed");
+	assert!(f.passes()[chat.as_str()].is_null());
+	close(false);
+
+	queue_lesson(&f.app, &chat);
+	pick(false);
+	assert!(take_block(&f.app, &f.space_id).await.is_none(), "no folder is picked");
+	assert!(f.passes()[chat.as_str()].is_null());
+	pick(true);
+
+	queue_lesson(&f.app, &chat);
+	assert!(take_block(&f.app, &f.space_id).await.is_some(), "the answers were lost");
 }
 
 #[tokio::test]

@@ -20,6 +20,7 @@ pub enum EventKind {
 	LearnerSent,
 	AgentAction,
 	RulesChanged,
+	GraphChanged,
 	MocksChanged,
 	DeadlineRequestChanged,
 	SpaceChecked,

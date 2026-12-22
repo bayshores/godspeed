@@ -9,6 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 use gs_base::child_env::{self, HOMEBREW_BIN_DIRS, find_in, hide_window};
 use gs_base::tasks::detach;
@@ -17,8 +18,12 @@ use gs_core::mocks::mock::MockLanguage;
 use gs_core::mocks::mock_run::{RUN_SECONDS, read_run, run_file, runner_source};
 use gs_engine::turn::abort::Abort;
 use gs_json::{Json, json};
+use gs_runtime::process::env_value;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
+
+use crate::App;
+use crate::app::agents;
 
 const MAX_OUTPUT: usize = 1024 * 1024;
 
@@ -66,29 +71,36 @@ fn path_env() -> Option<String> {
 	std::env::var_os("PATH").map(|p| p.to_string_lossy().into_owned())
 }
 
-/// The command that runs Python files: Windows' py launcher first, then python3 or python. An
-/// app opened from the Dock has only the system folders on its PATH, so on a Mac Homebrew's
-/// Python comes first.
-fn python_command() -> Option<Vec<PathBuf>> {
+/// The command that runs Python files: Windows' py launcher first, then python3 or python. On a
+/// Mac Homebrew's Python comes first, before Apple's older one.
+fn python_command(path: Option<&str>) -> Option<Vec<PathBuf>> {
 	let any = |_: &Path| true;
 	if platform() == "win32"
-		&& let Some(py) = find_in("py", path_env().as_deref(), &HOMEBREW_BIN_DIRS, &any)
+		&& let Some(py) = find_in("py", path, &[], &any)
 	{
 		return Some(vec![py, PathBuf::from("-3")]);
 	}
-	let path = if platform() == "darwin" { Some([HOMEBREW_BIN_DIRS.join(":"), path_env().unwrap_or_default()].join(":")) } else { path_env() };
+	let first: &[&str] = if platform() == "darwin" { &HOMEBREW_BIN_DIRS } else { &[] };
 	let real = |file: &Path| !is_stand_in_python(&file.to_string_lossy(), platform(), &has_dev_tools);
-	let found = find_in("python3", path.as_deref(), &HOMEBREW_BIN_DIRS, &real).or_else(|| find_in("python", path.as_deref(), &HOMEBREW_BIN_DIRS, &real));
-	found.map(|python| vec![python])
+	let found = |name: &str| find_in(name, None, first, &real).or_else(|| find_in(name, path, &[], &real));
+	found("python3").or_else(|| found("python")).map(|python| vec![python])
 }
 
-/// The command that runs a language, or why this computer has none. JavaScript runs on the
-/// computer's own Node, found like the other programs.
-fn command_for(language: MockLanguage) -> Result<Vec<PathBuf>, &'static str> {
+/// The command that runs a language, found on the `PATH` of `vars`, or why this computer has none.
+/// JavaScript runs on the computer's own Node.
+fn command_for(language: MockLanguage, vars: &[(OsString, OsString)]) -> Result<Vec<PathBuf>, &'static str> {
+	let path = env_value(vars, "PATH");
 	match language {
-		MockLanguage::Javascript => find_in("node", path_env().as_deref(), &HOMEBREW_BIN_DIRS, &|_| true).map(|node| vec![node]).ok_or("godspeed couldn't find Node.js on this computer. Install Node.js, or answer in Python."),
-		MockLanguage::Python => python_command().ok_or("godspeed couldn't find Python on this computer. Install Python 3, or answer in JavaScript."),
+		MockLanguage::Javascript => find_in("node", path.as_deref(), &[], &|_| true).map(|node| vec![node]).ok_or("godspeed couldn't find Node.js on this computer. Install Node.js, or answer in Python."),
+		MockLanguage::Python => python_command(path.as_deref()).ok_or("godspeed couldn't find Python on this computer. Install Python 3, or answer in JavaScript."),
 	}
+}
+
+/// The variables runs in these languages start with (`run_examples`). An app opened from the Dock
+/// has only the system folders on its own `PATH`, so the agent's holds what the learner's profile
+/// adds, such as a Node installed with nvm.
+pub(crate) async fn run_vars(app: &Arc<App>, languages: &[MockLanguage]) -> Arc<[(OsString, OsString)]> {
+	agents::vars_with(app, |vars| languages.iter().all(|language| command_for(*language, vars).is_ok())).await
 }
 
 /// How to end a run and every process in it, or None when nothing may be ended: on macOS and
@@ -219,9 +231,9 @@ async fn aborted(signal: Option<&Abort>) {
 }
 
 /// Runs the learner's code on a code question's examples: a run outcome (core `read_run`).
-/// `signal` stops it, as does dropping the future.
-pub(crate) async fn run_examples(tmp: &Path, question: &Json, code: &str, language: MockLanguage, signal: Option<&Abort>) -> Result<Json, String> {
-	let command = match command_for(language) {
+/// `vars` (`run_vars`) hold the program that runs it. `signal` stops it, as does dropping the future.
+pub(crate) async fn run_examples(tmp: &Path, vars: &[(OsString, OsString)], question: &Json, code: &str, language: MockLanguage, signal: Option<&Abort>) -> Result<Json, String> {
+	let command = match command_for(language, vars) {
 		Ok(command) => command,
 		Err(missing) => return Ok(stopped(missing)),
 	};
@@ -234,11 +246,11 @@ pub(crate) async fn run_examples(tmp: &Path, question: &Json, code: &str, langua
 		return Err(fsx::node_error_message(&err, "open", &file));
 	}
 	let mut spawn = Command::new(&command[0]);
-	spawn.args(&command[1..]).arg(&file).current_dir(&dir).env_clear().envs(run_env(std::env::vars_os())).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+	spawn.args(&command[1..]).arg(&file).current_dir(&dir).env_clear().envs(run_env(vars.iter().cloned())).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
 	#[cfg(unix)]
 	spawn.process_group(0);
 	hide_window(&mut spawn);
-	let mut child = match spawn.spawn() {
+	let mut child = match child_env::start(&mut spawn) {
 		Ok(child) => child,
 		Err(_) => {
 			fsx::remove_leftover(&dir);

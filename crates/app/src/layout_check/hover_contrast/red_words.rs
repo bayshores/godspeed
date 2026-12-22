@@ -96,7 +96,7 @@ fn red_words_keep_the_panels_floor_on_a_settings_card_under_a_field_in_a_dialog_
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, true), prob);
 	settle(&mut cx, window);
 	super::super::reach::open_the_corner_card(&mut cx, window);
-	cx.update(|cx| frame.update(cx, |f, cx| f.set_overdue_error_fixture("Couldn't save that. Try again.", cx)));
+	cx.update(|cx| frame.update(cx, |f, cx| f.set_overdue_error_fixture("dl_ps3", "Couldn't save that. Try again.", cx)));
 	check_red_words(&mut cx, window, &frame, PANEL_WORDS_FLOOR, &["txt:overdue-notice:error"]);
 }
 

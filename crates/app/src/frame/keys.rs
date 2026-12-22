@@ -7,7 +7,7 @@
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Focusable as _, MouseButton, NavigationDirection, SharedString, Subscription, Window, px};
+use gpui_kit::{AnyElement, App, Context, Div, Focusable as _, MouseButton, NavigationDirection, SharedString, Subscription, WeakFocusHandle, Window, px};
 use gs_base::config::VERSION;
 
 use super::Frame;
@@ -20,8 +20,24 @@ use crate::kit::{bar_sheet, shortcuts};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::os::bug_report;
-use crate::os::menus::{self, AboutApp, CheckForUpdates, CloseWindow, GoProgress, MinimizeWindow, OpenGodspeedFolder, ReportBug, ToggleFullScreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow};
+use crate::os::menus::{AboutApp, CheckForUpdates, CloseWindow, GoProgress, MinimizeWindow, OpenGodspeedFolder, ReportBug, ToggleFullScreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow};
 use crate::pages::{Place, SpacePage};
+
+/// Where the keys are, and where they are to go.
+pub(super) struct HeldKeys {
+	/// The control that last had the keys while it was drawn.
+	drawn: Option<WeakFocusHandle>,
+	/// A control given the keys before it is drawn, and the page it is to be drawn on.
+	wait: Option<(WeakFocusHandle, Place)>,
+	/// Takes the keys back when the control that has them leaves the screen.
+	_lost: Subscription,
+}
+
+impl HeldKeys {
+	pub(super) fn new(window: &mut Window, cx: &mut Context<Frame>) -> HeldKeys {
+		HeldKeys { drawn: None, wait: None, _lost: Frame::take_lost_keys(window, cx) }
+	}
+}
 
 impl Frame {
 	/// `root` answering every key of the list. Search's shortcut opens the sheet under the top
@@ -69,11 +85,7 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &ShowShortcuts, window, cx| frame.show_shortcuts(window, cx)))
 			.on_action(cx.listener(|frame, _: &AboutApp, window, cx| frame.show_about(window, cx)))
 			.on_action(cx.listener(|frame, _: &CheckForUpdates, _, cx| frame.open_settings_and_check_updates(cx)))
-			.on_action(cx.listener(|frame, _: &OpenGodspeedFolder, _, _| {
-				if let Some(app) = frame.app.clone() {
-					menus::open_godspeed_folder(app);
-				}
-			}))
+			.on_action(cx.listener(|frame, _: &OpenGodspeedFolder, _, cx| frame.open_godspeed_folder(cx)))
 			.on_action(cx.listener(|_, _: &ReportBug, _, _| bug_report::open()))
 			.on_action(cx.listener(|frame, _: &ZoomReset, _, cx| frame.reset_text_size(cx)))
 			.on_action(cx.listener(|frame, _: &ZoomIn, _, cx| frame.step_text_size(1, cx)))
@@ -92,9 +104,9 @@ impl Frame {
 	/// Notes which control had the keys in the frame now on screen, before the next one is drawn.
 	pub(super) fn note_keys(&mut self, window: &Window, cx: &mut Context<Self>) {
 		if let Some(focused) = window.focused(cx).filter(|focused| self.focus.contains(focused, window)) {
-			self.drawn_keys = Some(focused.downgrade());
+			self.held_keys.drawn = Some(focused.downgrade());
 		}
-		if self.keys_wait.is_some() {
+		if self.held_keys.wait.is_some() {
 			cx.defer_in(window, Self::give_waited_keys);
 		}
 	}
@@ -102,7 +114,7 @@ impl Frame {
 	/// Gives the keys to the control they wait for, once it is drawn. Another page, or keys the
 	/// learner has moved since, ends the wait.
 	fn give_waited_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some((waited, place)) = self.keys_wait.take() else { return };
+		let Some((waited, place)) = self.held_keys.wait.take() else { return };
 		let Some(control) = waited.upgrade() else { return };
 		if place != *self.place.shown() || !self.focus.is_focused(window) {
 			return;
@@ -110,7 +122,7 @@ impl Frame {
 		if self.focus.contains(&control, window) {
 			window.focus(&control, cx);
 		} else {
-			self.keys_wait = Some((waited, place));
+			self.held_keys.wait = Some((waited, place));
 		}
 	}
 
@@ -118,10 +130,10 @@ impl Frame {
 	/// a dialog is, else to the window: with the keys nowhere, the window hears no key of the list.
 	/// Keys given to a control that is still to be drawn, as Find's field is while it comes in, wait
 	/// for it with the window, since it may never be drawn, as a menu closed under a dialog is not.
-	pub(super) fn take_lost_keys(window: &mut Window, cx: &mut Context<Self>) -> Subscription {
+	fn take_lost_keys(window: &mut Window, cx: &mut Context<Self>) -> Subscription {
 		cx.on_focus_lost(window, |frame, window, cx| {
-			if let Some(waited) = window.focused(cx).filter(|focused| frame.drawn_keys.as_ref().is_none_or(|drawn| *drawn != *focused)) {
-				frame.keys_wait = Some((waited.downgrade(), frame.place.shown().clone()));
+			if let Some(waited) = window.focused(cx).filter(|focused| frame.held_keys.drawn.as_ref().is_none_or(|drawn| *drawn != *focused)) {
+				frame.held_keys.wait = Some((waited.downgrade(), frame.place.shown().clone()));
 				window.focus(&frame.focus, cx);
 				return;
 			}

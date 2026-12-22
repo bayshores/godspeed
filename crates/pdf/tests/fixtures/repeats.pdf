@@ -1,0 +1,70 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Length 310 >>
+stream
+BT /F1 11 Tf
+1 0 0 1 72 720 Tm (Show your work on every problem.) Tj
+1 0 0 1 72 700 Tm (Find the area of a square with sides of 4 cm.) Tj
+1 0 0 1 72 680 Tm (Solution: the area is 16.) Tj
+1 0 0 1 72 660 Tm (Find the area of a circle with a radius of 1 cm.) Tj
+1 0 0 1 72 640 Tm (Solution: the area is pi.) Tj
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
+endobj
+6 0 obj
+<< /Length 303 >>
+stream
+BT /F1 11 Tf
+1 0 0 1 72 720 Tm (Find the area of a triangle with sides of 3, 4 and 5 cm.) Tj
+1 0 0 1 72 700 Tm (Solution: the area is 6.) Tj
+1 0 0 1 72 680 Tm (Checked answer: half of 3 times 4.) Tj
+1 0 0 1 72 660 Tm (Find the length of its longest side.) Tj
+1 0 0 1 72 640 Tm (Checked answer: 5.) Tj
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 190 >>
+stream
+BT /F1 11 Tf
+1 0 0 1 72 720 Tm (Show your work on every problem.) Tj
+1 0 0 1 72 700 Tm (Find the volume of a cube with sides of 2 cm.) Tj
+1 0 0 1 72 680 Tm (Solution: the volume is 8.) Tj
+ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 8 0 R >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000127 00000 n 
+0000000197 00000 n 
+0000000558 00000 n 
+0000000684 00000 n 
+0000001038 00000 n 
+0000001164 00000 n 
+0000001405 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+1531
+%%EOF

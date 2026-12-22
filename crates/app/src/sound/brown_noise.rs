@@ -125,11 +125,6 @@ impl GainRamp {
 		}
 	}
 
-	/// True while the noise plays or fades in, and false once it was told to fade out.
-	pub(crate) fn is_on(&self) -> bool {
-		self.target > 0.0
-	}
-
 	/// Advances one stereo frame and returns the gain multiplier for that frame.
 	pub(crate) fn next_frame_gain(&mut self) -> f32 {
 		if self.elapsed_frames < self.total_frames {

@@ -149,8 +149,8 @@ fn below(row: AnyElement, share: f32, cx: &App) -> gpui_kit::Div {
 /// only the words a switch replaces have a lesson.
 fn lesson_tile(layers: &[Layer<Rc<SpaceWords>>], kind: KeyKind, on_lesson: Option<OnPress>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let name = changing(PAGE, layers, |words, named| words.lesson.as_ref().map(|(name, _)| Words::new(name.clone(), Role::Section, cx.look().tokens.text.one).named(&named.page, "lesson-name").medium().cut().into_any_element()));
-	let count = changing(PAGE, layers, |words, named| words.lesson.as_ref().and_then(|(_, count)| count.clone()).map(|count| Words::new(count, Role::Count, cx.look().tokens.text.two).named(&named.page, "lesson-count").into_any_element()));
+	let name = changing(PAGE, layers, |words, named| words.lesson.as_ref().map(|(name, _)| Words::new(name.clone(), Role::Section, tokens.ink_on_lesson(tokens.text.one)).named(&named.page, "lesson-name").medium().cut().into_any_element()));
+	let count = changing(PAGE, layers, |words, named| words.lesson.as_ref().and_then(|(_, count)| count.clone()).map(|count| Words::new(count, Role::Count, tokens.ink_on_lesson(tokens.text.two)).named(&named.page, "lesson-count").into_any_element()));
 	let label: SharedString = layers.iter().rev().find_map(|layer| layer.words.lesson.as_ref()).map_or_else(SharedString::default, |(name, _)| name.clone());
 	let key = Key::new(ctl(PAGE, "lesson"), kind)
 		.aria_label(label)

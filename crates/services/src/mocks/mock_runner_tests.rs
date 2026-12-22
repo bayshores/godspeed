@@ -25,8 +25,13 @@ fn with_fn(name: &str, params: &[&str], examples: Json) -> Json {
 	q
 }
 
+/// The test's own variables, whose `PATH` holds this computer's programs.
+fn own_vars() -> Vec<(OsString, OsString)> {
+	std::env::vars_os().collect()
+}
+
 async fn js(question: &Json, code: &str) -> Json {
-	run_examples(&std::env::temp_dir(), question, code, MockLanguage::Javascript, None).await.unwrap()
+	run_examples(&std::env::temp_dir(), &own_vars(), question, code, MockLanguage::Javascript, None).await.unwrap()
 }
 
 #[tokio::test]
@@ -72,6 +77,25 @@ async fn a_built_in_of_the_functions_name_is_never_called() {
 	assert!(run.get("printed").is_none());
 	let own = js(&with_fn("fetch", &["a", "b"], Json::Null), "function fetch(a, b) { return a + b; }").await;
 	assert_eq!(own["examples"], json!([{ "returned": "3", "passed": true }, { "returned": "0", "passed": true }]), "the learner's own function of that name runs");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn node_is_found_on_the_path_given_and_gets_the_variables_given() {
+	use std::os::unix::fs::PermissionsExt;
+	let dir = std::env::temp_dir().join(format!("gs-mock-runner-node-{}", ids::uuid()));
+	std::fs::create_dir_all(&dir).unwrap();
+	// Named otherwise than on Unix, as Windows writes it.
+	let vars: Vec<(OsString, OsString)> = vec![("Path".into(), dir.clone().into()), ("GS_NOTE".into(), dir.join("note").into())];
+	let run = async || run_examples(&std::env::temp_dir(), &vars, &question(), "", MockLanguage::Javascript, None).await.unwrap();
+	assert_eq!(run().await["error"], Json::from("godspeed couldn't find Node.js on this computer. Install Node.js, or answer in Python."));
+
+	let node = dir.join("node");
+	fsx::write_text_atomic(&node, "#!/bin/sh\necho \"$0\" > \"$GS_NOTE\"\n").unwrap();
+	std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+	run().await;
+	assert_eq!(std::fs::read_to_string(dir.join("note")).unwrap().trim(), node.to_string_lossy());
+	std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -167,7 +191,7 @@ async fn every_process_the_learners_program_started_is_ended_however_the_run_end
 		clock::sleep(500).await;
 		stop.abort();
 	});
-	let left = run_examples(&std::env::temp_dir(), &question(), &starts("while (true) {}"), MockLanguage::Javascript, Some(&request)).await.unwrap();
+	let left = run_examples(&std::env::temp_dir(), &own_vars(), &question(), &starts("while (true) {}"), MockLanguage::Javascript, Some(&request)).await.unwrap();
 	assert_eq!(left["error"], Json::from("The run was stopped."));
 	gone().await;
 	std::fs::remove_dir_all(&dir).unwrap();
@@ -219,7 +243,7 @@ fn a_folder_is_named_by_url_as_node_names_it() {
 
 #[tokio::test]
 async fn python_runs_when_this_computer_has_it_and_never_its_built_ins() {
-	let python = |question: Json, code: &'static str| async move { run_examples(&std::env::temp_dir(), &question, code, MockLanguage::Python, None).await.unwrap() };
+	let python = |question: Json, code: &'static str| async move { run_examples(&std::env::temp_dir(), &own_vars(), &question, code, MockLanguage::Python, None).await.unwrap() };
 	let run = python(question(), "def add(a, b):\n    return a + b\n").await;
 	if run["error"].str_or_empty().contains("couldn't find Python") {
 		return;

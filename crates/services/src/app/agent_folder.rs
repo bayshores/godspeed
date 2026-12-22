@@ -48,9 +48,11 @@ pub(super) fn state_file(app: &App) -> PathBuf {
 /// The usable parts of the state file, in this order: `folder`, `noticeSeen`, `startCommands`,
 /// `talkExported`, `agent`, `model`, `effort`.
 /// Writes spread it and set keys on top, so the file keeps that order with new keys last.
-pub(super) fn read_state(app: &App) -> Obj {
+/// Err when the file is there but can't be read: a write then would drop every saved pick.
+pub(super) fn load_state(app: &App) -> Result<Obj, String> {
+	let file = state_file(app);
 	let mut state = Obj::new();
-	let Some(raw) = fsx::read_json_or_set_aside(&state_file(app)) else { return state };
+	let Some(raw) = fsx::load_json(&file).map_err(|err| fsx::node_error_message(&err, "open", &file))? else { return Ok(state) };
 	if let Some(folder) = raw["folder"].as_str().filter(|f| usable_folder(f)) {
 		state.insert("folder", folder);
 	}
@@ -73,7 +75,15 @@ pub(super) fn read_state(app: &App) -> Obj {
 			state.insert(pick.key(), Json::Obj(saved));
 		}
 	}
-	state
+	Ok(state)
+}
+
+/// `load_state` for a caller that saves nothing: a failed read is logged and reads as no picks.
+pub(super) fn read_state(app: &App) -> Obj {
+	load_state(app).unwrap_or_else(|err| {
+		eprintln!("[agent-folder] reading the saved picks failed: {err}");
+		Obj::new()
+	})
 }
 
 pub(super) fn write_state(app: &App, state: Obj) -> Result<(), String> {
@@ -115,7 +125,7 @@ pub(crate) fn agent_with_command(app: &App) -> (FolderAgent, Option<String>) {
 pub fn set_folder_agent(app: &Arc<App>, agent: FolderAgent) -> Result<Json, String> {
 	{
 		let _held = app.locks.lock(STATE);
-		let mut state = read_state(app);
+		let mut state = load_state(app)?;
 		state.insert("agent", agent.name());
 		write_state(app, state)?;
 	}
@@ -135,12 +145,6 @@ pub(crate) fn agent_folder(app: &App) -> String {
 /// Set up: the space-setup steps godspeed writes are there.
 fn is_set_up(folder: &str) -> bool {
 	Path::new(folder).join(SETUP_STEPS).exists()
-}
-
-/// The folder in use, when it is set up, for the menu's Open godspeed folder.
-pub fn set_up_folder(app: &App) -> Option<String> {
-	let folder = agent_folder(app);
-	is_set_up(&folder).then_some(folder)
 }
 
 fn home_text(app: &App) -> String {
@@ -182,38 +186,43 @@ fn write_folder_or_explain(folder: &str) -> Result<(), SetUpError> {
 	write_folder(folder).map_err(|err| SetUpError::Folder(format!("Couldn't write to {folder}: {err}")))
 }
 
-/// Save `folder` as the one in use (the notice is seen then too); the folder used before, if any.
-fn remember_folder(app: &App, folder: &str) -> Result<Option<String>, String> {
+/// Save `folder` as the one in use (the notice is seen then too); the folder used before.
+fn remember_folder(app: &App, folder: &str) -> Result<String, String> {
 	let _held = app.locks.lock(STATE);
-	let mut state = read_state(app);
-	let before = folder_of(&state);
+	let mut state = load_state(app)?;
+	let before = folder_in(app, &state);
 	state.insert("folder", folder);
 	state.insert("noticeSeen", true);
 	write_state(app, state)?;
 	Ok(before)
 }
 
+/// Save `folder` as the one in use. The shortcuts go along: the folder used before loses them.
+fn switch_folder(app: &App, folder: &str) -> Result<(), String> {
+	let before = tidy(&remember_folder(app, folder)?);
+	let now = tidy(folder);
+	if before != now {
+		sync_shortcuts_safely(app, &before, true);
+	}
+	sync_shortcuts_safely(app, &now, false);
+	Ok(())
+}
+
 /// Make (or update) the folder, remember it, and try to clear out the old setup. A failed
 /// cleanup only logs: the folder works, and Settings still offers Remove.
-pub fn set_up_agent_folder(app: &Arc<App>, folder: Option<&str>) -> Result<Json, SetUpError> {
-	let folder = folder.map_or_else(|| agent_folder(app), str::to_owned);
-	if !usable_folder(&folder) {
+pub fn set_up_agent_folder(app: &Arc<App>, folder: &str) -> Result<Json, SetUpError> {
+	if !usable_folder(folder) {
 		return Err(SetUpError::Folder("Pick a folder whose name has no quotes or $ signs in it.".to_owned()));
 	}
-	write_folder_or_explain(&folder)?;
-	let before = remember_folder(app, &folder).map_err(SetUpError::Disk)?;
-	// A moved folder takes its shortcuts along.
-	if let Some(before) = before.filter(|b| resolve(Path::new(b)) != resolve(Path::new(&folder))) {
-		sync_shortcuts_safely(app, &tidy(&before), true);
-	}
-	sync_shortcuts_safely(app, &tidy(&folder), false);
+	write_folder_or_explain(folder)?;
+	switch_folder(app, folder).map_err(SetUpError::Disk)?;
 	watch_space_shortcuts(app);
-	export_old_talk(app, &folder);
+	export_old_talk(app, folder);
 	if let Err(err) = remove_old_setup(app) {
 		eprintln!("[agent-folder] removing the old setup failed: {err}");
 	}
 	app.events.emit(EventKind::RecordChanged, json!({}));
-	Ok(view_of(app, &read_state(app), &folder))
+	Ok(view_of(app, &read_state(app), folder))
 }
 
 /// Start an agent with the learner's own command (empty: the usual one again). The agent is
@@ -225,7 +234,7 @@ pub fn set_start_command(app: &Arc<App>, agent: FolderAgent, command: &str) -> R
 	}
 	{
 		let _held = app.locks.lock(STATE);
-		let mut state = read_state(app);
+		let mut state = load_state(app).map_err(SetUpError::Disk)?;
 		let mut commands = match state.get("startCommands") {
 			Some(Json::Obj(saved)) => saved.clone(),
 			_ => Obj::new(),
@@ -255,10 +264,10 @@ pub(crate) fn refresh_agent_folder(app: &Arc<App>) {
 	}
 }
 
-/// The folder the agent works in. Every session opens here, so a folder without godspeed's file
-/// (a new install, or a folder the learner emptied) is set up first, and the agent always finds
-/// its space-setup steps.
-pub(crate) fn working_folder(app: &Arc<App>) -> Result<PathBuf, String> {
+/// The folder the agent works in. Every session opens here, and so does the menu's Open godspeed
+/// folder, so a folder without godspeed's file (a new install, or a folder the learner emptied) is
+/// set up first, and the agent always finds its space-setup steps.
+pub fn working_folder(app: &Arc<App>) -> Result<PathBuf, String> {
 	let folder = agent_folder(app);
 	if !is_set_up(&folder) {
 		fill_folder(app, &folder).map_err(|err| format!("cannot make the godspeed folder {folder}: {err}"))?;
@@ -279,16 +288,24 @@ fn fill_folder(app: &Arc<App>, folder: &str) -> Result<(), String> {
 /// The old Talk chat goes into the first folder set up after the update, once: a `Talk.md` the
 /// learner later moves or deletes does not come back.
 fn export_old_talk(app: &App, folder: &str) {
-	if read_state(app).contains_key("talkExported") {
-		return;
+	match load_state(app) {
+		Ok(state) if state.contains_key("talkExported") => return,
+		Ok(_) => {}
+		// It may have been exported already, so this waits for a start that can read the file.
+		Err(err) => {
+			eprintln!("[agent-folder] reading whether Talk was exported failed: {err}");
+			return;
+		}
 	}
 	match export_talk(app, Path::new(folder)) {
 		Ok(false) => {}
 		Ok(true) => {
 			let _held = app.locks.lock(STATE);
-			let mut state = read_state(app);
-			state.insert("talkExported", true);
-			if let Err(err) = write_state(app, state) {
+			let saved = load_state(app).and_then(|mut state| {
+				state.insert("talkExported", true);
+				write_state(app, state)
+			});
+			if let Err(err) = saved {
 				eprintln!("[agent-folder] saving the Talk export failed: {err}");
 			}
 		}
@@ -384,9 +401,9 @@ mod tests {
 		let root = scratch_dir("folder-order");
 		let app = test_app(&root);
 		see_notice(&app);
-		assert_eq!(remember_folder(&app, "/x/y"), Ok(None));
+		assert_eq!(remember_folder(&app, "/x/y"), Ok(app.paths.default_agent_folder.to_string_lossy().into_owned()));
 		assert_eq!(std::fs::read_to_string(state_file(&app)).unwrap(), "{\n\t\"noticeSeen\": true,\n\t\"folder\": \"/x/y\"\n}\n");
-		assert_eq!(remember_folder(&app, "/x/z"), Ok(Some("/x/y".to_owned())));
+		assert_eq!(remember_folder(&app, "/x/z"), Ok("/x/y".to_owned()));
 	}
 
 	#[test]
@@ -494,8 +511,71 @@ mod tests {
 	fn an_unusable_folder_is_refused_before_anything_is_written() {
 		let root = scratch_dir("folder-unusable");
 		let app = test_app(&root);
-		assert_eq!(set_up_agent_folder(&app, Some("/a/b'c")), Err(SetUpError::Folder("Pick a folder whose name has no quotes or $ signs in it.".to_owned())));
+		assert_eq!(set_up_agent_folder(&app, "/a/b'c"), Err(SetUpError::Folder("Pick a folder whose name has no quotes or $ signs in it.".to_owned())));
 		assert!(!state_file(&app).exists());
+	}
+
+	/// A space "Algebra" with one linked file, whose shortcut goes to `the_shortcut_in` a folder.
+	fn space_with_a_note(app: &App, root: &Path) {
+		let linked = root.join("linked");
+		fsx::write_text_atomic(&linked.join("notes.md"), "x").unwrap();
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = json!({ "id": "f_a00000000001", "origin": "linked", "name": "notes.md", "path": "notes.md", "kind": "study", "contentFp": "", "status": "ready", "addedAt": "2026-01-05T10:00:00.000Z" });
+		app.stores.spaces.save_files(&id, vec![file], &[]).unwrap();
+		app.stores.spaces.update_space(&id, &json!({ "linkedFolder": linked.to_string_lossy() })).unwrap();
+	}
+
+	fn the_shortcut_in(folder: &Path) -> PathBuf {
+		folder.join("spaces").join("Algebra").join("Other").join("notes.md")
+	}
+
+	#[test]
+	fn the_first_folder_the_learner_picks_takes_the_shortcuts_out_of_the_usual_one() {
+		let root = scratch_dir("folder-first-move");
+		let app = test_app(&root);
+		space_with_a_note(&app, &root);
+		let usual = working_folder(&app).unwrap();
+		assert_eq!(std::fs::read_to_string(the_shortcut_in(&usual)).unwrap(), "x");
+		let picked = root.join("picked");
+		switch_folder(&app, &picked.to_string_lossy()).unwrap();
+		assert!(!usual.join("spaces").exists(), "nothing godspeed made is left in the usual folder");
+		assert_eq!(std::fs::read_to_string(the_shortcut_in(&picked)).unwrap(), "x");
+	}
+
+	#[test]
+	fn a_change_never_makes_the_folder_used_before() {
+		let root = scratch_dir("folder-never-made");
+		let app = test_app(&root);
+		space_with_a_note(&app, &root);
+		let (first, second) = (root.join("first"), root.join("second"));
+		switch_folder(&app, &first.to_string_lossy()).unwrap();
+		assert!(!app.paths.default_agent_folder.exists(), "the usual folder was never used");
+		std::fs::remove_dir_all(&first).unwrap();
+		switch_folder(&app, &second.to_string_lossy()).unwrap();
+		assert!(!first.exists(), "a folder the learner deleted stays deleted");
+		assert!(the_shortcut_in(&second).exists());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_pick_is_refused_when_the_saved_ones_cannot_be_read() {
+		use std::os::unix::fs::PermissionsExt;
+		let root = scratch_dir("folder-unreadable");
+		let app = test_app(&root);
+		old_talk_saying_hi(&app);
+		let saved = r#"{"folder":"/somewhere/else","startCommands":{"claude":"mine"},"talkExported":true,"model":{"claude":"opus"}}"#;
+		write_file_atomic(&state_file(&app), saved).unwrap();
+		let readable = |mode: u32| std::fs::set_permissions(state_file(&app), std::fs::Permissions::from_mode(mode)).unwrap();
+		readable(0o000);
+		assert!(set_folder_agent(&app, FolderAgent::Codex).is_err());
+		assert!(remember_folder(&app, "/x/y").is_err());
+		assert!(matches!(set_start_command(&app, FolderAgent::Codex, "own"), Err(SetUpError::Disk(_))));
+		assert!(matches!(set_active_agent_model(&app, Some("sonnet")), Err(SetUpError::Disk(_))));
+		let folder = root.join("home/godspeed");
+		export_old_talk(&app, &folder.to_string_lossy());
+		assert!(!folder.join("Talk.md").exists(), "Talk may have been exported already");
+		readable(0o644);
+		assert_eq!(std::fs::read_to_string(state_file(&app)).unwrap(), saved);
 	}
 
 	#[test]

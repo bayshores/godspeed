@@ -9,13 +9,16 @@ use gs_base::{re::Re, text};
 use gs_json::Json;
 
 use super::file_groups::file_groups;
+use crate::contracts::space::{cut_file_name, name_of};
 
 const CLOSED_DIR: &str = "Closed";
 pub const README_NAME: &str = "READ ME.txt";
+/// The longest name in spaces/, in UTF-16 units.
+const ENTRY_NAME_MAX: usize = 150;
 
 /// A file or folder name every OS accepts: reserved characters become "-", leading and trailing
 /// dots and spaces go (a leading dot would hide the folder on macOS/Linux), Windows device names
-/// get a "_", at most 150 UTF-16 units.
+/// get a "_", at most ENTRY_NAME_MAX units.
 pub fn safe_entry_name(name: &str) -> String {
 	static BAD: LazyLock<Re> = LazyLock::new(|| Re::new(r#"[/\\:*?"<>|\x00-\x1f]"#, "g"));
 	static EDGE: LazyLock<Re> = LazyLock::new(|| Re::new(r"^[. ]+|[. ]+$", "g"));
@@ -31,7 +34,7 @@ pub fn safe_entry_name(name: &str) -> String {
 	if RESERVED.test(&stem) {
 		out = format!("{stem}_{}", text::slice16(&out, text::len16(&stem) as i64, None));
 	}
-	text::slice16(&out, 0, Some(150))
+	text::slice16(&out, 0, Some(ENTRY_NAME_MAX as i64))
 }
 
 /// `name`, or "name (2).ext", "name (3).ext"... when it's taken (any case, since macOS and
@@ -90,7 +93,8 @@ pub fn shortcut_layout(spaces: &[Json]) -> Vec<Shortcut> {
 				for file in &item.files {
 					let mut at = base.clone();
 					at.push(group_dir.clone());
-					at.push(unique_name(&safe_entry_name(file["name"].str_or_empty()), &mut names));
+					// Cut first with its extension kept: Windows opens a shortcut by its own name's ending.
+					at.push(unique_name(&safe_entry_name(&cut_file_name(name_of(file), ENTRY_NAME_MAX)), &mut names));
 					out.push(Shortcut { at, file_id: file["id"].str_or_empty().to_owned() });
 				}
 			}
@@ -136,6 +140,14 @@ mod tests {
 		assert_eq!(unique_name("a.pdf", &mut taken), "a.pdf");
 		assert_eq!(unique_name("A.pdf", &mut taken), "A (2).pdf");
 		assert_eq!(unique_name("a.pdf", &mut taken), "a (3).pdf");
+	}
+
+	#[test]
+	fn a_long_file_s_shortcut_keeps_its_extension() {
+		let file = json!({ "id": "f", "name": format!("{}.pdf", "a".repeat(170)), "kind": "study" });
+		let layout = shortcut_layout(&[json!({ "id": "x", "name": "Algebra", "closed": false, "files": [file] })]);
+		assert_eq!(layout.len(), 1);
+		assert_eq!(layout[0].at.last(), Some(&format!("{}.pdf", "a".repeat(146))));
 	}
 
 	#[test]

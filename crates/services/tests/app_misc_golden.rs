@@ -117,7 +117,7 @@ fn the_activity_log_matches_node() {
 	record_deadline_change(&app, SPACE, &quiz, &json!({ "done": true }));
 	record_deadline_change(&app, SPACE, &quiz, &json!({ "name": "Quiz one" }));
 	let shown = masked(&recent_agent_actions(&app));
-	let saved = masked(&app.stores.agent_actions.read_agent_actions());
+	let saved = masked(&app.stores.agent_actions.read_agent_actions().unwrap());
 	assert_eq!(stringify(&shown), stringify(&expected["shown"]));
 	assert_eq!(stringify(&saved), stringify(&expected["saved"]));
 	let _ = std::fs::remove_dir_all(dir);

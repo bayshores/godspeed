@@ -33,6 +33,18 @@ const ISOLATED_LESSON_TOOLS = ["Bash", "Read", "Write", "Edit", "WebSearch", "We
 /** Built-in tools blocked in isolated mode so deferred tool search is never advertised. */
 const ISOLATED_DISALLOWED_TOOLS = ["ToolSearch", "WaitForMcpServers"];
 
+/** Built-in tools blocked in own-tools mode: Monitor watches in the background, and SendMessage
+ *  resumes a finished subagent there. Both report in a turn Claude Code starts by itself. */
+const OWN_TOOLS_DISALLOWED_TOOLS = ["Monitor", "SendMessage"];
+
+/** Env flags of own-tools mode that keep all work inside the turn godspeed started. It shows no
+ *  turn Claude Code starts by itself, so a report that arrives later would be lost. */
+const NO_LATER_TURNS = {
+	CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+	CLAUDE_CODE_DISABLE_CRON: "1",
+	CLAUDE_CODE_DISABLE_WORKFLOWS: "1",
+};
+
 /**
  * One session's input: the SDK reads the learner's messages from it as they come. Each session
  * has its own, made before its query starts; one shared between queries hung a resumed session.
@@ -102,7 +114,8 @@ export function isIsolatedEnv(env = process.env) {
  * - Own-tools mode (`useOwnTools: true` and not isolated by env): loads user skills, plugins, and
  *   user MCP servers (`settingSources: ["user"]`, `strictMcpConfig: false`) while keeping
  *   `CLAUDE.md` files, user `outputStyle`, and user shell or HTTP hooks out of lessons so only
- *   godspeed's own SDK hooks run. Keeps Claude Code's own built-in tools and `ToolSearch`.
+ *   godspeed's own SDK hooks run. Keeps Claude Code's own built-in tools and `ToolSearch`, except
+ *   what would report after the turn has ended (`OWN_TOOLS_DISALLOWED_TOOLS`, `NO_LATER_TURNS`).
  * @param {{ claudePath?: string; launcher?: string; useOwnTools?: boolean; builtinTools?: string[] | null }} options
  * @param {string} label
  * @param {Record<string, string | undefined>} [env]
@@ -121,9 +134,10 @@ export function buildAgentOptions({ claudePath, launcher: command, useOwnTools =
 			settings: { ...SETTINGS, outputStyle: "default" },
 			managedSettings: { allowManagedHooksOnly: true, allowedHttpHookUrls: [], httpHookAllowedEnvVars: [] },
 			strictMcpConfig: false,
-			disallowedTools: [],
+			disallowedTools: [...OWN_TOOLS_DISALLOWED_TOOLS],
 			env: {
 				...env,
+				...NO_LATER_TURNS,
 				CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
 				CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
 				CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
@@ -231,8 +245,8 @@ export function serve({ input, output, query = sdkQuery }) {
 						// says which server a tool is from; a configured server could reuse the name, never
 						// the source.
 						if ((mcpServer?.source === "sdk" && mcpServer.name === TOOL_SERVER) || (!mcpServer && tool === "WebSearch")) return { behavior: "allow", updatedInput: toolInput };
-						// Isolated sessions have no background-task tools to read or stop a detached command.
-						if (!allowOwn && !mcpServer && tool === "Bash" && toolInput?.run_in_background === true) {
+						// A detached command would report after the turn has ended, where nothing shows it.
+						if (!mcpServer && tool === "Bash" && toolInput?.run_in_background === true) {
 							return { behavior: "deny", message: "Run this command in the foreground." };
 						}
 						const reply = await ask({ type: "approval", session: key, tool, input: toolInput, toolUseId: toolUseID ?? null }, signal, { allow: false, message: "Stopped." });

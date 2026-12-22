@@ -36,8 +36,9 @@ pub(super) fn draw_empty_sheet(page: &Entity<SettingsPluginsPage>, cx: &App) -> 
 		.into_any_element()
 }
 
-pub(super) fn draw_remove_confirm(page: &Entity<SettingsPluginsPage>, plugin: &InstalledPluginRecord, is_busy: bool, cx: &App) -> AnyElement {
+pub(super) fn draw_remove_confirm(page: &Entity<SettingsPluginsPage>, plugin: &InstalledPluginRecord, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let busy = page.read(cx).busy.as_deref();
 	let cancel_page = page.clone();
 	let confirm_page = page.clone();
 	let id = plugin.id.clone();
@@ -47,8 +48,8 @@ pub(super) fn draw_remove_confirm(page: &Entity<SettingsPluginsPage>, plugin: &I
 			cx.notify();
 		});
 	});
-	let mut rm = keys::danger(PAGE, "remove-confirm", if is_busy { "Removing..." } else { "Remove" }, cx);
-	if is_busy {
+	let mut rm = keys::danger(PAGE, "remove-confirm", if busy == Some(plugin.id.as_str()) { "Removing..." } else { "Remove" }, cx);
+	if busy.is_some() {
 		rm = rm.disabled(true);
 	} else {
 		rm = rm.on_click(move |_, _, cx| confirm_page.update(cx, |s, cx| s.confirm_remove(id.clone(), cx)));
@@ -78,14 +79,13 @@ pub(super) fn draw_broken_sheet(
 	plugin: &InstalledPluginRecord,
 	load_err: &str,
 	asking_remove: bool,
-	busy: Option<&str>,
 	error: Option<SharedString>,
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let folder = plugin.folder.clone();
 	let foot = if asking_remove {
-		draw_remove_confirm(page, plugin, busy.is_some(), cx)
+		draw_remove_confirm(page, plugin, cx)
 	} else {
 		let show_page = page.clone();
 		let show_btn = keys::quiet(PAGE, "broken-folder", "Show folder", cx).on_click(move |_, _, cx| show_page.update(cx, |s, cx| s.reveal_plugin_folder(&folder, cx)));
@@ -118,7 +118,7 @@ pub(super) fn draw_broken_sheet(
 }
 
 /// The listed plugins still to add, each with its Add key, or that every one is installed.
-fn draw_catalog(page: &Entity<SettingsPluginsPage>, addable: &[&ListedPluginRecord], teacher: &str, busy: Option<&str>, cx: &App) -> AnyElement {
+fn draw_catalog(page: &Entity<SettingsPluginsPage>, addable: &[&ListedPluginRecord], teacher: &str, installing: Option<&str>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	if addable.is_empty() {
 		return Words::new("All listed plugins are already installed.", Role::Ui, tokens.text.three).named(PAGE, "catalog-empty").wraps().into_any_element();
@@ -129,9 +129,9 @@ fn draw_catalog(page: &Entity<SettingsPluginsPage>, addable: &[&ListedPluginReco
 		.map(|(i, entry)| {
 			let p = page.clone();
 			let id = entry.id.clone();
-			let adding = busy == Some(entry.id.as_str());
+			let adding = installing == Some(entry.id.as_str());
 			let mut add_btn = keys::plain(PAGE, &format!("catalog-add-{i}"), if adding { "Adding..." } else { "Add" }, cx);
-			if busy.is_some() {
+			if installing.is_some() {
 				add_btn = add_btn.disabled(true);
 			} else {
 				add_btn = add_btn.on_click(move |_, _, cx| p.update(cx, |s, cx| s.install_from_catalog(id.clone(), cx)));
@@ -167,12 +167,12 @@ pub(super) fn draw_add_sheet(
 	installed: &[InstalledPluginRecord],
 	listed: &Read<Vec<ListedPluginRecord>>,
 	teacher: &str,
-	(busy, error): (Option<&str>, Option<SharedString>),
+	(installing, error): (Option<&str>, Option<SharedString>),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
 	let catalog_body = match listed {
-		Read::Ready(listed) => draw_catalog(page, &addable_plugins(listed, installed), teacher, busy, cx),
+		Read::Ready(listed) => draw_catalog(page, &addable_plugins(listed, installed), teacher, installing, cx),
 		Read::Waiting { .. } => Words::new("Loading plugins...", Role::Ui, cx.look().tokens.text.three).named(PAGE, "catalog-loading").into_any_element(),
 		Read::Failed(_) => {
 			let retry_page = page.clone();
@@ -182,8 +182,8 @@ pub(super) fn draw_add_sheet(
 	let tokens = &cx.look().tokens;
 
 	let folder_page = page.clone();
-	let mut choose_btn = keys::plain(PAGE, "folder-choose", if busy == Some("folder") { "Adding..." } else { "Choose" }, cx);
-	if busy.is_some() {
+	let mut choose_btn = keys::plain(PAGE, "folder-choose", if installing == Some("folder") { "Adding..." } else { "Choose" }, cx);
+	if installing.is_some() {
 		choose_btn = choose_btn.disabled(true);
 	} else {
 		choose_btn = choose_btn.on_click(move |_, _, cx| folder_page.update(cx, SettingsPluginsPage::pick_folder_dialog));

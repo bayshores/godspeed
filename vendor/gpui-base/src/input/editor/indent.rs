@@ -1,3 +1,4 @@
+// Modified for godspeed: an outdent takes a leading tab (NOTICE-MODIFICATIONS.md).
 use crate::input::{EditorLineNumberRenderer, InputModeKind};
 use crate::input::{
     Indent, IndentInline, InputBaseState, Outdent, OutdentInline, RopeExt, cursor::CursorSelection,
@@ -318,14 +319,8 @@ impl<M: InputModeKind> InputBaseState<M> {
                     edits.push((line_start..line_start, tab_indent.to_string()));
                 }
                 IndentDirection::Outdent => {
-                    if self
-                        .text
-                        .slice(line_start..)
-                        .chars()
-                        .take(tab_indent.chars().count())
-                        .eq(tab_indent.chars())
-                    {
-                        edits.push((line_start..line_start + tab_len, String::new()));
+                    if let Some(range) = self.outdent_range(line_start, tab_indent) {
+                        edits.push((range, String::new()));
                     }
                 }
             }
@@ -337,13 +332,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             IndentDirection::Indent => {
                 offset + edits.partition_point(|(range, _)| range.start <= offset) * tab_len
             }
-            IndentDirection::Outdent => {
-                let preceding = edits.partition_point(|(range, _)| range.end <= offset);
-                let partial = edits
-                    .get(preceding)
-                    .map_or(0, |(range, _)| offset.saturating_sub(range.start));
-                offset - preceding * tab_len - partial
-            }
+            IndentDirection::Outdent => offset - removed_before(&edits, offset),
         };
         let new_selections = self
             .selections
@@ -379,15 +368,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                 IndentDirection::Outdent => {
                     let row = self.text.offset_to_point(cursor).row;
                     let start = self.text.line_start_offset(row);
-                    if self
-                        .text
-                        .slice(start..)
-                        .chars()
-                        .take(tab_indent.chars().count())
-                        .eq(tab_indent.chars())
-                    {
-                        ranges.push(start..start + tab_len);
-                    }
+                    ranges.extend(self.outdent_range(start, &tab_indent));
                 }
             }
         }
@@ -423,13 +404,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                         .count();
                     cursor + inserted_before * tab_len
                 }
-                IndentDirection::Outdent => {
-                    let removed_before: usize = edits
-                        .iter()
-                        .map(|(range, _)| range.end.min(cursor) - range.start.min(cursor))
-                        .sum();
-                    cursor - removed_before
-                }
+                IndentDirection::Outdent => cursor - removed_before(&edits, cursor),
             };
             let mut selection = CursorSelection::new(sel.id, new_offset, new_offset);
             selection.column_anchor = None;
@@ -438,6 +413,28 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         (edits, new_selections)
     }
+
+    /// The indentation an outdent takes from the line that starts at `line_start`: one tab, or one
+    /// full `tab_indent`.
+    ///
+    /// Modified for godspeed: text indented with tabs loses one even when the Tab key inserts
+    /// spaces.
+    fn outdent_range(&self, line_start: usize, tab_indent: &str) -> Option<std::ops::Range<usize>> {
+        let line = self.text.slice(line_start..);
+        ["\t", tab_indent]
+            .into_iter()
+            .find(|indent| line.chars().take(indent.len()).eq(indent.chars()))
+            .map(|indent| line_start..line_start + indent.len())
+    }
+}
+
+/// How many bytes the removals in `edits` take before `offset`. An offset inside a removed range
+/// counts only the part before it, so it stays on its line.
+fn removed_before(edits: &[(std::ops::Range<usize>, String)], offset: usize) -> usize {
+    edits
+        .iter()
+        .map(|(range, _)| range.end.min(offset) - range.start.min(offset))
+        .sum()
 }
 
 #[derive(Debug, Copy, Clone, PartialEq)]
@@ -448,9 +445,40 @@ enum IndentDirection {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{AppContext as _, TestAppContext};
     use ropey::RopeSlice;
 
     use super::TabSize;
+    use crate::input::TextareaState;
+
+    /// An outdent takes one tab or one step of spaces from each line, and the caret or the
+    /// selection moves by what was really removed.
+    #[gpui::test]
+    fn an_outdent_takes_a_leading_tab_or_a_step_of_spaces(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let cx = cx.add_empty_window();
+        let input = cx.update(|window, cx| cx.new(|cx| TextareaState::new(window, cx)));
+        // The text and selection, whether whole lines move, then the text and selection after.
+        let cases = [
+            ("f {\n\treturn;\n}", 6..6, false, "f {\nreturn;\n}", 5..5),
+            ("{\n\t  return;\n}", 5..5, false, "{\n  return;\n}", 4..4),
+            ("f {\n\treturn;\n}", 4..4, true, "f {\nreturn;\n}", 4..4),
+            ("\ta\n  b\n\t  c", 0..11, false, "a\nb\n  c", 0..7),
+            ("\ta\n\tb\n\tc", 1..8, true, "a\nb\nc", 0..5),
+            ("\ta\n b\n  c", 1..9, true, "a\n b\nc", 0..6),
+        ];
+        for (text, selected, block, text_after, selected_after) in cases {
+            cx.update(|window, cx| {
+                input.update(cx, |state, cx| {
+                    state.set_value(text, window, cx);
+                    state.set_selected_range(selected, cx);
+                    state.outdent(block, window, cx);
+                    assert_eq!(state.value(), text_after, "from {text:?}");
+                    assert_eq!(state.selected_range(), selected_after, "from {text:?}");
+                });
+            });
+        }
+    }
 
     #[test]
     fn test_tab_size() {

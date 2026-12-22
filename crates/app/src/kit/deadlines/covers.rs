@@ -65,24 +65,8 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 
 	let not_included = (!spec.material.not_included.is_empty())
 		.then(|| not_included_box(spec.page, &spec.material.not_included, before, spec.saving, cx));
-	let left_out_list = (spec.show_left_out && !spec.material.left_out.is_empty())
-		.then(|| left_out_rows(spec.page, &spec.material.left_out, spec.saving, cx));
-
-	let left_toggle = (!spec.material.left_out.is_empty()).then(|| {
-		let p = spec.page.clone();
-		let action = if spec.show_left_out { "Hide" } else { "Show" };
-		keys::plain(DETAIL_PAGE, "left-out-toggle", format!("{action} {} left out", spec.material.left_out.len()), cx)
-			.px(px(12.))
-			.on_click(move |_, _, cx| p.update(cx, DeadlineDetailPage::toggle_left_out))
-	});
-	let p_ask = spec.page.clone();
-	let mut ask_btn = keys::plain(DETAIL_PAGE, "covers-ask", format!("Ask {} to check", spec.teacher_name), cx)
-		.px(px(12.));
-	if !spec.requesting {
-		ask_btn = ask_btn.on_click(move |_, _, cx| p_ask.update(cx, |p, cx| p.request(RequestKind::Coverage, cx)));
-	} else {
-		ask_btn = ask_btn.disabled(true);
-	}
+	let (left_toggle, left_out_list) = left_out_parts(&spec, cx);
+	let ask_btn = ask_key(&spec, format!("Ask {} to check", spec.teacher_name), cx).px(px(12.));
 	let foot = h_flex()
 		.w_full()
 		.flex_wrap()
@@ -90,7 +74,7 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 		.justify_between()
 		.gap(px(8.))
 		.pt(px(4.))
-		.child(h_flex().items_center().gap(px(8.)).children(left_toggle))
+		.child(h_flex().items_center().gap(px(8.)).children(left_toggle.map(|key| key.px(px(12.)))))
 		.child(ask_btn);
 
 	let req_line = spec
@@ -183,6 +167,28 @@ fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, cx: &App) -> AnyE
 		.into_any_element()
 }
 
+/// The key that asks the teacher what the deadline covers, off while a request runs.
+fn ask_key(spec: &CoversSpec<'_>, words: String, cx: &App) -> Key {
+	let p = spec.page.clone();
+	keys::plain(DETAIL_PAGE, "covers-ask", words, cx)
+		.disabled(spec.requesting)
+		.on_click(move |_, _, cx| p.update(cx, |p, cx| p.request(RequestKind::Coverage, cx)))
+}
+
+/// The key that shows or hides what was left out, and its rows while they show. A panel with no
+/// file on it has them too, so the last file left out can be added back.
+fn left_out_parts(spec: &CoversSpec<'_>, cx: &App) -> (Option<Key>, Option<AnyElement>) {
+	let left_out = &spec.material.left_out;
+	if left_out.is_empty() {
+		return (None, None);
+	}
+	let p = spec.page.clone();
+	let action = if spec.show_left_out { "Hide" } else { "Show" };
+	let toggle = keys::plain(DETAIL_PAGE, "left-out-toggle", format!("{action} {} left out", left_out.len()), cx)
+		.on_click(move |_, _, cx| p.update(cx, DeadlineDetailPage::toggle_left_out));
+	(Some(toggle), spec.show_left_out.then(|| left_out_rows(spec.page, left_out, spec.saving, cx)))
+}
+
 fn empty_covers_section(spec: &CoversSpec<'_>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let message = if let Some(line) = &spec.request_line {
@@ -200,13 +206,11 @@ fn empty_covers_section(spec: &CoversSpec<'_>, cx: &App) -> AnyElement {
 	} else {
 		None
 	};
-	let (p_ask, p_pick) = (spec.page.clone(), spec.page.clone());
-	let mut ask_btn = keys::plain(DETAIL_PAGE, "covers-ask", format!("Ask {}", spec.teacher_name), cx);
-	if !spec.requesting {
-		ask_btn = ask_btn.on_click(move |_, _, cx| p_ask.update(cx, |p, cx| p.request(RequestKind::Coverage, cx)));
-	}
+	let p_pick = spec.page.clone();
+	let ask_btn = ask_key(spec, format!("Ask {}", spec.teacher_name), cx);
 	let pick_btn = keys::plain(DETAIL_PAGE, "covers-pick", "Pick files", cx)
 		.on_click(move |_, window, cx| p_pick.update(cx, |p, cx| p.open_edit(window, cx)));
+	let (left_toggle, left_out_list) = left_out_parts(spec, cx);
 	sheet(cx)
 		.id(reg("deadline:covers"))
 		.flex()
@@ -217,7 +221,8 @@ fn empty_covers_section(spec: &CoversSpec<'_>, cx: &App) -> AnyElement {
 		.gap(px(14.))
 		.child(Words::new("What's on it", Role::Section, tokens.text.one).medium().named(DETAIL_PAGE, "covers-title"))
 		.children(message)
-		.child(h_flex().flex_wrap().items_center().gap(px(8.)).child(ask_btn).child(pick_btn))
+		.child(h_flex().flex_wrap().items_center().gap(px(8.)).child(ask_btn).child(pick_btn).children(left_toggle))
+		.children(left_out_list)
 		.test_support()
 		.into_any_element()
 }

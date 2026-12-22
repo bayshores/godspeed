@@ -43,7 +43,7 @@ fn a_broken_file_is_set_aside_once_and_reads_as_empty() {
 	for _ in 0..2 {
 		assert!(notes(&lab).list_agent_notes().is_empty());
 		assert!(saved_rules(&lab).is_empty());
-		assert!(actions(&lab).read_agent_actions().is_empty());
+		assert!(actions(&lab).read_agent_actions().unwrap().is_empty());
 	}
 	assert_eq!(lab.aside("agent-notes.json.corrupt-"), [broken_notes]);
 	assert_eq!(lab.aside("agent-rules.json.corrupt-"), [broken_rules]);
@@ -60,7 +60,7 @@ fn a_file_of_the_wrong_shape_reads_as_empty_and_stays_in_place() {
 		lab.put("agent-actions.json", &text.replace("notes", "actions"));
 		assert!(notes(&lab).list_agent_notes().is_empty(), "{text}");
 		assert!(saved_rules(&lab).is_empty(), "{text}");
-		assert!(actions(&lab).read_agent_actions().is_empty(), "{text}");
+		assert!(actions(&lab).read_agent_actions().unwrap().is_empty(), "{text}");
 		assert_eq!(lab.names("."), ["agent-actions.json", "agent-notes.json", "agent-rules.json"], "{text}");
 		assert_eq!(lab.get("agent-notes.json"), text);
 	}
@@ -153,7 +153,7 @@ fn actions_are_saved_whole_and_read_back_in_order() {
 		parse(r#"{"id":"act_2","at":"2026-11-01T10:01:00.000Z","agent":"Codex","label":"Opened a lesson","spaceId":null,"target":null,"page":"/","open":true}"#).unwrap(),
 	];
 	actions(&lab).write_agent_actions(&list).unwrap();
-	assert_eq!(texts(&actions(&lab).read_agent_actions()), texts(&list));
+	assert_eq!(texts(&actions(&lab).read_agent_actions().unwrap()), texts(&list));
 	assert_eq!(lab.get("agent-actions.json"), tabbed(&format!(r#"{{"version":1,"actions":[{},{}]}}"#, stringify(&list[0]), stringify(&list[1]))));
 }
 
@@ -161,7 +161,7 @@ fn actions_are_saved_whole_and_read_back_in_order() {
 fn actions_stamped_newer_are_read_anyway() {
 	let lab = Lab::new("agent-actions-newer");
 	lab.put("agent-actions.json", &tabbed(&format!(r#"{{"version":99,"actions":[{{"id":"act_0000000000b1","at":"{AT}","agent":"Codex","label":"From the future","spaceId":null,"target":null,"page":"/"}}]}}"#)));
-	let read = actions(&lab).read_agent_actions();
+	let read = actions(&lab).read_agent_actions().unwrap();
 	assert_eq!(read.len(), 1);
 	assert_eq!(read[0]["label"].as_str(), Some("From the future"));
 }
@@ -174,7 +174,7 @@ fn the_seed_memory_files_read_and_save_back_byte_for_byte() {
 	}
 	let rules_before = lab.get("agent-rules.json");
 	let marks = saved_rules(&lab);
-	let saved_actions = actions(&lab).read_agent_actions();
+	let saved_actions = actions(&lab).read_agent_actions().unwrap();
 	assert!(!marks.is_empty() && !saved_actions.is_empty());
 	assert_eq!(lab.get("agent-rules.json"), rules_before);
 	rules(&lab).update_saved_rules(|saved| Ok((Some(saved), ()))).unwrap();
@@ -183,7 +183,7 @@ fn the_seed_memory_files_read_and_save_back_byte_for_byte() {
 	// Actions saved before spaces read with the old names moved over (classId, /class pages), so
 	// only the first write may change the file; from then on it saves back byte for byte.
 	let written = lab.get("agent-actions.json");
-	assert_eq!(actions(&lab).read_agent_actions(), saved_actions);
+	assert_eq!(actions(&lab).read_agent_actions().unwrap(), saved_actions);
 	actions(&lab).write_agent_actions(&saved_actions).unwrap();
 	assert_eq!(lab.get("agent-actions.json"), written);
 }

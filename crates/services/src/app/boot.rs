@@ -34,8 +34,9 @@ pub fn boot_info(app: &Arc<App>) -> Json {
 		"startupSound": true,
 		"sounds": true,
 	});
-	// Unreadable settings: No space.
-	if let (Ok(record), Some(fields)) = (app.stores.settings.read_settings(), boot.as_obj_mut()) {
+	// Unreadable settings: No space. The steps above ended for the same reason, so it is logged once.
+	let record = app.stores.settings.read_settings().inspect_err(|err| eprintln!("[boot] the settings were not read: {err}"));
+	if let (Ok(record), Some(fields)) = (record, boot.as_obj_mut()) {
 		let general = record.as_ref().map_or(Json::Null, |r| r["general"].clone());
 		// A space deleted behind the app's back falls back to No space.
 		let active = general["activeSpace"].as_str().filter(|id| !id.is_empty() && *id != "none" && app.stores.spaces.get_space(id).is_some());
@@ -74,6 +75,24 @@ mod tests {
 		let again = boot_info(&app);
 		assert_eq!(again["firstLoad"], Json::Null);
 		assert_eq!(again["onboarding"].as_bool(), Some(true));
+	}
+
+	/// The file takes no reads while its folder takes saves, which is when a save could replace it.
+	#[cfg(unix)]
+	#[test]
+	fn settings_that_cannot_be_read_open_the_app_and_are_not_replaced() {
+		use std::os::unix::fs::PermissionsExt;
+		let root = scratch_dir("boot-unreadable");
+		test_app(&root).stores.settings.write_settings(&json!({ "general": { "onboarded": true, "lastSeenVersion": VERSION, "teacherName": "Zed" } })).unwrap();
+		let app = test_app(&root);
+		let file = &app.paths.settings_file;
+		let before = std::fs::read(file).unwrap();
+		std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o000)).unwrap();
+		let boot = boot_info(&app);
+		std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+		assert_eq!(boot["onboarding"].as_bool(), Some(false), "the first-run setup opened over a learner's settings");
+		assert_eq!(std::fs::read(file).unwrap(), before, "a bare record was saved over the settings");
+		assert_eq!(boot_info(&app)["teacherName"].as_str(), Some("Zed"));
 	}
 
 	#[test]

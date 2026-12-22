@@ -7,6 +7,7 @@ use gs_base::{clock, fsx, time};
 use gs_json::{Json, json};
 use gs_store::graph::Ledger;
 
+use super::index::MAX_VAULT_NOTES;
 use super::setup::change_vault;
 use crate::App;
 use crate::app::test_support::{Scratch, scratch_dir, test_app};
@@ -38,10 +39,30 @@ impl Fixture {
 		Fixture { _root: root, app, vault, space_id }
 	}
 
+	/// Gives the space a path with the given `(id, name)` topics.
+	pub fn add_path(&self, topics: &[(&str, &str)]) {
+		let topics: Vec<Json> = topics.iter().map(|(id, name)| json!({ "id": id, "name": name, "covers": "Basics." })).collect();
+		let change = |record: &Json| {
+			let mut next = record.clone();
+			next.try_set("path", json!({ "goal": "math", "topics": topics })).unwrap();
+			next
+		};
+		self.app.stores.spaces.rewrite_space(&self.space_id, change).unwrap();
+	}
+
 	pub fn write(&self, rel: &str, text: &str) {
 		let file = self.vault.join(rel);
 		std::fs::create_dir_all(file.parent().unwrap()).unwrap();
 		fsx::write_text_atomic(&file, text).unwrap();
+	}
+
+	/// Fills the folder "A many", which is read first, so no note in a later folder is read.
+	pub fn fill_past_the_limit(&self) {
+		let many = self.vault.join("A many");
+		std::fs::create_dir_all(&many).unwrap();
+		for n in 0..=MAX_VAULT_NOTES {
+			std::fs::File::create(many.join(format!("{n}.md"))).unwrap();
+		}
 	}
 
 	pub fn read(&self, rel: &str) -> String {

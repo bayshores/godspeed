@@ -74,10 +74,10 @@ pub(super) fn login_view(app: &App, agent: FolderAgent) -> Json {
 	}
 }
 
-/// A check found the agent signed in: a failed sign-in no longer shows.
-pub(super) fn passed_login(app: &App) {
+/// A check found `agent` signed in: its failed sign-in no longer shows.
+pub(super) fn passed_login(app: &App, agent: FolderAgent) {
 	let mut signing = app.agents.login.signing.lock();
-	if matches!(*signing, Signing::Failed { .. }) {
+	if matches!(&*signing, Signing::Failed { agent: failed, .. } if *failed == agent) {
 		*signing = Signing::None;
 	}
 }

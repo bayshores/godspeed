@@ -399,8 +399,8 @@ mod tests {
 
 	#[test]
 	fn resolve_update_state_clears_stale_running_failed_and_settled_done() {
-		let running = AgentUpdateState { state: "running".to_owned(), line: None, command: String::new() };
-		let done = AgentUpdateState { state: "done".to_owned(), line: None, command: String::new() };
+		let running = AgentUpdateState { state: "running".to_owned(), line: None, command: String::new(), link: None };
+		let done = AgentUpdateState { state: "done".to_owned(), line: None, command: String::new(), link: None };
 
 		assert_eq!(resolve_update_state(Some(&running), Some(FolderAgent::Claude), &view(FolderAgent::Claude, false, None)), (None, None));
 		assert_eq!(

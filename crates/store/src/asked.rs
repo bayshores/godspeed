@@ -1,5 +1,6 @@
 //! data/deadline-requests.json, what godspeed asked its agent about (gs_core's
-//! spaces::deadline_requests says what is kept). A file that cannot be read reads as nothing asked.
+//! spaces::deadline_requests says what is kept). A file that cannot be read reads
+//! as nothing asked and is never saved over.
 
 use gs_base::config::Paths;
 use gs_base::locks::Locks;

@@ -381,7 +381,7 @@ test("useOwnTools enables user skills, plugins, and MCP servers while excluding 
 	assert.deepEqual(options.settings, { autoMemoryEnabled: false, outputStyle: "default" }, "autoMemory stays off and user outputStyle is overridden to default");
 	assert.deepEqual(options.managedSettings, { allowManagedHooksOnly: true, allowedHttpHookUrls: [], httpHookAllowedEnvVars: [] }, "user shell and HTTP hooks stay off while SDK hooks still run");
 	assert.equal("tools" in options, false, "own-tools mode keeps Claude Code's own built-in tools");
-	assert.deepEqual(options.disallowedTools, [], "ToolSearch and user skills remain available in own-tools mode");
+	assert.deepEqual(options.disallowedTools, ["Monitor", "SendMessage"], "ToolSearch and user skills remain available in own-tools mode, and nothing that reports after the turn");
 	assert.equal(options.title, "godspeed");
 	const env = options.env as Record<string, string | undefined>;
 	assert.equal(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
@@ -398,12 +398,9 @@ test("useOwnTools enables user skills, plugins, and MCP servers while excluding 
 	send({ type: "approval", id: asked.id, allow: true });
 	assert.deepEqual(await userMcpPromise, { behavior: "allow", updatedInput: { query: "malloc" } });
 
-	// Background Bash still reaches approval in own-tools mode where background-task tools exist.
-	const bgBashPromise = options.canUseTool("Bash", { command: "sleep 10", run_in_background: true }, { signal: signal(), toolUseID: "toolu_bg_own" });
-	const askedBg = await next();
-	assert.deepEqual(askedBg, { type: "approval", session: "s_own", tool: "Bash", input: { command: "sleep 10", run_in_background: true }, toolUseId: "toolu_bg_own", id: askedBg.id });
-	send({ type: "approval", id: askedBg.id, allow: true });
-	assert.deepEqual(await bgBashPromise, { behavior: "allow", updatedInput: { command: "sleep 10", run_in_background: true } });
+	// The timeout signal turns a question to the learner into a failed check instead of a hang.
+	const bgBash = await options.canUseTool("Bash", { command: "sleep 10", run_in_background: true }, { signal: AbortSignal.timeout(1000), toolUseID: "toolu_bg_own" });
+	assert.deepEqual(bgBash, { behavior: "deny", message: "Run this command in the foreground." }, "a background command would report after the turn, so it is refused in own-tools mode too");
 });
 
 test("GODSPEED_ISOLATE_AGENT forces isolated options and built-in allow-list even when useOwnTools is requested", () => {
@@ -419,10 +416,14 @@ test("GODSPEED_ISOLATE_AGENT forces isolated options and built-in allow-list eve
 	assert.deepEqual(enabled.settings, { autoMemoryEnabled: false, outputStyle: "default" });
 	assert.deepEqual(enabled.managedSettings, { allowManagedHooksOnly: true, allowedHttpHookUrls: [], httpHookAllowedEnvVars: [] });
 	assert.equal("tools" in enabled, false);
-	assert.deepEqual(enabled.disallowedTools, []);
+	assert.deepEqual(enabled.disallowedTools, ["Monitor", "SendMessage"]);
 	assert.equal(enabled.title, "godspeed");
 	assert.deepEqual(enabled.env, {
 		PATH: "/usr/bin",
+		// Claude Code waits for its helpers and starts no turn by itself, which godspeed would not show.
+		CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+		CLAUDE_CODE_DISABLE_CRON: "1",
+		CLAUDE_CODE_DISABLE_WORKFLOWS: "1",
 		CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
 		CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
 		CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",

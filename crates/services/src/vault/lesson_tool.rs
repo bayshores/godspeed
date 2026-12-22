@@ -6,10 +6,12 @@ use std::sync::Arc;
 use gs_agent::tools::vault_note::WriteVaultNote;
 use gs_core::contracts::chat::ChatKind;
 use gs_core::session::plan_step_bar::current_step_id;
+use gs_core::study::progress::graph_topics_of;
 use gs_json::Json;
 
 use super::write::{picked_vault, write_vault_note};
 use crate::App;
+use crate::graph::progress::progress_for;
 
 /// Whether the chat `record` has the notes tools; a build that is not a `look` saves the answer as
 /// its stamp. A plain chat, in a space or not, takes the folder picked at its build: with no
@@ -39,7 +41,8 @@ pub(crate) fn has_notes(app: &App, chat_id: &str, record: &Json, look: bool) -> 
 }
 
 /// The tool for the lesson `chat_id`, which writes for the lesson's space; none outside a space.
-/// A topic left out is the topic of the lesson's current step. `asked` counts only in a turn the
+/// A topic left out is the topic of the lesson's current step, and a path topic is the Graph topic
+/// of its name, since notes are kept by Graph topic. `asked` counts only in a turn the
 /// learner started by asking (`learner_asks`).
 pub(crate) fn lesson_vault_tool(app: &Arc<App>, chat_id: &str, record: &Json, learner_asks: bool) -> Option<WriteVaultNote> {
 	let space_id = record["spaceId"].as_str()?.to_owned();
@@ -50,11 +53,16 @@ pub(crate) fn lesson_vault_tool(app: &Arc<App>, chat_id: &str, record: &Json, le
 		if !learner_asks {
 			args.try_set("asked", false)?;
 		}
-		if args["topic_id"].as_str().is_none_or(str::is_empty) {
-			let chat = app.stores.chats.get_chat(&chat_id).ok_or("This lesson is gone.")?;
-			let step = current_step_id(&chat["tree"], chat["messages"].items()).ok_or("No step is under way yet, so send topic_id.")?;
-			args.try_set("topic_id", step)?;
-		}
+		let topic = match args["topic_id"].as_str().filter(|id| !id.is_empty()) {
+			Some(sent) => sent.to_owned(),
+			None => {
+				let chat = app.stores.chats.get_chat(&chat_id).ok_or("This lesson is gone.")?;
+				current_step_id(&chat["tree"], chat["messages"].items()).ok_or("No step is under way yet, so send topic_id.")?
+			}
+		};
+		let progress = progress_for(&app, space_id.as_str(), None)?.unwrap_or(Json::Null);
+		let graph_topics = graph_topics_of(&progress["path"]);
+		args.try_set("topic_id", graph_topics.get(topic.as_str()).copied().unwrap_or(topic.as_str()))?;
 		write_vault_note(&app, &args)
 	}))
 }
@@ -90,6 +98,27 @@ mod tests {
 		let answer = tool(&json!({ "text": "Halve the range." })).unwrap();
 		assert_eq!(answer["path"].as_str(), Some("CSE 21/Binary search.md"));
 		assert_eq!(tool(&json!({ "topic_id": "nope" })).unwrap_err(), "No topic \"nope\" in this space. Use read_space.");
+	}
+
+	#[test]
+	fn a_path_topic_writes_the_one_note_of_the_graph_topic_of_its_name() {
+		let fx = Fixture::new(&[("tpc_sets", "Sets")]);
+		fx.add_path(&[("pth_sets", "sets"), ("pth_maps", "Maps")]);
+		let chat_id = lesson(&fx);
+		fx.app.stores.chats.save_tree(&chat_id, &json!({ "nodes": [{ "id": "pth_sets", "title": "Sets" }], "edges": [] })).unwrap();
+		let asked = json!({ "role": "assistant", "content": [{ "type": "toolCall", "name": "quiz", "arguments": { "nodeId": "pth_sets" } }] });
+		fx.app.stores.chats.save_messages(&chat_id, &[asked]).unwrap();
+		let record = fx.app.stores.chats.get_chat(&chat_id).unwrap();
+		let tool = lesson_vault_tool(&fx.app, &chat_id, &record, true).unwrap();
+		let first = tool(&json!({ "text": "A collection of distinct things." })).unwrap();
+		assert_eq!((first["status"].as_str(), first["path"].as_str()), (Some("written"), Some("CSE 21/Sets.md")), "the current step is the path topic");
+		for id in ["pth_sets", "tpc_sets"] {
+			let again = tool(&json!({ "topic_id": id, "text": "Distinct things, in no order." })).unwrap();
+			assert_eq!((again["status"].as_str(), again["path"].as_str()), (Some("updated"), Some("CSE 21/Sets.md")), "{id}");
+		}
+		let saved = fx.app.stores.vault_notes.read();
+		assert_eq!(saved["notes"].as_obj().unwrap().keys().collect::<Vec<_>>(), ["tpc_sets"], "one topic has one note");
+		assert_eq!(tool(&json!({ "topic_id": "pth_maps", "text": "x" })).unwrap_err(), "No topic \"pth_maps\" in this space. Use read_space.", "the Graph has no such topic yet");
 	}
 
 	#[test]

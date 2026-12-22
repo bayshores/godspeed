@@ -16,6 +16,7 @@ async fn ran(update: Result<Update, String>) -> (&'static str, Vec<String>, Resu
 			(command, told, ended.await.unwrap())
 		}
 		Update::Unknown { command } => panic!("no way to update was found; it offered {command}"),
+		Update::Missing { reason, .. } => panic!("nothing could install it: {reason}"),
 	}
 }
 
@@ -98,6 +99,15 @@ async fn codex_installed_another_way_is_left_to_the_learner_with_the_command() {
 	}
 	assert!(matches!(programs.codex_runtime(None).update().await, Ok(Update::Unknown { command: CODEX_NPM })));
 	assert_eq!(asked(&programs), "", "nothing ran");
+}
+
+// The choice alone, since an environment always looks in Homebrew's own folders too: on a computer
+// with Homebrew, a whole update would install the real Codex.
+#[test]
+fn codex_without_homebrew_or_npm_asks_for_node_and_offers_no_command() {
+	assert!(matches!(codex_install_way(true, true), Ok(CODEX_BREW_INSTALL)));
+	assert!(matches!(codex_install_way(false, true), Ok(CODEX_NPM)));
+	assert!(matches!(codex_install_way(false, false), Err(Update::Missing { reason: CODEX_NEEDS_NODE, link: NODE_DOWNLOAD })));
 }
 
 #[tokio::test]

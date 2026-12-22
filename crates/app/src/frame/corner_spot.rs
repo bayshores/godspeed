@@ -394,12 +394,13 @@ impl Frame {
 		let color_of = |space_id: &str| spaces.iter().find(|s| !s.closed && s.id.as_ref() == space_id).map_or(0, |s| s.color_index);
 		let overdue: Vec<_> = overdue_to_ask(&deadlines.open, &deadlines.overdue_asked, self.now).into_iter().map(|d| (d.clone(), color_of(&d.space_id))).collect();
 		if !overdue.is_empty() {
+			let error = self.corner.overdue_error.as_ref().filter(|(ids, _)| overdue.iter().any(|(d, _)| ids.contains(&d.id))).map(|(_, msg)| msg.clone());
 			cards.push(CardModel::Overdue(OverdueModel {
 				frame: cx.entity(),
 				deadlines: overdue,
 				ticked: self.corner.overdue_ticked.clone(),
 				busy: self.corner.overdue_busy,
-				error: self.corner.overdue_error.clone(),
+				error,
 				here: self.place.shown().space().cloned(),
 			}));
 		}

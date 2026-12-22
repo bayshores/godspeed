@@ -123,11 +123,13 @@ fn failure_of(h: &AgentHealthView, matches_check: impl Fn(&str) -> bool) -> Opti
 	h.failing.as_ref().filter(|f| matches_check(&f.check)).cloned()
 }
 
+const GET_NODE: &str = "Get Node.js";
+
 /// The key that opens the page a failure is fixed on: its words and its link. The full card and
 /// Ask's card both read it, so the two name the page the same way.
 fn fix_page(f: &AgentFailure) -> Option<(&'static str, String)> {
 	let label = match f.problem.as_str() {
-		"noNode" => "Get Node.js",
+		"noNode" => GET_NODE,
 		"noHelper" => "Reinstall godspeed",
 		"freeAccount" => "See plans",
 		_ => return None,
@@ -143,7 +145,13 @@ fn apply_version_failed(row: &mut CardRow, f: &AgentFailure, update: Option<&Age
 	let guide = f.link.clone().map(|href| RowKey::Open { label: "Guide", href });
 	match f.problem.as_str() {
 		"notInstalled" => {
-			if let Some(u) = update.filter(|u| u.state == "failed") {
+			let failed = update.filter(|u| u.state == "failed");
+			if let Some((u, href)) = failed.and_then(|u| Some((u, u.link.clone()?))) {
+				// Nothing ran: another program comes first, and only its page helps.
+				row.fact = Some("Not installed".to_owned());
+				row.tip = u.line.clone();
+				row.keys = vec![RowKey::Open { label: GET_NODE, href }, RowKey::Update { label: "Try again" }];
+			} else if let Some(u) = failed {
 				row.fact = Some("Install didn't finish".to_owned());
 				row.tip = u.line.clone();
 				let mut keys = vec![RowKey::Update { label: "Try again" }];
@@ -158,7 +166,8 @@ fn apply_version_failed(row: &mut CardRow, f: &AgentFailure, update: Option<&Age
 			}
 		}
 		"tooOld" => {
-			if let Some(u) = update.filter(|u| u.state == "failed") {
+			// What an install lacked says nothing about an agent that is here.
+			if let Some(u) = update.filter(|u| u.state == "failed" && u.link.is_none()) {
 				row.fact = Some("Update didn't finish".to_owned());
 				row.tip = u.line.clone();
 				row.keys = vec![RowKey::Update { label: "Try again" }];
@@ -221,6 +230,11 @@ fn apply_account_failed(row: &mut CardRow, f: &AgentFailure, login: Option<&Agen
 	}
 }
 
+/// What the cards call an agent's update while it runs: a missing agent is installed.
+fn update_verb(installing: bool) -> &'static str {
+	if installing { "Installing" } else { "Updating" }
+}
+
 /// Builds the full setup card's rows (`Version` + `Account`, or `Own start command`).
 pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentUpdateState>) -> Vec<CardRow> {
 	let answered = agent_answered(health);
@@ -248,7 +262,7 @@ pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentU
 	let version_row = if let Some(u) = update.filter(|u| u.state == "running") {
 		let mut row = CardRow::bare("version", "Version", RowMark::Busy);
 		let installing = version_fail.as_ref().is_some_and(|f| f.problem == "notInstalled");
-		row.fact = Some(if installing { "Installing" } else { "Updating" }.to_owned());
+		row.fact = Some(update_verb(installing).to_owned());
 		row.tip = u.line.clone();
 		row
 	} else if update.is_some_and(|u| u.state == "done") && version_fail.as_ref().is_some_and(|f| matches!(f.problem.as_str(), "tooOld" | "notInstalled")) {
@@ -293,6 +307,11 @@ pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentU
 	vec![version_row, account_row]
 }
 
+/// The compact cards' sentence while the agent's update runs.
+fn updating_words(agent: FolderAgent, installing: bool) -> String {
+	format!("{} {}...", update_verb(installing), agent.label())
+}
+
 /// Compact one-sentence summary and fixing row while the agent cannot run.
 pub(crate) fn compact_card(health: Option<&AgentHealthView>, update: Option<&AgentUpdateState>) -> Option<CompactCard> {
 	let h = health?;
@@ -307,8 +326,13 @@ pub(crate) fn compact_card(health: Option<&AgentHealthView>, update: Option<&Age
 	};
 	let fixes = rows.iter().find(|r| r.id == target).or_else(|| rows.first())?.clone();
 	let agent = h.agent.label();
+	let update_state = update.filter(|_| target == "version").map(|u| u.state.as_str());
 	let sentence = if fixes.signing.is_some() {
 		"Finish in your browser.".to_owned()
+	} else if update_state == Some("running") {
+		updating_words(h.agent, f.problem == "notInstalled")
+	} else if update_state == Some("done") && matches!(f.problem.as_str(), "notInstalled" | "tooOld") {
+		format!("Checking {agent}...")
 	} else {
 		match f.problem.as_str() {
 			"notInstalled" => format!("{agent} isn't installed."),
@@ -347,10 +371,13 @@ pub(crate) struct AgentHealthSummary {
 	pub(crate) title: Option<SharedString>,
 	pub(crate) detail: Option<SharedString>,
 	pub(crate) fix: Option<SetupFix>,
+	/// The page of what the learner installs before `fix` can work.
+	pub(crate) first: Option<SetupFix>,
 	pub(crate) login_url: Option<SharedString>,
 	pub(crate) login_takes_code: bool,
 	pub(crate) login_failed: Option<SharedString>,
-	pub(crate) updating: bool,
+	/// "Installing Codex..." while an update runs.
+	pub(crate) updating: Option<SharedString>,
 	pub(crate) update_line: Option<SharedString>,
 	pub(crate) update_failed: Option<SharedString>,
 }
@@ -364,10 +391,11 @@ impl Default for AgentHealthSummary {
 			title: None,
 			detail: None,
 			fix: None,
+			first: None,
 			login_url: None,
 			login_takes_code: false,
 			login_failed: None,
-			updating: false,
+			updating: None,
 			update_line: None,
 			update_failed: None,
 		}
@@ -415,10 +443,14 @@ pub(crate) fn agent_health_summary(view: &AgentHealthView, update: Option<&Agent
 		None => (None, None),
 	};
 	let update = update.or(view.update.as_ref());
-	let updating = update.is_some_and(|u| u.state == "running");
-	let update_line = update.and_then(|u| u.line.as_ref()).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.clone()));
-	let update_failed = update.filter(|u| u.state == "failed").map(|u| {
-		let installing = view.failing.as_ref().is_some_and(|f| f.problem == "notInstalled");
+	let installing = view.failing.as_ref().is_some_and(|f| f.problem == "notInstalled");
+	let updating = update.filter(|u| u.state == "running").map(|_| updating_words(view.agent, installing).into());
+	// What an install lacked says nothing about an agent that is here.
+	let failed = update.filter(|u| u.state == "failed" && (installing || u.link.is_none()));
+	let first = failed.and_then(|u| u.link.clone()).map(|link| SetupFix::Open { label: GET_NODE, link: link.into() });
+	// A failed update's line shows as the failure, never a second time here.
+	let update_line = update.filter(|u| u.state != "failed").and_then(|u| u.line.as_ref()).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.clone()));
+	let update_failed = failed.map(|u| {
 		let fallback = if installing { "Install failed." } else { "Update failed." };
 		let line = u.line.as_deref().unwrap_or(fallback);
 		if u.command.is_empty() { SharedString::from(line.to_owned()) } else { SharedString::from(format!("{line} Run: {}", u.command)) }
@@ -437,6 +469,7 @@ pub(crate) fn agent_health_summary(view: &AgentHealthView, update: Option<&Agent
 		title,
 		detail,
 		fix,
+		first,
 		login_url,
 		login_takes_code,
 		login_failed,
@@ -635,7 +668,7 @@ mod tests {
 		missing_health.failing = Some(AgentFailure { check: "installed".to_owned(), problem: "notInstalled".to_owned(), reason: None, needs: None, link: Some("https://claude.ai".to_owned()) });
 		let missing_rows = card_rows(Some(&missing_health), None);
 		assert!(matches!(missing_rows[0].keys.first(), Some(RowKey::Update { label: "Install" })));
-		let installing = AgentUpdateState { state: "running".to_owned(), line: Some("Downloading...".to_owned()), command: "curl -fsSL https://claude.ai/install.sh | bash".to_owned() };
+		let installing = AgentUpdateState { state: "running".to_owned(), line: Some("Downloading...".to_owned()), command: "curl -fsSL https://claude.ai/install.sh | bash".to_owned(), link: None };
 		let busy_rows = card_rows(Some(&missing_health), Some(&installing));
 		assert_eq!(busy_rows[0].fact.as_deref(), Some("Installing"));
 		assert_eq!(busy_rows[0].tip.as_deref(), Some("Downloading..."));
@@ -681,6 +714,62 @@ mod tests {
 			assert_eq!(card.row.keys[0], RowKey::Open { label, href: "https://example.com".to_owned() });
 			assert_eq!(agent_health_summary(&health, None).fix, Some(SetupFix::Open { label, link: "https://example.com".into() }));
 		}
+	}
+
+	/// `agent` failing its version check with `problem`, whose key opens `link`.
+	fn version_failed(agent: FolderAgent, problem: &str) -> AgentHealthView {
+		let failure = AgentFailure { check: "installed".to_owned(), problem: problem.to_owned(), reason: None, needs: None, link: Some("https://example.com/guide".to_owned()) };
+		AgentHealthView {
+			agent,
+			checking: false,
+			own_command: false,
+			checks: vec![AgentCheckRow { check: "installed".to_owned(), state: "failed".to_owned(), fact: None, failure: Some(failure.clone()) }],
+			failing: Some(failure),
+			login: None,
+			update: None,
+		}
+	}
+
+	fn update_in(state: &str) -> AgentUpdateState {
+		AgentUpdateState { state: state.to_owned(), line: None, command: "npm install".to_owned(), link: None }
+	}
+
+	#[test]
+	fn the_compact_card_says_an_update_runs_even_before_its_first_line() {
+		for (problem, before, running) in [("notInstalled", "Codex isn't installed.", "Installing Codex..."), ("tooOld", "Codex is too old.", "Updating Codex...")] {
+			let health = version_failed(FolderAgent::Codex, problem);
+			let sentence = |update: Option<AgentUpdateState>| compact_card(Some(&health), update.as_ref()).expect("compact card shown").sentence;
+			assert_eq!(sentence(None), before);
+			assert_eq!(sentence(Some(update_in("running"))), running);
+			assert_eq!(sentence(Some(update_in("done"))), "Checking Codex...");
+			assert_eq!(sentence(Some(update_in("failed"))), before);
+			assert_eq!(agent_health_summary(&health, Some(&update_in("running"))).updating.as_deref(), Some(running), "Ask's card says it in the same words");
+		}
+
+		let mut signed_out = version_failed(FolderAgent::Codex, "signedOut");
+		signed_out.checks[0].check = "loggedIn".to_owned();
+		signed_out.failing.as_mut().unwrap().check = "loggedIn".to_owned();
+		assert_eq!(compact_card(Some(&signed_out), Some(&update_in("running"))).unwrap().sentence, FolderAgent::Codex.not_signed_in(), "the account's sentence stays the account's");
+	}
+
+	#[test]
+	fn an_install_that_needs_node_first_offers_its_page_and_no_command() {
+		let reason = "Installing Codex needs Node.js. Install Node.js, then try again.";
+		let needs_node = AgentUpdateState { state: "failed".to_owned(), line: Some(reason.to_owned()), command: String::new(), link: Some("https://example.com/node".to_owned()) };
+		let missing = version_failed(FolderAgent::Codex, "notInstalled");
+		let row = compact_card(Some(&missing), Some(&needs_node)).expect("compact card shown").row;
+		assert_eq!((row.fact.as_deref(), row.tip.as_deref(), row.run_command), (Some("Not installed"), Some(reason), None));
+		assert_eq!(row.keys, [RowKey::Open { label: "Get Node.js", href: "https://example.com/node".to_owned() }, RowKey::Update { label: "Try again" }]);
+
+		let ask = agent_health_summary(&missing, Some(&needs_node));
+		assert_eq!((ask.update_line, ask.update_failed.as_deref()), (None, Some(reason)), "the reason shows once");
+		assert_eq!((ask.first, ask.fix), (Some(SetupFix::Open { label: "Get Node.js", link: "https://example.com/node".into() }), Some(SetupFix::RunInstall)));
+
+		// Installed since in another way: Node.js is not what it needs.
+		let old = version_failed(FolderAgent::Codex, "tooOld");
+		assert_eq!(compact_card(Some(&old), Some(&needs_node)).unwrap().row.keys, [RowKey::Update { label: "Update" }]);
+		let ask = agent_health_summary(&old, Some(&needs_node));
+		assert_eq!((ask.first, ask.update_failed), (None, None));
 	}
 
 	#[test]
@@ -778,7 +867,7 @@ mod tests {
 				"login": null,
 				"update": null
 			})),
-			Some(&AgentUpdateState { state: "failed".to_owned(), line: None, command: String::new() }),
+			Some(&AgentUpdateState { state: "failed".to_owned(), line: None, command: String::new(), link: None }),
 		);
 		assert_eq!(install_failed.update_failed.as_deref(), Some("Install failed."));
 	}

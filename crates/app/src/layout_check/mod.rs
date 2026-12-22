@@ -481,10 +481,12 @@ fn placeholders_show_only_once_a_read_has_waited_150_ms() {
 	// At 100 ms the space page's blocks are kept unseen; at 200 ms they fill a much larger area.
 	assert!(unseen < 5_000, "unexpected placeholder blocks drawn before 150 ms ({unseen} pixels differ)");
 	assert!(shown > unseen + 20_000, "placeholder blocks were not drawn after 150 ms (unseen={unseen}, shown={shown})");
-	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	// Two things in the space would open its sidebar beside the page, which the waiting page has not.
+	let landed = |_| Snapshot { lessons: Read::Ready(Default::default()), ..views::no_deadlines(clock::now_ms()) };
+	let (mut cx, window, _frame) = open(1500., landed, Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	let panel = cx.update_window(window, |_, window, _| window.find(reg("progress:panel")).bounds()).unwrap();
 	let middle = Bounds::centered_at(panel.center(), size(px(80.), px(80.)));
 	let there = differing_from(&shown_pic, &bare, middle, 4);
-	assert!(there > 1_000, "no block stands where the page draws its panel ({there} pixels differ)");
+	assert!(there > 1_000, "no block stands where the page draws its panel, {panel:?} ({there} pixels differ)");
 }
 

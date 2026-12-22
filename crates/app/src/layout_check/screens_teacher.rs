@@ -170,6 +170,8 @@ fn open_for(shows: Shows, (width, height): (f32, f32)) -> (HeadlessAppContext, A
 				let mut settled = rich_activity_snapshot(now);
 				settled.round.live = false;
 				settled.feed = ActivityFeedData::default();
+				// "Go to" shows only for a change on another page than the space's own.
+				settled.recent[0].space_id = Some("spc_span".into());
 				frame.set_follow(false, cx);
 				frame.set_activity_fixture(settled, Vec::new(), ready(), Vec::new(), cx);
 			}

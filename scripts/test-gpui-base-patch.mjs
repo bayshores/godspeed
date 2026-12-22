@@ -1,6 +1,6 @@
 /**
- * test-gpui-base-patch.mjs: run the tests of the godspeed patch to GPUI Kit's text crate in
- * `vendor/gpui-base`, with GPUI Kit's own tests of the text view the patch changes.
+ * test-gpui-base-patch.mjs: run the tests of the godspeed patch to GPUI Kit's base crate in
+ * `vendor/gpui-base`, with GPUI Kit's own tests of the text view and the indent keys it changes.
  *
  *   node scripts/test-gpui-base-patch.mjs
  *
@@ -116,7 +116,7 @@ writeIfChanged(
 	),
 );
 
-const run = spawnSync("cargo", ["test", "--manifest-path", path.join(copy, "Cargo.toml"), "--features", "test-support", "--lib", "--", "text::"], {
+const run = spawnSync("cargo", ["test", "--manifest-path", path.join(copy, "Cargo.toml"), "--features", "test-support", "--lib", "--", "text::", "input::indent::", "input::state::tests::godspeed::"], {
 	stdio: ["inherit", "pipe", "inherit"],
 	encoding: "utf-8",
 	maxBuffer: 64 * 1024 * 1024,
@@ -129,7 +129,7 @@ if (run.error || run.signal) {
 }
 // A filter that matches no test passes with none run, so the patch's tests must have run.
 if (run.status === 0 && !/test result: ok\. [1-9]\d* passed/.test(run.stdout)) {
-	console.error("test-gpui-base-patch: no test of the patch ran; the `text::` filter matches none.");
+	console.error("test-gpui-base-patch: no test of the patch ran; the `text::`, `input::indent::` and `input::state::tests::godspeed::` filters match none.");
 	process.exit(1);
 }
 process.exit(run.status ?? 1);

@@ -22,7 +22,7 @@ use gs_files::walk::{SkippedFiles, walk_linked_folder};
 use gs_json::{Json, Obj, json};
 
 use super::space_card::space_file_path;
-use super::vault_skip::vault_skip;
+use super::vault_skip::{godspeeds_new_notes, vault_skip};
 use super::files::{drop_file, file_in, import_running, mutate_files, new_file_id};
 use super::pipeline::enqueue_file;
 use super::state::SeenFile;
@@ -118,21 +118,26 @@ fn read_new_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
 
 /// Unlink: the linked files leave the space, their facts with them.
 pub(crate) fn unlink_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
-	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
-	if !record["linkedFolder"].truthy() {
-		return fail("no_folder", "This space has no linked folder");
-	}
-	let linked: Vec<Json> = record["files"].items().iter().filter(|f| f["origin"].str_or_empty() == "linked").cloned().collect();
-	if linked.iter().any(|f| import_running(app, space_id, f)) {
-		return fail("extraction_running", "A linked file is being turned into facts. Try again when it finishes.");
-	}
-	for file in &linked {
-		if let Some(current) = app.stores.spaces.get_space(space_id) {
-			drop_file(app, &current, file, false);
+	let updated = {
+		// Held until the folder is unlinked, so no scan adds a dropped file back in between: a scan
+		// that waited finds no folder and stops.
+		let _held = app.locks.lock(LockKey::Space(space_id));
+		let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
+		if !record["linkedFolder"].truthy() {
+			return fail("no_folder", "This space has no linked folder");
 		}
-	}
-	app.spaces.folder_scans.lock().remove(space_id);
-	let updated = app.stores.spaces.update_space(space_id, &json!({ "linkedFolder": null })).map_err(SpaceFailure::thrown)?;
+		let linked: Vec<Json> = record["files"].items().iter().filter(|f| f["origin"].str_or_empty() == "linked").cloned().collect();
+		if linked.iter().any(|f| import_running(app, space_id, f)) {
+			return fail("extraction_running", "A linked file is being turned into facts. Try again when it finishes.");
+		}
+		for file in &linked {
+			if let Some(current) = app.stores.spaces.get_space(space_id) {
+				drop_file(app, &current, file, false);
+			}
+		}
+		app.spaces.folder_scans.lock().remove(space_id);
+		app.stores.spaces.update_space(space_id, &json!({ "linkedFolder": null })).map_err(SpaceFailure::thrown)?
+	};
 	super::folder_watch::sync_folder_watchers(app);
 	Ok(updated)
 }
@@ -193,13 +198,14 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) 
 	if wait_for_triage(app, space_id, linking) {
 		return;
 	}
-	let Some(root) = app.stores.spaces.get_space(space_id).and_then(|record| scanned_folder(&record).map(str::to_owned)) else { return };
-	let root = root.as_str();
+	let Some(space) = app.stores.spaces.get_space(space_id) else { return };
+	let Some(root) = scanned_folder(&space) else { return };
+	let skip = vault_skip(app, Path::new(root));
 	let walked = std::fs::metadata(root).and_then(|meta| {
 		if !meta.is_dir() {
 			return Err(io::Error::other("not a folder"));
 		}
-		walk_linked_folder(Path::new(root), &app.spaces.text_checks, &vault_skip(app, Path::new(root)))
+		walk_linked_folder(Path::new(root), &app.spaces.text_checks, &skip)
 	});
 	let walk = match walked {
 		Ok(walk) => walk,
@@ -211,6 +217,7 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) 
 		}
 	};
 	let sigs: Vec<(&String, io::Result<String>)> = walk.files.iter().map(|rel| (rel, stat_sig(&Path::new(root).join(rel)))).collect();
+	let not_added = godspeeds_new_notes(app, Path::new(root), &space, &skip, &sigs);
 	// The folder is read above without the lock (it can be slow); what it means is decided under
 	// it, from the record and the files seen as the last scan left them, so two scans at once never
 	// both add the same new file.
@@ -272,6 +279,9 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) 
 	let mut settling = 0;
 	for (rel, sig) in sigs {
 		let Ok(sig) = sig else { continue };
+		if not_added.contains(rel) && known_file(rel).is_none() {
+			continue;
+		}
 		if !settled(rel, Some(sig.clone())) {
 			if known_file(rel).is_none() {
 				settling += 1;
@@ -404,6 +414,54 @@ impl RecordCache {
 	}
 }
 
+/// The entry of a file with the contents `fp`: a copied file, or one of the folder files that went.
+fn same_contents<'a>(record: &'a Json, fp: &str, gone: &HashSet<String>) -> Option<&'a Json> {
+	record["files"].items().iter().find(|f| f["contentFp"].str_or_empty() == fp && (f["origin"].str_or_empty() == "copied" || gone.contains(f["id"].str_or_empty())))
+}
+
+/// Gives the entry with the same contents to the new file `file`, read at `abs`, and deletes the
+/// space's own copy when that entry had one. The file was read without the space's lock, and the
+/// folder may have been unlinked or swapped meanwhile, so the space is checked again under it. False
+/// when nothing was taken over or saved: the copy stays.
+fn take_over_entry(app: &Arc<App>, space_id: &str, file: &Json, abs: &str, sig: &str, fp: &str, unmatched: &mut HashSet<String>) -> bool {
+	let _held = app.locks.lock(LockKey::Space(space_id));
+	let Some(record) = app.stores.spaces.get_space(space_id) else { return false };
+	let id = file["id"].str_or_empty();
+	if file_in(&record, id).and_then(|listed| space_file_path(app, &record, listed)).as_deref() != Some(abs) {
+		return false;
+	}
+	let Some(matched) = same_contents(&record, fp, unmatched) else { return false };
+	let matched_id = matched["id"].str_or_empty();
+	unmatched.remove(matched_id);
+	let saved = mutate_files(
+		app,
+		space_id,
+		|files| {
+			files
+				.into_iter()
+				.filter(|f| f["id"].as_str() != Some(id))
+				.map(|mut f| {
+					if f["id"].as_str() == Some(matched_id)
+						&& let Some(obj) = f.as_obj_mut()
+					{
+						obj.insert("origin", "linked");
+						obj.insert("name", file["name"].clone());
+						obj.insert("path", file["path"].clone());
+						obj.insert("statSig", sig);
+					}
+					f
+				})
+				.collect()
+		},
+		&[],
+	)
+	.is_some();
+	if saved && matched["origin"].str_or_empty() == "copied" {
+		remove_copy_dir(app, space_id, matched_id);
+	}
+	saved
+}
+
 async fn triage_files(app: Arc<App>, space_id: String, added_ids: Vec<String>, gone: Vec<Json>, announce: bool) {
 	let app = &app;
 	let space_id = space_id.as_str();
@@ -428,40 +486,11 @@ async fn triage_files(app: Arc<App>, space_id: String, added_ids: Vec<String>, g
 			fresh.push(file);
 			continue;
 		};
-		let matched = cache.get(app, space_id).and_then(|r| {
-			r["files"].items().iter().find(|f| f["contentFp"].str_or_empty() == fp && (f["origin"].str_or_empty() == "copied" || unmatched.contains(f["id"].str_or_empty()))).cloned()
-		});
-		let Some(matched) = matched else {
+		let found = cache.get(app, space_id).is_some_and(|record| same_contents(record, &fp, &unmatched).is_some());
+		// A file that changed or went while it was read is not known to match any more.
+		let taken = found && stat_sig(Path::new(&abs)).is_ok_and(|now| now == sig) && take_over_entry(app, space_id, &file, &abs, &sig, &fp, &mut unmatched);
+		if !taken {
 			fresh.push(file);
-			continue;
-		};
-		let matched_id = matched["id"].str_or_empty().to_owned();
-		let was_copied = matched["origin"].str_or_empty() == "copied";
-		unmatched.remove(&matched_id);
-		mutate_files(
-			app,
-			space_id,
-			|files| {
-				files
-					.into_iter()
-					.filter(|f| f["id"].as_str() != Some(id.as_str()))
-					.map(|mut f| {
-						if f["id"].as_str() == Some(matched_id.as_str())
-							&& let Some(obj) = f.as_obj_mut()
-						{
-							obj.insert("origin", "linked");
-							obj.insert("name", file["name"].clone());
-							obj.insert("path", file["path"].clone());
-							obj.insert("statSig", sig.as_str());
-						}
-						f
-					})
-					.collect()
-			},
-			&[],
-		);
-		if was_copied {
-			remove_copy_dir(app, space_id, &matched_id);
 		}
 	}
 	let still: Vec<Json> = gone
@@ -513,8 +542,144 @@ pub(super) fn remove_copy_dir(app: &App, space_id: &str, file_id: &str) {
 
 #[cfg(test)]
 mod tests {
+	use std::path::PathBuf;
+	use std::sync::atomic::{AtomicBool, Ordering};
+	use std::task::Poll;
+
 	use super::*;
-	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::app::test_support::{Scratch, scratch_dir, test_app};
+
+	#[tokio::test]
+	async fn a_folder_unlinked_while_it_is_scanned_leaves_none_of_its_files() {
+		let root = scratch_dir("unlink-scan");
+		let app = test_app(&root);
+		let folder = root.join("notes");
+		std::fs::create_dir_all(&folder).unwrap();
+		let (mut files, mut seen) = (Vec::new(), HashMap::new());
+		for week in 0..30 {
+			let name = format!("week{week}.md");
+			fsx::write_text_atomic(&folder.join(&name), &format!("# Week {week}\n\nSets and functions.\n")).unwrap();
+			let sig = stat_sig(&folder.join(&name)).unwrap();
+			files.push(json!({ "id": format!("f_{week}"), "origin": "linked", "name": name, "path": name, "kind": "study", "contentFp": "x", "statSig": sig, "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" }));
+			seen.insert(name, SeenFile { sig: Some(sig), since: 0 });
+		}
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.spaces.save_files(&id, files, &[]).unwrap();
+		app.stores.spaces.update_space(&id, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
+		app.spaces.seen_files.lock().insert(id.clone(), seen);
+
+		let unlinked = Arc::new(AtomicBool::new(false));
+		let (scanning, space_id, done) = (app.clone(), id.clone(), unlinked.clone());
+		let scans = gs_base::tasks::spawn_blocking("test", move || {
+			while !done.load(Ordering::Relaxed) {
+				scan_linked_folder(&scanning, &space_id, false);
+			}
+		});
+		let (unlinking, space_id) = (app.clone(), id.clone());
+		let unlink = gs_base::tasks::spawn_blocking("test", move || unlink_folder(&unlinking, &space_id).map(drop).map_err(|failure| failure.code)).await;
+		unlinked.store(true, Ordering::Relaxed);
+		scans.await.unwrap();
+		assert_eq!(unlink.unwrap(), Ok(()));
+		let record = app.stores.spaces.get_space(&id).unwrap();
+		assert!(!record["linkedFolder"].truthy());
+		assert!(record["files"].items().is_empty(), "files came back: {:?}", record["files"]);
+	}
+
+	/// A space with week1.md copied in, whose linked folder holds the same file, just found.
+	struct CopyAndTwin {
+		root: Scratch,
+		app: Arc<App>,
+		id: String,
+		copy: PathBuf,
+	}
+
+	impl CopyAndTwin {
+		async fn new(label: &str) -> CopyAndTwin {
+			let root = scratch_dir(label);
+			let app = test_app(&root);
+			let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+			let folder = root.join("notes");
+			let copy = app.stores.spaces.files_dir(&id).unwrap().join("f_copy").join("week1.md");
+			for file in [&folder.join("week1.md"), &copy] {
+				std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+				fsx::write_text_atomic(file, "# Week 1\n\nSets and functions.\n").unwrap();
+			}
+			let fp = fingerprint_file(&copy).await.unwrap();
+			let files = vec![
+				json!({ "id": "f_copy", "origin": "copied", "name": "week1.md", "path": "f_copy/week1.md", "kind": "study", "contentFp": fp, "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" }),
+				json!({ "id": "f_new", "origin": "linked", "name": "week1.md", "path": "week1.md", "kind": "study", "contentFp": "", "status": "pending", "addedAt": "2030-01-01T00:00:00.000Z" }),
+			];
+			app.stores.spaces.save_files(&id, files, &[]).unwrap();
+			app.stores.spaces.update_space(&id, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
+			CopyAndTwin { root, app, id, copy }
+		}
+
+		/// Triages the new file, with `change` made while the file is being read.
+		async fn triage_during(&self, change: impl FnOnce()) {
+			let mut triage = Box::pin(triage_files(self.app.clone(), self.id.clone(), vec!["f_new".to_owned()], Vec::new(), false));
+			let reading = std::future::poll_fn(|cx| Poll::Ready(triage.as_mut().poll(cx).is_pending())).await;
+			assert!(reading, "the triage ended before the file was read");
+			change();
+			triage.await;
+		}
+
+		/// Each listed file's id and origin.
+		fn listed(&self) -> Vec<(String, String)> {
+			let record = self.app.stores.spaces.get_space(&self.id).unwrap();
+			record["files"].items().iter().map(|f| (f["id"].str_or_empty().to_owned(), f["origin"].str_or_empty().to_owned())).collect()
+		}
+	}
+
+	fn row(id: &str, origin: &str) -> (String, String) {
+		(id.to_owned(), origin.to_owned())
+	}
+
+	#[tokio::test]
+	async fn a_new_folder_file_takes_over_the_copied_file_with_its_contents() {
+		let space = CopyAndTwin::new("triage-match").await;
+		space.triage_during(|| {}).await;
+		assert_eq!(space.listed(), [row("f_copy", "linked")]);
+		assert!(!space.copy.exists(), "the folder's file replaces the copy");
+	}
+
+	#[tokio::test]
+	async fn a_folder_unlinked_while_its_new_file_is_read_keeps_the_copied_file() {
+		let space = CopyAndTwin::new("triage-unlink").await;
+		space.triage_during(|| drop(unlink_folder(&space.app, &space.id).map_err(|failure| failure.code).unwrap())).await;
+		assert_eq!(space.listed(), [row("f_copy", "copied")]);
+		assert!(space.copy.exists());
+	}
+
+	#[tokio::test]
+	async fn a_folder_swapped_while_its_new_file_is_read_keeps_the_copied_file() {
+		let space = CopyAndTwin::new("triage-swap").await;
+		let other = space.root.join("other");
+		std::fs::create_dir_all(&other).unwrap();
+		space.triage_during(|| save_linked_folder(&space.app, &space.id, &other.to_string_lossy()).map_err(|failure| failure.code).unwrap()).await;
+		assert_eq!(space.listed(), [row("f_copy", "copied"), row("f_new", "linked")]);
+		assert!(space.copy.exists());
+	}
+
+	#[tokio::test]
+	async fn a_folder_file_deleted_while_it_is_read_keeps_the_copied_file() {
+		let space = CopyAndTwin::new("triage-deleted").await;
+		space.triage_during(|| std::fs::remove_file(space.root.join("notes/week1.md")).unwrap()).await;
+		assert!(space.listed().contains(&row("f_copy", "copied")));
+		assert!(space.copy.exists());
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_copied_file_stays_when_the_file_list_cannot_be_saved() {
+		use crate::app::test_support::set_writable;
+
+		let space = CopyAndTwin::new("triage-save-fails").await;
+		let space_dir = space.app.paths.spaces.join(&space.id);
+		space.triage_during(|| set_writable(&space_dir, false)).await;
+		set_writable(&space_dir, true);
+		assert_eq!(space.listed(), [row("f_copy", "copied"), row("f_new", "linked")]);
+		assert!(space.copy.exists());
+	}
 
 	#[tokio::test]
 	async fn two_scans_at_once_add_a_new_file_once() {
@@ -543,10 +708,10 @@ mod tests {
 		assert_eq!(record["files"].items().iter().filter(|f| f["path"].str_or_empty() == "week1.md").count(), 1);
 	}
 
-	#[tokio::test]
-	async fn a_scan_of_a_vault_skips_godspeeds_notes_but_reads_a_kept_one() {
-		let root = scratch_dir("scan-vault");
-		let app = test_app(&root);
+	/// A space linked to the vault picked in Settings. In it are a note godspeed wrote, a loose one,
+	/// one with `godspeed: keep`, and one handed over that has its topic's id by now.
+	fn space_on_a_vault(root: &Path) -> (Arc<App>, String) {
+		let app = test_app(root);
 		let folder = root.join("vault");
 		let write = |rel: &str, text: &str| {
 			std::fs::create_dir_all(folder.join(rel).parent().unwrap()).unwrap();
@@ -554,6 +719,7 @@ mod tests {
 		};
 		write("CSE 21/Sorting.md", "---\ngodspeed: tpc_1\n---\nSorting.\n");
 		write("Mine.md", "---\ngodspeed: keep\n---\nMy note.\n");
+		write("Handed.md", "---\ngodspeed: tpc_3\n---\nMy other note.\n");
 		write("Loose.md", "# Loose\n\nA plain note.\n");
 		let space = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
 		let id = space["id"].as_str().unwrap().to_owned();
@@ -565,14 +731,40 @@ mod tests {
 				record.get_mut("folders").unwrap().try_set(id.as_str(), "CSE 21").unwrap();
 				record.get_mut("notes").unwrap().try_set("tpc_1", json!({ "spaceId": id, "path": "CSE 21/Sorting.md", "state": "active" })).unwrap();
 				record.get_mut("notes").unwrap().try_set("tpc_2", json!({ "spaceId": id, "path": "Mine.md", "state": "kept" })).unwrap();
+				record.get_mut("notes").unwrap().try_set("tpc_3", json!({ "spaceId": id, "path": "Handed.md", "state": "kept" })).unwrap();
 				Ok(())
 			})
 			.unwrap();
-		scan_linked_folder(&app, &id, true);
-		let record = app.stores.spaces.get_space(&id).unwrap();
-		let mut paths: Vec<&str> = record["files"].items().iter().map(|f| f["path"].str_or_empty()).collect();
+		(app, id)
+	}
+
+	/// The paths of the space's files after a scan, in order.
+	fn paths_after_a_scan(app: &Arc<App>, id: &str) -> Vec<String> {
+		scan_linked_folder(app, id, true);
+		let record = app.stores.spaces.get_space(id).unwrap();
+		let mut paths: Vec<String> = record["files"].items().iter().map(|f| f["path"].str_or_empty().to_owned()).collect();
 		paths.sort_unstable();
-		assert_eq!(paths, ["Loose.md", "Mine.md"]);
+		paths
+	}
+
+	#[tokio::test]
+	async fn a_scan_of_a_vault_skips_godspeeds_notes_but_reads_a_kept_one() {
+		let root = scratch_dir("scan-vault");
+		let (app, id) = space_on_a_vault(&root);
+		assert_eq!(paths_after_a_scan(&app, &id), ["Handed.md", "Loose.md", "Mine.md"]);
+	}
+
+	#[tokio::test]
+	async fn a_scan_skips_godspeeds_notes_after_the_vault_is_unlinked_or_another_is_picked() {
+		for another in [false, true] {
+			let root = scratch_dir("scan-old-vault");
+			let (app, id) = space_on_a_vault(&root);
+			let second = root.join("second");
+			std::fs::create_dir_all(&second).unwrap();
+			let path = if another { Json::from(second.to_string_lossy().into_owned()) } else { Json::Null };
+			crate::vault::change_vault(&app, &json!({ "path": path })).unwrap();
+			assert_eq!(paths_after_a_scan(&app, &id), ["Handed.md", "Loose.md", "Mine.md"], "another vault: {another}");
+		}
 	}
 
 	#[test]

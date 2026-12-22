@@ -15,7 +15,7 @@ use gs_files::walk::walk_markdown;
 use gs_search::vault::{MAX_NOTE_CHARS, VaultEntry, VaultHit, VaultIndex, VaultOwner, first_chars};
 
 /// The most notes read; a bigger vault is read in folder order up to this many.
-const MAX_VAULT_NOTES: usize = 5_000;
+pub(super) const MAX_VAULT_NOTES: usize = 5_000;
 
 /// What the reader keeps of one note.
 pub(crate) struct Note {
@@ -129,10 +129,15 @@ impl VaultReader {
 	}
 
 	/// The path of the note whose `godspeed` key is `topic_id`. The learner may have copied it, so
-	/// the `recorded` path wins while its note has the key, then the first in path order.
-	pub fn path_of_topic(&self, topic_id: &str, recorded: Option<&str>) -> Option<&str> {
-		let paths = self.notes_with(|n| n.owner == Some(Owner::Topic(topic_id.to_owned())));
-		paths.iter().find(|path| recorded == Some(**path)).or(paths.first()).copied()
+	/// the `recorded` path wins while its note has the key, then the first in path order. In a vault
+	/// past the limit the recorded note may not be among the ones read, so its file is asked.
+	pub fn path_of_topic<'a>(&'a self, topic_id: &str, recorded: Option<&'a str>) -> Option<&'a str> {
+		let owner = Some(Owner::Topic(topic_id.to_owned()));
+		let has_key = |path: &str| match self.note(path) {
+			Some(note) => note.owner == owner,
+			None => self.capped && read_note(&self.root, path).is_ok_and(|note| note.owner == owner),
+		};
+		recorded.filter(|path| has_key(path)).or_else(|| self.notes_with(|n| n.owner == owner).first().copied())
 	}
 
 	/// The first note in path order of each topic a `godspeed` key names, by topic id.

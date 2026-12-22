@@ -21,12 +21,16 @@ impl AppFile {
 		AppFile { file: paths.data.join(name), name, version, locks: locks.clone() }
 	}
 
-	/// The saved record; null when the file is missing or unusable (a broken one is set aside).
-	/// Under the file's lock, so a save landing between the read and the set-aside is never the
-	/// file that goes aside.
+	/// The saved record; null when the file is missing or unusable (a broken one is set aside, one
+	/// that cannot be read is logged). Only for a caller that saves nothing from it; the others use
+	/// `update`. Under the file's lock, so a save landing between the read and the set-aside is
+	/// never the file that goes aside.
 	pub fn read(&self) -> Json {
 		let _guard = self.locks.lock(LockKey::AppFile(self.name));
-		self.read_held()
+		self.read_held().unwrap_or_else(|err| {
+			eprintln!("[store] could not read {}: {err}", self.name);
+			Json::Null
+		})
 	}
 
 	/// Saves `fields` after the version stamp, under the file's lock.
@@ -36,18 +40,20 @@ impl AppFile {
 	}
 
 	/// Reads, lets `change` decide, and saves what it returns (nothing for None) under the file's
-	/// lock. `change` gets the saved record and gives the fields to save and a result.
+	/// lock. `change` gets the saved record and gives the fields to save and a result. A file that
+	/// cannot be read is an error before `change` runs, so nothing is saved over it.
 	pub fn update<T>(&self, change: impl FnOnce(&Json) -> Result<(Option<Json>, T), String>) -> Result<T, String> {
 		let _guard = self.locks.lock(LockKey::AppFile(self.name));
-		let (fields, result) = change(&self.read_held())?;
+		let (fields, result) = change(&self.read_held()?)?;
 		if let Some(fields) = fields {
 			self.write_held(fields)?;
 		}
 		Ok(result)
 	}
 
-	fn read_held(&self) -> Json {
-		fsx::read_json_or_set_aside(&self.file).unwrap_or(Json::Null)
+	fn read_held(&self) -> Result<Json, String> {
+		let saved = fsx::load_json(&self.file).map_err(|err| fsx::node_error_message(&err, "open", &self.file))?;
+		Ok(saved.unwrap_or(Json::Null))
 	}
 
 	fn write_held(&self, fields: Json) -> Result<(), String> {
@@ -96,6 +102,28 @@ mod tests {
 		file.update(|_| Ok((None, ()))).unwrap();
 		assert_eq!(file.read()["items"].items().len(), 2);
 		assert_eq!(file.update::<()>(|_| Err("no".to_owned())), Err("no".to_owned()));
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn an_update_of_a_file_that_cannot_be_read_saves_nothing() {
+		let root = std::env::temp_dir().join(format!("gs-app-file-unread-{}", gs_base::ids::uuid()));
+		let file = file_in(&root);
+		file.write(json!({ "items": [1, 2] })).unwrap();
+		let (path, kept) = (root.join("data/things.json"), root.join("kept.json"));
+		// A folder in the file's place cannot be read as a file on any system.
+		std::fs::rename(&path, &kept).unwrap();
+		std::fs::create_dir(&path).unwrap();
+		let mut asked = false;
+		let changed = file.update(|_| {
+			asked = true;
+			Ok((Some(json!({ "items": [3] })), ()))
+		});
+		assert!(changed.is_err() && !asked, "the change was made from an empty record");
+		assert!(file.read().is_null(), "a read that saves nothing still answers");
+		std::fs::remove_dir(&path).unwrap();
+		std::fs::rename(&kept, &path).unwrap();
+		assert_eq!(file.read()["items"].items().len(), 2);
 		let _ = std::fs::remove_dir_all(&root);
 	}
 

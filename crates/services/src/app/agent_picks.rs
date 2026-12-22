@@ -5,7 +5,7 @@ use gs_core::messages::chat_record::picked_on;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, Obj};
 
-use super::agent_folder::{STATE, SetUpError, agent_folder_view, folder_agent, read_state, write_state};
+use super::agent_folder::{STATE, SetUpError, agent_folder_view, folder_agent, load_state, read_state, write_state};
 use crate::App;
 
 /// What the learner picks for each agent's new lessons and chats, saved under its own key as
@@ -196,7 +196,7 @@ fn set_agent_picks(app: &App, given: &Json, pick: Pick) -> Result<Json, SetUpErr
 
 fn write_picks(app: &App, pick: Pick, changes: &[(FolderAgent, Option<String>)]) -> Result<(), String> {
 	let _held = app.locks.lock(STATE);
-	let mut state = read_state(app);
+	let mut state = load_state(app)?;
 	let mut saved = match state.get(pick.key()) {
 		Some(Json::Obj(saved)) => saved.clone(),
 		_ => Obj::new(),

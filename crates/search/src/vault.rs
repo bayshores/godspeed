@@ -48,6 +48,13 @@ pub struct VaultIndex {
 	words: KeywordIndex,
 }
 
+/// `text` with a space for each Markdown mark that is not punctuation, and for each tab: the
+/// keyword index splits words only at spaces and punctuation, so `malloc` in backticks would be
+/// another word than malloc.
+fn without_marks(text: &str) -> String {
+	text.replace(['`', '=', '|', '~', '^', '$', '<', '>', '\t'], " ")
+}
+
 /// A note's text cut to its first `n` characters.
 pub fn first_chars(text: &str, n: usize) -> String {
 	text.chars().take(n).collect()
@@ -62,7 +69,7 @@ impl VaultIndex {
 		for entry in entries {
 			let body = entry.text.trim();
 			let snippet = first_chars(&body.split_whitespace().collect::<Vec<_>>().join(" "), NOTE_SNIPPET_CHARS);
-			texts.insert(entry.path.clone(), format!("{}\n{}", entry.title, first_chars(body, MAX_NOTE_CHARS)));
+			texts.insert(entry.path.clone(), without_marks(&format!("{}\n{}", entry.title, first_chars(body, MAX_NOTE_CHARS))));
 			hits.insert(entry.path.clone(), VaultHit { name: entry.title, path: entry.path, owner: entry.owner, snippet });
 		}
 		let words = keyword_index(texts.iter().map(|(path, text)| (path.as_str(), text.as_str()))).expect("paths are distinct");
@@ -80,7 +87,7 @@ impl VaultIndex {
 	/// Up to `n` notes for the query, best first. A search that matches nothing finds nothing; no
 	/// score is cut off.
 	pub fn search(&self, query: &str, n: usize) -> Vec<VaultHit> {
-		keyword_ranking(&self.words, query, n).iter().filter_map(|path| self.hits.get(path)).cloned().collect()
+		keyword_ranking(&self.words, &without_marks(query), n).iter().filter_map(|path| self.hits.get(path)).cloned().collect()
 	}
 
 	/// The note at `path` (relative to the vault), if it was indexed.
@@ -115,6 +122,17 @@ mod tests {
 		assert!(owners.contains(&("Mine".to_owned(), VaultOwner::Kept)));
 		assert!(owners.contains(&("Loose".to_owned(), VaultOwner::Learner)));
 		assert!(index.search("zebra", 10).is_empty());
+	}
+
+	#[test]
+	fn a_word_inside_markdown_marks_is_found() {
+		let text = "Use `malloc` here, ==pigeonhole principle==, $n$ and [[Binary search|halving]].\n1.\tcalloc";
+		let index = VaultIndex::new(vec![entry("Marks.md", text, VaultOwner::Learner), entry("Other.md", "Nothing of it.", VaultOwner::Learner)]);
+		for query in ["malloc", "`malloc`", "pigeonhole", "principle", "n", "search", "halving", "calloc"] {
+			let found: Vec<String> = index.search(query, 5).into_iter().map(|hit| hit.path).collect();
+			assert_eq!(found, ["Marks.md"], "{query}");
+		}
+		assert!(index.note("Marks.md").unwrap().snippet.starts_with("Use `malloc` here, ==pigeonhole principle==, $n$"), "the snippet keeps the note's own text");
 	}
 
 	#[test]

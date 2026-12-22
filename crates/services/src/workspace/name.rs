@@ -35,7 +35,7 @@ pub(super) fn holds_wrapper(text: &str) -> bool {
 
 /// `text` with each paste's two tags taken out, the paste standing as it was typed. A paste left
 /// open runs to the end; anything that is not a whole tag stays as it was written.
-fn unwrapped(text: &str) -> String {
+pub(super) fn unwrapped(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
 	let mut rest = text;
 	while let Some((start, end, close)) = next_paste(rest) {

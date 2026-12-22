@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use gpui_kit::Focusable as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{HeadlessAppContext, px, size};
+use gpui_kit::{HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
-use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, choice_question, plain_chat_record, typed_question};
+use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, choice_question, file_mark, plain_chat_record, typed_question};
 use super::screens_chat_first_shots::{SLIDE_FILE, bounds_of, has_ancestor, open_space_chat};
 use super::screens_one_window::{OS, PROB, one_window_snapshot, shows};
+use super::scroll_glides::cite;
 use super::{click_and_settle, open_in, settle};
 use crate::derive::lesson::Verdict;
 use crate::derive::lesson_dock::LessonDocument;
@@ -27,6 +28,7 @@ use crate::reading::SourceOpened;
 use crate::records::Read;
 use crate::records::lesson::{ChoiceOption, PendingQuestion, QuestionKind};
 use crate::records::lesson_questions::ChoiceSpec;
+use crate::view_state::RightTab;
 
 pub(super) fn quick_check_question(multi: bool) -> PendingQuestion {
 	PendingQuestion {
@@ -90,7 +92,7 @@ fn a_narrow_window_routes_citations_and_document_to_dock() {
 	cx.update(|cx| {
 		let passage = lesson.read(cx).blocks.iter().find_map(|b| if let Block::Passage { text, .. } = b { Some(text.clone()) } else { None });
 		if let Some(passage) = passage {
-			passage.update(cx, |_, cx| cx.emit(SourceOpened("Lecture 04 Slides.pdf, p. 2".to_owned())));
+			passage.update(cx, |_, cx| cx.emit(SourceOpened(file_mark(SLIDE_FILE, "p. 2", "Lecture 04 Slides.pdf"))));
 		}
 	});
 	settle(&mut cx, window);
@@ -100,6 +102,42 @@ fn a_narrow_window_routes_citations_and_document_to_dock() {
 	});
 	assert!(dock, "a citation in a narrow window must open the Document dock");
 	assert_eq!(page, 2, "a citation in a narrow window must jump to page 2");
+}
+
+/// The marks name a lecture and the notes by their ids, under another file's name and an old one: the
+/// id decides, and any kind of file opens beside the chat.
+#[test]
+fn a_mark_opens_the_file_of_its_id_beside_the_chat_whatever_its_kind_or_name() {
+	let (mut cx, _, frame) = open_space_chat(1440., 900., clock::now_ms(), None);
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	for (mark, file_id, page) in [
+		(file_mark("f_l2", "p. 3", "Lecture 04: Conditional Probability and Bayes' Rule.pdf"), "f_l2", 3),
+		(file_mark("f_n1", "lines 1\u{2013}22", "Old notes.md"), "f_n1", 1),
+	] {
+		cite(&mut cx, &lesson, mark);
+		cx.run_until_parked();
+		let (place, tab, open) = cx.update(|cx| {
+			let frame = frame.read(cx);
+			let view = frame.view_state();
+			(frame.place(), view.right_tab(PROB), view.open_right_file(PROB).map(|file| (file.file_id.clone(), file.page)))
+		});
+		assert_eq!(place, Place::SavedLesson(CHAT_ID.into()), "the mark of {file_id} left the chat");
+		assert_eq!(tab, RightTab::File, "the mark of {file_id} did not show the File tab");
+		assert_eq!(open, Some((file_id.into(), page)), "the mark opened another file or page");
+	}
+}
+
+/// Under 960 pt the chat has no right column, and the Document panel shows only the lesson's PDFs.
+#[test]
+fn a_mark_a_narrow_window_cannot_show_keeps_the_chat_and_says_why() {
+	let (mut cx, window, frame) = open_space_chat(900., 900., clock::now_ms(), None);
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	cite(&mut cx, &lesson, file_mark("f_n1", "lines 1\u{2013}22", "Midterm 2 Study Notes.md"));
+	settle(&mut cx, window);
+	let (place, dock, notices) = cx.update(|cx| (frame.read(cx).place(), lesson.read(cx).panels.document_open(), frame.read(cx).notice_words()));
+	assert_eq!(place, Place::SavedLesson(CHAT_ID.into()), "the mark left the chat");
+	assert!(!dock, "the Document panel opened for a file it cannot show");
+	assert_eq!(notices, vec![SharedString::from("This window is too narrow to show Midterm 2 Study Notes.md. Make it wider, then click again.")]);
 }
 
 #[test]
@@ -125,7 +163,7 @@ fn an_unsorted_chat_with_pdfs_opens_the_document_dock_not_a_broken_right_file() 
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("head", "document")), "an unsorted chat with PDFs must keep the Document top-bar button");
 
-	cx.update(|cx| lesson.update(cx, |p, cx| p.open_source("Reading notes.pdf, p. 2", cx)));
+	cx.update(|cx| lesson.update(cx, |p, cx| p.open_source(&file_mark("doc_loose", "p. 2", "Reading notes.pdf"), cx)));
 	settle(&mut cx, window);
 	assert!(cx.update(|cx| lesson.read(cx).panels.document_open()), "an unsorted chat's citation must open the Document dock");
 	assert_eq!(cx.update(|cx| lesson.read(cx).panels.doc_page), 2);

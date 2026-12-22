@@ -276,6 +276,18 @@ mod tests {
 	}
 
 	#[test]
+	fn a_side_question_never_passes_a_check_the_learner_may_ignore() {
+		let mut record = quiz_record();
+		record.as_obj_mut().unwrap().insert("kind", "study");
+		assert!(!must_answer_first(&record));
+		let side = ChatInput::Side { text: "Give me a hint".into(), attachments: None };
+		let appends = input_appends(&record, &side, &[]).unwrap();
+		assert_eq!((appends.len(), appends[0]["side"].as_bool()), (1, Some(true)), "a hint skipped the question it is about");
+		let messages = [record["messages"].items(), &appends[..]].concat();
+		assert_eq!(dangling_question_of(&messages).map(|open| open.tool_call_id), Some("q1".to_owned()), "the question still waits");
+	}
+
+	#[test]
 	fn a_dismissed_problem_concludes_ahead_of_the_next_input() {
 		let record = json!({
 			"kind": "practice",

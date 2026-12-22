@@ -40,7 +40,9 @@ fn file_for(app: &App, id: &str, key: &str) -> Outcome<PathBuf> {
 /// The value stored under the key, null when nothing is.
 pub fn storage_get(app: &App, id: &str, key: &str) -> Outcome<Json> {
 	let file = file_for(app, id, key)?;
-	Ok(fsx::read_json_or_set_aside(&file).unwrap_or(Json::Null))
+	// A failed read is an error: told that nothing is stored, a plugin would save over its value.
+	let stored = fsx::load_json(&file).map_err(|err| fsx::node_error_message(&err, "open", &file))?;
+	Ok(stored.unwrap_or(Json::Null))
 }
 
 pub fn storage_set(app: &App, id: &str, key: &str, value: &Json) -> Outcome<()> {
@@ -75,6 +77,16 @@ mod tests {
 		for bad in ["", "..", "../x", "a/b", "a\\b", ".hidden", "a.b", "%2e%2e", "a\0", &"k".repeat(65)] {
 			assert_eq!(key_file(plugin, bad), None, "{bad:?}");
 		}
+	}
+
+	#[test]
+	fn a_value_that_cannot_be_read_is_an_error_and_not_an_empty_one() {
+		let root = scratch_dir("plugin-storage-unreadable");
+		let app = test_app(&root);
+		install_test_plugin(&app, &json!({}));
+		// A folder at the file's place fails to read on every system.
+		std::fs::create_dir_all(plugin_dir(&app, "memes").join("data/score.json")).unwrap();
+		assert!(storage_get(&app, "memes", "score").is_err());
 	}
 
 	#[test]

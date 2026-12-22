@@ -30,8 +30,14 @@ pub(crate) struct SettingsPluginsPage {
 	pub(crate) picked_id: Option<String>,
 	pub(crate) show_add: bool,
 	pub(crate) asking_remove: bool,
+	/// The plugin whose switch or setting is being saved, or that is being removed.
 	pub(crate) busy: Option<String>,
+	/// The plugin being installed or updated, or "folder". A download can take minutes, so it
+	/// leaves the installed plugins free to change.
+	pub(crate) installing: Option<String>,
 	pub(crate) error: Option<SharedString>,
+	/// The install that failed, by the name `installing` had for it, and why.
+	install_error: Option<(String, SharedString)>,
 	pub(crate) text_inputs: HashMap<(String, String), Entity<InputState>>,
 	input_subs: HashMap<(String, String), Subscription>,
 	read_gen: u64,
@@ -39,6 +45,7 @@ pub(crate) struct SettingsPluginsPage {
 	_read: Option<Task<()>>,
 	_listed_read: Option<Task<()>>,
 	_action: Option<Task<()>>,
+	_install: Option<Task<()>>,
 	_picker: Option<Task<()>>,
 }
 
@@ -53,7 +60,9 @@ impl SettingsPluginsPage {
 			show_add: false,
 			asking_remove: false,
 			busy: None,
+			installing: None,
 			error: None,
+			install_error: None,
 			text_inputs: HashMap::new(),
 			input_subs: HashMap::new(),
 			read_gen: 0,
@@ -61,6 +70,7 @@ impl SettingsPluginsPage {
 			_read: None,
 			_listed_read: None,
 			_action: None,
+			_install: None,
 			_picker: None,
 		}
 	}
@@ -91,6 +101,7 @@ impl SettingsPluginsPage {
 							let still_there = this.picked_id.as_ref().is_some_and(|id| items.iter().any(|p| &p.id == id));
 							if !still_there {
 								this.picked_id = items.first().map(|p| p.id.clone());
+								this.asking_remove = false;
 							}
 						}
 						this.plugins = Read::Ready(items);
@@ -135,18 +146,41 @@ impl SettingsPluginsPage {
 		}
 	}
 
+	/// Why the last install failed, when the open sheet is the one it was asked for on: the
+	/// plugin's own for an update, the Add sheet for a new plugin.
+	fn install_error_here(&self) -> Option<SharedString> {
+		let (id, line) = self.install_error.as_ref()?;
+		let installed = self.plugins.ready().is_some_and(|items| items.iter().any(|p| p.id == *id));
+		let here = if installed { !self.show_add && self.picked_id.as_ref() == Some(id) } else { self.show_add };
+		here.then(|| line.clone())
+	}
+
+	/// The error line of the open sheet.
+	pub(crate) fn sheet_error(&self) -> Option<SharedString> {
+		self.error.clone().or_else(|| self.install_error_here())
+	}
+
+	/// Clears the open sheet's error line. A failed install that belongs on another sheet waits
+	/// until the learner has seen it there.
+	pub(crate) fn clear_error(&mut self) {
+		self.error = None;
+		if self.install_error_here().is_some() {
+			self.install_error = None;
+		}
+	}
+
 	pub(crate) fn pick_plugin(&mut self, id: String, cx: &mut Context<Self>) {
+		self.clear_error();
 		self.picked_id = Some(id);
 		self.show_add = false;
 		self.asking_remove = false;
-		self.error = None;
 		cx.notify();
 	}
 
 	pub(crate) fn open_add(&mut self, cx: &mut Context<Self>) {
+		self.clear_error();
 		self.show_add = true;
 		self.asking_remove = false;
-		self.error = None;
 		cx.notify();
 	}
 
@@ -184,7 +218,7 @@ impl SettingsPluginsPage {
 		}
 		let Some(app) = self.app.clone() else { return };
 		self.busy = Some(id.clone());
-		self.error = None;
+		self.clear_error();
 		cx.notify();
 		self._action = Some(bridge::read(
 			cx,
@@ -207,7 +241,7 @@ impl SettingsPluginsPage {
 		}
 		let Some(app) = self.app.clone() else { return };
 		self.busy = Some(id.clone());
-		self.error = None;
+		self.clear_error();
 		cx.notify();
 		self._action = Some(bridge::read(
 			cx,
@@ -260,39 +294,48 @@ impl SettingsPluginsPage {
 		self.set_setting_value(id, key, value, cx);
 	}
 
+	fn begin_install(&mut self, id: String, cx: &mut Context<Self>) {
+		self.installing = Some(id);
+		self.clear_error();
+		cx.notify();
+	}
+
+	/// Shows how the running install ended. The learner may have gone to another plugin meanwhile,
+	/// perhaps to remove it, so only the Add sheet and the empty page give way to the new plugin.
+	pub(crate) fn land_install(&mut self, res: Result<InstalledPluginRecord, String>, cx: &mut Context<Self>) {
+		let Some(asked) = self.installing.take() else { return };
+		match res {
+			Ok(installed) => {
+				let id = installed.id.clone();
+				self.replace_plugin(installed);
+				if self.show_add || self.picked_id.is_none() {
+					self.pick_plugin(id, cx);
+				}
+			}
+			Err(err) => self.install_error = Some((asked, err.into())),
+		}
+		cx.notify();
+	}
+
 	pub(crate) fn install_from_catalog(&mut self, id: String, cx: &mut Context<Self>) {
-		if self.busy.is_some() {
+		if self.installing.is_some() {
 			return;
 		}
 		let Some(app) = self.app.clone() else { return };
-		self.busy = Some(id.clone());
-		self.error = None;
-		cx.notify();
-		self._action = Some(bridge::run(
+		self.begin_install(id.clone(), cx);
+		self._install = Some(bridge::run(
 			cx,
 			"install listed plugin",
 			async move { install_listed_plugin(app, id).await },
-			|this, res, cx| {
-				this.busy = None;
-				match res {
-					Ok(Ok(installed)) => {
-						let id = installed.id.clone();
-						this.replace_plugin(installed);
-						this.picked_id = Some(id);
-						this.show_add = false;
-					}
-					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
-				}
-				cx.notify();
-			},
+			|this, res, cx| this.land_install(res.and_then(|installed| installed), cx),
 		));
 	}
 
 	pub(crate) fn pick_folder_dialog(&mut self, cx: &mut Context<Self>) {
-		if self.busy.is_some() {
+		if self.installing.is_some() {
 			return;
 		}
-		let entity = cx.entity().downgrade();
+		let (entity, failed) = (cx.weak_entity(), cx.weak_entity());
 		self._picker = Some(pick_paths(
 			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Choose plugin folder".into()) },
 			Rc::new(move |paths, cx| {
@@ -301,35 +344,27 @@ impl SettingsPluginsPage {
 					let _ = entity.update(cx, |this, cx| this.install_folder(folder, cx));
 				}
 			}),
+			move |why, cx| {
+				let _ = failed.update(cx, |this, cx| {
+					this.error = Some(why);
+					cx.notify();
+				});
+			},
 			cx,
 		));
 	}
 
 	pub(crate) fn install_folder(&mut self, folder: String, cx: &mut Context<Self>) {
-		if self.busy.is_some() || folder.trim().is_empty() {
+		if self.installing.is_some() || folder.trim().is_empty() {
 			return;
 		}
 		let Some(app) = self.app.clone() else { return };
-		self.busy = Some("folder".to_owned());
-		self.error = None;
-		cx.notify();
-		self._action = Some(bridge::read(
+		self.begin_install("folder".to_owned(), cx);
+		self._install = Some(bridge::read(
 			cx,
 			"install plugin from folder",
 			move || install_folder_plugin(&app, &folder),
-			|this, res, cx| {
-				this.busy = None;
-				match res {
-					Ok(Ok(installed)) => {
-						let id = installed.id.clone();
-						this.replace_plugin(installed);
-						this.picked_id = Some(id);
-						this.show_add = false;
-					}
-					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
-				}
-				cx.notify();
-			},
+			|this, res, cx| this.land_install(res.and_then(|installed| installed), cx),
 		));
 	}
 
@@ -340,7 +375,7 @@ impl SettingsPluginsPage {
 		let Some(app) = self.app.clone() else { return };
 		let rm_id = id.clone();
 		self.busy = Some(id);
-		self.error = None;
+		self.clear_error();
 		cx.notify();
 		self._action = Some(bridge::read(
 			cx,
@@ -398,7 +433,9 @@ impl SettingsPluginsPage {
 		self.show_add = show_add;
 		self.asking_remove = asking_remove;
 		self.busy = None;
+		self.installing = None;
 		self.error = None;
+		self.install_error = None;
 		self.text_inputs.clear();
 		self.input_subs.clear();
 		cx.notify();

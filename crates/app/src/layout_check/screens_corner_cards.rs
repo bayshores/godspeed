@@ -194,6 +194,39 @@ pub(super) fn corner_cards_pass_layout_at_all_four_widths() {
 	}
 }
 
+/// An error saving "Not yet" stays with its own deadline: once that one is gone, the card of
+/// another late deadline does not show it.
+#[test]
+fn an_overdue_error_goes_with_its_deadline() {
+	let now = clock::now_ms();
+	let error = || ElementId::Name("txt:overdue-notice:error".into());
+	let place = Place::Space { id: "spc_span".into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| floating_overdue_snapshot(now, true), place);
+	settle(&mut cx, window);
+	open_the_corner_card(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_overdue_error_fixture("dl_ps4", "Couldn't save that. Try again.", cx)));
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, error()), "the card does not say why its deadline was not saved");
+
+	let feed = cx.update(|cx| frame.read(cx).feed().clone());
+	cx.update(|cx| {
+		feed.update(cx, |feed, cx| {
+			feed.change(
+				|data| {
+					if let Read::Ready(lists) = &mut data.deadlines {
+						lists.open.retain(|deadline| deadline.id != "dl_ps4");
+					}
+				},
+				cx,
+			);
+		});
+	});
+	settle(&mut cx, window);
+	open_the_corner_card(&mut cx, window);
+	assert!(shows(&mut cx, window, reg("overdue-notice")), "no card for the other late deadline");
+	assert!(!shows(&mut cx, window, error()), "the other deadline's card shows an error that is not its own");
+}
+
 /// The overdue card names each deadline's space, except on that space's own page.
 #[test]
 fn the_overdue_card_names_a_space_only_away_from_its_page() {

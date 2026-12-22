@@ -165,9 +165,10 @@ impl SpaceFileTools {
 	}
 }
 
-fn tell(frame: &WeakEntity<Frame>, words: SharedString, error: bool, cx: &mut App) {
+/// Says `words` in a notice on the frame, for what no page on screen shows.
+pub(super) fn tell(frame: &WeakEntity<Frame>, words: SharedString, error: bool, cx: &mut App) {
 	if let Err(gone) = frame.update(cx, |frame, cx| frame.notify_notice(NoticeSpec { space_color: None, words: words.clone(), error, undo: None }, cx)) {
-		eprintln!("[space-files] no window to say \"{words}\" in: {gone}");
+		eprintln!("[notice] no window to say \"{words}\" in: {gone}");
 	}
 }
 

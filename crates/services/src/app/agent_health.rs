@@ -87,7 +87,7 @@ fn run_checks(app: &Arc<App>) {
 			let Some(app) = app.upgrade() else { return };
 			let health = runtime(&app).health().await;
 			let passed = |check: Check| health.rows.iter().any(|row| row.check == check && row.outcome == Outcome::Passed);
-			let (logged_in, up_to_date) = (passed(Check::LoggedIn), passed(Check::UpToDate));
+			let (agent, logged_in, up_to_date) = (health.agent, passed(Check::LoggedIn), passed(Check::UpToDate));
 			let again = {
 				let mut checks = app.agents.health.0.lock();
 				checks.last = Some(health);
@@ -95,10 +95,10 @@ fn run_checks(app: &Arc<App>) {
 				checks.running
 			};
 			if logged_in {
-				passed_login(&app);
+				passed_login(&app, agent);
 			}
 			if up_to_date {
-				passed_update(&app);
+				passed_update(&app, agent);
 			}
 			told(&app);
 			if !again {

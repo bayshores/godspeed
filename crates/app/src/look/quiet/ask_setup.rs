@@ -26,7 +26,7 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 	let health = &model.health;
 	let show = !health.askable
 		|| health.login_url.is_some()
-		|| health.updating
+		|| health.updating.is_some()
 		|| health.login_failed.is_some()
 		|| health.update_failed.is_some()
 		|| model.error.is_some();
@@ -36,9 +36,8 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 
 	let agent = FolderAgent::from_name(&health.agent).unwrap_or(FolderAgent::Claude);
 	let label = agent.label();
-	let title: SharedString = if health.updating {
-		let verb = if matches!(health.fix, Some(SetupFix::RunInstall)) { "Installing" } else { "Updating" };
-		format!("{verb} {label}...").into()
+	let title: SharedString = if let Some(updating) = &health.updating {
+		updating.clone()
 	} else if health.login_url.is_some() {
 		format!("Finish signing in to {label} in your browser.").into()
 	} else {
@@ -98,14 +97,15 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 				.child(Words::new("Cancel sign-in", Role::Key, tokens.text.one).named(PAGE, "setup-cancel"))
 				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.cancel_setup_login(cx))),
 		)
-	} else if health.updating {
+	} else if health.updating.is_some() {
 		None
 	} else {
-		health.fix.as_ref().map(|fix| fix_button(model, fix, cx))
+		health.fix.as_ref().map(|fix| fix_button(model, "setup-fix", fix, cx))
 	};
+	let first_key = health.first.as_ref().map(|first| fix_button(model, "setup-first", first, cx));
 
 	let tokens = &cx.look().tokens;
-	let actions = fix_key.map(|key| h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(key));
+	let actions = fix_key.map(|key| h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(first_key).child(key));
 
 	Some(
 		sheet(cx)
@@ -127,37 +127,40 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 	)
 }
 
-fn fix_button(model: &SetupCard, fix: &SetupFix, cx: &App) -> Key {
+/// The key named `thing` that does `fix`.
+fn fix_button(model: &SetupCard, thing: &str, fix: &SetupFix, cx: &App) -> Key {
 	let ask = model.ask.clone();
 	let tokens = &cx.look().tokens;
+	// The key of what comes first is the main one then.
+	let (install_role, install_ink) = if model.health.first.is_some() { (Role::Key, tokens.text.one) } else { (Role::MainKey, tokens.text.on_main) };
 	match fix {
-		SetupFix::SignIn => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)
+		SetupFix::SignIn => Key::new(ctl(PAGE, thing), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
-			.child(Words::new("Sign in", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
+			.child(Words::new("Sign in", Role::MainKey, tokens.text.on_main).named(PAGE, thing))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_login(cx))),
-		SetupFix::Update => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)
+		SetupFix::Update => Key::new(ctl(PAGE, thing), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
-			.child(Words::new("Update", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
+			.child(Words::new("Update", Role::MainKey, tokens.text.on_main).named(PAGE, thing))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_update(cx))),
-		SetupFix::RunInstall => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)
+		SetupFix::RunInstall => Key::new(ctl(PAGE, thing), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
-			.child(Words::new("Install", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
+			.child(Words::new("Install", install_role, install_ink).named(PAGE, thing))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_update(cx))),
 		SetupFix::Open { label, link } => {
 			let url = link.clone();
-			Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)
+			Key::new(ctl(PAGE, thing), KeyKind::Tile)
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
-				.child(Words::new(*label, Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
+				.child(Words::new(*label, Role::MainKey, tokens.text.on_main).named(PAGE, thing))
 				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.open_setup_link(&url, cx)))
 		}
-		SetupFix::Recheck => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)
+		SetupFix::Recheck => Key::new(ctl(PAGE, thing), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
-			.child(Words::new("Check again", Role::Key, tokens.text.one).named(PAGE, "setup-fix"))
+			.child(Words::new("Check again", Role::Key, tokens.text.one).named(PAGE, thing))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.recheck_setup(cx))),
 	}
 }

@@ -10,6 +10,7 @@ use super::phases::{first_phase, phase_at3_lh};
 use super::role::{Role, is_custom};
 use crate::contracts::chat::ChatKind;
 use crate::graph::duplicates::normalized_name;
+use crate::session::argument_heal::heal_saved_call;
 use crate::session::plan::has_plan;
 use crate::session::plan_tree::ordered_plan_ids;
 use crate::spaces::agent_folder::FolderAgent;
@@ -147,9 +148,24 @@ fn rename(o: &mut Obj, from: &str, to: &str) {
 	}
 }
 
-/// v1 to v2: a record from before spaces were called spaces takes the new names. In memory only;
-/// the next write saves them.
-pub fn upgrade_chat_to_v2(record: &mut Json) {
+/// A record as this build reads it: the names of v2, and every saved call's arguments as its tool
+/// read them. In memory only; the next write saves it.
+pub fn upgrade_chat(record: &mut Json) {
+	upgrade_to_v2(record);
+	let Some(messages) = record.get_mut("messages").and_then(Json::as_arr_mut) else { return };
+	for block in messages.iter_mut().filter_map(|m| m.get_mut("content").and_then(Json::as_arr_mut)).flatten() {
+		if block["type"].as_str() != Some("toolCall") {
+			continue;
+		}
+		let name = block["name"].str_or_empty().to_owned();
+		if let Some(args) = block.get_mut("arguments") {
+			heal_saved_call(&name, args);
+		}
+	}
+}
+
+/// v1 to v2: a record from before spaces were called spaces takes the new names.
+fn upgrade_to_v2(record: &mut Json) {
 	if record["version"].as_f64().is_some_and(|v| v >= 2.0) {
 		return;
 	}

@@ -35,7 +35,7 @@ impl SettingsStore {
 
 	/// The saved record, or None on first boot or when the file was unusable (it is kept aside
 	/// then). A record that needed an upgrade is saved before it is returned; Err when that save
-	/// fails.
+	/// fails, or when the file is there but cannot be read, so nobody saves a bare record over it.
 	pub fn read_settings(&self) -> Result<Option<Json>, String> {
 		let _guard = self.locks.lock(LockKey::AppFile(FILE_LOCK));
 		let file = &self.paths.settings_file;
@@ -44,7 +44,7 @@ impl SettingsStore {
 			CacheLookup::Miss(stamp) => Some(stamp),
 			CacheLookup::Missing => None,
 		};
-		let Some(parsed) = fsx::read_json_or_set_aside(file) else { return Ok(None) };
+		let Some(parsed) = fsx::load_json(file).map_err(|err| fsx::node_error_message(&err, "open", file))? else { return Ok(None) };
 		let Some(mut record) = sanitize_user_settings(&parsed) else {
 			fsx::set_aside_corrupt(file);
 			return Ok(None);

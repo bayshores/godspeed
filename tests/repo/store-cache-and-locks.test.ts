@@ -1,13 +1,16 @@
 /**
- * Production code under `crates/store/src/` must keep three cache-and-lock invariants:
+ * Production code under `crates/store/src/` must keep four cache-and-lock invariants:
  * 1. No pre-write cache eviction: never call `<file_cache>.remove(...)` before a disk write or
  *    delete in the same execution path (use `FileCache::invalidate_after` or
  *    `FileCache::invalidate_many_after` so concurrent readers cannot re-cache stale bytes).
  * 2. No hand-rolled `Mutex<HashMap<...>>` / `RwLock<HashMap<...>>` (or `BTreeMap`) caches outside
  *    `crates/store/src/file_cache.rs` (including 1-hop wrapper structs holding a map).
- * 3. No unlocked `read_json_or_set_aside`: every call or function-item reference must execute
+ * 3. No unlocked `load_json` or `read_json_or_set_aside`: every call or function-item reference must execute
  *    while holding a bound `locks.lock(...)` guard (either directly in the same enclosing block
  *    or at every in-file caller of a private helper).
+ * 4. No save from a read that hides its failure: a function that writes, itself or through an
+ *    in-file helper, never reads with `read_json_or_set_aside`, itself or through a private
+ *    in-file helper. There a file that could not be read looks like none, and the save replaces it.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -15,6 +18,9 @@ import { appSources, readAppCode, rustFunctions, rustTokens, type RustToken } fr
 
 const STORE_SRC = "crates/store/src/";
 const FILE_CACHE_FILE = "crates/store/src/file_cache.rs";
+
+/** The reads that may set a damaged file aside, so a save beside them must wait. */
+const SET_ASIDE_READS = ["load_json", "read_json_or_set_aside"];
 
 const DISK_WRITES = new Set([
 	"write_json_atomic",
@@ -46,10 +52,10 @@ type StoreImports = {
 	useSpans: [number, number][];
 };
 
-/** Parses every `use` statement in `tokens` (skipping Rust 2024 `use<...>`) for `fsx`, `read_json_or_set_aside`, lock, and map aliases. */
+/** Parses every `use` statement in `tokens` (skipping Rust 2024 `use<...>`) for `fsx`, `SET_ASIDE_READS`, lock, and map aliases. */
 function scanStoreImports(tokens: RustToken[]): StoreImports {
 	const fsxModules = new Set<string>(["fsx"]);
-	const reads = new Set<string>(["read_json_or_set_aside"]);
+	const reads = new Set<string>(SET_ASIDE_READS);
 	const locks = new Set<string>(["Mutex", "RwLock"]);
 	const maps = new Set<string>(["HashMap", "BTreeMap"]);
 	const useSpans: [number, number][] = [];
@@ -58,7 +64,7 @@ function scanStoreImports(tokens: RustToken[]): StoreImports {
 		const bound = alias ?? leaf;
 		if (leaf === "fsx") fsxModules.add(bound);
 		else if (leaf === "self" && prefix.at(-1) === "fsx") fsxModules.add(bound);
-		else if (leaf === "read_json_or_set_aside") reads.add(bound);
+		else if (SET_ASIDE_READS.includes(leaf)) reads.add(bound);
 		else if (leaf === "Mutex" || leaf === "RwLock") locks.add(bound);
 		else if (leaf === "HashMap" || leaf === "BTreeMap") maps.add(bound);
 	};
@@ -377,7 +383,7 @@ function isPubFn(tokens: RustToken[], bodyStartOffset: number): boolean {
 }
 
 /**
- * Rule 3: every `read_json_or_set_aside` call or function-item reference in `crates/store/src/`
+ * Rule 3: every `SET_ASIDE_READS` call or function-item reference in `crates/store/src/`
  * must execute while holding a bound `locks.lock(...)` guard, either directly in the enclosing
  * function or at every in-file caller of a private helper.
  */
@@ -436,10 +442,10 @@ function unlockedSetAsideReads(file: string, text: string, tokens: RustToken[], 
 				modules.has(token.text) &&
 				body[i + 1]?.text === ":" &&
 				body[i + 2]?.text === ":" &&
-				body[i + 3]?.text === "read_json_or_set_aside"
+				SET_ASIDE_READS.includes(body[i + 3]?.text ?? "")
 			) {
 				matchIdx = i;
-				label = `${token.text}::read_json_or_set_aside`;
+				label = `${token.text}::${body[i + 3]!.text}`;
 				i += 3;
 			} else if (reads.has(token.text) && body[i - 1]?.text !== "." && body[i - 1]?.text !== ":" && body[i - 1]?.text !== "fn") {
 				matchIdx = i;
@@ -455,6 +461,32 @@ function unlockedSetAsideReads(file: string, text: string, tokens: RustToken[], 
 	return found;
 }
 
+/**
+ * Rule 4: catches a function that both writes to disk and reads with `read_json_or_set_aside`,
+ * directly or through in-file helpers. A public read is not followed, because its own callers
+ * already take none as nothing to change.
+ */
+function savesFromHiddenFailures(file: string, text: string, tokens: RustToken[]): string[] {
+	const fns = rustFunctions(tokens).map((fn) => ({ ...fn, isPub: isPubFn(tokens, fn.body[0]!.at) }));
+	/** The functions that do `direct`, or call one that does and that `followed` lets through. */
+	const reaching = (direct: (body: RustToken[], k: number) => boolean, followed: (fn: (typeof fns)[number]) => boolean) => {
+		const found = new Set(fns.filter((fn) => fn.body.some((_, k) => direct(fn.body, k))));
+		for (let before = -1; before !== found.size; ) {
+			before = found.size;
+			const helpers = new Set([...found].filter(followed).map((fn) => fn.name));
+			for (const fn of fns) {
+				if (fn.body.some((token, k) => helpers.has(token.text) && fn.body[k + 1]?.text === "(" && fn.body[k - 1]?.text !== "fn")) found.add(fn);
+			}
+		}
+		return found;
+	};
+	const writers = reaching((body, k) => diskWriteAt(body, k) !== undefined, () => true);
+	const readers = reaching((body, k) => body[k]!.text === "read_json_or_set_aside", (fn) => !fn.isPub);
+	return fns
+		.filter((fn) => writers.has(fn) && readers.has(fn))
+		.map((fn) => `${file}:${text.slice(0, fn.body[0]!.at).split("\n").length} ${fn.name} saves after read_json_or_set_aside`);
+}
+
 function storeCacheAndLockViolations(file: string, text: string, code = readAppCode(text).code): string[] {
 	const tokens = rustTokens(text, code);
 	const imports = scanStoreImports(tokens);
@@ -462,6 +494,7 @@ function storeCacheAndLockViolations(file: string, text: string, code = readAppC
 		...preWriteCacheEvictions(file, text, tokens),
 		...handRolledMapCaches(file, text, tokens, imports),
 		...unlockedSetAsideReads(file, text, tokens, imports),
+		...savesFromHiddenFailures(file, text, tokens),
 	];
 }
 
@@ -554,6 +587,7 @@ describe("store cache safety and locked set-aside reads", () => {
 			"\tpub fn unlocked_caller(&self) { self.mixed_helper(); }",
 			"\tpub fn locked_caller(&self) { let _g = self.locks.lock(k); self.mixed_helper(); }",
 			"\tfn mixed_helper(&self) { let _ = fsx::read_json_or_set_aside(&p); }",
+			"\tpub fn unlocked_load(&self) { let _ = fsx::load_json(&p); }",
 			"}",
 			"#[cfg(test)]",
 			"mod tests {",
@@ -572,10 +606,29 @@ describe("store cache safety and locked set-aside reads", () => {
 			"crates/store/src/demo.rs:12 unlocked fsx::read_json_or_set_aside in discarded_lock_helper_still_caught",
 			"crates/store/src/demo.rs:13 unlocked fsx::read_json_or_set_aside in wrapped_drop_helper_still_caught",
 			"crates/store/src/demo.rs:22 unlocked fsx::read_json_or_set_aside in mixed_helper",
+			"crates/store/src/demo.rs:23 unlocked fsx::load_json in unlocked_load",
 		]);
 	});
 
-	it("enforces all three store cache and lock invariants across crates/store/src/", () => {
+	it("catches a save made from a read that hides its failure", () => {
+		const saves = [
+			"impl Store {",
+			"\tpub fn direct(&self) { let _g = self.locks.lock(k); let old = fsx::read_json_or_set_aside(&p); fsx::write_json_atomic(&p, &old); }",
+			"\tpub fn through_helpers(&self) { let _g = self.locks.lock(k); let old = self.held(); self.put(&old); }",
+			"\tpub fn sees_the_failure(&self) { let _g = self.locks.lock(k); let old = fsx::load_json(&p)?; self.put(&old); }",
+			"\tpub fn only_reads(&self) { let _g = self.locks.lock(k); self.held(); }",
+			"\tpub fn saves_what_a_public_read_found(&self) { let _g = self.locks.lock(k); let old = self.only_reads(); self.put(&old); }",
+			"\tfn held(&self) { fsx::read_json_or_set_aside(&p) }",
+			"\tfn put(&self, v: &Json) { fsx::write_json_atomic(&p, v) }",
+			"}",
+		].join("\n");
+		assert.deepEqual(storeCacheAndLockViolations("crates/store/src/demo.rs", saves), [
+			"crates/store/src/demo.rs:2 direct saves after read_json_or_set_aside",
+			"crates/store/src/demo.rs:3 through_helpers saves after read_json_or_set_aside",
+		]);
+	});
+
+	it("enforces all four store cache and lock invariants across crates/store/src/", () => {
 		const storeFiles = appSources().filter(({ file }) => file.startsWith(STORE_SRC));
 		assert.ok(storeFiles.length > 0, `expected files under ${STORE_SRC}`);
 		const found = storeFiles.flatMap(({ file, text, code }) => storeCacheAndLockViolations(file, text, code));

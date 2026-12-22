@@ -14,14 +14,16 @@ use gs_base::events::EventKind;
 use gs_core::mocks::mock::{MockLanguage, MockState};
 
 use crate::bridge;
-use crate::derive::mock::{Work, answer_json, is_answered, starter_code, work_of};
+use crate::derive::mock::{Work, answer_json, is_answered, is_saved, starter_code, work_of};
+use crate::derive::progress::join_and;
 use crate::frame::Frame;
 use gs_json::Json;
 use crate::kit::dialog::Open;
+use crate::pages::space_files::tell;
 use crate::pages::{Place, SpacePage};
 use crate::reading::TeacherText;
 use crate::records::Read;
-use crate::records::mock::{MockQuestion, MockViewRecord, QuestionBody, RunOutcomeRecord, read_mock_view};
+use crate::records::mock::{MockQuestion, MockRecord, MockViewRecord, QuestionBody, RunOutcomeRecord, read_mock_view};
 use crate::writing::put_words;
 
 const SAVE_EVERY: Duration = Duration::from_secs(4);
@@ -40,7 +42,7 @@ pub(crate) struct MockPage {
 	pub(super) preferred_lang: MockLanguage,
 	pub(super) dirty: bool,
 	/// Question ids whose latest local edits have not yet been acknowledged by the server.
-	pub(super) unsaved: HashSet<String>,
+	pub(crate) unsaved: HashSet<String>,
 	pub(super) opened_at_ms: i64,
 	pub(crate) clock_left: Option<u64>,
 	pub(super) time_up_fired: bool,
@@ -66,8 +68,8 @@ pub(crate) struct MockPage {
 	pub(super) saves: HashMap<String, Task<()>>,
 	pub(super) _action: Task<()>,
 	pub(super) _run: Task<()>,
-	_timer: Task<()>,
-	_autosave: Task<()>,
+	pub(super) _timer: Task<()>,
+	pub(super) _autosave: Task<()>,
 	_events: Task<()>,
 	_inputs: [Subscription; 2],
 }
@@ -156,6 +158,12 @@ impl MockPage {
 			cx.notify();
 			return;
 		}
+		// The page forgets the mock it leaves behind, so what is still unsaved there is sent a last
+		// time, and a save refused after this says so in a notice.
+		self.save_refused_answers(cx);
+		for (_, save) in self.saves.drain() {
+			save.detach();
+		}
 		self.space_id = space.clone();
 		self.mock_id = mock;
 		self.view = Read::Waiting { since: Instant::now() };
@@ -178,7 +186,6 @@ impl MockPage {
 		self.wrote_open.clear();
 		self.statement_texts.clear();
 		self.feedback_texts.clear();
-		self.saves.clear();
 		self._action = Task::ready(());
 		self._run = Task::ready(());
 		self._timer = Task::ready(());
@@ -200,16 +207,26 @@ impl MockPage {
 	}
 
 	/// Leaves the mock page: saves the open answer and the time spent on it, and stops live loops.
+	/// The autosave stops itself once no answer is unsaved.
 	pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
-		self.active = false;
 		// A pause or an end under way has sent the answers already, and would refuse one that comes after it.
 		if self.dirty || !self.action_busy {
 			self.save_current_answer(cx);
 		}
+		self.save_refused_answers(cx);
+		self.active = false;
 		self._timer = Task::ready(());
-		self._autosave = Task::ready(());
 		self._events = Task::ready(());
 		self.confirm_end = None;
+	}
+
+	/// Forgets the unsaved answers of a mock that was removed, because no save of them can go
+	/// through anymore.
+	pub(crate) fn forget_answers(&mut self) {
+		self.unsaved.clear();
+		self.saves.clear();
+		self._action = Task::ready(());
+		self._autosave = Task::ready(());
 	}
 
 	/// Re-reads the current mock from `gs_services`.
@@ -264,6 +281,9 @@ impl MockPage {
 		if prev_state != Some(next_state) {
 			self.action_error = None;
 		}
+		if prev_state == Some(MockState::Running) && matches!(next_state, MockState::Grading | MockState::Graded) {
+			self.tell_unsaved_at_the_end(&view.mock, cx);
+		}
 		// The time on the start page or in a pause is not time spent on the question.
 		if next_state == MockState::Running && prev_state.is_some_and(|prev| prev != MockState::Running) {
 			self.opened_at_ms = clock::now_ms();
@@ -282,6 +302,23 @@ impl MockPage {
 			self.start_mock(cx);
 		}
 		self.sync_loops(cx);
+	}
+
+	/// Names in a notice the questions whose last changes the ended mock does not hold.
+	fn tell_unsaved_at_the_end(&mut self, ended: &MockRecord, cx: &mut Context<Self>) {
+		self.sync_open_widget_into_work(cx);
+		let lost: Vec<SharedString> = ended
+			.questions
+			.iter()
+			.enumerate()
+			.filter(|(_, q)| self.works.get(&q.id).is_some_and(|work| !is_saved(q.code_fn(), work, ended.answers.get(&q.id))))
+			.map(|(at, _)| (at + 1).to_string().into())
+			.collect();
+		if lost.is_empty() {
+			return;
+		}
+		let questions = if lost.len() == 1 { "question" } else { "questions" };
+		tell(&self.frame, format!("Mock {} ended before your last changes to {questions} {} were saved.", ended.n, join_and(&lost)).into(), true, cx);
 	}
 
 	fn rebuild_text_caches(&mut self, view: &MockViewRecord, cx: &mut Context<Self>) {
@@ -330,7 +367,7 @@ impl MockPage {
 		};
 	}
 
-	fn spawn_clock_loop(&self, cx: &mut Context<Self>) -> Task<()> {
+	pub(super) fn spawn_clock_loop(&self, cx: &mut Context<Self>) -> Task<()> {
 		cx.spawn(async move |this, cx| {
 			while {
 				cx.background_executor().timer(TICK_EVERY).await;
@@ -339,7 +376,7 @@ impl MockPage {
 		})
 	}
 
-	fn spawn_autosave_loop(&self, cx: &mut Context<Self>) -> Task<()> {
+	pub(super) fn spawn_autosave_loop(&self, cx: &mut Context<Self>) -> Task<()> {
 		cx.spawn(async move |this, cx| {
 			while {
 				cx.background_executor().timer(SAVE_EVERY).await;
@@ -355,7 +392,8 @@ impl MockPage {
 		if self.dirty {
 			self.save_current_answer(cx);
 		}
-		true
+		self.save_refused_answers(cx);
+		self.active || !self.unsaved.is_empty()
 	}
 
 	fn on_clock_tick(&mut self, cx: &mut Context<Self>) -> bool {
@@ -488,7 +526,8 @@ impl MockPage {
 		self.sync_open_widget_into_work(cx);
 		let q = self.current_question()?.clone();
 		let now = clock::now_ms();
-		let elapsed = ((now - self.opened_at_ms).max(0) as f64) / 1000.0;
+		// The time on another page is not time spent on the question.
+		let elapsed = if self.active { ((now - self.opened_at_ms).max(0) as f64) / 1000.0 } else { 0.0 };
 		self.opened_at_ms = now;
 		let work = self.works.get_mut(&q.id)?;
 		work.seconds += elapsed;
@@ -501,6 +540,11 @@ impl MockPage {
 	/// `End` flush all local edits before changing mock state.
 	pub(super) fn snapshot_all_pending_saves(&mut self, cx: &App) -> Vec<(String, gs_json::Json)> {
 		let _ = self.snapshot_current_for_save(cx);
+		self.unsaved_answers()
+	}
+
+	/// The answers not known to be saved, as the page holds them.
+	pub(super) fn unsaved_answers(&self) -> Vec<(String, gs_json::Json)> {
 		let Some(view) = self.view.ready() else {
 			return Vec::new();
 		};

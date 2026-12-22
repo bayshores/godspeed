@@ -153,6 +153,29 @@ mod stand_ins {
 	}
 
 	#[tokio::test]
+	async fn a_program_installed_in_a_folder_new_to_the_path_is_found_without_a_restart() {
+		let bare = Programs::new("path-bare").node("v26.9.0");
+		let old = Programs::new("path-old").node("v16.20.2").claude("2.1.327", status::MAX);
+		let new = Programs::new("path-new").node("v26.9.0").claude("2.1.332", status::MAX);
+		let path = |programs: &Programs| format!("{}:/usr/bin:/bin", programs.0.display());
+		for (before, problem) in [(&bare, Problem::NotInstalled), (&old, Problem::NoNode)] {
+			let shell = Programs::new("path-shell");
+			let runtime = Runtime::claude(shell.login_shell(&path(before)), shell.helper(), None);
+			let asked = || std::fs::read_to_string(shell.0.join("asked")).unwrap().lines().count();
+			assert_eq!(runtime.health().await.failing().map(|(_, problem)| problem), Some(problem.clone()));
+			assert_eq!(asked(), 1, "an answer the check itself just got is not asked for again");
+			assert_eq!(runtime.health().await.failing().map(|(_, problem)| problem), Some(problem));
+
+			// The learner installs what is missing in a terminal, which puts its folder on the PATH.
+			shell.login_shell(&path(&new));
+			assert_eq!(runtime.health().await.failing(), None);
+			let asked_by_then = asked();
+			assert_eq!(runtime.health().await.failing(), None);
+			assert_eq!(asked(), asked_by_then, "a check that passes asks no shell");
+		}
+	}
+
+	#[tokio::test]
 	async fn an_old_node_is_the_first_failure_after_an_installed_claude_code() {
 		let programs = Programs::new("claude-node").node("v16.20.2").claude("2.1.332", status::MAX);
 		let health = programs.claude_runtime(None).health().await;

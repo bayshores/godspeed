@@ -19,6 +19,7 @@ pub mod menu_bar_countdown;
 mod time_zone_labels;
 pub mod time_zone_names;
 pub mod deadline_requests;
+pub mod caption_lines;
 pub mod check_lines;
 pub mod space_deadlines;
 pub mod space_gaps;

@@ -16,6 +16,7 @@
 //! keyUpdates: { <space id>: "2026-11-20" }               the last key-only update of a space
 //! asks:       { <lesson id>: [topic id] }                "My words" asks of a lesson end
 //! passes:     { <lesson id>: "2026-11-20T10:00:00Z" }    when a lesson's answers were last sent to the teacher
+//! noTopic:    { <lesson id>: [answer key] }              the answers up to then that had no topic yet
 //! ```
 //!
 //! Lock order: settings.json first, then this file; code holding this file never reads settings.
@@ -30,7 +31,7 @@ use gs_json::{Json, Obj};
 use crate::app_file::AppFile;
 
 const FILE: &str = "vault-notes.json";
-const MAPS: [&str; 5] = ["folders", "notes", "keyUpdates", "asks", "passes"];
+const MAPS: [&str; 6] = ["folders", "notes", "keyUpdates", "asks", "passes", "noTopic"];
 
 pub struct VaultNotesStore {
 	file: AppFile,
@@ -51,7 +52,7 @@ impl VaultNotesStore {
 		VaultNotesStore { file: AppFile::new(paths, locks, FILE, 1), path: paths.data.join(FILE) }
 	}
 
-	/// The saved record: an object holding `folders`, `notes`, `keyUpdates`, `asks` and `passes`.
+	/// The saved record: an object holding each map of `MAPS`.
 	pub fn read(&self) -> Json {
 		with_maps(&self.file.read())
 	}
@@ -89,9 +90,9 @@ mod tests {
 	}
 
 	#[test]
-	fn a_missing_file_reads_as_five_empty_maps_and_an_update_saves_with_the_version() {
+	fn a_missing_file_reads_as_six_empty_maps_and_an_update_saves_with_the_version() {
 		let (store, data) = store();
-		assert_eq!(stringify(&store.read()), r#"{"folders":{},"notes":{},"keyUpdates":{},"asks":{},"passes":{}}"#);
+		assert_eq!(stringify(&store.read()), r#"{"folders":{},"notes":{},"keyUpdates":{},"asks":{},"passes":{},"noTopic":{}}"#);
 		store
 			.update(|r| {
 				r.get_mut("folders").unwrap().try_set("spc_a", "CSE 21").unwrap();
@@ -108,7 +109,7 @@ mod tests {
 	fn a_damaged_file_is_kept_aside_and_never_overwritten() {
 		let (store, data) = store();
 		fsx::write_text_atomic(&data.join("vault-notes.json"), "{ not json").unwrap();
-		assert_eq!(stringify(&store.read()), r#"{"folders":{},"notes":{},"keyUpdates":{},"asks":{},"passes":{}}"#);
+		assert_eq!(stringify(&store.read()), r#"{"folders":{},"notes":{},"keyUpdates":{},"asks":{},"passes":{},"noTopic":{}}"#);
 		assert_eq!(asides(&data).len(), 1);
 		assert_eq!(std::fs::read_to_string(data.join(&asides(&data)[0])).unwrap(), "{ not json");
 		store
@@ -127,7 +128,7 @@ mod tests {
 		fsx::write_text_atomic(&data.join("vault-notes.json"), "[1, 2]").unwrap();
 		store.update(|_| Ok(())).unwrap();
 		assert_eq!(std::fs::read_to_string(data.join(&asides(&data)[0])).unwrap(), "[1, 2]");
-		assert_eq!(stringify(&store.read()), r#"{"folders":{},"notes":{},"keyUpdates":{},"asks":{},"passes":{}}"#);
+		assert_eq!(stringify(&store.read()), r#"{"folders":{},"notes":{},"keyUpdates":{},"asks":{},"passes":{},"noTopic":{}}"#);
 		let _ = std::fs::remove_dir_all(data.parent().unwrap());
 	}
 

@@ -180,11 +180,11 @@ fn is_left_as_made(app: &App, record: &Json) -> bool {
 
 /// Whether the learner loses nothing with the space: its record is as `empty` says, and it holds
 /// no chat, no mock and no fact, which stay in the graph after the chat they came from is deleted.
-/// Everything the space's folder keeps for the learner is counted here, as a space that holds
-/// nothing is removed without asking.
+/// Everything the space's folder keeps for the learner is counted here, and so is all that cannot
+/// be read, as a space that holds nothing is removed without asking.
 fn holds_nothing(app: &App, record: &Json, empty: fn(&Json) -> bool) -> bool {
 	let id = record["id"].str_or_empty();
-	empty(record) && app.stores.chats.list_space_chats(id).is_empty() && !app.stores.mocks.holds_any(id) && !app.stores.graphs.holds_facts(id)
+	empty(record) && !app.stores.chats.space_may_hold_chats(id) && !app.stores.mocks.holds_any(id) && !app.stores.graphs.holds_facts(id)
 }
 
 /// The ids of the new spaces left as they were made. The window removes them when it moves on,
@@ -658,6 +658,24 @@ mod tests {
 		drop_untouched_spaces(&app, &[]).unwrap();
 		assert!(there(&shown));
 		assert_eq!(app.stores.spaces.get_space(&shown).unwrap().get("unnamed"), None);
+	}
+
+	#[test]
+	fn a_new_space_stays_while_its_chat_cannot_be_read() {
+		let root = scratch_dir("untouched-unreadable");
+		let made = test_app(&root);
+		let space = add_new_space(&made).unwrap()["id"].str_or_empty().to_owned();
+		let chat = crate::turns::lessons::create_chat(&made, "What is a group?", Some(&space)).unwrap().unwrap()["id"].str_or_empty().to_owned();
+		// A start that read no chat yet, with a folder in the place of the file, which no system reads.
+		let app = test_app(&root);
+		let file = app.paths.chats.join(format!("{chat}.json"));
+		let kept = file.with_extension("kept");
+		std::fs::rename(&file, &kept).unwrap();
+		std::fs::create_dir(&file).unwrap();
+		assert_eq!(drop_untouched_spaces(&app, &[]).unwrap(), Vec::<String>::new(), "the space of a chat nobody could read was removed");
+		std::fs::remove_dir(&file).unwrap();
+		std::fs::rename(&kept, &file).unwrap();
+		assert_eq!(app.stores.chats.list_space_chats(&space).len(), 1);
 	}
 
 	#[test]

@@ -61,8 +61,9 @@ pub trait JobHost: Send + Sync {
 	/// saved pending delivery survives a restart.
 	fn deliver(&self, steer: Json) -> BoxFuture<'static, Result<(), String>>;
 	/// The space PDF at `path` with its kept pages; None when the path is not a ready space PDF
-	/// still holding the content it was read as (the PDF reader then cannot keep pages).
-	fn kept_pages(&self, path: &Path) -> BoxFuture<'static, Option<KeptPages>>;
+	/// still holding the content it was read as (the PDF reader then cannot keep pages). A PDF in
+	/// two spaces is the one in the space of `chat_id`, the lesson that asked.
+	fn kept_pages(&self, chat_id: &str, path: &Path) -> BoxFuture<'static, Option<KeptPages>>;
 	/// Keeps one page of that file as Markdown, which search then gets.
 	fn keep_page(&self, file: &KeptPages, page: u32, markdown: &str) -> Result<(), String>;
 	/// A demo or PDF job's new activity line, after it is saved: the PDF reader's lines
@@ -379,7 +380,7 @@ impl JobRunner {
 		let path = input["path"].as_str().map(trim).unwrap_or_default();
 		let question = input["question"].str_or_empty();
 		self.update(job_id, json!({ "activity": "reading pdf" }));
-		let keeper = self.host.kept_pages(&resolve_source_path(self.host.protected().home(), Some(path))).await.map(|mut file| {
+		let keeper = self.host.kept_pages(job["chatId"].str_or_empty(), &resolve_source_path(self.host.protected().home(), Some(path))).await.map(|mut file| {
 			let host = self.host.clone();
 			Keeper { file_id: file.file_id.clone(), pages: std::mem::take(&mut file.pages), keep: Box::new(move |page, markdown| host.keep_page(&file, page, markdown)) }
 		});

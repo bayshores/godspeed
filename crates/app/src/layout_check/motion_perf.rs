@@ -12,7 +12,7 @@ use std::time::Instant;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, Entity, HeadlessAppContext, Window, px, size};
 use gs_base::clock;
-use gs_core::messages::chat_record::upgrade_chat_to_v2;
+use gs_core::messages::chat_record::upgrade_chat;
 
 use super::lesson_fixture::{CHAT_ID, SPACE, choice_question, long_chat_record, long_reply};
 use super::perf::{GS_PERF_MS, quantile};
@@ -146,7 +146,7 @@ fn long_chat() -> LessonRecord {
 	};
 	let text = std::fs::read_to_string(&path).unwrap_or_else(|why| panic!("{GS_MOTION_PERF_CHAT}: {why}"));
 	let mut raw = gs_json::parse(&text).unwrap_or_else(|why| panic!("{GS_MOTION_PERF_CHAT} is not JSON: {why:?}"));
-	upgrade_chat_to_v2(&mut raw);
+	upgrade_chat(&mut raw);
 	LessonRecord { id: CHAT_ID.into(), space_id: Some(SPACE.into()), pending: None, ..project_chat(&raw) }
 }
 

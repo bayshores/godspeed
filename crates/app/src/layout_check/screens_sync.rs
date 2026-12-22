@@ -1,15 +1,16 @@
 //! Headless Mac layout, interaction, theme, and live-service checks for global multi-space file
 //! sync (no `Sync` word in the top bar, and the Sync files dialog).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, Keystroke, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext, Keystroke, PlatformInput, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
+use gs_base::locks::LockKey;
 use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncStatus, SyncFileItem, SyncItemKind};
 use gs_json::json;
 
@@ -56,6 +57,7 @@ pub(super) fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
 					size_label: String::new(),
 				},
 			],
+			reading: 0,
 			manual_reminder: None,
 			muted: false,
 			snoozed: false,
@@ -68,6 +70,7 @@ pub(super) fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
 			linked_folder: None,
 			folder_problem: None,
 			items: Vec::new(),
+			reading: 0,
 			manual_reminder: Some(ManualReminder::BeforeDeadline {
 				deadline_name: "Final exam".into(),
 				days_until: 3,
@@ -84,6 +87,7 @@ pub(super) fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
 			linked_folder: Some("/Users/student/Dropbox/MATH 18".into()),
 			folder_problem: None,
 			items: Vec::new(),
+			reading: 0,
 			manual_reminder: None,
 			muted: false,
 			snoozed: false,
@@ -96,6 +100,7 @@ pub(super) fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
 			linked_folder: None,
 			folder_problem: None,
 			items: Vec::new(),
+			reading: 0,
 			manual_reminder: None,
 			muted: false,
 			snoozed: false,
@@ -278,6 +283,25 @@ impl Drop for LiveEnv {
 }
 
 impl LiveEnv {
+	/// A window on the services with the spaces `seed` makes in their own data folder.
+	fn open<T>(seed: impl FnOnce(&gs_services::App, &Path) -> T) -> (LiveEnv, T) {
+		let made = std::env::temp_dir().join(format!("gs-live-sync-{}", ids::uuid()));
+		for folder in ["data", "home", "tmp"] {
+			std::fs::create_dir_all(made.join(folder)).unwrap();
+		}
+		let root = std::fs::canonicalize(&made).unwrap();
+		let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		let _ = app.stores.settings.write_settings(&json!({ "general": { "sounds": false, "startupSound": false } }));
+		let seeded = seed(&app, &root);
+
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let app_for_frame = app.clone();
+		let (window, frame) = headless::open(&mut cx, size(px(1440.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::new(app_for_frame, window, cx)));
+		settle(&mut cx, window);
+		(LiveEnv { root, app, cx, window, frame }, seeded)
+	}
+
 	fn until(&mut self, what: &str, check: impl Fn(&mut HeadlessAppContext, &Entity<Frame>) -> bool) {
 		for _ in 0..300 {
 			self.cx.background_executor.advance_clock(Duration::from_millis(20));
@@ -294,48 +318,36 @@ impl LiveEnv {
 }
 
 fn check_live_sync_service_round_trip() {
-	let made = std::env::temp_dir().join(format!("gs-live-sync-{}", ids::uuid()));
-	for folder in ["data", "home", "tmp"] {
-		std::fs::create_dir_all(made.join(folder)).unwrap();
-	}
-	let root = std::fs::canonicalize(&made).unwrap();
-	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
-	let _ = app.stores.settings.write_settings(&json!({ "general": { "sounds": false, "startupSound": false } }));
+	let (mut env, (sp_wait, sp_manual)) = LiveEnv::open(|app, _| {
+		let sp_wait = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+		app.stores
+			.spaces
+			.save_files(
+				&sp_wait,
+				vec![json!({
+					"id": "f_wait", "origin": "copied", "name": "lec1.pdf", "path": "f_wait/lec1.pdf",
+					"kind": "study", "contentFp": "fp1", "status": "waiting-approval",
+					"estimatedTokens": 2_000, "addedAt": "2026-12-01T00:00:00Z"
+				})],
+				&[],
+			)
+			.unwrap();
 
-	let sp_wait = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
-	app.stores
-		.spaces
-		.save_files(
-			&sp_wait,
-			vec![json!({
-				"id": "f_wait", "origin": "copied", "name": "lec1.pdf", "path": "f_wait/lec1.pdf",
-				"kind": "study", "contentFp": "fp1", "status": "waiting-approval",
-				"estimatedTokens": 2_000, "addedAt": "2026-12-01T00:00:00Z"
-			})],
-			&[],
-		)
-		.unwrap();
-
-	let sp_manual = app.stores.spaces.create_space(&json!({ "name": "BIO 101" })).unwrap()["id"].str_or_empty().to_owned();
-	app.stores
-		.spaces
-		.save_files(
-			&sp_manual,
-			vec![
-				json!({ "id": "m1", "origin": "copied", "name": "c1.pdf", "path": "m1/c1.pdf", "kind": "study", "contentFp": "fp2", "status": "ready", "addedAt": "2020-01-01T00:00:00Z" }),
-				json!({ "id": "m2", "origin": "copied", "name": "c2.pdf", "path": "m2/c2.pdf", "kind": "study", "contentFp": "fp3", "status": "ready", "addedAt": "2020-01-01T00:00:00Z" }),
-				json!({ "id": "m3", "origin": "copied", "name": "c3.pdf", "path": "m3/c3.pdf", "kind": "study", "contentFp": "fp4", "status": "ready", "addedAt": "2020-01-01T00:00:00Z" }),
-			],
-			&[],
-		)
-		.unwrap();
-
-	let mut cx = headless::context();
-	cx.allow_parking();
-	let app_for_frame = app.clone();
-	let (window, frame) = headless::open(&mut cx, size(px(1440.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::new(app_for_frame, window, cx)));
-	settle(&mut cx, window);
-	let mut env = LiveEnv { root, app, cx, window, frame };
+		let sp_manual = app.stores.spaces.create_space(&json!({ "name": "BIO 101" })).unwrap()["id"].str_or_empty().to_owned();
+		app.stores
+			.spaces
+			.save_files(
+				&sp_manual,
+				vec![
+					json!({ "id": "m1", "origin": "copied", "name": "c1.pdf", "path": "m1/c1.pdf", "kind": "study", "contentFp": "fp2", "status": "ready", "addedAt": "2020-01-01T00:00:00Z" }),
+					json!({ "id": "m2", "origin": "copied", "name": "c2.pdf", "path": "m2/c2.pdf", "kind": "study", "contentFp": "fp3", "status": "ready", "addedAt": "2020-01-01T00:00:00Z" }),
+					json!({ "id": "m3", "origin": "copied", "name": "c3.pdf", "path": "m3/c3.pdf", "kind": "study", "contentFp": "fp4", "status": "ready", "addedAt": "2020-01-01T00:00:00Z" }),
+				],
+				&[],
+			)
+			.unwrap();
+		(sp_wait, sp_manual)
+	});
 
 	env.until("sync overview to load", |cx, frame| cx.update(|cx| frame.read(cx).feed().read(cx).sync_attention() == 2));
 
@@ -365,4 +377,74 @@ fn check_live_sync_service_round_trip() {
 		cx.update(|cx| frame.read(cx).feed().read(cx).sync_attention() == 0 && !frame.read(cx).sync_dialog_open())
 	});
 	assert_eq!(gs_services::spaces::sync_all::global_sync_overview(&env.app).iter().map(SpaceSyncStatus::attention_count).sum::<usize>(), 0);
+}
+
+/// While the folders are scanned a space's card takes no drop and does not invite one, and files
+/// that come from the file picker meanwhile are refused with a reason. After the scan it takes them.
+#[test]
+fn a_spaces_card_takes_dropped_files_only_while_no_scan_runs() {
+	LazyLock::force(&RUNTIME);
+	let (mut env, (linked, manual, empty)) = LiveEnv::open(|app, root| {
+		let space = |name: &str| app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].str_or_empty().to_owned();
+		let (linked, manual, empty) = (space("CSE 29"), space("BIO 101"), space("MATH 18"));
+		let folder = root.join("notes");
+		std::fs::create_dir_all(&folder).unwrap();
+		app.stores.spaces.update_space(&linked, &json!({ "linkedFolder": folder.to_string_lossy() })).unwrap();
+		app.stores
+			.spaces
+			.save_files(
+				&manual,
+				vec![json!({ "id": "m1", "origin": "copied", "name": "c1.pdf", "path": "m1/c1.pdf", "kind": "study", "contentFp": "fp", "status": "ready", "addedAt": "2020-01-01T00:00:00Z" })],
+				&[],
+			)
+			.unwrap();
+		gs_base::fsx::write_text_atomic(&root.join("week1.md"), "# Week 1\n").unwrap();
+		(linked, manual, empty)
+	});
+	let (window, app) = (env.window, env.app.clone());
+	let dropped = env.root.join("week1.md");
+	env.until("sync overview to load", |cx, frame| cx.update(|cx| frame.read(cx).feed().read(cx).sync_overview().len() == 3));
+	click_and_settle(&mut env.cx, window, ctl("nav", &format!("space-{linked}")));
+	open_sync_from_space_menu(&mut env.cx, window, &linked);
+	settle(&mut env.cx, window);
+
+	let drag_over = |cx: &mut HeadlessAppContext, space: &str| {
+		cx.update_window(window, |_, window, cx| {
+			let position = window.find(ElementId::Name(format!("sync-drop:{space}").into())).bounds().center();
+			window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths: ExternalPaths(vec![dropped.clone()].into()) }), cx);
+			window.render_frame(cx);
+		})
+		.unwrap();
+	};
+	let let_go = |cx: &mut HeadlessAppContext, space: &str| {
+		cx.update_window(window, |_, window, cx| {
+			let position = window.find(ElementId::Name(format!("sync-drop:{space}").into())).bounds().center();
+			window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
+			window.render_frame(cx);
+		})
+		.unwrap();
+	};
+	let shows = |cx: &mut HeadlessAppContext, name: String| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(name.into())).is_some()).unwrap();
+	let invites = |cx: &mut HeadlessAppContext, space: &str| shows(cx, format!("txt:sync-dialog:drop-{space}-drop"));
+	let refused = |cx: &mut HeadlessAppContext| shows(cx, "txt:sync-dialog:error".to_owned());
+
+	// The scan waits for the space, so it runs for as long as this holds it.
+	let held = app.locks.lock(LockKey::Space(&linked));
+	click_and_settle(&mut env.cx, window, ctl("sync-dialog", "scan-all"));
+	for space in [&manual, &empty] {
+		drag_over(&mut env.cx, space);
+		assert!(!invites(&mut env.cx, space), "a card invites a drop it would refuse");
+		let_go(&mut env.cx, space);
+		assert!(!refused(&mut env.cx), "the shut card took the drop");
+	}
+	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.sync_copy_paths(&empty, vec![dropped.clone()], cx)));
+	settle(&mut env.cx, window);
+	assert!(refused(&mut env.cx), "files from the picker were left out without a word");
+	assert!(app.stores.spaces.get_space(&empty).unwrap()["files"].items().is_empty());
+
+	drop(held);
+	drag_over(&mut env.cx, &empty);
+	env.until("the card to invite a drop again", |cx, _| invites(cx, &empty));
+	let_go(&mut env.cx, &empty);
+	env.until("the dropped file to be copied in", |_, _| app.stores.spaces.get_space(&empty).unwrap()["files"].items().iter().any(|f| f["name"].as_str() == Some("week1.md")));
 }

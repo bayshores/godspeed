@@ -2,6 +2,7 @@
 //! and 1500x900 dark Quiet screenshots for the Mock Exam page (`/space/mock/:spaceId/:mockId`).
 
 use std::collections::HashMap;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::app::agent_folder::set_folder_agent;
 use gs_services::app::agents::use_runtime;
+use gs_services::mocks::mocks::MockAction;
 
 use super::rules::{self, Found};
 use super::screens::Screen;
@@ -23,9 +25,10 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::os::menus::CloseWindow;
 use crate::pages::Place;
+use crate::pages::mock::MockPage;
 use crate::records::feed::Snapshot;
 use crate::records::feed::tests::{self as feed_tests, Scratch};
-use crate::records::mock::{ExampleRunRecord, MockGrade, MockQuestion, MockRecord, MockViewRecord, QuestionBody, RunOutcomeRecord};
+use crate::records::mock::{ExampleRunRecord, MockGrade, MockQuestion, MockRecord, MockViewRecord, QuestionBody, RunOutcomeRecord, change_mock_now};
 
 const SPACE_ID: &str = "spc_prob";
 const MOCK_ID: &str = "mock_11223344";
@@ -488,6 +491,231 @@ fn quitting_or_closing_the_window_saves_the_words_typed_last() {
 		}
 		assert_eq!(saved_answer(&app, &space_id, &mock_id)["text"].as_str(), Some("By Bayes' rule."), "the last words were lost (window closed: {close})");
 	}
+}
+
+const WORDS: &str = "By Bayes' rule.";
+
+fn write_words(live: &mut LiveMock) {
+	let frame = live.frame.clone();
+	live.cx
+		.update_window(live.window, |_, window, cx| {
+			let input = frame.read(cx).mock().read(cx).text_input.clone();
+			input.update(cx, |s, cx| s.set_value(WORDS, window, cx));
+		})
+		.unwrap();
+}
+
+/// Lets the services save the space's mocks, or refuses every save: a mock is saved through a new
+/// file beside it, which a read-only folder refuses.
+fn let_mocks_save(live: &LiveMock, save: bool) {
+	let mocks = live.app.paths.spaces.join(&live.space_id).join("mocks");
+	std::fs::set_permissions(mocks, std::fs::Permissions::from_mode(if save { 0o755 } else { 0o555 })).unwrap();
+}
+
+fn on_page<T>(live: &mut LiveMock, act: impl FnOnce(&mut MockPage, &mut gpui_kit::Context<MockPage>) -> T) -> T {
+	let page = live.cx.update(|cx| live.frame.read(cx).mock().clone());
+	live.cx.update(|cx| page.update(cx, act))
+}
+
+fn wait_for(live: &mut LiveMock, what: &str, ready: impl Fn(&MockPage) -> bool) {
+	let page = live.cx.update(|cx| live.frame.read(cx).mock().clone());
+	wait_until(&mut live.cx, live.window, what, |cx| cx.update(|cx| ready(page.read(cx))));
+}
+
+fn wait_for_state(live: &mut LiveMock, state: MockState) {
+	wait_for(live, state.as_str(), |page| !page.action_busy && page.view.ready().is_some_and(|v| v.mock.state == state));
+}
+
+fn wait_for_words_saved(live: &mut LiveMock) {
+	let (app, space_id, mock_id) = (live.app.clone(), live.space_id.clone(), live.mock_id.clone());
+	wait_until(&mut live.cx, live.window, "the refused answer to be saved", |_| saved_answer(&app, &space_id, &mock_id)["text"].as_str() == Some(WORDS));
+}
+
+fn wait_for_notice(live: &mut LiveMock, words: &str) {
+	let frame = live.frame.clone();
+	wait_until(&mut live.cx, live.window, words, |cx| cx.update(|cx| frame.read(cx).notice_words().iter().any(|said| said == words)));
+}
+
+/// A refused answer is sent again by itself, and another question's good save does not take its
+/// line away.
+#[test]
+fn a_refused_answer_is_sent_again_and_its_line_stays_until_it_is_saved() {
+	let questions = json!([
+		{ "id": "q1", "title": "Bayes' rule", "statement": "Compute $P(A \\mid B)$.", "kind": "text" },
+		{ "id": "q2", "title": "Total probability", "statement": "Compute $P(B)$.", "kind": "text" }
+	]);
+	let mut live = open_live_mock(json!({ "questions": 2 }), questions);
+	wait_for_state(&mut live, MockState::Running);
+	write_words(&mut live);
+	let_mocks_save(&live, false);
+	on_page(&mut live, |page, cx| page.select_question(1, cx));
+	wait_for(&mut live, "the refusal", |page| page.action_error.is_some());
+
+	let_mocks_save(&live, true);
+	on_page(&mut live, |page, cx| page.select_question(0, cx));
+	let (app, space_id, mock_id) = (live.app.clone(), live.space_id.clone(), live.mock_id.clone());
+	wait_until(&mut live.cx, live.window, "the second question to be saved", |_| !app.stores.mocks.read_mock(&space_id, &mock_id).unwrap().unwrap()["answers"]["q2"].is_null());
+	let line_gone = on_page(&mut live, |page, _| page.action_error.is_none());
+	assert!(!line_gone || saved_answer(&app, &space_id, &mock_id)["text"].as_str() == Some(WORDS), "the line went away with the first answer still unsaved");
+
+	live.cx.background_executor.advance_clock(Duration::from_secs(4));
+	wait_for_words_saved(&mut live);
+	wait_for(&mut live, "the line to go", |page| page.action_error.is_none());
+}
+
+/// An answer refused as the learner leaves is sent again from the other page.
+#[test]
+fn an_answer_refused_on_the_way_out_is_saved_from_another_page() {
+	let mut live = open_live_mock(json!({ "questions": 1 }), one_text_question());
+	wait_for_state(&mut live, MockState::Running);
+	write_words(&mut live);
+	let_mocks_save(&live, false);
+	live.cx.update(|cx| live.frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+	wait_for(&mut live, "the refusal", |page| page.action_error.is_some());
+
+	let_mocks_save(&live, true);
+	live.cx.background_executor.advance_clock(Duration::from_secs(4));
+	wait_for_words_saved(&mut live);
+}
+
+/// Opening another mock forgets the first one's page, so its refused answer is told in a notice.
+#[test]
+fn an_answer_refused_as_another_mock_opens_is_told_in_a_notice() {
+	let mut live = open_live_mock(json!({ "questions": 1 }), one_text_question());
+	wait_for_state(&mut live, MockState::Running);
+	let mut other = live.app.stores.mocks.read_mock(&live.space_id, &live.mock_id).unwrap().unwrap().as_obj().cloned().unwrap();
+	other.insert("id", "mock_aabbccde");
+	other.insert("n", 2);
+	live.app.stores.mocks.write_mock(&live.space_id, &gs_json::Json::Obj(other)).unwrap();
+
+	write_words(&mut live);
+	let_mocks_save(&live, false);
+	let place = Place::Mock { space: live.space_id.clone().into(), mock: "mock_aabbccde".into() };
+	live.cx.update(|cx| live.frame.update(cx, |frame, cx| frame.go(place, cx)));
+	wait_for_notice(&mut live, "Your answer to question 1 of Mock 1 wasn't saved.");
+	let_mocks_save(&live, true);
+}
+
+/// Deleting the space of a running mock forgets its unsaved answers, so nothing tries to save them
+/// again and no notice tells of them later. Deleting another space forgets none.
+#[test]
+fn only_a_deleted_spaces_mock_forgets_its_unsaved_answers() {
+	let mut live = open_live_mock(json!({ "questions": 1 }), one_text_question());
+	wait_for_state(&mut live, MockState::Running);
+	let other_mock = live.app.stores.mocks.read_mock(&live.space_id, &live.mock_id).unwrap().unwrap();
+	let new_space = |name: &str| live.app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].str_or_empty().to_owned();
+	let (kept, removed) = (new_space("Linear Algebra"), new_space("Statistics"));
+	live.app.stores.mocks.write_mock(&kept, &other_mock).unwrap();
+	let delete = |live: &mut LiveMock, space_id: &str| {
+		live.app.stores.spaces.delete_space(space_id).unwrap();
+		live.cx.update(|cx| live.frame.update(cx, |frame, cx| frame.finish_deleted_space(space_id.to_owned().into(), &[], cx)));
+	};
+
+	write_words(&mut live);
+	let_mocks_save(&live, false);
+	live.cx.update(|cx| live.frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+	wait_for(&mut live, "the refusal", |page| page.action_error.is_some());
+	delete(&mut live, &removed);
+	assert!(on_page(&mut live, |page, _| page.unsaved.contains("q1")), "deleting another space forgot the answer");
+
+	let (space_id, mock_id) = (live.space_id.clone(), live.mock_id.clone());
+	let place = Place::Mock { space: space_id.clone().into(), mock: mock_id.clone().into() };
+	live.cx.update(|cx| live.frame.update(cx, |frame, cx| frame.go(place, cx)));
+	wait_for_state(&mut live, MockState::Running);
+	let_mocks_save(&live, true);
+	delete(&mut live, &space_id);
+	assert!(on_page(&mut live, |page, _| page.unsaved.is_empty()), "the deleted space's mock still holds an unsaved answer");
+	live.cx.background_executor.advance_clock(Duration::from_secs(4));
+	settle(&mut live.cx, live.window);
+	assert!(on_page(&mut live, |page, _| page.unsaved.is_empty()), "the deleted space's answer came back");
+
+	let place = Place::Mock { space: kept.into(), mock: mock_id.into() };
+	live.cx.update(|cx| live.frame.update(cx, |frame, cx| frame.go(place, cx)));
+	wait_for_state(&mut live, MockState::Running);
+	let said = live.cx.update(|cx| live.frame.read(cx).notice_words());
+	assert!(!said.iter().any(|words| words.contains("wasn't saved")), "a notice tells of the deleted mock: {said:?}");
+}
+
+/// Removing a running mock from its deadline's page, alone or with the deadline, forgets its unsaved
+/// answers, so nothing tries to save them again.
+#[test]
+fn a_mock_removed_from_its_deadlines_page_forgets_its_unsaved_answers() {
+	for with_its_deadline in [false, true] {
+		let mut live = open_live_mock(json!({ "questions": 1 }), one_text_question());
+		wait_for_state(&mut live, MockState::Running);
+		write_words(&mut live);
+		let_mocks_save(&live, false);
+		let deadline = on_page(&mut live, |page, _| page.view.ready().and_then(|view| view.deadline_id.clone())).unwrap();
+		live.cx.update(|cx| live.frame.update(cx, |frame, cx| frame.go(Place::Deadline(deadline), cx)));
+		wait_for(&mut live, "the refusal", |page| page.action_error.is_some());
+		let detail = live.cx.update(|cx| live.frame.read(cx).deadline_detail().clone());
+		wait_until(&mut live.cx, live.window, "the deadline's mocks", |cx| cx.update(|cx| detail.read(cx).detail().is_some_and(|detail| !detail.mocks.is_empty())));
+		assert!(on_page(&mut live, |page, _| page.unsaved.contains("q1")), "the refused answer was forgotten too early");
+
+		let_mocks_save(&live, true);
+		let mock_id = live.mock_id.clone();
+		live.cx
+			.update_window(live.window, |_, window, cx| {
+				detail.update(cx, |page, cx| if with_its_deadline { page.open_edit(window, cx) } else { page.confirm_remove_mock(mock_id.into(), cx) });
+				if let Some(dialog) = detail.read(cx).dialog.clone() {
+					dialog.update(cx, |dialog, cx| dialog.confirm_remove(window, cx));
+				}
+			})
+			.unwrap();
+		wait_for(&mut live, "the removed mock's answer to be forgotten", |page| page.unsaved.is_empty());
+		assert!(live.app.stores.mocks.read_mock(&live.space_id, &live.mock_id).unwrap().is_none(), "the mock is still there");
+	}
+}
+
+/// End mock is refused with an answer the services did not take, and the page keeps the words.
+#[test]
+fn end_mock_waits_for_an_answer_that_was_refused() {
+	let mut live = open_live_mock(json!({ "questions": 1, "minutes": 30 }), one_text_question());
+	wait_for_state(&mut live, MockState::Ready);
+	on_page(&mut live, |page, cx| page.start_mock(cx));
+	wait_for_state(&mut live, MockState::Running);
+	write_words(&mut live);
+	// A mock paused behind the page's back refuses the answer, but would still take the end.
+	change_mock_now(&live.app, &live.space_id, &live.mock_id, MockAction::Pause).unwrap();
+	on_page(&mut live, |page, cx| page.end_mock(cx));
+	wait_for_state(&mut live, MockState::Paused);
+	let saved = live.app.stores.mocks.read_mock(&live.space_id, &live.mock_id).unwrap().unwrap();
+	assert!(saved["endedAt"].is_null(), "the mock ended without the answer");
+
+	on_page(&mut live, |page, cx| page.toggle_pause(cx));
+	wait_for_state(&mut live, MockState::Running);
+	on_page(&mut live, |page, cx| page.end_mock(cx));
+	wait_for_state(&mut live, MockState::Grading);
+	assert_eq!(saved_answer(&live.app, &live.space_id, &live.mock_id)["text"].as_str(), Some(WORDS));
+}
+
+/// The services still take the last save for a few seconds after the time ran out, so an answer
+/// refused at the end is sent again before the mock ends.
+#[test]
+fn an_answer_refused_as_the_time_runs_out_is_sent_again_before_the_mock_ends() {
+	let mut live = open_live_mock(json!({ "questions": 1, "minutes": 30 }), one_text_question());
+	wait_for_state(&mut live, MockState::Ready);
+	on_page(&mut live, |page, cx| page.start_mock(cx));
+	wait_for_state(&mut live, MockState::Running);
+	write_words(&mut live);
+	let_mocks_save(&live, false);
+	let ends_at = on_page(&mut live, |page, _| page.view.ready().and_then(|v| v.mock.ends_at_ms)).unwrap();
+	let _time_is_up = clock::hold_on_this_thread(ends_at);
+	wait_for(&mut live, "the refused end", |page| page.action_error.as_ref().is_some_and(|line| line.starts_with("The mock didn't end")));
+
+	let_mocks_save(&live, true);
+	wait_for_state(&mut live, MockState::Grading);
+	assert_eq!(saved_answer(&live.app, &live.space_id, &live.mock_id)["text"].as_str(), Some(WORDS));
+}
+
+/// Words an ended mock does not hold are named in a notice, because it takes no more answers.
+#[test]
+fn a_mock_that_ended_without_the_last_words_says_so() {
+	let mut live = open_live_mock(json!({ "questions": 1 }), one_text_question());
+	wait_for_state(&mut live, MockState::Running);
+	write_words(&mut live);
+	change_mock_now(&live.app, &live.space_id, &live.mock_id, MockAction::End).unwrap();
+	wait_for_notice(&mut live, "Mock 1 ended before your last changes to question 1 were saved.");
 }
 
 /// A question's time is the time its page was open: leaving saves it with nothing typed, and the

@@ -3,6 +3,7 @@
 //! command when they set one. Codex keeps godspeed's sign-in and threads in `<data>/codex-home`.
 //! A test build never starts a real agent: with no stand-in given, lessons play empty turns.
 
+use std::ffi::OsString;
 use std::sync::Arc;
 
 use gs_core::spaces::agent_folder::FolderAgent;
@@ -52,6 +53,12 @@ pub(crate) fn runtime(app: &Arc<App>) -> Arc<Runtime> {
 /// are not known.
 pub async fn terminal_path(app: &Arc<App>) -> Option<String> {
 	runtime(app).terminal_path().await
+}
+
+/// The variables the learner's own programs are found and run with: the agent's, asked for again
+/// when `has_all` misses one of the programs. With a stand-in agent, the app's own.
+pub(crate) async fn vars_with(app: &Arc<App>, has_all: impl Fn(&[(OsString, OsString)]) -> bool) -> Arc<[(OsString, OsString)]> {
+	runtime(app).vars_with(has_all).await.unwrap_or_else(|| std::env::vars_os().collect())
 }
 
 /// Whether lessons play on a stand-in teacher now, never the account's agent.

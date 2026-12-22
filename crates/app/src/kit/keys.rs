@@ -518,7 +518,7 @@ pub(crate) fn bar_keycap_width(id: &str, window: &Window, cx: &App) -> f32 {
 /// A keycap's room left and right of its words.
 const CAP_PAD: f32 = 5.;
 
-/// One keycap (`KEYCAP`): a smooth rounded block of `ink` at 14 % with `words` in `ink` at 13 px.
+/// One keycap (`KEYCAP`): a smooth rounded block of `ink` at 12 % with `words` in `ink` at 13 px.
 pub(crate) fn cap(words: impl Into<SharedString>, ink: Hsla, page: &str, thing: &str) -> AnyElement {
 	cap_with(words, ink, false, page, thing)
 }
@@ -532,7 +532,7 @@ fn cap_with(words: impl Into<SharedString>, ink: Hsla, fixed: bool, page: &str, 
 		.flex()
 		.items_center()
 		.px(px(CAP_PAD))
-		.child(super::pixel::notched_backdrop(ink.opacity(0.14), None))
+		.child(super::pixel::notched_backdrop(ink.opacity(0.12), None))
 		.child(label)
 		.into_any_element()
 }

@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::Selectable as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -119,7 +118,8 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 /// Each space icon on its own notched tile, the picked one in the highlighter's yellow; the icon
 /// takes the bar's ink under the pointer.
 fn icon_field(dialog_entity: &Entity<SpaceDialogState>, picked: Option<&str>, teacher: &SharedString, busy: bool, cx: &App) -> AnyElement {
-	let bar = cx.look().tokens.bar;
+	let tokens = &cx.look().tokens;
+	let (bar, corner) = (tokens.bar, tokens.radius.key);
 	let buttons = SPACE_ICONS.iter().map(|(id, label)| {
 		let is_picked = picked == Some(*id);
 		let (fill, rest) = if is_picked { (bar.highlight, bar.ink) } else { (bar.card, bar.muted) };
@@ -129,7 +129,7 @@ fn icon_field(dialog_entity: &Entity<SpaceDialogState>, picked: Option<&str>, te
 		// The tile draws its own face, picked or not, so the key under it stays clear.
 		let key = Key::new(ctl(PAGE, &format!("icon-{id}")), KeyKind::Bar)
 			.size(px(ICON_TILE))
-			.corner(tokens.radius.key)
+			.corner(corner)
 			.fill(gpui_kit::transparent_black())
 			.slid(is_picked)
 			.tip(*label)

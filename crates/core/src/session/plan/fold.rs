@@ -219,7 +219,8 @@ impl<'a> TreeIndex<'a> {
 }
 
 enum TagEntry<'a> {
-	Direct(&'a str),
+	/// A tagging call: its id and its node.
+	Direct(Option<&'a str>, &'a str),
 	Opener(&'a str),
 }
 
@@ -289,7 +290,7 @@ impl<'a> ActivePlan<'a> {
 		let Some(tree) = &self.tree_index else { return };
 		for entry in &self.tag_entries {
 			let node = match *entry {
-				TagEntry::Direct(node) => Some(node),
+				TagEntry::Direct(_, node) => Some(node),
 				TagEntry::Opener(id) => self.opener_nodes.get(id).copied(),
 			};
 			let Some(node_id) = node.filter(|id| tree.ids.contains(id)) else { continue };
@@ -322,7 +323,7 @@ impl<'a> ActivePlan<'a> {
 		for block in tool_calls(m) {
 			if block["name"].as_str().is_some_and(|n| TAGGING_TOOLS.contains(&n)) {
 				let Some(node_id) = block["arguments"]["nodeId"].as_str() else { continue };
-				self.tag_entries.push(TagEntry::Direct(node_id));
+				self.tag_entries.push(TagEntry::Direct(block["id"].as_str(), node_id));
 				if self.push_stay(node_id) {
 					check_end = true;
 				}
@@ -338,9 +339,18 @@ impl<'a> ActivePlan<'a> {
 		check_end
 	}
 
+	/// Takes a refused tagging call back out: the learner never saw its question.
+	fn drop_refused(&mut self, m: &Json) -> bool {
+		let Some(refused) = m["toolCallId"].as_str().filter(|_| m["isError"].truthy()) else { return false };
+		let Some(at) = self.tag_entries.iter().rposition(|entry| matches!(entry, TagEntry::Direct(Some(id), _) if *id == refused)) else { return false };
+		self.tag_entries.remove(at);
+		self.rebuild_stays();
+		true
+	}
+
 	fn feed_tool_result(&mut self, m: &'a Json) -> bool {
 		let (added_stop, shown_opener, refused_after_stop) = self.scan.feed(m);
-		if refused_after_stop {
+		if self.drop_refused(m) || refused_after_stop {
 			return true;
 		}
 		let mut check_end = false;

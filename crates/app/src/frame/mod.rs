@@ -39,7 +39,7 @@ use std::sync::Arc;
 
 use gpui_kit::base::{History, apply_system_reduce_motion};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Pixels, SharedString, Subscription, Task, WeakFocusHandle, Window, div};
+use gpui_kit::{AnyWindowHandle, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Pixels, SharedString, Subscription, Task, Window, div};
 use gs_base::clock;
 use gs_base::events::EventKind;
 use gs_services::app::agent_health::recheck_failing;
@@ -53,7 +53,7 @@ use self::popups::AskModal;
 use self::sync_modal::SyncState;
 use crate::bridge;
 use crate::derive::space_page::Large;
-use crate::derive::time_left::{LocalDay, nearest_days};
+use crate::derive::time_left::nearest_days;
 use crate::kit::dialog::Open;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::kit::whats_new::WhatsNewModal;
@@ -95,10 +95,7 @@ pub(crate) struct Frame {
 	history: History<Place>,
 	/// The time the pages count from, moved on by the clock whenever some words on screen change.
 	now: i64,
-	/// The local day and time zone what is on screen was read for.
-	local_day: LocalDay,
-	/// When some words on screen next change (`next_wake`).
-	next_change: i64,
+	clock: day_clock::DayClock,
 	/// Live lesson work and job rows listed in the teacher's sheet, each with its monotonic row number.
 	watched: Vec<(u64, ActivityRow)>,
 	/// How many rows the teacher's sheet has been given.
@@ -204,26 +201,21 @@ pub(crate) struct Frame {
 	_bar_subs: Vec<Subscription>,
 	_feed: Subscription,
 	_pages: Vec<Subscription>,
-	_clock: Option<Task<()>>,
 	_boot: Task<()>,
 	/// The save of the active space, newest first: a newer one replaces it.
 	_active_space_save: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
 	_starting: Task<()>,
-	/// Native file/folder picker and copy/link work triggered from Space landing.
-	one_window: one_window::OneWindowTasks,
+	/// The space of each open picker and of each pick or drop still at work: its files are not in the
+	/// space's record yet, so a new space looks left as it was made until then.
+	filling: Vec<SharedString>,
 	/// The listener for live jobs and lesson work, which the teacher's sheet and key show.
 	_activity_events: Task<()>,
 	/// The window's place as last told to the services, each telling after the one before.
 	_telling: Task<()>,
 	_activation: Subscription,
-	/// The control that last had the keys while it was drawn.
-	drawn_keys: Option<WeakFocusHandle>,
-	/// A control given the keys before it is drawn, and the page it is to be drawn on.
-	keys_wait: Option<(WeakFocusHandle, Place)>,
-	/// Takes the keys back when the control that has them leaves the screen.
-	_lost_keys: Subscription,
+	held_keys: keys::HeldKeys,
 	/// Remembered window and view state in `<data>/view-state.json` (in-memory in hidden runs and tests).
 	view_state: ViewStateStore,
 	_bounds: Option<Subscription>,
@@ -333,17 +325,14 @@ impl Frame {
 		let graph = cx.new(|cx| GraphPage::new(this.clone(), app.clone(), window, cx));
 		let settings = cx.new(|cx| SettingsPage::new(this, app.clone(), window, cx));
 		let _bar_subs = bar.as_ref().map_or_else(Vec::new, |bar| Self::watch_bar(bar, cx));
-		let mut history = History::new();
-		history.push(Place::NewSpace);
 		let now = clock::now_ms();
 		let mut frame = Frame {
 			app,
 			feed,
 			place: PlaceSlot::new(Place::NewSpace),
-			history,
+			history: History::new(),
 			now,
-			local_day: LocalDay::at(now),
-			next_change: now,
+			clock: day_clock::DayClock::at(now),
 			watched: Vec::new(),
 			rows_added: 0,
 			teacher_sheet_kept: None,
@@ -397,18 +386,15 @@ impl Frame {
 			_bar_subs,
 			_feed,
 			_pages: Vec::new(),
-			_clock: None,
 			_boot: Task::ready(()),
 			_active_space_save: Task::ready(()),
 			_watching: Task::ready(()),
 			_starting: Task::ready(()),
-			one_window: one_window::OneWindowTasks::default(),
+			filling: Vec::new(),
 			_activity_events: Task::ready(()),
 			_telling: Task::ready(()),
 			_activation,
-			drawn_keys: None,
-			keys_wait: None,
-			_lost_keys: Frame::take_lost_keys(window, cx),
+			held_keys: keys::HeldKeys::new(window, cx),
 			view_state,
 			_bounds: None,
 			_save_state: Task::ready(()),
@@ -427,6 +413,7 @@ impl Frame {
 	}
 
 	fn finish_holding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.history.push(Place::NewSpace);
 		self._pages = self.observe_pages(cx);
 		self._bounds = self.watch_window_state(window, cx);
 		window.focus(&self.focus, cx);
@@ -437,7 +424,7 @@ impl Frame {
 	}
 
 	/// Draws again when the feed changes. A window that just opened goes to its first place, and a
-	/// failed tick save surfaces as a notice at the window's foot.
+	/// tick, model or effort that was not saved surfaces as a notice at the window's foot.
 	fn watch(feed: &Entity<Feed>, cx: &mut Context<Self>) -> Subscription {
 		cx.observe(feed, |frame, feed, cx| {
 			let prev = frame.changes.feed;
@@ -454,6 +441,9 @@ impl Frame {
 			}
 			if let Some((space_color, words)) = feed.update(cx, |feed, _| feed.take_tick_failure()) {
 				frame.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
+			}
+			if let Some(words) = feed.update(cx, |feed, _| feed.take_pick_failure()) {
+				frame.notify_notice(NoticeSpec { space_color: None, words, error: true, undo: None }, cx);
 			}
 			if let Some(pending) = frame.pending_space.clone()
 				&& frame.space_page_ready(&pending, cx)
@@ -591,21 +581,14 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn freeze_clock(&mut self, now: i64, cx: &mut Context<Self>) {
 		self.now = now;
-		self._clock = None;
+		self.clock.wait = None;
 		cx.notify();
 	}
 
 	/// Whether `Frame::tick` currently holds an armed clock timer.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn clock_armed(&self) -> bool {
-		self._clock.is_some()
-	}
-
-	/// Opens the configured godspeed folder in the OS file manager when running with live services.
-	pub(crate) fn open_godspeed_folder(&self) {
-		if let Some(app) = &self.app {
-			crate::os::menus::open_godspeed_folder(app.clone());
-		}
+		self.clock.wait.is_some()
 	}
 }
 

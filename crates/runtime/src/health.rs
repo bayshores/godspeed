@@ -1,6 +1,6 @@
 //! Whether an agent can run in godspeed: each check of the setup card, in the card's order, with
 //! the fact it found (a version, the plan) and why it failed. A check makes no model call and,
-//! once `PATH` is resolved, takes 15 seconds at most.
+//! once `PATH` is resolved, takes 15 seconds at most; a `PATH` that changed since starts it again.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -34,7 +34,7 @@ const NODE_FLOOR: &str = "18.0.0";
 const CLAUDE_INSTALL: &str = "https://code.claude.com/docs/en/setup";
 const CODEX_INSTALL: &str = "https://developers.openai.com/codex/cli";
 const ANTIGRAVITY_INSTALL: &str = "https://antigravity.google/docs/get-started";
-const NODE_DOWNLOAD: &str = "https://nodejs.org/en/download";
+pub(crate) const NODE_DOWNLOAD: &str = "https://nodejs.org/en/download";
 const CLAUDE_PLANS: &str = "https://claude.com/pricing";
 const GODSPEED_DOWNLOAD: &str = "https://learnatgodspeed.com";
 
@@ -172,6 +172,11 @@ impl AgentHealth {
 		});
 		row.or_else(|| self.helper_missing.then_some((Check::Helper, Problem::NoHelper)))
 	}
+
+	/// The agent or Node.js was not found, or only a version that is too old was.
+	fn lacks_a_program(&self) -> bool {
+		self.rows.iter().any(|row| matches!(row.outcome, Outcome::Failed(Problem::NotInstalled | Problem::NoNode | Problem::TooOld)))
+	}
 }
 
 fn row(check: Check, outcome: Outcome, fact: Option<String>) -> Row {
@@ -200,7 +205,17 @@ impl Runtime {
 		AgentHealth { agent, own_command, rows, helper_missing: false }
 	}
 
+	/// Checks the agent. When a program is missing or too old, the learner may have installed it
+	/// since the login shell was asked for its `PATH`, in a folder that is new to it: the shell is
+	/// asked again then, and with a new answer the agent is checked once more.
 	pub async fn health(&self) -> AgentHealth {
+		let Some(env) = self.env() else { return self.check_once().await };
+		let held = env.is_ready().await;
+		let health = self.check_once().await;
+		if held && health.lacks_a_program() && env.refresh().await { self.check_once().await } else { health }
+	}
+
+	async fn check_once(&self) -> AgentHealth {
 		let agent = self.agent();
 		let own_command = self.own_command().is_some();
 		let Some(env) = self.env() else {

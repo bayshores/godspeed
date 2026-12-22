@@ -56,9 +56,8 @@ impl Default for FollowEngine {
 }
 
 impl Frame {
-	fn current_place_info(&self) -> (String, Option<String>) {
-		let (path, space) = route::path_of(self.place.shown());
-		(path, space.map(String::from))
+	fn here_path(&self) -> String {
+		route::path_of(self.place.shown()).0
 	}
 
 	/// A dialog of the learner's is open. The teacher's sheet is not one: Follow and the teacher's
@@ -107,7 +106,7 @@ impl Frame {
 	/// explicit `open_page` visits.
 	pub(super) fn handle_agent_action(&mut self, action: AgentActionRecord, cx: &mut Context<Self>) {
 		let Some(_) = safe_page(&action.page) else { return };
-		let (here_path, here_space) = self.current_place_info();
+		let here_path = self.here_path();
 		let draft = self.lesson_has_unsent_draft();
 		let dialog = self.has_open_modal(cx);
 		let now = clock::now_ms();
@@ -130,7 +129,7 @@ impl Frame {
 		// Focused pages (lessons, mocks, Ask) hold automatic edits as "Go to";
 		// open dialogs on normal pages queue + pause ("Paused while this is open") and catch up on close.
 		if move_waits(&here_path, draft, false, false) {
-			if !same_place(&action.page, action.space_id.as_deref(), &here_path, here_space.as_deref()) {
+			if !same_place(&action.page, action.space_id.as_deref(), self.place.shown()) {
 				self.follow.held = Some(action);
 				cx.notify();
 			}
@@ -209,12 +208,11 @@ impl Frame {
 
 	fn navigate_to_page(&mut self, page: &str, space_id: Option<&str>, target_keys: &[SharedString], asked: bool, cx: &mut Context<Self>) {
 		let Some(safe) = safe_page(page) else { return };
-		let (here_path, here_space) = self.current_place_info();
 		let draft = self.lesson_has_unsent_draft();
-		if !asked && follow_held(&here_path, draft) {
+		if !asked && follow_held(&self.here_path(), draft) {
 			return;
 		}
-		if !same_place(safe, space_id, &here_path, here_space.as_deref()) {
+		if !same_place(safe, space_id, self.place.shown()) {
 			if !asked && self.follow.return_to.is_none() {
 				self.follow.return_to = Some(self.place.shown().clone());
 			}
@@ -276,13 +274,12 @@ impl Frame {
 
 	/// Keeps lit target state, `return_to`, and held offers clean when the learner changes pages.
 	pub(super) fn follow_on_navigate(&mut self) {
-		let (here_path, here_space) = self.current_place_info();
-		self.follow.lit.leave_page(&here_path);
+		self.follow.lit.leave_page(&self.here_path());
 		if !self.follow.tour_moving || self.follow.return_to.as_ref() == Some(self.place.shown()) {
 			self.follow.return_to = None;
 		}
 		if let Some(held) = &self.follow.held
-			&& !held_still(held, &here_path, here_space.as_deref(), clock::now_ms())
+			&& !held_still(held, self.place.shown(), clock::now_ms())
 		{
 			self.follow.held = None;
 		}
@@ -318,26 +315,27 @@ impl Frame {
 
 	/// Active "Go to <page>" offer when Follow is off or a move was held.
 	pub(super) fn active_go_offer(&self) -> (Option<AgentActionRecord>, bool) {
-		let (here_path, here_space) = self.current_place_info();
+		let here = self.place.shown();
 		let now = clock::now_ms();
 		if let Some(held) = &self.follow.held
-			&& held_still(held, &here_path, here_space.as_deref(), now)
+			&& held_still(held, here, now)
 		{
 			return (Some(held.clone()), true);
 		}
-		let offer = go_offer(&self.activity_live.snapshot.recent, self.view_state.state().follow, &here_path, here_space.as_deref(), now).cloned();
+		let offer = go_offer(&self.activity_live.snapshot.recent, self.view_state.state().follow, here, now).cloned();
 		(offer, false)
 	}
 
 	/// Builds the Quiet Follow slip model when the teacher's sheet is shut and a round is live or just finished.
 	pub(super) fn follow_slip_model(&self, cx: &gpui_kit::App) -> Option<FollowSlipModel> {
-		let (here_path, _) = self.current_place_info();
+		let here_path = self.here_path();
 		let now = clock::now_ms();
 		let round = &self.activity_live.snapshot.round;
 		let live_rows = if round.live { round_timeline(round, &self.activity_live.snapshot.recent) } else { self.follow.last_round_rows.clone() };
 		let pause_why = follow_pause(self.follow_state(), self.has_open_modal(cx), now);
 		let (offer, is_held) = self.active_go_offer();
-		let pause = pause_why.map(|why| (why, self.follow.queue.last().cloned().or_else(|| offer.clone())));
+		let queued = self.follow.queue.last().filter(|action| !same_place(&action.page, action.space_id.as_deref(), self.place.shown()));
+		let pause = pause_why.map(|why| (why, queued.cloned().or_else(|| offer.clone())));
 		let view = slip_view(SlipInput {
 			path: &here_path,
 			panel_shut: !popup::is_open(teacher_sheet::SHEET, cx),
@@ -366,5 +364,37 @@ impl Frame {
 		self.follow.held = held;
 		self.follow.slip_open = slip_open;
 		cx.notify();
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use gpui_kit::{AppContext as _, px, size};
+
+	use super::*;
+	use crate::headless;
+	use crate::records::feed::Snapshot;
+
+	/// A space's Files and Deadlines are on its one page, so a change there from that page is no visit.
+	#[test]
+	fn a_change_on_the_page_shown_leaves_no_way_back() {
+		let mut cx = headless::context();
+		let (_window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| {
+			let since = cx.background_executor().now();
+			cx.new(|cx| Frame::fixed(Snapshot::waiting(since), window, cx))
+		});
+		let space = |id: &str| Place::Space { id: id.to_owned().into(), page: SpacePage::Progress };
+		let returns_to = |cx: &mut gpui_kit::HeadlessAppContext, from: Place| {
+			cx.update(|cx| {
+				frame.update(cx, |frame, cx| {
+					frame.open_at(from, cx);
+					frame.navigate_to_page("/space/files", Some("spc_1"), &["file:f_1".into()], false, cx);
+					assert_eq!(*frame.place.shown(), space("spc_1"));
+					frame.follow.return_to.clone()
+				})
+			})
+		};
+		assert_eq!(returns_to(&mut cx, space("spc_1")), None);
+		assert_eq!(returns_to(&mut cx, space("spc_2")), Some(space("spc_2")));
 	}
 }

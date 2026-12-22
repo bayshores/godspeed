@@ -244,6 +244,23 @@ fn a_name_changed_after_a_file_failed_is_saved_on_the_made_space() {
 	}
 }
 
+/// A folder dropped with files is linked; files alone are added.
+fn check_note_drops(cx: &mut HeadlessAppContext, window: AnyWindowHandle, onboarding: &Entity<OnboardingPage>) {
+	let folder = std::env::temp_dir();
+	for (dropped, picked) in [
+		(vec![PathBuf::from("/nowhere/notes.pdf"), folder.clone()], OnboardingPicked::Folder(folder.clone())),
+		(vec![PathBuf::from("/nowhere/notes.pdf")], OnboardingPicked::Files(vec![PathBuf::from("/nowhere/notes.pdf")])),
+	] {
+		cx.update_window(window, |_, window, cx| {
+			let position = window.find(reg("onboarding:notes-drop")).bounds().center();
+			window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths: ExternalPaths(dropped.into()) }), cx);
+			window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
+		})
+		.unwrap();
+		assert_eq!(cx.update(|cx| onboarding.read(cx).picked.clone()), Some(picked), "a drop on Notes and slides was not taken");
+	}
+}
+
 fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, width: f32, pictures: bool) {
 	let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
 	check_window_rules(cx, window, "onboarding-intro", width);
@@ -286,20 +303,7 @@ fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, f
 	if (width - 1500.).abs() < 1. {
 		headless::save_picture(cx, window, "w1b-onboarding-space-1500");
 	}
-	// A folder dropped with files is linked; files alone are added.
-	let folder = std::env::temp_dir();
-	for (dropped, picked) in [
-		(vec![PathBuf::from("/nowhere/notes.pdf"), folder.clone()], OnboardingPicked::Folder(folder.clone())),
-		(vec![PathBuf::from("/nowhere/notes.pdf")], OnboardingPicked::Files(vec![PathBuf::from("/nowhere/notes.pdf")])),
-	] {
-		cx.update_window(window, |_, window, cx| {
-			let position = window.find(reg("onboarding:notes-drop")).bounds().center();
-			window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths: ExternalPaths(dropped.into()) }), cx);
-			window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
-		})
-		.unwrap();
-		assert_eq!(cx.update(|cx| onboarding.read(cx).picked.clone()), Some(picked), "a drop on Notes and slides was not taken");
-	}
+	check_note_drops(cx, window, &onboarding);
 	cx.update_window(window, |_, window, cx| {
 		let input = onboarding.read(cx).space_name_input.clone();
 		input.update(cx, |i, cx| i.set_value("CSE 21: Discrete Math", window, cx));

@@ -10,6 +10,7 @@ use gs_core::spaces::work_weight::WeightTier;
 use gs_json::json;
 
 use crate::derive::lesson::Verdict;
+use crate::reading::cite::Source;
 use crate::records::lesson::{ApprovalItem, LessonPlan, LessonRecord, PendingQuestion, PlanStep, StepJump};
 use crate::records::lesson_items::{AnsweredRecord, FigureData, RecordItem};
 use crate::records::lesson_approvals::{ApprovalKind, ApprovalSubject, ApprovalSubjectKind, PlanApprovalItem};
@@ -25,6 +26,11 @@ const STEP_ONE: &str = "A test for a disease is right $99\\%$ of the time, and $
 const STEP_TWO: &str = "**Bayes' rule** turns the chance of a positive test when you have the disease into the chance of the disease when you test positive:\n\n$$\nP(D \\mid +) = \\frac{P(+ \\mid D)\\,P(D)}{P(+)}\n$$\n\nThe bottom, $P(+)$, counts every way to test positive: people who have the disease and test positive, and **healthy people** who test positive anyway. Page 12 of the slides counts both for 10,000 people.";
 
 pub(super) const REPLY_STREAM: &str = "Most people guess near 99%, because the test sounds almost sure. Count out of 10,000 people instead: 100 have the disease and 99 test positive; 9,900 do not and 99 test positive anyway.";
+
+/// A source mark of `range` in the file `name`, whose id is `file_id`.
+pub(super) fn file_mark(file_id: &str, range: &str, name: &str) -> Source {
+	Source::File { file_id: file_id.to_owned(), range: range.to_owned(), name: name.to_owned() }
+}
 
 /// A long reply to stream: a paragraph, then the first step's text with its formula and its code.
 pub(super) fn long_reply() -> String {

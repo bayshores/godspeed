@@ -16,7 +16,7 @@ use gs_core::contracts::ideas::IdeaPick;
 use super::activity::Doing;
 use super::lesson_approvals::ApprovalUi;
 use super::lesson_move_offer::MoveOfferUi;
-use super::lesson_drafts::LessonEditors;
+use super::lesson_drafts::{LessonEditors, WaitingFiles};
 use super::lesson_find::{Find, Reveal};
 pub(crate) use super::lesson_find::shown_words;
 use super::lesson_homework::LessonHomework;
@@ -142,7 +142,7 @@ pub(crate) struct LessonPage {
 	pub(super) saved_draft: Option<LessonDraft>,
 	/// The pictures and PDFs waiting in the boxes of the chats the learner left, by chat. They live
 	/// only here, and are never written to disk.
-	pub(super) waiting_files: HashMap<SharedString, Vec<DraftAttachment>>,
+	pub(super) waiting_files: HashMap<SharedString, WaitingFiles>,
 	pub(crate) homework: LessonHomework,
 	pub(crate) panels: LessonPanels,
 	pub(crate) approvals: ApprovalUi,

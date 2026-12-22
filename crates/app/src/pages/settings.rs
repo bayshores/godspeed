@@ -367,7 +367,7 @@ impl SettingsPage {
 			self.open_vault_field(window, cx);
 			return;
 		}
-		let page = cx.entity().downgrade();
+		let (page, failed) = (cx.weak_entity(), cx.weak_entity());
 		self._picker = pick_paths(
 			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Pick a notes folder".into()) },
 			Rc::new(move |paths, cx| {
@@ -376,6 +376,12 @@ impl SettingsPage {
 					let _ = page.update(cx, |page, cx| page.change_vault_field(vault_path_body(Some(&path_str)), cx));
 				}
 			}),
+			move |why, cx| {
+				let _ = failed.update(cx, |page, cx| {
+					page.vault_error = Some(why);
+					cx.notify();
+				});
+			},
 			cx,
 		);
 	}

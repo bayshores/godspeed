@@ -175,16 +175,21 @@ pub fn write_atomic(file: &Path, data: &[u8], mode: Option<u32>) -> io::Result<(
 	rename_over(&tmp, file).inspect_err(|_| remove_leftover(&tmp))
 }
 
-/// Renames `from` over `to`. Windows refuses while an antivirus scanner or indexer holds the
-/// target, so a refusal is retried for about 100 ms.
-#[cfg(windows)]
+/// Renames `from` over `to`, waiting as `while_held` does for a scanner that holds the target.
 pub fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+	while_held(|| std::fs::rename(from, to))
+}
+
+/// Runs `work` on a file. Windows refuses while an antivirus scanner or indexer holds the file, so
+/// a refusal is retried for about 100 ms.
+#[cfg(windows)]
+fn while_held<T>(work: impl Fn() -> io::Result<T>) -> io::Result<T> {
 	// ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
 	const HELD: [i32; 3] = [5, 32, 33];
 	let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
 	let mut wait = 5;
 	loop {
-		match std::fs::rename(from, to) {
+		match work() {
 			Err(err) if err.raw_os_error().is_some_and(|code| HELD.contains(&code)) && std::time::Instant::now() < deadline => {
 				std::thread::sleep(std::time::Duration::from_millis(wait));
 				wait = (wait * 2).min(40);
@@ -195,8 +200,8 @@ pub fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(windows))]
-pub fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
-	std::fs::rename(from, to)
+fn while_held<T>(work: impl Fn() -> io::Result<T>) -> io::Result<T> {
+	work()
 }
 
 /// Deletes the `<file>.tmp-<8 hex>` leftovers a crashed write can leave beside `file`. Call it
@@ -408,10 +413,16 @@ pub fn remove_leftover(path: &Path) {
 /// `<file>.corrupt-<Date.now()>`, so the next save cannot overwrite it. Never fails: the read
 /// still answers empty.
 pub fn set_aside_corrupt(file: &Path) {
-	let aside = format!("{}.corrupt-{}", file.display(), clock::now_ms());
-	if std::fs::rename(file, aside).is_ok() {
-		eprintln!("[store] {} could not be read; kept it aside", file.display());
+	if let Err(err) = set_aside(file) {
+		eprintln!("[store] could not set {} aside: {err}", file.display());
 	}
+}
+
+fn set_aside(file: &Path) -> io::Result<()> {
+	let aside = format!("{}.corrupt-{}", file.display(), clock::now_ms());
+	std::fs::rename(file, aside)?;
+	eprintln!("[store] {} could not be read; kept it aside", file.display());
+	Ok(())
 }
 
 /// A file's parsed JSON; a missing, unreadable or invalid file reads as None. Only for a file the
@@ -421,17 +432,27 @@ pub fn read_json(file: &Path) -> Option<Json> {
 	parse(&read_text(file).ok()?).ok()
 }
 
-/// A data file's parsed JSON. A missing or unreadable file reads as None; one that is not valid
-/// JSON is kept aside (so the next save cannot overwrite it) and reads as None.
-pub fn read_json_or_set_aside(file: &Path) -> Option<Json> {
-	let raw = read_text(file).ok()?;
+/// A data file's parsed JSON, for a caller that may save over the file. None means the file holds
+/// nothing to lose: it is missing, or it was not valid JSON and is kept aside. A file that is
+/// there but could not be read or kept aside is an error, and the caller must not save over it.
+pub fn load_json(file: &Path) -> io::Result<Option<Json>> {
+	let raw = match while_held(|| read_text(file)) {
+		Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+		raw => raw?,
+	};
 	match parse(&raw) {
-		Ok(parsed) => Some(parsed),
-		Err(_) => {
-			set_aside_corrupt(file);
-			None
-		}
+		Ok(parsed) => Ok(Some(parsed)),
+		Err(_) => set_aside(file).map(|()| None),
 	}
+}
+
+/// `load_json` for a caller that never saves over what it read: an error is logged and reads as
+/// None too.
+pub fn read_json_or_set_aside(file: &Path) -> Option<Json> {
+	load_json(file).unwrap_or_else(|err| {
+		eprintln!("[store] could not read {}: {err}", file.display());
+		None
+	})
 }
 
 /// Node's error code for an fs error (`err.code`), e.g. "ENOENT".
@@ -628,6 +649,19 @@ mod tests {
 		assert_eq!(read_json_or_set_aside(&f), None);
 		assert!(!f.exists());
 		assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+		std::fs::remove_dir_all(d).unwrap();
+	}
+
+	#[test]
+	fn a_file_that_is_there_but_cannot_be_read_is_an_error_and_not_an_empty_one() {
+		let d = dir("json-unreadable");
+		assert_eq!(load_json(&d.join("missing.json")).unwrap(), None);
+		// A folder where the file should be: every system refuses to read it as a file.
+		let held = d.join("held.json");
+		std::fs::create_dir(&held).unwrap();
+		assert!(load_json(&held).is_err());
+		assert_eq!(read_json_or_set_aside(&held), None);
+		assert!(held.exists(), "it was not set aside");
 		std::fs::remove_dir_all(d).unwrap();
 	}
 

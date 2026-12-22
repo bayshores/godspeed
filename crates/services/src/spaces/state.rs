@@ -2,6 +2,7 @@
 //! launch rescans.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -48,6 +49,9 @@ pub struct SpacesState {
 	/// Held through a shortcut sync. The sync reads spaces under it, which only ever `try_lock`s a space.
 	pub(super) shortcut_sync: Mutex<()>,
 	pub(super) text_checks: TextChecks,
+	/// The topic each checked note's `godspeed` key names, with the file's signature then, so an
+	/// unchanged note is not read again every minute.
+	pub(super) note_topics: Mutex<HashMap<PathBuf, (String, Option<String>)>>,
 	pub(super) speech_model: ModelDownload,
 	pub(super) folder_watch: super::folder_watch::FolderWatch,
 	/// Held while a new space gets its first chat and while the new spaces left as made are

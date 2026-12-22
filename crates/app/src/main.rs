@@ -152,7 +152,7 @@ fn install_shown_services(
 	let menu_app = app.clone();
 	let menu_updater = updater.clone();
 	let ensure_window: os::menus::EnsureWindow = Rc::new(move |cx| bring_or_open_window(&menu_app, &menu_updater, cx));
-	os::menus::install(app.clone(), ensure_window.clone(), cx);
+	os::menus::install(ensure_window.clone(), cx);
 	if let Some(rx) = shell_rx.take() {
 		os::shell_bridge::start(rx, ensure_window, cx);
 	}
@@ -166,7 +166,7 @@ fn install_shown_services(
 		os::mac::countdown::remove();
 		// Before the data folder is let go of, and here rather than in the window's own quit hook,
 		// since on a Mac a reply can run on with no window open.
-		gs_services::turns::active_turns::save_steers_before_quit(&quit_app);
+		gs_services::turns::active_turns::save_before_quit(&quit_app);
 		finish_quit(quit_data.clone(), quit_locks.clone(), quit_updater.clone())
 	})
 	.detach();

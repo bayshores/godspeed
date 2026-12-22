@@ -20,7 +20,7 @@ use gs_core::mocks::mock_requests::mock_request_text;
 use gs_json::{Json, js_number, json};
 
 use super::mock_end::{ask_grades, current_mocks, deadline_of, end_if_over, finish, is_over, mock_label, mock_target};
-use super::mock_runner::run_examples;
+use super::mock_runner::{run_examples, run_vars};
 use super::mock_runs::{cancel_run, changed, is_running, mock_run_key, run_error, start_run};
 use crate::App;
 use crate::graph::progress::progress_for;
@@ -417,7 +417,8 @@ pub async fn run_mock_examples(app: &Arc<App>, space_id: &str, mock_id: &str, qu
 		let Some(language) = MockLanguage::parse(language) else { return refuse("Pick JavaScript or Python.") };
 		(question, language)
 	};
-	run_examples(&app.paths.tmp, &question, code, language, None).await.map_err(Stop::Throw)
+	let vars = run_vars(app, &[language]).await;
+	run_examples(&app.paths.tmp, &vars, &question, code, language, None).await.map_err(Stop::Throw)
 }
 
 #[cfg(test)]

@@ -6,6 +6,8 @@ use gpui_kit::SharedString;
 use gs_base::ids::is_file_id;
 
 use super::activity::{AgentActionRecord, TimelineRow, is_agent_entry};
+use crate::pages::Place;
+use crate::route;
 
 /// How long Follow waits after the learner stops typing or closes a dialog before catching up.
 pub(crate) const RESUME_MS: i64 = 3_000;
@@ -49,17 +51,10 @@ pub(crate) fn follow_pause(state: FollowState, dialog_now: bool, now_ms: i64) ->
 	state.busy.and_then(|(at, why)| (now_ms - at < RESUME_MS).then_some(why))
 }
 
-/// True for pages scoped to a single space (so space id must also match).
-pub(crate) fn space_scoped_page(page: &str) -> bool {
-	page == "/space" || page.starts_with("/space/") || page == "/graph" || page.starts_with("/chat/")
-}
-
-/// True when `here_path` and `here_space` already show `target_page` and `target_space`.
-pub(crate) fn same_place(target_page: &str, target_space: Option<&str>, here_path: &str, here_space: Option<&str>) -> bool {
-	if target_page != here_path {
-		return false;
-	}
-	!space_scoped_page(target_page) || target_space == here_space
+/// True when the window at `here` already shows `target_page` of `target_space`. Several addresses
+/// lead to one page, so the places are compared, never the addresses.
+pub(crate) fn same_place(target_page: &str, target_space: Option<&str>, here: &Place) -> bool {
+	route::place_of(target_page, target_space) == *here
 }
 
 /// Focused workspaces where Follow's slip stays hidden and automatic Follow edits offer "Go to".
@@ -107,18 +102,18 @@ pub(crate) fn safe_page(page: &str) -> Option<&str> {
 }
 
 /// True while a held offer has not yet been reached and is younger than `GO_OFFER_MS`.
-pub(crate) fn held_still(held: &AgentActionRecord, here_path: &str, here_space: Option<&str>, now_ms: i64) -> bool {
-	!same_place(&held.page, held.space_id.as_deref(), here_path, here_space) && now_ms - held.at_ms < GO_OFFER_MS
+pub(crate) fn held_still(held: &AgentActionRecord, here: &Place, now_ms: i64) -> bool {
+	!same_place(&held.page, held.space_id.as_deref(), here) && now_ms - held.at_ms < GO_OFFER_MS
 }
 
 /// Newest fresh non-background agent change on another page to offer "Go to" when Follow is off.
-pub(crate) fn go_offer<'a>(recent: &'a [AgentActionRecord], follow: bool, here_path: &str, here_space: Option<&str>, now_ms: i64) -> Option<&'a AgentActionRecord> {
+pub(crate) fn go_offer<'a>(recent: &'a [AgentActionRecord], follow: bool, here: &Place, now_ms: i64) -> Option<&'a AgentActionRecord> {
 	if follow {
 		return None;
 	}
 	let newest = recent.iter().find(|a| is_agent_entry(a) && !a.background)?;
 	let page = safe_page(&newest.page)?;
-	if same_place(page, newest.space_id.as_deref(), here_path, here_space) {
+	if same_place(page, newest.space_id.as_deref(), here) {
 		return None;
 	}
 	(now_ms - newest.at_ms < GO_OFFER_MS).then_some(newest)
@@ -338,6 +333,7 @@ impl LitTargets {
 mod tests {
 	use super::*;
 	use crate::derive::activity::ActionTarget;
+	use crate::pages::SpacePage;
 
 	fn act(id: &str, page: &str, space: Option<&str>, target: Option<(&str, &str)>, at_ms: i64) -> AgentActionRecord {
 		AgentActionRecord {
@@ -389,14 +385,14 @@ mod tests {
 	#[test]
 	fn go_offer_and_slip_view_work_with_follow_on_or_off() {
 		let recent = vec![act("a1", "/space/files", Some("s1"), None, 10_000)];
-		assert!(go_offer(&recent, true, "/", None, 20_000).is_none());
-		let offer = go_offer(&recent, false, "/", None, 20_000).cloned();
+		assert!(go_offer(&recent, true, &Place::NewSpace, 20_000).is_none());
+		let offer = go_offer(&recent, false, &Place::NewSpace, 20_000).cloned();
 		assert!(offer.is_some());
 		assert_eq!(go_label(false, offer.as_ref(), false).as_deref(), Some("Go to Files"));
 		assert_eq!(page_name("/study"), "Study");
 		assert_eq!(page_name("/study/talk_1"), "Study");
 		assert_eq!(page_name("/ask/talk_1"), "Study");
-		assert!(go_offer(&recent, false, "/", None, 10_000 + GO_OFFER_MS).is_none());
+		assert!(go_offer(&recent, false, &Place::NewSpace, 10_000 + GO_OFFER_MS).is_none());
 
 		let rows = vec![
 			TimelineRow::Step { id: "s1".into(), at_ms: 1_000, text: "Read syllabus".into() },
@@ -418,6 +414,20 @@ mod tests {
 		assert_eq!(done.mark, SlipMark::Done);
 		assert!(slip_view(SlipInput { path: "/", panel_shut: true, live: false, writing: false, rows: &rows, ended_at: Some(5_000), pause: None, offer: None, open: false, now_ms: 5_000 + DONE_MS }).is_none());
 		assert!(slip_view(SlipInput { path: "/", panel_shut: true, live: false, writing: false, rows: &rows, ended_at: Some(5_000), pause: None, offer: None, open: true, now_ms: 5_000 + DONE_MS }).is_some());
+	}
+
+	#[test]
+	fn no_go_to_is_offered_for_the_page_the_window_already_shows() {
+		let space = |id: &str| Place::Space { id: id.to_owned().into(), page: SpacePage::Progress };
+		let offered = |page: &str, here: &Place| go_offer(&[act("a1", page, Some("s1"), None, 10_000)], false, here, 20_000).is_some();
+		for page in ["/space", "/space/files", "/space/deadlines"] {
+			assert!(!offered(page, &space("s1")), "{page} was offered on its own page");
+			assert!(offered(page, &space("s2")), "{page} was not offered from another space");
+			assert!(!held_still(&act("a1", page, Some("s1"), None, 10_000), &space("s1"), 20_000), "{page} was held on its own page");
+		}
+		assert!(!offered("/space/deadline/d1", &Place::Deadline("d1".into())));
+		assert!(offered("/space/deadline/d1", &Place::Deadline("d2".into())));
+		assert!(!offered("/chat/c1", &Place::SavedLesson("c1".into())));
 	}
 
 	#[test]

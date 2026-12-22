@@ -55,6 +55,9 @@ pub(crate) struct SettingsTeachingPage {
 	pub(crate) instructions_ask: Option<InstructionsAsk>,
 	pub(crate) asking_note_delete: Option<String>,
 	pub(crate) busy: bool,
+	/// The search key is being checked online or removed. The check can take half a minute, so it
+	/// locks only the key's own controls.
+	pub(crate) checking_key: bool,
 	pub(crate) error: Option<(TeachingCard, SharedString)>,
 	pub(crate) tavily_error: Option<SharedString>,
 	pub(crate) instructions_error: Option<SharedString>,
@@ -66,6 +69,7 @@ pub(crate) struct SettingsTeachingPage {
 	_read: Option<Task<()>>,
 	_search_read: Option<Task<()>>,
 	pub(super) _action: Option<Task<()>>,
+	_key_action: Option<Task<()>>,
 	_subs: Vec<Subscription>,
 	_edit_sub: Option<Subscription>,
 }
@@ -108,6 +112,7 @@ impl SettingsTeachingPage {
 			instructions_ask: None,
 			asking_note_delete: None,
 			busy: false,
+			checking_key: false,
 			error: None,
 			tavily_error: None,
 			instructions_error: None,
@@ -118,6 +123,7 @@ impl SettingsTeachingPage {
 			_read: None,
 			_search_read: None,
 			_action: None,
+			_key_action: None,
 			_subs: vec![rule_sub, tavily_sub, instructions_sub],
 			_edit_sub: None,
 		}
@@ -403,21 +409,21 @@ impl SettingsTeachingPage {
 	}
 
 	pub(crate) fn save_tavily(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.busy {
+		if self.checking_key {
 			return;
 		}
 		let key = self.tavily_input.read(cx).value().trim().to_owned();
 		let Some(app) = self.app.clone() else { return };
-		self.busy = true;
+		self.checking_key = true;
 		self.tavily_error = None;
 		cx.notify();
 		let window_handle = window.window_handle();
-		self._action = Some(bridge::run(
+		self._key_action = Some(bridge::run(
 			cx,
 			"save tavily key",
 			async move { save_tavily_key(app, key).await },
 			move |this, res, cx| {
-				this.busy = false;
+				this.checking_key = false;
 				match res {
 					Ok(Ok(view)) => {
 						this.key_changed(view);
@@ -433,19 +439,19 @@ impl SettingsTeachingPage {
 	}
 
 	pub(crate) fn remove_tavily(&mut self, cx: &mut Context<Self>) {
-		if self.busy {
+		if self.checking_key {
 			return;
 		}
 		let Some(app) = self.app.clone() else { return };
-		self.busy = true;
+		self.checking_key = true;
 		self.tavily_error = None;
 		cx.notify();
-		self._action = Some(bridge::read(
+		self._key_action = Some(bridge::read(
 			cx,
 			"remove tavily key",
 			move || remove_tavily_key(&app),
 			|this, res, cx| {
-				this.busy = false;
+				this.checking_key = false;
 				match res {
 					Ok(Ok(view)) => this.key_changed(view),
 					Ok(Err(err)) | Err(err) => this.tavily_error = Some(err.into()),
@@ -500,9 +506,13 @@ impl SettingsTeachingPage {
 			return true;
 		}
 		if self.changing_tavily {
-			self.changing_tavily = false;
-			self.tavily_error = None;
-			cx.notify();
+			// A check under way can't be called back and saves the key it accepts, so the editor
+			// stays until it ends.
+			if !self.checking_key {
+				self.changing_tavily = false;
+				self.tavily_error = None;
+				cx.notify();
+			}
 			return true;
 		}
 		false
@@ -523,6 +533,7 @@ impl SettingsTeachingPage {
 		self.web_search = Read::Ready(web_search);
 		self.instructions_open = false;
 		self.changing_tavily = false;
+		self.checking_key = false;
 		self.editing_rule = None;
 		self.asking_note_delete = None;
 		self.error = None;

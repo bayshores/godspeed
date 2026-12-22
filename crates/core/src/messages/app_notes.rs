@@ -66,7 +66,7 @@ pub fn app_note_for(record: &Json, input: &ChatInput, asked: Option<&Json>, test
 			}
 		}
 		// Words typed under a question may name an option by its letter.
-		ChatInput::Text { about: None, .. } => {
+		ChatInput::Text { about: None, .. } | ChatInput::Side { .. } => {
 			lines.extend(dangling_question_of(messages).filter(|open| is_graded_tool(&open.tool)).and_then(|open| shown_options_note(&open.input, Some(&open.tool_call_id))));
 		}
 		_ => {}
@@ -303,6 +303,8 @@ mod tests {
 		assert_ne!(shown, ["About 60%", "About 25%", "About 10%", "About 9%"], "the window shuffles these options");
 		let lines: Vec<&str> = note["content"].as_str().unwrap().lines().collect();
 		assert_eq!(lines[1..], [format!("A. {}", shown[0]), format!("B. {}", shown[1]), format!("C. {}", shown[2]), format!("D. {}", shown[3])]);
+		let side = ChatInput::Side { text: "Give me a hint".into(), attachments: None };
+		assert_eq!(app_note_for(&asked("quiz"), &side, None, None).unwrap()["content"], note["content"], "a side question may name a letter too");
 		assert!(app_note_for(&asked("ask_user_question"), &text, None, None).is_none(), "only a graded question's options are shuffled");
 		assert!(app_note_for(&json!({ "messages": [] }), &text, None, None).is_none());
 	}

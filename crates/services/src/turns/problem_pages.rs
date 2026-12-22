@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use gs_agent::tools::ports::ProblemPages;
-use gs_core::messages::quote_find::find_start;
+use gs_core::messages::quote_find::{find_end, find_starts};
 use gs_core::spaces::page_piece::check_piece;
 use gs_json::{Json, json};
-use gs_pdf::{Found, Piece};
+use gs_pdf::{FindWords, Found, Piece};
 
 use super::homework::deadline_of;
 use crate::App;
@@ -67,26 +67,31 @@ impl SpacePages {
 		let page = source["page"].as_f64().filter(|n| n.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(n)).ok_or("page must be a whole number from 1")? as u32;
 		let starts = source["starts"].as_str().map(str::trim).filter(|words| !words.is_empty()).ok_or("starts must hold the problem's first words")?;
 		let ends = source["ends"].as_str().map(str::trim).filter(|words| !words.is_empty());
-		let look = |number: u32| self.app.pdf.find_piece(Path::new(&path), number, starts.to_owned(), ends.map(str::to_owned), |text, words| find_start(text, words).ok());
+		let look = |number: u32| self.app.pdf.find_piece(Path::new(&path), number, starts.to_owned(), ends.map(str::to_owned), FindWords { starts: find_starts, end: find_end });
 		let found = look(page).await.map_err(|why| format!("Page {page} could not be read: {why}"))?;
 		let found = match found {
-			// A page off by one is a common slip: the page before and the page after get one look each.
-			Found::Missing(lines) => {
-				let mut next = None;
-				for number in [page.checked_sub(1).filter(|n| *n >= 1), page.checked_add(1)].into_iter().flatten() {
-					if let Ok(Found::Piece(piece)) = look(number).await {
-						next = Some(Found::Piece(piece));
-						break;
+			// A page off by one is a common slip, so words that are nowhere on this page are looked for
+			// on the page before and the page after. Words in more than one place, here or there, may
+			// start another problem than the one meant, so they are refused.
+			Found::Missing { lines, absent } => {
+				let beside = if absent { [page.checked_sub(1).filter(|n| *n >= 1), page.checked_add(1)] } else { [None, None] };
+				let mut near = Vec::new();
+				for number in beside.into_iter().flatten() {
+					if let Ok(found @ (Found::Piece(_) | Found::Missing { absent: false, .. })) = look(number).await {
+						near.push(found);
 					}
 				}
-				next.ok_or_else(|| format!("\"{starts}\" is not on page {page}, or is on it more than once. Copy the problem's first words exactly as the page prints them. The page's lines:\n{}", lines.join("\n")))?
+				match near.pop() {
+					Some(piece @ Found::Piece(_)) if near.is_empty() => piece,
+					_ => return Err(format!("\"{starts}\" is not on page {page}, or is on it more than once. Copy the problem's first words exactly as the page prints them. The page's lines:\n{}", lines.join("\n"))),
+				}
 			}
 			found => found,
 		};
 		let (piece, words) = match found {
 			Found::Piece(piece) => (piece_json(&file_id, &piece)?, piece.text),
 			Found::Scan { aspect } => (check_piece(&json!({ "fileId": file_id, "parts": [{ "page": page, "crop": [0, 0, 1, 1], "aspect": aspect }] }))?, typed.unwrap_or_default().to_owned()),
-			Found::Missing(_) => unreachable!("a missing problem was refused above"),
+			Found::Missing { .. } => unreachable!("a missing problem was refused above"),
 		};
 		Ok(json!({ "piece": piece, "text": words }))
 	}
@@ -102,8 +107,10 @@ mod tests {
 	const SCAN: &str = "f_bbbbbbbbbbbb";
 	const NOTES: &str = "f_cccccccccccc";
 	const OTHER: &str = "f_dddddddddddd";
+	const REPEATS: &str = "f_eeeeeeeeeeee";
 
-	/// A space with a worksheet, a scan and a text file, and a homework deadline on the worksheet.
+	/// A space with a worksheet, a solved sheet whose words repeat, a scan and a text file, and a
+	/// homework deadline on the worksheet.
 	/// None when there is no pdfium to read the PDFs with.
 	fn world(label: &str) -> Option<(crate::app::test_support::Scratch, Arc<App>, String, String)> {
 		std::env::var_os("LH_PDFIUM_PATH")?;
@@ -113,12 +120,12 @@ mod tests {
 		let id = space["id"].str_or_empty().to_owned();
 		let dir = app.stores.spaces.files_dir(&id).unwrap();
 		std::fs::create_dir_all(&dir).unwrap();
-		for (from, to) in [("worksheet.pdf", "worksheet.pdf"), ("image-only.pdf", "scan.pdf")] {
+		for (from, to) in [("worksheet.pdf", "worksheet.pdf"), ("repeats.pdf", "repeats.pdf"), ("image-only.pdf", "scan.pdf")] {
 			std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../pdf/tests/fixtures").join(from), dir.join(to)).unwrap();
 		}
 		crate::app::disk::write_file_atomic(&dir.join("notes.txt"), "line one\n").unwrap();
 		let file = |id: &str, name: &str| json!({ "id": id, "origin": "copied", "name": name, "path": name, "kind": "study", "contentFp": "0", "status": "ready", "addedAt": "2026-01-01T00:00:00.000Z" });
-		app.stores.spaces.save_files(&id, vec![file(WORKSHEET, "worksheet.pdf"), file(SCAN, "scan.pdf"), file(NOTES, "notes.txt")], &[]).unwrap();
+		app.stores.spaces.save_files(&id, vec![file(WORKSHEET, "worksheet.pdf"), file(REPEATS, "repeats.pdf"), file(SCAN, "scan.pdf"), file(NOTES, "notes.txt")], &[]).unwrap();
 		let deadline = crate::spaces::add_space_deadline(&app, &id, &json!({ "kind": "homework", "name": "Sheet 1", "date": "2026-11-20", "assignmentFileId": WORKSHEET })).unwrap();
 		let deadline_id = deadline["id"].str_or_empty().to_owned();
 		Some((root, app, id, deadline_id))
@@ -152,6 +159,37 @@ mod tests {
 		assert!(why.contains("1. First problem"), "the page's lines follow: {why}");
 		let beyond = cut(&problem_pages(&app, Some(&space), None), json!({ "fileId": WORKSHEET, "page": 9, "starts": "1. First problem" }), None).await.unwrap_err();
 		assert!(beyond.starts_with("Page 9 could not be read"), "{beyond}");
+	}
+
+	#[tokio::test]
+	async fn words_in_more_than_one_place_are_refused_and_no_other_problem_is_shown() {
+		let Some((_root, app, space, _)) = world("pages-twice") else { return };
+		let pages = problem_pages(&app, Some(&space), None);
+		let source = |page: u32, starts: &str| json!({ "fileId": REPEATS, "page": page, "starts": starts });
+		// Twice on page 1, and once on page 2.
+		let twice = cut(&pages, source(1, "Find the area"), None).await.unwrap_err();
+		assert!(twice.contains("is on it more than once") && twice.contains("Find the area of a circle"), "{twice}");
+		for page in [2, 3] {
+			let shown = cut(&pages, source(page, "Find the area"), None).await.unwrap();
+			assert_eq!(shown["piece"]["parts"][0]["page"].as_f64(), Some(2.0), "named page {page}");
+		}
+		// Not on page 2, and once on each page beside it.
+		assert!(cut(&pages, source(2, "Show your work"), None).await.unwrap_err().starts_with("\"Show your work\" is not on page 2"));
+	}
+
+	#[tokio::test]
+	async fn a_problem_ends_at_the_first_of_the_solutions_below_it() {
+		let Some((_root, app, space, _)) = world("pages-solution") else { return };
+		let pages = problem_pages(&app, Some(&space), None);
+		let shown = cut(&pages, json!({ "fileId": REPEATS, "page": 1, "starts": "Find the area of a square", "ends": "Solution" }), None).await.unwrap();
+		assert_eq!(shown["text"].as_str(), Some("Find the area of a square with sides of 4 cm."));
+		assert_eq!(shown["piece"]["parts"].items().len(), 1);
+		// The first solution stands 112 points under the top of a page 792 points tall.
+		let bottom = shown["piece"]["parts"][0]["crop"][3].as_f64().unwrap();
+		assert!(bottom < 112.0 / 792.0, "{bottom}");
+		// The end is on the next page, twice.
+		let onto_next = cut(&pages, json!({ "fileId": REPEATS, "page": 1, "starts": "Find the area of a circle", "ends": "Checked answer" }), None).await.unwrap();
+		assert!(onto_next["text"].str_or_empty().ends_with("Solution: the area is 6."), "{onto_next:?}");
 	}
 
 	#[tokio::test]

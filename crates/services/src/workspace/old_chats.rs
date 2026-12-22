@@ -1,21 +1,25 @@
 //! The teacher's chats from godspeed's terminal in an older build (data/teacher-chats.json). The
 //! first time the talk chats are read, each Claude Code chat from the godspeed folder that the
-//! learner typed in becomes a talk chat, and the file is kept aside. Its words stay in Claude
-//! Code's own session file, which the chat's read draws from (text only); a send goes on with
-//! that session. Codex kept its chats in the learner's own Codex folder, which godspeed's Codex
-//! cannot read, so they are not carried over.
+//! learner typed in becomes a talk chat, and the file is kept aside. Its words are copied once
+//! from Claude Code's own session file into the chat's messages (text only), so its page shows
+//! them and a move to a space, which starts a new session, keeps them. Codex kept its chats in the
+//! learner's own Codex folder, which godspeed's Codex cannot read, so they are not carried over.
 
 use std::path::{Path, PathBuf};
 
+use gs_base::events::EventKind;
+use gs_base::locks::LockKey;
 use gs_base::{clock, fsx, time};
+use gs_core::messages::message_id::new_message_id;
 use gs_core::records::teacher_chats::parse_teacher_chats;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_core::contracts::chat::ChatKind;
 use gs_json::{Json, json};
 
-use super::name::{UNNAMED, chat_name, holds_wrapper};
+use super::name::{UNNAMED, chat_name, holds_wrapper, unwrapped};
 use crate::App;
 use crate::app::agent_folder::agent_folder;
+use crate::turns::active_turns::is_turn_running;
 
 const FILE: &str = "teacher-chats.json";
 
@@ -45,6 +49,65 @@ pub(super) fn carry_over(app: &App) {
 	if let Err(err) = std::fs::rename(&file, &aside) {
 		eprintln!("[talk] keeping {} aside failed: {err}", file.display());
 	}
+}
+
+/// Puts the words that each of `chats` (the talk list's summaries) had in the terminal before its
+/// messages, once. A session file that cannot be read leaves the chat for a later read.
+pub(super) fn save_words(app: &App, chats: &mut [Json]) {
+	for chat in chats.iter_mut() {
+		let Some(session) = chat["terminalChat"].as_str().filter(|_| !chat["terminalRead"].truthy()) else { continue };
+		let id = chat["id"].str_or_empty();
+		if let Err(err) = save_words_of(app, id, session) {
+			eprintln!("[talk] saving the terminal words of the chat {id} failed: {err}");
+		} else if let Some(summary) = app.stores.chats.chat_summary(id) {
+			*chat = summary;
+		}
+	}
+}
+
+fn save_words_of(app: &App, id: &str, session: &str) -> Result<(), String> {
+	let _held = app.locks.lock(LockKey::Chat(id));
+	// A running turn saves its session when it ends, so its chat waits for a later read.
+	if is_turn_running(app, id) {
+		return Ok(());
+	}
+	// Read again under the lock: another read may have saved them already.
+	let Some(record) = app.stores.chats.get_chat(id).filter(|record| !record["terminalRead"].truthy()) else { return Ok(()) };
+	let raw = session_text(app, session)?.unwrap_or_else(|| {
+		eprintln!("[talk] Claude Code no longer has the session of the chat {id}, so its terminal words are lost");
+		String::new()
+	});
+	// A chat that went on in godspeed wrote to the same file: those words are in its record.
+	let first = record["messages"].items().iter().filter_map(|m| m["timestamp"].as_f64()).min_by(f64::total_cmp).map(|ms| time::iso(ms as i64));
+	let words: Vec<Json> = words_of(&raw, first.as_deref()).iter().filter_map(message_of).collect();
+	let mut going_on = record["agentSession"].clone();
+	if let Some(last) = words.last() {
+		if going_on["id"].as_str() != Some(session) {
+			// It never saw these words: a new session is sent the whole record.
+			going_on = Json::Null;
+		} else if going_on["promptHash"].is_null()
+			&& let Some(fields) = going_on.as_obj_mut()
+		{
+			fields.insert("seen", last["id"].clone());
+		}
+	}
+	let found = !words.is_empty();
+	app.stores.chats.save_terminal_words(id, words, going_on)?;
+	if found {
+		app.events.emit(EventKind::RecordChanged, json!({ "chatId": id }));
+	}
+	Ok(())
+}
+
+/// A terminal word as a chat's message. None for a paste with nothing in it.
+fn message_of(word: &Json) -> Option<Json> {
+	let text = word["text"].str_or_empty();
+	if word["role"].as_str() == Some("assistant") {
+		return Some(json!({ "id": new_message_id(), "role": "assistant", "content": [{ "type": "text", "text": text }], "stopReason": "stop", "timestamp": word["timestamp"] }));
+	}
+	let typed = unwrapped(text);
+	let typed = gs_base::text::trim(&typed);
+	(!typed.is_empty()).then(|| json!({ "id": new_message_id(), "role": "user", "content": typed, "timestamp": word["timestamp"] }))
 }
 
 /// Names again each of `chats` (the talk list's summaries) that an older build named by a paste's
@@ -87,26 +150,61 @@ pub(super) fn rename_wrapped(app: &App, chats: &mut [Json]) {
 /// The first message the learner sent in a terminal session that holds a paste, as it was saved:
 /// the one an older build cut a wrapper name from. None when the file is gone or holds none.
 fn pasted_message(app: &App, session: &str) -> Result<Option<String>, String> {
-	let raw = match fsx::read_text(&session_file(app, session)) {
-		Ok(raw) => raw,
-		Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-		Err(err) => return Err(err.to_string()),
-	};
+	let Some(raw) = session_text(app, session)? else { return Ok(None) };
 	let pasted = words_of(&raw, None).into_iter().find(|word| word["role"].as_str() == Some("user") && holds_wrapper(word["text"].str_or_empty()));
 	Ok(pasted.map(|word| word["text"].str_or_empty().to_owned()))
 }
 
+/// Claude Code's file of a terminal session. The learner may have changed the godspeed folder
+/// since the session, whose file then stays under the old folder's name: one that is not under
+/// the name of the folder in use is looked for under every other. None when it is gone.
+fn session_text(app: &App, session: &str) -> Result<Option<String>, String> {
+	if let Some(raw) = unless_gone(fsx::read_text(&session_file(app, session)))? {
+		return Ok(Some(raw));
+	}
+	let Some(folders) = unless_gone(std::fs::read_dir(projects_dir(&app.paths.home)))? else { return Ok(None) };
+	for folder in folders {
+		let folder = folder.map_err(|err| err.to_string())?.path();
+		if folder.is_dir()
+			&& let Some(raw) = unless_gone(fsx::read_text(&folder.join(session_name(session))))?
+		{
+			return Ok(Some(raw));
+		}
+	}
+	Ok(None)
+}
+
+/// What was read, or None when there is nothing at its path.
+fn unless_gone<T>(read: std::io::Result<T>) -> Result<Option<T>, String> {
+	match read {
+		Ok(found) => Ok(Some(found)),
+		Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+		Err(err) => Err(err.to_string()),
+	}
+}
+
 fn session_file(app: &App, session: &str) -> PathBuf {
-	sessions_dir(&app.paths.home, &agent_folder(app)).join(format!("{session}.jsonl"))
+	sessions_dir(&app.paths.home, &agent_folder(app)).join(session_name(session))
+}
+
+fn session_name(session: &str) -> String {
+	format!("{session}.jsonl")
+}
+
+/// Where Claude Code keeps a folder of sessions for each folder it ran in.
+fn projects_dir(home: &Path) -> PathBuf {
+	home.join(".claude").join("projects")
 }
 
 /// Claude Code's folder for the sessions it ran in `folder`: every character that is not a letter
 /// or a digit becomes "-".
 fn sessions_dir(home: &Path, folder: &str) -> PathBuf {
 	let name: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-	home.join(".claude").join("projects").join(name)
+	projects_dir(home).join(name)
 }
 
+/// What was said in a session file as `[{role, text, timestamp}]`: what the learner typed and what
+/// the agent wrote, older than `before`.
 fn words_of(raw: &str, before: Option<&str>) -> Vec<Json> {
 	let mut words: Vec<Json> = Vec::new();
 	for line in raw.lines() {
@@ -134,7 +232,7 @@ fn words_of(raw: &str, before: Option<&str>) -> Vec<Json> {
 					fields.insert("text", joined);
 				}
 			}
-			_ => words.push(json!({ "role": role, "text": text })),
+			_ => words.push(json!({ "role": role, "text": text, "timestamp": time::parse_date(entry["timestamp"].str_or_empty()) })),
 		}
 	}
 	words
@@ -162,10 +260,110 @@ fn is_command_echo(text: &str) -> bool {
 mod tests {
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
-	use gs_base::events::EventKind;
 
 	const A: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 	const B: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
+	/// Claude Code's file of the session `session`, holding `lines`.
+	fn write_session(app: &App, session: &str, lines: &[Json]) {
+		let file = session_file(app, session);
+		std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+		fsx::write_text_atomic(&file, &lines.iter().map(gs_json::stringify).collect::<Vec<_>>().join("\n")).unwrap();
+	}
+
+	fn typed(text: &str, at: &str) -> Json {
+		json!({ "type": "user", "message": { "role": "user", "content": text }, "timestamp": at })
+	}
+
+	fn wrote(text: &str, at: &str) -> Json {
+		json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] }, "timestamp": at })
+	}
+
+	/// A record's messages as who said what.
+	fn said(record: &Json) -> Vec<(String, String)> {
+		let text = |m: &Json| m["content"].as_str().unwrap_or_else(|| m["content"][0]["text"].str_or_empty()).to_owned();
+		record["messages"].items().iter().map(|m| (m["role"].str_or_empty().to_owned(), text(m))).collect()
+	}
+
+	#[test]
+	fn a_carried_over_chat_gets_its_terminal_words_as_messages_once() {
+		let root = scratch_dir("talk-words");
+		let app = test_app(&root);
+		write_session(&app, A, &[typed("<pasted_content id=\"1\">\nProve the limit.\n</pasted_content id=\"1\">", "2026-11-01T10:00:00.000Z"), wrote("Take epsilon.", "2026-11-01T10:00:05.000Z")]);
+		let at = "2026-11-01T10:00:05.000Z";
+		let fields = json!({ "agentSession": { "agent": "claude", "id": A, "promptHash": null, "seen": null }, "terminalChat": A });
+		let id = app.stores.chats.import_talk_chat("Limits proof", at, &fields).unwrap()["id"].str_or_empty().to_owned();
+		let mut chats = app.stores.chats.list_chats();
+		save_words(&app, &mut chats);
+		assert_eq!(chats[0]["messageCount"], json!(2), "the list read answers with the chat as it is now");
+		let record = app.stores.chats.get_chat(&id).unwrap();
+		assert_eq!(said(&record), [("user".to_owned(), "Prove the limit.".to_owned()), ("assistant".to_owned(), "Take epsilon.".to_owned())]);
+		assert_eq!(record["messages"][0]["timestamp"], json!(time::parse_date("2026-11-01T10:00:00.000Z")));
+		assert_eq!(record["agentSession"]["seen"], record["messages"][1]["id"], "the terminal's session has these words already");
+		assert_eq!(record["updatedAt"], json!(at), "no new work");
+		let mut again = app.stores.chats.list_chats();
+		save_words(&app, &mut again);
+		assert_eq!(app.stores.chats.get_chat(&id).unwrap(), record, "once");
+	}
+
+	#[test]
+	fn a_chat_that_was_moved_already_gets_its_terminal_words_before_its_own_messages() {
+		let root = scratch_dir("talk-words-moved");
+		let app = test_app(&root);
+		write_session(&app, A, &[typed("Prove the limit.", "2026-11-01T10:00:00.000Z"), typed("Where were we?", "2026-11-02T09:00:01.000Z")]);
+		// The move put the space card first, though the learner's message is older.
+		let messages = json!([
+			{ "id": "m_card", "role": "custom", "customType": "space-context", "content": "The space", "timestamp": time::parse_date("2026-11-03T09:00:00.000Z") },
+			{ "id": "m_1", "role": "user", "content": "Where were we?", "timestamp": time::parse_date("2026-11-02T09:00:00.000Z") },
+		]);
+		let fields = json!({ "agentSession": { "agent": "claude", "id": B, "promptHash": "h", "seen": "m_1" }, "terminalChat": A, "messages": messages });
+		app.stores.chats.import_talk_chat("Limits proof", &time::iso(1), &fields).unwrap();
+		let mut chats = app.stores.chats.list_chats();
+		save_words(&app, &mut chats);
+		let record = app.stores.chats.get_chat(chats[0]["id"].str_or_empty()).unwrap();
+		let texts: Vec<String> = said(&record).into_iter().map(|(_, text)| text).collect();
+		assert_eq!(texts, ["Prove the limit.", "The space", "Where were we?"]);
+		assert!(record["agentSession"].is_null(), "its session never saw these words, so a new one is sent them");
+	}
+
+	#[test]
+	fn a_session_file_that_is_gone_is_looked_for_once_and_one_that_cannot_be_read_again() {
+		let root = scratch_dir("talk-words-gone");
+		let app = test_app(&root);
+		// A folder where the session file should be: reading it fails, but it is there.
+		std::fs::create_dir_all(session_file(&app, B)).unwrap();
+		for session in [A, B] {
+			app.stores.chats.import_talk_chat(session, &time::iso(1), &json!({ "terminalChat": session })).unwrap();
+		}
+		let mut chats = app.stores.chats.list_chats();
+		save_words(&app, &mut chats);
+		let looked = |session: &str| chats.iter().find(|chat| chat["title"].as_str() == Some(session)).unwrap()["terminalRead"].truthy();
+		assert_eq!((looked(A), looked(B)), (true, false));
+	}
+
+	#[test]
+	fn terminal_words_are_found_after_the_learner_changed_the_godspeed_folder() {
+		let root = scratch_dir("talk-words-folder");
+		let app = test_app(&root);
+		write_session(&app, A, &[typed("Prove the limit.", "2026-11-01T10:00:00.000Z"), wrote("Take epsilon.", "2026-11-01T10:00:05.000Z")]);
+		for session in [A, B] {
+			app.stores.chats.import_talk_chat(session, &time::iso(1), &json!({ "terminalChat": session })).unwrap();
+		}
+		// A plain file beside the folders is passed over.
+		fsx::write_text_atomic(&projects_dir(&app.paths.home).join(".DS_Store"), "").unwrap();
+		let moved = root.join("moved").to_string_lossy().into_owned();
+		fsx::write_json_atomic(&app.paths.data.join("agent-folder.json"), &json!({ "folder": moved.as_str() })).unwrap();
+		assert_eq!(agent_folder(&app), moved);
+		let mut chats = app.stores.chats.list_chats();
+		save_words(&app, &mut chats);
+		let read = |session: &str| {
+			let id = chats.iter().find(|chat| chat["title"].as_str() == Some(session)).unwrap()["id"].str_or_empty();
+			let record = app.stores.chats.get_chat(id).unwrap();
+			(record["terminalRead"].truthy(), said(&record).into_iter().map(|(_, text)| text).collect::<Vec<_>>())
+		};
+		assert_eq!(read(A), (true, vec!["Prove the limit.".to_owned(), "Take epsilon.".to_owned()]));
+		assert_eq!(read(B), (true, Vec::new()), "no folder holds its session");
+	}
 
 	#[test]
 	fn claude_names_a_folder_by_its_letters_and_digits() {
@@ -187,7 +385,11 @@ mod tests {
 		];
 		let raw = lines.iter().map(gs_json::stringify).collect::<Vec<_>>().join("\n") + "\nnot json\n";
 		let words = words_of(&raw, Some("2026-11-02T09:00:00.000Z"));
-		assert_eq!(words, [json!({ "role": "user", "text": "What is due this week?" }), json!({ "role": "assistant", "text": "Let me look.\n\nHW7 on Friday." })]);
+		let at = |time: &str| time::parse_date(time).unwrap();
+		assert_eq!(words, [
+			json!({ "role": "user", "text": "What is due this week?", "timestamp": at("2026-11-01T10:00:02.000Z") }),
+			json!({ "role": "assistant", "text": "Let me look.\n\nHW7 on Friday.", "timestamp": at("2026-11-01T10:00:03.000Z") }),
+		]);
 		assert_eq!(words_of(&raw, None).len(), 3);
 	}
 
@@ -223,16 +425,14 @@ mod tests {
 	fn a_chat_named_by_a_paste_s_wrapper_is_named_again_by_the_learner_s_words_once() {
 		let root = scratch_dir("talk-wrapper-name");
 		let app = test_app(&root);
-		let typed = "<pasted_content id=\"7208\">\n\\documentclass{article}\n</pasted_content id=\"7208\">\n\ncan u check my proof";
+		let pasted = "<pasted_content id=\"7208\">\n\\documentclass{article}\n</pasted_content id=\"7208\">\n\ncan u check my proof";
 		// godspeed's own nudge came first; the name was cut from the message with the paste.
 		let lines = [
-			json!({ "type": "user", "message": { "role": "user", "content": "Your job is waiting." }, "timestamp": "2026-11-01T09:00:00.000Z" }),
-			json!({ "type": "user", "message": { "role": "user", "content": typed }, "timestamp": "2026-11-01T10:00:00.000Z" }),
-			json!({ "type": "user", "message": { "role": "user", "content": "<pasted_content id=\"9\">\n</pasted_content id=\"9\">" }, "timestamp": "2026-11-01T11:00:00.000Z" }),
+			typed("Your job is waiting.", "2026-11-01T09:00:00.000Z"),
+			typed(pasted, "2026-11-01T10:00:00.000Z"),
+			typed("<pasted_content id=\"9\">\n</pasted_content id=\"9\">", "2026-11-01T11:00:00.000Z"),
 		];
-		let file = session_file(&app, A);
-		std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-		fsx::write_text_atomic(&file, &lines.iter().map(gs_json::stringify).collect::<Vec<_>>().join("\n")).unwrap();
+		write_session(&app, A, &lines);
 		let at = time::iso(1_793_000_000_000);
 		app.stores.chats.import_talk_chat("<pasted_content id=\"7208\"> \\documentcla…", &at, &json!({ "terminalChat": A })).unwrap();
 		app.stores.chats.import_talk_chat("<pasted_content id=\"9\"> Week 3 notes…", &at, &json!({ "terminalChat": B })).unwrap();

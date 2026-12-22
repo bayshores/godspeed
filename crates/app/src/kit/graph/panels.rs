@@ -310,7 +310,7 @@ pub(crate) fn fact_pane(
 	// The question before this fact is deleted grows out of the panel's foot.
 	let ask = model.delete_ask.as_ref().filter(|ask| ask.from == AskedFrom::Panel && matches!(ask.nodes.as_slice(), [asked] if asked.id.as_str() == fact.id.as_ref()));
 	let chains = data.snapshot.as_ref().map_or(&[][..], |s| s.chains.as_slice());
-	let question = ask.map_or_else(|| div().into_any_element(), |ask| delete_question(&model.page, ask, chains, cx));
+	let question = ask.map_or_else(|| div().into_any_element(), |ask| delete_question(&model.page, ask, chains, window, cx));
 	// In the picture's place the room is too short for the card and the question both: the
 	// question, which names the fact, takes the card's place until it is answered.
 	let gap = if alone { 0. } else { 16. };

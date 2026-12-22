@@ -1,8 +1,9 @@
 //! One owner for the app's remembered window and view state in `<data>/view-state.json`.
 //!
 //! Stores the window's bounds and mode, dragged pane widths, unsent lesson
-//! drafts, Follow, text size and the views the learner picked under a version stamp. Missing or damaged files fall back to safe
-//! defaults, setting a damaged file aside so the next save never overwrites it.
+//! drafts, Follow, text size and the views the learner picked under a version stamp. A file that is
+//! missing, damaged or unreadable falls back to safe defaults, and one that is there is set aside
+//! first, so the next save never overwrites it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -298,18 +299,25 @@ impl ViewStateStore {
 		data_dir.join(FILE_NAME)
 	}
 
-	/// Loads `<path>`, setting aside a damaged file and returning defaults when missing or broken.
+	/// Loads `<path>`, giving defaults when it is missing. A file that is damaged or cannot be read
+	/// may hold the only copy of a draft, so it is set aside. One that will not even move stays as
+	/// it is, and this run saves nothing over it.
 	pub(crate) fn load(path: PathBuf) -> ViewStateStore {
-		let state = match fsx::read_json_or_set_aside(&path) {
-			None => ViewState::default(),
-			Some(parsed) => match ViewState::from_json(&parsed) {
-				Some(state) => state,
-				None => {
-					fsx::set_aside_corrupt(&path);
-					ViewState::default()
-				}
-			},
+		let saved = match fsx::load_json(&path) {
+			Ok(None) => Some(ViewState::default()),
+			Ok(Some(parsed)) => ViewState::from_json(&parsed),
+			Err(err) => {
+				eprintln!("[view-state] could not read {}: {err}", path.display());
+				None
+			}
 		};
+		if saved.is_none() {
+			fsx::set_aside_corrupt(&path);
+			if path.exists() {
+				return ViewStateStore::in_memory();
+			}
+		}
+		let state = saved.unwrap_or_default();
 		ViewStateStore { path: Some(path), state, dirty: false }
 	}
 
@@ -725,6 +733,40 @@ mod tests {
 		let second = ViewStateStore::load(path.clone());
 		assert_eq!(*second.state(), ViewState::default());
 		assert!(!path.exists(), "non-object JSON was set aside");
+	}
+
+	#[test]
+	fn a_file_that_cannot_be_read_is_set_aside_before_anything_is_saved() {
+		let dir = TempDir::new("unreadable");
+		let path = ViewStateStore::path_in(&dir.0);
+		// A folder in the place of the file, which no system reads as a file.
+		std::fs::create_dir(&path).unwrap();
+		gs_base::fsx::write_text_atomic(&path.join("drafts"), "Unsent words").unwrap();
+
+		let mut store = ViewStateStore::load(path.clone());
+		assert_eq!(*store.state(), ViewState::default());
+		store.set_plan_card_size(PlanCardSize::new(true, 5));
+		assert_eq!(ViewStateStore::load(path).state().plan_card_size(), PlanCardSize::new(true, 5), "this run's changes were not saved");
+		let kept: Vec<PathBuf> = std::fs::read_dir(&dir.0).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains(".corrupt-")).collect();
+		assert_eq!(kept.len(), 1);
+		assert_eq!(std::fs::read_to_string(kept[0].join("drafts")).unwrap(), "Unsent words");
+	}
+
+	/// A folder that takes no changes keeps the file where it is.
+	#[cfg(unix)]
+	#[test]
+	fn a_damaged_file_that_cannot_be_set_aside_is_not_saved_over() {
+		use std::os::unix::fs::PermissionsExt;
+		let dir = TempDir::new("stuck");
+		let path = ViewStateStore::path_in(&dir.0);
+		fsx::write_text_atomic(&path, "{ \"drafts\": unsent words").unwrap();
+		let set_mode = |mode| std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(mode)).unwrap();
+		set_mode(0o555);
+		let mut store = ViewStateStore::load(path.clone());
+		set_mode(0o755);
+		store.set_plan_card_size(PlanCardSize::new(true, 5));
+		store.flush();
+		assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"drafts\": unsent words");
 	}
 
 	#[test]

@@ -9,11 +9,11 @@ use gs_core::spaces::linked_folder::folder_source;
 use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncStatus, SyncFileItem, SyncItemKind};
 
 use super::ctl;
-use super::files_in::{DropSpec, drop_zone};
+use super::files_in::{DropSpec, drop_zone_while};
 use super::keys::{Key, KeyKind};
 use super::marks::{bar_check_box, square};
 use super::pixel;
-use super::sync_dialog::{PAGE, SyncDialogView, small_plate_key};
+use super::sync_dialog::{PAGE, SyncDialogView, file_noun, small_plate_key};
 use super::words::{Role, TipPlace, Words};
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
@@ -105,7 +105,7 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 							.child(square(color_index, cx))
 							.child(Words::new(space.space_name.clone(), Role::Section, bar.ink).named(PAGE, &format!("name-{}", space.space_id)).cut()),
 					)
-					.child(Words::new(format!("{source_label}, up to date"), Role::Ui, bar.muted).named(PAGE, &format!("mode-{}", space.space_id))),
+					.child(Words::new(linked_words(&source_label, space.reading), Role::Ui, bar.muted).named(PAGE, &format!("mode-{}", space.space_id))),
 			)
 			.into_any_element();
 	}
@@ -147,6 +147,28 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 		.into_any_element()
 }
 
+/// What a linked folder's row says when nothing in it waits for the learner.
+fn linked_words(source: &str, reading: usize) -> String {
+	if reading > 0 { format!("{source}, reading {reading} {}", file_noun(reading)) } else { format!("{source}, up to date") }
+}
+
+/// The line under a space of copied files that has no reminder. A space that lists files under it
+/// still has work waiting, and one whose files are being read is not done, so the line never says
+/// either is up to date.
+fn unreminded_words(space: &SpaceSyncStatus) -> SharedString {
+	if space.muted {
+		"Manual uploads, reminders off".into()
+	} else if !space.items.is_empty() {
+		"Manual uploads".into()
+	} else if space.reading > 0 {
+		format!("Manual uploads, reading {} {}", space.reading, file_noun(space.reading)).into()
+	} else if space.snoozed {
+		"Manual uploads, marked up to date".into()
+	} else {
+		"Manual uploads, up to date".into()
+	}
+}
+
 fn manual_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (bar, spaces_len) = {
 		let tokens = &cx.look().tokens;
@@ -175,9 +197,7 @@ fn manual_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 			let ago = day_phrase(*days_since_upload);
 			(format!("Manual uploads, last added {ago}").into(), bar.soon)
 		}
-		None if space.muted => ("Manual uploads, reminders off".into(), bar.muted),
-		None if space.snoozed => ("Manual uploads, marked up to date".into(), bar.muted),
-		None => ("Manual uploads, up to date".into(), bar.muted),
+		None => (unreminded_words(space), bar.muted),
 	};
 
 	let mut head_left = h_flex().flex_1().min_w_0().items_center().gap(px(8.));
@@ -238,7 +258,8 @@ fn manual_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 
 	let frame_drop = view.frame.clone();
 	let id_drop = space.space_id.clone();
-	drop_zone(
+	drop_zone_while(
+		!disabled,
 		DropSpec {
 			id: ElementId::Name(format!("sync-drop:{}", space.space_id).into()),
 			page: PAGE,
@@ -292,7 +313,8 @@ fn no_files_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, cx: &A
 
 	let frame_drop = view.frame.clone();
 	let id_drop = space.space_id.clone();
-	drop_zone(
+	drop_zone_while(
+		!disabled,
 		DropSpec {
 			id: ElementId::Name(format!("sync-drop:{}", space.space_id).into()),
 			page: PAGE,
@@ -399,5 +421,46 @@ fn problem_short(problem: &str) -> &'static str {
 		"empty" => "Folder appears empty",
 		"too-many-files" => "Folder hit file limit",
 		_ => "Folder problem",
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_space_with_files_waiting_or_being_read_is_never_called_up_to_date() {
+		let waiting = SyncFileItem {
+			file_id: "f_1".into(),
+			name: "notes.pdf".into(),
+			kind: SyncItemKind::WaitingApproval,
+			error: None,
+			estimated_tokens: 100,
+			size_label: String::new(),
+		};
+		let words = |items: &[SyncFileItem], reading, muted, snoozed| {
+			unreminded_words(&SpaceSyncStatus {
+				space_id: "s_1".into(),
+				space_name: "Biology".into(),
+				color_index: 0,
+				mode: SpaceSyncMode::ManualUploads,
+				linked_folder: None,
+				folder_problem: None,
+				items: items.to_vec(),
+				reading,
+				manual_reminder: None,
+				muted,
+				snoozed,
+			})
+		};
+		let one = [waiting];
+		assert_eq!(words(&one, 0, false, false), "Manual uploads");
+		assert_eq!(words(&one, 0, false, true), "Manual uploads");
+		assert_eq!(words(&[], 3, false, false), "Manual uploads, reading 3 files");
+		assert_eq!(words(&[], 1, false, true), "Manual uploads, reading 1 file");
+		assert_eq!(words(&[], 0, false, false), "Manual uploads, up to date");
+		assert_eq!(words(&[], 0, false, true), "Manual uploads, marked up to date");
+		assert_eq!(words(&one, 0, true, false), "Manual uploads, reminders off");
+		assert_eq!((linked_words("Drive folder", 2), linked_words("Drive folder", 0)), ("Drive folder, reading 2 files".to_owned(), "Drive folder, up to date".to_owned()));
 	}
 }

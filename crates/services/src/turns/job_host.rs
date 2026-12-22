@@ -27,6 +27,7 @@ use crate::App;
 use crate::jobs::deliver_job_result;
 use crate::jobs::job_agent::job_agent;
 use crate::spaces::{keep_page, kept_pages_at};
+use crate::workspace::tools::own_space;
 
 struct AppJobs(Arc<App>);
 
@@ -76,9 +77,9 @@ impl JobHost for AppJobs {
 		Box::pin(async { Ok(()) })
 	}
 
-	fn kept_pages(&self, path: &Path) -> BoxFuture<'static, Option<KeptPages>> {
-		let (app, path) = (self.0.clone(), path.to_owned());
-		Box::pin(async move { kept_pages_at(&app, &path).await })
+	fn kept_pages(&self, chat_id: &str, path: &Path) -> BoxFuture<'static, Option<KeptPages>> {
+		let (app, space_id, path) = (self.0.clone(), own_space(&self.0, chat_id), path.to_owned());
+		Box::pin(async move { kept_pages_at(&app, space_id.as_deref(), &path).await })
 	}
 
 	fn keep_page(&self, file: &KeptPages, page: u32, markdown: &str) -> Result<(), String> {
@@ -116,7 +117,56 @@ mod tests {
 	use gs_store::jobs::CreateJobInit;
 
 	use super::*;
-	use crate::app::test_support::scratch_dir;
+	use crate::app::test_support::{scratch_dir, test_app};
+
+	#[tokio::test]
+	async fn a_pdf_in_two_spaces_is_the_file_of_the_space_that_asked() {
+		let root = scratch_dir("job-host-two-spaces");
+		let app = test_app(&root);
+		let pdf = root.join("Math/Week 2/Worksheet.pdf");
+		std::fs::create_dir_all(pdf.parent().unwrap()).unwrap();
+		gs_base::fsx::write_text_atomic(&pdf, "%PDF-1.4").unwrap();
+		let now = gs_files::fingerprint::fingerprint_file(&pdf).await.unwrap();
+		let spaces = &app.stores.spaces;
+		let [own, other] = ["Algebra", "Calculus"].map(|name| spaces.create_space(&json!({ "name": name })).unwrap()["id"].str_or_empty().to_owned());
+		// Lists the worksheet in a space as last read with the content `fp`.
+		let list = |id: &str, file_id: &str, fp: &str, updated: &str| {
+			let file = json!({ "id": file_id, "origin": "linked", "name": "Worksheet.pdf", "path": "Week 2/Worksheet.pdf", "kind": "study", "contentFp": fp, "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" });
+			spaces
+				.rewrite_space(id, |record| {
+					let mut next = record.clone();
+					let fields = next.as_obj_mut().unwrap();
+					fields.insert("linkedFolder", root.join("Math").to_string_lossy().into_owned());
+					fields.insert("files", vec![file]);
+					fields.insert("updatedAt", updated);
+					next
+				})
+				.unwrap();
+		};
+		let (own_file, other_file) = ("f_a00000000001", "f_b00000000001");
+		let chat = |space: Option<&str>| app.stores.chats.create_chat("Worksheet", None, space, None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let (in_own, in_none) = (chat(Some(&own)), chat(None));
+		let found = async |chat_id: &str| AppJobs(app.clone()).kept_pages(chat_id, &pdf).await.map(|kept| (kept.space_id, kept.file_id));
+		let (in_own_space, in_other_space) = (Some((own.clone(), own_file.to_owned())), Some((other.clone(), other_file.to_owned())));
+
+		// The other space changed last, so it is the first one listed.
+		list(&own, own_file, &now, "2030-01-01T00:00:00.000Z");
+		list(&other, other_file, &now, "2030-01-02T00:00:00.000Z");
+		assert_eq!(found(&in_own).await, in_own_space);
+		assert_eq!(found(&in_none).await, in_other_space);
+
+		// A space that has not read the new version does not hide one that has.
+		list(&other, other_file, "old", "2030-01-02T00:00:00.000Z");
+		assert_eq!(found(&in_own).await, in_own_space);
+		assert_eq!(found(&in_none).await, in_own_space);
+
+		// While the asking space has not read it, the other space's file never stands in.
+		list(&other, other_file, &now, "2030-01-02T00:00:00.000Z");
+		for unread in ["old", ""] {
+			list(&own, own_file, unread, "2030-01-01T00:00:00.000Z");
+			assert_eq!(found(&in_own).await, None);
+		}
+	}
 
 	#[tokio::test]
 	async fn pdf_job_blocks_custom_app_data_secrets_created_after_startup() {

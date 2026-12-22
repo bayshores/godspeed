@@ -6,7 +6,7 @@
 //! `LockKey::Chat`, `Wake`, `Approvals`, or event emission). Finish paths hold `LockKey::Chat`
 //! while applying any parked dismissal, saving the learner's lines the turn left out and removing
 //! the active entry, eliminating the race window between dismissal parking and turn settlement.
-//! Quitting saves those lines the same way, under the same lock.
+//! Quitting saves the dismissal and those lines the same way, under the same lock.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -298,16 +298,32 @@ fn close_and_save_steers(app: &App, chat_id: &str) -> Option<bool> {
 	}))
 }
 
-/// As the app quits: saves the learner's lines that running turns have not saved yet, since those
-/// turns may never end. It waits for no agent, and for busy chats no longer than `QUIT_WAIT`, so
-/// quitting never hangs.
-pub fn save_steers_before_quit(app: &App) {
+/// Takes the dismissal parked on the chat's active turn.
+fn take_parked_dismissal(app: &App, chat_id: &str) -> Option<DismissInput> {
+	app.turns.active.inner.lock().turns.get_mut(chat_id).and_then(|turn| turn.parked_dismissal.take())
+}
+
+/// As the app quits: saves the parked dismissals and the learner's lines that running turns have
+/// not saved yet, since those turns may never end. It waits for no agent, and for busy chats no
+/// longer than `QUIT_WAIT`, so quitting never hangs.
+pub fn save_before_quit(app: &App) {
 	let deadline = Instant::now() + QUIT_WAIT;
 	for chat_id in running_chat_ids(app) {
 		let Some(_chat_guard) = app.locks.try_lock_until(LockKey::Chat(&chat_id), deadline) else {
-			eprintln!("[chat {chat_id}] still busy as the app quits, so a line sent during its reply may not be saved");
+			eprintln!("[chat {chat_id}] still busy as the app quits, so a line sent or a problem discarded during its reply may not be saved");
 			continue;
 		};
+		if let Some(input) = take_parked_dismissal(app, &chat_id) {
+			let saved = write_dismissal(app, &chat_id, &input).unwrap_or_else(|err| {
+				eprintln!("[chat {chat_id}] the discarded problem was not saved as the app quits: {err}");
+				false
+			});
+			// The turn may still end in time and save the problem it posed, so the dismissal waits
+			// for that. Parking fails only on a chat with no turn, and this lock keeps the turn.
+			if !saved {
+				let _ = park_dismissal(app, &chat_id, input);
+			}
+		}
 		close_and_save_steers(app, &chat_id);
 	}
 }
@@ -316,8 +332,7 @@ fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_
 	let mut record_changed = false;
 	let (settled, cancelled) = {
 		let _chat_guard = app.locks.lock(LockKey::Chat(chat_id));
-		let parked = app.turns.active.inner.lock().turns.get_mut(chat_id).and_then(|turn| turn.parked_dismissal.take());
-		if let Some(input) = parked {
+		if let Some(input) = take_parked_dismissal(app, chat_id) {
 			match write_dismissal(app, chat_id, &input) {
 				Ok(wrote) => record_changed = wrote,
 				Err(err) if propagate_dismissal_error => return Err(err),
@@ -516,7 +531,7 @@ pub(super) fn with_newest_work<R>(app: &App, f: impl FnOnce(&str, &TurnWork) -> 
 #[cfg(test)]
 mod tests {
 	use gs_core::messages::input_events::{ChatInput, TurnInput};
-	use gs_core::messages::native_messages::new_user_steer;
+	use gs_core::messages::native_messages::{active_problem_of, new_user_steer};
 	use gs_engine::turn::session_turn::SessionTurnSpec;
 	use gs_engine::turn::tool_host::ToolHost;
 	use gs_engine::turn::ui_stream::{TurnSpec, run_pi_turn};
@@ -697,6 +712,35 @@ mod tests {
 			.map(|e| e.kind)
 			.collect();
 		assert_eq!(kinds, [EventKind::RecordChanged, EventKind::TurnSettled], "dismissal lands before TurnSettled");
+	}
+
+	#[test]
+	fn a_problem_discarded_during_a_reply_stays_discarded_after_a_quit() {
+		let root = scratch_dir("active-turns-park-quit");
+		let app = test_app(&root);
+		let id = app.stores.chats.create_chat("t", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.chats.save_messages(&id, &problem_call("call_1")).unwrap();
+		assert!(active_problem_of(app.stores.chats.get_chat(&id).unwrap()["messages"].items()).is_some());
+		let guard = begin_turn(&app, &id, TurnCause::Message).unwrap();
+		guard.mark_started();
+		assert_eq!(park_dismissal(&app, &id, discard("call_1")), Ok(()));
+		save_before_quit(&app);
+		let reopened = test_app(&root).stores.chats.get_chat(&id).unwrap();
+		assert!(active_problem_of(reopened["messages"].items()).is_none(), "the next start reads it as discarded");
+
+		// A turn that ends after all writes it no second time.
+		finish_turn(&app, &id).unwrap();
+		assert_eq!(app.stores.chats.get_chat(&id).unwrap()["messages"].items().len(), 3);
+
+		// A problem the running turn has not saved yet stays parked for the turn's end.
+		let guard = begin_turn(&app, &id, TurnCause::Message).unwrap();
+		guard.mark_started();
+		assert_eq!(park_dismissal(&app, &id, discard("call_2")), Ok(()));
+		save_before_quit(&app);
+		let messages = [app.stores.chats.get_chat(&id).unwrap()["messages"].items(), &problem_call("call_2")].concat();
+		app.stores.chats.save_messages(&id, &messages).unwrap();
+		finish_turn(&app, &id).unwrap();
+		assert!(active_problem_of(app.stores.chats.get_chat(&id).unwrap()["messages"].items()).is_none());
 	}
 
 	#[test]
@@ -945,7 +989,7 @@ mod tests {
 		fx.say("Teach me sets").await;
 		let id = fx.approval().await;
 		assert!(steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("shorter please", "steer_1"), SentFrom::Window));
-		save_steers_before_quit(&fx.app);
+		save_before_quit(&fx.app);
 		assert!(is_turn_running(&fx.app, &fx.chat_id), "quitting does not wait for the agent");
 
 		let reopened = test_app(&folder).stores.chats.get_chat(&fx.chat_id).unwrap();
@@ -969,7 +1013,7 @@ mod tests {
 		{
 			let _held = fx.app.locks.lock(LockKey::Chat(&fx.chat_id));
 			let quitting = fx.app.clone();
-			std::thread::spawn(move || save_steers_before_quit(&quitting)).join().unwrap();
+			std::thread::spawn(move || save_before_quit(&quitting)).join().unwrap();
 		}
 		assert_eq!(fx.app.jobs.wake.lock().user_steers_len(&fx.chat_id), 1, "the line still waits for the turn's end");
 		assert!(abort_turn(&fx.app, &fx.chat_id));

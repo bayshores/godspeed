@@ -53,7 +53,7 @@ pub(crate) fn draw(page: &Entity<SettingsPluginsPage>, room: Room, window: &mut 
 
 /// Embeddable Plugins section (2-column when `wide`, stacked when narrow).
 pub(crate) fn draw_section(page: &Entity<SettingsPluginsPage>, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (plugins, listed, picked_id, show_add, asking_remove, busy, error, teacher) = {
+	let (plugins, listed, picked_id, show_add, asking_remove, installing, error, teacher) = {
 		let s = page.read(cx);
 		(
 			s.plugins.clone(),
@@ -61,8 +61,8 @@ pub(crate) fn draw_section(page: &Entity<SettingsPluginsPage>, wide: bool, windo
 			s.picked_id.clone(),
 			s.show_add,
 			s.asking_remove,
-			s.busy.clone(),
-			s.error.clone(),
+			s.installing.clone(),
+			s.sheet_error(),
 			s.teacher_name.clone(),
 		)
 	};
@@ -79,11 +79,11 @@ pub(crate) fn draw_section(page: &Entity<SettingsPluginsPage>, wide: bool, windo
 
 	let nav = draw_plugin_list(page, &installed, picked_id.as_deref(), show_add, cx);
 	let detail: AnyElement = if show_add {
-		draw_add_sheet(page, &installed, &listed, &teacher, (busy.as_deref(), error), window, cx)
+		draw_add_sheet(page, &installed, &listed, &teacher, (installing.as_deref(), error), window, cx)
 	} else if let Some(plugin) = picked_id.as_deref().and_then(|id| installed.iter().find(|p| p.id == id)) {
 		match &plugin.state {
-			InstalledPluginState::Loaded(_) => draw_plugin_sheet(page, plugin, listed.ready().map_or(&[][..], Vec::as_slice), &teacher, (asking_remove, busy.as_deref(), error), window, cx),
-			InstalledPluginState::Broken { error: load_err } => draw_broken_sheet(page, plugin, load_err, asking_remove, busy.as_deref(), error, cx),
+			InstalledPluginState::Loaded(_) => draw_plugin_sheet(page, plugin, listed.ready().map_or(&[][..], Vec::as_slice), &teacher, (asking_remove, installing.as_deref(), error), window, cx),
+			InstalledPluginState::Broken { error: load_err } => draw_broken_sheet(page, plugin, load_err, asking_remove, error, cx),
 		}
 	} else {
 		draw_empty_sheet(page, cx)
@@ -169,7 +169,7 @@ fn draw_plugin_sheet(
 	plugin: &InstalledPluginRecord,
 	listed: &[ListedPluginRecord],
 	teacher: &str,
-	(asking_remove, busy, error): (bool, Option<&str>, Option<SharedString>),
+	(asking_remove, installing, error): (bool, Option<&str>, Option<SharedString>),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -203,7 +203,7 @@ fn draw_plugin_sheet(
 	});
 
 	let has_update = update_for_plugin(plugin, listed).is_some();
-	let foot = draw_plugin_footer(page, plugin, (&loaded.version, &loaded.author), has_update, asking_remove, busy, cx);
+	let foot = draw_plugin_footer(page, plugin, (&loaded.version, &loaded.author), has_update, asking_remove, installing, cx);
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "sheet-error").wraps());
 
@@ -335,12 +335,12 @@ fn draw_plugin_footer(
 	(version, author): (&str, &str),
 	has_update: bool,
 	asking_remove: bool,
-	busy: Option<&str>,
+	installing: Option<&str>,
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	if asking_remove {
-		return draw_remove_confirm(page, plugin, busy.is_some(), cx);
+		return draw_remove_confirm(page, plugin, cx);
 	}
 	let meta = match (version.is_empty(), author.is_empty()) {
 		(false, false) => format!("{version} by {author}"),
@@ -351,11 +351,12 @@ fn draw_plugin_footer(
 	let folder = plugin.folder.clone();
 	let show_page = page.clone();
 	let show_btn = keys::quiet(PAGE, "show-folder", "Show folder", cx).on_click(move |_, _, cx| show_page.update(cx, |s, cx| s.reveal_plugin_folder(&folder, cx)));
+	let updating = installing == Some(plugin.id.as_str());
 	let update_btn = has_update.then(|| {
 		let p = page.clone();
 		let id = plugin.id.clone();
-		let mut btn = keys::plain(PAGE, "update-plugin", if busy == Some(plugin.id.as_str()) { "Updating..." } else { "Update" }, cx);
-		if busy.is_some() {
+		let mut btn = keys::plain(PAGE, "update-plugin", if updating { "Updating..." } else { "Update" }, cx);
+		if installing.is_some() {
 			btn = btn.disabled(true);
 		} else {
 			btn = btn.on_click(move |_, _, cx| p.update(cx, |s, cx| s.install_from_catalog(id.clone(), cx)));
@@ -363,10 +364,11 @@ fn draw_plugin_footer(
 		btn
 	});
 	let ask_page = page.clone();
-	let remove_btn = keys::plain(PAGE, "remove-plugin", "Remove", cx).on_click(move |_, _, cx| {
+	// A finished update would put back a plugin removed while it ran.
+	let remove_btn = keys::plain(PAGE, "remove-plugin", "Remove", cx).disabled(updating).on_click(move |_, _, cx| {
 		ask_page.update(cx, |s, cx| {
+			s.clear_error();
 			s.asking_remove = true;
-			s.error = None;
 			cx.notify();
 		});
 	});

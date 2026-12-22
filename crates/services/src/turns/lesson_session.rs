@@ -3,8 +3,8 @@
 //! promptHash, seen}`: the agent and its session that hold the chat, the hash of the instructions
 //! and tools it opened with, and the last message it saw. A changed agent or hash, a cut
 //! (compaction) after `seen`, a session the agent no longer has, or Try again start a new session,
-//! which gets the summary and the kept tail. A session with no hash and nothing seen is a chat
-//! from the teacher's terminal, which goes on as it is. An open session stays open between turns
+//! which gets the summary and the kept tail. A session with no hash is a chat from the teacher's
+//! terminal, which goes on as it is. An open session stays open between turns
 //! and closes after 10 idle minutes. A reasoning effort the model does not offer is not sent, so
 //! the model's own default runs. Where the agent names that default (Codex) and the model offers
 //! it, a new or resumed session is sent it, since a resumed one would otherwise keep the effort it
@@ -95,17 +95,16 @@ impl SessionPlan {
 	}
 
 	/// The stored session and the last message it saw, when the chat goes on with it. A chat from
-	/// the teacher's terminal (no hash, nothing seen) goes on with all of its record.
+	/// the teacher's terminal (no hash) goes on whatever the prompt, past the words it had there.
 	fn goes_on(&self) -> Option<(&str, Option<&str>)> {
 		let stored = &self.stored;
 		let same_agent = stored["agent"].as_str() == Some(self.runtime.agent().name());
-		let from_terminal = stored["promptHash"].is_null() && stored["seen"].is_null();
 		if self.fresh || !same_agent {
 			return None;
 		}
 		let id = stored["id"].as_str()?;
-		if from_terminal {
-			return Some((id, None));
+		if stored["promptHash"].is_null() {
+			return Some((id, stored["seen"].as_str()));
 		}
 		if stored["promptHash"].as_str() != Some(self.hash().as_str()) {
 			return None;

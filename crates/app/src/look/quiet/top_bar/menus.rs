@@ -104,7 +104,7 @@ pub(super) fn space_more_control(
 			label: format!("Show in {}", crate::os::open::file_browser_name()).into(),
 			end: None,
 			danger: false,
-			on_pick: Rc::new(move |_, cx| finder_frame.read(cx).show_space_in_finder(&finder_id, cx)),
+			on_pick: Rc::new(move |_, cx| finder_frame.update(cx, |frame, cx| frame.show_space_in_finder(&finder_id, cx))),
 		});
 	}
 	items.push(MenuItem {
@@ -293,7 +293,7 @@ fn app_menu_items(frame: &Entity<Frame>, feed: &Entity<Feed>, closed: &[Space], 
 					} else if name == "Report a bug" {
 						crate::os::bug_report::open();
 					} else if name == "Open godspeed folder" {
-						frame.read(cx).open_godspeed_folder();
+						frame.update(cx, |frame, cx| frame.open_godspeed_folder(cx));
 					}
 				}),
 			}

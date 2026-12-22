@@ -84,7 +84,7 @@ fn made_row(
 				if let Some(p) = &note_path
 					&& !p.is_empty()
 				{
-					f.read(cx).open_vault_note(p, obsidian);
+					f.update(cx, |frame, cx| frame.open_vault_note(p, obsidian, cx));
 				} else {
 					f.update(cx, |frame, cx| frame.go(Place::Space { id: sp.clone(), page: SpacePage::Graph }, cx));
 				}

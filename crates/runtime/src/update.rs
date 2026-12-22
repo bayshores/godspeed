@@ -11,7 +11,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::health::{at_least, floor, found_version};
+use crate::health::{NODE_DOWNLOAD, at_least, floor, found_version};
 use crate::process::{AgentEnv, AgentProcess, Launch, binary_name, printed};
 use crate::session::Runtime;
 
@@ -24,6 +24,8 @@ const CODEX_BREW_INSTALL: &str = "brew install codex";
 const AGY_UPDATE: &str = "agy update";
 const AGY_INSTALL_UNIX: &str = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 const AGY_INSTALL_WIN: &str = "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://antigravity.google/cli/install.ps1 | iex\"";
+/// What the card says when nothing on this computer can install Codex. Node.js brings npm.
+const CODEX_NEEDS_NODE: &str = "Installing Codex needs Node.js. Install Node.js, then try again.";
 /// How long the install or update may take; Homebrew first updates itself, which can be slow.
 const UPDATE_MS: i64 = 10 * 60_000;
 /// How long npm or Homebrew may take to say where its folder is, and the agent its version.
@@ -37,9 +39,12 @@ pub enum Update {
 	/// `command` runs and `lines` gives each line it prints, closing when it stops printing;
 	/// `ended` is Ok once the agent is installed and new enough, else the last line it printed or why it stopped.
 	Running { command: &'static str, lines: mpsc::UnboundedReceiver<String>, ended: oneshot::Receiver<Result<(), String>> },
-	/// godspeed can't tell how the agent was installed (or neither Homebrew nor npm is present), so
-	/// the learner runs `command` themselves.
+	/// godspeed can't tell how the agent was installed, or can't run its installer, so the learner
+	/// runs `command` themselves.
 	Unknown { command: &'static str },
+	/// No command could install the agent yet: `reason` says what to install first, from the page
+	/// at `link`.
+	Missing { reason: &'static str, link: &'static str },
 }
 
 impl Runtime {
@@ -61,10 +66,13 @@ impl Runtime {
 				Some(command) => command,
 				None => return Ok(Update::Unknown { command: if cfg!(windows) { CLAUDE_INSTALL_WIN } else { CLAUDE_INSTALL_UNIX } }),
 			},
-			(None, FolderAgent::Codex) => match codex_install_way(&env).await {
-				Some(command) => command,
-				None => return Ok(Update::Unknown { command: CODEX_NPM }),
-			},
+			(None, FolderAgent::Codex) => {
+				let brew = !cfg!(windows) && env.find("brew").await.is_some();
+				match codex_install_way(brew, env.find("npm").await.is_some()) {
+					Ok(command) => command,
+					Err(missing) => return Ok(missing),
+				}
+			}
 			(None, FolderAgent::Antigravity) => match script_install_way(&env, AGY_INSTALL_UNIX, AGY_INSTALL_WIN).await {
 				Some(command) => command,
 				None => return Ok(Update::Unknown { command: if cfg!(windows) { AGY_INSTALL_WIN } else { AGY_INSTALL_UNIX } }),
@@ -113,15 +121,14 @@ async fn script_install_way(env: &AgentEnv, unix: &'static str, win: &'static st
 	}
 }
 
-/// How to install Codex when it is not installed yet: Homebrew on Unix if available, else npm.
-async fn codex_install_way(env: &AgentEnv) -> Option<&'static str> {
-	if !cfg!(windows) && env.find("brew").await.is_some() {
-		return Some(CODEX_BREW_INSTALL);
+/// How to install Codex when it is not installed yet: with Homebrew when this computer has it, else
+/// with npm. With neither, npm's command could not run in a terminal either, so Node.js comes first.
+fn codex_install_way(brew: bool, npm: bool) -> Result<&'static str, Update> {
+	match (brew, npm) {
+		(true, _) => Ok(CODEX_BREW_INSTALL),
+		(false, true) => Ok(CODEX_NPM),
+		(false, false) => Err(Update::Missing { reason: CODEX_NEEDS_NODE, link: NODE_DOWNLOAD }),
 	}
-	if env.find("npm").await.is_some() {
-		return Some(CODEX_NPM);
-	}
-	None
 }
 
 /// The command that updates Codex the way it was installed: npm's when it sits in npm's global

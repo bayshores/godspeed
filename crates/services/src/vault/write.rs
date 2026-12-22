@@ -19,7 +19,7 @@ use gs_core::vault::note_tool::{LINKS_MAX, MISTAKE_KIND_MAX, MISTAKE_TEXT_MAX, R
 use gs_core::vault::sections::{Kind, Sections};
 use gs_json::{Json, json};
 
-use super::record::{WAS_KEPT, mark_removed, space_folder, state_at};
+use super::record::{WAS_KEPT, mark_file_gone, mark_removed, space_folder, state_at};
 use super::source::source_for;
 use super::topic_data::{TopicFacts, space_topics};
 use super::waiting::{joined, without_refs};
@@ -28,6 +28,7 @@ use crate::App;
 use crate::spaces::space_actions::{CLOSED_SPACE, MISSING_SPACE_ID, no_space_text};
 
 const REMOVED: &str = "The learner removed this note, so it is not written again unless they ask with Note this.";
+const OUT_OF_SIGHT: &str = "This note is not where godspeed left it, and the vault has more notes than godspeed reads, so it cannot be found. It is not written again unless the learner asks with Note this.";
 
 /// What the teacher sent, checked against the limits.
 struct Request {
@@ -117,6 +118,8 @@ struct Seen {
 	/// Where the note of each topic is, by topic id.
 	topic_paths: HashMap<String, String>,
 	link_names: HashSet<String>,
+	/// The vault has more notes than were read, so a note that was not found may still be there.
+	capped: bool,
 }
 
 const DISK_FULL: &str = "The disk is full, so the note was not written.";
@@ -213,6 +216,7 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, String> {
 			taken_files: r.file_names(),
 			topic_paths: r.topic_paths(),
 			link_names: r.names(),
+			capped: r.capped,
 		}),
 		Err(err) => Err(err),
 	};
@@ -317,14 +321,22 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 			}
 		}
 		let Some(rel) = current else {
-			if let Some(gone) = recorded.filter(|_| !req.asked) {
-				if is_icloud_placeholder(vault, &gone) {
-					return Ok(Outcome::Waits);
+			if let Some(gone) = recorded {
+				let note = rec.get_mut("notes").and_then(|n| n.get_mut(&req.topic_id)).ok_or("vault-notes.json lost the note.")?;
+				if !req.asked {
+					if is_icloud_placeholder(vault, &gone) {
+						return Ok(Outcome::Waits);
+					}
+					if seen.capped {
+						return Ok(Outcome::Refused(OUT_OF_SIGHT.to_owned()));
+					}
+					if vault.join(&gone).parent().is_some_and(Path::is_dir) {
+						mark_removed(note)?;
+						return Ok(Outcome::Refused(REMOVED.to_owned()));
+					}
 				}
-				if vault.join(&gone).parent().is_some_and(Path::is_dir) {
-					mark_removed(rec.get_mut("notes").and_then(|n| n.get_mut(&req.topic_id)).ok_or("vault-notes.json lost the note.")?)?;
-					return Ok(Outcome::Refused(REMOVED.to_owned()));
-				}
+				// The new note is godspeed's. The one before it may be the learner's and turn up again.
+				mark_file_gone(note, state)?;
 			}
 			return create(rec, vault, req, &data, topic, seen).map(Outcome::Done);
 		};
@@ -385,7 +397,7 @@ fn free_name(dir: &Path, name: &str, taken: &mut HashSet<String>) -> String {
 }
 
 fn create(rec: &mut Json, vault: &Path, req: &Request, data: &NoteData, topic: &TopicFacts, seen: Seen) -> Result<Json, String> {
-	let folder_known = space_folder(rec, vault, &seen.topic_paths, &req.space_id)?;
+	let folder_known = space_folder(rec, vault, &seen.topic_paths, seen.capped, &req.space_id)?;
 	let folder = match &folder_known {
 		Some(folder) => folder.clone(),
 		None => {

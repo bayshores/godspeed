@@ -1,11 +1,15 @@
 //! What a linked folder scan leaves out when the folder holds the learner's Obsidian vault: the
 //! notes folders godspeed writes in, and the notes it wrote. Their facts come from the lessons, so
 //! reading them again would count each idea twice. A note the learner took over or handed to
-//! godspeed with `godspeed: keep` is still read.
+//! godspeed with `godspeed: keep` is still read. The notes godspeed wrote are left out by their key
+//! too, so they stay out when the learner unlinks the vault or picks another one.
 
+use std::collections::HashSet;
+use std::io;
 use std::path::Path;
 
 use gs_base::fsx;
+use gs_core::contracts::space::extension_of;
 use gs_core::records::settings::resolve_vault;
 use gs_core::vault::frontmatter::{Doc, Owner};
 use gs_core::vault::note_record::NoteState;
@@ -13,6 +17,7 @@ use gs_files::walk::Skip;
 use gs_json::Json;
 
 use crate::App;
+use crate::vault::may_be_learners;
 
 /// The skip lists for the linked folder at `root`.
 pub(crate) fn vault_skip(app: &App, root: &Path) -> Skip {
@@ -58,12 +63,48 @@ fn skip_in(root: &Path, vault: &Path, record: &Json) -> Skip {
 	skip
 }
 
+/// The topic the `godspeed` key of the note `file` names, read again only once `sig` changed.
+fn topic_of(app: &App, file: &Path, sig: &str) -> Option<String> {
+	if let Some((seen, topic)) = app.spaces.note_topics.lock().get(file)
+		&& seen == sig
+	{
+		return topic.clone();
+	}
+	// A file that can't be read names no topic: it is added, and the queue shows it as failed.
+	let text = fsx::read_text(file).ok()?;
+	let topic = match Doc::parse(&text).owner() {
+		Some(Owner::Topic(id)) => Some(id),
+		Some(Owner::Keep) | None => None,
+	};
+	app.spaces.note_topics.lock().insert(file.to_owned(), (sig.to_owned(), topic.clone()));
+	topic
+}
+
+/// The files of the linked folder at `root` that are new to `space` and are notes godspeed wrote,
+/// whichever vault is picked now. `files` are the files the walk found, each with its signature. A
+/// note the learner took over or handed over is theirs, so it is not among them.
+pub(super) fn godspeeds_new_notes(app: &App, root: &Path, space: &Json, skip: &Skip, files: &[(&String, io::Result<String>)]) -> HashSet<String> {
+	let listed: HashSet<&str> = space["files"].items().iter().filter(|f| f["origin"].str_or_empty() == "linked").map(|f| f["path"].str_or_empty()).collect();
+	let record = app.stores.vault_notes.read();
+	let mut notes = HashSet::new();
+	for (rel, sig) in files {
+		let Ok(sig) = sig else { continue };
+		if extension_of(rel) != ".md" || listed.contains(rel.as_str()) || skip.keep.contains(*rel) {
+			continue;
+		}
+		if topic_of(app, &root.join(rel), sig).is_some_and(|topic| !may_be_learners(&record["notes"][topic.as_str()])) {
+			notes.insert((*rel).clone());
+		}
+	}
+	notes
+}
+
 #[cfg(test)]
 mod tests {
 	use gs_json::json;
 
 	use super::*;
-	use crate::app::test_support::scratch_dir;
+	use crate::app::test_support::{scratch_dir, test_app};
 
 	fn write(root: &Path, rel: &str, text: &str) {
 		let file = root.join(rel);
@@ -95,6 +136,22 @@ mod tests {
 		assert_eq!(skip.files, ["CSE 21/Sorting.md".to_owned()].into());
 		assert!(skip.keep.contains("CSE 21/Taken.md") && skip.keep.contains("Mine.md") && skip.keep.contains("CSE 21/Theirs.md"));
 		assert!(!skip.keep.contains("CSE 21/Gone.md"));
+	}
+
+	#[test]
+	fn a_notes_key_is_read_again_only_after_the_file_changed_and_an_unreadable_file_is_not_hidden() {
+		let root = scratch_dir("vault-skip-new");
+		let app = test_app(&root);
+		let (note, gone) = ("Sorting.md".to_owned(), "Gone.md".to_owned());
+		let new_notes = |sig: &str| {
+			let files = [(&note, Ok(sig.to_owned())), (&gone, Ok("1:1".to_owned()))];
+			godspeeds_new_notes(&app, &root, &Json::Null, &Skip::default(), &files)
+		};
+		write(&root, &note, "---\ngodspeed: tpc_1\n---\nbody");
+		assert_eq!(new_notes("1:1"), HashSet::from([note.clone()]));
+		write(&root, &note, "the learner took the key out");
+		assert_eq!(new_notes("1:1"), HashSet::from([note.clone()]), "an unchanged file is not read again");
+		assert!(new_notes("2:2").is_empty());
 	}
 
 	#[test]

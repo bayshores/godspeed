@@ -34,6 +34,23 @@ A color that moves to another blended its hue, saturation and lightness, so a sl
 |---|---|
 | `src/animation.rs` | `Lerp for Hsla` blends red, green, blue and alpha and turns the result back, which every color transition (`motion::to`) uses. godspeed's test is `a_color_glide_from_a_tinted_gray_to_black_never_turns_colorful`, in `crates/app/src/motion/mod.rs`. |
 
+## Outdent takes a tab
+
+Shift+Tab took indentation from a line only when it began with the spaces the Tab key inserts, so a line indented with a tab never moved.
+
+| Where | Change |
+|---|---|
+| `src/input/editor/indent.rs` | An outdent takes one leading tab, or one step of spaces (`outdent_range`), and carets and selections move by the length really removed (`removed_before`). Unit test, which `node scripts/test-gpui-base-patch.mjs` runs too. |
+
+## Selections and Enter in a text field
+
+A drag after a double-click released outside the field also took the double-clicked word, and copying it could panic once the text was shorter. Enter at the end of a wrapped line of code lost the line's indentation. Up with a line selected skipped the line above it.
+
+| Where | Change |
+|---|---|
+| `src/input/base/state.rs` | A press forgets the word of an earlier double-click (`on_mouse_down`). Enter reads the indentation of the whole line, not of the visual row (`indent_of_next_line_at` and the bracket split in `enter`). Unit tests of these and of Up, in `tests::godspeed`, which `node scripts/test-gpui-base-patch.mjs` runs too. |
+| `src/input/base/movement.rs` | Up with a selection moves from the start of the selection (`move_vertical`). |
+
 ## Bold text and streamed highlight fades
 
 Bold text over a translucent inherited text color (`a < 1.0`) lifts to full alpha (`a = 1.0`) while preserving the container's hue, so emphasis reads cleanly on dark glass surfaces without overriding blockquotes, headings, or opaque default themes. Range highlight backgrounds fade alongside streamed letter reveals so nothing paints ahead of revealed letters.

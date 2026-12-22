@@ -32,6 +32,8 @@ pub(super) struct ModelsCache {
 	read_list: Task<()>,
 	save_default_model: Task<()>,
 	save_default_effort: Task<()>,
+	/// What to tell the learner about a pick that was not saved, until the window takes it.
+	pick_failure: Option<SharedString>,
 }
 
 impl ModelsCache {
@@ -44,6 +46,7 @@ impl ModelsCache {
 			read_list: Task::ready(()),
 			save_default_model: Task::ready(()),
 			save_default_effort: Task::ready(()),
+			pick_failure: None,
 		}
 	}
 }
@@ -185,7 +188,7 @@ impl Feed {
 		self.models_cache.save_default_model = bridge::read(cx, "save-default-model", move || pick_agent_model(&app, model.as_deref()), |feed, res, cx| {
 			if let Err(why) = res.and_then(|saved| saved) {
 				eprintln!("[feed] couldn't save default model: {why}");
-				feed.sync_agent_models(cx);
+				feed.pick_not_saved("Couldn't change the model. Try again.", cx);
 			}
 		});
 	}
@@ -198,9 +201,21 @@ impl Feed {
 		self.models_cache.save_default_effort = bridge::read(cx, "save-default-effort", move || pick_agent_effort(&app, effort.as_deref()), |feed, res, cx| {
 			if let Err(why) = res.and_then(|saved| saved) {
 				eprintln!("[feed] couldn't save default effort: {why}");
-				feed.sync_agent_models(cx);
+				feed.pick_not_saved("Couldn't change the effort. Try again.", cx);
 			}
 		});
+	}
+
+	/// Puts the saved pick back on screen and has the window tell the learner.
+	fn pick_not_saved(&mut self, words: &'static str, cx: &mut Context<Self>) {
+		self.models_cache.pick_failure = Some(words.into());
+		self.sync_agent_models(cx);
+		cx.notify();
+	}
+
+	/// The words about a pick that was not saved, once.
+	pub(crate) fn take_pick_failure(&mut self) -> Option<SharedString> {
+		self.models_cache.pick_failure.take()
 	}
 
 	#[cfg(all(test, target_os = "macos"))]

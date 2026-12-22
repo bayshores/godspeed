@@ -28,6 +28,7 @@ pub fn all_sessions(app: &App) -> Vec<Json> {
 fn enrich_sessions(app: &App, sessions: &mut [Json]) {
 	let agent = folder_agent(app);
 	let start = start_model(app, agent);
+	old_chats::save_words(app, sessions);
 	old_chats::rename_wrapped(app, sessions);
 	for session in sessions.iter_mut() {
 		let id = session["id"].str_or_empty();

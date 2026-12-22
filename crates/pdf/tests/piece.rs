@@ -4,16 +4,17 @@
 mod common;
 
 use common::{fixture, pdf};
-use gs_pdf::{Found, PageCrop, Piece};
+use gs_pdf::{FindWords, Found, PageCrop, Piece};
 
-/// The fixtures are ASCII, so bytes are UTF-16 units.
-fn find(text: &str, words: &str) -> Option<(usize, usize)> {
-	text.find(words).map(|at| (at, at + words.len()))
-}
+/// Plain search. The fixtures are ASCII, so bytes are UTF-16 units.
+const FIND: FindWords = FindWords {
+	starts: |text, words| text.match_indices(words).map(|(at, _)| (at, at + words.len())).collect(),
+	end: |text, words, after| text[after..].find(words).map(|at| (after + at, after + at + words.len())),
+};
 
 async fn piece(starts: &str, ends: Option<&str>) -> Option<Piece> {
 	let pdf = pdf()?;
-	match pdf.find_piece(&fixture("worksheet.pdf"), 1, starts.to_owned(), ends.map(str::to_owned), find).await.unwrap() {
+	match pdf.find_piece(&fixture("worksheet.pdf"), 1, starts.to_owned(), ends.map(str::to_owned), FIND).await.unwrap() {
 		Found::Piece(piece) => Some(piece),
 		other => panic!("{other:?}"),
 	}
@@ -57,11 +58,11 @@ async fn without_an_end_a_problem_ends_with_its_page() {
 #[tokio::test]
 async fn words_that_are_not_on_the_page_give_its_lines_and_a_scan_says_so() {
 	let Some(pdf) = pdf() else { return };
-	let missing = pdf.find_piece(&fixture("worksheet.pdf"), 1, "4. Fourth".to_owned(), None, find).await.unwrap();
-	let Found::Missing(lines) = missing else { panic!("{missing:?}") };
+	let missing = pdf.find_piece(&fixture("worksheet.pdf"), 1, "4. Fourth".to_owned(), None, FIND).await.unwrap();
+	let Found::Missing { lines, absent: true } = missing else { panic!("{missing:?}") };
 	assert_eq!(lines[1], "1. First problem: a fair coin is flipped three times.");
-	assert_eq!(pdf.find_piece(&fixture("image-only.pdf"), 1, "anything".to_owned(), None, find).await, Ok(Found::Scan { aspect: 612.0 / 792.0 }));
-	assert_eq!(pdf.find_piece(&fixture("worksheet.pdf"), 9, "1. First".to_owned(), None, find).await, Err("Invalid page request.".to_owned()));
+	assert_eq!(pdf.find_piece(&fixture("image-only.pdf"), 1, "anything".to_owned(), None, FIND).await, Ok(Found::Scan { aspect: 612.0 / 792.0 }));
+	assert_eq!(pdf.find_piece(&fixture("worksheet.pdf"), 9, "1. First".to_owned(), None, FIND).await, Err("Invalid page request.".to_owned()));
 }
 
 #[tokio::test]

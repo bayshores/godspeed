@@ -2,7 +2,7 @@
 //! the attachment tray above the input. Enter tells the lesson to press its bright key, and Shift
 //! and Enter makes a new line.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,6 +29,10 @@ pub(crate) enum BoxEvent {
 	Changed,
 	/// Enter was pressed.
 	Enter,
+	/// Files were picked for `chat`, which the box no longer writes to.
+	PickedFor { chat: SharedString, paths: Vec<PathBuf> },
+	/// The system could not open the file picker, and the line that says so.
+	PickerFailed(SharedString),
 }
 
 pub(crate) struct WritingBox {
@@ -47,9 +51,11 @@ pub(crate) struct WritingBox {
 	calc_preview: Option<CalcPreview>,
 	calc_version: Arc<AtomicU64>,
 	calc_task: Task<()>,
-	picker: Task<()>,
+	/// The chat it writes to; none for a box that is no chat's.
+	chat: Option<SharedString>,
 	attach_seq: u64,
-	attach_tasks: HashMap<u64, Task<()>>,
+	/// The files still being read, in the order they came, each read with its paths.
+	attach_tasks: BTreeMap<u64, (Vec<PathBuf>, Task<()>)>,
 	loading: bool,
 	_typing: Subscription,
 	_input_obs: Subscription,
@@ -106,9 +112,9 @@ impl WritingBox {
 			calc_preview: None,
 			calc_version: Arc::new(AtomicU64::new(0)),
 			calc_task: Task::ready(()),
-			picker: Task::ready(()),
+			chat: None,
 			attach_seq: 0,
-			attach_tasks: HashMap::new(),
+			attach_tasks: BTreeMap::new(),
 			loading: false,
 			_typing,
 			_input_obs,
@@ -190,6 +196,17 @@ impl WritingBox {
 			cx.notify();
 		}
 		taken
+	}
+
+	/// Says which chat the box writes to from now on.
+	pub(crate) fn set_chat(&mut self, chat: SharedString) {
+		self.chat = Some(chat);
+	}
+
+	/// Stops the reads still running and gives back their files' paths, for a page that leaves this
+	/// box and reads them again when the learner comes back.
+	pub(crate) fn take_unread(&mut self) -> Vec<PathBuf> {
+		std::mem::take(&mut self.attach_tasks).into_values().flat_map(|(paths, _)| paths).collect()
 	}
 
 	/// Restores waiting attachments if a send fails.
@@ -335,9 +352,10 @@ impl WritingBox {
 		self.attach_seq = self.attach_seq.wrapping_add(1);
 		let id = self.attach_seq;
 		let paths = paths.to_vec();
+		let reading = paths.clone();
 		let existing = self.tray.files().len();
 		let task = cx.spawn(async move |this, cx| {
-			let (loaded, refusal) = cx.background_executor().spawn(async move { read_attachment_paths(&paths, existing) }).await;
+			let (loaded, refusal) = cx.background_executor().spawn(async move { read_attachment_paths(&reading, existing) }).await;
 			let _ = this.update(cx, |box_, cx| {
 				box_.attach_tasks.remove(&id);
 				box_.tray.apply_loaded(loaded, refusal);
@@ -345,22 +363,29 @@ impl WritingBox {
 				cx.notify();
 			});
 		});
-		self.attach_tasks.insert(id, task);
+		self.attach_tasks.insert(id, (paths, task));
 		cx.emit(BoxEvent::Changed);
 		cx.notify();
 	}
 
-	/// Opens the picker for pictures and PDFs to add.
+	/// Opens the picker for pictures and PDFs to add. The Mac's leaves the window free, so what is
+	/// picked is kept for the chat the picker was opened in.
 	pub(crate) fn open_picker(&mut self, cx: &mut Context<Self>) {
-		let this = cx.weak_entity();
-		let on_pick = Rc::new(move |paths: Vec<PathBuf>, cx: &mut App| {
-			let _ = this.update(cx, |box_, cx| box_.attach_paths(&paths, cx));
-		});
-		self.picker = pick_paths(
+		let (this, failed, asked_in) = (cx.weak_entity(), cx.weak_entity(), self.chat.clone());
+		pick_paths(
 			PickOptions { files: true, directories: false, multiple: true, prompt: Some(SharedString::from("Add pictures or PDFs")) },
-			on_pick,
+			Rc::new(move |paths, cx| {
+				let _ = this.update(cx, |box_, cx| match &asked_in {
+					Some(chat) if box_.chat.as_ref() != Some(chat) => cx.emit(BoxEvent::PickedFor { chat: chat.clone(), paths }),
+					_ => box_.attach_paths(&paths, cx),
+				});
+			}),
+			move |why, cx| {
+				let _ = failed.update(cx, |_, cx| cx.emit(BoxEvent::PickerFailed(why)));
+			},
 			cx,
-		);
+		)
+		.detach();
 	}
 
 	fn remove_attachment(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -485,6 +510,7 @@ mod tests {
 
 	use super::*;
 	use crate::headless;
+	use crate::kit::files_in::tests::answer_picker;
 
 	fn temp_file(name: &str, bytes: &[u8]) -> PathBuf {
 		let dir = std::env::temp_dir().join(format!("gs-wb-{}", ids::uuid()));
@@ -613,6 +639,28 @@ mod tests {
 		assert_eq!(names, ["graph.png"]);
 		if let Some(parent) = file.parent() {
 			let _ = std::fs::remove_dir_all(parent);
+		}
+	}
+
+	/// The picker leaves the window free, so the `+` key can open another before the first answers.
+	#[test]
+	fn each_of_two_open_pickers_attaches_its_file() {
+		let mut cx = headless::context();
+		let (_window, writing) = open(&mut cx);
+		let files = [temp_file("notes.pdf", b"%PDF-1.4\n"), temp_file("graph.png", b"\x89PNG\r\n\x1a\n")];
+		cx.update(|cx| {
+			for _ in &files {
+				writing.update(cx, WritingBox::open_picker);
+			}
+		});
+		for file in &files {
+			cx.update(|cx| answer_picker("Add pictures or PDFs", Ok(Some(vec![file.clone()])), cx));
+			cx.run_until_parked();
+		}
+		let names: Vec<String> = cx.update(|cx| writing.read(cx).tray.files().iter().map(|f| f.attachment.name.clone()).collect());
+		assert_eq!(names, ["notes.pdf", "graph.png"]);
+		for dir in files.iter().filter_map(|file| file.parent()) {
+			let _ = std::fs::remove_dir_all(dir);
 		}
 	}
 }

@@ -106,6 +106,18 @@ fn files_that_are_not_a_settings_record_are_set_aside_and_read_as_none() {
 }
 
 #[test]
+fn a_file_that_cannot_be_read_is_an_error_and_not_a_first_start() {
+	let lab = Lab::new("settings-unreadable");
+	lab.put("settings.json", &tabbed(r#"{"version":4,"general":{"teacherName":"Zed"}}"#));
+	let settings = store(&lab);
+	let put_back = lab.unreadable("settings.json");
+	assert!(settings.read_settings().is_err());
+	assert!(settings.effective_settings().is_err());
+	put_back();
+	assert_eq!(settings.read_settings().unwrap().unwrap()["general"]["teacherName"].as_str(), Some("Zed"));
+}
+
+#[test]
 fn a_missing_file_reads_as_none_and_creates_nothing() {
 	let lab = Lab::new("settings-missing");
 	assert!(store(&lab).read_settings().unwrap().is_none());

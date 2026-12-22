@@ -1,9 +1,12 @@
 //! Platform-specific update installation run on quit after services stop:
 //! - macOS: unpacks `.app.tar.gz` into a sibling staging dir, replaces the enclosing `.app` bundle
-//!   with backup/rollback (falling back to an admin prompt if not writable), and optionally relaunches.
+//!   with backup/rollback (falling back to an admin prompt if not writable).
 //! - Windows: writes the verified `-setup.exe` to temp and launches NSIS in passive mode.
 //! - Linux: atomically replaces `$APPIMAGE` when running as an AppImage, or installs the `.deb`
 //!   through `pkexec apt-get` when installed from one.
+//!
+//! When the learner asked for a restart, the app then starts again, whether or not the install
+//! worked.
 
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
 use std::ffi::OsString;
@@ -232,29 +235,72 @@ pub(crate) fn applescript_quote(text: &str) -> String {
 	format!("\"{escaped}\"")
 }
 
-/// Installs verified update `bytes` for the running platform.
-pub(crate) fn install_verified(version: &str, bytes: &[u8], restart: bool) -> Result<(), String> {
+/// Installs verified update `bytes` for the running platform, then starts the app again when
+/// `restart` is set. `exe` is the running program as it was found at the start, since on Linux a
+/// replaced program no longer has a path.
+pub(crate) fn install_verified(version: &str, bytes: &[u8], restart: bool, exe: Option<&Path>) -> Result<(), String> {
 	#[cfg(target_os = "macos")]
-	{
-		install_macos(version, bytes, restart)
-	}
+	let installed = install_macos(version, bytes);
 	#[cfg(target_os = "windows")]
-	{
-		install_windows(version, bytes, restart)
-	}
+	let installed = install_windows(version, bytes, restart);
 	#[cfg(target_os = "linux")]
-	{
-		install_linux(version, bytes, restart)
-	}
+	let installed = install_linux(version, bytes);
 	#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-	{
-		let _ = (version, bytes, restart);
+	let installed = {
+		let _ = (version, bytes);
 		Err("updates are not supported on this platform".to_owned())
+	};
+	start_after_install(installed, restart, cfg!(windows), || {
+		let exe = exe.ok_or("the running program is unknown")?;
+		start_app(&app_to_start(exe, gs_base::config::env_path("APPIMAGE")))
+	})
+}
+
+/// Runs `start` when the learner asked for a restart, and returns `installed`. After an install
+/// that failed or was cancelled the old app is still in place, so it starts again too.
+/// `installer_starts_app` is for Windows, where a running installer starts the app itself and
+/// could not replace one that already runs.
+fn start_after_install(
+	installed: Result<(), String>,
+	restart: bool,
+	installer_starts_app: bool,
+	start: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+	if restart
+		&& (installed.is_err() || !installer_starts_app)
+		&& let Err(err) = start()
+	{
+		eprintln!("updater error: couldn't start the app again: {err}");
 	}
+	installed
+}
+
+/// What to open to start the app that runs from `exe`: its AppImage, since the program itself sits
+/// in a mount that goes away, or its Mac bundle, or else the program.
+fn app_to_start(exe: &Path, appimage: Option<PathBuf>) -> PathBuf {
+	appimage.or_else(|| mac_bundle_from_exe(exe)).unwrap_or_else(|| exe.to_path_buf())
+}
+
+fn start_app(app: &Path) -> Result<(), String> {
+	use std::process::Command;
+
+	// On a Mac `open` starts even when the app is missing, and its own error is seen by nobody.
+	if !app.exists() {
+		return Err(format!("{} is missing", app.display()));
+	}
+	let mut command = if cfg!(target_os = "macos") {
+		let mut open = Command::new("open");
+		open.arg("-n").arg(app);
+		open
+	} else {
+		Command::new(app)
+	};
+	command.spawn().map_err(|err| format!("{}: {err}", app.display()))?;
+	Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn install_macos(version: &str, bytes: &[u8], restart: bool) -> Result<(), String> {
+fn install_macos(version: &str, bytes: &[u8]) -> Result<(), String> {
 	use std::os::unix::fs::PermissionsExt;
 	use std::process::Command;
 
@@ -303,11 +349,6 @@ fn install_macos(version: &str, bytes: &[u8], restart: bool) -> Result<(), Strin
 
 	if let Err(err) = Command::new("touch").arg(&bundle).status() {
 		eprintln!("[updater] couldn't touch updated bundle: {err}");
-	}
-	if restart
-		&& let Err(err) = Command::new("open").arg("-n").arg(&bundle).spawn()
-	{
-		eprintln!("updater error: couldn't relaunch updated bundle: {err}");
 	}
 	Ok(())
 }
@@ -368,18 +409,15 @@ fn install_windows(version: &str, bytes: &[u8], restart: bool) -> Result<(), Str
 }
 
 #[cfg(target_os = "linux")]
-fn install_linux(version: &str, bytes: &[u8], restart: bool) -> Result<(), String> {
+fn install_linux(version: &str, bytes: &[u8]) -> Result<(), String> {
 	use std::os::unix::fs::PermissionsExt;
-	use std::process::Command;
 
-	let Some(appimage_os) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) else {
+	let Some(appimage) = gs_base::config::env_path("APPIMAGE") else {
 		if super::verify::installed_from_deb() {
-			return install_deb(version, bytes, restart);
+			return install_deb(version, bytes);
 		}
-		eprintln!("updater: skipping install for {version} (not running from an AppImage or the .deb)");
-		return Ok(());
+		return Err("the app runs neither from an AppImage nor from the .deb".to_owned());
 	};
-	let appimage = PathBuf::from(appimage_os);
 	let parent = appimage.parent().ok_or("APPIMAGE has no parent folder")?;
 	let stamp = format!("{version}-{}", gs_base::ids::uuid());
 	let staged_file = parent.join(format!(".godspeed-update-{stamp}.AppImage"));
@@ -399,19 +437,13 @@ fn install_linux(version: &str, bytes: &[u8], restart: bool) -> Result<(), Strin
 		gs_base::fsx::write_atomic(&staged_file, bytes, None).map_err(|err| format!("couldn't write staged AppImage: {err}"))?;
 	}
 	std::fs::set_permissions(&staged_file, perms).map_err(|err| format!("couldn't set AppImage permissions: {err}"))?;
-	std::fs::rename(&staged_file, &appimage).map_err(|err| format!("couldn't replace AppImage: {err}"))?;
-	if restart
-		&& let Err(err) = Command::new(&appimage).spawn()
-	{
-		eprintln!("updater error: couldn't relaunch updated AppImage: {err}");
-	}
-	Ok(())
+	std::fs::rename(&staged_file, &appimage).map_err(|err| format!("couldn't replace AppImage: {err}"))
 }
 
 /// Installs the downloaded `.deb` as root: pkexec asks for the password in the desktop's own
 /// prompt, and apt installs any library a newer version added, which `dpkg -i` would leave missing.
 #[cfg(target_os = "linux")]
-fn install_deb(version: &str, bytes: &[u8], restart: bool) -> Result<(), String> {
+fn install_deb(version: &str, bytes: &[u8]) -> Result<(), String> {
 	use std::process::Command;
 
 	if !is_deb(bytes) {
@@ -422,16 +454,10 @@ fn install_deb(version: &str, bytes: &[u8], restart: bool) -> Result<(), String>
 	let status = Command::new("pkexec").args(["apt-get", "install", "-y"]).arg(&file).status();
 	gs_base::fsx::remove_leftover(&file);
 	match status {
-		Ok(status) if status.success() => {}
-		Ok(status) => return Err(format!("the .deb update did not install (pkexec apt-get {status})")),
-		Err(err) => return Err(format!("couldn't run pkexec to install the .deb update: {err}")),
+		Ok(status) if status.success() => Ok(()),
+		Ok(status) => Err(format!("the .deb update did not install (pkexec apt-get {status})")),
+		Err(err) => Err(format!("couldn't run pkexec to install the .deb update: {err}")),
 	}
-	if restart
-		&& let Err(err) = Command::new(super::verify::DEB_BINARY).spawn()
-	{
-		eprintln!("updater error: couldn't relaunch the updated app: {err}");
-	}
-	Ok(())
 }
 
 /// A `.deb` is an `ar` archive whose first member is `debian-binary`.
@@ -616,6 +642,42 @@ mod tests {
 		assert!(is_deb(b"!<arch>\ndebian-binary   1700000000  0     0     100644  4         `\n2.0\n"));
 		assert!(!is_deb(b"\x7fELF"));
 		assert!(!is_deb(b"!<arch>\nother"));
+	}
+
+	#[test]
+	fn a_restart_starts_the_app_again_after_a_failed_install_too() {
+		// Installed or not, restart asked for, the installer starts the app itself: whether godspeed starts it.
+		for (worked, restart, installer_starts_app, starts) in [
+			(true, true, false, true),
+			(false, true, false, true),
+			(true, false, false, false),
+			(false, false, false, false),
+			(true, true, true, false),
+			(false, true, true, true),
+		] {
+			let installed = if worked { Ok(()) } else { Err("cancelled".to_owned()) };
+			let mut started = 0;
+			let result = start_after_install(installed.clone(), restart, installer_starts_app, || {
+				started += 1;
+				Err("the start failed".to_owned())
+			});
+			assert_eq!(started, usize::from(starts), "worked {worked}, restart {restart}, by the installer {installer_starts_app}");
+			assert_eq!(result, installed, "a start that failed is no install that failed");
+		}
+	}
+
+	#[test]
+	fn the_app_to_start_is_the_appimage_the_bundle_or_the_program() {
+		let mounted = Path::new("/tmp/.mount_godspeed/usr/bin/godspeed");
+		assert_eq!(app_to_start(mounted, Some(PathBuf::from("/home/sam/godspeed.AppImage"))), PathBuf::from("/home/sam/godspeed.AppImage"));
+		assert_eq!(app_to_start(Path::new("/Applications/godspeed.app/Contents/MacOS/godspeed"), None), PathBuf::from("/Applications/godspeed.app"));
+		assert_eq!(app_to_start(Path::new("/usr/bin/godspeed"), None), PathBuf::from("/usr/bin/godspeed"));
+	}
+
+	#[test]
+	fn a_missing_app_is_an_error_to_start() {
+		let gone = std::env::temp_dir().join(format!("gs-updater-gone-{}", gs_base::ids::uuid()));
+		assert!(start_app(&gone).is_err());
 	}
 
 	#[test]

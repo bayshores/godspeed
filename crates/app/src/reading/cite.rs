@@ -46,6 +46,15 @@ impl Source {
 		}
 	}
 
+	/// The first page or slide the mark names; none for a web page, or for a place in a file that is
+	/// not one of its pages, such as a range of lines.
+	pub(crate) fn page(&self) -> Option<usize> {
+		let Self::File { range, .. } = self else { return None };
+		let (pages, _) = named_pages(range)?;
+		let first: String = pages.chars().take_while(char::is_ascii_digit).collect();
+		first.parse::<usize>().ok().filter(|&page| page > 0)
+	}
+
 	/// Two marks of one place in one file are one source, whatever name each gives the file.
 	fn same(&self, other: &Self) -> bool {
 		match (self, other) {
@@ -62,6 +71,22 @@ pub(crate) fn names_slides(name: &str) -> bool {
 	lower.contains("slide") || lower.contains("deck") || [".pptx", ".ppt", ".key"].iter().any(|ext| lower.ends_with(ext))
 }
 
+/// How a range names pages or slides, and whether the word is for several.
+const PAGE_WORDS: [(&str, bool); 6] = [("pp.", true), ("p.", false), ("pages", true), ("page", false), ("slides", true), ("slide", false)];
+
+/// The page or slide numbers a range names ("4-6" of "pp. 4-6"), and whether its word is for
+/// several. None for a range that names something else, such as lines, a section or a time.
+fn named_pages(range: &str) -> Option<(&str, bool)> {
+	let range = range.trim();
+	PAGE_WORDS
+		.iter()
+		.find_map(|(word, several)| {
+			let (head, rest) = range.split_at_checked(word.len())?;
+			head.eq_ignore_ascii_case(word).then(|| (rest.trim(), *several))
+		})
+		.filter(|(numbers, _)| numbers.starts_with(|first: char| first.is_ascii_digit()))
+}
+
 /// Formats a compact inline chip label for file sources (`Slide 12`, `Slides 12-14`, or
 /// `<short name>, p. 12`), returning `None` for web citations which stay superscript numbers.
 pub(crate) fn chip_label(source: &Source) -> Option<String> {
@@ -69,20 +94,12 @@ pub(crate) fn chip_label(source: &Source) -> Option<String> {
 		return None;
 	};
 	let clean_range = range.trim();
-	if names_slides(name) && !clean_range.is_empty() {
-		let lowered_range = clean_range.to_ascii_lowercase();
-		let stripped = lowered_range
-			.strip_prefix("pp.")
-			.or_else(|| lowered_range.strip_prefix("p."))
-			.or_else(|| lowered_range.strip_prefix("slides"))
-			.or_else(|| lowered_range.strip_prefix("slide"))
-			.map(str::trim)
-			.unwrap_or(clean_range);
-		let normalized = stripped.replace('\u{2013}', "-");
-		let plural = lowered_range.starts_with("pp.") || lowered_range.starts_with("slides") || normalized.contains('-') || normalized.contains(',');
-		if !normalized.is_empty() {
-			return Some(if plural { format!("Slides {normalized}") } else { format!("Slide {normalized}") });
-		}
+	if names_slides(name)
+		&& let Some((numbers, several)) = named_pages(clean_range)
+	{
+		let numbers = numbers.replace('\u{2013}', "-");
+		let plural = several || numbers.contains('-') || numbers.contains(',');
+		return Some(if plural { format!("Slides {numbers}") } else { format!("Slide {numbers}") });
 	}
 	let short = short_file_name(name);
 	if clean_range.is_empty() {
@@ -386,6 +403,22 @@ mod tests {
 
 		let web = Source::Web { url: "https://example.com".into() };
 		assert_eq!(chip_label(&web), None);
+	}
+
+	#[test]
+	fn only_a_range_of_pages_or_slides_is_called_slides_and_names_a_page() {
+		let read = |range: &str, name: &str| {
+			let source = Source::File { file_id: "f1".into(), range: range.into(), name: name.into() };
+			(chip_label(&source).unwrap(), source.page())
+		};
+		assert_eq!(read("lines 1\u{2013}22", "Week 3 slides.md"), ("Week 3 slides, lines 1\u{2013}22".to_owned(), None));
+		assert_eq!(read("12:30\u{2013}13:40", "Lecture slides.srt"), ("Lecture slides.srt, 12:30\u{2013}13:40".to_owned(), None));
+		assert_eq!(read("section 2", "Slide design.epub"), ("Slide design.epub, section 2".to_owned(), None));
+		assert_eq!(read("pages 3-5", "Week 3 slides.pdf"), ("Slides 3-5".to_owned(), Some(3)));
+		assert_eq!(read("slide 7", "Lecture deck.pptx"), ("Slide 7".to_owned(), Some(7)));
+		assert_eq!(read("pp. 4-6", "Notes.pdf"), ("Notes, pp. 4-6".to_owned(), Some(4)));
+		assert_eq!(read("p. 0", "Notes.pdf").1, None);
+		assert_eq!(Source::Web { url: "https://example.com/p. 4".into() }.page(), None);
 	}
 
 	#[test]

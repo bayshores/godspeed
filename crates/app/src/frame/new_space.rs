@@ -59,16 +59,16 @@ impl Frame {
 	}
 
 	/// Removes each new space the learner left as it was made. The one shown stays, and so do the
-	/// one about to open and each with files still on their way into it. Nothing is removed while a
-	/// new space is being made, or on the "+" page, which makes one: until the window opens it, it
-	/// looks like one left. The move into it removes the others.
+	/// one about to open and each with an open picker or with files still on their way into it.
+	/// Nothing is removed while a new space is being made, or on the "+" page, which makes one: until
+	/// the window opens it, it looks like one left. The move into it removes the others.
 	pub(super) fn drop_untouched_spaces(&self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let shown = self.place.shown();
 		if self.adding_space || *shown == Place::NewSpace {
 			return;
 		}
-		let keep: Vec<String> = self.travel_space_for(shown, cx).iter().chain(&self.pending_space).chain(&self.one_window.filling).map(SharedString::to_string).collect();
+		let keep: Vec<String> = self.travel_space_for(shown, cx).iter().chain(&self.pending_space).chain(&self.filling).map(SharedString::to_string).collect();
 		bridge::read(
 			cx,
 			"drop untouched spaces",

@@ -78,6 +78,11 @@ pub(crate) fn group_facts(
 	sort: FactSort,
 ) -> Vec<FactGroup> {
 	let names: HashMap<&str, &str> = facts.iter().map(|f| (f.id.as_ref(), f.name.as_ref())).collect();
+	// The chains by the fact they conclude, so a row reads only its own and never all of them.
+	let mut concluding: HashMap<&str, Vec<&GraphChainRecord>> = HashMap::new();
+	for chain in chains {
+		concluding.entry(chain.conclusion.as_ref()).or_default().push(chain);
+	}
 	let q = query.trim().to_lowercase();
 	let mut map: HashMap<String, FactGroup> = HashMap::new();
 	for fact in facts.iter().filter(|f| q.is_empty() || fact_matches(&q, f)) {
@@ -93,7 +98,8 @@ pub(crate) fn group_facts(
 		if *fact.created_at > *group.newest_created_at {
 			group.newest_created_at = fact.created_at.to_string();
 		}
-		group.facts.push(FactRow { id: fact.id.to_string(), name: fact.name.to_string(), chain: chain_line(&fact.id, chains, &names), created_at: fact.created_at.to_string() });
+		let chain = concluding.get(fact.id.as_ref()).and_then(|own| chain_line(&fact.id, own, &names));
+		group.facts.push(FactRow { id: fact.id.to_string(), name: fact.name.to_string(), chain, created_at: fact.created_at.to_string() });
 	}
 	let mut groups: Vec<FactGroup> = map.into_values().collect();
 	groups.sort_by(|a, b| {
@@ -142,10 +148,18 @@ pub(crate) struct AskedFact {
 /// build on it, since their link to it goes too.
 pub(crate) fn delete_lines(nodes: &[AskedFact], chains: &[GraphChainRecord]) -> Vec<String> {
 	let going: HashMap<&str, &str> = nodes.iter().map(|fact| (fact.id.as_str(), fact.name.as_str())).collect();
+	// The going facts by what they build on, so a fact reads only its own and never every chain.
+	let mut builders: HashMap<&str, Vec<&str>> = HashMap::new();
+	for chain in chains {
+		let Some(name) = going.get(chain.conclusion.as_ref()).copied() else { continue };
+		for premise in &chain.premises {
+			builders.entry(premise.as_ref()).or_default().push(name);
+		}
+	}
 	nodes
 		.iter()
 		.map(|AskedFact { id, name, .. }| {
-			let mut on_it: Vec<&str> = chains.iter().filter(|c| c.premises.iter().any(|p| p.as_ref() == id)).filter_map(|c| going.get(c.conclusion.as_ref()).copied()).collect();
+			let mut on_it = builders.get(id.as_str()).cloned().unwrap_or_default();
 			on_it.sort_by_key(|n| n.to_lowercase());
 			on_it.dedup();
 			match on_it.as_slice() {
@@ -157,11 +171,12 @@ pub(crate) fn delete_lines(nodes: &[AskedFact], chains: &[GraphChainRecord]) -> 
 		.collect()
 }
 
-fn chain_line(fact_id: &str, chains: &[GraphChainRecord], names: &HashMap<&str, &str>) -> Option<String> {
+/// The chains in `own`, which all conclude the fact `fact_id`, as one line.
+fn chain_line(fact_id: &str, own: &[&GraphChainRecord], names: &HashMap<&str, &str>) -> Option<String> {
 	let name_of = |id: &str| names.get(id).copied().unwrap_or(id).to_owned();
-	let mut lines: Vec<String> = chains
+	let mut lines: Vec<String> = own
 		.iter()
-		.filter(|c| c.conclusion.as_ref() == fact_id && !c.premises.is_empty() && c.premises.iter().all(|p| names.contains_key(p.as_ref())))
+		.filter(|c| !c.premises.is_empty() && c.premises.iter().all(|p| names.contains_key(p.as_ref())))
 		.map(|c| {
 			let mut premises: Vec<String> = c.premises.iter().map(|p| name_of(p)).collect();
 			premises.sort_by_key(|p| p.to_lowercase());
@@ -261,6 +276,18 @@ mod tests {
 	}
 
 	#[test]
+	fn a_fact_lists_every_chain_it_concludes_whose_facts_all_have_names() {
+		let (facts, chains, sessions, files) = fixture();
+		// Two chains in either order, one of them twice; then a chain from an unknown fact, and one from none.
+		let more = [chains, vec![chain(&["lone"], "bayes"), chain(&["cond", "prod"], "bayes"), chain(&["gone"], "bayes"), chain(&[], "lone")]].concat();
+		let groups = group_facts(&facts, &more, (&sessions, &files), "", FactSort::Name);
+		let line = |id: &str| groups.iter().flat_map(|g| &g.facts).find(|f| f.id == id).and_then(|f| f.chain.clone());
+		assert_eq!(line("bayes").as_deref(), Some("Conditional probability ∧ Product rule ⟹ Bayes' rule; Lone ⟹ Bayes' rule"));
+		assert_eq!(line("post").as_deref(), Some("Bayes' rule ⟹ Posterior odds"));
+		assert_eq!(line("lone"), None);
+	}
+
+	#[test]
 	fn groups_with_the_same_name_keep_their_order() {
 		let facts = [("a", "src_2"), ("b", "src_1"), ("c", "gone_2"), ("d", "gone_1")].map(|(id, born)| prop(id, id, "s", Some(born), "2026-11-18T00:00:00Z"));
 		let files = HashMap::from([("src_1".to_owned(), "week1/notes.md".to_owned()), ("src_2".to_owned(), "week2/notes.md".to_owned())]);
@@ -291,6 +318,8 @@ mod tests {
 		assert_eq!(delete_lines(&nodes(&[("cond", "Conditional probability")]), &chains), ["Conditional probability"], "a fact staying is not named");
 		let more = [chains.clone(), vec![chain(&["bayes"], "lone")]].concat();
 		assert_eq!(delete_lines(&nodes(&[("bayes", "Bayes' rule"), ("post", "Posterior odds"), ("lone", "Lone")]), &more)[0], "Bayes' rule, which Lone and Posterior odds build on");
+		let twice = [chain(&["cond", "cond"], "bayes"), chain(&["cond", "prod"], "bayes")];
+		assert_eq!(delete_lines(&nodes(&[("cond", "Conditional probability"), ("bayes", "Bayes' rule")]), &twice)[0], "Conditional probability, which Bayes' rule builds on", "two chains to one fact name it once");
 	}
 
 	#[test]

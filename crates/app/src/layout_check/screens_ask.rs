@@ -127,10 +127,11 @@ pub(super) fn unhealthy_setup() -> AgentHealthSummary {
 		title: Some("Sign in to Claude Code to ask.".into()),
 		detail: Some("Your session expired. Sign in again to continue asking Quigley.".into()),
 		fix: Some(SetupFix::SignIn),
+		first: None,
 		login_url: None,
 		login_takes_code: false,
 		login_failed: None,
-		updating: false,
+		updating: None,
 		update_line: None,
 		update_failed: None,
 	}
@@ -448,17 +449,38 @@ fn ask_setup_foot_three_way_switcher_fits_narrow_and_zoomed() {
 		health.title = Some("Sign in to Antigravity to start.".into());
 		// The widest key the card can hold.
 		health.fix = Some(SetupFix::Open { label: "Reinstall godspeed", link: "https://learnatgodspeed.com".into() });
-		let (mut cx, window, frame) = open_space_with_fixture(width, AskFixture { models: sample_models(), health });
-		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(scale, cx)));
-		settle(&mut cx, window);
-		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-		let part = rules::within(found, "reg:study:setup-foot");
-		assert!(!part.is_empty(), "setup-foot missing at {width} zoom {scale}");
-		let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
-		assert!(breaches.is_empty(), "ask setup-foot at {width}x{HEIGHT} zoom {scale}:\n{}", breaches.join("\n"));
+		let (mut cx, window) = open_setup_foot(width, scale, health);
 		if pictures {
 			headless::save_picture(&mut cx, window, &format!("agy-ask-setup-{width}-z{scale}"));
 		}
+	}
+}
+
+/// A space's page with the setup card for `health`, which must fit at this width and text size.
+fn open_setup_foot(width: f32, scale: f32, health: AgentHealthSummary) -> (HeadlessAppContext, AnyWindowHandle) {
+	let (mut cx, window, frame) = open_space_with_fixture(width, AskFixture { models: sample_models(), health });
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(scale, cx)));
+	settle(&mut cx, window);
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let part = rules::within(found, "reg:study:setup-foot");
+	assert!(!part.is_empty(), "setup-foot missing at {width} zoom {scale}");
+	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
+	assert!(breaches.is_empty(), "ask setup-foot at {width}x{HEIGHT} zoom {scale}:\n{}", breaches.join("\n"));
+	(cx, window)
+}
+
+#[test]
+fn ask_setup_foot_offers_node_beside_install_when_the_install_needs_it() {
+	let mut health = unhealthy_setup();
+	health.agent = "codex".into();
+	health.title = Some("Codex isn't installed yet.".into());
+	health.fix = Some(SetupFix::RunInstall);
+	health.first = Some(SetupFix::Open { label: "Get Node.js", link: "https://example.com/node".into() });
+	health.update_failed = Some("Installing Codex needs Node.js. Install Node.js, then try again.".into());
+	let (mut cx, window) = open_setup_foot(640., 1.5, health);
+	for thing in ["setup-first", "setup-fix"] {
+		let shown = cx.update_window(window, |_, window, _| window.try_find(ctl("study", thing)).is_some()).unwrap();
+		assert!(shown, "{thing} is not on the card");
 	}
 }
 

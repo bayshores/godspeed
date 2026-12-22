@@ -39,7 +39,8 @@ pub(super) struct CornerState {
 	/// Overdue deadline ids ticked in a multi-item overdue notice.
 	pub(super) overdue_ticked: HashSet<SharedString>,
 	pub(super) overdue_busy: bool,
-	pub(super) overdue_error: Option<SharedString>,
+	/// Last "Not yet" save failure, with the deadlines it was for, so another one never shows it.
+	pub(super) overdue_error: Option<(Vec<SharedString>, SharedString)>,
 	/// Active background space upkeep check cards (`EventKind::SpaceChecked`), keyed by space id.
 	pub(super) space_checks: Vec<(SpaceCheckCard, SpaceCheckMode)>,
 	/// The space checks the services propose; the first one is offered.
@@ -230,8 +231,8 @@ impl Frame {
 	}
 
 	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn set_overdue_error_fixture(&mut self, why: &str, cx: &mut Context<Self>) {
-		self.corner.overdue_error = Some(why.to_owned().into());
+	pub(crate) fn set_overdue_error_fixture(&mut self, id: &str, why: &str, cx: &mut Context<Self>) {
+		self.corner.overdue_error = Some((vec![id.to_owned().into()], why.to_owned().into()));
 		self.corner.version += 1;
 		cx.notify();
 	}
@@ -282,6 +283,7 @@ impl Frame {
 				(any_saved, Ok(()))
 			},
 			move |frame, result, cx| {
+				let not_saved = || Some((targets.iter().map(|(_, id)| id.clone()).collect(), "Couldn't save that. Try again.".into()));
 				frame.corner.overdue_busy = false;
 				match result {
 					Ok((any_saved, Ok(()))) => {
@@ -297,11 +299,11 @@ impl Frame {
 						if any_saved {
 							frame.feed.update(cx, |feed, cx| feed.reload_deadlines(cx));
 						}
-						frame.corner.overdue_error = Some("Couldn't save that. Try again.".into());
+						frame.corner.overdue_error = not_saved();
 					}
 					Err(why) => {
 						eprintln!("[overdue] couldn't save Not yet: {why}");
-						frame.corner.overdue_error = Some("Couldn't save that. Try again.".into());
+						frame.corner.overdue_error = not_saved();
 					}
 				}
 				frame.corner.version += 1;

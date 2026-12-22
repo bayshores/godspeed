@@ -443,7 +443,7 @@ fn a_space_set_aside_is_an_unfinished_delete_until_its_folder_goes() {
 
 	assert_eq!(store.set_space_aside(&id), Ok(true));
 	assert!(store.get_space(&id).is_none() && store.list_spaces().is_empty());
-	assert_eq!(store.unfinished_deletes(), [id.clone()]);
+	assert_eq!(store.unfinished_deletes(), std::slice::from_ref(&id));
 	store.remove_set_aside(&id);
 	assert!(store.unfinished_deletes().is_empty());
 	assert_eq!(names(&root), ["deleted-notes"]);

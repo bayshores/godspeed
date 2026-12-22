@@ -27,6 +27,10 @@ use self::brown_noise::{FADE_SECS, GainRamp, NoiseSource, NoiseState, SAMPLE_RAT
 /// dropped so the system can sleep.
 const IDLE_RELEASE: Duration = Duration::from_millis(50);
 
+/// How often Noise that is on asks for an output while none opens. Each try lists the devices, so
+/// it stays at seconds.
+const NOISE_RETRY: Duration = Duration::from_secs(3);
+
 /// Every bundled sound cue embedded from `crates/app/assets/sounds/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sound {
@@ -271,6 +275,8 @@ struct OutputState {
 	sink: Option<MixerDeviceSink>,
 	effects: Vec<Player>,
 	noise: Option<(Player, Arc<Mutex<GainRamp>>)>,
+	/// Whether the learner has Noise on, which stays true while no output opens to play it.
+	noise_wanted: bool,
 	noise_loop: Option<StereoLoop>,
 	open_failed: bool,
 	idle_since: Option<Instant>,
@@ -278,7 +284,7 @@ struct OutputState {
 
 impl OutputState {
 	fn new(open: OpenOutput) -> OutputState {
-		OutputState { open, lost: Arc::default(), sink: None, effects: Vec::new(), noise: None, noise_loop: None, open_failed: false, idle_since: None }
+		OutputState { open, lost: Arc::default(), sink: None, effects: Vec::new(), noise: None, noise_wanted: false, noise_loop: None, open_failed: false, idle_since: None }
 	}
 
 	fn ensure_sink(&mut self) -> Option<&MixerDeviceSink> {
@@ -301,21 +307,17 @@ impl OutputState {
 		self.sink.as_ref()
 	}
 
-	/// Lets go of an output that stopped for good, whose players would otherwise wait on it
-	/// forever, and starts Noise again on a new one when it was on.
-	fn replace_lost_output(&mut self) {
+	/// Lets go of an output that stopped for good, since its players would wait on it forever.
+	fn drop_lost_output(&mut self) {
 		if !self.lost.load(Ordering::Acquire) {
 			return;
 		}
-		let noise_on = self.noise.take().is_some_and(|(_, ramp)| ramp.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_on());
+		self.noise = None;
 		self.effects.clear();
 		self.sink = None;
 		self.idle_since = None;
 		// Only now, so a last error of the stream dropped above does not count against the next one.
 		self.lost.store(false, Ordering::Release);
-		if noise_on {
-			self.fade_noise(true, FADE_SECS);
-		}
 	}
 
 	fn play_effect(&mut self, sound: Sound) {
@@ -334,6 +336,7 @@ impl OutputState {
 	}
 
 	fn fade_noise(&mut self, on: bool, seconds: f32) {
+		self.noise_wanted = on;
 		if on {
 			if let Some((player, ramp)) = &self.noise
 				&& !player.empty()
@@ -371,20 +374,45 @@ impl OutputState {
 			self.idle_since = None;
 		}
 	}
+
+	/// How long to wait for the next command before the next `step`, or `None` for no limit.
+	fn wait(&self) -> Option<Duration> {
+		if self.sink.is_some() {
+			Some(IDLE_RELEASE)
+		} else {
+			self.noise_wanted.then_some(NOISE_RETRY)
+		}
+	}
+
+	/// Carries out `command`, or does the upkeep that is due when the wait ran out without one.
+	fn step(&mut self, command: Option<Command>) {
+		self.drop_lost_output();
+		let waited = command.is_none();
+		match command {
+			Some(Command::Play(sound)) => self.play_effect(sound),
+			Some(Command::NoiseFade { on, seconds }) => self.fade_noise(on, seconds),
+			None => {}
+		}
+		// An effect may just have opened an output that came back, so Noise joins it at once.
+		if self.noise_wanted && self.noise.is_none() && (waited || self.sink.is_some()) {
+			self.fade_noise(true, FADE_SECS);
+		}
+		self.reap_idle();
+	}
 }
 
 fn worker_loop(rx: mpsc::Receiver<Command>) {
 	let mut state = OutputState::new(open_output);
 	loop {
-		let next = if state.sink.is_some() { rx.recv_timeout(IDLE_RELEASE) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
-		state.replace_lost_output();
+		let next = match state.wait() {
+			Some(limit) => rx.recv_timeout(limit),
+			None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+		};
 		match next {
-			Ok(Command::Play(sound)) => state.play_effect(sound),
-			Ok(Command::NoiseFade { on, seconds }) => state.fade_noise(on, seconds),
-			Err(RecvTimeoutError::Timeout) => {}
+			Ok(command) => state.step(Some(command)),
+			Err(RecvTimeoutError::Timeout) => state.step(None),
 			Err(RecvTimeoutError::Disconnected) => break,
 		}
-		state.reap_idle();
 	}
 }
 
@@ -417,18 +445,18 @@ mod tests {
 		player.append(NoiseSource::new(StereoLoop::generate(16), ramp.clone()));
 		let mut state = OutputState::new(|_| Err(DeviceSinkError::NoDevice));
 		state.noise = Some((player, ramp));
+		state.noise_wanted = true;
 		state
 	}
 
 	#[test]
 	fn a_lost_output_is_let_go_and_noise_asks_for_a_new_one() {
 		let mut state = noise_on_a_dead_output();
-		state.replace_lost_output();
-		state.reap_idle();
+		state.step(None);
 		assert!(state.noise.is_some() && !state.open_failed, "an output that still plays is left alone");
 
 		state.lost.store(true, Ordering::Release);
-		state.replace_lost_output();
+		state.step(None);
 		assert!(state.noise.is_none() && state.sink.is_none(), "the dead output's players are gone");
 		assert!(state.open_failed, "Noise was on, so a device was asked for");
 		assert!(!state.lost.load(Ordering::Acquire), "the next output starts unmarked");
@@ -436,8 +464,27 @@ mod tests {
 		let mut fading_out = noise_on_a_dead_output();
 		fading_out.fade_noise(false, FADE_SECS);
 		fading_out.lost.store(true, Ordering::Release);
-		fading_out.replace_lost_output();
+		fading_out.step(None);
 		assert!(fading_out.noise.is_none() && !fading_out.open_failed, "Noise that was turned off stays off");
+	}
+
+	#[test]
+	fn noise_keeps_asking_for_an_output_until_it_is_turned_off() {
+		let mut state = noise_on_a_dead_output();
+		state.lost.store(true, Ordering::Release);
+		state.step(None);
+		assert_eq!(state.wait(), Some(NOISE_RETRY), "Noise is still on, so the thread wakes to try again");
+
+		// A failed open sets this again, which shows that a device was asked for.
+		state.open_failed = false;
+		state.step(None);
+		assert!(state.open_failed, "the next try asks for a device again");
+
+		state.open_failed = false;
+		state.step(Some(Command::NoiseFade { on: false, seconds: FADE_SECS }));
+		assert_eq!(state.wait(), None, "with Noise off the thread sleeps until a command comes");
+		state.step(None);
+		assert!(!state.open_failed, "Noise that was turned off asks for nothing");
 	}
 
 	#[test]

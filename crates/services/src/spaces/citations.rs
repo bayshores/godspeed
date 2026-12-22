@@ -29,9 +29,17 @@ fn passage_text(passages: &[Json]) -> String {
 	passages.iter().map(|p| p["text"].str_or_empty().to_owned()).collect::<Vec<_>>().join("\n")
 }
 
+/// Whether `range` is one page of the PDF `file`, by the page count its search index holds. A page
+/// without text (a scan, a slide that is one picture) has no passage, yet a click can show it.
+fn is_page_of(app: &App, record: &Json, file: &Json, range: &str) -> bool {
+	let extents = app.search.file_extents(record["id"].str_or_empty());
+	let pages = extents.get(file["id"].str_or_empty()).and_then(|extent| extent.as_str()?.split(' ').next()?.parse::<u32>().ok()).unwrap_or(0);
+	is_pdf(Path::new(name_of(file))) && (1..=pages).any(|page| range == format!("p. {page}"))
+}
+
 /// The text with every space file mark checked. A passage id becomes the stored mark (file, place,
 /// file name, and its quote with single spaces when the quoted words are found once in that
-/// passage); a mark that
+/// passage); a mark of a PDF page without text stays, and a mark that
 /// points at nothing is taken out and listed once, and a quote that does not hold (or would make the
 /// stored mark too long to read) is dropped and listed once. Web marks stay as written.
 pub(crate) fn check_cites(app: &App, text: &str) -> CheckedMarks {
@@ -50,11 +58,11 @@ pub(crate) fn check_cites(app: &App, text: &str) -> CheckedMarks {
 		};
 		if let Some((record, file)) = find_file(&records, &file_id) {
 			let passages = app.search.passages_at(record["id"].str_or_empty(), &at);
-			if let Some(passage) = passages.first() {
-				let range = match &at {
-					PassageRef::Passage(_) => passage["range"].str_or_empty().to_owned(),
-					PassageRef::Place { range, .. } => range.clone(),
-				};
+			let range = match &at {
+				PassageRef::Passage(_) => passages.first().map(|passage| passage["range"].str_or_empty().to_owned()),
+				PassageRef::Place { range, .. } => (!passages.is_empty() || is_page_of(app, record, file, range)).then(|| range.clone()),
+			};
+			if let Some(range) = range {
 				let mut note_drop = |quote: &str, miss| {
 					let drop = DroppedQuote { mark: written.clone(), quote: quote.to_owned(), miss };
 					if !dropped.contains(&drop) {
@@ -199,7 +207,12 @@ mod tests {
 		assert_eq!(check(&stored), (stored, vec![]));
 		assert_eq!(check(&format!("A. [[{NOTES}:9]] B. [[{NOTES}:9]] C. [[{GONE}:1]]")), ("A.  B.  C. ".to_owned(), vec![format!("{NOTES}:9"), format!("{GONE}:1")]));
 		assert_eq!(check(&format!("Yes. [[{SLIDES}/p. 2/old name.pdf]]")), (format!("Yes. [[{SLIDES}/p. 2/slides.pdf]]"), vec![]));
-		assert_eq!(check(&format!("Yes. [[{SLIDES}/p. 3/slides.pdf]]")), ("Yes. ".to_owned(), vec![format!("{SLIDES}/p. 3")]));
+		// Page 3 of the 3 has no text, so no passage: the page itself is still there to show.
+		let no_text = format!("Yes. [[{SLIDES}/p. 3/slides.pdf]]");
+		assert_eq!(check(&no_text), (no_text.clone(), vec![]));
+		for nowhere in [format!("{SLIDES}/p. 4"), format!("{SLIDES}/p. 0"), format!("{SLIDES}/lines 3"), format!("{NOTES}/p. 3"), format!("{GONE}/p. 1")] {
+			assert_eq!(check(&format!("Yes. [[{nowhere}/slides.pdf]]")), ("Yes. ".to_owned(), vec![nowhere]));
+		}
 		for text in ["See this. [[https://example.com/page]]", "Nothing here, only [brackets] and a list a[[0]] in code `[[x]]`."] {
 			assert_eq!(check(text), (text.to_owned(), vec![]));
 		}
@@ -213,6 +226,17 @@ mod tests {
 		let kept = format!("[[{SLIDES}/p. 2/slides.pdf|force equals mass]]");
 		assert_eq!(check_cites(&app, &format!("F. [[{SLIDES}:1 \" force  equals mass\"]]")), CheckedMarks { text: format!("F. {kept}"), ..CheckedMarks::default() });
 		assert_eq!(check_cites(&app, &kept), CheckedMarks { text: kept.clone(), ..CheckedMarks::default() });
+
+		// A page without text has no words to quote, so its mark stays without the quote.
+		let no_text = format!("[[{SLIDES}/p. 3/slides.pdf|force equals mass]]");
+		assert_eq!(
+			check_cites(&app, &no_text),
+			CheckedMarks {
+				text: format!("[[{SLIDES}/p. 3/slides.pdf]]"),
+				removed: vec![],
+				dropped: vec![DroppedQuote { mark: format!("{SLIDES}/p. 3"), quote: "force equals mass".to_owned(), miss: QuoteMiss::Absent }],
+			}
+		);
 
 		let plain = format!("[[{DOC}/lines 1–2/heaps.docx]]");
 		let text = format!(

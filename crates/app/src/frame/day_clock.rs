@@ -1,34 +1,49 @@
 //! The clock the pages count from. It moves on when some words on screen change, and a new local
 //! day or time zone has what was read for the old one read again.
 
-use gpui_kit::Context;
+use gpui_kit::{Context, Task};
 use gs_base::clock;
 
 use super::Frame;
 use crate::derive::time_left::{LocalDay, clock_step, next_wake};
+
+/// What the frame's time moves on by.
+pub(super) struct DayClock {
+	/// The local day and time zone what is on screen was read for.
+	local_day: LocalDay,
+	/// When some words on screen next change (`next_wake`).
+	next_change: i64,
+	pub(super) wait: Option<Task<()>>,
+}
+
+impl DayClock {
+	pub(super) fn at(now: i64) -> DayClock {
+		DayClock { local_day: LocalDay::at(now), next_change: now, wait: None }
+	}
+}
 
 impl Frame {
 	/// Moves the time on, and sets the clock for the next change of any words the pages count.
 	pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
 		self.now = clock::now_ms();
 		let local_day = LocalDay::at(self.now);
-		if self.local_day != local_day {
+		if self.clock.local_day != local_day {
 			// Kept before the reads, since the deadlines tick again as they land.
-			self.local_day = local_day;
+			self.clock.local_day = local_day;
 			self.feed.update(cx, |feed, cx| feed.read_day(cx));
 			self.deadline_detail.update(cx, |page, cx| page.reload_shown(cx));
 		}
 		let dues: Vec<i64> = self.feed.read(cx).data().deadlines.ready().map(|deadlines| deadlines.open.iter().filter_map(|deadline| deadline.due_ms).collect()).unwrap_or_default();
-		self.next_change = next_wake(&dues, self.now);
+		self.clock.next_change = next_wake(&dues, self.now);
 		// A held clock never moves; waiting on it would re-arm a 1 ms timer in a tight loop.
 		#[cfg(test)]
 		if clock::held() {
-			self._clock = None;
+			self.clock.wait = None;
 			return;
 		}
-		self._clock = Some(cx.spawn(async move |frame, cx| {
+		self.clock.wait = Some(cx.spawn(async move |frame, cx| {
 			loop {
-				let Ok(wait) = frame.read_with(cx, |frame, _| clock_step(frame.next_change, clock::now_ms())) else { return };
+				let Ok(wait) = frame.read_with(cx, |frame, _| clock_step(frame.clock.next_change, clock::now_ms())) else { return };
 				cx.background_executor().timer(wait).await;
 				// The frame is gone only once its window has closed, and then nothing is left to draw.
 				if frame.update(cx, Frame::catch_up).unwrap_or(true) {
@@ -43,7 +58,7 @@ impl Frame {
 	/// moves. With no clock set, as when a test froze it, nothing moves.
 	pub(super) fn catch_up(&mut self, cx: &mut Context<Self>) -> bool {
 		let now = clock::now_ms();
-		let behind = self._clock.is_some() && (now >= self.next_change || self.local_day != LocalDay::at(now));
+		let behind = self.clock.wait.is_some() && (now >= self.clock.next_change || self.clock.local_day != LocalDay::at(now));
 		if behind {
 			self.tick(cx);
 			cx.notify();
@@ -56,7 +71,7 @@ impl Frame {
 pub(super) mod tests {
 	use std::time::Duration;
 
-	use gpui_kit::{App, AppContext as _, HeadlessAppContext, Task, px, size};
+	use gpui_kit::{App, AppContext as _, HeadlessAppContext, px, size};
 	use gs_base::time::{DAY_MS, parse_date};
 	use gs_json::json;
 
@@ -80,7 +95,7 @@ pub(super) mod tests {
 		let mut back = |waiting: bool| {
 			cx.update_window(window, |_, window, cx| {
 				frame.update(cx, |frame, cx| {
-					frame._clock = waiting.then(|| Task::ready(()));
+					frame.clock.wait = waiting.then(|| Task::ready(()));
 					frame.window_switched(window, cx);
 					frame.now
 				})
@@ -113,7 +128,7 @@ pub(super) mod tests {
 			frame.update(cx, |frame, cx| {
 				let before = frame.feed.read(cx).versions();
 				assert!(!frame.catch_up(cx), "it is still the same day");
-				frame.local_day = LocalDay::at(frame.now - DAY_MS);
+				frame.clock.local_day = LocalDay::at(frame.now - DAY_MS);
 				assert!(frame.catch_up(cx));
 				before
 			})

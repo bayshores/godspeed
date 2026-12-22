@@ -12,6 +12,7 @@ use gs_runtime::fake::FakeStep;
 use super::{Notes, all_sessions, chat_effort_view, chat_model_view, set_chat_effort, set_chat_model, workspace_fn_tools};
 use crate::app::agent_folder::{agent_folder, agent_folder_view, set_agent_efforts, set_agent_models};
 use crate::app::test_support::{scratch_dir, test_app};
+use crate::spaces::move_chat_to_space;
 use crate::turns::chat_handler::{TurnStartOutcome, handle_chat_input};
 use crate::turns::lessons::create_chat;
 use crate::turns::stand_in::{Lesson, bash, lesson, text, tool};
@@ -308,14 +309,10 @@ async fn stop_ends_a_chat_turn_and_denies_its_card() {
 	panic!("the agent was never stopped");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_chat_from_the_terminal_goes_on_with_its_session() {
-	let fx = chat("chat-terminal", vec![vec![text("Welcome back.")]]);
+/// A chat carried over from the teacher's terminal, in no space, with Claude Code's file of its session.
+fn terminal_chat(fx: &Lesson) -> String {
 	let fields = json!({ "agentSession": { "agent": "claude", "id": A, "promptHash": null, "seen": null }, "terminalChat": A });
 	let old = fx.app.stores.chats.import_talk_chat("Limits proof", "2026-11-01T10:00:00.000Z", &fields).unwrap();
-	let old_id = old["id"].str_or_empty().to_owned();
-	// Moved into a space, as a chat from before every chat had one must be to go on.
-	fx.app.stores.chats.set_chat_space(&old_id, fx.record()["spaceId"].as_str()).unwrap();
 	let folder: String = agent_folder(&fx.app).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
 	let session_file = fx.app.paths.home.join(".claude/projects").join(folder).join(format!("{A}.jsonl"));
 	let said = [
@@ -323,19 +320,49 @@ async fn a_chat_from_the_terminal_goes_on_with_its_session() {
 		json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Take epsilon." }] }, "timestamp": "2026-11-01T10:00:05.000Z" }),
 	];
 	fsx::write_text_atomic(&session_file, &said.iter().map(gs_json::stringify).collect::<Vec<_>>().join("\n")).unwrap();
+	old["id"].str_or_empty().to_owned()
+}
 
-	let sent = handle_chat_input(&fx.app, &old_id, TurnInput::Chat(ChatInput::Text { text: "Where were we?".to_owned(), attachments: None, about: None }), Some(SentFrom::Window)).await;
+/// Asks where the chat `id` was, and waits for the reply.
+async fn ask_where_we_were(fx: &Lesson, id: &str) {
+	let sent = handle_chat_input(&fx.app, id, TurnInput::Chat(ChatInput::Text { text: "Where were we?".to_owned(), attachments: None, about: None }), Some(SentFrom::Window)).await;
 	assert_eq!(sent, TurnStartOutcome::Accepted);
 	for _ in 0..500 {
-		if !is_turn_running(&fx.app, &old_id) {
-			break;
+		if !is_turn_running(&fx.app, id) {
+			return;
 		}
 		clock::sleep(10).await;
 	}
+	panic!("the turn never settled");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_from_the_terminal_goes_on_with_its_session() {
+	let fx = chat("chat-terminal", vec![vec![text("Welcome back.")]]);
+	let old_id = terminal_chat(&fx);
+	all_sessions(&fx.app);
+	// In a space without a move, which would clear the session.
+	fx.app.stores.chats.set_chat_space(&old_id, fx.record()["spaceId"].as_str()).unwrap();
+	ask_where_we_were(&fx, &old_id).await;
 	assert_eq!(opens(&fx)[0]["resume"], json!(A), "it goes on with the terminal's session");
+	let sent = fx.sends().remove(0);
+	assert!(sent.contains("Where were we?") && !sent.contains("Take epsilon."), "the session is sent its own words again: {sent}");
 	let record = fx.app.stores.chats.get_chat(&old_id).unwrap();
 	assert_eq!(record["agentSession"]["id"], json!(A));
 	assert!(record["agentSession"]["promptHash"].as_str().is_some(), "from then on like any chat");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_from_the_terminal_keeps_its_words_when_it_moves_into_a_space() {
+	let fx = chat("chat-terminal-moved", vec![vec![text("We took epsilon.")]]);
+	let old_id = terminal_chat(&fx);
+	all_sessions(&fx.app);
+	let space = space(&fx);
+	move_chat_to_space(&fx.app, &old_id, &space).await.unwrap();
+	ask_where_we_were(&fx, &old_id).await;
+	assert!(opens(&fx)[0]["resume"].is_null(), "a new session, which reads the space's card");
+	let sent = fx.sends().remove(0);
+	assert!(sent.contains("Prove the limit.") && sent.contains("Take epsilon."), "the teacher forgot the terminal's words: {sent}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

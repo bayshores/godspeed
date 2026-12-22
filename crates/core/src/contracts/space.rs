@@ -256,7 +256,19 @@ pub fn display_name(name: &str) -> String {
 	}
 }
 
-/// The base name of an upload, control characters dropped; "file" when nothing is left.
+/// A file name of at most `max` UTF-16 units. A longer one loses the end of its words and keeps
+/// its extension as typed, since that says what kind of file it is.
+pub(crate) fn cut_file_name(name: &str, max: usize) -> String {
+	let len = text::len16(name);
+	if len <= max {
+		return name.to_owned();
+	}
+	let ext_len = text::len16(&extension_of(name));
+	format!("{}{}", text::slice16(name, 0, Some((max - ext_len) as i64)), text::slice16(name, (len - ext_len) as i64, None))
+}
+
+/// The base name of an upload, control characters dropped, at most 200 UTF-16 units; "file" when
+/// nothing is left.
 pub fn safe_name(name: &str) -> String {
 	static TRAIL: LazyLock<Re> = LazyLock::new(|| Re::new(r"/+$", ""));
 	static CONTROL: LazyLock<Re> = LazyLock::new(|| Re::new(r"[\u0000-\u001f]", "g"));
@@ -264,7 +276,7 @@ pub fn safe_name(name: &str) -> String {
 	let last = slashed.rsplit('/').next().unwrap_or("");
 	let base = CONTROL.replace(last, "");
 	let base = text::trim(&base);
-	if !base.is_empty() && base != "." && base != ".." { text::slice16(base, 0, Some(200)) } else { "file".to_owned() }
+	if !base.is_empty() && base != "." && base != ".." { cut_file_name(base, 200) } else { "file".to_owned() }
 }
 
 fn has_extension(name: &str, list: &[&str]) -> bool {
@@ -324,6 +336,16 @@ mod tests {
 		let a = json!({ "date": "2026-11-09", "name": "B" });
 		let b = json!({ "date": "2026-11-09", "time": "10:00", "name": "A" });
 		assert_eq!(compare_deadlines(&a, &b), Ordering::Greater);
+	}
+
+	#[test]
+	fn a_long_file_name_is_cut_before_its_extension() {
+		let long = safe_name(&format!("{}.PDF", "a".repeat(230)));
+		assert_eq!(long, format!("{}.PDF", "a".repeat(196)));
+		assert_eq!(safe_name(&long), long);
+		assert_eq!(safe_name(&"a".repeat(230)), "a".repeat(200));
+		// An emoji is two units, so 98 of them and the extension are 200.
+		assert_eq!(safe_name(&format!("{}.pdf", "\u{1f600}".repeat(110))), format!("{}.pdf", "\u{1f600}".repeat(98)));
 	}
 
 	#[test]

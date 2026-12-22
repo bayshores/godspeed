@@ -84,12 +84,13 @@ impl Work {
 	}
 }
 
-/// Starter code shown in an untouched code question editor.
+/// Starter code shown in an untouched code question editor. JavaScript is indented with the two
+/// spaces the editor's Tab key inserts, so an answer never mixes tabs and spaces.
 pub(crate) fn starter_code(fn_spec: &CodeFn, language: MockLanguage) -> String {
 	let params = fn_spec.params.join(", ");
 	match language {
 		MockLanguage::Python => format!("def {}({params}):\n    pass\n", fn_spec.name),
-		MockLanguage::Javascript => format!("function {}({params}) {{\n\t\n}}\n", fn_spec.name),
+		MockLanguage::Javascript => format!("function {}({params}) {{\n  \n}}\n", fn_spec.name),
 	}
 }
 
@@ -183,14 +184,27 @@ pub(crate) fn next_question(answered: &[bool], after: usize) -> usize {
 	(1..len).map(|step| (after + step) % len).find(|idx| !answered[*idx]).unwrap_or((after + 1) % len)
 }
 
+/// The code written in `language`, or `None` for untouched starter code or nothing.
+fn written_code<'a>(fn_spec: &CodeFn, work: &'a Work, language: MockLanguage) -> Option<&'a str> {
+	let written = work.code_for(language).trim();
+	(!written.is_empty() && written != starter_code(fn_spec, language).trim()).then_some(written)
+}
+
 /// Whether something is written for the question: untouched starter code is not an answer.
 pub(crate) fn is_answered(fn_spec: Option<&CodeFn>, work: &Work) -> bool {
 	match fn_spec {
 		None => !work.text.trim().is_empty(),
-		Some(fn_spec) => MockLanguage::ALL.iter().any(|lang| {
-			let written = work.code_for(*lang).trim();
-			!written.is_empty() && written != starter_code(fn_spec, *lang).trim()
-		}),
+		Some(fn_spec) => MockLanguage::ALL.iter().any(|lang| written_code(fn_spec, work, *lang).is_some()),
+	}
+}
+
+/// Whether the saved answer holds everything written on the page for the question. The time
+/// spent on it does not count.
+pub(crate) fn is_saved(fn_spec: Option<&CodeFn>, work: &Work, saved: Option<&SavedAnswer>) -> bool {
+	let kept = work_of(fn_spec, saved, work.language);
+	match fn_spec {
+		None => work.text.trim() == kept.text.trim(),
+		Some(fn_spec) => MockLanguage::ALL.iter().all(|lang| written_code(fn_spec, work, *lang) == written_code(fn_spec, &kept, *lang)),
 	}
 }
 
@@ -320,10 +334,30 @@ mod tests {
 	}
 
 	#[test]
+	fn an_answer_is_saved_when_its_words_or_code_are_whatever_its_time() {
+		let f = two_sum();
+		let mut saved = SavedAnswer { text: "A queue.".to_owned(), language: None, js_code: None, py_code: None, seconds: 5.0 };
+		let mut text = work_of(None, Some(&saved), MockLanguage::Javascript);
+		text.seconds = 90.0;
+		assert!(is_saved(None, &text, Some(&saved)));
+		text.text = "A queue, first in first out.".to_owned();
+		assert!(!is_saved(None, &text, Some(&saved)));
+		assert!(!is_saved(None, &text, None));
+
+		let mut code = work_of(Some(&f), None, MockLanguage::Javascript);
+		assert!(is_saved(Some(&f), &code, None), "untouched starter code is nothing to save");
+		let python = "def twoSum(nums, target):\n    return [0, 1]\n";
+		code.set_code(MockLanguage::Python, python.to_owned());
+		assert!(!is_saved(Some(&f), &code, None));
+		saved = SavedAnswer { text: python.to_owned(), language: Some(MockLanguage::Python), js_code: None, py_code: Some(python.to_owned()), seconds: 5.0 };
+		assert!(is_saved(Some(&f), &code, Some(&saved)));
+	}
+
+	#[test]
 	fn code_work_omits_untouched_starter_and_keeps_edited_languages() {
 		let f = two_sum();
 		let mut work = work_of(Some(&f), None, MockLanguage::Javascript);
-		assert!(work.js_code.starts_with("function twoSum(nums, target)"));
+		assert_eq!(work.js_code, "function twoSum(nums, target) {\n  \n}\n");
 		assert!(work.py_code.starts_with("def twoSum(nums, target):"));
 		let untouched = answer_json(Some(&f), &work);
 		assert_eq!(untouched["text"].as_str(), Some(""));

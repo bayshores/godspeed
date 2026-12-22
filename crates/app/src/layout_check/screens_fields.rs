@@ -147,6 +147,7 @@ impl FieldsHarness {
 			let task = pick_paths(
 				PickOptions { files: true, directories: false, multiple: true, prompt: Some("Add study files".into()) },
 				Rc::new(move |paths, cx| target.update(cx, |this, cx| { this.dropped = paths; cx.notify(); })),
+				|_, _| {},
 				cx,
 			);
 			e3.update(cx, |this, _| this._pick = task);

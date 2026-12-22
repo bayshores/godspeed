@@ -25,7 +25,7 @@ use crate::App;
 pub(super) async fn index_for_search(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path, fp: &str, text: Option<&str>) {
 	let (name, file_id) = (file["name"].str_or_empty(), file["id"].str_or_empty());
 	let kept = if extension_of(name) == ".pdf" { read_kept_pages(app, space_id, file_id, fp) } else { BTreeMap::new() };
-	let indexed_fp = indexed_fp(fp, &kept);
+	let indexed_fp = indexed_fp(name, fp, &kept);
 	if app.search.is_file_indexed(space_id, file_id, &indexed_fp) {
 		return;
 	}
@@ -58,8 +58,12 @@ pub(super) async fn index_for_search(app: &Arc<App>, space_id: &str, file: &Json
 }
 
 /// The version the index records: the file's fingerprint, and with kept pages also a hash of them,
-/// so a newly kept page brings one new index and an unchanged set none.
-fn indexed_fp(fp: &str, kept: &BTreeMap<u32, String>) -> String {
+/// so a newly kept page brings one new index and an unchanged set none. A caption file's says how
+/// its cues are read, so one indexed by a version that missed words is indexed again.
+fn indexed_fp(name: &str, fp: &str, kept: &BTreeMap<u32, String>) -> String {
+	if is_transcript_file(name) {
+		return format!("{fp}+cues2");
+	}
 	if kept.is_empty() {
 		return fp.to_owned();
 	}
@@ -166,9 +170,10 @@ mod tests {
 		let bytes: Vec<u8> = [0xff, 0xfe].into_iter().chain(srt.encode_utf16().flat_map(u16::to_le_bytes)).collect();
 		let fp = gs_base::hash::sha256_hex(&bytes)[..16].to_owned();
 		let file_id = write_agent_file(&app, &space_id, "Lecture 1.srt", &bytes, FileKind::Info).unwrap().0["id"].as_str().unwrap().to_owned();
-		wait_indexed(&app, &space_id, &file_id, &fp).await;
-		let found = app.search.passages_at(&space_id, &PassageRef::Place { file_id, range: "0:01".into() });
+		wait_indexed(&app, &space_id, &file_id, &indexed_fp("Lecture 1.srt", &fp, &BTreeMap::new())).await;
+		let found = app.search.passages_at(&space_id, &PassageRef::Place { file_id: file_id.clone(), range: "0:01".into() });
 		assert_eq!((found.len(), found[0]["text"].as_str()), (1, Some("Cells divide.")));
+		assert!(!app.search.is_file_indexed(&space_id, &file_id, &fp), "an index that recorded only the file is made again");
 	}
 
 	#[tokio::test]
@@ -195,9 +200,9 @@ mod tests {
 		assert!(read().contains("Formulas on p. 2"));
 
 		let abs = space_file_path(&app, &app.stores.spaces.get_space(&space_id).unwrap(), &file()).unwrap();
-		let kept = kept_pages_at(&app, Path::new(&abs)).await.unwrap();
+		let kept = kept_pages_at(&app, Some(&space_id), Path::new(&abs)).await.unwrap();
 		keep_page(&app, &kept, 2, "Force is $F = ma$.").unwrap();
-		wait_indexed(&app, &space_id, &file_id, &indexed_fp(&fp, &read_kept_pages(&app, &space_id, &file_id, &fp))).await;
+		wait_indexed(&app, &space_id, &file_id, &indexed_fp("Lecture 1.pdf", &fp, &read_kept_pages(&app, &space_id, &file_id, &fp))).await;
 		assert!(!read().contains("Formulas on"));
 	}
 
@@ -223,20 +228,20 @@ mod tests {
 		assert!(read("p. 2").ends_with(&note));
 		assert!(!read("p. 1").contains("Formulas on"));
 
-		let kept = kept_pages_at(&app, Path::new(&abs)).await.unwrap();
+		let kept = kept_pages_at(&app, Some(&space_id), Path::new(&abs)).await.unwrap();
 		assert!(kept.pages.is_empty());
 		// A same-named copy somewhere else is another file.
 		let copy = root.join("elsewhere").join(Path::new(&abs).file_name().unwrap());
 		std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
 		std::fs::copy(&abs, &copy).unwrap();
-		assert!(kept_pages_at(&app, &copy).await.is_none());
+		assert!(kept_pages_at(&app, Some(&space_id), &copy).await.is_none());
 		keep_page(&app, &kept, 2, "Force is $F = ma$.").unwrap();
-		let kept_fp = indexed_fp(&fp, &read_kept_pages(&app, &space_id, &file_id, &fp));
+		let kept_fp = indexed_fp("Lecture 1.pdf", &fp, &read_kept_pages(&app, &space_id, &file_id, &fp));
 		wait_indexed(&app, &space_id, &file_id, &kept_fp).await;
 		let after = page_two();
 		assert_eq!((&after["id"], after["text"].as_str()), (&before["id"], Some("Force is $F = ma$.")));
 		assert!(!read("p. 2").contains("Formulas on"), "a kept page");
-		assert_eq!(kept_pages_at(&app, Path::new(&abs)).await.unwrap().pages.into_iter().collect::<Vec<_>>(), [(2, "Force is $F = ma$.".to_owned())]);
+		assert_eq!(kept_pages_at(&app, Some(&space_id), Path::new(&abs)).await.unwrap().pages.into_iter().collect::<Vec<_>>(), [(2, "Force is $F = ma$.".to_owned())]);
 		// The next scan finds that index and leaves the table alone.
 		let table = app.paths.data.join("spaces").join(&space_id).join("search/passages.json");
 		let written = std::fs::metadata(&table).unwrap().modified().unwrap();
@@ -250,7 +255,7 @@ mod tests {
 		write_cached_text(&app, &space_id, &file_id, &new_fp, "--- Page 1 ---\nOne.\n--- Page 2 ---\nForce, changed.\n--- Page 3 ---\nThree.");
 		wait_indexed(&app, &space_id, &file_id, &new_fp).await;
 		assert_eq!(page_two()["text"].as_str(), Some("Force, changed."));
-		assert!(kept_pages_at(&app, Path::new(&abs)).await.unwrap().pages.is_empty());
+		assert!(kept_pages_at(&app, Some(&space_id), Path::new(&abs)).await.unwrap().pages.is_empty());
 		assert!(read_kept_pages(&app, &space_id, &file_id, &fp).is_empty());
 		assert_eq!(keep_page(&app, &kept, 2, "Old."), Err("the file changed or was removed while it was read, so nothing was saved".to_owned()));
 	}

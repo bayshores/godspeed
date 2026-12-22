@@ -2,21 +2,27 @@
 //! code languages, running local examples, starting/pausing/resuming/ending/removing mocks, and
 //! opening a graded question in a review lesson.
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, SharedString, Window};
 use gs_base::clock;
 use gs_core::mocks::mock::{MockLanguage, MockState};
+use gs_json::Json;
 use gs_services::mocks::mocks::MockAction;
 
 use super::Place;
 use super::mock::MockPage;
+use super::space_files::tell;
 use crate::bridge;
 use crate::derive::mock::{next_question, starter_code};
-use crate::frame::keep_later;
+use crate::frame::{Frame, keep_later};
 use crate::kit::dialog::Open;
 use crate::view_state::MOCK_LANGUAGE_KEY;
-use gs_json::Json;
 use crate::records::deadlines_page::delete_mock_now;
 use crate::records::mock::{RunOutcomeRecord, change_mock_now, run_mock_examples_now};
+
+/// Whether the service refused because the mock has ended, so it takes no more answers.
+fn has_ended(why: &str) -> bool {
+	why.contains("Time is up.") || why.contains("isn't running")
+}
 
 impl MockPage {
 	pub(super) fn save_current_answer(&mut self, cx: &mut Context<Self>) {
@@ -24,23 +30,57 @@ impl MockPage {
 			return;
 		}
 		let Some((question_id, answer)) = self.snapshot_current_for_save(cx) else { return };
+		self.send_answer(question_id, answer, cx);
+	}
+
+	/// Sends every answer again whose save was refused. One still on its way is left alone, and a
+	/// pause or an end under way has sent them all already.
+	pub(super) fn save_refused_answers(&mut self, cx: &mut Context<Self>) {
+		if self.action_busy || !self.is_running() {
+			return;
+		}
+		for (question_id, answer) in self.unsaved_answers() {
+			if !self.saves.contains_key(&question_id) {
+				self.send_answer(question_id, answer, cx);
+			}
+		}
+	}
+
+	fn send_answer(&mut self, question_id: String, answer: Json, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
+		let Some(view) = self.view.ready() else { return };
+		let number = view.mock.questions.iter().take_while(|q| q.id != question_id).count() + 1;
+		let named = format!("question {number} of Mock {}", view.mock.n);
 		let (expected_space, expected_mock) = (self.space_id.clone(), self.mock_id.clone());
 		let (space_id, mock_id) = (expected_space.to_string(), expected_mock.to_string());
 		let saved_id = question_id.clone();
 		let key_id = question_id.clone();
 		let action = MockAction::Answer { question_id, answer };
 		let task = bridge::read(cx, "save mock answer", move || change_mock_now(&app, &space_id, &mock_id, action), move |this, result, cx| {
+			let saved = result.and_then(|saved| saved);
 			if this.space_id != expected_space || this.mock_id != expected_mock {
+				if let Err(why) = saved {
+					eprintln!("[mock] couldn't save the answer to {named} after another mock opened: {why}");
+					tell(&this.frame, format!("Your answer to {named} wasn't saved.").into(), true, cx);
+				}
 				return;
 			}
 			this.saves.remove(&saved_id);
-			match result {
-				Ok(Ok(())) => {
+			match saved {
+				Ok(()) => {
 					this.unsaved.remove(&saved_id);
-					this.action_error = None;
+					// Another answer may still be refused, and the line is about that one.
+					if this.unsaved.is_empty() {
+						this.action_error = None;
+					}
 				}
-				Ok(Err(why)) | Err(why) => this.action_error = Some(format!("Your answer wasn't saved: {why}").into()),
+				Err(why) => {
+					// The page may not have heard that the mock ended, as from another page.
+					if has_ended(&why) {
+						this.reload(cx);
+					}
+					this.action_error = Some(format!("Your answer wasn't saved: {why}").into());
+				}
 			}
 			cx.notify();
 		});
@@ -53,13 +93,9 @@ impl MockPage {
 		if !self.is_running() {
 			return;
 		}
-		if !self.active {
-			// From another page only a save still under way or refused is left, and the time away
-			// is not time spent on the question.
-			if self.unsaved.is_empty() {
-				return;
-			}
-			self.opened_at_ms = clock::now_ms();
+		// From another page only a save still under way or refused is left.
+		if !self.active && self.unsaved.is_empty() {
+			return;
 		}
 		let Some(app) = self.app.clone() else { return };
 		for (question_id, answer) in self.snapshot_all_pending_saves(cx) {
@@ -216,11 +252,18 @@ impl MockPage {
 						this.unsaved.clear();
 						this.reload(cx);
 					}
-					Ok(Err(why)) | Err(why) => this.action_error = Some(format!("The mock didn't pause: {why}").into()),
+					Ok(Err(why)) | Err(why) => this.say_not_changed("The mock didn't pause", &why, cx),
 				}
 				cx.notify();
 			},
 		);
+	}
+
+	/// Says why a pause or an end was refused. The autosave starts its wait again, because the
+	/// answers it saves take the line away, and the learner needs time to read it.
+	fn say_not_changed(&mut self, what: &str, why: &str, cx: &mut Context<Self>) {
+		self.action_error = Some(format!("{what}: {why}").into());
+		self._autosave = self.spawn_autosave_loop(cx);
 	}
 
 	/// Ends the mock at once when every question has something written. With a question still
@@ -265,6 +308,9 @@ impl MockPage {
 	}
 
 	/// Dispatches `MockAction::End` after flushing pending answers; returns `true` when dispatched.
+	/// An answer that can't be saved stops the end, because an ended mock takes no more answers.
+	/// When the time ran out, the clock tries again until the service itself ends the mock, a few
+	/// seconds after its time.
 	pub(super) fn end_mock_inner(&mut self, from_expiry: bool, cx: &mut Context<Self>) -> bool {
 		if self.action_busy {
 			return false;
@@ -277,31 +323,26 @@ impl MockPage {
 		self.action_busy = true;
 		if from_expiry {
 			self.time_up_fired = true;
+		} else {
+			self.action_error = None;
 		}
-		self.action_error = None;
 		cx.notify();
 		self._action = bridge::read(
 			cx,
 			"end mock",
 			move || {
-				let mut already_over = false;
+				// Every answer gets its try, also after one is refused.
+				let mut saved = Ok(());
 				for (question_id, answer) in pending {
-					let qid = question_id.clone();
-					if let Err(err) = change_mock_now(&app, &space_id, &mock_id, MockAction::Answer { question_id, answer }) {
-						if err.contains("Time is up.") {
-							already_over = true;
-							break;
-						}
-						eprintln!("[mock] couldn't flush answer {qid} before ending {mock_id}: {err}");
+					match change_mock_now(&app, &space_id, &mock_id, MockAction::Answer { question_id, answer }) {
+						Err(why) if has_ended(&why) => return Ok(()),
+						done => saved = saved.and(done),
 					}
 				}
-				if already_over {
-					return Ok(());
-				}
+				saved?;
 				match change_mock_now(&app, &space_id, &mock_id, MockAction::End) {
-					Ok(()) => Ok(()),
-					Err(why) if from_expiry && (why.contains("Time is up.") || why.contains("isn't running")) => Ok(()),
-					Err(why) => Err(why),
+					Err(why) if has_ended(&why) => Ok(()),
+					done => done,
 				}
 			},
 			move |this, result, cx| {
@@ -317,8 +358,9 @@ impl MockPage {
 					Ok(Err(why)) | Err(why) => {
 						if from_expiry {
 							this.time_up_fired = false;
+							this._timer = this.spawn_clock_loop(cx);
 						}
-						this.action_error = Some(format!("The mock didn't end: {why}").into());
+						this.say_not_changed("The mock didn't end", &why, cx);
 					}
 				}
 				cx.notify();
@@ -353,15 +395,7 @@ impl MockPage {
 				Ok(Ok(())) => {
 					this.confirm_remove = false;
 					if let Some(frame) = this.frame.upgrade() {
-						cx.defer(move |cx| {
-							frame.update(cx, |frame, cx| match deadline {
-								Some(id) => {
-									frame.go(Place::Deadline(id), cx);
-									frame.forget_removed(|id| expected_mock == *id);
-								}
-								None => frame.open_space_after_removing(Some(expected_space), Some(&expected_mock), cx),
-							});
-						});
+						cx.defer(move |cx| frame.update(cx, |frame, cx| leave_removed(frame, deadline, expected_space, &expected_mock, cx)));
 					}
 				}
 				Ok(Err(why)) | Err(why) => this.action_error = Some(format!("The mock wasn't removed: {why}").into()),
@@ -407,5 +441,16 @@ impl MockPage {
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.start_mock_review_lesson(space_id, mock_id, question_id, cx)));
 		}
+	}
+}
+
+/// Takes the window from a removed mock to its deadline, or else to its space.
+fn leave_removed(frame: &mut Frame, deadline: Option<SharedString>, space: SharedString, mock: &SharedString, cx: &mut Context<Frame>) {
+	match deadline {
+		Some(id) => {
+			frame.go(Place::Deadline(id), cx);
+			frame.forget_removed(|id| *mock == *id, cx);
+		}
+		None => frame.open_space_after_removing(Some(space), Some(mock.as_ref()), cx),
 	}
 }

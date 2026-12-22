@@ -6,10 +6,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, SharedString, point, px, size};
 use gs_base::clock;
 
-use super::lesson_fixture::{CHAT_ID, PAGE_BYTES};
+use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, file_mark};
 use super::lesson_views::load_arrival;
 use super::reach::{click_in_sight, show_open_problem};
 use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, settle, tab_to, views};
@@ -246,6 +246,38 @@ fn check_a_read_only_chat_keeps_its_problem(cx: &mut HeadlessAppContext, window:
 	assert!(cx.update(|cx| page.read(cx).panels.dialog.is_none()), "Esc offered to discard a read-only chat's problem");
 }
 
+#[test]
+fn a_document_page_that_could_not_be_drawn_says_so_on_its_sheet() {
+	let (mut cx, window, frame) = super::open_whole_in(size(px(880.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = seed_panels(&mut cx, &frame);
+	cx.update(|cx| {
+		page.update(cx, |page, _| {
+			page.panels.doc_pages.remove(&("f_slides".into(), 1));
+			page.panels.doc_pages.remove(&("f_slides".into(), 2));
+		});
+	});
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("head", "document"));
+	settle(&mut cx, window);
+	let sheet = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.find(reg("doc-panel:page-1")).bounds().size).unwrap();
+	let words = |cx: &mut HeadlessAppContext, name: &str| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(format!("txt:doc-panel:{name}").into())).is_some()).unwrap();
+	let loading = sheet(&mut cx);
+	assert!(words(&mut cx, "page-label-1") && !words(&mut cx, "page-failed-1"), "a page still loading says it failed");
+
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.panels.failed_doc_pages.insert(("f_slides".into(), 1));
+			cx.notify();
+		});
+	});
+	settle(&mut cx, window);
+	assert!(words(&mut cx, "page-failed-1") && !words(&mut cx, "page-label-1"), "a page that could not be drawn still looks as if it were loading");
+	assert!(words(&mut cx, "page-label-2") && !words(&mut cx, "page-failed-2"), "another page says it failed too");
+	assert_eq!(sheet(&mut cx), loading, "the failed page's sheet changed its size");
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::of(px(880.)));
+	assert!(breaches.is_empty(), "failed document page breaches:\n{}", breaches.join("\n"));
+}
+
 fn check_docks_citation_jump_and_resize_across_widths() {
 	let cases = [
 		(WIDTHS[0].0, WIDTHS[0].1),
@@ -282,7 +314,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 			cx.update(|cx| {
 				let passage = page.read(cx).blocks.iter().find_map(|b| if let Block::Passage { text, .. } = b { Some(text.clone()) } else { None });
 				if let Some(passage) = passage {
-					passage.update(cx, |_, cx| cx.emit(SourceOpened("Week 6 slides.pdf, p. 2".to_owned())));
+					passage.update(cx, |_, cx| cx.emit(SourceOpened(file_mark("f_slides", "p. 2", "Week 6 slides.pdf"))));
 				}
 			});
 			settle(&mut cx, window);
@@ -299,7 +331,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 			cx.update(|cx| {
 				let passage = page.read(cx).blocks.iter().find_map(|b| if let Block::Passage { text, .. } = b { Some(text.clone()) } else { None });
 				if let Some(passage) = passage {
-					passage.update(cx, |_, cx| cx.emit(SourceOpened("Week 6 slides.pdf, p. 1".to_owned())));
+					passage.update(cx, |_, cx| cx.emit(SourceOpened(file_mark("f_slides", "p. 1", "Week 6 slides.pdf"))));
 				}
 			});
 			settle(&mut cx, window);
@@ -316,7 +348,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 			cx.update(|cx| {
 				let passage = page.read(cx).blocks.iter().find_map(|b| if let Block::Passage { text, .. } = b { Some(text.clone()) } else { None });
 				if let Some(passage) = passage {
-					passage.update(cx, |_, cx| cx.emit(SourceOpened("Week 6 slides.pdf, p. 2".to_owned())));
+					passage.update(cx, |_, cx| cx.emit(SourceOpened(file_mark("f_slides", "p. 2", "Week 6 slides.pdf"))));
 				}
 			});
 			settle(&mut cx, window);
@@ -404,7 +436,7 @@ fn homework_pdf_problem_beside_the_doc_panel_renders_cleanly() {
 	assert!(wide_img.size.width > wide_img.size.height * 2.5, "wide problem piece kept page aspect: {wide_img:?}");
 	assert!(headless::ink_in(&wide_pic, wide_img) > 500, "wide problem piece rendered blank");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "document")).is_none()).unwrap(), "wide Space chat should omit top-bar Document word");
-	cx.update(|cx| page.update(cx, |page, cx| page.open_source("HW 3 Portrait, p. 1", cx)));
+	cx.update(|cx| page.update(cx, |page, cx| page.open_source(&file_mark("f_hw_portrait", "p. 1", "HW 3 Portrait.pdf"), cx)));
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-file:view")).is_some()).unwrap(), "wide source open did not open right File tab");
 	let wide_open_breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide);

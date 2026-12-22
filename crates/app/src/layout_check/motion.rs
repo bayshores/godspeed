@@ -332,6 +332,7 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 			estimated_tokens: 1200,
 			size_label: "4 pages (~1.2k)".into(),
 		}],
+		reading: 0,
 		manual_reminder: None,
 		muted: false,
 		snoozed: false,

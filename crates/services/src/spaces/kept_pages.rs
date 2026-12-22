@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use gs_agent::subagents::runner::KeptPages;
 use gs_files::fingerprint::fingerprint_file;
+use gs_json::Json;
 
 use super::files::{file_in};
 use super::pipeline::reindex_kept_pages;
@@ -15,13 +16,17 @@ use crate::App;
 use crate::app::reading_pages::is_pdf;
 
 /// The space PDF at `path` (through any link to it) whose content is still the version it
-/// was read as, with that version's kept pages.
-pub(crate) async fn kept_pages_at(app: &App, path: &Path) -> Option<KeptPages> {
+/// was read as, with that version's kept pages. Two spaces can link one folder, so the file in
+/// `own_space`, the space of the chat that asked, comes first: its id is the one that chat can open.
+pub(crate) async fn kept_pages_at(app: &App, own_space: Option<&str>, path: &Path) -> Option<KeptPages> {
 	let wanted = gs_base::fsx::real_path_async(path).await?;
-	for record in app.stores.spaces.list_space_records() {
+	let is_own = |record: &Json| record["id"].as_str().is_some_and(|id| own_space == Some(id));
+	let mut records = app.stores.spaces.list_space_records();
+	records.sort_by_key(|record| !is_own(record));
+	for record in records {
 		for file in record["files"].items() {
 			let fp = file["contentFp"].str_or_empty();
-			if fp.is_empty() || !is_pdf(Path::new(file["name"].str_or_empty())) {
+			if !is_pdf(Path::new(file["name"].str_or_empty())) {
 				continue;
 			}
 			let Some(abs) = space_file_path(app, &record, file) else { continue };
@@ -29,8 +34,13 @@ pub(crate) async fn kept_pages_at(app: &App, path: &Path) -> Option<KeptPages> {
 			if Path::new(&abs).file_name() != wanted.file_name() || gs_base::fsx::real_path_async(Path::new(&abs)).await.as_ref() != Some(&wanted) {
 				continue;
 			}
-			if fingerprint_file(&wanted).await.ok().as_deref() != Some(fp) {
-				return None;
+			if fp.is_empty() || fingerprint_file(&wanted).await.ok().as_deref() != Some(fp) {
+				// The chat's own space reads the new version soon, so another space's file never
+				// stands in for it. Another space may be closed and never read it again.
+				if is_own(&record) {
+					return None;
+				}
+				continue;
 			}
 			let (space_id, file_id) = (record["id"].str_or_empty(), file["id"].str_or_empty());
 			return Some(KeptPages { space_id: space_id.to_owned(), file_id: file_id.to_owned(), fp: fp.to_owned(), pages: read_kept_pages(app, space_id, file_id, fp) });

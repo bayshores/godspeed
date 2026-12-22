@@ -160,10 +160,7 @@ async fn group_once(app: &Arc<App>, space_id: &str) -> Result<(), String> {
 		let (placed, loose) = place_new_facts(&current, &fact_ids, &graph.chains);
 		if loose.is_empty() {
 			let _guard = app.locks.lock(LockKey::Space(space_id));
-			write_topics(app, space_id, placed)?;
-			// No run starts or ends here, and the pages that show topics reload on this.
-			app.events.emit(EventKind::ActivityChanged, json!({}));
-			return Ok(());
+			return write_topics(app, space_id, placed);
 		}
 		(placed, Some(loose))
 	};
@@ -203,20 +200,25 @@ async fn group_once(app: &Arc<App>, space_id: &str) -> Result<(), String> {
 }
 
 /// Appends a grouping as the space's newest snapshot; the caller holds the space lock. A space
-/// deleted meanwhile is left alone: its folder is never recreated.
+/// deleted meanwhile is left alone: its folder is never recreated. The pages that show topics read
+/// them again on the event, so it goes out only once the snapshot is saved.
 fn write_topics(app: &App, space_id: &str, topics: Vec<Json>) -> Result<(), String> {
 	if app.stores.spaces.get_space(space_id).is_none() {
 		return Ok(());
 	}
-	app.stores.graphs.append(Some(space_id), Ledger::Topics, &json!({ "at": time::iso_now(), "topics": topics }))
+	app.stores.graphs.append(Some(space_id), Ledger::Topics, &json!({ "at": time::iso_now(), "topics": topics }))?;
+	app.events.emit(EventKind::GraphChanged, json!({ "spaceId": space_id }));
+	Ok(())
 }
 
 #[cfg(test)]
 mod tests {
 	use gs_agent::subagents::bg_llm_semaphore::acquire_bg_llm_slot;
 	use gs_agent::subagents::job_agent::Priority;
+	use gs_base::events::Event;
 	use gs_runtime::fake::{FakeAgent, FakeStep};
 	use gs_store::graph::Ledger;
+	use tokio::sync::mpsc::UnboundedReceiver;
 
 	use super::*;
 	use crate::app::agents::use_runtime;
@@ -237,6 +239,14 @@ mod tests {
 
 	fn asked_whole(app: &App, space_id: &str) -> bool {
 		app.graph.topics.0.lock().whole.contains(space_id)
+	}
+
+	/// The spaces the queued events say have a changed graph, in order.
+	fn graphs_changed(events: &mut UnboundedReceiver<Event>) -> Vec<String> {
+		std::iter::from_fn(|| events.try_recv().ok())
+			.filter(|event| event.kind == EventKind::GraphChanged)
+			.map(|event| event.payload["spaceId"].str_or_empty().to_owned())
+			.collect()
 	}
 
 	/// The grouper's turn that puts every fact it is given in one topic.
@@ -279,6 +289,19 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn topics_the_grouper_wrote_are_told_to_the_pages_once() {
+		let root = scratch_dir("topics-told");
+		let app = test_app(&root);
+		let space_id = space_with_facts(&app);
+		let agent = FakeAgent::new(vec![submits(&["n_a", "n_b", "n_c", "n_d"])]);
+		use_runtime(&app, agent.runtime());
+		let mut events = app.events.subscribe();
+		group_once(&app, &space_id).await.unwrap();
+		assert!(app.stores.graphs.read_topics(Some(&space_id)).unwrap().is_some());
+		assert_eq!(graphs_changed(&mut events), [space_id]);
+	}
+
+	#[tokio::test]
 	async fn a_whole_grouping_that_fails_is_asked_for_again() {
 		let root = scratch_dir("topics-whole-fails");
 		let app = test_app(&root);
@@ -301,6 +324,7 @@ mod tests {
 		app.stores.graphs.append(scope, Ledger::Nodes, &fact("n_new")).unwrap();
 		app.stores.graphs.append(scope, Ledger::Chains, &json!({ "id": "ch_1", "premises": ["n_c"], "conclusion": "n_new", "createdAt": "t", "provenance": [{ "chatId": "c", "messageId": "" }] })).unwrap();
 
+		let mut events = app.events.subscribe();
 		// A job for the grouper would wait for an agent that never comes.
 		tokio::select! {
 			done = group_once(&app, &space_id) => done.unwrap(),
@@ -309,5 +333,6 @@ mod tests {
 
 		let written = app.stores.graphs.read_topics(scope).unwrap().unwrap();
 		assert_eq!(written["topics"], json!([{ "id": "tpc_1", "name": "Lines", "members": ["n_a", "n_b"], "material": "concept" }, { "id": "tpc_2", "name": "Slopes", "members": ["n_c", "n_d", "n_new"] }]));
+		assert_eq!(graphs_changed(&mut events), [space_id], "the pages read the new topics");
 	}
 }

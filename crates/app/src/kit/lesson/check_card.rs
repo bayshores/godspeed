@@ -188,7 +188,7 @@ fn check_foot(
 	let left_el = if show_sure {
 		how_sure(page, asking, (inner_width - px(180.)).max(px(180.)), window, cx)
 	} else {
-		stuck_menu_key(page, locked, window, cx)
+		stuck_menu_key(page, locked, view.busy, window, cx)
 	};
 	let tokens = &cx.look().tokens;
 	let skip_el = (!is_review).then(|| {
@@ -221,8 +221,10 @@ fn check_foot(
 		.into_any_element()
 }
 
-/// `Stuck?` compact menu button with 3 items: `I don't know`, `Give me a hint`, `Make it simpler`.
-fn stuck_menu_key(page: &Entity<LessonPage>, locked: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// `Stuck?` compact menu button with 3 items: `I don't know`, `Give me a hint`, `Explain it simpler`.
+/// The last two ask the teacher, who takes no question while it works (`busy`), so on a card from
+/// earlier, which can be answered then, only the first shows.
+fn stuck_menu_key(page: &Entity<LessonPage>, locked: bool, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let open = !locked && popup::is_shown(STUCK_POPUP, cx);
 	let trigger = Key::new(ctl("lesson", "hint"), KeyKind::Tile)
@@ -243,34 +245,28 @@ fn stuck_menu_key(page: &Entity<LessonPage>, locked: bool, window: &mut Window, 
 		Anchor::TopLeft,
 		move |_| {
 			let dont_know_page = menu_page.clone();
-			let hint_page = menu_page.clone();
-			let simpler_page = menu_page.clone();
-			vec![
-				MenuItem {
-					id: "lesson-dont-know".into(),
-					square: None,
-					label: DONT_KNOW.into(),
-					end: None,
-					danger: false,
-					on_pick: Rc::new(move |_, cx| dont_know_page.update(cx, LessonPage::dont_know)),
-				},
-				MenuItem {
-					id: "lesson-hint".into(),
-					square: None,
-					label: HINT_LINE.into(),
-					end: None,
-					danger: false,
-					on_pick: Rc::new(move |_, cx| hint_page.update(cx, |p, cx| p.say(HINT_LINE.into(), cx))),
-				},
-				MenuItem {
-					id: "lesson-simpler".into(),
-					square: None,
-					label: SIMPLER_LINE.into(),
-					end: None,
-					danger: false,
-					on_pick: Rc::new(move |_, cx| simpler_page.update(cx, |p, cx| p.say(SIMPLER_LINE.into(), cx))),
-				},
-			]
+			let mut items = vec![MenuItem {
+				id: "lesson-dont-know".into(),
+				square: None,
+				label: DONT_KNOW.into(),
+				end: None,
+				danger: false,
+				on_pick: Rc::new(move |_, cx| dont_know_page.update(cx, LessonPage::dont_know)),
+			}];
+			if !busy {
+				items.extend([("lesson-hint", HINT_LINE), ("lesson-simpler", SIMPLER_LINE)].map(|(id, line)| {
+					let page = menu_page.clone();
+					MenuItem {
+						id: id.into(),
+						square: None,
+						label: line.into(),
+						end: None,
+						danger: false,
+						on_pick: Rc::new(move |_, cx| page.update(cx, |p, cx| p.say(line.into(), cx))),
+					}
+				}));
+			}
+			items
 		},
 		window,
 		cx,

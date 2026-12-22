@@ -28,7 +28,9 @@ use self::verify::{PlatformTarget, configured_endpoint, configured_pubkey, is_ne
 /// Sanity cap on a downloaded update archive (512 MiB).
 const MAX_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+/// How long a download may bring no data before it fails. Its whole time has no limit, since an
+/// update of 100 to 200 MB takes long on a slow connection.
+const DOWNLOAD_SILENCE: Duration = Duration::from_secs(60);
 
 /// The updater states shown by Settings and the update banner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,11 +183,9 @@ impl UpdaterHandle {
 		if initial == UpdateStatus::Idle && spawn_loop {
 			let bg = handle.clone();
 			let _task = tasks::spawn("updater daily loop", async move {
-				let mut due = clock::now_ms();
 				loop {
 					bg.run_check(false).await;
-					due += DAY_MS;
-					clock::sleep_until(due).await;
+					clock::sleep(DAY_MS).await;
 				}
 			});
 		}
@@ -226,12 +226,12 @@ impl UpdaterHandle {
 		});
 	}
 
-	/// Installs a verified update held in memory after services have stopped. Errors are logged
-	/// without aborting shutdown.
+	/// Installs a verified update held in memory after services have stopped, and with `restart`
+	/// starts the app again. Errors are logged without aborting shutdown.
 	pub(crate) fn install_on_quit(&self, restart: bool) {
 		let Some(archive) = self.held().take() else { return };
 		eprintln!("updater: installing {}", archive.version);
-		if let Err(err) = install_verified(&archive.version, &archive.bytes, restart) {
+		if let Err(err) = install_verified(&archive.version, &archive.bytes, restart, self.inner.config.exe.as_deref()) {
 			eprintln!("updater error: {err}");
 		}
 	}
@@ -312,11 +312,7 @@ impl UpdaterHandle {
 	}
 
 	async fn download_bytes(&self, url: &str, version: &str) -> Result<Vec<u8>, String> {
-		let client = reqwest::Client::builder()
-			.user_agent(format!("godspeed/{}", self.inner.config.current_version))
-			.timeout(DOWNLOAD_TIMEOUT)
-			.build()
-			.map_err(|err| err.to_string())?;
+		let client = download_client(&self.inner.config.current_version).map_err(|err| err.to_string())?;
 		let response = client.get(url).send().await.map_err(|err| err.to_string())?;
 		if !response.status().is_success() {
 			return Err(format!("download returned HTTP {}", response.status().as_u16()));
@@ -351,9 +347,13 @@ fn disabled_reason(config: &UpdaterConfig) -> Option<&'static str> {
 		return Some("no update signing key in this build");
 	}
 	if config.target.is_none() {
-		return Some("unsupported platform");
+		return Some("no update can replace this copy of the app");
 	}
 	None
+}
+
+fn download_client(current_version: &str) -> reqwest::Result<reqwest::Client> {
+	reqwest::Client::builder().user_agent(format!("godspeed/{current_version}")).connect_timeout(HTTP_TIMEOUT).read_timeout(DOWNLOAD_SILENCE).build()
 }
 
 async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<String, String> {
@@ -483,6 +483,24 @@ mod tests {
 		);
 		LazyLock::force(&RUNTIME).block_on(handle.run_check(true));
 		assert_eq!((handle.snapshot().status, handle.snapshot().revision), (UpdateStatus::MustMove, 0));
+	}
+
+	/// The client's own description names each limit it has.
+	#[test]
+	fn a_download_is_limited_in_silence_and_not_in_its_whole_time() {
+		let whole_time = "TotalTimeout";
+		let limited = reqwest::Client::builder().timeout(DOWNLOAD_SILENCE).build().unwrap();
+		assert!(format!("{limited:?}").contains(whole_time), "the name this test looks for is still right");
+
+		let download = format!("{:?}", download_client("0.6.83").unwrap());
+		assert!(!download.contains(whole_time), "{download}");
+		assert!(download.contains("read_timeout: 60s"), "{download}");
+	}
+
+	#[test]
+	fn a_copy_that_no_update_can_replace_starts_disabled() {
+		let config = UpdaterConfig { pubkey: TEST_PUBKEY_PLAIN.to_owned(), target: None, allow_in_debug: true, ..UpdaterConfig::for_data_dir(Path::new("")) };
+		assert_eq!(UpdaterHandle::start_with_config(config, false).snapshot().status, UpdateStatus::Disabled);
 	}
 
 	#[test]

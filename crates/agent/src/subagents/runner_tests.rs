@@ -68,7 +68,8 @@ impl JobHost for Host {
 		self.delivered.lock().push(steer);
 		Box::pin(async { Err("no lesson in this test".to_owned()) })
 	}
-	fn kept_pages(&self, _path: &Path) -> BoxFuture<'static, Option<KeptPages>> {
+	fn kept_pages(&self, chat_id: &str, _path: &Path) -> BoxFuture<'static, Option<KeptPages>> {
+		assert!(self.chats.get_chat(chat_id).is_some(), "asked for the lesson that started the job");
 		Box::pin(async { None })
 	}
 	fn keep_page(&self, _file: &KeptPages, _page: u32, _markdown: &str) -> Result<(), String> {
@@ -400,8 +401,8 @@ impl JobHost for PanickingHost {
 	fn deliver(&self, steer: Json) -> BoxFuture<'static, Result<(), String>> {
 		self.inner.deliver(steer)
 	}
-	fn kept_pages(&self, path: &Path) -> BoxFuture<'static, Option<KeptPages>> {
-		self.inner.kept_pages(path)
+	fn kept_pages(&self, chat_id: &str, path: &Path) -> BoxFuture<'static, Option<KeptPages>> {
+		self.inner.kept_pages(chat_id, path)
 	}
 	fn keep_page(&self, file: &KeptPages, page: u32, markdown: &str) -> Result<(), String> {
 		self.inner.keep_page(file, page, markdown)

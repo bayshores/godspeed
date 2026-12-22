@@ -49,6 +49,21 @@ impl Programs {
 		Arc::new(AgentEnv::fixed(vec![(OsString::from("PATH"), OsString::from(path)), (OsString::from("HOME"), self.0.clone().into_os_string())]))
 	}
 
+	/// An environment whose login shell is a stand-in in this folder, giving `path` as its `PATH`,
+	/// or no answer for an empty one. Another call changes what it gives from then on. It adds a
+	/// line to `asked` each time it is asked.
+	pub(crate) fn login_shell(&self, path: &str) -> Arc<AgentEnv> {
+		use std::os::unix::fs::PermissionsExt;
+		let dir = self.0.display();
+		let shell = self.0.join("sh");
+		// It is started as `sh -l -i -c <what prints the PATH>`.
+		let script = format!("#!/bin/sh\necho asked >> '{dir}/asked'\nPATH=$(cat '{dir}/path')\nexport PATH\nexec /bin/sh -c \"$4\"\n");
+		gs_base::fsx::write_text_atomic(&self.0.join("path"), path).unwrap();
+		gs_base::fsx::write_text_atomic(&shell, &script).unwrap();
+		std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+		Arc::new(AgentEnv::asking(vec![("SHELL".into(), shell.into()), ("PATH".into(), "/usr/bin:/bin".into()), ("HOME".into(), self.0.clone().into())]))
+	}
+
 	/// A helper file that is there.
 	pub(crate) fn helper(&self) -> PathBuf {
 		let helper = self.0.join("claude-helper.mjs");

@@ -1,3 +1,5 @@
+// Modified for godspeed: a press forgets the last selected word, and Enter keeps the indentation of
+// a wrapped line (NOTICE-MODIFICATIONS.md).
 //! A text input field that allows the user to enter text.
 //!
 //! Based on the `Input` example from the `gpui` crate.
@@ -2070,9 +2072,11 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         let mut current_indent = String::new();
         let mut next_indent = String::new();
-        let line_end_affinity = self.line_end_affinity_at(offset);
-        let current_line_start_pos = self.start_of_line_at(offset, line_end_affinity);
-        let next_line_start_pos = self.end_of_line_at(offset, line_end_affinity);
+        // Modified for godspeed: the whole line, not the visual row, as only the first row of a
+        // wrapped line holds its indentation.
+        let row = self.text.offset_to_point(offset).row;
+        let current_line_start_pos = self.text.line_start_offset(row);
+        let next_line_start_pos = self.text.line_end_offset(row);
         for c in self.text.slice(current_line_start_pos..).chars() {
             if !c.is_whitespace() {
                 break;
@@ -2530,8 +2534,9 @@ impl<M: InputModeKind> InputBaseState<M> {
                             });
                             if is_pair {
                                 // Base indent: leading whitespace only.
-                                let line_end_affinity = self.line_end_affinity_at(off);
-                                let line_start = self.start_of_line_at(off, line_end_affinity);
+                                // Modified for godspeed: of the whole line, not the visual row.
+                                let row = self.text.offset_to_point(off).row;
+                                let line_start = self.text.line_start_offset(row);
                                 let mut indent = String::new();
                                 for c in self.text.slice(line_start..).chars() {
                                     if !c.is_whitespace() || c == '\n' || c == '\r' {
@@ -2896,6 +2901,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
 
         self.selecting = true;
+        // Modified for godspeed: a release outside the field never reaches `on_mouse_up`, so the
+        // word of an earlier double-click would still widen this selection.
+        self.selected_word_range = None;
         let (offset, line_end_affinity, columns_past_line_end) =
             self.resolve_mouse_position(event.position);
 
@@ -13569,6 +13577,123 @@ mod tests {
                 assert!(pos.unwrap().x > line_number_width);
             });
         });
+    }
+
+    /// Modified for godspeed: the tests of its changes to the text field, a module of their own so
+    /// that `scripts/test-gpui-base-patch.mjs` can run them by name.
+    mod godspeed {
+        use super::*;
+
+        /// A word selected by a double-click whose release is outside the field does not widen
+        /// the selection of the next drag, also when the text is shorter by then.
+        #[gpui::test]
+        fn a_drag_after_a_release_outside_selects_only_what_it_covers(cx: &mut TestAppContext) {
+            cx.update(crate::init);
+            let view = multi_line(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            let input = &view.input;
+            let at = |offset: usize, cx: &mut VisualTestContext| {
+                cx.run_until_parked();
+                input.read_with(cx, |state, _| {
+                    let bounds = state.range_to_bounds(&(offset..offset + 1)).unwrap();
+                    point(bounds.left() + px(1.), bounds.center().y)
+                })
+            };
+            let outside = point(px(-100.), px(-100.));
+            let none = gpui::Modifiers::default();
+
+            for (typed, end) in [(None, 5), (Some("hi you"), 2)] {
+                cx.update(|window, cx| {
+                    input.update(cx, |state, cx| {
+                        state.set_value("alpha beta gamma delta", window, cx);
+                    });
+                });
+                let word = at(19, &mut cx);
+                cx.simulate_event(MouseDownEvent {
+                    position: word,
+                    button: MouseButton::Left,
+                    modifiers: none,
+                    click_count: 2,
+                    first_mouse: false,
+                });
+                cx.simulate_mouse_up(outside, MouseButton::Left, none);
+                input.read_with(&cx, |state, _| assert_eq!(state.selected_range(), 17..22));
+                if let Some(typed) = typed {
+                    cx.update(|window, cx| {
+                        input.update(cx, |state, cx| {
+                            state.select_all(window, cx);
+                            state.replace_text_in_range(None, typed, window, cx);
+                        });
+                    });
+                }
+
+                let (from, to) = (at(0, &mut cx), at(end, &mut cx));
+                cx.simulate_mouse_down(from, MouseButton::Left, none);
+                cx.simulate_mouse_move(to, MouseButton::Left, none);
+                cx.simulate_mouse_up(to, MouseButton::Left, none);
+                input.read_with(&cx, |state, _| assert_eq!(state.selected_range(), 0..end));
+            }
+
+            cx.update(|window, cx| input.update(cx, |state, cx| state.copy(&Copy, window, cx)));
+            let copied = cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(copied.as_deref(), Some("hi"));
+        }
+
+        /// Enter at the end of a line of code that wraps keeps the indentation of the line, not
+        /// that of its last visual row.
+        #[gpui::test]
+        fn enter_on_a_wrapped_line_keeps_its_indentation(cx: &mut TestAppContext) {
+            let view = InputView::<EditorMode>::new(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            cx.simulate_resize(size(px(240.), px(300.)));
+            cx.run_until_parked();
+            let line = format!("    {}", ["word"; 60].join(" "));
+            for (before, after) in [
+                ("|", "\n    |"),
+                (" {|", " {\n      |"),
+                (" {|}", " {\n      |\n    }"),
+            ] {
+                setup_cursors(&mut cx, &view.input, &format!("{line}{before}"));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    view.input.update(cx, |state, cx| {
+                        assert!(
+                            state.display_map.wrap_row_count() > state.text.lines_len(),
+                            "the line must wrap"
+                        );
+                        let enter = Enter {
+                            secondary: false,
+                            shift: false,
+                        };
+                        state.enter(&enter, window, cx);
+                    });
+                });
+                assert_cursors(&mut cx, &view.input, &format!("{line}{after}"));
+            }
+        }
+
+        /// Up with a selection goes one line up from the start of the selection, in its column.
+        #[gpui::test]
+        fn up_from_a_selection_moves_one_line_from_its_start(cx: &mut TestAppContext) {
+            let view = multi_line(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.set_value("one\ntwo\nthree", window, cx);
+                });
+            });
+            cx.run_until_parked();
+            for (selected, caret) in [(8..13, 4), (9..10, 5), (4..7, 0)] {
+                cx.update(|window, cx| {
+                    view.input.update(cx, |state, cx| {
+                        assert!(state.last_layout.is_some());
+                        state.set_selected_range(selected.clone(), cx);
+                        state.up(&MoveUp, window, cx);
+                        assert_eq!(state.selected_range(), caret..caret, "from {selected:?}");
+                    });
+                });
+            }
+        }
     }
 }
 

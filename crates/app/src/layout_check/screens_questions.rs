@@ -14,6 +14,7 @@ use super::lesson_fixture::{CHAT_ID, arrival_record};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, tab_to, views};
 use crate::frame::Frame;
 use crate::headless;
+use crate::kit::files_in::tests::answer_picker;
 use crate::kit::{ctl, popup, reg, teacher_sheet};
 use crate::pages::Place;
 use crate::pages::lesson::{Answer, Waits};
@@ -21,6 +22,7 @@ use crate::records::lesson::PendingQuestion;
 use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_questions::{build_pending_question, review_pending_question};
 use crate::view_state::ViewStateStore;
+use crate::writing::WritingBox;
 
 const SHOT_DIR_ENV: &str = "GS_QUESTIONS_SHOTS";
 
@@ -448,4 +450,35 @@ fn earlier_turn_thinking_toggles_per_row_and_globally_with_cmd_t() {
 	});
 	settle(&mut cx, window);
 	assert!(!cx.update(|cx| frame.read(cx).lesson().read(cx).show_thinking), "switching lessons resets show_thinking");
+}
+
+/// The picker leaves the window free, so the learner can be in another chat when it answers.
+#[test]
+fn a_file_picked_for_one_chat_waits_in_that_chats_box() {
+	let temp_dir = std::env::temp_dir().join(format!("gs-pick-chat-{}", ids::uuid()));
+	std::fs::create_dir_all(&temp_dir).unwrap();
+	let pdf_path = temp_dir.join("homework.pdf");
+	gs_base::fsx::write_atomic(&pdf_path, b"%PDF-1.4\n", None).unwrap();
+	let (mut cx, window, frame) = open_lesson_with_question(WIDTHS[0].0, multi_choice_question(), None);
+	let open_chat = |cx: &mut HeadlessAppContext, id: &'static str| {
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |page, cx| page.open_chat(id.into(), None, None, Vec::new(), &crate::view_state::ViewState::default(), cx));
+		});
+		cx.run_until_parked();
+		settle(cx, window);
+	};
+	let attached = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).lesson().read(cx).writing.read(cx).tray().files().iter().map(|f| f.attachment.name.clone()).collect::<Vec<_>>());
+
+	cx.update(|cx| {
+		let writing = frame.read(cx).lesson().read(cx).writing.clone();
+		writing.update(cx, WritingBox::open_picker);
+	});
+	open_chat(&mut cx, "chat_other");
+	cx.update(|cx| answer_picker("Add pictures or PDFs", Ok(Some(vec![pdf_path.clone()])), cx));
+	cx.run_until_parked();
+	assert!(attached(&mut cx).is_empty(), "the file landed in the chat on screen");
+	open_chat(&mut cx, CHAT_ID);
+	assert_eq!(attached(&mut cx), ["homework.pdf"], "the file was lost");
+	let _ = std::fs::remove_dir_all(&temp_dir);
 }

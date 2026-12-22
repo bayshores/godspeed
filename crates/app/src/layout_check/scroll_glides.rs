@@ -12,7 +12,7 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollHandle, point, px, size};
 use gs_base::clock;
 
-use super::lesson_fixture::{CHAT_ID, PAGE_BYTES};
+use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, file_mark};
 use super::lesson_views::load_arrival;
 use super::progress_views::{FULL, SPARSE, two_full};
 use super::reach::{click_in_sight, region_bounds};
@@ -27,6 +27,7 @@ use crate::look::ActiveLook as _;
 use crate::pages::lesson::{Block, LessonPage};
 use crate::pages::{Place, SpacePage};
 use crate::reading::SourceOpened;
+use crate::reading::cite::Source;
 
 /// One 120 Hz frame: the clock moves a frame, the frames asked for are given, and the window draws.
 pub(super) fn next_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
@@ -91,10 +92,10 @@ pub(super) fn wheel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Po
 }
 
 /// The teacher's first passage in the chat sends a press on its mark of `source`.
-fn cite(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>, source: &str) {
+pub(super) fn cite(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>, source: Source) {
 	cx.update(|cx| {
 		let passage = page.read(cx).blocks.iter().find_map(|block| if let Block::Passage { text, .. } = block { Some(text.clone()) } else { None }).expect("the chat has no passage");
-		passage.update(cx, |_, cx| cx.emit(SourceOpened(source.to_owned())));
+		passage.update(cx, |_, cx| cx.emit(SourceOpened(source)));
 	});
 }
 
@@ -109,7 +110,7 @@ fn a_cited_page_in_the_open_document_panel_glides_into_sight() {
 	let (room, screen) = (f32::from(scroll.max_offset().y), f32::from(scroll.bounds().size.height));
 	assert!(room > 150., "the Document panel's pages do not scroll ({room})");
 
-	cite(&mut cx, &page, "Week 6 slides.pdf, p. 2");
+	cite(&mut cx, &page, file_mark("f_slides", "p. 2", "Week 6 slides.pdf"));
 	let places = film(&mut cx, window, "scroll-doc", |_| down(&scroll));
 	let to = places[places.len() - 1];
 	let second = cx.update_window(window, |_, window, _| window.find(reg("doc-panel:page-2")).bounds().top() - scroll.bounds().top()).unwrap();
@@ -122,7 +123,7 @@ fn a_cited_page_in_the_open_document_panel_glides_into_sight() {
 
 	// Under Reduce Motion the pages are at the cited one at once.
 	cx.update(|cx| cx.set_reduce_motion(true));
-	cite(&mut cx, &page, "Week 6 slides.pdf, p. 1");
+	cite(&mut cx, &page, file_mark("f_slides", "p. 1", "Week 6 slides.pdf"));
 	next_frame(&mut cx, window);
 	next_frame(&mut cx, window);
 	assert_eq!(down(&scroll), 0., "under Reduce Motion the pages glided back to the first");
@@ -144,7 +145,7 @@ fn a_cited_page_stays_in_view_as_the_pages_around_it_load() {
 		});
 	});
 	settle(&mut cx, window);
-	cite(&mut cx, &page, "Week 6 slides.pdf, p. 30");
+	cite(&mut cx, &page, file_mark("f_slides", "p. 30", "Week 6 slides.pdf"));
 	settle(&mut cx, window);
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {

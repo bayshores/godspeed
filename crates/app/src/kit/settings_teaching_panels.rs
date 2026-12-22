@@ -21,21 +21,21 @@ const TAVILY_SIGNUP_URL: &str = "https://app.tavily.com/home";
 /// The optional Tavily key under Web search, set in a well: the saved key's end and this month's
 /// use, or the way to add one. While it is typed it is a field with Save and Cancel.
 pub(super) fn draw_search_key(page: &Entity<SettingsTeachingPage>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (search, tavily_input, changing, busy, error) = {
+	let (search, tavily_input, changing, checking, error) = {
 		let s = page.read(cx);
-		(s.web_search.clone(), s.tavily_input.clone(), s.changing_tavily, s.busy, s.tavily_error.clone())
+		(s.web_search.clone(), s.tavily_input.clone(), s.changing_tavily, s.checking_key, s.tavily_error.clone())
 	};
 	let inner: AnyElement = match search {
 		Read::Waiting { .. } => Words::new("Checking web search...", Role::Ui, cx.look().tokens.text.two).named(PAGE, "tavily-loading").into_any_element(),
 		Read::Failed(msg) => Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "tavily-failed").wraps().into_any_element(),
-		Read::Ready(_) if changing => draw_key_editor(page, &tavily_input, busy, error, window, cx),
-		Read::Ready(record) => draw_key_row(page, &record, busy, error, cx),
+		Read::Ready(_) if changing => draw_key_editor(page, &tavily_input, checking, error, window, cx),
+		Read::Ready(record) => draw_key_row(page, &record, checking, error, cx),
 	};
 	let tokens = &cx.look().tokens;
 	div().w_full().pb(px(14.)).child(div().w_full().px(px(14.)).rounded(tokens.radius.block).bg(tokens.surface.well).child(inner)).into_any_element()
 }
 
-fn draw_key_row(page: &Entity<SettingsTeachingPage>, record: &WebSearchRecord, busy: bool, error: Option<gpui_kit::SharedString>, cx: &App) -> AnyElement {
+fn draw_key_row(page: &Entity<SettingsTeachingPage>, record: &WebSearchRecord, checking: bool, error: Option<gpui_kit::SharedString>, cx: &App) -> AnyElement {
 	let change_page = page.clone();
 	let open_editor = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
 		change_page.update(cx, |p, cx| {
@@ -48,7 +48,7 @@ fn draw_key_row(page: &Entity<SettingsTeachingPage>, record: &WebSearchRecord, b
 	let (hint, control) = match &record.key_end {
 		Some(end) => {
 			let rm_page = page.clone();
-			let remove = keys::quiet(PAGE, "tavily-remove", "Remove", cx).disabled(busy).on_click(move |_, _, cx| rm_page.update(cx, SettingsTeachingPage::remove_tavily));
+			let remove = keys::quiet(PAGE, "tavily-remove", "Remove", cx).disabled(checking).on_click(move |_, _, cx| rm_page.update(cx, SettingsTeachingPage::remove_tavily));
 			let hint = match (record.used, &record.error) {
 				(Some(used), _) => format!("{} {}", comma_number(used), tavily_usage_line(record.limit)),
 				(None, Some(why)) => why.clone(),
@@ -78,16 +78,17 @@ fn draw_key_row(page: &Entity<SettingsTeachingPage>, record: &WebSearchRecord, b
 fn draw_key_editor(
 	page: &Entity<SettingsTeachingPage>,
 	tavily_input: &Entity<gpui_kit::component::input::InputState>,
-	busy: bool,
+	checking: bool,
 	error: Option<gpui_kit::SharedString>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
 	let input_el = field(PAGE, "tavily-input", tavily_input, error, window, cx);
 	let save_page = page.clone();
-	let save_btn = keys::main(PAGE, "tavily-save", "Save key", cx).disabled(busy).on_click(move |_, window, cx| save_page.update(cx, |p, cx| p.save_tavily(window, cx)));
+	let save_btn = keys::main(PAGE, "tavily-save", if checking { "Checking..." } else { "Save key" }, cx).disabled(checking).on_click(move |_, window, cx| save_page.update(cx, |p, cx| p.save_tavily(window, cx)));
 	let cancel_page = page.clone();
-	let cancel_btn = keys::quiet(PAGE, "tavily-cancel", "Cancel", cx).on_click(move |_, _, cx| {
+	// The service saves the key once the check accepts it, so Cancel could not keep its word then.
+	let cancel_btn = keys::quiet(PAGE, "tavily-cancel", "Cancel", cx).disabled(checking).on_click(move |_, _, cx| {
 		cancel_page.update(cx, |p, cx| {
 			p.changing_tavily = false;
 			p.tavily_error = None;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::file_cache::CacheLookup;
 
 /// A store over its own temp folder, removed when the test ends.
 struct Fixture {
@@ -85,6 +86,62 @@ fn a_record_from_before_spaces_takes_the_new_names_on_read() {
 	fx.store.save_tree("chat_new", &json!({ "nodes": [] })).unwrap();
 	let saved = fx.store.get_chat("chat_new").unwrap();
 	assert_eq!(gs_json::stringify(&saved), r#"{"id":"chat_new","classId":"kept","updatedAt":"x","messages":[{"customType":"class-context"}],"version":3,"tree":{"nodes":[]}}"#);
+}
+
+#[test]
+fn a_call_saved_as_the_teacher_sent_it_reads_as_its_tool_read_it() {
+	let fx = Fixture::new();
+	std::fs::create_dir_all(&fx.store.dir).unwrap();
+	let sent = r#"{"id":"chat_x","updatedAt":"x","messages":[
+		{"role":"user","content":"go"},
+		{"role":"assistant","content":[{"type":"text","text":"Try it."},{"type":"toolCall","id":"p1","name":"problem","arguments":{"number":1,"options":"[{\"label\":\"Yes\"},{\"label\":\"No\"}]"}}]},
+		{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"conclude","arguments":{"outcome":"\"solved\"","verdict":"Right."}}]}
+	],"version":3}"#;
+	fsx::write_text_atomic(&fx.file("chat_x"), sent).unwrap();
+	let read = fx.store.get_chat("chat_x").unwrap();
+	assert_eq!(read["messages"][1]["content"][1]["arguments"], json!({ "number": "1", "options": [{ "label": "Yes" }, { "label": "No" }] }));
+	assert_eq!(read["messages"][2]["content"][0]["arguments"], json!({ "outcome": "solved", "verdict": "Right." }));
+	assert_eq!(std::fs::read_to_string(fx.file("chat_x")).unwrap(), sent, "the file waits for the next write");
+}
+
+/// Puts a folder where `file` was, which no system reads as a file. The returned call puts the
+/// file back as it was.
+fn unreadable(file: PathBuf) -> impl FnOnce() {
+	let kept = file.with_extension("kept");
+	std::fs::rename(&file, &kept).unwrap();
+	std::fs::create_dir(&file).unwrap();
+	move || {
+		std::fs::remove_dir(&file).unwrap();
+		std::fs::rename(&kept, &file).unwrap();
+	}
+}
+
+#[test]
+fn a_summary_that_could_not_be_read_is_not_kept() {
+	let fx = Fixture::new();
+	fx.seed(old("chat_a", "2026-01-02T00:00:00.000Z"));
+	let put_back = unreadable(fx.file("chat_a"));
+	assert!(fx.store.list_chats().is_empty() && fx.store.get_chat("chat_a").is_none());
+	assert!(matches!(fx.store.summaries.lookup("chat_a", &fx.file("chat_a")), CacheLookup::Miss(_)), "the failed read was kept as an answer");
+	put_back();
+	assert_eq!(fx.store.list_chats().len(), 1);
+}
+
+#[test]
+fn a_space_may_hold_every_lesson_that_cannot_be_read() {
+	let fx = Fixture::new();
+	assert!(!fx.store.space_may_hold_chats("cls_1"), "no chats at all");
+	fx.store.create_chat("Limits", None, Some("cls_2"), None, &[]).unwrap();
+	assert!(!fx.store.space_may_hold_chats("cls_1") && fx.store.space_may_hold_chats("cls_2"));
+	fx.seed(old("chat_a", "2026-01-02T00:00:00.000Z"));
+	assert!(!fx.store.space_may_hold_chats("cls_1"), "a lesson of no space");
+	let put_back = unreadable(fx.file("chat_a"));
+	assert!(fx.store.space_may_hold_chats("cls_1"), "a lesson that cannot be read");
+	put_back();
+	for unusable in ["{ broken", r#"{"id":"chat_a","updatedAt":"x","messages":[],"version":999}"#] {
+		fsx::write_text_atomic(&fx.file("chat_a"), unusable).unwrap();
+		assert!(fx.store.space_may_hold_chats("cls_1"), "{unusable}");
+	}
 }
 
 #[test]

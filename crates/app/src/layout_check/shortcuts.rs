@@ -95,39 +95,30 @@ fn a_question_mark_in_studys_box_types_and_opens_nothing() {
 	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).typed(cx)), "?", "the second question mark was typed too");
 }
 
+/// The list opened by its key over an open menu closes the menu, which is drawn over a dialog and
+/// would hide the list's close key. The keys go back to the page once the list is closed.
 #[test]
-fn esc_closes_a_dialog_then_a_menu_one_per_press() {
-	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::SavedLesson(super::lesson_fixture::CHAT_ID.into()));
-	let _ = super::lesson_views::load_arrival(&mut cx, &frame);
-	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("nav", "app"));
-	press(&mut cx, window, "?");
-	settle(&mut cx, window);
-	let open = |cx: &mut HeadlessAppContext| [shows(cx, window, list()), shows(cx, window, ctl("menu", "settings"))];
-	assert_eq!(open(&mut cx), [true, true], "the list and the menu are not both open");
-	headless::save_picture(&mut cx, window, "esc-dialog-menu-sessions");
-	for left in [[false, true], [false, false]] {
-		press(&mut cx, window, "escape");
-		settle(&mut cx, window);
-		assert_eq!(open(&mut cx), left, "one Esc did not close the top one alone");
-	}
-}
-
-/// The list's close key also closes the menu the list was opened from, so the keys the list gives
-/// back have no control on the screen to go to, and the window hears them.
-#[test]
-fn the_keys_work_after_the_list_is_closed_over_an_open_menu() {
+fn the_list_closes_an_open_menu_and_gives_the_keys_back_to_the_page() {
 	let (mut cx, window, _frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Settings);
 	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	let shown = |cx: &mut HeadlessAppContext| [shows(cx, window, list()), shows(cx, window, ctl("menu", "settings"))];
+	for closes in ["the close key", "Esc"] {
+		click_and_settle(&mut cx, window, ctl("nav", "app"));
+		assert_eq!(shown(&mut cx), [false, true], "the menu did not open before {closes}");
+		press(&mut cx, window, "?");
+		settle(&mut cx, window);
+		assert_eq!(shown(&mut cx), [true, false], "`?` did not open the list alone before {closes}");
+		if closes == "Esc" {
+			press(&mut cx, window, "escape");
+			settle(&mut cx, window);
+		} else {
+			click_and_settle(&mut cx, window, ctl("shortcuts", "close"));
+		}
+		assert_eq!(shown(&mut cx), [false, false], "{closes} did not close the list");
+	}
 	press(&mut cx, window, "?");
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, list()) && shows(&mut cx, window, ctl("menu", "settings")), "the list and the menu are not both open");
-	click_and_settle(&mut cx, window, ctl("shortcuts", "close"));
-	assert!(!shows(&mut cx, window, list()), "the close key did not close the list");
-	press(&mut cx, window, "?");
-	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, list()), "`?` did nothing after the list was closed over an open menu");
+	assert_eq!(shown(&mut cx), [true, false], "`?` did nothing after the list was closed");
 }
 
 /// The list's card bounds between frames of its hanging reveal: `(top, height)`.

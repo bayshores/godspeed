@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use gs_base::clock;
-use gs_core::graph::chains::resolve_target_id;
+use gs_core::graph::chains::{resolve_target_id, target_ids};
 use gs_core::messages::native_messages::active_problem_of;
 use gs_core::session::argument_heal::heal_encoded_arguments;
 use gs_core::session::problem_testing::{problem_test, problem_test_fields};
@@ -163,9 +163,7 @@ fn normalize_target(mut args: Json, graph_nodes: Option<&GraphNodes>) -> Json {
 			obj.remove("target");
 		}
 		(Some(nodes), Some(target)) if !target.is_empty() => {
-			let list = nodes();
-			let resolved: Vec<Json> = target.iter().map(|t| t.as_str().and_then(|name| resolve_target_id(name, &list)).map_or_else(|| t.clone(), Json::from)).collect();
-			obj.insert("target", resolved);
+			obj.insert("target", target_ids(&target, &nodes()));
 		}
 		(Some(_), _) => {
 			obj.remove("target");

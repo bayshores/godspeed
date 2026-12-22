@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use gs_core::graph::graph::GraphDelta;
 use gs_json::{Json, json, parse, stringify};
 use gs_store::graph::{GraphStores, Ledger};
@@ -186,6 +188,67 @@ fn source_records_need_an_id_and_unknown_ids_change_nothing() {
 	assert_eq!(texts(&read), [stringify(&source("s_ok"))]);
 	lab.put("graph/sources.json", "not json");
 	assert!(graph.read_sources(None).unwrap().is_empty());
+}
+
+#[test]
+fn a_ledger_that_cannot_be_read_is_an_error_and_nothing_is_rewritten_from_it() {
+	let lab = Lab::new("graph-unreadable-ledger");
+	stores(&lab).append(None, Ledger::Nodes, &node("n_1")).unwrap();
+	stores(&lab).append(None, Ledger::Chains, &chain("c_1")).unwrap();
+	let chains = lab.get("graph/chains.jsonl");
+	// A store that never read the ledgers, as after a start.
+	let graph = stores(&lab);
+	let put_back = lab.unreadable("graph/nodes.jsonl");
+	assert!(graph.read(None, Ledger::Nodes).is_err());
+	let rewrite = graph.apply(None, |_| Ok(((), GraphDelta { rewrite_chains: Some(vec![]), ..GraphDelta::default() })));
+	assert!(rewrite.is_err(), "the graph was changed from facts nobody read");
+	assert_eq!(lab.get("graph/chains.jsonl"), chains);
+	put_back();
+	assert_eq!(graph.read(None, Ledger::Nodes).unwrap().len(), 1, "the failed read was kept");
+}
+
+#[test]
+fn a_notes_source_is_not_saved_over_sources_that_cannot_be_read() {
+	let lab = Lab::new("graph-unreadable-sources");
+	let graph = stores(&lab);
+	graph.upsert_source(None, &source("s_1")).unwrap();
+	graph.upsert_source(None, &source("s_2")).unwrap();
+	let put_back = lab.unreadable("graph/sources.json");
+	assert!(graph.upsert_source(None, &source("s_3")).is_err());
+	assert!(graph.read_sources(None).is_err());
+	put_back();
+	assert_eq!(texts(&graph.read_sources(None).unwrap()), [stringify(&source("s_1")), stringify(&source("s_2"))]);
+}
+
+#[test]
+fn a_stamp_that_cannot_be_read_is_not_replaced() {
+	let lab = Lab::new("graph-unreadable-stamp");
+	lab.put("graph/format.json", "{\"version\": 2}");
+	let graph = stores(&lab);
+	let put_back = lab.unreadable("graph/format.json");
+	assert!(graph.append(None, Ledger::Nodes, &node("n_1")).is_err());
+	assert!(graph.read(None, Ledger::Nodes).is_err());
+	assert!(!lab.exists("graph/nodes.jsonl"), "a fact was written into a graph of an unknown format");
+	put_back();
+	assert_eq!(graph.read(None, Ledger::Nodes), Err(NEWER.to_owned()));
+}
+
+#[test]
+fn moving_a_topic_keeps_the_places_that_were_never_read() {
+	let lab = Lab::new("graph-unreadable-layout");
+	let graph = stores(&lab);
+	let place = |id: &str, at: [f32; 2]| HashMap::from([(id.to_owned(), at)]);
+	graph.write_layout(None, &place("t_1", [0.25, 0.75])).unwrap();
+	let put_back = lab.unreadable("graph/layout.json");
+	assert!(graph.read_layout(None).is_err());
+	assert!(graph.write_layout(None, &place("t_2", [0.5, 0.5])).is_err());
+	put_back();
+	assert_eq!(graph.read_layout(None).unwrap(), place("t_1", [0.25, 0.75]));
+	// The page's read failed and the disk is well again: the picture knows only the topic it moved.
+	graph.write_layout(None, &place("t_2", [0.5, 0.5])).unwrap();
+	assert_eq!(graph.read_layout(None).unwrap(), HashMap::from([("t_1".to_owned(), [0.25, 0.75]), ("t_2".to_owned(), [0.5, 0.5])]));
+	graph.write_layout(None, &place("t_1", [0.5, 0.25])).unwrap();
+	assert_eq!(graph.read_layout(None).unwrap()["t_1"], [0.5, 0.25], "a moved topic did not take its new place");
 }
 
 #[test]

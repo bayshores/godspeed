@@ -11,6 +11,7 @@ use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, SharedStr
 use gs_base::clock;
 use gs_base::time::DAY_MS;
 use gs_core::mocks::mock::MockState;
+use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::spaces::today_note::local_day;
 use gs_json::json;
 
@@ -206,6 +207,7 @@ pub(super) fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
 		today: local_day(now_ms),
 		topic_tallies,
 		coverage,
+		space_facts: 30,
 		lessons,
 		about: Some(DeadlineAboutData {
 			file_id: "f_about".into(),
@@ -296,6 +298,7 @@ fn sample_empty_late_detail(now_ms: i64) -> DeadlineDetailData {
 		today: local_day(now_ms),
 		topic_tallies: HashMap::new(),
 		coverage: HashMap::new(),
+		space_facts: 0,
 		lessons: Vec::new(),
 		about: None,
 		request: DeadlineRequestView::default(),
@@ -350,6 +353,7 @@ fn sample_homework_detail(now_ms: i64) -> DeadlineDetailData {
 			(SharedString::from("f3"), FileCoverage { facts: 6, in_lessons: 2 }),
 			(SharedString::from("f4"), FileCoverage { facts: 5, in_lessons: 0 }),
 		]),
+		space_facts: 11,
 		lessons: Vec::new(),
 		about: None,
 		request: DeadlineRequestView::default(),
@@ -609,9 +613,73 @@ fn says_when_its_progress_could_not_be_read(now_ms: i64, pictures: bool) {
 	assert!(found(&mut cx, gpui_kit::ElementId::Name(format!("txt:{DETAIL_PAGE}:progress-failed").into())), "no word that the progress could not be read");
 	assert!(found(&mut cx, ctl(DETAIL_PAGE, "retry-progress")), "no way to try again");
 	assert!(!found(&mut cx, ctl(DETAIL_PAGE, "mock-take")), "a mock offered without the progress");
+	assert!(!found(&mut cx, gpui_kit::ElementId::Name(format!("txt:{DETAIL_PAGE}:path-note").into())), "the page says why there is no plan without knowing it");
 	if pictures {
 		headless::save_picture(&mut cx, window, "deadline-detail-no-progress-1500");
 	}
+}
+
+/// An interview whose files gave facts that are in no topic yet is not told that its plan needs
+/// study files.
+#[test]
+fn an_interview_with_facts_is_not_asked_for_a_study_guide() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	let mut asks_for_guide = |with_facts: bool| {
+		let mut detail = sample_exam_detail(now_ms);
+		detail.deadline.kind = "interview".into();
+		detail.progress.topics.clear();
+		detail.progress.ready = None;
+		if !with_facts {
+			detail.coverage.clear();
+		}
+		cx.update_window(window, |_, _, cx| {
+			let page = frame.read(cx).deadline_detail().clone();
+			page.update(cx, |p, cx| p.set_fixture(detail, cx));
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, _| window.try_find(ctl(DETAIL_PAGE, "ask-guide")).is_some()).unwrap()
+	};
+	assert!(asks_for_guide(false), "an interview with no facts offers no study guide");
+	assert!(!asks_for_guide(true), "an interview whose files gave facts asks for study files");
+}
+
+/// "Couldn't save that" goes once the learner saves the deadline in its Edit dialog, and once they
+/// leave the page.
+#[test]
+fn a_failed_save_is_forgotten_once_the_deadline_is_saved_or_left() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	prepare_deadline_detail(&mut cx, window, &frame);
+	let page = cx.update(|cx| frame.read(cx).deadline_detail().clone());
+	let failed = Some(SharedString::from("Couldn't save that. Try again."));
+
+	let left = cx
+		.update_window(window, |_, window, cx| {
+			page.update(cx, |page, cx| {
+				page.save_error = failed.clone();
+				page.open_edit(window, cx);
+			});
+			let dialog = page.read(cx).dialog.clone().expect("the Edit dialog is open");
+			dialog.update(cx, |dialog, cx| {
+				dialog.set_kind("quiz".into(), window, cx);
+				dialog.save(window, cx);
+			});
+			page.read(cx).save_error.clone()
+		})
+		.unwrap();
+	assert_eq!(left, None, "the page still says it couldn't save after the dialog saved");
+
+	let left = cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.save_error = failed;
+			page.leave_detail();
+			page.open_deadline(&"dl_mid".into(), cx);
+			page.save_error.clone()
+		})
+	});
+	assert_eq!(left, None, "a later visit shows an error of an earlier one");
 }
 
 /// "What's on it" keeps one left edge and one right edge: a file's facts end where "Pick files"
@@ -638,6 +706,57 @@ fn whats_on_it_keeps_its_edges() {
 	assert!((facts.right() - pick.right()).abs() <= px(0.5), "the facts end at {:?} and Pick files at {:?}", facts.right(), pick.right());
 	assert!((day.left() - head.left()).abs() <= px(0.5), "the day begins at {:?} and its heading at {:?}", day.left(), head.left());
 	assert_eq!(toggle.as_deref(), Some("Show 1 left out"));
+}
+
+/// A deadline whose every file was left out still shows them behind their key, each with "Add
+/// back", so a check pressed by mistake on the last file can be undone.
+#[test]
+fn a_deadline_with_every_file_left_out_can_add_them_back() {
+	let now_ms = clock::now_ms();
+	for kind in ["exam", "interview"] {
+		for (width, class) in WIDTHS {
+			let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+			let mut detail = sample_exam_detail(now_ms);
+			detail.deadline.kind = kind.into();
+			detail.deadline.file_ids.clear();
+			cx.update(|cx| frame.read(cx).deadline_detail().clone().update(cx, |p, cx| p.set_fixture(detail, cx)));
+			settle(&mut cx, window);
+			let shown = |cx: &mut HeadlessAppContext, id: ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
+			assert!(shown(&mut cx, ctl(DETAIL_PAGE, "left-out-toggle")), "no key for what the {kind} leaves out at {width}");
+
+			let page = cx.update(|cx| frame.read(cx).deadline_detail().clone());
+			cx.update(|cx| page.update(cx, DeadlineDetailPage::toggle_left_out));
+			settle(&mut cx, window);
+			assert!(shown(&mut cx, reg("deadline:left-out")), "the files the {kind} leaves out are not listed at {width}");
+			let add_back = format!("ctl:{DETAIL_PAGE}:add-back-");
+			let can_add_back = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with(&add_back)))).unwrap();
+			assert!(can_add_back, "the {kind}'s left-out file has no Add back at {width}");
+			let breaches = check_frame_rules(&mut cx, window, class);
+			assert!(breaches.is_empty(), "{kind} with every file left out at {width}:\n{}", breaches.join("\n"));
+		}
+	}
+}
+
+/// The keys that ask the teacher about an interview with nothing linked are off while a request
+/// runs, and on again after it.
+#[test]
+fn the_ask_keys_are_off_while_a_request_runs() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	for running in [Some(RequestKind::Coverage), None] {
+		let mut detail = sample_exam_detail(now_ms);
+		detail.deadline.kind = "interview".into();
+		detail.deadline.file_ids.clear();
+		detail.progress.topics.clear();
+		detail.progress.ready = None;
+		detail.request.running = running;
+		cx.update(|cx| frame.read(cx).deadline_detail().clone().update(cx, |p, cx| p.set_fixture(detail, cx)));
+		settle(&mut cx, window);
+		for thing in ["covers-ask", "ask-guide"] {
+			let off = cx.update_window(window, |_, window, _| window.find(ctl(DETAIL_PAGE, thing)).disabled()).unwrap() == Some(true);
+			assert_eq!(off, running.is_some(), "{thing} with the request {running:?}");
+		}
+	}
 }
 
 /// In its last hour the status line counts minutes, and its digits keep one width, so the line

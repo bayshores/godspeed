@@ -68,7 +68,8 @@ pub(crate) type BowSignCache = ((u32, u32), HashMap<(String, String), f32>);
 #[derive(Clone)]
 pub(crate) struct DeleteAsk {
 	/// The facts still to go: one leaves once deleted or gone from the graph.
-	pub(crate) nodes: Vec<AskedFact>,
+	/// The draw holds the same list, so a change makes a new one and the question's lines can tell.
+	pub(crate) nodes: Rc<Vec<AskedFact>>,
 	pub(crate) from: AskedFrom,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
@@ -238,10 +239,13 @@ fn subscribe_graph_events(app: Option<&Arc<gs_services::App>>, cx: &mut Context<
 					EventKind::FilesRemoved,
 					EventKind::VaultNotesChanged,
 					EventKind::MocksChanged,
+					EventKind::GraphChanged,
 				],
 				cx,
 				|page: &mut GraphPage, event, cx| {
-					if page.active || (page.ambient && !matches!(event.kind, EventKind::ActivityChanged | EventKind::ChatsChanged)) {
+					// The sky behind another page reads again with the feed, which hears of a changed graph too.
+					let heard = !matches!(event.kind, EventKind::ActivityChanged | EventKind::ChatsChanged | EventKind::GraphChanged);
+					if page.active || (page.ambient && heard) {
 						page.reload(cx);
 					}
 				},
@@ -517,7 +521,9 @@ impl GraphPage {
 				}
 				match result {
 					Ok(Ok((data, unread, layout))) => {
-						page.land_layout(layout_at, layout, &data.topics);
+						if let Some(layout) = layout {
+							page.land_layout(layout_at, layout, &data.topics);
+						}
 						page.landed(data, unread, cx);
 					}
 					Ok(Err(why)) | Err(why) => {
@@ -572,7 +578,7 @@ impl GraphPage {
 		}
 		// A fact gone in the background leaves the question; a running delete prunes its own.
 		if let Some(ask) = self.delete_ask.as_mut().filter(|ask| !ask.busy) {
-			ask.nodes.retain(|fact| valid_ids.contains(fact.id.as_str()));
+			Rc::make_mut(&mut ask.nodes).retain(|fact| valid_ids.contains(fact.id.as_str()));
 		}
 		if self.delete_ask.as_ref().is_some_and(|ask| ask.nodes.is_empty()) {
 			self.delete_ask = None;

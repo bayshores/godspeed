@@ -41,6 +41,18 @@ impl Lab {
 		self.file(rel).exists()
 	}
 
+	/// Puts a folder where a file was, which no system reads as a file. The returned call puts the
+	/// file back as it was.
+	pub fn unreadable(&self, rel: &str) -> impl FnOnce() {
+		let (file, kept) = (self.file(rel), self.file(&format!("{rel}.kept")));
+		std::fs::rename(&file, &kept).unwrap();
+		std::fs::create_dir(&file).unwrap();
+		move || {
+			std::fs::remove_dir(&file).unwrap();
+			std::fs::rename(&kept, &file).unwrap();
+		}
+	}
+
 	/// Sorted file names in a folder of the data folder.
 	pub fn names(&self, rel: &str) -> Vec<String> {
 		let mut names: Vec<String> = std::fs::read_dir(self.file(rel)).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();

@@ -3,6 +3,7 @@
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::hash::Hash;
 use std::path::Path;
 use std::time::SystemTime;
@@ -43,20 +44,31 @@ impl<K: Hash + Eq, T: Clone> FileCache<K, T> {
 	}
 
 	/// `file`'s parsed value for `key`: the kept one while the file is unchanged, else `parse`'s,
-	/// which is then kept. None when the file is missing, or when `parse` gives none (not kept).
+	/// which is then kept. None when `parse` gives none, as for a missing file (not kept).
 	pub(crate) fn load<Q>(&self, key: &Q, file: &Path, parse: impl FnOnce() -> Option<T>) -> Option<T>
 	where
 		K: Borrow<Q>,
 		Q: Hash + Eq + ToOwned<Owned = K> + ?Sized,
 	{
+		self.try_load(key, file, || Ok::<_, Infallible>(parse())).unwrap_or_default()
+	}
+
+	/// `load` for a `parse` that can fail. A failure is not kept, so the next load reads again.
+	pub(crate) fn try_load<Q, E>(&self, key: &Q, file: &Path, parse: impl FnOnce() -> Result<Option<T>, E>) -> Result<Option<T>, E>
+	where
+		K: Borrow<Q>,
+		Q: Hash + Eq + ToOwned<Owned = K> + ?Sized,
+	{
 		let stamp = match self.lookup(key, file) {
-			CacheLookup::Hit(value) => return Some(value),
-			CacheLookup::Missing => return None,
-			CacheLookup::Miss(stamp) => stamp,
+			CacheLookup::Hit(value) => return Ok(Some(value)),
+			CacheLookup::Miss(stamp) => Some(stamp),
+			CacheLookup::Missing => None,
 		};
 		let value = parse()?;
-		self.put_stamp(key.to_owned(), stamp, value.clone());
-		Some(value)
+		if let (Some(stamp), Some(value)) = (stamp, &value) {
+			self.put_stamp(key.to_owned(), stamp, value.clone());
+		}
+		Ok(value)
 	}
 
 	/// Checks `file`'s modified time and size before reading: returns a cached value on hit, a

@@ -160,7 +160,7 @@ impl OnboardingPage {
 		if self.busy {
 			return;
 		}
-		let entity = cx.entity().downgrade();
+		let entity = cx.weak_entity();
 		self._picker = Some(pick_paths(
 			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Link notes folder".into()) },
 			Rc::new(move |paths, cx| {
@@ -172,6 +172,7 @@ impl OnboardingPage {
 					});
 				}
 			}),
+			Self::show_failed_pick(cx),
 			cx,
 		));
 	}
@@ -180,7 +181,7 @@ impl OnboardingPage {
 		if self.busy {
 			return;
 		}
-		let entity = cx.entity().downgrade();
+		let entity = cx.weak_entity();
 		self._picker = Some(pick_paths(
 			PickOptions { files: true, directories: false, multiple: true, prompt: Some("Add notes and slides".into()) },
 			Rc::new(move |paths, cx| {
@@ -192,8 +193,20 @@ impl OnboardingPage {
 					});
 				}
 			}),
+			Self::show_failed_pick(cx),
 			cx,
 		));
+	}
+
+	/// Says on the page why no picker opened.
+	fn show_failed_pick(cx: &Context<Self>) -> impl FnOnce(SharedString, &mut App) + 'static + use<> {
+		let page = cx.weak_entity();
+		move |why, cx| {
+			let _ = page.update(cx, |this, cx| {
+				this.error = Some(why);
+				cx.notify();
+			});
+		}
 	}
 
 	/// Files dropped on Notes and slides, as the Tauri app takes them: a folder among them is

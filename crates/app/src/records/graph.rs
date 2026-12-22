@@ -1,7 +1,7 @@
 //! Single owner for reading and mutating the Knowledge Graph via `gs_services`:
 //! parses `progress_for` (topics, topic links, fact progress, grouping flags) and `graph_view`
-//! (propositions, chains, session titles, file sources), deletes nodes sequentially, imports
-//! No-space notes files, and resolves fact source files on disk.
+//! (propositions, chains, session titles, file sources), imports No-space notes files, and
+//! resolves fact source files on disk.
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -16,7 +16,7 @@ use gs_core::study::Tally;
 use gs_core::study::progress::TopicStatus;
 use gs_json::Json;
 use gs_services::graph::extraction::{NotesImportInput, extraction};
-use gs_services::graph::graph::{delete_graph_node, graph_view};
+use gs_services::graph::graph::graph_view;
 use gs_services::graph::progress::progress_for;
 use gs_services::spaces::file_links::space_file_links;
 use gs_services::spaces::space_card::space_file_path;
@@ -211,13 +211,6 @@ impl GraphData {
 	}
 }
 
-/// Outcome of deleting one or more graph nodes sequentially.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeleteNodesOutcome {
-	pub(crate) deleted: Vec<String>,
-	pub(crate) error: Option<String>,
-}
-
 /// Outcome of importing one notes file into the No-space graph.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NotesImportResult {
@@ -406,15 +399,10 @@ fn load_topic_files(app: &gs_services::App, space_id: &str) -> HashMap<SharedStr
 		.collect()
 }
 
-/// Reads saved custom normalized cluster positions for `scope` from `layout.json`.
-pub(crate) fn read_graph_layout(app: &Arc<gs_services::App>, scope: Option<&str>) -> HashMap<String, [f32; 2]> {
-	match app.stores.graphs.read_layout(scope) {
-		Ok(positions) => positions,
-		Err(err) => {
-			eprintln!("[graph] layout read failed: {err}");
-			HashMap::new()
-		}
-	}
+/// Reads saved custom normalized cluster positions for `scope` from `layout.json`. None when they
+/// could not be read, which the log says, so the picture keeps the places it shows.
+pub(crate) fn read_graph_layout(app: &Arc<gs_services::App>, scope: Option<&str>) -> Option<HashMap<String, [f32; 2]>> {
+	app.stores.graphs.read_layout(scope).inspect_err(|err| eprintln!("[graph] layout read failed: {err}")).ok()
 }
 
 fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedString, SharedString>, bool) {
@@ -438,29 +426,6 @@ fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedSt
 		}
 	}
 	(map, obsidian)
-}
-
-/// Deletes each fact in its own space, `(id, space)`, one at a time in order, stopping at the first
-/// refusal or error. A fact not there to delete went already, in an earlier try or in the
-/// background, so it counts as deleted.
-pub(crate) fn delete_graph_nodes(app: &Arc<gs_services::App>, ids: &[(String, Option<String>)]) -> DeleteNodesOutcome {
-	let mut deleted = Vec::new();
-	let mut error = None;
-	for (id, scope) in ids {
-		match delete_graph_node(app, id, scope.as_deref()) {
-			Ok(Ok(_)) => deleted.push(id.clone()),
-			Ok(Err(refusal)) if refusal.gone() => deleted.push(id.clone()),
-			Ok(Err(refusal)) => {
-				error = Some(refusal.error.to_owned());
-				break;
-			}
-			Err(err) => {
-				error = Some(err);
-				break;
-			}
-		}
-	}
-	DeleteNodesOutcome { deleted, error }
 }
 
 /// Imports text notes files into the No-space graph through `gs_services::graph::extraction`.
@@ -544,7 +509,7 @@ mod tests {
 		assert_eq!(snap.propositions.len(), 2);
 		assert_eq!(snap.chains.len(), 1);
 
-		let outcome = delete_graph_nodes(&app, &[("n_cond".to_owned(), None)]);
+		let outcome = gs_services::graph::graph::delete_graph_nodes(&app, &[("n_cond".to_owned(), None)]);
 		assert_eq!(outcome.error, None);
 		assert_eq!(outcome.deleted, vec!["n_cond".to_owned()]);
 

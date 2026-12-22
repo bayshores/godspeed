@@ -9,6 +9,7 @@ use std::time::Duration;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
+use gs_services::graph::graph::DeleteNodesOutcome;
 
 use super::screens_graph::{check_settled, populated_graph_fixture, prepare_space_graph};
 use super::screens_graph_shapes::{SHAPES, tag_of};
@@ -20,7 +21,7 @@ use crate::kit::{ctl, dialog, reg};
 use crate::look::compose::Width;
 use crate::pages::graph::AskedFrom;
 use crate::pages::{Place, SpacePage};
-use crate::records::graph::{DeleteNodesOutcome, GraphData};
+use crate::records::graph::GraphData;
 
 const SPACE_ID: &str = "spc_prob";
 

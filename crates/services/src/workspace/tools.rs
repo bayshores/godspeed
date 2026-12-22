@@ -122,7 +122,7 @@ pub(crate) fn workspace_fn_tools(app: &Arc<App>, agent: FolderAgent, chat_id: &s
 }
 
 /// The space of the chat `chat_id`, if it is in one.
-fn own_space(app: &App, chat_id: &str) -> Option<String> {
+pub(crate) fn own_space(app: &App, chat_id: &str) -> Option<String> {
 	app.stores.chats.get_chat(chat_id).and_then(|record| record["spaceId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned))
 }
 

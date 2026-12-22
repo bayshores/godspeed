@@ -38,21 +38,21 @@ fn refused(message: &str) -> Finalized {
 	Finalized { result: error_tool_result(message), is_error: true, duration_ms: None }
 }
 
+/// The tool named `name`, and `args` prepared and validated for it; Err is what the agent reads.
+fn settle(tools: &[Arc<dyn Tool>], name: &str, args: &Json) -> Result<(Arc<dyn Tool>, Json), String> {
+	let tool = tools.iter().find(|t| t.name() == name).ok_or_else(|| format!("Tool {name} not found"))?;
+	let prepared = tool.prepare_arguments(args.clone())?;
+	let validated = validate_tool_arguments(name, tool.parameters(), &prepared)?;
+	Ok((tool.clone(), validated))
+}
+
 /// Finds the tool, prepares and validates its arguments.
 fn prepare(tools: &[Arc<dyn Tool>], call: &Json, abort: &Abort) -> Prepared {
-	let name = text(&call["name"]);
-	let Some(tool) = tools.iter().find(|t| t.name() == name) else {
-		return Prepared::Immediate(refused(&format!("Tool {name} not found")));
-	};
-	let args = match tool.prepare_arguments(call["arguments"].clone()) {
-		Ok(args) => args,
-		Err(message) => return Prepared::Immediate(refused(&message)),
-	};
-	let validated = match validate_tool_arguments(&name, tool.parameters(), &args) {
-		Ok(validated) => validated,
-		Err(message) => return Prepared::Immediate(refused(&message)),
-	};
-	if abort.is_aborted() { Prepared::Immediate(refused("Operation aborted")) } else { Prepared::Ready(tool.clone(), validated) }
+	match settle(tools, &text(&call["name"]), &call["arguments"]) {
+		Err(message) => Prepared::Immediate(refused(&message)),
+		Ok(_) if abort.is_aborted() => Prepared::Immediate(refused("Operation aborted")),
+		Ok((tool, args)) => Prepared::Ready(tool, args),
+	}
 }
 
 /// Runs a prepared call: a failed call (or a panic in the tool) becomes an error result.
@@ -126,6 +126,17 @@ impl ToolHost {
 	/// The tools as the agent session is given them.
 	pub fn specs(&self) -> Vec<ToolSpec> {
 		self.tools.iter().map(|t| ToolSpec { name: t.name().to_owned(), description: t.description().to_owned(), input_schema: t.parameters().clone() }).collect()
+	}
+
+	/// A call's arguments as the tool reads them, which is how the lesson keeps them: every reader
+	/// of the saved call then reads what the tool ran with. Arguments the tool refuses stay as sent.
+	pub fn settled_arguments(&self, name: &str, args: &Json) -> Json {
+		let Ok((_, mut settled)) = settle(&self.tools, name, args) else { return args.clone() };
+		// The teacher's note about a broken `keep` is written from what it sent, so that field stays.
+		if let (Some(keep), Some(fields)) = (args.get("keep"), settled.as_obj_mut()) {
+			fields.insert("keep", keep.clone());
+		}
+		settled
 	}
 
 	/// Runs `call` (a `toolCall` block). A question for the learner ends the turn

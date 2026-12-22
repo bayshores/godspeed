@@ -5,12 +5,13 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui_kit::{Context, Window};
+use gs_services::graph::graph::{DeleteNodesOutcome, delete_graph_nodes};
 
 use super::graph::{AskedFrom, DeleteAsk, GraphPage};
 use crate::bridge;
 use crate::derive::all_facts::{AskedFact, FactSort, delete_stopped};
 use crate::kit::dialog;
-use crate::records::graph::{DeleteNodesOutcome, GraphData, delete_graph_nodes};
+use crate::records::graph::GraphData;
 
 impl GraphPage {
 	/// Whether the All facts sheet is open and not leaving.
@@ -119,7 +120,7 @@ impl GraphPage {
 		if nodes.is_empty() || self.delete_ask.as_ref().is_some_and(|ask| ask.busy) {
 			return;
 		}
-		let nodes = nodes.into_iter().map(|(id, name)| AskedFact { space: self.home_of(&id).map(|space| space.to_string()), id, name }).collect();
+		let nodes = Rc::new(nodes.into_iter().map(|(id, name)| AskedFact { space: self.home_of(&id).map(|space| space.to_string()), id, name }).collect());
 		self.delete_ask = Some(DeleteAsk { nodes, from, busy: false, error: None });
 		cx.notify();
 	}
@@ -205,7 +206,7 @@ impl GraphPage {
 			return;
 		};
 		if let Some(ask) = self.delete_ask.as_mut().filter(|ask| ask.busy) {
-			ask.nodes.retain(|fact| !went.contains(&fact.id));
+			Rc::make_mut(&mut ask.nodes).retain(|fact| !went.contains(&fact.id));
 			ask.busy = false;
 			ask.error = Some(if went.is_empty() { why } else { delete_stopped(went.len(), ask.nodes.len(), &why) }.into());
 		} else {

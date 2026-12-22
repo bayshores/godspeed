@@ -19,6 +19,6 @@ pub mod worker;
 pub use info::{PdfInfo, may_hold_broken_formulas};
 pub use open::LOCKED;
 pub use ops::{PdfSearchHit, PdfShape};
-pub use piece::{Found, Piece};
+pub use piece::{FindWords, Found, Piece};
 pub use render::{PageCrop, RenderedPdfPage};
 pub use worker::Pdf;

@@ -165,23 +165,37 @@ fn find_once(text: &str, quote: &str) -> Result<(usize, usize), QuoteMiss> {
 	}
 }
 
-/// Where the first words of something printed sit in a page's `text`, as UTF-16 offsets: the one
-/// place they start a line, or else the one place they are at all. Unlike a quote in a mark, the
-/// words may hold any character.
-pub fn find_start(text: &str, words: &str) -> Result<(usize, usize), QuoteMiss> {
+/// Every place `words` sit in a page's `text`, as UTF-16 offsets, each with whether they start a
+/// line there. Unlike a quote in a mark, the words may hold any character.
+fn places(text: &str, words: &str) -> Vec<((usize, usize), bool)> {
 	let (needle, ..) = fold_for_match(words);
 	if needle.is_empty() {
-		return Err(QuoteMiss::Absent);
+		return Vec::new();
 	}
 	let (hay, from, soft) = fold_for_match(text);
 	let units = to_utf16(text);
 	let starts_line = |at: usize| units[..from[at]].iter().rev().find(|&&u| !is_space(u) || u == 0x0a).is_none_or(|&u| u == 0x0a);
-	let found: Vec<(usize, usize)> = (0..hay.len()).filter_map(|at| match_end(&hay, &soft, &needle, at).filter(|&end| end > at).map(|end| (at, end))).collect();
-	let at_line_starts: Vec<(usize, usize)> = found.iter().copied().filter(|&(at, _)| starts_line(at)).collect();
-	match (at_line_starts.as_slice(), found.as_slice()) {
-		(&[(at, end)], _) | (&[], &[(at, end)]) => Ok((from[at], from[end - 1] + 1)),
-		(&[], &[]) => Err(QuoteMiss::Absent),
-		_ => Err(QuoteMiss::Twice),
+	let ends = |at: usize| match_end(&hay, &soft, &needle, at).filter(|&end| end > at);
+	(0..hay.len()).filter_map(|at| ends(at).map(|end| ((from[at], from[end - 1] + 1), starts_line(at)))).collect()
+}
+
+/// Where the first words of something printed may sit in a page's `text`, as UTF-16 offsets: the
+/// places they start a line, or else every place they are. More than one means the words do not
+/// say which.
+pub fn find_starts(text: &str, words: &str) -> Vec<(usize, usize)> {
+	let found = places(text, words);
+	let at_line_start = found.iter().any(|&(_, starts_line)| starts_line);
+	found.into_iter().filter(|&(_, starts_line)| starts_line == at_line_start).map(|(place, _)| place).collect()
+}
+
+/// Where the words that follow something printed sit in a page's `text` from the offset `after`
+/// on: the first place they start a line, however often they come again further down. Words that
+/// start no line count only when they are there once, since they may be part of a sentence.
+pub fn find_end(text: &str, words: &str, after: usize) -> Option<(usize, usize)> {
+	let found: Vec<_> = places(text, words).into_iter().filter(|&((start, _), _)| start >= after).collect();
+	match (found.iter().find(|&&(_, starts_line)| starts_line), found.as_slice()) {
+		(Some(&(place, _)), _) | (None, &[(place, _)]) => Some(place),
+		_ => None,
 	}
 }
 
@@ -234,12 +248,26 @@ mod tests {
 	#[test]
 	fn first_words_are_found_where_they_start_a_line() {
 		let page = "3. v = (hi + lo)/2\nsee step 3. Then\n  3. (12 points) For each $x$";
-		assert_eq!(find_start(page, "3. (12 points) For each $x$").map(|(start, _)| start), Ok(38));
-		assert_eq!(find_start(page, "Then").map(|(start, _)| start), Ok(31), "found once, though not at a line start");
-		assert_eq!(find_start("a 3. b\n3. b", "3. b").map(|(start, _)| start), Ok(7), "the line start wins");
-		assert_eq!(find_start(page, "3."), Err(QuoteMiss::Twice));
-		assert_eq!(find_start(page, "4. Next"), Err(QuoteMiss::Absent));
-		assert_eq!(find_start(page, "  "), Err(QuoteMiss::Absent));
+		let starts = |text: &str, words: &str| find_starts(text, words).into_iter().map(|(start, _)| start).collect::<Vec<_>>();
+		assert_eq!(starts(page, "3. (12 points) For each $x$"), [38]);
+		assert_eq!(starts(page, "Then"), [31], "found once, though not at a line start");
+		assert_eq!(starts("a 3. b\n3. b", "3. b"), [7], "the line start wins");
+		assert_eq!(starts(page, "3."), [0, 38], "two line starts");
+		assert_eq!(starts(page, "4. Next"), [0; 0]);
+		assert_eq!(starts(page, "  "), [0; 0]);
+	}
+
+	#[test]
+	fn a_problem_ends_at_the_first_line_its_end_words_start() {
+		let page = "1. Sort it. Solution below\n2. hi = n\nSolution\nMerge sort.\n2. Search it.\nSolution\nHalve it.";
+		let end = |words: &str, after: usize| find_end(page, words, after).map(|(start, _)| start);
+		let second = page.find("2. Search").unwrap();
+		assert_eq!(end("Solution", 12), Some(page.find("Solution\nMerge").unwrap()), "the first line start after the first words, not the words beside them");
+		assert_eq!(end("Solution", second), page.rfind("Solution"), "one above the problem does not count");
+		assert_eq!(end("2. Search it", 0), Some(second), "a numbered step is not the next problem");
+		assert_eq!(end("below", 0), page.find("below"), "found once, though not at a line start");
+		assert_eq!(end("it", 0), None, "in several sentences");
+		assert_eq!(end("3. Next", 0), None);
 	}
 
 	#[test]

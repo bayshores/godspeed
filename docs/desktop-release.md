@@ -15,6 +15,9 @@ Releases ship the gpui app (`crates/app`, binary `godspeed-app`). Installs of th
 - Each OS and each Mac chip builds its own app. Nothing is cross-built.
 - The app's updater (`crates/app/src/updater`) reads the same feed and trusts the same key as the Tauri app, so a Tauri install updates into the gpui app and on from there.
 - A Mac app opened straight from its disk image, or from the read-only copy macOS makes of a downloaded app that was never moved (App Translocation), cannot be replaced. It downloads no update, and Settings says "Move godspeed to your Applications folder to get updates."
+- On Linux only a running AppImage or the installed `.deb` can be replaced. Any other copy, such as an unpacked AppImage, downloads no update, and Settings says "Updates are not available in this build."
+- An update's download may take as long as it needs. It fails only after 60 seconds without any data.
+- After "Restart to update" the app starts again even when the install failed or the password prompt was cancelled. It is then still the old version, and the reason is in the log.
 - Windows code signing is off on purpose. SmartScreen may warn about an unknown publisher on first install.
 - Linux builds run in an Ubuntu 22.04 container so the app runs on Ubuntu 22.04 and Debian 12. The Linux packager fails if `godspeed`, `claude-helper`, `libpdfium.so` or `libonnxruntime.so` needs glibc newer than 2.35 or libstdc++ newer than GLIBCXX 3.4.30.
 - The app links WebKitGTK 4.1, GTK 3, ALSA and xkbcommon-x11, and opens the Vulkan loader. The `.deb` lists them under `Depends` (`DEB_DEPENDS` in `scripts/gpui-package-common.mjs`), so apt installs them. The AppImage carries WebKitGTK, GTK and their libraries itself, built with the same linuxdeploy, gtk plugin and AppRun the Tauri app's was, so it also starts on a 22.04 that has only WebKitGTK 4.0.

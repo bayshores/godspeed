@@ -30,6 +30,7 @@ const DETAIL_EVENTS: &[EventKind] = &[
 	EventKind::RecordChanged,
 	EventKind::DeadlineRequestChanged,
 	EventKind::MocksChanged,
+	EventKind::GraphChanged,
 ];
 
 pub(crate) struct DeadlineDetailPage {
@@ -134,9 +135,13 @@ impl DeadlineDetailPage {
 		cx.notify();
 	}
 
-	/// Stops background reloads and closes any open deadline dialog when leaving detail view.
+	/// Stops background reloads and closes any open deadline dialog when leaving detail view. What
+	/// failed on this visit goes with it, so a later visit starts clean.
 	pub(crate) fn leave_detail(&mut self) {
 		self.active = false;
+		self.save_error = None;
+		self.ask_error = None;
+		self.mock_error = None;
 		self.dialog = None;
 		self._dialog_sub = None;
 		self._read = Task::ready(());
@@ -243,10 +248,8 @@ impl DeadlineDetailPage {
 			cx.notify();
 			return;
 		};
-		if let Err(err) = reveal_or_open_path(&path, false) {
-			self.save_error = Some(err.into());
-			cx.notify();
-		}
+		self.save_error = reveal_or_open_path(&path, false).err().map(SharedString::from);
+		cx.notify();
 	}
 
 	pub(crate) fn toggle_done(&mut self, done: bool, cx: &mut Context<Self>) {
@@ -335,14 +338,25 @@ impl DeadlineDetailPage {
 		let on_saved = Rc::new({
 			let this = this.clone();
 			move |cx: &mut gpui_kit::App| {
-				let _ = this.update(cx, |page, cx| page.reload(cx));
+				let _ = this.update(cx, |page, cx| {
+					// The deadline is saved now, so an earlier press that failed is no longer true.
+					page.save_error = None;
+					page.reload(cx);
+					cx.notify();
+				});
 			}
 		});
 		let on_removed = Rc::new(move |cx: &mut gpui_kit::App| {
-			if let Some(frame) = frame.upgrade() {
-				let space_id = space_id.clone();
-				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.open_space(&space_id, cx)));
-			}
+			let (Some(frame), Some(page)) = (frame.upgrade(), this.upgrade()) else { return };
+			let space_id = space_id.clone();
+			cx.defer(move |cx| {
+				// The deadline's mocks went with it.
+				let mocks: Vec<SharedString> = page.read(cx).detail().map_or_else(Vec::new, |detail| detail.mocks.iter().map(|mock| mock.id.clone()).collect());
+				frame.update(cx, |frame, cx| {
+					frame.open_space(&space_id, cx);
+					frame.forget_removed(|id| mocks.iter().any(|mock| *mock == *id), cx);
+				});
+			});
 		});
 		let init = DeadlineDialogInit {
 			app: self.app.clone(),
@@ -456,7 +470,7 @@ impl DeadlineDetailPage {
 			match result.and_then(|r| r) {
 				Ok(()) => {
 					if let Some(frame) = page.frame.upgrade() {
-						cx.defer(move |cx| frame.update(cx, |frame, _| frame.forget_removed(|id| mock_id == *id)));
+						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.forget_removed(|id| mock_id == *id, cx)));
 					}
 					page.reload(cx);
 				}

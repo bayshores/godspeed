@@ -3,9 +3,10 @@
 
 use std::sync::LazyLock;
 
-use gs_base::re::{Re, strip_tags};
+use gs_base::re::Re;
 use gs_base::{num, text};
 use gs_core::contracts::space::{extension_of, is_transcript_file};
+use gs_core::spaces::caption_lines::{CaptionLine, caption_lines};
 use gs_json::js_number as finite_number;
 use gs_json::lone::{from_utf16, to_utf16};
 
@@ -145,7 +146,6 @@ struct Cue {
 	text: String,
 }
 
-/// `\r\n` and lone `\r` as `\n`.
 /// The text with `\n` line ends, as text files are cut into lines.
 fn unix_lines(text: &str) -> String {
 	text.replace("\r\n", "\n").replace('\r', "\n")
@@ -154,24 +154,24 @@ fn unix_lines(text: &str) -> String {
 fn parse_cues(raw: &str) -> Vec<Cue> {
 	static TIMING: LazyLock<Re> = LazyLock::new(|| Re::new(r"^\s*([\d:.,]+)\s*-->\s*([\d:.,]+)", ""));
 	let mut cues: Vec<Cue> = Vec::new();
-	let mut current: Option<usize> = None;
-	for line in unix_lines(raw).split('\n') {
-		if let Some(timing) = TIMING.captures(line) {
-			let stamp = |i| timing.get(i).unwrap_or_default();
-			cues.push(Cue { start: cue_seconds(&stamp(1)), end: cue_seconds(&stamp(2)), text: String::new() });
-			current = Some(cues.len() - 1);
-			continue;
-		}
-		let stripped = strip_tags(line);
-		let t = text::trim(&stripped);
-		if t.is_empty() {
-			current = None;
-		} else if let Some(c) = current {
-			let cue = &mut cues[c];
-			if !cue.text.is_empty() {
-				cue.text.push(' ');
+	for line in caption_lines(raw) {
+		match line {
+			CaptionLine::Timing(line) => {
+				if let Some(timing) = TIMING.captures(&line) {
+					let stamp = |i| timing.get(i).unwrap_or_default();
+					cues.push(Cue { start: cue_seconds(&stamp(1)), end: cue_seconds(&stamp(2)), text: String::new() });
+				}
 			}
-			cue.text.push_str(t);
+			CaptionLine::Spoken(words) => {
+				if let Some(cue) = cues.last_mut() {
+					if !cue.text.is_empty() {
+						cue.text.push(' ');
+					}
+					cue.text.push_str(&words);
+				}
+			}
+			// Search says when words were spoken, and these have no time.
+			CaptionLine::Loose(_) => {}
 		}
 	}
 	cues.retain(|c| !c.text.is_empty());
@@ -332,6 +332,14 @@ mod tests {
 		assert_eq!(f.extent, "1 min");
 		assert_eq!(clock(3725.9), "1:02:05");
 		assert_eq!(clock(f64::NAN), "NaN:NaN");
+	}
+
+	#[test]
+	fn captions_with_a_line_of_spaces_or_no_empty_lines_between_cues_keep_their_words() {
+		let vtt = chunk_file("talk.vtt", "WEBVTT\n\n00:00.000 --> 00:02.000\n \ncells divide\n\n");
+		assert_eq!(texts(&vtt), vec!["cells divide"]);
+		let srt = chunk_file("talk.srt", "1\n00:00:01,000 --> 00:00:02,000\nHello\n2\n00:00:02,000 --> 00:00:03,000\nthere\n");
+		assert_eq!(texts(&srt), vec!["Hello there"], "no cue number");
 	}
 
 	#[test]

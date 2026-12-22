@@ -3,12 +3,11 @@
 //! appear natively in the menu bar and fire identically from keyboard or menu click.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui_kit::component::input;
 use gpui_kit::{Action, App, Context, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction, Window};
 
-use super::{bug_report, open};
+use super::bug_report;
 use crate::frame::Frame;
 use crate::frame::window::MainWindow;
 #[cfg(target_os = "macos")]
@@ -188,16 +187,12 @@ fn build_help_menu() -> Menu {
 }
 
 /// Installs the native menus and global app-level action handlers on `Mode::Shown`.
-pub(crate) fn install(app: Arc<gs_services::App>, ensure_window: EnsureWindow, cx: &mut App) {
+pub(crate) fn install(ensure_window: EnsureWindow, cx: &mut App) {
 	cx.set_menus(build_menus());
 	cx.on_action(|_: &Quit, cx| cx.quit());
 	cx.on_action(|_: &HideApp, cx| cx.hide());
 	cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
 	cx.on_action(|_: &ReportBug, _| bug_report::open());
-
-	let folder_app = app.clone();
-	cx.on_action(move |_: &OpenGodspeedFolder, _| open_godspeed_folder(folder_app.clone()));
-
 	register_reopen_handlers(&ensure_window, cx);
 }
 
@@ -209,6 +204,7 @@ pub(crate) fn register_reopen_handlers(ensure_window: &EnsureWindow, cx: &mut Ap
 	reopen_and_run::<AboutApp>(ensure_window, Frame::show_about, cx);
 	reopen_and_run::<OpenSettings>(ensure_window, |frame, _, cx| frame.go(Place::Settings, cx), cx);
 	reopen_and_run::<CheckForUpdates>(ensure_window, |frame, _, cx| frame.open_settings_and_check_updates(cx), cx);
+	reopen_and_run::<OpenGodspeedFolder>(ensure_window, |frame, _, cx| frame.open_godspeed_folder(cx), cx);
 	reopen_and_run::<Study>(ensure_window, |frame, window, cx| frame.go_study(window, cx), cx);
 	reopen_and_run::<SearchChats>(ensure_window, Frame::show_search, cx);
 	reopen_and_run::<GoToGraph>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Graph, cx), cx);
@@ -233,19 +229,6 @@ fn reopen_and_run<A: Action>(
 				eprintln!("[menus] couldn't run a menu item in the window: {err}");
 			}
 		});
-	});
-}
-
-/// Opens the configured godspeed folder off the main thread via `os::open::open_path`.
-pub(crate) fn open_godspeed_folder(app: Arc<gs_services::App>) {
-	std::thread::spawn(move || {
-		let Some(folder) = gs_services::app::agent_folder::set_up_folder(&app) else {
-			eprintln!("[menu] the godspeed folder is not set up yet");
-			return;
-		};
-		if let Err(err) = open::open_path(&folder) {
-			eprintln!("[menu] cannot open the godspeed folder: {err}");
-		}
 	});
 }
 

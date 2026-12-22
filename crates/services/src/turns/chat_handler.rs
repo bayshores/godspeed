@@ -242,7 +242,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 
 	// The [Today] note goes right before a learner message when the day, the open deadlines or a
 	// compaction call for a fresh one. The app note goes there too.
-	if let TurnInput::Chat(chat @ (ChatInput::Text { .. } | ChatInput::Idea { .. } | ChatInput::Next | ChatInput::Open { .. })) = input {
+	if let TurnInput::Chat(chat @ (ChatInput::Text { .. } | ChatInput::Side { .. } | ChatInput::Idea { .. } | ChatInput::Next | ChatInput::Open { .. })) = input {
 		let at = appends.len().saturating_sub(1);
 		let notes = today_note_for(app, &record).into_iter().chain(app_note_for(&record, chat, asked.as_ref(), test_note.clone()));
 		appends.splice(at..at, notes);
@@ -722,6 +722,11 @@ mod tests {
 		assert_eq!(custom_types(&app, &typed)[3..], ["today-context", "app-note", "user"]);
 
 		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }], "stopReason": "toolUse", "timestamp": clock::now_ms() });
+		let hinted = resumed_lesson(&app, vec![quiz.clone()]);
+		let hint = TurnInput::Chat(ChatInput::Side { text: "Give me a hint".to_owned(), attachments: None });
+		assert!(write_ahead(&app, &hinted, &hint, &[], None).is_ok());
+		assert_eq!(custom_types(&app, &hinted)[4..], ["today-context", "app-note", "user"], "a side question carries the same notes");
+
 		let answered = resumed_lesson(&app, vec![quiz]);
 		let answer = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({ "kind": "quiz", "dontKnow": true }), attachments: None });
 		assert!(write_ahead(&app, &answered, &answer, &[], None).is_ok());

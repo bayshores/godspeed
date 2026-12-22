@@ -81,6 +81,12 @@ impl AskPage {
 			BoxEvent::Enter => {
 				page.submit_box(cx);
 			}
+			// This box belongs to no chat, so what is picked in it always lands in it.
+			BoxEvent::PickedFor { .. } => {}
+			BoxEvent::PickerFailed(why) => {
+				page.send_error = Some(why.clone());
+				cx.notify();
+			}
 		});
 		let setup = cx.new(|cx| AgentSetupState::new_deferred(app.clone(), window, cx));
 		let _setup_sub = cx.observe(&setup, |page, setup, cx| {

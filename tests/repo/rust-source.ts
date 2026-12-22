@@ -330,7 +330,7 @@ function itemEnd(code: string, from: number): number {
 	return code.length;
 }
 
-/** The list around `at` in blanked code, where an entry ends at its comma: a match's arms, or the entries of an enum, struct or union body or a bracket. */
+/** The list around `at` in blanked code, where an entry ends at its comma: a match's arms, or the entries of an enum, struct or union body, a struct value or a bracket. */
 function listAround(code: string, at: number): "arms" | "entries" | undefined {
 	let depth = 0;
 	for (let i = at - 1; i >= 0; i--) {
@@ -340,7 +340,9 @@ function listAround(code: string, at: number): "arms" | "entries" | undefined {
 			if (c !== "{") return "entries";
 			const header = code.slice(0, i).split(/[;{}]/).at(-1)!;
 			if (/\bmatch\b/.test(header)) return "arms";
-			return /\b(?:enum|struct|union)\b/.test(header) ? "entries" : undefined;
+			// No statement starts with a name and one colon, so that is a field of a struct value.
+			const field = /^(?:#\[[^\]]*\]\s*)+\w+\s*:(?!:)/.test(code.slice(at));
+			return field || /\b(?:enum|struct|union)\b/.test(header) ? "entries" : undefined;
 		}
 	}
 	return undefined;

@@ -102,7 +102,7 @@ fn failed_demo_card(demo: &DemoArtifact, at: usize, cx: &App) -> AnyElement {
 						.py(px(2.))
 						.rounded(tokens.radius.block)
 						.bg(tokens.status.wrong_wash)
-						.child(Words::new("Failed", Role::Small, tokens.status.wrong).named("lesson", &format!("demo-fail-{at}"))),
+						.child(Words::new("Failed", Role::Small, tokens.error_ink_on_wash()).named("lesson", &format!("demo-fail-{at}"))),
 				),
 		)
 		.child(Words::new(note, Role::Ui, tokens.text.two).named("lesson", &format!("demo-note-{at}")).wraps())

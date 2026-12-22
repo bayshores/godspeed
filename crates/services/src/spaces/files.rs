@@ -513,6 +513,22 @@ mod tests {
 	}
 
 	#[test]
+	fn a_file_with_a_very_long_name_is_added_with_its_extension() {
+		let app = test_app(&scratch_dir("long-name"));
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let long = "a".repeat(230);
+		let pdf = add_copied_file(&app, &id, &format!("{long}.pdf"), b"%PDF-1.4\n\xe2\xe3\xcf\xd3").unwrap();
+		assert_eq!(pdf["name"].as_str(), Some(format!("{}.pdf", "a".repeat(196)).as_str()));
+
+		// The teacher's own long file keeps its ending too, and its next write finds it again.
+		let write = |text: &[u8]| write_agent_file(&app, &id, &format!("{long}.md"), text, FileKind::Study).unwrap();
+		let (first, _) = write(b"Veins.");
+		let (again, replaced) = write(b"Veins and stomata.");
+		assert_eq!(first["name"].as_str(), Some(format!("{}.md", "a".repeat(197)).as_str()));
+		assert!(replaced && again["id"] == first["id"], "{again:?}");
+	}
+
+	#[test]
 	fn adding_a_duplicate_file_name_is_rejected() {
 		let root = scratch_dir("duplicate-name");
 		let app = test_app(&root);

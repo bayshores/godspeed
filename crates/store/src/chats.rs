@@ -17,7 +17,7 @@ use gs_base::events::{EventKind, Events};
 use gs_base::locks::{LockKey, Locks};
 use gs_base::{fsx, ids, time};
 use gs_core::contracts::chat::{CURRENT_CHAT_VERSION, ChatKind, TALK_CHAT_ID};
-use gs_core::messages::chat_record::{apply_chat_pick, clean_chat_title, new_chat_record, summarize_chat, upgrade_chat_to_v2};
+use gs_core::messages::chat_record::{apply_chat_pick, clean_chat_title, new_chat_record, summarize_chat, upgrade_chat};
 use gs_core::records::newer_first;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, Obj, js_number, json, parse};
@@ -109,26 +109,17 @@ impl ChatStore {
 	/// The record, or None when it is missing, unreadable, malformed, or stamped by a newer build
 	/// (a read-modify-write store must not rewrite what it does not understand).
 	pub fn get_chat(&self, id: &str) -> Option<Json> {
-		let raw = fsx::read_text(&self.chat_file(id).ok()?).ok()?;
-		let parsed = match parse(&raw) {
-			Ok(parsed) => parsed,
-			Err(_) => {
-				eprintln!("[chat {id}] record is not valid JSON; skipping it");
-				return None;
-			}
-		};
-		let shaped = parsed["id"].as_str().is_some() && parsed["updatedAt"].as_str().is_some() && parsed["messages"].as_arr().is_some();
-		if !shaped {
-			eprintln!("[chat {id}] record has the wrong shape; skipping it");
-			return None;
-		}
-		if let Some(version) = parsed["version"].as_f64().filter(|v| *v > CURRENT_CHAT_VERSION as f64) {
-			eprintln!("[chat {id}] record stamped with schema version {} > {CURRENT_CHAT_VERSION} — this app build is older; refusing to read it", js_number(version));
-			return None;
-		}
-		let mut parsed = parsed;
-		upgrade_chat_to_v2(&mut parsed);
-		Some(parsed)
+		self.read_chat(id).unwrap_or_else(|err| {
+			eprintln!("[chat {id}] {err}");
+			None
+		})
+	}
+
+	/// `get_chat`, with an error for a file that is there but could not be read, which says nothing
+	/// about the record in it.
+	fn read_chat(&self, id: &str) -> Result<Option<Json>, String> {
+		let Ok(file) = self.chat_file(id) else { return Ok(None) };
+		Ok(crate::text_if_there(&file)?.and_then(|raw| usable_record(id, &raw)))
 	}
 
 	/// The record file's version (modified time and size), read without parsing it: what a cache
@@ -169,17 +160,32 @@ impl ChatStore {
 
 	fn chat_summary_arc(&self, id: &str) -> Option<Arc<Json>> {
 		let file = self.chat_file(id).ok()?;
-		self.summaries
-			.load(id, &file, || {
-				let summary = self.get_chat(id).and_then(|record| {
-					summarize_chat(&record).or_else(|| {
-						eprintln!("[chat {id}] summary projection failed");
-						None
-					})
-				});
-				Some(summary.map(Arc::new))
-			})
-			.flatten()
+		let kept = self.summaries.try_load(id, &file, || {
+			let summary = self.read_chat(id)?.and_then(|record| {
+				summarize_chat(&record).or_else(|| {
+					eprintln!("[chat {id}] summary projection failed");
+					None
+				})
+			});
+			Ok::<_, String>(Some(summary.map(Arc::new)))
+		});
+		// Nothing is kept of a failed read, so the next list shows the lesson again.
+		kept.unwrap_or_else(|err| {
+			eprintln!("[chat {id}] {err}");
+			None
+		})
+		.flatten()
+	}
+
+	/// Whether a lesson is in the space, or a lesson file cannot be read as one and so may be. A
+	/// space is removed by this answer, so a chats folder that cannot be listed counts too.
+	pub fn space_may_hold_chats(&self, space_id: &str) -> bool {
+		let unlisted = std::fs::read_dir(&self.dir).is_err_and(|err| err.kind() != std::io::ErrorKind::NotFound);
+		unlisted
+			|| crate::json_ids_in(&self.dir)
+				.iter()
+				.filter(|id| ids::is_file_id(id) && !is_old_talk(id))
+				.any(|id| self.chat_summary_arc(id).is_none_or(|summary| summary["spaceId"].as_str() == Some(space_id)))
 	}
 
 	/// Runs `change` on the saved record under the lesson's lock and saves the result.
@@ -221,6 +227,19 @@ impl ChatStore {
 			record.insert(key.as_str(), value.clone());
 		}
 		self.write_new(record)
+	}
+
+	/// Puts `words`, said in the teacher's terminal before the chat came to godspeed, before its
+	/// messages, and saves the agent `session` that goes on with it. `terminalRead` says the words
+	/// were looked for, so this happens once. Quiet like a plan save.
+	pub fn save_terminal_words(&self, id: &str, words: Vec<Json>, session: Json) -> Result<(), String> {
+		self.update(id, |record| {
+			let messages: Vec<Json> = words.into_iter().chain(record["messages"].items().iter().cloned()).collect();
+			set_field(record, "messages", messages);
+			set_field(record, "agentSession", session);
+			set_field(record, "terminalRead", true);
+		})
+		.map(drop)
 	}
 
 	/// Sets the chat's model, which its next reply runs on. Quiet like a plan save.
@@ -358,6 +377,26 @@ pub enum FolderRefused {
 	Gone,
 	/// Its file could not be written, for this reason.
 	NotSaved(String),
+}
+
+/// The record in a chat file's text, upgraded to this build's shape. None, with the reason logged,
+/// for one this build cannot use.
+fn usable_record(id: &str, raw: &str) -> Option<Json> {
+	let Ok(mut parsed) = parse(raw) else {
+		eprintln!("[chat {id}] record is not valid JSON; skipping it");
+		return None;
+	};
+	let shaped = parsed["id"].as_str().is_some() && parsed["updatedAt"].as_str().is_some() && parsed["messages"].as_arr().is_some();
+	if !shaped {
+		eprintln!("[chat {id}] record has the wrong shape; skipping it");
+		return None;
+	}
+	if let Some(version) = parsed["version"].as_f64().filter(|v| *v > CURRENT_CHAT_VERSION as f64) {
+		eprintln!("[chat {id}] record stamped with schema version {} > {CURRENT_CHAT_VERSION}: this app build is older; refusing to read it", js_number(version));
+		return None;
+	}
+	upgrade_chat(&mut parsed);
+	Some(parsed)
 }
 
 fn set_field(record: &mut Json, key: &str, value: impl Into<Json>) {

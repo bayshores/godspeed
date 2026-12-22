@@ -1,4 +1,4 @@
-//! Lesson head rename and the docked Document panel's state and actions.
+//! Lesson head rename, the docked Document panel's state and actions, and where a source mark opens.
 //! Service reads and projections live in `records::lesson_panels`; More dialogs and export live
 //! in `pages::lesson_actions`.
 
@@ -7,17 +7,17 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window, px};
-use gs_core::contracts::space::display_name;
 
 use super::lesson::LessonPage;
 pub(crate) use super::lesson_state::{CitationOpened, HoveredCitation, LessonDialogKind};
-use super::{Place, SpacePage};
 use crate::bridge;
-use crate::derive::lesson_dock::{LessonDocument, PieceBox, ProblemPlace, document_choices, parse_source_citation, problem_place, scroll_target, shown_document};
+use crate::derive::lesson_dock::{LessonDocument, PieceBox, ProblemPlace, cited_file, document_choices, problem_place, scroll_target, shown_document};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
 use crate::kit::pane::PaneGlide;
 use crate::motion::scroll::{self, Glide};
+use crate::os::open::open_external_url;
+use crate::reading::cite::Source;
 use crate::view_state::{OpenRightFile, dock_key};
 use gs_json::{Json, Obj};
 use crate::records::lesson_panels::{LessonStatsData, fetch_doc_page_png, read_documents_from};
@@ -63,6 +63,8 @@ pub(crate) struct LessonPanels {
 	/// The dock's width on its way back to its first width, while its edge is double-clicked.
 	dock_glide: Option<PaneGlide>,
 	pub(crate) doc_pages: HashMap<(SharedString, usize), Arc<[u8]>>,
+	/// Pages that could not be drawn since the document was opened, so their sheets say it.
+	pub(crate) failed_doc_pages: HashSet<(SharedString, usize)>,
 	doc_tasks: HashMap<(SharedString, usize), Task<()>>,
 	_docs_load: Task<()>,
 	pub(super) _export: Task<()>,
@@ -83,6 +85,7 @@ impl LessonPanels {
 			doc_glide: Glide::default(),
 			dock_glide: None,
 			doc_pages: HashMap::new(),
+			failed_doc_pages: HashSet::new(),
 			doc_tasks: HashMap::new(),
 			_docs_load: Task::ready(()),
 			_export: Task::ready(()),
@@ -101,6 +104,7 @@ impl LessonPanels {
 		self.doc_glide = Glide::default();
 		self.dock_glide = None;
 		self.doc_pages.clear();
+		self.failed_doc_pages.clear();
 		self.doc_tasks.clear();
 		self._docs_load = Task::ready(());
 		self._export = Task::ready(());
@@ -124,6 +128,7 @@ impl LessonPanels {
 
 	/// Stores a rendered PDF page and evicts pages farthest from the active document page past `MAX_DOC_PAGES`.
 	pub(crate) fn insert_doc_page(&mut self, key: (SharedString, usize), bytes: Arc<[u8]>) {
+		self.failed_doc_pages.remove(&key);
 		self.doc_pages.insert(key, bytes);
 		let active_id = self.shown_doc().map(|d| d.id.clone()).or_else(|| self.picked_doc_id.clone());
 		let center = self.doc_page;
@@ -352,6 +357,7 @@ impl LessonPage {
 		}
 		self.panels.document_asked = !self.panels.document_asked;
 		if self.panels.document_open() {
+			self.panels.failed_doc_pages.clear();
 			self.ensure_document_pages_loaded(cx);
 		}
 		self.keep_dock(cx);
@@ -384,54 +390,35 @@ impl LessonPage {
 		self.panels.doc_page = 1;
 		// Another document opens at its top, at rest.
 		scroll::place(&self.panels.doc_scroll, px(0.));
+		self.panels.failed_doc_pages.clear();
 		self.ensure_document_pages_loaded(cx);
 		self.keep_dock(cx);
 		cx.notify();
 	}
 
-	/// Matches a citation file name against `self.panels.documents` (optionally PDFs only).
-	fn find_lesson_document(&self, file_name: &str, pdf_only: bool) -> Option<&LessonDocument> {
-		let (want_display, want_raw) = (display_name(file_name).to_ascii_lowercase(), file_name.to_ascii_lowercase());
-		let matches_name = |name: &str| {
-			let lower = name.to_ascii_lowercase();
-			let disp = display_name(name).to_ascii_lowercase();
-			lower == want_display || lower == want_raw || disp == want_display || disp == want_raw
-		};
-		if pdf_only {
-			document_choices(&self.panels.documents).into_iter().find(|doc| matches_name(&doc.name))
-		} else {
-			self.panels.documents.iter().find(|doc| matches_name(&doc.name))
+	/// The file a source mark cites and the page to open it on, looked for among the lesson's documents
+	/// and the space's files. Until the space's files are read, it is the file the mark names.
+	fn resolve_citation(&self, source: &Source, cx: &App) -> Option<(SharedString, usize)> {
+		let Source::File { file_id, name, .. } = source else { return None };
+		let documents = &self.panels.documents;
+		let mut files: Vec<_> = documents.iter().map(|doc| (doc.id.clone(), doc.name.clone())).collect();
+		let mut unread = false;
+		if let Some(space_id) = &self.space {
+			match self.feed.read(cx).data().progress.get(space_id).and_then(|read| read.ready()) {
+				Some(progress) => files.extend(progress.space_files.iter().map(|file| (file.id.clone(), file.name.clone()))),
+				None => unread = true,
+			}
 		}
-	}
-
-	/// Resolves a citation label (`"Week 6 slides.pdf, p. 12"`) against the lesson's documents
-	/// and space files into `(file_id, clamped_page)`.
-	pub(crate) fn resolve_citation_file(&self, source: &str, cx: &App) -> Option<(SharedString, usize)> {
-		let (file_name, page_num) = parse_source_citation(source)?;
-		if let Some(doc) = self.find_lesson_document(&file_name, false) {
-			let clamped = doc.pages.map_or(page_num.max(1), |max| page_num.min(max).max(1));
-			return Some((doc.id.clone(), clamped));
-		}
-		let space_id = self.space.as_ref()?;
-		let progress = self.feed.read(cx).data().progress.get(space_id)?.ready()?;
-		let (want_display, want_raw) = (display_name(&file_name).to_ascii_lowercase(), file_name.to_ascii_lowercase());
-		let file = progress.space_files.iter().find(|f| {
-			let lower = f.name.to_ascii_lowercase();
-			let disp = display_name(&f.name).to_ascii_lowercase();
-			lower == want_display || lower == want_raw || disp == want_display || disp == want_raw
-		})?;
-		Some((file.id.clone(), page_num.max(1)))
+		let found = cited_file(file_id, name, &files).or_else(|| unread.then(|| SharedString::from(file_id.clone())))?;
+		let page = source.page().unwrap_or(1);
+		let pages = documents.iter().find(|doc| doc.id == found).and_then(|doc| doc.pages);
+		Some((found, pages.map_or(page, |last| page.min(last).max(1))))
 	}
 
 	/// Updates the hovered citation chip for the right-column warm-paper File viewer tether, only
-	/// notifying when the hovered citation actually changes.
-	pub(crate) fn hover_source(&mut self, source: Option<&str>, cx: &mut Context<Self>) {
-		let next = source.map(|label| {
-			let resolved = self.resolve_citation_file(label, cx);
-			let page = resolved.as_ref().map(|(_, p)| *p).or_else(|| parse_source_citation(label).map(|(_, p)| p));
-			let file_id = resolved.map(|(id, _)| id);
-			HoveredCitation { file_id, label: SharedString::from(label.to_owned()), page }
-		});
+	/// notifying when the hovered citation actually changes. A mark that names no page lights none.
+	pub(crate) fn hover_source(&mut self, source: Option<&Source>, cx: &mut Context<Self>) {
+		let next = source.filter(|source| source.page().is_some()).and_then(|source| self.resolve_citation(source, cx)).map(|(file_id, page)| HoveredCitation { file_id, page });
 		if self.hovered_citation != next {
 			self.hovered_citation = next;
 			self.refresh_frame(cx);
@@ -439,52 +426,63 @@ impl LessonPage {
 		}
 	}
 
-	/// Routes a clicked file/slide citation chip: on wide workspace Space chats emits
-	/// `CitationOpened` to open the right-column `File` tab at page `N`; on narrow windows or
-	/// unsorted chats opens the chat's Document dock at page `N`, falling back to the owning
-	/// space page if unresolved.
-	pub(crate) fn open_source(&mut self, source: &str, cx: &mut Context<Self>) {
+	/// Opens a clicked source mark and keeps the chat: a web page in the browser, and a file at its
+	/// cited page in the right column's `File` tab (`CitationOpened`) where the window has room for
+	/// it, else in the Document panel, which shows the lesson's PDFs. A notice says when it cannot.
+	pub(crate) fn open_source(&mut self, source: &Source, cx: &mut Context<Self>) {
+		let name = match source {
+			Source::Web { url } => {
+				if let Err(why) = open_external_url(url) {
+					eprintln!("[lesson] could not open {url}: {why}");
+					self.push_notice(why, true, cx);
+				}
+				return;
+			}
+			Source::File { name, .. } => name,
+		};
+		let found = self.resolve_citation(source, cx);
 		if self.in_wide_workspace.get()
 			&& let Some(key) = self.space.clone()
-			&& let Some((file_id, page_num)) = self.resolve_citation_file(source, cx)
+			&& let Some((file_id, page_num)) = &found
 		{
+			let page_num = *page_num;
 			self.panels.picked_doc_id = Some(file_id.clone());
 			self.panels.doc_page = page_num;
 			cx.emit(CitationOpened {
 				workspace_key: key,
-				file: OpenRightFile { file_id, page: page_num, opened_from_chat: true },
+				file: OpenRightFile { file_id: file_id.clone(), page: page_num, opened_from_chat: true },
 			});
 			cx.notify();
 			return;
 		}
-		if self.open_source_in_document(source, cx) {
+		if let Some((file_id, page_num)) = &found
+			&& self.open_source_in_document(file_id, *page_num, cx)
+		{
 			return;
 		}
-		match self.space.clone() {
-			Some(space) => {
-				if let Some(frame) = self.frame.upgrade() {
-					cx.defer(move |cx| {
-						frame.update(cx, |frame, cx| frame.go(Place::Space { id: space, page: SpacePage::Progress }, cx));
-					});
-				}
-			}
-			None => eprintln!("[lesson] {source} was pressed in a lesson with no space, whose files have no page"),
-		}
+		let words = if self.space.is_none() {
+			format!("Couldn't open {name}. This chat isn't in a space.")
+		} else if found.is_some() {
+			format!("This window is too narrow to show {name}. Make it wider, then click again.")
+		} else {
+			format!("Couldn't open {name}. It isn't in this space's files.")
+		};
+		self.push_notice(words, true, cx);
 	}
 
-	/// Opens a clicked `[[...]]` source mark in the Document panel when a matching PDF exists.
-	pub(crate) fn open_source_in_document(&mut self, source: &str, cx: &mut Context<Self>) -> bool {
-		let Some((file_name, page_num)) = parse_source_citation(source) else { return false };
-		let Some(doc) = self.find_lesson_document(&file_name, true) else {
+	/// Opens `file_id` at `page_num` in the Document panel, when it is one of the lesson's PDFs.
+	fn open_source_in_document(&mut self, file_id: &SharedString, page_num: usize, cx: &mut Context<Self>) -> bool {
+		if !document_choices(&self.panels.documents).iter().any(|doc| doc.id == *file_id) {
 			return false;
-		};
-		let doc_id = doc.id.clone();
-		let clamped = doc.pages.map_or(page_num.max(1), |max| page_num.min(max).max(1));
-		let showing = self.panels.document_open() && self.panels.shown_doc().is_some_and(|shown| shown.id == doc_id);
+		}
+		let showing = self.panels.document_open() && self.panels.shown_doc().is_some_and(|shown| shown.id == *file_id);
+		if !showing {
+			self.panels.failed_doc_pages.clear();
+		}
 		self.panels.document_asked = true;
-		self.panels.picked_doc_id = Some(doc_id);
-		self.panels.doc_page = clamped;
-		let (scroll, at) = (&self.panels.doc_scroll, clamped - 1);
+		self.panels.picked_doc_id = Some(file_id.clone());
+		self.panels.doc_page = page_num;
+		let (scroll, at) = (&self.panels.doc_scroll, page_num - 1);
 		match scroll.bounds_for_item(at).filter(|_| showing) {
 			// The document already shows: its pages glide to the cited one, laid out as last drawn.
 			Some(page) => {
@@ -543,7 +541,11 @@ impl LessonPage {
 							page.panels.insert_doc_page(done_key, bytes);
 							cx.notify();
 						}
-						Ok(Err(why)) | Err(why) => eprintln!("[lesson-panels] could not render page {page_num} of {}: {why}", done_key.0),
+						Ok(Err(why)) | Err(why) => {
+							eprintln!("[lesson-panels] could not render page {page_num} of {}: {why}", done_key.0);
+							page.panels.failed_doc_pages.insert(done_key);
+							cx.notify();
+						}
 					}
 				},
 			);
@@ -587,5 +589,15 @@ mod tests {
 		assert!(!panels.doc_pages.contains_key(&("doc-b".into(), 15)), "inactive document evicted first");
 		assert!(panels.doc_pages.contains_key(&("doc-a".into(), 15)), "current page retained");
 		assert!(!panels.doc_pages.contains_key(&("doc-a".into(), 1)), "distant page evicted");
+	}
+
+	#[test]
+	fn a_page_that_loads_after_all_no_longer_counts_as_failed() {
+		let mut panels = LessonPanels::new();
+		panels.failed_doc_pages.insert(("doc-a".into(), 1));
+		panels.failed_doc_pages.insert(("doc-a".into(), 2));
+		panels.insert_doc_page(("doc-a".into(), 1), Arc::from(&[1u8][..]));
+		assert!(!panels.failed_doc_pages.contains(&("doc-a".into(), 1)), "a loaded page still counts as failed");
+		assert!(panels.failed_doc_pages.contains(&("doc-a".into(), 2)), "a page that has not loaded was forgotten");
 	}
 }
