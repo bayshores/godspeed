@@ -3,12 +3,18 @@
 //! so it is tested without a terminal.
 
 use std::ffi::OsString;
+use std::ops::RangeInclusive;
 
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 
 use super::Frame;
-use super::dock::line_rows;
+use super::dock::{EMOJI_LOOK, line_rows};
 use crate::terminal::out::ansi;
+
+/// What makes one sign of the emoji on both its sides, such as a family.
+const JOINER: char = '\u{200d}';
+/// The marks that give the emoji before them a skin color.
+const SKIN_TONES: RangeInclusive<char> = '\u{1f3fb}'..='\u{1f3ff}';
 
 /// The rows kept under the chat.
 #[derive(Debug)]
@@ -66,12 +72,20 @@ impl Screen {
 	}
 
 	/// How many rows a drawn row takes in a window now `width` columns wide. Some terminals wrap no
-	/// row for the spaces at its end, so those are not counted. A width of 0 is one not known.
+	/// row for the spaces at its end, some draw an emoji such as ⚠️ one column wide, and some draw
+	/// signs joined into one, or a skin tone, in the room of the first sign, so each is counted that
+	/// way. A width of 0 is one not known.
 	fn rows_now(&self, row: &str, width: usize) -> usize {
 		if !self.rewraps || width == 0 {
 			return 1;
 		}
-		line_rows(row.trim_end_matches(' '), width).len().max(1)
+		let mut joined = false;
+		let narrowest = row.trim_end_matches(' ').chars().filter(|&sign| {
+			let takes_no_room = sign == EMOJI_LOOK || SKIN_TONES.contains(&sign) || (joined && !sign.is_alphabetic());
+			joined = sign == JOINER;
+			!takes_no_room
+		});
+		line_rows(&narrowest.collect::<String>(), width).len().max(1)
 	}
 
 	/// Draws the rows and leaves the cursor in them.
@@ -143,6 +157,10 @@ mod tests {
 		assert_eq!(gone_up(true, &["abcdefghijkl", "abc", "", "end"], 5), 5, "three rows, one, and one for an empty row");
 		assert_eq!(gone_up(true, &["abcd日本", "end"], 5), 2, "a wide character that does not fit goes down whole");
 		assert_eq!(gone_up(true, &["abcde ", "end"], 5), 1, "a space past the edge may take no row, and too far up erases the chat");
+		assert_eq!(gone_up(true, &["abcd\u{26a0}\u{fe0f}", "end"], 5), 1, "a sign some terminals draw one column wide may still fit");
+		assert_eq!(gone_up(true, &["\u{26a0}\u{fe0f}abcdefghi", "end"], 5), 2, "and no row too many is erased where it is");
+		assert_eq!(gone_up(true, &["ab\u{1f469}\u{200d}\u{1f4bb}", "end"], 5), 1, "joined signs may be drawn as one");
+		assert_eq!(gone_up(true, &["ab\u{1f44d}\u{1f3fd}", "end"], 5), 1, "a skin color may take no room of its own");
 		assert_eq!(gone_up(true, &["top", "abcdefghijkl"], 5), 1, "the cursor's own row counts as one");
 		assert_eq!(gone_up(true, &["abcdefghijkl", "end"], 40), 1, "a wider window joins no rows drawn apart");
 		assert_eq!(gone_up(true, &["abcdefghijkl", "end"], 0), 1, "a width not known wraps nothing");

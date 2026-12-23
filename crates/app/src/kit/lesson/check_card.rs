@@ -33,7 +33,7 @@ use crate::look::compose::is_short;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Answer, Asking, LessonPage};
 use crate::derive::lesson_box::BrightKey;
-use crate::reading::math_line;
+use crate::reading::fitted_math;
 
 const CARD_PAD: f32 = 20.;
 /// The size and line of a choice question's letters, at the usual text size.
@@ -48,7 +48,12 @@ pub(super) fn card_box(name: &str, cx: &App) -> Stateful<Div> {
 /// A question card's head: the question, its letters of a size and line and in an ink, and the pill
 /// of its `tag`. `suffix` ends its names, so two cards share none. `lit` are the places Find lights
 /// in the question, which it finds only in plain words.
-pub(super) fn card_head(question: &SharedString, ((size, line), ink): ((f32, f32), Hsla), tag: Option<&'static str>, suffix: &str, lit: Vec<(Range<usize>, HighlightStyle)>, cx: &App) -> Div {
+pub(super) fn card_head(question: &SharedString, ((size, line), ink): ((f32, f32), Hsla), tag: Option<&'static str>, suffix: &str, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> Div {
+	let words = if lit.is_empty() {
+		fitted_math(&format!("lesson-question{suffix}"), question.clone(), window, cx).into_any_element()
+	} else {
+		StyledText::new(question.clone()).with_highlights(lit).into_any_element()
+	};
 	let tokens = &cx.look().tokens;
 	let text_scale = tokens.type_.question.size / tokens.base_type.question.size;
 	let prompt = in_role(Role::Question, ink, cx)
@@ -58,11 +63,7 @@ pub(super) fn card_head(question: &SharedString, ((size, line), ink): ((f32, f32
 		.text_size(px(size * text_scale))
 		.line_height(px(line * text_scale))
 		.font_weight(FontWeight::LIGHT)
-		.child(if lit.is_empty() {
-			math_line(SharedString::from(format!("lesson-question{suffix}")), question.clone()).into_any_element()
-		} else {
-			StyledText::new(question.clone()).with_highlights(lit).into_any_element()
-		})
+		.child(words)
 		.test_support();
 	let kind_pill = tag.map(|tag| {
 		div()
@@ -107,7 +108,7 @@ pub(crate) fn check_card(
 		(24., 32.)
 	};
 	let q_ink = if asking.sent.is_some() { tokens.text.two } else { tokens.text.one };
-	let head = card_head(&asking.question.question, (letters, q_ink), asking.question.tag(), "", Vec::new(), cx);
+	let head = card_head(&asking.question.question, (letters, q_ink), asking.question.tag(), "", Vec::new(), window, cx);
 
 	let mut body: Vec<AnyElement> = Vec::new();
 	if is_code {

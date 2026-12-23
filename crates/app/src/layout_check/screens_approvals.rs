@@ -36,7 +36,7 @@ use crate::records::activity::ActivitySnapshot;
 use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::lesson::{BackgroundJob, LiveWork, WorkStep};
-use crate::records::lesson_approvals::ApprovalItem;
+use crate::records::lesson_approvals::{ApprovalItem, ApprovalKind};
 use gs_core::session::turn_cause::TurnCause;
 
 #[test]
@@ -97,6 +97,28 @@ fn check_plan_card_layout_and_toggles() {
 			assert!(cx.update(|cx| page.read(cx).steps.iter().any(|s| s.as_ref() == "Approved the plan")));
 			assert!(says_working(&mut cx), "the line that says the teacher works did not come back after the plan was approved");
 		}
+	}
+}
+
+#[test]
+fn a_long_plan_title_and_scope_wrap_inside_the_card() {
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = load_arrival(&mut cx, &frame);
+		let mut plan = lesson_fixture::plan_approval_item();
+		if let ApprovalKind::Plan { title, weight_label, .. } = &mut plan.kind {
+			*title = "Rebuild the whole Probability study plan around the midterm, with every week's slides, homework and practice problems read again from the start".into();
+			*weight_label = Some("14 slide decks, 6 homework sheets, 3 old midterms and the whole textbook chapter, about 180k tokens in all, over several long replies".into());
+		}
+		cx.update(|cx| {
+			page.update(cx, |page, cx| {
+				let work = Work { turn_live: true, cause: TurnCause::Message, number: None, opened: Moment::now(cx), writing: None, approvals: vec![plan], reading: None, jobs: Vec::new() };
+				page.set_fixture_work(Some(work), Vec::new(), cx);
+			});
+		});
+		play_for(&mut cx, window, QUIET);
+		let breaches = check_frame_rules(&mut cx, window, class);
+		assert!(breaches.is_empty(), "long plan breaches at {width}:\n{}", breaches.join("\n"));
 	}
 }
 

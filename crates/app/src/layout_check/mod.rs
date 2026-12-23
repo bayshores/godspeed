@@ -67,6 +67,7 @@ mod screens_lesson_layout;
 mod screens_lesson_sheets;
 mod screens_lesson_panels;
 mod screens_live_lesson;
+mod screens_long_formulas;
 mod screens_magnified;
 mod screens_menu_row;
 mod screens_mock;

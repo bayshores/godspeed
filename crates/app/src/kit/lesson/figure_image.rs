@@ -281,10 +281,11 @@ fn rasterize_svg(svg: &str, bg: Option<Rgb>) -> Result<(Arc<RenderImage>, f32, f
 	let max_x = if bbox.right().is_finite() && bbox.right() > nat_w { (bbox.right() + pad).min(nat_w * 1.45) } else { nat_w };
 	let max_y = if bbox.bottom().is_finite() && bbox.bottom() > nat_h { (bbox.bottom() + pad).min(nat_h * 1.35) } else { nat_h };
 	let (w, h) = ((max_x - min_x).max(1.0), (max_y - min_y).max(1.0));
-	// Rasterize at 2x up to 1280px wide so strokes and labels stay crisp on Retina screens.
-	let scale = (2.0_f32).min(1280.0 / w).max(1.0);
-	let px_w = (w * scale).round().clamp(1.0, 2048.0) as u32;
-	let px_h = (h * scale).round().clamp(1.0, 2048.0) as u32;
+	// Rasterize at 2x up to 1280px wide so strokes and labels stay crisp on Retina screens. No side
+	// goes past 2048px, and both get the same scale, so a tall figure keeps its shape.
+	let scale = (2.0_f32).min(1280.0 / w).max(1.0).min(2048.0 / w.max(h));
+	let px_w = (w * scale).round().max(1.0) as u32;
+	let px_h = (h * scale).round().max(1.0) as u32;
 	let mut pixmap = tiny_skia::Pixmap::new(px_w, px_h).ok_or("zero-sized figure")?;
 	if let Some(bg) = bg {
 		pixmap.fill(tiny_skia::Color::from_rgba8(bg[0], bg[1], bg[2], 255));
@@ -439,6 +440,18 @@ mod tests {
 		let size = picture.size(0);
 		assert_eq!((size.width.0, size.height.0), (16, 10));
 		assert!(drawn(b"not-a-valid-image", None).is_err());
+	}
+
+	#[test]
+	fn a_tall_or_wide_figure_keeps_its_shape() {
+		for (wide, high) in [(600, 1500), (300, 4000), (3000, 400), (320, 200)] {
+			let svg = format!(r##"<svg width="{wide}" height="{high}" viewBox="0 0 {wide} {high}" xmlns="http://www.w3.org/2000/svg"><rect width="{wide}" height="{high}" fill="#eeeeee"/></svg>"##);
+			let (img, w, h) = rasterize_svg(&svg, None).expect("svg rasterizes");
+			let size = img.size(0);
+			let (across, down) = (size.width.0 as f32 / w, size.height.0 as f32 / h);
+			assert!((across / down - 1.).abs() < 0.01, "{wide} x {high} is drawn {across} times as wide and {down} times as high");
+			assert!(size.width.0.max(size.height.0) <= 2048, "{wide} x {high} is drawn too large: {size:?}");
+		}
 	}
 
 	#[test]

@@ -63,15 +63,18 @@ pub(crate) fn page_units(page: &PdfPage) -> Result<(Vec<u16>, Vec<Option<PdfRect
 				None => continue,
 			},
 		};
-		if !inside {
+		// pdfium joins a word split at a line end into one line, and marks its hyphen U+0002.
+		let hyphen = c.is_hyphen().unwrap_or(false);
+		let ends_line = matches!(ch, Ok('\r' | '\n'));
+		if !inside && !ends_line {
+			after_hyphen |= hyphen;
 			continue;
 		}
-		// pdfium joins a word split at a line end into one line, and marks its hyphen U+0002.
-		if after_hyphen && !matches!(ch, Ok('\r' | '\n')) {
+		if after_hyphen && !ends_line {
 			push(&[NEWLINE], None);
 		}
-		after_hyphen = c.is_hyphen().unwrap_or(false);
-		match (after_hyphen, ch) {
+		after_hyphen = hyphen;
+		match (hyphen, ch) {
 			(true, _) => push(&[u16::from(b'-')], bounds),
 			(false, Err(unit)) => push(&[unit], bounds),
 			(false, Ok(ch)) => {

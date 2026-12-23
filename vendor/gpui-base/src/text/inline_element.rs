@@ -1,3 +1,4 @@
+// Modified for godspeed: a renderer knows the room taken beside its paragraph (NOTICE-MODIFICATIONS.md).
 use gpui::{AnyElement, IntoElement, Pixels, TextStyle};
 
 /// A GPUI element participating as one atomic object in a text line.
@@ -35,6 +36,7 @@ pub struct InlineRenderContext {
     font_size: Pixels,
     line_height: Pixels,
     rem_size: Pixels,
+    inset: Pixels,
 }
 
 impl InlineRenderContext {
@@ -43,12 +45,14 @@ impl InlineRenderContext {
         font_size: Pixels,
         line_height: Pixels,
         rem_size: Pixels,
+        inset: Pixels,
     ) -> Self {
         Self {
             text_style,
             font_size,
             line_height,
             rem_size,
+            inset,
         }
     }
 
@@ -70,5 +74,11 @@ impl InlineRenderContext {
     /// Root font size, for resolving rem-relative lengths.
     pub fn rem_size(&self) -> Pixels {
         self.rem_size
+    }
+
+    /// Modified for godspeed: the width that the lists, quotes and boxes around
+    /// the paragraph take from the view's column.
+    pub fn inset(&self) -> Pixels {
+        self.inset
     }
 }

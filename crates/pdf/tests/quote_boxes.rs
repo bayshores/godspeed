@@ -49,6 +49,15 @@ async fn words_across_a_line_end_get_a_box_per_line_in_reading_order() {
 }
 
 #[tokio::test]
+async fn a_page_cropped_to_one_column_keeps_its_line_ends() {
+	let Some(pdf) = pdf() else { return };
+	let page = fixture("cropped-column.pdf");
+	assert_eq!(pdf.pdf_extract(&page, "all").await.unwrap(), "--- Page 1 ---\nThe first line on the left\none left\ntwo on this side\nthree on this side");
+	let boxes = pdf.quote_boxes(&page, 1, find("one left\ntwo on")).await.unwrap();
+	assert_eq!(boxes.len(), 2, "{boxes:?}");
+}
+
+#[tokio::test]
 async fn a_rotated_page_gives_boxes_in_the_rendered_shape() {
 	let Some(pdf) = pdf() else { return };
 	let (all, (w, h)) = ink_in(&pdf, "rotated.pdf", 1, QuoteBox { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }).await;

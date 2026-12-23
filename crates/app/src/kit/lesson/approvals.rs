@@ -206,13 +206,15 @@ fn plan_body(
 ) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let badge = weight_chip(page_name, weight_tier, suffix, cx);
-	let scope = weight_label.map(|label| Words::new(label.clone(), Role::Ui, tokens.text.two).named(page_name, &format!("plan-scope{suffix}")));
+	// Each keeps its own width beside the others and wraps once it is wider than the card.
+	let wrapped = |words: Words| div().min_w_0().max_w_full().child(words.wraps());
+	let scope = weight_label.map(|label| wrapped(Words::new(label.clone(), Role::Ui, tokens.text.two).named(page_name, &format!("plan-scope{suffix}"))));
 	let head = h_flex()
 		.w_full()
 		.flex_wrap()
 		.items_center()
 		.gap(px(8.))
-		.child(Words::new(title.clone(), Role::Section, tokens.text.one).named(page_name, &format!("plan-title{suffix}")))
+		.child(wrapped(Words::new(title.clone(), Role::Section, tokens.text.one).named(page_name, &format!("plan-title{suffix}"))))
 		.child(badge)
 		.children(scope);
 	let summary_el = summary.map(|text| Words::new(text.clone(), Role::Ui, tokens.text.two).named(page_name, &format!("plan-summary{suffix}")).wraps());

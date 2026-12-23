@@ -1,4 +1,4 @@
-// Modified for godspeed: the letter reveal's caret and its objects' fades, and tables that scroll sideways only when their columns can not shrink further (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal's caret and its objects' fades, tables that scroll sideways only when their columns can not shrink further, and the room that lists, quotes and boxes take (NOTICE-MODIFICATIONS.md).
 use std::{
     borrow::Cow,
     cell::Cell,
@@ -3100,6 +3100,7 @@ impl Paragraph {
     fn render(
         &self,
         fade_key: Option<TextLeafKey>,
+        inset: Pixels,
         node_cx: &NodeContext,
         _window: &mut Window,
         cx: &mut App,
@@ -3114,6 +3115,7 @@ impl Paragraph {
                 self.inline_flow_items(fade_key, fades, backgrounds, node_cx, cx),
                 node_cx.link_click_handler.clone(),
             )
+            .inset(inset)
             .editor_key(self.leaf_key())
             .into_any_element();
         }
@@ -3716,12 +3718,16 @@ struct TableColumn {
 /// Horizontal padding of a table cell: `px_3` unless `style.table_cell`
 /// sets it.
 fn table_cell_padding_x(style: &TextViewStyle, rem_size: Pixels) -> f32 {
-    let padding = &style.table_cell().padding;
+    padding_x(style.table_cell(), CELL_PAD_PX / 2., rem_size)
+}
+
+/// The left and right padding `style` sets, a side it leaves out being `unset`.
+fn padding_x(style: &StyleRefinement, unset: f32, rem_size: Pixels) -> f32 {
     let side = |length: Option<DefiniteLength>| match length {
         Some(DefiniteLength::Absolute(length)) => f32::from(length.to_pixels(rem_size)),
-        _ => CELL_PAD_PX / 2.,
+        _ => unset,
     };
-    side(padding.left) + side(padding.right)
+    side(style.padding.left) + side(style.padding.right)
 }
 
 const CELL_PAD_PX: f32 = 24.0; // px_3 horizontal padding
@@ -4067,6 +4073,16 @@ impl BlockNode {
     }
 }
 
+/// A task's box and the gap after it, in rems.
+const TASK_BOX: f32 = 0.9375;
+const TASK_GAP: f32 = 0.5;
+/// The gap after a list marker, as a part of the item's indent.
+const MARKER_GAP: f32 = 0.3;
+/// The width of a wide marker's character, as a part of the text size.
+const MARKER_CHAR: f32 = 0.6;
+/// The room between a quote's bar and its text, as a part of the text size.
+const QUOTE_PAD: f32 = 0.9;
+
 impl BlockNode {
     /// `task_toggle` is the view's task toggle handler with the event a click
     /// on the item's checkbox reports, when the checkbox should be clickable.
@@ -4097,7 +4113,7 @@ impl BlockNode {
                     div()
                         .flex_none()
                         .min_w(indent)
-                        .pr(indent * 0.3)
+                        .pr(indent * MARKER_GAP)
                         .text_right()
                         .text_color(style.muted_foreground())
                         .refine_style(style.list_style())
@@ -4123,7 +4139,7 @@ impl BlockNode {
                 this.child(
                     div()
                         .flex()
-                        .mr_2()
+                        .mr(rems(TASK_GAP))
                         .h(line_height)
                         .flex_none()
                         .items_center()
@@ -4131,7 +4147,7 @@ impl BlockNode {
                         .child(
                             div()
                                 .flex()
-                                .size(rems(0.9375))
+                                .size(rems(TASK_BOX))
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(4.))
@@ -4199,6 +4215,21 @@ impl BlockNode {
             } => {
                 let body = body_font_size(node_cx, window);
                 let indent = body * 1.4;
+                // Modified for godspeed.
+                let inset = options.inset
+                    + if checked.is_some() {
+                        indent.max(rems(TASK_BOX + TASK_GAP).to_pixels(window.rem_size()))
+                    } else {
+                        let marker = list_item_prefix(
+                            ix,
+                            options.list_start,
+                            options.ordered,
+                            options.depth,
+                        );
+                        // A marker wider than the column pushes the text along.
+                        let marker = marker.trim_end().chars().count() as f32 * MARKER_CHAR;
+                        indent.max(body * marker + indent * MARKER_GAP)
+                    };
                 let task_toggle = match (&node_cx.task_toggle_handler, checked, span, task_marker) {
                     (Some(handler), Some(checked), Some(item), Some(marker)) => Some((
                         handler.clone(),
@@ -4232,6 +4263,7 @@ impl BlockNode {
                                     let text = child.render_block(
                                         NodeRenderOptions {
                                             depth: options.depth + 1,
+                                            inset,
                                             is_last: true,
                                             ..options
                                         },
@@ -4288,6 +4320,7 @@ impl BlockNode {
                                     items.push(div().ml(indent).child(child.render_block(
                                         NodeRenderOptions {
                                             depth: options.depth + 1,
+                                            inset,
                                             is_last: true,
                                             ..options
                                         },
@@ -4307,6 +4340,7 @@ impl BlockNode {
                                     let block = child.render_block(
                                         NodeRenderOptions {
                                             depth: options.depth + 1,
+                                            inset,
                                             is_last: true,
                                             ..options
                                         },
@@ -4653,7 +4687,8 @@ impl BlockNode {
                         .span
                         .map(|span| TextLeafKey::table_cell(span.start, cell_ordinal));
                     cell_ordinal += 1;
-                    cell.children.render(fade_key, node_cx, window, cx)
+                    cell.children
+                        .render(fade_key, px(0.), node_cx, window, cx)
                 });
 
                 let grow = SLACK_GROW * column.max / total_w;
@@ -4777,6 +4812,7 @@ impl BlockNode {
             BlockNode::Paragraph(paragraph) => gapped(
                 paragraph.render(
                     paragraph.span.map(|span| TextLeafKey::block(span.start)),
+                    options.inset,
                     node_cx,
                     window,
                     cx,
@@ -4828,6 +4864,7 @@ impl BlockNode {
                     .refine_style(&refinement)
                     .child(children.render(
                         span.map(|span| TextLeafKey::block(span.start)),
+                        options.inset,
                         node_cx,
                         window,
                         cx,
@@ -4840,11 +4877,14 @@ impl BlockNode {
                     .text_color(node_cx.style.muted_foreground())
                     .border_l_2()
                     .border_color(node_cx.style.border())
-                    .pl(body_font_size(node_cx, window) * 0.9)
+                    .pl(body_font_size(node_cx, window) * QUOTE_PAD)
                     .refine_style(node_cx.style.blockquote_style())
                     // Nested tables measure while rendering, before this div applies its text style.
                     .children({
                         let children_len = children.len();
+                        // Modified for godspeed: with the 2 pixels of its bar.
+                        let inset =
+                            options.inset + body_font_size(node_cx, window) * QUOTE_PAD + px(2.);
                         children.into_iter().enumerate().map(move |(index, c)| {
                             let is_last = index == children_len - 1;
                             let (is_first, prev) = flow_position(children, index);
@@ -4855,6 +4895,7 @@ impl BlockNode {
                                         NodeRenderOptions {
                                             is_first,
                                             prev,
+                                            inset,
                                             ..options.is_last(is_last)
                                         },
                                         node_cx,
@@ -4890,6 +4931,9 @@ impl BlockNode {
                 // Nested tables measure while rendering, before the container
                 // applies its text style.
                 let text_style = container.style().text.clone();
+                // Modified for godspeed.
+                let inset =
+                    options.inset + px(padding_x(container.style(), 0., window.rem_size()));
                 let blocks = window.with_text_style(Some(text_style), |window| {
                     children
                         .iter()
@@ -4900,6 +4944,7 @@ impl BlockNode {
                                 NodeRenderOptions {
                                     is_first,
                                     prev,
+                                    inset,
                                     ..options
                                         .is_last(children[ix + 1..].iter().all(Self::draws_nothing))
                                 },

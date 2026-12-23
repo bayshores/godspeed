@@ -90,8 +90,8 @@ pub struct CleanPath {
 
 /// The `path` argument checked against the space's `old` path: each topic takes the id of the
 /// old topic with its name (case does not matter), else `new_id()`. A topic's `after` names other
-/// topics of the same path, and left out keeps the old topic's; names not on it, and ones that
-/// would close a loop, are dropped, and the rest are saved as ids. Err says what to fix.
+/// topics of the same path; names not on it, and ones that would close a loop, are dropped, and the
+/// rest are saved as ids. Left out, `after` and `material` keep the old topic's. Err says what to fix.
 pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> String) -> Result<CleanPath, String> {
 	let goal = clean_topic_name(raw["goal"].str_or_empty());
 	if goal.is_empty() || text::len16(&goal) > PATH_GOAL_MAX {
@@ -102,7 +102,7 @@ pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> St
 		return Err(format!("A path has 1 to {MAX_PATH_TOPICS} topics."));
 	}
 	let old_topics = old.map_or(&[][..], |p| p["topics"].items());
-	let old_id = |key: &str| old_topics.iter().find(|t| t["name"].str_or_empty().to_lowercase() == key).and_then(|t| t["id"].as_str());
+	let old_topic = |key: &str| old_topics.iter().find(|t| t["name"].str_or_empty().to_lowercase() == key);
 	let mut used: HashSet<String> = old_topics.iter().filter_map(|t| t["id"].as_str().map(str::to_owned)).collect();
 	let mut names = HashSet::new();
 	let mut topics = Vec::new();
@@ -120,7 +120,7 @@ pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> St
 		if covers.is_empty() {
 			return Err(format!("Say in one line what \"{name}\" covers."));
 		}
-		let id = match old_id(&key) {
+		let id = match old_topic(&key).and_then(|t| t["id"].as_str()) {
 			Some(id) => id.to_owned(),
 			None => loop {
 				let id = new_id();
@@ -130,7 +130,8 @@ pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> St
 			},
 		};
 		let covers = text::slice16(&covers, 0, Some(PATH_COVERS_MAX as i64));
-		topics.push((name, covers, clean_material(&t["material"])));
+		let material = clean_material(&t["material"]).or_else(|| clean_material(&old_topic(&key)?["material"]));
+		topics.push((name, covers, material));
 		ids.push(id);
 	}
 	let place: HashMap<String, usize> = topics.iter().enumerate().map(|(at, (name, ..))| (name.to_lowercase(), at)).collect();
@@ -140,7 +141,7 @@ pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> St
 	let names_after = |t: &Json, key: &str| -> Vec<String> {
 		match t.get("after").filter(|after| !after.is_null()) {
 			Some(after) => after.items().iter().filter_map(|name| name.as_str().map(str::to_owned)).collect(),
-			None => old_topics.iter().find(|old| old["name"].str_or_empty().to_lowercase() == key).map_or_else(Vec::new, |old| old["after"].items().iter().filter_map(old_name).collect()),
+			None => old_topic(key).map_or_else(Vec::new, |old| old["after"].items().iter().filter_map(old_name).collect()),
 		}
 	};
 	let wants: Vec<Vec<usize>> = sent.iter().zip(&topics).map(|(t, (name, ..))| names_after(t, &name.to_lowercase()).iter().filter_map(|on| place.get(&clean_topic_name(on).to_lowercase()).copied()).collect()).collect();
@@ -263,6 +264,14 @@ mod tests {
 		.unwrap();
 		let after: Vec<Json> = grown.path["topics"].items().iter().map(|t| t.get("after").cloned().unwrap_or(Json::Null)).collect();
 		assert_eq!(after, [Json::Null, json!(["pth_1", "pth_2"]), Json::Null, json!(["pth_3"])], "C keeps its links by name, B's are dropped, D is new");
+	}
+
+	#[test]
+	fn a_path_sent_again_without_a_material_keeps_the_topics_own() {
+		let first = clean_path(&json!({ "goal": "x", "topics": [{ "name": "A", "covers": "c", "material": "procedure" }, { "name": "B", "covers": "c", "material": "term" }] }), None, ids()).unwrap();
+		let grown = clean_path(&json!({ "goal": "x", "topics": [{ "name": "a", "covers": "c" }, { "name": "B", "covers": "c", "material": "proof" }, { "name": "C", "covers": "c" }] }), Some(&first.path), ids()).unwrap();
+		let kinds: Vec<Json> = grown.path["topics"].items().iter().map(|t| t.get("material").cloned().unwrap_or(Json::Null)).collect();
+		assert_eq!(kinds, [json!("procedure"), json!("proof"), Json::Null]);
 	}
 
 	#[test]

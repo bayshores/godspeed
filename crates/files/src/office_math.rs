@@ -32,7 +32,10 @@ impl Part {
 	}
 
 	/// This element with `inner`, which just ended inside it.
-	fn with(mut self, inner: Part) -> Part {
+	fn with(mut self, mut inner: Part) -> Part {
+		if self.name == "eqArr" && inner.name == "e" {
+			inner.text = without_alignment(&inner.text);
+		}
 		let text = &inner.text;
 		let written = match (self.name.as_str(), inner.name.as_str()) {
 			(_, "sup" | "sub" | "deg" | "lim") if text.is_empty() => String::new(),
@@ -73,6 +76,32 @@ impl Part {
 		let words = if self.text.trim().is_empty() { String::new() } else { level.mark(&self.text) };
 		format!(" {sign}{words} ")
 	}
+}
+
+/// A row of lined-up equations without the signs that line it up. By turns an `&` marks a place
+/// that stands under the same place of the other rows, which no reader sees, and one that takes
+/// the free room, a gap. The `#` before the equation's number is such a gap. Word writes a real
+/// `&` the same way, so that one is lost.
+fn without_alignment(row: &str) -> String {
+	let mut text = String::new();
+	for (at, piece) in row.split('&').enumerate() {
+		let gap = at > 0 && at % 2 == 0 && !text.ends_with(' ') && !piece.starts_with(' ');
+		text.push_str(if gap { " " } else { "" });
+		text.push_str(piece);
+	}
+	// "(3)", "(2-1)", or "(A.3)" in an appendix, and nothing after it.
+	let is_number = |text: &str| {
+		text.trim_end().strip_suffix(')').is_some_and(|number| {
+			let is_part = |(at, part): (usize, &str)| part.starts_with(|first: char| first.is_ascii_digit()) || (at == 0 && !part.is_empty() && number.contains('.'));
+			number.split(['.', '-', '\u{2013}']).enumerate().all(|(at, part)| part.chars().all(char::is_alphanumeric) && is_part((at, part)))
+		})
+	};
+	match text.rsplit_once("#(") {
+		Some((equation, number)) if is_number(number) => format!("{} ({number}", equation.trim_end()),
+		_ => text,
+	}
+	.trim()
+	.to_owned()
 }
 
 /// The accent goes on every letter it stands over.
@@ -147,6 +176,22 @@ mod tests {
 		assert_eq!(read(&format!("<m:sPre><m:sPrePr/><m:sub>{one}</m:sub><m:sup>{two}</m:sup><m:e>{x}</m:e></m:sPre>")), "_(1)^(2)x");
 		assert_eq!(read(&format!("<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>{x}</m:e></m:rad>")), "√(x)");
 		assert_eq!(read(&format!("<m:rad><m:deg>{}</m:deg><m:e>{x}</m:e></m:rad>", run("3"))), "√[3](x)");
+	}
+
+	#[test]
+	fn signs_that_line_equations_up_are_not_written() {
+		let rows = |rows: &[&str]| {
+			let rows: String = rows.iter().map(|row| format!("<m:e>{}</m:e>", run(row))).collect();
+			read(&format!("<m:eqArr><m:eqArrPr/>{rows}</m:eqArr>"))
+		};
+		assert_eq!(rows(&["x&=1", "y&=2"]), "x=1; y=2");
+		assert_eq!(rows(&["&-x, &x≤0", "&x, &x≥0"]), "-x, x≤0; x, x≥0");
+		assert_eq!(rows(&["&x=1&&y=2"]), "x=1 y=2", "the second sign is a gap");
+		assert_eq!(rows(&["E=mc#(1)", "a=b#(2.1)"]), "E=mc (1); a=b (2.1)", "the sign before a number");
+		assert_eq!(rows(&["E=mc#(A.1)", "n=#(A1)"]), "E=mc (A.1); n=#(A1)", "an appendix numbers with a letter and a dot");
+		assert_eq!(rows(&["#(A)=3"]), "#(A)=3", "a count of a set");
+		assert_eq!(rows(&["E=mc#(2-1)", "n=#(2-cycles)", "#(3,4)=1"]), "E=mc (2-1); n=#(2-cycles); #(3,4)=1", "a count that starts with a digit");
+		assert_eq!(read(&run("p & q")), "p & q", "one outside such rows is a character");
 	}
 
 	#[test]

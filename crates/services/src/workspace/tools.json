@@ -423,7 +423,7 @@
 											"concept",
 											"proof"
 										],
-										"description": "Optional topic kind: term, procedure, concept, or proof. Shapes how lessons teach and test it."
+										"description": "Topic kind: term, procedure, concept, or proof. Shapes how lessons teach and test it. Left out, a topic already on the path keeps its kind."
 									},
 									"after": {
 										"type": "array",
@@ -573,7 +573,7 @@
 											"concept",
 											"proof"
 										],
-										"description": "Optional topic kind: term, procedure, concept, or proof. Shapes how lessons teach and test it."
+										"description": "Topic kind: term, procedure, concept, or proof. Shapes how lessons teach and test it. Left out, a topic already on the path keeps its kind."
 									},
 									"after": {
 										"type": "array",

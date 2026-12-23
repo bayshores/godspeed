@@ -53,7 +53,7 @@ pub(crate) struct TurnParts<'a> {
 /// and, for a wrong one, the right answer drawn under it.
 pub(super) fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&TypedMath>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (one, two) = (cx.look().tokens.text.one, cx.look().tokens.text.two);
-	// A formula keeps its own width. Words give way and wrap beside what shares their line, and
+	// A formula scrolls sideways in its own box. Words give way and wrap beside what shares their line, and
 	// words with math in them take all the room, which their math is fitted to.
 	let mut answer_of = |typed: &TypedMath, name: &str| {
 		let shown = drawn(typed, name, (Role::Talk, one, false), Vec::new(), window, cx);

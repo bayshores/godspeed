@@ -1,4 +1,4 @@
-// Modified for godspeed: the letter reveal's caret and its objects' fades, what hangs after an object at a line's end, rows that run from right to left, and the widest object of a table cell (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal's caret and its objects' fades, what hangs after an object at a line's end, rows that run from right to left, the widest object of a table cell, and the room taken beside a paragraph (NOTICE-MODIFICATIONS.md).
 mod part_order;
 
 use smallvec::{SmallVec, smallvec};
@@ -41,6 +41,8 @@ pub(super) struct InlineFlow {
     /// The block editor leaf this flow renders (design D3): its fragments
     /// and atoms are reported to the editor sink as pieces.
     editor_key: Option<u64>,
+    /// Modified for godspeed: what `InlineRenderContext::inset` tells the objects.
+    inset: Pixels,
 }
 
 /// Bytes an image or custom inline node occupies in an editor leaf (one
@@ -346,7 +348,13 @@ impl InlineFlow {
             items,
             link_click_handler,
             editor_key: None,
+            inset: Pixels::ZERO,
         }
+    }
+
+    pub(super) fn inset(mut self, inset: Pixels) -> Self {
+        self.inset = inset;
+        self
     }
 
     pub(super) fn editor_key(mut self, key: Option<u64>) -> Self {
@@ -431,7 +439,13 @@ impl Element for InlineFlow {
                 MeasureItem::Text { .. } | MeasureItem::Object { .. } => None,
             })
             .collect::<Vec<_>>();
-        let objects = prepare_objects(&measure_items, &typography.text_style, window, cx);
+        let objects = prepare_objects(
+            &measure_items,
+            &typography.text_style,
+            self.inset,
+            window,
+            cx,
+        );
         frame_state.borrow_mut().set_key(FlowLayoutKey {
             items: measure_items,
             image_sizes,
@@ -1006,6 +1020,7 @@ pub(super) fn intrinsic_width(
 fn prepare_objects(
     items: &[MeasureItem],
     text_style: &TextStyle,
+    inset: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<Option<MeasuredInlineObject>> {
@@ -1024,6 +1039,7 @@ fn prepare_objects(
                     style.font_size.to_pixels(window.rem_size()),
                     style.line_height_in_pixels(window.rem_size()),
                     window.rem_size(),
+                    inset,
                 );
                 // Must be the id `InlineObject` paints under: GPUI asserts a
                 // stateful child (a plugin's HoverCard) sees the same id path
@@ -1050,7 +1066,7 @@ fn layout_flow(
     window: &mut Window,
     cx: &mut App,
 ) -> InlineFlowLayout {
-    let objects = prepare_objects(items, text_style, window, cx);
+    let objects = prepare_objects(items, text_style, Pixels::ZERO, window, cx);
     layout_measured_flow(
         items,
         image_sizes,

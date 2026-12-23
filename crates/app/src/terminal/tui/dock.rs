@@ -12,6 +12,8 @@ const INDENT: &str = "  ";
 const SENT: &str = "▌ ";
 /// The terminal's tab stops.
 const TAB: usize = 8;
+/// After a sign that is a letter of its own, this mark draws it as an emoji, two columns wide.
+pub(super) const EMOJI_LOOK: char = '\u{fe0f}';
 
 /// The input area: its rows, and where the cursor goes in them.
 #[derive(Debug, PartialEq, Eq)]
@@ -50,6 +52,14 @@ pub(super) fn sent_rows(text: &str, width: usize) -> Vec<String> {
 	layout_input(&chars, width).0.iter().map(|row| format!("{SENT}{}", &row[PROMPT.len()..])).collect()
 }
 
+/// How many columns a character takes before the one that follows it.
+fn columns(character: char, next: Option<&char>) -> usize {
+	match character.width() {
+		Some(1) if next == Some(&EMOJI_LOOK) => 2,
+		width => width.unwrap_or(0),
+	}
+}
+
 /// A line of the chat in rows cut where the terminal itself would wrap it, so it does not move once
 /// it goes into the scrollback.
 pub(super) fn line_rows(line: &str, width: usize) -> Vec<String> {
@@ -57,7 +67,8 @@ pub(super) fn line_rows(line: &str, width: usize) -> Vec<String> {
 		return Vec::new();
 	}
 	let (mut rows, mut row, mut col) = (Vec::new(), String::new(), 0);
-	for character in line.chars() {
+	let mut characters = line.chars().peekable();
+	while let Some(character) = characters.next() {
 		if character == '\t' {
 			// To the next tab stop, or to the last column.
 			let stop = ((col / TAB + 1) * TAB).min(width.saturating_sub(1)).max(col);
@@ -65,7 +76,7 @@ pub(super) fn line_rows(line: &str, width: usize) -> Vec<String> {
 			col = stop;
 			continue;
 		}
-		let wide = character.width().unwrap_or(0);
+		let wide = columns(character, characters.peek());
 		if col + wide > width && col > 0 {
 			rows.push(std::mem::take(&mut row));
 			col = 0;
@@ -85,7 +96,7 @@ pub(super) fn layout_input(chars: &[char], width: usize) -> (Vec<String>, Vec<Sp
 	let mut spots: Vec<Spot> = Vec::with_capacity(chars.len() + 1);
 	let (mut col, mut space) = (INDENT.len(), None);
 	for (index, &character) in chars.iter().enumerate() {
-		let wide = if character == '\n' { 0 } else { character.width().unwrap_or(0) };
+		let wide = if character == '\n' { 0 } else { columns(character, chars.get(index + 1)) };
 		if col + wide > room {
 			col = wrap_row(chars, (index, wide, room), space.take(), &mut rows, &mut spots);
 		}
@@ -119,7 +130,7 @@ fn wrap_row(chars: &[char], (index, wide, room): (usize, usize, usize), space: O
 	let mut col = INDENT.len();
 	for each in from..index {
 		spots[each] = Spot { row: last + 1, col };
-		col += chars[each].width().unwrap_or(0);
+		col += columns(chars[each], chars.get(each + 1));
 	}
 	if col + wide > room && col > INDENT.len() {
 		rows.push(INDENT.to_owned());
@@ -153,6 +164,10 @@ mod tests {
 
 	#[test]
 	fn wide_characters_after_a_wrap_stay_inside_the_width() {
+		let (_, spots) = layout_input(&chars("\u{26a0}\u{fe0f}a"), 40);
+		assert_eq!(spots[2].col, INDENT.len() + 2, "a sign drawn as an emoji takes two columns");
+		let (_, spots) = layout_input(&chars("ab \u{26a0}\u{fe0f}cde"), 9);
+		assert_eq!(spots[6], Spot { row: 1, col: 5 }, "and still does once its word moved down a row");
 		let (rows, spots) = layout_input(&chars(" abcd😀"), 8);
 		assert!(rows.iter().all(|row| row.width() <= 7), "{rows:?}");
 		assert!(spots.iter().all(|spot| spot.col <= 7), "{spots:?}");
@@ -185,5 +200,7 @@ mod tests {
 		assert_eq!(line_rows("abcdefghijkl", 5), ["abcde", "fghij", "kl"], "full rows, between letters");
 		assert_eq!(line_rows("abcd日本", 5), ["abcd", "日本"], "a wide character that does not fit goes down whole");
 		assert_eq!(line_rows("a\tb", 20), ["a       b"], "a tab goes to the next stop");
+		assert_eq!(line_rows("ab\u{26a0}\u{fe0f}cdef", 5), ["ab\u{26a0}\u{fe0f}c", "def"], "a sign drawn as an emoji takes two columns");
+		assert_eq!(line_rows("abcd\u{26a0}\u{fe0f}e", 5), ["abcd", "\u{26a0}\u{fe0f}e"], "and keeps its mark when it goes down");
 	}
 }

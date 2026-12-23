@@ -155,7 +155,7 @@ pub(super) fn filed_card(page: &Entity<LessonPage>, id: &SharedString, row: &Fro
 	let suffix = format!("-{at}");
 	let answered = answered_card(page, row, (id, &suffix), window, cx);
 	let ink = cx.look().tokens.text.two;
-	let head = card_head(&row.question, (CHOICE_LETTERS, ink), Some("From earlier"), &suffix, lit, cx);
+	let head = card_head(&row.question, (CHOICE_LETTERS, ink), Some("From earlier"), &suffix, lit, window, cx);
 	card_box(&format!("lesson:from-earlier{suffix}"), cx).child(head).child(answered).test_support().into_any_element()
 }
 

@@ -1,4 +1,4 @@
-// Modified for godspeed: a block no longer tells the lists in it that it is a task (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: a block no longer tells the lists in it that it is a task, and it knows the room taken beside it (NOTICE-MODIFICATIONS.md).
 use gpui::{
     App, IntoElement, ListState, ParentElement as _, SharedString, Styled as _, Window, div,
 };
@@ -35,6 +35,9 @@ pub(crate) struct NodeRenderOptions {
     /// The previous sibling block, whose own bottom gap counts toward the
     /// gap above a heading or a rule.
     pub(crate) prev: PrevBlock,
+    /// Modified for godspeed: the width that the lists, quotes and boxes around
+    /// this block take from the view's column.
+    pub(crate) inset: gpui::Pixels,
 }
 
 /// The kind of block before the one being rendered, as far as the gaps of

@@ -20,7 +20,7 @@ use super::repair::{formula_rows, repair_math_for_display, strip_quotes, transfo
 use super::spans::{container_lead, markdown_math_options, parse_fence_open, parse_mdast};
 use super::tags::show_tags;
 use crate::kit::reg;
-use crate::math::{Formula, Laid, MATH_SCALE, Placement, lay_out};
+use crate::math::{Formula, Laid, MATH_SCALE, Placement, lay_out, sideways};
 
 /// What the formulas of one text came to, by each one's place in the text, so that a text parsed
 /// again while it streams in counts every formula once.
@@ -277,6 +277,8 @@ fn formula_node(name: &'static str, latex: &str, placement: Placement, node: &ma
 
 const INLINE: &str = "inline-math";
 const DISPLAY: &str = "display-math";
+/// What a formula deep in lists is still given of the column.
+const LEAST_ROOM: Pixels = px(40.);
 
 struct InlineMath {
 	tally: Arc<MathTally>,
@@ -311,7 +313,8 @@ impl MarkdownPlugin for InlineMath {
 		// Without an element the view shows the node's text, the formula's source.
 		let laid = node.data::<Result<Laid, String>>()?.as_ref().ok()?;
 		let place = node.source_range().map_or(0, |r| r.start);
-		let formula = Formula::fitting(laid.clone(), context.font_size(), self.max_width(window), context.text_style().color, self.owner, place);
+		let room = (self.max_width(window) - context.inset()).max(LEAST_ROOM);
+		let formula = Formula::fitting(laid.clone(), context.font_size(), room, context.text_style().color, self.owner, place);
 		let (height, baseline) = (formula.box_height(), formula.baseline());
 		Some(on_band(formula, height, baseline, self.bands.band(node), context, window, cx))
 	}
@@ -350,12 +353,9 @@ impl MarkdownPlugin for DisplayMath {
 		};
 		// The row lets the inner box take the formula's width, so a wide one scrolls from its start
 		// instead of spilling past both edges; a narrow one centres.
-		div()
-			.id(ElementId::Name(format!("reg:sideways:math-display-{}-{place}", self.owner).into()))
+		sideways(&format!("math-display-{}-{place}", self.owner))
 			.w_full()
-			.min_w_0()
 			.flex()
-			.overflow_x_scroll()
 			.py_1()
 			.child(div().flex_none().min_w_full().flex().justify_center().child(drawn))
 			.test_support()

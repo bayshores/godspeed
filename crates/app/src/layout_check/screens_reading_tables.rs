@@ -16,7 +16,7 @@ use crate::kit::reg;
 use crate::reading::{TeacherText, math_line};
 
 /// The chat column's width in a small window.
-const NARROW: f32 = 464.;
+pub(super) const NARROW: f32 = 464.;
 /// Farther than any table here scrolls.
 const FAR: f32 = 4000.;
 const FORMULAS: &str = concat!(
@@ -53,7 +53,7 @@ impl Render for Column {
 	}
 }
 
-struct Passage {
+pub(super) struct Passage {
 	cx: HeadlessAppContext,
 	window: AnyWindowHandle,
 	scroll: ScrollHandle,
@@ -70,7 +70,7 @@ impl Passage {
 	}
 
 	/// The teacher's `text`, and the entity that holds it.
-	fn teacher(text: &str, width: f32) -> (Self, Entity<TeacherText>) {
+	pub(super) fn teacher(text: &str, width: f32) -> (Self, Entity<TeacherText>) {
 		let mut cx = headless::context();
 		let teacher = cx.update(|cx| cx.new(|cx| TeacherText::new(text, None, cx)));
 		let shown = teacher.clone();
@@ -85,7 +85,7 @@ impl Passage {
 		settle(&mut self.cx, self.window);
 	}
 
-	fn found(&mut self) -> Vec<Found> {
+	pub(super) fn found(&mut self) -> Vec<Found> {
 		self.cx.update_window(self.window, |_, window, _| Found::all(&window.elements())).unwrap()
 	}
 

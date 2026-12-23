@@ -30,6 +30,7 @@ pub fn cue_seconds(stamp: &str) -> f64 {
 /// the screen.
 pub fn caption_lines(raw: &str) -> Vec<CaptionLine> {
 	static TIMING: LazyLock<Re> = LazyLock::new(|| Re::new(r"^([\d:.,]+)\s*-->\s*([\d:.,]+)", ""));
+	static PLACE_CODE: LazyLock<Re> = LazyLock::new(|| Re::new(r"\{\\(?:(?:an?|[biusqk])\d|[1-4]?c&|pos\(|move\(|fad\(|fs\d|fn[A-Z@])[^}]*\}", "g"));
 	let mut out = Vec::new();
 	// A cue runs from its timing line to the next empty line. Its lines are spoken, so there a
 	// number or a line that starts with NOTE or STYLE stays. A line of only spaces does not end
@@ -60,9 +61,12 @@ pub fn caption_lines(raw: &str) -> Vec<CaptionLine> {
 		if t.bytes().all(|b| b.is_ascii_digit()) && (!in_cue || lines.peek().is_some_and(|next| next.contains("-->"))) {
 			continue;
 		}
-		let text = strip_tags(t);
+		// Codes in braces come from .srt files and stay in one turned into WebVTT: "{\an8}" puts the
+		// line at the top of the picture. Only known codes go: a formula or code read aloud has
+		// braces with a backslash too.
+		let text = PLACE_CODE.replace(&strip_tags(t), "");
 		// WebVTT writes "<" and "&" in a cue as codes, so they are read after the tags are gone.
-		// An .srt file has no codes: there the same letters are the words themselves.
+		// In an .srt file the same letters are the words themselves.
 		let text = if is_webvtt { decode_html(&text) } else { text };
 		let text = trim(&text);
 		if text.is_empty() {
@@ -145,6 +149,16 @@ mod tests {
 		assert_eq!(spoken(&[("00:01.000 --> 00:03.000", "&gt;&gt; Q&amp;A:&nbsp;<i>a</i> &lt; b &#62; c&lrm;\n&nbsp;\n&amp;lt; &quot;caf&eacute;&quot; &nothing;")]), [">> Q&A: a < b > c", "&lt; \"café\" &nothing;"]);
 		let srt = caption_lines("1\n00:00:01,000 --> 00:00:03,000\nWrite &amp;lt; in HTML\n");
 		assert_eq!(srt[1..], [Spoken("Write &amp;lt; in HTML".to_owned())]);
+	}
+
+	#[test]
+	fn codes_for_where_an_srt_line_stands_are_not_words() {
+		let srt = caption_lines("1\n00:00:01,000 --> 00:00:03,000\n{\\an8}<i>Heaps</i> are {\\b1}trees\nuse {x} here\n{\\pos(10,20)}\n");
+		assert_eq!(srt[1..], [Spoken("Heaps are trees".to_owned()), Spoken("use {x} here".to_owned())]);
+		let braces = caption_lines("1\n00:00:01,000 --> 00:00:03,000\n$\\frac{\\pi}{2}$ and {\\bf x}\nprintf {\\n}\n");
+		assert_eq!(braces[1..], [Spoken("$\\frac{\\pi}{2}$ and {\\bf x}".to_owned()), Spoken("printf {\\n}".to_owned())], "a formula and code keep their braces");
+		let vtt = caption_lines("WEBVTT\n\n00:01.000 --> 00:03.000\n{\\an8}Heaps are trees\n");
+		assert_eq!(vtt[1..], [Spoken("Heaps are trees".to_owned())]);
 	}
 
 	#[test]

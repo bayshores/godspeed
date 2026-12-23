@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Task, TestSupport
 use super::lay_out_typed;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
-use crate::math::{Formula, Laid};
+use crate::math::{Formula, Laid, on_its_own_line};
 
 /// How long typing must pause before the drawing is redone, so it is not redone for every key.
 const REDRAW_AFTER: Duration = Duration::from_millis(60);
@@ -74,7 +74,7 @@ impl MathBand {
 	pub(crate) fn band(&self, cx: &App) -> Option<AnyElement> {
 		let laid = self.drawn.clone()?;
 		let formula = Formula::new(laid, px(BAND_SIZE), cx.look().tokens.text.one);
-		Some(div().id("math-band").min_h(px(56.)).flex().items_center().opacity(if self.undrawable { STALE } else { 1. }).child(formula).test_support().into_any_element())
+		Some(div().id("math-band").min_h(px(56.)).flex().items_center().opacity(if self.undrawable { STALE } else { 1. }).child(on_its_own_line("math-band", formula)).test_support().into_any_element())
 	}
 
 	/// The line under the box while its source cannot be drawn.

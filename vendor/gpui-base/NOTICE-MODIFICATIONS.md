@@ -186,3 +186,13 @@ A text box that grows with its words counted its rows again only for new words o
 | Where | Change |
 |---|---|
 | `src/input/base/element.rs` | `prepaint` counts the rows once the new font has wrapped the text, and asks for a frame when they changed. Unit test in `src/input/base/state.rs`. |
+
+## A formula knows the room beside its paragraph
+
+A long formula in a list step, a quote or a box was fitted to the whole column, so its end was cut off by what the marker, the bar or the padding takes.
+
+| Where | Change |
+|---|---|
+| `src/text/document.rs` | `NodeRenderOptions` carries `inset`, the width taken by what is around a block. |
+| `src/text/node.rs` | List items, quotes and surfaces add their own to it (`render_list_item`, `render_block`), and `Paragraph::render` hands it to its flow. A table cell gets none. |
+| `src/text/inline_flow.rs`, `src/text/inline_element.rs` | `InlineRenderContext::inset` tells it to an inline renderer. The app's test is in `crates/app/src/layout_check/screens_long_formulas.rs`. |

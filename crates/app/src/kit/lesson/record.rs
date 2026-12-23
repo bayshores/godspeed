@@ -26,13 +26,13 @@ use crate::kit::{clipping, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
 use crate::look::tint;
-use crate::math::Formula;
+use crate::math::{Formula, on_its_own_line};
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::motion::{Travel, easing};
 use crate::pages::lesson::{AnsweredBlock, LessonPage};
 use crate::pages::lesson_homework::OpenPart;
-use crate::reading::{Lights, has_math, math_line, one_line_math};
+use crate::reading::{Lights, fitted_math, has_math, one_line_math};
 use crate::writing::TypedMath;
 
 /// Drawn math beside a line of `Talk`, at its size and a little more.
@@ -377,11 +377,13 @@ pub(crate) fn thinking_row(
 		.child(chevron)
 		.child(Words::new("Your thinking", Role::Ui, tokens.text.two).named("lesson", &format!("{thing}-label")))
 		.on_click(move |_, _, cx| toggle_page.update(cx, |p, cx| p.toggle_thinking_row(toggle_key.clone(), default_open, cx)));
+	let math = (open && has_math(text)).then(|| fitted_math(&format!("{thing}-math"), text.clone(), window, cx));
+	let tokens = &cx.look().tokens;
 	let body = open.then(|| {
-		let words: AnyElement = if has_math(text) {
+		let words: AnyElement = if let Some(math) = math {
 			in_role(Role::Body, tokens.text.two, cx)
 				.w_full()
-				.child(math_line(SharedString::from(format!("{thing}-math")), text.clone()))
+				.child(math)
 				.into_any_element()
 		} else {
 			Words::new(text.clone(), Role::Body, tokens.text.two).named("lesson", &format!("{thing}-text")).wraps().into_any_element()
@@ -436,7 +438,11 @@ fn shown_answer(block: &AnsweredBlock, at: usize, ink: Hsla, lit: Vec<(Range<usi
 /// have the math in them drawn, and anything else shows as it was typed.
 pub(super) fn drawn(typed: &TypedMath, name: &str, (role, ink, one_line): (Role, Hsla, bool), lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
 	match (&typed.laid, &typed.markdown) {
-		(Some(laid), _) => div().flex_none().child(Formula::new(laid.clone(), px(MATH_SIZE), ink)).into_any_element(),
+		(Some(laid), _) => {
+			let formula = Formula::new(laid.clone(), px(MATH_SIZE), ink);
+			// The one line of a folded card clips what is past its end.
+			if one_line { div().flex_none().child(formula).into_any_element() } else { on_its_own_line(name, formula) }
+		}
 		(None, Some(markdown)) => tool_text(name, markdown, (role, ink, one_line), lit, window, cx),
 		(None, None) => as_written(name, &typed.source, (role, ink, one_line), lit),
 	}

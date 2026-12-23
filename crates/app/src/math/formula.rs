@@ -3,7 +3,7 @@
 //! an accurate baseline, scrolling horizontally if even the floor exceeds the column.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Hsla, Pixels, TestSupportExt as _, Window, canvas, div, size};
+use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, Stateful, TestSupportExt as _, Window, canvas, div, size};
 
 use super::Laid;
 use super::paint::paint;
@@ -70,18 +70,22 @@ impl RenderOnce for Formula {
 			.size_full(),
 		);
 		match clip_width {
-			Some((owner, place, max_width)) => div()
-				.id(ElementId::Name(format!("reg:sideways:math-{owner}-{place}").into()))
-				.flex_none()
-				.w(max_width)
-				.h(area.height)
-				.overflow_x_scroll()
-				.child(drawn)
-				.test_support()
-				.into_any_element(),
+			Some((owner, place, max_width)) => sideways(&format!("math-{owner}-{place}")).flex_none().w(max_width).h(area.height).child(drawn).test_support().into_any_element(),
 			None => drawn.into_any_element(),
 		}
 	}
+}
+
+/// A box a wide formula scrolls sideways in, named by `name`. An up-and-down swipe over it is the
+/// page's.
+pub(crate) fn sideways(name: &str) -> Stateful<Div> {
+	div().id(ElementId::Name(format!("reg:sideways:{name}").into())).min_w_0().overflow_x_scroll().restrict_scroll_to_axis()
+}
+
+/// A formula in its own size on a line of its own, which it scrolls along when it is wider.
+pub(crate) fn on_its_own_line(name: &str, formula: Formula) -> AnyElement {
+	// Its direct child: a box scrolls only as far as those reach.
+	sideways(name).child(formula).test_support().into_any_element()
 }
 
 #[cfg(all(test, target_os = "macos"))]
