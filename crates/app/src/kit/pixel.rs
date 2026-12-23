@@ -48,13 +48,17 @@ pub(crate) fn row_backdrop(fill_color: Hsla, radius: Pixels) -> AnyElement {
 	div().absolute().inset_0().rounded(radius).bg(fill_color).into_any_element()
 }
 
+/// How much of a key's frost a picked row lays: enough that its words read over the brightest
+/// picture, and little enough that the white under the pointer, lit behind the rows, shows through.
+const PICKED_ROW_FROST: f32 = 0.8;
+
 /// The picked row of a menu or a pop-up's list, `shown` from 0 to 1: a key's glass with its lit
 /// edge in the white of every picked part, so it is never taken for the plain white under the
-/// pointer. It lays no frost, which would hide that white, lit behind the rows, when the pointer is
-/// on the picked row itself.
+/// pointer.
 pub(crate) fn picked_row_backdrop(shown: f32, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let glass = Glass { frost: None, ..tokens.picked_glass(tokens.radius.row) };
+	let picked = tokens.picked_glass(tokens.radius.row);
+	let glass = Glass { frost: picked.frost.map(|frost| frost.opacity(PICKED_ROW_FROST)), ..picked };
 	div().absolute().inset_0().opacity(shown).child(super::glass::backdrop(glass)).into_any_element()
 }
 

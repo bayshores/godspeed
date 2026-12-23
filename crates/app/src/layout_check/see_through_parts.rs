@@ -4,12 +4,13 @@
 //! never has it. A menu tells its picked row from the pointed one on every background.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, MouseMoveEvent, Pixels, PlatformInput, Point, Size, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, MouseMoveEvent, Pixels, PlatformInput, Point, Size, point, px, size};
 use gs_base::clock;
 use gs_core::records::settings_look::{DARKNESS_LEAST, DARKNESS_MAX};
 
+use super::hover_contrast::PANEL_WORDS_FLOOR;
 use super::looks::{Behind, Hue, Look, Shot};
-use super::pixels::{pixels_in, sample_pixel};
+use super::pixels::{contrast_span, pixels_in, sample_pixel};
 use super::reach::region_bounds;
 use super::screens_one_window::{PROB, one_window_snapshot};
 use super::{click_and_settle, looks_screens, open_in, settle};
@@ -75,8 +76,8 @@ fn a_menu_on_a_see_through_window_is_dark_glass_and_tells_its_picked_row_from_th
 		.unwrap();
 	point_at(&mut cx, window, pointed.center());
 	let picture = headless::picture(&mut cx, window, "see-through-model-menu-1440");
-	// Between a row's words and the check at its end nothing else is drawn.
 	DESKTOP.set(None);
+	// Between a row's words and the check at its end nothing else is drawn.
 	let blank = |row: Bounds<Pixels>| light_at(&picture, point(row.right() - px(44.), row.center().y));
 	let glass = light_at(&picture, point(list.left() - px(3.), list.center().y));
 	let page = light_at(&picture, point(px(1440.) - px(4.), px(450.)));
@@ -100,14 +101,21 @@ fn the_sidebar_beside_the_page_of_a_see_through_window_keeps_its_tone_to_its_foo
 }
 
 #[test]
-fn the_picked_row_of_a_menu_over_a_bright_picture_lights_under_the_pointer() {
+fn the_picked_row_of_a_menu_over_a_bright_picture_reads_and_lights_under_the_pointer() {
 	let look = Look { name: "picture-bright-least", behind: Behind::Picture(Shot::Bright), darkness: DARKNESS_LEAST as f32, hue: Hue::Quick(2) };
 	let (mut cx, window, frame) = open_space_in(&look, size(px(1440.), px(900.)));
 	looks_screens::model_menu(&mut cx, window, &frame);
-	let row = cx.update_window(window, |_, window, _| window.find(ctl("menu", "study-model-0")).bounds()).unwrap();
-	let blank = point(row.right() - px(44.), row.center().y);
-	let rest = light_at(&headless::picture(&mut cx, window, "picture-model-menu-rest-1440"), blank);
-	point_at(&mut cx, window, row.center());
-	let pointed = light_at(&headless::picture(&mut cx, window, "picture-model-menu-pointed-1440"), blank);
-	assert!(pointed >= rest + 8, "the picked row is {rest} light at rest and {pointed} under the pointer");
+	let (row, words) = cx
+		.update_window(window, |_, window, _| (window.find(ctl("menu", "study-model-0")).bounds(), window.find(ElementId::Name("cut:menu:study-model-0".into())).bounds()))
+		.unwrap();
+	// The looks sweep leaves this row's words out, since a list fades near its top.
+	let mut light = |state: &str| {
+		let picture = headless::picture(&mut cx, window, &format!("picture-model-menu-{state}-1440"));
+		let (ratio, ink, ground) = contrast_span(&picture, words).unwrap();
+		assert!(ratio >= PANEL_WORDS_FLOOR, "the picked row's words read at {ratio:.2} to 1 {state}, {ink:?} on {ground:?}");
+		point_at(&mut cx, window, row.center());
+		light_at(&picture, point(row.right() - px(44.), row.center().y))
+	};
+	let (rest, pointed) = (light("at-rest"), light("pointed-at"));
+	assert!(pointed >= rest + 4, "the picked row is {rest} light at rest and {pointed} under the pointer");
 }

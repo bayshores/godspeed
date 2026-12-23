@@ -245,7 +245,9 @@ fn no_tip_of_the_plus_key_stays_under_the_tab_that_took_its_place() {
 	let algebra = app.stores.spaces.create_space(&json!({ "name": "Linear Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
 	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::Space { id: algebra.clone().into(), page: SpacePage::Progress });
 	let plus = ctl("nav", "add-space");
-	wait_until(&mut cx, window, "the \"+\" key", |cx| shows(cx, window, plus.clone()));
+	// The key stands after the tabs, so it moves as the first one comes.
+	let algebra_tab = ctl("nav", &format!("space-{algebra}"));
+	wait_until(&mut cx, window, "the first space's tab", |cx| shows(cx, window, algebra_tab.clone()));
 	let tip = ElementId::Name("bar-tip:card".into());
 	let at = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.find(plus.clone()).bounds()).unwrap();
 	let pointer = at(&mut cx).center();
