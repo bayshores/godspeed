@@ -945,7 +945,9 @@ mod tests {
 	async fn a_tex_whose_pdf_is_added_while_it_is_read_ends_with_no_facts_of_its_own() {
 		let root = scratch_dir("tex-in-read");
 		let app = test_app(&root);
-		let agent = FakeAgent::new(vec![vec![FakeStep::Tool { name: "submit_findings".to_owned(), args: json!({ "propositions": [], "chains": [], "reteaches": [] }) }]]);
+		let go_on = Arc::new(tokio::sync::Notify::new());
+		let submit = FakeStep::Tool { name: "submit_findings".to_owned(), args: json!({ "propositions": [], "chains": [], "reteaches": [] }) };
+		let agent = FakeAgent::new(vec![vec![FakeStep::Hold(go_on.clone()), submit]]);
 		use_runtime(&app, agent.runtime());
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
 		let id = add_copied_file(&app, &space_id, "HW 3.tex", b"Prove that the sum of two even numbers is even.").unwrap()["id"].as_str().unwrap().to_owned();
@@ -954,11 +956,12 @@ mod tests {
 		let status = || file_in(&app.stores.spaces.get_space(&space_id).unwrap(), &id).unwrap()["status"].clone();
 		let reading = async {
 			while status() != json!("extracting") {
-				tokio::task::yield_now().await;
+				clock::sleep(10).await;
 			}
 		};
 		clock::within(4_000, reading).await.expect("the .tex is read");
 		let pdf = add_copied_file(&app, &space_id, "HW 3.pdf", b"%PDF-1.4").unwrap();
+		go_on.notify_one();
 
 		let tex = settled_file(&app, &space_id, "HW 3.tex").await;
 		assert_eq!((&tex["status"], &tex["pdfId"], tex["contentFp"].as_str(), tex.get("sourceId")), (&json!("ready"), &pdf["id"], Some(""), None), "{tex:?}");

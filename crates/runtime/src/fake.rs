@@ -20,7 +20,7 @@ use crate::pipes::Started;
 use crate::session::Runtime;
 
 /// One step of a scripted turn.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum FakeStep {
 	/// Reply text, streamed a word at a time, then whole.
 	Text(String),
@@ -40,6 +40,9 @@ pub enum FakeStep {
 	Usage(Usage),
 	/// The agent says nothing more until it is stopped.
 	Silence,
+	/// The agent goes on only once the test says so, so what the test does meanwhile happens while
+	/// the turn runs, however slow or fast the machine is.
+	Hold(Arc<tokio::sync::Notify>),
 	/// The turn fails with this text.
 	Fail(String),
 }
@@ -331,6 +334,7 @@ impl Player {
 					self.sdk(session, json!({ "type": "stream_event", "event": { "type": "message_delta", "usage": { "output_tokens": usage.output } } })).await?;
 				}
 				FakeStep::Silence => return Ok(()),
+				FakeStep::Hold(go_on) => go_on.notified().await,
 				FakeStep::Fail(why) => {
 					self.turns.remove(session);
 					return self.sdk(session, json!({ "type": "result", "subtype": "success", "is_error": true, "result": why })).await;

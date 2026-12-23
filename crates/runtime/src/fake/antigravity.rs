@@ -292,6 +292,7 @@ impl Player {
 				FakeStep::Approval { tool, input } => return self.play_approval(sid, n, tool, input).await,
 				FakeStep::Usage(usage) => self.play_usage(sid, usage).await?,
 				FakeStep::Silence => return Ok(()),
+				FakeStep::Hold(go_on) => go_on.notified().await,
 				FakeStep::Fail(why) => {
 					let Some(turn) = self.sessions.get_mut(sid).and_then(|s| s.turn.take()) else { return Ok(()) };
 					return write_line(&mut self.out, &json!({ "jsonrpc": "2.0", "id": turn.prompt_id, "error": { "code": -32001, "message": why } })).await;

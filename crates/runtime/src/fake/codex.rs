@@ -261,6 +261,7 @@ impl Player {
 					self.note("thread/tokenUsage/updated", json!({ "threadId": thread, "turnId": turn, "tokenUsage": { "last": last } })).await?;
 				}
 				FakeStep::Silence => return Ok(()),
+				FakeStep::Hold(go_on) => go_on.notified().await,
 				FakeStep::Fail(why) => return self.finish(thread, "failed", Some(&why)).await,
 			}
 		}
