@@ -1,5 +1,23 @@
 [
 	{
+		"version": "0.6.90",
+		"date": "2026-12-23",
+		"changes": [
+			"Everything moves more smoothly. Replies appear letter by letter, the chat glides along with them, and every key, menu, row, and page fades or slides instead of jumping.",
+			"The Plan tab beside the chat now holds the open problem and the plan's map, so a problem no longer covers what your teacher wrote. You can drag that card's edge or fold it away.",
+			"Your topics show as a sky of stars around the chat. The ones this lesson teaches light up, and clicking one opens it in the Graph.",
+			"The Graph shows the path your teacher sketched before you add any files, and moving or zooming it feels smooth.",
+			"You can use Antigravity as your teacher, with your own subscription, beside Claude Code and Codex. Pick any of the three right in the model card, without a trip to Settings. The card is smaller too, and opens downward when there is room.",
+			"The sidebar takes files and folders dropped on it, gives every chat and file one clear line, and opens over the page when you rest the pointer at the window's left edge.",
+			"A new space is just one question and a box to type in.",
+			"Settings has one Teacher tab, and the Darkness slider now goes all the way to black.",
+			"Menus and other pop-ups are dark glass with clear words, also on a see-through window, and larger text sizes fit every page.",
+			"The calculator in the writing box gives no answer when a sum can be read in two ways, where it could give a wrong one.",
+			"More of your files are read in full, including typed PDF answers, Word notes and lists, and SmartArt. Files you already added are read once more after this update, on your computer.",
+			"Hundreds of smaller faults are fixed in lessons, mocks, deadlines, the Graph, Obsidian notes, plugins, and the terminal."
+		]
+	},
+	{
 		"version": "0.6.89",
 		"date": "2026-12-16",
 		"changes": [
