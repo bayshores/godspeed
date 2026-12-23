@@ -4,6 +4,7 @@
 
 pub(crate) mod approvals;
 pub(crate) mod book;
+mod built_blocks;
 pub(crate) mod check_card;
 mod choice_keys;
 pub(crate) mod choices;

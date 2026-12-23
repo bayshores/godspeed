@@ -123,6 +123,8 @@ const FILTERS = [
 	"text_selection::tests::a_drag_takes_a_sign_of_several_characters_whole",
 	"text_selection::tests::a_drag_along_a_wrapped_row_takes_exactly_that_row",
 	"text_selection::tests::a_double_click_takes_the_first_word_of_a_wrapped_row",
+	"text_selection::tests::a_text_with_no_order_stands_where_it_is_painted",
+	"text_selection::tests::end_bounds_are_those_of_the_texts_that_hold_an_end",
 	"selectable_text::tests::a_wrapped_row_is_lit_from_its_first_letter",
 	"input::indent::",
 	"input::state::tests::godspeed::",

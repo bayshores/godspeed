@@ -1102,6 +1102,20 @@ fn exercise_live_teacher(cx: &mut HeadlessAppContext, window: AnyWindowHandle, h
 		let setup = harness.read(cx).teacher.read(cx).agent_setup.read(cx);
 		assert!(setup.health.as_ref().is_some_and(|h| !h.checks.is_empty()), "AgentHealth refresh must keep live checks");
 	});
+	// What a sign-in that did not start said is over once the check passes, and another error stays.
+	for (failed, left) in [(true, None), (false, Some("The link did not open."))] {
+		cx.update(|cx| {
+			let setup = harness.read(cx).teacher.read(cx).agent_setup.clone();
+			setup.update(cx, |setup, _| {
+				let passed = AgentHealthView { failing: None, ..setup.health.clone().unwrap() };
+				let signed_out = AgentFailure { check: "loggedIn".to_owned(), problem: "signedOut".to_owned(), reason: None, needs: None, link: None };
+				setup.health = Some(AgentHealthView { failing: failed.then_some(signed_out), ..passed.clone() });
+				setup.error = Some("The link did not open.".into());
+				setup.take_health(passed);
+				assert_eq!(setup.error.as_deref(), left);
+			});
+		});
+	}
 }
 
 fn exercise_live_teaching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, app: &Arc<gs_services::App>) {

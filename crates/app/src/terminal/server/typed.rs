@@ -71,6 +71,9 @@ pub(super) struct GivenAnswer {
 	pub(super) words: String,
 }
 
+/// What a y or n says once the permission card it was typed under has its answer.
+const REQUEST_OVER: &str = "That request is no longer waiting.";
+
 /// What a line that needs a chat says before the chat has begun.
 const NOT_BEGUN: &str = "The chat begins with your first message.";
 
@@ -133,13 +136,17 @@ impl Terminal {
 				Some(allow) => {
 					if !answer_approval(&self.app, &chat_id, &approval.id, allow, None, None) {
 						eprintln!("[terminal command] {chat_id}: the request {} no longer waited for its answer", approval.id);
-						return self.say(&format!("That request is no longer waiting.\n{PROMPT}")).await;
+						return self.say(&format!("{REQUEST_OVER}\n{PROMPT}")).await;
 					}
 					// A running turn goes on and prints. Work in the background prints nothing here.
 					if running { Ok(()) } else { self.say(PROMPT).await }
 				}
 				None => self.say(&format!("Type y or n.\n{PROMPT}")).await,
 			};
+		}
+		// The last thing on screen was a card that has its answer, or whose work ended.
+		if yes_or_no(words).is_some() && self.cards.values().any(|&printed_at| printed_at == shown) {
+			return self.say(&format!("{REQUEST_OVER}\n{}", if running { "" } else { PROMPT })).await;
 		}
 		if words.is_empty() {
 			return if running { Ok(()) } else { self.say(PROMPT).await };

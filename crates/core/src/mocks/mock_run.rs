@@ -100,11 +100,14 @@ pub fn runner_source(code: &str, function: &Json, examples: &[Json], language: M
 	.join("\n")
 }
 
-/// Two JSON values are the same: object keys in any order, and numbers within rounding of each
-/// other.
+/// Two JSON values are the same: object keys in any order, whole numbers equal, and other numbers
+/// within rounding of each other, as are whole numbers too large for a number to hold exactly.
 fn same_value(a: &Json, b: &Json) -> bool {
 	match (a, b) {
-		(Json::Num(a), Json::Num(b)) => (a - b).abs() <= 1e-9 * 1f64.max(a.abs()).max(b.abs()),
+		(Json::Num(x), Json::Num(y)) => match (a.as_i64(), b.as_i64()) {
+			(Some(a), Some(b)) => a == b,
+			_ => (x - y).abs() <= 1e-9 * 1f64.max(x.abs()).max(y.abs()),
+		},
 		(Json::Arr(a), Json::Arr(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_value(x, y)),
 		(Json::Obj(a), Json::Obj(b)) => a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same_value(v, w))),
 		(Json::Arr(_) | Json::Obj(_), _) | (_, Json::Arr(_) | Json::Obj(_)) => false,
@@ -241,6 +244,9 @@ mod tests {
 		let n = |x: f64| Json::Num(x);
 		assert!(same_value(&n(0.1 + 0.2), &n(0.3)));
 		assert!(!same_value(&n(1.0), &n(1.001)));
+		assert!(!same_value(&n(2_147_483_648.0), &n(2_147_483_647.0)), "one too many is wrong, however large the number");
+		assert!(!same_value(&json!([1_000_000_006]), &json!([1_000_000_007])));
+		assert!(same_value(&n(2_999_999_999.999_999_5), &n(3e9)));
 		assert!(!same_value(&json!("1"), &n(1.0)));
 		assert!(!same_value(&json!([]), &json!({})));
 		assert!(same_value(&json!(null), &json!(null)));

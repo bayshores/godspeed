@@ -271,9 +271,9 @@ pub fn ask_waiting_mocks(app: &Arc<App>) {
 			}
 		};
 		for mock in mocks {
-			let mock_id = mock["id"].str_or_empty();
+			let key = mock_run_key(space_id, mock["id"].str_or_empty());
 			// One ended just now asked already.
-			if is_running(app, &mock_run_key(space_id, mock_id)) {
+			if is_running(app, &key) {
 				continue;
 			}
 			let asked = match mock_state(&mock) {
@@ -286,7 +286,9 @@ pub fn ask_waiting_mocks(app: &Arc<App>) {
 				_ => continue,
 			};
 			if let Err(error) = asked {
-				eprintln!("[mocks] couldn't ask again for {mock_id}: {error}");
+				// Kept as a request that failed, so the mock offers Try again and does not look as if the
+				// teacher works on it.
+				start_run(app, space_id, &key, move |_| async move { Err(error) });
 			}
 		}
 	}

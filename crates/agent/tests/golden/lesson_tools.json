@@ -859,7 +859,7 @@
 			},
 			{
 				"name": "update_space_deadline",
-				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
+				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). add_file_ids and add_left_out_ids add files and keep the rest: use them when it has files already. file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
 				"parameters": {
 					"type": "object",
 					"required": [
@@ -930,6 +930,20 @@
 								"type": "string"
 							},
 							"description": "Ids of earlier space files it does NOT cover (e.g. lectures after the practice exam's last topic). Learner's page stops flagging them as missing."
+						},
+						"add_file_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it covers too: added to the ones it has. Not together with file_ids."
+						},
+						"add_left_out_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it does NOT cover either: added to the ones left out. Not together with left_out_ids."
 						},
 						"source": {
 							"anyOf": [
@@ -1483,7 +1497,7 @@
 			},
 			{
 				"name": "update_space_deadline",
-				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
+				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). add_file_ids and add_left_out_ids add files and keep the rest: use them when it has files already. file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
 				"parameters": {
 					"type": "object",
 					"required": [
@@ -1554,6 +1568,20 @@
 								"type": "string"
 							},
 							"description": "Ids of earlier space files it does NOT cover (e.g. lectures after the practice exam's last topic). Learner's page stops flagging them as missing."
+						},
+						"add_file_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it covers too: added to the ones it has. Not together with file_ids."
+						},
+						"add_left_out_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it does NOT cover either: added to the ones left out. Not together with left_out_ids."
 						},
 						"source": {
 							"anyOf": [
@@ -2528,7 +2556,7 @@
 			},
 			{
 				"name": "update_space_deadline",
-				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
+				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). add_file_ids and add_left_out_ids add files and keep the rest: use them when it has files already. file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
 				"parameters": {
 					"type": "object",
 					"required": [
@@ -2599,6 +2627,20 @@
 								"type": "string"
 							},
 							"description": "Ids of earlier space files it does NOT cover (e.g. lectures after the practice exam's last topic). Learner's page stops flagging them as missing."
+						},
+						"add_file_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it covers too: added to the ones it has. Not together with file_ids."
+						},
+						"add_left_out_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it does NOT cover either: added to the ones left out. Not together with left_out_ids."
 						},
 						"source": {
 							"anyOf": [
@@ -3179,7 +3221,7 @@
 			},
 			{
 				"name": "update_space_deadline",
-				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
+				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). add_file_ids and add_left_out_ids add files and keep the rest: use them when it has files already. file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
 				"parameters": {
 					"type": "object",
 					"required": [
@@ -3250,6 +3292,20 @@
 								"type": "string"
 							},
 							"description": "Ids of earlier space files it does NOT cover (e.g. lectures after the practice exam's last topic). Learner's page stops flagging them as missing."
+						},
+						"add_file_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it covers too: added to the ones it has. Not together with file_ids."
+						},
+						"add_left_out_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it does NOT cover either: added to the ones left out. Not together with left_out_ids."
 						},
 						"source": {
 							"anyOf": [
@@ -3916,7 +3972,7 @@
 			},
 			{
 				"name": "update_space_deadline",
-				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
+				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). add_file_ids and add_left_out_ids add files and keep the rest: use them when it has files already. file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
 				"parameters": {
 					"type": "object",
 					"required": [
@@ -3987,6 +4043,20 @@
 								"type": "string"
 							},
 							"description": "Ids of earlier space files it does NOT cover (e.g. lectures after the practice exam's last topic). Learner's page stops flagging them as missing."
+						},
+						"add_file_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it covers too: added to the ones it has. Not together with file_ids."
+						},
+						"add_left_out_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it does NOT cover either: added to the ones left out. Not together with left_out_ids."
 						},
 						"source": {
 							"anyOf": [
@@ -4972,7 +5042,7 @@
 			},
 			{
 				"name": "update_space_deadline",
-				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
+				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). add_file_ids and add_left_out_ids add files and keep the rest: use them when it has files already. file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
 				"parameters": {
 					"type": "object",
 					"required": [
@@ -5043,6 +5113,20 @@
 								"type": "string"
 							},
 							"description": "Ids of earlier space files it does NOT cover (e.g. lectures after the practice exam's last topic). Learner's page stops flagging them as missing."
+						},
+						"add_file_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it covers too: added to the ones it has. Not together with file_ids."
+						},
+						"add_left_out_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it does NOT cover either: added to the ones left out. Not together with left_out_ids."
 						},
 						"source": {
 							"anyOf": [
@@ -5983,7 +6067,7 @@
 			},
 			{
 				"name": "update_space_deadline",
-				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
+				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). add_file_ids and add_left_out_ids add files and keep the rest: use them when it has files already. file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
 				"parameters": {
 					"type": "object",
 					"required": [
@@ -6054,6 +6138,20 @@
 								"type": "string"
 							},
 							"description": "Ids of earlier space files it does NOT cover (e.g. lectures after the practice exam's last topic). Learner's page stops flagging them as missing."
+						},
+						"add_file_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it covers too: added to the ones it has. Not together with file_ids."
+						},
+						"add_left_out_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it does NOT cover either: added to the ones left out. Not together with left_out_ids."
 						},
 						"source": {
 							"anyOf": [
@@ -7202,7 +7300,7 @@
 			},
 			{
 				"name": "update_space_deadline",
-				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
+				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). add_file_ids and add_left_out_ids add files and keep the rest: use them when it has files already. file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
 				"parameters": {
 					"type": "object",
 					"required": [
@@ -7273,6 +7371,20 @@
 								"type": "string"
 							},
 							"description": "Ids of earlier space files it does NOT cover (e.g. lectures after the practice exam's last topic). Learner's page stops flagging them as missing."
+						},
+						"add_file_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it covers too: added to the ones it has. Not together with file_ids."
+						},
+						"add_left_out_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it does NOT cover either: added to the ones left out. Not together with left_out_ids."
 						},
 						"source": {
 							"anyOf": [
@@ -7849,7 +7961,7 @@
 			},
 			{
 				"name": "update_space_deadline",
-				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
+				"description": "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). add_file_ids and add_left_out_ids add files and keep the rest: use them when it has files already. file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it.",
 				"parameters": {
 					"type": "object",
 					"required": [
@@ -7920,6 +8032,20 @@
 								"type": "string"
 							},
 							"description": "Ids of earlier space files it does NOT cover (e.g. lectures after the practice exam's last topic). Learner's page stops flagging them as missing."
+						},
+						"add_file_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it covers too: added to the ones it has. Not together with file_ids."
+						},
+						"add_left_out_ids": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Ids of space files it does NOT cover either: added to the ones left out. Not together with left_out_ids."
 						},
 						"source": {
 							"anyOf": [

@@ -290,7 +290,13 @@ pub(crate) fn changed_deadline(known: &HashSet<String>, prev: &Json, patch: &Jso
 	};
 	let left_out = match patch.get("leftOutIds") {
 		Some(ids) => Some(deadline_files(known, Some(ids))?),
-		None => Some(with_added(known, id_list(&prev["leftOutIds"]).unwrap_or_default(), patch.get("addLeftOutIds"))?),
+		None => {
+			// A file added as covered is no longer left out, also when the patch leaves out others.
+			let mut ids = id_list(&prev["leftOutIds"]).unwrap_or_default();
+			let added = patch["addFileIds"].strs();
+			ids.retain(|id| !added.contains(&id.as_str()));
+			Some(with_added(known, ids, patch.get("addLeftOutIds"))?)
+		}
 	};
 	let left_out_wins = (patch.get("leftOutIds").is_some() || patch.get("addLeftOutIds").is_some()) && patch.get("fileIds").is_none();
 	Ok(with_files(Json::Obj(base), file_ids, left_out, left_out_wins))
@@ -395,6 +401,8 @@ mod tests {
 		assert_eq!(files(json!({ "addFileIds": ["zz"] })).unwrap_err().code, "unknown_file");
 		let ticked = changed_deadline(&known(), &prev, &json!({ "addFileIds": ["f2"] }), "T").unwrap();
 		assert!(ticked.get("leftOutIds").is_none(), "a ticked file is no longer left out");
+		let both = changed_deadline(&known(), &prev, &json!({ "addFileIds": ["f2"], "addLeftOutIds": ["f1"] }), "T").unwrap();
+		assert_eq!((&both["fileIds"], &both["leftOutIds"]), (&json!(["f3", "f2"]), &json!(["f1"])), "also when the same change leaves out another");
 	}
 
 	#[test]

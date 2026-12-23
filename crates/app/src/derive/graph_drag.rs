@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use super::graph_layout::{CLEAR, Cluster, GOLD, NAME_GAP, NAME_LINE, PAD_BOTTOM, PAD_SIDE, PAD_TOP, Sky};
 
 const NUDGE_PASSES: usize = 12;
+const PART_PASSES: usize = 48;
 const RESTORE_PULL: f32 = 0.20;
 const ELLIPSE_RELAX: f32 = 0.65;
 
@@ -104,6 +105,67 @@ pub(crate) fn resolve_custom_positions(base: &Sky, normalized: &HashMap<String, 
 		out.insert(id.clone(), (x + cx, y + cy));
 	}
 	out
+}
+
+/// Where the topics with a saved place in `normalized` stand, and every topic that has to stand
+/// aside for one: a later layout knows nothing of the saved places, so it can put a topic on one.
+/// Only topics whose circles cross move, so a picture without any stays exactly as it is.
+pub(crate) fn resting_positions(base: &Sky, normalized: &HashMap<String, [f32; 2]>) -> HashMap<String, (f32, f32)> {
+	let mut places = resolve_custom_positions(base, normalized);
+	if base.blocks.is_empty() {
+		stand_aside(&base.clusters, (0., 0., base.width, base.height), &mut places);
+	}
+	for block in &base.blocks {
+		stand_aside(base.clusters.get(block.clusters.clone()).unwrap_or(&[]), block.page, &mut places);
+	}
+	places
+}
+
+/// Parts the `clusters` of one `page`, holding the ones in `places` where they stand, and adds the
+/// place of each one that moved to `places`.
+fn stand_aside(clusters: &[Cluster], page: (f32, f32, f32, f32), places: &mut HashMap<String, (f32, f32)>) {
+	let held: Vec<bool> = clusters.iter().map(|k| places.contains_key(&k.topic_id)).collect();
+	let start: Vec<(f32, f32)> = clusters.iter().map(|k| places.get(&k.topic_id).copied().unwrap_or((k.cx, k.cy))).collect();
+	let mut pos = start.clone();
+	for _ in 0..PART_PASSES {
+		if !part_crossing(clusters, &held, page, &mut pos) {
+			break;
+		}
+	}
+	for ((k, from), to) in clusters.iter().zip(start).zip(pos) {
+		if from != to {
+			places.insert(k.topic_id.clone(), to);
+		}
+	}
+}
+
+/// Pushes apart every two of `clusters` whose circles cross, and says whether any did. One that is
+/// `held` stays and the other gives way; two alike move half each.
+fn part_crossing(clusters: &[Cluster], held: &[bool], (x, y, w, h): (f32, f32, f32, f32), pos: &mut [(f32, f32)]) -> bool {
+	let mut crossed = false;
+	for (i, a) in clusters.iter().enumerate() {
+		for (j, b) in clusters.iter().enumerate().skip(i + 1) {
+			let (mut pa, mut pb) = (pos[i], pos[j]);
+			if (pb.0 - pa.0).hypot(pb.1 - pa.1) >= a.r + b.r {
+				continue;
+			}
+			crossed = true;
+			let weights = match (held[i], held[j]) {
+				(true, false) => (0., 1.),
+				(false, true) => (1., 0.),
+				_ => (0.5, 0.5),
+			};
+			let apart = fallback_dir((a.cx, a.cy), (b.cx, b.cy), i * 29 + j * 13);
+			separate_smooth(&mut pa, &mut pb, Footprint::of(a), Footprint::of(b), weights, apart);
+			for (at, k, to, share) in [(i, a, pa, weights.0), (j, b, pb, weights.1)] {
+				if share > 0. {
+					let (cx, cy) = clamp_cluster_center(k, to.0 - x, to.1 - y, w, h);
+					pos[at] = (x + cx, y + cy);
+				}
+			}
+		}
+	}
+	crossed
 }
 
 /// Returns a new `Sky` with clusters moved to any layout-space `(cx, cy)` overrides in `overrides`.
@@ -217,7 +279,7 @@ mod tests {
 	use gs_core::study::progress::TopicStatus;
 
 	use super::*;
-	use crate::derive::graph_layout::fit_picture;
+	use crate::derive::graph_layout::{SkyBlock, fit_picture};
 	use crate::records::graph::{GraphAnswer, GraphFactRecord, GraphTopicLink, GraphTopicRecord};
 	use crate::records::space_study::Outcome;
 
@@ -317,6 +379,64 @@ mod tests {
 		let resolved = resolve_custom_positions(&sky, &saved);
 		let &(rx, ry) = resolved.get(&dragged.topic_id).unwrap();
 		assert!((rx - cx).abs() < 0.01 && (ry - cy).abs() < 0.01, "edge position drifted: ({cx}, {cy}) -> ({rx}, {ry})");
+	}
+
+	/// The first pair of `sky`'s topics whose circles cross.
+	fn crossing(sky: &Sky) -> Option<(&str, &str)> {
+		sky.clusters.iter().enumerate().find_map(|(i, a)| {
+			let b = sky.clusters[i + 1..].iter().find(|b| (a.cx - b.cx).hypot(a.cy - b.cy) < a.r + b.r)?;
+			Some((a.topic_id.as_str(), b.topic_id.as_str()))
+		})
+	}
+
+	/// The saved place of a topic dropped where `sky` has the topic `on`.
+	fn share_of(sky: &Sky, on: &str) -> [f32; 2] {
+		let k = sky.cluster(on).unwrap();
+		[k.cx / sky.width, k.cy / sky.height]
+	}
+
+	#[test]
+	fn a_topic_laid_out_on_a_saved_place_stands_aside() {
+		let sky = sample_sky(12);
+		let saved = HashMap::from([("t_00".to_owned(), share_of(&sky, "t_05"))]);
+		assert!(crossing(&apply_cluster_positions(&sky, &resolve_custom_positions(&sky, &saved))).is_some(), "the two topics do not start on each other");
+
+		let resting = resting_positions(&sky, &saved);
+		assert_eq!(resting["t_00"], resolve_custom_positions(&sky, &saved)["t_00"], "the saved topic left its place");
+		assert!(resting.contains_key("t_05"), "the topic under the saved one did not move");
+		assert_eq!(crossing(&apply_cluster_positions(&sky, &resting)), None);
+		assert_eq!(resting, resting_positions(&sky, &saved), "the same saved places gave two pictures");
+	}
+
+	#[test]
+	fn two_saved_topics_on_one_place_both_give_way() {
+		let sky = sample_sky(12);
+		let share = share_of(&sky, "t_05");
+		let saved = HashMap::from([("t_00".to_owned(), share), ("t_05".to_owned(), share)]);
+		let (placed, resting) = (resolve_custom_positions(&sky, &saved), resting_positions(&sky, &saved));
+		for id in ["t_00", "t_05"] {
+			assert_ne!(resting[id], placed[id], "{id} did not give way");
+		}
+		assert_eq!(crossing(&apply_cluster_positions(&sky, &resting)), None);
+	}
+
+	#[test]
+	fn saved_places_that_cross_nothing_change_no_other_topic() {
+		let sky = sample_sky(12);
+		let saved = HashMap::from([("t_00".to_owned(), share_of(&sky, "t_00")), ("t_05".to_owned(), share_of(&sky, "t_05"))]);
+		assert_eq!(resting_positions(&sky, &saved), resolve_custom_positions(&sky, &saved));
+	}
+
+	#[test]
+	fn a_topic_stands_aside_only_for_one_of_its_own_space() {
+		let mut sky = sample_sky(12);
+		let page = (0., 0., sky.width, sky.height);
+		let block = |clusters| SkyBlock { space: None, x: 0., y: 0., w: page.2, h: page.3, page, name_at: (0., 0.), clusters };
+		sky.blocks = vec![block(0..6), block(6..12)];
+		let [first, near, far] = [0usize, 1, 11].map(|at| sky.clusters[at].topic_id.clone());
+		let moved_for = |on: &str| resting_positions(&sky, &HashMap::from([(first.clone(), share_of(&sky, on))])).len();
+		assert!(moved_for(&near) > 1, "a topic of the same space did not stand aside");
+		assert_eq!(moved_for(&far), 1, "a topic of another space moved");
 	}
 
 	#[test]

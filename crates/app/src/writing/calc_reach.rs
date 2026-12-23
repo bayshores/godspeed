@@ -129,7 +129,11 @@ pub(super) fn ends_argument(tokens: &[Token], start: usize, mut i: usize) -> boo
 /// Whether `tokens` only add up angles, as in `180° - 120°`.
 fn is_sum_of_angles(tokens: &[Token]) -> bool {
 	let marks: Vec<&Token> = tokens.iter().filter(|tok| **tok != Token::Space).collect();
-	marks.split(|tok| matches!(tok, Token::Op(op) if *op == '+' || is_minus(*op))).all(|term| matches!(term, [Token::Num(_), Token::Op('°')]))
+	marks.split(|tok| matches!(tok, Token::Op(op) if *op == '+' || is_minus(*op))).all(|term| match term {
+		[Token::Num(_), Token::Op('°')] => true,
+		[Token::Word(letter), Token::Op('°')] => letter.len() == 1,
+		_ => false,
+	})
 }
 
 /// Where the angle, or the angles in brackets, that start at `i` end, after any spaces.
@@ -156,6 +160,15 @@ fn angle_ratio_end(tokens: &[Token], i: usize) -> Option<usize> {
 	mark_end(tokens, end, "^²³").is_none().then_some(end)
 }
 
+/// Where the function at `i` ends. A power of e is one too, since `e^(i*60°)` is `exp(i*60°)`.
+fn call_end(tokens: &[Token], i: usize) -> Option<usize> {
+	match tokens.get(i)? {
+		Token::Word(name) if function_latex(name).is_some() => function_end(tokens, i + 1, name),
+		Token::Word(name) if name == "e" => value_end(tokens, signs_end(tokens, mark_end(tokens, i + 1, "^")?)),
+		_ => None,
+	}
+}
+
 /// Whether a degree sign stands outside the argument of a function and does not cancel, as in `180° - 45°`.
 pub(super) fn has_loose_degrees(tokens: &[Token]) -> bool {
 	let mut i = 0;
@@ -167,11 +180,156 @@ pub(super) fn has_loose_degrees(tokens: &[Token]) -> bool {
 		i = match tok {
 			Token::Op('°') => return true,
 			Token::Built(_, parts) if parts.iter().any(|part| has_loose_degrees(part)) => return true,
-			Token::Word(name) if function_latex(name).is_some() => function_end(tokens, i + 1, name).unwrap_or(i + 1),
-			_ => i + 1,
+			_ => call_end(tokens, i).unwrap_or(i + 1),
 		};
 	}
 	false
+}
+
+/// Whether `tokens` hold only numbers and the signs between them. π may stand for an angle in radians.
+pub(super) fn is_plain_number(tokens: &[Token]) -> bool {
+	let is_plain = |tok: &Token| match tok {
+		Token::Num(_) | Token::Space => true,
+		Token::Op(op) => !"°π∞".contains(*op),
+		Token::Built(_, parts) => !parts.is_empty() && parts.iter().all(|part| is_plain_number(part)),
+		_ => takes_a_value(tok),
+	};
+	tokens.iter().any(|tok| *tok != Token::Space) && tokens.iter().all(is_plain)
+}
+
+/// Whether `term` turns degrees into radians, as `35° * π/180` does. The engine has done so already.
+fn converts_degrees(term: &[Token]) -> bool {
+	let is_half_turn = |from: &[Token]| matches!(from, [Token::Num(number), after @ ..] if matches!(number.as_str(), "180" | "360") && after.first() != Some(&Token::Op('°')));
+	has_loose_degrees(term) && holds(term, &is_half_turn) && holds(term, &|from: &[Token]| is_pi(&from[0]) || matches!(&from[0], Token::Num(number) if number.starts_with("3.14")))
+}
+
+/// Whether a plain number that `part` equals may be an angle in degrees, as in `180° - 40° = 140`. One angle
+/// is hardly ever written again without its sign, and `60° * π/180°` has no degrees left.
+pub(super) fn may_equal_plain_degrees(part: &[Token]) -> bool {
+	let is_one_angle = matches!(part.iter().filter(|tok| **tok != Token::Space).collect::<Vec<_>>()[..], [Token::Num(_), Token::Op('°')]);
+	let divides_by_an_angle = |from: &[Token]| match from {
+		[Token::Op('/' | '÷'), after @ ..] => {
+			let start = signs_end(after, 0);
+			value_end(after, start).is_some_and(|end| has_loose_degrees(&after[start..end]) || mark_end(after, end, "°").is_some())
+		}
+		[Token::Built(tex, parts), ..] => *tex == FRACTION && has_loose_degrees(&parts[1]),
+		_ => false,
+	};
+	has_loose_degrees(part) && !converts_degrees(part) && !is_one_angle && !holds(part, &divides_by_an_angle)
+}
+
+/// Whether the sum that starts at `start`, up to the end of its bracket, adds a plain number to degrees or
+/// turns degrees into radians. The `i*60°` of `e^(2 + i*60°)`, a power of e, is no angle to add to the 2.
+fn is_mixed_sum(tokens: &[Token], start: usize, is_power_of_e: bool) -> bool {
+	let (mut has_number, mut has_degrees) = (false, false);
+	let mut at = start;
+	loop {
+		let term = rest_from(tokens, at, true);
+		if converts_degrees(term) {
+			return true;
+		}
+		has_number |= is_plain_number(term);
+		has_degrees |= has_loose_degrees(term) && !(is_power_of_e && holds_letter(term, "i"));
+		at += term.len();
+		if !matches!(tokens.get(at), Some(Token::Op(op)) if *op == '+' || is_minus(*op)) {
+			return has_number && has_degrees;
+		}
+		at += 1;
+	}
+}
+
+/// Whether `is_mixed_sum` holds for a sum outside the functions of `tokens`, as in `(180 - 35°)/2`.
+fn has_mixed_sum(tokens: &[Token], is_power_of_e: bool) -> bool {
+	let mut i = 0;
+	while let Some(tok) = tokens.get(i) {
+		let is_mixed = match tok {
+			Token::Op('(') => is_mixed_sum(tokens, i + 1, is_power_of_e),
+			Token::Op('|') => is_in_bars(tokens, i + 1) && is_mixed_sum(tokens, i + 1, is_power_of_e),
+			Token::Built(_, parts) => parts.iter().any(|part| has_mixed_sum(part, is_power_of_e)),
+			_ => false,
+		};
+		if is_mixed {
+			return true;
+		}
+		i = call_end(tokens, i).unwrap_or(i + 1);
+	}
+	is_mixed_sum(tokens, 0, is_power_of_e)
+}
+
+/// Whether a plain number is added to degrees, or degrees are turned into radians, in `tokens`, in the angle
+/// of a sine and the like or in a power of e. The engine takes the 180 of `sin(180 - 35°)` for radians, and
+/// turns the 35° of `A = 35°` and `sin(A°)` into radians twice.
+pub(super) fn mixes_numbers_and_degrees(tokens: &[Token]) -> bool {
+	let has_two_signs = |from: &[Token]| matches!(from, [Token::Op('°'), Token::Op('°'), ..] | [Token::Op('°'), Token::Space, Token::Op('°'), ..]);
+	has_mixed_sum(tokens, false) || has_mixed_call(tokens) || holds(tokens, &has_two_signs)
+}
+
+fn has_mixed_call(tokens: &[Token]) -> bool {
+	tokens.iter().enumerate().any(|(i, tok)| match tok {
+		Token::Built(_, parts) => parts.iter().any(|part| has_mixed_call(part)),
+		Token::Word(name) => {
+			let is_power_of_e = matches!(name.as_str(), "e" | "exp");
+			(is_power_of_e || matches!(name.as_str(), "sin" | "cos" | "tan" | "sec" | "csc" | "cot"))
+				&& call_end(tokens, i).is_some_and(|end| has_mixed_sum(&tokens[i + 1..end], is_power_of_e))
+		}
+		_ => false,
+	})
+}
+
+/// Whether `letter` is the own one of an integral, a derivative, a limit or a sum in `tokens`, where an
+/// older value of it does not count.
+fn is_worked_on(tokens: &[Token], letter: &str) -> bool {
+	let has_integral = tokens.iter().any(|tok| matches!(tok, Token::Word(w) if w == "int"));
+	holds(tokens, &|from: &[Token]| match from {
+		// The `dx` on top of a fraction is cut into its letters.
+		[Token::Word(d), Token::Word(own), ..] if has_integral && d == "d" => own == letter,
+		[Token::Built(tex, parts), ..] if matches!(tex.first(), Some(&("\\lim_{" | "\\sum_{" | "\\prod_{"))) => holds_letter(&parts[0], letter),
+		_ => differential(from).or_else(|| derivative_sign(from)).is_some_and(|(own, _)| own == letter),
+	})
+}
+
+/// Whether what follows a piece could be read as part of the sum or product in it. The engine puts the 2 of
+/// `$\prod_{k=1}^{3} k$ * 2` under the sign. Only a sum times or over a number stays the same.
+pub(super) fn goes_on_a_sum_sign(tokens: &[Token]) -> bool {
+	tokens.iter().enumerate().any(|(i, tok)| {
+		let Token::Math(latex) = tok else { return false };
+		let has_product = latex.contains("\\prod");
+		if !has_product && !latex.contains("\\sum") {
+			return false;
+		}
+		let mut next = i + 1;
+		skip_spaces(tokens, &mut next);
+		match tokens.get(next) {
+			None => false,
+			Some(Token::Op(op)) if is_minus(*op) || "+=)".contains(*op) => false,
+			Some(Token::Op(op)) if is_times(*op) || "/÷".contains(*op) => has_product || !is_plain_number(rest_from(tokens, next, true)),
+			Some(_) => true,
+		}
+	})
+}
+
+/// `tokens`, whose pieces are read, with a degree sign after each letter that holds an angle in degrees. It
+/// only shows the units: the engine gets the letters as they were typed.
+pub(super) fn with_degrees_marked(tokens: &[Token], holds_degrees: &dyn Fn(&str) -> bool) -> Vec<Token> {
+	mark_degrees(tokens, &|letter: &str| holds_degrees(letter) && !is_worked_on(tokens, letter))
+}
+
+fn mark_degrees(tokens: &[Token], is_angle: &dyn Fn(&str) -> bool) -> Vec<Token> {
+	let mut marked = Vec::with_capacity(tokens.len());
+	for tok in tokens {
+		marked.push(match tok {
+			Token::Built(tex, parts) => Token::Built(tex, parts.iter().map(|part| mark_degrees(part, is_angle)).collect()),
+			tok => tok.clone(),
+		});
+		if matches!(tok, Token::Word(letter) if letter.len() == 1 && is_angle(letter)) {
+			marked.push(Token::Op('°'));
+		}
+	}
+	marked
+}
+
+fn is_pi(tok: &Token) -> bool {
+	matches!(tok, Token::Op('π')) || matches!(tok, Token::Word(w) if w == "pi")
 }
 
 fn is_constant(tok: &Token) -> bool {
@@ -313,6 +471,11 @@ pub(super) fn numbers_a_letter(tokens: &[Token], i: usize) -> bool {
 
 fn holds_letter(tokens: &[Token], letter: &str) -> bool {
 	holds(tokens, &|from: &[Token]| letter_of(&from[0]) == Some(letter))
+}
+
+/// Whether `tokens` hold no other letter than `letter`, the constants e and i aside.
+pub(super) fn holds_only(tokens: &[Token], letter: &str) -> bool {
+	!holds(tokens, &|from: &[Token]| letter_of(&from[0]).is_some_and(|other| other != letter && !matches!(other, "e" | "i")))
 }
 
 /// The letter of the derivative sign `tokens` starts with, and how many tokens the sign has.

@@ -34,6 +34,10 @@ pub struct SpacesState {
 	pub(super) queues: Mutex<HashMap<String, Queue>>,
 	/// `<space>:<file>` keys waiting in a queue (a file is queued once).
 	pub(super) queued: Mutex<HashSet<String>>,
+	/// Files, by space id and file id, whose read ended with nothing saved of how it went, as on a
+	/// full disk. Each still says it is being read until `fail_unsaved_reads` saves it as failed.
+	/// Never locked before `queued`.
+	pub(super) unsaved_reads: Mutex<HashSet<(String, String)>>,
 	/// Told whenever a queue drains or a triage ends, so `triage_done` looks again.
 	pub(super) settled: Arc<Notify>,
 	/// Each space's linked folder at its last scan (a FolderStatus).

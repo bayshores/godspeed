@@ -385,6 +385,33 @@ mod tests {
 	fn a_letter_that_holds_degrees_is_an_angle_in_a_function() {
 		assert_eq!(answer_latex("A = 30°\nsin(A) =").as_deref(), Some("\\frac{1}{2}\\approx 0.5"));
 		assert_eq!(answer_latex("A = 180° - 150°\nsin(A) =").as_deref(), Some("\\frac{1}{2}\\approx 0.5"));
+		for (sum, expected) in [
+			("sin(A) =", "0.5735764364"),
+			("sin(2A) =", "0.9396926208"),
+			("10*tan(A) =", "7.002075382"),
+			("sin(A/2) =", "0.3007057995"),
+			("sin(180° - A) =", "0.5735764364"),
+			("sin(π - A) =", "0.5735764364"),
+			("sin(π/2 - A) =", "0.8191520443"),
+			("B = 90° - A\nsin(B) =", "0.8191520443"),
+			("w = 2\nt = 3\nsin(w*t + A) =", "0.3218472748"),
+			("x = 1\nsin(x + 30°) =", "0.9988864023"),
+			("B = 65°\nA/B =", "0.5384615385"),
+			("t = 60°\nt/360° =", "0.1666666667"),
+			("A = 35\n180 - A =", "145"),
+			("solve 2A = 90", "A=45"),
+		] {
+			let answer = answer_latex(&format!("A = 35°\n{sum}")).unwrap_or_default();
+			assert_eq!(answer.rsplit("\\approx ").next(), Some(expected), "{sum}: {answer}");
+		}
+		assert_eq!(answer_latex("A = 40°\nB = 60°\nC = 180° - A - B\nsin(C) =").as_deref(), Some("\\sin(\\frac{4\\pi}{9})\\approx 0.984807753"));
+		assert_eq!(answer_latex("A = 30°\nB = 90 - A\nsin(B) ="), None);
+	}
+
+	#[test]
+	fn a_power_of_e_with_an_angle_in_degrees_is_a_number() {
+		assert_eq!(answer_latex("e^(i*60°) =").as_deref(), Some("\\frac{1}{2}+\\frac{\\sqrt{3}}{2}i"));
+		assert_eq!(answer_latex("z = 2 + 3*e^(i*60°)\n2z =").as_deref(), Some("2(\\frac{7}{2}+\\frac{3\\sqrt{3}}{2}i)"));
 	}
 
 	#[test]
@@ -411,6 +438,10 @@ mod tests {
 	fn an_older_value_does_not_belong_to_the_letter_worked_on() {
 		for (typed, expected) in [
 			("x = 3\nint x^2 dx =", Some("\\frac{x^3}{3}+C")),
+			("x = 30°\nint x^2 dx =", Some("\\frac{x^3}{3}+C")),
+			("x = 30°\nint_0^1 x^2 dx =", Some("\\frac{1}{3}\\approx 0.3333333333")),
+			("x = 30°\n$\\lim_{x \\to 0} \\frac{\\sin x}{x}$ =", Some("1")),
+			("x = 30°\n$\\sum_{x=1}^{3} x$ =", Some("6")),
 			("x = 7\nsolve 2x + 3 = 11", Some("x=4")),
 			("x = 7\na = 2\nsolve a*x = 8 for x", Some("x=4")),
 			("$\\frac{dy}{dx}=$", None),
@@ -604,6 +635,13 @@ mod tests {
 			("$\\frac{1}{2}(9.8)(3)^2=$", "44.1"),
 			("$\\sum_{n=1}^{10} n=$", "55"),
 			("$\\prod_{k=1}^{5} k=$", "120"),
+			("$\\sum_{n=1}^{10} n^2$ =", "385"),
+			("$\\sum_{n=1}^{10} n$ + 5 =", "60"),
+			("$\\sum_{n=1}^{10} n$ * 2 =", "110"),
+			("$\\prod_{k=1}^{5} k$ =", "120"),
+			("$S = \\sum_{n=1}^{4} n=10$\n2S =", "20"),
+			("$S = \\sum_{n=1}^{4} n$\n2S =", "20"),
+			("solve x = $\\sum_{n=1}^{4} n$", "x=10"),
 			("$\\binom{5}{2}=$", "10"),
 		] {
 			// An exact answer stands before its decimal.

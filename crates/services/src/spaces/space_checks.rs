@@ -47,7 +47,7 @@ const RUNS_KEPT: usize = 20;
 /// tools only when the path is a reason.
 const CHECK_WRITES: [(&str, &[&str]); 3] = [
 	("add_space_deadline", &["space_id", "deadlines"]),
-	("update_space_deadline", &["space_id", "deadline_id", "kind", "name", "date", "time", "file_ids", "left_out_ids", "source", "assignment_file_id", "about_file_id"]),
+	("update_space_deadline", &["space_id", "deadline_id", "kind", "name", "date", "time", "file_ids", "left_out_ids", "add_file_ids", "add_left_out_ids", "source", "assignment_file_id", "about_file_id"]),
 	("update_space", &["space_id", "path", "description"]),
 ];
 
@@ -781,6 +781,28 @@ mod tests {
 		assert_eq!(undo_check(&app, &space_id, &run).unwrap(), json!({ "undone": 2, "changedSince": [], "inUse": [] }), "the exam put back the first time counts");
 		assert_eq!(app.stores.spaces.get_space(&space_id).unwrap()["deadlines"], before["deadlines"]);
 		assert_eq!(undo_check(&app, &space_id, &run), Err(Stop::Refuse(GONE.to_owned())), "a run is undone once");
+	}
+
+	#[tokio::test]
+	async fn undo_takes_back_the_files_a_check_added_and_left_out() {
+		let root = scratch_dir("space-checks-undo-added");
+		let app = test_app(&root);
+		let (space_id, exam) = space_with_exam(&app);
+		let mut files = app.stores.spaces.get_space(&space_id).unwrap()["files"].items().to_vec();
+		files.extend(["f2", "f3"].map(|id| json!({ "id": id, "origin": "copied", "name": format!("{id}.md"), "path": format!("{id}/{id}.md"), "kind": "study", "contentFp": id, "status": "ready", "addedAt": "2026-11-01T10:00:00.000Z" })));
+		app.stores.spaces.save_files(&space_id, files, &[]).unwrap();
+		app.stores.spaces.update_deadline(&space_id, &exam, &json!({ "fileIds": ["f1"] })).unwrap();
+		let before = app.stores.spaces.get_space(&space_id).unwrap()["deadlines"].clone();
+		let (writes, actions) = check_run(&app, &space_id);
+		for (key, id) in [("add_file_ids", "f2"), ("add_left_out_ids", "f3")] {
+			let outcome = actions("update_space_deadline", json!({ "space_id": space_id, "deadline_id": exam, key: [id] })).await;
+			assert!(matches!(outcome, ToolOutcome::Ok { .. }), "{key}");
+		}
+		let changed = app.stores.spaces.get_space(&space_id).unwrap()["deadlines"][0].clone();
+		assert_eq!((&changed["fileIds"], &changed["leftOutIds"]), (&json!(["f1", "f2"]), &json!(["f3"])));
+		let run = kept_run(&app, &space_id, &writes);
+		assert_eq!(undo_check(&app, &space_id, &run).unwrap(), json!({ "undone": 1, "changedSince": [], "inUse": [] }));
+		assert_eq!(app.stores.spaces.get_space(&space_id).unwrap()["deadlines"], before);
 	}
 
 	#[tokio::test]

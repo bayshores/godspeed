@@ -527,6 +527,21 @@ async fn a_mock_left_waiting_for_its_questions_by_a_restart_asks_for_them_once_a
 }
 
 #[tokio::test]
+async fn a_mock_that_cannot_be_asked_for_again_at_the_next_start_says_why() {
+	let root = scratch_dir("mocks-restart-unreadable");
+	let before = test_app(&root);
+	let (space_id, onsite, _) = interview_space(&before);
+	let mock_id = create_mock(&before, &space_id, Some(&onsite), &json!(2), None).unwrap();
+
+	let app = test_app(&root);
+	// A folder where the file of the space's facts belongs cannot be read.
+	std::fs::create_dir_all(app.paths.spaces.join(&space_id).join("graph/nodes.jsonl")).unwrap();
+	ask_waiting_mocks(&app);
+	settled(&app, &space_id, &mock_id).await;
+	assert!(view(&app, &space_id, &mock_id)["error"].truthy(), "its page and row offer Try again");
+}
+
+#[tokio::test]
 async fn a_mock_asks_the_facts_its_deadlines_files_teach_before_a_topics_others() {
 	use gs_store::graph::Ledger;
 	let root = scratch_dir("mocks-own-facts-first");

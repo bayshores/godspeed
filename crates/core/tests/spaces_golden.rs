@@ -187,6 +187,8 @@ fn space_tool_text_matches_node() {
 		("time", a.time),
 		("coveredFiles", a.covered_files),
 		("leftOutFiles", a.left_out_files),
+		("moreFiles", a.more_files),
+		("moreLeftOut", a.more_left_out),
 		("source", a.source),
 		("assignmentFile", a.assignment_file),
 		("aboutFile", a.about_file),

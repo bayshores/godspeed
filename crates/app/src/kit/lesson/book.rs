@@ -1,5 +1,6 @@
 //! The lesson's reading column scroll, block rendering (including in-stream active check cards and
-//! Up next cards), cull-pinning, shared height glide, and foot turn panel.
+//! Up next cards), shared height glide, and foot turn panel. `built_blocks` says which blocks of a
+//! long chat are built.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -9,6 +10,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px, size};
 
+use super::built_blocks::{BLOCK_CULL_OVERSCAN, BuiltBlocks, CULL_BLOCKS_OVER, plan_stream_viewport, wrap_measured_block};
 use super::check_card::check_card;
 use super::closed::{closed_problem, concluded};
 use super::up_next::up_next_card;
@@ -25,7 +27,7 @@ use super::move_offer::move_offer_card;
 use super::wait::wait_block;
 use crate::derive::learner_files::LearnerFile;
 use crate::kit::corner_room;
-use crate::kit::cull::{BlockHeightCache, ViewportBand, ViewportSlot, plan_viewport};
+use crate::kit::cull::{ViewportBand, ViewportSlot};
 use crate::kit::demo_card::demo_block;
 use crate::kit::message_files::message_files;
 use crate::kit::reg;
@@ -50,8 +52,6 @@ const STEPS_APART: f32 = 40.;
 pub(super) const BLOCKS_APART: f32 = 20.;
 /// Short-window viewport threshold where a newly arrived check card aligns its prompt to the top.
 const SHORT_CHECK_SCROLL_MAX_H: f32 = 760.;
-/// Reserved `BlockHeightCache` key for the pinned active check card slot.
-const ACTIVE_CHECK_CACHE_KEY: usize = usize::MAX;
 
 /// Output of `reading_column`: items to scroll, and the block the view is asked to show.
 pub(crate) struct ColumnDraw {
@@ -180,9 +180,6 @@ pub(crate) fn turn_panel(parts: &TurnParts, window: &mut Window, cx: &mut App) -
 	v_flex().id(reg("lesson:turn")).w_full().min_h_0().child(foot).test_support().into_any_element()
 }
 
-/// Culling threshold for long lesson reading columns; short lessons render all blocks directly.
-const CULL_BLOCKS_OVER: usize = 24;
-const BLOCK_CULL_OVERSCAN: f32 = 600.0;
 /// How much of a block's top Find shows, as it shows a line of a passage, when it finds a place in
 /// the block's words.
 const FOUND_ROOM: f32 = 48.;
@@ -239,16 +236,6 @@ pub(crate) fn stream_slots(
 		}
 	}
 	slots
-}
-
-fn estimated_block_height(block: &Block) -> f32 {
-	match block {
-		Block::Passage { .. } | Block::FromEarlier { .. } => 180.0,
-		Block::Figure(_) | Block::Visual(_) | Block::Demo(_) | Block::Problem(_) => 260.0,
-		Block::UpNext { .. } | Block::PlanEnded { .. } => 64.0,
-		Block::ToolGroup(_) => 48.0,
-		Block::Plate(_, _) | Block::Answered(_) | Block::Concluded(_) | Block::Aside(_) | Block::Thinking { .. } => 72.0,
-	}
 }
 
 /// A block's `row` with the learner's `files` under it, `at` in the column. They stand outside the
@@ -354,50 +341,6 @@ fn render_lesson_block(
 	step_block(head_label.as_ref(), &seen.plan_steps, content, measure(cx), cx).pt(px(apart)).into_any_element()
 }
 
-fn wrap_measured_block(built: AnyElement, key: usize, cache: Rc<RefCell<BlockHeightCache>>, defer_record: bool) -> AnyElement {
-	if defer_record {
-		return built;
-	}
-	div()
-		.w_full()
-		.on_children_prepainted(move |children, _, _| {
-			if let Some(first) = children.first() {
-				cache.borrow_mut().record(key, f32::from(first.size.height));
-			}
-		})
-		.child(built)
-		.into_any_element()
-}
-
-/// Builds the culled viewport plan for a long lesson stream, always pinning the first item, tail,
-/// streaming passages, gliding answered cards, and the active in-stream check card.
-fn plan_stream_viewport(
-	slots: &[StreamSlot],
-	seen: &LessonSeen,
-	band: ViewportBand,
-	height_cache: &BlockHeightCache,
-	(gliding, found): (bool, Option<usize>),
-	cx: &App,
-) -> Vec<ViewportSlot> {
-	let count = slots.len();
-	let top_pad = f32::from(column_room(cx).top);
-	plan_viewport(count, top_pad, band, |pos| match slots[pos] {
-		StreamSlot::ActiveCheck => {
-			// Always pin the active check card so scrolling 50+ blocks up never unmounts
-			// `written_input`, `CodeEditorBox`, or `How sure?` state.
-			(height_cache.height_or(ACTIVE_CHECK_CACHE_KEY, 340.0), true)
-		}
-		StreamSlot::Block(at) => {
-			let h = height_cache.height_or(at, estimated_block_height(&seen.blocks[at]));
-			let is_streaming = matches!(&seen.blocks[at], Block::Passage { text, .. } if text.read(cx).is_streaming());
-			let is_gliding_card = gliding && matches!(&seen.blocks[at], Block::Answered(b) if seen.filed_moments.contains_key(&b.tool_call_id));
-			// The block of Find's place is built wherever it is, so its place can be glided to.
-			let pinned = pos == 0 || pos + 2 >= count || is_streaming || is_gliding_card || Some(at) == found;
-			(h, pinned)
-		}
-	})
-}
-
 /// The blocks of the lesson, the active in-stream check card (cull-pinned), then the wait while
 /// the teacher works and optional end notes.
 pub(crate) fn reading_column(
@@ -431,24 +374,33 @@ pub(crate) fn reading_column(
 	}
 	let space_color = model.space.as_ref().map(|s| s.color_index);
 
-	let height_cache: Rc<RefCell<BlockHeightCache>> = window.use_keyed_state("lesson:block-heights", cx, |_, _| Rc::new(RefCell::new(BlockHeightCache::default()))).read(cx).clone();
-	height_cache.borrow_mut().sync(chat_id.as_ref());
+	let built_blocks: Rc<RefCell<BuiltBlocks>> = window.use_keyed_state("lesson:built-blocks", cx, |_, _| Rc::new(RefCell::new(BuiltBlocks::default()))).read(cx).clone();
+	let selected = {
+		let mut built_blocks = built_blocks.borrow_mut();
+		built_blocks.sync(chat_id.as_ref());
+		built_blocks.take_selected(&slots, window, cx)
+	};
+	let (selected, selection_grew) = selected.unzip();
+	// Blocks built for the first time above the view move it, which is no scrollbar dragged.
+	if selection_grew == Some(true) {
+		model.page.read(cx).let_go_of_view();
+	}
 
-	let render_slot = |slot: StreamSlot, pos: usize, window: &mut Window, cx: &mut App| -> (AnyElement, usize) {
+	let render_slot = |slot: StreamSlot, pos: usize, window: &mut Window, cx: &mut App| -> AnyElement {
 		match slot {
 			StreamSlot::Block(at) => {
 				let built = render_lesson_block(model, seen, &seen.blocks[at], (at, pos == 0, show_step_heads), window, cx);
 				let reveal = found.as_ref().filter(|(block, _)| *block == at && !matches!(seen.blocks[at], Block::Passage { .. })).map(|(_, reveal)| reveal);
-				(shown_by_find(built, reveal), at)
+				shown_by_find(built, reveal)
 			}
 			StreamSlot::ActiveCheck => {
 				let Some(asking) = active_asking else {
-					return (div().into_any_element(), ACTIVE_CHECK_CACHE_KEY);
+					return div().into_any_element();
 				};
 				let card = check_card(&model.page, asking, seen, space_color, column_w, window, cx);
 				let glided = glide(&format!("check:{}", asking.question.tool_call_id), card, window, cx);
 				let apart = if pos == 0 { 0. } else { BLOCKS_APART };
-				(step_block(None, &seen.plan_steps, glided, measure(cx), cx).pt(px(apart)).into_any_element(), ACTIVE_CHECK_CACHE_KEY)
+				step_block(None, &seen.plan_steps, glided, measure(cx), cx).pt(px(apart)).into_any_element()
 			}
 		}
 	};
@@ -456,40 +408,29 @@ pub(crate) fn reading_column(
 	let cull_band = (reveal_target.is_none() && !short_check_scroll && slots.len() > CULL_BLOCKS_OVER)
 		.then(|| ViewportBand::from_scroll(&seen.column, BLOCK_CULL_OVERSCAN))
 		.flatten();
+	let plan = match cull_band {
+		Some(band) => plan_stream_viewport(&slots, seen, band, &built_blocks.borrow(), (gliding, found.as_ref().map(|(block, _)| *block)), selected.as_ref(), cx),
+		None => (0..slots.len()).map(ViewportSlot::Item).collect(),
+	};
 	let mut items = Vec::new();
 	// The block each item shows, or none for a gap.
 	let mut shown = Vec::new();
 	let mut active_item_index = None;
-	if let Some(band) = cull_band {
-		let plan = {
-			let cache = height_cache.borrow();
-			plan_stream_viewport(&slots, seen, band, &cache, (gliding, found.as_ref().map(|(block, _)| *block)), cx)
-		};
-		for slot in plan {
-			match slot {
-				ViewportSlot::Gap(h) => {
-					shown.push(None);
-					items.push(div().w_full().h(px(h)).flex_none().into_any_element());
-				}
-				ViewportSlot::Item(pos) => {
-					let stream_slot = slots[pos];
-					let (built, key) = render_slot(stream_slot, pos, window, cx);
-					if matches!(stream_slot, StreamSlot::ActiveCheck) {
-						active_item_index = Some(items.len());
-					}
-					shown.push(Some(key));
-					items.push(wrap_measured_block(built, key, height_cache.clone(), gliding));
-				}
+	for slot in plan {
+		match slot {
+			ViewportSlot::Gap(h) => {
+				shown.push(None);
+				items.push(div().w_full().h(px(h)).flex_none().into_any_element());
 			}
-		}
-	} else {
-		for (pos, &stream_slot) in slots.iter().enumerate() {
-			let (built, key) = render_slot(stream_slot, pos, window, cx);
-			if matches!(stream_slot, StreamSlot::ActiveCheck) {
-				active_item_index = Some(items.len());
+			ViewportSlot::Item(pos) => {
+				let stream_slot = slots[pos];
+				if stream_slot == StreamSlot::ActiveCheck {
+					active_item_index = Some(items.len());
+				}
+				let (key, built) = (stream_slot.key(), render_slot(stream_slot, pos, window, cx));
+				shown.push(Some(key));
+				items.push(wrap_measured_block(built, key, built_blocks.clone(), gliding));
 			}
-			shown.push(Some(key));
-			items.push(wrap_measured_block(built, key, height_cache.clone(), gliding));
 		}
 	}
 
@@ -515,7 +456,9 @@ pub(crate) fn reading_column(
 	let moves = &page.moves;
 	// Find's glide turns with its place only while the view is where it put it.
 	let placed_by_find = moves.find.gliding() || (page.find.is_some() && moves.find.holds(&seen.column));
-	let free = !page.following && scroll_to_item.is_none() && !moves.glide.gliding() && !placed_by_find;
+	// A selection's blocks may be built for the first time above the view also while it follows the end.
+	let builds_selected = cull_band.is_some() && selection_grew == Some(true);
+	let free = (!page.following || builds_selected) && scroll_to_item.is_none() && !moves.glide.gliding() && !placed_by_find;
 	moves.reading.keep(&seen.column, shown, free);
 	ColumnDraw { items, scroll_to_item }
 }

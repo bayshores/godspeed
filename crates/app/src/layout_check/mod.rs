@@ -6,6 +6,7 @@
 //! `reduced_motion` walks every screen and interactive flow with Reduce motion on.
 
 mod chat_find;
+mod chat_selection;
 mod hover_contrast;
 mod key_look;
 mod latest_key;

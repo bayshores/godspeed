@@ -190,12 +190,25 @@ pub(super) fn line_tokens(line: &str) -> Vec<Token> {
 	tokens
 }
 
+/// The sides of the `=` signs of `latex` that are not in braces, as the one in `\sum_{n=1}` is.
+pub(super) fn split_at_equals(latex: &str) -> impl Iterator<Item = &str> {
+	let mut open = 0_i32;
+	latex.split(move |c: char| {
+		match c {
+			'{' => open += 1,
+			'}' => open -= 1,
+			_ => {}
+		}
+		c == '=' && open == 0
+	})
+}
+
 pub(super) fn is_calc_token(tok: &Token) -> bool {
 	match tok {
 		Token::Other(_) => false,
 		Token::Op(op) => *op != '=',
 		Token::Word(w) => w.len() == 1 || function_latex(w).is_some() || constant_latex(w).is_some() || is_special(w) || is_diff_word(w),
-		Token::Math(latex) => !latex.contains('='),
+		Token::Math(latex) => split_at_equals(latex).count() == 1,
 		Token::Num(_) | Token::Space | Token::Built(..) => true,
 	}
 }

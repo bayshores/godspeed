@@ -1,4 +1,4 @@
-// Modified for godspeed: a drag over right-to-left text, one that takes whole signs, and one that starts a wrapped row (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: a drag over right-to-left text, one that takes whole signs, one that starts a wrapped row, and where its ends stand (NOTICE-MODIFICATIONS.md).
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -310,7 +310,7 @@ impl TextSelectionRegistration {
         self
     }
 
-    /// Uses the order of the TextViews in a complete painted frame. A cached
+    /// Uses the order of the texts in a complete painted frame. A cached
     /// view keeps that order while only some of its siblings paint again.
     pub(crate) fn in_paint_order(mut self) -> Self {
         self.paint_order = true;
@@ -1372,7 +1372,7 @@ impl TouchSelection {
     }
 }
 
-/// Automatic order is committed only after all live TextViews have painted.
+/// Automatic order is committed only after all live texts in it have painted.
 /// A partial frame is a subsequence of that order, not a new document.
 #[derive(Default)]
 struct ParticipantPaintOrder {
@@ -1603,16 +1603,22 @@ impl WindowSelectionState {
 
     fn endpoint_departed(&self, stale: &[(EntityId, WeakEntity<SelectableTextState>)]) -> bool {
         stale.iter().any(|(id, _)| {
-            [
-                self.anchor.as_ref(),
-                self.cursor.as_ref(),
-                self.pending_extension_anchor.as_ref(),
-            ]
-            .into_iter()
-            .flatten()
-            .chain(self.unit.iter().flat_map(|unit| [&unit.start, &unit.end]))
-            .any(|endpoint| endpoint.entity_id() == Some(*id))
+            self.endpoints()
+                .any(|endpoint| endpoint.entity_id() == Some(*id))
         })
+    }
+
+    /// Every place the selection, or a shift-click still to come, goes from
+    /// or to.
+    fn endpoints(&self) -> impl Iterator<Item = &SelectionEndpoint> {
+        [
+            self.anchor.as_ref(),
+            self.cursor.as_ref(),
+            self.pending_extension_anchor.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.unit.iter().flat_map(|unit| [&unit.start, &unit.end]))
     }
 
     fn remove_stale_participants(
@@ -2977,6 +2983,35 @@ impl TextSelection {
     /// has an active participant-local selection such as select-all.
     pub fn has_selection(window: &mut Window, cx: &mut App) -> bool {
         live_text_selection_state(window, cx).is_some_and(|state| state.read(cx).has_selection(cx))
+    }
+
+    /// Modified for godspeed: where the last frame painted the texts that
+    /// hold an end of the selection, in window coordinates.
+    ///
+    /// A list that builds only the rows near its view keeps the rows from one
+    /// end to the other built, since a text no longer built leaves the
+    /// selection. A click that selects nothing counts, as a shift-click
+    /// selects from it, and so does a text selected on its own.
+    pub fn end_bounds(window: &Window, cx: &App) -> Vec<Bounds<Pixels>> {
+        let Some(state) = WindowSelectionState::existing(window, cx) else {
+            return Vec::new();
+        };
+        let state = state.read(cx);
+        state
+            .participants
+            .borrow()
+            .iter()
+            .filter(|(id, registration)| {
+                state
+                    .endpoints()
+                    .any(|endpoint| endpoint.entity_id() == Some(**id))
+                    || registration
+                        .participant
+                        .upgrade()
+                        .is_some_and(|participant| participant.read(cx).local_selection)
+            })
+            .map(|(_, registration)| registration.registration.bounds)
+            .collect()
     }
 
     /// Clears window selection and every participant's local selection.
@@ -6298,5 +6333,81 @@ mod tests {
         press_at(text, 5, 1, false, cx);
         assert_eq!(drag_to(text, 9, cx), "wo t");
         release(1, cx);
+    }
+
+    /// A markdown text between two plain ones, none of them given an order.
+    struct PaintedTextsView {
+        reply: Entity<crate::text::TextViewState>,
+    }
+
+    impl Render for PaintedTextsView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(TextSelectionLayer)
+                .child(crate::SelectableText::new("before", "words before"))
+                .child(crate::text::TextView::new(&self.reply))
+                .child(crate::SelectableText::new("after", "words after"))
+        }
+    }
+
+    #[gpui::test]
+    fn a_text_with_no_order_stands_where_it_is_painted(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, cx| PaintedTextsView {
+            reply: cx.new(|cx| crate::text::TextViewState::markdown("the reply", cx)),
+        });
+        draw_selection_frame(cx);
+        draw_selection_frame(cx);
+
+        press_at("words before", 6, 1, false, cx);
+        drag_to("words after", 5, cx);
+        release(1, cx);
+        let down = painted_selection(cx);
+        press_at("words after", 5, 1, false, cx);
+        drag_to("words before", 6, cx);
+        release(1, cx);
+        for copied in [down, painted_selection(cx)] {
+            assert_eq!(
+                copied.split_whitespace().collect::<Vec<_>>(),
+                ["before", "the", "reply", "words"]
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn end_bounds_are_those_of_the_texts_that_hold_an_end(cx: &mut TestAppContext) {
+        let texts = ["one two", "three four", "five six"];
+        let (_, cx) = cx.add_window_view(|_, _| SelectableTextsView {
+            texts: texts.to_vec(),
+        });
+        // Which of the texts hold an end, by their place in the view.
+        let holding = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+                let ends = TextSelection::end_bounds(window, cx);
+                (0..texts.len())
+                    .filter(|at| {
+                        let place = painted_position(texts[*at], 1, window, cx);
+                        ends.iter().any(|end| end.contains(&place))
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert!(holding(cx).is_empty());
+
+        // A shift-click selects from a click that selected nothing.
+        press_at(texts[0], 1, 1, false, cx);
+        release(1, cx);
+        assert_eq!(holding(cx), [0]);
+        press_at(texts[2], 2, 1, true, cx);
+        release(1, cx);
+        assert_eq!(holding(cx), [0, 2]);
+
+        press_at(texts[1], 1, 2, false, cx);
+        release(2, cx);
+        assert_eq!(holding(cx), [1]);
+        cx.update(TextSelection::clear);
+        assert!(holding(cx).is_empty());
     }
 }

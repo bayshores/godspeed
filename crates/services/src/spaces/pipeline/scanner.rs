@@ -1,5 +1,6 @@
-//! The scanner: catches up files left unfinished, and each minute rescans linked folders, asks again
-//! for topic groupings that failed, and checks the notes vault and the spaces.
+//! The scanner: catches up files left unfinished, and each minute rescans linked folders, fails
+//! files whose read could not be saved, asks again for topic groupings that failed, and checks the
+//! notes vault and the spaces.
 
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use gs_json::Json;
 
 use super::enqueue_file;
 use super::indexing::index_unindexed_files;
+use super::queue::fail_unsaved_reads;
 use crate::spaces::folder::{ScanFor, scan_linked_folder};
 use crate::App;
 use crate::graph::topics::{retry_failed_groupings, schedule_topic_grouping};
@@ -39,9 +41,9 @@ pub(crate) fn resume_space(app: &Arc<App>, record: &Json) {
 	schedule_topic_grouping(app, record["id"].str_or_empty());
 }
 
-/// Starts the 60-second linked-folder scan, grouping retry, vault check and space check, once per
-/// process. Ten seconds after the start (so it never competes with the window's first load) every
-/// space is gone over once (`scan_at_start`).
+/// Starts the 60-second linked-folder scan, unsaved reads, grouping retry, vault check and space
+/// check, once per process. Ten seconds after the start (so it never competes with the window's
+/// first load) every space is gone over once (`scan_at_start`).
 pub fn start_space_scanner(app: &Arc<App>) {
 	if app.spaces.scanner_started.swap(true, std::sync::atomic::Ordering::SeqCst) {
 		return;
@@ -61,6 +63,7 @@ pub fn start_space_scanner(app: &Arc<App>) {
 			}
 			let check_app = timer.clone();
 			if let Err(err) = spawn_blocking("spaces-scan", move || {
+				fail_unsaved_reads(&check_app);
 				crate::vault::minute_check(&check_app);
 				// Before the notes are sent, so they can ride in a grouping asked for here.
 				retry_failed_groupings(&check_app, clock::now_ms());

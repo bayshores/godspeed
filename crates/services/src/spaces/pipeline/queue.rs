@@ -7,6 +7,7 @@ use std::sync::Arc;
 use gs_base::events::EventKind;
 use gs_base::tasks::detach;
 use gs_base::fsx;
+use gs_base::locks::LockKey;
 use gs_core::contracts::space::{DOCUMENT_EXTENSIONS, FILE_NOT_FOUND, extension_of, is_recording_file, is_transcript_file};
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::spaces::lecture_transcript::transcript_for;
@@ -20,17 +21,24 @@ use gs_transcribe::run::{TranscribeError, transcribe_recording};
 
 use super::indexing::index_for_search;
 use crate::spaces::space_card::{space_file_path, transcript_path_of};
-use crate::spaces::files::{Patch, drop_from_search, drop_source_facts, file_in, is_teachers_copy, patch_file, source_id_for};
+use crate::spaces::files::{LIST_NOT_SAVED, Patch, drop_from_search, drop_source_facts, file_in, is_teachers_copy, patch_file, source_id_for};
 use crate::spaces::folder::stat_sig;
 use crate::spaces::text_cache::{drop_file_texts, read_cached_text, write_cached_text};
 use crate::App;
 use crate::graph::extraction::extraction;
 use crate::graph::topics::schedule_whole_topic_grouping;
 
+/// The reason shown with a file whose read ended with nothing saved of how it went.
+const READ_NOT_SAVED: &str = "Reading this file stopped before anything could be saved. The disk may be full.";
+
 /// Queues one file for processing (once while it waits).
 pub(crate) fn enqueue_file(app: &Arc<App>, space_id: &str, file_id: &str) {
-	if !app.spaces.queued.lock().insert(format!("{space_id}:{file_id}")) {
-		return;
+	{
+		let mut queued = app.spaces.queued.lock();
+		if !queued.insert(format!("{space_id}:{file_id}")) {
+			return;
+		}
+		app.spaces.unsaved_reads.lock().remove(&(space_id.to_owned(), file_id.to_owned()));
 	}
 	let mut queues = app.spaces.queues.lock();
 	let queue = queues.entry(space_id.to_owned()).or_default();
@@ -80,6 +88,7 @@ async fn run_queue(app: Arc<App>, space_id: String) {
 			if let Err(err) = run.await {
 				eprintln!("[spaces] processing {space_id}:{file_id} failed: {err}");
 			}
+			note_unsaved_read(&app, &space_id, &file_id);
 		}
 		let drained = app.spaces.queues.lock().get(&space_id).is_none_or(|q| q.waiting.is_empty());
 		if drained && !app.spaces.cancelled.lock().contains(&space_id) {
@@ -87,6 +96,44 @@ async fn run_queue(app: Arc<App>, space_id: String) {
 		}
 	}
 	app.spaces.settled.notify_waiters();
+}
+
+/// Whether the file is saved as still to be read. One with a reason waits for the graph to be
+/// turned back on.
+fn still_unread(app: &App, space_id: &str, file_id: &str) -> bool {
+	let Some(record) = app.stores.spaces.get_space(space_id) else { return false };
+	file_in(&record, file_id).is_some_and(|f| FileStatus::of(f).is_some_and(FileStatus::is_waiting) && !f["error"].truthy())
+}
+
+/// Notes a file whose read just ended when its entry still says it is being read and it is not
+/// queued again: the save of how the read went failed.
+fn note_unsaved_read(app: &App, space_id: &str, file_id: &str) {
+	if !still_unread(app, space_id, file_id) {
+		return;
+	}
+	let queued = app.spaces.queued.lock();
+	if !queued.contains(&format!("{space_id}:{file_id}")) {
+		app.spaces.unsaved_reads.lock().insert((space_id.to_owned(), file_id.to_owned()));
+	}
+}
+
+/// Saves each noted file as failed, so it shows its reason and a Retry. Nothing is read again
+/// here, as that could spend the learner's tokens. One that still cannot be saved stays noted.
+pub(super) fn fail_unsaved_reads(app: &Arc<App>) {
+	let noted = app.spaces.unsaved_reads.lock().clone();
+	for key in noted {
+		let (space_id, file_id) = (key.0.as_str(), key.1.as_str());
+		let _guard = app.locks.lock(LockKey::Space(space_id));
+		// Queued again meanwhile: its new read settles it.
+		if !app.spaces.unsaved_reads.lock().contains(&key) {
+			continue;
+		}
+		let settled = !still_unread(app, space_id, file_id)
+			|| patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Failed.into())), ("error", Some(READ_NOT_SAVED.into()))]).is_some();
+		if settled {
+			app.spaces.unsaved_reads.lock().remove(&key);
+		}
+	}
 }
 
 fn graph_enabled(app: &App) -> bool {
@@ -207,8 +254,12 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 		return Ok(());
 	}
 
-	if approved {
-		patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Extracting.into())), ("statSig", sig.clone()), ("error", None)]);
+	// With no room for the status there is none for the outcome either, so no agent is asked.
+	if approved
+		&& patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Extracting.into())), ("statSig", sig.clone()), ("error", None)]).is_none()
+		&& still_there(app, space_id, file_id)
+	{
+		return Err(LIST_NOT_SAVED.to_owned());
 	}
 	let text = match file_text(app, space_id, file, abs, &fp).await {
 		Ok(text) => text,
@@ -701,6 +752,94 @@ mod tests {
 		retry_file(&app, &space_id, &id).unwrap();
 		let read = settled_file(&app, &space_id, "Week 1.md").await;
 		assert_eq!((&read["status"], read.get("approvedForFacts")), (&json!("ready"), None), "{read:?}");
+	}
+
+	/// How often `agent` was asked something.
+	#[cfg(unix)]
+	fn times_asked(agent: &FakeAgent) -> usize {
+		agent.sent().iter().filter(|m| m["type"].as_str() == Some("send")).count()
+	}
+
+	/// "Week 1.md" as saved, once nothing can be saved in its space and its queue has ended.
+	#[cfg(unix)]
+	async fn ended_unsaved(app: &App, space_id: &str, id: &str) -> Json {
+		let ended = async {
+			while !app.spaces.queues.lock().is_empty() {
+				clock::sleep(5).await;
+			}
+		};
+		clock::within(4_000, ended).await.expect("the read ends");
+		file_in(&app.stores.spaces.get_space(space_id).unwrap(), id).unwrap().clone()
+	}
+
+	/// The minute's pass saves "Week 1.md" as failed without asking `agent`, and a retry reads it.
+	#[cfg(unix)]
+	async fn fails_and_is_read_on_retry(app: &Arc<App>, agent: &FakeAgent, space_id: &str, id: &str) {
+		let asked = times_asked(agent);
+		fail_unsaved_reads(app);
+		let failed = settled_file(app, space_id, "Week 1.md").await;
+		assert_eq!((&failed["status"], failed["error"].as_str()), (&json!("failed"), Some(READ_NOT_SAVED)), "{failed:?}");
+		assert!(app.spaces.unsaved_reads.lock().is_empty() && app.spaces.queued.lock().is_empty());
+		assert_eq!(times_asked(agent), asked, "no tokens are spent before the learner asks");
+
+		agent.push(vec![FakeStep::Tool { name: "submit_findings".to_owned(), args: json!({ "propositions": [], "chains": [], "reteaches": [] }) }]);
+		retry_file(app, space_id, id).unwrap();
+		let read = settled_file(app, space_id, "Week 1.md").await;
+		assert_eq!((&read["status"], read.get("error")), (&json!("ready"), None), "{read:?}");
+		fail_unsaved_reads(app);
+		assert_eq!(settled_file(app, space_id, "Week 1.md").await, read, "a file read meanwhile is left alone");
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_read_whose_end_could_not_be_saved_is_failed_a_minute_later() {
+		use crate::app::test_support::set_writable;
+
+		let root = scratch_dir("read-end-unsaved");
+		let app = test_app(&root);
+		let agent = FakeAgent::new(vec![vec![FakeStep::Silence]]);
+		use_runtime(&app, agent.runtime());
+		let (space_id, id) = waiting_file(&app).await;
+		crate::spaces::proposals::decide_files(&app, &space_id, std::slice::from_ref(&id), &[]).unwrap();
+		let reading = async {
+			while times_asked(&agent) == 0 {
+				clock::sleep(5).await;
+			}
+		};
+		clock::within(4_000, reading).await.expect("the agent is asked");
+		fail_unsaved_reads(&app);
+		assert!(app.spaces.unsaved_reads.lock().is_empty(), "a file being read is left alone");
+
+		let space_dir = app.paths.spaces.join(&space_id);
+		set_writable(&space_dir, false);
+		let stopped = crate::graph::extraction_runs::abort_extraction(&app, &source_id_for(&space_id, &id));
+		let stuck = ended_unsaved(&app, &space_id, &id).await;
+		fail_unsaved_reads(&app);
+		let still_noted = app.spaces.unsaved_reads.lock().len();
+		set_writable(&space_dir, true);
+		assert!(stopped, "its read was running");
+		assert_eq!((stuck["status"].as_str(), still_noted), (Some("extracting"), 1), "{stuck:?}");
+		fails_and_is_read_on_retry(&app, &agent, &space_id, &id).await;
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn no_agent_is_asked_when_the_start_of_a_read_cannot_be_saved() {
+		use crate::app::test_support::set_writable;
+
+		let root = scratch_dir("read-start-unsaved");
+		let app = test_app(&root);
+		let agent = FakeAgent::default();
+		use_runtime(&app, agent.runtime());
+		let (space_id, id) = waiting_file(&app).await;
+		// The queue's task runs only once this test waits for it.
+		crate::spaces::proposals::decide_files(&app, &space_id, std::slice::from_ref(&id), &[]).unwrap();
+		let space_dir = app.paths.spaces.join(&space_id);
+		set_writable(&space_dir, false);
+		let stuck = ended_unsaved(&app, &space_id, &id).await;
+		set_writable(&space_dir, true);
+		assert_eq!((stuck["status"].as_str(), times_asked(&agent)), (Some("pending"), 0), "{stuck:?}");
+		fails_and_is_read_on_retry(&app, &agent, &space_id, &id).await;
 	}
 
 	#[tokio::test]

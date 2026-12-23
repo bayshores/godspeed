@@ -130,12 +130,6 @@ impl AgentSetupState {
 		}
 	}
 
-	fn sync_update_from_health(&mut self, view: &AgentHealthView) {
-		let (next, agent) = resolve_update_state(self.update.as_ref(), self.update_agent, view);
-		self.update = next;
-		self.update_agent = agent;
-	}
-
 	/// Re-reads the live health view when `EventKind::AgentHealth` signals a status change.
 	pub(crate) fn refresh_health(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
@@ -146,14 +140,21 @@ impl AgentSetupState {
 				return;
 			}
 			match res {
-				Ok(view) => {
-					this.sync_update_from_health(&view);
-					this.health = Some(view);
-				}
+				Ok(view) => this.take_health(view),
 				Err(err) => eprintln!("[agent-card] couldn't refresh health: {err}"),
 			}
 			cx.notify();
 		}));
+	}
+
+	/// What a check of the agent found.
+	pub(crate) fn take_health(&mut self, view: AgentHealthView) {
+		// What went wrong while the agent could not run is over once it can.
+		if self.cannot_run() && view.failing.is_none() {
+			self.error = None;
+		}
+		(self.update, self.update_agent) = resolve_update_state(self.update.as_ref(), self.update_agent, &view);
+		self.health = Some(view);
 	}
 
 	/// Current agent chosen for the folder, defaulting to Claude Code before reads land.
@@ -183,8 +184,7 @@ impl AgentSetupState {
 			}
 			match res {
 				Ok((health, folder)) => {
-					this.sync_update_from_health(&health);
-					this.health = Some(health);
+					this.take_health(health);
 					this.folder = Some(folder);
 					this.error = None;
 				}
@@ -208,8 +208,7 @@ impl AgentSetupState {
 			match res.and_then(|picked| picked) {
 				Ok((folder, health)) => {
 					this.folder = Some(folder);
-					this.sync_update_from_health(&health);
-					this.health = Some(health);
+					this.take_health(health);
 				}
 				Err(err) => this.error = Some(err.into()),
 			}
@@ -228,10 +227,7 @@ impl AgentSetupState {
 		self._action = Some(bridge::read(cx, "check agent health", move || trigger_health_check(&app), |this, res, cx| {
 			this.busy = false;
 			match res {
-				Ok(health) => {
-					this.sync_update_from_health(&health);
-					this.health = Some(health);
-				}
+				Ok(health) => this.take_health(health),
 				Err(err) => this.error = Some(err.into()),
 			}
 			cx.notify();

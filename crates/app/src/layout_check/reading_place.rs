@@ -22,14 +22,14 @@ use crate::records::lesson::LessonRecord;
 use crate::records::lesson_items::{ConcludedRecord, RecordItem};
 use crate::records::lesson_sheets::PosedProblem;
 
-const PASSAGES: usize = 40;
+pub(super) const PASSAGES: usize = 40;
 /// A step of the learner's trackpad, in points.
 const STEP: f32 = 40.;
 /// Steps that go up past several passages the chat has not built before.
 const STEPS: usize = 80;
 
 /// Passages about 20 lines long, far taller than an unbuilt passage is guessed to be.
-fn passages() -> Vec<RecordItem> {
+pub(super) fn passages() -> Vec<RecordItem> {
 	let words = "Each new test result moves the chance of the disease again, and the base rate still matters for every one of them. ".repeat(17);
 	(0..PASSAGES).map(|at| RecordItem::Teacher(SharedString::from(format!("Passage {at}. {words}")))).collect()
 }
@@ -44,7 +44,7 @@ fn long_passages() -> (HeadlessAppContext, AnyWindowHandle, ScrollHandle) {
 	(cx, window, column)
 }
 
-fn at_end_of(items: Vec<RecordItem>) -> (HeadlessAppContext, AnyWindowHandle, Entity<LessonPage>, ScrollHandle) {
+pub(super) fn at_end_of(items: Vec<RecordItem>) -> (HeadlessAppContext, AnyWindowHandle, Entity<LessonPage>, ScrollHandle) {
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	hide_sidebar(&mut cx, window);
 	let page = cx.update(|cx| frame.read(cx).lesson().clone());
@@ -63,7 +63,7 @@ fn at_end_of(items: Vec<RecordItem>) -> (HeadlessAppContext, AnyWindowHandle, En
 }
 
 /// The passages in the chat's view, by their place in the chat.
-fn in_view(cx: &mut HeadlessAppContext, window: AnyWindowHandle, column: &ScrollHandle) -> BTreeMap<usize, Bounds<Pixels>> {
+pub(super) fn in_view(cx: &mut HeadlessAppContext, window: AnyWindowHandle, column: &ScrollHandle) -> BTreeMap<usize, Bounds<Pixels>> {
 	let view = column.bounds();
 	cx.update_window(window, |_, window, _| {
 		window

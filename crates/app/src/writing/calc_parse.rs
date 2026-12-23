@@ -6,8 +6,9 @@
 use gs_json::{Json, json};
 
 use super::calc_joins::{after_list_mark, closes_an_unopened_bracket, cut_from_a_longer_sum, ends_open, goes_on_in_a_piece, is_joining, is_word_like_dx, may_go_on_above, starts_a_statement};
-use super::calc_latex::{convert, is_of_angles_in_degrees, typed_latex};
-use super::calc_tokens::{Token, constant_latex, function_latex, is_calc_token, is_minus, is_special, is_times, line_tokens, math_spans};
+use super::calc_latex::{convert, typed_latex, with_pieces_read};
+use super::calc_reach::{goes_on_a_sum_sign, has_loose_degrees, holds_only, is_plain_number, may_equal_plain_degrees, mixes_numbers_and_degrees, with_degrees_marked};
+use super::calc_tokens::{Token, constant_latex, function_latex, is_calc_token, is_minus, is_special, is_times, line_tokens, math_spans, split_at_equals};
 
 /// A letter given a value on a line above (`x = 3`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +19,8 @@ pub(crate) struct CalcDefinition {
 	/// `latex` is a rounded number (`x ≈ 4.36`). The letter keeps its older value when that rounds to it,
 	/// and has none otherwise.
 	pub(crate) is_rounded: bool,
+	/// `latex` is an angle in degrees, which the engine works out in radians.
+	pub(crate) is_in_degrees: bool,
 }
 
 /// Whether the line asks for a value (`... =`) or an equation solution (`solve ...`).
@@ -218,11 +221,50 @@ fn may_end_in_a_unit(value: &str) -> bool {
 	is_number && is_whole && stands_apart && are_units
 }
 
-/// The value a line gives its letter, as LaTeX. A kept answer stands after a second `=`
-/// (`x = 3 + 4 = 7`), so the last value counts. None when a part cannot be read, or the line can be
-/// read in two ways.
-fn assigned_value(rhs: &str, is_latex: bool) -> Option<String> {
-	let mut parts: Vec<&str> = rhs.split('=').collect();
+/// `tokens` after the sum or product sign they start with and its limits. The letter of `\sum_{n=1}^{4} n`
+/// starts no second statement.
+fn after_a_sum_sign(tokens: &[Token]) -> &[Token] {
+	let [Token::Other('\\'), Token::Word(name), after @ ..] = tokens else { return tokens };
+	if !matches!(name.as_str(), "sum" | "prod") {
+		return tokens;
+	}
+	let mut rest = after;
+	while let [Token::Op('_' | '^'), limit @ ..] = rest {
+		let mut open = 0_i32;
+		let end = limit.iter().position(|tok| {
+			match tok {
+				Token::Other('{') => open += 1,
+				Token::Other('}') => open -= 1,
+				_ => {}
+			}
+			open == 0
+		});
+		let Some(end) = end else { return tokens };
+		rest = &limit[end + 1..];
+	}
+	rest
+}
+
+/// The LaTeX of `tokens` of a line, which may hold pieces.
+fn line_latex(tokens: &[Token], allow_equals: bool) -> Option<String> {
+	if goes_on_a_sum_sign(tokens) { None } else { convert(tokens, allow_equals) }
+}
+
+/// Whether the newest exact value of `letter` is an angle in degrees. A rounded value after it does not change that.
+fn holds_degrees(defs: &[CalcDefinition], letter: &str) -> bool {
+	defs.iter().rfind(|def| def.name == letter && !def.is_rounded).is_some_and(|def| def.is_in_degrees)
+}
+
+/// Whether the answer of `marked` would be wrong or in radians, though its angles are in degrees.
+fn has_unclear_degrees(marked: &[Token]) -> bool {
+	has_loose_degrees(marked) || mixes_numbers_and_degrees(marked)
+}
+
+/// The value a line gives its letter, as LaTeX, and whether that is an angle in degrees. A kept answer stands
+/// after a second `=` (`x = 3 + 4 = 7`), so the last value counts. None when a part cannot be read, or the
+/// line can be read in two ways, as `C = 180° - 40° = 140`, whose 140 is one of degrees. `defs` are the values of the lines above.
+fn assigned_value(rhs: &str, is_latex: bool, defs: &[CalcDefinition]) -> Option<(String, bool)> {
+	let mut parts: Vec<&str> = split_at_equals(rhs).collect();
 	let (last, before_equals) = parts.split_last()?;
 	if before_equals.iter().any(|part| part.trim().is_empty() || ends_in_comparison(part)) {
 		return None;
@@ -231,18 +273,26 @@ fn assigned_value(rhs: &str, is_latex: bool) -> Option<String> {
 		parts.pop();
 	}
 	let is_chain = parts.len() > 1;
-	let mut value = None;
+	let mut value: Option<(String, Vec<Token>)> = None;
 	for part in parts {
 		let tokens = line_tokens(part.trim());
-		if may_end_in_a_unit(part) || is_chain && (may_name_another_letter(&tokens) || is_latex && !is_one_latex_value(&tokens)) {
+		let stated = after_a_sum_sign(&tokens);
+		if may_end_in_a_unit(part) || is_chain && (may_name_another_letter(stated) || is_latex && !is_one_latex_value(stated)) {
 			return None;
 		}
 		// An exact answer is kept beside its decimal, and the sum before it has the same value.
 		if !part.contains("\\approx") {
-			value = Some(if is_latex { typed_latex(part)? } else { convert(&tokens, false)? });
+			let (latex, tokens) = if is_latex { (typed_latex(part)?, vec![Token::Math(part.to_owned())]) } else { (line_latex(&tokens, false)?, tokens) };
+			let marked = with_degrees_marked(&with_pieces_read(&tokens)?, &|letter: &str| holds_degrees(defs, letter));
+			let was_in_degrees = value.is_some_and(|(_, before)| may_equal_plain_degrees(&before));
+			if was_in_degrees && is_plain_number(&marked) {
+				return None;
+			}
+			value = Some((latex, marked));
 		}
 	}
-	value
+	let (latex, marked) = value?;
+	(!mixes_numbers_and_degrees(&marked)).then(|| (latex, has_loose_degrees(&marked)))
 }
 
 /// How a row gives a letter its value.
@@ -321,48 +371,35 @@ fn definitions(text: &str) -> Vec<CalcDefinition> {
 		let row = after_list_mark(line.trim());
 		let piece = row.strip_prefix('$').and_then(|s| s.strip_suffix('$'));
 		let own = parse_single_letter_assign(piece.unwrap_or(row));
-		let value = own.and_then(|(_, rhs)| assigned_value(rhs, piece.is_some()));
-		defs.extend(own.map(|(letter, _)| CalcDefinition { name: letter.to_string(), latex: value.clone(), is_rounded: false }));
+		let (value, is_in_degrees) = own.and_then(|(_, rhs)| assigned_value(rhs, piece.is_some(), &defs)).unzip();
+		let is_in_degrees = is_in_degrees.unwrap_or(false);
+		defs.extend(own.map(|(letter, _)| CalcDefinition { name: letter.to_string(), latex: value.clone(), is_rounded: false, is_in_degrees }));
 		// The older value of another letter no longer holds. A letter without one stays out, since the engine
 		// takes e and i for its constants until they are given.
 		for (name, how) in letters_given(row).into_iter().skip(usize::from(own.is_some())) {
 			if defs.iter().any(|def| def.name == name) {
-				let (latex, is_rounded) = match how {
-					Given::Alone => (None, false),
-					Given::Chained => (value.clone(), false),
-					Given::Rounded(number) => (Some(number), true),
+				let (latex, is_rounded, is_in_degrees) = match how {
+					Given::Alone => (None, false, false),
+					Given::Chained => (value.clone(), false, is_in_degrees),
+					Given::Rounded(number) => (Some(number), true, false),
 				};
-				defs.push(CalcDefinition { name, latex, is_rounded });
+				defs.push(CalcDefinition { name, latex, is_rounded, is_in_degrees });
 			}
 		}
 	}
 	defs
 }
 
-/// What stands after the last `=` of a piece that is not in braces, as the one in `\sum_{n=1}` is.
-fn after_last_equals(latex: &str) -> &str {
-	let mut open = 0_i32;
-	let mut start = 0;
-	for (i, c) in latex.char_indices() {
-		match c {
-			'{' => open += 1,
-			'}' => open -= 1,
-			'=' if open == 0 => start = i + 1,
-			_ => {}
-		}
-	}
-	&latex[start..]
-}
-
 fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]) -> Option<Calculation> {
+	let is_unclear = |tokens: &[Token]| with_pieces_read(tokens).is_none_or(|read| has_unclear_degrees(&with_degrees_marked(&read, &|letter: &str| holds_degrees(defs, letter))));
 	let trimmed = line.trim_end();
 	if let Some(last) = math_spans(line).last()
 		&& last.to == trimmed.len()
 		&& let Some(before_eq) = last.latex.trim_end().strip_suffix('=')
 	{
-		let latex = after_last_equals(before_eq);
+		let latex = split_at_equals(before_eq).last()?;
 		let typed = typed_latex(latex)?;
-		if is_of_angles_in_degrees(&[Token::Math(latex.to_owned())]) {
+		if is_unclear(&[Token::Math(latex.to_owned())]) {
 			return None;
 		}
 		if latex.len() == before_eq.len() && goes_on_in_a_piece(&line[line.len() - after_list_mark(line).len()..last.from], latex) {
@@ -389,8 +426,8 @@ fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]
 		if bad_start(&tokens[s]) {
 			continue;
 		}
-		if let Some(latex) = convert(&tokens[s..], false) {
-			let whole = !cut_from_a_longer_sum(&tokens, s) && !is_of_angles_in_degrees(&tokens[s..]);
+		if let Some(latex) = line_latex(&tokens[s..], false) {
+			let whole = !cut_from_a_longer_sum(&tokens, s) && !is_unclear(&tokens[s..]);
 			return whole.then(|| Calculation { kind: CalcKind::Value, latex, variable: None, defs: defs.to_vec(), at: caret, in_piece: false });
 		}
 		// What follows is only the tail of a sum that has no clear reading.
@@ -422,7 +459,7 @@ fn solve_at(line: &str, caret: usize, defs: &[CalcDefinition]) -> Option<Calcula
 		.iter()
 		.map(|tok| match tok {
 			Token::Op('=') => 1,
-			Token::Math(latex) => latex.bytes().filter(|&b| b == b'=').count(),
+			Token::Math(latex) => split_at_equals(latex).count() - 1,
 			_ => 0,
 		})
 		.sum();
@@ -430,8 +467,12 @@ fn solve_at(line: &str, caret: usize, defs: &[CalcDefinition]) -> Option<Calcula
 	if equals != 1 || matches!(last_tok, Token::Op('=')) {
 		return None;
 	}
-	let latex = convert(rest, true)?;
-	if latex.starts_with('=') || latex.ends_with('=') || is_of_angles_in_degrees(rest) {
+	let latex = line_latex(rest, true)?;
+	let read = with_pieces_read(rest)?;
+	// An older value does not belong to the letter to solve for.
+	let is_solved_for = |letter: &str| variable.as_deref().map_or_else(|| holds_only(&read, letter), |named| named == letter);
+	let marked = with_degrees_marked(&read, &|letter: &str| holds_degrees(defs, letter) && !is_solved_for(letter));
+	if latex.starts_with('=') || latex.ends_with('=') || has_unclear_degrees(&marked) {
 		return None;
 	}
 	Some(Calculation { kind: CalcKind::Solve, latex, variable, defs: defs.to_vec(), at: caret, in_piece: false })
@@ -617,7 +658,71 @@ mod tests {
 		for typed in ["sin(30°) * 2 =", "tan(90° - 30°) =", "$\\cos 60^\\circ \\cdot 10=$", "solve x/sin(30°) = 8", "it is 30°, so 2+2 ="] {
 			assert!(at(typed).is_some(), "{typed}");
 		}
-		assert_eq!(x_after("x = 30°").as_deref(), Some("30^{\\circ}"));
+		let sine = at("x = 30°\nsin(x) =").unwrap();
+		assert_eq!((sine.latex.as_str(), sine.defs[0].latex.as_deref()), ("\\sin(x)", Some("30^{\\circ}")));
+	}
+
+	#[test]
+	fn a_letter_that_holds_degrees_gets_no_answer_in_radians_outside_a_function() {
+		for typed in [
+			"A = 35°\nB = 65°\n180 - A - B =",
+			"A = 35°\n2A =",
+			"A = 35°\n90 - A =",
+			"A = 35°\n(180° - A)/2 =",
+			"r = 5\nt = 60°\nt/360*pi*r^2 =",
+			"$A = 35^\\circ$\n$180 - A$ =",
+			"$A = 35^\\circ$\n$180 - A=$",
+			"$A = 35^\\circ$\n$\\frac{180 - A}{2}=$",
+			"A = 180° - 145°\nB = 2A\n180 - B =",
+			"A = 35°\nA ≈ 35\n2A =",
+			"A = 35°\nsolve x + A = 180",
+			"A = 35°\nsolve x + A = 180 for x",
+		] {
+			assert_eq!(at(typed), None, "{typed}");
+		}
+		for typed in [
+			"A = 35°\nA = 35\n180 - A =",
+			"A = 35°\nB = sin(A)\n2B =",
+			"A = 35°\nB = 65°\nA/B =",
+			"A = 35°\nsolve 2A = 90",
+			"A = 35°\nsolve A + b = 90 for A",
+			"x = 30°\nd/dx (x^2) =",
+			"x = 30°\n$\\int \\frac{dx}{x}=$",
+		] {
+			assert!(at(typed).is_some(), "{typed}");
+		}
+	}
+
+	#[test]
+	fn a_plain_number_beside_degrees_is_not_taken_for_radians() {
+		for sum in ["sin(180 - A) =", "tan(90 - A) =", "10*sin(180 - A - B)/sin(A) =", "sin(180 - 35°) =", "sin((180 - A)/2) =", "cos(|90 - A|) =", "$\\sin\\frac{180 - A}{2}$ =", "$\\sin\\left(180 - A\\right)=$", "ln(sin(180 - A)) =", "$|\\sin\\frac{180-A}{2}|=$", "e^(i*(180 - 60°)) =", "exp(i*(180 - A)) =", "$e^{i(180-60^\\circ)}=$", "solve z = e^(i*(180 - 60°))"] {
+			assert_eq!(at(&format!("A = 35°\nB = 65°\n{sum}")), None, "{sum}");
+		}
+		for sum in ["sin(180° - A) =", "sin(π - A) =", "sin(π/2 - A) =", "sin(A/2) =", "sin(2A) =", "sin(x + 30°) =", "sin(w*t + A) =", "sin(2 + A/B) =", "2 + sin(A) =", "e^(2 + i*A) =", "e^(i*(π - A)) =", "e^(i*60°) =", "|sin A| ="] {
+			assert!(at(&format!("A = 35°\nB = 65°\n{sum}")).is_some(), "{sum}");
+		}
+		let value_of_b = |line: &str| at(&format!("A = 30°\n{line}\nsin(B) =")).unwrap().defs.pop().unwrap().latex;
+		assert_eq!(value_of_b("B = 90 - A"), None);
+		assert_eq!(value_of_b("$B = 90 - A$"), None);
+		assert_eq!(value_of_b("B = 90° - A").as_deref(), Some("90^{\\circ} - A"));
+		assert_eq!(value_of_b("B = 90° - A = 60"), None);
+		assert_eq!(value_of_b("B = 90 - A = 60"), None);
+		assert_eq!(value_of_b("B = 90° - A = 60°").as_deref(), Some("60^{\\circ}"));
+		for given in ["B = A*pi/180 = 0.52", "B = 30° * pi/180° = 0.52", "$B = 30^\\circ \\cdot \\frac{\\pi}{180^\\circ} = 0.52$", "B = 30° = 0.52", "B = 30°*2*pi*5/360° = 0.52"] {
+			assert_eq!(value_of_b(given).as_deref().map(str::trim), Some("0.52"), "{given}");
+		}
+	}
+
+	#[test]
+	fn degrees_are_not_turned_into_radians_twice() {
+		for sum in ["sin(A*pi/180) =", "sin(A*π/180) =", "cos(π/180*A) =", "sin(2π*A/360) =", "sin((A + B)*π/180) =", "sin(35° * pi/180) =", "$\\sin\\left(\\frac{A\\pi}{180}\\right)=$", "$\\sin\\left(A \\cdot \\frac{\\pi}{180}\\right)$ =", "|sin πA/180| =", "e^(i*A*pi/180) =", "e^(i*60°*pi/180) =", "sin(A*3.14/180) =", "sin(A°) =", "sin(A °) ="] {
+			assert_eq!(at(&format!("A = 35°\nB = 65°\n{sum}")), None, "{sum}");
+		}
+		for sum in ["sin((π - A)/2) =", "sin(π - A) =", "sin(180° - A) =", "π*sin(A) =", "A/360° * 2π =", "sin(180*π/180) ="] {
+			assert!(at(&format!("A = 35°\n{sum}")).is_some(), "{sum}");
+		}
+		assert!(at("A = 35\nsin(A*pi/180) =").is_some());
+		assert_eq!(at("A = 35°\nB = A*pi/180\nsin(B) =").unwrap().defs.pop().unwrap().latex, None);
 	}
 
 	#[test]
@@ -792,11 +897,11 @@ mod tests {
 	fn gathers_the_values_given_on_earlier_lines() {
 		assert_eq!(
 			at("x = 3\nr = 1/2\nx^2 + r =").map(|c| c.defs),
-			Some(vec![CalcDefinition { name: "x".into(), latex: Some("3".into()), is_rounded: false }, CalcDefinition { name: "r".into(), latex: Some("1/2".into()), is_rounded: false }])
+			Some(vec![CalcDefinition { name: "x".into(), latex: Some("3".into()), is_rounded: false, is_in_degrees: false }, CalcDefinition { name: "r".into(), latex: Some("1/2".into()), is_rounded: false, is_in_degrees: false }])
 		);
 		assert_eq!(
 			at("$r = \\frac{1}{2}$\nr + 1 =").map(|c| c.defs),
-			Some(vec![CalcDefinition { name: "r".into(), latex: Some("\\frac{1}{2}".into()), is_rounded: false }])
+			Some(vec![CalcDefinition { name: "r".into(), latex: Some("\\frac{1}{2}".into()), is_rounded: false, is_in_degrees: false }])
 		);
 	}
 
@@ -932,7 +1037,7 @@ mod tests {
 			("y ≈ x ≈ 4.36", "4.36"),
 			("x ≈ 1.6e−19", "1.6e-19"),
 		] {
-			assert_eq!(newest(line), CalcDefinition { name: "x".into(), latex: Some(number.into()), is_rounded: true }, "{line}");
+			assert_eq!(newest(line), CalcDefinition { name: "x".into(), latex: Some(number.into()), is_rounded: true, is_in_degrees: false }, "{line}");
 		}
 		for line in ["x ≈ 3 + 4", "x ≈ 4.36 m", "x ≈ 4,360", "x ≈ 4.36*10^5", "x ≈ 4.36(10^5)", "x ≈ 4.36 million", "x ≈ y"] {
 			assert_eq!(newest(line).latex, None, "{line}");
@@ -960,7 +1065,7 @@ mod tests {
 				kind: CalcKind::Value,
 				latex: "x\\cdot 4".into(),
 				variable: None,
-				defs: vec![CalcDefinition { name: "x".into(), latex: Some("2".into()), is_rounded: false }],
+				defs: vec![CalcDefinition { name: "x".into(), latex: Some("2".into()), is_rounded: false, is_in_degrees: false }],
 				at: 20,
 				in_piece: true,
 			})
@@ -971,6 +1076,26 @@ mod tests {
 	fn an_equals_sign_in_the_limits_of_a_sum_does_not_end_a_part() {
 		assert_eq!(at("$\\sum_{n=1}^{10} n=$").map(|c| c.latex).as_deref(), Some("\\sum_{n=1}^{10}n"));
 		assert_eq!(at("$s = \\sum_{n=1}^{10} n=$").map(|c| c.latex).as_deref(), Some("\\sum_{n=1}^{10}n"));
+		for (typed, whole) in [("$\\sum_{n=1}^{10} n$ =", "\\sum_{n=1}^{10}n"), ("$\\prod_{k=1}^{5} k$ =", "\\prod_{k=1}^{5}k"), ("solve x = $\\sum_{n=1}^{4} n$", "x = \\sum_{n=1}^{4}n")] {
+			assert_eq!(at(typed).map(|c| c.latex.trim().to_owned()).as_deref(), Some(whole), "{typed}");
+		}
+		for typed in ["$x = 3$ =", "$3+4=$ =", "$P_{X=1}$ 2+2 =", "$\\sum_{n=1}^{3} n$ -\n5+3 ="] {
+			assert_eq!(at(typed), None, "{typed}");
+		}
+		assert_eq!(x_after("$x = \\sum_{n=1}^{4} n=10$").as_deref(), Some("10"));
+		assert_eq!(x_after("$x = \\sum_{n=1}^{4} n^2 = 30$").as_deref(), Some("30"));
+		assert_eq!(x_after("$x = \\sum_{n=1}^{4} n$").as_deref(), Some("\\sum_{n=1}^{4}n"));
+		assert_eq!(x_after("$x = \\frac{1}{2} y = 5$"), None);
+	}
+
+	#[test]
+	fn nothing_after_a_piece_goes_under_its_sum_sign() {
+		for typed in ["$\\prod_{k=1}^{3} k$ * 2 =", "$\\prod_{k=1}^{3} k$ / 2 =", "$\\prod_{k=1}^{3} k$ $\\cdot 2$ =", "$\\sum_{n=1}^{4} n$^2 =", "n = 4\n$\\sum_{n=1}^{4} n$ / n =", "solve $\\prod_{k=1}^{3} k$ * x = 12"] {
+			assert_eq!(at(typed), None, "{typed}");
+		}
+		for typed in ["2 * $\\prod_{k=1}^{3} k$ =", "($\\prod_{k=1}^{3} k$) * 2 =", "$\\prod_{k=1}^{3} k$ + 2 =", "$\\sum_{n=1}^{4} n$ / 4 ="] {
+			assert!(at(typed).is_some(), "{typed}");
+		}
 	}
 
 	#[test]

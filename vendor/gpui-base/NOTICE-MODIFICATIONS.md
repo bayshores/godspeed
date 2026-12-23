@@ -100,6 +100,17 @@ A drag tested each character by its own width. A flag, a joined emoji or a lette
 
 The tests are `a_drag_takes_a_sign_of_several_characters_whole` in each file, which `node scripts/test-gpui-base-patch.mjs` runs too. The wrapped row's tests are `a_drag_along_a_wrapped_row_takes_exactly_that_row`, `a_double_click_takes_the_first_word_of_a_wrapped_row` and `a_wrapped_row_is_lit_from_its_first_letter`.
 
+## Plain texts and text views share one order
+
+Selectable text outside a text view had order 0 unless its caller gave it a number, so all such texts counted as one place before every text view. In godspeed's chat, a drag from one message of the learner's to the next left out the reply between them, and one into a reply took lines it never crossed.
+
+| Where | Change |
+|---|---|
+| `src/selectable_text.rs` | A `SelectableText` with no `document_order` stands where it is painted, as a text view does. It registers in `paint`, since `prepaint` runs for the whole window before any text view paints. |
+| `src/text_selection.rs` | `TextSelection::end_bounds` gives where the texts that hold an end of the selection were painted, so a list that builds only the rows near its view can keep the rows between the two ends built. |
+
+The tests are `a_text_with_no_order_stands_where_it_is_painted` and `end_bounds_are_those_of_the_texts_that_hold_an_end`, which `node scripts/test-gpui-base-patch.mjs` runs too.
+
 ## Right-to-left text
 
 A selection was drawn between the caret places of its two ends, which in Hebrew or Arabic, or in a row that mixes them with English, is not where its letters stand. A drag over the text view took the wrong letters. In a paragraph with code or formulas, the parts of a right-to-left row stood in the order of an English one.

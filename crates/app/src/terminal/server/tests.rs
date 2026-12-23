@@ -19,6 +19,7 @@ use gs_services::app::agents::use_runtime;
 use gs_services::turns::folder_chats::create_folder_chat;
 use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::active_turns::{SettledTurn, begin_turn, turns_begun};
+use gs_services::turns::answer_approval;
 
 use super::*;
 use crate::derive::lesson::Verdict;
@@ -922,6 +923,29 @@ fn a_y_typed_before_its_card_was_printed_prints_the_card_and_answers_nothing() {
 	assert!(!desk.agent.sent().iter().any(|message| message["type"].as_str() == Some("approval")), "{:?}", desk.agent.sent());
 	assert_eq!(live_turn_work(&desk.app, &chat_id).approvals.len(), 1, "the card still waits");
 	assert!(abort_turn(&desk.app, &chat_id));
+}
+
+#[test]
+fn a_y_under_a_card_answered_in_the_window_is_no_message() {
+	let desk = Desk::new("answered-elsewhere");
+	let chat_id = create_folder_chat(&desk.app, "Swap", Some(&desk.space()), &desk.code.to_string_lossy()).unwrap().unwrap()["id"].str_or_empty().to_owned();
+	let card = || FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) };
+	desk.agent.push(vec![card(), FakeStep::Silence]);
+	let window = ChatInput::Text { text: "Check my swap".to_owned(), attachments: None, about: None };
+	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+	card_waits(&desk, &chat_id);
+	let (mut terminal, mut printed) = bare_terminal(&desk, &chat_id);
+	RUNTIME.block_on(terminal.show_work()).unwrap();
+	printed.read_to(PROMPT);
+	let waiting = live_turn_work(&desk.app, &chat_id).approvals.iter().find_map(parse_approval).unwrap();
+	assert!(answer_approval(&desk.app, &chat_id, &waiting.id, true, None, None));
+
+	// The turn goes on, so no prompt follows.
+	RUNTIME.block_on(terminal.typed("y", terminal.prints)).unwrap();
+	assert_eq!(printed.read_to("waiting.\n"), "That request is no longer waiting.\n");
+	assert!(abort_turn(&desk.app, &chat_id));
+	let sent: Vec<String> = desk.agent.sent().iter().map(gs_json::stringify).collect();
+	assert!(!sent.iter().any(|message| message.contains("\"y\"")), "{sent:?}");
 }
 
 #[test]

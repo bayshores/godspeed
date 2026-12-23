@@ -73,12 +73,14 @@ pub(crate) struct BlockHeightCache {
 }
 
 impl BlockHeightCache {
-	/// Ensures the cache is `doc_id`'s, clearing another document's measurements.
-	pub(crate) fn sync(&mut self, doc_id: Option<&SharedString>) {
-		if self.doc_id.as_ref() != doc_id {
+	/// Ensures the cache is `doc_id`'s, clearing another document's measurements; whether it did.
+	pub(crate) fn sync(&mut self, doc_id: Option<&SharedString>) -> bool {
+		let other = self.doc_id.as_ref() != doc_id;
+		if other {
 			self.doc_id = doc_id.cloned();
 			self.heights.clear();
 		}
+		other
 	}
 
 	/// Last measured height for `index`, or `fallback` before that block has been laid out.

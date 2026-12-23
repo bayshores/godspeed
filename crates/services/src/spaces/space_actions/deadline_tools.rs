@@ -12,13 +12,15 @@ use super::{SpaceActions, change, given, no_space, template_text};
 
 /// What `update_space_deadline` can change: its argument, the record's key and the word the
 /// change's label uses for it.
-const EDITS: [(&str, &str, &str); 10] = [
+const EDITS: [(&str, &str, &str); 12] = [
 	("kind", "kind", "kind"),
 	("name", "name", "name"),
 	("date", "date", "date"),
 	("time", "time", "time"),
 	("file_ids", "fileIds", "files"),
 	("left_out_ids", "leftOutIds", "files"),
+	("add_file_ids", "addFileIds", "files"),
+	("add_left_out_ids", "addLeftOutIds", "files"),
 	("source", "source", "source"),
 	("assignment_file_id", "assignmentFileId", "assignment sheet"),
 	("about_file_id", "aboutFileId", "info file"),
@@ -174,6 +176,11 @@ impl SpaceActions {
 			Ok(lesson_id) => lesson_id,
 			Err(refusal) => return ToolOutcome::Err(refusal),
 		};
+		for (whole, add) in [("file_ids", "add_file_ids"), ("left_out_ids", "add_left_out_ids")] {
+			if given(args, whole) && given(args, add) {
+				return ToolOutcome::Err(format!("{whole} replaces the whole list and {add} adds to it: send only one of them."));
+			}
+		}
 		let mut patch = Obj::new();
 		for (arg, key, _) in EDITS {
 			if given(args, arg) {
@@ -287,10 +294,48 @@ mod tests {
 	}
 
 	#[test]
+	fn files_the_agent_adds_keep_what_the_learner_linked_and_left_out_meanwhile() {
+		let root = scratch_dir("space-actions-add-files");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let files = ["f1", "f2", "f3"].map(|id| json!({ "id": id, "origin": "copied", "name": format!("{id}.md"), "path": format!("{id}/{id}.md"), "kind": "study", "status": "ready", "contentFp": id, "addedAt": "t" })).to_vec();
+		app.stores.spaces.save_files(&space_id, files, &[]).unwrap();
+		let exam = |name: &str| app.stores.spaces.add_deadline(&space_id, &json!({ "kind": "exam", "name": name, "date": "2099-12-04", "fileIds": ["f1"] })).unwrap()["id"].as_str().unwrap().to_owned();
+		let learner = |id: &str, patch: Json| app.stores.spaces.update_deadline(&space_id, id, &patch).unwrap();
+		let agent = |id: &str, add: Json| {
+			let mut args = json!({ "space_id": space_id, "deadline_id": id });
+			for (key, ids) in add.as_obj().unwrap() {
+				args.try_set(key, ids.clone()).unwrap();
+			}
+			actions(&app).update_space_deadline(&args)
+		};
+
+		let linked = exam("Midterm");
+		learner(&linked, json!({ "addFileIds": ["f2"] }));
+		let (changed, changes) = value(agent(&linked, json!({ "add_file_ids": ["f3"] })));
+		assert_eq!(changed["deadline"]["fileIds"], json!(["f1", "f2", "f3"]));
+		assert_eq!(changes[0].label, "Changing Midterm's files");
+
+		let left_out = exam("Final");
+		learner(&left_out, json!({ "addLeftOutIds": ["f1"] }));
+		let (changed, _) = value(agent(&left_out, json!({ "add_file_ids": ["f3"], "add_left_out_ids": ["f2"] })));
+		assert_eq!((&changed["deadline"]["fileIds"], &changed["deadline"]["leftOutIds"]), (&json!(["f3"]), &json!(["f1", "f2"])));
+
+		let saved = || app.stores.spaces.get_space(&space_id).unwrap()["deadlines"].clone();
+		let before = saved();
+		for (whole, add) in [("file_ids", "add_file_ids"), ("left_out_ids", "add_left_out_ids")] {
+			let ToolOutcome::Err(refusal) = agent(&linked, json!({ whole: ["f1"], add: ["f2"] })) else { panic!("{whole} with {add} was taken") };
+			assert_eq!(refusal, format!("{whole} replaces the whole list and {add} adds to it: send only one of them."));
+		}
+		assert_eq!(saved(), before, "a refused call changes nothing");
+	}
+
+	#[test]
 	fn an_edit_label_names_what_changed() {
 		let label = |args: Json| edit_label("Test 2", &args);
 		assert_eq!(label(json!({ "file_ids": [] })), "Changing Test 2's files");
 		assert_eq!(label(json!({ "date": "2026-11-24", "file_ids": [], "left_out_ids": [] })), "Changing Test 2's date and files");
+		assert_eq!(label(json!({ "add_file_ids": ["f1"], "add_left_out_ids": ["f2"] })), "Changing Test 2's files");
 		assert_eq!(label(json!({ "kind": "exam", "source": "x", "about_file_id": null })), "Changing Test 2's kind, source and info file");
 		assert_eq!(label(json!({ "date": "2026-11-24", "time": "09:00" })), "Moving Test 2");
 		assert_eq!(label(json!({ "done": true, "name": "Test 2" })), "Marking Test 2 done");

@@ -10,7 +10,7 @@ use gpui_kit::{Context, SharedString, Window};
 use super::graph::{CachedScene, GraphPage};
 use crate::bridge;
 use crate::derive::graph::{Cam, home_cam, is_near, pan_by, pitch_of, project, zoomed};
-use crate::derive::graph_drag::{apply_cluster_positions, nudge_around_drag, resolve_custom_positions};
+use crate::derive::graph_drag::{apply_cluster_positions, nudge_around_drag, resting_positions};
 use crate::derive::graph_figures::{CanvasHit, Figures, hit_test, update_rest_edges};
 use crate::derive::graph_layout::{NameSide, Sky};
 use crate::derive::haptic::cluster_moved;
@@ -33,6 +33,9 @@ pub(crate) struct ClusterDrag {
 	pub(crate) grab_dy: f32,
 	/// Resting sky (with previously saved custom positions applied) used as neighbor home anchors.
 	pub(crate) base_sky: Rc<Sky>,
+	/// The topics `base_sky` has off the automatic layout: the ones with a saved place, and the ones
+	/// standing aside for them, which would jump back once the saved one is dragged away.
+	pub(crate) placed: HashSet<String>,
 	/// Latest solved target positions, carried frame to frame so neighbors slide smoothly instead of flipping sides.
 	pub(crate) last_targets: HashMap<String, (f32, f32)>,
 }
@@ -166,7 +169,7 @@ impl GraphPage {
 		{
 			return Rc::clone(effective);
 		}
-		let overrides = resolve_custom_positions(&base.sky, &self.custom_positions);
+		let overrides = resting_positions(&base.sky, &self.custom_positions);
 		let effective = apply_scene_overrides(base, &overrides, true);
 		self.settled_scene = Some((Rc::clone(base), Rc::clone(&effective)));
 		effective
@@ -265,21 +268,21 @@ impl GraphPage {
 				let (lx, ly) = proj.layout(sx, sy);
 				// Anchor neighbors to their resting sky (base + saved custom positions), while
 				// carrying current visual positions so grabbing mid-glide never jumps.
-				let resting_sky = self
+				let (resting_sky, placed) = self
 					.scene_cache
 					.borrow()
 					.as_ref()
 					.map(|(_, cached)| {
 						if self.custom_positions.is_empty() {
-							Rc::clone(&cached.sky)
+							(Rc::clone(&cached.sky), HashSet::new())
 						} else {
-							let resolved = resolve_custom_positions(&cached.sky, &self.custom_positions);
-							Rc::new(apply_cluster_positions(&cached.sky, &resolved))
+							let resting = resting_positions(&cached.sky, &self.custom_positions);
+							(Rc::new(apply_cluster_positions(&cached.sky, &resting)), resting.into_keys().collect())
 						}
 					})
-					.unwrap_or_else(|| Rc::clone(&scene.sky));
+					.unwrap_or_else(|| (Rc::clone(&scene.sky), HashSet::new()));
 				let live_pos: HashMap<String, (f32, f32)> = scene.sky.clusters.iter().map(|c| (c.topic_id.clone(), (c.cx, c.cy))).collect();
-				Some(ClusterDrag { topic_id, grab_dx: lx - k.cx, grab_dy: ly - k.cy, base_sky: resting_sky, last_targets: live_pos })
+				Some(ClusterDrag { topic_id, grab_dx: lx - k.cx, grab_dy: ly - k.cy, base_sky: resting_sky, placed, last_targets: live_pos })
 			})
 		};
 		let pressed = match self.hit_at(sx, sy) {
@@ -437,12 +440,12 @@ impl GraphPage {
 			if let Some(cd) = drag.cluster
 				&& !cd.last_targets.is_empty()
 			{
-				let settled = cd.last_targets;
+				let mut settled = cd.last_targets;
 				let sky_w = cd.base_sky.width.max(1.);
 				let sky_h = cd.base_sky.height.max(1.);
 				for (id, &(cx_pos, cy_pos)) in &settled {
 					let changed = cd.base_sky.cluster(id).is_some_and(|k| cluster_moved((k.cx, k.cy), (cx_pos, cy_pos)));
-					if changed || id == &cd.topic_id || self.custom_positions.contains_key(id) {
+					if changed || id == &cd.topic_id || cd.placed.contains(id) {
 						self.custom_positions.insert(id.clone(), [(cx_pos / sky_w).clamp(0., 1.), (cy_pos / sky_h).clamp(0., 1.)]);
 					}
 				}
@@ -452,6 +455,9 @@ impl GraphPage {
 				{
 					haptic::snap();
 				}
+				// A topic squeezed against the picture's side can still cross the dropped one: the
+				// springs carry both to where they will rest, so neither jumps there afterwards.
+				settled.extend(resting_positions(&cd.base_sky, &self.custom_positions));
 				if cx.reduce_motion() {
 					self.cluster_springs = None;
 				} else if let Some(springs) = self.cluster_springs.as_mut() {

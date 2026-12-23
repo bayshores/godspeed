@@ -90,6 +90,8 @@ fn schema_of(name: &str) -> Json {
 				("time", string_or_null(t.new_time)),
 				("file_ids", strings(t.covered_files)),
 				("left_out_ids", strings(t.left_out_files)),
+				("add_file_ids", strings(t.more_files)),
+				("add_left_out_ids", strings(t.more_left_out)),
 				("source", string_or_null(t.source)),
 				("assignment_file_id", string_or_null(t.assignment_file)),
 				("about_file_id", string_or_null(t.about_file_change)),

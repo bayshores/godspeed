@@ -2,7 +2,7 @@
 //! what was typed has no clear reading, since a wrong answer is worse than none.
 
 use super::calc_piece::piece_tokens;
-use super::calc_reach::{argument_end, derivative_sign, ends_argument, goes_on_a_limit, goes_on_under_a_slash, group_end, has_loose_degrees, is_unclear_derivative, is_unclear_differential, mark_end, may_divide_by_a_fraction, numbers_a_letter, stacked_fraction, takes_a_value, value_end, value_follows};
+use super::calc_reach::{argument_end, derivative_sign, ends_argument, goes_on_a_limit, goes_on_under_a_slash, group_end, is_unclear_derivative, is_unclear_differential, mark_end, may_divide_by_a_fraction, numbers_a_letter, stacked_fraction, takes_a_value, value_end, value_follows};
 use super::calc_tokens::{Token, constant_latex, function_latex, is_diff_word, is_minus, is_proper, is_times, is_unclear_power, proper_fraction, skip_spaces};
 
 fn number_latex(v: &str) -> String {
@@ -83,7 +83,7 @@ pub(super) fn typed_latex(latex: &str) -> Option<String> {
 
 /// A line's tokens with those of its `$...$` pieces in place, so that `$1+2$ * 3` is read as it is
 /// drawn. None when a function or a root may take in all of a piece or only its start.
-fn with_pieces_read(tokens: &[Token]) -> Option<Vec<Token>> {
+pub(super) fn with_pieces_read(tokens: &[Token]) -> Option<Vec<Token>> {
 	let mut out: Vec<Token> = Vec::new();
 	for tok in tokens {
 		let Token::Math(latex) = tok else {
@@ -102,11 +102,6 @@ fn with_pieces_read(tokens: &[Token]) -> Option<Vec<Token>> {
 		out.extend(piece);
 	}
 	Some(out)
-}
-
-/// Whether the engine would answer `tokens` in radians, though they add or multiply angles in degrees.
-pub(super) fn is_of_angles_in_degrees(tokens: &[Token]) -> bool {
-	with_pieces_read(tokens).is_some_and(|tokens| has_loose_degrees(&tokens))
 }
 
 /// Maximum nested group / argument recursion depth allowed in `convert`.
@@ -416,6 +411,7 @@ fn convert_inner(tokens: &[Token], allow_equals: bool, nest: usize) -> Option<St
 
 #[cfg(test)]
 mod tests {
+	use super::super::calc_reach::has_loose_degrees;
 	use super::super::calc_tokens::line_tokens;
 	use super::*;
 
@@ -490,11 +486,12 @@ mod tests {
 
 	#[test]
 	fn a_degree_sign_belongs_to_a_function_or_stands_alone() {
+		let is_of_angles = |line: &str| has_loose_degrees(&with_pieces_read(&line_tokens(line)).unwrap());
 		for alone in ["180° - 45°", "360°/5", "20°C + 5", "sin(30°) + 45°", "sin 30° + 45°", "(90° - 30°)", "sqrt(45°)", "sin(30)°", "$180^\\circ - 45^\\circ$", "$\\frac{360^\\circ}{5}$", "2 * $30^{\\circ}$", "60°/360° + 5°", "60°/360°^2", "60°/360", "(180° - 120)/360°", "(180° - 120°)/360", "(180° - 120°)^2/360°", "60°/(360°)²", "60°/360°²", "5/(180° - 120°)/360°", "5/60°/360°", "sqrt(45°)/90°"] {
-			assert!(is_of_angles_in_degrees(&line_tokens(alone)), "{alone}");
+			assert!(is_of_angles(alone), "{alone}");
 		}
 		for inside in ["sin(30°) * 2", "tan(90° - 30°)", "cos 60° * 10", "sin² 30° + cos^2 30°", "sin 30° cos 60°", "sin cos 60°", "|sin -30°|", "2^sin(30°)", "sin $30^\\circ$ * 2", "$\\frac{\\sin 30^\\circ}{2}$", "180 - 45", "60°/360° * π * 5^2", "45° / 180°", "(180° - 120°)/360° * π * 5^2", "60° / (180° + 180°)", "$\\frac{180^\\circ - 120^\\circ}{360^\\circ}$", "$\\frac{60^\\circ}{360^\\circ} \\cdot 25$"] {
-			assert!(!is_of_angles_in_degrees(&line_tokens(inside)), "{inside}");
+			assert!(!is_of_angles(inside), "{inside}");
 		}
 	}
 

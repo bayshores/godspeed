@@ -514,6 +514,56 @@ fn a_layout_read_that_an_edit_overtook_does_not_move_topics_back() {
 	assert_eq!(places(&mut cx), old, "a read that nothing overtook is shown");
 }
 
+/// A saved place knows nothing of the topics a later layout puts there. The one it finds there
+/// stands aside, and stays where it stood once the saved topic is dragged away.
+#[test]
+fn a_topic_that_stood_aside_for_a_saved_one_stays_when_that_one_is_dragged_away() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	let scene = |cx: &mut HeadlessAppContext| cx.update(|cx| graph.read(cx).last_scene.borrow().as_ref().expect("the picture is drawn").clone());
+	let center = |cx: &mut HeadlessAppContext, id: &str| {
+		let scene = scene(cx);
+		let topic = scene.sky.cluster(id).expect("the topic is in the picture");
+		(topic.cx, topic.cy, topic.r)
+	};
+	let gap = |a: (f32, f32, f32), b: (f32, f32, f32)| (a.0 - b.0).hypot(a.1 - b.1);
+
+	let (home, covered) = (center(&mut cx, "t_basics"), center(&mut cx, "t_bayes"));
+	let sky = scene(&mut cx).sky.clone();
+	cx.update(|cx| {
+		graph.update(cx, |g, cx| {
+			let topics = g.data.ready().expect("the fixture is read").topics.clone();
+			g.land_layout(g.layout_read_at(), HashMap::from([("t_basics".to_owned(), [covered.0 / sky.width, covered.1 / sky.height])]), &topics);
+			cx.notify();
+		});
+	});
+	settle(&mut cx, window);
+	let (saved, aside) = (center(&mut cx, "t_basics"), center(&mut cx, "t_bayes"));
+	assert!(gap(saved, covered) < 1., "the saved topic is not at its place");
+	assert!(gap(saved, aside) >= saved.2 + aside.2, "the two topics lie over each other");
+
+	let screen = |cx: &mut HeadlessAppContext, at: (f32, f32, f32)| {
+		let scene = scene(cx);
+		let cam = cx.update(|cx| graph.read(cx).cam).unwrap_or_else(|| crate::derive::graph::home_cam(scene.frame));
+		crate::derive::graph::project(cam, scene.frame).screen(at.0, at.1)
+	};
+	let (from, to) = (screen(&mut cx, saved), screen(&mut cx, home));
+	cx.update(|cx| {
+		graph.update(cx, |g, cx| {
+			g.pointer_down(from.0, from.1, cx);
+			g.pointer_move(to.0, to.1, cx);
+			g.pointer_up(to.0, to.1, cx);
+		});
+	});
+	settle_flight(&mut cx, window);
+	settle_flight(&mut cx, window);
+	assert!(gap(center(&mut cx, "t_basics"), home) < 2., "the drag did not take the saved topic home");
+	let after = center(&mut cx, "t_bayes");
+	assert!(gap(after, aside) < 2., "the topic that stood aside jumped {:.0} units", gap(after, aside));
+}
+
 const LARGE_TOPIC_NAMES: [&str; 45] = [
 	"C Fundamentals", "Pointers & Addresses", "Arrays & Strings", "Memory Layout", "Dynamic Allocation",
 	"Structs & Unions", "Linked Lists", "Binary Trees", "Hash Tables", "Stack Frames",

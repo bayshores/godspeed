@@ -311,7 +311,7 @@ fn reason_lines(reasons: &[Reason]) -> Vec<String> {
 	let mut unweighed: Vec<(&str, &str, Vec<String>)> = Vec::new();
 	for reason in reasons {
 		match reason {
-			Reason::Unlinked(d) => lines.push(format!("- {} (deadline_id {}) has nothing linked: work out what it covers, link with file_ids, left_out_ids, source.", d.name, d.id)),
+			Reason::Unlinked(d) => lines.push(format!("- {} (deadline_id {}) has nothing linked: work out what it covers, link with add_file_ids, add_left_out_ids, source.", d.name, d.id)),
 			Reason::Info { file_id, name, .. } => lines.push(format!("- Info file {name} (file_id {file_id}) new or changed: add deadlines it names, fix changed dates and times.")),
 			Reason::Unweighed { deadline_id, deadline_name, file_id, file_name } => match unweighed.iter_mut().find(|(id, ..)| id == deadline_id) {
 				Some((_, _, files)) => files.push(format!("{file_name} ({file_id})")),
@@ -321,7 +321,7 @@ fn reason_lines(reasons: &[Reason]) -> Vec<String> {
 		}
 	}
 	for (id, name, files) in unweighed {
-		lines.push(format!("- New study files for {name} (deadline_id {id}): {}. Covered: add to file_ids; not: add to left_out_ids.", files.join(", ")));
+		lines.push(format!("- New study files for {name} (deadline_id {id}): {}. Covered: add_file_ids; not: add_left_out_ids.", files.join(", ")));
 	}
 	lines
 }
@@ -386,7 +386,7 @@ pub fn check_text(space: &Json, reasons: &[Reason]) -> String {
 		"Check space {} (space_id {}): act on each reason below. Deadline changes: only what files settle.\n\
 		- Never add a deadline twice: check list below first. Never make up a date.\n\
 		- Add past deadlines too: one due more than {PAST_ADD_DAYS} days ago is saved done.\n\
-		- file_ids and left_out_ids replace whole list: keep current links (read_space).\n\
+		- Deadline with files linked: add_file_ids and add_left_out_ids keep the rest; file_ids and left_out_ids replace whole list.\n\
 		- Never remove a deadline. One that looks cancelled: say so in last line.\n",
 		space["name"].str_or_empty(),
 		space["id"].str_or_empty()
@@ -409,12 +409,12 @@ pub fn request_text(kind: RequestKind, deadlines: &[RequestedDeadline], file_nam
 	match kind {
 		RequestKind::Coverage => format!(
 			"Work out what {} from the space's own files (a practice exam or review sheet, the syllabus schedule, announcements) \
-			and link them with update_space_deadline: file_ids, left_out_ids for earlier files it doesn't cover, and source for the file you went by.\n{list}",
+			and link them with update_space_deadline: add_file_ids, add_left_out_ids for earlier files it doesn't cover, and source for the file you went by.\n{list}",
 			if deadlines.len() == 1 { "this deadline covers" } else { "each of these deadlines covers" }
 		),
 		RequestKind::Guide => format!(
 			"Write a study guide for this deadline from the space's own files: the topics to know and how to practice each. \
-			Add it with add_space_file as \"{file_name}\" (kind study), then add its id to the deadline's file_ids with update_space_deadline, keeping the ids already there.\n{list}"
+			Add it with add_space_file as \"{file_name}\" (kind study), then link it to the deadline with update_space_deadline: add_file_ids with its id.\n{list}"
 		),
 		RequestKind::About => format!(
 			"Rewrite what this deadline is like. Write it with add_space_file as \"{file_name}\" (kind info) and set it as the deadline's about_file_id with update_space_deadline.\n{list}"
@@ -458,13 +458,14 @@ mod tests {
 		let found = unlinked_deadlines(&[space()], "2026-10-30", &HashSet::new());
 		let text = request_text(RequestKind::Coverage, &found[..1], None);
 		assert!(text.starts_with("Work out what this deadline covers from the space's own files"));
+		assert!(text.contains("update_space_deadline: add_file_ids, add_left_out_ids for"), "a file the learner links meanwhile stays: {text}");
 		assert!(text.ends_with("source for the file you went by.\n- Midterm in CSE 21 (space_id cls_a, deadline_id d1, due 2026-11-02 10:00)"));
 		assert!(request_text(RequestKind::Coverage, &found, None).contains("each of these deadlines covers"));
 		let linked = requested_deadline(&space(), &space()["deadlines"][2]);
 		let linked = [linked];
 		assert!(request_text(RequestKind::Guide, &linked, RequestKind::Guide.file_name()).contains("add_space_file as \"Study guide.md\" (kind study)"));
 		assert!(request_text(RequestKind::Guide, &linked, Some("Linked study guide.md")).contains("add_space_file as \"Linked study guide.md\" (kind study)"));
-		assert!(request_text(RequestKind::Guide, &linked, Some("Linked study guide.md")).ends_with("keeping the ids already there.\n- Linked in CSE 21 (space_id cls_a, deadline_id d3, due 2026-11-05, 1 file linked)"));
+		assert!(request_text(RequestKind::Guide, &linked, Some("Linked study guide.md")).ends_with("with update_space_deadline: add_file_ids with its id.\n- Linked in CSE 21 (space_id cls_a, deadline_id d3, due 2026-11-05, 1 file linked)"));
 		assert!(request_text(RequestKind::About, &found[..1], RequestKind::About.file_name()).contains("add_space_file as \"What it's like.md\" (kind info)"));
 	}
 
@@ -622,9 +623,10 @@ mod tests {
 		assert!(text.starts_with("Check space CSE 21 (space_id spc_a)"));
 		assert!(text.contains("\n- Add past deadlines too: one due more than 7 days ago is saved done.\n"));
 		assert!(!text.contains("- Path:"), "the path rule only with a path reason");
-		assert!(text.contains("\nReasons:\n- Quiz 1 (deadline_id d_quiz) has nothing linked"));
+		assert!(text.contains("\nReasons:\n- Quiz 1 (deadline_id d_quiz) has nothing linked: work out what it covers, link with add_file_ids, add_left_out_ids, source."));
 		assert!(text.contains("- Info file HW5.md (file_id f_hw5) new or changed"));
-		assert!(text.contains("- New study files for Final (deadline_id d_final): Week 7.pdf (f_w7)."));
+		assert!(text.contains("- New study files for Final (deadline_id d_final): Week 7.pdf (f_w7). Covered: add_file_ids; not: add_left_out_ids."));
+		assert!(text.contains("\n- Deadline with files linked: add_file_ids and add_left_out_ids keep the rest; "));
 		assert!(text.ends_with("\nDeadlines:\n- Final (exam, deadline_id d_final, due 2026-12-10, 1 linked)\n- Quiz 1 (quiz, deadline_id d_quiz, due 2026-11-03)\n- Midterm (exam, deadline_id d_past, due 2026-10-20, 1 linked)\n- Quiz 2 (exam, deadline_id d_left, due 2026-11-20, 1 linked)"));
 		let path = check_text(&space, &[Reason::Path { asked: "spc_a:h".to_owned(), topics: 12, left: 3 }]);
 		assert!(path.contains("add up to 10 next ones toward goal") && path.contains("Reasons:\n- Path running low: 12 topics, only 3 not strong yet."));
