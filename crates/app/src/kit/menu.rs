@@ -302,7 +302,7 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 	let id = ctl("menu", &item.id);
 	let hold = Hold::new(&id, window, cx);
 	let held = hold.amount(window, cx);
-	let press_wash = (held > 0.).then(|| pixel::row_backdrop(gpui_kit::white().opacity(press::white_over_hover(held, cx))));
+	let press_wash = (held > 0.).then(|| pixel::row_backdrop(gpui_kit::white().opacity(press::white_over_hover(held, cx)), cx.look().tokens.radius.row));
 	let row = row_frame(cx)
 		.id(id)
 		.role(A11yRole::MenuItem)

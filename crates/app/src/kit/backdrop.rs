@@ -100,15 +100,15 @@ fn paint_layers(part: Bounds<Pixels>, room: Bounds<Pixels>, radius: Pixels, draw
 	let corners = Corners::all(radius);
 	if base_a > 0. {
 		let picture = match &drawn.backdrop {
-			Backdrop::SeeThrough if drawn.window => None,
 			Backdrop::Fog(_) => FOG.as_ref(),
 			Backdrop::Picture(picture) => Some(picture),
 			// The desktop cannot be drawn inside a part over words, and the fog's picture there is
 			// a gray box that fades to black: it is an even plate.
-			Backdrop::SeeThrough => {
+			Backdrop::SeeThrough if drawn.is_plate() => {
 				window.paint_quad(quad(part, corners, Hsla { a: base_a, ..plate() }, px(0.), transparent_black(), BorderStyle::Solid));
 				None
 			}
+			Backdrop::SeeThrough => None,
 			Backdrop::Color(color) => {
 				window.paint_quad(quad(part, corners, Hsla { a: base_a, ..*color }, px(0.), transparent_black(), BorderStyle::Solid));
 				None

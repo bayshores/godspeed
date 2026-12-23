@@ -6,7 +6,7 @@ use gpui_kit::{FontWeight, Hsla, Pixels, SharedString, rgb, transparent_black};
 
 use super::compose::Width;
 use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
-use super::glass::GlassLooks;
+use super::glass::{Glass, GlassLooks};
 use super::ground::{self, Ground};
 
 /// Width of the top bar's inline `⋮` actions trigger inside a lit tab (`space-more`, `lesson_more`).
@@ -58,6 +58,12 @@ pub(crate) struct Tokens {
 }
 
 impl Tokens {
+	/// The glass of the picked part of a pick-one set, rounded by `radius`: a key's, in the pick's
+	/// white.
+	pub(crate) fn picked_glass(&self, radius: Pixels) -> Glass {
+		Glass { fill: self.choice.picked, radius, ..self.glass.tile }
+	}
+
 	/// How many times larger the interface's words are than at the usual text size, at least 1: a
 	/// width that holds words (a sidebar, a card, a page's column) grows by it, so it holds as many.
 	pub(crate) fn text_grow(&self) -> f32 {

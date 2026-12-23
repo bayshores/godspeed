@@ -11,9 +11,6 @@ use crate::motion::on_a_pixel;
 
 /// Corner radius for sheets, pop-ups and menus: a menu's 12 px rows inside its 6 px padding.
 pub(crate) const SHEET_STEP: f32 = 18.;
-/// Corner radius for what fills a menu's sides, a row or a box: the sheet's corner less its padding,
-/// so the two curves run even.
-pub(crate) const ROW_RADIUS: f32 = 12.;
 /// Corner radius for keys, fields, chips, and recessed wells.
 const CONTROL_RADIUS: f32 = 10.;
 /// Depth of a smooth scroll-edge fade band in points.
@@ -46,17 +43,18 @@ pub(crate) fn popup_backdrop_at(fill_color: Hsla, opacity: f32, cx: &App) -> Any
 	super::glass::over_words_at(Glass { fill: fill_color, radius: px(SHEET_STEP), ..cx.look().tokens.glass.panel }, opacity)
 }
 
-/// The fill of a row in a menu or a pop-up's list.
-pub(crate) fn row_backdrop(fill_color: Hsla) -> AnyElement {
-	div().absolute().inset_0().rounded(px(ROW_RADIUS)).bg(fill_color).into_any_element()
+/// The fill of a row in a menu or a pop-up's list, rounded by `radius`, the look's `radius.row`.
+pub(crate) fn row_backdrop(fill_color: Hsla, radius: Pixels) -> AnyElement {
+	div().absolute().inset_0().rounded(radius).bg(fill_color).into_any_element()
 }
 
 /// The picked row of a menu or a pop-up's list, `shown` from 0 to 1: a key's glass with its lit
 /// edge in the white of every picked part, so it is never taken for the plain white under the
-/// pointer.
+/// pointer. It lays no frost, which would hide that white, lit behind the rows, when the pointer is
+/// on the picked row itself.
 pub(crate) fn picked_row_backdrop(shown: f32, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let glass = Glass { fill: tokens.choice.picked, radius: px(ROW_RADIUS), ..tokens.glass.tile };
+	let glass = Glass { frost: None, ..tokens.picked_glass(tokens.radius.row) };
 	div().absolute().inset_0().opacity(shown).child(super::glass::backdrop(glass)).into_any_element()
 }
 

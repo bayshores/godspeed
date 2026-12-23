@@ -10,14 +10,15 @@ use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{Anchor, AnyWindowHandle, Context, ElementId, FocusHandle, HeadlessAppContext, TestSupportExt as _, Window, div, point, px, size};
+use gpui_kit::{Anchor, AnyWindowHandle, Context, ElementId, FocusHandle, HeadlessAppContext, MouseMoveEvent, PlatformInput, TestSupportExt as _, Window, div, point, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
 use gs_json::json;
 
 use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, place, settle, views};
+use super::screens_one_window::{PROB, one_window_snapshot};
+use super::{HEIGHT, WIDTHS, click_and_settle, looks_screens, open, open_in, place, settle, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::dialog::{self, Card, Open};
@@ -605,4 +606,18 @@ fn return_in_an_open_menu_picks_the_lit_row_after_the_rows_change() {
 		settle(&mut cx, window);
 		assert_eq!(picked.get(), expected, "the last of three rows was lit, then the rows became {left:?}");
 	}
+}
+
+#[test]
+fn a_menu_opened_by_a_press_lights_no_row_until_the_pointer_is_on_one() {
+	let place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(clock::now_ms(), 0, false, false), place);
+	looks_screens::model_menu(&mut cx, window, &frame);
+	let lit = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("lit:menu:study-model".into())).map(|fill| fill.bounds().center())).unwrap();
+	let (row, pointer) = cx.update_window(window, |_, window, _| (window.find(ctl("menu", "study-model-0")).bounds(), window.mouse_position())).unwrap();
+	assert!(!row.contains(&pointer), "the pointer is on the row, so this checks nothing");
+	assert_eq!(lit(&mut cx), None, "a row is lit in a menu the pointer is not on");
+	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: row.center(), ..Default::default() }), cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(lit(&mut cx).is_some(), "the row under the pointer is not lit");
 }

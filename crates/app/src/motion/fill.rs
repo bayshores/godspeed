@@ -40,10 +40,7 @@ pub(crate) fn sliding_pick(id: &str, list: Div, picked: Option<usize>, radius: P
 /// `sliding_pick` whose glass is squeezed by the press of the picked key, as the lit tab's is
 /// (`Key::squeezes`, `glass::squeezed_as`), so the glass and the key move their ends in as one.
 pub(crate) fn sliding_pick_pressed(id: &str, list: Div, picked: Option<usize>, radius: Pixels, press: Option<Rc<Cell<Squeeze>>>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let glass = {
-		let tokens = &cx.look().tokens;
-		Glass { fill: tokens.choice.picked, radius, ..tokens.glass.tile }
-	};
+	let glass = cx.look().tokens.picked_glass(radius);
 	let moves = &cx.look().moves;
 	let (mv, key) = (moves.fill, moves.key);
 	slide(id, list, picked, (mv, key), (move |at| div().w(at.size.width).h(at.size.height).child(crate::kit::glass::backdrop(glass)), press), window, cx)
@@ -53,8 +50,8 @@ pub(crate) fn sliding_pick_pressed(id: &str, list: Div, picked: Option<usize>, r
 /// gliding to the next one at hover speed and fading in and out at it as a key's hover does. The
 /// same rule for `list` as in `sliding`.
 pub(crate) fn sliding_hover(id: &str, list: Div, picked: Option<usize>, tone: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
-	let mv = cx.look().moves.hover.enter;
-	slide(id, list, picked, (mv, mv), (move |at| div().w(at.size.width).h(at.size.height).child(pixel::row_backdrop(tone)), None), window, cx)
+	let (mv, radius) = (cx.look().moves.hover.enter, cx.look().tokens.radius.row);
+	slide(id, list, picked, (mv, mv), (move |at| div().w(at.size.width).h(at.size.height).child(pixel::row_backdrop(tone, radius)), None), window, cx)
 }
 
 /// A pop-up's list of `rows` with the menus' gliding highlight under the one the pointer is over,

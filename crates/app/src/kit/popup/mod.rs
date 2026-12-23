@@ -484,15 +484,19 @@ where
 	// A floating pop-up with no `tallest` is drawn unseen until the Kit has measured it in this
 	// opening: until then its side is not picked and its height not held to its room, so it may lie
 	// over its key for that one frame.
-	let opacity = if spec.hang || sized {
-		opacity
-	} else {
+	let unseen = !spec.hang && !sized;
+	let opacity = if unseen {
 		window.request_animation_frame();
 		0.
+	} else {
+		opacity
 	};
 	let control = PopupControl { state: state.clone(), parent };
 	let surface = body(control.clone(), phase, window, cx);
-	let wrapped = div().relative().top(offset_y).opacity(opacity).child(surface);
+	// Unseen, it lies under a cover: a row there under the pointer would light, and stay lit once the
+	// pop-up stands in its place.
+	let cover = unseen.then(|| div().absolute().inset_0().occlude());
+	let wrapped = div().relative().top(offset_y).opacity(opacity).child(surface).children(cover);
 	if !is_open {
 		return popup.content(crate::motion::inert(wrapped)).into_any_element();
 	}

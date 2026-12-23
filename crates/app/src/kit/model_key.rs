@@ -15,7 +15,6 @@ use crate::derive::effort::effort_choices;
 use crate::derive::models::{model_choices, shown_model};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuCursor, MenuEnd, MenuItem, RowHost};
-use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::{self, HostSpec, OnAction, OnKey, Surface};
 use crate::kit::slider::{self, DiscreteSliderSpec};
@@ -181,7 +180,7 @@ struct EffortSection {
 fn effort_section(section: EffortSection, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (well, muted, ink, edge, side) = {
 		let tokens = &cx.look().tokens;
-		(Glass { radius: px(pixel::ROW_RADIUS), ..tokens.glass.well }, tokens.bar.muted, tokens.bar.ink, tokens.bar.edge, tokens.menu.side)
+		(Glass { radius: tokens.radius.row, ..tokens.glass.well }, tokens.bar.muted, tokens.bar.ink, tokens.bar.edge, tokens.menu.side)
 	};
 	let EffortSection { page, active_label, levels, picked, open_gen, on_pick } = section;
 	let count = levels.len();

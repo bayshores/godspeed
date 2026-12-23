@@ -460,7 +460,7 @@ fn chat_row(lesson: MatchedLesson, (index, lit, tag): (usize, bool, &str), (stat
 	let (title, day) = row_words(lesson, tag, cx);
 	let hold = Hold::new(&id, window, cx);
 	let press = hold.amount(window, cx);
-	let wash = (press > 0.).then(|| pixel::row_backdrop(press::white(press, cx)));
+	let wash = (press > 0.).then(|| pixel::row_backdrop(press::white(press, cx), cx.look().tokens.radius.row));
 	let row = row_frame(cx).gap(px(12.)).children(wash).child(title).children(day);
 	let row = div()
 		.id(id)
