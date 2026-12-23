@@ -8,6 +8,7 @@ use gs_json::Json;
 
 use super::file_state::{FileKind, FileStatus};
 use super::file_series::{date_in_name, split_date, stem};
+use super::tex_source::folder_of;
 use crate::contracts::space::{FILE_NOT_FOUND, is_recording_file, is_transcript_file, name_of};
 
 /// Captions, or another file (a PDF, notes) whose name says "transcript". A longer word, as in
@@ -23,10 +24,11 @@ fn lecture_of(name: &str) -> Option<f64> {
 }
 
 /// Which part of a lecture the name says it is: "part 2", "pt 2", "part II" and "part b", or right
-/// after the lecture number "3b" and "3.2". A date in the name is no part.
+/// after the lecture number "3b", "3.2" and "3-2", which may also be the month and the day ("10-01").
+/// A full date in the name is no part.
 fn part_of(name: &str) -> Option<u32> {
 	static WORD: LazyLock<Re> = LazyLock::new(|| Re::new(r"(?<![a-z])(?:part|pt)(?:[\s_\-.]*0*(\d+)|[\s_\-.]+(i{1,3}|iv|[a-z])(?![a-z]))", "i"));
-	static AFTER_NUMBER: LazyLock<Re> = LazyLock::new(|| Re::new(r"lecture[\s_\-.]*\d+(?:\.0*(\d{1,2})(?![\d.])|([a-z])(?![a-z]))", "i"));
+	static AFTER_NUMBER: LazyLock<Re> = LazyLock::new(|| Re::new(r"lecture[\s_\-.]*\d+(?:[.\-_]0*(\d{1,2})(?!\d|\.\d)|([a-z])(?![a-z]))", "i"));
 	let (rest, _) = split_date(&stem(name));
 	let part = WORD.captures(&rest).or_else(|| AFTER_NUMBER.captures(&rest))?;
 	let Some(letters) = part.get(2) else { return part.get(1)?.parse().ok() };
@@ -37,16 +39,43 @@ fn part_of(name: &str) -> Option<u32> {
 	}
 }
 
-/// Both names say which part of the lecture they are, and the parts differ.
-fn are_other_parts(a: &Json, b: &Json) -> bool {
-	matches!((part_of(name_of(a)), part_of(name_of(b))), (Some(a), Some(b)) if a != b)
+/// The number after a word such as "week" in the file's name, or in the nearest linked folder that
+/// has one when the name has none.
+fn number_in_place(file: &Json, number: &Re) -> Option<String> {
+	let folders = folder_of(file).unwrap_or_default().rsplit('/');
+	std::iter::once(name_of(file)).chain(folders).find_map(|place| number.captures(place)?.get(1))
+}
+
+/// Whether two files are of different lectures although their lecture numbers or dates agree: both
+/// say which part, week, module, unit, chapter, section or topic they are of and these differ, or
+/// only one is a prelecture.
+fn are_other_lectures(a: &Json, b: &Json) -> bool {
+	static PRELECTURE: LazyLock<Re> = LazyLock::new(|| Re::new(r"(?<![a-z])pre[\s_\-]*lecture", "i"));
+	// A "CH 101" is the code of a chemistry course.
+	static COURSE_PLACES: LazyLock<[Re; 6]> = LazyLock::new(|| ["week|wk", "module", "unit", r"chapter|ch(?=[\s_\-.]*\d{1,2}(?!\d))", "section", "topic"].map(|word| Re::new(&format!(r"(?<![a-z])(?:{word})[\s_\-.]*0*(\d+)"), "i")));
+	let other_part = matches!((part_of(name_of(a)), part_of(name_of(b))), (Some(a), Some(b)) if a != b);
+	let other_place = COURSE_PLACES.iter().any(|number| matches!((number_in_place(a, number), number_in_place(b, number)), (Some(a), Some(b)) if a != b));
+	let is_prelecture = |file: &Json| PRELECTURE.test(name_of(file)) || PRELECTURE.test(folder_of(file).unwrap_or_default());
+	other_part || other_place || is_prelecture(a) != is_prelecture(b)
+}
+
+/// Whether `captions` cover another recording than this one: they are of another lecture, or stand
+/// in another folder beside the recording of their own lecture. That one has only its lecture number
+/// in common with this one, unless both names say the same date.
+fn cover_another(captions: &Json, recording: &Json, files: &[Json]) -> bool {
+	let folder = folder_of(captions);
+	let is_theirs = |f: &Json| is_recording_file(name_of(f)) && folder_of(f) == folder && lecture_of(name_of(f)) == lecture_of(name_of(captions)) && !are_other_lectures(f, captions);
+	let date = date_in_name(name_of(recording));
+	let same_day = date.is_some() && date == date_in_name(name_of(captions));
+	are_other_lectures(recording, captions) || (!same_day && folder != folder_of(recording) && files.iter().any(is_theirs))
 }
 
 /// The study transcript that covers a study recording: a .srt/.vtt file or a file whose name
 /// says "transcript", with the same date in its name (and not another lecture number), or, when
-/// either name has no date, the same lecture number. One of another part of the lecture never
-/// does. The one named like the recording wins, then captions over other transcripts; then name
-/// order. None when none.
+/// either name has no date, the same lecture number. One that covers another recording never does
+/// (`cover_another`). The one named like the recording wins, then
+/// captions over other transcripts, then one in the recording's own folder; then name order. None
+/// when none.
 pub fn transcript_for<'a>(recording: &Json, files: &'a [Json]) -> Option<&'a Json> {
 	if FileKind::of(recording) != Some(FileKind::Study) || !is_recording_file(name_of(recording)) {
 		return None;
@@ -66,27 +95,27 @@ pub fn transcript_for<'a>(recording: &Json, files: &'a [Json]) -> Option<&'a Jso
 				(Some(date), Some(other)) => date == other && (lecture.is_none() || other_lecture.is_none() || lecture == other_lecture),
 				_ => lecture.is_some() && lecture == other_lecture,
 			};
-			same_lecture && !are_other_parts(recording, f)
+			same_lecture && !cover_another(f, recording, files)
 		})
 		.collect();
 	let own_name = stem(name_of(recording)).to_lowercase();
-	let rank = |f: &Json| (stem(name_of(f)).to_lowercase() != own_name, !is_transcript_file(name_of(f)));
+	let rank = |f: &Json| (stem(name_of(f)).to_lowercase() != own_name, !is_transcript_file(name_of(f)), folder_of(f) != folder_of(recording));
 	matches.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| locale::compare(name_of(a), name_of(b))));
 	matches.first().copied()
 }
 
 /// Recordings to process again after the file list changed: one whose transcript left (or
-/// became space info), is of another part of the lecture or does not read as one, is transcribed
-/// after all, one that a better transcript now covers takes that, and a settled one a newly added
-/// transcript covers drops its own facts. Files still waiting or being read see the change when
-/// their turn comes, and a recording that is gone waits for the folder scan.
+/// became space info), is of another lecture or does not read as one, is transcribed after all, one
+/// that a better transcript now covers takes that, and a settled one a newly added transcript
+/// covers drops its own facts. Files still waiting or being read see the change when their turn
+/// comes, and a recording that is gone waits for the folder scan.
 pub fn recordings_to_recheck(files: &[Json]) -> Vec<String> {
 	files
 		.iter()
 		.filter(|f| {
 			if f["transcriptId"].truthy() {
 				let taken = files.iter().find(|t| t["id"] == f["transcriptId"] && FileKind::of(t) == Some(FileKind::Study));
-				return taken.is_none_or(|t| are_other_parts(f, t) || !reads_as_transcript(name_of(t))) || transcript_for(f, files).is_some_and(|t| t["id"] != f["transcriptId"]);
+				return taken.is_none_or(|t| cover_another(t, f, files) || !reads_as_transcript(name_of(t))) || transcript_for(f, files).is_some_and(|t| t["id"] != f["transcriptId"]);
 			}
 			!FileStatus::of(f).is_some_and(FileStatus::is_waiting) && f["error"].as_str() != Some(FILE_NOT_FOUND) && transcript_for(f, files).is_some()
 		})
@@ -102,6 +131,16 @@ mod tests {
 
 	fn file(id: &str, name: &str, kind: &str) -> Json {
 		json!({ "id": id, "name": name, "kind": kind })
+	}
+
+	fn linked(path: &str) -> Json {
+		json!({ "id": path, "name": path.rsplit('/').next().unwrap(), "path": path, "origin": "linked", "kind": "study" })
+	}
+
+	/// The path of the captions the first of these linked files takes.
+	fn taken_by_first(paths: &[&str]) -> Option<String> {
+		let files: Vec<Json> = paths.iter().map(|path| linked(path)).collect();
+		transcript_for(&files[0], &files).map(|f| f["path"].str_or_empty().to_owned())
 	}
 
 	#[test]
@@ -159,8 +198,55 @@ mod tests {
 	}
 
 	#[test]
+	fn captions_of_another_week_module_or_unit_do_not_cover_a_recording() {
+		for (recording, captions, covers) in [
+			("Week 2 Lecture 1.mp4", "Week 1 Lecture 1.srt", false),
+			("Week 2 Lecture 1.mp4", "wk02_lecture_1.srt", true),
+			("Week 2 Lecture 1.mp4", "Lecture 1.srt", true),
+			("Module 2 Week 1 Lecture 1.mp4", "Module 1 Week 1 Lecture 1.srt", false),
+			("Unit 2 Lecture 1.mp4", "Week 1 Lecture 1.srt", true),
+			("Chapter 2/Lecture 1.mp4", "Chapter 1/Lecture 1.srt", false),
+			("Chapter 2/Lecture 3.mp4", "Chapter 2/CH 101 Lecture 3.srt", true),
+			("CH 301 Chapter 1 Lecture 3.mp4", "CH 301 Chapter 2 Lecture 3.srt", false),
+			("Ch. 2 Lecture 3.mp4", "Chapter 1 Lecture 3.srt", false),
+			("Section 2/Lecture 1.mp4", "Section 1/Lecture 1.srt", false),
+			("Topic 2/Lecture 1.mp4", "Topic 1/Lecture 1.srt", false),
+			("Pre-lecture videos/Lecture 3.mp4", "Lectures/Lecture 3.srt", false),
+			("Week 2/Lecture 1.mp4", "Week 1/Lecture 1.vtt", false),
+			("Week 2/Videos/Lecture 1.mp4", "Week 2 Lecture 1.vtt", true),
+			("Videos/Lecture 1.mp4", "Captions/Lecture 1.srt", true),
+			("Prelecture 3.mp4", "Lecture 3.srt", false),
+			("Lecture 3.mp4", "Pre-lecture 3.srt", false),
+			("Prelecture 3.mp4", "Pre-lecture 3.srt", true),
+			("Lecture 10-01.mp4", "Lecture 10-06.srt", false),
+			("Lecture 10-01.mp4", "Lecture 10-06.en.srt", false),
+			("Lecture 10-01.mp4", "Lecture_10_01.en.srt", true),
+		] {
+			assert_eq!(taken_by_first(&[recording, captions]).is_some(), covers, "{recording} and {captions}");
+		}
+		let copied = |id: &str, name: &str| json!({ "id": id, "name": name, "path": format!("{id}/{name}"), "origin": "copied", "kind": "study" });
+		let files = [copied("week 2", "Lecture 1.mp4"), copied("week 1", "Lecture 1.srt")];
+		assert!(transcript_for(&files[0], &files).is_some(), "the folder of a copy is the app's own");
+	}
+
+	#[test]
+	fn a_recording_takes_the_captions_in_its_own_folder_first() {
+		assert_eq!(taken_by_first(&["Week 2/Lecture 1.mp4", "Week 1/Lecture 1.vtt", "Week 2/Lecture 1.vtt"]).as_deref(), Some("Week 2/Lecture 1.vtt"));
+		assert_eq!(taken_by_first(&["Limits/Lecture 1.mp4", "Intro/Lecture 1.vtt", "Limits/Lecture 1.vtt"]).as_deref(), Some("Limits/Lecture 1.vtt"));
+	}
+
+	#[test]
+	fn captions_beside_their_own_recording_cover_no_other_folders_lecture() {
+		for theirs in ["Intro/Lecture 1.vtt", "Intro/Lecture 1.en.vtt", "Intro/Lecture 1 transcript.pdf"] {
+			assert_eq!(taken_by_first(&["Limits/Lecture 1.mp4", theirs, "Intro/Lecture 1.mp4"]), None, "{theirs}");
+		}
+		let one_day = ["Zoom/Lecture 1 2026-10-01.mp4", "Podcast/Lecture 1 2026-10-01.vtt", "Podcast/Lecture 1 2026-10-01.mp4"];
+		assert!(taken_by_first(&one_day).is_some(), "two recordings of one day's lecture");
+	}
+
+	#[test]
 	fn a_part_is_read_apart_from_dates_and_other_words() {
-		for (name, part) in [("Lecture_03_pt.02.mp4", Some(2)), ("Part B of lecture 3.mov", Some(2)), ("lecture3c.srt", Some(3)), ("Lecture 3 Part IV.mp4", Some(4)), ("Lecture 3 pt_v.mp4", Some(5)), ("Lecture 3.10.srt", Some(10))] {
+		for (name, part) in [("Lecture_03_pt.02.mp4", Some(2)), ("Part B of lecture 3.mov", Some(2)), ("lecture3c.srt", Some(3)), ("Lecture 3 Part IV.mp4", Some(4)), ("Lecture 3 pt_v.mp4", Some(5)), ("Lecture 3.10.srt", Some(10)), ("Lecture 10-01.mp4", Some(1))] {
 			assert_eq!(part_of(name), part, "{name}");
 		}
 		for name in ["Lecture 3.mp4", "Lecture01_2026-09-25-copy.srt", "Lecture 3 2026-10-01.mp4", "Lecture 3 recording.mp4", "Lecture 3 apart 2.mp4", "Lecture 3 party.mp4", "Lecture 3.10.2026.mp4", "Lecture 3rd.mp4"] {
@@ -169,11 +255,13 @@ mod tests {
 	}
 
 	#[test]
-	fn a_recording_that_took_another_parts_captions_is_rechecked() {
+	fn a_recording_that_took_another_lectures_captions_is_rechecked() {
 		let taken = |name: &str, transcript: &str| json!({ "id": "r", "name": name, "kind": "study", "status": "ready", "transcriptId": transcript });
 		let one = file("t1", "Lecture 3 part 1.srt", "study");
 		assert_eq!(recordings_to_recheck(&[taken("Lecture 3 part 2.mp4", "t1"), one.clone()]), ["r"]);
 		assert!(recordings_to_recheck(&[taken("Lecture 3 part 1.mp4", "t1"), one]).is_empty());
+		assert_eq!(recordings_to_recheck(&[taken("Week 2 Lecture 1.mp4", "t1"), file("t1", "Week 1 Lecture 1.srt", "study")]), ["r"]);
+		assert!(recordings_to_recheck(&[taken("Week 2 Lecture 1.mp4", "t1"), file("t1", "Week 2 Lecture 1.srt", "study")]).is_empty());
 		// Its own captions came after one that names no part.
 		let (whole, own) = (file("t0", "Lecture 3.srt", "study"), file("t2", "Lecture 3 part 2.srt", "study"));
 		assert_eq!(recordings_to_recheck(&[taken("Lecture 3 part 2.mp4", "t0"), whole.clone(), own.clone()]), ["r"]);

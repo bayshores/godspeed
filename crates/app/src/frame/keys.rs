@@ -467,7 +467,7 @@ impl Frame {
 				}
 			}),
 			Place::Settings => {
-				if !self.settings.update(cx, crate::pages::settings::SettingsPage::escape) {
+				if !self.settings.update(cx, |settings, cx| settings.escape(window, cx)) {
 					self.leave_settings(cx);
 				}
 			}

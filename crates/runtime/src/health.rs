@@ -216,6 +216,22 @@ impl Runtime {
 	}
 
 	async fn check_once(&self) -> AgentHealth {
+		let mut health = self.ask_agent().await;
+		if let Some(row) = health.rows.iter_mut().find(|row| row.check == Check::LoggedIn) {
+			match row.outcome {
+				Outcome::Passed if self.trouble.is_refused() => (row.outcome, row.fact) = (Outcome::Failed(Problem::SignedOut), None),
+				// The agent says so itself now, so the next account it names is a new sign-in.
+				Outcome::Failed(Problem::SignedOut) => {
+					self.trouble.forget_refusal();
+				}
+				_ => {}
+			}
+		}
+		health
+	}
+
+	/// What the agent's own programs say.
+	async fn ask_agent(&self) -> AgentHealth {
 		let agent = self.agent();
 		let own_command = self.own_command().is_some();
 		let Some(env) = self.env() else {

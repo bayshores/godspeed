@@ -294,4 +294,26 @@ mod stand_ins {
 		let own = none.antigravity_runtime(Some("false")).health().await;
 		assert_eq!((own.own_command, own.rows.len(), own.failing()), (true, 0, None));
 	}
+
+	#[tokio::test]
+	async fn a_refused_sign_in_counts_over_the_account_the_agent_still_names() {
+		let plus = r#"{"account":{"type":"chatgpt","email":"learner@example.com","planType":"plus"},"requiresOpenaiAuth":true}"#;
+		let codex = Programs::new("codex-refused").codex("0.169.0", plus);
+		let refused = codex.codex_runtime(None);
+		refused.trouble.refuse();
+		assert_eq!(rows(&refused.health().await), [("installed", PASSED, Some("0.169.0")), ("upToDate", PASSED, None), ("loggedIn", failed(Problem::SignedOut), None)]);
+		assert_eq!(codex.codex_runtime(None).health().await.failing(), None, "a new runtime starts with no refusal");
+	}
+
+	#[tokio::test]
+	async fn a_sign_in_from_the_learners_own_terminal_ends_a_refusal() {
+		let refused = Programs::new("agy-refused").antigravity("1.6.1", 0, 0);
+		let runtime = refused.antigravity_runtime(None);
+		runtime.trouble.refuse();
+		assert_eq!(runtime.health().await.failing(), Some((Check::LoggedIn, Problem::SignedOut)));
+		let signed_out = refused.antigravity("1.6.1", 1, 0);
+		assert_eq!(runtime.health().await.failing(), Some((Check::LoggedIn, Problem::SignedOut)));
+		let _signed_in = signed_out.antigravity("1.6.1", 0, 0);
+		assert_eq!(runtime.health().await.failing(), None);
+	}
 }

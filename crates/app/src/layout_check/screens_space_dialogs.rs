@@ -21,7 +21,7 @@ use gs_services::spaces::update_space;
 use super::progress_views::{FULL, progress_full};
 use super::reach::{click_in_sight, open_the_corner_card};
 use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, show_sidebar, tab_order};
+use super::{HEIGHT, WIDTHS, bring_to_front, check_frame_rules, click_and_settle, frames_asked_at_rest, go_to_another_app, open_in, settle, show_sidebar, tab_order};
 use crate::derive::activity::AgentActionRecord;
 use crate::derive::space_dialog::{SignatureKind, SpaceCheckCard, SpaceCheckOffer, SpaceFields, SpaceSignatureDraft};
 use crate::frame::Frame;
@@ -146,6 +146,37 @@ fn check_edit_space_dialog() {
 	headless::save_picture(&mut cx, window, "space-discard-foot-1500");
 	click_and_settle(&mut cx, window, ctl("space-dialog", "discard-go"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:space-dialog")).is_none()).unwrap(), "Discard did not close Edit space");
+}
+
+/// A rule typed halfway is not added when the learner goes to another app to look something up,
+/// and is added once they go on to another field.
+#[test]
+fn a_half_typed_rule_waits_while_the_learner_is_in_another_app() {
+	let place = Place::Space { id: FULL.into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| progress_full(clock::now_ms()), place);
+	bring_to_front(&mut cx, window);
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.open_edit_space(FULL.into(), window, cx))).unwrap();
+	let dialog = cx.update(|cx| frame.read(cx).space_dialog().cloned()).expect("Edit space dialog did not open");
+	let (rule_input, name_input) = cx.update(|cx| (dialog.read(cx).rule_input.clone(), dialog.read(cx).name_input.clone()));
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| {
+		rule_input.update(cx, |input, cx| {
+			input.focus(window, cx);
+			input.set_value(TYPED_RULE, window, cx);
+		});
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	let shown = |cx: &mut HeadlessAppContext| cx.update(|cx| (dialog.read(cx).rules.clone(), rule_input.read(cx).value().to_string()));
+
+	go_to_another_app(&mut cx, window);
+	assert_eq!(shown(&mut cx), (vec![], TYPED_RULE.to_owned()), "going to another app added half a rule");
+	bring_to_front(&mut cx, window);
+	assert_eq!(shown(&mut cx), (vec![], TYPED_RULE.to_owned()), "coming back added half a rule");
+
+	cx.update_window(window, |_, window, cx| name_input.update(cx, |input, cx| input.focus(window, cx))).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(shown(&mut cx), (vec![TYPED_RULE.to_owned()], String::new()), "going on to another field did not add the rule");
 }
 
 fn check_menu_lists_closed_spaces() {

@@ -6,6 +6,7 @@ pub(crate) mod calc_engine;
 mod calc_latex;
 pub(crate) mod calc_parse;
 mod calc_piece;
+mod calc_reach;
 mod calc_tokens;
 mod math_band;
 mod plain_words;

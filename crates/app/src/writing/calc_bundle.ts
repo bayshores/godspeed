@@ -40,6 +40,9 @@ const MAX_INTEGER_DIGITS = 30;
 /** Operators left over when the engine couldn't work something out. */
 const UNFINISHED = /"(D|Integrate|Limit|Sum|Product|Error|Derivative)"/;
 
+/** The most products a power of a sum is multiplied out into. More would take longer than a sum may. */
+const MAX_PRODUCTS = 128;
+
 /** Letters the engine takes for its own constants, each with a symbol for one the learner gave a value. No sum it gets holds these symbols. */
 const OWN_SYMBOLS: Record<string, string> = { e: "epsilon", i: "iota" };
 
@@ -117,9 +120,27 @@ function substitute(expr: Expr, values: Record<string, Expr>): Expr {
 	return Object.keys(values).length ? expr.subs(values) : expr;
 }
 
+/** Whether `part` is a power of a sum, such as (x^2+1)^2, that is quickly multiplied out. */
+function isSmallPower(part: Expr): boolean {
+	const [sum, power] = isFunction(part) && part.operator === "Power" ? part.ops : [];
+	return sum !== undefined && isFunction(sum) && sum.operator === "Add" && power?.isInteger === true && power.re > 1 && sum.ops.length ** power.re <= MAX_PRODUCTS;
+}
+
+/** `expr` with its powers of a sum multiplied out. Null when it holds none, or when working it out again would take longer than a sum may: with a large power, or an integral of more than a polynomial. */
+function multipliedOut(ce: ComputeEngine, expr: Expr): Expr | null {
+	const powers = expr.getSubexpressions("Power").filter((part) => isFunction(part) && part.ops[0]?.operator === "Add");
+	const isPolynomial = (body: Expr | undefined) => body?.polynomialCoefficients([...body.unknowns]) !== undefined;
+	if (powers.length === 0 || !powers.every(isSmallPower) || !expr.getSubexpressions("Block").every((block) => isFunction(block) && isPolynomial(block.ops[0]))) return null;
+	return expr.map((part) => (isSmallPower(part) ? ce.box(["Expand", part]).evaluate() : part));
+}
+
+const isFinished = (result: Expr): boolean => result.isValid && !UNFINISHED.test(JSON.stringify(result.json));
+
 function value(ce: ComputeEngine, expr: Expr, typed: string): CalcAnswer | null {
-	const result = expr.evaluate();
-	if (!result.isValid || UNFINISHED.test(JSON.stringify(result.json))) return null;
+	let result = expr.evaluate();
+	// The engine leaves the integral of (x^2+1)^2 unfinished, and works it out once multiplied out.
+	if (!isFinished(result) && expr.has("Integrate")) result = multipliedOut(ce, expr)?.evaluate() ?? result;
+	if (!isFinished(result)) return null;
 	if (result.unknowns.length === 0) {
 		const answer = numberAnswer(result);
 		// "12 =": nothing to work out.

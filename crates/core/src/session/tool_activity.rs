@@ -270,7 +270,7 @@ pub struct ToolRowEnd {
 pub fn tool_row_end(name: &str, is_own: bool, output: &Json, is_error: bool, job_end: Option<&Json>) -> ToolRowEnd {
 	// A call that failed started no job, and the agent's own tool of the same name is no godspeed job.
 	if is_own || is_error || JobKind::of(name).is_none() {
-		let (output_preview, output_trimmed) = format_tool_output(output);
+		let (output_preview, output_trimmed) = format_tool_output(output, is_own && normalize_own_tool(name) == "Bash");
 		return ToolRowEnd { output_preview, output_trimmed, is_error };
 	}
 	let Some(message) = job_end else { return ToolRowEnd { output_preview: None, output_trimmed: false, is_error: false } };
@@ -533,9 +533,20 @@ mod tests {
 	#[test]
 	fn caps_large_outputs_without_splitting_utf8() {
 		let big = (0..50).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
-		let (preview, trimmed) = format_tool_output(&Json::Str(big));
+		let (preview, trimmed) = format_tool_output(&Json::Str(big), false);
 		assert!(trimmed);
 		assert_eq!(preview.unwrap().lines().count(), PREVIEW_MAX_LINES);
+	}
+
+	#[test]
+	fn a_commands_output_loses_its_color_codes_and_other_tools_keep_their_text() {
+		let shown = |name: &str, is_own: bool, output: &str| tool_row_end(name, is_own, &Json::from(output), false, None).output_preview.unwrap();
+		let printed = "\u{1b}[31mFAILED\u{1b}[0m test_a\n10%\r20%\r30%";
+		for command in ["Bash", "commandExecution", "run_command"] {
+			assert_eq!(shown(command, true, printed), "FAILED test_a\n30%", "{command}");
+		}
+		assert_eq!(shown("Read", true, printed), printed, "a file keeps its text");
+		assert_eq!(shown("read", false, printed), printed, "godspeed's own tools print to no terminal");
 	}
 
 	const DISPATCHED: &str = "Dispatched (job job_1). This call is fire-and-forget: continue your turn.";

@@ -126,7 +126,7 @@ mod window_drag;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, Size, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, ElementId, EmptyView, Entity, HeadlessAppContext, Pixels, Size, px, size};
 use gs_base::clock;
 
 use self::pixels::{differing_from, max_channel_diff, sample_pixel};
@@ -248,6 +248,22 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 		})
 		.unwrap();
 	}
+}
+
+/// Brings `window` to the front, as a click on it does, and lets it settle.
+fn bring_to_front(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+	settle(cx, window);
+}
+
+/// Puts another window in front of `window`, as when the learner goes to another app.
+fn go_to_another_app(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	let (other, _) = headless::open(cx, size(px(200.), px(100.)), |_, cx| cx.new(|_| EmptyView));
+	bring_to_front(cx, other);
+	settle(cx, window);
+	assert!(!cx.update_window(window, |_, window, _| window.is_window_active()).unwrap(), "the window is still in front");
 }
 
 /// Opens the space's sidebar by its key in the bar, where the window did not open it.

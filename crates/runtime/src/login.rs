@@ -5,14 +5,15 @@
 use std::ffi::OsString;
 use std::sync::Arc;
 
+use gs_base::tasks;
 use gs_core::spaces::agent_folder::FolderAgent;
 use tokio::sync::oneshot;
 
 use crate::claude::login as claude_login;
-use crate::cli_login::CliLogin;
+use crate::cli_login::{CliLogin, Ended};
 use crate::codex::agent::{CodexLogin, Connection as CodexConnection};
 use crate::process::antigravity_vars;
-use crate::session::Runtime;
+use crate::session::{Runtime, Trouble};
 
 /// A sign-in under way.
 pub struct Login {
@@ -55,6 +56,9 @@ impl LoginControl {
 	}
 }
 
+/// Names Antigravity's sign-in program in the log.
+const AGY_LOGIN: &str = "agy login";
+
 /// What a sign-in answers while the learner starts the agent with their own command, which
 /// godspeed asks nothing of.
 const OWN_COMMAND: &str = "godspeed starts this agent with your own command, so it doesn't sign it in.";
@@ -82,9 +86,26 @@ impl Runtime {
 				let mut launch = env.launch(agy).await?;
 				launch.args.extend(["login", "--no-browser"].map(OsString::from));
 				let vars = antigravity_vars(&env.vars().await);
-				let (login, url, ended) = CliLogin::start("agy login", &launch, &vars).await?;
+				let (login, url, ended) = CliLogin::start(AGY_LOGIN, &launch, &vars).await?;
+				let ended = forgets_refusal(ended, self.trouble.clone());
 				Ok(Login { url, takes_code: true, ended, control: LoginControl(Arc::new(Control::Cli(login))) })
 			}
 		}
 	}
+}
+
+/// `ended`, passed on once a refusal from before a good sign-in is forgotten: whoever waits for it
+/// checks the agent right then.
+fn forgets_refusal(ended: Ended, trouble: Trouble) -> Ended {
+	let (tx, passed_on) = oneshot::channel();
+	tasks::detach(AGY_LOGIN, async move {
+		// A sign-in dropped without an answer passes nothing on.
+		let Ok(result) = ended.await else { return };
+		if result.is_ok() {
+			trouble.forget_refusal();
+		}
+		// Whoever asked may have stopped waiting.
+		let _ = tx.send(result);
+	});
+	passed_on
 }

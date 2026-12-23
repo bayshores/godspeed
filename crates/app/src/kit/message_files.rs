@@ -1,6 +1,5 @@
-//! The learner's files under their message, in a lesson and on Ask: pictures as thumbnails, a
-//! click showing one full size over the
-//! window, and PDFs as chips, a click opening the file in the computer's PDF app.
+//! The learner's files under their message in a chat: pictures as thumbnails, a click showing one
+//! full size over the window, and PDFs as chips, a click opening the file in the computer's PDF app.
 
 use std::sync::Arc;
 
@@ -13,14 +12,14 @@ use super::ctl;
 use super::dialog::{self, Open};
 use super::glass::scaled;
 use super::keys::{Key, KeyKind};
-use super::lesson::figure_image;
+use super::lesson::{figure_image, foot::PAGE};
 use super::pixel;
 use super::press::{self, Hold};
 use super::title_strip;
 use super::words::{Role, Words};
 use crate::derive::learner_files::LearnerFile;
 use crate::look::ActiveLook as _;
-use crate::records::files_ops::reveal_or_open_path;
+use crate::pages::lesson::LessonPage;
 
 /// A thumbnail's tallest picture, inside its 4 px well.
 const THUMB_H: f32 = 212.;
@@ -32,17 +31,17 @@ struct FullPicture {
 	open: Open,
 }
 
-/// The row of `files` under the message `at` on `page`, or None without files.
-pub(crate) fn message_files(page: &'static str, at: usize, files: &[LearnerFile], window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// The row of `files` under the message `at` of the chat `page`, or None without files.
+pub(crate) fn message_files(page: &Entity<LessonPage>, at: usize, files: &[LearnerFile], window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if files.is_empty() {
 		return None;
 	}
-	let full = window.use_keyed_state(ElementId::Name(format!("{page}:files-{at}:full").into()), cx, |_, _| None::<FullPicture>);
+	let full = window.use_keyed_state(ElementId::Name(format!("{PAGE}:files-{at}:full").into()), cx, |_, _| None::<FullPicture>);
 	let items: Vec<AnyElement> = files
 		.iter()
 		.enumerate()
 		.map(|(n, file)| match file {
-			LearnerFile::Picture(bytes) => thumbnail(page, (at, n), bytes, &full, cx),
+			LearnerFile::Picture(bytes) => thumbnail((at, n), bytes, &full, cx),
 			LearnerFile::Pdf { name, path } => pdf_chip(page, (at, n), name, path, cx),
 		})
 		.collect();
@@ -50,7 +49,7 @@ pub(crate) fn message_files(page: &'static str, at: usize, files: &[LearnerFile]
 	Some(h_flex().w_full().flex_wrap().items_start().gap(px(8.)).children(items).children(overlay).into_any_element())
 }
 
-fn thumbnail(page: &str, (at, n): (usize, usize), bytes: &Arc<[u8]>, full: &Entity<Option<FullPicture>>, cx: &mut App) -> AnyElement {
+fn thumbnail((at, n): (usize, usize), bytes: &Arc<[u8]>, full: &Entity<Option<FullPicture>>, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (well, ink) = (tokens.surface.well, tokens.text.two);
 	let image = match figure_image::inked_image_state(bytes, true, cx) {
@@ -59,14 +58,14 @@ fn thumbnail(page: &str, (at, n): (usize, usize), bytes: &Arc<[u8]>, full: &Enti
 			return div().relative().w(px(THUMB_H)).h(px(THUMB_H)).p(px(4.)).child(pixel::notched_backdrop(well, None)).into_any_element();
 		}
 		figure_image::PictureState::Failed => {
-			return Words::new("This picture can't be shown.", Role::Small, ink).named(page, &format!("msg-picture-{at}-{n}")).into_any_element();
+			return Words::new("This picture can't be shown.", Role::Small, ink).named(PAGE, &format!("msg-picture-{at}-{n}")).into_any_element();
 		}
 	};
 	let natural = image.size(0);
 	let (w, h) = (natural.width.0 as f32, natural.height.0 as f32);
 	let scale = if h > THUMB_H { THUMB_H / h } else { 1. };
 	let (full, shown) = (full.clone(), image.clone());
-	Key::new(ctl(page, &format!("msg-picture-{at}-{n}")), KeyKind::Row)
+	Key::new(ctl(PAGE, &format!("msg-picture-{at}-{n}")), KeyKind::Row)
 		.relative()
 		.p(px(4.))
 		.child(pixel::notched_backdrop(well, None))
@@ -83,11 +82,11 @@ fn thumbnail(page: &str, (at, n): (usize, usize), bytes: &Arc<[u8]>, full: &Enti
 		.into_any_element()
 }
 
-fn pdf_chip(page: &str, (at, n): (usize, usize), name: &SharedString, path: &SharedString, cx: &App) -> AnyElement {
+fn pdf_chip(page: &Entity<LessonPage>, (at, n): (usize, usize), name: &SharedString, path: &SharedString, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let thing = format!("msg-pdf-{at}-{n}");
-	let path = path.clone();
-	Key::new(ctl(page, &thing), KeyKind::Row)
+	let (page, path) = (page.clone(), path.clone());
+	Key::new(ctl(PAGE, &thing), KeyKind::Row)
 		.relative()
 		.min_h(cx.look().tokens.size.key)
 		.max_w(px(CHIP_MAX_W))
@@ -97,12 +96,8 @@ fn pdf_chip(page: &str, (at, n): (usize, usize), name: &SharedString, path: &Sha
 		.disabled(path.is_empty())
 		.tip(name.clone())
 		.child(pixel::notched_backdrop(tokens.surface.well, None))
-		.child(Words::new(name.clone(), Role::Ui, tokens.text.one).named(page, &thing).cut())
-		.on_click(move |_, _, _| {
-			if let Err(why) = reveal_or_open_path(&path, false) {
-				eprintln!("[message files] could not open {path}: {why}");
-			}
-		})
+		.child(Words::new(name.clone(), Role::Ui, tokens.text.one).named(PAGE, &thing).cut())
+		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.open_sent_pdf(&path, cx)))
 		.into_any_element()
 }
 

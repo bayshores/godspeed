@@ -1,6 +1,7 @@
 //! Bounded input and output preview formatting for inline collapsible tool rows.
 //! Runs once on the background read thread or in `ui_stream`, never inside UI `render()`.
 
+use gs_base::terminal_text::plain;
 use gs_base::text;
 use gs_json::{Json, stringify_pretty};
 
@@ -82,7 +83,9 @@ pub(super) fn compact_json_preview(value: &Json) -> Option<String> {
 }
 
 /// Formats a tool result's output once on a background thread, returning `(preview, trimmed)`.
-pub(super) fn format_tool_output(value: &Json) -> (Option<String>, bool) {
+/// What a program printed (`from_terminal`) loses its color codes and redrawn lines, which the row
+/// would show as letters. The text of a file or a page stays as it is.
+pub(super) fn format_tool_output(value: &Json, from_terminal: bool) -> (Option<String>, bool) {
 	if value.is_null() {
 		return (None, false);
 	}
@@ -111,7 +114,8 @@ pub(super) fn format_tool_output(value: &Json) -> (Option<String>, bool) {
 	} else {
 		stringify_pretty(value, "  ")
 	};
-	let cleaned = raw.trim();
+	let shown = if from_terminal { plain(&raw) } else { raw };
+	let cleaned = shown.trim();
 	if cleaned.is_empty() || cleaned == "{}" || cleaned == "[]" {
 		return (None, false);
 	}

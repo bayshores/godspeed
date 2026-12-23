@@ -17,6 +17,7 @@ use crate::look::ActiveLook as _;
 use crate::pages::settings::SettingsSection;
 use crate::pages::settings_teaching::InstructionsAsk;
 use crate::pages::{Place, SpacePage};
+use crate::records::Read;
 use crate::records::settings_agent::{AgentHealthView, AgentLoginState};
 use crate::records::settings_page::{AppearanceSettingsRecord, GeneralSettingsRecord, SettingsSnapshot};
 use crate::updater::{UpdateSnapshot, UpdateStatus};
@@ -338,6 +339,29 @@ fn open_settings_tab(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 		});
 	});
 	settle(cx, window);
+}
+
+/// The line saying a folder could not be found goes once the folder opens.
+#[test]
+fn a_folder_that_opens_clears_the_error_of_the_last_try() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Settings);
+	prepare_settings(&mut cx, window, &frame);
+	let mut found = sample_settings();
+	found.vault.as_mut().and_then(|vault| vault.folder.as_mut()).expect("the sample has a notes folder").path = env!("CARGO_MANIFEST_DIR").into();
+	cx.update(|cx| {
+		let page = frame.read(cx).settings().clone();
+		page.update(cx, |p, cx| {
+			p.open_vault_folder(cx);
+			assert!(p.vault_error.is_some(), "a missing notes folder says nothing");
+			p.record = Read::Ready(found);
+			p.open_vault_folder(cx);
+			assert_eq!(p.vault_error, None, "the notes folder opened and still says it could not be found");
+			p.reveal_folder("/Users/learner/Gone".into(), cx);
+			assert!(p.error.is_some(), "a missing folder says nothing");
+			p.reveal_folder(env!("CARGO_MANIFEST_DIR").into(), cx);
+			assert_eq!(p.error, None, "the folder opened and still says it could not be found");
+		});
+	});
 }
 
 /// Esc in Settings closes the font menu or inline vault field first, then leaves Settings back to

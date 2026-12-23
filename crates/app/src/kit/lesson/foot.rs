@@ -29,7 +29,7 @@ use crate::derive::lesson::LAST_TOPIC;
 use crate::pages::lesson_state::LessonDialogKind;
 use crate::derive::lesson_box::{BoxAction, BrightKey};
 
-const PAGE: &str = "lesson";
+pub(crate) const PAGE: &str = "lesson";
 /// Said at the foot of a chat in no space, beside the key that moves it.
 const READ_ONLY_LINE: &str = "This chat is read-only.";
 /// The key that moves a chat in no space into one, in its foot and its More menu.

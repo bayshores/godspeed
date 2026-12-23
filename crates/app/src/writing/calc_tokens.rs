@@ -130,11 +130,24 @@ fn scan_number(s: &str) -> Option<&str> {
 		let after = &s[i + 1..];
 		let exponent = after.strip_prefix(|c: char| c == '+' || is_minus(c)).unwrap_or(after);
 		let digits = exponent.bytes().take_while(u8::is_ascii_digit).count();
-		if digits > 0 && !exponent.as_bytes().get(digits).is_some_and(u8::is_ascii_alphabetic) {
+		// `2e+3x` is 2e plus 3x, while the point and the two digits of `1.6e-19x` tell a power of ten.
+		// Nobody writes 1e for e.
+		let is_a_sum = exponent.len() < after.len() && digits < 2 && &s[..i] != "1" && !s[..i].contains('.') && exponent[digits..].starts_with(char::is_alphabetic);
+		if digits > 0 && !is_a_sum {
 			i = s.len() - exponent.len() + digits;
 		}
 	}
 	Some(&s[..i])
+}
+
+/// Whether the number at `i` ends in a signed power of ten that may be the letter e in a sum, since a
+/// letter touches it: `2e-10x` may also be 2e minus 10x. A decimal point and an exponent of two digits
+/// together tell a power of ten.
+pub(super) fn is_unclear_power(tokens: &[Token], i: usize) -> bool {
+	let (Some(Token::Num(number)), Some(Token::Word(_) | Token::Op('π'))) = (tokens.get(i), tokens.get(i + 1)) else { return false };
+	let Some((front, power)) = number.split_once(['e', 'E']) else { return false };
+	let digits = power.trim_start_matches(|c: char| c == '+' || is_minus(c));
+	digits.len() < power.len() && !(front.contains('.') && digits.len() > 1)
 }
 
 /// The token `text` starts with, and what stands after it.

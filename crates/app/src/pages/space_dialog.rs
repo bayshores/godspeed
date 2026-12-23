@@ -17,6 +17,7 @@ use crate::derive::space_dialog::{
 };
 use crate::frame::Frame;
 use crate::kit::dialog::Open;
+use crate::kit::field::on_left;
 use crate::records::spaces::Space;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,10 +89,12 @@ impl SpaceDialogState {
 				cx.notify();
 			}
 		});
-		let sub_rule = cx.subscribe_in(&rule_input, window, |state, _, event: &InputEvent, window, cx| match event {
-			InputEvent::PressEnter { .. } | InputEvent::Blur => state.commit_rule(window, cx),
-			_ => {}
+		let sub_rule = cx.subscribe_in(&rule_input, window, |state, _, event: &InputEvent, window, cx| {
+			if matches!(event, InputEvent::PressEnter { .. }) {
+				state.commit_rule(window, cx);
+			}
 		});
+		let left_rule = on_left(&rule_input, window, cx, Self::commit_rule);
 
 		name_input.update(cx, |input, cx| input.focus(window, cx));
 
@@ -119,7 +122,7 @@ impl SpaceDialogState {
 			scroll: ScrollHandle::new(),
 			_load: Task::ready(()),
 			_save: Task::ready(()),
-			_subs: vec![sub_name, sub_desc, sub_sig, sub_rule],
+			_subs: vec![sub_name, sub_desc, sub_sig, sub_rule, left_rule],
 		};
 		state.reload_edit(window, cx);
 		state

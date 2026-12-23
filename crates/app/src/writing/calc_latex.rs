@@ -1,8 +1,9 @@
 //! Turns the tokens of a calculation into the LaTeX the compute engine reads, or into nothing when
 //! what was typed has no clear reading, since a wrong answer is worse than none.
 
-use super::calc_piece::{FRACTION, piece_tokens};
-use super::calc_tokens::{Token, constant_latex, function_latex, is_diff_word, is_minus, is_proper, is_times, proper_fraction, skip_spaces};
+use super::calc_piece::piece_tokens;
+use super::calc_reach::{argument_end, derivative_sign, ends_argument, goes_on_a_limit, goes_on_under_a_slash, group_end, is_unclear_derivative, is_unclear_differential, mark_end, stacked_fraction, takes_a_value, value_end, value_follows};
+use super::calc_tokens::{Token, constant_latex, function_latex, is_diff_word, is_minus, is_proper, is_times, is_unclear_power, proper_fraction, skip_spaces};
 
 fn number_latex(v: &str) -> String {
 	if let Some(idx) = v.find(['e', 'E']) {
@@ -10,18 +11,6 @@ fn number_latex(v: &str) -> String {
 	} else {
 		v.to_owned()
 	}
-}
-
-/// The top and bottom of a `\frac` of two whole numbers, and where it ends, as in `2\frac{3}{4}`.
-fn stacked_fraction(tokens: &[Token], mut i: usize) -> Option<(&str, &str, usize)> {
-	skip_spaces(tokens, &mut i);
-	let Token::Built(tex, parts) = tokens.get(i)? else { return None };
-	let [top, bottom] = &parts[..] else { return None };
-	if *tex != FRACTION {
-		return None;
-	}
-	let ([Token::Num(top)], [Token::Num(bottom)]) = (&top[..], &bottom[..]) else { return None };
-	Some((top.as_str(), bottom.as_str(), i + 1))
 }
 
 /// Whether `number` goes on a number written in groups of three digits (`1 000`, `12 345.67`).
@@ -33,6 +22,9 @@ fn is_digit_group(number: &str) -> bool {
 /// sum it stands for.
 fn convert_number(tokens: &[Token], i: &mut usize, out: &mut String) -> Option<()> {
 	let Token::Num(first) = &tokens[*i] else { return None };
+	if is_unclear_power(tokens, *i) {
+		return None;
+	}
 	let is_whole = first.bytes().all(|b| b.is_ascii_digit());
 	let mut may_go_on = is_whole && first.len() <= 3 && !first.starts_with('0');
 	let is_bottom = matches!(&tokens[..*i], [.., Token::Num(_), Token::Op('/')]);
@@ -84,44 +76,6 @@ fn splits_a_number(tokens: &[Token], i: usize) -> bool {
 	matches!(tokens[i - 1], Token::Num(_)) && matches!(&tokens[i..], [Token::Num(_), ..] | [Token::Space, Token::Num(_), ..])
 }
 
-/// Where the next sign ends, after any spaces, when it is one of `marks`.
-fn mark_end(tokens: &[Token], mut i: usize, marks: &str) -> Option<usize> {
-	skip_spaces(tokens, &mut i);
-	matches!(tokens.get(i), Some(Token::Op(op)) if marks.contains(*op)).then_some(i + 1)
-}
-
-/// Whether a value starts at `i`, after any spaces.
-fn value_follows(tokens: &[Token], mut i: usize) -> bool {
-	skip_spaces(tokens, &mut i);
-	match tokens.get(i) {
-		Some(Token::Num(_) | Token::Built(..) | Token::Op('(' | '√' | 'π' | '∞')) => true,
-		Some(Token::Word(w)) => !is_diff_word(w),
-		_ => false,
-	}
-}
-
-/// Whether a value goes on, with no sign between, what stands under the slash before `i`. In
-/// `1/2 (4)` the 4 may stand under the slash too, or not. `bars` counts the bars before it.
-fn goes_on_under_a_slash(tokens: &[Token], mut i: usize, bars: usize) -> bool {
-	loop {
-		while matches!(tokens.get(i), Some(Token::Space)) || matches!(tokens.get(i), Some(Token::Op(op)) if is_minus(*op)) {
-			i += 1;
-		}
-		let Some(end) = value_end(tokens, i) else { return false };
-		i = end;
-		while let Some(end) = mark_end(tokens, i, "!%°²³") {
-			i = end;
-		}
-		let Some(end) = mark_end(tokens, i, "^") else { break };
-		i = end;
-	}
-	// Two numbers side by side are one, or have no reading, which `convert_number` tells.
-	if matches!(&tokens[i - 1..], [Token::Num(_), Token::Space, Token::Num(_), ..]) {
-		return false;
-	}
-	value_follows(tokens, i) || bars.is_multiple_of(2) && mark_end(tokens, i, "|").is_some()
-}
-
 /// The LaTeX of a `$...$` piece, read by the rules of plain text.
 pub(super) fn typed_latex(latex: &str) -> Option<String> {
 	convert_inner(&piece_tokens(latex)?, false, 0)
@@ -152,22 +106,6 @@ fn with_pieces_read(tokens: &[Token]) -> Option<Vec<Token>> {
 
 /// Maximum nested group / argument recursion depth allowed in `convert`.
 const MAX_PARSE_DEPTH: usize = 32;
-
-/// Where the bracket that opens at `at` ends.
-fn group_end(tokens: &[Token], at: usize) -> Option<usize> {
-	let mut level = 0_usize;
-	for (j, tok) in tokens.iter().enumerate().skip(at) {
-		if matches!(tok, Token::Op('(')) {
-			level += 1;
-		} else if matches!(tok, Token::Op(')')) {
-			level = level.saturating_sub(1);
-			if level == 0 {
-				return Some(j + 1);
-			}
-		}
-	}
-	None
-}
 
 /// The engine reads `2 \cdot 10^{3}` as one number, and a fraction beside it as added to that number.
 fn ends_in_a_power_of_ten(latex: &str) -> bool {
@@ -215,6 +153,9 @@ fn parse_argument(tokens: &[Token], i: &mut usize, nest: usize) -> Option<String
 		}
 	}
 	let tok = tokens.get(*i)?;
+	if is_unclear_power(tokens, *i) {
+		return None;
+	}
 	let body = if matches!(tok, Token::Op('(')) {
 		let inner = parse_group(tokens, i, nest + 1)?;
 		// A sign takes away the whole bracket, not only what stands first in it.
@@ -246,90 +187,6 @@ fn parse_exponent(tokens: &[Token], i: &mut usize, nest: usize) -> Option<String
 		convert_op(tokens, i, &mut state)?;
 	}
 	Some(power)
-}
-
-/// Whether the argument of a function without brackets, which starts at `start`, ends at `i`.
-fn ends_argument(tokens: &[Token], start: usize, mut i: usize) -> bool {
-	skip_spaces(tokens, &mut i);
-	match tokens.get(i) {
-		None => true,
-		// The bar closes one that opened before the function, as in `|sin x|`.
-		Some(Token::Op('|')) => !tokens[..start].iter().filter(|tok| matches!(tok, Token::Op('|'))).count().is_multiple_of(2),
-		Some(Token::Op(op)) => is_minus(*op) || is_times(*op) || "+=)".contains(*op),
-		Some(Token::Word(w)) => function_latex(w).is_some() || is_diff_word(w),
-		Some(_) => false,
-	}
-}
-
-fn is_constant(tok: &Token) -> bool {
-	matches!(tok, Token::Op('π' | '∞')) || matches!(tok, Token::Word(w) if constant_latex(w).is_some())
-}
-
-/// Whether `tok` is written before the value it works on, as in `√2` and `abs(x)`.
-fn takes_a_value(tok: &Token) -> bool {
-	matches!(tok, Token::Op('√')) || matches!(tok, Token::Word(w) if matches!(w.as_str(), "sqrt" | "abs"))
-}
-
-/// Where the one value that starts at `i` ends.
-fn value_end(tokens: &[Token], i: usize) -> Option<usize> {
-	match tokens.get(i)? {
-		Token::Num(_) | Token::Built(..) => Some(i + 1),
-		Token::Word(w) if w.len() == 1 => Some(i + 1),
-		tok if is_constant(tok) => Some(i + 1),
-		Token::Op('(') => group_end(tokens, i),
-		Token::Op('|') => tokens[i + 1..].iter().position(|tok| matches!(tok, Token::Op('|'))).map(|len| i + len + 2),
-		tok if takes_a_value(tok) => {
-			let mut at = i + 1;
-			skip_spaces(tokens, &mut at);
-			if matches!(tokens.get(at)?, Token::Op('(')) { group_end(tokens, at) } else { Some(at + 1) }
-		}
-		_ => None,
-	}
-}
-
-/// Where the argument of a function without brackets ends, which starts at `start`. None when it is
-/// unclear what the function takes in, as in `sin 30° / 2`, `ln 2/0.05` or `ln 2(3)`.
-fn argument_end(tokens: &[Token], start: usize) -> Option<usize> {
-	let mut i = start;
-	// Whether the next value is a power or stands under a slash.
-	let mut is_joined = false;
-	loop {
-		while matches!(tokens.get(i)?, Token::Space) || matches!(tokens[i], Token::Op(op) if is_minus(op)) {
-			i += 1;
-		}
-		// Only what stands first in a product takes in a letter after it: `ln 2x`, but not `ln x/2 y`.
-		let mut takes_a_letter = !is_joined && (matches!(tokens[i], Token::Num(_)) || is_constant(&tokens[i]));
-		i = value_end(tokens, i)?;
-		while let Some(end) = mark_end(tokens, i, "!%°²³") {
-			i = end;
-			takes_a_letter = false;
-		}
-		if ends_argument(tokens, start, i) {
-			return Some(i);
-		}
-		let mut next = i;
-		skip_spaces(tokens, &mut next);
-		let is_touching = next == i;
-		let is_letter = |tok: &Token| is_constant(tok) || matches!(tok, Token::Word(w) if w.len() == 1);
-		let joins = match &tokens[next] {
-			Token::Op('^') => true,
-			Token::Op('/') => {
-				let is_of_a_letter = tokens[start..i].iter().any(|tok| is_constant(tok) || matches!(tok, Token::Word(_)));
-				// The slash of `ln 1 1/2` is the number's own.
-				let is_in_a_number = i >= start + 3 && matches!(tokens[i - 3], Token::Num(_)) && proper_fraction(&tokens[i - 2..]).is_some();
-				if !is_touching || !is_of_a_letter && !is_in_a_number || matches!(tokens.get(next + 1), Some(Token::Space)) {
-					return None;
-				}
-				true
-			}
-			// Two numbers side by side are one, or have no reading, which `convert_number` tells.
-			Token::Num(_) if matches!(tokens[i - 1], Token::Num(_)) => false,
-			tok if takes_a_letter && (is_letter(tok) || is_touching && (matches!(tok, Token::Built(..)) || takes_a_value(tok))) => false,
-			_ => return None,
-		};
-		is_joined |= joins;
-		i = next + usize::from(joins);
-	}
 }
 
 /// Writes the function at `i` with its argument in brackets, since the engine lets a function without
@@ -386,13 +243,9 @@ fn convert_function(tokens: &[Token], i: &mut usize, nest: usize, out: &mut Stri
 
 fn convert_word(tokens: &[Token], i: &mut usize, integral: &mut bool, nest: usize, out: &mut String) -> Option<()> {
 	let Token::Word(w) = &tokens[*i] else { return None };
-	if w == "d"
-		&& matches!(tokens.get(*i + 1), Some(Token::Op('/')))
-		&& let Some(Token::Word(after)) = tokens.get(*i + 2)
-		&& is_diff_word(after)
-	{
-		out.push_str(&format!("\\frac{{d}}{{{after}}}"));
-		*i += 3;
+	if let Some((letter, len)) = derivative_sign(&tokens[*i..]) {
+		out.push_str(&format!("\\frac{{d}}{{d{letter}}}"));
+		*i += len;
 		return Some(());
 	}
 	if function_latex(w).is_some() {
@@ -422,12 +275,17 @@ fn convert_word(tokens: &[Token], i: &mut usize, integral: &mut bool, nest: usiz
 			}
 			*i += 1;
 			let upper = parse_argument(tokens, i, nest + 1)?;
+			if goes_on_a_limit(tokens, *i) {
+				return None;
+			}
 			out.push_str(&format!("\\int_{{{lower}}}^{{{upper}}} "));
 			// The number after the limits is not the end of the upper one.
 			skip_spaces(tokens, i);
 		} else {
 			out.push_str("\\int ");
 		}
+	} else if *integral && is_unclear_differential(tokens, *i - 1) {
+		return None;
 	} else if *integral && is_diff_word(w) {
 		out.push_str(&format!("\\,{w}"));
 	} else if matches!(w.as_str(), "e" | "E") {
@@ -521,6 +379,9 @@ fn convert_inner(tokens: &[Token], allow_equals: bool, nest: usize) -> Option<St
 	let mut i = 0_usize;
 
 	while i < tokens.len() {
+		if is_unclear_derivative(tokens, i) {
+			return None;
+		}
 		match &tokens[i] {
 			Token::Other(_) | Token::Math(_) => return None,
 			Token::Space => {
@@ -652,7 +513,8 @@ mod tests {
 
 	#[test]
 	fn the_letter_e_is_no_power_of_ten() {
-		assert_reads(&[("2e + 3", "2{e} + 3"), ("2E - 3", "2{E} - 3"), ("2e3 + 1", "2\\times10^{3} + 1"), ("e^2", "{e}^{2}")]);
+		assert_reads(&[("2e + 3", "2{e} + 3"), ("2E - 3", "2{E} - 3"), ("2e3 + 1", "2\\times10^{3} + 1"), ("2e3x", "2\\times10^{3}x"), ("1.6e-19x", "1.6\\times10^{-19}x"), ("2e+3x", "2{e}+3x"), ("2E-3x", "2{E}-3x"), ("2e-3π", "2{e}-3\\pi"), ("2e-10 x", "2\\times10^{-10} x"), ("e^2", "{e}^{2}")]);
+		assert_unclear(&["1/2e3x", "2e-10x", "2e-10π", "1.5e-3x", "1e-3m", "x^2e-10x"]);
 	}
 
 	#[test]
@@ -707,7 +569,68 @@ mod tests {
 			("int 1/x dx", "\\int  1/x \\,dx"),
 			("d/dx x^2", "\\frac{d}{dx} x^{2}"),
 		]);
-		assert_unclear(&["1/2 (9.8)(3)^2", "10/2(4)", "10 ÷ 2(4)", "1/2x", "1/2 pi", "1/2 sin(x)", "1/x^2 y", "1/(2)(3)", "1/2 |3-5|", "1/√2 (3)"]);
+		assert_unclear(&["1/2 (9.8)(3)^2", "10/2(4)", "10 ÷ 2(4)", "1/2x", "1/2 pi", "1/2 sin(x)", "1/x^2 y", "1/(2)(3)", "1/2 |3-5|", "1/√2 (3)", "6/ln(2) (3)", "1/sin(30) 2", "1/sin(x) cos(x)", "1/sin x cos x", "1/sin^2(x) cos(x)", "$1/\\sin^2(x)\\cos(x)$", "6/log2(8)(3)", "$6/\\log(100)(3)$"]);
+	}
+
+	#[test]
+	fn a_derivative_whose_reach_is_unclear_gives_nothing() {
+		assert_reads(&[
+			("d/dx (x+1)/2", "\\frac{d}{dx} (x+1)/2"),
+			("d/dx (x+1)*3", "\\frac{d}{dx} (x+1)\\cdot 3"),
+			("|d/dx (x^2)| + x", "|\\frac{d}{dx} (x^{2})| + x"),
+			("d/dx (x+1)^2 + 3x", "\\frac{d}{dx} (x+1)^{2} + 3x"),
+			("d/dx x(x+1)", "\\frac{d}{dx} x(x+1)"),
+			("(d/dx (x+1))(x+2)", "(\\frac{d}{dx} (x+1))(x+2)"),
+			("d/dx d/dx x^3", "\\frac{d}{dx} \\frac{d}{dx} x^{3}"),
+			("d/dx (d/dx x^3)", "\\frac{d}{dx} (\\frac{d}{dx} x^{3})"),
+			("d/dx 2 1/2", "\\frac{d}{dx} (2+1/2)"),
+			("d/dx (x^2) * d/dx (x^3)", "\\frac{d}{dx} (x^{2}) \\cdot  \\frac{d}{dx} (x^{3})"),
+			("$\\frac{d}{dx}(x^2)+\\frac{d}{dx}(x^3)$", "\\frac{d}{dx}(x^{2})+\\frac{d}{dx}(x^{3})"),
+		]);
+		assert_unclear(&[
+			"d/dx (x+1)(x+2)",
+			"d/dx (x^2) * d/dx (x^3) * x",
+			"d/dx int x^2 dx",
+			"d/dx (x+1)^2(x+2)",
+			"d/dx (x^2+1)/(x-1)",
+			"d/dx (sin x)/x",
+			"d/dx (x+1) * 2^-x",
+			"d/dx (x+1)|2 - x|",
+			"d/dx (3)(x+1)",
+			"d/dx 2 1/2 * x",
+			"d/dx d/dx (x^2) + 3x",
+			"d/dx x^2 + d/dx x^3",
+			"d/dx x^2 + (d/dx x^3)",
+			"d/dx x^2 * d/dx x^3",
+			"$\\frac{d}{dx}(x^2+1)(x^3+2)$",
+			"$\\frac{d}{dx}(x+1)\\frac{x}{2}$",
+			"$\\frac{d}{d\\theta}(\\theta+1)(\\theta+2)$",
+			"$\\frac{d^2}{dx^2}(x+1)(x+2)$",
+			"$\\frac{d}{dx} \\sin x+\\frac{d}{dx} \\cos x$",
+			"$\\frac{d}{dx} x^2+\\frac{\\frac{d}{dx} x^3}{2}$",
+		]);
+	}
+
+	#[test]
+	fn an_integral_whose_reach_is_unclear_gives_nothing() {
+		assert_reads(&[
+			("int x dx/2", "\\int  x \\,dx/2"),
+			("int_0^1 x dx + x", "\\int_{0}^{1} x \\,dx + x"),
+			("|int_0^2 x dx| + x", "|\\int_{0}^{2} x \\,dx| + x"),
+			("int_0^1 x dx / int_0^1 x^2 dx", "\\int_{0}^{1} x \\,dx / \\int_{0}^{1} x^{2} \\,dx"),
+			("$\\int \\frac{dx}{x}$", "\\int \\frac{dx}{x}"),
+			("int_0^2 pi x dx", "\\int_{0}^{2} \\pi  x \\,dx"),
+			("int_0^(2pi) sin x dx", "\\int_{0}^{2\\pi} \\sin(x) \\,dx"),
+			("int_0^1x^2 dx", "\\int_{0}^{1} x^{2} \\,dx"),
+			("int_0^2e^x dx", "\\int_{0}^{2} {e}^{x} \\,dx"),
+			("int_0^2sin(x) dx", "\\int_{0}^{2} \\sin(x) \\,dx"),
+			("int_0^2pi dx", "\\int_{0}^{2} \\pi  \\,dx"),
+			("int_0^1 int_0^2 x y dx dy", "\\int_{0}^{1} \\int_{0}^{2} x y \\,dx \\,dy"),
+			("$\\int_0^2\\pi x\\,dx$", "\\int_{0}^{2} \\pi x\\,dx"),
+		]);
+		assert_unclear(&["int dx/x", "int_0^1 dx/(1+x^2)", "int_1^2 dx/sin(x)", "int dx x^2", "$\\int dx/x$", "int_0^2pi sin x dx", "int_0^2π x dx", "int_1^2 (dx/x) x"]);
+		assert_unclear(&["int_0^2a x dx", "int_0^2x t dt", "int_0^2sqrt(2) x dx", "int_0^2√2 x dx", "int_0^2e x dx"]);
+		assert_unclear(&["int x dx dy", "int x dx^2", "int_0^1 x^2 dx/dt", "$\\int_1^2 d\\theta/\\theta$", "$\\int_0^1 d\\theta/(1+\\theta^2)$"]);
 	}
 
 	#[test]

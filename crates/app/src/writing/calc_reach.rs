@@ -1,0 +1,342 @@
+//! How far each part of a calculation reaches: where a value or the argument of a function ends, and
+//! whether what stands beside a slash, a derivative or an integral may belong to it.
+
+use super::calc_piece::FRACTION;
+use super::calc_tokens::{Token, constant_latex, function_latex, is_diff_word, is_minus, is_times, proper_fraction, skip_spaces};
+
+/// The top and bottom of a `\frac` of two whole numbers, and where it ends, as in `2\frac{3}{4}`.
+pub(super) fn stacked_fraction(tokens: &[Token], mut i: usize) -> Option<(&str, &str, usize)> {
+	skip_spaces(tokens, &mut i);
+	let Token::Built(tex, parts) = tokens.get(i)? else { return None };
+	let [top, bottom] = &parts[..] else { return None };
+	if *tex != FRACTION {
+		return None;
+	}
+	let ([Token::Num(top)], [Token::Num(bottom)]) = (&top[..], &bottom[..]) else { return None };
+	Some((top.as_str(), bottom.as_str(), i + 1))
+}
+
+/// Where the next sign ends, after any spaces, when it is one of `marks`.
+pub(super) fn mark_end(tokens: &[Token], mut i: usize, marks: &str) -> Option<usize> {
+	skip_spaces(tokens, &mut i);
+	matches!(tokens.get(i), Some(Token::Op(op)) if marks.contains(*op)).then_some(i + 1)
+}
+
+/// Whether a value starts at `i`, after any spaces.
+pub(super) fn value_follows(tokens: &[Token], mut i: usize) -> bool {
+	skip_spaces(tokens, &mut i);
+	match tokens.get(i) {
+		Some(Token::Num(_) | Token::Built(..) | Token::Op('(' | '√' | 'π' | '∞')) => true,
+		Some(Token::Word(w)) => !is_diff_word(w),
+		_ => false,
+	}
+}
+
+/// Where the spaces and minus signs from `i` on end.
+fn signs_end(tokens: &[Token], i: usize) -> usize {
+	let is_sign = |tok: &&Token| matches!(tok, Token::Space) || matches!(tok, Token::Op(op) if is_minus(*op));
+	i + tokens[i..].iter().take_while(is_sign).count()
+}
+
+/// Where the function `name` before `i` ends, with its base, its power and its argument, as in
+/// `log2(8)`, `sin^2(x)` and `sin x`.
+fn function_end(tokens: &[Token], mut i: usize, name: &str) -> Option<usize> {
+	let has_base = match tokens.get(i)? {
+		Token::Built(tex, _) => tex.first() == Some(&"_{"),
+		Token::Num(_) => name == "log" && value_follows(tokens, i + 1),
+		_ => false,
+	};
+	i += usize::from(has_base);
+	if let Some(end) = mark_end(tokens, i, "²³") {
+		i = end;
+	} else if let Some(end) = mark_end(tokens, i, "^") {
+		i = value_end(tokens, signs_end(tokens, end))?;
+	}
+	skip_spaces(tokens, &mut i);
+	if matches!(tokens.get(i)?, Token::Op('(')) { group_end(tokens, i) } else { argument_end(tokens, i) }
+}
+
+/// Where the value that starts at `i` ends, with the signs before it and the marks and powers after
+/// it. A function counts as one with its argument, as in `ln(2)`.
+fn marked_value_end(tokens: &[Token], mut i: usize) -> Option<usize> {
+	loop {
+		i = signs_end(tokens, i);
+		i = match tokens.get(i)? {
+			Token::Word(name) if function_latex(name).is_some() => function_end(tokens, i + 1, name)?,
+			_ => value_end(tokens, i)?,
+		};
+		while let Some(end) = mark_end(tokens, i, "!%°²³") {
+			i = end;
+		}
+		let Some(end) = mark_end(tokens, i, "^") else { return Some(i) };
+		i = end;
+	}
+}
+
+/// Whether a value goes on, with no sign between, what stands under the slash before `i`. In
+/// `1/2 (4)` the 4 may stand under the slash too, or not. `bars` counts the bars before it.
+pub(super) fn goes_on_under_a_slash(tokens: &[Token], i: usize, bars: usize) -> bool {
+	let Some(i) = marked_value_end(tokens, i) else { return false };
+	// Two numbers side by side are one, or have no reading, which `convert_number` tells.
+	if matches!(&tokens[i - 1..], [Token::Num(_), Token::Space, Token::Num(_), ..]) {
+		return false;
+	}
+	value_follows(tokens, i) || bars.is_multiple_of(2) && mark_end(tokens, i, "|").is_some()
+}
+
+/// Where the bracket that opens at `at` ends.
+pub(super) fn group_end(tokens: &[Token], at: usize) -> Option<usize> {
+	let mut level = 0_usize;
+	for (j, tok) in tokens.iter().enumerate().skip(at) {
+		if matches!(tok, Token::Op('(')) {
+			level += 1;
+		} else if matches!(tok, Token::Op(')')) {
+			level = level.saturating_sub(1);
+			if level == 0 {
+				return Some(j + 1);
+			}
+		}
+	}
+	None
+}
+
+/// Whether the argument of a function without brackets, which starts at `start`, ends at `i`.
+pub(super) fn ends_argument(tokens: &[Token], start: usize, mut i: usize) -> bool {
+	skip_spaces(tokens, &mut i);
+	match tokens.get(i) {
+		None => true,
+		// The bar closes one that opened before the function, as in `|sin x|`.
+		Some(Token::Op('|')) => !tokens[..start].iter().filter(|tok| matches!(tok, Token::Op('|'))).count().is_multiple_of(2),
+		Some(Token::Op(op)) => is_minus(*op) || is_times(*op) || "+=)".contains(*op),
+		Some(Token::Word(w)) => function_latex(w).is_some() || is_diff_word(w),
+		Some(_) => false,
+	}
+}
+
+fn is_constant(tok: &Token) -> bool {
+	matches!(tok, Token::Op('π' | '∞')) || matches!(tok, Token::Word(w) if constant_latex(w).is_some())
+}
+
+/// Whether `tok` is written before the value it works on, as in `√2` and `abs(x)`.
+pub(super) fn takes_a_value(tok: &Token) -> bool {
+	matches!(tok, Token::Op('√')) || matches!(tok, Token::Word(w) if matches!(w.as_str(), "sqrt" | "abs"))
+}
+
+/// Where the one value that starts at `i` ends.
+pub(super) fn value_end(tokens: &[Token], i: usize) -> Option<usize> {
+	match tokens.get(i)? {
+		Token::Num(_) | Token::Built(..) => Some(i + 1),
+		Token::Word(w) if w.len() == 1 => Some(i + 1),
+		tok if is_constant(tok) => Some(i + 1),
+		Token::Op('(') => group_end(tokens, i),
+		Token::Op('|') => tokens[i + 1..].iter().position(|tok| matches!(tok, Token::Op('|'))).map(|len| i + len + 2),
+		tok if takes_a_value(tok) => {
+			let mut at = i + 1;
+			skip_spaces(tokens, &mut at);
+			if matches!(tokens.get(at)?, Token::Op('(')) { group_end(tokens, at) } else { Some(at + 1) }
+		}
+		_ => None,
+	}
+}
+
+/// Where the argument of a function without brackets ends, which starts at `start`. None when it is
+/// unclear what the function takes in, as in `sin 30° / 2`, `ln 2/0.05` or `ln 2(3)`.
+pub(super) fn argument_end(tokens: &[Token], start: usize) -> Option<usize> {
+	let mut i = start;
+	// Whether the next value is a power or stands under a slash.
+	let mut is_joined = false;
+	loop {
+		while matches!(tokens.get(i)?, Token::Space) || matches!(tokens[i], Token::Op(op) if is_minus(op)) {
+			i += 1;
+		}
+		// Only what stands first in a product takes in a letter after it: `ln 2x`, but not `ln x/2 y`.
+		let mut takes_a_letter = !is_joined && (matches!(tokens[i], Token::Num(_)) || is_constant(&tokens[i]));
+		i = value_end(tokens, i)?;
+		while let Some(end) = mark_end(tokens, i, "!%°²³") {
+			i = end;
+			takes_a_letter = false;
+		}
+		if ends_argument(tokens, start, i) {
+			return Some(i);
+		}
+		let mut next = i;
+		skip_spaces(tokens, &mut next);
+		let is_touching = next == i;
+		let is_letter = |tok: &Token| is_constant(tok) || matches!(tok, Token::Word(w) if w.len() == 1);
+		let joins = match &tokens[next] {
+			Token::Op('^') => true,
+			Token::Op('/') => {
+				let is_of_a_letter = tokens[start..i].iter().any(|tok| is_constant(tok) || matches!(tok, Token::Word(_)));
+				// The slash of `ln 1 1/2` is the number's own.
+				let is_in_a_number = i >= start + 3 && matches!(tokens[i - 3], Token::Num(_)) && proper_fraction(&tokens[i - 2..]).is_some();
+				if !is_touching || !is_of_a_letter && !is_in_a_number || matches!(tokens.get(next + 1), Some(Token::Space)) {
+					return None;
+				}
+				true
+			}
+			// Two numbers side by side are one, or have no reading, which `convert_number` tells.
+			Token::Num(_) if matches!(tokens[i - 1], Token::Num(_)) => false,
+			tok if takes_a_letter && (is_letter(tok) || is_touching && (matches!(tok, Token::Built(..)) || takes_a_value(tok))) => false,
+			_ => return None,
+		};
+		is_joined |= joins;
+		i = next + usize::from(joins);
+	}
+}
+
+/// Whether a bar that opened in the same bracket is still open before `at`, as in `|d/dx (x^2)|`.
+fn is_in_bars(tokens: &[Token], at: usize) -> bool {
+	let mut open = vec![false];
+	for tok in &tokens[..at] {
+		match (tok, open.last_mut()) {
+			(Token::Op('('), _) => open.push(false),
+			(Token::Op(')'), _) => drop(open.pop()),
+			(Token::Op('|'), Some(in_bars)) => *in_bars = !*in_bars,
+			_ => {}
+		}
+	}
+	open.last() == Some(&true)
+}
+
+/// What stands from `start` on in the same bracket, between the same bars and on the same side of an
+/// equation. With `only_product` it ends before a `+` or `-` that goes on the sum, too.
+fn rest_from(tokens: &[Token], start: usize, only_product: bool) -> &[Token] {
+	let starts_in_bars = is_in_bars(tokens, start);
+	let (mut open, mut in_bars) = (0_usize, false);
+	// Whether a sign here belongs to the value after it, as in `x * -2`.
+	let mut before_a_value = false;
+	for (len, tok) in tokens[start..].iter().enumerate() {
+		let ends = match tok {
+			Token::Op(')' | '=') => open == 0,
+			Token::Op('|') => starts_in_bars && open == 0 && !in_bars && !before_a_value,
+			Token::Op(op) if *op == '+' || is_minus(*op) => only_product && open == 0 && !in_bars && !before_a_value,
+			_ => false,
+		};
+		if ends {
+			return &tokens[start..start + len];
+		}
+		match tok {
+			Token::Op('(') => open += 1,
+			Token::Op(')') => open -= 1,
+			Token::Op('|') => in_bars = !in_bars,
+			_ => {}
+		}
+		if *tok != Token::Space {
+			before_a_value = takes_a_value(tok)
+				|| matches!(tok, Token::Op(op) if is_times(*op) || "/÷^".contains(*op))
+				|| matches!(tok, Token::Word(w) if function_latex(w).is_some());
+		}
+	}
+	&tokens[start..]
+}
+
+/// Whether `starts` holds at some place in `tokens`, or in a part of a sign there.
+fn holds<F: Fn(&[Token]) -> bool>(tokens: &[Token], starts: &F) -> bool {
+	(0..tokens.len()).any(|i| starts(&tokens[i..]) || matches!(&tokens[i], Token::Built(_, parts) if parts.iter().any(|part| holds(part, starts))))
+}
+
+fn letter_of(tok: &Token) -> Option<&str> {
+	match tok {
+		Token::Word(w) if w.len() == 1 => Some(w.as_str()),
+		Token::Built(tex, parts) if parts.is_empty() => tex.first().copied(),
+		_ => None,
+	}
+}
+
+fn holds_letter(tokens: &[Token], letter: &str) -> bool {
+	holds(tokens, &|from: &[Token]| letter_of(&from[0]) == Some(letter))
+}
+
+/// The letter of the derivative sign `tokens` starts with, and how many tokens the sign has.
+pub(super) fn derivative_sign(tokens: &[Token]) -> Option<(&str, usize)> {
+	match tokens {
+		[Token::Word(d), Token::Op('/'), Token::Word(below), ..] if d == "d" && is_diff_word(below) => Some((&below[1..], 3)),
+		[Token::Built(tex, parts), ..] if *tex == FRACTION => {
+			let [top, bottom] = &parts[..] else { return None };
+			let ([Token::Word(d), power @ ..], [Token::Word(below), letter, ..]) = (&top[..], &bottom[..]) else { return None };
+			let is_sign = d == "d" && below == "d" && matches!(power, [] | [Token::Op('^'), ..]);
+			letter_of(letter).filter(|_| is_sign).map(|letter| (letter, 1))
+		}
+		_ => None,
+	}
+}
+
+/// Whether `at` stands before a times sign and a derivative sign, as in `d/dx (x^2) * d/dx (x^3)`.
+fn is_times_a_derivative(tokens: &[Token], mut at: usize) -> bool {
+	skip_spaces(tokens, &mut at);
+	let Some(Token::Op(op)) = tokens.get(at) else { return false };
+	at += 1;
+	skip_spaces(tokens, &mut at);
+	is_times(*op) && derivative_sign(&tokens[at..]).is_some()
+}
+
+/// Whether a derivative sign stands at `i` that may work on more or less than the engine takes: only
+/// the bracket right after it, as in `d/dx (x+1)(x+2)`, or else all the rest of the sum, as in
+/// `d/dx x^2 + d/dx x^3`.
+pub(super) fn is_unclear_derivative(tokens: &[Token], i: usize) -> bool {
+	let Some((letter, len)) = derivative_sign(&tokens[i..]) else { return false };
+	let mut at = i + len;
+	skip_spaces(tokens, &mut at);
+	let mut is_repeated = false;
+	while let Some((_, len)) = derivative_sign(&tokens[at..]) {
+		is_repeated = true;
+		at += len;
+		skip_spaces(tokens, &mut at);
+	}
+	let is_open_integral = |from: &[Token]| matches!(from, [Token::Word(w), after @ ..] if w == "int" && !matches!(after, [Token::Op('_'), ..]));
+	// The engine would add a constant to `d/dx int x dx`.
+	if holds(rest_from(tokens, at, true), &is_open_integral) {
+		return true;
+	}
+	match tokens.get(at) {
+		// The first sign of `d/dx d/dx (x^2) + x` takes the rest of the sum, and the second only the bracket.
+		Some(Token::Op('(')) => marked_value_end(tokens, at).is_none_or(|end| {
+			let is_times_another = !is_repeated && is_times_a_derivative(tokens, end);
+			!is_times_another && holds_letter(rest_from(tokens, end, !is_repeated), letter)
+		}),
+		// The engine gets a mixed number in a bracket that was not typed.
+		Some(Token::Num(_)) if proper_fraction(&tokens[at + 1..]).is_some() || stacked_fraction(tokens, at + 1).is_some() => holds_letter(rest_from(tokens, at, false), letter),
+		_ => holds(rest_from(tokens, at, false), &|from: &[Token]| derivative_sign(from).is_some()),
+	}
+}
+
+/// The letter of the `dx` that `tokens` starts with, and how many tokens it has.
+fn differential(tokens: &[Token]) -> Option<(&str, usize)> {
+	match tokens {
+		[Token::Word(w), ..] if is_diff_word(w) => Some((&w[1..], 1)),
+		[Token::Word(d), letter @ Token::Built(..), ..] if d == "d" => letter_of(letter).map(|letter| (letter, 2)),
+		_ => None,
+	}
+}
+
+/// Whether a `dx` of an integral stands at `i` and may not end it. The engine ends it there, but in
+/// `int dx/x` what follows belongs to it, and `int x dx^2` and `int x dx dy` are no whole integrals.
+/// The bracket of `int (dx/x)` holds the integral together.
+pub(super) fn is_unclear_differential(tokens: &[Token], i: usize) -> bool {
+	let Some((letter, len)) = differential(&tokens[i..]) else { return false };
+	let is_integral = |tok: &Token| matches!(tok, Token::Word(w) if w == "int");
+	let own_group_end = |at: usize| group_end(tokens, at).filter(|end| matches!(tokens[at], Token::Op('(')) && *end > i);
+	let end = tokens[..i].iter().rposition(is_integral).and_then(|int| (int..i).find_map(own_group_end)).unwrap_or(i + len);
+	let mut next = i + len;
+	skip_spaces(tokens, &mut next);
+	let is_alone = tokens[..i].iter().filter(|tok| is_integral(tok)).count() < 2;
+	let is_cut_off = mark_end(tokens, i + len, "^²³").is_some()
+		|| matches!(&tokens[next..], [Token::Op('/'), Token::Word(w), ..] if is_diff_word(w))
+		|| is_alone && differential(&tokens[next..]).is_some();
+	is_cut_off || rest_from(tokens, end, true).split(is_integral).next().is_some_and(|rest| holds_letter(rest, letter))
+}
+
+/// Whether the upper limit of an integral, which ends at `i`, may go on with the value that touches
+/// it: the limit of `int_0^2pi sin x dx` is hardly ever the 2 alone. A bracket or a value with the
+/// integral's own letter is no limit, and right before the `dx` both readings give the same.
+pub(super) fn goes_on_a_limit(tokens: &[Token], i: usize) -> bool {
+	let is_apart = matches!(tokens.get(i), Some(Token::Space | Token::Op('('))) || matches!(tokens.get(i), Some(Token::Op(op)) if is_minus(*op));
+	if is_apart || !matches!(tokens[i - 1], Token::Num(_)) {
+		return false;
+	}
+	let Some(end) = marked_value_end(tokens, i) else { return false };
+	let mut next = end;
+	skip_spaces(tokens, &mut next);
+	let own = (i..tokens.len()).find_map(|at| differential(&tokens[at..]));
+	differential(&tokens[next..]).is_none() && own.is_none_or(|(letter, _)| !holds_letter(&tokens[i..end], letter))
+}

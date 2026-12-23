@@ -389,12 +389,8 @@ fn esc_on_the_page_stops_the_reply_then_asks_before_skipping_the_question() {
 	assert!(lesson.read(|page| matches!(page.panels.dialog.as_ref().map(|d| &d.kind), Some(LessonDialogKind::SkipQuestion))), "Esc did not ask to skip the question");
 }
 
-#[test]
-fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it() {
-	let mut lesson = Opened::at(WIDE);
-	let mut png = Vec::new();
-	image::RgbaImage::from_pixel(120, 64, image::Rgba([200, 60, 60, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-	let files = vec![LearnerFile::Picture(png.into()), LearnerFile::Pdf { name: "Week 3 notes.pdf".into(), path: "/g/files/week-3.pdf".into() }];
+/// Puts a message with `files` at the chat's end and gives its place among the blocks.
+fn show_sent_files(lesson: &mut Opened, files: Vec<LearnerFile>) -> usize {
 	let at = lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
 			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Plate("Is this right?".into(), files));
@@ -403,6 +399,29 @@ fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it()
 		})
 	});
 	lesson.play(300);
+	at
+}
+
+/// A sent PDF whose file is no longer on the computer.
+fn gone_pdf() -> LearnerFile {
+	LearnerFile::Pdf { name: "Week 3 notes.pdf".into(), path: "/g/files/week-3.pdf".into() }
+}
+
+#[test]
+fn a_sent_pdf_that_is_gone_says_so_when_pressed() {
+	let mut lesson = Opened::at(WIDE);
+	let at = show_sent_files(&mut lesson, vec![gone_pdf()]);
+	lesson.press(&format!("msg-pdf-{at}-0"));
+	let notices = lesson.cx.update(|cx| lesson.frame.read(cx).notice_words());
+	assert_eq!(notices, vec![SharedString::from("Can't find this file on your computer.")]);
+}
+
+#[test]
+fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it() {
+	let mut lesson = Opened::at(WIDE);
+	let mut png = Vec::new();
+	image::RgbaImage::from_pixel(120, 64, image::Rgba([200, 60, 60, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+	let at = show_sent_files(&mut lesson, vec![LearnerFile::Picture(png.into()), gone_pdf()]);
 	let drawn = |lesson: &mut Opened, id: ElementId| lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(id).is_some()).unwrap();
 	assert!(drawn(&mut lesson, ctl("lesson", &format!("msg-picture-{at}-0"))), "the picture is not drawn under the words");
 	assert!(drawn(&mut lesson, ctl("lesson", &format!("msg-pdf-{at}-1"))), "the PDF chip is not drawn");

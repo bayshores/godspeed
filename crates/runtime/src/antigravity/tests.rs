@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json, stringify};
@@ -13,8 +14,9 @@ use super::mcp_http::McpHttpServer;
 use super::wire::{self, CumulativeUsage, Update};
 use crate::cli_login::sign_in_link;
 use crate::event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict};
+use crate::health::{Check, Problem};
 use crate::session::{Runtime, SessionSpec, ToolSpec};
-use crate::test_peer::{events_until_end, runtime, spec};
+use crate::test_peer::{Peer, count_told, events_until_end, runtime, spec};
 
 async fn send_raw_http(url: &str, request: &str) -> (u16, String) {
 	let host_port = url.strip_prefix("http://").unwrap().split('/').next().unwrap();
@@ -779,5 +781,71 @@ async fn live_agy_end_to_end_smoke() {
 		}
 		let _ = std::fs::remove_dir_all(conv_dir.join(&native_id));
 		let _ = std::fs::remove_dir_all(home.join(".gemini/antigravity-cli/brain").join(&native_id));
+	}
+}
+
+/// Takes godspeed's next request, which must be `method`, and answers it as a signed out agent does.
+async fn refuse(peer: &mut Peer, method: &str) {
+	let request = peer.recv().await;
+	assert_eq!(request["method"].as_str(), Some(method));
+	peer.send(&json!({ "jsonrpc": "2.0", "id": request["id"], "error": { "code": -32000, "message": "Authentication required" } })).await;
+}
+
+const NOT_SIGNED_IN: &str = "Antigravity isn't signed in.";
+const SIGNED_OUT: Option<(Check, Problem)> = Some((Check::LoggedIn, Problem::SignedOut));
+
+#[tokio::test]
+async fn a_refused_sign_in_is_the_replys_error_and_shows_signed_out_until_a_turn_completes() {
+	let (rt, session, mut peer, _) = open_test_session(Vec::new(), "agy-refused").await;
+	let told = count_told(&rt);
+	let parts = [Part::Text("go".into())];
+	let (sent, ()) = tokio::join!(session.send(&parts), refuse(&mut peer, "session/prompt"));
+	sent.unwrap();
+	assert_eq!(events_until_end(&session).await.1, End::Failed(NOT_SIGNED_IN.into()));
+	assert_eq!((told.load(Ordering::SeqCst), rt.health().await.failing()), (1, SIGNED_OUT));
+
+	// A model picked since is asked for before the prompt, and refused the same way.
+	session.set_model("gemini-4-neon").unwrap();
+	let (sent, ()) = tokio::join!(session.send(&parts), refuse(&mut peer, "session/set_config_option"));
+	assert_eq!(sent, Err(NOT_SIGNED_IN.into()));
+	assert_eq!(told.load(Ordering::SeqCst), 2);
+
+	let (sent, ()) = tokio::join!(session.send(&parts), async {
+		peer.answer("session/set_config_option", json!({})).await;
+		peer.answer("session/prompt", json!({ "stopReason": "end_turn" })).await;
+	});
+	sent.unwrap();
+	assert_eq!(events_until_end(&session).await.1, End::Completed);
+	assert_eq!((told.load(Ordering::SeqCst), rt.health().await.failing()), (3, None), "the check that said signed out runs again");
+}
+
+#[tokio::test]
+async fn a_session_or_a_model_list_refused_for_the_sign_in_says_so_in_plain_words() {
+	let (rt, mut peers) = runtime(FolderAgent::Antigravity);
+	let (opened, mut peer) = tokio::join!(rt.open(SessionSpec { tools: Vec::new(), ..spec(None) }), async {
+		let mut peer = peers.recv().await.unwrap();
+		peer.answer("initialize", json!({ "protocolVersion": 1 })).await;
+		refuse(&mut peer, "session/new").await;
+		peer
+	});
+	assert_eq!(opened.err().as_deref(), Some(NOT_SIGNED_IN));
+	let (models, ()) = tokio::join!(rt.models(), refuse(&mut peer, "session/new"));
+	assert_eq!(models, Err(NOT_SIGNED_IN.into()));
+	assert_eq!(rt.health().await.failing(), SIGNED_OUT);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_refused_account_is_signed_out_until_a_sign_in_ends_well() {
+	// The account it names stays signed in for `login --status`, as a revoked one does.
+	let agy = "if [ \"$1\" = --version ]; then echo 1.6.1; exit 0; fi\nif [ \"$2\" = --no-browser ]; then echo 'https://accounts.google.com/o/oauth2/auth?x=1'; read -r code; [ \"$code\" = good ]; exit $?; fi\nexit 0\n";
+	let programs = crate::stand_ins::Programs::new("agy-sign-in").add("agy", agy);
+	let rt = programs.antigravity_runtime(None);
+	rt.trouble.refuse();
+	for (code, failing) in [("wrong", SIGNED_OUT), ("good", None)] {
+		let login = rt.login().await.unwrap();
+		login.control.send_code(code).await.unwrap();
+		assert_eq!(login.ended.await.unwrap().is_ok(), failing.is_none());
+		assert_eq!(rt.health().await.failing(), failing, "{code}");
 	}
 }

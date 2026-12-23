@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gs_base::clock;
 use gs_core::spaces::agent_folder::FolderAgent;
@@ -115,13 +116,40 @@ type Notice = Arc<dyn Fn() + Send + Sync>;
 
 /// The notice, shared with the connections, which see the refused sign-ins.
 #[derive(Clone, Default)]
-pub(crate) struct Trouble(Arc<parking_lot::Mutex<Option<Notice>>>);
+pub(crate) struct Trouble {
+	notice: Arc<parking_lot::Mutex<Option<Notice>>>,
+	/// The agent refused its sign-in since it last took one. Codex and Antigravity go on naming an
+	/// account they can no longer use, so the check reads this too.
+	refused: Arc<AtomicBool>,
+}
 
 impl Trouble {
 	pub(crate) fn tell(&self) {
-		let notice = self.0.lock().clone();
+		let notice = self.notice.lock().clone();
 		if let Some(notice) = notice {
 			notice();
+		}
+	}
+
+	/// The agent refused its sign-in and gave up on what it was asked.
+	pub(crate) fn refuse(&self) {
+		self.refused.store(true, Ordering::Release);
+		self.tell();
+	}
+
+	pub(crate) fn is_refused(&self) -> bool {
+		self.refused.load(Ordering::Acquire)
+	}
+
+	/// Forgets a refusal; true when there was one.
+	pub(crate) fn forget_refusal(&self) -> bool {
+		self.refused.swap(false, Ordering::AcqRel)
+	}
+
+	/// A turn completed, so the agent takes its sign-in: a check that said otherwise runs again.
+	pub(crate) fn turn_completed(&self) {
+		if self.forget_refusal() {
+			self.tell();
 		}
 	}
 }
@@ -131,7 +159,7 @@ pub struct Runtime {
 	start: Start,
 	/// Held while the agent starts, which waits on its handshake, so two opens never start two.
 	connection: Mutex<Option<Connection>>,
-	trouble: Trouble,
+	pub(crate) trouble: Trouble,
 	/// The agent's last answer to a model list: its models, or why it gave none.
 	pub(crate) listed: parking_lot::Mutex<Option<Result<Vec<Model>, String>>>,
 }
@@ -259,7 +287,7 @@ impl Runtime {
 	/// `notice` is called when the agent may need setting up again: a session that could not
 	/// start, or a sign-in the agent refused during a turn.
 	pub fn on_trouble(&self, notice: impl Fn() + Send + Sync + 'static) {
-		*self.trouble.0.lock() = Some(Arc::new(notice));
+		*self.trouble.notice.lock() = Some(Arc::new(notice));
 	}
 
 	pub async fn open(&self, spec: SessionSpec) -> Result<Session, String> {

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use gs_base::config::VERSION;
 use gs_base::tasks;
+use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::Json;
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot};
@@ -64,6 +65,8 @@ struct Turn {
 	/// nothing more of it is passed on.
 	ended_by_tool: bool,
 	error: Option<String>,
+	/// `error` says Codex's sign-in was refused.
+	signed_out: bool,
 }
 
 impl Connection {
@@ -289,12 +292,19 @@ impl State {
 	}
 
 	fn on_note(self: &Arc<Self>, note: Note) {
-		if matches!(note, Note::TurnCompleted { signed_out: true, .. } | Note::Error { signed_out: true, .. }) {
-			self.trouble.tell();
+		match &note {
+			Note::TurnCompleted { signed_out: true, .. } | Note::Error { signed_out: true, will_retry: false, .. } => self.trouble.refuse(),
+			// Codex tries again and may get through, so this is no refusal yet.
+			Note::Error { signed_out: true, .. } => self.trouble.tell(),
+			_ => {}
 		}
 		let thread_id = match &note {
 			Note::TurnStarted { thread, .. } | Note::TextDelta { thread, .. } | Note::Item { thread, .. } | Note::Usage { thread, .. } | Note::Compacted { thread } | Note::TurnCompleted { thread, .. } | Note::Error { thread, .. } => thread.clone(),
 			Note::LoginEnded { login, result } => {
+				if result.is_ok() {
+					// Before the sign-in's end is known, which starts a check.
+					self.trouble.forget_refusal();
+				}
 				self.logins.settle(login, result.clone());
 				return;
 			}
@@ -326,20 +336,32 @@ impl State {
 			Note::Item { item: Item::Compaction, done: true, .. } => emit(SessionEvent::Compacted),
 			Note::Usage { usage, .. } => emit(SessionEvent::Usage(usage)),
 			Note::Compacted { .. } => emit(SessionEvent::Compacted),
-			Note::TurnCompleted { status, error, .. } => {
+			Note::TurnCompleted { status, error, signed_out, .. } => {
 				let turn = std::mem::take(&mut *thread.turn.lock());
 				let end = match status {
 					TurnStatus::Completed => End::Completed,
 					TurnStatus::Interrupted if turn.ended_by_tool => End::Completed,
 					TurnStatus::Interrupted => End::Interrupted,
-					TurnStatus::Failed => End::Failed(turn.error.or(error).unwrap_or_else(|| "the turn failed".to_owned())),
+					TurnStatus::Failed => {
+						let error = turn.error.or(error).unwrap_or_else(|| "the turn failed".to_owned());
+						if turn.signed_out || signed_out {
+							eprintln!("[{LABEL}] thread {thread_id}: the sign-in was refused: {error}");
+							End::Failed(FolderAgent::Codex.not_signed_in())
+						} else {
+							End::Failed(error)
+						}
+					}
 				};
+				if end == End::Completed {
+					self.trouble.turn_completed();
+				}
 				emit(SessionEvent::Ended(end));
 			}
-			Note::Error { message, will_retry, .. } => {
+			Note::Error { message, will_retry, signed_out, .. } => {
 				eprintln!("[{LABEL}] thread {thread_id}: {message}{}", if will_retry { " (retrying)" } else { "" });
 				if !will_retry {
-					thread.turn.lock().error = Some(message);
+					let mut turn = thread.turn.lock();
+					(turn.error, turn.signed_out) = (Some(message), signed_out);
 				}
 			}
 			_ => {}

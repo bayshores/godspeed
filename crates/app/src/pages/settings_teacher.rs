@@ -13,6 +13,7 @@ use gs_services::app::teacher_name;
 
 use crate::bridge;
 use crate::kit::agent_card::AgentSetupState;
+use crate::kit::field::on_left;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::os::terminal_command::CommandState;
 use crate::records::settings_agent::{change_agent_folder, install_terminal_command, read_terminal_command, save_start_command, save_teacher_name};
@@ -62,10 +63,10 @@ impl SettingsTeacherPage {
 		let command_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. claude --model sonnet"));
 		let name_sub = cx.subscribe_in(&name_input, window, |this, _, event: &InputEvent, window, cx| match event {
 			InputEvent::Change => cx.notify(),
-			// Kept on Return or on leaving the field, when it changed.
-			InputEvent::PressEnter { .. } | InputEvent::Blur if this.name_input.read(cx).value().trim() != this.teacher_name.as_ref() => this.save_name(window, cx),
+			InputEvent::PressEnter { .. } => this.save_name(window, cx),
 			_ => {}
 		});
+		let name_left = on_left(&name_input, window, cx, Self::save_name);
 		let cmd_sub = cx.subscribe(&command_input, |this, _, event: &InputEvent, cx| {
 			if matches!(event, InputEvent::PressEnter { .. }) {
 				this.save_command(None, cx);
@@ -89,7 +90,7 @@ impl SettingsTeacherPage {
 			_command: None,
 			_action: None,
 			_picker: None,
-			_subs: vec![agent_sub, name_sub, cmd_sub],
+			_subs: vec![agent_sub, name_sub, name_left, cmd_sub],
 		}
 	}
 
@@ -180,9 +181,9 @@ impl SettingsTeacherPage {
 		));
 	}
 
-	/// Saves the typed teacher name (blank resets to the default teacher name).
+	/// Saves the typed teacher name when it changed (blank resets to the default teacher name).
 	pub(crate) fn save_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.busy {
+		if self.busy || self.name_input.read(cx).value().trim() == self.teacher_name.as_ref() {
 			return;
 		}
 		let Some(app) = self.app.clone() else { return };

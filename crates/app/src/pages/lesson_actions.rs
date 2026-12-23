@@ -25,6 +25,7 @@ use crate::kit::pan_zoom::FitView;
 use crate::look::ActiveLook as _;
 use crate::motion::scroll;
 use crate::reading::{DiagramOpened, FoundAgain, SourceHovered, SourceOpened, TeacherText, enlarged_diagram, reveal_in};
+use crate::records::files_ops::reveal_or_open_path;
 use crate::records::lesson::QuestionKind;
 use crate::records::lesson_items::{AnsweredRecord, RecordItem};
 use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
@@ -503,6 +504,14 @@ impl LessonPage {
 			}
 		})
 		.detach();
+	}
+
+	/// Opens a PDF the learner sent in the computer's PDF app. A notice says when it cannot.
+	pub(crate) fn open_sent_pdf(&self, path: &str, cx: &mut Context<Self>) {
+		if let Err(why) = reveal_or_open_path(path, false) {
+			eprintln!("[lesson] could not open {path}: {why}");
+			self.push_notice(why, true, cx);
+		}
 	}
 
 	pub(super) fn push_notice(&self, words: String, error: bool, cx: &mut Context<Self>) {

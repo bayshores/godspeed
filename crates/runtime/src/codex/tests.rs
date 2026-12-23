@@ -1,12 +1,15 @@
 //! The Codex adapter against recorded app-server turns, over in-memory pipes.
 
+use std::sync::atomic::Ordering;
+
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::event::{Ask, End, Part, ToolCall, ToolReply, Usage};
+use crate::health::{Check, Problem};
 use crate::session::{Runtime, Session, SessionSpec};
-use crate::test_peer::{Peer, Seen, fixture, next, replay, runtime, seen_until_end, spec, text_reply};
+use crate::test_peer::{Peer, Seen, count_told, events_until_end, fixture, next, replay, runtime, seen_until_end, spec, text_reply};
 
 /// Opens a session on a new app-server: the handshake, and the thread started or resumed. Gives
 /// the thread request's params too.
@@ -300,25 +303,81 @@ async fn the_models_are_listed_page_by_page() {
 #[tokio::test]
 async fn a_refused_sign_in_in_a_turn_and_a_session_that_cannot_open_are_told() {
 	let (runtime, mut peers) = runtime(FolderAgent::Codex);
-	let told = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-	let count = told.clone();
-	runtime.on_trouble(move || {
-		count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-	});
+	let told = count_told(&runtime);
 	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
 	send(&session, &mut peer, "turn_1").await;
-	let error = json!({ "message": "unexpected status 401 Unauthorized", "codexErrorInfo": "unauthorized", "additionalDetails": null });
-	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_1", "items": [], "status": "failed", "error": error } }))).await;
-	let (_, end) = crate::test_peer::events_until_end(&session).await;
-	assert_eq!(end, End::Failed("unexpected status 401 Unauthorized".into()));
-	assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
+	assert_eq!(ended(&session, &mut peer, "failed", refusal()).await, End::Failed("Codex isn't signed in.".into()), "Codex's own text means nothing to the learner");
+	assert_eq!(told.load(Ordering::SeqCst), 1);
 	let (opened, ()) = tokio::join!(runtime.open(spec(None)), async {
 		let request = peer.recv().await;
 		assert_eq!(request["method"].as_str(), Some("thread/start"));
 		peer.send(&json!({ "id": request["id"], "error": { "code": -32000, "message": "not signed in" } })).await;
 	});
 	assert!(opened.is_err());
-	assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 2);
+	assert_eq!(told.load(Ordering::SeqCst), 2);
+}
+
+/// What Codex says when its sign-in is refused.
+fn refusal() -> Json {
+	json!({ "message": "unexpected status 401 Unauthorized", "codexErrorInfo": "unauthorized", "additionalDetails": null })
+}
+
+/// Ends the running turn as `status` with `error`; gives the end godspeed passes on.
+async fn ended(session: &Session, peer: &mut Peer, status: &str, error: Json) -> End {
+	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn", "items": [], "status": status, "error": error } }))).await;
+	events_until_end(session).await.1
+}
+
+const SIGNED_OUT: Option<(Check, Problem)> = Some((Check::LoggedIn, Problem::SignedOut));
+
+#[tokio::test]
+async fn a_refusal_told_before_the_turns_end_is_its_error_unless_a_retry_got_past_it() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
+	let error = |error: Json, will_retry: bool| note("error", json!({ "threadId": "thr_1", "turnId": "turn", "willRetry": will_retry, "error": error }));
+	let lost = json!({ "message": "stream disconnected", "codexErrorInfo": "other", "additionalDetails": null });
+
+	send(&session, &mut peer, "turn_1").await;
+	peer.send(&error(refusal(), true)).await;
+	peer.send(&error(lost.clone(), false)).await;
+	assert_eq!(ended(&session, &mut peer, "failed", lost.clone()).await, End::Failed("stream disconnected".into()), "the retry failed for another reason");
+	assert_eq!(runtime.health().await.failing(), None, "a refusal that was tried again is not the last word");
+
+	send(&session, &mut peer, "turn_2").await;
+	peer.send(&error(refusal(), false)).await;
+	assert_eq!(ended(&session, &mut peer, "failed", lost).await, End::Failed("Codex isn't signed in.".into()));
+	assert_eq!(runtime.health().await.failing(), SIGNED_OUT);
+}
+
+#[tokio::test]
+async fn a_refused_account_is_signed_out_until_a_turn_completes() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let told = count_told(&runtime);
+	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
+	send(&session, &mut peer, "turn_1").await;
+	ended(&session, &mut peer, "failed", refusal()).await;
+	assert_eq!(runtime.health().await.failing(), SIGNED_OUT);
+	send(&session, &mut peer, "turn_2").await;
+	assert_eq!(ended(&session, &mut peer, "completed", Json::Null).await, End::Completed);
+	assert_eq!(told.load(Ordering::SeqCst), 2, "the check that said signed out runs again");
+	assert_eq!(runtime.health().await.failing(), None);
+	send(&session, &mut peer, "turn_3").await;
+	ended(&session, &mut peer, "completed", Json::Null).await;
+	assert_eq!(told.load(Ordering::SeqCst), 2, "a turn after no refusal starts no check");
+}
+
+#[tokio::test]
+async fn a_refused_account_is_signed_out_until_a_sign_in_ends_well() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
+	send(&session, &mut peer, "turn_1").await;
+	ended(&session, &mut peer, "failed", refusal()).await;
+	for (success, failing) in [(false, SIGNED_OUT), (true, None)] {
+		let (login, _) = tokio::join!(runtime.login(), peer.answer("account/login/start", json!({ "type": "chatgpt", "loginId": "l1", "authUrl": "https://auth.openai.com/oauth/authorize?state=s" })));
+		peer.send(&note("account/login/completed", json!({ "loginId": "l1", "success": success, "error": null }))).await;
+		assert_eq!(login.unwrap().ended.await.unwrap().is_ok(), success);
+		assert_eq!(runtime.health().await.failing(), failing, "the sign-in ended well: {success}");
+	}
 }
 
 async fn connect_codex(runtime: &Runtime, peers: &mut UnboundedReceiver<Peer>) -> Peer {

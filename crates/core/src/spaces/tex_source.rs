@@ -8,7 +8,7 @@ use crate::contracts::space::{FILE_NOT_FOUND, display_name, extension_of, name_o
 
 /// The folder a file sits in: a linked file's folder in the linked tree, or "" for the app's own
 /// copies, which each sit in a folder of their own.
-fn folder_of(file: &Json) -> Option<&str> {
+pub(super) fn folder_of(file: &Json) -> Option<&str> {
 	match file["origin"].as_str() {
 		Some("linked") => Some(file["path"].str_or_empty().rsplit_once('/').map_or("", |(dir, _)| dir)),
 		Some("copied") => Some(""),

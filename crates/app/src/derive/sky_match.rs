@@ -40,7 +40,99 @@ const STOP_WORDS: &[&str] = &[
 /// Prefixes like `"Step 2:"` or `"Part 1 -"` stripped before matching a step title.
 const STEP_PREFIXES: &[&str] = &["step", "part", "topic", "unit", "module", "chapter", "section"];
 
-/// The lowercase alphanumeric words of a step or a topic name, with apostrophes folded.
+/// Words that join two names, as in "Algebra 1 and 2".
+const JOINING_WORDS: &[&str] = &["and", "or", "to", "vs"];
+
+/// The one-letter words for "and" and "or" in Spanish, Portuguese and Italian.
+const JOINING_LETTERS: &[&str] = &["y", "e", "o", "u"];
+
+/// Words before the "I" of a person, as in "What should I know".
+const BEFORE_A_PERSON: &[&str] = &[
+	"do", "did", "can", "could", "should", "would", "will", "must", "have", "am", "when", "if", "what", "how", "why", "that", "everything", "where", "which", "before",
+	"after", "because", "things",
+];
+
+/// Words after the "I" of a person, as in "Problems I missed". Any other "I" is a Roman number.
+const AFTER_A_PERSON: &[&str] = &[
+	"am", "was", "have", "had", "do", "did", "dont", "didnt", "can", "cant", "cannot", "could", "should", "would", "will", "must", "may", "need", "want", "know", "think",
+	"missed", "forgot", "forget", "got", "get", "failed", "found", "find", "keep", "kept", "left", "start", "started", "finish", "finished", "learned", "still", "never",
+	"always", "struggle", "struggled", "understand",
+];
+
+/// The lowercase alphanumeric words of `text`, with apostrophes folded and a Roman number as digits.
+/// A single letter keeps the sign that makes it another name: "c#", "b♭", "c++" and "b+".
+fn words_of(text: &str) -> Vec<String> {
+	let cleaned: String = composed(text).chars().filter(|&ch| ch != '\'' && ch != '\u{2019}').collect();
+	let mut words = Vec::new();
+	let mut word = String::new();
+	for (at, ch) in cleaned.char_indices() {
+		if ch.is_alphanumeric() {
+			word.push(ch);
+			continue;
+		}
+		let is_letter = word.chars().count() == 1 && word.chars().all(char::is_alphabetic);
+		match ch {
+			'#' | '\u{266f}' if is_letter => word.push('#'),
+			'\u{266d}' if is_letter => word.push(ch),
+			'+' if is_letter && cleaned[at..].starts_with("++") => word.push_str("++"),
+			// The plus of "n+1" stands between two values.
+			'+' if is_letter && !cleaned[at + 1..].starts_with(char::is_alphanumeric) => word.push('+'),
+			_ => {}
+		}
+		words.push(std::mem::take(&mut word));
+	}
+	words.push(word);
+	let words: Vec<String> = words.iter().filter(|word| !word.is_empty()).map(|word| word.to_lowercase()).collect();
+	let is_one_of = |list: &[&str], word: Option<&String>| word.is_some_and(|word| list.contains(&word.as_str()));
+	let is_person = |at: usize| words[at] == "i" && (at == 0 || is_one_of(AFTER_A_PERSON, words.get(at + 1)) || is_one_of(BEFORE_A_PERSON, words.get(at - 1)));
+	words.iter().enumerate().map(|(at, word)| if is_person(at) { word.clone() } else { in_digits(word).to_owned() }).collect()
+}
+
+/// `word`, or its digits when it is a Roman number: "Calculus II" is "Calculus 2". The letters V and
+/// X stay, since they are names more often.
+fn in_digits(word: &str) -> &str {
+	match word {
+		"i" => "1",
+		"ii" => "2",
+		"iii" => "3",
+		"iv" => "4",
+		"vi" => "6",
+		"vii" => "7",
+		"viii" => "8",
+		"ix" => "9",
+		_ => word,
+	}
+}
+
+/// The number that a mark says beside its word. The V and X of "Factor V" are Roman numbers there.
+fn number_of(mark: &str) -> Option<u8> {
+	match mark {
+		"v" => Some(5),
+		"x" => Some(10),
+		_ => mark.parse().ok(),
+	}
+}
+
+/// Whether `word` is one letter, with its sign if it has one, or a number of one or two digits.
+fn is_mark(word: &str) -> bool {
+	word.len() < 2 || word.ends_with(['#', '\u{266d}', '+']) || (word.len() == 2 && is_number(word))
+}
+
+/// Whether two marks may be one name. A single plus is often left out, as in "K channels" for "K+
+/// channels".
+fn is_same_mark(a: &str, b: &str) -> bool {
+	a == b || a.strip_suffix('+') == Some(b) || b.strip_suffix('+') == Some(a)
+}
+
+/// The word that the mark at `at` belongs to, on the side `before` says, past other marks and joining
+/// words: "algebra" for both numbers of "Algebra 1 and 2".
+fn word_beside(words: &[String], at: usize, before: bool) -> Option<String> {
+	let is_name = |word: &&String| !is_mark(word) && !JOINING_WORDS.contains(&word.as_str());
+	let word = if before { words[..at].iter().rev().find(is_name) } else { words[at + 1..].iter().find(is_name) };
+	Some(stem_token(word?))
+}
+
+/// The words of a step or a topic name.
 struct NameWords {
 	all: Vec<String>,
 	/// How many of `all` are a leading `"step N"`: two or none.
@@ -49,12 +141,7 @@ struct NameWords {
 
 impl NameWords {
 	fn read(text: &str) -> NameWords {
-		let cleaned: String = composed(text).chars().filter(|&ch| ch != '\'' && ch != '\u{2019}').collect();
-		let all: Vec<String> = cleaned
-			.split(|ch: char| !ch.is_alphanumeric())
-			.filter(|word| !word.is_empty())
-			.map(|word| word.to_lowercase())
-			.collect();
+		let all = words_of(text);
 		let prefix = if all.len() >= 3 && STEP_PREFIXES.contains(&all[0].as_str()) && is_number(&all[1]) { 2 } else { 0 };
 		NameWords { all, prefix }
 	}
@@ -63,23 +150,47 @@ impl NameWords {
 		&self.all[self.prefix..]
 	}
 
-	/// The one-letter words and one-digit numbers, which `meaningful_tokens` leaves out, without the
-	/// words "a" and "i" unless they end the name, as in "Vitamin A".
-	fn marks(&self) -> impl Iterator<Item = &String> {
+	/// The marks, which `meaningful_tokens` leaves out, each with its place in `without_prefix`. The
+	/// words "a" and "i" are none unless they end the name, as in "Vitamin A".
+	fn marks(&self) -> impl Iterator<Item = (usize, &String)> {
 		let words = self.without_prefix();
-		words.iter().enumerate().filter(|(at, word)| word.len() < 2 && (at + 1 == words.len() || !STOP_WORDS.contains(&word.as_str()))).map(|(_, word)| word)
+		words.iter().enumerate().filter(|(at, word)| is_mark(word) && (at + 1 == words.len() || !STOP_WORDS.contains(&word.as_str())))
 	}
 
-	/// How much of this name sets it apart from others with the same tokens.
-	fn detail(&self) -> usize {
-		self.prefix + self.marks().count()
+	/// Where `mark` stands in `without_prefix`. The "a" of "Hepatitis B: a quick check" is no mark.
+	fn places_of(&self, mark: &str) -> impl Iterator<Item = usize> {
+		let words = self.without_prefix();
+		let is_name = |at: usize| words.get(at).is_some_and(|word| !is_mark(word) && !JOINING_WORDS.contains(&word.as_str()));
+		let is_article = move |at: usize| words[at] == "a" && at > 0 && is_mark(&words[at - 1]) && is_name(at + 1);
+		words.iter().enumerate().filter(move |(at, word)| is_same_mark(word, mark) && !is_article(*at)).map(|(at, _)| at)
 	}
 
-	/// Whether this topic name's prefix and marks all stand in `step`. A prefix counts as a pair,
-	/// so the plan's own `"Step 2"` never picks `"Unit 2"`.
-	fn stands_in(&self, step: &NameWords) -> bool {
+	/// Whether this name's mark at `at` stands in `step` beside the same word as here.
+	fn is_in_place(&self, (at, mark): (usize, &String), step: &NameWords) -> bool {
+		step.places_of(mark).any(|there| self.has_same_neighbor(at, step, there))
+	}
+
+	/// Whether the word at `there` in `step` stands beside the same word as this name's mark at `at`:
+	/// the word before the mark, or the one after it when the mark comes first ("C major scale").
+	fn has_same_neighbor(&self, at: usize, step: &NameWords, there: usize) -> bool {
+		let neighbor = [true, false].into_iter().find_map(|before| Some((before, word_beside(self.without_prefix(), at, before)?)));
+		neighbor.is_some_and(|(before, word)| word_beside(step.without_prefix(), there, before) == Some(word))
+	}
+
+	/// How well this topic name fits `step`, or None unless its prefix and marks all stand there. A
+	/// prefix counts as a pair, so the plan's own `"Step 2"` never picks `"Unit 2"`. A name whose marks
+	/// all stand beside their own neighbor fits best, so the 1 of "Algebra 2 (part 1)" never picks
+	/// "Algebra 1". Then the most detailed name does, then the one whose marks are written the same.
+	fn fit_in(&self, step: &NameWords) -> Option<(bool, usize, usize)> {
 		let prefix = &self.all[..self.prefix];
-		(prefix.is_empty() || step.all.windows(2).any(|pair| pair == prefix)) && self.marks().all(|mark| step.without_prefix().contains(mark))
+		let stands = (prefix.is_empty() || step.all.windows(2).any(|pair| pair == prefix)) && self.marks().all(|(_, mark)| step.places_of(mark).next().is_some());
+		let written_the_same = self.marks().filter(|(_, mark)| step.without_prefix().contains(mark)).count();
+		stands.then(|| (self.has_marks_in_place(step), self.prefix + self.marks().count(), written_the_same))
+	}
+
+	/// Whether this name has marks and all of them stand in `step` beside the same word as here.
+	fn has_marks_in_place(&self, step: &NameWords) -> bool {
+		self.marks().next().is_some() && self.marks().all(|mark| self.is_in_place(mark, step))
 	}
 
 	/// Whether `step` names a sibling of this topic: `"Unit 2"` where this one has `"Unit 1"`, or
@@ -87,9 +198,20 @@ impl NameWords {
 	fn is_sibling_of(&self, step: &NameWords) -> bool {
 		let prefix = &self.all[..self.prefix];
 		let numbers_another = step.all.windows(2).any(|pair| prefix.first() == Some(&pair[0]) && is_number(&pair[1])) && !step.all.windows(2).any(|pair| pair == prefix);
-		// The 3 of "3 problems" is no other name for the C of "Pointers in C".
-		let marks_another = self.marks().filter(|mark| !step.without_prefix().contains(mark)).any(|mark| {
-			step.marks().any(|other| is_number(other) == is_number(mark) && !self.without_prefix().contains(other))
+		let marks_another = self.marks().any(|(at, mark)| {
+			// The 3 of "Diabetes: 3 questions" is no other name for the 2 of "Type 2 diabetes", and the 1
+			// of "Algebra 2 (part 1)" is not the 1 of "Algebra 1". "Type 1 and 2 errors" has both.
+			let is_other_number = |other: &String| number_of(other).is_some_and(|number| number_of(mark).is_some_and(|own| own != number)) && self.places_of(other).next().is_none();
+			if !self.is_in_place((at, mark), step) && step.marks().any(|(there, other)| is_other_number(other) && self.has_same_neighbor(at, step, there)) {
+				return true;
+			}
+			if is_number(mark) {
+				return false;
+			}
+			// "Ser o estar" is about the topic "Ser y estar", and the 3 of "3 problems" is no other name
+			// for the C of "Pointers in C".
+			let names_another = |other: &String| !is_number(other) && self.places_of(other).next().is_none() && ![mark, other].iter().all(|word| JOINING_LETTERS.contains(&word.as_str()));
+			step.places_of(mark).next().is_none() && step.marks().any(|(_, other)| names_another(other))
 		});
 		numbers_another || marks_another
 	}
@@ -112,7 +234,7 @@ fn meaningful_tokens(words: &[String]) -> Vec<String> {
 	let mut seen = HashSet::new();
 	let mut out = Vec::new();
 	for word in words {
-		if word.len() < 2 || STOP_WORDS.contains(&word.as_str()) {
+		if is_mark(word) || STOP_WORDS.contains(&word.as_str()) {
 			continue;
 		}
 		let stemmed = stem_token(word);
@@ -155,26 +277,26 @@ fn match_query(indexed: &[IndexedTopic<'_>], token_freq: &HashMap<&str, usize>, 
 	}
 	let q_tokens = meaningful_tokens(step.without_prefix());
 	let q_set: HashSet<&str> = q_tokens.iter().map(String::as_str).collect();
-	let scored: Vec<(u32, &IndexedTopic<'_>)> = candidates.iter().map(|t| (score_topic(&q_tokens, &q_set, t, token_freq), *t)).filter(|(score, _)| *score > 0).collect();
+	let scored: Vec<(u32, &IndexedTopic<'_>)> = candidates.iter().map(|t| (score_topic(&step, &q_tokens, &q_set, t, token_freq), *t)).filter(|(score, _)| *score > 0).collect();
 	let best_score = scored.iter().map(|(score, _)| *score).max().unwrap_or(0);
 	let best: Vec<&IndexedTopic<'_>> = scored.into_iter().filter(|(score, _)| *score == best_score).map(|(_, topic)| topic).collect();
 	told_apart(&best, &step)
 }
 
 /// The ids of at most two of the equally `best` topics. Of those with the same tokens only the ones
-/// whose prefix and marks stand in `step` stay, and of these the most detailed: "Algebra 2" before
-/// "Algebra". A dark sky is better than a wrong topic.
+/// that fit `step` best stay: "Algebra 2" before "Algebra". A dark sky is better than a wrong topic.
 fn told_apart(best: &[&IndexedTopic<'_>], step: &NameWords) -> Vec<String> {
 	let picked = best.iter().filter(|topic| {
 		let twins: Vec<_> = best.iter().filter(|other| other.tokens.len() == topic.tokens.len() && other.tokens.iter().all(|tok| topic.tokens.contains(tok))).collect();
-		twins.len() == 1 || (topic.name.stands_in(step) && !twins.iter().any(|other| other.name.stands_in(step) && other.name.detail() > topic.name.detail()))
+		let fit = topic.name.fit_in(step);
+		twins.len() == 1 || (fit.is_some() && twins.iter().all(|other| other.name.fit_in(step) <= fit))
 	});
 	picked.map(|topic| topic.id.to_owned()).take(2).collect()
 }
 
 /// Scores how specifically `q_tokens` match `topic`, returning 0 when the overlap is too weak or
 /// ambiguous to highlight confidently.
-fn score_topic(q_tokens: &[String], q_set: &HashSet<&str>, topic: &IndexedTopic<'_>, token_freq: &HashMap<&str, usize>) -> u32 {
+fn score_topic(step: &NameWords, q_tokens: &[String], q_set: &HashSet<&str>, topic: &IndexedTopic<'_>, token_freq: &HashMap<&str, usize>) -> u32 {
 	let t_tokens = &topic.tokens;
 	let shared = t_tokens.iter().filter(|tok| q_set.contains(tok.as_str())).count();
 	if shared == 0 {
@@ -182,8 +304,9 @@ fn score_topic(q_tokens: &[String], q_set: &HashSet<&str>, topic: &IndexedTopic<
 	}
 	let starts_same = q_tokens.first() == t_tokens.first();
 	// Tier 3 (highest): every meaningful token of the topic appears in the query
-	// (e.g. "Bayes' rule with a medical test" contains "Bayes' rule").
-	if shared == t_tokens.len() && (t_tokens.len() >= 2 || t_tokens[0].len() >= 4) {
+	// (e.g. "Bayes' rule with a medical test" contains "Bayes' rule"). A short one alone needs its
+	// number or letter beside it, as in "Lab 10".
+	if shared == t_tokens.len() && (t_tokens.len() >= 2 || t_tokens[0].len() >= 4 || topic.name.has_marks_in_place(step)) {
 		let coverage = (shared * 100 / q_tokens.len().max(1)) as u32;
 		return 30_000 + (shared as u32) * 1_000 + coverage + u32::from(starts_same) * 50;
 	}
@@ -310,10 +433,79 @@ mod tests {
 	}
 
 	#[test]
+	fn a_sign_after_a_letter_makes_another_name() {
+		let scales = ["C major scale", "C# major scale"];
+		assert_eq!(lit(&scales, "C# major scale"), ["C# major scale"]);
+		assert_eq!(lit(&scales, "Build the C\u{266f} major scale"), ["C# major scale"]);
+		assert_eq!(lit(&scales, "C major scale"), ["C major scale"]);
+		assert!(lit(&scales[1..], "C major scale").is_empty(), "the space has no topic for the C major scale");
+		assert_eq!(lit(&["B major scale", "B\u{266d} major scale"], "Play the B\u{266d} major scale"), ["B\u{266d} major scale"]);
+		assert_eq!(lit(&["C pointers", "C++ pointers"], "C++ pointers practice"), ["C++ pointers"]);
+		assert_eq!(lit(&["K+ channels", "Pumps"], "How K channels work"), ["K+ channels"]);
+		let trees = ["B trees", "B+ trees"];
+		assert_eq!(lit(&trees, "B+ trees insertion"), ["B+ trees"]);
+		assert_eq!(lit(&trees, "B trees insertion"), ["B trees"]);
+	}
+
+	#[test]
+	fn a_number_lights_the_topic_only_beside_the_same_word() {
+		let courses = ["Algebra 1", "Algebra 2"];
+		for step in ["Algebra 2 (part 1)", "1. Algebra 2 review"] {
+			assert_eq!(lit(&courses, step), ["Algebra 2"], "{step}");
+		}
+		let acts = ["Act 1 themes", "Act 2 themes"];
+		assert_eq!(lit(&acts, "Act 2, scene 1: themes"), ["Act 2 themes"]);
+		assert_eq!(lit(&["Algebra", "Algebra 2"], "Algebra 2 (part 1)"), ["Algebra 2"]);
+		assert!(lit(&["Algebra 1", "Geometry"], "Algebra 2 (part 1)").is_empty(), "the space has no topic for Algebra 2");
+		assert!(lit(&["Type 2 diabetes", "Asthma"], "Type 1 diabetes: 2 questions").is_empty(), "the space has no topic for type 1");
+		assert_eq!(lit(&courses, "Algebra 1 and 2"), courses);
+		assert_eq!(lit(&acts, "Themes of Acts 1 and 2"), acts);
+		assert_eq!(lit(&["C major scale", "G major scale"], "C and G major scales"), ["C major scale", "G major scale"]);
+		assert_eq!(lit(&["Vitamin A", "Vitamin C"], "Vitamins A and C"), ["Vitamin A", "Vitamin C"]);
+	}
+
+	#[test]
+	fn a_number_of_two_digits_or_in_roman_letters_is_a_name_too() {
+		assert!(lit(&["Week 1 vocab"], "Week 10 vocab practice").is_empty(), "the space has no topic for week 10");
+		assert_eq!(lit(&["Week 1 vocab", "Week 10 vocab"], "Week 10 vocab practice"), ["Week 10 vocab"]);
+		assert_eq!(lit(&["World War I", "World War II"], "World War 2 causes"), ["World War II"]);
+		assert!(lit(&["Calculus 1"], "Calculus II review").is_empty(), "the space has no topic for Calculus 2");
+		assert_eq!(lit(&["Calculus 1", "Calculus 2"], "Calculus II review"), ["Calculus 2"]);
+		let courses = ["Algebra 1", "Algebra 2"];
+		for person in ["What should I know about algebra", "Algebra problems I missed", "Where I need help with algebra"] {
+			assert!(lit(&courses, person).is_empty(), "the I of {person:?} is no number");
+		}
+		assert_eq!(lit(&["Type 1 vs type 2 errors", "Power"], "Type 2 errors"), ["Type 1 vs type 2 errors"]);
+		assert_eq!(lit(&["World War I and II", "Rome"], "World War 2 causes"), ["World War I and II"]);
+		let factors = ["Factor V Leiden", "Factor VIII"];
+		assert_eq!(lit(&factors, "Factor V"), ["Factor V Leiden"]);
+		assert!(!lit(&factors, "Factor V mutations").contains(&"Factor VIII"));
+		assert!(lit(&["Henry IV"], "Henry V themes").is_empty(), "the space has no topic for Henry V");
+	}
+
+	#[test]
+	fn a_short_name_lights_with_its_number() {
+		assert_eq!(lit(&["Act I", "Act II", "Act III"], "Act II summary"), ["Act II"]);
+		assert_eq!(lit(&["Lab 9", "Lab 10", "Lab 11"], "Lab 10 write-up"), ["Lab 10"]);
+		assert!(lit(&["Lab 9"], "Lab safety").is_empty());
+	}
+
+	#[test]
+	fn another_word_for_and_names_no_other_topic() {
+		assert_eq!(lit(&["Ser y estar", "Saber y conocer"], "Ser o estar"), ["Ser y estar"]);
+		assert!(lit(&["E minor scale"], "Build the D minor scale").is_empty(), "the space has no topic for the D minor scale");
+	}
+
+	#[test]
 	fn a_count_or_an_article_in_a_step_names_no_other_topic() {
+		let types = ["Type 2 diabetes", "Asthma"];
+		assert_eq!(lit(&types, "Diabetes: 3 questions"), ["Type 2 diabetes"]);
+		assert!(lit(&types, "Type 1 diabetes").is_empty(), "the space has no topic for type 1");
 		assert_eq!(lit(&["Pointers in C", "Arrays"], "Pointers: 3 practice problems"), ["Pointers in C"]);
 		assert_eq!(lit(&["Pointers in C", "Arrays"], "2. Pointers"), ["Pointers in C"]);
 		assert_eq!(lit(&["Area of a circle", "Volume"], "Area of circles: 3 problems"), ["Area of a circle"]);
+		assert_eq!(lit(&["Hepatitis A", "Hepatitis B"], "Hepatitis B: a quick check"), ["Hepatitis B"]);
+		assert!(lit(&["Hepatitis A", "Asthma"], "Hepatitis B: a quick check").is_empty(), "the space has no topic for hepatitis B");
 	}
 
 	#[test]

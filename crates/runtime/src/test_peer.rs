@@ -1,5 +1,8 @@
 //! The agent's end of the pipes, played by a test, and what the adapter tests share.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use gs_base::clock;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json, stringify};
@@ -62,6 +65,16 @@ pub fn runtime(agent: FolderAgent) -> (Runtime, mpsc::UnboundedReceiver<Peer>) {
 		Started { reader: Box::new(reader), writer: Box::new(writer), process: None }
 	});
 	(runtime, rx)
+}
+
+/// Counts how often `runtime` says the agent may need setting up again.
+pub fn count_told(runtime: &Runtime) -> Arc<AtomicUsize> {
+	let told = Arc::new(AtomicUsize::new(0));
+	let count = told.clone();
+	runtime.on_trouble(move || {
+		count.fetch_add(1, Ordering::SeqCst);
+	});
+	told
 }
 
 pub fn spec(resume: Option<&str>) -> SessionSpec {

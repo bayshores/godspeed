@@ -804,7 +804,7 @@ fn a_running_key_check_locks_only_the_keys_own_controls() {
 			t.changing_tavily = true;
 			t.save_tavily(window, cx);
 			t.toggle_graph_enabled(false, cx);
-			assert!(t.escape(cx) && t.changing_tavily, "Escape closed the editor of a key that is still being checked");
+			assert!(t.escape(window, cx) && t.changing_tavily, "Escape closed the editor of a key that is still being checked");
 		});
 	})
 	.unwrap();
@@ -824,8 +824,54 @@ fn a_running_key_check_locks_only_the_keys_own_controls() {
 		settle(&mut cx, window);
 		assert_eq!(locked(&mut cx, window, ctl("settings-teaching", "tavily-cancel")), checking, "Cancel with a check running: {checking}");
 	}
-	assert!(cx.update(|cx| teaching.update(cx, |t, cx| t.escape(cx) && !t.changing_tavily)), "Escape closes the editor once the check ended");
+	let closed = cx.update_window(window, |_, window, cx| teaching.update(cx, |t, cx| t.escape(window, cx) && !t.changing_tavily)).unwrap();
+	assert!(closed, "Escape closes the editor once the check ended");
 	let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Opening another rule keeps the words typed in the first one and closes a field with nothing new
+/// in it. Esc closes one field at a time: the one typed in, else the last opened.
+#[test]
+fn opening_another_rule_keeps_the_words_typed_in_the_first() {
+	const FIRST: (&str, &str) = ("facts", "Always cite the textbook section or lecture page when verifying a theorem.");
+	const SECOND: (&str, &str) = ("facts", "Show exact counterexamples before stating the general condition.");
+	const THIRD: (&str, &str) = ("voice", "Keep explanations under four sentences unless I ask for more.");
+	let mut cx = headless::context();
+	let (window, harness) = headless::open(&mut cx, size(px(1200.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+	show_teacher(&mut cx, window, &harness, sample_teaching_fixture());
+	let teaching = cx.update(|cx| harness.read(cx).teaching.clone());
+	let open = |cx: &mut HeadlessAppContext, (area_id, rule): (&'static str, &str)| {
+		cx.update_window(window, |_, window, cx| teaching.update(cx, |t, cx| t.begin_edit_rule(area_id, rule.to_owned(), window, cx))).unwrap();
+		settle(cx, window);
+	};
+	let words = |cx: &mut HeadlessAppContext| {
+		cx.update(|cx| [FIRST, SECOND, THIRD].map(|(area_id, rule)| teaching.read(cx).rule_edit(area_id, rule).map(|input| input.read(cx).value().to_string())))
+	};
+	let typed = || Some("Always cite the page.".to_owned());
+
+	open(&mut cx, FIRST);
+	cx.update_window(window, |_, window, cx| {
+		let input = teaching.read(cx).rule_edit(FIRST.0, FIRST.1).cloned().expect("the first rule opened");
+		input.update(cx, |input, cx| {
+			input.focus(window, cx);
+			input.set_value("Always cite the page.", window, cx);
+		});
+	})
+	.unwrap();
+	open(&mut cx, SECOND);
+	assert_eq!(words(&mut cx), [typed(), Some(SECOND.1.to_owned()), None], "opening the second rule dropped the first one's words");
+	open(&mut cx, THIRD);
+	assert_eq!(words(&mut cx), [typed(), None, Some(THIRD.1.to_owned())], "a field with nothing new in it stayed open");
+	// The card lists the voice rule first, then the two on facts.
+	for (thing, drawn) in [("rule-save-0", true), ("rule-save-1", true), ("rule-save-2", false)] {
+		assert_eq!(shows(&mut cx, window, ctl("settings-teaching", thing)), drawn, "{thing}");
+	}
+
+	let escape = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, cx| teaching.update(cx, |t, cx| t.escape(window, cx))).unwrap();
+	assert!(escape(&mut cx));
+	assert_eq!(words(&mut cx), [None, None, Some(THIRD.1.to_owned())], "Esc did not close the field typed in, alone");
+	assert!(escape(&mut cx));
+	assert_eq!(words(&mut cx), [None, None, None], "Esc did not close the last opened field");
 }
 
 fn locked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {

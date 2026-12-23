@@ -239,10 +239,8 @@ impl AgentSetupState {
 	}
 
 	pub(crate) fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
-		if let Err(err) = crate::os::open::open_external_url(url) {
-			self.error = Some(err.into());
-			cx.notify();
-		}
+		self.error = crate::os::open::open_external_url(url).err().map(SharedString::from);
+		cx.notify();
 	}
 
 	pub(crate) fn start_login(&mut self, cx: &mut Context<Self>) {

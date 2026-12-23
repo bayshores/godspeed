@@ -18,7 +18,7 @@ use super::screens_haptics::{drag_to, let_go, press};
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_moves::new_space;
 use super::scroll_glides::{bounds, cite, down, next_frame, wheel};
-use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, open_whole_in, sample_pixel, settle, tab_to, views};
+use super::{HEIGHT, WIDTHS, bring_to_front, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, go_to_another_app, open_in, open_whole_in, sample_pixel, settle, tab_to, views};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox};
 use crate::headless;
 use crate::kit::one_window::TWO_COL_AT;
@@ -290,6 +290,42 @@ fn check_inline_rename_and_more_dialogs() {
 	click_in_sight(&mut cx, window, ctl("lesson-discard", "cancel"));
 	settle(&mut cx, window);
 	check_a_read_only_chat_keeps_its_problem(&mut cx, window, &page);
+}
+
+/// Going to another app is not leaving the title: half a title is not saved, and the field is
+/// still open on return. It saves once the learner goes on to something else in the window, also
+/// when the press that brings the window back is the one that leaves the field.
+#[test]
+fn a_half_typed_title_waits_while_the_learner_is_in_another_app() {
+	for left_by_the_returning_press in [false, true] {
+		let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = seed_panels(&mut cx, &frame);
+		bring_to_front(&mut cx, window);
+		let title = |cx: &mut HeadlessAppContext| cx.update(|cx| page.read(cx).title().to_string());
+		let old = title(&mut cx);
+		cx.update_window(window, |_, window, cx| page.update(cx, |page, cx| page.start_rename(window, cx))).unwrap();
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| window.input("Bayes and", cx)).unwrap();
+		settle(&mut cx, window);
+
+		go_to_another_app(&mut cx, window);
+		let typed = cx.update(|cx| page.read(cx).panels.rename.as_ref().map(|rename| rename.field.read(cx).value().to_string()));
+		assert_eq!(typed.as_deref(), Some("Bayes and"), "going to another app closed the title's field");
+		assert_eq!(title(&mut cx), old, "going to another app saved half a title");
+
+		if !left_by_the_returning_press {
+			bring_to_front(&mut cx, window);
+			assert!(cx.update(|cx| page.read(cx).is_renaming()), "coming back closed the title's field");
+		}
+		cx.update_window(window, |_, window, cx| {
+			let writing = page.read(cx).writing.read(cx).input().clone();
+			writing.update(cx, |input, cx| input.focus(window, cx));
+		})
+		.unwrap();
+		bring_to_front(&mut cx, window);
+		assert!(!cx.update(|cx| page.read(cx).is_renaming()), "leaving the field kept it open, by the returning press: {left_by_the_returning_press}");
+		assert_eq!(title(&mut cx), "Bayes and", "leaving the field did not save the title, by the returning press: {left_by_the_returning_press}");
+	}
 }
 
 /// A read-only chat keeps its open problem and plan: neither its More menu nor Esc offers to

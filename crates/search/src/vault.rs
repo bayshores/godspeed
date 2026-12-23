@@ -129,6 +129,16 @@ mod tests {
 	}
 
 	#[test]
+	fn a_word_beside_an_arrow_or_an_emoji_is_found() {
+		let text = "stress→cortisol→glucose. 📌Important ⚠️Careful ✅Done C++ n+1 C♯";
+		let index = VaultIndex::new(vec![entry("Marks.md", text, VaultOwner::Learner), entry("Other.md", "Nothing of C or n.", VaultOwner::Learner)]);
+		for query in ["stress", "cortisol", "glucose", "important", "careful", "done", "C++", "n+1", "C♯", "✅", "stress→cortisol"] {
+			let found: Vec<String> = index.search(query, 5).into_iter().map(|hit| hit.path).collect();
+			assert_eq!(found, ["Marks.md"], "{query}");
+		}
+	}
+
+	#[test]
 	fn words_of_languages_without_spaces_are_found() {
 		let index = VaultIndex::new(vec![
 			entry("Search.md", "\u{4e8c}\u{5206}\u{67e5}\u{627e}\u{7b97}\u{6cd5}\u{9700}\u{8981}\u{6709}\u{5e8f}\u{6570}\u{7ec4}\u{3002}", VaultOwner::Learner),

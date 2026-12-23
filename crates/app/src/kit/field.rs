@@ -7,10 +7,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Size, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Entity, Focusable as _, Hsla, MouseButton, Pixels, SharedString, Stateful, TestSupportExt as _, Window, anchored, deferred, div, point, px};
+use gpui_kit::{AnyElement, App, Bounds, Context, Div, ElementId, Entity, Focusable as _, Hsla, MouseButton, Pixels, SharedString, Stateful, Subscription, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
 use super::ctl;
 use super::error_line::{bar_field_error, field_error};
@@ -71,6 +71,41 @@ pub(crate) fn focused_by_press(el: Stateful<Div>, state: &Entity<TextareaState>)
 			window.prevent_default();
 		}
 	})
+}
+
+/// Runs `left` when the learner leaves the one-line field `state` for something else in the window.
+/// Going to another app is not leaving it: the field keeps its words, and has the keyboard again
+/// when the window comes back.
+pub(crate) fn on_left<T: 'static>(state: &Entity<InputState>, window: &mut Window, cx: &mut Context<T>, left: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static) -> Subscription {
+	let left = Rc::new(left);
+	// The window went to the back while the field had the keyboard.
+	let away = Rc::new(Cell::new(false));
+	let (on_blur, went_away) = (left.clone(), away.clone());
+	let blurred = cx.subscribe_in(state, window, move |this, _, event: &InputEvent, window, cx| {
+		if !matches!(event, InputEvent::Blur) {
+			return;
+		}
+		if window.is_window_active() {
+			on_blur(this, window, cx);
+		} else {
+			went_away.set(true);
+		}
+	});
+	let field = state.downgrade();
+	let returned = cx.observe_window_activation(window, move |_, window, cx| {
+		if !window.is_window_active() || !away.take() {
+			return;
+		}
+		// The press that brings the window back can move the keyboard before a frame is drawn, and
+		// the field then sends no blur of its own.
+		let (field, left) = (field.clone(), left.clone());
+		cx.on_next_frame(window, move |this, window, cx| {
+			if field.upgrade().is_some_and(|field| !field.read(cx).focus_handle(cx).is_focused(window)) {
+				left(this, window, cx);
+			}
+		});
+	});
+	Subscription::join(blurred, returned)
 }
 
 fn bar_field_height(bar_h: Pixels) -> Pixels {

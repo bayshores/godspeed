@@ -347,6 +347,42 @@ mod tests {
 	}
 
 	#[test]
+	fn a_derivative_or_an_integral_is_of_all_that_was_typed() {
+		for (typed, expected) in [
+			("d/dx x(x+1) =", "2x+1"),
+			("d/dx (x+1)^2 =", "2x+2"),
+			("d/dx (x+1)*3 =", "3"),
+			("d/dx x^2 + 3x =", "2x+3"),
+			("d/dx d/dx x^3 =", "6x"),
+			("d/dx (d/dx x^3) =", "6x"),
+			("(d/dx (x+1))(x+2) =", "x+2"),
+			("$\\frac{d}{dx}(x^2)+\\frac{d}{dx}(x^3)=$", "3x^2+2x"),
+			("int x dx/2 =", "\\frac{x^2}{4}+C"),
+			("$\\int \\frac{dx}{x}=$", "\\ln(\\vert x\\vert)+C"),
+			("int_0^(2pi) sin x dx =", "0"),
+			("int_0^1 2x dx =", "1"),
+			("int_0^5(9.8)t dt =", "122.5"),
+			("int_0^1 (dx/(1+x^2)) =", "\\frac{\\pi}{4}\\approx 0.7853981634"),
+			("int (x^2+1)^2 dx =", "\\frac{x^5}{5}+\\frac{2x^3}{3}+x+C"),
+			("int_0^1 (x^2+1)^2 dx =", "\\frac{28}{15}\\approx 1.866666667"),
+			("int_0^2 (x^2-2x)^2 dx =", "\\frac{16}{15}\\approx 1.066666667"),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), Some(expected), "{typed}");
+		}
+		for unfinished in ["int_-1^1 1/x dx =", "int_-1^1 (1+1/x)^2 dx =", "int (x^2+1)^200 dx ="] {
+			assert_eq!(answer_latex(unfinished), None, "{unfinished}");
+		}
+	}
+
+	#[test]
+	fn a_number_in_e_notation_keeps_its_power_before_a_letter() {
+		for (typed, expected) in [("t = 500\n3e8t =", "150000000000"), ("E = 8\nx = 1\n2E+3x =", "19"), ("x = 2\n1.6e-19x =", "3.2\\times10^{-19}"), ("x = 3\n2e3x =", "6000"), ("2e3cos(0) =", "2000"), ("5e - 2 =", "11.59140914")] {
+			let answer = answer_latex(typed).unwrap_or_default();
+			assert_eq!(answer.rsplit("\\approx ").next(), Some(expected), "{typed}: {answer}");
+		}
+	}
+
+	#[test]
 	fn a_long_decimal_keeps_its_whole_digits() {
 		for (typed, expected) in [("123456789012.5 + 0.25 =", "123456789012.75"), ("1234567890.5 + 1 =", "1234567891.5")] {
 			assert_eq!(answer_latex(typed).as_deref(), Some(expected), "{typed}");

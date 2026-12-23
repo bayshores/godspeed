@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, Focusable as _, ScrollHandle, SharedString, Subscription, Task, Window};
 use gs_core::records::teaching_areas::{DEFAULT_RULE_AREA, RULE_MAX_CHARS, clean_line};
 use gs_core::session::jobs::JobKind;
 use gs_json::{Json, Obj, json};
@@ -33,7 +33,22 @@ pub(crate) enum TeachingCard {
 enum CommitAfter {
 	None,
 	ClearRuleInput(AnyWindowHandle),
-	ClearEditRule,
+	/// Close the field of the rule with this area and these old words.
+	CloseRuleEdit(&'static str, String),
+}
+
+/// A rule being changed: its area, its saved words and the field that holds the new ones.
+struct RuleEdit {
+	area_id: &'static str,
+	rule: String,
+	input: Entity<InputState>,
+	_sub: Subscription,
+}
+
+impl RuleEdit {
+	fn is(&self, area_id: &str, rule: &str) -> bool {
+		self.area_id == area_id && self.rule == rule
+	}
 }
 
 /// Live state for the teaching half of Settings → Teacher.
@@ -44,8 +59,8 @@ pub(crate) struct SettingsTeachingPage {
 	pub(crate) notes: Read<Vec<RememberedNoteRecord>>,
 	pub(crate) web_search: Read<WebSearchRecord>,
 	pub(crate) rule_input: Entity<InputState>,
-	/// The rule being changed: its area, its saved words and the field that holds the new ones.
-	pub(crate) editing_rule: Option<(&'static str, String, Entity<InputState>)>,
+	/// The rules being changed, the last opened last.
+	rule_edits: Vec<RuleEdit>,
 	pub(crate) tavily_input: Entity<InputState>,
 	pub(crate) changing_tavily: bool,
 	pub(crate) instructions_open: bool,
@@ -71,7 +86,6 @@ pub(crate) struct SettingsTeachingPage {
 	pub(super) _action: Option<Task<()>>,
 	_key_action: Option<Task<()>>,
 	_subs: Vec<Subscription>,
-	_edit_sub: Option<Subscription>,
 }
 
 impl SettingsTeachingPage {
@@ -102,7 +116,7 @@ impl SettingsTeachingPage {
 			notes: Read::Waiting { since: now },
 			web_search: Read::Waiting { since: now },
 			rule_input,
-			editing_rule: None,
+			rule_edits: Vec::new(),
 			tavily_input,
 			changing_tavily: false,
 			instructions_open: false,
@@ -125,7 +139,6 @@ impl SettingsTeachingPage {
 			_action: None,
 			_key_action: None,
 			_subs: vec![rule_sub, tavily_sub, instructions_sub],
-			_edit_sub: None,
 		}
 	}
 
@@ -202,10 +215,8 @@ impl SettingsTeachingPage {
 	}
 
 	pub(crate) fn open_tavily_signup(&mut self, url: &str, cx: &mut Context<Self>) {
-		if let Err(err) = crate::os::open::open_external_url(url) {
-			self.tavily_error = Some(err.into());
-			cx.notify();
-		}
+		self.tavily_error = crate::os::open::open_external_url(url).err().map(SharedString::from);
+		cx.notify();
 	}
 
 	/// Marks a save as started: no second one until it lands, and reads begun before it leave the
@@ -256,10 +267,7 @@ impl SettingsTeachingPage {
 									this.rule_input.update(cx, |input, cx| input.set_value("", window, cx));
 								});
 							}
-							CommitAfter::ClearEditRule => {
-								this.editing_rule = None;
-								this._edit_sub = None;
-							}
+							CommitAfter::CloseRuleEdit(area_id, rule) => this.close_rule_edit(area_id, &rule),
 						}
 					}
 					Ok(Err(err)) | Err(err) => {
@@ -360,38 +368,57 @@ impl SettingsTeachingPage {
 	}
 
 	pub(crate) fn begin_edit_rule(&mut self, area_id: &'static str, rule: String, window: &mut Window, cx: &mut Context<Self>) {
+		// A field with nothing new in it closes; one with typed words stays open beside this one.
+		self.rule_edits.retain(|edit| edit.input.read(cx).value().trim() != edit.rule);
 		let value = rule.clone();
 		let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
-		let sub = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+		let old = rule.clone();
+		let _sub = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
 			if matches!(event, InputEvent::PressEnter { .. }) {
-				this.save_edit_rule(cx);
+				this.save_edit_rule(area_id, &old, cx);
 			}
 		});
-		self.editing_rule = Some((area_id, rule, input));
-		self._edit_sub = Some(sub);
+		self.rule_edits.push(RuleEdit { area_id, rule, input, _sub });
 		self.error = None;
 		cx.notify();
 	}
 
-	pub(crate) fn cancel_edit_rule(&mut self, cx: &mut Context<Self>) {
-		self.editing_rule = None;
-		self._edit_sub = None;
+	/// The field that changes `rule` of the area `area_id`, while it is open.
+	pub(crate) fn rule_edit(&self, area_id: &str, rule: &str) -> Option<&Entity<InputState>> {
+		self.rule_edits.iter().find(|edit| edit.is(area_id, rule)).map(|edit| &edit.input)
+	}
+
+	fn close_rule_edit(&mut self, area_id: &str, rule: &str) {
+		self.rule_edits.retain(|edit| !edit.is(area_id, rule));
+	}
+
+	pub(crate) fn cancel_edit_rule(&mut self, area_id: &str, rule: &str, cx: &mut Context<Self>) {
+		self.close_rule_edit(area_id, rule);
 		self.error = None;
 		cx.notify();
 	}
 
-	pub(crate) fn save_edit_rule(&mut self, cx: &mut Context<Self>) {
+	/// The rule whose field Esc closes: the one typed in, else the last opened. A field whose rule is
+	/// gone is not drawn, so it does not count.
+	fn rule_edit_on_top(&self, window: &Window, cx: &App) -> Option<(&'static str, String)> {
+		let rules = self.settings.ready()?.rules();
+		let shown: Vec<&RuleEdit> = self.rule_edits.iter().rev().filter(|edit| rules.iter().any(|(area_id, rule)| edit.is(area_id, rule))).collect();
+		let typed_in = shown.iter().find(|edit| edit.input.read(cx).focus_handle(cx).is_focused(window));
+		typed_in.or(shown.first()).map(|edit| (edit.area_id, edit.rule.clone()))
+	}
+
+	pub(crate) fn save_edit_rule(&mut self, area_id: &'static str, old: &str, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
-		let Some((area_id, old, input)) = self.editing_rule.clone() else { return };
+		let Some(input) = self.rule_edit(area_id, old) else { return };
 		let cleaned = clean_line(&input.read(cx).value(), RULE_MAX_CHARS);
 		let Some(view) = self.settings.ready() else { return };
 		let mut rules = view.rules_for(area_id);
 		if cleaned.is_empty() {
-			rules.retain(|r| r != &old);
+			rules.retain(|r| r != old);
 			let next = rules_patch(area_id, &rules);
-			self.commit_agent(TeachingCard::Rules, next, CommitAfter::ClearEditRule, cx);
+			self.commit_agent(TeachingCard::Rules, next, CommitAfter::CloseRuleEdit(area_id, old.to_owned()), cx);
 			return;
 		}
 		if cleaned != old && view.rules().iter().any(|(_, rule)| *rule == cleaned) {
@@ -405,7 +432,7 @@ impl SettingsTeachingPage {
 			}
 		}
 		let next = rules_patch(area_id, &rules);
-		self.commit_agent(TeachingCard::Rules, next, CommitAfter::ClearEditRule, cx);
+		self.commit_agent(TeachingCard::Rules, next, CommitAfter::CloseRuleEdit(area_id, old.to_owned()), cx);
 	}
 
 	pub(crate) fn save_tavily(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -486,7 +513,7 @@ impl SettingsTeachingPage {
 	}
 
 	/// Closes the top open confirmation, inline editor, or the full instructions.
-	pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+	pub(crate) fn escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
 		if self.instructions_open {
 			if self.instructions_ask.is_some() {
 				self.instructions_ask = None;
@@ -501,8 +528,8 @@ impl SettingsTeachingPage {
 			cx.notify();
 			return true;
 		}
-		if self.editing_rule.is_some() {
-			self.cancel_edit_rule(cx);
+		if let Some((area_id, rule)) = self.rule_edit_on_top(window, cx) {
+			self.cancel_edit_rule(area_id, &rule, cx);
 			return true;
 		}
 		if self.changing_tavily {
@@ -534,7 +561,7 @@ impl SettingsTeachingPage {
 		self.instructions_open = false;
 		self.changing_tavily = false;
 		self.checking_key = false;
-		self.editing_rule = None;
+		self.rule_edits.clear();
 		self.asking_note_delete = None;
 		self.error = None;
 		self.tavily_error = None;

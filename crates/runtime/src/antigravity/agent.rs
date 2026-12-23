@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gs_base::config::VERSION;
 use gs_base::tasks;
+use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::Json;
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot};
@@ -190,10 +191,7 @@ impl AgyConnection {
 			Err(err) => {
 				guard.armed = false;
 				session.close_mcp();
-				if wire::is_auth_error(&err) {
-					self.0.trouble.tell();
-				}
-				return Err(err);
+				return Err(self.0.failure(err));
 			}
 		};
 		let id = match wire::session_id(&result).or_else(|| spec.resume.clone()) {
@@ -241,10 +239,7 @@ impl AgyConnection {
 			Ok(opened) => opened,
 			Err(err) => {
 				guard.armed = false;
-				if wire::is_auth_error(&err) {
-					self.0.trouble.tell();
-				}
-				return Err(err);
+				return Err(self.0.failure(err));
 			}
 		};
 		let Some(session_id) = wire::session_id(&opened) else {
@@ -301,7 +296,8 @@ impl AgySessionLink {
 				.0
 				.rpc
 				.request(wire::SET_CONFIG_OPTION, wire::set_config_option(&self.id, "model", model))
-				.await?;
+				.await
+				.map_err(|err| self.connection.0.failure(err))?;
 			let mut held = session.model.lock();
 			if held.as_deref() == Some(model) {
 				held.take();
@@ -354,17 +350,12 @@ impl AgySessionLink {
 						_ => End::Completed,
 					}
 				}
-				Err(err) => {
-					if wire::is_auth_error(&err) {
-						state.trouble.tell();
-					}
-					if turn.ended_by_tool && err.to_ascii_lowercase().contains("cancel") {
-						End::Completed
-					} else {
-						End::Failed(err)
-					}
-				}
+				Err(err) if turn.ended_by_tool && err.to_ascii_lowercase().contains("cancel") => End::Completed,
+				Err(err) => End::Failed(state.failure(err)),
 			};
+			if end == End::Completed {
+				state.trouble.turn_completed();
+			}
 			session.emit(SessionEvent::Ended(end));
 		});
 		Ok(())
@@ -430,6 +421,17 @@ impl Drop for OpenGuard {
 impl State {
 	fn session(&self, id: &str) -> Option<Arc<AgySession>> {
 		self.sessions.lock().get(id).cloned()
+	}
+
+	/// The words for a request that failed with `err`. A refused sign-in is noted on the way, and
+	/// its own text, which means nothing to the learner, goes to the log.
+	fn failure(&self, err: String) -> String {
+		if !wire::is_auth_error(&err) {
+			return err;
+		}
+		eprintln!("[{LABEL}] the sign-in was refused: {err}");
+		self.trouble.refuse();
+		FolderAgent::Antigravity.not_signed_in()
 	}
 
 	fn detach_close(self: &Arc<Self>, id: String) {

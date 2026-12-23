@@ -18,6 +18,7 @@ use crate::bridge;
 use crate::derive::lesson_dock::{LessonDocument, cited_file, document_choices, shown_document};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
+use crate::kit::field::on_left;
 use crate::kit::pane::PaneGlide;
 use crate::motion::scroll::{self, Glide};
 use crate::os::open::open_external_url;
@@ -253,15 +254,8 @@ impl LessonPage {
 			input.focus(window, cx);
 			input.select_all(window, cx);
 		});
-		let _sub = cx.subscribe_in(&field, window, |page, _, event: &InputEvent, window, cx| match event {
+		let typed = cx.subscribe_in(&field, window, |page, _, event: &InputEvent, window, cx| match event {
 			InputEvent::PressEnter { .. } => page.commit_rename(window, cx),
-			InputEvent::Blur => {
-				if page.panels.rename.as_ref().is_some_and(|st| st.error.is_some()) {
-					page.cancel_rename(window, cx);
-				} else {
-					page.commit_rename(window, cx);
-				}
-			}
 			InputEvent::Change => {
 				if let Some(st) = &mut page.panels.rename
 					&& st.error.take().is_some()
@@ -271,8 +265,18 @@ impl LessonPage {
 			}
 			_ => {}
 		});
+		let _sub = Subscription::join(typed, on_left(&field, window, cx, Self::leave_rename));
 		self.panels.rename = Some(RenameState { field, back_to, busy: false, error: None, _sub, _save: Task::ready(()) });
 		cx.notify();
+	}
+
+	/// Keeps the typed title, or drops one that already failed to save.
+	fn leave_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.panels.rename.as_ref().is_some_and(|st| st.error.is_some()) {
+			self.cancel_rename(window, cx);
+		} else {
+			self.commit_rename(window, cx);
+		}
 	}
 
 	/// Cancels inline title rename without saving and restores keyboard focus.

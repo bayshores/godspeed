@@ -58,8 +58,8 @@ pub(crate) fn flash_share(linear: f32, reduced: bool) -> f32 {
 
 /// The learner's words and files, `at` in the column, as wide as they need up to 82 % of it, on a
 /// glass tile, with the places Find lights in the words.
-pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let files = message_files("lesson", at, files, window, cx);
+pub(crate) fn plate(page: &Entity<LessonPage>, words: &SharedString, files: &[LearnerFile], at: usize, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let files = message_files(page, at, files, window, cx);
 	let tokens = &cx.look().tokens;
 	let words = (!words.is_empty()).then(|| Words::new(words.clone(), Role::Reading, tokens.text.one).named("lesson", &format!("plate-{at}")).wraps().selectable().highlighted(lit));
 	let plate = div()

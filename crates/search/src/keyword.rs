@@ -29,11 +29,14 @@ pub struct KeywordIndex {
 /// `text` as the keyword index reads it. The index splits words only at spaces and punctuation, so:
 /// - each Markdown mark that is not punctuation, and each tab, is a space, or `malloc` in backticks
 ///   would be another word than malloc;
-/// - a soft hyphen, which books hide inside long words, is taken out;
+/// - a soft hyphen, which books hide inside long words, is taken out, and so are the other hidden
+///   marks that hold a word together;
+/// - a zero-width space, which text from web pages holds, is a space;
 /// - a word split at a line end is there whole too, beside its halves, which may be words of their
 ///   own (`well-known`);
 /// - an accent is joined to its letter, however the text keeps it;
-/// - each Chinese, Japanese and Thai character is its own word, or a whole sentence would be one.
+/// - each Chinese, Japanese and Thai character is its own word, or a whole sentence would be one;
+/// - each arrow, emoji and other picture is its own word, or `ATP→ADP` would be one.
 ///
 /// Every text the app indexes goes through this, and so does every query. `tokenize` itself splits
 /// as MiniSearch does, which its recorded cases check.
@@ -44,17 +47,36 @@ pub(crate) fn without_marks(text: &str) -> String {
 		let from = text[at..].chars();
 		if let Some(length) = split_word_break(out.chars().next_back(), from.clone()) {
 			let half = out.trim_end_matches(char::is_alphanumeric).len();
-			let whole: String = out[half..].chars().chain(from.skip(length).filter(|&c| c != '\u{ad}').take_while(|c| c.is_alphanumeric())).collect();
+			let whole: String = out[half..].chars().chain(from.skip(length).filter(|&c| !is_hidden_joiner(c)).take_while(|c| c.is_alphanumeric())).collect();
 			out.extend([" ", whole.as_str(), " "]);
 		}
 		match ch {
-			'\u{ad}' => {}
-			'`' | '=' | '|' | '~' | '^' | '$' | '<' | '>' | '\t' => out.push(' '),
-			_ if is_unspaced(ch) => out.extend([' ', ch, ' ']),
+			_ if is_hidden_joiner(ch) => {}
+			// The last two are the hidden marks after many emoji and arrows.
+			'`' | '=' | '|' | '~' | '^' | '$' | '<' | '>' | '\t' | '\u{200b}' | '\u{fe0e}' | '\u{fe0f}' => out.push(' '),
+			_ if is_unspaced(ch) || is_picture(ch) => out.extend([' ', ch, ' ']),
 			_ => out.push(ch),
 		}
 	}
 	out
+}
+
+/// A character with no width that stands inside a word without ending it: the soft hyphen, the word
+/// joiner, the byte order mark and the marks that set the direction of the text.
+fn is_hidden_joiner(ch: char) -> bool {
+	matches!(ch, '\u{ad}' | '\u{2060}' | '\u{feff}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// An arrow, an emoji or another picture, such as a check mark. Math signs and the sharp and flat of
+/// music are none, so `n+1`, `C♯` and `B♭` stay whole.
+fn is_picture(ch: char) -> bool {
+	matches!(ch,
+		// Arrows.
+		'\u{2190}'..='\u{21ff}' | '\u{27f0}'..='\u{27ff}' | '\u{2900}'..='\u{297f}' | '\u{2b00}'..='\u{2bff}'
+		// The frame of a keycap emoji, technical signs, shapes and check marks.
+		| '\u{20e3}' | '\u{2300}'..='\u{23ff}' | '\u{2500}'..='\u{266c}' | '\u{2670}'..='\u{27bf}'
+		// Emoji.
+		| '\u{1f000}'..='\u{1faff}')
 }
 
 pub(crate) fn tokenize(text: &str) -> Vec<String> {
@@ -180,6 +202,16 @@ mod tests {
 		let i = keyword_index([("a", text.as_str())]).unwrap();
 		assert_eq!(keyword_ranking(&i, "photosynthesis", 5), vec!["a"]);
 		assert_eq!(keyword_ranking(&i, "photo\u{ad}synthesis", 5), vec!["a"]);
+	}
+
+	#[test]
+	fn a_hidden_mark_is_no_part_of_a_word() {
+		assert_eq!(tokenize(&without_marks("\u{200b}cortisol\u{200b}rises")), vec!["", "cortisol", "rises"]);
+		assert_eq!(tokenize(&without_marks("\u{feff}photo\u{2060}synthesis")), vec!["photosynthesis"]);
+		assert_eq!(tokenize(&without_marks("\u{200e}cortisol\u{200f} \u{2068}rises\u{2069}")), vec!["cortisol", "rises"]);
+		assert_eq!(tokenize(&without_marks("photo-\nsyn\u{2060}thesis")), vec!["photo", "photosynthesis", "synthesis"]);
+		// Persian words hold this one, and it stays.
+		assert_eq!(tokenize(&without_marks("\u{645}\u{6cc}\u{200c}\u{631}\u{648}\u{645}")).len(), 1);
 	}
 
 	#[test]

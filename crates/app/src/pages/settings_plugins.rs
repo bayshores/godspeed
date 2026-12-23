@@ -140,10 +140,8 @@ impl SettingsPluginsPage {
 	}
 
 	pub(crate) fn reveal_plugin_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
-		if let Err(err) = reveal_or_open_path(folder, true) {
-			self.error = Some(err.into());
-			cx.notify();
-		}
+		self.error = reveal_or_open_path(folder, true).err().map(SharedString::from);
+		cx.notify();
 	}
 
 	/// Why the last install failed, when the open sheet is the one it was asked for on: the

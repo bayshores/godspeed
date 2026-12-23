@@ -87,11 +87,8 @@ pub(super) fn draw_teaching_card(page: &Entity<SettingsTeachingPage>, view: &Tea
 /// "Rules": every rule for every lesson, the learner's own and the ones the teacher saved, then
 /// the field that adds one.
 pub(super) fn draw_rules_card(page: &Entity<SettingsTeachingPage>, view: &TeachingSettingsView, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (rule_input, editing) = {
-		let s = page.read(cx);
-		(s.rule_input.clone(), s.editing_rule.clone())
-	};
-	let chips: Vec<AnyElement> = view.rules().into_iter().enumerate().map(|(i, (area_id, rule))| draw_rule(page, view, (i, area_id, rule), editing.as_ref(), window, cx)).collect();
+	let rule_input = page.read(cx).rule_input.clone();
+	let chips: Vec<AnyElement> = view.rules().into_iter().enumerate().map(|(i, (area_id, rule))| draw_rule(page, view, (i, area_id, rule), window, cx)).collect();
 	// Return adds the typed rule, so the field has no key of its own.
 	let add_field = field(PAGE, "rule-add-input", &rule_input, None, window, cx);
 	let tokens = &cx.look().tokens;
@@ -111,24 +108,21 @@ fn draw_rule(
 	page: &Entity<SettingsTeachingPage>,
 	view: &TeachingSettingsView,
 	(i, area_id, rule): (usize, &'static str, String),
-	editing: Option<&(&'static str, String, Entity<gpui_kit::component::input::InputState>)>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	if let Some((edit_area, old, edit_input)) = editing
-		&& *edit_area == area_id
-		&& *old == rule
-	{
-		let save_page = page.clone();
-		let cancel_page = page.clone();
-		let edit_field = field(PAGE, &format!("rule-edit-{i}"), edit_input, None, window, cx);
+	let editing = page.read(cx).rule_edit(area_id, &rule).cloned();
+	if let Some(edit_input) = editing {
+		let (save_page, save_rule) = (page.clone(), rule.clone());
+		let (cancel_page, cancel_rule) = (page.clone(), rule);
+		let edit_field = field(PAGE, &format!("rule-edit-{i}"), &edit_input, None, window, cx);
 		return h_flex()
 			.w_full()
 			.items_center()
 			.gap(px(8.))
 			.child(div().flex_1().min_w_0().child(edit_field))
-			.child(keys::plain(PAGE, &format!("rule-save-{i}"), "Save", cx).on_click(move |_, _, cx| save_page.update(cx, SettingsTeachingPage::save_edit_rule)))
-			.child(keys::quiet(PAGE, &format!("rule-cancel-{i}"), "Cancel", cx).on_click(move |_, _, cx| cancel_page.update(cx, SettingsTeachingPage::cancel_edit_rule)))
+			.child(keys::plain(PAGE, &format!("rule-save-{i}"), "Save", cx).on_click(move |_, _, cx| save_page.update(cx, |p, cx| p.save_edit_rule(area_id, &save_rule, cx))))
+			.child(keys::quiet(PAGE, &format!("rule-cancel-{i}"), "Cancel", cx).on_click(move |_, _, cx| cancel_page.update(cx, |p, cx| p.cancel_edit_rule(area_id, &cancel_rule, cx))))
 			.into_any_element();
 	}
 	let edit_page = page.clone();

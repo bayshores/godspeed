@@ -22,7 +22,7 @@ use crate::frame::Frame;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::reading::TeacherText;
 use crate::records::Read;
-use crate::records::files_ops::reveal_or_open_path;
+use crate::records::files_ops::{open_vault_path, reveal_or_open_path};
 use crate::records::settings_page::{
 	AppearanceSettingsRecord, SettingsSnapshot, general_bool_patch, patch_general_now, put_appearance_now, read_settings_snapshot, vault_path_body,
 };
@@ -486,20 +486,15 @@ impl SettingsPage {
 	}
 
 	pub(crate) fn reveal_folder(&mut self, path: SharedString, cx: &mut Context<Self>) {
-		if let Err(err) = reveal_or_open_path(path.as_ref(), true) {
-			self.error = Some(err.into());
-			cx.notify();
-		}
+		self.error = reveal_or_open_path(path.as_ref(), true).err().map(SharedString::from);
+		cx.notify();
 	}
 
 	pub(crate) fn open_vault_folder(&mut self, cx: &mut Context<Self>) {
 		let Some(vault) = self.record.ready().and_then(|s| s.vault.as_ref()) else { return };
 		let Some(folder) = &vault.folder else { return };
-		let res = crate::records::files_ops::open_vault_path(&folder.path, vault.obsidian);
-		if let Err(err) = res {
-			self.vault_error = Some(err.into());
-			cx.notify();
-		}
+		self.vault_error = open_vault_path(&folder.path, vault.obsidian).err().map(SharedString::from);
+		cx.notify();
 	}
 
 	pub(crate) fn open_release_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -520,14 +515,14 @@ impl SettingsPage {
 
 	/// Closes the top open inline editor, confirmation, or sub-view inside the active Settings tab.
 	/// Returns `false` when nothing inside Settings is open so Esc leaves Settings.
-	pub(crate) fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+	pub(crate) fn escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
 		match self.section {
 			SettingsSection::General if self.vault_typing => {
 				self.cancel_vault_field(cx);
 				true
 			}
 			SettingsSection::General | SettingsSection::Appearance => false,
-			SettingsSection::Teacher => self.teaching.update(cx, SettingsTeachingPage::escape) || self.teacher.update(cx, SettingsTeacherPage::escape),
+			SettingsSection::Teacher => self.teaching.update(cx, |teaching, cx| teaching.escape(window, cx)) || self.teacher.update(cx, SettingsTeacherPage::escape),
 			SettingsSection::Plugins => self.plugins.update(cx, SettingsPluginsPage::escape),
 		}
 	}
