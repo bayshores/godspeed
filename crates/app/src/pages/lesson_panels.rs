@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Pixels, ScrollHandle, SharedString, Subscription, Task, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _, Pixels, ScrollHandle, SharedString, Subscription, Task, Window};
 
 use super::lesson::LessonPage;
 use super::lesson_quoted::QuotedWords;
@@ -20,6 +20,7 @@ use crate::frame::keep_later;
 use crate::kit::dialog::Open;
 use crate::kit::field::on_left;
 use crate::kit::pane::PaneGlide;
+use crate::later::update_later;
 use crate::motion::scroll::{self, Glide};
 use crate::os::open::open_external_url;
 use crate::reading::cite::Source;
@@ -279,10 +280,13 @@ impl LessonPage {
 		}
 	}
 
-	/// Cancels inline title rename without saving and restores keyboard focus.
+	/// Closes the title's field without saving, and gives the keyboard back unless the learner has
+	/// already moved it.
 	pub(crate) fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let Some(state) = self.panels.rename.take() else { return };
-		window.focus(&state.back_to, cx);
+		if state.field.read(cx).focus_handle(cx).is_focused(window) {
+			window.focus(&state.back_to, cx);
+		}
 		cx.notify();
 	}
 
@@ -313,7 +317,6 @@ impl LessonPage {
 		state.busy = true;
 		state.error = None;
 		let id = chat_id.to_string();
-		let back_to = state.back_to.clone();
 		let window_handle = window.window_handle();
 		let title_for_save = next.clone();
 		let save = bridge::read(
@@ -323,8 +326,7 @@ impl LessonPage {
 			move |page, result, cx| match result.and_then(|r| r) {
 				Ok(saved) => {
 					page.title = SharedString::from(saved.clone());
-					page.panels.rename = None;
-					let _ = window_handle.update(cx, |_, window, cx| window.focus(&back_to, cx));
+					update_later(window_handle, cx.entity(), cx, Self::cancel_rename);
 					page.feed.update(cx, |feed, cx| feed.read_lessons(cx));
 					if let Some(frame) = page.frame.upgrade() {
 						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.set_lesson_topic(&saved, cx)));

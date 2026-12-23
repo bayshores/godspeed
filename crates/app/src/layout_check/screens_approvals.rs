@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, Keystroke, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, Focusable as _, HeadlessAppContext, Keystroke, SharedString, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
@@ -21,7 +21,7 @@ use gs_services::app::agents::use_runtime;
 use gs_services::turns::is_turn_running;
 
 use super::lesson_fixture::{self, CHAT_ID};
-use super::lesson_views::{QUIET, load_arrival, play_for};
+use super::lesson_views::{QUIET, load_arrival, play_for, type_in};
 use super::reach::click_in_sight;
 use super::{HEIGHT, WIDTHS, check_frame_rules, check_sheet, frames_asked_at_rest, open_in, settle, tab_order, ticked, views};
 use crate::derive::activity::{ActivityBlob, ActivityFeedData, ActivityProcess};
@@ -154,6 +154,16 @@ fn load_waiting_plan(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 	page
 }
 
+/// The lesson with two cards waiting at once, such as the reply's own and a background job's.
+fn load_two_cards(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) -> Entity<LessonPage> {
+	let page = load_arrival(cx, frame);
+	let job = ApprovalItem { id: "appr_job".into(), ..lesson_fixture::approval_item() };
+	let work = LiveWork { live: true, cause: Some(TurnCause::Message), steps: Vec::new(), approvals: vec![lesson_fixture::approval_item(), job], jobs: Vec::new(), reading_file_id: None };
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_work(work, true, cx)));
+	play_for(cx, window, QUIET);
+	page
+}
+
 /// Whether Esc would close a waiting card's box.
 fn is_steering(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>) -> bool {
 	cx.update_window(window, |_, window, cx| page.read(cx).steer_on_top(window, cx).is_some()).unwrap()
@@ -201,16 +211,12 @@ fn a_waiting_plan_keeps_its_choices_while_another_chat_shows() {
 	assert_eq!(ticked(&mut cx, window, ctl("lesson", "plan-item-slides")), Some(true), "a deleted chat's choices were kept");
 }
 
-/// Two cards can wait at once, such as the reply's own and a background job's. Each keeps its own
-/// box and words, and a key acts on the card it belongs to.
+/// Two cards can wait at once. Each keeps its own box and words, and a key acts on the card it
+/// belongs to.
 #[test]
 fn each_waiting_card_keeps_its_own_note() {
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
-	let page = load_arrival(&mut cx, &frame);
-	let job = ApprovalItem { id: "appr_job".into(), ..lesson_fixture::approval_item() };
-	let work = LiveWork { live: true, cause: Some(TurnCause::Message), steps: Vec::new(), approvals: vec![lesson_fixture::approval_item(), job], jobs: Vec::new(), reading_file_id: None };
-	cx.update(|cx| page.update(cx, |page, cx| page.apply_work(work, true, cx)));
-	play_for(&mut cx, window, QUIET);
+	let page = load_two_cards(&mut cx, window, &frame);
 	let press = |cx: &mut HeadlessAppContext, control: &str| {
 		click_in_sight(cx, window, ctl("lesson", control));
 		settle(cx, window);
@@ -245,6 +251,29 @@ fn each_waiting_card_keeps_its_own_note() {
 	esc(&mut cx);
 	assert!(!is_steering(&mut cx, window, &page), "Esc did not close the last open box");
 	assert_eq!(waiting(&mut cx), ["appr_search"]);
+}
+
+/// Closing a card's box leaves the keyboard with the learner who types elsewhere: in the other
+/// card's box, or in the message box.
+#[test]
+fn closing_a_cards_box_leaves_the_keyboard_where_the_learner_types() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_two_cards(&mut cx, window, &frame);
+	for control in ["instead", "instead-1", "instead-cancel"] {
+		click_in_sight(&mut cx, window, ctl("lesson", control));
+		settle(&mut cx, window);
+	}
+	assert_eq!(steering_words(&mut cx, &page, 0), None, "Back did not close the first card's box");
+	cx.update_window(window, |_, window, cx| window.input("Skip the figure", cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(steering_words(&mut cx, &page, 1).as_deref(), Some("Skip the figure"), "closing one card's box took the keyboard from the other's");
+
+	type_in(&mut cx, window, &page, "A thought");
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(steering_words(&mut cx, &page, 1), None, "Esc did not close the open box");
+	let typing = cx.update_window(window, |_, window, cx| page.read(cx).writing.read(cx).input().read(cx).focus_handle(cx).is_focused(window)).unwrap();
+	assert!(typing, "closing the box took the caret out of the message box");
 }
 
 fn check_empty_chat_composer_ready() {

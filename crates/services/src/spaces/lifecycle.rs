@@ -15,7 +15,7 @@ use gs_json::{Json, json};
 
 use super::space_card::messages_with_space_card;
 use super::files::{source_id_for};
-use super::pipeline::queue_waiting_files_of;
+use super::pipeline::resume_space;
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
 use crate::App;
 use crate::graph::extraction::extraction;
@@ -34,7 +34,8 @@ const IMPORT_WIND_DOWN_MS: i64 = 10_000;
 /// `color`, `tint` (a free color, `{ hue, chroma, lightness }` in Oklch; null takes it away, and
 /// a `color` alone does too), `rules` (the whole list), `addRules` and `removeRules` (changes to
 /// the saved one), `replies` (`Replies`) and `fits` (null takes the offer to move its chat away). A
-/// closed space that opens again goes on reading the files it left waiting.
+/// closed space that opens again goes on reading the files it left waiting, and is asked for a topic
+/// grouping: one it still owes was skipped while it was closed.
 pub fn update_space(app: &Arc<App>, id: &str, patch: &Json) -> SpaceOutcome<Json> {
 	let Some(before) = app.stores.spaces.get_space(id) else {
 		return no_space();
@@ -52,8 +53,8 @@ pub fn update_space(app: &Arc<App>, id: &str, patch: &Json) -> SpaceOutcome<Json
 			}
 		}
 	}
-	if before["closed"].truthy() {
-		queue_waiting_files_of(app, &space);
+	if before["closed"].truthy() && !space["closed"].truthy() {
+		resume_space(app, &space);
 	}
 	if before["closed"].truthy() != space["closed"].truthy() {
 		// Notes that wait are told only while their space is open.
@@ -404,6 +405,7 @@ fn move_under_locks(app: &Arc<App>, chat_id: &str, target: &str) -> SpaceOutcome
 mod tests {
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::graph::topics::topic_grouping_pending;
 	use gs_core::session::turn_cause::TurnCause;
 	use gs_store::jobs::CreateJobInit;
 	use crate::turns::active_turns::begin_turn;
@@ -675,7 +677,7 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn a_reopened_space_reads_the_files_it_left_waiting() {
+	async fn a_reopened_space_reads_the_files_it_left_waiting_and_is_asked_for_its_topics() {
 		let root = scratch_dir("reopen-waiting");
 		let app = test_app(&root);
 		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
@@ -690,8 +692,10 @@ mod tests {
 		update_space(&app, &id, &json!({ "closed": true })).unwrap();
 		update_space(&app, &id, &json!({ "description": "Second year" })).unwrap();
 		assert!(queued().is_empty(), "a closed space reads no files");
+		assert!(!topic_grouping_pending(&app, &id), "a closed space is asked for no grouping");
 		update_space(&app, &id, &json!({ "closed": false })).unwrap();
 		assert_eq!(queued(), [format!("{id}:f1"), format!("{id}:f3")]);
+		assert!(topic_grouping_pending(&app, &id), "a grouping the space still owes is asked for");
 	}
 
 	#[test]
@@ -868,8 +872,8 @@ mod tests {
 		assert!(changed, "RecordChanged emitted when learner names an unnamed space");
 	}
 
-	#[test]
-	fn closing_or_opening_a_space_has_the_notes_that_wait_told_again() {
+	#[tokio::test]
+	async fn closing_or_opening_a_space_has_the_notes_that_wait_told_again() {
 		let root = scratch_dir("lifecycle-close-notes");
 		let app = test_app(&root);
 		let space_id = add_new_space(&app).unwrap()["id"].str_or_empty().to_owned();

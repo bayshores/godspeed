@@ -6,7 +6,7 @@
 	"crates/search/src/passages.rs: \"{name} · {places} · {ids}\\n({steps})\\n\\n{body}\"": "Passages only the teacher's read tool reads; never drawn.",
 	"crates/runtime/src/claude/protocol.rs: \" · \"": "Takes apart Claude Code's own model descriptions, which use the dot; never drawn.",
 	"crates/app/src/kit/lesson/record.rs: \"·\"": "The times sign that LaTeX's \\cdot becomes in plain math; not a divider.",
-	"crates/files/src/html_names.rs: \"\\u{b7}\"": "What a book's &middot; means when its text is read; not a divider the app writes.",
-	"crates/files/src/html_names.rs: \"\\u{2022}\"": "What a book's &bull; means when its text is read; not a divider the app writes.",
-	"crates/files/src/html_names.rs: \"\\u{22c5}\"": "What a book's &sdot; means when its text is read, a times sign; not a divider the app writes."
+	"crates/base/src/entities.rs: \"\\u{b7}\"": "What &middot; means when its text is read; not a divider the app writes.",
+	"crates/base/src/entities.rs: \"\\u{2022}\"": "What &bull; means when its text is read; not a divider the app writes.",
+	"crates/base/src/entities.rs: \"\\u{22c5}\"": "What &sdot; means when its text is read, a times sign; not a divider the app writes."
 }

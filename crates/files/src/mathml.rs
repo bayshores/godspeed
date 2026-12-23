@@ -3,7 +3,7 @@
 //! the bottom or the power is told only by its place, so an empty element counts and the white
 //! space between two does not.
 
-use crate::html_names::attr;
+use crate::html_attr::attr;
 use crate::office_math::structure_text;
 
 /// Signs that carry a line on. A table of equations keeps what stands before the sign in one cell

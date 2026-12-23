@@ -9,6 +9,7 @@ use gs_services::turns::answer_approval;
 
 use super::lesson::LessonPage;
 use crate::bridge;
+use crate::frame::in_text_field;
 use crate::records::lesson_approvals::{ApprovalKind, PlanApprovalItem};
 
 /// An open inline steering box ("Instead…" / "Do it differently") for one waiting approval card.
@@ -126,10 +127,14 @@ impl ApprovalUi {
 		self.steers.push(ApprovalSteer { id: approval_id, field, back_to, _sub });
 	}
 
-	/// Closes the inline steering input of `approval_id` without sending and restores keyboard focus.
+	/// Closes the inline steering input of `approval_id` without sending, and gives the keyboard back
+	/// unless the learner now types in another field.
 	pub(crate) fn close_steer(&mut self, approval_id: &SharedString, window: &mut Window, cx: &mut App) {
 		if let Some(at) = self.steers.iter().position(|steer| &steer.id == approval_id) {
-			window.focus(&self.steers.remove(at).back_to, cx);
+			let steer = self.steers.remove(at);
+			if steer.field.read(cx).focus_handle(cx).is_focused(window) || !in_text_field(window) {
+				window.focus(&steer.back_to, cx);
+			}
 		}
 	}
 

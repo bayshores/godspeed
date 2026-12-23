@@ -24,7 +24,7 @@ const MINUTE_MS: f64 = time::MINUTE_MS as f64;
 /// A longer gap between lesson events counts as this long.
 const GAP_CAP_MS: f64 = 5.0 * MINUTE_MS;
 /// A gap this long or longer starts a new sitting.
-pub const SITTING_GAP_MS: f64 = 30.0 * MINUTE_MS;
+const SITTING_GAP_MS: f64 = 30.0 * MINUTE_MS;
 
 /// Active minutes over lesson event times (ms) up to `now_ms`: each gap counts at most 5 minutes,
 /// and a gap of 30 minutes or more starts a new sitting, which counts from zero. The caller passes

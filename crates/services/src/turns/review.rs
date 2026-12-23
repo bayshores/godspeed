@@ -18,7 +18,7 @@ use gs_core::session::plan::plan_running_now;
 use gs_core::study::kept::kept_for;
 use gs_core::study::progress::{graph_topics_of, with_graph_topics};
 use gs_core::study::review::{ReviewSitting, ReviewSpace, item_key, pick_reviews, review_window_open, teaching_topics};
-use gs_core::study::topic_end::{SITTING_GAP_MS, sitting_start};
+use gs_core::study::topic_end::sitting_start;
 use gs_json::{Json, json};
 use gs_store::chats::ChatStore;
 
@@ -51,15 +51,24 @@ fn times(record: &Json) -> Vec<f64> {
 	record["messages"].items().iter().filter_map(|m| m["timestamp"].as_f64()).collect()
 }
 
-/// The questions skipped in this sitting; ones from an ended sitting are forgotten.
-fn skipped(app: &App, chat_id: &str, record: &Json, now: i64) -> HashSet<String> {
+/// The questions skipped in a lesson and not forgotten yet.
+fn skipped(app: &App, chat_id: &str) -> HashSet<String> {
+	app.turns.review_skips.lock().get(chat_id).map(|s| s.keys.clone()).unwrap_or_default()
+}
+
+/// Forgets a lesson's skips once the sitting of the last one is over, also when he has written
+/// again since.
+fn forget_ended_skips(app: &App, chat_id: &str, record: &Json, now: i64) {
 	let mut skips = app.turns.review_skips.lock();
-	let newest = times(record).into_iter().fold(f64::NEG_INFINITY, f64::max);
-	let ended = skips.get(chat_id).is_some_and(|s| (now as f64) - newest.max(s.at as f64) >= SITTING_GAP_MS);
+	let ended = skips.get(chat_id).is_some_and(|s| {
+		let skipped_at = s.at as f64;
+		let mut events = times(record);
+		events.push(skipped_at);
+		sitting_start(&events, now as f64) > skipped_at
+	});
 	if ended {
 		skips.remove(chat_id);
 	}
-	skips.get(chat_id).map(|s| s.keys.clone()).unwrap_or_default()
 }
 
 /// The open question from earlier in a Study lesson of a space: the next pick for this sitting,
@@ -69,8 +78,9 @@ fn open_question(app: &App, chat_id: &str, record: &Json) -> Result<Option<Json>
 }
 
 /// The question from earlier `of` names while it is still one this sitting may ask. The one on
-/// screen may have moved down the picks since it was served (a skip forgotten, a topic stopped,
-/// midnight), and is still his to answer, skip or ask about.
+/// screen may have moved down the picks since it was served (a topic stopped, midnight), and is
+/// still his to answer, skip or ask about. The skips of an ended sitting are not forgotten here:
+/// a skipped question that came back could take the place of the one on screen.
 pub(crate) fn askable(app: &App, chat_id: &str, record: &Json, of: &Json) -> Result<Option<Json>, String> {
 	Ok(sitting_picks(app, chat_id, record)?.into_iter().find(|q| item_key(&q["of"]) == item_key(of)))
 }
@@ -98,7 +108,7 @@ fn sitting_picks(app: &App, chat_id: &str, record: &Json) -> Result<Vec<Json>, S
 		return Ok(Vec::new());
 	}
 	let scope = record["spaceId"].as_str();
-	let skipped = skipped(app, chat_id, record, clock::now_ms());
+	let skipped = skipped(app, chat_id);
 	let teaching = if scope.is_none() {
 		teaching_topics(record).into_iter().map(|n| scoped_node(chat_id, &n)).collect()
 	} else {
@@ -262,7 +272,8 @@ pub fn answer_quick_review(app: &App, scope: Option<&str>, of: &Json, answer: &J
 pub fn next_review(app: &App, chat_id: &str) -> Result<ReviewReply, String> {
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(ReviewReply::UnknownLesson) };
 	let now = clock::now_ms();
-	if !plan_running_now(&record) && !skipped(app, chat_id, &record, now).is_empty() {
+	forget_ended_skips(app, chat_id, &record, now);
+	if !plan_running_now(&record) && !skipped(app, chat_id).is_empty() {
 		return Ok(ReviewReply::Next(None));
 	}
 	if let Some(of) = asked_this_sitting(&record, now)
@@ -306,6 +317,8 @@ pub fn skip_review(app: &App, chat_id: &str, of: &Json) -> Result<ReviewReply, S
 		return Ok(ReviewReply::NotOpen);
 	}
 	let now = clock::now_ms();
+	// A new skip would otherwise carry the skips of an ended sitting into this one.
+	forget_ended_skips(app, chat_id, &record, now);
 	let mut skips = app.turns.review_skips.lock();
 	let entry = skips.entry(chat_id.to_owned()).or_insert_with(|| Skips { keys: HashSet::new(), at: now });
 	entry.keys.insert(item_key(of));

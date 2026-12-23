@@ -186,6 +186,7 @@ fn group_row(page: &Entity<GraphPage>, group: &FactGroup, gi: usize, open: bool,
 	let ids = group.ids();
 	let tick = tick_state(&ids, picked);
 	let name = group.name();
+	let fold_label = format!("{} {name}", if open { "Fold" } else { "Unfold" });
 	let mark = on_off(ElementId::Name(format!("on-off:facts-group:{}", group.key).into()), tick, window, cx);
 	let tokens = &cx.look().tokens;
 	let pick_page = page.clone();
@@ -205,7 +206,7 @@ fn group_row(page: &Entity<GraphPage>, group: &FactGroup, gi: usize, open: bool,
 	let fold_page = page.clone();
 	let key = group.key.clone();
 	let fold = Key::new(ctl(PAGE, &format!("fold-group-{gi}")), KeyKind::Row)
-		.aria_label(if open { "Fold" } else { "Unfold" })
+		.aria_label(fold_label)
 		.aria_expanded(open)
 		.size(tokens.size.key)
 		.justify_center()

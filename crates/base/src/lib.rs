@@ -1,7 +1,7 @@
 //! What every part of the server shares: JavaScript-compatible text, number, date and regex
-//! behavior, the words of a terminal's output, the app clock, ids, hashes, paths, the event bus,
-//! file helpers, locks, the data folder's lock, the environment of the programs it starts, and the
-//! panic log of the desktop apps.
+//! behavior, character references, the words of a terminal's output, the app clock, ids, hashes,
+//! paths, the event bus, file helpers, locks, the data folder's lock, the environment of the
+//! programs it starts, and the panic log of the desktop apps.
 
 pub mod backup;
 pub mod base64;
@@ -11,6 +11,7 @@ pub mod config;
 pub mod crash;
 pub mod data_lock;
 pub mod encoding;
+pub mod entities;
 pub mod events;
 pub mod fsx;
 pub mod hash;

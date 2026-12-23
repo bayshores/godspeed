@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use gs_base::re::Re;
 
-use crate::html_names::attr;
+use crate::html_attr::attr;
 
 static POINT: LazyLock<Re> = LazyLock::new(|| Re::new(r"<dgm:pt\b([^>]*[^\/>])>([\s\S]*?)<\/dgm:pt>", "g"));
 static CONNECTION: LazyLock<Re> = LazyLock::new(|| Re::new(r"<dgm:cxn\b[^>]*>", "g"));

@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use gs_base::re::Re;
 
-use crate::html_names::attr;
+use crate::html_attr::attr;
 
 static REFERENCE: LazyLock<Re> = LazyLock::new(|| Re::new(r"<w:(footnote|endnote)Reference\b[^>]*>", "g"));
 static NOTE: LazyLock<Re> = LazyLock::new(|| Re::new(r"<w:(?:footnote|endnote)\b[^>]*[^\/>]>([\s\S]*?)<\/w:(?:footnote|endnote)>", "g"));

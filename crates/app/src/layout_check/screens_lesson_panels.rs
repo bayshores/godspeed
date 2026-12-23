@@ -6,13 +6,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, Focusable as _, HeadlessAppContext, SharedString, point, px, size};
 use gs_base::clock;
 use gs_base::events::EventKind;
 use gs_json::json;
 
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, file_mark};
-use super::lesson_views::load_arrival;
+use super::lesson_views::{load_arrival, type_in};
 use super::reach::{click_in_sight, press_in_sight, show_open_problem};
 use super::screens_haptics::{drag_to, let_go, press};
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
@@ -326,6 +326,62 @@ fn a_half_typed_title_waits_while_the_learner_is_in_another_app() {
 		assert!(!cx.update(|cx| page.read(cx).is_renaming()), "leaving the field kept it open, by the returning press: {left_by_the_returning_press}");
 		assert_eq!(title(&mut cx), "Bayes and", "leaving the field did not save the title, by the returning press: {left_by_the_returning_press}");
 	}
+}
+
+/// Opens the title's field, types `words` over the title if there are any, and presses `key`.
+fn rename_then_press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, words: Option<&str>, key: &str) {
+	cx.update_window(window, |_, window, cx| page.update(cx, |page, cx| page.start_rename(window, cx))).unwrap();
+	settle(cx, window);
+	if let Some(words) = words {
+		cx.update_window(window, |_, window, cx| window.input(words, cx)).unwrap();
+		settle(cx, window);
+	}
+	cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+	settle(cx, window);
+}
+
+fn find_has_the_keyboard(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>) -> bool {
+	cx.update_window(window, |_, window, cx| page.read(cx).find.as_ref().is_some_and(|find| find.field.read(cx).focus_handle(cx).is_focused(window))).unwrap()
+}
+
+/// Going from the title to Find closes the title's field and leaves the keyboard in Find. Return
+/// and Esc, pressed in the field, give it back to the message box it came from.
+#[test]
+fn leaving_the_title_keeps_the_keyboard_where_the_learner_went() {
+	for (words, key) in [(None, "cmd-f"), (Some("Bayes and"), "cmd-f"), (Some("Bayes and"), "enter"), (Some("Bayes and"), "escape")] {
+		let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = seed_panels(&mut cx, &frame);
+		bring_to_front(&mut cx, window);
+		let old = cx.update(|cx| page.read(cx).title().to_string());
+		type_in(&mut cx, window, &page, "A thought");
+		rename_then_press(&mut cx, window, &page, words, key);
+
+		assert!(!cx.update(|cx| page.read(cx).is_renaming()), "{key} left the title's field open");
+		let title = if key == "escape" { old.as_str() } else { words.unwrap_or(&old) };
+		assert_eq!(cx.update(|cx| page.read(cx).title().to_string()), title, "the title after {key}");
+		if key == "cmd-f" {
+			assert!(find_has_the_keyboard(&mut cx, window, &page), "closing the title's field took the keyboard from Find, typed: {words:?}");
+		} else {
+			let writing = cx.update_window(window, |_, window, cx| page.read(cx).writing.read(cx).input().read(cx).focus_handle(cx).is_focused(window)).unwrap();
+			assert!(writing, "{key} did not give the keyboard back to the message box");
+		}
+	}
+}
+
+/// The services' save ends after the learner has gone on, and leaves the keyboard there too.
+#[test]
+fn a_title_saved_by_the_services_leaves_the_keyboard_in_find() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let chat = app.stores.chats.create_chat("Eigenvalues", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(chat.clone().into()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	wait_until(&mut cx, window, "the chat", |cx| cx.update(|cx| page.read(cx).is_record_loaded() && &*page.read(cx).title == "Eigenvalues"));
+	bring_to_front(&mut cx, window);
+	rename_then_press(&mut cx, window, &page, Some("Eigenvectors"), "cmd-f");
+	wait_until(&mut cx, window, "the title to be saved", |cx| !cx.update(|cx| page.read(cx).is_renaming()));
+	assert_eq!(app.stores.chats.get_chat(&chat).unwrap()["title"].str_or_empty(), "Eigenvectors", "leaving the field did not save the title");
+	assert!(find_has_the_keyboard(&mut cx, window, &page), "the save took the keyboard from Find");
 }
 
 /// A read-only chat keeps its open problem and plan: neither its More menu nor Esc offers to

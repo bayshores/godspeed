@@ -13,7 +13,7 @@ use gs_services::graph::graph::DeleteNodesOutcome;
 
 use super::screens_graph::{check_settled, populated_graph_fixture, prepare_space_graph};
 use super::screens_graph_shapes::{SHAPES, tag_of};
-use super::{check_dialog_rules, click_and_settle, frames_asked_at_rest, open_in, settle, views};
+use super::{check_dialog_rules, click_and_settle, frames_asked_at_rest, label_of, open_in, settle, views};
 use crate::derive::all_facts::{FactSort, group_facts};
 use crate::frame::Frame;
 use crate::headless;
@@ -287,6 +287,21 @@ fn a_delete_that_fails_after_the_graph_is_left_is_said_in_a_notice() {
 	assert_eq!(error, Some(None), "the failure was put on another fact's question");
 	cx.update(|cx| graph.update(cx, |g, cx| g.finish_delete(&first, Ok(DeleteNodesOutcome { deleted: first.to_vec(), error: None }), cx)));
 	assert_eq!(asked_from(&mut cx, &frame), Some((AskedFrom::Panel, true)), "another delete's answer closed the question");
+}
+
+/// The arrow that folds a group says to a screen reader which group it folds.
+#[test]
+fn a_groups_arrow_names_its_group() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	click_and_settle(&mut cx, window, ctl("graph", "all-facts"));
+	let gi = group_of("chat_bayes");
+	let arrow = ctl("graph", &format!("fold-group-{gi}"));
+	let group = label_of(&mut cx, window, ctl("graph", &format!("pick-group-{gi}"))).expect("the group's mark has a name");
+	assert_eq!(label_of(&mut cx, window, arrow.clone()), Some(format!("Unfold {group}")));
+	click_and_settle(&mut cx, window, arrow.clone());
+	assert_eq!(label_of(&mut cx, window, arrow), Some(format!("Fold {group}")));
 }
 
 #[test]

@@ -9,7 +9,7 @@ All Rust lives in `crates/`, a Cargo workspace (`Cargo.toml` at repo root, toolc
 | Crate | Holds |
 |---|---|
 | `json` (gs-json) | `Json`: JSON with JS key order, JS number text, lone surrogates |
-| `base` (gs-base) | JS-compatible text, the words of a terminal's output, numbers, dates, regex, sorting, ids, hashes, app clock, paths, events, locks, the data folder's lock, atomic writes, the environment of started programs |
+| `base` (gs-base) | JS-compatible text, character references, the words of a terminal's output, numbers, dates, regex, sorting, ids, hashes, app clock, paths, events, locks, the data folder's lock, atomic writes, the environment of started programs |
 | `core` (gs-core) | pure logic: `contracts`, `records`, `messages`, `session`, `graph`, `spaces`, `study`, `vault`, `mocks` |
 | `shell-rpc` (gs-shell-rpc) | `ShellLink`, the typed in-process channel through which the services ask the app's hidden web view to run a demo, show notifications, or update the macOS menu bar |
 | `runtime` | the learner's Claude Code, Codex, and Antigravity as child processes: environment and login-shell PATH, process groups and job objects, `codex app-server`'s JSON-RPC (in godspeed's own Codex settings folder, with its own ChatGPT sign-in), `agy acp`'s JSON-RPC 2.0 with a per-session loopback Streamable HTTP MCP server, the bundled Claude helper's JSON lines, one event stream for all agents, the setup card's checks, signing in from godspeed, updating the agent the way it was installed, the model lists; knows nothing about lessons |

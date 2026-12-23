@@ -179,6 +179,8 @@ A graph change keeps the pick; a picked topic or fact that is gone closes its pa
 
 The topic grouper (`agent::extraction::topic_grouper`, scheduled by `services::graph::topics`) groups a graph's facts into topics. It labels each topic's material as term, procedure, concept or proof. Every run appends a full snapshot to `topics.jsonl`. Older snapshots may have no material. A topic keeping its id across a regroup keeps its stored material (`repair_topics`, `core::graph::topics`). No layout is stored.
 
+A run is asked for when facts are written, when a space's file queue drains, at the app's start, when a closed space is reopened and when the graph is turned back on. A run that fails is asked for again after 10 minutes, and the wait doubles with each failure in a row, up to 4 hours (`retry_failed_groupings`). A run that was stopped is not.
+
 A run does one of three things:
 
 | When | What runs | Model call |

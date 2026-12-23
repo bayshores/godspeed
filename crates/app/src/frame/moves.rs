@@ -393,13 +393,8 @@ impl Frame {
 		let drafts = std::mem::take(&mut self.lesson_initial_drafts);
 		let view = self.view_state.state();
 		self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, first_line, drafts, view, cx));
-		if let Some(sp_id) = ambient_space.clone() {
-			// A chat in a space is in that space, as its page is: the window starts there next.
-			self.set_active_space(Some(sp_id.clone()), cx);
-			self.progress.update(cx, |progress, _| progress.open(&sp_id));
-			if let Some(open) = self.view_state.state().open_right_file(&sp_id).cloned() {
-				self.files.update(cx, |files, cx| files.preview_space_file_at(&sp_id, open.file_id, open.page, cx));
-			}
+		if let Some(space) = &ambient_space {
+			self.enter_chat_space(space, cx);
 		}
 		self.sync_ambient_sky(ambient_space.filter(|id| !self.gone(&Place::Space { id: id.clone(), page: SpacePage::Progress }, cx)), cx);
 	}

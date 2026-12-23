@@ -14,7 +14,7 @@ use gs_core::spaces::tex_source::tex_output_for;
 use gs_core::spaces::work_weight::{count_local_pages, estimate_file_tokens};
 use gs_files::fingerprint::fingerprint_file;
 use gs_files::text::file_to_text;
-use gs_agent::extraction::extraction::NotesImportInput;
+use gs_agent::extraction::extraction::{ImportOutcome, NotesImportInput};
 use gs_json::{Json, json};
 use gs_transcribe::run::{TranscribeError, transcribe_recording};
 
@@ -400,19 +400,24 @@ async fn import_study_facts(
 		}
 		Err(err) => {
 			if app.stores.spaces.get_space(space_id).is_some() {
-				patch_file(
-					app,
-					space_id,
-					file_id,
-					&[
-						("status", Some(FileStatus::Failed.into())),
-						("contentFp", fp_json.clone()),
-						("sourceId", Some(source_id.as_str().into())),
-						("localPages", local_pages.clone()),
-						("estimatedTokens", estimated_tokens.clone()),
-						("error", Some(format!("{}: {}", err.outcome.as_str(), err.message).into())),
-					],
-				);
+				let mut patch = vec![
+					("status", Some(FileStatus::Failed.into())),
+					("contentFp", fp_json.clone()),
+					("localPages", local_pages.clone()),
+					("estimatedTokens", estimated_tokens.clone()),
+					("error", Some(format!("{}: {}", err.outcome.as_str(), err.message).into())),
+				];
+				// The read failed or was stopped before a fact came of it, so a first read is still to
+				// come: with a source id, `sorts_on_read` would take the retry for a later one.
+				let has_facts = ["nodes", "chains"].iter().any(|kind| err.partial_stats[*kind].as_f64() > Some(0.0));
+				if matches!(err.outcome, ImportOutcome::Failed | ImportOutcome::Aborted) && !has_facts {
+					if let Err(err) = drop_source_facts(app, space_id, &source_id) {
+						eprintln!("[spaces] could not drop the source of {file_id} after an import with no facts: {err}");
+					}
+				} else {
+					patch.push(("sourceId", Some(source_id.as_str().into())));
+				}
+				patch_file(app, space_id, file_id, &patch);
 			}
 		}
 	}
@@ -737,6 +742,62 @@ mod tests {
 		app.stores.spaces.save_files(&space_id, vec![guide], &[]).unwrap();
 		enqueue_file(&app, &space_id, "f1");
 		assert_eq!(settled_file(&app, &space_id, "Guide.md").await["status"], json!("waiting-approval"));
+	}
+
+	#[tokio::test]
+	async fn a_first_read_the_agent_never_answered_is_sorted_on_retry_and_a_later_read_is_not() {
+		let root = scratch_dir("retry-sorting");
+		let app = test_app(&root);
+		let agent = FakeAgent::default();
+		let findings = |space_info: bool| vec![FakeStep::Tool { name: "submit_findings".to_owned(), args: json!({ "propositions": [], "chains": [], "reteaches": [], "spaceInfo": space_info }) }];
+		let (space_id, id) = approved_file_that_failed(&app, &agent).await;
+		assert_eq!(app.stores.graphs.read_sources(Some(&space_id)).unwrap(), Vec::<Json>::new(), "the failed import left its source in the graph");
+		agent.push_for(ASKS_IF_LOGISTICS, findings(true));
+		retry_file(&app, &space_id, &id).unwrap();
+		let sorted = settled_file(&app, &space_id, "Week 1.md").await;
+		assert_eq!((&sorted["kind"], &sorted["sortedAsInfo"], &sorted["status"]), (&json!("info"), &json!(true), &json!("ready")), "{sorted:?}");
+
+		// Read once as study material, so a failed import of its new contents leaves nothing to sort.
+		let (space_id, id) = waiting_file(&app).await;
+		let approve = || crate::spaces::proposals::decide_files(&app, &space_id, std::slice::from_ref(&id), &[]).unwrap();
+		agent.push_for(ASKS_IF_LOGISTICS, findings(false));
+		approve();
+		assert_eq!(settled_file(&app, &space_id, "Week 1.md").await["status"], json!("ready"));
+		let record = app.stores.spaces.get_space(&space_id).unwrap();
+		let copy = space_file_path(&app, &record, file_in(&record, &id).unwrap()).unwrap();
+		fsx::write_text_atomic(Path::new(&copy), "Cells divide in four phases.").unwrap();
+		enqueue_file(&app, &space_id, &id);
+		assert_eq!(settled_file(&app, &space_id, "Week 1.md").await["status"], json!("waiting-approval"));
+		agent.push(vec![FakeStep::Fail("The model is down.".to_owned())]);
+		approve();
+		assert_eq!(settled_file(&app, &space_id, "Week 1.md").await["status"], json!("failed"));
+		agent.push(vec![FakeStep::Tool { name: "submit_findings".to_owned(), args: json!({ "propositions": [], "chains": [], "reteaches": [] }) }]);
+		agent.push_for(ASKS_IF_LOGISTICS, findings(true));
+		retry_file(&app, &space_id, &id).unwrap();
+		let read = settled_file(&app, &space_id, "Week 1.md").await;
+		assert_eq!((&read["kind"], &read["status"], read.get("sortedAsInfo")), (&json!("study"), &json!("ready"), None), "{read:?}");
+	}
+
+	#[tokio::test]
+	async fn a_first_read_the_learner_stopped_is_sorted_on_retry() {
+		let root = scratch_dir("stopped-sorting");
+		let app = test_app(&root);
+		let agent = FakeAgent::default();
+		use_runtime(&app, agent.runtime());
+		let (space_id, id) = waiting_file(&app).await;
+		agent.push(vec![FakeStep::Silence]);
+		crate::spaces::proposals::decide_files(&app, &space_id, std::slice::from_ref(&id), &[]).unwrap();
+		for _ in 0..400 {
+			if agent.sent().iter().any(|m| m["type"].as_str() == Some("send")) {
+				break;
+			}
+			clock::sleep(10).await;
+		}
+		assert!(crate::graph::extraction_runs::abort_extraction(&app, &source_id_for(&space_id, &id)), "no read to stop");
+		assert_eq!(settled_file(&app, &space_id, "Week 1.md").await["status"], json!("failed"));
+		agent.push_for(ASKS_IF_LOGISTICS, vec![FakeStep::Tool { name: "submit_findings".to_owned(), args: json!({ "propositions": [], "chains": [], "reteaches": [], "spaceInfo": true }) }]);
+		retry_file(&app, &space_id, &id).unwrap();
+		assert_eq!(settled_file(&app, &space_id, "Week 1.md").await["sortedAsInfo"], json!(true));
 	}
 
 	/// Where a reading is asked whether its file is logistics.

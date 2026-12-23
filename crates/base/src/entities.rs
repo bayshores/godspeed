@@ -1,15 +1,41 @@
-//! HTML 4's named characters, which an EPUB page may use, and its text and attributes read with them.
+//! XML character references (`&amp;`, `&#x41;`, `&#65;`) decoded, the named ones looked up in the
+//! caller's table: Word and PowerPoint keep the TypeScript's, and EPUB books and WebVTT captions
+//! take HTML's.
 
 use std::sync::LazyLock;
 
-use gs_base::re::Re;
+use gs_json::lone;
 
-use crate::entities::decode_entities;
+use crate::re::Re;
 
-static ATTR: LazyLock<Re> = LazyLock::new(|| Re::new(r#"([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#, "g"));
+static ENTITY: LazyLock<Re> = LazyLock::new(|| Re::new(r"&(#x[0-9a-f]+|#\d+|\w+);", "gi"));
 
-/// Sorted by name for the lookup; upper and lower case are different names. The fixed spaces are
-/// plain spaces, and a hyphenation point is nothing.
+/// The code point a numeric reference names, or None past U+10FFFF.
+fn code_point(code: &str) -> Option<u32> {
+	let (digits, radix) = match code.as_bytes()[1] {
+		b'x' | b'X' => (&code[2..], 16),
+		_ => (&code[1..], 10),
+	};
+	u32::from_str_radix(digits, radix).ok().filter(|&n| n <= 0x10ffff)
+}
+
+/// Every reference decoded; one that names nothing stays as it was.
+pub fn decode_entities(text: &str, named: impl Fn(&str) -> Option<&'static str>) -> String {
+	ENTITY.replace_with(text, |m| {
+		let whole = m.get(0).unwrap_or_default();
+		let code = m.get(1).unwrap_or_default();
+		if code.starts_with('#') {
+			return match code_point(&code) {
+				Some(n) => char::from_u32(n).map_or_else(|| lone::from_utf16(&[n as u16]), String::from),
+				None => whole,
+			};
+		}
+		named(&code).map_or(whole, str::to_owned)
+	})
+}
+
+/// HTML 4's named characters. Sorted by name for the lookup; upper and lower case are different names. The fixed spaces are
+/// plain spaces, and a hyphenation point and the direction marks are nothing.
 static NAMES: [(&str, &str); 253] = [
 	("AElig", "Æ"),
 	("Aacute", "Á"),
@@ -157,7 +183,7 @@ static NAMES: [(&str, &str); 253] = [
 	("lfloor", "\u{230a}"),
 	("lowast", "∗"),
 	("loz", "◊"),
-	("lrm", "\u{200e}"),
+	("lrm", ""),
 	("lsaquo", "\u{2039}"),
 	("lsquo", "\u{2018}"),
 	("lt", "<"),
@@ -217,7 +243,7 @@ static NAMES: [(&str, &str); 253] = [
 	("reg", "®"),
 	("rfloor", "\u{230b}"),
 	("rho", "ρ"),
-	("rlm", "\u{200f}"),
+	("rlm", ""),
 	("rsaquo", "\u{203a}"),
 	("rsquo", "\u{2019}"),
 	("sbquo", "\u{201a}"),
@@ -271,19 +297,21 @@ fn named_character(name: &str) -> Option<&'static str> {
 	NAMES.binary_search_by_key(&name, |&(known, _)| known).ok().map(|at| NAMES[at].1)
 }
 
-pub(crate) fn decode_html(text: &str) -> String {
+/// Every reference in the text of an HTML page or a WebVTT caption decoded.
+pub fn decode_html(text: &str) -> String {
 	decode_entities(text, named_character)
-}
-
-/// An attribute's value in a tag, entities decoded.
-pub(crate) fn attr(tag: &str, name: &str) -> Option<String> {
-	let m = ATTR.captures_iter(tag).into_iter().find(|m| m.get(1).as_deref() == Some(name))?;
-	m.get(2).or_else(|| m.get(3)).map(|value| decode_html(&value))
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn names_come_from_the_callers_table() {
+		let table = |name: &str| (name == "amp").then_some("&");
+		assert_eq!(decode_entities("a &amp; b &#x41;&#66; &nbsp; &#x110000;", table), "a & b AB &nbsp; &#x110000;");
+		assert_eq!(decode_entities("&amp;", |_| None), "&amp;");
+	}
 
 	#[test]
 	fn names_are_sorted_and_found() {

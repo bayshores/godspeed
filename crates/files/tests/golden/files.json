@@ -20,7 +20,7 @@
 			},
 			{
 				"raw": "<v Roger>Hi</v> <00:00:01.500><c>there</c> a<b\nmid>tag</b> 1<2>3 <",
-				"text": "Hi there a<b\nmid>tag 13 <"
+				"text": "Hi there a<b\nmid>tag 1<2>3 <"
 			},
 			{
 				"raw": "",

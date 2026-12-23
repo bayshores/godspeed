@@ -19,8 +19,9 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use super::reach::open_the_corner_card;
 use super::rules::{self, Found};
 use super::screens_journey::{silent_scratch_app, wait_until};
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, reach, screens_settings, screens_settings_agent, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, reach, scroll_glides, screens_settings, screens_settings_agent, settle, tab_order, views};
 use crate::frame::Frame;
+use crate::frame::window::{MIN_SIZE, WINDOW_KEYS_DRAWN};
 use crate::headless;
 use crate::kit::settings::PAGE as SETTINGS_PAGE;
 use crate::kit::words::Role;
@@ -30,7 +31,7 @@ use crate::pages::{Place, SpacePage};
 use crate::pages::onboarding::{OnboardingPage, OnboardingPicked, OnboardingStep};
 use crate::records::Read;
 use crate::records::activity::ActivitySnapshot;
-use crate::records::settings_agent::{AgentCheckRow, AgentFailure, AgentHealthView};
+use crate::records::settings_agent::{AgentCheckRow, AgentFailure, AgentHealthView, AgentUpdateState};
 use crate::records::settings_page::read_boot_launch;
 use crate::updater::{UpdateSnapshot, UpdateStatus};
 
@@ -222,6 +223,72 @@ fn onboarding_three_way_agent_switcher_fits_narrow_and_zoomed() {
 			headless::save_picture(&mut cx, window, &format!("agy-onboarding-done-{width}-z{scale}"));
 		}
 	}
+}
+
+/// Claude Code missing, and its install stopped with a long reason: the teacher step at its tallest.
+fn failed_install() -> (AgentHealthView, AgentUpdateState) {
+	let missing = AgentFailure { check: "installed".to_owned(), problem: "notInstalled".to_owned(), reason: None, needs: None, link: Some("https://example.com/guide".to_owned()) };
+	let health = AgentHealthView {
+		checks: vec![AgentCheckRow { check: "installed".to_owned(), state: "failed".to_owned(), fact: None, failure: Some(missing.clone()) }],
+		failing: Some(missing),
+		..unready_health()
+	};
+	let update = AgentUpdateState {
+		state: "failed".to_owned(),
+		line: Some("Permission denied: the installer could not write to /usr/local/lib/node_modules/@anthropic-ai/claude-code. Your account does not own this folder, so the install stopped before it changed anything on this computer.".to_owned()),
+		command: "npm install -g @anthropic-ai/claude-code".to_owned(),
+		link: None,
+	};
+	(health, update)
+}
+
+/// In the smallest window, a setup step taller than its room shows its first line, scrolls down to
+/// its last key, and the step after it opens from its own first line.
+#[test]
+fn a_setup_step_taller_than_the_window_is_reached_from_its_first_line_to_its_last_key() {
+	for (window_keys, text_size) in [(false, 1.), (true, 1.), (false, 1.5)] {
+		let case = format!("window keys {window_keys}, text size {text_size}");
+		WINDOW_KEYS_DRAWN.set(window_keys);
+		let (mut cx, window, frame) = open_in(size(px(MIN_SIZE.0), px(MIN_SIZE.1)), |_| views::new_learner(), Place::NewSpace);
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(text_size, cx)));
+		let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
+		cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "start"), cx)).unwrap();
+		let (health, update) = failed_install();
+		cx.update(|cx| {
+			let setup = onboarding.read(cx).agent_setup.clone();
+			setup.update(cx, |s, cx| s.set_fixture(Some(health), Some(screens_settings_agent::sample_folder()), Some(update), cx));
+		});
+		settle(&mut cx, window);
+		let bounds = |cx: &mut HeadlessAppContext, id: ElementId| cx.update_window(window, |_, window, _| window.find(id).bounds()).unwrap();
+		let scroll = cx.update(|cx| onboarding.read(cx).scroll.clone());
+		let room = scroll.bounds();
+		assert!(scroll.max_offset().y > px(0.), "{case}: the teacher step fits, so this checks nothing");
+		assert!(bounds(&mut cx, reg("onboarding:steps")).top() >= room.top(), "{case}: the step's first line is cut off above the window");
+
+		scroll_glides::wheel(&mut cx, window, room.center(), -4000.);
+		settle(&mut cx, window);
+		let last = bounds(&mut cx, ctl("onboarding", "later"));
+		assert!(last.top() >= room.top() && last.bottom() <= room.bottom(), "{case}: the last key {last:?} does not scroll into {room:?}");
+
+		cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "later"), cx)).unwrap();
+		settle(&mut cx, window);
+		assert_eq!(cx.update(|cx| onboarding.read(cx).step), OnboardingStep::Space);
+		assert!(bounds(&mut cx, reg("onboarding:steps")).top() >= room.top(), "{case}: the next step opens scrolled past its first line");
+	}
+	WINDOW_KEYS_DRAWN.set(false);
+}
+
+/// A setup step with room to spare stands in the middle of it.
+#[test]
+fn a_short_setup_step_stands_in_the_middle_of_the_window() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::new_learner(), Place::NewSpace);
+	let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| onboarding.read(cx).scroll.max_offset().y), px(0.), "the first step scrolls");
+	let intro = cx.update_window(window, |_, window, _| window.find(reg("onboarding:intro")).bounds()).unwrap();
+	// The page keeps 44 px free at its top and 36 px at its bottom.
+	let (above, below) = (intro.top() - px(44.), px(HEIGHT - 36.) - intro.bottom());
+	assert!((above - below).abs() <= px(1.), "{above:?} above the first step and {below:?} below it");
 }
 
 /// First-run setup on its space step, saving in `app`. The window behind it has no services, so

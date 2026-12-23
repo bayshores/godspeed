@@ -48,7 +48,7 @@ fn unhex(h: &str) -> Vec<u8> {
 }
 
 /// The case with a titled header differs from the recording on purpose: a spoken number inside a
-/// cue is kept, and WebVTT lines outside cues are left out.
+/// cue is kept, and WebVTT lines outside cues are left out. So does "1<2>3", which is no tag.
 #[test]
 fn captions_match_node() {
 	for c in golden("transcripts") {

@@ -15,7 +15,7 @@ use gs_core::spaces::today_note::local_day;
 use gs_json::json;
 
 use super::pixels::{contrast_span, max_channel_diff, pixels_in, sample_pixel};
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, rules, settle, tab_order, ticked, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, label_of, open_in, rules, settle, tab_order, ticked, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::deadlines::model::DETAIL_PAGE;
@@ -785,9 +785,29 @@ fn the_keys_of_whats_on_it_keep_the_same_room_beside_their_words() {
 	}
 }
 
-/// The − and + of a mock's questions and minutes are square, as every key with one sign is.
+/// Each key on a row of "What's on it" says to a screen reader which file or day it is for.
 #[test]
-fn the_mock_boxs_step_keys_are_square() {
+fn the_row_keys_of_whats_on_it_name_their_file_or_day() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	prepare_deadline_detail(&mut cx, window, &frame);
+	cx.update(|cx| frame.read(cx).deadline_detail().clone().update(cx, DeadlineDetailPage::toggle_left_out));
+	settle(&mut cx, window);
+	let day = |days_ago: i64| local_day(now_ms - days_ago * DAY_MS);
+	for (thing, name) in [
+		("cov-toggle-f1".to_owned(), format!("Leave {} Lecture 1 - Bayes Rule.pdf out of deadline", day(14))),
+		(format!("add-day-{}", day(2)), "Add Lecture 4 - Expectation".to_owned()),
+		(format!("leave-day-{}", day(2)), "Leave out Lecture 4 - Expectation".to_owned()),
+		(format!("add-back-{}", day(1)), "Add back Review Sheet".to_owned()),
+	] {
+		assert_eq!(label_of(&mut cx, window, ctl(DETAIL_PAGE, &thing)), Some(name), "the name of {thing}");
+	}
+}
+
+/// The − and + of a mock's questions and minutes are square, as every key with one sign is, and
+/// each says to a screen reader what it changes.
+#[test]
+fn the_mock_boxs_step_keys_are_square_and_named() {
 	let now_ms = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
 	prepare_deadline_detail(&mut cx, window, &frame);
@@ -798,7 +818,8 @@ fn the_mock_boxs_step_keys_are_square() {
 		});
 	});
 	settle(&mut cx, window);
-	for thing in ["mock-q-less", "mock-q-more", "mock-min-less", "mock-min-more"] {
+	for (thing, name) in [("mock-q-less", "Fewer questions"), ("mock-q-more", "More questions"), ("mock-min-less", "Fewer minutes"), ("mock-min-more", "More minutes")] {
+		assert_eq!(label_of(&mut cx, window, ctl(DETAIL_PAGE, thing)).as_deref(), Some(name));
 		let key = cx.update_window(window, |_, window, _| window.find(ctl(DETAIL_PAGE, thing)).bounds().size).unwrap();
 		assert!((key.width - key.height).abs() <= px(0.5), "{thing} is {:?} by {:?}", key.width, key.height);
 	}

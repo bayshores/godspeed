@@ -12,7 +12,7 @@ use super::settings_body::{NOT_A_RECORD, parse_section};
 use super::settings_record::record_or_new;
 use crate::App;
 use crate::outcome::{Outcome, Stop, refuse};
-use crate::spaces::queue_waiting_files;
+use crate::spaces::resume_spaces;
 
 /// Replaces `section` with `body` and answers the saved settings record. A refusal is worded for
 /// the learner.
@@ -24,9 +24,9 @@ pub fn put_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Outco
 	};
 	let graph_was_on = graph_is_on(app)?;
 	let next = store_section(app, section, parsed)?;
-	// Space files saved while the graph was off wait for it to come back on.
+	// Space files saved and groupings due while the graph was off wait for it to come back on.
 	if section == "graph" && !graph_was_on && graph_is_on(app)? {
-		queue_waiting_files(app);
+		resume_spaces(app);
 	}
 	Ok(next)
 }
@@ -107,6 +107,7 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::graph::topics::topic_grouping_pending;
 
 	#[test]
 	fn a_section_replaces_only_itself_and_the_record_starts_bare() {
@@ -164,6 +165,17 @@ mod tests {
 		}
 		assert!(matches!(put_settings_section(&app, "general", &Json::Null), Err(Stop::Refuse(_))));
 		assert!(app.stores.settings.read_settings().unwrap().is_none());
+	}
+
+	#[tokio::test]
+	async fn turning_the_graph_on_asks_for_the_groupings_that_came_due_while_it_was_off() {
+		let root = scratch_dir("graph-back-on");
+		let app = test_app(&root);
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		put_settings_section(&app, "graph", &json!({ "enabled": false })).unwrap();
+		assert!(!topic_grouping_pending(&app, &id));
+		put_settings_section(&app, "graph", &json!({ "enabled": true })).unwrap();
+		assert!(topic_grouping_pending(&app, &id));
 	}
 
 	#[test]

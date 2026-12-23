@@ -12,5 +12,5 @@ pub(crate) use queue::enqueue_file;
 pub(super) use queue::still_there;
 pub(super) use indexing::reindex_kept_pages;
 pub use scanner::start_space_scanner;
-pub(crate) use scanner::queue_waiting_files;
-pub(super) use scanner::queue_waiting_files_of;
+pub(crate) use scanner::resume_spaces;
+pub(super) use scanner::resume_space;

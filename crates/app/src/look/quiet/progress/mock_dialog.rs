@@ -43,9 +43,9 @@ pub(super) fn draw_new_mock_dialog(model: &ProgressModel, view: &NewMockDialogVi
 			h_flex()
 				.items_center()
 				.gap(px(8.))
-				.child(keys::sign(PAGE, "mock-q-dec", "−", cx).disabled(busy || questions <= QUESTIONS_RANGE.min).on_click(move |_, _, cx| p_qm.update(cx, |p, cx| p.step_mock_questions(-1, cx))))
+				.child(keys::sign(PAGE, "mock-q-dec", "−", cx).aria_label("Fewer questions").disabled(busy || questions <= QUESTIONS_RANGE.min).on_click(move |_, _, cx| p_qm.update(cx, |p, cx| p.step_mock_questions(-1, cx))))
 				.child(Words::new(questions.to_string(), Role::Count, bar.ink).named(PAGE, "mock-q-val"))
-				.child(keys::sign(PAGE, "mock-q-inc", "+", cx).disabled(busy || questions >= QUESTIONS_RANGE.max).on_click(move |_, _, cx| p_qp.update(cx, |p, cx| p.step_mock_questions(1, cx)))),
+				.child(keys::sign(PAGE, "mock-q-inc", "+", cx).aria_label("More questions").disabled(busy || questions >= QUESTIONS_RANGE.max).on_click(move |_, _, cx| p_qp.update(cx, |p, cx| p.step_mock_questions(1, cx)))),
 		);
 	let time_row = h_flex().w_full().items_center().justify_between().gap(px(12.)).child(Words::new("Time limit", Role::Body, bar.ink).named(PAGE, "mock-time-lbl")).child(time_pick);
 	let min_row = limited.then(|| {
@@ -59,9 +59,9 @@ pub(super) fn draw_new_mock_dialog(model: &ProgressModel, view: &NewMockDialogVi
 				h_flex()
 					.items_center()
 					.gap(px(8.))
-					.child(keys::sign(PAGE, "mock-m-dec", "−", cx).disabled(busy || minutes <= MINUTES_RANGE.min).on_click(move |_, _, cx| p_mm.update(cx, |p, cx| p.step_mock_minutes(-1, cx))))
+					.child(keys::sign(PAGE, "mock-m-dec", "−", cx).aria_label("Fewer minutes").disabled(busy || minutes <= MINUTES_RANGE.min).on_click(move |_, _, cx| p_mm.update(cx, |p, cx| p.step_mock_minutes(-1, cx))))
 					.child(Words::new(format!("{minutes} min"), Role::Count, bar.ink).named(PAGE, "mock-m-val"))
-					.child(keys::sign(PAGE, "mock-m-inc", "+", cx).disabled(busy || minutes >= MINUTES_RANGE.max).on_click(move |_, _, cx| p_mp.update(cx, |p, cx| p.step_mock_minutes(1, cx)))),
+					.child(keys::sign(PAGE, "mock-m-inc", "+", cx).aria_label("More minutes").disabled(busy || minutes >= MINUTES_RANGE.max).on_click(move |_, _, cx| p_mp.update(cx, |p, cx| p.step_mock_minutes(1, cx)))),
 			)
 	});
 	let err_el = view.error.clone().map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.error_ink()).named(PAGE, "mock-err").wraps());

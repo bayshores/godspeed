@@ -173,9 +173,10 @@ pub fn collapse_spaces(text: &str) -> String {
 	SPACES.replace(text, " ")
 }
 
-/// `text.replace(/<[^>]+>/g, "")`: drops every tag, such as a caption line's `<i>` or `<c.red>`.
+/// Drops every tag of a caption line, such as `<i>`, `</i>`, `<c.red>`, `<v Bob>` or the time
+/// `<00:01.500>`. Any other "<" is a sign the speaker's words hold, as in "x <3 and y> 2", and stays.
 pub fn strip_tags(text: &str) -> String {
-	static TAG: LazyLock<Re> = LazyLock::new(|| Re::new(r"<[^>]+>", "g"));
+	static TAG: LazyLock<Re> = LazyLock::new(|| Re::new(r"<(?:\d[\d:.]*:[\d:.]*|/?(?:[bcisuv]|em|strong|rt|ruby|lang|font|span|p|div|br ?/?)(?:\.[^>]*)?|(?:v|lang|font|span|div)[\s.][^>]*)>", "gi"));
 	TAG.replace(text, "")
 }
 

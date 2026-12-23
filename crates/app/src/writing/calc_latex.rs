@@ -2,7 +2,7 @@
 //! what was typed has no clear reading, since a wrong answer is worse than none.
 
 use super::calc_piece::piece_tokens;
-use super::calc_reach::{argument_end, derivative_sign, ends_argument, goes_on_a_limit, goes_on_under_a_slash, group_end, is_unclear_derivative, is_unclear_differential, mark_end, stacked_fraction, takes_a_value, value_end, value_follows};
+use super::calc_reach::{argument_end, derivative_sign, ends_argument, goes_on_a_limit, goes_on_under_a_slash, group_end, is_unclear_derivative, is_unclear_differential, mark_end, may_divide_by_a_fraction, numbers_a_letter, stacked_fraction, takes_a_value, value_end, value_follows};
 use super::calc_tokens::{Token, constant_latex, function_latex, is_diff_word, is_minus, is_proper, is_times, is_unclear_power, proper_fraction, skip_spaces};
 
 fn number_latex(v: &str) -> String {
@@ -314,7 +314,7 @@ fn convert_op(tokens: &[Token], i: &mut usize, state: &mut OpState<'_>) -> Optio
 		'+' | '!' => state.out.push(op),
 		_ if is_minus(op) => state.out.push('-'),
 		_ if is_times(op) => state.out.push_str("\\cdot "),
-		'/' | '÷' if goes_on_under_a_slash(tokens, *i, state.bars) => return None,
+		'/' | '÷' if goes_on_under_a_slash(tokens, *i, state.bars) || may_divide_by_a_fraction(tokens, *i) => return None,
 		'/' | '÷' => state.out.push('/'),
 		'(' => {
 			state.depth += 1;
@@ -399,7 +399,7 @@ fn convert_inner(tokens: &[Token], allow_equals: bool, nest: usize) -> Option<St
 			Token::Word(_) => convert_word(tokens, &mut i, &mut integral, state.nest, state.out)?,
 			Token::Op(_) => convert_op(tokens, &mut i, &mut state)?,
 		}
-		if splits_a_number(tokens, i) {
+		if splits_a_number(tokens, i) || numbers_a_letter(tokens, i) {
 			return None;
 		}
 	}
@@ -570,6 +570,26 @@ mod tests {
 			("d/dx x^2", "\\frac{d}{dx} x^{2}"),
 		]);
 		assert_unclear(&["1/2 (9.8)(3)^2", "10/2(4)", "10 ÷ 2(4)", "1/2x", "1/2 pi", "1/2 sin(x)", "1/x^2 y", "1/(2)(3)", "1/2 |3-5|", "1/√2 (3)", "6/ln(2) (3)", "1/sin(30) 2", "1/sin(x) cos(x)", "1/sin x cos x", "1/sin^2(x) cos(x)", "$1/\\sin^2(x)\\cos(x)$", "6/log2(8)(3)", "$6/\\log(100)(3)$"]);
+	}
+
+	#[test]
+	fn a_letter_with_a_number_right_after_it_is_a_name_and_no_product() {
+		assert_reads(&[("2x + 1", "2x + 1"), ("x^2", "x^{2}"), ("sqrt16", "\\sqrt{16}"), ("pi2", "\\pi 2"), ("$\\lim_{x\\to 0}2x$", "\\lim_{x\\to 0}2x"), ("$\\frac{d}{dx}2x$", "\\frac{d}{dx}2x"), ("$\\int_0^x 2t dt$", "\\int_{0}^{x} 2t\\,dt")]);
+		assert_unclear(&["x2", "x2 - x1", "5C2", "R1*R2/(R1+R2)", "sqrt x2", "2^x2", "$x2 - x1$", "$\\theta 2-\\theta 1$"]);
+	}
+
+	#[test]
+	fn a_division_by_what_may_be_a_whole_fraction_is_unclear() {
+		assert_reads(&[
+			("3/4 ÷ 2", "3/4 / 2"),
+			("12 ÷ 4 × 3", "12 / {4} \\cdot  3"),
+			("1/2 ÷ (3/4)", "1/2 / (3/4)"),
+			("5 ÷ 1 3/4", "5 / (1+3/4)"),
+			("100/4/5", "100/4/5"),
+			("100 / 4 / 5", "100 / 4 / 5"),
+			("1/2 * 3/4", "1/{2} \\cdot  3/4"),
+		]);
+		assert_unclear(&["1/2 ÷ 3/4", "1 / 2 ÷ 3 / 4", "5 ÷ 3/4", "2 1/2 ÷ 1/4", "5 ÷ x/2", "6 000 ÷ 3 000/4", "1/2 / 3/4", "$1/2 \\div 3/4$"]);
 	}
 
 	#[test]

@@ -124,6 +124,7 @@ fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, cx: &App) -> AnyE
 			.size(tokens.size.key)
 			.justify_center()
 			.tip("Leave out of deadline")
+			.aria_label(format!("Leave {} out of deadline", file.name))
 			.child(
 				div()
 					.size(px(18.))
@@ -248,8 +249,8 @@ fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], bef
 		.iter()
 		.map(|day| {
 			let (p_add, p_leave, ids_add, ids_leave) = (page.clone(), page.clone(), day.file_ids.clone(), day.file_ids.clone());
-			let mut add_btn = keys::plain(DETAIL_PAGE, &format!("add-day-{}", day.key), "Add", cx);
-			let mut leave_btn = keys::plain(DETAIL_PAGE, &format!("leave-day-{}", day.key), "Leave out", cx);
+			let mut add_btn = keys::plain(DETAIL_PAGE, &format!("add-day-{}", day.key), "Add", cx).aria_label(format!("Add {}", day.title));
+			let mut leave_btn = keys::plain(DETAIL_PAGE, &format!("leave-day-{}", day.key), "Leave out", cx).aria_label(format!("Leave out {}", day.title));
 			if !saving {
 				add_btn = add_btn.on_click(move |_, _, cx| p_add.update(cx, |p, cx| p.save_files(ids_add.clone(), true, cx)));
 				leave_btn = leave_btn.on_click(move |_, _, cx| p_leave.update(cx, |p, cx| p.save_files(ids_leave.clone(), false, cx)));
@@ -284,7 +285,7 @@ fn left_out_rows(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], saving
 		.iter()
 		.map(|day| {
 			let (p, ids) = (page.clone(), day.file_ids.clone());
-			let mut btn = keys::plain(DETAIL_PAGE, &format!("add-back-{}", day.key), "Add back", cx);
+			let mut btn = keys::plain(DETAIL_PAGE, &format!("add-back-{}", day.key), "Add back", cx).aria_label(format!("Add back {}", day.title));
 			if !saving {
 				btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.save_files(ids.clone(), true, cx)));
 			}

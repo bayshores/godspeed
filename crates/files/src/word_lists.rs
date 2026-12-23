@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use gs_base::re::Re;
 use gs_base::text::trim;
 
-use crate::html_names::attr;
+use crate::html_attr::attr;
 
 static LEVELS_OF_LISTS: LazyLock<Re> = LazyLock::new(|| Re::new(r"<w:abstractNum\b([^>]*[^\/>])>([\s\S]*?)<\/w:abstractNum>", "g"));
 static LIST: LazyLock<Re> = LazyLock::new(|| Re::new(r"<w:num\b([^>]*[^\/>])>([\s\S]*?)<\/w:num>", "g"));

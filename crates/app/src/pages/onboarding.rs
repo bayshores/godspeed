@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, px};
 use gs_json::{Json, Obj, json};
 
 use crate::bridge;
@@ -15,6 +15,7 @@ use crate::derive::settings_agent::agent_ready;
 use crate::frame::Frame;
 use crate::kit::agent_card::AgentSetupState;
 use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::motion::scroll;
 use crate::records::files_ops::{copy_paths_into_space, link_folder_now};
 use crate::records::settings_page::patch_general_now;
 use crate::sound::Sound;
@@ -133,15 +134,21 @@ impl OnboardingPage {
 		!self.busy && (!self.space_name_input.read(cx).value().trim().is_empty() || self.made_space.is_some())
 	}
 
+	/// Shows `step` from its top, wherever the last one was scrolled to.
+	fn show_step(&mut self, step: OnboardingStep) {
+		self.step = step;
+		scroll::place(&self.scroll, px(0.));
+	}
+
 	pub(crate) fn start_teacher(&mut self, cx: &mut Context<Self>) {
-		self.step = OnboardingStep::Teacher;
+		self.show_step(OnboardingStep::Teacher);
 		self.was_agent_ready = self.is_agent_ready(cx);
 		self.error = None;
 		cx.notify();
 	}
 
 	pub(crate) fn next_to_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.step = OnboardingStep::Space;
+		self.show_step(OnboardingStep::Space);
 		self.error = None;
 		self.space_name_input.update(cx, |input, cx| input.focus(window, cx));
 		cx.notify();
@@ -304,7 +311,7 @@ impl OnboardingPage {
 	}
 
 	fn enter_done(&mut self, cx: &mut Context<Self>) {
-		self.step = OnboardingStep::Done;
+		self.show_step(OnboardingStep::Done);
 		self.save_failed = false;
 		let _ = self.frame.update(cx, |frame, cx| {
 			frame.play_cue(Sound::AllSet);

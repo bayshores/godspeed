@@ -6,7 +6,7 @@
 use gs_json::{Json, json};
 
 use super::calc_latex::{convert, typed_latex};
-use super::calc_tokens::{Token, constant_latex, function_latex, is_calc_token, is_diff_word, is_minus, is_special, is_times, line_tokens, math_spans};
+use super::calc_tokens::{Token, constant_latex, function_latex, is_calc_token, is_diff_word, is_minus, is_special, is_times, line_tokens, math_spans, skip_spaces};
 
 /// A letter given a value on a line above (`x = 3`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,9 +166,9 @@ fn joins_after_a_sign(dropped: &[Token], c: char, next: &Token) -> bool {
 /// `1,000 + 500`, or `3 + 4` in `rate * 3 + 4`. Its answer would be wrong for what was typed.
 fn cut_from_a_longer_sum(tokens: &[Token], s: usize) -> bool {
 	let dropped = &tokens[..s];
-	let spaced_minus = matches!(tokens[s], Token::Op(op) if is_minus(op)) && matches!(tokens.get(s + 1), Some(Token::Space));
-	// At a line's start such a sign may mark a list's row or belong to the number.
-	let Some(last) = dropped.iter().rposition(|tok| !matches!(tok, Token::Space)) else { return spaced_minus };
+	let has_spaced_minus = matches!(tokens[s], Token::Op(op) if is_minus(op)) && matches!(tokens.get(s + 1), Some(Token::Space));
+	// At a line's start such a sign may mark a list's row, or go on the sum of the line above.
+	let Some(last) = dropped.iter().rposition(|tok| !matches!(tok, Token::Space)) else { return has_spaced_minus || tokens[s] == Token::Op('+') };
 	let touching = last + 1 == s;
 	let mut open = 0_usize;
 	// A bracket that closes nothing is a list's, as in `a) 2+2`.
@@ -187,15 +187,16 @@ fn cut_from_a_longer_sum(tokens: &[Token], s: usize) -> bool {
 	// A sign that adds to or takes from what stands before it, not one that belongs to its number.
 	let adds_on = match tokens[s] {
 		Token::Op('+') => true,
-		Token::Op(op) if is_minus(op) => touching || after_a_group || spaced_minus,
+		Token::Op(op) if is_minus(op) => touching || after_a_group || has_spaced_minus,
 		_ => false,
 	};
 	let before = dropped[..last].iter().rev().find(|tok| !matches!(tok, Token::Space));
 	let joined = match &dropped[last] {
 		Token::Op('=') => false,
 		_ if adds_on => true,
-		// A line may start with a star or a dot that only marks a list's row.
-		tok if is_joining(tok) => before.is_some(),
+		// A line may start with a star or a dot that only marks a list's row, a star with a space
+		// after it. No other sign does.
+		tok if is_joining(tok) => before.is_some() || !matches!(tok, Token::Op(c) | Token::Other(c) if "*•·∙⋅∗".contains(*c) && (!touching || !is_times(*c))),
 		Token::Word(w) => touching || is_joining_word(w, before),
 		Token::Num(_) | Token::Math(_) | Token::Op('²' | '³' | '°' | '%') => touching,
 		// `(a) (3+4)` is a part's label and its sum, or a product.
@@ -206,6 +207,67 @@ fn cut_from_a_longer_sum(tokens: &[Token], s: usize) -> bool {
 		_ => false,
 	};
 	joined || open > 0
+}
+
+/// Where the signs, numbers and letters of a calculation that ends `tokens` start, after the first
+/// `mark` tokens.
+fn calc_start(tokens: &[Token], mark: usize) -> usize {
+	let mut start = tokens.len();
+	while start > mark && is_calc_token(&tokens[start - 1]) && !is_word_like_dx(&tokens[..start - 1], &tokens[start - 1]) {
+		start -= 1;
+	}
+	start
+}
+
+/// The last of `tokens` that is no space.
+fn last_mark(tokens: &[Token]) -> Option<&Token> {
+	tokens.iter().rev().find(|tok| !matches!(tok, Token::Space))
+}
+
+fn ends_a_value(tok: &Token) -> bool {
+	match tok {
+		Token::Num(_) => true,
+		Token::Word(_) | Token::Math(_) => is_calc_token(tok),
+		Token::Op(c) | Token::Other(c) => ")]}|²³°%!π".contains(*c),
+		_ => false,
+	}
+}
+
+/// Whether `line` ends in a sign or a word that joins the next line to its sum, as in `12 +` or
+/// `12 times`. A sign may also end a heading or a name, as in `Problem 1 -`, `*Part 1*`, `A+` or `C++`, or be one of a rule of dashes.
+fn leaves_a_sum_open(line: &str) -> bool {
+	// The sum may stand in a piece, as in `$12+3+$`.
+	let line = line.trim_end();
+	let tokens = line_tokens(after_list_mark(line.strip_suffix('$').unwrap_or(line)));
+	let Some((sign, rest)) = tokens.split_last() else { return false };
+	let mut start = calc_start(rest, 0);
+	// Also past the sign in `Problem #3 -` and `Ex. 3 -`.
+	let after_a_word = matches!(&rest[..start], [.., Token::Word(_)] | [.., Token::Word(_), Token::Other('.')] | [.., Token::Word(_), Token::Space, Token::Other('#')]);
+	skip_spaces(rest, &mut start);
+	let len = rest[start..].iter().rposition(|tok| !matches!(tok, Token::Space)).map_or(0, |last| last + 1);
+	let sum = &rest[start..start + len];
+	if let Token::Word(word) = sign {
+		let value = rest.strip_suffix(&[Token::Other('\\')]).unwrap_or(rest);
+		return matches!(word.as_str(), "times" | "plus" | "minus" | "over" | "mod" | "choose" | "cdot" | "div") && last_mark(value).is_some_and(ends_a_value);
+	}
+	if !last_mark(rest).is_some_and(ends_a_value) || !is_joining(sign) || *sign == Token::Op('_') {
+		return false;
+	}
+	let may_be_a_name = match sum {
+		// A heading in brackets, as in `[Part 1] -`.
+		[] => last_mark(rest) == Some(&Token::Other(']')),
+		_ if last_mark(&rest[..start]) == Some(&Token::Op('=')) => false,
+		[Token::Word(letter)] | [Token::Word(letter), Token::Num(_)] if letter.bytes().all(|b| b.is_ascii_uppercase()) => true,
+		_ if *sign == Token::Op('*') && rest.first() == Some(sign) => true,
+		[star, ..] if *star == Token::Op('*') => star == sign,
+		_ => after_a_word && !sum.iter().any(is_joining),
+	};
+	let is_spaced = rest.last() == Some(&Token::Space);
+	let may_end_a_name = match sign {
+		Token::Op(op) => is_minus(*op) || "+*".contains(*op) && !is_spaced,
+		_ => false,
+	};
+	!(may_be_a_name && may_end_a_name)
 }
 
 fn line_at(text: &str, pos: usize) -> (usize, usize) {
@@ -349,6 +411,24 @@ fn after_last_equals(latex: &str) -> &str {
 	&latex[start..]
 }
 
+/// Whether the sum that a piece holds began `before` it on its line, as in `12 + $5+3=$`. A bracket
+/// may open a remark, and a dash with a space may mark a list's row.
+fn goes_on_in_a_piece(before: &str, latex: &str) -> bool {
+	let mut open = Vec::new();
+	for (i, c) in before.char_indices() {
+		match c {
+			'(' => open.push(i + 1),
+			')' => drop(open.pop()),
+			_ => {}
+		}
+	}
+	let before = &before[open.pop().unwrap_or(0)..];
+	let mut tokens = if before.trim_start() == "- " { Vec::new() } else { line_tokens(before) };
+	let start = tokens.len();
+	tokens.extend(line_tokens(latex.trim_start()));
+	start < tokens.len() && cut_from_a_longer_sum(&tokens, start)
+}
+
 fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]) -> Option<Calculation> {
 	let trimmed = line.trim_end();
 	if let Some(last) = math_spans(line).last()
@@ -356,9 +436,13 @@ fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]
 		&& let Some(before_eq) = last.latex.trim_end().strip_suffix('=')
 	{
 		let latex = after_last_equals(before_eq);
+		let typed = typed_latex(latex)?;
+		if latex.len() == before_eq.len() && goes_on_in_a_piece(&line[..last.from], latex) {
+			return None;
+		}
 		return Some(Calculation {
 			kind: CalcKind::Value,
-			latex: typed_latex(latex)?,
+			latex: typed,
 			variable: None,
 			defs: defs.to_vec(),
 			at: line_start + last.to - 1,
@@ -373,11 +457,7 @@ fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]
 	// The mark stays among the tokens, so that `2. + 3` still counts as cut from a longer sum.
 	let mark = &before_eq[..before_eq.len() - after_list_mark(before_eq).len()];
 	let first = line_tokens(mark).len();
-	let mut from = tokens.len();
-	while from > first && is_calc_token(&tokens[from - 1]) && !is_word_like_dx(&tokens[..from - 1], &tokens[from - 1]) {
-		from -= 1;
-	}
-	for s in from..tokens.len() {
+	for s in calc_start(&tokens, first)..tokens.len() {
 		if bad_start(&tokens[s]) {
 			continue;
 		}
@@ -440,8 +520,12 @@ pub(crate) fn find_calculation(text: &str, caret: usize) -> Option<Calculation> 
 		return None;
 	}
 	let line = &text[start..caret];
-	let defs = definitions(&text[..start]);
-	solve_at(line, caret, &defs).or_else(|| value_at(line, start, caret, &defs))
+	let above = &text[..start];
+	let defs = definitions(above);
+	solve_at(line, caret, &defs).or_else(|| {
+		let is_only_a_tail = above.lines().next_back().is_some_and(leaves_a_sum_open);
+		if is_only_a_tail { None } else { value_at(line, start, caret, &defs) }
+	})
 }
 
 /// The text edit keeping `answer` applies: inside the `$...$` piece when `in_piece` is true, or
@@ -586,6 +670,60 @@ mod tests {
 		for tail in ["2 3 + 1 =", "10 % 3 + 1 =", "sin 30° / 2 + 1 =", "3 + log 100 / 2 =", "1) sin 30° / 2 =", "1/2 (9.8)(3)^2 =", "x = 1/2 (4) =", "$1/2(9.8)(3)^2=$", "$1/2\\left(4\\right)=$", "$1/2$ (4) =", "$2pi=$"] {
 			assert_eq!(at(tail), None, "{tail}");
 		}
+	}
+
+	#[test]
+	fn offers_nothing_for_the_last_line_of_a_sum_over_more_lines() {
+		for tail in [
+			"12\n+ 5 =",
+			"12\n+5 + 3 =",
+			"12\n*5 + 1 =",
+			"12\n$+5+3=$",
+			"12 + $5+3=$",
+			"$12+3+$\n$4+5=$",
+			"12.50\n+ 3.75\n+ 4.20 =",
+			"100\n/ 4 + 1 =",
+			"100\n÷ 4 + 1 =",
+			"12\n× 5 + 1 =",
+			"12 +\n5 + 3 =",
+			"12 +\n$5+3=$",
+			"1. 12+\n5 + 3 =",
+			"x = 12 -\n5 + 3 =",
+			"so 12 +\n5 + 3 =",
+			"so 12 * 3 -\n5 + 3 =",
+			"(1 + 2) *\n5 + 3 =",
+			"$1+2$ -\n5 + 3 =",
+			"\\frac{1}{2} +\n5+3 =",
+			"$\\frac{1}{2} +$\n$5+3=$",
+			"x^{2} -\n5+3 =",
+			"|x| +\n5+3 =",
+			"[1 + 2] +\n5+3 =",
+			"x = A -\n5+3 =",
+			"12 times\n5+3 =",
+			"12 mod\n5+3 =",
+			"$12\\cdot$\n$5+3=$",
+			"$12 \\div$\n$5+3=$",
+			"(1+2)$(3+4)=$",
+			"$(1+2)$$(3+4)=$",
+			"f(2)$(3+4)=$",
+		] {
+			assert_eq!(at(tail), None, "{tail}");
+		}
+	}
+
+	#[test]
+	fn a_line_above_that_only_ends_in_a_sign_leaves_the_sum_below_it_whole() {
+		for above in ["---", "***", "+---+", "**Work**", "**5**", "*Part 1*", "_note_", "_Part 1_", "C++", "A+", "Grade: B-", "ages 18+", "Problem 1 -", "[Part 1] -", "Part 1 of 2", "Two times", "Problem 1 –", "Problem #3 -", "Ex. 3 -", "*Answer: 5*", "$5$", "Q1 -", "Use $F=ma$ -", "- item 2 -", "(see above", "5 * 4 = 20", "12 +\n"] {
+			assert_eq!(at(&format!("{above}\n2+2 =")).map(|c| c.latex).as_deref(), Some("2+2"), "{above}");
+		}
+	}
+
+	#[test]
+	fn a_piece_after_words_a_label_or_a_list_mark_is_a_sum_of_its_own() {
+		for before in ["so ", "- ", "* ", "2. ", "(a) ", "a) ", "(check: ", "(see page 4) ", "$x=2$, ", "I had 12, "] {
+			assert_eq!(at(&format!("{before}$5+3=$")).map(|c| c.latex).as_deref(), Some("5+3"), "{before}");
+		}
+		assert_eq!(at("$=$"), None);
 	}
 
 	#[test]

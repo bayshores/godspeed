@@ -40,7 +40,7 @@ List: `EventKind` in `crates/base/src/events.rs`.
 | `teacher-work` | `{}` | the teacher's round of work (an Ask page chat's turn) began, gained a step or ended (`services::turns::turn_work`); the frame reads it with `teacher_work` |
 | `lesson-work` | `{chatId}` | a lesson's running turn began, gained a step or a plan, or ended (`services::turns::turn_work`); the lesson's desk reads it with `lesson_work` |
 | `agent-health` | `{}` | a check of the picked agent began or ended, or its sign-in started, ended or failed (`services::app::agent_health`, `agent_login`); the setup card reads it with `health_view` |
-| `agent-update` | `{state, line, command, link, agent}` | an agent's update started, printed a line (`running`), finished (`done`) or failed (`failed`, with its last line); `command` is what it runs (`services::app::agent_update`), which the setup card offers to copy; `link` is the page of what must be installed first, else null; `agent` is the agent it updates, and the card shows only the picked one's |
+| `agent-update` | `{state, line, command, link, agent}` | an agent's update started, printed a line (`running`), finished (`done`) or failed (`failed`, with the line that names what went wrong); `command` is what it runs (`services::app::agent_update`), which the setup card offers to copy; `link` is the page of what must be installed first, else null; `agent` is the agent it updates, and the card shows only the picked one's |
 
 ### 10.3 Rules for emitters
 

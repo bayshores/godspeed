@@ -18,8 +18,9 @@
  * `npm run check` and `rust:check` run through this script. A job started inside the
  * holder's job (`check` runs `rust:check`) runs at once, told by `GODSPEED_HEAVY_HELD`.
  *
- * A job that uses next to no CPU for `HEAVY_IDLE_MINUTES` (10 unless set; 0 turns this off), with
- * no process of it started or ended, is stuck: it is sampled, stopped, and the lock is freed.
+ * A job is stuck when no process of it starts or ends for `HEAVY_IDLE_MINUTES` (10 unless set; 0
+ * turns this off) while it uses next to no CPU, or for twice as long whatever it uses: it is
+ * sampled, stopped, and the lock is freed.
  *
  * Outside CI, a job runs at lower CPU priority (`nice -n 10`) and defaults `CARGO_BUILD_JOBS` and
  * `RUST_TEST_THREADS` to 6 unless already set, leaving room for the rest of the Mac.
@@ -41,8 +42,10 @@ const OWNER_BYTES = 900;
 /** A stuck job (a deadlocked test sits at 0% CPU) would hold the lock for every pane until someone noticed. */
 const IDLE_ENV = "HEAVY_IDLE_MINUTES";
 const IDLE_MINUTES = 10;
-/** Less CPU than this over the idle limit, with no process started or ended, means stuck. */
-const IDLE_CPU_SECONDS = 1;
+/** A smaller share of one core than this is idle: a test that looks every few milliseconds for what never comes uses some. */
+const IDLE_CPU_SHARE = 0.05;
+/** A test that loops at full speed is never idle. A healthy test program ends well within this many idle limits. */
+const BUSY_LIMITS = 2;
 /** The exit code of a stopped stuck job, as `timeout` gives. */
 const STUCK_EXIT = 124;
 /** Outside CI, jobs run at lower priority and cap build and test threads so the Mac stays usable. */
@@ -224,12 +227,14 @@ function groupCpu(group) {
 }
 
 /**
- * Calls `stuck` once `group` has used less than IDLE_CPU_SECONDS of CPU for `limit` milliseconds
- * with no process started or ended. Returns what stops the watch.
- * @param {number} group @param {number} limit @param {() => void} stuck
+ * Calls `stuck`, with why, once no process of `group` has started or ended for `limit` milliseconds
+ * while it used less than IDLE_CPU_SHARE of a core, or for BUSY_LIMITS times `limit` whatever it
+ * used. Returns what stops the watch.
+ * @param {number} group @param {number} limit @param {(why: string) => void} stuck
  */
 function watchIdle(group, limit, stuck) {
 	let since = Date.now();
+	let sameSince = since;
 	// Empty, so the first look starts the count without a blocking ps call here.
 	/** @type {Map<number, number>} */
 	let start = new Map();
@@ -237,12 +242,17 @@ function watchIdle(group, limit, stuck) {
 		const now = groupCpu(group);
 		const same = now.size === start.size && [...now.keys()].every((pid) => start.has(pid));
 		const used = same ? [...now].reduce((sum, [pid, cpu]) => sum + cpu - (start.get(pid) ?? 0), 0) : Infinity;
-		if (used >= IDLE_CPU_SECONDS) {
+		if (!same) sameSince = Date.now();
+		const isIdle = used < (limit / 1000) * IDLE_CPU_SHARE;
+		if (!isIdle) {
 			since = Date.now();
 			start = now;
-		} else if (Date.now() - since >= limit) {
+		}
+		const isIdleTooLong = isIdle && Date.now() - since >= limit;
+		if (isIdleTooLong || Date.now() - sameSince >= limit * BUSY_LIMITS) {
 			clearInterval(timer);
-			stuck();
+			const minutes = (isIdleTooLong ? limit : limit * BUSY_LIMITS) / 60000;
+			stuck(`${isIdleTooLong ? "used next to no CPU" : "ran"} for ${minutes} minutes with no process of it started or ended`);
 		}
 	}, Math.min(30000, limit / 10));
 	return () => clearInterval(timer);
@@ -252,9 +262,9 @@ function watchIdle(group, limit, stuck) {
  * Samples each process of a stuck job, stops the job and says so. `leftover`: the job's shell had
  * already ended by itself, and only what it left running was stuck. Returns false when the job
  * ended on its own while it was sampled.
- * @param {number} group @param {number} limit @param {boolean} leftover
+ * @param {number} group @param {string} why @param {boolean} leftover
  */
-function stopStuck(group, limit, leftover) {
+function stopStuck(group, why, leftover) {
 	// The samples only help to find the cause, so no failure here may keep the job from being stopped.
 	let samples = `No samples could be taken ("sample" is a Mac tool).`;
 	try {
@@ -275,10 +285,9 @@ function stopStuck(group, limit, leftover) {
 		if (code === "ESRCH" || code === "EPERM") return false;
 		throw error;
 	}
-	const idle = `less than ${IDLE_CPU_SECONDS} second of CPU in ${limit / 60000} minutes and no process of it started or ended`;
 	const what = leftover
-		? `heavy: the job ended by itself, but a process it left running used ${idle}, so that process was stopped to free the lock. The job's own exit code stands.`
-		: `heavy: the job used ${idle}, so it was stuck and is stopped. It counts as not run: what it built or tested did not finish, so run it again.`;
+		? `heavy: the job ended by itself, but a process it left running ${why}, so that process was stopped to free the lock. The job's own exit code stands.`
+		: `heavy: the job ${why}, so it was stuck and is stopped. It counts as not run: what it built or tested did not finish, so run it again.`;
 	console.error(`${what} ${samples} ${IDLE_ENV}=<minutes> raises the limit for one job, and 0 turns it off.`);
 	return true;
 }
@@ -333,8 +342,8 @@ function run(command, own, idle, started, done) {
 	// Only after the signal listeners: one that arrives while they are swapped is lost.
 	const stopWatching =
 		group && idle
-			? watchIdle(group, idle, () => {
-					stuck = stopStuck(group, idle, shellEnded) && !shellEnded;
+			? watchIdle(group, idle, (why) => {
+					stuck = stopStuck(group, why, shellEnded) && !shellEnded;
 				})
 			: () => {};
 	child.on("exit", async (code, signal) => {

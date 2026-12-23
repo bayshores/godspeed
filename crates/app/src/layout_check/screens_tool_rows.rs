@@ -29,7 +29,7 @@ use gs_services::turns::is_turn_running;
 use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::reach::click_in_sight;
-use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, views};
+use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, label_of, open_in, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -178,7 +178,8 @@ fn tool_rows_collapsed_unfolded_burst_and_error_pass_layout_and_rest_at_narrow_a
 		click_in_sight(&mut cx, window, ctl("lesson", "tool-group-4"));
 		play_for(&mut cx, window, QUIET);
 		settle(&mut cx, window);
-		assert!(cx.update_window(window, |_, w, _| w.try_find(ctl("lesson", "tool-copy-4-0")).is_some()).unwrap(), "command Copy button missing");
+		let copy = label_of(&mut cx, window, ctl("lesson", "tool-copy-4-0"));
+		assert_eq!(copy.as_deref(), Some("Copy command: cargo test -p gs-core --lib tool_activity"), "the command's Copy key is missing or does not say what it copies");
 		assert!(cx.update_window(window, |_, w, _| w.try_find(ElementId::Name("txt:lesson:tool-trim-4-0".into())).is_some()).unwrap(), "Trimmed note missing");
 		let single_breaches = check_frame_rules(&mut cx, window, class);
 		assert!(single_breaches.is_empty(), "unfolded single command breaches at {width}:\n{}", single_breaches.join("\n"));

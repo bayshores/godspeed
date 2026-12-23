@@ -6,7 +6,7 @@
  *
  * After changing this file or the engine's version, run `node scripts/build-calc-bundle.mjs`.
  */
-import { ComputeEngine, isFunction, sym, type Expression as Expr } from "@cortex-js/compute-engine";
+import { ComputeEngine, isFunction, isNumber, sym, type Expression as Expr } from "@cortex-js/compute-engine";
 
 /** The calculation `calc_parse.rs` sends (`Calculation::to_engine_json`). */
 interface Calculation {
@@ -147,9 +147,10 @@ function value(ce: ComputeEngine, expr: Expr, typed: string): CalcAnswer | null 
 		return answer && !sameUpToOrder(answer.latex, typed) ? answer : null;
 	}
 	const expanded = ce.box(["Expand", result]).evaluate();
-	const latex = tidy((expanded.isValid ? expanded : result).toLatex(LATEX));
-	// Only reordered ("1+2x" → "2x+1"): nothing worked out.
-	if (sameUpToOrder(latex, typed)) return null;
+	const shown = expanded.isValid ? expanded : result;
+	const latex = roundedLatex(shown);
+	// Only reordered ("1+2x" → "2x+1") or rounded ("2.0x" → "2x"): nothing worked out.
+	if ([latex, tidy(shown.toLatex(LATEX))].some((answer) => sameUpToOrder(answer, typed))) return null;
 	const indefinite = /\\int(?!_)/.test(typed);
 	return { latex: indefinite ? `${latex}+C` : latex, plain: null };
 }
@@ -160,7 +161,7 @@ function numberAnswer(result: Expr): CalcAnswer | null {
 	const re = n.re;
 	const im = n.im;
 	if (!Number.isFinite(re) || !Number.isFinite(im)) return null;
-	if (im !== 0) return { latex: tidy((isDecimal(result) ? n : result).toLatex(LATEX)), plain: null };
+	if (im !== 0) return { latex: roundedLatex(isDecimal(result) ? n : withRootWorkedOut(result)), plain: null };
 	if (result.isInteger) {
 		const digits = tidy(result.toLatex(LATEX));
 		if (/^-?\d+$/.test(digits) && digits.replace("-", "").length <= MAX_INTEGER_DIGITS) return { latex: digits, plain: digits };
@@ -174,10 +175,37 @@ function numberAnswer(result: Expr): CalcAnswer | null {
 	return { latex: `${tidy(result.toLatex(LATEX))}\\approx ${approx.latex}`, plain: null };
 }
 
+/** `result`, or √3 i when it is √(-3), since the engine leaves a root of a negative number that stands alone as it was typed. */
+function withRootWorkedOut(result: Expr): Expr {
+	if (isFunction(result) && result.operator === "Negate") return withRootWorkedOut(result.ops[0]!).neg();
+	const under = isFunction(result) && result.operator === "Sqrt" ? result.ops[0]! : undefined;
+	if (under === undefined || under.N().im !== 0) return result;
+	return result.engine.box(["Multiply", ["Sqrt", under.neg()], "ImaginaryUnit"]).evaluate();
+}
+
 /** A decimal number (0.1+0.2), not an exact form like a fraction or root. */
 function isDecimal(result: Expr): boolean {
 	const json = result.json;
 	return typeof json === "number" || (typeof json === "object" && json !== null && "num" in json);
+}
+
+/** `x` with the digits an answer shows. A long whole part keeps its own digits, up to those the engine's number holds. */
+function shortened(x: number): number {
+	const size = Math.abs(x);
+	if (Number.isInteger(x) || size >= 1e15) return x;
+	return Number(x.toPrecision(size >= 10 ** (DIGITS - 1) ? 15 : DIGITS));
+}
+
+/** The LaTeX of `expr` with every decimal in it shortened, since the engine writes each with all the digits it holds. */
+function roundedLatex(expr: Expr): string {
+	const rounded = expr.map((part) => {
+		if (!isNumber(part) || part.isExact) return part;
+		const [re, im] = [shortened(part.re), shortened(part.im)];
+		// A number past what a double holds would become 0 or infinite.
+		return Number.isFinite(re) && Number.isFinite(im) && (re !== 0 || im !== 0) ? part.engine.number({ re, im }) : part;
+	});
+	// The engine writes a decimal that came out whole and is very long as "16500000000000000.0".
+	return tidy(rounded.toLatex(LATEX)).replace(/\.0(?!\d)/g, "");
 }
 
 function decimal(x: number): CalcAnswer {
@@ -188,8 +216,7 @@ function decimal(x: number): CalcAnswer {
 		const m = String(Number(mantissa));
 		return { latex: `${m}\\times10^{${Number(exponent)}}`, plain: null };
 	}
-	// A long whole part keeps its own digits, up to those the engine's number holds.
-	const s = String(Number(x.toPrecision(size >= 10 ** (DIGITS - 1) ? 15 : DIGITS)));
+	const s = String(shortened(x));
 	return { latex: s, plain: s };
 }
 
@@ -209,7 +236,7 @@ function isExpr(x: unknown): x is Expr {
 
 function solutionLatex(solution: Expr): string {
 	const isRealDecimal = isDecimal(solution) && solution.im === 0;
-	return isRealDecimal ? decimal(solution.re).latex : tidy(solution.toLatex(LATEX));
+	return isRealDecimal ? decimal(solution.re).latex : roundedLatex(solution);
 }
 
 function solve(equation: Expr, variable: string | null): CalcAnswer | null {

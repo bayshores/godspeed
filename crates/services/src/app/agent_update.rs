@@ -30,7 +30,7 @@ pub(crate) struct UpdateState {
 struct Run {
 	agent: FolderAgent,
 	stage: Stage,
-	/// The last line it printed, or why it stopped.
+	/// The last line it printed, or once it failed, what went wrong.
 	line: Option<String>,
 	/// What it runs, which the learner can run themselves. Empty when no command could work yet.
 	command: &'static str,

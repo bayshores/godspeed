@@ -52,6 +52,43 @@ async fn an_update_that_fails_or_leaves_the_agent_old_says_its_last_line_of_erro
 	}
 }
 
+#[tokio::test]
+async fn a_line_that_is_not_utf8_is_told_and_the_reading_goes_on() {
+	let programs = claude("update-accents", "printf 'n\\352a pas pu\\n' >&2; echo 'second line' >&2; exit 1");
+	let (_, lines, ended) = ran(programs.claude_runtime(None).update().await).await;
+	assert_eq!(lines, ["n\u{FFFD}a pas pu", "second line"]);
+	assert_eq!(ended, Err("second line".to_owned()));
+}
+
+#[test]
+fn the_reason_is_the_line_that_names_what_went_wrong() {
+	let log = "npm error A complete log of this run can be found in: /x/_logs/1-debug-0.log";
+	let denied = "npm error Error: EACCES: permission denied, mkdir '/usr/local/lib/node_modules/@openai'";
+	let offline = "npm error network request to https://registry.npmjs.org/@openai%2fcodex failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org";
+	let refused = "irm : The remote name could not be resolved: 'claude.ai'";
+	for (lines, expected) in [
+		(vec!["npm error code EACCES", "npm error syscall mkdir", "npm error errno -13", denied, "npm error", "npm error The operation was rejected by your operating system.", log], Some(denied)),
+		(vec!["npm warn old lockfile", "npm error code ENOTFOUND", "npm error errno ENOTFOUND", offline, "npm error network If you are behind a proxy, set it.", log], Some(offline)),
+		(vec!["npm ERR! code E404", "npm ERR! 404 Not Found", "npm ERR! Log files were not written due to the config logs-max=0"], Some("npm ERR! 404 Not Found")),
+		(vec!["npm error code EUNKNOWN", log], Some("npm error code EUNKNOWN")),
+		(vec!["npm notice", "npm notice New major version of npm available!"], None),
+		(vec![refused, "At line:1 char:1", "+ irm https://claude.ai/install.ps1 | iex", "+ FullyQualifiedErrorId : WebCmdletWebResponseException,Microsoft.PowerShell.Commands.InvokeR", "estMethodCommand"], Some(refused)),
+		(vec!["Downloading", "curl: (6) Could not resolve host: claude.ai"], Some("curl: (6) Could not resolve host: claude.ai")),
+	] {
+		assert_eq!(reason(&lines.iter().map(|line| (*line).to_owned()).collect()).as_deref(), expected, "{lines:?}");
+	}
+}
+
+#[tokio::test]
+async fn a_failed_npm_install_says_why_and_not_where_its_log_is() {
+	let script = "echo 'npm error code EACCES' >&2; echo 'npm error Error: EACCES: permission denied' >&2; echo 'npm error A complete log of this run can be found in: /x/1-debug-0.log' >&2; exit 243";
+	let programs = linked_codex(Programs::new("update-npm-fails"), "npm-global/lib/node_modules/@openai/codex/bin/codex.js");
+	let dir = programs.0.display().to_string();
+	let programs = programs.add("npm", &format!("case \"$1\" in\nroot) echo '{dir}/npm-global/lib/node_modules' ;;\ninstall) {script} ;;\nesac\n"));
+	let (command, lines, ended) = ran(programs.codex_runtime(None).update().await).await;
+	assert_eq!((command, lines.len(), ended), (CODEX_NPM, 3, Err("npm error Error: EACCES: permission denied".to_owned())));
+}
+
 /// The sleep holds the update's output open, as a helper an installer starts can.
 #[tokio::test]
 async fn an_update_ends_though_a_program_it_started_goes_on() {

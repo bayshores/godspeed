@@ -9,12 +9,13 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use gs_base::encoding::decode_text;
+use gs_base::entities::decode_html;
 use gs_base::posix;
 use gs_base::re::Re;
 use gs_base::text::from_utf8_lossy;
 
 use crate::epub_lines::Lines;
-use crate::html_names::{attr, decode_html};
+use crate::html_attr::attr;
 use crate::ioerr::read_file;
 use crate::zipfile::Zip;
 

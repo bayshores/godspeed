@@ -250,8 +250,25 @@ describe("heavy idle limit", { concurrency: true }, () => {
 
 	it("does not stop a job that keeps a CPU busy past the limit", async () => {
 		const lock = freshLock();
-		const { code } = await idleRun(lock, BUSY, "0.05");
+		const { code } = await idleRun(lock, BUSY, "0.06");
 		assert.equal(code, 0);
+		assert.equal(taken(lock), false);
+	});
+
+	it("stops a job that only looks again and again for what never comes", async () => {
+		const lock = freshLock();
+		const looks = `${JSON.stringify(process.execPath)} -e 'setInterval(() => {}, 10)'`;
+		const { code, printed } = await idleRun(lock, looks, "0.1");
+		assert.equal(code, 124, printed);
+		assert.match(printed, /used next to no CPU for 0\.1 minutes/);
+		assert.equal(taken(lock), false);
+	});
+
+	it("stops a job that keeps a CPU busy for twice the limit with no process started or ended", async () => {
+		const lock = freshLock();
+		const { code, printed } = await idleRun(lock, `${JSON.stringify(process.execPath)} -e 'while (true);'`, "0.05");
+		assert.equal(code, 124, printed);
+		assert.match(printed, /ran for 0\.1 minutes/);
 		assert.equal(taken(lock), false);
 	});
 

@@ -29,7 +29,7 @@ use super::rules::{self, Found};
 use super::screens_calc::wait_for_calc_preview;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_one_window::{SPAN, one_window_snapshot};
-use super::{click_and_settle, hide_sidebar, open_in, resize, settle, views};
+use super::{click_and_settle, hide_sidebar, label_of, open_in, resize, settle, views};
 use crate::frame::Frame;
 use crate::frame::window::MIN_SIZE;
 use crate::headless;
@@ -58,7 +58,7 @@ fn shown(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing: &str) -> b
 
 /// The words of the menu's row `thing`; None when it is not drawn.
 fn label(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing: &str) -> Option<String> {
-	cx.update_window(window, |_, window, _| window.try_find(ctl("menu", thing)).and_then(|row| row.label().map(str::to_owned))).unwrap()
+	label_of(cx, window, ctl("menu", thing))
 }
 
 /// Pictures the window as `name` at its shape, with the Ideas list on `page` inside the window,
@@ -389,7 +389,10 @@ fn take_a_mock_opens_the_mock_dialog_and_makes_one_mock_with_nothing_sent_to_the
 	press_in_sight(&mut cx, window, ctl("menu", &format!("progress-ideas-target-{target}")));
 	press_row(&mut cx, window, "progress", "Take a mock…");
 	wait_until(&mut cx, window, "the space's mock dialog", |cx| cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "mock-start")).is_some()).unwrap());
-	for thing in ["mock-q-dec", "mock-q-inc"] {
+	cx.update(|cx| frame.read(cx).progress().clone().update(cx, |page, cx| page.set_mock_limited(true, cx)));
+	settle(&mut cx, window);
+	for (thing, name) in [("mock-q-dec", "Fewer questions"), ("mock-q-inc", "More questions"), ("mock-m-dec", "Fewer minutes"), ("mock-m-inc", "More minutes")] {
+		assert_eq!(label_of(&mut cx, window, ctl("progress", thing)).as_deref(), Some(name));
 		let key = cx.update_window(window, |_, window, _| window.find(ctl("progress", thing)).bounds().size).unwrap();
 		assert!((key.width - key.height).abs() <= px(0.5), "{thing} is {:?} by {:?}, not square", key.width, key.height);
 	}

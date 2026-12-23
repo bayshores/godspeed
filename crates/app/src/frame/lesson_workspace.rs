@@ -31,10 +31,22 @@ use crate::pages::progress::ProgressModel;
 use crate::view_state::RightTab;
 
 impl Frame {
+	/// Readies `space` for the chat shown, whose space it is: the window starts there next, and the
+	/// file left open in its right column is read. Gives that file.
+	pub(super) fn enter_chat_space(&mut self, space: &SharedString, cx: &mut Context<Self>) -> Option<SharedString> {
+		self.set_active_space(Some(space.clone()), cx);
+		self.progress.update(cx, |progress, _| progress.open(space));
+		let open = self.view_state.state().open_right_file(space).cloned()?;
+		let file_id = open.file_id.clone();
+		self.files.update(cx, |files, cx| files.preview_space_file_at(space, open.file_id, open.page, cx));
+		Some(file_id)
+	}
+
 	/// Picks the right column's `RightTab::Plan` when an open chat transitions from having no active
 	/// plan to having one (or moves into a new workspace with an active plan), and switches back to
 	/// `File` or `Deadlines` when `End plan` closes it while its tab is the one picked. Never
-	/// overrides the learner's manual tab change mid-plan.
+	/// overrides the learner's manual tab change mid-plan. A chat that was moved while it is shown,
+	/// here or by the agent in a terminal, takes the window along into its new space.
 	pub(super) fn sync_lesson_plan_right_column(&mut self, cx: &mut Context<Self>) {
 		let Place::SavedLesson(place_chat_id) = self.place.shown().clone() else {
 			self.lesson_plan_active = (None, None, false);
@@ -46,19 +58,24 @@ impl Frame {
 		};
 		// A chat in no space has no right column to show its plan in.
 		let Some(ws_key) = self.lesson_space_id(&place_chat_id, cx) else {
-			self.lesson_plan_active = (None, None, false);
+			self.lesson_plan_active = (chat_id, None, false);
 			return;
 		};
 		self.progress.update(cx, |progress, _| progress.open(&ws_key));
-		let (prev_chat, prev_ws, prev_active) = &self.lesson_plan_active;
-		let same_chat = prev_chat.as_ref() == chat_id.as_ref();
+		let (prev_chat, prev_ws, prev_active) = std::mem::replace(&mut self.lesson_plan_active, (chat_id.clone(), Some(ws_key.clone()), has_active_plan));
+		let same_chat = prev_chat == chat_id;
 		let same_ws = prev_ws.as_ref() == Some(&ws_key);
-		if has_active_plan && (!same_chat || !same_ws || !*prev_active) {
+		if same_chat && !same_ws && chat_id.as_ref() == Some(&place_chat_id) {
+			let file_id = self.enter_chat_space(&ws_key, cx);
+			// Words quoted from the old space's file are not in this one.
+			self.lesson.update(cx, |lesson, cx| lesson.file_shown(file_id.as_ref(), cx));
+		}
+		if has_active_plan && (!same_chat || !same_ws || !prev_active) {
 			self.view_state.set_right_tab(&ws_key, RightTab::Plan);
 			self.changes.progress += 1;
 			self.changes.lesson += 1;
 			cx.notify();
-		} else if !has_active_plan && same_chat && same_ws && *prev_active && self.view_state.state().right_tab(&ws_key) == RightTab::Plan {
+		} else if !has_active_plan && same_chat && same_ws && prev_active && self.view_state.state().right_tab(&ws_key) == RightTab::Plan {
 			let fallback = if self.view_state.state().open_right_file(&ws_key).is_some() {
 				RightTab::File
 			} else {
@@ -69,7 +86,6 @@ impl Frame {
 			self.changes.lesson += 1;
 			cx.notify();
 		}
-		self.lesson_plan_active = (chat_id, Some(ws_key), has_active_plan);
 	}
 
 	/// Builds the renderer closure for `Place::SavedLesson(id)`: a chat in a space, its page

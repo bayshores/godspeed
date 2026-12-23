@@ -32,6 +32,7 @@ mod space_color;
 mod sync_modal;
 pub(crate) mod window;
 
+pub(crate) use keys::in_text_field;
 pub(crate) use saved::keep_later;
 pub(crate) use sidebar::PeekAt;
 

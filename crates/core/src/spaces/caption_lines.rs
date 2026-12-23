@@ -4,6 +4,7 @@
 
 use std::sync::LazyLock;
 
+use gs_base::entities::decode_html;
 use gs_base::re::{Re, strip_tags};
 use gs_base::text::trim;
 
@@ -60,6 +61,9 @@ pub fn caption_lines(raw: &str) -> Vec<CaptionLine> {
 			continue;
 		}
 		let text = strip_tags(t);
+		// WebVTT writes "<" and "&" in a cue as codes, so they are read after the tags are gone.
+		// An .srt file has no codes: there the same letters are the words themselves.
+		let text = if is_webvtt { decode_html(&text) } else { text };
 		let text = trim(&text);
 		if text.is_empty() {
 			continue;
@@ -134,6 +138,19 @@ mod tests {
 		assert_eq!(spoken(&a_frame_apart), ["A", "B", "C", "D"]);
 		let shown_whole_again = [("00:00.000 --> 00:02.000", "one\ntwo"), ("00:01.000 --> 00:04.000", "one\ntwo")];
 		assert_eq!(spoken(&shown_whole_again), ["one", "two"]);
+	}
+
+	#[test]
+	fn character_codes_are_read_in_webvtt_only() {
+		assert_eq!(spoken(&[("00:01.000 --> 00:03.000", "&gt;&gt; Q&amp;A:&nbsp;<i>a</i> &lt; b &#62; c&lrm;\n&nbsp;\n&amp;lt; &quot;caf&eacute;&quot; &nothing;")]), [">> Q&A: a < b > c", "&lt; \"café\" &nothing;"]);
+		let srt = caption_lines("1\n00:00:01,000 --> 00:00:03,000\nWrite &amp;lt; in HTML\n");
+		assert_eq!(srt[1..], [Spoken("Write &amp;lt; in HTML".to_owned())]);
+	}
+
+	#[test]
+	fn words_between_a_less_and_a_greater_sign_are_kept() {
+		let srt = caption_lines("1\n00:00:01,000 --> 00:00:03,000\nfor x <3 and i <n and y> 2\n<i>Cells</i><00:01.500><c> divide</c>\n");
+		assert_eq!(srt[1..], [Spoken("for x <3 and i <n and y> 2".to_owned()), Spoken("Cells divide".to_owned())]);
 	}
 
 	#[test]

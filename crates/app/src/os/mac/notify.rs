@@ -8,24 +8,33 @@ use block2::RcBlock;
 use objc2::runtime::Bool;
 use objc2_foundation::{NSError, NSString};
 use objc2_user_notifications::{UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNUserNotificationCenter};
+use tokio::sync::oneshot;
 
 use super::current_app_bundle;
 
-/// Delivers a system notification on macOS and invokes `done(shown)` once handed off (or failed).
-pub(crate) fn show(title: String, body: String, done: impl FnOnce(bool) + Send + 'static) {
+/// Where the answer goes, until it is given.
+type Reply = Mutex<Option<oneshot::Sender<bool>>>;
+
+/// Whether the sender of the notification still waits for its answer.
+fn still_awaited(reply: &Reply) -> bool {
+	reply.lock().is_ok_and(|reply| reply.as_ref().is_some_and(|reply| !reply.is_closed()))
+}
+
+/// Delivers a system notification on macOS and answers `reply` once handed off (or failed).
+pub(crate) fn show(title: String, body: String, reply: oneshot::Sender<bool>) {
 	if current_app_bundle().is_none() {
 		eprintln!("[notify] skipped notification outside a .app bundle");
-		done(false);
+		let _ = reply.send(false);
 		return;
 	}
-	let done_slot = Arc::new(Mutex::new(Some(done)));
+	let reply: Arc<Reply> = Arc::new(Mutex::new(Some(reply)));
 	let finish = {
-		let done_slot = done_slot.clone();
+		let reply = reply.clone();
 		move |shown: bool| {
-			if let Ok(mut guard) = done_slot.lock()
-				&& let Some(cb) = guard.take()
+			if let Ok(mut guard) = reply.lock()
+				&& let Some(reply) = guard.take()
 			{
-				cb(shown);
+				let _ = reply.send(shown);
 			}
 		}
 	};
@@ -42,6 +51,12 @@ pub(crate) fn show(title: String, body: String, done: impl FnOnce(bool) + Send +
 		if !granted.as_bool() {
 			eprintln!("[notify] notification permission not granted");
 			finish(false);
+			return;
+		}
+		// macOS asks the learner the first time, and the answer can come long after the sender gave
+		// up. It sends the notification again, so this one would be a second copy.
+		if !still_awaited(&reply) {
+			eprintln!("[notify] the permission came too late for this notification, so it was not shown");
 			return;
 		}
 		let content = UNMutableNotificationContent::new();
@@ -64,4 +79,19 @@ pub(crate) fn show(title: String, body: String, done: impl FnOnce(bool) + Send +
 	});
 
 	center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound, &auth_block);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_notification_is_awaited_until_its_sender_gives_up_or_is_answered() {
+		let (reply, answer) = oneshot::channel();
+		let slot: Reply = Mutex::new(Some(reply));
+		assert!(still_awaited(&slot));
+		drop(answer);
+		assert!(!still_awaited(&slot), "the sender gave up");
+		assert!(!still_awaited(&Mutex::new(None)), "the answer was given");
+	}
 }

@@ -125,9 +125,7 @@ fn dispatch_common(msg: ToShell, ensure_window: &EnsureWindow, probes: &Unbounde
 				let _ = reply.send(false);
 				return;
 			}
-			notify::show(title, body, move |shown| {
-				let _ = reply.send(shown);
-			});
+			notify::show(title, body, reply);
 		}
 		ToShell::ShowWindow { page, learner_asked } => open_page_in_window(&page, learner_asked, ensure_window, cx),
 		ToShell::Demo { html, probe, reply } => {

@@ -50,7 +50,7 @@ pub use lifecycle::{MovedToFit, add_new_space, delete_space, drop_untouched_spac
 pub(crate) use lifecycle::new_space_with;
 pub use old_sheets::move_old_sheets;
 pub use pipeline::start_space_scanner;
-pub(crate) use pipeline::queue_waiting_files;
+pub(crate) use pipeline::resume_spaces;
 pub use prep_upgrade::upgrade_old_preps;
 pub(crate) use state::SpacesState;
 

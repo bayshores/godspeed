@@ -37,11 +37,17 @@ pub(crate) fn message_files(page: &Entity<LessonPage>, at: usize, files: &[Learn
 		return None;
 	}
 	let full = window.use_keyed_state(ElementId::Name(format!("{PAGE}:files-{at}:full").into()), cx, |_, _| None::<FullPicture>);
+	let pictures = files.iter().filter(|file| matches!(file, LearnerFile::Picture(_))).count();
+	let mut nth = 0;
 	let items: Vec<AnyElement> = files
 		.iter()
 		.enumerate()
 		.map(|(n, file)| match file {
-			LearnerFile::Picture(bytes) => thumbnail((at, n), bytes, &full, cx),
+			LearnerFile::Picture(bytes) => {
+				nth += 1;
+				let label = if pictures > 1 { format!("Open picture {nth}") } else { "Open the picture".to_owned() };
+				thumbnail((at, n), label, bytes, &full, cx)
+			}
 			LearnerFile::Pdf { name, path } => pdf_chip(page, (at, n), name, path, cx),
 		})
 		.collect();
@@ -49,7 +55,7 @@ pub(crate) fn message_files(page: &Entity<LessonPage>, at: usize, files: &[Learn
 	Some(h_flex().w_full().flex_wrap().items_start().gap(px(8.)).children(items).children(overlay).into_any_element())
 }
 
-fn thumbnail((at, n): (usize, usize), bytes: &Arc<[u8]>, full: &Entity<Option<FullPicture>>, cx: &mut App) -> AnyElement {
+fn thumbnail((at, n): (usize, usize), label: String, bytes: &Arc<[u8]>, full: &Entity<Option<FullPicture>>, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (well, ink) = (tokens.surface.well, tokens.text.two);
 	let image = match figure_image::inked_image_state(bytes, true, cx) {
@@ -66,6 +72,7 @@ fn thumbnail((at, n): (usize, usize), bytes: &Arc<[u8]>, full: &Entity<Option<Fu
 	let scale = if h > THUMB_H { THUMB_H / h } else { 1. };
 	let (full, shown) = (full.clone(), image.clone());
 	Key::new(ctl(PAGE, &format!("msg-picture-{at}-{n}")), KeyKind::Row)
+		.aria_label(label)
 		.relative()
 		.p(px(4.))
 		.child(pixel::notched_backdrop(well, None))

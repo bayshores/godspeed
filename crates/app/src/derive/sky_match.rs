@@ -60,10 +60,12 @@ const AFTER_A_PERSON: &[&str] = &[
 ];
 
 /// The lowercase alphanumeric words of `text`, with apostrophes folded and a Roman number as digits.
-/// A single letter keeps the sign that makes it another name: "c#", "b♭", "c++" and "b+".
-fn words_of(text: &str) -> Vec<String> {
+/// A single letter keeps the sign that makes it another name: "c#", "b♭", "c++" and "b+". With
+/// them, the place of each word that a break stands before.
+fn words_of(text: &str) -> (Vec<String>, Vec<usize>) {
 	let cleaned: String = composed(text).chars().filter(|&ch| ch != '\'' && ch != '\u{2019}').collect();
-	let mut words = Vec::new();
+	let mut words: Vec<String> = Vec::new();
+	let mut breaks = Vec::new();
 	let mut word = String::new();
 	for (at, ch) in cleaned.char_indices() {
 		if ch.is_alphanumeric() {
@@ -79,13 +81,28 @@ fn words_of(text: &str) -> Vec<String> {
 			'+' if is_letter && !cleaned[at + 1..].starts_with(char::is_alphanumeric) => word.push('+'),
 			_ => {}
 		}
-		words.push(std::mem::take(&mut word));
+		if !word.is_empty() {
+			words.push(std::mem::take(&mut word).to_lowercase());
+		}
+		if is_break(ch, &cleaned[..at], &cleaned[at + ch.len_utf8()..]) {
+			breaks.push(words.len());
+		}
 	}
-	words.push(word);
-	let words: Vec<String> = words.iter().filter(|word| !word.is_empty()).map(|word| word.to_lowercase()).collect();
+	if !word.is_empty() {
+		words.push(word.to_lowercase());
+	}
 	let is_one_of = |list: &[&str], word: Option<&String>| word.is_some_and(|word| list.contains(&word.as_str()));
 	let is_person = |at: usize| words[at] == "i" && (at == 0 || is_one_of(AFTER_A_PERSON, words.get(at + 1)) || is_one_of(BEFORE_A_PERSON, words.get(at - 1)));
-	words.iter().enumerate().map(|(at, word)| if is_person(at) { word.clone() } else { in_digits(word).to_owned() }).collect()
+	let words = words.iter().enumerate().map(|(at, word)| if is_person(at) { word.clone() } else { in_digits(word).to_owned() }).collect();
+	(words, breaks)
+}
+
+/// Whether `ch` ends one thought between `before` and `after`: a colon, a bracket, a long dash, or a
+/// short one with a space on both sides. The comma of "Algebra 1, 2" and the dash of "Algebra 1-2" join.
+fn is_break(ch: char, before: &str, after: &str) -> bool {
+	let is_dash = matches!(ch, '-' | '\u{2010}'..='\u{2015}');
+	let is_spaced = before.ends_with(char::is_whitespace) && after.starts_with(char::is_whitespace);
+	":;(·)[]|".contains(ch) || is_dash && (is_spaced || ch > '\u{2013}')
 }
 
 /// `word`, or its digits when it is a Roman number: "Calculus II" is "Calculus 2". The letters V and
@@ -124,26 +141,24 @@ fn is_same_mark(a: &str, b: &str) -> bool {
 	a == b || a.strip_suffix('+') == Some(b) || b.strip_suffix('+') == Some(a)
 }
 
-/// The word that the mark at `at` belongs to, on the side `before` says, past other marks and joining
-/// words: "algebra" for both numbers of "Algebra 1 and 2".
-fn word_beside(words: &[String], at: usize, before: bool) -> Option<String> {
-	let is_name = |word: &&String| !is_mark(word) && !JOINING_WORDS.contains(&word.as_str());
-	let word = if before { words[..at].iter().rev().find(is_name) } else { words[at + 1..].iter().find(is_name) };
-	Some(stem_token(word?))
-}
-
 /// The words of a step or a topic name.
 struct NameWords {
 	all: Vec<String>,
 	/// How many of `all` are a leading `"step N"`: two or none.
 	prefix: usize,
+	/// The places in `without_prefix` of the words that a break stands before.
+	breaks: Vec<usize>,
 }
 
 impl NameWords {
 	fn read(text: &str) -> NameWords {
-		let all = words_of(text);
+		let (all, breaks) = words_of(text);
 		let prefix = if all.len() >= 3 && STEP_PREFIXES.contains(&all[0].as_str()) && is_number(&all[1]) { 2 } else { 0 };
-		NameWords { all, prefix }
+		// The "and" of "Algebra 1 (and 2)" and "Algebra (1) and (2)" joins what the bracket would part.
+		let joins = |at: usize| all.get(at).is_some_and(|word| JOINING_WORDS.contains(&word.as_str()));
+		let parts = |at: &&usize| !joins(**at) && !at.checked_sub(1).is_some_and(joins);
+		let breaks = breaks.iter().filter(parts).filter_map(|at| at.checked_sub(prefix)).collect();
+		NameWords { all, prefix, breaks }
 	}
 
 	fn without_prefix(&self) -> &[String] {
@@ -165,6 +180,17 @@ impl NameWords {
 		words.iter().enumerate().filter(move |(at, word)| is_same_mark(word, mark) && !is_article(*at)).map(|(at, _)| at)
 	}
 
+	/// The word that the mark at `at` belongs to, on the side `before` says, past joining words and
+	/// other marks: "algebra" for both numbers of "Algebra 1 and 2". A mark behind a break is not
+	/// passed, so the count of "Algebra 1: 2 questions" stands beside the 1.
+	fn word_beside(&self, at: usize, before: bool) -> Option<String> {
+		let words = self.without_prefix();
+		let is_behind_a_break = |there: usize| self.breaks.iter().any(|&place| at.min(there) < place && place <= at.max(there));
+		let is_beside = |&there: &usize| if is_mark(&words[there]) { is_behind_a_break(there) } else { !JOINING_WORDS.contains(&words[there].as_str()) };
+		let there = if before { (0..at).rev().find(is_beside) } else { (at + 1..words.len()).find(is_beside) };
+		Some(stem_token(&words[there?]))
+	}
+
 	/// Whether this name's mark at `at` stands in `step` beside the same word as here.
 	fn is_in_place(&self, (at, mark): (usize, &String), step: &NameWords) -> bool {
 		step.places_of(mark).any(|there| self.has_same_neighbor(at, step, there))
@@ -173,8 +199,8 @@ impl NameWords {
 	/// Whether the word at `there` in `step` stands beside the same word as this name's mark at `at`:
 	/// the word before the mark, or the one after it when the mark comes first ("C major scale").
 	fn has_same_neighbor(&self, at: usize, step: &NameWords, there: usize) -> bool {
-		let neighbor = [true, false].into_iter().find_map(|before| Some((before, word_beside(self.without_prefix(), at, before)?)));
-		neighbor.is_some_and(|(before, word)| word_beside(step.without_prefix(), there, before) == Some(word))
+		let neighbor = [true, false].into_iter().find_map(|before| Some((before, self.word_beside(at, before)?)));
+		neighbor.is_some_and(|(before, word)| step.word_beside(there, before) == Some(word))
 	}
 
 	/// How well this topic name fits `step`, or None unless its prefix and marks all stand there. A
@@ -462,6 +488,24 @@ mod tests {
 		assert_eq!(lit(&acts, "Themes of Acts 1 and 2"), acts);
 		assert_eq!(lit(&["C major scale", "G major scale"], "C and G major scales"), ["C major scale", "G major scale"]);
 		assert_eq!(lit(&["Vitamin A", "Vitamin C"], "Vitamins A and C"), ["Vitamin A", "Vitamin C"]);
+	}
+
+	#[test]
+	fn a_count_after_a_numbered_name_lights_no_other_number() {
+		let courses = ["Algebra 1", "Algebra 2"];
+		for step in ["Algebra 1: 2 questions", "Algebra 1 (2 questions)", "Algebra 1 - 2 questions", "Algebra 1 \u{2013} 2 questions", "Algebra 1\u{2014}2 questions", "Algebra 1; 2 questions", "Algebra 1 [2 questions]", "Step 3: Algebra 1: 2 questions"] {
+			assert_eq!(lit(&courses, step), ["Algebra 1"], "{step}");
+		}
+		assert_eq!(lit(&courses, "Algebra 2: 1 question"), ["Algebra 2"]);
+		assert_eq!(lit(&["World War I", "World War II"], "World War I: 2 causes"), ["World War I"]);
+		assert_eq!(lit(&["Lab 1", "Lab 3"], "Lab 1: 3 questions"), ["Lab 1"]);
+		assert!(lit(&["Lab 3"], "Lab 1: 3 questions").is_empty(), "the space has no topic for lab 1");
+		assert!(lit(&["Algebra 3 (2)"], "Algebra 3 (1) review").is_empty(), "the space has no topic for the first part");
+		for step in ["Algebra 1 & 2 review", "Algebra 1, 2 review", "Algebra 1-2 review", "Algebra: 1 and 2", "Algebra 1 (and 2)", "Algebra (1) and (2)"] {
+			assert_eq!(lit(&courses, step), courses, "{step}");
+		}
+		let kinds = ["Hepatitis A", "Hepatitis B", "Vitamin C"];
+		assert_eq!(lit(&kinds, "Hepatitis A, B and C"), ["Hepatitis A", "Hepatitis B"]);
 	}
 
 	#[test]

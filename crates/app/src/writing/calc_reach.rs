@@ -84,6 +84,19 @@ pub(super) fn goes_on_under_a_slash(tokens: &[Token], i: usize, bars: usize) -> 
 	value_follows(tokens, i) || bars.is_multiple_of(2) && mark_end(tokens, i, "|").is_some()
 }
 
+/// Whether the division sign before `i` may divide by a whole fraction. `1/2 ÷ 3/4` and `1/2 / 3/4`
+/// hardly ever mean one half divided by 3 and then by 4, where slashes written alike do.
+pub(super) fn may_divide_by_a_fraction(tokens: &[Token], i: usize) -> bool {
+	let Some(mut end) = marked_value_end(tokens, i) else { return false };
+	// The groups of digits in `3 000/4`.
+	while matches!(&tokens[end - 1..], [Token::Num(_), Token::Space, Token::Num(group), ..] if group.len() == 3) {
+		end += 2;
+	}
+	let Some(slash) = mark_end(tokens, end, "/") else { return false };
+	let is_spaced = |sign_end: usize| sign_end >= 2 && tokens[sign_end - 2] == Token::Space && tokens.get(sign_end) == Some(&Token::Space);
+	tokens[i - 1] == Token::Op('÷') || is_spaced(i) && !is_spaced(slash)
+}
+
 /// Where the bracket that opens at `at` ends.
 pub(super) fn group_end(tokens: &[Token], at: usize) -> Option<usize> {
 	let mut level = 0_usize;
@@ -235,12 +248,19 @@ fn holds<F: Fn(&[Token]) -> bool>(tokens: &[Token], starts: &F) -> bool {
 	(0..tokens.len()).any(|i| starts(&tokens[i..]) || matches!(&tokens[i], Token::Built(_, parts) if parts.iter().any(|part| holds(part, starts))))
 }
 
+/// The letter `tok` is, with a Greek one as TeX writes it.
 fn letter_of(tok: &Token) -> Option<&str> {
 	match tok {
 		Token::Word(w) if w.len() == 1 => Some(w.as_str()),
 		Token::Built(tex, parts) if parts.is_empty() => tex.first().copied(),
 		_ => None,
 	}
+}
+
+/// Whether a number touches the letter before it at `i`. `x2` and `T2` are names of their own then,
+/// which the engine would take for the letter times 2.
+pub(super) fn numbers_a_letter(tokens: &[Token], i: usize) -> bool {
+	matches!(tokens.get(i), Some(Token::Num(_))) && letter_of(&tokens[i - 1]).is_some()
 }
 
 fn holds_letter(tokens: &[Token], letter: &str) -> bool {

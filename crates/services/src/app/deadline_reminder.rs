@@ -1,7 +1,8 @@
 //! Deadline reminders: at most one system notification a day, for the soonest open deadline 3
 //! days away or less. The server decides and the desktop shell shows it, so there is none without
 //! the shell. It checks 10 seconds after the start, then every 10 minutes, and sends from 9:00
-//! local time on, only while godspeed runs; data/reminders.json keeps the day of the last one.
+//! local time on, only while godspeed runs; data/reminders.json keeps the day of the last one, and
+//! so does the running app, for a disk that takes no write.
 
 use std::sync::Arc;
 
@@ -71,8 +72,9 @@ pub fn start_deadline_reminders(app: &Arc<App>) {
 	detach("reminders", async move {
 		clock::sleep(START_DELAY_MS).await;
 		let mut at_start = true;
+		let mut shown_day = None;
 		loop {
-			remind(&app, &shell, clock::now_ms(), at_start).await;
+			remind(&app, &shell, clock::now_ms(), at_start, &mut shown_day).await;
 			at_start = false;
 			clock::sleep(WAKE_MS).await;
 		}
@@ -81,17 +83,24 @@ pub fn start_deadline_reminders(app: &Arc<App>) {
 
 /// Sends the day's reminder, unless the setting is off, it is not due, or no deadline is close.
 /// The day counts as reminded only once the shell handed the notification to the system; while
-/// the window has the focus it does not, and a later check tries again.
-async fn remind(app: &App, shell: &ShellLink, now_ms: i64, at_start: bool) {
+/// the window has the focus it does not, and a later check tries again. `shown_day` is the last day
+/// this run of the app reminded on: the saved day alone would let the reminder repeat all day while
+/// it can't be saved.
+async fn remind(app: &App, shell: &ShellLink, now_ms: i64, at_start: bool, shown_day: &mut Option<String>) {
+	let today = local_day(now_ms);
+	if shown_day.as_ref() == Some(&today) {
+		return;
+	}
 	if !general_switch_on(app, "deadlineReminders") || !is_due(now_ms, app.stores.reminders.last_reminder_day().as_deref(), at_start) {
 		return;
 	}
 	let Some(reminder) = reminder_text(&list_open_deadlines(app), now_ms, |d| ready_of(app, d)) else { return };
 	match shell.notify(&reminder.title, &reminder.body).await {
 		Ok(true) => {
-			if let Err(err) = app.stores.reminders.set_last_reminder_day(&local_day(now_ms)) {
+			if let Err(err) = app.stores.reminders.set_last_reminder_day(&today) {
 				eprintln!("[reminders] could not save the reminder day: {err}");
 			}
+			*shown_day = Some(today);
 		}
 		Ok(false) => {}
 		Err(err) => eprintln!("[reminders] the shell did not answer: {err}"),
@@ -190,24 +199,24 @@ mod tests {
 		add_space_deadline(app, space["id"].as_str().unwrap(), &json!({ "kind": "quiz", "name": "Quiz 2", "date": day_after(2) })).unwrap();
 	}
 
-	/// Runs one check at `now_ms` (not the one after the start). The shell answers `shown` to a
-	/// notification; the answer is what it was asked to show.
-	async fn check(app: &Arc<App>, messages: &mut mpsc::UnboundedReceiver<ToShell>, now_ms: i64, shown: bool) -> Option<(String, String)> {
-		let mut task = gs_base::tasks::spawn("test", {
-			let app = app.clone();
-			async move { remind(&app, app.shell.as_ref().unwrap(), now_ms, false).await }
-		});
+	/// Runs one check at `now_ms` (not the one after the start) in an app that was only now started.
+	/// The shell answers `shown` to a notification; the answer is what it was asked to show.
+	async fn check(app: &App, messages: &mut mpsc::UnboundedReceiver<ToShell>, now_ms: i64, shown: bool) -> Option<(String, String)> {
+		check_on(app, messages, now_ms, shown, &mut None).await
+	}
+
+	/// A `check` in an app that has run since `shown_day`, when it last reminded.
+	async fn check_on(app: &App, messages: &mut mpsc::UnboundedReceiver<ToShell>, now_ms: i64, shown: bool, shown_day: &mut Option<String>) -> Option<(String, String)> {
+		let reminding = remind(app, app.shell.as_ref().unwrap(), now_ms, false, shown_day);
+		tokio::pin!(reminding);
 		tokio::select! {
 			msg = messages.recv() => {
 				let Some(ToShell::Notify { title, body, reply }) = msg else { panic!("a notify request") };
 				let _ = reply.send(shown);
-				task.await.unwrap();
+				reminding.await;
 				Some((title, body))
 			}
-			done = &mut task => {
-				done.unwrap();
-				None
-			}
+			() = &mut reminding => None,
 		}
 	}
 
@@ -227,10 +236,30 @@ mod tests {
 		let root = scratch_dir("reminder-focused");
 		let (app, mut lines) = test_app_with_shell(&root);
 		add_quiz(&app);
-		assert!(check(&app, &mut lines, nine(), false).await.is_some());
+		let mut shown_day = None;
+		assert!(check_on(&app, &mut lines, nine(), false, &mut shown_day).await.is_some());
 		assert_eq!(app.stores.reminders.last_reminder_day(), None);
-		assert!(check(&app, &mut lines, nine() + WAKE_MS, true).await.is_some());
+		assert!(check_on(&app, &mut lines, nine() + WAKE_MS, true, &mut shown_day).await.is_some());
 		assert_eq!(app.stores.reminders.last_reminder_day(), Some(day_after(0)));
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_day_that_cannot_be_saved_still_gets_one_reminder() {
+		use crate::app::test_support::set_writable;
+
+		let root = scratch_dir("reminder-unsaved");
+		let (app, mut lines) = test_app_with_shell(&root);
+		add_quiz(&app);
+		set_writable(&app.paths.data, false);
+		let mut shown_day = None;
+		let first = check_on(&app, &mut lines, nine(), true, &mut shown_day).await;
+		let saved = app.stores.reminders.last_reminder_day();
+		let again = check_on(&app, &mut lines, nine() + WAKE_MS, true, &mut shown_day).await;
+		let next_day = check_on(&app, &mut lines, nine() + DAY_MS, true, &mut shown_day).await;
+		set_writable(&app.paths.data, true);
+		assert!(first.is_some() && next_day.is_some());
+		assert_eq!((saved, again), (None, None));
 	}
 
 	#[tokio::test]

@@ -74,7 +74,9 @@ pub(crate) fn draw(page: &Entity<OnboardingPage>, teacher: &SharedString, window
 		OnboardingStep::Space => draw_space_step(page, waiting, window, cx),
 		OnboardingStep::Done => draw_done_step(page, teacher, ready, waiting, window, cx),
 	};
-	let animated_body = div().w_full().flex().justify_center().relative().top(step_offset_y).opacity(step_opacity).child(body);
+	// Automatic margins center a short step and give way for a tall one, whose top would else be cut
+	// off above the scrolling room.
+	let animated_body = div().w_full().my_auto().flex().justify_center().relative().top(step_offset_y).opacity(step_opacity).child(body);
 	let sky = constellation_sky(step, window, cx);
 	// Where the system draws no title bar of its own, keep a drag strip at the window's top, beside
 	// the window's own keys where the app draws them, and scroll the content below that line so no
@@ -121,7 +123,6 @@ pub(crate) fn draw(page: &Entity<OnboardingPage>, teacher: &SharedString, window
 				.pb(px(36.))
 				.px(px(24.))
 				.items_center()
-				.justify_center()
 				.child(animated_body)
 				.test_support(),
 		)

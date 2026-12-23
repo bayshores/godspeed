@@ -231,6 +231,7 @@ fn copy_command_key(call_id: &SharedString, at: usize, idx: usize, raw: SharedSt
 			(PixelGlyph::Copy, t.text.two, "Copy command")
 		}
 	};
+	let label = if copied { tip.to_owned() } else { format!("{tip}: {raw}") };
 	let click_state = state.clone();
 	Key::new(ctl("lesson", &format!("tool-copy-{at}-{idx}")), KeyKind::Tile)
 		.h(cx.look().tokens.size.key)
@@ -238,7 +239,7 @@ fn copy_command_key(call_id: &SharedString, at: usize, idx: usize, raw: SharedSt
 		.flex_none()
 		.justify_center()
 		.tip(tip)
-		.aria_label(tip)
+		.aria_label(label)
 		.child(PixelIcon::new(glyph).color(ink))
 		.on_click(move |_, _, cx| {
 			cx.write_to_clipboard(ClipboardItem::new_string(raw.to_string()));

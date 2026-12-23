@@ -12,7 +12,7 @@ use super::rules::Found;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_moves::new_space;
 use super::screens_one_window::{PROB, one_window_snapshot};
-use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, click_and_settle, max_channel_diff, open_in, overlay_breaches, sample_pixel, settle, show_sidebar, sidebar_shown};
+use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, click_and_settle, label_of, max_channel_diff, open_in, overlay_breaches, sample_pixel, settle, show_sidebar, sidebar_shown};
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
@@ -49,6 +49,9 @@ fn open_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, file: &str, w
 	let breaches = overlay_breaches(found, viewport, &format!("reg:menu:file-menu:{file}"));
 	headless::save_picture(cx, window, &format!("file-menu-{file}-{}", f32::from(viewport.width)));
 	assert!(breaches.is_empty(), "{what}:\n{}", breaches.join("\n"));
+	let name = label_of(cx, window, ctl("sidebar", &format!("file-{file}"))).expect("the file's row has a name");
+	let more = label_of(cx, window, ctl("sidebar", &format!("more-{file}")));
+	assert_eq!(more, Some(format!("More for {}", name.trim_end_matches(", new"))), "{what}: the More key does not name its file");
 }
 
 fn item(thing: &str, file: &str) -> ElementId {

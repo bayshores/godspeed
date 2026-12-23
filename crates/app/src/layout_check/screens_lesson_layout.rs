@@ -16,7 +16,7 @@ use gs_base::clock;
 use super::lesson_fixture::{self, CHAT_ID, PAGE_BYTES};
 use super::lesson_views::{load_arrival, play_for};
 use super::reach::{click_in_sight, show_open_problem};
-use super::{HEIGHT, WIDTHS, check_frame_rules, check_problem_shown, frames_asked_at_rest, open_in, settle, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, check_problem_shown, frames_asked_at_rest, label_of, open_in, settle, views};
 use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::compose::Width;
@@ -359,6 +359,8 @@ fn check_end_notes_lifecycle_and_motion() {
 			cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "note-page-2")).is_some()).unwrap(),
 			"saved note chip should become a clickable control"
 		);
+		let names = [0, 1, 2].map(|at| label_of(&mut cx, window, ctl("lesson", &format!("note-page-{at}"))).unwrap_or_default());
+		assert_eq!(names, ["Fourier series, Open in Obsidian", "Diffusion equation, yours, Open in Obsidian", "Step and delta functions, Open in Obsidian"]);
 		let breaches = check_frame_rules(&mut cx, window, Width::Wide);
 		assert!(breaches.is_empty(), "live saved end-notes breaches:\n{}", breaches.join("\n"));
 		headless::save_picture(&mut cx, window, "end-notes-saved-1500");
@@ -466,5 +468,7 @@ fn reveal_answer_on_culled_long_lesson_scrolls_to_target() {
 	let target = cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "answered-toggle-7"))).unwrap();
 	let after_offset = cx.update(|cx| -f32::from(page.read(cx).column.offset().y));
 	assert!(target.is_some(), "reveal_answer must scroll to and mount answered block 7 on a culled >24-block lesson");
+	let name = label_of(&mut cx, window, ctl("lesson", "answered-toggle-7")).unwrap_or_default();
+	assert!(name.ends_with("details: Check question 3?"), "the arrow of an answered question is named {name:?}, not after its question");
 	assert!(after_offset < bottom_offset - 200.0, "expected column to scroll up from {bottom_offset} toward block 7, got {after_offset}");
 }

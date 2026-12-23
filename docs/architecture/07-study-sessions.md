@@ -58,7 +58,7 @@ The top action row of the One Window middle sheet (`crates/app/src/kit/one_windo
 
 - `quiz` (`chat_quiz_tool`): available in both plain chats and planned sessions; `nodeId` and plan-order checks run only while `plan_running_now` is true (including right after a same-turn `plan_init`).
 - `explain` (`chat_explain_tool`, when free recall is enabled) and `write_code` (`chat_write_code_tool`): refuse with an invalid-input result when no plan is running. Both need the `nodeId` of the plan step they ask; `write_code` has no `type`.
-- `problem` and `conclude` (`agent::tools::practice`): `problem` refuses when no plan is running and the session has no file problem list.
+- `problem` and `conclude` (`agent::tools::practice`): `problem` refuses when no plan is running and the session has no file problem list. `conclude` ends the problem's topic only while a plan runs.
 - `topic_done`: refuses when no plan is running so it never ends a plain-chat turn; while a plan runs, it accepts any finished topic whose `topic_done` is not stored (`core::study::topic_end::finished_topics`).
 
 Topics go in plan order while a plan runs. A `quiz`, `explain`, `write_code` or `problem` that is the first call on its node is refused when an earlier node in learning order (`ordered_plan_ids`, `core::session::plan_tree`: prerequisites first, then authored order) has no tagged call in the lesson that the tool took (`skipped_node`, `core::session::plan_step_bar`; a shown opener's question counts). The refusal reads `nodeId "<this>": "<earlier>" comes first and nothing in this lesson asked it. Ask it first. His answers in this lesson justify skipping it: send the same call again.` It is sent once a node: the turn's question and problem share one check (`PlanOrder`, `agent::tools::questions`), so the same call sent again goes through, and once a call on that node that the tool took is in the record it never blocks again. A refused call never counts as asked.
@@ -124,7 +124,7 @@ The review calls (`services::turns::review`) refuse a bad input:
 - `answer` takes the page's graded quiz answer (`{kind: "quiz", correct, answers, confidence?, thinking?}` or `{kind: "quiz", dontKnow: true, answers: []}`), stamped `answeredAt` with the app clock.
 - An `answer` or `skip` whose `of` is none of sitting's current picks is refused with `That question from earlier is not open`; the page then gives learner's words back and says question is no longer due.
 - Any other bad answer is refused with `An answer is a graded quiz answer with a pick, or I don't know`.
-- A skipped question is passed by until sitting ends.
+- A skipped question is passed by until sitting ends: the first `next` or `skip` after a gap of 30 minutes or more since that skip forgets it. An `answer`, a `skip` or a question to the teacher is checked before that, so the question on screen stays open.
 
 ### All facts
 

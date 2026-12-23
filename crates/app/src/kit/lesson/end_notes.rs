@@ -158,6 +158,7 @@ fn note_chip(
 		.py(px(4.))
 		.gap(px(6.))
 		.tip(tip.clone())
+		.aria_label(if card.kind == NoteKind::Mine { format!("{}, yours, {tip}", card.name) } else { format!("{}, {tip}", card.name) })
 		.child(square(band_color))
 		.child(div().flex_shrink_1().min_w_0().child(Words::new(card.name.clone(), Role::Ui, tokens.text.one).named("lesson", &format!("note-name-{at}")).wraps()))
 		.children(mark)

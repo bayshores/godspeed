@@ -368,8 +368,9 @@ fn mock_box_card(page: &Entity<DeadlineDetailPage>, state: MockBoxState<'_>, win
 
 fn stepper_row(label: &'static str, thing: &'static str, range: StepRange, value: i64, busy: bool, on_step: impl Fn(i64, &mut App) + Clone + 'static, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let mut less = keys::sign(DETAIL_PAGE, &format!("{thing}-less"), "−", cx);
-	let mut more = keys::sign(DETAIL_PAGE, &format!("{thing}-more"), "+", cx);
+	let counted = label.to_lowercase();
+	let mut less = keys::sign(DETAIL_PAGE, &format!("{thing}-less"), "−", cx).aria_label(format!("Fewer {counted}"));
+	let mut more = keys::sign(DETAIL_PAGE, &format!("{thing}-more"), "+", cx).aria_label(format!("More {counted}"));
 	let on_less = on_step.clone();
 	if !busy && value > range.min {
 		less = less.on_click(move |_, _, cx| on_less(-range.step, cx));

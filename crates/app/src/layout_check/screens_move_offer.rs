@@ -9,7 +9,7 @@ use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 use gs_json::json;
 
-use super::reach::click_in_sight;
+use super::reach::{click_in_sight, press_in_sight};
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, lesson_fixture, open_in, settle, tab_order, views};
 use crate::frame::Frame;
@@ -21,6 +21,7 @@ use crate::pages::Place;
 use crate::pages::lesson::Work;
 use crate::records::Read;
 use crate::records::feed::Snapshot;
+use crate::records::feed::tests::RUNTIME;
 use crate::records::spaces::Space;
 
 const CARD: &str = "lesson:move-offer";
@@ -108,6 +109,47 @@ fn a_lesson_that_stays_with_its_deadline_is_offered_no_move() {
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg(CARD)), "the card offers a move the services refuse");
 	assert!(!has_move_row(&mut cx), "the More menu offers a move the services refuse");
+}
+
+/// A chat that moves while its page shows brings the file left open in the space it goes to, read
+/// and drawn, whether the card, the Move dialog or the agent in a terminal moves it.
+#[test]
+fn a_moved_chat_shows_the_file_left_open_in_its_new_space() {
+	for by in ["card", "dialog", "terminal"] {
+		let (_scratch, app) = silent_scratch_app();
+		let to = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
+		let from = gs_services::spaces::add_new_space(&app).unwrap()["id"].str_or_empty().to_owned();
+		let chat = gs_services::turns::lessons::create_chat(&app, "Strong induction", Some(&from)).unwrap().unwrap()["id"].str_or_empty().to_owned();
+		let add_file = |space: &str| gs_services::spaces::add_copied_file(&app, space, "notes.md", b"# Induction\n").unwrap()["id"].str_or_empty().to_owned();
+		let files = [(to.clone(), add_file(&to)), (from.clone(), add_file(&from))];
+		gs_services::spaces::update_space(&app, &from, &json!({ "name": "Induction proofs", "fits": to })).unwrap();
+
+		let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::SavedLesson(chat.clone().into()));
+		wait_until(&mut cx, window, "the offer", |cx| shows(cx, window, reg(CARD)));
+		for (space, file) in &files {
+			cx.update(|cx| frame.update(cx, |frame, cx| frame.open_right_file(space.clone().into(), file.clone().into(), 1, false, cx)));
+		}
+		let file_drawn = |cx: &mut HeadlessAppContext, file: &str| {
+			let read = cx.update(|cx| frame.read(cx).files().read(cx).preview_target.as_deref() == Some(file));
+			read && shows(cx, window, reg("ow-file:markdown"))
+		};
+		wait_until(&mut cx, window, "the old space's file", |cx| file_drawn(cx, &files[1].1));
+
+		if by == "dialog" {
+			press_in_sight(&mut cx, window, ctl("head", "more"));
+			press_in_sight(&mut cx, window, ctl("menu", "lesson-move"));
+			let row = |at: usize| ctl("move-lesson", &format!("space-{at}"));
+			let other = cx.update_window(window, |_, window, _| (0..2).find(|at| window.find(row(*at)).checked() != Some(true))).unwrap().expect("both rows are picked");
+			press_in_sight(&mut cx, window, row(other));
+			click_in_sight(&mut cx, window, ctl("move-lesson", "confirm"));
+		} else if by == "card" {
+			click_in_sight(&mut cx, window, ctl("lesson", "move-there"));
+		} else {
+			RUNTIME.block_on(gs_services::spaces::move_chat_to_fitting_space(&app, &chat)).unwrap();
+		}
+		wait_until(&mut cx, window, "the chat to move", |_| app.stores.chats.get_chat(&chat).unwrap()["spaceId"].str_or_empty() == to);
+		wait_until(&mut cx, window, "the new space's file", |cx| file_drawn(cx, &files[0].1));
+	}
 }
 
 /// Move it there moves the chat, the window follows it and the emptied new space goes. Keep it

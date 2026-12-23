@@ -28,7 +28,7 @@ use super::screens_settings_agent::{ready_health, sample_folder};
 use super::screens_study::due_question;
 use super::scroll_glides::cite;
 use super::window_drag::press_plain_bar;
-use super::{HEIGHT, WIDE, WIDTHS, check_frame_rules, frames_asked_at_rest, hide_sidebar, open, open_in, settle, sidebar_shown, tab_order, tab_to, views};
+use super::{HEIGHT, WIDE, WIDTHS, check_frame_rules, frames_asked_at_rest, hide_sidebar, label_of, open, open_in, settle, sidebar_shown, tab_order, tab_to, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
@@ -407,6 +407,12 @@ fn gone_pdf() -> LearnerFile {
 	LearnerFile::Pdf { name: "Week 3 notes.pdf".into(), path: "/g/files/week-3.pdf".into() }
 }
 
+fn sent_picture() -> LearnerFile {
+	let mut png = Vec::new();
+	image::RgbaImage::from_pixel(120, 64, image::Rgba([200, 60, 60, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+	LearnerFile::Picture(png.into())
+}
+
 #[test]
 fn a_sent_pdf_that_is_gone_says_so_when_pressed() {
 	let mut lesson = Opened::at(WIDE);
@@ -419,9 +425,7 @@ fn a_sent_pdf_that_is_gone_says_so_when_pressed() {
 #[test]
 fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it() {
 	let mut lesson = Opened::at(WIDE);
-	let mut png = Vec::new();
-	image::RgbaImage::from_pixel(120, 64, image::Rgba([200, 60, 60, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-	let at = show_sent_files(&mut lesson, vec![LearnerFile::Picture(png.into()), gone_pdf()]);
+	let at = show_sent_files(&mut lesson, vec![sent_picture(), gone_pdf()]);
 	let drawn = |lesson: &mut Opened, id: ElementId| lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(id).is_some()).unwrap();
 	assert!(drawn(&mut lesson, ctl("lesson", &format!("msg-picture-{at}-0"))), "the picture is not drawn under the words");
 	assert!(drawn(&mut lesson, ctl("lesson", &format!("msg-pdf-{at}-1"))), "the PDF chip is not drawn");
@@ -433,6 +437,22 @@ fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it()
 	lesson.play(400);
 	assert!(!drawn(&mut lesson, "picture-overlay".into()), "Esc did not close the picture");
 	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc reached the lesson too");
+}
+
+/// A picture has no words of its own, so its key says to a screen reader what it opens, and which
+/// one when a message has several.
+#[test]
+fn a_sent_picture_says_which_one_it_opens() {
+	let mut lesson = Opened::at(WIDE);
+	for (files, names) in [
+		(vec![sent_picture(), gone_pdf()], vec![(0, "Open the picture")]),
+		(vec![sent_picture(), gone_pdf(), sent_picture()], vec![(0, "Open picture 1"), (2, "Open picture 2")]),
+	] {
+		let at = show_sent_files(&mut lesson, files);
+		for (n, name) in names {
+			assert_eq!(label_of(&mut lesson.cx, lesson.window, ctl("lesson", &format!("msg-picture-{at}-{n}"))).as_deref(), Some(name));
+		}
+	}
 }
 
 /// The chat is read again several times in a turn, each time with the picture's bytes made anew.

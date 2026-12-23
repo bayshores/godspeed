@@ -1,10 +1,9 @@
 //! Space files to text: office documents, EPUB books, captions, text sniffing, linked folder walks and fingerprints. The zip reader is also how a plugin zip is unpacked.
 
-mod entities;
 mod epub;
 mod epub_lines;
 pub mod fingerprint;
-mod html_names;
+mod html_attr;
 mod inflate;
 mod ioerr;
 mod mathml;

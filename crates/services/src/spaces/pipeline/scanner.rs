@@ -1,5 +1,5 @@
-//! The scanner: catches up files left unfinished, and each minute rescans linked folders, checks the
-//! notes vault and the spaces.
+//! The scanner: catches up files left unfinished, and each minute rescans linked folders, asks again
+//! for topic groupings that failed, and checks the notes vault and the spaces.
 
 use std::sync::Arc;
 
@@ -12,22 +12,22 @@ use super::enqueue_file;
 use super::indexing::index_unindexed_files;
 use crate::spaces::folder::{ScanFor, scan_linked_folder};
 use crate::App;
-use crate::graph::topics::schedule_topic_grouping;
+use crate::graph::topics::{retry_failed_groupings, schedule_topic_grouping};
 
 /// How long after launch the catch-up of unfinished files waits.
 const STARTUP_SCAN_DELAY_MS: i64 = 10_000;
 const SCAN_PERIOD_MS: i64 = 60_000;
 
-/// Queues every file left waiting or unfinished (app start, the graph turned back on).
-pub(crate) fn queue_waiting_files(app: &Arc<App>) {
+/// Takes up the work every space still owes (app start, the graph turned back on).
+pub(crate) fn resume_spaces(app: &Arc<App>) {
 	for record in app.stores.spaces.list_space_records() {
-		queue_waiting_files_of(app, &record);
+		resume_space(app, &record);
 	}
 }
 
-/// Queues the files one space left waiting or unfinished. A closed space's wait until it is
-/// reopened.
-pub(crate) fn queue_waiting_files_of(app: &Arc<App>, record: &Json) {
+/// Queues the files one space left waiting or unfinished, and asks for the topic grouping it may
+/// owe. A closed space's work waits until it is reopened.
+pub(crate) fn resume_space(app: &Arc<App>, record: &Json) {
 	if record["closed"].truthy() {
 		return;
 	}
@@ -36,11 +36,12 @@ pub(crate) fn queue_waiting_files_of(app: &Arc<App>, record: &Json) {
 			enqueue_file(app, record["id"].str_or_empty(), file["id"].str_or_empty());
 		}
 	}
+	schedule_topic_grouping(app, record["id"].str_or_empty());
 }
 
-/// Starts the 60-second linked-folder scan, vault check and space check, once per process. Ten
-/// seconds after the start (so it never competes with the window's first load) every space is
-/// gone over once (`scan_at_start`).
+/// Starts the 60-second linked-folder scan, grouping retry, vault check and space check, once per
+/// process. Ten seconds after the start (so it never competes with the window's first load) every
+/// space is gone over once (`scan_at_start`).
 pub fn start_space_scanner(app: &Arc<App>) {
 	if app.spaces.scanner_started.swap(true, std::sync::atomic::Ordering::SeqCst) {
 		return;
@@ -61,6 +62,8 @@ pub fn start_space_scanner(app: &Arc<App>) {
 			let check_app = timer.clone();
 			if let Err(err) = spawn_blocking("spaces-scan", move || {
 				crate::vault::minute_check(&check_app);
+				// Before the notes are sent, so they can ride in a grouping asked for here.
+				retry_failed_groupings(&check_app, clock::now_ms());
 				crate::vault::send_waiting(&check_app);
 				crate::spaces::space_checks::check_spaces(&check_app, clock::now_ms());
 			})
@@ -82,11 +85,10 @@ pub fn start_space_scanner(app: &Arc<App>) {
 /// one on a space whose facts are all grouped asks no model. The agent jobs run on is there from
 /// the start, so the spaces are checked now rather than at the first minute's scan.
 async fn scan_at_start(app: &Arc<App>) {
-	queue_waiting_files(app);
+	resume_spaces(app);
 	for record in app.stores.spaces.list_space_records() {
 		if !record["closed"].truthy() {
 			scan_linked_folder(app, record["id"].str_or_empty(), ScanFor::Changes);
-			schedule_topic_grouping(app, record["id"].str_or_empty());
 		}
 	}
 	let check_app = app.clone();

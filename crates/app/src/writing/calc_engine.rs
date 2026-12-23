@@ -293,6 +293,41 @@ mod tests {
 	}
 
 	#[test]
+	fn a_decimal_beside_a_letter_or_i_has_the_digits_of_one_alone() {
+		for (typed, expected) in [
+			("7.5x/3.6 =", Some("2.083333333x")),
+			("2.5x*4 =", Some("10x")),
+			("0.5x*2 =", Some("x")),
+			("2.0x =", None),
+			("x/3 + x/3 =", Some("\\frac{2x}{3}")),
+			("(1.5+2i)/3.7 =", Some("0.4054054054+0.5405405405i")),
+			("1.5e16x*1.1 =", Some("16500000000000000x")),
+			("1234567890123456.5x*2 =", Some("2469135780246913x")),
+			("1.5e400x*2 =", Some("3\\cdot10^{400}x")),
+			("solve F = 1.8*C + 32 for C", Some("C=0.5555555556F-17.77777778")),
+			("solve x^2 + x + 1.5 = 0", Some("x=-0.5+1.118033989i\\text{ or }x=-0.5-1.118033989i")),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
+	fn a_root_of_a_negative_number_is_worked_out() {
+		for (typed, expected) in [
+			("sqrt(-3) =", Some("\\sqrt{3}i")),
+			("sqrt(-12) =", Some("2\\sqrt{3}i")),
+			("-sqrt(-12) =", Some("-2\\sqrt{3}i")),
+			("sqrt(-12)*1 =", Some("2\\sqrt{3}i")),
+			("$\\sqrt{-2}=$", Some("\\sqrt{2}i")),
+			("sqrt(-9) =", Some("3i")),
+			("sqrt(4-16) =", Some("2\\sqrt{3}i")),
+			("sqrt(-x) =", None),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
 	fn a_letter_before_a_bracket_is_a_product_only_when_it_has_a_value() {
 		for (typed, expected) in [
 			("x(2) =", None),

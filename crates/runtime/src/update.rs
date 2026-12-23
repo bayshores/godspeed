@@ -3,6 +3,7 @@
 //! terminal would run its command, each line it prints is told as it comes, and it has done its
 //! job only once the agent says it is new enough.
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -32,6 +33,12 @@ const CODEX_NEEDS_NODE: &str = "Installing Codex needs Node.js. Install Node.js,
 const UPDATE_MS: i64 = 10 * 60_000;
 /// How long npm or Homebrew may take to say where its folder is, and the agent its version.
 const ASK_MS: i64 = 15_000;
+/// How many of the last lines of each output are kept to find what went wrong.
+const KEPT_LINES: usize = 200;
+/// The lines of an npm error that only give a detail of it, by their first word.
+const NPM_DETAILS: [&str; 6] = ["code", "syscall", "file", "path", "dest", "errno"];
+/// How the lines begin with which npm ends every failed run: they only tell of its log file.
+const NPM_LOG: [&str; 3] = ["A complete log of this run", "Log files were not written", "You can rerun the command with"];
 
 /// What an update refused answers while the learner starts the agent with their own command,
 /// which godspeed asks nothing of.
@@ -39,7 +46,7 @@ const OWN_COMMAND: &str = "godspeed starts this agent with your own command, so 
 
 pub enum Update {
 	/// `command` runs and `lines` gives each line it prints, closing when it stops printing;
-	/// `ended` is Ok once the agent is installed and new enough, else the last line it printed or why it stopped.
+	/// `ended` is Ok once the agent is installed and new enough, else what it said went wrong or why it stopped.
 	Running { command: &'static str, lines: mpsc::UnboundedReceiver<String>, ended: oneshot::Receiver<Result<(), String>> },
 	/// godspeed can't tell how the agent was installed, or can't run its installer, so the learner
 	/// runs `command` themselves.
@@ -163,21 +170,21 @@ async fn new_enough(name: &str, launch: &Launch, vars: &[(OsString, OsString)], 
 }
 
 /// Waits for the update to end, or the 10 minutes to pass, then ends it if it still runs (by its
-/// own process group or job) and says how it ended. A failure shows the last line of its error
-/// output (`outputs` is its output, then its error output), which names what went wrong.
+/// own process group or job) and says how it ended. A failure shows the `reason` in its error
+/// output, or else in its output (`outputs` is its output, then its error output).
 async fn watch(process: AgentProcess, outputs: (ChildStdout, ChildStderr), told: mpsc::UnboundedSender<String>, checked: impl Future<Output = Result<(), String>>, done: oneshot::Sender<Result<(), String>>) {
-	let (mut out, mut err) = (None, None);
-	let (last_out, last_err) = (&mut out, &mut err);
+	let (mut out, mut err) = (VecDeque::new(), VecDeque::new());
+	let (kept_out, kept_err) = (&mut out, &mut err);
 	let read = async move {
-		tokio::join!(read_lines(outputs.0, &told, last_out), read_lines(outputs.1, &told, last_err));
+		tokio::join!(read_lines(outputs.0, &told, kept_out), read_lines(outputs.1, &told, kept_err));
 	};
 	let result = match until_ended(UPDATE_MS, process.run_to_end(), read).await {
 		None => Err(format!("the update didn't finish within {} minutes", UPDATE_MS / 60_000)),
 		Some(status) => {
-			let last = err.or(out);
+			let said = reason(&err).or_else(|| reason(&out));
 			match status {
-				Ok(status) if status.success() => checked.await.map_err(|why| last.unwrap_or(why)),
-				Ok(status) => Err(last.unwrap_or_else(|| format!("the update ended with {status}"))),
+				Ok(status) if status.success() => checked.await.map_err(|why| said.unwrap_or(why)),
+				Ok(status) => Err(said.unwrap_or_else(|| format!("the update ended with {status}"))),
 				Err(err) => Err(err),
 			}
 		}
@@ -186,16 +193,51 @@ async fn watch(process: AgentProcess, outputs: (ChildStdout, ChildStderr), told:
 	let _ = done.send(result);
 }
 
-/// Tells each line a program prints, and keeps the last. A progress line redrawn with carriage
-/// returns counts as what it last shows.
-async fn read_lines(out: impl AsyncRead + Unpin, told: &mpsc::UnboundedSender<String>, last: &mut Option<String>) {
-	let mut lines = BufReader::new(out).lines();
-	while let Ok(Some(line)) = lines.next_line().await {
-		let Some(line) = line.split('\r').map(str::trim).rfind(|part| !part.is_empty()) else { continue };
+/// Tells each line a program prints, and keeps the last ones. A progress line redrawn with carriage
+/// returns counts as what it last shows. A letter that is not UTF-8, as Windows PowerShell writes an
+/// accent, shows as a replacement sign.
+async fn read_lines(out: impl AsyncRead + Unpin, told: &mpsc::UnboundedSender<String>, kept: &mut VecDeque<String>) {
+	let mut out = BufReader::new(out);
+	let mut bytes = Vec::new();
+	loop {
+		bytes.clear();
+		match out.read_until(b'\n', &mut bytes).await {
+			Ok(0) => return,
+			Ok(_) => {}
+			Err(err) => {
+				eprintln!("[agent update] its output could not be read: {err}");
+				return;
+			}
+		}
+		let text = String::from_utf8_lossy(&bytes);
+		let Some(line) = text.split('\r').map(str::trim).rfind(|part| !part.is_empty()) else { continue };
 		// Whoever started it may have stopped listening.
 		let _ = told.send(line.to_owned());
-		*last = Some(line.to_owned());
+		if kept.len() == KEPT_LINES {
+			kept.pop_front();
+		}
+		kept.push_back(line.to_owned());
 	}
+}
+
+/// The line that names what went wrong. npm says it first and ends with advice and its log file, and
+/// PowerShell says it first and ends with where in the script it was. Any other program says it last.
+fn reason(lines: &VecDeque<String>) -> Option<String> {
+	let says_something = |line: &&String| {
+		let is_aside = ["npm notice", "npm warn", "npm WARN"].into_iter().any(|sign| line.starts_with(sign));
+		!is_aside && npm_error(line).is_none_or(|words| !words.is_empty() && !NPM_LOG.into_iter().any(|start| words.starts_with(start)))
+	};
+	let lines: Vec<&String> = lines.iter().filter(says_something).collect();
+	let is_detail = |words: &str| words.split_whitespace().next().is_some_and(|first| NPM_DETAILS.contains(&first));
+	let npm = lines.iter().find(|line| npm_error(line).is_some_and(|words| !is_detail(words)));
+	let is_powershell = lines.iter().any(|line| line.starts_with("+ FullyQualifiedErrorId"));
+	let other = if is_powershell { lines.first() } else { lines.last() };
+	npm.or(other).map(|line| (*line).clone())
+}
+
+/// The words of a line of npm's error, after the sign that older versions of npm write another way.
+fn npm_error(line: &str) -> Option<&str> {
+	["npm error", "npm ERR!"].into_iter().find_map(|sign| line.strip_prefix(sign)).map(str::trim)
 }
 
 #[cfg(all(test, unix))]

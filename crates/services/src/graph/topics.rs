@@ -6,13 +6,12 @@
 //! other run keeps the topics: each new fact joins its chain neighbors' topic with no model call,
 //! and only facts with no grouped neighbor go to the grouper, alone. A model run shows in the
 //! activity dock (kind "topics") and runs on the learner's agent. Every run appends one full
-//! snapshot to the graph's topics.jsonl.
+//! snapshot to the graph's topics.jsonl. A run that fails is asked for again after a wait.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gs_agent::extraction::topic_grouper::{TopicGrouperInput, group_topics};
-use gs_engine::turn::job_session::RunError;
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
@@ -31,6 +30,11 @@ use crate::jobs::job_agent::job_agent;
 
 /// How long the scheduler waits for more graph writes before running.
 const TOPIC_GROUPING_DEBOUNCE_MS: i64 = 20_000;
+/// How long after a failed run the space is asked for again. Each failure in a row doubles the
+/// wait, up to the most: a run can send every fact, and one that always fails would use up the
+/// learner's plan.
+const FIRST_RETRY_MS: i64 = 10 * 60_000;
+const MOST_RETRY_MS: i64 = 4 * 60 * 60_000;
 
 #[derive(Default)]
 struct Inner {
@@ -40,6 +44,15 @@ struct Inner {
 	again: HashSet<String>,
 	/// Spaces whose next run groups every fact: a file import changed what the graph holds.
 	whole: HashSet<String>,
+	/// Spaces whose last run failed.
+	failed: HashMap<String, Retry>,
+}
+
+/// When a space whose grouping failed is asked for again.
+struct Retry {
+	due: i64,
+	/// How long the wait is in all.
+	wait: i64,
 }
 
 #[derive(Default)]
@@ -87,6 +100,22 @@ pub(crate) fn schedule_whole_topic_grouping(app: &Arc<App>, space_id: &str) {
 	schedule_topic_grouping(app, space_id);
 }
 
+/// Asks again for the groupings that failed and whose wait is over at `now_ms`. A closed space's
+/// waits until it is open. The wait is kept out of `timers`, so it holds back none of the space's
+/// notes (`topic_grouping_pending`).
+pub(crate) fn retry_failed_groupings(app: &Arc<App>, now_ms: i64) {
+	let due: Vec<String> = {
+		let inner = app.graph.topics.0.lock();
+		let is_due = |space_id: &str, retry: &Retry| now_ms >= retry.due && !inner.timers.contains_key(space_id) && !inner.running.contains(space_id);
+		inner.failed.iter().filter(|(space_id, retry)| is_due(space_id, retry)).map(|(space_id, _)| space_id.clone()).collect()
+	};
+	for space_id in due {
+		if app.stores.spaces.get_space(&space_id).is_none_or(|space| !space["closed"].truthy()) {
+			schedule_topic_grouping(app, &space_id);
+		}
+	}
+}
+
 /// Drops a pending run and stops a running one (the space is being deleted).
 pub(crate) fn cancel_topic_grouping(app: &App, space_id: &str) {
 	{
@@ -96,6 +125,7 @@ pub(crate) fn cancel_topic_grouping(app: &App, space_id: &str) {
 		}
 		inner.again.remove(space_id);
 		inner.whole.remove(space_id);
+		inner.failed.remove(space_id);
 	}
 	runs(app).abort_extraction(&topic_run_key(space_id));
 }
@@ -111,12 +141,16 @@ fn run_single_flight(app: &Arc<App>, space_id: &str) {
 	}
 	let (app, space_id) = (app.clone(), space_id.to_owned());
 	detach("topics", async move {
-		if let Err(err) = group_once(&app, &space_id).await {
-			eprintln!("[topics {space_id}] grouping failed: {err}");
-		}
+		let result = group_once(&app, &space_id).await;
 		let again = {
 			let mut inner = app.graph.topics.0.lock();
 			inner.running.remove(&space_id);
+			let last = inner.failed.remove(&space_id);
+			if let Err(err) = result {
+				eprintln!("[topics {space_id}] grouping failed: {err}");
+				let wait = last.map_or(FIRST_RETRY_MS, |last| (last.wait * 2).min(MOST_RETRY_MS));
+				inner.failed.insert(space_id.clone(), Retry { due: clock::now_ms() + wait, wait });
+			}
 			inner.again.remove(&space_id)
 		};
 		if again {
@@ -185,8 +219,8 @@ async fn group_once(app: &Arc<App>, space_id: &str) -> Result<(), String> {
 	// The space lock: a space delete that stopped this run finishes before the run ends.
 	let _guard = app.locks.lock(LockKey::Space(space_id));
 	let result = match grouped {
-		// Stopped while waiting or mid-run: nothing to write.
-		Err(err) if abort.is_aborted() || err == RunError::Aborted => Ok(()),
+		// Stopped while waiting or mid-run: nothing to write. A run the agent ended by itself failed.
+		Err(_) if abort.is_aborted() => Ok(()),
 		Err(err) => Err(err.to_string()),
 		Ok(topics) => write_topics(app, space_id, topics),
 	};
@@ -311,6 +345,77 @@ mod tests {
 		schedule_whole_topic_grouping(&app, &space_id);
 		assert!(group_once(&app, &space_id).await.is_err());
 		assert!(asked_whole(&app, &space_id));
+	}
+
+	/// Starts the grouping the space is asked for without its 20 s wait.
+	fn start_now(app: &Arc<App>, space_id: &str) {
+		if let Some(timer) = app.graph.topics.0.lock().timers.remove(space_id) {
+			timer.abort();
+		}
+		run_single_flight(app, space_id);
+	}
+
+	async fn ended(app: &App, space_id: &str) {
+		while topic_grouping_running(app, space_id) {
+			tokio::task::yield_now().await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_failed_grouping_is_asked_for_again_after_a_wait_that_doubles() {
+		let root = scratch_dir("topics-retry");
+		let app = test_app(&root);
+		let space_id = space_with_facts(&app);
+		let fails = || vec![FakeStep::Fail("The model is down.".to_owned())];
+		let agent = FakeAgent::new(vec![fails(), fails(), submits(&["n_a", "n_b", "n_c", "n_d"])]);
+		use_runtime(&app, agent.runtime());
+		schedule_topic_grouping(&app, &space_id);
+		for wait in [FIRST_RETRY_MS, 2 * FIRST_RETRY_MS] {
+			let before = clock::now_ms();
+			start_now(&app, &space_id);
+			ended(&app, &space_id).await;
+			retry_failed_groupings(&app, before + wait - 1);
+			assert!(!topic_grouping_pending(&app, &space_id), "the wait is not over, and the space's notes need not wait for it");
+			retry_failed_groupings(&app, clock::now_ms() + wait);
+			assert!(topic_grouping_pending(&app, &space_id), "nothing asked for the grouping that failed");
+		}
+		start_now(&app, &space_id);
+		ended(&app, &space_id).await;
+		assert!(app.stores.graphs.read_topics(Some(&space_id)).unwrap().is_some());
+		retry_failed_groupings(&app, clock::now_ms() + MOST_RETRY_MS);
+		assert!(!topic_grouping_pending(&app, &space_id), "a grouping that worked is not asked for again");
+	}
+
+	#[tokio::test]
+	async fn a_failed_grouping_of_a_closed_space_waits_until_it_is_open() {
+		let root = scratch_dir("topics-retry-closed");
+		let app = test_app(&root);
+		let space_id = space_with_facts(&app);
+		let agent = FakeAgent::new(vec![vec![FakeStep::Fail("The model is down.".to_owned())]]);
+		use_runtime(&app, agent.runtime());
+		start_now(&app, &space_id);
+		ended(&app, &space_id).await;
+		for (closed, asked) in [(true, false), (false, true)] {
+			app.stores.spaces.update_space(&space_id, &json!({ "closed": closed })).unwrap();
+			retry_failed_groupings(&app, clock::now_ms() + FIRST_RETRY_MS);
+			assert_eq!(topic_grouping_pending(&app, &space_id), asked);
+		}
+	}
+
+	#[tokio::test]
+	async fn a_grouping_that_was_stopped_is_not_asked_for_again() {
+		let root = scratch_dir("topics-stopped");
+		let app = test_app(&root);
+		let space_id = space_with_facts(&app);
+		let agent = FakeAgent::new(vec![vec![FakeStep::Silence]]);
+		use_runtime(&app, agent.runtime());
+		start_now(&app, &space_id);
+		while !runs(&app).abort_extraction(&topic_run_key(&space_id)) {
+			tokio::task::yield_now().await;
+		}
+		ended(&app, &space_id).await;
+		retry_failed_groupings(&app, clock::now_ms() + MOST_RETRY_MS);
+		assert!(!topic_grouping_pending(&app, &space_id));
 	}
 
 	#[tokio::test]

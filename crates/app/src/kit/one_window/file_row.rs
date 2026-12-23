@@ -163,7 +163,7 @@ pub(crate) fn menu_open(cx: &App) -> bool {
 
 /// A file row's More key: inside its row, the row's height and a key wide, counted with its row.
 fn more_key(page: &str, file: &LeftFileRow, cx: &App) -> Key {
-	keys::icon(page, &format!("more-{}", file.id), PixelGlyph::More, "More", cx).list_row().h(px(CHAT_ROW))
+	keys::icon(page, &format!("more-{}", file.id), PixelGlyph::More, "More", cx).aria_label(format!("More for {}", file.name)).list_row().h(px(CHAT_ROW))
 }
 
 /// The row's More key and the tools under it. Renaming acts inside a linked folder, so a file

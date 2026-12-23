@@ -135,13 +135,15 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	// Folded, the arrow is centered in the key: where the key reaches less far below the line than
 	// above it, the difference goes above the arrow, so the arrow stays on the line.
 	let chevron = if open { beside_first(chevron, line).mt(px(CARD_Y)) } else { div().flex_none().mt(px(CARD_Y - below)).child(chevron) };
+	let tip = if open { "Hide details" } else { "Show details" };
 	let toggle_btn = Key::new(ctl("lesson", &format!("answered-toggle-{at}")), KeyKind::Row)
 		.held(px(CARD_Y))
 		.mb(px(-below))
 		.w(cx.look().tokens.size.key)
 		.justify_center()
 		.when(open, |key| key.items_start())
-		.tip(if open { "Hide details" } else { "Show details" })
+		.tip(tip)
+		.aria_label(format!("{tip}: {}", block.question))
 		.child(chevron)
 		.on_click(move |_, _, cx| toggle_page.update(cx, |page, cx| page.toggle_part(part.clone(), cx)));
 

@@ -2,7 +2,7 @@
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MathSpan<'a> {
-	from: usize,
+	pub(super) from: usize,
 	pub(super) to: usize,
 	pub(super) latex: &'a str,
 }

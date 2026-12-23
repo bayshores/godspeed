@@ -319,6 +319,11 @@ fn ticked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: Element
 	cx.update_window(window, |_, window, _| window.find(control).checked()).unwrap()
 }
 
+/// The name `control` says to a screen reader, or None when it is not drawn or has none.
+fn label_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) -> Option<String> {
+	cx.update_window(window, |_, window, _| window.try_find(control).and_then(|found| found.label().map(str::to_owned))).unwrap()
+}
+
 /// The page the window shows.
 fn place(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Place {
 	cx.update(|cx| frame.read(cx).place())

@@ -263,12 +263,59 @@ fn the_question_on_screen_stays_answerable_after_the_picks_moved() {
 	assert_eq!(skip_review(&fx.app, &id, &first["of"]).unwrap(), ReviewReply::Done);
 	let second = fx.next(&id).unwrap();
 	assert_eq!(second["nodeId"], json!("eig"));
-	// No agent writes anything while he leaves it on screen, so the sitting's skips are forgotten
-	// and the first pick is Bayes' rule again.
+	// Nobody writes anything while he leaves it on screen, so the next pick forgets the sitting's
+	// skips and is Bayes' rule again.
 	clock::advance(31 * 60_000);
 	assert_eq!(topic(&fx.next(&id)), Some("bayes"));
 	assert_eq!(answer_review(&fx.app, &id, &second["of"], &graded()).unwrap(), ReviewReply::Done, "the question he answered is still due");
 	assert_eq!(fx.messages(&id).iter().filter(|m| is_custom(m, "review")).count(), 1);
+}
+
+#[test]
+fn a_skipped_question_never_takes_the_place_of_the_one_on_screen() {
+	// A second question on Bayes' rule: a topic asks one at a time.
+	let fx = Fixture::new();
+	let then = clock::now_ms() - 10 * DAY_MS;
+	fx.lesson(&[
+		json!({ "role": "assistant", "id": "m-t-again", "content": [{ "type": "toolCall", "id": "t-again", "name": "topic_done", "arguments": { "nodeId": "bayes", "review": quiz("bayes") } }], "timestamp": then }),
+		json!({ "role": "toolResult", "toolCallId": "t-again", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1 }, "isError": false, "timestamp": then }),
+	]);
+	let id = fx.waiting(&[user("Study", clock::now_ms())]);
+	let first = fx.next(&id).unwrap();
+	assert_eq!(skip_review(&fx.app, &id, &first["of"]).unwrap(), ReviewReply::Done);
+	let second = fx.next(&id).unwrap();
+	assert_eq!((first["nodeId"].as_str(), second["nodeId"].as_str()), (Some("bayes"), Some("bayes")));
+	assert_ne!(first["of"], second["of"]);
+	clock::advance(31 * 60_000);
+	assert_eq!(answer_review(&fx.app, &id, &second["of"], &graded()).unwrap(), ReviewReply::Done, "the topic's other question is on screen");
+
+	// One question left for the day.
+	let id = fx.waiting(&[user("Study", clock::now_ms())]);
+	fx.answer(&id);
+	let third = fx.next(&id).unwrap();
+	assert_eq!(skip_review(&fx.app, &id, &third["of"]).unwrap(), ReviewReply::Done);
+	let last = fx.next(&id).unwrap();
+	assert_ne!(third["nodeId"], last["nodeId"]);
+	clock::advance(31 * 60_000);
+	assert_eq!(answer_review(&fx.app, &id, &last["of"], &graded()).unwrap(), ReviewReply::Done, "the day's last question is on screen");
+}
+
+#[test]
+fn a_skip_ends_with_its_sitting() {
+	let fx = Fixture::new();
+	let id = fx.waiting(&[user("Study", clock::now_ms())]);
+	let first = fx.next(&id).unwrap();
+	assert_eq!(skip_review(&fx.app, &id, &first["of"]).unwrap(), ReviewReply::Done);
+	let second = fx.next(&id).unwrap();
+	clock::advance(31 * 60_000);
+	assert_eq!(skip_review(&fx.app, &id, &second["of"]).unwrap(), ReviewReply::Done);
+	assert_eq!(fx.next(&id), Some(first.clone()), "a skip in a new sitting leaves the old one's behind");
+
+	assert_eq!(skip_review(&fx.app, &id, &first["of"]).unwrap(), ReviewReply::Done);
+	clock::advance(31 * 60_000);
+	let back = [fx.messages(&id), vec![user("I am back.", clock::now_ms())]].concat();
+	fx.app.stores.chats.save_messages(&id, &back).unwrap();
+	assert_eq!(fx.next(&id), Some(first), "he wrote again after the gap, and both skips are over");
 }
 
 #[test]

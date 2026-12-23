@@ -45,7 +45,7 @@ impl HeldKeys {
 }
 
 /// Whether the keys are in a field the learner types in.
-pub(super) fn in_text_field(window: &Window) -> bool {
+pub(crate) fn in_text_field(window: &Window) -> bool {
 	window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField"))
 }
 

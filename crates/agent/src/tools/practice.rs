@@ -379,11 +379,13 @@ fn conclude_tool(gate: &Arc<TurnGate>, record: PlanContext) -> FnTool {
 	gated_conclude(conclude_description("Follow the tool result."), gate, record, |args, _| conclude_result(&args["outcome"]))
 }
 
-/// Study's conclude: one that finishes its problem's topic ends on that topic's stop and tells the
-/// agent to call topic_done; otherwise it is practice's. A listed problem solved is marked done.
+/// Study's conclude: one that finishes its problem's topic while a plan runs ends on that topic's
+/// stop and tells the agent to call topic_done, which refuses with no plan running; otherwise it is
+/// practice's. A listed problem solved is marked done.
 fn study_conclude_tool(gate: &Arc<TurnGate>, record: PlanContext, list: Option<Arc<dyn ProblemList>>, in_folder: bool) -> FnTool {
 	let description = conclude_description("Follow the tool result: if the topic is finished, write no prose and call topic_done as it instructs.");
 	let ended = gate.clone();
+	let plan = record.clone();
 	gated_conclude(description, gate, record, move |args, messages| {
 		let now = clock::now_ms();
 		let active = active_problem_of(messages);
@@ -392,7 +394,7 @@ fn study_conclude_tool(gate: &Arc<TurnGate>, record: PlanContext, list: Option<A
 		{
 			list.mark_done(number);
 		}
-		let stop = ends_topic(args, active.as_ref()).map(|node_id| {
+		let stop = ends_topic(args, active.as_ref()).filter(|_| plan_is_running(&plan)).map(|node_id| {
 			ended.set_topic_ended(&node_id, false, false);
 			topic_stop(messages, &node_id, now)
 		});
@@ -489,12 +491,14 @@ mod tests {
 	}
 
 	fn study_conclude(minutes: i64) -> (FnTool, Arc<TurnGate>) {
-		study_conclude_with(minutes, PoseExtras::default())
+		study_conclude_with(worked(minutes), PoseExtras::default())
 	}
 
-	fn study_conclude_with(minutes: i64, extras: PoseExtras) -> (FnTool, Arc<TurnGate>) {
+	/// The conclude of a lesson planned on `reg` that holds `messages`.
+	fn study_conclude_with(messages: Vec<Json>, extras: PoseExtras) -> (FnTool, Arc<TurnGate>) {
 		let gate = TurnGate::new(true);
-		let tools = study_problem_tools(&gate, record(worked(minutes)), None, plan(), &no_pages(), None, extras);
+		let tree = json!({ "nodes": [{ "id": "reg" }], "edges": [] });
+		let tools = study_problem_tools(&gate, planned_record(tree, messages), None, plan(), &no_pages(), None, extras);
 		(tools.into_iter().find(|t| t.name() == "conclude").unwrap(), gate)
 	}
 
@@ -502,7 +506,7 @@ mod tests {
 	async fn a_folder_chats_conclude_says_the_terminal_prints_the_solution() {
 		let file: FolderFile = Arc::new(|_: &str| true);
 		let folder = PoseExtras { figures: None, folder_file: Some(file) };
-		let (tool, _) = study_conclude_with(26, folder);
+		let (tool, _) = study_conclude_with(worked(26), folder);
 		let out = conclude(&tool, "solvedWithHints", json!("R3")).await;
 		assert_eq!(out["content"][0]["text"].as_str(), Some(conclude_ack_text(&json!("solved"), true)));
 		let (tool, _) = study_conclude(26);
@@ -517,6 +521,15 @@ mod tests {
 		let stop = &out["details"]["stop"];
 		assert_eq!((stop["kind"].as_str(), stop["nodeId"].as_str(), stop["activeMinutes"].as_f64()), (Some("topic"), Some("reg"), Some(12.0)));
 		assert_eq!(gate.topic_ended().map(|t| (t.node_id, t.stored)), Some(("reg".to_owned(), false)));
+	}
+
+	#[tokio::test]
+	async fn a_problem_solved_after_its_plan_ended_goes_on_in_words() {
+		let ended = json!({ "role": "custom", "customType": "plan-ended", "content": "[Plan ended]", "display": false, "timestamp": clock::now_ms() });
+		let (tool, gate) = study_conclude_with([worked(12), vec![ended]].concat(), PoseExtras::default());
+		let out = conclude(&tool, "solved", Json::Null).await;
+		assert_eq!((out["content"][0]["text"].as_str(), &out["details"]), (Some(conclude_ack_text(&json!("solved"), false)), &Json::Null), "topic_done refuses with no plan running");
+		assert!(gate.topic_ended().is_none());
 	}
 
 	#[tokio::test]
