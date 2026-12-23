@@ -134,8 +134,21 @@ pub(crate) fn take_painted() -> Vec<(Bounds<Pixels>, Glass)> {
 
 thread_local! {
 	/// The glass parts painted so far in the frame being drawn, each where it shows: a part
-	/// scrolled partly out of its box is kept only where it shows.
-	static UNDER: RefCell<Vec<(Bounds<Pixels>, Glass)>> = const { RefCell::new(Vec::new()) };
+	/// scrolled partly out of its box is kept only where it shows. None is the window's own
+	/// background painted anew, which hides the parts before it.
+	static UNDER: RefCell<Vec<(Bounds<Pixels>, Option<Glass>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keeps `part` for the keys painted over it, as far as it shows.
+fn keep_under(part: Option<Glass>, bounds: Bounds<Pixels>, window: &Window) {
+	UNDER.with_borrow_mut(|under| under.push((bounds.intersect(&window.content_mask().bounds), part)));
+}
+
+/// The parts of `under` that a key painted at `at` stands on, none of them hidden.
+fn stood_on(under: &[(Bounds<Pixels>, Option<Glass>)], at: gpui_kit::Point<Pixels>) -> Vec<Glass> {
+	let mut parts: Vec<Glass> = under.iter().rev().filter(|(shown, _)| shown.contains(&at)).map_while(|(_, part)| *part).collect();
+	parts.reverse();
+	parts
 }
 
 /// Starts a frame: no glass is painted yet. The window's root calls it as it draws.
@@ -152,17 +165,17 @@ fn frost_at(glass: &Glass, bounds: Bounds<Pixels>, window: &Window) -> Option<Hs
 	let center = bounds.center();
 	let frost = glass.frost.and_then(|frost| {
 		UNDER.with_borrow(|under| {
-			let parts: Vec<&Glass> = under.iter().filter(|(shown, _)| shown.contains(&center)).map(|(_, part)| part).collect();
+			let parts = stood_on(under, center);
 			if parts.iter().any(|part| part.frost.is_some()) {
 				return None;
 			}
 			let plain = gpui_kit::white().opacity(TILE_WHITE);
-			let face = parts.iter().fold(crate::look::tint::over(plain, Hsla { a: 1., ..frost }), |face, part| crate::look::tint::over(as_drawn(**part), face)).to_rgb();
+			let face = parts.iter().fold(crate::look::tint::over(plain, Hsla { a: 1., ..frost }), |face, part| crate::look::tint::over(as_drawn(*part), face)).to_rgb();
 			let under = |channel: f32| ((channel - TILE_WHITE) / (1. - TILE_WHITE)).max(0.);
 			Some(gpui_kit::Rgba { r: under(face.r), g: under(face.g), b: under(face.b), a: frost.a }.into())
 		})
 	});
-	UNDER.with_borrow_mut(|under| under.push((bounds.intersect(&window.content_mask().bounds), *glass)));
+	keep_under(Some(*glass), bounds, window);
 	frost
 }
 
@@ -277,9 +290,10 @@ pub(crate) fn over_words_at(glass: Glass, opacity: f32) -> AnyElement {
 			}
 			let drawn = crate::kit::backdrop::drawn(cx);
 			let glass = Glass { radius: corner_in(glass.radius, bounds.size.height), ..glass };
+			keep_under(None, bounds, window);
 			if drawn.is_plate() {
 				// The plate is even and dark, so a key on it needs no frost: it is kept as frosted.
-				UNDER.with_borrow_mut(|under| under.push((bounds.intersect(&window.content_mask().bounds), Glass { frost: Some(transparent_black()), ..glass })));
+				keep_under(Some(Glass { frost: Some(transparent_black()), ..glass }), bounds, window);
 			}
 			if opacity >= 1. {
 				if glass.shadow {
@@ -290,7 +304,7 @@ pub(crate) fn over_words_at(glass: Glass, opacity: f32) -> AnyElement {
 				return;
 			}
 			if glass.shadow && glass.fill.l <= 0. && glass.tint.is_none() && glass.frost.is_none() {
-				UNDER.with_borrow_mut(|under| under.push((bounds.intersect(&window.content_mask().bounds), glass)));
+				keep_under(Some(glass), bounds, window);
 				window.with_element_opacity(Some(opacity), |window| paint_shadow_outside(bounds, glass.radius, window));
 				let black = 1. - (1. - SHADOW.0) * (1. - glass.fill.a);
 				crate::kit::backdrop::paint_panel_seen(bounds, glass.radius, &drawn, black, opacity, window);
@@ -415,6 +429,15 @@ mod tests {
 		assert_eq!(corner_in(px(18.), px(200.)), px(18.), "a tall part keeps its corners");
 		assert_eq!(corner_in(px(18.), px(12.)), px(6.), "a sliver's ends are half round, no more");
 		assert_eq!(corner_in(px(18.), px(0.)), px(0.), "no height, no corner");
+	}
+
+	#[test]
+	fn a_key_on_a_part_over_words_does_not_stand_on_what_the_part_hides() {
+		let looks = quiet::tokens().glass;
+		let at = |x: f32| Bounds::new(point(px(x), px(0.)), gpui_kit::size(px(100.), px(40.)));
+		let under = [(at(0.), Some(looks.tile)), (at(50.), None), (at(50.), Some(looks.panel)), (at(50.), Some(looks.well))];
+		assert_eq!(stood_on(&under, point(px(75.), px(20.))), [looks.panel, looks.well]);
+		assert_eq!(stood_on(&under, point(px(25.), px(20.))), [looks.tile], "beside the part, the page's key still counts");
 	}
 
 	#[test]
