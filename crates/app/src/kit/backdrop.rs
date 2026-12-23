@@ -12,7 +12,7 @@ use gpui_kit::{App, BorderStyle, Bounds, Corners, Hsla, Pixels, RenderImage, Win
 use image::{Frame, RgbaImage};
 
 use crate::look::ActiveLook as _;
-use crate::look::ground::{Backdrop, Ground, plate_gray};
+use crate::look::ground::{Backdrop, Ground, plate};
 
 /// The fog, already gray: its wash alone decides the window's color. A soft picture keeps its look
 /// at 1920 pixels wide once dark and washed, at a small part of the original's size.
@@ -70,6 +70,13 @@ pub(crate) fn drawn(cx: &App) -> Drawn {
 	Drawn { backdrop: look.backdrop.clone(), darkness: look.tokens.ground.darkness, wash: look.tokens.ground.wash(), window: false }
 }
 
+impl Drawn {
+	/// Whether a part over words draws the even plate in place of this background.
+	pub(crate) fn is_plate(&self) -> bool {
+		!self.window && matches!(self.backdrop, Backdrop::SeeThrough)
+	}
+}
+
 /// Paints the window's background inside `part` with `radius` corners, lined up with the window.
 pub(crate) fn paint(part: Bounds<Pixels>, radius: Pixels, drawn: &Drawn, window: &mut Window) {
 	let whole = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
@@ -99,7 +106,7 @@ fn paint_layers(part: Bounds<Pixels>, room: Bounds<Pixels>, radius: Pixels, draw
 			// The desktop cannot be drawn inside a part over words, and the fog's picture there is
 			// a gray box that fades to black: it is an even plate.
 			Backdrop::SeeThrough => {
-				window.paint_quad(quad(part, corners, Hsla { a: base_a, ..plate_gray() }, px(0.), transparent_black(), BorderStyle::Solid));
+				window.paint_quad(quad(part, corners, Hsla { a: base_a, ..plate() }, px(0.), transparent_black(), BorderStyle::Solid));
 				None
 			}
 			Backdrop::Color(color) => {

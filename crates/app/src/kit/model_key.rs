@@ -1,7 +1,7 @@
 //! Shared Model and Effort picker (`Anchor::TopRight`, flipping above when near the window foot)
 //! used in Study and Lesson writing rows. Opens as one floating pop-up in the panel's glass with a
-//! capped scrollable model list on top and, when the active model supports reasoning effort, a discrete square-thumb Effort
-//! slider in a shaded inset well below. Builds popover items lazily so closed keys allocate nothing
+//! capped scrollable model list on top and, when the active model supports reasoning effort, the
+//! Effort slider in a dark well below. Builds popover items lazily so closed keys allocate nothing
 //! per frame.
 
 use std::rc::Rc;
@@ -20,8 +20,9 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::{self, HostSpec, OnAction, OnKey, Surface};
 use crate::kit::slider::{self, DiscreteSliderSpec};
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, glass, reg};
 use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
 
 /// How many of the model list's rows show inside the popover before it scrolls.
 const MODEL_LIST_ROWS: f32 = 6.;
@@ -175,12 +176,12 @@ struct EffortSection {
 	on_pick: OnPick,
 }
 
-/// Bottom Effort section inside the bar-dark popover: a subtly shaded notched inset well holding
-/// the `"Effort"` label + active level on one line and a discrete square-thumb slider below.
+/// The Effort box at the foot of the menu: a dark well holding the word and the level in use on one
+/// line, and the slider under them.
 fn effort_section(section: EffortSection, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (well_fill, muted, ink, edge, side) = {
+	let (well, muted, ink, edge, side) = {
 		let tokens = &cx.look().tokens;
-		(tokens.bar.card, tokens.bar.muted, tokens.bar.ink, tokens.bar.edge, tokens.menu.side)
+		(Glass { radius: px(pixel::ROW_RADIUS), ..tokens.glass.well }, tokens.bar.muted, tokens.bar.ink, tokens.bar.edge, tokens.menu.side)
 	};
 	let EffortSection { page, active_label, levels, picked, open_gen, on_pick } = section;
 	let count = levels.len();
@@ -221,8 +222,11 @@ fn effort_section(section: EffortSection, window: &mut Window, cx: &mut App) -> 
 		.relative()
 		.w_full()
 		.px(side)
-		.py(px(10.))
-		.child(pixel::notched_backdrop(well_fill, None))
+		.pt(px(10.))
+		// The slider is a key high, taller than its knob: less room under it leaves the knob as far from
+		// the foot as the words are from the top.
+		.pb(px(4.))
+		.child(glass::backdrop(well))
 		.child(v_flex().relative().w_full().gap(px(6.)).child(header).child(track))
 		.test_support()
 		.into_any_element()

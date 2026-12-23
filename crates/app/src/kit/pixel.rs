@@ -2,14 +2,18 @@
 //! well, key, scroll edge and meter is drawn the same way.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Hsla, Pixels, Window, div, fill, point, px, size};
+use gpui_kit::{AnyElement, App, Bounds, Hsla, Pixels, Window, div, fill, point, px};
 
 use super::backdrop::Drawn;
 use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
+use crate::motion::on_a_pixel;
 
 /// Corner radius for sheets, pop-ups and menus: a menu's 12 px rows inside its 6 px padding.
 pub(crate) const SHEET_STEP: f32 = 18.;
+/// Corner radius for what fills a menu's sides, a row or a box: the sheet's corner less its padding,
+/// so the two curves run even.
+pub(crate) const ROW_RADIUS: f32 = 12.;
 /// Corner radius for keys, fields, chips, and recessed wells.
 const CONTROL_RADIUS: f32 = 10.;
 /// Depth of a smooth scroll-edge fade band in points.
@@ -40,6 +44,20 @@ pub(crate) fn popup_backdrop(fill_color: Hsla, cx: &App) -> AnyElement {
 /// `popup_backdrop` fading at `opacity` (`0..=1`) as one composited surface.
 pub(crate) fn popup_backdrop_at(fill_color: Hsla, opacity: f32, cx: &App) -> AnyElement {
 	super::glass::over_words_at(Glass { fill: fill_color, radius: px(SHEET_STEP), ..cx.look().tokens.glass.panel }, opacity)
+}
+
+/// The fill of a row in a menu or a pop-up's list.
+pub(crate) fn row_backdrop(fill_color: Hsla) -> AnyElement {
+	div().absolute().inset_0().rounded(px(ROW_RADIUS)).bg(fill_color).into_any_element()
+}
+
+/// The picked row of a menu or a pop-up's list, `shown` from 0 to 1: a key's glass with its lit
+/// edge in the white of every picked part, so it is never taken for the plain white under the
+/// pointer.
+pub(crate) fn picked_row_backdrop(shown: f32, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let glass = Glass { fill: tokens.choice.picked, radius: px(ROW_RADIUS), ..tokens.glass.tile };
+	div().absolute().inset_0().opacity(shown).child(super::glass::backdrop(glass)).into_any_element()
 }
 
 /// Smooth `CONTROL_RADIUS` rounded container backdrop with an optional `2 px` border (fields, wells,
@@ -74,43 +92,49 @@ pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, (surface, a
 	if surface.a < 1. {
 		return;
 	}
-	fade_strips(bounds, edge, |strip, share| window.paint_quad(fill(strip, Hsla { a: share * amount, ..surface })));
+	fade_strips(bounds, edge, window.scale_factor(), |strip, share| window.paint_quad(fill(strip, Hsla { a: share * amount, ..surface })));
 }
 
 /// Fades `edge` of `bounds` into the panel's glass as a part over words draws it. Each strip is
 /// that surface again at its share (of `amount`, 0 to 1), so none stacks into a band.
 pub(crate) fn paint_panel_fade(bounds: Bounds<Pixels>, edge: DitherEdge, (drawn, amount): (&Drawn, f32), window: &mut Window) {
-	fade_strips(bounds, edge, |strip, share| super::backdrop::paint_panel_seen(strip, px(0.), drawn, crate::look::ground::PANEL_SEEN, share * amount, window));
+	fade_strips(bounds, edge, window.scale_factor(), |strip, share| super::backdrop::paint_panel_seen(strip, px(0.), drawn, crate::look::ground::PANEL_SEEN, share * amount, window));
 }
 
 /// The strips of a fade along `edge` of `bounds`, each with its share of the surface, the outer
-/// one first.
-fn fade_strips(bounds: Bounds<Pixels>, edge: DitherEdge, mut paint: impl FnMut(Bounds<Pixels>, f32)) {
+/// one first. They meet on whole pixels of a screen at `scale`: two over one row of pixels would
+/// draw a line there.
+fn fade_strips(bounds: Bounds<Pixels>, edge: DitherEdge, scale: f32, mut paint: impl FnMut(Bounds<Pixels>, f32)) {
 	let upright = matches!(edge, DitherEdge::Left | DitherEdge::Right);
 	let far = matches!(edge, DitherEdge::Bottom | DitherEdge::Right);
-	let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-	let (depth_px, along_px) = if upright { (w.min(DITHER_BAND), h) } else { (h.min(DITHER_BAND), w) };
-	if depth_px <= 0. || along_px <= 0. {
+	let depth = if upright { bounds.size.width } else { bounds.size.height }.min(px(DITHER_BAND));
+	if depth <= px(0.) {
 		return;
 	}
-	let origin = match edge {
-		DitherEdge::Right => bounds.origin + point(px(w - depth_px), px(0.)),
-		DitherEdge::Bottom => bounds.origin + point(px(0.), px(h - depth_px)),
-		DitherEdge::Top | DitherEdge::Left => bounds.origin,
+	let outer = match edge {
+		DitherEdge::Top => bounds.top(),
+		DitherEdge::Bottom => bounds.bottom(),
+		DitherEdge::Left => bounds.left(),
+		DitherEdge::Right => bounds.right(),
 	};
-	let step = depth_px / FADE_STRIPS as f32;
-	for i in 0..FADE_STRIPS {
-		let share = fade_alpha(i, FADE_STRIPS);
-		if share <= 0.002 {
+	// Where strip `index` starts, counted from the outer edge, which stays where the box ends.
+	let line = |index: usize| {
+		let in_by = depth * (index as f32 / FADE_STRIPS as f32);
+		if index == 0 { outer } else { on_a_pixel(if far { outer - in_by } else { outer + in_by }, scale) }
+	};
+	for index in 0..FADE_STRIPS {
+		let share = fade_alpha(index, FADE_STRIPS);
+		let (a, b) = (line(index), line(index + 1));
+		if share <= 0.002 || a == b {
 			continue;
 		}
-		let offset = if far { depth_px - ((i + 1) as f32) * step } else { (i as f32) * step };
-		let rect = if upright {
-			Bounds::new(origin + point(px(offset), px(0.)), size(px(step + 0.5), px(along_px)))
+		let (from, to) = (a.min(b), a.max(b));
+		let strip = if upright {
+			Bounds::from_corners(point(from, bounds.top()), point(to, bounds.bottom()))
 		} else {
-			Bounds::new(origin + point(px(0.), px(offset)), size(px(along_px), px(step + 0.5)))
+			Bounds::from_corners(point(bounds.left(), from), point(bounds.right(), to))
 		};
-		paint(rect, share);
+		paint(strip, share);
 	}
 }
 

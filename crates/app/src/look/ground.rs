@@ -74,12 +74,12 @@ pub(crate) fn plain_pick(color: u32) -> Oklch {
 /// desktop is unknown and is judged as the fog.
 const FOG_LIGHTEST: f32 = FOG_LIGHTEST_GRAY as f32 / 255.;
 
-/// The gray a part over words is on a see-through window, evenly: the desktop cannot be drawn
-/// inside it. Lighter, and the words of a key in a menu fall under their floor at the least
-/// darkness. The page itself stays judged as the fog's lightest gray, since the desktop behind it
-/// is unknown.
-pub(crate) fn plate_gray() -> Hsla {
-	gpui_kit::hsla(0., 0., 0.40, 1.)
+/// What a part over words is on a see-through window, evenly: the desktop cannot be drawn inside
+/// it. Dark and a little cool, so with the darkness and the panel's black over it a pop-up reads as
+/// the same dark glass as the page around it, never as a gray slab. The page itself stays judged as
+/// the fog's lightest gray, since the desktop behind it is unknown.
+pub(crate) fn plate() -> Hsla {
+	gpui_kit::hsla(0.65, 0.12, 0.20, 1.)
 }
 
 /// What lies under the glass at its lightest, for the background being drawn.
@@ -112,7 +112,7 @@ impl Ground {
 			}
 			_ => None,
 		};
-		let in_part = if matches!(backdrop, Backdrop::SeeThrough) { plate_gray() } else { under };
+		let in_part = if matches!(backdrop, Backdrop::SeeThrough) { plate() } else { under };
 		Ground { under, in_part, darkness, wash, pictured: matches!(backdrop, Backdrop::Picture(_) | Backdrop::SeeThrough) }
 	}
 

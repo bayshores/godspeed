@@ -159,6 +159,7 @@ pub(crate) fn sidebar_lists(sidebar: &SidebarParts, window: &mut Window, cx: &mu
 			find_query: &model.find_query,
 			file_tools: &sidebar.file_tools,
 			scroll: &model.files_scroll,
+			over_page: sidebar.slide().covers_page(),
 			frame: &model.frame,
 			on_new_chat,
 			on_clear_find,

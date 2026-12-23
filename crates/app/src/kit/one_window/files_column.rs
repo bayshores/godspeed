@@ -22,7 +22,7 @@ use crate::kit::fold::chevron_degrees;
 use crate::kit::files_in::{DropSpec, OnPaths, drop_zone_fill};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::scroll_edges::under_panel_fades;
+use crate::kit::scroll_edges::{under_panel_fades, under_sheet_fades};
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::changing::{Named, changing, changing_box, newest, with_the_words};
@@ -71,6 +71,8 @@ pub(crate) struct SidebarListsSpec<'a> {
 	pub(crate) file_tools: &'a Entity<SpaceFileTools>,
 	/// What scrolls the lists; the files list draws only the rows in its sight.
 	pub(crate) scroll: &'a ScrollHandle,
+	/// Whether the sidebar is laid over the page (`Slide::covers_page`).
+	pub(crate) over_page: bool,
 	pub(crate) frame: &'a Entity<Frame>,
 	pub(crate) on_new_chat: OnPress,
 	pub(crate) on_clear_find: OnPress,
@@ -112,7 +114,8 @@ pub(crate) fn sidebar_lists(spec: SidebarListsSpec<'_>, window: &mut Window, cx:
 	);
 	let lists = v_flex().w_full().min_h_full().when(spec.down > px(0.), |lists| lists.min_h(spec.scroll.bounds().size.height + spec.down)).gap(px(LISTS_GAP)).pb(px(12.)).child(chats).child(files_drop);
 	let scroller = div().id(reg("scroll:sidebar")).flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(spec.scroll).child(lists).test_support();
-	let body = under_panel_fades(scroller, spec.scroll).flex_1().min_h_0();
+	let faded = if spec.over_page { under_panel_fades(scroller, spec.scroll) } else { under_sheet_fades(scroller, spec.scroll) };
+	let body = faded.flex_1().min_h_0();
 	v_flex().w_full().h_full().min_h_0().min_w_0().gap(px(8.)).child(find).child(body).into_any_element()
 }
 

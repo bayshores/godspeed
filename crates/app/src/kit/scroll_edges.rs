@@ -68,6 +68,13 @@ pub(crate) fn under_panel_fades(scrolling: impl IntoElement, handle: &ScrollHand
 	shown(scrolling, handle, FadeInto::Panel, EndRoom::default())
 }
 
+/// `under_panel_fades` for a region in a part that stands on the window's own background, as the
+/// sidebar does beside the page.
+#[track_caller]
+pub(crate) fn under_sheet_fades(scrolling: impl IntoElement, handle: &ScrollHandle) -> Div {
+	shown(scrolling, handle, FadeInto::Sheet, EndRoom::default())
+}
+
 /// What a region's clipped edges fade into.
 #[derive(Clone, Copy)]
 enum FadeInto {

@@ -49,12 +49,12 @@ pub(crate) fn sliding_pick_pressed(id: &str, list: Div, picked: Option<usize>, r
 	slide(id, list, picked, (mv, key), (move |at| div().w(at.size.width).h(at.size.height).child(crate::kit::glass::backdrop(glass)), press), window, cx)
 }
 
-/// A menu's highlight: a notched fill in `tone` behind the row under the pointer or the keys,
+/// A menu's highlight: a fill in `tone` behind the row under the pointer or the keys,
 /// gliding to the next one at hover speed and fading in and out at it as a key's hover does. The
 /// same rule for `list` as in `sliding`.
 pub(crate) fn sliding_hover(id: &str, list: Div, picked: Option<usize>, tone: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mv = cx.look().moves.hover.enter;
-	slide(id, list, picked, (mv, mv), (move |at| div().w(at.size.width).h(at.size.height).child(pixel::notched_backdrop(tone, None)), None), window, cx)
+	slide(id, list, picked, (mv, mv), (move |at| div().w(at.size.width).h(at.size.height).child(pixel::row_backdrop(tone)), None), window, cx)
 }
 
 /// A pop-up's list of `rows` with the menus' gliding highlight under the one the pointer is over,

@@ -81,6 +81,17 @@ pub(crate) struct Slide<'a> {
 }
 
 impl Slide<'_> {
+	/// How much of it lies over the page, from 0 to 1: how much further in it is than the room the
+	/// page gave it.
+	fn over_page(&self) -> f32 {
+		(self.shown - self.beside).max(0.)
+	}
+
+	/// Whether it is laid over the page's words this frame, on glass that covers them.
+	pub(crate) fn covers_page(&self) -> bool {
+		self.over_page() > 0.001
+	}
+
 	/// The room it takes from the page this frame.
 	pub(crate) fn takes(&self) -> f32 {
 		slot_width(self.width) * self.beside
@@ -96,8 +107,7 @@ pub(crate) fn spacer(slide: &Slide<'_>) -> Div {
 /// room the page gave it, it lies over the page, which recedes; `on_close` is called by a press
 /// outside it while it holds the focus.
 pub(crate) fn under_page(slide: &Slide<'_>, on_close: OnPress) -> AnyElement {
-	let over = (slide.shown - slide.beside).max(0.);
-	let outside = div().absolute().inset_0().children((over > 0.001).then(|| veil(RECEDE * over)));
+	let outside = div().absolute().inset_0().children(slide.covers_page().then(|| veil(RECEDE * slide.over_page())));
 	// Like a dialog's dimmed page, the layer a press outside lands on is no region of its own.
 	let outside = match slide.keys {
 		Some(_) => outside.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -113,7 +123,6 @@ pub(crate) fn under_page(slide: &Slide<'_>, on_close: OnPress) -> AnyElement {
 /// the top bar. `on_hover` hears the pointer come and go, which keeps a peek.
 pub(crate) fn panel(lists: AnyElement, slide: &Slide<'_>, on_hover: OnPeek, cx: &App) -> AnyElement {
 	let glass = cx.look().tokens.glass.panel;
-	let over = (slide.shown - slide.beside).max(0.);
 	let panel = v_flex()
 		.id(reg_fills(PAGE, "The sidebar is as tall as a chat's glass, however short its lists"))
 		.key_context(KEYS)
@@ -126,7 +135,7 @@ pub(crate) fn panel(lists: AnyElement, slide: &Slide<'_>, on_hover: OnPeek, cx: 
 		.p(px(PAD))
 		// Over the page the glass gets the window's own background under it, so the page's words
 		// do not show through.
-		.child(if over > 0.001 { glass::over_words(glass) } else { glass::backdrop(glass) })
+		.child(if slide.covers_page() { glass::over_words(glass) } else { glass::backdrop(glass) })
 		.child(lists)
 		// Typing in the panel does not count as the pointer leaving it.
 		.hover_listener_mode(HoverListenerMode::InputModalityIndependent)

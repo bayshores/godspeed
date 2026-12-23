@@ -150,11 +150,11 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 					ctrl.close(window, cx);
 					p.update(cx, |p, cx| p.pick_font(chosen.clone(), cx));
 				});
-			// The picked row keeps the lit row's tone, as in every menu.
+			// The picked row is the glass tile of every menu's.
 			div()
 				.relative()
 				.w_full()
-				.when(picked, |picked| picked.child(pixel::notched_backdrop(tokens.menu.row_hover.opacity(lit), None)))
+				.when(picked, |picked| picked.child(pixel::picked_row_backdrop(lit, cx)))
 				.child(row)
 				.into_any_element()
 		})

@@ -217,7 +217,7 @@ fn plan_approval(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &E
 	play_for(cx, window, QUIET);
 }
 
-fn model_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+pub(super) fn model_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	cx.update(|cx| {
 		let ask = frame.read(cx).ask_page().clone();
 		ask.update(cx, |page, cx| page.set_fixture(AskFixture { models: screens_ask::sample_models(), health: AgentHealthSummary::default() }, cx));

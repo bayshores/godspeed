@@ -1,9 +1,9 @@
 //! Menus: the app menu, `+` menu, each space's menu, the lesson's More and open-spaces choosers.
 //! Built on `popup`, whose glass draws the window's own background inside it. A row holds its
 //! words (12 pt sides, 40 pt tall), a space's color square before them where it names
-//! a space, and at most one thing after them. One notched highlight glides to the row under the
+//! a space, and at most one thing after them. One highlight glides to the row under the
 //! pointer or the arrow keys; none is lit when the menu opens, apart from
-//! the picked row, which keeps the lit tone and a check. A deeper list in the same box starts with
+//! the picked row, which is a lit glass tile with a check. A deeper list in the same box starts with
 //! the way back.
 
 use std::rc::Rc;
@@ -272,14 +272,14 @@ pub(crate) struct RowHost<'a> {
 /// A row at `index`; `back` draws it as the way back; `closes`: a press closes the menu first.
 fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (cursor, control, parent) = (host.cursor, host.control, host.parent);
-	let (word_color, muted, row_hover) = {
+	let (word_color, muted) = {
 		let tokens = &cx.look().tokens;
 		// Red words keep the panel's 4.5 at rest and on the lit row.
 		let ink = if item.danger { tokens.error_ink() } else { tokens.bar.ink };
-		(ink, tokens.text.two, tokens.menu.row_hover)
+		(ink, tokens.text.two)
 	};
 	let square = item.square.map(|color_index| square(color_index, cx));
-	// The picked row's check and lit tone fade in when the pick moves to it; the row that loses the pick
+	// The picked row's check and glass fade in when the pick moves to it; the row that loses the pick
 	// is plain at once, so a list never shows two picked rows.
 	let picked = marks::arrives(ElementId::Name(format!("menu-picked:{}:{}", parent.as_u64(), item.id).into()), matches!(item.end, Some(MenuEnd::Picked)), window, cx);
 	let check = (picked > 0.01).then(|| PixelIcon::new(PixelGlyph::Check).color(word_color.opacity(picked)).into_any_element());
@@ -302,13 +302,13 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 	let id = ctl("menu", &item.id);
 	let hold = Hold::new(&id, window, cx);
 	let held = hold.amount(window, cx);
-	let press_wash = (held > 0.).then(|| pixel::notched_backdrop(gpui_kit::white().opacity(press::white_over_hover(held, cx)), None));
+	let press_wash = (held > 0.).then(|| pixel::row_backdrop(gpui_kit::white().opacity(press::white_over_hover(held, cx))));
 	let row = row_frame(cx)
 		.id(id)
 		.role(A11yRole::MenuItem)
 		.aria_label(aria_label)
 		.cursor_pointer()
-		.when(picked > 0.01, |row| row.child(pixel::notched_backdrop(row_hover.opacity(picked), None)))
+		.when(picked > 0.01, |row| row.child(pixel::picked_row_backdrop(picked, cx)))
 		.children(press_wash)
 		.child(scaled(inner, press::scale(held, cx)))
 		.on_mouse_down(MouseButton::Left, {

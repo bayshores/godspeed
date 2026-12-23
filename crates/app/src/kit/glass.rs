@@ -277,6 +277,10 @@ pub(crate) fn over_words_at(glass: Glass, opacity: f32) -> AnyElement {
 			}
 			let drawn = crate::kit::backdrop::drawn(cx);
 			let glass = Glass { radius: corner_in(glass.radius, bounds.size.height), ..glass };
+			if drawn.is_plate() {
+				// The plate is even and dark, so a key on it needs no frost: it is kept as frosted.
+				UNDER.with_borrow_mut(|under| under.push((bounds.intersect(&window.content_mask().bounds), Glass { frost: Some(transparent_black()), ..glass })));
+			}
 			if opacity >= 1. {
 				if glass.shadow {
 					paint_shadow_outside(bounds, glass.radius, window);
