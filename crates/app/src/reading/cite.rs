@@ -13,6 +13,7 @@ use gs_core::messages::citations::{CiteMark, replace_cite_marks};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::band::{Bands, on_band};
+use super::spans::container_lead;
 use crate::kit::glass::{self, pushed, scaled};
 use crate::kit::press::{self, Hold};
 use crate::look::ActiveLook as _;
@@ -130,6 +131,14 @@ fn short_file_name(name: &str) -> String {
 	}
 }
 
+/// Whether `line`, the part of a line before a tag, holds words. The space after a list's, a
+/// heading's or a check box's mark is part of that mark.
+fn has_words(line: &str) -> bool {
+	let body = &line[container_lead(line).0..];
+	let body = ["[ ] ", "[x] ", "[X] "].iter().find_map(|mark| body.strip_prefix(mark)).unwrap_or(body);
+	!body.trim_start_matches('#').trim().is_empty()
+}
+
 fn is_trailing_cite_punct(ch: char) -> bool {
 	matches!(ch, '.' | ',' | ';' | ':' | '?' | '!')
 }
@@ -154,7 +163,9 @@ fn tighten_file_cite_punctuation(shown: &str, sources: &[Source]) -> String {
 		let followed_by_punct = rest_after_space.chars().next().is_some_and(is_trailing_cite_punct);
 		let before = &shown[cursor..start];
 		if is_file && followed_by_punct {
-			let trimmed_before = before.strip_suffix(' ').filter(|head| !head.is_empty() && !head.ends_with('\n')).unwrap_or(before);
+			let line = shown[..start].rfind('\n').map_or(0, |at| at + 1);
+			let after_words = has_words(&shown[line..start]);
+			let trimmed_before = before.strip_suffix(' ').filter(|head| !head.is_empty() && after_words).unwrap_or(before);
 			out.push_str(trimmed_before);
 			out.push_str(&shown[start..tag_end]);
 			cursor = if rest.starts_with(' ') { tag_end + 1 } else { tag_end };
@@ -408,6 +419,20 @@ mod tests {
 		let (shown, sources) = number_marks(text);
 		assert_eq!(shown, format!("One{TAG}1{TAG_END}. Two {TAG}2{TAG_END}. Again{TAG}1{TAG_END}. Raw ."));
 		assert_eq!(sources.iter().map(Source::label).collect::<Vec<_>>(), ["a.pdf, p. 2", "https://example.com/x"]);
+	}
+
+	/// The space that belongs to a list's, a heading's or a check box's mark stays, or the line is
+	/// no list any more. The space after words goes.
+	#[test]
+	fn a_line_that_opens_with_a_file_mark_keeps_its_list() {
+		let mark = "[[f_0123456789ab/p. 2/a.pdf]]";
+		let tag = format!("{TAG}1{TAG_END}");
+		for lead in ["- ", "1. ", "## ", "- [ ] ", "- [x] ", "> - ", "- One.\n- ", "1. Step\n\n   "] {
+			assert_eq!(number_marks(&format!("{lead}{mark}: the rule.")).0, format!("{lead}{tag}: the rule."), "{lead:?}");
+		}
+		for words in ["- One", "## Rule", "- [ ] Read", "C#"] {
+			assert_eq!(number_marks(&format!("{words} {mark}.")).0, format!("{words}{tag}."), "{words:?}");
+		}
 	}
 
 	#[test]

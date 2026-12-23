@@ -1023,10 +1023,15 @@ fn a_call_is_saved_with_the_arguments_its_tool_reads() {
 	assert_eq!(*started.lock(), expected);
 }
 
-/// What the views are shown of a message that streams as `deltas`, one text per update, and the
-/// texts checked as finished. `whole`: the message comes whole at its end; else the turn is
-/// stopped in it. The check here writes the mark `[[a]]` as "(A)" and takes `[[b]]` out.
-fn checked_as_it_comes(deltas: &[&str], whole: bool) -> (Vec<String>, Vec<String>) {
+/// A message's words as they stream.
+fn deltas(pieces: &[&str]) -> Vec<SessionEvent> {
+	pieces.iter().map(|piece| SessionEvent::TextDelta((*piece).to_owned())).collect()
+}
+
+/// What the views are shown of a turn that takes `events` and then ends as `end`, one text per
+/// update, and the texts checked as finished. The check here writes the mark `[[a]]` as "(A)" and
+/// takes `[[b]]` out.
+fn checked_as_it_comes(events: Vec<SessionEvent>, end: &End) -> (Vec<String>, Vec<String>) {
 	let finished = Arc::new(Mutex::new(Vec::new()));
 	let told = finished.clone();
 	let turn = SessionTurn::new(SessionTurnSpec {
@@ -1048,27 +1053,25 @@ fn checked_as_it_comes(deltas: &[&str], whole: bool) -> (Vec<String>, Vec<String
 	let seen = shown.clone();
 	turn.subscribe(Arc::new(move |event: &AgentEvent| {
 		if let AgentEvent::MessageStart(message) | AgentEvent::MessageUpdate(message) | AgentEvent::MessageEnd(message) = event {
-			seen.lock().push(message["content"][0]["text"].str_or_empty().to_owned());
+			seen.lock().push(message["content"].items().iter().map(|block| block["text"].str_or_empty()).collect::<String>());
 		}
 	}));
 	let mut calls = CallQueue::new();
-	for delta in deltas {
-		turn.take(SessionEvent::TextDelta((*delta).to_owned()), &mut calls);
+	for event in events {
+		turn.take(event, &mut calls);
 	}
-	if whole {
-		turn.take(SessionEvent::TextDone(deltas.concat()), &mut calls);
-	}
-	turn.finish(if whole { &End::Completed } else { &End::Interrupted });
+	turn.finish(end);
 	let (shown, finished) = (shown.lock().clone(), finished.lock().clone());
 	(shown, finished)
 }
 
 #[test]
 fn a_mark_is_checked_as_it_closes_so_the_words_shown_only_grow() {
-	let deltas = ["Sets [[", "a]", "] hold", " [[b]", "]no order", ", `if [[ -f x`."];
 	let raw = "Sets [[a]] hold [[b]]no order, `if [[ -f x`.";
+	let mut events = deltas(&["Sets [[", "a]", "] hold", " [[b]", "]no order", ", `if [[ -f x`."]);
+	events.push(SessionEvent::TextDone(raw.to_owned()));
 	let whole = "Sets (A) hold no order, `if [[ -f x`.";
-	let (shown, finished) = checked_as_it_comes(&deltas, true);
+	let (shown, finished) = checked_as_it_comes(events, &End::Completed);
 	assert_eq!(finished, [raw], "the finished text is checked once, as the agent wrote it");
 	assert_eq!(shown.last().map(String::as_str), Some(whole));
 	for text in &shown {
@@ -1080,7 +1083,46 @@ fn a_mark_is_checked_as_it_closes_so_the_words_shown_only_grow() {
 
 #[test]
 fn a_message_the_turn_was_stopped_in_has_its_words_checked_as_finished_once() {
-	let (shown, finished) = checked_as_it_comes(&["Sets [[b]]", "hold"], false);
+	let (shown, finished) = checked_as_it_comes(deltas(&["Sets [[b]]", "hold"]), &End::Interrupted);
 	assert_eq!(finished, ["Sets [[b]]hold"]);
 	assert_eq!(shown.last().map(String::as_str), Some("Sets hold"));
+}
+
+/// The events of a message cut off after `cut` and written again as `again`.
+fn restarted(cut: &str, again: &[&str]) -> Vec<SessionEvent> {
+	let mut events = deltas(&[cut]);
+	events.push(SessionEvent::TextRestart);
+	events.extend(deltas(again));
+	events
+}
+
+#[test]
+fn a_message_written_again_after_a_cut_replaces_its_cut_half() {
+	let (shown, finished) = checked_as_it_comes(restarted("See [[a]] th", &["S", "ee [[a", "]] now"]), &End::Interrupted);
+	assert_eq!(shown, ["See (A) th", "S", "See [[a", "See (A) now", "See (A) now", "See (A) now"], "the cut half stays until the new words come, and none of it after");
+	assert_eq!(finished, ["See [[a]] now"], "a stopped turn keeps the new words alone");
+
+	let (shown, _) = checked_as_it_comes(restarted("The answer is th", &["T"]), &End::Failed("the connection was lost".to_owned()));
+	assert_eq!(shown.last().map(String::as_str), Some("T"));
+
+	let mut whole = restarted("The answer is th", &["The answer"]);
+	whole.push(SessionEvent::TextDone("The answer is three.".to_owned()));
+	let (shown, _) = checked_as_it_comes(whole, &End::Completed);
+	assert_eq!(shown.last().map(String::as_str), Some("The answer is three."));
+}
+
+#[test]
+fn a_message_written_again_leaves_what_came_before_it_as_it_is() {
+	let mut second = vec![SessionEvent::TextDone("One.".to_owned())];
+	second.extend(restarted("Tw", &["Two"]));
+	let (shown, _) = checked_as_it_comes(second, &End::Interrupted);
+	assert_eq!(shown.last().map(String::as_str), Some("One.Two"), "the whole message before it stays");
+
+	// A command settled the cut words as a message of their own, so there are none to void.
+	let mut after_command = deltas(&["Let me lo"]);
+	after_command.push(SessionEvent::OwnTool { id: "r1".to_owned(), name: "commandExecution".to_owned(), input: json!({}), done: false, output: None, is_error: false });
+	after_command.push(SessionEvent::TextRestart);
+	after_command.extend(deltas(&["Now"]));
+	let (shown, _) = checked_as_it_comes(after_command, &End::Interrupted);
+	assert_eq!(shown, ["Let me lo", "Let me lo", "Now", "Now", "Now"]);
 }

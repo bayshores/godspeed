@@ -325,7 +325,8 @@ pub(crate) enum TurnStatus {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Note {
 	TurnStarted { thread: String, turn: String },
-	TextDelta { thread: String, text: String },
+	/// `item`: the id of the message the words belong to.
+	TextDelta { thread: String, item: String, text: String },
 	Item { thread: String, turn: String, item: Item, done: bool },
 	Usage { thread: String, usage: Usage },
 	Compacted { thread: String },
@@ -346,7 +347,7 @@ pub(crate) fn note(method: &str, params: &Json) -> Note {
 	let thread = text(&params["threadId"]);
 	match method {
 		"turn/started" => Note::TurnStarted { thread, turn: text(&params["turn"]["id"]) },
-		"item/agentMessage/delta" => Note::TextDelta { thread, text: text(&params["delta"]) },
+		"item/agentMessage/delta" => Note::TextDelta { thread, item: text(&params["itemId"]), text: text(&params["delta"]) },
 		"item/started" | "item/completed" => Note::Item { thread, turn: text(&params["turnId"]), item: item(&params["item"]), done: method == "item/completed" },
 		"thread/tokenUsage/updated" => {
 			let last = &params["tokenUsage"]["last"];

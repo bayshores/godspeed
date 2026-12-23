@@ -4026,7 +4026,17 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             state.last_layout = Some(last_layout.clone());
             state.last_bounds = Some(bounds);
             state.last_cursor = Some(state.cursor());
+            // Modified for godspeed: a new font wraps the text anew at the same width.
+            // The box takes its new rows in the next frame, and a notify while
+            // drawing asks for none.
+            let rows = state.mode.rows();
             state.set_input_bounds(input_bounds, cx);
+            if state.is_multi_line() {
+                state.mode.update_auto_grow(&state.display_map);
+            }
+            if state.mode.rows() != rows {
+                window.request_animation_frame();
+            }
             state.last_selected_range = Some(selected_range);
             state.scroll_size = scroll_size;
             state.scroll_height_f64 = scroll_height_f64;

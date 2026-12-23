@@ -46,6 +46,9 @@ const PARTLY_REAL = ["Log", "Ln", "Arcsin", "Arccos", "Arcsec", "Arccsc", "Arcos
 /** The most products a power of a sum is multiplied out into. More would take longer than a sum may. */
 const MAX_PRODUCTS = 128;
 
+/** Where the answer of an integral is compared with what was integrated. Nobody types these numbers, so none is a zero of a typed sum. */
+const CHECK_POINTS = [0.3719, 1.3171, 2.2393, -0.6173, -1.7291];
+
 /** Letters the engine takes for its own constants, each with a symbol for one the learner gave a value. No sum it gets holds these symbols. */
 const OWN_SYMBOLS: Record<string, string> = { e: "epsilon", i: "iota" };
 
@@ -58,7 +61,7 @@ function calculate(ce: ComputeEngine, calc: Calculation): CalcAnswer | null {
 		const { latex } = def;
 		const value = latex === null ? null : inOwnScope(ce, () => {
 			const input = read(ce, latex, values, given);
-			return input && substitute(input, values).evaluate();
+			return input && workedOut(ce, substitute(input, values));
 		});
 		if (value?.isValid && value.unknowns.length === 0) values[symbolOf(def.name)] = value;
 		// The older value no longer holds, and no answer is better than a wrong one.
@@ -70,7 +73,7 @@ function calculate(ce: ComputeEngine, calc: Calculation): CalcAnswer | null {
 	for (const name of ownLetters(input, calc)) delete values[name];
 	const expr = substitute(input, values);
 	if (expr.unknowns.some((letter) => Object.values(OWN_SYMBOLS).includes(letter))) return null;
-	return calc.kind === "solve" ? solve(expr, calc.variable) : value(ce, expr, calc.latex);
+	return calc.kind === "solve" ? solve(ce, expr, calc.variable) : value(ce, expr, calc.latex);
 }
 
 /** Does `work` in a scope of its own, since the engine keeps what it takes a letter for, such as a function's name, until its scope ends. */
@@ -141,11 +144,80 @@ function multipliedOut(ce: ComputeEngine, expr: Expr): Expr | null {
 
 const isFinished = (result: Expr): boolean => result.isValid && !UNFINISHED.test(JSON.stringify(result.json));
 
+/** `part` with its equal factors as one power, when it is a product: x^2*x as x^3. */
+function asPowers(ce: ComputeEngine, part: Expr): Expr {
+	if (!isFunction(part) || part.operator !== "Multiply") return part;
+	const factors: { base: Expr; power: number }[] = [];
+	for (const factor of part.ops) {
+		const [under, exponent] = isFunction(factor) && factor.operator === "Power" ? factor.ops : [];
+		const isWhole = under !== undefined && exponent?.isInteger === true;
+		const [base, power] = isWhole ? [under, exponent.re] : [factor, 1];
+		const same = base.unknowns.length > 0 ? factors.find((other) => other.base.isSame(base)) : undefined;
+		if (same) same.power += power;
+		else factors.push({ base, power });
+	}
+	if (factors.length === part.ops.length) return part;
+	return ce.box(["Multiply", ...factors.map(({ base, power }) => ce.box(["Power", base, power]))]);
+}
+
+/** `expr` with x*x under a slash as x^2, since the engine integrates 1/(x*x) as if x*x were a multiple of x. */
+function withPowersBelow(ce: ComputeEngine, expr: Expr): Expr {
+	return expr.map((part) => {
+		const [top, bottom] = isFunction(part) && part.operator === "Divide" ? part.ops : [];
+		return top && bottom ? ce.box(["Divide", top, bottom.map((below) => asPowers(ce, below))]) : part;
+	});
+}
+
+/** Whether the engine's answer of `integral` without its limits has another derivative than what was integrated, as the one it gives for cos(3x^2+2x). `integral` stands in `sum`, which came to `result`. */
+function isMisworked(ce: ComputeEngine, integral: Expr, sum: Expr, result: Expr): boolean {
+	const [integrand, limits] = isFunction(integral) ? integral.ops : [];
+	const [block, variable] = isFunction(integrand) ? integrand.ops : [];
+	const letter = sym(variable);
+	if (integrand === undefined || letter === undefined || !isFunction(block)) return false;
+	const [named, ...bounds] = isFunction(limits) ? limits.ops : [];
+	// Behind a sum over n the engine takes the dx for d times x, and integrates over d.
+	if (letter === "d" && sym(named) !== "d") return true;
+	const withoutLimits = ce.box(["Integrate", integrand, letter]);
+	// Working it out a second time could take longer than a sum may.
+	const answer = withoutLimits.isSame(sum) ? result : withoutLimits.evaluate();
+	if (!isFinished(answer)) return false;
+	// An integral inside this one is worked out once, not at every point.
+	const sides = [block.ops[0]!.evaluate(), ce.box(["D", answer, letter]).evaluate()];
+	const others = Object.fromEntries(sides.flatMap((side) => side.unknowns).map((other, i) => [other, ce.number(1.4142 + 0.3183 * i)]));
+	// The engine's arcosh of a number below 0 has the wrong sign, which its derivative doesn't show.
+	const isArcoshBelowZero = (part: Expr) => isFunction(part) && bounds.some((limit) => part.ops[0]!.subs({ [letter]: limit }).N().re < 0);
+	if (answer.getSubexpressions("Arcosh").some(isArcoshBelowZero)) return true;
+	const goesBelowZero = bounds.some((limit) => limit.N().re < 0);
+	// Below 0 the usual answer of a root may have the other sign, as arcsec(x) has.
+	const pairs = CHECK_POINTS.filter((point) => point > 0 || goesBelowZero)
+		.map((point) => sides.map((side) => side.subs({ ...others, [letter]: ce.number(point) }).N()))
+		.filter((pair) => pair.every((side) => side.im === 0 && Number.isFinite(side.re)))
+		.map((pair) => pair.map((side) => side.re));
+	const largest = Math.max(0, ...pairs.flat().map(Math.abs));
+	// Close to a zero of what was integrated, rounding alone is a large part of the number.
+	return pairs.some(([typed, found]) => Math.abs(typed! - found!) > 1e-6 * Math.max(Math.abs(typed!), Math.abs(found!)) + 1e-12 * largest);
+}
+
+/** What `expr` comes to. Null when the engine leaves a part of it unfinished, or gets an integral in it wrong. */
+function workedOut(ce: ComputeEngine, expr: Expr): Expr | null {
+	if (!expr.has("Integrate")) {
+		const result = expr.evaluate();
+		return isFinished(result) ? result : null;
+	}
+	const powers = withPowersBelow(ce, expr);
+	// The engine finds no integral of 1/cos(x)^2, but one of 1/(cos(x)*cos(x)).
+	for (const sum of powers.isSame(expr) ? [expr] : [powers, expr]) {
+		let result = sum.evaluate();
+		// It leaves the integral of (x^2+1)^2 unfinished, and works it out once multiplied out.
+		if (!isFinished(result)) result = multipliedOut(ce, sum)?.evaluate() ?? result;
+		if (isFinished(result) && !sum.getSubexpressions("Integrate").some((integral) => isMisworked(ce, integral, sum, result))) return result;
+	}
+	return null;
+}
+
 function value(ce: ComputeEngine, expr: Expr, typed: string): CalcAnswer | null {
-	let result = expr.evaluate();
-	// The engine leaves the integral of (x^2+1)^2 unfinished, and works it out once multiplied out.
-	if (!isFinished(result) && expr.has("Integrate")) result = multipliedOut(ce, expr)?.evaluate() ?? result;
-	if (!isFinished(result)) return null;
+	const result = workedOut(ce, expr);
+	if (result === null) return null;
 	if (result.unknowns.length === 0) {
 		const answer = numberAnswer(result);
 		// "12 =": nothing to work out.
@@ -246,8 +318,18 @@ function solutionLatex(solution: Expr): string {
 	return isRealDecimal ? decimal(solution.re).latex : roundedLatex(solution);
 }
 
-function solve(equation: Expr, variable: string | null): CalcAnswer | null {
-	if (equation.operator !== "Equal") return null;
+/** Whether `solution` for `letter` leaves a logarithm of `equation` with nothing or less to take, where it has no value. */
+function breaksALogarithm(equation: Expr, letter: string, solution: Expr): boolean {
+	// With a letter as the base, the engine gives "-1 if 0 < a and a ≠ 1".
+	const found = isFunction(solution) && solution.operator === "If" ? solution.ops[1]! : solution;
+	return ["Ln", "Log"].flatMap((name) => equation.getSubexpressions(name)).some((logarithm) => {
+		const inside = isFunction(logarithm) ? logarithm.ops[0]!.subs({ [letter]: found }).N() : undefined;
+		return inside?.im === 0 && inside.re <= 0;
+	});
+}
+
+function solve(ce: ComputeEngine, equation: Expr, variable: string | null): CalcAnswer | null {
+	if (equation.operator !== "Equal" || equation.getSubexpressions("Integrate").some((integral) => isMisworked(ce, integral, equation, equation))) return null;
 	const unknowns = equation.unknowns;
 	const v = variable ?? (unknowns.length === 1 ? unknowns[0]! : null);
 	if (v === null || !unknowns.includes(v)) return null;
@@ -258,7 +340,10 @@ function solve(equation: Expr, variable: string | null): CalcAnswer | null {
 	if (values.length === 0 || values.length !== list.length) return null;
 	// For an equation that always holds, the engine gives a new letter as its solution.
 	if (values.some((s) => s.unknowns.some((letter) => !unknowns.includes(letter)))) return null;
-	const parts = values.map((s) => `${v}=${solutionLatex(s.evaluate())}`);
+	// The engine sets the insides of ln(3x-2) = ln(2x-3) equal, whatever they come to.
+	const kept = values.filter((s) => !breaksALogarithm(equation, v, s)).map((s) => s.evaluate());
+	if (kept.length === 0 || !kept.every(isFinished)) return null;
+	const parts = kept.map((s) => `${v}=${solutionLatex(s)}`);
 	return { latex: parts.join("\\text{ or }"), plain: null };
 }
 

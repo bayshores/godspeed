@@ -58,6 +58,8 @@ struct Thread {
 #[derive(Default)]
 struct Turn {
 	id: Option<String>,
+	/// The message whose words are coming, by item id, until Codex says it is whole.
+	writing: Option<String>,
 	/// Calls whose reply ends the turn, by call id and tool: the turn is interrupted once Codex
 	/// has recorded the call as completed, since an earlier interrupt cancels it.
 	ending: Vec<(String, String)>,
@@ -326,8 +328,19 @@ impl State {
 				*thread.turn.lock() = Turn { id: Some(turn), ..Turn::default() };
 				emit(SessionEvent::TurnStarted);
 			}
-			Note::TextDelta { text, .. } if !quiet => emit(SessionEvent::TextDelta(text)),
-			Note::Item { item: Item::Message { text }, done: true, .. } if !quiet => emit(SessionEvent::TextDone(text)),
+			Note::TextDelta { item, text, .. } if !quiet => {
+				// Codex never ends a message its connection was lost in: it writes it again as a new
+				// one. Only that one's first words void the old ones, since none may come.
+				let restarts = !text.is_empty() && thread.turn.lock().writing.replace(item.clone()).is_some_and(|cut| cut != item);
+				if restarts {
+					emit(SessionEvent::TextRestart);
+				}
+				emit(SessionEvent::TextDelta(text));
+			}
+			Note::Item { item: Item::Message { text }, done: true, .. } if !quiet => {
+				thread.turn.lock().writing = None;
+				emit(SessionEvent::TextDone(text));
+			}
 			Note::Item { item: Item::Own { id, kind, item }, done, .. } if !quiet => {
 				let (output, is_error) = if done { wire::own_tool_result(&kind, &item) } else { (None, false) };
 				emit(SessionEvent::OwnTool { id, name: kind, input: item, done, output, is_error });

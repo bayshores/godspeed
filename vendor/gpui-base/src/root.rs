@@ -1,3 +1,4 @@
+// Modified for godspeed: Copy keeps the first line's indent (NOTICE-MODIFICATIONS.md).
 //! Window roots and presentation-layer plugins.
 use crate::input::Copy;
 use crate::{StyledExt, TextSelectionLayer};
@@ -258,9 +259,7 @@ impl Root {
     }
 
     fn on_action_copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
-        let text = crate::TextSelection::selected_text(window, cx)
-            .trim()
-            .to_string();
+        let text = crate::TextSelection::text_to_copy(window, cx);
         if text.is_empty() {
             cx.propagate();
             return;

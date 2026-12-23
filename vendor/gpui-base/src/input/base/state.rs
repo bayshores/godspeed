@@ -13673,6 +13673,38 @@ mod tests {
             assert_eq!(as_one_line("광합성\n작용"), "광합성 작용");
         }
 
+        /// A box that grows with its words takes the rows of a new text size though its width
+        /// stays, and asks for the frame that shows them.
+        #[gpui::test]
+        fn a_new_text_size_gives_a_growing_box_its_rows(cx: &mut TestAppContext) {
+            let view = InputView::build_textarea(cx, |state| state.auto_grow(1, 6));
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            cx.simulate_resize(size(px(400.), px(600.)));
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| state.set_value("word ".repeat(30), window, cx))
+            });
+            cx.run_until_parked();
+            let mut at = |text: f32| {
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                    window.set_rem_size(px(text));
+                    window.refresh();
+                });
+                let frames = cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.run_until_parked();
+                view.input.read_with(&cx, |state, _| {
+                    let wrapped = state.display_map.wrap_row_count();
+                    assert_eq!(state.mode.rows(), wrapped.min(6), "at {text}");
+                    (wrapped, frames > 0)
+                })
+            };
+            let (small, _) = at(10.);
+            let (large, asked) = at(18.);
+            assert!(large > small && asked, "{small} rows, then {large}, a frame asked for: {asked}");
+            assert_eq!(at(10.), (small, true));
+            assert_eq!(at(10.), (small, false), "nothing changed");
+        }
+
         /// A paste goes in as one line at the caret.
         #[gpui::test]
         fn a_one_line_field_joins_pasted_lines_with_a_space(cx: &mut TestAppContext) {

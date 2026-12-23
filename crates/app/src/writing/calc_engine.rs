@@ -449,6 +449,103 @@ mod tests {
 	}
 
 	#[test]
+	fn an_integral_over_equal_factors_is_of_their_power() {
+		for (typed, expected) in [
+			("int 1/(x*x) dx =", "\\frac{-1}{x}+C"),
+			("int 1/x/x dx =", "\\frac{-1}{x}+C"),
+			("int (x*x)^-1 dx =", "\\frac{-1}{x}+C"),
+			("$\\int \\frac{1}{x \\cdot x}\\,dx=$", "\\frac{-1}{x}+C"),
+			("int_1^2 1/(r*r) dr =", "\\frac{1}{2}\\approx 0.5"),
+			("int 1/(x*x*x) dx =", "\\frac{-1}{2x^2}+C"),
+			("int 1/(x^2*x) dx =", "\\frac{-1}{2x^2}+C"),
+			("int 1/(x*x^2) dx =", "\\frac{-1}{2x^2}+C"),
+			("int 1/((2x+1)(2x+1)) dx =", "\\frac{-1}{2(2x+1)}+C"),
+			("int 1/(x*x + 1) dx =", "\\arctan(x)+C"),
+			("int 1/(a*a*x) dx =", "\\frac{\\ln(\\vert x\\vert)}{a^2}+C"),
+			("A = int_1^2 1/(x*x) dx\nA*4 =", "2"),
+			// The engine works this one out only as it was typed.
+			("int_0^1 1/(cos(x)*cos(x)) dx =", "\\tan(1)\\approx 1.557407725"),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), Some(expected), "{typed}");
+		}
+	}
+
+	#[test]
+	fn an_integral_whose_derivative_is_not_what_was_typed_is_no_answer() {
+		for wrong in [
+			"int cos(3x^2 + 2x) dx =",
+			"int sin(2t^2 + 3t) dt =",
+			"int_0^1 cos(2x^2 + 3x) dx =",
+			"int cos(a*x^2 + b*x) dx =",
+			"int sin(2x^3 + x) dx =",
+			"int cos(3x^2 + 2x) + x dx =",
+			"A = int_0^1 cos(2x^2 + 3x) dx\nA*2 =",
+			"solve k = int_0^1 cos(2x^2 + 3x) dx for k",
+			"int_-3^-2 1/sqrt(x^2 - 1) dx =",
+			"int_-3^-2 sqrt(x^2 - 1) dx =",
+			"int_0^0.5 1/sqrt(x^2 - 6x + 5) dx =",
+			"solve k = int_0^1 e^(x^3) dx for k",
+			"$\\int_0^1 \\sum_{n=1}^{3} x^n\\,dx=$",
+		] {
+			assert_eq!(answer_latex(wrong), None, "{wrong}");
+		}
+		for (right, expected) in [
+			("int cos(3x + 2) dx =", "\\frac{1}{3}\\sin(3x+2)+C"),
+			("int cos(a*x + b) dx =", "\\frac{1}{a}\\sin(ax+b)+C"),
+			("int x*sin(x^2) dx =", "-\\frac{1}{2}\\cos(x^2)+C"),
+			("int 1/x^2 dx =", "\\frac{-1}{x}+C"),
+			("int 1/(x^2 + x) dx =", "\\ln(\\frac{\\vert x\\vert}{\\vert x+1\\vert})+C"),
+			// Its derivative has the other sign below 0.
+			("int 1/(x*sqrt(x^2 - 1)) dx =", "\\mathrm{arcsec}(x)+C"),
+			("int_-2^2 sqrt(4 - x^2) dx =", "2\\pi\\approx 6.283185307"),
+		] {
+			assert_eq!(answer_latex(right).as_deref(), Some(expected), "{right}");
+		}
+		assert_eq!(answer_latex("solve k*int_0^1 x^2 dx = 1 for k").as_deref(), Some("k=3"));
+		// What is integrated almost vanishes at one of the points.
+		assert!(answer_latex("int (x^2 - 5)^6 dx =").is_some());
+		// No point it is compared at has a real value.
+		assert!(answer_latex("int sqrt(x - 5) dx =").is_some());
+	}
+
+	#[test]
+	fn a_solution_no_logarithm_can_take_is_left_out() {
+		for (typed, expected) in [
+			("solve log(x^2 - 6) = log(x)", Some("x=3")),
+			("solve log2(x^2 - 6) = log2(x)", Some("x=3")),
+			("solve ln(x^2 - 3) = ln(2x)", Some("x=3")),
+			("solve ln(3x - 2) = ln(2x - 3)", None),
+			("solve ln(x^2 - 1) = ln(x - 1)", None),
+			("solve log(x) + log(x - 3) = 1", Some("x=5")),
+			("solve ln(x + 6) = ln(x^2)", Some("x=-2\\text{ or }x=3")),
+			("solve ln(x^2) = ln(9)", Some("x=3\\text{ or }x=-3")),
+			("solve ln(-x) = 1", Some("x=-e")),
+			("solve ln(x) = -40", Some("x=e^{-40}")),
+			("solve ln(x) = a for x", Some("x=e^{a}")),
+			("solve $\\log_a(3x-2) = \\log_a(2x-3)$ for x", None),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
+	fn a_unit_after_a_number_does_not_take_the_value_of_a_letter() {
+		for (typed, expected) in [
+			("s = 100\nt = 9.8 s\ns/t =", "\\frac{100}{t}"),
+			("m = 2\nh = 10 m\nm*9.8*h =", "19.6h"),
+			("m = 70\nh = 1.8 m\nm/h^2 =", "\\frac{70}{h^2}"),
+			("x = 3\ny = 2 x\ny + 1 =", "7"),
+			("m = 3\ny = 2*m\ny + 1 =", "7"),
+			("m = 3\ny = 2m\ny + 1 =", "7"),
+			("s = 4\nA = 6 s^2\nA*2 =", "192"),
+			("g = 10\n$h = \\frac{100}{2 g}$\nh*2 =", "10"),
+			("m = 1000\nr = 6.4*10^6 m\nm/r =", "\\frac{1000}{r}"),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), Some(expected), "{typed}");
+		}
+	}
+
+	#[test]
 	fn a_number_in_e_notation_keeps_its_power_before_a_letter() {
 		for (typed, expected) in [("t = 500\n3e8t =", "150000000000"), ("E = 8\nx = 1\n2E+3x =", "19"), ("x = 2\n1.6e-19x =", "3.2\\times10^{-19}"), ("x = 3\n2e3x =", "6000"), ("2e3cos(0) =", "2000"), ("5e - 2 =", "11.59140914")] {
 			let answer = answer_latex(typed).unwrap_or_default();

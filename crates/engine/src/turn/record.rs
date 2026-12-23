@@ -237,6 +237,16 @@ impl TranscriptBuilder {
 		self.show(emit);
 	}
 
+	/// The message being written comes again from its start: its words so far are void. Nothing is
+	/// shown until the new words come, so a view goes from the old ones straight to them.
+	pub fn restart_text(&mut self) {
+		let Some(step) = self.step.as_mut().filter(|step| step.open_text.is_some()) else { return };
+		step.open_text = Some(String::new());
+		if let Some(Json::Str(words)) = Self::blocks(step).last_mut().and_then(|block| block.get_mut("text")) {
+			words.clear();
+		}
+	}
+
 	/// One message's whole words, checked: they replace what streamed.
 	pub fn text_done(&mut self, text: String, emit: &mut dyn FnMut(AgentEvent)) {
 		if self.opens_nothing(&text) {

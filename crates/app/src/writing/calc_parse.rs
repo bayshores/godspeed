@@ -7,7 +7,7 @@ use gs_json::{Json, json};
 
 use super::calc_joins::{after_list_mark, closes_an_unopened_bracket, cut_from_a_longer_sum, ends_open, goes_on_in_a_piece, is_joining, is_word_like_dx, may_go_on_above, starts_a_statement};
 use super::calc_latex::{convert, is_of_angles_in_degrees, typed_latex};
-use super::calc_tokens::{Token, constant_latex, function_latex, is_calc_token, is_special, is_times, line_tokens, math_spans};
+use super::calc_tokens::{Token, constant_latex, function_latex, is_calc_token, is_minus, is_special, is_times, line_tokens, math_spans};
 
 /// A letter given a value on a line above (`x = 3`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,6 +150,71 @@ fn is_one_latex_value(tokens: &[Token]) -> bool {
 	})
 }
 
+/// What LaTeX and raised digits are written as in a plain line, in the order they are replaced.
+const AS_TYPED_PLAINLY: [(&str, &str); 21] = [
+	("$", ""),
+	("}{", ")/("),
+	("{", "("),
+	("}", ")"),
+	("\\frac", ""),
+	("\\dfrac", ""),
+	("\\tfrac", ""),
+	("\\left", ""),
+	("\\right", ""),
+	("\\,", " "),
+	("\\;", " "),
+	("\\:", " "),
+	("\\ ", " "),
+	("~", " "),
+	("\\cdot", "*"),
+	("\\times", "*"),
+	("\\circ", "°"),
+	("^(°)", "°"),
+	("^°", "°"),
+	("²", "^2"),
+	("³", "^3"),
+];
+
+fn is_unit(name: &str) -> bool {
+	matches!(name, "m" | "s" | "g" | "h" | "l" | "L" | "N" | "J" | "W" | "V" | "A" | "C" | "K" | "T" | "F" | "M")
+}
+
+/// Whether a value is a number, a space or degree sign, and letters that also stand for units (`9.8 s`,
+/// `9.8 m/s^2`, `20°C`), which may not be the letters of those names. `9.8s` and `9.8*s` multiply.
+fn may_end_in_a_unit(value: &str) -> bool {
+	let plain = AS_TYPED_PLAINLY.iter().fold(value.to_owned(), |text, (latex, typed)| text.replace(latex, typed));
+	let tokens = line_tokens(plain.trim());
+	let Some(at) = tokens.iter().position(|tok| matches!(tok, Token::Word(_))) else { return false };
+	let (mut number, units) = tokens.split_at(at);
+	// The brackets of `9.8 (m/s)` are the units' own.
+	while let [rest @ .., Token::Op('(')] = number {
+		number = rest;
+	}
+	let count = |bracket: char| number.iter().filter(|tok| **tok == Token::Op(bracket)).count();
+	// The letter of `100/(2 g)` belongs to the number.
+	let is_whole = count('(') == count(')');
+	let units: Vec<&Token> = units.iter().filter(|tok| !matches!(tok, Token::Op('(' | ')'))).collect();
+	let is_number = number.iter().enumerate().all(|(i, tok)| match tok {
+		Token::Num(_) | Token::Space => true,
+		Token::Op(sign) if is_minus(*sign) => i == 0 || matches!(number[i - 1], Token::Op('^' | '(')),
+		Token::Op(op) => is_times(*op) || "^/()°".contains(*op),
+		_ => false,
+	});
+	let stands_apart = matches!(number, [.., Token::Op('°')] | [.., Token::Num(_) | Token::Op(')' | '°'), Token::Space]);
+	let is_below = |part: &[&Token]| matches!(part, [Token::Word(name), Token::Op('^'), Token::Op(sign), Token::Num(_)] if is_unit(name) && is_minus(*sign));
+	// `2 m g` multiplies, while the power in `9.8 m s^-2` tells a unit. Nothing is measured in s^2 or A^3 alone.
+	let are_units = units.split(|tok| **tok == Token::Op('/')).enumerate().all(|(i, product)| {
+		let mut parts = product.split(|tok| **tok == Token::Space).filter(|part| !part.is_empty());
+		let is_first = parts.next().is_some_and(|part| match part {
+			[Token::Word(name)] => is_unit(name),
+			[Token::Word(name), Token::Op('^'), Token::Num(_)] => name == "m" || i > 0 && is_unit(name),
+			_ => is_below(part),
+		});
+		is_first && parts.all(is_below)
+	});
+	is_number && is_whole && stands_apart && are_units
+}
+
 /// The value a line gives its letter, as LaTeX. A kept answer stands after a second `=`
 /// (`x = 3 + 4 = 7`), so the last value counts. None when a part cannot be read, or the line can be
 /// read in two ways.
@@ -165,8 +230,8 @@ fn assigned_value(rhs: &str, is_latex: bool) -> Option<String> {
 	let is_chain = parts.len() > 1;
 	let mut value = None;
 	for part in parts {
-		let tokens = line_tokens(part);
-		if is_chain && (may_name_another_letter(&tokens) || is_latex && !is_one_latex_value(&tokens)) {
+		let tokens = line_tokens(part.trim());
+		if may_end_in_a_unit(part) || is_chain && (may_name_another_letter(&tokens) || is_latex && !is_one_latex_value(&tokens)) {
 			return None;
 		}
 		// An exact answer is kept beside its decimal, and the sum before it has the same value.
@@ -725,6 +790,19 @@ mod tests {
 			"$x = 3 \\ne 4 = 4$",
 		] {
 			assert_eq!(x_after(&format!("x = 2\n{line}")), None, "{line}");
+		}
+	}
+
+	#[test]
+	fn a_number_with_a_unit_after_it_is_no_clear_value() {
+		for unit in ["9.8 s", "-3 m", "- 3 m", "1 000 m", "6.02e23 g", "20 C", "9.8 s =", "6.4*10^6 m", "2.5·10^-3 m", "$9.8 s$", "0.1 M", "2 l", "4 m^2", "4 m²", "20°C", "20 °C", "9.8 m/s", "9.8 m / s^2", "9.8 m s^-2", "9.8 m s^(-2)", "9.8 (m/s)", "(1/2) m"] {
+			assert_eq!(x_after(&format!("x = 2\nx = {unit}")), None, "{unit}");
+		}
+		for unit in ["9.8 s", "9.8\\,s", "9.8\\ s", "9.8\\;s", "6.4\\times10^{6}\\,m", "\\frac{1}{2}\\,m", "9.8\\,\\frac{m}{s^2}", "9.8\\,m\\,s^{-2}", "20^\\circ C", "20^{\\circ}C", "\\dfrac{1}{2}\\,m", "\\left(\\frac{1}{2}\\right) m"] {
+			assert_eq!(x_after(&format!("x = 2\n$x = {unit}$")), None, "{unit}");
+		}
+		for (product, value) in [("9.8s", "9.8s"), ("2 y", "2 y"), ("2*m", "2\\cdot m"), ("5 - 3 m", "5 - 3 m"), ("m", "m"), ("2 m g", "2 m g"), ("3 m/2", "3 m/2"), ("2 * m", "2 \\cdot  m"), ("6 s^2", "6 s^{2}"), ("100/(2 g)", "100/(2 g)")] {
+			assert_eq!(x_after(&format!("x = {product}")).as_deref(), Some(value), "{product}");
 		}
 	}
 

@@ -1,3 +1,4 @@
+// Modified for godspeed: a block no longer tells the lists in it that it is a task (NOTICE-MODIFICATIONS.md).
 use gpui::{
     App, IntoElement, ListState, ParentElement as _, SharedString, Styled as _, Window, div,
 };
@@ -23,7 +24,6 @@ pub(crate) struct ParsedDocument {
 pub(crate) struct NodeRenderOptions {
     pub(crate) ix: usize,
     pub(crate) in_list: bool,
-    pub(crate) todo: bool,
     pub(crate) ordered: bool,
     pub(crate) list_start: Option<u32>,
     pub(crate) depth: usize,

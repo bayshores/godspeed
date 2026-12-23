@@ -28,8 +28,7 @@ fn leaving_a_new_space_carries_the_words_and_panel_straight_to_their_places() {
 		let (mut cx, window, _frame) = open_live(app.clone(), width, Place::Space { id: fresh.clone().into(), page: SpacePage::Progress });
 		let fresh_shown = ElementId::Name(format!("tab-shown:space:{fresh}").into());
 		let tab = ctl("nav", &format!("space-{algebra}"));
-		wait_until(&mut cx, window, "the tabs", |cx| cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some()).unwrap());
-		settle(&mut cx, window);
+		wait_for_page(&mut cx, window, &tab);
 		let mut film = vec![parts(&mut cx, window)];
 		click_in_sight(&mut cx, window, tab);
 		let mut fresh_tab: Vec<f32> = Vec::new();
@@ -57,8 +56,7 @@ fn a_new_space_from_a_full_one_carries_the_words_and_panel_straight_to_their_pla
 		let full = Place::Space { id: algebra.into(), page: SpacePage::Progress };
 		let (mut cx, window, frame) = open_live(app.clone(), width, full.clone());
 		let plus = ctl("nav", "add-space");
-		wait_until(&mut cx, window, "the tabs", |cx| cx.update_window(window, |_, window, _| window.try_find(plus.clone()).is_some()).unwrap());
-		settle(&mut cx, window);
+		wait_for_page(&mut cx, window, &plus);
 		let mut film = vec![parts(&mut cx, window)];
 		click_in_sight(&mut cx, window, plus);
 		// The window waits for the new space's page: the full one rests until then.
@@ -90,6 +88,14 @@ fn full_space(app: &App) -> String {
 		gs_services::turns::lessons::create_chat(app, first, Some(&algebra)).unwrap().unwrap();
 	}
 	algebra
+}
+
+/// Waits until the page and the key to press are drawn and rest. The tabs may come before the page.
+fn wait_for_page(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &ElementId) {
+	wait_until(cx, window, "the tabs and the page", |cx| {
+		cx.update_window(window, |_, window, _| [key.clone(), reg("progress:words"), reg("progress:panel")].into_iter().all(|id| window.try_find(id).is_some())).unwrap()
+	});
+	settle(cx, window);
 }
 
 /// The large words' and the panel's left, top and width, as drawn, the page's size up and all.

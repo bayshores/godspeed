@@ -13,7 +13,7 @@ use crate::frame::Frame;
 use crate::kit::dialog;
 use crate::kit::notice::NoticeSpec;
 use crate::later::update_later;
-use crate::records::files_ops::{move_entry_now, names_trashed_with, reveal_or_open_path, space_file_place, trash_file_now};
+use crate::records::files_ops::{check_name, move_entry_now, names_trashed_with, reveal_or_open_path, space_file_place, trash_file_now};
 
 const NOT_FOUND: &str = "Can't find this file on your computer.";
 
@@ -135,15 +135,21 @@ impl SpaceFileTools {
 	}
 
 	/// Gives the file the name in the field, in the folder it is in. An empty or unchanged name
-	/// changes nothing.
+	/// changes nothing, and a name no file can have is refused with the field left open.
 	pub(crate) fn commit_rename(&mut self, cx: &mut Context<Self>) {
 		if self.saving_name {
 			return;
 		}
 		let name = self.name_input.read(cx).value().trim().to_owned();
+		// The path below would read a slash as a folder and move the file there.
+		let is_new = !name.is_empty() && self.renaming.as_ref().is_some_and(|(_, file)| file.name.as_ref() != name);
+		if is_new && let Err(why) = check_name(&name) {
+			tell(&self.frame, why.into(), true, cx);
+			return;
+		}
 		let Some((_, file)) = self.renaming.take() else { return };
 		cx.notify();
-		let Some(app) = self.app.clone().filter(|_| !name.is_empty() && name.as_str() != file.name.as_ref()) else { return };
+		let Some(app) = self.app.clone().filter(|_| is_new) else { return };
 		let to = match file.path.rsplit_once('/') {
 			Some((folder, _)) => format!("{folder}/{name}"),
 			None => name,

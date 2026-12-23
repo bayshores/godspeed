@@ -10,7 +10,7 @@ use gs_services::outcome::Stop;
 use gs_services::spaces::proposals::build_file_facts;
 use gs_services::spaces::space_card::{space_file_folder, space_file_path};
 use gs_services::spaces::{
-	SpaceFailure, add_copied_file, link_first_folder, link_folder, move_tree_entry, trash_file, trashed_together, tree_file_preview, tree_pdf_page,
+	SpaceFailure, add_copied_file, link_first_folder, link_folder, move_tree_entry, trash_file, trashed_together, tree_file_preview, tree_pdf_page, validate_entry_name,
 };
 use gs_services::vault::vault_status;
 
@@ -70,6 +70,11 @@ pub(crate) fn link_first_folder_now(app: &Arc<gs_services::App>, space_id: &str,
 
 pub(crate) fn build_facts_now(app: &Arc<gs_services::App>, space_id: &str, file_id: &str) -> Result<(), String> {
 	build_file_facts(app, space_id, file_id).map_err(stop_text)
+}
+
+/// Fails with the reason when no file can take this name.
+pub(crate) fn check_name(name: &str) -> Result<(), String> {
+	validate_entry_name(name).map(|_| ()).map_err(failure_text)
 }
 
 pub(crate) fn move_entry_now(app: &Arc<gs_services::App>, space_id: &str, from_rel: &str, to_rel: &str) -> Result<(), String> {

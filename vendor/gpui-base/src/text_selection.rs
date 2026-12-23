@@ -2964,6 +2964,15 @@ impl TextSelection {
         resolve_copy_items(items, cx)
     }
 
+    /// Modified for godspeed: the selected text as Copy takes it, without the blank
+    /// lines around it. The first line keeps its indent, which code needs.
+    pub(crate) fn text_to_copy(window: &mut Window, cx: &mut App) -> String {
+        let text = Self::selected_text(window, cx);
+        let blank = &text[..text.len() - text.trim_start().len()];
+        let start = blank.rfind('\n').map_or(0, |at| at + 1);
+        text[start..].trim_end().to_string()
+    }
+
     /// Returns whether the window has a geometry selection or any participant
     /// has an active participant-local selection such as select-all.
     pub fn has_selection(window: &mut Window, cx: &mut App) -> bool {

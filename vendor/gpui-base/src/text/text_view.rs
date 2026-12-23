@@ -1075,7 +1075,7 @@ impl Element for TextView {
             })
             .text_color(foreground)
             .on_action(move |_: &crate::input::Copy, window, cx| {
-                let text = TextSelection::selected_text(window, cx).trim().to_string();
+                let text = TextSelection::text_to_copy(window, cx);
                 if text.is_empty() {
                     cx.propagate();
                     return;
@@ -2747,6 +2747,29 @@ mod tests {
             assert!(
                 bubble.size.width > plain.size.width,
                 "the marker must leave room for the full body: {source:?}, {bubble:?}, {plain:?}"
+            );
+        }
+    }
+
+    /// Modified for godspeed: a list under a task has its numbers and bullets, so its
+    /// words stand as far in as under a plain item.
+    #[gpui::test]
+    fn a_list_under_a_task_keeps_its_markers(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        for (task, plain) in [
+            ("- [ ] Task\n  1. First\n  2. Second", "- Task\n  1. First\n  2. Second"),
+            ("- [x] Task\n  - First\n  - Second", "- Task\n  - First\n  - Second"),
+            ("- [ ] Task\n  - [ ] Part\n    1. First", "- Task\n  - Part\n    1. First"),
+        ] {
+            let (_, rows) = fitted_list_bounds(task, 600., cx);
+            let (_, as_plain) = fitted_list_bounds(plain, 600., cx);
+            assert_eq!((rows.len(), as_plain.len()), (3, 3));
+            // The fitted list is centered, so only the steps between its rows tell.
+            let indent = |rows: &[Bounds<Pixels>]| rows[2].left() - rows[0].left();
+            let (under_task, under_plain) = (indent(&rows), indent(&as_plain));
+            assert!(
+                (under_task - under_plain).abs() < px(1.),
+                "{task:?}: {under_task:?} and {under_plain:?}"
             );
         }
     }
@@ -5411,7 +5434,7 @@ mod tests {
             focus.dispatch_action(&crate::input::Copy, window, cx);
             assert_eq!(
                 cx.read_from_clipboard().and_then(|item| item.text()),
-                Some(expected.trim().to_string())
+                Some(expected.trim_end().to_string())
             );
             assert!(focus.is_focused(window));
             assert_eq!(TextSelection::selected_text(window, cx), expected);
@@ -5637,6 +5660,33 @@ mod tests {
                 cx.update(|window, cx| {
                     extend(end, window, cx);
                     assert_copy(&expected, window, cx);
+                });
+            }
+        }
+
+        /// Modified for godspeed: the indent of the first line picked is part of the
+        /// code. A line end picked before it is not.
+        #[gpui::test]
+        fn copied_code_keeps_the_indent_of_its_first_line(cx: &mut TestAppContext) {
+            for blank in ["", "\n"] {
+                let code = format!("```\n{blank}    total = 0\n    return total\n```");
+                let (root, cx) = document(&code, SelectionFormat::Plain, false, cx);
+                let state = root.read_with(cx, |root, _| root.state.clone());
+                let rows = state.read_with(cx, |state, _| state.selection_adapter.text_bounds());
+                let start = rows[0].origin + point(px(0.1), px(2.));
+                let end = rows[rows.len() - 1].bottom_right() - point(px(0.1), px(2.));
+                cx.update(|window, cx| {
+                    press(start, window, cx);
+                    extend(end, window, cx);
+                    release(end, window, cx);
+                    let picked = TextSelection::selected_text(window, cx);
+                    assert_eq!(picked.trim_end(), format!("{blank}    total = 0\n    return total"));
+                    let focus = window.focused(cx).expect("gesture focuses TextView");
+                    focus.dispatch_action(&crate::input::Copy, window, cx);
+                    assert_eq!(
+                        cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+                        Some("    total = 0\n    return total")
+                    );
                 });
             }
         }

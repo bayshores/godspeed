@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gs_agent::tools::homework::ProblemList;
+use gs_base::locks::LockKey;
 use gs_core::spaces::problem_list::{ListOwner, lesson_list_owner, problems_of};
 use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::space::display_name;
@@ -174,10 +175,13 @@ impl ProblemList for SpaceProblems {
 	}
 
 	fn post(&self, posted: &[Json]) -> Option<String> {
+		// Two lessons can share one list, so it is held from the read to the save.
+		let _held = self.app.locks.lock(LockKey::Space(&self.space_id));
 		self.save(merge_problems(&self.problems(), posted))
 	}
 
 	fn mark_done(&self, number: &str) {
+		let _held = self.app.locks.lock(LockKey::Space(&self.space_id));
 		let next = self
 			.problems()
 			.into_iter()
@@ -232,6 +236,30 @@ mod tests {
 		assert_eq!(problems.problems().len(), 2);
 		assert_eq!(problems_view(&app, &lesson).unwrap()["problems"], record["files"][0]["problems"]);
 		assert_eq!(list_open_deadlines(&app)[0]["problems"], record["files"][0]["problems"]);
+	}
+
+	/// A lesson on a sheet and the homework it belongs to work on one list, each in a reply of its own.
+	#[test]
+	fn two_lessons_on_one_list_keep_each_others_done_marks() {
+		let root = scratch_dir("lesson-problems-shared");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.spaces.save_files(&space_id, vec![sheet("f_sheet", "HW6.pdf")], &[]).unwrap();
+		let deadline_id = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "HW6", "kind": "homework", "date": "2099-01-15", "assignmentFileId": "f_sheet" })).unwrap()["id"].str_or_empty().to_owned();
+		let study = lesson_problem_list(&app, &json!({ "kind": "study", "spaceId": space_id, "fileIds": ["f_sheet"] })).unwrap();
+		let homework = lesson_problem_list(&app, &json!({ "kind": "homework", "spaceId": space_id, "deadlineId": deadline_id })).unwrap();
+		assert_eq!(study.post(&[json!({ "number": "1", "title": "Sums", "text": "Sum it." }), json!({ "number": "2", "title": "Bound", "text": "Bound it." })]), None);
+
+		let held = app.locks.lock(LockKey::Space(&space_id));
+		std::thread::scope(|scope| {
+			scope.spawn(|| homework.mark_done("1"));
+			// Time enough for the other lesson to reach the space's lock.
+			std::thread::sleep(std::time::Duration::from_millis(300));
+			study.mark_done("2");
+			drop(held);
+		});
+		let done: Vec<_> = study.problems().iter().map(|p| p["done"].as_bool()).collect();
+		assert_eq!(done, [Some(true), Some(true)], "one lesson wrote over the other's mark");
 	}
 
 	/// A PDF of empty pages, each `(width, height)` in points.

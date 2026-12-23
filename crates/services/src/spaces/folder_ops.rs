@@ -36,13 +36,21 @@ fn validate_rel_path(rel: &str, allow_empty: bool) -> SpaceOutcome<Vec<&str>> {
 	Ok(parts)
 }
 
-/// Validates a single folder or file name segment.
-fn validate_entry_name(name: &str) -> SpaceOutcome<&str> {
+/// Validates a single folder or file name segment. On Windows a name such as `C: Notes.pdf` would
+/// lead out of the folder, and Windows takes none of these signs in a name.
+pub fn validate_entry_name(name: &str) -> SpaceOutcome<&str> {
 	let trimmed = name.trim();
-	if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.starts_with('.') || trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\0') {
+	if trimmed.is_empty() || trimmed.contains(char::is_control) {
 		return fail("bad_name", "Give a valid file or folder name");
 	}
-	Ok(trimmed)
+	if trimmed.starts_with('.') {
+		return fail("bad_name", "A name can't start with a dot. Pick another name.");
+	}
+	let refused = if cfg!(windows) { "/\\:*?\"<>|" } else { "/\\" };
+	match trimmed.chars().find(|sign| refused.contains(*sign)) {
+		Some(sign) => fail("bad_name", format!("A name can't have {sign} in it. Pick another name.")),
+		None => Ok(trimmed),
+	}
 }
 
 fn canonical_root(root: &Path) -> SpaceOutcome<PathBuf> {
@@ -272,6 +280,17 @@ mod tests {
 	use crate::spaces::files::patch_file;
 	use crate::spaces::folder::stat_sig;
 	use crate::spaces::link_folder;
+
+	#[test]
+	fn a_name_that_leads_out_of_its_folder_is_refused() {
+		for name in ["Old/week1.pdf", "Week 1\\2.pdf", ".notes.md", "..", "", " ", "a\nb.md"] {
+			assert!(validate_entry_name(name).is_err(), "{name:?}");
+		}
+		for name in ["C: Pointers.pdf", "C:Pointers.pdf", "Why?.md"] {
+			assert_eq!(validate_entry_name(name).is_err(), cfg!(windows), "{name:?}");
+		}
+		assert_eq!(validate_entry_name(" Week 1. Limits.pdf ").ok(), Some("Week 1. Limits.pdf"));
+	}
 
 	#[test]
 	fn rename_and_move_preserve_space_file_id() {

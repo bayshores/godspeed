@@ -25,6 +25,7 @@ use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
 use crate::records::files::{FileOrigin, FilePreviewData};
+use crate::records::files_ops::link_folder_now;
 
 /// A file of the sample space that lives in its linked folder, and one copied into the space.
 pub(super) const LINKED: &str = "f_l1";
@@ -159,6 +160,56 @@ fn a_copied_file_moved_to_the_trash_leaves_the_space_and_frees_its_name() {
 	let record = app.stores.spaces.get_space(&space_id).unwrap();
 	assert_eq!(record["files"].items().iter().map(id_of).collect::<Vec<_>>(), [kept]);
 	add_copied_file(&app, &space_id, "notes.md", b"# The right notes\n").unwrap();
+}
+
+/// A name with a slash is refused in words, with the field left open and the file where it is. A
+/// plain name renames the file inside the folder it is in.
+#[test]
+fn a_name_with_a_slash_does_not_move_the_file() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let course = app.paths.home.join("course");
+	let lectures = course.join("Lectures");
+	std::fs::create_dir_all(lectures.join("Old")).unwrap();
+	for name in ["week1.md", "week2.md"] {
+		write_atomic(&lectures.join(name), b"# Eigenvalues\n", None).unwrap();
+	}
+	link_folder_now(&app, &space_id, &course.to_string_lossy()).unwrap();
+
+	let (mut cx, window, frame) = open_live(app, 1440., Place::Space { id: space_id.clone().into(), page: SpacePage::Progress });
+	let id_of = |cx: &mut HeadlessAppContext, name: &str| {
+		cx.update(|cx| {
+			let progress = frame.read(cx).feed().read(cx).data().progress.get(space_id.as_str())?.ready()?;
+			progress.space_files.iter().find(|file| file.name.as_ref() == name).map(|file| file.id.to_string())
+		})
+	};
+	wait_until(&mut cx, window, "the linked files", |cx| id_of(cx, "week1.md").is_some() && id_of(cx, "week2.md").is_some());
+	let file = id_of(&mut cx, "week1.md").unwrap();
+	show_sidebar(&mut cx, window);
+	wait_until(&mut cx, window, "the file's row", |cx| shows(cx, window, ctl("sidebar", &format!("file-{file}"))));
+	open_menu(&mut cx, window, &file, "a linked file's menu");
+	click_and_settle(&mut cx, window, item("rename", &file));
+	let name_it = |cx: &mut HeadlessAppContext, name: &str| {
+		cx.update_window(window, |_, window, cx| {
+			window.press("secondary-a", cx);
+			window.input(name, cx);
+			window.press("enter", cx);
+		})
+		.unwrap();
+		settle(cx, window);
+	};
+
+	for (name, why) in [("Old/week1.md", "can't have /"), (".week1.md", "start with a dot")] {
+		name_it(&mut cx, name);
+		assert!(shows(&mut cx, window, ctl("sidebar", "rename-save")), "{name}: the refused name's field closed");
+		let said = cx.update(|cx| frame.read(cx).notice_words());
+		assert!(said.iter().any(|words| words.contains(why)), "{name}: nothing said why it was refused: {said:?}");
+	}
+	assert!(lectures.join("week1.md").is_file() && !lectures.join("Old/week1.md").exists(), "the slash moved the file");
+
+	name_it(&mut cx, "Week 1.md");
+	wait_until(&mut cx, window, "the new name on the disk", |_| lectures.join("Week 1.md").is_file());
+	assert!(!lectures.join("week1.md").exists() && !shows(&mut cx, window, ctl("sidebar", "rename-save")));
 }
 
 /// Notes that another program saves while they are read show their new words at the place the

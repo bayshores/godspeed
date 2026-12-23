@@ -601,3 +601,74 @@ async fn declining_an_approval_with_a_note_steers_codex_and_a_bare_denial_does_n
 	assert_eq!(peer.recv().await, json!({ "id": "a3", "result": { "decision": "decline" } }));
 	assert!(peer.quiet(100).await, "dropped approval channel sends no turn/steer");
 }
+
+/// Words of the message `item`, as they stream.
+fn words(item: &str, delta: &str) -> Json {
+	note("item/agentMessage/delta", json!({ "threadId": "thr_1", "turnId": "turn_w", "itemId": item, "delta": delta }))
+}
+
+/// What a session tells of a turn whose lines are `lines`, up to its end as `status`.
+async fn seen_of(lines: Vec<Json>, status: &str) -> Vec<Seen> {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
+	send(&session, &mut peer, "turn_w").await;
+	peer.send(&note("turn/started", json!({ "threadId": "thr_1", "turn": { "id": "turn_w", "items": [], "status": "inProgress", "error": null } }))).await;
+	for line in &lines {
+		peer.send(line).await;
+	}
+	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_w", "items": [], "status": status, "error": null } }))).await;
+	seen_until_end(&session).await
+}
+
+#[tokio::test]
+async fn a_message_codex_writes_again_after_a_lost_connection_voids_its_cut_half() {
+	// A quick first retry comes without the error.
+	let retrying = note("error", json!({ "threadId": "thr_1", "turnId": "turn_w", "willRetry": true, "error": { "message": "Reconnecting... 1/5" } }));
+	for told in [Some(retrying), None] {
+		let mut lines = vec![words("item_a", "The answer is th")];
+		lines.extend(told);
+		lines.extend([words("item_b", ""), words("item_b", "The"), words("item_b", " answer")]);
+		assert_eq!(
+			seen_of(lines, "interrupted").await,
+			[
+				Seen::Started,
+				Seen::Delta("The answer is th".into()),
+				Seen::Delta(String::new()),
+				Seen::Restart,
+				Seen::Delta("The".into()),
+				Seen::Delta(" answer".into()),
+				Seen::Ended(End::Interrupted),
+			],
+			"once, with the new message's first words"
+		);
+	}
+}
+
+#[tokio::test]
+async fn a_message_after_a_whole_one_and_a_command_beside_one_void_nothing() {
+	let item = |method: &str, item: Json| note(method, json!({ "threadId": "thr_1", "turnId": "turn_w", "item": item }));
+	let lines = vec![
+		words("item_a", "Let me look."),
+		item("item/completed", json!({ "type": "agentMessage", "id": "item_a", "text": "Let me look." })),
+		words("item_b", "It"),
+		item("item/started", json!({ "type": "commandExecution", "id": "item_c", "command": "ls" })),
+		words("item_b", " works."),
+		item("item/completed", json!({ "type": "agentMessage", "id": "item_b", "text": "It works." })),
+	];
+	assert_eq!(
+		seen_of(lines, "completed").await,
+		[
+			Seen::Started,
+			Seen::Delta("Let me look.".into()),
+			Seen::Done("Let me look.".into()),
+			Seen::Delta("It".into()),
+			Seen::Own("commandExecution".into(), false),
+			Seen::Delta(" works.".into()),
+			Seen::Done("It works.".into()),
+			Seen::Ended(End::Completed),
+		]
+	);
+	// A cut message that never comes again keeps its words.
+	let cut = seen_of(vec![words("item_a", "The answer is th")], "interrupted").await;
+	assert_eq!(cut, [Seen::Started, Seen::Delta("The answer is th".into()), Seen::Ended(End::Interrupted)]);
+}

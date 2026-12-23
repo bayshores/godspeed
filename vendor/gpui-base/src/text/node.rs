@@ -4087,7 +4087,9 @@ impl BlockNode {
             .relative()
             .items_start()
             .content_start()
-            .when(!options.todo && checked.is_none(), |this| {
+            // Modified for godspeed: only the task itself has its box in place of a
+            // marker. A list under it keeps its numbers and bullets.
+            .when(checked.is_none(), |this| {
                 // The marker hangs in an indent column, right-aligned against
                 // the text like an outside list marker, and steps back in
                 // color so the item text leads.
@@ -4230,7 +4232,6 @@ impl BlockNode {
                                     let text = child.render_block(
                                         NodeRenderOptions {
                                             depth: options.depth + 1,
-                                            todo: checked.is_some(),
                                             is_last: true,
                                             ..options
                                         },
@@ -4287,7 +4288,6 @@ impl BlockNode {
                                     items.push(div().ml(indent).child(child.render_block(
                                         NodeRenderOptions {
                                             depth: options.depth + 1,
-                                            todo: checked.is_some(),
                                             is_last: true,
                                             ..options
                                         },
@@ -4307,7 +4307,6 @@ impl BlockNode {
                                     let block = child.render_block(
                                         NodeRenderOptions {
                                             depth: options.depth + 1,
-                                            todo: checked.is_some(),
                                             is_last: true,
                                             ..options
                                         },

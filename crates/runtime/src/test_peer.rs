@@ -114,6 +114,7 @@ pub async fn events_until_end(session: &Session) -> (Vec<SessionEvent>, End) {
 pub enum Seen {
 	Started,
 	Delta(String),
+	Restart,
 	TextBlockEnd,
 	Done(String),
 	Own(String, bool),
@@ -130,6 +131,7 @@ fn seen(event: SessionEvent, reply: &ToolReply) -> Seen {
 	match event {
 		SessionEvent::TurnStarted => Seen::Started,
 		SessionEvent::TextDelta(text) => Seen::Delta(text),
+		SessionEvent::TextRestart => Seen::Restart,
 		SessionEvent::TextBlockEnd => Seen::TextBlockEnd,
 		SessionEvent::TextDone(text) => Seen::Done(text),
 		SessionEvent::OwnTool { name, done, .. } => Seen::Own(name, done),

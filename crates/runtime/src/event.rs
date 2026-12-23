@@ -122,6 +122,9 @@ pub enum Change {
 pub enum SessionEvent {
 	TurnStarted,
 	TextDelta(String),
+	/// The message being written was cut off and comes again from its start: the words of its
+	/// deltas so far are void. Sent right before the first `TextDelta` of the new writing.
+	TextRestart,
 	/// The active text block finished streaming (e.g. before a tool call or message end).
 	TextBlockEnd,
 	/// The whole text of one message, after its deltas.
