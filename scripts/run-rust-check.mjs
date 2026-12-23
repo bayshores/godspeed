@@ -28,8 +28,8 @@ if (process.env.GS_SKIP_VENDOR_TESTS === "1") {
 	console.log("run-rust-check: skipping vendored patch tests (GS_SKIP_VENDOR_TESTS=1).");
 } else {
 	const gpuiOut = run("cargo", ["test", "-p", "gpui-pre", "--lib", "--", "paint_transform", "shapes_as_one", "a_cut_keeps_signs_whole", "right_to_left"], { capture: true });
-	if (!/test result: ok\. 25 passed/.test(gpuiOut)) {
-		console.error("run-rust-check: expected 25 passed tests in gpui-pre.");
+	if (!/test result: ok\. 27 passed/.test(gpuiOut)) {
+		console.error("run-rust-check: expected 27 passed tests in gpui-pre.");
 		process.exit(1);
 	}
 	const schedOut = run(

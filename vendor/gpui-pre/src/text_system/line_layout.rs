@@ -1,4 +1,4 @@
-// Modified for godspeed: right-to-left text wraps and is clicked in its own order (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: right-to-left text wraps and is clicked in its own order, and a line's last glyph has two halves (NOTICE-MODIFICATIONS.md).
 use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
 use collections::{FxHashMap, FxHashSet};
 use itertools::Itertools;
@@ -95,15 +95,12 @@ impl LineLayout {
             }
         }
 
-        if self.len == 1 {
-            if x > self.width / 2. {
-                return 1;
-            } else {
-                return 0;
-            }
+        // Modified for godspeed: the last glyph has two halves, as every other.
+        if self.width - x < x - prev_x {
+            self.len
+        } else {
+            prev_index
         }
-
-        self.len
     }
 
     /// The x position of the character at the given index

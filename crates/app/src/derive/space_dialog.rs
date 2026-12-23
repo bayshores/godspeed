@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::SharedString;
 use gs_core::contracts::space::{Replies, SIGNATURE_MAX, clean_signature, is_space_icon};
-use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, clean_line};
+use gs_core::records::teaching_areas::RULES_MAX;
 use gs_core::spaces::work_weight::WeightTier;
 use gs_json::{Json, Obj, json};
 
@@ -183,12 +183,11 @@ pub(crate) fn has_unsaved_edit(seed: &SpaceFields, now: &SpaceFields) -> bool {
 	!changed_fields(seed, now).is_empty()
 }
 
-/// Normalizes and appends a rule to `rules` if valid, unique, and within `RULES_MAX`.
-pub(crate) fn add_rule(rules: &mut Vec<String>, draft: &str) -> bool {
+/// Appends the clean line `rule` to `rules` if it says something, is unique, and is within `RULES_MAX`.
+pub(crate) fn add_rule(rules: &mut Vec<String>, rule: String) -> bool {
 	if rules.len() >= RULES_MAX {
 		return false;
 	}
-	let rule = clean_line(draft, RULE_MAX_CHARS);
 	if rule.is_empty() || rules.iter().any(|existing| existing == &rule) {
 		return false;
 	}
@@ -363,8 +362,8 @@ mod tests {
 		assert!(validate_signature(Some(&SpaceSignatureDraft { kind: SignatureKind::Text, value: "a".repeat(SIGNATURE_MAX + 1) })).is_err());
 
 		let mut rules = vec!["Show steps".to_owned()];
-		assert!(!add_rule(&mut rules, "  Show   steps "));
-		assert!(add_rule(&mut rules, "  Use   examples "));
+		assert!(!add_rule(&mut rules, "Show steps".to_owned()));
+		assert!(add_rule(&mut rules, "Use examples".to_owned()));
 		assert_eq!(rules, vec!["Show steps", "Use examples"]);
 
 		let marks = vec![

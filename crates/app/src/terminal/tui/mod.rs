@@ -18,7 +18,7 @@ use super::wire::{FromTerminal, PROMPT, printed};
 use dock::{input_area, layout_input, line_rows, sent_rows};
 use editor::{Edit, Editor, Key};
 use keys::editor_key;
-use screen::Screen;
+use screen::{Screen, rewraps};
 
 /// What the chat does after an event of the terminal's.
 #[derive(Debug)]
@@ -51,13 +51,16 @@ pub(super) struct Tui {
 	/// A Ctrl+C the app has not answered yet: a second one leaves at once. The plain lines keep the
 	/// same rule (`plain::talk`).
 	unanswered: bool,
-	/// The last drawing, so an event that changed nothing writes nothing.
-	drawn: Option<Frame>,
 }
 
 impl Tui {
-	pub(super) fn new((columns, rows): (u16, u16)) -> Tui {
-		Tui { editor: Editor::default(), screen: Screen::default(), size: (usize::from(columns), usize::from(rows)), ready: String::new(), unfinished: String::new(), shown: 0, unanswered: false, drawn: None }
+	pub(super) fn new(size: (u16, u16)) -> Tui {
+		Tui::in_terminal(size, rewraps(std::env::var_os))
+	}
+
+	/// The chat in a terminal that wraps its old rows again in a narrower window, or one that does not.
+	fn in_terminal((columns, rows): (u16, u16), rewraps: bool) -> Tui {
+		Tui { editor: Editor::default(), screen: Screen::new(rewraps), size: (usize::from(columns), usize::from(rows)), ready: String::new(), unfinished: String::new(), shown: 0, unanswered: false }
 	}
 
 	pub(super) fn event(&mut self, event: Event) -> Then {
@@ -133,13 +136,8 @@ impl Tui {
 	/// What to write to show what changed: new lines of the chat, then the rows under it.
 	pub(super) fn draw(&mut self) -> String {
 		let (width, height) = self.size;
-		let frame = if width < SMALLEST.0 || height < SMALLEST.1 { (Vec::new(), (0, 0)) } else { self.frame() };
-		if self.ready.is_empty() && self.drawn.as_ref() == Some(&frame) {
-			return String::new();
-		}
-		let out = self.screen.update(&std::mem::take(&mut self.ready), &frame.0, frame.1);
-		self.drawn = Some(frame);
-		out
+		let frame = if width < SMALLEST.0 || height < SMALLEST.1 { Frame::default() } else { self.frame() };
+		self.screen.update(&std::mem::take(&mut self.ready), frame, width)
 	}
 
 	/// The line still coming and the input under it. Every row fits the window: the input's rows are
@@ -169,7 +167,7 @@ impl Tui {
 				text.push('\n');
 			}
 		}
-		self.screen.update(&text, &[], (0, 0))
+		self.screen.update(&text, Frame::default(), self.size.0)
 	}
 }
 

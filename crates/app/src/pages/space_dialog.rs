@@ -8,6 +8,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_core::contracts::space::Replies;
+use gs_core::records::teaching_areas::rule_line;
 use gs_json::Json;
 
 use crate::later::update_later;
@@ -89,12 +90,19 @@ impl SpaceDialogState {
 				cx.notify();
 			}
 		});
-		let sub_rule = cx.subscribe_in(&rule_input, window, |state, _, event: &InputEvent, window, cx| {
-			if matches!(event, InputEvent::PressEnter { .. }) {
+		let sub_rule = cx.subscribe_in(&rule_input, window, |state, _, event: &InputEvent, window, cx| match event {
+			InputEvent::PressEnter { .. } => {
 				state.commit_rule(window, cx);
 			}
+			InputEvent::Change => {
+				state.error = None;
+				cx.notify();
+			}
+			_ => {}
 		});
-		let left_rule = on_left(&rule_input, window, cx, Self::commit_rule);
+		let left_rule = on_left(&rule_input, window, cx, |state, window, cx| {
+			state.commit_rule(window, cx);
+		});
 
 		name_input.update(cx, |input, cx| input.focus(window, cx));
 
@@ -231,8 +239,7 @@ impl SpaceDialogState {
 			return;
 		}
 		// Esc and a press on the dim leave the cursor in the field, so a typed rule is not yet in the list.
-		self.commit_rule(window, cx);
-		if self.has_unsaved(cx) {
+		if !self.commit_rule(window, cx) || self.has_unsaved(cx) {
 			self.asking = Some(SpaceDialogAsk::Discard);
 			cx.notify();
 		} else {
@@ -273,16 +280,27 @@ impl SpaceDialogState {
 		cx.notify();
 	}
 
-	pub(crate) fn commit_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+	/// Moves the typed rule into the list. False for one too long: its words stay in the field, and
+	/// the dialog says why.
+	pub(crate) fn commit_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
 		let draft = self.rule_input.read(cx).value().to_string();
 		if draft.trim().is_empty() {
-			return;
+			return true;
 		}
-		if add_rule(&mut self.rules, &draft) {
+		let rule = match rule_line(&draft) {
+			Ok(rule) => rule,
+			Err(why) => {
+				self.error = Some(why.into());
+				cx.notify();
+				return false;
+			}
+		};
+		if add_rule(&mut self.rules, rule) {
 			self.error = None;
 		}
 		self.rule_input.update(cx, |input, cx| input.set_value("", window, cx));
 		cx.notify();
+		true
 	}
 
 	pub(crate) fn remove_rule(&mut self, rule: &str, cx: &mut Context<Self>) {
@@ -306,7 +324,9 @@ impl SpaceDialogState {
 		if self.saving || self.loading || self.load_failed || self.open.closing() {
 			return;
 		}
-		self.commit_rule(window, cx);
+		if !self.commit_rule(window, cx) {
+			return;
+		}
 		let fields = self.current_fields(cx);
 		if let Err(msg) = validate_space_name(&fields.name) {
 			self.error = Some(SharedString::from(msg));
@@ -326,7 +346,9 @@ impl SpaceDialogState {
 		if self.saving || self.loading || self.load_failed || self.open.closing() {
 			return;
 		}
-		self.commit_rule(window, cx);
+		if !self.commit_rule(window, cx) {
+			return;
+		}
 		let fields = self.current_fields(cx);
 		if let Err(msg) = validate_space_name(&fields.name) {
 			self.error = Some(SharedString::from(msg));

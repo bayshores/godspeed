@@ -120,6 +120,7 @@ writeIfChanged(
 const FILTERS = [
 	"text::",
 	"text_boundary::",
+	"text_selection::tests::a_drag_takes_a_sign_of_several_characters_whole",
 	"input::indent::",
 	"input::state::tests::godspeed::",
 	"input::element::tests::right_to_left",

@@ -5,10 +5,9 @@
 //! before removing the window on every exit path.
 
 use std::borrow::Cow;
-use std::cell::Cell;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::future::{Either, select};
 use gpui_kit::prelude::*;
@@ -29,6 +28,7 @@ use wry::{BackgroundThrottlingPolicy, NewWindowResponse, PageLoadEvent, WebViewB
 #[cfg(target_os = "linux")]
 use super::gtk_host::GtkHost;
 use super::Host;
+use super::page_window::DemoLoads;
 use super::scheme::is_place_in;
 
 const SCHEME: &str = "gsdemo";
@@ -253,7 +253,7 @@ fn builder(html: Arc<str>, init_script: String, loaded: UnboundedSender<()>, ipc
 	let origin_prefix = entry.clone();
 	let nav_entry = entry.clone();
 	let load_entry = entry.clone();
-	let opened = Cell::new(false);
+	let loads = DemoLoads::default();
 	WebViewBuilder::new()
 		.with_url(&entry)
 		.with_asynchronous_custom_protocol(SCHEME.to_owned(), move |_, request, responder| {
@@ -277,7 +277,7 @@ fn builder(html: Arc<str>, init_script: String, loaded: UnboundedSender<()>, ipc
 				let _ = ipc.send(message);
 			}
 		})
-		.with_navigation_handler(move |url| (url == nav_entry && !opened.replace(true)) || is_place_in(&url, &nav_entry) || url == "about:blank")
+		.with_navigation_handler(move |url| (url == nav_entry && loads.may_load(Instant::now())) || is_place_in(&url, &nav_entry) || url == "about:blank")
 		.with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
 		.with_download_started_handler(|_, _| false)
 		.with_on_page_load_handler(move |event, url| {

@@ -69,7 +69,7 @@ Example in a lesson (made-up ids):
 
 ### storage_get and storage_set
 
-One JSON file per key under `data/` in the plugin's folder. Reinstalling keeps it, removing the plugin deletes it. The page has no `localStorage` or cookies, so keep everything here.
+One JSON file per key under `data/` in the plugin's folder. Two keys that differ only in capital letters are two keys, on every system: the file of a key with capitals has a mark for them in its name (`Co.1.json`). Reinstalling keeps it, removing the plugin deletes it. The page has no `localStorage` or cookies, so keep everything here.
 
 | Rule | Value |
 |---|---|

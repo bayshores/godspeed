@@ -629,6 +629,56 @@ fn text_size_takes_the_app_when_the_knob_is_let_go() {
 	assert!(size_now(&mut cx) > before, "the app did not take the size when the knob was let go");
 }
 
+/// Settings left with Esc in the middle of a drag drops the drag: the window shows the saved look
+/// again, and letting go afterwards changes nothing.
+#[test]
+fn leaving_settings_in_the_middle_of_a_drag_drops_it() {
+	use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point};
+
+	use super::screens_moves::go;
+
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(1400.)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	let page = cx.update(|cx| frame.read(cx).settings().clone());
+	let drafts = |cx: &mut HeadlessAppContext| {
+		cx.update(|cx| {
+			let page = page.read(cx);
+			(page.size_draft, page.look.dark_draft, page.look.color_draft)
+		})
+	};
+	let drawn = |cx: &mut HeadlessAppContext| cx.update(|cx| (cx.look().tokens.ground, cx.look().backdrop.clone()));
+	let saved = |cx: &mut HeadlessAppContext| cx.update(|cx| (page.read(cx).record.ready().map(|snap| snap.appearance.clone()), frame.read(cx).view_state().text_size));
+	for (what, id, follows) in [("darkness", reg("settings:darkness-slider"), true), ("the fog's hue", ctl(PAGE, "fog-hue"), true), ("text size", reg("settings:text-size-slider"), false)] {
+		go(&mut cx, window, &frame, Place::Settings);
+		show(&mut cx, window, &frame, &Background::Fog(FOG_COLOR_START), false);
+		let ((ground, backdrop), kept) = (drawn(&mut cx), saved(&mut cx));
+		let track = cx.update_window(window, |_, window, _| window.find(id).bounds()).unwrap();
+		let along = |share: f32| point(track.left() + track.size.width * share, track.center().y);
+		let drag_to = |share: f32| PlatformInput::MouseMove(MouseMoveEvent { position: along(share), pressed_button: Some(MouseButton::Left), ..Default::default() });
+		cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: along(0.2), click_count: 1, ..Default::default() }), cx)).unwrap();
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| window.dispatch_event(drag_to(0.8), cx)).unwrap();
+		settle(&mut cx, window);
+		assert_ne!(drafts(&mut cx), (None, None, None), "{what}: the drag did not start");
+		assert_eq!(drawn(&mut cx).0 != ground, follows, "{what}: whether the window follows the drag");
+
+		cx.update_window(window, |_, window, cx| {
+			window.press("escape", cx);
+			// The pointer can move once more before the next frame takes the control away.
+			window.dispatch_event(drag_to(0.6), cx);
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: along(0.6), click_count: 1, ..Default::default() }), cx)).unwrap();
+		settle(&mut cx, window);
+		assert_ne!(cx.update(|cx| frame.read(cx).place()), Place::Settings, "{what}: Esc did not leave Settings");
+		assert_eq!(drafts(&mut cx), (None, None, None), "{what}: the drag outlived Settings");
+		let (ground_after, backdrop_after) = drawn(&mut cx);
+		assert!(ground_after == ground && backdrop_after.same(&backdrop), "{what}: the window kept the look of the drag: {ground_after:?} instead of {ground:?}");
+		assert_eq!(saved(&mut cx), kept, "{what}: letting go after leaving saved the drag");
+	}
+}
+
 /// The window on real services over a scratch data folder, kept until the `Scratch` goes.
 pub(super) fn with_services() -> (crate::records::feed::tests::Scratch, Arc<gs_services::App>, HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	use gpui_kit::AppContext as _;

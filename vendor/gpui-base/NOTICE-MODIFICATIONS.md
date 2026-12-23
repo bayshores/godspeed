@@ -68,6 +68,17 @@ A double-click on a word in Greek, Hebrew, Arabic, Korean or Hindi selected one 
 | `src/text_boundary.rs` | A word is letters and digits of any script with spaces between its words. The range goes by graphemes, so marks stay with their letter and a sign of several characters is taken whole. In Chinese, Japanese, Thai, Lao, Khmer and Burmese a double-click takes one sign, as only a dictionary could find a word. Unit tests, which `node scripts/test-gpui-base-patch.mjs` runs too. |
 | `src/text/selection.rs` | The text view uses that rule instead of its own copy (`word_range_at`). |
 
+## A drag takes whole signs
+
+A drag tested each character by its own width. A flag, a joined emoji or a letter with its accent apart is several characters, often drawn as one glyph, so a drag that ended on one lit all of it and copied a part.
+
+| Where | Change |
+|---|---|
+| `src/text/inline.rs` | `project_selection` goes by graphemes. A line end of two characters (`\r\n`) is one, and still counts as a line end. |
+| `src/text_selection.rs` | `selection_range_for_run` goes by graphemes. |
+
+The tests are `a_drag_takes_a_sign_of_several_characters_whole` in each file, which `node scripts/test-gpui-base-patch.mjs` runs too.
+
 ## Right-to-left text
 
 A selection was drawn between the caret places of its two ends, which in Hebrew or Arabic, or in a row that mixes them with English, is not where its letters stand. A drag over the text view took the wrong letters. In a paragraph with code or formulas, the parts of a right-to-left row stood in the order of an English one.

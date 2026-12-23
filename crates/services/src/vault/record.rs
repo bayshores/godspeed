@@ -14,8 +14,8 @@ use gs_json::{Json, Obj, json};
 use super::index::VaultReader;
 use super::whereabouts::{is_gone, is_icloud_placeholder};
 
-/// The mark of a note whose file was gone while it was `Kept`: when that file is found again, its
-/// body is still the learner's own.
+/// The mark of a note whose file or key was gone while it was `Kept`: when the file is found again
+/// or the key is back, its body is still the learner's own.
 pub(super) const WAS_KEPT: &str = "wasKept";
 
 pub(super) fn state_of(note: &Json) -> Option<NoteState> {

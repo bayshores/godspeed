@@ -397,6 +397,7 @@ fn create(app: &App, rec: &mut Json, vault: &Path, req: &Request, data: &NoteDat
 fn save_note(rec: &mut Json, req: &Request, rel: &str, state: NoteState, merged: Option<&Merged>, text: Option<&str>) {
 	let Some(notes) = rec.get_mut("notes").and_then(Json::as_obj_mut) else { return };
 	let mut note = notes.get(&req.topic_id).cloned().unwrap_or_else(|| json!({}));
+	let was_kept = state_of(&note) == Some(NoteState::Kept);
 	let mistake_ids: Option<Vec<Json>> = (!req.mistake_ids.is_empty()).then(|| {
 		let mut ids: Vec<String> = note["mistakeIds"].items().iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
 		for id in &req.mistake_ids {
@@ -412,6 +413,10 @@ fn save_note(rec: &mut Json, req: &Request, rel: &str, state: NoteState, merged:
 		fields.insert("state", state.as_str());
 		if state == NoteState::Kept {
 			fields.remove(WAS_KEPT);
+		} else if state == NoteState::Yours && was_kept {
+			// Words of godspeed's in the note must not make it godspeed's again once its key is back.
+			fields.insert(WAS_KEPT, true);
+			fields.insert("sections", json!({}));
 		}
 		if let Some(merged) = merged {
 			for (key, value) in written_fields(&merged.written) {
@@ -756,6 +761,42 @@ mod tests {
 		assert!(text.contains("My own body.") && !text.contains("Teacher words."), "{text}");
 		assert!(text.contains("Off by one") && text.contains("confidence"), "{text}");
 		assert_eq!(fx.app.stores.vault_notes.read()["notes"]["t1"]["state"].as_str(), Some("kept"));
+	}
+
+	#[test]
+	fn a_handed_over_note_whose_key_was_taken_out_and_put_back_keeps_its_body() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let state = || fx.app.stores.vault_notes.read()["notes"]["t1"]["state"].str_or_empty().to_owned();
+		let place = "Mine/Binary search.md";
+		fx.write(place, "---\ngodspeed: keep\n---\nMy own words.\n");
+		super::super::minute_check(&fx.app);
+		let with_key = fx.read(place);
+		assert!(with_key.contains("godspeed: t1\n"), "{with_key}");
+		fx.write(place, &with_key.replace("godspeed: t1\n", ""));
+		write_vault_note(&fx.app, &fx.request("t1", json!({}))).unwrap();
+		assert_eq!(state(), "yours");
+		fx.write(place, &with_key);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Teacher words.", "recall": "Why halve?" }))).unwrap();
+		let text = fx.read(place);
+		assert!(text.contains("godspeed: t1\n") && text.ends_with("---\nMy own words.\n"), "{text}");
+		assert_eq!(state(), "kept");
+	}
+
+	#[test]
+	fn godspeeds_own_note_whose_key_was_taken_out_and_put_back_is_still_updated() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let state = || fx.app.stores.vault_notes.read()["notes"]["t1"]["state"].str_or_empty().to_owned();
+		let place = "CSE 21/Binary search.md";
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve the range." }))).unwrap();
+		let with_key = fx.read(place);
+		fx.write(place, &with_key.replace("godspeed: t1\n", ""));
+		write_vault_note(&fx.app, &fx.request("t1", json!({}))).unwrap();
+		assert_eq!(state(), "yours");
+		fx.write(place, &with_key);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Drop half each step." }))).unwrap();
+		let text = fx.read(place);
+		assert!(text.contains("Drop half each step.") && !text.contains("Halve the range."), "{text}");
+		assert_eq!(state(), "active");
 	}
 
 	#[cfg(unix)]

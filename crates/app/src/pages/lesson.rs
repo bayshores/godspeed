@@ -492,6 +492,8 @@ impl LessonPage {
 		let space = self.space.clone();
 		// The open problem first, so the record's go-ahead and box words read the current one.
 		self.apply_extras(load.extras, false, cx);
+		// The work before the record, whose go-ahead key shows only once the teacher has stopped.
+		self.apply_work(load.work, load.running, cx);
 		if let Some(record) = load.record {
 			self.apply_record(record, load.running, cx);
 		}
@@ -499,7 +501,6 @@ impl LessonPage {
 		if matches!(&self.failure, Some(Failed { again: TryAgain::Pick(_, on), .. }) if self.space != space || !self.chat_fact().holds(on)) {
 			self.failure = saved;
 		}
-		self.apply_work(load.work, load.running, cx);
 		self.refresh_frame(cx);
 		cx.notify();
 	}

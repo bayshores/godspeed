@@ -178,11 +178,15 @@ impl SettingsPage {
 		cx.notify();
 	}
 
-	/// Pauses Settings event refreshes when navigating away from `Place::Settings`.
-	pub(crate) fn leave_settings(&mut self, cx: &mut Context<Self>) {
+	/// Pauses Settings event refreshes when navigating away from `Place::Settings`, and drops a drag
+	/// that was not let go. Returns whether that drag had the window showing a look nobody saved.
+	pub(crate) fn leave_settings(&mut self, cx: &mut Context<Self>) -> bool {
 		self.active = false;
 		self._read = Task::ready(());
 		self.teacher.update(cx, |t, cx| t.set_active(false, cx));
+		self.size_draft = None;
+		let (dark, color) = (self.look.dark_draft.take(), self.look.color_draft.take());
+		dark.is_some() || color.is_some()
 	}
 
 	fn refresh_on_event(&mut self, cx: &mut Context<Self>) {
@@ -348,6 +352,10 @@ impl SettingsPage {
 
 	/// The Text size slider's stop while its knob is dragged: only the number follows.
 	pub(crate) fn slide_text_size(&mut self, stop: usize, cx: &mut Context<Self>) {
+		// The sliders hear the pointer until the next frame is drawn, also once Settings was left.
+		if !self.active {
+			return;
+		}
 		self.size_draft = Some(stop);
 		cx.notify();
 	}

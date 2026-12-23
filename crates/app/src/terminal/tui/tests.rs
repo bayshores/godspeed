@@ -1,5 +1,7 @@
 //! The chat in the terminal: keys and the app's lines in, the screen they leave out.
 
+use std::collections::BTreeSet;
+
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
 use super::*;
@@ -14,12 +16,24 @@ struct FakeTerminal {
 	rows: Vec<String>,
 	row: usize,
 	col: usize,
+	/// The rows the terminal itself wrapped off the end of the row above.
+	wrapped: BTreeSet<usize>,
 	/// Columns and rows of the window.
 	size: Option<(usize, usize)>,
 	/// The window's first row; the rows above it are the scrollback.
 	top: usize,
 	/// Inside a synchronized update.
 	updating: bool,
+}
+
+/// What a terminal does with the rows it holds when its window gets another width.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rewraps {
+	EveryRow,
+	/// VS Code's terminal cuts the row the cursor is on and wraps the others.
+	AllButTheCursors,
+	/// xterm cuts every row.
+	Nothing,
 }
 
 impl FakeTerminal {
@@ -32,6 +46,40 @@ impl FakeTerminal {
 	fn resize_rows(&mut self, rows: usize) {
 		let (columns, _) = self.size.unwrap();
 		self.size = Some((columns, rows));
+	}
+
+	/// The window takes a new number of columns. A row that is wrapped takes its cursor with it, and
+	/// the pieces of a row wrapped before are joined first.
+	fn resize_columns(&mut self, columns: usize, rewraps: Rewraps) {
+		let (_, height) = self.size.unwrap();
+		self.size = Some((columns, height));
+		// Each row as it was written, and the cursor's place in it.
+		let mut written: Vec<(String, Option<usize>)> = Vec::new();
+		for (index, row) in self.rows.iter().enumerate() {
+			if !self.wrapped.contains(&index) {
+				written.push((String::new(), None));
+			}
+			let (text, cursor) = written.last_mut().unwrap();
+			if index == self.row {
+				*cursor = Some(text.chars().count() + self.col);
+			}
+			text.push_str(row);
+		}
+		self.rows.clear();
+		self.wrapped.clear();
+		for (text, cursor) in written {
+			let chars: Vec<char> = text.chars().collect();
+			let cut = rewraps == Rewraps::Nothing || (rewraps == Rewraps::AllButTheCursors && cursor.is_some());
+			let pieces = if cut { 1 } else { chars.len().div_ceil(columns).max(1) };
+			let first = self.rows.len();
+			self.rows.extend((0..pieces).map(|piece| chars.iter().skip(piece * columns).take(columns).collect::<String>()));
+			self.wrapped.extend(first + 1..first + pieces);
+			if let Some(at) = cursor {
+				let piece = (at / columns).min(pieces - 1);
+				(self.row, self.col) = (first + piece, (at - piece * columns).min(columns));
+			}
+		}
+		self.top = self.rows.len().saturating_sub(height);
 	}
 
 	/// Writes `out`: text, and the cursor moves, the erase and the synchronized updates the chat uses.
@@ -50,6 +98,7 @@ impl FakeTerminal {
 					(false, _, 'C') => self.col = self.size.map_or(self.col + count, |(columns, _)| (self.col + count).min(columns - 1)),
 					(false, _, 'J') => {
 						self.rows.truncate(self.row + 1);
+						self.wrapped.retain(|row| *row <= self.row);
 						let col = self.col;
 						let line = self.line();
 						*line = line.chars().take(col).collect();
@@ -66,6 +115,7 @@ impl FakeTerminal {
 					if self.size.is_some_and(|(columns, _)| self.col >= columns) {
 						self.down();
 						self.col = 0;
+						self.wrapped.insert(self.row);
 					}
 					let col = self.col;
 					let line = self.line();
@@ -290,15 +340,78 @@ fn a_line_taller_than_the_room_left_shows_its_last_rows() {
 	assert_eq!(terminal.shows().0, ["abcdefghij", "abcdefghij", "─────────", "> ", "─────────"], "two rows fit above the input of three rows in six");
 }
 
+/// A chat drawn in a window `columns` wide and 12 rows high: a line the app printed, the line
+/// `coming`, and `words` typed. `rewraps` is what the chat takes its terminal for.
+fn chat(columns: u16, rewraps: bool, (coming, words): (&str, &str)) -> (Tui, FakeTerminal) {
+	let (mut tui, mut terminal) = (Tui::in_terminal((columns, 12), rewraps), FakeTerminal::sized(usize::from(columns), 12));
+	tui.app(&print_line("Which file?\n"));
+	tui.app(&print_line(coming));
+	kind(&mut tui, words);
+	terminal.write(&tui.draw());
+	(tui, terminal)
+}
+
+fn resize(tui: &mut Tui, terminal: &mut FakeTerminal, columns: u16, rewraps: Rewraps) {
+	terminal.resize_columns(usize::from(columns), rewraps);
+	tui.event(Event::Resize(columns, 12));
+}
+
 #[test]
-fn a_narrower_window_draws_the_rows_again_at_its_width() {
-	let (mut tui, mut terminal) = opened();
-	kind(&mut tui, "hi");
+fn a_narrower_window_draws_the_rows_again_at_its_width_and_leaves_no_copies() {
+	// Three rows of words at 40 columns, and two of the line still coming.
+	let long_words = format!("{}{}{}", "a".repeat(37), "b".repeat(37), "c".repeat(10));
+	let long_line = "abcdefghij".repeat(8);
+	for typed in [("", "hi"), ("", long_words.as_str()), (long_line.as_str(), "hi")] {
+		for (columns, rewraps) in [39, 30, 20].into_iter().flat_map(|columns| [Rewraps::EveryRow, Rewraps::AllButTheCursors].map(|rewraps| (columns, rewraps))) {
+			let (mut tui, mut terminal) = chat(40, true, typed);
+			assert_eq!(tui.draw(), "", "nothing changed, so nothing is written");
+			resize(&mut tui, &mut terminal, columns, rewraps);
+			terminal.write(&tui.draw());
+			assert_eq!(terminal.shows(), chat(columns, true, typed).1.shows(), "{columns} columns: as in a chat opened at that width");
+		}
+	}
+}
+
+#[test]
+fn a_cursors_row_that_wraps_never_costs_a_line_of_the_chat() {
+	let words = "a".repeat(34);
+	let typed = ("", words.as_str());
+	let (_, opened) = chat(20, true, typed);
+	let (mut tui, mut terminal) = chat(40, true, typed);
+	resize(&mut tui, &mut terminal, 20, Rewraps::AllButTheCursors);
 	terminal.write(&tui.draw());
-	assert_eq!(tui.draw(), "", "nothing changed, so nothing is written");
-	tui.event(Event::Resize(12, 12));
+	assert_eq!(terminal.shows(), opened.shows(), "a terminal that leaves the cursor's row alone keeps no copy");
+
+	let (mut tui, mut terminal) = chat(40, true, typed);
+	resize(&mut tui, &mut terminal, 20, Rewraps::EveryRow);
 	terminal.write(&tui.draw());
-	assert_eq!(terminal.shows(), (vec!["───────────", "> hi", "───────────"], (1, 4)));
+	let (rows, _) = terminal.shows();
+	assert_eq!(rows[..2], ["Which file?", "────────────────────"], "one that wraps it keeps a piece of the rule, and the chat");
+	assert_eq!(rows[2..], opened.shows().0[1..]);
+}
+
+#[test]
+fn a_terminal_that_cuts_its_rows_off_keeps_the_chat_when_it_gets_narrower() {
+	let typed = ("The teacher is still writing this", "hi");
+	let (mut tui, mut terminal) = chat(40, false, typed);
+	resize(&mut tui, &mut terminal, 20, Rewraps::Nothing);
+	terminal.write(&tui.draw());
+	assert_eq!(terminal.shows(), chat(20, false, typed).1.shows());
+}
+
+#[test]
+fn only_the_width_at_the_next_drawing_counts() {
+	let line = "abcdefghij".repeat(8);
+	let typed = (line.as_str(), "hi");
+	// Narrower twice, narrower and back, narrower and then wider than before, and wider.
+	for widths in [vec![30, 20], vec![20, 40], vec![20, 60], vec![60]] {
+		let (mut tui, mut terminal) = chat(40, true, typed);
+		for columns in &widths {
+			resize(&mut tui, &mut terminal, *columns, Rewraps::EveryRow);
+		}
+		terminal.write(&tui.draw());
+		assert_eq!(terminal.shows(), chat(widths[widths.len() - 1], true, typed).1.shows(), "{widths:?}");
+	}
 }
 
 #[test]
@@ -374,7 +487,7 @@ fn every_row_drawn_fits_the_window_with_the_cursor_inside_it() {
 		// The last row of the words fills the input's width at 5 columns, so the cursor goes after it.
 		tui.event(Event::Paste("a long line of words\nb\nc\nd\ne\nef".to_owned()));
 		tui.draw();
-		let (lines, (row, col)) = tui.drawn.clone().unwrap();
+		let (lines, (row, col)) = tui.screen.drawn.clone();
 		assert!(lines.len() <= usize::from(rows), "{columns} by {rows}: {} rows drawn", lines.len());
 		assert!(lines.iter().all(|line| line.chars().count() <= usize::from(columns)), "{columns} by {rows}: a row wider than the window: {lines:?}");
 		assert!(lines.is_empty() || (row < lines.len() && col < usize::from(columns)), "{columns} by {rows}: the cursor is outside the window at {row}, {col}");

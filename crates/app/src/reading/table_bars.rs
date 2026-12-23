@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::spans::{block_lead, escaped, is_list_marker, parse_fence_open};
+use super::spans::{ContentSpan, block_lead, container_lead, escaped, is_list_marker, parse_fence_open, read_content_spans};
 use super::tex_scan::can_parse_tex;
 
 /// How many columns a table's divider row such as `|---|:-:|` sets, or None for any other line.
@@ -56,6 +56,45 @@ pub(super) fn table_rows(markdown: &str) -> Vec<TableRow> {
 		at += line.len() + 1;
 	}
 	rows
+}
+
+/// Whether the Markdown parser looks for no table in a line that starts as `row` does. `# ` starts a
+/// real heading, and a formula in brackets is written with dollars later.
+fn hides_table(row: &str) -> bool {
+	let heading = row.trim_start_matches('#').starts_with(' ') && row.starts_with('#');
+	!heading && (row.starts_with(['*', '_', '`', '~', '{', '#', 'e', 'i', '$']) || row.starts_with("\\(") || row.starts_with("\\["))
+}
+
+/// `markdown` with a bar at the start of each table row that the parser would else not read as one.
+/// A line below a table that has a bar only in its code or formula is no row.
+pub(super) fn open_rows(markdown: String) -> String {
+	let starts = table_rows(&markdown).into_iter().filter_map(|TableRow { place, .. }| {
+		let line = &markdown[place.clone()];
+		let row = container_lead(line).0;
+		(line.contains('|') && hides_table(&line[row..])).then_some(place.start + row..place.end)
+	});
+	let hidden: Vec<Range<usize>> = starts.collect();
+	if hidden.is_empty() {
+		return markdown;
+	}
+	let mut bars = Vec::new();
+	let mut at = 0;
+	for span in read_content_spans(&markdown) {
+		let (ContentSpan::Prose(raw) | ContentSpan::Code { raw, .. } | ContentSpan::Math { raw, .. }) = &span;
+		if matches!(span, ContentSpan::Prose(_)) {
+			bars.extend(raw.match_indices('|').map(|(bar, _)| at + bar).filter(|&bar| !escaped(&markdown, bar)));
+		}
+		at += raw.len();
+	}
+	let mut out = String::with_capacity(markdown.len() + 2 * hidden.len());
+	let mut from = 0;
+	for row in hidden.into_iter().filter(|row| bars.iter().any(|bar| row.contains(bar))) {
+		out.push_str(&markdown[from..row.start]);
+		out.push_str("| ");
+		from = row.start;
+	}
+	out.push_str(&markdown[from..]);
+	out
 }
 
 /// `tex` with `bare` in place of each bar, and each `\|` as `\Vert `.
@@ -157,7 +196,27 @@ mod tests {
 	}
 
 	#[test]
+	fn a_row_without_a_bar_at_its_edge_stays_in_its_table_whatever_it_starts_with() {
+		for (first, drawn) in [("**a**", "a"), ("_a_", "a"), ("`a`", ""), ("~~a~~", "a"), ("{a", "{a"), ("#a", "#a"), ("else", "else"), ("i", "i"), ("$x$", "$x$"), (r"\(x\)", "$x$"), (r"\[x\]", "$x$")] {
+			let table = format!("{first} | b\n--- | ---\n{first} | 1\nc | 2");
+			let rows = [[drawn, "b"], [drawn, "1"], ["c", "2"]];
+			assert_eq!(drawn_rows(&table), rows, "{first}");
+			assert_eq!(drawn_rows(&format!("> {}", table.replace('\n', "\n> "))), rows, "{first} in a quote");
+			assert_eq!(drawn_rows(&format!("Words\n\n1. {}", table.replace('\n', "\n   "))), rows, "{first} in a list step");
+		}
+	}
+
+	#[test]
 	fn every_other_bar_comes_out_as_it_went_in() {
+		for unchanged in [
+			"a | b\n--- | ---\n1 | 2\n**Note:** words",
+			"a | b\n--- | ---\n1 | 2\n`x|y` and $x$ are words",
+			"a | b\n--- | ---\n1 | 2\n# Title | more",
+			"```\na | b\n--- | ---\n**c** | 2\n```",
+			"    a | b\n    --- | ---\n    **c** | 2",
+		] {
+			assert_eq!(transform_math_delimiters(unchanged), unchanged);
+		}
 		for unchanged in [
 			"| price in $ | cost in $ |\n|---|---|\n| 1 | 2 |",
 			"| a | b |\n|---|---|\n| price in $ | cost in $ | more |",

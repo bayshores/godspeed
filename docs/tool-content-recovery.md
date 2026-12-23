@@ -76,15 +76,19 @@ Unbalanced, unsupported or ambiguous content is not rewritten into new math. Thi
 
 ### Display blocks with glued dollars
 
-Every lesson text, the teacher's prose included, goes through `transform_math_delimiters` (`crates/app/src/reading/repair.rs`). Besides turning `\(...\)` and `\[...\]` into dollar math, it fixes one authoring slip: a display block whose `$$` sits on the line of its first and last rows (`$$\begin{aligned}` ... `\end{aligned}$$`). Markdown opens a math block only at `$$` alone on its line, so this would show as raw TeX. The pass moves both `$$` onto lines of their own. Punctuation right after the closing `$$` joins the formula's last row, and words after it start the next line. In a list step it also keeps every row at least as far in as the step, and in a quote or a key-idea box it starts every line with the quote marks, since any other line would end the step or the box. Only as many `>` as the box has are read as quote marks, so a row that begins with the relation `>` keeps it. Code, one-line `$$...$$` math and blocks already on their own lines stay as written.
+Every lesson text, the teacher's prose included, goes through `transform_math_delimiters` (`crates/app/src/reading/repair.rs`). Besides turning `\(...\)` and `\[...\]` into dollar math, it fixes one authoring slip: a display block whose `$$` sits on the line of its first and last rows (`$$\begin{aligned}` ... `\end{aligned}$$`). Markdown opens a math block only at `$$` alone on its line, so this would show as raw TeX. The pass moves both `$$` onto lines of their own. Words before an opening `$$` at the end of a line (`We get: $$`) stay on their line when a lone `$$` below closes the block, since the parser would else read math within the sentence. Punctuation right after the closing `$$` joins the formula's last row, and words after it start the next line. In a list step it also keeps every row at least as far in as the step, and in a quote or a key-idea box it starts every line with the quote marks, since any other line would end the step or the box. Only as many `>` as the box has are read as quote marks, so a row that begins with the relation `>` keeps it. Code, one-line `$$...$$` math and blocks already on their own lines stay as written.
 
 A `\[...\]` formula becomes a display block. In a quote or a list step the block stays inside it: each of its lines starts with the same quote marks and indent, and words after the formula start the next line. A `\[...\]` alone on an indented line, in a table cell, or in a numbered step that the parser reads as words (one not numbered 1 right below a sentence), is written on one line as `$$...$$`, since a cell holds no block.
 
 A `\(...\)` formula that starts a line and breaks over two lines is written on one line for the same reason: its `$$` would open a block that never closes. Quote marks at the start of its later lines and TeX comments are left out, since they would end up inside the formula.
 
+A formula in a sentence that breaks before a sign Markdown reads first, such as `So $a` and `+ b$` on the next line, is written on one line too, or the sign would start a list or a quote and cut the formula. Two dollars around the steps of a real list are no formula and stay as they are.
+
 ### Bars in table rows
 
 Markdown cuts a table row into cells at every bar before it looks for math, so `| $P(A|B)$ | words |` would lose its last cell. In a row that would get more cells than its table has columns, `transform_math_delimiters` writes a formula's `|` as `\vert` and its `\|` as `\Vert`. A formula whose bars are all written `\|` cuts no cell and stays as it is. Where TeX takes no `\vert`, such as a column setting `{c|c}`, the bar is written `\|`, which Markdown turns back into a plain bar. In any other row `\|` keeps its Markdown meaning, one plain bar.
+
+The parser also looks for no table in a line that starts with a mark of its own, such as `**`, a backtick or `$`, so in a table without bars at its edges the row `**Sum** | 3` would end the table. `open_rows` (`crates/app/src/reading/table_bars.rs`) puts a bar in front of such a row.
 
 ### Prices
 

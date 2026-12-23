@@ -144,6 +144,24 @@ pub(super) fn block_lead(line: &str) -> usize {
 	line.len() - content.len()
 }
 
+/// How many bytes of `line` are the quote marks, indents and list markers before its content, and
+/// how many quote marks are among them.
+pub(super) fn container_lead(line: &str) -> (usize, usize) {
+	let mut rest = line;
+	let mut quotes = 0;
+	loop {
+		let mut inner = &rest[block_lead(rest)..];
+		if let Some(quoted) = inner.strip_prefix('>') {
+			quotes += 1;
+			inner = quoted;
+		}
+		if inner.len() == rest.len() {
+			return (line.len() - rest.len(), quotes);
+		}
+		rest = inner;
+	}
+}
+
 /// Splits `text` into virtual lines at physical breaks or odd backslash runs before `n`/`r\n`.
 fn virtual_lines(text: &str) -> Vec<(usize, usize)> {
 	let bytes = text.as_bytes();

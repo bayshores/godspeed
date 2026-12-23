@@ -269,7 +269,13 @@ impl Frame {
 					self.ask_page.update(cx, crate::pages::ask::AskPage::leave_ask);
 				}
 			}
-			Place::Settings => self.settings.update(cx, crate::pages::settings::SettingsPage::leave_settings),
+			Place::Settings => {
+				let dragged = self.settings.update(cx, crate::pages::settings::SettingsPage::leave_settings);
+				if dragged {
+					let (background, darkness) = (self.appearance.background(), self.appearance.darkness);
+					self.show_background(&background, darkness, cx);
+				}
+			}
 			_ => {}
 		}
 	}

@@ -482,6 +482,7 @@ impl LessonPage {
 			if !work.steps.is_empty() {
 				self.steps = work.steps.into_iter().map(|s| s.text).collect();
 			}
+			self.sync_writing_box(cx);
 			self.tell_frame_work(cx);
 			if self.reading_file_id != prev_reading {
 				self.refresh_frame(cx);

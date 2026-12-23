@@ -50,6 +50,17 @@ A name too long for its room was cut before any character, so one that ended at 
 
 The tests are `a_cut_keeps_signs_whole_on_one_line` and `a_cut_keeps_signs_whole_on_the_last_of_several_lines`, in the same file.
 
+## The caret beside the last letter and beside an accent
+
+The place nearest to a click was the end of the line for either half of its last letter, so a click could not put the caret in front of that letter. An accent the font cannot merge with its letter has a glyph of its own, and a click could put the caret between the two.
+
+| Where | Change |
+|---|---|
+| `src/text_system/line_layout.rs` | `LineLayout::closest_index_for_x` compares the last glyph's two edges, as it does for every other glyph. |
+| `src/text_system/right_to_left.rs` | `ShapedLine::closest_caret_for_x`, which has the text, gives the nearer side of the whole sign. |
+
+The tests are `a_click_on_the_last_letter_picks_its_nearer_side` and `a_click_never_lands_between_a_letter_and_its_accent`, in `src/text_system/right_to_left.rs`.
+
 ## Right-to-left text
 
 The platform hands over a line's glyphs in the order they stand on the screen. gpui read them as the order of the text, so a wrapped paragraph of Hebrew or Arabic showed its end on the first row and its start on the last, the caret stood at the left edge for every place but the end, a click gave the end or the start, and an underline covered the wrong letters. A line whose glyphs follow the text takes the same path as before.

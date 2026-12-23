@@ -9,6 +9,7 @@ use super::line_layout::{LineLayout, ShapedGlyph, ShapedRun, WrapBoundary, Wrapp
 use crate::{FontId, GlyphId, Pixels, ShapedLine, point, px};
 use smallvec::{SmallVec, smallvec};
 use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// Whether `c` is from a script written from right to left.
 pub fn is_right_to_left(c: char) -> bool {
@@ -411,11 +412,23 @@ impl ShapedLine {
 
     /// The caret place nearest to `x`. Unlike
     /// [`LineLayout::closest_index_for_x`], this is right for right-to-left
-    /// text too.
+    /// text too, and never between a letter and an accent with its own glyph.
     pub fn closest_caret_for_x(&self, x: Pixels) -> usize {
-        match self.caret_row() {
-            Some(row) => row.closest_index_for_x(x),
-            None => self.closest_index_for_x(x),
+        if let Some(row) = self.caret_row() {
+            return row.closest_index_for_x(x);
+        }
+        let index = self.closest_index_for_x(x);
+        let sign = self
+            .text
+            .grapheme_indices(true)
+            .map(|(start, sign)| start..start + sign.len())
+            .find(|sign| sign.contains(&index));
+        match sign {
+            Some(sign) if self.x_for_index(sign.end) - x < x - self.x_for_index(sign.start) => {
+                sign.end
+            }
+            Some(sign) => sign.start,
+            None => index,
         }
     }
 
@@ -606,6 +619,37 @@ mod tests {
         assert_eq!(carets(&line), [(0, 0.), (1, 10.), (2, 20.), (3, 30.)]);
         assert_eq!(boxes(&line, 1..3), [(10., 30.)]);
         assert_eq!(line.advance_before(2), px(20.));
+    }
+
+    #[test]
+    fn a_click_on_the_last_letter_picks_its_nearer_side() {
+        let abc = line(("abc", &[0, 1, 2]));
+        for (x, index) in [(22., 2), (25., 2), (28., 3), (30., 3), (90., 3), (-5., 0)] {
+            assert_eq!(abc.closest_index_for_x(px(x)), index, "at {x}");
+            assert_eq!(abc.closest_caret_for_x(px(x)), index, "at {x}");
+        }
+        let one_letter = line(("é", &[0]));
+        assert_eq!(one_letter.closest_index_for_x(px(2.)), 0);
+        assert_eq!(one_letter.closest_index_for_x(px(8.)), 2);
+        assert_eq!(line(("", &[])).closest_index_for_x(px(8.)), 0);
+    }
+
+    #[test]
+    fn a_click_never_lands_between_a_letter_and_its_accent() {
+        // The bar over the x has a glyph and a width of its own.
+        let places = [(0., 0), (8., 1), (12., 2), (16., 4)];
+        let clicks = [(7., 1), (9., 1), (11., 1), (13., 4), (15., 4)];
+        let inside = line_at("ax\u{304}b", 24., &places);
+        let last = line_at("ax\u{304}", 16., &places[..3]);
+        for (x, index) in clicks {
+            assert_eq!(inside.closest_caret_for_x(px(x)), index, "at {x}");
+            assert_eq!(last.closest_caret_for_x(px(x)), index, "at {x}, at the end");
+        }
+        // The vowel sign stands before its letter, though it comes after it.
+        let swapped = line(("कि", &[3, 0]));
+        for (x, index) in [(2., 0), (9., 0), (12., 6), (18., 6)] {
+            assert_eq!(swapped.closest_caret_for_x(px(x)), index, "at {x}");
+        }
     }
 
     #[test]

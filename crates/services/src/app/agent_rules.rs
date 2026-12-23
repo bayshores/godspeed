@@ -7,7 +7,7 @@ use gs_base::events::EventKind;
 use gs_base::locks::{Guard, LockKey};
 use gs_base::time;
 use gs_core::records::agent_rules::{rule_for, same_where, where_label};
-use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, clean_line};
+use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, clean_line, rule_length_line};
 use gs_json::{Json, json};
 
 use super::settings_record::record_or_new;
@@ -37,7 +37,7 @@ impl From<String> for RuleFailure {
 }
 
 fn too_long() -> RuleFailure {
-	RuleFailure::Refused(format!("A rule is one line of 1 to {RULE_MAX_CHARS} characters."))
+	RuleFailure::Refused(rule_length_line())
 }
 
 fn space_name(app: &App, place: &Json) -> Option<String> {

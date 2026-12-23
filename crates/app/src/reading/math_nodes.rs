@@ -16,8 +16,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, TestSupportExt as _, WeakEntity, Window, canvas, div, px};
 
 use super::band::{Bands, find_tone, on_band};
-use super::repair::{container_lead, formula_rows, repair_math_for_display, strip_quotes, transform_math_delimiters};
-use super::spans::{markdown_math_options, parse_fence_open, parse_mdast};
+use super::repair::{formula_rows, repair_math_for_display, strip_quotes, transform_math_delimiters};
+use super::spans::{container_lead, markdown_math_options, parse_fence_open, parse_mdast};
 use crate::kit::reg;
 use crate::math::{Formula, Laid, MATH_SCALE, Placement, lay_out};
 

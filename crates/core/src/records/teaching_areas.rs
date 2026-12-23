@@ -44,6 +44,17 @@ pub fn clean_line(raw: &str, max: usize) -> String {
 	text::trim(&cut).trim_end_matches(JOINERS).to_owned()
 }
 
+/// What a rule of the wrong length is refused with, to the learner and the teacher alike.
+pub fn rule_length_line() -> String {
+	format!("A rule is one line of 1 to {RULE_MAX_CHARS} characters.")
+}
+
+/// `raw` as one clean line, or why a rule too long is refused: cutting it would drop its end unseen.
+pub fn rule_line(raw: &str) -> Result<String, String> {
+	let rule = clean_line(raw, usize::MAX);
+	if rule.chars().count() > RULE_MAX_CHARS { Err(rule_length_line()) } else { Ok(rule) }
+}
+
 /// A rule list as stored: strings only, one line each, no repeats, at most RULES_MAX.
 pub fn sanitize_rules(raw: &Json) -> Vec<String> {
 	let mut out: Vec<String> = Vec::new();
@@ -142,6 +153,15 @@ mod tests {
 		assert_eq!(clean_line("😀😀😀", 2), "😀😀");
 		assert_eq!(sanitize_rules(&json!(["x", 1, " x ", "y"])), ["x", "y"]);
 		assert!(sanitize_rules(&json!("x")).is_empty());
+	}
+
+	#[test]
+	fn a_rule_too_long_is_refused_whole_and_never_cut() {
+		let longest = "a".repeat(RULE_MAX_CHARS);
+		assert_eq!(rule_line(&longest), Ok(longest.clone()));
+		assert_eq!(rule_line(&format!("{longest}b")), Err("A rule is one line of 1 to 200 characters.".to_owned()));
+		assert_eq!(rule_line(&format!("  {}   b ", "a".repeat(RULE_MAX_CHARS - 2))), Ok(format!("{} b", "a".repeat(RULE_MAX_CHARS - 2))), "extra spaces counted");
+		assert_eq!(rule_line("  "), Ok(String::new()));
 	}
 
 	#[test]

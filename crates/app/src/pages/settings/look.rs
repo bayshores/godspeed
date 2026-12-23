@@ -1,6 +1,6 @@
 //! Settings, Appearance: the window's background and its darkness. A tap saves one field of
 //! `look`; while the darkness slider or a color strip is dragged the window follows and
-//! nothing is saved until it is let go.
+//! nothing is saved until it is let go. Leaving Settings before that drops the drag.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -235,6 +235,9 @@ impl SettingsPage {
 
 	/// The window follows a strip being dragged: the fog's color or the plain color, as `of` makes it.
 	pub(crate) fn slide_color(&mut self, of: fn(u32) -> Background, pick: Oklch, cx: &mut Context<Self>) {
+		if !self.active {
+			return;
+		}
 		self.look.color_draft = Some(pick);
 		let dark = self.appearance_now().darkness;
 		let _ = self.frame.update(cx, |frame, cx| frame.show_background(&of(rgb_of(pick)), dark, cx));
@@ -257,6 +260,9 @@ impl SettingsPage {
 
 	/// The window follows the darkness slider while it is dragged.
 	pub(crate) fn slide_darkness(&mut self, dark: f32, cx: &mut Context<Self>) {
+		if !self.active {
+			return;
+		}
 		self.look.dark_draft = Some(dark);
 		let background = self.appearance_now().background();
 		let _ = self.frame.update(cx, |frame, cx| frame.show_background(&background, dark, cx));

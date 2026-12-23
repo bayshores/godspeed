@@ -1,4 +1,4 @@
-// Modified for godspeed: a drag over right-to-left text (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: a drag over right-to-left text, and one that takes whole signs (NOTICE-MODIFICATIONS.md).
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -22,6 +22,7 @@ use crate::touch_selection::{
     EdgeDrag, SelectionEdge, TouchHandle, TouchSelectionSnapshot, caret_in_view, caret_line_box,
 };
 use crate::{AutoScroll, GlobalState};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// An opaque selection layer identifier.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -533,8 +534,9 @@ fn selection_range_for_run(
     }
 
     let mut range = None;
-    for (offset, character) in run.text.char_indices() {
-        let next_offset = offset + character.len_utf8();
+    // Modified for godspeed: a sign of several characters is taken whole.
+    for (offset, sign) in run.text.grapheme_indices(true) {
+        let next_offset = offset + sign.len();
         let Some(position) = run.layout.position_for_index(offset) else {
             continue;
         };
@@ -4143,6 +4145,33 @@ mod tests {
         assert_eq!(reversed.ranges(), &[Some(1..7)]);
         assert!(forward.is_active());
         assert!(reversed.is_active());
+    }
+
+    /// Modified for godspeed: a flag, or a letter with its accent apart, is
+    /// selected whole or not at all.
+    #[gpui::test]
+    fn a_drag_takes_a_sign_of_several_characters_whole(cx: &mut TestAppContext) {
+        for text in ["a\u{1F1FA}\u{1F1F8}b", "ae\u{301}b"] {
+            let (text, layout) = laid_out_runs(&[text], cx).pop().unwrap();
+            let run = text_run(0, text.clone(), layout.clone());
+            let last = text.len() - 1;
+            let place = |index| layout.position_for_index(index).unwrap();
+            // Past the middle of the sign, on its second character.
+            let on_the_sign = place(1) + point((place(last).x - place(1).x) * 0.7, px(0.));
+            for (edge, selected) in [(0, 0..last), (text.len(), last..text.len())] {
+                for (start, end) in [(place(edge), on_the_sign), (on_the_sign, place(edge))] {
+                    let projection = project_ranges(
+                        Some(plain_snapshot(start, end)),
+                        std::slice::from_ref(&run),
+                    );
+                    assert_eq!(
+                        projection.ranges(),
+                        &[Some(selected.clone())],
+                        "in {text:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[gpui::test]

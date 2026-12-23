@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use gpui_kit::SharedString;
 
 use gs_base::time;
-use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, clean_line};
+use gs_core::records::teaching_areas::RULES_MAX;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, Obj, json};
 
@@ -547,20 +547,19 @@ pub(crate) fn rules_patch(area_id: &str, rules: &[String]) -> Json {
 	json!({ "rules": Json::Obj(areas) })
 }
 
-/// Appends one cleaned rule to `existing`, enforcing `RULE_MAX_CHARS`, `RULES_MAX`, and uniqueness.
-pub(crate) fn add_rule_line(existing: &[String], raw: &str) -> Result<Vec<String>, &'static str> {
-	let cleaned = clean_line(raw, RULE_MAX_CHARS);
-	if cleaned.is_empty() {
+/// Appends the clean line `rule` to `existing`, enforcing `RULES_MAX` and uniqueness.
+pub(crate) fn add_rule_line(existing: &[String], rule: String) -> Result<Vec<String>, &'static str> {
+	if rule.is_empty() {
 		return Err("Write a rule first.");
 	}
-	if existing.contains(&cleaned) {
+	if existing.contains(&rule) {
 		return Err("You already have that rule.");
 	}
 	if existing.len() >= RULES_MAX {
 		return Err("You can add up to 20 rules here.");
 	}
 	let mut next = existing.to_vec();
-	next.push(cleaned);
+	next.push(rule);
 	Ok(next)
 }
 
@@ -907,6 +906,6 @@ mod tests {
 		assert_eq!(stringify(&rules_patch("voice", &["Keep answers short.".to_owned()])), r#"{"rules":{"voice":["Keep answers short."]}}"#);
 		assert_eq!(stringify(&rules_patch("voice", &[])), r#"{"rules":{"voice":null}}"#);
 		assert_eq!(tavily_usage_line(Some(1000)), "of 1,000 searches used this month");
-		assert!(add_rule_line(&["Short.".to_owned()], "Short.").is_err());
+		assert!(add_rule_line(&["Short.".to_owned()], "Short.".to_owned()).is_err());
 	}
 }

@@ -2,7 +2,7 @@
 //! other page can reach. A plugin's files come from its folder with the policy the server gives
 //! them today: code only from its own folder, the network only at its manifest's hosts, and a
 //! sandbox, so the page has an origin of its own with no storage and no cookie. A demo is the
-//! teacher's HTML in the same sandbox with the network open, as in the lesson's card.
+//! teacher's HTML in the same sandbox, with the network open and with forms allowed.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -18,8 +18,10 @@ pub(crate) const NAME: &str = "godspeed";
 /// Where a demo's page is.
 const DEMO_PATH: &str = "/demo/index.html";
 
-/// A demo's only rule, which a page cannot lift: the sandbox.
-const DEMO_POLICY: &str = "sandbox allow-scripts";
+/// A demo's only rule, which a page cannot lift: the sandbox. Without `allow-forms` Windows' browser
+/// never tells the page's own script that a form was sent. The window refuses to go where a form
+/// leads.
+const DEMO_POLICY: &str = "sandbox allow-scripts allow-forms";
 
 /// The server writes a plugin's policy for its own address and port; the scheme's address takes
 /// that address's place, so any port will do.
@@ -136,6 +138,12 @@ mod tests {
 		] {
 			assert_eq!(is_place_in(&url, &entry), within, "{url}");
 		}
+	}
+
+	#[test]
+	fn a_demo_may_use_forms_and_still_has_no_origin_of_the_apps() {
+		assert!(DEMO_POLICY.split(' ').any(|word| word == "allow-forms"));
+		assert!(!DEMO_POLICY.contains("allow-same-origin"));
 	}
 
 	#[test]

@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, Focusable as _, ScrollHandle, SharedString, Subscription, Task, Window};
-use gs_core::records::teaching_areas::{DEFAULT_RULE_AREA, RULE_MAX_CHARS, clean_line};
+use gs_core::records::teaching_areas::{DEFAULT_RULE_AREA, rule_line};
 use gs_core::session::jobs::JobKind;
 use gs_json::{Json, Obj, json};
 use gs_services::app::merge_changes;
@@ -333,19 +333,32 @@ impl SettingsTeachingPage {
 		));
 	}
 
+	/// The rule typed in `input` as one clean line. One too long stays in its field, and its card
+	/// says why.
+	fn typed_rule(&mut self, input: &Entity<InputState>, cx: &mut Context<Self>) -> Option<String> {
+		match rule_line(&input.read(cx).value()) {
+			Ok(rule) => Some(rule),
+			Err(why) => {
+				self.error = Some((TeachingCard::Rules, why.into()));
+				cx.notify();
+				None
+			}
+		}
+	}
+
 	/// Adds the typed rule to the rules for every lesson.
 	pub(crate) fn add_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
-		let raw = self.rule_input.read(cx).value().to_string();
+		let Some(typed) = self.typed_rule(&self.rule_input.clone(), cx) else { return };
 		let Some(view) = self.settings.ready() else { return };
-		if view.rules().iter().any(|(_, rule)| *rule == clean_line(&raw, RULE_MAX_CHARS)) {
+		if view.rules().iter().any(|(_, rule)| *rule == typed) {
 			self.error = Some((TeachingCard::Rules, "You already have that rule.".into()));
 			cx.notify();
 			return;
 		}
-		match add_rule_line(&view.rules_for(DEFAULT_RULE_AREA), &raw) {
+		match add_rule_line(&view.rules_for(DEFAULT_RULE_AREA), typed) {
 			Ok(next_rules) => {
 				let next = rules_patch(DEFAULT_RULE_AREA, &next_rules);
 				self.commit_agent(TeachingCard::Rules, next, CommitAfter::ClearRuleInput(window.window_handle()), cx);
@@ -411,8 +424,8 @@ impl SettingsTeachingPage {
 		if self.busy {
 			return;
 		}
-		let Some(input) = self.rule_edit(area_id, old) else { return };
-		let cleaned = clean_line(&input.read(cx).value(), RULE_MAX_CHARS);
+		let Some(input) = self.rule_edit(area_id, old).cloned() else { return };
+		let Some(cleaned) = self.typed_rule(&input, cx) else { return };
 		let Some(view) = self.settings.ready() else { return };
 		let mut rules = view.rules_for(area_id);
 		if cleaned.is_empty() {

@@ -5,6 +5,7 @@
 //! window closes. What it posts to its parent comes to the window's owner as a `PageEvent`.
 
 use std::cell::Cell;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::*;
@@ -27,6 +28,25 @@ use super::scheme::{self, Page};
 /// In a frame, `parent.postMessage` reaches the app. In a window of its own the page is its own
 /// parent, so its posts are sent through wry's channel to the app instead.
 const PARENT: &str = r#"Object.defineProperty(window, "postMessage", { value: (message) => window.ipc.postMessage(JSON.stringify(message)) });"#;
+
+/// How soon after a load a demo may load again.
+pub(crate) const RELOAD_GAP: Duration = Duration::from_secs(1);
+
+/// The loads of a demo's own address. A Reset may load the page again, but a page that reloads
+/// itself as it loads is refused, since it would never stop.
+#[derive(Default)]
+pub(super) struct DemoLoads(Cell<Option<Instant>>);
+
+impl DemoLoads {
+	/// Whether the demo may load at `now`; if so, that is its last load.
+	pub(super) fn may_load(&self, now: Instant) -> bool {
+		let settled = self.0.get().is_none_or(|last| now.duration_since(last) >= RELOAD_GAP);
+		if settled {
+			self.0.set(Some(now));
+		}
+		settled
+	}
+}
 
 /// What the page did, for the window's owner.
 pub(crate) enum PageEvent {
@@ -235,7 +255,8 @@ fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBu
 	let origin = format!("{}/", scheme::origin());
 	let posted = events.clone();
 	let opened = Cell::new(false);
-	// Only a demo's links to its own parts are let through: a plugin's page stays at its entry.
+	let loads = DemoLoads::default();
+	// Only a demo may load again and follow links to its own parts: a plugin's page stays at its entry.
 	let is_demo = matches!(page, Page::Demo { .. });
 	builder
 		.with_url(&entry)
@@ -255,8 +276,10 @@ fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBu
 			}
 		})
 		.with_navigation_handler(move |url| {
-			// The entry loads once; empty frames of the page's own are fine. wry asks for frames too.
-			if (url == entry && !opened.replace(true)) || (is_demo && scheme::is_place_in(&url, &entry)) || url.starts_with("about:") {
+			// A plugin's entry loads once, as its handshake does; empty frames of the page's own are fine.
+			// wry asks for frames too.
+			let may_load = url == entry && if is_demo { loads.may_load(Instant::now()) } else { !opened.replace(true) };
+			if may_load || (is_demo && scheme::is_place_in(&url, &entry)) || url.starts_with("about:") {
 				return true;
 			}
 			// Err only once the window is closing and nobody listens.
@@ -268,4 +291,21 @@ fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBu
 		.with_incognito(true)
 		// Timers keep running in a window nobody looks at, as in a hidden self-test.
 		.with_background_throttling(BackgroundThrottlingPolicy::Disabled)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_demo_loads_again_on_a_reset_and_not_while_it_loads() {
+		let loads = DemoLoads::default();
+		let opened = Instant::now();
+		assert!(loads.may_load(opened));
+		assert!(!loads.may_load(opened + RELOAD_GAP / 2), "a page that reloads itself would never stop");
+		let reset = opened + RELOAD_GAP;
+		assert!(loads.may_load(reset));
+		assert!(!loads.may_load(reset + RELOAD_GAP / 2));
+		assert!(loads.may_load(reset + RELOAD_GAP), "every reset works, not only the first");
+	}
 }

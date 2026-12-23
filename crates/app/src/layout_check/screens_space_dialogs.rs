@@ -14,6 +14,7 @@ use gs_base::config::Paths;
 use gs_base::fsx::write_atomic;
 use gs_base::ids;
 use gs_core::contracts::space::Replies;
+use gs_core::records::teaching_areas::{RULE_MAX_CHARS, rule_length_line};
 use gs_core::spaces::work_weight::WeightTier;
 use gs_json::json;
 use gs_services::spaces::update_space;
@@ -177,6 +178,73 @@ fn a_half_typed_rule_waits_while_the_learner_is_in_another_app() {
 	cx.update_window(window, |_, window, cx| name_input.update(cx, |input, cx| input.focus(window, cx))).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(shown(&mut cx), (vec![TYPED_RULE.to_owned()], String::new()), "going on to another field did not add the rule");
+}
+
+/// A rule too long to save is never cut. On every way out of its field and of the dialog its words
+/// stay in the field and the dialog says why, and Esc asks before it drops them.
+#[test]
+fn a_rule_too_long_keeps_its_words_on_every_way_out() {
+	let place = Place::Space { id: FULL.into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| progress_full(clock::now_ms()), place);
+	bring_to_front(&mut cx, window);
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.open_edit_space(FULL.into(), window, cx))).unwrap();
+	let dialog = cx.update(|cx| frame.read(cx).space_dialog().cloned()).expect("Edit space dialog did not open");
+	let (rule_input, name_input) = cx.update(|cx| (dialog.read(cx).rule_input.clone(), dialog.read(cx).name_input.clone()));
+	settle(&mut cx, window);
+	let long = "a".repeat(RULE_MAX_CHARS + 1);
+	let shows = |cx: &mut HeadlessAppContext, id: &str| cx.update_window(window, |_, window, _| window.try_find(reg(id)).is_some()).unwrap();
+	let type_it = |cx: &mut HeadlessAppContext| {
+		cx.update_window(window, |_, window, cx| {
+			dialog.update(cx, |state, _| state.error = None);
+			rule_input.update(cx, |input, cx| {
+				input.focus(window, cx);
+				input.set_value(long.clone(), window, cx);
+			});
+		})
+		.unwrap();
+		settle(cx, window);
+	};
+	let check_kept = |cx: &mut HeadlessAppContext, way: &str| {
+		let (rules, words, error) = cx.update(|cx| {
+			let state = dialog.read(cx);
+			(state.rules.clone(), rule_input.read(cx).value().to_string(), state.error.clone())
+		});
+		assert_eq!((rules, words), (vec![], long.clone()), "{way}: the rule was cut or lost");
+		assert_eq!(error, Some(SharedString::from(rule_length_line())), "{way}: nothing said why");
+		assert!(shows(cx, "dialog:space-dialog"), "{way}: the dialog closed");
+	};
+
+	for way in ["Return", "another field", "Save", "Close space"] {
+		type_it(&mut cx);
+		match way {
+			"Save" => click_and_settle(&mut cx, window, ctl("space-dialog", "save")),
+			"Close space" => click_and_settle(&mut cx, window, ctl("space-dialog", "close-space")),
+			"Return" => cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap(),
+			_ => cx.update_window(window, |_, window, cx| name_input.update(cx, |input, cx| input.focus(window, cx))).unwrap(),
+		}
+		settle(&mut cx, window);
+		check_kept(&mut cx, way);
+	}
+
+	for (answer, stays) in [("discard-keep", true), ("discard-go", false)] {
+		type_it(&mut cx);
+		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+		settle(&mut cx, window);
+		check_kept(&mut cx, "Esc");
+		assert!(shows(&mut cx, "space-dialog:discard"), "Esc over a rule too long did not ask first");
+		click_and_settle(&mut cx, window, ctl("space-dialog", answer));
+		assert_eq!(shows(&mut cx, "dialog:space-dialog"), stays, "{answer}");
+		if stays {
+			check_kept(&mut cx, "Keep editing");
+			cx.update_window(window, |_, window, cx| {
+				rule_input.update(cx, |input, cx| input.focus(window, cx));
+				window.input("b", cx);
+			})
+			.unwrap();
+			settle(&mut cx, window);
+			assert_eq!(cx.update(|cx| dialog.read(cx).error.clone()), None, "typing again left the line about the words before");
+		}
+	}
 }
 
 fn check_menu_lists_closed_spaces() {

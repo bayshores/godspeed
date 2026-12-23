@@ -1,4 +1,4 @@
-// Modified for godspeed: the letter reveal's caret, and places in right-to-left text (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal's caret, places in right-to-left text, and a drag that takes whole signs (NOTICE-MODIFICATIONS.md).
 pub(crate) mod right_to_left;
 mod selection_paint;
 
@@ -41,6 +41,7 @@ use crate::{
     text::text_view::{LinkClickHandlerFn, handle_link_click},
     text_selection::text_rows_extent,
 };
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// The style applied to one range of inline text.
 ///
@@ -1885,17 +1886,18 @@ fn project_selection(
 
     let row_left = text_layout.position_for_index(0).map(|origin| origin.x);
     let mut selection: Option<Selection> = None;
-    for (offset, c) in text.char_indices() {
+    // Modified for godspeed: a sign of several characters is taken whole.
+    for (offset, sign) in text.grapheme_indices(true) {
         let Some(mut pos) = text_layout.position_for_index(offset) else {
             continue;
         };
-        let next_offset = offset + c.len_utf8();
+        let next_offset = offset + sign.len();
         let mut char_width = line_height.half();
         match (text_layout.position_for_index(next_offset), row_left) {
             (Some(next_pos), _) if next_pos.y == pos.y => char_width = next_pos.x - pos.x,
             // GPUI places a wrap boundary at the end of the row above, but its
             // glyph starts the next row.
-            (Some(next_pos), Some(row_left)) if c != '\n' && next_pos.y > pos.y => {
+            (Some(next_pos), Some(row_left)) if !sign.ends_with('\n') && next_pos.y > pos.y => {
                 pos = point(row_left, next_pos.y);
                 char_width = next_pos.x - row_left;
             }
@@ -2236,7 +2238,51 @@ mod row_selection_tests {
         test_draw::in_prepaint,
         test_fonts::{BODY, WideMonoTextSystem},
     };
-    use gpui::{AvailableSpace, TestApp, size};
+    use gpui::{
+        AvailableSpace, FontId, GlyphId, LineLayout, ShapedGlyph, ShapedRun, TestApp, size,
+    };
+
+    /// Modified for godspeed: a drag takes or leaves all characters of a sign
+    /// that is drawn as one glyph.
+    #[test]
+    fn a_drag_takes_a_sign_of_several_characters_whole() {
+        for sign in ["\u{1F1FA}\u{1F1F8}", "e\u{301}"] {
+            let text = format!("a{sign}b");
+            let last = text.len() - 1;
+            let glyph = |(x, index): (f32, usize)| ShapedGlyph {
+                id: GlyphId(0),
+                position: point(px(x), px(0.)),
+                index,
+                is_emoji: false,
+            };
+            let mut line = WrappedLineLayout::default();
+            line.unwrapped_layout = Arc::new(LineLayout {
+                width: px(40.),
+                runs: vec![ShapedRun {
+                    font_id: FontId(0),
+                    glyphs: [(0., 0), (10., 1), (30., last)].map(glyph).to_vec(),
+                }],
+                len: text.len(),
+                ..Default::default()
+            });
+            let layout = PaintedSelectionLayout {
+                lines: smallvec::smallvec![Arc::new(line)],
+                bounds: Bounds::new(point(px(0.), px(0.)), size(px(40.), px(20.))),
+                line_height: px(20.),
+                len: text.len(),
+            };
+            // Three quarters of the way across the sign.
+            let on_the_sign = point(px(25.), px(10.));
+            for (edge, selected) in [(-1., 0..last), (41., last..text.len())] {
+                let edge = point(px(edge), px(10.));
+                for (start, end) in [(edge, on_the_sign), (on_the_sign, edge)] {
+                    let selection = project_selection(&text, &layout, None, false, start, end)
+                        .expect("the drag covers a letter");
+                    assert_eq!(selection.start..selection.end, selected, "in {text:?}");
+                }
+            }
+        }
+    }
 
     /// The byte range each laid-out row holds, a row's trailing space included.
     fn rows(layout: &TextLayout) -> Vec<Range<usize>> {
@@ -2269,6 +2315,7 @@ mod row_selection_tests {
             for text in [
                 "Approve the draft first. Sending still requires the applicable approval.",
                 "Reply sent.\nSending still requires the applicable approval.",
+                "Reply sent.\r\nSending still requires the applicable approval.",
             ] {
                 for wrap_width in [100., 200., 1000.] {
                     let runs = text_runs(text.len(), &style, &[]);

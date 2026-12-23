@@ -2,17 +2,19 @@
 //! talked with, made to try the network and to leave its address, then closed. The run waits
 //! `WATCH` before the first window opens, before each one closes and after it closed, so a watcher
 //! can measure the app without a browser, with one, and whether each one's browser processes end.
-//! Last, the check a demo passes before it reaches a lesson runs on a demo with known faults.
+//! A small demo of the test's own then has its form sent and its page reloaded. Last, the check a
+//! demo passes before it reaches a lesson runs on a demo with known faults.
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{App, AsyncApp, Entity, Subscription};
 
 use super::{Run, report};
 use crate::browser::headless_probe::run_demo;
-use crate::browser::{Handshake, PageEvent, PageWindow, READY_WITHIN};
+use crate::browser::{Handshake, Page, PageEvent, PageWindow, READY_WITHIN, RELOAD_GAP};
 use crate::lesson_bar::LessonBar;
 
 pub(super) const PLUGIN: &str = "a hidden browser window shows the lesson's plugin";
@@ -37,6 +39,12 @@ const TRY_TO_LEAVE: &str = r#"(async () => {
 const FAULTY_DEMO: &str = r#"<!doctype html><script>throw new Error("boom")</script>
 <script>localStorage.setItem("speed", "1")</script>
 <script>try { sessionStorage.setItem("speed", "1"); console.error("sessionStorage is open"); } catch {}</script>"#;
+/// Tells the app each time it loads and when its form's own listener ran.
+const FORM_DEMO: &str = r#"<!doctype html><form><button>Go</button></form><script>
+const say = (step) => parent.postMessage({ selfTest: step }, "*");
+document.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); say("sent"); });
+say("loaded");
+</script>"#;
 const AWAY: &str = "https://example.invalid/away";
 
 /// What the page did when it tried to leave.
@@ -53,7 +61,10 @@ pub(super) fn check(bar: Entity<LessonBar>, run: Rc<RefCell<Run>>, started: Inst
 		cx.background_executor().timer(WATCH).await;
 		let outcome = plugin(&bar, started, cx).await;
 		report(&run, PLUGIN, outcome);
-		let outcome = demo(&bar, started, cx).await;
+		let outcome = match demo(&bar, started, cx).await {
+			Ok(summary) => form_and_reset(cx).await.map(|()| format!("{summary}; a demo's form and reset work")),
+			failed => failed,
+		};
 		report(&run, DEMO, outcome);
 		let outcome = demo_check(cx).await;
 		report(&run, DEMO_CHECK, outcome);
@@ -130,6 +141,36 @@ async fn demo(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) -> R
 		(format!("{summary}; GTK windows left {windows}, GTK events running {pumping}"), held && windows == 0 && !pumping)
 	};
 	if held { Ok(summary) } else { Err(format!("{summary}; errors {errors:?}")) }
+}
+
+/// Opens `FORM_DEMO`, presses its button and reloads it, as a learner's Enter and Reset do.
+async fn form_and_reset(cx: &mut AsyncApp) -> Result<(), String> {
+	let said = Rc::new(RefCell::new(Vec::<String>::new()));
+	let (page, _listening) = cx.update(|cx| {
+		let page = PageWindow::open(Page::Demo { title: "Form".to_owned(), html: Arc::from(FORM_DEMO) }, false, cx)?;
+		let said = said.clone();
+		let listening = cx.subscribe(&page, move |_, event: &PageEvent, _| {
+			if let PageEvent::Message(message) = event
+				&& let Some(step) = message["selfTest"].as_str()
+			{
+				said.borrow_mut().push(step.to_owned());
+			}
+		});
+		Ok::<_, String>((page, listening))
+	})?;
+	let outcome = send_and_reload(&page, &said, cx).await;
+	cx.update(|cx| PageWindow::close(&page, cx));
+	outcome
+}
+
+async fn send_and_reload(page: &Entity<PageWindow>, said: &RefCell<Vec<String>>, cx: &mut AsyncApp) -> Result<(), String> {
+	let count = |step: &str| said.borrow().iter().filter(|said| *said == step).count();
+	until(cx, "load of the demo with a form", STEP, |_| (count("loaded") == 1).then_some(())).await?;
+	cx.update(|cx| page.read(cx).run(r#"document.querySelector("button").click()"#));
+	until(cx, "submit event in the demo's form", STEP, |_| (count("sent") == 1).then_some(())).await?;
+	cx.background_executor().timer(RELOAD_GAP).await;
+	cx.update(|cx| page.read(cx).run("location.reload()"));
+	until(cx, "second load after the demo's reset", STEP, |_| (count("loaded") == 2).then_some(())).await
 }
 
 /// The demo check must find both faults of `FAULTY_DEMO` with their text, and nothing else.

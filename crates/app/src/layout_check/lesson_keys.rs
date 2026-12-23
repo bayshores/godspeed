@@ -44,7 +44,7 @@ use crate::pages::lesson_state::{Failed, TryAgain};
 use crate::pages::{Place, SpacePage};
 use crate::reading::cite::Source;
 use crate::records::feed::tests::RUNTIME;
-use crate::records::lesson::{LessonLoad, LessonRecord, PendingQuestion, StepJump};
+use crate::records::lesson::{LessonLoad, LessonRecord, LiveWork, PendingQuestion, StepJump};
 use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
 use crate::view_state::{RightTab, dock_key};
@@ -862,7 +862,47 @@ fn reload(record: Option<LessonRecord>, failure: Option<&str>) -> LessonLoad {
 	LessonLoad { record, model: None, effort: None, extras: Default::default(), work: Default::default(), failure: failure.map(SharedString::from), running: false }
 }
 
+/// The load that finds the teacher's turn over brings the go-ahead key and the + key with it. Work
+/// that ends before its record is read gives back the + key alone: the key waits for the record.
+#[test]
+fn the_go_ahead_and_plus_come_back_with_the_load_that_ends_the_turn() {
+	let given_up = || LessonRecord { teacher_spoke: true, after_give_up: true, ..lesson_fixture::empty_record() };
+	let mut lesson = Opened::at(WIDE);
+	let page = lesson.page.clone();
+	let begin = |lesson: &mut Opened| {
+		lesson.cx.update(|cx| {
+			page.update(cx, |page, cx| {
+				page.apply_record(given_up(), true, cx);
+				let work = LiveWork { live: true, cause: Some(TurnCause::Message), ..Default::default() };
+				page.apply_work(work, true, cx);
+				page.set_fixture_waits(Waits::Nothing(None), cx);
+			})
+		});
+		assert_eq!(lesson.next_and_plus(), (None, false), "a running turn left a key to press");
+	};
+	let go = || Some(NextKey::Go("Continue".into()));
+
+	begin(&mut lesson);
+	lesson.cx.update(|cx| page.update(cx, |page, cx| page.apply_load(reload(Some(given_up()), None), cx)));
+	assert_eq!(lesson.next_and_plus(), (go(), true), "the load that ended the turn left a key out");
+
+	begin(&mut lesson);
+	lesson.cx.update(|cx| page.update(cx, |page, cx| page.apply_work(LiveWork::default(), false, cx)));
+	assert_eq!(lesson.next_and_plus(), (None, true), "the work's end alone");
+	lesson.cx.update(|cx| page.update(cx, |page, cx| page.apply_load(reload(Some(given_up()), None), cx)));
+	assert_eq!(lesson.next_and_plus(), (go(), true), "the record after the work's end");
+}
+
 impl Opened {
+	/// The key that moves the lesson on, and whether the + key can be pressed.
+	fn next_and_plus(&mut self) -> (Option<NextKey>, bool) {
+		self.cx.update(|cx| {
+			let page = self.page.read(cx);
+			let next = if let Waits::Nothing(next) = &page.waits { next.clone() } else { None };
+			(next, page.writing.read(cx).attach_allowed())
+		})
+	}
+
 	fn keep_failure(&mut self, kept: &Failed, then: &dyn Fn(&mut LessonPage, &mut gpui_kit::Context<LessonPage>)) -> Option<Failed> {
 		self.cx.update(|cx| {
 			self.page.update(cx, |page, cx| {

@@ -14,9 +14,10 @@ mod scheme;
 pub(crate) use demo::{DemoEvent, DemoSession};
 #[cfg(target_os = "linux")]
 pub(crate) use gtk_host::left as gtk_left;
-pub(crate) use page_window::{PageEvent, PageWindow};
+pub(crate) use page_window::{PageEvent, PageWindow, RELOAD_GAP};
 pub(crate) use plugin_session::{PluginSession, PluginSessionEvent, READY_WITHIN};
 pub(crate) use plugin_talk::Handshake;
+pub(crate) use scheme::Page;
 
 /// The window a page's web view lives in: a gpui window of its own, or on Linux, where gpui's window
 /// has no handle wry can draw in, a GTK one.

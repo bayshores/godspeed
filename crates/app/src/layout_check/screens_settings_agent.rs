@@ -14,6 +14,7 @@ use gpui_kit::{AnyElement, AnyWindowHandle, Context, ElementId, Entity, Headless
 use gs_base::config::Paths;
 use gs_base::events::EventKind;
 use gs_base::ids;
+use gs_core::records::teaching_areas::{RULE_MAX_CHARS, rule_length_line};
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 
@@ -35,7 +36,7 @@ use crate::pages::Place;
 use crate::pages::settings::SettingsSection;
 use crate::pages::settings_plugins::SettingsPluginsPage;
 use crate::pages::settings_teacher::SettingsTeacherPage;
-use crate::pages::settings_teaching::SettingsTeachingPage;
+use crate::pages::settings_teaching::{SettingsTeachingPage, TeachingCard};
 use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::settings_agent::{
@@ -872,6 +873,48 @@ fn opening_another_rule_keeps_the_words_typed_in_the_first() {
 	assert_eq!(words(&mut cx), [None, None, Some(THIRD.1.to_owned())], "Esc did not close the field typed in, alone");
 	assert!(escape(&mut cx));
 	assert_eq!(words(&mut cx), [None, None, None], "Esc did not close the last opened field");
+}
+
+/// A rule too long to save, typed new or over a saved one, is refused and never cut: its words stay
+/// in the field, and the card says why.
+#[test]
+fn a_rule_too_long_is_refused_with_its_words_kept() {
+	const SAVED: (&str, &str) = ("voice", "Keep explanations under four sentences unless I ask for more.");
+	let mut cx = headless::context();
+	let (window, harness) = headless::open(&mut cx, size(px(1200.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+	show_teacher(&mut cx, window, &harness, sample_teaching_fixture());
+	settle(&mut cx, window);
+	let teaching = cx.update(|cx| harness.read(cx).teaching.clone());
+	let long = "a".repeat(RULE_MAX_CHARS + 1);
+	let rules = |cx: &mut HeadlessAppContext| cx.update(|cx| teaching.read(cx).settings.ready().map(TeachingSettingsView::rules));
+	let before = rules(&mut cx);
+	for over_saved in [false, true] {
+		let words = cx
+			.update_window(window, |_, window, cx| {
+				teaching.update(cx, |t, cx| {
+					if over_saved {
+						t.begin_edit_rule(SAVED.0, SAVED.1.to_owned(), window, cx);
+					}
+					t.error = None;
+					let open = if over_saved { t.rule_edit(SAVED.0, SAVED.1).cloned() } else { Some(t.rule_input.clone()) };
+					let input = open.expect("the saved rule opened");
+					input.update(cx, |input, cx| input.set_value(long.clone(), window, cx));
+					if over_saved {
+						t.save_edit_rule(SAVED.0, SAVED.1, cx);
+					} else {
+						t.add_rule(window, cx);
+					}
+					let still_open = !over_saved || t.rule_edit(SAVED.0, SAVED.1).is_some();
+					still_open.then(|| input.read(cx).value().to_string())
+				})
+			})
+			.unwrap();
+		settle(&mut cx, window);
+		assert_eq!(words, Some(long.clone()), "over a saved rule {over_saved}: the words were cut or lost");
+		assert_eq!(cx.update(|cx| teaching.read(cx).error_on(TeachingCard::Rules)), Some(rule_length_line().into()), "over a saved rule {over_saved}: nothing said why");
+		assert_eq!(rules(&mut cx), before, "over a saved rule {over_saved}: a rule was saved");
+		assert!(shows(&mut cx, window, "txt:settings-teaching:rules-error".into()), "over a saved rule {over_saved}: the card does not show the line");
+	}
 }
 
 fn locked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
