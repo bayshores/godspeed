@@ -9,7 +9,6 @@ mod ioerr;
 mod mathml;
 pub mod office;
 mod office_math;
-mod raised;
 mod smart_art;
 mod symbol_font;
 pub mod text;

@@ -1,19 +1,38 @@
-//! The one rule for writing raised and lowered text on a plain line, for Word, slides and EPUB:
+//! The one rule for writing raised and lowered text on a plain line, for Word, slides, EPUB, web pages and replies:
 //! 2 with a raised 10 is "2^(10)", so it never reads as 210. Text everybody reads right without
 //! the mark stays as it is: 1st, nth, H2O.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Level {
+pub enum Level {
 	Raised,
 	Lowered,
 }
 
 impl Level {
-	pub(crate) fn mark(self, text: &str) -> String {
+	pub fn mark(self, text: &str) -> String {
 		match self {
 			Level::Raised => format!("^({text})"),
 			Level::Lowered => format!("_({text})"),
 		}
+	}
+
+	/// Writes `run`, raised or lowered text, at the end of `line`, between the characters a reader
+	/// sees before and after it.
+	pub fn write(self, run: &str, (before, next): (Option<char>, Option<char>), line: &mut String) {
+		let text = run.trim();
+		if text.is_empty() {
+			line.push_str(run);
+			return;
+		}
+		// A space at the run's edge stays outside the brackets.
+		let (lead, tail) = (&run[..run.len() - run.trim_start().len()], &run[run.trim_end().len()..]);
+		line.push_str(lead);
+		if self.needs_no_mark(text, lead.chars().next().or(before), tail.chars().next().or(next)) {
+			line.push_str(text);
+		} else {
+			line.push_str(&self.mark(text));
+		}
+		line.push_str(tail);
 	}
 
 	/// Whether `text` reads right without the mark, standing between these characters.
@@ -31,16 +50,36 @@ impl Level {
 	}
 }
 
+/// The last character a reader sees of `line`, written in Markdown: the signs of italics, bold, code
+/// and formulas and the tags that end there are not drawn.
+pub fn last_drawn(line: &str) -> Option<char> {
+	let mut line = line;
+	loop {
+		line = line.trim_end_matches(['*', '_', '$', '`']);
+		match line.rfind('<') {
+			Some(at) if line.ends_with('>') && line[at..].starts_with("</") => line = &line[..at],
+			_ => return line.chars().next_back(),
+		}
+	}
+}
+
+/// Whether `run`, a raised part between `before` and `after` in Markdown, is the number of a source
+/// or a note, which gets no mark: a number in brackets, or a link, whichever of the two holds the other.
+pub fn is_note(run: &str, before: &str, after: &str) -> bool {
+	let link_opens = before.ends_with('>') && before.rfind('<').is_some_and(|at| before[at..].starts_with("<a "));
+	run.trim_start_matches([' ', '\\']).starts_with('[') || run.contains("<a ") || (before.ends_with('[') && after.starts_with("](")) || (link_opens && after.starts_with("</a>"))
+}
+
 /// Text put together from runs, each on the line, raised or lowered.
 #[derive(Default)]
-pub(crate) struct RunText {
+pub struct RunText {
 	done: String,
 	/// The raised or lowered text at the end: more of it may come, and what follows decides its mark.
 	last_run: Option<(Level, String)>,
 }
 
 impl RunText {
-	pub(crate) fn push(&mut self, level: Option<Level>, text: &str) {
+	pub fn push(&mut self, level: Option<Level>, text: &str) {
 		if text.is_empty() {
 			return;
 		}
@@ -64,30 +103,18 @@ impl RunText {
 
 	/// Writes the run at the end; `next` is what follows it on the line.
 	fn end_run(&mut self, next: Option<char>) {
-		let Some((level, run)) = self.last_run.take() else { return };
-		let text = run.trim();
-		if text.is_empty() {
-			self.done.push_str(&run);
-			return;
+		if let Some((level, run)) = self.last_run.take() {
+			level.write(&run, (self.done.chars().next_back(), next), &mut self.done);
 		}
-		// A space at the run's edge stays outside the brackets.
-		let (lead, tail) = (&run[..run.len() - run.trim_start().len()], &run[run.trim_end().len()..]);
-		self.done.push_str(lead);
-		if level.needs_no_mark(text, self.done.chars().next_back(), tail.chars().next().or(next)) {
-			self.done.push_str(text);
-		} else {
-			self.done.push_str(&level.mark(text));
-		}
-		self.done.push_str(tail);
 	}
 
 	/// The last character so far.
-	pub(crate) fn last(&self) -> Option<char> {
+	pub fn last(&self) -> Option<char> {
 		self.last_run.as_ref().map_or(&self.done, |(_, run)| run).chars().next_back()
 	}
 
 	/// The text when all of it is raised, without the mark.
-	pub(crate) fn only_raised(&self) -> Option<&str> {
+	pub fn only_raised(&self) -> Option<&str> {
 		match &self.last_run {
 			Some((Level::Raised, run)) if self.done.trim().is_empty() => Some(run),
 			_ => None,
@@ -95,7 +122,7 @@ impl RunText {
 	}
 
 	/// The whole text; the next one starts empty.
-	pub(crate) fn finish(&mut self) -> String {
+	pub fn finish(&mut self) -> String {
 		self.end_run(None);
 		std::mem::take(&mut self.done)
 	}
@@ -127,6 +154,23 @@ mod tests {
 		assert_eq!(written(&[(None, "e"), (Some(Raised), "st")]), "e^(st)");
 		assert_eq!(written(&[(None, "H"), (Some(Lowered), "2"), (None, "O")]), "H2O");
 		assert_eq!(written(&[(None, "SO"), (Some(Lowered), "4"), (Some(Raised), "2-")]), "SO4^(2-)");
+	}
+
+	#[test]
+	fn the_last_drawn_character_stands_before_the_signs_of_markdown() {
+		for (line, last) in [("the $n$", Some('n')), ("**1**", Some('1')), ("_`x`_", Some('x')), ("<b><i>H</i></b>", Some('H')), ("a<br>", Some('>')), ("5 ", Some(' ')), ("**", None)] {
+			assert_eq!(last_drawn(line), last, "{line}");
+		}
+	}
+
+	#[test]
+	fn the_number_of_a_note_is_told_from_a_power() {
+		for (run, before, after) in [("[2](https://a.de)", "shown", ""), ("\\[1\\]", "shown", ""), ("<a href=\"#1\">1</a>", "shown", ""), ("1", "shown[", "](#1)"), ("1", "shown<a href=\"#1\">", "</a>")] {
+			assert!(is_note(run, before, after), "{before}{run}{after}");
+		}
+		for (run, before, after) in [("9", "10", " cycles"), ("2", "a[", "]"), ("2", "<b>", "</b>")] {
+			assert!(!is_note(run, before, after), "{before}{run}{after}");
+		}
 	}
 
 	#[test]

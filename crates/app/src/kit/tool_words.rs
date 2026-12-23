@@ -6,16 +6,16 @@ use gpui_kit::{AnyElement, App, Hsla, SharedString, TestSupportExt as _, Window}
 
 use super::reg;
 use super::words::{Role, Words, in_role};
-use crate::reading::{fitted_math, has_math};
+use crate::reading::{fitted_math, has_levels, has_math};
 
-/// Whether a tool-written text is drawn as plain words, with no math, code or bold to draw.
+/// Whether a tool-written text is drawn as plain words, with no math, code, bold or raised part to draw.
 pub(crate) fn is_plain(text: &str) -> bool {
-	!has_math(text) && !has_code_or_bold(text)
+	!has_math(text) && !has_markup(text)
 }
 
-/// Whether a tool-written text holds the signs of code or bold.
-pub(crate) fn has_code_or_bold(text: &str) -> bool {
-	text.contains('`') || text.contains("**")
+/// Whether a tool-written text holds the signs of code, bold, or a raised or lowered part.
+pub(crate) fn has_markup(text: &str) -> bool {
+	text.contains('`') || text.contains("**") || has_levels(text)
 }
 
 /// `text` in `role` and `ink`, named `name` on `page`.

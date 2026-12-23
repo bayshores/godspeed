@@ -33,6 +33,7 @@ use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::headless;
+use crate::kit::lesson::check_card::told_under_choices;
 use crate::kit::pan_zoom::view_id;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
@@ -46,8 +47,10 @@ use crate::reading::cite::Source;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::lesson::{LessonLoad, LessonRecord, LiveWork, PendingQuestion, StepJump};
 use crate::records::lesson_items::RecordItem;
+use crate::records::lesson_questions::build_pending_question;
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
 use crate::view_state::{RightTab, dock_key};
+use crate::writing::TypedMath;
 
 
 struct Opened {
@@ -437,6 +440,33 @@ fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it()
 	lesson.play(400);
 	assert!(!drawn(&mut lesson, "picture-overlay".into()), "Esc did not close the picture");
 	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc reached the lesson too");
+}
+
+/// The question waits behind the picture, so no key there may change its answer unseen.
+#[test]
+fn keys_pressed_over_a_sent_picture_leave_the_question_alone() {
+	let mut lesson = Opened::at(WIDE);
+	let at = show_sent_files(&mut lesson, vec![sent_picture()]);
+	let answer = |lesson: &mut Opened| {
+		lesson.read(|page| {
+			let Waits::Asking(asking) = &page.waits else { panic!("no question waits") };
+			(asking.picked_all.clone(), asking.walked, asking.sure)
+		})
+	};
+	lesson.key("2");
+	let picked = answer(&mut lesson);
+	assert_eq!(picked.0, [1]);
+	lesson.press(&format!("msg-picture-{at}-0"));
+	lesson.play(400);
+	for key in ["space", "1", "down", "right"] {
+		lesson.key(key);
+	}
+	assert_eq!(answer(&mut lesson), picked, "a key changed the answer behind the picture");
+	assert!(lesson.shows("picture-overlay".into()), "a key closed the picture");
+	lesson.key("escape");
+	lesson.play(400);
+	lesson.key("1");
+	assert_eq!(answer(&mut lesson).0, [0], "the keys do not reach the question once the picture is closed");
 }
 
 /// A picture has no words of its own, so its key says to a screen reader what it opens, and which
@@ -1162,6 +1192,39 @@ fn the_stuck_menu_holds_no_help_row_while_the_teacher_works() {
 		lesson.press_on("menu", "lesson-dont-know");
 		assert_eq!(lesson.sent(), Some(Answer::DontKnow), "busy {busy}: I don't know did nothing");
 	}
+}
+
+/// What the options cannot show of an answer stands under them once it is sent.
+#[test]
+fn words_typed_under_the_options_and_i_dont_know_show_once_sent() {
+	let ask = || {
+		build_pending_question(
+			"call_ask",
+			None,
+			"ask_user_question",
+			&json!({ "question": "What should we do next?", "options": [{ "label": "More practice", "value": "practice" }, { "label": "Move on", "value": "on" }] }),
+		)
+	};
+	let told = |lesson: &mut Opened| lesson.read(|page| if let Waits::Asking(asking) = &page.waits { told_under_choices(asking) } else { None });
+	for pick in [false, true] {
+		let mut lesson = plain_chat_asking(ask());
+		assert_eq!(told(&mut lesson), None);
+		if pick {
+			lesson.key("1");
+		}
+		let answer_box = lesson.read(|page| page.written_input.clone());
+		type_into(&mut lesson.cx, lesson.window, &answer_box, "But slowly");
+		lesson.press("answer");
+		lesson.play(400);
+		assert!(lesson.sent().is_some(), "pick {pick}: the answer was not sent");
+		assert_eq!(told(&mut lesson), Some(Answer::Typed(TypedMath::new("But slowly".into()))), "pick {pick}");
+		headless::save_picture(&mut lesson.cx, lesson.window, &format!("lesson-own-words-sent-{pick}"));
+	}
+	let mut lesson = plain_chat_asking(ask());
+	lesson.stuck("lesson-dont-know");
+	lesson.play(400);
+	assert_eq!(told(&mut lesson), Some(Answer::DontKnow));
+	headless::save_picture(&mut lesson.cx, lesson.window, "lesson-ask-dont-know");
 }
 
 #[test]

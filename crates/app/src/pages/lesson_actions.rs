@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, Pixels, SharedString, Task, Window, div, px};
 use gs_core::session::download_slug::slugify;
-use gs_core::session::session_markdown::session_markdown;
+use gs_core::session::session_markdown::{MarkdownFor, session_markdown};
 use gs_services::spaces::move_chat_to_space;
 
 use super::lesson::{AnsweredBlock, Block, Enlarged, LessonPage, Waits};
@@ -409,7 +409,7 @@ impl LessonPage {
 		self.panels._export = bridge::read(
 			cx,
 			"lesson-export-read",
-			move || app.stores.chats.get_chat(&id).map(|rec| session_markdown(rec["messages"].items(), Some(&title))).unwrap_or_else(|| format!("# {title}\n")),
+			move || app.stores.chats.get_chat(&id).map(|rec| session_markdown(rec["messages"].items(), Some(&title), MarkdownFor::Learner)).unwrap_or_else(|| format!("# {title}\n")),
 			move |page, result, cx| match result {
 				Ok(markdown) => page.save_file(&filename, markdown.into_bytes(), cx),
 				Err(why) => {

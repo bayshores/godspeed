@@ -56,7 +56,7 @@ A drag after a double-click released outside the field also took the double-clic
 
 | Where | Change |
 |---|---|
-| `src/input/base/state.rs` | A press forgets the word of an earlier double-click (`on_mouse_down`). Enter reads the indentation of the whole line, not of the visual row (`indent_of_next_line_at` and the bracket split in `enter`). Unit tests of these and of Up, in `tests::godspeed`, which `node scripts/test-gpui-base-patch.mjs` runs too. |
+| `src/input/base/state.rs` | A press forgets the word of an earlier double-click (`on_mouse_down`). Enter reads the indentation of the whole line, not of the visual row (`indent_of_next_line_at` and the bracket split in `enter`). Lines pasted into a field of one line join with one space instead of running together, or with none between two letters of Chinese, Japanese or Thai (`as_one_line`). Unit tests of these and of Up and of a paste, in `tests::godspeed`, which `node scripts/test-gpui-base-patch.mjs` runs too. |
 | `src/input/base/movement.rs` | Up with a selection moves from the start of the selection (`move_vertical`). |
 
 ## A selection outlives a change after it
@@ -118,6 +118,14 @@ A table whose columns could not shrink far enough was cut at the view's right ed
 | `src/text/inline_object.rs` | `kept_width`: the width an object never gets narrower than. |
 
 godspeed's tests of it are in `crates/app/src/layout_check/screens_reading_tables.rs`.
+
+## Footnotes, links and code keep their form
+
+A footnote showed only the words of its paragraphs, run together, and dropped its lists, code and tables. A link or code written as HTML in a line of text showed as plain words, though both work in an HTML block.
+
+| Where | Change |
+|---|---|
+| `src/text/format/markdown.rs` | A footnote's first paragraph stands beside its mark and its other blocks under it (`ast_to_node`). `inline_html_mark` reads `<a href>` and `<code>`, with the character references of an address read (`decoded_attr`). Unit tests. |
 
 ## Bold text and streamed highlight fades
 

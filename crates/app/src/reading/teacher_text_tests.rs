@@ -142,6 +142,19 @@ fn words_are_picked_in_a_column_a_table_is_scrolled_to() {
 }
 
 #[test]
+fn a_raised_number_and_a_word_in_angle_brackets_are_drawn_and_copied() {
+	let mut cx = headless::context();
+	let (window, teacher, _) = open(&mut cx, "About 10<sup>9</sup> of x<sub>i</sub>, a vector<int> and https://a.de/<id>.", 200.);
+	cx.update_window(window, |_, window, cx| {
+		window.drag(point(px(1.), px(6.)), point(px(700.), px(12.)), cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	let selected = cx.update(|cx| teacher.read(cx).state.read(cx).selected_text());
+	assert_eq!(selected.trim_end(), "About 10^(9) of x_(i), a vector<int> and https://a.de/<id>.");
+}
+
+#[test]
 fn one_selection_runs_across_paragraphs_math_and_code_and_copies_the_math_as_latex() {
 	let mut cx = headless::context();
 	let text = "First paragraph with $x^2$ in it.\n\n$$\\frac{a}{b}$$\n\nSecond paragraph.\n\n```python\ndef f():\n    return 1\n```\n\nLast line.";

@@ -37,10 +37,10 @@ describe("download", () => {
 		assert.deepEqual(left, []);
 	});
 
-	it("gives up after the fourth try with the last reason", async (t) => {
-		const { waits, left } = network(t, [500, 500, 500, "Connect Timeout Error", 200]);
+	it("gives up after the sixth try with the last reason", async (t) => {
+		const { waits, left } = network(t, [500, 504, 504, 504, 504, "Connect Timeout Error", 200]);
 		await assert.rejects(download("fetch-test", URL_ASKED), { message: `${URL_ASKED}: Connect Timeout Error` });
-		assert.equal(waits.length, 3);
+		assert.deepEqual(waits, [2_000, 5_000, 10_000, 30_000, 60_000]);
 		assert.deepEqual(left, [200]);
 	});
 

@@ -9,12 +9,12 @@ use std::sync::LazyLock;
 
 use gs_base::entities::decode_entities;
 use gs_base::posix;
+use gs_base::raised::{Level, RunText};
 use gs_base::re::Re;
 use gs_base::text::trim;
 
 use crate::ioerr::read_file;
 use crate::office_math::equation_text;
-use crate::raised::{Level, RunText};
 use crate::smart_art::shown_points;
 use crate::symbol_font::{RunFonts, symbol_char};
 use crate::word_lists::{ListNumbers, WordLists};

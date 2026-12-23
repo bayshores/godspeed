@@ -2,7 +2,7 @@
 
 use gs_core::contracts::space::UNSORTED;
 use gs_core::records::newer_first;
-use gs_core::session::session_markdown::session_markdown;
+use gs_core::session::session_markdown::{MarkdownFor, session_markdown};
 use gs_core::session::work_pages::{WORK_PAGE_BYTES, split_pages};
 use gs_engine::turn::messages::text_block;
 use gs_json::{Json, Obj, json};
@@ -59,7 +59,7 @@ pub(crate) fn read_lesson(call: &ToolCall<'_>, args: &Json) -> Json {
 	if messages.iter().any(Json::is_null) {
 		return failure(EMPTY_MESSAGE);
 	}
-	let pages = split_pages(&session_markdown(messages, record["title"].as_str()), WORK_PAGE_BYTES);
+	let pages = split_pages(&session_markdown(messages, record["title"].as_str(), MarkdownFor::Agent), WORK_PAGE_BYTES);
 	let count = pages.len();
 	if page > count {
 		return failure(&format!("This lesson has {count} page(s)."));

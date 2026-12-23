@@ -4,9 +4,8 @@
 
 use std::sync::LazyLock;
 
+use gs_base::raised::Level;
 use gs_base::re::Re;
-
-use crate::raised::Level;
 
 static TOKEN: LazyLock<Re> = LazyLock::new(|| {
 	Re::new(

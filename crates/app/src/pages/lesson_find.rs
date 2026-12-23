@@ -60,7 +60,7 @@ impl Find {
 /// The words a block other than the teacher's passage shows, as Find looks through them, in
 /// reading order: the learner's message, a check's question and the learner's answer, a closed
 /// problem's words and choices, a question from earlier, an aside and an Up next card's title. The
-/// words of a question or a problem with math, code or bold in them are drawn, not written as words,
+/// words of a question or a problem with math, code, bold or a raised part in them are drawn, not written,
 /// so Find leaves them out, as it does a problem shown as its printed page, and they stand in the
 /// list as empty words to keep the others in their places.
 pub(crate) fn shown_words(block: &Block, homework: &LessonHomework) -> Vec<SharedString> {

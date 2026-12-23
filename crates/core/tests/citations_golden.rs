@@ -2,7 +2,7 @@
 
 use gs_core::messages::citations::{CiteMark, cites_in_words, file_cite_mark, replace_cite_marks};
 use gs_core::messages::content_reader::{SpanKind, read_content_spans};
-use gs_core::session::session_markdown::session_markdown;
+use gs_core::session::session_markdown::{MarkdownFor, session_markdown};
 use gs_json::{Json, json, parse, stringify};
 
 fn golden(case: &str) -> Json {
@@ -73,5 +73,5 @@ fn session_export_writes_marks_in_words() {
 		json!({ "id": "a1", "role": "assistant", "content": [{ "type": "text", "text": format!("Chunks are cut by page.{f} See [[https://example.com/page]], and [[f_1a2b3c4d5e6f:7]].") }], "stopReason": "stop", "timestamp": 0 }),
 		json!({ "id": "a2", "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "send_to_user", "arguments": { "message": format!("Code `{f}` stays.") } }], "stopReason": "toolUse", "timestamp": 0 }),
 	];
-	assert_eq!(Json::from(session_markdown(&messages, None)), golden("session export"));
+	assert_eq!(Json::from(session_markdown(&messages, None, MarkdownFor::Agent)), golden("session export"));
 }

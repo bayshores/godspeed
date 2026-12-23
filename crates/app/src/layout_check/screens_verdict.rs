@@ -216,6 +216,22 @@ fn submitting_a_multi_select_quiz_shows_right_wrong_and_revealed_right() {
 	export_shot(&mut cx, window, "verdict-multiselect");
 }
 
+/// The only pick of a "select all" question is marked by itself, though the answer as a whole is wrong.
+#[test]
+fn the_one_right_pick_of_a_select_all_question_is_marked_right() {
+	let question = multi_choice_question();
+	let picked = question.right_indices()[0];
+	let (mut cx, window, _) = open_space_chat(1440., 900., clock::now_ms(), Some(question));
+	click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{picked}")));
+	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "answer"), cx)).unwrap();
+	for _ in 0..20 {
+		cx.background_executor.advance_clock(Duration::from_millis(20));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	}
+	let [red, green, ..] = plate_tone(&mut cx, window, &format!("lesson:choice-{picked}")).0;
+	assert!(green > red.saturating_add(10), "the right pick is drawn wrong: red {red}, green {green}");
+}
+
 #[test]
 fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 	let now = clock::now_ms();

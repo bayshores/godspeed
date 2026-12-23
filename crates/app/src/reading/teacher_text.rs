@@ -25,6 +25,7 @@ use super::diagram::MermaidDiagram;
 use super::find::places;
 use super::math_nodes::{MathTally, sideways_table, width_sensor, with_math};
 use super::repair::{normalize_callouts, transform_math_delimiters};
+use super::tags::show_tags;
 use crate::look::{ActiveLook as _, Look};
 use crate::motion::redraw_next_frame;
 use crate::motion::scroll::Glide;
@@ -185,7 +186,7 @@ impl TeacherText {
 
 	fn create(text: &str, reveal: Option<Reveal>, finished: bool, cx: &mut Context<Self>) -> Self {
 		let (marked, sources) = number_marks(text);
-		let shown = normalize_callouts(&transform_math_delimiters(&marked));
+		let shown = normalize_callouts(&show_tags(&transform_math_delimiters(&marked)));
 		let state = cx.new(|cx| {
 			let motion = TextViewMotion::default().with_stream_fade(LETTER_FADE).with_stream_fade_easing(Easing::Linear).with_letter_pace(LETTERS_A_SECOND, MOST_BEHIND);
 			let mut state = TextViewState::markdown(&shown, cx).motion(motion);
@@ -320,7 +321,7 @@ impl TeacherText {
 	/// Hands `text` to the view with its marks numbered.
 	fn show_marked(&mut self, text: &str, cx: &mut Context<Self>) {
 		let (marked, sources) = number_marks(text);
-		let shown = normalize_callouts(&transform_math_delimiters(&marked));
+		let shown = normalize_callouts(&show_tags(&transform_math_delimiters(&marked)));
 		self.state.update(cx, |state, cx| state.set_text(&shown, cx));
 		self.numbered = code_lines::wants_room(&shown);
 		(self.shown, self.sources) = (shown, Arc::new(sources));

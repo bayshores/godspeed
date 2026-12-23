@@ -125,8 +125,9 @@ jobs:
         run: npm ci
       # The search and PDF tests load their libraries from .stage/.
       - if: steps.checked.outputs.passed != 'true'
+        uses: ./.github/actions/search-model
+      - if: steps.checked.outputs.passed != 'true'
         run: |
-          node scripts/fetch-model.mjs
           node scripts/fetch-onnxruntime.mjs
           node scripts/fetch-pdfium.mjs
       - if: steps.checked.outputs.passed != 'true'
@@ -330,7 +331,7 @@ jobs:
           key: release-${{ matrix.platform }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
-      - run: node scripts/fetch-model.mjs
+      - uses: ./.github/actions/search-model
       - run: node scripts/fetch-pdfium.mjs
       - if: runner.os == 'Linux'
         run: node scripts/fetch-onnxruntime.mjs
@@ -589,7 +590,7 @@ jobs:
           save-if: "false"
       # The stand-in teacher (scripts/layout-helper.mjs) and the search and PDF libraries.
       - run: npm ci
-      - run: node scripts/fetch-model.mjs
+      - uses: ./.github/actions/search-model
       - run: node scripts/fetch-pdfium.mjs
       - if: runner.os == 'Linux'
         run: node scripts/fetch-onnxruntime.mjs

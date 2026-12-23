@@ -146,8 +146,10 @@ impl LessonPage {
 				many if !many.is_empty() => Answer::PickedMany(many.to_vec()),
 				_ => Answer::Typed(TypedMath::new(SharedString::from(written_text.clone()))),
 			};
+			let own_words = other.map(|words| TypedMath::new(SharedString::from(words.to_owned())));
 			if let Waits::Asking(asking) = &mut self.waits {
 				asking.sent = Some((answer, verdict));
+				asking.own_words = own_words;
 				if maybe_verdict.is_some() {
 					asking.judged = Some(Moment::now(cx));
 				}

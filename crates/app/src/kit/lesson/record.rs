@@ -20,7 +20,7 @@ use crate::kit::message_files::message_files;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::tool_words::{has_code_or_bold, is_plain, tool_words};
+use crate::kit::tool_words::{has_markup, is_plain, tool_words};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{clipping, ctl, reg};
 use crate::look::ActiveLook as _;
@@ -343,8 +343,8 @@ pub(super) fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): 
 	if !one_line {
 		return tool_words("lesson", name, text, (role, ink), window, cx);
 	}
-	// Plain words would show the signs of code and bold, so only math may be written as words.
-	if !has_code_or_bold(text) && let Some(plain) = simple_inline_math_text(text) {
+	// Plain words would show the signs of code, bold and raised parts, so only math may be written as words.
+	if !has_markup(text) && let Some(plain) = simple_inline_math_text(text) {
 		return Words::new(plain, role, ink).named("lesson", name).cut().into_any_element();
 	}
 	let type_role = role.of(&cx.look().tokens);

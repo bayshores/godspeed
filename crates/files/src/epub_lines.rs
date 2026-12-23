@@ -1,10 +1,10 @@
 //! The lines of an EPUB section as its tags and text are read: white space as HTML shows it, and
 //! raised or lowered text and formulas in a form that reads right on a plain line.
 
+use gs_base::raised::{Level, RunText};
 use gs_base::text::{trim, trim_end};
 
 use crate::mathml::Formula;
-use crate::raised::{Level, RunText};
 
 /// A `sup`, `sub` or `a` element that is still open.
 struct Inline {

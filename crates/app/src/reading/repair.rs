@@ -273,7 +273,7 @@ fn step_is_words(above: &str, marker: &str) -> bool {
 
 /// Whether the word that `before` ends with is a web address so far, which a bracket it did not open
 /// or a table's bar ends. The Markdown parser takes no backslash off in one, and finds no math there.
-fn in_web_address(before: &str) -> bool {
+pub(super) fn in_web_address(before: &str) -> bool {
 	let word = before.rsplit(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '|')).next().unwrap_or_default().to_ascii_lowercase();
 	let address = ["http://", "https://", "www."].iter().filter_map(|start| word.rfind(start).filter(|at| word[at + start.len()..].starts_with(char::is_alphanumeric))).min().map(|at| &word[at..]);
 	address.is_some_and(|address| address.matches(')').count() <= address.matches('(').count())

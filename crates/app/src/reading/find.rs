@@ -1,21 +1,24 @@
 //! Find in the chat: every place a word shows in a text as drawn, and how words drawn outside the
 //! teacher's text light them.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
+use gs_base::text::{composed, letter_length};
 use gpui_kit::{App, HighlightStyle, SharedString};
 
 use super::band::find_tone;
 use crate::look::ActiveLook as _;
 
-/// The byte ranges where `word` shows in `text`, ignoring the case of letters, without overlaps.
-/// Each range starts and ends on a whole character.
+/// The byte ranges where `word` shows in `text`, without overlaps, ignoring the case of letters, how
+/// each keeps its accents and whether a space may end a line. Each range covers whole letters with
+/// their accents.
 pub(crate) fn places(text: &str, word: &str) -> Vec<Range<usize>> {
 	let mut found = Vec::new();
 	if word.is_empty() {
 		return found;
 	}
-	let folded: Vec<char> = word.chars().flat_map(without_case).collect();
+	let folded: Vec<char> = letters(word).flat_map(|letter| joined(letter).chars().flat_map(without_case).collect::<Vec<_>>()).collect();
 	// The lights are looked up while drawing, so plain ASCII is compared as bytes, which is quicker.
 	let is_ascii = text.is_ascii() && word.is_ascii();
 	let mut at = 0;
@@ -28,7 +31,7 @@ pub(crate) fn places(text: &str, word: &str) -> Vec<Range<usize>> {
 		if let Some(len) = len {
 			found.push(at..at + len);
 		}
-		at += len.unwrap_or_else(|| text[at..].chars().next().map_or(1, char::len_utf8));
+		at += len.unwrap_or_else(|| if is_ascii { 1 } else { first_letter(&text[at..]).len() });
 	}
 	found
 }
@@ -37,21 +40,52 @@ pub(crate) fn places(text: &str, word: &str) -> Vec<Range<usize>> {
 /// that is several without its case matches with all of them or not at all.
 fn matched_len(rest: &str, folded: &[char]) -> Option<usize> {
 	let mut left = folded;
-	for (at, c) in rest.char_indices() {
+	let mut len = 0;
+	for letter in letters(rest) {
 		if left.is_empty() {
-			return Some(at);
+			break;
 		}
-		for c in without_case(c) {
-			left = left.strip_prefix(&[c])?;
+		for c in joined(letter).chars() {
+			// The word may end before an accent no single character holds, such as the bar over an x.
+			if left.is_empty() {
+				break;
+			}
+			for c in without_case(c) {
+				left = left.strip_prefix(&[c])?;
+			}
 		}
+		len += letter.len();
 	}
-	left.is_empty().then_some(rest.len())
+	left.is_empty().then_some(len)
+}
+
+/// The letters of `text`, each with the accents that follow it.
+fn letters(mut text: &str) -> impl Iterator<Item = &str> {
+	std::iter::from_fn(move || {
+		let (letter, rest) = text.split_at(first_letter(text).len());
+		text = rest;
+		(!letter.is_empty()).then_some(letter)
+	})
+}
+
+fn first_letter(text: &str) -> &str {
+	let count = letter_length(text.chars());
+	&text[..text.char_indices().nth(count).map_or(text.len(), |(at, _)| at)]
+}
+
+/// `letter` with its accents joined to it, however the text keeps them.
+fn joined(letter: &str) -> Cow<'_, str> {
+	if letter.chars().nth(1).is_some() { Cow::Owned(composed(letter)) } else { Cow::Borrowed(letter) }
 }
 
 /// `c` in lowercase. The Greek sigma that ends a word counts as the other small one, since one
-/// capital stands for both.
+/// capital stands for both, and a space that ends no line as a plain one.
 fn without_case(c: char) -> impl Iterator<Item = char> {
-	c.to_lowercase().map(|c| if c == 'ς' { 'σ' } else { c })
+	c.to_lowercase().map(|c| match c {
+		'ς' => 'σ',
+		'\u{a0}' | '\u{202f}' | '\u{2007}' => ' ',
+		c => c,
+	})
 }
 
 /// How Find lights each of a block's words: the ranges it marks in them and how.
@@ -104,6 +138,19 @@ mod tests {
 		assert!(places("aİb", "ai").is_empty());
 		assert_eq!(places("aİb", "İ"), vec![1..3]);
 		assert_eq!(places("aİb", "i\u{307}b"), vec![1..4]);
+	}
+
+	#[test]
+	fn separate_accents_and_spaces_that_end_no_line_are_found_like_the_usual_ones() {
+		assert_eq!(places("Poincaré map", "Poincare\u{301}"), vec![0..9]);
+		assert_eq!(places("Poincare\u{301} map", "Poincaré"), vec![0..10]);
+		assert_eq!(places("Poincare\u{301} map", "É M"), vec![7..12]);
+		assert_eq!(places("a 5 kg mass", "5\u{a0}kg"), vec![2..6]);
+		assert_eq!(places("a 5\u{202f}kg mass", "5 kg"), vec![2..8]);
+		assert!(places("café cafe\u{301}", "cafe").is_empty(), "a letter with an accent is another letter");
+		assert_eq!(places("so x\u{304} = 2", "x"), vec![3..6], "a range cuts the bar off its x");
+		assert_eq!(places("x\u{304}y", "x\u{304}Y"), vec![0..4]);
+		assert!(places("x\u{304}y", "xy").is_empty());
 	}
 
 	#[test]

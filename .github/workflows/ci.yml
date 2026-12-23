@@ -113,8 +113,9 @@ jobs:
       - run: npm ci
       # The search and PDF tests load their libraries from .stage/.
       - if: steps.scope.outputs.docs != 'true'
+        uses: ./.github/actions/search-model
+      - if: steps.scope.outputs.docs != 'true'
         run: |
-          node scripts/fetch-model.mjs
           node scripts/fetch-onnxruntime.mjs
           node scripts/fetch-pdfium.mjs
       # Typecheck, tests, knip, then cargo test, clippy and cargo machete. The job keeps "lint" in its
@@ -253,6 +254,8 @@ jobs:
           cargo build -p gs-app
           cargo clippy -p gs-app --all-targets -- -D warnings
           cargo clippy -p gs-app --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
+      - if: runner.os == 'Windows'
+        uses: ./.github/actions/search-model
       # A test that passes on the Mac can fail on Windows (a path joined with a backslash). Without
       # this step only a release run would find that.
       - name: The gpui app's tests (Windows)
@@ -260,19 +263,19 @@ jobs:
         timeout-minutes: 40
         run: |
           npm ci
-          node scripts/fetch-model.mjs
           node scripts/fetch-pdfium.mjs
           cargo test -p gs-app
       - uses: actions/setup-node@v7
         if: runner.os == 'Linux'
         with:
           node-version: "26"
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/search-model
       - name: The gpui app's tests (Linux)
         if: runner.os == 'Linux'
         timeout-minutes: 40
         run: |
           npm ci
-          node scripts/fetch-model.mjs
           node scripts/fetch-pdfium.mjs
           node scripts/fetch-onnxruntime.mjs
           scripts/test-gpui-linux.sh
@@ -304,7 +307,7 @@ jobs:
           shared-key: window
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
       - run: npm ci
-      - run: node scripts/fetch-model.mjs
+      - uses: ./.github/actions/search-model
       - run: node scripts/fetch-pdfium.mjs
       - name: gpui app tests and layout check (shard ${{ matrix.shard }}/3)
         timeout-minutes: 40

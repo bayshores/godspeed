@@ -74,6 +74,8 @@ pub(crate) struct Asking {
 	pub(crate) walked: Option<usize>,
 	pub(crate) opened: Option<Moment>,
 	pub(crate) sent: Option<(Answer, Verdict)>,
+	/// The words typed under a choice question's options, as last sent.
+	pub(crate) own_words: Option<TypedMath>,
 	pub(crate) judged: Option<Moment>,
 	pub(crate) typed_right: Option<TypedMath>,
 	pub(crate) review_row: Option<Box<FromEarlierRow>>,
@@ -90,6 +92,7 @@ impl Asking {
 			walked: None,
 			opened: None,
 			sent: None,
+			own_words: None,
 			judged: None,
 			typed_right,
 			review_row: None,

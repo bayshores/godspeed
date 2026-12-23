@@ -144,6 +144,23 @@ pub(super) fn press_in_sight(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	settle(cx, window);
 }
 
+/// Presses `control` once in sight as the press number `click_count` of a double-click.
+pub(super) fn press_counted(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &ElementId, click_count: usize) {
+	scroll_to(cx, window, control);
+	cx.update_window(window, |_, window, cx| {
+		let position = window.find(control.clone()).bounds().center();
+		for event in [
+			PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, click_count, ..Default::default() }),
+			PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, click_count, ..Default::default() }),
+		] {
+			window.dispatch_event(event, cx);
+			window.render_frame(cx);
+		}
+	})
+	.unwrap();
+	settle(cx, window);
+}
+
 /// Where `control` is drawn when it is among a space page's parts drawn one size up about their
 /// corner: a test sees an element where it was laid out, before the size up.
 pub(super) fn sized_up(window: &Window, control: &ElementId) -> Option<Bounds<Pixels>> {

@@ -1,0 +1,22 @@
+name: Search model
+description: Puts the space-search model into models/, from the cache or else from Hugging Face.
+runs:
+  using: composite
+  steps:
+    # Hugging Face at times answers 504 for an hour, which failed every job that needs the model.
+    # fetch-model.mjs checks each file's sha256, also of one that came from the cache.
+    - id: kept
+      uses: actions/cache/restore@v6
+      with:
+        path: models
+        key: search-model-${{ hashFiles('scripts/fetch-model.mjs') }}
+        enableCrossOsArchive: true
+    - shell: bash
+      run: node scripts/fetch-model.mjs
+    # Only main saves caches (docs/desktop-release.md, Build caches).
+    - if: steps.kept.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v6
+      with:
+        path: models
+        key: search-model-${{ hashFiles('scripts/fetch-model.mjs') }}
+        enableCrossOsArchive: true

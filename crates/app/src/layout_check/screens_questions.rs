@@ -12,6 +12,7 @@ use gs_core::session::turn_cause::TurnCause;
 use gs_json::json;
 
 use super::lesson_fixture::{CHAT_ID, arrival_record, choice_question};
+use super::reach::press_counted;
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, tab_to, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -337,6 +338,8 @@ fn an_open_question_from_earlier_keeps_its_picks_and_its_skip_while_the_teacher_
 	assert_eq!(asked(&mut cx, &frame), review, "the teacher's question took the card's place");
 	assert_eq!(picked(&mut cx, &frame), [1], "the pick was lost");
 
+	press_counted(&mut cx, window, &ctl("lesson", "review-skip"), 2);
+	assert_eq!(asked(&mut cx, &frame), review, "a double-click's second press skipped the question that came after");
 	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "review-skip"), cx)).unwrap();
 	settle(&mut cx, window);
 	assert_eq!(asked(&mut cx, &frame), None, "Skip did nothing while the teacher works");

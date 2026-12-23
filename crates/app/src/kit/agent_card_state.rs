@@ -274,7 +274,8 @@ impl AgentSetupState {
 		if self.busy {
 			return;
 		}
-		let code = self.code_input.read(cx).value().trim().to_owned();
+		// A code broken over two lines is pasted with a space in it, and no code holds one.
+		let code: String = self.code_input.read(cx).value().split_whitespace().collect();
 		if code.is_empty() {
 			return;
 		}

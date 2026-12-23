@@ -2,8 +2,8 @@
  * download.mjs: downloads one file for the fetch and packaging scripts, and tries again when the network or the server fails.
  */
 
-/** The waits between tries. After the last one the download has failed. */
-const WAITS_MS = [2_000, 5_000, 10_000];
+/** The waits between tries, long enough together to sit out a server's short outage. After the last one the download has failed. */
+const WAITS_MS = [2_000, 5_000, 10_000, 30_000, 60_000];
 
 /**
  * The bytes at `url`, or an error that names it. A network error and a 429 or 5xx answer are tried

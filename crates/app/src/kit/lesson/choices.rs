@@ -90,13 +90,8 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 				None => asking.is_picked(at),
 			};
 			let mark = match judged {
-				Some(((Answer::Picked(p), Verdict::Right), _)) if *p == at => Mark::Right,
-				Some(((Answer::Picked(p), _), _)) if *p == at => Mark::Wrong,
-				Some(((Answer::PickedMany(ps), Verdict::Right), _)) if ps.contains(&at) => Mark::Right,
-				Some(((Answer::PickedMany(ps), _), _)) if ps.contains(&at) => {
-					if right.contains(&at) { Mark::Right } else { Mark::Wrong }
-				}
 				Some(_) if right.contains(&at) => Mark::Right,
+				Some(_) if picked => Mark::Wrong,
 				_ => Mark::None,
 			};
 			let delay = Duration::from_millis(choice_rise_delay_ms(at));

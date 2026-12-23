@@ -13,6 +13,7 @@ mod math_nodes;
 mod repair;
 mod spans;
 mod table_bars;
+mod tags;
 mod teacher_text;
 #[cfg(all(test, target_os = "macos"))]
 mod teacher_text_tests;
@@ -24,4 +25,5 @@ pub(crate) use highlight::install_cpp_highlights;
 pub(crate) use math_nodes::{column_width, fitted_math, has_math, math_line, math_line_within, one_line_math, width_sensor};
 pub(crate) use find::{Lights, lights, places};
 pub(crate) use spans::paragraphs;
+pub(crate) use tags::has_levels;
 pub(crate) use teacher_text::{DiagramOpened, FoundAgain, Reveal, SourceHovered, SourceOpened, TeacherText, reveal_in};

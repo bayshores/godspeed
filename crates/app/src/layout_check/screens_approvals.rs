@@ -22,7 +22,7 @@ use gs_services::turns::is_turn_running;
 
 use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views::{QUIET, load_arrival, play_for, type_in};
-use super::reach::click_in_sight;
+use super::reach::{click_in_sight, press_counted, press_in_sight};
 use super::{HEIGHT, WIDTHS, check_frame_rules, check_sheet, frames_asked_at_rest, open_in, settle, tab_order, ticked, views};
 use crate::derive::activity::{ActivityBlob, ActivityFeedData, ActivityProcess};
 use crate::frame::Frame;
@@ -251,6 +251,27 @@ fn each_waiting_card_keeps_its_own_note() {
 	esc(&mut cx);
 	assert!(!is_steering(&mut cx, window, &page), "Esc did not close the last open box");
 	assert_eq!(waiting(&mut cx), ["appr_search"]);
+}
+
+/// The second press of a double-click lands where the next request may stand by then, and it does not
+/// answer that one.
+#[test]
+fn a_double_click_answers_one_request() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_two_cards(&mut cx, window, &frame);
+	let waiting = |cx: &mut HeadlessAppContext| cx.update(|cx| page.read(cx).work.as_ref().map_or(0, |work| work.approvals.len()));
+	press_in_sight(&mut cx, window, ctl("lesson", "allow"));
+	assert_eq!(waiting(&mut cx), 1, "Allow did not answer its request");
+	press_counted(&mut cx, window, &ctl("lesson", "allow"), 2);
+	assert_eq!(waiting(&mut cx), 1, "the double-click on Allow answered the next request too");
+
+	press_in_sight(&mut cx, window, ctl("lesson", "instead"));
+	cx.update_window(window, |_, window, cx| window.input("Only the homework", cx)).unwrap();
+	settle(&mut cx, window);
+	for (click_count, left) in [(2, 1), (1, 0)] {
+		press_counted(&mut cx, window, &ctl("lesson", "instead-send"), click_count);
+		assert_eq!(waiting(&mut cx), left, "after a press on Send counted {click_count}");
+	}
 }
 
 /// Closing a card's box leaves the keyboard with the learner who types elsewhere: in the other

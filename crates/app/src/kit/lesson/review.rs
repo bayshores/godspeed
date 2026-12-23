@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, HighlightStyle, SharedString, TestSupportExt as _, Window, div, px};
 use gs_json::Json;
 
+use super::approvals::once;
 use super::check_card::{CHOICE_LETTERS, card_box, card_head};
 use crate::derive::lesson::{Verdict, answer_was};
 use crate::kit::keys;
@@ -134,7 +135,7 @@ pub(crate) fn banner(page: &Entity<LessonPage>, topic: &SharedString, locked: bo
 		skip.disabled(true).into_any_element()
 	} else {
 		let page = page.clone();
-		skip.on_click(move |_, _, cx| page.update(cx, LessonPage::skip_review)).into_any_element()
+		skip.on_click(once(move |_, cx| page.update(cx, LessonPage::skip_review))).into_any_element()
 	};
 	h_flex()
 		.id(reg("lesson:review-banner"))

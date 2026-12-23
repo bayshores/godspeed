@@ -160,6 +160,8 @@ The workflow never publishes. Uploads use `--clobber`, so a rerun replaces same-
 
 A run can restore a cache saved on its own branch or tag, or on main. Only runs on main save one: a cache saved on a tag or on another branch is never restored by a release, and it would push main's out of the 10 GB. The Windows `package` job restores the Rust cache a rehearsal on main saved, so a release compiles only the workspace crates instead of every dependency. The Mac keeps no cache: most of its time is the app's release link, which no cache saves. Linux keeps none either: built from nothing it still finishes before the Mac. The release gates job and CI's Ubuntu job share a cache of the downloaded Linux packages.
 
+The space-search model has its own small cache (`.github/actions/search-model`), so a job does not fail when Hugging Face does not answer.
+
 | When the rehearsal on main runs | Why |
 |---|---|
 | A push to main changes `Cargo.lock`, a `Cargo.toml`, `rust-toolchain.toml` or `release.yml` | The cache key changes; CI's `release-cache` job starts it. |

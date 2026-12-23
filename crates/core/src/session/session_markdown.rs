@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use gs_json::{Json, Obj};
 
+use crate::messages::attachments::pdf_note_of;
 use crate::messages::role::{Role, is_custom};
 use super::code_question::fenced_code;
 use super::question_core::{is_prediction, posed_statement};
@@ -22,9 +23,17 @@ use super::practice_outcomes::{Outcome, conclusion_of};
 use crate::messages::tool_calls;
 use crate::study::topic_end::shown_openers;
 
+/// Who reads the document.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MarkdownFor {
+	Learner,
+	Agent,
+}
+
 /// What the practice blocks join: practice tool results are acks, and the statement, outcome and
 /// verdict all live in the assistant's call arguments. Calls are keyed by their id.
 struct MarkdownContext<'a> {
+	reader: MarkdownFor,
 	messages: &'a [Json],
 	calls: HashMap<&'a str, &'a Json>,
 	failed_output_calls: HashSet<String>,
@@ -32,7 +41,7 @@ struct MarkdownContext<'a> {
 	openers: Obj,
 }
 
-fn markdown_context(messages: &[Json]) -> MarkdownContext<'_> {
+fn markdown_context(messages: &[Json], reader: MarkdownFor) -> MarkdownContext<'_> {
 	let mut calls = HashMap::new();
 	for message in messages.iter().filter(|m| Role::Assistant.is(m)) {
 		for block in tool_calls(message) {
@@ -41,7 +50,7 @@ fn markdown_context(messages: &[Json]) -> MarkdownContext<'_> {
 			}
 		}
 	}
-	MarkdownContext { messages, calls, failed_output_calls: failed_output_call_ids(messages), openers: shown_openers(messages) }
+	MarkdownContext { reader, messages, calls, failed_output_calls: failed_output_call_ids(messages), openers: shown_openers(messages) }
 }
 
 /// A string field, trimmed, when it holds anything but whitespace.
@@ -190,7 +199,12 @@ fn message_markdown(message: &Json, ctx: &MarkdownContext) -> Option<String> {
 	match Role::of(message) {
 		Some(Role::User) => {
 			for text in user_facing_text_of(&message["content"], None) {
-				parts.push(format!("### Learner\n\n{}", gs_base::text::trim(&text)));
+				// The note of a sent PDF tells the agent where the file is; the learner reads only its name.
+				let words = match pdf_note_of(&text) {
+					Some((name, _)) if ctx.reader == MarkdownFor::Learner => format!("PDF: {name}"),
+					_ => gs_base::text::trim(&text).to_owned(),
+				};
+				parts.push(format!("### Learner\n\n{words}"));
 			}
 		}
 		Some(Role::Assistant) => {
@@ -223,8 +237,8 @@ fn message_markdown(message: &Json, ctx: &MarkdownContext) -> Option<String> {
 
 /// A whole session (or one extraction batch) as one markdown document. Blocks render in message
 /// order and messages that render nothing are skipped. A non-empty title heads the document.
-pub fn session_markdown(messages: &[Json], title: Option<&str>) -> String {
-	let ctx = markdown_context(messages);
+pub fn session_markdown(messages: &[Json], title: Option<&str>, reader: MarkdownFor) -> String {
+	let ctx = markdown_context(messages, reader);
 	let mut blocks: Vec<String> = Vec::new();
 	if let Some(title) = title.filter(|t| !t.is_empty()) {
 		blocks.push(format!("# {title}"));
@@ -238,6 +252,7 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
+	use crate::messages::attachments::{PdfReader, pdf_note};
 
 	fn assistant(blocks: Json) -> Json {
 		json!({ "role": "assistant", "content": blocks })
@@ -245,6 +260,18 @@ mod tests {
 
 	fn result(tool: &str, call: &str, details: Json) -> Json {
 		json!({ "role": "toolResult", "toolName": tool, "toolCallId": call, "details": details, "isError": false })
+	}
+
+	#[test]
+	fn a_sent_pdf_is_its_name_for_the_learner_and_its_path_for_the_agent() {
+		let note = pdf_note("Week 3.pdf", "/Users/me/godspeed/chats/x/Week 3.pdf", PdfReader::PdfTool);
+		let messages = [
+			json!({ "role": "user", "content": [{ "type": "text", "text": "Is this right?" }, note.clone()] }),
+			json!({ "role": "user", "content": [note.clone()] }),
+		];
+		assert_eq!(session_markdown(&messages, None, MarkdownFor::Learner), "### Learner\n\nIs this right?\n\n### Learner\n\nPDF: Week 3.pdf\n\n### Learner\n\nPDF: Week 3.pdf");
+		let read = session_markdown(&messages, None, MarkdownFor::Agent);
+		assert_eq!(read.matches(note["text"].str_or_empty()).count(), 2, "{read}");
 	}
 
 	#[test]
@@ -259,10 +286,10 @@ mod tests {
 			result("web", "w", json!({})),
 		];
 		assert_eq!(
-			session_markdown(&messages, Some("Lesson")),
+			session_markdown(&messages, Some("Lesson"), MarkdownFor::Agent),
 			"# Lesson\n\n### Learner\n\nhello\n\n### Teacher\n\nHi there\n\n### Quiz\n\n**Q:** Pick\n\nThe learner answered incorrectly.\n\n*(their thinking: hm)*"
 		);
-		assert_eq!(session_markdown(&[], Some("")), "");
+		assert_eq!(session_markdown(&[], Some(""), MarkdownFor::Agent), "");
 	}
 
 	#[test]
@@ -275,7 +302,7 @@ mod tests {
 			assistant(json!([{ "type": "toolCall", "id": "c2", "name": "conclude", "arguments": { "outcome": "dismissed" } }])),
 			result("conclude", "c2", json!({})),
 		];
-		let text = session_markdown(&messages, None);
+		let text = session_markdown(&messages, None, MarkdownFor::Agent);
 		assert!(text.starts_with("### Problem\n\nSolve it\n\n### Concluded\n\n**Solved with hints.** Nice.\n\n> **Model solution**\n>\n> a\n> b"));
 		assert!(text.ends_with("### Concluded\n\nThe learner skipped this problem."));
 	}
@@ -283,7 +310,7 @@ mod tests {
 	#[test]
 	fn a_problem_from_a_page_shows_the_words_of_its_piece() {
 		let messages = [assistant(json!([{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "source": {} } }])), result("problem", "p1", json!({ "piece": {}, "text": "1. First problem" }))];
-		assert_eq!(session_markdown(&messages, None), "### Problem\n\n1. First problem");
+		assert_eq!(session_markdown(&messages, None, MarkdownFor::Agent), "### Problem\n\n1. First problem");
 	}
 
 	/// Regularization's conclude carries the stop; topic_done stores Cross-validation's opener.
@@ -306,14 +333,14 @@ mod tests {
 		let answer = json!({ "kind": "quiz", "dontKnow": false, "answers": [{ "index": 1, "label": "A lot" }], "correct": true, "thinking": "small folds" });
 		let answered = custom("opener-answer", "[Opener] Cross-validation: he picked A, A lot.", json!({ "topicDoneCallId": "t1", "answer": answer }));
 		let note = custom("app-note", "[Resumed] He came back to this session after a stop.", json!({}));
-		let text = session_markdown(&[opener_stored(), vec![kept.clone(), note, answered]].concat(), None);
+		let text = session_markdown(&[opener_stored(), vec![kept.clone(), note, answered]].concat(), None, MarkdownFor::Agent);
 		assert!(
 			text.ends_with("### Concluded\n\n**Solved.** Right.\n\n### Teacher\n\nNow split the data.\n\n### Quiz\n\n**Q:** How much can the score move?\n\n### Learner\n\nThe learner chose: A lot\n\n*(their thinking: small folds)*"),
 			"{text}"
 		);
 		let skipped = custom("opener-answer", "[Opener] Cross-validation: he skipped it.", json!({ "topicDoneCallId": "t1", "answer": null }));
-		assert!(session_markdown(&[opener_stored(), vec![kept, skipped]].concat(), None).ends_with("### Quiz\n\n**Q:** How much can the score move?\n\n### Learner\n\nThe learner skipped this check."));
-		let waiting = session_markdown(&opener_stored(), None);
+		assert!(session_markdown(&[opener_stored(), vec![kept, skipped]].concat(), None, MarkdownFor::Agent).ends_with("### Quiz\n\n**Q:** How much can the score move?\n\n### Learner\n\nThe learner skipped this check."));
+		let waiting = session_markdown(&opener_stored(), None, MarkdownFor::Agent);
 		assert!(waiting.ends_with("### Teacher\n\nNow split the data.\n\n### Quiz\n\n**Q:** How much can the score move?"), "the opener shows as soon as it is stored: {waiting}");
 	}
 
@@ -324,7 +351,7 @@ mod tests {
 			result("quiz", "q", json!({ "questionText": "Why?", "text": "It bends", "thinking": "waves" })),
 			result("topic_done", "t", json!({})),
 		];
-		assert_eq!(session_markdown(&messages, None), "### Quiz\n\n**Q:** Why?\n\nThe learner answered in their own words: It bends\n\n*(their thinking: waves)*");
+		assert_eq!(session_markdown(&messages, None, MarkdownFor::Agent), "### Quiz\n\n**Q:** Why?\n\nThe learner answered in their own words: It bends\n\n*(their thinking: waves)*");
 	}
 
 	#[test]
@@ -333,7 +360,7 @@ mod tests {
 		let missed = json!({ "questionText": "Which grows faster?", "answers": [{ "index": 1, "label": "2^n" }], "correct": false });
 		let messages = [call("p", "predict"), result("quiz", "p", missed.clone()), call("c", "check"), result("quiz", "c", missed)];
 		assert_eq!(
-			session_markdown(&messages, None),
+			session_markdown(&messages, None, MarkdownFor::Agent),
 			"### Quiz\n\n**Q:** Which grows faster?\n\nThe learner chose: 2^n\n\n### Quiz\n\n**Q:** Which grows faster?\n\nThe learner answered incorrectly."
 		);
 	}
@@ -346,7 +373,7 @@ mod tests {
 			result("ask_user_question", "b", json!({ "dismissed": true })),
 		];
 		assert_eq!(
-			session_markdown(&messages, None),
+			session_markdown(&messages, None, MarkdownFor::Agent),
 			"### Code\n\n**Q:** Write f\n\nThe learner wrote:\n\n```c\nint f();\n```\n\n*(their thinking: slow)*\n\n### Question\n\n**Q:** Which?\n\nThe learner chose: A, B, C\n\n### Question\n\n**Q:** (no question text)\n\nThe learner skipped this question."
 		);
 	}

@@ -18,7 +18,7 @@ use gs_core::session::question_core::{
 	ask_input_schema, ask_option_problems, coerce_correct_answer, compact_answer_for_model, confidence_level, explain_input_base, explain_input_object, explain_input_problems, level_percent,
 	parse_options_if_string, probe_quiz_input_schema, quiz_input_object, quiz_input_problems,
 };
-use gs_core::session::session_markdown::session_markdown;
+use gs_core::session::session_markdown::{MarkdownFor, session_markdown};
 use gs_core::session::tool_switches::{WRITABLE_TOOL_KEYS, filter_enabled_tools, switched_off_tools_note};
 use gs_core::session::work_pages::{WORK_PAGE_BYTES, split_pages};
 use gs_json::{Json, Obj, json, parse, stringify};
@@ -113,8 +113,8 @@ fn check_chat(chat: &Json, want: &Json) {
 	check("planText", plan_text.clone().into());
 	let span = text::slice16(&serialized, 0, Some(300));
 	check("prompt", build_compaction_prompt(&span, plan_text.as_deref()).into());
-	check("markdown", session_markdown(messages, None).into());
-	check("markdownTitled", text::slice16(&session_markdown(messages, chat["title"].as_str()), 0, Some(200)).into());
+	check("markdown", session_markdown(messages, None, MarkdownFor::Agent).into());
+	check("markdownTitled", text::slice16(&session_markdown(messages, chat["title"].as_str(), MarkdownFor::Agent), 0, Some(200)).into());
 	check("outcomes", practice_outcomes(messages).into());
 	let statuses = tree.map(|t| LessonPlanState::derive_parts(messages, Some(t)).statuses);
 	check("current", statuses.as_ref().and_then(|st| st.current.clone()).into());
@@ -238,9 +238,9 @@ fn session_markdown_matches_node() {
 	each(&golden("session markdown"), "markdown", |i| {
 		let messages = arr(i);
 		object(vec![
-			("plain", session_markdown(messages, None).into()),
-			("titled", session_markdown(messages, Some("My lesson")).into()),
-			("emptyTitle", session_markdown(messages, Some("")).into()),
+			("plain", session_markdown(messages, None, MarkdownFor::Agent).into()),
+			("titled", session_markdown(messages, Some("My lesson"), MarkdownFor::Agent).into()),
+			("emptyTitle", session_markdown(messages, Some(""), MarkdownFor::Agent).into()),
 		])
 	});
 }

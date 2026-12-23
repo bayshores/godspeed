@@ -18,6 +18,7 @@ use gpui_kit::{AnyElement, App, ElementId, Overflow, Pixels, SharedString, Style
 use super::band::{Bands, find_tone, on_band};
 use super::repair::{formula_rows, repair_math_for_display, strip_quotes, transform_math_delimiters};
 use super::spans::{container_lead, markdown_math_options, parse_fence_open, parse_mdast};
+use super::tags::show_tags;
 use crate::kit::reg;
 use crate::math::{Formula, Laid, MATH_SCALE, Placement, lay_out};
 
@@ -133,7 +134,7 @@ pub(crate) fn one_line_math(id: impl Into<ElementId>, raw: impl Into<SharedStrin
 /// one-line preview keeps its formulas on the single shown line. A code block becomes code within
 /// the words, so its fence loses the language named after it.
 fn flatten_one_line_math(raw: &str) -> String {
-	let prepared = transform_math_delimiters(&repair_math_for_display(raw));
+	let prepared = show_tags(&transform_math_delimiters(&repair_math_for_display(raw)));
 	let mut out = String::with_capacity(prepared.len());
 	let mut rest = prepared.as_str();
 	while let Some(start) = rest.find("$$") {
@@ -227,7 +228,7 @@ impl PreparedMathCache {
 			*last_used = tick;
 			return prepared.clone();
 		}
-		let prepared: SharedString = transform_math_delimiters(&repair_math_for_display(raw)).into();
+		let prepared: SharedString = show_tags(&transform_math_delimiters(&repair_math_for_display(raw))).into();
 		if self.entries.len() >= MAX_PREPARED_MATH
 			&& let Some(oldest_key) = self.entries.iter().min_by_key(|(_, (used, _))| *used).map(|(k, _)| k.clone())
 		{

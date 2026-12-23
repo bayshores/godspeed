@@ -31,7 +31,7 @@ use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
 use crate::look::compose::is_short;
 use crate::motion::{self, Travel};
-use crate::pages::lesson::{Asking, LessonPage};
+use crate::pages::lesson::{Answer, Asking, LessonPage};
 use crate::derive::lesson_box::BrightKey;
 use crate::reading::math_line;
 
@@ -117,6 +117,9 @@ pub(crate) fn check_card(
 		if asking.question.allow_other() && asking.sent.is_none() && asking.review_row.is_none() {
 			body.push(written_answer_box(page, written_input, true, math_band, window, cx));
 		}
+		if let Some(told) = told_under_choices(asking) {
+			body.push(typed_answer(&told, None, None, window, cx));
+		}
 	} else {
 		if let Some(details) = asking.question.details() {
 			let quiet = cx.look().tokens.text.two;
@@ -140,6 +143,16 @@ pub(crate) fn check_card(
 	let card = card_box("lesson:check-card", cx).child(head).children(body).children(foot).test_support();
 
 	div().w_full().pt(moves.rise * (1. - risen)).opacity(shown).child(card).into_any_element()
+}
+
+/// What the options themselves don't show of the answer sent to them: the learner's own words, or
+/// that they don't know, which a judged question's verdict line already says.
+pub(crate) fn told_under_choices(asking: &Asking) -> Option<Answer> {
+	let (answer, _) = asking.sent.as_ref().filter(|_| asking.review_row.is_none())?;
+	match answer {
+		Answer::DontKnow => asking.judged.is_none().then_some(Answer::DontKnow),
+		_ => asking.own_words.clone().map(Answer::Typed),
+	}
 }
 
 /// Multi-line input on the typing boxes' glass, owned by the check card (`ctl:lesson:check-input`).

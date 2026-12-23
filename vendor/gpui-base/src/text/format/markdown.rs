@@ -288,8 +288,33 @@ fn inline_html_mark(name: &str, attrs: &str) -> Option<TextMark> {
             .unwrap_or_else(super::html::default_mark_color);
             TextMark::default().highlight(color)
         }
+        // Modified for godspeed: a link and code written as HTML in a line, as in an HTML block.
+        "a" => TextMark {
+            link: Some(LinkMark {
+                url: decoded_attr(inline_html_attr(attrs, "href")?).into(),
+                title: inline_html_attr(attrs, "title").map(|title| decoded_attr(title).into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        "code" => TextMark::default().code(),
         _ => return None,
     })
+}
+
+/// An attribute's value with its character references read, such as the `&amp;` of an address.
+fn decoded_attr(value: &str) -> String {
+    let mut decoded = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find('&') {
+        decoded.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let (text, len) = decoded_entity(rest).unwrap_or_else(|| ("&".to_string(), 1));
+        decoded.push_str(&text);
+        rest = &rest[len..];
+    }
+    decoded.push_str(rest);
+    decoded
 }
 
 fn matching_close_tag(children: &[Node], open: usize, name: &str) -> Option<usize> {
@@ -1480,9 +1505,24 @@ fn ast_to_node(source: &str, value: mdast::Node, cx: &mut NodeContext) -> BlockN
                 },
             )]));
 
-            parse_inline_children(source, &mut paragraph, &def.children, cx);
-            paragraph.span = new_span(def.position, cx);
-            BlockNode::Paragraph(paragraph)
+            // Modified for godspeed: only the first paragraph goes beside the mark, and what follows
+            // it (more paragraphs, a list, code, a table) keeps its form under it.
+            let span = new_span(def.position, cx);
+            let mut rest = def.children.into_iter().peekable();
+            if let Some(Node::Paragraph(first)) =
+                rest.next_if(|child| matches!(child, Node::Paragraph(_)))
+            {
+                parse_inline_children(source, &mut paragraph, &first.children, cx);
+                paragraph.span = new_span(first.position, cx);
+            }
+            if rest.peek().is_none() {
+                paragraph.span = span;
+                return BlockNode::Paragraph(paragraph);
+            }
+            let children = std::iter::once(BlockNode::Paragraph(paragraph))
+                .chain(rest.map(|child| ast_to_node(source, child, cx)))
+                .collect();
+            BlockNode::Root { children, span }
         }
         Node::Definition(def) => BlockNode::Definition {
             identifier: def.identifier.clone().into(),
@@ -3004,6 +3044,73 @@ mod tests {
     /// Inline `<mark>` is paired like `<strong>` and keeps the same color
     /// rules as the block HTML path: default yellow, `color`, then
     /// `style="background-color"`.
+    #[test]
+    fn inline_html_links_and_code_keep_their_marks() {
+        let source = r#"See <a href="https://a.example/?x=1&amp;y=2&z" title="A &quot;page&quot;">the **page**</a>, <a name="top">here</a> and <code>x = 1</code>."#;
+        let document = parse(source, &mut NodeContext::default()).expect("parse");
+        let [BlockNode::Paragraph(paragraph)] = document.blocks.as_slice() else {
+            panic!("expected one paragraph, got {:?}", document.blocks);
+        };
+        let text: String = paragraph.children.iter().map(|c| c.text.as_ref()).collect();
+        assert_eq!(text, "See the page, here and x = 1.");
+        let marked = |wanted: fn(&TextMark) -> bool| -> String {
+            paragraph
+                .children
+                .iter()
+                .flat_map(|c| c.marks.iter().map(move |(range, mark)| (c, range, mark)))
+                .filter(|(_, _, mark)| wanted(mark))
+                .map(|(c, range, _)| &c.text[range.clone()])
+                .collect()
+        };
+        assert_eq!(marked(|mark| mark.link.is_some()), "the page");
+        assert_eq!(marked(|mark| mark.code), "x = 1");
+        let link = paragraph
+            .children
+            .iter()
+            .flat_map(|c| &c.marks)
+            .find_map(|(_, mark)| mark.link.clone())
+            .expect("a link");
+        assert_eq!(link.url.as_ref(), "https://a.example/?x=1&y=2&z");
+        assert_eq!(link.title.as_deref(), Some("A \"page\""));
+    }
+
+    #[test]
+    fn a_footnote_keeps_every_block_it_holds() {
+        let text_of = |paragraph: &Paragraph| -> String {
+            paragraph.children.iter().map(|c| c.text.as_ref()).collect()
+        };
+        let source = "A[^1].\n\n[^1]: First words.\n\n    More words.\n\n    - one\n    - two\n\n    ```\n    code\n    ```\n";
+        let document = parse(source, &mut NodeContext::default()).expect("parse");
+        let [_, BlockNode::Root { children, .. }] = document.blocks.as_slice() else {
+            panic!("expected the note's blocks, got {:?}", document.blocks);
+        };
+        let [
+            BlockNode::Paragraph(first),
+            BlockNode::Paragraph(second),
+            BlockNode::List { children: items, .. },
+            BlockNode::CodeBlock(code),
+        ] = children.as_slice()
+        else {
+            panic!("the note lost a block: {children:?}");
+        };
+        assert_eq!(text_of(first), "[1]: First words.");
+        assert_eq!(text_of(second), "More words.");
+        assert_eq!(items.len(), 2);
+        assert_eq!(code.code().as_ref(), "code");
+
+        let short = parse("A[^1].\n\n[^1]: Only words.", &mut NodeContext::default()).expect("parse");
+        let [_, BlockNode::Paragraph(only)] = short.blocks.as_slice() else {
+            panic!("a note of one paragraph is one paragraph: {:?}", short.blocks);
+        };
+        assert_eq!(text_of(only), "[1]: Only words.");
+
+        let listed = parse("A[^1].\n\n[^1]: - one\n", &mut NodeContext::default()).expect("parse");
+        let [_, BlockNode::Root { children, .. }] = listed.blocks.as_slice() else {
+            panic!("expected the note's blocks, got {:?}", listed.blocks);
+        };
+        assert!(matches!(children.as_slice(), [BlockNode::Paragraph(mark), BlockNode::List { .. }] if text_of(mark) == "[1]: "));
+    }
+
     #[test]
     fn inline_html_mark_applies_highlight_colors() {
         let source = concat!(

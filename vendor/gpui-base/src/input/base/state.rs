@@ -3433,7 +3433,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     /// Inserts the clipboard text the way `Paste` does: one atomic edit,
-    /// newlines dropped on a single-line input, one line per selection when
+    /// lines joined by a space on a single-line input, one line per selection when
     /// the counts match on a multi-line one. A clipboard without text (an
     /// image, say) is left alone rather than replacing the selection with
     /// nothing.
@@ -3450,7 +3450,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.undo_manager.set_pending_intent(EditIntent::Atomic);
 
         if !self.is_multi_line() {
-            new_text = new_text.replace('\n', "");
+            new_text = as_one_line(&new_text);
             self.replace_text_in_range_silent(None, &new_text, window, cx);
             return;
         }
@@ -4818,6 +4818,32 @@ impl<M: InputModeKind> InputBaseState<M> {
             &self.text,
         );
     }
+}
+
+/// Modified for godspeed: pasted text for a field of one line. Each run of line breaks and tabs, with
+/// the spaces around it, becomes one space, or nothing at an end of the text and between two letters of
+/// a script that puts no space between words.
+fn as_one_line(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(['\r', '\n', '\t']) {
+        line.push_str(rest[..at].trim_end_matches(' '));
+        rest = rest[at..].trim_start_matches(['\r', '\n', '\t', ' ']);
+        if let (Some(before), Some(after)) = (line.chars().next_back(), rest.chars().next())
+            && !(is_unspaced(before) && is_unspaced(after))
+        {
+            line.push(' ');
+        }
+    }
+    line.push_str(rest);
+    line
+}
+
+/// Modified for godspeed: whether `c` is Chinese, Japanese or Thai, or a sign written among them.
+fn is_unspaced(c: char) -> bool {
+    matches!(c,
+        '\u{e00}'..='\u{e7f}' | '\u{2e80}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}')
 }
 
 /// Modified for godspeed: two places of a range as the left and the right one, when they are on one
@@ -9440,7 +9466,7 @@ mod tests {
             input.update(cx, |state, cx| {
                 state.set_value("", window, cx);
                 state.paste(&Paste, window, cx);
-                assert_eq!(state.value(), "abcd");
+                assert_eq!(state.value(), "a b c d");
             });
         });
 
@@ -13597,6 +13623,32 @@ mod tests {
     /// that `scripts/test-gpui-base-patch.mjs` can run them by name.
     mod godspeed {
         use super::*;
+
+        #[test]
+        fn pasted_lines_join_with_one_space() {
+            assert_eq!(as_one_line("Chain rule\nand limits"), "Chain rule and limits");
+            assert_eq!(as_one_line("a \r\n\r\n\t b\tc\rd"), "a b c d");
+            assert_eq!(as_one_line("\n\tHW 3\r\n"), "HW 3");
+            assert_eq!(as_one_line(" two  spaces "), " two  spaces ");
+            assert_eq!(as_one_line("\n"), "");
+            assert_eq!(as_one_line("光合\n作用。\nATP"), "光合作用。 ATP");
+            assert_eq!(as_one_line("ปฏิ\nกิริยา"), "ปฏิกิริยา");
+            assert_eq!(as_one_line("광합성\n작용"), "광합성 작용");
+        }
+
+        /// A paste goes in as one line at the caret.
+        #[gpui::test]
+        fn a_one_line_field_joins_pasted_lines_with_a_space(cx: &mut TestAppContext) {
+            let view = InputView::build(cx, |state| state);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            cx.write_to_clipboard(ClipboardItem::new_string("Chain rule\nand limits\n".to_string()));
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.paste(&Paste, window, cx);
+                    assert_eq!(state.value(), "Chain rule and limits");
+                });
+            });
+        }
 
         /// A word selected by a double-click whose release is outside the field does not widen
         /// the selection of the next drag, also when the text is shorter by then.
