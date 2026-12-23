@@ -238,6 +238,11 @@ impl PopupControl {
 		self.state.update(cx, |state, _| state.dragging = None);
 	}
 
+	/// Whether the pop-up itself has the keyboard, not a key inside it.
+	pub(crate) fn has_keys(&self, window: &Window, cx: &App) -> bool {
+		self.state.read(cx).focus_handle().is_focused(window)
+	}
+
 	/// Gives Esc a step to take before it closes the pop-up, such as going back a level.
 	pub(crate) fn on_cancel(&self, step: OnCancel, cx: &mut App) {
 		self.state.update(cx, |state, _| state.on_cancel = Some(step));
@@ -366,10 +371,10 @@ pub(crate) struct HostSpec {
 	pub(crate) on_release: bool,
 	pub(crate) on_open: Option<OnAction>,
 	pub(crate) on_key: Option<OnKey>,
-	/// The most height a body whose list changes while open can take. A floating pop-up picks its
-	/// side for it, so a longer list never lands on a side with no room for it; with none, for its
-	/// first drawn size in this opening.
-	pub(crate) tallest: Option<Pixels>,
+	/// The height a floating pop-up picks its side for: the most a body whose list changes while open
+	/// can take, or the least one that shrinks to its room is of use at. With none, it is its first
+	/// drawn size in this opening.
+	pub(crate) need: Option<Pixels>,
 }
 
 fn popup_motion(hang: bool, anchor: Anchor, phase: &PopupPhase, window: &mut Window, cx: &App) -> (f32, Pixels) {
@@ -481,7 +486,7 @@ where
 	}
 	let phase = PopupPhase { open: is_open, opened, closing, resumed, open_gen, room, key_width };
 	let (opacity, offset_y) = popup_motion(spec.hang, anchor, &phase, window, cx);
-	// A floating pop-up with no `tallest` is drawn unseen until the Kit has measured it in this
+	// A floating pop-up with no `need` is drawn unseen until the Kit has measured it in this
 	// opening: until then its side is not picked and its height not held to its room, so it may lie
 	// over its key for that one frame.
 	let unseen = !spec.hang && !sized;
@@ -543,12 +548,12 @@ pub(crate) fn card<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: 
 		let card = &cx.look().tokens.card;
 		Size::even(card.width, card.padding)
 	};
-	card_with(HostSpec { id: id.into(), anchor, hang: false, on_release: false, on_open: None, on_key: None, tallest: None }, trigger, size, body, window, cx)
+	card_with(HostSpec { id: id.into(), anchor, hang: false, on_release: false, on_open: None, on_key: None, need: None }, trigger, size, body, window, cx)
 }
 
 /// A pop-up card of its own `size` hanging from a key in a bar.
 pub(crate) fn hanging_card<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, size: Size, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	card_with(HostSpec { id: id.into(), anchor, hang: true, on_release: false, on_open: None, on_key: None, tallest: None }, trigger, size, body, window, cx)
+	card_with(HostSpec { id: id.into(), anchor, hang: true, on_release: false, on_open: None, on_key: None, need: None }, trigger, size, body, window, cx)
 }
 
 fn card_with<T: Trigger>(spec: HostSpec, trigger: T, size: Size, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {

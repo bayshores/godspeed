@@ -12,6 +12,8 @@ pub(crate) struct MenuLook {
 	/// Between its edge and its rows.
 	pub(crate) padding: Pixels,
 	pub(crate) row: Pixels,
+	/// A row of the model card, which holds more than its list.
+	pub(crate) short_row: Pixels,
 	/// A row's empty sides.
 	pub(crate) side: Pixels,
 	/// A row under the pointer or the keys.

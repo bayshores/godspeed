@@ -73,13 +73,20 @@ pub(super) fn lowest_bar(window: &gpui_kit::Window) -> Pixels {
 
 /// The window shrinks to `to` while the floating pop-up `region` is open: it stays inside the
 /// window, off its key and under the bars, and its last part comes into sight once its scroll is
-/// run to the end. Whether the pop-up was held short of its whole height to fit.
+/// run to the end: its own, or its list's where only that scrolls. Whether the pop-up was held
+/// short of its whole height to fit.
 fn shrinks_open(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, name: &str, to: Size<Pixels>) -> bool {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg(region)).is_some()).unwrap(), "{name} did not open");
 	resize(cx, window, to);
 	settle(cx, window);
 	under_the_bars(cx, window, reg(region), name);
-	let scroll = reg(&format!("scroll:{region}"));
+	let scroll = cx
+		.update_window(window, |_, window, _| {
+			let elements = window.elements();
+			let list = elements.iter().filter(|el| el.path().contains(&reg(region))).filter_map(|el| el.path().last()).find(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:") && name.ends_with(":model-list")));
+			list.cloned().unwrap_or_else(|| reg(&format!("scroll:{region}")))
+		})
+		.unwrap();
 	let whole = |window: &gpui_kit::Window| window.elements().iter().filter(|el| el.path().contains(&scroll) && el.path().last() != Some(&scroll)).map(|el| el.bounds().bottom()).fold(px(0.), Pixels::max);
 	let held = cx.update_window(window, |_, window, _| window.try_find(scroll.clone()).is_some_and(|view| whole(window) > view.bounds().bottom() + px(0.5))).unwrap();
 	cx.update_window(window, |_, window, cx| {
@@ -177,8 +184,8 @@ fn a_floating_pop_up_open_while_the_window_shrinks_stays_off_its_key_and_under_t
 	}
 }
 
-/// At 1440x800 the model list opens below the Ask box, its own side, with room to spare. At the
-/// window's least height the room below falls short of the list and above has more: the open list
+/// At 1440x800, the words a step larger, the model list opens below the Ask box, its own side. At the
+/// window's least height the room below falls short of its need and above has more: the open list
 /// keeps its side and its edge at the key, and only a new opening takes the roomier side. Ideas off
 /// the same box has more room above at every window shape, so this key is where a real window
 /// turns the room under an open pop-up.
@@ -186,6 +193,7 @@ fn a_floating_pop_up_open_while_the_window_shrinks_stays_off_its_key_and_under_t
 fn an_open_pop_up_keeps_its_side_when_the_room_turns_and_a_new_opening_takes_the_roomier_side() {
 	let (key, list) = (ctl("study", "model"), reg("menu:study-model"));
 	let (mut cx, window, _) = open_in(size(px(1440.), px(800.)), |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
+	cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(ZoomIn), cx)).unwrap();
 	settle(&mut cx, window);
 	hide_sidebar(&mut cx, window);
 	press_in_sight(&mut cx, window, key.clone());
@@ -213,10 +221,10 @@ fn a_pop_up_held_short_fades_the_rows_at_its_foot() {
 	let bounds = |cx: &mut HeadlessAppContext, id: &ElementId| cx.update_window(window, |_, window, _| window.find(id.clone()).bounds()).unwrap();
 	let whole = bounds(&mut cx, &list);
 	let clear = headless::picture(&mut cx, window, "pop-up-whole");
-	// A little over the least height, so that the slider lies across the edge that cuts the list.
+	// A little over the least height, so that a row lies across the edge that cuts the list.
 	resize(&mut cx, window, size(px(1600.), px(MIN_SIZE.1 + 20.)));
 	settle(&mut cx, window);
-	let (short, view) = (bounds(&mut cx, &list), bounds(&mut cx, &reg("scroll:menu:study-model")));
+	let (short, view) = (bounds(&mut cx, &list), bounds(&mut cx, &reg("scroll:study:model-list")));
 	assert!(short.size.height < whole.size.height, "the list was not held short: {short:?}, whole {whole:?}");
 	let held = headless::picture(&mut cx, window, "pop-up-held-short");
 	// The last band of the rows in sight, and where the same rows are drawn in the whole list.

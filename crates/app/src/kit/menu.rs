@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, Entity, KeyDownEvent, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, Entity, KeyDownEvent, MouseButton, Pixels, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::glass::scaled;
@@ -165,7 +165,7 @@ fn menu_with_lazy<T: Trigger>(
 	// skip building items, cursor state, and keyboard handlers until the menu actually opens.
 	if !popup::is_shown(&id, cx) {
 		return popup::host(
-			HostSpec { id, anchor, hang, on_release: false, on_open: None, on_key: None, tallest: None },
+			HostSpec { id, anchor, hang, on_release: false, on_open: None, on_key: None, need: None },
 			trigger,
 			|_, _, _, _| div().into_any_element(),
 			window,
@@ -206,13 +206,13 @@ fn menu_with_lazy<T: Trigger>(
 	});
 	let name = format!("menu:{id}");
 	popup::host(
-		HostSpec { id: id.clone(), anchor, hang, on_release: false, on_open: None, on_key: Some(on_key), tallest: None },
+		HostSpec { id: id.clone(), anchor, hang, on_release: false, on_open: None, on_key: Some(on_key), need: None },
 		trigger,
 		move |control, phase, window, cx| {
 			if cursor.read(cx).open_gen != phase.open_gen {
 				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
 			}
-			let host = RowHost { cursor: &cursor, control: &control, parent };
+			let host = RowHost { cursor: &cursor, control: &control, parent, row: cx.look().tokens.menu.row };
 			let rows = render_rows(&name, &host, items, window, cx);
 			let look = {
 				let m = &cx.look().tokens.menu;
@@ -225,7 +225,7 @@ fn menu_with_lazy<T: Trigger>(
 	)
 }
 
-/// Draws `items` as menu rows (`menu.row` tall, `12 px` side padding) behind the shared gliding hover
+/// Draws `items` as menu rows (`host.row` tall, `12 px` side padding) behind the shared gliding hover
 /// highlight, wired to `host`.
 pub(crate) fn render_rows(name: &str, host: &RowHost<'_>, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
 	rows_of(name, host, (None, true), items, window, cx)
@@ -267,6 +267,8 @@ pub(crate) struct RowHost<'a> {
 	pub(crate) cursor: &'a Entity<MenuCursor>,
 	pub(crate) control: &'a PopupControl,
 	pub(crate) parent: gpui_kit::EntityId,
+	/// How tall each row is.
+	pub(crate) row: Pixels,
 }
 
 /// A row at `index`; `back` draws it as the way back; `closes`: a press closes the menu first.
@@ -303,13 +305,17 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 	let hold = Hold::new(&id, window, cx);
 	let held = hold.amount(window, cx);
 	let press_wash = (held > 0.).then(|| pixel::row_backdrop(gpui_kit::white().opacity(press::white_over_hover(held, cx)), cx.look().tokens.radius.row));
+	// A row under a key's height says that it is a row in a list, which the layout gate reads.
+	let row_mark = (host.row < cx.look().tokens.size.key).then(|| div().id(keys::ROW_MARK).absolute().test_support());
 	let row = row_frame(cx)
+		.h(host.row)
 		.id(id)
 		.role(A11yRole::MenuItem)
 		.aria_label(aria_label)
 		.cursor_pointer()
 		.when(picked > 0.01, |row| row.child(pixel::picked_row_backdrop(picked, cx)))
 		.children(press_wash)
+		.children(row_mark)
 		.child(scaled(inner, press::scale(held, cx)))
 		.on_mouse_down(MouseButton::Left, {
 			let control = control.clone();

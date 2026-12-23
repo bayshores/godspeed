@@ -74,7 +74,7 @@ pub(crate) enum Block {
 
 pub(crate) struct LessonPage {
 	pub(super) frame: WeakEntity<Frame>,
-	pub(super) feed: Entity<Feed>,
+	pub(crate) feed: Entity<Feed>,
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(super) record_loaded: bool,
 	pub(crate) chat_id: Option<SharedString>,
@@ -188,8 +188,8 @@ impl LessonPage {
 		let _setup = [
 			cx.observe(&setup, |_, _, cx| cx.notify()),
 			cx.observe_self(|page, cx| {
-				let failed = page.reply_failed();
-				page.setup.update(cx, |setup, cx| setup.set_active(failed, cx));
+				let open = page.chat_id.is_some();
+				page.setup.update(cx, |setup, cx| setup.set_active(open, cx));
 			}),
 		];
 		Self {

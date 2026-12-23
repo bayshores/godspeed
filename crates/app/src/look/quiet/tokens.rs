@@ -73,7 +73,7 @@ pub(crate) fn tokens() -> Tokens {
 		radius: Radii { key: px(10.), square: px(3.), field: px(10.), block: px(10.), mark_key: px(5.), raised: px(22.), row: px(12.), large: px(15.) },
 		ring: Ring { color: tint::words(color), width: px(2.), outside: px(2.) },
 		dialog: DialogLook { fill: black(0.20), width: px(560.), padding: px(24.), margin: px(16.) },
-		menu: MenuLook { fill: black(0.20), padding: px(6.), row: px(40.), side: px(12.), row_hover: white(0.10), width: px(250.) },
+		menu: MenuLook { fill: black(0.20), padding: px(6.), row: px(40.), short_row: px(32.), side: px(12.), row_hover: white(0.10), width: px(250.) },
 		card: CardLook { fill: black(0.20), padding: px(16.), width: px(320.) },
 		notice: NoticeLook { fill: black(0.26), height: px(40.), radius: px(13.), square: px(8.) },
 		field: FieldLook {

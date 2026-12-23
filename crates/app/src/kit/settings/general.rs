@@ -242,7 +242,7 @@ fn vault_who_writes(page: &Entity<SettingsPage>, status: &VaultStatus, teacher_n
 	let picked = usize::from(status.words == "mine");
 	let p = page.clone();
 	let seg = segmented_while(
-		SegmentedSpec { id: "vault-words", page: PAGE, options, picked, busy },
+		SegmentedSpec { id: "vault-words", page: PAGE, options, picked, busy, fill: false },
 		Rc::new(move |idx, _, cx| {
 			let next = if idx == 1 { "mine" } else { "teacher" };
 			p.update(cx, |p, cx| p.set_vault_words(next, cx));

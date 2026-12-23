@@ -97,7 +97,7 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 				p_open.update(cx, |p, cx| p.open_font_menu(window, cx));
 			})),
 			on_key: None,
-			tallest: None,
+			need: None,
 		},
 		trigger,
 		move |control, phase, window, cx| font_popup_body(&p_body, active_family.as_deref(), control, phase, window, cx),

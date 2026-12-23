@@ -20,7 +20,7 @@ use crate::derive::settings_agent::{AgentHealthSummary, agent_health_summary};
 use crate::frame::Frame;
 use crate::kit::agent_card::AgentSetupState;
 #[cfg(all(test, target_os = "macos"))]
-use crate::records::agent_models::AgentModels;
+use crate::records::agent_models::{AgentModels, ModelList};
 use crate::records::feed::Feed;
 use crate::view_state::{LessonDraft, words_before};
 use crate::writing::attachments::WaitingFiles;
@@ -34,7 +34,7 @@ pub(crate) fn ask_draft_key() -> String {
 /// Live entity owning the overview composer, inline Quick check, and setup controls.
 pub(crate) struct AskPage {
 	pub(super) frame: WeakEntity<Frame>,
-	pub(super) feed: Entity<Feed>,
+	pub(crate) feed: Entity<Feed>,
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(super) active: bool,
 	pub(super) watching_events: bool,
@@ -416,7 +416,7 @@ impl AskPage {
 	pub(crate) fn set_fixture(&mut self, fixture: AskFixture, cx: &mut Context<Self>) {
 		let agent = FolderAgent::from_name(fixture.health.agent.as_ref()).unwrap_or(FolderAgent::Claude);
 		self.feed.update(cx, |feed, cx| {
-			feed.set_fixture_models(AgentModels { agent: Some(agent), models: fixture.models, default_model: None, default_effort: None }, cx);
+			feed.set_fixture_models(AgentModels { agent: Some(agent), list: ModelList::Ready(fixture.models.into()), default_model: None, default_effort: None }, cx);
 		});
 		self.health = fixture.health;
 		self.setup.update(cx, |s, _| {

@@ -44,6 +44,7 @@ use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::lesson_state::{Failed, TryAgain};
 use crate::pages::{Place, SpacePage};
 use crate::reading::cite::Source;
+use crate::records::agent_models::ModelList;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::lesson::{LessonLoad, LessonRecord, LiveWork, PendingQuestion, StepJump};
 use crate::records::lesson_items::RecordItem;
@@ -1027,24 +1028,26 @@ fn a_line_with_nothing_to_try_shows_no_key() {
 	assert!(!lesson.shows(ctl("lesson", "retry")), "Try again showed with nothing to try");
 }
 
-/// While the agent cannot run, trying a reply again cannot work, so the key that fixes the agent
-/// takes the line's place, and the line is back once it can.
+/// While the agent cannot run, the key that fixes it stands over the writing row. It takes a failed
+/// reply's place, as trying again cannot work, and the line is back once it can.
 #[test]
-fn a_failed_reply_shows_the_agents_setup_card_while_the_agent_cannot_run() {
+fn the_agents_setup_card_shows_while_the_agent_cannot_run_in_place_of_a_failed_reply() {
 	for (width, class) in WIDTHS {
 		let mut lesson = Opened::at(width);
 		let setup = lesson.read(|page| page.setup.clone());
 		lesson.cx.update(|cx| setup.update(cx, |setup, cx| setup.set_fixture(Some(unready_health()), Some(sample_folder()), None, cx)));
-		lesson.keep_failure(&Failed::line("Claude Code isn't signed in."), &|_, _| {});
 		lesson.play(600);
 		assert!(lesson.shows(reg("agent:compact")), "the setup card did not show at {width}");
+		lesson.keep_failure(&Failed::line("Claude Code isn't signed in."), &|_, _| {});
+		lesson.play(600);
+		assert!(lesson.shows(reg("agent:compact")), "the setup card left at {width}");
 		assert!(!lesson.shows(reg("lesson:error")) && !lesson.shows(ctl("lesson", "retry")), "the line stayed beside the setup card at {width}");
 		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, class);
 		assert!(breaches.is_empty(), "setup card over the writing row at {width}:\n{}", breaches.join("\n"));
 
 		lesson.keep_failure(&Failed { line: "Can't read cut.jpg.".into(), again: TryAgain::SendBox }, &|_, _| {});
 		lesson.play(600);
-		assert!(lesson.shows(reg("lesson:error")) && !lesson.shows(reg("agent:compact")), "the setup card hid why the words were refused at {width}");
+		assert!(lesson.shows(reg("lesson:error")) && lesson.shows(reg("agent:compact")), "the setup card hid why the words were refused at {width}");
 
 		lesson.keep_failure(&Failed::line("Claude Code isn't signed in."), &|_, _| {});
 		lesson.cx.update(|cx| setup.update(cx, |setup, cx| setup.set_fixture(Some(ready_health()), Some(sample_folder()), None, cx)));
@@ -1611,10 +1614,8 @@ fn the_lessons_model_key_switches_model_and_effort_and_fits_across_widths() {
 	assert!(lesson.shows(ctl("menu", "lesson-effort-0")) && lesson.shows(ctl("menu", "lesson-effort-3")) && !lesson.shows(ctl("menu", "lesson-effort-4")));
 	let heading = ElementId::Name("txt:menu:lesson-effort-heading".into());
 	assert!(lesson.shows(heading.clone()), "Effort label did not show for a model with effort levels");
-	let model_top = lesson.bounds(ctl("menu", "lesson-model-2")).top();
-	let heading_top = lesson.bounds(heading.clone()).top();
-	let effort_top = lesson.bounds(ctl("menu", "lesson-effort-0")).top();
-	assert!(heading_top > model_top && heading_top < effort_top, "Effort label must sit between models and slider");
+	let (model, word, slider) = (lesson.bounds(ctl("menu", "lesson-model-2")), lesson.bounds(heading.clone()), lesson.bounds(reg("lesson:effort-slider")));
+	assert!(word.top() > model.bottom() && word.right() <= slider.left(), "Effort must stand under the models, beside its slider");
 
 	// Pick High effort on the slider -> updates lesson & sticky default live WITHOUT closing popover.
 	lesson.press_on("menu", "lesson-effort-3");
@@ -1653,7 +1654,7 @@ fn return_picks_the_lit_model_after_the_model_list_changes() {
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("end", cx)).unwrap();
 	settle(&mut lesson.cx, lesson.window);
 	let feed = lesson.cx.update(|cx| lesson.frame.read(cx).feed().clone());
-	lesson.cx.update(|cx| feed.update(cx, |feed, cx| feed.change(|data| data.models.models.retain(|model| model.id == "haiku"), cx)));
+	lesson.cx.update(|cx| feed.update(cx, |feed, cx| feed.change(|data| data.models.list = ModelList::Ready(data.models.list.models().iter().filter(|model| model.id == "haiku").cloned().collect()), cx)));
 	settle(&mut lesson.cx, lesson.window);
 	assert!(!lesson.shows(ctl("menu", "lesson-model-2")), "the list did not get shorter");
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("enter", cx)).unwrap();

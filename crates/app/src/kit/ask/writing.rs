@@ -1,4 +1,4 @@
-//! Overview composer's part of the shared writing row: upward model/effort picker
+//! Overview composer's part of the shared writing row: the model key
 //! (`ctl:study:model`) and one unified send key (`ctl:study:ask`, labeled `"Study file"` when only
 //! files are staged and `"Send"` otherwise).
 
@@ -25,14 +25,17 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, framed:
 	let failure = row_failure(model);
 	let ask_model = model.ask.clone();
 	let ask_effort = model.ask.clone();
+	let feed = model.ask.read(cx).feed.clone();
 	let picker = model_key(
 		ModelKeySpec {
 			page: PAGE,
-			models: &model.models,
-			current_model: model.current_model_id.as_deref(),
-			current_effort: model.current_effort.as_deref(),
+			agent_models: &model.agent_models,
+			current_model: model.agent_models.default_model.as_deref(),
+			current_effort: model.agent_models.default_effort.as_deref(),
+			setup: &model.agent_setup,
 			on_pick_model: Rc::new(move |next, _, cx| ask_model.update(cx, |page, cx| page.pick_model(next, cx))),
 			on_pick_effort: Rc::new(move |level, _, cx| ask_effort.update(cx, |page, cx| page.pick_effort(level, cx))),
+			feed: &feed,
 		},
 		window,
 		cx,

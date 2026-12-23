@@ -205,7 +205,7 @@ fn a_failed_turn_shows_in_the_error_well_at_all_four_widths() {
 	}
 }
 
-/// Overview composer's model key shows the model list above an inset Effort slider, updates effort
+/// Overview composer's model key shows the model list above the Effort line, updates effort
 /// live without closing the popover, and hides Effort when the active model takes none.
 fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	click_and_settle(cx, window, ctl("study", "model"));
@@ -213,10 +213,9 @@ fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 	let open = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(reg("menu:study-model")).is_some()).unwrap();
 	assert!(item(cx, "study-effort-0") && item(cx, "study-effort-3") && !item(cx, "study-effort-4"), "Default, Low, Medium, High");
 	assert!(item(cx, "study-model-2") && !item(cx, "study-model-3"), "Claude Code's own default row is the one Default row");
-	let heading = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:menu:study-effort-heading".into())).map(|found| found.bounds().top())).unwrap();
-	let effort_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "study-effort-0")).bounds().top()).unwrap();
-	let model_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "study-model-2")).bounds().top()).unwrap();
-	assert!(heading(cx).is_some_and(|top| top > model_top && top < effort_top), "the Effort label sits between the models and the slider");
+	let heading = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:menu:study-effort-heading".into())).map(|found| found.bounds())).unwrap();
+	let (slider, model) = cx.update_window(window, |_, window, _| (window.find(reg("study:effort-slider")).bounds(), window.find(ctl("menu", "study-model-2")).bounds())).unwrap();
+	assert!(heading(cx).is_some_and(|word| word.top() > model.bottom() && word.right() <= slider.left()), "Effort stands under the models, beside its slider");
 	headless::save_picture(cx, window, "study-model-menu-1500");
 	click_and_settle(cx, window, ctl("menu", "study-effort-3"));
 	assert!(open(cx), "picking effort on the slider keeps the popover open");
@@ -269,7 +268,7 @@ fn study_model_popover_renders_compact_with_effort_slider() {
 			})
 			.unwrap();
 		let pop_h = f32::from(pop_bounds.size.height);
-		assert!((250. ..=325.).contains(&pop_h), "{tag}: expected compact height 250..=325 px, got {pop_h:.1}");
+		assert!((250. ..=290.).contains(&pop_h), "{tag}: expected compact height 250..=290 px, got {pop_h:.1}");
 		assert!(f32::from(pop_bounds.top()) > 120., "{tag}: popover top {:.1} should sit well below the top bar", f32::from(pop_bounds.top()));
 		let part = rules::within(found, "reg:menu:study-model");
 		assert!(!part.is_empty(), "{tag}: popover region not drawn");

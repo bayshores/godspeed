@@ -65,7 +65,7 @@ pub(crate) fn sheet(
 		known.push(id);
 	}
 	popup::host(
-		HostSpec { id: SharedString::from(id), anchor: Anchor::TopRight, hang: true, on_release: true, on_open, on_key: None, tallest: None },
+		HostSpec { id: SharedString::from(id), anchor: Anchor::TopRight, hang: true, on_release: true, on_open, on_key: None, need: None },
 		key,
 		move |control, phase, window, cx| {
 			let tokens = &cx.look().tokens;

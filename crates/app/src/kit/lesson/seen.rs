@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::{App, Entity, Pixels, ScrollHandle, SharedString, WeakEntity};
-use gs_services::app::agent_models::Model;
 
 use super::plan::PlanAt;
 use super::turn::TurnParts;
@@ -15,6 +14,7 @@ use crate::frame::Frame;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Arrivals, Block, Failed, LessonModel, LessonPage, Waits, Work};
 use crate::derive::lesson_box::BoxView;
+use crate::records::agent_models::AgentModels;
 use crate::records::lesson_sheets::{EndNotesData, OpenProblem, ProblemListItem};
 use crate::writing::WritingBox;
 
@@ -54,7 +54,7 @@ pub(crate) struct LessonSeen {
 	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) written_input: Entity<TextareaState>,
 	pub(crate) view: BoxView,
-	pub(crate) models: Vec<Model>,
+	pub(crate) agent_models: AgentModels,
 	pub(crate) chat_model: Option<SharedString>,
 	pub(crate) chat_effort: Option<SharedString>,
 	pub(crate) title: SharedString,
@@ -111,7 +111,7 @@ impl LessonSeen {
 			writing: page.writing.clone(),
 			written_input: page.written_input.clone(),
 			view: page.box_view(cx),
-			models: model.agent_models.models.clone(),
+			agent_models: model.agent_models.clone(),
 			chat_model: page.chat_model.clone(),
 			chat_effort: page.chat_effort.clone(),
 			title: page.title().clone(),
@@ -155,7 +155,7 @@ impl LessonSeen {
 			at_end: self.at_end,
 			changed,
 			width,
-			models: &self.models,
+			agent_models: &self.agent_models,
 			current_model: self.chat_model.as_deref(),
 			current_effort: self.chat_effort.as_deref(),
 			ideas: (&self.ideas, &self.chat),

@@ -35,6 +35,8 @@ pub(crate) struct AgentSwitcher<'a> {
 	pub(crate) agent: FolderAgent,
 	/// The setup runs something a pick cannot go beside, as a sign-in that is starting.
 	pub(crate) busy: bool,
+	/// It fills the width it is given.
+	pub(crate) fill: bool,
 	pub(crate) on_pick: OnPickAgent,
 }
 
@@ -51,7 +53,7 @@ pub(crate) fn agent_switcher(spec: AgentSwitcher<'_>, window: &mut Window, cx: &
 		.collect();
 	let on_pick = spec.on_pick;
 	segmented_while(
-		SegmentedSpec { id: spec.segmented_id, page: spec.page, options, picked, busy: spec.busy },
+		SegmentedSpec { id: spec.segmented_id, page: spec.page, options, picked, busy: spec.busy, fill: spec.fill },
 		Rc::new(move |idx, window, cx| {
 			let Some(&next) = FolderAgent::ALL.get(idx) else { return };
 			on_pick(next, window, cx);
@@ -87,6 +89,7 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, window: &mut Wind
 			id_prefix: "pick-",
 			agent,
 			busy,
+			fill: false,
 			on_pick: Rc::new(move |next, _, cx| pick_state.update(cx, |s, cx| s.pick_agent(next, cx))),
 		},
 		window,
@@ -126,6 +129,7 @@ pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut W
 			id_prefix: "compact-pick-",
 			agent,
 			busy,
+			fill: false,
 			on_pick: Rc::new(move |next, _, cx| switch_state.update(cx, |s, cx| s.pick_agent(next, cx))),
 		},
 		window,

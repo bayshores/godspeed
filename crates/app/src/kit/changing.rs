@@ -11,7 +11,7 @@ use crate::kit::words::Words;
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
 use crate::motion::words::{Layer, Mixed, Pace, SLIDE_DISTANCE, WordsChange};
-use crate::motion::{self, Travel, redraw_next_frame, seconds_since};
+use crate::motion::{self, Travel, inert, redraw_next_frame, seconds_since};
 
 /// What a layer's parts are named in: the newest layer's, live, in the page; one a switch replaces
 /// in a name of its own from the change that brought it, so no two parts of a frame share a name.
@@ -105,6 +105,27 @@ pub(crate) fn crossing<T: Clone + PartialEq + 'static>(page: &str, id: &str, wor
 		}
 	});
 	clipping(place, &format!("{page}:{id}-slide")).test_support().into_any_element()
+}
+
+/// A pop-up's list that becomes another in place, from the `layers` of its change, `moving` while
+/// it runs: the lists on their way out lie under the one coming in and take no press. `build` draws
+/// one, ending every name in it with the tail it is given, so no name is drawn twice.
+pub(crate) fn changing_list<T>((layers, moving): (Vec<Layer<T>>, bool), mut build: impl FnMut(&T, &str, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> Div {
+	if moving {
+		window.request_animation_frame();
+	}
+	let last = layers.len().saturating_sub(1);
+	let mut place = div().relative().w_full();
+	for (at, list) in layers.iter().enumerate() {
+		let shown = div().w_full().opacity(list.opacity);
+		place = place.child(if at < last {
+			let body = build(&list.words, &format!("-was{}", list.change), window, cx);
+			inert(shown.absolute().top_0().left(px(list.shift))).child(body)
+		} else {
+			shown.relative().left(px(list.shift)).child(build(&list.words, "", window, cx))
+		});
+	}
+	place
 }
 
 /// The newest of `layers` alone, for a place that shows only what is live.

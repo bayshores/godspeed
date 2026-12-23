@@ -2,6 +2,7 @@
 //! days counted from `now` so the week always holds them.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::SharedString;
 use gs_base::time::{DAY_MS, HOUR_MS, iso};
@@ -13,7 +14,7 @@ use gs_services::app::agent_models::Model;
 
 use crate::derive::search::LessonSummary;
 use crate::records::Read;
-use crate::records::agent_models::AgentModels;
+use crate::records::agent_models::{AgentModels, ModelList};
 use crate::records::deadlines::Deadlines;
 use crate::records::feed::Snapshot;
 use crate::records::progress::SpaceProgress;
@@ -28,11 +29,11 @@ const TEACHER: &str = "Quigley";
 pub(crate) fn sample_agent_models() -> AgentModels {
 	AgentModels {
 		agent: Some(FolderAgent::Claude),
-		models: vec![
+		list: ModelList::Ready(Rc::new([
 			Model { id: "default".into(), name: "Default (Opus 5.5)".into(), default: true, efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(), default_effort: None },
 			Model { id: "sonnet".into(), name: "Sonnet".into(), default: false, efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(), default_effort: None },
 			Model { id: "haiku".into(), name: "Haiku".into(), default: false, efforts: Vec::new(), default_effort: None },
-		],
+		])),
 		default_model: None,
 		default_effort: None,
 	}

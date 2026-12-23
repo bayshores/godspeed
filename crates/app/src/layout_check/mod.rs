@@ -82,6 +82,7 @@ mod screens_plugins_demos;
 mod screens_move_offer;
 mod screens_moves;
 mod screens_plus_page;
+mod screens_model_card;
 mod screens_popup_motion;
 mod screens_switch;
 mod screens_popups;

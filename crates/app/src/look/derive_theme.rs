@@ -188,6 +188,7 @@ pub(crate) fn derive_quiet_tokens(spec: &AppearanceSpec) -> Tokens {
 	tokens.size.chip = grown(tokens.size.chip, |t| t.small);
 	tokens.field.height = grown(tokens.field.height, |t| t.body);
 	tokens.menu.row = grown(tokens.menu.row, |t| t.ui);
+	tokens.menu.short_row = grown(tokens.menu.short_row, |t| t.ui);
 	tokens.select.height = grown(tokens.select.height, |t| t.ui);
 	// A width that holds words grows by as much as its words do.
 	let widen = |width: Pixels| px(tokens.widen(f32::from(width)));

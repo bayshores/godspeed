@@ -118,7 +118,7 @@ pub(crate) fn segmented(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	segmented_while(SegmentedSpec { id, page, options, picked, busy: false }, on_pick, window, cx)
+	segmented_while(SegmentedSpec { id, page, options, picked, busy: false, fill: false }, on_pick, window, cx)
 }
 
 /// What `segmented_while` draws.
@@ -129,13 +129,15 @@ pub(crate) struct SegmentedSpec<'a> {
 	pub(crate) picked: usize,
 	/// Something runs that a pick cannot go beside.
 	pub(crate) busy: bool,
+	/// Its keys share the width it is given, in place of taking their own.
+	pub(crate) fill: bool,
 }
 
 /// A segmented choice that is off while its card is busy, dimmed as one with the keys beside it. It
 /// stays on through the save of its own pick: off, its options let go of the keyboard, so the arrows
 /// would stop after one step, and the whole choice would dim for a moment at each pick.
 pub(crate) fn segmented_while(spec: SegmentedSpec<'_>, on_pick: OnPickIndex, window: &mut Window, cx: &mut App) -> AnyElement {
-	let SegmentedSpec { id, page, options, picked, busy } = spec;
+	let SegmentedSpec { id, page, options, picked, busy, fill: fills } = spec;
 	let own_pick = window.use_keyed_state(ElementId::Name(format!("choice-own-pick:{id}").into()), cx, |_, _| false);
 	if !busy {
 		own_pick.update(cx, |own, _| *own = false);
@@ -180,7 +182,8 @@ pub(crate) fn segmented_while(spec: SegmentedSpec<'_>, on_pick: OnPickIndex, win
 				.disabled(off)
 				.dims(1.)
 				.h(cx.look().tokens.size.key)
-				.px(OPTION_SIDE)
+				.px(if fills { px(6.) } else { OPTION_SIDE })
+				.when(fills, |key| key.flex_grow(1.).justify_center())
 				.corner(inner_radius)
 				.child(Words::new(opt.label, Role::Key, color).named(page, &opt.id))
 				.on_click(move |_, window, cx| on_pick(index, window, cx));
@@ -196,7 +199,8 @@ pub(crate) fn segmented_while(spec: SegmentedSpec<'_>, on_pick: OnPickIndex, win
 		.p(gap)
 		.flex()
 		.flex_none()
-		.items_center()
+		.when(fills, |well| well.w_full().flex_col())
+		.when(!fills, |well| well.items_center())
 		.when(dim < 1., |well| well.opacity(dim))
 		.child(pixel::notched_backdrop(fill, None))
 		.when(!off, |well| well.on_key_down(arrow_picks(handles, active, (&["left"], &["right"]), on_pick)))
@@ -376,7 +380,7 @@ mod tests {
 					cx.notify();
 				});
 			});
-			div().p(px(16.)).child(segmented_while(SegmentedSpec { id: "probe", page: "probe", options, picked: self.picked, busy: self.busy }, save, window, cx))
+			div().p(px(16.)).child(segmented_while(SegmentedSpec { id: "probe", page: "probe", options, picked: self.picked, busy: self.busy, fill: false }, save, window, cx))
 		}
 	}
 

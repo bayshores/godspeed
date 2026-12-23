@@ -5,12 +5,13 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, Entity, SharedString, WeakEntity};
-use gs_services::app::agent_models::Model;
 
 use super::ask::AskPage;
 use crate::derive::ideas::{FileFact, IdeaFacts};
 use crate::derive::settings_agent::AgentHealthSummary;
 use crate::frame::Frame;
+use crate::kit::agent_card::AgentSetupState;
+use crate::records::agent_models::AgentModels;
 use crate::records::spaces::{SpaceRef, open_refs};
 use crate::records::feed::Feed;
 use crate::records::lesson_start::LessonStartState;
@@ -27,9 +28,9 @@ pub(crate) struct AskModel {
 	/// No words, files or open file to send, so Send waits out of sight.
 	pub(crate) nothing_to_send: bool,
 	pub(crate) study_file_only: bool,
-	pub(crate) models: Vec<Model>,
-	pub(crate) current_model_id: Option<SharedString>,
-	pub(crate) current_effort: Option<SharedString>,
+	pub(crate) agent_models: AgentModels,
+	/// What the model card changes the agent through.
+	pub(crate) agent_setup: Entity<AgentSetupState>,
 	pub(crate) quick_check_open: bool,
 	/// What Ideas aims at from this Ask box.
 	pub(crate) ideas: Rc<IdeaFacts>,
@@ -75,10 +76,6 @@ impl AskModel {
 		let file = page.inline_file.clone().map(|(id, name)| FileFact { id, name });
 		let ideas = Rc::new(IdeaFacts::of_space(data, space.as_ref().map(|space| &space.id), file));
 
-		let agent_models = &data.models;
-		let current_model_id = agent_models.default_model.clone();
-		let current_effort = agent_models.default_effort.clone();
-
 		let writing = page.writing.read(cx);
 		let has_text = writing.has_text(cx);
 		let has_files = writing.has_files();
@@ -99,9 +96,8 @@ impl AskModel {
 			can_send,
 			nothing_to_send: !has_text && !has_file_target,
 			study_file_only,
-			models: agent_models.models.clone(),
-			current_model_id,
-			current_effort,
+			agent_models: data.models.clone(),
+			agent_setup: page.setup.clone(),
 			quick_check_open: page.quick_check.shown(),
 			ideas,
 			ideas_off: page.sending() || lesson_busy,

@@ -84,10 +84,15 @@ fn tab_cuts(elements: &[ElementSnapshot]) -> impl Fn(&[ElementId]) -> Option<Bou
 	move |path| {
 		let at = path.iter().position(|id| matches!(id, ElementId::Name(name) if name.starts_with("tab-tile:")))?;
 		let ElementId::Name(tile) = &path[at] else { return None };
-		let in_view = path[at..].iter().any(|id| matches!(id, ElementId::Name(name) if VIEWS.iter().any(|view| name.starts_with(view))));
+		let in_view = path[at..].iter().any(is_view);
 		let key = tile.strip_prefix("tab-tile:")?;
 		spans.iter().find(|(span, _)| *span == key).filter(|_| !in_view).map(|(_, bounds)| *bounds)
 	}
+}
+
+/// A pop-up or a dialog. It is drawn over the page, under the ids of the key that opened it.
+fn is_view(id: &ElementId) -> bool {
+	matches!(id, ElementId::Name(name) if VIEWS.iter().any(|view| name.starts_with(view)))
 }
 
 /// A clip that does not scroll or pan, so what it cuts off cannot be brought into reach.
@@ -115,7 +120,9 @@ impl Found {
 				let (own, around) = element.path().split_last()?;
 				let name = kit_name(own)?;
 				let path = element.path().to_vec();
-				let around_clips: Vec<&&ElementSnapshot> = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).collect();
+				// The page's clips do not cut a view drawn over it: only those inside the view do.
+				let view = path.iter().rposition(is_view).unwrap_or(0);
+				let around_clips: Vec<&&ElementSnapshot> = clipping.iter().filter(|region| (view + 1..path.len()).contains(&region.path().len()) && path.starts_with(region.path())).collect();
 				let shown = around_clips.iter().fold(drawn(element), |shown, region| shown.intersect(&drawn(region)));
 				// A clip that scrolls or pans brings what it holds into reach: only the clips in place
 				// inside the innermost of those cut where a press lands.

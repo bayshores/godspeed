@@ -1,6 +1,8 @@
-//! Shared cached model list and per-agent sticky defaults held on `Feed`, loaded once when the
-//! active agent becomes ready and invalidated when switching agents.
+//! The active agent's model list and sticky defaults held on `Feed`. Each agent's list is loaded the
+//! first time that agent is ready and remembered until it can no longer run, so going back to an
+//! agent shows its models at once.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{Context, SharedString, Task};
@@ -13,21 +15,51 @@ use crate::bridge;
 use crate::derive::settings_agent::agent_ready;
 use crate::records::settings_agent::{pick_agent_effort, pick_agent_model, read_agent_folder, read_agent_health, read_agent_models};
 
+/// The active agent's model list as far as it is known.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum ModelList {
+	/// The agent cannot run, or has not been read yet.
+	#[default]
+	Off,
+	/// The agent is being checked or asked for its models.
+	Loading,
+	Ready(Rc<[Model]>),
+	/// The agent runs but gave no models.
+	Failed,
+}
+
+impl ModelList {
+	/// The models to pick from: none until they are ready.
+	pub(crate) fn models(&self) -> &[Model] {
+		match self {
+			ModelList::Ready(models) => models,
+			ModelList::Off | ModelList::Loading | ModelList::Failed => &[],
+		}
+	}
+}
+
 /// The active agent's listed models and sticky defaults from `agent-folder.json`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct AgentModels {
 	pub(crate) agent: Option<FolderAgent>,
-	pub(crate) models: Vec<Model>,
+	pub(crate) list: ModelList,
 	pub(crate) default_model: Option<SharedString>,
 	pub(crate) default_effort: Option<SharedString>,
 }
 
-/// In-flight state for `Feed`'s shared model list so repeated health events or page switches
+/// What a model list was asked of: the agent, and the learner's own start command for it, as
+/// another command can be another version with other models.
+#[derive(Clone, PartialEq)]
+struct Source {
+	agent: FolderAgent,
+	command: Option<String>,
+}
+
+/// The lists loaded so far and the one being loaded, so repeated health events or page switches
 /// never spawn duplicate model-list calls.
 pub(super) struct ModelsCache {
-	loaded_for: Option<FolderAgent>,
-	loading_for: Option<FolderAgent>,
-	list_gen: u64,
+	known: Vec<(Source, Rc<[Model]>)>,
+	loading: Option<Source>,
 	read_defaults: Task<()>,
 	read_list: Task<()>,
 	save_default_model: Task<()>,
@@ -39,15 +71,20 @@ pub(super) struct ModelsCache {
 impl ModelsCache {
 	pub(super) fn idle() -> Self {
 		Self {
-			loaded_for: None,
-			loading_for: None,
-			list_gen: 0,
+			known: Vec::new(),
+			loading: None,
 			read_defaults: Task::ready(()),
 			read_list: Task::ready(()),
 			save_default_model: Task::ready(()),
 			save_default_effort: Task::ready(()),
 			pick_failure: None,
 		}
+	}
+
+	/// Lets go of the list being loaded, whose answer then never lands.
+	fn stop_loading(&mut self) {
+		self.loading = None;
+		self.read_list = Task::ready(());
 	}
 }
 
@@ -58,8 +95,10 @@ pub(crate) fn read_chat_picks(app: &Arc<gs_services::App>, chat_id: &str) -> Opt
 }
 
 struct AgentDefaultsRead {
-	agent: FolderAgent,
+	source: Source,
 	ready: bool,
+	/// The last check found that the agent cannot run.
+	failing: bool,
 	default_model: Option<SharedString>,
 	default_effort: Option<SharedString>,
 }
@@ -71,7 +110,8 @@ fn read_agent_defaults(app: &Arc<gs_services::App>) -> AgentDefaultsRead {
 	let ready = agent_ready(Some(&health));
 	let default_model = folder.saved_model(agent).filter(|m| *m != "default").map(|m| SharedString::from(m.to_owned()));
 	let default_effort = folder.saved_effort(agent).filter(|e| *e != "default").map(|e| SharedString::from(e.to_owned()));
-	AgentDefaultsRead { agent, ready, default_model, default_effort }
+	let source = Source { agent, command: folder.start_command(agent).map(str::to_owned) };
+	AgentDefaultsRead { source, ready, failing: health.failing.is_some(), default_model, default_effort }
 }
 
 fn normalize_pick(pick: Option<SharedString>) -> Option<SharedString> {
@@ -85,13 +125,13 @@ impl Feed {
 		if self.app.is_none() {
 			return;
 		}
-		if self.models_cache.loaded_for.is_none() && self.models_cache.loading_for.is_none() {
+		if !matches!(self.data.models.list, ModelList::Ready(_)) && self.models_cache.loading.is_none() {
 			self.sync_agent_models(cx);
 		}
 	}
 
-	/// Reads the active agent's health and sticky defaults, invalidating the cached model list if
-	/// the agent switched or became unready, and loading the list once when ready.
+	/// Reads the active agent's health and sticky defaults, and shows its remembered model list or
+	/// loads it once the agent is ready.
 	pub(crate) fn sync_agent_models(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.models_cache.read_defaults = bridge::read(cx, "agent-models-defaults", move || read_agent_defaults(&app), |feed, res, cx| {
@@ -102,64 +142,73 @@ impl Feed {
 					return;
 				}
 			};
-			let switched = feed.data.models.agent != Some(read.agent);
-			let mut changed = switched;
-			if switched {
-				feed.data.models.agent = Some(read.agent);
-				feed.data.models.models.clear();
-				feed.models_cache.loaded_for = None;
-				feed.models_cache.loading_for = None;
-				feed.models_cache.list_gen = feed.models_cache.list_gen.wrapping_add(1);
-				feed.models_cache.read_list = Task::ready(());
-			}
-			if feed.data.models.default_model != read.default_model {
-				feed.data.models.default_model = read.default_model;
-				changed = true;
-			}
-			if feed.data.models.default_effort != read.default_effort {
-				feed.data.models.default_effort = read.default_effort;
-				changed = true;
-			}
-			if !read.ready {
-				if !feed.data.models.models.is_empty() || feed.models_cache.loaded_for.is_some() {
-					feed.data.models.models.clear();
-					feed.models_cache.loaded_for = None;
-					feed.models_cache.loading_for = None;
-					changed = true;
-				}
-			} else if feed.models_cache.loaded_for != Some(read.agent) && feed.models_cache.loading_for != Some(read.agent) {
-				feed.load_agent_models(read.agent, cx);
-			}
-			if changed {
-				feed.bump_models(cx);
-			}
+			let agent = Some(read.source.agent);
+			let list = feed.list_of(read.source, read.ready, read.failing, cx);
+			feed.show_models(AgentModels { agent, list, default_model: read.default_model, default_effort: read.default_effort }, cx);
 		});
 	}
 
-	fn load_agent_models(&mut self, agent: FolderAgent, cx: &mut Context<Self>) {
+	fn show_models(&mut self, models: AgentModels, cx: &mut Context<Self>) {
+		if self.data.models != models {
+			self.data.models = models;
+			self.bump_models(cx);
+		}
+	}
+
+	/// The list to show for `source`, which starts loading when it is not known yet.
+	fn list_of(&mut self, source: Source, ready: bool, failing: bool, cx: &mut Context<Self>) -> ModelList {
+		let cache = &mut self.models_cache;
+		if failing {
+			// What is fixed next, an update or another account, can bring other models.
+			cache.known.retain(|(known, _)| known.agent != source.agent);
+			cache.stop_loading();
+			return ModelList::Off;
+		}
+		if let Some((_, models)) = cache.known.iter().find(|(known, _)| *known == source) {
+			let models = models.clone();
+			cache.stop_loading();
+			return ModelList::Ready(models);
+		}
+		if cache.loading.as_ref() != Some(&source) {
+			cache.stop_loading();
+			if ready {
+				self.load_agent_models(source, cx);
+			}
+		}
+		ModelList::Loading
+	}
+
+	fn load_agent_models(&mut self, source: Source, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		self.models_cache.loading_for = Some(agent);
-		self.models_cache.list_gen = self.models_cache.list_gen.wrapping_add(1);
-		let generation = self.models_cache.list_gen;
+		self.models_cache.loading = Some(source.clone());
 		self.models_cache.read_list = bridge::run(cx, "agent-models-list", read_agent_models(app), move |feed, res, cx| {
-			if feed.models_cache.list_gen != generation {
-				return;
-			}
-			feed.models_cache.loading_for = None;
-			match res {
-				Ok(Ok(list)) if list.agent == agent => {
-					if !list.models.is_empty() {
-						feed.models_cache.loaded_for = Some(agent);
-					}
-					if feed.data.models.models != list.models {
-						feed.data.models.models = list.models;
-						feed.bump_models(cx);
-					}
+			feed.models_cache.loading = None;
+			let list = match res.and_then(|listed| listed) {
+				// The learner switched as the list was asked for, so it is another agent's.
+				Ok(listed) if listed.agent != source.agent => return feed.sync_agent_models(cx),
+				Ok(listed) if !listed.models.is_empty() => {
+					let models: Rc<[Model]> = listed.models.into();
+					feed.models_cache.known.retain(|(known, _)| known.agent != source.agent);
+					feed.models_cache.known.push((source, models.clone()));
+					ModelList::Ready(models)
 				}
-				Ok(Ok(_)) => {}
-				Ok(Err(err)) | Err(err) => eprintln!("[feed] couldn't load agent models: {err}"),
-			}
+				Ok(_) => {
+					eprintln!("[feed] {} listed no models", source.agent.name());
+					ModelList::Failed
+				}
+				Err(err) => {
+					eprintln!("[feed] couldn't load agent models: {err}");
+					ModelList::Failed
+				}
+			};
+			feed.show_models(AgentModels { list, ..feed.data.models.clone() }, cx);
 		});
+	}
+
+	/// Asks the active agent for its models again after it gave none.
+	pub(crate) fn reload_agent_models(&mut self, cx: &mut Context<Self>) {
+		self.show_models(AgentModels { list: ModelList::Loading, ..self.data.models.clone() }, cx);
+		self.sync_agent_models(cx);
 	}
 
 	/// Keeps the in-memory sticky default model in sync after an open chat saves one.

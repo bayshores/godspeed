@@ -59,6 +59,7 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 			id_prefix: "setup-pick-",
 			agent,
 			busy: model.busy,
+			fill: false,
 			on_pick: Rc::new(move |next, _, cx| ask_switch.update(cx, |page, cx| page.switch_agent(next.name(), cx))),
 		},
 		window,

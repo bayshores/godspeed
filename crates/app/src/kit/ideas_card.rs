@@ -8,11 +8,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, Entity, EntityId, KeyDownEvent, SharedString, WeakEntity, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, ElementId, Entity, EntityId, KeyDownEvent, SharedString, WeakEntity, Window, div, px};
 use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 
 use crate::derive::ideas::{ChatFact, IdeaFacts, Run, Target, actions, has_targets, targets};
 use crate::frame::Frame;
+use crate::kit::changing::changing_list;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuCursor, MenuEnd, MenuItem, RowHost};
 use crate::kit::popup::{self, HostSpec, OnCancel, OnKey, PopupControl, Surface};
@@ -21,7 +22,7 @@ use crate::kit::ctl;
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
 use crate::motion::words::{Pace, WordsChange};
-use crate::motion::{inert, seconds_since};
+use crate::motion::seconds_since;
 use crate::writing::WritingBox;
 
 /// Past this, or past the room on its side of the key, the list scrolls.
@@ -230,31 +231,6 @@ fn layer(layers: &Layers<'_>, view: &View, tail: &str, window: &mut Window, cx: 
 	div().w_full().children(lone).child(rows).into_any_element()
 }
 
-/// Every list the slide draws now: lists on their way out under the one coming in, each named
-/// apart, asking for the next frame while one moves.
-fn sliding(layers: &Layers<'_>, aimed: &Entity<Aimed>, window: &mut Window, cx: &mut App) -> Div {
-	let (drawn, moving) = {
-		let aimed = aimed.read(cx);
-		let now = seconds_since(aimed.epoch, cx);
-		(aimed.change.layers(now), aimed.change.moving(now))
-	};
-	if moving {
-		window.request_animation_frame();
-	}
-	let last = drawn.len().saturating_sub(1);
-	let lists = drawn.into_iter().enumerate().map(|(at, list)| {
-		let shown = div().w_full().opacity(list.opacity);
-		if at < last {
-			let body = layer(layers, &list.words, &format!("-was{}", list.change), window, cx);
-			inert(shown.absolute().top_0().left(px(list.shift))).child(body).into_any_element()
-		} else {
-			let body = layer(layers, &list.words, "", window, cx);
-			shown.relative().left(px(list.shift)).child(body).into_any_element()
-		}
-	});
-	div().relative().w_full().children(lists.collect::<Vec<_>>())
-}
-
 /// The `"Ideas"` key on a page's writing row, opening the list upward; none when the page has
 /// nothing to aim at.
 pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
@@ -274,9 +250,9 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 		}
 	}
 	// Its side is picked once per opening, for its longest list, so a later longer list has room there.
-	let tallest = Some(px(MOST_H) + cx.look().tokens.menu.padding * 2.);
+	let need = Some(px(MOST_H) + cx.look().tokens.menu.padding * 2.);
 	if !popup::is_shown(&id, cx) {
-		return Some(popup::host(HostSpec { id, anchor: Anchor::BottomLeft, hang: false, on_release: false, on_open: None, on_key: None, tallest }, trigger, |_, _, _, _| div().into_any_element(), window, cx));
+		return Some(popup::host(HostSpec { id, anchor: Anchor::BottomLeft, hang: false, on_release: false, on_open: None, on_key: None, need }, trigger, |_, _, _, _| div().into_any_element(), window, cx));
 	}
 	// Built only while the list is open: the deadlines' order and the chat's rows.
 	let list = targets(&facts, chat.as_ref(), gs_base::clock::now_ms());
@@ -324,7 +300,7 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 	});
 	let name = format!("menu:{id}");
 	Some(popup::host(
-		HostSpec { id, anchor: Anchor::BottomLeft, hang: false, on_release: false, on_open: None, on_key: Some(on_key), tallest },
+		HostSpec { id, anchor: Anchor::BottomLeft, hang: false, on_release: false, on_open: None, on_key: Some(on_key), need },
 		trigger,
 		move |control, phase, window, cx| {
 			if aimed.read(cx).open_gen != phase.open_gen {
@@ -350,9 +326,14 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 			if phase.open {
 				control.on_cancel(step, cx);
 			}
-			let host = RowHost { cursor: &cursor, control: &control, parent };
+			let host = RowHost { cursor: &cursor, control: &control, parent, row: cx.look().tokens.menu.row };
 			let layers = Layers { aims: &aims, page, name: &name, held: &held, host: &host };
-			let lists = sliding(&layers, &aimed, window, cx);
+			let change = {
+				let aimed = aimed.read(cx);
+				let now = seconds_since(aimed.epoch, cx);
+				(aimed.change.layers(now), aimed.change.moving(now))
+			};
+			let lists = changing_list(change, |view, tail, window, cx| layer(&layers, view, tail, window, cx), window, cx);
 			let look = {
 				let m = &cx.look().tokens.menu;
 				Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding), most: Some(px(MOST_H)) }

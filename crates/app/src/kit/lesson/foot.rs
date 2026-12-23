@@ -2,7 +2,7 @@
 //! model picker, Stop while the teacher works, the line that marks the lesson's end, the Next key
 //! after a problem given up or a failed start, and ONE Send key (`ctl:lesson:send`) that always
 //! emits `ChatInput::Text` (or mid-turn steer) and never grades a check card. While the agent cannot
-//! run, a failed reply shows the agent's setup card in place of its line. A chat in no space has, in
+//! run, its setup card stands above the row, in place of a failed reply's line. A chat in no space has, in
 //! the row's place, the key that moves it into one.
 
 use std::rc::Rc;
@@ -24,7 +24,7 @@ use crate::motion::glide::{comes_and_goes, glide_open_held};
 use crate::motion::swap::Swap;
 use crate::look::moves::Move;
 use crate::motion::{self, Travel};
-use crate::pages::lesson::{Failed, LessonPage, Waits};
+use crate::pages::lesson::{LessonPage, Waits};
 use crate::derive::lesson::LAST_TOPIC;
 use crate::pages::lesson_state::LessonDialogKind;
 use crate::derive::lesson_box::{BoxAction, BrightKey};
@@ -105,7 +105,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 
 	let failed = parts.failure.filter(|_| !parts.view.busy);
 	let setup = parts.page.read(cx).setup.clone();
-	let cannot_run = failed.is_some_and(Failed::is_reply) && setup.read(cx).cannot_run();
+	let cannot_run = setup.read(cx).cannot_run();
 	let setup_card = glide_open_held(
 		"lesson:setup",
 		cannot_run.then_some(setup),
@@ -113,7 +113,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		window,
 		cx,
 	);
-	let failure = failed.filter(|_| !cannot_run).map(|failed| {
+	let failure = failed.filter(|failed| !(cannot_run && failed.is_reply())).map(|failed| {
 		let page = parts.page.clone();
 		let retry = failed.has_key().then(|| RowKey {
 			thing: "retry",
@@ -155,14 +155,20 @@ fn unsorted_foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyEle
 fn foot_model_key(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let page_model = parts.page.clone();
 	let page_effort = parts.page.clone();
+	let (setup, feed) = {
+		let page = parts.page.read(cx);
+		(page.setup.clone(), page.feed.clone())
+	};
 	model_key(
 		ModelKeySpec {
 			page: PAGE,
-			models: parts.models,
+			agent_models: parts.agent_models,
 			current_model: parts.current_model,
 			current_effort: parts.current_effort,
+			setup: &setup,
 			on_pick_model: Rc::new(move |next, _, cx| page_model.update(cx, |page, cx| page.pick_model(next, cx))),
 			on_pick_effort: Rc::new(move |level, _, cx| page_effort.update(cx, |page, cx| page.pick_effort(level, cx))),
+			feed: &feed,
 		},
 		window,
 		cx,

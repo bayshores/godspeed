@@ -7,7 +7,6 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Pixels, TestSupportExt as _, WeakEntity, Window, div, px};
 use gs_core::session::turn_cause::DONT_KNOW;
-use gs_services::app::agent_models::Model;
 
 use super::record::drawn;
 use crate::derive::ideas::{ChatFact, IdeaFacts};
@@ -20,6 +19,7 @@ use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Answer, Failed, LessonPage, Waits};
 use crate::derive::lesson_box::BoxView;
+use crate::records::agent_models::AgentModels;
 use crate::writing::{TypedMath, WritingBox};
 
 /// What the lesson foot composer is drawn from.
@@ -39,7 +39,7 @@ pub(crate) struct TurnParts<'a> {
 	/// Available content width for responsive controls.
 	pub(crate) width: Pixels,
 	/// The active agent's models and this lesson's current model and effort picks.
-	pub(crate) models: &'a [Model],
+	pub(crate) agent_models: &'a AgentModels,
 	pub(crate) current_model: Option<&'a str>,
 	pub(crate) current_effort: Option<&'a str>,
 	/// What Ideas aims at beside the chat, and the chat itself.

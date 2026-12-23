@@ -101,7 +101,7 @@ pub(super) struct Placed {
 	pub(super) popup: Popup,
 	/// The anchor it was placed by, flipped or not.
 	pub(super) anchor: Anchor,
-	/// Whether a floating one's side and room are known in this opening: from the spec's `tallest`
+	/// Whether a floating one's side and room are known in this opening: from the spec's `need`
 	/// on its first frame, else from its own size once the Kit has measured it.
 	pub(super) sized: bool,
 	/// Once sized, the most height a floating one may take on its side of the key.
@@ -113,7 +113,7 @@ pub(super) struct Placed {
 /// The Kit's pop-up around `trigger`. A hanging one is held down to the lower edge of the bar
 /// holding its key. Any other floats `OFFSET` off its key on `anchor`'s side, or on the other side
 /// when only that one has room for it, so it never covers its key or a bar above it. Its side is
-/// picked once per opening, for the spec's `tallest` when given, else for its first drawn size,
+/// picked once per opening, for the spec's `need` when given, else for its first drawn size,
 /// and kept until it closes: only its height changes while it is open, down to its head and two
 /// rows (`least`). When even those no longer fit on its side and the other has more room, it
 /// turns to the other side; with room for them on neither side, it keeps the roomier side and the
@@ -132,7 +132,7 @@ pub(super) fn placed<T: Trigger>(spec: &HostSpec, open_gen: u64, trigger: T, win
 		(anchor, to_bar.unwrap_or(px(0.)), None)
 	} else {
 		let rooms = seen.get().key.map(|key| rooms(key, window, cx));
-		let need = spec.tallest.or(size.map(|size| size.height));
+		let need = spec.need.or(size.map(|size| size.height));
 		let anchor = match (this.and_then(|this| this.side), need.zip(rooms)) {
 			(Some(side), None) => side,
 			// The key was seen in a window of another size, so its rooms are not yet known: the turn
