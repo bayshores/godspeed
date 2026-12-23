@@ -10,8 +10,9 @@ use gs_core::spaces::agent_folder::short_folder;
 use gs_core::vault::obsidian::vault_paths;
 use gs_json::Json;
 
-use super::record::enter_vault;
+use super::record::{bare, enter_vault, is_same_folder, set_aside};
 use super::waiting::waits_for_space;
+use super::write::FOLDER_NOT_READ;
 use super::{VaultError, log, maintain, notes_changed, rescan, with_reader};
 use crate::App;
 use crate::app::vault_settings::set_vault_field;
@@ -44,13 +45,9 @@ fn listed_vaults(home: &Path) -> Vec<String> {
 	fsx::read_text(&obsidian_list(home)).ok().and_then(|text| vault_paths(&text).ok()).unwrap_or_default()
 }
 
-fn same_folder(a: &str, b: &str) -> bool {
-	a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\'])
-}
-
 /// The folder is a vault Obsidian lists, or holds `.obsidian`: the interface calls it "Obsidian".
 fn in_obsidian(listed: &[String], path: &str) -> bool {
-	listed.iter().any(|v| same_folder(v, path)) || Path::new(path).join(".obsidian").is_dir()
+	listed.iter().any(|v| bare(v) == bare(path)) || Path::new(path).join(".obsidian").is_dir()
 }
 
 /// The path Obsidian has for `folder` inside the notes folder `notes`: from the top of the vault,
@@ -166,6 +163,8 @@ pub fn change_vault(app: &Arc<App>, body: &Json) -> Result<VaultStatus, String> 
 	if fields.is_empty() || fields.keys().any(|key| key != "path" && key != "words") {
 		return Err("Send path, words or both.".to_owned());
 	}
+	// A note being written ends in the folder it began in, before the record is settled for this one.
+	let writing = app.vault.writing.lock();
 	let before = setting(app)?.path;
 	for (key, value) in fields.iter() {
 		if let Some(folder) = value.as_str().filter(|_| key == "path")
@@ -173,17 +172,28 @@ pub fn change_vault(app: &Arc<App>, body: &Json) -> Result<VaultStatus, String> 
 		{
 			return Err("That folder does not exist.".to_owned());
 		}
+		if let Some(Err(why)) = value.as_str().filter(|_| key == "path").map(std::fs::read_dir) {
+			log("picked folder not read", &why.to_string());
+			return Err(FOLDER_NOT_READ.to_owned());
+		}
 		set_vault_field(app, key, value.clone())?;
 	}
 	if let Some(path) = fields.get("path") {
 		super::clear_reader(app);
-		if let Some(folder) = path.as_str().filter(|folder| !before.is_some_and(|before| same_folder(&before, folder))) {
-			let entered = with_reader(app, |reader| app.stores.vault_notes.update(|rec| enter_vault(rec, Path::new(folder), reader))).map_err(|err| err.message()).flatten();
-			if let Err(why) = entered {
-				log("notes of the old folder not settled", &why);
-			}
+		let settled = match (before.as_deref(), path.as_str()) {
+			(Some(left), Some(folder)) if is_same_folder(left, folder) => Ok(()),
+			(left, Some(folder)) => with_reader(app, |reader| app.stores.vault_notes.update(|rec| enter_vault(rec, left, folder, reader))).map_err(|err| err.message()).flatten(),
+			(Some(left), None) => app.stores.vault_notes.update(|rec| {
+				set_aside(rec, left);
+				Ok(())
+			}),
+			(None, None) => Ok(()),
+		};
+		if let Err(why) = settled {
+			log("notes of the old folder not settled", &why);
 		}
 	}
+	drop(writing);
 	notes_changed(app);
 	vault_status(app)
 }

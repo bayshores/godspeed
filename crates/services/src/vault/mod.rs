@@ -56,6 +56,10 @@ pub struct VaultState {
 	reader: Mutex<ReaderSlot>,
 	/// Serializes disk walks and single-note rereads without blocking snapshot readers.
 	scanning: Mutex<()>,
+	/// Held from reading a topic's waiting request to saving the note's record, so a request sent
+	/// at the same moment is not lost, and while another vault is picked or the minute check follows
+	/// the files, so no note is half in each.
+	writing: Mutex<()>,
 	pass: PassState,
 }
 

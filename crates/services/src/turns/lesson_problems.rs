@@ -238,6 +238,24 @@ mod tests {
 		assert_eq!(list_open_deadlines(&app)[0]["problems"], record["files"][0]["problems"]);
 	}
 
+	#[test]
+	fn a_problem_with_a_long_number_stays_done_when_its_list_is_posted_again() {
+		let root = scratch_dir("lesson-problems-long-number");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.spaces.save_files(&space_id, vec![sheet("f_sheet", "HW6.pdf")], &[]).unwrap();
+		let problems = lesson_problem_list(&app, &json!({ "kind": "study", "spaceId": space_id, "fileIds": ["f_sheet"] })).unwrap();
+		// The third one's cut falls right after a space.
+		let posted: Vec<Json> = ["Exercise 5.14 (Dasgupta)", " Problem 2 ", "Programming Problem 12"].iter().map(|number| json!({ "number": *number, "text": "Show it." })).collect();
+		assert_eq!(problems.post(&posted), None);
+		for problem in problems.problems() {
+			problems.mark_done(problem["number"].str_or_empty());
+		}
+		assert_eq!(problems.post(&posted), None);
+		let done: Vec<_> = problems.problems().iter().map(|p| p["done"].as_bool()).collect();
+		assert_eq!(done, [Some(true); 3]);
+	}
+
 	/// A lesson on a sheet and the homework it belongs to work on one list, each in a reply of its own.
 	#[test]
 	fn two_lessons_on_one_list_keep_each_others_done_marks() {

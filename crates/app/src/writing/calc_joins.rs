@@ -140,7 +140,7 @@ pub(super) fn starts_a_statement(before: &[Token]) -> bool {
 	let Some(last) = before.iter().rposition(|tok| *tok != Token::Space) else { return true };
 	let is_spaced = last + 1 < before.len();
 	match &before[last] {
-		Token::Op('=') => true,
+		Token::Op('=') | Token::Other('≈') => true,
 		// `a) x = 5`, not `(y+1) x = 5`.
 		Token::Op(')') => closes_an_unopened_bracket(before),
 		Token::Word(word) if before[..last].last() == Some(&Token::Other('\\')) => {

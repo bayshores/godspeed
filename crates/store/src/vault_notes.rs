@@ -11,6 +11,7 @@
 //!     recall                                             the note's recall question
 //!     state: active | yours | kept | removed,
 //!     wasKept: true when the note was kept before its file or key was gone,
+//!     elsewhere: { <notes folder>: { path, keys, …, folder } }   the same facts of its file in a folder picked before, and the folder its space used there
 //!     pending                                            the write_vault_note request waiting for the vault
 //! } }
 //! keyUpdates: { <space id>: "2026-11-20" }               the last key-only update of a space

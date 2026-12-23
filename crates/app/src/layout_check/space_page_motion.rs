@@ -171,6 +171,25 @@ fn open_first_file(cx: &mut HeadlessAppContext, frame: &gpui_kit::Entity<crate::
 	cx.update(|cx| frame.update(cx, |f, cx| f.open_right_file(FULL.into(), file.expect("the full space has files"), 1, false, cx)));
 }
 
+/// A file opened by a link while the pane of the last one still leaves, as from a step in Follow's
+/// slip, stays open.
+#[test]
+fn a_file_opened_while_the_last_ones_pane_leaves_stays_open() {
+	let (mut cx, window, frame) = open_whole_in(size(px(1440.), px(900.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	open_first_file(&mut cx, &frame);
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.click(ctl("ow-right", "file-close"), cx)).unwrap();
+	next_frame(&mut cx, window);
+	next_frame(&mut cx, window);
+	assert!(pane_left(&mut cx, window).is_some(), "the pane left at once");
+	open_first_file(&mut cx, &frame);
+	settle(&mut cx, window);
+	let is_open = cx.update(|cx| frame.read(cx).view_state().open_right_file(FULL).is_some());
+	assert!(is_open, "the file closed with the pane that was leaving");
+	assert!(pane_left(&mut cx, window).is_some(), "the file is open and not drawn");
+}
+
 /// Where the open file's pane stands from the window's left, while it is drawn.
 fn pane_left(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<f32> {
 	cx.update_window(window, |_, window, _| region_bounds(window, "reg:progress:file-pane").map(|pane| f32::from(pane.left()))).unwrap()

@@ -107,6 +107,12 @@ fn deadline_file(known: &HashSet<String>, file_id: Option<&Json>) -> Result<Stri
 	}
 }
 
+/// The number of a problem as the store keeps it, which a list posted again is matched by.
+pub(crate) fn problem_number(problem: &Json) -> String {
+	let typed = text::trim(problem["number"].as_str().unwrap_or_default());
+	text::trim(&text::slice16(typed, 0, Some(20))).to_owned()
+}
+
 /// A problem list as the store keeps it: numbers unique, text trimmed.
 pub(crate) fn checked_problems(problems: Option<&Json>) -> Result<Vec<Json>, SpaceDeadlineError> {
 	let list = problems.and_then(Json::as_arr).filter(|p| p.len() <= MAX_FILE_PROBLEMS);
@@ -117,7 +123,7 @@ pub(crate) fn checked_problems(problems: Option<&Json>) -> Result<Vec<Json>, Spa
 		if !matches!(p, Json::Obj(_) | Json::Arr(_)) {
 			return Err(refuse("bad_problems", format!("Problem {} is not an object", i + 1)));
 		}
-		let number = p["number"].as_str().map_or_else(String::new, |n| text::slice16(text::trim(n), 0, Some(20)));
+		let number = problem_number(p);
 		let title = p["title"].as_str().map_or_else(String::new, |t| squash(t, 120));
 		let body = p["text"].as_str().map_or_else(String::new, |t| text::slice16(text::trim(t), 0, Some(8000)));
 		if number.is_empty() || body.is_empty() {

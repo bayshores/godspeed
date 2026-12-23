@@ -15,6 +15,9 @@ pub(crate) struct CalcDefinition {
 	pub(crate) name: String,
 	/// None when the line has no clear reading. The letter's older value no longer holds then.
 	pub(crate) latex: Option<String>,
+	/// `latex` is a rounded number (`x ≈ 4.36`). The letter keeps its older value when that rounds to it,
+	/// and has none otherwise.
+	pub(crate) is_rounded: bool,
 }
 
 /// Whether the line asks for a value (`... =`) or an equation solution (`solve ...`).
@@ -49,7 +52,7 @@ pub(crate) struct Calculation {
 impl Calculation {
 	/// Serializes this calculation to the JSON shape `calc_bundle.ts` reads.
 	pub(crate) fn to_engine_json(&self) -> Json {
-		let defs: Vec<Json> = self.defs.iter().map(|d| json!({ "name": d.name, "latex": d.latex })).collect();
+		let defs: Vec<Json> = self.defs.iter().map(|d| json!({ "name": d.name, "latex": d.latex, "isRounded": d.is_rounded })).collect();
 		json!({
 			"kind": self.kind.as_str(),
 			"latex": self.latex,
@@ -242,19 +245,69 @@ fn assigned_value(rhs: &str, is_latex: bool) -> Option<String> {
 	value
 }
 
-/// The letters `row` gives a value, wherever they stand in it, as x and y in `x = 3, y = 5`. True for one
-/// right after another `=`, as y in `x = y = 5`.
-fn letters_given(row: &str) -> Vec<(String, bool)> {
+/// How a row gives a letter its value.
+enum Given {
+	Alone,
+	/// Right after another `=`, as y in `x = y = 5`.
+	Chained,
+	/// As a rounded number, `x ≈ 4.36`.
+	Rounded(String),
+}
+
+/// The signs for "about" that stand for `≈`. The first is TeX's space before the sign.
+const ABOUT: [&str; 7] = ["~\\approx", "\\approx", "\\simeq", "\\cong", "~=", "≅", "≃"];
+
+/// The number at the start of `tokens`, a minus sign before it or not, when nothing after it changes it:
+/// a mark that ends the statement (`x ≈ 4.33, y ≈ 2.67`) or a note in brackets (`x ≈ 4.33 (2 d.p.)`).
+fn rounded_number(tokens: &[Token]) -> Option<String> {
+	let (sign, tokens) = match tokens {
+		[Token::Op(c) | Token::Other(c), Token::Space, rest @ ..] | [Token::Op(c) | Token::Other(c), rest @ ..] if is_minus(*c) => ("-", rest),
+		_ => ("", tokens),
+	};
+	let [Token::Num(number), rest @ ..] = tokens else { return None };
+	// The `$` of `$x \approx 4.33$.` is a space here.
+	let after = &rest[rest.iter().take_while(|tok| **tok == Token::Space).count()..];
+	let is_whole = match after {
+		[] => true,
+		// `4,360` is one number.
+		[Token::Other('.' | ',' | ';'), next @ ..] => !matches!(next, [Token::Num(_), ..]),
+		[Token::Op('('), ..] => after.len() < rest.len(),
+		_ => false,
+	};
+	is_whole.then(|| format!("{sign}{}", number.replace(is_minus, "-")))
+}
+
+/// The letters `row` gives a value, wherever they stand in it, as x and y in `x = 3, y = 5`.
+fn letters_given(row: &str) -> Vec<(String, Given)> {
 	// Bold stars, the colon of `:=`, and the `&` before an aligned `=` stand between a letter and its value.
+	let row = ABOUT.iter().fold(row.to_owned(), |row, sign| row.replace(sign, "≈"));
 	let tokens = line_tokens(&row.replace('$', " ").replace("**", " ").replace(":=", "="));
 	let mut given = Vec::new();
 	for (at, tok) in tokens.iter().enumerate() {
 		let Token::Word(letter) = tok else { continue };
-		let after: Vec<&Token> = tokens[at + 1..].iter().filter(|tok| !matches!(tok, Token::Space | Token::Other('&'))).take(2).collect();
-		let is_given = letter.len() == 1 && matches!(after[..], [Token::Op('='), value] if *value != Token::Op('='));
+		let is_gap = |tok: &Token| matches!(tok, Token::Space | Token::Other('&'));
+		let Some(sign) = (at + 1..tokens.len()).find(|i| !is_gap(&tokens[*i])) else { continue };
+		let value = tokens[sign + 1..].iter().position(|tok| !is_gap(tok)).map_or(&[][..], |i| &tokens[sign + 1 + i..]);
+		let is_exact = tokens[sign] == Token::Op('=');
+		let is_given = letter.len() == 1
+			&& match (&tokens[sign], value) {
+				(_, [] | [Token::Op('='), ..]) => false,
+				(Token::Op('=') | Token::Other('≈'), _) => true,
+				// `X ~ N(0, 1)` tells how X is spread.
+				(Token::Other('~'), [Token::Num(_), ..]) => true,
+				(Token::Other('~'), [Token::Op(c) | Token::Other(c), ..]) => is_minus(*c),
+				_ => false,
+			};
 		if is_given && starts_a_statement(&tokens[..at]) {
 			let before = tokens[..at].iter().rev().find(|tok| **tok != Token::Space);
-			given.push((letter.clone(), before == Some(&Token::Op('='))));
+			let how = if !is_exact {
+				rounded_number(value).map_or(Given::Alone, Given::Rounded)
+			} else if before == Some(&Token::Op('=')) {
+				Given::Chained
+			} else {
+				Given::Alone
+			};
+			given.push((letter.clone(), how));
 		}
 	}
 	given
@@ -269,12 +322,17 @@ fn definitions(text: &str) -> Vec<CalcDefinition> {
 		let piece = row.strip_prefix('$').and_then(|s| s.strip_suffix('$'));
 		let own = parse_single_letter_assign(piece.unwrap_or(row));
 		let value = own.and_then(|(_, rhs)| assigned_value(rhs, piece.is_some()));
-		defs.extend(own.map(|(letter, _)| CalcDefinition { name: letter.to_string(), latex: value.clone() }));
+		defs.extend(own.map(|(letter, _)| CalcDefinition { name: letter.to_string(), latex: value.clone(), is_rounded: false }));
 		// The older value of another letter no longer holds. A letter without one stays out, since the engine
 		// takes e and i for its constants until they are given.
-		for (name, is_chained) in letters_given(row).into_iter().skip(usize::from(own.is_some())) {
+		for (name, how) in letters_given(row).into_iter().skip(usize::from(own.is_some())) {
 			if defs.iter().any(|def| def.name == name) {
-				defs.push(CalcDefinition { name, latex: value.clone().filter(|_| is_chained) });
+				let (latex, is_rounded) = match how {
+					Given::Alone => (None, false),
+					Given::Chained => (value.clone(), false),
+					Given::Rounded(number) => (Some(number), true),
+				};
+				defs.push(CalcDefinition { name, latex, is_rounded });
 			}
 		}
 	}
@@ -734,11 +792,11 @@ mod tests {
 	fn gathers_the_values_given_on_earlier_lines() {
 		assert_eq!(
 			at("x = 3\nr = 1/2\nx^2 + r =").map(|c| c.defs),
-			Some(vec![CalcDefinition { name: "x".into(), latex: Some("3".into()) }, CalcDefinition { name: "r".into(), latex: Some("1/2".into()) }])
+			Some(vec![CalcDefinition { name: "x".into(), latex: Some("3".into()), is_rounded: false }, CalcDefinition { name: "r".into(), latex: Some("1/2".into()), is_rounded: false }])
 		);
 		assert_eq!(
 			at("$r = \\frac{1}{2}$\nr + 1 =").map(|c| c.defs),
-			Some(vec![CalcDefinition { name: "r".into(), latex: Some("\\frac{1}{2}".into()) }])
+			Some(vec![CalcDefinition { name: "r".into(), latex: Some("\\frac{1}{2}".into()), is_rounded: false }])
 		);
 	}
 
@@ -851,8 +909,39 @@ mod tests {
 	}
 
 	#[test]
+	fn a_rounded_value_is_sent_as_a_rounded_number_and_anything_else_after_the_sign_as_none() {
+		let newest = |line: &str| at(&format!("x = 2\n{line}\nx + 1 =")).unwrap().defs.pop().unwrap();
+		for (line, number) in [
+			("x ≈ 4.36", "4.36"),
+			("$x \\approx 4.36$", "4.36"),
+			("$x\\approx4.36$", "4.36"),
+			("$x &\\approx -4.36$", "-4.36"),
+			("x ~ 4.36", "4.36"),
+			("x ~ -4.36", "-4.36"),
+			("so x ≈ 4.36", "4.36"),
+			("2x = 8.72, x ≈ 4.36", "4.36"),
+			("x ~= 4.36", "4.36"),
+			("$x \\simeq 4.36$", "4.36"),
+			("$x~\\approx 4.36$", "4.36"),
+			("x ≅ 4.36", "4.36"),
+			("so x ≈ 4.36.", "4.36"),
+			("$x \\approx 4.36$.", "4.36"),
+			("x ≈ 4.36...", "4.36"),
+			("x ≈ 4.36 (2 d.p.)", "4.36"),
+			("x ≈ 4.36, y ≈ 2.67", "4.36"),
+			("y ≈ x ≈ 4.36", "4.36"),
+			("x ≈ 1.6e−19", "1.6e-19"),
+		] {
+			assert_eq!(newest(line), CalcDefinition { name: "x".into(), latex: Some(number.into()), is_rounded: true }, "{line}");
+		}
+		for line in ["x ≈ 3 + 4", "x ≈ 4.36 m", "x ≈ 4,360", "x ≈ 4.36*10^5", "x ≈ 4.36(10^5)", "x ≈ 4.36 million", "x ≈ y"] {
+			assert_eq!(newest(line).latex, None, "{line}");
+		}
+	}
+
+	#[test]
 	fn an_equation_or_a_question_leaves_the_older_value() {
-		for line in ["2x = 6", "2 x = 6", "y + x = 5", "y - x = 5", "(y+1) x = 5", "F = m x = 10", "f(x) = 3", "sin x = 1", "2 times x = 6", "$2 \\cdot x = 6$", "Δx = 5", "so x == 5", "so x <= 5", "what is x =", "solve x = 2y for y", "P(x = 5) = 0.3", "$2\\, x = 6$", "$2\\ x = 6$", "$F = m\\, x = 10$", "3! x = 12", "2**x = 8", "$v_\\text{avg} x = 10$", "$v_{\\text{avg}} x = 10$", "$\\sum_{x=1}^{5} x = 15$", "x_1 = 5"] {
+		for line in ["2x = 6", "2 x = 6", "y + x = 5", "y - x = 5", "(y+1) x = 5", "F = m x = 10", "f(x) = 3", "sin x = 1", "2 times x = 6", "$2 \\cdot x = 6$", "Δx = 5", "so x == 5", "so x <= 5", "what is x =", "solve x = 2y for y", "P(x = 5) = 0.3", "$2\\, x = 6$", "$2\\ x = 6$", "$F = m\\, x = 10$", "3! x = 12", "2**x = 8", "$v_\\text{avg} x = 10$", "$v_{\\text{avg}} x = 10$", "$\\sum_{x=1}^{5} x = 15$", "x_1 = 5", "2x ≈ 8", "sin x ≈ 1", "x ~ N(0,1)", "x ≈"] {
 			assert_eq!(x_after(&format!("x = 2\n{line}")).as_deref(), Some("2"), "{line}");
 		}
 		assert_eq!(at("- x = 5\nx + 1 =").map(|c| c.defs), Some(vec![]), "a letter with no value on a line above");
@@ -871,7 +960,7 @@ mod tests {
 				kind: CalcKind::Value,
 				latex: "x\\cdot 4".into(),
 				variable: None,
-				defs: vec![CalcDefinition { name: "x".into(), latex: Some("2".into()) }],
+				defs: vec![CalcDefinition { name: "x".into(), latex: Some("2".into()), is_rounded: false }],
 				at: 20,
 				in_piece: true,
 			})

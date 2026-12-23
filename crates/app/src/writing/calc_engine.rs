@@ -235,6 +235,27 @@ mod tests {
 	}
 
 	#[test]
+	fn a_rounded_value_ends_an_older_one_that_is_another_number() {
+		for (typed, expected) in [
+			("x = 2\nx ≈ 4.36\n10*x =", None),
+			("x = 2\nx ≈ 3\n10*x =", None),
+			("x = 5\nx ≈ 2 or x ≈ 5\n10*x =", None),
+			("x = 13/3\nx ≈ 4.33\n3x =", Some("13")),
+			("x = 13/3\n$x \\approx 4.3$\n3x =", Some("13")),
+			("x = -13/3\nx ~ -4\n3x =", Some("-13")),
+			("x = 13/3\nx ≈ 4.36\n3x =", None),
+			("x = 2\nx ≈ 4.36\nx = 5\n10*x =", Some("50")),
+			("x = 2\nx ~= 4.36\n10*x =", None),
+			("x = 13/3\ny = 8/3\nx ≈ 4.33, y ≈ 2.67\n3x + 3y =", Some("21")),
+			("x = 0.25\nx ≈ 1e-3\n10*x =", None),
+			("x = 3.2e-19\nx ≈ 1.6e-19\n10*x =", None),
+			("x = 436123\nx ≈ 4.36e5\n10*x =", Some("4361230")),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
 	fn answers_what_was_typed_and_not_what_the_engine_would_read() {
 		for (typed, expected) in [
 			("2.5(4) =", "10"),

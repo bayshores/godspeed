@@ -5,6 +5,7 @@ use gs_json::{Json, Obj, json};
 
 use crate::contracts::space::{display_name, extension_of, is_recording_file};
 use crate::session::practice_outcomes::Outcome;
+use crate::spaces::space_deadlines::problem_number;
 use crate::spaces::today_note::{clock_label, wall_clock};
 use super::latest_session;
 use super::study::is_topic_latest_wrong;
@@ -19,8 +20,9 @@ pub fn merge_problems(previous: &[Json], posted: &[Json]) -> Vec<Json> {
 	posted
 		.iter()
 		.map(|p| {
+			let number = problem_number(p);
 			// A later problem with the same number wins, like a Map built from the list.
-			let done = previous.iter().rev().find(|q| q["number"] == p["number"]).map(|q| q["done"].clone()).filter(|d| !d.is_null());
+			let done = previous.iter().rev().find(|q| problem_number(q) == number).map(|q| q["done"].clone()).filter(|d| !d.is_null());
 			let mut merged = p.as_obj().cloned().unwrap_or_else(Obj::new);
 			merged.insert("done", done.unwrap_or(Json::Bool(false)));
 			Json::Obj(merged)

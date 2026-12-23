@@ -68,6 +68,7 @@ impl Frame {
 		cx: &mut Context<Self>,
 	) {
 		let page = page.max(1);
+		self.progress.update(cx, |page, _| page.file_opened());
 		self.view_state.set_open_right_file(&workspace_key, Some(OpenRightFile { file_id: file_id.clone(), page, opened_from_chat }));
 		self.view_state.set_right_tab(&workspace_key, RightTab::File);
 		self.files.update(cx, |files, cx| files.preview_space_file_at(&workspace_key, file_id.clone(), page, cx));

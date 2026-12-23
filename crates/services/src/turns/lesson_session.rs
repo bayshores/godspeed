@@ -27,10 +27,10 @@ use crate::app::agent_folder::{DEFAULT_PICK, folder_agent};
 
 const IDLE_CLOSE_MS: i64 = 10 * 60_000;
 
-/// A chat's open session, the agent, model and effort it was given, and the number of its last use.
+/// A chat's open session, the runtime it runs on, the model and effort it was given, and the number of its last use.
 pub(super) struct Kept {
 	session: Arc<Session>,
-	agent: FolderAgent,
+	runtime: Arc<Runtime>,
 	model: Option<String>,
 	effort: Option<String>,
 	used: u64,
@@ -180,23 +180,28 @@ fn named_model<'a>(chat_id: &str, agent: FolderAgent, wanted: Option<&'a str>, d
 	named
 }
 
-/// The chat's open session, when it is the one named `id`, on `wanted` and `effort` from now on:
+/// The chat's open session, when it is the one named `id`, on the plan's model and `effort` from now on:
 /// a model or effort picked since its last turn applies from this one, including switching back to
 /// the agent's own default. Antigravity runs a model it changes to at that model's own effort, so
 /// there the effort is sent again with every model change. A change the agent refused after it was
-/// sent never applied, so it is sent again.
-fn kept(app: &App, chat_id: &str, id: &str, wanted: Option<&str>, default_model_id: Option<&str>, effort: Option<&str>) -> Option<Arc<Session>> {
+/// sent never applied, so it is sent again. A session on another runtime than the plan's, as after
+/// the learner changed the agent's start command, is let go of.
+fn kept(app: &App, plan: &SessionPlan, id: &str, default_model_id: Option<&str>, effort: Option<&str>) -> Option<Arc<Session>> {
+	let (chat_id, wanted) = (plan.chat_id.as_str(), plan.wanted_model());
 	let mut sessions = app.turns.sessions.lock();
+	if sessions.get(chat_id).is_some_and(|k| !Arc::ptr_eq(&k.runtime, &plan.runtime)) {
+		sessions.remove(chat_id);
+	}
 	let kept = sessions.get_mut(chat_id).filter(|k| k.session.native_id() == id)?;
 	kept.used = app.turns.session_uses.fetch_add(1, Ordering::SeqCst);
 	let mut effort_lost = false;
 	if (kept.session.take_refused(Change::Model) || kept.model.as_deref() != wanted)
-		&& let Some(target) = named_model(chat_id, kept.agent, wanted, default_model_id)
+		&& let Some(target) = named_model(chat_id, plan.runtime.agent(), wanted, default_model_id)
 	{
 		match kept.session.set_model(target) {
 			Ok(()) => {
 				kept.model = wanted.map(str::to_owned);
-				effort_lost = kept.agent == FolderAgent::Antigravity;
+				effort_lost = plan.runtime.agent() == FolderAgent::Antigravity;
 			}
 			Err(err) => eprintln!("[chat {chat_id}] the session could not change its model to {target}: {err}"),
 		}
@@ -212,7 +217,7 @@ fn kept(app: &App, chat_id: &str, id: &str, wanted: Option<&str>, default_model_
 
 fn keep(app: &App, plan: &SessionPlan, effort: Option<&str>, session: &Arc<Session>) {
 	let used = app.turns.session_uses.fetch_add(1, Ordering::SeqCst);
-	let kept = Kept { session: session.clone(), agent: plan.runtime.agent(), model: plan.wanted_model().map(str::to_owned), effort: effort.map(str::to_owned), used };
+	let kept = Kept { session: session.clone(), runtime: plan.runtime.clone(), model: plan.wanted_model().map(str::to_owned), effort: effort.map(str::to_owned), used };
 	app.turns.sessions.lock().insert(plan.chat_id.clone(), kept);
 }
 
@@ -220,7 +225,7 @@ fn keep(app: &App, plan: &SessionPlan, effort: Option<&str>, session: &Arc<Sessi
 /// programs stop once nothing else holds them.
 fn close_idle_sessions(app: &App, closes: impl Fn(FolderAgent) -> bool) {
 	let running = super::active_turns::running_chat_ids(app);
-	app.turns.sessions.lock().retain(|chat_id, kept| !closes(kept.agent) || running.contains(chat_id));
+	app.turns.sessions.lock().retain(|chat_id, kept| !closes(kept.runtime.agent()) || running.contains(chat_id));
 }
 
 /// Closes the idle sessions on agents other than `agent`, which the learner just picked. One in a
@@ -256,7 +261,7 @@ async fn open(app: &App, plan: &SessionPlan, opening: Opening) -> Result<Opened,
 	let effort = effort.as_deref();
 	if let Some((id, seen)) = plan.goes_on().filter(|_| opening == Opening::GoOn) {
 		// A kept session holds what it took: a change it refused is tried again next turn.
-		let session = match kept(app, chat_id, id, wanted, default_model_id, effort) {
+		let session = match kept(app, plan, id, default_model_id, effort) {
 			Some(session) => Ok(session),
 			None => {
 				let model = named_model(chat_id, plan.runtime.agent(), wanted, default_model_id);

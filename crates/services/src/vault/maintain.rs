@@ -45,6 +45,7 @@ enum Seen {
 /// uses the new name. A note the learner deleted (`Missing::Deleted`) is marked removed, but only when
 /// it is the only one gone: several at once mean a moved folder or a sync still running.
 fn follow_files(app: &App) -> Result<bool, String> {
+	let _writing = app.vault.writing.lock();
 	let Some(vault) = super::setup::setting(app)?.path else { return Ok(false) };
 	let vault = Path::new(&vault);
 	let mut record = app.stores.vault_notes.read();
@@ -132,6 +133,7 @@ fn has_another_note(vault: &Path, note: &Json, path: &str) -> bool {
 /// other note stays for the teacher to match. The record is saved first: a note with the topic's id
 /// that no record calls the learner's would count as godspeed's.
 fn take_over_kept(app: &App) -> Result<bool, String> {
+	let _writing = app.vault.writing.lock();
 	let Some(vault) = super::setup::setting(app)?.path else { return Ok(false) };
 	let vault = Path::new(&vault);
 	let kept = with_reader(app, |r| r.kept_paths().into_iter().filter_map(|p| Some((p.to_owned(), composed(&r.note(p)?.name).to_lowercase()))).collect::<Vec<_>>()).map_err(|e| e.message())?;
@@ -210,7 +212,8 @@ fn write_waiting(app: &App) -> Result<bool, String> {
 			let Some(note) = rec.get_mut("notes").and_then(Json::as_obj_mut).and_then(|n| n.get_mut(topic)).and_then(Json::as_obj_mut) else { return Ok(()) };
 			if let Some(line) = line {
 				note.insert("failure", line);
-			} else {
+			} else if note.get("pending") == Some(request) {
+				// Another request may have come to wait since this one was refused.
 				note.remove("pending");
 				note.remove("failure");
 			}

@@ -4,6 +4,7 @@
 use std::path::{Component, Path};
 
 use gs_base::fsx;
+use gs_base::text::composed;
 use gs_core::vault::frontmatter::{Doc, Owner};
 use gs_core::vault::note_tool::{SEARCH_DEFAULT_LIMIT, SEARCH_MAX_LIMIT, WHOLE_NOTE_CHARS};
 use gs_json::{Json, json};
@@ -14,6 +15,12 @@ use crate::App;
 
 fn owner_word(owned_by_godspeed: bool) -> &'static str {
 	if owned_by_godspeed { "godspeed" } else { "you" }
+}
+
+/// `path` as two paths are compared. A Mac and Windows take a folder renamed only in its capital
+/// letters for the same one, so its new name is not in the record.
+fn folded(path: &str) -> String {
+	composed(path).to_lowercase()
 }
 
 pub(crate) fn search_vault(app: &App, args: &Json) -> Result<Json, String> {
@@ -36,7 +43,7 @@ pub(crate) fn search_vault(app: &App, args: &Json) -> Result<Json, String> {
 	let folder = match args["space_id"].as_str().filter(|s| !s.is_empty()) {
 		Some(id) => {
 			app.stores.spaces.get_space(id).ok_or_else(|| crate::spaces::space_actions::no_space_text(id))?;
-			Some(app.stores.vault_notes.read()["folders"][id].as_str().map(|f| format!("{f}/")).unwrap_or_default())
+			Some(app.stores.vault_notes.read()["folders"][id].as_str().map(|f| folded(&format!("{f}/"))).unwrap_or_default())
 		}
 		None => None,
 	};
@@ -47,7 +54,7 @@ pub(crate) fn search_vault(app: &App, args: &Json) -> Result<Json, String> {
 			.into_iter()
 			.filter_map(|hit| {
 				let note = reader.note(&hit.path)?;
-				if folder.as_deref().is_some_and(|prefix| prefix.is_empty() || !hit.path.starts_with(prefix)) {
+				if folder.as_deref().is_some_and(|prefix| prefix.is_empty() || !folded(&hit.path).starts_with(prefix)) {
 					return None;
 				}
 				let mut out = json!({ "name": hit.name, "path": hit.path, "owner": owner_word(hit.owner == VaultOwner::Godspeed), "snippet": hit.snippet });
@@ -109,6 +116,17 @@ mod tests {
 		assert_eq!(only["notes"][0]["name"].as_str(), Some("Binary search"));
 		assert_eq!(search_vault(&fx.app, &json!({ "query": "pigeonhole", "space_id": "space_nope" })).unwrap_err(), crate::spaces::space_actions::no_space_text("space_nope"));
 		assert_eq!(search_vault(&fx.app, &json!({ "query": "pigeonhole", "limit": 1 })).unwrap()["notes"].items().len(), 1);
+	}
+
+	#[cfg(any(target_os = "macos", windows))]
+	#[test]
+	fn a_spaces_notes_are_found_after_its_folder_is_renamed_only_in_capital_letters() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		super::super::write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve the range, pigeonhole style." }))).unwrap();
+		std::fs::rename(fx.vault.join("CSE 21"), fx.vault.join("Cse 21")).unwrap();
+		super::super::minute_check(&fx.app);
+		let found = search_vault(&fx.app, &json!({ "query": "pigeonhole", "space_id": fx.space_id })).unwrap();
+		assert_eq!(found["notes"][0]["path"].as_str(), Some("Cse 21/Binary search.md"));
 	}
 
 	#[test]

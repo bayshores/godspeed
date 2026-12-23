@@ -245,6 +245,13 @@ impl ProgressPage {
 		cx.notify();
 	}
 
+	/// A file is opened: it takes the keys where it covers the page, and it stays when the pane was
+	/// leaving with the last one.
+	pub(crate) fn file_opened(&mut self) {
+		self.file_stood_beside = false;
+		self.motion.take_closing_pane();
+	}
+
 	/// Opens `file_id` at `page` in the right column `File` tab via `ViewState` (auto-opening the
 	/// right column and switching to `RightTab::File` without replacing the middle sheet).
 	pub(crate) fn open_right_file(
@@ -255,10 +262,6 @@ impl ProgressPage {
 		opened_from_chat: bool,
 		cx: &mut Context<Self>,
 	) {
-		// A file just opened takes the keys where it covers the page.
-		self.file_stood_beside = false;
-		// A file opened while the pane leaves keeps the pane open.
-		self.motion.take_closing_pane();
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.open_right_file(space_id, file_id, page, opened_from_chat, cx)));
 		}

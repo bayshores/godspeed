@@ -33,7 +33,7 @@ use crate::spaces::space_actions::{CLOSED_SPACE, no_space_text};
 
 const REMOVED: &str = "The learner removed this note, so it is not written again unless they ask with Note this.";
 const OUT_OF_SIGHT: &str = "This note is not where godspeed left it, and the vault has more notes than godspeed reads, so it cannot be found. It is not written again unless the learner asks with Note this.";
-const FOLDER_NOT_READ: &str = "The folder could not be read.";
+pub(super) const FOLDER_NOT_READ: &str = "The folder could not be read.";
 
 /// The vault folder Settings names, when there is one.
 pub(crate) fn picked_vault(app: &App) -> bool {
@@ -89,6 +89,7 @@ pub(crate) fn write_vault_note(app: &App, args: &Json) -> Result<Json, String> {
 /// `write_vault_note`, telling a refusal from a failure that may pass.
 pub(super) fn write_note(app: &App, args: &Json) -> Result<Json, Unwritten> {
 	let sent = Request::parse(args).map_err(Unwritten::Refused)?;
+	let _writing = app.vault.writing.lock();
 	let pending = app.stores.vault_notes.read()["notes"][sent.topic_id.as_str()]["pending"].clone();
 	if pending.is_null() {
 		return write_request(app, sent, args);
@@ -279,6 +280,10 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 			return Ok(Outcome::Refused(REMOVED.to_owned()));
 		}
 		let Some(rel) = seen.sight.path_now(vault, existing["path"].as_str()) else {
+			// The daily refresh of a note's keys, whose vault the learner has just left.
+			if !req.worth_keeping() {
+				return Ok(Outcome::Refused("There is no note to update, and nothing to write in a new one.".to_owned()));
+			}
 			if let Some(gone) = existing["path"].as_str() {
 				let note = rec.get_mut("notes").and_then(|n| n.get_mut(&req.topic_id)).ok_or("vault-notes.json lost the note.")?;
 				match seen.sight.missing(vault, gone) {
@@ -702,6 +707,24 @@ mod tests {
 		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Teacher words." }))).unwrap();
 		let text = fx.read("Mine/Halving.md");
 		assert!(text.contains("confidence:") && text.ends_with("---\nMy own words.\n"), "{text}");
+	}
+
+	#[test]
+	fn two_requests_sent_at_once_while_the_folder_is_missing_both_wait() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		std::fs::remove_dir_all(&fx.vault).unwrap();
+		for round in 0..20 {
+			std::thread::scope(|scope| {
+				for id in [format!("a{round}"), format!("b{round}")] {
+					let args = fx.request("t1", json!({ "mistakes": [{ "id": id, "kind": "Off by one", "text": id }] }));
+					let app = &fx.app;
+					scope.spawn(move || assert_eq!(write_vault_note(app, &args).unwrap()["status"].as_str(), Some("waiting")));
+				}
+			});
+			let waiting = fx.app.stores.vault_notes.read()["notes"]["t1"]["pending"]["mistakes"].clone();
+			let has = |id: String| waiting.items().iter().any(|sent| sent["id"].as_str() == Some(id.as_str()));
+			assert!(has(format!("a{round}")) && has(format!("b{round}")), "round {round}: {waiting:?}");
+		}
 	}
 
 	#[test]

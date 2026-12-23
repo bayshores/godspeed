@@ -24,7 +24,7 @@ use super::active_turns::{abort_turn, is_turn_running, turn_failure};
 use super::approvals::answer_approval;
 use super::turn_work::lesson_work;
 use crate::App;
-use crate::app::agent_folder::{agent_folder, folder_agent, set_agent_models, set_folder_agent, set_up_agent_folder};
+use crate::app::agent_folder::{agent_folder, folder_agent, set_agent_models, set_folder_agent, set_start_command, set_up_agent_folder};
 use crate::app::agent_update::start_update;
 use crate::app::agents::use_runtime;
 use crate::app::patch_settings_section;
@@ -713,6 +713,28 @@ async fn picking_the_other_agent_stops_the_first_one_s_idle_sessions() {
 	set_folder_agent(&fx.app, FolderAgent::Claude).unwrap();
 	assert!(!fx.app.turns.sessions.lock().contains_key(&fx.chat_id), "closed");
 	let_go(&codex).await;
+}
+
+/// A chat with an open session starts the new command at its next message, on the same session.
+/// Saving the command it already has starts nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_start_command_is_used_from_the_next_message_on() {
+	let fx = lesson("session-start-command", None, vec![vec![text("Sets, then.")], vec![text("Unions.")], vec![text("Subsets.")]]);
+	fx.say("Teach me sets").await;
+	fx.settled().await;
+	set_start_command(&fx.app, FolderAgent::Claude, "").unwrap();
+	fx.say("And unions?").await;
+	fx.settled().await;
+	assert_eq!(fx.sent("open").len(), 1, "the command it had already is no reason to open again");
+
+	set_start_command(&fx.app, FolderAgent::Claude, "claude-work").unwrap();
+	use_runtime(&fx.app, fx.agent.runtime());
+	fx.say("And subsets?").await;
+	fx.settled().await;
+	let opens = fx.sent("open");
+	assert_eq!(opens.len(), 2, "the next message runs on the new command");
+	assert_eq!(opens[1]["resume"], fx.record()["agentSession"]["id"]);
+	assert_eq!(fx.replies(), ["Sets, then.", "Unions.", "Subsets."]);
 }
 
 /// A turn still running when the learner picks the other agent keeps its session to the end, and

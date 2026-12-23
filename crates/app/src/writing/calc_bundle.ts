@@ -16,8 +16,8 @@ interface Calculation {
 	latex: string;
 	/** The letter to solve for, when the line names it ("for x"). */
 	variable: string | null;
-	/** Values given on the lines above, in order. Null is one with no clear reading. */
-	defs: { name: string; latex: string | null }[];
+	/** Values given on the lines above, in order. Null is one with no clear reading. A rounded one is a number such as 4.36 or -1.6e-19, which only tells whether the letter's older value still holds. */
+	defs: { name: string; latex: string | null; isRounded: boolean }[];
 }
 
 /** A worked-out answer, as `calc_parse.rs` reads it (`CalcAnswer`). */
@@ -59,7 +59,8 @@ function calculate(ce: ComputeEngine, calc: Calculation): CalcAnswer | null {
 	const values: Record<string, Expr> = {};
 	for (const def of calc.defs) {
 		const { latex } = def;
-		const value = latex === null ? null : inOwnScope(ce, () => {
+		if (def.isRounded && latex !== null && roundsTo(values[symbolOf(def.name)], latex)) continue;
+		const value = latex === null || def.isRounded ? null : inOwnScope(ce, () => {
 			const input = read(ce, latex, values, given);
 			return input && workedOut(ce, substitute(input, values));
 		});
@@ -74,6 +75,15 @@ function calculate(ce: ComputeEngine, calc: Calculation): CalcAnswer | null {
 	const expr = substitute(input, values);
 	if (expr.unknowns.some((letter) => Object.values(OWN_SYMBOLS).includes(letter))) return null;
 	return calc.kind === "solve" ? solve(ce, expr, calc.variable) : value(ce, expr, calc.latex);
+}
+
+/** Whether `value` is `typed` once rounded to as many digits. */
+function roundsTo(value: Expr | undefined, typed: string): boolean {
+	const exact = value?.N();
+	const [digits = "", exponent = "0"] = typed.toLowerCase().split("e");
+	const lastDigit = 10 ** (Number(exponent) - (digits.split(".")[1]?.length ?? 0));
+	// A little over a half, since 2.675 is a hair less than that inside the computer.
+	return exact?.im === 0 && Math.abs(exact.re - Number(typed)) <= 0.5000001 * lastDigit;
 }
 
 /** Does `work` in a scope of its own, since the engine keeps what it takes a letter for, such as a function's name, until its scope ends. */
