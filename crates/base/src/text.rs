@@ -23,6 +23,20 @@ pub fn composed(s: &str) -> String {
 	s.nfc().collect()
 }
 
+/// The ordinary characters for U+2E80 to U+2EF3, in that order. A "-" stands where there is none.
+const SUPPLEMENT_RADICALS: &str = "-厂乛乚乙亻冂𠘨刀刂卜㔾小小兀尣尢𡯂巳幺彑彐忄心扌攵-旡日月歺母民氵氺灬爫爫丬牛犭王𤴔目示礻𥫗糹纟罓罒㓁冗𦉫羊𦍌𦍋耂肀聿肉𦥑艹艹艹虎衤覀西见角𧢲讠贝𧾷车辶辶辶邑钅長镸长门𨸏阝雨青韦页风飞食𩙿飠饣𩠐马骨鬼鱼鸟卤麦黄黾斉齐歯齿竜龙龜亀龟";
+
+/// The ordinary Chinese character for one that stands for a radical, a part of characters, and
+/// looks the same: U+2F47 is drawn like 日. Some PDFs hold the radical where the page shows the
+/// ordinary character. None for every other character.
+pub fn ordinary_character(radical: char) -> Option<char> {
+	match radical {
+		'\u{2e80}'..='\u{2ef3}' => SUPPLEMENT_RADICALS.chars().nth(radical as usize - 0x2e80).filter(|&ordinary| ordinary != '-'),
+		'\u{2f00}'..='\u{2fd5}' => std::iter::once(radical).nfkc().next(),
+		_ => None,
+	}
+}
+
 /// How many characters at the start of `from` make up its first letter: one, and the accents or the
 /// parts of a Korean syllable after it. `composed` gives the same text letter by letter as at once.
 pub fn letter_length(from: impl IntoIterator<Item = char>) -> usize {
@@ -43,8 +57,8 @@ pub fn is_unspaced(ch: char) -> bool {
 		'\u{e01}'..='\u{e3a}' | '\u{e40}'..='\u{e5b}'
 		// Hiragana and Katakana, half-width ones too.
 		| '\u{3041}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '\u{ff66}'..='\u{ff9f}'
-		// Chinese characters.
-		| '\u{3005}' | '\u{3007}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
+		// Chinese characters, and the radicals that look like them.
+		| '\u{2e80}'..='\u{2fd5}' | '\u{3005}' | '\u{3007}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
 }
 
 /// UTF-16 units of one char: 2 above U+FFFF, 1 for a stand-in (it is one lone unit).
@@ -179,6 +193,19 @@ mod tests {
 		assert_eq!(composed("Re\u{301}sume\u{301}.pdf"), "R\u{e9}sum\u{e9}.pdf");
 		assert_eq!(composed("\u{1112}\u{1161}\u{11ab}"), "\u{d55c}", "a Korean syllable kept as its parts");
 		assert_eq!(composed("notes 3.pdf"), "notes 3.pdf");
+	}
+
+	#[test]
+	fn a_radical_reads_as_the_ordinary_character_that_looks_the_same() {
+		assert_eq!("\u{2f47}\u{2f08}\u{2f92}\u{2fd5}".chars().filter_map(ordinary_character).collect::<String>(), "日人見龠");
+		assert_eq!("\u{2e81}\u{2ec4}\u{2ec5}\u{2ee2}".chars().filter_map(ordinary_character).collect::<String>(), "厂西见马");
+		assert_eq!(SUPPLEMENT_RADICALS.chars().count(), 0x2ef3 - 0x2e80 + 1, "one for each character of the range");
+		for radical in ['\u{2e9f}', '\u{2ef3}'] {
+			assert_eq!(ordinary_character(radical), std::iter::once(radical).nfkc().next(), "the two that Unicode also folds");
+		}
+		for other in ['日', 'a', '²', '！', '\u{2e80}', '\u{2e9a}', '\u{2ef4}', '\u{2fd6}'] {
+			assert_eq!(ordinary_character(other), None, "{other}");
+		}
 	}
 
 	#[test]

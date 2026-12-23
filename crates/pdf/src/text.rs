@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use gs_base::text::ordinary_character;
 use gs_json::lone::from_utf16;
 use pdfium_render::prelude::{PdfPage, PdfPoints, PdfRect, PdfRenderConfig};
 
@@ -27,7 +28,8 @@ pub(crate) fn page_text(page: &PdfPage) -> Result<String, String> {
 
 /// A page's own text with `\n` line ends and none at the very end. The text is what pdf.js gave:
 /// only what lies on the page, no spaces before a line end and no blank lines, a line end after a
-/// split word's hyphen, and pdf.js's Unicode normalization.
+/// split word's hyphen, and pdf.js's Unicode normalization. A radical that looks like an ordinary
+/// Chinese character is given as that character, so the words on the page can be found.
 pub(crate) fn printed_text(page: &PdfPage) -> Result<String, String> {
 	page_units(page).map(|(units, _)| from_utf16(&units))
 }
@@ -80,7 +82,7 @@ pub(crate) fn page_units(page: &PdfPage) -> Result<(Vec<u16>, Vec<Option<PdfRect
 							push(norm.encode_utf16(&mut buf), bounds);
 						}
 					}
-					None => push(ch.encode_utf16(&mut buf), bounds),
+					None => push(ordinary_character(ch).unwrap_or(ch).encode_utf16(&mut buf), bounds),
 				}
 			}
 		}

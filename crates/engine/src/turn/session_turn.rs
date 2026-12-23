@@ -5,6 +5,7 @@
 //! running turn through it.
 
 use std::future::Future;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -15,7 +16,7 @@ use gs_runtime::{Ask, End, Part, Session, SessionEvent, ToolReply, Verdict};
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::abort::Abort;
+use super::abort::{Abort, interrupt};
 use super::call_queue::CallQueue;
 use super::events::{AgentEvent, Listener};
 use super::job_session::Approve;
@@ -153,6 +154,11 @@ pub struct SessionTurn {
 	steers_idle: watch::Sender<usize>,
 	/// Held by the one hand-over that talks to the agent, so no steer passes an earlier one.
 	handing_over: tokio::sync::Mutex<()>,
+}
+
+/// Tells the agent to stop on a task of its own, so an agent that hangs never holds the turn.
+fn interrupt_beside(session: Arc<Session>) {
+	tasks::detach("lesson turn", async move { interrupt("lesson turn", &session).await });
 }
 
 struct SteerGuard(Arc<SessionTurn>);
@@ -378,11 +384,7 @@ impl SessionTurn {
 		self.abort.abort();
 		let session = self.state.lock().session.clone();
 		if let Some(session) = session {
-			tasks::detach("lesson turn", async move {
-				if let Err(err) = session.interrupt().await {
-					eprintln!("[lesson turn] the agent could not be stopped: {err}");
-				}
-			});
+			interrupt_beside(session);
 		}
 	}
 
@@ -481,9 +483,20 @@ impl SessionTurn {
 		fresh
 	}
 
-	/// One native turn on `session`, to its end.
+	/// One native turn on `session`, to its end, or to the end of the time the agent has after Stop.
+	/// That is one limit for the whole turn, so the waits in it never add up.
 	async fn native_turn(self: &Arc<Self>, session: &Arc<Session>, input: &[Part]) -> End {
-		match session.send(input).await {
+		let mut grace_over = pin!(self.abort.grace_over());
+		// Stop alone does not cut this off: Codex can only be told to stop a turn it has begun.
+		let sent = tokio::select! {
+			biased;
+			sent = session.send(input) => sent,
+			() = &mut grace_over => {
+				self.state.lock().left_unfinished = true;
+				return End::Interrupted;
+			}
+		};
+		match sent {
 			Ok(()) => {
 				{
 					let mut state = self.state.lock();
@@ -495,11 +508,9 @@ impl SessionTurn {
 				// Stop may have arrived before the runtime had a turn id to interrupt.
 				if self.abort.is_aborted() {
 					self.state.lock().native = false;
-					if let Err(err) = session.interrupt().await {
-						eprintln!("[lesson turn] the agent could not be stopped: {err}");
-					}
+					interrupt_beside(session.clone());
 				}
-				let end = self.drain(session).await;
+				let end = self.drain(session, grace_over).await;
 				self.state.lock().native = false;
 				self.wait_for_steers().await;
 				end
@@ -530,7 +541,9 @@ impl SessionTurn {
 		}
 	}
 
-	async fn drain(self: &Arc<Self>, session: &Arc<Session>) -> End {
+	/// Takes the turn's events to its end, or until `grace_over`: an agent that hangs in the middle
+	/// of a reply never says the turn is over.
+	async fn drain(self: &Arc<Self>, session: &Arc<Session>, mut grace_over: Pin<&mut impl Future<Output = ()>>) -> End {
 		let (ran_tx, mut ran_rx) = mpsc::unbounded_channel::<Ran>();
 		let mut calls = CallQueue::new();
 		let drain_abort = self.abort.child();
@@ -539,12 +552,7 @@ impl SessionTurn {
 		let end = match self.wait_first_event(session).await {
 			None => {
 				self.state.lock().left_unfinished = true;
-				let session = session.clone();
-				tasks::detach("lesson turn", async move {
-					if let Err(err) = session.interrupt().await {
-						eprintln!("[lesson turn] the agent could not be stopped after startup timeout: {err}");
-					}
-				});
+				interrupt_beside(session.clone());
 				if self.abort.is_aborted() { End::Interrupted } else { End::Failed("The agent took too long to start responding.".to_owned()) }
 			}
 			Some(None) => End::Failed("the agent stopped".to_owned()),
@@ -557,6 +565,8 @@ impl SessionTurn {
 				self.start_calls_with(&mut calls, &ran_tx, &drain_abort);
 				loop {
 					tokio::select! {
+						// An end that has already come wins over the limit, so the session can go on.
+						biased;
 						event = session.next() => match event {
 							None => break End::Failed("the agent stopped".to_owned()),
 							Some(SessionEvent::Ended(end)) => break end,
@@ -565,6 +575,10 @@ impl SessionTurn {
 						Some(ran) = ran_rx.recv() => {
 							calls.done();
 							self.ran(ran);
+						}
+						() = &mut grace_over => {
+							self.state.lock().left_unfinished = true;
+							break End::Interrupted;
 						}
 					}
 					self.start_calls_with(&mut calls, &ran_tx, &drain_abort);

@@ -140,7 +140,7 @@ fn ends_a_value(tok: &Token) -> bool {
 	match tok {
 		Token::Num(_) => true,
 		Token::Word(_) | Token::Math(_) => is_calc_token(tok),
-		Token::Op(c) | Token::Other(c) => ")]}|²³°%!π".contains(*c),
+		Token::Op(c) | Token::Other(c) => ")]}|²³°%!π€".contains(*c) || is_value_sign(*c) || matches!(c, 'Α'..='ω'),
 		_ => false,
 	}
 }
@@ -155,7 +155,7 @@ fn sum_tokens(line: &str) -> Vec<Token> {
 	{
 		tokens.drain(..=end);
 	}
-	let ends_a_label = |at: &usize| tokens[*at] == Token::Op('=') || matches!(tokens[*at..], [Token::Other(':'), Token::Space, ..]);
+	let ends_a_label = |at: &usize| tokens[*at] == Token::Op('=') || tokens[*at] == Token::Other(':') && (tokens.get(at + 1) == Some(&Token::Space) || matches!(tokens[..*at], [.., Token::Word(_)]));
 	let start = (0..tokens.len()).rev().find(ends_a_label).map_or(0, |at| at + 1);
 	tokens.split_off(start)
 }
@@ -164,8 +164,8 @@ fn sum_tokens(line: &str) -> Vec<Token> {
 /// the calculator does not read, as in `£12`, still leaves a sum: no answer beats a wrong one.
 fn is_only_a_sum(tokens: &[Token]) -> bool {
 	tokens.iter().enumerate().all(|(at, tok)| match tok {
-		// The `p.` of a page's number, and "do".
-		Token::Word(word) if word.len() == 1 && tokens.get(at + 1) == Some(&Token::Other('.')) || is_word_like_dx(&tokens[..at], tok) => false,
+		// The `p.` of a page's number, the `Sec.` of a section's, and "do".
+		Token::Word(word) if matches!(word.to_ascii_lowercase().as_str(), "p" | "sec") && tokens.get(at + 1) == Some(&Token::Other('.')) || is_word_like_dx(&tokens[..at], tok) => false,
 		Token::Word(word) => {
 			let (before, word) = (last_mark(&tokens[..at]), word.to_ascii_lowercase());
 			let is_call = tokens.get(at + 1) == Some(&Token::Op('('));

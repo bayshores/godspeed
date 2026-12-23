@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Context, Entity, HeadlessAppContext, ScrollHandle, TestSupportExt as _, Window, div, point, px, size};
+use gpui_kit::{AnyWindowHandle, Context, Entity, HeadlessAppContext, MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, TestSupportExt as _, Window, div, point, px, size};
 
 use super::cite::Source;
-use super::teacher_text::{FoundAgain, LETTER_FADE, LETTERS_A_SECOND, SourceOpened, TeacherText, reveal_in};
+use super::teacher_text::{FoundAgain, LETTER_FADE, LETTERS_A_SECOND, SourceHovered, SourceOpened, TeacherText, reveal_in};
 use crate::headless;
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
@@ -187,6 +187,34 @@ fn a_clicked_source_mark_opens_its_source() {
 	let mut cx = headless::context();
 	let (window, teacher, _) = open(&mut cx, MARKED, 200.);
 	assert_eq!(click_mark(&mut cx, window, &teacher), Some(marked_source()));
+}
+
+/// Moves the pointer to `at` in one step.
+fn point_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+	cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: at, ..Default::default() }), cx)).unwrap();
+	settle(cx, window);
+}
+
+/// One step from a mark to the one beside it enters the second before it leaves the first. The
+/// passage still names the page of the mark under the pointer, also when both marks cite one page.
+#[test]
+fn a_step_from_one_mark_to_the_next_names_the_page_of_the_second() {
+	for second in [7, 3] {
+		let mut cx = headless::context();
+		let text = format!("Both [[f_0123456789ab/p. 3/Notes.pdf]] [[f_0123456789ab/p. {second}/Notes.pdf]] say so.");
+		let (window, teacher, _) = open(&mut cx, &text, 200.);
+		let pointed = std::rc::Rc::new(std::cell::Cell::new(None));
+		let heard = pointed.clone();
+		cx.update(|cx| cx.subscribe(&teacher, move |_, hovered: &SourceHovered, _| heard.set(hovered.0.as_ref().and_then(Source::page))).detach());
+		let marks: Vec<Point<Pixels>> = cx
+			.update_window(window, |_, window, _| [1_usize, 2].into_iter().flat_map(|number| window.find_all(("source-mark", number))).map(|mark| mark.bounds().center()).collect())
+			.unwrap();
+		assert_eq!(marks.len(), 2, "the passage does not draw its two marks");
+		for (at, page) in [(marks[0], Some(3)), (marks[1], Some(second)), (marks[0], Some(3)), (point(px(700.), px(190.)), None)] {
+			point_at(&mut cx, window, at);
+			assert_eq!(pointed.get(), page, "with the pointer at {at:?} and marks at {marks:?}");
+		}
+	}
 }
 
 /// The words the view shows, with a mark as its number in brackets.

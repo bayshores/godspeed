@@ -1,9 +1,11 @@
-//! The words a source mark quotes, looked for on the page the mark opens and marked there. The File
-//! tab and the Document panel both draw them from here.
+//! What a source mark lights in the file it cites: the page of the mark under the pointer, and the
+//! words the mark opened last quotes, looked for on its page. The File tab draws both from here,
+//! and the Document panel draws the words.
 
-use gpui_kit::{Context, SharedString, Task};
+use gpui_kit::{Context, EntityId, SharedString, Task};
 
 use super::lesson::LessonPage;
+use super::lesson_state::HoveredCitation;
 use crate::bridge;
 use crate::derive::lesson_dock::{PageMarks, PageSpot};
 use crate::reading::cite::Source;
@@ -28,6 +30,21 @@ impl QuotedWords {
 }
 
 impl LessonPage {
+	/// Lights the page `source`, the mark under the pointer in `passage`, cites in the File tab, or
+	/// none once the pointer has left the passage's mark. A mark that names no page lights none.
+	pub(crate) fn hover_source(&mut self, passage: EntityId, source: Option<&Source>, cx: &mut Context<Self>) {
+		// The pointer may enter another passage's mark before this one hears that it left.
+		if source.is_none() && self.hovered_citation.as_ref().is_some_and(|lit| lit.passage != passage) {
+			return;
+		}
+		let next = source.filter(|source| source.page().is_some()).and_then(|source| self.resolve_citation(source, cx)).map(|(file_id, page)| HoveredCitation { passage, file_id, page });
+		if self.hovered_citation != next {
+			self.hovered_citation = next;
+			self.refresh_frame(cx);
+			cx.notify();
+		}
+	}
+
 	/// Takes the words `source` quotes in place of the last mark's, and looks for them on `page_num`
 	/// of `file_id`, where the mark opens. A mark that quotes nothing, or names no page, has none.
 	pub(super) fn mark_quoted_words(&mut self, source: &Source, file_id: &SharedString, page_num: usize, cx: &mut Context<Self>) {

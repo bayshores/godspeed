@@ -350,9 +350,14 @@ impl WritingBox {
 		};
 		let utf16_from = text[..edit.from].encode_utf16().count();
 		let utf16_to = text[..replace_end].encode_utf16().count();
+		// The answer goes in at or before the caret, which then stands after the same words as before.
+		let caret = sel.end + replacement.len() - (replace_end - edit.from);
 		self.loading = true;
 		self.input.update(cx, |input, cx| {
+			// Setting the caret ends a run of typing, so that one undo takes back the answer alone.
+			input.set_selected_range(sel, cx);
 			input.replace_text_in_range(Some(utf16_from..utf16_to), &replacement, window, cx);
+			input.set_selected_range(caret..caret, cx);
 			input.focus(window, cx);
 		});
 		self.loading = false;

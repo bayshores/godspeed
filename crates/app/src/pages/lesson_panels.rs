@@ -13,7 +13,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
 
 use super::lesson::LessonPage;
 use super::lesson_quoted::QuotedWords;
-pub(crate) use super::lesson_state::{CitationOpened, HoveredCitation, LessonDialogKind};
+pub(crate) use super::lesson_state::{CitationOpened, LessonDialogKind};
 use crate::bridge;
 use crate::derive::lesson_dock::{LessonDocument, cited_file, document_choices, shown_document};
 use crate::frame::keep_later;
@@ -498,7 +498,7 @@ impl LessonPage {
 
 	/// The file a source mark cites and the page to open it on, looked for among the lesson's documents
 	/// and the space's files. Until the space's files are read, it is the file the mark names.
-	fn resolve_citation(&self, source: &Source, cx: &App) -> Option<(SharedString, usize)> {
+	pub(super) fn resolve_citation(&self, source: &Source, cx: &App) -> Option<(SharedString, usize)> {
 		let Source::File { file_id, name, .. } = source else { return None };
 		let documents = &self.panels.documents;
 		let mut files: Vec<_> = documents.iter().map(|doc| (doc.id.clone(), doc.name.clone())).collect();
@@ -513,17 +513,6 @@ impl LessonPage {
 		let page = source.page().unwrap_or(1);
 		let pages = documents.iter().find(|doc| doc.id == found).and_then(LessonDocument::pages);
 		Some((found, pages.map_or(page, |last| page.min(last).max(1))))
-	}
-
-	/// Updates the hovered citation chip for the right-column warm-paper File viewer tether, only
-	/// notifying when the hovered citation actually changes. A mark that names no page lights none.
-	pub(crate) fn hover_source(&mut self, source: Option<&Source>, cx: &mut Context<Self>) {
-		let next = source.filter(|source| source.page().is_some()).and_then(|source| self.resolve_citation(source, cx)).map(|(file_id, page)| HoveredCitation { file_id, page });
-		if self.hovered_citation != next {
-			self.hovered_citation = next;
-			self.refresh_frame(cx);
-			cx.notify();
-		}
 	}
 
 	/// Opens a clicked source mark and keeps the chat: a web page in the browser, and a file at its

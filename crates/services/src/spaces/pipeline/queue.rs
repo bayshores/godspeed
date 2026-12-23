@@ -399,13 +399,14 @@ async fn import_study_facts(
 			);
 		}
 		Err(err) => {
+			eprintln!("[spaces] making the facts of {space_id}:{file_id} ended {}: {err}", err.outcome.as_str());
 			if app.stores.spaces.get_space(space_id).is_some() {
 				let mut patch = vec![
 					("status", Some(FileStatus::Failed.into())),
 					("contentFp", fp_json.clone()),
 					("localPages", local_pages.clone()),
 					("estimatedTokens", estimated_tokens.clone()),
-					("error", Some(format!("{}: {}", err.outcome.as_str(), err.message).into())),
+					("error", Some(err.message.as_str().into())),
 				];
 				// The read failed or was stopped before a fact came of it, so a first read is still to
 				// come: with a source id, `sorts_on_read` would take the retry for a later one.
@@ -684,7 +685,8 @@ mod tests {
 		let (space_id, id) = waiting_file(app).await;
 		agent.push(vec![FakeStep::Fail("The model is down.".to_owned())]);
 		crate::spaces::proposals::decide_files(app, &space_id, std::slice::from_ref(&id), &[]).unwrap();
-		assert_eq!(settled_file(app, &space_id, "Week 1.md").await["status"], json!("failed"));
+		let failed = settled_file(app, &space_id, "Week 1.md").await;
+		assert_eq!((&failed["status"], &failed["error"]), (&json!("failed"), &json!("The model is down.")), "the learner reads the reason alone");
 		(space_id, id)
 	}
 

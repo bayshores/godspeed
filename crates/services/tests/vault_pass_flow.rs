@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gs_base::config::Paths;
 use gs_base::events::EventKind;
 use gs_base::{clock, ids, time};
+use gs_core::session::turn_cause::TurnCause;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::tool::{Tool, ToolContext};
 use gs_json::{Json, json};
@@ -19,6 +20,7 @@ use gs_services::app::agents::use_runtime;
 use gs_services::app::window_page::{WindowPage, set_window_page};
 use gs_services::graph::extraction_runs::runs;
 use gs_services::graph::topics::schedule_topic_grouping;
+use gs_services::turns::active_turns::begin_turn;
 use gs_services::turns::catch_up;
 use gs_services::turns::terminal_views::open_terminal_view;
 use gs_services::vault::{change_vault, lesson_left, lesson_vault_notes, minute_check, queue_lesson, refresh_keys_again, send_waiting, take_block};
@@ -75,8 +77,14 @@ impl Fixture {
 		chat_id
 	}
 
-	fn answer_wrong(&self, chat_id: &str, topics: &[&str], tag: &str) {
+	fn add_messages(&self, chat_id: &str, added: Vec<Json>) {
 		let mut messages = self.app.stores.chats.get_chat(chat_id).unwrap()["messages"].as_arr().cloned().unwrap_or_default();
+		messages.extend(added);
+		self.app.stores.chats.save_messages(chat_id, &messages).unwrap();
+	}
+
+	fn answer_wrong(&self, chat_id: &str, topics: &[&str], tag: &str) {
+		let mut messages = Vec::new();
 		for topic in topics {
 			let call = format!("q-{topic}-{tag}");
 			let details = json!({ "kind": "quiz", "dontKnow": false, "correct": false, "answers": [], "questionText": format!("Question on {topic} {tag}?"), "answeredAt": time::iso(clock::now_ms()) });
@@ -85,7 +93,7 @@ impl Fixture {
 				json!({ "role": "toolResult", "toolCallId": call, "toolName": "quiz", "details": details, "isError": false, "timestamp": clock::now_ms() }),
 			]);
 		}
-		self.app.stores.chats.save_messages(chat_id, &messages).unwrap();
+		self.add_messages(chat_id, messages);
 	}
 
 	fn close(&self, closed: bool) {
@@ -273,6 +281,63 @@ async fn an_answer_with_no_topic_yet_is_sent_once_when_it_has_one() {
 	second.done(&f.app, true);
 	queue_lesson(&f.app, &chat);
 	assert!(take_block(&f.app, &f.space_id).await.is_none(), "each answer is sent once");
+}
+
+#[tokio::test]
+async fn an_answer_graded_after_the_pass_is_sent_once_it_has_its_grade() {
+	let f = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+	let chat = f.lesson(&["t1"]);
+	let answer = json!({ "kind": "explain", "answer": "Because.", "questionText": "Why must two share a box?", "answeredAt": time::iso(clock::now_ms()) });
+	f.add_messages(
+		&chat,
+		vec![
+			json!({ "role": "assistant", "id": "m-explain", "content": [{ "type": "toolCall", "id": "e1", "name": "explain", "arguments": { "nodeId": "t2", "question": "?" } }], "timestamp": clock::now_ms() }),
+			json!({ "role": "toolResult", "toolCallId": "e1", "toolName": "explain", "details": answer, "isError": false, "timestamp": clock::now_ms() }),
+		],
+	);
+	f.grouping_on_its_way();
+	queue_lesson(&f.app, &chat);
+	let first = take_block(&f.app, &f.space_id).await.unwrap();
+	let block = first.riding().block;
+	assert!(block.contains("Question on t1") && !block.contains("Pigeonhole"), "{block}");
+	first.done(&f.app, true);
+	queue_lesson(&f.app, &chat);
+	assert!(take_block(&f.app, &f.space_id).await.is_none(), "an answer with no grade earns no pass");
+
+	f.add_messages(
+		&chat,
+		vec![
+			json!({ "role": "assistant", "id": "m-grade", "content": [{ "type": "toolCall", "id": "g1", "name": "grade_answer", "arguments": { "toolCallId": "e1", "outcome": "wrong" } }], "timestamp": clock::now_ms() }),
+			json!({ "role": "toolResult", "toolCallId": "g1", "toolName": "grade_answer", "details": { "part": "grade_answer", "targetCallId": "e1", "outcome": "wrong" }, "isError": false, "timestamp": clock::now_ms() }),
+		],
+	);
+	queue_lesson(&f.app, &chat);
+	let second = take_block(&f.app, &f.space_id).await.expect("the grade came after the first pass");
+	let block = second.riding().block;
+	assert!(block.contains(r#"wrong: "Why must two share a box?""#) && !block.contains("Question on t1"), "only the answer not sent yet goes: {block}");
+	second.done(&f.app, true);
+	queue_lesson(&f.app, &chat);
+	assert!(take_block(&f.app, &f.space_id).await.is_none(), "each answer is sent once");
+}
+
+#[tokio::test]
+async fn a_lesson_whose_reply_still_runs_waits_while_the_others_are_sent() {
+	let f = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+	let (writing, ended) = (f.lesson(&["t1"]), f.lesson(&["t2"]));
+	f.grouping_on_its_way();
+	let turn = begin_turn(&f.app, &writing, TurnCause::Message).unwrap();
+	queue_lesson(&f.app, &writing);
+	assert!(take_block(&f.app, &f.space_id).await.is_none(), "what the reply grades is not saved yet");
+	queue_lesson(&f.app, &ended);
+	let taken = take_block(&f.app, &f.space_id).await.expect("the other lesson's reply has ended");
+	let block = taken.riding().block;
+	assert!(block.contains("Question on t2") && !block.contains("Question on t1"), "{block}");
+	taken.done(&f.app, true);
+	assert!(f.passes()[writing.as_str()].is_null() && f.passes()[ended.as_str()].as_str().is_some());
+
+	drop(turn);
+	let block = take_block(&f.app, &f.space_id).await.expect("the lesson kept waiting for its reply").riding().block;
+	assert!(block.contains("Question on t1") && !block.contains("Question on t2"), "{block}");
 }
 
 #[tokio::test]

@@ -12,13 +12,13 @@ use std::time::Duration;
 use gpui_kit::base::Easing;
 use gpui_kit::component::text::{MarkdownExtensions, RangeHighlight, RenderedText, TextView, TextViewMotion, TextViewState, TextViewStyle};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EntityId, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, Window, div, px};
 #[cfg(all(test, target_os = "macos"))]
 use gpui_kit::TestSupportExt as _;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::band::{Bands, find_tone, marked_objects};
-use super::cite::{Source, SourceMarks, number_marks, whole_marks};
+use super::cite::{MarkHover, Source, SourceMarks, number_marks, whole_marks};
 use super::code_copy;
 use super::code_lines;
 use super::diagram::MermaidDiagram;
@@ -143,8 +143,10 @@ pub(crate) struct TeacherText {
 	sources: Arc<Vec<Source>>,
 	/// Where a clicked source mark sends its number.
 	marks: UnboundedSender<usize>,
-	/// Where a hovered source mark sends `Some(number)` on enter or `None` on leave.
-	hover_marks: UnboundedSender<Option<usize>>,
+	/// Where a source mark says that the pointer entered or left it.
+	hover_marks: UnboundedSender<MarkHover>,
+	/// The mark the pointer entered last, until it leaves that mark.
+	lit_mark: Option<EntityId>,
 	/// Last emitted hovered source, to suppress duplicate hover events.
 	hovered_source: Option<Source>,
 	/// What Find looks for, empty while it is closed; the places it shows in the rendered text,
@@ -200,8 +202,8 @@ impl TeacherText {
 		});
 		let (hover_marks, mut hovers) = unbounded_channel();
 		let _hovering = cx.spawn(async move |this, cx| {
-			while let Some(number) = hovers.recv().await {
-				if this.update(cx, |this, cx| this.hover(number, cx)).is_err() {
+			while let Some(told) = hovers.recv().await {
+				if this.update(cx, |this, cx| this.hover(told, cx)).is_err() {
 					break;
 				}
 			}
@@ -224,6 +226,7 @@ impl TeacherText {
 			sources: Arc::new(sources),
 			marks: opened,
 			hover_marks,
+			lit_mark: None,
 			hovered_source: None,
 			word: String::new(),
 			found: Vec::new(),
@@ -254,7 +257,13 @@ impl TeacherText {
 		}
 	}
 
-	fn hover(&mut self, number: Option<usize>, cx: &mut Context<Self>) {
+	fn hover(&mut self, (mark, number): MarkHover, cx: &mut Context<Self>) {
+		// One move from a mark to the next enters the second before it leaves the first, so a leave
+		// counts only for the mark that is lit.
+		if number.is_none() && self.lit_mark != Some(mark) {
+			return;
+		}
+		self.lit_mark = number.map(|_| mark);
 		let next = number.and_then(|n| n.checked_sub(1)).and_then(|at| self.sources.get(at)).cloned();
 		if self.hovered_source != next {
 			self.hovered_source = next.clone();

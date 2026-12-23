@@ -248,8 +248,9 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) 
 	let Some(record) = app.stores.spaces.get_space(space_id).filter(|record| scanned_folder(record) == Some(root)) else { return };
 	let linked: Vec<&Json> = record["files"].items().iter().filter(|f| f["origin"].str_or_empty() == "linked").collect();
 	// A synced folder (Google Drive starting up, signed out) can look empty for a while: that is
-	// never taken as every file deleted.
-	if !linking && walk.files.is_empty() && !linked.is_empty() {
+	// never taken as every file deleted, not even when the same folder is linked again. Only a
+	// folder that takes another's place drops the old one's files, empty or not.
+	if scan != ScanFor::NewFolder && walk.files.is_empty() && !linked.is_empty() {
 		set_folder_status(app, space_id, Some("empty"), None);
 		return;
 	}

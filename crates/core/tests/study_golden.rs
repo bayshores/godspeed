@@ -87,7 +87,7 @@ fn replay(cases: &[Json], c: &Json) {
 		}
 		same(name, got, want);
 	} else if name.starts_with("collect answers ") {
-		same(name, Json::Arr(progress::collect_answers(text(&args["chatId"]), &list(&args["messages"]))), want);
+		same(name, Json::Arr(progress::collect_answers(text(&args["chatId"]), &list(&args["messages"])).0), want);
 	} else if name == "ramp color and status" {
 		const COLORS: [&str; 5] = ["var(--lh-ramp-1)", "var(--lh-ramp-2)", "var(--lh-ramp-3)", "var(--lh-ramp-4)", "var(--lh-ramp-5)"];
 		let rows = each(&args["rates"], |r| {

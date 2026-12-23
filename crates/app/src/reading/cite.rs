@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{App, ElementId, EntityId, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px, relative};
 use gs_core::messages::citations::{CiteMark, replace_cite_marks};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -214,19 +214,23 @@ pub(crate) fn whole_marks(text: &str) -> &str {
 /// compact superscript numbers.
 pub(crate) struct SourceMarks {
 	pub(crate) opened: UnboundedSender<usize>,
-	pub(crate) hovered: UnboundedSender<Option<usize>>,
+	pub(crate) hovered: UnboundedSender<MarkHover>,
 	pub(crate) sources: Arc<Vec<Source>>,
 	pub(crate) bands: Arc<Bands>,
 }
 
+/// Which mark the pointer entered, with its number, or left, with none. The id is the mark's own,
+/// since two marks of one source share a number.
+pub(crate) type MarkHover = (EntityId, Option<usize>);
+
 /// Records whether mark `number` is under the pointer and tells the tether when that changes.
-fn tell_hover(state: &gpui_kit::Entity<bool>, tether: &UnboundedSender<Option<usize>>, number: usize, over: bool, cx: &mut App) {
+fn tell_hover(state: &gpui_kit::Entity<bool>, tether: &UnboundedSender<MarkHover>, number: usize, over: bool, cx: &mut App) {
 	if *state.read(cx) != over {
 		state.update(cx, |hovered, cx| {
 			*hovered = over;
 			cx.notify();
 		});
-		let _ = tether.send(if over { Some(number) } else { None });
+		let _ = tether.send((state.entity_id(), over.then_some(number)));
 	}
 }
 

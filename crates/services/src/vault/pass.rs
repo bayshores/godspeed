@@ -36,7 +36,7 @@ use crate::graph::extraction_runs::runs;
 use crate::graph::progress::{AnsweredTopics, lesson_answered_topics, progress_for, space_mistakes};
 use crate::graph::topics::topic_grouping_pending;
 use crate::jobs::job_agent::job_agent;
-use crate::turns::active_turns::turns_running;
+use crate::turns::active_turns::{is_turn_running, turns_running};
 use crate::turns::terminal_views::in_terminal;
 
 /// After a failed run, the same pass is not sent again for this long.
@@ -112,7 +112,7 @@ fn requeue(app: &App, space_id: &str, lessons: Vec<String>, not_before: i64) {
 }
 
 /// What the lesson's answers that no pass has sent yet count for: the ones since its last pass, and
-/// older ones that had no topic then. `record` is the vault notes record.
+/// older ones that had no topic or no grade then. `record` is the vault notes record.
 fn unsent_answers(app: &App, record: &Json, chat_id: &str) -> Result<AnsweredTopics, String> {
 	lesson_answered_topics(app, chat_id, record["passes"][chat_id].as_str(), &record["noTopic"][chat_id])
 }
@@ -214,7 +214,9 @@ fn grouping_on_its_way(app: &App, space_id: &str, lessons: &[String]) -> bool {
 }
 
 /// The space's waiting block, taken once: by its next topic grouping, or to send on its own. A
-/// lesson that moved to another space while it waited is queued there instead.
+/// lesson that moved to another space while it waited is queued there instead. One whose reply runs
+/// keeps waiting: what the teacher graded in that reply is saved only when it ends, with an earlier
+/// time than this pass.
 pub async fn take_block(app: &Arc<App>, space_id: &str) -> Option<Taken> {
 	let lessons: Vec<String> = {
 		let mut waiting = app.vault.pass.waiting.lock();
@@ -223,9 +225,16 @@ pub async fn take_block(app: &Arc<App>, space_id: &str) -> Option<Taken> {
 			return None;
 		}
 		let taken = waiting.remove(space_id)?;
+		let (running, ready): (BTreeSet<String>, BTreeSet<String>) = taken.lessons.into_iter().partition(|id| is_turn_running(app, id));
+		if !running.is_empty() {
+			waiting.insert(space_id.to_owned(), Waiting { lessons: running, not_before: taken.not_before });
+		}
+		if ready.is_empty() {
+			return None;
+		}
 		// Held while the block is built, so a lesson queued again meanwhile is not sent twice.
 		sending.insert(space_id.to_owned(), HashSet::new());
-		taken.lessons.into_iter().collect()
+		ready.into_iter().collect()
 	};
 	let (here, moved): (Vec<String>, Vec<String>) = lessons.into_iter().partition(|id| app.stores.chats.get_chat(id).is_some_and(|chat| chat["spaceId"].as_str() == Some(space_id)));
 	for lesson in &moved {
@@ -256,13 +265,13 @@ pub async fn take_block(app: &Arc<App>, space_id: &str) -> Option<Taken> {
 	Some(Taken { app: app.clone(), space_id: space_id.to_owned(), built, missed: Arc::default() })
 }
 
-/// Marks the lessons' answers as sent, but for the ones that have no topic yet: a later pass sends
-/// those once they have one.
+/// Marks the lessons' answers as sent, but for the ones that have no topic or no grade yet: a later
+/// pass sends those once they have both.
 fn mark_sent(app: &App, built: &Built) {
 	let saved = app.stores.vault_notes.update(|rec| {
-		for (lesson, no_topic) in &built.lessons {
+		for (lesson, left) in &built.lessons {
 			set_in(rec, "passes", lesson, Json::from(built.at.as_str()))?;
-			set_in(rec, "noTopic", lesson, no_topic.iter().collect())?;
+			set_in(rec, "noTopic", lesson, left.iter().collect())?;
 		}
 		for (lesson, topics) in &built.asks {
 			set_in(rec, "asks", lesson, topics.iter().collect())?;
@@ -317,7 +326,7 @@ struct Built {
 	/// The topics it asks a note for; none when no topic needs one.
 	topics: Vec<String>,
 	at: String,
-	/// The lessons it was built from, each with the keys of its answers that have no topic yet.
+	/// The lessons it was built from, each with the keys of its answers that have no topic or no grade yet.
 	lessons: Vec<(String, Vec<String>)>,
 	/// Per lesson, the topics to ask "My words" for.
 	asks: Vec<(String, Vec<String>)>,
@@ -348,11 +357,11 @@ async fn build(app: &Arc<App>, space_id: &str, lessons: &[String]) -> Result<Opt
 	let record = app.stores.vault_notes.read();
 	let mut counts: Vec<(String, usize)> = Vec::new();
 	let mut per_lesson: Vec<(String, Vec<String>)> = Vec::new();
-	let mut no_topic: Vec<(String, Vec<String>)> = Vec::new();
+	let mut left: Vec<(String, Vec<String>)> = Vec::new();
 	for lesson in lessons {
 		let unsent = unsent_answers(app, &record, lesson)?;
 		per_lesson.push((lesson.clone(), unsent.counts.iter().map(|(t, _)| t.clone()).collect()));
-		no_topic.push((lesson.clone(), unsent.no_topic));
+		left.push((lesson.clone(), unsent.left));
 		for (topic, n) in unsent.counts {
 			match counts.iter_mut().find(|(id, _)| *id == topic) {
 				Some((_, total)) => *total += n,
@@ -379,7 +388,7 @@ async fn build(app: &Arc<App>, space_id: &str, lessons: &[String]) -> Result<Opt
 	let asks = if learner_writes(setting.words) { asks_of(&per_lesson, &included, &record) } else { Vec::new() };
 	let words = if learner_writes(setting.words) { Words::Mine } else { Words::Teacher };
 	let block = Block { space_id: space_id.to_owned(), space_name: space["name"].str_or_empty().to_owned(), words, topics, kept };
-	Ok(Some(Built { text: notes_block(&block), topics: included, at, lessons: no_topic, asks }))
+	Ok(Some(Built { text: notes_block(&block), topics: included, at, lessons: left, asks }))
 }
 
 /// What the topics of one block are read from.

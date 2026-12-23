@@ -14,7 +14,7 @@ use gs_base::clock;
 use gs_json::{Json, json};
 use gs_runtime::{Ask, End, Part, Runtime, Session, SessionEvent, SessionSpec, ToolCall, ToolReply, Usage, Verdict, WEB_SEARCH_TOOL};
 
-use super::abort::Abort;
+use super::abort::{Abort, interrupt};
 use super::tool_host::ToolHost;
 
 /// How long the agent may say nothing before the job fails.
@@ -126,49 +126,28 @@ pub async fn run_once(runtime: &Runtime, cwd: &Path, job: OneOff) -> Result<Fini
 		opened = runtime.open(spec) => opened.map_err(RunError::Failed)?,
 	};
 	let mut run = Run { job, calls: 0, text: String::new(), capped: false, notes: Vec::new() };
-	let mut input = std::mem::take(&mut run.job.input);
-	let mut follow_up = run.job.follow_up.take();
-	loop {
-		session.send(&input).await.map_err(RunError::Failed)?;
-		run.turn(&session).await?;
-		let mut notes = std::mem::take(&mut run.notes);
-		if !notes.is_empty() {
-			if !run.capped {
-				// The last text is what the job made, so the agent writes it again, with room for that call.
-				notes.push(Part::Text("Go on with the task, then write your whole final answer again.".to_owned()));
-				run.job.max_calls = run.job.max_calls.max(run.calls + 1);
-				input = notes;
-				continue;
-			}
-			eprintln!("[job] the job reached its last model call, so the agent was not sent the learner's words on what they refused");
-		}
-		let was_capped = run.capped;
-		match follow_up.take().and_then(|follow_up| follow_up(&run.text, was_capped)) {
-			Some(more) => {
-				// Give the follow-up turn room for its final model call.
-				run.capped = false;
-				run.job.max_calls = run.job.max_calls.max(run.calls + 1);
-				input = more;
-			}
-			None => break,
-		}
+	// One limit from Stop for the whole job, so the waits in it never add up. Stop alone does not cut
+	// off an input being sent: Codex can only be told to stop a turn it has begun.
+	tokio::select! {
+		biased;
+		ended = run.converse(&session) => ended?,
+		() = abort.grace_over() => return Err(RunError::Aborted),
 	}
 	Ok(Finished { text: run.text, capped: run.capped })
 }
 
-/// Stops the running turn; the session closes when it is dropped.
-async fn interrupt(session: &Session) {
-	if let Err(err) = session.interrupt().await {
-		eprintln!("[job] the agent could not be stopped: {err}");
-	}
+/// The failure of a job whose agent said nothing for `IDLE_MS`.
+fn silent() -> RunError {
+	RunError::Failed(format!("the agent said nothing for {} minutes", IDLE_MS / 60_000))
 }
 
-/// Runs `work` unless the job is stopped first: then the agent is stopped too.
+/// Runs `work` unless the job is stopped first: then the agent is stopped too. The session closes
+/// when it is dropped.
 async fn unless_aborted<T>(abort: &Abort, session: &Session, work: impl Future<Output = T>) -> Result<T, RunError> {
 	tokio::select! {
 		biased;
 		() = abort.aborted() => {
-			interrupt(session).await;
+			interrupt("job", session).await;
 			Err(RunError::Aborted)
 		}
 		out = work => Ok(out),
@@ -176,14 +155,45 @@ async fn unless_aborted<T>(abort: &Abort, session: &Session, work: impl Future<O
 }
 
 impl Run {
+	/// The job's turns, to the end of the last.
+	async fn converse(&mut self, session: &Session) -> Result<(), RunError> {
+		let mut input = std::mem::take(&mut self.job.input);
+		let mut follow_up = self.job.follow_up.take();
+		loop {
+			clock::within(IDLE_MS, session.send(&input)).await.ok_or_else(silent)?.map_err(RunError::Failed)?;
+			self.turn(session).await?;
+			let mut notes = std::mem::take(&mut self.notes);
+			if !notes.is_empty() {
+				if !self.capped {
+					// The last text is what the job made, so the agent writes it again, with room for that call.
+					notes.push(Part::Text("Go on with the task, then write your whole final answer again.".to_owned()));
+					self.job.max_calls = self.job.max_calls.max(self.calls + 1);
+					input = notes;
+					continue;
+				}
+				eprintln!("[job] the job reached its last model call, so the agent was not sent the learner's words on what they refused");
+			}
+			let was_capped = self.capped;
+			match follow_up.take().and_then(|follow_up| follow_up(&self.text, was_capped)) {
+				Some(more) => {
+					// Give the follow-up turn room for its final model call.
+					self.capped = false;
+					self.job.max_calls = self.job.max_calls.max(self.calls + 1);
+					input = more;
+				}
+				None => return Ok(()),
+			}
+		}
+	}
+
 	/// One turn, to its end.
 	async fn turn(&mut self, session: &Session) -> Result<(), RunError> {
 		let abort = self.job.abort.clone();
 		loop {
 			let event = unless_aborted(&abort, session, clock::within(IDLE_MS, session.next())).await?;
 			let Some(event) = event else {
-				interrupt(session).await;
-				return Err(RunError::Failed(format!("the agent said nothing for {} minutes", IDLE_MS / 60_000)));
+				interrupt("job", session).await;
+				return Err(silent());
 			};
 			let Some(event) = event else { return Err(RunError::Failed("the agent stopped".to_owned())) };
 			match event {
@@ -223,7 +233,7 @@ impl Run {
 		}
 		if self.calls > self.job.max_calls && !self.capped {
 			self.capped = true;
-			interrupt(session).await;
+			interrupt("job", session).await;
 		}
 	}
 
@@ -232,7 +242,7 @@ impl Run {
 		if let Some(on_tool_start) = &self.job.on_tool_start
 			&& let Err(why) = on_tool_start(&call.name, &call.args)
 		{
-			interrupt(session).await;
+			interrupt("job", session).await;
 			return Err(RunError::Failed(why));
 		}
 		let block = json!({ "type": "toolCall", "id": call.id, "name": call.name, "arguments": call.args });

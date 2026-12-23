@@ -10,7 +10,7 @@ use crate::raised::Level;
 
 static TOKEN: LazyLock<Re> = LazyLock::new(|| {
 	Re::new(
-		r"<[wam]:t(?:\s[^>]*)?>([^<]*)<\/[wam]:t>|<(\/?)m:(num|den|sup|sub|f|rad|deg|nary|d|e|func|fName|limUpp|lim|m|mr|eqArr|acc|bar)(?:\s[^>]*?)?(\/?)>|<m:(begChr|endChr|sepChr|chr|pos|type)\b([^>]*)>|<[wa]:br\b[^>]*>",
+		r"<[wam]:t(?:\s[^>]*)?>([^<]*)<\/[wam]:t>|<(\/?)m:(num|den|sup|sub|f|rad|deg|nary|d|e|func|fName|limUpp|lim|m|mr|eqArr|groupChr|acc|bar)(?:\s[^>]*?)?(\/?)>|<m:(begChr|endChr|sepChr|chr|pos|type)\b([^>]*)>|<[wa]:br\b[^>]*>",
 		"g",
 	)
 });
@@ -49,6 +49,7 @@ impl Part {
 			(_, "d") => format!("{}{text}{}", inner.value("begChr", "("), inner.value("endChr", ")")),
 			(_, "acc") => marked(text, inner.value("chr", "\u{302}")),
 			(_, "bar") => marked(text, if inner.value("pos", "bot") == "top" { "\u{305}" } else { "\u{332}" }),
+			(_, "groupChr") => inner.with_group_sign(),
 			("nary" | "func", "e") => format!(" {text}"),
 			("d", "e") if self.started => format!("{}{text}", self.value("sepChr", "|")),
 			("mr", "e") if self.started => format!(", {text}"),
@@ -58,6 +59,20 @@ impl Part {
 		self.text.push_str(&written);
 		self.started = true;
 		self
+	}
+
+	/// The text of a group with the sign over or under it. The sign of an arrow says which side
+	/// becomes which, with the text above or below it: " →^(heat) ". A brace only holds its text
+	/// together, so it is not written.
+	fn with_group_sign(&self) -> String {
+		let sign = self.value("chr", "\u{23df}");
+		if matches!(sign, "" | "\u{23b4}" | "\u{23b5}" | "\u{23dc}" | "\u{23dd}" | "\u{23de}" | "\u{23df}" | "\u{23e0}" | "\u{23e1}") {
+			return self.text.clone();
+		}
+		// `pos` is where the sign stands, so the text is on its other side.
+		let level = if self.value("pos", "bot") == "top" { Level::Lowered } else { Level::Raised };
+		let words = if self.text.trim().is_empty() { String::new() } else { level.mark(&self.text) };
+		format!(" {sign}{words} ")
 	}
 }
 
@@ -152,6 +167,19 @@ mod tests {
 		assert_eq!(read(&format!("<m:func><m:fName><m:limLow><m:e>{}</m:e><m:lim>{n}</m:lim></m:limLow></m:fName><m:e>{x}</m:e></m:func>", run("lim"))), "lim_(n) x");
 		assert_eq!(read(&format!("<m:m><m:mPr/><m:mr><m:e>{x}</m:e><m:e/></m:mr><m:mr><m:e>{n}</m:e><m:e>{x}</m:e></m:mr></m:m>")), "x, ; n, x");
 		assert_eq!(read(&format!("<m:bar><m:barPr><m:pos m:val=\"top\"/></m:barPr><m:e>{x}</m:e></m:bar>")), "x\u{305}");
+	}
+
+	#[test]
+	fn an_arrow_with_words_stands_between_the_two_sides() {
+		let group = |set: &str, words: &str| format!("<m:box><m:e><m:groupChr><m:groupChrPr>{set}<m:ctrlPr/></m:groupChrPr><m:e>{words}</m:e></m:groupChr></m:e></m:box>");
+		let between = |set: &str, words: &str| read(&format!("{}{}{}", run("A"), group(set, words), run("B")));
+		let heat = run("heat");
+		assert_eq!(between("<m:chr m:val=\"→\"/>", &heat), "A →^(heat) B");
+		assert_eq!(between("<m:chr m:val=\"\u{21cc}\"/><m:pos m:val=\"top\"/>", &heat), "A \u{21cc}_(heat) B");
+		assert_eq!(between("<m:chr m:val=\"→\"/>", ""), "A → B");
+		// A brace, the sign when the file names none, only holds its text together.
+		assert_eq!(between("", &heat), "AheatB");
+		assert_eq!(between("<m:chr m:val=\"\u{23de}\"/><m:pos m:val=\"top\"/>", &heat), "AheatB");
 	}
 
 	#[test]

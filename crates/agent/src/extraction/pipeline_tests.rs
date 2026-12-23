@@ -182,6 +182,29 @@ async fn notes_import_in_chunks_reports_partial_failures() {
 }
 
 #[tokio::test]
+async fn a_reason_shared_by_several_failed_parts_is_named_once() {
+	let host = host();
+	let extraction = Extraction::new(host.clone());
+	// Long enough for three parts.
+	let input = || NotesImportInput { file_path: "notes/long.md".into(), text: vec!["alpha beta ".repeat(1200); 3].join("\n"), scope: None, source_id: None, may_be_space_info: false };
+	let fail_with = |whys: [&str; 3]| {
+		let agent = host.new_agent();
+		for why in whys {
+			agent.push(vec![FakeStep::Fail(why.to_owned())]);
+		}
+	};
+
+	fail_with(["Claude Code isn't signed in."; 3]);
+	let err = extraction.import_notes(input()).await.unwrap_err();
+	assert_eq!((err.outcome, err.message.as_str()), (ImportOutcome::Failed, "Claude Code isn't signed in."));
+	assert_eq!(host.agent().sent().iter().filter(|m| m["type"].as_str() == Some("open")).count(), 3, "every part ran");
+
+	fail_with(["overloaded", "the connection dropped", "overloaded"]);
+	let err = extraction.import_notes(input()).await.unwrap_err();
+	assert_eq!((err.outcome, err.message.as_str()), (ImportOutcome::Failed, "overloaded; the connection dropped"));
+}
+
+#[tokio::test]
 async fn logistics_are_not_extracted_and_a_busy_source_is_refused() {
 	let host = host();
 	let extraction = Extraction::new(host.clone());

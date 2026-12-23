@@ -13,6 +13,7 @@ use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_core::spaces::space_record::{fits_into, is_bare, is_unnamed, is_untouched};
 use gs_json::{Json, json};
 
+use super::deadline_requests::cancel_space_requests;
 use super::space_card::messages_with_space_card;
 use super::files::{source_id_for};
 use super::pipeline::resume_space;
@@ -120,6 +121,8 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 			app.spaces.cancelled.lock().remove(id);
 			return Err(SpaceFailure::thrown(err));
 		}
+		// Only once the space is gone, so a delete that failed leaves its running work alone.
+		cancel_space_requests(app, id);
 		finish_space_delete(app, id)
 	};
 	forget_space(app, id);

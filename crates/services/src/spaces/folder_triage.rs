@@ -343,7 +343,7 @@ mod tests {
 	use crate::app::test_support::{Scratch, scratch_dir, test_app};
 	use crate::graph::extraction_runs::runs;
 	use crate::spaces::files::{patch_file, write_agent_file};
-	use crate::spaces::folder::{ScanFor, link_folder, scan_linked_folder, unlink_folder};
+	use crate::spaces::folder::{ScanFor, folder_status_of, link_folder, scan_linked_folder, unlink_folder};
 	use crate::spaces::state::SeenFile;
 
 	/// A space with week1.md copied in, whose linked folder holds the same file, just found.
@@ -647,6 +647,22 @@ mod tests {
 		let gone = GoneFiles { files: vec![space.record()["files"][0].clone()], stay: false, replaced: false };
 		triage_files(space.app.clone(), space.id.clone(), Vec::new(), Vec::new(), gone, false).await;
 		assert_eq!((space.paths().len(), space.facts()), (2, 1));
+	}
+
+	#[tokio::test]
+	async fn a_folder_that_looks_empty_keeps_its_files_when_it_is_linked_again() {
+		let space = Moved::new("relinked-empty").await;
+		std::fs::remove_file(space.root.join("notes/new/week1.md")).unwrap();
+		let before = space.record()["files"].clone();
+		link_folder(&space.app, &space.id, &space.root.join("notes").to_string_lossy()).unwrap();
+		assert_eq!((&space.record()["files"], space.facts()), (&before, 1));
+		assert_eq!(folder_status_of(&space.app, &space.id)["problem"], json!("empty"));
+
+		// Another folder takes this one's place, so the files leave though it is empty too.
+		let other = space.root.join("other-notes");
+		std::fs::create_dir_all(&other).unwrap();
+		link_folder(&space.app, &space.id, &other.to_string_lossy()).unwrap();
+		assert_eq!((space.paths(), space.facts()), (Vec::new(), 0));
 	}
 
 	#[tokio::test]

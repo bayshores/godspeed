@@ -84,6 +84,26 @@ async fn nothing_written_and_crashes_fail() {
 }
 
 #[tokio::test]
+async fn a_tested_demo_outlives_a_failure_while_the_notes_are_written() {
+	let limit = || FakeStep::Fail("You've hit your limit".to_owned());
+	let write = |html: &str| tool("write_demo", json!({ "html": html }));
+	let run = || tool("run_demo", json!({}));
+
+	let fake = FakeHeadless::new(clean());
+	let (opts, _, _) = job_agent_options(vec![vec![write("<p>hi</p>"), run(), limit()]], fake.clone());
+	assert_eq!(run_demo_builder("T", "b", &opts).await, json!({ "title": "T", "html": "<p>hi</p>", "tested": true }));
+	assert_eq!(fake.demo_runs.lock().len(), 1, "the clean run is not repeated");
+
+	// Written again after the clean run, so what stands now was never tested.
+	let fake = FakeHeadless::new(clean());
+	let (opts, _, _) = job_agent_options(vec![vec![write("<p>hi</p>"), run(), write("<p>half a fix"), limit()]], fake.clone());
+	let result = run_demo_builder("T", "b", &opts).await;
+	assert_eq!(result["html"], Json::from(""));
+	assert!(result["notes"].str_or_empty().starts_with("FAILED: the builder crashed: "), "{}", gs_json::stringify(&result));
+	assert_eq!(fake.demo_runs.lock().len(), 1, "a demo left mid-fix is not tested for delivery");
+}
+
+#[tokio::test]
 async fn the_tools_are_declared_like_typebox() {
 	let state = Arc::new(Mutex::new(BuilderState::default()));
 	let headless: Arc<dyn HeadlessApi> = FakeHeadless::new(clean());

@@ -319,14 +319,14 @@ fn space_chat_plan_file_and_checks() {
 	seed_slide_doc_and_preview(&mut cx, &frame, 12);
 	settle(&mut cx, window);
 	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
-	cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(Some(&file_mark(SLIDE_FILE, "p. 12", SLIDE_NAME)), cx)));
+	cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(cx.entity_id(), Some(&file_mark(SLIDE_FILE, "p. 12", SLIDE_NAME)), cx)));
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, reg("ow-file:view")), "right File view missing");
 	assert!(shows(&mut cx, window, ctl("ow-right", "file-close")), "right File close key missing");
 	assert!(shows(&mut cx, window, reg("ow-file:page-head-12")), "tethered page 12 header missing");
 	assert_clean(&mut cx, window, 1440., "02-space-chat-file-dark");
 	export_shot(&mut cx, window, "02-space-chat-file-1440-dark");
-	cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(None, cx)));
+	cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(cx.entity_id(), None, cx)));
 	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
 
 	// 03: Active choice check in chat (choice picked + How sure? 1..5 + bright Answer).

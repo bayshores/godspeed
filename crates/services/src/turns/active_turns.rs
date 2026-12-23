@@ -55,7 +55,8 @@ impl ActiveTurns {
 	}
 }
 
-/// The longest an input waits for a stopped turn to end before it is refused as a busy chat's.
+/// The longest an input waits for a stopped turn to end before it is refused as a busy chat's. It
+/// stays well above the time the engine gives an agent to end that turn (`STOP_GRACE_MS`).
 const STOPPED_END_MS: i64 = 10_000;
 
 /// The longest quitting waits for the locks of the chats whose lines it saves, all of them

@@ -55,6 +55,8 @@ pub(super) struct PageRequest {
 	pub space_id: String,
 	/// The file it writes: until it is there, no other request takes its name.
 	pub file_name: Option<String>,
+	/// Stops it.
+	pub abort: Abort,
 }
 
 /// What runs now.
@@ -62,8 +64,8 @@ pub(super) struct PageRequest {
 pub(super) struct Running {
 	/// Page requests by deadline id.
 	pub deadlines: HashMap<String, PageRequest>,
-	/// The space godspeed checks; one check at a time.
-	pub checking: Option<String>,
+	/// The space godspeed checks, and what stops that check; one check at a time.
+	pub checking: Option<(String, Abort)>,
 }
 
 /// The live requests, kept in memory only: a request does not outlive the server.
@@ -87,11 +89,15 @@ pub fn request_deadline(app: &Arc<App>, space_id: &str, deadline_id: &str, kind:
 	Ok(())
 }
 
+/// The deadline as it is saved now; None once it or its space is gone.
+fn saved_deadline(app: &App, space_id: &str, deadline_id: &str) -> Option<Json> {
+	let space = app.stores.spaces.get_space(space_id)?;
+	space["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadline_id)).cloned()
+}
+
 /// The deadline's files and what it covers, to tell when the learner changed them.
 fn links(app: &App, space_id: &str, deadline_id: &str) -> String {
-	let space = app.stores.spaces.get_space(space_id);
-	let deadline = space.as_ref().and_then(|s| s["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadline_id)).cloned());
-	let deadline = deadline.unwrap_or(Json::Null);
+	let deadline = saved_deadline(app, space_id, deadline_id).unwrap_or(Json::Null);
 	stringify(&json!({ "fileIds": deadline["fileIds"], "leftOutIds": deadline["leftOutIds"], "source": deadline["source"], "aboutFileId": deadline["aboutFileId"] }))
 }
 
@@ -179,11 +185,39 @@ fn free_file_name<'a>(usual: &str, space: &'a Json, deadline: &RequestedDeadline
 	unique_name(&format!("{} {}", name_part(&name), usual.to_lowercase()), &mut taken)
 }
 
-/// Starts the run unless one already runs on the deadline or godspeed checks its space.
+/// Stops the request on a deadline that was removed. Its entry and row go when its task ends.
+pub(super) fn cancel_deadline_request(app: &App, deadline_id: &str) {
+	let abort = app.spaces.requests.running.lock().deadlines.get(deadline_id).map(|request| request.abort.clone());
+	if let Some(abort) = abort {
+		abort.abort();
+	}
+}
+
+/// Stops the requests and the check of a space that was deleted. Their entries and rows go when
+/// their tasks end.
+pub(super) fn cancel_space_requests(app: &App, space_id: &str) {
+	let aborts: Vec<Abort> = {
+		let running = app.spaces.requests.running.lock();
+		let requests = running.deadlines.values().filter(|request| request.space_id == space_id).map(|request| &request.abort);
+		let check = running.checking.iter().filter(|(id, _)| id == space_id).map(|(_, abort)| abort);
+		requests.chain(check).cloned().collect()
+	};
+	for abort in aborts {
+		abort.abort();
+	}
+}
+
+/// Starts the run unless one already runs on the deadline, godspeed checks its space, or the
+/// deadline is gone.
 fn start(app: &Arc<App>, kind: RequestKind, deadline: RequestedDeadline) -> bool {
+	let abort = Abort::new();
 	let file_name = {
 		let mut running = app.spaces.requests.running.lock();
-		if running.deadlines.contains_key(&deadline.id) || running.checking.as_deref() == Some(deadline.space_id.as_str()) {
+		if running.deadlines.contains_key(&deadline.id) || running.checking.as_ref().is_some_and(|(id, _)| *id == deadline.space_id) {
+			return false;
+		}
+		// Read under the lock: a removal before it found no request to stop, and a later one finds this.
+		if saved_deadline(app, &deadline.space_id, &deadline.id).is_none() {
 			return false;
 		}
 		let file_name = kind.file_name().map(|usual| {
@@ -192,7 +226,7 @@ fn start(app: &Arc<App>, kind: RequestKind, deadline: RequestedDeadline) -> bool
 			let others = running.deadlines.values().filter(|other| other.space_id == deadline.space_id);
 			free_file_name(usual, &space, &deadline, others.filter_map(|other| other.file_name.as_deref()))
 		});
-		running.deadlines.insert(deadline.id.clone(), PageRequest { kind, space_id: deadline.space_id.clone(), file_name: file_name.clone() });
+		running.deadlines.insert(deadline.id.clone(), PageRequest { kind, space_id: deadline.space_id.clone(), file_name: file_name.clone(), abort: abort.clone() });
 		file_name
 	};
 	app.spaces.requests.failed.lock().remove(&deadline.id);
@@ -202,7 +236,7 @@ fn start(app: &Arc<App>, kind: RequestKind, deadline: RequestedDeadline) -> bool
 
 	let writes = Arc::new(RunWrites::default());
 	let tools = deadline_request_tools(&writing_actions(app, writes.clone(), Mark::Asked), kind != RequestKind::Coverage);
-	let request = DeadlineRequest { label, prompt: request_text(kind, std::slice::from_ref(&deadline), file_name.as_deref()), tools: tools.into_iter().map(FnTool::into_arc).collect(), abort: Abort::new() };
+	let request = DeadlineRequest { label, prompt: request_text(kind, std::slice::from_ref(&deadline), file_name.as_deref()), tools: tools.into_iter().map(FnTool::into_arc).collect(), abort };
 	let end = RequestEnd { app: app.clone(), deadline };
 	detach("deadline-request", async move {
 		let outcome = run_deadline_request(job_agent(&end.app).as_ref(), request).await;
@@ -212,11 +246,15 @@ fn start(app: &Arc<App>, kind: RequestKind, deadline: RequestedDeadline) -> bool
 }
 
 /// A coverage run that ended counts its deadline as asked. One that changed nothing says why on
-/// the page.
+/// the page. A deadline removed while the run worked on it has no page to say it on.
 fn ended(end: &RequestEnd, kind: RequestKind, outcome: Result<String, RunError>, wrote: bool) {
+	let d = &end.deadline;
+	if saved_deadline(&end.app, &d.space_id, &d.id).is_none() {
+		return;
+	}
 	if outcome.is_ok() && kind == RequestKind::Coverage {
 		change_record(&end.app, |r| {
-			r.asked.insert(end.deadline.id.clone());
+			r.asked.insert(d.id.clone());
 		});
 	}
 	let why = match outcome {
@@ -224,7 +262,6 @@ fn ended(end: &RequestEnd, kind: RequestKind, outcome: Result<String, RunError>,
 		Ok(text) => last_line(&text).map_or_else(|| Why::Stopped("it changed nothing".to_owned()), |line| Why::Said(line.to_owned())),
 		Err(err) => Why::Stopped(err.to_string()),
 	};
-	let d = &end.deadline;
 	end.app.spaces.requests.failed.lock().insert(d.id.clone(), Failed { kind, why, links: links(&end.app, &d.space_id, &d.id) });
 }
 
@@ -315,8 +352,18 @@ mod tests {
 	fn a_page_request_waits_while_godspeed_checks_its_space() {
 		let (app, exam) = one_exam("deadline-requests-checking");
 		let space_id = app.stores.spaces.list_space_records()[0]["id"].str_or_empty().to_owned();
-		app.spaces.requests.running.lock().checking = Some(space_id.clone());
+		app.spaces.requests.running.lock().checking = Some((space_id.clone(), Abort::new()));
 		assert_eq!(request_deadline(&app, &space_id, &exam, RequestKind::Coverage), Err(crate::outcome::Stop::Refuse(BUSY.to_owned())));
+	}
+
+	#[tokio::test]
+	async fn a_request_does_not_start_on_a_deadline_that_was_just_removed() {
+		let (app, exam) = one_exam("deadline-requests-removed");
+		let space = app.stores.spaces.list_space_records().remove(0);
+		let asked = requested_deadline(&space, &space["deadlines"][0]);
+		app.stores.spaces.remove_deadline(space["id"].str_or_empty(), &exam).unwrap();
+		assert!(!start(&app, RequestKind::Coverage, asked));
+		assert!(app.spaces.requests.running.lock().deadlines.is_empty());
 	}
 
 	#[test]

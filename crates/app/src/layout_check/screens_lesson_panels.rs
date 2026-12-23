@@ -25,7 +25,8 @@ use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::pages::lesson::{Block, LessonPage, Waits};
-use crate::reading::SourceOpened;
+use crate::reading::cite::Source;
+use crate::reading::{SourceHovered, SourceOpened, TeacherText};
 use crate::records::lesson::LessonLoad;
 use crate::records::lesson_panels::{LessonDocumentsSnapshot, LessonStatsData};
 use crate::records::lesson_sheets::{LessonExtras, OpenProblem, ProblemPiece};
@@ -524,6 +525,28 @@ fn a_document_panel_kept_open_opens_on_the_open_problem() {
 	settle(&mut cx, window);
 	cx.update(|cx| page.update(cx, |page, cx| page.show_documents(LessonDocumentsSnapshot { documents: slides, list_file_id: None }, cx)));
 	check_panel_is_on(&mut cx, window, &page, 6, "as the lesson opens");
+}
+
+/// The pointer may enter a mark in one passage before the passage it came from says that it left. The
+/// page of the mark under the pointer stays lit, also when both marks cite the same page.
+#[test]
+fn a_late_leave_from_another_passage_does_not_darken_the_page_pointed_at() {
+	let (mut cx, _, page) = open_beside_long_slides();
+	let mut passage = || cx.update(|cx| page.update(cx, |page, cx| page.new_passage("It holds.", cx)));
+	let (first, second) = (passage(), passage());
+	let mark = |place: &str| Some(file_mark("f_slides", place, "Week 6 slides.pdf"));
+	let mut point_at = |passage: &Entity<TeacherText>, source: Option<Source>| {
+		cx.update(|cx| passage.update(cx, |_, cx| cx.emit(SourceHovered(source))));
+		cx.update(|cx| page.read(cx).hovered_citation.as_ref().map(|lit| lit.page))
+	};
+	for cited in [7, 2] {
+		assert_eq!(point_at(&first, mark("p. 2")), Some(2));
+		assert_eq!(point_at(&second, mark(&format!("p. {cited}"))), Some(cited));
+		assert_eq!(point_at(&first, None), Some(cited), "the first passage's leave cleared the second one's page");
+		assert_eq!(point_at(&second, None), None);
+	}
+	assert_eq!(point_at(&first, mark("p. 2")), Some(2));
+	assert_eq!(point_at(&second, mark("lines 1-4")), None, "a mark that names no page leaves the last page lit");
 }
 
 /// The Document panel counts the page the view was scrolled to: the reading line, two fifths down

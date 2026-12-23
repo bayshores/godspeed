@@ -16,7 +16,7 @@
 //! keyUpdates: { <space id>: "2026-11-20" }               the last key-only update of a space
 //! asks:       { <lesson id>: [topic id] }                "My words" asks of a lesson end
 //! passes:     { <lesson id>: "2026-11-20T10:00:00Z" }    when a lesson's answers were last sent to the teacher
-//! noTopic:    { <lesson id>: [answer key] }              the answers up to then that had no topic yet
+//! noTopic:    { <lesson id>: [answer key] }              the answers up to then that had no topic or no grade yet
 //! ```
 //!
 //! Lock order: settings.json first, then this file; code holding this file never reads settings.

@@ -24,7 +24,7 @@ pub(super) fn reading_of(name: &str) -> Option<&'static str> {
 	if is_recording_file(name) {
 		return None;
 	}
-	Some(if extension_of(name) == ".pdf" { "v3" } else { "v7" })
+	Some(if extension_of(name) == ".pdf" { "v4" } else { "v8" })
 }
 
 /// A recording's text keeps the name ".v2", so the ones already saved are found.
@@ -149,10 +149,12 @@ mod tests {
 		fsx::write_text_atomic(&saved.with_file_name(format!("{file}.fp1.v4.txt")), "Problems without their numbers").unwrap();
 		fsx::write_text_atomic(&saved.with_file_name(format!("{file}.fp1.v5.txt")), "Words without their tabs").unwrap();
 		fsx::write_text_atomic(&saved.with_file_name(format!("{file}.fp1.v6.txt")), "Q&amp;A if x  2").unwrap();
+		fsx::write_text_atomic(&saved.with_file_name(format!("{file}.fp1.v7.txt")), "CaCO_(3)heatCaO+CO_(2)").unwrap();
 		assert_eq!(read_cached_text(&app, &space, file, "Lecture.mp4", "fp1").as_deref(), Some("210"));
 		let pdf = "f_bbbbbbbbbbbb";
 		fsx::write_text_atomic(&saved.with_file_name(format!("{pdf}.fp1.v2.txt")), "Capital of France?").unwrap();
-		assert_eq!(read_cached_text(&app, &space, pdf, "Lecture.pdf", "fp1"), None, "a PDF's text without the answers written on it");
+		fsx::write_text_atomic(&saved.with_file_name(format!("{pdf}.fp1.v3.txt")), "\u{2f47}本").unwrap();
+		assert_eq!(read_cached_text(&app, &space, pdf, "Lecture.pdf", "fp1"), None, "a PDF's text without its written answers, or with look-alike characters");
 		for name in ["Handout.docx", "Slides.PPTX", "Book.epub", "Notes.txt", "Lecture.srt"] {
 			assert_eq!(read_cached_text(&app, &space, file, name, "fp1"), None, "{name}");
 		}

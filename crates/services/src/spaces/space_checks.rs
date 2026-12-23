@@ -27,7 +27,7 @@ use gs_engine::turn::job_session::RunError;
 use gs_json::{Json, Obj, json};
 use parking_lot::Mutex;
 
-use super::deadline_requests::{RunWrites, asked, change_record, last_line, read_record, writing_actions};
+use super::deadline_requests::{RunWrites, asked, cancel_deadline_request, change_record, last_line, read_record, writing_actions};
 use super::lifecycle::update_space;
 use super::space_actions::Mark;
 use crate::App;
@@ -209,18 +209,18 @@ pub(crate) fn detect_pending_in(app: &Arc<App>, spaces: &[Json], now: i64) -> Ha
 		record = read_record(app);
 	}
 	let mut skip = asked(app, &record);
-	let (busy, checking) = {
+	let busy: HashSet<String> = {
 		let running = app.spaces.requests.running.lock();
 		skip.extend(running.deadlines.keys().cloned());
-		let busy: HashSet<String> = running.deadlines.values().map(|request| request.space_id.clone()).collect();
-		(busy, running.checking.clone())
+		let checking = running.checking.iter().map(|(id, _)| id);
+		running.deadlines.values().map(|request| &request.space_id).chain(checking).cloned().collect()
 	};
 	let cooling = app.spaces.checks.cooling.lock().clone();
 	let today = local_day(now);
 	let mut found = HashMap::new();
 	for space in spaces {
 		let id = space["id"].str_or_empty();
-		if busy.contains(id) || checking.as_deref() == Some(id) || cooling.get(id).is_some_and(|until| now < *until) {
+		if busy.contains(id) || cooling.get(id).is_some_and(|until| now < *until) {
 			continue;
 		}
 		let path = match path_for(app, id) {
@@ -290,13 +290,18 @@ pub fn skip_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
 
 fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) -> bool {
 	let space_id = space["id"].str_or_empty().to_owned();
+	let abort = Abort::new();
 	{
 		let mut running = app.spaces.requests.running.lock();
 		// Two approvals that arrive together both get here.
 		if running.checking.is_some() || running.deadlines.values().any(|request| request.space_id == space_id) {
 			return false;
 		}
-		running.checking = Some(space_id.clone());
+		// Read under the lock: a delete before it found no check to stop, and a later one finds this.
+		if app.stores.spaces.get_space(&space_id).is_none() {
+			return false;
+		}
+		running.checking = Some((space_id.clone(), abort.clone()));
 	}
 	let label = format!("Check: {}", space["name"].str_or_empty());
 	app.spaces.requests.rows.lock().push(json!({ "id": space_id, "title": label, "startedAt": clock::now_ms() }));
@@ -311,7 +316,7 @@ fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) -> bool {
 		label,
 		prompt: check_text(space, &reasons),
 		tools: tools.into_iter().map(FnTool::into_arc).collect(),
-		abort: Abort::new(),
+		abort,
 	};
 	let end = CheckEnd { app: app.clone(), space_id };
 	detach("space-check", async move {
@@ -322,6 +327,10 @@ fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) -> bool {
 }
 
 fn check_ended(end: &CheckEnd, reasons: &[Reason], outcome: Result<String, RunError>, writes: &RunWrites, agent: &str) {
+	// The space was deleted while the check ran: nothing is left to undo, tell or check again.
+	if end.app.stores.spaces.get_space(&end.space_id).is_none() {
+		return;
+	}
 	let said = match outcome {
 		Ok(text) => {
 			change_record(&end.app, |r| r.mark(reasons));
@@ -424,6 +433,9 @@ fn undo_run(app: &Arc<App>, run: &mut CheckRun) -> Outcome<Json> {
 		}
 		if app.stores.spaces.restore_deadline(space_id, id, &change.after, change.before.as_ref(), change.list_on.as_deref(), change.waiting.as_ref())? {
 			run.put_back.push(id.clone());
+			if change.before.is_none() {
+				cancel_deadline_request(app, id);
+			}
 		} else {
 			changed_since.push(name);
 		}
@@ -479,11 +491,12 @@ mod tests {
 	use gs_runtime::fake::{FakeAgent, FakeStep};
 	use tokio::sync::mpsc::UnboundedReceiver;
 
-	use super::super::deadline_requests::PageRequest;
+	use super::super::deadline_requests::{PageRequest, deadline_request_rows, deadline_request_view, request_deadline};
 	use super::*;
 	use crate::app::agent_actions::recent_agent_actions;
 	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::spaces::{delete_space, remove_space_deadline};
 	use crate::turns::homework::create_homework;
 	use crate::turns::lesson_problems::problems_view;
 
@@ -507,14 +520,14 @@ mod tests {
 		assert!(app.spaces.requests.running.lock().checking.is_none(), "scan does not auto-run AI");
 		assert!(app.spaces.checks.pending.lock().contains_key(&space_id), "proposed locally for approval");
 		run_approved_check(&app, &space_id).unwrap();
-		assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(space_id.as_str()));
-		let rows = crate::spaces::deadline_requests::deadline_request_rows(&app);
+		assert_eq!(app.spaces.requests.running.lock().checking.as_ref().map(|(id, _)| id.as_str()), Some(space_id.as_str()));
+		let rows = deadline_request_rows(&app);
 		assert_eq!((rows.len(), rows[0]["id"].as_str(), rows[0]["title"].as_str()), (1, Some(space_id.as_str()), Some("Check: Wave Optics")));
 		app.stores.spaces.save_files(&other, vec![json!({ "id": "f2", "origin": "copied", "name": "Algebra.md", "path": "f2/Algebra.md", "kind": "study", "contentFp": "y", "status": "ready", "addedAt": "2026-11-01T10:00:00.000Z" })], &[]).unwrap();
 		app.stores.spaces.add_deadline(&other, &json!({ "kind": "exam", "name": "Quiz", "date": "2099-03-02" })).unwrap();
 		check_spaces_now(&app, clock::now_ms());
 		assert!(run_approved_check(&app, &other).is_err(), "one check at a time");
-		assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(space_id.as_str()));
+		assert_eq!(app.spaces.requests.running.lock().checking.as_ref().map(|(id, _)| id.as_str()), Some(space_id.as_str()));
 	}
 
 	#[tokio::test]
@@ -544,7 +557,7 @@ mod tests {
 		let (space_id, exam) = space_with_exam(&app);
 		let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 		runtime.block_on(async {
-			let request = PageRequest { kind: RequestKind::Coverage, space_id: space_id.clone(), file_name: None };
+			let request = PageRequest { kind: RequestKind::Coverage, space_id: space_id.clone(), file_name: None, abort: Abort::new() };
 			app.spaces.requests.running.lock().deadlines.insert("ddl_other".to_owned(), request);
 			check_spaces(&app, clock::now_ms());
 			assert!(app.spaces.checks.pending.lock().is_empty(), "a page request runs on the space");
@@ -960,6 +973,67 @@ mod tests {
 		let results: Vec<Json> = agent.sent().into_iter().filter(|m| m["type"].as_str() == Some("tool_result")).collect();
 		assert_eq!((results[0]["isError"].clone(), results[0]["content"][0]["text"].clone()), (json!(true), json!("done is not for this check.")));
 		assert_eq!(recent_agent_actions(&app)[0]["background"], json!(true));
+	}
+
+	/// An agent that says nothing to its next two jobs until they are stopped.
+	fn silent_agent(app: &Arc<App>) -> FakeAgent {
+		let agent = FakeAgent::new(vec![vec![FakeStep::Silence], vec![FakeStep::Silence]]);
+		use_runtime(app, agent.runtime());
+		agent
+	}
+
+	async fn until(what: &str, done: impl Fn() -> bool) {
+		for _ in 0..2000 {
+			if done() {
+				return;
+			}
+			clock::sleep(5).await;
+		}
+		panic!("{what}");
+	}
+
+	async fn agent_is_asked(agent: &FakeAgent) {
+		until("the agent was never asked", || agent.sent().iter().any(|m| m["type"].as_str() == Some("send"))).await;
+	}
+
+	#[tokio::test]
+	async fn deleting_a_space_stops_its_check_and_another_space_can_be_checked() {
+		let root = scratch_dir("space-checks-deleted");
+		let app = test_app(&root);
+		let (space_id, _) = space_with_exam(&app);
+		let (other, _) = space_with_exam(&app);
+		let agent = silent_agent(&app);
+		let mut events = app.events.subscribe();
+		let space = app.stores.spaces.get_space(&space_id).unwrap();
+		run_approved_check(&app, &space_id).unwrap();
+		agent_is_asked(&agent).await;
+		assert!(run_approved_check(&app, &other).is_err(), "one check at a time");
+
+		delete_space(&app, &space_id).await.unwrap();
+		until("the check goes on for a deleted space", || deadline_request_rows(&app).is_empty()).await;
+		assert!(std::iter::from_fn(|| events.try_recv().ok()).all(|e| e.kind != EventKind::SpaceChecked), "nothing to tell about a deleted space");
+		assert!(app.spaces.checks.cooling.lock().is_empty());
+		assert!(!start_check(&app, &space, Vec::new()), "a check asked for just before the delete does not start after it");
+		run_approved_check(&app, &other).unwrap();
+	}
+
+	#[tokio::test]
+	async fn a_request_stops_with_its_deadline_and_with_its_space() {
+		for whole_space in [false, true] {
+			let root = scratch_dir("deadline-request-removed");
+			let app = test_app(&root);
+			let (space_id, exam) = space_with_exam(&app);
+			let agent = silent_agent(&app);
+			request_deadline(&app, &space_id, &exam, RequestKind::Coverage).unwrap();
+			agent_is_asked(&agent).await;
+			if whole_space {
+				delete_space(&app, &space_id).await.unwrap();
+			} else {
+				remove_space_deadline(&app, &space_id, &exam).unwrap();
+			}
+			until("the request goes on for a removed deadline", || deadline_request_rows(&app).is_empty()).await;
+			assert_eq!(deadline_request_view(&app, &space_id, &exam), json!({ "running": null, "failed": null }), "the whole space: {whole_space}");
+		}
 	}
 
 	#[tokio::test]

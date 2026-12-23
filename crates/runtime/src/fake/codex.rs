@@ -150,6 +150,7 @@ impl Player {
 				entry.key = key;
 				self.respond(id, json!({ "thread": { "id": thread }, "model": params["model"] })).await
 			}
+			wire::TURN_START if self.agent.ignores_sends() => Ok(()),
 			wire::TURN_START => {
 				let key = self.threads.get(&thread).and_then(|thread| thread.key.clone());
 				let steps = self.agent.next_turn(key.as_deref());
@@ -170,6 +171,7 @@ impl Player {
 				}
 				self.respond(id, json!({ "turnId": params["expectedTurnId"] })).await
 			}
+			wire::TURN_INTERRUPT if self.agent.ignores_stop() => Ok(()),
 			wire::TURN_INTERRUPT => {
 				self.respond(id, json!({})).await?;
 				self.finish(&thread, "interrupted", None).await

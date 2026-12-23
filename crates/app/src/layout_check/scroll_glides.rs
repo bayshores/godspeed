@@ -214,7 +214,7 @@ fn a_page_pointed_at_does_not_push_away_the_page_being_read() {
 	let view_top = f32::from(scroll.bounds().top());
 	let read = head(&mut cx, 12);
 	for (page, words) in [(2, "p. 2"), (20, "p. 20")] {
-		cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(Some(&file_mark(SLIDE_FILE, words, SLIDE_NAME)), cx)));
+		cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(cx.entity_id(), Some(&file_mark(SLIDE_FILE, words, SLIDE_NAME)), cx)));
 		settle(&mut cx, window);
 		let moved = head(&mut cx, 12) - read;
 		assert!((0. ..=120.).contains(&moved), "pointing at page {page} moved the page being read by {moved}");
@@ -224,7 +224,7 @@ fn a_page_pointed_at_does_not_push_away_the_page_being_read() {
 		// The last page may be too short to reach the top.
 		let at_end = page == 20 && (down(&scroll) - f32::from(scroll.max_offset().y)).abs() < 0.5;
 		assert!((0. ..=17.).contains(&under) || at_end, "page {page} rests {under} under the view's top, short of the end");
-		cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(None, cx)));
+		cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(cx.entity_id(), None, cx)));
 		open(&mut cx, 12);
 		settle(&mut cx, window);
 	}

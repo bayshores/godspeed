@@ -487,7 +487,13 @@ impl Extraction {
 			} else {
 				ImportOutcome::Failed
 			};
-			let details: Vec<&str> = rejected.iter().map(|e| e.message()).collect();
+			// Parts often fail for the same reason, such as being signed out: each reason is named once.
+			let mut details: Vec<&str> = Vec::new();
+			for reason in rejected.iter().map(|e| e.message()) {
+				if !details.contains(&reason) {
+					details.push(reason);
+				}
+			}
 			let message = if details.is_empty() { "Notes import did not complete".to_owned() } else { details.join("; ") };
 			return Err(NotesImportError { outcome, partial_stats: merged.to_json(), message });
 		}

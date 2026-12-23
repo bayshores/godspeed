@@ -36,8 +36,9 @@ struct OpenAnswered<'a> {
 }
 
 /// Every graded quiz/probe/explain/code answer and question from earlier in one lesson (predictions
-/// aside), in transcript order, then its practice problems' outcomes.
-pub fn collect_answers(chat_id: &str, messages: &[Json]) -> Vec<Json> {
+/// aside), in transcript order, then its practice problems' outcomes. With them, each answer that
+/// still waits for its grade, as its call id and the time it was given, sorted.
+pub fn collect_answers(chat_id: &str, messages: &[Json]) -> (Vec<Json>, Vec<(String, String)>) {
 	let mut calls: HashMap<&str, Call> = HashMap::new();
 	let mut open_calls: HashMap<&str, Call> = HashMap::new();
 	let mut open_answered: HashMap<&str, OpenAnswered> = HashMap::new();
@@ -119,7 +120,9 @@ pub fn collect_answers(chat_id: &str, messages: &[Json]) -> Vec<Json> {
 		a.insert("answeredAt", p["at"].clone());
 		out.push(Json::Obj(a));
 	}
-	out
+	let mut waiting: Vec<(String, String)> = open_answered.into_iter().map(|(id, open)| (id.to_owned(), open.details["answeredAt"].str_or_empty().to_owned())).collect();
+	waiting.sort();
+	(out, waiting)
 }
 
 /// A question from earlier as an answer: it names the quiz it was copied from (`of`), so it counts
@@ -377,7 +380,7 @@ mod tests {
 		let reply = json!({ "role": "assistant", "id": "m_before", "content": [{ "type": "text", "text": "Bayes' rule says..." }] });
 		let pick = json!({ "role": "custom", "customType": "idea", "id": "m_pick", "content": "[IDEA] ...", "display": true });
 		let [asked, answered] = quiz_turn("q1", json!({ "question": "P(D|+)?", "options": [{ "label": "9%" }], "correctAnswer": "9%" }), json!({ "kind": "quiz", "correct": true, "answeredAt": "t" }));
-		let answers = collect_answers("c1", &[reply, pick, asked, answered]);
+		let (answers, _) = collect_answers("c1", &[reply, pick, asked, answered]);
 		assert_eq!(answers[0]["contextMessageIds"], json!([]), "the reply before the pick is not the quiz's context");
 	}
 
@@ -404,7 +407,7 @@ mod tests {
 			quiz_turn("q4", json!({ "type": "check", "nodeId": "n4" }), graded(json!({}))),
 		]
 		.concat();
-		let got = collect_answers("c", &messages);
+		let (got, _) = collect_answers("c", &messages);
 		let ids: Vec<&str> = got.iter().map(|a| a["toolCallId"].as_str().unwrap()).collect();
 		assert_eq!(ids, ["q3", "q4"]);
 		assert_eq!(stringify(&got[1]), r#"{"chatId":"c","messageId":"m_q4","contextMessageIds":[],"toolCallId":"q4","tool":"quiz","nodeId":"n4","question":"","outcome":"wrong","answeredAt":"t"}"#);
@@ -421,7 +424,7 @@ mod tests {
 			review(json!({ "kind": "quiz", "dontKnow": true, "confidence": 20, "answers": [], "answeredAt": "2026-11-11T21:02:00.000Z" })),
 			review(json!({ "kind": "quiz", "dismissed": true })),
 		];
-		let got = collect_answers("here", &messages);
+		let (got, _) = collect_answers("here", &messages);
 		assert_eq!(got.len(), 2, "a dismissal is no answer");
 		assert_eq!(stringify(&got[0]), r#"{"chatId":"src","messageId":"m_src","contextMessageIds":[],"toolCallId":"t1","tool":"review","nodeId":"bayes","question":"How likely?","outcome":"wrong","confidence":60,"level":3,"answeredAt":"2026-11-11T21:01:00.000Z"}"#);
 		assert_eq!((got[1]["outcome"].as_str(), got[1].get("level")), (Some("dontKnow"), None));
@@ -436,10 +439,10 @@ mod tests {
 			json!({ "role": "toolResult", "toolCallId": "p1", "timestamp": 0 }),
 			json!({ "role": "toolResult", "toolCallId": "c1", "timestamp": 0 }),
 		];
-		let got = collect_answers("c", &messages);
+		let (got, _) = collect_answers("c", &messages);
 		assert_eq!(stringify(&got[0]), r#"{"chatId":"c","messageId":"m1","contextMessageIds":[],"toolCallId":"p1","tool":"problem","factIds":["f1"],"nodeId":"tpc_1","question":"S","outcome":"right","answeredAt":"1970-01-01T00:00:00.000Z"}"#);
 		let hinted = [messages[0].clone(), messages[1].clone(), json!({ "role": "assistant", "id": "m2", "content": [{ "type": "toolCall", "id": "c2", "name": "conclude", "arguments": { "outcome": "solvedWithHints" } }] }), json!({ "role": "toolResult", "toolCallId": "c2", "timestamp": 0 })];
-		assert_eq!(collect_answers("c", &hinted)[0]["outcome"], json!("hinted"));
+		assert_eq!(collect_answers("c", &hinted).0[0]["outcome"], json!("hinted"));
 	}
 
 	#[test]
@@ -467,7 +470,10 @@ mod tests {
 			json!({ "role": "assistant", "id": "m5", "content": [{ "type": "toolCall", "id": "e2", "name": "explain", "arguments": { "question": "Define amortized cost", "nodeId": "tpc_hash" } }] }),
 			json!({ "role": "toolResult", "toolCallId": "e2", "toolName": "explain", "details": { "kind": "explain", "dontKnow": true, "confidence": 20, "answeredAt": "2026-11-10T10:10:00.000Z" } }),
 		];
-		let got = collect_answers("c1", &messages);
+		let (_, waiting) = collect_answers("c1", &messages[..6]);
+		assert_eq!(waiting, [("w1".to_owned(), "2026-11-10T10:05:00.000Z".to_owned())], "the code was answered and has no grade yet");
+		let (got, waiting) = collect_answers("c1", &messages);
+		assert!(waiting.is_empty(), "every answer is graded, and one not known needs no grade");
 		assert_eq!(got.len(), 3);
 		assert_eq!((got[0]["toolCallId"].as_str(), got[0]["outcome"].as_str(), got[0]["level"].as_i64()), (Some("e1"), Some("hinted"), Some(4)));
 		assert_eq!((got[1]["toolCallId"].as_str(), got[1]["outcome"].as_str(), got[1]["level"].as_i64()), (Some("w1"), Some("wrong"), Some(5)));

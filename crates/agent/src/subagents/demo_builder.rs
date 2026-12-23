@@ -17,7 +17,7 @@ use gs_engine::turn::tool_execute::server_execute;
 use gs_json::{Json, json, stringify};
 use parking_lot::Mutex;
 
-use gs_engine::turn::job_session::OnToolStart;
+use gs_engine::turn::job_session::{OnToolStart, RunError};
 use gs_shell_rpc::DemoResult;
 
 use super::headless::HeadlessApi;
@@ -62,6 +62,13 @@ struct BuilderState {
 	/// The HTML the last run_demo tested.
 	tested_html: Option<String>,
 	last_result: Option<DemoResult>,
+}
+
+impl BuilderState {
+	/// The document as it stands had a clean run.
+	fn passed(&self) -> bool {
+		self.html.is_some() && self.tested_html == self.html && self.last_result.as_ref().is_some_and(|r| r.ok)
+	}
 }
 
 #[derive(Clone, Copy)]
@@ -214,12 +221,14 @@ pub async fn run_demo_builder(title: &str, brief: &str, opts: &JobAgentOptions) 
 	run.approve = opts.approve.clone();
 	let final_text = match run_subagent(opts.agent.as_ref(), demo_tools(&state, &opts.headless, &opts.on_activity), run).await {
 		Ok(result) => result.text,
+		// Only the closing notes are missing, so the tested demo is delivered without them.
+		Err(RunError::Failed(_)) if state.lock().passed() => String::new(),
 		Err(e) => return failed(title, &format!("the builder crashed: {e}")),
 	};
 
-	let (html, tested_html, last_ok) = {
+	let (html, passed) = {
 		let s = state.lock();
-		(s.html.clone(), s.tested_html.clone(), s.last_result.as_ref().is_some_and(|r| r.ok))
+		(s.html.clone(), s.passed())
 	};
 	let Some(html) = html else {
 		let said = if final_text.is_empty() { String::new() } else { format!(" ({})", slice16(&final_text, 0, Some(300))) };
@@ -227,7 +236,7 @@ pub async fn run_demo_builder(title: &str, brief: &str, opts: &JobAgentOptions) 
 	};
 	// The delivered HTML must have a clean run, even when the model claims success or forgets
 	// the last run_demo.
-	if tested_html.as_ref() != Some(&html) || !last_ok {
+	if !passed {
 		report_activity(&opts.on_activity, "final verification");
 		let verify = match opts.headless.run_demo(&html, None).await {
 			Ok(verify) => verify,

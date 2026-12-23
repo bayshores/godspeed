@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use gpui_kit::{Pixels, SharedString};
+use gpui_kit::{EntityId, Pixels, SharedString};
 use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::session::turn_cause::TurnCause;
 
@@ -223,6 +223,8 @@ impl AnsweredBlock {
 /// warm-paper File viewer hover tether (`110 ms`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HoveredCitation {
+	/// The passage the chip stands in.
+	pub(crate) passage: EntityId,
 	pub(crate) file_id: SharedString,
 	pub(crate) page: usize,
 }

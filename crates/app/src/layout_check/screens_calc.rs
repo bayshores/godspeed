@@ -152,3 +152,37 @@ pub(super) fn inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_width
 		}
 	}
 }
+
+/// One undo takes back what was typed after a kept answer, and the next one the answer alone. What
+/// is typed next goes on where the caret stood, behind a space typed after a `$...$` piece too.
+#[test]
+fn undo_takes_back_a_kept_answer_and_leaves_the_words_typed_before_it() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::SavedLesson(CHAT_ID.into()));
+	let writing = focus_writing(&mut cx, window, &frame);
+	let press = |cx: &mut HeadlessAppContext, key: &str| {
+		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(cx, window);
+		cx.update(|cx| writing.read(cx).text(cx).to_string())
+	};
+	for (typed, kept) in [
+		("I think the total is 2+3 =", "I think the total is 2+3 = 5"),
+		("$3+4=$", "$3+4=7$"),
+		("Café: $3+4=$ ", "Café: $3+4=7$ "),
+	] {
+		cx.update_window(window, |_, window, cx| {
+			writing.update(cx, |w, cx| w.clear(cx));
+			window.render_frame(cx);
+			writing.update(cx, |w, cx| w.focus(window, cx));
+			window.input(typed, cx);
+		})
+		.unwrap();
+		wait_for_calc_preview(&mut cx, window, &writing);
+		assert_eq!(press(&mut cx, "tab"), kept);
+		cx.update_window(window, |_, window, cx| window.input("so", cx)).unwrap();
+		assert_eq!(cx.update(|cx| writing.read(cx).text(cx).to_string()), format!("{kept}so"));
+		assert_eq!(press(&mut cx, "cmd-z"), kept, "the first undo took back more than the word after the answer");
+		assert_eq!(press(&mut cx, "cmd-z"), typed, "the second undo took back more than the answer");
+		assert_eq!(press(&mut cx, "cmd-shift-z"), kept, "redo did not bring the answer back");
+	}
+}

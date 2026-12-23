@@ -88,7 +88,7 @@ impl LessonPage {
 
 	fn wire_passage(&mut self, passage: &Entity<TeacherText>, cx: &mut Context<Self>) {
 		let opened = cx.subscribe(passage, |page, _, opened: &SourceOpened, cx| page.open_source(&opened.0, cx));
-		let hovered = cx.subscribe(passage, |page, _, hovered: &SourceHovered, cx| page.hover_source(hovered.0.as_ref(), cx));
+		let hovered = cx.subscribe(passage, |page, passage, hovered: &SourceHovered, cx| page.hover_source(passage.entity_id(), hovered.0.as_ref(), cx));
 		let found = cx.subscribe(passage, |page, _, _: &FoundAgain, cx| page.refresh_find(cx));
 		let diagram = cx.subscribe(passage, |_, _, opened: &DiagramOpened, cx| {
 			let source = opened.source.clone();

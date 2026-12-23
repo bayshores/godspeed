@@ -537,7 +537,7 @@ async fn startup_timeout_ends_hung_turn_before_first_event_and_does_not_fire_aft
 		},
 		60,
 	);
-	let end = clock::within(1_000, turn.drain(&session)).await.expect("startup timeout must fire cleanly");
+	let end = clock::within(1_000, turn.drain(&session, pin!(turn.abort.grace_over()))).await.expect("startup timeout must fire cleanly");
 	assert_eq!(end, End::Failed("The agent took too long to start responding.".to_owned()));
 
 	// Once TurnStarted arrives, the startup timeout does not abort a silent/thinking turn.
@@ -663,7 +663,7 @@ async fn stop_during_hung_startup_unwinds_promptly_instead_of_waiting_for_startu
 		clock::sleep(30).await;
 		stopper.abort();
 	});
-	let end = clock::within(3_000, turn.drain(&session))
+	let end = clock::within(3_000, turn.drain(&session, pin!(turn.abort.grace_over())))
 		.await
 		.expect("Stop must unwind a hung startup within the post-abort grace instead of waiting 60s");
 	assert_eq!(end, End::Interrupted);

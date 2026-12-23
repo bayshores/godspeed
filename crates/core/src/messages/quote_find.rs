@@ -1,8 +1,9 @@
 //! Finding the words a source mark quotes in its passage or on its page. Matching ignores what a
 //! reader can't see: spacing and line ends, a word split at a line end, hidden hyphenation points,
-//! how an accent is stored, ligatures and curly quotes. Offsets are UTF-16 units, as the window counts them.
+//! how an accent is stored, ligatures, look-alike Chinese characters and curly quotes. Offsets are
+//! UTF-16 units, as the window counts them.
 
-use gs_base::text::{composed, is_hyphen, is_js_space, is_unspaced, len16, letter_length, split_word_break};
+use gs_base::text::{composed, is_hyphen, is_js_space, is_unspaced, len16, letter_length, ordinary_character, split_word_break};
 use gs_json::lone::to_utf16;
 
 /// The longest quote, in UTF-16 units.
@@ -54,7 +55,8 @@ fn needs_no_space(c: char) -> bool {
 	is_unspaced(c) || (matches!(c, '\u{3001}'..='\u{303f}' | '\u{ff01}'..='\u{ff64}') && !c.is_alphanumeric())
 }
 
-/// What a letter reads as when matching: accents joined, ligatures spelled out, curly quotes straight.
+/// What a letter reads as when matching: accents joined, ligatures spelled out, a radical as the
+/// ordinary character, curly quotes straight.
 fn plain(letter: &str) -> String {
 	let mut out = String::new();
 	for c in composed(letter).chars() {
@@ -68,7 +70,7 @@ fn plain(letter: &str) -> String {
 			'\u{2018}'..='\u{201b}' | '\u{2032}' => "'",
 			'\u{201c}'..='\u{201f}' | '\u{2033}' => "\"",
 			_ => {
-				out.push(c);
+				out.push(ordinary_character(c).unwrap_or(c));
 				continue;
 			}
 		};
@@ -325,6 +327,9 @@ mod tests {
 		assert_eq!(check_quote("物体的加速度与合外\n力成正比。", "加速度与合外力成正比"), Ok((3, 14)), "over a line end");
 		assert_eq!(check_quote("物体受合外，\n力成正比。", "合外，力成正比"), Ok((3, 11)), "after a mark at a line end");
 		assert_eq!(check_quote("これは運動の第二法則である。", "運動の第二法則"), Ok((3, 10)));
+		assert_eq!(find_once("今日は日本語を学ぶ。", "\u{2f47}本語"), Ok((3, 6)), "a quote saved with the radical for 日");
+		assert_eq!(check_quote("物体受合外\n力成正比。", "合外 \u{2f12}成正比"), Ok((3, 10)), "a line end before the radical for 力");
+		assert_eq!(check_quote("物体受合外力。", "受合外\u{2f12}"), Ok((2, 6)), "a radical counts as a character of a short quote");
 		assert_eq!(check_quote("แรงเท่ากับมวลคูณความเร่ง", "มวลคูณ"), Ok((10, 16)));
 		assert_eq!(check_quote("物体的加速度", "力"), Err(QuoteMiss::Shape));
 		assert_eq!(check_quote("物体的加速度", "加速度"), Err(QuoteMiss::Shape));

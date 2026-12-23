@@ -510,6 +510,13 @@ mod tests {
 			"Total: 12 -\n5+3 =",
 			"Problem 1: 12 * 3 -\n5+3 =",
 			"Total: 100\n-25 - 5 =",
+			"a. 12 * 3 -\n5+3 =",
+			"a. 12 times\n5+3 =",
+			"b. 100\n-25 - 5 =",
+			"Total:12 -\n5+3 =",
+			"**Total:** 12 -\n5+3 =",
+			"2½ +\n5+3 =",
+			"12 € +\n5+3 =",
 			"max(3, 4) -\n5+3 =",
 			"P(2) -\n5+3 =",
 			"the square root of\n16+9 =",
@@ -534,7 +541,7 @@ mod tests {
 
 	#[test]
 	fn a_line_above_that_only_ends_in_a_sign_leaves_the_sum_below_it_whole() {
-		for above in ["---", "***", "+---+", "**Work**", "**5**", "*Part 1*", "_note_", "_Part 1_", "C++", "A+", "Grade: B-", "ages 18+", "Problem 1 -", "[Part 1] -", "Part 1 of 2", "Two times", "Problem 1 –", "Problem #3 -", "Ex. 3 -", "*Answer: 5*", "$5$", "Q1 -", "Use $F=ma$ -", "He runs 3 times", "Sam runs 4 miles, 3 times", "Grade: A minus", "Problems 1-3 -", "Quiz 3/4 -", "Chapters 1 & 2 -", "HW#3 -", "(a) -", "a) -", "Lección 3 -", "- *5*", "- *Answer: 5*", "- item 2 -", "(see above", "5 * 4 = 20", "12 +\n", "[Q1] -", "[1] -", "• Q1 -", "- Q1 -", "Q1) -", "1a) -", "Q1a -", "Q1 (a) -", "p. 3 -", "Q&A -", "A & B -", "do 5 -", "Use $\\times$", "Notes\n-", "3 apples -"] {
+		for above in ["---", "***", "+---+", "**Work**", "**5**", "*Part 1*", "_note_", "_Part 1_", "C++", "A+", "Grade: B-", "ages 18+", "Problem 1 -", "[Part 1] -", "Part 1 of 2", "Two times", "Problem 1 –", "Problem #3 -", "Ex. 3 -", "*Answer: 5*", "$5$", "Q1 -", "Use $F=ma$ -", "He runs 3 times", "Sam runs 4 miles, 3 times", "Grade: A minus", "Problems 1-3 -", "Quiz 3/4 -", "Chapters 1 & 2 -", "HW#3 -", "(a) -", "a) -", "Lección 3 -", "- *5*", "- *Answer: 5*", "- item 2 -", "(see above", "5 * 4 = 20", "12 +\n", "[Q1] -", "[1] -", "• Q1 -", "- Q1 -", "Q1) -", "1a) -", "Q1a -", "Q1 (a) -", "p. 3 -", "Sec. 3 -", "Grade:B-", "Q&A -", "A & B -", "do 5 -", "Use $\\times$", "Notes\n-", "3 apples -"] {
 			assert_eq!(at(&format!("{above}\n2+2 =")).map(|c| c.latex).as_deref(), Some("2+2"), "{above}");
 		}
 	}

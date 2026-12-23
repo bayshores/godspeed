@@ -63,9 +63,10 @@ struct Script {
 	hung_steer: Option<Arc<tokio::sync::Notify>>,
 	/// When set, Codex refuses the next `turn/steer` request (testing a steer sent again).
 	refuses_next_steer: bool,
-	/// When set, Antigravity goes on as if `session/cancel` never came (testing a turn left before
-	/// its end).
+	/// When set, the agent goes on as if a stop never came (testing a turn left before its end).
 	ignores_stop: bool,
+	/// When set, Codex never answers `turn/start` (testing a program that hangs).
+	ignores_sends: bool,
 	/// When set, Claude Code refuses every new model and effort of an open session.
 	refuses_changes: bool,
 }
@@ -133,13 +134,23 @@ impl FakeAgent {
 		std::mem::take(&mut self.script.lock().refuses_next_steer)
 	}
 
-	/// Causes Antigravity to pass over `session/cancel`, for tests of a Stop it never answers.
+	/// Causes the agent to pass over every stop (Claude Code's `interrupt`, Codex's `turn/interrupt`,
+	/// Antigravity's `session/cancel`), for tests of a Stop it never answers.
 	pub fn ignore_stop(&self) {
 		self.script.lock().ignores_stop = true;
 	}
 
 	pub(super) fn ignores_stop(&self) -> bool {
 		self.script.lock().ignores_stop
+	}
+
+	/// Causes Codex to pass over `turn/start`, for tests of a program that hangs as a turn begins.
+	pub fn ignore_sends(&self) {
+		self.script.lock().ignores_sends = true;
+	}
+
+	pub(super) fn ignores_sends(&self) -> bool {
+		self.script.lock().ignores_sends
 	}
 
 	/// Causes Claude Code to refuse every new model and effort of an open session, and go on.
@@ -256,6 +267,7 @@ impl Player {
 				}
 				self.advance(&session).await
 			}
+			Some("interrupt") if self.agent.ignores_stop() => Ok(()),
 			Some("interrupt") if self.turns.contains_key(&session) => self.finish(&session, Some("error_during_execution")).await,
 			Some(change @ ("model" | "effort")) if self.agent.refuses_changes() => {
 				write_line(&mut self.out, &json!({ "type": "refused", "session": session, "change": change, "message": "restricted by your organization's settings" })).await

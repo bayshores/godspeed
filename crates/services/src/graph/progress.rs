@@ -34,6 +34,8 @@ use crate::spaces::{about_file, source_id_for};
 struct Readout {
 	version: String,
 	answers: Vec<Json>,
+	/// The answers that wait for their grade: each one's call id and time.
+	waiting: Vec<(String, String)>,
 	outcomes: Vec<Json>,
 	reviews: Vec<Json>,
 	kept: Vec<KeptSentence>,
@@ -87,9 +89,11 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 		let state = LessonPlanState::derive(&record);
 		plan_state(&state)
 	});
+	let (answers, waiting) = collect_answers(chat_id, messages);
 	let readout = Arc::new(Readout {
 		version,
-		answers: collect_answers(chat_id, messages),
+		answers,
+		waiting,
 		outcomes,
 		reviews: review_items(chat_id, messages),
 		kept: kept_sentences(chat_id, messages),
@@ -311,14 +315,15 @@ pub(crate) fn space_mistakes(app: &App, space_id: &str, progress: &Json) -> Resu
 pub(crate) struct AnsweredTopics {
 	/// The grouped topics, each with how many answers, the most answered first.
 	pub counts: Vec<(String, usize)>,
-	/// The keys of the answers that have no grouped topic yet.
-	pub no_topic: Vec<String>,
+	/// The keys of the answers that count for nothing yet, since they have no grouped topic or wait
+	/// for their grade.
+	pub left: Vec<String>,
 }
 
 /// One answer of a lesson. A question asked again later keeps its call id, so the time is part of
 /// the key.
-fn answer_key(answer: &Json) -> String {
-	format!("{} {}", answer["toolCallId"].str_or_empty(), answer["answeredAt"].str_or_empty())
+fn answer_key(call_id: &str, answered_at: &str) -> String {
+	format!("{call_id} {answered_at}")
 }
 
 /// What the lesson's answers since `since` (an ISO time) count for, together with the older ones
@@ -332,14 +337,14 @@ pub(crate) fn lesson_answered_topics(app: &App, chat_id: &str, since: Option<&st
 	let since = since.and_then(time::parse_date);
 	let left: HashSet<&str> = left.items().iter().filter_map(Json::as_str).collect();
 	for answer in &readout.answers {
-		let key = answer_key(answer);
+		let key = answer_key(answer["toolCallId"].str_or_empty(), answer["answeredAt"].str_or_empty());
 		let is_new = since.is_none_or(|s| answer["answeredAt"].as_str().and_then(time::parse_date).is_some_and(|at| at > s));
 		if !is_new && !left.contains(key.as_str()) {
 			continue;
 		}
 		let topics = lookup.of_answer(answer);
 		if topics.is_empty() {
-			out.no_topic.push(key);
+			out.left.push(key);
 		}
 		for topic in topics {
 			match out.counts.iter_mut().find(|(id, _)| *id == topic) {
@@ -348,6 +353,8 @@ pub(crate) fn lesson_answered_topics(app: &App, chat_id: &str, since: Option<&st
 			}
 		}
 	}
+	// A graded answer keeps the time it was given, which may be before a pass that ran meanwhile.
+	out.left.extend(readout.waiting.iter().map(|(call_id, at)| answer_key(call_id, at)));
 	out.counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
 	Ok(out)
 }

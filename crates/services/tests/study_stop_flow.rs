@@ -2,8 +2,8 @@
 //! ends on a conclude, the agent reads and stores the next topic's opener in the same turn, the
 //! opener shows at once, the learner's answer, skip or question about it saves Keep going and
 //! reaches the agent as one [Opener] line ([Resumed] first on a later day), and a long practice
-//! problem makes no stop. The app clock is moved, so this file's tests run one at a time and no
-//! other file shares their process.
+//! problem makes no stop. The learner's own Stop is here too, on an agent that hangs. The app clock
+//! is moved, so this file's tests run one at a time and no other file shares their process.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
 use gs_services::app::agents::use_runtime;
 use gs_services::turns::learner_sent::SentFrom;
-use gs_services::turns::{every_turn_rules_for, TurnStartOutcome, handle_chat_input, is_turn_running};
+use gs_services::turns::{abort_turn, every_turn_rules_for, TurnStartOutcome, handle_chat_input, is_turn_running};
 use tokio::sync::Mutex;
 
 /// Every test moves or reads the one app clock.
@@ -270,4 +270,42 @@ async fn a_long_practice_problem_makes_no_stop_and_the_agent_goes_on() {
 	assert_eq!(result_of(&record, &call_of(&record, "conclude").1)["details"], Json::Null);
 	assert_eq!(fx.results().last().map(String::as_str), Some(conclude_ack_text(&json!("solved"), false)));
 	assert_eq!(lesson_stop(&record, None), None);
+}
+
+/// An agent that hangs in the middle of a reply never says its turn is over. Stop frees the chat all
+/// the same: a message sent right after it gets its reply, on a new session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_sent_right_after_stopping_a_hung_agent_gets_its_reply() {
+	let _one = ONE_AT_A_TIME.lock().await;
+	let fx = Fixture::new();
+	let space = fx.app.stores.spaces.create_space(&json!({ "name": "Math" })).unwrap();
+	let chat_id = fx.app.stores.chats.create_chat("Sets", None, space["id"].as_str(), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+	fx.agent.ignore_stop();
+	fx.agent.push(vec![says("Sets hold things."), call("ls", json!({ "path": fx.app.paths.home.to_string_lossy() })), FakeStep::Silence]);
+	fx.send(&chat_id, text("Teach me sets")).await;
+	for _ in 0..2000 {
+		if !fx.results().is_empty() {
+			break;
+		}
+		clock::sleep(5).await;
+	}
+	assert_eq!(fx.results().len(), 1, "the reply is under way");
+
+	assert!(abort_turn(&fx.app, &chat_id));
+	fx.agent.push(vec![says("Sets, then.")]);
+	// In steps, so the stopped turn waits on its limit before the clock has passed it.
+	let time_passes = async {
+		for _ in 0..9 {
+			clock::sleep(50).await;
+			clock::advance(1_000);
+		}
+	};
+	tokio::join!(fx.send(&chat_id, text("Again")), time_passes);
+	fx.settled(&chat_id).await;
+	let messages = fx.messages(&chat_id);
+	let wrote = |words: &str| messages.iter().any(|m| m["content"].items().iter().any(|part| part["text"].as_str() == Some(words)));
+	assert!(wrote("Sets hold things.") && wrote("Sets, then."), "{messages:?}");
+	let sessions: Vec<Json> = fx.agent.sent().iter().filter(|m| m["type"].as_str() == Some("send")).map(|m| m["session"].clone()).collect();
+	assert_eq!(sessions.len(), 2);
+	assert_ne!(sessions[0], sessions[1], "the late end of the first reply cannot end the second");
 }

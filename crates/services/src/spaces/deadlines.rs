@@ -15,6 +15,7 @@ use gs_files::text::looks_like_text;
 use gs_json::{Json, json};
 use gs_store::spaces::SpaceError;
 
+use super::deadline_requests::cancel_deadline_request;
 use super::files::file_in;
 use super::space_card::space_file_path;
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
@@ -44,8 +45,9 @@ pub fn update_space_deadline(app: &Arc<App>, space_id: &str, deadline_id: &str, 
 	app.stores.spaces.update_deadline(space_id, deadline_id, patch).map_err(deadline_failure)
 }
 
-/// Removes a deadline and its mocks; how many mocks went with it. Its mocks are read first, under
-/// the space's lock: when they cannot be read nothing is removed, so no mock outlives its deadline.
+/// Removes a deadline and its mocks, and stops the request running on it; how many mocks went with
+/// it. Its mocks are read first, under the space's lock: when they cannot be read nothing is
+/// removed, so no mock outlives its deadline.
 pub fn remove_space_deadline(app: &App, space_id: &str, deadline_id: &str) -> SpaceOutcome<usize> {
 	let _guard = app.locks.lock(LockKey::Space(space_id));
 	if app.stores.spaces.get_space(space_id).is_none() {
@@ -53,7 +55,7 @@ pub fn remove_space_deadline(app: &App, space_id: &str, deadline_id: &str) -> Sp
 	}
 	let mocks = deadline_mocks(app, space_id, deadline_id).map_err(SpaceFailure::thrown)?;
 	match app.stores.spaces.remove_deadline(space_id, deadline_id) {
-		Ok(true) => {}
+		Ok(true) => cancel_deadline_request(app, deadline_id),
 		Ok(false) => return fail("deadline_not_found", format!("No deadline \"{deadline_id}\" in this space")),
 		Err(err) => return Err(SpaceFailure::thrown(err)),
 	}
