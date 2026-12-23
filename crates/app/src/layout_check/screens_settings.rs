@@ -320,6 +320,55 @@ fn a_refused_note_offers_try_again_beside_open() {
 	}
 }
 
+/// While the notes folder is read again or changed, every key of its card that would change it is
+/// off, and so is who writes the note; after it they work again.
+#[test]
+fn the_notes_folder_keys_are_off_while_a_change_runs() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Settings);
+	let page = cx.update(|cx| frame.read(cx).settings().clone());
+	let missing = ["vault-retry", "vault-pick-again", "vault-unlink", "vault-teacher", "vault-mine"];
+	let unlinked = ["vault-pick-0", "vault-other", "vault-teacher", "vault-mine"];
+	for (state, keys) in [(VaultHealth::Missing, missing.as_slice()), (VaultHealth::None, unlinked.as_slice())] {
+		for busy in [true, false] {
+			let mut snap = sample_settings();
+			if let Some(vault) = &mut snap.vault {
+				if state == VaultHealth::None {
+					vault.folder = None;
+				}
+				vault.state = state;
+			}
+			cx.update(|cx| {
+				page.update(cx, |p, cx| {
+					p.set_fixture(snap, SettingsSection::General, cx);
+					p.vault_busy = busy;
+				});
+			});
+			settle(&mut cx, window);
+			for key in keys {
+				assert_eq!(screens_settings_agent::locked(&mut cx, window, ctl(PAGE, key)), busy, "{key} with busy {busy}");
+			}
+		}
+	}
+}
+
+/// A folder chosen in the picker while another change runs is not taken, and the card says so.
+#[test]
+fn a_folder_picked_while_a_change_runs_says_to_pick_it_again() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Settings);
+	cx.update(|cx| {
+		let page = frame.read(cx).settings().clone();
+		page.update(cx, |p, cx| {
+			p.set_fixture(sample_settings(), SettingsSection::General, cx);
+			p.vault_busy = true;
+			p.land_picked_folder("/Users/learner/Other", cx);
+			assert_eq!(p.vault_error.as_deref(), Some("Wait for the last change to finish, then pick the folder again."));
+		});
+	});
+	settle(&mut cx, window);
+	let said = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(format!("txt:{PAGE}:vault-error").into())).is_some()).unwrap();
+	assert!(said, "the card does not show the words");
+}
+
 fn press_escape(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(cx, window);

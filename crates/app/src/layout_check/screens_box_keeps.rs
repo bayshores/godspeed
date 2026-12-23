@@ -724,6 +724,7 @@ fn typing_is_saved_every_few_letters_without_a_break_in_it() {
 			(lesson, chat.to_string())
 		} else {
 			go(&mut cx, window, &frame, Place::Space { id: space_id.into(), page: SpacePage::Progress });
+			wait_for_ask_box(&mut cx, window);
 			(cx.update(|cx| frame.read(cx).ask_page().read(cx).writing().clone()), ask_draft_key())
 		};
 		for (at, letter) in WORDS.char_indices() {
@@ -782,6 +783,12 @@ fn words_whose_save_still_waits_are_saved_on_every_way_out() {
 const ASKED: &str = "What is a limit?";
 const ADDED: &str = "And a derivative?";
 
+/// Waits until the box of the space's page is drawn, which a caller that holds the space's lock would
+/// put off. It takes its saved words then, over any that a check typed before.
+fn wait_for_ask_box(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	wait_until(cx, window, "the Ask box", |cx| cx.update_window(window, |_, window, _| window.try_find("writing-box").is_some()).unwrap());
+}
+
 /// Sends `ASKED` with a file from the Ask box of the space's page shown. The caller holds the space's
 /// lock, which the new chat waits for, so the send stays under way.
 fn send_from_ask(cx: &mut HeadlessAppContext, window: AnyWindowHandle, app: &gs_services::App, frame: &Entity<Frame>) -> Entity<WritingBox> {
@@ -828,6 +835,7 @@ fn what_is_added_to_the_ask_box_while_its_chat_is_made_stays() {
 		let space = Place::Space { id: space_id.clone().into(), page: SpacePage::Progress };
 		let (mut cx, window, frame) = open_live(app.clone(), 1500., space.clone());
 		wait_until(&mut cx, window, "the empty space's box to type its answers", |cx| cx.update(|cx| frame.read(cx).ask_page().read(cx).typing_answers()));
+		wait_for_ask_box(&mut cx, window);
 		let held = app.locks.lock(LockKey::Space(&space_id));
 		let writing = send_from_ask(&mut cx, window, &app, &frame);
 		if leaves {
@@ -859,7 +867,7 @@ fn a_send_from_the_ask_box_that_makes_no_chat_goes_back_and_says_so() {
 	let space_id = new_space(&app);
 	new_chat(&app, &space_id, "Eigenvalues");
 	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::Space { id: space_id.clone().into(), page: SpacePage::Progress });
-	settle(&mut cx, window);
+	wait_for_ask_box(&mut cx, window);
 	let held = app.locks.lock(LockKey::Space(&space_id));
 	let writing = send_from_ask(&mut cx, window, &app, &frame);
 	add_to_ask(&mut cx, window, &app, &writing);
@@ -884,6 +892,7 @@ fn a_send_from_the_ask_box_waits_for_the_next_window_when_its_own_closes() {
 	cx.allow_parking();
 	let (window, frame) = open_on(&mut cx, &app, &chat);
 	go(&mut cx, window, &frame, space.clone());
+	wait_for_ask_box(&mut cx, window);
 	let held = app.locks.lock(LockKey::Space(&space_id));
 	let writing = send_from_ask(&mut cx, window, &app, &frame);
 	add_to_ask(&mut cx, window, &app, &writing);

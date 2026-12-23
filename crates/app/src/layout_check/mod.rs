@@ -89,6 +89,7 @@ mod screens_search_motion;
 mod screens_questions;
 mod screens_reading;
 mod screens_reading_code;
+mod screens_reading_tables;
 mod screens_settings;
 mod screens_settings_agent;
 mod screens_short_pop_ups;

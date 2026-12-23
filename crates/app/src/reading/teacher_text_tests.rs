@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Context, Entity, HeadlessAppContext, MouseMoveEvent, Pixels, PlatformInput, Point, ScrollHandle, TestSupportExt as _, Window, div, point, px, size};
+use gpui_kit::{AnyWindowHandle, Context, Entity, HeadlessAppContext, MouseMoveEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollHandle, TestSupportExt as _, Window, div, point, px, size};
 
 use super::cite::Source;
 use super::teacher_text::{FoundAgain, LETTER_FADE, LETTERS_A_SECOND, SourceHovered, SourceOpened, TeacherText, reveal_in};
@@ -110,6 +110,35 @@ fn find_counts_the_places_in_words_that_stream_in_after_the_word_was_typed() {
 	cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(" Sum.", cx)));
 	settle(&mut cx, window);
 	assert_eq!(count(&mut cx), 0, "with Find closed nothing is found again");
+}
+
+#[test]
+fn words_are_picked_in_a_column_a_table_is_scrolled_to() {
+	let mut cx = headless::context();
+	let row = |cell: &dyn Fn(usize) -> String| format!("| {} |\n", (10..26).map(cell).collect::<Vec<_>>().join(" | "));
+	let table = format!("{}{}{}", row(&|ix| format!("c{ix}")), row(&|_| "---".into()), row(&|ix| ix.to_string()));
+	let (window, teacher, _) = open(&mut cx, &table, 400.);
+	cx.update_window(window, |_, window, cx| {
+		window.scroll(reg("sideways:table-0"), ScrollDelta::Pixels(point(px(-4000.), px(0.))), cx);
+		let cell = window.find(reg("table-cell-0-15")).bounds();
+		assert!(cell.right() <= px(720.5), "the last column is not in the window: {cell:?}");
+		window.drag(point(cell.left() + px(2.), cell.center().y), point(cell.right() - px(2.), cell.center().y), cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	let selected = cx.update(|cx| teacher.read(cx).state.read(cx).selected_text());
+	assert_eq!(selected.trim(), "c25", "the drag was over the last column");
+
+	// Swiped back, the picked column is out of sight and another lies where the drag was.
+	cx.update_window(window, |_, window, cx| {
+		window.scroll(reg("sideways:table-0"), ScrollDelta::Pixels(point(px(4000.), px(0.))), cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	assert_eq!(cx.update(|cx| teacher.read(cx).state.read(cx).selected_text()), selected, "the swipe picked other words");
+	cx.update_window(window, |_, window, cx| window.press("cmd-c", cx)).unwrap();
+	let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+	assert_eq!(copied.as_deref(), Some(selected.trim_end_matches('\n')));
 }
 
 #[test]

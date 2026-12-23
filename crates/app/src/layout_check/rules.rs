@@ -672,9 +672,10 @@ fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 
 /// Rule 3: a text lies inside its nearest control or region; a text marked cut, which ends where
 /// its room does, only up and down; inside a scrolling region only across, since the rest is reached
-/// by scrolling, and not at all in a wide formula's sideways scroll (`reg:sideways:`) or a box that
-/// clips on purpose (`reg:clip:`, made only by `kit::clipping` and `kit::clipping_while`). Drawn math counts as text
-/// (`txt:math`).
+/// by scrolling, and not at all in a wide formula's or table's sideways scroll (`reg:sideways:`) or
+/// a box that clips on purpose (`reg:clip:`, made only by `kit::clipping` and
+/// `kit::clipping_while`). A table's cells are regions inside its scroll, so a formula wider than
+/// its cell still fails. Drawn math counts as text (`txt:math`).
 pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 	found
 		.iter()
@@ -1172,6 +1173,13 @@ mod tests {
 		};
 		assert_eq!(no_text_cut_off(&wide_math_in("reg:lesson:card")).len(), 1, "math past its card fails");
 		assert!(no_text_cut_off(&wide_math_in("reg:sideways:math-1-0")).is_empty(), "a formula's own sideways scroll lets it through");
+		let (table, cell) = ("reg:sideways:table-0", "reg:table-cell-1-1");
+		let in_a_cell = vec![
+			found_item(table, &[table], (0., 0., 300., 40.)),
+			found_item(cell, &[table, cell], (200., 0., 200., 40.)),
+			found_item("txt:math", &[table, cell, "txt:math"], (212., 0., 250., 30.)),
+		];
+		assert_eq!(no_text_cut_off(&in_a_cell).len(), 1, "math past its cell fails in a table that scrolls too");
 		assert!(no_text_cut_off(&wide_math_in("reg:clip:lesson:answered-0")).is_empty(), "a deliberate clip lets it through");
 		assert_eq!(no_text_cut_off(&wide_math_in("reg:pan:plan-popup-nodes")).len(), 1, "a pan surface is no exemption");
 	}

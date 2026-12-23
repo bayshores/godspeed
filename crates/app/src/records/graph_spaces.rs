@@ -9,13 +9,18 @@ use gs_core::graph::topics::MIN_FACTS_FOR_TOPICS;
 
 use super::graph::{GraphData, GraphSnapshotView, GraphTopicLink, read_space_graph};
 
-/// The graphs of `open` and then of `others` (open spaces in the app's order, Unsorted being
-/// `None`), joined, with the spaces whose read failed, which are logged and left out. A space gone
-/// since the list was read is left out too.
-pub(crate) fn load_all_spaces(app: &Arc<gs_services::App>, open: Option<&SharedString>, others: &[Option<SharedString>]) -> (GraphData, Vec<Option<SharedString>>) {
-	let mut parts = Vec::with_capacity(others.len() + 1);
+/// The graph of the open space `open` and then of the other spaces that are not closed, in the app's
+/// order, and of Unsorted (`None`), joined, with the spaces whose read failed, which are logged and
+/// left out. The spaces are listed here, from the services: the window's own list is still the old
+/// one when the event that a space was closed or reopened starts this read. A space gone since they
+/// were listed is left out too.
+pub(crate) fn load_all_spaces(app: &Arc<gs_services::App>, open: Option<&SharedString>) -> (GraphData, Vec<Option<SharedString>>) {
+	let listed = app.stores.spaces.list_spaces();
+	let others = listed.iter().filter(|space| !space["closed"].truthy()).map(|space| SharedString::from(space["id"].str_or_empty().to_owned())).filter(|id| Some(id) != open);
+	let spaces: Vec<Option<SharedString>> = std::iter::once(open.cloned()).chain(others.map(Some)).chain(open.is_some().then_some(None)).collect();
+	let mut parts = Vec::with_capacity(spaces.len());
 	let mut unread = Vec::new();
-	for space in std::iter::once(open).chain(others.iter().map(Option::as_ref)) {
+	for space in spaces.iter().map(Option::as_ref) {
 		match read_space_graph(app, space.map(AsRef::as_ref)) {
 			Ok(Some(data)) => parts.push(data),
 			Ok(None) => {}

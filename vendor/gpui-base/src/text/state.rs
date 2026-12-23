@@ -1,4 +1,4 @@
-// Modified for godspeed: the letter reveal: gpui's clock, frames at the screen's rate, a shared start kept, `set_writing` and `take_caret_foot` (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal: gpui's clock, frames at the screen's rate, a shared start kept, `set_writing` and `take_caret_foot`; a selection kept by a replacement that changes only what follows it (NOTICE-MODIFICATIONS.md).
 use futures::Stream as _;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -30,7 +30,7 @@ use crate::{
         TextViewStyle,
         document::ParsedDocument,
         format,
-        node::{self, NodeContext},
+        node::{self, BlockNode, NodeContext},
         range_highlight::{
             LeafRemap, PendingReveal, RangeHighlightFrame, RenderedIndex, RevealRequest,
         },
@@ -151,6 +151,9 @@ pub struct TextViewState {
     pub(super) is_selecting: bool,
     /// Logical ranges retained across compatible resource or presentation reflow.
     pub(super) preserve_inline_selection: bool,
+    /// Modified for godspeed: whether the last replacement left the selection standing, for its
+    /// parse to confirm.
+    keeps_selection: bool,
     multi_click_selection: Option<TextViewMultiClickSelection>,
     selected_text_override: Option<String>,
     select_all: bool,
@@ -267,6 +270,7 @@ impl TextViewState {
             markdown_extensions: Arc::default(),
             is_selecting: false,
             preserve_inline_selection: false,
+            keeps_selection: false,
             auto_scroll: AutoScroll::default(),
             selection_adapter,
             parsed_content: Default::default(),
@@ -351,7 +355,8 @@ impl TextViewState {
     /// Set the text content.
     ///
     /// Markdown that extends the current non-empty text is appended like
-    /// [`Self::push_str`], keeping the selection; any other text replaces it.
+    /// [`Self::push_str`], keeping the selection; any other text replaces it,
+    /// and keeps a selection in blocks before the change that parse as they did.
     /// With a streamed fade-in enabled, extended text fades in, the first text
     /// given to an empty view included, and so does a replacement from where it
     /// parts from a shared start; one that shares none shows at once.
@@ -385,6 +390,17 @@ impl TextViewState {
             self.stream_fade.note_extend(shared);
         } else {
             self.stream_fade.note_replace();
+        }
+        // Modified for godspeed: a selection that ends before the change stays.
+        let blocks = &self.parsed_content.document.blocks;
+        let selection_end = blocks
+            .iter()
+            .rfind(|block| block.has_selection())
+            .and_then(|block| block.span())
+            .map(|span| span.end);
+        self.keeps_selection = !self.select_all && selection_end.is_some_and(|end| end <= shared);
+        if !self.keeps_selection {
+            self.forget_selection(cx);
         }
 
         self.text.clear();
@@ -473,6 +489,7 @@ impl TextViewState {
         self.markdown_extensions = markdown_extensions;
         if parser_configuration_changed && self.format == TextViewFormat::Markdown {
             let text = self.text.clone();
+            self.forget_selection(cx);
             self.increment_update(&text, false, cx);
         }
     }
@@ -592,15 +609,69 @@ impl TextViewState {
         self.invalidate_measured_heights();
     }
 
+    /// Modified for godspeed: keeps the exact words of a finished selection while what is drawn
+    /// moves under the points it was made at.
+    pub(super) fn hold_finished_selection(&mut self, cx: &App) {
+        if !self.is_selecting
+            && (self.selection_adapter.has_selection_snapshot(cx) || self.has_view_selection())
+        {
+            self.preserve_inline_selection = true;
+        }
+    }
+
+    /// Modified for godspeed: the replaced text takes the selection with it.
+    fn forget_selection(&mut self, cx: &mut Context<Self>) {
+        self.keeps_selection = false;
+        self.selection_revision = self.selection_revision.wrapping_add(1);
+        // Old native layouts must not project a still-active gesture back
+        // into replaced content, including while a large parse is pending.
+        self.selection_adapter.clear_copy_projections(cx);
+        self.parsed_content.document.clear_selection();
+    }
+
+    /// Modified for godspeed: puts the blocks up to the last selected one into `new`, as the
+    /// selection lives in the blocks. Gives whether it did: only when `new` has the same blocks,
+    /// since a later link definition can change how an earlier block reads. Of a table that is
+    /// still being written, only its selected cells have to be the same.
+    fn carry_selection(&self, new: &mut ParsedDocument) -> bool {
+        let old = &self.parsed_content.document.blocks;
+        let Some(last) = old.iter().rposition(|block| block.has_selection()) else {
+            return false;
+        };
+        if new.blocks.len() <= last || new.blocks[..last] != old[..last] {
+            return false;
+        }
+        let blocks = Arc::make_mut(&mut new.blocks);
+        blocks[..last].clone_from_slice(&old[..last]);
+        if blocks[last] == old[last] {
+            blocks[last] = old[last].clone();
+            return true;
+        }
+        match (&mut blocks[last], &old[last]) {
+            (BlockNode::Table(table), BlockNode::Table(old)) => table.carry_selection(old),
+            _ => false,
+        }
+    }
+
+    /// Modified for godspeed: once a replacement's parse landed, keeps the selection it `carried`,
+    /// or drops it.
+    fn settle_selection(&mut self, carried: bool, cx: &mut Context<Self>) {
+        if carried {
+            self.preserve_selection_for_reflow();
+            return;
+        }
+        if self.keeps_selection {
+            self.forget_selection(cx);
+        }
+        if !self.is_selecting {
+            self.reset_selection_and_adapter(cx);
+        }
+    }
+
     fn increment_update(&mut self, text: &str, append: bool, cx: &mut Context<Self>) {
         self.revision += 1;
         if !append {
             self.full_update_revision = self.revision;
-            self.selection_revision = self.selection_revision.wrapping_add(1);
-            // Old native layouts must not project a still-active gesture back
-            // into replaced content, including while a large parse is pending.
-            self.selection_adapter.clear_copy_projections(cx);
-            self.parsed_content.document.clear_selection();
         }
         let parse_synchronously = !append && text.len() <= MAX_SYNC_FULL_REPLACE_BYTES;
         let update_options = UpdateOptions {
@@ -621,8 +692,10 @@ impl TextViewState {
         // the exact content height. Larger replacements use the existing
         // background parser, bounding synchronous parser input on the UI thread.
         if parse_synchronously {
+            let mut carried = false;
             match parse_content(self.format, ParsedContent::default(), &update_options) {
-                Ok(content) => {
+                Ok(mut content) => {
+                    carried = self.keeps_selection && self.carry_selection(&mut content.document);
                     self.reconcile_range_highlights(&content.document, self.revision, false);
                     self.stream_fade.record(
                         &self.parsed_content.document,
@@ -633,15 +706,13 @@ impl TextViewState {
                     self.parsed_content = content;
                     self.parsed_error = None;
                     self.invalidate_measured_heights();
-                    if !self.is_selecting {
-                        self.reset_selection_and_adapter(cx);
-                    }
                 }
                 Err(err) => {
                     self.stream_fade.discard_pending();
                     self.parsed_error = Some(err);
                 }
             }
+            self.settle_selection(carried, cx);
             // Keep the background parser's accumulated document in sync so a
             // later append extends this baseline instead of parsing the delta
             // as a standalone document.
@@ -679,8 +750,24 @@ impl TextViewState {
             return;
         }
 
+        let mut carried = false;
+        let mut lost = false;
         match parsed_update.result {
-            Ok(content) => {
+            Ok(mut content) => {
+                // Modified for godspeed: after a small replacement the parser's blocks are not the
+                // ones on screen, so an append carries the selection over too.
+                if !parsed_update.full_parse || self.keeps_selection {
+                    carried = self.carry_selection(&mut content.document);
+                }
+                // Modified for godspeed: a held selection is not made again from its points, so
+                // one the new blocks can not take over goes, rather than stay in half of them. The
+                // next move of a drag makes its selection again.
+                lost = self.preserve_inline_selection
+                    && !self.is_selecting
+                    && !self.select_all
+                    && !carried
+                    && (self.parsed_content.document.blocks.iter())
+                        .any(|block| block.has_selection());
                 let append = parsed_update.selection_compatible && !parsed_update.full_parse;
                 if append && self.full_update_revision <= self.committed_revision {
                     self.splice_appended_blocks(&content.document);
@@ -713,8 +800,11 @@ impl TextViewState {
         // Don't interrupt an active drag-selection; the stored
         // positions remain valid for append-only updates and will
         // self-correct on the next mouse-move event.
-        if !parsed_update.selection_compatible && !self.is_selecting {
-            self.reset_selection_and_adapter(cx);
+        if lost {
+            self.forget_selection(cx);
+        }
+        if lost || !parsed_update.selection_compatible {
+            self.settle_selection(carried, cx);
         }
         cx.notify();
     }
@@ -1600,6 +1690,216 @@ mod tests {
             holder.update(cx, |_, cx| cx.notify());
             cx.update(|window, cx| window.draw(cx).clear(cx));
             assert_eq!(renders.get(), before, "the reader rendered again");
+        }
+    }
+
+    /// Modified for godspeed: words picked before a change in a growing text stay picked.
+    mod kept_selection {
+        use gpui::{
+            Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+            VisualTestContext, div,
+        };
+
+        use super::super::*;
+        use crate::text::TextView;
+
+        const FIRST: &str = "First words here.";
+
+        struct Root {
+            text_view: Entity<TextViewState>,
+        }
+
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(400.))
+                    .child(crate::TextSelectionLayer)
+                    .child(TextView::new(&self.text_view).selectable(true))
+            }
+        }
+
+        fn setup<'a>(
+            markdown: &str,
+            cx: &'a mut TestAppContext,
+        ) -> (Entity<TextViewState>, &'a mut VisualTestContext) {
+            cx.update(crate::init);
+            let (root, cx) = cx.add_window_view(|_, cx| Root {
+                text_view: cx.new(|cx| TextViewState::markdown(markdown, cx)),
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            (root.read_with(cx, |root, _| root.text_view.clone()), cx)
+        }
+
+        /// Presses at the character `from` of the painted text and lets go at `to`.
+        fn pick(
+            state: &Entity<TextViewState>,
+            range: ((&str, usize), (&str, usize)),
+            click_count: usize,
+            cx: &mut VisualTestContext,
+        ) {
+            let to = drag(state, range, click_count, cx);
+            release(to, click_count, cx);
+        }
+
+        /// Presses at the character `from` of the painted text and moves to `to`, which it gives.
+        fn drag(
+            state: &Entity<TextViewState>,
+            (from, to): ((&str, usize), (&str, usize)),
+            click_count: usize,
+            cx: &mut VisualTestContext,
+        ) -> Point<Pixels> {
+            let (from, to) = state.read_with(cx, |state, _| {
+                let adapter = &state.selection_adapter;
+                (
+                    adapter.text_position(from.0, from.1),
+                    adapter.text_position(to.0, to.1),
+                )
+            });
+            cx.simulate_event(MouseDownEvent {
+                position: from,
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            });
+            if from != to {
+                cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+            }
+            to
+        }
+
+        fn release(position: Point<Pixels>, click_count: usize, cx: &mut VisualTestContext) {
+            cx.simulate_event(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count,
+            });
+        }
+
+        fn set(state: &Entity<TextViewState>, text: &str, cx: &mut VisualTestContext) {
+            state.update(cx, |state, cx| state.set_text(text, cx));
+            cx.run_until_parked();
+        }
+
+        /// What the view shows as selected once drawn, and what a copy takes.
+        fn selected(
+            state: &Entity<TextViewState>,
+            cx: &mut VisualTestContext,
+        ) -> (String, String) {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let shown = state.read_with(cx, |state, _| state.selected_text());
+            let copied = cx.update(|window, cx| TextSelection::selected_text(window, cx));
+            (shown.trim().to_string(), copied.trim().to_string())
+        }
+
+        /// Nothing, and enough text that a replacement parses in the background.
+        fn fillers() -> [String; 2] {
+            let long = "filler ".repeat(MAX_SYNC_FULL_REPLACE_BYTES / 7 + 1);
+            [String::new(), format!("{}\n\n", long.trim_end())]
+        }
+
+        #[gpui::test]
+        fn words_before_a_closing_formula_stay_selected(cx: &mut TestAppContext) {
+            let words = ("words".to_string(), "words".to_string());
+            for filler in fillers() {
+                for (open, closed) in [("So \\(a", "So $a$ is"), ("So $a<b", "So $a< b$ is")] {
+                    // A drag over the word, and a double-click on it.
+                    for (to, click_count) in [(11, 1), (7, 2)] {
+                        let from = if click_count == 1 { 6 } else { 7 };
+                        let before = format!("{FIRST}\n\n{filler}");
+                        let (state, cx) = setup(&format!("{before}{open}"), cx);
+                        pick(&state, ((FIRST, from), (FIRST, to)), click_count, cx);
+                        assert_eq!(selected(&state, cx), words);
+
+                        set(&state, &format!("{before}{closed}"), cx);
+                        state.read_with(cx, |state, _| {
+                            assert_eq!(state.source().as_str(), format!("{before}{closed}"));
+                            // Also before the next frame.
+                            assert_eq!(state.selected_text().trim(), "words");
+                            assert_eq!(state.selected_source_range(), Some(6..11));
+                        });
+                        assert_eq!(selected(&state, cx), words);
+
+                        // The reply goes on, and takes more room.
+                        set(&state, &format!("{before}{closed}\n\nMore."), cx);
+                        assert_eq!(selected(&state, cx), words);
+                    }
+                }
+            }
+        }
+
+        #[gpui::test]
+        fn a_selection_that_reaches_the_change_is_dropped(cx: &mut TestAppContext) {
+            for filler in fillers() {
+                let before = format!("{FIRST}\n\n{filler}");
+                let (state, cx) = setup(&format!("Second one\n\n{before}"), cx);
+                pick(&state, (("Second one", 0), (FIRST, 5)), 1, cx);
+                assert_ne!(selected(&state, cx).0, "");
+
+                set(&state, &format!("Second two\n\n{before}"), cx);
+                assert_eq!(selected(&state, cx), (String::new(), String::new()));
+            }
+        }
+
+        /// Words picked in the table the reply is still writing, which was then swiped.
+        #[gpui::test]
+        fn held_words_stay_in_a_table_that_grows(cx: &mut TestAppContext) {
+            let mut text = "| Name | Sum |\n| --- | --- |\n| alpha | be".to_string();
+            let (state, cx) = setup(&text, cx);
+            pick(&state, (("alpha", 0), ("alpha", 3)), 1, cx);
+            let words = ("alp".to_string(), "alp".to_string());
+            assert_eq!(selected(&state, cx), words);
+            state.update(cx, |state, cx| state.hold_finished_selection(cx));
+
+            for more in ["ta |\n", "| gamma | delta |\n", "\nThe reply goes on."] {
+                text.push_str(more);
+                set(&state, &text, cx);
+                assert_eq!(selected(&state, cx), words, "after {more:?}");
+            }
+        }
+
+        #[gpui::test]
+        fn held_words_that_reach_into_a_growing_paragraph_are_dropped_whole(
+            cx: &mut TestAppContext,
+        ) {
+            let (state, cx) = setup("First one\n\nSecond tw", cx);
+            pick(&state, (("First one", 0), ("Second tw", 6)), 1, cx);
+            assert_ne!(selected(&state, cx).0, "");
+            state.update(cx, |state, cx| state.hold_finished_selection(cx));
+
+            set(&state, "First one\n\nSecond two", cx);
+            assert_eq!(selected(&state, cx), (String::new(), String::new()));
+        }
+
+        /// The size of the text changes, and more of it comes, while the button is still down.
+        #[gpui::test]
+        fn a_drag_goes_on_while_its_paragraph_grows(cx: &mut TestAppContext) {
+            let (state, cx) = setup("First one\n\nSecond tw", cx);
+            let to = drag(&state, (("Second tw", 0), ("Second tw", 6)), 1, cx);
+            state.update(cx, |state, cx| state.invalidate_inline_layout(cx));
+
+            set(&state, "First one\n\nSecond two", cx);
+            let to = to + gpui::point(px(1.), px(0.));
+            cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+            release(to, 1, cx);
+            let words = ("Second".to_string(), "Second".to_string());
+            assert_eq!(selected(&state, cx), words);
+        }
+
+        /// The change comes after the picked words, but gives their paragraph a link.
+        #[gpui::test]
+        fn a_selection_in_a_block_that_reads_differently_is_dropped(cx: &mut TestAppContext) {
+            let linked = "See [notes][n] now.";
+            for filler in fillers() {
+                let before = format!("{linked}\n\n{filler}");
+                let (state, cx) = setup(&format!("{before}So \\(a"), cx);
+                pick(&state, ((linked, 15), (linked, 18)), 1, cx);
+                assert_eq!(selected(&state, cx).0, "now");
+
+                set(&state, &format!("{before}So $a$\n\n[n]: https://a.b"), cx);
+                assert_eq!(selected(&state, cx), (String::new(), String::new()));
+            }
         }
     }
 

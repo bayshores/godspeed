@@ -24,6 +24,7 @@ use crate::graph::extraction_runs::{abort_extraction, extraction_statuses};
 use crate::graph::graph::delete_chat_from_graph;
 use crate::graph::topics::cancel_topic_grouping;
 use crate::mocks::mock_runs::cancel_mock_runs;
+use crate::turns::agent_catch_up::catch_up_lessons_later;
 use crate::turns::chats::{forget_deleted_chat, quiesce_chat_for_rewrite, rewrite_blocker};
 use crate::turns::lesson_problems::stays_with_deadline;
 use crate::vault::notes_changed;
@@ -35,8 +36,9 @@ const IMPORT_WIND_DOWN_MS: i64 = 10_000;
 /// `color`, `tint` (a free color, `{ hue, chroma, lightness }` in Oklch; null takes it away, and
 /// a `color` alone does too), `rules` (the whole list), `addRules` and `removeRules` (changes to
 /// the saved one), `replies` (`Replies`) and `fits` (null takes the offer to move its chat away). A
-/// closed space that opens again goes on reading the files it left waiting, and is asked for a topic
-/// grouping: one it still owes was skipped while it was closed.
+/// closed space that opens again goes on reading the files it left waiting and what its lessons
+/// taught that never reached the graph, and is asked for a topic grouping: one it still owes was
+/// skipped while it was closed.
 pub fn update_space(app: &Arc<App>, id: &str, patch: &Json) -> SpaceOutcome<Json> {
 	let Some(before) = app.stores.spaces.get_space(id) else {
 		return no_space();
@@ -56,6 +58,7 @@ pub fn update_space(app: &Arc<App>, id: &str, patch: &Json) -> SpaceOutcome<Json
 	}
 	if before["closed"].truthy() && !space["closed"].truthy() {
 		resume_space(app, &space);
+		catch_up_lessons_later(app, Some(id));
 	}
 	if before["closed"].truthy() != space["closed"].truthy() {
 		// Notes that wait are told only while their space is open.
@@ -412,6 +415,8 @@ mod tests {
 	use gs_core::session::turn_cause::TurnCause;
 	use gs_store::jobs::CreateJobInit;
 	use crate::turns::active_turns::begin_turn;
+	use crate::turns::agent_catch_up::catch_up_lessons;
+	use crate::turns::agent_catch_up::tests::{handed_out, taught_lesson, waits_to_be_read};
 
 	#[test]
 	fn a_turn_that_starts_while_a_move_waits_refuses_the_move() {
@@ -680,12 +685,13 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn a_reopened_space_reads_the_files_it_left_waiting_and_is_asked_for_its_topics() {
+	async fn a_reopened_space_reads_the_files_and_lessons_it_left_and_is_asked_for_its_topics() {
 		let root = scratch_dir("reopen-waiting");
 		let app = test_app(&root);
 		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
 		let file = |file_id: &str, status: &str| json!({ "id": file_id, "origin": "copied", "name": format!("{file_id}.md"), "path": format!("{file_id}/{file_id}.md"), "kind": "study", "contentFp": "", "status": status, "addedAt": "2030-01-01T00:00:00.000Z" });
 		app.stores.spaces.save_files(&id, vec![file("f1", "pending"), file("f2", "ready"), file("f3", "extracting")], &[]).unwrap();
+		let (lesson, elsewhere) = (taught_lesson(&app, Some(&id)), taught_lesson(&app, None));
 		// The queue is a task of this test's one thread, so it takes nothing before the checks.
 		let queued = || {
 			let mut keys: Vec<String> = app.spaces.queued.lock().iter().cloned().collect();
@@ -696,9 +702,13 @@ mod tests {
 		update_space(&app, &id, &json!({ "description": "Second year" })).unwrap();
 		assert!(queued().is_empty(), "a closed space reads no files");
 		assert!(!topic_grouping_pending(&app, &id), "a closed space is asked for no grouping");
+		catch_up_lessons(&app, None);
+		assert!(!waits_to_be_read(&app, &lesson), "the start leaves a closed space's lessons unread");
+		assert!(waits_to_be_read(&app, &elsewhere));
 		update_space(&app, &id, &json!({ "closed": false })).unwrap();
 		assert_eq!(queued(), [format!("{id}:f1"), format!("{id}:f3")]);
 		assert!(topic_grouping_pending(&app, &id), "a grouping the space still owes is asked for");
+		handed_out(&app, &lesson).await;
 	}
 
 	#[test]

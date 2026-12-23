@@ -1,6 +1,6 @@
 //! The math in Markdown: `$...$` in a line and `$$...$$` on its own lines. Each formula is laid
 //! out when the text is parsed, off the main thread, and drawn by `Formula`. Display equations
-//! wider than their column scroll horizontally; wide inline formulas scale down smoothly to fit.
+//! and tables wider than their column scroll horizontally; wide inline formulas scale down smoothly to fit.
 //! One that cannot be laid out shows as the LaTeX it was written as.
 
 use std::collections::{BTreeMap, HashMap};
@@ -10,10 +10,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use gpui_kit::component::text::{
-	InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, markdown_ast,
+	InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, TextViewStyle, markdown_ast,
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, TestSupportExt as _, WeakEntity, Window, canvas, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Overflow, Pixels, SharedString, StyleRefinement, TestSupportExt as _, WeakEntity, Window, canvas, div, px};
 
 use super::band::{Bands, find_tone, on_band};
 use super::repair::{formula_rows, repair_math_for_display, strip_quotes, transform_math_delimiters};
@@ -246,12 +246,22 @@ fn prepare_math_markdown(raw: &str) -> SharedString {
 	cache.lock().unwrap_or_else(PoisonError::into_inner).get_or_prepare(raw)
 }
 
+/// The style of a Markdown table that scrolls sideways once its columns cannot get narrower, so
+/// that no column or formula in it is cut off for good. Its corners are square, whatever radius the
+/// Kit's theme carries for its calendar: the Kit fills round ones with the page's color.
+pub(super) fn sideways_table() -> StyleRefinement {
+	let mut table = StyleRefinement::default().rounded(px(0.));
+	table.overflow.x = Some(Overflow::Scroll);
+	table
+}
+
 fn line_with_math(id: ElementId, raw: SharedString, width: Option<Arc<AtomicU32>>) -> TextView {
 	let mut hasher = DefaultHasher::new();
 	id.hash(&mut hasher);
 	let owner = hasher.finish();
 	let prepared = prepare_math_markdown(raw.as_ref());
-	with_math(TextView::markdown(id, prepared), &Arc::default(), &Arc::default(), width, owner)
+	let view = TextView::markdown(id, prepared).style(TextViewStyle::default().table(sideways_table()));
+	with_math(view, &Arc::default(), &Arc::default(), width, owner)
 }
 
 /// Lays a formula out and notes how it went. The node's text stays the formula's source with its

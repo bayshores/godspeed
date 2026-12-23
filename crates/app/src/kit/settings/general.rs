@@ -10,7 +10,7 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px};
 use gs_services::vault::{VaultHealth, VaultStatus};
 
 use super::{PAGE, folder_line, folder_title, open_label, pick_line, settings_group, settings_row, vault_head, waiting_line};
-use crate::kit::choice::{ChoiceOption, segmented, switch};
+use crate::kit::choice::{ChoiceOption, SegmentedSpec, segmented_while, switch};
 use crate::kit::field::field;
 use crate::os::open::file_browser_name;
 use crate::kit::keys;
@@ -152,7 +152,7 @@ fn notes_folder_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, ui: 
 		return Some(settings_group("vault", "Notes folder", vec![err], cx));
 	};
 	let folder_el = vault_folder_block(page, status, ui, window, cx);
-	let who_el = vault_who_writes(page, status, &snap.general.teacher_name, window, cx);
+	let who_el = vault_who_writes(page, status, &snap.general.teacher_name, ui.busy, window, cx);
 	Some(settings_group("vault", vault_head(status), vec![folder_el, who_el], cx))
 }
 
@@ -167,29 +167,18 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatus, ui: &Va
 		// A note the disk refused can be tried again in a folder that is fine otherwise.
 		let retry = (problem || status.waiting.is_some()).then(|| {
 			let p_retry = page.clone();
-			let mut retry = keys::plain(PAGE, "vault-retry", "Try again", cx);
-			if !busy {
-				retry = retry.on_click(move |_, _, cx| p_retry.update(cx, SettingsPage::retry_vault));
-			}
-			retry
+			keys::plain(PAGE, "vault-retry", "Try again", cx).disabled(busy).on_click(move |_, _, cx| p_retry.update(cx, SettingsPage::retry_vault))
 		});
 		let action = if problem {
 			let p_pick = page.clone();
-			let mut pick = keys::plain(PAGE, "vault-pick-again", "Pick folder again", cx);
-			if !busy {
-				pick = pick.on_click(move |_, window, cx| p_pick.update(cx, |p, cx| p.pick_vault_folder(window, cx)));
-			}
-			pick
+			keys::plain(PAGE, "vault-pick-again", "Pick folder again", cx).disabled(busy).on_click(move |_, window, cx| p_pick.update(cx, |p, cx| p.pick_vault_folder(window, cx)))
 		} else {
 			let p_open = page.clone();
 			keys::quiet(PAGE, "vault-open", open_label(status.obsidian, browser), cx)
 				.on_click(move |_, _, cx| p_open.update(cx, SettingsPage::open_vault_folder))
 		};
 		let p_unlink = page.clone();
-		let mut unlink = keys::quiet(PAGE, "vault-unlink", "Unlink", cx).snug().disabled(busy);
-		if !busy {
-			unlink = unlink.on_click(move |_, _, cx| p_unlink.update(cx, SettingsPage::unlink_vault));
-		}
+		let unlink = keys::quiet(PAGE, "vault-unlink", "Unlink", cx).snug().disabled(busy).on_click(move |_, _, cx| p_unlink.update(cx, SettingsPage::unlink_vault));
 		let waiting_el = status
 			.waiting
 			.as_ref()
@@ -220,18 +209,11 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatus, ui: &Va
 			.enumerate()
 			.map(|(i, v)| {
 				let (p, path) = (page.clone(), v.path.clone());
-				let mut btn = keys::plain(PAGE, &format!("vault-pick-{i}"), v.name.clone(), cx);
-				if !busy {
-					btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.link_vault(&path, cx)));
-				}
-				btn.into_any_element()
+				keys::plain(PAGE, &format!("vault-pick-{i}"), v.name.clone(), cx).disabled(busy).on_click(move |_, _, cx| p.update(cx, |p, cx| p.link_vault(&path, cx))).into_any_element()
 			})
 			.collect();
 		let p_other = page.clone();
-		let mut other = keys::plain(PAGE, "vault-other", "Other folder…", cx);
-		if !busy {
-			other = other.on_click(move |_, window, cx| p_other.update(cx, |p, cx| p.pick_vault_folder(window, cx)));
-		}
+		let other = keys::plain(PAGE, "vault-other", "Other folder…", cx).disabled(busy).on_click(move |_, window, cx| p_other.update(cx, |p, cx| p.pick_vault_folder(window, cx)));
 		v_flex()
 			.w_full()
 			.gap(px(10.))
@@ -252,18 +234,15 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatus, ui: &Va
 	v_flex().w_full().gap(px(10.)).py(px(14.)).child(body).children(typing_row).children(err_el).into_any_element()
 }
 
-fn vault_who_writes(page: &Entity<SettingsPage>, status: &VaultStatus, teacher_name: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+fn vault_who_writes(page: &Entity<SettingsPage>, status: &VaultStatus, teacher_name: &str, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let options = vec![
 		ChoiceOption { id: "vault-teacher".into(), label: format!("{teacher_name} writes it").into() },
 		ChoiceOption { id: "vault-mine".into(), label: "I add my own words".into() },
 	];
 	let picked = usize::from(status.words == "mine");
 	let p = page.clone();
-	let seg = segmented(
-		"vault-words",
-		PAGE,
-		options,
-		picked,
+	let seg = segmented_while(
+		SegmentedSpec { id: "vault-words", page: PAGE, options, picked, busy },
 		Rc::new(move |idx, _, cx| {
 			let next = if idx == 1 { "mine" } else { "teacher" };
 			p.update(cx, |p, cx| p.set_vault_words(next, cx));

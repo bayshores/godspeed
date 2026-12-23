@@ -9,7 +9,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyWindowHandle, Context, ElementId, Entity, HeadlessAppContext, Render, SharedString, Window, div, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_core::contracts::chat::ChatKind;
@@ -20,6 +21,7 @@ use gs_services::workspace::{all_sessions, set_chat_model};
 
 use super::lesson_fixture;
 use super::screens_appearance::{settle_until, settle_until_listed, with_services};
+use super::screens_settings_agent::locked;
 use super::screens_tab_row::bounds_named;
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
@@ -28,8 +30,9 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
+use crate::look::quiet::setup_foot;
 use crate::pages::{Place, SpacePage};
-use crate::pages::ask::AskFixture;
+use crate::pages::ask::{AskFixture, AskPage, SetupCard};
 use crate::pages::lesson::Waits;
 use crate::derive::lesson_box::BoxAction;
 use crate::records::lesson::{BackgroundJob, LessonRecord, LiveWork, WorkStep, read_lesson};
@@ -481,6 +484,71 @@ fn ask_setup_foot_offers_node_beside_install_when_the_install_needs_it() {
 	for thing in ["setup-first", "setup-fix"] {
 		let shown = cx.update_window(window, |_, window, _| window.try_find(ctl("study", thing)).is_some()).unwrap();
 		assert!(shown, "{thing} is not on the card");
+	}
+}
+
+/// The setup card alone, as it is drawn while the setup runs something or not.
+struct SetupFoot {
+	ask: Entity<AskPage>,
+	health: AgentHealthSummary,
+	busy: bool,
+}
+
+impl Render for SetupFoot {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let mut card = SetupCard::of(self.ask.clone(), cx);
+		card.health = self.health.clone();
+		card.busy = self.busy;
+		div().size_full().p(px(24.)).children(setup_foot(&card, window, cx))
+	}
+}
+
+/// While the setup runs something, the keys that would wait for it are off, and one that only opens
+/// a page still works.
+#[test]
+fn the_setup_cards_keys_are_off_while_the_setup_runs_something() {
+	let (mut cx, _, frame) = open_space_with_fixture(1440., AskFixture { models: sample_models(), health: unhealthy_setup() });
+	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
+	let with = |change: fn(&mut AgentHealthSummary)| {
+		let mut health = unhealthy_setup();
+		change(&mut health);
+		health
+	};
+	let node = SetupFix::Open { label: "Get Node.js", link: "https://example.com/node".into() };
+	let mut install = with(|health| health.fix = Some(SetupFix::RunInstall));
+	install.first = Some(node);
+	let cases: [(AgentHealthSummary, &[&str], &[&str]); 6] = [
+		(unhealthy_setup(), &["setup-fix", "setup-pick-claude", "setup-pick-codex"], &[]),
+		(with(|health| health.fix = Some(SetupFix::Update)), &["setup-fix"], &[]),
+		(with(|health| health.fix = Some(SetupFix::Recheck)), &["setup-fix"], &[]),
+		(install, &["setup-fix"], &["setup-first"]),
+		(with(|health| health.login_url = Some("https://example.com/sign-in".into())), &["setup-cancel"], &[]),
+		(
+			with(|health| {
+				health.login_url = Some("https://example.com/sign-in".into());
+				health.login_takes_code = true;
+			}),
+			&["login-submit", "login-cancel"],
+			&[],
+		),
+	];
+	let (window, foot) = headless::open(&mut cx, size(px(720.), px(480.)), |_, cx| cx.new(|_| SetupFoot { ask, health: unhealthy_setup(), busy: false }));
+	for (health, waits, works) in cases {
+		for busy in [true, false] {
+			cx.update(|cx| {
+				foot.update(cx, |foot, cx| {
+					(foot.health, foot.busy) = (health.clone(), busy);
+					cx.notify();
+				});
+			});
+			settle(&mut cx, window);
+			for key in waits {
+				assert_eq!(locked(&mut cx, window, ctl("study", key)), busy, "{key} with busy {busy}");
+			}
+			for key in works {
+				assert!(!locked(&mut cx, window, ctl("study", key)), "{key} is off with busy {busy}");
+			}
+		}
 	}
 }
 

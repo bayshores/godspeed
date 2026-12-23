@@ -380,8 +380,7 @@ impl SettingsPage {
 			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Pick a notes folder".into()) },
 			Rc::new(move |paths, cx| {
 				if let Some(path) = paths.into_iter().next() {
-					let path_str = path.to_string_lossy().into_owned();
-					let _ = page.update(cx, |page, cx| page.change_vault_field(vault_path_body(Some(&path_str)), cx));
+					let _ = page.update(cx, |page, cx| page.land_picked_folder(&path.to_string_lossy(), cx));
 				}
 			}),
 			move |why, cx| {
@@ -392,6 +391,17 @@ impl SettingsPage {
 			},
 			cx,
 		);
+	}
+
+	/// The folder chosen in the picker, which stays open while the keys behind it still work: one
+	/// chosen while another change runs is not taken, and the card says so.
+	pub(crate) fn land_picked_folder(&mut self, path: &str, cx: &mut Context<Self>) {
+		if self.vault_busy {
+			self.vault_error = Some("Wait for the last change to finish, then pick the folder again.".into());
+			cx.notify();
+			return;
+		}
+		self.link_vault(path, cx);
 	}
 
 	pub(crate) fn open_vault_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {

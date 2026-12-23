@@ -1,8 +1,10 @@
-// Modified for godspeed: the letter reveal's caret and its objects' fades (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal's caret and its objects' fades, and tables that scroll sideways only when their columns can not shrink further (NOTICE-MODIFICATIONS.md).
 use std::{
     borrow::Cow,
+    cell::Cell,
     collections::HashMap,
     ops::Range,
+    rc::Rc,
     sync::{Arc, Mutex, OnceLock},
 };
 
@@ -17,7 +19,7 @@ use gpui::{
 use markdown::mdast;
 
 use crate::{
-    GlobalState, ScrollableMask, Scrollbar, StyledExt, h_flex,
+    ElementExt as _, GlobalState, ScrollableMask, Scrollbar, StyledExt, TestSupportExt as _, h_flex,
     scrollable_mask::horizontal_scroll_area,
     text::{
         CodeBlockActionsFn, CodeBlockHighlighterFn, Link, LinkClickHandlerFn, LinkFn,
@@ -2151,6 +2153,26 @@ impl Clone for TableDataCache {
     }
 }
 
+impl Table {
+    /// Modified for godspeed: puts the selected cells of `old`, this table before more of it was
+    /// written, into this one. Gives whether it did: only when each reads the same here.
+    pub(super) fn carry_selection(&mut self, old: &Table) -> bool {
+        for (row_ix, row) in old.children.iter().enumerate() {
+            for (ix, cell) in row.children.iter().enumerate() {
+                if !cell.children.has_selection() {
+                    continue;
+                }
+                let new = self.children.get_mut(row_ix);
+                match new.and_then(|row| row.children.get_mut(ix)) {
+                    Some(new) if new == cell => *new = cell.clone(),
+                    _ => return false,
+                }
+            }
+        }
+        true
+    }
+}
+
 impl PartialEq for TableDataCache {
     fn eq(&self, _: &Self) -> bool {
         true
@@ -3706,6 +3728,15 @@ const CELL_PAD_PX: f32 = 24.0; // px_3 horizontal padding
 const CELL_MIN_PX: f32 = 48.0;
 const CELL_BORDER_PX: f32 = 1.0; // border_r_1 drawn by every column but the last
 
+/// Modified for godspeed: what the cells of a table ask of its columns, one entry for each column.
+#[derive(Debug, PartialEq)]
+struct MeasuredColumns {
+    /// The width that fits the widest cell line, with the default padding and the border.
+    widths: Vec<f32>,
+    /// The widest inline object, such as a formula: it never wraps, so a narrower column cuts it.
+    objects: Vec<f32>,
+}
+
 /// The max-content width of every table column: the widest cell line,
 /// shaped with the runs the cell renders with, plus the cell's padding and
 /// border. Never capped: a cap would clip overflowing text *and* leave it
@@ -3716,7 +3747,7 @@ fn measure_table_columns(
     node_cx: &NodeContext,
     window: &mut Window,
     cx: &mut App,
-) -> Vec<f32> {
+) -> MeasuredColumns {
     let text_styles = TableTextStyles::new(&node_cx.style, window);
     let rem_size = window.rem_size();
     let mono_family = cx.theme().tokens.typography.mono;
@@ -3755,12 +3786,13 @@ fn measure_table_columns(
     // Resource-backed cells must be measured again, even when their text is
     // unchanged. Keep callbacks outside the cache lock and do not retain their
     // widths: a loaded image or a plugin can get narrower as well as wider.
-    let mut col_w = measured.widths.clone();
+    let mut widths = measured.widths.clone();
+    let mut objects = vec![0.; col_count];
     for &(row_ix, ix) in &measured.custom_cells {
         let cell = &table.children[row_ix].children[ix];
         let items = cell.children.inline_flow_items(None, &[], &[], node_cx, cx);
         let style = text_styles.row_refinement(row_ix).clone();
-        let width = window.with_text_style(Some(style), |window| {
+        let (width, object) = window.with_text_style(Some(style), |window| {
             super::inline_flow::intrinsic_width(&items, window, cx)
         });
         let border = if ix + 1 < col_count {
@@ -3768,9 +3800,10 @@ fn measure_table_columns(
         } else {
             0.
         };
-        col_w[ix] = col_w[ix].max(f32::from(width) + CELL_PAD_PX + border);
+        widths[ix] = widths[ix].max(f32::from(width) + CELL_PAD_PX + border);
+        objects[ix] = f32::max(objects[ix], object.into());
     }
-    col_w
+    MeasuredColumns { widths, objects }
 }
 
 // The first measurement still visits all ordinary cells. This cache avoids
@@ -4337,7 +4370,10 @@ impl BlockNode {
     ///   fits onto a line of its own.
     /// - Narrower than the column floors: the default layout clips, while
     ///   `style.table` overflow-x: scroll keeps the floors and scrolls
-    ///   horizontally, so no content ever becomes unreachable.
+    ///   horizontally, so no content ever becomes unreachable. Modified for
+    ///   godspeed: its floors are the default layout's, raised only to the
+    ///   widest inline object of a column, so a table that is not cut there
+    ///   looks the same in both.
     ///
     /// `white_space: nowrap` on `style.table_cell` composes like in CSS: the
     /// refinement keeps cell text on a single line, and the scroll layout
@@ -4351,16 +4387,6 @@ impl BlockNode {
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
-        // A scrolling column stops shrinking (and the table starts to scroll)
-        // at a floor scaled to its content: roughly the width at which the
-        // text wraps to `CELL_WRAP_MAX_LINES` lines, clamped between the two
-        // bounds so moderate columns can still wrap meaningfully while one
-        // huge column cannot push the scroll threshold arbitrarily high.
-        const CELL_WRAP_MAX_LINES: f32 = 2.0;
-        const CELL_WRAP_MIN_PX: f32 = 160.0;
-        const CELL_WRAP_MAX_PX: f32 = 480.0;
-        const TABLE_BORDER_PX: f32 = 2.0; // the frame's border_1, left + right
-
         let table = match item {
             BlockNode::Table(table) => table,
             _ => return div().into_any_element(),
@@ -4373,36 +4399,38 @@ impl BlockNode {
             .map(|row| row.children.len())
             .max()
             .unwrap_or(0);
-        let col_w = measure_table_columns(table, col_count, node_cx, window, cx);
+        let measured = measure_table_columns(table, col_count, node_cx, window, cx);
         let scroll = matches!(style.table().overflow.x, Some(Overflow::Scroll));
         let nowrap = style.table_cell().text.white_space == Some(WhiteSpace::Nowrap);
         let rem_size = window.rem_size();
         let wrap_min_px = f32::from(rems(4.).to_pixels(rem_size));
         // Widths were measured with the default cell padding.
-        let padding_delta = table_cell_padding_x(style, rem_size) - CELL_PAD_PX;
+        let padding = table_cell_padding_x(style, rem_size);
+        let padding_delta = padding - CELL_PAD_PX;
         // Lengths are rounded to device pixels for layout. Round the content
         // widths up, or a column can lose the fraction of a pixel that keeps
         // its text on one line.
         let scale_factor = window.scale_factor();
         let device_ceil = |width: f32| (width * scale_factor).ceil() / scale_factor;
-        let columns: Vec<TableColumn> = col_w
+        let columns: Vec<TableColumn> = measured
+            .widths
             .iter()
+            .zip(&measured.objects)
             .enumerate()
-            .map(|(ix, &w)| {
+            .map(|(ix, (&w, &object))| {
                 let w = w + padding_delta;
-                let floor = if scroll && nowrap {
-                    w
-                } else if scroll {
-                    (w / CELL_WRAP_MAX_LINES)
-                        .clamp(CELL_WRAP_MIN_PX, CELL_WRAP_MAX_PX)
-                        .min(w)
-                } else {
-                    w.min(wrap_min_px)
-                };
                 let divider = if ix + 1 < col_count {
                     CELL_BORDER_PX
                 } else {
                     0.
+                };
+                // Modified for godspeed: see the floors in the doc comment.
+                let floor = if scroll && nowrap {
+                    w
+                } else if scroll {
+                    w.min(wrap_min_px.max(object + padding + divider))
+                } else {
+                    w.min(wrap_min_px)
                 };
                 let max = device_ceil(w - divider);
                 TableColumn {
@@ -4423,19 +4451,33 @@ impl BlockNode {
             .border_color(style.border())
             .refine_style(style.table());
         let body = if scroll {
-            let scroll_handle = window
+            let (scroll_handle, drawn_offset) = window
                 .use_keyed_state(
                     block_element_id("table-scroll", table.span, options.ix),
                     cx,
-                    |_, _| ScrollHandle::default(),
+                    |_, _| (ScrollHandle::default(), Rc::new(Cell::new(Pixels::ZERO))),
                 )
                 .read(cx)
                 .clone();
+            // Modified for godspeed: the frame's own border, which `style.table` can take away.
+            let border_w = [frame.border_widths.left, frame.border_widths.right]
+                .into_iter()
+                .flatten()
+                .map(|width| f32::from(width.to_pixels(rem_size)))
+                .sum::<f32>();
             let min_total_w = columns
                 .iter()
                 .map(|column| column.min + column.divider)
                 .sum::<f32>()
-                + TABLE_BORDER_PX;
+                + border_w;
+            // Modified for godspeed: a range to reveal can stand in a column that is scrolled off.
+            let revealed = Self::revealed_column(table, node_cx).map(|ix| {
+                let left = columns[..ix]
+                    .iter()
+                    .map(|column| column.min + column.divider)
+                    .sum::<f32>();
+                (px(left), px(left + columns[ix].min + border_w))
+            });
             // Scroll viewport owns the visible frame, including any
             // caller-provided radius. Keeping the border here makes the
             // rounded frame stable while the wider row track moves below it.
@@ -4445,7 +4487,7 @@ impl BlockNode {
             // gesture is locked to its starting axis and a horizontal swipe
             // is consumed before an ancestor scroller (`gpui::list` under
             // `TextView::scrollable`) can take its vertical component.
-            horizontal_scroll_area(
+            let area = horizontal_scroll_area(
                 block_element_id("table", table.span, options.ix),
                 &scroll_handle,
                 &frame,
@@ -4455,8 +4497,36 @@ impl BlockNode {
                 // `w(min_total_w)` keeps the floors once they are reached,
                 // letting the track exceed the viewport and scroll.
                 div().min_w_full().w(px(min_total_w)).children(rows),
-            )
-            .into_any_element()
+            );
+            // Modified for godspeed: named for the app's layout check, as each cell is.
+            let start = table.span.map_or(options.ix, |span| span.start);
+            let moved = scroll_handle.clone();
+            div()
+                .id(ElementId::Name(
+                    format!("reg:sideways:table-{start}").into(),
+                ))
+                .w_full()
+                .child(area)
+                // Modified for godspeed: picked words stay picked when the table moves under them.
+                // Runs after the scroll area, which holds the offset to its content.
+                .on_prepaint(move |bounds, _, cx| {
+                    // The frame that is asked for while a reveal is pending shows the column. The
+                    // left edge comes last, so a column wider than the frame shows its start.
+                    if let Some((left, right)) = revealed {
+                        let offset = moved.offset();
+                        let x = offset.x.min(bounds.size.width - right).max(-left);
+                        moved.set_offset(Point::new(x, offset.y));
+                    }
+                    let offset = moved.offset().x;
+                    if drawn_offset.replace(offset) == offset {
+                        return;
+                    }
+                    if let Some(view) = GlobalState::global(cx).text_view_state() {
+                        view.update(cx, |state, cx| state.hold_finished_selection(cx));
+                    }
+                })
+                .test_support()
+                .into_any_element()
         } else {
             div()
                 // Scopes the row ids to this table, as the scroll area's id
@@ -4486,6 +4556,17 @@ impl BlockNode {
                     .child(f(&table.cached_table_data(), window, cx))
             }))
             .into_any_element()
+    }
+
+    /// Modified for godspeed: the column of the cell a pending reveal starts in.
+    fn revealed_column(table: &Table, node_cx: &NodeContext) -> Option<usize> {
+        let start = table.span?.start;
+        node_cx.reveal.as_ref()?;
+        let columns = table.children.iter().flat_map(|row| 0..row.children.len());
+        columns.enumerate().find_map(|(cell_ordinal, ix)| {
+            let key = TextLeafKey::table_cell(start, cell_ordinal);
+            node_cx.reveal_at(Some(key), 0, usize::MAX).map(|_| ix)
+        })
     }
 
     /// Corner radii for the first and last table rows, derived from the
@@ -4588,6 +4669,10 @@ impl BlockNode {
                 cells.push(
                     TableCellElement(
                         div()
+                            // Modified for godspeed: what a column cuts is judged by its cell.
+                            .id(ElementId::Name(
+                                format!("reg:table-cell-{row_ix}-{ix}").into(),
+                            ))
                             .flex_basis(px(0.))
                             .flex_grow(CELL_GROW)
                             .min_w(px(column.min))
@@ -4608,6 +4693,7 @@ impl BlockNode {
                             .py(px(7.))
                             .refine_style(&style.table_cell())
                             .children(content)
+                            .test_support()
                             .into_any_element(),
                     )
                     .into_any_element(),
@@ -5908,12 +5994,13 @@ mod tests {
             let mut cached = None;
             for expected in [400, 600, 10, 400] {
                 width.store(expected, std::sync::atomic::Ordering::Relaxed);
-                let measured = measure_table_columns(&table, 1, &node_cx, window, cx)[0];
+                let measured = measure_table_columns(&table, 1, &node_cx, window, cx);
                 let current = cached_column_widths(&table);
                 assert_eq!(
-                    measured,
+                    measured.widths[0],
                     current.widths[0].max(expected as f32 + CELL_PAD_PX)
                 );
+                assert_eq!(measured.objects, vec![expected as f32]);
                 assert_eq!(current.custom_cells, vec![(1, 0)]);
                 if let Some(cached) = cached.replace(current.clone()) {
                     assert!(Arc::ptr_eq(&cached, &current));
@@ -6064,7 +6151,7 @@ mod tests {
             let cached =
                 window.with_text_style(Some(style.subtract(&Default::default())), |window| {
                     let (widths, shaped) = record_shaped_lines(|| {
-                        measure_table_columns(&table, 2, &node_cx, window, cx)
+                        measure_table_columns(&table, 2, &node_cx, window, cx).widths
                     });
                     assert_eq!(widths, vec![40960. + CELL_PAD_PX + CELL_BORDER_PX, 184.]);
                     assert!(shaped.iter().any(|line| line == &long));
@@ -6078,7 +6165,7 @@ mod tests {
                     let cloned = table.clone();
                     for same in [&table, &cloned] {
                         let (again, shaped) = record_shaped_lines(|| {
-                            measure_table_columns(same, 2, &node_cx, window, cx)
+                            measure_table_columns(same, 2, &node_cx, window, cx).widths
                         });
                         assert_eq!(again, widths);
                         assert!(shaped.is_empty());
@@ -6087,13 +6174,14 @@ mod tests {
 
                     // A different column count changes which cells draw borders.
                     assert_eq!(
-                        measure_table_columns(&cloned, 3, &node_cx, window, cx),
+                        measure_table_columns(&cloned, 3, &node_cx, window, cx).widths,
                         vec![widths[0], widths[1] + CELL_BORDER_PX, CELL_MIN_PX]
                     );
                     assert!(!Arc::ptr_eq(&cached, &cached_column_widths(&cloned)));
                     assert!(Arc::ptr_eq(&cached, &cached_column_widths(&table)));
                     assert!(
                         measure_table_columns(&Table::default(), 0, &node_cx, window, cx)
+                            .widths
                             .is_empty()
                     );
                     cached
@@ -6173,7 +6261,7 @@ mod tests {
                     ..Default::default()
                 };
                 window.with_text_style(Some(style.subtract(&Default::default())), |window| {
-                    let widths = measure_table_columns(&table, 2, &node_cx, window, cx);
+                    let widths = measure_table_columns(&table, 2, &node_cx, window, cx).widths;
                     for (width, expected) in widths.iter().zip(expected) {
                         assert!((width - expected).abs() < 0.01, "{width} != {expected}");
                     }
@@ -6182,7 +6270,7 @@ mod tests {
                         assert!(!Arc::ptr_eq(&previous, &cached));
                     }
                     assert_eq!(
-                        measure_table_columns(&table, 2, &node_cx, window, cx),
+                        measure_table_columns(&table, 2, &node_cx, window, cx).widths,
                         widths
                     );
                     assert!(Arc::ptr_eq(&cached, &cached_column_widths(&table)));
@@ -6216,7 +6304,7 @@ mod tests {
                     };
                     assert!(table.column_widths_cache.0.lock().unwrap().is_none());
                     assert_eq!(
-                        measure_table_columns(table, 1, &node_cx, window, cx),
+                        measure_table_columns(table, 1, &node_cx, window, cx).widths,
                         vec![expected]
                     );
                     let cached = cached_column_widths(table);
@@ -6263,7 +6351,7 @@ mod tests {
             cx.set_global(theme);
             let font_size = window.text_style().font_size.to_pixels(window.rem_size());
             (
-                measure_table_columns(&table, 1, &node_cx, window, cx),
+                measure_table_columns(&table, 1, &node_cx, window, cx).widths,
                 font_size,
             )
         });
@@ -6322,7 +6410,11 @@ mod tests {
             window.with_text_style(Some(style.subtract(&Default::default())), |window| {
                 assert_eq!(
                     measure_table_columns(&table, 1, &node_cx, window, cx),
-                    vec![100. + CELL_PAD_PX]
+                    // The image shrinks with its cell, so it holds no width of its own.
+                    MeasuredColumns {
+                        widths: vec![100. + CELL_PAD_PX],
+                        objects: vec![0.],
+                    }
                 );
             });
         });

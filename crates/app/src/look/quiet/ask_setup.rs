@@ -80,11 +80,11 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 				Key::new(ctl(PAGE, "login-submit"), KeyKind::Tile)
 					.h(tokens.size.key)
 					.px(tokens.space.key_side)
-					.when(model.busy, |el| el.opacity(0.6))
+					.disabled(model.busy)
 					.child(Words::new("Submit code", Role::MainKey, tokens.text.on_main).named(PAGE, "login-submit"))
 					.on_click(move |_, window, cx| ask_submit.update(cx, |page, cx| page.submit_login_code(window, cx))),
 			)
-			.child(keys::quiet(PAGE, "login-cancel", "Cancel", cx).on_click(move |_, _, cx| ask_cancel.update(cx, |page, cx| page.cancel_setup_login(cx))))
+			.child(keys::quiet(PAGE, "login-cancel", "Cancel", cx).disabled(model.busy).on_click(move |_, _, cx| ask_cancel.update(cx, |page, cx| page.cancel_setup_login(cx))))
 	});
 
 	let fix_key = if health.login_url.is_some() && !health.login_takes_code {
@@ -94,6 +94,7 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 			Key::new(ctl(PAGE, "setup-cancel"), KeyKind::Tile)
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
+				.disabled(model.busy)
 				.child(Words::new("Cancel sign-in", Role::Key, tokens.text.one).named(PAGE, "setup-cancel"))
 				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.cancel_setup_login(cx))),
 		)
@@ -127,13 +128,13 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 	)
 }
 
-/// The key named `thing` that does `fix`.
+/// The key named `thing` that does `fix`, off while the setup runs something. A page still opens then.
 fn fix_button(model: &SetupCard, thing: &str, fix: &SetupFix, cx: &App) -> Key {
 	let ask = model.ask.clone();
 	let tokens = &cx.look().tokens;
 	// The key of what comes first is the main one then.
 	let (install_role, install_ink) = if model.health.first.is_some() { (Role::Key, tokens.text.one) } else { (Role::MainKey, tokens.text.on_main) };
-	match fix {
+	let key = match fix {
 		SetupFix::SignIn => Key::new(ctl(PAGE, thing), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
@@ -162,5 +163,6 @@ fn fix_button(model: &SetupCard, thing: &str, fix: &SetupFix, cx: &App) -> Key {
 			.px(tokens.space.key_side)
 			.child(Words::new("Check again", Role::Key, tokens.text.one).named(PAGE, thing))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.recheck_setup(cx))),
-	}
+	};
+	key.disabled(model.busy && !matches!(fix, SetupFix::Open { .. }))
 }

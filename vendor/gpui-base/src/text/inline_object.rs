@@ -1,4 +1,4 @@
-// Modified for godspeed: an object is selected in a right-to-left paragraph too (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: an object is selected in a right-to-left paragraph too, and the width it keeps (NOTICE-MODIFICATIONS.md).
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -103,6 +103,16 @@ impl MeasuredInlineObject {
             }
         }
         result
+    }
+
+    /// Modified for godspeed: the width the object never gets narrower than. The plain-text fallback
+    /// has none, since [`Self::fit_text`] scales it down.
+    pub fn kept_width(&self) -> Pixels {
+        if self.content.is_some() {
+            self.metrics.size.width
+        } else {
+            Pixels::ZERO
+        }
     }
 
     pub fn fit_text(mut self, width: Option<Pixels>) -> Self {

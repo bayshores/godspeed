@@ -136,11 +136,16 @@ pub(crate) fn extract_when_idle(app: &Arc<App>, chat_id: &str, scope: Option<&st
 	});
 }
 
+/// A turn or an extraction of the lesson is going, so what it has left is not known yet.
+pub(super) fn is_busy(app: &App, chat_id: &str) -> bool {
+	is_turn_running(app, chat_id) || runs(app).in_flight(chat_id)
+}
+
 fn leftover(app: &Arc<App>, chat_id: &str, scope: Option<&str>) -> Result<(), String> {
 	if !app.stores.settings.effective_settings()?["graph"]["enabled"].truthy() {
 		return Ok(());
 	}
-	if is_turn_running(app, chat_id) || runs(app).in_flight(chat_id) {
+	if is_busy(app, chat_id) {
 		extract_when_idle(app, chat_id, scope, LEFTOVER_IDLE_MS);
 		return Ok(());
 	}

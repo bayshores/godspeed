@@ -36,14 +36,18 @@ pub fn tex_output_for<'a>(tex: &Json, files: &'a [Json]) -> Option<&'a Json> {
 }
 
 /// Stores each .tex file's PDF as `pdfId` (removed when it has none), so every reader joins the
-/// two from the record. Returns the settled .tex files whose PDF came or went: one that gained a
-/// PDF drops its own facts, one that lost it is read after all. A file still waiting sees its PDF
-/// when its turn comes, and one that is gone waits for the folder scan.
+/// two from the record. Returns the settled .tex files to process again: one with a PDF that still
+/// has facts or contents of its own drops them, and one that lost its PDF is read after all. A file
+/// still waiting sees its PDF when its turn comes, one being read is returned by the save that ends
+/// its read, and one that is gone waits for the folder scan.
 pub fn pair_tex_files(files: &mut [Json]) -> Vec<String> {
 	let outputs: Vec<Option<Json>> = files.iter().map(|f| tex_output_for(f, files).map(|pdf| pdf["id"].clone())).collect();
 	let mut recheck = Vec::new();
 	for (file, output) in files.iter_mut().zip(outputs) {
-		if output.as_ref() == file.get("pdfId") {
+		let changed = output.as_ref() != file.get("pdfId");
+		// Its PDF came while it was being read.
+		let kept_its_own = output.is_some() && (file["sourceId"].truthy() || file["contentFp"].truthy());
+		if !changed && !kept_its_own {
 			continue;
 		}
 		if !FileStatus::of(file).is_some_and(FileStatus::is_waiting) && file["error"].as_str() != Some(FILE_NOT_FOUND) {
@@ -99,5 +103,28 @@ mod tests {
 		files.remove(1);
 		assert_eq!(pair_tex_files(&mut files), ["t"]);
 		assert!(files[0].get("pdfId").is_none());
+	}
+
+	#[test]
+	fn a_tex_whose_pdf_came_during_its_read_is_rechecked_once_the_read_ends() {
+		for (status, source) in [("ready", Some("src_t")), ("waiting-approval", None), ("failed", None)] {
+			let mut files = vec![linked("t", "HW 3.tex"), linked("p", "HW 3.pdf")];
+			files[0].try_set("status", "extracting").unwrap();
+			assert!(pair_tex_files(&mut files).is_empty(), "it is still being read");
+			assert_eq!(files[0]["pdfId"].as_str(), Some("p"));
+
+			files[0].try_set("status", status).unwrap();
+			files[0].try_set("contentFp", "abc").unwrap();
+			if let Some(source) = source {
+				files[0].try_set("sourceId", source).unwrap();
+			}
+			assert_eq!(pair_tex_files(&mut files), ["t"], "{status}");
+
+			// As it is saved once its facts are left to the PDF.
+			files[0] = linked("t", "HW 3.tex");
+			files[0].try_set("contentFp", "").unwrap();
+			files[0].try_set("pdfId", "p").unwrap();
+			assert!(pair_tex_files(&mut files).is_empty(), "{status}: rechecked without end");
+		}
 	}
 }

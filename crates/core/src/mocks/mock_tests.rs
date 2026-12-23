@@ -170,6 +170,17 @@ fn answers_are_saved_only_while_it_runs_and_the_language_and_code_only_on_code()
 }
 
 #[test]
+fn a_long_pasted_essay_and_a_long_program_are_kept_whole() {
+	let long = "a".repeat(25_000);
+	let live = running();
+	let essay = with_answer(&live, "q2", &json!({ "text": long.as_str(), "seconds": 5 }));
+	assert_eq!(essay["answers"]["q2"]["text"].str_or_empty().len(), long.len());
+	let program = with_answer(&live, "q1", &json!({ "text": "", "language": "python", "code": { "python": long.as_str() }, "seconds": 5 }));
+	let kept = &program["answers"]["q1"];
+	assert_eq!((kept["text"].str_or_empty().len(), kept["code"]["python"].str_or_empty().len()), (long.len(), long.len()));
+}
+
+#[test]
 fn code_is_kept_only_in_known_languages_and_cut_to_the_longest_answer() {
 	let raw = json!({ "ruby": "x", "python": "p".repeat(ANSWER_MAX + 5), "javascript": 3 });
 	let code = parse_mock_code(&raw);

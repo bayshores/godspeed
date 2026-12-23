@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::{App, Context, SharedString, Window};
+use gpui_kit::{App, Context, Window};
 
 use super::graph::{CachedScene, GraphPage};
 use super::graph_camera::FLIGHT_MS;
@@ -48,23 +48,7 @@ pub(super) fn anchor_origin(sky: &Sky, scope: Option<&str>) -> (f32, f32) {
 	sky.anchor(scope).map_or((0., 0.), |block| (block.page.0, block.page.1))
 }
 
-/// The spaces All spaces reads after the open one `scope`: the other open spaces in the app's
-/// order, then Unsorted, the facts in no space, unless they are the open one.
-fn other_spaces(scope: Option<&SharedString>, cx: &App, frame: &gpui_kit::Entity<crate::frame::Frame>) -> Vec<Option<SharedString>> {
-	let feed = frame.read(cx).feed().read(cx);
-	let open: Vec<Option<SharedString>> = feed.data().spaces.ready().into_iter().flatten().filter(|space| !space.closed && Some(&space.id) != scope).map(|space| Some(space.id.clone())).collect();
-	open.into_iter().chain(scope.is_some().then_some(None)).collect()
-}
-
 impl GraphPage {
-	/// The spaces to read with the open one while All spaces is on, else None.
-	pub(super) fn wide_read(&self, cx: &App) -> Option<Vec<Option<SharedString>>> {
-		if self.spaces == Spaces::One {
-			return None;
-		}
-		Some(self.frame.upgrade().map_or_else(Vec::new, |frame| other_spaces(self.scope.as_ref(), cx, &frame)))
-	}
-
 	/// True while every space is drawn.
 	pub(super) fn shows_all(&self) -> bool {
 		self.data.ready().is_some_and(|data| !data.blocks.is_empty())

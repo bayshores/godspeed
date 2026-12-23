@@ -13,6 +13,7 @@ use super::settings_record::record_or_new;
 use crate::App;
 use crate::outcome::{Outcome, Stop, refuse};
 use crate::spaces::resume_spaces;
+use crate::turns::agent_catch_up::catch_up_lessons_later;
 
 /// Replaces `section` with `body` and answers the saved settings record. A refusal is worded for
 /// the learner.
@@ -24,9 +25,11 @@ pub fn put_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Outco
 	};
 	let graph_was_on = graph_is_on(app)?;
 	let next = store_section(app, section, parsed)?;
-	// Space files saved and groupings due while the graph was off wait for it to come back on.
+	// Space files saved, groupings due and lessons taught while the graph was off wait for it to
+	// come back on.
 	if section == "graph" && !graph_was_on && graph_is_on(app)? {
 		resume_spaces(app);
+		catch_up_lessons_later(app, None);
 	}
 	Ok(next)
 }
@@ -108,6 +111,7 @@ mod tests {
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::graph::topics::topic_grouping_pending;
+	use crate::turns::agent_catch_up::tests::{handed_out, taught_lesson, waits_to_be_read};
 
 	#[test]
 	fn a_section_replaces_only_itself_and_the_record_starts_bare() {
@@ -176,6 +180,18 @@ mod tests {
 		assert!(!topic_grouping_pending(&app, &id));
 		put_settings_section(&app, "graph", &json!({ "enabled": true })).unwrap();
 		assert!(topic_grouping_pending(&app, &id));
+	}
+
+	#[tokio::test]
+	async fn turning_the_graph_on_reads_the_lessons_taught_while_it_was_off() {
+		let root = scratch_dir("graph-back-on-lessons");
+		let app = test_app(&root);
+		put_settings_section(&app, "graph", &json!({ "enabled": false })).unwrap();
+		let lesson = taught_lesson(&app, None);
+		put_settings_section(&app, "general", &json!({})).unwrap();
+		assert!(!waits_to_be_read(&app, &lesson), "the graph is still off");
+		put_settings_section(&app, "graph", &json!({ "enabled": true })).unwrap();
+		handed_out(&app, &lesson).await;
 	}
 
 	#[test]

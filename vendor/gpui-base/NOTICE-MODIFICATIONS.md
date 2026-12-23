@@ -59,6 +59,14 @@ A drag after a double-click released outside the field also took the double-clic
 | `src/input/base/state.rs` | A press forgets the word of an earlier double-click (`on_mouse_down`). Enter reads the indentation of the whole line, not of the visual row (`indent_of_next_line_at` and the bracket split in `enter`). Unit tests of these and of Up, in `tests::godspeed`, which `node scripts/test-gpui-base-patch.mjs` runs too. |
 | `src/input/base/movement.rs` | Up with a selection moves from the start of the selection (`move_vertical`). |
 
+## A selection outlives a change after it
+
+Any text that did not extend the one before dropped the whole selection. godspeed rewrites a formula's delimiters once the formula closes, so words picked in an earlier paragraph of a reply still being written lost their selection.
+
+| Where | Change |
+|---|---|
+| `src/text/state.rs` | `set_text` keeps a selection that ends in blocks before the first changed byte (`keeps_selection`). Once the new text is parsed, the blocks up to the last selected one are put back with their selection, only when they are equal in both documents (`carry_selection`); of a table that is still being written, only the selected cells have to be equal (`Table::carry_selection`, `src/text/node.rs`). Otherwise the selection is dropped (`settle_selection`), also when an append changes a block that holds part of a selection kept by its words. Unit tests, in `tests::kept_selection`, which `node scripts/test-gpui-base-patch.mjs` runs too. |
+
 ## A double-click takes a whole word
 
 A double-click on a word in Greek, Hebrew, Arabic, Korean or Hindi selected one letter, and on a flag or a joined emoji a part of it. The text view and the text field each had their own copy of the rule, which knew only Latin and Cyrillic letters.
@@ -98,6 +106,18 @@ A selection was drawn between the caret places of its two ends, which in Hebrew 
 | `src/text/mod.rs`, `src/text_selection.rs`, `src/selectable_text.rs` | Selectable text outside a text view selects and paints by the same rules. |
 
 `node scripts/test-gpui-base-patch.mjs` runs the unit tests.
+
+## A wide table scrolls sideways
+
+A table whose columns could not shrink far enough was cut at the view's right edge, and a formula wider than its column was cut at the column's edge. Stock GPUI Kit can scroll a table sideways, but its columns then stop shrinking at 160 to 480 points, so a table of long sentences would scroll instead of wrapping.
+
+| Where | Change |
+|---|---|
+| `src/text/node.rs` | With sideways scroll on, a column shrinks as far as without it (4 rem), but never below its widest formula, image or mark that keeps its width (`MeasuredColumns`, `render_table`), and the row's width counts the frame's real border. A range to reveal in a column out of sight scrolls the table to it (`revealed_column`). When the table moves, a finished selection keeps its exact words (`hold_finished_selection`, `src/text/state.rs`). The scroll area and each cell carry a `reg:` name, which godspeed's layout check reads. The unit tests of the column widths cover the widest object. |
+| `src/text/inline_flow.rs` | `intrinsic_width` also gives the width of the widest object. |
+| `src/text/inline_object.rs` | `kept_width`: the width an object never gets narrower than. |
+
+godspeed's tests of it are in `crates/app/src/layout_check/screens_reading_tables.rs`.
 
 ## Bold text and streamed highlight fades
 

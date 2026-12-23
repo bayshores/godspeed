@@ -1,4 +1,4 @@
-// Modified for godspeed: the letter reveal's caret and its objects' fades, what hangs after an object at a line's end, and rows that run from right to left (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal's caret and its objects' fades, what hangs after an object at a line's end, rows that run from right to left, and the widest object of a table cell (NOTICE-MODIFICATIONS.md).
 mod part_order;
 
 use smallvec::{SmallVec, smallvec};
@@ -960,11 +960,13 @@ impl MeasureItem {
 }
 
 /// Intrinsic width for table sizing, using the same objects and wrapping inputs as painting.
+///
+/// Modified for godspeed: also gives the width of the widest object, which can not wrap.
 pub(super) fn intrinsic_width(
     items: &[InlineFlowItem],
     window: &mut Window,
     cx: &mut App,
-) -> Pixels {
+) -> (Pixels, Pixels) {
     let items = items.iter().map(MeasureItem::from).collect::<Vec<_>>();
     let line_height = window.line_height();
     let rem_size = window.rem_size();
@@ -989,9 +991,16 @@ pub(super) fn intrinsic_width(
             _ => None,
         })
         .collect::<Vec<_>>();
-    layout_flow(&items, &images, &window.text_style(), None, window, cx)
-        .size
-        .width
+    let layout = layout_flow(&items, &images, &window.text_style(), None, window, cx);
+    let widest_object = layout
+        .fragments
+        .iter()
+        .map(|fragment| match fragment {
+            PositionedFragment::Object { object, .. } => object.kept_width(),
+            _ => Pixels::ZERO,
+        })
+        .fold(Pixels::ZERO, Pixels::max);
+    (layout.size.width, widest_object)
 }
 
 fn prepare_objects(

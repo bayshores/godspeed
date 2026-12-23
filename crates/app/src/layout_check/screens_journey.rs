@@ -27,6 +27,7 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
+use crate::pages::graph::GraphPage;
 use crate::pages::graph_spaces::Spaces;
 use crate::pages::lesson::Waits;
 use crate::pages::{Place, SpacePage};
@@ -151,23 +152,50 @@ fn seed_other_graph(app: &gs_services::App, space_id: &str) {
 	}
 }
 
-/// With All spaces on, deleting every fact of two spaces through the services leaves none drawn:
-/// the read with no facts turns All spaces off, and the open space is read again alone.
-#[test]
-fn deleting_every_fact_with_all_spaces_on_leaves_none_drawn() {
-	let (_scratch, app) = silent_scratch_app();
+/// Two spaces with a graph each, drawn together: the Graph of `open` with All spaces on.
+struct TwoSpaces {
+	_scratch: Scratch,
+	app: Arc<gs_services::App>,
+	open: String,
+	other: String,
+	cx: HeadlessAppContext,
+	window: AnyWindowHandle,
+	graph: Entity<GraphPage>,
+}
+
+fn open_all_spaces() -> TwoSpaces {
+	let (scratch, app) = silent_scratch_app();
 	let space = |name: &str| app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].str_or_empty().to_owned();
 	let (open, other) = (space("Linear Algebra"), space("Spanish"));
 	seed_graph_ledger(&app, &open).unwrap();
 	seed_other_graph(&app, &other);
-	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::Space { id: open.into(), page: SpacePage::Graph });
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::Space { id: open.clone().into(), page: SpacePage::Graph });
 	let graph = cx.update(|cx| frame.read(cx).graph().clone());
 	wait_until(&mut cx, window, "the open space's graph and the list of spaces", |cx| {
 		cx.update(|cx| graph.read(cx).data.ready().is_some_and(|d| !d.facts.is_empty()) && frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.len() >= 2))
 	});
 	cx.update(|cx| graph.update(cx, |g, cx| g.set_all_spaces(true, cx)));
 	wait_until(&mut cx, window, "both spaces' facts", |cx| cx.update(|cx| graph.read(cx).data.ready().is_some_and(|d| d.blocks.len() == 2 && d.facts.iter().any(|f| f.id.starts_with("g_")))));
+	TwoSpaces { _scratch: scratch, app, open, other, cx, window, graph }
+}
 
+/// With All spaces on, a space that is closed leaves the picture and one that is reopened comes
+/// back, each on the read its own change starts: nothing else reads the graph again.
+#[test]
+fn a_space_closed_or_reopened_with_all_spaces_on_leaves_or_joins_the_picture() {
+	let TwoSpaces { _scratch, app, open, other, mut cx, window, graph } = open_all_spaces();
+	let (open, shown): (Option<SharedString>, Option<SharedString>) = (Some(open.into()), Some(other.clone().into()));
+	for (closed, drawn) in [(true, vec![open.clone()]), (false, vec![open, shown])] {
+		gs_services::spaces::update_space(&app, &other, &json!({ "closed": closed })).unwrap();
+		wait_until(&mut cx, window, &format!("the picture after closed is {closed}"), |cx| cx.update(|cx| graph.read(cx).data.ready().is_some_and(|d| d.blocks == drawn)));
+	}
+}
+
+/// With All spaces on, deleting every fact of two spaces through the services leaves none drawn:
+/// the read with no facts turns All spaces off, and the open space is read again alone.
+#[test]
+fn deleting_every_fact_with_all_spaces_on_leaves_none_drawn() {
+	let TwoSpaces { _scratch, mut cx, window, graph, .. } = open_all_spaces();
 	cx.update(|cx| {
 		graph.update(cx, |g, cx| {
 			let every: Vec<String> = g.data.ready().map(|d| d.facts.iter().map(|f| f.id.to_string()).collect()).unwrap_or_default();

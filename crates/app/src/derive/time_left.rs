@@ -68,11 +68,12 @@ pub(crate) struct NearestDays {
 }
 
 /// Each space's nearest open deadline still to come, by the space's id. A late deadline is left
-/// out: the tab says how near the next one is.
+/// out: the tab says how near the next one is. Of two due together it names the first in the list,
+/// as `nearest_at` does, so the space's page and its tab mean the same one.
 pub(crate) fn nearest_days(open: &[Deadline], now_ms: i64) -> HashMap<SharedString, NearestDays> {
 	let mut nearest: HashMap<SharedString, (i64, &SharedString)> = HashMap::new();
 	for (deadline, due) in open.iter().filter_map(|deadline| Some((deadline, deadline.due_ms.filter(|due| *due > now_ms)?))) {
-		nearest.entry(deadline.space_id.clone()).and_modify(|soonest| *soonest = (*soonest).min((due, &deadline.id))).or_insert((due, &deadline.id));
+		nearest.entry(deadline.space_id.clone()).and_modify(|soonest| if due < soonest.0 { *soonest = (due, &deadline.id) }).or_insert((due, &deadline.id));
 	}
 	nearest.into_iter().map(|(space, (due, deadline))| (space, NearestDays { deadline: deadline.clone(), words: days_words(due, now_ms).into() })).collect()
 }
@@ -186,19 +187,31 @@ mod tests {
 		assert_eq!(day_words(at(9, 23, 59), now()), "2 days late");
 	}
 
-	#[test]
-	fn a_tab_says_how_many_calendar_days_to_its_spaces_nearest_deadline_still_to_come() {
-		let deadline = |space: &str, due: i64| Deadline {
-			id: format!("{space}-{due}").into(),
-			space_id: space.into(),
-			space_name: space.into(),
+	fn quiz(id: &str, space: &str, due: i64) -> Deadline {
+		Deadline {
+			id: id.to_owned().into(),
+			space_id: space.to_owned().into(),
+			space_name: space.to_owned().into(),
 			name: "Quiz".into(),
 			kind: "exam".into(),
 			date: String::new(),
 			time: None,
 			due_ms: Some(due),
 			done_at: None,
-		};
+		}
+	}
+
+	#[test]
+	fn of_two_due_together_a_tab_means_the_one_its_space_names() {
+		let open = [quiz("ddl_b", "a", at(14, 9, 0)), quiz("ddl_a", "a", at(14, 9, 0))];
+		let named = nearest_at(&open.iter().collect::<Vec<_>>(), now()).map(|index| open[index].id.clone());
+		assert_eq!(named.as_deref(), Some("ddl_b"), "the first in the list");
+		assert_eq!(nearest_days(&open, now()).get("a").map(|days| days.deadline.clone()), named);
+	}
+
+	#[test]
+	fn a_tab_says_how_many_calendar_days_to_its_spaces_nearest_deadline_still_to_come() {
+		let deadline = |space: &str, due: i64| quiz(&format!("{space}-{due}"), space, due);
 		let open = [deadline("a", at(17, 9, 0)), deadline("a", at(14, 9, 0)), deadline("b", at(12, 9, 0)), deadline("c", at(11, 20, 0)), deadline("d", at(10, 9, 0))];
 		let days = nearest_days(&open, now());
 		let word = |space: &str| days.get(space).map(|days| days.words.to_string());

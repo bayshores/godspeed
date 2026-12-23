@@ -91,7 +91,8 @@ pub fn mock_format(questions: &Json, minutes: Option<&Json>) -> Result<Json, Str
 
 const TITLE_MAX: usize = 80;
 const STATEMENT_MAX: i64 = 6000;
-const ANSWER_MAX: usize = 20000;
+/// Far past any answer a learner writes: whatever is longer loses its end.
+const ANSWER_MAX: usize = 100_000;
 const FEEDBACK_MAX: i64 = 2000;
 const MAX_EXAMPLES: usize = 6;
 const MAX_PARAMS: usize = 6;

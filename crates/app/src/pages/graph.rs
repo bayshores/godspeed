@@ -499,18 +499,14 @@ impl GraphPage {
 		let Some(app) = self.app.clone() else { return };
 		let scope = self.scope.clone();
 		let read_scope = scope.clone();
-		let wide = self.wide_read(cx);
-		let all = wide.is_some();
+		let all = self.spaces != Spaces::One;
 		let layout_at = self.layout_read_at();
 		self._load = bridge::read(
 			cx,
 			"load-graph",
 			move || {
 				let named = read_scope.as_deref();
-				let (data, unread) = match wide {
-					Some(others) => load_all_spaces(&app, read_scope.as_ref(), &others),
-					None => (load_graph_data(&app, named)?, Vec::new()),
-				};
+				let (data, unread) = if all { load_all_spaces(&app, read_scope.as_ref()) } else { (load_graph_data(&app, named)?, Vec::new()) };
 				Ok::<_, String>((data, unread, read_graph_layout(&app, named)))
 			},
 			move |page, result, cx| {

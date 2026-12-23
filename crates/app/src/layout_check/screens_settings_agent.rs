@@ -418,30 +418,57 @@ fn a_sign_in_that_could_not_start_is_said_once_on_both_cards() {
 	let (window, harness) = headless::open(&mut cx, size(px(1440.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
 	show_teacher(&mut cx, window, &harness, sample_teaching_fixture());
 	let reason = "The sign-in page didn't open. Check your internet connection and try again.";
-	let mut failed = ready_health();
-	failed.checks[1].state = "failed".to_owned();
-	failed.failing = Some(AgentFailure { check: "loggedIn".to_owned(), problem: "signedOut".to_owned(), reason: None, needs: None, link: None });
+	let mut failed = signed_out_health();
 	failed.login = Some(AgentLoginState::Failed { reason: reason.to_owned() });
 	let words = |name: &str| ElementId::Name(format!("txt:agent:{name}").into());
 	for (tab, tip, red) in [(Tab::Teacher, "account-tip", "error"), (Tab::Compact, "compact-tip", "compact-error")] {
 		for (error, red_shows) in [(reason, false), ("The page could not be opened.", true)] {
-			cx.update_window(window, |_, _, cx| {
-				harness.update(cx, |h, cx| {
-					h.tab = tab;
-					let setup = if tab == Tab::Compact { h.compact_agent.clone() } else { h.teacher.read(cx).agent_setup.clone() };
-					setup.update(cx, |s, cx| {
-						s.set_fixture(Some(failed.clone()), Some(sample_folder()), None, cx);
-						s.error = Some(error.into());
-					});
-					cx.notify();
-				});
-			})
-			.unwrap();
-			settle(&mut cx, window);
+			show_setup(&mut cx, window, &harness, (tab, failed.clone()), |s| s.error = Some(error.into()));
 			assert!(shows(&mut cx, window, words(tip)), "{tip} says why the sign-in did not start");
 			assert_eq!(shows(&mut cx, window, words(red)), red_shows, "{red} with \"{error}\"");
 		}
 	}
+}
+
+/// While something runs that a pick cannot go beside, as a sign-in that is starting, the switch
+/// between agents is off with the keys beside it on both cards, and on again after it.
+#[test]
+fn the_agent_switch_is_off_while_a_sign_in_starts() {
+	let mut cx = headless::context();
+	let (window, harness) = headless::open(&mut cx, size(px(1440.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+	show_teacher(&mut cx, window, &harness, sample_teaching_fixture());
+	for (tab, prefix) in [(Tab::Teacher, "pick-"), (Tab::Compact, "compact-pick-")] {
+		for busy in [true, false] {
+			show_setup(&mut cx, window, &harness, (tab, signed_out_health()), |s| s.busy = busy);
+			for agent in FolderAgent::ALL {
+				let option = format!("{prefix}{}", agent.name());
+				assert_eq!(locked(&mut cx, window, ctl("agent", &option)), busy, "{option} with busy {busy}");
+			}
+		}
+	}
+}
+
+fn signed_out_health() -> AgentHealthView {
+	let mut health = ready_health();
+	health.checks[1].state = "failed".to_owned();
+	health.failing = Some(AgentFailure { check: "loggedIn".to_owned(), problem: "signedOut".to_owned(), reason: None, needs: None, link: None });
+	health
+}
+
+/// Shows the agent card of `tab` with `health`, after `change`.
+fn show_setup(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, (tab, health): (Tab, AgentHealthView), change: impl FnOnce(&mut AgentSetupState)) {
+	cx.update(|cx| {
+		harness.update(cx, |h, cx| {
+			h.tab = tab;
+			let setup = if tab == Tab::Compact { h.compact_agent.clone() } else { h.teacher.read(cx).agent_setup.clone() };
+			setup.update(cx, |s, cx| {
+				s.set_fixture(Some(health), Some(sample_folder()), None, cx);
+				change(s);
+			});
+			cx.notify();
+		});
+	});
+	settle(cx, window);
 }
 
 /// Shows the Teacher tab with a ready agent, the terminal command not installed, and `teaching`.
@@ -917,7 +944,8 @@ fn a_rule_too_long_is_refused_with_its_words_kept() {
 	}
 }
 
-fn locked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
+/// Whether the control `id` is off.
+pub(super) fn locked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
 	cx.update_window(window, |_, window, _| window.find(id).disabled()).unwrap() == Some(true)
 }
 

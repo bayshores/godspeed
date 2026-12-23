@@ -11,7 +11,7 @@ use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ElementId, KeyDownEvent, Mou
 
 use super::changing;
 use super::glass::{Squeeze, scaled, squeezed_as};
-use super::keys::{Key, KeyKind};
+use super::keys::{DISABLED, Key, KeyKind};
 use super::menu::{self, MenuEnd, MenuItem};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
@@ -115,6 +115,30 @@ pub(crate) fn segmented(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
+	segmented_while(SegmentedSpec { id, page, options, picked, busy: false }, on_pick, window, cx)
+}
+
+/// What `segmented_while` draws.
+pub(crate) struct SegmentedSpec<'a> {
+	pub(crate) id: &'a str,
+	pub(crate) page: &'static str,
+	pub(crate) options: Vec<ChoiceOption>,
+	pub(crate) picked: usize,
+	/// Something runs that a pick cannot go beside.
+	pub(crate) busy: bool,
+}
+
+/// A segmented choice that is off while its card is busy, dimmed as one with the keys beside it. It
+/// stays on through the save of its own pick: off, its options let go of the keyboard, so the arrows
+/// would stop after one step, and the whole choice would dim for a moment at each pick.
+pub(crate) fn segmented_while(spec: SegmentedSpec<'_>, on_pick: OnPickIndex, window: &mut Window, cx: &mut App) -> AnyElement {
+	let SegmentedSpec { id, page, options, picked, busy } = spec;
+	let own_pick = window.use_keyed_state(ElementId::Name(format!("choice-own-pick:{id}").into()), cx, |_, _| false);
+	if !busy {
+		own_pick.update(cx, |own, _| *own = false);
+	}
+	let off = busy && !*own_pick.read(cx);
+	let dim = window.with_element_namespace(ElementId::Name(format!("choice:{id}").into()), |window| motion::to("off", if off { DISABLED } else { 1. }, cx.look().moves.key, Travel::Tone, window, cx));
 	let (fill, gap, inner_radius, unpicked_ink) = {
 		let tokens = &cx.look().tokens;
 		let look = &tokens.choice;
@@ -123,6 +147,12 @@ pub(crate) fn segmented(
 	};
 	let count = options.len();
 	let active = picked.min(count.saturating_sub(1));
+	let on_pick: OnPickIndex = Rc::new(move |index, window, cx| {
+		if index != active {
+			own_pick.update(cx, |own, _| *own = true);
+		}
+		on_pick(index, window, cx);
+	});
 	let handles: Vec<gpui_kit::FocusHandle> = options
 		.iter()
 		.enumerate()
@@ -143,6 +173,9 @@ pub(crate) fn segmented(
 				.aria_toggled(if is_picked { Toggled::True } else { Toggled::False })
 				.with_focus(handles[index].clone())
 				.slid(is_picked)
+				// The choice dims as one, its glass and well with its words.
+				.disabled(off)
+				.dims(1.)
 				.h(cx.look().tokens.size.key)
 				.px(px(14.))
 				.corner(inner_radius)
@@ -161,8 +194,9 @@ pub(crate) fn segmented(
 		.flex()
 		.flex_none()
 		.items_center()
+		.when(dim < 1., |well| well.opacity(dim))
 		.child(pixel::notched_backdrop(fill, None))
-		.on_key_down(arrow_picks(handles, active, (&["left"], &["right"]), on_pick))
+		.when(!off, |well| well.on_key_down(arrow_picks(handles, active, (&["left"], &["right"]), on_pick)))
 		.child(body)
 		.test_support()
 		.into_any_element()
@@ -313,4 +347,83 @@ fn select_with(spec: SelectSpec, fill_rest: gpui_kit::Hsla, on_pick: OnPickIndex
 		})
 		.collect();
 	menu::menu(spec.id, trigger, Anchor::TopLeft, items, window, cx)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::{AnyWindowHandle, Context, Entity, HeadlessAppContext, Render, size};
+
+	use super::*;
+	use crate::headless;
+
+	/// A card whose own pick starts a save, as the agent switch's does.
+	struct Card {
+		picked: usize,
+		busy: bool,
+	}
+
+	impl Render for Card {
+		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let options = ["one", "two", "three"].map(|name| ChoiceOption { id: name.into(), label: name.into() }).into();
+			let card = cx.entity();
+			let save = Rc::new(move |index, _: &mut Window, cx: &mut App| {
+				card.update(cx, |card, cx| {
+					(card.picked, card.busy) = (index, true);
+					cx.notify();
+				});
+			});
+			div().p(px(16.)).child(segmented_while(SegmentedSpec { id: "probe", page: "probe", options, picked: self.picked, busy: self.busy }, save, window, cx))
+		}
+	}
+
+	fn set_busy(cx: &mut HeadlessAppContext, window: AnyWindowHandle, card: &Entity<Card>, busy: bool) {
+		cx.update(|cx| {
+			card.update(cx, |card, cx| {
+				card.busy = busy;
+				cx.notify();
+			});
+		});
+		draw(cx, window);
+	}
+
+	fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	}
+
+	/// Whether the option is off, and whether it has the keyboard.
+	fn option(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> (bool, bool) {
+		cx.update_window(window, |_, window, _| {
+			let key = window.find(ctl("probe", name));
+			let off = key.disabled() == Some(true);
+			(off, !off && key.focused() == Some(true))
+		})
+		.unwrap()
+	}
+
+	#[test]
+	fn a_choice_keeps_the_keyboard_through_its_own_save_and_is_off_while_something_else_runs() {
+		let mut cx = headless::context();
+		let (window, card) = headless::open(&mut cx, size(px(400.), px(120.)), |_, cx| cx.new(|_| Card { picked: 0, busy: false }));
+		draw(&mut cx, window);
+		cx.update_window(window, |_, window, cx| window.focus_next(cx)).unwrap();
+		draw(&mut cx, window);
+		assert_eq!(option(&mut cx, window, "one"), (false, true), "Tab reaches the picked option");
+		for (picked, name) in [(1, "two"), (2, "three")] {
+			cx.update_window(window, |_, window, cx| window.press("right", cx)).unwrap();
+			draw(&mut cx, window);
+			assert_eq!(cx.update(|cx| (card.read(cx).picked, card.read(cx).busy)), (picked, true), "the arrow did not pick {name}");
+			assert_eq!(option(&mut cx, window, name), (false, true), "{name} let go of the keyboard while its own pick was saved");
+			set_busy(&mut cx, window, &card, false);
+		}
+
+		set_busy(&mut cx, window, &card, true);
+		for name in ["one", "two", "three"] {
+			assert!(option(&mut cx, window, name).0, "{name} is live while something else runs");
+		}
+		cx.update_window(window, |_, window, cx| window.click(ctl("probe", "one"), cx)).unwrap();
+		assert_eq!(cx.update(|cx| card.read(cx).picked), 2, "an option that is off was picked");
+		set_busy(&mut cx, window, &card, false);
+		assert!(!option(&mut cx, window, "one").0, "the choice stays off after the work ended");
+	}
 }

@@ -12,7 +12,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 
 pub(crate) use super::agent_card_state::AgentSetupState;
 use crate::derive::settings_agent::{CardRow, RowKey, RowMark, SigningPanel, agent_short_label, card_rows, compact_card};
-use crate::kit::choice::{ChoiceOption, segmented};
+use crate::kit::choice::{ChoiceOption, SegmentedSpec, segmented_while};
 use crate::kit::command_copy::command_copy_key;
 use crate::kit::field::field;
 use crate::kit::{keys, marks};
@@ -33,6 +33,7 @@ pub(crate) struct AgentSwitcher<'a> {
 	pub(crate) page: &'static str,
 	pub(crate) id_prefix: &'a str,
 	pub(crate) agent: FolderAgent,
+	/// The setup runs something a pick cannot go beside, as a sign-in that is starting.
 	pub(crate) busy: bool,
 	pub(crate) on_pick: OnPickAgent,
 }
@@ -48,16 +49,10 @@ pub(crate) fn agent_switcher(spec: AgentSwitcher<'_>, window: &mut Window, cx: &
 			label: agent_short_label(*candidate).into(),
 		})
 		.collect();
-	let (busy, on_pick) = (spec.busy, spec.on_pick);
-	segmented(
-		spec.segmented_id,
-		spec.page,
-		options,
-		picked,
+	let on_pick = spec.on_pick;
+	segmented_while(
+		SegmentedSpec { id: spec.segmented_id, page: spec.page, options, picked, busy: spec.busy },
 		Rc::new(move |idx, window, cx| {
-			if busy {
-				return;
-			}
 			let Some(&next) = FolderAgent::ALL.get(idx) else { return };
 			on_pick(next, window, cx);
 		}),
