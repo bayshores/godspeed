@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use gs_base::encoding::{decode_text, looks_binary};
 use gs_base::fsx::real_path;
 use gs_core::messages::input_events::{About, ChatInput};
 use gs_core::session::question_core::question_answer_input;
@@ -390,10 +391,11 @@ fn pending_about(load: &LessonLoad) -> Option<About> {
 }
 
 /// The code in the file `name` of `folder`, for an answer given as a file. None when there is no
-/// such file inside the folder, or it is too large to be an answer.
-fn code_file(folder: &str, name: &str) -> Option<String> {
+/// such file inside the folder, or it is too large to be an answer or is no text.
+pub(super) fn code_file(folder: &str, name: &str) -> Option<String> {
 	let folder = real_path(Path::new(folder))?;
 	let file = real_path(&folder.join(name)).filter(|file| file.starts_with(&folder))?;
 	let size = std::fs::metadata(&file).ok().filter(std::fs::Metadata::is_file)?.len();
-	(size <= CODE_FILE_BYTES).then(|| std::fs::read_to_string(&file).ok()).flatten()
+	let bytes = (size <= CODE_FILE_BYTES).then(|| std::fs::read(&file).ok()).flatten()?;
+	(!looks_binary(&bytes)).then(|| decode_text(&bytes))
 }

@@ -16,6 +16,8 @@ struct Element {
 	tag: String,
 	/// The text of each thing in it, in order.
 	parts: Vec<String>,
+	/// In an `mmultiscripts`, how many parts come before the marks that stand before the letter.
+	prescripts: Option<usize>,
 }
 
 impl Element {
@@ -35,7 +37,7 @@ impl Element {
 
 	/// Whether the white space between the things in it means nothing.
 	fn holds_things(&self) -> bool {
-		self.places().is_some() || matches!(self.name.as_str(), "mfenced" | "mtable" | "mtr" | "mlabeledtr")
+		self.places().is_some() || matches!(self.name.as_str(), "mfenced" | "mtable" | "mtr" | "mlabeledtr" | "mmultiscripts")
 	}
 
 	/// The things between brackets, with the signs its tag names: "(" and ")" and commas without.
@@ -65,12 +67,25 @@ impl Element {
 		cells
 	}
 
+	/// The letter of an `mmultiscripts` between its marks, in the order they are read. The marks come
+	/// in pairs, the lowered one first.
+	fn between_marks(&self) -> Vec<(&'static str, String)> {
+		let (after, before) = self.parts.split_at(self.prescripts.unwrap_or(self.parts.len()));
+		let (letter, after) = after.split_at(after.len().min(1));
+		let marks = |parts: &[String]| -> Vec<(&'static str, String)> { ["sub", "sup"].into_iter().cycle().zip(parts.iter().map(|part| part.trim().to_owned())).collect() };
+		let mut held = marks(before);
+		held.push(("e", letter.concat().trim().to_owned()));
+		held.extend(marks(after));
+		held
+	}
+
 	fn text(self) -> String {
 		match self.name.as_str() {
 			"msqrt" => return structure_text("rad", Vec::new(), [("e", self.parts.concat().trim().to_owned())]),
 			"mfenced" => return self.fenced(),
 			"mtable" => return structure_text("m", Vec::new(), self.parts.into_iter().map(|row| ("mr", row))),
 			"mtr" | "mlabeledtr" => return structure_text("mr", Vec::new(), self.cells()),
+			"mmultiscripts" => return structure_text("mmultiscripts", Vec::new(), self.between_marks()),
 			_ => {}
 		}
 		// A damaged element with too few or too many things keeps their text.
@@ -111,8 +126,15 @@ impl Formula {
 			}
 			return;
 		}
+		// This element is only a sign between the marks of its `mmultiscripts`, so it is no part itself.
+		if name == "mprescripts"
+			&& let Some(outer) = self.open.last_mut()
+		{
+			outer.prescripts = Some(outer.parts.len());
+			return;
+		}
 		let depth = self.open.len();
-		self.open.push(Element { name: name.to_owned(), tag: tag.to_owned(), parts: Vec::new() });
+		self.open.push(Element { name: name.to_owned(), tag: tag.to_owned(), parts: Vec::new(), prescripts: None });
 		if tag.ends_with('/') {
 			self.close_to(depth);
 		}

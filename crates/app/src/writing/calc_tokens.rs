@@ -13,7 +13,10 @@ pub(super) enum Token {
 	Word(String),
 	Op(char),
 	Space,
+	/// A `$...$` piece of a line as it was typed, which `calc_piece.rs` cuts into tokens of its own.
 	Math(String),
+	/// A sign of a piece that is made of parts, such as a fraction: the TeX around its parts, and them.
+	Built(&'static [&'static str], Vec<Vec<Token>>),
 	Other(char),
 }
 
@@ -134,34 +137,30 @@ fn scan_number(s: &str) -> Option<&str> {
 	Some(&s[..i])
 }
 
-fn tokenize(text: &str) -> Vec<Token> {
+/// The token `text` starts with, and what stands after it.
+pub(super) fn first_token(text: &str) -> Option<(Token, &str)> {
+	if let Some(num) = scan_number(text) {
+		return Some((Token::Num(num.to_owned()), &text[num.len()..]));
+	}
+	let ch = text.chars().next()?;
+	if ch.is_ascii_alphabetic() {
+		let len = text.bytes().take_while(u8::is_ascii_alphabetic).count();
+		return Some((Token::Word(text[..len].to_owned()), &text[len..]));
+	}
+	let token = match ch {
+		_ if ch.is_whitespace() => return Some((Token::Space, text.trim_start())),
+		'∕' | '⁄' => Token::Op('/'),
+		_ if is_op_char(ch) => Token::Op(ch),
+		_ => Token::Other(ch),
+	};
+	Some((token, &text[ch.len_utf8()..]))
+}
+
+fn tokenize(mut text: &str) -> Vec<Token> {
 	let mut tokens = Vec::new();
-	let mut i = 0;
-	while i < text.len() {
-		let rest = &text[i..];
-		if let Some(num) = scan_number(rest) {
-			tokens.push(Token::Num(num.to_owned()));
-			i += num.len();
-			continue;
-		}
-		let Some(ch) = rest.chars().next() else { break };
-		if ch.is_ascii_alphabetic() {
-			let len = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
-			tokens.push(Token::Word(rest[..len].to_owned()));
-			i += len;
-		} else if ch.is_whitespace() {
-			if !matches!(tokens.last(), Some(Token::Space)) {
-				tokens.push(Token::Space);
-			}
-			i += ch.len_utf8();
-		} else {
-			tokens.push(match ch {
-				'∕' | '⁄' => Token::Op('/'),
-				_ if is_op_char(ch) => Token::Op(ch),
-				_ => Token::Other(ch),
-			});
-			i += ch.len_utf8();
-		}
+	while let Some((token, rest)) = first_token(text) {
+		tokens.push(token);
+		text = rest;
 	}
 	tokens
 }
@@ -184,8 +183,18 @@ pub(super) fn is_calc_token(tok: &Token) -> bool {
 		Token::Op(op) => *op != '=',
 		Token::Word(w) => w.len() == 1 || function_latex(w).is_some() || constant_latex(w).is_some() || is_special(w) || is_diff_word(w),
 		Token::Math(latex) => !latex.contains('='),
-		Token::Num(_) | Token::Space => true,
+		Token::Num(_) | Token::Space | Token::Built(..) => true,
 	}
+}
+
+pub(super) fn is_proper(top: &str, bottom: &str) -> bool {
+	matches!((top.parse::<u64>(), bottom.parse::<u64>()), (Ok(top), Ok(bottom)) if 0 < top && top < bottom)
+}
+
+/// The top and bottom of a fraction below one that stands after a space, as in `2 3/4`.
+pub(super) fn proper_fraction(tokens: &[Token]) -> Option<(&str, &str)> {
+	let [Token::Space, Token::Num(top), Token::Op('/'), Token::Num(bottom), ..] = tokens else { return None };
+	is_proper(top, bottom).then_some((top.as_str(), bottom.as_str()))
 }
 
 pub(super) fn skip_spaces(tokens: &[Token], i: &mut usize) {

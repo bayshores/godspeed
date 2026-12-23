@@ -23,8 +23,8 @@ export function resolveDataDir(env = process.env, platform = process.platform, h
 		return path.join(appData, "godspeed", "data");
 	}
 	if (platform === "linux") {
-		const xdg = env.XDG_DATA_HOME?.trim() || path.join(homeDir, ".local", "share");
-		return path.join(xdg, "godspeed", "data");
+		const xdg = env.XDG_CONFIG_HOME;
+		return path.join(xdg && path.isAbsolute(xdg) ? xdg : path.join(homeDir, ".config"), "godspeed", "data");
 	}
 	return path.join(homeDir, "Library", "Application Support", "godspeed", "data");
 }

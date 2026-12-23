@@ -24,8 +24,8 @@ use crate::zipfile::Zip;
 const NOT_OFFICE: &str = "This file can't be opened as a Word or PowerPoint file. Save it again as .docx, .pptx or PDF.";
 
 /// What Word documents and slides write the same way: an equation, and content saved in more than
-/// one form.
-const EITHER: &str = r"<m:oMath(?:\s[^>]*)?>(?<equation>[\s\S]*?)<\/m:oMath>|<(?<ends>\/?)mc:(?<form>AlternateContent|Choice|Fallback)\b(?:[^>]*[^\/>])?>";
+/// one form. An empty element, which some programs write as `<m:oMath />`, opens nothing.
+const EITHER: &str = r"<m:oMath(?:\s(?:[^>]*[^\/>])?)?>(?<equation>[\s\S]*?)<\/m:oMath>|<(?<ends>\/?)mc:(?<form>AlternateContent|Choice|Fallback)\b(?:[^>]*[^\/>])?>";
 /// A run says after its start that it stands raised or lowered, and its font. With tracked changes it
 /// also keeps the look it had before (`w:rPrChange`), which is passed over as a whole. So is the
 /// small text over East Asian characters that says how they are read (`w:rt`). A paragraph's look
@@ -33,7 +33,7 @@ const EITHER: &str = r"<m:oMath(?:\s[^>]*)?>(?<equation>[\s\S]*?)<\/m:oMath>|<(?
 static WORD_RUN: LazyLock<Re> = LazyLock::new(|| {
 	Re::new(
 		&format!(
-			r#"<w:t(?:\s[^>]*)?>(?<text>[^<]*)<\/w:t>|(?<paragraph><w:p(?:\s(?:[^>]*[^\/>])?)?>)|(?<look><w:pPr>[\s\S]*?<\/w:pPr>)|(?<run><w:r(?:\s[^>]*)?>)|<w:vertAlign\b[^>]*"(?:(?<raised>superscript)|(?<lowered>subscript))"[^>]*>|<(?<font>w:rFonts)\b[^>]*\bw:(?:ascii|hAnsi)="(?<typeface>[^"]*)"[^>]*>|(?<passed><w:rPrChange\b[^>]*[^\/>]>[\s\S]*?<\/w:rPrChange>|<w:rt(?:\s[^>]*)?>[\s\S]*?<\/w:rt>)|<w:sym\b(?<symbol>[^>]*)>|(?<hyphen><w:noBreakHyphen\b[^>]*>)|{EITHER}|<w:tab\/>|<w:(?:br|cr)\b[^>]*>|<\/w:p>"#
+			r#"<w:t(?:\s[^>]*)?>(?<text>[^<]*)<\/w:t>|(?<paragraph><w:p(?:\s(?:[^>]*[^\/>])?)?>)|(?<look><w:pPr>[\s\S]*?<\/w:pPr>)|(?<run><w:r(?:\s[^>]*)?>)|<w:vertAlign\b[^>]*"(?:(?<raised>superscript)|(?<lowered>subscript))"[^>]*>|<(?<font>w:rFonts)\b[^>]*\bw:(?:ascii|hAnsi)="(?<typeface>[^"]*)"[^>]*>|(?<passed><w:rPrChange\b[^>]*[^\/>]>[\s\S]*?<\/w:rPrChange>|<w:rt(?:\s(?:[^>]*[^\/>])?)?>[\s\S]*?<\/w:rt>)|<w:sym\b(?<symbol>[^>]*)>|(?<hyphen><w:noBreakHyphen\b[^>]*>)|{EITHER}|<w:tab\b[^>]*>|<w:(?:br|cr)\b[^>]*>|<\/w:p>"#
 		),
 		"g",
 	)
@@ -56,7 +56,7 @@ static REL_TARGET: LazyLock<Re> = LazyLock::new(|| Re::new(r#"\bTarget="([^"]+)"
 static SLIDE_ID: LazyLock<Re> = LazyLock::new(|| Re::new(r#"<p:sldId\b[^>]*\br:id="([^"]+)""#, "g"));
 static SLIDE_FILE: LazyLock<Re> = LazyLock::new(|| Re::new(r"^ppt\/slides\/slide\d+\.xml$", ""));
 static SLIDE_NUMBER: LazyLock<Re> = LazyLock::new(|| Re::new(r"slide(\d+)\.xml$", ""));
-static FIELD: LazyLock<Re> = LazyLock::new(|| Re::new(r"<a:fld\b[\s\S]*?<\/a:fld>", "g"));
+static FIELD: LazyLock<Re> = LazyLock::new(|| Re::new(r"<a:fld(?:\s(?:[^>]*[^\/>])?)?>[\s\S]*?<\/a:fld>", "g"));
 
 /// The TypeScript looks entities up on a plain object, so names that live on `Object.prototype`
 /// answer with that function's source text.
@@ -131,6 +131,10 @@ fn xml_text(xml: &str, run: &Re, lists: &WordLists) -> String {
 			continue;
 		}
 		if is("paragraph") {
+			// A text box's paragraph stands inside another one, whose words so far are a line of their own.
+			if out.last().is_some_and(|c| c != '\n') {
+				out.push(None, "\n");
+			}
 			numbers.start_paragraph();
 			continue;
 		}
@@ -439,6 +443,38 @@ mod tests {
 		assert_eq!(word(&page(&forms(&outer, &outer))), "A Out In z");
 		assert_eq!(word(&page(&forms("<w:drawing/>", &boxed("Only here")))), "A Only here z");
 		assert_eq!(slide(&forms("<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>", "<a:r><a:t>picture</a:t></a:r>")), "x");
+	}
+
+	#[test]
+	fn a_text_box_starts_a_line_of_its_own() {
+		let words = "<w:r><w:t>Cells divide</w:t></w:r>";
+		let boxed = format!("<w:r>{}</w:r>", forms(&line("Key idea"), &line("Key idea")));
+		assert_eq!(word(&format!("<w:p>{words}{boxed}</w:p>")), "Cells divide\nKey idea");
+		assert_eq!(word(&format!("<w:p>{boxed}{words}</w:p>{}", line("Next"))), "Key idea\nCells divide\nNext");
+	}
+
+	#[test]
+	fn an_empty_element_may_have_a_space_before_its_slash() {
+		let look = r#"<w:pPr><w:tabs><w:tab w:val="left" w:pos="720" /></w:tabs></w:pPr>"#;
+		let columns = format!("<w:p>{look}<w:r><w:t>Speed</w:t></w:r><w:r><w:tab /><w:t>12</w:t></w:r><w:r><w:tab/><w:t>30</w:t><w:br /><w:t>km</w:t></w:r></w:p>");
+		assert_eq!(word(&columns), "Speed\t12\t30\nkm");
+		let equation = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+		assert_eq!(word(&format!("<w:p><m:oMath /><w:r><w:t>One</w:t></w:r></w:p><w:p>{equation}</w:p>")), "One\nx");
+		assert_eq!(slide(&format!("<a:p><m:oMath /><a:r><a:t>One</a:t></a:r></a:p><a:p>{equation}</a:p>")), "One\nx");
+		let said = "<w:p><w:r><w:ruby><w:rt /><w:rubyBase><w:r><w:t>漢字</w:t></w:r></w:rubyBase></w:ruby></w:r><w:r><w:ruby><w:rt><w:r><w:t>ほん</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>本</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p>";
+		assert_eq!(word(said), "漢字本");
+	}
+
+	#[test]
+	fn an_empty_field_on_a_notes_page_takes_no_words_with_it() {
+		let notes = r#"<a:p><a:fld id="{1}" type="datetime" /><a:r><a:t>Say hi</a:t></a:r></a:p><a:p><a:fld id="{2}" type="slidenum"><a:t>1</a:t></a:fld></a:p>"#;
+		let zip = open(&[
+			("ppt/presentation.xml", "<p:presentation/>"),
+			("ppt/slides/slide1.xml", "<a:t>Cells</a:t>"),
+			("ppt/slides/_rels/slide1.xml.rels", &rels(&[("rId1", "notesSlide", "../notesSlides/notesSlide1.xml")])),
+			("ppt/notesSlides/notesSlide1.xml", notes),
+		]);
+		assert_eq!(pptx_text(&zip), Ok("--- Slide 1 ---\nCells\nNotes:\nSay hi".to_owned()));
 	}
 
 	#[test]

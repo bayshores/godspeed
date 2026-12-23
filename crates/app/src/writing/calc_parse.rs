@@ -12,7 +12,8 @@ use super::calc_tokens::{Token, constant_latex, function_latex, is_calc_token, i
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CalcDefinition {
 	pub(crate) name: String,
-	pub(crate) latex: String,
+	/// None when the line has no clear reading. The letter's older value no longer holds then.
+	pub(crate) latex: Option<String>,
 }
 
 /// Whether the line asks for a value (`... =`) or an equation solution (`solve ...`).
@@ -146,17 +147,17 @@ fn joins_after_a_sign(dropped: &[Token], c: char, next: &Token) -> bool {
 	let last = dropped.iter().rposition(|tok| !matches!(tok, Token::Space)).unwrap_or(0);
 	let before = dropped[..last].iter().rev().find(|tok| !matches!(tok, Token::Space));
 	let next_opens = matches!(next, Token::Op('('));
+	let in_a_number = touching && matches!(next, Token::Num(_)) && last > 0 && matches!(dropped[last - 1], Token::Num(_));
 	match c {
-		// The mark in `f'(2)`, not a quote before the sum.
-		'\'' | '′' | '″' | '’' => touching && next_opens && matches!(dropped.iter().rev().find(|tok| !matches!(tok, Token::Other('\'' | '′' | '″' | '’'))), Some(Token::Word(_))),
+		// The mark in `f'(2)` or `1'000`, not a quote before the sum.
+		'\'' | '′' | '″' | '’' => in_a_number || touching && next_opens && matches!(dropped.iter().rev().find(|tok| !matches!(tok, Token::Other('\'' | '′' | '″' | '’'))), Some(Token::Word(_))),
 		']' | '}' => touching || next_opens,
 		// A Greek letter is a name in a formula, and a comma or a colon inside a number is part of it.
 		_ => {
-			let in_a_number = matches!(next, Token::Num(_)) && last > 0 && matches!(dropped[last - 1], Token::Num(_));
 			// A long dash, or another sign that may work on the number before it.
 			let is_unknown_sign = !c.is_ascii() && !c.is_alphabetic() && !"，。：；、！？…”»）】」』".contains(c);
 			let goes_on = is_unknown_sign && matches!(before, Some(Token::Num(_) | Token::Math(_) | Token::Op(')')));
-			touching && (in_a_number || ('Α'..='ω').contains(&c)) || goes_on || is_value_sign(c) || before.is_some_and(is_joining)
+			in_a_number || touching && ('Α'..='ω').contains(&c) || goes_on || is_value_sign(c) || before.is_some_and(is_joining)
 		}
 	}
 }
@@ -259,7 +260,7 @@ fn parse_single_letter_assign(line: &str) -> Option<(char, &str)> {
 		return None;
 	}
 	let name = lhs.chars().next()?;
-	(name.is_ascii_alphabetic() && name != 'e' && name != 'i').then_some((name, rhs))
+	name.is_ascii_alphabetic().then_some((name, rhs))
 }
 
 /// Whether a letter stands after a space with nothing joining it to what comes before. It may then
@@ -288,7 +289,7 @@ fn is_one_latex_value(tokens: &[Token]) -> bool {
 		}
 		Token::Word(w) => w.len() == 1,
 		Token::Other(c) => "\\{}".contains(*c),
-		Token::Math(_) => false,
+		Token::Math(_) | Token::Built(..) => false,
 		Token::Num(_) | Token::Op(_) | Token::Space => true,
 	})
 }
@@ -306,35 +307,46 @@ fn assigned_value(rhs: &str, is_latex: bool) -> Option<String> {
 		parts.pop();
 	}
 	let is_chain = parts.len() > 1;
-	let mut values = Vec::new();
+	let mut value = None;
 	for part in parts {
 		let tokens = line_tokens(part);
 		if is_chain && (may_name_another_letter(&tokens) || is_latex && !is_one_latex_value(&tokens)) {
 			return None;
 		}
-		values.push(if is_latex { typed_latex(part)? } else { convert(&tokens, false)? });
+		// An exact answer is kept beside its decimal, and the sum before it has the same value.
+		if !part.contains("\\approx") {
+			value = Some(if is_latex { typed_latex(part)? } else { convert(&tokens, false)? });
+		}
 	}
-	let value = values.pop()?;
-	// An exact answer is kept beside its decimal, which the engine cannot take as one value.
-	if value.contains("\\approx") { values.pop() } else { Some(value) }
+	value
 }
 
 /// Letters given a value on whole lines above (`x = 3`, `$r = \frac{1}{2}$`), in the lines' order, since
-/// a letter's newer value may use its older one; `e` and `i` stay constants.
+/// a letter's newer value may use its older one.
 fn definitions(text: &str) -> Vec<CalcDefinition> {
 	let mut defs: Vec<CalcDefinition> = Vec::new();
 	for line in text.split('\n') {
 		let row = after_list_mark(line.trim());
 		let piece = row.strip_prefix('$').and_then(|s| s.strip_suffix('$'));
 		let Some((letter, rhs)) = parse_single_letter_assign(piece.unwrap_or(row)) else { continue };
-		let name = letter.to_string();
-		match assigned_value(rhs, piece.is_some()) {
-			Some(latex) => defs.push(CalcDefinition { name, latex }),
-			// The older value no longer holds, and no answer is better than a wrong one.
-			None => defs.retain(|def| def.name != name),
-		}
+		defs.push(CalcDefinition { name: letter.to_string(), latex: assigned_value(rhs, piece.is_some()) });
 	}
 	defs
+}
+
+/// What stands after the last `=` of a piece that is not in braces, as the one in `\sum_{n=1}` is.
+fn after_last_equals(latex: &str) -> &str {
+	let mut open = 0_i32;
+	let mut start = 0;
+	for (i, c) in latex.char_indices() {
+		match c {
+			'{' => open += 1,
+			'}' => open -= 1,
+			'=' if open == 0 => start = i + 1,
+			_ => {}
+		}
+	}
+	&latex[start..]
 }
 
 fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]) -> Option<Calculation> {
@@ -343,10 +355,7 @@ fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]
 		&& last.to == trimmed.len()
 		&& let Some(before_eq) = last.latex.trim_end().strip_suffix('=')
 	{
-		let latex = before_eq.rsplit('=').next().unwrap_or("").trim();
-		if latex.is_empty() {
-			return None;
-		}
+		let latex = after_last_equals(before_eq);
 		return Some(Calculation {
 			kind: CalcKind::Value,
 			latex: typed_latex(latex)?,
@@ -553,6 +562,8 @@ mod tests {
 			"f'(2) + 1 =",
 			"f''(2) + 1 =",
 			"f’(2) + 1 =",
+			"1'000 + 5 =",
+			"1’000 + 5 =",
 			"[2 + 3] (4 + 1) =",
 			"[2 + 3]4 + 1 =",
 			"{2 + 3}(4) + 1 =",
@@ -572,7 +583,7 @@ mod tests {
 
 	#[test]
 	fn offers_nothing_for_the_tail_of_a_sum_with_no_clear_reading() {
-		for tail in ["2 3 + 1 =", "10 % 3 + 1 =", "sin 30° / 2 + 1 =", "3 + log 100 / 2 =", "1) sin 30° / 2 =", "1/2 (9.8)(3)^2 =", "x = 1/2 (4) =", "$1/2(9.8)(3)^2=$", "$1/2\\left(4\\right)=$"] {
+		for tail in ["2 3 + 1 =", "10 % 3 + 1 =", "sin 30° / 2 + 1 =", "3 + log 100 / 2 =", "1) sin 30° / 2 =", "1/2 (9.8)(3)^2 =", "x = 1/2 (4) =", "$1/2(9.8)(3)^2=$", "$1/2\\left(4\\right)=$", "$1/2$ (4) =", "$2pi=$"] {
 			assert_eq!(at(tail), None, "{tail}");
 		}
 	}
@@ -636,22 +647,21 @@ mod tests {
 	}
 
 	#[test]
-	fn gathers_prior_line_definitions_skipping_constants() {
+	fn gathers_the_values_given_on_earlier_lines() {
 		assert_eq!(
 			at("x = 3\nr = 1/2\nx^2 + r =").map(|c| c.defs),
-			Some(vec![CalcDefinition { name: "x".into(), latex: "3".into() }, CalcDefinition { name: "r".into(), latex: "1/2".into() }])
+			Some(vec![CalcDefinition { name: "x".into(), latex: Some("3".into()) }, CalcDefinition { name: "r".into(), latex: Some("1/2".into()) }])
 		);
-		assert_eq!(at("e = 5\ni = 2\ne^2 =").map(|c| c.defs), Some(vec![]));
 		assert_eq!(
 			at("$r = \\frac{1}{2}$\nr + 1 =").map(|c| c.defs),
-			Some(vec![CalcDefinition { name: "r".into(), latex: "\\frac{1}{2}".into() }])
+			Some(vec![CalcDefinition { name: "r".into(), latex: Some("\\frac{1}{2}".into()) }])
 		);
 	}
 
 	/// The value `x` has after the given lines, which is the last one the engine is sent.
 	fn x_after(lines: &str) -> Option<String> {
 		let defs = at(&format!("{lines}\nx + 1 =")).unwrap().defs;
-		defs.into_iter().rfind(|def| def.name == "x").map(|def| def.latex)
+		defs.into_iter().rfind(|def| def.name == "x")?.latex
 	}
 
 	#[test]
@@ -712,11 +722,17 @@ mod tests {
 				kind: CalcKind::Value,
 				latex: "x\\cdot 4".into(),
 				variable: None,
-				defs: vec![CalcDefinition { name: "x".into(), latex: "2".into() }],
+				defs: vec![CalcDefinition { name: "x".into(), latex: Some("2".into()) }],
 				at: 20,
 				in_piece: true,
 			})
 		);
+	}
+
+	#[test]
+	fn an_equals_sign_in_the_limits_of_a_sum_does_not_end_a_part() {
+		assert_eq!(at("$\\sum_{n=1}^{10} n=$").map(|c| c.latex).as_deref(), Some("\\sum_{n=1}^{10}n"));
+		assert_eq!(at("$s = \\sum_{n=1}^{10} n=$").map(|c| c.latex).as_deref(), Some("\\sum_{n=1}^{10}n"));
 	}
 
 	#[test]

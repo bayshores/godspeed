@@ -53,6 +53,15 @@ fn in_obsidian(listed: &[String], path: &str) -> bool {
 	listed.iter().any(|v| same_folder(v, path)) || Path::new(path).join(".obsidian").is_dir()
 }
 
+/// The path Obsidian has for `folder` inside the notes folder `notes`: from the top of the vault,
+/// which may be a folder above `notes`. Outside every vault it is `folder` itself.
+pub(super) fn path_in_vault(app: &App, notes: &Path, folder: &str) -> String {
+	let listed = listed_vaults(&app.paths.home);
+	let top = notes.ancestors().find(|dir| in_obsidian(&listed, &dir.to_string_lossy()));
+	let above = top.and_then(|top| notes.strip_prefix(top).ok()).into_iter().flat_map(Path::iter);
+	above.map(|part| part.to_string_lossy()).chain([folder.into()]).collect::<Vec<_>>().join("/")
+}
+
 /// The learner's notes folder is one Obsidian knows. It only picks a word, so settings that can't
 /// be read count as no Obsidian.
 pub(crate) fn notes_in_obsidian(app: &App) -> bool {

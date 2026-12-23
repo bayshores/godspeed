@@ -12,7 +12,9 @@ function makeTempDir(label: string): string {
 test("resolveDataDir honors LH_DATA_DIR and falls back to the OS app data directory", () => {
 	assert.equal(resolveDataDir({ LH_DATA_DIR: "/custom/data" }, "darwin", "/Users/a"), "/custom/data");
 	assert.equal(resolveDataDir({}, "darwin", "/Users/a"), path.join("/Users/a", "Library", "Application Support", "godspeed", "data"));
-	assert.equal(resolveDataDir({ XDG_DATA_HOME: "/xdg" }, "linux", "/home/a"), path.join("/xdg", "godspeed", "data"));
+	assert.equal(resolveDataDir({}, "linux", "/home/a"), path.join("/home/a", ".config", "godspeed", "data"));
+	assert.equal(resolveDataDir({ XDG_CONFIG_HOME: "/xdg" }, "linux", "/home/a"), path.join("/xdg", "godspeed", "data"));
+	assert.equal(resolveDataDir({ XDG_CONFIG_HOME: "relative" }, "linux", "/home/a"), path.join("/home/a", ".config", "godspeed", "data"));
 	assert.equal(resolveDataDir({ APPDATA: "C:\\Users\\a\\AppData\\Roaming" }, "win32", "C:\\Users\\a"), path.join("C:\\Users\\a\\AppData\\Roaming", "godspeed", "data"));
 });
 

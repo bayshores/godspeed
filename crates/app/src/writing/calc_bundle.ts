@@ -6,7 +6,7 @@
  *
  * After changing this file or the engine's version, run `node scripts/build-calc-bundle.mjs`.
  */
-import { ComputeEngine, type Expression as Expr } from "@cortex-js/compute-engine";
+import { ComputeEngine, isFunction, sym, type Expression as Expr } from "@cortex-js/compute-engine";
 
 /** The calculation `calc_parse.rs` sends (`Calculation::to_engine_json`). */
 interface Calculation {
@@ -16,8 +16,8 @@ interface Calculation {
 	latex: string;
 	/** The letter to solve for, when the line names it ("for x"). */
 	variable: string | null;
-	/** Values given on the lines above, in order. */
-	defs: { name: string; latex: string }[];
+	/** Values given on the lines above, in order. Null is one with no clear reading. */
+	defs: { name: string; latex: string | null }[];
 }
 
 /** A worked-out answer, as `calc_parse.rs` reads it (`CalcAnswer`). */
@@ -40,22 +40,77 @@ const MAX_INTEGER_DIGITS = 30;
 /** Operators left over when the engine couldn't work something out. */
 const UNFINISHED = /"(D|Integrate|Limit|Sum|Product|Error|Derivative)"/;
 
+/** Letters the engine takes for its own constants, each with a symbol for one the learner gave a value. No sum it gets holds these symbols. */
+const OWN_SYMBOLS: Record<string, string> = { e: "epsilon", i: "iota" };
+
+const symbolOf = (letter: string): string => OWN_SYMBOLS[letter] ?? letter;
+
 function calculate(ce: ComputeEngine, calc: Calculation): CalcAnswer | null {
+	const given = new Set<string>();
 	const values: Record<string, Expr> = {};
 	for (const def of calc.defs) {
-		const value = substitute(read(ce, def.latex), values).evaluate();
-		if (value.isValid && value.unknowns.length === 0) values[def.name] = value;
-		else delete values[def.name];
+		const { latex } = def;
+		const value = latex === null ? null : inOwnScope(ce, () => {
+			const input = read(ce, latex, values, given);
+			return input && substitute(input, values).evaluate();
+		});
+		if (value?.isValid && value.unknowns.length === 0) values[symbolOf(def.name)] = value;
+		// The older value no longer holds, and no answer is better than a wrong one.
+		else delete values[symbolOf(def.name)];
+		given.add(def.name);
 	}
-	const input = read(ce, calc.latex);
-	if (!input.isValid) return null;
+	const input = read(ce, calc.latex, values, given);
+	if (!input?.isValid || input.getSubexpressions("D").some(dropsLetter)) return null;
+	for (const name of ownLetters(input, calc)) delete values[name];
 	const expr = substitute(input, values);
+	if (expr.unknowns.some((letter) => Object.values(OWN_SYMBOLS).includes(letter))) return null;
 	return calc.kind === "solve" ? solve(expr, calc.variable) : value(ce, expr, calc.latex);
 }
 
-/** Reads LaTeX. The engine takes digits in brackets after a decimal for repeating ones (2.5(4) = 2.5444…), where a learner multiplies. */
-function read(ce: ComputeEngine, latex: string): Expr {
-	return ce.parse(latex.replace(/(\d\.[\d\s]*|\.\d[\d\s]*)((?:\\left\s*)?\()/g, "$1\\cdot $2"));
+/** Does `work` in a scope of its own, since the engine keeps what it takes a letter for, such as a function's name, until its scope ends. */
+function inOwnScope<T>(ce: ComputeEngine, work: () => T): T {
+	ce.pushScope();
+	try {
+		return work();
+	} finally {
+		ce.popScope();
+	}
+}
+
+/** Reads LaTeX as `calc_latex.rs` writes it. Null when a letter before a bracket may name a function. The letters in `given` stand on an earlier line of their own. */
+function read(ce: ComputeEngine, latex: string, values: Record<string, Expr>, given: ReadonlySet<string>): Expr | null {
+	let namesFunction = false;
+	// The engine reads a letter before a bracket as a function, where one that has a value multiplies.
+	const product = latex.replace(/\)\s*\(/g, ")\\cdot (").replace(/\\[a-zA-Z]+|(\{[eE]\}|[a-zA-Z])\s*\((?=(?:(\{E\}|[a-zA-Z])\))?)/g, (typed: string, before?: string, inside?: string) => {
+		if (before === undefined) return typed;
+		const hasValue = (letter: string) => symbolOf(letter.replace(/[{}]/g, "")) in values;
+		// P(A) is a probability, whatever P was above. N and D are functions of the engine's own.
+		if (hasValue(before) ? inside !== undefined && !hasValue(inside) : before === "N" || before === "D") namesFunction = true;
+		return hasValue(before) ? `${before}\\cdot (` : typed;
+	});
+	const named = product.replace(/\\[a-zA-Z]+|[ei]/g, (typed) => (typed in OWN_SYMBOLS && given.has(typed) ? `\\${OWN_SYMBOLS[typed]} ` : typed));
+	// It takes digits in brackets after a decimal for repeating ones (2.5(4) = 2.5444…), where a learner multiplies.
+	return namesFunction ? null : ce.parse(named.replace(/(\d\.[\d\s]*|\.\d[\d\s]*)\(/g, "$1\\cdot ("));
+}
+
+/** Whether a derivative is only of letters that may depend on its own one, as in dy/dx, which the engine takes for 0. */
+function dropsLetter(derivative: Expr): boolean {
+	let body = derivative;
+	while (isFunction(body) && ["D", "Function", "Block"].includes(body.operator)) body = body.ops[0]!;
+	const letter = isFunction(derivative) ? sym(derivative.ops[1]) : undefined;
+	return body.unknowns.length > 0 && (letter === undefined || !body.has(letter));
+}
+
+/** The letters an older value does not belong to: the one to solve for, and the one of an integral without limits. */
+function ownLetters(input: Expr, calc: Calculation): readonly string[] {
+	if (calc.kind === "solve") return calc.variable ? [calc.variable] : input.unknowns.length === 1 ? input.unknowns : [];
+	return input.getSubexpressions("Integrate").flatMap((integral) => {
+		const limits = isFunction(integral) ? integral.ops[1] : undefined;
+		const [letter, from] = isFunction(limits) ? limits.ops.map(sym) : [];
+		// With no "dx" it may be any letter in it.
+		if (letter === undefined || letter === "Nothing") return integral.unknowns;
+		return from === "Nothing" ? [letter] : [];
+	});
 }
 
 function substitute(expr: Expr, values: Record<string, Expr>): Expr {
@@ -112,7 +167,8 @@ function decimal(x: number): CalcAnswer {
 		const m = String(Number(mantissa));
 		return { latex: `${m}\\times10^{${Number(exponent)}}`, plain: null };
 	}
-	const s = String(Number(x.toPrecision(DIGITS)));
+	// A long whole part keeps its own digits, up to those the engine's number holds.
+	const s = String(Number(x.toPrecision(size >= 10 ** (DIGITS - 1) ? 15 : DIGITS)));
 	return { latex: s, plain: s };
 }
 
@@ -130,6 +186,11 @@ function isExpr(x: unknown): x is Expr {
 	return typeof x === "object" && x !== null && "evaluate" in x;
 }
 
+function solutionLatex(solution: Expr): string {
+	const isRealDecimal = isDecimal(solution) && solution.im === 0;
+	return isRealDecimal ? decimal(solution.re).latex : tidy(solution.toLatex(LATEX));
+}
+
 function solve(equation: Expr, variable: string | null): CalcAnswer | null {
 	if (equation.operator !== "Equal") return null;
 	const unknowns = equation.unknowns;
@@ -140,7 +201,9 @@ function solve(equation: Expr, variable: string | null): CalcAnswer | null {
 	const list: unknown[] = Array.isArray(solutions) ? [...solutions] : [];
 	const values = list.filter(isExpr);
 	if (values.length === 0 || values.length !== list.length) return null;
-	const parts = values.map((s) => `${v}=${tidy(s.evaluate().toLatex(LATEX))}`);
+	// For an equation that always holds, the engine gives a new letter as its solution.
+	if (values.some((s) => s.unknowns.some((letter) => !unknowns.includes(letter)))) return null;
+	const parts = values.map((s) => `${v}=${solutionLatex(s.evaluate())}`);
 	return { latex: parts.join("\\text{ or }"), plain: null };
 }
 
@@ -156,9 +219,9 @@ let engine: ComputeEngine | null = null;
 
 /** One calculation as JSON in, its answer as JSON out ("null" for none). */
 export function runCalc(payload: string): string {
-	engine ??= new ComputeEngine();
+	const ce = (engine ??= new ComputeEngine());
 	try {
-		return JSON.stringify(calculate(engine, JSON.parse(payload) as Calculation));
+		return JSON.stringify(inOwnScope(ce, () => calculate(ce, JSON.parse(payload) as Calculation)));
 	} catch {
 		return "null";
 	}

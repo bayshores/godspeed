@@ -103,7 +103,7 @@ fn name_tokens(text: &str) -> Vec<String> {
 	tokens
 }
 
-fn is_number(token: &str) -> bool {
+pub fn is_number(token: &str) -> bool {
 	token.chars().all(|c| c.is_ascii_digit())
 }
 

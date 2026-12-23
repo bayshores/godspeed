@@ -130,6 +130,7 @@ mod tests {
 		assert_eq!(read(&format!("<m:f><m:fPr><m:ctrlPr/></m:fPr><m:num>{one}</m:num><m:den>{two}</m:den></m:f>")), "(1)/(2)");
 		assert_eq!(read(&format!("<m:sSup><m:sSupPr/><m:e>{x}</m:e><m:sup>{two}</m:sup></m:sSup>{}", run("+1"))), "x^(2)+1");
 		assert_eq!(read(&format!("<m:sSubSup><m:e>{x}</m:e><m:sub>{one}</m:sub><m:sup>{two}</m:sup></m:sSubSup>")), "x_(1)^(2)");
+		assert_eq!(read(&format!("<m:sPre><m:sPrePr/><m:sub>{one}</m:sub><m:sup>{two}</m:sup><m:e>{x}</m:e></m:sPre>")), "_(1)^(2)x");
 		assert_eq!(read(&format!("<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>{x}</m:e></m:rad>")), "√(x)");
 		assert_eq!(read(&format!("<m:rad><m:deg>{}</m:deg><m:e>{x}</m:e></m:rad>", run("3"))), "√[3](x)");
 	}

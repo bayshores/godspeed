@@ -2,15 +2,19 @@
 //! the owner's Concepts.base, but filters by folder, since `this.class` needs a note to embed
 //! the Base.
 
+use super::frontmatter::yaml_quoted;
 use super::note_keys::{DEADLINES_KEY, MISTAKES_KEY, NEXT_REVIEW_KEY, OWNER_KEY, STANDING_KEY};
 
-/// The text of `<space name>.base` for the notes in `folder`, the folder's name in the vault.
+/// The text of `<space name>.base` for the notes in `folder`, the folder's path from the top of
+/// the vault.
 pub fn base_text(folder: &str) -> String {
 	let folder = folder.replace('\\', "\\\\").replace('"', "\\\"");
+	// Unquoted, YAML would end the filter at a space and # in the folder's name.
+	let in_folder = yaml_quoted(&format!("file.inFolder(\"{folder}\")"));
 	format!(
 		r#"filters:
   and:
-    - file.inFolder("{folder}")
+    - {in_folder}
     - file.ext == "md"
     - note.{OWNER_KEY} != null
 formulas:
@@ -64,7 +68,7 @@ mod tests {
 	#[test]
 	fn filters_by_the_folder_and_groups_empty_shaky_ok_solid() {
 		let text = base_text("CSE 21");
-		assert!(text.contains("- file.inFolder(\"CSE 21\")\n"));
+		assert!(text.contains(r#"    - "file.inFolder(\"CSE 21\")""#));
 		assert!(!text.contains("this.class"));
 		assert!(text.contains("groupBy:\n      property: confidence\n"));
 		assert!(text.contains("groupOrder:\n      -\n      - shaky\n      - ok\n      - solid\n"));
@@ -72,7 +76,8 @@ mod tests {
 	}
 
 	#[test]
-	fn a_folder_name_with_a_quote_or_backslash_cannot_break_the_filter() {
-		assert!(base_text("A \"B\" \\ C").contains(r#"file.inFolder("A \"B\" \\ C")"#));
+	fn a_folder_name_with_a_quote_backslash_or_hash_cannot_break_the_filter() {
+		assert!(base_text("A \"B\" \\ C").contains(r#"- "file.inFolder(\"A \\\"B\\\" \\\\ C\")""#));
+		assert!(base_text("Math #1").contains(r#"- "file.inFolder(\"Math #1\")""#));
 	}
 }

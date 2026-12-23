@@ -341,10 +341,14 @@ pub fn learner_reason_lines(reasons: &[Reason]) -> Vec<String> {
 				}
 				None => unweighed.push((deadline_name.as_str(), HashSet::from([file_id.as_str()]))),
 			},
-			Reason::Path { left, .. } => {
-				let suffix = if *left == 1 { "1 topic left" } else { "few topics left" };
-				lines.push(format!("Learning path is running low ({suffix})"));
-			}
+			Reason::Path { left, .. } => lines.push(
+				match left {
+					0 => "Every topic of the learning path is strong",
+					1 => "Learning path is running low (1 topic left)",
+					_ => "Learning path is running low (few topics left)",
+				}
+				.to_owned(),
+			),
 		}
 	}
 	for (name, files) in unweighed {
@@ -566,6 +570,14 @@ mod tests {
 		assert_eq!(learner_reason_lines(&one), ["1 new study file to check against Quiz"]);
 		let two = [new_file("d1", "f_w7"), new_file("d1", "f_w8"), new_file("d2", "f_w7")];
 		assert_eq!(learner_reason_lines(&two), ["2 new study files to check against Quiz"]);
+	}
+
+	#[test]
+	fn the_check_card_says_no_topic_is_left_only_when_every_one_is_strong() {
+		let line = |left| learner_reason_lines(&[Reason::Path { asked: "spc_a:h".to_owned(), topics: 6, left }]).join("\n");
+		assert_eq!(line(0), "Every topic of the learning path is strong");
+		assert_eq!(line(1), "Learning path is running low (1 topic left)");
+		assert_eq!(line(3), "Learning path is running low (few topics left)");
 	}
 
 	#[test]

@@ -21,6 +21,7 @@ use gs_json::{Json, json};
 use super::record::{WAS_KEPT, is_handed_over_at, mark_handed_over, mark_removed, mark_replaced, space_folder, state_at, state_of};
 use super::request::Request;
 use super::search::is_note_path;
+use super::setup::path_in_vault;
 use super::source::source_for;
 use super::topic_data::{TopicFacts, space_topics};
 use super::unwritten::{Unwritten, io_failure, read_failure};
@@ -295,7 +296,7 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 				// The new note is godspeed's. The one before it may be the learner's and turn up again.
 				mark_replaced(note, state_of(&existing).unwrap_or(NoteState::Active))?;
 			}
-			return create(rec, vault, req, &data, topic, seen).map(Outcome::Done);
+			return create(app, rec, vault, req, &data, topic, seen).map(Outcome::Done);
 		};
 		let text = fsx::read_text(&vault.join(&rel)).map_err(|e| read_failure(&rel, &e))?;
 		let Some(owner) = Doc::parse(&text).owner() else {
@@ -369,7 +370,7 @@ fn free_name(dir: &Path, name: &str, mut taken: HashSet<String>) -> String {
 	}
 }
 
-fn create(rec: &mut Json, vault: &Path, req: &Request, data: &NoteData, topic: &TopicFacts, seen: Seen) -> Result<Json, String> {
+fn create(app: &App, rec: &mut Json, vault: &Path, req: &Request, data: &NoteData, topic: &TopicFacts, seen: Seen) -> Result<Json, String> {
 	let folder_known = space_folder(rec, vault, &seen.topic_paths, seen.sight.capped, &req.space_id)?;
 	let folder = match &folder_known {
 		Some(folder) => folder.clone(),
@@ -383,7 +384,7 @@ fn create(rec: &mut Json, vault: &Path, req: &Request, data: &NoteData, topic: &
 	let built = note_file::build(&topic.id, data);
 	std::fs::create_dir_all(vault.join(&folder)).map_err(|e| io_failure(&e))?;
 	if folder_known.is_none() {
-		fsx::write_text_atomic(&vault.join(&folder).join(format!("{folder}.base")), &base_text(&folder)).map_err(|e| io_failure(&e))?;
+		fsx::write_text_atomic(&vault.join(&folder).join(format!("{folder}.base")), &base_text(&path_in_vault(app, vault, &folder))).map_err(|e| io_failure(&e))?;
 		rec.get_mut("folders").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no folders.")?.insert(&req.space_id, folder.as_str());
 	}
 	fsx::write_text_atomic(&vault.join(&rel), &built.text).map_err(|e| io_failure(&e))?;
@@ -469,6 +470,21 @@ mod tests {
 		let record = fx.app.stores.vault_notes.read();
 		assert_eq!(record["folders"][fx.space_id.as_str()].as_str(), Some("CSE 21"));
 		assert_eq!(record["notes"]["t1"]["recall"].as_str(), Some("How many steps for n items?"));
+	}
+
+	#[test]
+	fn the_base_file_names_its_folder_from_the_top_of_the_obsidian_vault() {
+		let base_of = |vault_in_root: Option<&str>| {
+			let fx = Fixture::new(&[("t1", "Binary search")]);
+			if let Some(folder) = vault_in_root {
+				std::fs::create_dir_all(fx.vault.parent().unwrap().join(folder).join(".obsidian")).unwrap();
+			}
+			write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "x" }))).unwrap();
+			fx.read("CSE 21/CSE 21.base")
+		};
+		assert!(base_of(Some("")).contains(r#"inFolder(\"Notes/CSE 21\")"#), "the notes folder is inside the vault");
+		assert!(base_of(Some("Notes")).contains(r#"inFolder(\"CSE 21\")"#), "the notes folder is the vault");
+		assert!(base_of(None).contains(r#"inFolder(\"CSE 21\")"#), "no vault is around");
 	}
 
 	#[test]

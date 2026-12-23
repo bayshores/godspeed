@@ -1,7 +1,8 @@
 //! Turns the tokens of a calculation into the LaTeX the compute engine reads, or into nothing when
 //! what was typed has no clear reading, since a wrong answer is worse than none.
 
-use super::calc_tokens::{Token, constant_latex, function_latex, is_diff_word, is_minus, is_times, line_tokens, skip_spaces};
+use super::calc_piece::{FRACTION, piece_tokens};
+use super::calc_tokens::{Token, constant_latex, function_latex, is_diff_word, is_minus, is_proper, is_times, proper_fraction, skip_spaces};
 
 fn number_latex(v: &str) -> String {
 	if let Some(idx) = v.find(['e', 'E']) {
@@ -11,10 +12,16 @@ fn number_latex(v: &str) -> String {
 	}
 }
 
-/// The top and bottom of a fraction below one that stands after a space, as in `2 3/4`.
-fn proper_fraction(tokens: &[Token]) -> Option<(&str, &str)> {
-	let [Token::Space, Token::Num(top), Token::Op('/'), Token::Num(bottom), ..] = tokens else { return None };
-	(1..bottom.parse::<u64>().ok()?).contains(&top.parse::<u64>().ok()?).then_some((top.as_str(), bottom.as_str()))
+/// The top and bottom of a `\frac` of two whole numbers, and where it ends, as in `2\frac{3}{4}`.
+fn stacked_fraction(tokens: &[Token], mut i: usize) -> Option<(&str, &str, usize)> {
+	skip_spaces(tokens, &mut i);
+	let Token::Built(tex, parts) = tokens.get(i)? else { return None };
+	let [top, bottom] = &parts[..] else { return None };
+	if *tex != FRACTION {
+		return None;
+	}
+	let ([Token::Num(top)], [Token::Num(bottom)]) = (&top[..], &bottom[..]) else { return None };
+	Some((top.as_str(), bottom.as_str(), i + 1))
 }
 
 /// Whether `number` goes on a number written in groups of three digits (`1 000`, `12 345.67`).
@@ -29,6 +36,8 @@ fn convert_number(tokens: &[Token], i: &mut usize, out: &mut String) -> Option<(
 	let is_whole = first.bytes().all(|b| b.is_ascii_digit());
 	let mut may_go_on = is_whole && first.len() <= 3 && !first.starts_with('0');
 	let is_bottom = matches!(&tokens[..*i], [.., Token::Num(_), Token::Op('/')]);
+	let before = tokens[..*i].iter().rev().find(|tok| !matches!(tok, Token::Space) && !matches!(tok, Token::Op(op) if is_minus(*op)));
+	let is_divisor = matches!(before, Some(Token::Op('/' | '÷')));
 	*i += 1;
 	if let Some((top, bottom)) = proper_fraction(&tokens[*i..]) {
 		let after = *i + 4;
@@ -42,16 +51,30 @@ fn convert_number(tokens: &[Token], i: &mut usize, out: &mut String) -> Option<(
 		*i = after;
 		return Some(());
 	}
-	out.push_str(&number_latex(first));
+	let mut number = number_latex(first);
 	while may_go_on
 		&& let [Token::Space, Token::Num(next), ..] = &tokens[*i..]
 		&& is_digit_group(next)
 		&& proper_fraction(&tokens[*i..]).is_none()
 	{
-		out.push_str(next);
+		number.push_str(next);
 		*i += 2;
 		may_go_on = next.len() == 3;
 	}
+	if let Some((top, bottom, after)) = stacked_fraction(tokens, *i) {
+		// With a decimal among them they can only be a product.
+		if [&number, top, bottom].iter().all(|part| part.bytes().all(|b| b.is_ascii_digit())) {
+			if !is_proper(top, bottom) || mark_end(tokens, after, "^²³!%°").is_some() {
+				return None;
+			}
+			number = format!("({number}+\\frac{{{top}}}{{{bottom}}})");
+			*i = after;
+		}
+	} else if is_divisor && matches!(tokens[*i..].iter().find(|tok| !matches!(tok, Token::Space)), Some(Token::Op(op)) if is_times(*op)) {
+		// The engine reads `2 \cdot 10^{3}` as one number, which would put the power under the slash too.
+		number = format!("{{{number}}}");
+	}
+	out.push_str(&number);
 	Some(())
 }
 
@@ -71,7 +94,7 @@ fn mark_end(tokens: &[Token], mut i: usize, marks: &str) -> Option<usize> {
 fn value_follows(tokens: &[Token], mut i: usize) -> bool {
 	skip_spaces(tokens, &mut i);
 	match tokens.get(i) {
-		Some(Token::Num(_) | Token::Math(_) | Token::Op('(' | '√' | 'π' | '∞')) => true,
+		Some(Token::Num(_) | Token::Built(..) | Token::Op('(' | '√' | 'π' | '∞')) => true,
 		Some(Token::Word(w)) => !is_diff_word(w),
 		_ => false,
 	}
@@ -99,18 +122,32 @@ fn goes_on_under_a_slash(tokens: &[Token], mut i: usize, bars: usize) -> bool {
 	value_follows(tokens, i) || bars.is_multiple_of(2) && mark_end(tokens, i, "|").is_some()
 }
 
-/// LaTeX as it was typed. None when a slash in it has no clear reading.
+/// The LaTeX of a `$...$` piece, read by the rules of plain text.
 pub(super) fn typed_latex(latex: &str) -> Option<String> {
-	let tokens = line_tokens(&latex.replace("\\left", "").replace("\\right", ""));
-	let mut bars = 0_usize;
-	for (i, tok) in tokens.iter().enumerate() {
-		match tok {
-			Token::Op('|') => bars += 1,
-			Token::Op('/') if goes_on_under_a_slash(&tokens, i + 1, bars) => return None,
-			_ => {}
+	convert_inner(&piece_tokens(latex)?, false, 0)
+}
+
+/// A line's tokens with those of its `$...$` pieces in place, so that `$1+2$ * 3` is read as it is
+/// drawn. None when a function or a root may take in all of a piece or only its start.
+fn with_pieces_read(tokens: &[Token]) -> Option<Vec<Token>> {
+	let mut out: Vec<Token> = Vec::new();
+	for tok in tokens {
+		let Token::Math(latex) = tok else {
+			out.push(tok.clone());
+			continue;
+		};
+		let piece = piece_tokens(latex)?;
+		let taken = match out.iter().rfind(|tok| !matches!(tok, Token::Space)) {
+			Some(before) if takes_a_value(before) || matches!(before, Token::Op('^')) => value_end(&piece, 0),
+			Some(Token::Word(w)) if function_latex(w).is_some() => argument_end(&piece, 0),
+			_ => Some(piece.len()),
+		};
+		if taken != Some(piece.len()) {
+			return None;
 		}
+		out.extend(piece);
 	}
-	Some(latex.trim().to_owned())
+	Some(out)
 }
 
 /// Maximum nested group / argument recursion depth allowed in `convert`.
@@ -130,6 +167,23 @@ fn group_end(tokens: &[Token], at: usize) -> Option<usize> {
 		}
 	}
 	None
+}
+
+/// The engine reads `2 \cdot 10^{3}` as one number, and a fraction beside it as added to that number.
+fn ends_in_a_power_of_ten(latex: &str) -> bool {
+	let power = latex.trim_end().strip_suffix('}').and_then(|latex| latex.rsplit_once("10^{"));
+	power.is_some_and(|(_, power)| power.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+}
+
+/// The LaTeX of a sign that is made of parts, such as a fraction.
+fn built_latex(tex: &[&str], parts: &[Vec<Token>], nest: usize) -> Option<String> {
+	let (first, after_parts) = tex.split_first()?;
+	let mut out = (*first).to_owned();
+	for (part, after) in parts.iter().zip(after_parts) {
+		out.push_str(&convert_inner(part, false, nest + 1)?);
+		out.push_str(after);
+	}
+	Some(out)
 }
 
 fn parse_group(tokens: &[Token], i: &mut usize, nest: usize) -> Option<String> {
@@ -169,7 +223,7 @@ fn parse_argument(tokens: &[Token], i: &mut usize, nest: usize) -> Option<String
 		*i += 1;
 		match tok {
 			Token::Num(v) => number_latex(v),
-			Token::Math(latex) => latex.clone(),
+			Token::Built(tex, parts) => built_latex(tex, parts, nest)?,
 			Token::Op('π') => "\\pi".to_owned(),
 			Token::Word(w) => constant_latex(w).map(str::to_owned).or_else(|| (w.len() == 1).then(|| w.clone()))?,
 			_ => return None,
@@ -181,7 +235,7 @@ fn parse_argument(tokens: &[Token], i: &mut usize, nest: usize) -> Option<String
 /// The power after a `^`, with the `!` and `%` that belong to it: `2^3!` is 2 to the power of 3!.
 fn parse_exponent(tokens: &[Token], i: &mut usize, nest: usize) -> Option<String> {
 	skip_spaces(tokens, i);
-	let is_group = matches!(tokens.get(*i), Some(Token::Op('(') | Token::Math(_)));
+	let is_group = matches!(tokens.get(*i), Some(Token::Op('(') | Token::Built(..)));
 	let mut power = parse_argument(tokens, i, nest)?;
 	if is_group && mark_end(tokens, *i, "!%").is_some() {
 		power = format!("({power})");
@@ -219,7 +273,7 @@ fn takes_a_value(tok: &Token) -> bool {
 /// Where the one value that starts at `i` ends.
 fn value_end(tokens: &[Token], i: usize) -> Option<usize> {
 	match tokens.get(i)? {
-		Token::Num(_) | Token::Math(_) => Some(i + 1),
+		Token::Num(_) | Token::Built(..) => Some(i + 1),
 		Token::Word(w) if w.len() == 1 => Some(i + 1),
 		tok if is_constant(tok) => Some(i + 1),
 		Token::Op('(') => group_end(tokens, i),
@@ -234,7 +288,7 @@ fn value_end(tokens: &[Token], i: usize) -> Option<usize> {
 }
 
 /// Where the argument of a function without brackets ends, which starts at `start`. None when it is
-/// unclear what the function takes in, as in `sin 30° / 2` or `ln 2(3)`.
+/// unclear what the function takes in, as in `sin 30° / 2`, `ln 2/0.05` or `ln 2(3)`.
 fn argument_end(tokens: &[Token], start: usize) -> Option<usize> {
 	let mut i = start;
 	// Whether the next value is a power or stands under a slash.
@@ -260,14 +314,17 @@ fn argument_end(tokens: &[Token], start: usize) -> Option<usize> {
 		let joins = match &tokens[next] {
 			Token::Op('^') => true,
 			Token::Op('/') => {
-				if !is_touching || matches!(tokens.get(next + 1), Some(Token::Space)) {
+				let is_of_a_letter = tokens[start..i].iter().any(|tok| is_constant(tok) || matches!(tok, Token::Word(_)));
+				// The slash of `ln 1 1/2` is the number's own.
+				let is_in_a_number = i >= start + 3 && matches!(tokens[i - 3], Token::Num(_)) && proper_fraction(&tokens[i - 2..]).is_some();
+				if !is_touching || !is_of_a_letter && !is_in_a_number || matches!(tokens.get(next + 1), Some(Token::Space)) {
 					return None;
 				}
 				true
 			}
 			// Two numbers side by side are one, or have no reading, which `convert_number` tells.
 			Token::Num(_) if matches!(tokens[i - 1], Token::Num(_)) => false,
-			tok if takes_a_letter && (is_letter(tok) || is_touching && (matches!(tok, Token::Math(_)) || takes_a_value(tok))) => false,
+			tok if takes_a_letter && (is_letter(tok) || is_touching && (matches!(tok, Token::Built(..)) || takes_a_value(tok))) => false,
 			_ => return None,
 		};
 		is_joined |= joins;
@@ -284,12 +341,18 @@ fn convert_function(tokens: &[Token], i: &mut usize, nest: usize, out: &mut Stri
 	let Token::Word(w) = &tokens[*i] else { return None };
 	out.push_str(function_latex(w)?);
 	*i += 1;
-	// A number that touches `log` is its base when a value follows it, and in `log2x` it may be either.
 	if w == "log"
+		&& let Some(Token::Built(tex, parts)) = tokens.get(*i)
+		&& tex.first() == Some(&"_{")
+	{
+		out.push_str(&built_latex(tex, parts, nest)?);
+		*i += 1;
+	} else if w == "log"
 		&& let Some(Token::Num(base)) = tokens.get(*i)
 		&& base.bytes().all(|b| b.is_ascii_digit())
 		&& value_follows(tokens, *i + 1)
 	{
+		// A number that touches `log` is its base when a value follows it, and in `log2x` it may be either.
 		if !matches!(tokens[*i + 1], Token::Space | Token::Op('(')) {
 			return None;
 		}
@@ -367,6 +430,9 @@ fn convert_word(tokens: &[Token], i: &mut usize, integral: &mut bool, nest: usiz
 		}
 	} else if *integral && is_diff_word(w) {
 		out.push_str(&format!("\\,{w}"));
+	} else if matches!(w.as_str(), "e" | "E") {
+		// The engine reads `2e + 3` as a power of ten.
+		out.push_str(&format!("{{{w}}}"));
 	} else if w.len() == 1 {
 		out.push_str(w);
 	} else {
@@ -434,11 +500,15 @@ fn convert_op(tokens: &[Token], i: &mut usize, state: &mut OpState<'_>) -> Optio
 		}
 		_ => return None,
 	}
+	// A power of a power has two readings, and the engine takes `2 \cdot 10^{3}^{2}` for a third one.
+	if "^²³".contains(op) && mark_end(tokens, *i, "^²³").is_some() {
+		return None;
+	}
 	Some(())
 }
 
 pub(super) fn convert(tokens: &[Token], allow_equals: bool) -> Option<String> {
-	convert_inner(tokens, allow_equals, 0)
+	convert_inner(&with_pieces_read(tokens)?, allow_equals, 0)
 }
 
 fn convert_inner(tokens: &[Token], allow_equals: bool, nest: usize) -> Option<String> {
@@ -452,16 +522,17 @@ fn convert_inner(tokens: &[Token], allow_equals: bool, nest: usize) -> Option<St
 
 	while i < tokens.len() {
 		match &tokens[i] {
-			Token::Other(_) => return None,
+			Token::Other(_) | Token::Math(_) => return None,
 			Token::Space => {
 				state.out.push(' ');
 				i += 1;
 			}
 			Token::Num(_) => convert_number(tokens, &mut i, state.out)?,
-			Token::Math(latex) => {
-				state.out.push('{');
-				state.out.push_str(latex);
-				state.out.push('}');
+			Token::Built(tex, parts) => {
+				if ends_in_a_power_of_ten(state.out) {
+					state.out.push_str("\\cdot ");
+				}
+				state.out.push_str(&built_latex(tex, parts, state.nest)?);
 				i += 1;
 			}
 			Token::Word(_) => convert_word(tokens, &mut i, &mut integral, state.nest, state.out)?,
@@ -479,6 +550,7 @@ fn convert_inner(tokens: &[Token], allow_equals: bool, nest: usize) -> Option<St
 
 #[cfg(test)]
 mod tests {
+	use super::super::calc_tokens::line_tokens;
 	use super::*;
 
 	fn latex(typed: &str) -> Option<String> {
@@ -535,6 +607,7 @@ mod tests {
 		]);
 		assert_unclear(&[
 			"sin 30° / 2",
+			"ln 2/0.05",
 			"sin 30°/ 2",
 			"sin² 30° / 2",
 			"log 100 / 2",
@@ -574,13 +647,58 @@ mod tests {
 			("2^(1+2)", "2^{1+2}"),
 			("sqrt(1+2)", "\\sqrt{1+2}"),
 		]);
-		assert_unclear(&["10 % 3", "2^10 % 3"]);
+		assert_unclear(&["10 % 3", "2^10 % 3", "2^3^2", "2 * 10^3²", "x²^3"]);
+	}
+
+	#[test]
+	fn the_letter_e_is_no_power_of_ten() {
+		assert_reads(&[("2e + 3", "2{e} + 3"), ("2E - 3", "2{E} - 3"), ("2e3 + 1", "2\\times10^{3} + 1"), ("e^2", "{e}^{2}")]);
+	}
+
+	#[test]
+	fn a_piece_in_a_line_is_read_as_it_is_drawn() {
+		assert_reads(&[
+			("$1+2$ * 3", "1+2 \\cdot  3"),
+			("$2^10$ * 3", "2^{10} \\cdot  3"),
+			("$1/2$ * 10^3", "1/{2} \\cdot  10^{3}"),
+			("2 $\\frac{3}{4}$", "(2+\\frac{3}{4})"),
+			("sin $30^\\circ$ * 2", "\\sin(30^{\\circ}) \\cdot  2"),
+			("sqrt $16$ + 1", "\\sqrt{16} + 1"),
+			("2^$10$", "2^{10}"),
+		]);
+		assert_unclear(&["$1/2$ (4)", "1/$2$x", "sqrt $16+9$", "2^$3+1$", "sin $30^\\circ$ / 2", "sin $x+1$", "$x_1$ + 2"]);
+	}
+
+	#[test]
+	fn a_piece_follows_the_rules_of_plain_text() {
+		for (typed, expected) in [
+			("\\cos 60^\\circ \\cdot 10", "\\cos(60^{\\circ})\\cdot 10"),
+			("\\log_2 8 + 1", "\\log_{2}(8)+1"),
+			("\\log 100", "\\log(100)"),
+			("2\\frac{3}{4}", "(2+\\frac{3}{4})"),
+			("5\\frac{9.8}{2}", "5\\frac{9.8}{2}"),
+			("2.5\\frac{1}{2}", "2.5\\frac{1}{2}"),
+			("2 \\cdot 10^3\\frac{1}{2}", "2\\cdot 10^{3}\\cdot \\frac{1}{2}"),
+			("4^\\frac12", "4^{\\frac{1}{2}}"),
+			("2^\\sqrt{4} + 1", "2^{\\sqrt{4}}+1"),
+			("1/2 \\cdot 10^3", "1/{2}\\cdot 10^{3}"),
+			("2e + 3", "2{e}+3"),
+			("\\int_0^1 x^2 \\,dx", "\\int_{0}^{1} x^{2}\\,dx"),
+			("\\sum_{n=1}^{10} n", "\\sum_{n=1}^{10}n"),
+		] {
+			assert_eq!(typed_latex(typed).as_deref(), Some(expected), "{typed}");
+		}
+		for unclear in ["2\\frac{4}{3}", "2\\frac{3}{4}^2", "\\sin 30^\\circ / 2", "\\ln{2}/0.05", "1/2.5\\frac{1}{2}", "\\cos 60^\\circ (10)", "1/2(4)", "50\\%(20)", "10^{2}^{3}"] {
+			assert_eq!(typed_latex(unclear), None, "{unclear}");
+		}
 	}
 
 	#[test]
 	fn a_product_that_may_stand_under_a_slash_is_unclear() {
 		assert_reads(&[
-			("1/2 * 4", "1/2 \\cdot  4"),
+			("1/2 * 4", "1/{2} \\cdot  4"),
+			("1/-2 * 10^3", "1/-{2} \\cdot  10^{3}"),
+			("2e-5/4e-8 + 1", "2\\times10^{-5}/4\\times10^{-8} + 1"),
 			("(1/2)(4)", "(1/2)(4)"),
 			("4(1/2)", "4(1/2)"),
 			("10/1 000", "10/1000"),

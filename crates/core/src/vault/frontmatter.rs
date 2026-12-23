@@ -173,9 +173,14 @@ fn yaml_scalar(value: &str) -> String {
 	let starts_special = flat.starts_with(['-', '?', ':', ',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`']);
 	let reserved = matches!(flat.to_lowercase().as_str(), "true" | "false" | "yes" | "no" | "on" | "off" | "y" | "n" | "null" | "~") || flat.parse::<f64>().is_ok();
 	if flat.is_empty() || starts_special || reserved || flat.contains(": ") || flat.contains(" #") || flat.ends_with(':') || flat != value {
-		return format!("\"{}\"", flat.replace('\\', "\\\\").replace('"', "\\\""));
+		return yaml_quoted(&flat);
 	}
 	flat
+}
+
+/// `text` as a double-quoted YAML value.
+pub(super) fn yaml_quoted(text: &str) -> String {
+	format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 #[cfg(test)]

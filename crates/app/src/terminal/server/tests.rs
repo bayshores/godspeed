@@ -28,7 +28,7 @@ use crate::records::lesson_panels::dismiss_problem_now;
 use crate::records::lesson_questions::build_choice_answer;
 use crate::records::send::send_input;
 use crate::terminal::text::{TRY_AGAIN, Typed, typed_under};
-use super::typed::{GivenAnswer, HeldLine};
+use super::typed::{GivenAnswer, HeldLine, code_file};
 use crate::terminal::wire::printed;
 
 /// A scratch app whose chats run on a stand-in agent, with a folder of the learner's code.
@@ -1397,6 +1397,18 @@ fn a_line_under_a_question_that_does_not_say_it_answers_is_a_message() {
 		_ => None,
 	});
 	assert_eq!(question, Some((None, Some(Verdict::Skipped))), "and the question is put away with no answer");
+}
+
+#[test]
+fn a_file_of_code_in_an_older_encoding_is_an_answer_and_a_program_is_not() {
+	let desk = Desk::bare("older");
+	let answer = |name: &str, bytes: &[u8]| {
+		gs_base::fsx::write_atomic(&desk.code.join(name), bytes, None).unwrap();
+		code_file(&desk.code.to_string_lossy(), name)
+	};
+	assert_eq!(answer("Swap.java", b"// caf\xe9\nint x;\n").as_deref(), Some("// caf\u{e9}\nint x;\n"));
+	assert_eq!(answer("swap.c", "// caf\u{e9}\n".as_bytes()).as_deref(), Some("// caf\u{e9}\n"));
+	assert_eq!(answer("swap", b"\x7fELF\x02\x00\x00"), None);
 }
 
 #[test]

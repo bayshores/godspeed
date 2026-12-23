@@ -291,4 +291,96 @@ mod tests {
 		}
 		assert_eq!(answer_latex("x^2 * 3 ="), None);
 	}
+
+	#[test]
+	fn a_letter_before_a_bracket_is_a_product_only_when_it_has_a_value() {
+		for (typed, expected) in [
+			("x(2) =", None),
+			("x = 3\n2x + 1 =", Some("7")),
+			("solve 2x + 3 = 11", Some("x=4")),
+			("y = f(2)\nf = 3\n2f + 1 =", Some("7")),
+			("x = 3\nx(x+1) =", Some("12")),
+			("P = 1000\nr = 0.05\nt = 10\nP(1+r)^t =", Some("1628.894627")),
+			("P = 2\nP(A) =", None),
+			("N = 5\nN(3) =", Some("15")),
+			("N(3) =", None),
+			("N = 4\n(N)(3) =", Some("12")),
+			("m = 5\nD = 3\nt = 2\n(m)(D)(t) =", Some("30")),
+			("D(x) =", None),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
+	fn an_older_value_does_not_belong_to_the_letter_worked_on() {
+		for (typed, expected) in [
+			("x = 3\nint x^2 dx =", Some("\\frac{x^3}{3}+C")),
+			("x = 7\nsolve 2x + 3 = 11", Some("x=4")),
+			("x = 7\na = 2\nsolve a*x = 8 for x", Some("x=4")),
+			("$\\frac{dy}{dx}=$", None),
+			("solve x + 1 = x + 1", None),
+			("solve 3.7x = 5", Some("x=1.351351351")),
+			("solve 0.1x = 0.3", Some("x=3")),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
+	fn the_letters_e_and_i_are_constants_until_a_line_gives_them_a_value() {
+		for (typed, expected) in [
+			("i^2 =", Some("-1")),
+			("P = 100\ni = 0.05\nP(1+i)^2 =", Some("110.25")),
+			("a = 2\ne = 0.5\na(1-e^2) =", Some("1.5")),
+			("i = 2\nR = 5\ni^2*R =", Some("20")),
+			("i = sqrt(-1)\ni^2 =", Some("-1")),
+			("i = 3\nsin(pi*i) + i =", Some("3")),
+			("i = 0.05\nr = 1 + i\nr*2 =", Some("2.1")),
+			("i = 3\n$\\sum_{i=1}^{10} i=$", Some("55")),
+			("i = 1,000\ni*2 =", None),
+			("i = 1,000\ni(2) =", None),
+			("P = 100\ni = 1,000\nP(i) =", None),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
+	fn a_long_decimal_keeps_its_whole_digits() {
+		for (typed, expected) in [("123456789012.5 + 0.25 =", "123456789012.75"), ("1234567890.5 + 1 =", "1234567891.5")] {
+			assert_eq!(answer_latex(typed).as_deref(), Some(expected), "{typed}");
+		}
+	}
+
+	#[test]
+	fn a_piece_is_worked_out_as_it_is_drawn() {
+		for (typed, expected) in [
+			("1/2 * 10^3 =", "500"),
+			("9/5 * 10^2 + 32 =", "212"),
+			("$1/2 \\cdot 10^3=$", "500"),
+			("2e-5/4e-8 =", "500"),
+			("2e + 3 =", "8.436563657"),
+			("$2e + 3=$", "8.436563657"),
+			("E = 8\n2E + 3 =", "19"),
+			("$2^10=$", "1024"),
+			("$2^10$ * 3 =", "3072"),
+			("$1+2$ * 3 =", "7"),
+			("$50% * 20=$", "10"),
+			("$\\cos 60^\\circ \\cdot 10=$", "5"),
+			("$\\sin 30^\\circ=$", "0.5"),
+			("$\\log_2 8=$", "3"),
+			("$2\\frac{3}{4}=$", "2.75"),
+			("$5\\frac{9.8}{2}=$", "24.5"),
+			("$4^\\frac12=$", "2"),
+			("$\\frac{1}{2}(9.8)(3)^2=$", "44.1"),
+			("$\\sum_{n=1}^{10} n=$", "55"),
+			("$\\prod_{k=1}^{5} k=$", "120"),
+			("$\\binom{5}{2}=$", "10"),
+		] {
+			// An exact answer stands before its decimal.
+			let answer = answer_latex(typed).unwrap_or_default();
+			assert_eq!(answer.rsplit("\\approx ").next(), Some(expected), "{typed}: {answer}");
+		}
+	}
 }

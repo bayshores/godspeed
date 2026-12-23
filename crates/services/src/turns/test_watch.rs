@@ -57,9 +57,24 @@ pub(super) struct Tests {
 	/// until the turn ends: such a tool goes on writing after it started, and a helper's own tools
 	/// are not heard of. No watch begins in a folder one of these reaches.
 	changing: HashMap<String, PathBuf>,
-	/// The latest run that ended, by chat, with the pose's call id: shown with its problem after the
-	/// teacher heard of it and after the watch ended.
-	latest: HashMap<String, (String, TestRun)>,
+	/// The latest run that ended, by chat: shown with its problem after the teacher heard of it, and
+	/// kept for the teacher and the learner after the watch ended.
+	latest: HashMap<String, LatestRun>,
+}
+
+/// A run's number: its watch's, then its place among that watch's runs, which each watch counts
+/// from one.
+type RunNumber = (u64, u64);
+
+struct LatestRun {
+	/// The call id of the pose whose test ran.
+	call_id: String,
+	number: RunNumber,
+	run: TestRun,
+	/// Its pass woke the teacher: its own marker tells of it.
+	woke: bool,
+	/// The teacher was told of it with a message of the learner's.
+	told: bool,
 }
 
 /// True when one of the two folders is the other, or lies in it.
@@ -108,10 +123,6 @@ struct Watched {
 	running: Option<oneshot::Sender<()>>,
 	/// Counts the changes seen, so only the last of a burst is looked at.
 	changes: u64,
-	/// The latest run that ended, by its number, until the teacher is told of it.
-	news: Option<(u64, TestRun)>,
-	/// The run whose pass woke the teacher: its own marker tells of it.
-	woke: Option<u64>,
 	/// Tells of changes in the file's folder. None when that folder could not be watched.
 	watcher: Option<RecommendedWatcher>,
 }
@@ -151,13 +162,18 @@ pub struct TestShown {
 	pub latest: Option<TestRun>,
 }
 
+/// True while a run of `problem`'s test goes in the chat.
+fn is_running(tests: &Tests, chat_id: &str, problem: &(String, ProblemTest)) -> bool {
+	tests.watched.get(chat_id).is_some_and(|watched| watched.problem == *problem && watched.running.is_some())
+}
+
 /// The test of the problem open in `record`, chat `chat_id`'s record, as the learner is shown it.
 /// None when no problem with a test is open.
 pub fn test_shown(app: &App, record: &Json, chat_id: &str) -> Option<TestShown> {
 	let problem = open_test(record)?;
 	let tests = app.turns.tests.lock();
-	let running = tests.watched.get(chat_id).is_some_and(|watched| watched.problem == problem && watched.running.is_some());
-	let latest = tests.latest.get(chat_id).filter(|(call_id, _)| *call_id == problem.0).map(|(_, run)| run.clone());
+	let running = is_running(&tests, chat_id, &problem);
+	let latest = tests.latest.get(chat_id).filter(|latest| latest.call_id == problem.0).map(|latest| latest.run.clone());
 	Some(TestShown { test: problem.1, running, latest })
 }
 
@@ -235,7 +251,7 @@ fn begin_watch(
 		return Some(joined);
 	}
 	let sees_saves = watcher.is_some();
-	let earlier = tests.watched.insert(chat_id.to_owned(), Watched { watch, holders: 1, problem, file, folder, ran_on: None, runs: 0, running: None, changes: 0, news: None, woke: None, watcher });
+	let earlier = tests.watched.insert(chat_id.to_owned(), Watched { watch, holders: 1, problem, file, folder, ran_on: None, runs: 0, running: None, changes: 0, watcher });
 	drop(tests);
 	// With the tests let go, as in the watch's own end.
 	drop(earlier);
@@ -346,12 +362,10 @@ fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Option<Stamp>) -> bool 
 				watched.running = None;
 				emit_test_event(&app, &chat_id, &TestRunEvent::Finished { run: ended.clone(), teacher_next });
 				if wakes {
-					watched.woke = Some(number);
 					// Queued with the tests held: a message of the learner's finds the pass on its way.
 					deliver_job_result(&app, new_test_passed_marker(&chat_id, &problem.0, &problem.1, &ended, their_file.as_deref()));
 				}
-				watched.news = Some((number, ended.clone()));
-				tests.latest.insert(chat_id.clone(), (problem.0.clone(), ended));
+				tests.latest.insert(chat_id.clone(), LatestRun { call_id: problem.0.clone(), number: (watch, number), run: ended, woke: wakes, told: false });
 				None
 			} else {
 				// The problem ended while its test ran: nothing is told of the run.
@@ -375,7 +389,7 @@ pub(super) fn turn_ended(app: &App, chat_id: &str) {
 	}
 	let open = app.stores.chats.get_chat(chat_id).as_ref().and_then(open_test);
 	let mut tests = app.turns.tests.lock();
-	if tests.latest.get(chat_id).is_some_and(|(call_id, _)| open.as_ref().is_none_or(|(open_id, _)| open_id != call_id)) {
+	if tests.latest.get(chat_id).is_some_and(|latest| open.as_ref().is_none_or(|(open_id, _)| *open_id != latest.call_id)) {
 		tests.latest.remove(chat_id);
 	}
 	let over = tests.watched.get(chat_id).is_some_and(|watched| open.as_ref() != Some(&watched.problem));
@@ -428,29 +442,27 @@ pub fn needs_retest(app: &App, chat_id: &str, problem_call_id: &str) -> bool {
 	app.stores.chats.get_chat(chat_id).as_ref().and_then(open_test).is_some_and(|(id, _)| id == problem_call_id)
 }
 
-/// What the latest run of the chat's test gave, while the teacher has not heard: the text for the
-/// note of the learner's message, and the run's number for `told`. `record` is the chat's.
-pub(super) fn news(app: &App, record: &Json, chat_id: &str) -> Option<(u64, String)> {
-	let (number, note, marker) = {
+/// What the latest run of the open problem's test gave, while the teacher has not heard: the text
+/// for the note of the learner's message, and the run's number for `told`. A watch that ended since
+/// changes nothing: the learner still sees that run. `record` is the chat's.
+pub(super) fn news(app: &App, record: &Json, chat_id: &str) -> Option<(RunNumber, String)> {
+	let problem = open_test(record)?;
+	let (number, note, woke) = {
 		let tests = app.turns.tests.lock();
-		let watched = tests.watched.get(chat_id)?;
-		let (number, run) = watched.news.as_ref()?;
-		if open_test(record).as_ref() != Some(&watched.problem) {
-			return None;
-		}
-		let marker = (watched.woke == Some(*number)).then(|| test_passed_id(&watched.problem.0));
-		(*number, test_note(&watched.problem.1, run, watched.running.is_some()), marker)
+		let latest = tests.latest.get(chat_id).filter(|latest| latest.call_id == problem.0 && !latest.told)?;
+		(latest.number, test_note(&problem.1, &latest.run, is_running(&tests, chat_id, &problem)), latest.woke)
 	};
 	// The pass that woke the teacher is told by its own marker: in the record, or on its way there.
-	let by_marker = marker.is_some_and(|id| steer_delivered(record["messages"].items(), &id) || steer_waits(app, chat_id, &id));
+	let marker = test_passed_id(&problem.0);
+	let by_marker = woke && (steer_delivered(record["messages"].items(), &marker) || steer_waits(app, chat_id, &marker));
 	(!by_marker).then_some((number, note))
 }
 
 /// The teacher was told of run `number` of the chat's test.
-pub(super) fn told(app: &App, chat_id: &str, number: u64) {
+pub(super) fn told(app: &App, chat_id: &str, number: RunNumber) {
 	let mut tests = app.turns.tests.lock();
-	if let Some(watched) = tests.watched.get_mut(chat_id).filter(|watched| watched.news.as_ref().is_some_and(|(latest, _)| *latest == number)) {
-		watched.news = None;
+	if let Some(latest) = tests.latest.get_mut(chat_id).filter(|latest| latest.number == number) {
+		latest.told = true;
 	}
 }
 
@@ -803,7 +815,7 @@ mod tests {
 		let as_it_began = stamp(&file);
 		// A watch that sees no saves, so only this run runs.
 		let problem = open_test(&app.stores.chats.get_chat(&chat_id).unwrap()).unwrap();
-		let watched = Watched { watch: 1, holders: 1, problem, file, folder, ran_on: None, runs: 0, running: None, changes: 0, news: None, woke: None, watcher: None };
+		let watched = Watched { watch: 1, holders: 1, problem, file, folder, ran_on: None, runs: 0, running: None, changes: 0, watcher: None };
 		app.turns.tests.lock().watched.insert(chat_id.clone(), watched);
 		assert!(run(&app, &chat_id, 1, as_it_began));
 
@@ -822,11 +834,52 @@ mod tests {
 		messages.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "ask_user_question", "arguments": ask }] }));
 		app.stores.chats.save_messages(&chat_id, &messages).unwrap();
 		let mut events = app.events.subscribe();
-		let _watch = start_test(&app, &chat_id).unwrap();
+		let watch = start_test(&app, &chat_id).unwrap();
 		assert_eq!(next_told(&mut events, &chat_id).await, TestRunEvent::Started);
 		// The wake waits for the question's answer, so the terminal prompts for it.
 		assert!(matches!(next_told(&mut events, &chat_id).await, TestRunEvent::Finished { run: TestRun { end: TestEnd::Passed, .. }, teacher_next: false }));
 		assert!(steer_waits(&app, &chat_id, &test_passed_id("p1")), "the pass still wakes the teacher, after the answer");
+		drop(watch);
+		assert_eq!(news(&app, &app.stores.chats.get_chat(&chat_id).unwrap(), &chat_id), None, "its marker tells of the pass, also once the watch has ended");
+	}
+
+	#[tokio::test]
+	async fn a_failed_run_is_told_once_after_its_watch_ended_and_only_for_its_own_problem() {
+		let root = scratch_dir("problem-tests-untold");
+		let app = test_app(&root);
+		let (chat_id, folder) = posed(&app, &root, "grep -x 42 answer.txt");
+		gs_base::fsx::write_text_atomic(&folder.join("answer.txt"), "41\n").unwrap();
+		let mut events = app.events.subscribe();
+		let untold = || news(&app, &app.stores.chats.get_chat(&chat_id).unwrap(), &chat_id);
+
+		// The terminal closed before the learner wrote again.
+		let watch = start_test(&app, &chat_id).unwrap();
+		while next_run(&mut events, &chat_id).await.is_none() {}
+		drop(watch);
+		let (first, note) = untold().expect("the failed run waits for the learner's message");
+		assert_eq!(note, "[Test] The latest run of `grep -x 42 answer.txt` on answer.txt failed.");
+		told(&app, &chat_id, first);
+		assert_eq!(untold(), None, "a run is told once");
+
+		// The next watch counts its runs from one again, and its first run is a new one.
+		let _watch = start_test(&app, &chat_id).unwrap();
+		while next_run(&mut events, &chat_id).await.is_none() {}
+		told(&app, &chat_id, first);
+		assert!(untold().is_some_and(|(number, _)| number != first), "hearing of the earlier watch's run says nothing of this one");
+
+		// The teacher's own tool ends the watch in the same turn.
+		teacher_may_change_files(&app, &chat_id, &real_path(&folder).unwrap());
+		assert!(!test_is_watched(&app, &chat_id) && untold().is_some_and(|(_, note)| note.contains("answer.txt failed.")));
+
+		conclude(&app, &chat_id);
+		assert_eq!(untold(), None, "a concluded problem");
+		let mut messages = app.stores.chats.get_chat(&chat_id).unwrap()["messages"].items().to_vec();
+		let next = json!({ "statement": "s", "file": "answer.txt", "test": "grep -x 42 answer.txt" });
+		messages.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p2", "name": "problem", "arguments": next }] }));
+		messages.push(json!({ "role": "toolResult", "toolCallId": "p2", "toolName": "problem", "isError": false }));
+		app.stores.chats.save_messages(&chat_id, &messages).unwrap();
+		assert_eq!(open_test(&app.stores.chats.get_chat(&chat_id).unwrap()).map(|(call_id, _)| call_id).as_deref(), Some("p2"));
+		assert_eq!(untold(), None, "the run was of the problem before");
 	}
 
 	#[tokio::test(flavor = "multi_thread")]
@@ -869,7 +922,7 @@ mod tests {
 		assert_eq!(shown(), Some(TestShown { test: test.clone(), running: false, latest: Some(failed.clone()) }));
 
 		// The teacher's hearing of it and the watch's end leave it shown.
-		told(&app, &chat_id, 1);
+		told(&app, &chat_id, (watch.watch, 1));
 		drop(watch);
 		assert_eq!(shown().and_then(|shown| shown.latest), Some(failed.clone()));
 

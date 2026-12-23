@@ -362,6 +362,14 @@ mod tests {
 	}
 
 	#[test]
+	fn marks_before_a_letter_stay_before_it() {
+		assert_eq!(formula("<m:mmultiscripts><m:mi>C</m:mi><m:mprescripts/><m:mn>6</m:mn><m:mn>12</m:mn></m:mmultiscripts>"), "So _(6)^(12)C holds.");
+		assert_eq!(formula("<m:mmultiscripts>\n <m:mi>C</m:mi>\n <m:mprescripts></m:mprescripts>\n <m:mrow/>\n <m:mn>14</m:mn>\n</m:mmultiscripts>"), "So ^(14)C holds.");
+		assert_eq!(formula("<m:mmultiscripts><m:mi>R</m:mi><m:mi>i</m:mi><m:none/><m:none/><m:mi>jk</m:mi></m:mmultiscripts>"), "So R_(i)^(jk) holds.");
+		assert_eq!(formula("<m:mmultiscripts><m:mi>X</m:mi><m:mn>2</m:mn><m:mo>+</m:mo><m:mprescripts /><m:mn>1</m:mn><m:mn>3</m:mn></m:mmultiscripts>"), "So _(1)^(3)X_(2)^(+) holds.");
+	}
+
+	#[test]
 	fn a_formulas_table_keeps_its_rows_and_cells() {
 		let row = |cells: &[&str]| format!("<m:mtr>\n{}</m:mtr>\n", cells.iter().map(|cell| format!(" <m:mtd>{cell}</m:mtd>\n")).collect::<String>());
 		let matrix = format!("<m:mo>(</m:mo><m:mtable>\n{}{}</m:mtable><m:mo>)</m:mo>", row(&["<m:mn>1</m:mn>", "<m:mn>2</m:mn>"]), row(&["<m:mn>3</m:mn>", "<m:mn>4</m:mn>"]));
@@ -373,6 +381,7 @@ mod tests {
 	#[test]
 	fn a_damaged_formula_keeps_its_text() {
 		assert_eq!(formula("<m:msup><m:mi>x</m:mi></m:msup>"), "So x holds.");
+		assert_eq!(formula("<m:mmultiscripts><m:mi>C</m:mi><m:mprescripts/><m:mn>6</m:mn></m:mmultiscripts><m:mmultiscripts/>"), "So _(6)C holds.");
 		assert_eq!(section_text("<p>So <math><msup><mi>x</mi><mn>2</p><p>Next</p>"), "So x^(2)\nNext");
 	}
 

@@ -71,7 +71,7 @@ views:
     name: By confidence
     filters:
       and:
-        - file.inFolder("CSE 21")
+        - "file.inFolder(\"CSE 21\")"
         - godspeed != null
     groupBy:
       property: confidence
