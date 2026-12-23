@@ -1,3 +1,5 @@
+// Modified for godspeed: a long press takes the word of the letter under the finger
+// (NOTICE-MODIFICATIONS.md).
 //! Touch selection for the input engine: long press, grab handles, edit menu.
 //!
 //! A long press selects the word under the finger and keeps following the
@@ -185,7 +187,9 @@ impl<M: InputModeKind> InputBaseState<M> {
                     self.resolve_mouse_position(event.start_position);
                 self.selections.remove_all_but_active();
                 self.set_cursor_to(offset);
-                self.select_word(offset, window, cx);
+                // Modified for godspeed.
+                let pressed = self.word_offset_at(event.start_position);
+                self.select_word(pressed, window, cx);
                 let pressed_word = !self.active_selection().is_empty()
                     && !self.selected_text().chars().all(char::is_whitespace);
                 if !pressed_word {

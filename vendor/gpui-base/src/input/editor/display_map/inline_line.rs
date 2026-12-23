@@ -139,7 +139,8 @@ impl InputLine {
     }
     pub(crate) fn index_for_x(&self, x: Pixels) -> Option<usize> {
         match &self.content {
-            Content::Text(line) => line.index_for_x(x),
+            // Modified for godspeed: no letter stands left of a row. Right-to-left text ends there.
+            Content::Text(line) => line.index_for_x(x).filter(|_| x >= px(0.)),
             Content::Inline(_) => {
                 (x >= px(0.) && x <= self.width).then(|| self.closest_index_for_x(x))
             }

@@ -1,4 +1,4 @@
-// Modified for godspeed: the selection in right-to-left text (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the selection in right-to-left text, and one that starts a wrapped row (NOTICE-MODIFICATIONS.md).
 use std::ops::Range;
 
 use gpui::{
@@ -10,7 +10,9 @@ use gpui::{
 use crate::{
     TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
     text::{RevealHandlerFn, right_to_left::range_quads},
+    text_selection::sign_place,
 };
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// Plain text that participates in the window-scoped [`TextSelection`](crate::TextSelection).
 ///
@@ -151,22 +153,13 @@ impl SelectableText {
     }
 
     fn paint_selection(
+        text: &str,
         layout: &gpui::TextLayout,
         range: Range<usize>,
         color: Hsla,
         window: &mut Window,
     ) {
-        let (Some(start), Some(end)) = (
-            layout.position_for_index(range.start),
-            layout.position_for_index(range.end),
-        ) else {
-            return;
-        };
-        // Modified for godspeed: right-to-left text is lit where its glyphs stand.
-        let quads = range_quads(layout, range).unwrap_or_else(|| {
-            selection_quad_bounds(start, end, layout.bounds(), layout.line_height())
-        });
-        for bounds in quads {
+        for bounds in selection_quads(text, layout, range) {
             window.paint_quad(PaintQuad {
                 bounds,
                 background: color.into(),
@@ -184,6 +177,31 @@ struct OwnedSelection {
     handle: TextSelectionHandle,
     // A drag changes the selection without a frame of its own.
     _refresh: Subscription,
+}
+
+/// The boxes behind `range` of `text`, laid out in `layout`.
+fn selection_quads(
+    text: &str,
+    layout: &gpui::TextLayout,
+    range: Range<usize>,
+) -> Vec<Bounds<Pixels>> {
+    // Modified for godspeed: right-to-left text is lit where its glyphs stand.
+    if let Some(quads) = range_quads(layout, range.clone()) {
+        return quads;
+    }
+    let (Some(start), Some(end), Some(sign)) = (
+        layout.position_for_index(range.start),
+        layout.position_for_index(range.end),
+        text[range.clone()].graphemes(true).next(),
+    ) else {
+        return Vec::new();
+    };
+    let bounds = layout.bounds();
+    let line_height = layout.line_height();
+    // Modified for godspeed: a range that starts a wrapped row is lit from there.
+    let after = layout.position_for_index(range.start + sign.len());
+    let (start, _) = sign_place(sign, start, after, bounds.left(), line_height);
+    selection_quad_bounds(start, end, bounds, line_height)
 }
 
 fn selection_quad_bounds(
@@ -310,7 +328,7 @@ impl Element for SelectableText {
             .selection_color
             .unwrap_or_else(|| crate::Theme::global(cx).tokens.colors.selection);
         for range in projection.ranges().iter().flatten().cloned() {
-            Self::paint_selection(&layout, range, color, window);
+            Self::paint_selection(&self.text, &layout, range, color, window);
         }
         self.styled_text.paint(
             global_id,
@@ -632,6 +650,30 @@ mod tests {
                 Bounds::from_corners(point(px(10.), px(80.)), point(px(30.), px(100.))),
             ]
         );
+    }
+
+    /// Modified for godspeed: the place a layout gives the first letter of a
+    /// wrapped row is the end of the row above.
+    #[gpui::test]
+    fn a_wrapped_row_is_lit_from_its_first_letter(cx: &mut TestAppContext) {
+        let text = "first row second row";
+        let styled = gpui::StyledText::new(text);
+        let layout = styled.layout().clone();
+        cx.add_empty_window().draw(
+            point(px(7.), px(11.)),
+            size(px(100.), px(1000.)),
+            move |_, _| styled,
+        );
+        let wrap = layout.wrapped_text().find('\n').unwrap();
+        assert_eq!(&text[wrap..], "second row");
+
+        let first_row = layout.bounds().origin;
+        let second_row = first_row + point(px(0.), layout.line_height());
+        for (range, row) in [(0..wrap, first_row), (wrap..text.len(), second_row)] {
+            let quads = super::selection_quads(text, &layout, range);
+            assert_eq!(quads.len(), 1);
+            assert_eq!(quads[0].origin, row);
+        }
     }
 
     /// A selectable line, and under it a control that acts on the selection,

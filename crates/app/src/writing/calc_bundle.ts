@@ -40,6 +40,9 @@ const MAX_INTEGER_DIGITS = 30;
 /** Operators left over when the engine couldn't work something out. */
 const UNFINISHED = /"(D|Integrate|Limit|Sum|Product|Error|Derivative)"/;
 
+/** Functions the engine leaves as typed for a number they give no real value for, as in log(-10). */
+const PARTLY_REAL = ["Log", "Ln", "Arcsin", "Arccos", "Arcsec", "Arccsc", "Arcosh", "Artanh"];
+
 /** The most products a power of a sum is multiplied out into. More would take longer than a sum may. */
 const MAX_PRODUCTS = 128;
 
@@ -93,7 +96,9 @@ function read(ce: ComputeEngine, latex: string, values: Record<string, Expr>, gi
 	});
 	const named = product.replace(/\\[a-zA-Z]+|[ei]/g, (typed) => (typed in OWN_SYMBOLS && given.has(typed) ? `\\${OWN_SYMBOLS[typed]} ` : typed));
 	// It takes digits in brackets after a decimal for repeating ones (2.5(4) = 2.5444…), where a learner multiplies.
-	return namesFunction ? null : ce.parse(named.replace(/(\d\.[\d\s]*|\.\d[\d\s]*)\(/g, "$1\\cdot ("));
+	const multiplied = named.replace(/(\d\.[\d\s]*|\.\d[\d\s]*)\(/g, "$1\\cdot (");
+	// It takes a power that is the letter T alone for a transpose, and drops it.
+	return namesFunction ? null : ce.parse(multiplied.replaceAll("^{T}", "^{(T)}"));
 }
 
 /** Whether a derivative is only of letters that may depend on its own one, as in dy/dx, which the engine takes for 0. */
@@ -161,6 +166,8 @@ function numberAnswer(result: Expr): CalcAnswer | null {
 	const re = n.re;
 	const im = n.im;
 	if (!Number.isFinite(re) || !Number.isFinite(im)) return null;
+	// Such an answer would only show the sum again.
+	if (im !== 0 && PARTLY_REAL.some((name) => result.getSubexpressions(name).some((part) => part.N().im !== 0))) return null;
 	if (im !== 0) return { latex: roundedLatex(isDecimal(result) ? n : withRootWorkedOut(result)), plain: null };
 	if (result.isInteger) {
 		const digits = tidy(result.toLatex(LATEX));

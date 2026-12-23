@@ -1,4 +1,5 @@
-// Modified for godspeed: Up starts at the start of a selection (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: Up starts at the start of a selection, and Up, Down and End keep to the
+// visual rows of a wrapped line (NOTICE-MODIFICATIONS.md).
 use crate::input::InputModeKind;
 use gpui::{App, Context, Pixels, Point, Window};
 use sum_tree::Bias;
@@ -7,6 +8,7 @@ use crate::input::{
     InputBaseState, MoveDown, MoveEnd, MoveHome, MoveLeft, MovePageDown, MovePageUp, MoveRight,
     MoveToEnd, MoveToNextWord, MoveToPreviousWord, MoveToStart, MoveUp, RopeExt as _,
     cursor::CursorSelection,
+    rope_ext::next_grapheme_boundary,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,6 +19,8 @@ pub(crate) enum MoveDirection {
 
 impl<M: InputModeKind> InputBaseState<M> {
     /// Compute the column anchor for the given `offset`. Wrap/fold-aware.
+    ///
+    /// Modified for godspeed: both its x and its column count from the start of the visual row.
     pub(super) fn preferred_column_for(&self, offset: usize) -> Option<(Pixels, usize)> {
         self.preferred_column_for_with_affinity(offset, false)
     }
@@ -32,7 +36,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         let point = self.text.offset_to_point(offset);
         let line = last_layout.line(point.row)?;
         let pos = line.position_for_index(point.column, last_layout, line_end_affinity)?;
-        Some((pos.x, point.column))
+        let row_point = self
+            .display_map
+            .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity);
+        Some((pos.x, row_point.column))
     }
 
     /// The line-end affinity that applies to `sel`. Only the active cursor
@@ -166,9 +173,20 @@ impl<M: InputModeKind> InputBaseState<M> {
                     new_affinity = line_end_affinity;
                 }
             } else {
-                // Not in visible range, use column directly.
-                let max_line_len = self.text.slice_line(next_point.row).len();
-                new_offset = line_start_offset + column.min(max_line_len);
+                // Modified for godspeed: not laid out, so take the column inside the target row,
+                // not inside its whole line.
+                next_display_point.column = column;
+                new_offset = self
+                    .display_map
+                    .wrap_display_point_to_offset(next_display_point);
+                // The column counts bytes, so it may fall inside a letter or a joined emoji.
+                if new_offset < self.text.len() {
+                    let sign_end = next_grapheme_boundary(&self.text, new_offset);
+                    new_offset = self.previous_boundary(sign_end);
+                }
+                // The end of a wrapped row is also the start of the next one.
+                let drawn_at = self.display_map.offset_to_wrap_display_point(new_offset);
+                new_affinity = drawn_at.row != next_display_point.row;
             }
         }
 
@@ -433,7 +451,12 @@ impl<M: InputModeKind> InputBaseState<M> {
             |s, sel| {
                 let offset = s.end_of_line_at(sel.cursor_offset(), s.line_end_affinity_for(sel));
                 // The caret belongs at the end of the visual row it is on.
-                (offset, s.preferred_column_for(offset), true)
+                // Modified for godspeed: and so does the column that Up and Down keep.
+                (
+                    offset,
+                    s.preferred_column_for_with_affinity(offset, true),
+                    true,
+                )
             },
             Some(MoveDirection::Down),
             window,

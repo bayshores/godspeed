@@ -280,7 +280,7 @@ fn due_review(app: &Arc<gs_services::App>) -> (String, SharedString, PendingQues
 }
 
 /// A chat is saved through a new file beside it, which a read-only folder refuses.
-fn refuse_chat_saves(app: &gs_services::App, refuse: bool) {
+pub(super) fn refuse_chat_saves(app: &gs_services::App, refuse: bool) {
 	use std::os::unix::fs::PermissionsExt as _;
 	std::fs::set_permissions(&app.paths.chats, std::fs::Permissions::from_mode(if refuse { 0o555 } else { 0o755 })).unwrap();
 }

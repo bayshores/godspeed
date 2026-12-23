@@ -469,12 +469,21 @@ impl Frame {
 			}
 			if versions.progress != prev.progress {
 				frame.close_gone_file(cx);
+				frame.read_open_file_again(cx);
 			}
 			if versions.deadlines != prev.deadlines {
 				frame.tick(cx);
 			}
 			cx.notify();
 		})
+	}
+
+	/// A program outside the window can have changed the file open in the space on show.
+	fn read_open_file_again(&self, cx: &mut Context<Self>) {
+		let Some(space) = self.shown_space(cx) else { return };
+		if let Some(open) = self.view_state.state().open_right_file(&space) {
+			self.files.update(cx, |files, cx| files.read_again(&space, &open.file_id, cx));
+		}
 	}
 
 	pub(crate) fn feed(&self) -> &Entity<Feed> {

@@ -1,10 +1,15 @@
 //! Layout checks of a file row's tools in the sidebar: the menu under its More key, the name's
-//! field in the row while it is renamed, and the question before it moves to the Trash.
+//! field in the row while it is renamed, and the question before it moves to the Trash. The open
+//! file follows a change to it on the disk, and keeps the learner's place.
+
+use std::time::{Duration, UNIX_EPOCH};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, ElementId, HeadlessAppContext, px, size};
 use gs_base::clock;
-use gs_json::Json;
+use gs_base::events::EventKind;
+use gs_base::fsx::write_atomic;
+use gs_json::{Json, json};
 use gs_services::spaces::add_copied_file;
 
 use super::reach::click_in_sight;
@@ -12,13 +17,14 @@ use super::rules::Found;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_moves::new_space;
 use super::screens_one_window::{PROB, one_window_snapshot};
+use super::scroll_glides::{down, wheel};
 use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, click_and_settle, label_of, max_channel_diff, open_in, overlay_breaches, sample_pixel, settle, show_sidebar, sidebar_shown};
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
-use crate::records::files::FileOrigin;
+use crate::records::files::{FileOrigin, FilePreviewData};
 
 /// A file of the sample space that lives in its linked folder, and one copied into the space.
 pub(super) const LINKED: &str = "f_l1";
@@ -153,4 +159,45 @@ fn a_copied_file_moved_to_the_trash_leaves_the_space_and_frees_its_name() {
 	let record = app.stores.spaces.get_space(&space_id).unwrap();
 	assert_eq!(record["files"].items().iter().map(id_of).collect::<Vec<_>>(), [kept]);
 	add_copied_file(&app, &space_id, "notes.md", b"# The right notes\n").unwrap();
+}
+
+/// Notes that another program saves while they are read show their new words at the place the
+/// learner had scrolled to, though a text this long is parsed in the background.
+#[test]
+fn an_open_file_rewritten_on_disk_keeps_the_place_it_is_read_at() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let notes = |title: &str| format!("# {title}\n\n{}", "Every eigenvalue is a root.\n\n".repeat(400)).into_bytes();
+	let file = add_copied_file(&app, &space_id, "notes.md", &notes("Old title")).unwrap()["id"].str_or_empty().to_owned();
+	let path = app.stores.spaces.files_dir(&space_id).unwrap().join(&file).join("notes.md");
+	// Long ago, so the change below never shares its time on a coarse clock.
+	std::fs::File::options().write(true).open(&path).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
+
+	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::Space { id: space_id.clone().into(), page: SpacePage::Progress });
+	wait_until(&mut cx, window, "the space's files", |cx| {
+		cx.update(|cx| {
+			let data = frame.read(cx).feed().read(cx).data();
+			data.spaces.ready().is_some() && data.progress.get(space_id.as_str()).and_then(|read| read.ready()).is_some_and(|progress| progress.space_files.len() == 1)
+		})
+	});
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.open_right_file(space_id.clone().into(), file.clone().into(), 1, false, cx)));
+	let reads = |cx: &mut HeadlessAppContext, title: &str| {
+		cx.update(|cx| {
+			let files = frame.read(cx).files().read(cx);
+			let titled = matches!(&files.preview, Some(Read::Ready(FilePreviewData::Markdown { text, .. })) if text.contains(title));
+			titled && files.preview_md_view.as_ref().is_some_and(|view| view.read(cx).is_parsed(cx))
+		})
+	};
+	wait_until(&mut cx, window, "the old words", |cx| reads(cx, "Old title") && shows(cx, window, reg("ow-file:markdown")));
+
+	let scroll = cx.update(|cx| frame.read(cx).progress().read(cx).file_place.scroll.clone());
+	wheel(&mut cx, window, scroll.bounds().center(), -400.);
+	settle(&mut cx, window);
+	let read_at = down(&scroll);
+	assert!(read_at > 100., "the file does not scroll ({read_at})");
+
+	write_atomic(&path, &notes("New title"), None).unwrap();
+	app.events.emit(EventKind::SpacesChanged, json!({}));
+	wait_until(&mut cx, window, "the new words", |cx| reads(cx, "New title"));
+	assert!((down(&scroll) - read_at).abs() < 0.5, "the file went from {read_at} to {} as its new words came", down(&scroll));
 }

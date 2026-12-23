@@ -18,10 +18,10 @@ use super::JsonExt as _;
 use super::files::{FilePreviewData, parse_file_preview};
 
 /// Reads inline preview metadata and text via `gs_services::spaces::tree_file_preview`, and when the
-/// file on disk was last changed.
-pub(crate) async fn read_file_preview(app: &Arc<gs_services::App>, space_id: &str, file_id: &str) -> Result<(FilePreviewData, SharedString), String> {
-	let json = tree_file_preview(app, space_id, None, Some(file_id)).await.map_err(|err| err.error)?;
-	Ok((parse_file_preview(&json), json["modifiedAt"].shared()))
+/// file on disk was last changed. None when that is still `shown_at`.
+pub(crate) async fn read_file_preview(app: &Arc<gs_services::App>, space_id: &str, file_id: &str, shown_at: Option<&str>) -> Result<Option<(FilePreviewData, SharedString)>, String> {
+	let json = tree_file_preview(app, space_id, None, Some(file_id), shown_at).await.map_err(|err| err.error)?;
+	Ok(json.map(|json| (parse_file_preview(&json), json["modifiedAt"].shared())))
 }
 
 /// Renders one PDF page as PNG bytes via `gs_services::spaces::tree_pdf_page`.

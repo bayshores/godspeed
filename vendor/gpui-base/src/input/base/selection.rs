@@ -1,3 +1,5 @@
+// Modified for godspeed: a Shift+click keeps a word or line that was clicked before it
+// (NOTICE-MODIFICATIONS.md).
 use crate::input::InputModeKind;
 use std::ops::Range;
 
@@ -39,6 +41,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.selections.remove_all_but_active();
         self.set_selection(range.start, range.end);
         self.selected_word_range = Some(*self.active_selection());
+        self.last_clicked_range = Some(self.selected_range());
         cx.notify()
     }
 
@@ -51,6 +54,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.selections.remove_all_but_active();
         self.set_selection(range.start, range.end);
         self.selected_word_range = None;
+        self.last_clicked_range = Some(self.selected_range());
         cx.notify()
     }
 }

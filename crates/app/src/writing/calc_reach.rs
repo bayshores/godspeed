@@ -126,6 +126,54 @@ pub(super) fn ends_argument(tokens: &[Token], start: usize, mut i: usize) -> boo
 	}
 }
 
+/// Whether `tokens` only add up angles, as in `180° - 120°`.
+fn is_sum_of_angles(tokens: &[Token]) -> bool {
+	let marks: Vec<&Token> = tokens.iter().filter(|tok| **tok != Token::Space).collect();
+	marks.split(|tok| matches!(tok, Token::Op(op) if *op == '+' || is_minus(*op))).all(|term| matches!(term, [Token::Num(_), Token::Op('°')]))
+}
+
+/// Where the angle, or the angles in brackets, that start at `i` end, after any spaces.
+fn angle_end(tokens: &[Token], mut i: usize) -> Option<usize> {
+	skip_spaces(tokens, &mut i);
+	if tokens.get(i) != Some(&Token::Op('(')) {
+		return is_sum_of_angles(tokens.get(i..i + 2)?).then_some(i + 2);
+	}
+	let end = group_end(tokens, i)?;
+	is_sum_of_angles(&tokens[i + 1..end - 1]).then_some(end)
+}
+
+/// Where angles over angles end, as `60°/360°` in the area of a sector. Their degrees cancel.
+fn angle_ratio_end(tokens: &[Token], i: usize) -> Option<usize> {
+	if let Some(Token::Built(tex, parts)) = tokens.get(i) {
+		return (*tex == FRACTION && parts.iter().all(|part| is_sum_of_angles(part))).then_some(i + 1);
+	}
+	// In `5/(60°)/360°` and `sqrt(45°)/90°` the first angle belongs to the mark before it.
+	let before = tokens[..i].iter().rfind(|tok| **tok != Token::Space);
+	if before.is_some_and(|tok| takes_a_value(tok) || matches!(tok, Token::Op('/' | '÷' | '^'))) {
+		return None;
+	}
+	let end = angle_end(tokens, mark_end(tokens, angle_end(tokens, i)?, "/")?)?;
+	mark_end(tokens, end, "^²³").is_none().then_some(end)
+}
+
+/// Whether a degree sign stands outside the argument of a function and does not cancel, as in `180° - 45°`.
+pub(super) fn has_loose_degrees(tokens: &[Token]) -> bool {
+	let mut i = 0;
+	while let Some(tok) = tokens.get(i) {
+		if let Some(end) = angle_ratio_end(tokens, i) {
+			i = end;
+			continue;
+		}
+		i = match tok {
+			Token::Op('°') => return true,
+			Token::Built(_, parts) if parts.iter().any(|part| has_loose_degrees(part)) => return true,
+			Token::Word(name) if function_latex(name).is_some() => function_end(tokens, i + 1, name).unwrap_or(i + 1),
+			_ => i + 1,
+		};
+	}
+	false
+}
+
 fn is_constant(tok: &Token) -> bool {
 	matches!(tok, Token::Op('π' | '∞')) || matches!(tok, Token::Word(w) if constant_latex(w).is_some())
 }

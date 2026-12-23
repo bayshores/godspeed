@@ -1,4 +1,4 @@
-// Modified for godspeed: the letter reveal: gpui's clock, frames at the screen's rate, a shared start kept, `set_writing` and `take_caret_foot`; a selection kept by a replacement that changes only what follows it (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal: gpui's clock, frames at the screen's rate, a shared start kept, `set_writing` and `take_caret_foot`; a selection kept by a replacement that changes only what follows it; the link a press took hold of (NOTICE-MODIFICATIONS.md).
 use futures::Stream as _;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -16,8 +16,8 @@ use web_time::Instant;
 
 use gpui::{
     App, AppContext as _, Bounds, Context, CursorStyle, EntityId, FocusHandle, IntoElement,
-    KeyBinding, ListState, ParentElement as _, Pixels, Point, Render, SharedString, Styled as _,
-    Task, Window, prelude::FluentBuilder as _, px,
+    KeyBinding, ListState, MouseButton, ParentElement as _, Pixels, Point, Render, SharedString,
+    Styled as _, Task, Window, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -111,6 +111,13 @@ pub(super) struct LineSpan {
     pub(super) line_height: Pixels,
 }
 
+/// Modified for godspeed: the link a mouse press took hold of.
+pub(super) struct PressedLink {
+    pub(super) url: SharedString,
+    pub(super) button: MouseButton,
+    pub(super) position: Point<Pixels>,
+}
+
 /// The state of a TextView.
 pub struct TextViewState {
     entity_id: EntityId,
@@ -168,6 +175,9 @@ pub struct TextViewState {
     fade_tick: Option<Task<()>>,
     /// Modified for godspeed: the foot of the caret's line in the window, as last painted.
     pub(super) caret_foot: Cell<Option<Pixels>>,
+    /// Modified for godspeed: kept here and not with the paragraph, since a streamed reply can be
+    /// parsed again between the press and the release.
+    pub(super) pressed_link: Cell<Option<PressedLink>>,
     /// Content format (markdown / html), used for bounded synchronous parsing
     /// of small full-replace updates.
     format: TextViewFormat,
@@ -277,6 +287,7 @@ impl TextViewState {
             stream_fade: StreamFadeTracker::default(),
             fade_tick: None,
             caret_foot: Cell::new(None),
+            pressed_link: Cell::new(None),
             format,
             parsed_error: None,
             text: text.to_string(),

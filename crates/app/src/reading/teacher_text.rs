@@ -327,12 +327,17 @@ impl TeacherText {
 		(self.shown, self.sources) = (shown, Arc::new(sources));
 	}
 
+	/// Whether the view shows the whole text: a long one is parsed in the background, and shows
+	/// nothing until then. The page is told when that lands.
+	pub(crate) fn is_parsed(&self, cx: &App) -> bool {
+		self.state.read(cx).rendered_text().source().len() == self.shown.len()
+	}
+
 	/// Once the whole text is parsed with its math: how many formulas it holds, or how many of them
 	/// could not be laid out.
 	pub(crate) fn readout(&self, cx: &App) -> Option<Result<usize, String>> {
-		let parsed = self.state.read(cx).rendered_text().source().len() == self.shown.len();
 		let (formulas, failed) = self.math.counts();
-		if !parsed || formulas == 0 {
+		if !self.is_parsed(cx) || formulas == 0 {
 			return None;
 		}
 		Some(if failed == 0 { Ok(formulas) } else { Err(format!("{failed} of {formulas} formulas could not be laid out")) })

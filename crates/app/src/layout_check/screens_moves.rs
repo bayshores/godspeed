@@ -1,14 +1,16 @@
-//! Back, Forward and leaving: past places that are gone, a deleted or closed space, and an open
-//! file that left its space.
+//! Back, Forward and leaving: past places that are gone, a deleted or closed space, an open file
+//! that left its space, and a chat left with its title half typed.
 
 use std::sync::Arc;
 
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString};
 use gs_base::clock;
 use gs_json::json;
 use gs_services::spaces::add_copied_file;
 
 use super::progress_views::{FULL, SPARSE, two_full};
+use super::screens_box_keeps::refuse_chat_saves;
 use super::screens_deadlines::sample_exam_detail;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_one_window::{PROB, one_window_snapshot};
@@ -265,6 +267,79 @@ fn an_open_file_the_record_still_has_stays_open() {
 	app.stores.spaces.save_files(&space_id, Vec::new(), &[]).unwrap();
 	change_progress(&mut cx, &frame, &space_id, |read| without_file(read, &file_id));
 	assert!(!file_open(&mut cx, &frame, &space_id), "the file that left the record stayed open");
+}
+
+fn chat_page(id: &str) -> Place {
+	Place::SavedLesson(id.to_owned().into())
+}
+
+/// Opens chat "First" and then "Second" of one space, with Second's title field open and "New name"
+/// typed in it. Gives the ids of the two chats too.
+fn half_named_second_chat(app: &Arc<gs_services::App>) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>, [String; 2]) {
+	let space_id = new_space(app);
+	let chats = ["First", "Second"].map(|title| app.stores.chats.create_chat(title, Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned());
+	let (mut cx, window, frame) = open_live(app.clone(), 1440., chat_page(&chats[0]));
+	wait_until_titled(&mut cx, window, &frame, "First");
+	go(&mut cx, window, &frame, chat_page(&chats[1]));
+	wait_until_titled(&mut cx, window, &frame, "Second");
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update_window(window, |_, window, cx| page.update(cx, |page, cx| page.start_rename(window, cx))).unwrap();
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.input("New name", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(cx.update(|cx| page.read(cx).is_renaming()), "the title's field did not stay open");
+	(cx, window, frame, chats)
+}
+
+fn wait_until_titled(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, title: &str) {
+	wait_until(cx, window, title, |cx| {
+		cx.update(|cx| {
+			let page = frame.read(cx).lesson().read(cx);
+			page.is_record_loaded() && **page.title() == *title
+		})
+	});
+}
+
+fn saved_title(app: &gs_services::App, chat: &str) -> String {
+	app.stores.chats.get_chat(chat).unwrap()["title"].str_or_empty().to_owned()
+}
+
+/// Another chat opens in the same page, so the title's field goes without the keyboard leaving it.
+/// The typed title is saved all the same, for the chat it was typed for. Esc still drops it.
+#[test]
+fn a_title_being_typed_is_saved_as_another_chat_opens() {
+	for (way, saved) in [("back", "New name"), ("another chat", "New name"), ("escape, then back", "Second")] {
+		let (_scratch, app) = silent_scratch_app();
+		let (mut cx, window, frame, [first, second]) = half_named_second_chat(&app);
+		if way.starts_with("escape") {
+			cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+			settle(&mut cx, window);
+		}
+		if way == "another chat" {
+			go(&mut cx, window, &frame, chat_page(&first));
+		} else {
+			assert_eq!(back(&mut cx, window, &frame), chat_page(&first));
+		}
+		wait_until_titled(&mut cx, window, &frame, "First");
+		if saved != "Second" {
+			wait_until(&mut cx, window, "the title to be saved", |_| saved_title(&app, &second) != "Second");
+		}
+		assert_eq!(saved_title(&app, &second), saved, "left by {way}");
+		assert_eq!(saved_title(&app, &first), "First", "the title went to the chat that opened, by {way}");
+		assert!(cx.update(|cx| frame.read(cx).notice_words()).is_empty(), "a notice came up, left by {way}");
+	}
+}
+
+/// The title's field is gone by the time its save fails, so a notice says it.
+#[test]
+fn a_title_that_could_not_be_saved_on_leaving_is_said_in_a_notice() {
+	let (_scratch, app) = silent_scratch_app();
+	let (mut cx, window, frame, [first, second]) = half_named_second_chat(&app);
+	refuse_chat_saves(&app, true);
+	assert_eq!(back(&mut cx, window, &frame), chat_page(&first));
+	wait_until(&mut cx, window, "the notice", |cx| cx.update(|cx| frame.read(cx).notice_words()).contains(&"Couldn't rename this lesson.".into()));
+	refuse_chat_saves(&app, false);
+	assert_eq!(saved_title(&app, &second), "Second");
 }
 
 pub(super) fn writing(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Entity<WritingBox> {

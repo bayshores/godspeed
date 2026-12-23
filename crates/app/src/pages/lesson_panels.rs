@@ -49,6 +49,12 @@ pub(crate) struct LessonDialogModal {
 	pub(super) _task: Task<()>,
 }
 
+/// Logs why a title was not saved, and gives the words that say so.
+fn rename_failed(why: &str) -> &'static str {
+	eprintln!("[lesson] rename failed: {why}");
+	"Couldn't rename this lesson."
+}
+
 /// Maximum rendered PDF page PNGs cached at once in the lesson Document panel.
 const MAX_DOC_PAGES: usize = 24;
 
@@ -242,7 +248,7 @@ impl LessonPage {
 
 	/// Enters inline title rename (from clicking the title, pressing `F2`, or picking Rename in More).
 	pub(crate) fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.panels.rename.is_some() {
+		if self.is_renaming() {
 			return;
 		}
 		if self.find.is_some() {
@@ -290,63 +296,69 @@ impl LessonPage {
 		cx.notify();
 	}
 
+	/// Leaves the chat's panels. A title still being typed is saved here, since its field goes before
+	/// it can say that the keyboard left it.
+	pub(super) fn leave_panels(&mut self, cx: &mut Context<Self>) {
+		self.panels.cancel_doc_loads();
+		let Some(app) = self.app.clone() else { return };
+		let Some(state) = self.panels.rename.take_if(|st| !st.busy && st.error.is_none()) else { return };
+		let Some((id, title)) = self.new_title(&state, cx) else { return };
+		bridge::read(cx, "lesson-rename", move || app.stores.chats.rename_chat(&id, &title), |page, saved, cx| {
+			if let Err(why) = saved.and_then(|r| r) {
+				page.push_notice(rename_failed(&why).to_owned(), true, cx);
+			}
+		})
+		.detach();
+	}
+
+	/// The chat and the title typed for it, or none when that is empty or the one the chat has.
+	fn new_title(&self, state: &RenameState, cx: &App) -> Option<(SharedString, String)> {
+		let typed = state.field.read(cx).value().trim().to_owned();
+		self.chat_id.clone().filter(|_| !typed.is_empty() && typed != self.title.as_ref()).map(|id| (id, typed))
+	}
+
 	/// Commits the inline rename draft; empty or unchanged text closes without calling the server.
 	pub(crate) fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some(state) = &mut self.panels.rename else { return };
-		if state.busy {
-			return;
-		}
-		let next = state.field.read(cx).value().trim().to_owned();
-		if next.is_empty() || next == self.title.as_ref() {
-			self.cancel_rename(window, cx);
-			return;
-		}
+		let Some(state) = self.panels.rename.as_ref().filter(|state| !state.busy) else { return };
+		let Some((id, next)) = self.new_title(state, cx) else { return self.cancel_rename(window, cx) };
 		let Some(app) = self.app.clone() else {
-			self.title = SharedString::from(next.clone());
-			if let Some(frame) = self.frame.upgrade() {
-				let title = self.title.clone();
-				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.set_lesson_topic(&title, cx)));
-			}
-			self.cancel_rename(window, cx);
-			return;
+			self.show_title(next.into(), cx);
+			return self.cancel_rename(window, cx);
 		};
-		let Some(chat_id) = self.chat_id.clone() else {
-			self.cancel_rename(window, cx);
-			return;
-		};
-		state.busy = true;
-		state.error = None;
-		let id = chat_id.to_string();
 		let window_handle = window.window_handle();
-		let title_for_save = next.clone();
 		let save = bridge::read(
 			cx,
 			"lesson-rename",
-			move || app.stores.chats.rename_chat(&id, &title_for_save).map(|rec| rec["title"].str_or_empty().to_owned()),
-			move |page, result, cx| match result.and_then(|r| r) {
-				Ok(saved) => {
-					page.title = SharedString::from(saved.clone());
-					update_later(window_handle, cx.entity(), cx, Self::cancel_rename);
-					page.feed.update(cx, |feed, cx| feed.read_lessons(cx));
-					if let Some(frame) = page.frame.upgrade() {
-						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.set_lesson_topic(&saved, cx)));
+			move || app.stores.chats.rename_chat(&id, &next).map(|rec| rec["title"].str_or_empty().to_owned()),
+			move |page, result, cx| {
+				match result.and_then(|r| r) {
+					Ok(saved) => {
+						page.show_title(saved.into(), cx);
+						update_later(window_handle, cx.entity(), cx, Self::cancel_rename);
+						page.feed.update(cx, |feed, cx| feed.read_lessons(cx));
 					}
-					cx.notify();
-				}
-				Err(why) => {
-					eprintln!("[lesson] rename failed: {why}");
-					if let Some(state) = &mut page.panels.rename {
-						state.busy = false;
-						state.error = Some(SharedString::from("Couldn't rename this lesson."));
+					Err(why) => {
+						let words = rename_failed(&why);
+						if let Some(state) = &mut page.panels.rename {
+							(state.busy, state.error) = (false, Some(words.into()));
+						}
 					}
-					cx.notify();
 				}
+				cx.notify();
 			},
 		);
 		if let Some(state) = &mut self.panels.rename {
-			state._save = save;
+			(state.busy, state.error, state._save) = (true, None, save);
 		}
 		cx.notify();
+	}
+
+	/// Shows the chat's new title on the page and on its tab.
+	fn show_title(&mut self, title: SharedString, cx: &mut Context<Self>) {
+		self.title = title.clone();
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.set_lesson_topic(&title, cx)));
+		}
 	}
 
 	/// Applies lesson stats computed from the shared chat load.

@@ -1,11 +1,13 @@
+// Modified for godspeed: a link opens when it was pressed and released, also when the pointer slips (NOTICE-MODIFICATIONS.md).
 use std::{ops::Range, rc::Rc, sync::Arc};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, Bounds, ClickEvent, ContentMask, Element, ElementId, Entity, Global,
     GlobalElementId, Hitbox, HitboxBehavior, Img, InspectorElementId, InteractiveElement,
-    IntoElement, LayoutId, MouseButton, ParentElement, Pixels, Refineable as _, SharedString,
-    Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, point, px,
+    IntoElement, LayoutId, MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent,
+    ParentElement, Pixels, Point, Refineable as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, point, px,
 };
 
 use crate::StyledExt;
@@ -14,7 +16,7 @@ use crate::text::TextViewFormat;
 use crate::text::markdown_ext::{MarkdownExtensions, MarkdownNode, MarkdownPlugin};
 use crate::text::node::{CodeBlock, TableData};
 use crate::text::range_highlight::{PendingReveal, RevealProgress};
-use crate::text::state::{LineSpan, SelectionFormat, TextViewState};
+use crate::text::state::{LineSpan, PressedLink, SelectionFormat, TextViewState};
 use crate::text::stream_fade::TextViewMotion;
 use crate::{GlobalState, TextSelection, text::TextViewStyle};
 
@@ -217,7 +219,85 @@ pub(super) fn linked_image(
         })
 }
 
-pub(crate) fn handle_link_click(
+/// How far the pointer may slip between a press and its release in a click, as
+/// in gpui's own clicks.
+const CLICK_SLIP: f64 = 2.;
+
+/// Modified for godspeed: opens the link that `link_at` finds under the pointer
+/// when the same button was pressed and released on it. A link can be drawn in
+/// several pieces, so its address tells whether it is the same one.
+pub(super) fn paint_link_clicks(
+    hitbox: &Hitbox,
+    link_at: impl Fn(Point<Pixels>) -> Option<SharedString> + 'static,
+    click_handler: Option<Arc<LinkClickHandlerFn>>,
+    window: &mut Window,
+    cx: &App,
+) {
+    let link_at = Rc::new(link_at);
+    let view = GlobalState::global(cx).text_view_state();
+    if let Some(view) = view.clone() {
+        let hitbox = hitbox.clone();
+        let link_at = link_at.clone();
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            // A second click picks a word, and one with Shift stretches what is picked.
+            let selects = event.button == MouseButton::Left
+                && (event.click_count != 1 || event.modifiers.shift);
+            if !phase.bubble() || selects || !hitbox.is_hovered(window) {
+                return;
+            }
+            if let Some(url) = link_at(event.position) {
+                view.read(cx).pressed_link.set(Some(PressedLink {
+                    url,
+                    button: event.button,
+                    position: event.position,
+                }));
+            }
+        });
+    }
+    let hitbox = hitbox.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+        if !phase.bubble() || !hitbox.is_hovered(window) {
+            return;
+        }
+        let Some(url) = link_at(event.position) else {
+            return;
+        };
+        // Blocks drawn without a text view have nowhere to keep the press.
+        if let Some(view) = &view {
+            let view = view.read(cx);
+            let Some(pressed) = view.pressed_link.take() else {
+                return;
+            };
+            let stayed = (event.position - pressed.position).magnitude() <= CLICK_SLIP;
+            if pressed.url != url
+                || pressed.button != event.button
+                || (!stayed && view.has_selection(cx))
+            {
+                return;
+            }
+        }
+        if event.button == MouseButton::Left {
+            // The press began a selection, and a slip may have lit a letter.
+            TextSelection::clear(window, cx);
+        } else {
+            TextSelection::end(window, cx);
+        }
+        cx.stop_propagation();
+        let click = ClickEvent::Mouse(MouseClickEvent {
+            down: MouseDownEvent {
+                button: event.button,
+                position: event.position,
+                modifiers: event.modifiers,
+                click_count: event.click_count,
+                first_mouse: false,
+            },
+            up: event.clone(),
+        });
+        handle_link_click(&click_handler, url, click, window, cx);
+    });
+}
+
+fn handle_link_click(
     handler: &Option<Arc<LinkClickHandlerFn>>,
     url: SharedString,
     event: ClickEvent,
@@ -1124,6 +1204,16 @@ impl Element for TextView {
         if self.selectable {
             state.read(cx).selection_adapter.begin_frame();
         }
+        // Modified for godspeed: heard on the way down, since a scrollbar or a key keeps its
+        // press from reaching the text.
+        window.on_mouse_event({
+            let state = state.clone();
+            move |_: &MouseDownEvent, phase, _, cx| {
+                if phase.capture() {
+                    state.read(cx).pressed_link.set(None);
+                }
+            }
+        });
 
         GlobalState::global(cx).push_text_view_state(state.clone());
         if let Some(clip_bottom) = prepaint.clip_bottom {
@@ -4362,7 +4452,12 @@ mod tests {
             cx.simulate_mouse_down(bounds.center(), button, Modifiers::default());
             cx.simulate_mouse_up(bounds.center(), button, Modifiers::default());
         }
-        assert_eq!(captured.lock().unwrap().len(), 3);
+        // Modified for godspeed: a slip of the pointer is still a click.
+        let slipped = bounds.center() + point(px(1.), px(0.));
+        cx.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(slipped, Some(MouseButton::Left), Modifiers::default());
+        cx.simulate_mouse_up(slipped, MouseButton::Left, Modifiers::default());
+        assert_eq!(captured.lock().unwrap().len(), 4);
         let start = point(bounds.left() + px(1.), bounds.center().y);
         let end = point(bounds.right() - px(1.), bounds.center().y);
         cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
@@ -4374,7 +4469,7 @@ mod tests {
             let _ = window.draw(cx);
         });
         cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-        assert_eq!(captured.lock().unwrap().len(), 3);
+        assert_eq!(captured.lock().unwrap().len(), 4);
     }
 
     #[gpui::test]
@@ -4827,6 +4922,172 @@ mod tests {
         assert_eq!(selected_text.trim(), "quick select value");
     }
 
+    /// Modified for godspeed: what counts as a click on a link.
+    mod link_clicks {
+        use super::multi_click_drag::{drag, position, press, release, selected};
+        use super::*;
+
+        const LINK: &str = "see [example](https://example.com) now";
+        const SHOWN: &str = "see example now";
+
+        /// The text, under a strip that keeps its press to itself and one that
+        /// only keeps it from selecting, as a text field does.
+        struct Root {
+            text_view: Entity<TextViewState>,
+            opened: Arc<AtomicUsize>,
+        }
+
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let opened = self.opened.clone();
+                div()
+                    .w(px(400.))
+                    .child(crate::TextSelectionLayer)
+                    .child(
+                        div()
+                            .h(px(20.))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                    )
+                    .child(
+                        div()
+                            .h(px(20.))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                crate::GlobalState::suppress_text_selection(cx)
+                            }),
+                    )
+                    .child(
+                        TextView::new(&self.text_view)
+                            .selectable(true)
+                            .on_link_click(move |_, _, _, _| {
+                                opened.fetch_add(1, Ordering::Relaxed);
+                            }),
+                    )
+            }
+        }
+
+        /// The view of `markdown`, how many links it opened, and its window.
+        fn setup<'a>(
+            markdown: &str,
+            cx: &'a mut TestAppContext,
+        ) -> (
+            Entity<TextViewState>,
+            Arc<AtomicUsize>,
+            &'a mut VisualTestContext,
+        ) {
+            cx.update(crate::init);
+            let opened = Arc::new(AtomicUsize::new(0));
+            let (root, cx) = cx.add_window_view(|_, cx| Root {
+                text_view: cx.new(|cx| TextViewState::markdown(markdown, cx)),
+                opened: opened.clone(),
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let state = root.read_with(cx, |root, _| root.text_view.clone());
+            (state, opened, cx)
+        }
+
+        #[gpui::test]
+        fn a_click_whose_pointer_slips_opens_the_link(cx: &mut TestAppContext) {
+            let (state, opened, cx) = setup(LINK, cx);
+            let at = position(&state, SHOWN, 6, cx);
+            let slipped = at + point(px(1.), px(0.));
+
+            press(at, 1, false, cx);
+            drag(slipped, cx);
+            release(slipped, 1, cx);
+            assert_eq!(opened.load(Ordering::Relaxed), 1);
+            assert_eq!(selected(&state, cx), "");
+
+            press(at, 1, false, cx);
+            drag(slipped, cx);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            release(slipped, 1, cx);
+            assert_eq!(opened.load(Ordering::Relaxed), 2);
+            assert_eq!(selected(&state, cx), "");
+        }
+
+        #[gpui::test]
+        fn a_slip_in_a_list_or_a_table_opens_the_link(cx: &mut TestAppContext) {
+            let (state, opened, cx) = setup(
+                "- [listed](https://example.com)\n\n| head |\n| --- |\n| [celled](https://example.com) |",
+                cx,
+            );
+            for (before, text) in ["listed", "celled"].into_iter().enumerate() {
+                let at = position(&state, text, 2, cx);
+                let slipped = at + point(px(1.), px(0.));
+                press(at, 1, false, cx);
+                drag(slipped, cx);
+                release(slipped, 1, cx);
+                assert_eq!(opened.load(Ordering::Relaxed), before + 1, "{text}");
+            }
+        }
+
+        #[gpui::test]
+        fn selecting_the_words_of_a_link_does_not_open_it(cx: &mut TestAppContext) {
+            let (state, opened, cx) = setup(LINK, cx);
+            let at = position(&state, SHOWN, 4, cx);
+            let along = position(&state, SHOWN, 9, cx);
+            press(at, 1, false, cx);
+            drag(along, cx);
+            release(along, 1, cx);
+            assert_eq!(selected(&state, cx), "examp");
+
+            let before = position(&state, SHOWN, 0, cx);
+            press(before, 1, false, cx);
+            release(before, 1, cx);
+            press(at, 1, true, cx);
+            release(at, 1, cx);
+            assert_eq!(selected(&state, cx), "see");
+            assert_eq!(opened.load(Ordering::Relaxed), 0);
+        }
+
+        #[gpui::test]
+        fn a_double_click_opens_the_link_once(cx: &mut TestAppContext) {
+            let (state, opened, cx) = setup(LINK, cx);
+            let at = position(&state, SHOWN, 6, cx);
+            for click_count in [1, 2] {
+                press(at, click_count, false, cx);
+                release(at, click_count, cx);
+            }
+            assert_eq!(opened.load(Ordering::Relaxed), 1);
+            assert_eq!(selected(&state, cx), "example");
+        }
+
+        #[gpui::test]
+        fn a_release_opens_only_the_link_that_was_pressed(cx: &mut TestAppContext) {
+            let (state, opened, cx) = setup(LINK, cx);
+            let link = position(&state, SHOWN, 6, cx);
+            for strip in [10., 30.] {
+                // A press on the link that is let go elsewhere is forgotten too.
+                press(link, 1, false, cx);
+                release(point(px(10.), px(10.)), 1, cx);
+
+                press(point(px(10.), px(strip)), 1, false, cx);
+                drag(link, cx);
+                release(link, 1, cx);
+                assert_eq!(opened.load(Ordering::Relaxed), 0, "strip at {strip}");
+            }
+
+            press(link, 1, false, cx);
+            release(link, 1, cx);
+            assert_eq!(opened.load(Ordering::Relaxed), 1);
+        }
+
+        #[gpui::test]
+        fn a_reply_parsed_again_during_a_click_still_opens_its_link(cx: &mut TestAppContext) {
+            let (state, opened, cx) = setup(LINK, cx);
+            let at = position(&state, SHOWN, 6, cx);
+            let slipped = at + point(px(1.), px(0.));
+            press(at, 1, false, cx);
+            state.update(cx, |state, cx| state.set_text(&LINK.replace("now", "here"), cx));
+            cx.run_until_parked();
+            drag(slipped, cx);
+            release(slipped, 1, cx);
+            assert_eq!(selected(&state, cx), "");
+            assert_eq!(opened.load(Ordering::Relaxed), 1);
+        }
+    }
+
     mod multi_click_drag {
         use super::*;
 
@@ -4857,7 +5118,7 @@ mod tests {
         }
 
         /// Just inside the character at `index` of the painted `text`.
-        fn position(
+        pub(super) fn position(
             state: &Entity<TextViewState>,
             text: &str,
             index: usize,
@@ -4868,7 +5129,7 @@ mod tests {
             })
         }
 
-        fn press(
+        pub(super) fn press(
             position: gpui::Point<Pixels>,
             click_count: usize,
             shift: bool,
@@ -4886,7 +5147,7 @@ mod tests {
             });
         }
 
-        fn drag(position: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
+        pub(super) fn drag(position: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
             cx.simulate_event(gpui::MouseMoveEvent {
                 position,
                 pressed_button: Some(MouseButton::Left),
@@ -4894,7 +5155,11 @@ mod tests {
             });
         }
 
-        fn release(position: gpui::Point<Pixels>, click_count: usize, cx: &mut VisualTestContext) {
+        pub(super) fn release(
+            position: gpui::Point<Pixels>,
+            click_count: usize,
+            cx: &mut VisualTestContext,
+        ) {
             cx.simulate_event(MouseUpEvent {
                 position,
                 modifiers: Modifiers::default(),
@@ -4903,7 +5168,10 @@ mod tests {
             });
         }
 
-        fn selected(state: &Entity<TextViewState>, cx: &mut VisualTestContext) -> String {
+        pub(super) fn selected(
+            state: &Entity<TextViewState>,
+            cx: &mut VisualTestContext,
+        ) -> String {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             state.read_with(cx, |state, _| state.selected_text().trim().to_string())
         }

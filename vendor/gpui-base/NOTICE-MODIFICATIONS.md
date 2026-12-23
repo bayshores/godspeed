@@ -56,8 +56,10 @@ A drag after a double-click released outside the field also took the double-clic
 
 | Where | Change |
 |---|---|
-| `src/input/base/state.rs` | A press forgets the word of an earlier double-click (`on_mouse_down`). Enter reads the indentation of the whole line, not of the visual row (`indent_of_next_line_at` and the bracket split in `enter`). Lines pasted into a field of one line join with one space instead of running together, or with none between two letters of Chinese, Japanese or Thai (`as_one_line`). Unit tests of these and of Up and of a paste, in `tests::godspeed`, which `node scripts/test-gpui-base-patch.mjs` runs too. |
-| `src/input/base/movement.rs` | Up with a selection moves from the start of the selection (`move_vertical`). |
+| `src/input/base/state.rs` | A press forgets the word of an earlier double-click (`on_mouse_down`). Enter reads the indentation of the whole line, not of the visual row (`indent_of_next_line_at` and the bracket split in `enter`). Lines pasted into a field of one line join with one space instead of running together, or with none between two letters of Chinese, Japanese or Thai (`as_one_line`). Home, End, their Shift forms, Cmd+Backspace and Cmd+Delete go by the visual row in every box with soft wrap, and the two deletes take one sign when the caret already stands at the row's edge (`visual_row_at`). A double-click takes the word of the letter under the pointer, and past a wrapped row's end it stays on that row (`letter_at`, `word_offset_at`); `character_index_for_point` uses the same walk. A Shift+click keeps the double-clicked word or triple-clicked line whole (`last_clicked_range`). Unit tests of these and of Up and of a paste, in `tests::godspeed`, which `node scripts/test-gpui-base-patch.mjs` runs too. |
+| `src/input/base/movement.rs` | Up with a selection moves from the start of the selection (`move_vertical`). Up, Down, Page Up and Page Down go to the right visual row of a paragraph that is not laid out, and never stop inside a letter or a joined emoji there (`vertical_target`), with a remembered column that counts from the start of the visual row (`preferred_column_for_with_affinity`). End remembers the right edge of its row for Up and Down (`end`). |
+| `src/input/base/selection.rs` | A double or triple click records what it selected, for a Shift+click after it (`last_clicked_range`). Any change of the text forgets it (`push_history` in `state.rs`). |
+| `src/input/base/touch.rs` | A long press takes the word of the letter under the finger (`on_long_press`). |
 
 ## A selection outlives a change after it
 
@@ -76,16 +78,27 @@ A double-click on a word in Greek, Hebrew, Arabic, Korean or Hindi selected one 
 | `src/text_boundary.rs` | A word is letters and digits of any script with spaces between its words. The range goes by graphemes, so marks stay with their letter and a sign of several characters is taken whole. In Chinese, Japanese, Thai, Lao, Khmer and Burmese a double-click takes one sign, as only a dictionary could find a word. Unit tests, which `node scripts/test-gpui-base-patch.mjs` runs too. |
 | `src/text/selection.rs` | The text view uses that rule instead of its own copy (`word_range_at`). |
 
+## A click on a link
+
+A link opened on any release over it while nothing was selected. A click whose pointer slipped by one point lit a letter and opened nothing, and a press that began on a scrollbar or in a text field opened the link it was let go on.
+
+| Where | Change |
+|---|---|
+| `src/text/text_view.rs` | `paint_link_clicks` opens a link that was pressed and released with the same button, with up to 2 points of slip. A double-click or a Shift+click selects instead. Each new press forgets the one before. Unit tests. |
+| `src/text/state.rs` | `pressed_link` keeps the press while a reply is parsed again. |
+| `src/text/inline.rs`, `src/text/inline_object.rs` | Words and formulas with a link use it. |
+
 ## A drag takes whole signs
 
-A drag tested each character by its own width. A flag, a joined emoji or a letter with its accent apart is several characters, often drawn as one glyph, so a drag that ended on one lit all of it and copied a part.
+A drag tested each character by its own width. A flag, a joined emoji or a letter with its accent apart is several characters, often drawn as one glyph, so a drag that ended on one lit all of it and copied a part. In selectable text outside the text view, the first letter of a wrapped row was looked for at the end of the row above, so a drag along the row missed it.
 
 | Where | Change |
 |---|---|
 | `src/text/inline.rs` | `project_selection` goes by graphemes. A line end of two characters (`\r\n`) is one, and still counts as a line end. |
-| `src/text_selection.rs` | `selection_range_for_run` goes by graphemes. |
+| `src/text_selection.rs` | `selection_range_for_run` goes by graphemes. `sign_place` puts the first letter of a wrapped row where it is drawn, for `project_selection` too. |
+| `src/selectable_text.rs` | `selection_quads` lights such a row from its first letter. |
 
-The tests are `a_drag_takes_a_sign_of_several_characters_whole` in each file, which `node scripts/test-gpui-base-patch.mjs` runs too.
+The tests are `a_drag_takes_a_sign_of_several_characters_whole` in each file, which `node scripts/test-gpui-base-patch.mjs` runs too. The wrapped row's tests are `a_drag_along_a_wrapped_row_takes_exactly_that_row`, `a_double_click_takes_the_first_word_of_a_wrapped_row` and `a_wrapped_row_is_lit_from_its_first_letter`.
 
 ## Right-to-left text
 
@@ -93,7 +106,7 @@ A selection was drawn between the caret places of its two ends, which in Hebrew 
 
 | Where | Change |
 |---|---|
-| `src/input/editor/display_map/inline_line.rs` | The caret place, the boxes of a range, and the cell of a selected newline, which stands left of a right-to-left row. |
+| `src/input/editor/display_map/inline_line.rs` | The caret place, the boxes of a range, and the cell of a selected newline, which stands left of a right-to-left row. No letter stands left of a row's first glyph (`index_for_x`). |
 | `src/input/editor/display_map/text_wrapper.rs` | The caret, clicks past a row's right edge and shown spaces use them. Unit tests, in `tests::right_to_left`. |
 | `src/input/base/element.rs` | A selection or a frame has several pieces on a row where the text changes direction, with an outline for each group (`outline_groups`). Unit test. |
 | `src/input/base/state.rs` | The bounds of a range, for the input method too, run from left to right (`left_to_right`). |

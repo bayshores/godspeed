@@ -1,4 +1,4 @@
-// Modified for godspeed: a drag over right-to-left text, and one that takes whole signs (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: a drag over right-to-left text, one that takes whole signs, and one that starts a wrapped row (NOTICE-MODIFICATIONS.md).
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -533,6 +533,7 @@ fn selection_range_for_run(
         );
     }
 
+    let row_left = run.layout.bounds().left();
     let mut range = None;
     // Modified for godspeed: a sign of several characters is taken whole.
     for (offset, sign) in run.text.grapheme_indices(true) {
@@ -540,12 +541,8 @@ fn selection_range_for_run(
         let Some(position) = run.layout.position_for_index(offset) else {
             continue;
         };
-
-        let char_width = run
-            .layout
-            .position_for_index(next_offset)
-            .filter(|next| next.y == position.y)
-            .map_or_else(|| line_height.half(), |next| next.x - position.x);
+        let next = run.layout.position_for_index(next_offset);
+        let (position, char_width) = sign_place(sign, position, next, row_left, line_height);
 
         if point_in_selection_band(
             position,
@@ -558,6 +555,25 @@ fn selection_range_for_run(
         }
     }
     range
+}
+
+/// Modified for godspeed: where `sign` is drawn, and how wide it is there, from
+/// the places the layout gives its two ends. GPUI places a wrap boundary at the
+/// end of the row above, but its glyph starts the next row.
+pub(crate) fn sign_place(
+    sign: &str,
+    position: Point<Pixels>,
+    next: Option<Point<Pixels>>,
+    row_left: Pixels,
+    line_height: Pixels,
+) -> (Point<Pixels>, Pixels) {
+    match next {
+        Some(next) if next.y == position.y => (position, next.x - position.x),
+        Some(next) if next.y > position.y && !sign.ends_with('\n') => {
+            (point(row_left, next.y), next.x - row_left)
+        }
+        _ => (position, line_height.half()),
+    }
 }
 
 /// The top of the first laid-out row of `text_layout` and the bottom of its
@@ -4171,6 +4187,84 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    const WRAPPED: &str =
+        "Approve the draft first. Sending still requires the applicable approval.";
+
+    /// `WRAPPED` in rows of `width`, and the text of each row.
+    fn wrapped_run(
+        width: f32,
+        cx: &mut gpui::VisualTestContext,
+    ) -> (TextSelectionRun, Vec<Range<usize>>) {
+        let styled = StyledText::new(WRAPPED);
+        let layout = styled.layout().clone();
+        cx.draw(
+            point(px(7.), px(11.)),
+            size(px(width), px(1000.)),
+            move |_, _| styled,
+        );
+        let mut start = 0;
+        let rows: Vec<_> = layout
+            .wrapped_text()
+            .lines()
+            .map(|row| {
+                let range = start..start + row.len();
+                start = range.end;
+                range
+            })
+            .collect();
+        assert!(rows.len() > 1 && start == WRAPPED.len());
+        (text_run(0, WRAPPED.into(), layout), rows)
+    }
+
+    /// Modified for godspeed: the first letter of a wrapped row belongs to that
+    /// row, not to the end of the one above.
+    #[gpui::test]
+    fn a_drag_along_a_wrapped_row_takes_exactly_that_row(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        for width in [100., 200.] {
+            let (run, rows) = wrapped_run(width, cx);
+            let bounds = run.layout.bounds();
+            for (row, range) in rows.into_iter().enumerate() {
+                let y = bounds.top() + run.layout.line_height() * (row as f32 + 0.5);
+                let before = point(bounds.left() - px(4.), y);
+                let after = point(bounds.left() + px(width + 40.), y);
+                for (start, end) in [(before, after), (after, before)] {
+                    let projection = project_ranges(
+                        Some(plain_snapshot(start, end)),
+                        std::slice::from_ref(&run),
+                    );
+                    assert_eq!(
+                        projection.ranges(),
+                        &[Some(range.clone())],
+                        "row {row} at {width} px"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Modified for godspeed: its caret stands at the end of the row above.
+    #[gpui::test]
+    fn a_double_click_takes_the_first_word_of_a_wrapped_row(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        // At this width every row starts with a word.
+        let (run, rows) = wrapped_run(200., cx);
+        let bounds = run.layout.bounds();
+        for (row, range) in rows.into_iter().enumerate() {
+            let y = bounds.top() + run.layout.line_height() * (row as f32 + 0.5);
+            let click = point(bounds.left() + px(1.), y);
+            let (anchor, cursor) =
+                carets_for_multi_click(std::slice::from_ref(&run), click, 2).unwrap();
+            let projection = project_ranges(
+                Some(plain_snapshot(anchor.origin, cursor.origin)),
+                std::slice::from_ref(&run),
+            );
+            let word = WRAPPED[range.clone()].split([' ', '.']).next().unwrap();
+            let selected = range.start..range.start + word.len();
+            assert_eq!(projection.ranges(), &[Some(selected)], "row {row}");
         }
     }
 

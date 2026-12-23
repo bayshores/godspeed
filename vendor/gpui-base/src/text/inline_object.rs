@@ -1,4 +1,4 @@
-// Modified for godspeed: an object is selected in a right-to-left paragraph too, and the width it keeps (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: an object is selected in a right-to-left paragraph too, the width it keeps, and a click on its link is the text view's (NOTICE-MODIFICATIONS.md).
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -14,6 +14,7 @@ use gpui::{
 
 use super::{
     InlineElement, TextViewMultiClickKind, right_to_left::span_in_selection, state::LineSpan,
+    text_view::paint_link_clicks,
 };
 use crate::{GlobalState, touch_selection::caret_line_box};
 
@@ -365,32 +366,13 @@ impl Element for InlineObject {
         }
         if let Some(link) = self.link.clone() {
             window.set_cursor_style(CursorStyle::PointingHand, hitbox);
-            let link_hitbox = hitbox.clone();
-            let link_view = view.clone();
-            let handler = self.link_click_handler.clone();
-            window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
-                if !phase.bubble()
-                    || !link_hitbox.is_hovered(window)
-                    || link_view
-                        .as_ref()
-                        .is_some_and(|view| view.read(cx).has_selection(cx))
-                {
-                    return;
-                }
-                crate::TextSelection::end(window, cx);
-                cx.stop_propagation();
-                let click = gpui::ClickEvent::Mouse(gpui::MouseClickEvent {
-                    down: MouseDownEvent {
-                        button: event.button,
-                        position: event.position,
-                        modifiers: event.modifiers,
-                        click_count: event.click_count,
-                        first_mouse: false,
-                    },
-                    up: event.clone(),
-                });
-                super::text_view::handle_link_click(&handler, link.url.clone(), click, window, cx);
-            });
+            paint_link_clicks(
+                hitbox,
+                move |_| Some(link.url.clone()),
+                self.link_click_handler.clone(),
+                window,
+                cx,
+            );
         }
         if selectable {
             view.as_ref()

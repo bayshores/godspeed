@@ -1,4 +1,4 @@
-// Modified for godspeed: the letter reveal's caret, places in right-to-left text, and a drag that takes whole signs (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal's caret, places in right-to-left text, and a drag that takes whole signs; a click on a link is the text view's (NOTICE-MODIFICATIONS.md).
 pub(crate) mod right_to_left;
 mod selection_paint;
 
@@ -21,15 +21,15 @@ use std::{
 };
 
 use gpui::{
-    AnyTooltip, App, BorderStyle, Bounds, ClickEvent, CursorStyle, Edges, Element, ElementId,
-    ForegroundExecutor, Global, GlobalElementId, Half, HighlightStyle, Hitbox, HitboxBehavior,
-    Hsla, InspectorElementId, LayoutId, MouseButton, MouseClickEvent, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyleRefinement, StyledText, Task,
-    TextAlign, TextLayout, TextRun, TextStyle, Window, WrappedLineLayout, point, px, size,
+    AnyTooltip, App, BorderStyle, Bounds, CursorStyle, Edges, Element, ElementId,
+    ForegroundExecutor, Global, GlobalElementId, Half, HighlightStyle, Hitbox, HitboxBehavior, Hsla,
+    InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
+    SharedString, StyleRefinement, StyledText, Task, TextAlign, TextLayout, TextRun, TextStyle,
+    Window, WrappedLineLayout, point, px, size,
 };
 
 use crate::{
-    GlobalState, TextSelection,
+    GlobalState,
     async_util::Sender,
     input::Selection,
     text::TextViewMultiClickKind,
@@ -38,8 +38,8 @@ use crate::{
     text::range_highlight::RevealAt,
     text::selection::word_range_at,
     text::state::LineSpan,
-    text::text_view::{LinkClickHandlerFn, handle_link_click},
-    text_selection::text_rows_extent,
+    text::text_view::{LinkClickHandlerFn, paint_link_clicks},
+    text_selection::{sign_place, text_rows_extent},
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -1577,45 +1577,18 @@ impl Element for Inline {
             });
         }
 
-        if !is_selection {
-            // click to open link
-            window.on_mouse_event({
-                let links = self.links.clone();
-                let text_layout = text_layout.clone();
-                let hitbox = hitbox.clone();
-                let text_view_state = GlobalState::global(cx).text_view_state();
-                let link_click_handler = self.link_click_handler.clone();
-
-                move |event: &MouseUpEvent, phase, window, cx| {
-                    if !phase.bubble() || !hitbox.is_hovered(window) {
-                        return;
-                    }
-                    if text_view_state
-                        .as_ref()
-                        .is_some_and(|state| state.read(cx).has_selection(cx))
-                    {
-                        return;
-                    }
-
-                    if let Some(link) =
-                        Self::link_for_position(&text_layout, &links, event.position)
-                    {
-                        TextSelection::end(window, cx);
-                        cx.stop_propagation();
-                        let click = ClickEvent::Mouse(MouseClickEvent {
-                            down: MouseDownEvent {
-                                button: event.button,
-                                position: event.position,
-                                modifiers: event.modifiers,
-                                click_count: event.click_count,
-                                first_mouse: false,
-                            },
-                            up: event.clone(),
-                        });
-                        handle_link_click(&link_click_handler, link.url, click, window, cx);
-                    }
-                }
-            });
+        if !self.links.is_empty() {
+            let links = self.links.clone();
+            let text_layout = text_layout.clone();
+            paint_link_clicks(
+                hitbox,
+                move |position| {
+                    Self::link_for_position(&text_layout, &links, position).map(|link| link.url)
+                },
+                self.link_click_handler.clone(),
+                window,
+                cx,
+            );
         }
 
         drop(state);
@@ -1884,25 +1857,16 @@ fn project_selection(
         .map(Selection::from);
     }
 
-    let row_left = text_layout.position_for_index(0).map(|origin| origin.x);
+    let row_left = text_layout.position_for_index(0)?.x;
     let mut selection: Option<Selection> = None;
     // Modified for godspeed: a sign of several characters is taken whole.
     for (offset, sign) in text.grapheme_indices(true) {
-        let Some(mut pos) = text_layout.position_for_index(offset) else {
+        let Some(pos) = text_layout.position_for_index(offset) else {
             continue;
         };
         let next_offset = offset + sign.len();
-        let mut char_width = line_height.half();
-        match (text_layout.position_for_index(next_offset), row_left) {
-            (Some(next_pos), _) if next_pos.y == pos.y => char_width = next_pos.x - pos.x,
-            // GPUI places a wrap boundary at the end of the row above, but its
-            // glyph starts the next row.
-            (Some(next_pos), Some(row_left)) if !sign.ends_with('\n') && next_pos.y > pos.y => {
-                pos = point(row_left, next_pos.y);
-                char_width = next_pos.x - row_left;
-            }
-            _ => {}
-        }
+        let next_pos = text_layout.position_for_index(next_offset);
+        let (pos, char_width) = sign_place(sign, pos, next_pos, row_left, line_height);
         let selection_pos = selection_bounds.map_or(pos, |bounds| point(pos.x, bounds.top()));
         let selection_height = selection_bounds.map_or(line_height, |bounds| bounds.size.height);
         if point_in_text_selection(

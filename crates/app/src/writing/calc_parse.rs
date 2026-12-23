@@ -5,8 +5,8 @@
 
 use gs_json::{Json, json};
 
-use super::calc_joins::{after_list_mark, closes_an_unopened_bracket, cut_from_a_longer_sum, ends_open, goes_on_in_a_piece, is_joining, is_word_like_dx, may_go_on_above};
-use super::calc_latex::{convert, typed_latex};
+use super::calc_joins::{after_list_mark, closes_an_unopened_bracket, cut_from_a_longer_sum, ends_open, goes_on_in_a_piece, is_joining, is_word_like_dx, may_go_on_above, starts_a_statement};
+use super::calc_latex::{convert, is_of_angles_in_degrees, typed_latex};
 use super::calc_tokens::{Token, constant_latex, function_latex, is_calc_token, is_special, is_times, line_tokens, math_spans};
 
 /// A letter given a value on a line above (`x = 3`).
@@ -177,15 +177,41 @@ fn assigned_value(rhs: &str, is_latex: bool) -> Option<String> {
 	value
 }
 
-/// Letters given a value on whole lines above (`x = 3`, `$r = \frac{1}{2}$`), in the lines' order, since
+/// The letters `row` gives a value, wherever they stand in it, as x and y in `x = 3, y = 5`. True for one
+/// right after another `=`, as y in `x = y = 5`.
+fn letters_given(row: &str) -> Vec<(String, bool)> {
+	// Bold stars, the colon of `:=`, and the `&` before an aligned `=` stand between a letter and its value.
+	let tokens = line_tokens(&row.replace('$', " ").replace("**", " ").replace(":=", "="));
+	let mut given = Vec::new();
+	for (at, tok) in tokens.iter().enumerate() {
+		let Token::Word(letter) = tok else { continue };
+		let after: Vec<&Token> = tokens[at + 1..].iter().filter(|tok| !matches!(tok, Token::Space | Token::Other('&'))).take(2).collect();
+		let is_given = letter.len() == 1 && matches!(after[..], [Token::Op('='), value] if *value != Token::Op('='));
+		if is_given && starts_a_statement(&tokens[..at]) {
+			let before = tokens[..at].iter().rev().find(|tok| **tok != Token::Space);
+			given.push((letter.clone(), before == Some(&Token::Op('='))));
+		}
+	}
+	given
+}
+
+/// Letters given a value on the lines above (`x = 3`, `$r = \frac{1}{2}$`), in the lines' order, since
 /// a letter's newer value may use its older one.
 fn definitions(text: &str) -> Vec<CalcDefinition> {
 	let mut defs: Vec<CalcDefinition> = Vec::new();
 	for line in text.split('\n') {
 		let row = after_list_mark(line.trim());
 		let piece = row.strip_prefix('$').and_then(|s| s.strip_suffix('$'));
-		let Some((letter, rhs)) = parse_single_letter_assign(piece.unwrap_or(row)) else { continue };
-		defs.push(CalcDefinition { name: letter.to_string(), latex: assigned_value(rhs, piece.is_some()) });
+		let own = parse_single_letter_assign(piece.unwrap_or(row));
+		let value = own.and_then(|(_, rhs)| assigned_value(rhs, piece.is_some()));
+		defs.extend(own.map(|(letter, _)| CalcDefinition { name: letter.to_string(), latex: value.clone() }));
+		// The older value of another letter no longer holds. A letter without one stays out, since the engine
+		// takes e and i for its constants until they are given.
+		for (name, is_chained) in letters_given(row).into_iter().skip(usize::from(own.is_some())) {
+			if defs.iter().any(|def| def.name == name) {
+				defs.push(CalcDefinition { name, latex: value.clone().filter(|_| is_chained) });
+			}
+		}
 	}
 	defs
 }
@@ -213,6 +239,9 @@ fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]
 	{
 		let latex = after_last_equals(before_eq);
 		let typed = typed_latex(latex)?;
+		if is_of_angles_in_degrees(&[Token::Math(latex.to_owned())]) {
+			return None;
+		}
 		if latex.len() == before_eq.len() && goes_on_in_a_piece(&line[line.len() - after_list_mark(line).len()..last.from], latex) {
 			return None;
 		}
@@ -238,7 +267,7 @@ fn value_at(line: &str, line_start: usize, caret: usize, defs: &[CalcDefinition]
 			continue;
 		}
 		if let Some(latex) = convert(&tokens[s..], false) {
-			let whole = !cut_from_a_longer_sum(&tokens, s);
+			let whole = !cut_from_a_longer_sum(&tokens, s) && !is_of_angles_in_degrees(&tokens[s..]);
 			return whole.then(|| Calculation { kind: CalcKind::Value, latex, variable: None, defs: defs.to_vec(), at: caret, in_piece: false });
 		}
 		// What follows is only the tail of a sum that has no clear reading.
@@ -279,7 +308,7 @@ fn solve_at(line: &str, caret: usize, defs: &[CalcDefinition]) -> Option<Calcula
 		return None;
 	}
 	let latex = convert(rest, true)?;
-	if latex.starts_with('=') || latex.ends_with('=') {
+	if latex.starts_with('=') || latex.ends_with('=') || is_of_angles_in_degrees(rest) {
 		return None;
 	}
 	Some(Calculation { kind: CalcKind::Solve, latex, variable, defs: defs.to_vec(), at: caret, in_piece: false })
@@ -445,6 +474,27 @@ mod tests {
 		for tail in ["2 3 + 1 =", "10 % 3 + 1 =", "sin 30° / 2 + 1 =", "3 + log 100 / 2 =", "1) sin 30° / 2 =", "1/2 (9.8)(3)^2 =", "x = 1/2 (4) =", "$1/2(9.8)(3)^2=$", "$1/2\\left(4\\right)=$", "$1/2$ (4) =", "$2pi=$"] {
 			assert_eq!(at(tail), None, "{tail}");
 		}
+	}
+
+	#[test]
+	fn a_spaced_colon_divides_a_sum_and_ends_a_title() {
+		for divided in ["10 : 2 + 3 =", "(4 + 6) : 2 + 3 =", "x = 10 : 2 + 3 =", "2. 10 : 2 + 3 =", "Total: 10 : 2 + 3 =", "20 : 2 : 5 + 1 =", "10 : (1 + 1) =", "$10$ : 2 + 3 =", "10 : $2+3=$", "5² : 2 + 1 =", "x : 2 + 1 =", "4! : 2 + 1 =", "50% : 2 + 1 =", "2π : 2 + 1 ="] {
+			assert_eq!(at(divided), None, "{divided}");
+		}
+		for title in ["Problem 6:", "Problem 6 :", "Exercice 3 :", "Q1 :", "(2) :", "a) :", "x = 3 so :"] {
+			assert_eq!(at(&format!("{title} 2+1 =")).map(|c| c.latex).as_deref(), Some("2+1"), "{title}");
+		}
+	}
+
+	#[test]
+	fn a_sum_of_angles_in_degrees_gets_no_answer_in_radians() {
+		for typed in ["180° - 45° - 60° =", "360°/5 =", "20°C + 5 =", "$180^\\circ - 45^\\circ=$", "$90^\\circ$ - 30.5° =", "solve x + 45° + 60° = 180°"] {
+			assert_eq!(at(typed), None, "{typed}");
+		}
+		for typed in ["sin(30°) * 2 =", "tan(90° - 30°) =", "$\\cos 60^\\circ \\cdot 10=$", "solve x/sin(30°) = 8", "it is 30°, so 2+2 ="] {
+			assert!(at(typed).is_some(), "{typed}");
+		}
+		assert_eq!(x_after("x = 30°").as_deref(), Some("30^{\\circ}"));
 	}
 
 	#[test]
@@ -676,6 +726,58 @@ mod tests {
 		] {
 			assert_eq!(x_after(&format!("x = 2\n{line}")), None, "{line}");
 		}
+	}
+
+	#[test]
+	fn a_newer_value_anywhere_in_a_line_ends_the_older_one() {
+		for line in [
+			"- x = 5",
+			"* x = 5",
+			"• $x = 5$",
+			"a) x = 5",
+			"now let x = 5",
+			"so $x = 5$",
+			"$x$ = 5",
+			"$x = 5$, as given",
+			"New value: x = 5",
+			"所以x = 5",
+			"y = 3, x = 5",
+			"y = 3; x = 5",
+			"y=3,x=5",
+			"y = 3 and x = 5",
+			"$y = 3$ and $x = 5$",
+			"$y = 3 \\quad x = 5$",
+			"y = 1,000 = x = 5",
+			"solve 2x = 10 → $x=5$",
+			"$2x = 10 \\implies x = 5$",
+			"$2x = 10 \\Rightarrow x = 5$",
+			"$2x = 10 \\\\ x = 5$",
+			"$2x = 10, \\text{so } x = 5$",
+			"$\\begin{aligned} x &= 5 \\end{aligned}$",
+			"y = 3,\\; x = 5",
+			"$y = 3 \\; x = 5$",
+			"$x & = 5$",
+			"$\\boxed{x = 5}$",
+			"∴ x = 5",
+			"2x = 10 ⟹ x = 5",
+			"Got it! x = 5",
+			"**x = 5**",
+			"so **x** = 5",
+			"x &= 5",
+			"x := 5",
+		] {
+			assert_eq!(x_after(&format!("x = 2\n{line}")), None, "{line}");
+		}
+		assert_eq!(x_after("x = 2\ny = x = 5").as_deref(), Some("5"));
+		assert_eq!(x_after("x = 2\n- x = 5\nx = 7").as_deref(), Some("7"));
+	}
+
+	#[test]
+	fn an_equation_or_a_question_leaves_the_older_value() {
+		for line in ["2x = 6", "2 x = 6", "y + x = 5", "y - x = 5", "(y+1) x = 5", "F = m x = 10", "f(x) = 3", "sin x = 1", "2 times x = 6", "$2 \\cdot x = 6$", "Δx = 5", "so x == 5", "so x <= 5", "what is x =", "solve x = 2y for y", "P(x = 5) = 0.3", "$2\\, x = 6$", "$2\\ x = 6$", "$F = m\\, x = 10$", "3! x = 12", "2**x = 8", "$v_\\text{avg} x = 10$", "$v_{\\text{avg}} x = 10$", "$\\sum_{x=1}^{5} x = 15$", "x_1 = 5"] {
+			assert_eq!(x_after(&format!("x = 2\n{line}")).as_deref(), Some("2"), "{line}");
+		}
+		assert_eq!(at("- x = 5\nx + 1 =").map(|c| c.defs), Some(vec![]), "a letter with no value on a line above");
 	}
 
 	#[test]

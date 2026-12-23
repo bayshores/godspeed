@@ -1,5 +1,7 @@
 // Modified for godspeed: a press forgets the last selected word, and Enter keeps the indentation of
-// a wrapped line, and the bounds of right-to-left text (NOTICE-MODIFICATIONS.md).
+// a wrapped line, and the bounds of right-to-left text, and the keys for a line's edges go by the
+// visual row, and which word a double-click takes or a Shift+click keeps
+// (NOTICE-MODIFICATIONS.md).
 //! A text input field that allows the user to enter text.
 //!
 //! Based on the `Input` example from the `gpui` crate.
@@ -486,6 +488,9 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) selections: Selections,
     /// Range for save the selected word, use to keep word range when drag move.
     pub(super) selected_word_range: Option<CursorSelection>,
+    /// Modified for godspeed: the word or line that a double or triple click selected last, which
+    /// a Shift+click extends as a whole.
+    pub(super) last_clicked_range: Option<Range<usize>>,
     /// The marked range is the temporary insert text on IME typing.
     pub(super) ime_marked_range: Option<CursorSelection>,
     /// Text before an unannounced IME composition, until the next change.
@@ -1020,6 +1025,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             pressed_token: None,
             selections: Selections::default(),
             selected_word_range: None,
+            last_clicked_range: None,
             ime_marked_range: None,
             ime_original_text: None,
             input_bounds: Bounds::default(),
@@ -1995,33 +2001,43 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.token_boundary(target, Bias::Right)
     }
 
-    /// Get start of line byte offset for the given `offset`.
-    ///
-    /// When soft wrap is active, first press goes to visual line start,
-    /// second press (already at visual start) goes to logical line start.
-    pub(super) fn start_of_line_at(&self, offset: usize, line_end_affinity: bool) -> usize {
+    /// Modified for godspeed: the text of the visual row the caret at `offset` is drawn on, in
+    /// every box with soft wrap. A wrap boundary belongs to two rows, and `line_end_affinity`
+    /// picks the upper one.
+    fn visual_row_at(&self, offset: usize, line_end_affinity: bool) -> Range<usize> {
         if self.is_single_line() {
-            return 0;
+            return 0..self.text.len();
         }
 
         let row = self.text.offset_to_point(offset).row;
-        let logical_start = self.text.line_start_offset(row);
+        let line_start = self.text.line_start_offset(row);
 
-        if self.soft_wrap && self.is_code_editor() {
+        if self.soft_wrap {
             let wrap_point = self
                 .display_map
                 .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity);
             if let Some(line) = self.display_map.line(row)
                 && let Some(range) = line.wrapped_lines.get(wrap_point.local_row)
             {
-                let visual_start = logical_start + range.start;
-                if offset != visual_start {
-                    return visual_start;
-                }
+                return line_start + range.start..line_start + range.end;
             }
         }
 
-        logical_start
+        line_start..self.text.line_end_offset(row)
+    }
+
+    /// Get start of line byte offset for the given `offset`.
+    ///
+    /// When soft wrap is active, first press goes to visual line start,
+    /// second press (already at visual start) goes to logical line start.
+    pub(super) fn start_of_line_at(&self, offset: usize, line_end_affinity: bool) -> usize {
+        let visual_start = self.visual_row_at(offset, line_end_affinity).start;
+        if offset != visual_start {
+            return visual_start;
+        }
+
+        self.text
+            .line_start_offset(self.text.offset_to_point(offset).row)
     }
 
     /// Get end of line byte offset for the given `offset`.
@@ -2029,32 +2045,16 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// When soft wrap is active, first press goes to visual line end,
     /// second press (already at visual end) goes to logical line end.
     pub(super) fn end_of_line_at(&self, offset: usize, line_end_affinity: bool) -> usize {
-        if self.is_single_line() {
-            return self.text.len();
+        // The row the caret is drawn on: at a wrap boundary the raw offset would name the next
+        // row, and a second End press would keep walking down instead of falling through to the
+        // logical line end.
+        let visual_end = self.visual_row_at(offset, line_end_affinity).end;
+        if offset != visual_end {
+            return visual_end;
         }
 
-        let row = self.text.offset_to_point(offset).row;
-        let logical_start = self.text.line_start_offset(row);
-        let logical_end = self.text.line_end_offset(row);
-
-        if self.soft_wrap && self.is_code_editor() {
-            // Use the row the caret is drawn on: at a wrap boundary the raw offset would name
-            // the next row, and a second End press would keep walking down instead of falling
-            // through to the logical line end.
-            let wrap_point = self
-                .display_map
-                .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity);
-            if let Some(line) = self.display_map.line(row)
-                && let Some(range) = line.wrapped_lines.get(wrap_point.local_row)
-            {
-                let visual_end = logical_start + range.end;
-                if offset != visual_end {
-                    return visual_end;
-                }
-            }
-        }
-
-        logical_end
+        self.text
+            .line_end_offset(self.text.offset_to_point(offset).row)
     }
 
     /// Get indent string of next line.
@@ -2383,11 +2383,14 @@ impl<M: InputModeKind> InputBaseState<M> {
             true,
             EditIntent::Atomic,
             |s, offset| {
-                let mut start = s.start_of_line_at(offset, s.line_end_affinity_at(offset));
-                if start == offset {
-                    start = start.saturating_sub(1);
+                // Modified for godspeed: at a visual row's start one sign goes, as Backspace takes
+                // it, and not the rows above.
+                let row = s.visual_row_at(offset, s.line_end_affinity_at(offset));
+                if row.start == offset {
+                    s.previous_boundary(offset)..offset
+                } else {
+                    row.start..offset
                 }
-                start..offset
             },
             window,
             cx,
@@ -2404,11 +2407,13 @@ impl<M: InputModeKind> InputBaseState<M> {
             true,
             EditIntent::Atomic,
             |s, offset| {
-                let mut end = s.end_of_line_at(offset, s.line_end_affinity_at(offset));
-                if end == offset {
-                    end = (end + 1).clamp(0, s.text.len());
+                // Modified for godspeed: the mirror of `delete_to_beginning_of_line`.
+                let row = s.visual_row_at(offset, s.line_end_affinity_at(offset));
+                if row.end == offset {
+                    offset..s.next_boundary(offset)
+                } else {
+                    offset..row.end
                 }
-                offset..end
             },
             window,
             cx,
@@ -2919,7 +2924,9 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         // Double click to select word
         if event.button == MouseButton::Left && event.click_count == 2 {
-            self.select_word(offset, window, cx);
+            // Modified for godspeed: the nearest caret place can already be past the word.
+            let pressed = self.word_offset_at(event.position);
+            self.select_word(pressed, window, cx);
             // A double tap is touch's other way to select a word, and it
             // gets the handles and the menu like a long press does.
             if crate::GlobalState::is_touch_press(cx) {
@@ -2960,8 +2967,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
 
         if event.modifiers.shift {
+            // Modified for godspeed: without the whole word, a click before it would drop it.
+            if self.last_clicked_range == Some(self.selected_range()) {
+                self.selected_word_range = Some(*self.active_selection());
+            }
             self.select_to_with_affinity(offset, line_end_affinity, cx);
         } else {
+            self.last_clicked_range = None;
             self.move_to_with_affinity(offset, None, line_end_affinity, cx)
         }
     }
@@ -3535,6 +3547,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         selection_after: Option<CursorSelection>,
     ) -> bool {
         self.document_revision = self.document_revision.wrapping_add(1);
+        // Modified for godspeed: the clicked word or line may be gone.
+        self.last_clicked_range = None;
         let token_delta = self.edit_tokens(range, new_text.len());
         if self.undo_manager.is_ignoring() {
             return false;
@@ -3994,6 +4008,42 @@ impl<M: InputModeKind> InputBaseState<M> {
             });
 
         last_position.unwrap_or((self.text.len(), false, 0))
+    }
+
+    /// Modified for godspeed: the start of the letter drawn at `position`, `None` where no letter
+    /// is. In a one-line box only the horizontal place counts.
+    fn letter_at(&self, position: Point<Pixels>) -> Option<usize> {
+        let last_layout = self.last_layout.as_ref()?;
+        let mut inner_position =
+            position - self.last_bounds?.origin - point(last_layout.line_number_width, px(0.));
+        if self.is_single_line() {
+            inner_position.y = last_layout.local_row_y(0);
+        }
+
+        let mut row_offset: isize = 0;
+        for (vi, line) in last_layout.lines.iter().enumerate() {
+            let line_position = inner_position - point(px(0.), last_layout.local_row_y(row_offset));
+            if let Some(index) = line.index_for_position(line_position, last_layout) {
+                let line_start = last_layout.visible_line_byte_offsets[vi];
+                return Some(self.resolve_index(line_start + index));
+            }
+            row_offset += line.wrapped_lines.len() as isize;
+        }
+
+        None
+    }
+
+    /// Modified for godspeed: the offset whose word a press at `position` takes. Where no letter
+    /// is, that is the nearest place on the pressed row.
+    pub(super) fn word_offset_at(&self, position: Point<Pixels>) -> usize {
+        self.letter_at(position).unwrap_or_else(|| {
+            let (offset, line_end_affinity, _) = self.resolve_mouse_position(position);
+            if line_end_affinity {
+                self.previous_boundary(offset)
+            } else {
+                offset
+            }
+        })
     }
 
     /// Map a display byte index back to a text offset, undoing the mask expansion when the input
@@ -5438,24 +5488,11 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let last_layout = self.last_layout.as_ref()?;
-        // The same origin as `resolve_mouse_position`: past the gutter, at the first
-        // visible line.
-        let inner_point = self.last_bounds?.localize(&point)?
-            - gpui::point(last_layout.line_number_width, last_layout.visible_top);
-
-        let mut row_offset: usize = 0;
-        for (vi, line) in last_layout.lines.iter().enumerate() {
-            let offset = last_layout.visible_line_byte_offsets[vi];
-            let line_top = last_layout.line_height * (row_offset as f32);
-            let line_point = inner_point - gpui::point(px(0.), line_top);
-            if let Some(utf8_index) = line.index_for_position(line_point, last_layout) {
-                return Some(self.offset_to_utf16(self.resolve_index(offset + utf8_index)));
-            }
-            row_offset += line.wrapped_lines.len();
+        // Modified for godspeed: `letter_at` walks the lines, for a double-click too.
+        if !self.last_bounds?.contains(&point) {
+            return None;
         }
-
-        None
+        Some(self.offset_to_utf16(self.letter_at(point)?))
     }
 
     fn text_input_configuration(
@@ -13759,6 +13796,362 @@ mod tests {
                     });
                 });
             }
+        }
+
+        fn draw(cx: &mut VisualTestContext) {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+
+        /// Shows `text` in a window so narrow that its long lines wrap, and returns the visual rows
+        /// of its first line.
+        fn show_wrapped<M: InputModeKind>(
+            cx: &mut VisualTestContext,
+            input: &Entity<InputBaseState<M>>,
+            text: String,
+        ) -> Vec<Range<usize>> {
+            cx.simulate_resize(size(px(240.), px(300.)));
+            cx.update(|window, cx| {
+                input.update(cx, |state, cx| state.set_value(text, window, cx));
+            });
+            draw(cx);
+            input.read_with(cx, |state, _| {
+                state.display_map.line(0).unwrap().wrapped_lines.to_vec()
+            })
+        }
+
+        /// Nine tenths into the letter at `offset`, in a font whose letters are all as wide as
+        /// the first one.
+        fn right_half<M: InputModeKind>(
+            cx: &VisualTestContext,
+            input: &Entity<InputBaseState<M>>,
+            offset: usize,
+        ) -> Point<Pixels> {
+            input.read_with(cx, |state, _| {
+                let width = state.range_to_bounds(&(0..1)).unwrap().size.width;
+                let start = state.range_to_bounds(&(offset..offset)).unwrap();
+                point(start.left() + width * 0.9, start.center().y)
+            })
+        }
+
+        /// Presses and releases the left button as the last of `click_count` clicks.
+        fn click(
+            cx: &mut VisualTestContext,
+            position: Point<Pixels>,
+            click_count: usize,
+            modifiers: gpui::Modifiers,
+        ) {
+            cx.simulate_event(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
+            draw(cx);
+        }
+
+        /// Up and Shift+Up go one visual row up, also into a paragraph that is not laid out
+        /// because it ends right above the view.
+        #[gpui::test]
+        fn up_from_the_top_row_goes_one_visual_row_up(cx: &mut TestAppContext) {
+            let view = InputView::build_textarea(cx, |state| state.auto_grow(1, 6));
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            // Taller than the window, so its first row reaches the top of the view.
+            let paragraph = ["word"; 60].join(" ");
+            for select in [false, true] {
+                // The caret starts near the left edge: there a column counted from the start of the
+                // paragraph names the first row of the one above.
+                let text = format!("{paragraph}\n{paragraph}\nword");
+                let second = show_wrapped(&mut cx, &view.input, text).len();
+                cx.update(|_, cx| {
+                    view.input
+                        .update(cx, |state, cx| state.move_to(state.text.len(), None, cx));
+                });
+                draw(&mut cx);
+                for row in (0..second * 2).rev() {
+                    cx.update(|window, cx| {
+                        view.input.update(cx, |state, cx| {
+                            let first_paragraph = state.last_layout.as_ref().unwrap().line(0);
+                            assert!(row + 1 != second || first_paragraph.is_none());
+                            if select {
+                                state.select_up(&SelectUp, window, cx);
+                            } else {
+                                state.up(&MoveUp, window, cx);
+                            }
+                            let caret_row = state.display_map.offset_to_display_row(
+                                state.cursor(),
+                                state.cursor_line_end_affinity,
+                            );
+                            assert_eq!(caret_row, row, "selecting: {select}");
+                        });
+                    });
+                    draw(&mut cx);
+                }
+            }
+        }
+
+        /// Up and Cmd+Option+Up into a paragraph that is not laid out go by the bytes of its row. The
+        /// caret still stops beside a sign made of several bytes, never inside it.
+        #[gpui::test]
+        fn a_caret_going_up_never_stops_inside_a_sign(cx: &mut TestAppContext) {
+            let view = InputView::build_textarea(cx, |state| state.auto_grow(1, 6));
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            for (sign, column) in [("é", 1), ("🇺🇸", 5)] {
+                let above = [sign; 100].join(" ");
+                let below = ["word"; 60].join(" ");
+                show_wrapped(&mut cx, &view.input, format!("{above}\n{below}"));
+                for add_caret in [false, true] {
+                    // From the end, so that the caret's row comes to the top of the view.
+                    for place in [above.len() + 1 + below.len(), above.len() + 1 + column] {
+                        cx.update(|_, cx| {
+                            view.input
+                                .update(cx, |state, cx| state.move_to(place, None, cx));
+                        });
+                        draw(&mut cx);
+                    }
+                    cx.update(|window, cx| {
+                        view.input.update(cx, |state, cx| {
+                            assert!(state.last_layout.as_ref().unwrap().line(0).is_none());
+                            if add_caret {
+                                state.add_cursor_above(&AddCursorAbove, window, cx);
+                            } else {
+                                state.up(&MoveUp, window, cx);
+                            }
+                            let carets = state.selections.iter().map(|sel| sel.cursor_offset());
+                            let caret = carets.min().unwrap();
+                            assert!(caret < above.len(), "{sign}: the caret did not go up");
+                            let inside = caret % (sign.len() + 1);
+                            assert!(
+                                inside == 0 || inside == sign.len(),
+                                "{sign}, adding a caret: {add_caret}, {inside} bytes into it"
+                            );
+                        });
+                    });
+                }
+            }
+        }
+
+        /// A double-click and a long press on the right half of a word's last letter take the word,
+        /// though the nearest caret place is already behind it.
+        fn the_last_letter_selects_its_word<M: InputModeKind>(
+            view: InputView<M>,
+            cx: &mut TestAppContext,
+        ) {
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            cx.update(|window, cx| {
+                view.input
+                    .update(cx, |state, cx| state.set_value("hello world", window, cx));
+            });
+            draw(&mut cx);
+            for (letter, word) in [(4, 0..5), (10, 6..11)] {
+                let position = right_half(&cx, &view.input, letter);
+                click(&mut cx, position, 2, gpui::Modifiers::default());
+                view.input
+                    .read_with(&cx, |state, _| assert_eq!(state.selected_range(), word));
+
+                for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+                    cx.simulate_event(gpui::LongPressEvent {
+                        phase,
+                        start_position: position,
+                        position,
+                    });
+                    draw(&mut cx);
+                }
+                view.input
+                    .read_with(&cx, |state, _| assert_eq!(state.selected_range(), word));
+            }
+        }
+
+        #[gpui::test]
+        fn the_last_letter_selects_its_word_in_both_boxes(cx: &mut TestAppContext) {
+            cx.update(crate::init);
+            let one_line = InputView::build(cx, |state| state);
+            the_last_letter_selects_its_word(one_line, cx);
+            let text_area = multi_line(cx);
+            the_last_letter_selects_its_word(text_area, cx);
+        }
+
+        /// A double-click at the end of a wrapped row, or in the empty space behind it, stays on
+        /// that row: the wrap boundary is also the start of the next row's first word.
+        #[gpui::test]
+        fn a_double_click_stays_on_its_wrapped_row(cx: &mut TestAppContext) {
+            cx.update(crate::init);
+            let view = multi_line(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            let text = ["paragraph"; 12].join(" ");
+            let rows = show_wrapped(&mut cx, &view.input, text.clone());
+            assert!(rows.len() > 1, "the line must wrap");
+            let row_end = rows[0].end;
+            let word_end = text[..row_end].trim_end().len();
+
+            let last_letter = right_half(&cx, &view.input, word_end - 1);
+            click(&mut cx, last_letter, 2, gpui::Modifiers::default());
+            view.input.read_with(&cx, |state, _| {
+                assert_eq!(state.selected_range(), word_end - "paragraph".len()..word_end);
+            });
+
+            let row_edge = right_half(&cx, &view.input, row_end - 1);
+            let behind = point(row_edge.x + px(20.), row_edge.y);
+            click(&mut cx, behind, 2, gpui::Modifiers::default());
+            view.input.read_with(&cx, |state, _| {
+                assert!(state.input_bounds().contains(&behind));
+                let selected = state.selected_range();
+                assert!(!selected.is_empty() && selected.end <= row_end, "{selected:?}");
+            });
+        }
+
+        /// Home, End and their Shift forms go to the edge of the visual row in a text box, and a
+        /// second press goes to the edge of the paragraph.
+        #[gpui::test]
+        fn home_and_end_go_by_the_visual_row(cx: &mut TestAppContext) {
+            let view = multi_line(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            let text = ["paragraph"; 12].join(" ");
+            let rows = show_wrapped(&mut cx, &view.input, text.clone());
+            assert!(rows.len() > 3, "the line must wrap");
+            let row = rows[2].clone();
+            let middle = row.start + 3;
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.move_to(middle, None, cx);
+                    for start in [row.start, 0] {
+                        state.home(&MoveHome, window, cx);
+                        assert_eq!(state.cursor(), start);
+                    }
+                    state.move_to(middle, None, cx);
+                    for end in [row.end, text.len()] {
+                        state.end(&MoveEnd, window, cx);
+                        assert_eq!(state.cursor(), end);
+                    }
+                    state.move_to(middle, None, cx);
+                    state.select_to_start_of_line(&SelectToStartOfLine, window, cx);
+                    assert_eq!(state.selected_range(), row.start..middle);
+                    state.move_to(middle, None, cx);
+                    state.select_to_end_of_line(&SelectToEndOfLine, window, cx);
+                    assert_eq!(state.selected_range(), middle..row.end);
+                });
+            });
+        }
+
+        /// Deleting to a line's edge leaves the other visual rows, and takes one sign when the
+        /// caret already stands at that edge.
+        #[gpui::test]
+        fn deleting_to_a_lines_edge_keeps_the_other_rows(cx: &mut TestAppContext) {
+            let view = multi_line(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            let text = ["paragraph"; 12].join(" ");
+            let rows = show_wrapped(&mut cx, &view.input, text.clone());
+            assert!(rows.len() > 3, "the line must wrap");
+            let (start, end) = (rows[2].start, rows[2].end);
+            let middle = start + 3;
+            for (caret, to_end, removed) in [
+                (middle, false, start..middle),
+                (start, false, start - 1..start),
+                (middle, true, middle..end),
+                (end, true, end..end + 1),
+            ] {
+                show_wrapped(&mut cx, &view.input, text.clone());
+                let mut kept = text.clone();
+                kept.replace_range(removed.clone(), "");
+                cx.update(|window, cx| {
+                    view.input.update(cx, |state, cx| {
+                        state.move_to_with_affinity(caret, None, to_end, cx);
+                        if to_end {
+                            state.delete_to_end_of_line(&DeleteToEndOfLine, window, cx);
+                        } else {
+                            state.delete_to_beginning_of_line(&DeleteToBeginningOfLine, window, cx);
+                        }
+                        assert_eq!(state.text.to_string(), kept, "from {caret}");
+                        assert_eq!(state.cursor(), removed.start);
+                    });
+                });
+            }
+        }
+
+        /// The caret at the end of a wrapped row stays at the right edge on its way up and down.
+        fn up_and_down_after_end_keep_to_the_right_edge<M: InputModeKind>(
+            view: InputView<M>,
+            cx: &mut TestAppContext,
+        ) {
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            let rows = show_wrapped(&mut cx, &view.input, ["paragraph"; 12].join(" "));
+            assert!(rows.len() > 4, "the line must wrap");
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.move_to(rows[2].start + 3, None, cx);
+                    state.end(&MoveEnd, window, cx);
+                    state.down(&MoveDown, window, cx);
+                    assert_eq!(state.cursor(), rows[3].end);
+
+                    state.move_to(rows[2].start + 3, None, cx);
+                    state.end(&MoveEnd, window, cx);
+                    state.up(&MoveUp, window, cx);
+                    assert_eq!(state.cursor(), rows[1].end);
+                });
+            });
+        }
+
+        #[gpui::test]
+        fn end_then_up_or_down_keeps_to_the_right_edge(cx: &mut TestAppContext) {
+            let code = InputView::<EditorMode>::new(cx);
+            up_and_down_after_end_keep_to_the_right_edge(code, cx);
+            let text_area = multi_line(cx);
+            up_and_down_after_end_keep_to_the_right_edge(text_area, cx);
+        }
+
+        /// A Shift+click before a double-clicked word or a triple-clicked line keeps it selected.
+        #[gpui::test]
+        fn a_shift_click_keeps_the_clicked_word_or_line(cx: &mut TestAppContext) {
+            cx.update(crate::init);
+            let view = multi_line(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.set_value("one two three\nfour five", window, cx);
+                });
+            });
+            draw(&mut cx);
+            let at = |offset: usize, cx: &VisualTestContext| {
+                view.input.read_with(cx, |state, _| {
+                    let bounds = state.range_to_bounds(&(offset..offset + 1)).unwrap();
+                    point(bounds.left() + px(1.), bounds.center().y)
+                })
+            };
+            let shift = gpui::Modifiers {
+                shift: true,
+                ..Default::default()
+            };
+            for (clicked, click_count, shift_clicked, selected) in
+                [(10, 2, 4, 4..13), (1, 2, 7, 0..7), (15, 3, 4, 4..23)]
+            {
+                let (first, second) = (at(clicked, &cx), at(shift_clicked, &cx));
+                click(&mut cx, first, 1, gpui::Modifiers::default());
+                click(&mut cx, first, click_count, gpui::Modifiers::default());
+                click(&mut cx, second, 1, shift);
+                view.input
+                    .read_with(&cx, |state, _| assert_eq!(state.selected_range(), selected));
+            }
+
+            // The clicked word is gone once other text stands in its place.
+            cx.update(|window, cx| {
+                view.input
+                    .update(cx, |state, cx| state.set_value("Hello", window, cx));
+            });
+            draw(&mut cx);
+            let first = at(1, &cx);
+            click(&mut cx, first, 2, gpui::Modifiers::default());
+            cx.simulate_input("Later");
+            cx.update(|window, cx| {
+                view.input
+                    .update(cx, |state, cx| state.select_all(window, cx));
+            });
+            draw(&mut cx);
+            let middle = at(2, &cx);
+            click(&mut cx, middle, 1, shift);
+            view.input
+                .read_with(&cx, |state, _| assert_eq!(state.selected_range(), 0..2));
         }
     }
 }

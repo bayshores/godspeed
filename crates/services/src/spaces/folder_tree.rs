@@ -51,17 +51,23 @@ fn is_image(path: &Path) -> bool {
 
 const IMAGE_MAX_BYTES: u64 = 12 * 1024 * 1024;
 
-/// Inline preview metadata & content for a space file or linked-folder file.
-pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<&str>, file_id: Option<&str>) -> SpaceOutcome<Json> {
+/// Inline preview metadata & content for a space file or linked-folder file. None, with nothing read,
+/// when the file was last changed at `shown_at`, the time of the preview the caller already has.
+pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<&str>, file_id: Option<&str>, shown_at: Option<&str>) -> SpaceOutcome<Option<Json>> {
 	let (abs, name) = resolve_preview_target(app, space_id, rel_path, file_id)?;
 	let meta = tokio::fs::metadata(&abs).await.ok().filter(std::fs::Metadata::is_file);
 	let Some(meta) = meta else {
 		return fail("not_found", "No such file");
 	};
-	let size = meta.len();
 	let modified_at = gs_base::time::iso(fsx::modified_ms(&meta) as i64);
+	if shown_at == Some(modified_at.as_str()) {
+		return Ok(None);
+	}
+	file_preview(app, &abs, name, meta.len(), modified_at).await.map(Some)
+}
 
-	if is_pdf(&abs) {
+async fn file_preview(app: &Arc<App>, abs: &Path, name: String, size: u64, modified_at: String) -> SpaceOutcome<Json> {
+	if is_pdf(abs) {
 		if size == 0 {
 			return Ok(json!({
 				"kind": "binary",
@@ -70,7 +76,7 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 				"reason": "This PDF is empty.",
 			}));
 		}
-		return match app.pdf.pdf_shape(&abs).await {
+		return match app.pdf.pdf_shape(abs).await {
 			Ok(shape) => Ok(json!({
 				"kind": "pdf",
 				"name": name,
@@ -82,12 +88,12 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 				"kind": "binary",
 				"name": name,
 				"modifiedAt": modified_at,
-				"reason": unshown_pdf_reason(&abs, err)?,
+				"reason": unshown_pdf_reason(abs, err)?,
 			})),
 		};
 	}
 
-	if is_image(&abs) {
+	if is_image(abs) {
 		if size > IMAGE_MAX_BYTES {
 			return Ok(json!({
 				"kind": "binary",
@@ -96,7 +102,7 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 				"reason": "This image is too large to preview here.",
 			}));
 		}
-		let bytes = tokio::fs::read(&abs).await.map_err(|err| SpaceFailure::thrown(fsx::node_error_message(&err, "open", &abs)))?;
+		let bytes = tokio::fs::read(abs).await.map_err(|err| SpaceFailure::thrown(fsx::node_error_message(&err, "open", abs)))?;
 		return Ok(json!({
 			"kind": "image",
 			"name": name,
@@ -123,7 +129,7 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 		}));
 	}
 
-	let bytes = tokio::fs::read(&abs).await.map_err(|err| SpaceFailure::thrown(fsx::node_error_message(&err, "open", &abs)))?;
+	let bytes = tokio::fs::read(abs).await.map_err(|err| SpaceFailure::thrown(fsx::node_error_message(&err, "open", abs)))?;
 	let sample = &bytes[..bytes.len().min(8192)];
 	if looks_binary(sample) {
 		return Ok(json!({
@@ -135,7 +141,7 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 	}
 
 	let contents = decode_text(&bytes);
-	let kind = if is_markdown(&abs) { "markdown" } else { "text" };
+	let kind = if is_markdown(abs) { "markdown" } else { "text" };
 	Ok(json!({
 		"kind": kind,
 		"name": name,
@@ -181,7 +187,7 @@ mod tests {
 		fsx::write_atomic(&folder.join(name), bytes, None).unwrap();
 		let space = app.stores.spaces.create_space(&json!({ "name": "Physics" })).unwrap()["id"].str_or_empty().to_owned();
 		app.stores.spaces.update_space(&space, &json!({ "linkedFolder": folder.to_str().unwrap() })).unwrap();
-		tree_file_preview(&app, &space, Some(name), None).await.unwrap()
+		tree_file_preview(&app, &space, Some(name), None, None).await.unwrap().unwrap()
 	}
 
 	#[tokio::test]
@@ -189,6 +195,19 @@ mod tests {
 		let bytes: Vec<u8> = [0xff, 0xfe].into_iter().chain("Caf\u{e9} notes".encode_utf16().flat_map(u16::to_le_bytes)).collect();
 		let shown = preview("notes.txt", &bytes).await;
 		assert_eq!((shown["kind"].as_str(), shown["text"].as_str()), (Some("text"), Some("Caf\u{e9} notes")));
+	}
+
+	#[tokio::test]
+	async fn a_file_that_did_not_change_is_not_read_again() {
+		let root = scratch_dir("preview-unchanged");
+		let app = test_app(&root);
+		let space = app.stores.spaces.create_space(&json!({ "name": "Physics" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = add_copied_file(&app, &space, "notes.md", b"# Notes").unwrap();
+		let read = async |shown_at: Option<&str>| tree_file_preview(&app, &space, None, file["id"].as_str(), shown_at).await.unwrap();
+		let shown = read(None).await.unwrap();
+		assert_eq!(shown["text"].as_str(), Some("# Notes"));
+		assert_eq!(read(shown["modifiedAt"].as_str()).await, None);
+		assert_eq!(read(Some("2020-01-01T00:00:00.000Z")).await, Some(shown));
 	}
 
 	#[tokio::test]
@@ -217,7 +236,7 @@ mod tests {
 		let space = app.stores.spaces.create_space(&json!({ "name": "Physics" })).unwrap()["id"].str_or_empty().to_owned();
 		let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../pdf/tests/fixtures/encrypted.pdf")).unwrap();
 		let file = add_copied_file(&app, &space, "midterm.pdf", &bytes).unwrap();
-		let shown = tree_file_preview(&app, &space, None, file["id"].as_str()).await.unwrap();
+		let shown = tree_file_preview(&app, &space, None, file["id"].as_str(), None).await.unwrap().unwrap();
 		assert_eq!((shown["kind"].as_str(), shown["reason"].as_str()), (Some("binary"), Some(gs_pdf::LOCKED)));
 	}
 

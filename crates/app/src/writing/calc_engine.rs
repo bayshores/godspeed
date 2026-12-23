@@ -328,6 +328,45 @@ mod tests {
 	}
 
 	#[test]
+	fn a_power_that_is_the_letter_t_counts() {
+		for (typed, expected) in [
+			("T = 10\n1000 * 1.05^T =", Some("1628.894627")),
+			("P = 1000\nr = 0.05\nT = 10\nP(1+r)^T =", Some("1628.894627")),
+			("T = 3\n$T^T=$", Some("27")),
+			("T = 2\na = 3^T\na + 1 =", Some("10")),
+			("2^T =", None),
+			("$2^T=$", None),
+			("e^T =", None),
+			("d/dT 2^T =", Some("\\ln(2)\\times2^{T}")),
+			("solve 100*1.05^T = 200", Some("T=14.20669908")),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
+	fn a_function_with_no_real_value_is_no_answer() {
+		for (typed, expected) in [
+			("log(-10) =", None),
+			("log(-10) + 1 =", None),
+			("log2(-8) + 1 + 1 =", None),
+			("sin^-1(2) =", None),
+			("cos^-1(2) + 1 =", None),
+			("sqrt(-3) + ln(2) =", Some("\\sqrt{3}i+\\ln(2)")),
+			("sqrt(-ln(2)) =", Some("i\\sqrt{\\ln(2)}")),
+			("log(5) =", Some("\\log_{10}(5)\\approx 0.6989700043")),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
+	fn a_letter_that_holds_degrees_is_an_angle_in_a_function() {
+		assert_eq!(answer_latex("A = 30°\nsin(A) =").as_deref(), Some("\\frac{1}{2}\\approx 0.5"));
+		assert_eq!(answer_latex("A = 180° - 150°\nsin(A) =").as_deref(), Some("\\frac{1}{2}\\approx 0.5"));
+	}
+
+	#[test]
 	fn a_letter_before_a_bracket_is_a_product_only_when_it_has_a_value() {
 		for (typed, expected) in [
 			("x(2) =", None),

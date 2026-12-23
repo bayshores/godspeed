@@ -51,11 +51,29 @@ pub(crate) fn installed_from_deb(exe: &Path) -> bool {
 	exe == Path::new(DEB_BINARY)
 }
 
-/// The Linux download that can replace this app. An unpacked AppImage, or a program from anywhere
-/// else, has none: nothing could install it.
+/// Whether this user can put a new file in the place of `file`. That takes a folder they can write
+/// to, whatever the mode of the file itself is.
+#[cfg(any(all(test, unix), all(target_os = "linux", target_arch = "x86_64")))]
+fn can_be_replaced(file: &Path) -> bool {
+	use rustix::fs::{Access, access};
+	use rustix::io::Errno;
+	let Some(folder) = file.parent() else { return false };
+	match access(folder, Access::WRITE_OK | Access::EXEC_OK) {
+		Ok(()) => true,
+		Err(Errno::ACCESS | Errno::PERM | Errno::ROFS) => false,
+		Err(err) => {
+			// The update is still offered, and its install says what is wrong.
+			eprintln!("[updater] couldn't check the folder {}: {err}", folder.display());
+			true
+		}
+	}
+}
+
+/// The Linux download that can replace this app. An unpacked AppImage, one in a folder this user
+/// cannot write to, or a program from anywhere else, has none: nothing could install it.
 #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
-fn linux_target(from_appimage: bool, from_deb: bool) -> Option<PlatformTarget> {
-	match (from_appimage, from_deb) {
+fn linux_target(from_replaceable_appimage: bool, from_deb: bool) -> Option<PlatformTarget> {
+	match (from_replaceable_appimage, from_deb) {
 		(true, _) => Some(PlatformTarget::LinuxX86_64),
 		(false, true) => Some(PlatformTarget::LinuxX86_64Deb),
 		(false, false) => None,
@@ -64,8 +82,8 @@ fn linux_target(from_appimage: bool, from_deb: bool) -> Option<PlatformTarget> {
 
 impl PlatformTarget {
 	/// Target for the running program `exe`, or `None` where no update can be installed: on an
-	/// unsupported architecture, and in a Linux copy that is neither an AppImage nor the installed
-	/// `.deb`.
+	/// unsupported architecture, and in a Linux copy that is neither an AppImage this user can
+	/// replace nor the installed `.deb`.
 	pub(crate) fn current(exe: Option<&Path>) -> Option<PlatformTarget> {
 		// Only Linux has more than one kind of install to tell apart.
 		let _ = exe;
@@ -79,7 +97,10 @@ impl PlatformTarget {
 		}
 		#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 		{
-			exe.and_then(|exe| linux_target(gs_base::child_env::own_appimage_path("APPIMAGE", exe).is_some(), installed_from_deb(exe)))
+			exe.and_then(|exe| {
+				let appimage = gs_base::child_env::own_appimage_path("APPIMAGE", exe);
+				linux_target(appimage.is_some_and(|appimage| can_be_replaced(&appimage)), installed_from_deb(exe))
+			})
 		}
 		#[cfg(not(any(
 			all(target_os = "macos", target_arch = "aarch64"),
@@ -212,6 +233,23 @@ mod tests {
 		assert_eq!(linux_target(true, false), Some(PlatformTarget::LinuxX86_64));
 		assert_eq!(linux_target(false, true), Some(PlatformTarget::LinuxX86_64Deb));
 		assert_eq!(linux_target(false, false), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_file_in_a_folder_this_user_cannot_write_to_cannot_be_replaced() {
+		use std::os::unix::fs::PermissionsExt as _;
+		let dir = std::env::temp_dir().join(format!("gs-updater-replaceable-{}", gs_base::ids::uuid()));
+		let appimage = dir.join("godspeed.AppImage");
+		gs_base::fsx::write_atomic(&appimage, b"old", None).unwrap();
+		assert!(can_be_replaced(&appimage));
+		std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+		let replaceable = can_be_replaced(&appimage);
+		std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+		std::fs::remove_dir_all(&dir).unwrap();
+		// Root can write to every folder.
+		assert_eq!(replaceable, rustix::process::getuid().is_root());
+		assert!(can_be_replaced(&dir.join("gone").join("godspeed.AppImage")), "a folder that could not be checked is not one that refuses");
 	}
 
 	#[test]

@@ -15,7 +15,7 @@ Releases ship the gpui app (`crates/app`, binary `godspeed-app`). Installs of th
 - Each OS and each Mac chip builds its own app. Nothing is cross-built.
 - The app's updater (`crates/app/src/updater`) reads the same feed and trusts the same key as the Tauri app, so a Tauri install updates into the gpui app and on from there.
 - A Mac app opened straight from its disk image, or from the read-only copy macOS makes of a downloaded app that was never moved (App Translocation), cannot be replaced. It downloads no update, and Settings says "Move godspeed to your Applications folder to get updates."
-- On Linux only a running AppImage or the installed `.deb` can be replaced. Any other copy, such as an unpacked AppImage, downloads no update, and Settings says "Updates are not available in this build."
+- On Linux only the installed `.deb`, or a running AppImage in a folder the learner can write to, can be replaced. Any other copy, such as an unpacked AppImage or one in a folder that belongs to root, downloads no update, and Settings says "Updates are not available in this build."
 - An update's download may take as long as it needs. It fails only after 60 seconds without any data.
 - After "Restart to update" the app starts again even when the install failed or the password prompt was cancelled. It is then still the old version, and the reason is in the log.
 - On Windows an update's installer is written to the temp folder. It still runs when the new app first starts, so a later start of the app deletes it.

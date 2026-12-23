@@ -406,7 +406,7 @@ impl LessonPage {
 		self.reading_file_id = None;
 		self.hovered_citation = None;
 		self.enlarged = None;
-		self.panels.cancel_doc_loads();
+		self.leave_panels(cx);
 		outgoing
 	}
 

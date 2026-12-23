@@ -77,7 +77,10 @@ fn joins_after_a_sign(dropped: &[Token], c: char, next: &Token) -> bool {
 		_ => {
 			// A long dash, or another sign that may work on the number before it.
 			let is_unknown_sign = !c.is_ascii() && !c.is_alphabetic() && !"，。：；、！？…”»）】」』".contains(c);
-			let goes_on = is_unknown_sign && matches!(before, Some(Token::Num(_) | Token::Math(_) | Token::Op(')')));
+			// A colon with a space before it divides in `10 : 2 + 3`, and ends a title in `Problem 6 : 2+1`.
+			let line = dropped[..last].rsplit(|tok| matches!(tok, Token::Op('=') | Token::Other(':'))).next().unwrap_or_default();
+			let divides = c == ':' && line.last() == Some(&Token::Space) && is_only_a_sum(line) && !is_a_title(line);
+			let goes_on = divides && before.is_some_and(ends_a_value) || is_unknown_sign && matches!(before, Some(Token::Num(_) | Token::Math(_) | Token::Op(')')));
 			in_a_number || touching && ('Α'..='ω').contains(&c) || goes_on || is_value_sign(c) || before.is_some_and(is_joining)
 		}
 	}
@@ -129,6 +132,45 @@ pub(super) fn cut_from_a_longer_sum(tokens: &[Token], s: usize) -> bool {
 		_ => false,
 	};
 	joined || open > 0
+}
+
+/// Whether a letter after `before` starts a statement of its own there, as in `- x = 5`, `now let x = 5`
+/// and `y = 3, x = 5`. In `2x = 6`, `y + x = 5` and `F = m a = 10` it is only a part of an equation.
+pub(super) fn starts_a_statement(before: &[Token]) -> bool {
+	let Some(last) = before.iter().rposition(|tok| *tok != Token::Space) else { return true };
+	let is_spaced = last + 1 < before.len();
+	match &before[last] {
+		Token::Op('=') => true,
+		// `a) x = 5`, not `(y+1) x = 5`.
+		Token::Op(')') => closes_an_unopened_bracket(before),
+		Token::Word(word) if before[..last].last() == Some(&Token::Other('\\')) => {
+			matches!(word.as_str(), "quad" | "qquad" | "implies" | "iff" | "to" | "therefore" | "because" | "rightarrow" | "Rightarrow" | "Longrightarrow" | "Leftrightarrow")
+		}
+		// The space `\,` in `2\, x = 6`, and the space `\ `. In `y = 3 \; x = 5` it may end a statement.
+		// Two backslashes end a row.
+		Token::Op('!') | Token::Other(',' | ';' | ':') if before[..last].last() == Some(&Token::Other('\\')) => {
+			let rest = &before[..last - 1];
+			starts_a_statement(rest) || rest.contains(&Token::Op('=')) && matches!(last_mark(rest), Some(Token::Num(_)))
+		}
+		Token::Other('\\') => before[..last].last() == Some(&Token::Other('\\')) || is_spaced && starts_a_statement(&before[..last]),
+		// `Got it! x = 5`, not the factorial of `3! x = 12`.
+		Token::Op('!') => is_spaced && !last_mark(&before[..last]).is_some_and(ends_a_value),
+		Token::Other('}') => closes_words(&before[..last]),
+		Token::Other('{') => matches!(&before[..last], [.., Token::Other('\\'), Token::Word(name)] if name == "boxed"),
+		// `solve F = m*a for a` gives F no value.
+		Token::Word(word) => !is_calc_token(&before[last]) && !is_joining_word(word, last_mark(&before[..last])) && !word.eq_ignore_ascii_case("solve"),
+		Token::Op(c) | Token::Other(c) if is_minus(*c) || LIST_MARKS.contains(*c) => last == 0 && is_spaced,
+		Token::Other(c) => ",;:.?&>→⇒⟶⟹⇔⟺∴∵，。：；、！？".contains(*c) || c.is_alphabetic() && !('Α'..='ω').contains(c),
+		_ => false,
+	}
+}
+
+/// Whether the brace after `tokens` closes words, as in `\text{so }`, or the name of `\begin{aligned}`.
+/// The words of `v_\text{avg}` belong to a letter.
+fn closes_words(tokens: &[Token]) -> bool {
+	let Some(open) = tokens.iter().rposition(|tok| matches!(tok, Token::Other('{' | '}'))) else { return false };
+	let is_named = matches!(&tokens[..=open], [.., Token::Other('\\'), Token::Word(name), Token::Other('{')] if matches!(name.as_str(), "text" | "begin"));
+	is_named && !tokens[..open - 2].last().is_some_and(is_joining)
 }
 
 /// The last of `tokens` that is no space.

@@ -4,7 +4,7 @@
 use gs_base::raised::{Level, is_note, last_drawn};
 
 use super::repair::in_web_address;
-use super::spans::{ContentSpan, escaped, read_content_spans};
+use super::spans::{ContentSpan, escaped, is_list_marker, read_content_spans};
 
 /// The tags that shape text. Any other name in angle brackets is a word to read: replies say
 /// `vector<int>`, `#include <map>` and `cd <folder>`. `lh-cite` is the app's own source mark.
@@ -151,6 +151,12 @@ fn tag_at(text: &str, at: usize) -> Option<Tag<'_>> {
 	}
 	// Another tag may start first, as in "a<b so 2<sup>10</sup>".
 	let rest = &after[..after.find(['<', '>']).filter(|&end| after[end..].starts_with('>'))?];
+	// A tag ends in the block it starts in. One read past it would change a paragraph already shown,
+	// and all below it would be written out again.
+	let next_block = |line: &str| line.is_empty() || line.starts_with(['#', '|']) || is_list_marker(line);
+	if rest.split('\n').skip(1).any(|line| next_block(line.trim())) {
+		return None;
+	}
 	let len = 1 + (inner.len() - after.len()) + rest.len() + 1;
 	Some(Tag { text: &text[at..at + len], closes: inner.starts_with('/'), name, rest: rest.trim_end_matches('/').trim() })
 }
@@ -215,8 +221,27 @@ mod tests {
 			"put the title in a <header>, then cp <source> <dest>",
 			"</closing> and <Component /> and <my-file name>",
 			"<int>",
+			"Use <path to\nfile> here",
 		] {
 			assert_eq!(drawn(source), source);
+		}
+	}
+
+	/// A reply is shown as it grows, and a change in a paragraph shown before would write all below
+	/// it out again.
+	#[test]
+	fn a_greater_than_sign_in_a_later_block_leaves_the_words_before_it() {
+		for source in [
+			"Go on while i <n holds.\n\nNext words.\n\nThen x > 3.",
+			"Go on while i <n holds.\n\n> [!IMPORTANT]\n> Read this.",
+			"if x<y then stop.\n\nNext -> end",
+			"- while i <n go on\n- next item\n- a -> b",
+			"while i <n go on\n## Next\na -> b",
+			"| i <n | 1 |\n| --- | --- |\n| a -> b | 2 |",
+		] {
+			for cut in (0..=source.len()).filter(|&at| source.is_char_boundary(at)) {
+				assert_eq!(show_tags(&source[..cut]), source[..cut]);
+			}
 		}
 	}
 
