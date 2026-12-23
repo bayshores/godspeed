@@ -26,6 +26,7 @@ use crate::frame::window::MIN_SIZE;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::os::menus::ZoomIn;
+use crate::pages::ask::SetupCard;
 use crate::pages::{Place, SpacePage};
 use crate::records::agent_models::{AgentModels, ModelList};
 use crate::records::feed::Feed;
@@ -125,6 +126,19 @@ fn the_card_stays_open_and_whole_through_a_switch_at_each_window_shape_and_text_
 			assert!(shows(&mut cx, window, ctl("menu", "study-effort-0")), "{at}: no Effort line");
 			let (well, whole) = (bounds(&mut cx, window, reg("study:effort-well")), bounds(&mut cx, window, card()));
 			assert!(well.bottom() <= whole.bottom(), "{at}: a long list pushed Effort out of the card: {well:?} in {whole:?}");
+
+			cx.update(|cx| {
+				let setup = SetupCard::of(frame.read(cx).ask_page().clone(), cx).setup;
+				setup.update(cx, |setup, cx| {
+					setup.error = Some("Couldn't save the agent, because the disk this Mac keeps godspeed's folder on is full.".into());
+					cx.notify();
+				});
+			});
+			settle(&mut cx, window);
+			check_card(&mut cx, window, &format!("not-saved-{at}"));
+			assert!(shows(&mut cx, window, ElementId::Name("cut:menu:study-agent-error".into())), "{at}: the card does not say that the switch was not saved");
+			let (well, whole) = (bounds(&mut cx, window, reg("study:effort-well")), bounds(&mut cx, window, card()));
+			assert!(well.bottom() <= whole.bottom(), "{at}: the words about the switch pushed Effort out of the card: {well:?} in {whole:?}");
 		}
 	}
 }
@@ -218,6 +232,21 @@ fn the_switch_changes_the_agent_and_remembers_each_ones_models() {
 	assert!(switch(&mut cx, FolderAgent::Antigravity).1);
 	assert_eq!(switch(&mut cx, FolderAgent::Claude), (claude, false), "going back loaded the models again");
 	drop(watch);
+}
+
+/// "Try again" on a list that failed asks for it again, with the card still open.
+#[test]
+fn try_again_brings_the_models_after_a_failed_list() {
+	let (_scratch, _app, mut cx, window, frame) = on_a_new_space();
+	let feed = cx.update(|cx| frame.read(cx).feed().clone());
+	models_once_listed(&mut cx, window, &feed, FolderAgent::Claude);
+	show(&mut cx, &frame, FolderAgent::Claude, ModelList::Failed, None);
+	settle(&mut cx, window);
+	press_in_sight(&mut cx, window, ctl("study", "model"));
+	click_and_settle(&mut cx, window, ctl("study", "models-retry"));
+	models_once_listed(&mut cx, window, &feed, FolderAgent::Claude);
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ctl("menu", "study-model-0")) && !shows(&mut cx, window, ctl("study", "models-retry")), "the card did not go from the failure to the models");
 }
 
 /// A switch made in a lesson leaves each agent its own pick there: the other agent does not take

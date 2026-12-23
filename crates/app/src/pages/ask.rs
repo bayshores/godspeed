@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_base::events::EventKind;
+#[cfg(all(test, target_os = "macos"))]
 use gs_core::spaces::agent_folder::FolderAgent;
 #[cfg(all(test, target_os = "macos"))]
 use gs_services::app::agent_models::Model;
@@ -255,18 +256,6 @@ impl AskPage {
 
 	pub(crate) fn recheck_setup(&mut self, cx: &mut Context<Self>) {
 		self.setup.update(cx, AgentSetupState::check_again);
-	}
-
-	pub(crate) fn switch_agent(&mut self, agent_name: &'static str, cx: &mut Context<Self>) {
-		if self.app.is_none() {
-			self.health.agent = SharedString::from(agent_name);
-			self.health.askable = true;
-			self.health.title = None;
-			cx.notify();
-			return;
-		}
-		let agent = FolderAgent::from_name(agent_name).unwrap_or(FolderAgent::Claude);
-		self.setup.update(cx, |s, cx| s.pick_agent(agent, cx));
 	}
 
 	fn sync_setup(&mut self, setup: &Entity<AgentSetupState>, cx: &App) {

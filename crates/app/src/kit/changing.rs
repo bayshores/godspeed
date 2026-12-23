@@ -87,11 +87,10 @@ fn slid<T>(page: &str, layers: &[Layer<T>], slide: Slide, mut build: impl FnMut(
 pub(crate) fn crossing<T: Clone + PartialEq + 'static>(page: &str, id: &str, words: &T, build: impl FnMut(&T, &Named) -> Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let crossing = window.use_keyed_state(ElementId::Name(format!("{page}:{id}-crossing").into()), cx, |_, cx| (WordsChange::settled(words.clone()), cx.background_executor().now()));
 	let (layers, moving) = crossing.update(cx, |(change, epoch): &mut (WordsChange<T>, Instant), cx| {
-		let now = seconds_since(*epoch, cx);
 		if change.words() != words {
-			change.go(words.clone(), 1., (cx.reduce_motion(), Pace::Zen), now, |left| left == words);
+			change.go(words.clone(), 1., (cx.reduce_motion(), Pace::Zen), seconds_since(*epoch, cx), |left| left == words);
 		}
-		(change.layers(now), change.moving(now))
+		layers_now(change, *epoch, cx)
 	});
 	if moving {
 		window.request_animation_frame();
@@ -105,6 +104,12 @@ pub(crate) fn crossing<T: Clone + PartialEq + 'static>(page: &str, id: &str, wor
 		}
 	});
 	clipping(place, &format!("{page}:{id}-slide")).test_support().into_any_element()
+}
+
+/// What `change`, its clock started at `epoch`, shows now, and whether it still runs.
+pub(crate) fn layers_now<T: Clone>(change: &WordsChange<T>, epoch: Instant, cx: &App) -> (Vec<Layer<T>>, bool) {
+	let now = seconds_since(epoch, cx);
+	(change.layers(now), change.moving(now))
 }
 
 /// A pop-up's list that becomes another in place, from the `layers` of its change, `moving` while

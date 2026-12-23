@@ -32,7 +32,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, framed:
 			agent_models: &model.agent_models,
 			current_model: model.agent_models.default_model.as_deref(),
 			current_effort: model.agent_models.default_effort.as_deref(),
-			setup: &model.agent_setup,
+			setup: &model.setup.setup,
 			on_pick_model: Rc::new(move |next, _, cx| ask_model.update(cx, |page, cx| page.pick_model(next, cx))),
 			on_pick_effort: Rc::new(move |level, _, cx| ask_effort.update(cx, |page, cx| page.pick_effort(level, cx))),
 			feed: &feed,

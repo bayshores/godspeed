@@ -15,7 +15,7 @@ use gs_services::app::agent_models::Model;
 use crate::derive::effort::effort_choices;
 use crate::derive::models::model_choices;
 use crate::kit::agent_card::{AgentSetupState, AgentSwitcher, agent_switcher};
-use crate::kit::changing::changing_list;
+use crate::kit::changing::{changing_list, layers_now};
 use crate::kit::menu::{self, MenuEnd, MenuItem, RowHost};
 use crate::kit::model_key::OnPick;
 use crate::kit::scroll_edges::under_panel_fades;
@@ -34,6 +34,8 @@ use crate::records::feed::Feed;
 /// How many models show before the list scrolls, and how many stay in the shortest room.
 const MOST_ROWS: f32 = 5.;
 const LEAST_ROWS: f32 = 2.;
+/// The most lines the words about a switch that was not saved take.
+const ERROR_LINES: usize = 2;
 
 /// One agent's list as the card shows it, with its own place in the scroll.
 #[derive(Clone)]
@@ -137,11 +139,20 @@ pub(super) fn least(cx: &App) -> Pixels {
 	around(true, cx) + cx.look().tokens.menu.short_row * LEAST_ROWS
 }
 
-/// The most height the list takes with `room` for the whole card.
+/// The most height the list takes with `room` for the whole card: a row at least.
 fn list_most(effort: bool, room: Option<Pixels>, cx: &App) -> Pixels {
 	let row = cx.look().tokens.menu.short_row;
 	let most = row * MOST_ROWS;
-	room.map_or(most, |room| most.min(room - around(effort, cx))).max(row * LEAST_ROWS)
+	room.map_or(most, |room| most.min(room - around(effort, cx))).max(row)
+}
+
+/// What `room` leaves the card once it says why a switch was not saved.
+pub(super) fn room_under_error(room: Option<Pixels>, setup: &Entity<AgentSetupState>, window: &Window, cx: &App) -> Option<Pixels> {
+	let Some(why) = &setup.read(cx).error else { return room };
+	let tokens = &cx.look().tokens;
+	let wide = tokens.menu.width - (tokens.menu.padding + tokens.menu.side) * 2.;
+	let lines = if width_of(why, Role::Ui, window, cx) > wide { ERROR_LINES as f32 } else { 1. };
+	room.map(|room| room - Role::Ui.of(tokens).line * lines - tokens.menu.padding)
 }
 
 /// What the card is drawn from.
@@ -178,13 +189,8 @@ pub(super) fn draw(spec: &CardSpec<'_>, card: &Entity<Card>, window: &mut Window
 		window,
 		cx,
 	);
-	let error = error.map(|why| div().w_full().px(cx.look().tokens.menu.side).child(Words::new(why, Role::Ui, cx.look().tokens.error_ink()).named("menu", &format!("{}-agent-error", spec.page)).wraps()));
-	let change = {
-		let card = card.read(cx);
-		let now = seconds_since(card.epoch, cx);
-		(card.change.layers(now), card.change.moving(now))
-	};
-	let lists = changing_list(change, |view, tail, window, cx| layer(spec, view, tail, window, cx), window, cx);
+	let error = error.map(|why| div().w_full().px(cx.look().tokens.menu.side).child(Words::new(why, Role::Ui, cx.look().tokens.error_ink()).named("menu", &format!("{}-agent-error", spec.page)).clamped(ERROR_LINES)));
+	let lists = changing_list(layers_now(&card.read(cx).change, card.read(cx).epoch, cx), |view, tail, window, cx| layer(spec, view, tail, window, cx), window, cx);
 	let lists = glide(&format!("{}:model-lists", spec.page), lists, window, cx);
 	v_flex().w_full().gap(gap).child(switcher).children(error).child(lists).into_any_element()
 }

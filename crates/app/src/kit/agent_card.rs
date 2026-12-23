@@ -40,8 +40,7 @@ pub(crate) struct AgentSwitcher<'a> {
 	pub(crate) on_pick: OnPickAgent,
 }
 
-/// Shared 3-way segmented switcher (`Claude | Codex | Antigravity`) used on Settings, Onboarding,
-/// the compact setup card, and Ask's setup foot.
+/// The one switch between agents (`Claude | Codex | Antigravity`), wherever the agent is picked.
 pub(crate) fn agent_switcher(spec: AgentSwitcher<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let picked = FolderAgent::ALL.iter().position(|candidate| *candidate == spec.agent).unwrap_or(0);
 	let options: Vec<ChoiceOption> = FolderAgent::ALL

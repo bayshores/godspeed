@@ -103,9 +103,10 @@ fn open_card(menu_id: SharedString, trigger: Key, agent: FolderAgent, spec: Mode
 			if cursor.read(cx).open_gen != phase.open_gen {
 				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
 			}
-			card.update(cx, |card, cx| card.follow(view, phase.open_gen, phase.room, cx));
-			let host = RowHost { cursor: &cursor, control: &control, parent, row: cx.look().tokens.menu.short_row };
-			let drawn = CardSpec { page, name: &name, host: &host, feed: &feed, setup: &setup, agent, room: phase.room, open_gen: phase.open_gen, on_pick_model, on_pick_effort };
+			let room = model_card::room_under_error(phase.room, &setup, window, cx);
+			card.update(cx, |card, cx| card.follow(view, phase.open_gen, room, cx));
+			let host = RowHost { cursor: &cursor, control: &control, parent, short: true };
+			let drawn = CardSpec { page, name: &name, host: &host, feed: &feed, setup: &setup, agent, room, open_gen: phase.open_gen, on_pick_model, on_pick_effort };
 			let body = model_card::draw(&drawn, &card, window, cx);
 			let menu = &cx.look().tokens.menu;
 			let look = Surface { fill: menu.fill, size: popup::Size::even(menu.width, menu.padding), most: None };

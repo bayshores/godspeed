@@ -491,6 +491,8 @@ struct SetupFoot {
 	ask: Entity<AskPage>,
 	health: AgentHealthSummary,
 	busy: bool,
+	error: Option<SharedString>,
+	runs: bool,
 }
 
 impl Render for SetupFoot {
@@ -498,7 +500,36 @@ impl Render for SetupFoot {
 		let mut card = SetupCard::of(self.ask.clone(), cx);
 		card.health = self.health.clone();
 		card.busy = self.busy;
+		card.error = self.error.clone();
+		card.runs = self.runs;
 		div().size_full().p(px(24.)).children(setup_foot(&card, window, cx))
+	}
+}
+
+/// The setup card stays while an agent that failed is checked again. A switch that was not saved is
+/// said in it only while the agent in use cannot be told to run: else the model card says it.
+#[test]
+fn the_setup_card_stays_through_a_new_check_and_leaves_a_failed_switch_to_the_model_card() {
+	let (mut cx, _, frame) = open_space_with_fixture(1440., AskFixture { models: sample_models(), health: AgentHealthSummary::default() });
+	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
+	let (window, foot) = headless::open(&mut cx, size(px(720.), px(480.)), |_, cx| cx.new(|_| SetupFoot { ask, health: AgentHealthSummary::default(), busy: false, error: None, runs: true }));
+	let checked_again = AgentHealthSummary { checking: true, askable: true, ..unhealthy_setup() };
+	let not_saved = || Some(SharedString::from("Couldn't save the agent."));
+	for (health, error, runs, shown) in [
+		(AgentHealthSummary::default(), None, true, false),
+		(checked_again, None, false, true),
+		(AgentHealthSummary::default(), not_saved(), true, false),
+		(AgentHealthSummary::default(), not_saved(), false, true),
+	] {
+		let what = format!("title {:?}, error {error:?}, runs {runs}", health.title);
+		cx.update(|cx| {
+			foot.update(cx, |foot, cx| {
+				(foot.health, foot.error, foot.runs) = (health, error, runs);
+				cx.notify();
+			});
+		});
+		settle(&mut cx, window);
+		assert_eq!(cx.update_window(window, |_, window, _| window.try_find(reg("study:setup-foot")).is_some()).unwrap(), shown, "{what}");
 	}
 }
 
@@ -531,7 +562,7 @@ fn the_setup_cards_keys_are_off_while_the_setup_runs_something() {
 			&[],
 		),
 	];
-	let (window, foot) = headless::open(&mut cx, size(px(720.), px(480.)), |_, cx| cx.new(|_| SetupFoot { ask, health: unhealthy_setup(), busy: false }));
+	let (window, foot) = headless::open(&mut cx, size(px(720.), px(480.)), |_, cx| cx.new(|_| SetupFoot { ask, health: unhealthy_setup(), busy: false, error: None, runs: false }));
 	for (health, waits, works) in cases {
 		for busy in [true, false] {
 			cx.update(|cx| {

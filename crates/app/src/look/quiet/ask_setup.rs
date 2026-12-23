@@ -24,12 +24,14 @@ use crate::pages::ask::SetupCard;
 /// ready and quiet.
 pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let health = &model.health;
-	let show = !health.askable
+	// The failure stays up while the agent is checked again. While the agent runs, a switch that was
+	// not saved is said in the model card, where it was made.
+	let show = health.title.is_some()
 		|| health.login_url.is_some()
 		|| health.updating.is_some()
 		|| health.login_failed.is_some()
 		|| health.update_failed.is_some()
-		|| model.error.is_some();
+		|| (model.error.is_some() && !model.runs);
 	if !show {
 		return None;
 	}
@@ -51,7 +53,7 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 		.or_else(|| health.update_failed.clone());
 	let detail_line = health.update_line.clone().or_else(|| health.detail.clone());
 
-	let ask_switch = model.ask.clone();
+	let setup = model.setup.clone();
 	let switcher = agent_switcher(
 		AgentSwitcher {
 			segmented_id: "ask-agent-picker",
@@ -60,7 +62,7 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 			agent,
 			busy: model.busy,
 			fill: false,
-			on_pick: Rc::new(move |next, _, cx| ask_switch.update(cx, |page, cx| page.switch_agent(next.name(), cx))),
+			on_pick: Rc::new(move |next, _, cx| setup.update(cx, |setup, cx| setup.pick_agent(next, cx))),
 		},
 		window,
 		cx,

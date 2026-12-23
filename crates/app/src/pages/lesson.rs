@@ -116,8 +116,7 @@ pub(crate) struct LessonPage {
 	pub(crate) waits: Waits,
 	pub(crate) waits_changed: Option<Moment>,
 	pub(crate) failure: Option<Failed>,
-	/// The agent's setup, read while a failed reply shows: its card takes the line's place while the
-	/// agent cannot run.
+	/// The agent's setup, read while a chat is open: its card shows while the agent cannot run.
 	pub(crate) setup: Entity<AgentSetupState>,
 	pub(crate) sending: bool,
 	pub(crate) resuming_plan: bool,

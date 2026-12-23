@@ -13,7 +13,7 @@ use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 
 use crate::derive::ideas::{ChatFact, IdeaFacts, Run, Target, actions, has_targets, targets};
 use crate::frame::Frame;
-use crate::kit::changing::changing_list;
+use crate::kit::changing::{changing_list, layers_now};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuCursor, MenuEnd, MenuItem, RowHost};
 use crate::kit::popup::{self, HostSpec, OnCancel, OnKey, PopupControl, Surface};
@@ -326,14 +326,9 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 			if phase.open {
 				control.on_cancel(step, cx);
 			}
-			let host = RowHost { cursor: &cursor, control: &control, parent, row: cx.look().tokens.menu.row };
+			let host = RowHost { cursor: &cursor, control: &control, parent, short: false };
 			let layers = Layers { aims: &aims, page, name: &name, held: &held, host: &host };
-			let change = {
-				let aimed = aimed.read(cx);
-				let now = seconds_since(aimed.epoch, cx);
-				(aimed.change.layers(now), aimed.change.moving(now))
-			};
-			let lists = changing_list(change, |view, tail, window, cx| layer(&layers, view, tail, window, cx), window, cx);
+			let lists = changing_list(layers_now(&aimed.read(cx).change, aimed.read(cx).epoch, cx), |view, tail, window, cx| layer(&layers, view, tail, window, cx), window, cx);
 			let look = {
 				let m = &cx.look().tokens.menu;
 				Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding), most: Some(px(MOST_H)) }

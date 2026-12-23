@@ -61,7 +61,7 @@ pub(super) struct Found {
 	in_slider: bool,
 	/// True when the frame painted it: not hidden, not clear, not clipped away.
 	pub(super) visible: bool,
-	/// True for a row in a list (`Key::list_row`), which is not a key.
+	/// True for a row in a list (`Key::list_row`, or a menu's `RowHost::short`), which is not a key.
 	list_row: bool,
 }
 

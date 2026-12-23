@@ -29,8 +29,6 @@ pub(crate) struct AskModel {
 	pub(crate) nothing_to_send: bool,
 	pub(crate) study_file_only: bool,
 	pub(crate) agent_models: AgentModels,
-	/// What the model card changes the agent through.
-	pub(crate) agent_setup: Entity<AgentSetupState>,
 	pub(crate) quick_check_open: bool,
 	/// What Ideas aims at from this Ask box.
 	pub(crate) ideas: Rc<IdeaFacts>,
@@ -41,11 +39,14 @@ pub(crate) struct AskModel {
 	pub(crate) space: Option<SpaceRef>,
 }
 
-/// What the sign-in card above an Ask box shows: also all the "+" page, which has no Ask box,
-/// needs of the Ask page.
+/// What the setup card above an Ask box shows.
 pub(crate) struct SetupCard {
 	pub(crate) ask: Entity<AskPage>,
+	/// What this card and the model card change the agent through.
+	pub(crate) setup: Entity<AgentSetupState>,
 	pub(crate) health: AgentHealthSummary,
+	/// The last check found nothing that keeps the agent from running.
+	pub(crate) runs: bool,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
 	pub(crate) code_input: Entity<InputState>,
@@ -54,9 +55,11 @@ pub(crate) struct SetupCard {
 impl SetupCard {
 	pub(crate) fn of(ask: Entity<AskPage>, cx: &App) -> SetupCard {
 		let page = ask.read(cx);
-		let setup = page.setup.read(cx);
-		let (health, busy, error, code_input) = (page.health.clone(), setup.busy, setup.error.clone(), setup.code_input.clone());
-		SetupCard { ask, health, busy, error, code_input }
+		let (setup, health) = (page.setup.clone(), page.health.clone());
+		let state = setup.read(cx);
+		let runs = state.health.as_ref().is_some_and(|health| health.failing.is_none());
+		let (busy, error, code_input) = (state.busy, state.error.clone(), state.code_input.clone());
+		SetupCard { ask, setup, health, runs, busy, error, code_input }
 	}
 }
 
@@ -97,7 +100,6 @@ impl AskModel {
 			nothing_to_send: !has_text && !has_file_target,
 			study_file_only,
 			agent_models: data.models.clone(),
-			agent_setup: page.setup.clone(),
 			quick_check_open: page.quick_check.shown(),
 			ideas,
 			ideas_off: page.sending() || lesson_busy,

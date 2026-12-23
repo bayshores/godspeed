@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, Entity, KeyDownEvent, MouseButton, Pixels, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, Entity, KeyDownEvent, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::glass::scaled;
@@ -212,7 +212,7 @@ fn menu_with_lazy<T: Trigger>(
 			if cursor.read(cx).open_gen != phase.open_gen {
 				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
 			}
-			let host = RowHost { cursor: &cursor, control: &control, parent, row: cx.look().tokens.menu.row };
+			let host = RowHost { cursor: &cursor, control: &control, parent, short: false };
 			let rows = render_rows(&name, &host, items, window, cx);
 			let look = {
 				let m = &cx.look().tokens.menu;
@@ -225,7 +225,7 @@ fn menu_with_lazy<T: Trigger>(
 	)
 }
 
-/// Draws `items` as menu rows (`host.row` tall, `12 px` side padding) behind the shared gliding hover
+/// Draws `items` as menu rows (`12 px` side padding) behind the shared gliding hover
 /// highlight, wired to `host`.
 pub(crate) fn render_rows(name: &str, host: &RowHost<'_>, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
 	rows_of(name, host, (None, true), items, window, cx)
@@ -267,8 +267,8 @@ pub(crate) struct RowHost<'a> {
 	pub(crate) cursor: &'a Entity<MenuCursor>,
 	pub(crate) control: &'a PopupControl,
 	pub(crate) parent: gpui_kit::EntityId,
-	/// How tall each row is.
-	pub(crate) row: Pixels,
+	/// Rows lower than a key (`menu.short_row`), which only the model card has.
+	pub(crate) short: bool,
 }
 
 /// A row at `index`; `back` draws it as the way back; `closes`: a press closes the menu first.
@@ -305,10 +305,11 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 	let hold = Hold::new(&id, window, cx);
 	let held = hold.amount(window, cx);
 	let press_wash = (held > 0.).then(|| pixel::row_backdrop(gpui_kit::white().opacity(press::white_over_hover(held, cx)), cx.look().tokens.radius.row));
-	// A row under a key's height says that it is a row in a list, which the layout gate reads.
-	let row_mark = (host.row < cx.look().tokens.size.key).then(|| div().id(keys::ROW_MARK).absolute().test_support());
+	let height = if host.short { cx.look().tokens.menu.short_row } else { cx.look().tokens.menu.row };
+	// A short row says that it is a row in a list, which the layout gate reads.
+	let row_mark = host.short.then(|| div().id(keys::ROW_MARK).absolute().test_support());
 	let row = row_frame(cx)
-		.h(host.row)
+		.h(height)
 		.id(id)
 		.role(A11yRole::MenuItem)
 		.aria_label(aria_label)

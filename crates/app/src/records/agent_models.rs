@@ -139,6 +139,10 @@ impl Feed {
 				Ok(read) => read,
 				Err(why) => {
 					eprintln!("[feed] couldn't read agent defaults: {why}");
+					// With no list on its way either, nothing would end the wait.
+					if feed.data.models.list == ModelList::Loading && feed.models_cache.loading.is_none() {
+						feed.show_models(AgentModels { list: ModelList::Failed, ..feed.data.models.clone() }, cx);
+					}
 					return;
 				}
 			};
