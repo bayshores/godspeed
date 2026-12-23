@@ -7,7 +7,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div, px};
 
-use super::{Travel, inert, redraw_next_frame, to};
+use super::{Travel, inert, on_a_pixel, redraw_next_frame, to};
 use crate::kit::clipping;
 use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
@@ -149,8 +149,8 @@ impl Presence {
 	/// and itself less the rounded total of them. Rounded by itself each room would change by a
 	/// device pixel on the same frame as the rest, so the rows below would step by all of them.
 	pub(crate) fn row_in_list(self, id: &ElementId, gap: Pixels, row: AnyElement, above: &mut f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-		let pixel = 1. / window.scale_factor();
-		let snapped = |height: f32| (height / pixel).round() * pixel;
+		let scale = window.scale_factor();
+		let snapped = |height: f32| on_a_pixel(px(height), scale);
 		self.boxed(
 			id,
 			gap,
@@ -158,7 +158,7 @@ impl Presence {
 			|height| {
 				let before = snapped(*above);
 				*above += f32::from(height);
-				px(snapped(*above) - before)
+				snapped(*above) - before
 			},
 			window,
 			cx,

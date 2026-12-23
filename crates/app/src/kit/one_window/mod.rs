@@ -101,7 +101,7 @@ impl RightRoom {
 	/// had beside it.
 	pub(crate) fn pair(self, room: Room, pad: f32, wide: bool, window: &mut Window, cx: &mut App) -> PairWidths {
 		let whole = right_col_w(cx) + COL_GAP;
-		let right = whole * self.share;
+		let right = f32::from(window.pixel_snap(px(whole * self.share)));
 		let (room, chat) = (f32::from(room.size.width) - 2. * pad, (chat_least(cx), chat_widest(cx)));
 		let mv = cx.look().moves.glide;
 		let keeps = wide && holds_sky_beside(room, pad, chat.0, whole);
@@ -145,7 +145,7 @@ pub(crate) struct ChatColumns {
 	pub(crate) right: Option<AnyElement>,
 }
 
-fn glide_right_slot(room: RightRoom, right: Option<AnyElement>, cx: &App) -> Option<AnyElement> {
+fn glide_right_slot(room: RightRoom, right: Option<AnyElement>, window: &Window, cx: &App) -> Option<AnyElement> {
 	if !room.shows() {
 		return None;
 	}
@@ -153,6 +153,9 @@ fn glide_right_slot(room: RightRoom, right: Option<AnyElement>, cx: &App) -> Opt
 	let RightRoom { open, share } = room;
 	let sliding = share < 1.;
 	let col_w = right_col_w(cx);
+	// Rounded as `pair` rounds the room it leaves the column, so the pair's right edge stands still.
+	let whole = |at: f32| window.pixel_snap(px(at * share));
+	let gap = whole(COL_GAP);
 	let inner = div().w(px(col_w)).h_full().flex_none().child(el);
 	let content: AnyElement = if sliding {
 		div().id(ElementId::Name("glide:ow-right:lesson".into())).size_full().overflow_hidden().child(inner).test_support().into_any_element()
@@ -163,12 +166,12 @@ fn glide_right_slot(room: RightRoom, right: Option<AnyElement>, cx: &App) -> Opt
 	// past it.
 	let slot = div()
 		.id(reg_fills("ow:lesson:right", "right column takes the pair's height beside the chat"))
-		.w(px(col_w * share))
+		.w(whole(col_w + COL_GAP) - gap)
 		.h_full()
 		.flex_none()
 		.child(content)
 		.test_support();
-	let wrapped = h_flex().flex_none().h_full().ml(px(COL_GAP * share)).child(slot);
+	let wrapped = h_flex().flex_none().h_full().ml(gap).child(slot);
 	Some(if !open || sliding { motion::inert(wrapped) } else { wrapped }.into_any_element())
 }
 
@@ -243,14 +246,14 @@ pub(crate) fn pair_tall(
 /// something, or as the page crosses `TWO_COL_AT`, the two centered together. With the right
 /// column, the pair is as tall as its taller column needs and stands in the middle of the room's
 /// height.
-pub(crate) fn chat_columns(spec: ChatColumns, cx: &App) -> AnyElement {
+pub(crate) fn chat_columns(spec: ChatColumns, window: &Window, cx: &App) -> AnyElement {
 	let widths = spec.widths;
 	let room_h = f32::from(spec.room.size.height) - 2. * spec.pad;
 	// A pair wider than the page, its right column leaving a window made much narrower at once,
 	// keeps the chat in the page and lets the column go past the page's edge.
 	let overflows = widths.pair > f32::from(spec.room.size.width) - 2. * spec.pad + 0.5;
 	let tall = spec.tall;
-	let right_slot = glide_right_slot(spec.right_room, spec.right, cx);
+	let right_slot = glide_right_slot(spec.right_room, spec.right, window, cx);
 	let middle_slot = div()
 		.id(reg_fills("ow:lesson:middle", "chat's column takes the pair's height down to its writing row"))
 		.w(px(widths.chat))

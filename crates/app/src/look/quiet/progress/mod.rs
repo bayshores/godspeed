@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, FocusHandle, KeyDownEvent, SharedString, TestSupportExt as _, Window, div, px, size};
+use gpui_kit::{AnyElement, App, Bounds, FocusHandle, KeyDownEvent, SharedString, TestSupportExt as _, Window, div, point, px, size};
 
 use self::mock_dialog::draw_new_mock_dialog;
 use super::sparse;
@@ -220,12 +220,13 @@ fn file_pane_box(model: &ProgressModel, mut file: RightFileData, at: Rect, (pane
 	let page = model.page.clone();
 	file.on_close = Rc::new(move |window: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.close_file(window, cx)));
 	let panel = cx.look().tokens.glass.panel;
+	let at = motion::on_pixels(Bounds::new(point(px(at.x), px(at.y)), size(px(at.w), px(at.h))), window.scale_factor());
 	let pane_box = div()
 		.absolute()
-		.left(px(at.x))
-		.top(px(at.y))
-		.w(px(at.w))
-		.h(px(at.h))
+		.left(at.left())
+		.top(at.top())
+		.w(at.size.width)
+		.h(at.size.height)
 		.opacity(pane)
 		.flex()
 		.flex_col()

@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::{Easing, Interpolate, ReducedMotion, Transition, TransitionId, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Window};
+use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Pixels, Window, point};
 
 use crate::look::moves::{Curve, Move};
 
@@ -34,6 +34,20 @@ pub(crate) type SlotDraw = Rc<dyn Fn(Option<way_back::Way>, &mut Window, &mut Ap
 /// reads.
 pub(crate) fn seconds_since(epoch: Instant, cx: &App) -> f64 {
 	spring::seconds_between(epoch, cx.background_executor().now())
+}
+
+/// `at` on the nearest whole pixel of a screen that draws `scale` pixels a point: `Window::pixel_snap`
+/// for code whose window is busy with something else. The window rounds a
+/// box's left edge and its width apart, so a moving box whose right edge must not step back a pixel
+/// takes its width from two edges rounded here.
+pub(crate) fn on_a_pixel(at: Pixels, scale: f32) -> Pixels {
+	(at * scale).round() / scale
+}
+
+/// `at` with each of its four edges on a whole pixel (`on_a_pixel`).
+pub(crate) fn on_pixels(at: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+	let corner = |x, y| point(on_a_pixel(x, scale), on_a_pixel(y, scale));
+	Bounds::from_corners(corner(at.left(), at.top()), corner(at.right(), at.bottom()))
 }
 
 /// What kind of value travels, which decides what reduced motion does with it.
@@ -109,7 +123,7 @@ pub(crate) fn inert(el: Div) -> Div {
 
 #[cfg(test)]
 mod tests {
-	use gpui_kit::{Context, Hsla, IntoElement, Render, TestAppContext, div};
+	use gpui_kit::{Context, Hsla, IntoElement, Render, TestAppContext, div, px};
 
 	use super::*;
 	use crate::look::quiet;
@@ -125,6 +139,20 @@ mod tests {
 			self.value = to("value", self.target, Move::ms(400, Curve::Linear), self.travel, window, cx);
 			div()
 		}
+	}
+
+	#[test]
+	fn a_gliding_box_never_steps_its_still_right_edge_back() {
+		let right = 823.3;
+		let mut rounded_apart = false;
+		for step in 0..100 {
+			let left = 400. + step as f32 * 0.37;
+			let at = Bounds::from_corners(point(px(left), px(10.2)), point(px(right), px(50.7)));
+			let drawn = on_pixels(at, 2.);
+			assert_eq!((drawn.right(), drawn.bottom()), (px(823.5), px(50.5)), "left at {left}");
+			rounded_apart |= on_a_pixel(at.left(), 2.) + on_a_pixel(at.size.width, 2.) != px(823.5);
+		}
+		assert!(rounded_apart, "rounding the width by itself never moved the edge, so this proves nothing");
 	}
 
 	/// A value of kind `travel` sent from 0 to 1 under reduced motion, read 50 ms on.

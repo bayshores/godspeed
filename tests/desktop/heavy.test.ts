@@ -304,6 +304,22 @@ describe("heavy idle limit", { concurrency: true }, () => {
 		assert.equal(taken(lock), false);
 	});
 
+	it("does not count the time a Mac slept with the job", async () => {
+		const lock = freshLock();
+		const ran = idleRun(lock, "sleep 11; :", "0.1");
+		await until(() => taken(lock) && groupOf(lock) !== undefined);
+		// It has looked at the job once. Stopping heavy.mjs alone past the 6-second limit then stands in
+		// for the sleep.
+		await new Promise((resolve) => setTimeout(resolve, 1300));
+		const { pid } = JSON.parse(fs.readlinkSync(lock)) as { pid: number };
+		process.kill(pid, "SIGSTOP");
+		await new Promise((resolve) => setTimeout(resolve, 6500));
+		process.kill(pid, "SIGCONT");
+		const { code, printed, outlived } = await finish(ran, groupOf(lock) as number);
+		assert.equal(code, 0, printed);
+		assert.equal(outlived, false);
+	});
+
 	it("still stops the job and frees the lock when the samples folder cannot be made", async () => {
 		const lock = freshLock();
 		const notAFolder = path.join(path.dirname(lock), "tmp-file");

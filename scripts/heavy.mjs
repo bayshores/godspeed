@@ -229,32 +229,36 @@ function groupCpu(group) {
 /**
  * Calls `stuck`, with why, once no process of `group` has started or ended for `limit` milliseconds
  * while it used less than IDLE_CPU_SHARE of a core, or for BUSY_LIMITS times `limit` whatever it
- * used. Returns what stops the watch.
+ * used. Time is counted in looks, so a Mac that slept with a job does not count its sleep. Returns
+ * what stops the watch.
  * @param {number} group @param {number} limit @param {(why: string) => void} stuck
  */
 function watchIdle(group, limit, stuck) {
-	let since = Date.now();
-	let sameSince = since;
+	const every = Math.min(30000, limit / 10);
+	let awake = 0;
+	let since = 0;
+	let sameSince = 0;
 	// Empty, so the first look starts the count without a blocking ps call here.
 	/** @type {Map<number, number>} */
 	let start = new Map();
 	const timer = setInterval(() => {
+		awake += every;
 		const now = groupCpu(group);
 		const same = now.size === start.size && [...now.keys()].every((pid) => start.has(pid));
 		const used = same ? [...now].reduce((sum, [pid, cpu]) => sum + cpu - (start.get(pid) ?? 0), 0) : Infinity;
-		if (!same) sameSince = Date.now();
+		if (!same) sameSince = awake;
 		const isIdle = used < (limit / 1000) * IDLE_CPU_SHARE;
 		if (!isIdle) {
-			since = Date.now();
+			since = awake;
 			start = now;
 		}
-		const isIdleTooLong = isIdle && Date.now() - since >= limit;
-		if (isIdleTooLong || Date.now() - sameSince >= limit * BUSY_LIMITS) {
+		const isIdleTooLong = isIdle && awake - since >= limit;
+		if (isIdleTooLong || awake - sameSince >= limit * BUSY_LIMITS) {
 			clearInterval(timer);
 			const minutes = (isIdleTooLong ? limit : limit * BUSY_LIMITS) / 60000;
 			stuck(`${isIdleTooLong ? "used next to no CPU" : "ran"} for ${minutes} minutes with no process of it started or ended`);
 		}
-	}, Math.min(30000, limit / 10));
+	}, every);
 	return () => clearInterval(timer);
 }
 

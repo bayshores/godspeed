@@ -16,6 +16,7 @@ use gpui_kit::{
 use crate::look::glass::{Glass, Light, Push, Rim};
 use crate::look::quiet::TILE_WHITE;
 use crate::look::tint::mix;
+use crate::motion::on_a_pixel;
 
 /// A rim's bands: at most this many, one per this much alpha it fades through, and none shorter
 /// than this many points.
@@ -214,7 +215,7 @@ fn rim_bands(rim: Rim, height: Pixels) -> usize {
 /// with the fill, and each band above it is drawn over it in the tone that lands on its own.
 fn paint_rim(rim: Rim, fill: Background, bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
 	let scale = window.scale_factor();
-	let snap = |y: Pixels| px((f32::from(y) * scale).round() / scale);
+	let snap = |y: Pixels| on_a_pixel(y, scale);
 	let height = bounds.size.height;
 	let bands = rim_bands(rim, height);
 	let tone = |band: usize| if bands == 1 { mix(rim.top, rim.bottom, 0.5) } else { mix(rim.top, rim.bottom, (band as f32 + 0.5) / bands as f32) };

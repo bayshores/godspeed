@@ -229,7 +229,7 @@ fn render_space_chat(
 	});
 
 	let middle = middle_chat_for_shell(lesson_model, room, widths.chat, right_room.open(), wide, window, cx);
-	let shell = chat_columns(ChatColumns { room, pad, widths, tall, middle, right_room, right }, cx);
+	let shell = chat_columns(ChatColumns { room, pad, widths, tall, middle, right_room, right }, window, cx);
 	let lesson_over = (!outgoing).then(|| lesson_model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx))).flatten();
 	let lesson_over = lesson_over.or_else(|| (!outgoing).then(|| problem_over(&lesson_model.page, accent, room.size.height, window, cx)).flatten());
 	let over = if !outgoing { quiet::progress_overlays(progress_model, room.size.height, window, cx) } else { Vec::new() };

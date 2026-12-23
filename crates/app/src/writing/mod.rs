@@ -3,6 +3,7 @@
 
 pub(crate) mod attachments;
 pub(crate) mod calc_engine;
+mod calc_joins;
 mod calc_latex;
 pub(crate) mod calc_parse;
 mod calc_piece;

@@ -842,6 +842,7 @@ fn foot_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<(S
 #[test]
 fn graph_bar_matches_space_page_and_find_lives_in_the_foot() {
 	let now = clock::now_ms();
+	let _held = clock::hold_on_this_thread(now);
 	for width in [720., 1264.] {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: SPACE_ID.into(), page: SpacePage::Progress });
 		settle(&mut cx, window);

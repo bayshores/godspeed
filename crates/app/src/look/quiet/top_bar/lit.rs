@@ -7,6 +7,7 @@ use gpui_kit::{AnyElement, App, Pixels, px};
 
 use crate::kit::glass;
 use crate::look::ActiveLook as _;
+use crate::motion::on_a_pixel;
 use crate::motion::spring::{Channel, Spring};
 
 /// Closer than this, in points, the glass is at rest: the last step is under a pixel.
@@ -73,9 +74,10 @@ impl Glide {
 }
 
 impl LitNow {
-	/// Its span as left edge and width, in points.
-	pub(super) fn span(self) -> (Pixels, Pixels) {
-		(px(self.left as f32), px((self.right - self.left) as f32))
+	/// Its span as left edge and width, in points, with each edge on a whole pixel at `scale`.
+	pub(super) fn span(self, scale: f32) -> (Pixels, Pixels) {
+		let (left, right) = (on_a_pixel(px(self.left as f32), scale), on_a_pixel(px(self.right as f32), scale));
+		(left, right - left)
 	}
 }
 
@@ -96,6 +98,19 @@ mod tests {
 			assert!(!last.moving && last.along == 1.);
 			assert!((last.left - to_l).abs() < 0.1 && (last.right - (to_l + to_w)).abs() < 0.1, "{last:?}");
 		}
+	}
+
+	#[test]
+	fn neither_drawn_edge_steps_back_a_pixel_on_the_way() {
+		// The window rounds a box's left edge and its width each to a whole pixel, two to a point here.
+		let right_edges = |to: f64, span: fn(LitNow) -> (Pixels, Pixels)| {
+			let mut lit = Glide::at(135., 412., 0.);
+			lit.go(665. + to, 158.4, Some(ZEN), 0.);
+			(1..=72).map(|i| span(lit.advance(f64::from(i) / 120.))).map(|(left, width)| (left * 2.).round() + (width * 2.).round()).collect::<Vec<_>>()
+		};
+		let steps_back = |span| (0..8).any(|eighths| right_edges(f64::from(eighths) / 8., span).windows(2).any(|w| w[1] < w[0]));
+		assert!(steps_back(|now| (px(now.left as f32), px((now.right - now.left) as f32))), "these ways would show the fault");
+		assert!(!steps_back(|now| now.span(2.)));
 	}
 
 	#[test]

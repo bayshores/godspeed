@@ -517,6 +517,7 @@ fn holds(drag: &Drag, page: &str, fewest_parts: usize) {
 #[test]
 fn the_unsorted_chats_list_holds_through_a_drag() {
 	let now = clock::now_ms();
+	let _held = clock::hold_on_this_thread(now);
 	let (mut cx, window, _) = open(NARROWEST, move |_| unsorted_beside_open_spaces(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	super::shut_sidebar(&mut cx, window);
 	cx.update_window(window, |_, window, cx| search::open_unsorted("menu", window, cx)).unwrap();
@@ -529,6 +530,7 @@ fn the_unsorted_chats_list_holds_through_a_drag() {
 #[test]
 fn a_read_only_chat_holds_through_a_drag() {
 	let now = clock::now_ms();
+	let _held = clock::hold_on_this_thread(now);
 	let (mut cx, window, frame) = open(NARROWEST, move |_| read_only_chat(now), Place::SavedLesson(CHAT_ID.into()));
 	let page = load_arrival(&mut cx, &frame);
 	cx.update(|cx| {
@@ -546,6 +548,7 @@ fn a_read_only_chat_holds_through_a_drag() {
 #[test]
 fn a_space_page_among_five_with_real_class_names_holds_through_a_drag() {
 	let now = clock::now_ms();
+	let _held = clock::hold_on_this_thread(now);
 	let (mut cx, window, _) = open_whole_in(size(px(NARROWEST), px(HEIGHT)), move |_| long_named(5, now), first_space());
 	settle(&mut cx, window);
 	holds(&drag(&mut cx, window, "a space's page among five with real class names", None), "a space's page among five with real class names", 40);
@@ -554,6 +557,7 @@ fn a_space_page_among_five_with_real_class_names_holds_through_a_drag() {
 #[test]
 fn a_space_page_beside_seven_others_holds_through_a_drag() {
 	let now = clock::now_ms();
+	let _held = clock::hold_on_this_thread(now);
 	let (mut cx, window, _) = open_whole_in(size(px(NARROWEST), px(HEIGHT)), move |_| with_spaces(OPEN_SPACES, now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("nav", "more-spaces")), "some of the eight tabs fold at the narrowest width");

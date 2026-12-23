@@ -9,7 +9,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, TestSupportExt as _, Window, div, px};
 
-use super::{Travel, redraw_next_frame, to};
+use super::{Travel, on_pixels, redraw_next_frame, to};
 use crate::kit::glass::{Squeeze, squeezed_as};
 use crate::kit::pixel;
 use crate::look::ActiveLook as _;
@@ -127,11 +127,12 @@ fn slide(id: &str, list: Div, picked: Option<usize>, (mv, fade): (Move, Move), (
 				Some(stood) => to("slide", Bounds { origin: aim.origin + (stood.drawn.origin - stood.aimed.origin) * CLOSING_ON, size: aim.size }, Move::NONE, Travel::Place, window, cx),
 				None => to("slide", aim, if following.is_some() || from_none || picked.is_none() { Move::NONE } else { mv }, Travel::Place, window, cx),
 			};
+			let whole = on_pixels(at, window.scale_factor());
 			let placed = match press {
-				Some(press) => div().absolute().w(at.size.width).h(at.size.height).child(squeezed_as(shape(at), press)),
-				None => shape(at).absolute(),
+				Some(press) => div().absolute().w(whole.size.width).h(whole.size.height).child(squeezed_as(shape(whole), press)),
+				None => shape(whole).absolute(),
 			};
-			(Stood { row, aimed: aim, drawn: at, seen: target }, placed.left(at.origin.x).top(at.origin.y).when(shown < 1., |fill| fill.opacity(shown)).id(lit).test_support())
+			(Stood { row, aimed: aim, drawn: at, seen: target }, placed.left(whole.origin.x).top(whole.origin.y).when(shown < 1., |fill| fill.opacity(shown)).id(lit).test_support())
 		});
 		last.update(cx, |last, _| *last = fill.as_ref().map(|(stood, _)| *stood));
 		let fill = fill.map(|(_, shape)| shape);

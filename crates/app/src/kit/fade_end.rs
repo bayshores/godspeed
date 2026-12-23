@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, ContentMask, Hsla, Pixels, SharedString, TextAlign, TextRun, Window, canvas, point, px};
 
 use super::words::single_line_text;
+use crate::motion::on_a_pixel;
 
 /// How far before the box's end the words start to fade.
 const FADE: f32 = 16.;
@@ -39,7 +40,7 @@ pub(crate) fn fading(text: SharedString, color: Hsla) -> impl IntoElement {
 			}
 			// Snap interior edges to device pixels so no column is drawn twice or missed between two.
 			let scale = window.scale_factor();
-			let snap = |at: Pixels| (at * scale).round() / scale;
+			let snap = |at: Pixels| on_a_pixel(at, scale);
 			let from = snap((room.right() - px(FADE)).max(room.left())).clamp(room.left(), room.right());
 			let step = (room.right() - from) / STRIPS as f32;
 			let band = |left: Pixels, right: Pixels| ContentMask { bounds: Bounds::from_corners(point(left, room.top()), point(right, room.bottom())) };

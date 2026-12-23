@@ -279,7 +279,7 @@ fn row_in(row: RowParts, state: &Rc<RefCell<RowState>>, room: f32, window: &mut 
 	}
 	let (along, lit_at_rest) = lit_now.map_or((1., true), |lit| (lit.along, !lit.moving));
 	let gliding = lit_now.filter(|lit| lit.moving).map(|lit| {
-		let (left, width) = lit.span();
+		let (left, width) = lit.span(window.scale_factor());
 		let tokens = &cx.look().tokens;
 		let top = (tokens.size.bar_h - tokens.size.bar_tile_h()) / 2.;
 		div().id(ElementId::Name("top-bar:lit-glide".into())).absolute().left(left).top(top).w(width).h(tokens.size.bar_tile_h()).child(lit_glass(cx)).test_support()
