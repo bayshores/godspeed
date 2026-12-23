@@ -161,7 +161,7 @@ impl Frame {
 }
 
 #[cfg(all(test, target_os = "macos"))]
-mod tests {
+pub(super) mod tests {
 	use std::time::Duration;
 
 	use gpui_kit::prelude::*;
@@ -182,7 +182,7 @@ mod tests {
 
 	const DISK_FULL: &str = "The disk is full, so the note was not written.";
 
-	fn open_window() -> (Scratch, Arc<gs_services::App>, HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	pub(in crate::frame) fn open_window() -> (Scratch, Arc<gs_services::App>, HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 		let (scratch, app) = scratch_app();
 		let mut cx = headless::context();
 		cx.allow_parking();

@@ -352,15 +352,53 @@ async fn usage_before_the_reply_does_not_start_the_turn() {
 	assert_eq!(used, [Usage { input: 100, cached: 0, written: 0, output: 20 }], "the next report holds what was passed over");
 }
 
+fn ask_question() -> ToolSpec {
+	ToolSpec { name: "ask_question".to_owned(), description: "Ask the learner".to_owned(), input_schema: json!({ "type": "object" }) }
+}
+
+/// Calls ask_question at the session's tool server, `(url, authorization)`, as the agent does.
+async fn call_ask_question((url, auth): (String, String)) -> (u16, String) {
+	let body = stringify(&json!({ "jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": { "name": "ask_question", "arguments": { "q": "2+2?" } } }));
+	let req = format!(
+		"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+		body.len()
+	);
+	send_raw_http(&url, &req).await
+}
+
+/// A tool call that comes after its turn ended is told it was dropped. It is in no later turn.
+#[tokio::test]
+async fn what_comes_after_its_turn_never_reaches_the_next_one() {
+	let (_rt, session, mut peer, mcp) = open_test_session(vec![ask_question()], "agy-s-late").await;
+	let turn = async |peer: &mut Peer| {
+		session.send(&[Part::Text("Quiz me".into())]).await.unwrap();
+		let prompt = peer.recv().await;
+		peer.send(&json!({ "jsonrpc": "2.0", "id": prompt["id"], "result": { "stopReason": "end_turn" } })).await;
+		events_until_end(&session).await.0
+	};
+	turn(&mut peer).await;
+	let late = gs_base::clock::within(5_000, call_ask_question(mcp.unwrap())).await.expect("the late call got no answer");
+	assert!(late.1.contains("godspeed stopped before this tool finished."), "{late:?}");
+	peer.send(&json!({
+		"jsonrpc": "2.0",
+		"id": "perm-late",
+		"method": "session/request_permission",
+		"params": {
+			"sessionId": "agy-s-late",
+			"toolCall": { "toolCallId": "tc-late", "name": "run_command", "args": { "CommandLine": "pwd" } },
+			"options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }, { "optionId": "deny", "name": "Deny", "kind": "reject_once" }]
+		}
+	}))
+	.await;
+	let refused = gs_base::clock::within(5_000, peer.recv()).await.expect("the late request got no answer");
+	assert_eq!((refused["id"].as_str(), refused["result"]["outcome"]["optionId"].as_str()), (Some("perm-late"), Some("deny")));
+	let next = turn(&mut peer).await;
+	assert!(!next.iter().any(|event| matches!(event, SessionEvent::ToolCall { .. } | SessionEvent::Approval { .. })), "{next:?}");
+}
+
 #[tokio::test]
 async fn ending_godspeed_tool_filters_own_tool_and_cancels_turn() {
-	let tools = vec![ToolSpec {
-		name: "ask_question".to_owned(),
-		description: "Ask the learner".to_owned(),
-		input_schema: json!({ "type": "object" }),
-	}];
-	let (_rt, session, mut peer, mcp) = open_test_session(tools, "agy-s-end").await;
-	let (mcp_url, mcp_auth) = mcp.unwrap();
+	let (_rt, session, mut peer, mcp) = open_test_session(vec![ask_question()], "agy-s-end").await;
 
 	session.send(&[Part::Text("Quiz me".into())]).await.unwrap();
 	let prompt_req = peer.recv().await;
@@ -371,14 +409,7 @@ async fn ending_godspeed_tool_filters_own_tool_and_cancels_turn() {
 		"params": { "sessionId": "agy-s-end", "update": { "sessionUpdate": "tool_call", "toolCallId": "tc-gs-1", "name": "mcp_godspeed_ask_question", "args": {} } }
 	}))
 	.await;
-	let mcp_call = gs_base::tasks::spawn("test-mcp", async move {
-		let body = stringify(&json!({ "jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": { "name": "ask_question", "arguments": { "q": "2+2?" } } }));
-		let req = format!(
-			"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {mcp_auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-			body.len()
-		);
-		send_raw_http(&mcp_url, &req).await
-	});
+	let mcp_call = gs_base::tasks::spawn("test-mcp", call_ask_question(mcp.unwrap()));
 	assert!(matches!(session.next().await, Some(SessionEvent::TurnStarted)));
 	match session.next().await {
 		Some(SessionEvent::ToolCall { call, reply }) => {

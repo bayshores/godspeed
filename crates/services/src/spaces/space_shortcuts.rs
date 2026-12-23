@@ -5,7 +5,7 @@
 //! app's data folder are made read-only on macOS and Linux (deleting them still works, since that
 //! depends on the folder, not the file). Windows makes a hard link where a symlink is refused.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -251,6 +251,7 @@ fn sync_shortcuts(app: &App, folder: &Path, clear: bool) -> Result<(), String> {
 			dirs.push(dir.clone());
 		}
 	}
+	respell_dirs(&root, want.iter().map(|(at, _)| Path::new(at)), &mut dirs);
 	let known_dirs = dirs.len();
 	if !want.is_empty() {
 		add_missing_dirs(&root, &mut dirs);
@@ -338,6 +339,23 @@ fn add_missing_dirs(dir: &Path, dirs: &mut Vec<String>) {
 	let dir = dir.to_string_lossy().into_owned();
 	if !dirs.contains(&dir) {
 		dirs.push(dir);
+	}
+}
+
+/// A space renamed only in letter case gets no new folder on a disk that takes both spellings for one
+/// folder. So a folder in `dirs` that a wanted shortcut needs in another spelling is renamed, and
+/// `dirs` names it that way: a later sync knows it as this app's.
+fn respell_dirs<'a>(root: &Path, want: impl Iterator<Item = &'a Path>, dirs: &mut [String]) {
+	// In this order a folder comes before those in it.
+	let needed: BTreeSet<&Path> = want.flat_map(|at| at.ancestors().skip(1).take_while(|dir| *dir != root)).collect();
+	for new in needed {
+		let spelled = new.to_string_lossy();
+		let one_folder = |old: &str| old != spelled && text::same_name(old, &spelled) && fsx::real_path(Path::new(old)).is_some_and(|at| fsx::real_path(new) == Some(at));
+		let Some(old) = dirs.iter_mut().find(|old| one_folder(old)) else { continue };
+		if let Err(err) = std::fs::rename(&old, new) {
+			eprintln!("[space-shortcuts] couldn't rename {old} to {spelled}: {err}");
+		}
+		*old = spelled.into_owned();
 	}
 }
 
@@ -739,5 +757,27 @@ mod tests {
 		std::fs::remove_file(&at).unwrap();
 		fsx::write_text_atomic(&at, "the learner's own file").unwrap();
 		assert!(!still_ours(&made));
+	}
+
+	/// A disk that tells the two spellings apart makes a new folder for the new one, as for any other
+	/// name.
+	#[test]
+	fn a_space_renamed_in_letter_case_keeps_its_folder_known() {
+		let root = scratch_dir("shortcuts-case");
+		let app = app_with_a_note(&root, false);
+		let folder = root.join("godspeed");
+		sync_shortcuts_safely(&app, &folder, false);
+		app.stores.spaces.update_space("cls_a", &json!({ "name": "LINEAR Algebra" })).unwrap();
+		sync_shortcuts_safely(&app, &folder, false);
+		let spaces = || -> Vec<String> { std::fs::read_dir(folder.join("spaces")).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).filter(|name| name != README_NAME).collect() };
+		assert_eq!(spaces(), ["LINEAR Algebra"]);
+		let (links, dirs) = read_manifest(&folder).unwrap();
+		assert_eq!(links.len(), 1);
+		assert!(std::fs::read_to_string(path_of(&links[0])).is_ok());
+		assert!(!dirs.iter().any(|dir| dir.contains("Linear Algebra")), "{dirs:?}");
+
+		app.stores.spaces.save_files("cls_a", Vec::new(), &[]).unwrap();
+		sync_shortcuts_safely(&app, &folder, false);
+		assert!(!folder.join("spaces").exists(), "an empty folder of the old name stayed");
 	}
 }

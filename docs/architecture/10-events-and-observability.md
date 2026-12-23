@@ -35,6 +35,7 @@ List: `EventKind` in `crates/base/src/events.rs`.
 | `files-added` | `{spaceId, files}` | a linked folder scan added files (`services::spaces::folder`). The app marks them as new |
 | `files-removed` | `{spaceId, files}` | files a linked folder no longer holds were dropped with their facts (`services::spaces::folder`), told once for each scan. The app shows a notice |
 | `deadline-request-changed` | `{spaceId, deadlineId}` | a deadline request started or ended (`services::spaces::deadline_requests`) |
+| `proposals-changed` | `{checkEnded?}` | what waits to be proposed for a space changed: a pending space check, a study file that waits for the learner's decision, or a file's place in the reading queue (`services::spaces::proposals`, `space_checks`, `pipeline::queue`). `checkEnded` is true only when a space check ended, and a refusal shown because of that check goes then |
 | `space-checked` | `{run, spaceId, agent, lines, said}` | a space check changed something: `lines` for the learner, `said` the agent's last line or null (`services::spaces::space_checks`) |
 | `vault-notes-changed` | `{}` | the notes folder setting changed, or a note godspeed writes there was written, found again, marked removed or began waiting (`services::vault`). The app shows a notice when notes could not be written |
 | `teacher-work` | `{}` | the teacher's round of work (an Ask page chat's turn) began, gained a step or ended (`services::turns::turn_work`); the frame reads it with `teacher_work` |

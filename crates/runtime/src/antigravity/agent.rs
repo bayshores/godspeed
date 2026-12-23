@@ -83,6 +83,29 @@ impl AgySession {
 		}
 	}
 
+	/// Hands a godspeed tool the agent called to the app and waits for the answer.
+	async fn call_tool(&self, call: ToolCall) -> ToolReply {
+		let tool_name = call.name.clone();
+		let (reply_tx, reply_rx) = oneshot::channel();
+		{
+			let mut turn = self.turn.lock();
+			// A call that comes after its turn ended would run in the next one.
+			if !turn.running {
+				return ToolReply::dropped();
+			}
+			self.ensure_started(&mut turn);
+			self.flush_text(&mut turn);
+			self.emit(SessionEvent::ToolCall { call, reply: reply_tx });
+		}
+		let reply = reply_rx.await.unwrap_or_else(|_| ToolReply::dropped());
+		// Key `turn.ending` by the unprefixed godspeed tool name BEFORE the MCP
+		// HTTP response goes back so `tool_call_update(completed)` always matches.
+		if reply.ends_turn {
+			self.turn.lock().ending.push(tool_name);
+		}
+		reply
+	}
+
 	fn flush_text(&self, turn: &mut Turn) {
 		if !turn.text_buf.is_empty() {
 			let done = std::mem::take(&mut turn.text_buf);
@@ -156,21 +179,7 @@ impl AgyConnection {
 						let Some(session) = handler_session.upgrade() else {
 							return ToolReply::dropped();
 						};
-						let tool_name = call.name.clone();
-						let (reply_tx, reply_rx) = oneshot::channel();
-						{
-							let mut turn = session.turn.lock();
-							session.ensure_started(&mut turn);
-							session.flush_text(&mut turn);
-						}
-						session.emit(SessionEvent::ToolCall { call, reply: reply_tx });
-						let reply = reply_rx.await.unwrap_or_else(|_| ToolReply::dropped());
-						// Key `turn.ending` by the unprefixed godspeed tool name BEFORE the MCP
-						// HTTP response goes back so `tool_call_update(completed)` always matches.
-						if reply.ends_turn {
-							session.turn.lock().ending.push(tool_name);
-						}
-						reply
+						session.call_tool(call).await
 					})
 				}),
 			)
@@ -545,6 +554,10 @@ impl State {
 		};
 		{
 			let mut turn = session.turn.lock();
+			// Nobody is there to answer once its turn is over, and the next turn would show it.
+			if !turn.running {
+				return self.rpc.respond(id, wire::permission_answer(&req.reject_option_id));
+			}
 			session.ensure_started(&mut turn);
 			session.flush_text(&mut turn);
 		}

@@ -18,6 +18,8 @@ use gs_runtime::Runtime;
 use gs_runtime::process::AgentEnv;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 
+use crate::app::agent_health::check_health;
+use crate::app::agent_health::tests::{checked, found_too_old};
 use super::chat_handler::{TurnStartOutcome, handle_chat_input};
 use super::stand_in::{Lesson, bash, lesson, lesson_in, lesson_on, text, tool};
 use super::active_turns::{abort_turn, is_turn_running, turn_failure};
@@ -757,7 +759,7 @@ async fn a_turn_running_through_the_pick_closes_its_session_when_it_settles() {
 /// An update closes the idle chats' sessions on that agent, so its program ends and Windows can
 /// replace the file. A chat in a turn keeps its session. The stand-in itself has no update.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_update_closes_the_agent_s_idle_sessions_and_leaves_a_running_turn() {
+async fn an_update_lets_go_of_the_agent_s_sessions_and_leaves_a_running_turn() {
 	let mut fx = lesson_on("session-update", None, vec![vec![text("Sets, then.")], vec![bash(), text("Listed.")]], FakeAgent::codex_runtime);
 	fx.say("Teach me sets").await;
 	fx.settled().await;
@@ -769,11 +771,37 @@ async fn an_update_closes_the_agent_s_idle_sessions_and_leaves_a_running_turn() 
 	let kept = |chat_id: &str| fx.app.turns.sessions.lock().contains_key(chat_id);
 	assert!(kept(&idle) && kept(&fx.chat_id));
 	start_update(&fx.app).await.unwrap_err();
-	assert!(!kept(&idle), "the idle chat let go of the program");
-	assert!(kept(&fx.chat_id), "the running turn keeps its session");
+	assert!(!kept(&idle) && !kept(&fx.chat_id), "no chat's next message goes to the program as it was");
 	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
 	fx.settled().await;
 	assert_eq!(fx.replies(), ["Listed."]);
+}
+
+/// Once a check finds an agent that was too old new enough, no chat goes on with what the old program
+/// opened: not an idle one, and not one whose reply ran meanwhile, from its next message on.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_updated_agent_is_used_from_each_chat_s_next_message_on() {
+	let mut fx = lesson("session-updated", None, vec![vec![text("Sets, then.")], vec![bash(), text("Listed.")], vec![text("Done.")]]);
+	fx.say("Teach me sets").await;
+	fx.settled().await;
+	checked(&fx.app).await;
+	found_too_old(&fx.app);
+	let space = fx.record()["spaceId"].str_or_empty().to_owned();
+	let running = fx.app.stores.chats.create_chat("Files", None, Some(&space), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let idle = std::mem::replace(&mut fx.chat_id, running);
+	fx.say("Look at my folder").await;
+	let id = fx.approval().await;
+	check_health(&fx.app);
+	checked(&fx.app).await;
+	assert!(!fx.app.turns.sessions.lock().contains_key(&idle), "the idle chat holds the old program");
+	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
+	fx.settled().await;
+	assert_eq!(fx.replies(), ["Listed."], "the running reply went on to its end");
+	let before = fx.sent("open").len();
+	fx.say("Anything else?").await;
+	fx.settled().await;
+	let opens = fx.sent("open");
+	assert_eq!((opens.len(), &opens[before]["resume"]), (before + 1, &fx.record()["agentSession"]["id"]));
 }
 
 /// Waits until nothing holds `runtime`; the health check the pick starts makes the new agent's.

@@ -9,7 +9,9 @@ use std::time::Duration;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
+use gs_base::events::EventKind;
 use gs_base::fsx::write_text_atomic;
+use gs_core::spaces::deadline_requests::RequestKind;
 use gs_json::json;
 use gs_runtime::fake::FakeAgent;
 use gs_services::app::agent_folder::set_folder_agent;
@@ -406,4 +408,21 @@ fn collapsed_answered_row_with_2x2_matrix_has_no_vertical_clipping() {
 		})
 		.unwrap();
 	assert!(clipped.is_empty(), "collapsed answered row vertically clipped 2x2 matrix:\n{}", clipped.join("\n"));
+}
+
+/// A request the space's check refused says so on the deadline page until that check ends.
+#[test]
+fn a_request_refused_during_a_space_check_lets_go_of_its_line_when_the_check_ends() {
+	let seeded = seed_backend();
+	let (mut cx, window, frame) = open_live(seeded.app.clone(), 1500., Place::Deadline(seeded.deadline_id.clone().into()));
+	let page = cx.update(|cx| frame.read(cx).deadline_detail().clone());
+	wait_until(&mut cx, window, "the deadline page", |cx| cx.update(|cx| page.read(cx).detail().is_some()));
+	cx.update(|cx| page.update(cx, |page, _| page.ask_error = Some((RequestKind::Coverage, "The space is being checked.".into()))));
+	for kind in [EventKind::SpacesChanged, EventKind::ProposalsChanged] {
+		seeded.app.events.emit(kind, json!({}));
+		settle(&mut cx, window);
+		assert!(cx.update(|cx| page.read(cx).ask_error.is_some()), "{kind:?} took the line while the check still ran");
+	}
+	seeded.app.events.emit(EventKind::ProposalsChanged, json!({ "checkEnded": true }));
+	wait_until(&mut cx, window, "the refusal to go", |cx| cx.update(|cx| page.read(cx).ask_error.is_none()));
 }

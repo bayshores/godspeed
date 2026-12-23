@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use super::agent_health::check_health;
 use super::agents::runtime;
 use crate::App;
-use crate::turns::lesson_session::close_agents_sessions;
+use crate::turns::lesson_session::forget_agents_sessions;
 
 #[derive(Default)]
 pub(crate) struct UpdateState {
@@ -105,7 +105,7 @@ pub async fn start_update(app: &Arc<App>) -> Result<Json, String> {
 		return Ok(running.view());
 	}
 	// Windows cannot replace a program that runs, and an idle chat keeps its agent's running.
-	close_agents_sessions(app, agent);
+	forget_agents_sessions(app, agent);
 	let update = match runtime.update().await {
 		Ok(update) => update,
 		Err(reason) => {

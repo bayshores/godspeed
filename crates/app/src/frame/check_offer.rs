@@ -19,7 +19,7 @@ use crate::records::feed::Snapshot;
 
 /// What can change which checks are proposed.
 /// The file queue sends `ProposalsChanged` itself when a file's reading ends.
-const OFFER_EVENTS: &[EventKind] = &[EventKind::ProposalsChanged, EventKind::SpaceChecked, EventKind::SpacesChanged];
+const OFFER_EVENTS: &[EventKind] = &[EventKind::ProposalsChanged, EventKind::SpaceChecked, EventKind::SpacesChanged, EventKind::DeadlineRequestChanged];
 
 /// What the learner does with an offered check.
 #[derive(Clone, Copy)]
@@ -29,9 +29,16 @@ pub(crate) enum OfferAnswer {
 }
 
 impl Frame {
-	/// Reads the offers now and again whenever one of `OFFER_EVENTS` comes.
+	/// Reads the offers now and again whenever one of `OFFER_EVENTS` comes. A refusal's line goes once
+	/// what refused the press may be over: a check ended, or a deadline's request in that space did.
 	pub(super) fn watch_check_offers(&mut self, app: &Arc<gs_services::App>, cx: &mut Context<Self>) {
-		self.corner._offer_events = bridge::on_event(&app.events, OFFER_EVENTS, cx, |frame: &mut Frame, _, cx| frame.reload_check_offers(cx));
+		self.corner._offer_events = bridge::on_event(&app.events, OFFER_EVENTS, cx, |frame: &mut Frame, event, cx| {
+			let over = |space_id: &str| event.payload["checkEnded"] == Json::Bool(true) || event.kind == EventKind::DeadlineRequestChanged && event.payload["spaceId"].as_str() == Some(space_id);
+			if frame.corner.offer_error.take_if(|(space_id, _)| over(space_id)).is_some() {
+				cx.notify();
+			}
+			frame.reload_check_offers(cx);
+		});
 		self.reload_check_offers(cx);
 	}
 
@@ -43,8 +50,8 @@ impl Frame {
 		});
 	}
 
-	/// Shows `offers` in the corner. A refusal's line goes when the offers change: what refused
-	/// the press (another check running) may be over.
+	/// Shows `offers` in the corner. A refusal's line goes when they change, since the press it
+	/// refused was on one of the old offers.
 	pub(crate) fn set_check_offers(&mut self, offers: Vec<SpaceCheckOffer>, cx: &mut Context<Self>) {
 		if self.corner.check_offers == offers {
 			return;
@@ -124,5 +131,34 @@ pub(super) fn checked_space_name(data: &Snapshot, space_id: &str) -> Option<Shar
 	match &data.spaces {
 		Read::Ready(spaces) => spaces.iter().find(|space| space.id.as_ref() == space_id).map(|space| space.name.clone()),
 		Read::Waiting { .. } | Read::Failed(_) => Some("the space".into()),
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use gs_json::json;
+
+	use super::*;
+	use crate::frame::day_clock::tests::until;
+	use crate::frame::service_notices::tests::open_window;
+
+	/// The offers are the same before and after another space's check ends, and the line that said it
+	/// was running goes all the same. The running check's own changes and a file whose reading ends
+	/// leave the line, and so does a deadline's request in another space.
+	#[test]
+	fn a_refusal_goes_when_the_check_that_caused_it_ends() {
+		let (_scratch, app, mut cx, _window, frame) = open_window();
+		let refused = |cx: &gpui_kit::App| frame.read(cx).corner.offer_error.is_some();
+		cx.update(|cx| frame.update(cx, |frame, _| frame.corner.offer_error = Some(("s1".into(), "Another space check is already running.".into()))));
+		for (kind, payload) in [(EventKind::SpacesChanged, json!({})), (EventKind::ProposalsChanged, json!({})), (EventKind::DeadlineRequestChanged, json!({ "spaceId": "s2" }))] {
+			app.events.emit(kind, payload);
+			cx.run_until_parked();
+			assert!(cx.update(|cx| refused(cx)), "{kind:?} took the line while the check still ran");
+		}
+		app.events.emit(EventKind::ProposalsChanged, json!({ "checkEnded": true }));
+		until(&mut cx, "the refusal to go", |cx| !refused(cx));
+		cx.update(|cx| frame.update(cx, |frame, _| frame.corner.offer_error = Some(("s1".into(), "Another check or request is already running on this space.".into()))));
+		app.events.emit(EventKind::DeadlineRequestChanged, json!({ "spaceId": "s1" }));
+		until(&mut cx, "the request's refusal to go", |cx| !refused(cx));
 	}
 }

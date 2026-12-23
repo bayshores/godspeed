@@ -221,23 +221,17 @@ fn keep(app: &App, plan: &SessionPlan, effort: Option<&str>, session: &Arc<Sessi
 	app.turns.sessions.lock().insert(plan.chat_id.clone(), kept);
 }
 
-/// Closes the chats' sessions on the agents `closes` picks that no turn is using, so those agents'
-/// programs stop once nothing else holds them.
-fn close_idle_sessions(app: &App, closes: impl Fn(FolderAgent) -> bool) {
-	let running = super::active_turns::running_chat_ids(app);
-	app.turns.sessions.lock().retain(|chat_id, kept| !closes(kept.runtime.agent()) || running.contains(chat_id));
-}
-
-/// Closes the idle sessions on agents other than `agent`, which the learner just picked. One in a
-/// turn closes when the turn settles.
+/// Closes the idle sessions on agents other than `agent`, which the learner just picked, so their
+/// programs stop once nothing else holds them. One in a turn closes when the turn settles.
 pub(crate) fn close_other_agents_sessions(app: &App, agent: FolderAgent) {
-	close_idle_sessions(app, |held| held != agent);
+	let running = super::active_turns::running_chat_ids(app);
+	app.turns.sessions.lock().retain(|chat_id, kept| kept.runtime.agent() == agent || running.contains(chat_id));
 }
 
-/// Closes the idle sessions on `agent`, whose program is about to be replaced. Each chat's next
-/// message resumes its session on the new program.
-pub(crate) fn close_agents_sessions(app: &App, agent: FolderAgent) {
-	close_idle_sessions(app, |held| held == agent);
+/// Lets go of every session on `agent`, whose program is about to be replaced or was. A running reply keeps its own to
+/// its end, and each chat's next message resumes its session on the new program.
+pub(crate) fn forget_agents_sessions(app: &App, agent: FolderAgent) {
+	app.turns.sessions.lock().retain(|_, kept| kept.runtime.agent() != agent);
 }
 
 /// How a chat's turn opens its session.

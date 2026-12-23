@@ -20,6 +20,7 @@ use super::agent_login::{login_view, passed_login};
 use super::agent_update::{passed_update, update_view};
 use super::agents::runtime;
 use crate::App;
+use crate::turns::lesson_session::forget_agents_sessions;
 
 #[derive(Default)]
 pub(crate) struct HealthState(Mutex<Checks>);
@@ -85,9 +86,18 @@ fn run_checks(app: &Arc<App>) {
 	tasks::detach("agent health", async move {
 		loop {
 			let Some(app) = app.upgrade() else { return };
-			let health = runtime(&app).health().await;
+			let runtime = runtime(&app);
+			let health = runtime.health().await;
 			let passed = |check: Check| health.rows.iter().any(|row| row.check == check && row.outcome == Outcome::Passed);
 			let (agent, logged_in, up_to_date) = (health.agent, passed(Check::LoggedIn), passed(Check::UpToDate));
+			// The last check found it too old, or gone as it was being replaced, so it was updated,
+			// here or by the learner. What was opened before runs the old program.
+			let was_passed = |last: &AgentHealth| last.rows.iter().any(|row| row.check == Check::UpToDate && row.outcome == Outcome::Passed);
+			let replaced = app.agents.health.0.lock().last.as_ref().is_some_and(|last| last.agent == agent && !was_passed(last));
+			if up_to_date && replaced {
+				runtime.forget_connection().await;
+				forget_agents_sessions(&app, agent);
+			}
 			let again = {
 				let mut checks = app.agents.health.0.lock();
 				checks.last = Some(health);
@@ -164,7 +174,7 @@ pub fn health_view(app: &Arc<App>) -> Json {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 	use gs_base::clock;
 	use gs_json::stringify;
 	use gs_runtime::fake::FakeAgent;
@@ -174,8 +184,15 @@ mod tests {
 	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
 
+	/// The last check, had it found the agent too old.
+	pub(crate) fn found_too_old(app: &App) {
+		let mut checks = app.agents.health.0.lock();
+		let row = checks.last.as_mut().unwrap().rows.iter_mut().find(|row| row.check == Check::UpToDate).unwrap();
+		row.outcome = Outcome::Failed(Problem::TooOld);
+	}
+
 	/// The view once the check running now has ended.
-	async fn checked(app: &Arc<App>) -> Json {
+	pub(crate) async fn checked(app: &Arc<App>) -> Json {
 		for _ in 0..500 {
 			let view = health_view(app);
 			if view["checking"] == Json::Bool(false) {

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
-use gs_core::contracts::space::FILE_NOT_FOUND;
+use gs_core::contracts::space::{FILE_NOT_FOUND, extension_of};
 use gs_core::spaces::file_state::FileKind;
 use gs_core::spaces::lecture_transcript::transcript_for;
 use gs_core::spaces::linked_folder::folder_source;
@@ -60,7 +60,8 @@ fn maybe_renamed(app: &App, record: &Json, here: &[&Json], gone: &GoneFiles) -> 
 	let contents: HashSet<&str> = gone.files.iter().filter_map(|f| f["contentFp"].as_str()).filter(|fp| !fp.is_empty()).collect();
 	let may_match = |file: &&&Json| {
 		let fp = file["contentFp"].str_or_empty();
-		if fp.is_empty() { !contents.is_empty() && !gone.stay } else { contents.contains(fp) }
+		let alike = if fp.is_empty() { !gone.files.is_empty() && !gone.stay } else { contents.contains(fp) };
+		alike || moved_unread(gone.files.iter(), file, file["statSig"].str_or_empty()).is_some()
 	};
 	let alike: Vec<&&Json> = here.iter().filter(may_match).collect();
 	if alike.is_empty() {
@@ -68,6 +69,18 @@ fn maybe_renamed(app: &App, record: &Json, here: &[&Json], gone: &GoneFiles) -> 
 	}
 	let in_use = files_in_use(app, record);
 	alike.into_iter().filter(|file| may_give_way(file, &in_use)).map(|file| file["id"].str_or_empty().to_owned()).collect()
+}
+
+/// The one of the `gone` files that `file` is under a new name, when that one was never read: a
+/// recording its captions cover, or a .tex whose PDF is in the space. A rename keeps the size and the
+/// time in `sig`. None when several could be it and not one has the file's name.
+fn moved_unread<'a>(gone: impl Iterator<Item = &'a Json>, file: &Json, sig: &str) -> Option<&'a Json> {
+	let name = file["name"].str_or_empty();
+	let alike: Vec<&Json> = gone
+		.filter(|old| !sig.is_empty() && old["contentFp"].str_or_empty().is_empty() && old["statSig"].as_str() == Some(sig) && extension_of(old["name"].str_or_empty()) == extension_of(name))
+		.collect();
+	let only = |alike: &[&'a Json]| if let [one] = alike { Some(*one) } else { None };
+	only(&alike).or_else(|| only(&alike.iter().copied().filter(|old| old["name"].as_str() == Some(name)).collect::<Vec<_>>()))
 }
 
 /// Whether nothing is lost when a listed file's entry gives way to that of a gone file: it has no
@@ -185,16 +198,29 @@ struct ReadFile {
 	listed: bool,
 	abs: String,
 	sig: String,
-	fp: String,
+	known_by: KnownBy,
 }
 
-/// The entry of a file with the contents of `read`: one of the folder files that went, or a copied
-/// file.
-fn same_contents<'a>(record: &'a Json, read: &ReadFile, gone: &HashSet<String>) -> Option<&'a Json> {
-	record["files"].items().iter().find(|f| f["contentFp"].str_or_empty() == read.fp && ((!read.listed && f["origin"].str_or_empty() == "copied") || gone.contains(f["id"].str_or_empty())))
+/// How the entry a folder file takes over is found.
+enum KnownBy {
+	/// By the fingerprint of its contents.
+	Contents(String),
+	/// It is the gone file with this id, which was never read.
+	Id(String),
 }
 
-/// Gives the entry with the same contents to the file `read`, and deletes the space's own copy when
+/// The entry `read` takes over: that of one of the folder files that went, or of a copied file with
+/// the same contents.
+fn entry_of<'a>(record: &'a Json, read: &ReadFile, gone: &HashSet<String>) -> Option<&'a Json> {
+	match &read.known_by {
+		KnownBy::Contents(fp) => {
+			record["files"].items().iter().find(|f| f["contentFp"].str_or_empty() == fp && ((!read.listed && f["origin"].str_or_empty() == "copied") || gone.contains(f["id"].str_or_empty())))
+		}
+		KnownBy::Id(id) => file_in(record, id).filter(|_| gone.contains(id)),
+	}
+}
+
+/// Gives the file `read` the entry it takes over, and deletes the space's own copy when
 /// that entry had one. The file was read without the space's lock, and the folder may have been
 /// unlinked or swapped meanwhile, so the space is checked again under it. False when nothing was
 /// taken over or saved: the copy stays.
@@ -206,7 +232,7 @@ fn take_over_entry(app: &Arc<App>, space_id: &str, read: &ReadFile, unmatched: &
 	if space_file_path(app, &record, now).as_ref() != Some(&read.abs) || (read.listed && !may_give_way(now, &files_in_use(app, &record))) {
 		return false;
 	}
-	let Some(matched) = same_contents(&record, read, unmatched) else { return false };
+	let Some(matched) = entry_of(&record, read, unmatched) else { return false };
 	let matched_id = matched["id"].str_or_empty();
 	unmatched.remove(matched_id);
 	let saved = mutate_files(
@@ -255,34 +281,42 @@ async fn triage_files(app: Arc<App>, space_id: String, added_ids: Vec<String>, l
 	// The gone files a file that could not be compared may still be: they stay for the next scan.
 	let mut unsure: HashSet<String> = HashSet::new();
 	let mut fresh: Vec<Json> = Vec::new();
+	// The ones that took over the entry of a file never read.
+	let mut moved: Vec<String> = Vec::new();
 	let mut cache = RecordCache::new(app);
 	for (id, listed) in added_ids.iter().map(|id| (id, false)).chain(listed_ids.iter().map(|id| (id, true))) {
 		let Some(record) = cache.get(app, space_id) else { continue };
 		let Some(file) = file_in(record, id).cloned() else { continue };
 		let Some(abs) = space_file_path(app, record, &file) else { continue };
-		// A covered recording is never read (on Google Drive that would download the video).
-		if transcript_for(&file, record["files"].items()).is_some() {
-			fresh.push(file);
-			continue;
-		}
+		let covered = transcript_for(&file, record["files"].items()).is_some();
 		let Ok(sig) = stat_sig(Path::new(&abs)) else {
 			unsure.extend(unmatched.iter().cloned());
 			fresh.push(file);
 			continue;
 		};
-		// Unreadable (a Drive file that is online-only while offline): the queue marks it failed, with Retry.
-		let Ok(fp) = fingerprint_file(Path::new(&abs)).await else {
+		let known_by = if let Some(old) = moved_unread(gone.files.iter().filter(|f| unmatched.contains(f["id"].str_or_empty())), &file, &sig) {
+			KnownBy::Id(old["id"].str_or_empty().to_owned())
+		} else if covered {
+			// Never read: on Google Drive that would download the video.
+			fresh.push(file);
+			continue;
+		} else if let Ok(fp) = fingerprint_file(Path::new(&abs)).await {
+			KnownBy::Contents(fp)
+		} else {
+			// Unreadable (a Drive file that is online-only while offline): the queue marks it failed, with Retry.
 			unsure.extend(gone.files.iter().filter(|f| f["statSig"].as_str() == Some(sig.as_str())).map(|f| f["id"].str_or_empty().to_owned()));
 			fresh.push(file);
 			continue;
 		};
-		let read = ReadFile { file, listed, abs, sig, fp };
-		let found = cache.get(app, space_id).and_then(|record| same_contents(record, &read, &unmatched)).map(|f| f["id"].str_or_empty().to_owned());
+		let read = ReadFile { file, listed, abs, sig, known_by };
+		let found = cache.get(app, space_id).and_then(|record| entry_of(record, &read, &unmatched)).map(|f| f["id"].str_or_empty().to_owned());
 		// A file that changed or went while it was read is not known to match any more.
 		let taken = found.is_some() && stat_sig(Path::new(&read.abs)).is_ok_and(|now| now == read.sig) && take_over_entry(app, space_id, &read, &mut unmatched);
 		if !taken {
 			unsure.extend(found);
 			fresh.push(read.file);
+		} else if let KnownBy::Id(id) = read.known_by {
+			moved.push(id);
 		}
 	}
 	// The files listed before this scan are neither new nor waiting for it to be read.
@@ -305,8 +339,9 @@ async fn triage_files(app: Arc<App>, space_id: String, added_ids: Vec<String>, l
 		app.events.emit(EventKind::FilesAdded, json!({ "spaceId": space_id, "files": files }));
 		record_folder_files(app, space_id, fresh.len(), &folder_source(&folder));
 	}
-	for file in &fresh {
-		enqueue_file(app, space_id, file["id"].str_or_empty());
+	// The queue may have looked for a moved one at its old place, and saved it as not found.
+	for id in fresh.iter().map(|file| file["id"].str_or_empty()).chain(moved.iter().map(String::as_str)) {
+		enqueue_file(app, space_id, id);
 	}
 }
 
@@ -698,5 +733,110 @@ mod tests {
 		triage_files(space.app.clone(), space.id.clone(), Vec::new(), vec!["f_new".to_owned()], gone, false).await;
 		assert_eq!(space.paths(), ["old/week1.md", "new/week1.md"]);
 		assert_eq!(space.facts(), 1);
+	}
+
+	/// A space whose folder old/ was renamed to new/, with a deadline on every file in it. Each pair is
+	/// a file godspeed never reads, and the captions or PDF it reads in its place.
+	struct Renamed {
+		root: Scratch,
+		app: Arc<App>,
+		id: String,
+	}
+
+	const PAIRS: [(&str, &str); 3] = [("Lecture 7.mp4", "Lecture 7.vtt"), ("Lecture 8.wav", "Lecture 8.vtt"), ("HW3.tex", "HW3.pdf")];
+
+	/// Writes `name` in new/ and gives its entry from before the rename. `read` is the file read in its
+	/// place, when it has one.
+	async fn entry_at_old(root: &Path, name: &str, read: Option<&str>) -> Json {
+		let file = root.join("notes/new").join(name);
+		fsx::write_text_atomic(&file, &format!("What {name} says\n")).unwrap();
+		let fp = if read.is_some() { String::new() } else { fingerprint_file(&file).await.unwrap() };
+		let mut entry = json!({ "id": format!("f_{name}"), "origin": "linked", "name": name, "path": format!("old/{name}"), "kind": "study", "contentFp": fp, "statSig": stat_sig(&file).unwrap(), "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" });
+		if let Some(read) = read {
+			entry.as_obj_mut().unwrap().insert(if name.ends_with(".tex") { "pdfId" } else { "transcriptId" }, format!("f_{read}"));
+		}
+		entry
+	}
+
+	impl Renamed {
+		async fn new(label: &str) -> Renamed {
+			let root = scratch_dir(label);
+			let app = test_app(&root);
+			let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+			let mut files: Vec<Json> = Vec::new();
+			for (unread, read) in PAIRS {
+				files.push(entry_at_old(&root, read, None).await);
+				files.push(entry_at_old(&root, unread, Some(read)).await);
+			}
+			let ids: Vec<Json> = files.iter().map(|file| file["id"].clone()).collect();
+			app.stores.spaces.save_files(&id, files, &[]).unwrap();
+			app.stores.spaces.update_space(&id, &json!({ "linkedFolder": root.join("notes").to_string_lossy() })).unwrap();
+			app.stores.spaces.add_deadline(&id, &json!({ "kind": "exam", "name": "Midterm", "date": "2099-03-02", "fileIds": ids })).unwrap();
+			Renamed { root, app, id }
+		}
+
+		/// One scan, its triage and the reading it asks for. Gives the names of the files it told were
+		/// gone.
+		async fn scan(&self) -> Vec<String> {
+			let mut events = self.app.events.subscribe();
+			let mut seen = HashMap::new();
+			for name in PAIRS.iter().flat_map(|(unread, read)| [unread, read]) {
+				seen.insert(format!("old/{name}"), SeenFile { sig: None, since: 0 });
+				let sig = stat_sig(&self.root.join("notes/new").join(name)).ok();
+				seen.insert(format!("new/{name}"), SeenFile { sig, since: 0 });
+			}
+			self.app.spaces.seen_files.lock().insert(self.id.clone(), seen);
+			scan_linked_folder(&self.app, &self.id, ScanFor::Changes);
+			let triage = self.app.spaces.triaging.lock().get(&self.id).copied().unwrap();
+			triage_done(&self.app, &self.id, triage).await;
+			let read = async {
+				while self.app.spaces.queues.lock().contains_key(&self.id) {
+					clock::sleep(10).await;
+				}
+			};
+			clock::within(10_000, read).await.expect("the files were never read");
+			let gone = std::iter::from_fn(|| events.try_recv().ok()).filter(|event| event.kind == EventKind::FilesRemoved);
+			gone.flat_map(|event| event.payload["files"].items().iter().map(|file| file["name"].str_or_empty().to_owned()).collect::<Vec<_>>()).collect()
+		}
+
+		/// Every file of `names` has its first entry, at its new place, ready and on the deadline.
+		fn assert_kept(&self, names: &[&str]) {
+			let record = self.app.stores.spaces.get_space(&self.id).unwrap();
+			let mut files: Vec<[&str; 3]> = record["files"].items().iter().map(|f| [f["id"].str_or_empty(), f["path"].str_or_empty(), f["status"].str_or_empty()]).collect();
+			files.sort_unstable();
+			let wanted: Vec<[String; 3]> = names.iter().map(|name| [format!("f_{name}"), format!("new/{name}"), "ready".to_owned()]).collect();
+			assert_eq!(files, wanted);
+			let mut covered: Vec<&str> = record["deadlines"][0]["fileIds"].strs();
+			covered.sort_unstable();
+			assert_eq!(covered, wanted.iter().map(|file| file[0].as_str()).collect::<Vec<_>>());
+		}
+	}
+
+	#[tokio::test]
+	async fn a_renamed_folder_keeps_the_files_that_are_never_read() {
+		let space = Renamed::new("renamed-unread").await;
+		assert_eq!(space.scan().await, Vec::<String>::new());
+		space.assert_kept(&["HW3.pdf", "HW3.tex", "Lecture 7.mp4", "Lecture 7.vtt", "Lecture 8.vtt", "Lecture 8.wav"]);
+	}
+
+	#[tokio::test]
+	async fn a_never_read_file_deleted_from_a_renamed_folder_leaves() {
+		let space = Renamed::new("renamed-deleted").await;
+		std::fs::remove_file(space.root.join("notes/new/HW3.tex")).unwrap();
+		assert_eq!(space.scan().await, ["HW3.tex"]);
+		space.assert_kept(&["HW3.pdf", "Lecture 7.mp4", "Lecture 7.vtt", "Lecture 8.vtt", "Lecture 8.wav"]);
+	}
+
+	/// Two gone files may be the new one, by size and time: the one with its name is.
+	#[test]
+	fn a_never_read_file_is_known_by_its_name_among_several_alike() {
+		let entry = |name: &str, fp: &str, sig: &str| json!({ "name": name, "contentFp": fp, "statSig": sig });
+		let found = |name: &str, gone: &[Json]| moved_unread(gone.iter(), &json!({ "name": name }), "1:2").map(|file| file["name"].str_or_empty().to_owned());
+		let two = [entry("Lecture 1.mp4", "", "1:2"), entry("Lecture 2.mp4", "", "1:2")];
+		assert_eq!(found("Lecture 2.mp4", &two).as_deref(), Some("Lecture 2.mp4"));
+		assert_eq!(found("Lecture 3.mp4", &two), None, "it could be either");
+		assert_eq!(found("Week 1.mp4", &two[..1]).as_deref(), Some("Lecture 1.mp4"), "renamed itself");
+		let others = [entry("Lecture 1.mov", "", "1:2"), entry("Lecture 1.mp4", "fp", "1:2"), entry("Lecture 1.mp4", "", "1:3")];
+		assert_eq!(found("Lecture 1.mp4", &others), None, "another ending, one that was read, and another size");
 	}
 }

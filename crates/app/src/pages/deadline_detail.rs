@@ -9,7 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_base::events::EventKind;
 use gs_core::spaces::deadline_requests::RequestKind;
-use gs_json::json;
+use gs_json::{Json, json};
 
 use crate::bridge;
 use crate::frame::Frame;
@@ -31,6 +31,7 @@ const DETAIL_EVENTS: &[EventKind] = &[
 	EventKind::DeadlineRequestChanged,
 	EventKind::MocksChanged,
 	EventKind::GraphChanged,
+	EventKind::ProposalsChanged,
 ];
 
 pub(crate) struct DeadlineDetailPage {
@@ -71,7 +72,13 @@ impl DeadlineDetailPage {
 		let events = app
 			.as_ref()
 			.map(|app| {
-				bridge::on_event(&app.events, DETAIL_EVENTS, cx, |page: &mut Self, _, cx| page.reload_shown(cx))
+				bridge::on_event(&app.events, DETAIL_EVENTS, cx, |page: &mut Self, event, cx| {
+					// A request that the space's check refused can be made again.
+					if event.payload["checkEnded"] == Json::Bool(true) && page.ask_error.take().is_some() {
+						cx.notify();
+					}
+					page.reload_shown(cx);
+				})
 			})
 			.unwrap_or_else(|| Task::ready(()));
 		Self {
@@ -250,11 +257,11 @@ impl DeadlineDetailPage {
 		self.save_patch_with_sound(json!({ "done": done }), done, cx);
 	}
 
-	fn save_patch(&mut self, patch: gs_json::Json, cx: &mut Context<Self>) {
+	fn save_patch(&mut self, patch: Json, cx: &mut Context<Self>) {
 		self.save_patch_with_sound(patch, false, cx);
 	}
 
-	fn save_patch_with_sound(&mut self, patch: gs_json::Json, play_done_on_ok: bool, cx: &mut Context<Self>) {
+	fn save_patch_with_sound(&mut self, patch: Json, play_done_on_ok: bool, cx: &mut Context<Self>) {
 		if self.saving {
 			return;
 		}

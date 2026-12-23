@@ -342,9 +342,11 @@ impl Runtime {
 		Ok(connection)
 	}
 
-	/// The next session starts a new connection; sessions open now keep theirs.
-	pub(crate) async fn forget_connection(&self) {
+	/// The next session starts a new connection, and the next one that needs the models asks for them
+	/// again. Sessions open now keep their connection.
+	pub async fn forget_connection(&self) {
 		self.connection.lock().await.take();
+		self.listed.lock().take();
 	}
 
 	async fn connect(&self) -> Result<Connection, String> {

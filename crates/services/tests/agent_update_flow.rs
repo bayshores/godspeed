@@ -14,6 +14,7 @@ use gs_base::{clock, fsx};
 use gs_json::{Json, stringify};
 use gs_services::App;
 use gs_services::app::agent_health::check_health;
+use gs_services::app::agent_models::agent_model_list;
 use gs_services::app::agent_update::start_update;
 
 use agent_stand_ins::{MAX, alive, app, claude, codex, ended, folder, pick, program, view_when};
@@ -99,7 +100,34 @@ async fn claude_code_updates_from_the_card_one_update_at_a_time() {
 	assert!(ended(&pid).await, "the update's process ended");
 
 	each_agent_keeps_its_own_update(&app, &dir).await;
+	a_codex_the_learner_updated_is_started_again(&app, &dir).await;
 	let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The learner updates Codex in a terminal while its old app-server is held for the next session.
+/// Once the check finds the new version, the next one to need Codex starts the new program.
+async fn a_codex_the_learner_updated_is_started_again(app: &Arc<App>, dir: &Path) {
+	let version = |number: &str| fsx::write_text_atomic(&dir.join("codex-version"), &format!("codex-cli {number}\n")).unwrap();
+	let serve = r#"cat "$dir/codex-version" >> "$dir/served"
+while read -r line; do
+	id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+	[ -n "$id" ] && printf '{"id":%s,"result":{"data":[]}}\n' "$id"
+done"#;
+	program(dir, "codex", &format!("case \"$1\" in\n--version) cat \"$dir/codex-version\" ;;\napp-server) {serve} ;;\nesac\n"));
+	version("0.42.0");
+	assert_eq!(pick(app, codex(dir)).await["failing"]["problem"].as_str(), Some("tooOld"));
+	let served = || std::fs::read_to_string(dir.join("served")).unwrap_or_default();
+	let _ = agent_model_list(app).await;
+	assert_eq!(served(), "codex-cli 0.42.0\n");
+	// A check in the middle of the update finds no Codex that answers.
+	fsx::write_text_atomic(&dir.join("codex-version"), "").unwrap();
+	check_health(app);
+	view_when(app, |view| up_to_date(view).0 != "failed" && view["checking"] == Json::Bool(false)).await;
+	version("0.999.0");
+	check_health(app);
+	view_when(app, |view| up_to_date(view).0 == "passed" && view["checking"] == Json::Bool(false)).await;
+	let _ = agent_model_list(app).await;
+	assert_eq!(served(), "codex-cli 0.42.0\ncodex-cli 0.999.0\n");
 }
 
 /// Codex, picked while Claude Code still updates, fails its own update. Neither agent's update

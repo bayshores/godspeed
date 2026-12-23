@@ -253,20 +253,29 @@ pub(crate) fn pending_checks_in(app: &Arc<App>, spaces: &[Json]) -> Vec<(Json, V
 	out
 }
 
+const BUSY_SPACE: &str = "Another check or request is already running on this space.";
+
 /// Runs a pending space check after the learner approves it.
 pub fn run_approved_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
 	let Some(space) = app.stores.spaces.get_space(space_id) else {
 		return refuse("Unknown space");
 	};
-	if app.spaces.requests.running.lock().checking.is_some() {
-		return refuse("Another space check is already running.");
+	{
+		let running = app.spaces.requests.running.lock();
+		if running.checking.is_some() {
+			return refuse("Another space check is already running.");
+		}
+		// `detect_pending` leaves a busy space out, which reads as nothing to check.
+		if running.deadlines.values().any(|request| request.space_id == space_id) {
+			return refuse(BUSY_SPACE);
+		}
 	}
 	let detected = detect_pending(app, clock::now_ms());
 	let Some(reasons) = detected.get(space_id).cloned() else {
 		return refuse("Nothing to check for this space.");
 	};
 	if !start_check(app, &space, reasons) {
-		return refuse("Another check or request is already running on this space.");
+		return refuse(BUSY_SPACE);
 	}
 	app.spaces.checks.pending.lock().remove(space_id);
 	app.events.emit(EventKind::ProposalsChanged, json!({}));
@@ -464,7 +473,8 @@ fn undo_run(app: &Arc<App>, run: &mut CheckRun) -> Outcome<Json> {
 	Ok(json!({ "undone": run.put_back.len(), "changedSince": changed_since, "inUse": in_use }))
 }
 
-/// Ends a check however its task ends: it is forgotten and the change announced.
+/// Ends a check however its task ends: it is forgotten and the change announced. `checkEnded` tells
+/// it apart from every other change to what is proposed.
 struct CheckEnd {
 	app: Arc<App>,
 	space_id: String,
@@ -476,7 +486,7 @@ impl Drop for CheckEnd {
 		state.running.lock().checking = None;
 		state.rows.lock().retain(|row| row["id"].as_str() != Some(&self.space_id));
 		self.app.events.emit(EventKind::ActivityChanged, json!({}));
-		self.app.events.emit(EventKind::ProposalsChanged, json!({}));
+		self.app.events.emit(EventKind::ProposalsChanged, json!({ "checkEnded": true }));
 	}
 }
 
@@ -561,6 +571,7 @@ mod tests {
 			app.spaces.requests.running.lock().deadlines.insert("ddl_other".to_owned(), request);
 			check_spaces(&app, clock::now_ms());
 			assert!(app.spaces.checks.pending.lock().is_empty(), "a page request runs on the space");
+			assert_eq!(run_approved_check(&app, &space_id), Err(crate::outcome::Stop::Refuse(BUSY_SPACE.to_owned())));
 			app.spaces.requests.running.lock().deadlines.clear();
 		});
 		drop(runtime);
