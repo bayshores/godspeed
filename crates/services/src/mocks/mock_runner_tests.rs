@@ -4,6 +4,7 @@
 use gs_base::re::Re;
 
 use super::*;
+use crate::app::test_support::scratch_dir;
 
 fn question() -> Json {
 	json!({
@@ -246,26 +247,38 @@ fn a_run_ends_its_whole_process_group_or_on_windows_its_process_tree_while_the_p
 #[test]
 fn a_python_that_only_opens_an_installer_is_passed_over() {
 	let (yes, no) = (|| true, || false);
-	assert!(is_stand_in_python("/usr/bin/python3", "darwin", &no), "a Mac without developer tools");
-	assert!(!is_stand_in_python("/usr/bin/python3", "darwin", &yes));
-	assert!(!is_stand_in_python("/opt/homebrew/bin/python3", "darwin", &no));
-	assert!(is_stand_in_python("C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe", "win32", &yes));
-	assert!(!is_stand_in_python("C:\\Python312\\python.exe", "win32", &yes));
-	assert!(!is_stand_in_python("/usr/bin/python3", "linux", &no));
+	assert!(is_stand_in_python("/usr/bin/python3", "darwin", &no, &no), "a Mac without developer tools");
+	assert!(!is_stand_in_python("/usr/bin/python3", "darwin", &yes, &no));
+	assert!(!is_stand_in_python("/opt/homebrew/bin/python3", "darwin", &no, &no));
+	let store = "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe";
+	assert!(is_stand_in_python(store, "win32", &no, &no));
+	assert!(!is_stand_in_python(store, "win32", &no, &yes), "Python from the Store");
+	assert!(!is_stand_in_python("C:\\Python312\\python.exe", "win32", &no, &no));
+	assert!(!is_stand_in_python("/usr/bin/python3", "linux", &no, &no));
 }
 
-/// Windows without Python still has python.exe in WindowsApps, which opens the Store.
+#[test]
+fn the_stores_python_is_told_by_its_packages_folder() {
+	let apps = scratch_dir("store-python");
+	let python = apps.join("python.exe");
+	std::fs::create_dir_all(apps.join("PythonSoftwareFoundation.PythonManager_qbz5n2kfra8p0")).unwrap();
+	assert!(!has_store_python(&python), "its install manager is no Python");
+	std::fs::create_dir_all(apps.join("PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0")).unwrap();
+	assert!(has_store_python(&python));
+}
+
+/// Windows without the Store's Python still has python.exe in WindowsApps, which opens the Store.
 #[cfg(windows)]
 #[test]
 fn the_stores_python_stand_in_is_found_on_the_path_and_never_taken() {
 	let Some(local) = std::env::var_os("LOCALAPPDATA") else { return };
 	let apps = Path::new(&local).join("Microsoft").join("WindowsApps");
-	if !apps.join("python.exe").exists() {
+	if !apps.join("python.exe").exists() || has_store_python(&apps.join("python.exe")) {
 		return;
 	}
 	let apps = apps.to_string_lossy().into_owned();
 	assert!(find_in("python", Some(&apps), &[], &|_| true).is_some(), "the stand-in is on the path");
-	assert_eq!(find_in("python", Some(&apps), &[], &|file| !is_stand_in_python(&file.to_string_lossy(), "win32", &|| true)), None);
+	assert_eq!(find_in("python", Some(&apps), &[], &|file| !is_stand_in_python(&file.to_string_lossy(), "win32", &|| true, &|| has_store_python(file))), None);
 }
 
 #[test]

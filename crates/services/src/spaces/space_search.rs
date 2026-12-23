@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gs_agent::tools::space::SpaceSearch;
-use gs_base::text::composed;
+use gs_base::text::same_name;
 use gs_json::Json;
 use gs_pdf::may_hold_broken_formulas;
 use gs_search::index::PassageRef;
@@ -36,8 +36,7 @@ pub(crate) fn read_space_passage(app: &App, space_id: &str, files: &[Json], at: 
 	if let Some(file_id) = requested_file_id(at)
 		&& !files.iter().any(|f| f["id"].as_str() == Some(file_id))
 	{
-		let name = composed(file_id);
-		if let Some(by_name) = files.iter().find(|f| f["name"].as_str().is_some_and(|n| composed(n).eq_ignore_ascii_case(&name))) {
+		if let Some(by_name) = files.iter().find(|f| f["name"].as_str().is_some_and(|name| same_name(name, file_id))) {
 			return format!("\"{file_id}\" is a file name, not a file id. Call read_passage with file_id \"{}\" instead.", by_name["id"].str_or_empty());
 		}
 		return "That file was removed from the space.".to_owned();
@@ -114,6 +113,9 @@ mod tests {
 			read_space_passage(&app, &space_id, &files, &PassageRef::Place { file_id: "live.pdf".into(), range: "p. 1".into() }),
 			"\"live.pdf\" is a file name, not a file id. Call read_passage with file_id \"f_live\" instead."
 		);
+		let accented = vec![json!({ "id": "f_exercise", "name": "\u{dc}bung 3.pdf" })];
+		let by_name = read_space_passage(&app, &space_id, &accented, &PassageRef::Place { file_id: "\u{fc}bung 3.pdf".into(), range: "p. 1".into() });
+		assert!(by_name.contains("file_id \"f_exercise\""), "{by_name}");
 		let unindexed = read_space_passage(&app, &space_id, &files, &PassageRef::Place { file_id: "f_live".into(), range: "p. 1".into() });
 		assert!(unindexed.contains("it is not indexed"), "{unindexed}");
 	}

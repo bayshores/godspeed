@@ -211,6 +211,10 @@ fn switch_folder(app: &App, folder: &str) -> Result<(), String> {
 /// Make (or update) the folder, remember it, and try to clear out the old setup. A failed
 /// cleanup only logs: the folder works, and Settings still offers Remove.
 pub fn set_up_agent_folder(app: &Arc<App>, folder: &str) -> Result<Json, SetUpError> {
+	// A Windows network folder without a drive letter: programs started through cmd.exe can't work in one.
+	if folder.starts_with(r"\\") {
+		return Err(SetUpError::Folder("Pick a folder on this computer, or on a network drive that has a letter.".to_owned()));
+	}
 	if !usable_folder(folder) {
 		return Err(SetUpError::Folder("Pick a folder whose name has no quotes or $ signs in it.".to_owned()));
 	}
@@ -517,6 +521,8 @@ mod tests {
 		let root = scratch_dir("folder-unusable");
 		let app = test_app(&root);
 		assert_eq!(set_up_agent_folder(&app, "/a/b'c"), Err(SetUpError::Folder("Pick a folder whose name has no quotes or $ signs in it.".to_owned())));
+		let network = set_up_agent_folder(&app, r"\\server\share\godspeed");
+		assert_eq!(network, Err(SetUpError::Folder("Pick a folder on this computer, or on a network drive that has a letter.".to_owned())));
 		assert!(!state_file(&app).exists());
 	}
 

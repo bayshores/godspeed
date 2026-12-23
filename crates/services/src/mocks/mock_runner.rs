@@ -54,18 +54,24 @@ fn platform() -> &'static str {
 }
 
 /// A Python that only stands in for one: without Apple's developer tools the Mac's
-/// /usr/bin/python3 opens their install dialog, and without Python Windows' WindowsApps
-/// python.exe opens the Store.
-pub(crate) fn is_stand_in_python(file: &str, platform: &str, has_dev_tools: &dyn Fn() -> bool) -> bool {
+/// /usr/bin/python3 opens their install dialog, and unless Python came from the Store, Windows'
+/// WindowsApps python.exe opens the Store.
+pub(crate) fn is_stand_in_python(file: &str, platform: &str, has_dev_tools: &dyn Fn() -> bool, has_store_python: &dyn Fn() -> bool) -> bool {
 	match platform {
 		"darwin" => file == "/usr/bin/python3" && !has_dev_tools(),
-		"win32" => file.to_lowercase().contains("\\windowsapps\\"),
+		"win32" => file.to_lowercase().contains("\\windowsapps\\") && !has_store_python(),
 		_ => false,
 	}
 }
 
 fn has_dev_tools() -> bool {
 	std::process::Command::new("/usr/bin/xcode-select").arg("-p").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+/// Whether the Store's Python is installed: its package then has a folder beside its python.exe.
+fn has_store_python(file: &Path) -> bool {
+	let beside = file.parent().and_then(|apps| std::fs::read_dir(apps).ok());
+	beside.is_some_and(|entries| entries.flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("PythonSoftwareFoundation.Python.")))
 }
 
 fn path_env() -> Option<String> {
@@ -82,7 +88,7 @@ fn python_command(path: Option<&str>) -> Option<Vec<PathBuf>> {
 		return Some(vec![py, PathBuf::from("-3")]);
 	}
 	let first: &[&str] = if platform() == "darwin" { &HOMEBREW_BIN_DIRS } else { &[] };
-	let real = |file: &Path| !is_stand_in_python(&file.to_string_lossy(), platform(), &has_dev_tools);
+	let real = |file: &Path| !is_stand_in_python(&file.to_string_lossy(), platform(), &has_dev_tools, &|| has_store_python(file));
 	let found = |name: &str| find_in(name, None, first, &real).or_else(|| find_in(name, path, &[], &real));
 	found("python3").or_else(|| found("python")).map(|python| vec![python])
 }

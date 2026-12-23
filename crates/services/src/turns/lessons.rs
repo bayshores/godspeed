@@ -288,7 +288,8 @@ fn start_of(app: &Arc<App>, scope: Option<&str>, start: &LessonStart) -> Result<
 }
 
 /// A typed topic: its picked facts grouped into topics, or none when no picked fact is in one.
-/// Picked facts with nothing typed are titled after their topics.
+/// Picked facts with nothing typed are titled after their topics, or after the first fact when none
+/// is in a topic.
 fn typed(app: &Arc<App>, scope: Option<&str>, title: &str, picks: Vec<Json>, nearest: Vec<Json>) -> Result<Start, String> {
 	let fact_ids: Vec<String> = picks.iter().filter_map(|p| p["id"].as_str().map(str::to_owned)).collect();
 	let topics = study_topics_for(app, scope, &fact_ids)?;
@@ -296,6 +297,8 @@ fn typed(app: &Arc<App>, scope: Option<&str>, title: &str, picks: Vec<Json>, nea
 		title.to_owned()
 	} else if !topics.is_empty() {
 		study_title(&topics)
+	} else if let Some(fact) = picks.first().filter(|p| !p["name"].str_or_empty().is_empty()) {
+		study_title(std::slice::from_ref(fact))
 	} else {
 		"Untitled lesson".to_owned()
 	};
@@ -373,6 +376,24 @@ mod tests {
 		let for_it = create_lesson(&app, practice(&deadline_id)).unwrap().unwrap();
 		assert_eq!((for_it.title.as_str(), for_it.chat["deadlineId"].as_str()), ("Practice test", Some(deadline_id.as_str())), "a typed lesson for the deadline");
 		assert_eq!(create_lesson(&app, practice("ddl_nope")).unwrap().map(|c| c.title), Err(NO_DEADLINE), "not a deadline of this space");
+	}
+
+	#[test]
+	fn a_picked_fact_in_no_topic_yet_names_its_lesson() {
+		let root = scratch_dir("lesson-loose-fact");
+		let app = test_app(&root);
+		let space_id = graded_mock(&app);
+		let fact = gs_json::json!({ "id": "f_closures", "name": "Closures", "statement": "A closure keeps its scope.", "aliases": [], "createdAt": "t", "provenance": [] });
+		app.stores.graphs.append(Some(space_id.as_str()), gs_store::graph::Ledger::Nodes, &fact).unwrap();
+
+		let (lesson, title) = start(&app, &space_id, LessonStart::Typed { title: String::new(), picks: vec![fact], nearest: Vec::new() }).unwrap();
+		assert_eq!((title.as_str(), lesson["title"].as_str()), ("Study: Closures", Some("Study: Closures")));
+		assert!(lesson["tree"].is_null(), "no tree until the agent's plan_init: {:?}", lesson["tree"]);
+		assert_eq!(study_plan(&lesson), no_topics_text("Study: Closures", &[]));
+
+		let go_over = LessonStart::MockQuestion { mock_id: "mock_0000abcd".to_owned(), question_id: "q2".to_owned() };
+		let (question, _) = start(&app, &space_id, go_over).unwrap();
+		assert_eq!(question["tree"]["nodes"][0]["title"].as_str(), Some("Explain closures"), "a question whose fact is in no topic is its own topic");
 	}
 
 	#[tokio::test]

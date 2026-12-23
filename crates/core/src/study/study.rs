@@ -100,12 +100,12 @@ fn in_space_order(topics: Vec<Json>, space_order: &HashMap<String, usize>) -> Ve
 
 /// The session's topics: the picked facts grouped by their space topic, in space order (a topic
 /// sits at its earliest fact; facts from no space file go last; ties keep the order the facts were
-/// picked in). Empty when no picked fact is in a topic.
+/// picked in). Empty when no picked fact is in a topic: the "Ungrouped" bucket is none.
 ///
 /// `topics` are progress topics: `{ id, name, members[, material], status, answers }`.
 pub fn study_topics(picked: &[String], topics: &[Json], space_order: &HashMap<String, usize>) -> Vec<Json> {
 	let mut topic_of: HashMap<&str, &Json> = HashMap::new();
-	for t in topics {
+	for t in topics.iter().filter(|t| !t["ungrouped"].truthy()) {
 		for id in t["members"].items().iter().filter_map(Json::as_str) {
 			topic_of.insert(id, t);
 		}
@@ -361,6 +361,12 @@ mod tests {
 		assert_eq!(stringify(&got[1]), r#"{"id":"t1","name":"T1","material":"procedure","status":"weak","latestWrong":true,"factIds":["a","b"]}"#);
 		assert_eq!(stringify(&got[0]), r#"{"id":"t2","name":"T2","status":"strong","factIds":["c"]}"#);
 		assert!(study_topics(&["nope".to_owned()], &topics, &order).is_empty());
+
+		let mut loose = topic("ungrouped", "untested", &["z"]);
+		loose.as_obj_mut().unwrap().insert("ungrouped", true);
+		let topics = [loose, topic("t2", "strong", &["c"])];
+		assert!(study_topics(&["z".to_owned()], &topics, &order).is_empty(), "a fact in no topic yet");
+		assert_eq!(ids(&study_topics(&["z", "c"].map(String::from), &topics, &order)), ["t2"]);
 	}
 
 	#[test]

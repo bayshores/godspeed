@@ -69749,14 +69749,6 @@
 			},
 			"result": [
 				{
-					"id": "ungrouped",
-					"name": "Ungrouped",
-					"status": "shaky",
-					"factIds": [
-						"f6"
-					]
-				},
-				{
 					"id": "T1",
 					"name": "One",
 					"material": "term",

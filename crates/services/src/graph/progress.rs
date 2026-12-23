@@ -332,16 +332,23 @@ pub(crate) fn lesson_answered_topics(app: &App, chat_id: &str, since: Option<&st
 	let mut out = AnsweredTopics::default();
 	let Some(space_id) = app.stores.chats.get_chat(chat_id).and_then(|c| c["spaceId"].as_str().map(str::to_owned)) else { return Ok(out) };
 	let Some(readout) = lesson_readout(app, chat_id) else { return Ok(out) };
-	let Some(progress) = progress_for(app, space_id.as_str(), None)? else { return Ok(out) };
-	let lookup = topic_lookup(app, &space_id, &progress)?;
 	let since = since.and_then(time::parse_date);
 	let left: HashSet<&str> = left.items().iter().filter_map(Json::as_str).collect();
-	for answer in &readout.answers {
+	let unsent: Vec<(String, &Json)> = readout.answers.iter().filter_map(|answer| {
 		let key = answer_key(answer["toolCallId"].str_or_empty(), answer["answeredAt"].str_or_empty());
 		let is_new = since.is_none_or(|s| answer["answeredAt"].as_str().and_then(time::parse_date).is_some_and(|at| at > s));
-		if !is_new && !left.contains(key.as_str()) {
-			continue;
-		}
+		(is_new || left.contains(key.as_str())).then_some((key, answer))
+	}).collect();
+	// A graded answer keeps the time it was given, which may be before a pass that ran meanwhile.
+	let waiting = readout.waiting.iter().map(|(call_id, at)| answer_key(call_id, at));
+	// The start of the app asks this of every lesson, and the progress below reads the whole space.
+	if unsent.is_empty() {
+		out.left.extend(waiting);
+		return Ok(out);
+	}
+	let Some(progress) = progress_for(app, space_id.as_str(), None)? else { return Ok(out) };
+	let lookup = topic_lookup(app, &space_id, &progress)?;
+	for (key, answer) in unsent {
 		let topics = lookup.of_answer(answer);
 		if topics.is_empty() {
 			out.left.push(key);
@@ -353,8 +360,7 @@ pub(crate) fn lesson_answered_topics(app: &App, chat_id: &str, since: Option<&st
 			}
 		}
 	}
-	// A graded answer keeps the time it was given, which may be before a pass that ran meanwhile.
-	out.left.extend(readout.waiting.iter().map(|(call_id, at)| answer_key(call_id, at)));
+	out.left.extend(waiting);
 	out.counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
 	Ok(out)
 }
@@ -736,6 +742,38 @@ pub(super) mod tests {
 
 		let named = json!(["recurrence relations", "n_rec", "gone"]);
 		assert_eq!(named_facts(&named, &[json!({ "id": "n_rec", "name": "Recurrence relations" })]), [json!("n_rec"), json!("gone")], "a fact named twice counts once");
+	}
+
+	#[test]
+	fn a_lesson_with_no_new_answer_is_not_counted_against_its_space() {
+		let root = scratch_dir("progress-nothing-new");
+		let app = test_app(&root);
+		let (space_id, chat_id) = problem_saved_by_name(&app);
+		save_the_fact(&app, &space_id);
+		let topic = json!({ "id": "tpc_rec", "name": "Recurrences", "members": ["n_rec"] });
+		app.stores.graphs.append(Some(&space_id), Ledger::Topics, &json!({ "at": "t", "topics": [topic] })).unwrap();
+		let hour = 60 * 60_000;
+		let (before, after) = (time::iso(clock::now_ms() - hour), time::iso(clock::now_ms() + hour));
+		// A folder in the file's place reads as an error on every system.
+		let (facts, away) = (app.paths.spaces.join(&space_id).join("graph").join("nodes.jsonl"), root.join("nodes.jsonl"));
+		std::fs::rename(&facts, &away).unwrap();
+		std::fs::create_dir(&facts).unwrap();
+		let answered = |since: &str| lesson_answered_topics(&app, &chat_id, Some(since), &Json::Null);
+		let sent = answered(&after).unwrap();
+		assert!(sent.counts.is_empty() && sent.left.is_empty(), "everything was sent, so the graph is not read");
+		assert!(answered(&before).is_err(), "a new answer needs the graph");
+
+		let given = "2026-11-10T10:00:00.000Z";
+		let explained = vec![
+			json!({ "role": "assistant", "id": "m-2", "content": [{ "type": "toolCall", "id": "e-1", "name": "explain", "arguments": { "nodeId": "rec", "question": "Why does it unroll?" } }], "timestamp": clock::now_ms() }),
+			json!({ "role": "toolResult", "toolCallId": "e-1", "toolName": "explain", "details": { "kind": "explain", "answer": "Each step is the same.", "answeredAt": given }, "isError": false, "timestamp": clock::now_ms() }),
+		];
+		app.stores.chats.save_messages(&chat_id, &[hinted("1", "rec", "recurrence relations"), explained].concat()).unwrap();
+		assert_eq!(answered(&after).unwrap().left, [answer_key("e-1", given)], "an answer waits for its grade");
+
+		std::fs::remove_dir(&facts).unwrap();
+		std::fs::rename(&away, &facts).unwrap();
+		assert_eq!(answered(&before).unwrap().counts, [("tpc_rec".to_owned(), 1)]);
 	}
 
 	#[test]

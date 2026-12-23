@@ -16,7 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, TestSupportExt as _, WeakEntity, Window, canvas, div, px};
 
 use super::band::{Bands, find_tone, on_band};
-use super::repair::{repair_math_for_display, transform_math_delimiters};
+use super::repair::{container_lead, formula_rows, repair_math_for_display, strip_quotes, transform_math_delimiters};
 use super::spans::{markdown_math_options, parse_fence_open, parse_mdast};
 use crate::kit::reg;
 use crate::math::{Formula, Laid, MATH_SCALE, Placement, lay_out};
@@ -137,13 +137,21 @@ fn flatten_one_line_math(raw: &str) -> String {
 	let mut out = String::with_capacity(prepared.len());
 	let mut rest = prepared.as_str();
 	while let Some(start) = rest.find("$$") {
-		out.push_str(&rest[..start]);
+		let line = rest[..start].rfind('\n').map_or(0, |at| at + 1);
+		let (_, quotes) = container_lead(&rest[line..start]);
+		// On one line only the first quote mark is one; those of the lines after it would be words.
+		out.push_str(&rest[..line]);
+		out.push_str(if line == 0 { &rest[..start] } else { strip_quotes(&rest[line..start], quotes).0 });
 		let after = &rest[start + 2..];
 		if let Some(end) = after.find("$$") {
 			out.push('$');
-			out.push_str(after[..end].trim());
+			out.push_str(&formula_rows(&after[..end], quotes).join(" "));
 			out.push('$');
 			rest = &after[end + 2..];
+			if let Some(next) = rest.strip_prefix('\n') {
+				out.push('\n');
+				rest = strip_quotes(next, quotes).0;
+			}
 		} else {
 			out.push_str("$$");
 			rest = after;
@@ -351,6 +359,12 @@ mod tests {
 	fn a_code_block_is_code_on_one_line_without_its_language() {
 		assert_eq!(flatten_one_line_math("What does it print?\n```python\nx = 3\n\nprint(x)\n```"), "What does it print? ``` x = 3 print(x) ```");
 		assert_eq!(flatten_one_line_math("```c\nint x;\n```\nWhat is `x`?"), "``` int x; ``` What is `x`?");
+	}
+
+	#[test]
+	fn a_quoted_formula_keeps_no_quote_mark_on_one_line() {
+		assert_eq!(flatten_one_line_math("> \\[x = 1\\]"), "> $x = 1$");
+		assert_eq!(flatten_one_line_math("> So \\[x\n> > 1\\] ok"), "> So $x > 1$ ok");
 	}
 
 	#[test]

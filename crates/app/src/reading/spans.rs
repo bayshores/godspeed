@@ -238,11 +238,13 @@ fn literal_ranges(text: &str, options: &ParseOptions) -> Vec<LiteralRange> {
 	out
 }
 
-/// The byte ranges of code, read without display blocks. The parser takes a `$$` that shares its
-/// line with the formula for a block that never closes, which would hide all code after it.
+/// The byte ranges of code, read as if no dollar were math. The parser takes a `$$` that shares its
+/// line with the formula for a block that never closes, and a price for the start of a formula, and
+/// either would hide the code after it.
 pub(super) fn code_ranges(text: &str) -> Vec<Range<usize>> {
 	let mut options = markdown_math_options();
 	options.constructs.math_flow = false;
+	options.constructs.math_text = false;
 	literal_ranges(text, &options).into_iter().map(|r| r.start..r.end).collect()
 }
 

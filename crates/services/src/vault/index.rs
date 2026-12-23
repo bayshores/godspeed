@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
 use gs_base::fsx;
-use gs_base::text::composed;
+use gs_base::text::{composed, same_name};
 use gs_core::vault::frontmatter::{Doc, Owner};
 use gs_core::vault::note_keys::{SPACE_KEY, STANDING_KEY};
 use gs_files::walk::walk_markdown;
@@ -170,8 +170,7 @@ impl VaultReader {
 
 	/// The notes named `name` (any case, however it keeps its accents), in path order.
 	pub fn paths_named(&self, name: &str) -> Vec<&str> {
-		let lower = composed(name).to_lowercase();
-		self.notes_with(|n| composed(&n.name).to_lowercase() == lower)
+		self.notes_with(|n| same_name(&n.name, name))
 	}
 
 	/// The note names, composed and lowercase.

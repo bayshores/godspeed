@@ -7,7 +7,7 @@ How screens repair broken LaTeX and escaping in text the agent wrote into a tool
 | File | What it does |
 |---|---|
 | `crates/app/src/reading/repair.rs` | `repair_math_for_display`, the one entry point for display recovery, and `transform_math_delimiters`. |
-| `crates/app/src/reading/table_bars.rs` | Keeps a formula with a bar in one cell of its table row. |
+| `crates/app/src/reading/table_bars.rs` | Finds the table rows, and keeps a formula with a bar in one cell of its row. |
 | `crates/app/src/reading/tex_scan.rs` | TeX command probes, environment and comment boundaries, document-level escape recovery (`recover_document_layout`) and the extra-layer code fence decode. |
 | `crates/app/src/reading/math_nodes.rs` | Applies the repair to the text before the math in it is laid out and drawn. |
 | `crates/agent/src/tools/heal.rs` | Argument shape healing, a separate step (below). |
@@ -76,7 +76,9 @@ Unbalanced, unsupported or ambiguous content is not rewritten into new math. Thi
 
 ### Display blocks with glued dollars
 
-Every lesson text, the teacher's prose included, goes through `transform_math_delimiters` (`crates/app/src/reading/repair.rs`). Besides turning `\(...\)` and `\[...\]` into dollar math, it fixes one authoring slip: a display block whose `$$` sits on the line of its first and last rows (`$$\begin{aligned}` ... `\end{aligned}$$`). Markdown opens a math block only at `$$` alone on its line, so this would show as raw TeX. The pass moves both `$$` onto lines of their own. Punctuation right after the closing `$$` joins the formula's last row, and words after it start the next line. In a list step it also keeps every row at least as far in as the step, since a row further left would end the step. Code, one-line `$$...$$` math and blocks already on their own lines stay as written.
+Every lesson text, the teacher's prose included, goes through `transform_math_delimiters` (`crates/app/src/reading/repair.rs`). Besides turning `\(...\)` and `\[...\]` into dollar math, it fixes one authoring slip: a display block whose `$$` sits on the line of its first and last rows (`$$\begin{aligned}` ... `\end{aligned}$$`). Markdown opens a math block only at `$$` alone on its line, so this would show as raw TeX. The pass moves both `$$` onto lines of their own. Punctuation right after the closing `$$` joins the formula's last row, and words after it start the next line. In a list step it also keeps every row at least as far in as the step, and in a quote or a key-idea box it starts every line with the quote marks, since any other line would end the step or the box. Only as many `>` as the box has are read as quote marks, so a row that begins with the relation `>` keeps it. Code, one-line `$$...$$` math and blocks already on their own lines stay as written.
+
+A `\[...\]` formula becomes a display block. In a quote or a list step the block stays inside it: each of its lines starts with the same quote marks and indent, and words after the formula start the next line. A `\[...\]` alone on an indented line, in a table cell, or in a numbered step that the parser reads as words (one not numbered 1 right below a sentence), is written on one line as `$$...$$`, since a cell holds no block.
 
 A `\(...\)` formula that starts a line and breaks over two lines is written on one line for the same reason: its `$$` would open a block that never closes. Quote marks at the start of its later lines and TeX comments are left out, since they would end up inside the formula.
 
@@ -86,7 +88,7 @@ Markdown cuts a table row into cells at every bar before it looks for math, so `
 
 ### Prices
 
-"A coffee costs $4 and a muffin costs $3" has two dollars that are not math. A dollar before a digit is read as a price when the dollar that would close it stands before another digit, or has a space before it and more words or a formula right after it (`is_price` in `crates/core/src/messages/content_reader.rs`, which both readers of math spans use). `transform_math_delimiters` writes such a price as `\$4`, since the Markdown parser would pair the two dollars.
+"A coffee costs $4 and a muffin costs $3" has two dollars that are not math. A dollar before a digit is read as a price when the dollar that would close it stands before another digit, or has a space before it and more words or a formula right after it (`is_price` in `crates/core/src/messages/content_reader.rs`, which both readers of math spans use). `transform_math_delimiters` writes such a price as `\$4`, since the Markdown parser would pair the two dollars. A lone price, and a formula with a digit first that is not closed yet, get the backslash too. If a price waited for a second dollar, a paragraph already shown would change while the reply is written, and everything below it would be written out again. A dollar in a bare web address stays as it is, because Markdown takes no backslash off there.
 
 ## Saved answers
 

@@ -8,7 +8,7 @@ use gs_base::config::is_absolute;
 use gs_base::hash::sha256_text;
 use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
-use gs_base::text::composed;
+use gs_base::text::same_name;
 use gs_base::{events::EventKind, fsx, ids, time};
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::spaces::lecture_transcript::recordings_to_recheck;
@@ -191,12 +191,12 @@ pub(super) fn copied_entry(id: &str, name: &str, kind: Option<FileKind>, written
 	file
 }
 
-/// The space's file saved under `name`, upper and lower case alike and however the name keeps its
-/// accents, its linked folder's files included, since the Files list shows both by name. The
-/// learner's copies and the teacher's writes both match names this way.
+/// The space's file saved under `name` (`same_name`), its linked folder's files included, since the
+/// Files list shows both by name. The learner's copies and the teacher's writes both match names
+/// this way.
 fn file_named<'a>(record: &'a Json, name: &str) -> Option<&'a Json> {
-	let clean = composed(&safe_name(name));
-	record["files"].items().iter().find(|f| composed(f["name"].str_or_empty()).eq_ignore_ascii_case(&clean))
+	let clean = safe_name(name);
+	record["files"].items().iter().find(|f| same_name(f["name"].str_or_empty(), &clean))
 }
 
 /// `kind`: the kind the agent gave, which stays; None for the learner's own file, which its first
@@ -668,5 +668,21 @@ mod tests {
 
 		let saved = app.stores.spaces.get_space(&id).unwrap();
 		assert_eq!(saved["files"].items().len(), 1);
+	}
+
+	#[test]
+	fn a_name_that_differs_only_in_the_case_of_an_accented_letter_is_the_same_file() {
+		let root = scratch_dir("accented-case");
+		let app = test_app(&root);
+		let id = app.stores.spaces.create_space(&json!({ "name": "Deutsch" })).unwrap()["id"].str_or_empty().to_owned();
+		add_copied_file(&app, &id, "\u{dc}bung 3.pdf", b"%PDF-1.4\nfirst").unwrap();
+		let again = add_copied_file(&app, &id, "\u{fc}bung 3.pdf", b"%PDF-1.4\nsecond").expect_err("the space has this file");
+		assert_eq!(again.code, "duplicate_name");
+
+		let write = |name: &str, text: &[u8]| write_agent_file(&app, &id, name, text, FileKind::Study).unwrap();
+		let (first, _) = write("\u{c9}cole.md", b"The school.");
+		let (newer, replaced) = write("\u{e9}cole.md", b"The school, again.");
+		assert!(replaced && newer["id"] == first["id"], "{newer:?}");
+		assert_eq!(app.stores.spaces.get_space(&id).unwrap()["files"].items().len(), 2);
 	}
 }

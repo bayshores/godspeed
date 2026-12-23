@@ -23,6 +23,12 @@ pub fn composed(s: &str) -> String {
 	s.nfc().collect()
 }
 
+/// Whether two names are the same to a reader: in any case, in every language, and however each
+/// keeps its accents.
+pub fn same_name(a: &str, b: &str) -> bool {
+	composed(a).to_lowercase() == composed(b).to_lowercase()
+}
+
 /// The ordinary characters for U+2E80 to U+2EF3, in that order. A "-" stands where there is none.
 const SUPPLEMENT_RADICALS: &str = "-厂乛乚乙亻冂𠘨刀刂卜㔾小小兀尣尢𡯂巳幺彑彐忄心扌攵-旡日月歺母民氵氺灬爫爫丬牛犭王𤴔目示礻𥫗糹纟罓罒㓁冗𦉫羊𦍌𦍋耂肀聿肉𦥑艹艹艹虎衤覀西见角𧢲讠贝𧾷车辶辶辶邑钅長镸长门𨸏阝雨青韦页风飞食𩙿飠饣𩠐马骨鬼鱼鸟卤麦黄黾斉齐歯齿竜龙龜亀龟";
 
@@ -193,6 +199,14 @@ mod tests {
 		assert_eq!(composed("Re\u{301}sume\u{301}.pdf"), "R\u{e9}sum\u{e9}.pdf");
 		assert_eq!(composed("\u{1112}\u{1161}\u{11ab}"), "\u{d55c}", "a Korean syllable kept as its parts");
 		assert_eq!(composed("notes 3.pdf"), "notes 3.pdf");
+	}
+
+	#[test]
+	fn a_name_is_the_same_in_any_case_and_however_it_keeps_its_accents() {
+		for (a, b) in [("LECTURE 1.pdf", "lecture 1.pdf"), ("\u{dc}bung 3.pdf", "\u{fc}bung 3.pdf"), ("E\u{301}cole.md", "\u{e9}cole.md"), ("Лекция.pdf", "ЛЕКЦИЯ.pdf")] {
+			assert!(same_name(a, b), "{a} and {b}");
+		}
+		assert!(!same_name("resume.pdf", "r\u{e9}sum\u{e9}.pdf"), "a letter without its accent is another letter");
 	}
 
 	#[test]

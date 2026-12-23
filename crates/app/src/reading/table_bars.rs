@@ -26,10 +26,15 @@ fn cells(row: &str) -> usize {
 	bars + 1 - usize::from(row.starts_with('|')) - usize::from(closed)
 }
 
-/// Where the table rows of `markdown` stand that would be cut into more cells than their table has
-/// columns. It reads the lines and not the parsed text, since a header with a bar too many is not
-/// parsed as a table.
-pub(super) fn overfull_rows(markdown: &str) -> Vec<Range<usize>> {
+/// A table's row in the text, and whether it would be cut into more cells than its table has columns.
+pub(super) struct TableRow {
+	pub(super) place: Range<usize>,
+	pub(super) overfull: bool,
+}
+
+/// The table rows of `markdown`, in order and without the divider rows. It reads the lines and not
+/// the parsed text, since a header with a bar too many is not parsed as a table.
+pub(super) fn table_rows(markdown: &str) -> Vec<TableRow> {
 	let mut rows = Vec::new();
 	let mut table: Option<(usize, bool)> = None;
 	let mut above = (0..0, "");
@@ -40,13 +45,11 @@ pub(super) fn overfull_rows(markdown: &str) -> Vec<Range<usize>> {
 		let row = line.trim_start_matches([' ', '\t', '>']).trim_end();
 		let ends_table = row.is_empty() || is_list_marker(row) || parse_fence_open(row).is_some();
 		if let Some((columns, _)) = table.filter(|&(_, in_quote)| in_quote == quoted && !ends_table) {
-			if cells(row) > columns {
-				rows.push(place.clone());
-			}
+			rows.push(TableRow { place: place.clone(), overfull: cells(row) > columns });
 		} else {
 			table = divider_columns(row).filter(|_| !above.1.is_empty()).map(|columns| (columns, quoted));
-			if table.is_some_and(|(columns, _)| cells(above.1) > columns) {
-				rows.push(above.0);
+			if let Some((columns, _)) = table {
+				rows.push(TableRow { place: above.0, overfull: cells(above.1) > columns });
 			}
 		}
 		above = (place, &row[block_lead(row)..]);
@@ -140,6 +143,17 @@ mod tests {
 		for formula in [r"$\begin{array}{c|c} 1 & 2 \end{array}$", r"$\text{A|B}$"] {
 			assert_eq!(drawn_rows(&format!("| a | b |\n|---|---|\n| {formula} | words |"))[1], [formula, "words"]);
 		}
+	}
+
+	#[test]
+	fn a_bracket_formula_stays_in_its_cell() {
+		let table = "| Area | \\[r^2\\] |\n|---|---|\n| \\[P(A|B)\\] | \\[x\\] |\n| a | b |";
+		let rows = [["Area", "$r^2$"], [r"$P(A\vert B)$", "$x$"], ["a", "b"]];
+		assert_eq!(drawn_rows(table), rows);
+		assert_eq!(drawn_rows(&format!("> {}", table.replace('\n', "\n> "))), rows);
+		assert_eq!(drawn_rows("a | b\n--- | ---\n\\[x\\] | 3"), [["a", "b"], ["$x$", "3"]]);
+		assert_eq!(drawn_rows("> $x$ | b\n> --- | ---\n> $y$ | 3"), [["$x$", "b"], ["$y$", "3"]]);
+		assert_eq!(transform_math_delimiters("| a | b |\n|---|---|\n| 1 | 2 |\n\\[|x|\\]"), "| a | b |\n|---|---|\n| 1 | 2 |\n$$\n|x|\n$$");
 	}
 
 	#[test]
