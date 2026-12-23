@@ -337,11 +337,29 @@ class SessionsTest(unittest.TestCase):
         self.assertNotIn("<script>", self.render(source))
         self.assertIn("&lt;script&gt;", self.render(source))
 
+    def test_current_format_lesson_is_listed_and_read_with_its_markers_known(self):
+        kinds = ["study-context", "homework-context", "idea", "keep-going", "opener-answer", "app-note",
+                 "review", "keep-check", "analogy-drop", "phrase-drop", "own-tool", "plan-ended",
+                 "plan-resumed", "test-passed"]
+        messages = [marker(kind, "", {}, marker_id=kind) for kind in kinds]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.save(root, record(messages, version=3, spaceId="spc_one"))
+            listing = self.cli(root, "--format", "json", "list")
+            self.assertEqual(listing.returncode, 0, listing.stderr)
+            value = json.loads(listing.stdout)
+            self.assertEqual(value["skipped"], [])
+            self.assertEqual(value["sessions"][0]["spaceId"], "spc_one")
+            read = self.cli(root, "read", "sample")
+            self.assertEqual(read.returncode, 0, read.stderr)
+            self.assertIn("**keep-going**", read.stdout)
+            self.assertNotIn("unsupported/unrendered marker", read.stdout)
+
     def test_cli_errors_isolated_list_and_missing_defaults(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.save(root, record())
-            self.save(root, record(session_id="future", version=2))
+            self.save(root, record(session_id="future", version=4))
             self.save(root, record(session_id="old", messages=[{"role": "assistant", "parts": []}]))
             (root / "chats" / "broken.json").write_text("{bad", encoding="utf-8")
             before = snapshot(root)

@@ -16,6 +16,10 @@ use crate::look::ActiveLook as _;
 /// Callback invoked when files are picked or dropped.
 pub(crate) type OnPaths = Rc<dyn Fn(Vec<PathBuf>, &mut App)>;
 
+/// Said when a folder is chosen while another change runs: the picker stays open and the keys behind
+/// it still work.
+pub(crate) const PICK_AGAIN: &str = "Wait for the last change to finish, then pick the folder again.";
+
 /// Options for opening the native file or folder picker.
 pub(crate) struct PickOptions {
 	pub(crate) files: bool,

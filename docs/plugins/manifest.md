@@ -30,6 +30,6 @@ Each setting is an object; the page gets the values at start.
 | `min`, `max` | `number` only. Optional numbers. |
 | `hint` | Optional, up to 200 characters. |
 
-A choice of up to 4 options is drawn side by side, a longer one as a list. A stored value that no longer fits (an update removed the option) reads as the default.
+A choice of up to 4 short options is drawn side by side, any other as a list. A stored value that no longer fits (an update removed the option) reads as the default.
 
 A failing manifest is refused whole, with a message naming the field, for example `manifest.json: version must be like 1.0.0` or `manifest.json needs lesson or space, so the plugin shows somewhere`.

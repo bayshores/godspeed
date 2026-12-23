@@ -9,10 +9,12 @@ use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::{self, CHAT_ID};
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
+use super::screens_long_formulas::assert_swipe_shows_the_end;
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
+use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::writing::WritingBox;
 use crate::writing::calc_engine::{LOAD_TIMEOUT, WORK_TIMEOUT};
@@ -151,6 +153,33 @@ pub(super) fn inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_width
 			assert_eq!(cx.update(|cx| writing.read(cx).text(cx).to_string()), "$3+4=7$");
 		}
 	}
+}
+
+/// An answer wider than the box scrolls sideways in its key, and a click on it still keeps it. A
+/// short one leaves its key narrow.
+#[test]
+fn a_long_answer_stays_inside_the_box_and_scrolls() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(960.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::SavedLesson(CHAT_ID.into()));
+	let writing = focus_writing(&mut cx, window, &frame);
+	for (typed, long) in [("2+3 =", false), ("(x+1)^10 =", true)] {
+		cx.update_window(window, |_, window, cx| {
+			writing.update(cx, |w, cx| w.clear(cx));
+			window.render_frame(cx);
+			writing.update(cx, |w, cx| w.focus(window, cx));
+			window.input(typed, cx);
+		})
+		.unwrap();
+		wait_for_calc_preview(&mut cx, window, &writing);
+		let breaches = check_frame_rules(&mut cx, window, Width::of(px(960.)));
+		assert!(breaches.is_empty(), "the answer to {typed}:\n{}", breaches.join("\n"));
+		let key = cx.update_window(window, |_, window, _| window.find(ctl("lesson", "calc-keep")).bounds()).unwrap();
+		assert_eq!(key.size.width > px(200.), long, "the key of the answer to {typed} is {:?} wide", key.size.width);
+	}
+	assert_swipe_shows_the_end(&mut cx, window, "reg:sideways:calc-answer");
+	click_and_settle(&mut cx, window, reg("sideways:calc-answer"));
+	let kept = cx.update(|cx| writing.read(cx).text(cx).to_string());
+	assert!(kept.contains("x^{10}") || kept.contains("x^10"), "a click on the answer did not keep it: {kept}");
 }
 
 /// One undo takes back what was typed after a kept answer, and the next one the answer alone. What

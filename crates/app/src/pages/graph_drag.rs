@@ -175,7 +175,8 @@ impl GraphPage {
 		effective
 	}
 
-	/// Clears saved custom cluster positions and smoothly glides clusters back to auto-layout.
+	/// Clears saved custom cluster positions and smoothly glides clusters back to auto-layout, the
+	/// camera going along with the topic it is on.
 	pub(crate) fn reset_layout(&mut self, cx: &mut Context<Self>) {
 		if self.custom_positions.is_empty() && self.cluster_springs.is_none() {
 			return;
@@ -186,12 +187,14 @@ impl GraphPage {
 			.as_ref()
 			.map(|s| s.sky.clusters.iter().map(|k| (k.topic_id.clone(), (k.cx, k.cy))).collect())
 			.unwrap_or_default();
-		let (to, to_size): (HashMap<String, (f32, f32)>, (u32, u32)) = self
-			.scene_cache
-			.borrow()
+		let auto = self.scene_cache.borrow().as_ref().map(|(_, s)| Rc::clone(s));
+		let (to, to_size): (HashMap<String, (f32, f32)>, (u32, u32)) = auto
 			.as_ref()
-			.map(|(_, s)| (s.sky.clusters.iter().map(|k| (k.topic_id.clone(), (k.cx, k.cy))).collect(), sky_size_key(&s.sky)))
+			.map(|s| (s.sky.clusters.iter().map(|k| (k.topic_id.clone(), (k.cx, k.cy))).collect(), sky_size_key(&s.sky)))
 			.unwrap_or_default();
+		if let Some(auto) = &auto {
+			self.fly_with_layout(auto, cx);
+		}
 		self.custom_positions.clear();
 		self.settled_scene = None;
 		self.lit_bow_signs.borrow_mut().1.clear();

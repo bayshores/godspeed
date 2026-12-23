@@ -3,6 +3,7 @@
 //! an empty graph with New chat and Add files; a fact's question before a delete, and a picked
 //! topic, in short rooms; and the foot, whose lines depend on the window's width alone.
 
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
@@ -10,9 +11,9 @@ use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, P
 use gs_base::clock;
 
 use super::pixels::differing_from;
-use super::screens_graph::{check_settled, populated_graph_fixture, prepare_empty_graph, prepare_space_graph};
+use super::screens_graph::{assert_picked_cluster_in_room, check_settled, populated_graph_fixture, prepare_empty_graph, prepare_space_graph};
 use super::{click_and_settle, hide_sidebar, open_in, settle, views};
-use crate::derive::graph::{Cam, PanelPlace, home_cam, panel_place, project};
+use crate::derive::graph::{Cam, CamFrame, PanelPlace, home_cam, panel_place, project};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -202,7 +203,7 @@ fn a_picked_topic_keeps_the_rules_in_short_rooms() {
 
 /// Flies the camera close into `topic_id` without picking it: the counts name the topic and Whole
 /// space shows.
-fn fly_into(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, topic_id: &str) {
+pub(super) fn fly_into(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, topic_id: &str) {
 	start_flight_into(cx, frame, topic_id);
 	wait(cx, window);
 }
@@ -400,6 +401,113 @@ fn zoomed_in_the_camera_keeps_its_topic_when_the_window_narrows() {
 	let canvas = cx.update(|cx| frame.read(cx).graph().read(cx).last_canvas_bounds.get());
 	assert!(canvas.contains(&spot), "the topic the camera was in on left the view when the window narrowed: at {spot:?}, the picture {canvas:?}");
 	headless::save_picture(&mut cx, window, "graph-zoomed-narrowed-720x900");
+}
+
+/// The fixture with its first `n` topics alone.
+pub(super) fn first_topics(n: usize) -> GraphData {
+	let mut data = populated_graph_fixture();
+	data.topics.truncate(n);
+	let kept: HashSet<_> = data.topics.iter().map(|topic| topic.id.clone()).collect();
+	data.facts.retain(|fact| fact.topic_id.as_ref().is_some_and(|id| kept.contains(id)));
+	data.topic_links.retain(|link| kept.contains(&link.from) && kept.contains(&link.to));
+	data
+}
+
+/// Saved places for topics land, each a share of the picture's width and height.
+pub(super) fn place_topics(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, places: &[(&str, [f32; 2])]) {
+	let layout: HashMap<String, [f32; 2]> = places.iter().map(|(id, at)| ((*id).to_owned(), *at)).collect();
+	cx.update(|cx| {
+		frame.read(cx).graph().clone().update(cx, |g, cx| {
+			let topics = g.data.ready().expect("the fixture is read").topics.clone();
+			g.land_layout(g.layout_read_at(), layout, &topics);
+			cx.notify();
+		});
+	});
+	wait(cx, window);
+}
+
+/// The camera, the frame it looks through, and where the topic's middle is in the picture.
+fn view_of(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, topic_id: &str) -> (Cam, CamFrame, (f32, f32)) {
+	cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let scene = g.last_scene.borrow();
+		let s = scene.as_ref().expect("the Graph drew a scene");
+		let k = s.sky.cluster(topic_id).expect("the topic is drawn");
+		(g.cam.unwrap_or_else(|| home_cam(s.frame)), s.frame, (k.cx, k.cy))
+	})
+}
+
+fn pick(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, topic_id: Option<&str>) {
+	let topic_id = topic_id.map(|id| id.to_owned().into());
+	cx.update(|cx| frame.read(cx).graph().clone().update(cx, |g, cx| g.pick_topic(topic_id, cx)));
+	wait(cx, window);
+}
+
+/// A second topic landing moves the first aside while the picture keeps its size. The camera stays
+/// on the first, whether its panel is open or the learner zoomed in by hand.
+#[test]
+fn zoomed_in_the_camera_keeps_its_topic_when_a_new_topic_lands() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	for picked in [true, false] {
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place.clone());
+		let graph = cx.update(|cx| frame.read(cx).graph().clone());
+		cx.update(|cx| graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), first_topics(1), cx)));
+		hide_sidebar(&mut cx, window);
+		wait(&mut cx, window);
+		if picked {
+			pick(&mut cx, window, &frame, Some("t_basics"));
+		} else {
+			fly_into(&mut cx, window, &frame, "t_basics");
+		}
+		let (_, frame_before, at_before) = view_of(&mut cx, &frame, "t_basics");
+		let (spot_before, _) = topic_on_screen(&mut cx, &frame, "t_basics");
+
+		cx.update(|cx| graph.update(cx, |g, cx| g.land_fixture(first_topics(2), Vec::new(), cx)));
+		wait(&mut cx, window);
+		let (cam, frame_after, at_after) = view_of(&mut cx, &frame, "t_basics");
+		assert_eq!(frame_before, frame_after, "the picture changed size, so this checks nothing (picked: {picked})");
+		assert!((at_after.0 - at_before.0).hypot(at_after.1 - at_before.1) > 10., "the topic did not move, so this checks nothing (picked: {picked})");
+		if picked {
+			assert_picked_cluster_in_room(&mut cx, &frame, "t_basics", "a new topic landed");
+			// The view is the one a pick flies to in the new picture.
+			pick(&mut cx, window, &frame, None);
+			pick(&mut cx, window, &frame, Some("t_basics"));
+			let (fresh, ..) = view_of(&mut cx, &frame, "t_basics");
+			assert!((cam.z - fresh.z).abs() < 0.01 && (cam.x - fresh.x).abs() < 1. && (cam.y - fresh.y).abs() < 1., "the camera stayed at {cam:?} when its topic moved, a pick there gives {fresh:?}");
+		} else {
+			let (spot, _) = topic_on_screen(&mut cx, &frame, "t_basics");
+			let moved = f32::from(spot.x - spot_before.x).hypot(f32::from(spot.y - spot_before.y));
+			assert!(moved < 4., "the topic the learner zoomed in to moved {moved:.0} points on screen");
+		}
+	}
+}
+
+/// Reset layout sends a topic dragged far away back to its place, and the camera goes with it.
+#[test]
+fn reset_layout_takes_the_camera_along_with_its_topic() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	for picked in [true, false] {
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place.clone());
+		prepare_space_graph(&mut cx, window, &frame);
+		hide_sidebar(&mut cx, window);
+		wait(&mut cx, window);
+		let (_, sky, home) = view_of(&mut cx, &frame, "t_bayes");
+		let far = |at: f32, full: f32| if at < full / 2. { 1. } else { 0. };
+		place_topics(&mut cx, window, &frame, &[("t_bayes", [far(home.0, sky.sky_w), far(home.1, sky.sky_h)])]);
+		if picked {
+			pick(&mut cx, window, &frame, Some("t_bayes"));
+		} else {
+			fly_into(&mut cx, window, &frame, "t_bayes");
+		}
+		assert_picked_cluster_in_room(&mut cx, &frame, "t_bayes", &format!("dragged away (picked: {picked})"));
+
+		cx.update(|cx| frame.read(cx).graph().clone().update(cx, |g, cx| g.reset_layout(cx)));
+		wait(&mut cx, window);
+		wait(&mut cx, window);
+		let (_, _, back) = view_of(&mut cx, &frame, "t_bayes");
+		assert!((back.0 - home.0).hypot(back.1 - home.1) < 2., "Reset layout left the topic at {back:?}, not {home:?} (picked: {picked})");
+		assert_picked_cluster_in_room(&mut cx, &frame, "t_bayes", &format!("after Reset layout (picked: {picked})"));
+	}
 }
 
 /// A long file name on the key to a fact's source, and a long error under the keys, leave the fact's

@@ -110,7 +110,7 @@ pub(crate) fn field_error(
 	cx: &mut App,
 ) -> Option<AnyElement> {
 	let (text, offset, opacity) = track_field_error(page, thing, error, window, cx)?;
-	let line = Words::new(text, Role::Ui, color).named(page, &format!("{thing}-error"));
+	let line = Words::new(text, Role::Ui, color).named(page, &format!("{thing}-error")).wraps();
 	Some(div().relative().top(offset).opacity(opacity).child(line).into_any_element())
 }
 

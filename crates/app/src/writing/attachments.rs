@@ -142,7 +142,9 @@ impl AttachmentTray {
 		};
 		let bytes = image.bytes();
 		let name = format!("pasted-{}.{ext}", self.next_id + 1);
-		if let Some(why) = attachment_refusal(&name, mime, bytes.len() as u64) {
+		// Windows hands a screenshot over uncompressed, 32 MB for a 4K screen. Sending it shrinks it.
+		let uncompressed = matches!(image.format(), ImageFormat::Bmp | ImageFormat::Tiff);
+		if !uncompressed && let Some(why) = attachment_refusal(&name, mime, bytes.len() as u64) {
 			let msg = SharedString::from(why);
 			self.error = Some(msg.clone());
 			return Some(msg);
@@ -300,6 +302,17 @@ mod tests {
 		let mut tray = AttachmentTray::default();
 		assert_eq!(tray.add_paths(std::slice::from_ref(&pdf)).as_deref(), Some("huge.pdf is too big. PDFs can be up to 30 MB."));
 		assert!(tray.is_empty());
+	}
+
+	#[test]
+	fn a_pasted_screenshot_is_refused_by_its_size_only_when_it_is_already_compressed() {
+		// Four bytes a pixel, as Windows hands over the picture of a 4K screen.
+		let screen = vec![0; 3840 * 2160 * 4 + 54];
+		for (format, taken) in [(ImageFormat::Bmp, true), (ImageFormat::Tiff, true), (ImageFormat::Png, false)] {
+			let mut tray = AttachmentTray::default();
+			let refusal = tray.add_clipboard_image(&Image::from_bytes(format, screen.clone()));
+			assert_eq!((refusal.is_none(), tray.files().len()), (taken, usize::from(taken)), "{format:?}: {refusal:?}");
+		}
 	}
 
 	/// The box of a window opened again gets its files from the closed window's box.

@@ -30,10 +30,50 @@ fn list_words(words: &str) -> String {
 	words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// A kind as stored: trimmed, and with a capital first letter lowered unless the second is a
+/// The marks Obsidian puts around words made bold, italic, struck through or highlighted.
+const MARKS: [&str; 4] = ["**", "*", "~~", "=="];
+
+/// The words without the pair of marks they start with. As in Markdown, a mark touches the words it
+/// is around, so a kind such as "== vs =" or "**kwargs" keeps its signs. The pair is around the kind
+/// or the whole line: a sign inside the text closes none, so "*p vs p: wrote int* p" keeps its own.
+fn without_mark(words: &str) -> Option<String> {
+	MARKS.into_iter().find_map(|mark| {
+		let rest = words.strip_prefix(mark).filter(|rest| !rest.starts_with(char::is_whitespace))?;
+		// The signs beside each other count as one, so the "**" in "f(**kwargs)" closes no "*".
+		let is_sign = |c: char| mark.contains(c);
+		let closes = |at: usize| {
+			let (before, after) = (rest[..at].trim_end_matches(is_sign), rest[at..].trim_start_matches(is_sign));
+			before.ends_with(|c: char| !c.is_whitespace()) && !after.starts_with(char::is_alphanumeric)
+		};
+		let (at, _) = rest.match_indices(mark).find(|(at, _)| closes(*at))?;
+		let (inside, after) = (&rest[..at], &rest[at + mark.len()..]);
+		(after.is_empty() || !inside.contains(": ")).then(|| format!("{inside}{after}"))
+	})
+}
+
+/// The words without the marks around them.
+fn plain_words(words: &str) -> String {
+	let mut plain = words.to_owned();
+	while let Some(next) = without_mark(&plain) {
+		plain = next;
+	}
+	plain
+}
+
+/// The words of a list line, as written.
+fn item_words(line: &str) -> Option<&str> {
+	line.trim_start().strip_prefix("- ")
+}
+
+/// The words without the box of a task. Any other sign in brackets is the kind's own, as in "[i] vs [i+1]".
+fn unboxed(words: &str) -> &str {
+	["[ ] ", "[x] ", "[X] "].iter().find_map(|task| words.strip_prefix(task)).unwrap_or(words)
+}
+
+/// A kind as stored: plain, trimmed, and with a capital first letter lowered unless the second is a
 /// capital too ("Bar count" is "bar count", "NFA design" stays).
 fn normal_kind(kind: &str) -> String {
-	let kind = list_words(kind);
+	let kind = plain_words(&list_words(kind));
 	let mut chars = kind.chars();
 	match (chars.next(), chars.next()) {
 		(Some(first), second) if first.is_uppercase() && !second.is_some_and(char::is_uppercase) => first.to_lowercase().chain(kind.chars().skip(1)).collect(),
@@ -41,11 +81,11 @@ fn normal_kind(kind: &str) -> String {
 	}
 }
 
-/// The kind, dates and text of a line godspeed wrote. The last brackets before the text hold the
-/// dates, since a kind can have brackets of its own. None for a line with no such dates: the
-/// learner wrote it.
-fn dated_parts(line: &str) -> Option<(&str, Vec<&str>, &str)> {
-	let (head, text) = line.trim_start().strip_prefix("- ")?.split_once("): ")?;
+/// The kind, dates and text in the words of a line godspeed wrote. The last brackets before the
+/// text hold the dates, since a kind can have brackets of its own. None for a line with no such
+/// dates: the learner wrote it.
+fn dated_parts(words: &str) -> Option<(&str, Vec<&str>, &str)> {
+	let (head, text) = words.split_once("): ")?;
 	let (kind, dates) = head.rsplit_once(" (")?;
 	let dates: Vec<&str> = dates.split(", ").map(|d| d.strip_prefix("again ").unwrap_or(d)).collect();
 	dates.iter().all(|date| is_date(date)).then_some((kind, dates, text))
@@ -57,17 +97,19 @@ fn is_date(label: &str) -> bool {
 }
 
 /// The kind a list line names: the words before the dates godspeed wrote, or in the learner's own
-/// line the words up to " (" or ":".
+/// line the words up to " (" or ":". The learner's own line under another one is a remark on it, and
+/// names none.
 pub fn line_kind(line: &str) -> Option<String> {
-	let rest = line.trim_start().strip_prefix("- ")?;
-	let words = dated_parts(line).map_or_else(
-		|| {
-			let end = rest.find(" (").into_iter().chain(rest.find(':')).min().unwrap_or(rest.len());
-			&rest[..end]
-		},
-		|(kind, ..)| kind,
-	);
-	let kind = normal_kind(words);
+	let words = plain_words(unboxed(item_words(line)?));
+	let kind = match dated_parts(&words) {
+		Some((kind, ..)) => kind,
+		None if line.starts_with('\t') || line.starts_with("  ") => return None,
+		None => {
+			let end = words.find(" (").into_iter().chain(words.find(':')).min().unwrap_or(words.len());
+			&words[..end]
+		}
+	};
+	let kind = normal_kind(kind);
 	(!kind.is_empty()).then_some(kind)
 }
 
@@ -76,8 +118,9 @@ impl Entry {
 		Entry { kind: normal_kind(&m.kind), dates: vec![m.date.clone()], text: list_words(&m.text), raw: None }
 	}
 
+	/// Its text is written back, so it is read as it stands, with every sign.
 	fn parse(line: &str) -> Entry {
-		let Some((kind, dates, text)) = dated_parts(line) else {
+		let Some((kind, dates, text)) = item_words(line).and_then(dated_parts) else {
 			return Entry { kind: line_kind(line).unwrap_or_default(), dates: Vec::new(), text: String::new(), raw: Some(line.to_owned()) };
 		};
 		Entry { kind: normal_kind(kind), dates: dates.into_iter().map(str::to_owned).collect(), text: text.to_owned(), raw: None }
@@ -133,16 +176,14 @@ pub(crate) fn merge_owned(old_lines: &[String], new: &[Mistake]) -> Vec<String> 
 /// and none once it holds six. The learner's own lines are never read for wording or changed.
 pub(crate) fn append_new(old_lines: &[String], new: &[Mistake]) -> Vec<String> {
 	let mut kinds: Vec<String> = old_lines.iter().filter_map(|l| line_kind(l)).collect();
-	let mut count = old_lines.iter().filter(|l| l.trim_start().starts_with("- ")).count();
 	let mut out = Vec::new();
 	for m in new {
 		let kind = normal_kind(&m.kind);
-		if count >= MAX_KINDS || kinds.iter().any(|k| same_kind(k, &kind)) {
+		if kinds.len() >= MAX_KINDS || kinds.iter().any(|k| same_kind(k, &kind)) {
 			continue;
 		}
 		out.push(Entry::new(m).render());
 		kinds.push(kind);
-		count += 1;
 	}
 	out
 }
@@ -199,6 +240,66 @@ mod tests {
 	fn a_full_learner_section_gets_no_more_lines() {
 		let theirs: Vec<String> = (0..6).map(|i| format!("- own {i}")).collect();
 		assert!(append_new(&theirs, &[m("new kind", "x", "Nov 1")]).is_empty());
+	}
+
+	#[test]
+	fn a_line_the_learner_ticked_or_marked_keeps_its_kind() {
+		for line in [
+			"- [ ] Bar count (Nov 20): x",
+			"- [x] Bar count (Nov 20): x",
+			"- [x] Bar count",
+			"- **Bar count** (Nov 20): x",
+			"- **Bar count (Nov 20):** x",
+			"- **Bar count (Nov 20)**: x",
+			"- **Bar count:** x",
+			"- ***Bar count***: x",
+			"- *Bar count* (Nov 20): x",
+			"- ==Bar count== (Nov 20): x",
+			"- ~~Bar count (Nov 20): counted k bars~~",
+			"- [x] ~~**Bar count** (Nov 20, again Nov 24): x~~",
+		] {
+			assert_eq!(line_kind(line).as_deref(), Some("bar count"), "{line}");
+			assert!(append_new(&lines(&[line]), &[m("Bar count", "again", "Nov 27")]).is_empty(), "{line}");
+		}
+		assert_eq!(line_kind("- [[Bars]] mixed up: x").as_deref(), Some("[[Bars]] mixed up"));
+		assert_eq!(line_kind("- [Bars](a.md) mixed up").as_deref(), Some("[Bars](a.md) mixed up"));
+	}
+
+	#[test]
+	fn signs_that_belong_to_a_kind_are_not_marks() {
+		for (kind, text) in [
+			("== vs =", "wrote = for == in a test"),
+			("**kwargs mix-up", "write f(**kwargs), not *kwargs"),
+			("*args order", "put *args last"),
+			("*p vs p", "declared int* p, q but q is no pointer"),
+			("==None", "used x== None"),
+			("a_b names", "x"),
+			("[a, b] range", "x"),
+			("[i] vs [i+1]", "read one past the end"),
+			("[n] bounds", "x"),
+		] {
+			let first = merge_owned(&[], &[m(kind, text, "Nov 20")]);
+			assert_eq!(first, [format!("- {} (Nov 20): {text}", capitalized(kind))]);
+			assert_eq!(line_kind(&first[0]).as_deref(), Some(kind));
+			assert_eq!(merge_owned(&first, &[m(kind, text, "Nov 24")]), [format!("- {} (Nov 20, again Nov 24): {text}", capitalized(kind))]);
+			assert_eq!(merge_owned(&first, &[m("other", "x", "Nov 24")])[0], first[0]);
+			assert!(append_new(&first, &[m(kind, text, "Nov 24")]).is_empty(), "{kind} is added twice");
+		}
+	}
+
+	#[test]
+	fn a_kind_the_teacher_marked_stays_one_kind() {
+		let first = merge_owned(&[], &[m("**Bar count**", "old", "Nov 20")]);
+		assert_eq!(merge_owned(&first, &[m("Bar count", "new", "Nov 24")]), ["- Bar count (Nov 20, again Nov 24): new"]);
+	}
+
+	#[test]
+	fn remarks_under_a_mistake_are_not_kinds_but_a_mistake_moved_under_a_heading_line_is() {
+		let theirs = lines(&["- Bar count (Nov 20): x", "\t- redo problem 4", "\t- ask in section", "- Sign error (Nov 20): x", "  - [ ] page 3", "    - and page 9"]);
+		assert_eq!(append_new(&theirs, &[m("off by one", "x", "Nov 24")]), ["- Off by one (Nov 24): x"]);
+		let grouped = lines(&["- Algebra", "\t- Bar count (Nov 20): x"]);
+		assert_eq!(line_kind(&grouped[1]).as_deref(), Some("bar count"));
+		assert!(append_new(&grouped, &[m("Bar count", "again", "Nov 24")]).is_empty());
 	}
 
 	#[test]

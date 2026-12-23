@@ -3,7 +3,7 @@
 //! as clickable inline chips (`Slide 12`, `Chapter 4 notes, p. 12`) with `110 ms` hover lift/tint
 //! and hover tether notifications; web citations stay compact superscript numbers.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
@@ -220,13 +220,30 @@ pub(crate) fn whole_marks(text: &str) -> &str {
 	}
 }
 
+/// The sources of a passage by number, shared with what parses and draws its marks. Filled before
+/// the text that names them is parsed.
+#[derive(Clone, Default)]
+pub(crate) struct NumberedSources(Arc<Mutex<Vec<Source>>>);
+
+impl NumberedSources {
+	pub(crate) fn set(&self, sources: Vec<Source>) {
+		*self.0.lock().unwrap_or_else(PoisonError::into_inner) = sources;
+	}
+
+	/// The source of mark `number`. The teacher's text can hold a tag written by hand, with any
+	/// number in it.
+	pub(crate) fn get(&self, number: usize) -> Option<Source> {
+		self.0.lock().unwrap_or_else(PoisonError::into_inner).get(number.checked_sub(1)?).cloned()
+	}
+}
+
 /// Draws each numbered source tag on the band `bands` holds for it: file sources render as inline
 /// clickable chips (`Slide 12`, `Notes, p. 4`) with hover tether notifications; web citations stay
 /// compact superscript numbers.
 pub(crate) struct SourceMarks {
 	pub(crate) opened: UnboundedSender<usize>,
 	pub(crate) hovered: UnboundedSender<MarkHover>,
-	pub(crate) sources: Arc<Vec<Source>>,
+	pub(crate) sources: NumberedSources,
 	pub(crate) bands: Arc<Bands>,
 }
 
@@ -256,18 +273,26 @@ impl MarkdownPlugin for SourceMarks {
 		"source-mark"
 	}
 
-	fn parse(&self, node: &markdown_ast::Node, _: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+	fn parse(&self, node: &markdown_ast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
 		let markdown_ast::Node::Html(html) = node else { return None };
 		let number: usize = html.value.strip_prefix(TAG)?.strip_suffix("\"/>")?.parse().ok()?;
 		let shown = format!("[{number}]");
-		Some(MarkdownNode::new("source-mark", number).text(shown.clone()).markdown(shown))
+		// Copied words name a file as its chip does: a number leads nowhere outside the lesson.
+		let copied = match self.sources.get(number).as_ref().and_then(chip_label) {
+			Some(label) => {
+				let before = &cx.source()[..node.position()?.start.offset];
+				let gap = if before.ends_with(|ch: char| !ch.is_whitespace()) { " " } else { "" };
+				format!("{gap}[{label}]")
+			}
+			None => shown.clone(),
+		};
+		Some(MarkdownNode::new("source-mark", number).text(copied).markdown(shown))
 	}
 
 	fn render_inline(&self, node: &MarkdownNode, context: &InlineRenderContext, window: &mut Window, cx: &mut App) -> Option<InlineElement> {
 		let number = *node.data::<usize>()?;
 		let hovered_state = window.use_keyed_state(("source-mark-hover", number), cx, |_, _| false);
-		let source = number.checked_sub(1).and_then(|at| self.sources.get(at));
-		if let Some(chip_text) = source.and_then(chip_label) {
+		if let Some(chip_text) = self.sources.get(number).as_ref().and_then(chip_label) {
 			return Some(self.render_chip(node, number, chip_text, hovered_state, context, window, cx));
 		}
 		Some(self.render_superscript(node, number, hovered_state, context, window, cx))

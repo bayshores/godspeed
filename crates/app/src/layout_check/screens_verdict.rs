@@ -69,6 +69,37 @@ fn mean_brightness(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &
 	sum / pixels.len().max(1) as f32
 }
 
+/// The file a kept sentence came from is named in full on a card from earlier, on as many lines as
+/// its name needs.
+#[test]
+fn a_long_file_name_under_a_kept_sentence_stays_inside_its_card() {
+	let (mut cx, window, frame) = open_space_chat(720., 900., clock::now_ms(), None);
+	let name = "Lecture 14 Conditional probability and Bayes theorem with worked medical testing examples and solutions to the odd numbered problems, annotated.pdf";
+	let mut record = space_chat_record(None, None);
+	record.items.push(RecordItem::FromEarlier {
+		id: "rv_long".into(),
+		details: json!({
+			"topic": "Bayes' rule",
+			"quiz": { "question": "What is a base rate?" },
+			"answer": { "correct": true },
+			"kept": { "text": "Rare events stay rare.", "source": format!("[[f_0123456789ab/p. 12/{name}]]") }
+		}),
+	});
+	cx.update(|cx| {
+		let page = frame.read(cx).lesson().clone();
+		page.update(cx, |page, cx| page.apply_record(record, false, cx));
+	});
+	settle(&mut cx, window);
+	let (source, card) = cx
+		.update_window(window, |_, window, _| {
+			let find = |start: &str| window.elements().iter().find(|each| each.path().last().is_some_and(|id| format!("{id:?}").contains(start))).map(|each| each.bounds());
+			(find("review-kept-source").expect("the file is not named"), find("lesson:review-card").expect("the card is not drawn"))
+		})
+		.unwrap();
+	assert!(source.right() <= card.right() && source.size.height > px(20.), "the name {source:?} is not wrapped in its card {card:?}");
+	assert_clean(&mut cx, window, 720., "a long file name under a kept sentence");
+}
+
 #[test]
 fn submitting_a_graded_choice_right_shows_immediate_green_verdict_while_waiting_for_teacher() {
 	let now = clock::now_ms();

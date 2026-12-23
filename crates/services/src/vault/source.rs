@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use gs_core::vault::note_file::Source;
+use gs_core::vault::note_file::{Source, fits_in_link};
 use gs_json::Json;
 use gs_search::chunks::range_span;
 
@@ -32,8 +32,7 @@ fn file_address(path: &str) -> String {
 fn source_line(vault: &Path, on_disk: Option<&str>, title: &str, page: Option<i64>) -> String {
 	let Some(path) = on_disk else { return title.to_owned() };
 	let page = page.map_or_else(String::new, |p| format!("#page={p}"));
-	// Obsidian ends an embed's path at any of these characters, and has no way to escape them.
-	let inside = Path::new(path).strip_prefix(vault).ok().map(|rel| rel.to_string_lossy().replace('\\', "/")).filter(|rel| !rel.contains(['#', '^', '|', '[', ']']));
+	let inside = Path::new(path).strip_prefix(vault).ok().map(|rel| rel.to_string_lossy().replace('\\', "/")).filter(|rel| fits_in_link(rel));
 	match inside {
 		Some(rel) => format!("![[{rel}{page}]]"),
 		None => {

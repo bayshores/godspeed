@@ -5,13 +5,14 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, SharedString, point, px, size};
 use gs_base::clock;
 use gs_core::study::progress::TopicStatus;
 
-use super::screens_graph::{ans, assert_picked_cluster_in_room, check_settled, fact, populated_graph_fixture, prepare_space_graph};
+use super::reach::click_in_sight;
+use super::screens_graph::{ans, assert_picked_cluster_in_room, check_settled, fact, populated_graph_fixture, prepare_space_graph, ungrouped};
 use super::screens_graph_feel::stars;
-use super::screens_graph_shapes::{SHAPES, SHORT, tag_of, topic_on_screen, wait};
+use super::screens_graph_shapes::{SHAPES, SHORT, first_topics, fly_into, place_topics, tag_of, topic_on_screen, wait};
 use super::screens_magnified::{down, scroll, send, to, up};
 use super::screens_space_sky::sky_data;
 use super::{click_and_settle, frames_asked_at_rest, open_in, settle, step_frame, ticked, views};
@@ -419,12 +420,110 @@ fn left_from_all_spaces_the_open_space_is_whole_again() {
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |f, cx| f.open_at(place, cx)));
 	wait(&mut cx, window);
+	assert_whole(&mut cx, &frame, false, "opened again");
+}
+
+/// All of the picture shows: the open space alone, or every space when `all`.
+fn assert_whole(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, all: bool, what: &str) {
 	let (cam, home) = cx.update(|cx| {
 		let g = frame.read(cx).graph().read(cx);
-		assert!(g.data.ready().is_some_and(|data| data.blocks.is_empty() && !data.facts.is_empty()), "the open space alone is not drawn");
+		assert!(g.data.ready().is_some_and(|data| data.blocks.is_empty() != all && !data.facts.is_empty()), "{what}: the wrong spaces are drawn (all: {all})");
 		let scene = g.last_scene.borrow();
 		let home = home_cam(scene.as_ref().expect("the Graph drew a scene").frame);
 		(g.cam.unwrap_or(home), home)
 	});
-	assert!((cam.z - home.z).abs() < 0.01 && (cam.x - home.x).abs() < 1. && (cam.y - home.y).abs() < 1., "the open space is not whole: {cam:?}, whole is {home:?}");
+	assert!((cam.z - home.z).abs() < 0.01 && (cam.x - home.x).abs() < 1. && (cam.y - home.y).abs() < 1., "{what}: the picture is not whole: {cam:?}, whole is {home:?}");
+}
+
+/// Escape pressed again while the camera flies back from all spaces still ends on the whole open space.
+#[test]
+fn escape_twice_in_all_spaces_ends_on_the_whole_open_space() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	click_and_settle(&mut cx, window, ctl("graph", "all-spaces"));
+	land(&mut cx, window, &frame, all_spaces_fixture());
+	wait(&mut cx, window);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	for press in ["first", "second"] {
+		let took = cx.update_window(window, |_, window, cx| graph.update(cx, |g, cx| g.escape(window, cx))).unwrap();
+		assert!(took, "the {press} Escape did nothing");
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		cx.background_executor.advance_clock(Duration::from_millis(100));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		assert_eq!(graph_spaces(&mut cx, &frame), Spaces::Narrowing, "the {press} Escape is not on the way back");
+	}
+	wait(&mut cx, window);
+	assert_eq!(graph_spaces(&mut cx, &frame), Spaces::One, "the way back ends");
+	land(&mut cx, window, &frame, populated_graph_fixture());
+	wait(&mut cx, window);
+	assert_whole(&mut cx, &frame, false, "after Escape twice");
+}
+
+/// A panel open across a change between one space and all closes onto the whole picture: the view
+/// it was opened from was a view of the other picture.
+#[test]
+fn a_panel_kept_across_all_spaces_closes_onto_the_whole_picture() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	// The last start has no topics yet, so its open fact gets one only as all spaces land.
+	for (widens, grouped) in [(true, true), (false, true), (true, false)] {
+		let what = format!("widens: {widens}, grouped: {grouped}");
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place.clone());
+		let graph = cx.update(|cx| frame.read(cx).graph().clone());
+		let open = if grouped { populated_graph_fixture() } else { ungrouped() };
+		cx.update(|cx| graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), open.clone(), cx)));
+		wait(&mut cx, window);
+		let all = join_spaces(Some(SPACE_ID.into()), [vec![open.clone()], other_spaces()].concat());
+		if !widens {
+			click_and_settle(&mut cx, window, ctl("graph", "all-spaces"));
+			land(&mut cx, window, &frame, all.clone());
+			wait(&mut cx, window);
+		}
+		cx.update(|cx| graph.update(cx, |g, cx| g.zoom_in(cx)));
+		wait(&mut cx, window);
+		cx.update(|cx| {
+			graph.update(cx, |g, cx| if grouped { g.pick_topic(Some("t_bayes".into()), cx) } else { g.pick_fact("f_bayes".into(), cx) });
+		});
+		wait(&mut cx, window);
+
+		click_and_settle(&mut cx, window, ctl("graph", "all-spaces"));
+		wait(&mut cx, window);
+		land(&mut cx, window, &frame, if widens { all } else { open });
+		wait(&mut cx, window);
+		assert!(cx.update(|cx| graph.read(cx).selected_topic.is_some()), "no panel is open under a topic ({what})");
+		cx.update(|cx| graph.update(cx, |g, cx| g.close_panel(cx)));
+		wait(&mut cx, window);
+		assert_whole(&mut cx, &frame, widens, &what);
+	}
+}
+
+/// Ungrouped is no topic: Find never matches its name, and the foot counts its facts alone, never
+/// after "0 topics" or as "1 topic".
+#[test]
+fn the_foot_counts_facts_in_no_topic_alone() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let mut data = first_topics(1);
+	let loose = small_space(Some(SPACE_ID), &[(LOOSE, "Ungrouped", &["p_loose_a", "p_loose_b"])]);
+	data.topics.extend(loose.topics);
+	data.facts.extend(loose.facts);
+	// What the learner types, or None for a camera in close on the loose facts; what shows; what does not.
+	let cases = [(Some("loose"), "match-facts-n", "match-topics-n"), (Some("group"), "no-match", "match-topics-n"), (None, "in-view-facts-n", "in-view-topics-n")];
+	for (typed, shows, never) in cases {
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place.clone());
+		cx.update(|cx| frame.read(cx).graph().clone().update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), data.clone(), cx)));
+		wait(&mut cx, window);
+		if let Some(word) = typed {
+			click_in_sight(&mut cx, window, ctl("graph", "find"));
+			wait(&mut cx, window);
+			cx.update_window(window, |_, window, cx| window.input(word, cx)).unwrap();
+			cx.run_until_parked();
+		} else {
+			place_topics(&mut cx, window, &frame, &[("t_basics", [0., 0.]), (LOOSE, [1., 1.])]);
+			fly_into(&mut cx, window, &frame, LOOSE);
+		}
+		wait(&mut cx, window);
+		let mut drawn = |name: &str| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(format!("txt:graph:{name}").into())).is_some()).unwrap();
+		assert!(drawn(shows), "{typed:?}: the foot does not show {shows}");
+		assert!(!drawn(never), "{typed:?}: the foot shows {never} for facts in no topic");
+	}
 }

@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from _data import DataError, add_common_arguments, data_root, print_json, read_chat, safe_path
+from _data import DataError, add_common_arguments, data_root, print_json, read_chat, safe_path, use_utf8_output
 
 QUESTION_TOOLS = {"quiz", "probe", "ask_user_question", "explain", "recall", "write_code"}
 LEARNING_TOOLS = QUESTION_TOOLS | {"problem", "conclude", "probe_done", "plan_init", "research", "pdf", "visual", "demo"}
@@ -28,6 +28,9 @@ MARKERS = {
     "graph-context", "probe-handoff", "subagent-steer", "subagent-abort", "plan-block",
     "practice-thinking", "practice-next", "problem-dismissed", "compaction",
     "space-context", "class-context", "today-context", "app-request",
+    "study-context", "homework-context", "idea", "keep-going", "opener-answer", "app-note",
+    "review", "keep-check", "analogy-drop", "phrase-drop", "own-tool", "plan-ended",
+    "plan-resumed", "test-passed",
 }
 ACCOUNTING = {
     "provider", "api", "model", "usage", "stopReason", "thinkingSignature",
@@ -431,6 +434,7 @@ def list_sessions(root: Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    use_utf8_output()
     parser = argparse.ArgumentParser(description=__doc__)
     add_common_arguments(parser)
     subparsers = parser.add_subparsers(dest="command", required=True)

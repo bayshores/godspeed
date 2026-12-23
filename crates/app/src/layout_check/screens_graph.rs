@@ -426,7 +426,7 @@ fn a_first_grouping_under_an_open_fact_keeps_the_learners_view() {
 }
 
 /// The sample graph before its first grouping: every fact under Ungrouped.
-fn ungrouped() -> GraphData {
+pub(super) fn ungrouped() -> GraphData {
 	let mut data = populated_graph_fixture();
 	data.topic_links.clear();
 	data.topics.truncate(1);

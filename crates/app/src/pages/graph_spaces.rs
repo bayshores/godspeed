@@ -74,12 +74,8 @@ impl GraphPage {
 			(false, Spaces::All) if self.shows_all() => {
 				self.spaces = Spaces::Narrowing;
 				self.fade = Some((now, false));
-				self.cam_topic = None;
-				self.pending_flight = None;
-				let target = self.last_scene.borrow().clone().and_then(|scene| self.open_space_view(&scene));
-				match target {
-					Some(target) => self.start_flight(target, cx),
-					None => self.narrowed(cx),
+				if !self.fly_to_open_space(cx) {
+					self.narrowed(cx);
 				}
 				self.finish_narrowing(now, cx);
 			}
@@ -88,6 +84,17 @@ impl GraphPage {
 			_ => {}
 		}
 		cx.notify();
+	}
+
+	/// Flies to the open space's part of the whole picture; false when the picture does not hold it.
+	pub(super) fn fly_to_open_space(&mut self, cx: &mut Context<Self>) -> bool {
+		self.cam_topic = None;
+		self.pending_flight = None;
+		let target = self.last_scene.borrow().as_ref().and_then(|scene| self.open_space_view(scene));
+		if let Some(target) = target {
+			self.start_flight(target, cx);
+		}
+		target.is_some()
 	}
 
 	/// The view of the whole picture that frames the open space as its own page does.
@@ -135,6 +142,8 @@ impl GraphPage {
 		// A glide runs in the picture being left, in its units.
 		self.cam_motion.stop();
 		self.cam_topic = None;
+		// So is the view a panel's close would fly back to: closing it now flies whole.
+		self.saved_back = None;
 		if all {
 			self.fade = Some((now, true));
 			self.pending_flight = Some(super::graph_camera::PendingFlight::Whole);

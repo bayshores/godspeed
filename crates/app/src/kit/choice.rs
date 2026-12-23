@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui_kit::base::{Selectable, Switch, SwitchTrack};
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ElementId, KeyDownEvent, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ElementId, KeyDownEvent, MouseButton, Pixels, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::changing;
 use super::glass::{Squeeze, scaled, squeezed_as};
@@ -34,6 +34,9 @@ pub(crate) struct ChoiceOption {
 	pub(crate) id: SharedString,
 	pub(crate) label: SharedString,
 }
+
+/// The space on each side of the words of an option drawn side by side.
+pub(crate) const OPTION_SIDE: Pixels = px(14.);
 
 /// How far the track has turned on when the knob changes between its off and on colors, either way.
 const KNOB_TURNS: f32 = 0.45;
@@ -177,7 +180,7 @@ pub(crate) fn segmented_while(spec: SegmentedSpec<'_>, on_pick: OnPickIndex, win
 				.disabled(off)
 				.dims(1.)
 				.h(cx.look().tokens.size.key)
-				.px(px(14.))
+				.px(OPTION_SIDE)
 				.corner(inner_radius)
 				.child(Words::new(opt.label, Role::Key, color).named(page, &opt.id))
 				.on_click(move |_, window, cx| on_pick(index, window, cx));

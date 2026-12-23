@@ -13,7 +13,7 @@ use gs_json::Json;
 use gs_services::app::teacher_name;
 
 use crate::bridge;
-use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::kit::files_in::{PICK_AGAIN, PickOptions, pick_paths};
 use crate::records::Read;
 use crate::records::files_ops::reveal_or_open_path;
 use crate::records::settings_plugins::{
@@ -314,11 +314,17 @@ impl SettingsPluginsPage {
 				let id = installed.id.clone();
 				self.drop_text_inputs(&id);
 				self.replace_plugin(installed);
-				if self.show_add || self.picked_id.is_none() {
+				// A line about a folder picked meanwhile is still to be read on the open sheet.
+				if self.error.is_none() && (self.show_add || self.picked_id.is_none()) {
 					self.pick_plugin(id, cx);
 				}
 			}
-			Err(err) => self.install_error = Some((asked, err.into())),
+			Err(err) => {
+				self.install_error = Some((asked, err.into()));
+				if self.install_error_here().is_some() {
+					self.error = None;
+				}
+			}
 		}
 		cx.notify();
 	}
@@ -347,7 +353,7 @@ impl SettingsPluginsPage {
 			Rc::new(move |paths, cx| {
 				if let Some(first) = paths.into_iter().next() {
 					let folder = first.to_string_lossy().into_owned();
-					let _ = entity.update(cx, |this, cx| this.install_folder(folder, cx));
+					let _ = entity.update(cx, |this, cx| this.land_picked_folder(folder, cx));
 				}
 			}),
 			move |why, cx| {
@@ -358,6 +364,17 @@ impl SettingsPluginsPage {
 			},
 			cx,
 		));
+	}
+
+	/// The folder chosen in the picker. One chosen while another plugin installs is not taken, and
+	/// the open sheet says so.
+	pub(crate) fn land_picked_folder(&mut self, folder: String, cx: &mut Context<Self>) {
+		if self.installing.is_some() {
+			self.error = Some(PICK_AGAIN.into());
+			cx.notify();
+			return;
+		}
+		self.install_folder(folder, cx);
 	}
 
 	pub(crate) fn install_folder(&mut self, folder: String, cx: &mut Context<Self>) {

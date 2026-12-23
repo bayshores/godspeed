@@ -17,8 +17,9 @@ use crate::pages::settings_plugins::SettingsPluginsPage;
 use crate::records::Read;
 use crate::records::settings_plugins::{InstalledPluginRecord, ListedPluginRecord};
 
-pub(super) fn draw_empty_sheet(page: &Entity<SettingsPluginsPage>, cx: &App) -> AnyElement {
+pub(super) fn draw_empty_sheet(page: &Entity<SettingsPluginsPage>, error: Option<SharedString>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.error_ink()).named(PAGE, "empty-error").wraps());
 	let add_page = page.clone();
 	sheet(cx)
 		.id(reg("settings-plugins:empty"))
@@ -31,6 +32,7 @@ pub(super) fn draw_empty_sheet(page: &Entity<SettingsPluginsPage>, cx: &App) -> 
 		.gap(px(12.))
 		.child(Words::new("No plugins yet.", Role::Display, tokens.text.one).named(PAGE, "empty-title"))
 		.child(Words::new("Add a plugin from godspeed's reviewed list or from a folder on your computer.", Role::Body, tokens.text.two).named(PAGE, "empty-body").wraps())
+		.children(err_el)
 		.child(h_flex().pt(px(4.)).child(keys::plain(PAGE, "empty-add", "Add a plugin", cx).on_click(move |_, _, cx| add_page.update(cx, SettingsPluginsPage::open_add))))
 		.test_support()
 		.into_any_element()
@@ -108,7 +110,7 @@ pub(super) fn draw_broken_sheet(
 		.pt(px(20.))
 		.pb(px(24.))
 		.gap(px(14.))
-		.child(Words::new(plugin.id.clone(), Role::Display, tokens.text.one).named(PAGE, "broken-title"))
+		.child(Words::new(plugin.id.clone(), Role::Display, tokens.text.one).named(PAGE, "broken-title").wraps())
 		.child(Words::new("This plugin couldn't load.", Role::Body, tokens.error_ink()).named(PAGE, "broken-label"))
 		.child(Words::new(load_err.to_owned(), Role::Code, tokens.text.two).named(PAGE, "broken-reason").wraps())
 		.children(err_el)

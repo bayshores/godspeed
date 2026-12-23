@@ -16,6 +16,7 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::lesson_bar::{LessonBar, PluginWindowStatus};
+use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::records::lesson_items::RecordItem;
 use crate::records::plugins_runtime::{DemoArtifact, DemoOutcome, PluginSlot, plugins_at};
@@ -116,6 +117,23 @@ fn a_long_space_name_leaves_the_plugins_tab_in_sight_at_the_largest_text() {
 		assert!((plugin.size.width - words.size.width - px(28.)).abs() <= px(1.), "the plugin's tab is cut: {plugin:?}, its name {words:?}");
 	})
 	.unwrap();
+}
+
+/// A plugin's long name is shown whole at the top of its page, on as many lines as it needs.
+#[test]
+fn a_long_plugin_name_wraps_on_its_page() {
+	let now_ms = clock::now_ms();
+	let place = Place::Plugin { space: "spc_prob".into(), plugin: "flashcards".into() };
+	let (mut cx, window, frame) = open_in(size(px(720.), px(HEIGHT)), move |_| views::with_data(now_ms), place);
+	let bar = seed_fixture_bar(&mut cx, window, &frame);
+	let mut long = sample_plugins_json()[0].clone();
+	long.get_mut("manifest").unwrap().try_set("name", "Flashcards with spaced repetition, image occlusion and shared decks for study groups").unwrap();
+	cx.update(|cx| bar.update(cx, |bar, cx| bar.apply_listed(&json!([long]), cx)));
+	settle(&mut cx, window);
+	let (name, card) = cx.update_window(window, |_, window, _| (window.find(ElementId::Name("txt:plugin-tab:name".into())).bounds(), window.find(reg("plugin-tab:card")).bounds())).unwrap();
+	assert!(name.right() <= card.right() && name.size.height > px(40.), "the name {name:?} is not wrapped in its card {card:?}");
+	let breaches = check_frame_rules(&mut cx, window, Width::of(px(720.)));
+	assert!(breaches.is_empty(), "a long plugin name:\n{}", breaches.join("\n"));
 }
 
 /// Verifies lesson bar plugin words, inline DemoCards (ready, failed, stopped, error), and Space plugin

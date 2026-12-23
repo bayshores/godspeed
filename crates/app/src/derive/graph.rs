@@ -57,7 +57,8 @@ pub(crate) struct FindMatches {
 }
 
 /// What Find lights: topics whose name matches or that hold a matching fact, and facts
-/// matching by name, statement or another name, or belonging to a matched topic. A text matches as
+/// matching by name, statement or another name, or belonging to a matched topic. Ungrouped is no
+/// topic to find by name, though a fact of its own that matches lights it. A text matches as
 /// Search matches a chat's title (`fuzzy_score`): it holds every typed word, in any case. The other
 /// names are in `propositions` alone, which hold no fact of a topic the teacher only sketched.
 pub(crate) fn find_matches(query: &str, topics: &[GraphTopicRecord], facts: &[GraphFactRecord], propositions: &[GraphProposition]) -> Option<FindMatches> {
@@ -65,7 +66,7 @@ pub(crate) fn find_matches(query: &str, topics: &[GraphTopicRecord], facts: &[Gr
 		return None;
 	}
 	let hit = |text: &str| fuzzy_score(query, text).is_some();
-	let named: HashSet<String> = topics.iter().filter(|t| hit(&t.name)).map(|t| t.id.to_string()).collect();
+	let named: HashSet<String> = topics.iter().filter(|t| !t.ungrouped && hit(&t.name)).map(|t| t.id.to_string()).collect();
 	let known: HashSet<&str> = propositions.iter().filter(|p| fact_matches(query, p)).map(|p| p.id.as_ref()).collect();
 	let mut hits = FindMatches { topics: named.clone(), facts: HashSet::new() };
 	for f in facts {
@@ -541,6 +542,16 @@ mod tests {
 		// Search's rule: every typed word, in any order; skipped letters do not match.
 		assert!(find_matches("queue uses", &topics, &facts, &[]).unwrap().facts.contains("f2"));
 		assert!(find_matches("qeue", &topics, &facts, &[]).unwrap().facts.is_empty());
+	}
+
+	#[test]
+	fn find_never_matches_ungrouped_by_name_but_keeps_its_matching_facts_lit() {
+		let topics = vec![sample_topic("t1", "Bayes"), GraphTopicRecord { ungrouped: true, ..sample_topic("loose", "Ungrouped") }];
+		let facts = vec![sample_fact("f1", "t1", "Evidence", "What was seen."), sample_fact("f2", "loose", "Prior", "Initial belief.")];
+		let by_name = find_matches("group", &topics, &facts, &[]).unwrap();
+		assert!(by_name.topics.is_empty() && by_name.facts.is_empty(), "Ungrouped was found as a topic: {by_name:?}");
+		let by_fact = find_matches("prior", &topics, &facts, &[]).unwrap();
+		assert!(by_fact.facts.contains("f2") && by_fact.topics.contains("loose"), "a loose fact that matches is not lit: {by_fact:?}");
 	}
 
 	#[test]

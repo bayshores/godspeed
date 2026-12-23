@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 use gs_json::Json;
 
 use super::settings_plugins_sheets::{draw_add_sheet, draw_broken_sheet, draw_empty_sheet, draw_remove_confirm};
@@ -14,13 +14,13 @@ use super::settings_plugins_sheets::{draw_add_sheet, draw_broken_sheet, draw_emp
 use crate::derive::settings_agent::SETTINGS_TWO_COL_MIN;
 use crate::derive::settings_agent::SEGMENTED_MAX;
 use crate::derive::settings_plugins::{plugin_line, update_for_plugin};
-use crate::kit::choice::{ChoiceOption, SelectSpec, segmented, select, switch};
+use crate::kit::choice::{ChoiceOption, OPTION_SIDE, SelectSpec, segmented, select, switch};
 use crate::kit::error_line::error_line;
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, width_of};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 #[cfg(all(test, target_os = "macos"))]
@@ -30,6 +30,8 @@ use crate::records::Read;
 use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginState, ListedPluginRecord, PluginSettingKind, PluginSettingSpec};
 
 pub(super) const PAGE: &str = "settings-plugins";
+/// How wide a setting's box and its Save key are together, and the most room the options of a choice drawn side by side take.
+const CONTROL_WIDTH: Pixels = px(250.);
 
 /// Renders Settings → Plugins inside its own scrolling page region (used by standalone layout checks).
 #[cfg(all(test, target_os = "macos"))]
@@ -86,7 +88,7 @@ pub(crate) fn draw_section(page: &Entity<SettingsPluginsPage>, wide: bool, windo
 			InstalledPluginState::Broken { error: load_err } => draw_broken_sheet(page, plugin, load_err, asking_remove, error, cx),
 		}
 	} else {
-		draw_empty_sheet(page, cx)
+		draw_empty_sheet(page, error, cx)
 	};
 
 	if wide {
@@ -223,7 +225,7 @@ fn draw_plugin_sheet(
 				.items_center()
 				.justify_between()
 				.gap(px(16.))
-				.child(Words::new(loaded.name.clone(), Role::Display, tokens.text.one).named(PAGE, "sheet-title"))
+				.child(Words::new(loaded.name.clone(), Role::Display, tokens.text.one).named(PAGE, "sheet-title").wraps())
 				.child(enable_sw),
 		)
 		.child(Words::new(about, Role::Ui, tokens.text.two).named(PAGE, "sheet-about").wraps())
@@ -253,7 +255,7 @@ fn draw_setting_row(
 			let key = spec.key.clone();
 			switch(PAGE, &thing, on, spec.label.clone(), Rc::new(move |next, _, cx| p.update(cx, |s, cx| s.set_setting_value(pid.clone(), key.clone(), Json::from(next), cx))), window, cx)
 		}
-		PluginSettingKind::Choice(opts) if opts.len() <= SEGMENTED_MAX => {
+		PluginSettingKind::Choice(opts) if fits_side_by_side(opts, window, cx) => {
 			let cur = val.as_str().unwrap_or_default();
 			let picked = opts.iter().position(|o| o == cur).unwrap_or(0);
 			let choice_opts = opts.iter().enumerate().map(|(j, o)| ChoiceOption { id: format!("opt-{index}-{j}").into(), label: o.clone().into() }).collect();
@@ -308,7 +310,7 @@ fn draw_setting_row(
 			let save_btn = keys::quiet(PAGE, &format!("{thing}-save"), "Save", cx)
 				.on_click(move |_, _, cx| save_page.update(cx, |s, cx| s.save_field_setting(pid.clone(), key.clone(), kind.clone(), cx)));
 			h_flex()
-				.w(px(250.))
+				.w(CONTROL_WIDTH)
 				.flex_none()
 				.items_center()
 				.gap(px(8.))
@@ -327,6 +329,12 @@ fn draw_setting_row(
 		.child(div().flex_1().min_w_0().child(Words::new(spec.label.clone(), Role::Section, tokens.text.one).named(PAGE, &format!("{thing}-label")).wraps()))
 		.child(control)
 		.into_any_element()
+}
+
+/// Whether the options of a choice are drawn side by side: few of them, and short enough to leave
+/// the setting's own name its room.
+fn fits_side_by_side(options: &[String], window: &Window, cx: &App) -> bool {
+	options.len() <= SEGMENTED_MAX && options.iter().map(|option| width_of(option, Role::Key, window, cx) + OPTION_SIDE * 2.).sum::<Pixels>() <= CONTROL_WIDTH
 }
 
 fn draw_plugin_footer(
@@ -380,7 +388,7 @@ fn draw_plugin_footer(
 		.gap_x(px(24.))
 		.gap_y(px(12.))
 		.pt(px(24.))
-		.child(Words::new(meta, Role::Ui, tokens.text.two).named(PAGE, "plugin-meta"))
+		.child(div().min_w_0().max_w_full().child(Words::new(meta, Role::Ui, tokens.text.two).named(PAGE, "plugin-meta").cut()))
 		.child(h_flex().flex_none().items_center().gap(px(8.)).children(update_btn).child(show_btn).child(remove_btn))
 		.into_any_element()
 }

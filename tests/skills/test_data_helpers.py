@@ -127,8 +127,14 @@ class DataHelpersTest(unittest.TestCase):
         self.assertEqual(target.read_bytes(), before)
         self.assertEqual(sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*")), ["chats", "chats/chat_one.json"])
 
+    def test_every_chat_format_the_app_has_saved_is_read(self):
+        for version in (1, 2, 3):
+            with self.subTest(version=version):
+                self.save_chat(version=version)
+                self.assertEqual(_data.read_chat(self.root, "chat_one"), self.record(version=version))
+
     def test_future_chat_version_is_refused(self):
-        self.save_chat(version=2)
+        self.save_chat(version=4)
         with self.assertRaisesRegex(_data.DataError, "Update the skill"):
             _data.read_chat(self.root, "chat_one")
         self.save_chat(version=True)

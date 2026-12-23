@@ -12,7 +12,7 @@ use gs_core::spaces::today_note::{day_label, local_day};
 use gs_core::vault::base_file::base_text;
 use gs_core::vault::frontmatter::{Doc, Owner, scalar_block};
 use gs_core::vault::mistakes::{Mistake, line_kind};
-use gs_core::vault::note_file::{self, Merged, NoteData, Source, note_name};
+use gs_core::vault::note_file::{self, Merged, NoteData, Source, fits_in_link, note_name};
 use gs_core::vault::note_keys::{OWNER_KEY, confidence_word};
 use gs_core::vault::note_record::{NoteState, written_fields, written_of};
 use gs_core::vault::sections::{Kind, Sections};
@@ -242,6 +242,9 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 		let name = composed(link).to_lowercase();
 		if !seen.link_names.contains(&name) && !recorded_names(app, vault).contains(&name) {
 			return Err(Unwritten::Refused(format!("There is no note named \"{link}\" to link to.")));
+		}
+		if !fits_in_link(link) {
+			return Err(Unwritten::Refused(format!("No link can lead to the note \"{link}\": a link cannot hold #, ^, |, [ or ].")));
 		}
 	}
 	if let Some(path) = &req.covered_by
@@ -905,6 +908,20 @@ mod tests {
 		write_vault_note(&fx.app, &fx.request("t2", json!({ "text": "y", "links": ["Binary search", "sorting"] }))).unwrap();
 		let text = fx.read("CSE 21/Pigeonhole.md");
 		assert!(text.contains("[[Binary search]]") && text.contains("[[sorting]]"), "{text}");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_link_has_the_name_the_note_has_on_disk() {
+		let fx = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+		fx.write("Mine/What is entropy?.md", "Disorder.");
+		fx.write("Mine/Notes on C#.md", "Classes.");
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "covered_by": "Mine/What is entropy?.md" }))).unwrap();
+		let why = write_vault_note(&fx.app, &fx.request("t2", json!({ "text": "y", "links": ["Notes on C#"] }))).unwrap_err();
+		assert!(why.starts_with("No link can lead to the note \"Notes on C#\""), "{why}");
+		write_vault_note(&fx.app, &fx.request("t2", json!({ "text": "y", "links": ["What is entropy?"] }))).unwrap();
+		let text = fx.read("CSE 21/Pigeonhole.md");
+		assert!(text.contains("## Related\n- [[What is entropy?]]\n"), "{text}");
 	}
 
 	#[test]

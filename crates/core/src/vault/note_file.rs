@@ -30,6 +30,7 @@ pub struct NoteData {
 	pub recall: Option<String>,
 	/// Oldest first, so a later one has the newest wording.
 	pub mistakes: Vec<Mistake>,
+	/// Names of notes that are there, as their files have them.
 	pub links: Vec<String>,
 	pub source: Option<Source>,
 	pub words: Option<String>,
@@ -70,9 +71,17 @@ pub struct Merged {
 	pub kept_sections: Vec<String>,
 }
 
-/// A note name that works in a `[[link]]` and as a file name on every OS.
+/// Obsidian ends the name in a `[[link]]` or an embed at any of these, and has no way to escape them.
+const ENDS_A_LINK: [char; 5] = ['#', '^', '|', '[', ']'];
+
+/// Whether a link or an embed can hold the name or path of a file that is there.
+pub fn fits_in_link(name: &str) -> bool {
+	!name.contains(ENDS_A_LINK)
+}
+
+/// A name for a new note that works in a `[[link]]` and as a file name on every OS.
 pub fn note_name(title: &str) -> String {
-	let name = safe_entry_name(title).replace(['[', ']', '#', '^'], "-");
+	let name = safe_entry_name(title).replace(ENDS_A_LINK, "-");
 	name.trim().to_owned()
 }
 
@@ -144,8 +153,8 @@ fn key_blocks(data: &NoteData, mistake_kinds: &[String], last: &Written) -> Vec<
 		out.push((NEXT_REVIEW_KEY, scalar_block(NEXT_REVIEW_KEY, data.next_review.as_deref().unwrap_or(""))));
 	}
 	out.push((FACTS_KEY, list_block(FACTS_KEY, &data.facts)));
-	if let Some(up) = &data.up {
-		out.push((UP_KEY, scalar_block(UP_KEY, &format!("[[{}]]", note_name(up)))));
+	if let Some(up) = data.up.as_deref().filter(|name| fits_in_link(name)) {
+		out.push((UP_KEY, scalar_block(UP_KEY, &format!("[[{up}]]"))));
 	}
 	out.into_iter().map(|(key, block)| (key.to_owned(), block)).collect()
 }
@@ -178,7 +187,7 @@ fn update_key(doc: &mut Doc, key: &str, block: &str, last: &Written, written: &m
 fn update_sections(body: &mut Sections, data: &NoteData, last: &Written, written: &mut Written, kept: &mut Vec<String>) {
 	let own_name = note_name(&data.title).to_lowercase();
 	let mut seen = HashSet::from([own_name]);
-	let links: Vec<String> = data.links.iter().filter(|l| !l.trim().is_empty()).map(|l| note_name(l)).filter(|n| seen.insert(n.to_lowercase())).collect();
+	let links: Vec<String> = data.links.iter().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty() && seen.insert(l.to_lowercase())).collect();
 	let wanted = [
 		(Kind::Recall, data.recall.as_deref().map(sections::recall_text)),
 		(Kind::InShort, data.text.as_deref().map(sections::in_short_text)),
@@ -487,6 +496,25 @@ mod tests {
 	}
 
 	#[test]
+	fn a_mistake_the_learner_ticked_or_struck_stays_one_mistake() {
+		let line = "- Bar count (Nov 20): counted k bars instead of k - 1";
+		for theirs in [line.replace("- Bar", "- [x] Bar"), format!("- ~~{}~~", &line[2..])] {
+			let newer = NoteData { mistakes: vec![mistake("bar count", "again", "Nov 24")], ..data() };
+			let (edited, merged) = edit_and_merge(line, &theirs, newer);
+			assert_eq!(merged.text, edited, "the line and the property stay as they are");
+		}
+	}
+
+	#[test]
+	fn remarks_the_learner_put_under_mistakes_are_not_mistakes() {
+		let mine = "- Bar count (Nov 20): counted k bars instead of k - 1\n\t- redo problem 4\n\t- ask in section\n- Sign error: minus\n  - see page 3\n  - and page 9";
+		let newer = NoteData { mistakes: vec![mistake("off by one", "fix", "Nov 24")], ..data() };
+		let (_, merged) = edit_and_merge("- Bar count (Nov 20): counted k bars instead of k - 1", mine, newer);
+		assert!(merged.text.contains(&format!("## Mistakes to remember\n{mine}\n- Off by one (Nov 24): fix\n\n## Related")), "{}", merged.text);
+		assert!(merged.text.contains("mistakes:\n  - bar count\n  - sign error\n  - off by one\nnext_review"), "{}", merged.text);
+	}
+
+	#[test]
 	fn a_missing_mistakes_section_comes_back_for_new_lines() {
 		let (_, merged) = edit_and_merge("## Mistakes to remember\n- Bar count (Nov 20): counted k bars instead of k - 1\n\n", "", data());
 		assert!(merged.text.contains("## My words\nStars are units, bars are walls.\n\n## Mistakes to remember\n- Bar count (Nov 20): counted k bars instead of k - 1\n\n## Related"));
@@ -537,15 +565,18 @@ mod tests {
 	}
 
 	#[test]
-	fn unsafe_characters_in_names_are_replaced() {
+	fn unsafe_characters_are_replaced_in_a_new_name_and_kept_in_a_link() {
 		assert_eq!(note_name("Big [O] #1 ^2 | a/b"), "Big -O- -1 -2 - a-b");
 		assert_eq!(file_name("Sets: A or B?"), "Sets- A or B-.md");
 		let mut d = data();
 		d.title = "Stars [and] bars".to_owned();
-		d.links = vec!["Back|alias".to_owned(), "stars -and- bars".to_owned(), "  ".to_owned(), "Sec#tion".to_owned()];
+		d.links = vec!["What is entropy?".to_owned(), "stars -and- bars".to_owned(), "  ".to_owned(), "Etc.".to_owned(), "etc.".to_owned()];
+		d.up = Some("Why \"21\"?".to_owned());
+		let text = build("tpc_1", &d).text;
+		assert!(text.contains("## Related\n- [[What is entropy?]]\n- [[Etc.]]\n\n"), "{text}");
+		assert_eq!(Doc::parse(&text).block(UP_KEY).unwrap().text.trim_end(), r#"up: "[[Why \"21\"?]]""#);
 		d.up = Some("CSE [21]".to_owned());
 		let text = build("tpc_1", &d).text;
-		assert!(text.contains("## Related\n- [[Back-alias]]\n- [[Sec-tion]]\n"), "{text}");
-		assert!(text.contains("up: \"[[CSE -21-]]\"\n"));
+		assert!(Doc::parse(&text).block(UP_KEY).is_none(), "no link can hold that name: {text}");
 	}
 }

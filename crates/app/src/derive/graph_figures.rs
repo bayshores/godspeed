@@ -358,24 +358,30 @@ pub(crate) fn fact_path(lines: &[FigureLine], fact_id: &str) -> (HashSet<String>
 	(walk(true), walk(false))
 }
 
-/// Counts topics, facts, and lit facts currently inside `view`.
+/// Counts topics, facts, and lit facts currently inside `view`. Facts in no topic yet count only
+/// when no topic has a fact in view.
 pub(crate) fn count_in_view(sky: &Sky, view: Rect, fact_by_id: &HashMap<&str, &GraphFactRecord>, places: Option<&HashMap<String, (f32, f32)>>) -> InView {
+	let inside = |st: &Star| {
+		let (x, y) = places.and_then(|p| p.get(&st.id).copied()).unwrap_or((st.cx, st.cy));
+		x >= view.x0 && x <= view.x1 && y >= view.y0 && y <= view.y1
+	};
 	let mut seen: Vec<(&Cluster, usize)> = Vec::new();
-	for k in &sky.clusters {
-		if k.muted || k.stars.is_empty() {
-			continue;
-		}
-		let n = k
-			.stars
-			.iter()
-			.filter(|st| {
-				let (x, y) = places.and_then(|p| p.get(&st.id).copied()).unwrap_or((st.cx, st.cy));
-				x >= view.x0 && x <= view.x1 && y >= view.y0 && y <= view.y1
-			})
-			.count();
+	for k in sky.clusters.iter().filter(|k| !k.muted) {
+		let n = k.stars.iter().filter(|st| inside(st)).count();
 		if n > 0 {
 			seen.push((k, n));
 		}
+	}
+	if seen.is_empty() {
+		let loose: Vec<&GraphFactRecord> = sky
+			.clusters
+			.iter()
+			.filter(|k| k.muted)
+			.flat_map(|k| k.stars.iter())
+			.filter(|st| inside(st))
+			.filter_map(|st| fact_by_id.get(st.id.as_str()).copied())
+			.collect();
+		return InView { topics: 0, facts: loose.len(), lit: loose.iter().filter(|f| fact_is_lit(f)).count(), name: None };
 	}
 	let half: Vec<&Cluster> = seen.iter().filter(|(k, n)| 2 * n >= k.stars.len()).map(|(k, _)| *k).collect();
 	let counted: Vec<&Cluster> = if !half.is_empty() {
@@ -503,6 +509,26 @@ mod tests {
 		let (nx, ny) = proj.screen(k.cx, above.y0 + 1.);
 		assert_eq!(hit(NameSide::Above, nx, ny), Some(CanvasHit::Topic("t_prob".to_owned())));
 		assert_eq!(hit(NameSide::Below, nx, ny), None);
+	}
+
+	#[test]
+	fn facts_in_no_topic_count_only_when_no_topic_is_in_view() {
+		let (mut topics, links, facts, _) = mk_fixture();
+		topics[0].ungrouped = true;
+		let (sky, _) = fit_picture(&topics, &links, &facts, 1000., 600.);
+		let by_id: HashMap<&str, &GraphFactRecord> = facts.iter().map(|f| (f.id.as_ref(), f)).collect();
+		let around = |id: &str| {
+			let k = sky.cluster(id).unwrap();
+			Rect { x0: k.cx - k.r, y0: k.cy - k.r, x1: k.cx + k.r, y1: k.cy + k.r }
+		};
+		let seen = |view: Rect| {
+			let iv = count_in_view(&sky, view, &by_id, None);
+			(iv.topics, iv.facts, iv.lit, iv.name)
+		};
+		assert_eq!(seen(around("t_prob")), (0, 2, 1, None), "the loose facts in view are not counted");
+		assert_eq!(seen(Rect { x0: 0., y0: 0., x1: sky.width, y1: sky.height }).0, 1, "Ungrouped counts as a topic");
+		assert_eq!(seen(Rect { x0: 0., y0: 0., x1: sky.width, y1: sky.height }).1, 2, "loose facts count beside a topic's");
+		assert_eq!(seen(Rect { x0: -9., y0: -9., x1: -8., y1: -8. }), (0, 0, 0, None));
 	}
 
 	/// The fixture's sky with Bayes' Theorem centered `dy` under Probability.

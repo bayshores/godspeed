@@ -90,3 +90,12 @@ describe("the look a plugin's page gets", () => {
 		assert.deepEqual(sent.sort(), promised.sort());
 	});
 });
+
+describe("the newest chat format the godspeed skill reads", () => {
+	it("is the one the app saves", () => {
+		const skill = /^NEWEST_CHAT_VERSION = (\d+)$/m.exec(read("integrations/skills/godspeed/scripts/_data.py"))?.[1];
+		const app = /const CURRENT_CHAT_VERSION: i64 = (\d+);/.exec(read("crates/core/src/contracts/chat.rs"))?.[1];
+		assert.ok(app !== undefined, "no CURRENT_CHAT_VERSION found");
+		assert.equal(skill, app);
+	});
+});

@@ -15,7 +15,7 @@ use gs_agent::tools::vault_note::{WriteVaultNote, write_vault_note_tool};
 use gs_agent::vault::notes_block::{Block, Entry, Mistake, Section, Topic, Words, notes_block};
 use gs_base::tasks::detach;
 use gs_base::{clock, fsx, time};
-use gs_core::vault::note_file::note_name;
+use gs_core::vault::note_file::fits_in_link;
 use gs_core::vault::note_keys::confidence_word;
 use gs_core::vault::note_record::NoteState;
 use gs_core::vault::note_tool::{ASKS_MAX, LINKS_MAX, WORDS_MAX};
@@ -435,7 +435,8 @@ impl Context<'_> {
 			with_reader(app, |r| r.search(&facts.name, 8).into_iter().filter(|h| h.owner == VaultOwner::Learner).take(COVERING_PER_TOPIC).map(|h| (h.path, h.snippet)).collect()).unwrap_or_default()
 		};
 		let mut links: Vec<(String, bool)> = record["notes"].as_obj().into_iter().flatten().filter(|(id, n)| id.as_str() != facts.id && n["spaceId"].as_str() == Some(space_id) && state_of(n) != Some(NoteState::Removed)).filter_map(|(_, n)| n["path"].as_str().filter(|path| may_link_to(vault, path)).map(|p| (file_stem(p), false))).collect();
-		links.extend(covering.iter().filter_map(|(path, _)| with_reader(app, |r| r.note(path).map(|n| (note_name(&n.name), true))).ok().flatten()));
+		links.extend(covering.iter().filter_map(|(path, _)| with_reader(app, |r| r.note(path).map(|n| (n.name.clone(), true))).ok().flatten()));
+		links.retain(|(name, _)| fits_in_link(name));
 		links.truncate(LINKS_MAX);
 		Some(Topic {
 			id: facts.id.clone(),

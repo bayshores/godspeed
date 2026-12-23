@@ -10,7 +10,7 @@ use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::math::{Formula, Laid, Placement, lay_out};
+use crate::math::{Formula, Laid, Placement, lay_out, on_its_own_line};
 
 /// The calculator preview chip's math size.
 const CALC_SIZE: f32 = 15.;
@@ -51,12 +51,14 @@ pub(crate) fn draw_calc_preview(
 	let preview = preview?;
 	let tokens = &cx.look().tokens;
 	let value_el: AnyElement = match &preview.laid {
-		Some(laid) => Formula::new(laid.clone(), px(CALC_SIZE), tokens.text.one).into_any_element(),
-		None => Words::new(preview.fallback.clone(), Role::Ui, tokens.text.one).named("lesson", "calc-ans").into_any_element(),
+		Some(laid) => on_its_own_line("calc-answer", Formula::new(laid.clone(), px(CALC_SIZE), tokens.text.one)),
+		None => Words::new(preview.fallback.clone(), Role::Ui, tokens.text.one).named("lesson", "calc-ans").cut().into_any_element(),
 	};
 	let chip = Key::new(ctl("lesson", "calc-keep"), KeyKind::Tile)
 		.h_auto()
 		.min_h(tokens.size.key)
+		.min_w_0()
+		.max_w_full()
 		.px(px(10.))
 		.py(px(4.))
 		.gap(px(8.))

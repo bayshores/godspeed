@@ -7,7 +7,7 @@ use std::time::Instant;
 use gpui_kit::{Context, SharedString, Window};
 
 use super::graph::{CachedScene, GraphPage};
-use super::graph_spaces::anchor_origin;
+use super::graph_spaces::{Spaces, anchor_origin};
 use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_sketched_topic, cam_on_topic, clamp_cam, ease_out_cubic, home_cam, is_near, kept_view, nothing_grouped, pitch_of, view_rect, zoom_centered, zoomed};
 use crate::derive::graph_figures::{Figures, count_in_view};
 use crate::derive::graph_layout::{Cluster, Sky};
@@ -41,8 +41,7 @@ impl GraphPage {
 		let before = self.last_scene.borrow_mut().replace(Rc::clone(&effective));
 
 		let frame = effective.frame;
-		let frame_changed = self.cam_frame != Some(frame);
-		self.cam_frame = Some(frame);
+		let new_sky = self.cam_drawn.replace((frame, self.data_version)) != Some((frame, self.data_version));
 		let z_max = effective.top_zoom();
 		// Across a change between one space and all of them, the new picture takes the old view.
 		let carried = match self.carry.take() {
@@ -55,7 +54,7 @@ impl GraphPage {
 				false
 			}
 		};
-		let frame_changed = frame_changed && !carried;
+		let relaid = new_sky && !carried;
 		if let Some(pending) = self.pending_flight.take() {
 			let target = resolve_target(&effective, &pending);
 			if let Some(target) = target {
@@ -63,7 +62,7 @@ impl GraphPage {
 					PendingFlight::Topic(id) => Some(id.clone()),
 					PendingFlight::Whole => None,
 				};
-				let from = self.cam.map_or_else(|| home_cam(frame), |c| if frame_changed { clamp_cam(c, frame, z_max) } else { c });
+				let from = self.cam.map_or_else(|| home_cam(frame), |c| if relaid { clamp_cam(c, frame, z_max) } else { c });
 				if cx.reduce_motion() || same_cam(from, target) {
 					self.cam = Some(target);
 					self.flight = None;
@@ -71,9 +70,10 @@ impl GraphPage {
 					self.flight = Some(CameraFlight { from, to: target, target: Some(pending), started: now });
 				}
 			}
-		} else if frame_changed {
-			// When the bottom slip opens, closes or the window resizes, the sky lays out for the
-			// new canvas shape; retarget any active flight or focused topic to the new coordinates.
+		} else if relaid {
+			// When the bottom slip opens or closes, the window resizes or new data lands, the sky is
+			// laid out again; retarget any active flight or focused topic to the new coordinates.
+			// The topics jump to their new places, so the camera does too, never flying after them.
 			if let Some(flight) = self.flight.as_mut() {
 				flight.from = clamp_cam(flight.from, frame, z_max);
 				flight.to = flight
@@ -169,16 +169,35 @@ impl GraphPage {
 		}
 	}
 
-	/// Flies back out to the whole space.
+	/// Flies back out to the whole space. On the way back from all spaces, whose picture is still
+	/// drawn, the whole is the open space's part of it: the camera carries over to the open space alone.
 	pub(crate) fn fly_whole(&mut self, cx: &mut Context<Self>) {
+		if self.spaces != Spaces::All && self.shows_all() && self.fly_to_open_space(cx) {
+			return;
+		}
 		self.cam_topic = None;
 		self.pending_flight = Some(PendingFlight::Whole);
 		cx.notify();
 	}
 
-	/// Before the first topic is picked: keeps the view that closing its panel flies back to.
+	/// Flies with the topics as they glide to their places in `to`: to the followed topic's new
+	/// place, or keeping a view zoomed in by hand on the topic it is on.
+	pub(super) fn fly_with_layout(&mut self, to: &CachedScene, cx: &mut Context<Self>) {
+		let followed = self.cam_topic.as_deref().and_then(|id| topic_target(to, id));
+		let target = followed.or_else(|| {
+			let cur = self.flight.as_ref().map(|f| f.to).or(self.cam).filter(|c| zoomed(*c))?;
+			let kept = view_on_new_sky(cur, self.last_scene.borrow().as_deref()?, to)?;
+			Some(clamp_cam(kept, to.frame, to.top_zoom()))
+		});
+		if let Some(target) = target {
+			self.start_flight(target, cx);
+		}
+	}
+
+	/// Before the first topic is picked: keeps the view that closing its panel flies back to. While
+	/// the view is still to be carried between one space and all, it is in the old picture's units.
 	fn keep_way_back(&mut self) {
-		if self.selected_topic.is_none() {
+		if self.selected_topic.is_none() && self.carry.is_none() {
 			self.saved_back = self.cam.or_else(|| self.last_scene.borrow().as_ref().map(|s| home_cam(s.frame)));
 		}
 	}

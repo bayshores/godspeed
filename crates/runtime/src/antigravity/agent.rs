@@ -224,6 +224,13 @@ impl AgyConnection {
 			&& let Err(err) = self.0.rpc.request(wire::SET_CONFIG_OPTION, wire::set_config_option(&id, "model", model)).await
 		{
 			eprintln!("[{LABEL}] set model {model} on {id}: {err}");
+			// Pending, so the first turn asks again and stops if it is refused, instead of running on
+			// another model. An effort is checked against its model, so it waits too.
+			if let Some(session) = self.0.sessions.lock().get(&id) {
+				*session.model.lock() = Some(model.to_owned());
+				*session.effort.lock() = spec.effort.clone().map(Some);
+			}
+			return Ok(opened);
 		}
 		if let Some(effort) = spec.effort.as_deref()
 			&& let Err(err) = self.0.rpc.request(wire::SET_CONFIG_OPTION, wire::set_config_option(&id, "thought_level", effort)).await

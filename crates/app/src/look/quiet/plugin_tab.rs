@@ -86,7 +86,7 @@ pub(crate) fn plugin_tab(model: &PluginTabModel, room: Room, cx: &mut App) -> An
 			v_flex()
 				.w_full()
 				.gap(px(4.))
-				.child(Words::new(shown.name.clone(), Role::Display, tokens.text.one).named(PAGE, "name"))
+				.child(Words::new(shown.name.clone(), Role::Display, tokens.text.one).named(PAGE, "name").wraps())
 				.children(shown.summary.map(|sum| Words::new(plugin_line(&sum, &shown.network, &shown.uses, &model.teacher), Role::Body, tokens.text.two).named(PAGE, "summary").wraps())),
 		)
 		.child(Words::new(status_line, Role::Ui, status_color).named(PAGE, "status").wraps())

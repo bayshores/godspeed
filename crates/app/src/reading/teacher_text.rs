@@ -18,7 +18,7 @@ use gpui_kit::TestSupportExt as _;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::band::{Bands, find_tone, marked_objects};
-use super::cite::{MarkHover, Source, SourceMarks, number_marks, whole_marks};
+use super::cite::{MarkHover, NumberedSources, Source, SourceMarks, number_marks, whole_marks};
 use super::code_copy;
 use super::code_lines;
 use super::diagram::MermaidDiagram;
@@ -141,7 +141,7 @@ pub(crate) struct TeacherText {
 	math: Arc<MathTally>,
 	/// Last measured column width in logical pixels (f32 bits) for fitting wide inline math.
 	width: Arc<AtomicU32>,
-	sources: Arc<Vec<Source>>,
+	sources: NumberedSources,
 	/// Where a clicked source mark sends its number.
 	marks: UnboundedSender<usize>,
 	/// Where a source mark says that the pointer entered or left it.
@@ -185,7 +185,9 @@ impl TeacherText {
 	}
 
 	fn create(text: &str, reveal: Option<Reveal>, finished: bool, cx: &mut Context<Self>) -> Self {
-		let (marked, sources) = number_marks(text);
+		let (marked, numbered) = number_marks(text);
+		let sources = NumberedSources::default();
+		sources.set(numbered);
 		let shown = normalize_callouts(&show_tags(&transform_math_delimiters(&marked)));
 		let state = cx.new(|cx| {
 			let motion = TextViewMotion::default().with_stream_fade(LETTER_FADE).with_stream_fade_easing(Easing::Linear).with_letter_pace(LETTERS_A_SECOND, MOST_BEHIND);
@@ -224,7 +226,7 @@ impl TeacherText {
 			finished,
 			math: Arc::default(),
 			width: Arc::new(AtomicU32::new(0)),
-			sources: Arc::new(sources),
+			sources,
 			marks: opened,
 			hover_marks,
 			lit_mark: None,
@@ -252,9 +254,8 @@ impl TeacherText {
 	}
 
 	fn open(&mut self, number: usize, cx: &mut Context<Self>) {
-		// The teacher's text can hold a tag written by hand, with any number in it.
-		if let Some(source) = number.checked_sub(1).and_then(|at| self.sources.get(at)) {
-			cx.emit(SourceOpened(source.clone()));
+		if let Some(source) = self.sources.get(number) {
+			cx.emit(SourceOpened(source));
 		}
 	}
 
@@ -265,7 +266,7 @@ impl TeacherText {
 			return;
 		}
 		self.lit_mark = number.map(|_| mark);
-		let next = number.and_then(|n| n.checked_sub(1)).and_then(|at| self.sources.get(at)).cloned();
+		let next = number.and_then(|number| self.sources.get(number));
 		if self.hovered_source != next {
 			self.hovered_source = next.clone();
 			cx.emit(SourceHovered(next));
@@ -321,10 +322,11 @@ impl TeacherText {
 	/// Hands `text` to the view with its marks numbered.
 	fn show_marked(&mut self, text: &str, cx: &mut Context<Self>) {
 		let (marked, sources) = number_marks(text);
+		self.sources.set(sources);
 		let shown = normalize_callouts(&show_tags(&transform_math_delimiters(&marked)));
 		self.state.update(cx, |state, cx| state.set_text(&shown, cx));
 		self.numbered = code_lines::wants_room(&shown);
-		(self.shown, self.sources) = (shown, Arc::new(sources));
+		self.shown = shown;
 	}
 
 	/// Whether the view shows the whole text: a long one is parsed in the background, and shows

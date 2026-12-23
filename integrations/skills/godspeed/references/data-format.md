@@ -2,8 +2,10 @@
 
 The files are the user's record, not an import format to rewrite. Work read-only.
 The bundled readers make common views convenient; they are not required for custom
-analysis. This reference describes native session/graph format **1**. An absent
-version stamp means v1. Older fields within that format are described below;
+analysis. This reference describes native session formats **1 to 3** and graph
+format **1**. An absent version stamp means v1. In sessions, version 2 renamed the
+class fields to space fields and version 3 added markers, with no field changed.
+Older fields are described below;
 pre-native `parts`/UIMessage transcripts are a different, unsupported dialect.
 
 ## File map
@@ -35,19 +37,29 @@ the same idea taught in two spaces is two propositions. A space file with kind
 `study` was turned into propositions (its source id is in the space graph's
 `sources.json`); a file with kind `info` (syllabus, assignments) never was.
 A space record may list `deadlines`: `{id, kind, name, date: "YYYY-MM-DD", time?,
-fileIds, done, doneAt?, assignmentFileId?, problems?}`. `kind` is `exam`, `homework`, `quiz` or `project`; `time`
+fileIds, done, doneAt?, assignmentFileId?, aboutFileId?, problems?}`. `kind` is `exam`, `homework`, `quiz`,
+`project` or `interview`; `aboutFileId` names a space file about that deadline; `time`
 is a 24-hour `"HH:MM"` on the learner's own clock (absent means due at the end of
 that day); `fileIds` are the space files it covers; `doneAt` is the ISO time it was
 ticked done. Homework and projects may name the space file with their problems
-(`assignmentFileId`) and list `problems`: `{number, title, text, page?, done}`, where
-`done` means the teacher marked the learner's own work right in a homework lesson
-(chat `kind: "homework"`). A space record may list `removedFiles`: `{id, name, at}` for files
+(`assignmentFileId`). The `problems` list sits on that file's entry in `files`, or
+on the deadline when it names no file: `{number, title, text, page?, piece?, done}`,
+where `done` means the teacher marked the learner's own work right in a homework
+lesson (chat `kind: "homework"`). A space record may list `removedFiles`: `{id, name, at}` for files
 that left it in the last 14 days (gone from the linked folder, or removed by hand).
-Space records are stamped `"version": 7` (v3: deadlines replaced exams; v4:
+A record may also have `waitingDeadline` (`{id, name, aboutFileId?, fileIds}`, an
+interview still without a date), `path` (`{goal, topics: [{id, name, covers,
+material?, after?}]}`, the topics toward the learner's goal in order), `tint` (a free
+color as `{hue, chroma, lightness}`) and `replies: "longer"`.
+
+Space records are stamped `"version": 13` (v3: deadlines replaced exams; v4:
 `signature` and `note`; v5: `rules`; v6: `removedFiles`; v7: `assignmentFileId` and
-`problems` on deadlines). A version-2 record lists `exams`
-instead (`{id, name, date, fileIds}`), which read as deadlines of kind `exam`, not
-done; an unstamped or version-1 record has neither.
+`problems` on deadlines; v9: the file is `space.json`; v10: `prep`; v11: the
+`interview` kind, `aboutFileId` and `waitingDeadline`, replacing `prep`; v12: `path`;
+v13: a homework's problem list moved to its assignment file). A record saved before
+v13 still has the list on the deadline, and one before v11 may still have `prep`. A
+version-2 record lists `exams` instead (`{id, name, date, fileIds}`), which read as
+deadlines of kind `exam`, not done; an unstamped or version-1 record has neither.
 
 **Topics.** `topics.jsonl` (in any graph folder) holds lines
 `{"at": ISO time, "topics": [{"id": "tpc_…", "name", "members": [proposition ids]}]}`.
@@ -69,7 +81,7 @@ Each `chats/*.json` file is an object with:
 | `id`, `title` | Stable session identity and user-visible name |
 | `createdAt`, `updatedAt` | ISO date strings for the session, not a date for every idea |
 | `kind` | `study`, `homework`, `talk`, or (older lessons) `teach` or `practice`; absent means `teach` |
-| `version` | Format stamp; absent means v1 |
+| `version` | Format stamp, 1 to 3; absent means v1 |
 | `messages` | Complete stored chronological history, including custom app markers |
 | `tree` | Optional session plan: nodes, prerequisite edges, revision number |
 | `turns`, `extractions` | Parallel usage/cost-observation logs, not learner answers |
@@ -179,6 +191,15 @@ recall/explain response: the teacher's subsequent prose is its interpretation.
 | `plan-block` | Historical plan presentation snapshot in `details.block` |
 | `subagent-steer` | Delivered teaching artifact; `details.kind` and `details.result` identify the payload |
 | `subagent-abort` | Background work was aborted; no result should be invented |
+| `study-context` | A study lesson's topics, given to the teacher only; app-injected |
+| `opener-answer` | The learner's answer to an opening question, or the skip of it (`details.answer`) |
+| `review` | The learner answered a question from an earlier lesson; question and answer are in `details` |
+| `app-note`, `test-passed` | App-written lines for the teacher about what happened; not learner speech |
+| `idea` | A suggested next step the learner pressed |
+| `keep-going` | The learner continued past a stop |
+| `keep-check`, `analogy-drop`, `phrase-drop` | The check of a sentence kept from a quiz, and the learner dropping or restoring its analogy or memory phrase |
+| `plan-ended`, `plan-resumed` | The learner ended or resumed the study plan |
+| `own-tool` | The agent's own command, file edit or web search, stored for display only |
 | `probe-handoff` | Probe-to-teach transition |
 | `practice-next` | Learner moved on to another problem |
 | `problem-dismissed` | Learner skipped a practice problem; points to its problem call |

@@ -109,10 +109,10 @@ An Ask page tool, and a lesson tool in every lesson started while a folder is pi
 | `recall` | One question, 200 characters |
 | `mistakes` | `[{id?, text (160), kind (30)}]`; ids from the block, none for "Note this" |
 | `source` | One passage id, checked like a kept sentence's |
-| `links` | Up to 6 note names in the folder or in the same pass |
+| `links` | Up to 6 note names in the folder or in the same pass, written as the files have them |
 | `covered_by` | A path of one of the learner's notes; nothing else with it |
 
-Answer: `{status: "written" | "updated" | "linked" | "waiting", name, path, confidence, next_review?, kept?: ["in short", "confidence"]}`. `kept` names what was the learner's and was left alone; `waiting` means the note cannot be written now (the folder is missing or cannot be read, or the disk does not read or write the file) and the text is kept. Refused with a reason: no folder picked, unknown topic, closed space, a link to no note or to one the learner removed, a removed note outside "Note this".
+Answer: `{status: "written" | "updated" | "linked" | "waiting", name, path, confidence, next_review?, kept?: ["in short", "confidence"]}`. `kept` names what was the learner's and was left alone; `waiting` means the note cannot be written now (the folder is missing or cannot be read, or the disk does not read or write the file) and the text is kept. Refused with a reason: no folder picked, unknown topic, closed space, a link to no note, to one the learner removed or to one whose name a link cannot hold (`#`, `^`, `|`, `[` or `]`), a removed note outside "Note this".
 
 ### `search_vault`
 
@@ -167,6 +167,7 @@ Who owns each key and section is in 08.1.6.
 - One line per kind. A repeat of a kind adds its date to that line ("again Nov 24") while the section is godspeed's, and adds nothing once it is the learner's, since the kind already shows.
 - At most 6 kinds. A seventh is left out of the note; the track record keeps it.
 - `mistakes` in the frontmatter lists each kind once, for a Base column.
+- A kind keeps its name when the learner makes its line a task, bold, italic, struck through or highlighted. Bullets they indent under a line are remarks: they are no kinds and do not count to the 6.
 
 ### An untested topic
 

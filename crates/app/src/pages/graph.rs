@@ -109,7 +109,9 @@ pub(crate) struct GraphPage {
 	pub(crate) keyed_topic: Option<SharedString>,
 	pub(crate) links_expanded: bool,
 	pub(crate) cam: Option<Cam>,
-	pub(crate) cam_frame: Option<CamFrame>,
+	/// The frame and the data version the camera was last drawn for: either one new means the sky was
+	/// laid out again.
+	pub(crate) cam_drawn: Option<(CamFrame, u64)>,
 	pub(crate) cam_topic: Option<SharedString>,
 	pub(crate) saved_back: Option<Cam>,
 	pub(crate) flight: Option<CameraFlight>,
@@ -301,7 +303,7 @@ impl GraphPage {
 			keyed_topic: None,
 			links_expanded: false,
 			cam: None,
-			cam_frame: None,
+			cam_drawn: None,
 			cam_topic: None,
 			saved_back: None,
 			flight: None,
@@ -463,7 +465,7 @@ impl GraphPage {
 		self.hovered_fact = None;
 		self.links_expanded = false;
 		self.cam = None;
-		self.cam_frame = None;
+		self.cam_drawn = None;
 		self.cam_topic = None;
 		self.saved_back = None;
 		self.flight = None;

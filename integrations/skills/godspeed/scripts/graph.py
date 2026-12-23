@@ -13,7 +13,7 @@ import argparse
 import json
 import re
 
-from _data import DataError, add_common_arguments, data_root, print_json, read_chat, read_json, safe_path
+from _data import DataError, add_common_arguments, data_root, print_json, read_chat, read_json, safe_path, use_utf8_output
 
 
 def warn(message):
@@ -294,6 +294,7 @@ def nonempty(value):
 
 
 def main(argv=None):
+    use_utf8_output()
     parser = argparse.ArgumentParser(description=__doc__)
     add_common_arguments(parser)
     commands = parser.add_subparsers(dest="command", required=True)

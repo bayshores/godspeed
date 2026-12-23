@@ -265,14 +265,24 @@ fn line_with_math(id: ElementId, raw: SharedString, width: Option<Arc<AtomicU32>
 	with_math(view, &Arc::default(), &Arc::default(), width, owner)
 }
 
+/// `formula` as it is copied: the quote marks that start its later lines in a quote are no part of
+/// it. `before` is the text ahead of it.
+fn without_quote_marks(formula: &str, before: &str) -> String {
+	let quotes = container_lead(before.rsplit('\n').next().unwrap_or(before)).1;
+	if quotes == 0 || !formula.contains('\n') {
+		return formula.to_owned();
+	}
+	formula_rows(formula, quotes).join("\n")
+}
+
 /// Lays a formula out and notes how it went. The node's text stays the formula's source with its
 /// dollar signs, which is what copying it gives.
 fn formula_node(name: &'static str, latex: &str, placement: Placement, node: &markdown_ast::Node, cx: &MarkdownParseContext<'_>, tally: &MathTally) -> Option<MarkdownNode> {
 	let place = cx.offset() + node.position()?.start.offset;
 	let laid = lay_out(latex, placement);
 	tally.note(place, laid.is_ok());
-	let source = cx.node_source(node).unwrap_or(latex);
-	Some(MarkdownNode::new(name, laid).text(source).markdown(source))
+	let source = without_quote_marks(cx.node_source(node).unwrap_or(latex), &cx.source()[..node.position()?.start.offset]);
+	Some(MarkdownNode::new(name, laid).text(source.clone()).markdown(source))
 }
 
 const INLINE: &str = "inline-math";

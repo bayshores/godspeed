@@ -50,6 +50,36 @@ class SkillFolderTest(unittest.TestCase):
             with self.subTest(script=script.name):
                 ast.parse(script.read_text(encoding="utf-8"), filename=str(script), feature_version=(3, 10))
 
+    def test_signs_outside_the_system_code_page_are_written_as_utf8(self):
+        # Piped output on Windows is cp1252 unless the script picks its own encoding.
+        env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONDONTWRITEBYTECODE": "1"}
+        env.pop("PYTHONUTF8", None)
+        with tempfile.TemporaryDirectory() as temporary:
+            data = Path(temporary)
+            (data / "chats").mkdir()
+            (data / "graph").mkdir()
+            stamp = "2026-01-01T00:00:00Z"
+            (data / "chats" / "chat_math.json").write_text(json.dumps({
+                "id": "chat_math", "title": "x ≤ π", "createdAt": stamp, "updatedAt": stamp,
+                "messages": [{"role": "user", "content": "x ≤ π"}],
+            }), encoding="utf-8")
+            (data / "graph" / "chains.jsonl").write_text(json.dumps({
+                "id": "arg_math", "premises": ["n_≤"], "conclusion": "n_π", "createdAt": stamp, "provenance": [],
+            }), encoding="utf-8")
+            commands = [
+                ("sessions.py", ["read", "chat_math"], "x ≤ π"),
+                ("sessions.py", ["--format", "json", "read", "chat_math"], "x ≤ π"),
+                ("graph.py", ["chains"], "n_≤ → Conclusion: n_π"),
+            ]
+            for filename, arguments, expected in commands:
+                with self.subTest(script=filename, arguments=arguments):
+                    completed = subprocess.run(
+                        [sys.executable, str(SKILL / "scripts" / filename), "--data-dir", str(data), *arguments],
+                        env=env, capture_output=True, timeout=30,
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertIn(expected, completed.stdout.decode("utf-8"))
+
     def test_copied_skill_runs_outside_repository_and_creates_no_cache_or_data(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)

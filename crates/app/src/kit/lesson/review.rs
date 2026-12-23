@@ -188,7 +188,7 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, (ke
 
 	let kept = row.kept.as_ref().map(|kept| {
 		let phrase = kept.phrase.as_ref().map(|p| Words::new(p.clone(), Role::Ui, tokens.text.three).named("lesson", &name("review-kept-phrase")).wraps());
-		let source = kept.source_label.as_ref().map(|src| Words::new(src.clone(), Role::Ui, tokens.text.three).named("lesson", &name("review-kept-source")));
+		let source = kept.source_label.as_ref().map(|src| Words::new(src.clone(), Role::Ui, tokens.text.three).named("lesson", &name("review-kept-source")).wraps());
 		v_flex()
 			.w_full()
 			.pt(px(8.))

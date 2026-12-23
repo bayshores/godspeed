@@ -549,6 +549,46 @@ async fn an_effort_refused_as_the_session_opens_is_asked_for_again() {
 	sent.await.unwrap().unwrap();
 }
 
+/// A model refused as the session opens stops the turn, as one refused later does: the turn never
+/// runs on another model in silence.
+#[tokio::test]
+async fn a_model_refused_as_the_session_opens_is_asked_for_again_before_the_effort() {
+	let (rt, mut peers) = runtime(FolderAgent::Antigravity);
+	let mut s = spec(None);
+	(s.model, s.effort) = (Some("retired".into()), Some("high".into()));
+	let opened = gs_base::tasks::spawn("test-open", async move {
+		let session = rt.open(s).await.unwrap();
+		(rt, session)
+	});
+	let mut peer = peers.recv().await.unwrap();
+	for result in [json!({ "protocolVersion": 1 }), json!({ "sessionId": "agy-s4" }), json!({})] {
+		let asked = peer.recv().await;
+		peer.send(&json!({ "jsonrpc": "2.0", "id": asked["id"], "result": result })).await;
+	}
+	let asked_for = |asked: &Json| (asked["params"]["configId"].as_str().map(str::to_owned), asked["params"]["value"].as_str().map(str::to_owned));
+	let (model, effort) = ((Some("model".to_owned()), Some("retired".to_owned())), (Some("thought_level".to_owned()), Some("high".to_owned())));
+	let refuse = |asked: &Json| json!({ "jsonrpc": "2.0", "id": asked["id"], "error": { "code": -32602, "message": "unknown model" } });
+	let refused = peer.recv().await;
+	assert_eq!(asked_for(&refused), model);
+	peer.send(&refuse(&refused)).await;
+	let (_rt, session) = opened.await.unwrap();
+
+	let sent = gs_base::tasks::spawn("test-send", async move {
+		let first = session.send(&[Part::Text("go".into())]).await;
+		(first.is_err(), session.send(&[Part::Text("go".into())]).await.is_ok())
+	});
+	let again = peer.recv().await;
+	assert_eq!(asked_for(&again), model, "the first turn does not ask for the model first");
+	peer.send(&refuse(&again)).await;
+	for wanted in [model, effort] {
+		let asked = peer.recv().await;
+		assert_eq!(asked_for(&asked), wanted);
+		peer.send(&json!({ "jsonrpc": "2.0", "id": asked["id"], "result": {} })).await;
+	}
+	assert_eq!(peer.recv().await["method"].as_str(), Some("session/prompt"));
+	assert_eq!(sent.await.unwrap(), (true, true), "a refused model stops its turn, and the next turn runs once it is taken");
+}
+
 #[tokio::test]
 async fn fake_antigravity_runtime_plays_end_to_end_with_mcp_tool_and_approval() {
 	use crate::fake::{FakeAgent, FakeStep};

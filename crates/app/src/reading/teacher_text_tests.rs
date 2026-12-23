@@ -259,7 +259,7 @@ fn a_step_from_one_mark_to_the_next_names_the_page_of_the_second() {
 	}
 }
 
-/// The words the view shows, with a mark as its number in brackets.
+/// The words the view gives to Find and to a copy, with a file's mark as its name in brackets.
 fn shown_words(cx: &mut HeadlessAppContext, teacher: &Entity<TeacherText>) -> String {
 	cx.update(|cx| teacher.read(cx).state.read(cx).rendered_text().as_str().to_owned())
 }
@@ -282,6 +282,32 @@ fn a_mark_alone_on_its_line_is_drawn_and_the_line_under_it_keeps_its_bold() {
 	}
 }
 
+/// A number leads nowhere outside the lesson, so copied words name the file.
+#[test]
+fn copied_words_name_the_file_of_a_mark_and_number_a_page_on_the_web() {
+	let mut cx = headless::context();
+	let web = "[[https://a.example/bayes]]";
+	let (_, teacher, _) = open(&mut cx, "Bayes' rule[[f_0123456789ab/p. 12/Week 6 slides.pdf]] holds.", 300.);
+	assert_eq!(shown_words(&mut cx, &teacher).trim_end(), "Bayes' rule [Slide 12] holds.");
+	let (_, teacher, _) = open(&mut cx, &format!("It holds {web}."), 300.);
+	assert_eq!(shown_words(&mut cx, &teacher).trim_end(), "It holds [1].");
+}
+
+/// The quote marks that start the later rows of a formula in a quote are no part of it.
+#[test]
+fn a_formula_on_two_rows_in_a_quote_is_copied_without_quote_marks() {
+	for (text, copied) in [
+		("> So $a\n> + b$ holds.", "So $a + b$ holds."),
+		("> $$\n> a \\\\\n> b\n> $$", "$$\na \\\\\nb\n$$"),
+		("> $$\n> a\n> > b\n> $$", "$$\na\n> b\n$$"),
+		("$$\na\n> b\n$$", "$$\na\n> b\n$$"),
+	] {
+		let mut cx = headless::context();
+		let (_, teacher, _) = open(&mut cx, text, 300.);
+		assert_eq!(shown_words(&mut cx, &teacher).trim(), copied, "{text:?}");
+	}
+}
+
 #[test]
 fn a_streamed_mark_alone_on_its_line_stays_as_more_words_come() {
 	let mut cx = headless::context();
@@ -290,7 +316,7 @@ fn a_streamed_mark_alone_on_its_line_stays_as_more_words_come() {
 		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(piece, cx)));
 		settle(&mut cx, window);
 		let shown = shown_words(&mut cx, &teacher);
-		assert_eq!(shown.contains("[1]"), !piece.starts_with("[["), "after {piece:?} the text shows {shown:?}");
+		assert_eq!(shown.contains("[Slide 12]"), !piece.starts_with("[["), "after {piece:?} the text shows {shown:?}");
 	}
 }
 
@@ -580,7 +606,7 @@ fn a_place_find_found_in_a_formula_on_its_own_lines_or_in_a_source_mark_lights_i
 	let mut cx = headless::context();
 	let text = "Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]] holds.\n\n$$\nq^2 + 7\n$$\n\nDone.";
 	let (window, teacher, _) = open(&mut cx, text, 300.);
-	for (word, lit) in [("q^2", "txt:math".into()), ("[1]", gpui_kit::ElementId::from(("source-mark", 1_usize)))] {
+	for (word, lit) in [("q^2", "txt:math".into()), ("Slide 12", gpui_kit::ElementId::from(("source-mark", 1_usize)))] {
 		assert_eq!(cx.update(|cx| teacher.update(cx, |teacher, cx| {
 			teacher.mark(word, cx);
 			teacher.found()

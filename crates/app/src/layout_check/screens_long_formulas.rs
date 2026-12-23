@@ -34,7 +34,7 @@ fn places(found: &[Found], name: &str) -> Vec<Bounds<Pixels>> {
 }
 
 /// A sideways swipe over the box whose name starts with `name` brings the end of its formula into it.
-fn assert_swipe_shows_the_end(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+pub(super) fn assert_swipe_shows_the_end(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
 	let found = all(cx, window);
 	let frame = found.iter().find(|each| each.name.starts_with(name)).unwrap_or_else(|| panic!("{name} is not drawn"));
 	let (id, frame) = (ElementId::Name(frame.name.clone().into()), frame.bounds);

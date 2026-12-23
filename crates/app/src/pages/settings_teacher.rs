@@ -14,7 +14,7 @@ use gs_services::app::teacher_name;
 use crate::bridge;
 use crate::kit::agent_card::AgentSetupState;
 use crate::kit::field::on_left;
-use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::kit::files_in::{PICK_AGAIN, PickOptions, pick_paths};
 use crate::os::terminal_command::CommandState;
 use crate::records::settings_agent::{change_agent_folder, install_terminal_command, read_terminal_command, save_start_command, save_teacher_name};
 
@@ -278,7 +278,7 @@ impl SettingsTeacherPage {
 			Rc::new(move |paths, cx| {
 				if let Some(first) = paths.into_iter().next() {
 					let path = first.to_string_lossy().into_owned();
-					let _ = entity.update(cx, |this, cx| this.change_folder(path, cx));
+					let _ = entity.update(cx, |this, cx| this.land_picked_folder(path, cx));
 				}
 			}),
 			move |why, cx| {
@@ -289,6 +289,17 @@ impl SettingsTeacherPage {
 			},
 			cx,
 		));
+	}
+
+	/// The folder chosen in the picker. One chosen while another change runs is not taken, and the
+	/// page says so.
+	pub(crate) fn land_picked_folder(&mut self, folder: String, cx: &mut Context<Self>) {
+		if self.busy {
+			self.error = Some(PICK_AGAIN.into());
+			cx.notify();
+			return;
+		}
+		self.change_folder(folder, cx);
 	}
 
 	/// Points godspeed's agent folder to `folder` via `set_up_agent_folder`.

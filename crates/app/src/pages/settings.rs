@@ -19,7 +19,7 @@ use super::settings_teacher::SettingsTeacherPage;
 use super::settings_teaching::SettingsTeachingPage;
 use crate::bridge;
 use crate::frame::Frame;
-use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::kit::files_in::{PICK_AGAIN, PickOptions, pick_paths};
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::files_ops::{open_vault_path, reveal_or_open_path};
@@ -393,11 +393,11 @@ impl SettingsPage {
 		);
 	}
 
-	/// The folder chosen in the picker, which stays open while the keys behind it still work: one
-	/// chosen while another change runs is not taken, and the card says so.
+	/// The folder chosen in the picker. One chosen while another change runs is not taken, and the
+	/// card says so.
 	pub(crate) fn land_picked_folder(&mut self, path: &str, cx: &mut Context<Self>) {
 		if self.vault_busy {
-			self.vault_error = Some("Wait for the last change to finish, then pick the folder again.".into());
+			self.vault_error = Some(PICK_AGAIN.into());
 			cx.notify();
 			return;
 		}

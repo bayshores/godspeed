@@ -367,15 +367,22 @@ fn counts_runs(model: &GraphModel, info: &FootInfo<'_>, cx: &App) -> Vec<Run> {
 	let tokens = &cx.look().tokens;
 	let topics = info.topic_count > 0;
 	let real_facts = info.fact_count > 0;
+	// Facts in no topic yet are counted alone, never after "0 topics".
+	let pairs = |(n_topics, topics_name): (usize, &str), (n_facts, facts_name): (usize, &str)| {
+		let with_topics = topics && (n_topics > 0 || n_facts == 0);
+		let mut runs = if with_topics { count_pair(n_topics, "topic", topics_name, 0., cx) } else { Vec::new() };
+		if real_facts {
+			runs.extend(count_pair(n_facts, "fact", facts_name, if with_topics { 14. } else { 0. }, cx));
+		}
+		runs
+	};
 	if let Some(matches) = &model.matches {
 		if matches.topics.is_empty() && info.matched_facts == 0 {
 			return vec![Run::new("Nothing matches", Role::Ui, tokens.text.two, "no-match", 0.)];
 		}
-		let mut runs = if topics { count_pair(matches.topics.len(), "topic", "match-topics", 0., cx) } else { Vec::new() };
-		if real_facts {
-			runs.extend(count_pair(info.matched_facts, "fact", "match-facts", if topics { 14. } else { 0. }, cx));
-		}
-		return runs;
+		// Ungrouped is lit with a fact of its own that matches, but it is no topic to count.
+		let matched = model.data.ready().map_or(0, |data| data.topics.iter().filter(|t| !t.ungrouped && matches.topics.contains(t.id.as_ref())).count());
+		return pairs((matched, "match-topics"), (info.matched_facts, "match-facts"));
 	}
 	match info.in_view.filter(|_| topics) {
 		Some(InView { name: Some(name), lit, facts, .. }) => {
@@ -390,20 +397,8 @@ fn counts_runs(model: &GraphModel, info: &FootInfo<'_>, cx: &App) -> Vec<Run> {
 			}
 			runs
 		}
-		Some(iv) => {
-			let mut runs = count_pair(iv.topics, "topic", "in-view-topics", 0., cx);
-			if real_facts {
-				runs.extend(count_pair(iv.facts, "fact", "in-view-facts", 14., cx));
-			}
-			runs
-		}
-		None => {
-			let mut runs = if topics { count_pair(info.topic_count, "topic", "topics-count", 0., cx) } else { Vec::new() };
-			if real_facts {
-				runs.extend(count_pair(info.fact_count, "fact", "facts-count", if topics { 14. } else { 0. }, cx));
-			}
-			runs
-		}
+		Some(iv) => pairs((iv.topics, "in-view-topics"), (iv.facts, "in-view-facts")),
+		None => pairs((info.topic_count, "topics-count"), (info.fact_count, "facts-count")),
 	}
 }
 

@@ -23,6 +23,7 @@ use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::{HEIGHT, WIDTHS, frames_asked_at_rest, settle};
 use crate::headless;
 use crate::kit::agent_card::{AgentSetupState, draw_agent_compact};
+use crate::kit::files_in::PICK_AGAIN;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::settings_instructions as instructions_kit;
 use crate::kit::settings_plugins as plugins_kit;
@@ -682,6 +683,58 @@ fn check_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: 
 	check_add_sheet_catalog(cx, window, harness, width);
 }
 
+/// A plugin comes with names of any length. They wrap or are cut inside their sheet, and the options
+/// of a choice too long to stand side by side become a list.
+#[test]
+fn long_plugin_words_stay_inside_their_sheets() {
+	let long = "Flashcards with spaced repetition, image occlusion and shared decks for study groups";
+	let options = ["Newest facts first", "Facts I missed most often", "Facts from the next deadline"];
+	let (mut installed, listed) = sample_plugins_fixture();
+	let InstalledPluginState::Loaded(plugin) = &mut installed[0].state else { panic!("the sample's first plugin is loaded") };
+	(plugin.name, plugin.author) = (long.to_owned(), format!("{long} and friends"));
+	let PluginSettingKind::Choice(short) = std::mem::replace(&mut plugin.settings[2].kind, PluginSettingKind::Choice(options.map(str::to_owned).to_vec())) else { panic!("the sample's third setting is a choice") };
+	assert!(short.len() > options.len());
+	let broken = "flashcards-with-spaced-repetition-image-occlusion-and-shared-decks-for-study-groups";
+	installed[2].id = broken.to_owned();
+	for (width, _) in WIDTHS {
+		let mut cx = headless::context();
+		let (window, harness) = headless::open(&mut cx, size(px(width), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+		for picked in ["flashcards", broken] {
+			cx.update(|cx| {
+				harness.update(cx, |h, cx| {
+					h.tab = Tab::Plugins;
+					h.plugins.update(cx, |p, cx| p.set_fixture(installed.clone(), listed.clone(), Some(picked), false, false, cx));
+					cx.notify();
+				});
+			});
+			check_harness_rules(&mut cx, window, picked, width);
+			if picked == "flashcards" {
+				assert!(shows(&mut cx, window, ctl("settings-plugins", "opt-1-0")), "short options are no longer side by side at {width}");
+				assert!(!shows(&mut cx, window, ctl("settings-plugins", "opt-2-0")), "long options stand side by side at {width}");
+			}
+		}
+	}
+}
+
+/// Why a search key was refused is said in full under its field.
+#[test]
+fn a_long_reason_under_the_search_key_wraps() {
+	for (width, _) in WIDTHS {
+		let mut cx = headless::context();
+		let (window, harness) = headless::open(&mut cx, size(px(width), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+		show_teacher(&mut cx, window, &harness, sample_teaching_fixture());
+		cx.update(|cx| {
+			let teaching = harness.read(cx).teaching.clone();
+			teaching.update(cx, |page, cx| {
+				page.changing_tavily = true;
+				page.tavily_error = Some("Tavily did not accept this key: the account it belongs to was closed. Make a new key on their page, copy all of it, and paste it here again.".into());
+				cx.notify();
+			});
+		});
+		check_harness_rules(&mut cx, window, "settings-teacher-key-refused", width);
+	}
+}
+
 /// The Add sheet says the listed plugins are installed only once it read the list. While the list
 /// loads or after it failed, the sheet says that, and a plugin from a folder can still be added.
 fn check_add_sheet_catalog(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {
@@ -947,6 +1000,45 @@ fn a_rule_too_long_is_refused_with_its_words_kept() {
 /// Whether the control `id` is off.
 pub(super) fn locked(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
 	cx.update_window(window, |_, window, _| window.find(id).disabled()).unwrap() == Some(true)
+}
+
+/// A folder chosen while another change runs is not taken, and the page says so until it is read.
+#[test]
+fn a_folder_picked_while_something_runs_says_to_pick_it_again() {
+	let mut cx = headless::context();
+	let (window, harness) = headless::open(&mut cx, size(px(1200.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(None, window, cx)));
+	let (installed, listed) = sample_plugins_fixture();
+	let (plugins, teacher) = cx.update(|cx| (harness.read(cx).plugins.clone(), harness.read(cx).teacher.clone()));
+	cx.update(|cx| {
+		teacher.update(cx, |page, cx| {
+			page.busy = true;
+			page.land_picked_folder("/Users/learner/Other".to_owned(), cx);
+			assert_eq!(page.error.as_deref(), Some(PICK_AGAIN));
+		});
+		plugins.update(cx, |page, cx| {
+			page.set_fixture(installed.clone(), listed.clone(), None, true, false, cx);
+			page.installing = Some("memes".to_owned());
+			page.land_picked_folder("/Users/learner/my-plugin".to_owned(), cx);
+			assert_eq!(page.sheet_error().as_deref(), Some(PICK_AGAIN));
+			page.land_install(Ok(InstalledPluginRecord { id: "memes".to_owned(), ..installed[1].clone() }), cx);
+			assert_eq!((page.show_add, page.sheet_error().as_deref()), (true, Some(PICK_AGAIN)), "the plugin that landed took the line away");
+			page.installing = Some("pomodoro".to_owned());
+			page.land_install(Err("Couldn't download the plugin.".to_owned()), cx);
+			assert_eq!(page.sheet_error().as_deref(), Some("Couldn't download the plugin."), "the old line hides why the download failed");
+		});
+	});
+	settle(&mut cx, window);
+
+	cx.update(|cx| {
+		harness.update(cx, |h, _| h.tab = Tab::Plugins);
+		plugins.update(cx, |page, cx| {
+			page.set_fixture(Vec::new(), listed, None, false, false, cx);
+			page.installing = Some("memes".to_owned());
+			page.land_picked_folder("/Users/learner/my-plugin".to_owned(), cx);
+		});
+	});
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, "txt:settings-plugins:empty-error".into()), "with no plugin yet, nothing says to pick the folder again");
 }
 
 /// A download lands on whatever the learner opened meanwhile: the question about removing one
