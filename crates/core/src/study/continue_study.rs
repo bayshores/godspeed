@@ -1,6 +1,6 @@
 //! A deadline's Study button reopens the lesson tied to it that the learner last worked in, until
-//! that one is finished: it reached its end, or it is at its last step with no stop left to go on
-//! from.
+//! that one is finished: every problem of its files is done, or, with none listed, its plan
+//! reached its end or its last step with no stop left to go on from.
 
 use gs_base::time;
 use gs_json::{Json, Obj};
@@ -11,13 +11,13 @@ use crate::spaces::today_note::local_day;
 /// The session a deadline's Study button reopens, `{ chatId, done?, total?, stop?, inTopic? }`:
 /// the one tied to it last worked in, while unfinished. A count at its last topic still continues
 /// at a stop, since a skipped topic may be left. `sessions` are `{ chatId, deadlineId, updatedAt,
-/// done?, total?, stop?, endedAt?, inTopic? }`: the count is missing until the session has a plan,
+/// done?, total?, stop?, endedAt?, inTopic?, problems? }`: the count is missing until the session has a plan,
 /// `stop` (`{at, next}`) is set while it waits at a stop
 /// he has not kept going from, `endedAt` once it reached its end, `inTopic` while it is in the
-/// middle of a topic.
+/// middle of a topic, `problems` (`{ done, total }`) while its files list some.
 pub fn continue_study_for(deadline_id: &str, sessions: &[Json]) -> Option<Json> {
 	let latest = last_worked(deadline_id, sessions)?;
-	if plan_finished(latest) {
+	if lesson_finished(latest.get("problems"), latest) {
 		return None;
 	}
 	let mut out = Obj::new();
@@ -46,10 +46,16 @@ fn last_worked<'a>(deadline_id: &str, sessions: &'a [Json]) -> Option<&'a Json> 
 	latest_session(deadline_id, sessions, "updatedAt")
 }
 
+/// Whether nothing is left in a lesson: with `problems` (`{ done, total }`) listed on its files,
+/// once every one is done, else once its `plan` is finished.
+pub(crate) fn lesson_finished(problems: Option<&Json>, plan: &Json) -> bool {
+	problems.map_or_else(|| plan_finished(plan), |p| p["done"] == p["total"])
+}
+
 /// Whether a lesson's plan state (`{ step?, total?, stop?, endedAt?, ended? }`) is finished: it
 /// reached its end, the learner ended the plan, or it is at its last step with no stop left to go
 /// on from (a lesson from before stops ends no other way).
-pub(crate) fn plan_finished(state: &Json) -> bool {
+fn plan_finished(state: &Json) -> bool {
 	let (step, total) = (state["step"].as_f64(), state["total"].as_f64());
 	// `step >= total` is false when either is missing, so a lesson with no count stays open.
 	let at_last = matches!((step, total), (Some(s), Some(t)) if s >= t) && !state["stop"].truthy();

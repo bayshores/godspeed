@@ -323,8 +323,8 @@ impl Frame {
 			self.follow.held = None;
 		}
 		if let Place::SavedLesson(id) = self.place.shown() {
-			self.activity_live.ready_lessons.retain(|l| &l.id != id);
-			self.activity_live.replied_talks.retain(|r| r != id);
+			self.activity_live.ended_lessons.retain(|ended| ended != id);
+			self.activity_live.ended_talks.retain(|ended| ended != id);
 		}
 	}
 

@@ -36,8 +36,8 @@ fn an_errors_red_words_keep_the_panels_floor_on_a_mocks_results_the_teachers_she
 	check_red_words(&mut cx, window, &frame, PANEL_WORDS_FLOOR, &["txt:mock:verdict-q2"]);
 
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
-	let failed = TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true, in_terminal: false };
-	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { talks: vec![failed], ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
+	let failed = ChatSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true, in_terminal: false };
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { talks: vec![failed], ..ActivitySnapshot::default() }, vec!["talk_failed".into()], Vec::new(), Vec::new(), cx)));
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, teacher_key());
 	check_red_words(&mut cx, window, &frame, PANEL_WORDS_FLOOR, &["txt:teacher:failed-chat-talk_failed-says"]);

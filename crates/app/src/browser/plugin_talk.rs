@@ -165,6 +165,12 @@ impl PluginTalk {
 		rpc_err_reply(id, HOST_REFUSED, message)
 	}
 
+	/// Whether `message` begins the handshake of a page that has already finished one, as a page that
+	/// loaded again does.
+	pub(crate) fn greets_again(&self, message: &Json) -> bool {
+		self.handshake == Handshake::Ready && message["method"].as_str() == Some("ui/initialize")
+	}
+
 	/// The reply to a request, or None for a notice and for anything that is not JSON-RPC.
 	pub(crate) fn answer(&mut self, message: &Json) -> Option<Json> {
 		if matches!(self.handshake, Handshake::Failed(_)) {
@@ -245,6 +251,17 @@ mod tests {
 		let mut talk = PluginTalk::new(json!({}), json!({}), "light", json!({}));
 		let init = talk.answer(&request(1, "ui/initialize", json!({}))).unwrap();
 		assert_eq!(init["result"]["hostContext"]["theme"].as_str(), Some("light"));
+	}
+
+	#[test]
+	fn only_a_page_that_finished_its_handshake_greets_again() {
+		let mut talk = PluginTalk::new(json!({}), json!({}), "dark", json!({}));
+		let greeting = request(1, "ui/initialize", json!({}));
+		assert!(!talk.greets_again(&greeting), "a first greeting was taken for a second load");
+		talk.answer(&greeting);
+		talk.answer(&json!({ "jsonrpc": "2.0", "method": "ui/notifications/initialized" }));
+		assert!(talk.greets_again(&greeting), "a page that loaded again keeps the calls of its last load");
+		assert!(!talk.greets_again(&request(2, "tools/call", json!({ "name": "get_context" }))));
 	}
 
 	#[test]

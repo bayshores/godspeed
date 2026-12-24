@@ -290,6 +290,14 @@ fn a_chat_is_answered_when_its_newest_message_that_is_no_marker_is_a_whole_reply
 			assert_eq!(answered(), json!(whole), "{marker} after {stop}");
 		}
 	}
+	// A reply that ended at a tool's result, such as a problem it posed, is not one cut off.
+	let result = json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "problem", "content": [], "isError": false });
+	fx.store.save_messages(id, &[asked.clone(), json!({ "role": "assistant", "content": [], "stopReason": "toolUse" }), result.clone()]).unwrap();
+	assert_eq!((answered(), fx.store.list_chats()[0].get("cutOff").cloned()), (json!(false), None), "a problem was posed");
+	for stop in ["aborted", "error"] {
+		fx.store.save_messages(id, &[asked.clone(), result.clone(), json!({ "role": "assistant", "content": [], "stopReason": stop })]).unwrap();
+		assert_eq!((answered(), fx.store.list_chats()[0].get("cutOff").cloned()), (json!(false), Some(json!(true))), "{stop}");
+	}
 }
 
 #[test]

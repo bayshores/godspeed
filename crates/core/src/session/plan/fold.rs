@@ -411,7 +411,7 @@ impl<'a> ActivePlan<'a> {
 /// Whether a topic of `tree` is still open once `done` ends, counted as the stop's "next" is.
 pub(crate) fn topic_left_after(messages: &[Json], tree: &Json, done: &str) -> bool {
 	let state = fold_plan_state(messages, Some(tree));
-	let scan = RecordScan::scan(&messages[state.active_start..]);
+	let scan = RecordScan::scan(state.active_messages(messages));
 	let ended: HashSet<&str> = scan.stops.iter().filter_map(|s| s.node_id.as_deref()).collect();
 	let visited: HashSet<&str> = state.statuses.visited.iter().map(String::as_str).collect();
 	next_topic_title(&TreeIndex::new(tree), done, &ended, state.statuses.current.as_deref(), &visited).is_some()
@@ -447,19 +447,23 @@ fn has_plan_activity_before(messages: &[Json], before: usize) -> bool {
 	})
 }
 
-/// Pre-scan of succeeded `plan_init` results and opening study-context cards.
-struct PlanPrelude<'a> {
-	succeeded: HashMap<&'a str, Option<&'a Json>>,
-	born_with_tree: bool,
-	app_study_tree: Option<Json>,
+/// The tree a succeeded `plan_init` result saved, when it holds one.
+pub(super) fn written_tree(message: &Json) -> Option<&Json> {
+	message["details"].get("tree").filter(|tree| is_plan_written(message) && !tree["nodes"].items().is_empty())
 }
 
-fn scan_prelude<'a>(messages: &'a [Json], fallback_tree: Option<&'a Json>) -> PlanPrelude<'a> {
+/// Pre-scan of succeeded `plan_init` results and opening study-context cards.
+pub(super) struct PlanPrelude<'a> {
+	succeeded: HashMap<&'a str, Option<&'a Json>>,
+	born_with_tree: bool,
+	pub(super) app_study_tree: Option<Json>,
+}
+
+pub(super) fn scan_prelude<'a>(messages: &'a [Json], fallback_tree: Option<&'a Json>) -> PlanPrelude<'a> {
 	let mut succeeded: HashMap<&'a str, Option<&'a Json>> = HashMap::new();
 	for m in messages.iter().filter(|m| is_plan_written(m)) {
 		if let Some(id) = m["toolCallId"].as_str() {
-			let tree = m["details"].get("tree").filter(|t| !t["nodes"].items().is_empty()).or(fallback_tree);
-			succeeded.insert(id, tree);
+			succeeded.insert(id, written_tree(m).or(fallback_tree));
 		}
 	}
 	let (mut has_no_topics_card, mut has_app_study_card, mut app_study_tree) = (false, false, None);
@@ -500,6 +504,7 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 		return LessonPlanState {
 			running: prelude.born_with_tree,
 			active_start: 0,
+			plan_starts: Vec::new(),
 			statuses,
 			stop: None,
 			shown_openers: Obj::new(),
@@ -511,6 +516,7 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 
 	let initial_tree = if prelude.born_with_tree { prelude.app_study_tree.as_ref().or(fallback_tree) } else { None };
 	let mut running = prelude.born_with_tree;
+	let mut plan_starts = if running { vec![0] } else { Vec::new() };
 	let mut active = ActivePlan::new(initial_tree);
 	let mut paused: Option<ActivePlan<'_>> = None;
 	let mut resumable_end_index: Option<usize> = None;
@@ -523,7 +529,7 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 				.filter(|c| c["name"].as_str() == Some("plan_init"))
 				.find_map(|c| c["id"].as_str().and_then(|id| prelude.succeeded.get(id).copied()))
 		} else if is_plan_written(m) {
-			Some(m["details"].get("tree").filter(|t| !t["nodes"].items().is_empty()).or(fallback_tree))
+			Some(written_tree(m).or(fallback_tree))
 		} else {
 			None
 		};
@@ -532,6 +538,7 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 			paused = None;
 			resumable_end_index = None;
 			if !running {
+				plan_starts.push(i);
 				active.reset(i, tree);
 				tree_changed = true;
 			} else if let Some(tree) = tree
@@ -583,6 +590,7 @@ pub(super) fn fold_plan_state(messages: &[Json], fallback_tree: Option<&Json>) -
 	LessonPlanState {
 		running,
 		active_start: active.start,
+		plan_starts,
 		statuses,
 		stop,
 		shown_openers: full.shown_openers(),

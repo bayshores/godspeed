@@ -50,7 +50,7 @@ use super::{
 	HEIGHT, click_and_settle, max_channel_diff, open_in, rules, sample_pixel, screens_graph, screens_mock, screens_one_window, screens_settings, screens_settings_agent, settle, tab_to,
 	teacher_key, views,
 };
-use crate::derive::activity::TalkSummary;
+use crate::derive::activity::ChatSummary;
 use crate::derive::lesson::Verdict;
 use crate::derive::space_dialog::SpaceCheckOffer;
 use crate::headless::{self, Picture};

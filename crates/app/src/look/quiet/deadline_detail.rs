@@ -371,6 +371,7 @@ fn action_row(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: bo
 	if can_work_on(is_hw, done) || studies {
 		let f_study = model.frame.clone();
 		let (sp_study, dl_study) = (detail.space_id.clone(), detail.deadline.id.clone());
+		let study = if detail.progress.continue_study.is_some() { "Continue" } else { IdeaPick::Study.words() };
 		if is_hw {
 			let f_work = model.frame.clone();
 			let (sp_work, dl_work) = (detail.space_id.clone(), detail.deadline.id.clone());
@@ -382,16 +383,15 @@ fn action_row(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: bo
 			.on_click(move |_, _, cx| f_work.update(cx, |f, cx| f.start_deadline_lesson(sp_work.clone(), dl_work.clone(), true, cx)));
 			buttons.push(work_btn.into_any_element());
 			if studies {
-				let study_btn = keys::big(KeyKind::Tile, DETAIL_PAGE, "study", IdeaPick::Study.words(), cx)
+				let study_btn = keys::big(KeyKind::Tile, DETAIL_PAGE, "study", study, cx)
 					.on_click(move |_, _, cx| f_study.update(cx, |f, cx| f.start_deadline_lesson(sp_study.clone(), dl_study.clone(), false, cx)));
 				buttons.push(study_btn.into_any_element());
 			}
 		} else {
-			let label = if detail.progress.continue_study.is_some() { "Continue" } else { IdeaPick::Study.words() };
 			let study_btn = if mute_primary {
-				keys::big(KeyKind::Tile, DETAIL_PAGE, "study", label, cx)
+				keys::big(KeyKind::Tile, DETAIL_PAGE, "study", study, cx)
 			} else {
-				keys::big_main(DETAIL_PAGE, "study", label, cx)
+				keys::big_main(DETAIL_PAGE, "study", study, cx)
 			}
 			.on_click(move |_, _, cx| f_study.update(cx, |f, cx| f.start_deadline_lesson(sp_study.clone(), dl_study.clone(), false, cx)));
 			buttons.push(study_btn.into_any_element());

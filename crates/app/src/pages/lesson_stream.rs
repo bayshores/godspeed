@@ -494,7 +494,7 @@ impl LessonPage {
 		let prev_reading = self.reading_file_id.clone();
 		self.reading_file_id = if turn_live { work.reading_file_id.clone() } else { None };
 		let live_job_ids: HashSet<&SharedString> = work.jobs.iter().map(|job| &job.id).collect();
-		self.stopping_jobs.retain(|id| live_job_ids.contains(id));
+		self.job_stops.retain(|id, _| live_job_ids.contains(id));
 		if !turn_live && work.approvals.is_empty() && work.jobs.is_empty() {
 			self.work = None;
 			self.approvals.reset();

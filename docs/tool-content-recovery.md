@@ -94,6 +94,8 @@ The parser also looks for no table in a line that starts with a mark of its own,
 
 "A coffee costs $4 and a muffin costs $3" has two dollars that are not math. A dollar before a digit is read as a price when the dollar that would close it stands before another digit, or has a space before it and more words or a formula right after it (`is_price` in `crates/core/src/messages/content_reader.rs`, which both readers of math spans use). `transform_math_delimiters` writes such a price as `\$4`, since the Markdown parser would pair the two dollars. A lone price, and a formula with a digit first that is not closed yet, get the backslash too. If a price waited for a second dollar, a paragraph already shown would change while the reply is written, and everything below it would be written out again. A dollar in a bare web address stays as it is, because Markdown takes no backslash off there.
 
+A money sign within a formula in a line, as in `\(\$5\)`, is written `\text{\textdollar}`, since the parser knows no `\$` in math and would count that dollar with the ones that close the formula. In a display block outside quotes and lists it stays `\$`, because only a line of its own closes the block.
+
 ## Saved answers
 
 A saved answer is shown with the display text the agent wrote in the original tool call, without changing the recorded answer.

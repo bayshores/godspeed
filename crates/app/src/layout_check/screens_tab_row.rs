@@ -11,7 +11,7 @@ use gs_json::json;
 use super::lesson_fixture::{self, CHAT_ID};
 use super::rules::{self, Found};
 use super::{FRAME, HEIGHT, check_frame_rules, click_and_settle, frames_asked_at_rest, open, settle, tab_to, views};
-use crate::derive::activity::TalkSummary;
+use crate::derive::activity::ChatSummary;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::bar_tile::PAD_X;
@@ -509,7 +509,7 @@ pub(super) fn teacher_key_now(cx: &mut HeadlessAppContext, window: AnyWindowHand
 
 /// A chat of the teacher's that waits on the learner's answer.
 pub(super) fn waiting_chat() -> ActivitySnapshot {
-	let talk = TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: true, answered: false, failed: false, in_terminal: false };
+	let talk = ChatSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: true, answered: false, failed: false, in_terminal: false };
 	ActivitySnapshot { talks: vec![talk], waiting_talks: vec!["talk_wait".into()], ..ActivitySnapshot::default() }
 }
 

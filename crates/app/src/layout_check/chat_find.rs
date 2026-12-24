@@ -35,6 +35,7 @@ use crate::pages::lesson::{AnsweredBlock, Block, LessonPage};
 use crate::records::lesson::{LessonLoad, LessonRecord, PendingQuestion};
 use crate::records::lesson_items::{AnsweredRecord, RecordItem};
 use crate::records::lesson_sheets::{PosedProblem, ProblemChoices};
+use crate::writing::TypedMath;
 
 /// Where the learner's message sits in the chat, by its block.
 const PLATE_AT: usize = 13;
@@ -416,6 +417,32 @@ fn the_word_find_is_at_reads_on_its_tone_in_a_passage_a_message_and_a_card() {
 		assert!(ratio >= PANEL_WORDS_FLOOR, "{name}: the found word reads at {ratio:.2} to 1, {ink:?} on {tone:?}");
 		cx.update(|cx| page.update(cx, |page, cx| page.find_step(true, cx)));
 	}
+}
+
+/// A question with an italic word is drawn on its answered card, not written with its stars, so
+/// Find leaves it out. The answer the learner typed shows its stars, so Find counts it.
+#[test]
+fn an_answered_card_draws_italics_and_find_counts_only_what_it_writes() {
+	let (mut cx, window, page, column) = long_chat(false);
+	let first = cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			let blocks = Rc::make_mut(&mut page.blocks);
+			let first = blocks.len();
+			blocks.push(Block::Answered(card("Which wombat is *not* awake?")));
+			let typed = TypedMath::new("because the *wombat* digs".into());
+			blocks.push(Block::Answered(AnsweredBlock { answer_text: None, typed_answer: Some(typed), ..card("Why is it awake?") }));
+			cx.notify();
+			first
+		})
+	});
+	settle(&mut cx, window);
+	find(&mut cx, window, &page, "wombat");
+	assert_eq!(found(&mut cx, &page).0, [(first + 1, 0)], "Find counts other words than the cards write");
+	asked_frames(&mut cx, window, &column, "find-italics", 240);
+	settle(&mut cx, window);
+	let mut writes_question = |at: usize| bounds_named(&mut cx, window, &format!("cut:lesson:answered-{at}-q")).is_some();
+	assert!(writes_question(first + 1), "the second card's question is not in view");
+	assert!(!writes_question(first), "the first card writes its question with its stars");
 }
 
 /// A right answer's card asking `question`.

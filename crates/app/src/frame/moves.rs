@@ -96,7 +96,7 @@ impl Frame {
 		self.forget_removed(|id| Some(id) == removed, cx);
 	}
 
-	/// Takes a window that just opened to the start place once the launch settings, the spaces, and
+	/// Takes a window that just opened to its first place once the launch settings, the spaces, and
 	/// what the start space holds are read, so it never shows a place it would leave at once. A move
 	/// the learner made first stands.
 	pub(super) fn land(&mut self, cx: &mut Context<Self>) {
@@ -106,8 +106,7 @@ impl Frame {
 		// Where the start space lands depends on what it holds.
 		let start_read = self.app.is_none() || (chats_read && self.start_space(cx).is_none_or(|id| self.space_page_ready(&id, cx)));
 		if self.opening && self.booted && spaces_read && start_read {
-			let place = self.start_place(cx);
-			self.open_at(place, cx);
+			self.open_first(cx);
 			cx.notify();
 		}
 	}

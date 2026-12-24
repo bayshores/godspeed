@@ -1,4 +1,4 @@
-// Modified for godspeed: the letter reveal: gpui's clock, frames at the screen's rate, a shared start kept, `set_writing` and `take_caret_foot`; a selection kept by a replacement that changes only what follows it; the link a press took hold of; a reference link that opens the address of its definition (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal: gpui's clock, frames at the screen's rate, a shared start kept, `set_writing` and `take_caret_foot`; a selection kept by a replacement that changes only what follows it; the link a press took hold of; a reference link that opens the address of its definition; a stream that reads as its whole text does (NOTICE-MODIFICATIONS.md).
 use futures::Stream as _;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -1523,6 +1523,11 @@ impl Future for UpdateFuture {
                     let hit_coalesce_budget =
                         merge_pending_options(&mut options, self.rx.as_ref().get_ref());
 
+                    // Modified for godspeed: an append takes off only the last block, so a text
+                    // that may join it to the one above is parsed whole.
+                    if options.append && may_join_the_block_above(&self.content.document) {
+                        options.parse_whole(&self.content.document.source);
+                    }
                     let mut res = parse_content(self.format, self.content.clone(), &options);
                     // Modified for godspeed: a link or a footnote's mark reads as one only when it
                     // is parsed together with its definition, which can stand before or after it,
@@ -1531,8 +1536,7 @@ impl Future for UpdateFuture {
                         && let Ok(content) = &res
                         && (content.node_cx.has_footnotes || !content.node_cx.link_refs.is_empty())
                     {
-                        options.pending_text = content.document.source.to_string();
-                        options.append = false;
+                        options.parse_whole(&self.content.document.source);
                         res = parse_content(self.format, ParsedContent::default(), &options);
                     }
                     if let Ok(content) = &res {
@@ -1579,6 +1583,12 @@ impl UpdateOptions {
             *self = next;
         }
     }
+
+    /// Modified for godspeed: makes this append to `source` a parse of the whole text.
+    fn parse_whole(&mut self, source: &str) {
+        self.pending_text.insert_str(0, source);
+        self.append = false;
+    }
 }
 
 struct ParsedUpdate {
@@ -1612,6 +1622,40 @@ fn merge_pending_options(options: &mut UpdateOptions, rx: &Receiver<UpdateOption
     true
 }
 
+/// Modified for godspeed: whether text appended to `document` may turn its last block into a part
+/// of the one above it. `$$x` right below words opens a block, and `$$x$$` goes on with the words.
+/// Only the line a block starts on tells the two apart, or a table's second line, so a block whose
+/// line is done is never asked about again, and neither are words, a quote, or a list or a heading
+/// that has words.
+fn may_join_the_block_above(document: &ParsedDocument) -> bool {
+    let [.., above, last] = document.blocks.as_slice() else {
+        return false;
+    };
+    let Some(span) = last.span() else {
+        return false;
+    };
+    let (before, written) = document.source.split_at(span.start);
+    let telling_lines = if matches!(last, BlockNode::Table(_)) { 2 } else { 1 };
+    if written.matches('\n').take(telling_lines).count() == telling_lines {
+        return false;
+    }
+    // A blank line ends words, but not a list: its next step can come after one.
+    let line_above = before.trim_end_matches([' ', '\t']).lines().next_back();
+    let right_below = line_above.is_some_and(|line| !line.trim().is_empty());
+    let below_list = matches!(above, BlockNode::List { .. });
+    match last {
+        BlockNode::Paragraph(_) => {
+            below_list && written.trim().bytes().all(|byte| byte.is_ascii_digit())
+        }
+        BlockNode::Blockquote { .. } | BlockNode::Surface { .. } => false,
+        BlockNode::List { .. } | BlockNode::Heading { .. } => {
+            right_below && last.text().trim().is_empty()
+        }
+        BlockNode::HorizontalRule { .. } => right_below || below_list,
+        _ => right_below,
+    }
+}
+
 fn parse_content(
     format: TextViewFormat,
     mut content: ParsedContent,
@@ -1641,8 +1685,11 @@ fn parse_content(
     let mut source = String::new();
     if let Some(span) = last_span {
         Arc::make_mut(&mut content.document.blocks).pop();
-        node_cx.offset = span.start;
-        source.push_str(&content.document.source[span.start..]);
+        // Modified for godspeed: the spaces before a code fence are parsed with it, as they tell
+        // how many come off each line of its code.
+        let before = &content.document.source[..span.start];
+        node_cx.offset = before.trim_end_matches([' ', '\t']).len();
+        source.push_str(&content.document.source[node_cx.offset..]);
         source.push_str(&options.pending_text);
     } else {
         if options.append {
@@ -2721,6 +2768,85 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(parsed_blocks(&streamed, cx), parsed_blocks(&parsed, cx), "after {piece:?}");
         }
+    }
+
+    /// Streams `text` one letter at a time, and calls `after` with what is written so far.
+    fn stream_letters(
+        text: &str,
+        cx: &mut TestAppContext,
+        mut after: impl FnMut(&Entity<TextViewState>, &str, &mut TestAppContext),
+    ) {
+        let state = cx.update(|cx| cx.new(|cx| TextViewState::markdown("", cx)));
+        for (at, letter) in text.char_indices() {
+            let written = &text[..at + letter.len_utf8()];
+            state.update(cx, |state, cx| state.set_text(written, cx));
+            cx.run_until_parked();
+            after(&state, written, cx);
+        }
+    }
+
+    #[gpui::test]
+    fn a_stream_matches_a_full_parse_at_every_letter(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let texts = [
+            // An open `$$` starts a block, and a closed one goes on with the words above it.
+            "1. Step one:\n$$x + 1$$\n2. Step two\n3. Step three",
+            "The formula is:\n$$a^2 + b^2$$\nwhere a is a side",
+            // A rule, a heading, code, a table and a list step until the line goes on.
+            "So\n***note*** that",
+            "So\n#1 is",
+            "Use\n```code``` here",
+            "So\n| a | b |\n|---|---| c",
+            "| a |\n|---|\n-5 |",
+            // A number and a rule become the next step of the list above the blank line.
+            "1. One\n\n2. Two\n\n3. Three",
+            "* a\n\n* * * b",
+            // The spaces before a fence come off each line of its code.
+            "10. Run this:\n   ```python\n   def f():\n       return 1\n   ```",
+        ];
+        for text in texts {
+            stream_letters(text, cx, |streamed, written, cx| {
+                let parsed = cx.update(|cx| cx.new(|cx| TextViewState::markdown(written, cx)));
+                cx.run_until_parked();
+                assert_eq!(
+                    parsed_blocks(streamed, cx),
+                    parsed_blocks(&parsed, cx),
+                    "after {written:?}"
+                );
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn code_streamed_behind_spaces_loses_them(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let streamed = cx.update(|cx| cx.new(|cx| TextViewState::markdown("10. Run", cx)));
+        for piece in [" this:\n   ```python\n   def f():", "\n       return 1\n   ```"] {
+            streamed.update(cx, |state, cx| state.push_str(piece, cx));
+            cx.run_until_parked();
+        }
+        streamed.read_with(cx, |state, _| {
+            let Some(BlockNode::CodeBlock(code)) = state.parsed_content.document.blocks.last()
+            else {
+                panic!("the text ends in a code block");
+            };
+            assert_eq!(code.code().as_str(), "def f():\n    return 1");
+        });
+    }
+
+    #[gpui::test]
+    fn ordinary_text_is_not_parsed_whole_as_it_streams(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let text = "# Title\nWords right below.\n- one\n- two\n\nMore words.\n\n\
+            ```rust\nfn a() {}\n```\n\n1. One\n2. Two\n\n> A quote\n\n$$\nx\n$$\n\n\
+            | a | b |\n|---|---|\n| 1 | 2 |\n\nThe end.";
+        stream_letters(text, cx, |state, written, cx| {
+            state.read_with(cx, |state, _| {
+                let document = &state.parsed_content.document;
+                assert_eq!(document.source.as_str(), written);
+                assert!(!may_join_the_block_above(document), "after {written:?}");
+            });
+        });
     }
 
     #[gpui::test]

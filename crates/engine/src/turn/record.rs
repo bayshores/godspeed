@@ -535,10 +535,8 @@ impl TranscriptBuilder {
 		emit(AgentEvent::OwnToolEnd { call_id: pending.call_id, name: pending.name, output: capped, is_error });
 	}
 
-	/// The turn ended: the reply being written ends as `end` says (a stopped one keeps what was
-	/// written), markers no step took go last, and every message of the turn goes out once more.
-	pub fn finish(&mut self, end: &End, emit: &mut dyn FnMut(AgentEvent)) {
-		// Finalize any agent-owned tools that were still running when the turn aborted or failed.
+	/// Ends the agent's own tools that still run as the turn ended: a stop or a failure is their error.
+	pub fn end_own_tools(&mut self, end: &End, emit: &mut dyn FnMut(AgentEvent)) {
 		let interrupted = !matches!(end, End::Completed);
 		let fallback_output = match end {
 			End::Completed => None,
@@ -559,6 +557,13 @@ impl TranscriptBuilder {
 				is_error: interrupted,
 			});
 		}
+	}
+
+	/// The turn ended: the reply being written ends as `end` says (a stopped one keeps what was
+	/// written), markers no step took go last, and every message of the turn goes out once more.
+	pub fn finish(&mut self, end: &End, emit: &mut dyn FnMut(AgentEvent)) {
+		self.end_own_tools(end, emit);
+		let interrupted = !matches!(end, End::Completed);
 		if interrupted {
 			// The message that tells of the stop or failure goes last, below every result and row:
 			// Try again and the failure line look for it there.
@@ -575,7 +580,7 @@ impl TranscriptBuilder {
 		};
 		// A stop or a failure always leaves its message, empty as it may be; a reply that ended
 		// at its last result has none left to write.
-		if open || !matches!(end, End::Completed) || (self.step.is_none() && !self.messages.iter().any(|m| Role::Assistant.is(m))) {
+		if open || interrupted || (self.step.is_none() && !self.messages.iter().any(|m| Role::Assistant.is(m))) {
 			self.writing(emit);
 			self.close(stop, error, emit);
 		}

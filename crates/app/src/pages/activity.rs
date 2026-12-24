@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::SharedString;
 
-use crate::derive::activity::{ActivityFeedData, AgentActionRecord, AskedRow, ReadyLesson, RecentRow, TimelineRow};
+use crate::derive::activity::{ActivityFeedData, AgentActionRecord, AskedRow, RecentRow, TimelineRow};
 use crate::derive::follow::SlipView;
 
 /// What the teacher is doing, as its key's tip says it.
@@ -78,7 +78,7 @@ pub(crate) struct TeacherSheetModel {
 	pub(crate) abort_failed: HashSet<SharedString>,
 	/// Follow's offer to go where the teacher just changed something: its key's words and the change.
 	pub(crate) go_offer: Option<(SharedString, AgentActionRecord)>,
-	pub(crate) ready_lessons: Vec<ReadyLesson>,
+	pub(crate) ready_lessons: Vec<AskedRow>,
 	pub(crate) recent: Vec<RecentRow>,
 	pub(crate) due_soon: Option<DueSoonCard>,
 	/// Whether Follow is on.

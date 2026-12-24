@@ -26,6 +26,7 @@ use super::turn::TurnParts;
 use super::move_offer::move_offer_card;
 use super::wait::wait_block;
 use crate::derive::learner_files::LearnerFile;
+use crate::derive::lesson_layout::SheetLabel;
 use crate::kit::corner_room;
 use crate::kit::cull::{ViewportBand, ViewportSlot};
 use crate::kit::demo_card::demo_block;
@@ -338,7 +339,7 @@ fn render_lesson_block(
 	};
 	let apart = if is_first { 0. } else { apart };
 	let head_label = show_step_heads.then_some(label).flatten();
-	step_block(head_label.as_ref().map(|label| (label, at)), &seen.plan_steps, content, measure(cx), cx).pt(px(apart)).into_any_element()
+	step_block(head_label.as_ref().map(|label| (label, at)), content, measure(cx), cx).pt(px(apart)).into_any_element()
 }
 
 /// The blocks of the lesson, the active in-stream check card (cull-pinned), then the wait while
@@ -400,7 +401,7 @@ pub(crate) fn reading_column(
 				let card = check_card(&model.page, asking, seen, space_color, column_w, window, cx);
 				let glided = glide(&format!("check:{}", asking.question.tool_call_id), card, window, cx);
 				let apart = if pos == 0 { 0. } else { BLOCKS_APART };
-				step_block(None, &seen.plan_steps, glided, measure(cx), cx).pt(px(apart)).into_any_element()
+				step_block(None, glided, measure(cx), cx).pt(px(apart)).into_any_element()
 			}
 		}
 	};
@@ -434,11 +435,12 @@ pub(crate) fn reading_column(
 		}
 	}
 
-	let wait_label = seen.work.as_ref().and_then(|work| work.number.map(|n| SharedString::from(n.to_string())));
+	let wait_number = seen.work.as_ref().and_then(|work| work.number);
+	let wait_label = wait_number.map(|n| SheetLabel { number: n.to_string().into(), title: n.checked_sub(1).and_then(|at| seen.plan_steps.get(at)).cloned() });
 	let wait_apart = if items.is_empty() { 0. } else if wait_label.is_some() { STEPS_APART } else { BLOCKS_APART };
 	let wait = wait_block(&model.page, seen.work.as_ref(), seen.has_steps, seen.has_running_tool_group, &model.teacher, window, cx);
 	let wait_head = show_step_heads.then_some(wait_label).flatten();
-	items.push(step_block(wait_head.as_ref().map(|label| (label, seen.blocks.len())), &seen.plan_steps, wait, measure(cx), cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
+	items.push(step_block(wait_head.as_ref().map(|label| (label, seen.blocks.len())), wait, measure(cx), cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
 	// The offer waits for the teacher to be done, as the reply it stands under does.
 	let at_work = seen.work.as_ref().is_some_and(Work::is_waited_for);
 	// Folding, it keeps the space it last offered.

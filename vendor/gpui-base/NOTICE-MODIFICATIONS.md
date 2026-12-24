@@ -232,3 +232,11 @@ A paste of more rows than a box shows left the caret out of sight. An accent or 
 | `src/input/base/selection.rs` | A double and a triple click remember the column of the selection's end. |
 | `src/input/base/element.rs` | `empty_bottom_height` is open to `state.rs`. |
 | `src/input/editor/indent.rs` | `compute_block_indent` leaves out a last line the selection only ends in front of. Unit test in `state.rs`. |
+
+## A stream reads as its whole text does
+
+Text that arrives in pieces is parsed again from the start of the last block only, so a block that later turned out to belong to the one above it stayed apart. A formula written as `$$x + 1$$` right below a list step cut the list in two, and the second part began at 1 again. The spaces in front of a code fence were left out of that parse, so they stayed on each line of the code.
+
+| Where | Change |
+|---|---|
+| `src/text/state.rs` | While the line that tells what the last block is has not ended, and the block stands right below words or could be the next step of a list, a new piece is parsed with the whole text (`may_join_the_block_above`, `UpdateFuture`). Ordinary words, quotes, and lists and headings that have words never ask for it. `parse_content` takes the spaces in front of the last block with it. Unit tests, one of which compares a stream with a full parse at every letter. |

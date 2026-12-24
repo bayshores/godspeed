@@ -8,8 +8,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gs_base::hash::sha256_text;
+use gs_core::contracts::space::name_of;
 use gs_core::graph::topics::resolve_topics;
 use gs_core::spaces::file_groups::companion_identity;
+use gs_json::Json;
 pub use gs_search::links::{RelatedFile, SpaceFileLinks, TopicFileLink, TopicLink};
 use gs_search::links::{LinkInputs, TopicRef};
 
@@ -20,6 +22,23 @@ use crate::graph::graph::graph_of;
 pub(crate) struct CachedSpaceLinks {
 	pub key: String,
 	pub links: Arc<SpaceFileLinks>,
+}
+
+/// Each file's key, under which the links count the versions of one lecture once, whether they lie in
+/// one folder or in two. A whole file name that stands twice, as `slides.pdf` in `Week 3` and in
+/// `Week 4`, names two lectures, so their folder is part of the key.
+fn companion_keys(files: &[Json]) -> HashMap<String, String> {
+	let mut names = HashSet::new();
+	let repeated: HashSet<String> = files.iter().map(name_of).filter(|name| !names.insert(name.to_lowercase())).map(companion_identity).collect();
+	files
+		.iter()
+		.filter_map(|file| {
+			let identity = companion_identity(name_of(file));
+			let folder = file["path"].str_or_empty().rsplit_once('/').map_or("", |(folder, _)| folder);
+			let key = if repeated.contains(&identity) { format!("{folder}/{identity}") } else { identity };
+			Some((file["id"].as_str()?.to_owned(), key))
+		})
+		.collect()
 }
 
 /// Computes (or returns cached) zero-token semantic links for `space_id`.
@@ -94,7 +113,7 @@ pub fn space_file_links(app: &App, space_id: &str) -> Arc<SpaceFileLinks> {
 
 	let files_sig: String = files
 		.iter()
-		.map(|f| format!("{}:{}", f["id"].str_or_empty(), f["name"].str_or_empty()))
+		.map(|f| format!("{}:{}:{}", f["id"].str_or_empty(), name_of(f), f["path"].str_or_empty()))
 		.collect::<Vec<_>>()
 		.join("|");
 	let cache_key = format!("{table_fp}:{topics_fp}:{}", &sha256_text(&files_sig)[..12]);
@@ -102,18 +121,9 @@ pub fn space_file_links(app: &App, space_id: &str) -> Arc<SpaceFileLinks> {
 		return hit.links.clone();
 	}
 
-	let companion_keys: HashMap<String, String> = files
-		.iter()
-		.filter_map(|f| {
-			let id = f["id"].as_str()?;
-			let name = f["name"].as_str()?;
-			Some((id.to_owned(), companion_identity(name)))
-		})
-		.collect();
-
 	let links = Arc::new(app.search.compute_space_links(
 		space_id,
-		&LinkInputs { companion_keys: &companion_keys, extracted_topics: &extracted_topics, topics: &topics },
+		&LinkInputs { companion_keys: &companion_keys(files), extracted_topics: &extracted_topics, topics: &topics },
 	));
 	app.spaces
 		.file_links
@@ -128,12 +138,14 @@ mod tests {
 
 	use gs_base::clock;
 	use gs_core::spaces::file_state::FileKind;
-	use gs_json::json;
+	use gs_json::{json, stringify};
 	use gs_runtime::fake::FakeAgent;
+	use gs_store::graph::Ledger;
 
 	use super::*;
 	use crate::app::agents::use_runtime;
-	use crate::app::test_support::{scratch_dir, search_resources};
+	use crate::app::disk::write_file_atomic;
+	use crate::app::test_support::{give_fact, scratch_dir, search_resources, test_app};
 	use crate::spaces::proposals::decide_files;
 	use crate::spaces::{add_copied_file, write_agent_file};
 
@@ -193,5 +205,38 @@ mod tests {
 		let related: Vec<&str> = links.related_files.get(&f1).map(|v| v.iter().map(|r| r.file_id.as_str()).collect()).unwrap_or_default();
 		assert_eq!(related.first().copied(), Some(f2.as_str()), "graph lecture should link first to 10_Graphs.md, got {related:?}");
 		assert!(!related.contains(&f3.as_str()), "unrelated probability file should not link to graph lecture");
+	}
+
+	/// The files listed under the one topic of a space with a linked file at each of `paths`, all of
+	/// them about that topic.
+	fn files_on_the_topic(scratch: &str, paths: &[&str]) -> Vec<String> {
+		let root = scratch_dir(scratch);
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = |path: &str| json!({ "id": path, "origin": "linked", "name": path.rsplit('/').next(), "path": path, "kind": "study", "contentFp": "x", "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" });
+		app.stores.spaces.save_files(&space_id, paths.iter().map(|path| file(path)).collect(), &[]).unwrap();
+		give_fact(&app, &space_id, "f_book");
+		app.stores.graphs.append(Some(&space_id), Ledger::Topics, &json!({ "at": "t", "topics": [{ "id": "tpc_sets", "name": "Sets", "members": ["n_f_book"] }] })).unwrap();
+		// One vector for the fact and every passage: each file matches the topic as well as it can.
+		let vector: Vec<u8> = (0..384).flat_map(|at| f32::from(u8::from(at == 0)).to_le_bytes()).collect();
+		let search = app.paths.spaces.join(&space_id).join("search");
+		let save = |table: &str, rows: Vec<Json>| {
+			gs_base::fsx::write_atomic(&search.join(format!("{table}.f32")), &vector.repeat(rows.len()), None).unwrap();
+			write_file_atomic(&search.join(format!("{table}.json")), &stringify(&json!({ "format": 1, "model": "Snowflake/snowflake-arctic-embed-xs", "rows": rows }))).unwrap();
+		};
+		std::fs::create_dir_all(&search).unwrap();
+		save("passages", paths.iter().map(|path| json!({ "id": format!("{path}:1"), "fileId": path, "text": "Sets", "hash": "h" })).collect());
+		save("facts", vec![json!({ "id": "n_f_book", "hash": "h" })]);
+		space_file_links(&app, &space_id).topic_files["tpc_sets"].iter().map(|link| link.file_id.clone()).collect()
+	}
+
+	#[test]
+	fn a_topic_lists_files_of_one_name_in_two_folders_and_versions_of_one_lecture_once() {
+		let weeks = ["Week 3/slides.pdf", "Week 4/slides.pdf"];
+		assert_eq!(files_on_the_topic("links-one-name", &weeks), weeks, "two lectures' slides");
+		let beside = ["Day 26 (annotated).pdf", "Day 26 (slides).pdf"];
+		assert_eq!(files_on_the_topic("links-versions-beside", &beside), beside[..1], "two versions in one folder");
+		let apart = ["Annotated/Day 26 (annotated).pdf", "Slides/Day 26 (slides).pdf"];
+		assert_eq!(files_on_the_topic("links-versions-apart", &apart), apart[..1], "two versions in sibling folders");
 	}
 }

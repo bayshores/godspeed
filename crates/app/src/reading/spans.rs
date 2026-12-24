@@ -66,6 +66,26 @@ pub(super) fn markdown_math_options() -> ParseOptions {
 	}
 }
 
+/// The renderer's grammar with every dollar as a plain sign. The parser takes a `$$` that shares its
+/// line with the formula for a block that never closes, and a price for the start of a formula, and
+/// either would hide what comes after it.
+pub(super) fn options_without_math() -> ParseOptions {
+	let mut options = markdown_math_options();
+	options.constructs.math_flow = false;
+	options.constructs.math_text = false;
+	options
+}
+
+/// Every node of a parsed text, `root` first, in the order of the text.
+pub(super) fn every_node(root: &Node) -> impl Iterator<Item = &Node> {
+	let mut pending = vec![root];
+	std::iter::from_fn(move || {
+		let node = pending.pop()?;
+		pending.extend(node.children().into_iter().flatten().rev());
+		Some(node)
+	})
+}
+
 /// Uses the renderer's CommonMark+math grammar for literal code ranges, keeping byte offsets intact.
 fn native_literal_ranges(text: &str, offset: usize, options: &ParseOptions) -> Vec<LiteralRange> {
 	let Some(root) = parse_mdast(text, options) else {
@@ -261,14 +281,9 @@ fn literal_ranges(text: &str, options: &ParseOptions) -> Vec<LiteralRange> {
 	out
 }
 
-/// The byte ranges of code, read as if no dollar were math. The parser takes a `$$` that shares its
-/// line with the formula for a block that never closes, and a price for the start of a formula, and
-/// either would hide the code after it.
+/// The byte ranges of code, read as if no dollar were math.
 pub(super) fn code_ranges(text: &str) -> Vec<Range<usize>> {
-	let mut options = markdown_math_options();
-	options.constructs.math_flow = false;
-	options.constructs.math_text = false;
-	literal_ranges(text, &options).into_iter().map(|r| r.start..r.end).collect()
+	literal_ranges(text, &options_without_math()).into_iter().map(|r| r.start..r.end).collect()
 }
 
 /// The paragraphs of `text`, cut at its blank lines and trimmed. A blank line inside code cuts

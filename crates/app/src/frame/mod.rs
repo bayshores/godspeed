@@ -237,6 +237,8 @@ pub(crate) struct Frame {
 	/// A window that just opened waits on the "+" page, drawn blank, until the launch settings
 	/// (`booted`) and the spaces are read, then goes to its first place: see `Frame::land`.
 	opening: bool,
+	/// What a menu item or a key asked for meanwhile, for `Frame::open_first`.
+	asked_first: Option<keys::FirstAsk>,
 	pub(crate) booted: bool,
 	/// Teacher reply settlement listener for the done sound.
 	_settled: Task<()>,
@@ -404,6 +406,7 @@ impl Frame {
 			audio,
 			startup_due: false,
 			opening: false,
+			asked_first: None,
 			booted: false,
 			_settled: Task::ready(()),
 			menu_row: menu_row::MenuRow::default(),
@@ -474,6 +477,11 @@ impl Frame {
 			}
 			if versions.deadlines != prev.deadlines {
 				frame.tick(cx);
+			}
+			if versions.spaces != prev.spaces
+				&& let Some(bar) = &frame.bar
+			{
+				bar.update(cx, |bar, cx| bar.read_space_names(&feed, cx));
 			}
 			cx.notify();
 		})

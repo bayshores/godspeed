@@ -15,6 +15,7 @@ use super::verdict::outcome_chip;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::tool_words::tool_words;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -82,10 +83,7 @@ pub(crate) fn concluded(page: &Entity<LessonPage>, block: &ConcludedRecord, at: 
 	};
 	let line = Role::Talk.of(&cx.look().tokens).line;
 	let chip = block.outcome.map(|outcome| beside_first(outcome_chip(outcome.label(), outcome.solved(), &format!("concluded-{at}-outcome"), cx), line));
-	let verdict = block.verdict.as_ref().map(|verdict| {
-		let line = fitted_math(&format!("lesson-verdict-{at}"), verdict.clone(), window, cx);
-		in_role(Role::Talk, text_one, cx).w_full().child(line)
-	});
+	let verdict = block.verdict.as_ref().map(|verdict| tool_words("lesson", &format!("verdict-{at}"), verdict, (Role::Talk, text_one), window, cx));
 	let toggle = block.solution.as_ref().map(|_| {
 		let tokens = &cx.look().tokens;
 		let text_two = tokens.panel_ink(text_two, plate_fill, gpui_kit::white().opacity(tokens.glass.push.hover));

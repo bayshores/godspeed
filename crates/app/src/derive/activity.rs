@@ -240,12 +240,13 @@ pub(crate) enum AskedState {
 	Replied,
 }
 
-/// The little the teacher's sheet needs to know of a chat the learner asked in.
+/// The little the teacher's sheet needs to know of a plain chat or a lesson.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkSummary {
+pub(crate) struct ChatSummary {
 	pub(crate) id: SharedString,
 	pub(crate) title: SharedString,
 	pub(crate) running: bool,
+	/// Its last reply came whole: it neither failed nor was stopped.
 	pub(crate) answered: bool,
 	/// Its last turn did not go through.
 	pub(crate) failed: bool,
@@ -261,55 +262,45 @@ pub(crate) struct AskedRow {
 	pub(crate) state: AskedState,
 }
 
-/// What a talk chat is doing now: waiting on an approval, running, stopped by a failure, or idle.
-pub(crate) fn chat_state(chat: &TalkSummary, waiting: &[SharedString]) -> Option<AskedState> {
-	if waiting.iter().any(|id| id == &chat.id) {
-		Some(AskedState::NeedsYou)
-	} else if chat.running {
-		Some(AskedState::Working)
-	} else if chat.failed {
-		Some(AskedState::Failed)
-	} else {
-		None
-	}
-}
-
-/// The chats the learner asked in, newest first, leaving out the one in front of them.
-pub(crate) fn asked_rows(chats: &[TalkSummary], waiting: &[SharedString], replied: &[SharedString], shown: Option<&str>) -> Vec<AskedRow> {
+/// The chats the learner asked in, newest first, leaving out the one in front of them: what waits
+/// on an approval, what runs, and what ended while off screen (`ended`, as `keep_ended` keeps it).
+pub(crate) fn asked_rows(chats: &[ChatSummary], waiting: &[SharedString], ended: &[SharedString], shown: Option<&str>) -> Vec<AskedRow> {
+	let state_of = |chat: &ChatSummary| {
+		if waiting.contains(&chat.id) {
+			Some(AskedState::NeedsYou)
+		} else if chat.running {
+			Some(AskedState::Working)
+		} else if !ended.contains(&chat.id) {
+			None
+		} else if chat.failed {
+			Some(AskedState::Failed)
+		} else {
+			Some(AskedState::Replied)
+		}
+	};
 	chats
 		.iter()
 		.filter(|chat| !in_front(chat, shown))
-		.filter_map(|chat| {
-			let state = chat_state(chat, waiting).or_else(|| replied.iter().any(|id| id == &chat.id).then_some(AskedState::Replied))?;
-			Some(AskedRow { id: chat.id.clone(), title: chat.title.clone(), state })
-		})
+		.filter_map(|chat| Some(AskedRow { id: chat.id.clone(), title: chat.title.clone(), state: state_of(chat)? }))
 		.collect()
 }
 
-/// Tracks plain chats that finished with a whole reply while off screen, including fast turns
-/// whose `TurnSettled` arrived before an intermediate snapshot saw `running: true`.
-pub(crate) fn keep_replied(
-	replied: &[SharedString],
-	before: &[TalkSummary],
-	now: &[TalkSummary],
-	settled: &[SharedString],
-	shown: Option<&str>,
-) -> Vec<SharedString> {
-	let ran: HashSet<&str> = before.iter().filter(|c| c.running).map(|c| c.id.as_ref()).collect();
-	let just_settled: HashSet<&str> = settled.iter().map(SharedString::as_ref).collect();
+/// Keeps the chats whose turn ended off screen, with a whole reply or a failure, until the learner
+/// opens them or they run again: those kept so far (`ended`), those that ran `before`, those that
+/// `settled` before any snapshot saw them run, and those that failed while no window was open to
+/// see it (they are not in `before`). A chat the learner stopped is not kept.
+pub(crate) fn keep_ended(ended: &[SharedString], before: &[ChatSummary], now: &[ChatSummary], settled: &[SharedString], shown: Option<&str>) -> Vec<SharedString> {
+	let ran: HashSet<&SharedString> = before.iter().filter(|c| c.running).map(|c| &c.id).collect();
 	now.iter()
-		.filter(|c| {
-			!c.running
-				&& !in_front(c, shown)
-				&& (replied.iter().any(|id| id == &c.id) || ((ran.contains(c.id.as_ref()) || just_settled.contains(c.id.as_ref())) && c.answered))
-		})
+		.filter(|c| !c.running && (c.answered || c.failed) && !in_front(c, shown))
+		.filter(|c| ended.contains(&c.id) || ran.contains(&c.id) || settled.contains(&c.id) || (c.failed && before.iter().all(|b| b.id != c.id)))
 		.map(|c| c.id.clone())
 		.collect()
 }
 
 /// Whether the learner has the chat in front of them, in the window or in a terminal, so its
 /// reply is read as it comes.
-fn in_front(chat: &TalkSummary, shown: Option<&str>) -> bool {
+pub(crate) fn in_front(chat: &ChatSummary, shown: Option<&str>) -> bool {
 	chat.in_terminal || shown == Some(chat.id.as_ref())
 }
 
@@ -384,22 +375,6 @@ pub(crate) fn fmt_tokens(n: u64) -> String {
 	} else {
 		format!("{:.2}M", n as f64 / 1_000_000.0)
 	}
-}
-
-/// A lesson whose reply landed while another page was open.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ReadyLesson {
-	pub(crate) id: SharedString,
-	pub(crate) title: SharedString,
-}
-
-/// Keeps ready lessons that still exist in `chats`, refreshing titles and appending `add` at the end.
-pub(crate) fn keep_ready(ready: &[ReadyLesson], chats: &[ReadyLesson], add: Option<&str>) -> Vec<ReadyLesson> {
-	let mut ids: Vec<&str> = ready.iter().map(|l| l.id.as_ref()).filter(|id| add != Some(*id)).collect();
-	if let Some(added) = add {
-		ids.push(added);
-	}
-	ids.into_iter().filter_map(|id| chats.iter().find(|c| c.id.as_ref() == id).cloned()).collect()
 }
 
 /// Soonest open deadline within its last 24 hours, hidden on the "+" page and on its own deadline
@@ -491,46 +466,46 @@ mod tests {
 
 	#[test]
 	fn a_chat_a_terminal_shows_is_in_front_until_its_last_terminal_leaves() {
-		let talk = |running, answered, in_terminal| TalkSummary { id: "t1".into(), title: "Pointers".into(), running, answered, failed: false, in_terminal };
+		let talk = |running, answered, in_terminal| ChatSummary { id: "t1".into(), title: "Pointers".into(), running, answered, failed: false, in_terminal };
 		// A reply that settles while a terminal shows the chat was read there.
-		assert!(keep_replied(&[], &[talk(true, false, true)], &[talk(false, true, true)], &[], None).is_empty());
+		assert!(keep_ended(&[], &[talk(true, false, true)], &[talk(false, true, true)], &[], None).is_empty());
 		assert!(asked_rows(&[talk(false, true, true)], &[], &["t1".into()], None).is_empty());
 		// Once the last terminal left, a reply that settles needs the learner again.
-		assert_eq!(keep_replied(&[], &[talk(true, false, false)], &[talk(false, true, false)], &[], None), [SharedString::from("t1")]);
+		assert_eq!(keep_ended(&[], &[talk(true, false, false)], &[talk(false, true, false)], &[], None), [SharedString::from("t1")]);
 		assert_eq!(asked_rows(&[talk(false, true, false)], &[], &["t1".into()], None).len(), 1);
 		// A permission card waiting in it needs the learner too, once no terminal shows the chat.
 		assert!(asked_rows(&[talk(true, false, true)], &["t1".into()], &[], None).is_empty());
 		assert_eq!(asked_rows(&[talk(true, false, false)], &["t1".into()], &[], None)[0].state, AskedState::NeedsYou);
 	}
 
+	/// A chat that does not run, with whether its last reply came whole or failed.
+	fn at_rest(id: &'static str, answered: bool, failed: bool) -> ChatSummary {
+		ChatSummary { id: id.into(), title: id.into(), running: false, answered, failed, in_terminal: false }
+	}
+
 	#[test]
-	fn asked_rows_and_keep_replied_track_offscreen_answers() {
-		let before = vec![TalkSummary { id: "t1".into(), title: "Update Prob".into(), running: true, answered: false, failed: false, in_terminal: false }];
-		let now = vec![
-			TalkSummary { id: "t1".into(), title: "Update Prob".into(), running: false, answered: true, failed: false, in_terminal: false },
-			TalkSummary { id: "t2".into(), title: "Check quiz".into(), running: true, answered: false, failed: false, in_terminal: false },
-		];
-		let replied = keep_replied(&[], &before, &now, &[], None);
-		assert_eq!(replied, vec![SharedString::from("t1")]);
-		let fast_now = vec![
-			TalkSummary { id: "t_fast".into(), title: "Quick ask".into(), running: false, answered: true, failed: false, in_terminal: false },
-			TalkSummary { id: "t_aborted".into(), title: "Stopped ask".into(), running: false, answered: false, failed: false, in_terminal: false },
-		];
-		assert_eq!(
-			keep_replied(&[], &[], &fast_now, &[SharedString::from("t_fast"), SharedString::from("t_aborted")], None),
-			vec![SharedString::from("t_fast")],
-			"fast plain chat that settled before any running snapshot should still appear under replied"
-		);
-		let rows = asked_rows(&now, &[SharedString::from("t2")], &replied, None);
-		assert_eq!(rows.len(), 2);
-		assert_eq!(rows[0].state, AskedState::Replied);
-		assert_eq!(rows[1].state, AskedState::NeedsYou);
-		let filtered = asked_rows(&now, &[], &replied, Some("t1"));
-		assert_eq!(filtered.len(), 1);
-		assert_eq!(filtered[0].id.as_ref(), "t2");
-		assert_eq!(filtered[0].state, AskedState::Working);
-		let failed = TalkSummary { id: "t3".into(), title: "Plan the week".into(), running: false, answered: false, failed: true, in_terminal: false };
-		assert_eq!(asked_rows(&[failed], &[], &[], None)[0].state, AskedState::Failed, "a chat whose turn failed is listed");
+	fn a_turn_that_ended_off_screen_is_listed_until_its_chat_is_opened_or_runs_again() {
+		let running = |id| ChatSummary { running: true, ..at_rest(id, false, false) };
+		let now = [at_rest("t1", true, false), running("t2")];
+		let ended = keep_ended(&[], &[running("t1")], &now, &[], None);
+		assert_eq!(ended, [SharedString::from("t1")]);
+		let states = |waiting: &[SharedString], shown| asked_rows(&now, waiting, &ended, shown).into_iter().map(|row| (row.id, row.state)).collect::<Vec<_>>();
+		assert_eq!(states(&["t2".into()], None), [("t1".into(), AskedState::Replied), ("t2".into(), AskedState::NeedsYou)]);
+		assert_eq!(states(&[], Some("t1")), [("t2".into(), AskedState::Working)]);
+		assert_eq!(keep_ended(&ended, &now, &now, &[], None), ended, "it stays while nothing changes");
+		assert!(keep_ended(&ended, &now, &now, &[], Some("t1")).is_empty(), "the learner opened it");
+		assert!(keep_ended(&ended, &now, &[running("t1")], &[], None).is_empty(), "it works again");
+	}
+
+	#[test]
+	fn a_failure_is_listed_as_one_and_a_stop_is_not_listed() {
+		let now = [at_rest("quick", true, false), at_rest("stopped", false, false), at_rest("failed", false, true), at_rest("failed_before", false, true)];
+		let settled = ["quick", "stopped", "failed"].map(SharedString::from);
+		let ended = keep_ended(&[], &now, &now, &settled, None);
+		let rows: Vec<_> = asked_rows(&now, &[], &ended, None).into_iter().map(|row| (row.id, row.state)).collect();
+		assert_eq!(rows, [("quick".into(), AskedState::Replied), ("failed".into(), AskedState::Failed)], "turns that no snapshot saw run");
+		let first = keep_ended(&[], &[], &now, &[], None);
+		assert_eq!(first, ["failed", "failed_before"].map(SharedString::from), "a window's first snapshot: what failed while none was open");
 	}
 
 	#[test]

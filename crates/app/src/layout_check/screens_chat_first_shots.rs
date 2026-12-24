@@ -21,6 +21,7 @@ use super::lesson_fixture::{CHAT_ID, choice_question, choice_right, file_mark, t
 use super::screens_one_window::{PROB, one_window_snapshot, shows};
 use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, open_in, settle};
 use crate::derive::lesson_dock::LessonDocument;
+use crate::derive::lesson_layout::SheetLabel;
 use crate::derive::search::LessonSummary;
 use crate::frame::Frame;
 use crate::headless;
@@ -155,7 +156,7 @@ pub(super) fn space_chat_record(pending: Option<PendingQuestion>, extra_answered
 		teacher_spoke: true,
 		after_give_up: false,
 		open_problem: false,
-		sheet_labels: HashMap::from([(0, SharedString::from("1")), (1, SharedString::from("2"))]),
+		sheet_labels: HashMap::from([(0, SheetLabel::step(1, "Base rates and priors".into())), (1, SheetLabel::step(2, "False positives".into()))]),
 	}
 }
 

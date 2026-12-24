@@ -54,6 +54,14 @@ impl Work {
 	}
 }
 
+/// How the Stop pressed on a background job goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JobStop {
+	Asked,
+	/// It did not go through, so the job still runs and can be stopped again.
+	Failed,
+}
+
 /// What the enlarged view over the lesson shows: a diagram by its Mermaid source, a figure the
 /// teacher drew by its SVG and the space color it is inked in, a printed problem page, the plan, the
 /// open problem, or a picture the learner sent.

@@ -10,14 +10,14 @@ use gs_services::app::agent_actions::recent_agent_actions;
 use gs_services::graph::extraction_runs::abort_extraction;
 use gs_services::jobs::observability::activity_feed;
 use gs_services::jobs::{AbortRefusal, abort_job};
-use gs_services::turns::{abort_turn, is_turn_running};
+use gs_services::turns::abort_turn;
 use gs_services::turns::approvals::has_pending;
 use gs_services::turns::turn_work::teacher_work;
 use gs_services::workspace::all_sessions;
 
 use super::JsonExt as _;
 use crate::derive::activity::{
-	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ContextFootprint, FailedJob, ReadyLesson, TalkSummary, TeacherRound, TeacherStep, iso_ms,
+	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ChatSummary, ContextFootprint, FailedJob, TeacherRound, TeacherStep, iso_ms,
 };
 
 /// Complete snapshot of the teacher's work read from `gs_services` or supplied by a test.
@@ -26,8 +26,8 @@ pub(crate) struct ActivitySnapshot {
 	pub(crate) feed: ActivityFeedData,
 	pub(crate) round: TeacherRound,
 	pub(crate) recent: Vec<AgentActionRecord>,
-	pub(crate) talks: Vec<TalkSummary>,
-	pub(crate) lessons: Vec<ReadyLesson>,
+	pub(crate) talks: Vec<ChatSummary>,
+	pub(crate) lessons: Vec<ChatSummary>,
 	pub(crate) waiting_talks: Vec<SharedString>,
 	pub(crate) waiting_lessons: Vec<SharedString>,
 }
@@ -164,33 +164,33 @@ pub(crate) fn read_recent_actions(app: &gs_services::App) -> Vec<AgentActionReco
 }
 
 /// Reads every session once and splits plain chats ("You asked") from structured lessons (`your turn`).
-fn read_session_summaries(app: &gs_services::App) -> (Vec<TalkSummary>, Vec<ReadyLesson>) {
-	let mut talks = Vec::new();
-	let mut lessons = Vec::new();
+fn read_session_summaries(app: &gs_services::App) -> (Vec<ChatSummary>, Vec<ChatSummary>) {
+	let (mut talks, mut lessons) = (Vec::new(), Vec::new());
 	for chat in all_sessions(app) {
 		let id = chat["id"].shared();
-		if is_plain_chat(&chat) {
-			talks.push(TalkSummary { id, title: chat["title"].shared(), running: chat["running"].truthy(), answered: chat["answered"].truthy(), failed: chat["failed"].truthy(), in_terminal: chat["inTerminal"].truthy() });
-		} else {
-			let title = chat["title"].opt_shared().unwrap_or_else(|| id.clone());
-			lessons.push(ReadyLesson { id, title });
-		}
+		let failed = chat["failed"].truthy();
+		let summary = ChatSummary {
+			title: chat["title"].opt_shared().unwrap_or_else(|| id.clone()),
+			id,
+			running: chat["running"].truthy(),
+			// A reply may end at a tool's result, such as a problem it posed.
+			answered: !failed && !chat["cutOff"].truthy(),
+			failed,
+			in_terminal: chat["inTerminal"].truthy(),
+		};
+		if is_plain_chat(&chat) { &mut talks } else { &mut lessons }.push(summary);
 	}
 	(talks, lessons)
 }
 
 /// Finds active plain chats and lessons (running turn or active background job) whose desk
 /// currently holds at least one waiting approval card, avoiding O(N) reads across idle history.
-fn read_waiting_approvals(app: &gs_services::App, talks: &[TalkSummary], lessons: &[ReadyLesson], feed: &ActivityFeedData) -> (Vec<SharedString>, Vec<SharedString>) {
-	let has_approval = |id: &str| has_pending(app, id);
-	let has_job = |id: &SharedString| feed.blobs.iter().any(|b| b.chat_id == *id);
-	let waiting_talks = talks.iter().filter(|t| (t.running || has_job(&t.id)) && has_approval(&t.id)).map(|t| t.id.clone()).collect();
-	let waiting_lessons = lessons
-		.iter()
-		.filter(|l| (is_turn_running(app, &l.id) || has_job(&l.id)) && has_approval(&l.id))
-		.map(|l| l.id.clone())
-		.collect();
-	(waiting_talks, waiting_lessons)
+fn read_waiting_approvals(app: &gs_services::App, talks: &[ChatSummary], lessons: &[ChatSummary], feed: &ActivityFeedData) -> (Vec<SharedString>, Vec<SharedString>) {
+	let waiting = |chats: &[ChatSummary]| {
+		let has_job = |id: &SharedString| feed.blobs.iter().any(|b| b.chat_id == *id);
+		chats.iter().filter(|chat| (chat.running || has_job(&chat.id)) && has_pending(app, &chat.id)).map(|chat| chat.id.clone()).collect()
+	};
+	(waiting(talks), waiting(lessons))
 }
 
 /// Stops a running sub-agent job or extraction run; already-ended jobs succeed cleanly.

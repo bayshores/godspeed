@@ -648,17 +648,26 @@ impl SessionTurn {
 
 	/// Ends the turn's record. The agent never sends the whole text of a message it was cut off in,
 	/// so the words that came are checked as the finished ones: the teacher is told of a mark they lost.
+	/// A question waits for its answer only while no message stands after it, so a turn it ended
+	/// leaves no message of a stop or a failure that came later.
 	fn finish(&self, end: &End) {
 		let cut_off = self.builder.lock().open_words().map(str::to_owned);
 		if let Some(words) = cut_off {
 			self.text_done(&words);
 		}
-		let asked = *end == End::Completed && self.state.lock().ended_by_tool;
+		let (by_tool, by_question) = {
+			let state = self.state.lock();
+			(state.ended_by_tool, state.ended_by_question)
+		};
+		if by_question && let End::Failed(why) = end {
+			eprintln!("[lesson turn] failed after a question: {why}");
+		}
 		self.build(|b, emit| {
-			if asked {
+			b.end_own_tools(end, emit);
+			if by_question || (by_tool && *end == End::Completed) {
 				b.drop_steered();
 			}
-			b.finish(end, emit);
+			b.finish(if by_question { &End::Completed } else { end }, emit);
 		});
 	}
 

@@ -18,8 +18,9 @@ use crate::kit::{ctl, reg};
 use crate::lesson_bar::{LessonBar, PluginWindowStatus};
 use crate::look::compose::Width;
 use crate::pages::{Place, SpacePage};
+use crate::records::Read;
 use crate::records::lesson_items::RecordItem;
-use crate::records::plugins_runtime::{DemoArtifact, DemoOutcome, PluginSlot, plugins_at};
+use crate::records::plugins_runtime::{DemoArtifact, DemoOutcome, PluginSlot, build_lesson_context, plugins_at};
 
 fn sample_plugins_json() -> gs_json::Json {
 	json!([
@@ -298,6 +299,34 @@ fn a_lessons_bar_opens_and_closes_each_plugin_made_for_lessons() {
 			assert_eq!(cx.update(|cx| bar.read(cx).open_plugin()), open, "{place}");
 		}
 	}
+}
+
+/// A space renamed while a plugin's window is open gives the plugin its new name. A space that is no
+/// longer listed keeps its last one.
+#[test]
+fn a_renamed_space_gives_an_open_plugin_its_new_name() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	let bar = seed_fixture_bar(&mut cx, window, &frame);
+	let mut name_after_rename = |id: &str, new_name: &'static str| {
+		cx.update(|cx| {
+			frame.update(cx, |frame, cx| frame.sync_lesson_plugin_context(build_lesson_context(Some((id, "Old name")), "Bayes", None, None, None), cx));
+			let feed = frame.read(cx).feed().clone();
+			feed.update(cx, |feed, cx| {
+				feed.change(
+					|data| {
+						let Read::Ready(spaces) = &mut data.spaces else { panic!("the spaces are not read") };
+						spaces.iter_mut().filter(|space| *space.id == *id).for_each(|space| space.name = new_name.into());
+					},
+					cx,
+				)
+			});
+		});
+		settle(&mut cx, window);
+		cx.update(|cx| bar.read(cx).lesson_context()["space"]["name"].str_or_empty().to_owned())
+	};
+	assert_eq!(name_after_rename("spc_prob", "Statistics"), "Statistics", "the open plugin keeps the space's old name");
+	assert_eq!(name_after_rename("spc_deleted", "Statistics"), "Old name", "a space that is not listed lost its name");
 }
 
 /// A reload keeps the lesson's open plugin through a shift of the list, and closes one that is

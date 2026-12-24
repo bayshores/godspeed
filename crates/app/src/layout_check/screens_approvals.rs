@@ -13,17 +13,20 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, Focusable as _, HeadlessAppContext, Keystroke, SharedString, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
-use gs_base::ids;
+use gs_base::fsx::write_text_atomic;
+use gs_base::{ids, time};
 use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::app::agent_folder::set_folder_agent;
 use gs_services::app::agents::use_runtime;
+use gs_services::jobs::list_all_jobs;
 use gs_services::turns::is_turn_running;
 
 use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views::{QUIET, load_arrival, play_for, type_in};
 use super::reach::{click_in_sight, press_counted, press_in_sight};
-use super::{HEIGHT, WIDTHS, check_frame_rules, check_sheet, frames_asked_at_rest, open_in, settle, tab_order, ticked, views};
+use super::screens_journey::{open_live, silent_scratch_app, wait_until};
+use super::{HEIGHT, WIDTHS, check_frame_rules, check_sheet, frames_asked_at_rest, heard, open_in, settle, tab_order, ticked, views};
 use crate::derive::activity::{ActivityBlob, ActivityFeedData, ActivityProcess};
 use crate::frame::Frame;
 use crate::headless;
@@ -31,7 +34,7 @@ use crate::kit::{ctl, reg, teacher_sheet};
 use crate::look::compose::Width;
 use crate::motion::moment::Moment;
 use crate::pages::Place;
-use crate::pages::lesson::{LessonPage, Waits, Work};
+use crate::pages::lesson::{JobStop, LessonPage, Waits, Work};
 use crate::records::activity::ActivitySnapshot;
 use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
@@ -576,9 +579,59 @@ fn check_idle_bg_helper_and_sheet(
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		play_for(cx, window, QUIET);
 	}
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.job_stops.insert("job_pdf_1".into(), JobStop::Failed);
+			cx.notify();
+		});
+	});
+	play_for(cx, window, QUIET);
+	assert_eq!(heard(cx, window, &stop_why("job_pdf_1")).as_deref(), Some(STOP_FAILED), "the row does not say that Stop failed at {width}");
+	let grown = cx.update_window(window, |_, window, _| window.find(reg("lesson:bg-jobs")).bounds()).unwrap();
+	assert!(grown.size.height > bg_idle.size.height && grown.bottom() <= px(HEIGHT), "the row has no room for its error at {width}: {grown:?}");
+	let failed_breaches = check_frame_rules(cx, window, class);
+	assert!(failed_breaches.is_empty(), "a Stop that failed breaches at {width}:\n{}", failed_breaches.join("\n"));
 	click_in_sight(cx, window, ctl("lesson", "stop-job-job_pdf_1"));
 	play_for(cx, window, QUIET);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_none()).unwrap(), "Stop did not clear background helper row at {width}");
+}
+
+const STOP_FAILED: &str = "Stop didn't go through. Try again.";
+
+/// The line under a background job's row that says its Stop failed.
+fn stop_why(job_id: &str) -> ElementId {
+	ElementId::Name(format!("txt:lesson:stop-job-{job_id}-error").into())
+}
+
+/// A Stop that could not be saved leaves the job running, and its row says so. The next press stops
+/// the job.
+#[test]
+fn a_stop_that_could_not_be_saved_says_so_under_the_jobs_row() {
+	use std::os::unix::fs::PermissionsExt;
+	let (_scratch, app) = silent_scratch_app();
+	let space = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
+	let chat = app.stores.chats.create_chat("Bayes review", Some("study"), Some(&space), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	// Looks for jobs a crash left behind, which happens at most twice a minute, so this one is not run again.
+	list_all_jobs(&app);
+	let jobs = app.paths.data.join("jobs");
+	std::fs::create_dir_all(&jobs).unwrap();
+	let at = time::iso_now();
+	let job = json!({ "id": "job_1", "kind": "demo", "chatId": chat, "toolCallId": "call_1", "status": "running", "activity": "starting", "createdAt": at, "updatedAt": at });
+	write_text_atomic(&jobs.join("job_1.json"), &gs_json::stringify(&job)).unwrap();
+	let let_jobs_save = |save: bool| std::fs::set_permissions(&jobs, std::fs::Permissions::from_mode(if save { 0o755 } else { 0o555 })).unwrap();
+	let status = || app.stores.jobs.get_job("job_1").unwrap()["status"].str_or_empty().to_owned();
+
+	let (mut cx, window, _frame) = open_live(app.clone(), 1440., Place::SavedLesson(chat.into()));
+	let stop = ctl("lesson", "stop-job-job_1");
+	wait_until(&mut cx, window, "the job's row", |cx| cx.update_window(window, |_, window, _| window.try_find(stop.clone()).is_some()).unwrap());
+	let_jobs_save(false);
+	click_in_sight(&mut cx, window, stop.clone());
+	wait_until(&mut cx, window, "the line that says Stop failed", |cx| heard(cx, window, &stop_why("job_1")).as_deref() == Some(STOP_FAILED));
+	assert_eq!(status(), "running");
+	let_jobs_save(true);
+	click_in_sight(&mut cx, window, stop);
+	wait_until(&mut cx, window, "the stopped job's row to go", |cx| cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_none()).unwrap());
+	assert_eq!(status(), "error");
 }
 
 fn check_idle_bg_approval(

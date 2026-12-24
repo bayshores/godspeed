@@ -19,7 +19,6 @@ use super::{
 	click_and_settle, progress_views, screens_ask, screens_corner_cards, screens_deadlines, screens_diagrams, screens_first_run, screens_graph, screens_lesson_layout, screens_lesson_panels, screens_mock, screens_move_offer, screens_one_window,
 	screens_plugins_demos, screens_questions, screens_settings, screens_sync, screens_tab_row, screens_teacher, settle, teacher_key,
 };
-use crate::derive::activity::ReadyLesson;
 use crate::derive::settings_agent::AgentHealthSummary;
 use crate::frame::Frame;
 use crate::kit::notice::{NoticeKey, NoticeSpec};
@@ -174,9 +173,8 @@ fn graph_topic(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Ent
 /// The teacher's sheet open while it works, as its own test's busiest state shows it.
 fn teacher_sheet(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	let now = clock::now_ms();
-	let ready = vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }];
 	let unsent = vec![UnsentAsk { line: "Scan new slides".into(), space_id: "spc_prob".into() }];
-	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(screens_teacher::rich_activity_snapshot(now), vec!["talk_done".into()], ready, unsent, cx)));
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(screens_teacher::rich_activity_snapshot(now), screens_teacher::ended_talks(), vec!["chat_a".into()], unsent, cx)));
 	settle(cx, window);
 	click_and_settle(cx, window, teacher_key());
 }

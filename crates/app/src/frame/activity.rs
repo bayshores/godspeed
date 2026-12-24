@@ -13,7 +13,7 @@ use gs_core::session::turn_cause::TurnCause;
 
 use super::Frame;
 use crate::bridge;
-use crate::derive::activity::{ActivityProcess, AskedState, ReadyLesson, asked_rows, background_peek_line, due_soon, keep_ready, keep_replied, recent_rows, round_timeline, run_key};
+use crate::derive::activity::{ActivityProcess, AskedRow, AskedState, asked_rows, background_peek_line, due_soon, in_front, keep_ended, recent_rows, round_timeline, run_key};
 use crate::derive::follow::go_label;
 use crate::derive::lesson::wait_sentence;
 use crate::derive::time_left;
@@ -23,11 +23,12 @@ use crate::pages::Place;
 use crate::records::activity::{ActivitySnapshot, abort_background, abort_talk_turn, parse_action, read_activity_snapshot};
 use crate::route;
 
-/// Per-window live state of the teacher's work, background job fold/abort state, and ready lessons.
+/// Per-window live state of the teacher's work, background job fold/abort state, and the turns that ended off screen.
 pub(super) struct ActivityLive {
 	pub(super) snapshot: ActivitySnapshot,
-	pub(super) replied_talks: Vec<SharedString>,
-	pub(super) ready_lessons: Vec<ReadyLesson>,
+	/// The plain chats and the lessons whose turn ended while the learner was elsewhere.
+	pub(super) ended_talks: Vec<SharedString>,
+	pub(super) ended_lessons: Vec<SharedString>,
 	/// Chats and lessons that settled before the next snapshot refresh, resolved once `next` lands.
 	pending_settled: Vec<SharedString>,
 	/// Chats reported as waiting on an approval via `EventKind::LessonWork` (`asking: true`).
@@ -49,8 +50,8 @@ impl Default for ActivityLive {
 	fn default() -> Self {
 		Self {
 			snapshot: ActivitySnapshot::default(),
-			replied_talks: Vec::new(),
-			ready_lessons: Vec::new(),
+			ended_talks: Vec::new(),
+			ended_lessons: Vec::new(),
 			pending_settled: Vec::new(),
 			asking_chats: HashSet::new(),
 			unsent_asks: Vec::new(),
@@ -167,20 +168,12 @@ impl Frame {
 	}
 
 	fn apply_activity_snapshot(&mut self, next: ActivitySnapshot, cx: &mut Context<Self>) {
-		let prev_live = self.activity_live.snapshot.round.live;
-		let before_talks = std::mem::replace(&mut self.activity_live.snapshot.talks, next.talks.clone());
-		let pending = std::mem::take(&mut self.activity_live.pending_settled);
-		let replied = keep_replied(&self.activity_live.replied_talks, &before_talks, &next.talks, &pending, self.open_ask_id());
-		self.activity_live.replied_talks = replied;
-		let mut ready = keep_ready(&self.activity_live.ready_lessons, &next.lessons, None);
-		for cid in pending {
-			let is_talk = next.talks.iter().any(|t| t.id == cid);
-			let is_open = self.place.shown() == &Place::SavedLesson(cid.clone());
-			if !is_talk && !is_open {
-				ready = keep_ready(&ready, &next.lessons, Some(&cid));
-			}
-		}
-		self.activity_live.ready_lessons = ready;
+		let before = std::mem::take(&mut self.activity_live.snapshot);
+		let settled = std::mem::take(&mut self.activity_live.pending_settled);
+		let (live, shown) = (&self.activity_live, self.open_ask_id());
+		let talks = keep_ended(&live.ended_talks, &before.talks, &next.talks, &settled, shown);
+		let lessons = keep_ended(&live.ended_lessons, &before.lessons, &next.lessons, &settled, shown);
+		(self.activity_live.ended_talks, self.activity_live.ended_lessons) = (talks, lessons);
 		self.activity_live.asking_chats = next.waiting_talks.iter().chain(next.waiting_lessons.iter()).cloned().collect();
 		let live_blob_keys: HashSet<SharedString> = next.feed.blobs.iter().map(|b| run_key(&b.id, b.started_at)).collect();
 		self.activity_live.abort_pending.retain(|k| live_blob_keys.contains(k));
@@ -191,7 +184,7 @@ impl Frame {
 		self.activity_live.snapshot = next;
 		self.activity_live.elapsed_now = clock::now_ms();
 		self.asked_gives_way();
-		self.sync_round_lifecycle(prev_live, cx);
+		self.sync_round_lifecycle(before.round.live, cx);
 		self.sync_elapsed_ticker(cx);
 		cx.notify();
 	}
@@ -201,7 +194,7 @@ impl Frame {
 	/// lists it or it is in front of the learner. It never comes back after.
 	fn asked_gives_way(&mut self) {
 		let (live, in_front) = (&self.activity_live, self.open_ask_id());
-		let listed = asked_rows(&live.snapshot.talks, &live.snapshot.waiting_talks, &live.replied_talks, None);
+		let listed = asked_rows(&live.snapshot.talks, &live.snapshot.waiting_talks, &live.ended_talks, None);
 		let gives_way = |line: &SharedString, chat: &Option<SharedString>| {
 			live.unsent_asks.iter().any(|ask| &ask.line == line) || chat.as_ref().is_some_and(|chat| in_front == Some(chat.as_ref()) || listed.iter().any(|row| &row.id == chat))
 		};
@@ -237,12 +230,27 @@ impl Frame {
 	/// What waits on the learner (`Waiting`), the one source of the sheet's first rows and of the
 	/// "Needs you" its key reads.
 	fn waiting(&self) -> Waiting {
-		let (live, in_front) = (&self.activity_live, self.open_ask_id());
-		let snap = &live.snapshot;
-		let rows = asked_rows(&snap.talks, &snap.waiting_talks, &live.replied_talks, in_front);
-		let of = |state: AskedState| rows.iter().filter(move |row| row.state == state).map(|row| (row.id.clone(), row.title.clone()));
-		let lessons = snap.waiting_lessons.iter().filter(|id| in_front != Some(id.as_ref())).filter_map(|id| snap.lessons.iter().find(|lesson| &lesson.id == id)).map(|lesson| (lesson.id.clone(), lesson.title.clone()));
-		Waiting { unsent: live.unsent_asks.clone(), failed: of(AskedState::Failed).collect(), chats: of(AskedState::NeedsYou).chain(lessons).collect() }
+		let live = &self.activity_live;
+		let rows = [self.talk_rows(), self.lesson_rows()].concat();
+		let of = |state: AskedState| rows.iter().filter(|row| row.state == state).map(|row| (row.id.clone(), row.title.clone())).collect();
+		Waiting { unsent: live.unsent_asks.clone(), failed: of(AskedState::Failed), chats: of(AskedState::NeedsYou) }
+	}
+
+	/// The plain chats that run, wait on the learner or ended off screen.
+	fn talk_rows(&self) -> Vec<AskedRow> {
+		let (live, snap) = (&self.activity_live, &self.activity_live.snapshot);
+		asked_rows(&snap.talks, &snap.waiting_talks, &live.ended_talks, self.open_ask_id())
+	}
+
+	/// The lessons whose whole reply waits for the learner's turn.
+	fn ready_lessons(&self) -> Vec<AskedRow> {
+		self.lesson_rows().into_iter().filter(|row| row.state == AskedState::Replied).collect()
+	}
+
+	/// The lessons that run, wait on the learner or ended off screen.
+	fn lesson_rows(&self) -> Vec<AskedRow> {
+		let (live, snap) = (&self.activity_live, &self.activity_live.snapshot);
+		asked_rows(&snap.lessons, &snap.waiting_lessons, &live.ended_lessons, self.open_ask_id())
 	}
 
 	/// Moves the sheet's times on ONLY while it is open, so frames with the sheet shut burn zero CPU:
@@ -392,12 +400,12 @@ impl Frame {
 		});
 		// The tip reads the same round: a lesson it works in off screen gets its own tile.
 		let round_lesson = (snap.round.live.then_some(snap.round.chat_id.as_ref()).flatten())
-			.filter(|id| self.open_ask_id() != Some(id.as_ref()))
 			.and_then(|id| snap.lessons.iter().find(|lesson| &lesson.id == id))
+			.filter(|lesson| !in_front(lesson, self.open_ask_id()))
 			.map(|lesson| lesson.title.clone());
 		TeacherSheetModel {
 			watched: self.watched.clone(),
-			asked_rows: asked_rows(&snap.talks, &snap.waiting_talks, &live.replied_talks, self.open_ask_id()),
+			asked_rows: self.talk_rows(),
 			waiting: self.waiting(),
 			round_chat_id: snap.round.chat_id.clone(),
 			round_lesson,
@@ -409,7 +417,7 @@ impl Frame {
 			abort_pending: live.abort_pending.clone(),
 			abort_failed: live.abort_failed.clone(),
 			go_offer,
-			ready_lessons: live.ready_lessons.clone(),
+			ready_lessons: self.ready_lessons(),
 			recent: recent_rows(&snap.recent, space_name_of),
 			due_soon: due,
 			follow: self.view_state.state().follow,
@@ -423,7 +431,7 @@ impl Frame {
 		if self.waiting().any() {
 			return Doing::NeedsYou;
 		}
-		if !self.activity_live.ready_lessons.is_empty() {
+		if !self.ready_lessons().is_empty() {
 			return Doing::YourTurn;
 		}
 		self.teacher_working(cx)
@@ -522,20 +530,20 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Test helper: injects a live Activity snapshot, replied talks, ready lessons, and unsent asks.
+	/// Test helper: injects a live Activity snapshot, the chats and lessons that ended off screen, and unsent asks.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_activity_fixture(
 		&mut self,
 		snapshot: ActivitySnapshot,
-		replied: Vec<SharedString>,
-		ready: Vec<ReadyLesson>,
+		ended_talks: Vec<SharedString>,
+		ended_lessons: Vec<SharedString>,
 		unsent: Vec<UnsentAsk>,
 		cx: &mut Context<Self>,
 	) {
 		let prev_live = self.activity_live.snapshot.round.live;
 		self.activity_live.snapshot = snapshot;
-		self.activity_live.replied_talks = replied;
-		self.activity_live.ready_lessons = ready;
+		self.activity_live.ended_talks = ended_talks;
+		self.activity_live.ended_lessons = ended_lessons;
 		self.activity_live.unsent_asks = unsent;
 		self.activity_live.elapsed_now = self.now;
 		self.asked_gives_way();

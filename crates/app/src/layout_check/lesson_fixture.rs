@@ -10,6 +10,7 @@ use gs_core::spaces::work_weight::WeightTier;
 use gs_json::json;
 
 use crate::derive::lesson::Verdict;
+use crate::derive::lesson_layout::SheetLabel;
 use crate::reading::cite::Source;
 use crate::records::lesson::{ApprovalItem, LessonPlan, LessonRecord, PendingQuestion, PlanStep, StepJump};
 use crate::records::lesson_items::{AnsweredMore, AnsweredRecord, FigureData, RecordItem};
@@ -213,7 +214,7 @@ pub(super) fn arrival_record() -> LessonRecord {
 		teacher_spoke: true,
 		after_give_up: false,
 		open_problem: false,
-		sheet_labels: HashMap::from([(0, SharedString::from("1")), (1, SharedString::from("2"))]),
+		sheet_labels: HashMap::from([(0, SheetLabel::step(1, "False positives".into())), (1, SheetLabel::step(2, "Bayes' rule".into()))]),
 	}
 }
 

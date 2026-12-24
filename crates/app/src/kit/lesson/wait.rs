@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt 
 use super::approvals::approval_card;
 use super::figure::reading_row;
 use crate::derive::lesson::wait_sentence;
+use crate::kit::error_line::field_error;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::rise_in::rise_list;
 use crate::kit::{ctl, marks, reg};
@@ -21,26 +22,30 @@ use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::glide::glide_open_held;
 use crate::motion::moment::Moment;
-use crate::pages::lesson::{LessonPage, Work};
+use crate::pages::lesson::{JobStop, LessonPage, Work};
 use crate::records::lesson::BackgroundJob;
 
 /// One sweep of the light across the sentence (`1000ms`, matching `globals.css:1566`).
 pub(crate) const SWEEP: Duration = Duration::from_millis(1000);
 
-/// One crisp tonal row for a running background helper job, shared by Lesson and Study desks.
+/// One crisp tonal row for a running background helper job, shared by Lesson and Study desks. A Stop
+/// that did not go through says so under the job's line.
 pub(crate) fn background_job_row(
 	page: &'static str,
 	at: usize,
 	job: &BackgroundJob,
-	is_stopping: bool,
+	stop: Option<JobStop>,
 	on_stop: impl Fn(&mut Window, &mut App) + 'static,
-	cx: &App,
+	window: &mut Window,
+	cx: &mut App,
 ) -> AnyElement {
+	let failed = (stop == Some(JobStop::Failed)).then(|| "Stop didn't go through. Try again.".into());
+	let why = field_error(page, &format!("stop-job-{}", job.id), failed, cx.look().tokens.error_ink(), window, cx);
 	let tokens = &cx.look().tokens;
 	let stop_key = Key::new(ctl(page, &format!("stop-job-{}", job.id)), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(px(12.))
-		.disabled(is_stopping)
+		.disabled(stop == Some(JobStop::Asked))
 		.child(Words::new("Stop", Role::Key, tokens.text.one).named(page, &format!("stop-job-{}", job.id)))
 		.on_click(move |_, window, cx| on_stop(window, cx));
 	h_flex()
@@ -52,7 +57,7 @@ pub(crate) fn background_job_row(
 		.items_center()
 		.gap(px(10.))
 		.child(div().w(px(20.)).h(px(20.)).flex_none().flex().items_center().justify_center().child(marks::spinner(tokens.text.one, px(14.))))
-		.child(div().flex_1().min_w_0().child(Words::new(job.line.clone(), Role::Ui, tokens.text.one).named(page, &format!("bg-job-{at}")).wraps()))
+		.child(v_flex().flex_1().min_w_0().gap(px(4.)).child(Words::new(job.line.clone(), Role::Ui, tokens.text.one).named(page, &format!("bg-job-{at}")).wraps()).children(why))
 		.child(stop_key)
 		.into_any_element()
 }
@@ -119,21 +124,21 @@ pub(crate) fn wait_block(
 }
 
 /// Crisp rows for background helpers running for this lesson, pinned at the foot of the reading sheet.
-pub(crate) fn background_job_rows(page: &Entity<LessonPage>, jobs: &[BackgroundJob], opened: Moment, window: &mut Window, cx: &App) -> AnyElement {
-	let stopping = &page.read(cx).stopping_jobs;
+pub(crate) fn background_job_rows(page: &Entity<LessonPage>, jobs: &[BackgroundJob], opened: Moment, window: &mut Window, cx: &mut App) -> AnyElement {
+	let stops = page.read(cx).job_stops.clone();
 	let rows: Vec<AnyElement> = jobs
 		.iter()
 		.enumerate()
 		.map(|(at, job)| {
-			let is_stopping = stopping.contains(&job.id);
 			let stop_page = page.clone();
 			let id = job.id.clone();
 			background_job_row(
 				"lesson",
 				at,
 				job,
-				is_stopping,
+				stops.get(&job.id).copied(),
 				move |_, cx| stop_page.update(cx, |p, cx| p.stop_background_job(id.clone(), cx)),
+				window,
 				cx,
 			)
 		})

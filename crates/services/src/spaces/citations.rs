@@ -26,6 +26,14 @@ fn find_file<'a>(records: &'a [Json], file_id: &str) -> Option<(&'a Json, &'a Js
 	})
 }
 
+/// Whether the file `cited_id` is still listed in some space, and `found_id`, a file of the same
+/// name, is known to hold something else. A file not read yet has no fingerprint to tell by.
+pub fn names_other_file(app: &App, cited_id: &str, found_id: &str) -> bool {
+	let records = app.stores.spaces.list_space_records();
+	let fingerprint = |id| find_file(&records, id).and_then(|(_, file)| file["contentFp"].as_str()).filter(|fp| !fp.is_empty());
+	fingerprint(cited_id).zip(fingerprint(found_id)).is_some_and(|(cited, found)| cited != found)
+}
+
 /// The text of the passages at `at`, joined as a click shows them.
 fn passage_text(passages: &[Json]) -> String {
 	passages.iter().map(|p| p["text"].str_or_empty().to_owned()).collect::<Vec<_>>().join("\n")
@@ -184,6 +192,23 @@ mod tests {
 			.join(" ")
 		);
 		assert_eq!(mark_notes(&CheckedMarks::default()), "");
+	}
+
+	#[test]
+	fn a_file_of_the_same_name_is_another_file_only_when_the_cited_one_is_listed_with_other_contents() {
+		let root = scratch_dir("cites-same-name");
+		let app = test_app(&root);
+		let list = |space: &str, files: &[(&str, &str)]| {
+			let record = app.stores.spaces.create_space(&json!({ "name": space })).unwrap();
+			let files = files.iter().map(|(id, fp)| json!({ "id": id, "origin": "copied", "name": "Syllabus.pdf", "path": format!("{id}/Syllabus.pdf"), "kind": "study", "contentFp": fp, "status": "ready", "addedAt": "2026-01-01T00:00:00.000Z" })).collect();
+			app.stores.spaces.save_files(record["id"].as_str().unwrap(), files, &[]).unwrap();
+		};
+		list("Algebra", &[("f_cited", "one"), ("f_unread", "")]);
+		list("Biology", &[("f_other", "two"), ("f_copy", "one")]);
+		assert!(names_other_file(&app, "f_cited", "f_other"), "the other class's syllabus passed for the cited one");
+		assert!(!names_other_file(&app, "f_cited", "f_copy"), "a copy of the cited file was refused");
+		assert!(!names_other_file(&app, "f_removed", "f_other"), "a file removed and added again was refused");
+		assert!(!names_other_file(&app, "f_unread", "f_other"), "a file not read yet was taken to differ");
 	}
 
 	const NOTES: &str = "f_aaaaaaaaaaaa";

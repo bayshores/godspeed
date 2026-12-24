@@ -6,6 +6,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Pixels, Role as A11yRole, SharedString, Toggled, Window, div, px};
 use gs_base::text::same_name;
+use gs_core::contracts::space::READ_STOPPED;
 use gs_core::spaces::linked_folder::folder_source;
 use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncStatus, SyncFileItem, SyncItemKind};
 
@@ -353,6 +354,7 @@ fn file_row(space_id: &str, item: &SyncFileItem, has_size_col: bool, view: &Sync
 
 	let timed_out = item.error.as_deref().is_some_and(|e| e.to_ascii_lowercase().contains("timed out"));
 	let (tag_text, tag_color) = match item.kind {
+		SyncItemKind::FailedRead if item.error.as_deref() == Some(READ_STOPPED) => ("Stopped", bar.muted),
 		SyncItemKind::FailedRead => (if timed_out { "Timed out, retry" } else { "Could not be read" }, cx.look().tokens.error_ink()),
 		SyncItemKind::WaitingApproval => ("Waiting for facts", bar.muted),
 	};

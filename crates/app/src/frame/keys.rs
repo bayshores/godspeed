@@ -18,6 +18,7 @@ use crate::kit::lesson::choices::{ChoiceKeyInput, parse_choice_key};
 use crate::kit::one_window::right_col_w;
 use crate::kit::{bar_sheet, popup, shortcuts};
 use crate::kit::words::{Role, Words};
+use crate::later::update_later;
 use crate::look::ActiveLook as _;
 use crate::os::bug_report;
 use crate::os::menus::{AboutApp, CheckForUpdates, CloseWindow, GoProgress, MinimizeWindow, OpenGodspeedFolder, ReportBug, ToggleFullScreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow};
@@ -42,6 +43,13 @@ impl HeldKeys {
 	pub(super) fn waits_for(&self, control: &FocusHandle) -> bool {
 		self.wait.as_ref().is_some_and(|(waited, _)| *waited == *control)
 	}
+}
+
+/// A page a menu item or a key asked for while the window still opens, before it knows its space.
+pub(super) struct FirstAsk {
+	page: SpacePage,
+	/// Asked for by Study, so the page's Ask box takes the keys.
+	study: bool,
 }
 
 /// Whether the keys are in a field the learner types in.
@@ -240,8 +248,12 @@ impl Frame {
 
 	/// Opens `page` in the active space when one is open; otherwise opens the Graph of all spaces
 	/// for `Graph`, or the start space's page for `Progress`, which names the page and so never
-	/// lands in a chat, else the "+" page.
+	/// lands in a chat, else the "+" page. A window that still opens goes there once it lands.
 	pub(crate) fn go_space_page(&mut self, page: SpacePage, cx: &mut Context<Self>) {
+		if self.opening {
+			self.asked_first = Some(FirstAsk { page, study: false });
+			return;
+		}
 		let place = match (self.active_space(cx), page) {
 			(Some(id), page) => Place::Space { id, page },
 			(None, SpacePage::Graph) => Place::Graph,
@@ -282,11 +294,31 @@ impl Frame {
 
 	/// Focuses the composer in the active space, else in the start place's space, closing a
 	/// sidebar that lies over it first. With no space open it goes to the "+" page, where the window
-	/// makes a space and its Ask box takes the keys.
+	/// makes a space and its Ask box takes the keys. A window that still opens does it once it lands.
 	pub(crate) fn go_study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.opening {
+			self.asked_first = Some(FirstAsk { page: SpacePage::Progress, study: true });
+			return;
+		}
 		match self.active_space(cx).or_else(|| self.start_space(cx)) {
 			Some(space) => self.go_new_chat(space, false, window, cx),
 			None => self.go(Place::NewSpace, cx),
+		}
+	}
+
+	/// Opens the window's first place: the page asked for while it opened, in the start space, else
+	/// the start place.
+	pub(super) fn open_first(&mut self, cx: &mut Context<Self>) {
+		let asked = self.asked_first.take();
+		let place = match (&asked, self.start_space(cx)) {
+			(Some(ask), Some(id)) => Place::Space { id, page: ask.page },
+			(Some(FirstAsk { page: SpacePage::Graph, .. }), None) => Place::Graph,
+			_ => self.start_place(cx),
+		};
+		self.open_at(place, cx);
+		if asked.is_some_and(|ask| ask.study) {
+			// After the arrival, which gives the keys to the window.
+			update_later(self.window, cx.entity(), cx, |frame, window, cx| frame.unless_dialog(window, cx, Self::go_study));
 		}
 	}
 
@@ -491,5 +523,102 @@ impl Frame {
 		if matches!(self.place.shown(), Place::Settings) {
 			self.go_start(cx);
 		}
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, size};
+	use gs_json::json;
+
+	use super::*;
+	use crate::headless;
+	use crate::records::Read;
+	use crate::records::deadlines::Deadlines;
+	use crate::records::feed::Snapshot;
+	use crate::records::progress::SpaceProgress;
+	use crate::records::settings_page::{AppearanceSettingsRecord, BootLaunch};
+	use crate::records::spaces::Space;
+
+	/// A window that runs `ask` before anything is read, then reads two spaces, then the launch
+	/// settings: the learner was last in the second space, and is new when `onboarding`.
+	fn opened_with(onboarding: bool, ask: impl FnOnce(&mut Frame, &mut Window, &mut Context<Frame>)) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+		let mut cx = headless::context();
+		let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| {
+			let since = cx.background_executor().now();
+			cx.new(|cx| {
+				let mut frame = Frame::fixed(Snapshot::waiting(since), window, cx);
+				frame.opening = true;
+				frame.first_run.allow_onboarding = true;
+				frame
+			})
+		});
+		cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| ask(frame, window, cx))).unwrap();
+		cx.update(|cx| {
+			let feed = frame.read(cx).feed.clone();
+			let spaces = [json!({ "id": "spc_1", "name": "Calculus" }), json!({ "id": "spc_2", "name": "Wave Optics" })];
+			feed.update(cx, |feed, cx| feed.change(|data| data.spaces = Read::Ready(spaces.iter().map(Space::from_summary).collect()), cx));
+		});
+		let boot = BootLaunch {
+			onboarding,
+			whats_new_since: None,
+			appearance: AppearanceSettingsRecord::default(),
+			old_setup_plugin: false,
+			old_setup_codex: false,
+			active_space: Some("spc_2".into()),
+		};
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.finish_boot(Ok(boot), cx)));
+		(cx, window, frame)
+	}
+
+	/// The Mac's Go menu opens a closed window and asks it for a page in one go.
+	#[test]
+	fn a_page_asked_for_while_the_window_opens_comes_in_the_space_it_was_last_in() {
+		for page in [SpacePage::Graph, SpacePage::Progress] {
+			let (mut cx, _window, frame) = opened_with(false, |frame, _, cx| frame.go_space_page(page, cx));
+			cx.update(|cx| {
+				let frame = frame.read(cx);
+				assert_eq!(*frame.place.shown(), Place::Space { id: "spc_2".into(), page });
+				assert_eq!(frame.last_space.as_deref(), Some("spc_2"), "the window forgot the space the learner was last in");
+			});
+		}
+	}
+
+	#[test]
+	fn study_asked_for_while_the_window_opens_puts_the_keys_in_the_ask_box_of_the_space_it_was_last_in() {
+		let (mut cx, window, frame) = opened_with(false, Frame::go_study);
+		let draw = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		draw(&mut cx);
+		// The page is drawn once its space is read, and its box takes the keys then.
+		cx.update(|cx| {
+			let feed = frame.read(cx).feed.clone();
+			let read = |data: &mut Snapshot| {
+				(data.deadlines, data.lessons) = (Read::Ready(Deadlines::default()), Read::Ready(Vec::new()));
+				data.progress.insert("spc_2".into(), Read::Ready(SpaceProgress::from_payload(&json!({}))));
+			};
+			feed.update(cx, |feed, cx| feed.change(read, cx));
+		});
+		for _ in 0..3 {
+			draw(&mut cx);
+		}
+		cx.update_window(window, |_, window, cx| {
+			let frame = frame.read(cx);
+			assert_eq!(*frame.place.shown(), Place::Space { id: "spc_2".into(), page: SpacePage::Progress });
+			let input = frame.ask_page.read(cx).writing().read(cx).input().clone();
+			assert!(input.focus_handle(cx).is_focused(window), "the Ask box does not have the keys");
+		})
+		.unwrap();
+	}
+
+	/// First-run setup draws no page, so an item of the Mac's Go menu does nothing there.
+	#[test]
+	fn first_run_setup_drops_the_page_asked_for_while_the_window_opened() {
+		let (mut cx, _window, frame) = opened_with(true, |frame, _, cx| frame.go_space_page(SpacePage::Graph, cx));
+		cx.update(|cx| {
+			let frame = frame.read(cx);
+			assert!(frame.first_run.onboarding.is_some(), "first-run setup did not open");
+			assert_eq!(*frame.place.shown(), frame.start_place(cx));
+		});
 	}
 }

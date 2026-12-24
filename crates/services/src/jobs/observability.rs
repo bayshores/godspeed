@@ -60,13 +60,14 @@ pub fn compose_feed<J: Borrow<Json>>(now: i64, chats: &[Json], all_jobs: &[J], r
 	for chat in chats {
 		let title = title_or_id(chat);
 		for job in by_chat.get(chat["id"].str_or_empty()).map_or(&[][..], Vec::as_slice) {
-			let updated_at = job["updatedAt"].str_or_empty();
-			let recent = time::parse_date(updated_at).is_some_and(|at| now - at < FAILED_JOB_WINDOW_MS);
+			// Handing the failure to the teacher sets `updatedAt` again, which can be days later.
+			let failed_at = job["finishedAt"].as_str().unwrap_or_else(|| job["updatedAt"].str_or_empty());
+			let recent = time::parse_date(failed_at).is_some_and(|at| now - at < FAILED_JOB_WINDOW_MS);
 			// A job the learner stopped is saved as an error too, but it did not fail.
 			let stopped = job["delivery"]["kind"].as_str() == Some("abort");
 			if job["status"].as_str() == Some("error") && recent && !stopped {
 				let error = job["error"].as_str().map(text::trim).filter(|e| !e.is_empty()).unwrap_or("Something went wrong");
-				failed.push(json!({ "id": job["id"].clone(), "kind": job["kind"].clone(), "chatId": job["chatId"].clone(), "title": title.clone(), "error": error, "at": updated_at }));
+				failed.push(json!({ "id": job["id"].clone(), "kind": job["kind"].clone(), "chatId": job["chatId"].clone(), "title": title.clone(), "error": error, "at": failed_at }));
 			}
 			if job["status"].as_str() == Some("running") {
 				let mut row = job.as_obj().cloned().unwrap_or_default();
@@ -133,6 +134,16 @@ mod tests {
 		let feed = compose_feed(time::parse_date(at).unwrap(), &[json!({ "id": "c", "title": "Optics" })], &[job("stopped", "abort"), job("failed", "result")], &[]);
 		let failed: Vec<&str> = feed["failed"].items().iter().map(|row| row["id"].str_or_empty()).collect();
 		assert_eq!(failed, ["failed"]);
+	}
+
+	#[test]
+	fn a_job_that_failed_long_ago_is_not_listed_again_once_the_teacher_is_told() {
+		let told = "2026-11-18T10:00:00.000Z";
+		let job = |id: &str, finished: &str| json!({ "id": id, "kind": "research", "chatId": "c", "status": "error", "error": "why", "finishedAt": finished, "updatedAt": told, "delivery": { "kind": "result", "status": "delivered" } });
+		let jobs = [job("old", "2026-11-18T09:40:00.000Z"), job("new", "2026-11-18T09:55:00.000Z")];
+		let feed = compose_feed(time::parse_date(told).unwrap(), &[json!({ "id": "c", "title": "Optics" })], &jobs, &[]);
+		let failed: Vec<(&str, &str)> = feed["failed"].items().iter().map(|row| (row["id"].str_or_empty(), row["at"].str_or_empty())).collect();
+		assert_eq!(failed, [("new", "2026-11-18T09:55:00.000Z")]);
 	}
 
 	#[tokio::test]

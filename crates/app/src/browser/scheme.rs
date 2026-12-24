@@ -57,7 +57,7 @@ impl Page {
 	}
 }
 
-/// Whether `url` is a place in the page at `entry`, as the links to a demo's own parts are. It is
+/// Whether `url` is a place in the page at `entry`, as the page's links to its own parts are. It is
 /// never another page.
 pub(super) fn is_place_in(url: &str, entry: &str) -> bool {
 	url.split_once('#').is_some_and(|(page, _)| page == entry)

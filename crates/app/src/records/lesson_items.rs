@@ -10,19 +10,20 @@ use gs_core::messages::lesson_markers::{OWN_TOOL_MARKER, PLAN_ENDED, PLAN_RESUME
 use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, active_problem_of, shown_text_of};
 use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
+use gs_core::session::plan::LessonPlanState;
 use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
 use gs_core::session::question_core::{confidence_level, is_prediction};
 use gs_core::session::teacher_steps::StepNames;
 use gs_core::session::tool_activity::{ToolCategory, ToolRowEnd, failed_label, format_tool_call, show_tool_inline, tool_row_end};
-use gs_json::{Json, Obj};
+use gs_json::Json;
 
 use super::JsonExt as _;
-use super::lesson::PlanStep;
 use super::lesson_questions::{choice_options_descriptions_and_right, question_tag, right_answer_text};
-use super::lesson_sheets::{PosedProblem, VisualFigure, extract_visual_result, extract_visual_steer, posed_problem};
+use super::lesson_sheets::{PosedProblem, VisualFigure, extract_visual_result, extract_visual_steer, posed_problem, step_key};
 use super::plugins_runtime::{DemoArtifact, extract_demo_steer};
 use crate::derive::learner_files::{LearnerFile, learner_said};
 use crate::derive::lesson::{Verdict, discarded_line};
+use crate::derive::lesson_layout::SheetLabel;
 
 /// An answered question kept in the reading column.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,13 +213,13 @@ fn index_messages(messages: &[Json]) -> MessageIndex<'_> {
 	MessageIndex { calls, grades, job_ends }
 }
 
-/// The reading column's items, and whether the teacher wrote any words. `steps` names an
-/// opener's topic.
+/// The reading column's items, and whether the teacher wrote any words. `labels` names an
+/// opener's topic, by the step's `step_key`.
 pub(super) fn project_items(
 	messages: &[Json],
 	failed: &HashSet<String>,
-	(openers, steps): (&Obj, &[PlanStep]),
-	resumable_end_index: Option<usize>,
+	plan_state: &LessonPlanState,
+	labels: &HashMap<String, SheetLabel>,
 	space_id: Option<&str>,
 	names: &dyn StepNames,
 ) -> (Vec<RecordItem>, bool) {
@@ -265,9 +266,9 @@ pub(super) fn project_items(
 					items.extend(project_posed(messages, call_id, args, &msg["details"]).map(RecordItem::Problem));
 				} else if ok && tool_name == PRACTICE_CONCLUDE_TOOL {
 					items.extend(project_concluded(messages, call_id, args).map(RecordItem::Concluded));
-				} else if ok && let Some(opener) = openers.get(call_id).filter(|_| tool_name == TOPIC_DONE_TOOL) {
-					let node = opener["quiz"]["nodeId"].str_or_empty();
-					items.extend(steps.iter().find(|step| step.id.as_ref() == node).map(|step| RecordItem::UpNext(step.title.clone())));
+				} else if ok && let Some(opener) = plan_state.shown_openers.get(call_id).filter(|_| tool_name == TOPIC_DONE_TOOL) {
+					let step = step_key(plan_state.plan_at(msg_idx), opener["quiz"]["nodeId"].str_or_empty());
+					items.extend(labels.get(&step).and_then(|label| label.title.clone()).map(RecordItem::UpNext));
 					items.extend(opener["lead"].trimmed_shared().map(RecordItem::Lead));
 				} else if ok && let Some(visual) = extract_visual_result(msg) {
 					items.push(RecordItem::Visual(visual));
@@ -288,7 +289,7 @@ pub(super) fn project_items(
 			}
 			Some(Role::Custom) if is_custom(msg, PLAN_ENDED) => {
 				let id = msg["id"].opt_shared().unwrap_or_else(|| SharedString::from(format!("plan-ended-{msg_idx}")));
-				items.push(RecordItem::PlanEnded { id, can_resume: resumable_end_index == Some(msg_idx) });
+				items.push(RecordItem::PlanEnded { id, can_resume: plan_state.resumable_end_index == Some(msg_idx) });
 			}
 			Some(Role::Custom) if is_custom(msg, PLAN_RESUMED) => {
 				items.push(RecordItem::Aside(SharedString::from("Plan resumed")));
@@ -300,7 +301,7 @@ pub(super) fn project_items(
 			// Only answers to a shown opener; a skip (a null answer) leaves nothing to show.
 			Some(Role::Custom) if is_custom(msg, "opener-answer") => {
 				let topic_done = msg["details"]["topicDoneCallId"].str_or_empty();
-				if let Some(opener) = openers.get(topic_done)
+				if let Some(opener) = plan_state.shown_openers.get(topic_done)
 					&& !msg["details"]["answer"].is_null()
 				{
 					items.push(RecordItem::Answered(project_answered(topic_done, "quiz", &opener["quiz"], &msg["details"]["answer"], None)));

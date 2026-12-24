@@ -1,5 +1,5 @@
-//! Progress bar and segment meter: square 14 px segments laid end to end over a centered 6 px
-//! quarter-tone dotted track, gliding width over 420 ms ease-out.
+//! Progress bar and segment meter: square 14 px segments laid end to end, then a centered 6 px quiet
+//! track for what is left, gliding width over 420 ms ease-out.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, Window, div, px, relative};
@@ -12,7 +12,9 @@ use crate::motion::{self, Travel};
 
 /// The space between two segments.
 const APART: f32 = 2.;
-/// Height of the centered quarter-tone dotted track behind the 14 px bar.
+/// With more segments than this they touch: the spaces between them would take the bar's room.
+const MOST_APART: usize = 60;
+/// Height of the centered quiet track after the 14 px segments.
 const TRACK_H: f32 = 6.;
 
 /// A topic's status on a meter in the ramp's colors, by the status's rate: strong 0.9, shaky 0.7,
@@ -42,14 +44,8 @@ pub(crate) fn tested_parts(topics: impl IntoIterator<Item = (TopicStatus, f32)>,
 	(parts, if total > 0. { tested / total } else { 0. })
 }
 
-/// A problem on a meter: done in its space's color, not done clear over the dotted track.
-pub(crate) fn problem_color(done: bool, color_index: usize, cx: &App) -> Hsla {
-	let tokens = &cx.look().tokens;
-	if done { tokens.spaces[color_index].fill } else { tokens.surface.track.opacity(0.) }
-}
-
 /// A square 14 px meter named `id`, as wide as its parent gives it, with `filled` of it taken by
-/// `parts` over a centered 6 px quarter-tone dotted track.
+/// `parts` and a centered 6 px quiet track over the rest.
 pub(crate) fn meter(id: &str, parts: &[(f32, Hsla)], filled: f32, height: Option<Pixels>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (height, dot_color) = (height.unwrap_or(tokens.size.meter), tokens.text.two);
@@ -57,29 +53,36 @@ pub(crate) fn meter(id: &str, parts: &[(f32, Hsla)], filled: f32, height: Option
 	let total: f32 = parts.iter().map(|(weight, _)| weight).sum::<f32>().max(f32::MIN_POSITIVE);
 	let key = ElementId::Name(format!("meter:{id}").into());
 	let shown = Moment::first_drawn(key.clone(), window, cx);
-	let segments: Vec<AnyElement> = window.with_element_namespace(key, |window| {
+	let shares: Vec<f32> = window.with_element_namespace(key, |window| {
 		parts
 			.iter()
 			.enumerate()
-			.map(|(at, (weight, color))| {
+			.map(|(at, (weight, _))| {
 				let share = motion::to(at, weight / total * filled, moves.glide, Travel::Place, window, cx);
-				let first = shown.at(moves.first, moves.apart * u32::try_from(at).unwrap_or(0), Travel::Place, window, cx);
-				let part = div().h_full().flex_none().w(relative(share * first)).bg(*color);
-				#[cfg(all(test, target_os = "macos"))]
-				let part = super::marks::noted(part, "meter", *color);
-				part.into_any_element()
+				share * shown.at(moves.first, moves.apart * u32::try_from(at).unwrap_or(0), Travel::Place, window, cx)
 			})
 			.collect()
 	});
+	let drawn: f32 = shares.iter().sum();
+	let segments = shares.iter().zip(parts).map(|(share, (_, color))| {
+		// The spaces between the segments come out of the row's own width, so its end tells the share
+		// that is filled, however many segments it holds.
+		let mut part = div().h_full().flex_1().bg(*color);
+		part.style().flex_grow = Some(share / drawn.max(f32::MIN_POSITIVE));
+		#[cfg(all(test, target_os = "macos"))]
+		let part = super::marks::noted(part, "meter", *color);
+		part
+	});
+	let apart = if parts.is_empty() || parts.len() > MOST_APART { 0. } else { APART };
 	let track_top = ((f32::from(height) - TRACK_H) * 0.5).max(0.);
-	let track = div().absolute().left_0().right_0().top(px(track_top)).h(px(TRACK_H)).child(pixel::quarter_tone_track(dot_color));
+	let track = div().absolute().left(relative(drawn)).ml(px(apart)).right_0().top(px(track_top)).h(px(TRACK_H)).child(pixel::quarter_tone_track(dot_color));
 	div()
 		.relative()
 		.w_full()
 		.h(height)
 		.overflow_hidden()
 		.when(filled < 1., |bar| bar.child(track))
-		.child(div().relative().size_full().flex().gap(px(APART)).children(segments))
+		.child(div().relative().h_full().w(relative(drawn)).flex().gap(px(apart)).children(segments))
 		.into_any_element()
 }
 

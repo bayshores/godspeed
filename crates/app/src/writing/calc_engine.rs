@@ -647,6 +647,10 @@ mod tests {
 			// The engine's other solutions are complex numbers.
 			("solve |x^3 - k| = 5 for x", "x=\\sqrt[3]{k+5}\\text{ or }x=\\sqrt[3]{k-5}"),
 			("solve |x^2| = a^2 for x", "x=\\vert a\\vert\\text{ or }x=-\\vert a\\vert"),
+			// The root of a negative number, raised to its power again, can be another number.
+			("solve P*V^g = k for V", "V=\\sqrt[g]{\\frac{k}{P}}"),
+			("solve a*b^x = c for b", "b=\\sqrt[x]{\\frac{c}{a}}"),
+			("solve T*V^(g-1) = k for V", "V=\\sqrt[g-1]{\\frac{k}{T}}"),
 			// Neither the b nor the d alone on one side has a type the engine knows.
 			("solve sqrt(x^2-9) = b for x", "x=\\sqrt{b^2+9}\\text{ where }0\\le b\\text{ or }x=-\\sqrt{b^2+9}\\text{ where }0\\le b"),
 			("solve sqrt((x-a)^2+c^2) = d for x", "x=a+\\sqrt{d^2-c^2}\\text{ where }0\\le d\\text{ or }x=a-\\sqrt{d^2-c^2}\\text{ where }0\\le d"),

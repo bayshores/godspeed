@@ -6,6 +6,7 @@ use std::rc::Rc;
 use gpui_kit::{Context, Entity, EntityId, SharedString};
 
 use super::lesson::{AnsweredBlock, Block, LessonPage};
+use crate::derive::lesson_layout::SheetLabel;
 use crate::kit::lesson::review::from_earlier_row;
 use crate::reading::TeacherText;
 use crate::records::lesson_items::RecordItem;
@@ -24,7 +25,7 @@ impl LessonPage {
 	/// selections, Find highlights, parsed math, and subscriptions survive reloads. Returns the
 	/// indices of newly gained blocks (excluding live `ToolGroup`s already shown before settle), a
 	/// problem that just closed among them.
-	pub(crate) fn rebuild_blocks(&mut self, mut items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SharedString>, running: bool, cx: &mut Context<Self>) -> Vec<usize> {
+	pub(crate) fn rebuild_blocks(&mut self, mut items: Vec<RecordItem>, sheet_labels: &HashMap<usize, SheetLabel>, running: bool, cx: &mut Context<Self>) -> Vec<usize> {
 		self.keep_shown_files(&mut items);
 		let mut old_blocks = std::mem::take(Rc::make_mut(&mut self.blocks));
 		let prev_len = old_blocks.len();

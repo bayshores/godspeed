@@ -519,6 +519,10 @@ impl Settle {
 		{
 			trigger_extraction(app, chat_id, scope, chunk_tokens);
 		}
+		// A failed reply is saved like any other: its failure is kept for the lists of chats.
+		if let Some(reply) = stamped.iter().rfind(|m| Role::Assistant.is(m)).filter(|m| m["stopReason"].as_str() == Some("error")) {
+			remember_turn_failure(app, chat_id, reply["errorMessage"].as_str().unwrap_or("An error occurred."));
+		}
 		self.complete(app, &stamped, turn.as_ref(), None)?;
 		if lesson_ended(app, chat_id) {
 			crate::vault::queue_lesson(app, chat_id);

@@ -37,8 +37,13 @@ impl Frame {
 		if self.last_space.is_none() {
 			self.last_space = boot.active_space.clone();
 		}
+		let sets_up = boot.onboarding && self.first_run.allow_onboarding;
+		if sets_up {
+			// First-run setup draws no page, so nothing goes to one behind it.
+			self.asked_first = None;
+		}
 		self.land(cx);
-		if boot.onboarding && self.first_run.allow_onboarding {
+		if sets_up {
 			return;
 		}
 		let Some(since) = boot.whats_new_since else { return };

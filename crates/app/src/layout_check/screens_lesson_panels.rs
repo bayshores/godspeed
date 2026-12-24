@@ -9,6 +9,7 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, Focusable as _, HeadlessAppContext, SharedString, point, px, size};
 use gs_base::clock;
 use gs_base::events::EventKind;
+use gs_base::fsx::write_text_atomic;
 use gs_json::json;
 
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, file_mark};
@@ -50,6 +51,44 @@ fn the_document_list_is_read_again_when_the_spaces_files_change() {
 		app.events.emit(EventKind::SpacesChanged, json!({}));
 		listed(cx) == 0
 	});
+}
+
+/// A chat moved to another space keeps the marks of its old space's files. One whose name a file with
+/// other contents has in the new space is not opened there; a copy of the cited file is.
+#[test]
+fn a_mark_of_another_spaces_file_opens_only_the_same_file_in_this_one() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_with = |name: &str, files: [(&str, &str, &str); 2]| {
+		let space_id = app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].str_or_empty().to_owned();
+		let folder = app.stores.spaces.files_dir(&space_id).unwrap();
+		std::fs::create_dir_all(&folder).unwrap();
+		let files = files.map(|(id, name, holds)| {
+			write_text_atomic(&folder.join(name), holds).unwrap();
+			json!({ "id": id, "origin": "copied", "name": name, "path": name, "kind": "info", "contentFp": holds, "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" })
+		});
+		app.stores.spaces.save_files(&space_id, files.to_vec(), &[]).unwrap();
+		space_id
+	};
+	space_with("Algebra", [("f_algebra", "Syllabus.md", "Three exams."), ("f_rules", "Rules.md", "Show your work.")]);
+	let biology = space_with("Biology", [("f_biology", "Syllabus.md", "Two labs."), ("f_copy", "Rules.md", "Show your work.")]);
+	let chat = app.stores.chats.create_chat("Grading", Some("study"), Some(&biology), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::SavedLesson(chat.into()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	wait_until(&mut cx, window, "the space's files", |cx| {
+		cx.update(|cx| {
+			let read = frame.read(cx).feed().read(cx).data().progress.get(biology.as_str()).and_then(|read| read.ready());
+			page.read(cx).space.as_deref() == Some(biology.as_str()) && read.is_some_and(|progress| progress.space_files.len() == 2)
+		})
+	});
+	let mut press_mark = |id: &str, name: &str| {
+		cx.update(|cx| page.update(cx, |page, cx| page.open_source(&file_mark(id, "lines 1–1", name), cx)));
+		settle(&mut cx, window);
+		let opened = cx.update_window(window, |_, window, _| window.try_find(reg("ow-file:view")).is_some()).unwrap();
+		(opened, cx.update(|cx| frame.read(cx).notice_words()))
+	};
+	let refused = SharedString::from("Couldn't open Syllabus.md. It isn't in this space's files.");
+	assert_eq!(press_mark("f_algebra", "Syllabus.md"), (false, vec![refused]), "the other class's syllabus opened as the source");
+	assert!(press_mark("f_rules", "Rules.md").0, "a copy of the cited file did not open");
 }
 
 /// The Move dialog's note is the longer one, on what the graph loses, only for a chat whose facts

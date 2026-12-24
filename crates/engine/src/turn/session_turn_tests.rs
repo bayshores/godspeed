@@ -95,10 +95,10 @@ fn called(id: &str, name: &str) -> SessionEvent {
 	SessionEvent::ToolCall { call: ToolCall { id: id.to_owned(), name: name.to_owned(), args: json!({}) }, reply }
 }
 
-/// A turn in which `before` comes, a tool that ends the turn gives its result, and `late` comes.
-/// Gives the turn's messages without the result of the call `asked`, as the chat saves an open
-/// question, and the ids of the calls that ran.
-async fn late_in_the_reply(asked: &str, before: Vec<SessionEvent>, late: Vec<SessionEvent>) -> (Vec<Json>, Vec<String>) {
+/// A turn in which `before` comes, a tool that ends the turn gives its result, `late` comes, and
+/// the agent ends as `end` says. Gives the turn's messages without the result of the call `asked`,
+/// as the chat saves an open question, and the ids of the calls that ran.
+async fn late_in_the_reply(asked: &str, before: Vec<SessionEvent>, late: Vec<SessionEvent>, end: End) -> (Vec<Json>, Vec<String>) {
 	let (log, go) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Semaphore::new(8)));
 	let tool = |name| -> Arc<dyn Tool> { Arc::new(Logged { name, schema: json!({ "type": "object", "properties": {} }), log: log.clone(), go: go.clone() }) };
 	let turn = SessionTurn::new(SessionTurnSpec {
@@ -125,7 +125,7 @@ async fn late_in_the_reply(asked: &str, before: Vec<SessionEvent>, late: Vec<Ses
 			turn.start_calls_with(&mut calls, &ran_tx, &turn.abort);
 		}
 	}
-	turn.finish(&End::Completed);
+	turn.finish(&end);
 	let saved = turn.messages().into_iter().filter(|m| m["toolCallId"].as_str() != Some(asked)).collect();
 	let ran = log.lock().iter().filter_map(|line| line.strip_prefix("start ").map(str::to_owned)).collect();
 	(saved, ran)
@@ -135,37 +135,52 @@ async fn late_in_the_reply(asked: &str, before: Vec<SessionEvent>, late: Vec<Ses
 async fn nothing_the_agent_begins_after_a_question_hides_it() {
 	let one = |id: &str, name: &str| ToolCall { id: id.to_owned(), name: name.to_owned(), args: json!({}) };
 	let words = |text: &str| [SessionEvent::TextDelta(text.to_owned()), SessionEvent::TextDone(text.to_owned())];
-	for (case, late) in [
-		("a call", vec![called("c2", "look")]),
-		("a second question", vec![SessionEvent::Calls(vec![one("q2", "quiz")]), called("q2", "quiz")]),
-		("words", words("Take your time.").into()),
-		("words written twice", [SessionEvent::TextDelta("Take".to_owned()), SessionEvent::TextRestart].into_iter().chain(words("Take your time.")).collect()),
-	] {
-		let (saved, ran) = late_in_the_reply("q1", vec![SessionEvent::TextDone("Two plus two?".to_owned()), called("q1", "quiz")], late).await;
-		assert_eq!(dangling_question_of(&saved).map(|open| open.tool_call_id), Some("q1".to_owned()), "after {case} the question still waits: {saved:?}");
-		assert_eq!((saved.len(), ran), (1, vec!["q1".to_owned()]), "{case} is neither saved nor run");
+	for end in [End::Completed, End::Interrupted, End::Failed("the agent stopped".to_owned())] {
+		for (case, late) in [
+			("a call", vec![called("c2", "look")]),
+			("a second question", vec![SessionEvent::Calls(vec![one("q2", "quiz")]), called("q2", "quiz")]),
+			("words", words("Take your time.").into()),
+			("words written twice", [SessionEvent::TextDelta("Take".to_owned()), SessionEvent::TextRestart].into_iter().chain(words("Take your time.")).collect()),
+		] {
+			let asking = vec![SessionEvent::TextDone("Two plus two?".to_owned()), called("q1", "quiz")];
+			let (saved, ran) = late_in_the_reply("q1", asking, late, end.clone()).await;
+			assert_eq!(dangling_question_of(&saved).map(|open| open.tool_call_id), Some("q1".to_owned()), "after {case} and {end:?} the question still waits: {saved:?}");
+			assert_eq!((saved.len(), ran), (1, vec!["q1".to_owned()]), "{case} is neither saved nor run ({end:?})");
+		}
 	}
+}
+
+#[tokio::test]
+async fn a_stop_after_a_question_still_ends_the_agents_own_tool_as_stopped() {
+	let command = SessionEvent::OwnTool { id: "b1".to_owned(), name: "Bash".to_owned(), input: json!({ "command": "sleep 60" }), done: false, output: None, is_error: false };
+	let (saved, _) = late_in_the_reply("q1", vec![command, called("q1", "quiz")], Vec::new(), End::Interrupted).await;
+	assert_eq!(dangling_question_of(&saved).map(|open| open.tool_call_id), Some("q1".to_owned()), "{saved:?}");
+	let row = saved.iter().find(|m| m["details"]["tool"].as_str() == Some("Bash")).expect("the command's row is kept");
+	assert_eq!((row["details"]["output"].as_str(), &row["details"]["isError"]), (Some(TOOL_STOPPED), &json!(true)));
 }
 
 #[tokio::test]
 async fn what_began_before_a_questions_result_is_finished_beside_it() {
 	let written = SessionEvent::TextDelta("Take your ".to_owned());
-	let (saved, _) = late_in_the_reply("q1", vec![called("q1", "quiz"), written], vec![SessionEvent::TextDelta("time.".to_owned()), SessionEvent::TextDone("Take your time.".to_owned())]).await;
+	let (saved, _) = late_in_the_reply("q1", vec![called("q1", "quiz"), written], vec![SessionEvent::TextDelta("time.".to_owned()), SessionEvent::TextDone("Take your time.".to_owned())], End::Completed).await;
 	assert_eq!(saved.len(), 1, "{saved:?}");
 	assert_eq!(saved[0]["content"][1]["text"].as_str(), Some("Take your time."), "the open paragraph is whole");
 
 	let one = |id: &str, name: &str| ToolCall { id: id.to_owned(), name: name.to_owned(), args: json!({}) };
 	let announced = SessionEvent::Calls(vec![one("q1", "quiz"), one("c2", "look")]);
-	let (saved, ran) = late_in_the_reply("q1", vec![announced, called("q1", "quiz")], vec![called("c2", "look")]).await;
+	let (saved, ran) = late_in_the_reply("q1", vec![announced, called("q1", "quiz")], vec![called("c2", "look")], End::Completed).await;
 	assert_eq!(ran, ["q1", "c2"], "a call announced beside the question runs");
 	assert_eq!(dangling_question_of(&saved).map(|open| open.tool_call_id), Some("q1".to_owned()));
 }
 
 #[tokio::test]
 async fn a_reply_goes_on_after_a_problem_ended_the_turn() {
-	let (saved, ran) = late_in_the_reply("", vec![called("p1", "problem")], vec![SessionEvent::TextDone("Good luck.".to_owned()), called("c2", "look")]).await;
+	let on = || vec![SessionEvent::TextDone("Good luck.".to_owned()), called("c2", "look")];
+	let (saved, ran) = late_in_the_reply("", vec![called("p1", "problem")], on(), End::Completed).await;
 	assert_eq!(ran, ["p1", "c2"]);
 	assert_eq!(saved[2]["content"][0]["text"].as_str(), Some("Good luck."), "{saved:?}");
+	let (saved, _) = late_in_the_reply("", vec![called("p1", "problem")], on(), End::Interrupted).await;
+	assert_eq!(saved.last().and_then(|m| m["stopReason"].as_str()), Some("aborted"), "a stop after a problem is told: {saved:?}");
 }
 
 #[tokio::test]

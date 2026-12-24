@@ -42,7 +42,8 @@ use super::lesson_panels::{LessonStatsData, read_stats_from};
 use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question};
 #[cfg(unix)]
 use super::lesson_sheets::extract_open_problem;
-use super::lesson_sheets::{LessonExtras, derive_sheet_labels, read_lesson_extras_from};
+use super::lesson_sheets::{LessonExtras, derive_sheet_labels, read_lesson_extras_from, step_labels};
+use crate::derive::lesson_layout::SheetLabel;
 
 /// One step of the lesson's plan, in learning order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,7 +137,7 @@ pub(crate) struct LessonRecord {
 	pub(crate) after_give_up: bool,
 	pub(crate) open_problem: bool,
 	/// Hanging step or problem labels keyed by teacher-passage index (empty when <=1 sheet).
-	pub(crate) sheet_labels: HashMap<usize, SharedString>,
+	pub(crate) sheet_labels: HashMap<usize, SheetLabel>,
 }
 
 /// One step the teacher is doing or did in the running turn.
@@ -314,7 +315,8 @@ pub(crate) fn project_chat_with(raw: &Json, names: &dyn StepNames) -> LessonReco
 	let failed = failed_output_call_ids(messages);
 	// A lesson a key opened on a pick has started as surely as one opened on words.
 	let unstarted = !messages.iter().any(|m| Role::User.is(m) || Role::Assistant.is(m) || is_learner_pick(m));
-	let (items, wrote) = project_items(messages, &failed, (&plan_state.shown_openers, &plan.steps), plan_state.resumable_end_index, space_id.as_deref(), names);
+	let labels = step_labels(messages, &plan, &plan_state);
+	let (items, wrote) = project_items(messages, &failed, &plan_state, &labels, space_id.as_deref(), names);
 	let kept = kept_sentences(&id, messages)
 		.into_iter()
 		.map(|entry| KeptItem {
@@ -331,7 +333,7 @@ pub(crate) fn project_chat_with(raw: &Json, names: &dyn StepNames) -> LessonReco
 	// A turn that only poses a problem has spoken: the problem is on the page.
 	let teacher_spoke = wrote || open_problem;
 	let after_give_up = waits_after_give_up(messages);
-	let sheet_labels = derive_sheet_labels(messages, &plan, &failed);
+	let sheet_labels = derive_sheet_labels(messages, &labels, &plan_state, &failed);
 	LessonRecord {
 		id,
 		title,
@@ -363,21 +365,32 @@ fn project_plan(tree: Option<&Json>, messages: &[Json], plan_state: &LessonPlanS
 	// A step whose topic is finished is done, as the step bar counts it, and no step is current
 	// until the next one is asked about.
 	let finished = finished_step(plan_state.stop.as_ref()).filter(|id| stands_at == Some(*id));
-	let nodes = tree["nodes"].items();
-	let answers = step_answers(messages, &plan_state.shown_openers);
-	let steps: Vec<PlanStep> = ordered_plan_ids(tree)
+	// An earlier plan can hold a step of the same id, whose answers are not this one's.
+	let answers = step_answers(plan_state.active_messages(messages), &plan_state.shown_openers);
+	let steps: Vec<PlanStep> = tree_steps(tree)
 		.into_iter()
-		.filter_map(|id| {
-			let node = nodes.iter().rev().find(|n| n["id"].str_or_empty() == id)?;
-			let title = node["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(id);
+		.map(|(id, title)| {
 			let (jump, visited) = (answers.get(id).and_then(|list| step_jump(list)), statuses.visited.contains(id) || finished == Some(id));
-			Some(PlanStep { id: SharedString::from(id.to_owned()), title: SharedString::from(title.to_owned()), jump, visited })
+			PlanStep { id: SharedString::from(id.to_owned()), title: SharedString::from(title.to_owned()), jump, visited }
 		})
 		.collect();
 	let current = stands_at.filter(|_| finished.is_none()).and_then(|curr| steps.iter().position(|step| step.id.as_ref() == curr));
 	let place = |id: Option<&str>| steps.iter().position(|step| Some(step.id.as_ref()) == id);
 	let links = tree["edges"].items().iter().filter_map(|e| Some((place(e["from"].as_str())?, place(e["to"].as_str())?))).collect();
 	LessonPlan { steps, done, current, links }
+}
+
+/// The id and title of each step of a plan's tree, in learning order. A step with no title goes by
+/// its id.
+pub(super) fn tree_steps(tree: &Json) -> Vec<(&str, &str)> {
+	let nodes = tree["nodes"].items();
+	ordered_plan_ids(tree)
+		.into_iter()
+		.filter_map(|id| {
+			let node = nodes.iter().rev().find(|n| n["id"].str_or_empty() == id)?;
+			Some((id, node["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(id)))
+		})
+		.collect()
 }
 
 /// Each plan step's answered questions in order, the question its topic opened with among them:
@@ -483,6 +496,26 @@ mod tests {
 		let answers = step_answers(&messages, &Obj::new());
 		assert_eq!(step_jump(&answers["a"]), Some(StepJump { to: "e1".into(), right: Some((1, 2)) }));
 		assert_eq!(step_jump(&[(SharedString::from("e1"), None)]), Some(StepJump { to: "e1".into(), right: None }));
+	}
+
+	#[test]
+	fn a_new_plan_counts_no_answer_of_an_earlier_one() {
+		let call = |id: &str, name: &str, args: Json| json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": name, "arguments": args }] });
+		let result = |id: &str, name: &str, details: Json| json!({ "role": "toolResult", "toolCallId": id, "toolName": name, "isError": false, "content": [], "details": details });
+		let tree = |ids: &[&str]| json!({ "nodes": ids.iter().map(|id| json!({ "id": *id, "title": *id })).collect::<Vec<_>>(), "edges": [] });
+		let quiz = |id: &str, node: &str, right: bool| [call(id, "quiz", json!({ "nodeId": node, "type": "check", "question": "Q?" })), result(id, "quiz", json!({ "correct": right }))];
+		let plan = |id: &str, tree: Json| [call(id, "plan_init", json!({})), result(id, "plan_init", json!({ "ok": true, "tree": tree }))];
+		let newest = tree(&["a", "b"]);
+		let mut messages = Vec::new();
+		messages.extend(plan("p1", tree(&["a"])));
+		messages.extend(quiz("old", "a", false));
+		messages.push(json!({ "role": "custom", "customType": "plan-ended" }));
+		messages.extend(plan("p2", newest.clone()));
+		messages.extend(quiz("new", "a", true));
+		messages.extend(quiz("next", "b", true));
+		let record = project_chat(&json!({ "id": "c1", "kind": "chat", "tree": newest, "messages": messages }));
+		assert!(record.plan.steps[0].visited, "the step is done, so its count shows");
+		assert_eq!(record.plan.steps[0].jump, Some(StepJump { to: "new".into(), right: Some((1, 1)) }));
 	}
 
 	#[test]

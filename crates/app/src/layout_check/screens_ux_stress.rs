@@ -28,6 +28,7 @@ use super::lesson_fixture::CHAT_ID;
 use super::rules;
 use super::screens_one_window_p2::apply_zoom;
 use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, views};
+use crate::derive::lesson_layout::SheetLabel;
 use crate::derive::search::LessonSummary;
 use crate::kit::one_window::chats_rail::CHAT_ROW;
 use crate::headless;
@@ -101,7 +102,7 @@ fn wrapped_code_record() -> LessonRecord {
 		teacher_spoke: true,
 		after_give_up: false,
 		open_problem: false,
-		sheet_labels: HashMap::from([(1, SharedString::from("2"))]),
+		sheet_labels: HashMap::from([(1, SheetLabel::step(2, "Query encoding and HTTP status checks".into()))]),
 	}
 }
 

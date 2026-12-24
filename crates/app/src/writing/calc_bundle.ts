@@ -672,10 +672,10 @@ function sameNumbers(): () => number {
 	};
 }
 
-/** The numbers the engine picks the points from at which it tries a solution, all close to 0. At its own points, up to 1000 away, rounding alone often dropped a right solution. */
+/** The numbers the engine makes the points from at which it tries a solution: every letter falls between 0 and 2.5. At its own points, up to 1000 away, rounding alone often dropped a right solution. Letters below 0 dropped others: the g-th root of a negative number, raised to g again, can be another number. */
 function triedPoints(): { random: () => number } {
 	const next = sameNumbers();
-	return { random: () => 0.5 + (next() - 0.5) / 200 };
+	return { random: () => 0.5 + next() / 800 };
 }
 
 let engine: ComputeEngine | null = null;

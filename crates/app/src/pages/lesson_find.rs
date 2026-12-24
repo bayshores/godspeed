@@ -60,14 +60,18 @@ impl Find {
 /// The words a block other than the teacher's passage shows, as Find looks through them, in
 /// reading order: the learner's message, a check's question and the learner's answer, a closed
 /// problem's words and choices, a question from earlier, an aside and an Up next card's title. The
-/// words of a question or a problem with math, code, bold or a raised part in them are drawn, not written,
+/// words of a question or a problem with math or markup in them (`is_plain`) are drawn, not written,
 /// so Find leaves them out, as it does a problem shown as its printed page, and they stand in the
-/// list as empty words to keep the others in their places.
+/// list as empty words to keep the others in their places. An answer the learner typed shows its
+/// signs as they were typed, so Find reads it whatever they are.
 pub(crate) fn shown_words(block: &Block, homework: &LessonHomework) -> Vec<SharedString> {
 	let written = |words: SharedString| if is_plain(&words) { words } else { SharedString::default() };
 	match block {
 		Block::Plate(words, _) => vec![words.clone()],
-		Block::Answered(done) => std::iter::once(done.question.clone()).chain(done.answer_words()).map(written).collect(),
+		Block::Answered(done) => {
+			let answer = done.answer_words().map(|words| if done.typed_answer.is_some() { words } else { written(words) });
+			std::iter::once(written(done.question.clone())).chain(answer).collect()
+		}
 		Block::Problem(posed) if posed.closed => {
 			let statement = if homework.closed_page(posed).is_none() { posed.statement.clone() } else { SharedString::default() };
 			let choices = posed.choices.iter().flat_map(|choices| choices.labels.iter().cloned());

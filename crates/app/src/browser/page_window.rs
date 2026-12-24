@@ -247,6 +247,12 @@ fn whole(window: &Window) -> Rect {
 	Rect { position: LogicalPosition::new(0., 0.).into(), size: LogicalSize::new(f64::from(f32::from(area.width)), f64::from(f32::from(area.height))).into() }
 }
 
+/// Whether the page at `entry` may go to `url`: to its own address when `may_load` says so, and to a
+/// place in itself. Empty frames of its own are fine too: wry asks for frames as well.
+fn may_go(url: &str, entry: &str, may_load: impl FnOnce() -> bool) -> bool {
+	if url == entry { may_load() } else { scheme::is_place_in(url, entry) || url.starts_with("about:") }
+}
+
 /// `builder` set up for `page`: it loads only the page's own address and tells `events` what the
 /// page posts and where it tried to go.
 fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBuilder<'a>) -> WebViewBuilder<'a> {
@@ -256,7 +262,6 @@ fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBu
 	let posted = events.clone();
 	let opened = Cell::new(false);
 	let loads = DemoLoads::default();
-	// Only a demo may load again and follow links to its own parts: a plugin's page stays at its entry.
 	let is_demo = matches!(page, Page::Demo { .. });
 	builder
 		.with_url(&entry)
@@ -276,10 +281,9 @@ fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBu
 			}
 		})
 		.with_navigation_handler(move |url| {
-			// A plugin's entry loads once, as its handshake does; empty frames of the page's own are fine.
-			// wry asks for frames too.
-			let may_load = url == entry && if is_demo { loads.may_load(Instant::now()) } else { !opened.replace(true) };
-			if may_load || (is_demo && scheme::is_place_in(&url, &entry)) || url.starts_with("about:") {
+			// Only a demo may load again: a plugin's entry loads once, as its handshake does.
+			let may_load = || if is_demo { loads.may_load(Instant::now()) } else { !opened.replace(true) };
+			if may_go(&url, &entry, may_load) {
 				return true;
 			}
 			// Err only once the window is closing and nobody listens.
@@ -307,5 +311,20 @@ mod tests {
 		assert!(loads.may_load(reset));
 		assert!(!loads.may_load(reset + RELOAD_GAP / 2));
 		assert!(loads.may_load(reset + RELOAD_GAP), "every reset works, not only the first");
+	}
+
+	#[test]
+	fn a_plugins_page_follows_links_to_its_own_parts_and_leaves_for_nothing_else() {
+		let entry = "godspeed://localhost/plugin-files/hello/index.html";
+		let opened = Cell::new(false);
+		let goes = |url: &str| may_go(url, entry, || !opened.replace(true));
+		assert!(goes(entry), "the page does not open");
+		for part in ["#part-2", "#"] {
+			assert!(goes(&format!("{entry}{part}")), "a link to {part} was taken for leaving the page");
+		}
+		assert!(!goes(entry), "the page loaded a second time");
+		for away in [format!("{entry}?x=1#part-2").as_str(), "godspeed://localhost/plugin-files/hello/other.html", "https://example.com/#part-2"] {
+			assert!(!goes(away), "the page left for {away}");
+		}
 	}
 }

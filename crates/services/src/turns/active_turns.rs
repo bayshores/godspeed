@@ -338,7 +338,13 @@ fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_
 		let _chat_guard = app.locks.lock(LockKey::Chat(chat_id));
 		if let Some(input) = take_parked_dismissal(app, chat_id) {
 			match write_dismissal(app, chat_id, &input) {
-				Ok(wrote) => record_changed = wrote,
+				Ok(wrote) => {
+					record_changed = wrote;
+					if wrote {
+						// As a problem closed after the reply does: going on ends a reply that failed.
+						clear_turn_failure(app, chat_id);
+					}
+				}
 				Err(err) if propagate_dismissal_error => return Err(err),
 				Err(err) => eprintln!("[chat {chat_id}] parked dismissal failed: {err}"),
 			}

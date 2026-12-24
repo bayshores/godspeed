@@ -6,16 +6,18 @@ use gpui_kit::{AnyElement, App, Hsla, SharedString, TestSupportExt as _, Window}
 
 use super::reg;
 use super::words::{Role, Words, in_role};
-use crate::reading::{fitted_math, has_levels, has_math};
+use crate::reading::{fitted_math, has_levels, has_marks, has_math};
 
-/// Whether a tool-written text is drawn as plain words, with no math, code, bold or raised part to draw.
+/// Whether a tool-written text is drawn as plain words, with no math and no markup to draw.
 pub(crate) fn is_plain(text: &str) -> bool {
 	!has_math(text) && !has_markup(text)
 }
 
-/// Whether a tool-written text holds the signs of code, bold, or a raised or lowered part.
+/// Whether a tool-written text holds the signs of code, bold, italics, words struck through, a link,
+/// a table, or a raised or lowered part. The sign of a heading or a list counts for none, since an
+/// option such as "# of electrons" or "- 5" would lose it.
 pub(crate) fn has_markup(text: &str) -> bool {
-	text.contains('`') || text.contains("**") || has_levels(text)
+	text.contains('`') || text.contains("**") || has_levels(text) || has_marks(text)
 }
 
 /// `text` in `role` and `ink`, named `name` on `page`.
@@ -25,4 +27,54 @@ pub(crate) fn tool_words(page: &str, name: &str, text: &SharedString, (role, ink
 	}
 	let line = fitted_math(&format!("{page}-{name}"), text.clone(), window, cx);
 	in_role(role, ink, cx).id(reg(&format!("{page}:{name}-drawn"))).w_full().min_w_0().child(line).test_support().into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::is_plain;
+
+	#[test]
+	fn a_text_with_marks_to_draw_is_not_plain() {
+		for text in [
+			"Which is *not* prime?",
+			"_All_ of them (*not* some), said \"*Hamlet*\"",
+			"Explain it *(briefly)*.",
+			"これは*重要*です",
+			"~~old~~ new",
+			"See [the notes](https://a.de).",
+			r"5 \* 3",
+			r"file\_name",
+			"| x | 1 |\n|---|---|\n| y | 2 |",
+			"item | cost\n---|---\nink | 2",
+		] {
+			assert!(!is_plain(text), "{text}");
+		}
+	}
+
+	#[test]
+	fn signs_that_are_part_of_the_words_leave_them_plain() {
+		for text in [
+			"5 * 3 * 2",
+			"2*3*4",
+			"a*b + c*d",
+			"(a)*b*(c)",
+			"P(A|B)",
+			"|x| + |y|",
+			"file_name",
+			"__init__",
+			"# of electrons",
+			"- 5",
+			"1. one",
+			"~p and ~q",
+			"arr[i](x)",
+			"int *a, *b;",
+			"https://a.de/file_name",
+			"(_) and (_)",
+			"(___) and (___)",
+			"(+, *, /) and (*, -)",
+			"\"*\" or \"/\", then \"*\"",
+		] {
+			assert!(is_plain(text), "{text}");
+		}
+	}
 }

@@ -15,6 +15,7 @@ use super::unfold::unfold_for_find;
 use super::verdict::verdict_chip;
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::{ANSWER_WAS, Verdict};
+use crate::derive::lesson_layout::SheetLabel;
 use crate::kit::glass;
 use crate::kit::message_files::message_files;
 use crate::kit::keys::{Key, KeyKind};
@@ -353,7 +354,7 @@ pub(super) fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): 
 	if !one_line {
 		return tool_words("lesson", name, text, (role, ink), window, cx);
 	}
-	// Plain words would show the signs of code, bold and raised parts, so only math may be written as words.
+	// Plain words would show the signs of markup, so only math may be written as words.
 	if !has_markup(text) && let Some(plain) = simple_inline_math_text(text) {
 		return Words::new(plain, role, ink).named("lesson", name).cut().into_any_element();
 	}
@@ -451,10 +452,9 @@ pub(super) fn drawn(typed: &TypedMath, name: &str, (role, ink, one_line): (Role,
 /// One open-page step block (`max_w 760px`), optionally headed by its number on the lit glass and
 /// step name (`docs/ui-rules.md`). The number comes with the block's place in the column: a plan
 /// that goes back to a step shows its number twice, and each heading needs an id of its own.
-pub(crate) fn step_block(label: Option<(&SharedString, usize)>, plan_steps: &[SharedString], content: AnyElement, measure: f32, cx: &App) -> gpui_kit::Div {
+pub(crate) fn step_block(label: Option<(&SheetLabel, usize)>, content: AnyElement, measure: f32, cx: &App) -> gpui_kit::Div {
 	let tokens = &cx.look().tokens;
 	let heading = label.map(|(label, at)| {
-		let step_name = label.as_ref().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| plan_steps.get(i)).cloned();
 		let block = div()
 			.relative()
 			.min_h(px(28.))
@@ -465,14 +465,14 @@ pub(crate) fn step_block(label: Option<(&SharedString, usize)>, plan_steps: &[Sh
 			.items_center()
 			.justify_center()
 			.child(glass::backdrop(tokens.glass.lit))
-			.child(Words::new(label.clone(), Role::Count, tokens.text.one).named("lesson", &format!("step-number-{at}")));
+			.child(Words::new(label.number.clone(), Role::Count, tokens.text.one).named("lesson", &format!("step-number-{at}")));
 		h_flex()
 			.w_full()
 			.items_center()
 			.gap(px(12.))
 			.pb(px(12.))
 			.child(block)
-			.children(step_name.map(|name| div().flex_1().min_w_0().child(Words::new(name, Role::Section, tokens.text.two).named("lesson", &format!("step-name-{at}")).wraps())))
+			.children(label.title.clone().map(|name| div().flex_1().min_w_0().child(Words::new(name, Role::Section, tokens.text.two).named("lesson", &format!("step-name-{at}")).wraps())))
 	});
 	v_flex().w_full().max_w(px(measure)).children(heading).child(content)
 }

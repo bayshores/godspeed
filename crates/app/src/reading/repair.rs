@@ -34,9 +34,9 @@ pub(super) fn strip_quotes(line: &str, most: usize) -> (&str, usize) {
 	(rest, most)
 }
 
-/// Replaces literal `\$` inside single-dollar math with `\text{\textdollar}` so the Markdown
-/// parser does not close the inline math span early.
-fn replace_escaped_dollars(content: &str) -> String {
+/// Replaces literal `\$` inside math in a line with `\text{\textdollar}`: the Markdown parser knows
+/// no escape there, so it would count that dollar with the ones that close the math.
+pub(super) fn replace_escaped_dollars(content: &str) -> String {
 	let bytes = content.as_bytes();
 	let mut out = String::with_capacity(content.len());
 	let mut i = 0;
@@ -297,7 +297,7 @@ fn escape_prices(text: &str, place: Range<usize>, code: &[Range<usize>]) -> Stri
 }
 
 /// Converts legacy `\(...\)` and `\[...\]` into dollar math, unglues multi-line `$$...$$` display
-/// blocks, protects `\$` in single-dollar math, keeps prices as words, spaces `<` before tag-like
+/// blocks, protects `\$` in math in a line, keeps prices as words, spaces `<` before tag-like
 /// characters and keeps a formula in one table cell. Never touches code spans or fenced code blocks.
 pub(crate) fn transform_math_delimiters(source: &str) -> String {
 	let markdown = open_rows(unglue_display_blocks(source));
@@ -336,16 +336,13 @@ pub(crate) fn transform_math_delimiters(source: &str) -> String {
 				let before = line_prefix(&markdown, start);
 				let body = if display { body } else { keep_in_sentence(body, &open, before) };
 				match open.as_str() {
-					"$" => {
-						out.push('$');
-						let formula = replace_escaped_dollars(&space_tags(&body));
-						// Two lone dollars in neighboring cells have a space at the edge between them.
-						out.push_str(&if body.trim() == body { in_cell(formula, start) } else { formula });
-						out.push_str(&close);
-					}
-					"$$" => {
+					"$" | "$$" => {
 						out.push_str(&open);
-						out.push_str(&in_cell(space_tags(&body), start));
+						let formula = space_tags(&body);
+						// The close of a block stands on its own line, so no dollar in it is taken for that.
+						let formula = if display { formula } else { replace_escaped_dollars(&formula) };
+						// Two lone dollars in neighboring cells have a space at the edge between them.
+						out.push_str(&if open == "$$" || body.trim() == body { in_cell(formula, start) } else { formula });
 						out.push_str(&close);
 					}
 					"\\(" | "\\[" => {
@@ -366,7 +363,7 @@ pub(crate) fn transform_math_delimiters(source: &str) -> String {
 							out.push_str(&raw);
 						} else if in_line {
 							out.push_str("$$");
-							out.push_str(&in_cell(space_tags(&formula), start));
+							out.push_str(&in_cell(replace_escaped_dollars(&space_tags(&formula)), start));
 							out.push_str("$$");
 						} else {
 							let (block, gap) = display_block(before, &space_tags(&formula));
@@ -684,6 +681,9 @@ mod tests {
 		assert_eq!(transform_math_delimiters("See \\[x^2\\] now."), "See \n\n$$\nx^2\n$$\n\n now.");
 		assert_eq!(transform_math_delimiters("  \\[a +\nb\\]"), "  $$a + b$$");
 		assert_eq!(transform_math_delimiters(r"Cost is $\$5 + \$10$."), r"Cost is $\text{\textdollar}5 + \text{\textdollar}10$.");
+		assert_eq!(transform_math_delimiters(r"\(200\$\) and \(x\)"), r"$$200\text{\textdollar}$$ and $$x$$");
+		assert_eq!(transform_math_delimiters(r"So $$P = 5\$$$ now"), r"So $$P = 5\text{\textdollar}$$ now");
+		assert_eq!(transform_math_delimiters("$$\nP = 5\\$\n$$"), "$$\nP = 5\\$\n$$");
 		assert_eq!(transform_math_delimiters("$0<r<n$"), "$0< r< n$");
 		let glued = "watch:\n\n$$\\begin{aligned}\nT(3) &= T(2) + c\\\\\nT(1) &= K + c\n\\end{aligned}$$\n\nPlug back up.";
 		assert_eq!(transform_math_delimiters(glued), "watch:\n\n$$\n\\begin{aligned}\nT(3) &= T(2) + c\\\\\nT(1) &= K + c\n\\end{aligned}\n$$\n\nPlug back up.");

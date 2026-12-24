@@ -9,7 +9,7 @@ use gs_json::{Json, Obj};
 
 use super::answers::{HINTED_WEIGHT, Tally, answer_ref, facts_by_message, facts_for_answer, is_overconfident};
 use super::calibration::calibration;
-use super::continue_study::{continue_study_for, ended_today_for, insert_stopping_place, plan_finished};
+use super::continue_study::{continue_study_for, ended_today_for, insert_stopping_place, lesson_finished};
 use super::fact_progress::{file_coverage, from_lesson, next_up_file, sources_of};
 use super::homework::{latest_homework, problems_done};
 use super::memory::{mastery_status, recency_rate, topic_memory};
@@ -134,7 +134,8 @@ pub fn derive_progress(input: &Json) -> Json {
 	let file_work = file_work(input, &lesson_rows);
 
 	let grouped: Vec<(&Json, TopicView)> = topics.iter().filter(|t| !t["ungrouped"].truthy()).map(|t| (t, TopicView::of(t))).collect();
-	let deadlines = deadline_rows(input, &grouped, &links, &path_to_graph);
+	let sessions = sessions_with_problems(input["deadlineSessions"].items(), &lesson_rows);
+	let deadlines = deadline_rows(input, &sessions, &grouped, &links, &path_to_graph);
 
 	let grouped_views: Vec<&TopicView> = grouped.iter().map(|(_, v)| v).collect();
 	let mut overall = Obj::new();
@@ -307,35 +308,43 @@ fn file_work(input: &Json, rows: &[Json]) -> Vec<Json> {
 /// finished; a plain chat only while a non-ignorable question or a problem waits; other kinds with
 /// no plan while something waits or nothing is answered yet.
 fn is_unfinished(lesson: &Json, tally: &Tally, input: &Json, deadlines: &HashMap<&str, &Json>, problems: Option<&Json>) -> bool {
-	let all_done = problems.is_some_and(|p| p["done"] == p["total"]);
 	if let Some(deadline_id) = lesson["deadlineId"].as_str()
 		&& ChatKind::of(lesson) == ChatKind::Homework
 	{
 		// No problems posted yet is not every problem done.
-		let open = deadlines.get(deadline_id).is_some_and(|d| !d["done"].truthy() && !all_done);
+		let open = deadlines.get(deadline_id).is_some_and(|d| !d["done"].truthy() && !lesson_finished(problems, &Json::Null));
 		return open && latest_homework(deadline_id, input["homeworkSessions"].items()).as_deref() == lesson["id"].as_str();
 	}
-	if problems.is_some() {
-		return !all_done;
+	match (lesson.get("plan"), problems) {
+		(None, None) => lesson["pendingQuestion"].truthy() || lesson["pendingProblem"].truthy() || (ChatKind::of(lesson) != ChatKind::Chat && tally.answered == 0),
+		(plan, _) => !lesson_finished(problems, plan.unwrap_or(&Json::Null)),
 	}
-	match lesson.get("plan") {
-		Some(plan) => !plan_finished(plan),
-		None => lesson["pendingQuestion"].truthy() || lesson["pendingProblem"].truthy() || (ChatKind::of(lesson) != ChatKind::Chat && tally.answered == 0),
-	}
+}
+
+/// The deadlines' Study sessions, each with the `problems` its lesson's row counts, if any.
+fn sessions_with_problems(sessions: &[Json], lesson_rows: &[Json]) -> Vec<Json> {
+	sessions
+		.iter()
+		.map(|session| {
+			let row = lesson_rows.iter().find(|row| row["chatId"] == session["chatId"]);
+			let mut with = session.as_obj().cloned().unwrap_or_default();
+			with.insert_present("problems", row.and_then(|row| row.get("problems")));
+			Json::Obj(with)
+		})
+		.collect()
 }
 
 /// The deadlines, soonest first: the topics each one's files teach, how ready they are, and what
 /// to work on next. `fileFacts` counts a fact that several of its files teach once. The "Ungrouped"
 /// bucket is never a recommendation. `path_to_graph` is the Graph topic of each path topic's name:
 /// finishing the path topic finishes it.
-fn deadline_rows(input: &Json, grouped: &[(&Json, TopicView)], links: &[TopicLink], path_to_graph: &HashMap<&str, &str>) -> Vec<Json> {
+fn deadline_rows(input: &Json, deadline_sessions: &[Json], grouped: &[(&Json, TopicView)], links: &[TopicLink], path_to_graph: &HashMap<&str, &str>) -> Vec<Json> {
 	let facts = input["facts"].items();
 	let taught_by: HashMap<&str, HashSet<&str>> = facts.iter().map(|f| (f["id"].str_or_empty(), sources_of(f))).collect();
 	let input_files = input["files"].items();
 	let source_of_file: HashMap<&str, &str> = input_files.iter().filter_map(|f| Some((f["id"].as_str()?, f["sourceId"].as_str()?))).collect();
 	let name_of_file: HashMap<&str, &Json> = input_files.iter().filter_map(|f| Some((f["id"].as_str()?, &f["name"]))).collect();
 	let today = input["today"].str_or_empty();
-	let deadline_sessions = input["deadlineSessions"].items();
 	let homework_sessions = input["homeworkSessions"].items();
 	let finished_today = with_graph_topics(&input["finishedToday"].strs().into_iter().map(str::to_owned).collect(), path_to_graph);
 	let about: HashSet<&str> = input["aboutDeadlines"].items().iter().filter_map(Json::as_str).collect();
@@ -531,6 +540,30 @@ mod tests {
 		assert_eq!((r["test"]["problems"].clone(), r["test"]["unfinished"].clone()), (json!({ "done": 1, "total": 2 }), json!(true)), "a problem undone, though the plan ended");
 		assert_eq!((r["quiz"]["problems"].clone(), r["quiz"].get("unfinished")), (json!({ "done": 1, "total": 1 }), None), "every problem done");
 		assert_eq!((r["notes"].get("problems"), r["notes"].get("unfinished")), (None, None), "no problems: the plan decides");
+	}
+
+	#[test]
+	fn a_deadlines_study_session_with_listed_problems_goes_on_until_each_is_done() {
+		let continued = |problem_done: bool, plan: Json| {
+			let mut session = json!({ "chatId": "test", "deadlineId": "d1", "updatedAt": "2026-11-16T10:00:00.000Z" });
+			session.as_obj_mut().unwrap().extend(plan.as_obj().cloned().unwrap());
+			let input = json!({
+				"spaceId": "spc_a", "today": "2026-11-16", "facts": [], "chains": [], "topics": null, "homeworkSessions": [], "deadlineSessions": [session],
+				"files": [{ "id": "f_test", "name": "Practice midterm.pdf", "problems": [{ "number": "1", "done": true }, { "number": "2", "done": problem_done }] }],
+				"deadlines": [{ "id": "d1", "kind": "exam", "name": "Midterm", "date": "2026-12-01", "done": false }],
+				"lessons": [lesson("test", "study", json!({ "fileIds": ["f_test"], "deadlineId": "d1", "plan": plan }))],
+			});
+			let out = derive_progress(&input);
+			let (deadline, row) = (&out["deadlines"].items()[0], &out["lessons"].items()[0]);
+			assert_eq!(deadline.get("continueStudy").is_some(), row["unfinished"].truthy(), "the deadline's key and the lesson's row disagree");
+			deadline["continueStudy"]["chatId"].as_str() == Some("test")
+		};
+		let first_step = json!({ "done": 0, "step": 1, "total": 3 });
+		let last_step = json!({ "done": 3, "step": 3, "total": 3 });
+		assert!(!continued(true, first_step.clone()), "every problem done on the plan's first step");
+		assert!(!continued(true, json!({})), "every problem done with no plan");
+		assert!(continued(false, last_step), "a problem open on the plan's last step");
+		assert!(continued(false, first_step));
 	}
 
 	#[test]

@@ -3,7 +3,7 @@
 //! handles. `lesson_stream` owns the live `gs_services` turn stream and mutations.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -23,10 +23,11 @@ use super::lesson_homework::LessonHomework;
 use super::lesson_next::derive_waits;
 pub(crate) use super::lesson_panels::LessonPanels;
 pub(crate) use super::lesson_state::{
-	Answer, AnsweredBlock, Arrivals, Asking, CitationOpened, ColumnMoves, Enlarged, Failed, FixturePausedPlan, HoveredCitation, LessonPlanSnapshot, TryAgain, Waits, Work,
+	Answer, AnsweredBlock, Arrivals, Asking, CitationOpened, ColumnMoves, Enlarged, Failed, FixturePausedPlan, HoveredCitation, JobStop, LessonPlanSnapshot, TryAgain, Waits, Work,
 };
 use crate::derive::ideas::IdeaFacts;
 use crate::derive::learner_files::LearnerFile;
+use crate::derive::lesson_layout::SheetLabel;
 use crate::frame::Frame;
 use crate::kit::agent_card::AgentSetupState;
 use crate::kit::dialog::Open;
@@ -49,7 +50,7 @@ use crate::writing::{MathBand, WritingBox};
 /// What sits in the reading column, in order.
 #[derive(Clone)]
 pub(crate) enum Block {
-	Passage { label: Option<SharedString>, text: Entity<TeacherText> },
+	Passage { label: Option<SheetLabel>, text: Entity<TeacherText> },
 	Figure(FigureData),
 	Visual(VisualFigure),
 	Demo(DemoArtifact),
@@ -150,7 +151,7 @@ pub(crate) struct LessonPage {
 	pub(crate) panels: LessonPanels,
 	pub(crate) approvals: ApprovalUi,
 	pub(crate) move_offer: MoveOfferUi,
-	pub(crate) stopping_jobs: HashSet<SharedString>,
+	pub(crate) job_stops: HashMap<SharedString, JobStop>,
 	/// The diagram or figure shown large over the lesson, kept here so a reload never closes it.
 	pub(crate) enlarged: Option<(Enlarged, Open, Entity<FitView>)>,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
@@ -250,7 +251,7 @@ impl LessonPage {
 			panels: LessonPanels::new(),
 			approvals: ApprovalUi::new(),
 			move_offer: MoveOfferUi::default(),
-			stopping_jobs: HashSet::new(),
+			job_stops: HashMap::new(),
 			enlarged: None,
 			stream_passage: None,
 			live_blocks_start: None,
@@ -458,7 +459,7 @@ impl LessonPage {
 		self.panels.reset();
 		self.approvals.reset();
 		self.move_offer = MoveOfferUi::default();
-		self.stopping_jobs.clear();
+		self.job_stops.clear();
 		self.enlarged = None;
 		self.stream_passage = None;
 		self.live_blocks_start = None;

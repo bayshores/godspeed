@@ -118,17 +118,18 @@ pub fn summarize_chat(record: &Json) -> Option<Json> {
 	if summary.get("kind").is_none_or(Json::is_null) {
 		summary.insert("kind", ChatKind::Teach.name());
 	}
-	let answered = messages
-		.iter()
-		.rev()
-		.find(|m| !is_bookkeeping(m))
-		.is_some_and(|m| Role::Assistant.is(m) && !is_cut_reply(m));
+	let newest_reply = messages.iter().rev().find(|m| !is_bookkeeping(m)).filter(|m| Role::Assistant.is(m));
+	let cut_off = newest_reply.is_some_and(is_cut_reply);
 	let has_plan = has_plan(record) || has_study_context(record) || record["deadlineId"].as_str().is_some_and(|s| !s.is_empty());
 	summary.insert("messageCount", messages.len());
 	summary.insert("phase", phase.as_str());
 	summary.insert("pendingQuestion", pending_question);
 	summary.insert("pendingProblem", pending_problem);
-	summary.insert("answered", answered);
+	summary.insert("answered", newest_reply.is_some() && !cut_off);
+	if cut_off {
+		// The newest reply failed or was stopped; one that ended at a tool's result is not `answered` either.
+		summary.insert("cutOff", true);
+	}
 	summary.insert("hasPlan", has_plan);
 	Some(Json::Obj(summary))
 }

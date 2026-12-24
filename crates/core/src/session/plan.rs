@@ -44,7 +44,10 @@ pub struct LessonPlanState {
 	/// Whether a study plan is currently running at the end of the transcript.
 	pub running: bool,
 	/// Message index where the active plan began.
-	pub(crate) active_start: usize,
+	active_start: usize,
+	/// Message index where each plan of the chat began, oldest first. A plan rewritten while it runs
+	/// and a resumed one go on as they were.
+	plan_starts: Vec<usize>,
 	/// Derived node statuses (`current`, `visited`) for the active plan.
 	pub statuses: PlanStatuses,
 	/// Active plan's newest stop card, if any.
@@ -79,6 +82,29 @@ impl LessonPlanState {
 		} else {
 			self.running_at[message_index.min(self.running_at.len() - 1)]
 		}
+	}
+
+	/// The active plan's part of `messages`, the ones this state was derived from.
+	pub fn active_messages<'a>(&self, messages: &'a [Json]) -> &'a [Json] {
+		&messages[self.active_start..]
+	}
+
+	/// Which plan of the chat, counted from 0, the message at `message_index` belongs to. What stands
+	/// before the first plan counts with it, and what follows an ended plan counts with that one.
+	pub fn plan_at(&self, message_index: usize) -> usize {
+		self.plan_starts.partition_point(|start| *start <= message_index).saturating_sub(1)
+	}
+
+	/// The tree each plan before the newest last had, oldest first, or none where the record does not
+	/// hold it. `messages` are the ones this state was derived from.
+	pub fn earlier_trees(&self, messages: &[Json]) -> Vec<Option<Json>> {
+		let last_tree = |plan: &[usize]| messages[plan[0]..plan[1]].iter().rev().find_map(fold::written_tree).cloned();
+		let mut trees: Vec<Option<Json>> = self.plan_starts.windows(2).map(last_tree).collect();
+		// A plan the app wrote has its first tree in the study card only.
+		if let Some(first) = trees.first_mut().filter(|tree| tree.is_none()) {
+			*first = fold::scan_prelude(messages, None).app_study_tree;
+		}
+		trees
 	}
 }
 
@@ -508,6 +534,42 @@ mod tests {
 		assert_eq!(crate::session::plan_step_bar::skipped_node(&tree, &messages, "d").as_deref(), Some("c"));
 		let three = json!({ "nodes": [{ "id": "a", "title": "Sets" }, { "id": "b", "title": "Maps" }, { "id": "c", "title": "Groups" }], "edges": [] });
 		assert!(topic_left_after(&messages, &three, "b"), "the refused step is still to teach");
+	}
+
+	#[test]
+	fn a_message_belongs_to_the_plan_it_was_taught_under() {
+		let tree = |title: &str| json!({ "nodes": [{ "id": "a", "title": title }], "edges": [] });
+		let newest = tree("Maps");
+		let messages = [
+			json!({ "role": "user", "content": "Teach me" }),
+			plan_call("p1"),
+			plan_result("p1", true, Some(tree("Sets"))),
+			plan_call("p2"),
+			plan_result("p2", true, Some(tree("Sets, rewritten while it runs"))),
+			plan_ended(),
+			plan_resumed(),
+			call("quiz", "a"),
+			plan_ended(),
+			call("quiz", "a"),
+			plan_call("p3"),
+			plan_result("p3", true, Some(newest.clone())),
+		];
+		let state = LessonPlanState::derive_parts(&messages, Some(&newest));
+		let plans: Vec<usize> = (0..messages.len()).map(|at| state.plan_at(at)).collect();
+		assert_eq!(plans, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1]);
+		assert_eq!(state.earlier_trees(&messages), [Some(tree("Sets, rewritten while it runs"))]);
+
+		let card = crate::study::study::study_context_text(&[json!({ "id": "a", "name": "Sets", "status": "untested", "factIds": [] })]);
+		let app_born = [
+			json!({ "role": "custom", "customType": "study-context", "content": card }),
+			call("quiz", "a"),
+			plan_ended(),
+			plan_call("p1"),
+			plan_result("p1", true, Some(newest.clone())),
+		];
+		let earlier = |messages: &[Json]| LessonPlanState::derive_parts(messages, Some(&newest)).earlier_trees(messages);
+		assert_eq!(earlier(&app_born), [Some(tree("Sets"))], "the study card holds the first plan the app wrote");
+		assert_eq!(earlier(&app_born[1..]), [None], "the newest plan's tree is not the old one's");
 	}
 
 	#[test]

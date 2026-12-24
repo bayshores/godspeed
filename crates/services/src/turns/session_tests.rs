@@ -35,7 +35,7 @@ use crate::app::patch_settings_section;
 use crate::app::test_support::scratch_dir;
 use crate::jobs::steer_live_chat;
 use crate::spaces::{add_file_from_path, write_agent_file};
-use crate::workspace::{set_chat_effort, set_chat_model};
+use crate::workspace::{all_sessions, set_chat_effort, set_chat_model};
 
 const QUESTIONS: &str = "1. What is the score?\n2. Which lambda wins?";
 
@@ -638,6 +638,21 @@ async fn a_failed_turn_is_remembered_for_a_view_that_reads_it_later() {
 	fx.settled().await;
 	assert_eq!(turn_failure(&fx.app, &fx.chat_id), None, "the next turn starts without the old failure");
 	assert_eq!(fx.replies(), ["Sets, then."]);
+}
+
+/// The lists of chats tell a reply that failed in the middle; one the learner stopped did not fail.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_that_failed_in_the_middle_is_listed_as_failed_until_the_next_one() {
+	let fx = lesson("session-failed-listed", None, vec![vec![text("Sets are"), FakeStep::Fail("overloaded".to_owned())], vec![FakeStep::Silence]]);
+	let listed_as_failed = || all_sessions(&fx.app).iter().find(|chat| chat["id"].as_str() == Some(&fx.chat_id)).unwrap()["failed"].truthy();
+	fx.say("Teach me sets").await;
+	fx.settled().await;
+	assert!(listed_as_failed(), "a chat that is not on screen says nothing of its failed reply");
+	fx.say("again").await;
+	assert!(!listed_as_failed(), "the next turn starts without the old failure");
+	assert!(abort_turn(&fx.app, &fx.chat_id));
+	fx.settled().await;
+	assert!(!listed_as_failed(), "a reply the learner stopped is listed as failed");
 }
 
 /// A Claude Code runtime that cannot start because its helper is not there.

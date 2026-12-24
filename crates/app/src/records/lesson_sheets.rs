@@ -11,6 +11,7 @@ use gs_base::tasks;
 use gs_core::contracts::chat::extracts_facts;
 use gs_core::messages::native_messages::{active_problem_of, shown_text_of};
 use gs_core::messages::role::{Role, is_custom};
+use gs_core::session::plan::LessonPlanState;
 use gs_core::session::question_core::posed_statement;
 use gs_core::study::topic_end::shown_openers;
 use gs_json::Json;
@@ -24,9 +25,9 @@ use image::{ImageFormat, Rgb, RgbImage};
 use super::JsonExt as _;
 use super::files_ops::notes_folder;
 use crate::derive::lesson_dock::PageBox;
-use crate::derive::lesson_layout::{SheetPart, step_sheets};
+use crate::derive::lesson_layout::{SheetLabel, SheetPart, step_sheets};
 use crate::derive::test_runs::TestWords;
-use crate::records::lesson::LessonPlan;
+use crate::records::lesson::{LessonPlan, tree_steps};
 
 /// The piece of a PDF that an open problem is printed on.
 #[derive(Clone, Debug, PartialEq)]
@@ -429,13 +430,34 @@ fn parse_problem_list(raw: &Json) -> Vec<ProblemListItem> {
 		.collect()
 }
 
+/// A step's name among the steps of every plan of the chat: two plans can use the same id.
+pub(super) fn step_key(plan: usize, id: &str) -> String {
+	format!("{plan} {id}")
+}
+
+/// The label of each step of every plan of the chat, by its `step_key`. `newest` is the last plan.
+pub(super) fn step_labels(messages: &[Json], newest: &LessonPlan, plan_state: &LessonPlanState) -> HashMap<String, SheetLabel> {
+	let earlier = plan_state.earlier_trees(messages);
+	let mut plans: Vec<Vec<(&str, SharedString)>> = Vec::new();
+	for tree in &earlier {
+		let steps = tree.as_ref().map(tree_steps).unwrap_or_default();
+		plans.push(steps.into_iter().map(|(id, title)| (id, SharedString::from(title.to_owned()))).collect());
+	}
+	plans.push(newest.steps.iter().map(|step| (step.id.as_ref(), step.title.clone())).collect());
+	let mut labels = HashMap::new();
+	for (plan, steps) in plans.into_iter().enumerate() {
+		labels.extend(steps.into_iter().zip(1..).map(|((id, title), number)| (step_key(plan, id), SheetLabel::step(number, title))));
+	}
+	labels
+}
+
 /// Maps each teacher passage index to its step/problem sheet label when the lesson spans >1 sheet.
-pub(crate) fn derive_sheet_labels(messages: &[Json], plan: &LessonPlan, failed: &std::collections::HashSet<String>) -> HashMap<usize, SharedString> {
-	let plan_numbers: HashMap<String, usize> = plan.steps.iter().enumerate().map(|(i, step)| (step.id.to_string(), i + 1)).collect();
+/// `labels` holds each step's label by the plan it was taught under, whatever plan came later.
+pub(crate) fn derive_sheet_labels(messages: &[Json], labels: &HashMap<String, SheetLabel>, plan_state: &LessonPlanState, failed: &HashSet<String>) -> HashMap<usize, SheetLabel> {
 	let mut sheet_msgs: Vec<Vec<SheetPart>> = Vec::new();
 	let mut passage_index_at: Vec<Option<usize>> = Vec::new();
 	let mut next_passage: usize = 0;
-	for msg in messages {
+	for (message_index, msg) in messages.iter().enumerate() {
 		if let Some(Role::Assistant) = Role::of(msg) {
 			let mut parts = Vec::new();
 			// Counted as the column counts its passages, `send_to_user` ones included, so a label
@@ -448,7 +470,9 @@ pub(crate) fn derive_sheet_labels(messages: &[Json], plan: &LessonPlan, failed: 
 					Some("text") if !block["text"].str_or_empty().trim().is_empty() => parts.push(SheetPart::text()),
 					Some("toolCall") => {
 						let id = block["id"].str_or_empty();
-						parts.push(SheetPart::from_tool_call(block, failed.contains(id)));
+						let mut part = SheetPart::from_tool_call(block, failed.contains(id));
+						part.node_id = part.node_id.map(|node| SharedString::from(step_key(plan_state.plan_at(message_index), &node)));
+						parts.push(part);
 					}
 					_ => {}
 				}
@@ -459,18 +483,18 @@ pub(crate) fn derive_sheet_labels(messages: &[Json], plan: &LessonPlan, failed: 
 			}
 		}
 	}
-	let sheets = step_sheets(&sheet_msgs, &plan_numbers);
+	let sheets = step_sheets(&sheet_msgs, labels);
 	if sheets.len() <= 1 {
 		return HashMap::new();
 	}
-	let mut labels = HashMap::new();
+	let mut headed = HashMap::new();
 	for sheet in sheets {
 		let Some(label) = sheet.label else { continue };
 		if let Some(first_passage) = sheet.rows.iter().find_map(|row| passage_index_at.get(row.message_index).copied().flatten()) {
-			labels.entry(first_passage).or_insert(label);
+			headed.entry(first_passage).or_insert(label);
 		}
 	}
-	labels
+	headed
 }
 
 #[cfg(test)]
@@ -478,6 +502,8 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
+	use crate::records::lesson::{LessonRecord, project_chat};
+	use crate::records::lesson_items::RecordItem;
 
 	#[test]
 	fn extract_open_problem_reads_statement_part_piece_choices_figure_and_sent_flag() {
@@ -600,10 +626,96 @@ mod tests {
 				{ "type": "toolCall", "id": "q2", "name": "quiz", "arguments": { "nodeId": "s2" } },
 			] }),
 		];
-		let labels = derive_sheet_labels(&messages, &plan, &HashSet::new());
-		let first = labels.get(&0).map(SharedString::to_string).unwrap_or_default();
-		let second = labels.get(&1).map(SharedString::to_string).unwrap_or_default();
-		assert!(first.starts_with('1') && second.starts_with('2'), "labels out of order: {labels:?}");
+		let plan_state = LessonPlanState::derive_parts(&messages, None);
+		let labels = derive_sheet_labels(&messages, &step_labels(&messages, &plan, &plan_state), &plan_state, &HashSet::new());
+		let wanted = [(0, SheetLabel::step(1, "Split tilings by a cut".into())), (1, SheetLabel::step(2, "Split at the middle".into()))];
+		assert_eq!(labels, HashMap::from(wanted));
+	}
+
+	/// A plan written under the call `id`, its steps as `(id, title)`.
+	fn plan_written(id: &str, steps: &[(&str, &str)]) -> [Json; 2] {
+		let nodes: Vec<Json> = steps.iter().map(|(id, title)| json!({ "id": *id, "title": *title })).collect();
+		[
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": "plan_init", "arguments": {} }] }),
+			json!({ "role": "toolResult", "toolCallId": id, "toolName": "plan_init", "isError": false, "content": [], "details": { "ok": true, "tree": { "nodes": nodes, "edges": [] } } }),
+		]
+	}
+
+	/// A passage that ends with a question on `node`.
+	fn taught(node: &str) -> Json {
+		json!({ "role": "assistant", "content": [
+			{ "type": "text", "text": "Words on the step." },
+			{ "type": "toolCall", "id": "q", "name": "quiz", "arguments": { "nodeId": node } },
+		] })
+	}
+
+	/// A chat whose newest plan is the last of `messages`.
+	fn projected(messages: &[Json]) -> LessonRecord {
+		let tree = messages.iter().rev().find_map(|m| m["details"].get("tree")).cloned().unwrap();
+		project_chat(&json!({ "id": "c1", "kind": "chat", "tree": tree, "messages": messages }))
+	}
+
+	/// Each headed passage's index, number and title.
+	fn headings(messages: &[Json]) -> Vec<(usize, String, String)> {
+		let mut shown: Vec<_> = projected(messages).sheet_labels.into_iter().map(|(at, label)| (at, label.number.to_string(), label.title.unwrap_or_default().to_string())).collect();
+		shown.sort();
+		shown
+	}
+
+	fn heading(at: usize, number: &str, title: &str) -> (usize, String, String) {
+		(at, number.to_owned(), title.to_owned())
+	}
+
+	#[test]
+	fn a_passage_keeps_the_heading_of_the_plan_it_was_taught_under() {
+		let mut messages = Vec::new();
+		messages.extend(plan_written("p1", &[("n1", "Binary search"), ("n2", "Merge sort")]));
+		messages.extend([taught("n1"), taught("n2"), json!({ "role": "custom", "customType": "plan-ended" })]);
+		messages.extend(plan_written("p2", &[("n2", "Hash tables")]));
+		messages.push(taught("n2"));
+		// The two passages in the middle carry the same step id, one from each plan.
+		assert_eq!(headings(&messages), [heading(0, "1", "Binary search"), heading(1, "2", "Merge sort"), heading(2, "1", "Hash tables")]);
+	}
+
+	#[test]
+	fn an_up_next_card_keeps_the_title_of_the_plan_it_came_under() {
+		let up_next = |newest: &[(&str, &str)]| {
+			let quiz = json!({ "type": "predict", "nodeId": "n2", "question": "Which is faster?", "options": [{ "label": "One", "value": "a" }, { "label": "Two", "value": "b" }], "correctAnswer": "b" });
+			let mut messages = Vec::new();
+			messages.extend(plan_written("p1", &[("n1", "Binary search"), ("n2", "Merge sort")]));
+			messages.extend([
+				json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "t1", "name": "topic_done", "arguments": { "nodeId": "n1", "opener": { "quiz": quiz } } }] }),
+				json!({ "role": "toolResult", "toolCallId": "t1", "toolName": "topic_done", "isError": false, "content": [], "details": { "part": "topic_done", "v": 1, "stop": { "kind": "topic", "nodeId": "n1" } } }),
+				json!({ "role": "custom", "customType": "plan-ended" }),
+			]);
+			messages.extend(plan_written("p2", newest));
+			projected(&messages).items.into_iter().find_map(|item| if let RecordItem::UpNext(title) = item { Some(title) } else { None })
+		};
+		assert_eq!(up_next(&[("n2", "Hash tables")]).as_deref(), Some("Merge sort"), "the newest plan has another step of that id");
+		assert_eq!(up_next(&[("m1", "Hash tables")]).as_deref(), Some("Merge sort"), "the newest plan has no step of that id");
+	}
+
+	#[test]
+	fn a_plan_rewritten_while_it_runs_heads_all_its_passages_anew() {
+		let mut messages = Vec::new();
+		messages.extend(plan_written("p1", &[("n1", "Binary search"), ("n2", "Merge sort")]));
+		messages.extend([taught("n1"), taught("n2")]);
+		messages.extend(plan_written("p2", &[("n0", "Arrays"), ("n1", "Halving a range"), ("n2", "Merge sort")]));
+		assert_eq!(headings(&messages), [heading(0, "2", "Halving a range"), heading(1, "3", "Merge sort")]);
+	}
+
+	#[test]
+	fn a_finished_plan_that_goes_on_keeps_its_headings() {
+		let mut messages = Vec::new();
+		messages.extend(plan_written("p1", &[("n1", "Binary search")]));
+		messages.push(taught("n1"));
+		messages.extend([
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "t1", "name": "topic_done", "arguments": { "nodeId": "n1" } }] }),
+			json!({ "role": "toolResult", "toolCallId": "t1", "toolName": "topic_done", "isError": false, "details": { "part": "topic_done", "v": 1, "stop": { "kind": "topic", "nodeId": "n1" } } }),
+		]);
+		messages.extend(plan_written("p2", &[("n1", "Binary search"), ("n2", "Merge sort")]));
+		messages.push(taught("n2"));
+		assert_eq!(headings(&messages), [heading(0, "1", "Binary search"), heading(1, "2", "Merge sort")]);
 	}
 
 	#[test]

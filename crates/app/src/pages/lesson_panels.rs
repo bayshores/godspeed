@@ -23,6 +23,7 @@ use crate::os::open::open_external_url;
 use crate::reading::cite::Source;
 use crate::view_state::{OpenRightFile, dock_key};
 use gs_json::{Json, Obj};
+use gs_services::spaces::citations::names_other_file;
 use crate::records::lesson_panels::{LessonDocumentsSnapshot, LessonStatsData, fetch_doc_page_png, read_documents_from};
 
 impl EventEmitter<CitationOpened> for LessonPage {}
@@ -376,7 +377,8 @@ impl LessonPage {
 	}
 
 	/// The file a source mark cites and the page to open it on, looked for among the lesson's documents
-	/// and the space's files. Until the space's files are read, it is the file the mark names.
+	/// and the space's files. Until the space's files are read, it is the file the mark names. A file
+	/// found by its name alone is not it when another space still has the cited file and they differ.
 	pub(super) fn resolve_citation(&self, source: &Source, cx: &App) -> Option<(SharedString, usize)> {
 		let Source::File { file_id, name, .. } = source else { return None };
 		let documents = &self.panels.documents;
@@ -389,6 +391,9 @@ impl LessonPage {
 			}
 		}
 		let found = cited_file(file_id, name, &files).or_else(|| unread.then(|| SharedString::from(file_id.clone())))?;
+		if found != *file_id && self.app.as_ref().is_some_and(|app| names_other_file(app, file_id, &found)) {
+			return None;
+		}
 		let page = source.page().unwrap_or(1);
 		let pages = documents.iter().find(|doc| doc.id == found).and_then(LessonDocument::pages);
 		Some((found, pages.map_or(page, |last| page.min(last).max(1))))

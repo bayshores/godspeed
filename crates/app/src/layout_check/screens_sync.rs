@@ -11,12 +11,13 @@ use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
 use gs_base::locks::LockKey;
+use gs_core::contracts::space::READ_STOPPED;
 use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncStatus, SyncFileItem, SyncItemKind};
 use gs_json::json;
 
 use super::hover_contrast::MARKS_FLOOR;
 use super::pixels::contrast_span;
-use super::{HEIGHT, check_overlay, click_and_settle, frames_asked_at_rest, open_in, settle, ticked, views};
+use super::{HEIGHT, check_overlay, click_and_settle, frames_asked_at_rest, heard, open_in, settle, ticked, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -252,7 +253,8 @@ fn check_second_lines_and_ticks(cx: &mut HeadlessAppContext, window: AnyWindowHa
 }
 
 /// A file that could not be read says why under its name at every width, so the learner knows what to
-/// do before a retry. A read that timed out says so in its tag and has no second line.
+/// do before a retry. A read that timed out says so in its tag and has no second line, and one the
+/// learner stopped is not said to have failed.
 fn check_unread_files_say_why() {
 	let now = clock::now_ms();
 	let unread = |id: &str, name: &str, error: &str| SyncFileItem {
@@ -268,15 +270,22 @@ fn check_unread_files_say_why() {
 		overview[0].items.extend([
 			unread("f_locked", "midterm-solutions.pdf", "This file is password-protected. Save a copy without a password."),
 			unread("f_talk", "lecture-09-recording.mp3", "Recordings need whisper.cpp and ffmpeg. Install both so that `whisper-cli` and `ffmpeg` are on your PATH, restart godspeed, then retry the file."),
+			unread("f_stopped", "week-05-slides.pdf", READ_STOPPED),
 		]);
+		let space = overview[0].space_id.clone();
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		seed_overview(&mut cx, window, &frame, overview);
 		open_sync_from_space_menu(&mut cx, window, "spc_prob");
 		settle(&mut cx, window);
 		check_overlay(&mut cx, window, "reg:dialog:sync-files", &format!("Sync files dialog with unread files at {width}"));
 		let drawn = |cx: &mut HeadlessAppContext, name: &'static str| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(name.into())).is_some()).unwrap();
-		for why in ["cut:sync-dialog:why-f_locked", "cut:sync-dialog:why-f_talk"] {
+		for why in ["cut:sync-dialog:why-f_locked", "cut:sync-dialog:why-f_talk", "cut:sync-dialog:why-f_stopped"] {
 			assert!(drawn(&mut cx, why), "{why} is not drawn at {width}");
+		}
+		let row = |file: &str| ctl("sync-dialog", &format!("file-cb-{space}-{file}"));
+		for (file, tag) in [("f_locked", "Could not be read"), ("f_stopped", "Stopped")] {
+			let words = heard(&mut cx, window, &row(file)).unwrap_or_default();
+			assert!(words.contains(tag), "{file} is not tagged {tag:?} at {width}: {words}");
 		}
 		assert!(!drawn(&mut cx, "cut:sync-dialog:why-f_mid"), "a timed-out read says so twice at {width}");
 	}

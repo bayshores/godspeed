@@ -17,6 +17,7 @@ use gs_core::session::turn_cause::TurnCause;
 use gs_json::json;
 
 use crate::derive::lesson::Verdict;
+use crate::derive::lesson_layout::SheetLabel;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -115,7 +116,7 @@ fn sample_record_with_choice() -> LessonRecord {
 			}),
 		],
 		kept: Vec::new(),
-		sheet_labels: std::collections::HashMap::from([(0, SharedString::from("1"))]),
+		sheet_labels: std::collections::HashMap::from([(0, SheetLabel::step(1, "Base rates".into()))]),
 		pending: Some(sample_question()),
 		at_end: false,
 		unstarted: false,

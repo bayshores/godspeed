@@ -5,12 +5,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_kit::{Context, Entity, EventEmitter, SharedString, Subscription, Task};
+use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Subscription, Task};
 use gs_base::events::EventKind;
 use gs_json::{Json, json};
 
 use crate::browser::{DemoEvent, DemoSession, Handshake, PageWindow, PluginSession, PluginSessionEvent};
 use crate::bridge;
+use crate::records::feed::Feed;
 use crate::records::plugins_runtime::{PluginSlot, ShownPlugin, build_space_context, plugins_at};
 
 /// A demo as the teacher's demo builder makes one: one HTML file with its script.
@@ -290,6 +291,25 @@ impl LessonBar {
 		self.lesson_context = context.clone();
 		if let Some(open) = &self.plugin {
 			open.session.update(cx, |s, cx| s.set_context(context, cx));
+		}
+	}
+
+	/// Tells the plugins of the open windows the name `feed` now has for their space. A space it does
+	/// not list keeps its last name.
+	pub(crate) fn read_space_names(&mut self, feed: &Entity<Feed>, cx: &mut Context<Self>) {
+		let name_of = |id: &str, cx: &App| feed.read(cx).data().spaces.ready()?.iter().find(|space| *space.id == *id).map(|space| space.name.clone());
+		if let Some(open) = &self.space_session
+			&& let Some(name) = name_of(&open.space_id, cx)
+		{
+			let context = build_space_context(&open.space_id, &name);
+			open.session.update(cx, |s, cx| s.set_context(context, cx));
+		}
+		if let Some(name) = self.lesson_context["space"]["id"].as_str().and_then(|id| name_of(id, cx)) {
+			let mut context = self.lesson_context.clone();
+			if let Some(space) = context.get_mut("space").and_then(Json::as_obj_mut) {
+				space.insert("name", &*name);
+			}
+			self.set_lesson_context(context, cx);
 		}
 	}
 
@@ -612,6 +632,11 @@ impl LessonBar {
 			_events: Task::ready(()),
 			_reading: Task::ready(()),
 		}
+	}
+
+	/// What an open lesson plugin gets from `get_context`.
+	pub(crate) fn lesson_context(&self) -> &Json {
+		&self.lesson_context
 	}
 
 	pub(crate) fn set_fixture_demo_error(&mut self, demo_id: &str, message: &str, cx: &mut Context<Self>) {

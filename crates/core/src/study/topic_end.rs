@@ -117,8 +117,7 @@ pub fn topic_left_after(messages: &[Json], tree: &Json, done: &str) -> bool {
 /// stop, or a right answer to a quiz tagged with it (a prediction never counts). A newer problem
 /// on it, or a newer quiz answer on it that is not right, means it is not finished.
 pub fn finished_topics(messages: &[Json]) -> Vec<(String, bool)> {
-	let start = LessonPlanState::derive_parts(messages, None).active_start;
-	let messages = &messages[start..];
+	let messages = LessonPlanState::derive_parts(messages, None).active_messages(messages);
 	let mut calls: HashMap<&str, &Json> = HashMap::new();
 	let mut finished: Vec<(String, bool)> = Vec::new();
 	let mut set = |node: Option<&str>, by_quiz: Option<bool>| {
@@ -175,9 +174,8 @@ pub fn finished_topics(messages: &[Json]) -> Vec<(String, bool)> {
 
 /// Whether a clean `topic_done` for `node_id` is in the active plan of the record.
 pub fn topic_done_stored(messages: &[Json], node_id: &str) -> bool {
-	let start = LessonPlanState::derive_parts(messages, None).active_start;
 	let mut calls: HashMap<&str, &Json> = HashMap::new();
-	for m in &messages[start..] {
+	for m in LessonPlanState::derive_parts(messages, None).active_messages(messages) {
 		if Role::Assistant.is(m) {
 			for block in tool_calls(m) {
 				calls.insert(block["id"].str_or_empty(), &block["arguments"]);

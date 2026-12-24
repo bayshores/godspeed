@@ -15,10 +15,11 @@ use gs_core::spaces::today_note::local_day;
 use gs_json::json;
 
 use super::pixels::{contrast_span, max_channel_diff, pixels_in, sample_pixel};
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, label_of, open_in, rules, settle, tab_order, ticked, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, heard, label_of, open_in, rules, settle, tab_order, ticked, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::deadlines::model::DETAIL_PAGE;
+use crate::kit::marks::take_noted;
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
 use crate::pages::deadline_detail::DeadlineDetailPage;
@@ -492,6 +493,7 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 
 	check_sparse_overdue_detail(now_ms, pictures);
 	check_homework_detail(now_ms, pictures);
+	a_lessons_blocks_are_its_problems(now_ms);
 	says_when_its_progress_could_not_be_read(now_ms, pictures);
 	says_when_its_mocks_could_not_be_read(now_ms, pictures);
 	lists_its_topics_when_today_has_nothing_left(now_ms);
@@ -534,6 +536,36 @@ fn check_homework_detail(now_ms: i64, pictures: bool) {
 	if pictures {
 		headless::save_picture(&mut cx, window, "deadline-homework-1500");
 	}
+	let study = |cx: &mut HeadlessAppContext| heard(cx, window, &ctl(DETAIL_PAGE, "study")).unwrap_or_default();
+	assert!(study(&mut cx).contains("Study"), "with no session going");
+	let mut going = sample_homework_detail(now_ms);
+	going.progress.continue_study = Some(None);
+	cx.update_window(window, |_, _, cx| frame.read(cx).deadline_detail().clone().update(cx, |p, cx| p.set_fixture(going, cx))).unwrap();
+	settle(&mut cx, window);
+	assert!(study(&mut cx).contains("Continue"), "a homework's Study key does not say it goes on with a session: {}", study(&mut cx));
+}
+
+/// A lesson on a practice test shows its problems on the Lessons card, not the steps of its plan, and
+/// its meter ends at the share of them that is done.
+fn a_lessons_blocks_are_its_problems(now_ms: i64) {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	let mut detail = sample_exam_detail(now_ms);
+	detail.lessons[0].problems = Some(Count { done: 7, total: 8 });
+	let row = ctl(DETAIL_PAGE, &format!("lesson-{}", detail.lessons[0].chat_id));
+	cx.update_window(window, |_, _, cx| frame.read(cx).deadline_detail().clone().update(cx, |p, cx| p.set_fixture(detail, cx))).unwrap();
+	settle(&mut cx, window);
+	let blocks = cx
+		.update_window(window, |_, window, cx| {
+			window.render_frame(cx);
+			take_noted();
+			window.render_frame(cx);
+			let row = window.find(row).bounds();
+			take_noted().iter().filter(|mark| mark.name == "meter" && row.contains(&mark.bounds.center())).map(|mark| mark.bounds).collect::<Vec<_>>()
+		})
+		.unwrap();
+	assert_eq!(blocks.len(), 7, "the row of a lesson with 7 of 8 problems done and 5 plan steps");
+	let length = f32::from(blocks[6].right() - blocks[0].left());
+	assert!((length - 72. * 7. / 8.).abs() < 1., "7 of 8 problems done fill {length} of a meter 72 wide");
 }
 
 /// A deadline page whose mocks could not be read says so with Try again where they would show.

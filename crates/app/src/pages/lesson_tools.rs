@@ -8,9 +8,11 @@ use gpui_kit::{Context, SharedString};
 use gs_core::session::tool_activity::failed_label;
 use gs_services::turns::StreamToolCall;
 
-use super::lesson::{Block, LessonPage};
+use super::lesson::{Block, JobStop, LessonPage};
 use super::lesson_homework::OpenPart;
+use crate::derive::activity::ActivityProcess;
 use crate::motion::moment::Moment;
+use crate::records::activity::abort_background;
 use crate::records::lesson_items::{ToolCallItem, ToolGroupRecord};
 
 impl LessonPage {
@@ -105,9 +107,10 @@ impl LessonPage {
 		}
 	}
 
-	/// Stops a background helper job running for this lesson from the inline status row.
+	/// Stops a background helper job running for this lesson from the inline status row, which says so
+	/// when the stop did not go through.
 	pub(crate) fn stop_background_job(&mut self, job_id: SharedString, cx: &mut Context<Self>) {
-		if self.stopping_jobs.contains(&job_id) {
+		if self.job_stops.get(&job_id) == Some(&JobStop::Asked) {
 			return;
 		}
 		let Some(app) = self.app.clone() else {
@@ -122,17 +125,25 @@ impl LessonPage {
 			return;
 		};
 		let Some(chat_id) = self.chat_id.clone() else { return };
-		self.stopping_jobs.insert(job_id.clone());
+		self.job_stops.insert(job_id.clone(), JobStop::Asked);
 		cx.notify();
 		let id = job_id.to_string();
 		crate::bridge::read(
 			cx,
 			"stop background job",
-			move || gs_services::jobs::abort_job(&app, &id),
+			move || abort_background(&app, ActivityProcess::Job, &id, ""),
 			move |page, result, cx| {
-				page.stopping_jobs.remove(&job_id);
-				if let Err(why) = result {
-					eprintln!("[lesson] couldn't stop background job {job_id}: {why}");
+				match result.and_then(|stopped| stopped) {
+					Ok(()) => {
+						page.job_stops.remove(&job_id);
+					}
+					Err(why) => {
+						eprintln!("[lesson] couldn't stop background job {job_id}: {why}");
+						// Gone when the job ended meanwhile or the page left its chat.
+						if let Some(stop) = page.job_stops.get_mut(&job_id) {
+							*stop = JobStop::Failed;
+						}
+					}
 				}
 				page.reload_work(chat_id, cx);
 				cx.notify();

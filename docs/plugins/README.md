@@ -21,7 +21,7 @@ A plugin is a folder with a `manifest.json` and a web page, shown in a window of
 | Read the learner's files | The page is sandboxed with an origin of its own (no cookies or browser storage); only the tools below reach godspeed. |
 | Call anything else in godspeed | The page is served from the app's own address, which no other page can reach, and only the tools below answer it. |
 | Load code from elsewhere | Scripts come only from the plugin's folder; ship any library there. |
-| Open pop-ups or navigate away | On navigation godspeed stops listening and shows that it didn't load. |
+| Open pop-ups or navigate away | On navigation godspeed stops listening and shows that it didn't load. A link to a part of the page itself (`#part`) works. |
 
 godspeed has no model. Model work goes to the learner's agent, one request at a time, at the learner's subscription cost. Ask rarely, keep prompts small.
 

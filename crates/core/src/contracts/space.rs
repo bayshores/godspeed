@@ -27,6 +27,8 @@ pub const MAX_PATH_TOPICS: usize = 40;
 /// Longest path goal, in characters (it follows "Path to").
 pub const PATH_GOAL_MAX: usize = 40;
 pub const FILE_NOT_FOUND: &str = "The file could not be found";
+/// Kept as the error of a file whose reading the learner stopped: it did not fail.
+pub const READ_STOPPED: &str = "You stopped the reading. Retry reads this file again.";
 /// What is in no space, the chats and facts from before every chat had one, as the window and the
 /// teacher name it.
 pub const UNSORTED: &str = "Unsorted";

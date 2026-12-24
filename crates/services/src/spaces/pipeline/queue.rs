@@ -8,7 +8,7 @@ use gs_base::events::EventKind;
 use gs_base::tasks::detach;
 use gs_base::fsx;
 use gs_base::locks::LockKey;
-use gs_core::contracts::space::{DOCUMENT_EXTENSIONS, FILE_NOT_FOUND, extension_of, is_recording_file, is_transcript_file};
+use gs_core::contracts::space::{DOCUMENT_EXTENSIONS, FILE_NOT_FOUND, READ_STOPPED, extension_of, is_recording_file, is_transcript_file};
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::spaces::lecture_transcript::transcript_for;
 use gs_core::spaces::tex_source::tex_output_for;
@@ -462,12 +462,13 @@ async fn import_study_facts(
 		Err(err) => {
 			eprintln!("[spaces] making the facts of {space_id}:{file_id} ended {}: {err}", err.outcome.as_str());
 			if app.stores.spaces.get_space(space_id).is_some() {
+				let error = if err.outcome == ImportOutcome::Aborted { READ_STOPPED } else { err.message.as_str() };
 				let mut patch = vec![
 					("status", Some(FileStatus::Failed.into())),
 					("contentFp", fp_json.clone()),
 					("localPages", local_pages.clone()),
 					("estimatedTokens", estimated_tokens.clone()),
-					("error", Some(err.message.as_str().into())),
+					("error", Some(error.into())),
 				];
 				// The read failed or was stopped before a fact came of it, so a first read is still to
 				// come: with a source id, `sorts_on_read` would take the retry for a later one.
@@ -974,7 +975,8 @@ mod tests {
 			clock::sleep(10).await;
 		}
 		assert!(crate::graph::extraction_runs::abort_extraction(&app, &source_id_for(&space_id, &id)), "no read to stop");
-		assert_eq!(settled_file(&app, &space_id, "Week 1.md").await["status"], json!("failed"));
+		let stopped = settled_file(&app, &space_id, "Week 1.md").await;
+		assert_eq!((&stopped["status"], &stopped["error"]), (&json!("failed"), &json!(READ_STOPPED)), "the learner reads why it has no facts");
 		agent.push_for(ASKS_IF_LOGISTICS, vec![FakeStep::Tool { name: "submit_findings".to_owned(), args: json!({ "propositions": [], "chains": [], "reteaches": [], "spaceInfo": true }) }]);
 		retry_file(&app, &space_id, &id).unwrap();
 		assert_eq!(settled_file(&app, &space_id, "Week 1.md").await["sortedAsInfo"], json!(true));

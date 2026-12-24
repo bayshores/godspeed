@@ -138,6 +138,7 @@ fn unfinished_on(app: &App, space_id: &str, file_id: &str) -> Result<Option<Stri
 #[cfg(test)]
 mod tests {
 	use gs_core::session::compaction::new_compaction_marker;
+	use gs_core::spaces::problem_list::ListOwner;
 	use gs_json::json;
 
 	use super::*;
@@ -254,6 +255,22 @@ mod tests {
 		assert_eq!(chat_of(&app, &start(&app, &["f_key"], None)).get("deadlineId"), None, "two deadlines cover it: no tie");
 		assert_eq!(chat_of(&app, &start(&app, &["f_notes"], Some(&final_exam)))["deadlineId"].as_str(), Some(final_exam.as_str()), "a named deadline wins");
 		assert!(!covers(&json!({ "fileIds": ["f_notes"], "leftOutIds": ["f_notes"] }), "f_notes"), "a left-out file is not covered");
+	}
+
+	#[test]
+	fn an_exams_study_key_leaves_its_practice_test_once_every_problem_is_done() {
+		let app = test_app(&scratch_dir("files-lesson-exam-key"));
+		let space_id = space(&app);
+		let exam = deadline(&app, &space_id, json!({ "name": "Midterm", "kind": "exam", "date": "2099-01-15", "fileIds": ["f_test"] }));
+		let test = chat_of(&app, &start(&app, &["f_test"], None))["id"].str_or_empty().to_owned();
+		app.stores.chats.save_messages(&test, &[json!({ "role": "user", "content": "Go." }), json!({ "role": "assistant", "content": [], "stopReason": "stop" })]).unwrap();
+		let study_with = |second_done: bool| {
+			let problems = json!([{ "number": "1", "text": "Find x.", "done": true }, { "number": "2", "text": "Find y.", "done": second_done }]);
+			app.stores.spaces.save_problems(&space_id, ListOwner::File("f_test"), &problems).unwrap();
+			deadline_lesson(&app, &space_id, &exam, false).unwrap().unwrap()
+		};
+		assert_eq!(study_with(false), DeadlineLesson::Continued { chat_id: test, title: "Practice midterm".to_owned() });
+		assert!(matches!(study_with(true), DeadlineLesson::New { .. }), "the finished test was opened again");
 	}
 
 	#[test]

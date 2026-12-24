@@ -23,7 +23,7 @@ use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
-use crate::kit::tool_words::tool_words;
+use crate::kit::tool_words::{is_plain, tool_words};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
@@ -47,13 +47,14 @@ pub(super) fn card_box(name: &str, cx: &App) -> Stateful<Div> {
 
 /// A question card's head: the question, its letters of a size and line and in an ink, and the pill
 /// of its `tag`. `suffix` ends its names, so two cards share none. `lit` are the places Find lights
-/// in the question, which it finds only in plain words.
+/// in the question, which it finds only in plain words. Those are drawn as they are written: read
+/// as Markdown, `a*b + c*d` would lose its signs.
 pub(super) fn card_head(question: &SharedString, ((size, line), ink): ((f32, f32), Hsla), tag: Option<&'static str>, suffix: &str, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> Div {
-	let words = if lit.is_empty() {
+	let words = if !is_plain(question) {
 		fitted_math(&format!("lesson-question{suffix}"), question.clone(), window, cx).into_any_element()
 	} else {
 		div()
-			.id(ElementId::Name(format!("lesson-question{suffix}:lit").into()))
+			.id(ElementId::Name(format!("lesson-question{suffix}:plain").into()))
 			.role(A11yRole::Label)
 			.aria_value(question.clone())
 			.child(StyledText::new(question.clone()).with_highlights(lit))

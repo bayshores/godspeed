@@ -13,7 +13,8 @@ use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views::{load_arrival, play_for, type_into};
 use super::reach::show_open_problem;
 use super::screens_lesson_layout::long_homework_problem;
-use super::{WIDTHS, check_frame_rules, check_problem_shown, frames_asked_at_rest, hide_sidebar, open_in, resize, settle, views};
+use super::screens_tab_row::bounds_named;
+use super::{WIDTHS, check_frame_rules, check_problem_shown, frames_asked_at_rest, heard, hide_sidebar, open_in, resize, settle, views};
 use crate::derive::test_runs::TestWords;
 use crate::headless;
 use crate::kit::lesson::book::column_room;
@@ -325,6 +326,23 @@ fn a_column_with_only_its_foot_room_hidden_below_shows_no_bottom_band() {
 	settle(&mut cx, window);
 	let (below, cut) = bottom_band(&mut cx);
 	assert!(below > px(1.) && !cut, "with only the foot room hidden ({below:?}), no band says there is more to read");
+}
+
+#[test]
+fn a_waiting_question_keeps_the_signs_that_are_part_of_its_words() {
+	for (asked, written) in [("What is a*b + c*d?", true), ("Which is *not* prime?", false)] {
+		let (mut cx, window, frame) = open_in(size(px(1100.), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = cx.update(|cx| frame.read(cx).lesson().clone());
+		let mut record = lesson_fixture::arrival_record();
+		let mut question = lesson_fixture::choice_question();
+		question.question = asked.into();
+		record.pending = Some(question);
+		cx.update(|cx| page.update(cx, |page, cx| page.apply_record(record, false, cx)));
+		settle(&mut cx, window);
+		assert!(bounds_named(&mut cx, window, "reg:lesson:question").is_some(), "{asked}: no question card shows");
+		let words = heard(&mut cx, window, &ElementId::Name("lesson-question:plain".into()));
+		assert_eq!(words.as_deref(), written.then_some(asked), "{asked}");
+	}
 }
 
 #[test]

@@ -14,7 +14,7 @@ use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, SelectSpec, select};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::step_blocks;
-use crate::kit::meters::{meter, problem_color};
+use crate::kit::meters::meter;
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -181,9 +181,12 @@ pub(crate) fn deadline_lessons_card(frame: &Entity<Frame>, lessons: &[LessonRow]
 	let rows: Vec<AnyElement> = lessons
 		.iter()
 		.map(|lesson| {
-			let step_meter = lesson.step.or(lesson.problems).map(|count| {
-				let shares: Vec<_> = (0..count.total).map(|i| (1., problem_color(i < count.done, color_index, cx))).collect();
-				div().w(px(72.)).flex_none().child(meter(&format!("dl-lesson:{}", lesson.chat_id), &shares, 1., None, window, cx))
+			let step_meter = lesson.blocks().map(|count| {
+				let done = (1., cx.look().tokens.spaces[color_index].fill);
+				// Many blocks have no room to stand apart on so short a meter.
+				let parts = vec![done; if count.total > 12 { 1 } else { count.done as usize }];
+				let filled = count.done as f32 / count.total as f32;
+				div().w(px(72.)).flex_none().child(meter(&format!("dl-lesson:{}", lesson.chat_id), &parts, filled, None, window, cx))
 			});
 			let tokens = &cx.look().tokens;
 			let tag = lesson.unfinished.then(|| Words::new("In progress", Role::Ui, tokens.text.three).named(DETAIL_PAGE, &format!("lsn-st-{}", lesson.chat_id)));

@@ -16,6 +16,20 @@ pub(crate) enum SheetCounts {
 	Problem,
 }
 
+/// What stands over a sheet: its number, and its step's name. A problem has its number only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SheetLabel {
+	pub(crate) number: SharedString,
+	pub(crate) title: Option<SharedString>,
+}
+
+impl SheetLabel {
+	/// The label of a plan's step, `number` counted from 1.
+	pub(crate) fn step(number: usize, title: SharedString) -> Self {
+		Self { number: SharedString::from(number.to_string()), title: Some(title) }
+	}
+}
+
 /// One slice of a message belonging to a step sheet: `parts[from..to]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SheetSlice {
@@ -28,7 +42,7 @@ pub(crate) struct SheetSlice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StepSheet {
 	pub(crate) step: Option<SharedString>,
-	pub(crate) label: Option<SharedString>,
+	pub(crate) label: Option<SheetLabel>,
 	pub(crate) counts: SheetCounts,
 	pub(crate) rows: Vec<SheetSlice>,
 }
@@ -97,20 +111,23 @@ fn sheet_start(parts: &[SheetPart], at: usize) -> usize {
 	if start > 0 && parts[start - 1].kind.as_ref() == "step-start" { start - 1 } else { start }
 }
 
-/// Groups a lesson's messages into one `StepSheet` per plan step or problem.
-pub(crate) fn step_sheets(messages: &[Vec<SheetPart>], plan_numbers: &HashMap<String, usize>) -> Vec<StepSheet> {
+/// Groups a lesson's messages into one `StepSheet` per plan step or problem. `plan_labels` holds
+/// each step's label by the id its parts carry as `node_id`.
+pub(crate) fn step_sheets(messages: &[Vec<SheetPart>], plan_labels: &HashMap<String, SheetLabel>) -> Vec<StepSheet> {
 	let blank = || StepSheet { step: None, label: None, counts: SheetCounts::Step, rows: Vec::new() };
 	let mut sheets = vec![blank()];
 	let mut problems: usize = 0;
 
 	let mut name_sheet = |sheet: &mut StepSheet, tag: PartTag| {
-		if tag.problem {
+		sheet.label = if tag.problem {
 			problems += 1;
-		}
-		let label = tag.number.or_else(|| if tag.problem { Some(problems.to_string()) } else { plan_numbers.get(&tag.step).map(ToString::to_string) });
+			let number = tag.number.unwrap_or_else(|| problems.to_string());
+			Some(SheetLabel { number: SharedString::from(number), title: None })
+		} else {
+			plan_labels.get(&tag.step).cloned()
+		};
 		sheet.step = Some(SharedString::from(tag.step));
 		sheet.counts = if tag.problem { SheetCounts::Problem } else { SheetCounts::Step };
-		sheet.label = label.map(SharedString::from);
 	};
 
 	for (message_index, parts) in messages.iter().enumerate() {
@@ -213,9 +230,16 @@ mod tests {
 
 	use super::*;
 
+	fn two_steps() -> HashMap<String, SheetLabel> {
+		HashMap::from([("n1".to_owned(), SheetLabel::step(1, "Sets".into())), ("n2".to_owned(), SheetLabel::step(2, "Maps".into()))])
+	}
+
+	fn number(sheet: &StepSheet) -> Option<&str> {
+		sheet.label.as_ref().map(|label| label.number.as_ref())
+	}
+
 	#[test]
 	fn step_sheets_groups_plan_steps_openers_and_problems_with_lead_in() {
-		let plan_numbers = HashMap::from([("n1".to_owned(), 1), ("n2".to_owned(), 2)]);
 		let messages = vec![
 			vec![
 				SheetPart::text(),
@@ -226,11 +250,11 @@ mod tests {
 				SheetPart::from_tool_call(&json!({ "id": "q2", "name": "quiz", "arguments": { "nodeId": "n2" } }), false),
 			],
 		];
-		let sheets = step_sheets(&messages, &plan_numbers);
+		let sheets = step_sheets(&messages, &two_steps());
 		assert_eq!(sheets.len(), 2);
-		assert_eq!(sheets[0].label.as_deref(), Some("1"));
+		assert_eq!(sheets[0].label, Some(SheetLabel::step(1, "Sets".into())));
 		assert_eq!(sheets[0].counts, SheetCounts::Step);
-		assert_eq!(sheets[1].label.as_deref(), Some("2"));
+		assert_eq!(number(&sheets[1]), Some("2"));
 		// Second message's text stays on sheet 0; q2 opens sheet 1.
 		assert_eq!(sheets[0].rows, [SheetSlice { message_index: 0, from: 0, to: 2 }, SheetSlice { message_index: 1, from: 0, to: 1 }]);
 		assert_eq!(sheets[1].rows, [SheetSlice { message_index: 1, from: 1, to: 2 }]);
@@ -249,17 +273,16 @@ mod tests {
 		let hw_sheets = step_sheets(&homework, &HashMap::new());
 		assert_eq!(hw_sheets.len(), 2);
 		assert_eq!(hw_sheets[0].counts, SheetCounts::Problem);
-		assert_eq!(hw_sheets[0].label.as_deref(), Some("1"));
-		assert_eq!(hw_sheets[1].label.as_deref(), Some("2b"));
+		assert_eq!(hw_sheets[0].label, Some(SheetLabel { number: "1".into(), title: None }));
+		assert_eq!(number(&hw_sheets[1]), Some("2b"));
 		assert_eq!(hw_sheets[1].rows, [SheetSlice { message_index: 1, from: 0, to: 2 }]);
 	}
 
 	#[test]
 	fn a_code_question_opens_its_own_step() {
-		let plan_numbers = HashMap::from([("n1".to_owned(), 1), ("n2".to_owned(), 2)]);
 		let asks = |name: &str, node: &str| vec![SheetPart::from_tool_call(&json!({ "id": node, "name": name, "arguments": { "nodeId": node } }), false)];
-		let sheets = step_sheets(&[asks("quiz", "n1"), asks("write_code", "n2")], &plan_numbers);
-		let labels: Vec<Option<&str>> = sheets.iter().map(|sheet| sheet.label.as_deref()).collect();
+		let sheets = step_sheets(&[asks("quiz", "n1"), asks("write_code", "n2")], &two_steps());
+		let labels: Vec<Option<&str>> = sheets.iter().map(number).collect();
 		assert_eq!(labels, [Some("1"), Some("2")]);
 	}
 

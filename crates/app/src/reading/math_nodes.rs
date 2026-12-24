@@ -3,11 +3,11 @@
 //! and tables wider than their column scroll horizontally; wide inline formulas scale down smoothly to fit.
 //! One that cannot be laid out shows as the LaTeX it was written as.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use gpui_kit::component::text::{
 	InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, TextViewStyle, markdown_ast,
@@ -16,8 +16,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Overflow, Pixels, SharedString, StyleRefinement, TestSupportExt as _, WeakEntity, Window, canvas, div, px};
 
 use super::band::{Bands, find_tone, on_band};
-use super::repair::{formula_rows, repair_math_for_display, strip_quotes, transform_math_delimiters};
-use super::spans::{code_ranges, container_lead, markdown_math_options, parse_fence_open, parse_mdast, quotes_ahead};
+use super::kept::Kept;
+use super::marks::without_tables;
+use super::repair::{formula_rows, repair_math_for_display, replace_escaped_dollars, strip_quotes, transform_math_delimiters};
+use super::spans::{code_ranges, container_lead, every_node, markdown_math_options, parse_fence_open, parse_mdast, quotes_ahead};
 use super::tags::show_tags;
 use crate::kit::reg;
 use crate::math::{Formula, Laid, MATH_SCALE, Placement, lay_out, sideways};
@@ -131,10 +133,11 @@ pub(crate) fn one_line_math(id: impl Into<ElementId>, raw: impl Into<SharedStrin
 }
 
 /// Flattens display math (`$$...$$`, `\[...\]`) to inline `$...$` and collapses line breaks so a
-/// one-line preview keeps its formulas on the single shown line. A code block becomes code within
-/// the words, so its fence loses the language named after it and its dollar signs stay.
+/// one-line preview keeps its formulas on the single shown line. A table goes, and a code block
+/// becomes code within the words, so its fence loses the language named after it and its dollar
+/// signs stay.
 fn flatten_one_line_math(raw: &str) -> String {
-	let prepared = show_tags(&transform_math_delimiters(&repair_math_for_display(raw)));
+	let prepared = without_tables(show_tags(&transform_math_delimiters(&repair_math_for_display(raw))));
 	let code = if prepared.contains("$$") { code_ranges(&prepared) } else { Vec::new() };
 	// Where the next `$$` that is not in code stands in `tail`, the end of `prepared` from some place on.
 	let next_dollars = |tail: &str| {
@@ -152,7 +155,7 @@ fn flatten_one_line_math(raw: &str) -> String {
 		let after = &rest[start + 2..];
 		if let Some(end) = next_dollars(after) {
 			out.push('$');
-			out.push_str(&formula_rows(&after[..end], quotes).join(" "));
+			out.push_str(&replace_escaped_dollars(&formula_rows(&after[..end], quotes).join(" ")));
 			out.push('$');
 			rest = &after[end + 2..];
 			if let Some(next) = rest.strip_prefix('\n') {
@@ -174,83 +177,30 @@ fn measure_inline_math_extents(markdown: &str) -> (f32, f32) {
 		return (0.0, 0.0);
 	};
 	let (mut max_ascent, mut max_descent) = (0.0_f32, 0.0_f32);
-	let mut stack = vec![&root];
-	while let Some(node) = stack.pop() {
+	for node in every_node(&root) {
 		if let markdown_ast::Node::InlineMath(math) = node
 			&& let Ok(laid) = lay_out(&math.value, Placement::Inline)
 		{
 			max_ascent = max_ascent.max(laid.ascent().max(0.0));
 			max_descent = max_descent.max(laid.descent().max(0.0));
 		}
-		if let Some(children) = node.children() {
-			stack.extend(children.iter());
-		}
 	}
 	(max_ascent, max_descent)
 }
 
-#[derive(Default)]
-struct OneLineMathCache {
-	tick: u64,
-	entries: HashMap<String, (u64, SharedString, f32, f32)>,
-}
-
 fn prepare_one_line_math(raw: &str) -> (SharedString, f32, f32) {
-	static CACHE: OnceLock<Mutex<OneLineMathCache>> = OnceLock::new();
-	let cache = CACHE.get_or_init(|| Mutex::new(OneLineMathCache::default()));
-	let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
-	guard.tick = guard.tick.wrapping_add(1);
-	let tick = guard.tick;
-	if let Some((last_used, prepared, asc, desc)) = guard.entries.get_mut(raw) {
-		*last_used = tick;
-		return (prepared.clone(), *asc, *desc);
-	}
-	let flat = flatten_one_line_math(raw);
-	let (asc, desc) = measure_inline_math_extents(&flat);
-	let prepared: SharedString = flat.into();
-	if guard.entries.len() >= MAX_PREPARED_MATH
-		&& let Some(oldest) = guard.entries.iter().min_by_key(|(_, (used, ..))| *used).map(|(k, _)| k.clone())
-	{
-		guard.entries.remove(&oldest);
-	}
-	guard.entries.insert(raw.to_owned(), (tick, prepared.clone(), asc, desc));
-	(prepared, asc, desc)
+	static KEPT: LazyLock<Mutex<Kept<(SharedString, f32, f32)>>> = LazyLock::new(Mutex::default);
+	KEPT.lock().unwrap_or_else(PoisonError::into_inner).get_or(raw, |raw| {
+		let flat = flatten_one_line_math(raw);
+		let (ascent, descent) = measure_inline_math_extents(&flat);
+		(flat.into(), ascent, descent)
+	})
 }
 
-/// Maximum cached display-prepared math strings kept across frames.
-const MAX_PREPARED_MATH: usize = 512;
-
-#[derive(Default)]
-struct PreparedMathCache {
-	tick: u64,
-	entries: HashMap<String, (u64, SharedString)>,
-}
-
-impl PreparedMathCache {
-	fn get_or_prepare(&mut self, raw: &str) -> SharedString {
-		self.tick = self.tick.wrapping_add(1);
-		let tick = self.tick;
-		if let Some((last_used, prepared)) = self.entries.get_mut(raw) {
-			*last_used = tick;
-			return prepared.clone();
-		}
-		let prepared: SharedString = show_tags(&transform_math_delimiters(&repair_math_for_display(raw))).into();
-		if self.entries.len() >= MAX_PREPARED_MATH
-			&& let Some(oldest_key) = self.entries.iter().min_by_key(|(_, (used, _))| *used).map(|(k, _)| k.clone())
-		{
-			self.entries.remove(&oldest_key);
-		}
-		self.entries.insert(raw.to_owned(), (tick, prepared.clone()));
-		prepared
-	}
-}
-
-/// Applies display-only math recovery and legacy delimiter conversion with a bounded LRU cache so
-/// per-frame `math_line` / `fitted_math` renders never re-run Markdown/RaTeX scans on unchanged text.
+/// Applies display-only math recovery and legacy delimiter conversion, once for each text.
 fn prepare_math_markdown(raw: &str) -> SharedString {
-	static CACHE: OnceLock<Mutex<PreparedMathCache>> = OnceLock::new();
-	let cache = CACHE.get_or_init(|| Mutex::new(PreparedMathCache::default()));
-	cache.lock().unwrap_or_else(PoisonError::into_inner).get_or_prepare(raw)
+	static KEPT: LazyLock<Mutex<Kept<SharedString>>> = LazyLock::new(Mutex::default);
+	KEPT.lock().unwrap_or_else(PoisonError::into_inner).get_or(raw, |raw| show_tags(&transform_math_delimiters(&repair_math_for_display(raw))).into())
 }
 
 /// The style of a Markdown table that scrolls sideways once its columns cannot get narrower, so
@@ -389,6 +339,11 @@ mod tests {
 	}
 
 	#[test]
+	fn a_table_leaves_only_the_words_around_it_on_one_line() {
+		assert_eq!(flatten_one_line_math("Which row is *wrong*?\n\n| n | $n^2$ |\n|---|---|\n| 2 | 5 |\n\nPick one."), "Which row is *wrong*? Pick one.");
+	}
+
+	#[test]
 	fn dollar_signs_in_code_stay_on_one_line() {
 		assert_eq!(flatten_one_line_math("What do `echo $$` and `kill $$` do?"), "What do `echo $$` and `kill $$` do?");
 		assert_eq!(flatten_one_line_math("`$$` opens $$x$$"), "`$$` opens $x$");
@@ -396,20 +351,19 @@ mod tests {
 	}
 
 	#[test]
-	fn a_quoted_formula_keeps_no_quote_mark_on_one_line() {
-		assert_eq!(flatten_one_line_math("> \\[x = 1\\]"), "> $x = 1$");
-		assert_eq!(flatten_one_line_math("> So \\[x\n> > 1\\] ok"), "> So $x > 1$ ok");
+	fn a_formula_with_a_money_sign_stays_whole_on_one_line() {
+		for source in [r"A ticket costs \(\$5\).", r"A ticket costs $$\$5$$.", "A ticket costs\n$$\n\\$5\n$$\n."] {
+			let line = flatten_one_line_math(source);
+			let root = parse_mdast(&line, &markdown_math_options()).expect("the line parses");
+			let Some([markdown_ast::Node::Paragraph(line)]) = root.children().map(Vec::as_slice) else { panic!("one paragraph, not {root:?}") };
+			let [_, markdown_ast::Node::InlineMath(math), markdown_ast::Node::Text(after)] = line.children.as_slice() else { panic!("words, a formula and words, not {line:?}") };
+			assert_eq!((math.value.as_str(), after.value.trim()), (r"\text{\textdollar}5", "."), "{source}");
+		}
 	}
 
 	#[test]
-	fn prepared_math_cache_memoizes_and_bounds_entries() {
-		let mut cache = PreparedMathCache::default();
-		let first = cache.get_or_prepare(r"\(x^2 + 1\)");
-		let second = cache.get_or_prepare(r"\(x^2 + 1\)");
-		assert_eq!(first, second);
-		for i in 0..(MAX_PREPARED_MATH + 20) {
-			let _ = cache.get_or_prepare(&format!("$x_{i}$"));
-		}
-		assert_eq!(cache.entries.len(), MAX_PREPARED_MATH);
+	fn a_quoted_formula_keeps_no_quote_mark_on_one_line() {
+		assert_eq!(flatten_one_line_math("> \\[x = 1\\]"), "> $x = 1$");
+		assert_eq!(flatten_one_line_math("> So \\[x\n> > 1\\] ok"), "> So $x > 1$ ok");
 	}
 }

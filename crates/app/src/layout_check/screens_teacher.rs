@@ -27,7 +27,7 @@ use super::screens_popups::click_outside;
 use super::screens_tab_row::waiting_chat;
 use super::{HEIGHT, SHEET_SIZES, WIDTHS, check_frame_rules, check_sheet, click_and_settle, frames_asked_at_rest, open_in, settle, step_frame, tab_order, teacher_key, views};
 use crate::derive::activity::{
-	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ContextFootprint, FailedJob, ReadyLesson, TalkSummary, TeacherRound, TeacherStep,
+	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ChatSummary, ContextFootprint, FailedJob, TeacherRound, TeacherStep,
 };
 use crate::frame::Frame;
 use crate::headless;
@@ -127,15 +127,25 @@ pub(super) fn rich_activity_snapshot(now: i64) -> ActivitySnapshot {
 			sample_action("act_3", now - 18 * MINUTE_MS, "Linking Lecture_08.pdf", "/space/files", Some("spc_prob"), Some(("file", "f_08"))),
 		],
 		talks: vec![
-			TalkSummary { id: "talk_work".into(), title: "Update Introduction to probability".into(), running: true, answered: false, failed: false, in_terminal: false },
-			TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: true, answered: false, failed: false, in_terminal: false },
-			TalkSummary { id: "talk_done".into(), title: "Check Linear algebra notes".into(), running: false, answered: true, failed: false, in_terminal: false },
-			TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true, in_terminal: false },
+			ChatSummary { id: "talk_work".into(), title: "Update Introduction to probability".into(), running: true, answered: false, failed: false, in_terminal: false },
+			ChatSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: true, answered: false, failed: false, in_terminal: false },
+			ChatSummary { id: "talk_done".into(), title: "Check Linear algebra notes".into(), running: false, answered: true, failed: false, in_terminal: false },
+			ChatSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true, in_terminal: false },
 		],
-		lessons: vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }],
+		lessons: vec![lesson_at_rest()],
 		waiting_talks: vec!["talk_wait".into()],
 		waiting_lessons: Vec::new(),
 	}
+}
+
+/// The chats of `rich_activity_snapshot` whose turn ended off screen.
+pub(super) fn ended_talks() -> Vec<SharedString> {
+	vec!["talk_done".into(), "talk_failed".into()]
+}
+
+/// The lesson `chat_a`, its last reply whole.
+fn lesson_at_rest() -> ChatSummary {
+	ChatSummary { id: "chat_a".into(), title: "Conditional probability".into(), running: false, answered: true, failed: false, in_terminal: false }
 }
 
 pub(super) fn no_gaps_snapshot(now: i64) -> Snapshot {
@@ -170,10 +180,9 @@ fn open_for(shows: Shows, (width, height): (f32, f32)) -> (HeadlessAppContext, A
 	let data: fn(i64) -> Snapshot = if matches!(shows, Shows::Nothing) { views::no_deadlines } else { no_gaps_snapshot };
 	let place = if matches!(shows, Shows::Waiting) { Place::Space { id: "spc_prob".into(), page: SpacePage::Progress } } else { Place::Settings };
 	let (mut cx, window, frame) = open_in(size(px(width), px(height)), move |_| data(now), place);
-	let ready = || vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }];
 	cx.update(|cx| {
 		frame.update(cx, |frame, cx| match shows {
-			Shows::Working => frame.set_activity_fixture(rich_activity_snapshot(now), vec!["talk_done".into()], ready(), vec![unsent_ask("Scan new slides")], cx),
+			Shows::Working => frame.set_activity_fixture(rich_activity_snapshot(now), ended_talks(), ready(), vec![unsent_ask("Scan new slides")], cx),
 			Shows::Waiting => {
 				let mut settled = rich_activity_snapshot(now);
 				settled.round.live = false;
@@ -181,7 +190,7 @@ fn open_for(shows: Shows, (width, height): (f32, f32)) -> (HeadlessAppContext, A
 				// "Go to" shows only for a change on another page than the space's own.
 				settled.recent[0].space_id = Some("spc_span".into());
 				frame.set_follow(false, cx);
-				frame.set_activity_fixture(settled, Vec::new(), ready(), Vec::new(), cx);
+				frame.set_activity_fixture(settled, vec!["talk_failed".into()], ready(), Vec::new(), cx);
 			}
 			Shows::Nothing => frame.set_activity_fixture(ActivitySnapshot::default(), Vec::new(), Vec::new(), Vec::new(), cx),
 		});
@@ -627,7 +636,7 @@ fn the_key_reads_needs_you_exactly_while_its_sheet_lists_a_row_that_needs_you() 
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }, cx)));
 	settle(&mut cx, window);
 	assert!(key_and_sheet_agree(&mut cx, window, "on a space's page with the chat waiting"), "the key does not read Needs you on another page while a chat waits");
-	let stopped = TalkSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: false, answered: false, failed: false, in_terminal: false };
+	let stopped = ChatSummary { id: "talk_wait".into(), title: "Plan Spanish midterm review".into(), running: false, answered: false, failed: false, in_terminal: false };
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { talks: vec![stopped], ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
 	settle(&mut cx, window);
 	assert!(!key_and_sheet_agree(&mut cx, window, "on a space's page after the chat stopped"), "the key still reads Needs you after the chat it left stopped");
@@ -661,7 +670,7 @@ fn an_asked_row_gives_way_to_try_again_or_to_its_chat_and_never_comes_back() {
 	}
 	{
 		let (mut cx, window, frame) = asked();
-		let talk = |id: &str, running: bool| ActivitySnapshot { talks: vec![TalkSummary { id: id.into(), title: ASKED.into(), running, answered: false, failed: false, in_terminal: false }], ..ActivitySnapshot::default() };
+		let talk = |id: &str, running: bool| ActivitySnapshot { talks: vec![ChatSummary { id: id.into(), title: ASKED.into(), running, answered: false, failed: false, in_terminal: false }], ..ActivitySnapshot::default() };
 		fixture(&mut cx, &frame, talk("talk_other", true), Vec::new());
 		settle(&mut cx, window);
 		assert!(shows(&mut cx, window, watched()), "a chat the ask did not make took the place of what was asked");
@@ -678,21 +687,61 @@ fn an_asked_row_gives_way_to_try_again_or_to_its_chat_and_never_comes_back() {
 	}
 }
 
-/// A chat whose turn did not go through waits on the learner: the key reads "Needs you", the sheet
-/// says so, and Open takes the learner to the chat.
+/// A plain chat or a lesson whose turn did not go through while the learner was elsewhere waits on
+/// them: the key reads "Needs you", the sheet says so and never "your turn", and Open takes the
+/// learner to it, who has seen it then.
 #[test]
-fn a_chat_whose_turn_failed_needs_you_and_opens_from_the_sheet() {
+fn a_chat_or_lesson_whose_turn_failed_needs_you_until_it_is_opened_from_the_sheet() {
+	let failed = || vec![ChatSummary { answered: false, failed: true, ..lesson_at_rest() }];
+	let ended = || vec![SharedString::from("chat_a")];
+	for (what, snapshot, talks, lessons) in [
+		("chat", ActivitySnapshot { talks: failed(), ..ActivitySnapshot::default() }, ended(), Vec::new()),
+		("lesson", ActivitySnapshot { lessons: failed(), ..ActivitySnapshot::default() }, Vec::new(), ended()),
+	] {
+		let now = clock::now_ms();
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+		let needs_you = |cx: &mut HeadlessAppContext| shows(cx, window, ElementId::Name("txt:nav:needs-you".into()));
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(snapshot, talks, lessons, Vec::new(), cx)));
+		settle(&mut cx, window);
+		assert!(needs_you(&mut cx), "the key does not read Needs you for a {what} whose turn failed");
+		click_and_settle(&mut cx, window, teacher_key());
+		assert!(shows(&mut cx, window, ElementId::Name("txt:teacher:failed-chat-chat_a-says".into())), "the sheet does not say the {what}'s turn did not go through");
+		assert!(!shows(&mut cx, window, teacher("ready-chat_a")), "the sheet says it is the learner's turn in a {what} that failed");
+		click_and_settle(&mut cx, window, teacher("open-chat_a"));
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_a".into()), "Open did not take the learner to the {what}");
+		assert!(!sheet_open(&mut cx), "Open left the sheet open");
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+		settle(&mut cx, window);
+		assert!(!needs_you(&mut cx), "the key still asks for a {what} whose failure the learner saw");
+	}
+}
+
+/// A lesson a terminal shows is in front of the learner: the window asks nothing of it, and does
+/// once the terminal left while a card still waits.
+#[test]
+fn a_lesson_a_terminal_shows_asks_nothing_in_the_window_until_the_terminal_leaves() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
-	let failed = TalkSummary { id: "talk_failed".into(), title: "Summarize lecture 9".into(), running: false, answered: false, failed: true, in_terminal: false };
-	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { talks: vec![failed], ..ActivitySnapshot::default() }, Vec::new(), Vec::new(), Vec::new(), cx)));
-	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ElementId::Name("txt:nav:needs-you".into())), "the key does not read Needs you for a chat whose turn failed");
+	let snapshot = |running: bool, in_terminal: bool| ActivitySnapshot {
+		round: TeacherRound { live: running, since_ms: running.then_some(now - 20_000), chat_id: Some("chat_a".into()), writing: false, steps: Vec::new() },
+		lessons: vec![ChatSummary { running, answered: !running, in_terminal, ..lesson_at_rest() }],
+		waiting_lessons: if running { vec!["chat_a".into()] } else { Vec::new() },
+		..ActivitySnapshot::default()
+	};
+	let needs_you = |cx: &mut HeadlessAppContext, snapshot: ActivitySnapshot| {
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(snapshot, Vec::new(), ready(), Vec::new(), cx)));
+		settle(cx, window);
+		shows(cx, window, ElementId::Name("txt:nav:needs-you".into()))
+	};
+	assert!(!needs_you(&mut cx, snapshot(true, true)), "the key asks for a card that is on screen in the terminal");
 	click_and_settle(&mut cx, window, teacher_key());
-	assert!(shows(&mut cx, window, ElementId::Name("txt:teacher:failed-chat-talk_failed-says".into())), "the sheet does not say the chat's turn did not go through");
-	click_and_settle(&mut cx, window, teacher("open-talk_failed"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("talk_failed".into()), "Open did not take the learner to the chat");
-	assert!(!sheet_open(&mut cx), "Open left the sheet open");
+	assert!(!shows(&mut cx, window, reg("teacher:asked-chat_a")), "the lesson in the terminal has a tile in the window");
+	assert!(needs_you(&mut cx, snapshot(true, false)), "the card waits and no terminal shows it any more");
+	assert!(shows(&mut cx, window, teacher("answer-chat_a")), "the sheet has no way to the card");
+	needs_you(&mut cx, snapshot(false, true));
+	assert!(!shows(&mut cx, window, teacher("ready-chat_a")), "the sheet lists a reply that was read in the terminal");
+	needs_you(&mut cx, snapshot(false, false));
+	assert!(shows(&mut cx, window, teacher("ready-chat_a")), "the sheet does not list the lesson whose reply waits");
 }
 
 /// A space closed after its key was drawn refuses the ask: the notice says why in the services'
@@ -773,7 +822,7 @@ fn a_lesson_the_teacher_works_in_off_screen_has_its_tile() {
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 	let snapshot = ActivitySnapshot {
 		round: TeacherRound { live: true, since_ms: Some(now - 20_000), chat_id: Some("chat_a".into()), writing: false, steps: vec![TeacherStep { id: "st_1".into(), at_ms: now - 10_000, text: "Reading HW7.pdf".into(), opens: None }] },
-		lessons: vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }],
+		lessons: vec![lesson_at_rest()],
 		..ActivitySnapshot::default()
 	};
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(snapshot, Vec::new(), Vec::new(), Vec::new(), cx)));
@@ -840,7 +889,7 @@ fn thirty_rows_at_720_by_560_scroll_without_squeezing_the_head_or_follow() {
 fn round(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, (now, live): (i64, bool), steps: Vec<TeacherStep>, asks: Vec<UnsentAsk>) {
 	let snapshot = ActivitySnapshot {
 		round: TeacherRound { live, since_ms: live.then_some(now - 20_000), chat_id: Some("chat_a".into()), writing: false, steps },
-		lessons: vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }],
+		lessons: vec![lesson_at_rest()],
 		..ActivitySnapshot::default()
 	};
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(snapshot, Vec::new(), Vec::new(), asks, cx)));
@@ -1024,8 +1073,8 @@ fn the_line_a_lesson_turn_shows_fades_out_when_the_turn_ends() {
 /// is ready.
 const SCAN: &str = "Scan new slides";
 
-fn ready() -> Vec<ReadyLesson> {
-	vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }]
+fn ready() -> Vec<SharedString> {
+	vec!["chat_a".into()]
 }
 
 /// A row that leaves the sheet fades out where it stands and then its room glides shut, and a row
@@ -1046,7 +1095,7 @@ fn a_row_that_leaves_fades_before_its_room_shuts_and_one_that_comes_shows_after_
 		let now = clock::now_ms();
 		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		cx.update(|cx| cx.set_reduce_motion(reduced));
-		let listed = |cx: &mut HeadlessAppContext, asks: Vec<UnsentAsk>, ready: Vec<ReadyLesson>| cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot::default(), Vec::new(), ready, asks, cx)));
+		let listed = |cx: &mut HeadlessAppContext, asks: Vec<UnsentAsk>, ready: Vec<SharedString>| cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot { lessons: vec![lesson_at_rest()], ..ActivitySnapshot::default() }, Vec::new(), ready, asks, cx)));
 		let at = if reduced { "under Reduce Motion" } else { "with motion" };
 		listed(&mut cx, vec![unsent_ask(SCAN)], Vec::new());
 		settle(&mut cx, window);
