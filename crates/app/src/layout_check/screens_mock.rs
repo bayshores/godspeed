@@ -280,6 +280,37 @@ fn the_code_box_never_scrolls_into_empty_room() {
 	assert_eq!(cx.update(|cx| editor.read(cx).scroll_offset().y), px(0.), "the code scrolled away under an empty box");
 }
 
+/// Results stay as the code is edited, with a line that says they are from before the edit. The
+/// same code again takes the line away, and Start over takes the results away.
+#[test]
+fn an_edit_keeps_the_results_and_says_they_are_older() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), with_data, mock_place());
+	prepare_running_code(&mut cx, window, &frame);
+	let editor = cx.update(|cx| frame.read(cx).mock().read(cx).code_editor.clone());
+	let ran = cx.update(|cx| editor.read(cx).value().to_string());
+	let write = |cx: &mut HeadlessAppContext, code: &str| {
+		cx.update_window(window, |_, window, cx| editor.update(cx, |editor, cx| editor.replace_all(code.to_owned(), window, cx))).unwrap();
+		settle(cx, window);
+	};
+	let shown = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(format!("txt:mock:{thing}").into())).map(|found| found.bounds())).unwrap();
+	let result = shown(&mut cx, "run-status-1").expect("the results are not shown");
+	assert!(shown(&mut cx, OUTDATED).is_none(), "results of the code as it stands are called older");
+
+	write(&mut cx, &ran.replace("return [];", "return [0];"));
+	assert!(shown(&mut cx, OUTDATED).is_some(), "nothing says the results are from before the edit");
+	assert_eq!(shown(&mut cx, "run-status-1"), Some(result), "the edit moved the results");
+
+	write(&mut cx, &ran);
+	assert!(shown(&mut cx, OUTDATED).is_none(), "the code that ran is back, and its results are still called older");
+
+	click_and_settle(&mut cx, window, ctl("mock", "start-over"));
+	click_and_settle(&mut cx, window, ctl("mock", "start-over-yes"));
+	assert!(shown(&mut cx, "run-status-1").is_none(), "Start over left the results of the erased code");
+}
+
+/// The line that says the results are from before the last change to the code.
+const OUTDATED: &str = "run-outdated";
+
 /// The scratch services with a fake agent that answers the review chat.
 fn scratch_app() -> (Scratch, Arc<gs_services::App>) {
 	let (root, app) = feed_tests::scratch_app();
@@ -903,6 +934,68 @@ fn time_away_from_a_mock_is_not_time_spent_on_its_question() {
 	let _quit = clock::hold_on_this_thread(opened + 2 * MINUTE + 2 * AWAY);
 	cx.update(|cx| cx.shutdown());
 	assert_eq!(seconds(), Some(120.), "the time on another page was counted at the quit");
+}
+
+/// The hours a computer slept with the mock open are not time spent on its question, when the page
+/// is left right after the wake and when it was open for a while first.
+#[test]
+fn a_night_asleep_is_not_time_spent_on_a_mocks_question() {
+	const NIGHT: i64 = 8 * 60 * 60_000;
+	for left_at_once in [true, false] {
+		let opened = gs_base::time::parse_date("2026-11-11T22:00:00.000Z").unwrap();
+		let _opened = clock::hold_on_this_thread(opened);
+		let LiveMock { _scratch, app, space_id, mock_id, mut cx, window, frame } = open_live_mock(json!({ "questions": 1 }), one_text_question());
+		wait_until(&mut cx, window, "Running state", |cx| is_running(cx, &frame));
+		// Long enough for the page's timed look at the clock.
+		let run_timers = |cx: &mut HeadlessAppContext| {
+			cx.background_executor.advance_clock(Duration::from_secs(5));
+			cx.run_until_parked();
+		};
+
+		let _asleep = clock::hold_on_this_thread(opened + 30_000);
+		run_timers(&mut cx);
+		let _awake = clock::hold_on_this_thread(opened + 30_000 + NIGHT);
+		if !left_at_once {
+			run_timers(&mut cx);
+		}
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+		let seconds = || saved_answer(&app, &space_id, &mock_id)["seconds"].as_f64();
+		wait_until(&mut cx, window, "the time to be saved", |_| seconds().is_some_and(|saved| saved > 0.));
+		assert_eq!(seconds(), Some(30.), "the night was counted (left at once: {left_at_once})");
+	}
+}
+
+/// A run whose code was edited meanwhile shows its results, as results of the older code. One whose
+/// code was erased by Start over meanwhile shows none.
+#[test]
+fn a_run_that_ends_after_an_edit_says_its_results_are_older() {
+	let question = json!([{
+		"id": "q1",
+		"title": "Add two numbers",
+		"statement": "Return `a + b`.",
+		"kind": "code",
+		"fn": { "name": "add", "params": ["a", "b"] },
+		"examples": [{ "args": "[1,2]", "expected": "3" }]
+	}]);
+	let mut live = open_live_mock(json!({ "questions": 1 }), question);
+	wait_for_state(&mut live, MockState::Running);
+	on_page(&mut live, |page, cx| page.run_examples(cx));
+	let editor = on_page(&mut live, |page, _| page.code_editor.clone());
+	live.cx.update_window(live.window, |_, window, cx| editor.update(cx, |editor, cx| editor.replace_all("// Not yet.", window, cx))).unwrap();
+	wait_for(&mut live, "the run to end", |page| !page.running_examples);
+	settle(&mut live.cx, live.window);
+	let said = live.cx.update_window(live.window, |_, window, _| window.try_find(ElementId::Name(format!("txt:mock:{OUTDATED}").into())).is_some()).unwrap();
+	assert!(said, "the results of the older code are shown as if they were of the code on the page");
+
+	on_page(&mut live, |page, cx| {
+		page.run_examples(cx);
+		page.start_over_code(cx);
+	});
+	wait_for(&mut live, "the second run to end", |page| !page.running_examples);
+	assert!(on_page(&mut live, |page, _| page.run_outcomes.is_empty()), "Start over during a run brought the results of the erased code back");
+	on_page(&mut live, |page, cx| page.run_examples(cx));
+	wait_for(&mut live, "the run after Start over", |page| !page.running_examples);
+	assert!(!on_page(&mut live, |page, _| page.run_outcomes.is_empty()), "the run after Start over shows no results");
 }
 
 /// The time a timed mock's start page was open before Start is not time spent on its first question.

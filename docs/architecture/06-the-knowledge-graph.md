@@ -72,6 +72,7 @@ A search failure skips the check and the submit is merged. Duplicates stored bef
 - Each new proposition becomes a node.
 - Each valid `reteaches` id gets a credit line with this source's provenance, so source counts toward that idea.
 - Chains dedupe by sorted premises plus conclusion. A known argument found again appends under same `arg_` id, provenance combined.
+- Every added line is flushed to the disk before the source counts as read, so a power cut never leaves a read source without its facts.
 - The merger does not compare names or statements. Duplicates are caught before it, by the duplicate check.
 
 ### Chain simplification
@@ -89,6 +90,7 @@ The rewrite happens inside `GraphStores::apply`'s lock as part of the returned `
 Every batch of a lesson and every part of a notes file is its own job, with its own row, usage record and failure.
 
 - Extract and merge run inside one process-wide graph lock (`with_graph_lock`, `agent::extraction::extraction`). The extractor reads live graph, so two at once would miss each other's additions. A job waiting for lock shows the `waiting` phase.
+- Removing a file's or a lesson's facts does not wait for this lock, so it can happen while the extractor reads. A removed fact that the submit still names then comes back under its id with only this source's credit, as if the merge had come just before the removal. The merger knows it from the graph the extractor was shown.
 - One failing job leaves its messages uncovered and re-runnable while others still merge.
 - Abort stops whole source at first abort, also while waiting for lock. Jobs that merged keep their checkpoints.
 - The teacher's sheet shows one row per job, with a `(2/5)` suffix for parts. Each job saves its own usage record, failed jobs included.
@@ -103,7 +105,7 @@ Each message's view is hashed into the lesson's `coverage.jsonl`. Covered means 
 The same pipeline reads notes and space files:
 
 - Notes come in through the Graph page's Add files or the Ask page chat's `import_notes` tool. A notes file's source id is `src_` plus first 12 hex of sha256 of its path. A "No space" re-import reads whole file again and adds to that source. An import from the Graph runs on when the learner leaves Unsorted's Graph; a file that fails is named over that Graph while it shows, else in a notice, which waits for the next window when none is open. In a space, `import_notes` writes through `write_agent_file` (`services::spaces`), like `add_space_file` with text: it replaces only a file marked `written` and refuses any other file of that name (learner's own, or notes an older version imported; nothing stored tells those two apart).
-- A space file's source id is unique per space. A changed or removed file has its old facts removed first (`delete_source_traces`), then is read again.
+- A space file's source id is unique per space. A changed or removed file has its old facts removed first (`delete_source_traces`), then is read again. While the facts cannot be removed (a full disk), the file stays in the space, so the removal can be tried again.
 - Notes split at line boundaries under same token budget; each chunk runs as its own job, in order, under graph lock. No model call carries a whole file.
 
 ### The read side

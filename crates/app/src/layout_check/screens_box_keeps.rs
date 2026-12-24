@@ -1,7 +1,7 @@
 //! What the writing box keeps: its files as the learner moves between pages, opens the shown chat
 //! again or closes the window and opens it again, a file still being read, and what comes back when a
 //! send or a review answer is refused, or added while a new chat is being made. Also when the words being typed are saved, and what the file
-//! pickers and drops of a closed window bring.
+//! pickers and drops of a closed window bring, those of Settings too.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -28,6 +28,8 @@ use crate::frame::kept_files::refusals_waiting;
 use crate::headless;
 use crate::kit::ctl;
 use crate::kit::files_in::tests::answer_picker;
+use crate::look::ActiveLook as _;
+use crate::look::ground::Backdrop;
 use crate::os::menus::CloseWindow;
 use crate::pages::ask::{AskFixture, ask_draft_key};
 use crate::pages::lesson::{Asking, Block, Failed, LessonPage, Waits};
@@ -35,6 +37,7 @@ use crate::pages::{Place, SpacePage, lesson_sent};
 use crate::records::lesson::PendingQuestion;
 use crate::records::lesson_questions::review_pending_question;
 use crate::records::send::NOT_SENT;
+use crate::records::settings_page::{BackgroundKind, read_settings_snapshot};
 use crate::view_state::{QuestionDraft, ViewStateStore};
 use crate::writing::WritingBox;
 
@@ -498,7 +501,7 @@ fn run_on(cx: &mut HeadlessAppContext, what: &str, done: impl Fn(&mut App) -> bo
 	assert!(ended, "waited for {what} with no window open");
 }
 
-fn wait_for_notices(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, names: [&str; 2]) {
+fn wait_for_notices(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, names: &[&str]) {
 	wait_until(cx, window, "a notice for each refused file", |cx| {
 		let said = cx.update(|cx| frame.read(cx).notice_words());
 		names.iter().all(|name| said.iter().any(|words| words.contains(name)))
@@ -644,8 +647,66 @@ fn files_picked_after_the_window_closed_go_into_the_space_and_a_refusal_is_said(
 			run_on(&mut cx, "both refusals to wait for a window", |cx| refusals_waiting(cx) == 2);
 			open_on(&mut cx, &app, &chat)
 		});
-		wait_for_notices(&mut cx, window, &frame, ["missing.md", "scan.md"]);
+		wait_for_notices(&mut cx, window, &frame, &["missing.md", "scan.md"]);
 		assert_eq!(app.stores.spaces.get_space(&space_id).unwrap()["files"].items().len(), 1, "the file picked was lost");
+	}
+}
+
+/// What is picked in Settings after its window closed is used all the same: the window open by then
+/// draws the new background, as the next one does, and what was refused is said there.
+#[test]
+fn a_settings_pick_after_the_window_closed_is_used_and_a_refusal_is_said() {
+	for opened_first in [false, true] {
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let chat = new_chat(&app, &space_id, "Eigenvalues");
+		let [notes, home, no_plugin] = ["my-notes", "moved", "no-plugin"].map(|name| {
+			let folder = app.paths.settings_file.with_file_name(name);
+			std::fs::create_dir_all(&folder).unwrap();
+			folder
+		});
+		let picture = app.paths.settings_file.with_file_name("mine.png");
+		image::RgbaImage::from_pixel(40, 30, image::Rgba([40, 20, 30, 255])).save(&picture).unwrap();
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (window, frame) = open_on(&mut cx, &app, &chat);
+		settle(&mut cx, window);
+		go(&mut cx, window, &frame, Place::Settings);
+		cx.update_window(window, |_, window, cx| {
+			let settings = frame.read(cx).settings().clone();
+			let (teacher, plugins) = (settings.read(cx).teacher.clone(), settings.read(cx).plugins.clone());
+			settings.update(cx, |page, cx| {
+				page.pick_vault_folder(window, cx);
+				page.choose_picture(window, cx);
+			});
+			teacher.update(cx, |page, cx| page.pick_folder_dialog(cx));
+			plugins.update(cx, |page, cx| page.pick_folder_dialog(cx));
+		})
+		.unwrap();
+		drop(frame);
+		close(&mut cx, window);
+
+		let opened = opened_first.then(|| open_on(&mut cx, &app, &chat));
+		if let Some((window, frame)) = &opened {
+			wait_until(&mut cx, *window, "the saved look", |cx| cx.update(|cx| frame.read(cx).booted));
+		}
+		cx.update(|cx| {
+			for (prompt, path) in [("Pick a notes folder", &notes), ("Use as background", &picture), ("Choose godspeed folder", &home), ("Choose plugin folder", &no_plugin)] {
+				answer_picker(prompt, Ok(Some(vec![path.clone()])), cx);
+			}
+		});
+		let saved = || {
+			let snap = read_settings_snapshot(&app).unwrap();
+			let folder = snap.vault.and_then(|vault| vault.folder).map(|folder| PathBuf::from(folder.path));
+			folder.as_ref() == Some(&notes) && snap.appearance.kind == BackgroundKind::Picture && home.to_str() == Some(snap.godspeed_dir.as_ref())
+		};
+		let (window, frame) = opened.unwrap_or_else(|| {
+			run_on(&mut cx, "the picks to be saved and the refusal to wait for a window", |cx| saved() && refusals_waiting(cx) == 1);
+			open_on(&mut cx, &app, &chat)
+		});
+		wait_until(&mut cx, window, "the picks to be saved", |_| saved());
+		wait_until(&mut cx, window, "the new background", |cx| cx.update(|cx| matches!(cx.look().backdrop, Backdrop::Picture(_))));
+		wait_for_notices(&mut cx, window, &frame, &["manifest.json"]);
 	}
 }
 
@@ -675,7 +736,7 @@ fn a_copy_refused_after_its_window_closed_is_said_in_the_next_one() {
 	run_on(&mut cx, "both refusals to wait for a window", |cx| refusals_waiting(cx) == 2);
 
 	let (window, frame) = open_on(&mut cx, &app, &chat);
-	wait_for_notices(&mut cx, window, &frame, ["dropped.md", "synced.md"]);
+	wait_for_notices(&mut cx, window, &frame, &["dropped.md", "synced.md"]);
 }
 
 /// Words that have not reached their chat as godspeed quits are that chat's draft at the next

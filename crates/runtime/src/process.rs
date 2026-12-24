@@ -92,7 +92,7 @@ async fn login_path(vars: &[(OsString, OsString)], os: &str) -> Result<String, S
 	let shell = vars.iter().find(|(key, _)| key == "SHELL").and_then(|(_, value)| value.to_str()).unwrap_or_default();
 	let args = ["-l", "-i", "-c", &format!("printf '{PATH_MARK}%s{PATH_MARK}' \"$PATH\"")].map(OsString::from);
 	let launch = Launch { program: login_shell(shell, os).into(), args: args.into() };
-	let (_, stdout) = collect_output(&launch, vars, PROBE_MS).await.ok_or("it took too long")??;
+	let (_, stdout) = collect_output(AgentProcess::start_apart(&launch, vars), PROBE_MS).await.ok_or("it took too long")??;
 	marked_path(&stdout).map(str::to_owned).ok_or_else(|| "it printed no PATH".to_owned())
 }
 
@@ -358,11 +358,11 @@ impl AgentEnv {
 	}
 }
 
-/// Runs `launch` in its own process group / Windows job object, drains stdout and stderr
-/// concurrently, and returns exit status plus stdout within `ms`. Its end, a timeout or a drop kills
-/// the whole process tree, so a program it left running does not hold up the answer.
-async fn collect_output(launch: &Launch, vars: &[(OsString, OsString)], ms: i64) -> Option<Result<(std::process::ExitStatus, String), String>> {
-	let (process, stdout, stderr) = match AgentProcess::start_reading(launch, vars, None) {
+/// Drains both outputs of a program that was `started`, and returns its exit status and what it
+/// printed to stdout within `ms`. Its end, a timeout or a drop kills the whole process tree, so a
+/// program it left running does not hold up the answer.
+async fn collect_output(started: Result<Reading, String>, ms: i64) -> Option<Result<(std::process::ExitStatus, String), String>> {
+	let (process, stdout, stderr) = match started {
 		Ok(started) => started,
 		Err(err) => return Some(Err(err)),
 	};
@@ -380,7 +380,7 @@ pub(crate) async fn printed_status(launch: &Launch, args: &[&str], vars: &[(OsSt
 	let said = format!("{name} {}", args.join(" "));
 	let mut full = launch.clone();
 	full.args.extend(args.iter().map(OsString::from));
-	collect_output(&full, vars, ms)
+	collect_output(AgentProcess::start_reading(&full, vars, None), ms)
 		.await
 		.ok_or_else(|| format!("{said} took too long"))?
 		.map_err(|err| format!("{said}: {err}"))
@@ -438,6 +438,20 @@ pub(crate) struct AgentProcess {
 	_job: Option<win32job::Job>,
 }
 
+/// A program started with its input closed, and its two outputs.
+type Reading = (AgentProcess, ChildStdout, ChildStderr);
+
+/// `command`, to start in a session of its own, which also makes it lead its process group.
+#[cfg(unix)]
+#[expect(unsafe_code, reason = "what runs between fork and exec may only make system calls, which the compiler cannot check")]
+fn in_own_session(mut command: Command) -> Command {
+	// SAFETY: the closure makes one system call and allocates nothing.
+	unsafe {
+		command.pre_exec(|| Ok(rustix::process::setsid().map(drop)?));
+	}
+	command
+}
+
 impl AgentProcess {
 	/// Starts `launch` with `vars` as its whole environment, its output piped and its input piped
 	/// or closed. It runs from `folder`, or from the app's own folder without one.
@@ -448,6 +462,11 @@ impl AgentProcess {
 		}
 		#[cfg(unix)]
 		command.process_group(0);
+		AgentProcess::run(launch, command)
+	}
+
+	/// Starts `command`, made from `launch`, and holds its whole tree.
+	fn run(launch: &Launch, mut command: Command) -> Result<(AgentProcess, Option<ChildStdin>, ChildStdout, ChildStderr), String> {
 		#[cfg(windows)]
 		let job = make_job()?;
 		let mut child = child_env::start(&mut command).map_err(|err| format!("cannot start {}: {err}", launch.program.display()))?;
@@ -488,8 +507,18 @@ impl AgentProcess {
 	}
 
 	/// Starts `launch` with its input closed, from `folder` when given, and gives both its outputs.
-	pub fn start_reading(launch: &Launch, vars: &[(OsString, OsString)], folder: Option<&Path>) -> Result<(AgentProcess, ChildStdout, ChildStderr), String> {
+	pub fn start_reading(launch: &Launch, vars: &[(OsString, OsString)], folder: Option<&Path>) -> Result<Reading, String> {
 		let (process, _, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::null(), folder)?;
+		Ok((process, stdout, stderr))
+	}
+
+	/// Starts `launch`, an interactive shell, away from any terminal. In the session of the terminal
+	/// the app was started from, the shell would stop until that terminal gave it the keyboard.
+	fn start_apart(launch: &Launch, vars: &[(OsString, OsString)]) -> Result<Reading, String> {
+		let command = command(launch, vars, Stdio::null());
+		#[cfg(unix)]
+		let command = in_own_session(command);
+		let (process, _, stdout, stderr) = AgentProcess::run(launch, command)?;
 		Ok((process, stdout, stderr))
 	}
 
@@ -653,6 +682,32 @@ mod tests {
 		assert_eq!(marked_path(&format!("Welcome back!\n{PATH_MARK}/a:/b{PATH_MARK}")), Some("/a:/b"));
 		assert_eq!(marked_path(&format!("{PATH_MARK}{PATH_MARK}")), None);
 		assert_eq!(marked_path("no marks"), None);
+	}
+
+	/// The test program runs itself once more under `script`, which gives it a terminal of its own.
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_login_shell_gives_its_path_to_an_app_started_from_a_terminal() {
+		const IN_TERMINAL: &str = "GS_TEST_IN_TERMINAL";
+		const NAME: &str = "process::tests::a_login_shell_gives_its_path_to_an_app_started_from_a_terminal";
+		let mac = cfg!(target_os = "macos");
+		if std::env::var_os(IN_TERMINAL).is_some() {
+			let shell = if mac { "/bin/zsh" } else { "/bin/bash" };
+			let env = vars(&[("SHELL", shell), ("PATH", "/usr/bin:/bin"), ("HOME", "/nonexistent-gs-runtime")]);
+			login_path(&env, std::env::consts::OS).await.unwrap();
+			return;
+		}
+		let exe = std::env::current_exe().unwrap();
+		let mut script = Command::new("script");
+		if mac {
+			script.args(["-q", "/dev/null"]).arg(exe).args([NAME, "--exact"]);
+		} else {
+			script.args(["-qec", &format!("'{}' {NAME} --exact", exe.display()), "/dev/null"]);
+		}
+		script.env(IN_TERMINAL, "1").stdin(Stdio::null()).kill_on_drop(true);
+		let out = clock::within(PROBE_MS * 3, script.output()).await.unwrap().unwrap();
+		let said = String::from_utf8_lossy(&out.stdout);
+		assert!(out.status.success() && said.contains("1 passed"), "{said}");
 	}
 
 	#[cfg(unix)]

@@ -2,18 +2,19 @@
 //! catalog listing, folder/catalog install, updates, and removal.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
+use gs_base::tasks;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 use gs_json::Json;
 use gs_services::app::teacher_name;
 
+use super::settings::picker::SettingsPicker;
 use crate::bridge;
-use crate::kit::files_in::{PICK_AGAIN, PickOptions, pick_paths};
+use crate::kit::files_in::PICK_AGAIN;
 use crate::records::Read;
 use crate::records::files_ops::reveal_or_open_path;
 use crate::records::settings_plugins::{
@@ -46,7 +47,6 @@ pub(crate) struct SettingsPluginsPage {
 	_listed_read: Option<Task<()>>,
 	_action: Option<Task<()>>,
 	_install: Option<Task<()>>,
-	_picker: Option<Task<()>>,
 }
 
 impl SettingsPluginsPage {
@@ -71,7 +71,6 @@ impl SettingsPluginsPage {
 			_listed_read: None,
 			_action: None,
 			_install: None,
-			_picker: None,
 		}
 	}
 
@@ -347,23 +346,15 @@ impl SettingsPluginsPage {
 		if self.installing.is_some() {
 			return;
 		}
-		let (entity, failed) = (cx.weak_entity(), cx.weak_entity());
-		self._picker = Some(pick_paths(
-			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Choose plugin folder".into()) },
-			Rc::new(move |paths, cx| {
-				if let Some(first) = paths.into_iter().next() {
-					let folder = first.to_string_lossy().into_owned();
-					let _ = entity.update(cx, |this, cx| this.land_picked_folder(folder, cx));
-				}
-			}),
-			move |why, cx| {
-				let _ = failed.update(cx, |this, cx| {
-					this.error = Some(why);
-					cx.notify();
-				});
-			},
-			cx,
-		));
+		let Some(app) = self.app.clone() else { return };
+		SettingsPicker {
+			prompt: "Choose plugin folder",
+			file: false,
+			land: |page: &mut Self, folder, cx| page.land_picked_folder(folder.to_string_lossy().into_owned(), cx),
+			error: |page| &mut page.error,
+			save: |app, folder| tasks::spawn_blocking("install plugin from folder", move || install_folder_plugin(&app, &folder.to_string_lossy()).map(drop)),
+		}
+		.open(app, cx);
 	}
 
 	/// The folder chosen in the picker. One chosen while another plugin installs is not taken, and

@@ -299,8 +299,8 @@ impl Extraction {
 	}
 
 	/// One extractor call over a stretch: the prompt's graph context, then the submit, which may
-	/// get one duplicate notice before it is final.
-	async fn extract(&self, key: &str, source_id: &str, scope: Option<&str>, view: &str, stretch: &str, door: Door) -> Result<Json, JobError> {
+	/// get one duplicate notice before it is final. Gives the findings and the ideas it was shown.
+	async fn extract(&self, key: &str, source_id: &str, scope: Option<&str>, view: &str, stretch: &str, door: Door) -> Result<(Json, Arc<Vec<Json>>), JobError> {
 		let abort = self.abort_of(key);
 		if abort.is_aborted() {
 			return Err(aborted_now());
@@ -332,16 +332,18 @@ impl Extraction {
 				opts
 			}
 		};
-		opts.notice = Some(duplicate_check(self.0.clone(), scope.map(str::to_owned), Arc::new(graph.nodes)));
+		let shown = Arc::new(graph.nodes);
+		opts.notice = Some(duplicate_check(self.0.clone(), scope.map(str::to_owned), shown.clone()));
 		opts.run.abort_signal = Some(abort.clone());
 		opts.run.label = self.task_label(key);
-		run_submit_agent(self.0.job_agent().as_ref(), opts).await.map_err(|err| job_error(&err, abort.is_aborted()))
+		let findings = run_submit_agent(self.0.job_agent().as_ref(), opts).await.map_err(|err| job_error(&err, abort.is_aborted()))?;
+		Ok((findings, shown))
 	}
 
 	/// Merges one job's findings under one graph lock: the stats the run keeps, and the credit
 	/// lines written, which only the log reports.
-	fn merge(&self, source_id: &str, scope: Option<&str>, findings: &Json, source: &MergeSource) -> Result<(Json, Json), JobError> {
-		let mut stats = self.0.graphs().apply(scope, |ledgers| Ok(merge_findings(source_id, findings, ledgers, source))).map_err(JobError::Failed)?;
+	fn merge(&self, source_id: &str, scope: Option<&str>, findings: &Json, shown: &[Json], source: &MergeSource) -> Result<(Json, Json), JobError> {
+		let mut stats = self.0.graphs().apply(scope, |ledgers| Ok(merge_findings(source_id, findings, shown, ledgers, source))).map_err(JobError::Failed)?;
 		let credits = stats.as_obj_mut().and_then(|o| o.remove("credits")).unwrap_or(Json::from(0));
 		Ok((stats, credits))
 	}
@@ -423,7 +425,7 @@ impl Extraction {
 		let batch_ids: HashSet<String> = messages.iter().filter(|m| !message_view_lines(m, message_id(m), Some(failed)).is_empty()).map(|m| message_id(m).to_owned()).collect();
 		self.with_graph_lock(key, RunKind::Chat, None, part, async {
 			self.set_phase(key, ExtractionPhase::Extracting, RunKind::Chat, None, part);
-			let raw = self.extract(key, chat_id, scope, &view, &view, Door::Session(batch_ids)).await?;
+			let (raw, shown) = self.extract(key, chat_id, scope, &view, &view, Door::Session(batch_ids)).await?;
 			let findings = as_session_findings(&raw);
 			self.set_phase(key, ExtractionPhase::Merging, RunKind::Chat, None, part);
 			// A lesson deleted mid-run never merges: this ends the job like an abort.
@@ -432,7 +434,7 @@ impl Extraction {
 			}
 			let folded_at = time::iso_now();
 			let coverage: Vec<Json> = batch.iter().filter(|slot| slot.tokens > 0).map(|slot| json!({ "chatId": chat_id, "fp": slot.fp, "tokens": slot.tokens, "foldedAt": folded_at })).collect();
-			let (stats, credits) = self.merge(chat_id, scope, &findings, &MergeSource { folded_at: folded_at.clone(), coverage: Some(coverage) })?;
+			let (stats, credits) = self.merge(chat_id, scope, &findings, &shown, &MergeSource { folded_at: folded_at.clone(), coverage: Some(coverage) })?;
 			eprintln!("[extraction {key}] merged: {} new facts, {} new chains, {} credits", gs_json::stringify(&stats["nodes"]), gs_json::stringify(&stats["chains"]), gs_json::stringify(&credits));
 			Ok(stats)
 		})
@@ -478,13 +480,13 @@ impl Extraction {
 			let job = self.with_graph_lock(&key, RunKind::Notes, Some(label), part, async {
 				self.set_phase(&key, ExtractionPhase::Extracting, RunKind::Notes, Some(label), part);
 				let view = notes_view(label, chunk, part);
-				let raw = self.extract(&key, id, scope, &view, chunk, Door::Notes(may_be_space_info)).await?;
+				let (raw, shown) = self.extract(&key, id, scope, &view, chunk, Door::Notes(may_be_space_info)).await?;
 				if may_be_space_info && raw["spaceInfo"] == Json::Bool(true) {
 					space_info = true;
 					return Ok(Stats::default().to_json());
 				}
 				self.set_phase(&key, ExtractionPhase::Merging, RunKind::Notes, Some(label), part);
-				let (stats, _) = self.merge(id, scope, &as_session_findings(&raw), &MergeSource { folded_at: imported_at.to_owned(), coverage: None })?;
+				let (stats, _) = self.merge(id, scope, &as_session_findings(&raw), &shown, &MergeSource { folded_at: imported_at.to_owned(), coverage: None })?;
 				merged.add(&stats);
 				Ok(stats)
 			});

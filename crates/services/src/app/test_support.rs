@@ -6,10 +6,13 @@ use std::sync::Arc;
 
 use gs_base::config::Paths;
 use gs_base::ids;
+use gs_json::json;
 use gs_shell_rpc::{ShellLink, ToShell};
+use gs_store::graph::Ledger;
 use tokio::sync::mpsc;
 
 use crate::App;
+use crate::spaces::source_id_for;
 
 /// A new folder under the system temp folder, removed when dropped.
 pub struct Scratch(PathBuf);
@@ -38,6 +41,13 @@ pub fn scratch_dir(label: &str) -> Scratch {
 pub fn set_writable(dir: &Path, writable: bool) {
 	use std::os::unix::fs::PermissionsExt;
 	std::fs::set_permissions(dir, std::fs::Permissions::from_mode(if writable { 0o755 } else { 0o555 })).expect("the scratch folder's mode can change");
+}
+
+/// Gives the space's file one fact in the space's graph. Returns the graph's folder.
+pub fn give_fact(app: &App, space_id: &str, file_id: &str) -> PathBuf {
+	let fact = json!({ "id": format!("n_{file_id}"), "name": "Set", "statement": "A set holds members.", "aliases": [], "createdAt": "2030-01-01T00:00:00.000Z", "provenance": [{ "chatId": source_id_for(space_id, file_id), "messageId": "" }] });
+	app.stores.graphs.append(Some(space_id), Ledger::Nodes, &fact).expect("the scratch folder is writable");
+	app.paths.spaces.join(space_id).join("graph")
 }
 
 /// An `App` whose data, home, tmp and resources folders are `root`'s `data`, `home`, `tmp` and

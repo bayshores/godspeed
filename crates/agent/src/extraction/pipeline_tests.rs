@@ -10,6 +10,7 @@ use gs_base::locks::Locks;
 use gs_base::{clock, fsx, ids};
 use gs_core::graph::duplicates::Nearest;
 use gs_core::graph::graph::{DerivedGraph, get_graph};
+use gs_core::graph::graph_deletion::delete_source_traces;
 use gs_json::{Json, json, stringify_pretty};
 use gs_runtime::Usage;
 use gs_runtime::fake::{FakeAgent, FakeStep};
@@ -353,6 +354,49 @@ async fn a_likely_duplicate_gets_one_notice_and_the_existing_fact_is_credited() 
 	let graph = read_graph(&host.stores.graphs, None);
 	assert_eq!(graph.nodes.len(), 1);
 	assert!(graph.nodes[0]["provenance"].items().iter().any(|p| p["chatId"] == Json::from("src_b")), "{}", gs_json::stringify(&graph.nodes[0]));
+}
+
+#[tokio::test]
+async fn facts_removed_while_a_lesson_is_read_keep_what_the_lesson_taught() {
+	let host = host();
+	let extraction = Extraction::new(host.clone());
+	host.agent().push(submit(merging("Merging")));
+	extraction.import_notes(notes_input("src_a")).await.unwrap();
+	let fact = read_graph(&host.stores.graphs, None).nodes[0]["id"].as_str().unwrap().to_owned();
+
+	write_lesson(&host, "chat_reads", 1);
+	let agent = host.new_agent();
+	let go_on = Arc::new(tokio::sync::Notify::new());
+	let findings = json!({
+		"propositions": [{ "id": "p1", "name": "Halving", "statement": "Halving takes log n rounds.", "messageId": "msg_t0" }, { "id": "p2", "name": "Merge sort", "statement": "Merge sort takes n log n time.", "messageId": "msg_t0" }],
+		"chains": [{ "premises": ["p1", fact], "conclusion": "p2" }],
+		"reteaches": [fact],
+		"tests": [{ "messageId": "msg_t0", "ids": [fact] }],
+	});
+	agent.push([vec![FakeStep::Hold(go_on.clone())], submit(findings)].concat());
+	let run = gs_base::tasks::spawn("test", {
+		let extraction = extraction.clone();
+		async move { extraction.run_extraction("chat_reads").await }
+	});
+	let asked = async {
+		while !agent.sent().iter().any(|m| m["type"].as_str() == Some("send")) {
+			clock::sleep(1).await;
+		}
+	};
+	clock::within(4_000, asked).await.expect("the lesson is read");
+	host.stores.graphs.apply(None, |ledgers| delete_source_traces(ledgers, "src_a")).unwrap();
+	assert!(read_graph(&host.stores.graphs, None).nodes.is_empty());
+	go_on.notify_one();
+	let stats = clock::within(4_000, run).await.expect("the run ends").unwrap().unwrap();
+	assert_eq!(stats, json!({ "nodes": 2, "chains": 1 }));
+
+	let graph = read_graph(&host.stores.graphs, None);
+	let kept = graph.nodes.iter().find(|n| n["id"].as_str() == Some(fact.as_str())).expect("the lesson taught it too");
+	assert_eq!(kept["name"], json!("Merging"));
+	assert_eq!(kept["provenance"], json!([{ "chatId": "chat_reads", "messageId": "" }, { "chatId": "chat_reads", "messageId": "msg_t0" }]));
+	assert_eq!(graph.chains[0]["premises"].items().len(), 2);
+	assert_eq!(results(&agent).len(), 1, "the model is asked once");
+	assert!(!host.stores.graphs.read(None, Ledger::Coverage).unwrap().is_empty());
 }
 
 #[tokio::test]

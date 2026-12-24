@@ -8,7 +8,7 @@ use gs_base::{ids, time};
 use gs_json::{Json, Obj, json};
 
 use super::graph::{GraphDelta, GraphLedgers};
-use super::ledger_lines::{chain_key, chain_key_of, touches};
+use super::ledger_lines::{chain_key, chain_key_of, members_of, touches};
 use super::simplify::simplify_chains;
 
 /// What one merge run merges from: the batch's coverage entries (a chat), or none (a notes
@@ -76,20 +76,29 @@ fn collect_chains(chat_id: &str, findings: &Json, existing_chains: &[Json], mapp
 	new_chains
 }
 
+/// The ideas of `known` with no line in the ledger any more that the job credits, tests, or argues
+/// with in a chain that is saved.
+fn removed_but_named<'a>(known: &'a [Json], first_line: &HashMap<&str, &Json>, findings: &Json, saved_chains: &[Json]) -> Vec<&'a Json> {
+	let tested = findings["tests"].items().iter().flat_map(|test| test["ids"].strs());
+	let named: HashSet<&str> = findings["reteaches"].strs().into_iter().chain(tested).chain(saved_chains.iter().flat_map(members_of)).collect();
+	known.iter().filter(|node| node["id"].as_str().is_some_and(|id| named.contains(id) && !first_line.contains_key(id))).collect()
+}
+
 /// Computes the pure `GraphDelta` and stats `{ nodes, chains, credits[, droppedChains] }` for
 /// merging one job's findings into `ledgers`. `chat_id` is the job's source key: a chat, or a
-/// notes source ("src_...").
+/// notes source ("src_..."). `known` is the graph the extractor was shown: an idea of it that was
+/// removed since and that this job names comes back under its id, as if the merge had come first.
 ///
 /// New propositions always create nodes; `reteaches` ids naming an existing node append a
 /// provenance line for this source once; each question's tested ideas get a point at the
 /// question's message; chains resolve their endpoints through this job's propositions or pass
 /// existing node ids through, and an argument this chat already asserted is skipped.
-pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &GraphLedgers<'_>, source: &MergeSource) -> (Json, GraphDelta) {
+pub fn merge_findings(chat_id: &str, findings: &Json, known: &[Json], ledgers: &GraphLedgers<'_>, source: &MergeSource) -> (Json, GraphDelta) {
 	let (mut node_count, mut credit_count) = (0, 0);
 	let mut append_nodes = Vec::new();
 
 	// 1. Resolution: this job's propositions -> new graph node ids.
-	let mut existing_ids: HashSet<String> = ledgers.nodes.iter().filter_map(|n| n["id"].as_str().map(str::to_owned)).collect();
+	let mut existing_ids: HashSet<String> = ledgers.nodes.iter().chain(known).filter_map(|n| n["id"].as_str().map(str::to_owned)).collect();
 	let mut mapping: HashMap<String, String> = HashMap::new();
 	let mut created: HashMap<String, Json> = HashMap::new();
 	let now = time::iso_now();
@@ -115,7 +124,18 @@ pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &GraphLedgers<'_>
 		mapping.insert(local.to_owned(), id);
 	}
 
-	// 1b. Re-taught ideas: credit this source on the existing node once.
+	// 2. Chains and in-memory simplification over the whole chain ledger.
+	let new_chains = collect_chains(chat_id, findings, ledgers.chains, &mapping, &existing_ids, &now);
+	let chain_count = new_chains.len();
+	let mut all_chains = Vec::with_capacity(ledgers.chains.len() + new_chains.len());
+	all_chains.extend(ledgers.chains.iter().cloned());
+	all_chains.extend(new_chains.iter().cloned());
+	let kept = simplify_chains(&all_chains);
+	let dropped = all_chains.len() - kept.len();
+	let (append_chains, rewrite_chains) = if dropped > 0 { (Vec::new(), Some(kept)) } else { (new_chains, None) };
+
+	// 3. Ideas removed since the extractor saw them, back as the deletion law leaves an idea that
+	//    another source still needs: its name and statement, none of the removed source's traces.
 	let mut first_line: HashMap<&str, &Json> = HashMap::new();
 	let mut credited: HashSet<&str> = HashSet::new();
 	for line in ledgers.nodes {
@@ -125,6 +145,13 @@ pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &GraphLedgers<'_>
 			credited.insert(id);
 		}
 	}
+	for node in removed_but_named(known, &first_line, findings, rewrite_chains.as_ref().unwrap_or(&append_chains)) {
+		let id = node["id"].str_or_empty();
+		append_nodes.push(credit_line(id, node, node["createdAt"].str_or_empty(), json!([])));
+		first_line.insert(id, node);
+	}
+
+	// 4a. Re-taught ideas: credit this source on the existing node once.
 	for id in unique(findings["reteaches"].strs().into_iter()) {
 		let Some(node) = first_line.get(id) else { continue };
 		if credited.contains(id) {
@@ -134,7 +161,7 @@ pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &GraphLedgers<'_>
 		credit_count += 1;
 	}
 
-	// 1c. What each question tests: a point at the question's message on each idea, so the
+	// 4b. What each question tests: a point at the question's message on each idea, so the
 	//     learner's answer counts for it.
 	let mut anchored: HashSet<String> = HashSet::new();
 	for line in ledgers.nodes.iter().chain(created.values()) {
@@ -157,17 +184,7 @@ pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &GraphLedgers<'_>
 		}
 	}
 
-	// 2. Chains and in-memory simplification over the whole chain ledger.
-	let new_chains = collect_chains(chat_id, findings, ledgers.chains, &mapping, &existing_ids, &now);
-	let chain_count = new_chains.len();
-	let mut all_chains = Vec::with_capacity(ledgers.chains.len() + new_chains.len());
-	all_chains.extend(ledgers.chains.iter().cloned());
-	all_chains.extend(new_chains.iter().cloned());
-	let kept = simplify_chains(&all_chains);
-	let dropped = all_chains.len() - kept.len();
-	let (append_chains, rewrite_chains) = if dropped > 0 { (Vec::new(), Some(kept)) } else { (new_chains, None) };
-
-	// 3. Checkpoint / coverage.
+	// 5. Checkpoint / coverage.
 	let (append_coverage, append_checkpoints) = match &source.coverage {
 		Some(entries) => (entries.clone(), Vec::new()),
 		None => (Vec::new(), vec![json!({ "chatId": chat_id, "foldedAt": source.folded_at })]),
@@ -194,6 +211,7 @@ pub fn merge_findings(chat_id: &str, findings: &Json, ledgers: &GraphLedgers<'_>
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::graph::graph::get_graph;
 	use crate::graph::graph::test_helpers::{chain, node};
 
 	fn at() -> String {
@@ -223,7 +241,7 @@ mod tests {
 		let ledgers = GraphLedgers { nodes: &existing, ..GraphLedgers::default() };
 		let entry = json!({ "chatId": "new", "fp": "f", "tokens": 3, "foldedAt": at() });
 		let source = MergeSource { folded_at: at(), coverage: Some(vec![entry.clone()]) };
-		let (stats, delta) = merge_findings("new", &findings(), &ledgers, &source);
+		let (stats, delta) = merge_findings("new", &findings(), &[], &ledgers, &source);
 		assert_eq!(stats, json!({ "nodes": 2, "chains": 1, "credits": 3 }));
 
 		// 2 new nodes, n_a credited once (n_b already was), p1 and n_b pointed at m2.
@@ -246,11 +264,11 @@ mod tests {
 		let nodes = [node("n_a", "A", &["x"]), node("n_b", "B", &["x"]), node("n_c", "C", &["x"])];
 		let findings = json!({ "propositions": [], "reteaches": [], "chains": [{ "premises": ["n_a", "n_b"], "conclusion": "n_c" }] });
 		let source = MergeSource { folded_at: at(), coverage: None };
-		let (stats1, delta1) = merge_findings("src_1", &findings, &GraphLedgers { nodes: &nodes, ..GraphLedgers::default() }, &source);
+		let (stats1, delta1) = merge_findings("src_1", &findings, &[], &GraphLedgers { nodes: &nodes, ..GraphLedgers::default() }, &source);
 		assert_eq!(stats1, json!({ "nodes": 0, "chains": 1, "credits": 0 }));
 		assert_eq!(delta1.append_checkpoints, [json!({ "chatId": "src_1", "foldedAt": at() })]);
 
-		let (stats2, delta2) = merge_findings("src_1", &findings, &GraphLedgers { nodes: &nodes, chains: &delta1.append_chains, ..GraphLedgers::default() }, &source);
+		let (stats2, delta2) = merge_findings("src_1", &findings, &[], &GraphLedgers { nodes: &nodes, chains: &delta1.append_chains, ..GraphLedgers::default() }, &source);
 		assert_eq!(stats2, json!({ "nodes": 0, "chains": 0, "credits": 0 }));
 		assert!(delta2.append_chains.is_empty());
 		assert_eq!(delta2.append_checkpoints, [json!({ "chatId": "src_1", "foldedAt": at() })]);
@@ -261,12 +279,45 @@ mod tests {
 		let nodes = [node("n_a", "A", &["x"]), node("n_b", "B", &["x"]), node("n_c", "C", &["x"])];
 		let chains = [chain("arg_old", &["n_a", "n_b"], "n_c", &["x"])];
 		let findings = json!({ "propositions": [], "reteaches": [], "chains": [{ "premises": ["n_b", "n_a"], "conclusion": "n_c" }, { "premises": ["n_a"], "conclusion": "n_c" }] });
-		let (stats, delta) = merge_findings("y", &findings, &GraphLedgers { nodes: &nodes, chains: &chains, ..GraphLedgers::default() }, &MergeSource { folded_at: at(), coverage: Some(vec![]) });
+		let (stats, delta) = merge_findings("y", &findings, &[], &GraphLedgers { nodes: &nodes, chains: &chains, ..GraphLedgers::default() }, &MergeSource { folded_at: at(), coverage: Some(vec![]) });
 		assert_eq!(stats, json!({ "nodes": 0, "chains": 2, "credits": 0, "droppedChains": 2 }));
 		// The two-premise argument is derivable from the single one, so both of its lines go.
 		assert!(delta.append_chains.is_empty());
 		let kept = delta.rewrite_chains.unwrap();
 		assert_eq!(kept.len(), 1);
 		assert_eq!(kept[0]["premises"], json!(["n_a"]));
+	}
+
+	#[test]
+	fn an_idea_removed_since_the_extractor_saw_it_comes_back_with_only_this_jobs_credit() {
+		let mut known = [node("n_a", "Alpha", &["src_1"]), node("n_b", "Beta", &["src_1"]), node("n_c", "Gamma", &["src_1"])];
+		known[0].as_obj_mut().unwrap().insert("aliases", json!(["Alpha of the file."]));
+		let findings = json!({
+			"propositions": [{ "id": "p1", "name": "Pi", "statement": "Pi holds.", "aliases": [], "messageId": "m1" }],
+			"reteaches": ["n_a", "n_zz"],
+			"tests": [{ "messageId": "m2", "ids": ["n_a", "n_zz"] }],
+			"chains": [{ "premises": ["n_a", "n_b"], "conclusion": "p1" }],
+		});
+		let (stats, delta) = merge_findings("new", &findings, &known, &GraphLedgers::default(), &MergeSource { folded_at: at(), coverage: Some(vec![]) });
+		assert_eq!(stats, json!({ "nodes": 1, "chains": 1, "credits": 2 }));
+
+		// n_c is not named and n_zz was never shown, so neither is written.
+		let graph = get_graph(&delta.append_nodes, &delta.append_chains);
+		assert_eq!(graph.nodes.len(), 3);
+		let mut alpha = node("n_a", "Alpha", &[]);
+		alpha.as_obj_mut().unwrap().insert("provenance", json!([{ "chatId": "new", "messageId": "" }, { "chatId": "new", "messageId": "m2" }]));
+		assert_eq!(graph.nodes[1..], [alpha, node("n_b", "Beta", &[])], "only a chain names n_b, so it has no point");
+		assert_eq!(graph.chains[0]["premises"], json!(["n_a", "n_b"]));
+	}
+
+	#[test]
+	fn a_removed_idea_stays_away_when_the_chain_that_names_it_is_dropped() {
+		let known = [node("n_a", "A", &["x"]), node("n_b", "B", &["src_1"]), node("n_c", "C", &["x"])];
+		let nodes = [known[0].clone(), known[2].clone()];
+		let chains = [chain("arg_old", &["n_a"], "n_c", &["x"])];
+		let findings = json!({ "propositions": [], "reteaches": [], "chains": [{ "premises": ["n_a", "n_b"], "conclusion": "n_c" }] });
+		let (_, delta) = merge_findings("y", &findings, &known, &GraphLedgers { nodes: &nodes, chains: &chains, ..GraphLedgers::default() }, &MergeSource { folded_at: at(), coverage: Some(vec![]) });
+		assert_eq!(delta.rewrite_chains.unwrap().len(), 1);
+		assert!(delta.append_nodes.is_empty());
 	}
 }

@@ -2,19 +2,20 @@
 //! `AgentSetupState` with the teacher's name, the godspeed folder picker, the per-agent custom
 //! start command editor and the terminal command.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
+use gs_base::tasks;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_services::app::teacher_name;
 
+use super::settings::picker::SettingsPicker;
 use crate::bridge;
 use crate::kit::agent_card::AgentSetupState;
 use crate::kit::field::on_left;
-use crate::kit::files_in::{PICK_AGAIN, PickOptions, pick_paths};
+use crate::kit::files_in::PICK_AGAIN;
 use crate::os::terminal_command::CommandState;
 use crate::records::settings_agent::{change_agent_folder, install_terminal_command, read_terminal_command, save_start_command, save_teacher_name};
 
@@ -42,7 +43,6 @@ pub(crate) struct SettingsTeacherPage {
 	_read: Option<Task<()>>,
 	_command: Option<Task<()>>,
 	_action: Option<Task<()>>,
-	_picker: Option<Task<()>>,
 	_subs: Vec<Subscription>,
 }
 
@@ -89,7 +89,6 @@ impl SettingsTeacherPage {
 			_read: None,
 			_command: None,
 			_action: None,
-			_picker: None,
 			_subs: vec![agent_sub, name_sub, name_left, cmd_sub],
 		}
 	}
@@ -274,23 +273,15 @@ impl SettingsTeacherPage {
 		if self.busy {
 			return;
 		}
-		let (entity, failed) = (cx.weak_entity(), cx.weak_entity());
-		self._picker = Some(pick_paths(
-			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Choose godspeed folder".into()) },
-			Rc::new(move |paths, cx| {
-				if let Some(first) = paths.into_iter().next() {
-					let path = first.to_string_lossy().into_owned();
-					let _ = entity.update(cx, |this, cx| this.land_picked_folder(path, cx));
-				}
-			}),
-			move |why, cx| {
-				let _ = failed.update(cx, |this, cx| {
-					this.error = Some(why);
-					cx.notify();
-				});
-			},
-			cx,
-		));
+		let Some(app) = self.app.clone() else { return };
+		SettingsPicker {
+			prompt: "Choose godspeed folder",
+			file: false,
+			land: |page: &mut Self, folder, cx| page.land_picked_folder(folder.to_string_lossy().into_owned(), cx),
+			error: |page| &mut page.error,
+			save: |app, folder| tasks::spawn_blocking("change agent folder", move || change_agent_folder(&app, &folder.to_string_lossy()).map(drop)),
+		}
+		.open(app, cx);
 	}
 
 	/// The folder chosen in the picker. One chosen while another change runs is not taken, and the

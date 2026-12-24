@@ -4,8 +4,8 @@
 //! same way. Both arrive through futures that do not care which executor polls them (a tokio
 //! `JoinHandle` and a tokio channel), so gpui's own executor awaits them.
 //! A result whose view is gone is dropped. So what the learner sends to a chat goes through
-//! `pages/lesson_sent.rs` instead, which outlives the page, and files they pick or drop keep what
-//! was refused in `frame/kept_files.rs`.
+//! `pages/lesson_sent.rs` instead, which outlives the page, files they pick or drop keep what was
+//! refused in `frame/kept_files.rs`, and a pick in Settings goes through `pages/settings/picker.rs`.
 
 use gpui_kit::{Context, Task};
 use gs_base::events::{Event, EventKind, Events};

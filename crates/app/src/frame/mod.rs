@@ -523,7 +523,6 @@ impl Frame {
 		&self.deadline_detail
 	}
 
-	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn settings(&self) -> &Entity<SettingsPage> {
 		&self.settings
 	}

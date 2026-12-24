@@ -1,6 +1,6 @@
 //! What the teacher's sheet lists, kept live on `Frame`: `ActivityLive` reads the teacher's work
-//! from `gs_services` on its events, ticks elapsed times once a second only while the sheet is
-//! open over running jobs, and wires Stop, Try again and the jobs' folds.
+//! from `gs_services` on its events, moves its times on while the sheet is open, and wires Stop,
+//! Try again and the jobs' folds.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -127,6 +127,8 @@ impl Frame {
 	/// Reads all live Activity slices off the UI thread (newest read wins via single `_reload` slot).
 	pub(super) fn reload_activity(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
+		// The frame's clock can stand for hours, and the sheet is drawn before the read lands.
+		self.activity_live.elapsed_now = clock::now_ms();
 		self.activity_live._reload = bridge::read(
 			cx,
 			"activity snapshot",
@@ -243,15 +245,16 @@ impl Frame {
 		Waiting { unsent: live.unsent_asks.clone(), failed: of(AskedState::Failed).collect(), chats: of(AskedState::NeedsYou).chain(lessons).collect() }
 	}
 
-	/// Runs a 1-second ticker ONLY while the teacher's sheet is open and background jobs are running
-	/// so idle frames, and frames with the sheet shut, burn zero CPU.
+	/// Moves the sheet's times on ONLY while it is open, so frames with the sheet shut burn zero CPU:
+	/// every second over running jobs, which show their seconds, and every minute otherwise.
 	fn sync_elapsed_ticker(&mut self, cx: &mut Context<Self>) {
-		if !popup::is_open(teacher_sheet::SHEET, cx) || self.activity_live.snapshot.feed.blobs.is_empty() {
+		if !popup::is_open(teacher_sheet::SHEET, cx) {
 			self.activity_live._elapsed = Task::ready(());
 			return;
 		}
+		let wait = Duration::from_secs(if self.activity_live.snapshot.feed.blobs.is_empty() { 60 } else { 1 });
 		self.activity_live._elapsed = cx.spawn(async move |frame, cx| {
-			cx.background_executor().timer(Duration::from_secs(1)).await;
+			cx.background_executor().timer(wait).await;
 			let _ = frame.update(cx, |frame, cx| {
 				frame.activity_live.elapsed_now = clock::now_ms();
 				frame.sync_elapsed_ticker(cx);
@@ -410,7 +413,7 @@ impl Frame {
 			recent: recent_rows(&snap.recent, space_name_of),
 			due_soon: due,
 			follow: self.view_state.state().follow,
-			now_ms: if snap.feed.blobs.is_empty() { self.now } else { live.elapsed_now },
+			now_ms: live.elapsed_now,
 		}
 	}
 
@@ -541,3 +544,41 @@ impl Frame {
 	}
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
+	use gs_base::time::parse_date;
+
+	use super::*;
+	use crate::frame::day_clock::tests::until;
+	use crate::headless;
+	use crate::records::feed::tests::scratch_app;
+
+	/// The teacher's sheet counts from the time it is opened, not from the last time the frame's own
+	/// clock moved, and with no job running its times still move on while it is open.
+	#[test]
+	fn the_teachers_sheet_counts_from_the_time_it_is_open() {
+		let moment = |text: &str| parse_date(text).unwrap();
+		let _drawn = clock::hold_on_this_thread(moment("2026-12-15T14:00:00Z"));
+		let (_scratch, app) = scratch_app();
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::new(app, window, cx)));
+		until(&mut cx, "the window to open on its first place", |cx| !frame.read(cx).opening);
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		let counts_from = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.update(cx, |frame, cx| frame.teacher_sheet_model(cx).now_ms));
+
+		let opened = moment("2026-12-15T18:00:00Z");
+		let _opened = clock::hold_on_this_thread(opened);
+		assert!(cx.update_window(window, |_, window, cx| popup::open(teacher_sheet::SHEET, window, cx)).unwrap(), "the teacher's sheet did not open");
+		cx.run_until_parked();
+		assert_eq!(counts_from(&mut cx), opened, "the sheet opened with the times of the last change");
+
+		let later = moment("2026-12-15T18:01:00Z");
+		let _later = clock::hold_on_this_thread(later);
+		cx.background_executor.advance_clock(Duration::from_secs(60));
+		cx.run_until_parked();
+		assert_eq!(counts_from(&mut cx), later, "the times stood still in the open sheet");
+	}
+}

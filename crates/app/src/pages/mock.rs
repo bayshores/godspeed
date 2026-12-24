@@ -30,6 +30,8 @@ use crate::writing::put_words;
 
 const SAVE_EVERY: Duration = Duration::from_secs(4);
 const TICK_EVERY: Duration = Duration::from_secs(1);
+/// The page looks at the clock every `SAVE_EVERY`, so in a longer gap than this the computer slept.
+const ASLEEP_AFTER_MS: i64 = 60_000;
 /// What the page says of a mock that could not be read, alone or under the answer it still holds.
 pub(crate) const COULD_NOT_LOAD: &str = "This mock couldn't load.";
 
@@ -47,7 +49,9 @@ pub(crate) struct MockPage {
 	pub(super) dirty: bool,
 	/// Question ids whose latest local edits have not yet been acknowledged by the server.
 	pub(crate) unsaved: HashSet<String>,
-	pub(super) opened_at_ms: i64,
+	opened_at_ms: i64,
+	/// When the page last looked at the clock for the time on the question.
+	seen_at_ms: i64,
 	pub(crate) clock_left: Option<u64>,
 	pub(super) time_up_fired: bool,
 	pub(super) active: bool,
@@ -58,7 +62,10 @@ pub(crate) struct MockPage {
 	pub(crate) confirm_remove: bool,
 	pub(crate) confirm_start_over: bool,
 	pub(crate) running_examples: bool,
-	pub(crate) run_outcomes: HashMap<(String, &'static str), RunOutcomeRecord>,
+	/// The last run of each question in each language, with the code that ran.
+	pub(crate) run_outcomes: HashMap<(String, &'static str), (String, RunOutcomeRecord)>,
+	/// Questions started over in a language since their last run there began, whose results are not wanted.
+	pub(super) started_over: HashSet<(String, &'static str)>,
 	pub(crate) wrote_open: HashSet<String>,
 	pub(crate) text_input: Entity<TextareaState>,
 	pub(crate) code_editor: Entity<EditorState>,
@@ -111,6 +118,7 @@ impl MockPage {
 			dirty: false,
 			unsaved: HashSet::new(),
 			opened_at_ms: clock::now_ms(),
+			seen_at_ms: clock::now_ms(),
 			clock_left: None,
 			time_up_fired: false,
 			active: false,
@@ -122,6 +130,7 @@ impl MockPage {
 			confirm_start_over: false,
 			running_examples: false,
 			run_outcomes: HashMap::new(),
+			started_over: HashSet::new(),
 			wrote_open: HashSet::new(),
 			text_input,
 			code_editor,
@@ -155,7 +164,7 @@ impl MockPage {
 		self.active = true;
 		if same {
 			// The time away from the page is not time spent on the question.
-			self.opened_at_ms = clock::now_ms();
+			self.count_from_now();
 			self.subscribe_events(space, cx);
 			self.sync_loops(cx);
 			self.reload(cx);
@@ -176,7 +185,7 @@ impl MockPage {
 		self.loaded_mock = None;
 		self.dirty = false;
 		self.unsaved.clear();
-		self.opened_at_ms = clock::now_ms();
+		self.count_from_now();
 		self.clock_left = None;
 		self.time_up_fired = false;
 		self.freeze_clock = false;
@@ -283,7 +292,7 @@ impl MockPage {
 				.map(|q| (q.id.clone(), work_of(q.code_fn(), view.mock.answers.get(&q.id), self.preferred_lang)))
 				.collect();
 			self.at = view.mock.questions.iter().position(|q| !self.works.get(&q.id).is_some_and(|w| is_answered(q.code_fn(), w))).unwrap_or(0);
-			self.opened_at_ms = clock::now_ms();
+			self.count_from_now();
 		} else {
 			for q in &view.mock.questions {
 				self.works.entry(q.id.clone()).or_insert_with(|| work_of(q.code_fn(), view.mock.answers.get(&q.id), self.preferred_lang));
@@ -300,7 +309,7 @@ impl MockPage {
 		}
 		// The time on the start page or in a pause is not time spent on the question.
 		if next_state == MockState::Running && prev_state.is_some_and(|prev| prev != MockState::Running) {
-			self.opened_at_ms = clock::now_ms();
+			self.count_from_now();
 		}
 		if next_state != MockState::Running {
 			self.confirm_end = None;
@@ -405,6 +414,7 @@ impl MockPage {
 		if !self.is_running() {
 			return false;
 		}
+		self.skip_sleep();
 		if self.dirty {
 			self.save_current_answer(cx);
 		}
@@ -538,13 +548,29 @@ impl MockPage {
 		}
 	}
 
+	/// Counts the time on the question from now.
+	pub(super) fn count_from_now(&mut self) {
+		self.seen_at_ms = clock::now_ms();
+		self.opened_at_ms = self.seen_at_ms;
+	}
+
+	/// Takes the time the computer slept out of the time on the question.
+	fn skip_sleep(&mut self) {
+		let now = clock::now_ms();
+		let gap = now - self.seen_at_ms;
+		if gap > ASLEEP_AFTER_MS {
+			self.opened_at_ms += gap;
+		}
+		self.seen_at_ms = now;
+	}
+
 	pub(super) fn snapshot_current_for_save(&mut self, cx: &App) -> Option<(String, gs_json::Json)> {
 		self.sync_open_widget_into_work(cx);
 		let q = self.current_question()?.clone();
-		let now = clock::now_ms();
+		self.skip_sleep();
 		// The time on another page is not time spent on the question.
-		let elapsed = if self.active { ((now - self.opened_at_ms).max(0) as f64) / 1000.0 } else { 0.0 };
-		self.opened_at_ms = now;
+		let elapsed = if self.active { ((self.seen_at_ms - self.opened_at_ms).max(0) as f64) / 1000.0 } else { 0.0 };
+		self.opened_at_ms = self.seen_at_ms;
 		let work = self.works.get_mut(&q.id)?;
 		work.seconds += elapsed;
 		self.dirty = false;
@@ -603,7 +629,6 @@ impl MockPage {
 		self.freeze_clock = freeze_clock;
 		self.loaded_mock = None;
 		self.works.clear();
-		self.run_outcomes = outcomes.into_iter().map(|((q, l), r)| ((q, l.as_str()), r)).collect();
 		self.wrote_open.clear();
 		self.action_busy = false;
 		self.action_error = None;
@@ -613,6 +638,7 @@ impl MockPage {
 		self.statement_texts.clear();
 		self.feedback_texts.clear();
 		self.apply_view(view, cx);
+		self.run_outcomes = outcomes.into_iter().map(|((q, l), r)| ((q.clone(), l.as_str()), (self.works[&q].code_for(l).to_owned(), r))).collect();
 		if let Some(ready) = self.view.ready()
 			&& at < ready.mock.questions.len()
 		{

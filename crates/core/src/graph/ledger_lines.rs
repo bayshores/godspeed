@@ -15,6 +15,13 @@ pub(crate) fn chain_key_of(line: &Json) -> String {
 	chain_key(&line["premises"].strs(), line["conclusion"].str_or_empty())
 }
 
+/// The chain's conclusion followed by its premises.
+pub(crate) fn members_of(chain: &Json) -> Vec<&str> {
+	let mut ids: Vec<&str> = chain["conclusion"].as_str().into_iter().collect();
+	ids.extend(chain["premises"].strs());
+	ids
+}
+
 fn same_point(a: &Json, b: &Json) -> bool {
 	a["chatId"] == b["chatId"] && a["messageId"] == b["messageId"]
 }

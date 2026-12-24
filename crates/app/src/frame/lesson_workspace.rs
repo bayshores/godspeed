@@ -173,6 +173,9 @@ fn render_space_chat(
 		quiet::space_right_file_data(progress_model, (open, name.clone()), has_active_plan, (hovered_page, quoted))
 	});
 	let tab = resolve_right_tab(progress_model.right_tab, has_active_plan, open_file.is_some(), has_deadlines);
+	if !outgoing && right_room.open() {
+		progress_model.page.update(cx, |page, _| page.side_shown(&chat, tab));
+	}
 	let pad = page_pad(room.size.width, window.viewport_size().width - room.size.width, window, cx);
 	let widths = right_room.pair(room, pad, wide, window, cx);
 	let room_h = f32::from(room.size.height) - 2. * pad;

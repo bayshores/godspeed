@@ -3,7 +3,6 @@
 //! opening a graded question in a review lesson.
 
 use gpui_kit::{Context, SharedString, Window, px};
-use gs_base::clock;
 use gs_core::mocks::mock::{MockLanguage, MockState};
 use gs_json::Json;
 use gs_services::mocks::mocks::{MockAction, NOT_RUNNING, TIME_IS_UP};
@@ -118,7 +117,7 @@ impl MockPage {
 		}
 		self.save_current_answer(cx);
 		self.at = index;
-		self.opened_at_ms = clock::now_ms();
+		self.count_from_now();
 		self.confirm_start_over = false;
 		self.queue_current_inputs();
 		scroll::place(&self.page_scroll, px(0.));
@@ -167,6 +166,9 @@ impl MockPage {
 			let lang = work.language;
 			let starter = starter_code(fn_spec, lang);
 			work.set_code(lang, starter.clone());
+			let key = (q.id, lang.as_str());
+			self.run_outcomes.remove(&key);
+			self.started_over.insert(key);
 			self.dirty = true;
 			self.confirm_start_over = false;
 			self.pending_code_load = Some((lang, starter));
@@ -188,8 +190,9 @@ impl MockPage {
 		let (expected_space, expected_mock) = (self.space_id.clone(), self.mock_id.clone());
 		let (space_id, mock_id, qid) = (expected_space.to_string(), expected_mock.to_string(), q.id.clone());
 		self.running_examples = true;
+		self.started_over.remove(&(q.id, language.as_str()));
 		cx.notify();
-		self._run = bridge::run(cx, "run mock examples", run_mock_examples_now(app, space_id, mock_id, qid.clone(), code, language), move |this, result, cx| {
+		self._run = bridge::run(cx, "run mock examples", run_mock_examples_now(app, space_id, mock_id, qid.clone(), code.clone(), language), move |this, result, cx| {
 			if this.space_id != expected_space || this.mock_id != expected_mock {
 				return;
 			}
@@ -198,7 +201,10 @@ impl MockPage {
 				Ok(Ok(outcome)) => outcome,
 				Ok(Err(why)) | Err(why) => RunOutcomeRecord { examples: Vec::new(), error: Some(why), printed: None },
 			};
-			this.run_outcomes.insert((qid, language.as_str()), outcome);
+			let key = (qid, language.as_str());
+			if !this.started_over.contains(&key) {
+				this.run_outcomes.insert(key, (code, outcome));
+			}
 			cx.notify();
 		});
 	}

@@ -370,7 +370,10 @@ fn append_lines(file: &Path, records: &[Json]) -> Result<(), String> {
 					bytes.insert(0, b'\n');
 				}
 			}
-			f.write_all(&bytes)
+			f.write_all(&bytes)?;
+			// The file or lesson these came from is marked as read right after, and is then never read
+			// again, so its facts are on the disk first.
+			f.sync_all()
 		})
 		.map_err(|err| fsx::node_error_message(&err, "open", file))
 }

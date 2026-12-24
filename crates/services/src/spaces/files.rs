@@ -415,12 +415,14 @@ pub(super) fn drop_from_search(app: &Arc<App>, space_id: &str, file_id: &str) {
 
 /// The removal: facts, transcript, copy, list entry. Facts go by `source_id_for`, so an import
 /// that never saved its id leaves nothing. `listed` puts it in the Recent changes (not when a
-/// folder is unlinked). False when the list could not be saved, so the entry is still in it.
+/// folder is unlinked). False when the facts or the list could not be saved, so the entry is still
+/// in it: facts whose file has left could never be removed.
 pub(super) fn drop_file(app: &Arc<App>, record: &Json, file: &Json, listed: bool) -> bool {
 	let space_id = record["id"].str_or_empty();
 	let file_id = file["id"].str_or_empty();
 	if let Err(err) = drop_source_facts(app, space_id, &source_id_for(space_id, file_id)) {
 		eprintln!("[spaces] could not drop the facts of {file_id}: {err}");
+		return false;
 	}
 	drop_file_texts(app, space_id, file_id);
 	drop_from_search(app, space_id, file_id);
@@ -569,6 +571,28 @@ mod tests {
 		set_writable(&space_dir, true);
 		assert_eq!(refused.unwrap_err().code, "save_failed");
 		assert_eq!(app.stores.spaces.get_space(&id).unwrap()["files"].items().len(), 3);
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_file_whose_facts_cannot_be_removed_stays_until_they_can() {
+		use gs_store::graph::Ledger;
+
+		use crate::app::test_support::{give_fact, set_writable};
+
+		let root = scratch_dir("trash-facts-fail");
+		let app = test_app(&root);
+		let id = space_with_a_tex_pair(&app);
+		let graph_dir = give_fact(&app, &id, "f_notes");
+		let left = || (app.stores.spaces.get_space(&id).unwrap()["files"].items().len(), app.stores.graphs.read(Some(&id), Ledger::Nodes).unwrap().len());
+		set_writable(&graph_dir, false);
+		let refused = trash_file(&app, &id, "f_notes");
+		set_writable(&graph_dir, true);
+		assert_eq!(refused.unwrap_err().code, "save_failed");
+		assert_eq!(left(), (3, 1));
+
+		trash_file(&app, &id, "f_notes").unwrap();
+		assert_eq!(left(), (2, 0));
 	}
 
 	#[test]

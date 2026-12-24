@@ -345,19 +345,22 @@ async fn triage_files(app: Arc<App>, space_id: String, added_ids: Vec<String>, l
 	}
 }
 
-/// Files gone from the linked folder lose their facts. Unless a folder was just linked in its
-/// place, they are listed and announced (one notice).
+/// Files gone from the linked folder leave the space with their facts. Unless a folder was just
+/// linked in its place, they are listed and announced (one notice). One that could not leave is
+/// tried again by the next scan that finds the folder within the file limit.
 fn drop_gone(app: &Arc<App>, space_id: &str, gone: &[Json], announce: bool) {
+	let mut files: Vec<Json> = Vec::new();
 	for file in gone {
-		if let Some(record) = app.stores.spaces.get_space(space_id) {
-			let source_id = source_id_for(space_id, file["id"].str_or_empty());
-			if drop_file(app, &record, file, announce) && abort_extraction(app, &source_id) {
-				eprintln!("[spaces] stopped making the facts of {}, which left the space", file["id"].str_or_empty());
-			}
+		let Some(record) = app.stores.spaces.get_space(space_id) else { return };
+		if !drop_file(app, &record, file, announce) {
+			continue;
+		}
+		files.push(json!({ "id": file["id"], "name": file["name"] }));
+		if abort_extraction(app, &source_id_for(space_id, file["id"].str_or_empty())) {
+			eprintln!("[spaces] stopped making the facts of {}, which left the space", file["id"].str_or_empty());
 		}
 	}
-	if announce && !gone.is_empty() {
-		let files: Vec<Json> = gone.iter().map(|f| json!({ "id": f["id"], "name": f["name"] })).collect();
+	if announce && !files.is_empty() {
 		app.events.emit(EventKind::FilesRemoved, json!({ "spaceId": space_id, "files": files }));
 	}
 }
@@ -375,7 +378,7 @@ mod tests {
 	use gs_store::graph::Ledger;
 
 	use super::*;
-	use crate::app::test_support::{Scratch, scratch_dir, test_app};
+	use crate::app::test_support::{Scratch, give_fact, scratch_dir, test_app};
 	use crate::graph::extraction_runs::runs;
 	use crate::spaces::files::{patch_file, write_agent_file};
 	use crate::spaces::folder::{ScanFor, folder_status_of, link_folder, scan_linked_folder, unlink_folder};
@@ -516,8 +519,7 @@ mod tests {
 			let old = json!({ "id": "f_old", "origin": "linked", "name": "week1.md", "path": "old/week1.md", "kind": "study", "contentFp": fp, "statSig": sig, "sourceId": source_id, "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" });
 			app.stores.spaces.save_files(&id, vec![old], &[]).unwrap();
 			app.stores.spaces.update_space(&id, &json!({ "linkedFolder": root.join("notes").to_string_lossy() })).unwrap();
-			let fact = json!({ "id": "n1", "name": "Set", "statement": "A set holds members.", "aliases": [], "createdAt": "2030-01-01T00:00:00.000Z", "provenance": [{ "chatId": source_id, "messageId": "m1" }] });
-			app.stores.graphs.append(Some(&id), Ledger::Nodes, &fact).unwrap();
+			give_fact(&app, &id, "f_old");
 			let moved = Moved { root, app, id, fp };
 			moved.add_deadline("Midterm", "f_old");
 			moved
@@ -709,6 +711,25 @@ mod tests {
 		let record = space.record();
 		assert_eq!((record["files"].items().len(), record["files"][0]["id"].as_str()), (1, Some("f_new")));
 		assert_eq!(space.facts(), 0);
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_deleted_file_is_not_called_removed_while_its_facts_cannot_be() {
+		use crate::app::test_support::set_writable;
+
+		let space = Moved::new("deleted-facts-fail").await;
+		let gone = [space.record()["files"][0].clone()];
+		let graph_dir = space.app.paths.spaces.join(&space.id).join("graph");
+		let mut events = space.app.events.subscribe();
+		let mut told = || std::iter::from_fn(|| events.try_recv().ok()).filter(|event| event.kind == EventKind::FilesRemoved).count();
+		set_writable(&graph_dir, false);
+		drop_gone(&space.app, &space.id, &gone, true);
+		set_writable(&graph_dir, true);
+		assert_eq!((space.paths().len(), space.facts(), told()), (1, 1, 0));
+
+		drop_gone(&space.app, &space.id, &gone, true);
+		assert_eq!((space.paths().len(), space.facts(), told()), (0, 0, 1));
 	}
 
 	#[tokio::test]

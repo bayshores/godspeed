@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollHandle, point, px, size};
 use gs_base::clock;
+use gs_json::json;
 
-use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, file_mark};
+use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, file_mark, plain_chat_record};
 use super::lesson_views::load_arrival;
 use super::progress_views::{FULL, SPARSE, two_full};
 use super::reach::{click_in_sight, region_bounds};
@@ -30,6 +31,10 @@ use crate::pages::lesson::{Block, LessonPage};
 use crate::pages::{Place, SpacePage};
 use crate::reading::SourceOpened;
 use crate::reading::cite::Source;
+use crate::records::Read;
+use crate::records::deadlines::Deadlines;
+use crate::records::feed::Snapshot;
+use crate::view_state::RightTab;
 
 /// One 120 Hz frame: the clock moves a frame, the frames asked for are given, and the window draws.
 pub(super) fn next_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
@@ -400,6 +405,44 @@ fn a_new_problem_glides_the_plan_tab_to_its_top() {
 		}
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the Plan tab asks for frames at rest (reduce {reduce})");
 	}
+}
+
+/// The right column scrolled down in one tab shows another tab from its top, and another chat's tab
+/// from its top too, not from as far down as the list before it was read.
+#[test]
+fn another_tab_or_chat_opens_the_right_column_at_its_top() {
+	const SPACE: &str = "spc_prob";
+	const OTHER: &str = "talk_syllabus";
+	let many = |_: Instant| {
+		let name = "Introduction to probability";
+		let open: Vec<_> = (1..=12).map(|n| json!({ "id": format!("dl_{n}"), "spaceId": SPACE, "spaceName": name, "name": format!("Problem set {n}"), "kind": "homework", "date": format!("2099-03-{n:02}") })).collect();
+		Snapshot { deadlines: Read::Ready(Deadlines::from_lists(&open, &[], &[])), ..views::with_data(clock::now_ms()) }
+	};
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(460.)), many, Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(spin_problem()), cx)));
+	settle(&mut cx, window);
+	let scroll = cx.update(|cx| frame.read(cx).progress().read(cx).side_scroll.clone());
+	let wheel_down = |cx: &mut HeadlessAppContext, what: &str| {
+		let column = bounds(cx, window, reg("scroll:ow-right"));
+		wheel(cx, window, column.center(), -160.);
+		settle(cx, window);
+		assert!(down(&scroll) > 60., "{what} did not scroll down ({})", down(&scroll));
+	};
+	let deadlines_at_top = |cx: &mut HeadlessAppContext, what: &str| {
+		settle(cx, window);
+		assert!(scroll.max_offset().y > px(60.), "{what}: Deadlines is too short to scroll");
+		assert_eq!(down(&scroll), 0., "{what}: Deadlines opened scrolled down");
+	};
+
+	wheel_down(&mut cx, "the Plan tab");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.select_right_tab(SPACE.into(), RightTab::Deadlines, cx)));
+	deadlines_at_top(&mut cx, "after the Plan tab");
+
+	wheel_down(&mut cx, "Deadlines");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::SavedLesson(OTHER.into()), cx)));
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(plain_chat_record(OTHER, "Check Probability syllabus", Some(SPACE), false), false, cx)));
+	deadlines_at_top(&mut cx, "in another chat");
 }
 
 /// The sidebar's lists scrolled down as a switch of spaces begins glide to their top with it, and

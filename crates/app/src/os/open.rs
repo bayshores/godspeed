@@ -99,7 +99,9 @@ pub(crate) fn open_external_url(url: &str) -> Result<(), String> {
 	if !is_http_url(trimmed) {
 		return Err("Only http and https links can be opened.".to_owned());
 	}
-	launch_url(trimmed)
+	// All in plain ASCII: `rundll32` loses the letters the system's own code page lacks.
+	let address = reqwest::Url::parse(trimmed).map_err(|err| format!("This link can't be opened: {err}."))?;
+	launch_url(address.as_str())
 }
 
 /// `path` in double quotes, as a raw argument for Explorer, which splits an unquoted path at a
@@ -222,6 +224,12 @@ mod tests {
 	fn a_link_opened_under_tests_is_kept_not_started() {
 		open_external_url("https://learnatgodspeed.com/kept").unwrap();
 		assert!(started().iter().any(|line| line.contains("https://learnatgodspeed.com/kept")), "{:?}", started());
+	}
+
+	#[test]
+	fn an_address_in_other_letters_is_opened_in_plain_ones() {
+		open_external_url("https://ja.wikipedia.org/wiki/光合成").unwrap();
+		assert!(started().iter().any(|line| line.contains("https://ja.wikipedia.org/wiki/%E5%85%89%E5%90%88%E6%88%90")), "{:?}", started());
 	}
 
 	#[cfg(target_os = "linux")]

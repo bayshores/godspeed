@@ -207,14 +207,11 @@ fn code_answer(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let (editor, confirm_start_over, running, outcome) = {
+	let (editor, confirm_start_over, running, outcome, outdated) = {
 		let state = page.read(cx);
-		(
-			state.code_editor.clone(),
-			state.confirm_start_over,
-			state.running_examples,
-			state.run_outcomes.get(&(question.id.clone(), language.as_str())).cloned(),
-		)
+		let (ran, outcome) = state.run_outcomes.get(&(question.id.clone(), language.as_str())).map(|(ran, outcome)| (ran, outcome.clone())).unzip();
+		let outdated = ran.is_some_and(|ran| state.works.get(&question.id).is_some_and(|work| work.code_for(language) != ran));
+		(state.code_editor.clone(), state.confirm_start_over, state.running_examples, outcome, outdated)
 	};
 	let tools = code_tools(page, language, confirm_start_over, window, cx);
 	let focused = editor.read(cx).focus_handle(cx).is_focused(window);
@@ -241,7 +238,7 @@ fn code_answer(
 				),
 		)
 		.test_support();
-	let run_panel = examples_panel(page, examples, running, outcome.as_ref(), teacher, cx);
+	let run_panel = examples_panel(page, examples, running, outcome.as_ref(), outdated, teacher, cx);
 	sheet(cx)
 		.id(reg("mock:answer"))
 		.w_full()
@@ -323,6 +320,7 @@ fn examples_panel(
 	examples: &[MockExample],
 	running: bool,
 	outcome: Option<&RunOutcomeRecord>,
+	outdated: bool,
 	teacher: &str,
 	cx: &App,
 ) -> AnyElement {
@@ -409,6 +407,8 @@ fn examples_panel(
 		.children(err)
 		.children(rows)
 		.children(printed)
+		// Last, so that an edit moves none of the results.
+		.children(outdated.then(|| Words::new("These results are from before your last change.", Role::Ui, tokens.text.three).named("mock", "run-outdated").wraps()))
 		.test_support()
 		.into_any_element()
 }

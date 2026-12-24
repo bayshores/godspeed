@@ -17,7 +17,7 @@ use gs_files::walk::{Skip, SkippedFiles, Walk, walk_linked_folder};
 use gs_json::{Json, Obj, json};
 
 use super::vault_skip::{godspeeds_new_notes, scan_skip};
-use super::files::{drop_file, import_running, new_file_id};
+use super::files::{LIST_NOT_SAVED, drop_file, import_running, new_file_id};
 use super::folder_triage::{GoneFiles, settle_changes, triage_done};
 use super::pipeline::enqueue_file;
 use super::state::SeenFile;
@@ -123,7 +123,9 @@ fn read_new_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) -> SpaceOutcom
 	app.stores.spaces.get_space(space_id).ok_or_else(|| SpaceFailure::thrown("the space went away"))
 }
 
-/// Unlink: the linked files leave the space, their facts with them.
+/// Unlink: the linked files leave the space, their facts with them. The folder stays linked when one
+/// could not leave, so the learner can unlink it again; until then the next scan adds back those
+/// that had left, as new files.
 pub(crate) fn unlink_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
 	let updated = {
 		// Held until the folder is unlinked, so no scan adds a dropped file back in between: a scan
@@ -138,8 +140,10 @@ pub(crate) fn unlink_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json
 			return fail("extraction_running", "A linked file is being turned into facts. Try again when it finishes.");
 		}
 		for file in &linked {
-			if let Some(current) = app.stores.spaces.get_space(space_id) {
-				drop_file(app, &current, file, false);
+			if let Some(current) = app.stores.spaces.get_space(space_id)
+				&& !drop_file(app, &current, file, false)
+			{
+				return fail("save_failed", LIST_NOT_SAVED);
 			}
 		}
 		app.spaces.folder_scans.lock().remove(space_id);
@@ -402,6 +406,34 @@ mod tests {
 		let record = app.stores.spaces.get_space(&id).unwrap();
 		assert!(!record["linkedFolder"].truthy());
 		assert!(record["files"].items().is_empty(), "files came back: {:?}", record["files"]);
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_folder_stays_linked_while_the_facts_of_its_files_cannot_be_removed() {
+		use gs_store::graph::Ledger;
+
+		use crate::app::test_support::{give_fact, set_writable};
+
+		let root = scratch_dir("unlink-facts-fail");
+		let app = test_app(&root);
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = json!({ "id": "f1", "origin": "linked", "name": "week1.md", "path": "week1.md", "kind": "study", "contentFp": "x", "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" });
+		app.stores.spaces.save_files(&id, vec![file], &[]).unwrap();
+		app.stores.spaces.update_space(&id, &json!({ "linkedFolder": root.join("notes").to_string_lossy() })).unwrap();
+		let graph_dir = give_fact(&app, &id, "f1");
+		let left = || {
+			let record = app.stores.spaces.get_space(&id).unwrap();
+			(record["linkedFolder"].truthy(), record["files"].items().len(), app.stores.graphs.read(Some(&id), Ledger::Nodes).unwrap().len())
+		};
+		set_writable(&graph_dir, false);
+		let refused = unlink_folder(&app, &id);
+		set_writable(&graph_dir, true);
+		assert_eq!(refused.map(drop).unwrap_err().code, "save_failed");
+		assert_eq!(left(), (true, 1, 1));
+
+		unlink_folder(&app, &id).map(drop).unwrap();
+		assert_eq!(left(), (false, 0, 0));
 	}
 
 	#[tokio::test]

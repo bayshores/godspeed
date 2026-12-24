@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, px};
+use gpui_kit::{App, Context, ElementId, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, px};
 
 use super::EarlierState;
 use super::ask::AskModel;
@@ -46,7 +46,9 @@ pub(crate) struct ProgressPage {
 	scroll_glide: Glide,
 	/// Another space was opened, so the page goes back to its top on its next draw.
 	back_to_top: bool,
-	side_scroll: ScrollHandle,
+	pub(crate) side_scroll: ScrollHandle,
+	/// The chat and the tab whose list `side_scroll` holds the place of.
+	side_shows: Option<(ElementId, RightTab)>,
 	pub(crate) file_place: Rc<FilePlace>,
 	/// The open file covers the page as last drawn.
 	file_over: bool,
@@ -101,6 +103,7 @@ impl ProgressPage {
 			scroll_glide: Glide::default(),
 			back_to_top: false,
 			side_scroll: ScrollHandle::new(),
+			side_shows: None,
 			file_place: Rc::default(),
 			file_over: false,
 			file_cover: None,
@@ -152,6 +155,16 @@ impl ProgressPage {
 			}
 		}
 		self.scroll_glide.drive(&self.scroll, window, cx);
+	}
+
+	/// The right column of `chat` shows `tab`. Another tab, or another chat's, opens at its top. An
+	/// open file scrolls by itself, so the list it covers keeps its place.
+	pub(crate) fn side_shown(&mut self, chat: &ElementId, tab: RightTab) {
+		let shows = Some((chat.clone(), tab));
+		if tab != RightTab::File && self.side_shows != shows {
+			scroll::place(&self.side_scroll, px(0.));
+			self.side_shows = shows;
+		}
 	}
 
 	/// Empties the Find field after a switch of spaces, so a query typed in one space never shows in

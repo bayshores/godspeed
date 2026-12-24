@@ -6,7 +6,7 @@
 |---|---|
 | Import law (§2) | Cargo: a crate can only use the crates its `Cargo.toml` names, and Cargo refuses a cycle |
 | Time goes through the app clock (no `SystemTime::now`, no tokio timers), writes through atomic writers (no bare `fs::write`), nothing writes to stdout | `clippy.toml` |
-| No `unsafe` outside the few places that name a reason (`#[expect(unsafe_code, reason = …)]`: the app's operating system modules, its GTK host and the crash handler) | `unsafe_code = "deny"` in workspace lints |
+| No `unsafe` outside the few places that name a reason (`#[expect(unsafe_code, reason = …)]`: the app's operating system modules, its GTK host, the crash handler and the start of the login shell) | `unsafe_code = "deny"` in workspace lints |
 | Rust warnings are errors; no crate declares an unused dependency | `cargo clippy -D warnings`, `cargo machete` (`npm run rust:check`) |
 | Prompt files are compiled into the app | `include_str!` in `agent::teacher::prompts` |
 

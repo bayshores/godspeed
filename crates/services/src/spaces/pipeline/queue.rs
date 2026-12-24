@@ -492,7 +492,8 @@ fn sorts_on_read(file: &Json) -> bool {
 
 /// A file whose facts come from another (a recording from its lecture's transcript, a .tex from
 /// its PDF): ready with no facts of its own (any from an earlier read go, so nothing is in the
-/// graph twice). A recording's saved transcript stays in case it is needed again.
+/// graph twice; while they cannot go, it stays unread). A recording's saved transcript stays in case
+/// it is needed again.
 fn take_facts_from(app: &Arc<App>, record: &Json, file: &Json, transcript_id: Option<&str>) {
 	let space_id = record["id"].str_or_empty();
 	let file_id = file["id"].str_or_empty();
@@ -500,6 +501,7 @@ fn take_facts_from(app: &Arc<App>, record: &Json, file: &Json, transcript_id: Op
 		&& let Err(err) = drop_source_facts(app, space_id, source_id)
 	{
 		eprintln!("[spaces] could not drop the facts of {file_id}: {err}");
+		return;
 	}
 	if file["contentFp"].truthy() {
 		drop_from_search(app, space_id, file_id);
@@ -967,6 +969,32 @@ mod tests {
 		assert_eq!((&tex["status"], &tex["pdfId"], tex["contentFp"].as_str(), tex.get("sourceId")), (&json!("ready"), &pdf["id"], Some(""), None), "{tex:?}");
 		assert!(agent.sent().iter().any(|m| m["type"].as_str() == Some("send")), "its read had begun");
 		assert_eq!(app.stores.graphs.read_sources(Some(&space_id)).unwrap(), Vec::<Json>::new(), "the .tex left its facts in the graph");
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_tex_whose_old_facts_cannot_be_removed_is_not_marked_as_read() {
+		use gs_store::graph::Ledger;
+
+		use crate::app::test_support::{give_fact, set_writable};
+
+		let root = scratch_dir("tex-facts-fail");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let tex = json!({ "id": "f_tex", "origin": "copied", "name": "HW 3.tex", "path": "f_tex/HW 3.tex", "kind": "study", "contentFp": "x", "sourceId": source_id_for(&space_id, "f_tex"), "status": "pending", "addedAt": "2030-01-01T00:00:00.000Z" });
+		app.stores.spaces.save_files(&space_id, vec![tex], &[]).unwrap();
+		let graph_dir = give_fact(&app, &space_id, "f_tex");
+		let record = app.stores.spaces.get_space(&space_id).unwrap();
+		let saved = || file_in(&app.stores.spaces.get_space(&space_id).unwrap(), "f_tex").unwrap().clone();
+		let tex = saved();
+		set_writable(&graph_dir, false);
+		take_facts_from(&app, &record, &tex, None);
+		set_writable(&graph_dir, true);
+		assert_eq!(saved(), tex, "its facts are still in the graph");
+
+		take_facts_from(&app, &record, &tex, None);
+		assert_eq!((saved()["status"].as_str(), saved().get("sourceId")), (Some("ready"), None));
+		assert!(app.stores.graphs.read(Some(&space_id), Ledger::Nodes).unwrap().is_empty());
 	}
 
 	/// Where a reading is asked whether its file is logistics.

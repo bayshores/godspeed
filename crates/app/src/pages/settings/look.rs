@@ -2,10 +2,10 @@
 //! `look`; while the darkness slider or a color strip is dragged the window follows and
 //! nothing is saved until it is let go. Leaving Settings before that drops the drag.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{Context, SharedString, Task, Window};
+use gs_base::tasks;
 use gs_core::contracts::oklch::{Oklch, oklch_of, rgb_of};
 use gs_core::contracts::space::SPACE_VIVID;
 use gs_core::records::settings_look::BACKGROUND_MAX_LIGHTNESS;
@@ -13,8 +13,8 @@ use gs_json::{Json, json};
 use gs_services::app::merge_changes;
 
 use super::SettingsPage;
+use super::picker::SettingsPicker;
 use crate::bridge::{self, SaveLine, SaveWork};
-use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::records::Read;
 use crate::records::settings_page::{AppearanceSettingsRecord, Background, BackgroundKind, choose_background_picture_now, patch_look_now, read_settings_snapshot};
 
@@ -37,8 +37,6 @@ pub(crate) struct LookState {
 	/// Picks made so far, a picture chosen among them.
 	picks: u64,
 	_choose: Task<()>,
-	/// The open file chooser. The notes folder's has its own, so neither drops the other's answer.
-	_picker: Task<()>,
 }
 
 /// A job on the look's line: one field to save, or a read of the saved look to show. Both run on
@@ -120,7 +118,6 @@ impl Default for LookState {
 			read_back: false,
 			picks: 0,
 			_choose: Task::ready(()),
-			_picker: Task::ready(()),
 		}
 	}
 }
@@ -177,22 +174,15 @@ impl SettingsPage {
 		if self.look.choosing {
 			return;
 		}
-		let (page, failed) = (cx.weak_entity(), cx.weak_entity());
-		self.look._picker = pick_paths(
-			PickOptions { files: true, directories: false, multiple: false, prompt: Some("Use as background".into()) },
-			Rc::new(move |paths, cx| {
-				if let Some(path) = paths.into_iter().next() {
-					let _ = page.update(cx, |page, cx| page.use_picture(path, cx));
-				}
-			}),
-			move |why, cx| {
-				let _ = failed.update(cx, |page, cx| {
-					page.look.picture_error = Some(why);
-					cx.notify();
-				});
-			},
-			cx,
-		);
+		let Some(app) = self.app.clone() else { return };
+		SettingsPicker {
+			prompt: "Use as background",
+			file: true,
+			land: Self::use_picture,
+			error: |page| &mut page.look.picture_error,
+			save: |app, path| tasks::spawn("choose-background-picture", async move { choose_background_picture_now(&app, path).await }),
+		}
+		.open(app, cx);
 	}
 
 	pub(crate) fn use_picture(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
@@ -207,15 +197,13 @@ impl SettingsPage {
 			match result.and_then(|chosen| chosen) {
 				// The saved look is read on the saves' own line, after any pick still waiting there.
 				Ok(()) => {
-					let _ = page.frame.update(cx, |frame, _| frame.read_picture_again());
 					// The services saved the picture as the background on their own, before or after a
 					// pick made meanwhile, so the newest one is saved again behind both.
 					if let Some(app) = page.app.clone() {
 						let kind = if page.look.picked_since { page.appearance_now().kind } else { BackgroundKind::Picture };
 						page.look.jobs.push(LookJob::Save(app, json!({ "backdrop": { "kind": kind.stored() } })), LOOK_JOBS, cx);
 					}
-					page.look.read_back = true;
-					page.read_back_when_settled(false, cx);
+					page.show_saved_look(cx);
 				}
 				Err(why) => {
 					eprintln!("[settings] the background picture was not used: {why}");
@@ -224,6 +212,13 @@ impl SettingsPage {
 			}
 			cx.notify();
 		});
+	}
+
+	/// Shows the look as the services saved it on their own, for a new picture.
+	pub(super) fn show_saved_look(&mut self, cx: &mut Context<Self>) {
+		let _ = self.frame.update(cx, |frame, _| frame.read_picture_again());
+		self.look.read_back = true;
+		self.read_back_when_settled(false, cx);
 	}
 
 	/// Remove picture: the fog takes its place, and the services remove the kept file.

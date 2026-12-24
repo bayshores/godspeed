@@ -1,25 +1,28 @@
 //! State and service actions for Settings (`Place::Settings`): General, Appearance, Teacher and
 //! Plugins section routing.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_base::events::EventKind;
+use gs_base::tasks;
 use gs_json::{Json, json};
+use gs_services::vault::change_vault;
 
 mod look;
+pub(crate) mod picker;
 
 pub(crate) use look::plain_start;
 
+use self::picker::SettingsPicker;
 use super::settings_plugins::SettingsPluginsPage;
 use super::settings_teacher::SettingsTeacherPage;
 use super::settings_teaching::SettingsTeachingPage;
 use crate::bridge;
 use crate::frame::Frame;
-use crate::kit::files_in::{PICK_AGAIN, PickOptions, pick_paths};
+use crate::kit::files_in::PICK_AGAIN;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::files_ops::{open_vault_path, reveal_or_open_path};
@@ -90,7 +93,6 @@ pub(crate) struct SettingsPage {
 	_read: Task<()>,
 	_save: Task<()>,
 	_vault: Task<()>,
-	_picker: Task<()>,
 	_subs: Vec<Subscription>,
 }
 
@@ -153,7 +155,6 @@ impl SettingsPage {
 			_read: Task::ready(()),
 			_save: Task::ready(()),
 			_vault: Task::ready(()),
-			_picker: Task::ready(()),
 			_subs: vec![sub_font, sub_vault, sub_teacher, sub_teaching, sub_plugins],
 		}
 	}
@@ -371,26 +372,18 @@ impl SettingsPage {
 		if self.vault_busy {
 			return;
 		}
-		if self.app.is_none() {
+		let Some(app) = self.app.clone() else {
 			self.open_vault_field(window, cx);
 			return;
+		};
+		SettingsPicker {
+			prompt: "Pick a notes folder",
+			file: false,
+			land: |page: &mut Self, path, cx| page.land_picked_folder(&path.to_string_lossy(), cx),
+			error: |page| &mut page.vault_error,
+			save: |app, path| tasks::spawn_blocking("change-vault", move || change_vault(&app, &vault_path_body(Some(&path.to_string_lossy()))).map(drop)),
 		}
-		let (page, failed) = (cx.weak_entity(), cx.weak_entity());
-		self._picker = pick_paths(
-			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Pick a notes folder".into()) },
-			Rc::new(move |paths, cx| {
-				if let Some(path) = paths.into_iter().next() {
-					let _ = page.update(cx, |page, cx| page.land_picked_folder(&path.to_string_lossy(), cx));
-				}
-			}),
-			move |why, cx| {
-				let _ = failed.update(cx, |page, cx| {
-					page.vault_error = Some(why);
-					cx.notify();
-				});
-			},
-			cx,
-		);
+		.open(app, cx);
 	}
 
 	/// The folder chosen in the picker. One chosen while another change runs is not taken, and the
@@ -466,7 +459,7 @@ impl SettingsPage {
 		self.vault_busy = true;
 		self.vault_error = None;
 		cx.notify();
-		self._vault = bridge::read(cx, "change-vault", move || gs_services::vault::change_vault(&app, &body), |page, result, cx| {
+		self._vault = bridge::read(cx, "change-vault", move || change_vault(&app, &body), |page, result, cx| {
 			page.vault_busy = false;
 			match result.and_then(|r| r) {
 				Ok(next) => {

@@ -18,7 +18,7 @@ pub fn run(input: &Json) -> Json {
 		.map(|step| {
 			let source = &step["source"];
 			let source = MergeSource { folded_at: source["foldedAt"].as_str().unwrap().to_owned(), coverage: source["coverage"].as_arr().cloned() };
-			let (stats, delta) = merge_findings(step["chatId"].as_str().unwrap(), &step["findings"], &state.view(), &source);
+			let (stats, delta) = merge_findings(step["chatId"].as_str().unwrap(), &step["findings"], &[], &state.view(), &source);
 			state.apply(delta);
 			stats
 		})

@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use gs_json::{Json, json};
 
 use super::graph::{GraphDelta, GraphLedgers};
-use super::ledger_lines::touches;
+use super::ledger_lines::{members_of, touches};
 
 /// Whether the graph keeps what a deleted chat taught.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -74,13 +74,6 @@ fn with_fields(line: &Json, fields: impl IntoIterator<Item = (&'static str, Json
 		}
 	}
 	out
-}
-
-/// The chain's conclusion followed by its premises.
-fn members_of(chain: &Json) -> Vec<&str> {
-	let mut ids: Vec<&str> = chain["conclusion"].as_str().into_iter().collect();
-	ids.extend(chain["premises"].strs());
-	ids
 }
 
 /// Computes the pure `GraphDelta` that removes one chat's traces from `ledgers`. Idempotent: a
