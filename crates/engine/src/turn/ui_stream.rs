@@ -141,9 +141,11 @@ struct Wire {
 	/// The log index of a `TextEnd` appended after `update_slot` so late subscribers see the
 	/// paused caret state without replaying a frozen cursor.
 	text_end_slot: Option<usize>,
-	/// The text already finalized via `MessageEnd` right before an inline godspeed tool started,
-	/// so the step's later `AgentEvent::MessageEnd` does not emit a duplicate paragraph.
-	ended_before_tool: Option<String>,
+	/// The length of the open step's text, as last shown.
+	step_len: usize,
+	/// How much of the open step's text went out as `MessageEnd` above a tool row. The step stays
+	/// open until a result comes, and only what follows this part shows below the row.
+	ended_len: usize,
 	/// Call ids whose `ToolStart` was emitted to views.
 	emitted_tools: HashSet<String>,
 	/// Started godspeed tool args remembered by `call_id` so a hidden godspeed tool that fails can
@@ -162,6 +164,12 @@ fn assistant_text(message: &Json) -> Option<String> {
 		return None;
 	}
 	Some(shown_text_of(&message["content"], None).join("\n\n"))
+}
+
+/// What follows the first `ended` bytes of a step's text. Those can change a little once their row
+/// began (a source mark that closed), so the cut moves on to the next whole letter.
+fn below_row(text: &str, ended: usize) -> &str {
+	(ended..text.len()).find_map(|at| text.get(at..)).unwrap_or_default().trim_start_matches('\n')
 }
 
 impl Wire {
@@ -248,15 +256,21 @@ impl Turn {
 				if let Some(text) = assistant_text(&message)
 					&& !text.is_empty()
 				{
-					self.push_update(text);
+					self.push_update(&text);
 				}
 			}
 			AgentEvent::TextEnd => {
 				self.push_text_end();
 			}
+			// The void words stay above their row, and the new ones show whole below it.
+			AgentEvent::TextRestart(message) => {
+				let kept = assistant_text(&message).unwrap_or_default().len();
+				let mut wire = self.wire.lock();
+				wire.ended_len = wire.ended_len.min(kept);
+			}
 			AgentEvent::MessageEnd(message) => {
 				if let Some(text) = assistant_text(&message) {
-					self.push_message_end(text);
+					self.push_message_end(&text);
 				}
 			}
 			AgentEvent::ToolExecutionStart { tool_call_id, tool_name, args } => {
@@ -289,19 +303,20 @@ impl Turn {
 		}
 	}
 
-	fn push_update(self: &Arc<Self>, text: String) {
+	fn push_update(self: &Arc<Self>, step_text: &str) {
 		let mut wire = self.wire.lock();
 		if wire.settled {
 			return;
 		}
-		// Ignore redundant updates matching text already finalized before an inline tool.
-		if wire.update_slot.is_none() && wire.ended_before_tool.as_deref() == Some(text.as_str()) {
+		let text = below_row(step_text, wire.ended_len);
+		if text.is_empty() {
 			return;
 		}
+		wire.step_len = step_text.len();
 		// Ignore redundant updates with identical text (such as a toolCall attaching to the
 		// current assistant message after TextEnd already paused the caret).
 		if let Some(i) = wire.update_slot
-			&& matches!(wire.log.get(i), Some(TurnStreamEvent::MessageUpdate(prev)) if prev == &text)
+			&& matches!(wire.log.get(i), Some(TurnStreamEvent::MessageUpdate(prev)) if prev == text)
 		{
 			return;
 		}
@@ -311,7 +326,7 @@ impl Turn {
 		{
 			wire.log.remove(end_slot);
 		}
-		let event = TurnStreamEvent::MessageUpdate(text);
+		let event = TurnStreamEvent::MessageUpdate(text.to_owned());
 		match wire.update_slot {
 			Some(i) => wire.log[i] = event.clone(),
 			None => {
@@ -349,9 +364,9 @@ impl Turn {
 		if let Some(slot) = wire.update_slot.take()
 			&& let Some(TurnStreamEvent::MessageUpdate(text)) = wire.log.get(slot).cloned()
 		{
-			let event = TurnStreamEvent::MessageEnd(text.clone());
+			let event = TurnStreamEvent::MessageEnd(text);
 			wire.log[slot] = event.clone();
-			wire.ended_before_tool = Some(text);
+			wire.ended_len = wire.step_len;
 			wire.broadcast(&event);
 		}
 	}
@@ -412,7 +427,7 @@ impl Turn {
 		wire.broadcast(&event);
 	}
 
-	fn push_message_end(&self, text: String) {
+	fn push_message_end(&self, step_text: &str) {
 		let mut wire = self.wire.lock();
 		if wire.settled {
 			return;
@@ -428,13 +443,11 @@ impl Turn {
 		// message is superseded instead of sent twice.
 		wire.pending = None;
 		wire.flush_armed = None;
-		if slot.is_none() && wire.ended_before_tool.take().is_some() {
-			return;
-		}
+		let text = below_row(step_text, std::mem::take(&mut wire.ended_len));
 		if text.is_empty() && slot.is_none() {
 			return;
 		}
-		let event = TurnStreamEvent::MessageEnd(text);
+		let event = TurnStreamEvent::MessageEnd(text.to_owned());
 		match slot {
 			Some(i) => wire.log[i] = event.clone(),
 			None => wire.log.push(event.clone()),
@@ -514,6 +527,7 @@ mod tests {
 
 	use super::*;
 	use crate::turn::messages::agent_model;
+	use crate::turn::record::TranscriptBuilder;
 	use crate::turn::session_turn::SessionTurnSpec;
 	use crate::turn::tool_host::ToolHost;
 
@@ -653,6 +667,105 @@ mod tests {
 		assert!(matches!(&replayed[2], TurnStreamEvent::ToolEnd { call_id, .. } if call_id == "t1"));
 		assert_eq!(replayed[3], TurnStreamEvent::MessageEnd("Paragraph 2.".to_owned()));
 		assert_eq!(replayed[4], TurnStreamEvent::Done);
+	}
+
+	fn tool_starts(handle: &TurnHandle, id: &str) {
+		handle.0.handle(AgentEvent::ToolExecutionStart { tool_call_id: id.to_owned(), tool_name: "read_space".to_owned(), args: json!({}) });
+	}
+
+	/// What a view that attaches now reads: each text, and each row's call.
+	fn replay(handle: &TurnHandle) -> Vec<String> {
+		let mut view = handle.subscribe();
+		std::iter::from_fn(|| view.try_recv().ok())
+			.map(|event| match event {
+				TurnStreamEvent::MessageUpdate(text) => format!("update {text}"),
+				TurnStreamEvent::MessageEnd(text) => format!("end {text}"),
+				TurnStreamEvent::ToolStart(call) => format!("row {}", call.call_id),
+				other => format!("{other:?}"),
+			})
+			.collect()
+	}
+
+	/// The teacher writes on in the same step while its lookups run, and one ends in the middle of
+	/// a paragraph.
+	#[tokio::test]
+	async fn words_written_while_lookups_run_show_once_below_their_rows() {
+		let handle = dummy_handle(25);
+		let mut live = handle.subscribe();
+		let mut record = TranscriptBuilder::new(json!({}), []);
+		let mut emit = |event: AgentEvent| handle.0.handle(event);
+		record.text_done("One.".to_owned(), &mut emit);
+		record.tool_call("c1", "read_space", &json!({}), &mut emit);
+		tool_starts(&handle, "c1");
+		record.delta("Two", None, &mut emit);
+		clock::sleep(60).await;
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::MessageUpdate("One.".to_owned())));
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::MessageEnd("One.".to_owned())));
+		assert!(matches!(live.try_recv().ok(), Some(TurnStreamEvent::ToolStart(call)) if call.call_id == "c1"));
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::MessageUpdate("Two".to_owned())), "the first paragraph has ended above the row");
+
+		record.text_done("Two.".to_owned(), &mut emit);
+		record.tool_call("c2", "read_space", &json!({}), &mut emit);
+		tool_starts(&handle, "c2");
+		record.delta("Thr", None, &mut emit);
+		record.tool_result(json!({ "role": "toolResult", "toolCallId": "c1" }), &mut emit);
+		assert_eq!(replay(&handle), ["end One.", "row c1", "end Two.", "row c2", "update Thr"]);
+		record.text_done("Three.".to_owned(), &mut emit);
+		record.delta("Four.", None, &mut emit);
+		assert_eq!(replay(&handle), ["end One.", "row c1", "end Two.", "row c2", "end Three.", "update Four."], "the next step shows whole");
+	}
+
+	#[tokio::test]
+	async fn a_paragraph_written_again_shows_whole_below_its_row() {
+		let handle = dummy_handle(25);
+		let mut record = TranscriptBuilder::new(json!({}), []);
+		let mut emit = |event: AgentEvent| handle.0.handle(event);
+		record.text_done("One.".to_owned(), &mut emit);
+		record.delta("The answer is th", None, &mut emit);
+		record.tool_call("c1", "read_space", &json!({}), &mut emit);
+		tool_starts(&handle, "c1");
+		record.restart_text(&mut emit);
+		record.delta("Three", None, &mut emit);
+		record.text_done("Three.".to_owned(), &mut emit);
+		assert_eq!(replay(&handle), ["end One.\n\nThe answer is th", "row c1", "update Three."]);
+	}
+
+	#[tokio::test]
+	async fn a_paragraph_begun_before_its_row_goes_on_below_it() {
+		let handle = dummy_handle(25);
+		handle.0.handle(AgentEvent::MessageUpdate(assistant("One.\n\nTwo beg")));
+		tool_starts(&handle, "c1");
+		handle.0.handle(AgentEvent::MessageUpdate(assistant("One.\n\nTwo began.")));
+		handle.0.handle(AgentEvent::MessageEnd(assistant("One.\n\nTwo began.")));
+		assert_eq!(replay(&handle), ["end One.\n\nTwo beg", "row c1", "end an."]);
+	}
+
+	/// The same through the record, where one of the agent's own tools starts inside a paragraph.
+	#[tokio::test]
+	async fn a_paragraph_that_an_own_tool_starts_in_goes_on_below_its_row() {
+		let handle = dummy_handle(25);
+		let mut record = TranscriptBuilder::new(json!({}), []);
+		let mut emit = |event: AgentEvent| handle.0.handle(event);
+		record.delta("Two beg", None, &mut emit);
+		record.own_tool_start("r1", "Read", &json!({ "file_path": "a.rs" }), &mut emit);
+		record.delta("an.", None, &mut emit);
+		record.text_done("Two began.".to_owned(), &mut emit);
+		record.delta("Three", None, &mut emit);
+		record.text_done("Three.".to_owned(), &mut emit);
+		assert_eq!(replay(&handle), ["end Two beg", "row r1", "end an.", "update Three."]);
+	}
+
+	/// A source mark cut by its row can change length once it closes, so the row's place in the
+	/// words may fall inside a letter, or past their end.
+	#[tokio::test]
+	async fn words_that_changed_above_a_row_never_break_the_ones_below_it() {
+		let handle = dummy_handle(25);
+		handle.0.handle(AgentEvent::MessageUpdate(assistant("See [[a")));
+		tool_starts(&handle, "c1");
+		handle.0.handle(AgentEvent::MessageUpdate(assistant("See")));
+		assert_eq!(replay(&handle), ["end See [[a", "row c1"]);
+		handle.0.handle(AgentEvent::MessageEnd(assistant("See \u{E9}\u{E9}\u{E9}t\u{E9}.")));
+		assert_eq!(replay(&handle), ["end See [[a", "row c1", "end \u{E9}t\u{E9}."]);
 	}
 
 	#[tokio::test]

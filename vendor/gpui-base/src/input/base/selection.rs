@@ -40,6 +40,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.undo_manager.break_transaction_coalescing();
         self.selections.remove_all_but_active();
         self.set_selection(range.start, range.end);
+        // Modified for godspeed: Shift+Down goes on from the selection's end, not from the click.
+        self.update_preferred_column();
         self.selected_word_range = Some(*self.active_selection());
         self.last_clicked_range = Some(self.selected_range());
         cx.notify()
@@ -53,6 +55,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.undo_manager.break_transaction_coalescing();
         self.selections.remove_all_but_active();
         self.set_selection(range.start, range.end);
+        // Modified for godspeed: as in `select_word`.
+        self.update_preferred_column();
         self.selected_word_range = None;
         self.last_clicked_range = Some(self.selected_range());
         cx.notify()

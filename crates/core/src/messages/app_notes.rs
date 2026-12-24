@@ -53,7 +53,7 @@ pub fn app_note_for(record: &Json, input: &ChatInput, asked: Option<&Json>, test
 	let mut details = json!({});
 	match input {
 		// A skipped quiz has no keep to tell about; the ones answered before it wait for the next answer.
-		ChatInput::Answer { tool_call_id, answer, .. } if !answer["dismissed"].truthy() => lines.extend(keep_notes(messages, &answered_since_keep_note(messages, tool_call_id)).into_iter().map(str::to_owned)),
+		ChatInput::Answer { tool_call_id, answer } if !answer["dismissed"].truthy() => lines.extend(keep_notes(messages, &answered_since_keep_note(messages, tool_call_id)).into_iter().map(str::to_owned)),
 		ChatInput::Text { about: Some(About::Opener(opener)), .. } => {
 			lines.push(format!("[Opener] {}: he asked about it before answering; it stays open. Answer his question and end your turn.", opener_topic(record, opener)));
 			lines.extend(shown_openers(messages).get(opener).and_then(|shown| shown_options_note(&shown["quiz"], Some(opener))));
@@ -355,7 +355,7 @@ mod tests {
 		let told = json!({ "messages": messages });
 		assert!(app_note_for(&told, &ChatInput::Next, None, None).is_none(), "once");
 		messages.push(reviewed("Regularization", graded(true, "x", 80)));
-		let answer = ChatInput::Answer { tool_call_id: "q".into(), answer: json!({}), attachments: None };
+		let answer = ChatInput::Answer { tool_call_id: "q".into(), answer: json!({}) };
 		assert_eq!(app_note_for(&json!({ "messages": messages }), &answer, None, None).unwrap()["content"], json!("[From earlier] Regularization right, sure 4 of 5."));
 	}
 
@@ -386,7 +386,7 @@ mod tests {
 	#[test]
 	fn the_keep_note_follows_his_answer_to_its_quiz() {
 		let record = json!({ "messages": kept(Some("keep.fits not shown: this topic already has an analogy.")), "tree": tree() });
-		let answer = |id: &str| ChatInput::Answer { tool_call_id: id.into(), answer: json!({ "kind": "quiz", "correct": true }), attachments: None };
+		let answer = |id: &str| ChatInput::Answer { tool_call_id: id.into(), answer: json!({ "kind": "quiz", "correct": true }) };
 		assert_eq!(app_note_for(&record, &answer("q5"), None, None).unwrap()["content"], json!("keep.fits not shown: this topic already has an analogy."));
 		assert!(app_note_for(&record, &answer("q9"), None, None).is_none(), "another quiz");
 		assert!(app_note_for(&json!({ "messages": kept(None) }), &answer("q5"), None, None).is_none(), "nothing to say");
@@ -404,7 +404,7 @@ mod tests {
 			check("q4", spacing),
 			result("q3", json!({ "kind": "quiz", "correct": true })),
 		];
-		let answer = |id: &str| ChatInput::Answer { tool_call_id: id.into(), answer: json!({}), attachments: None };
+		let answer = |id: &str| ChatInput::Answer { tool_call_id: id.into(), answer: json!({}) };
 		let note = app_note_for(&json!({ "messages": messages.clone() }), &answer("q4"), None, None).unwrap();
 		assert_eq!(note["content"], json!(format!("{long}\n{spacing}")), "the sibling answered first keeps its note");
 		messages.extend([result("q4", json!({ "kind": "quiz", "correct": true })), note]);
@@ -417,7 +417,7 @@ mod tests {
 	#[test]
 	fn a_skipped_quiz_sends_no_keep_note() {
 		let record = json!({ "messages": kept(Some("keep.fits not shown: this topic already has an analogy.")), "tree": tree() });
-		let answer = |answer: Json| ChatInput::Answer { tool_call_id: "q5".into(), answer, attachments: None };
+		let answer = |answer: Json| ChatInput::Answer { tool_call_id: "q5".into(), answer };
 		assert!(app_note_for(&record, &answer(json!({ "kind": "quiz", "dismissed": true })), None, None).is_none());
 		assert!(app_note_for(&record, &answer(json!({ "kind": "quiz", "correct": true })), None, None).is_some(), "answered, it does");
 	}
@@ -430,7 +430,7 @@ mod tests {
 		let line = "[Analogy dropped] Regularization: \"The leash fits one part\"";
 		let note = app_note_for(&record, &ChatInput::Next, None, None).unwrap();
 		assert_eq!(note["content"], json!(line));
-		let answer = ChatInput::Answer { tool_call_id: "q6".into(), answer: json!({}), attachments: None };
+		let answer = ChatInput::Answer { tool_call_id: "q6".into(), answer: json!({}) };
 		assert_eq!(app_note_for(&record, &answer, None, None).unwrap()["content"], json!(line));
 		messages.push(note);
 		assert!(app_note_for(&json!({ "messages": messages.clone(), "tree": tree() }), &ChatInput::Next, None, None).is_none(), "once");

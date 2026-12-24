@@ -15,6 +15,8 @@ pub enum AgentEvent {
 	MessageUpdate(Json),
 	/// The active streaming text block finished before a tool call or message end.
 	TextEnd,
+	/// The text block being written is void and comes again: the assistant message without it.
+	TextRestart(Json),
 	MessageEnd(Json),
 	ToolExecutionStart { tool_call_id: String, tool_name: String, args: Json },
 	ToolExecutionEnd { tool_call_id: String, tool_name: String, output: Option<Json>, is_error: bool },

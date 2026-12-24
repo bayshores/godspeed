@@ -144,7 +144,7 @@ fn text(words: &str) -> ChatInput {
 
 fn right(tool_call_id: &str) -> ChatInput {
 	let answer = json!({ "kind": "quiz", "dontKnow": false, "correct": true, "answers": [{ "index": 2, "label": "6", "value": "B" }], "confidence": 80 });
-	ChatInput::Answer { tool_call_id: tool_call_id.to_owned(), answer, attachments: None }
+	ChatInput::Answer { tool_call_id: tool_call_id.to_owned(), answer }
 }
 
 /// A Study lesson on Regularization whose learner asked to start, and the teacher's first turn.

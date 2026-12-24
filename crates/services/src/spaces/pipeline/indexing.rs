@@ -11,7 +11,7 @@ use gs_core::contracts::space::{extension_of, is_recording_file, is_transcript_f
 use gs_core::spaces::file_state::FileStatus;
 use gs_json::Json;
 
-use super::queue::{TextError, file_text, still_there};
+use super::queue::{TextError, drop_replaced_from_search, file_text, still_there};
 use crate::spaces::files::file_in;
 use crate::spaces::space_card::{space_file_path, transcript_path_of};
 use crate::spaces::text_cache::{read_kept_pages, reading_of};
@@ -20,7 +20,8 @@ use crate::App;
 /// Puts this version of a file (study or info) in the space's search index. `text` is the
 /// pipeline's text when it was already read. Captions are indexed from the raw file (search keeps
 /// their times); a recording only once its transcript exists (never transcribed for search alone).
-/// Best effort: a failure is logged and the file goes on.
+/// Best effort: a failure is logged and the file goes on. With no text to read, what the file held
+/// before leaves the index.
 pub(super) async fn index_for_search(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path, fp: &str, text: Option<&str>) {
 	let (name, file_id) = (file["name"].str_or_empty(), file["id"].str_or_empty());
 	let kept = if extension_of(name) == ".pdf" { read_kept_pages(app, space_id, file_id, fp) } else { BTreeMap::new() };
@@ -49,7 +50,10 @@ pub(super) async fn index_for_search(app: &Arc<App>, space_id: &str, file: &Json
 			};
 			app.search.index_space_file(space_id, file_id, name, &indexed_fp, &gs_pdf::with_kept_pages(&source, &kept), still_listed).await
 		}
-		Err(err) => Err(err),
+		Err(err) => {
+			drop_replaced_from_search(app, space_id, file_id, fp).await;
+			Err(err)
+		}
 	};
 	if let Err(err) = indexed {
 		eprintln!("[spaces] could not index {name} for search: {err}");
@@ -79,13 +83,14 @@ fn keeps_older_index(name: &str, has_older_index: bool, online_only: bool) -> bo
 /// time, each reading the kept pages when its turn comes, so the last one to run has every page.
 pub(in crate::spaces) fn reindex_kept_pages(app: &Arc<App>, space_id: &str, file_id: &str) {
 	static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-	let Some(record) = app.stores.spaces.get_space(space_id) else { return };
-	let Some(file) = file_in(&record, file_id).cloned() else { return };
-	let Some(abs) = space_file_path(app, &record, &file) else { return };
-	let (app, space_id) = (app.clone(), space_id.to_owned());
+	let (app, space_id, file_id) = (app.clone(), space_id.to_owned(), file_id.to_owned());
 	detach("spaces", async move {
 		let _turn = ONE_AT_A_TIME.lock().await;
-		index_for_search(&app, &space_id, &file, Path::new(&abs), file["contentFp"].str_or_empty(), None).await;
+		// Looked up only now: the file can be replaced during the wait.
+		let Some(record) = app.stores.spaces.get_space(&space_id) else { return };
+		let Some(file) = file_in(&record, &file_id) else { return };
+		let Some(abs) = space_file_path(&app, &record, file) else { return };
+		index_for_search(&app, &space_id, file, Path::new(&abs), file["contentFp"].str_or_empty(), None).await;
 	});
 }
 
@@ -247,6 +252,55 @@ mod tests {
 		index_for_search(&app, &space_id, file, Path::new(&abs), &new_fp, Some("Rivers carve valleys.")).await;
 		let after = app.search.search_space_files(&space_id, files, "rivers", 5).await.unwrap().0;
 		assert!(after.contains("Rivers carve valleys") && !after.contains("Cells divide"), "{after}");
+	}
+
+	/// Waits until the file with the contents `fp` has failed to read and no queue runs.
+	async fn wait_failed(app: &App, space_id: &str, file_id: &str, fp: &str) {
+		for _ in 0..400 {
+			let file = file_in(&app.stores.spaces.get_space(space_id).unwrap(), file_id).unwrap().clone();
+			if file["contentFp"].as_str() == Some(fp) && FileStatus::of(&file) == Some(FileStatus::Failed) && app.spaces.queues.lock().is_empty() {
+				return;
+			}
+			clock::sleep(10).await;
+		}
+		panic!("{file_id} did not fail to read");
+	}
+
+	#[tokio::test]
+	async fn a_file_replaced_by_one_that_cannot_be_read_is_not_searched_by_its_old_words() {
+		let root = scratch_dir("replaced-unreadable-search");
+		let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+		let app = App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), search_resources(&root, repo)), None);
+		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let fp_of = |bytes: &[u8]| gs_base::hash::sha256_hex(bytes)[..16].to_owned();
+		for (name, kind) in [("Notes.docx", FileKind::Study), ("Rules.docx", FileKind::Info)] {
+			let old = name.as_bytes();
+			let file_id = write_agent_file(&app, &space_id, name, old, kind).unwrap().0["id"].as_str().unwrap().to_owned();
+			// The first version's text, saved before the queue first runs, so it needs no real Word file.
+			write_cached_text(&app, &space_id, &file_id, name, &fp_of(old), "Cells divide.");
+			wait_indexed(&app, &space_id, &file_id, &indexed_fp(name, &fp_of(old), &BTreeMap::new())).await;
+
+			let space = app.stores.spaces.get_space(&space_id).unwrap();
+			let abs = space_file_path(&app, &space, file_in(&space, &file_id).unwrap()).unwrap();
+			let new = b"not a Word file".as_slice();
+			fsx::write_atomic(Path::new(&abs), new, None).unwrap();
+			retry_file(&app, &space_id, &file_id).unwrap();
+			wait_failed(&app, &space_id, &file_id, &fp_of(new)).await;
+			assert_eq!(app.search.file_extents(&space_id).get(&file_id), None, "{name}");
+
+			// Words of these same contents stay through a read that fails.
+			app.search.index_space_file(&space_id, &file_id, name, &fp_of(new), "Rivers carve valleys.", || Some(())).await.unwrap();
+			retry_file(&app, &space_id, &file_id).unwrap();
+			clock::sleep(50).await;
+			wait_failed(&app, &space_id, &file_id, &fp_of(new)).await;
+			index_unindexed_files(&app).await;
+			assert!(app.search.is_file_indexed(&space_id, &file_id, &fp_of(new)), "{name}");
+
+			// Old words that an older version left behind go at the next start.
+			app.search.index_space_file(&space_id, &file_id, name, &fp_of(old), "Cells divide.", || Some(())).await.unwrap();
+			index_unindexed_files(&app).await;
+			assert_eq!(app.search.file_extents(&space_id).get(&file_id), None, "{name}");
+		}
 	}
 
 	#[tokio::test]

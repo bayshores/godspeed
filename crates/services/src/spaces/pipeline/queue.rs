@@ -265,6 +265,7 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 		Ok(text) => text,
 		Err(err) => {
 			let (status, reason) = err.status_and_reason();
+			drop_replaced_from_search(app, space_id, file_id, &fp).await;
 			// With its signature, or the folder scan would queue the same unreadable file every minute.
 			save_failed_read(app, space_id, file_id, abs, &[("status", Some(status.into())), ("contentFp", fp_json), ("statSig", sig), ("error", Some(reason.into()))]);
 			return Ok(());
@@ -322,9 +323,17 @@ async fn drop_replaced_recording(app: &Arc<App>, space_id: &str, file: &Json, fp
 	}
 	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into()))]);
 	drop_file_texts(app, space_id, file_id);
-	// Waited for, so it never takes out the entry this read makes.
+	drop_replaced_from_search(app, space_id, file_id, fp).await;
+}
+
+/// Takes a file with the contents `fp`, which have no text, out of search. An entry made of these
+/// same contents stays. Waited for, so it never takes out an entry made after it.
+pub(super) async fn drop_replaced_from_search(app: &Arc<App>, space_id: &str, file_id: &str, fp: &str) {
+	if app.search.is_file_indexed_in_any_reading(space_id, file_id, fp) {
+		return;
+	}
 	if let Err(err) = app.search.drop_space_file(space_id, file_id).await {
-		eprintln!("[spaces] could not drop the replaced recording {file_id} from search: {err}");
+		eprintln!("[spaces] could not drop the contents that {file_id} held before from search: {err}");
 	}
 }
 
@@ -370,6 +379,7 @@ async fn process_info_file(
 		("error", error.map(Json::from)),
 	];
 	if failed {
+		drop_replaced_from_search(app, space_id, file_id, fp).await;
 		save_failed_read(app, space_id, file_id, abs, &patch);
 	} else {
 		patch_file(app, space_id, file_id, &patch);

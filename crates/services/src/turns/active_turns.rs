@@ -990,7 +990,7 @@ mod tests {
 		assert_eq!(left_line(&fx)["side"], json!(true));
 		let open = dangling_question_of(&fx.messages()).expect("the question still waits");
 
-		let answer = ChatInput::Answer { tool_call_id: open.tool_call_id, answer: json!({ "kind": "ask", "answers": [{ "label": "Unions", "value": "Unions" }] }), attachments: None };
+		let answer = ChatInput::Answer { tool_call_id: open.tool_call_id, answer: json!({ "kind": "ask", "answers": [{ "label": "Unions", "value": "Unions" }] }) };
 		assert_eq!(handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(answer), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
 		fx.settled().await;
 		let sends = fx.sends();
@@ -1051,7 +1051,7 @@ mod tests {
 		assert_eq!(left_line(&fx)["side"], json!(true));
 		let open = dangling_question_of(&fx.messages()).expect("the question still waits");
 
-		let answer = ChatInput::Answer { tool_call_id: open.tool_call_id, answer: json!({ "kind": "ask", "answers": [{ "label": "Unions", "value": "Unions" }] }), attachments: None };
+		let answer = ChatInput::Answer { tool_call_id: open.tool_call_id, answer: json!({ "kind": "ask", "answers": [{ "label": "Unions", "value": "Unions" }] }) };
 		assert_eq!(handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(answer), Some(SentFrom::Window)).await, TurnStartOutcome::Accepted);
 		fx.settled().await;
 		let starts = fx.requests("turn/start");

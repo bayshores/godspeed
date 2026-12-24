@@ -739,7 +739,7 @@ mod tests {
 		assert_eq!(custom_types(&app, &hinted)[4..], ["today-context", "app-note", "user"], "a side question carries the same notes");
 
 		let answered = resumed_lesson(&app, vec![quiz]);
-		let answer = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({ "kind": "quiz", "dontKnow": true }), attachments: None });
+		let answer = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({ "kind": "quiz", "dontKnow": true }) });
 		assert!(write_ahead(&app, &answered, &answer, &[], None).is_ok());
 		let types = custom_types(&app, &answered);
 		assert_eq!(types[types.len() - 2..], ["toolResult", "app-note"]);
@@ -775,7 +775,7 @@ mod tests {
 		let app = test_app(&root);
 		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }], "stopReason": "toolUse", "timestamp": clock::now_ms() });
 		let chat_id = resumed_lesson(&app, vec![quiz]);
-		let skip = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({ "kind": "quiz", "dismissed": true }), attachments: None });
+		let skip = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({ "kind": "quiz", "dismissed": true }) });
 		let accepted = write_ahead(&app, &chat_id, &skip, &[], None).expect("a skip is owed a reaction like any answer");
 		assert!(is_turn_running(&app, &chat_id));
 		drop(accepted);
@@ -793,7 +793,7 @@ mod tests {
 		let chat_id = resumed_lesson(&app, vec![both]);
 		let mut events = app.events.subscribe();
 		let mut told = || std::iter::from_fn(|| events.try_recv().ok()).filter(|e| matches!(e.kind, EventKind::LearnerSent | EventKind::TurnStarted)).map(|e| (e.kind, SentFrom::of(&e.payload), e.payload["messages"].items().iter().filter_map(|m| m["toolCallId"].as_str().map(str::to_owned)).collect::<Vec<_>>())).collect::<Vec<_>>();
-		let answer = |id: &str| TurnInput::Chat(ChatInput::Answer { tool_call_id: id.to_owned(), answer: json!({ "kind": "quiz", "dontKnow": true }), attachments: None });
+		let answer = |id: &str| TurnInput::Chat(ChatInput::Answer { tool_call_id: id.to_owned(), answer: json!({ "kind": "quiz", "dontKnow": true }) });
 		let terminal = SentFrom::Terminal(7);
 
 		// An answer that leaves its sibling waiting starts no turn, and is still told.
@@ -814,7 +814,7 @@ mod tests {
 		let app = test_app(&root);
 		let both = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }, { "type": "toolCall", "id": "q2", "name": "quiz", "arguments": {} }], "stopReason": "toolUse", "timestamp": clock::now_ms() });
 		let chat_id = resumed_lesson(&app, vec![both]);
-		let answer = |id: &str| TurnInput::Chat(ChatInput::Answer { tool_call_id: id.to_owned(), answer: json!({ "kind": "quiz", "dontKnow": true }), attachments: None });
+		let answer = |id: &str| TurnInput::Chat(ChatInput::Answer { tool_call_id: id.to_owned(), answer: json!({ "kind": "quiz", "dontKnow": true }) });
 		assert!(write_ahead(&app, &chat_id, &answer("q1"), &[], None).is_err(), "q2 still waits: no turn");
 		assert_eq!(custom_types(&app, &chat_id)[3..], ["assistant", "toolResult"]);
 		assert!(write_ahead(&app, &chat_id, &answer("q2"), &[], None).is_ok());

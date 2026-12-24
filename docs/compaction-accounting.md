@@ -6,7 +6,7 @@ How a long lesson is shortened, how the lesson's size is measured and how token 
 
 | File | What it holds |
 |---|---|
-| `crates/core/src/session/compaction.rs` | Cutoff rule, token estimate, `lesson_tokens` (used both by compaction and Lesson stats), `local_summary`, `open_problem_section`, compaction marker. |
+| `crates/core/src/session/compaction.rs` | Cutoff rule, token estimate, `lesson_tokens` (used both by compaction and Lesson stats), `local_summary`, `open_sections`, compaction marker. |
 | `crates/services/src/turns/compaction.rs` | When shortening and the summary run. |
 | `crates/core/src/messages/compaction_marks.rs` | What the screens need to draw a shortened lesson (`active_compaction_of`). |
 | `crates/app/src/kit/lesson/more.rs`, `crates/app/src/derive/lesson_dock.rs` | The Lesson stats pop-up from the open lesson's More; the size's words are `lesson_size_label`. |
@@ -28,13 +28,15 @@ Tests:
 
 `effective_threshold_tokens` caps the summarize point at window minus reserve, but that cap is 183,616, so it never applies.
 
-The threshold measures the lesson's transcript only (`lesson_tokens`): the messages the model sees (the active summary, then every message from the cut onward), estimated as below. Older compaction markers are skipped by `lesson_tokens`, `to_llm_messages`, and `turn_input` (both when opening a fresh session and when continuing a live session past `seen`), so spent summaries never pile up in replay or inflate the size count. The system prompt and tool schemas (about 20,000 tokens) are left out, since no cut can shrink them; counting them would keep a shortened lesson over the threshold, so it would be cut again every turn. Provider-reported usage is not read here. After a cut the lesson holds the kept tail (about 20,000) and the summary (about 6,000, or 8,000 when an open problem follows a long written one), so at least 10,000 tokens of new lesson fit before the next cut.
+The threshold measures the lesson's transcript only (`lesson_tokens`): the messages the model sees (the active summary, then every message from the cut onward), estimated as below. Older compaction markers are skipped by `lesson_tokens`, `to_llm_messages`, and `turn_input` (both when opening a fresh session and when continuing a live session past `seen`), so spent summaries never pile up in replay or inflate the size count. The system prompt and tool schemas (about 20,000 tokens) are left out, since no cut can shrink them; counting them would keep a shortened lesson over the threshold, so it would be cut again every turn. Provider-reported usage is not read here. After a cut the lesson holds the kept tail (about 20,000) and the summary (about 6,000, or 10,000 when an open problem and an open question follow a long written one), so at least 10,000 tokens of new lesson fit before the next cut.
 
 1. Past the summarize point godspeed cuts the record at once and writes its own short version of the dropped part (`local_summary`), at the turn-start gate and when a turn settles, never during a live run. When a prior summary exists, its `"## Before that"` carry-over keeps the newest `"## Earlier messages"` span and drops nested `"## Before that"` bloat with UTF-16 boundary-safe slicing, so repeated cuts stay bounded.
 2. The compaction marker is written right away with that version. A turn that starts now goes ahead on it.
 3. After 5 quiet minutes a background job on the learner's agent writes the real summary ([5.4](architecture/05.4-background-jobs.md)), replacing the marker's text in place.
 
 While a problem is open and its pose was cut, both versions carry it in a section of its own, `## The open problem`: its number, source, words and choices, and the solution the teacher committed (`open_problem_section`). The words and the solution are each cut in the middle past 4,000 characters. The section is written again from the record at every cut and when the real summary lands, and an old copy is taken out of the prior summary, so a concluded problem never comes back as open. The solution is for the agent only: no screen, terminal or export shows a compaction marker.
+
+A question that still waits and was cut rides the same way, in `## The open question` (`open_question_section`): its words, its options with the letters on the learner's screen, and its right answer. Without it the learner's answer would reach a new agent session with no question. When one message asked several, they share the two limits of 4,000 characters. A question the learner typed past is not open.
 
 A cut that drops no active history adds no marker. A cut that can't move past the previous kept boundary (the kept tail alone is over the threshold) adds none either, and says so in the log once for that boundary. Full history always stays in the record. The model sees the summary, then every message from the cut onward.
 

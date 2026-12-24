@@ -23,7 +23,7 @@ use gs_services::graph::topics::schedule_topic_grouping;
 use gs_services::turns::active_turns::begin_turn;
 use gs_services::turns::catch_up;
 use gs_services::turns::terminal_views::open_terminal_view;
-use gs_services::vault::{change_vault, lesson_left, lesson_vault_notes, minute_check, queue_lesson, refresh_keys_again, send_waiting, take_block};
+use gs_services::vault::{change_vault, lesson_left, lesson_vault_notes, minute_check, queue_lesson, refresh_keys_again, send_waiting, space_vault_notes, take_block};
 use gs_store::graph::Ledger;
 
 struct Fixture {
@@ -599,6 +599,27 @@ async fn the_keys_follow_the_record_once_a_day_and_again_after_a_review() {
 	refresh_keys_again(&f.app, &f.space_id);
 	minute_check(&f.app);
 	assert!(f.note_file("Binary search.md").contains("answered: 0 of 2 right"), "a review asks for the keys again");
+}
+
+#[tokio::test]
+async fn a_note_that_waits_for_a_missing_folder_is_not_being_saved_once_the_folder_is_unlinked() {
+	let f = Fixture::new(&[("t1", "Binary search")]);
+	let chat = f.lesson(&["t1"]);
+	f.will_write(&["t1"]);
+	std::fs::remove_dir(&f.vault).unwrap();
+	queue_lesson(&f.app, &chat);
+	sent(&f, &chat).await;
+	let lesson = || lesson_vault_notes(&f.app, &chat).unwrap().unwrap();
+	let listed = || space_vault_notes(&f.app, &f.space_id).unwrap().unwrap()["notes"].items().len();
+	assert_eq!((lesson()["refused"].as_bool(), lesson()["pages"][0]["saving"].as_bool(), listed()), (Some(true), Some(true), 1));
+
+	f.pick(false);
+	assert_eq!((lesson()["refused"].as_bool(), lesson()["pages"].items().len(), listed()), (Some(false), 0, 0));
+
+	std::fs::create_dir(&f.vault).unwrap();
+	f.pick(true);
+	minute_check(&f.app);
+	assert!(f.note_file("Binary search.md").contains("What t1 is."), "the note that waited is written");
 }
 
 #[tokio::test]

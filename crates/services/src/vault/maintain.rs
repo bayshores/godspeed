@@ -41,8 +41,8 @@ enum Seen {
 }
 
 /// A note godspeed wrote that is no longer at its recorded path is found again by its
-/// `godspeed` key, and so is a removed one the learner put back. A space whose folder was renamed
-/// uses the new name. A note the learner deleted (`Missing::Deleted`) is marked removed, but only when
+/// `godspeed` key. So are a removed one the learner put back, and one that lost its key and has it
+/// again. A space whose folder was renamed uses the new name. A note the learner deleted (`Missing::Deleted`) is marked removed, but only when
 /// it is the only one gone: several at once mean a moved folder or a sync still running.
 fn follow_files(app: &App) -> Result<bool, String> {
 	let _writing = app.vault.writing.lock();
@@ -52,10 +52,17 @@ fn follow_files(app: &App) -> Result<bool, String> {
 	let seen = with_reader(app, |r| {
 		let mut seen = Vec::new();
 		for (topic, note) in record["notes"].as_obj().into_iter().flatten() {
-			let Some(state) = state_of(note).filter(|state| *state != NoteState::Yours) else { continue };
-			let removed = state == NoteState::Removed;
+			let Some(state) = state_of(note) else { continue };
 			let path = note["path"].as_str();
 			let sight = Sight::of(r, topic, path);
+			if state == NoteState::Yours {
+				// A note of the learner's own that is still there keeps its place in the record.
+				if let Some(now) = sight.found.filter(|now| path.is_none_or(|path| path == now || !may_link_to(vault, path))) {
+					seen.push(Seen::Found(topic.to_owned(), now));
+				}
+				continue;
+			}
+			let removed = state == NoteState::Removed;
 			if !removed && path.is_some_and(|path| sight.is_at(vault, path)) {
 				continue;
 			}
@@ -119,8 +126,8 @@ fn topic_of_kept<'a>(topics: &'a [Topic], notes: &Json, path: &str, name: &str) 
 }
 
 /// The topic's `note` is another one than the one at `path`. A note the learner deleted keeps its
-/// path, and theirs may take its place. So may it when the note recorded as theirs is gone, since
-/// `follow_files` never looks for that one.
+/// path, and theirs may take its place. So may it when the note recorded as theirs is gone and
+/// `follow_files` found no other with the topic's key.
 fn has_another_note(vault: &Path, note: &Json, path: &str) -> bool {
 	note["path"].as_str().filter(|recorded| *recorded != path).is_some_and(|recorded| match state_of(note) {
 		Some(NoteState::Removed) => false,
@@ -424,6 +431,46 @@ mod tests {
 		let record = fx.app.stores.vault_notes.read();
 		assert_eq!(record["notes"]["t1"]["path"].as_str(), Some("Moved/Search.md"));
 		assert_eq!(record["notes"]["t2"]["state"].as_str(), Some("removed"));
+	}
+
+	#[test]
+	fn a_note_whose_key_is_put_back_is_followed_again() {
+		let fx = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+		let state = |topic: &str| fx.app.stores.vault_notes.read()["notes"][topic]["state"].str_or_empty().to_owned();
+		fx.write("Mine/Pigeonhole.md", "---\ngodspeed: keep\n---\nMy own words.\n");
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve the range." }))).unwrap();
+		minute_check(&fx.app);
+		for (topic, place, after) in [("t1", "CSE 21/Binary search.md", "active"), ("t2", "Mine/Pigeonhole.md", "kept")] {
+			let with_key = fx.read(place);
+			let without = with_key.replace(&format!("godspeed: {topic}\n"), "");
+			assert_ne!(without, with_key);
+			fx.write(place, &without);
+			write_vault_note(&fx.app, &fx.request(topic, json!({}))).unwrap();
+			minute_check(&fx.app);
+			assert_eq!(state(topic), "yours", "{topic} without its key");
+			fx.write(place, &with_key);
+			minute_check(&fx.app);
+			assert_eq!(state(topic), after, "{topic} with its key again");
+		}
+		assert!(fx.read("Mine/Pigeonhole.md").ends_with("---\nMy own words.\n"));
+	}
+
+	#[test]
+	fn a_linked_note_keeps_its_place_until_it_is_gone() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		let recorded = || {
+			let note = fx.app.stores.vault_notes.read()["notes"]["t1"].clone();
+			(note["path"].str_or_empty().to_owned(), note["state"].str_or_empty().to_owned())
+		};
+		let is = |path: &str, state: &str| (path.to_owned(), state.to_owned());
+		fx.write("Mine/Halving.md", "Linked words.\n");
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "covered_by": "Mine/Halving.md" }))).unwrap();
+		fx.write("Old/Binary search.md", "---\ngodspeed: t1\n---\nAn older note.\n");
+		minute_check(&fx.app);
+		assert_eq!(recorded(), is("Mine/Halving.md", "yours"));
+		std::fs::remove_file(fx.vault.join("Mine/Halving.md")).unwrap();
+		minute_check(&fx.app);
+		assert_eq!(recorded(), is("Old/Binary search.md", "active"));
 	}
 
 	#[test]

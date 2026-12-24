@@ -11,6 +11,8 @@
 use std::collections::{HashMap, HashSet};
 
 use gs_json::{Json, Obj};
+use markdown::ParseOptions;
+use markdown::mdast::Node;
 
 use crate::messages::attachments::pdf_note_of;
 use crate::messages::citations::cites_in_words;
@@ -23,6 +25,7 @@ use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_
 use super::practice_outcomes::{Outcome, conclusion_of};
 use crate::messages::tool_calls;
 use crate::study::topic_end::shown_openers;
+use crate::vault::sections::is_closed;
 
 /// Who reads the document.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,10 +62,35 @@ fn trimmed(v: &Json) -> Option<&str> {
 	v.as_str().map(gs_base::text::trim).filter(|s| !s.is_empty())
 }
 
+/// `text` after its label. A code block opens only at the start of a line, so text that begins with
+/// one goes below the label.
+fn labeled(label: &str, text: &str) -> String {
+	let code_first = ["```", "~~~"].iter().any(|fence| text.trim_start().starts_with(fence));
+	format!("{label}{}{text}", if code_first { "\n\n" } else { " " })
+}
+
+/// `part` with the code block it ends in closed. A reply stopped in the middle of its code leaves it
+/// open, and all that follows would read as code.
+fn with_code_closed(mut part: String) -> String {
+	if !part.contains("```") && !part.contains("~~~") {
+		return part;
+	}
+	// Only MDX can fail to parse, and it is off.
+	let Ok(tree) = markdown::to_mdast(&part, &ParseOptions::default()) else { return part };
+	let Some(at) = tree.children().and_then(|nodes| nodes.last()).filter(|node| matches!(node, Node::Code(_))).and_then(Node::position) else { return part };
+	let code = &part[at.start.offset..];
+	let Some(sign) = code.chars().next().filter(|sign| matches!(sign, '`' | '~')) else { return part };
+	if !is_closed(code) {
+		let fence: String = code.chars().take_while(|c| *c == sign).collect();
+		part = format!("{part}\n{fence}");
+	}
+	part
+}
+
 /// `**Q:** ...` for a question text, or its placeholder.
 fn question_line(question: &Json) -> String {
 	let text = if question.truthy() { js_string(Some(question)) } else { "(no question text)".to_owned() };
-	format!("**Q:** {text}")
+	labeled("**Q:**", &text)
 }
 
 /// The learner's thinking, `thinking ?? note` (`note` is the older key).
@@ -96,7 +124,7 @@ fn quiz_answer_lines(args: &Json, details: &Json) -> Vec<String> {
 	} else if correct == Some(false) {
 		lines.push("The learner answered incorrectly.".to_owned());
 	} else if let Some(text) = trimmed(&details["text"]) {
-		lines.push(format!("The learner answered in their own words: {text}"));
+		lines.push(labeled("The learner answered in their own words:", text));
 	} else if predicts && !chosen.is_empty() {
 		lines.push(format!("The learner chose: {}", chosen.join(", ")));
 	}
@@ -167,7 +195,7 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static st
 			return Some(("Concluded", vec!["The learner skipped this problem.".to_owned()]));
 		}
 		let label = ended.outcome.map_or_else(|| "**Concluded.**".to_owned(), |outcome| format!("**{}.**", outcome.label()));
-		let mut body = vec![ended.verdict.map_or_else(|| label.clone(), |v| format!("{label} {v}"))];
+		let mut body = vec![ended.verdict.map_or_else(|| label.clone(), |v| labeled(&label, &v))];
 		// The reveal: the solution committed at pose time, by the newest cleanly posed problem.
 		if let Some(solution) = ended.solution {
 			body.push(format!("> **Model solution**\n>\n> {}", solution.replace('\n', "\n> ")));
@@ -180,7 +208,7 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static st
 		let mut body = vec![question_line(question)];
 		let chosen = chosen_labels(details);
 		if let Some(text) = trimmed(&details["text"]) {
-			body.push(format!("The learner answered: {text}"));
+			body.push(labeled("The learner answered:", text));
 		} else if !chosen.is_empty() {
 			body.push(format!("The learner chose: {}", chosen.join(", ")));
 		} else if details["dismissed"] == Json::Bool(true) {
@@ -233,7 +261,7 @@ fn message_markdown(message: &Json, ctx: &MarkdownContext) -> Option<String> {
 		}
 		_ => {}
 	}
-	(!parts.is_empty()).then(|| parts.join("\n\n"))
+	(!parts.is_empty()).then(|| parts.into_iter().map(with_code_closed).collect::<Vec<_>>().join("\n\n"))
 }
 
 /// A whole session (or one extraction batch) as one markdown document. Blocks render in message
@@ -291,6 +319,28 @@ mod tests {
 			"# Lesson\n\n### Learner\n\nhello\n\n### Teacher\n\nHi there\n\n### Quiz\n\n**Q:** Pick\n\nThe learner answered incorrectly.\n\n*(their thinking: hm)*"
 		);
 		assert_eq!(session_markdown(&[], Some(""), MarkdownFor::Agent), "");
+	}
+
+	#[test]
+	fn a_code_block_left_open_ends_with_its_own_reply() {
+		for (reply, end) in [
+			("Try:\n\n```c\nint x;", "\n```"),
+			("Try:\n\n```c", "\n```"),
+			("Try:\n\n~~~~\n```\nint x;", "\n~~~~"),
+			("Try:\n\n```c\nint x;\n```", ""),
+			("- Try:\n  ```c\n  int x;", ""),
+			("Try:\n\n    ```c", ""),
+		] {
+			let messages = [assistant(json!([{ "type": "text", "text": reply }])), json!({ "role": "user", "content": "go on" })];
+			assert_eq!(session_markdown(&messages, None, MarkdownFor::Learner), format!("### Teacher\n\n{reply}{end}\n\n### Learner\n\ngo on"));
+		}
+	}
+
+	#[test]
+	fn text_that_begins_with_a_code_block_goes_below_its_label() {
+		let code = "```c\nint x = 5;\n```\nWhat is x?";
+		let messages = [result("quiz", "q1", json!({ "questionText": code, "text": code }))];
+		assert_eq!(session_markdown(&messages, None, MarkdownFor::Learner), format!("### Quiz\n\n**Q:**\n\n{code}\n\nThe learner answered in their own words:\n\n{code}"));
 	}
 
 	#[test]

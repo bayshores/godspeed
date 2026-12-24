@@ -21,7 +21,7 @@ use gs_core::messages::compaction_marks::active_compaction_of;
 use gs_core::session::prices::CallUsage;
 use gs_engine::turn::messages::{agent_model, agent_model_id};
 use gs_core::session::compaction::{
-	KEEP_RECENT_TOKENS, build_compaction_prompt, compaction_cut_index, compaction_span, effective_threshold_tokens, lesson_tokens, local_summary, new_compaction_marker, open_problem_section,
+	KEEP_RECENT_TOKENS, build_compaction_prompt, compaction_cut_index, compaction_span, effective_threshold_tokens, lesson_tokens, local_summary, new_compaction_marker, open_sections,
 	plan_tree_to_text, serialize_for_summary,
 };
 use gs_json::{Json, json};
@@ -93,8 +93,8 @@ fn shorten(app: &App, deps: &CompactionDeps, chat_id: &str) -> Result<(), String
 	let start = prev_kept.filter(|&kept| kept > 0);
 	let prior_summary = start.and(previous).map(|p| p["content"].str_or_empty());
 	let tree = record.get("tree").filter(|t| !t.is_null());
-	let open_problem = open_problem_section(messages, &messages[cut]["id"]);
-	let summary = local_summary(&messages[start.unwrap_or(0)..cut], prior_summary, plan_tree_to_text(tree, messages).as_deref(), open_problem.as_deref());
+	let open = open_sections(messages, &messages[cut]["id"]);
+	let summary = local_summary(&messages[start.unwrap_or(0)..cut], prior_summary, plan_tree_to_text(tree, messages).as_deref(), open.as_deref());
 	let details = json!({ "firstKeptMessageId": messages[cut]["id"], "tokensBefore": tokens_before, "at": time::iso_now(), "local": true });
 	let mut saved = messages.to_vec();
 	saved.push(new_compaction_marker(&summary, &details));
@@ -223,8 +223,8 @@ async fn summarize_and_replace(app: &Arc<App>, deps: &CompactionDeps, chat_id: &
 			o.insert("model", deps.model_id.as_str());
 			o.insert("local", false);
 		}
-		// From the record as it is now: the problem may have been concluded since the cut.
-		let summary: Vec<String> = std::iter::once(trimmed.to_owned()).chain(open_problem_section(messages, &details["firstKeptMessageId"])).collect();
+		// From the record as it is now: what was open may have ended since the cut.
+		let summary: Vec<String> = std::iter::once(trimmed.to_owned()).chain(open_sections(messages, &details["firstKeptMessageId"])).collect();
 		let mut refined = new_compaction_marker(&summary.join("\n\n"), &details);
 		if let Some(o) = refined.as_obj_mut() {
 			o.insert("id", marker["id"].clone());
@@ -255,7 +255,7 @@ async fn summarize(app: &Arc<App>, prompt: &str) -> Result<(String, Json), Strin
 #[cfg(test)]
 mod tests {
 	use gs_core::contracts::chat::COMPACTED_HISTORY_HEADER;
-	use gs_core::messages::native_messages::{new_user_message, turn_input};
+	use gs_core::messages::native_messages::{new_answer_result, new_side_question, new_user_message, turn_input};
 	use gs_core::messages::role::is_custom;
 	use gs_engine::turn::messages::agent_model;
 	use gs_runtime::Usage;
@@ -560,6 +560,36 @@ mod tests {
 		add(&app, &chat_id, &(0..30).flat_map(|i| turn_of_1k(&format!("y{i}"))).collect::<Vec<_>>());
 		ensure_compacted(&app, &deps, &chat_id);
 		assert_eq!((markers(&app, &chat_id).len(), sent()), (3, (0, 0)), "no old copy comes back");
+	}
+
+	#[tokio::test]
+	async fn the_open_question_rides_every_cut_until_it_is_answered() {
+		let root = scratch_dir("compaction-open-question");
+		let app = test_app(&root);
+		let chat_id = app.stores.chats.create_chat("Sets", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let args = json!({ "question": format!("{} LASTWORDS", "q".repeat(1_500)) });
+		let asked = json!({ "id": "msg_ask", "role": "assistant", "content": [{ "type": "text", "text": "r".repeat(700) }, { "type": "toolCall", "id": "q1", "name": "ask_user_question", "arguments": args }], "stopReason": "toolUse", "timestamp": 1 });
+		let side_turns = |label: &str| (0..45).flat_map(|i| [new_side_question(&format!("{label}{i}?"), &[]), reply_of_1k(&format!("{label}{i}"))]).collect::<Vec<_>>();
+		app.stores.chats.save_messages(&chat_id, &[asked]).unwrap();
+		add(&app, &chat_id, &side_turns("s"));
+		let deps = deps(40_000.0);
+		// How often a new agent session reads the question's last words.
+		let sent = || {
+			let record = app.stores.chats.get_chat(&chat_id).unwrap();
+			turn_input(record["messages"].items(), None).iter().map(|part| part["text"].str_or_empty().matches("LASTWORDS").count()).sum::<usize>()
+		};
+		ensure_compacted(&app, &deps, &chat_id);
+		assert_eq!((markers(&app, &chat_id).len(), sent()), (1, 1), "godspeed's own version");
+		summarizer(&app, &["SUMMARY: she asks around it."]);
+		refine(&app, &deps, &chat_id).await;
+		assert!(active(&app, &chat_id).unwrap()["content"].str_or_empty().contains("SUMMARY: she asks around it."));
+		assert_eq!(sent(), 1, "the written summary");
+
+		add(&app, &chat_id, &[new_answer_result("q1", "ask_user_question", &json!({ "kind": "ask", "answer": "Limits" }), Some(&args))]);
+		assert_eq!(sent(), 1, "the answer goes with the question it is for");
+		add(&app, &chat_id, &(0..30).flat_map(|i| turn_of_1k(&format!("x{i}"))).collect::<Vec<_>>());
+		ensure_compacted(&app, &deps, &chat_id);
+		assert_eq!((markers(&app, &chat_id).len(), sent()), (2, 0), "no old copy comes back");
 	}
 
 	#[tokio::test]

@@ -128,8 +128,7 @@ fn constructors_match_node() {
 			"side" => new_side_question("why?", &[]),
 			"side with files" => new_side_question("why?", std::slice::from_ref(&image)),
 			"steer" => new_user_steer("keep going", "steer_1"),
-			"answer" => new_answer_result("q1", "quiz", &json!({ "kind": "quiz", "picked": 2 }), None, &[]),
-			"answer with files" => new_answer_result("q1", "explain", &json!({ "kind": "explain", "text": "t" }), None, std::slice::from_ref(&image)),
+			"answer" => new_answer_result("q1", "quiz", &json!({ "kind": "quiz", "picked": 2 }), None),
 			"handoff" => new_handoff_message("chat_abc"),
 			"today" => new_today_context_message("[Today] Tuesday", "2026-11-10"),
 			"next" => new_next_message(),
@@ -139,7 +138,7 @@ fn constructors_match_node() {
 		}
 	};
 	let cases = golden("new messages");
-	assert_eq!(arr(&cases).len(), 12);
+	assert_eq!(arr(&cases).len(), 11);
 	for case in arr(&cases) {
 		same(&norm(&built(s(&case["name"]))), &case["built"], s(&case["name"]));
 	}
@@ -171,7 +170,7 @@ fn chat_input_of(raw: &Json) -> ChatInput {
 	let attachments = files_of(raw.get("attachments"));
 	match s(&raw["type"]) {
 		"text" => ChatInput::Text { text: s(&raw["text"]).to_owned(), attachments, about: None },
-		"answer" => ChatInput::Answer { tool_call_id: s(&raw["toolCallId"]).to_owned(), answer: raw["answer"].clone(), attachments },
+		"answer" => ChatInput::Answer { tool_call_id: s(&raw["toolCallId"]).to_owned(), answer: raw["answer"].clone() },
 		"continue" => ChatInput::Continue,
 		"side" => ChatInput::Side { text: s(&raw["text"]).to_owned(), attachments },
 		"next" => ChatInput::Next,
@@ -197,7 +196,7 @@ fn appends_match_node() {
 	let output = golden("appends for inputs");
 	let records = &output["records"];
 	let cases = arr(&output["cases"]);
-	assert!(cases.len() > 100, "{} cases", cases.len());
+	assert!(cases.len() > 90, "{} cases", cases.len());
 	for case in cases {
 		let record = &records[s(&case["record"])];
 		let got = if let Some(raw) = case.get("dismiss") {

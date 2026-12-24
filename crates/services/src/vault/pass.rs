@@ -482,16 +482,18 @@ pub fn lesson_vault_notes(app: &App, chat_id: &str) -> Result<Option<Json>, Stri
 	let queued = app.vault.pass.waiting.lock().get(space_id).is_some_and(|w| w.lessons.contains(chat_id));
 	let fresh: HashSet<String> = if queued { unsent_answers(app, &saved, chat_id)?.counts.into_iter().map(|(t, _)| t).collect() } else { HashSet::new() };
 	let mut pages = Vec::new();
+	// With no folder picked nothing is on its way: a note that waits is written once one is picked.
+	let picked = picked_vault(app);
 	let (missing, mut refused) = (setup::folder_missing(app), false);
 	for (id, _) in lesson_answered_topics(app, chat_id, None, &Json::Null)?.counts {
 		let Some(facts) = known.iter().find(|t| t.id == id) else { continue };
 		let note = &saved["notes"][id.as_str()];
-		let waiting = !note["pending"].is_null();
-		refused |= setup::was_refused(note, missing);
+		let waiting = picked && !note["pending"].is_null();
+		refused |= picked && setup::was_refused(note, missing);
 		let kind = if note["path"].is_null() { None } else { NoteState::parse(note["state"].str_or_empty()).and_then(kind_of) };
 		match kind {
 			Some(kind) => pages.push(page(facts, note, kind, waiting)),
-			None if waiting || sending.contains(&id) || fresh.contains(&id) => pages.push(page(facts, &json!({}), "godspeed", true)),
+			None if waiting || (picked && (sending.contains(&id) || fresh.contains(&id))) => pages.push(page(facts, &json!({}), "godspeed", true)),
 			None => {}
 		}
 	}

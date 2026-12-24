@@ -167,7 +167,6 @@ async fn a_capped_turn_can_run_one_final_follow_up_turn() {
 
 #[tokio::test]
 async fn permission_questions_go_to_approve_and_without_it_are_refused() {
-	let bash = || FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "latexmk sheet.tex" }) };
 	let agent = FakeAgent::new(vec![vec![bash(), text("Made it.")], vec![bash(), text("Could not.")]]);
 	let mut watched = job(5);
 	let asked = Arc::new(Mutex::new(Vec::new()));
@@ -185,11 +184,64 @@ async fn permission_questions_go_to_approve_and_without_it_are_refused() {
 	assert_eq!(verdicts, [Some(true), Some(false)]);
 }
 
+fn bash() -> FakeStep {
+	FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "latexmk sheet.tex" }) }
+}
+
+#[tokio::test]
+async fn an_agent_that_ends_or_fails_while_its_question_waits_fails_the_job_and_takes_the_question_away() {
+	for (last, why) in [(FakeStep::Quit, "the Claude helper stopped: it closed its output"), (FakeStep::Fail("overloaded".to_owned()), "overloaded")] {
+		let agent = FakeAgent::new(vec![vec![bash(), last]]);
+		agent.play_past_asks();
+		let mut waiting = job(5);
+		// The question card goes when its answer's future does.
+		let card = Arc::new(());
+		waiting.approve = Some(Arc::new({
+			let card = Arc::downgrade(&card);
+			move |_| {
+				let shown = card.upgrade();
+				Box::pin(async move {
+					let _shown = shown;
+					std::future::pending().await
+				})
+			}
+		}));
+		let ended = clock::within(10_000, run(&agent, waiting)).await.expect("the job went on waiting for the learner");
+		assert_eq!(ended, Err(RunError::Failed(why.to_owned())));
+		assert_eq!(Arc::strong_count(&card), 1, "the question is still asked");
+	}
+}
+
+#[tokio::test]
+async fn what_the_agent_sends_while_its_question_waits_counts_once_it_is_answered() {
+	let agent = FakeAgent::new(vec![vec![bash(), FakeStep::Usage(USED), text("Made it."), bash()]]);
+	agent.play_past_asks();
+	let mut watched = job(5);
+	let (asked, used) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
+	watched.on_usage = Some(Arc::new({
+		let used = used.clone();
+		move |_| *used.lock() += 1
+	}));
+	watched.approve = Some(Arc::new({
+		let asked = asked.clone();
+		move |_| {
+			*asked.lock() += 1;
+			// Long enough for the turn to end while the first question waits.
+			Box::pin(async {
+				clock::sleep(200).await;
+				Verdict { allow: true, message: None }
+			})
+		}
+	}));
+	let made = clock::within(10_000, run(&agent, watched)).await.expect("the job waits for an end that came").unwrap();
+	assert_eq!(made.text, "Made it.");
+	assert_eq!((*asked.lock(), *used.lock()), (1, 1), "a question of a turn that is over is not shown");
+}
+
 /// Antigravity's refusal holds no words, so the learner's note goes to the job as its next turn.
 #[tokio::test]
 async fn a_note_with_a_refusal_goes_to_an_antigravity_job_as_its_next_turn() {
-	let bash = FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "latexmk sheet.tex" }) };
-	let agent = FakeAgent::new(vec![vec![bash, FakeStep::Usage(USED), text("Could not.")], vec![FakeStep::Usage(USED), text("Used the other tool.")]]);
+	let agent = FakeAgent::new(vec![vec![bash(), FakeStep::Usage(USED), text("Could not.")], vec![FakeStep::Usage(USED), text("Used the other tool.")]]);
 	// The first turn takes the only model call, and the note's turn still gets one.
 	let mut watched = job(1);
 	watched.approve = Some(Arc::new(|_| Box::pin(async { Verdict { allow: false, message: Some("use the other tool".to_owned()) } })));

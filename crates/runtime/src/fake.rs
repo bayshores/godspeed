@@ -45,6 +45,8 @@ pub enum FakeStep {
 	Hold(Arc<tokio::sync::Notify>),
 	/// The turn fails with this text.
 	Fail(String),
+	/// The agent's program ends.
+	Quit,
 }
 
 /// The script, and everything godspeed sent the agent.
@@ -72,6 +74,8 @@ struct Script {
 	ignores_sends: bool,
 	/// When set, Claude Code refuses every new model and effort of an open session.
 	refuses_changes: bool,
+	/// When set, Claude Code plays on past a permission question (testing what comes meanwhile).
+	plays_past_asks: bool,
 }
 
 impl FakeAgent {
@@ -163,6 +167,15 @@ impl FakeAgent {
 
 	fn refuses_changes(&self) -> bool {
 		self.script.lock().refuses_changes
+	}
+
+	/// Causes Claude Code to play on past its permission questions, whose answers it then passes over.
+	pub fn play_past_asks(&self) {
+		self.script.lock().plays_past_asks = true;
+	}
+
+	fn plays_past_asks(&self) -> bool {
+		self.script.lock().plays_past_asks
 	}
 
 	/// A runtime on this agent, as Claude Code. It starts a new stand-in after the last one
@@ -325,7 +338,9 @@ impl Player {
 				}
 				FakeStep::Approval { tool, input } => {
 					write_line(&mut self.out, &json!({ "type": "approval", "id": id, "session": session, "tool": tool, "input": input, "toolUseId": format!("toolu_{id}") })).await?;
-					return self.wait(session, id);
+					if !self.agent.plays_past_asks() {
+						return self.wait(session, id);
+					}
 				}
 				FakeStep::Usage(usage) => {
 					let fresh = usage.input.saturating_sub(usage.cached).saturating_sub(usage.written);
@@ -335,6 +350,7 @@ impl Player {
 				}
 				FakeStep::Silence => return Ok(()),
 				FakeStep::Hold(go_on) => go_on.notified().await,
+				FakeStep::Quit => return Err(std::io::ErrorKind::BrokenPipe.into()),
 				FakeStep::Fail(why) => {
 					self.turns.remove(session);
 					return self.sdk(session, json!({ "type": "result", "subtype": "success", "is_error": true, "result": why })).await;

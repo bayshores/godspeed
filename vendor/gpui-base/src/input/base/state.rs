@@ -1736,6 +1736,16 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx.emit(InputEvent::Change);
     }
 
+    /// Modified for godspeed: report what an ended composition changed, which its marked edits never
+    /// did. Nothing is reported when the text is as it was before.
+    fn report_composition(&mut self, cx: &mut Context<Self>) {
+        if self.ime_original_text.as_ref() == Some(&self.text) {
+            self.ime_original_text = None;
+        } else if self.ime_original_text.is_some() && self.emit_events {
+            self.emit_change(cx);
+        }
+    }
+
     fn full_input_edit(old_text: &Rope, new_text: &Rope) -> InputEdit {
         InputEdit {
             start_byte: 0,
@@ -2061,13 +2071,13 @@ impl<M: InputModeKind> InputBaseState<M> {
     ///
     /// To get current and next line indent, to return more depth one.
     pub(super) fn indent_of_next_line(&mut self) -> String {
-        let at_caret = self.active_selection().is_empty();
-        self.indent_of_next_line_at(self.cursor(), at_caret)
+        let end = self.active_selection().end;
+        self.indent_of_next_line_at(self.cursor(), end)
     }
 
-    /// Get indent string of the next line, relative to the given `offset`, which is a caret with
-    /// nothing selected when `at_caret`.
-    pub(super) fn indent_of_next_line_at(&mut self, offset: usize, at_caret: bool) -> String {
+    /// Get indent string of the next line, relative to the given `offset`, the caret of a selection
+    /// that ends at `end`.
+    pub(super) fn indent_of_next_line_at(&mut self, offset: usize, end: usize) -> String {
         if self.is_single_line() {
             return "".into();
         }
@@ -2089,12 +2099,18 @@ impl<M: InputModeKind> InputBaseState<M> {
             current_indent.push(c);
         }
 
-        // Modified for godspeed: the indentation after the caret moves down with the text, so only
-        // the part before the caret is added.
-        let before_caret = offset - current_line_start_pos;
-        if at_caret && before_caret < current_indent.len() {
-            current_indent.truncate(before_caret);
-            return current_indent;
+        // Modified for godspeed: the indentation after the selection's end moves down with the text,
+        // so only the part of that line's indentation before the end is added.
+        let end_line_start = self.text.line_start_offset(self.text.offset_to_point(end).row);
+        let mut end_indent: String = self
+            .text
+            .slice(end_line_start..)
+            .chars()
+            .take_while(|c| c.is_whitespace() && !matches!(c, '\n' | '\r'))
+            .collect();
+        if end - end_line_start < end_indent.len() {
+            end_indent.truncate(end - end_line_start);
+            return end_indent;
         }
 
         for c in self.text.slice(next_line_start_pos..).chars() {
@@ -2517,7 +2533,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                 let mut edits: Vec<(Range<usize>, String)> = Vec::with_capacity(selections.len());
                 for sel in &selections {
                     let indent = if self.is_code_editor() {
-                        self.indent_of_next_line_at(sel.cursor_offset(), sel.is_empty())
+                        self.indent_of_next_line_at(sel.cursor_offset(), sel.end)
                     } else {
                         String::new()
                     };
@@ -3342,9 +3358,19 @@ impl<M: InputModeKind> InputBaseState<M> {
         // Clamp the deferred target into the same safe range that
         // `update_scroll_offset` enforces on persist, so paint never shows an
         // over-scrolled frame before the post-paint clamp pulls it back.
+        // Modified for godspeed: the height is that of the text now. The last painted one is from
+        // before a paste, and would keep the caret out of sight.
+        let empty_bottom = super::element::empty_bottom_height(
+            self.is_code_editor(),
+            self.scroll_beyond_last_line,
+            bounds.size.height,
+            line_height,
+        );
+        let content_height =
+            self.display_map.wrap_row_count() as f64 * line_height_f64 + f64::from(f32::from(empty_bottom));
         target_y_f64 = super::element::clamp_vertical_scroll_offset_f64(
             target_y_f64,
-            self.content_height_f64(),
+            content_height,
             f64::from(f32::from(self.input_bounds.size.height)),
         );
         scroll_offset.x = scroll_offset.x.min(px(0.));
@@ -3821,6 +3847,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.undo_manager.break_transaction_coalescing();
         self.selections.remove_all_but_active();
         self.set_selection(0, self.text.len());
+        // Modified for godspeed: the caret is at the end, whatever was selected before.
+        self.active_selection_mut().reversed = false;
+        self.update_preferred_column();
         cx.notify();
     }
 
@@ -4127,9 +4156,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         let range = self.normalize_token_range(self.selected_range());
         self.set_selection(range.start, range.end);
 
-        if self.active_selection().is_empty() {
-            self.update_preferred_column();
-        }
+        // Modified for godspeed: also with text selected, so Shift+Down goes on from its end.
+        self.update_preferred_column();
         cx.notify()
     }
 
@@ -5012,11 +5040,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         // Unmarking keeps the preedit as committed text, which marked edits
         // never reported. Android keyboards compose every word and often end
         // with only this call (hiding the keyboard, moving the caret).
-        if self.ime_original_text.as_ref() == Some(&self.text) {
-            self.ime_original_text = None;
-        } else if self.ime_original_text.is_some() && self.emit_events {
-            self.emit_change(cx);
-        }
+        self.report_composition(cx);
     }
 
     /// Replace text in range.
@@ -5412,6 +5436,8 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         }
         if new_text.is_empty() {
             self.undo_manager.commit_transaction();
+            // Modified for godspeed: a cancelled composition over a selection has removed its words.
+            self.report_composition(cx);
         }
         cx.notify();
     }
@@ -13884,6 +13910,67 @@ mod tests {
             }
         }
 
+        /// The line after the selection moves down as it stands, however the lines were selected.
+        #[gpui::test]
+        fn enter_over_selected_lines_keeps_the_next_lines_indentation(cx: &mut TestAppContext) {
+            let view = InputView::<EditorMode>::new(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            let lines = "def f():\n    a\n    b\n    c";
+            for (text, selected, after) in [
+                (lines, &[(9, 15)][..], "def f():\n\n|    b\n    c"),
+                (lines, &[(14, 15)], "def f():\n    a\n|    b\n    c"),
+                (lines, &[(8, 9)], "def f():\n|    a\n    b\n    c"),
+                (lines, &[(9, 17)], "def f():\n\n  |  b\n    c"),
+                ("        a\n    b", &[(0, 10)], "\n|    b"),
+                (lines, &[(8, 9), (14, 15)], "def f():\n|    a\n|    b\n    c"),
+            ] {
+                for reversed in [false, true] {
+                    setup_cursors(&mut cx, &view.input, &format!("|{text}"));
+                    cx.update(|_, cx| {
+                        view.input.update(cx, |state, _| {
+                            let selections = selected.iter().map(|&(start, end)| {
+                                let id = state.selections.generate_id();
+                                let mut selection = CursorSelection::new(id, start, end);
+                                selection.reversed = reversed;
+                                selection
+                            });
+                            let selections = selections.collect();
+                            state.selections.replace_all(selections);
+                        });
+                    });
+                    press_enter(&mut cx, &view);
+                    let now = with_carets(&mut cx, &view);
+                    assert_eq!(now, after, "{selected:?} reversed: {reversed}");
+                }
+            }
+        }
+
+        /// Select all puts the caret at the end, so Shift with an arrow key goes on from there.
+        #[gpui::test]
+        fn select_all_after_a_backward_selection_has_its_caret_at_the_end(cx: &mut TestAppContext) {
+            let view = multi_line(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.set_value("hello world\nabc def", window, cx);
+                });
+            });
+            draw(&mut cx);
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.set_selected_range_with_direction(6..11, true, cx);
+                    state.select_all(window, cx);
+                    state.select_left(&SelectLeft, window, cx);
+                    assert_eq!(state.selected_range(), 0..18);
+                    state.set_selected_range(0..0, cx);
+                    state.update_preferred_column();
+                    state.select_all(window, cx);
+                    state.select_up(&SelectUp, window, cx);
+                    assert_eq!(state.selected_range(), 0..7);
+                });
+            });
+        }
+
         /// Up with a selection goes one line up from the start of the selection, in its column.
         #[gpui::test]
         fn up_from_a_selection_moves_one_line_from_its_start(cx: &mut TestAppContext) {
@@ -13959,6 +14046,163 @@ mod tests {
             });
             cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
             draw(cx);
+        }
+
+        /// Composing over selected words and cancelling removes them, which is reported once. A
+        /// cancelled composition that changed nothing reports nothing.
+        #[gpui::test]
+        fn a_composition_cancelled_over_a_selection_reports_the_change(cx: &mut TestAppContext) {
+            let view = InputView::build(cx, |state| state.default_value("calc"));
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            let changes = Rc::new(Cell::new(0));
+            let seen = changes.clone();
+            let _subscription = cx.update(|_, cx| {
+                cx.subscribe(&view.input, move |_, event: &InputEvent, _| {
+                    if matches!(event, InputEvent::Change) {
+                        seen.set(seen.get() + 1);
+                    }
+                })
+            });
+            for (selected, left, reported) in [(4..4, "calc", 0), (0..4, "", 1)] {
+                cx.update(|window, cx| {
+                    view.input.update(cx, |state, cx| {
+                        state.set_selected_range(selected, cx);
+                        state.replace_and_mark_text_in_range(None, "n", Some(1..1), window, cx);
+                        state.replace_and_mark_text_in_range(None, "", None, window, cx);
+                        assert_eq!(state.value(), left);
+                    })
+                });
+                assert_eq!(changes.get(), reported, "after cancelling, {left:?} left");
+                cx.update(|window, cx| {
+                    view.input.update(cx, |state, cx| state.unmark_text(window, cx))
+                });
+                assert_eq!(changes.get(), reported, "after unmarking, {left:?} left");
+            }
+        }
+
+        /// The caret stands inside the box.
+        fn assert_caret_in_sight<M: InputModeKind>(
+            cx: &mut VisualTestContext,
+            input: &Entity<InputBaseState<M>>,
+            when: &str,
+        ) {
+            draw(cx);
+            input.read_with(cx, |state, _| {
+                let caret = state.last_layout.as_ref().and_then(|layout| layout.cursor_bounds);
+                let caret = caret.unwrap_or_else(|| panic!("no caret is laid out {when}"));
+                let room = state.input_bounds;
+                assert!(
+                    caret.top() >= room.top() - px(1.) && caret.bottom() <= room.bottom() + px(1.),
+                    "the caret at {caret:?} is outside {room:?} {when}"
+                );
+            });
+        }
+
+        /// More rows than a box shows leave the caret in sight, pasted into an empty box, pasted
+        /// into one that already scrolls, or put in at once.
+        #[gpui::test]
+        fn a_long_text_leaves_the_caret_in_sight(cx: &mut TestAppContext) {
+            let view = InputView::build_textarea(cx, |state| state.auto_grow(1, 6));
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            cx.simulate_resize(size(px(400.), px(600.)));
+            draw(&mut cx);
+            let lines = "a line\n".repeat(20);
+            for when in ["after a paste", "after a second paste"] {
+                cx.write_to_clipboard(ClipboardItem::new_string(lines.clone()));
+                cx.update(|window, cx| {
+                    view.input.update(cx, |state, cx| state.paste(&Paste, window, cx))
+                });
+                assert_caret_in_sight(&mut cx, &view.input, when);
+            }
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| state.set_value("", window, cx))
+            });
+            draw(&mut cx);
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.set_value(lines.clone(), window, cx);
+                    state.set_selected_range(lines.len()..lines.len(), cx);
+                })
+            });
+            assert_caret_in_sight(&mut cx, &view.input, "after the text was put in");
+        }
+
+        /// Shift+Down after a selection made with the mouse goes on from its end, whether that was
+        /// a drag, a Shift+click, or a double or triple click.
+        #[gpui::test]
+        fn shift_down_goes_on_from_the_end_of_a_mouse_selection(cx: &mut TestAppContext) {
+            cx.update(crate::init);
+            let view = InputView::build_textarea(cx, |state| state);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            let input = &view.input;
+            let line = "word ".repeat(8);
+            let row = line.len() + 1;
+            cx.update(|window, cx| {
+                input.update(cx, |state, cx| {
+                    state.set_value(format!("{line}\n{line}\n{line}"), window, cx)
+                })
+            });
+            draw(&mut cx);
+            let at = |cx: &VisualTestContext, offset: usize| {
+                input.read_with(cx, |state, _| {
+                    let bounds = state.range_to_bounds(&(offset..offset + 1)).unwrap();
+                    point(bounds.left() + px(1.), bounds.center().y)
+                })
+            };
+            let none = gpui::Modifiers::default();
+            for (how, from, to, lands) in [
+                ("drag", 2, 30, row + 30),
+                ("drag", row + 30, row + 2, row * 2 + 2),
+                ("shift", 2, 30, row + 30),
+                ("double", 6, 9, row + 9),
+                ("triple", 2, line.len(), row + line.len()),
+            ] {
+                let (start, end) = (at(&cx, from), at(&cx, to));
+                match how {
+                    "drag" => {
+                        cx.simulate_mouse_down(start, MouseButton::Left, none);
+                        cx.simulate_mouse_move(end, MouseButton::Left, none);
+                        cx.simulate_mouse_up(end, MouseButton::Left, none);
+                    }
+                    "shift" => {
+                        click(&mut cx, start, 1, none);
+                        click(&mut cx, end, 1, gpui::Modifiers::shift());
+                    }
+                    _ => {
+                        click(&mut cx, start, 1, none);
+                        click(&mut cx, start, if how == "double" { 2 } else { 3 }, none);
+                    }
+                }
+                draw(&mut cx);
+                input.read_with(&cx, |state, _| assert_eq!(state.cursor(), to, "{how} to {to}"));
+                cx.update(|window, cx| {
+                    input.update(cx, |state, cx| state.select_down(&SelectDown, window, cx))
+                });
+                input.read_with(&cx, |state, _| {
+                    assert_eq!(state.cursor(), lands, "Shift+Down after a {how} to {to}")
+                });
+            }
+        }
+
+        /// Tab and Shift+Tab leave alone the line a selection of whole lines ends in front of.
+        #[gpui::test]
+        fn whole_selected_lines_move_without_the_line_after_them(cx: &mut TestAppContext) {
+            let view = multi_line(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            for reversed in [false, true] {
+                cx.update(|window, cx| {
+                    view.input.update(cx, |state, cx| {
+                        state.set_value("a\nb\nc", window, cx);
+                        state.set_selected_range_with_direction(0..4, reversed, cx);
+                        state.indent(true, window, cx);
+                        assert_eq!(state.text.to_string(), "  a\n  b\nc", "reversed: {reversed}");
+                        state.set_value("  a\n  b\n  c", window, cx);
+                        state.set_selected_range_with_direction(0..8, reversed, cx);
+                        state.outdent(true, window, cx);
+                        assert_eq!(state.text.to_string(), "a\nb\n  c", "reversed: {reversed}");
+                    })
+                });
+            }
         }
 
         /// Up and Shift+Up go one visual row up, also into a paragraph that is not laid out

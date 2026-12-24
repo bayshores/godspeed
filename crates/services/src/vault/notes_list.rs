@@ -5,11 +5,12 @@ use gs_core::vault::note_record::NoteState;
 use gs_json::{Json, json};
 
 use super::topic_data::{TopicFacts, space_topics};
+use super::write::picked_vault;
 use crate::App;
 
 /// One page: `{topicId, name, recall, color, kind, path, saving}`. `kind` is godspeed (godspeed
 /// writes it), kept (handed over with `keep`) or mine (the learner's own). `saving` is true while
-/// the note waits for the vault. `note` is the note's record, null for one not written yet.
+/// the note waits for the picked vault. `note` is the note's record, null for one not written yet.
 pub(super) fn page(topic: &TopicFacts, note: &Json, kind: &str, saving: bool) -> Json {
 	let path = note["path"].as_str();
 	let name = path.map_or_else(|| topic.name.clone(), |p| p.rsplit('/').next().unwrap_or(p).trim_end_matches(".md").to_owned());
@@ -39,7 +40,7 @@ fn want(status: TopicStatus) -> u8 {
 /// not in this vault, has no page. None when the space does not exist.
 pub fn space_vault_notes(app: &App, space_id: &str) -> Result<Option<Json>, String> {
 	let Some(topics) = space_topics(app, space_id)? else { return Ok(None) };
-	let record = app.stores.vault_notes.read();
+	let (record, picked) = (app.stores.vault_notes.read(), picked_vault(app));
 	let mut pages: Vec<(u8, Json)> = record["notes"]
 		.as_obj()
 		.into_iter()
@@ -47,11 +48,12 @@ pub fn space_vault_notes(app: &App, space_id: &str) -> Result<Option<Json>, Stri
 		.filter(|(_, note)| note["spaceId"].as_str() == Some(space_id))
 		.filter_map(|(topic_id, note)| {
 			let kind = kind_of(NoteState::parse(note["state"].str_or_empty())?)?;
-			if note["path"].is_null() && note["pending"].is_null() {
+			let waiting = picked && !note["pending"].is_null();
+			if note["path"].is_null() && !waiting {
 				return None;
 			}
 			let topic = topics.iter().find(|t| t.id == *topic_id)?;
-			Some((want(topic.status), page(topic, note, kind, !note["pending"].is_null())))
+			Some((want(topic.status), page(topic, note, kind, waiting)))
 		})
 		.collect();
 	pages.sort_by(|(a, page_a), (b, page_b)| a.cmp(b).then_with(|| page_a["name"].str_or_empty().cmp(page_b["name"].str_or_empty())));

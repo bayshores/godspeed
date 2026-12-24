@@ -715,7 +715,7 @@ fn an_answer_given_in_the_window_prints_with_its_number_and_verdict_before_the_t
 	let (answer, _) = build_choice_answer(&question, &[wrong_at], false, None, "", None);
 
 	desk.agent.push(vec![says("Count again.")]);
-	let window = ChatInput::Answer { tool_call_id: question.tool_call_id.to_string(), answer, attachments: None };
+	let window = ChatInput::Answer { tool_call_id: question.tool_call_id.to_string(), answer };
 	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
 	assert_eq!(screen.read_to(PROMPT), format!("\nYou answered in godspeed: {}. 3\nWrong. The answer: 4\n\nCount again.\n\n> ", wrong_at + 1));
 }

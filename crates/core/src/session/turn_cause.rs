@@ -111,7 +111,7 @@ mod tests {
 		assert_eq!(turn_cause(&TurnInput::Steers(vec![json!({ "role": "custom", "customType": "probe-handoff" })]), &[]), TurnCause::First);
 		assert_eq!(turn_cause(&text("Why?"), &taught), TurnCause::Message);
 		assert_eq!(turn_cause(&TurnInput::Chat(ChatInput::Side { text: "Why?".to_owned(), attachments: None }), &taught), TurnCause::Message);
-		let answer = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({}), attachments: None });
+		let answer = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({}) });
 		assert_eq!(turn_cause(&answer, &taught), TurnCause::Answer);
 		assert_eq!(turn_cause(&TurnInput::Chat(ChatInput::OpenerAnswer { topic_done_call_id: "t1".to_owned(), answer: None }), &taught), TurnCause::Answer);
 		assert_eq!(turn_cause(&TurnInput::Chat(ChatInput::Next), &taught), TurnCause::Next);
@@ -156,7 +156,7 @@ mod tests {
 		assert!(!learner_asks(&text(HINT_LINE)) && !learner_asks(&text(DONT_KNOW)), "a key's line");
 		assert!(!learner_asks(&TurnInput::Chat(ChatInput::Next)), "the go-ahead");
 		assert!(!learner_asks(&TurnInput::Chat(ChatInput::Continue)), "Try again");
-		assert!(!learner_asks(&TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({}), attachments: None })), "an answer");
+		assert!(!learner_asks(&TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({}) })), "an answer");
 		assert!(!learner_asks(&TurnInput::Steers(vec![json!({ "id": "steer_job_1", "role": "custom", "customType": "subagent-steer" })])), "a job's result");
 	}
 }

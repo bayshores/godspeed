@@ -27,7 +27,7 @@ mod turn_input;
 
 pub use context_cards::{format_space_files, space_card_text, space_files_text, new_space_context_message, new_graph_context_message, new_study_context_message};
 pub use scans::{active_problem_of, awaits_reply, dangling_question_of, has_probe_done, must_answer_first_with, pending_problem_dismissal_of, problem_input_for_conclude, retry_context};
-pub(crate) use scans::{ActiveProblem, DanglingQuestion, active_problem_checked, is_bookkeeping, is_cut_reply, must_answer_first, must_answer_first_checked};
+pub(crate) use scans::{ActiveProblem, DanglingQuestion, active_problem_checked, is_bookkeeping, is_cut_reply, must_answer_first, must_answer_first_checked, open_question_calls};
 pub use side_questions::{SIDE_ANSWER_LEAD, is_side_turn, open_question_held, side_held_questions};
 pub use to_llm::to_llm_messages;
 pub use turn_input::turn_input;
@@ -226,9 +226,8 @@ fn wrong_answer_feedback(answer: &Json, question_input: Option<&Json>) -> Option
 
 /// The learner's answer: the question call's tool result. The model sees the compact record (with
 /// wrong-answer guidance naming the learner's pick vs. the expected answer from `question_input`
-/// after a wrong graded quiz), `details` keeps the full graded answer for the record and the view,
-/// and the answer's files follow as content parts.
-pub fn new_answer_result(tool_call_id: &str, tool_name: &str, answer: &Json, question_input: Option<&Json>, attachments: &[Json]) -> Json {
+/// after a wrong graded quiz), and `details` keeps the full graded answer for the record and the view.
+pub fn new_answer_result(tool_call_id: &str, tool_name: &str, answer: &Json, question_input: Option<&Json>) -> Json {
 	let record = json!({ "type": "text", "text": stringify(&compact_answer_for_model(answer)) });
 	let wrong = wrong_answer_feedback(answer, question_input).map(|note| json!({ "type": "text", "text": note }));
 	json!({
@@ -236,7 +235,7 @@ pub fn new_answer_result(tool_call_id: &str, tool_name: &str, answer: &Json, que
 		"role": Role::ToolResult.as_str(),
 		"toolCallId": tool_call_id,
 		"toolName": tool_name,
-		"content": std::iter::once(record).chain(wrong).chain(attachments.iter().cloned()).collect::<Json>(),
+		"content": std::iter::once(record).chain(wrong).collect::<Json>(),
 		"details": answer.clone(),
 		"isError": false,
 		"timestamp": clock::now_ms(),
@@ -386,14 +385,14 @@ mod tests {
 		assert_eq!(new_next_message()["details"], json!({}));
 		let open = new_open_problem_message("2b");
 		assert_eq!((open["customType"].as_str(), open["content"].as_str(), open["details"].clone()), (Some("practice-next"), Some(open_problem_text("2b").as_str()), json!({ "number": "2b" })));
-		let answer = new_answer_result("c1", "quiz", &json!({ "kind": "quiz", "correct": true }), None, &[]);
+		let answer = new_answer_result("c1", "quiz", &json!({ "kind": "quiz", "correct": true }), None);
 		assert_eq!(keys(&answer), ["id", "role", "toolCallId", "toolName", "content", "details", "isError", "timestamp"]);
 		assert_eq!(answer["content"][0]["text"], json!(r#"{"kind":"quiz","correct":true}"#));
 	}
 
 	#[test]
 	fn only_a_wrong_answer_tells_the_teacher_to_say_what_went_wrong() {
-		let texts = |answer: Json| new_answer_result("c1", "quiz", &answer, None, &[])["content"].items().iter().map(|part| part["text"].str_or_empty().to_owned()).collect::<Vec<_>>();
+		let texts = |answer: Json| new_answer_result("c1", "quiz", &answer, None)["content"].items().iter().map(|part| part["text"].str_or_empty().to_owned()).collect::<Vec<_>>();
 		assert_eq!(texts(json!({ "kind": "quiz", "correct": false })), [r#"{"kind":"quiz","correct":false}"#, WRONG_ANSWER_NOTE]);
 		assert_eq!(texts(json!({ "kind": "quiz", "correct": true })).len(), 1);
 		assert_eq!(texts(json!({ "kind": "quiz", "dontKnow": true, "correct": false })).len(), 1, "not knowing is not a slip to name");
@@ -417,7 +416,7 @@ mod tests {
 			"correct": false,
 			"answers": [{ "index": 1, "label": "$2\\cos(2x)$", "value": "b" }],
 		});
-		let result = new_answer_result("c1", "quiz", &answer, Some(&question), &[]);
+		let result = new_answer_result("c1", "quiz", &answer, Some(&question));
 		let note = result["content"][1]["text"].str_or_empty();
 		assert!(note.contains(r#"Learner picked: "$2\cos(2x)$"."#), "{note}");
 		assert!(note.contains(r#"Expected: "$6\cos(2x)$"."#), "{note}");
@@ -435,12 +434,12 @@ mod tests {
 			"correctAnswer": ["a", "b"],
 		});
 		let multi_a = json!({ "kind": "quiz", "correct": false, "answers": [{ "index": 2, "label": "Constant" }] });
-		let multi_note = new_answer_result("c2", "quiz", &multi_a, Some(&multi_q), &[])["content"][1]["text"].str_or_empty().to_owned();
+		let multi_note = new_answer_result("c2", "quiz", &multi_a, Some(&multi_q))["content"][1]["text"].str_or_empty().to_owned();
 		assert!(multi_note.contains(r#"Learner picked: "Constant"."#) && multi_note.contains(r#"Expected: "Linear", "Continuous"."#), "{multi_note}");
 
 		// A prediction never gets a wrong-check note even if a caller passes correct: false.
 		let predict_q = json!({ "type": "predict", "options": [{ "label": "Yes", "value": "y" }], "correctAnswer": "y" });
-		let predict_res = new_answer_result("c3", "quiz", &answer, Some(&predict_q), &[]);
+		let predict_res = new_answer_result("c3", "quiz", &answer, Some(&predict_q));
 		assert_eq!(predict_res["content"].items().len(), 1);
 	}
 

@@ -40,7 +40,7 @@ pub fn store_attachments(attachments: &[ChatAttachment], reader: PdfReader, save
 /// The files the learner sent with `input`.
 pub(super) fn input_files(input: &TurnInput) -> Option<&[ChatAttachment]> {
 	match input {
-		TurnInput::Chat(ChatInput::Text { attachments, .. } | ChatInput::Answer { attachments, .. } | ChatInput::Side { attachments, .. }) => attachments.as_deref(),
+		TurnInput::Chat(ChatInput::Text { attachments, .. } | ChatInput::Side { attachments, .. }) => attachments.as_deref(),
 		_ => None,
 	}
 }

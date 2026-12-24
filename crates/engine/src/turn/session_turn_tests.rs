@@ -1195,3 +1195,33 @@ fn a_message_written_again_leaves_what_came_before_it_as_it_is() {
 	let (shown, _) = checked_as_it_comes(after_command, &End::Interrupted);
 	assert_eq!(shown, ["Let me lo", "Let me lo", "Now", "Now", "Now"]);
 }
+
+/// Codex lost its connection in a message, and the message it wrote in its place only called a
+/// tool. The next one voids the cut words, and stands below the result it was written after.
+#[test]
+fn a_message_written_after_a_result_stands_below_it_when_it_voids_the_cut_one() {
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
+		model: agent_model(),
+		used_tool_call_ids: Vec::new(),
+		refuse_asks: None,
+		allow_asks: None,
+		approve: None,
+	});
+	let mut calls = CallQueue::new();
+	let (reply, _answer) = oneshot::channel();
+	turn.take(SessionEvent::TextDelta("The answer is th".to_owned()), &mut calls);
+	turn.take(SessionEvent::ToolCall { call: ToolCall { id: "c1".to_owned(), name: "look".to_owned(), args: json!({}) }, reply }, &mut calls);
+	turn.build(|b, emit| b.tool_result(json!({ "role": "toolResult", "toolCallId": "c1" }), emit));
+	for event in [SessionEvent::TextRestart, SessionEvent::TextDelta("Three.".to_owned()), SessionEvent::TextDone("Three.".to_owned())] {
+		turn.take(event, &mut calls);
+	}
+	turn.finish(&End::Completed);
+	let messages = turn.messages();
+	let roles: Vec<&str> = messages.iter().map(|m| m["role"].str_or_empty()).collect();
+	assert_eq!(roles, ["assistant", "toolResult", "assistant"], "{messages:?}");
+	assert_eq!(messages[0]["content"].items().len(), 1, "only the call is left: {messages:?}");
+	assert_eq!(messages[2]["content"], json!([{ "type": "text", "text": "Three." }]));
+}

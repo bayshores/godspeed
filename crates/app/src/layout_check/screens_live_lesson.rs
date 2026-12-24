@@ -414,7 +414,7 @@ fn what_a_terminal_sends_shows_in_the_window_while_the_reply_runs() {
 		let right: Vec<usize> = asking.question.choices().iter().position(|choice| choice.value.as_ref() == "4").into_iter().collect();
 		(asking.question.tool_call_id.to_string(), build_choice_answer(&asking.question, &right, false, None, "", None).0)
 	});
-	send_from_terminal(&app, &chat_id, ChatInput::Answer { tool_call_id: call_id.clone(), answer, attachments: None });
+	send_from_terminal(&app, &chat_id, ChatInput::Answer { tool_call_id: call_id.clone(), answer });
 	h.until("the terminal's answer above its running reply", |cx, frame| {
 		cx.update(|cx| {
 			let lesson = frame_lesson(cx, frame).read(cx);

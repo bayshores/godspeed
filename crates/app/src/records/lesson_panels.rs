@@ -149,13 +149,12 @@ mod tests {
 			&json!({ "question": "What is $P(D \\mid +)$?", "options": [{ "label": "50%" }], "correctAnswer": "50%" }),
 		);
 		match build_skip_input(&choice) {
-			ChatInput::Answer { tool_call_id, answer, attachments } => {
+			ChatInput::Answer { tool_call_id, answer } => {
 				assert_eq!(tool_call_id, "q1");
 				assert_eq!(answer["kind"], json!("quiz"));
 				assert_eq!(answer["dismissed"], json!(true));
 				assert_eq!(answer["dontKnow"], json!(false));
 				assert_eq!(answer["answers"], json!([]));
-				assert!(attachments.is_none());
 			}
 			other => panic!("expected Answer, got {other:?}"),
 		}

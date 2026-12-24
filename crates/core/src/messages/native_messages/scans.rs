@@ -160,6 +160,11 @@ fn replies_to_side_question(messages: &[Json], i: usize) -> bool {
 		.is_some_and(is_side_question)
 }
 
+/// Whether `call` asks the learner a question and has no result among `answered`.
+fn is_open_question(call: &Json, answered: &HashSet<&str>) -> bool {
+	call["name"].as_str().is_some_and(is_question_tool) && !call["id"].as_str().is_some_and(|id| answered.contains(id))
+}
+
 fn dangling_question_at_inner(messages: &[Json], strict: bool) -> Result<Option<(usize, DanglingQuestion)>, ()> {
 	for mi in (0..messages.len()).rev() {
 		let m = &messages[mi];
@@ -176,10 +181,7 @@ fn dangling_question_at_inner(messages: &[Json], strict: bool) -> Result<Option<
 					if strict && call.is_null() {
 						return Err(());
 					}
-					let open = call["type"].as_str() == Some("toolCall")
-						&& call["name"].as_str().is_some_and(is_question_tool)
-						&& !call["id"].as_str().is_some_and(|id| answered.contains(id));
-					if open {
+					if call["type"].as_str() == Some("toolCall") && is_open_question(call, &answered) {
 						return Ok(Some((mi, DanglingQuestion { tool_call_id: call["id"].str_or_empty().to_owned(), tool: call["name"].str_or_empty().to_owned(), input: call["arguments"].clone() })));
 					}
 				}
@@ -208,6 +210,14 @@ fn dangling_question_at(messages: &[Json]) -> Option<(usize, DanglingQuestion)> 
 /// was asked around stays open. A plain learner message closes it.
 pub fn dangling_question_of(messages: &[Json]) -> Option<DanglingQuestion> {
 	dangling_question_at(messages).map(|(_, q)| q)
+}
+
+/// The index of the message that asked the open question, and all of its question calls with no
+/// result yet: one message can ask several.
+pub(crate) fn open_question_calls(messages: &[Json]) -> Option<(usize, Vec<&Json>)> {
+	let (at, _) = dangling_question_at(messages)?;
+	let answered = result_ids_from(&messages[at + 1..]);
+	Some((at, tool_calls(&messages[at]).filter(|call| is_open_question(call, &answered)).collect()))
 }
 
 fn question_ignorable_at(record: &Json, mi: usize, q: &DanglingQuestion, plan: &LessonPlanState) -> bool {

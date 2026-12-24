@@ -23,8 +23,3 @@ pub fn tool_question_kind(tool: &str) -> &'static str {
 		_ => "ask",
 	}
 }
-
-/// Whether an answer to this tool may carry pictures and files.
-pub(crate) fn answer_takes_files(tool: &str) -> bool {
-	matches!(tool_question_kind(tool), "explain" | "ask")
-}

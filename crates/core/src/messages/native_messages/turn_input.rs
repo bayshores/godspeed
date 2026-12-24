@@ -200,7 +200,6 @@ mod tests {
 			"quiz",
 			&json!({ "kind": "quiz", "correct": false, "answers": [{ "index": 1, "label": "5", "value": "b" }] }),
 			Some(&q["content"][0]["arguments"]),
-			&[],
 		);
 		let messages = vec![json!({ "id": "u1", "role": "user", "content": "Teach me sums" }), q, result];
 		let sent = turn_input(&messages, Some("a_q1"));

@@ -262,6 +262,7 @@ impl Player {
 				}
 				FakeStep::Silence => return Ok(()),
 				FakeStep::Hold(go_on) => go_on.notified().await,
+				FakeStep::Quit => return Err(std::io::ErrorKind::BrokenPipe.into()),
 				FakeStep::Fail(why) => return self.finish(thread, "failed", Some(&why)).await,
 			}
 		}

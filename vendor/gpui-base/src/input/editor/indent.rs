@@ -302,7 +302,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         let mut rows: std::collections::HashSet<usize> = std::collections::HashSet::new();
         for sel in self.selections.iter() {
             let start_row = self.text.offset_to_point(sel.start).row;
-            let end_row = self.text.offset_to_point(sel.end).row;
+            let mut end_row = self.text.offset_to_point(sel.end).row;
+            // Modified for godspeed: a selection that ends before a line's first letter has nothing
+            // of that line in it.
+            if end_row > start_row && sel.end == self.text.line_start_offset(end_row) {
+                end_row -= 1;
+            }
             for row in start_row..=end_row {
                 rows.insert(row);
             }

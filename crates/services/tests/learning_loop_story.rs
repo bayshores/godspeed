@@ -227,7 +227,7 @@ fn picked(index: usize, label: &str, value: &str, correct: bool, confidence: i64
 }
 
 fn answered(tool_call_id: &str, answer: Json) -> ChatInput {
-	ChatInput::Answer { tool_call_id: tool_call_id.to_owned(), answer, attachments: None }
+	ChatInput::Answer { tool_call_id: tool_call_id.to_owned(), answer }
 }
 
 /// The newest call named `name` in the record.

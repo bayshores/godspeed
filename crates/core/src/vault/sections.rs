@@ -88,7 +88,7 @@ fn starts(line: &str, after_quote: bool) -> Option<Kind> {
 
 /// Whether the last line of a fenced code block closes it: it holds the opening line's sign alone,
 /// at least as many times.
-fn is_closed(block: &str) -> bool {
+pub(crate) fn is_closed(block: &str) -> bool {
 	let (Some(sign), Some((_, rest))) = (block.chars().next(), block.split_once('\n')) else { return false };
 	let opening = block.len() - block.trim_start_matches(sign).len();
 	rest.lines().next_back().map(str::trim).is_some_and(|last| last.len() >= opening && last.trim_start_matches(sign).is_empty())

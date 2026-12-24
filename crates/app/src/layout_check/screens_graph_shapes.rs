@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, Point, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, Point, ScrollDelta, point, px, size};
 use gs_base::clock;
 
 use super::pixels::differing_from;
@@ -555,5 +555,51 @@ fn a_long_file_name_or_error_never_squeezes_a_panels_name() {
 				check_settled(&mut cx, window, &frame, Width::of(px(width)), "graph-long-names");
 			}
 		}
+	}
+}
+
+/// The next fact or topic opens at its name, however far down the panel before it was scrolled,
+/// and one that only grows by its folded chips stays where it is read.
+#[test]
+fn the_next_fact_or_topic_opens_at_its_name() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(720.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	hide_sidebar(&mut cx, window);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	let mut data = populated_graph_fixture();
+	for fact in &mut data.facts {
+		fact.statement = "A statement that goes on for many lines. ".repeat(40).into();
+	}
+	for topic in &mut data.topics {
+		topic.name = format!("{} {}", topic.name, "and all that follows from it ".repeat(20)).into();
+	}
+	cx.update(|cx| graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), data, cx)));
+	settle(&mut cx, window);
+
+	for (pane, name, first, second) in [("fact-pane", "fact-name", "f_axioms", "f_union"), ("topic-pane", "topic-name", "t_bayes", "t_basics")] {
+		let pane = reg(&format!("scroll:graph:{pane}"));
+		let open = |cx: &mut HeadlessAppContext, id: &str| {
+			cx.update(|cx| graph.update(cx, |g, cx| if name == "fact-name" { g.pick_fact(id.to_owned().into(), cx) } else { g.pick_topic(Some(id.to_owned().into()), cx) }));
+			wait(cx, window);
+		};
+		let name_from_top = |cx: &mut HeadlessAppContext| {
+			cx.update_window(window, |_, window, _| window.find(ElementId::Name(format!("txt:graph:{name}").into())).bounds().top() - window.find(pane.clone()).bounds().top()).unwrap()
+		};
+		open(&mut cx, first);
+		let at_rest = name_from_top(&mut cx);
+		cx.update_window(window, |_, window, cx| window.scroll(pane.clone(), ScrollDelta::Pixels(point(px(0.), px(-4000.))), cx)).unwrap();
+		settle(&mut cx, window);
+		let scrolled = name_from_top(&mut cx);
+		assert!(scrolled < at_rest - px(40.), "the panel of {first} did not scroll: {scrolled:?}");
+		cx.update(|cx| {
+			graph.update(cx, |g, cx| {
+				g.links_expanded = true;
+				cx.notify();
+			})
+		});
+		wait(&mut cx, window);
+		assert_eq!(name_from_top(&mut cx), scrolled, "the panel of {first} lost its place");
+		open(&mut cx, second);
+		assert_eq!(name_from_top(&mut cx), at_rest, "the panel of {second} opened partway down");
 	}
 }

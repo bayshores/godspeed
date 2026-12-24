@@ -1,8 +1,8 @@
 //! What a linked folder scan leaves out. When the folder holds the learner's Obsidian vault, these
-//! are the notes folders godspeed writes in, and the notes it wrote. Their facts come from the
-//! lessons, so reading them again would count each idea twice. A note the learner took over or
-//! handed to godspeed with `godspeed: keep` is still read. The notes godspeed wrote are left out by
-//! their key too, so they stay out when the learner unlinks the vault or picks another one. When it
+//! are the notes godspeed wrote. Their facts come from the lessons, so reading them again would
+//! count each idea twice. A note the learner took over or handed to godspeed with `godspeed: keep`
+//! is still read, and so is any file of theirs beside godspeed's notes. The notes godspeed wrote are
+//! left out by their key too, so they stay out when the learner unlinks the vault or picks another one. When it
 //! holds the godspeed folder, the app's data or the whole home folder, the folders in `never_read`
 //! are left out too.
 
@@ -65,9 +65,6 @@ fn is_godspeeds(file: &Path) -> bool {
 
 fn skip_in(root: &Path, vault: &Path, record: &Json) -> Skip {
 	let mut skip = Skip::default();
-	if let Some(folders) = record["folders"].as_obj() {
-		skip.dirs.extend(folders.iter().filter_map(|(_, folder)| under(root, &vault.join(folder.as_str()?))));
-	}
 	for (_, note) in record["notes"].as_obj().into_iter().flatten() {
 		let Some(file) = note["path"].as_str().map(|p| vault.join(p)) else { continue };
 		let Some(rel) = under(root, &file) else { continue };
@@ -147,13 +144,13 @@ mod tests {
 	}
 
 	#[test]
-	fn the_notes_folder_and_godspeeds_notes_are_skipped_and_kept_notes_are_not() {
+	fn godspeeds_notes_are_skipped_and_kept_notes_and_their_folder_are_not() {
 		let root = scratch_dir("vault-skip");
 		write(&root, "CSE 21/Sorting.md", "---\ngodspeed: tpc_1\n---\nbody");
 		write(&root, "CSE 21/Taken.md", "---\nclass: CSE 21\n---\nthe learner took the key out");
 		write(&root, "Mine.md", "---\ngodspeed: keep\n---\nmine");
 		let skip = skip_in(&root, &root, &record());
-		assert_eq!(skip.dirs, ["CSE 21".to_owned()].into());
+		assert!(skip.dirs.is_empty(), "the learner may keep files of their own there");
 		assert_eq!(skip.files, ["CSE 21/Sorting.md".to_owned()].into());
 		assert!(skip.keep.contains("CSE 21/Taken.md") && skip.keep.contains("Mine.md") && skip.keep.contains("CSE 21/Theirs.md"));
 		assert!(!skip.keep.contains("CSE 21/Gone.md"));
@@ -200,7 +197,6 @@ mod tests {
 		let root = scratch_dir("vault-skip-inside");
 		write(&root, "Notes/CSE 21/Sorting.md", "---\ngodspeed: tpc_1\n---\n");
 		let skip = skip_in(&root, &root.join("Notes"), &record());
-		assert!(skip.dirs.contains("Notes/CSE 21"));
 		assert!(skip.files.contains("Notes/CSE 21/Sorting.md"));
 	}
 }

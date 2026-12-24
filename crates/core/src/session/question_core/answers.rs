@@ -273,7 +273,7 @@ pub fn build_written_answer_payload(
 pub fn question_answer_input(tool_call_id: &str, opener_call_id: Option<&str>, answer: Json) -> ChatInput {
 	match opener_call_id {
 		Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_owned(), answer: Some(answer) },
-		None => ChatInput::Answer { tool_call_id: tool_call_id.to_owned(), answer, attachments: None },
+		None => ChatInput::Answer { tool_call_id: tool_call_id.to_owned(), answer },
 	}
 }
 
@@ -287,7 +287,6 @@ pub fn question_skip_input(tool_call_id: &str, opener_call_id: Option<&str>, kin
 	ChatInput::Answer {
 		tool_call_id: tool_call_id.to_owned(),
 		answer: dismissed_answer_payload(kind_name, question),
-		attachments: None,
 	}
 }
 
@@ -443,21 +442,20 @@ mod tests {
 		);
 		assert_eq!(
 			question_answer_input("c1", None, json!({ "kind": "quiz" })),
-			ChatInput::Answer { tool_call_id: "c1".to_owned(), answer: json!({ "kind": "quiz" }), attachments: None },
+			ChatInput::Answer { tool_call_id: "c1".to_owned(), answer: json!({ "kind": "quiz" }) },
 		);
 		assert_eq!(
 			question_skip_input("c1", Some("td1"), "quiz", "Q?"),
 			ChatInput::OpenerAnswer { topic_done_call_id: "td1".to_owned(), answer: None },
 		);
 		match question_skip_input("c1", None, "quiz", "Q?") {
-			ChatInput::Answer { tool_call_id, answer, attachments } => {
+			ChatInput::Answer { tool_call_id, answer } => {
 				assert_eq!(tool_call_id, "c1");
 				assert_eq!(answer["kind"], json!("quiz"));
 				assert_eq!(answer["questionText"], json!("Q?"));
 				assert_eq!(answer["dismissed"], json!(true));
 				assert_eq!(answer["dontKnow"], json!(false));
 				assert_eq!(answer["answers"], json!([]));
-				assert!(attachments.is_none());
 			}
 			other => panic!("expected Answer, got {other:?}"),
 		}

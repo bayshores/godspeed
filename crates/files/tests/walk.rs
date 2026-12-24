@@ -76,21 +76,22 @@ fn set(paths: &[&str]) -> std::collections::HashSet<String> {
 }
 
 #[test]
-fn a_notes_folder_and_the_notes_godspeed_wrote_are_passed_over() {
+fn a_skipped_folder_and_the_notes_godspeed_wrote_are_passed_over_and_a_kept_note_is_read() {
 	let dir = vault_tree();
-	let skip = Skip { dirs: set(&["CSE 21"]), files: set(&["Other/Written.md"]), keep: set(&[]) };
+	let skip = Skip { dirs: set(&["CSE 21"]), files: set(&["Other/Written.md", "Other/Loose.md"]), keep: set(&["Other/Loose.md"]) };
 	let walk = walk_linked_folder(dir.path(), Path::new("/home"), &TextChecks::default(), &skip).unwrap();
 	assert_eq!(walk.files, ["Other/Loose.md", "Top.md"]);
+	let all = ["CSE 21/Extra.md", "CSE 21/Mine.md", "CSE 21/Sorting.md", "Other/Loose.md", "Other/Written.md", "Top.md"];
+	assert_eq!(all.into_iter().filter(|rel| !skip.leaves_out(rel)).collect::<Vec<_>>(), walk.files, "a file is left out by its path as a walk leaves it out");
 }
 
 #[test]
-fn a_keep_note_is_read_even_inside_a_skipped_folder_or_on_the_skipped_list() {
+fn an_obsidian_base_is_not_told_as_a_file_that_cannot_be_read() {
 	let dir = vault_tree();
-	let skip = Skip { dirs: set(&["CSE 21"]), files: set(&["Other/Written.md", "Other/Loose.md"]), keep: set(&["CSE 21/Mine.md", "Other/Loose.md"]) };
-	let walk = walk_linked_folder(dir.path(), Path::new("/home"), &TextChecks::default(), &skip).unwrap();
-	assert_eq!(walk.files, ["CSE 21/Mine.md", "Other/Loose.md", "Top.md"]);
-	let all = ["CSE 21/Extra.md", "CSE 21/Mine.md", "CSE 21/Sorting.md", "Other/Loose.md", "Other/Written.md", "Top.md"];
-	assert_eq!(all.into_iter().filter(|rel| !skip.leaves_out(rel)).collect::<Vec<_>>(), walk.files, "a file is left out by its path as a walk leaves it out");
+	write(dir.path().join("CSE 21/CSE 21.base"), "views:");
+	write(dir.path().join("CSE 21/Photo.heif"), "x");
+	let walk = walk_linked_folder(dir.path(), Path::new("/home"), &TextChecks::default(), &Skip::default()).unwrap();
+	assert_eq!(walk.skipped.examples, ["Photo.heif"]);
 }
 
 #[test]

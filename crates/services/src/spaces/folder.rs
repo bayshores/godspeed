@@ -534,6 +534,15 @@ mod tests {
 		assert_eq!(paths_after_a_scan(&app, &id), ["Handed.md", "Loose.md", "Mine.md"]);
 	}
 
+	/// The learner may move godspeed's notes into a folder of their own.
+	#[tokio::test]
+	async fn a_scan_reads_the_learners_files_beside_godspeeds_notes() {
+		let root = scratch_dir("scan-shared-notes-folder");
+		let (app, id) = space_on_a_vault(&root);
+		fsx::write_text_atomic(&root.join("vault/CSE 21/Lecture.md"), "# Lecture\n\nSets and functions.\n").unwrap();
+		assert_eq!(paths_after_a_scan(&app, &id), ["CSE 21/Lecture.md", "Handed.md", "Loose.md", "Mine.md"]);
+	}
+
 	#[tokio::test]
 	async fn a_scan_skips_godspeeds_notes_after_the_vault_is_unlinked_or_another_is_picked() {
 		for another in [false, true] {

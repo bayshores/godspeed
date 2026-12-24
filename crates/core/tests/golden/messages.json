@@ -4631,32 +4631,6 @@
 				}
 			},
 			{
-				"name": "answer with files",
-				"built": {
-					"id": "<id>",
-					"role": "toolResult",
-					"toolCallId": "q1",
-					"toolName": "explain",
-					"content": [
-						{
-							"type": "text",
-							"text": "{\"kind\":\"explain\",\"text\":\"t\"}"
-						},
-						{
-							"type": "image",
-							"data": "QUJD",
-							"mimeType": "image/png"
-						}
-					],
-					"details": {
-						"kind": "explain",
-						"text": "t"
-					},
-					"isError": false,
-					"timestamp": 0
-				}
-			},
-			{
 				"name": "handoff",
 				"built": {
 					"id": "steer_probe_chat_abc",
@@ -5370,30 +5344,6 @@
 				{
 					"record": "empty",
 					"input": {
-						"type": "answer",
-						"toolCallId": "q1",
-						"answer": {
-							"kind": "explain"
-						},
-						"attachments": [
-							{
-								"name": "a.png",
-								"mimeType": "image/png",
-								"data": "QUJD"
-							}
-						]
-					},
-					"stored": [
-						{
-							"type": "text",
-							"text": "stored a.png"
-						}
-					],
-					"error": "answer input targets no pending question call"
-				},
-				{
-					"record": "empty",
-					"input": {
 						"type": "continue"
 					},
 					"stored": [],
@@ -5576,30 +5526,6 @@
 				{
 					"record": "question",
 					"input": {
-						"type": "answer",
-						"toolCallId": "q1",
-						"answer": {
-							"kind": "explain"
-						},
-						"attachments": [
-							{
-								"name": "a.png",
-								"mimeType": "image/png",
-								"data": "QUJD"
-							}
-						]
-					},
-					"stored": [
-						{
-							"type": "text",
-							"text": "stored a.png"
-						}
-					],
-					"error": "a quiz answer takes no files"
-				},
-				{
-					"record": "question",
-					"input": {
 						"type": "continue"
 					},
 					"stored": [],
@@ -5832,52 +5758,6 @@
 							],
 							"details": {
 								"kind": "quiz"
-							},
-							"isError": false,
-							"timestamp": 0
-						}
-					]
-				},
-				{
-					"record": "explain_question",
-					"input": {
-						"type": "answer",
-						"toolCallId": "q1",
-						"answer": {
-							"kind": "explain"
-						},
-						"attachments": [
-							{
-								"name": "a.png",
-								"mimeType": "image/png",
-								"data": "QUJD"
-							}
-						]
-					},
-					"stored": [
-						{
-							"type": "text",
-							"text": "stored a.png"
-						}
-					],
-					"ok": [
-						{
-							"id": "<id>",
-							"role": "toolResult",
-							"toolCallId": "q1",
-							"toolName": "explain",
-							"content": [
-								{
-									"type": "text",
-									"text": "{\"kind\":\"explain\"}"
-								},
-								{
-									"type": "text",
-									"text": "stored a.png"
-								}
-							],
-							"details": {
-								"kind": "explain"
 							},
 							"isError": false,
 							"timestamp": 0
@@ -6128,30 +6008,6 @@
 				{
 					"record": "code_question",
 					"input": {
-						"type": "answer",
-						"toolCallId": "q1",
-						"answer": {
-							"kind": "explain"
-						},
-						"attachments": [
-							{
-								"name": "a.png",
-								"mimeType": "image/png",
-								"data": "QUJD"
-							}
-						]
-					},
-					"stored": [
-						{
-							"type": "text",
-							"text": "stored a.png"
-						}
-					],
-					"error": "a write_code answer takes no files"
-				},
-				{
-					"record": "code_question",
-					"input": {
 						"type": "continue"
 					},
 					"stored": [],
@@ -6368,30 +6224,6 @@
 						}
 					},
 					"stored": [],
-					"error": "answer input targets no pending question call"
-				},
-				{
-					"record": "problem",
-					"input": {
-						"type": "answer",
-						"toolCallId": "q1",
-						"answer": {
-							"kind": "explain"
-						},
-						"attachments": [
-							{
-								"name": "a.png",
-								"mimeType": "image/png",
-								"data": "QUJD"
-							}
-						]
-					},
-					"stored": [
-						{
-							"type": "text",
-							"text": "stored a.png"
-						}
-					],
 					"error": "answer input targets no pending question call"
 				},
 				{
@@ -6673,30 +6505,6 @@
 				{
 					"record": "dismissed_problem",
 					"input": {
-						"type": "answer",
-						"toolCallId": "q1",
-						"answer": {
-							"kind": "explain"
-						},
-						"attachments": [
-							{
-								"name": "a.png",
-								"mimeType": "image/png",
-								"data": "QUJD"
-							}
-						]
-					},
-					"stored": [
-						{
-							"type": "text",
-							"text": "stored a.png"
-						}
-					],
-					"error": "answer input targets no pending question call"
-				},
-				{
-					"record": "dismissed_problem",
-					"input": {
 						"type": "continue"
 					},
 					"stored": [],
@@ -7024,30 +6832,6 @@
 				{
 					"record": "between_problems",
 					"input": {
-						"type": "answer",
-						"toolCallId": "q1",
-						"answer": {
-							"kind": "explain"
-						},
-						"attachments": [
-							{
-								"name": "a.png",
-								"mimeType": "image/png",
-								"data": "QUJD"
-							}
-						]
-					},
-					"stored": [
-						{
-							"type": "text",
-							"text": "stored a.png"
-						}
-					],
-					"error": "answer input targets no pending question call"
-				},
-				{
-					"record": "between_problems",
-					"input": {
 						"type": "continue"
 					},
 					"stored": [],
@@ -7215,30 +6999,6 @@
 						}
 					},
 					"stored": [],
-					"error": "answer input targets no pending question call"
-				},
-				{
-					"record": "teach",
-					"input": {
-						"type": "answer",
-						"toolCallId": "q1",
-						"answer": {
-							"kind": "explain"
-						},
-						"attachments": [
-							{
-								"name": "a.png",
-								"mimeType": "image/png",
-								"data": "QUJD"
-							}
-						]
-					},
-					"stored": [
-						{
-							"type": "text",
-							"text": "stored a.png"
-						}
-					],
 					"error": "answer input targets no pending question call"
 				},
 				{

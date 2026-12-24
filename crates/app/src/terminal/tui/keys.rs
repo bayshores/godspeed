@@ -26,9 +26,10 @@ fn latin_letter(letter: char) -> char {
 	SAME_KEY.iter().find(|(_, others)| others.contains(letter)).map_or(letter, |(latin, _)| *latin)
 }
 
-/// The editor's key for a key event; None for a key being let go.
+/// The editor's key for a key event; None for a key being let go, and for one held with Command,
+/// Super, Hyper or Meta: that is a shortcut of the terminal or the system, never typing.
 pub(super) fn editor_key(event: &KeyEvent) -> Option<Key> {
-	if event.kind == KeyEventKind::Release {
+	if event.kind == KeyEventKind::Release || event.modifiers.intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META) {
 		return None;
 	}
 	let held = |modifier: KeyModifiers| event.modifiers.contains(modifier);
@@ -91,5 +92,15 @@ mod tests {
 		assert_eq!(key(KeyCode::Enter, KeyModifiers::SHIFT), Some(Key::plain(Press::Newline)));
 		let released = KeyEvent::new_with_kind(KeyCode::Char('a'), KeyModifiers::NONE, KeyEventKind::Release);
 		assert_eq!(editor_key(&released), None);
+	}
+
+	#[test]
+	fn a_shortcut_of_the_terminal_or_the_system_types_nothing() {
+		for modifier in [KeyModifiers::SUPER, KeyModifiers::HYPER, KeyModifiers::META] {
+			for code in [KeyCode::Char('x'), KeyCode::Backspace, KeyCode::Left] {
+				assert_eq!(key(code, modifier), None, "{modifier:?} {code:?}");
+			}
+		}
+		assert_eq!(key(KeyCode::Char('x'), KeyModifiers::NONE), Some(Key::plain(Press::Char('x'))));
 	}
 }

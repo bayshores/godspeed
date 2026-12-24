@@ -18,13 +18,14 @@ use gs_json::{Json, Obj, stringify};
 use gs_json::js_text::{field_text, js_string, or_empty};
 use crate::messages::role::{Role, is_custom};
 use super::plan::{LessonPlanState, PlanStatuses, derived_node_status};
-use super::question_core::{posed_statement, shown_options_note};
+use super::question_core::{choice_letter, posed_statement, resolve_choices, shown_options_note};
 use crate::contracts::chat::COMPACTED_HISTORY_HEADER;
 use crate::messages::attachments::content_text;
 use crate::messages::compaction_marks::{active_compaction_of, kept_index_for};
 use crate::messages::lesson_markers::is_ui_only;
 use crate::messages::message_id::new_message_id;
-use crate::messages::native_messages::{active_problem_of, to_llm_messages};
+use crate::messages::native_messages::{active_problem_of, open_question_calls, to_llm_messages};
+use crate::messages::pending::is_graded_tool;
 use crate::messages::tool_calls;
 use crate::records::settings::factory_settings;
 
@@ -238,16 +239,27 @@ const LOCAL_SUMMARY_CHARS: usize = 24_000;
 /// Opening sentence of godspeed's own shortening, used to recognize a prior local summary.
 const LOCAL_SUMMARY_INTRO: &str = "godspeed shortened the earlier part of this session itself; a written summary comes later. Long messages are cut short.";
 
-/// The open problem's words and its solution are each cut in the middle past this many characters.
-const OPEN_PROBLEM_PART_CHARS: usize = 4_000;
+/// The words of the open problem and its solution are each cut in the middle past this many
+/// characters, and so are the words of the open questions and their answers.
+const OPEN_PART_CHARS: usize = 4_000;
 /// The first and the last line of the open problem's section, by which a later cut finds it.
 const OPEN_PROBLEM_HEADING: &str = "## The open problem";
 const OPEN_PROBLEM_END: &str = "(End of the open problem.)";
+/// The same two lines of the open question's section.
+const OPEN_QUESTION_HEADING: &str = "## The open question";
+const OPEN_QUESTION_END: &str = "(End of the open question.)";
+
+/// What still waits for the learner, for a summary that stands for the messages before
+/// `first_kept_id`: the open problem and the open question, unless they are among the kept messages.
+pub fn open_sections(messages: &[Json], first_kept_id: &Json) -> Option<String> {
+	let sections: Vec<String> = [open_problem_section(messages, first_kept_id), open_question_section(messages, first_kept_id)].into_iter().flatten().collect();
+	(!sections.is_empty()).then(|| sections.join("\n\n"))
+}
 
 /// The problem still on the learner's screen, for a summary that stands for the messages before
 /// `first_kept_id`: its words and the solution the teacher committed, which nothing gives back
 /// before `conclude`. None when no problem is open, or when its pose is among the kept messages.
-pub fn open_problem_section(messages: &[Json], first_kept_id: &Json) -> Option<String> {
+fn open_problem_section(messages: &[Json], first_kept_id: &Json) -> Option<String> {
 	let problem = active_problem_of(messages)?;
 	let kept = messages.iter().position(|m| m["id"] == *first_kept_id)?;
 	let id = Some(problem.tool_call_id.as_str());
@@ -265,7 +277,7 @@ pub fn open_problem_section(messages: &[Json], first_kept_id: &Json) -> Option<S
 	}
 	words.push(posed_statement(args, details).to_owned());
 	words.extend(shown_options_note(args, None));
-	let part = |text: &str| cut_middle(text, OPEN_PROBLEM_PART_CHARS);
+	let part = |text: &str| cut_middle(text, OPEN_PART_CHARS);
 	Some(format!(
 		"{OPEN_PROBLEM_HEADING}\nThe learner still has this problem on screen.\n\n{}\n\nYour solution, which the learner has not seen and conclude will show:\n{}\n{OPEN_PROBLEM_END}",
 		part(&words.join("\n\n")),
@@ -273,25 +285,55 @@ pub fn open_problem_section(messages: &[Json], first_kept_id: &Json) -> Option<S
 	))
 }
 
-/// A summary without its open problem: each cut writes that section again from the record, so an
-/// old copy never shows a concluded problem as open.
-fn without_open_problem(summary: &str) -> String {
-	let found = summary.find(&format!("\n\n{OPEN_PROBLEM_HEADING}\n")).and_then(|at| {
-		let end = summary[at..].find(OPEN_PROBLEM_END)?;
-		Some((&summary[..at], &summary[at + end + OPEN_PROBLEM_END.len()..]))
-	});
-	found.map_or_else(|| summary.to_owned(), |(before, after)| format!("{before}{after}"))
+/// The question still on the learner's screen, for the same summary: the learner's answer comes
+/// back without the question's words. None when no question is open, or when its message is kept.
+fn open_question_section(messages: &[Json], first_kept_id: &Json) -> Option<String> {
+	let (asked, calls) = open_question_calls(messages)?;
+	let kept = messages.iter().position(|m| m["id"] == *first_kept_id)?;
+	if asked >= kept {
+		return None;
+	}
+	let room = OPEN_PART_CHARS / calls.len();
+	let questions: Vec<String> = calls.into_iter().map(|call| open_question_words(call, room)).collect();
+	Some(format!("{OPEN_QUESTION_HEADING}\nThe learner still has this on screen, so don't ask it again.\n\n{}\n{OPEN_QUESTION_END}", questions.join("\n\n")))
 }
 
-/// godspeed's own shortening of a span, written at once and without a model: the plan, the open
-/// problem, the summary before it, then each message cut short, the oldest dropped first when
-/// they don't all fit.
-pub fn local_summary(span: &[Json], prior_summary: Option<&str>, plan_tree_text: Option<&str>, open_problem: Option<&str>) -> String {
+/// One open question's words and its right answer, each cut in the middle past `chars`.
+fn open_question_words(call: &Json, chars: usize) -> String {
+	let args = &call["arguments"];
+	// Only a question that godspeed grades has its options shuffled, by its call id.
+	let shuffled_by = call["id"].as_str().filter(|_| call["name"].as_str().is_some_and(is_graded_tool));
+	let mut words: Vec<String> = ["question", "details", "starter"].iter().map(|field| args[*field].str_or_empty().to_owned()).filter(|part| !part.is_empty()).collect();
+	words.extend(shown_options_note(args, shuffled_by));
+	let letters: Vec<String> = resolve_choices(args, shuffled_by).right.into_iter().map(|at| choice_letter(at).to_string()).collect();
+	let answer = if letters.is_empty() { args["correctAnswer"].str_or_empty().to_owned() } else { letters.join(", ") };
+	let words = cut_middle(&words.join("\n\n"), chars);
+	if answer.is_empty() { words } else { format!("{words}\n\nIts right answer, which the learner has not seen:\n{}", cut_middle(&answer, chars)) }
+}
+
+/// A summary without its open problem and question: each cut writes those sections again from the
+/// record, so an old copy never shows a concluded problem or an answered question as open.
+fn without_open_sections(summary: &str) -> String {
+	let mut left = summary.to_owned();
+	for (heading, last_line) in [(OPEN_PROBLEM_HEADING, OPEN_PROBLEM_END), (OPEN_QUESTION_HEADING, OPEN_QUESTION_END)] {
+		if let Some(at) = left.find(&format!("\n\n{heading}\n"))
+			&& let Some(end) = left[at..].find(last_line)
+		{
+			left.replace_range(at..at + end + last_line.len(), "");
+		}
+	}
+	left
+}
+
+/// godspeed's own shortening of a span, written at once and without a model: the plan, what is
+/// open (`open_sections`), the summary before it, then each message cut short, the oldest dropped
+/// first when they don't all fit.
+pub fn local_summary(span: &[Json], prior_summary: Option<&str>, plan_tree_text: Option<&str>, open: Option<&str>) -> String {
 	let mut head = vec![LOCAL_SUMMARY_INTRO.to_owned()];
 	if let Some(plan) = plan_tree_text.filter(|t| !t.is_empty()) {
 		head.push(format!("## The plan dependency tree\n{plan}"));
 	}
-	head.extend(open_problem.map(str::to_owned));
+	head.extend(open.map(str::to_owned));
 	if let Some(prior) = prior_summary.filter(|t| !t.is_empty()) {
 		let carried = compact_prior(prior, LOCAL_SUMMARY_CHARS / 3);
 		if !carried.is_empty() {
@@ -365,12 +407,12 @@ fn cut_middle(summary: &str, chars: usize) -> String {
 }
 
 /// Fits a prior summary into `## Before that`: strips an outer marker header so saved markers
-/// match the local-summary intro and never nest duplicate headers, drops its open problem and
+/// match the local-summary intro and never nest duplicate headers, drops its open sections and
 /// nested `## Before that` bloat so the newest `## Earlier messages` span survives, and for a
 /// written summary or plain text keeps both its opening and its ending.
 fn compact_prior(prior: &str, chars: usize) -> String {
 	let trimmed = prior.trim_start();
-	let prior = without_open_problem(trimmed.strip_prefix(COMPACTED_HISTORY_HEADER).map_or(trimmed, str::trim_start));
+	let prior = without_open_sections(trimmed.strip_prefix(COMPACTED_HISTORY_HEADER).map_or(trimmed, str::trim_start));
 	if text::len16(&prior) <= chars {
 		return prior;
 	}
@@ -398,7 +440,7 @@ fn compact_prior(prior: &str, chars: usize) -> String {
 }
 
 /// The messages a compaction marker stands for, and the previous marker's text without its open
-/// problem.
+/// sections.
 pub struct CompactionSpan<'a> {
 	pub span: &'a [Json],
 	pub prior_summary: Option<String>,
@@ -413,7 +455,7 @@ pub fn compaction_span<'a>(messages: &'a [Json], marker: &Json) -> Option<Compac
 	let start = previous.map_or(0, |p| messages.iter().position(|m| m["id"] == p["details"]["firstKeptMessageId"]).unwrap_or(0));
 	// A boundary before the previous one leaves an empty span, as `slice` does.
 	let span = if start <= kept { &messages[start..kept] } else { &[] };
-	Some(CompactionSpan { span, prior_summary: previous.map(|p| without_open_problem(&js_string(p.get("content")))) })
+	Some(CompactionSpan { span, prior_summary: previous.map(|p| without_open_sections(&js_string(p.get("content")))) })
 }
 
 /// The plan dependency tree as text, verbatim through compaction: structure from the tree,
@@ -616,7 +658,42 @@ mod tests {
 
 		let huge = json!({ "statement": format!("FIRST{}", "s".repeat(50_000)), "modelSolution": format!("{}LASTMOVE", "m".repeat(50_000)) });
 		let section = open_problem_section(&posed_lesson(&huge, &Json::Null), &kept).unwrap();
-		assert!(section.contains("FIRST") && section.contains("LASTMOVE") && text::len16(&section) < 2 * OPEN_PROBLEM_PART_CHARS + 300, "{}", text::len16(&section));
+		assert!(section.contains("FIRST") && section.contains("LASTMOVE") && text::len16(&section) < 2 * OPEN_PART_CHARS + 300, "{}", text::len16(&section));
+	}
+
+	#[test]
+	fn every_open_question_rides_with_the_letters_on_screen_and_within_one_limit() {
+		let call = |id: &str, name: &str, arguments: Json| json!({ "type": "toolCall", "id": id, "name": name, "arguments": arguments });
+		let options = json!([{ "label": "One" }, { "label": "Two" }, { "label": "Three" }]);
+		let quiz = json!({ "question": "Which is even?", "options": options.clone(), "correctAnswer": "Two" });
+		let ask = json!({ "question": "Which topic?", "options": options });
+		// A call id that would move these options, so that the letters tell whether they were shuffled.
+		let moves = |name: &str, args: &Json| (0..).map(|n| format!("{name}{n}")).find(|id| shown_options_note(args, Some(id)) != shown_options_note(args, None)).unwrap();
+		let (quiz_id, ask_id) = (moves("quiz", &quiz), moves("ask", &ask));
+		let messages = [
+			json!({ "id": "asked", "role": "assistant", "content": [
+				call("e0", "explain", json!({ "question": "ANSWERED", "correctAnswer": "x" })),
+				call(&quiz_id, "quiz", quiz.clone()),
+				call(&ask_id, "ask_user_question", ask),
+				call("e1", "explain", json!({ "question": "Why?", "details": "In one line.", "correctAnswer": "Because." })),
+			] }),
+			json!({ "id": "r0", "role": "toolResult", "toolCallId": "e0", "isError": false }),
+			json!({ "id": "kept", "role": "user", "side": true, "content": "What is even?" }),
+		];
+		let section = open_question_section(&messages, &json!("kept")).expect("questions are open");
+		let right = resolve_choices(&quiz, Some(&quiz_id)).right[0];
+		for part in [shown_options_note(&quiz, Some(&quiz_id)).unwrap(), format!("not seen:\n{}\n", choice_letter(right)), "A. One\nB. Two\nC. Three".to_owned(), "Why?\n\nIn one line.".to_owned(), "Because.".to_owned()] {
+			assert!(section.contains(&part), "{part} is missing: {section}");
+		}
+		assert!(!section.contains("ANSWERED"), "{section}");
+		assert_eq!(open_question_section(&messages, &json!("asked")), None, "a question among the kept messages is there in full");
+		let typed_past = [&messages[..2], &[json!({ "id": "kept", "role": "user", "content": "Something else." })]].concat();
+		assert_eq!(open_question_section(&typed_past, &json!("kept")), None);
+
+		let long = |id: &str| call(id, "explain", json!({ "question": "q".repeat(50_000), "correctAnswer": "c".repeat(50_000) }));
+		let huge = [json!({ "id": "asked", "role": "assistant", "content": [long("e1"), long("e2")] }), messages[2].clone()];
+		let size = text::len16(&open_question_section(&huge, &json!("kept")).unwrap());
+		assert!(size < 2 * OPEN_PART_CHARS + 400, "{size}");
 	}
 
 	#[test]

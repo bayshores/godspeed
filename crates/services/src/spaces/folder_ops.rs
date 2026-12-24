@@ -17,13 +17,14 @@ use super::folder_watch::suppress_watch_echo;
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
 use crate::App;
 
-/// Validates a relative POSIX path (no empty segments, no `.`/`..`, no hidden segments, no `\`).
+/// Validates a relative POSIX path (no empty segments, no `.`/`..`, no hidden segments). A `\`
+/// splits folders on Windows only: on a Mac or Linux a file in the folder may have one in its name.
 fn validate_rel_path(rel: &str, allow_empty: bool) -> SpaceOutcome<Vec<&str>> {
 	let trimmed = rel.trim_matches('/');
 	if trimmed.is_empty() {
 		return if allow_empty { Ok(Vec::new()) } else { fail("bad_path", "A file or folder path is required") };
 	}
-	if rel.contains('\\') || rel.contains('\0') {
+	if (cfg!(windows) && rel.contains('\\')) || rel.contains('\0') {
 		return fail("bad_path", "Path contains invalid characters");
 	}
 	let mut parts = Vec::new();
@@ -290,6 +291,18 @@ mod tests {
 			assert_eq!(validate_entry_name(name).is_err(), cfg!(windows), "{name:?}");
 		}
 		assert_eq!(validate_entry_name(" Week 1. Limits.pdf ").ok(), Some("Week 1. Limits.pdf"));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_file_with_a_backslash_in_its_name_can_be_renamed_and_one_never_gets_such_a_name() {
+		let dir = scratch_dir("tree-backslash");
+		let (app, folder, id, file_id) = linked_space(&dir, "Week 1\\Lecture 2.md", b"# Sets\nHello");
+		let refused = move_tree_entry(&app, &id, "Week 1\\Lecture 2.md", "Week 2\\Lecture 2.md").unwrap_err();
+		assert_eq!(refused.code, "bad_name");
+		move_tree_entry(&app, &id, "Week 1\\Lecture 2.md", "Lecture 2.md").unwrap();
+		assert!(folder.join("Lecture 2.md").is_file());
+		assert_eq!(app.stores.spaces.get_space(&id).unwrap()["files"][0]["id"].str_or_empty(), file_id);
 	}
 
 	#[test]

@@ -11,7 +11,7 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::delete_ask::delete_question;
 use super::panel_cache::{cached_fact_links, cached_topic_links};
@@ -46,7 +46,7 @@ fn fact_moon_fade(fact_id: &SharedString, motion: PanelMotion, window: &mut Wind
 	if motion == PanelMotion::Still {
 		return 1.;
 	}
-	let shown = Moment::first_drawn(gpui_kit::ElementId::Name(format!("graph:fact-moon:{fact_id}").into()), window, cx);
+	let shown = Moment::first_drawn(ElementId::Name(format!("graph:fact-moon:{fact_id}").into()), window, cx);
 	shown.at(cx.look().moves.arrive, Duration::ZERO, Travel::Tone, window, cx)
 }
 
@@ -156,7 +156,7 @@ pub(crate) fn topic_pane(
 		(words, None)
 	};
 
-	panel_card("topic-pane", most, inner.into_any_element(), keys, cx)
+	panel_card(("topic-pane", &topic.id), most, inner.into_any_element(), keys, window, cx)
 }
 
 fn topic_pane_actions(
@@ -313,7 +313,7 @@ pub(crate) fn fact_pane(
 	let wanted = if ask.is_some() { most.max(ASKING_MOST) } else { most };
 	let tab_h = if tab.is_some() { SLIP_TAB } else { 0. };
 	let most = wanted.min(room - tab_h);
-	v_flex().w_full().children(tab).child(panel_card("fact-pane", most, inner, Some(question), cx)).into_any_element()
+	v_flex().w_full().children(tab).child(panel_card(("fact-pane", &fact.id), most, inner, Some(question), window, cx)).into_any_element()
 }
 
 /// The fact's topic over its card: a key back to the topic, with the topic's color square.
@@ -334,9 +334,11 @@ fn fact_topic_tab(model: &GraphModel, topic: &GraphTopicRecord, cx: &App) -> Any
 
 /// A panel's card, at most `most` tall: `inner` scrolls once the card meets that, and `foot` (a
 /// topic's keys, or the question before a delete) stays under it, always in sight. The card lies
-/// over the picture, so its glass lets no topic or name through.
-fn panel_card(name: &str, most: f32, inner: AnyElement, foot: Option<AnyElement>, cx: &App) -> AnyElement {
-	let body = div().id(reg(&format!("scroll:{PAGE}:{name}"))).w_full().flex_shrink(1.).min_h_0().overflow_y_scroll().child(inner).test_support();
+/// over the picture, so its glass lets no topic or name through. Each topic and fact (`id`) has a
+/// scroll place of its own, so the next one opens at its name.
+fn panel_card((name, id): (&str, &str), most: f32, inner: AnyElement, foot: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let scroll = window.use_keyed_state(ElementId::Name(format!("graph:panel-scroll:{name}:{id}").into()), cx, |_, _| ScrollHandle::new()).read(cx).clone();
+	let body = div().id(reg(&format!("scroll:{PAGE}:{name}"))).w_full().flex_shrink(1.).min_h_0().overflow_y_scroll().track_scroll(&scroll).child(inner).test_support();
 	div()
 		.relative()
 		.child(glass::over_words(cx.look().tokens.glass.panel))

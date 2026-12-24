@@ -2,8 +2,10 @@
 //! job's input, godspeed's tools for the job run through a `ToolHost`, and the agent's last text
 //! as what the job made. It ends with the agent's turn (after an optional follow-up turn, and one
 //! that carries the learner's words on a refusal to an agent whose refusal holds none), at
-//! Stop, past its model-call cap, or after 10 minutes without a word from the agent.
+//! Stop, past its model-call cap, or after 10 minutes without a word from the agent. A permission
+//! question waits for the learner without a limit.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
 use std::path::Path;
@@ -98,6 +100,8 @@ struct Run {
 	capped: bool,
 	/// The learner's words on questions they refused, for an agent whose refusal holds none.
 	notes: Vec<Part>,
+	/// What the agent sent while a permission question waited for the learner, not yet handled.
+	held: VecDeque<SessionEvent>,
 }
 
 /// Runs `job` in a new session on `runtime`, working in `cwd`, to its end.
@@ -125,7 +129,7 @@ pub async fn run_once(runtime: &Runtime, cwd: &Path, job: OneOff) -> Result<Fini
 		() = abort.aborted() => return Err(RunError::Aborted),
 		opened = runtime.open(spec) => opened.map_err(RunError::Failed)?,
 	};
-	let mut run = Run { job, calls: 0, text: String::new(), capped: false, notes: Vec::new() };
+	let mut run = Run { job, calls: 0, text: String::new(), capped: false, notes: Vec::new(), held: VecDeque::new() };
 	// One limit from Stop for the whole job, so the waits in it never add up. Stop alone does not cut
 	// off an input being sent: Codex can only be told to stop a turn it has begun.
 	tokio::select! {
@@ -139,6 +143,11 @@ pub async fn run_once(runtime: &Runtime, cwd: &Path, job: OneOff) -> Result<Fini
 /// The failure of a job whose agent said nothing for `IDLE_MS`.
 fn silent() -> RunError {
 	RunError::Failed(format!("the agent said nothing for {} minutes", IDLE_MS / 60_000))
+}
+
+/// The failure of a job whose agent ended with no word.
+fn stopped() -> RunError {
+	RunError::Failed("the agent stopped".to_owned())
 }
 
 /// Runs `work` unless the job is stopped first: then the agent is stopped too. The session closes
@@ -190,12 +199,16 @@ impl Run {
 	async fn turn(&mut self, session: &Session) -> Result<(), RunError> {
 		let abort = self.job.abort.clone();
 		loop {
-			let event = unless_aborted(&abort, session, clock::within(IDLE_MS, session.next())).await?;
-			let Some(event) = event else {
-				interrupt("job", session).await;
-				return Err(silent());
+			let event = match self.held.pop_front() {
+				Some(event) => event,
+				None => {
+					let Some(event) = unless_aborted(&abort, session, clock::within(IDLE_MS, session.next())).await? else {
+						interrupt("job", session).await;
+						return Err(silent());
+					};
+					event.ok_or_else(stopped)?
+				}
 			};
-			let Some(event) = event else { return Err(RunError::Failed("the agent stopped".to_owned())) };
 			match event {
 				SessionEvent::TextDone(text) if !self.capped => self.text = text,
 				SessionEvent::ToolCall { call, reply } if !self.capped => {
@@ -203,9 +216,12 @@ impl Run {
 					let _ = reply.send(answer);
 				}
 				SessionEvent::Approval { ask, reply } => {
-					let verdict = match (&self.job.approve, self.capped) {
-						(Some(approve), false) => unless_aborted(&abort, session, approve(ask)).await?,
-						_ => Verdict { allow: false, message: None },
+					// An ask the agent no longer waits for is not shown.
+					let turn_over = self.held.iter().any(|event| matches!(event, SessionEvent::Ended(_)));
+					let asked = self.job.approve.as_ref().filter(|_| !self.capped && !turn_over).map(|approve| approve(ask));
+					let verdict = match asked {
+						Some(answer) => unless_aborted(&abort, session, self.answered(session, answer)).await??,
+						None => Verdict { allow: false, message: None },
 					};
 					if !verdict.allow
 						&& !session.hears_refusals()
@@ -221,6 +237,21 @@ impl Run {
 				SessionEvent::Ended(End::Interrupted) => return Err(RunError::Aborted),
 				SessionEvent::Ended(End::Failed(why)) => return Err(RunError::Failed(why)),
 				_ => {}
+			}
+		}
+	}
+
+	/// The learner's answer to a permission question, however long it takes, unless the agent fails
+	/// or stops first. The question goes away with `answer`.
+	async fn answered(&mut self, session: &Session, mut answer: BoxFuture<'static, Verdict>) -> Result<Verdict, RunError> {
+		loop {
+			tokio::select! {
+				biased;
+				verdict = &mut answer => return Ok(verdict),
+				event = session.next() => match event.ok_or_else(stopped)? {
+					SessionEvent::Ended(End::Failed(why)) => return Err(RunError::Failed(why)),
+					event => self.held.push_back(event),
+				},
 			}
 		}
 	}

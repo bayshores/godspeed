@@ -14,7 +14,7 @@ use super::native_messages::{
 };
 use super::app_notes::opener_answer_text;
 use super::lesson_markers::new_opener_answer_marker;
-use super::pending::{answer_takes_files, tool_question_kind};
+use super::pending::tool_question_kind;
 use crate::contracts::chat::ChatKind;
 use crate::contracts::ideas::{IdeaOn, IdeaPick};
 use crate::spaces::problem_list::lesson_list_owner;
@@ -52,7 +52,7 @@ pub enum ChatInput {
 	/// A learner-authored message; `about` when Ask Teacher sent it.
 	Text { text: String, attachments: Option<Vec<ChatAttachment>>, about: Option<About> },
 	/// The pending question's graded result.
-	Answer { tool_call_id: String, answer: Json, attachments: Option<Vec<ChatAttachment>> },
+	Answer { tool_call_id: String, answer: Json },
 	/// Run the next turn on the current record.
 	Continue,
 	/// A side question asked while a question waits. With a problem open, a message is plain text.
@@ -128,12 +128,9 @@ pub fn input_appends(record: &Json, input: &ChatInput, attachments: &[Json]) -> 
 			}
 			Ok(past_waiting_question(messages, new_idea_message(*pick, on, false)))
 		}
-		ChatInput::Answer { tool_call_id, answer, .. } => {
+		ChatInput::Answer { tool_call_id, answer } => {
 			let Some(pending) = dangling_question_of(messages).filter(|p| p.tool_call_id == *tool_call_id) else { return refuse("answer input targets no pending question call") };
-			if !attachments.is_empty() && !answer_takes_files(&pending.tool) {
-				return refuse(format!("a {} answer takes no files", pending.tool));
-			}
-			Ok(vec![new_answer_result(tool_call_id, &pending.tool, answer, Some(&pending.input), attachments)])
+			Ok(vec![new_answer_result(tool_call_id, &pending.tool, answer, Some(&pending.input))])
 		}
 		ChatInput::Continue => Ok(dismissal_conclusion(messages)),
 		ChatInput::Side { text, .. } => {
@@ -192,7 +189,7 @@ pub fn dismissed_answer_payload(kind_name: &str, question: &str) -> Json {
 /// The result that sets aside a waiting question the learner went past.
 fn dismissed(pending: &DanglingQuestion) -> Json {
 	let answer = dismissed_answer_payload(tool_question_kind(&pending.tool), pending.input["question"].str_or_empty());
-	new_answer_result(&pending.tool_call_id, &pending.tool, &answer, Some(&pending.input), &[])
+	new_answer_result(&pending.tool_call_id, &pending.tool, &answer, Some(&pending.input))
 }
 
 /// A quiz answer with a pick or I don't know, stamped with the server's clock like every record
@@ -260,15 +257,13 @@ mod tests {
 	#[test]
 	fn an_answer_must_target_the_waiting_question() {
 		let record = quiz_record();
-		let answer = ChatInput::Answer { tool_call_id: "q1".into(), answer: json!({ "kind": "quiz", "correct": true }), attachments: None };
+		let answer = ChatInput::Answer { tool_call_id: "q1".into(), answer: json!({ "kind": "quiz", "correct": true }) };
 		let appends = input_appends(&record, &answer, &[]).unwrap();
 		assert_eq!(appends.len(), 1);
 		assert_eq!(appends[0]["toolName"], json!("quiz"));
-		let wrong = ChatInput::Answer { tool_call_id: "q2".into(), answer: json!({}), attachments: None };
+		let wrong = ChatInput::Answer { tool_call_id: "q2".into(), answer: json!({}) };
 		assert_eq!(error_of(input_appends(&record, &wrong, &[])), "answer input targets no pending question call");
-		let files = [json!({ "type": "image" })];
-		assert_eq!(error_of(input_appends(&record, &answer, &files)), "a quiz answer takes no files");
-		let skipped = ChatInput::Answer { tool_call_id: "q1".into(), answer: json!({ "kind": "quiz", "dismissed": true }), attachments: None };
+		let skipped = ChatInput::Answer { tool_call_id: "q1".into(), answer: json!({ "kind": "quiz", "dismissed": true }) };
 		assert_eq!(input_appends(&record, &skipped, &[]).unwrap()[0]["details"]["dismissed"], json!(true), "a skip is an answer carrying dismissed");
 		assert_eq!(input_appends(&record, &ChatInput::Side { text: "q".into(), attachments: None }, &[]).unwrap()[0]["side"], json!(true));
 		let ask = ChatInput::Text { text: "Why?".into(), attachments: None, about: Some(About::Review { of: json!({ "chatId": "c", "toolCallId": "t" }), picked: vec![] }) };
@@ -400,7 +395,7 @@ mod tests {
 			text(None),
 			text(Some(About::Opener("t1".into()))),
 			text(Some(About::Review { of: json!({ "chatId": "c", "toolCallId": "t" }), picked: vec![] })),
-			ChatInput::Answer { tool_call_id: "q1".into(), answer: json!({ "kind": "quiz", "correct": true }), attachments: None },
+			ChatInput::Answer { tool_call_id: "q1".into(), answer: json!({ "kind": "quiz", "correct": true }) },
 			ChatInput::Continue,
 			ChatInput::Side { text: "Why?".into(), attachments: None },
 			ChatInput::Next,
@@ -487,7 +482,6 @@ mod tests {
 		let answer = ChatInput::Answer {
 			tool_call_id: "q1".into(),
 			answer: json!({ "kind": "quiz", "correct": false, "answers": [{ "index": 0, "label": "About 50%", "value": "a" }] }),
-			attachments: None,
 		};
 		let appends = input_appends(&record, &answer, &[]).unwrap();
 		assert_eq!(appends.len(), 1);

@@ -110,6 +110,9 @@ pub(crate) struct TranscriptBuilder {
 	steered: Vec<Json>,
 	/// In-flight agent-owned tool calls awaiting completion, in start order.
 	pending_own: Vec<PendingOwnTool>,
+	/// Results that came while a paragraph was still being written. `close` files them: when the next
+	/// paragraph begins, or before.
+	waiting_results: Vec<Json>,
 }
 
 /// pi's usage record: fresh input, cached reads, cache writes and output; godspeed's agents bill
@@ -128,7 +131,7 @@ pub fn usage_json(usage: Usage) -> Json {
 
 impl TranscriptBuilder {
 	pub fn new(model: Json, used_ids: impl IntoIterator<Item = String>) -> TranscriptBuilder {
-		TranscriptBuilder { model, seen: used_ids.into_iter().collect(), messages: Vec::new(), step: None, usage: None, steered: Vec::new(), pending_own: Vec::new() }
+		TranscriptBuilder { model, seen: used_ids.into_iter().collect(), messages: Vec::new(), step: None, usage: None, steered: Vec::new(), pending_own: Vec::new(), waiting_results: Vec::new() }
 	}
 
 	/// Keeps `orig` if never used in the chat or turn, else the first unused `<orig>~2`, `~3`, …
@@ -206,10 +209,15 @@ impl TranscriptBuilder {
 		step.message.get_mut("content").and_then(Json::as_arr_mut).expect("content is a list")
 	}
 
-	/// Whether `text` holds no words and no message is being written. Such a piece opens none: the
-	/// steered markers would be filed above a reply that is not there.
-	fn opens_nothing(&self, text: &str) -> bool {
-		text.is_empty() && self.step.as_ref().is_none_or(|step| step.closed)
+	/// Whether `text` has a message to go into. A new paragraph comes after the results that waited
+	/// for the one before it. Without words it opens no message: the steered markers would be filed
+	/// above a reply that is not there.
+	fn has_place(&mut self, text: &str, emit: &mut dyn FnMut(AgentEvent)) -> bool {
+		if !self.waiting_results.is_empty() && self.open_words().is_none() {
+			self.close("toolUse", None, emit);
+			self.end_when_whole(emit);
+		}
+		!text.is_empty() || self.step.as_ref().is_some_and(|step| !step.closed)
 	}
 
 	/// The words of the text block still being written, as the agent sent them.
@@ -220,7 +228,7 @@ impl TranscriptBuilder {
 	/// A piece of the reply's words as they are written. `checked`: the block's words with it, when
 	/// they were checked anew.
 	pub fn delta(&mut self, text: &str, checked: Option<String>, emit: &mut dyn FnMut(AgentEvent)) {
-		if self.opens_nothing(text) {
+		if !self.has_place(text, emit) {
 			return;
 		}
 		let step = self.writing(emit);
@@ -237,19 +245,30 @@ impl TranscriptBuilder {
 		self.show(emit);
 	}
 
-	/// The message being written comes again from its start: its words so far are void. Nothing is
-	/// shown until the new words come, so a view goes from the old ones straight to them.
-	pub fn restart_text(&mut self) {
-		let Some(step) = self.step.as_mut().filter(|step| step.open_text.is_some()) else { return };
-		step.open_text = Some(String::new());
-		if let Some(Json::Str(words)) = Self::blocks(step).last_mut().and_then(|block| block.get_mut("text")) {
-			words.clear();
+	/// Ends the open message when one of the agent's own tools started while its words were being
+	/// written, so that later words begin below that tool's row. A message with a godspeed call
+	/// ends at that call's result.
+	fn close_above_own_tool(&mut self, emit: &mut dyn FnMut(AgentEvent)) {
+		if self.step.as_ref().is_some_and(|step| !step.closed && tool_calls(&step.message).is_empty() && self.messages.len() > step.start) {
+			self.close("stop", None, emit);
+			self.end_step(emit);
 		}
+	}
+
+	/// The message being written comes again from its start: its words so far are void, except those
+	/// above the row of a tool that started after them. Nothing is shown until the new words come,
+	/// so a view goes from the old ones straight to them.
+	pub fn restart_text(&mut self, emit: &mut dyn FnMut(AgentEvent)) {
+		self.close_above_own_tool(emit);
+		let Some(step) = self.step.as_mut().filter(|step| step.open_text.is_some()) else { return };
+		step.open_text = None;
+		Self::blocks(step).pop();
+		emit(AgentEvent::TextRestart(step.message.clone()));
 	}
 
 	/// One message's whole words, checked: they replace what streamed.
 	pub fn text_done(&mut self, text: String, emit: &mut dyn FnMut(AgentEvent)) {
-		if self.opens_nothing(&text) {
+		if !self.has_place(&text, emit) {
 			return;
 		}
 		let step = self.writing(emit);
@@ -264,25 +283,29 @@ impl TranscriptBuilder {
 		}
 		step.open_text = None;
 		self.show(emit);
+		self.close_above_own_tool(emit);
 	}
 
-	/// Appends one `toolCall` block with a fresh unique id to the current step. A problem or part it
-	/// opens stands before the lesson text in reading order, so the step's text right before that
-	/// call, past any `conclude` of the problem before it, ends in a period, not a colon (`end_lead_in`).
+	/// Appends one `toolCall` block with a fresh unique id to the current step. A call can come once
+	/// the words after it have begun, so a paragraph still being written comes after it. A problem or
+	/// part it opens stands before the lesson text in reading order, so the step's text right before
+	/// that call, past any `conclude` of the problem before it, ends in a period, not a colon
+	/// (`end_lead_in`).
 	fn add_tool_call(&mut self, id: &str, name: &str, args: &Json, record_announced: bool, emit: &mut dyn FnMut(AgentEvent)) -> Json {
 		let unique_id = self.claim(id);
 		let block = json!({ "type": "toolCall", "id": unique_id, "name": name, "arguments": args.clone() });
 		let step = self.writing(emit);
-		step.open_text = None;
+		let growing = usize::from(step.open_text.is_some());
 		let blocks = Self::blocks(step);
+		let at = blocks.len() - growing;
 		if [PRACTICE_PROBLEM_TOOL, HOMEWORK_PART_TOOL].contains(&name)
-			&& let Some(line) = blocks.iter_mut().rev().find(|b| b["name"].as_str() != Some(PRACTICE_CONCLUDE_TOOL)).filter(|b| b["type"].as_str() == Some("text"))
+			&& let Some(line) = blocks.iter_mut().take(at).rev().find(|b| b["name"].as_str() != Some(PRACTICE_CONCLUDE_TOOL)).filter(|b| b["type"].as_str() == Some("text"))
 			&& let Some(ended) = end_lead_in(line["text"].str_or_empty())
 			&& let Some(obj) = line.as_obj_mut()
 		{
 			obj.insert("text", ended);
 		}
-		blocks.push(block.clone());
+		blocks.insert(at, block.clone());
 		if record_announced {
 			step.announced.push((id.to_owned(), block.clone()));
 		}
@@ -346,17 +369,27 @@ impl TranscriptBuilder {
 		for pending in self.pending_own.iter_mut().filter(|pending| pending.msg_idx >= start) {
 			pending.msg_idx += 1;
 		}
+		self.messages.append(&mut self.waiting_results);
 	}
 
-	/// A call's result message: the message with the call is whole now.
+	/// A call's result message: the message with the call is whole now, unless a paragraph is
+	/// still being written in it. Closed there, the record would keep that paragraph cut off, and
+	/// then whole in the next message.
 	pub fn tool_result(&mut self, result: Json, emit: &mut dyn FnMut(AgentEvent)) {
-		self.close("toolUse", None, emit);
+		let growing = self.open_words().is_some_and(|words| !words.is_empty());
+		if !growing {
+			self.close("toolUse", None, emit);
+		}
 		emit(AgentEvent::MessageStart(result.clone()));
 		emit(AgentEvent::MessageEnd(result.clone()));
 		if let Some(step) = self.step.as_mut() {
 			step.result_ids.push(result["toolCallId"].str_or_empty().to_owned());
 		}
-		self.messages.push(result);
+		if growing {
+			self.waiting_results.push(result);
+		} else {
+			self.messages.push(result);
+		}
 		self.end_when_whole(emit);
 	}
 
@@ -406,11 +439,13 @@ impl TranscriptBuilder {
 	/// Records an agent-owned tool call starting as a UI-only marker in chronological order.
 	/// If the active step holds text with no open godspeed calls, closes it first so the preceding
 	/// paragraph settles above the tool row and later text begins below it. A step with open calls
-	/// stays open, and `close` puts its message before the marker.
+	/// or a paragraph still being written stays open, and `close` puts its message before the
+	/// marker: closed there, the record would keep that paragraph cut off and then whole.
 	pub fn own_tool_start(&mut self, raw_id: &str, name: &str, input: &Json, emit: &mut dyn FnMut(AgentEvent)) {
 		let call_id = self.claim(raw_id);
 		let should_close_text = self.step.as_ref().is_some_and(|step| {
 			!step.closed
+				&& step.open_text.as_ref().is_none_or(String::is_empty)
 				&& tool_calls(&step.message).is_empty()
 				&& step.message["content"].items().iter().any(|b| !b["text"].str_or_empty().is_empty())
 		});
@@ -476,6 +511,14 @@ impl TranscriptBuilder {
 				is_error: interrupted,
 			});
 		}
+		if interrupted {
+			// The message that tells of the stop or failure goes last, below every result and row:
+			// Try again and the failure line look for it there.
+			if !self.waiting_results.is_empty() {
+				self.close("toolUse", None, emit);
+			}
+			self.close_above_own_tool(emit);
+		}
 		let open = self.step.as_ref().is_some_and(|step| !step.closed);
 		let (stop, error) = match end {
 			End::Completed => ("stop", None),
@@ -525,6 +568,7 @@ mod tests {
 			AgentEvent::MessageStart(_) => "message_start",
 			AgentEvent::MessageUpdate(_) => "message_update",
 			AgentEvent::TextEnd => "text_end",
+			AgentEvent::TextRestart(_) => "text_restart",
 			AgentEvent::MessageEnd(_) => "message_end",
 			AgentEvent::ToolExecutionStart { .. } => "tool_execution_start",
 			AgentEvent::ToolExecutionEnd { .. } => "tool_execution_end",
@@ -684,6 +728,109 @@ mod tests {
 		assert_eq!(messages[0]["content"].items().len(), 3);
 	}
 
+	/// Each message in one line: its texts and call ids, or the id its result answers.
+	fn shape(messages: &[Json]) -> Vec<String> {
+		let line = |m: &Json| match m["toolCallId"].as_str() {
+			Some(id) => format!("result {id}"),
+			None => m["content"].items().iter().map(|b| b["text"].as_str().unwrap_or_else(|| b["id"].str_or_empty())).collect::<Vec<_>>().join(" | "),
+		};
+		messages.iter().map(line).collect()
+	}
+
+	fn result(id: &str) -> Json {
+		json!({ "role": "toolResult", "toolCallId": id })
+	}
+
+	#[test]
+	fn a_result_that_comes_in_the_middle_of_a_paragraph_waits_for_its_end_in_the_record() {
+		let (events, messages) = played(|b, emit| {
+			b.text_done("Let me look.".to_owned(), emit);
+			b.announce_call("c1", "read_space", &json!({}), emit);
+			b.announce_call("c2", "read_space", &json!({}), emit);
+			b.tool_call("c1", "read_space", &json!({}), emit);
+			b.tool_call("c2", "read_space", &json!({}), emit);
+			b.delta("Sets are", None, emit);
+			b.tool_result(result("c1"), emit);
+			b.delta(" group", None, emit);
+			b.text_done("Sets are groups.".to_owned(), emit);
+			b.delta("They hold", None, emit);
+			// The step's last result lands in the paragraph of the next step.
+			b.tool_result(result("c2"), emit);
+			b.text_done("They hold no order.".to_owned(), emit);
+			b.finish(&End::Completed, emit)
+		});
+		assert_eq!(shape(&messages), ["Let me look. | c1 | c2 | Sets are groups.", "result c1", "They hold no order.", "result c2"]);
+		assert_eq!(events.iter().filter(|kind| **kind == "turn_end").count(), 2, "one per step: {events:?}");
+	}
+
+	#[test]
+	fn a_turn_that_ends_in_the_middle_of_a_paragraph_keeps_the_result_that_waited() {
+		for (end, last) in [(End::Completed, None), (End::Interrupted, Some("aborted")), (End::Failed("overloaded".to_owned()), Some("error"))] {
+			let (_, messages) = played(|b, emit| {
+				b.tool_call("c1", "read_space", &json!({}), emit);
+				b.delta("Sets are", None, emit);
+				b.tool_result(result("c1"), emit);
+				b.finish(&end, emit)
+			});
+			assert_eq!(shape(&messages)[..2], ["c1 | Sets are", "result c1"], "{end:?}");
+			// A stop or a failure is told by the last message of the turn.
+			assert_eq!(messages.get(2).and_then(|m| m["stopReason"].as_str()), last, "{end:?}");
+		}
+	}
+
+	#[test]
+	fn a_paragraph_that_an_own_tool_starts_in_is_saved_once_and_whole_above_its_row() {
+		let begun = |b: &mut TranscriptBuilder, emit: &mut dyn FnMut(AgentEvent)| {
+			b.delta("Two beg", None, emit);
+			b.own_tool_start("r1", "Read", &json!({ "file_path": "a.rs" }), emit);
+			b.delta("an.", None, emit);
+		};
+		let (_, whole) = played(|b, emit| {
+			begun(b, emit);
+			b.text_done("Two began.".to_owned(), emit);
+			b.own_tool_end("r1", Some(Json::Str("fn main() {}".into())), false, emit);
+			b.text_done("Three.".to_owned(), emit);
+			b.finish(&End::Completed, emit)
+		});
+		assert_eq!(shape(&whole), ["Two began.", "", "Three."]);
+		assert_eq!((whole[1]["customType"].as_str(), whole[1]["details"]["output"].as_str()), (Some(OWN_TOOL_MARKER), Some("fn main() {}")));
+		let (_, stopped) = played(|b, emit| {
+			begun(b, emit);
+			b.finish(&End::Interrupted, emit)
+		});
+		assert_eq!(shape(&stopped), ["Two began.", "", ""]);
+		assert_eq!((stopped[1]["customType"].as_str(), stopped[2]["stopReason"].as_str()), (Some(OWN_TOOL_MARKER), Some("aborted")));
+	}
+
+	#[test]
+	fn a_line_that_ends_after_a_result_still_leads_into_the_problem_with_a_period() {
+		let (_, messages) = played(|b, emit| {
+			b.tool_call("c1", "read_space", &json!({}), emit);
+			b.delta("Now try", None, emit);
+			b.tool_result(result("c1"), emit);
+			b.text_done("Now try one:".to_owned(), emit);
+			b.announce_call("p1", PRACTICE_PROBLEM_TOOL, &json!({}), emit);
+			b.tool_call("p1", PRACTICE_PROBLEM_TOOL, &json!({}), emit);
+			b.tool_result(result("p1"), emit);
+			b.finish(&End::Completed, emit)
+		});
+		assert_eq!(shape(&messages), ["c1 | Now try one. | p1", "result c1", "result p1"]);
+	}
+
+	#[test]
+	fn a_call_that_comes_in_the_middle_of_a_paragraph_goes_in_before_it() {
+		let (_, messages) = played(|b, emit| {
+			b.text_done("Now try one:".to_owned(), emit);
+			b.delta("Take it", None, emit);
+			b.tool_call("p1", PRACTICE_PROBLEM_TOOL, &json!({}), emit);
+			b.delta(" slow", None, emit);
+			b.text_done("Take it slowly:".to_owned(), emit);
+			b.tool_result(result("p1"), emit);
+			b.finish(&End::Completed, emit)
+		});
+		assert_eq!(shape(&messages), ["Now try one. | p1 | Take it slowly:", "result p1"]);
+	}
+
 	#[test]
 	fn reused_tool_call_ids_are_uniquified_once_across_history_and_steps() {
 		let history = vec![
@@ -738,7 +885,7 @@ mod tests {
 	#[test]
 	fn an_own_tool_started_beside_an_open_godspeed_call_stays_below_the_steps_words() {
 		let (_, messages) = played(|b, emit| {
-			b.delta("Let me look at both.", None, emit);
+			b.text_done("Let me look at both.".to_owned(), emit);
 			b.announce_call("c1", "read_space", &json!({}), emit);
 			b.own_tool_start("r1", "Read", &json!({ "file_path": "a.rs" }), emit);
 			b.own_tool_start("w1", "WebSearch", &json!({ "query": "limits" }), emit);
@@ -763,7 +910,7 @@ mod tests {
 		let mut events = Vec::new();
 		let mut emit = |e: AgentEvent| events.push(e);
 
-		b.delta("Paragraph 1.", None, &mut emit);
+		b.text_done("Paragraph 1.".to_owned(), &mut emit);
 		b.own_tool_start("b1", "Bash", &json!({ "command": "ls" }), &mut emit);
 		b.own_tool_start("r1", "Read", &json!({ "file_path": "a.rs" }), &mut emit);
 		// Out-of-order completion: r1 finishes before b1.

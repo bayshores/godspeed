@@ -180,7 +180,7 @@ pub fn end_chat_plan(app: &Arc<App>, chat_id: &str) -> Result<Vec<String>, Strin
 				break;
 			}
 			let dismissed = dismissed_answer_payload(tool_question_kind(&pending.tool), pending.input["question"].str_or_empty());
-			messages.push(new_answer_result(&pending.tool_call_id, &pending.tool, &dismissed, Some(&pending.input), &[]));
+			messages.push(new_answer_result(&pending.tool_call_id, &pending.tool, &dismissed, Some(&pending.input)));
 		}
 		let pending_openers: Vec<String> = shown_openers(&messages)
 			.iter()

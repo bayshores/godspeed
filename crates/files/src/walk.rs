@@ -57,9 +57,8 @@ pub struct SkippedFiles {
 }
 
 /// What a walk leaves out on top of its own rules, as POSIX-style paths relative to the root:
-/// the vault's notes folders and the notes godspeed wrote, whose facts are already in the graph,
-/// and the folders that hold no files of the learner's.
-/// A path in `keep` is read anyway, even inside a skipped folder.
+/// the notes godspeed wrote, whose facts are already in the graph, and the folders that hold no
+/// files of the learner's. A file in `keep` is read though it is in `files` too.
 #[derive(Debug, Default)]
 pub struct Skip {
 	pub dirs: HashSet<String>,
@@ -68,18 +67,13 @@ pub struct Skip {
 }
 
 impl Skip {
-	fn keeps_inside(&self, dir: &str) -> bool {
-		self.keep.iter().any(|k| k.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/')))
-	}
-
-	fn file_is_skipped(&self, rel: &str, inside_skipped_dir: bool) -> bool {
-		(inside_skipped_dir || self.files.contains(rel)) && !self.keep.contains(rel)
+	fn file_is_skipped(&self, rel: &str) -> bool {
+		self.files.contains(rel) && !self.keep.contains(rel)
 	}
 
 	/// Whether a walk leaves out the file at `rel`, by its own path or by a folder it is in.
 	pub fn leaves_out(&self, rel: &str) -> bool {
-		let inside_skipped_dir = rel.match_indices('/').any(|(end, _)| self.dirs.contains(&rel[..end]));
-		self.file_is_skipped(rel, inside_skipped_dir)
+		self.file_is_skipped(rel) || rel.match_indices('/').any(|(end, _)| self.dirs.contains(&rel[..end]))
 	}
 }
 
@@ -108,7 +102,7 @@ impl Walk {
 /// unreadable subfolders in `unreadable`.
 pub fn walk_linked_folder(root: &Path, home: &Path, checks: &TextChecks, skip: &Skip) -> io::Result<Walk> {
 	let mut walk = Walk::default();
-	visit(root, "", home, &Mode::Linked { checks, skip }, false, &mut walk)?;
+	visit(root, "", home, &Mode::Linked { checks, skip }, &mut walk)?;
 	Ok(walk)
 }
 
@@ -116,7 +110,7 @@ pub fn walk_linked_folder(root: &Path, home: &Path, checks: &TextChecks, skip: &
 /// folders. Used to read an Obsidian vault, which has no supported-file or text checks to make.
 pub fn walk_markdown(root: &Path, home: &Path, max: usize) -> io::Result<Walk> {
 	let mut walk = Walk::default();
-	visit(root, "", home, &Mode::Markdown { max }, false, &mut walk)?;
+	visit(root, "", home, &Mode::Markdown { max }, &mut walk)?;
 	Ok(walk)
 }
 
@@ -125,7 +119,7 @@ enum Mode<'a> {
 	Markdown { max: usize },
 }
 
-fn visit(dir: &Path, rel: &str, home: &Path, mode: &Mode, in_skipped: bool, walk: &mut Walk) -> io::Result<()> {
+fn visit(dir: &Path, rel: &str, home: &Path, mode: &Mode, walk: &mut Walk) -> io::Result<()> {
 	let entries = match std::fs::read_dir(dir).and_then(|it| it.collect::<io::Result<Vec<DirEntry>>>()) {
 		Ok(entries) => entries,
 		Err(err) if rel.is_empty() => return Err(err),
@@ -146,20 +140,11 @@ fn visit(dir: &Path, rel: &str, home: &Path, mode: &Mode, in_skipped: bool, walk
 		let child_rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
 		let Ok(kind) = entry.file_type() else { continue };
 		if kind.is_dir() {
-			if is_noise_dir(&name, &entry.path(), home) {
+			let skipped = matches!(mode, Mode::Linked { skip, .. } if skip.dirs.contains(&child_rel));
+			if skipped || is_noise_dir(&name, &entry.path(), home) {
 				continue;
 			}
-			let in_skipped = match mode {
-				// Inside a skipped folder only the kept notes are read, so a folder holding none is not entered.
-				Mode::Linked { skip, .. } if skip.dirs.contains(&child_rel) => {
-					if !skip.keeps_inside(&child_rel) {
-						continue;
-					}
-					true
-				}
-				_ => in_skipped,
-			};
-			visit(&entry.path(), &child_rel, home, mode, in_skipped, walk)?;
+			visit(&entry.path(), &child_rel, home, mode, walk)?;
 		} else if kind.is_file() {
 			match mode {
 				Mode::Markdown { max } => {
@@ -173,7 +158,7 @@ fn visit(dir: &Path, rel: &str, home: &Path, mode: &Mode, in_skipped: bool, walk
 					}
 				}
 				Mode::Linked { checks, skip } => {
-					if skip.file_is_skipped(&child_rel, in_skipped) {
+					if skip.file_is_skipped(&child_rel) {
 						continue;
 					}
 					match is_readable_space_file(&name, || checks.file_looks_like_text(&entry.path())) {
@@ -190,6 +175,10 @@ fn visit(dir: &Path, rel: &str, home: &Path, mode: &Mode, in_skipped: bool, walk
 }
 
 fn skip_unreadable(name: &str, walk: &mut Walk) {
+	// An Obsidian Base only lists notes in a table, and godspeed puts one in each notes folder.
+	if extension_of(name) == ".base" {
+		return;
+	}
 	let skipped = &mut walk.skipped;
 	skipped.count += 1;
 	if GOOGLE_STUB_EXTENSIONS.contains(&extension_of(name).as_str()) {

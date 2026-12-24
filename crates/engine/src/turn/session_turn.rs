@@ -668,7 +668,7 @@ impl SessionTurn {
 				});
 				self.build(|b, emit| b.delta(&text, checked, emit));
 			}
-			SessionEvent::TextRestart => self.builder.lock().restart_text(),
+			SessionEvent::TextRestart => self.build(|b, emit| b.restart_text(emit)),
 			SessionEvent::TextBlockEnd => self.tell(vec![AgentEvent::TextEnd]),
 			SessionEvent::TextDone(text) => {
 				self.text_done(&text);
