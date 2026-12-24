@@ -24,9 +24,11 @@ use gs_services::spaces::deadlines_snapshot;
 use gs_services::workspace::all_sessions;
 
 use super::reach::{click_in_sight, every_key_clears_the_corner, open_the_corner_card, press_counted};
+use super::screens_journey::{open_live, seed_backend_on};
 use super::screens_settings_agent::locked;
+use super::screens_teacher::{no_gaps_snapshot, rich_activity_snapshot};
 use super::space_page_motion::next_frame;
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, ticked, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, resize, settle, tab_order, ticked, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::notice::{NoticeKey, NoticeSpec};
@@ -338,6 +340,43 @@ fn notices_travel_as_a_corner_card_comes_or_leaves_under_them() {
 	notice(&frame, &mut cx);
 	let path = stack_path(&mut cx, window, 12);
 	assert!(path.iter().all(|at| *at == foot), "a notice that came while the card left did not come in at the foot and stay: {path:?}");
+}
+
+/// A notice stands above the controls fixed at the window's foot, which stay free to press: a chat's
+/// writing row, the Graph's keys and the Follow strip. On a page without any it glides back down.
+#[test]
+fn a_notice_stands_above_the_controls_fixed_at_the_foot() {
+	let notice = |frame: &Entity<Frame>, cx: &mut HeadlessAppContext| {
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.notify_notice(NoticeSpec { space_color: Some(5), words: "Problem set 4 is done.".into(), error: false, key: None }, cx)));
+	};
+	let top_of = |cx: &mut HeadlessAppContext, window, part: &str| cx.update_window(window, |_, window, _| window.find(reg(part)).bounds().top()).unwrap();
+	let seeded = seed_backend_on(&FakeAgent::default());
+	let graph = Place::Space { id: seeded.space_id.clone().into(), page: SpacePage::Graph };
+	let chat = Place::SavedLesson(seeded.chat_id.clone().into());
+	for (place, part) in [(graph, "graph:foot"), (chat, "lesson:turn")] {
+		let (mut cx, window, frame) = open_live(seeded.app.clone(), 1500., place);
+		notice(&frame, &mut cx);
+		for (width, height) in [(720., 600.), (1100., 760.), (2200., 1300.), (1500., HEIGHT)] {
+			resize(&mut cx, window, size(px(width), px(height)));
+			settle(&mut cx, window);
+			let (stack, foot) = (stack_at(&mut cx, window).expect("the notice is up"), top_of(&mut cx, window, part));
+			assert!((f32::from(foot - stack.bottom()) - 8.).abs() <= 0.5, "the notice at {stack:?} does not stand on {part}, which begins at {foot:?}, in {width} x {height}");
+		}
+		let above = stack_at(&mut cx, window).expect("the notice is up");
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+		let path = stack_path(&mut cx, window, 40);
+		let foot = *path.last().expect("frames were drawn");
+		assert!((f32::from(foot.bottom()) - (HEIGHT - 16.)).abs() <= 0.5, "after {part} the notice did not come down to the foot: {foot:?}");
+		assert_travels(&path, above, foot, part);
+	}
+
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(720.), px(HEIGHT)), |_| no_gaps_snapshot(now), Place::Settings);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(rich_activity_snapshot(now), Vec::new(), Vec::new(), Vec::new(), cx)));
+	notice(&frame, &mut cx);
+	settle(&mut cx, window);
+	let (stack, strip) = (stack_at(&mut cx, window).expect("the notice is up"), top_of(&mut cx, window, "follow-slip"));
+	assert!(stack.bottom() < strip, "the notice at {stack:?} covers the Follow strip, which begins at {strip:?}");
 }
 
 /// With a corner card up, every key in a page's scroll can be scrolled out from under it.

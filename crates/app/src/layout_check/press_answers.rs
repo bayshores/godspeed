@@ -9,8 +9,9 @@
 //! checked where those screens are.
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::prelude::*;
 use gpui_kit::test::ElementSnapshot;
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, MouseButton, MouseMoveEvent, Pixels, PlatformInput, Role, ScrollDelta, Window, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, Context, ElementId, HeadlessAppContext, MouseButton, MouseMoveEvent, Pixels, PlatformInput, Role, ScrollDelta, Window, div, point, px, size};
 use gs_base::clock;
 
 use super::hover_contrast::{hover_at, press_at, release_at};
@@ -19,14 +20,14 @@ use super::lesson_keys::picture_png;
 use super::lesson_views::{self, LessonShows, load_arrival, play_for};
 use super::pixels::differing_from;
 use super::progress_views::{FULL, progress_full};
-use super::reach::{click_in_sight, scroll_to};
+use super::reach::{click_in_sight, press_counted, scroll_to};
 use super::screens_diagrams::{DIAGRAM_PASSAGE, open_lesson_with_passage};
 use super::screens_fields::open_fields;
 use super::screens_lesson_panels::seed_panels;
 use super::{HEIGHT, WIDE, click_and_settle, open, open_in, screens_settings, settle, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::headless::{self, Picture};
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, keys, reg};
 use crate::pages::lesson::Block;
 use crate::pages::{Place, SpacePage};
 
@@ -452,4 +453,32 @@ fn a_press_dragged_off_a_part_lets_go_and_dragged_back_is_held_again() {
 	.unwrap();
 	faults.extend(drag_faults(&mut cx, window, &["ctl:lesson:choice-", "ctl:lesson:sure-", "source-mark"], 6));
 	check("a press dragged off", faults);
+}
+
+/// Two keys that count their presses: a plain one, and one that steps a number.
+struct Counted {
+	plain: usize,
+	steps: usize,
+}
+
+impl Render for Counted {
+	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let plain = keys::plain("probe", "plain", "Mark done", cx).on_click(cx.listener(|this, _, _, _| this.plain += 1));
+		let steps = keys::sign("probe", "steps", "+", cx).on_click(cx.listener(|this, _, _, _| this.steps += 1));
+		div().flex().gap(px(8.)).p(px(16.)).child(plain).child(steps)
+	}
+}
+
+#[test]
+fn a_fast_run_of_presses_is_one_press_of_a_key_and_as_many_of_one_that_steps() {
+	let mut cx = headless::context();
+	let (window, counted) = headless::open(&mut cx, size(px(400.), px(120.)), |_, cx| cx.new(|_| Counted { plain: 0, steps: 0 }));
+	for thing in ["plain", "steps"] {
+		for click_count in [1, 2, 3] {
+			press_counted(&mut cx, window, &ctl("probe", thing), click_count);
+		}
+	}
+	assert_eq!(cx.update(|cx| (counted.read(cx).plain, counted.read(cx).steps)), (1, 3));
+	press_counted(&mut cx, window, &ctl("probe", "plain"), 1);
+	assert_eq!(cx.update(|cx| counted.read(cx).plain), 2, "a press of its own counts again");
 }

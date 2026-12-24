@@ -27,6 +27,10 @@ pub(crate) const TURN_INTERRUPT: &str = "turn/interrupt";
 const SANDBOX: &str = "workspace-write";
 const APPROVAL_POLICY: &str = "on-request";
 
+/// The namespace godspeed's tools are in. Codex hides tools without one from its newer models
+/// behind a script tool, which gives a tool's picture to the model as text.
+const TOOL_NAMESPACE: &str = "godspeed";
+
 /// Client tools (`dynamicTools`) are behind the experimental flag.
 pub(crate) fn initialize(version: &str) -> Json {
 	json!({
@@ -38,8 +42,9 @@ pub(crate) fn initialize(version: &str) -> Json {
 /// Thread config overrides for Codex: isolated threads (background jobs, user setting off, or
 /// `GODSPEED_ISOLATE_AGENT`) disable apps, sub-agents, skills, and folder AGENTS.md. Interactive
 /// sessions with `use_own_tools` enabled load the learner's apps, skills (`~/.agents/skills`),
-/// sub-agents, and project instructions. `web_search: "disabled"` takes Codex's own web search
-/// away in either; left out, Codex uses its default.
+/// sub-agents, and project instructions. Either offers godspeed's tools to the model directly.
+/// `web_search: "disabled"` takes Codex's own web search away in either; left out, Codex uses its
+/// default.
 fn thread_config(spec: &SessionSpec) -> Json {
 	let mut config = if spec.use_own_tools && !crate::session::isolated_agent_env() {
 		json!({
@@ -54,10 +59,11 @@ fn thread_config(spec: &SessionSpec) -> Json {
 			"project_doc_max_bytes": 0,
 		})
 	};
-	if !spec.web_search
-		&& let Some(obj) = config.as_obj_mut()
-	{
-		obj.insert("web_search", "disabled");
+	if let Some(obj) = config.as_obj_mut() {
+		obj.insert("features.code_mode.direct_only_tool_namespaces", json!([TOOL_NAMESPACE]));
+		if !spec.web_search {
+			obj.insert("web_search", "disabled");
+		}
 	}
 	config
 }
@@ -80,8 +86,13 @@ pub(crate) fn login_cancel(login: &str) -> Json {
 	json!({ "loginId": login })
 }
 
+/// godspeed's tools in their namespace. Codex refuses a namespace that holds no tool.
 fn tools(spec: &SessionSpec) -> Json {
-	spec.tools.iter().map(|tool| json!({ "type": "function", "name": tool.name, "description": tool.description, "inputSchema": tool.input_schema })).collect()
+	if spec.tools.is_empty() {
+		return json!([]);
+	}
+	let tools: Json = spec.tools.iter().map(|tool| json!({ "type": "function", "name": tool.name, "description": tool.description, "inputSchema": tool.input_schema })).collect();
+	json!([{ "type": "namespace", "name": TOOL_NAMESPACE, "description": "The tools of godspeed, the app this session runs in.", "tools": tools }])
 }
 
 /// The settings a thread starts and resumes with. The tools are kept with a thread, so a resume
@@ -495,6 +506,41 @@ mod tests {
 			let off = SessionSpec { web_search: false, ..on };
 			assert_eq!(thread_start(&off)["config"]["web_search"], json!("disabled"));
 			assert_eq!(thread_resume("thr_1", &off)["config"]["web_search"], json!("disabled"));
+		}
+	}
+
+	#[test]
+	fn a_thread_gets_its_tools_in_a_namespace_that_codex_offers_directly() {
+		for use_own_tools in [true, false] {
+			let spec = SessionSpec { use_own_tools, ..crate::test_peer::spec(None) };
+			let started = thread_start(&spec);
+			let groups = started["dynamicTools"].items();
+			assert_eq!(groups.len(), 1);
+			let group = &groups[0];
+			assert_eq!((group["type"].as_str(), group["name"].as_str()), (Some("namespace"), Some("godspeed")));
+			assert!(!group["description"].str_or_empty().is_empty(), "Codex requires a description");
+			assert_eq!(group["tools"].items().iter().map(|tool| (tool["type"].str_or_empty(), tool["name"].str_or_empty())).collect::<Vec<_>>(), [("function", "quiz")]);
+			for params in [&started, &thread_resume("thr_1", &spec)] {
+				assert_eq!(params["config"]["features.code_mode.direct_only_tool_namespaces"], json!(["godspeed"]));
+			}
+		}
+	}
+
+	#[test]
+	fn a_thread_without_tools_sends_no_namespace() {
+		let spec = SessionSpec { tools: Vec::new(), ..crate::test_peer::spec(None) };
+		assert_eq!(thread_start(&spec)["dynamicTools"], json!([]), "Codex refuses an empty namespace");
+	}
+
+	#[test]
+	fn a_tool_call_keeps_its_plain_name_with_and_without_the_namespace() {
+		// A thread started without the namespace goes on without it.
+		for namespace in [json!("godspeed"), Json::Null] {
+			let params = json!({ "threadId": "thr_1", "turnId": "turn_1", "callId": "call_1", "namespace": namespace, "tool": "quiz", "arguments": {} });
+			let ServerRequest::ToolCall { call, .. } = server_request("item/tool/call", &params) else { panic!("not a tool call") };
+			assert_eq!(call, ToolCall { id: "call_1".into(), name: "quiz".into(), args: json!({}) });
+			let completed = item(&json!({ "type": "dynamicToolCall", "id": "call_1", "namespace": namespace, "tool": "quiz", "arguments": {}, "status": "completed" }));
+			assert!(matches!(completed, Item::ToolCall { id, tool } if id == "call_1" && tool == "quiz"));
 		}
 	}
 

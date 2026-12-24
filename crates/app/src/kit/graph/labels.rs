@@ -29,12 +29,15 @@ struct LabelFade {
 }
 
 /// Per-page cache of label occlusion fades and measured line widths so colliding labels fade
-/// smoothly instead of blinking and occluded labels skip text shaping.
+/// smoothly instead of blinking and occluded labels skip text shaping, and of where each name was
+/// drawn, which is where it takes the pointer.
 #[derive(Default)]
 pub(crate) struct LabelCache {
 	fades: HashMap<String, LabelFade>,
 	widths_for: (u32, u32),
 	reaches: HashMap<(String, u16, bool, SharedString), (f32, f32)>,
+	/// Where the last frame drew each name, in the picture. A name it did not draw has none.
+	boxes: HashMap<String, Rect>,
 }
 
 impl LabelCache {
@@ -42,6 +45,7 @@ impl LabelCache {
 		self.fades.clear();
 		self.widths_for = (0, 0);
 		self.reaches.clear();
+		self.boxes.clear();
 	}
 
 	fn sync_sky_size(&mut self, sky_size: (u32, u32)) {
@@ -51,8 +55,13 @@ impl LabelCache {
 		}
 	}
 
+	/// Where in the picture `topic_id`'s name is drawn, none while it is not.
+	pub(crate) fn drawn_box(&self, topic_id: &str) -> Option<Rect> {
+		self.boxes.get(topic_id).copied()
+	}
+
 	/// The side of its squares `topic_id`'s name is drawn on, none while it is hidden.
-	pub(crate) fn shown_side(&self, topic_id: &str) -> Option<NameSide> {
+	fn shown_side(&self, topic_id: &str) -> Option<NameSide> {
 		self.fades.get(topic_id).filter(|fade| fade.value > 0.001).map(|fade| fade.side)
 	}
 
@@ -204,6 +213,7 @@ pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, windo
 	let fade_ms = (hover.enter.length.as_secs_f32() * 1000., hover.leave.length.as_secs_f32() * 1000.);
 	let mut labels = st.labels.borrow_mut();
 	labels.sync_sky_size((st.scene.sky.width.round() as u32, st.scene.sky.height.round() as u32));
+	labels.boxes.clear();
 	let inks = TopicInks::new(cx);
 	let mut any_fading = false;
 
@@ -263,9 +273,11 @@ pub(super) fn paint_cluster_names(st: &PaintState, bounds: Bounds<Pixels>, windo
 			continue;
 		}
 
+		let drawn = side.place(below, hub_y);
+		labels.boxes.insert(k.topic_id.clone(), drawn);
 		let tokens = &cx.look().tokens;
 		let color = if tier == 0 { tokens.text.one.opacity(alpha) } else { tokens.text.two.opacity(alpha) };
-		paint_cluster_label(k, (x0 + left, side.place(below, hub_y).y0, font_px, line_h), (alpha, has_mark.then(|| inks.of(k.status, k.rate)), color, &font), bounds, window, cx);
+		paint_cluster_label(k, (x0 + left, drawn.y0, font_px, line_h), (alpha, has_mark.then(|| inks.of(k.status, k.rate)), color, &font), bounds, window, cx);
 	}
 	drop(labels);
 	if any_fading {

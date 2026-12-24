@@ -19,8 +19,8 @@ pub fn failure(message: &str) -> Json {
 	json!({ "content": [text_block(&cap_tool_text(message))], "isError": true })
 }
 
-/// Applies the single central character ceiling across every text block in a tool's MCP reply so
-/// multi-block tools (such as `read_lesson`) can never bypass `TOOL_RESULT_MAX_CHARS`.
+/// Applies the two ceilings across every text block in a tool's MCP reply, so multi-block tools
+/// (such as `read_lesson`) can never pass them.
 pub(crate) fn cap_reply(mut reply: Json) -> Json {
 	if let Some(obj) = reply.as_obj_mut()
 		&& let Some(Json::Arr(blocks)) = obj.get("content").cloned()

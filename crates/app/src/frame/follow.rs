@@ -9,7 +9,7 @@ use gs_services::turns::turn_work::StepOpens;
 
 use super::Frame;
 use super::keys::in_text_field;
-use crate::derive::activity::{AgentActionRecord, TimelineRow, round_timeline};
+use crate::derive::activity::{AgentActionRecord, TimelineRow, needs_you_line, round_timeline};
 use crate::derive::follow::{
 	DONE_MS, FollowPause, FollowState, LitTargets, RESUME_MS, STEP_MS, SlipInput, TourStep, follow_pause, follow_visits, go_label, go_offer, held_still, move_waits, next_step,
 	open_waits, page_name, safe_page, same_place, slip_view,
@@ -376,6 +376,7 @@ impl Frame {
 			path: &here_path,
 			panel_shut: !popup::is_open(teacher_sheet::SHEET, cx),
 			live: round.live,
+			asks: self.round_asks().then(|| needs_you_line(&self.feed.read(cx).data().teacher_name())),
 			writing: round.writing,
 			rows: &live_rows,
 			ended_at: self.follow.round_ended_at,

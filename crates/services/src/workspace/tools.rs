@@ -321,6 +321,13 @@ mod tests {
 		}
 	}
 
+	#[test]
+	fn the_deadline_tools_say_where_a_deadline_id_comes_from() {
+		for tool in ["update_space_deadline", "remove_space_deadline"] {
+			assert_eq!(input_schema(tool).unwrap()["properties"]["deadline_id"]["description"].as_str(), Some(SPACE_ARG_TEXT.deadline_id), "{tool}");
+		}
+	}
+
 	async fn run_fn(tools: &[FnTool], name: &str, args: Json) -> Json {
 		let tool = tools.iter().find(|t| t.name() == name).unwrap().clone().healed();
 		let prepared = match tool.prepare_arguments(args) {

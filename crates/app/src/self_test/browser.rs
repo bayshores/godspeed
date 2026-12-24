@@ -2,8 +2,9 @@
 //! talked with, made to try the network and to leave its address, then closed. The run waits
 //! `WATCH` before the first window opens, before each one closes and after it closed, so a watcher
 //! can measure the app without a browser, with one, and whether each one's browser processes end.
-//! A small demo of the test's own then has its form sent and its page reloaded. Last, the check a
-//! demo passes before it reaches a lesson runs on a demo with known faults.
+//! A small demo of the test's own then has its form sent and its page reloaded, and three more, each
+//! with an error of its own, tell it. Last, the check a demo passes before it reaches a lesson runs on
+//! a demo with known faults.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,15 +12,22 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{App, AsyncApp, Entity, Subscription};
+use gs_shell_rpc::DemoResult;
 
 use super::{Run, report};
 use crate::browser::headless_probe::run_demo;
-use crate::browser::{Handshake, Page, PageEvent, PageWindow, READY_WITHIN, RELOAD_GAP};
+use crate::browser::{DemoSession, Handshake, Page, PageEvent, PageWindow, READY_WITHIN, RELOAD_GAP};
 use crate::lesson_bar::LessonBar;
 
-pub(super) const PLUGIN: &str = "a hidden browser window shows the lesson's plugin";
-pub(super) const DEMO: &str = "a hidden browser window shows the lesson's demo";
-pub(super) const DEMO_CHECK: &str = "the demo check names an uncaught error and refuses storage";
+const PLUGIN: &str = "a hidden browser window shows the lesson's plugin";
+const DEMO: &str = "a hidden browser window shows the lesson's demo";
+const DEMO_ERROR: &str = "an open demo tells the text of an uncaught error";
+const DEMO_LOAD: &str = "an open demo tells first of a script that did not load";
+const DEMO_QUIET: &str = "an open demo is refused storage, and tells no error of a resize put off or a request it stopped";
+const DEMO_CHECK: &str = "the demo check names an uncaught error and refuses storage";
+const DEMO_IMPORT: &str = "the demo check names a module script whose import fails";
+/// Every check of this file, in the order they answer.
+pub(super) const CHECKS: [&str; 7] = [PLUGIN, DEMO, DEMO_ERROR, DEMO_LOAD, DEMO_QUIET, DEMO_CHECK, DEMO_IMPORT];
 
 const WATCH: Duration = Duration::from_secs(3);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
@@ -35,10 +43,27 @@ const TRY_TO_LEAVE: &str = r#"(async () => {
 	parent.postMessage({ selfTest: { blockedBy } }, "*");
 	location.href = "https://example.invalid/away";
 })();"#;
-/// Each script is a fault of its own but the last, which works without storage and is none.
+/// Throws from a script of the page's own.
+const THROWING_DEMO: &str = r#"<!doctype html><script>addEventListener("load", () => { throw new Error("boom") })</script>"#;
+/// Its script is at an address the app does not answer, so the one that uses it throws after it.
+const UNLOADED_DEMO: &str = r#"<!doctype html><script src="missing.js"></script><script>lib.start()</script>"#;
+/// The browser's notice that it put off a resize, and a request the page stops, before the error of
+/// storage refused.
+const QUIET_DEMO: &str = r#"<!doctype html><script>addEventListener("load", () => {
+	dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." }));
+	fetch("https://example.invalid/", { signal: AbortSignal.abort() });
+	setTimeout(() => localStorage.getItem("speed"), 100);
+})</script>"#;
+/// The first two scripts and the last are each a fault. The third works without storage, and the
+/// fourth has only what is no error.
 const FAULTY_DEMO: &str = r#"<!doctype html><script>throw new Error("boom")</script>
 <script>localStorage.setItem("speed", "1")</script>
-<script>try { sessionStorage.setItem("speed", "1"); console.error("sessionStorage is open"); } catch {}</script>"#;
+<script>try { sessionStorage.setItem("speed", "1"); console.error("sessionStorage is open"); } catch {}</script>
+<script>
+dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop limit exceeded" }));
+fetch("https://example.invalid/", { signal: AbortSignal.abort() });
+</script>
+<script type="module">import "./missing.js"</script>"#;
 /// Tells the app each time it loads and when its form's own listener ran.
 const FORM_DEMO: &str = r#"<!doctype html><form><button>Go</button></form><script>
 const say = (step) => parent.postMessage({ selfTest: step }, "*");
@@ -54,8 +79,8 @@ struct Tried {
 	left: Option<String>,
 }
 
-/// Opens, checks and closes the plugin, then the demo, then runs the demo check, reporting one line
-/// for each.
+/// Opens, checks and closes the plugin, then the demos, then runs the demo check, reporting one line
+/// for each of CHECKS.
 pub(super) fn check(bar: Entity<LessonBar>, run: Rc<RefCell<Run>>, started: Instant, cx: &mut App) {
 	cx.spawn(async move |cx| {
 		cx.background_executor().timer(WATCH).await;
@@ -66,8 +91,13 @@ pub(super) fn check(bar: Entity<LessonBar>, run: Rc<RefCell<Run>>, started: Inst
 			failed => failed,
 		};
 		report(&run, DEMO, outcome);
-		let outcome = demo_check(cx).await;
-		report(&run, DEMO_CHECK, outcome);
+		for (check, html, error) in [(DEMO_ERROR, THROWING_DEMO, "boom"), (DEMO_LOAD, UNLOADED_DEMO, "missing.js"), (DEMO_QUIET, QUIET_DEMO, "localStorage")] {
+			let outcome = first_error(html, error, cx).await;
+			report(&run, check, outcome);
+		}
+		let tested = run_demo(FAULTY_DEMO.to_owned(), None, cx).await;
+		report(&run, DEMO_CHECK, tested.as_ref().map_err(Clone::clone).and_then(names_errors));
+		report(&run, DEMO_IMPORT, tested.as_ref().map_err(Clone::clone).and_then(names_import));
 	})
 	.detach();
 }
@@ -115,9 +145,14 @@ async fn plugin(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) ->
 }
 
 async fn demo(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) -> Result<String, String> {
-	let session = cx.update(|cx| bar.update(cx, |bar, cx| bar.toggle_demo(false, cx))).ok_or_else(|| failed_to_open(bar, cx))?;
+	let opening = cx.update(|cx| {
+		let session = bar.update(cx, |bar, cx| bar.toggle_demo(false, cx))?;
+		let page = session.read(cx).page().clone();
+		Some((session, steps_of(&page, cx)))
+	});
+	let (session, (said, _listening)) = opening.ok_or_else(|| failed_to_open(bar, cx))?;
 	let opened = started.elapsed();
-	let height = until(cx, "height from the page", STEP, |cx| session.read(cx).height()).await?;
+	until(cx, "load of the lesson's demo", STEP, |_| said.borrow().iter().any(|step| step == "loaded").then_some(())).await?;
 	let answered = started.elapsed();
 	let tried = try_to_leave(cx.update(|cx| session.read(cx).page().clone()), cx).await?;
 	cx.background_executor().timer(WATCH).await;
@@ -126,7 +161,7 @@ async fn demo(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) -> R
 	let closed = started.elapsed();
 	cx.background_executor().timer(WATCH).await;
 	let summary = format!(
-		"opened at {} ms, {height} px tall by {} ms, closed at {} ms; fetch blocked by {}, as in the lesson's card; left for {}",
+		"opened at {} ms, loaded by {} ms, closed at {} ms; fetch blocked by {}, as in the lesson's card; left for {}",
 		opened.as_millis(),
 		answered.as_millis(),
 		closed.as_millis(),
@@ -143,20 +178,26 @@ async fn demo(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) -> R
 	if held { Ok(summary) } else { Err(format!("{summary}; errors {errors:?}")) }
 }
 
+/// The steps that `page` tells from here on, for as long as the subscription is kept.
+fn steps_of(page: &Entity<PageWindow>, cx: &mut App) -> (Rc<RefCell<Vec<String>>>, Subscription) {
+	let said = Rc::new(RefCell::new(Vec::new()));
+	let heard = said.clone();
+	let listening = cx.subscribe(page, move |_, event: &PageEvent, _| {
+		if let PageEvent::Message(message) = event
+			&& let Some(step) = message["selfTest"].as_str()
+		{
+			heard.borrow_mut().push(step.to_owned());
+		}
+	});
+	(said, listening)
+}
+
 /// Opens `FORM_DEMO`, presses its button and reloads it, as a learner's Enter and Reset do.
 async fn form_and_reset(cx: &mut AsyncApp) -> Result<(), String> {
-	let said = Rc::new(RefCell::new(Vec::<String>::new()));
-	let (page, _listening) = cx.update(|cx| {
+	let (page, (said, _listening)) = cx.update(|cx| {
 		let page = PageWindow::open(Page::Demo { title: "Form".to_owned(), html: Arc::from(FORM_DEMO) }, false, cx)?;
-		let said = said.clone();
-		let listening = cx.subscribe(&page, move |_, event: &PageEvent, _| {
-			if let PageEvent::Message(message) = event
-				&& let Some(step) = message["selfTest"].as_str()
-			{
-				said.borrow_mut().push(step.to_owned());
-			}
-		});
-		Ok::<_, String>((page, listening))
+		let steps = steps_of(&page, cx);
+		Ok::<_, String>((page, steps))
 	})?;
 	let outcome = send_and_reload(&page, &said, cx).await;
 	cx.update(|cx| PageWindow::close(&page, cx));
@@ -173,12 +214,28 @@ async fn send_and_reload(page: &Entity<PageWindow>, said: &RefCell<Vec<String>>,
 	until(cx, "second load after the demo's reset", STEP, |_| (count("loaded") == 2).then_some(())).await
 }
 
-/// The demo check must find both faults of `FAULTY_DEMO` with their text, and nothing else.
-async fn demo_check(cx: &mut AsyncApp) -> Result<String, String> {
-	let result = run_demo(FAULTY_DEMO.to_owned(), None, cx).await?;
+/// Opens `html` as a lesson does and waits for the first error it tells, which must hold `expected`.
+async fn first_error(html: &str, expected: &str, cx: &mut AsyncApp) -> Result<String, String> {
+	let session = cx.update(|cx| DemoSession::open("Faulty", html, false, cx))?;
+	let told = until(cx, "error from the demo", STEP, |cx| session.read(cx).errors().first().cloned()).await;
+	cx.update(|cx| {
+		let page = session.read(cx).page().clone();
+		PageWindow::close(&page, cx);
+	});
+	told.and_then(|told| if told.contains(expected) { Ok(told) } else { Err(format!("it told {told:?}")) })
+}
+
+/// The demo check must find both errors of `FAULTY_DEMO` with their text, and no other.
+fn names_errors(result: &DemoResult) -> Result<String, String> {
 	let named = matches!(result.page_errors.as_slice(), [thrown, storage] if thrown.contains("boom") && storage.contains("localStorage"));
 	let found = format!("page errors {:?}, console errors {:?}", result.page_errors, result.console_errors);
 	if !result.ok && named && result.console_errors.is_empty() { Ok(found) } else { Err(found) }
+}
+
+/// The demo check must find the import of `FAULTY_DEMO` that did not load, and no other file.
+fn names_import(result: &DemoResult) -> Result<String, String> {
+	let found = format!("failed requests {:?}", result.failed_requests);
+	if matches!(result.failed_requests.as_slice(), [import] if import.contains("module script")) { Ok(found) } else { Err(found) }
 }
 
 /// Runs `TRY_TO_LEAVE` in the page and waits until it has posted and tried to leave.
@@ -189,7 +246,7 @@ async fn try_to_leave(page: Entity<PageWindow>, cx: &mut AsyncApp) -> Result<Tri
 		cx.subscribe(&page, move |_, event: &PageEvent, _| {
 			let mut tried = tried.borrow_mut();
 			match event {
-				// The page posts other messages too (the demo its height), which must not wipe this one.
+				// The page posts other messages too (the demo that it loaded), which must not wipe this one.
 				PageEvent::Message(message) => {
 					if let Some(blocked_by) = message["selfTest"]["blockedBy"].as_str() {
 						tried.blocked_by = Some(blocked_by.to_owned());

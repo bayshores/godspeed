@@ -7,6 +7,7 @@ mod common;
 
 use common::{fixture, pdf};
 use gs_base::fsx::{WorkFolder, write_atomic};
+use gs_pdf::piece::PiecePart;
 use gs_pdf::test_support::pdf_of;
 use gs_pdf::{FindWords, Found, PageCrop, Pdf, Piece};
 
@@ -151,13 +152,28 @@ async fn a_problem_with_nothing_printed_after_it_ends_with_the_named_page() {
 	assert!(ended.text.ends_with("(b) Show that the loop ends.") && ended.goes_on.is_empty(), "the words that follow it end it first: {ended:?}");
 }
 
+/// A letter page shown whole.
+fn whole_page(page: u32) -> PiecePart {
+	PiecePart { page, crop: PageCrop::WHOLE, aspect: 612.0 / 792.0 }
+}
+
+#[tokio::test]
+async fn a_scan_is_its_pages_up_to_the_named_one_each_whole() {
+	let Some(pdf) = pdf() else { return };
+	// The file has two pages, so the last named page is past its end.
+	for (end_page, shown) in [(1, vec![1]), (2, vec![1, 2]), (4, vec![1, 2])] {
+		let found = pdf.find_piece(&fixture("image-only.pdf"), 1, "anything".to_owned(), Some("the next".to_owned()), Some(end_page), FIND).await;
+		assert_eq!(found, Ok(Found::Scan { parts: shown.into_iter().map(whole_page).collect() }), "pages 1 to {end_page}");
+	}
+}
+
 #[tokio::test]
 async fn words_that_are_not_on_the_page_give_its_lines_and_a_scan_says_so() {
 	let Some(pdf) = pdf() else { return };
 	let missing = pdf.find_piece(&fixture("worksheet.pdf"), 1, "4. Fourth".to_owned(), None, None, FIND).await.unwrap();
 	let Found::Missing { lines, absent: true } = missing else { panic!("{missing:?}") };
 	assert_eq!(lines[1], "1. First problem: a fair coin is flipped three times.");
-	assert_eq!(pdf.find_piece(&fixture("image-only.pdf"), 1, "anything".to_owned(), None, None, FIND).await, Ok(Found::Scan { aspect: 612.0 / 792.0 }));
+	assert_eq!(pdf.find_piece(&fixture("image-only.pdf"), 1, "anything".to_owned(), None, None, FIND).await, Ok(Found::Scan { parts: vec![whole_page(1)] }));
 	assert_eq!(pdf.find_piece(&fixture("worksheet.pdf"), 9, "1. First".to_owned(), None, None, FIND).await, Err("Invalid page request.".to_owned()));
 }
 

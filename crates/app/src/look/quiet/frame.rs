@@ -17,6 +17,7 @@ use crate::frame::{Frame, PeekAt, go_to};
 use crate::kit::pan_zoom::Through;
 use crate::kit::settings::{tab_key, tab_row_sliding};
 use crate::kit::backdrop::backdrop;
+use crate::kit::notice::keep_clear;
 use crate::kit::words::TipPlace;
 use crate::kit::{follow_slip, reg, reg_fills, space_sidebar};
 use crate::look::ActiveLook as _;
@@ -99,11 +100,12 @@ fn animated_follow_slip(frame: &Entity<Frame>, current: Option<&FollowSlipModel>
 	let inner = follow_slip::follow_slip(frame, &model, window, cx);
 	let measured_inner = div()
 		.w_full()
-		.on_prepaint(move |bounds, _, _| {
+		.on_prepaint(move |bounds, window, cx| {
 			let h = f32::from(bounds.size.height);
 			if h > 1. {
 				measured_cell.set(h);
 			}
+			keep_clear(bounds, window, cx);
 		})
 		.child(inner);
 	let measured_inner = if live { measured_inner } else { motion::inert(measured_inner) };

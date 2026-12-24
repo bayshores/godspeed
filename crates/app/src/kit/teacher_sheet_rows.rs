@@ -16,7 +16,7 @@ use super::teacher_sheet::{ROW_H, ROW_PAD};
 use super::teacher_sheet_flow::{Builder, LINE_GAP, Rows, key_hash, lines_in_rooms};
 use super::words::{Role, TipPlace, Words};
 use super::{ctl, glass, reg};
-use crate::derive::activity::{ActivityBlob, ActivityProcess, AskedState, TimelineRow, ago_label, background_peek_line, fmt_tokens, format_elapsed, run_key};
+use crate::derive::activity::{ActivityBlob, ActivityProcess, AskedState, TimelineRow, ago_label, background_peek_line, fmt_tokens, format_elapsed, needs_you_line, run_key};
 use crate::derive::follow::safe_page;
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
@@ -55,7 +55,7 @@ pub(super) fn needs_you(out: &mut Rows, (frame, teacher): (&Entity<Frame>, &Shar
 	for (id, title) in &model.waiting.chats {
 		out.add(format!("waits:{id}"), || {
 			let answer = keys::plain(&page.page, &format!("answer-{id}"), "Answer", cx).aria_label(format!("Answer, {title}")).leaving(leaving).on_click(going(control, frame, id));
-			asking_tile(page, &format!("waits-{id}"), (title.clone(), format!("{teacher} needs you").into(), two), vec![answer], cx)
+			asking_tile(page, &format!("waits-{id}"), (title.clone(), needs_you_line(teacher), two), vec![answer], cx)
 		});
 	}
 }

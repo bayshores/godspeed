@@ -53,8 +53,8 @@ pub(crate) const DISABLED: f32 = 0.62;
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type WashContent = Box<dyn FnOnce(f32, &App) -> AnyElement>;
 
-/// Runs `act` on a press, but not on a double-click's second one: what its first one brought up
-/// may stand in the same place by then.
+/// Runs `act` on a press but not on a double-click's second one, as a `Key` does by itself: for a
+/// part that is not a key.
 pub(crate) fn once(act: impl Fn(&mut Window, &mut App) + 'static) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
 	move |event, window, cx| {
 		if event.click_count() < 2 {
@@ -87,6 +87,7 @@ pub(crate) struct Key {
 	/// The box whose glass the key is one part of, which its press squeezes in its place.
 	squeezes: Option<Rc<Cell<Squeeze>>>,
 	on_click: Option<OnClick>,
+	repeats: bool,
 	/// True on Windows' native Min/Max/Close keys, which let the OS handle mouse presses.
 	system_mouse: bool,
 	tip: Option<SharedString>,
@@ -130,6 +131,7 @@ impl Key {
 			keeps_glass: false,
 			squeezes: None,
 			on_click: None,
+			repeats: false,
 			system_mouse: false,
 			tip: None,
 			cut_tip: None,
@@ -308,6 +310,12 @@ impl Key {
 		self
 	}
 
+	/// Takes every press of a fast run: for a key that steps a count, a page or a zoom.
+	pub(crate) fn repeats(mut self) -> Key {
+		self.repeats = true;
+		self
+	}
+
 	/// Lets the OS handle mouse presses on this key (Windows' native Min/Max/Close keys).
 	pub(crate) fn system_mouse(mut self) -> Key {
 		self.system_mouse = true;
@@ -432,7 +440,13 @@ impl RenderOnce for Key {
 			return key.aria_disabled(true).test_support().into_any_element();
 		}
 		if let Some(handler) = self.on_click {
-			key = key.on_click(move |event, window, cx| handler(event, window, cx));
+			let repeats = self.repeats;
+			key = key.on_click(move |event, window, cx| {
+				// What a double-click's first press brought up may stand in the same place by its second.
+				if repeats || event.click_count() < 2 {
+					handler(event, window, cx);
+				}
+			});
 		}
 		// A tip shows after a wait that starts when the pointer arrives, and a press in the wait may
 		// change what the key does: the tip reads the key's words of the latest frame as it opens.
@@ -664,10 +678,10 @@ pub(crate) fn close(page: &str, thing: &str, cx: &App) -> Key {
 		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.one))
 }
 
-/// A square glass tile with one sign, such as the − and + around a number.
+/// A square glass tile that steps a number: its − or its +.
 pub(crate) fn sign(page: &str, thing: &str, sign: &'static str, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Tile).aria_label(sign).size(tokens.size.key).justify_center().child(Words::new(sign, Role::Key, tokens.text.one).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Tile).repeats().aria_label(sign).size(tokens.size.key).justify_center().child(Words::new(sign, Role::Key, tokens.text.one).named(page, thing))
 }
 
 /// The view's one main action: the lit tile, in a space or not, on a page or in a dialog.

@@ -46,7 +46,7 @@ const E: &str = "No moralizing. Their choices about pace, effort, and what to wo
 /// A test is listed with its sources before it is posed.
 const FILES: &str = "Test or worksheet: list every problem with `source` in one `post_problems` first, then pose them in order with `problem` and its `number`.";
 const PASTE: &str = "Never ask them to paste a file.";
-const DEADLINE_TOOLS: &str = "Learner asks to add, move or remove a deadline mid-lesson → deadline tools (list_spaces gives space id), say what changed in one line, back to where lesson was.";
+const DEADLINE_TOOLS: &str = "Learner asks to add, move or remove a deadline mid-lesson → deadline tools (list_spaces gives space id, read_space gives deadline id), say what changed in one line, back to where lesson was.";
 
 /// Teach first: no prediction on what they never learned.
 const TEACH_FIRST: &str = "Prediction they can't fully attempt is fine: attempt is the point, once they hold something to reason from. They say they never learned it, or missed their first question on it: no prediction; one short worked example, then a check.";

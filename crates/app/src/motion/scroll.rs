@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{App, Pixels, ScrollHandle, Window, point, px};
 
 use super::spring::{Channel, Spring, ZEN};
-use crate::derive::lesson_dock::scroll_target;
+use crate::derive::lesson_dock::{Marked, scroll_target};
 
 /// One swing in 0.55 s, critically damped, as the lab picked: the view speeds up and slows down
 /// over about half a second, by under 2 points a frame at 120 frames a second for a check card 232
@@ -25,6 +25,8 @@ const REST: f64 = 0.05;
 /// For this long after the follow first places the view, the view jumps to the end: a page opens
 /// at rest, and what lays out a moment after it shows (a formula, a late strip) is part of opening.
 const OPENING: Duration = Duration::from_secs(1);
+/// A view this near its end, in points, is at its end.
+pub(crate) const AT_END: Pixels = px(8.);
 /// Room under the caret's line while letters show, in points: one line.
 const UNDER_CARET: f64 = 28.;
 
@@ -151,11 +153,12 @@ impl Glide {
 		self.0.set(glide);
 	}
 
-	/// Sends `handle`'s view to its child `at`, where the last draw laid that out; whether it had.
-	pub(crate) fn to_item(&self, handle: &ScrollHandle, at: usize) -> bool {
+	/// Sends `handle`'s view to its child `at`, a page, or to what is `marked` on it
+	/// (`scroll_target`), where the last draw laid that out; whether it had.
+	pub(crate) fn to_item(&self, handle: &ScrollHandle, at: usize, marked: Option<Marked>) -> bool {
 		let Some(item) = handle.bounds_for_item(at) else { return false };
 		let view = handle.bounds();
-		let target = scroll_target(f32::from(item.top() - view.top()), f32::from(item.size.height), None, f32::from(view.size.height), f32::from(handle.max_offset().y));
+		let target = scroll_target(f32::from(item.top() - view.top()), f32::from(item.size.height), marked, f32::from(view.size.height), f32::from(handle.max_offset().y));
 		self.to(px(target));
 		true
 	}
@@ -300,6 +303,11 @@ impl ReadingPlace {
 		self.laid.set(handle.offset().y);
 	}
 
+	/// Whether `handle`'s view stands elsewhere than the last draw laid it out.
+	pub(crate) fn moved(&self, handle: &ScrollHandle) -> bool {
+		handle.offset().y != self.laid.get()
+	}
+
 	/// Whether the last draw's children showed the same `blocks`, so its layout holds their places.
 	pub(crate) fn drew(&self, blocks: &[Option<usize>]) -> bool {
 		self.drawn.borrow().as_slice() == blocks
@@ -310,7 +318,7 @@ impl ReadingPlace {
 	/// but the wheel, such as a dragged scrollbar, stays where that put it.
 	pub(crate) fn keep(&self, handle: &ScrollHandle, blocks: Vec<Option<usize>>, free: bool) {
 		let offset = handle.offset().y;
-		let to_read = self.wheeled.take() || offset == self.laid.get();
+		let to_read = self.wheeled.take() || !self.moved(handle);
 		let before = self.drawn.replace(blocks);
 		if !free || !to_read {
 			return;

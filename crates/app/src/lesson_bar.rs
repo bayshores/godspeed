@@ -194,7 +194,7 @@ pub(crate) struct LessonBar {
 	space_errors: HashMap<(SharedString, SharedString), SharedString>,
 	/// The open interactive HTML demo window, if any.
 	demo: Option<OpenDemo>,
-	/// Uncaught JS errors reported by a demo window, keyed by demo artifact id.
+	/// The error a demo's window told of its last load that had one, keyed by demo artifact id.
 	demo_errors: HashMap<SharedString, SharedString>,
 	/// The last window that could not be opened.
 	failed: Option<Failed>,
@@ -340,7 +340,7 @@ impl LessonBar {
 		self.stubs.open_demo().or_else(|| self.demo.as_ref().map(|d| &d.id))
 	}
 
-	/// Last uncaught JS error reported by `demo_id`'s window, if any.
+	/// The first error of the last load of `demo_id` that had one, if any.
 	pub(crate) fn demo_error(&self, demo_id: &str) -> Option<&SharedString> {
 		self.demo_errors.get(demo_id)
 	}

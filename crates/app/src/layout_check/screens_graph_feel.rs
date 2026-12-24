@@ -7,8 +7,8 @@ use std::time::Duration;
 use gpui_kit::{AnyWindowHandle, Bounds, Entity, Font, HeadlessAppContext, Pixels, Point, TouchPhase, point, px, size};
 use gs_base::clock;
 
-use super::screens_graph::prepare_space_graph;
-use super::screens_graph_shapes::topic_on_screen;
+use super::screens_graph::{large_space_graph_fixture, prepare_space_graph};
+use super::screens_graph_shapes::{topic_on_screen, wait};
 use super::screens_magnified::{down, scroll, send, to, up};
 use super::screens_state::pinch_event;
 use super::{frames_asked_at_rest, open_in, settle, step_frame, views};
@@ -350,9 +350,14 @@ fn under_reduce_motion_a_wheel_zoom_jumps() {
 
 /// The stars painted on the next frame.
 pub(super) fn stars(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Noted> {
+	marks_of(cx, window, "star")
+}
+
+/// The marks called `name`, as the next frame paints them.
+fn marks_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Vec<Noted> {
 	take_noted();
 	step_frame(cx, window);
-	take_noted().into_iter().filter(|mark| mark.name == "star").collect()
+	take_noted().into_iter().filter(|mark| mark.name == name).collect()
 }
 
 #[test]
@@ -394,31 +399,96 @@ fn a_topic_answers_a_press_like_a_key_squeezed_and_whiter() {
 	assert!(stars(&mut cx, window).iter().all(|s| (f32::from(s.bounds.size.width) - side).abs() < 1e-3), "a squeeze stayed after the press ended");
 }
 
-#[test]
-fn a_topics_status_square_hangs_left_of_its_centered_name() {
-	let (mut cx, window, frame, _) = open_graph();
-	take_noted();
-	step_frame(&mut cx, window);
-	let squares: Vec<Noted> = take_noted().into_iter().filter(|mark| mark.name == "topic").collect();
-	let (middle, _) = topic_on_screen(&mut cx, &frame, "t_exp");
+/// How wide the first line of the topic's name is drawn, where nothing points at the topic.
+fn first_line_width(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, topic_id: &str) -> Pixels {
 	let (line, k) = cx.update(|cx| {
 		let g = frame.read(cx).graph().read(cx);
 		let scene = g.last_scene.borrow();
 		let scene = scene.as_ref().expect("the Graph drew a scene");
 		let cam = g.cam.unwrap_or_else(|| home_cam(scene.frame));
-		(scene.sky.cluster("t_exp").expect("the topic is drawn").text[0].clone(), project(cam, scene.frame).k)
+		(scene.sky.cluster(topic_id).expect("the topic is drawn").text[0].clone(), project(cam, scene.frame).k)
 	});
-	let words = cx
-		.update_window(window, |_, window, cx| {
-			let font = Font { family: cx.look().tokens.fonts.ui.into(), ..Font::default() };
-			let size = ((NAME_PX * k).clamp(11., 14.) * 2.).round() * 0.5;
-			shape_single_line(&line, px(size), font, gpui_kit::black(), window).width
-		})
-		.unwrap();
+	cx.update_window(window, |_, window, cx| {
+		let font = Font { family: cx.look().tokens.fonts.ui.into(), ..Font::default() };
+		let size = ((NAME_PX * k).clamp(11., 14.) * 2.).round() * 0.5;
+		shape_single_line(&line, px(size), font, gpui_kit::black(), window).width
+	})
+	.unwrap()
+}
+
+#[test]
+fn a_topics_status_square_hangs_left_of_its_centered_name() {
+	let (mut cx, window, frame, _) = open_graph();
+	let squares = marks_of(&mut cx, window, "topic");
+	let (middle, _) = topic_on_screen(&mut cx, &frame, "t_exp");
+	let words = first_line_width(&mut cx, window, &frame, "t_exp");
 	let off = |square: &Noted| f32::from(square.bounds.center().x - middle.x).hypot(f32::from(square.bounds.center().y - middle.y));
 	let square = squares.iter().min_by(|a, b| off(a).total_cmp(&off(b))).expect("a named topic shows its status square");
 	let gap = f32::from(middle.x - words / 2. - square.bounds.left());
 	assert!((gap - MARK_W).abs() < 0.6, "the square starts {gap} points left of the centered words, not {MARK_W}");
+}
+
+/// A name takes the pointer where it is drawn: on its status square far out, where its letters stay
+/// large while the sky shrinks, and not beside it close in, where they stay small while the sky grows.
+#[test]
+fn a_topics_name_takes_the_pointer_where_it_is_drawn() {
+	let (mut cx, window, frame, _) = open_graph();
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	cx.update(|cx| graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), large_space_graph_fixture(), cx)));
+	wait(&mut cx, window);
+	wait(&mut cx, window);
+	for scale in [0.7f32, 2.] {
+		cx.update(|cx| {
+			graph.update(cx, |g, cx| {
+				let view = {
+					let scene = g.last_scene.borrow();
+					let s = scene.as_ref().expect("the Graph drew a scene");
+					Cam { z: (scale / s.frame.scale).clamp(1., s.top_zoom()), ..home_cam(s.frame) }
+				};
+				g.cam = Some(view);
+				cx.notify();
+			});
+		});
+		wait(&mut cx, window);
+		let squares = marks_of(&mut cx, window, "topic");
+		let (canvas, topics) = cx.update(|cx| {
+			let g = graph.read(cx);
+			let scene = g.last_scene.borrow();
+			let s = scene.as_ref().expect("the Graph drew a scene");
+			let proj = project(g.cam.unwrap_or_else(|| home_cam(s.frame)), s.frame);
+			let topics: Vec<_> = s.sky.clusters.iter().map(|k| (k.topic_id.clone(), proj.screen(k.cx, k.cy), k.r * proj.k + 8.)).collect();
+			(g.last_canvas_bounds.get().origin, topics)
+		});
+		let starts: Vec<f32> = topics.iter().map(|(id, (x, _), _)| x - f32::from(first_line_width(&mut cx, window, &frame, id)) / 2. - MARK_W).collect();
+		let mut checked = 0;
+		for square in squares {
+			let (left, y) = (f32::from(square.bounds.left() - canvas.x), f32::from(square.bounds.center().y - canvas.y));
+			// The squares of any topic win over a name drawn on them.
+			if topics.iter().any(|(_, (mid_x, mid_y), reach)| (left + 4. - mid_x).hypot(y - mid_y) <= *reach) {
+				continue;
+			}
+			let lined_up = topics.iter().zip(&starts).filter(|(_, start)| (**start - left).abs() < 0.6).map(|(topic, _)| topic);
+			let (named, ..) = lined_up.min_by(|a, b| (a.1.1 - y).abs().total_cmp(&(b.1.1 - y).abs())).expect("a status square hangs left of a topic's name");
+			let (on, on_a_fact, beside) = cx.update(|cx| {
+				graph.update(cx, |g, cx| {
+					g.pointer_move(left + 4., y, cx);
+					let (on, on_a_fact) = (g.hovered_topic.clone(), g.hovered_fact.is_some());
+					g.pointer_move(left - 20., y, cx);
+					let beside = g.hovered_topic.clone();
+					g.pointer_move(-1000., -1000., cx);
+					(on, on_a_fact, beside)
+				})
+			});
+			// Close in, a fact's star can lie on a name, and takes the pointer first.
+			if on_a_fact {
+				continue;
+			}
+			assert_eq!(on.as_deref(), Some(named.as_str()), "the status square of {named} takes no pointer at a scale of {scale}");
+			assert_ne!(beside.as_deref(), Some(named.as_str()), "the empty room 20 points beside the name of {named} takes the pointer at a scale of {scale}");
+			checked += 1;
+		}
+		assert!(checked > 0, "no name is clear of the squares at a scale of {scale}, so this checks nothing");
+	}
 }
 
 fn distance(a: &Noted, b: &Noted) -> f32 {

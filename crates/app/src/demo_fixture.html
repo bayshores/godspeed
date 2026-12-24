@@ -36,6 +36,7 @@
 			};
 			frequency.addEventListener("input", draw);
 			draw();
+			parent.postMessage({ selfTest: "loaded" }, "*");
 		</script>
 	</body>
 </html>

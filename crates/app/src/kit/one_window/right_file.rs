@@ -13,7 +13,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, ImageSource, ScrollEvent, SharedString, TestSupportExt as _, Window, div, img, px};
 
-use crate::derive::lesson_dock::{PageMarks, PageSpot};
+use crate::derive::lesson_dock::{PageMarks, PageSpot, marked_span};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::os::open::file_browser_name;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -107,7 +107,8 @@ pub(crate) fn right_file_view(
 			// A strip is no page yet: the view waits for the page itself before it measures.
 			let full = |page: &usize| *page == snap.pdf_page || snap.pdf_pages.iter().any(|(drawn, _)| drawn == page);
 			let pages = shown.iter().map(|page| Some(*page).filter(full)).collect();
-			file.place.settle((&file.file_id, file.hovered_citation_page), (pages, at), window, cx);
+			let marked = file.quoted.as_ref().filter(|(page, _)| *page == snap.pdf_page).and_then(|(_, boxes)| marked_span(boxes.iter().copied()));
+			file.place.settle((&file.file_id, file.hovered_citation_page), (pages, at, marked), window, cx);
 		}
 		let (laid, wheeled) = (file.place.clone(), file.place.clone());
 		let scroller = div()
@@ -215,14 +216,16 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, (ca
 			.disabled(cur <= 1)
 			.tip("Previous page")
 			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).size(px(12.)).color(tokens.text.one))
-			.on_click(move |_, window, cx| on_prev(cur.saturating_sub(1), window, cx));
+			.on_click(move |_, window, cx| on_prev(cur.saturating_sub(1), window, cx))
+			.repeats();
 		let next = Key::new(ctl(PAGE, "next-page"), KeyKind::Tile)
 			.size(tokens.size.key)
 			.justify_center()
 			.disabled(cur >= total)
 			.tip("Next page")
 			.child(PixelIcon::new(PixelGlyph::Chevron).size(px(12.)).color(tokens.text.one))
-			.on_click(move |_, window, cx| on_next(cur + 1, window, cx));
+			.on_click(move |_, window, cx| on_next(cur + 1, window, cx))
+			.repeats();
 		h_flex()
 			.flex_none()
 			.items_center()

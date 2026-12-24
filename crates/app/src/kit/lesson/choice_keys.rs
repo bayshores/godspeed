@@ -8,6 +8,7 @@ use gpui_kit::{AnyElement, App, Entity, FocusHandle, Hsla, KeyDownEvent, Pixels,
 use crate::derive::progress::CONFIDENCE_WORDS;
 use crate::kit::focus;
 use crate::kit::glass;
+use crate::kit::keys::once;
 use crate::kit::press::{self, Hold};
 use crate::kit::pixel;
 use crate::kit::words::{Role, Words};
@@ -197,7 +198,7 @@ fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: 
 		.cursor_pointer()
 		.child(block)
 		.tooltip(move |window, cx| crate::kit::words::tip(tip.clone(), window, cx))
-		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.rate(level, cx)))
+		.on_click(once(move |_, cx| page.update(cx, |page, cx| page.rate(level, cx))))
 		.test_support();
 	focus::take(hold.wire(key), &id, block_radius, window, cx).into_any_element()
 }

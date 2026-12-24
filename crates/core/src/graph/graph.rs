@@ -62,7 +62,8 @@ pub struct DerivedGraph {
 /// The whole graph from the ledgers. Node lines may repeat an id: the first line defines name,
 /// statement and createdAt; later statements and aliases join `aliases` and provenance unions.
 /// Chain lines are assertions merged by (premises, conclusion) with unioned provenance; the first
-/// line's id, premises and createdAt are the chain's identity.
+/// line's id, premises and createdAt are the chain's identity. A chain that the others already
+/// derive is left out here and stays in the ledger, so it shows again once they are deleted.
 pub fn get_graph(nodes: &[Json], chains: &[Json]) -> DerivedGraph {
 	let mut by_id: OrderedMap<Json> = OrderedMap::default();
 	for line in nodes {
@@ -98,7 +99,7 @@ pub fn get_graph(nodes: &[Json], chains: &[Json]) -> DerivedGraph {
 			}
 		}
 	}
-	DerivedGraph { nodes: by_id.into_entries().into_iter().map(|(_, node)| node).collect(), chains: merged_chains }
+	DerivedGraph { nodes: by_id.into_entries().into_iter().map(|(_, node)| node).collect(), chains: simplify_chains(&merged_chains) }
 }
 
 /// What the canvas renders: propositions plus one implication node per multi-premise chain, with
@@ -274,15 +275,23 @@ mod tests {
 	}
 
 	#[test]
+	fn a_chain_that_the_others_derive_is_not_read() {
+		let chains = [chain("arg_1", &["a"], "c", &["c1"]), chain("arg_2", &["a"], "b", &["c2"]), chain("arg_3", &["b"], "c", &["c2"])];
+		let read = |chains: &[Json]| get_graph(&[], chains).chains.iter().map(|c| c["id"].str_or_empty().to_owned()).collect::<Vec<_>>();
+		assert_eq!(read(&chains), ["arg_2", "arg_3"]);
+		assert_eq!(read(&chains[..2]), ["arg_1", "arg_2"], "without arg_3 nothing derives arg_1");
+	}
+
+	#[test]
 	fn the_view_mints_an_implication_node_only_for_several_premises() {
 		let nodes = [node("a", "Alpha", &["c1"]), node("b", "Beta", &["c1"]), node("c", "Gamma", &["c1"])];
-		let chains = [chain("arg_1", &["b", "a"], "c", &["c1"]), chain("arg_2", &["a"], "c", &["c1"]), chain("arg_3", &["a", "zz"], "c", &["c1"])];
+		let chains = [chain("arg_1", &["b", "a"], "c", &["c1"]), chain("arg_2", &["c"], "a", &["c1"]), chain("arg_3", &["a", "zz"], "c", &["c1"])];
 		let view = derive_view(&get_graph(&nodes, &chains));
 		assert_eq!(view.nodes.len(), 4);
 		assert_eq!(view.nodes[3]["statement"], Json::from("Alpha, Beta \u{2192} Gamma"));
 		assert_eq!(view.imp_links, vec![json!({ "id": "arg_1", "premises": ["b", "a"], "conclusion": "c" })]);
-		assert_eq!(view.edges, vec![edge("b", "arg_1"), edge("a", "arg_1"), edge("arg_1", "c"), edge("a", "c")]);
-		assert_eq!(view.logical_edges, vec![edge("b", "c"), edge("a", "c")]);
+		assert_eq!(view.edges, vec![edge("b", "arg_1"), edge("a", "arg_1"), edge("arg_1", "c"), edge("c", "a")]);
+		assert_eq!(view.logical_edges, vec![edge("b", "c"), edge("a", "c"), edge("c", "a")]);
 	}
 
 	#[test]

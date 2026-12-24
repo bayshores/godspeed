@@ -63,8 +63,13 @@ impl FitView {
 		Some(self.cam)
 	}
 
+	/// Whether a drag pans the picture: only above the fit is there anything to move.
+	pub(crate) fn pans(&self) -> bool {
+		self.floor().is_some_and(|(_, floor)| !at_floor(self.cam.zoom, floor))
+	}
+
 	fn press(&mut self, at: At) {
-		if self.floor().is_some_and(|(_, floor)| !at_floor(self.cam.zoom, floor)) {
+		if self.pans() {
 			self.drag = Some((at, self.cam));
 		}
 	}
@@ -91,8 +96,7 @@ impl FitView {
 	}
 
 	fn pan_by(&mut self, dx: f32, dy: f32) -> bool {
-		let Some((_, floor)) = self.floor() else { return false };
-		if at_floor(self.cam.zoom, floor) {
+		if !self.pans() {
 			return false;
 		}
 		self.cam = Camera { x: self.cam.x + dx, y: self.cam.y + dy, ..self.cam };
@@ -171,7 +175,7 @@ pub(crate) fn fit_view_with_overlay(
 	let still = dragging || target.is_none();
 	let glide = if still { Move::NONE } else { cx.look().moves.glide };
 	let cam = target.map(|target| motion::to(ElementId::Name(format!("pan-zoom-cam:{}", spec.name).into()), target, glide, Travel::Place, window, cx));
-	let at_rest = state.read(cx).floor().is_none_or(|(_, floor)| at_floor(state.read(cx).cam.zoom, floor));
+	let pans = state.read(cx).pans();
 	let overlay_el = cam.and_then(|live| overlay(live, cx));
 
 	let sized = div().absolute().top_0().left_0().w(px(spec.size.w)).h(px(spec.size.h)).child(picture);
@@ -188,10 +192,10 @@ pub(crate) fn fit_view_with_overlay(
 		.bg(spec.fill);
 	let view = if dragging {
 		view.cursor_grabbing()
-	} else if at_rest {
-		view.cursor_default()
-	} else {
+	} else if pans {
 		view.cursor_grab()
+	} else {
+		view.cursor_default()
 	};
 	let canvas_box = view.child(through).children(overlay_el).test_support();
 	v_flex().w_full().h(spec.height).flex_none().gap(px(8.)).child(canvas_box).child(zoom_bar(&spec, state, cx)).into_any_element()
@@ -239,7 +243,7 @@ fn zoom_bar(spec: &FitPicture, state: &Entity<FitView>, cx: &App) -> AnyElement 
 	};
 	let key = |thing: &str, tip: &'static str| Key::new(ctl(spec.name, thing), kind).snug().justify_center().tip(tip);
 	let (out, fit, into) = (state.clone(), state.clone(), state.clone());
-	let zoom_out = key("zoom-out", "Zoom out").w(tokens.size.key).px(px(0.)).child(PixelIcon::new(PixelGlyph::Minus).color(ink)).on_click(move |_, _, cx| {
+	let zoom_out = key("zoom-out", "Zoom out").w(tokens.size.key).px(px(0.)).child(PixelIcon::new(PixelGlyph::Minus).color(ink)).repeats().on_click(move |_, _, cx| {
 		out.update(cx, |view, cx| {
 			view.zoom_by(1. / STEP, None);
 			cx.notify();
@@ -251,7 +255,7 @@ fn zoom_bar(spec: &FitPicture, state: &Entity<FitView>, cx: &App) -> AnyElement 
 			cx.notify();
 		});
 	});
-	let zoom_in = key("zoom-in", "Zoom in").w(tokens.size.key).px(px(0.)).child(PixelIcon::new(PixelGlyph::Plus).color(ink)).on_click(move |_, _, cx| {
+	let zoom_in = key("zoom-in", "Zoom in").w(tokens.size.key).px(px(0.)).child(PixelIcon::new(PixelGlyph::Plus).color(ink)).repeats().on_click(move |_, _, cx| {
 		into.update(cx, |view, cx| {
 			view.zoom_by(STEP, None);
 			cx.notify();

@@ -14,6 +14,7 @@ use super::pixels::differing_from;
 use super::screens_graph::{assert_picked_cluster_in_room, check_settled, populated_graph_fixture, prepare_empty_graph, prepare_space_graph, regrouped};
 use super::{click_and_settle, hide_sidebar, open_in, settle, views};
 use crate::derive::graph::{Cam, CamFrame, PanelPlace, clamp_cam, home_cam, kept_view, panel_place, project, view_rect, zoomed};
+use crate::derive::graph_layout::Cluster;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -650,6 +651,52 @@ fn reset_layout_takes_the_camera_along_with_its_topic() {
 		assert!((back.0 - home.0).hypot(back.1 - home.1) < 2., "Reset layout left the topic at {back:?}, not {home:?} (picked: {picked})");
 		assert_picked_cluster_in_room(&mut cx, &frame, "t_bayes", &format!("after Reset layout (picked: {picked})"));
 	}
+}
+
+/// Reset layout under an open panel moves the topics. Closing the panel then goes back to the topic
+/// the learner had zoomed in to, not to the spot it stood on.
+#[test]
+fn closing_a_panel_after_reset_layout_goes_back_to_the_topic_zoomed_in_to() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	hide_sidebar(&mut cx, window);
+	wait(&mut cx, window);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	// The topic nearest the middle of the sky, where no edge pushes the view aside.
+	let (topic, other) = cx.update(|cx| {
+		let scene = graph.read(cx).last_scene.borrow();
+		let sky = &scene.as_ref().expect("the Graph drew a scene").sky;
+		let off = |k: &Cluster| (k.cx - sky.width / 2.).hypot(k.cy - sky.height / 2.);
+		let topic = sky.clusters.iter().min_by(|a, b| off(a).total_cmp(&off(b))).expect("the fixture has topics").topic_id.clone();
+		let other = sky.clusters.iter().find(|k| k.topic_id != topic).expect("the fixture has a second topic").topic_id.clone();
+		(topic, other)
+	});
+	let apart = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1);
+	let (_, sky, home) = view_of(&mut cx, &frame, &topic);
+	let aside = |at: f32, full: f32| if at < full / 2. { 0.7 } else { 0.3 };
+	place_topics(&mut cx, window, &frame, &[(topic.as_str(), [aside(home.0, sky.sky_w), aside(home.1, sky.sky_h)])]);
+	let (_, _, moved) = view_of(&mut cx, &frame, &topic);
+	assert!(apart(moved, home) > 50., "the topic hardly left its place, so this checks nothing");
+	cx.update(|cx| {
+		graph.update(cx, |g, cx| {
+			let top = g.last_scene.borrow().as_ref().expect("the Graph drew a scene").top_zoom();
+			g.cam = Some(Cam { z: top, x: moved.0, y: moved.1 });
+			cx.notify();
+		});
+	});
+	wait(&mut cx, window);
+	let (before, ..) = view_of(&mut cx, &frame, &topic);
+
+	pick(&mut cx, window, &frame, Some(&other));
+	cx.update(|cx| graph.update(cx, |g, cx| g.reset_layout(cx)));
+	wait(&mut cx, window);
+	wait(&mut cx, window);
+	pick(&mut cx, window, &frame, None);
+	let (after, _, back) = view_of(&mut cx, &frame, &topic);
+	assert!(apart(back, home) < 2., "Reset layout left the topic at {back:?}, not {home:?}");
+	assert!((after.z - before.z).abs() < 0.01, "closing the panel zoomed from {} to {}", before.z, after.z);
+	assert!(apart((after.x, after.y), back) < 2., "closing the panel went to {after:?}, but the topic the learner was on is at {back:?}");
 }
 
 /// A long file name on the key to a fact's source, and a long error under the keys, leave the fact's

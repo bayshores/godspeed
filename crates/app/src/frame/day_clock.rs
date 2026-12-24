@@ -25,7 +25,7 @@ impl DayClock {
 impl Frame {
 	/// Moves the time on, and sets the clock for the next change of any words the pages count.
 	pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
-		self.now = clock::now_ms();
+		let before = std::mem::replace(&mut self.now, clock::now_ms());
 		let local_day = LocalDay::at(self.now);
 		if self.clock.local_day != local_day {
 			// Kept before the reads, since the deadlines tick again as they land.
@@ -34,6 +34,10 @@ impl Frame {
 			self.deadline_detail.update(cx, |page, cx| page.reload_shown(cx));
 		}
 		let dues: Vec<i64> = self.feed.read(cx).data().deadlines.ready().map(|deadlines| deadlines.open.iter().filter_map(|deadline| deadline.due_ms).collect()).unwrap_or_default();
+		// The teacher's note about an exam ends with it, which the read of its space decides.
+		if dues.iter().any(|&due| before < due && due <= self.now) {
+			self.feed.update(cx, |feed, cx| feed.read_day(cx));
+		}
 		self.clock.next_change = next_wake(&dues, self.now);
 		// A held clock never moves; waiting on it would re-arm a 1 ms timer in a tight loop.
 		#[cfg(test)]
@@ -137,6 +141,38 @@ pub(super) mod tests {
 			let after = frame.read(cx).feed.read(cx).versions();
 			after.deadlines > before.deadlines && after.progress > before.progress && page.read(cx).record.ready().is_some()
 		});
+	}
+
+	/// The teacher's note about an exam is left out of what is read once the exam is over.
+	#[test]
+	fn a_deadline_whose_moment_passes_has_its_space_read_again() {
+		let (_scratch, app) = scratch_app();
+		let space = app.stores.spaces.create_space(&json!({ "name": "Wave Optics" })).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.spaces.add_deadline(&space, &json!({ "kind": "exam", "name": "Midterm", "date": "2020-03-02", "time": "14:00" })).unwrap();
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let (_window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| cx.new(|cx| Frame::new(app, window, cx)));
+		until(&mut cx, "the window to open on its first place", |cx| !frame.read(cx).opening && frame.read(cx).feed.read(cx).data().deadlines.ready().is_some());
+		let due = cx.update(|cx| frame.read(cx).feed.read(cx).data().deadlines.ready().unwrap().open[0].due_ms).expect("the exam has its moment");
+
+		let tick_from = |cx: &mut HeadlessAppContext, before: i64| {
+			cx.update(|cx| {
+				frame.update(cx, |frame, cx| {
+					let progress = frame.feed.read(cx).versions().progress;
+					frame.now = before;
+					frame.tick(cx);
+					progress
+				})
+			})
+		};
+		let read = tick_from(&mut cx, due - 1);
+		until(&mut cx, "the space's read", |cx| frame.read(cx).feed.read(cx).versions().progress > read);
+		let read = tick_from(&mut cx, due);
+		for _ in 0..20 {
+			cx.run_until_parked();
+			std::thread::sleep(Duration::from_millis(5));
+		}
+		assert_eq!(cx.update(|cx| frame.read(cx).feed.read(cx).versions().progress), read, "a moment passed before was read for again");
 	}
 
 	pub(crate) fn until(cx: &mut HeadlessAppContext, what: &str, done: impl Fn(&App) -> bool) {

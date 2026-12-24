@@ -54,7 +54,7 @@ pub(super) fn draw_remove_confirm(page: &Entity<SettingsPluginsPage>, plugin: &I
 	if busy.is_some() {
 		rm = rm.disabled(true);
 	} else {
-		rm = rm.on_click(keys::once(move |_, cx| confirm_page.update(cx, |s, cx| s.confirm_remove(id.clone(), cx))));
+		rm = rm.on_click(move |_, _, cx| confirm_page.update(cx, |s, cx| s.confirm_remove(id.clone(), cx)));
 	}
 	v_flex()
 		.w_full()

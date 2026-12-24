@@ -2,7 +2,7 @@
 //! other page can reach. A plugin's files come from its folder with the policy the server gives
 //! them today: code only from its own folder, the network only at its manifest's hosts, and a
 //! sandbox, so the page has an origin of its own with no storage and no cookie. A demo is the
-//! teacher's HTML in the same sandbox, with the network open and with forms allowed.
+//! teacher's HTML with the network open and with what `demo_page` refuses it.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -13,15 +13,12 @@ use gs_services::plugins::{FILES_PREFIX, decoded_path, file_address, file_type, 
 use wry::http::{Request, Response, StatusCode, header};
 use wry::{RequestAsyncResponder, WebViewId};
 
+use super::demo_page;
+
 pub(crate) const NAME: &str = "godspeed";
 
 /// Where a demo's page is.
 const DEMO_PATH: &str = "/demo/index.html";
-
-/// A demo's only rule, which a page cannot lift: the sandbox. Without `allow-forms` Windows' browser
-/// never tells the page's own script that a form was sent. The window refuses to go where a form
-/// leads.
-const DEMO_POLICY: &str = "sandbox allow-scripts allow-forms";
 
 /// The server writes a plugin's policy for its own address and port; the scheme's address takes
 /// that address's place, so any port will do.
@@ -69,7 +66,7 @@ pub(crate) fn server(page: &Page) -> impl Fn(WebViewId, Request<Vec<u8>>, Reques
 	move |_, request, responder| {
 		let Some(path) = decoded_path(request.uri().path()) else { return responder.respond(not_found()) };
 		match &page {
-			Page::Demo { html, .. } if path == DEMO_PATH => responder.respond(answer(html.as_bytes().to_vec(), "text/html; charset=utf-8", DEMO_POLICY)),
+			Page::Demo { html, .. } if path == DEMO_PATH => responder.respond(answer(html.as_bytes().to_vec(), "text/html; charset=utf-8", demo_page::POLICY)),
 			Page::Demo { .. } => responder.respond(not_found()),
 			Page::Plugin { app, id, .. } => {
 				let (app, id) = (app.clone(), id.clone());
@@ -138,12 +135,6 @@ mod tests {
 		] {
 			assert_eq!(is_place_in(&url, &entry), within, "{url}");
 		}
-	}
-
-	#[test]
-	fn a_demo_may_use_forms_and_still_has_no_origin_of_the_apps() {
-		assert!(DEMO_POLICY.split(' ').any(|word| word == "allow-forms"));
-		assert!(!DEMO_POLICY.contains("allow-same-origin"));
 	}
 
 	#[test]

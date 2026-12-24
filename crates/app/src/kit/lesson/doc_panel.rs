@@ -39,7 +39,7 @@ pub(crate) struct DocPanelView<'a> {
 
 /// Renders the docked Document panel inside `kit::pane::resizable_pane`.
 pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let (docs, shown, doc_page, printed, (scroll, glide, laid), place, (cached_pages, failed_pages), quoted) = {
+	let (docs, shown, doc_page, printed, (scroll, glide, laid, to_marked), place, (cached_pages, failed_pages), quoted) = {
 		let state = view.page.read(cx);
 		let shown = state.panels.shown_doc()?.clone();
 		let quoted = state.panels.quoted.as_ref().and_then(|quoted| quoted.on_file(&shown.id));
@@ -48,12 +48,20 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 			shown,
 			state.panels.doc_page,
 			state.printed,
-			(state.panels.doc_scroll.clone(), state.panels.doc_glide.clone(), state.panels.doc_laid.clone()),
+			(state.panels.doc_scroll.clone(), state.panels.doc_glide.clone(), state.panels.doc_laid.clone(), state.panels.doc_marked.clone()),
 			state.open_problem_place(),
 			(state.panels.doc_pages.clone(), state.panels.failed_doc_pages.clone()),
 			quoted,
 		)
 	};
+	if let Some((at, marked)) = to_marked.get() {
+		// Where the page stands is known once a draw has laid it out.
+		if laid.get().is_some() && glide.to_item(&scroll, at, Some(marked)) {
+			to_marked.set(None);
+		} else if shown.aspects.is_some() {
+			window.request_animation_frame();
+		}
+	}
 	// A glide's last step ends it, so this asks before the step whether it was on its way.
 	let was_gliding = glide.gliding();
 	glide.drive(&scroll, window, cx);

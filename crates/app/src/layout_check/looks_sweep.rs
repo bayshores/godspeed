@@ -239,7 +239,7 @@ fn drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Drawn {
 /// The layout rules on the drawn frame, as each screen's own test reads them: an overlay's alone,
 /// a sheet hanging from the top bar by its own, a window with no page by the window's rules, else
 /// every rule.
-fn layout_breaches(cx: &mut HeadlessAppContext, window: AnyWindowHandle, found: Vec<Found>, class: Width) -> Vec<String> {
+pub(super) fn layout_breaches(cx: &mut HeadlessAppContext, window: AnyWindowHandle, found: Vec<Found>, class: Width) -> Vec<String> {
 	let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
 	let sheet = rules::sheet(&found);
 	if let Some(region) = rules::overlay(&found) {

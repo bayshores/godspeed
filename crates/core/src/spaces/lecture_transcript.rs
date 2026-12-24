@@ -18,8 +18,9 @@ fn reads_as_transcript(name: &str) -> bool {
 	is_transcript_file(name) || (!is_recording_file(name) && WORD.test(name))
 }
 
+/// The lecture number in a name. A date right after the word, as in "Lecture 2026-10-14", is none.
 fn lecture_of(name: &str) -> Option<f64> {
-	static NUMBER: LazyLock<Re> = LazyLock::new(|| Re::new(r"lecture[\s_\-.]*0*(\d+)", "i"));
+	static NUMBER: LazyLock<Re> = LazyLock::new(|| Re::new(r"lecture[\s_\-.]*(?!\d{4}-\d{2}-\d{2}|20\d{6}(?!\d))0*(\d+)", "i"));
 	NUMBER.captures(name).map(|m| m.get(1).and_then(|n| n.parse().ok()).unwrap_or(f64::NAN))
 }
 
@@ -82,10 +83,22 @@ fn same_lecture(a: &Lecture, b: &Lecture) -> Option<bool> {
 	}
 }
 
-/// The time of day right after the date in a name, as in Zoom's "GMT20260928-170012_Recording".
-fn clock_time(name: &str) -> Option<String> {
-	static TIME: LazyLock<Re> = LazyLock::new(|| Re::new(r"(?<!\d)20\d{6}[-_T](\d{6})(?!\d)", "i"));
-	TIME.captures(name)?.get(1)
+/// The hour (0 to 23), minute and second right after the date in a name, as in Zoom's
+/// "GMT20260928-170012_Recording", "2026-10-14 09-00-05" and "2026-10-14 at 2.00.05 PM". A time with
+/// no seconds is not read, since "2026-10-14 10.11" may be section 10.11.
+fn clock_time(name: &str) -> Option<(u32, String, String)> {
+	static TIME: LazyLock<Re> = LazyLock::new(|| {
+		let date = r"(?:\d{4}-\d{2}-\d{2}|(?<!\d)20\d{6})";
+		let time = r"([01]\d|2[0-3]|\d(?=[-_.:]))([-_.:]?)([0-5]\d)\2([0-5]\d)(?!\d)";
+		Re::new(&format!(r"{date}(?:[\s_\-T]|\sat\s){time}(?:\s?([ap])m)?"), "i")
+	});
+	let found = TIME.captures(name)?;
+	let hour: u32 = found.get(1)?.parse().ok()?;
+	let hour = match found.get(5) {
+		Some(half) => hour % 12 + if half.eq_ignore_ascii_case("p") { 12 } else { 0 },
+		None => hour,
+	};
+	Some((hour, found.get(3)?, found.get(4)?))
 }
 
 /// Whether two files are of different lectures although their lecture numbers or dates agree: both
@@ -295,6 +308,42 @@ mod tests {
 		let (morning, evening) = ("GMT20260928-170012_Recording.transcript.vtt", "GMT20260928-200145_Recording.transcript.vtt");
 		assert_eq!(taken_by_first(&["GMT20260928-200145_Recording.mp4", morning]), None);
 		assert_eq!(taken_by_first(&["GMT20260928-200145_Recording_1920x1080.mp4", morning, evening]).as_deref(), Some(evening));
+	}
+
+	#[test]
+	fn each_recording_of_a_day_takes_only_the_captions_that_began_with_it() {
+		for (morning, afternoon) in [
+			("2026-10-14 09-00-05", "2026-10-14 14-00-05"),
+			("Screen Recording 2026-10-14 at 9.00.05 AM", "Screen Recording 2026-10-14 at 2.00.05 PM"),
+			("Screen Recording 2026-10-14 at 9.00.05\u{202f}AM", "Screen Recording 2026-10-14 at 9.00.05\u{202f}PM"),
+			("Screen Recording 2026-10-14 090005", "Screen Recording 2026-10-14 140005"),
+			("WIN_20261014_09_00_05_Pro", "WIN_20261014_14_00_05_Pro"),
+		] {
+			let (recording, early, own) = (format!("{afternoon}.mp4"), format!("{morning}.srt"), format!("{afternoon}.srt"));
+			assert_eq!(taken_by_first(&[&recording, &early]), None, "{recording}");
+			assert_eq!(taken_by_first(&[&recording, &early, &own]).as_deref(), Some(own.as_str()), "{recording}");
+		}
+	}
+
+	#[test]
+	fn a_time_of_day_is_read_on_the_24_hour_clock_and_only_with_its_seconds() {
+		let hour = |name: &str| clock_time(name).map(|(hour, ..)| hour);
+		for (name, hour_read) in [("2026-10-14 at 2.00.05 PM.mov", 14), ("2026-10-14 14-00-05.srt", 14), ("20261014T140005.mp4", 14), ("2026-10-14 at 12.00.05 PM.mov", 12), ("2026-10-14 at 12.00.05 am.mov", 0)] {
+			assert_eq!(hour(name), Some(hour_read), "{name}");
+		}
+		for name in ["2026-10-14.mp4", "2026-10-14 2.mp4", "2026-10-14 10.11.mp4", "2026-10-14 12345.mp4", "2026-10-14 1920x1080.mp4", "Lecture 10.11.12.mp4"] {
+			assert_eq!(hour(name), None, "{name}");
+		}
+	}
+
+	#[test]
+	fn a_date_after_the_word_lecture_is_not_its_number() {
+		for (recording, captions) in [("Lecture 2026-10-14.m4a", "Lecture 6 2026-10-14.srt"), ("Lecture 6 2026-10-14.mp4", "Lecture 2026-10-14.srt"), ("Lecture_20261014.mp4", "Lecture 6 2026-10-14.srt")] {
+			assert_eq!(taken_by_first(&[recording, captions]).as_deref(), Some(captions), "{recording}");
+		}
+		assert_eq!(taken_by_first(&["Lecture 2026-10-14.mp4", "Lecture 2026-10-16.srt"]), None);
+		assert_eq!(lecture_of("Lecture03_2026-09-25.mp4"), Some(3.0));
+		assert_eq!(lecture_of("Lecture 2026-10-14 09-00-05.mp4"), None);
 	}
 
 	#[test]

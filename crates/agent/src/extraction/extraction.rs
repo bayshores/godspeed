@@ -158,30 +158,23 @@ pub struct NotesImportInput {
 	pub may_be_space_info: bool,
 }
 
-/// The merger's append counts, summed over jobs. `droppedChains` only when something dropped.
+/// The merger's append counts, summed over jobs.
 #[derive(Default)]
 struct Stats {
 	nodes: f64,
 	chains: f64,
-	dropped: Option<f64>,
 }
 
 impl Stats {
 	fn add(&mut self, merged: &Json) {
 		self.nodes += merged["nodes"].as_f64().unwrap_or(0.0);
 		self.chains += merged["chains"].as_f64().unwrap_or(0.0);
-		if let Some(dropped) = merged["droppedChains"].as_f64().filter(|d| *d != 0.0) {
-			self.dropped = Some(self.dropped.unwrap_or(0.0) + dropped);
-		}
 	}
 
 	fn to_json(&self) -> Json {
 		let mut out = Obj::new();
 		out.insert("nodes", self.nodes);
 		out.insert("chains", self.chains);
-		if let Some(dropped) = self.dropped {
-			out.insert("droppedChains", dropped);
-		}
 		Json::Obj(out)
 	}
 }
@@ -560,12 +553,12 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn stats_sum_and_drop_counts_only_when_some_dropped() {
+	fn stats_sum_over_the_jobs() {
 		let mut stats = Stats::default();
 		stats.add(&json!({ "nodes": 2, "chains": 1 }));
 		assert_eq!(gs_json::stringify(&stats.to_json()), r#"{"nodes":2,"chains":1}"#);
-		stats.add(&json!({ "nodes": 1, "chains": 0, "droppedChains": 1 }));
-		assert_eq!(gs_json::stringify(&stats.to_json()), r#"{"nodes":3,"chains":1,"droppedChains":1}"#);
+		stats.add(&json!({ "nodes": 1, "chains": 0 }));
+		assert_eq!(gs_json::stringify(&stats.to_json()), r#"{"nodes":3,"chains":1}"#);
 		let settled = vec![Ok(json!({ "nodes": 1, "chains": 2 })), Err(JobError::Failed("x".into())), Err(JobError::Aborted("aborted".into()))];
 		assert_eq!(aggregate_jobs("s", &settled), json!({ "nodes": 1, "chains": 2 }));
 	}

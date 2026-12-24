@@ -1,6 +1,6 @@
 //! A scrolling region whose clipped edges fade into an opaque surface behind it, into the
-//! panel's glass of a part over words, or into the glass of a sheet on the window's own background,
-//! and end hard over any other glass. A vertical
+//! panel's glass of a part over words, into a tile there or on the window's own background, or into
+//! the glass of a sheet on that background, and end hard over any other glass. A vertical
 //! one keeps a gutter beside it for its thin 8 px scrollbar, so the bar never lies on what it scrolls.
 //! A fade comes in as the scroll leaves an edge and goes out as it reaches it, on the look's key
 //! move, and asks for frames only while it does.
@@ -9,7 +9,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Div, ElementId, Hsla, Pixels, Point, ScrollHandle, TestSupportExt as _, canvas, div, px};
 
-use super::pixel::{DITHER_BAND, DitherEdge, paint_dither, paint_panel_fade};
+use super::pixel::{DITHER_BAND, DitherEdge, TileUnder, paint_dither, paint_panel_fade, paint_tile_fade};
 use super::reg;
 use crate::look::ActiveLook as _;
 use crate::look::ground::Backdrop;
@@ -76,6 +76,19 @@ pub(crate) fn under_panel_fades(scrolling: impl IntoElement, handle: &ScrollHand
 	shown(scrolling, handle, FadeInto::Panel, EndRoom::default())
 }
 
+/// `under_panel_fades` for a region in a tile of its own `fill` on that part. The tile's corners are
+/// round and a fade's ends are square, so the region stands in from them.
+#[track_caller]
+pub(crate) fn under_tile_fades(scrolling: impl IntoElement, handle: &ScrollHandle, fill: Hsla) -> Div {
+	shown(scrolling, handle, FadeInto::Tile(TileUnder::Panel, fill), EndRoom::default())
+}
+
+/// `under_tile_fades` for a region whose `fill` lies on the window's own background.
+#[track_caller]
+pub(crate) fn under_strip_fades(scrolling: impl IntoElement, handle: &ScrollHandle, fill: Hsla) -> Div {
+	shown(scrolling, handle, FadeInto::Tile(TileUnder::Window, fill), EndRoom::default())
+}
+
 /// `under_panel_fades` for a region in a part that stands on the window's own background, as the
 /// sidebar does beside the page.
 #[track_caller]
@@ -91,6 +104,15 @@ enum FadeInto {
 	/// The panel's glass over the window's own background, which a look that lets the desktop
 	/// show through cannot be painted back over: its edges end hard.
 	Sheet,
+	/// A tile of this fill. One on the window's own background ends hard where a sheet does.
+	Tile(TileUnder, Hsla),
+}
+
+impl FadeInto {
+	/// Whether it draws the window's own background again, which cannot be done over the desktop.
+	fn on_window(self) -> bool {
+		matches!(self, Self::Sheet | Self::Tile(TileUnder::Window, _))
+	}
 }
 
 #[track_caller]
@@ -121,17 +143,20 @@ fn fades(handle: &ScrollHandle, into: FadeInto, room: EndRoom) -> AnyElement {
 			let cut = cut_edges(handle.offset(), handle.max_offset(), room);
 			let fade = cx.look().moves.key;
 			let over_desktop = matches!(cx.look().backdrop, Backdrop::SeeThrough);
-			let panel = (matches!(into, FadeInto::Panel) || matches!(into, FadeInto::Sheet) && !over_desktop).then(|| super::backdrop::drawn(cx));
+			if over_desktop && into.on_window() {
+				return;
+			}
+			let drawn = super::backdrop::drawn(cx);
 			window.with_element_namespace(id.clone(), |window| {
 				for (edge, clipped) in cut {
 					let amount = to(edge_name(edge), f32::from(clipped), fade, Travel::Tone, window, cx);
 					if amount <= 0. {
 						continue;
 					}
-					if let Some(panel) = &panel {
-						paint_panel_fade(bounds, edge, (panel, amount), window);
-					} else if let FadeInto::Surface(surface) = into {
-						paint_dither(bounds, edge, (surface, amount), window);
+					match into {
+						FadeInto::Surface(surface) => paint_dither(bounds, edge, (surface, amount), window),
+						FadeInto::Panel | FadeInto::Sheet => paint_panel_fade(bounds, edge, (&drawn, amount), window),
+						FadeInto::Tile(under, fill) => paint_tile_fade(bounds, edge, (&drawn, under, fill), amount, window),
 					}
 				}
 			});

@@ -2,6 +2,7 @@
 //! installed plugin's page and a teacher's demo.
 
 mod demo;
+mod demo_page;
 #[cfg(target_os = "linux")]
 mod gtk_host;
 pub(crate) mod headless_probe;

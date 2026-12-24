@@ -41,8 +41,8 @@ pub(crate) struct RightColumnSpec<'a> {
 	/// The name of an interview the teacher has no date for yet.
 	pub(crate) waiting_interview: Option<&'a SharedString>,
 	pub(crate) frame: &'a Entity<Frame>,
-	/// True in narrow stacked layouts (`< 960 px`), keeping featured deadline row compact.
-	pub(crate) horizontal_featured: bool,
+	/// The chat the card stands beside.
+	pub(crate) open_chat: Option<&'a SharedString>,
 }
 
 /// Renders the hug-content `Deadlines` card without an outer scroll container (for plugging
@@ -67,7 +67,7 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 	let deadlines_card = has_deadlines_card.then(|| {
 		let featured = spec
 			.featured_deadline
-			.map(|dl| featured_deadline_well(spec.page, dl, spec.horizontal_featured, spec.frame, window, cx));
+			.map(|dl| featured_deadline_well(spec.page, dl, spec.open_chat, spec.frame, window, cx));
 		let mut rows: Vec<AnyElement> = spec
 			.later_deadlines
 			.iter()
@@ -174,7 +174,7 @@ pub(crate) fn teacher_question_card(page: &'static str, data: &RightGapData, fra
 fn featured_deadline_well(
 	page: &'static str,
 	dl: &FeaturedDeadline,
-	horizontal: bool,
+	open_chat: Option<&SharedString>,
 	frame: &Entity<Frame>,
 	window: &mut Window,
 	cx: &App,
@@ -221,7 +221,9 @@ fn featured_deadline_well(
 		.on_click(go_to(frame, Place::Deadline(dl.id.clone()), window));
 
 	let (study_frame, study_sp, study_dl, study_hw) = (frame.clone(), dl.space_id.clone(), dl.id.clone(), dl.homework);
-	let study_btn = (can_work_on(dl.homework, false) || can_study(false, dl.late)).then(|| {
+	// Beside the very chat it goes on with, the key would do nothing.
+	let here = dl.continues.is_some() && dl.continues.as_ref() == open_chat;
+	let study_btn = (!here && (can_work_on(dl.homework, false) || can_study(false, dl.late))).then(|| {
 		Key::new(ctl(page, "featured-study"), KeyKind::Tile)
 			.snug()
 			.px(px(12.))
@@ -231,7 +233,7 @@ fn featured_deadline_well(
 
 	let row = h_flex()
 		.w_full()
-		.when(!horizontal, |d| d.flex_wrap())
+		.flex_wrap()
 		.items_center()
 		.justify_between()
 		.gap(px(8.))

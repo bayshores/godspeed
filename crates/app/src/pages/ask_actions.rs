@@ -2,6 +2,7 @@
 //! Enter / Cmd+Enter / a pick from Ideas).
 
 use gpui_kit::{Context, SharedString};
+use gs_base::text::trim_message;
 use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_services::turns::lessons::create_chat;
 
@@ -22,7 +23,7 @@ impl AskPage {
 		if self.frame.upgrade().is_some_and(|frame| frame.read(cx).lesson_start_busy()) {
 			return;
 		}
-		let typed = self.writing.read(cx).text(cx).trim().to_owned();
+		let typed = trim_message(&self.writing.read(cx).text(cx)).to_owned();
 		let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
 		if typed.is_empty() && drafts.is_empty() {
 			if let Some((_, file_id)) = &self.inline_file {

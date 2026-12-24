@@ -4,19 +4,20 @@
 //! clearing + whitespace Clear button, + New chat / Cmd+N composer focus, optimistic Skipped check
 //! glide continuity, single BrightKey with inline Quick check, and FilesPage cleanup on leave.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::Focusable as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, ScrollHandle, SharedString, point, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES, choice_question, file_mark, plain_chat_record, typed_question};
 use super::screens_chat_first_shots::{SLIDE_FILE, bounds_of, has_ancestor, open_space_chat};
 use super::screens_one_window::{OS, PROB, one_window_snapshot, shows};
-use super::scroll_glides::{bounds, cite};
-use super::{click_and_settle, max_channel_diff, open_in, resize, sample_pixel, settle};
+use super::scroll_glides::{bounds, cite, wheel};
+use super::{click_and_settle, frames_asked_at_rest, max_channel_diff, open_in, resize, sample_pixel, settle};
 use crate::derive::lesson::Verdict;
 use crate::derive::lesson_dock::LessonDocument;
 use crate::headless;
@@ -27,6 +28,7 @@ use crate::pages::{Place, SpacePage};
 use crate::reading::SourceOpened;
 use crate::reading::cite::Source;
 use crate::records::Read;
+use crate::records::files::FilePreviewData;
 use crate::records::lesson::{ChoiceOption, PendingQuestion, QuestionKind};
 use crate::records::lesson_questions::ChoiceSpec;
 use crate::view_state::RightTab;
@@ -169,8 +171,8 @@ fn marker_change(cx: &mut HeadlessAppContext, window: AnyWindowHandle, lesson: &
 	let before = headless::capture(cx, window);
 	cx.update(|cx| {
 		lesson.update(cx, |p, cx| {
-			p.panels.quoted.as_mut().expect("the quoted words did not reach the opened page").boxes = vec![[0.25, 0.4, 0.5, 0.1]];
-			cx.notify();
+			assert!(p.panels.quoted.is_some(), "the quoted words did not reach the opened page");
+			p.quoted_words_found(vec![[0.25, 0.4, 0.5, 0.1]], cx);
 		});
 	});
 	settle(cx, window);
@@ -178,6 +180,84 @@ fn marker_change(cx: &mut HeadlessAppContext, window: AnyWindowHandle, lesson: &
 	let at = bounds(cx, window, page);
 	let (x, y) = (at.left() + at.size.width * 0.5, at.top() + at.size.height * 0.45);
 	max_channel_diff(sample_pixel(&before, x, y), sample_pixel(&after, x, y))
+}
+
+/// Finds the quoted words near the foot of `page`, a sheet several times as tall as `scroll`'s view,
+/// and says whether they came into its sight.
+fn found_at_the_foot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, lesson: &Entity<LessonPage>, scroll: &ScrollHandle, page: ElementId) -> bool {
+	let sheet = bounds(cx, window, page.clone());
+	assert!(sheet.size.height > scroll.bounds().size.height * 1.5, "the page fits its view: {sheet:?} in {:?}", scroll.bounds());
+	cx.update(|cx| lesson.update(cx, |p, cx| p.quoted_words_found(vec![[0.1, 0.8, 0.5, 0.02], [0.1, 0.83, 0.3, 0.02]], cx)));
+	settle(cx, window);
+	assert_eq!(frames_asked_at_rest(cx, window), 0, "the found words ask for frames at rest");
+	let (sheet, view) = (bounds(cx, window, page), scroll.bounds());
+	sheet.top() + sheet.size.height * 0.8 >= view.top() && sheet.top() + sheet.size.height * 0.85 <= view.bottom()
+}
+
+/// How the learner moves the view before the quoted words are found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Moved {
+	Not,
+	Wheel,
+	Scrollbar,
+}
+
+/// Moves `scroll`'s view a little down its page.
+fn move_a_little(cx: &mut HeadlessAppContext, window: AnyWindowHandle, scroll: &ScrollHandle, moved: Moved) {
+	match moved {
+		Moved::Not => return,
+		Moved::Wheel => wheel(cx, window, scroll.bounds().center(), -20.),
+		// A dragged scrollbar tells nobody: it moves the handle and has the window drawn.
+		Moved::Scrollbar => {
+			scroll.set_offset(scroll.offset() - point(px(0.), px(20.)));
+			cx.update_window(window, |_, window, _| window.refresh()).unwrap();
+		}
+	}
+	settle(cx, window);
+}
+
+/// The words are found after their page opened, so a long page would stay at its top without them.
+#[test]
+fn a_long_page_in_the_file_tab_goes_on_to_the_words_a_mark_quotes_unless_the_learner_scrolled() {
+	let mut tall = Vec::new();
+	image::RgbImage::from_pixel(100, 400, image::Rgb([250; 3])).write_to(&mut std::io::Cursor::new(&mut tall), image::ImageFormat::Png).unwrap();
+	let tall: Arc<[u8]> = tall.into();
+	for moved in [Moved::Not, Moved::Wheel, Moved::Scrollbar] {
+		let (mut cx, window, frame) = open_space_chat(1440., 600., clock::now_ms(), None);
+		let (lesson, files) = cx.update(|cx| (frame.read(cx).lesson().clone(), frame.read(cx).files().clone()));
+		cite(&mut cx, &lesson, quoting_mark());
+		cx.update(|cx| {
+			files.update(cx, |files, cx| {
+				let long = FilePreviewData::Pdf { name: "Lecture 04 Slides.pdf".into(), page_count: 31, aspect: 0.25 };
+				let page = ((SharedString::from(SLIDE_FILE), 12), tall.clone());
+				files.set_preview_fixture(PROB.into(), SLIDE_FILE.into(), long, 12, HashMap::from([page]), cx);
+			});
+		});
+		settle(&mut cx, window);
+		let scroll = cx.update(|cx| frame.read(cx).progress().read(cx).file_place.scroll.clone());
+		move_a_little(&mut cx, window, &scroll, moved);
+		let came = found_at_the_foot(&mut cx, window, &lesson, &scroll, reg("ow-file:pdf-page-12"));
+		assert_eq!(came, moved == Moved::Not, "moved by the learner first: {moved:?}");
+	}
+}
+
+#[test]
+fn a_long_page_in_the_document_panel_goes_on_to_the_words_a_mark_quotes_unless_the_learner_scrolled() {
+	for moved in [Moved::Not, Moved::Wheel, Moved::Scrollbar] {
+		let (mut cx, window, frame) = open_space_chat(900., 600., clock::now_ms(), None);
+		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| {
+			lesson.update(cx, |p, _| {
+				p.panels.documents.iter_mut().find(|doc| doc.id == SLIDE_FILE).expect("the slides are a document").aspects = Some([0.25; 31].into());
+			});
+		});
+		cite(&mut cx, &lesson, quoting_mark());
+		settle(&mut cx, window);
+		let scroll = cx.update(|cx| lesson.read(cx).panels.doc_scroll.clone());
+		move_a_little(&mut cx, window, &scroll, moved);
+		let came = found_at_the_foot(&mut cx, window, &lesson, &scroll, reg("doc-panel:page-12"));
+		assert_eq!(came, moved == Moved::Not, "moved by the learner first: {moved:?}");
+	}
 }
 
 #[test]

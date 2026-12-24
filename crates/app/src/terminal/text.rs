@@ -3,6 +3,7 @@
 //! message to the teacher.
 
 use gpui_kit::SharedString;
+use gs_base::text::trim_message;
 use gs_core::messages::citations::cites_in_words;
 use gs_core::messages::lead_in::end_lead_in;
 use gs_core::session::problem_testing::{RUN_BEGAN, TestRun};
@@ -284,8 +285,12 @@ pub(super) enum Typed {
 pub(super) fn typed_under(question: &PendingQuestion, line: &str, read_file: impl Fn(&str) -> Option<String>) -> Typed {
 	let line = line.trim();
 	let (marked, words) = match line.strip_prefix(ANSWER_KEY) {
-		Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => (true, rest.trim()),
-		_ => (false, line),
+		Some("") => (true, ""),
+		Some(rest) => match rest.strip_prefix(char::is_whitespace) {
+			Some(answer) => (true, trim_message(answer)),
+			None => (false, line),
+		},
+		None => (false, line),
 	};
 	let plain = plain_signs(words);
 	// The window's "I don't know" key, on every question it is on there.
@@ -607,6 +612,8 @@ mod tests {
 		assert_eq!(question_text(&explain), format!("Explain\nWhy does swap need pointers?\n{how}"));
 		let (answer, _) = answered(typed_under(&explain, "/answer C passes copies.", no_file));
 		assert_eq!(answer["text"], json!("C passes copies."));
+		let (answer, _) = answered(typed_under(&explain, "/answer     int t = *a;\n    *a = *b;", no_file));
+		assert_eq!(answer["text"], json!("    int t = *a;\n    *a = *b;"), "pasted lines keep their indentation");
 		assert_eq!(typed_under(&explain, "/answer  ", no_file), Typed::Refused(how.to_owned()));
 		assert_eq!(answered(typed_under(&explain, "?", no_file)).0["dontKnow"], json!(true));
 

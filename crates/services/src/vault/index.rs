@@ -13,8 +13,9 @@ use gs_base::text::{composed, same_name};
 use gs_core::vault::frontmatter::{Doc, Owner};
 use gs_core::vault::note_file::name_at;
 use gs_core::vault::note_keys::{SPACE_KEY, STANDING_KEY};
+use gs_core::vault::note_tool::WHOLE_NOTE_CHARS;
 use gs_files::walk::walk_markdown;
-use gs_search::vault::{MAX_NOTE_CHARS, VaultEntry, VaultHit, VaultIndex, VaultOwner, first_chars};
+use gs_search::vault::{VaultEntry, VaultHit, VaultIndex, VaultOwner, first_chars};
 
 /// The most notes read; a bigger vault is read in folder order up to this many.
 pub(super) const MAX_VAULT_NOTES: usize = 5_000;
@@ -25,7 +26,8 @@ pub(crate) struct Note {
 	size: u64,
 	/// The file name without `.md`.
 	pub name: String,
-	/// The text under the frontmatter, cut to what the search ranks on.
+	/// The text under the frontmatter, which the search ranks on, cut where a read by path is cut. The
+	/// cut keeps a big vault small in memory: at most about 100 MB of plain text at 5,000 notes.
 	text: String,
 	pub owner: Option<Owner>,
 	/// The `class` and `confidence` keys, for godspeed's notes.
@@ -48,7 +50,7 @@ fn read_note(root: &Path, rel: &str) -> io::Result<Note> {
 	let file = root.join(rel);
 	let meta = std::fs::metadata(&file)?;
 	let doc = Doc::parse(&fsx::read_text(&file)?);
-	Ok(Note { modified: meta.modified().ok(), size: meta.len(), name: name_at(rel).to_owned(), text: first_chars(doc.body.trim(), MAX_NOTE_CHARS), owner: doc.owner(), space: doc.scalar(SPACE_KEY), standing: doc.scalar(STANDING_KEY) })
+	Ok(Note { modified: meta.modified().ok(), size: meta.len(), name: name_at(rel).to_owned(), text: first_chars(doc.body.trim(), WHOLE_NOTE_CHARS), owner: doc.owner(), space: doc.scalar(SPACE_KEY), standing: doc.scalar(STANDING_KEY) })
 }
 
 fn owner_of(note: &Note) -> VaultOwner {
@@ -174,6 +176,21 @@ impl VaultReader {
 		self.notes_with(|n| n.owner == Some(Owner::Keep))
 	}
 
+	/// Up to `n` handed-over notes, as `(path, name)`: the best matches for `topic_names` first, then
+	/// the others in path order.
+	pub fn kept_for(&self, topic_names: &[&str], n: usize) -> Vec<(String, String)> {
+		let mut places: HashMap<String, usize> = HashMap::new();
+		for name in topic_names {
+			for (place, hit) in self.search(name, self.len()).into_iter().filter(|hit| hit.owner == VaultOwner::Kept).enumerate() {
+				let best = places.entry(hit.path).or_insert(place);
+				*best = place.min(*best);
+			}
+		}
+		let mut paths = self.kept_paths();
+		paths.sort_by_key(|path| places.get(*path).copied().unwrap_or(usize::MAX));
+		paths.into_iter().take(n).filter_map(|path| Some((path.to_owned(), self.note(path)?.name.clone()))).collect()
+	}
+
 	/// The notes named `name` (any case, however it keeps its accents), in path order.
 	pub fn paths_named(&self, name: &str) -> Vec<&str> {
 		self.notes_with(|n| same_name(&n.name, name))
@@ -253,6 +270,30 @@ mod tests {
 		let hits = reader.search("pigeonhole", 10);
 		assert_eq!(hits.len(), 2);
 		assert!(hits.iter().any(|h| h.name == "Mine" && h.owner == VaultOwner::Kept));
+	}
+
+	#[test]
+	fn the_handed_over_notes_that_match_a_topic_come_first() {
+		let vault = Vault::new();
+		for (name, text) in [("A", "Rice."), ("B", "Bread."), ("C", "Graph coloring."), ("D", "Binary search halves the range.")] {
+			vault.write(&format!("{name}.md"), &format!("---\ngodspeed: keep\n---\n{text}\n"));
+		}
+		vault.write("Mine.md", "Binary search and graph coloring.\n");
+		let reader = vault.reader();
+		let names = |topics: &[&str], n: usize| reader.kept_for(topics, n).into_iter().map(|(_, name)| name).collect::<Vec<_>>();
+		assert_eq!(names(&["Binary search", "Graph coloring"], 3), ["C", "D", "A"], "each topic's best match, then path order");
+		assert_eq!(names(&["Binary search"], 2), ["D", "A"]);
+		assert_eq!(names(&[], 3), ["A", "B", "C"]);
+	}
+
+	#[test]
+	fn a_word_is_found_as_far_into_a_note_as_a_read_by_path_goes() {
+		let vault = Vault::new();
+		let filler = "word ".repeat(1_000);
+		vault.write("Long.md", &format!("{filler}needle {} thimble", filler.repeat(4)));
+		let reader = vault.reader();
+		assert_eq!(reader.search("needle", 5).len(), 1, "past the first 5,000 characters");
+		assert!(reader.search("thimble", 5).is_empty(), "past the first 20,000");
 	}
 
 	#[test]

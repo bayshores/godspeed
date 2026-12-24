@@ -15,7 +15,7 @@ use super::lesson_panels::{LessonDialogKind, LessonDialogModal};
 use crate::later::update_later;
 use crate::bridge;
 use crate::derive::learner_files::LearnerFile;
-use crate::derive::lesson::{EscTarget, Verdict, esc_target};
+use crate::derive::lesson::{EscTarget, esc_target};
 use crate::kit::dialog::Open;
 use crate::kit::files_out::save_as;
 use crate::kit::lesson::figure::{enlarged_figure, enlarged_page};
@@ -466,11 +466,7 @@ impl LessonPage {
 				text: a.question.to_string(),
 				options: a.options.iter().map(ToString::to_string).collect(),
 				answer: a.right_text.as_ref().map(ToString::to_string).or_else(|| a.typed_right.as_ref().map(|t| t.source.to_string())),
-				correct: a.verdict.and_then(|v| match v {
-					Verdict::Right => Some(true),
-					Verdict::Partial | Verdict::Wrong => Some(false),
-					Verdict::DidntKnow | Verdict::Skipped => None,
-				}),
+				correct: a.picked_right(),
 			}),
 			_ => None,
 		});

@@ -33,7 +33,7 @@ pub fn write_vault_note_tool(write: WriteVaultNote) -> FnTool {
 	let parameters = object(
 		&[],
 		vec![
-			("topic_id", string(&format!("{} Left out: the topic of the lesson's current step.", t.vault_topic))),
+			("topic_id", string(&format!("{} In a lesson its exact name works too, and left out it is the topic of the current step.", t.vault_topic))),
 			("title", limited(TITLE_MAX, t.vault_title)),
 			("text", limited(TEXT_MAX, t.vault_text)),
 			("recall", limited(RECALL_MAX, t.vault_recall)),

@@ -20,7 +20,7 @@ pub const SPACE_TOOL_TEXT: [(&str, &str); 15] = [
 	("remove_space_deadline", "Remove one deadline from a space (its files and facts untouched)."),
 	("link_space_folder", "Link a folder on this computer to a space. Supported files are added; from then on new files dropped there are added automatically and edited ones rebuilt (checked every minute while godspeed is open). godspeed sorts them into study material and space info itself while reading, never changes the folder. set_space_file_kind only to correct a kind."),
 	("open_page", "Open a page in the learner's godspeed window when they ask to see something (\"open Midterm 2\"), even with Follow off; brings the window forward. Never jumps away from unsent lesson text, a running mock or an open dialog: then the window offers Go to instead."),
-	("search_vault", "Search the learner's Obsidian vault, their own notes and godspeed's, by words. Returns each note's name, path, owner (you or godspeed), class, confidence and a short snippet. With path instead of query: that whole note, cut at 20,000 characters. The vault is read only with this tool, never with file tools, and is never added to a graph. Look here before writing a note, so a note the learner already has is linked, not repeated."),
+	("search_vault", "Search the learner's Obsidian vault, their own notes and godspeed's, by words, in the first 20,000 characters of each note. Returns each note's name, path, owner (you or godspeed), class, confidence and a short snippet. With path instead of query: that whole note, cut at 20,000 characters. The vault is read only with this tool, never with file tools, and is never added to a graph. Look here before writing a note, so a note the learner already has is linked, not repeated."),
 	("write_vault_note", "Write what the learner answered about one idea into their Obsidian vault: a new note, or an update of godspeed's note for that topic (one note per topic). godspeed writes the file and its properties; you send the words. A note the learner changed is kept as they left it, and kept in the answer names what was left alone. If the learner already has a note on the idea, send covered_by (its path from search_vault) and nothing else: no note is written and the two are linked. waiting: the vault cannot be reached now, and the note is written once it can."),
 ];
 
@@ -44,6 +44,7 @@ pub struct SpaceArgText {
 	pub folder_path: &'static str,
 	pub file_kind: &'static str,
 	pub file_ids: &'static str,
+	pub deadline_id: &'static str,
 	pub deadline_kind: &'static str,
 	pub deadline_name: &'static str,
 	pub deadline_lesson: &'static str,
@@ -103,6 +104,7 @@ pub static SPACE_ARG_TEXT: LazyLock<SpaceArgText> = LazyLock::new(|| SpaceArgTex
 	folder_path: "The folder's absolute path.",
 	file_kind: "\"study\" = study material turned into graph facts (notes, readings, transcripts, recordings); \"info\" = space info the teacher can read, never facts (syllabus, schedule, logistics).",
 	file_ids: "The files to switch (ids from read_space with name or files: true).",
+	deadline_id: "The deadline's id from read_space.",
 	deadline_kind: "What the deadline is.",
 	deadline_name: "e.g. \"Midterm 1\", \"Homework 5\".",
 	deadline_lesson: "A lesson that studies for it (from list_lessons or read_space): its Study key goes on with that lesson.",

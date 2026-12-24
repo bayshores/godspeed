@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Role as A11yRole, ScrollHandle, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::model::{FILE_FILTER_FROM, KIND_OPTIONS, dialog_files, file_day_label, filter_dialog_files, lost_with_deadline_line};
 use crate::kit::marks::bar_check_box;
@@ -14,6 +14,7 @@ use crate::kit::date::{date_field, time_field};
 use crate::kit::dialog::{self, Card, FootQuestion};
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::scroll_edges::{under_panel_fades, under_tile_fades};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -95,7 +96,9 @@ fn dialog_body(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &m
 	// The fields shrink to scroll once the card meets the window's foot, so the foot's keys stay
 	// in reach at every text size. The box cuts off what passes its sides, so it reaches into the
 	// dialog's padding to leave room there for a key's light and ring.
-	let scrollable = div().id(reg("scroll:deadline-dialog")).mx(px(-12.)).px(px(12.)).flex_shrink(1.).min_h_0().overflow_y_scroll().child(fields).test_support();
+	let scroll = window.use_keyed_state("deadline-dialog:scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
+	let scrollable = div().id(reg("scroll:deadline-dialog")).px(px(12.)).flex_shrink(1.).min_h_0().overflow_y_scroll().track_scroll(&scroll).child(fields).test_support();
+	let scrollable = under_panel_fades(scrollable, &scroll).flex_initial().mx(px(-12.));
 	v_flex().w_full().max_h(dialog::body_room(window, cx)).gap(px(14.)).child(scrollable).child(div().w_full().flex_none().child(foot_el)).into_any_element()
 }
 
@@ -154,21 +157,22 @@ fn files_section(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: 
 			file_check_row(file, checked, day_note, busy, move |cx| e.update(cx, |d, cx| d.toggle_file(fid.clone(), cx)), window, cx)
 		})
 		.collect();
+	let scroll = window.use_keyed_state("deadline-dialog:files-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	let empty_el = listed.is_empty().then(|| Words::new("No file matches.", Role::Ui, bar.muted).named(DIALOG_PAGE, "no-files"));
-	let list_well = v_flex()
+	let list = v_flex()
 		.id(reg("scroll:deadline-dialog-files"))
 		.w_full()
-		.max_h(px(200.))
-		.p(px(8.))
+		.max_h(px(192.))
+		.p(px(4.))
 		.gap(px(2.))
-		.rounded(tokens.radius.row)
-		.bg(bar.card)
 		.overflow_y_scroll()
+		.track_scroll(&scroll)
 		.children(rows)
 		.children(empty_el)
 		.test_support();
+	let list_well = div().w_full().flex_none().p(px(4.)).rounded(tokens.radius.row).bg(bar.card).child(under_tile_fades(list, &scroll, bar.card));
 	Some(v_flex().w_full().gap(px(6.)).child(Words::new("Files this covers", Role::Ui, bar.muted).named(DIALOG_PAGE, "lbl-files")).children(filter_el).child(list_well).into_any_element())
 }
 

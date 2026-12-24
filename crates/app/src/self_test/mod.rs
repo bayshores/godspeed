@@ -1,13 +1,13 @@
 //! `godspeed-app --self-test`: the app as it starts on its data folder, with its window opened
 //! hidden (no Dock icon and no menu bar on the Mac). The window reads the folder's spaces through
 //! the services, a lesson runs on the stand-in teacher and lays out its text, the lesson's first
-//! plugin and its demo each open in a hidden browser window, the demo check finds the faults of a
-//! demo made to fail it, then the window draws a frame after each move between places, a key of the
-//! app's list pressed in the window leads where it goes, and last the data folder holds the spaces
-//! and chats it held when the run began. One line on stderr says how each check went, with how long
-//! the frames it drew took, which no check holds to a limit, and the exit code is 0 when all
-//! passed, else 1. `measure` is the hidden measure run,
-//! which shares its window and its way of waiting.
+//! plugin and its demo each open in a hidden browser window, demos made to break tell their errors,
+//! the demo check finds the faults of a demo made to fail it, then the window draws a frame after
+//! each move between places, a key of the app's list pressed in the window leads where it goes, and
+//! last the data folder holds the spaces and chats it held when the run began. One line on stderr
+//! says how each check went, with how long the frames it drew took, which no check holds to a limit,
+//! and the exit code is 0 when all passed, else 1. `measure` is the hidden measure run, which shares
+//! its window and its way of waiting.
 
 mod browser;
 pub(crate) mod journeys;
@@ -59,7 +59,7 @@ struct Run {
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, services: &Arc<gs_services::App>, cx: &mut App) {
 	let started = Instant::now();
 	let run = Rc::new(RefCell::new(Run {
-		waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, browser::DEMO_CHECK, MOVES, LESSON_UI, KEYS, POPUPS, journeys::DEADLINE_MOCK, journeys::GRAPH_PICK, LEFT],
+		waiting: [&[SPACES, LESSON][..], &browser::CHECKS, &[MOVES, LESSON_UI, KEYS, POPUPS, journeys::DEADLINE_MOCK, journeys::GRAPH_PICK, LEFT]].concat(),
 		failed: false,
 		lesson_chat: None,
 		lesson_ran: false,
@@ -98,7 +98,7 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, services: &A
 	match bar {
 		Some(bar) => browser::check(bar, run.clone(), started, cx),
 		None => {
-			for check in [browser::PLUGIN, browser::DEMO, browser::DEMO_CHECK] {
+			for check in browser::CHECKS {
 				report(&run, check, Err("the frame has no lesson bar".to_owned()));
 			}
 		}

@@ -17,7 +17,7 @@ use gs_json::json;
 
 use super::pixels::{Seen, asked_film, bounds_of, crop, ink_in, keep_film, max_channel_diff, mean_light, mid_frames, never_cut, sample_pixel, seen};
 use super::progress_views::{FULL, progress_full};
-use super::reach::click_in_sight;
+use super::reach::{click_in_sight, press_counted};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, heard, hide_sidebar, open_in, settle, step_frame, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -219,6 +219,20 @@ fn quick_check_chip_opens_inline_and_grades_in_space_with_the_next_question_unde
 	assert!(shown(&mut cx, "txt:study:quick-a1-verdict"), "the last verdict stays too");
 	assert!(!shown(&mut cx, "txt:study:quick-q"), "no question is left to open");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "quick-close")).is_some()).unwrap(), "Close is the one key that ends the card");
+}
+
+#[test]
+fn a_double_click_on_skip_skips_one_question() {
+	let (mut cx, window, frame) = open_space_composer(1440., true);
+	hide_sidebar(&mut cx, window);
+	let item = due_question();
+	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
+	cx.update(|cx| ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![item.clone(), item.clone(), item], true, cx)));
+	settle(&mut cx, window);
+	for click_count in [1, 2] {
+		press_counted(&mut cx, window, &ctl("study", "quick-skip"), click_count);
+	}
+	assert_eq!(cx.update(|cx| ask.read(cx).quick_check.index), 1, "the second press skipped a question not read yet");
 }
 
 #[test]

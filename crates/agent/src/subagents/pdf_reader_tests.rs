@@ -175,6 +175,21 @@ async fn the_model_call_cap_and_crashes_fail() {
 }
 
 #[test]
+fn extracted_pages_in_japanese_stay_whole_on_codex() {
+	let pages = format!("--- Page 1 ---\n{}\n--- Page 2 ---\nend", "\u{5B66}".repeat(20_000));
+	let cut = capped_extract(pages);
+	assert!(cut.len() < 40_000, "{} bytes", cut.len());
+	let (text, notice) = cut.split_once("\n\n[").unwrap();
+	assert_eq!(text, format!("--- Page 1 ---\n{}", "\u{5B66}".repeat(12_661)), "cut between two characters");
+	assert!(notice.starts_with("Output truncated at 38,000 bytes"), "{notice}");
+
+	// Text in English is cut at the cap, and shorter text not at all.
+	let english = capped_extract("a".repeat(30_000));
+	assert!(english.starts_with(&format!("{}\n\n[Output truncated at 24000 chars", "a".repeat(24_000))));
+	assert_eq!(capped_extract("a".repeat(24_000)), "a".repeat(24_000));
+}
+
+#[test]
 fn render_specs_take_at_most_six_pages() {
 	assert_eq!(render_batch("all"), vec![1, 2, 3, 4, 5, 6]);
 	assert_eq!(render_batch(" ALL "), vec![1, 2, 3, 4, 5, 6]);

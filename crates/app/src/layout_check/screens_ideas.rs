@@ -24,7 +24,7 @@ use gs_services::spaces::add_copied_file;
 use super::lesson_fixture::{CHAT_ID, SPACE};
 use super::lesson_views::{load_arrival, type_into};
 use super::looks_screens::press;
-use super::reach::press_in_sight;
+use super::reach::{press_counted, press_in_sight};
 use super::rules::{self, Found};
 use super::screens_calc::wait_for_calc_preview;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
@@ -220,6 +220,17 @@ fn an_open_list_keeps_its_side_and_its_edge_at_the_key_until_it_closes() {
 		let (below, _, _) = side_at_key(&mut cx, window, &key, &list);
 		assert!(!below, "Ideas opened again below its key {case}, not on the side with room");
 	}
+}
+
+/// The list takes the rows' place, so its first target stands under the pointer that opened it.
+#[test]
+fn a_double_click_on_the_targets_key_picks_no_target() {
+	let (mut cx, window, _) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(clock::now_ms(), 0, false, false), Place::Space { id: SPACE.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	press_in_sight(&mut cx, window, ctl("progress", "ideas"));
+	press_counted(&mut cx, window, &ctl("menu", "progress-ideas-target"), 1);
+	press_counted(&mut cx, window, &ctl("menu", "progress-ideas-target-0"), 2);
+	assert!(shown(&mut cx, window, "progress-ideas-target-0"), "the second press picked a target");
 }
 
 /// Whether the keys are on the control named `name`.

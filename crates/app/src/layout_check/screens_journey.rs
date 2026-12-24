@@ -38,26 +38,35 @@ use crate::records::lesson_panels::LessonStatsData;
 use crate::records::lesson_sheets::{OpenProblem, ProblemPiece};
 use crate::self_test::journeys::seed_graph_ledger;
 
-struct Seeded {
+pub(super) struct Seeded {
 	_scratch: Scratch,
-	app: Arc<gs_services::App>,
-	space_id: String,
-	deadline_id: String,
-	chat_id: String,
+	pub(super) app: Arc<gs_services::App>,
+	pub(super) space_id: String,
+	pub(super) deadline_id: String,
+	pub(super) chat_id: String,
 	topic_ids: Vec<String>,
 }
 
 pub(super) fn silent_scratch_app() -> (Scratch, Arc<gs_services::App>) {
+	silent_scratch_app_on(&FakeAgent::default())
+}
+
+fn silent_scratch_app_on(agent: &FakeAgent) -> (Scratch, Arc<gs_services::App>) {
 	let (root, app) = feed_tests::scratch_app();
 	write_text_atomic(&app.paths.settings_file, r#"{"sounds":false,"startupSound":false}"#).unwrap();
-	let runtime = FakeAgent::default().runtime();
+	let runtime = agent.runtime();
 	set_folder_agent(&app, runtime.agent()).unwrap();
 	use_runtime(&app, runtime);
 	(root, app)
 }
 
 fn seed_backend() -> Seeded {
-	let (scratch, app) = silent_scratch_app();
+	seed_backend_on(&FakeAgent::default())
+}
+
+/// The seeded app on `agent`: a space with a graph, a deadline and a homework chat of one answered question.
+pub(super) fn seed_backend_on(agent: &FakeAgent) -> Seeded {
+	let (scratch, app) = silent_scratch_app_on(agent);
 	let space_id = app.stores.spaces.create_space(&json!({ "name": "Linear Algebra" })).unwrap()["id"].str_or_empty().to_owned();
 	let about = add_copied_file(&app, &space_id, "about.md", b"## Format\n\nFive short problems on eigenvalues and matrices.\n").unwrap();
 	let about_id = about["id"].str_or_empty().to_owned();
@@ -144,7 +153,7 @@ pub(super) fn wait_until(cx: &mut HeadlessAppContext, window: AnyWindowHandle, w
 }
 
 /// The seeded graph again in `space_id` under other fact and topic ids, so no fact is in two spaces.
-fn seed_other_graph(app: &gs_services::App, space_id: &str) {
+pub(super) fn seed_other_graph(app: &gs_services::App, space_id: &str) {
 	seed_graph_ledger(app, space_id).unwrap();
 	let dir = app.paths.spaces.join(space_id).join("graph");
 	for file in ["nodes.jsonl", "chains.jsonl", "topics.jsonl"] {

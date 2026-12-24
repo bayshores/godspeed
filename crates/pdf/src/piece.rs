@@ -64,9 +64,9 @@ pub struct Piece {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Found {
 	Piece(Piece),
-	/// The page has no words to speak of (a scan), so nothing can be looked for on it; the page's
-	/// width over its height.
-	Scan { aspect: f64 },
+	/// The page has no words to speak of (a scan), so nothing can be looked for on it: it and the
+	/// pages after it up to the end page, each whole.
+	Scan { parts: Vec<PiecePart> },
 	/// The first words do not give one place on the page. `absent` when they are not on it at all;
 	/// `lines` are the page's own, to quote from.
 	Missing { lines: Vec<String>, absent: bool },
@@ -204,6 +204,12 @@ fn aspect_of(page: &PdfPage) -> f64 {
 	width / height.max(1.0)
 }
 
+/// The pages from `number` to `end_page`, or without it that one page, each whole.
+fn whole_pages(doc: &PdfDocument, number: u32, end_page: Option<u32>) -> Result<Vec<PiecePart>, String> {
+	let last = end_page.unwrap_or(number).min(number + MAX_PAGES - 1).min(page_count(doc));
+	(number..=last).map(|at| Ok(PiecePart { page: at, crop: PageCrop::WHOLE, aspect: aspect_of(&page(doc, at)?) })).collect()
+}
+
 /// A line of a page's words, the page, and where on it the line starts.
 type Line = (String, u32, f64);
 
@@ -285,14 +291,15 @@ fn lines_of(page: &PdfPage, number: u32, text: &[u16], boxes: &[Option<PdfRect>]
 impl Pdf {
 	/// The piece of `file` that starts at the words `starts` on page `number` and ends before the
 	/// words `ends`, looked for after it on that page and then on the next ones; without them, or
-	/// when they are not found, it ends with page `end_page`, or else with its first page.
+	/// when they are not found, it ends with page `end_page`, or else with its first page. A scan is
+	/// shown from page `number` to `end_page`.
 	pub async fn find_piece(&self, file: &Path, number: u32, starts: String, ends: Option<String>, end_page: Option<u32>, find: FindWords) -> Result<Found, String> {
 		self.run_doc(file, move |doc| {
 			let first = page(doc, number)?;
 			let (text, boxes) = page_units(&first)?;
 			let whole = from_utf16(&text);
 			if whole.chars().filter(|c| !c.is_whitespace()).count() < SCAN_UNITS {
-				return Ok(Found::Scan { aspect: aspect_of(&first) });
+				return Ok(Found::Scan { parts: whole_pages(doc, number, end_page)? });
 			}
 			let missing = |absent: bool| Found::Missing { lines: first_lines(whole.lines(), MISSING_LINES), absent };
 			let (s0, s1) = match (find.starts)(&whole, &starts).as_slice() {

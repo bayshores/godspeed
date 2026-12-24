@@ -130,15 +130,16 @@ impl SpacePages {
 			}
 			found => found,
 		};
-		let (piece, words) = match found {
+		let piece = match found {
 			Found::Piece(piece) => match cut_short(ends, &piece) {
 				Some(why) => return Err(why),
-				None => (piece_json(&file_id, version.as_deref(), &piece)?, piece.text),
+				None => piece,
 			},
-			Found::Scan { aspect } => (check_piece(&json!({ "fileId": file_id, "contentFp": version, "parts": [{ "page": page, "crop": [0, 0, 1, 1], "aspect": aspect }] }))?, typed.unwrap_or_default().to_owned()),
+			// A scan has no words of its own, so the ones the teacher typed stand for them.
+			Found::Scan { parts } => Piece { parts, text: typed.unwrap_or_default().to_owned(), labels: Vec::new(), mark: None, goes_on: Vec::new() },
 			Found::Missing { .. } => unreachable!("a missing problem was refused above"),
 		};
-		Ok(json!({ "piece": piece, "text": words }))
+		Ok(json!({ "piece": piece_json(&file_id, version.as_deref(), &piece)?, "text": piece.text }))
 	}
 }
 
@@ -286,6 +287,20 @@ mod tests {
 		assert_eq!(shown["text"].as_str(), Some("Typed words"));
 		let bare = cut(&problem_pages(&app, Some(&space), None), json!({ "fileId": SCAN, "page": 1, "starts": "anything" }), None).await.unwrap();
 		assert_eq!(bare["text"].as_str(), Some(""));
+	}
+
+	#[tokio::test]
+	async fn a_problem_that_goes_on_over_the_next_page_of_a_scan_shows_both_pages() {
+		let Some((_root, app, space, _)) = world("pages-scan-on") else { return };
+		let pages = problem_pages(&app, Some(&space), None);
+		let shown = async |end_page: Json| {
+			let shown = cut(&pages, json!({ "fileId": SCAN, "page": 1, "starts": "anything", "endPage": end_page }), Some("Typed words")).await.unwrap();
+			assert_eq!(shown["text"].as_str(), Some("Typed words"));
+			shown["piece"]["parts"].items().iter().map(|part| (part["page"].clone(), part["crop"].clone())).collect::<Vec<_>>()
+		};
+		let whole = |page: u32| (json!(page), json!([0, 0, 1, 1]));
+		assert_eq!(shown(json!(2)).await, [whole(1), whole(2)]);
+		assert_eq!(shown(Json::Null).await, [whole(1)], "nothing says that it goes on");
 	}
 
 	#[tokio::test]

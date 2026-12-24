@@ -8,6 +8,7 @@ use gs_base::text::composed;
 use gs_core::vault::frontmatter::{Doc, Owner};
 use gs_core::vault::note_file::name_at;
 use gs_core::vault::note_tool::{SEARCH_DEFAULT_LIMIT, SEARCH_MAX_LIMIT, WHOLE_NOTE_CHARS};
+use gs_engine::turn::tool_execute::TextSize;
 use gs_json::{Json, json};
 use gs_search::vault::{VaultOwner, first_chars};
 
@@ -81,19 +82,34 @@ pub(super) fn is_note_path(path: &str) -> bool {
 	Path::new(path).components().all(|c| matches!(c, Component::Normal(_))) && path.to_lowercase().ends_with(".md")
 }
 
-/// One note whole.
+/// What a cut adds to a note's answer.
+const CUT_FIELD: &str = r#""cut":true,"#;
+
+/// One note whole, or as much of it as one answer holds.
 fn read_note(vault: &Path, path: &str) -> Result<Json, String> {
 	if !is_note_path(path) {
 		return Err("That path is not a note in the vault. Use a path from a query, relative to the vault.".to_owned());
 	}
 	let text = fsx::read_text(&vault.join(path)).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "There is no note at that path.".to_owned() } else { format!("The note could not be read: {e}") })?;
 	let owned_by_godspeed = matches!(Doc::parse(&text).owner(), Some(Owner::Topic(_)));
-	let cut = text.chars().count() > WHOLE_NOTE_CHARS;
-	let mut out = json!({ "name": name_at(path), "path": path, "owner": owner_word(owned_by_godspeed), "text": first_chars(&text, WHOLE_NOTE_CHARS) });
-	if let (true, Some(fields)) = (cut, out.as_obj_mut()) {
-		fields.insert("cut", true);
+	let answer = |shown: &str| {
+		let mut out = json!({ "name": name_at(path), "path": path, "owner": owner_word(owned_by_godspeed) });
+		if let Some(fields) = out.as_obj_mut() {
+			if shown.len() < text.len() {
+				fields.insert("cut", true);
+			}
+			fields.insert("text", shown);
+		}
+		out
+	};
+	let mut shown = first_chars(&text, WHOLE_NOTE_CHARS);
+	// A note in Chinese or Japanese is over the answer's bytes long before that many characters.
+	let over = TextSize::of(&gs_json::stringify(&answer(&shown))).less(TextSize::ANSWER);
+	let over = over.chars.max(over.bytes);
+	if over > 0 {
+		shown.truncate(shown.floor_char_boundary(shown.len().saturating_sub(over + CUT_FIELD.len())));
 	}
-	Ok(out)
+	Ok(answer(&shown))
 }
 
 #[cfg(test)]
@@ -155,6 +171,23 @@ mod tests {
 			assert!(search_vault(&fx.app, &json!({ "path": path })).unwrap_err().contains("not a note in the vault"), "{path}");
 		}
 		assert_eq!(search_vault(&fx.app, &json!({ "path": "Mine/Nope.md" })).unwrap_err(), "There is no note at that path.");
+	}
+
+	#[test]
+	fn a_long_note_in_japanese_is_cut_to_what_one_answer_holds_and_says_so() {
+		let fx = Fixture::new(&[]);
+		// Most are a few bytes under or over what fits, less than what saying "cut" takes.
+		for times in (4_915..4_945).chain([6_600]) {
+			let words = "\u{5B66}\u{3076}\n".repeat(times);
+			fx.write("Mine/Long.md", &words);
+			let note = search_vault(&fx.app, &json!({ "path": "Mine/Long.md" })).unwrap();
+			let answer = gs_json::stringify(&note);
+			assert!(TextSize::of(&answer).fits(TextSize::ANSWER), "{times}: {:?}", TextSize::of(&answer));
+			assert!(answer.len() > 37_500, "{times}: only {} bytes are shown", answer.len());
+			let shown = note["text"].str_or_empty();
+			assert!(words.starts_with(shown));
+			assert_eq!(answer.contains(r#""cut":true,"text":"#), shown.len() < words.len(), "{times}: the cut is said ahead of the words");
+		}
 	}
 
 	#[test]

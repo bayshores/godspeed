@@ -1,4 +1,5 @@
-//! The chain-simplification pass (`simplify_chains`) that the merger runs.
+//! The chain-simplification pass (`simplify_chains`) that every read of a graph runs. The ledger
+//! itself keeps every chain a source stated.
 
 use std::collections::{HashMap, HashSet};
 

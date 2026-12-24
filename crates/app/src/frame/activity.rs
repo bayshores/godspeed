@@ -245,6 +245,13 @@ impl Frame {
 		Waiting { unsent: live.unsent_asks.clone(), failed: of(AskedState::Failed), chats: of(AskedState::NeedsYou) }
 	}
 
+	/// The chat of the teacher's running round waits for the learner's answer, and is not in front
+	/// of them.
+	pub(super) fn round_asks(&self) -> bool {
+		let round = &self.activity_live.snapshot.round;
+		round.live && round.chat_id.as_ref().is_some_and(|id| self.waiting().chats.iter().any(|(chat, _)| chat == id))
+	}
+
 	/// The plain chats that run, wait on the learner or ended off screen.
 	fn talk_rows(&self) -> Vec<AskedRow> {
 		let (live, snap) = (&self.activity_live, &self.activity_live.snapshot);
@@ -407,8 +414,9 @@ impl Frame {
 			let due_ms = soon.due_ms?;
 			Some(DueSoonCard { space_id: soon.space_id.clone(), space: space_name_of(Some(soon.space_id.as_ref()))?, name: soon.name.clone(), left: time_left::long(due_ms, self.now).into() })
 		});
-		// The tip reads the same round: a lesson it works in off screen gets its own tile.
-		let round_lesson = (snap.round.live.then_some(snap.round.chat_id.as_ref()).flatten())
+		// The tip reads the same round: a lesson it works in off screen gets its own tile, unless it
+		// waits for the learner, which has a row of its own.
+		let round_lesson = ((snap.round.live && !self.round_asks()).then_some(snap.round.chat_id.as_ref()).flatten())
 			.and_then(|id| snap.lessons.iter().find(|lesson| &lesson.id == id))
 			.filter(|lesson| !in_front(lesson, self.open_ask_id()))
 			.map(|lesson| lesson.title.clone());

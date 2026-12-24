@@ -76,17 +76,29 @@ fn collect_chains(chat_id: &str, findings: &Json, existing_chains: &[Json], mapp
 	new_chains
 }
 
-/// The ideas of `known` with no line in the ledger any more that the job credits, tests, or argues
-/// with in a chain that is saved.
-fn removed_but_named<'a>(known: &'a [Json], first_line: &HashMap<&str, &Json>, findings: &Json, saved_chains: &[Json]) -> Vec<&'a Json> {
-	let tested = findings["tests"].items().iter().flat_map(|test| test["ids"].strs());
-	let named: HashSet<&str> = findings["reteaches"].strs().into_iter().chain(tested).chain(saved_chains.iter().flat_map(members_of)).collect();
-	known.iter().filter(|node| node["id"].as_str().is_some_and(|id| named.contains(id) && !first_line.contains_key(id))).collect()
+/// The new chains without each one that names a removed idea that nothing else brings back: the job
+/// does not teach it, and no new chain that a read shows names it. Every read would hide such a
+/// chain, so the idea would come back with nothing that shows why.
+fn without_hidden_on_removed(ledger: &[Json], new_chains: Vec<Json>, is_there: impl Fn(&str) -> bool) -> Vec<Json> {
+	if new_chains.iter().flat_map(members_of).all(&is_there) {
+		return new_chains;
+	}
+	let all: Vec<Json> = ledger.iter().chain(&new_chains).cloned().collect();
+	let shown: HashSet<String> = simplify_chains(&all).iter().map(chain_key_of).collect();
+	let back: HashSet<String> = new_chains.iter().filter(|chain| shown.contains(&chain_key_of(chain))).flat_map(members_of).map(str::to_owned).collect();
+	new_chains.into_iter().filter(|chain| members_of(chain).into_iter().all(|id| is_there(id) || back.contains(id))).collect()
 }
 
-/// Computes the pure `GraphDelta` and stats `{ nodes, chains, credits[, droppedChains] }` for
-/// merging one job's findings into `ledgers`. `chat_id` is the job's source key: a chat, or a
-/// notes source ("src_..."). `known` is the graph the extractor was shown: an idea of it that was
+/// The ideas of `known` with no line in the ledger any more that the job credits or tests
+/// (`taught`), or argues with in a chain that is saved.
+fn removed_but_named<'a>(known: &'a [Json], first_line: &HashMap<&str, &Json>, taught: &HashSet<&str>, saved_chains: &[Json]) -> Vec<&'a Json> {
+	let argued: HashSet<&str> = saved_chains.iter().flat_map(members_of).collect();
+	known.iter().filter(|node| node["id"].as_str().is_some_and(|id| (taught.contains(id) || argued.contains(id)) && !first_line.contains_key(id))).collect()
+}
+
+/// Computes the pure `GraphDelta` and stats `{ nodes, chains, credits }` for merging one job's
+/// findings into `ledgers`. `chat_id` is the job's source key: a chat, or a notes source
+/// ("src_..."). `known` is the graph the extractor was shown: an idea of it that was
 /// removed since and that this job names comes back under its id, as if the merge had come first.
 ///
 /// New propositions always create nodes; `reteaches` ids naming an existing node append a
@@ -124,18 +136,6 @@ pub fn merge_findings(chat_id: &str, findings: &Json, known: &[Json], ledgers: &
 		mapping.insert(local.to_owned(), id);
 	}
 
-	// 2. Chains and in-memory simplification over the whole chain ledger.
-	let new_chains = collect_chains(chat_id, findings, ledgers.chains, &mapping, &existing_ids, &now);
-	let chain_count = new_chains.len();
-	let mut all_chains = Vec::with_capacity(ledgers.chains.len() + new_chains.len());
-	all_chains.extend(ledgers.chains.iter().cloned());
-	all_chains.extend(new_chains.iter().cloned());
-	let kept = simplify_chains(&all_chains);
-	let dropped = all_chains.len() - kept.len();
-	let (append_chains, rewrite_chains) = if dropped > 0 { (Vec::new(), Some(kept)) } else { (new_chains, None) };
-
-	// 3. Ideas removed since the extractor saw them, back as the deletion law leaves an idea that
-	//    another source still needs: its name and statement, none of the removed source's traces.
 	let mut first_line: HashMap<&str, &Json> = HashMap::new();
 	let mut credited: HashSet<&str> = HashSet::new();
 	for line in ledgers.nodes {
@@ -145,7 +145,18 @@ pub fn merge_findings(chat_id: &str, findings: &Json, known: &[Json], ledgers: &
 			credited.insert(id);
 		}
 	}
-	for node in removed_but_named(known, &first_line, findings, rewrite_chains.as_ref().unwrap_or(&append_chains)) {
+
+	// 2. Chains. One that others already derive is saved too: reads hide it, and it shows again
+	//    when the chains that made it redundant are deleted.
+	let tested = findings["tests"].items().iter().flat_map(|test| test["ids"].strs());
+	let taught: HashSet<&str> = findings["reteaches"].strs().into_iter().chain(tested).collect();
+	let new_chains = collect_chains(chat_id, findings, ledgers.chains, &mapping, &existing_ids, &now);
+	let append_chains = without_hidden_on_removed(ledgers.chains, new_chains, |id| first_line.contains_key(id) || created.contains_key(id) || taught.contains(id));
+	let chain_count = append_chains.len();
+
+	// 3. Ideas removed since the extractor saw them, back as the deletion law leaves an idea that
+	//    another source still needs: its name and statement, none of the removed source's traces.
+	for node in removed_but_named(known, &first_line, &taught, &append_chains) {
 		let id = node["id"].str_or_empty();
 		append_nodes.push(credit_line(id, node, node["createdAt"].str_or_empty(), json!([])));
 		first_line.insert(id, node);
@@ -195,16 +206,12 @@ pub fn merge_findings(chat_id: &str, findings: &Json, known: &[Json], ledgers: &
 		append_chains,
 		append_coverage,
 		append_checkpoints,
-		rewrite_chains,
 		..GraphDelta::default()
 	};
 	let mut stats = Obj::new();
 	stats.insert("nodes", node_count);
 	stats.insert("chains", chain_count);
 	stats.insert("credits", credit_count);
-	if dropped > 0 {
-		stats.insert("droppedChains", dropped);
-	}
 	(Json::from(stats), delta)
 }
 
@@ -213,6 +220,7 @@ mod tests {
 	use super::*;
 	use crate::graph::graph::get_graph;
 	use crate::graph::graph::test_helpers::{chain, node};
+	use crate::graph::graph_deletion::{delete_node_traces, delete_source_traces};
 
 	fn at() -> String {
 		"2026-02-01T00:00:00.000Z".to_owned()
@@ -275,17 +283,124 @@ mod tests {
 	}
 
 	#[test]
-	fn a_known_argument_keeps_its_id_and_a_redundant_one_is_dropped() {
+	fn a_known_argument_keeps_its_id_and_a_redundant_one_is_saved_but_not_shown() {
 		let nodes = [node("n_a", "A", &["x"]), node("n_b", "B", &["x"]), node("n_c", "C", &["x"])];
 		let chains = [chain("arg_old", &["n_a", "n_b"], "n_c", &["x"])];
 		let findings = json!({ "propositions": [], "reteaches": [], "chains": [{ "premises": ["n_b", "n_a"], "conclusion": "n_c" }, { "premises": ["n_a"], "conclusion": "n_c" }] });
 		let (stats, delta) = merge_findings("y", &findings, &[], &GraphLedgers { nodes: &nodes, chains: &chains, ..GraphLedgers::default() }, &MergeSource { folded_at: at(), coverage: Some(vec![]) });
-		assert_eq!(stats, json!({ "nodes": 0, "chains": 2, "credits": 0, "droppedChains": 2 }));
-		// The two-premise argument is derivable from the single one, so both of its lines go.
-		assert!(delta.append_chains.is_empty());
-		let kept = delta.rewrite_chains.unwrap();
-		assert_eq!(kept.len(), 1);
-		assert_eq!(kept[0]["premises"], json!(["n_a"]));
+		assert_eq!(stats, json!({ "nodes": 0, "chains": 2, "credits": 0 }));
+		assert!(delta.rewrite_chains.is_none());
+		assert_eq!(delta.append_chains[0]["id"], Json::from("arg_old"));
+		// The two-premise argument is derivable from the single one, so a read shows only that one.
+		let shown = get_graph(&nodes, &[chains.to_vec(), delta.append_chains].concat()).chains;
+		assert_eq!(shown.len(), 1);
+		assert_eq!(shown[0]["premises"], json!(["n_a"]));
+	}
+
+	/// A graph on disk that files are read into and removed from.
+	struct Saved {
+		nodes: Vec<Json>,
+		chains: Vec<Json>,
+	}
+
+	impl Saved {
+		/// `src_a` teaches P, Q and "P, so Q". `src_b` then teaches the longer way round, by R.
+		fn with_a_longer_way_round() -> Saved {
+			let mut saved = Saved { nodes: vec![node("n_p", "P", &["src_a"]), node("n_q", "Q", &["src_a"])], chains: vec![short_way()] };
+			saved.read(
+				"src_b",
+				&json!({
+					"propositions": [{ "id": "r", "name": "R", "statement": "R holds.", "aliases": [] }],
+					"reteaches": ["n_p", "n_q"],
+					"chains": [{ "premises": ["n_p"], "conclusion": "r" }, { "premises": ["r"], "conclusion": "n_q" }],
+				}),
+			);
+			saved
+		}
+
+		fn ledgers(&self) -> GraphLedgers<'_> {
+			GraphLedgers { nodes: &self.nodes, chains: &self.chains, ..GraphLedgers::default() }
+		}
+
+		fn read(&mut self, source_id: &str, findings: &Json) -> Json {
+			let (stats, delta) = merge_findings(source_id, findings, &[], &self.ledgers(), &MergeSource { folded_at: at(), coverage: None });
+			self.write(delta);
+			stats
+		}
+
+		fn write(&mut self, delta: GraphDelta) {
+			match delta.rewrite_nodes {
+				Some(nodes) => self.nodes = nodes,
+				None => self.nodes.extend(delta.append_nodes),
+			}
+			match delta.rewrite_chains {
+				Some(chains) => self.chains = chains,
+				None => self.chains.extend(delta.append_chains),
+			}
+		}
+
+		fn shown(&self) -> Vec<Json> {
+			get_graph(&self.nodes, &self.chains).chains
+		}
+	}
+
+	fn short_way() -> Json {
+		chain("arg_pq", &["n_p"], "n_q", &["src_a"])
+	}
+
+	#[test]
+	fn a_link_shows_again_when_the_fact_on_the_longer_way_round_is_deleted() {
+		let mut saved = Saved::with_a_longer_way_round();
+		let shown = saved.shown();
+		assert_eq!(shown.len(), 2, "only the longer way round shows");
+		let r = shown[0]["conclusion"].str_or_empty();
+		let (_, delta) = delete_node_traces(&saved.ledgers(), r).unwrap();
+		saved.write(delta);
+		assert_eq!(saved.shown(), [short_way()]);
+	}
+
+	#[test]
+	fn a_link_shows_again_when_the_file_with_the_longer_way_round_is_removed() {
+		let mut saved = Saved::with_a_longer_way_round();
+		let (_, delta) = delete_source_traces(&saved.ledgers(), "src_b").unwrap();
+		saved.write(delta);
+		assert_eq!(saved.shown(), [short_way()]);
+	}
+
+	#[test]
+	fn a_fact_that_only_a_hidden_chain_names_outlives_the_file_that_taught_it() {
+		let mut saved = Saved {
+			nodes: vec![node("n_p", "P", &["src_b"]), node("n_r", "R", &["src_b"]), node("n_q", "Q", &["src_b"])],
+			chains: vec![chain("arg_pr", &["n_p"], "n_r", &["src_b"]), chain("arg_rq", &["n_r"], "n_q", &["src_b"])],
+		};
+		saved.read("src_a", &json!({ "propositions": [], "reteaches": [], "chains": [{ "premises": ["n_p"], "conclusion": "n_q" }] }));
+		assert_eq!(saved.shown().len(), 2, "only the longer way round shows");
+		let (_, delta) = delete_source_traces(&saved.ledgers(), "src_b").unwrap();
+		saved.write(delta);
+		assert_eq!(saved.nodes.iter().map(|n| n["id"].str_or_empty()).collect::<Vec<_>>(), ["n_p", "n_q"]);
+		assert_eq!(saved.shown().len(), 1);
+	}
+
+	#[test]
+	fn a_fact_that_only_a_chain_hidden_after_the_removal_names_goes_with_its_file() {
+		// Without `src_b`, "P, so Q" still hides "P and S, so Q", which alone names S.
+		let mut saved = Saved {
+			nodes: vec![node("n_p", "P", &["src_a"]), node("n_q", "Q", &["src_a"]), node("n_s", "S", &["src_b"])],
+			chains: vec![short_way(), chain("arg_psq", &["n_p", "n_s"], "n_q", &["src_a"])],
+		};
+		let (stats, delta) = delete_source_traces(&saved.ledgers(), "src_b").unwrap();
+		saved.write(delta);
+		assert_eq!(saved.nodes.iter().map(|n| n["id"].str_or_empty()).collect::<Vec<_>>(), ["n_p", "n_q"]);
+		assert_eq!((stats.nodes_removed, saved.chains.as_slice()), (1, &[short_way()][..]));
+	}
+
+	#[test]
+	fn a_file_read_again_adds_no_second_line_of_a_hidden_chain() {
+		let mut saved = Saved::with_a_longer_way_round();
+		let lines = saved.chains.len();
+		let stats = saved.read("src_a", &json!({ "propositions": [], "reteaches": [], "chains": [{ "premises": ["n_p"], "conclusion": "n_q" }] }));
+		assert_eq!(stats, json!({ "nodes": 0, "chains": 0, "credits": 0 }));
+		assert_eq!(saved.chains.len(), lines);
 	}
 
 	#[test]
@@ -311,13 +426,33 @@ mod tests {
 	}
 
 	#[test]
-	fn a_removed_idea_stays_away_when_the_chain_that_names_it_is_dropped() {
+	fn a_removed_idea_stays_away_when_only_a_hidden_chain_names_it() {
 		let known = [node("n_a", "A", &["x"]), node("n_b", "B", &["src_1"]), node("n_c", "C", &["x"])];
 		let nodes = [known[0].clone(), known[2].clone()];
 		let chains = [chain("arg_old", &["n_a"], "n_c", &["x"])];
-		let findings = json!({ "propositions": [], "reteaches": [], "chains": [{ "premises": ["n_a", "n_b"], "conclusion": "n_c" }] });
-		let (_, delta) = merge_findings("y", &findings, &known, &GraphLedgers { nodes: &nodes, chains: &chains, ..GraphLedgers::default() }, &MergeSource { folded_at: at(), coverage: Some(vec![]) });
-		assert_eq!(delta.rewrite_chains.unwrap().len(), 1);
-		assert!(delta.append_nodes.is_empty());
+		let merge = |reteaches: Json| {
+			let findings = json!({ "propositions": [], "reteaches": reteaches, "chains": [{ "premises": ["n_a", "n_b"], "conclusion": "n_c" }] });
+			merge_findings("y", &findings, &known, &GraphLedgers { nodes: &nodes, chains: &chains, ..GraphLedgers::default() }, &MergeSource { folded_at: at(), coverage: Some(vec![]) })
+		};
+		let (stats, delta) = merge(json!([]));
+		assert_eq!(stats, json!({ "nodes": 0, "chains": 0, "credits": 0 }));
+		assert!(delta.append_chains.is_empty() && delta.append_nodes.is_empty());
+		// An idea that the source also teaches comes back anyway, so its chain is saved with it.
+		assert_eq!(merge(json!(["n_b"])).1.append_chains.len(), 1);
+	}
+
+	#[test]
+	fn a_hidden_chain_is_saved_when_a_chain_that_shows_brings_its_removed_idea_back() {
+		let known = [node("n_a", "A", &["x"]), node("n_b", "B", &["src_1"]), node("n_c", "C", &["x"]), node("n_d", "D", &["x"])];
+		let nodes = [known[0].clone(), known[2].clone(), known[3].clone()];
+		let chains = [chain("arg_old", &["n_a"], "n_c", &["x"])];
+		let findings = json!({
+			"propositions": [],
+			"reteaches": [],
+			"chains": [{ "premises": ["n_a", "n_b"], "conclusion": "n_c" }, { "premises": ["n_b"], "conclusion": "n_d" }],
+		});
+		let ledgers = GraphLedgers { nodes: &nodes, chains: &chains, ..GraphLedgers::default() };
+		let (_, delta) = merge_findings("y", &findings, &known, &ledgers, &MergeSource { folded_at: at(), coverage: Some(vec![]) });
+		assert_eq!(delta.append_chains.len(), 2);
 	}
 }

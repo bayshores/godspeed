@@ -3,8 +3,8 @@
 //! atomically under one graph lock.
 //!
 //! A node lives while any surviving reference remains (a provenance point from another chat or
-//! source, or a chain another source still asserts). The create line of a surviving node keeps
-//! its identity (name, statement, createdAt) but loses the deleted session's phrasings and points.
+//! source, or a chain that another source still asserts and a read shows). The create line of a
+//! surviving node keeps its identity (name, statement, createdAt) but loses the deleted session's phrasings and points.
 
 use std::collections::HashSet;
 
@@ -12,6 +12,7 @@ use gs_json::{Json, json};
 
 use super::graph::{GraphDelta, GraphLedgers};
 use super::ledger_lines::{members_of, touches};
+use super::simplify::simplify_chains;
 
 /// Whether the graph keeps what a deleted chat taught.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -117,8 +118,10 @@ pub fn delete_chat_traces(ledgers: &GraphLedgers<'_>, chat_id: &str, mode: ChatD
 	for line in node_lines.iter().filter(|line| survives(line, chat_id)) {
 		live.extend(line["id"].as_str());
 	}
-	for line in chain_lines.iter().filter(|line| survives(line, chat_id)) {
-		live.extend(members_of(line).into_iter().filter(|id| node_ids.contains(id)));
+	// A chain that reads hide keeps no node: the node would stand there with nothing that shows why.
+	let asserted: Vec<Json> = chain_lines.iter().filter(|line| survives(line, chat_id)).cloned().collect();
+	for line in simplify_chains(&asserted) {
+		live.extend(members_of(&line).into_iter().filter_map(|id| node_ids.get(id)));
 	}
 
 	// 2. Node lines, one extraction run's append each.

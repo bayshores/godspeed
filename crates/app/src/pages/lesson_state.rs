@@ -219,6 +219,16 @@ impl AnsweredBlock {
 		}
 	}
 
+	/// Whether the learner picked right, as a plugin is told: only a question with choices is right or
+	/// wrong. A written answer has the teacher's grade, which can lie between the two.
+	pub(crate) fn picked_right(&self) -> Option<bool> {
+		match self.verdict {
+			Some(Verdict::Right) if !self.options.is_empty() => Some(true),
+			Some(Verdict::Wrong) if !self.options.is_empty() => Some(false),
+			_ => None,
+		}
+	}
+
 	pub(crate) fn from_record(record: AnsweredRecord) -> Self {
 		let (answer_text, typed_answer) = if record.is_choice || record.dont_know {
 			(record.given_text, record.own_words.map(TypedMath::new))
@@ -407,6 +417,32 @@ mod tests {
 			assert_eq!(block.answer_words().as_deref(), shown, "{own}");
 			assert_eq!(block.typed_answer.map(|typed| typed.source.to_string()).as_deref(), Some(own));
 		}
+	}
+
+	/// A plugin is told right or wrong only of a graded quiz, as `docs/plugins/host-tools.md` promises.
+	#[test]
+	fn only_a_pick_the_quiz_judged_is_right_or_wrong_to_a_plugin() {
+		let choices = json!({ "question": "Which?", "options": [{ "label": "Yes" }, { "label": "No" }], "correctAnswer": "Yes" });
+		let asked = |tool: &str, args: &gs_json::Json, details: gs_json::Json, grade: Option<&str>| {
+			let chat = json!({ "id": "chat_told", "kind": "study", "messages": [
+				{ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": tool, "arguments": args }], "timestamp": 1 },
+				{ "role": "toolResult", "toolCallId": "q1", "toolName": tool, "isError": false, "details": details, "timestamp": 2 },
+				{ "role": "toolResult", "toolCallId": "g1", "toolName": "grade_answer", "isError": false, "details": { "targetCallId": grade.map(|_| "q1"), "outcome": grade }, "timestamp": 3 }
+			] });
+			let items = project_chat(&chat).items;
+			let [RecordItem::Answered(answered)] = items.as_slice() else { panic!("expected one answered card: {items:?}") };
+			let block = AnsweredBlock::from_record(answered.clone());
+			(block.verdict, block.picked_right())
+		};
+		let written = json!({ "question": "Why?", "correctAnswer": "Because." });
+		for (grade, verdict) in [("right", Verdict::Right), ("partial", Verdict::Partial), ("wrong", Verdict::Wrong)] {
+			assert_eq!(asked("explain", &written, json!({ "text": "Since." }), Some(grade)), (Some(verdict), None), "{grade}");
+		}
+		let picked = |label: &str, correct: bool| json!({ "answers": [{ "label": label }], "correct": correct });
+		assert_eq!(asked("quiz", &choices, picked("Yes", true), None), (Some(Verdict::Right), Some(true)));
+		assert_eq!(asked("quiz", &choices, picked("No", false), None), (Some(Verdict::Wrong), Some(false)));
+		assert_eq!(asked("quiz", &choices, json!({ "dontKnow": true }), None), (Some(Verdict::DidntKnow), None));
+		assert_eq!(asked("quiz", &choices, json!({ "dismissed": true }), None), (Some(Verdict::Skipped), None));
 	}
 
 	#[gpui_kit::test]

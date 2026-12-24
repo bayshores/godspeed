@@ -1,20 +1,24 @@
 //! Headless checks of the fitted pan and zoom views: the enlarged diagram opens fitted and
 //! centered, a wheel and a pinch zoom about the pointer, a drag pans, the bar's keys step the zoom,
-//! and Fit puts the fit back. The figure opens fitted the same way.
+//! and Fit puts the fit back. The figure opens fitted the same way. The plan pans from its steps too.
 
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, Pixels, Point, TouchPhase, point, px};
+use gs_base::clock;
 
+use super::lesson_fixture::{CHAT_ID, eight_step_record};
+use super::lesson_views::{load_arrival, play_for};
 use super::screens_diagrams::{DIAGRAM_PASSAGE, find_by_prefix, open_lesson_with_passage};
 use super::screens_magnified::{down, scroll, send, to, up};
 use super::screens_state::pinch_event;
-use super::{click_and_settle, settle};
+use super::{WIDE, click_and_settle, open, settle, views};
 use crate::frame::Frame;
 use crate::kit::ctl;
 use crate::kit::pan_zoom::{FitView, view_id};
 use crate::magnifier::{Camera, MOST};
+use crate::pages::Place;
 
 fn near(a: f32, b: f32) -> bool {
 	(a - b).abs() < 1e-2
@@ -97,4 +101,36 @@ fn the_enlarged_diagram_pans_zooms_about_the_pointer_and_fits_again() {
 	click_and_settle(&mut cx, window, ctl("mermaid-focus", "zoom-out"));
 	assert_eq!(aim(&mut cx), fit, "Zoom out from one step in did not land on the fit");
 	crate::headless::save_picture(&mut cx, window, "pan-zoom-diagram-fitted-1500");
+}
+
+/// The finished steps cover much of a zoomed plan, so a drag that begins on one pans the plan and
+/// does not jump to the step's answer. A press whose pointer barely slips still jumps.
+#[test]
+fn a_drag_from_a_finished_step_pans_the_plan_and_a_press_on_it_jumps() {
+	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	play_for(&mut cx, window, 400);
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(eight_step_record(), false, cx)));
+	settle(&mut cx, window);
+	super::reach::click_in_sight(&mut cx, window, ctl("lesson", "plan-map-open"));
+	play_for(&mut cx, window, 400);
+	settle(&mut cx, window);
+	let view = enlarged_view(&mut cx, &frame);
+	let aim = |cx: &mut HeadlessAppContext| cx.update(|cx| view.read(cx).aim());
+	let at = cx.update_window(window, |_, window, _| window.find(ctl("plan-popup", "step-0")).bounds().center()).unwrap();
+	let fit = aim(&mut cx);
+	send_and_settle(&mut cx, window, [scroll(at, 240.)]);
+	let zoomed = aim(&mut cx);
+	assert!(zoomed.zoom > fit.zoom, "a wheel over a step did not zoom the plan in");
+
+	let end: Point<Pixels> = at + point(px(60.), px(30.));
+	send_and_settle(&mut cx, window, [down(at), to(end, true), up(end)]);
+	let panned = aim(&mut cx);
+	assert!(near(panned.x, zoomed.x + 60.) && near(panned.y, zoomed.y + 30.) && panned.zoom == zoomed.zoom, "a drag of 60, 30 from a finished step moved the plan to {panned:?} from {zoomed:?}");
+	assert!(cx.update(|cx| page.read(cx).enlarged.is_some()), "the drag jumped to the step's answer");
+
+	let slipped = end + point(px(2.), px(1.));
+	send_and_settle(&mut cx, window, [down(end), to(slipped, true), up(slipped)]);
+	play_for(&mut cx, window, 400);
+	assert!(cx.update(|cx| page.read(cx).enlarged.is_none()), "a press on a finished step did not jump to its answer");
 }

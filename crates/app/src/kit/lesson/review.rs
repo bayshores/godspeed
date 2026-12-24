@@ -139,7 +139,7 @@ pub(crate) fn banner(page: &Entity<LessonPage>, topic: &SharedString, locked: bo
 		skip.disabled(true).into_any_element()
 	} else {
 		let page = page.clone();
-		skip.on_click(keys::once(move |_, cx| page.update(cx, LessonPage::skip_review))).into_any_element()
+		skip.on_click(move |_, _, cx| page.update(cx, LessonPage::skip_review)).into_any_element()
 	};
 	h_flex()
 		.id(reg("lesson:review-banner"))

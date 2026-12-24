@@ -833,7 +833,8 @@
 					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"deadline_id": {
-					"type": "string"
+					"type": "string",
+					"description": "The deadline's id from read_space."
 				},
 				"kind": {
 					"type": "string",
@@ -942,7 +943,8 @@
 					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"deadline_id": {
-					"type": "string"
+					"type": "string",
+					"description": "The deadline's id from read_space."
 				}
 			},
 			"required": [
@@ -1052,7 +1054,7 @@
 	{
 		"name": "search_vault",
 		"title": "Search the learner's vault",
-		"description": "Search the learner's Obsidian vault, their own notes and godspeed's, by words. Returns each note's name, path, owner (you or godspeed), class, confidence and a short snippet. With path instead of query: that whole note, cut at 20,000 characters. The vault is read only with this tool, never with file tools, and is never added to a graph. Look here before writing a note, so a note the learner already has is linked, not repeated.",
+		"description": "Search the learner's Obsidian vault, their own notes and godspeed's, by words, in the first 20,000 characters of each note. Returns each note's name, path, owner (you or godspeed), class, confidence and a short snippet. With path instead of query: that whole note, cut at 20,000 characters. The vault is read only with this tool, never with file tools, and is never added to a graph. Look here before writing a note, so a note the learner already has is linked, not repeated.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",

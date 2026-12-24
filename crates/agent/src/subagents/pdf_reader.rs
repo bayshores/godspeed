@@ -37,7 +37,7 @@ use super::job_agent::Priority;
 use super::pdf_page_check::CONTROL_REFUSAL;
 use super::pdf_page_check::page_text_refusal;
 use super::pi_run::{JobAgentOptions, OnActivity, SubagentRunOptions, report_activity, run_subagent};
-use crate::fs_tools::fs_shared::resolve_source_path;
+use crate::fs_tools::fs_shared::{TEXT_MAX_BYTES, resolve_source_path, text_byte_limit};
 use crate::fs_tools::protected::Protected;
 
 const INSTRUCTIONS: &str = r#"You are a PDF reading specialist working for a teacher agent in a learning app: given a PDF
@@ -414,18 +414,31 @@ async fn pdf_info_text(pdf: &Pdf, path: &Path, kept: Option<&BTreeMap<u32, Strin
 	Ok(lines.join("\n"))
 }
 
-/// pdf_extract's text, kept pages in place of their extracted text, cut at the cap with the
-/// narrow-the-spec notice.
+/// pdf_extract's text, kept pages in place of their extracted text.
 async fn pdf_extract_text(pdf: &Pdf, path: &Path, pages: &str, kept: Option<&BTreeMap<u32, String>>) -> Result<String, String> {
 	let text = pdf.pdf_extract(path, pages).await?;
-	let text = match kept {
+	Ok(capped_extract(match kept {
 		Some(kept) => gs_pdf::with_kept_pages(&text, kept),
 		None => text,
-	};
+	}))
+}
+
+/// Extracted text cut at the cap or at the byte ceiling, whichever comes first, with the
+/// narrow-the-spec notice.
+fn capped_extract(mut text: String) -> String {
+	let mut limit = None;
 	if len16(&text) > EXTRACT_CAP {
-		return Ok(format!("{}\n\n[Output truncated at {EXTRACT_CAP} chars — narrow the page spec and extract in smaller batches.]", slice16(&text, 0, Some(EXTRACT_CAP as i64))));
+		text = slice16(&text, 0, Some(EXTRACT_CAP as i64));
+		limit = Some(format!("{EXTRACT_CAP} chars"));
 	}
-	Ok(text)
+	if text.len() > TEXT_MAX_BYTES {
+		text.truncate(text.floor_char_boundary(TEXT_MAX_BYTES));
+		limit = Some(text_byte_limit());
+	}
+	match limit {
+		Some(limit) => format!("{text}\n\n[Output truncated at {limit} — narrow the page spec and extract in smaller batches.]"),
+		None => text,
+	}
 }
 
 /// A render spec's page numbers, at most `RENDER_BATCH_CAP` of them. Pages past the end are

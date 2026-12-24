@@ -68,7 +68,7 @@ impl Frame {
 		self.view_state.set_right_tab(&workspace_key, RightTab::File);
 		self.files.update(cx, |files, cx| files.preview_space_file_at(&workspace_key, file_id.clone(), page, cx));
 		self.lesson.update(cx, |lesson, cx| lesson.file_shown(Some(&file_id), cx));
-		self.progress.read(cx).file_place.ask();
+		self.progress.read(cx).file_place.ask(true);
 		self.ask_page.update(cx, |ask, cx| ask.set_inline_file(Some((workspace_key, file_id)), cx));
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
@@ -140,7 +140,7 @@ impl Frame {
 			self.view_state.set_open_right_file(&workspace_key, Some(open));
 		}
 		self.files.update(cx, |files, cx| files.set_preview_pdf_page(page, cx));
-		self.progress.read(cx).file_place.ask();
+		self.progress.read(cx).file_place.ask(false);
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
 		cx.notify();

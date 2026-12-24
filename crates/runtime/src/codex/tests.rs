@@ -57,8 +57,13 @@ async fn a_thread_starts_with_godspeeds_tools_and_without_what_codex_adds_by_def
 			"sandbox": "workspace-write",
 			"approvalPolicy": "on-request",
 			"developerInstructions": "You are a tutor inside godspeed.",
-			"config": { "features.apps": false, "agents.enabled": false, "skills.include_instructions": false, "project_doc_max_bytes": 0 },
-			"dynamicTools": [{ "type": "function", "name": "quiz", "description": "Show the learner one quiz question.", "inputSchema": { "type": "object", "properties": { "question": { "type": "string" } }, "required": ["question"] } }],
+			"config": { "features.apps": false, "agents.enabled": false, "skills.include_instructions": false, "project_doc_max_bytes": 0, "features.code_mode.direct_only_tool_namespaces": ["godspeed"] },
+			"dynamicTools": [{
+				"type": "namespace",
+				"name": "godspeed",
+				"description": "The tools of godspeed, the app this session runs in.",
+				"tools": [{ "type": "function", "name": "quiz", "description": "Show the learner one quiz question.", "inputSchema": { "type": "object", "properties": { "question": { "type": "string" } }, "required": ["question"] } }],
+			}],
 			"ephemeral": false,
 		})
 	);
@@ -157,8 +162,8 @@ async fn a_question_tool_ends_the_turn_only_once_codex_has_recorded_it() {
 	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
 	send(&session, &mut peer, "turn_4").await;
 	peer.send(&note("turn/started", json!({ "threadId": "thr_1", "turn": { "id": "turn_4", "items": [], "status": "inProgress", "error": null } }))).await;
-	let call = |id: &str, call: &str, tool: &str, args: Json| json!({ "id": id, "method": "item/tool/call", "params": { "threadId": "thr_1", "turnId": "turn_4", "callId": call, "namespace": null, "tool": tool, "arguments": args } });
-	let completed = |call: &str, tool: &str| note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_4", "completedAtMs": 0, "item": { "type": "dynamicToolCall", "id": call, "namespace": null, "tool": tool, "arguments": {}, "status": "completed", "contentItems": null, "success": true, "durationMs": 1 } }));
+	let call = |id: &str, call: &str, tool: &str, args: Json| json!({ "id": id, "method": "item/tool/call", "params": { "threadId": "thr_1", "turnId": "turn_4", "callId": call, "namespace": "godspeed", "tool": tool, "arguments": args } });
+	let completed = |call: &str, tool: &str| note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_4", "completedAtMs": 0, "item": { "type": "dynamicToolCall", "id": call, "namespace": "godspeed", "tool": tool, "arguments": {}, "status": "completed", "contentItems": null, "success": true, "durationMs": 1 } }));
 
 	// A picture goes back as an image item.
 	peer.send(&call("r1", "call_1", "show_page", json!({}))).await;
@@ -494,8 +499,8 @@ async fn end_after_matches_by_call_id_before_falling_back_to_tool_name() {
 	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
 	send(&session, &mut peer, "turn_q").await;
 	peer.send(&note("turn/started", json!({ "threadId": "thr_1", "turn": { "id": "turn_q", "items": [], "status": "inProgress", "error": null } }))).await;
-	let call = |id: &str, call: &str| json!({ "id": id, "method": "item/tool/call", "params": { "threadId": "thr_1", "turnId": "turn_q", "callId": call, "namespace": null, "tool": "quiz", "arguments": {} } });
-	let completed = |call: &str| note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_q", "completedAtMs": 0, "item": { "type": "dynamicToolCall", "id": call, "namespace": null, "tool": "quiz", "arguments": {}, "status": "completed", "contentItems": null, "success": true, "durationMs": 1 } }));
+	let call = |id: &str, call: &str| json!({ "id": id, "method": "item/tool/call", "params": { "threadId": "thr_1", "turnId": "turn_q", "callId": call, "namespace": "godspeed", "tool": "quiz", "arguments": {} } });
+	let completed = |call: &str| note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_q", "completedAtMs": 0, "item": { "type": "dynamicToolCall", "id": call, "namespace": "godspeed", "tool": "quiz", "arguments": {}, "status": "completed", "contentItems": null, "success": true, "durationMs": 1 } }));
 
 	assert!(matches!(next(&session).await, crate::event::SessionEvent::TurnStarted));
 	// First quiz fails validation (`ends_turn: false`), second quiz succeeds (`ends_turn: true`).
@@ -521,11 +526,11 @@ async fn end_after_matches_by_call_id_before_falling_back_to_tool_name() {
 	send(&session, &mut peer, "turn_q2").await;
 	peer.send(&note("turn/started", json!({ "threadId": "thr_1", "turn": { "id": "turn_q2", "items": [], "status": "inProgress", "error": null } }))).await;
 	assert!(matches!(next(&session).await, crate::event::SessionEvent::TurnStarted));
-	peer.send(&json!({ "id": "r3", "method": "item/tool/call", "params": { "threadId": "thr_1", "turnId": "turn_q2", "callId": "call_3", "namespace": null, "tool": "quiz", "arguments": {} } })).await;
+	peer.send(&json!({ "id": "r3", "method": "item/tool/call", "params": { "threadId": "thr_1", "turnId": "turn_q2", "callId": "call_3", "namespace": "godspeed", "tool": "quiz", "arguments": {} } })).await;
 	let crate::event::SessionEvent::ToolCall { reply: r3, .. } = next(&session).await else { panic!("no tool call 3") };
 	r3.send(ToolReply { content: vec![Part::Text("Shown.".into())], is_error: false, ends_turn: true }).unwrap();
 	let _ = peer.recv().await;
-	peer.send(&note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_q2", "completedAtMs": 0, "item": { "type": "dynamicToolCall", "id": "", "namespace": null, "tool": "quiz", "arguments": {}, "status": "completed", "contentItems": null, "success": true, "durationMs": 1 } }))).await;
+	peer.send(&note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_q2", "completedAtMs": 0, "item": { "type": "dynamicToolCall", "id": "", "namespace": "godspeed", "tool": "quiz", "arguments": {}, "status": "completed", "contentItems": null, "success": true, "durationMs": 1 } }))).await;
 	assert_eq!(peer.answer("turn/interrupt", json!({})).await, json!({ "threadId": "thr_1", "turnId": "turn_q2" }));
 	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_q2", "items": [], "status": "interrupted", "error": null } }))).await;
 	assert_eq!(seen_until_end(&session).await, [Seen::Ended(End::Completed)]);
@@ -534,11 +539,11 @@ async fn end_after_matches_by_call_id_before_falling_back_to_tool_name() {
 	send(&session, &mut peer, "turn_q3").await;
 	peer.send(&note("turn/started", json!({ "threadId": "thr_1", "turn": { "id": "turn_q3", "items": [], "status": "inProgress", "error": null } }))).await;
 	assert!(matches!(next(&session).await, crate::event::SessionEvent::TurnStarted));
-	peer.send(&json!({ "id": "r4", "method": "item/tool/call", "params": { "threadId": "thr_1", "turnId": "turn_q3", "callId": "", "namespace": null, "tool": "quiz", "arguments": {} } })).await;
+	peer.send(&json!({ "id": "r4", "method": "item/tool/call", "params": { "threadId": "thr_1", "turnId": "turn_q3", "callId": "", "namespace": "godspeed", "tool": "quiz", "arguments": {} } })).await;
 	let crate::event::SessionEvent::ToolCall { reply: r4, .. } = next(&session).await else { panic!("no tool call 4") };
 	r4.send(ToolReply { content: vec![Part::Text("Shown.".into())], is_error: false, ends_turn: true }).unwrap();
 	let _ = peer.recv().await;
-	peer.send(&note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_q3", "completedAtMs": 0, "item": { "type": "dynamicToolCall", "id": "gen_4", "namespace": null, "tool": "quiz", "arguments": {}, "status": "completed", "contentItems": null, "success": true, "durationMs": 1 } }))).await;
+	peer.send(&note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_q3", "completedAtMs": 0, "item": { "type": "dynamicToolCall", "id": "gen_4", "namespace": "godspeed", "tool": "quiz", "arguments": {}, "status": "completed", "contentItems": null, "success": true, "durationMs": 1 } }))).await;
 	assert_eq!(peer.answer("turn/interrupt", json!({})).await, json!({ "threadId": "thr_1", "turnId": "turn_q3" }));
 	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_q3", "items": [], "status": "interrupted", "error": null } }))).await;
 	assert_eq!(seen_until_end(&session).await, [Seen::Ended(End::Completed)]);
@@ -797,7 +802,7 @@ async fn a_helpers_permission_question_goes_to_the_learner() {
 	// A thread nobody started is not asked for, and godspeed's tools are the teacher's alone.
 	peer.send(&ask("a3", "thr_strange")).await;
 	assert_eq!(peer.recv().await["error"]["code"], json!(-32601));
-	peer.send(&json!({ "id": "a4", "method": "item/tool/call", "params": { "threadId": "thr_child", "turnId": "t_child", "callId": "c", "namespace": null, "tool": "quiz", "arguments": {} } })).await;
+	peer.send(&json!({ "id": "a4", "method": "item/tool/call", "params": { "threadId": "thr_child", "turnId": "t_child", "callId": "c", "namespace": "godspeed", "tool": "quiz", "arguments": {} } })).await;
 	assert_eq!(peer.recv().await["error"]["code"], json!(-32601));
 
 	// A question Codex settles by itself, as when its helper stopped, asks nobody any more.

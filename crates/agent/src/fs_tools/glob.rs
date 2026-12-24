@@ -2,6 +2,9 @@
 //! file's name at any depth; one with a slash matches the path from the search folder. A name
 //! matches however it and the pattern store their accents.
 
+use std::path::Path;
+
+use gs_base::config::resolve;
 use gs_base::re::{self, Re};
 use gs_base::text::composed;
 
@@ -83,6 +86,33 @@ fn glob_to_regex(glob: &str) -> Re {
 	Re::try_new(&format!("^{pattern}$"), "i").unwrap_or_else(|_| Re::new(&format!("^{}$", re::escape(glob)), "i"))
 }
 
+/// How long the full path of `folder` is at the start of `glob`, which has `/` separators. A drive or
+/// `/` itself is no such folder: a leading `/` stands for the top of the search folder.
+fn folder_length(glob: &str, folder: &Path) -> Option<usize> {
+	let folder = resolve(folder);
+	folder.parent()?;
+	let text = with_slashes(&folder.to_string_lossy());
+	let named = glob.get(..text.len()).is_some_and(|start| start.eq_ignore_ascii_case(&text));
+	(named && matches!(glob[text.len()..].chars().next(), None | Some('/'))).then_some(text.len())
+}
+
+/// A path or glob with `/` separators. Only Windows takes a `\` for one.
+fn with_slashes(text: &str) -> String {
+	if cfg!(windows) { text.replace('\\', "/") } else { text.to_owned() }
+}
+
+/// A glob that starts with `~/` or with the full path of `dir` or `home`, as the folder it names and
+/// the glob from there. The folder ends before the first wildcard.
+fn split_full_path(glob: &str, dir: &Path, home: &Path) -> Option<(String, String)> {
+	let glob = with_slashes(glob);
+	let start = if glob.starts_with("~/") { 1 } else { [dir, home].into_iter().find_map(|folder| folder_length(&glob, folder))? };
+	let below = &glob[start..];
+	let wildcard = below.find(['*', '?', '[', '{']).unwrap_or(below.len());
+	let (folder, rest) = glob.split_at(start + below[..wildcard].rfind('/').unwrap_or(0));
+	let rest = rest.trim_start_matches('/');
+	Some((folder.to_owned(), if rest.is_empty() { "*" } else { rest }.to_owned()))
+}
+
 enum Alternative {
 	/// A pattern without a slash, tested against the file's name.
 	Name(Re),
@@ -93,7 +123,19 @@ enum Alternative {
 pub(crate) struct GlobMatcher(Vec<Alternative>);
 
 impl GlobMatcher {
-	pub fn new(pattern: &str) -> GlobMatcher {
+	/// The matcher for the glob a call gave as `argument` for a search in `dir`. Paths are matched
+	/// from `dir`, so a glob with a full path finds nothing, which reads as if the files were not
+	/// there: it is refused with the call to make.
+	pub fn in_folder(glob: &str, argument: &str, dir: &Path, home: &Path) -> Result<GlobMatcher, String> {
+		match split_full_path(glob, dir, home) {
+			Some((folder, rest)) => {
+				Err(format!("The {argument} is matched from the search folder, so it cannot start with a full path. Make the same call with path \"{folder}\" and {argument} \"{rest}\"."))
+			}
+			None => Ok(GlobMatcher::new(glob.strip_prefix("./").unwrap_or(glob))),
+		}
+	}
+
+	fn new(pattern: &str) -> GlobMatcher {
 		GlobMatcher(
 			expand_braces(&composed(pattern))
 				.into_iter()

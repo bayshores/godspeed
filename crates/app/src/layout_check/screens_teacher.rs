@@ -25,7 +25,7 @@ use super::screens_appearance::{settle_until, with_services};
 use super::screens_one_window::{PROB, one_window_snapshot};
 use super::screens_popups::click_outside;
 use super::screens_tab_row::waiting_chat;
-use super::{HEIGHT, SHEET_SIZES, WIDTHS, check_frame_rules, check_sheet, click_and_settle, frames_asked_at_rest, open_in, settle, step_frame, tab_order, teacher_key, views};
+use super::{HEIGHT, SHEET_SIZES, WIDTHS, check_frame_rules, check_sheet, click_and_settle, frames_asked_at_rest, heard, open_in, settle, step_frame, tab_order, teacher_key, views};
 use crate::derive::activity::{
 	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ChatSummary, ContextFootprint, FailedJob, TeacherRound, TeacherStep,
 };
@@ -310,7 +310,7 @@ fn the_follow_slip_passes_layout_at_the_four_widths() {
 				assert!(shows(&mut cx, window, ctl("follow-slip", "go")), "Go to key missing with Follow off at {width}");
 			}
 			click_and_settle(&mut cx, window, ctl("follow-slip", "line"));
-			assert!(shows(&mut cx, window, reg("follow-slip-list")), "Expanded Follow slip list missing at {width}");
+			assert!(shows(&mut cx, window, reg("scroll:follow-slip")), "Expanded Follow slip list missing at {width}");
 			let mut breaches = check_frame_rules(&mut cx, window, class);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "Follow slip (follow={follow_on}) at {width}:\n{}", breaches.join("\n"));
@@ -318,6 +318,65 @@ fn the_follow_slip_passes_layout_at_the_four_widths() {
 				headless::save_picture(&mut cx, window, "follow-slip-inline-controls-1500");
 			}
 		}
+	}
+}
+
+/// While the teacher's chat waits for the learner, the slip says so with a mark at rest, and its
+/// Answer key opens the chat.
+#[test]
+fn the_follow_slip_says_that_the_teacher_waits_for_the_learner_and_opens_the_chat() {
+	let now = clock::now_ms();
+	let mut snap = rich_activity_snapshot(now);
+	snap.waiting_talks = vec!["talk_work".into()];
+	snap.feed.blobs.clear();
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| no_gaps_snapshot(now), Place::Settings);
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(snap.clone(), Vec::new(), Vec::new(), Vec::new(), cx)));
+		settle(&mut cx, window);
+		let line = heard(&mut cx, window, &ctl("follow-slip", "line"));
+		assert!(line.as_deref().is_some_and(|line| line.contains("Quigley needs you")), "the slip says {line:?} at {width}");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the slip's mark turns while the teacher waits ({width})");
+		let breaches = check_frame_rules(&mut cx, window, class);
+		assert!(breaches.is_empty(), "the slip of a teacher that waits at {width}:\n{}", breaches.join("\n"));
+		headless::save_picture(&mut cx, window, &format!("follow-slip-asks-{width}"));
+		click_and_settle(&mut cx, window, ctl("follow-slip", "answer"));
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("talk_work".into()), "Answer did not open the chat that waits");
+	}
+}
+
+/// A lesson that waits for the learner in the middle of a reply has one row in the teacher's sheet,
+/// never a second one that says the teacher works in it.
+#[test]
+fn a_lesson_that_waits_for_the_learner_has_one_row_in_the_sheet() {
+	let now = clock::now_ms();
+	let mut snap = rich_activity_snapshot(now);
+	snap.round.chat_id = Some("chat_a".into());
+	snap.lessons = vec![ChatSummary { running: true, answered: false, ..lesson_at_rest() }];
+	snap.waiting_lessons = vec!["chat_a".into()];
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| no_gaps_snapshot(now), Place::Settings);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(snap, Vec::new(), Vec::new(), Vec::new(), cx)));
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, teacher_key());
+	assert!(shows(&mut cx, window, teacher("answer-chat_a")), "the waiting lesson has no Answer key");
+	assert!(!shows(&mut cx, window, teacher("stop-chat_a")), "the waiting lesson is listed as work too");
+}
+
+/// Beside an open sidebar the slip's line leaves the sidebar's edge free, which is dragged there.
+#[test]
+fn the_follow_slip_stands_clear_of_the_sidebars_edge() {
+	let now = clock::now_ms();
+	for (width, class) in WIDTHS.into_iter().skip(2) {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| no_gaps_snapshot(now), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+		cx.update(|cx| {
+			frame.update(cx, |frame, cx| {
+				frame.set_follow(false, cx);
+				frame.set_activity_fixture(rich_activity_snapshot(now), Vec::new(), Vec::new(), Vec::new(), cx);
+			});
+		});
+		settle(&mut cx, window);
+		assert!(shows(&mut cx, window, ctl("sidebar", "resize")) && shows(&mut cx, window, ctl("follow-slip", "line")), "no slip beside the sidebar at {width}");
+		let breaches = check_frame_rules(&mut cx, window, class);
+		assert!(breaches.is_empty(), "the slip beside the sidebar at {width}:\n{}", breaches.join("\n"));
 	}
 }
 
@@ -339,7 +398,7 @@ fn a_file_read_step_of_the_slip_opens_its_file_at_the_page_read() {
 		assert_eq!(label.as_deref(), Some("Reading Lecture 04.pdf, page 4"), "VoiceOver does not read the row's own words");
 
 		click_and_settle(&mut cx, window, ctl("follow-slip", "past-0"));
-		assert!(!shows(&mut cx, window, reg("follow-slip-list")), "the press left the list open");
+		assert!(!shows(&mut cx, window, reg("scroll:follow-slip")), "the press left the list open");
 		let (place, open, said) = cx.update(|cx| {
 			let frame = frame.read(cx);
 			(frame.place(), frame.view_state().open_right_file(PROB).map(|open| (open.file_id.to_string(), open.page)), frame.notice_words())
@@ -734,6 +793,7 @@ fn a_lesson_a_terminal_shows_asks_nothing_in_the_window_until_the_terminal_leave
 		shows(cx, window, ElementId::Name("txt:nav:needs-you".into()))
 	};
 	assert!(!needs_you(&mut cx, snapshot(true, true)), "the key asks for a card that is on screen in the terminal");
+	assert!(!shows(&mut cx, window, ctl("follow-slip", "answer")), "the slip asks for a card that is on screen in the terminal");
 	click_and_settle(&mut cx, window, teacher_key());
 	assert!(!shows(&mut cx, window, reg("teacher:asked-chat_a")), "the lesson in the terminal has a tile in the window");
 	assert!(needs_you(&mut cx, snapshot(true, false)), "the card waits and no terminal shows it any more");

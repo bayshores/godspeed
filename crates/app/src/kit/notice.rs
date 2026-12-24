@@ -4,16 +4,18 @@
 //! stands in the window's bottom right corner, as far in from the right edge as from the foot,
 //! whole or as its title (`kit/corner_card.rs`); where a centered notice would reach it, the
 //! notices stack over it there, and they glide between the two places as a card comes, grows,
-//! shrinks or goes. A notice and the corner card come in with the look's pop move (fading in while
-//! rising) and leave with its leave; under reduced motion both only fade, in their place, and the
-//! next corner card fades in over the one leaving.
+//! shrinks or goes. Controls fixed at the window's foot tell how far up they reach (`keep_clear`),
+//! and the notices stand above them. A notice and the corner card come in with the look's pop move
+//! (fading in while rising) and leave with its leave; under reduced motion both only fade, in their
+//! place, and the next corner card fades in over the one leaving.
 
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Hsla, Pixels, SharedString, Task, TestSupportExt as _, Window, anchored, deferred, div, point, px};
+use gpui_kit::{AnyElement, App, Bounds, Div, Global, Hsla, Pixels, SharedString, Task, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
 use super::corner_card::{self, Drawn, Stand};
 use super::keys;
@@ -40,6 +42,21 @@ pub(crate) const MARGIN: f32 = 16.;
 pub(crate) const PILL_PAD_Y: f32 = 6.;
 /// Room between two notices, and between the notices and the card under them.
 pub(crate) const GAP: f32 = 8.;
+
+/// How far up from the window's foot the controls fixed there reach, as last drawn; 0 with none.
+#[derive(Default)]
+struct FixedFoot(f32);
+
+impl Global for FixedFoot {}
+
+/// Keeps the notices above controls fixed at the window's foot, drawn at `bounds`: their part's
+/// `on_prepaint`. The place counts as on a page at 100%: on a magnified one the foot moves with
+/// the page, and the learner can move it from under a notice.
+pub(crate) fn keep_clear(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+	let reach = f32::from(window.viewport_size().height - bounds.top());
+	let foot = cx.default_global::<FixedFoot>();
+	foot.0 = foot.0.max(reach);
+}
 
 /// What a caller hands `NoticeStack::push` to raise a notice.
 pub(crate) struct NoticeSpec {
@@ -188,14 +205,16 @@ impl NoticeStack {
 	}
 
 	/// Draws the corner card in the window's bottom right corner and the notices that leave by
-	/// themselves centered at the window's foot, or stacked over the card in the corner where they
-	/// would reach it, or nothing while there are neither. The corner holds to the window's corner as
+	/// themselves centered at the window's foot, above the controls fixed there, or stacked over the
+	/// card in the corner where they would reach it, or nothing while there are neither. The corner holds to the window's corner as
 	/// it is resized, and the card never moves for a notice. A card that leaves takes no press, and one
 	/// fading out under the next lies under it, from the same corner. Notices already up glide to their
 	/// new place as the card comes, grows or shrinks, and wait over a card leaving for good until it is
 	/// gone; notices that come while it leaves come in at the foot.
 	pub(crate) fn draw_with_card(&mut self, corner: Corner, dismiss: impl Fn(u64, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 		self.prune(window, cx);
+		// The page is drawn after this, so its foot is as the last frame left it.
+		let foot = std::mem::take(cx.default_global::<FixedFoot>()).0;
 		if corner.shown.is_none() && corner.leaving.is_none() && self.entries.is_empty() {
 			return None;
 		}
@@ -213,10 +232,16 @@ impl NoticeStack {
 		let notices = (!self.entries.is_empty()).then(|| {
 			let glide = cx.look().moves.glide;
 			let over = motion::to("notices-over", if self.over_at.is_some() { 1. } else { 0. }, glide, Travel::Place, window, cx);
-			let bottom = motion::to("notices-bottom", self.over_at.unwrap_or(MARGIN), glide, Travel::Place, window, cx);
+			let rest = if foot > 0. { foot + GAP } else { MARGIN };
+			let bottom = motion::to("notices-bottom", self.over_at.map_or(rest, |over| over.max(rest)), glide, Travel::Place, window, cx);
 			let rows = self.entries.iter().map(|entry| slid(draw_entry(entry, max_w, &dismiss, window, cx), over));
 			let stack = v_flex().id(reg("notices")).gap(px(GAP)).children(rows).test_support();
-			slid(stack.into_any_element(), over).absolute().left_0().right_0().bottom(px(bottom)).pr(px(MARGIN * over))
+			let placed = slid(stack.into_any_element(), over).absolute().left_0().right_0().bottom(px(bottom)).pr(px(MARGIN * over));
+			placed.on_prepaint(move |_, window, cx| {
+				if cx.default_global::<FixedFoot>().0 != foot {
+					motion::redraw_next_frame(window);
+				}
+			})
 		});
 		let over_the_next = corner.shown.is_some();
 		let shown = corner.shown.map(|card| spot_card("corner-card", card, window, cx));

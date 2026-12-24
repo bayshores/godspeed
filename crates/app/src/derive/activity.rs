@@ -262,6 +262,11 @@ pub(crate) struct AskedRow {
 	pub(crate) state: AskedState,
 }
 
+/// What is said of a chat that waits for the learner.
+pub(crate) fn needs_you_line(teacher: &str) -> SharedString {
+	format!("{teacher} needs you").into()
+}
+
 /// The chats the learner asked in, newest first, leaving out the one in front of them: what waits
 /// on an approval, what runs, and what ended while off screen (`ended`, as `keep_ended` keeps it).
 pub(crate) fn asked_rows(chats: &[ChatSummary], waiting: &[SharedString], ended: &[SharedString], shown: Option<&str>) -> Vec<AskedRow> {

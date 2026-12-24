@@ -784,6 +784,29 @@ fn space_after_an_arrow_picks_the_choice_walked_to() {
 	assert_eq!(lesson.picks(), [1], "Space did not pick the choice the arrow walked to");
 }
 
+/// Lines pasted from the middle of a program go to the teacher as the box showed them.
+#[test]
+fn pasted_code_is_sent_with_the_indentation_of_its_first_line() {
+	let mut lesson = Opened::at(WIDE);
+	let page = lesson.page.clone();
+	lesson.cx.update(|cx| page.update(cx, |page, cx| page.writing.update(cx, |box_, cx| box_.set_text("\n        total += i\n    return total\n".to_owned(), cx))));
+	settle(&mut lesson.cx, lesson.window);
+	lesson.press("send");
+	let sent = lesson.read(|page| page.blocks.iter().rev().find_map(|block| if let Block::Plate(words, _) = block { Some(words.clone()) } else { None }));
+	assert_eq!(sent.as_deref(), Some("        total += i\n    return total"));
+}
+
+#[test]
+fn a_double_click_on_a_choice_leaves_it_picked() {
+	let mut lesson = Opened::at(WIDE);
+	for click_count in [1, 2] {
+		press_counted(&mut lesson.cx, lesson.window, &ctl("lesson", "choice-1"), click_count);
+	}
+	assert_eq!(lesson.picks(), [1], "the second press took the pick back");
+	press_counted(&mut lesson.cx, lesson.window, &ctl("lesson", "choice-1"), 1);
+	assert!(lesson.picks().is_empty(), "a later press of its own takes the pick back");
+}
+
 #[test]
 fn enter_on_a_choice_picked_with_space_sends_it() {
 	let mut lesson = Opened::at(WIDE);

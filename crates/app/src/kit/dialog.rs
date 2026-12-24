@@ -218,8 +218,8 @@ pub(crate) fn foot_question(q: FootQuestion, keep: impl Fn(&mut Window, &mut App
 	let go_key = if q.quiet { quiet_key_in(q.page, &go_thing, q.go, cx.look().tokens.error_ink(), cx) } else { super::keys::danger(q.page, &go_thing, q.go, cx) };
 	let mut go_key = go_key.disabled(q.busy);
 	if !q.busy {
-		keep_key = keep_key.on_click(super::keys::once(keep));
-		go_key = go_key.on_click(super::keys::once(go));
+		keep_key = keep_key.on_click(move |_, window, cx| keep(window, cx));
+		go_key = go_key.on_click(move |_, window, cx| go(window, cx));
 	}
 	let note = q.note.map(|note| Words::new(note, Role::Ui, bar.muted).named(q.page, &format!("{}-note", q.ask)).wraps());
 	let words = v_flex()
@@ -270,11 +270,11 @@ pub(crate) fn ask_first(
 	let on_cancel = cancel.clone();
 	let mut cancel_key = super::keys::plain(ask.name, "cancel", CANCEL, cx).disabled(ask.busy);
 	if !ask.busy {
-		cancel_key = cancel_key.on_click(super::keys::once(move |window, cx| on_cancel(window, cx)));
+		cancel_key = cancel_key.on_click(move |_, window, cx| on_cancel(window, cx));
 	}
 	let mut action_key = if ask.danger { super::keys::danger(ask.name, "confirm", ask.action, cx) } else { super::keys::main(ask.name, "confirm", ask.action, cx) }.pending(ask.busy);
 	if !ask.busy {
-		action_key = action_key.on_click(super::keys::once(confirm));
+		action_key = action_key.on_click(move |_, window, cx| confirm(window, cx));
 	}
 	let error = ask.error.map(|err| Words::new(err, Role::Ui, tokens.error_ink()).named(ask.name, "error").wraps());
 	let foot = h_flex().w_full().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(action_key);

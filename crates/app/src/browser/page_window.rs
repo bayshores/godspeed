@@ -23,6 +23,7 @@ use wry::{BackgroundThrottlingPolicy, NewWindowResponse, WebView, WebViewBuilder
 #[cfg(target_os = "linux")]
 use super::gtk_host::GtkHost;
 use super::Host;
+use super::demo_page;
 use super::scheme::{self, Page};
 
 /// In a frame, `parent.postMessage` reaches the app. In a window of its own the page is its own
@@ -249,7 +250,7 @@ fn whole(window: &Window) -> Rect {
 
 /// Whether the page at `entry` may go to `url`: to its own address when `may_load` says so, and to a
 /// place in itself. Empty frames of its own are fine too: wry asks for frames as well.
-fn may_go(url: &str, entry: &str, may_load: impl FnOnce() -> bool) -> bool {
+pub(super) fn may_go(url: &str, entry: &str, may_load: impl FnOnce() -> bool) -> bool {
 	if url == entry { may_load() } else { scheme::is_place_in(url, entry) || url.starts_with("about:") }
 }
 
@@ -263,7 +264,7 @@ fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBu
 	let opened = Cell::new(false);
 	let loads = DemoLoads::default();
 	let is_demo = matches!(page, Page::Demo { .. });
-	builder
+	let builder = builder
 		.with_url(&entry)
 		.with_asynchronous_custom_protocol(scheme::NAME.to_owned(), scheme::server(page))
 		.with_initialization_script_for_main_only(PARENT, true)
@@ -295,7 +296,8 @@ fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBu
 		.with_download_started_handler(|_, _| false)
 		.with_incognito(true)
 		// Timers keep running in a window nobody looks at, as in a hidden self-test.
-		.with_background_throttling(BackgroundThrottlingPolicy::Disabled)
+		.with_background_throttling(BackgroundThrottlingPolicy::Disabled);
+	if is_demo { demo_page::sealed(builder).with_initialization_script_for_main_only(demo_page::tell_first_error(), true) } else { builder }
 }
 
 #[cfg(test)]

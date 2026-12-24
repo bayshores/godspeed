@@ -87,13 +87,14 @@ pub(crate) fn handle_countdown_action(action: super::mac::countdown::CountdownAc
 }
 
 /// Brings the window forward, and takes it to `page` when the learner asked for that page or the
-/// window was only opened now. A window that was open already follows the teacher by itself
+/// window was only opened now, and no dialog is open in it (`unless_dialog`). A window that was open already follows the teacher by itself
 /// (`frame/follow.rs`), which never leaves unsent words or a running mock.
 fn open_page_in_window(page: &str, learner_asked: bool, ensure_window: &EnsureWindow, cx: &mut App) {
-	if let Some(MainWindow { frame, made_now, .. }) = ensure_window(cx)
+	if let Some(MainWindow { window, frame, made_now }) = ensure_window(cx)
 		&& (learner_asked || made_now)
+		&& let Err(err) = window.update(cx, |_, window, cx| frame.update(cx, |frame, cx| frame.unless_dialog(window, cx, |frame, _, cx| frame.go(parse_shell_page(page), cx))))
 	{
-		frame.update(cx, |frame, cx| frame.go(parse_shell_page(page), cx));
+		eprintln!("[shell] couldn't show {page} in the window: {err}");
 	}
 }
 

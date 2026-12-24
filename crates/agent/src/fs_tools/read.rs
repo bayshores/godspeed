@@ -1,5 +1,6 @@
-//! The read tool: a text file by lines (2000 lines or the central character ceiling at most per
-//! call, with a notice saying where to continue) or an image as an attachment the model sees.
+//! The read tool: a text file by lines (2000 lines, the central character ceiling or the byte
+//! ceiling at most per call, with a notice saying where to continue) or an image as an attachment
+//! the model sees.
 
 use std::io::Read;
 use std::path::Path;
@@ -8,11 +9,13 @@ use std::sync::Arc;
 use gs_base::encoding::decode_text;
 use gs_base::fsx;
 use gs_engine::turn::tool::Tool;
-use gs_engine::turn::tool_execute::{Image, ImageFileResult};
+use gs_engine::turn::tool_execute::{Image, ImageFileResult, TextSize};
 use gs_json::Json;
 use gs_media::attach::normalize_image;
 
-use super::fs_shared::{SpaceFileLookup, format_size, fs_body_limit, is_binary_file, lines_with_ends, off_thread, output_limit, read_error, resolve_source_path, space_pdf_redirect, without_end};
+use super::fs_shared::{
+	FS_BODY, SpaceFileLookup, format_size, is_binary_file, limit_passed, lines_with_ends, off_thread, output_limit, read_error, resolve_source_path, space_pdf_redirect, text_byte_limit, without_end,
+};
 use super::protected::Protected;
 use crate::tools::fn_tool::FnTool;
 use gs_core::session::schema::{self, integer, string_min};
@@ -95,8 +98,8 @@ fn read_all(file: &Path) -> Result<Vec<u8>, String> {
 	Ok(bytes)
 }
 
-/// The lines asked for, cut at the 2000-line and central character ceilings with a notice that
-/// says where to continue.
+/// The lines asked for, cut at the 2000-line, central character and byte ceilings with a notice
+/// that says where to continue.
 fn read_text_slice(content: &str, offset: Option<i64>, limit: Option<i64>) -> Result<String, String> {
 	let all = lines_with_ends(content);
 	let total = all.len();
@@ -110,30 +113,28 @@ fn read_text_slice(content: &str, offset: Option<i64>, limit: Option<i64>) -> Re
 	let mut truncated_by = None;
 	if selected.len() > MAX_LINES {
 		selected = &selected[..MAX_LINES];
-		truncated_by = Some("lines");
+		truncated_by = Some(format!("{MAX_LINES} line"));
 	}
-	let char_limit = fs_body_limit();
-	// Single forward pass for the character ceiling so huge files stay O(char_limit) instead of O(N^2).
-	let mut keep = 0;
-	let mut used = 0;
+	// Single forward pass for both size ceilings so huge files stay O(the ceilings) instead of O(N^2).
+	let (mut keep, mut size) = (0, TextSize::default());
 	for line in selected {
 		// The last line shown loses its line end.
-		if used + without_end(line).chars().count() > char_limit {
+		let with_it = size + TextSize::of(without_end(line));
+		if !with_it.fits(FS_BODY) {
+			truncated_by = Some(limit_passed(with_it));
 			break;
 		}
-		used += line.chars().count();
+		size = size + TextSize::of(line);
 		keep += 1;
 	}
-	if keep < selected.len() {
-		selected = &selected[..keep];
-		truncated_by = Some("chars");
-	}
-	let limit_text = output_limit();
+	selected = &selected[..keep];
 	let Some((last, before)) = selected.split_last() else {
-		// One line is over the cap by itself: show its head on a UTF-8 char boundary and point
+		// One line is over a cap by itself: show its head on a UTF-8 char boundary and point
 		// past it, so the next read never repeats.
 		let line = without_end(all[start]);
-		let cut = line.char_indices().nth(char_limit).map_or(line.len(), |(i, _)| i);
+		let char_cut = line.char_indices().nth(FS_BODY.chars).map_or(line.len(), |(i, _)| i);
+		let cut = char_cut.min(line.floor_char_boundary(FS_BODY.bytes));
+		let limit_text = if cut < char_cut { text_byte_limit() } else { output_limit() };
 		let next = if start + 1 < total { format!(" Use offset={} to continue.]", start + 2) } else { "]".to_owned() };
 		return Ok(format!(
 			"{}\n\n[Line {} is {}, over the {limit_text} limit; showing its first {limit_text}.{next}",
@@ -147,10 +148,7 @@ fn read_text_slice(content: &str, offset: Option<i64>, limit: Option<i64>) -> Re
 	Ok(match truncated_by {
 		None if total > shown_to => format!("{body}\n\n[{} more lines in file. Use offset={} to continue.]", total - shown_to, shown_to + 1),
 		None => body,
-		Some(why) => {
-			let reason = if why == "lines" { format!("{MAX_LINES} line limit") } else { format!("{limit_text} limit") };
-			format!("{body}\n\n[Showing lines {}-{shown_to} of {total} ({reason}). Use offset={} to continue.]", start + 1, shown_to + 1)
-		}
+		Some(limit) => format!("{body}\n\n[Showing lines {}-{shown_to} of {total} ({limit} limit). Use offset={} to continue.]", start + 1, shown_to + 1),
 	})
 }
 
@@ -200,16 +198,40 @@ mod tests {
 		// 2,000 wide lines must complete linearly without stalling.
 		let huge = vec!["é".repeat(5_000); 2_000].join("\n");
 		let capped = read_text_slice(&huge, None, None).unwrap();
-		assert!(capped.chars().count() <= gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS);
-		assert!(capped.ends_with("\n\n[Showing lines 1-5 of 2000 (30,000 characters limit). Use offset=6 to continue.]"), "{capped}");
+		assert!(capped.ends_with("\n\n[Showing lines 1-3 of 2000 (38,000 bytes limit). Use offset=4 to continue.]"), "{capped}");
+	}
+
+	#[test]
+	fn a_file_in_japanese_is_read_in_pages_codex_keeps_whole() {
+		let lines: Vec<String> = (1..=400).map(|n| format!("{n} {}", "\u{5B66}".repeat(100))).collect();
+		let content = lines.join("\n");
+		let (mut seen, mut offset) = (Vec::new(), 1);
+		for _ in 0..8 {
+			let page = read_text_slice(&content, Some(offset), None).unwrap();
+			assert!(page.len() < 40_000, "{} bytes", page.len());
+			let (body, notice) = page.split_once("\n\n[").unwrap_or((page.as_str(), ""));
+			seen.extend(body.split('\n').map(str::to_owned));
+			let Some((_, next)) = notice.split_once("(38,000 bytes limit). Use offset=") else { break };
+			offset = next.trim_end_matches(" to continue.]").parse().unwrap();
+		}
+		assert_eq!(seen, lines, "every line comes once, and none is skipped");
+	}
+
+	#[test]
+	fn a_long_japanese_line_is_cut_between_two_characters() {
+		let content = format!("a{}\nnext", "\u{5B66}".repeat(20_000));
+		let out = read_text_slice(&content, None, None).unwrap();
+		let (head, notice) = out.split_once("\n\n[").unwrap();
+		assert_eq!(head, format!("a{}", "\u{5B66}".repeat(12_666)));
+		assert_eq!(notice, "Line 1 is 58.6KB, over the 38,000 bytes limit; showing its first 38,000 bytes. Use offset=2 to continue.]");
 	}
 
 	#[test]
 	fn one_huge_line_shows_its_head_and_points_past_it() {
-		let content = format!("{}\nnext", "\u{e9}".repeat(40_000));
+		let content = format!("{}\nnext", "x".repeat(80_000));
 		let out = read_text_slice(&content, None, None).unwrap();
 		let (head, notice) = out.split_once("\n\n[").unwrap();
-		assert_eq!(head.chars().count(), fs_body_limit());
+		assert_eq!(head.chars().count(), FS_BODY.chars);
 		assert_eq!(notice, "Line 1 is 78.1KB, over the 30,000 characters limit; showing its first 30,000 characters. Use offset=2 to continue.]");
 		let last = read_text_slice(&"y".repeat(60_000), None, None).unwrap();
 		assert!(last.ends_with("showing its first 30,000 characters.]"));

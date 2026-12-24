@@ -399,12 +399,12 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes, chooses): (usize, bool, bo
 				}
 			}
 		})
-		.on_click(move |_, window, cx| {
+		.on_click(keys::once(move |window, cx| {
 			if closes {
 				control.close(window, cx);
 			}
 			on_pick(window, cx);
-		});
+		}));
 	hold.wire_hover(row, move |over, cx| {
 		if cursor.update(cx, |cursor, _| cursor.pointer(index, over, false)) {
 			cx.notify(parent);

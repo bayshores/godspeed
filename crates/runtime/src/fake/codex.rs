@@ -200,7 +200,7 @@ impl Player {
 		let Some((turn, waiting)) = self.threads.get_mut(&thread).and_then(|thread| thread.turn.as_mut()).and_then(|turn| turn.waiting.take().map(|waiting| (turn.id.clone(), waiting))) else { return Ok(()) };
 		match waiting {
 			Waiting::Call { call, tool, args, .. } => {
-				let item = json!({ "type": "dynamicToolCall", "id": call, "namespace": null, "tool": tool, "arguments": args, "status": "completed", "contentItems": null, "success": result["success"], "durationMs": 1 });
+				let item = json!({ "type": "dynamicToolCall", "id": call, "namespace": "godspeed", "tool": tool, "arguments": args, "status": "completed", "contentItems": null, "success": result["success"], "durationMs": 1 });
 				self.item(&thread, &turn, item, true).await?;
 				if let Some(turn) = self.threads.get_mut(&thread).and_then(|thread| thread.turn.as_mut()) {
 					turn.settling = true;
@@ -239,7 +239,7 @@ impl Player {
 				}
 				FakeStep::Tool { name, args } => {
 					let (request, call) = (json!(n), format!("call_{n}"));
-					write_line(&mut self.out, &json!({ "id": request, "method": "item/tool/call", "params": { "threadId": thread, "turnId": turn, "callId": call, "namespace": null, "tool": name, "arguments": args } })).await?;
+					write_line(&mut self.out, &json!({ "id": request, "method": "item/tool/call", "params": { "threadId": thread, "turnId": turn, "callId": call, "namespace": "godspeed", "tool": name, "arguments": args } })).await?;
 					return self.wait(thread, Waiting::Call { request, call, tool: name, args });
 				}
 				// Codex has no message for a step's calls: they come one at a time.

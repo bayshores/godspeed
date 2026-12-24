@@ -7,7 +7,7 @@ use gs_base::locale;
 use gs_engine::turn::tool::Tool;
 use gs_json::Json;
 
-use super::fs_shared::{cap_output, existing_dir, off_thread, output_limit, read_dir_items, resolve_source_path};
+use super::fs_shared::{cap_lines, existing_dir, off_thread, output_limit, read_dir_items, resolve_source_path};
 use super::protected::{Protected, real_path};
 use crate::tools::fn_tool::FnTool;
 use gs_core::session::schema::{self, integer, string};
@@ -69,13 +69,14 @@ fn list(dir: &Path, limit: usize, guard: &Protected) -> Result<Json, String> {
 	if lines.is_empty() {
 		return Ok(Json::Str("Directory is empty".to_owned()));
 	}
-	let (content, truncated) = cap_output(&lines);
+	let (kept, cut_by) = cap_lines(&lines);
+	let content = kept.join("\n");
 	let mut notices = Vec::new();
 	if limit_reached {
 		notices.push(format!("{limit} entries limit"));
 	}
-	if truncated {
-		notices.push(format!("{} limit", output_limit()));
+	if let Some(ceiling) = cut_by {
+		notices.push(format!("{ceiling} limit"));
 	}
 	Ok(Json::Str(if notices.is_empty() { content } else { format!("{content}\n\n[Truncated: {}]", notices.join(", ")) }))
 }

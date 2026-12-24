@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
@@ -16,6 +17,7 @@ use crate::derive::graph_foot::{FIND_CLOSE_GAP, FIND_FIELD_MIN, FootLines, PART_
 use crate::kit::changing::crossing;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::on_off;
+use crate::kit::notice::keep_clear;
 use crate::kit::words::{Role, Words, width_of};
 use crate::kit::zoom_strip::{ZoomStrip, zoom_strip};
 use crate::kit::{clipping, ctl, field, reg};
@@ -209,6 +211,7 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, layout: &FootLayo
 		.flex_none()
 		.h(px(height))
 		.overflow_hidden()
+		.on_prepaint(keep_clear)
 		.child(v_flex().w_full().flex_none().pt(px(FOOT_TOP)).pb(px(FOOT_BOTTOM)).px(pad_x).gap(px(LINE_GAP)).children(lines))
 		.test_support()
 		.into_any_element()

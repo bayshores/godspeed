@@ -22,6 +22,7 @@ use crate::derive::graph::{SLIP_TAB, answer_line, same_words, share_links, sure_
 use crate::derive::progress::right_words;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::scroll_edges::under_panel_fades;
 use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, glass, reg};
@@ -349,7 +350,7 @@ fn panel_card((name, id): (&str, &str), most: f32, inner: AnyElement, foot: Opti
 		.px(px(24.))
 		.pt(px(20.))
 		.pb(px(24.))
-		.child(body)
+		.child(under_panel_fades(body, &scroll).flex_initial())
 		.children(foot.map(|foot| div().w_full().flex_none().child(foot)))
 		.into_any_element()
 }

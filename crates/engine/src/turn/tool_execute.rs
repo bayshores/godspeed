@@ -17,15 +17,52 @@ use super::tool::ToolContext;
 /// tool result well below Claude Code's token spill threshold while leaving room for the notice.
 pub const TOOL_RESULT_MAX_CHARS: usize = 30_000;
 
-/// Builds the standard truncation notice for an oversized tool answer.
-fn truncation_notice(total_chars: usize) -> String {
-	format!("\n\n[Truncated at {TOOL_RESULT_MAX_CHARS} characters ({total_chars} total). Narrow the call (for example with name, glob, query, path, or limit) or page with offset, page, or passage_id.]")
+/// The same ceiling in UTF-8 bytes. Codex measures an answer in bytes: past 40,000 it keeps the
+/// head and the tail and drops the middle without a word, which Chinese or Japanese text reaches
+/// well inside the character limit.
+pub const TOOL_RESULT_MAX_BYTES: usize = 39_500;
+
+/// How much of the two ceilings a text takes.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct TextSize {
+	pub chars: usize,
+	pub bytes: usize,
 }
 
-/// Slices `text` to at most `max_chars` Unicode characters on a valid UTF-8 boundary, preferring a
-/// nearby newline so line-based lists do not split mid-line.
-fn slice_to_char_budget(text: &str, max_chars: usize) -> &str {
-	let raw_cut = text.char_indices().nth(max_chars).map_or(text.len(), |(i, _)| i);
+impl TextSize {
+	/// The most one answer may take.
+	pub const ANSWER: TextSize = TextSize { chars: TOOL_RESULT_MAX_CHARS, bytes: TOOL_RESULT_MAX_BYTES };
+
+	pub fn of(text: &str) -> TextSize {
+		TextSize { chars: text.chars().count(), bytes: text.len() }
+	}
+
+	pub fn fits(self, room: TextSize) -> bool {
+		self.chars <= room.chars && self.bytes <= room.bytes
+	}
+
+	/// What is left of this room once `taken` is out of it.
+	pub fn less(self, taken: TextSize) -> TextSize {
+		TextSize { chars: self.chars.saturating_sub(taken.chars), bytes: self.bytes.saturating_sub(taken.bytes) }
+	}
+}
+
+impl std::ops::Add for TextSize {
+	type Output = TextSize;
+
+	fn add(self, more: TextSize) -> TextSize {
+		TextSize { chars: self.chars + more.chars, bytes: self.bytes + more.bytes }
+	}
+}
+
+/// Builds the standard truncation notice for an oversized tool answer of `total` `units`.
+fn truncation_notice(limit: usize, units: &str, total: usize) -> String {
+	format!("\n\n[Truncated at {limit} {units} ({total} total). Narrow the call (for example with name, glob, query, path, or limit) or page with offset, page, or passage_id.]")
+}
+
+/// Slices `text` to what fits in `room`, on a valid UTF-8 boundary, preferring a nearby newline so line-based lists do not split mid-line.
+fn slice_to_budget(text: &str, room: TextSize) -> &str {
+	let raw_cut = text.char_indices().nth(room.chars).map_or(text.len(), |(i, _)| i).min(text.floor_char_boundary(room.bytes));
 	if raw_cut == text.len() {
 		return text;
 	}
@@ -37,27 +74,32 @@ fn slice_to_char_budget(text: &str, max_chars: usize) -> &str {
 	&text[..cut]
 }
 
-/// Tracks the remaining character budget while capping a tool reply to `TOOL_RESULT_MAX_CHARS`.
+/// Tracks the room left while capping a tool reply to `TOOL_RESULT_MAX_CHARS` and
+/// `TOOL_RESULT_MAX_BYTES`.
 struct TextBudget {
 	notice: String,
-	remaining: usize,
+	room: TextSize,
 	truncated: bool,
 }
 
 impl TextBudget {
-	/// Starts a budget only when the combined texts exceed `TOOL_RESULT_MAX_CHARS`. Checks byte
-	/// length first so replies already within the ASCII ceiling skip UTF-8 character counting.
+	/// Starts a budget only when the combined texts exceed a ceiling. Checks byte length first so
+	/// replies already within the ASCII ceiling skip UTF-8 character counting.
 	fn for_texts<'a>(texts: impl Iterator<Item = &'a str> + Clone) -> Option<TextBudget> {
-		if texts.clone().map(str::len).sum::<usize>() <= TOOL_RESULT_MAX_CHARS {
+		let total_bytes: usize = texts.clone().map(str::len).sum();
+		if total_bytes <= TOOL_RESULT_MAX_CHARS {
 			return None;
 		}
 		let total_chars: usize = texts.map(|text| text.chars().count()).sum();
-		if total_chars <= TOOL_RESULT_MAX_CHARS {
+		let notice = if total_chars > TOOL_RESULT_MAX_CHARS {
+			truncation_notice(TOOL_RESULT_MAX_CHARS, "characters", total_chars)
+		} else if total_bytes > TOOL_RESULT_MAX_BYTES {
+			truncation_notice(TOOL_RESULT_MAX_BYTES, "bytes", total_bytes)
+		} else {
 			return None;
-		}
-		let notice = truncation_notice(total_chars);
-		let remaining = TOOL_RESULT_MAX_CHARS.saturating_sub(notice.chars().count());
-		Some(TextBudget { notice, remaining, truncated: false })
+		};
+		let room = TextSize::ANSWER.less(TextSize::of(&notice));
+		Some(TextBudget { notice, room, truncated: false })
 	}
 
 	/// Keeps `text` if it fits inside the remaining budget, slices and appends the notice once the
@@ -66,26 +108,25 @@ impl TextBudget {
 		if self.truncated {
 			return None;
 		}
-		let len = text.chars().count();
-		if len < self.remaining {
-			self.remaining -= len;
+		let size = TextSize::of(text);
+		if size.fits(self.room) {
+			self.room = self.room.less(size);
 			Some(text.to_owned())
 		} else {
 			self.truncated = true;
-			Some(format!("{}{}", slice_to_char_budget(text, self.remaining), self.notice))
+			Some(format!("{}{}", slice_to_budget(text, self.room), self.notice))
 		}
 	}
 }
 
-/// Keeps a tool answer within `TOOL_RESULT_MAX_CHARS` Unicode characters, slicing on a UTF-8
-/// character boundary (preferring a nearby newline) and ending with a clear line saying how to
-/// narrow or page the call.
+/// Keeps a tool answer within the two ceilings, slicing on a UTF-8 character boundary (preferring a
+/// nearby newline) and ending with a clear line saying how to narrow or page the call.
 pub fn cap_tool_text(text: &str) -> String {
 	let Some(mut budget) = TextBudget::for_texts(std::iter::once(text)) else { return text.to_owned() };
 	budget.take(text).unwrap_or_default()
 }
 
-/// Applies `TOOL_RESULT_MAX_CHARS` across all text parts of one MCP tool reply while preserving
+/// Applies the two ceilings across all text parts of one MCP tool reply while preserving
 /// any image attachments.
 pub(crate) fn cap_tool_parts(parts: Vec<Part>) -> Vec<Part> {
 	let Some(mut budget) = TextBudget::for_texts(parts.iter().filter_map(|part| match part {
@@ -103,7 +144,7 @@ pub(crate) fn cap_tool_parts(parts: Vec<Part>) -> Vec<Part> {
 		.collect()
 }
 
-/// Applies `TOOL_RESULT_MAX_CHARS` across all text blocks in a JSON MCP `content` array while
+/// Applies the two ceilings across all text blocks in a JSON MCP `content` array while
 /// preserving any non-text blocks.
 pub fn cap_content_blocks(blocks: Vec<Json>) -> Vec<Json> {
 	let Some(mut budget) = TextBudget::for_texts(blocks.iter().filter(|block| block["type"].as_str() == Some("text")).map(|block| block["text"].str_or_empty())) else {
@@ -271,6 +312,19 @@ mod tests {
 		let capped_char_edge = cap_tool_text(&emoji_at_char_edge);
 		assert!(capped_char_edge.chars().count() <= TOOL_RESULT_MAX_CHARS);
 		assert!(capped_char_edge.contains("[Truncated at 30000 characters"));
+	}
+
+	/// 25,000 characters of Japanese are 75,000 bytes, of which Codex would drop the middle.
+	#[test]
+	fn a_long_answer_in_japanese_is_cut_with_a_notice_before_codex_cuts_it_without_one() {
+		let answer = "行列の固有値を求める\n".repeat(25_000 / 11);
+		assert!(answer.chars().count() <= TOOL_RESULT_MAX_CHARS);
+		let capped = cap_tool_text(&answer);
+		assert!(capped.len() <= TOOL_RESULT_MAX_BYTES, "got {} bytes", capped.len());
+		let (head, notice) = capped.split_once("\n\n[Truncated at 39500 bytes (").expect("the notice names the limit");
+		assert!(head.len() > 38_000 && head.ends_with("固有値を求める"), "cut far short of the limit or inside a line: {}", head.len());
+		assert!(notice.contains("Narrow the call"));
+		assert_eq!(cap_tool_text(&capped), capped, "capping is idempotent");
 	}
 
 	#[test]

@@ -12,8 +12,9 @@ use crate::bridge;
 use crate::derive::graph::{Cam, home_cam, is_near, pan_by, pitch_of, project, zoomed};
 use crate::derive::graph_drag::{apply_cluster_positions, nudge_around_drag, resting_positions};
 use crate::derive::graph_figures::{CanvasHit, Figures, hit_test, update_rest_edges};
-use crate::derive::graph_layout::{NameSide, Sky};
+use crate::derive::graph_layout::Sky;
 use crate::derive::haptic::cluster_moved;
+use crate::kit::pan_zoom::DRAG_THRESHOLD;
 use crate::motion::spring::{Channel, Spring, ZEN, seconds_between};
 use crate::os::haptic;
 use crate::records::graph::GraphTopicRecord;
@@ -22,8 +23,6 @@ use crate::records::graph::GraphTopicRecord;
 const NUDGE_SPRING: Spring = Spring { response: 0.18, damping: 1.0 };
 /// Layout-unit rest threshold for cluster spring channels.
 const SPRING_REST: f64 = 0.15;
-/// Pointer drag threshold in points before a press becomes a pan or cluster drag instead of a click.
-const DRAG_THRESHOLD: f32 = 4.;
 
 /// Active topic cluster drag in far view.
 #[derive(Clone, Debug)]
@@ -264,7 +263,7 @@ impl GraphPage {
 					return None;
 				}
 				let proj = project(cam, scene.frame);
-				let CanvasHit::Topic(topic_id) = hit_test(&scene.sky, proj, false, &scene.figures.places, |id| self.name_side(id), sx, sy)? else {
+				let CanvasHit::Topic(topic_id) = hit_test(&scene.sky, proj, false, &scene.figures.places, |id| self.labels.borrow().drawn_box(id), sx, sy)? else {
 					return None;
 				};
 				let k = scene.sky.cluster(&topic_id)?;
@@ -491,17 +490,12 @@ impl GraphPage {
 		self.last_press_acted = true;
 	}
 
-	/// The side of its squares the topic's name is drawn on.
-	fn name_side(&self, topic_id: &str) -> NameSide {
-		self.labels.borrow().shown_side(topic_id).unwrap_or_default()
-	}
-
 	fn hit_at(&self, sx: f32, sy: f32) -> Option<CanvasHit> {
 		let guard = self.last_scene.borrow();
 		let scene = guard.as_ref()?;
 		let cam = self.cam.unwrap_or_else(|| home_cam(scene.frame));
 		let near = is_near(pitch_of(cam, scene.frame, scene.nn), cam.z);
-		let hit = hit_test(&scene.sky, project(cam, scene.frame), near, &scene.figures.places, |id| self.name_side(id), sx, sy)?;
+		let hit = hit_test(&scene.sky, project(cam, scene.frame), near, &scene.figures.places, |id| self.labels.borrow().drawn_box(id), sx, sy)?;
 		let hit = match hit {
 			CanvasHit::Fact(fid) => match scene.sky.star(&fid) {
 				Some(star) if scene.sketched_topics.contains(&star.topic_id) => CanvasHit::Topic(star.topic_id.clone()),

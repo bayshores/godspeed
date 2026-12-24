@@ -83,6 +83,8 @@ pub(crate) struct FeaturedDeadline {
 	pub(crate) relative_due: SharedString,
 	pub(crate) homework: bool,
 	pub(crate) late: bool,
+	/// The unfinished chat its Study key goes on with; without one the key starts a new lesson.
+	pub(crate) continues: Option<SharedString>,
 }
 
 /// One chat row in a space's left `Chats` rail.
@@ -329,6 +331,8 @@ fn build_featured_deadline(
 		Some(due) => time_left::long(due, now_ms).into(),
 		None => month_day(&dl.date).into(),
 	};
+	let homework = has_problems(&dl.kind);
+	let continues = prog.and_then(|p| if homework { p.continue_homework.clone() } else { p.continue_study_chat_id.clone() });
 	FeaturedDeadline {
 		id: dl.id.clone(),
 		space_id: dl.space_id.clone(),
@@ -340,8 +344,9 @@ fn build_featured_deadline(
 		statuses,
 		ready_label,
 		relative_due,
-		homework: has_problems(&dl.kind),
+		homework,
 		late,
+		continues,
 	}
 }
 

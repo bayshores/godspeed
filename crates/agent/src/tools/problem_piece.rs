@@ -25,7 +25,7 @@ pub(super) fn source_field(default_file: Option<&str>) -> Json {
 			("page", integer(1, "The page the problem starts on.")),
 			("starts", string_min(1, "The problem's first words exactly as the page prints them: plain words before any math, one line's worth.")),
 			("ends", string_min(1, "The first words of what is printed right after the problem. Nothing printed after it: leave ends out and give endPage.")),
-			("endPage", integer(1, "The page the problem ends on, for one with nothing to name in ends, also when that is the page it starts on.")),
+			("endPage", integer(1, "The page the problem ends on, for one with nothing to name in ends, also when that is the page it starts on. Words are not looked for on a scan, so a problem that goes on over its next page always needs endPage.")),
 		],
 	)
 }
@@ -49,12 +49,14 @@ pub(super) fn with_piece(mut result: Json, shown: &Json) -> Json {
 			obj.insert("content", vec![text_block(&said)]);
 		}
 	}
-	// A scan has no words to find a problem by, so the learner gets the page whole.
-	let whole = shown["piece"]["parts"].items().first().is_some_and(|part| part["crop"].items().iter().map(|side| side.as_f64()).eq([Some(0.0), Some(0.0), Some(1.0), Some(1.0)]));
+	// A scan has no words to find a problem by, so the learner gets its pages whole.
+	let parts = shown["piece"]["parts"].items();
+	let whole = parts.first().is_some_and(|part| part["crop"].items().iter().map(|side| side.as_f64()).eq([Some(0.0), Some(0.0), Some(1.0), Some(1.0)]));
 	if whole && shown["piece"]["mark"].is_null() {
 		let first = result["content"][0]["text"].str_or_empty().to_owned();
+		let seen = if parts.len() == 1 { "The page is a scan, so the learner sees all of it. Say which problem on it is theirs." } else { "The pages are a scan, so the learner sees all of them. Say which problem on them is theirs." };
 		if let Some(obj) = result.as_obj_mut() {
-			obj.insert("content", vec![text_block(&format!("{first}\nThe page is a scan, so the learner sees all of it. Say which problem on it is theirs."))]);
+			obj.insert("content", vec![text_block(&format!("{first}\n{seen}"))]);
 		}
 	}
 	if let Some(obj) = result.as_obj_mut() {
@@ -83,5 +85,12 @@ mod tests {
 		assert_eq!(text::len16(long["content"][0]["text"].str_or_empty()), "Problem posed.\nThe problem as the file prints it:\n".len() + 8000);
 		let scan = with_piece(result, &json!({ "piece": { "parts": [{ "page": 3, "crop": [0, 0, 1, 1], "aspect": 0.77 }] }, "text": "" }));
 		assert_eq!(scan["content"][0]["text"].str_or_empty(), "Problem posed.\nThe page is a scan, so the learner sees all of it. Say which problem on it is theirs.");
+	}
+
+	#[test]
+	fn a_scan_over_two_pages_is_said_to_show_both() {
+		let page = |page: u32| json!({ "page": page, "crop": [0, 0, 1, 1], "aspect": 0.77 });
+		let out = with_piece(json!({ "content": [text_block("Problem posed.")] }), &json!({ "piece": { "parts": [page(3), page(4)] }, "text": "" }));
+		assert_eq!(out["content"][0]["text"].str_or_empty(), "Problem posed.\nThe pages are a scan, so the learner sees all of them. Say which problem on them is theirs.");
 	}
 }

@@ -6,11 +6,12 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, Pixels, ScrollHandle, TestSupportExt as _, Window, div, px};
 
 use super::keymap::{ACTIONS, Scope};
 use super::keys;
 use super::reg;
+use super::scroll_edges::{SCROLL_GUTTER, with_panel_fades};
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
 
@@ -23,7 +24,8 @@ pub(crate) const WIDTH: f32 = 720.;
 const TWO_COLUMNS: f32 = 600.;
 
 /// The groups under the dialog's title, in a card `width` wide.
-pub(crate) fn body(width: Pixels, cx: &App) -> AnyElement {
+pub(crate) fn body(width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+	let scroll = window.use_keyed_state("shortcuts:scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	let group = |scope: Scope| {
@@ -38,5 +40,6 @@ pub(crate) fn body(width: Pixels, cx: &App) -> AnyElement {
 	// The card's padding is inside `width`.
 	let room = width - tokens.dialog.padding * 2.;
 	let columns = if room >= px(TWO_COLUMNS) { h_flex().items_start().gap(px(40.)).children(groups) } else { v_flex().gap(px(20.)).children(groups) };
-	div().id(reg("scroll:shortcuts")).flex_shrink_1().min_h_0().overflow_y_scroll().child(columns).test_support().into_any_element()
+	let list = div().id(reg("scroll:shortcuts")).w_full().flex_shrink_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).child(columns).test_support();
+	with_panel_fades(list, &scroll).mr(px(-SCROLL_GUTTER)).into_any_element()
 }

@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::{Context, SharedString};
 use gs_base::tasks;
+use gs_base::text::trim_message;
 use gs_core::contracts::ideas::{IdeaOn, IdeaPick};
 use gs_core::messages::input_events::{About, ChatInput};
 use gs_core::session::question_core::question_answer_input;
@@ -111,7 +112,7 @@ impl LessonPage {
 		if self.sending || (self.busy() && !asking.question.is_review()) {
 			return;
 		}
-		let written_text = self.written_text(cx).trim().to_owned();
+		let written_text = trim_message(&self.written_text(cx)).to_owned();
 		let call_id = asking.question.tool_call_id.clone();
 		let opener_call_id = asking.question.opener_call_id.clone();
 		let review_of = asking.question.review_of().cloned();
@@ -420,7 +421,7 @@ impl LessonPage {
 		};
 		let attachments = attachments_of(&drafts);
 		let files = draft_files(attachments.as_deref().unwrap_or_default());
-		let trimmed = prompt.trim();
+		let trimmed = trim_message(&prompt);
 		let pushed_plate = !trimmed.is_empty() || !files.is_empty();
 		if pushed_plate {
 			self.push_plate(SharedString::from(trimmed.to_owned()), files, cx);

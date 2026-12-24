@@ -134,7 +134,7 @@ fn the_overdue_card_with_many_deadlines_stays_under_the_top_bar_and_scrolls() {
 
 /// Where the rows of `list` fade out, the glass is the pop-up's own: no step across the list's top
 /// or foot, nor from its side to the pop-up's edge beside it, clear of the pop-up's round corners.
-fn fades_into_the_glass_around_it(cx: &mut HeadlessAppContext, window: AnyWindowHandle, list: Bounds<Pixels>) {
+pub(super) fn fades_into_the_glass_around_it(cx: &mut HeadlessAppContext, window: AnyWindowHandle, list: Bounds<Pixels>) {
 	let picture = headless::capture(cx, window);
 	let (side, corner) = (list.left() + px(3.), 14);
 	let ends = [(list.top(), 1.), (list.bottom(), -1.)].into_iter().flat_map(|(end, inward)| {

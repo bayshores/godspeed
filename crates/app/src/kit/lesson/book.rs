@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px, size};
@@ -31,6 +32,7 @@ use crate::kit::corner_room;
 use crate::kit::cull::{ViewportBand, ViewportSlot};
 use crate::kit::demo_card::demo_block;
 use crate::kit::message_files::message_files;
+use crate::kit::notice::keep_clear;
 use crate::kit::reg;
 use crate::kit::rise_in::rise_from;
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_sheet_fades_past};
@@ -38,6 +40,7 @@ use crate::kit::words::{Role, in_role};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::glide::{glide, glide_card, glide_open_held};
+use crate::motion::scroll::AT_END;
 use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work, shown_words};
 use crate::reading::Reveal;
 
@@ -60,9 +63,6 @@ pub(crate) struct ColumnDraw {
 	/// The item, and how far under its top the view is to start.
 	pub(crate) scroll_to_item: Option<(usize, Pixels)>,
 }
-
-/// The view within this of the column's end is at the chat's end.
-const AT_END: Pixels = px(8.);
 
 /// True while a check card is mid height-glide (`220 ms` after `waits_changed` or a filed check's
 /// release) so `place_column` suppresses false `scrolled_up` trips and height-cache writes wait.
@@ -178,7 +178,7 @@ pub(crate) fn column_room(cx: &App) -> EndRoom {
 /// The pinned foot composer at the bottom of the chat sheet.
 pub(crate) fn turn_panel(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let foot = foot(parts, window, cx);
-	v_flex().id(reg("lesson:turn")).w_full().min_h_0().child(foot).test_support().into_any_element()
+	v_flex().id(reg("lesson:turn")).w_full().min_h_0().on_prepaint(keep_clear).child(foot).test_support().into_any_element()
 }
 
 /// How much of a block's top Find shows, as it shows a line of a passage, when it finds a place in

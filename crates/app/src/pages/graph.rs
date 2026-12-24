@@ -114,7 +114,8 @@ pub(crate) struct GraphPage {
 	/// laid out again.
 	pub(crate) cam_drawn: Option<(CamFrame, u64)>,
 	pub(crate) cam_topic: Option<SharedString>,
-	pub(crate) saved_back: Option<Cam>,
+	/// The view that closing the panel flies back to, and the picture it was a view of.
+	pub(crate) saved_back: Option<(Cam, Rc<CachedScene>)>,
 	pub(crate) flight: Option<CameraFlight>,
 	pub(crate) pending_flight: Option<PendingFlight>,
 	/// A pan's coast and a zoom's glide, which carry the camera on between the pointer's moves.

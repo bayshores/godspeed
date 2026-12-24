@@ -328,7 +328,7 @@ pub(crate) fn progress_overlays(model: &ProgressModel, room_h: gpui_kit::Pixels,
 pub(crate) fn space_right_deadlines_body(
 	model: &ProgressModel,
 	shown: &Shown,
-	horizontal_featured: bool,
+	open_chat: Option<&SharedString>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -340,7 +340,7 @@ pub(crate) fn space_right_deadlines_body(
 			later_deadlines: &shown.later_deadlines,
 			waiting_interview: shown.waiting_interview.as_ref(),
 			frame: &model.frame,
-			horizontal_featured,
+			open_chat,
 		},
 		window,
 		cx,

@@ -11,7 +11,7 @@ pub const MISTAKE_KIND_MAX: usize = 30;
 pub const LINKS_MAX: usize = 6;
 pub const SEARCH_DEFAULT_LIMIT: usize = 8;
 pub const SEARCH_MAX_LIMIT: usize = 30;
-/// A whole note read with `path` is cut here.
+/// A whole note read with `path` is cut here, and a search reads each note this far.
 pub const WHOLE_NOTE_CHARS: usize = 20_000;
 /// Most "My words" asks at one lesson end.
 pub const ASKS_MAX: usize = 3;

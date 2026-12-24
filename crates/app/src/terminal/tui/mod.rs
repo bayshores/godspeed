@@ -11,6 +11,7 @@ mod screen;
 use std::process::ExitCode;
 
 use crossterm::event::Event;
+use gs_base::text::trim_message;
 use tokio::signal::unix::SignalKind;
 
 use super::out::stopped_by;
@@ -95,7 +96,7 @@ impl Tui {
 			self.add("\n");
 		}
 		let text = self.editor.take_submit();
-		let words = text.trim();
+		let words = trim_message(&text);
 		if !words.is_empty() {
 			for row in sent_rows(words, self.size.0) {
 				self.ready.push_str(&row);

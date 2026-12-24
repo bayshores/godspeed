@@ -24,6 +24,8 @@ const FIT_LEAST: f32 = 0.02;
 pub(crate) const STEP: f32 = 1.25;
 /// How far one arrow press pans when zoomed above fit.
 pub(crate) const PAN_STEP: f32 = 48.;
+/// How far the pointer moves in a press, in points, before the press is a drag and not a click.
+pub(crate) const DRAG_THRESHOLD: f32 = 4.;
 
 /// The zoom that fits `picture` in `view`, never past `FIT_MOST`.
 pub(crate) fn fit_zoom(picture: Room, view: Room) -> f32 {

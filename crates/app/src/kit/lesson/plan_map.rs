@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, FontWeight, Global, Hsla, MouseButton, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px};
+use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, Global, Hsla, MouseButton, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px};
 
 use super::plan::{PlanAt, plan_bar_key};
 use crate::derive::P;
@@ -19,7 +19,7 @@ use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::one_window::files_column::KeyCallback;
 use crate::kit::one_window::right_plan::{HoveredStep, RightPlanStep};
-use crate::kit::pan_zoom::{FitPicture, FitView, fit_view_with_overlay};
+use crate::kit::pan_zoom::{DRAG_THRESHOLD, FitPicture, FitView, fit_view_with_overlay};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::{inset, sheet};
 use crate::kit::words::{Role, Words, medium_width_of, tip};
@@ -142,6 +142,7 @@ struct NodeDraw<'a> {
 	accent: Hsla,
 	metrics: NodeMetrics,
 	cam: Camera,
+	view: &'a Entity<FitView>,
 	on_jump: &'a OnJump,
 }
 
@@ -186,12 +187,13 @@ pub(crate) fn plan_dialog(
 				let node_titles: Vec<SharedString> = steps.titles.to_vec();
 				let node_jumps: Vec<Option<StepJump>> = steps.jumps.to_vec();
 				let accent = steps.color;
+				let nodes_view = view.clone();
 				fit_view_with_overlay(
 					spec,
 					view,
 					drawing.into_any_element(),
 					move |cam, cx| {
-						let draw = NodeDraw { layout: &layout, titles: &node_titles, status: &status, jumps: &node_jumps, accent, metrics, cam, on_jump: &on_jump };
+						let draw = NodeDraw { layout: &layout, titles: &node_titles, status: &status, jumps: &node_jumps, accent, metrics, cam, view: &nodes_view, on_jump: &on_jump };
 						Some(node_overlay(&draw, cx))
 					},
 					window,
@@ -295,14 +297,22 @@ fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElemen
 	};
 	let to = jump.to;
 	let jump_cb = draw.on_jump.clone();
-	let key = Key::new(ctl("plan-popup", &format!("step-{at}")), KeyKind::Bar)
+	let view = draw.view.clone();
+	// A row and not a bar's key, which would keep the press from the view under it.
+	let key = Key::new(ctl("plan-popup", &format!("step-{at}")), KeyKind::Row)
 		.fill(bg)
 		.corner(tokens.radius.row)
 		.size_full()
 		.items_start()
 		.tip(tip)
 		.child(body)
-		.on_click(move |_, window, cx| jump_cb(to.clone(), window, cx));
+		.on_click(move |event, window, cx| {
+			// The step moves along with a pan, so the pointer is still on it when the pan ends.
+			let dragged = matches!(event, ClickEvent::Mouse(click) if (click.up.position - click.down.position).magnitude() >= f64::from(DRAG_THRESHOLD));
+			if !(dragged && view.read(cx).pans()) {
+				jump_cb(to.clone(), window, cx);
+			}
+		});
 	holder.child(key).into_any_element()
 }
 

@@ -406,6 +406,36 @@ async fn the_note_that_matches_a_topic_is_offered_as_a_link_before_newer_ones() 
 	taken.done(&f.app, true);
 }
 
+#[tokio::test]
+async fn a_learners_long_note_is_offered_behind_many_short_ones_of_godspeed() {
+	let f = Fixture::new(&[("t1", "Eigenvalues")]);
+	for n in 1..=9 {
+		gs_base::fsx::write_text_atomic(&f.vault.join(format!("Short {n}.md")), &format!("---\ngodspeed: tpc_{n}\n---\nEigenvalues, eigenvalues.")).unwrap();
+	}
+	let words: Vec<String> = (0..400).map(|n| format!("word{n}")).collect();
+	gs_base::fsx::write_text_atomic(&f.vault.join("Lecture 14.md"), &format!("{} eigenvalues", words.join(" "))).unwrap();
+	minute_check(&f.app);
+	f.grouping_on_its_way();
+	let lesson = f.lesson(&["t1"]);
+	queue_lesson(&f.app, &lesson);
+	let block = take_block(&f.app, &f.space_id).await.expect("the topic has a note to write").riding().block;
+	assert!(block.contains("yours, maybe covering: Lecture 14.md \"word0 word1"), "{block}");
+}
+
+#[tokio::test]
+async fn the_handed_over_note_on_the_blocks_topic_is_offered_first() {
+	let f = Fixture::new(&[("t1", "Eigenvalues")]);
+	for (name, text) in [("A", "Rice."), ("B", "Bread."), ("C", "Soup."), ("Lecture 4", "Eigenvalues scale a vector.")] {
+		gs_base::fsx::write_text_atomic(&f.vault.join(format!("{name}.md")), &format!("---\ngodspeed: keep\n---\n{text}")).unwrap();
+	}
+	minute_check(&f.app);
+	f.grouping_on_its_way();
+	let lesson = f.lesson(&["t1"]);
+	queue_lesson(&f.app, &lesson);
+	let block = take_block(&f.app, &f.space_id).await.expect("the topic has a note to write").riding().block;
+	assert!(block.ends_with("covered_by its path:\n   Lecture 4.md \"Lecture 4\"\n   A.md \"A\"\n   B.md \"B\"\n"), "{block}");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_learners_note_is_offered_as_a_link_by_the_name_it_has_on_disk() {

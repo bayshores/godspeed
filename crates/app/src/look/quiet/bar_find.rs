@@ -179,8 +179,8 @@ fn find_tile(find: &BarFind, sizes: FindSizes, way: Option<Way>, window: &mut Wi
 			};
 			let (back, ahead) = (step.clone(), step);
 			let keys = [
-				div().flex_none().opacity(tone).child(square("find-before", IconName::ChevronUp, "Place before").on_click(move |_, window, cx| back(false, window, cx))),
-				div().flex_none().opacity(tone).child(square("find-after", IconName::ChevronDown, "Place after").on_click(move |_, window, cx| ahead(true, window, cx))),
+				div().flex_none().opacity(tone).child(square("find-before", IconName::ChevronUp, "Place before").on_click(move |_, window, cx| back(false, window, cx)).repeats()),
+				div().flex_none().opacity(tone).child(square("find-after", IconName::ChevronDown, "Place after").on_click(move |_, window, cx| ahead(true, window, cx)).repeats()),
 			];
 			(
 				said.map(|said| {

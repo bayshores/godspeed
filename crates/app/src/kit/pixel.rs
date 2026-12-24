@@ -104,6 +104,34 @@ pub(crate) fn paint_panel_fade(bounds: Bounds<Pixels>, edge: DitherEdge, (drawn,
 	fade_strips(bounds, edge, window.scale_factor(), |strip, share| super::backdrop::paint_panel_seen(strip, px(0.), drawn, super::glass::panel_black(strip.center()), share * amount, window));
 }
 
+/// `paint_panel_fade` for a box in a tile of its own `fill` on what `under` names.
+pub(crate) fn paint_tile_fade(bounds: Bounds<Pixels>, edge: DitherEdge, (drawn, under, fill): (&Drawn, TileUnder, Hsla), amount: f32, window: &mut Window) {
+	fade_strips(bounds, edge, window.scale_factor(), |strip, share| {
+		let black = match under {
+			TileUnder::Panel => super::glass::panel_black(strip.center()),
+			TileUnder::Window => 0.,
+		};
+		let (ground, tile) = tile_alphas(share * amount, fill.a);
+		super::backdrop::paint_panel_seen(strip, px(0.), drawn, black, ground, window);
+		window.paint_quad(gpui_kit::fill(strip, Hsla { a: tile, ..fill }));
+	});
+}
+
+/// What a tile's own fill lies on.
+#[derive(Clone, Copy)]
+pub(crate) enum TileUnder {
+	Panel,
+	/// The window's own background, with no panel between.
+	Window,
+}
+
+/// How strong to paint a tile's ground and then its fill of alpha `fill`, so that the two together
+/// cover `share` of what is there and leave the tile as it is.
+fn tile_alphas(share: f32, fill: f32) -> (f32, f32) {
+	let tile = share * fill;
+	(if tile < 1. { share * (1. - fill) / (1. - tile) } else { 0. }, tile)
+}
+
 /// The strips of a fade along `edge` of `bounds`, each with its share of the surface, the outer
 /// one first. They meet on whole pixels of a screen at `scale`: two over one row of pixels would
 /// draw a line there.

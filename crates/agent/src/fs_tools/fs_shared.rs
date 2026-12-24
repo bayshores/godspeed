@@ -10,13 +10,15 @@ use std::sync::Arc;
 use gs_base::config::{is_absolute, resolve};
 use gs_base::encoding::looks_binary;
 use gs_base::{fsx, num, posix, text};
-use gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS;
+use gs_engine::turn::tool_execute::{TOOL_RESULT_MAX_BYTES, TOOL_RESULT_MAX_CHARS, TextSize};
 use gs_json::Json;
 
 /// Initial reserve inside `TOOL_RESULT_MAX_CHARS` for short file-tool pagination notices; tools
 /// with variable-length notices (`find` and `grep`) also call `join_with_notices` to fit the
-/// exact formatted notice inside `TOOL_RESULT_MAX_CHARS`.
+/// exact formatted notice inside the answer.
 const FS_NOTICE_RESERVE: usize = 250;
+/// The most UTF-8 bytes of a document's text in one answer. The rest is room for the notice.
+pub(crate) const TEXT_MAX_BYTES: usize = TOOL_RESULT_MAX_BYTES - 1_500;
 pub(crate) const GREP_MAX_LINE_LENGTH: usize = 500;
 /// Wall-clock budget for tree walks (find and grep over a whole home folder).
 pub(crate) const WALK_TIMEOUT_MS: i64 = 10_000;
@@ -46,10 +48,17 @@ pub(crate) fn space_pdf_redirect(file: &SpaceFileMatch, for_grep: bool) -> Strin
 	}
 }
 
-/// The character budget for file-tool body lines so the body plus its notice stays inside
-/// `TOOL_RESULT_MAX_CHARS`.
-pub(crate) fn fs_body_limit() -> usize {
-	TOOL_RESULT_MAX_CHARS - FS_NOTICE_RESERVE
+/// The room for file-tool body lines so the body plus its notice stays inside one answer.
+pub(crate) const FS_BODY: TextSize = TextSize { chars: TOOL_RESULT_MAX_CHARS - FS_NOTICE_RESERVE, bytes: TEXT_MAX_BYTES };
+
+/// The ceiling that a body of `size`, which does not fit in `FS_BODY`, is over, as the tools print it.
+pub(crate) fn limit_passed(size: TextSize) -> String {
+	if size.chars > FS_BODY.chars { output_limit() } else { text_byte_limit() }
+}
+
+/// What `line` adds to a list of lines, its line break included for all but the `first`.
+pub(crate) fn line_size(line: &str, first: bool) -> TextSize {
+	TextSize::of(line) + if first { TextSize::default() } else { TextSize::of("\n") }
 }
 
 /// A path argument: absolute stays, a leading `~` means `home`, relative or absent means `home`.
@@ -80,9 +89,14 @@ pub(crate) fn format_size(bytes: u64) -> String {
 	if bytes >= 1024 { format!("{}KB", num::to_fixed(bytes as f64 / 1024.0, 1)) } else { format!("{bytes}B") }
 }
 
-/// The output ceiling as the tools print it, matching the single central limit.
+/// The character ceiling as the tools print it.
 pub(crate) fn output_limit() -> String {
 	format!("{} characters", format_count(TOOL_RESULT_MAX_CHARS))
+}
+
+/// The byte ceiling as the tools print it.
+pub(crate) fn text_byte_limit() -> String {
+	format!("{} bytes", format_count(TEXT_MAX_BYTES))
 }
 
 /// Formats a positive integer with thousands separators, such as `30,000`.
@@ -105,48 +119,37 @@ pub(crate) fn existing_dir(dir: &Path) -> Result<(), String> {
 	if meta.is_dir() { Ok(()) } else { Err(format!("Not a directory: {shown}")) }
 }
 
-/// Keeps the leading whole lines that fit inside `fs_body_limit()`.
-pub(crate) fn cap_lines(lines: &[String]) -> (Vec<String>, bool) {
-	let limit = fs_body_limit();
-	let mut out: Vec<String> = Vec::new();
-	let mut chars = 0;
-	for line in lines {
-		let add = line.chars().count() + usize::from(!out.is_empty());
-		if chars + add > limit {
-			return (out, true);
+/// Keeps the leading whole lines that fit inside `FS_BODY`, and names the ceiling that cut the rest.
+pub(crate) fn cap_lines(lines: &[String]) -> (&[String], Option<String>) {
+	let mut size = TextSize::default();
+	for (at, line) in lines.iter().enumerate() {
+		size = size + line_size(line, at == 0);
+		if !size.fits(FS_BODY) {
+			return (&lines[..at], Some(limit_passed(size)));
 		}
-		chars += add;
-		out.push(line.clone());
 	}
-	(out, false)
+	(lines, None)
 }
 
-/// Caps output to the single central limit on whole lines.
-pub(crate) fn cap_output(lines: &[String]) -> (String, bool) {
-	let (kept, truncated) = cap_lines(lines);
-	(kept.join("\n"), truncated)
-}
-
-/// Joins `lines` with any `[...]` notices so the combined answer always stays within
-/// `TOOL_RESULT_MAX_CHARS` and long notices (such as unreached folders on timeout) are never
-/// clipped off by the central cap.
+/// Joins `lines` with any `[...]` notices so the combined answer always stays within the two
+/// ceilings and long notices (such as unreached folders on timeout) are never clipped off by the
+/// central cap.
 pub(crate) fn join_with_notices(mut lines: Vec<String>, mut notices: Vec<String>, limit_notice: &str) -> String {
 	if notices.is_empty() {
 		return lines.join("\n");
 	}
 	let format_suffix = |notes: &[String]| format!("\n\n[{}]", notes.join(". "));
 	let mut suffix = format_suffix(&notices);
-	let mut body_chars: usize = lines.iter().map(|l| l.chars().count()).sum::<usize>() + lines.len().saturating_sub(1);
-	if body_chars + suffix.chars().count() > TOOL_RESULT_MAX_CHARS {
+	let mut body = lines.iter().enumerate().fold(TextSize::default(), |sum, (at, line)| sum + line_size(line, at == 0));
+	if !(body + TextSize::of(&suffix)).fits(TextSize::ANSWER) {
 		if !notices.iter().any(|n| n == limit_notice) {
 			notices.insert(0, limit_notice.to_owned());
 			suffix = format_suffix(&notices);
 		}
-		let budget = TOOL_RESULT_MAX_CHARS.saturating_sub(suffix.chars().count());
+		let room = TextSize::ANSWER.less(TextSize::of(&suffix));
 		while let Some(last) = lines.pop() {
-			let drop = last.chars().count() + usize::from(!lines.is_empty());
-			body_chars = body_chars.saturating_sub(drop);
-			if body_chars <= budget {
+			body = body.less(line_size(&last, lines.is_empty()));
+			if body.fits(room) {
 				break;
 			}
 		}
@@ -257,27 +260,28 @@ mod tests {
 
 	#[test]
 	fn output_is_cut_on_whole_lines() {
-		let lines: Vec<String> = (0..3).map(|_| "x".repeat(fs_body_limit() / 2 - 1)).collect();
-		let (content, truncated) = cap_output(&lines);
-		assert!(truncated);
-		assert_eq!(content.lines().count(), 2);
-		let (all, truncated) = cap_output(&lines[..1]);
-		assert!(!truncated);
-		assert_eq!(all, lines[0]);
+		let lines: Vec<String> = (0..3).map(|_| "x".repeat(FS_BODY.chars / 2 - 1)).collect();
+		assert_eq!(cap_lines(&lines), (&lines[..2], Some("30,000 characters".to_owned())));
+		assert_eq!(cap_lines(&lines[..1]), (&lines[..1], None));
+		let japanese: Vec<String> = (0..3).map(|_| "\u{5B66}".repeat(FS_BODY.bytes / 6 - 1)).collect();
+		assert_eq!(cap_lines(&japanese), (&japanese[..2], Some("38,000 bytes".to_owned())));
 
 		// A long timeout notice (>250 chars) trims trailing body lines so the notice stays intact
-		// inside TOOL_RESULT_MAX_CHARS without double truncation.
-		let many: Vec<String> = (0..400).map(|i| format!("folder_{i:03}/{}", "a".repeat(80))).collect();
-		let (kept, _) = cap_lines(&many);
+		// inside the answer without double truncation.
 		let long_notice = format!(
 			"search timed out after 10s in /Users/learner. Top folders not reached: {}. The home folder's Library (Google Drive, iCloud) is skipped unless named explicitly; narrow the directory",
 			(0..20).map(|i| format!("LongFolderNameNumber{i:02}")).collect::<Vec<_>>().join(", ")
 		);
 		assert!(long_notice.chars().count() > FS_NOTICE_RESERVE);
-		let limit_notice = format!("{} limit reached", output_limit());
-		let joined = join_with_notices(kept, vec![limit_notice.clone(), long_notice.clone()], &limit_notice);
-		assert!(joined.chars().count() <= TOOL_RESULT_MAX_CHARS, "got {} chars", joined.chars().count());
-		assert!(joined.ends_with(&format!("{long_notice}]")), "notice was clipped: {}", &joined[joined.len().saturating_sub(200)..]);
+		for name in ["a".repeat(80), "\u{5B66}".repeat(80)] {
+			let many: Vec<String> = (0..400).map(|i| format!("folder_{i:03}/{name}")).collect();
+			let (kept, cut_by) = cap_lines(&many);
+			let limit_notice = format!("{} limit reached", cut_by.expect("400 lines pass a ceiling"));
+			// Lines as long as the answer's reserve for notices leaves nothing for a long notice.
+			let joined = join_with_notices(kept.to_vec(), vec![limit_notice.clone(), format!("{long_notice}{}", " folder".repeat(200))], &limit_notice);
+			assert!(TextSize::of(&joined).fits(TextSize::ANSWER), "{:?}", TextSize::of(&joined));
+			assert!(joined.ends_with(" folder folder]"), "the notice was clipped");
+		}
 	}
 
 	#[test]

@@ -1003,16 +1003,6 @@
 						]
 					},
 					{
-						"id": "arg_7",
-						"premises": [
-							"n_a",
-							"n_b"
-						],
-						"conclusion": "n_d",
-						"createdAt": "2026-01-01T00:00:00.000Z",
-						"provenance": []
-					},
-					{
 						"id": "arg_8",
 						"premises": [
 							"n_h",
@@ -1792,14 +1782,6 @@
 						]
 					},
 					{
-						"id": "arg_7",
-						"name": "⟹",
-						"statement": "Alpha, Beta → Delta",
-						"aliases": [],
-						"createdAt": "2026-01-01T00:00:00.000Z",
-						"provenance": []
-					},
-					{
 						"id": "arg_8",
 						"name": "⟹",
 						"statement": "Hotel, Juliet → Kilo",
@@ -1863,18 +1845,6 @@
 						"to": "n_e"
 					},
 					{
-						"from": "n_a",
-						"to": "arg_7"
-					},
-					{
-						"from": "n_b",
-						"to": "arg_7"
-					},
-					{
-						"from": "arg_7",
-						"to": "n_d"
-					},
-					{
 						"from": "n_h",
 						"to": "arg_8"
 					},
@@ -1925,14 +1895,6 @@
 						"to": "n_e"
 					},
 					{
-						"from": "n_a",
-						"to": "n_d"
-					},
-					{
-						"from": "n_b",
-						"to": "n_d"
-					},
-					{
 						"from": "n_h",
 						"to": "n_k"
 					},
@@ -1975,14 +1937,6 @@
 							"n_b"
 						],
 						"conclusion": "n_e"
-					},
-					{
-						"id": "arg_7",
-						"premises": [
-							"n_a",
-							"n_b"
-						],
-						"conclusion": "n_d"
 					},
 					{
 						"id": "arg_8",
@@ -2743,14 +2697,6 @@
 						]
 					},
 					{
-						"id": "arg_7",
-						"name": "⟹",
-						"statement": "Alpha, Beta → Delta",
-						"aliases": [],
-						"createdAt": "2026-01-01T00:00:00.000Z",
-						"provenance": []
-					},
-					{
 						"id": "arg_8",
 						"name": "⟹",
 						"statement": "Hotel, Juliet → Kilo",
@@ -2992,18 +2938,6 @@
 						"to": "n_e"
 					},
 					{
-						"from": "n_a",
-						"to": "arg_7"
-					},
-					{
-						"from": "n_b",
-						"to": "arg_7"
-					},
-					{
-						"from": "arg_7",
-						"to": "n_d"
-					},
-					{
 						"from": "n_h",
 						"to": "arg_8"
 					},
@@ -3054,14 +2988,6 @@
 						"to": "n_e"
 					},
 					{
-						"from": "n_a",
-						"to": "n_d"
-					},
-					{
-						"from": "n_b",
-						"to": "n_d"
-					},
-					{
 						"from": "n_h",
 						"to": "n_k"
 					},
@@ -3104,14 +3030,6 @@
 							"n_b"
 						],
 						"conclusion": "n_e"
-					},
-					{
-						"id": "arg_7",
-						"premises": [
-							"n_a",
-							"n_b"
-						],
-						"conclusion": "n_d"
 					},
 					{
 						"id": "arg_8",
@@ -3219,16 +3137,6 @@
 						]
 					},
 					{
-						"id": "arg_7",
-						"premises": [
-							"n_a",
-							"n_b"
-						],
-						"conclusion": "n_d",
-						"createdAt": "2026-01-01T00:00:00.000Z",
-						"provenance": []
-					},
-					{
 						"id": "arg_8",
 						"premises": [
 							"n_h",
@@ -3324,7 +3232,6 @@
 							"arg_1",
 							"arg_3",
 							"arg_6",
-							"arg_7",
 							"n_a",
 							"n_b",
 							"n_c",
@@ -64222,7 +64129,6 @@
 					"chat_c1",
 					"chat_c1",
 					"chat_c1",
-					"chat_c1",
 					"src_f1",
 					"chat_gone"
 				],
@@ -64233,7 +64139,6 @@
 							"arg_1",
 							"arg_3",
 							"arg_6",
-							"arg_7",
 							"n_a",
 							"n_b",
 							"n_c",
@@ -81418,14 +81323,12 @@
 					{
 						"nodes": 3,
 						"chains": 6,
-						"credits": 6,
-						"droppedChains": 2
+						"credits": 6
 					},
 					{
 						"nodes": 0,
 						"chains": 1,
-						"credits": 0,
-						"droppedChains": 2
+						"credits": 0
 					},
 					{
 						"nodes": 3,
@@ -81707,7 +81610,37 @@
 							]
 						},
 						{
+							"id": "arg_old2",
+							"premises": [
+								"n_c",
+								"n_d"
+							],
+							"conclusion": "n_e",
+							"createdAt": "2026-01-02T00:00:00.000Z",
+							"provenance": [
+								{
+									"chatId": "chat_old",
+									"messageId": ""
+								}
+							]
+						},
+						{
 							"id": "arg_NEW1",
+							"premises": [
+								"n_NEW1",
+								"n_a"
+							],
+							"conclusion": "n_NEW2",
+							"createdAt": "NOW",
+							"provenance": [
+								{
+									"chatId": "chat_new",
+									"messageId": ""
+								}
+							]
+						},
+						{
+							"id": "arg_NEW2",
 							"premises": [
 								"n_NEW1"
 							],
@@ -81736,23 +81669,9 @@
 							]
 						},
 						{
-							"id": "arg_NEW2",
-							"premises": [
-								"n_NEW3",
-								"n_a"
-							],
-							"conclusion": "n_b",
-							"createdAt": "NOW",
-							"provenance": [
-								{
-									"chatId": "chat_new",
-									"messageId": ""
-								}
-							]
-						},
-						{
 							"id": "arg_NEW3",
 							"premises": [
+								"n_NEW2",
 								"n_d"
 							],
 							"conclusion": "n_e",
@@ -81767,6 +81686,51 @@
 						{
 							"id": "arg_NEW4",
 							"premises": [
+								"n_NEW1",
+								"n_a",
+								"n_d"
+							],
+							"conclusion": "n_e",
+							"createdAt": "NOW",
+							"provenance": [
+								{
+									"chatId": "chat_new",
+									"messageId": ""
+								}
+							]
+						},
+						{
+							"id": "arg_NEW5",
+							"premises": [
+								"n_NEW3",
+								"n_a"
+							],
+							"conclusion": "n_b",
+							"createdAt": "NOW",
+							"provenance": [
+								{
+									"chatId": "chat_new",
+									"messageId": ""
+								}
+							]
+						},
+						{
+							"id": "arg_NEW6",
+							"premises": [
+								"n_d"
+							],
+							"conclusion": "n_e",
+							"createdAt": "NOW",
+							"provenance": [
+								{
+									"chatId": "chat_new",
+									"messageId": ""
+								}
+							]
+						},
+						{
+							"id": "arg_NEW7",
+							"premises": [
 								"n_NEW4",
 								"n_NEW5"
 							],
@@ -81780,7 +81744,7 @@
 							]
 						},
 						{
-							"id": "arg_NEW5",
+							"id": "arg_NEW8",
 							"premises": [
 								"n_NEW6"
 							],
@@ -81836,14 +81800,7 @@
 						}
 					]
 				},
-				"rewrites": [
-					[
-						"chains"
-					],
-					[
-						"chains"
-					]
-				]
+				"rewrites": []
 			}
 		}
 	},
@@ -82156,8 +82113,7 @@
 					{
 						"nodes": 3,
 						"chains": 6,
-						"credits": 6,
-						"droppedChains": 2
+						"credits": 6
 					}
 				],
 				"ledgers": {
@@ -82394,6 +82350,21 @@
 						{
 							"id": "arg_NEW1",
 							"premises": [
+								"n_NEW1",
+								"n_a"
+							],
+							"conclusion": "n_NEW2",
+							"createdAt": "NOW",
+							"provenance": [
+								{
+									"chatId": "chat_new",
+									"messageId": ""
+								}
+							]
+						},
+						{
+							"id": "arg_NEW2",
+							"premises": [
 								"n_NEW1"
 							],
 							"conclusion": "n_NEW2",
@@ -82421,7 +82392,7 @@
 							]
 						},
 						{
-							"id": "arg_NEW2",
+							"id": "arg_NEW3",
 							"premises": [
 								"n_NEW2",
 								"n_d"
@@ -82436,7 +82407,23 @@
 							]
 						},
 						{
-							"id": "arg_NEW3",
+							"id": "arg_NEW4",
+							"premises": [
+								"n_NEW1",
+								"n_a",
+								"n_d"
+							],
+							"conclusion": "n_e",
+							"createdAt": "NOW",
+							"provenance": [
+								{
+									"chatId": "chat_new",
+									"messageId": ""
+								}
+							]
+						},
+						{
+							"id": "arg_NEW5",
 							"premises": [
 								"n_NEW3",
 								"n_a"
@@ -82485,11 +82472,7 @@
 						}
 					]
 				},
-				"rewrites": [
-					[
-						"chains"
-					]
-				]
+				"rewrites": []
 			}
 		}
 	},
@@ -84181,8 +84164,7 @@
 					{
 						"nodes": 2,
 						"chains": 1,
-						"credits": 7,
-						"droppedChains": 1
+						"credits": 7
 					}
 				],
 				"ledgers": {
@@ -84639,6 +84621,16 @@
 							]
 						},
 						{
+							"id": "arg_7",
+							"premises": [
+								"n_a",
+								"n_b"
+							],
+							"conclusion": "n_d",
+							"createdAt": "2026-01-01T00:00:00.000Z",
+							"provenance": []
+						},
+						{
 							"id": "arg_8",
 							"premises": [
 								"n_h",
@@ -84752,11 +84744,7 @@
 						}
 					]
 				},
-				"rewrites": [
-					[
-						"chains"
-					]
-				]
+				"rewrites": []
 			}
 		}
 	},

@@ -131,7 +131,7 @@ fn render_space_chat(
 	cx: &mut App,
 ) -> AnyElement {
 	let kept_items = lesson_model.kept_items(cx);
-	let (has_active_plan, problem_id, over_chat, chat) = {
+	let (has_active_plan, problem_id, over_chat, chat, open_chat) = {
 		let page = lesson_model.page.read(cx);
 		// What the column keeps from frame to frame is its chat's own, so another chat's plan never moves into this one's.
 		let chat = ElementId::Name(format!("chat:{}", page.chat_id.as_deref().unwrap_or_default()).into());
@@ -140,6 +140,7 @@ fn render_space_chat(
 			page.homework.open_problem.as_ref().map(|p| p.tool_call_id.clone()),
 			matches!(page.enlarged, Some((Enlarged::Problem, ..))),
 			chat,
+			page.chat_id.clone(),
 		)
 	};
 	// The column shows only while it has something: a plan or problem, an open file, a deadline or
@@ -200,7 +201,7 @@ fn render_space_chat(
 		let plan_size = progress_model.frame.read(cx).plan_card_size();
 		let right = right_room.shows().then(|| {
 			let problem = card(tab == RightTab::Plan, window, cx);
-			let deadlines_body = shown.map_or_else(|| div().into_any_element(), |shown| quiet::space_right_deadlines_body(progress_model, shown, false, window, cx));
+			let deadlines_body = shown.map_or_else(|| div().into_any_element(), |shown| quiet::space_right_deadlines_body(progress_model, shown, open_chat.as_ref(), window, cx));
 			let (tab_frame, tab_space) = (progress_model.frame.clone(), progress_model.space.id.clone());
 			let on_select_tab = Rc::new(move |tab: RightTab, _: &mut Window, cx: &mut App| tab_frame.update(cx, |f, cx| f.select_right_tab(tab_space.clone(), tab, cx)));
 			let size_frame = progress_model.frame.clone();
@@ -565,6 +566,36 @@ mod tests {
 			let shows = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("progress", thing)).is_some()).unwrap();
 			assert!(shows(&mut cx, "featured-deadline"), "{kind} {day_offset} days away is missing beside the chat");
 			assert_eq!(shows(&mut cx, "featured-study"), studied, "{kind} {day_offset} days away");
+		}
+	}
+
+	#[test]
+	fn the_study_key_stands_away_beside_the_chat_it_would_go_on_with() {
+		// "chat_sp" is the chat on screen.
+		for (kind, field, going_on, offered) in [
+			("exam", "continueStudy", json!({ "chatId": "chat_sp" }), false),
+			("exam", "continueStudy", json!({ "chatId": "chat_other" }), true),
+			("homework", "continueHomework", json!("chat_sp"), false),
+			("homework", "continueHomework", json!("chat_other"), true),
+		] {
+			let mut cx = headless::context();
+			let (window, frame) = headless::open(&mut cx, size(px(1440.), px(900.)), |window, cx| {
+				let date = local_day(clock::now_ms() + 3 * DAY_MS);
+				let deadline = json!({ "id": "dl_mid", "spaceId": "spc_prob", "spaceName": "Probability", "name": "Midterm 2", "kind": kind, "date": date });
+				let mut row = json!({ "id": "dl_mid", "date": date, "daysUntil": 3 });
+				row.try_set(field, going_on.clone()).unwrap();
+				let mut snapshot = Snapshot { deadlines: Read::Ready(Deadlines::from_lists(&[deadline], &[], &[])), ..sample_snapshot() };
+				snapshot.progress.insert("spc_prob".into(), Read::Ready(SpaceProgress::from_payload(&json!({ "deadlines": [row] }))));
+				cx.new(|cx| Frame::fixed(snapshot, window, cx))
+			});
+			cx.update(|cx| frame.update(cx, |f, cx| f.open_at(Place::SavedLesson("chat_sp".into()), cx)));
+			settle(&mut cx, window);
+			let page = cx.update(|cx| frame.read(cx).lesson().clone());
+			cx.update(|cx| page.update(cx, |page, cx| page.apply_record(chat_record("chat_sp", "Bayes rule check", Some("spc_prob"), false), false, cx)));
+			settle(&mut cx, window);
+			let shows = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("progress", thing)).is_some()).unwrap();
+			assert!(shows(&mut cx, "featured-deadline"), "{kind} is missing beside the chat");
+			assert_eq!(shows(&mut cx, "featured-study"), offered, "{kind} going on with {going_on:?}");
 		}
 	}
 

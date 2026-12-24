@@ -282,7 +282,7 @@ fn message_markdown(message: &Json, ctx: &MarkdownContext) -> Option<String> {
 				// The note of a sent PDF tells the agent where the file is; the learner reads only its name.
 				let words = match pdf_note_of(&text) {
 					Some((name, _)) if ctx.reader == MarkdownFor::Learner => format!("PDF: {name}"),
-					_ => gs_base::text::trim(&text).to_owned(),
+					_ => gs_base::text::trim_message(&text).to_owned(),
 				};
 				parts.push(format!("### Learner\n\n{words}"));
 			}

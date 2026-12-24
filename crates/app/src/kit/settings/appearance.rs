@@ -5,13 +5,14 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, ElementId, Entity, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, ElementId, Entity, ScrollHandle, TestSupportExt as _, Window, div, px};
 
 use super::{PAGE, filter_fonts, settings_group};
 use crate::kit::field::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::{self, HostSpec};
+use crate::kit::scroll_edges::under_panel_fades;
 use crate::kit::slider::{self, DiscreteSliderSpec, Ticks};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, marks, pixel, reg};
@@ -187,13 +188,15 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 		h_flex().h(tokens.menu.row).px(tokens.menu.side).child(Words::new("No fonts match.", Role::Ui, tokens.bar.muted).named(PAGE, "fonts-none"))
 	});
 	let list = fill::hover_list("settings-font", rows, cx.look().tokens.menu.row_hover, window, cx);
+	let scroll = window.use_keyed_state("settings:font-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
+	let list = v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(FONT_LIST_H)).overflow_y_scroll().track_scroll(&scroll).child(list).children(none).test_support();
 	let tokens = &cx.look().tokens.menu;
 	// Larger text widens the list no further than its field.
 	let wide = px(cx.look().tokens.widen(FONT_MENU_W));
 	let width = phase.key_width.map_or(wide, |field| wide.min(field));
 	let look = popup::Surface { fill: tokens.fill, size: popup::Size::even(width, tokens.padding), most: None, rows: None };
-	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(FONT_LIST_H)).overflow_y_scroll().child(list).children(none).test_support());
-	popup::surface("settings:font-menu", look, phase, false, body.into_any_element(), window, cx)
+	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(under_panel_fades(list, &scroll).flex_none());
+	popup::surface("menu:settings-font", look, phase, false, body.into_any_element(), window, cx)
 }
 
 /// The font list's width: the font field's own in the controls' column, so their sides line up.
@@ -344,7 +347,7 @@ mod tests {
 		// Click the anchored Reading font trigger and verify the .lh-pop menu mounts.
 		cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "font-trigger"), cx)).unwrap();
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		let menu_id = reg("settings:font-menu");
+		let menu_id = reg("menu:settings-font");
 		let has_menu = cx.update_window(window, |_, window, _| window.elements().into_iter().any(|el| el.path().last() == Some(&menu_id))).unwrap();
 		assert!(has_menu, "Reading font trigger should mount anchored .lh-pop menu");
 	}

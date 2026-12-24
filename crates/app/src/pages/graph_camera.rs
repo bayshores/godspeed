@@ -203,8 +203,17 @@ impl GraphPage {
 	/// the view is still to be carried between one space and all, it is in the old picture's units.
 	fn keep_way_back(&mut self) {
 		if self.selected_topic.is_none() && self.carry.is_none() {
-			self.saved_back = self.cam.or_else(|| self.last_scene.borrow().as_ref().map(|s| home_cam(s.frame)));
+			self.saved_back = self.last_scene.borrow().as_ref().map(|s| (self.cam.unwrap_or_else(|| home_cam(s.frame)), Rc::clone(s)));
 		}
+	}
+
+	/// The view a closing panel flies back to, on the topic it showed also when the sky was laid out
+	/// again under the panel. None when that view was the whole space, or none of its topics is left.
+	fn way_back(&mut self) -> Option<Cam> {
+		let (back, seen_on) = self.saved_back.take().filter(|(back, _)| zoomed(*back))?;
+		let scene = self.last_scene.borrow().clone()?;
+		let kept = view_on_new_sky(back, &seen_on, &scene)?;
+		Some(clamp_cam(kept, scene.frame, scene.top_zoom()))
 	}
 
 	/// Picks or toggles a topic cluster, flying into it or flying back on deselect.
@@ -218,9 +227,9 @@ impl GraphPage {
 			self.cam_topic = None;
 			let had = self.selected_topic.take().is_some();
 			if had {
-				match self.saved_back.take() {
-					Some(back) if zoomed(back) => self.start_flight(back, cx),
-					_ => self.fly_whole(cx),
+				match self.way_back() {
+					Some(back) => self.start_flight(back, cx),
+					None => self.fly_whole(cx),
 				}
 			}
 		} else if let Some(id) = topic_id {

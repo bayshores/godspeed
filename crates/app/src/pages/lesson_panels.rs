@@ -14,7 +14,7 @@ use super::lesson_quoted::QuotedWords;
 use super::lesson_rename::RenameState;
 pub(crate) use super::lesson_state::{CitationOpened, LessonDialogKind};
 use crate::bridge;
-use crate::derive::lesson_dock::{LessonDocument, cited_file, document_choices, shown_document};
+use crate::derive::lesson_dock::{LessonDocument, Marked, cited_file, document_choices, shown_document};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
 use crate::kit::pane::PaneGlide;
@@ -61,8 +61,14 @@ pub(crate) struct LessonPanels {
 	/// The page view's offset and the furthest it could go as the last draw laid them out, or None
 	/// once the app has put the view elsewhere at once. An offset that differs was scrolled to.
 	pub(crate) doc_laid: Rc<Cell<Option<(Pixels, Pixels)>>>,
+	/// What is marked on the page, by its place in the document, that the page view was put at: the
+	/// draw after the one that lays the page out goes on to it.
+	pub(crate) doc_marked: Rc<Cell<Option<(usize, Marked)>>>,
 	/// The panel is to go to the open problem once its picture is here (`aim_at_open_problem`).
 	pub(super) problem_to_aim: bool,
+	/// The page view stands at the page of the quoted words and is to go on to them once they are
+	/// found (`quoted_words_found`).
+	pub(super) words_to_aim: bool,
 	/// The dock's width on its way back to its first width, while its edge is double-clicked.
 	dock_glide: Option<PaneGlide>,
 	pub(crate) doc_pages: HashMap<(SharedString, usize), Arc<[u8]>>,
@@ -91,7 +97,9 @@ impl LessonPanels {
 			doc_scroll: ScrollHandle::new(),
 			doc_glide: Glide::default(),
 			doc_laid: Rc::default(),
+			doc_marked: Rc::default(),
 			problem_to_aim: false,
+			words_to_aim: false,
 			dock_glide: None,
 			doc_pages: HashMap::new(),
 			failed_doc_pages: HashSet::new(),
@@ -129,7 +137,9 @@ impl LessonPanels {
 		self.doc_scroll = ScrollHandle::new();
 		self.doc_glide = Glide::default();
 		self.doc_laid.set(None);
+		self.doc_marked.set(None);
 		self.problem_to_aim = false;
+		self.words_to_aim = false;
 		self.failed_doc_pages.clear();
 	}
 
@@ -420,7 +430,7 @@ impl LessonPage {
 		{
 			let page_num = *page_num;
 			// The Document panel stands at the cited page too, should the window grow too narrow for the column.
-			if self.aim_document(file_id, page_num) && self.panels.document_open() {
+			if self.aim_document(file_id, page_num, None) && self.panels.document_open() {
 				self.ensure_document_pages_loaded(cx);
 			}
 			self.mark_quoted_words(source, file_id, page_num, cx);
@@ -447,9 +457,9 @@ impl LessonPage {
 		self.push_notice(words, true, cx);
 	}
 
-	/// Picks `file_id` at `page_num` for the Document panel, open or not, when it is one of the
-	/// lesson's PDFs, and says whether it is.
-	pub(super) fn aim_document(&mut self, file_id: &SharedString, page_num: usize) -> bool {
+	/// Picks `file_id` at `page_num`, with what is `marked` on it, for the Document panel, open or
+	/// not, when it is one of the lesson's PDFs, and says whether it is.
+	pub(super) fn aim_document(&mut self, file_id: &SharedString, page_num: usize, marked: Option<Marked>) -> bool {
 		let Some(doc) = document_choices(&self.panels.documents).into_iter().find(|doc| doc.id == *file_id) else { return false };
 		let page_num = doc.pages().map_or(page_num, |last| page_num.min(last));
 		let showing = !self.in_wide_workspace.get() && self.panels.document_open() && self.panels.shown_doc().is_some_and(|shown| shown.id == *file_id);
@@ -459,19 +469,22 @@ impl LessonPage {
 		self.panels.picked_doc_id = Some(file_id.clone());
 		self.panels.doc_page = page_num;
 		self.panels.problem_to_aim = false;
+		self.panels.words_to_aim = false;
 		let (scroll, at) = (&self.panels.doc_scroll, page_num - 1);
 		// A document that already shows glides to the cited page, laid out as last drawn. Otherwise the
 		// panel opens now or later, or on another document: it opens on the cited page, at rest.
-		if !(showing && self.panels.doc_glide.to_item(scroll, at)) {
+		let glides = showing && self.panels.doc_glide.to_item(scroll, at, marked);
+		if !glides {
 			scroll::place_at_item(scroll, at);
 			self.panels.doc_laid.set(None);
 		}
+		self.panels.doc_marked.set(marked.filter(|_| !glides).map(|marked| (at, marked)));
 		true
 	}
 
 	/// Opens `file_id` at `page_num` in the Document panel, when it is one of the lesson's PDFs.
 	fn open_source_in_document(&mut self, file_id: &SharedString, page_num: usize, cx: &mut Context<Self>) -> bool {
-		if !self.aim_document(file_id, page_num) {
+		if !self.aim_document(file_id, page_num, None) {
 			return false;
 		}
 		self.panels.document_asked = true;
@@ -486,6 +499,7 @@ impl LessonPage {
 	/// and fetches nearby pages for longer PDFs.
 	pub(crate) fn set_doc_page(&mut self, page_num: usize, cx: &mut Context<Self>) {
 		self.panels.problem_to_aim = false;
+		self.panels.words_to_aim = false;
 		if self.panels.doc_page != page_num {
 			self.panels.doc_page = page_num;
 			self.ensure_document_pages_loaded(cx);

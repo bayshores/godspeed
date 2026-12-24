@@ -351,7 +351,7 @@ impl Frame {
 		}
 		let open = self.shortcuts.as_ref()?;
 		let width = dialog::width(px(shortcuts::WIDTH), window, cx);
-		let card = Card { name: shortcuts::NAME, title: shortcuts::TITLE.into(), width, body: shortcuts::body(width, cx), has_cancel: false };
+		let card = Card { name: shortcuts::NAME, title: shortcuts::TITLE.into(), width, body: shortcuts::body(width, window, cx), has_cancel: false };
 		let frame = cx.entity();
 		let close = move |window: &mut Window, cx: &mut App| {
 			frame.update(cx, |frame, cx| {

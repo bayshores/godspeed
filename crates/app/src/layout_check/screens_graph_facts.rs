@@ -308,8 +308,34 @@ fn a_groups_arrow_names_its_group() {
 	assert_eq!(label_of(&mut cx, window, arrow), Some(format!("Fold {group}")));
 }
 
+/// A search opens every group it lists, so an arrow takes no press meanwhile, and the folds are as
+/// the learner left them once the search is cleared.
+#[test]
+fn a_groups_arrow_takes_no_press_while_a_search_is_typed() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	cx.update(|cx| graph.update(cx, |g, cx| g.land_fixture(many_facts(), Vec::new(), cx)));
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("graph", "all-facts"));
+
+	let search = cx.update(|cx| graph.read(cx).facts_search.clone());
+	cx.update_window(window, |_, window, cx| search.update(cx, |input, cx| input.replace_all("rare", window, cx))).unwrap();
+	settle(&mut cx, window);
+	assert!(shown(&mut cx, window, ctl("graph", "pick-fact-0-0")), "the search does not show its first match");
+	click_and_settle(&mut cx, window, ctl("graph", "fold-group-0"));
+	assert!(cx.update(|cx| graph.read(cx).open_groups.is_empty()), "a press on the arrow changed a fold that does not show");
+
+	cx.update_window(window, |_, window, cx| search.update(cx, |input, cx| input.replace_all("", window, cx))).unwrap();
+	settle(&mut cx, window);
+	assert!(!shown(&mut cx, window, ctl("graph", "pick-fact-0-0")), "the group is open once the search is cleared");
+	click_and_settle(&mut cx, window, ctl("graph", "fold-group-0"));
+	assert!(shown(&mut cx, window, ctl("graph", "pick-fact-0-0")), "the arrow takes no press once the search is cleared");
+}
+
 /// The fixture with 400 facts in All facts, all born in one chat, and every seventh of them rare.
-fn many_facts() -> GraphData {
+pub(super) fn many_facts() -> GraphData {
 	let mut data = populated_graph_fixture();
 	let snap = data.snapshot.as_mut().expect("the fixture has a snapshot");
 	let one = snap.propositions[0].clone();

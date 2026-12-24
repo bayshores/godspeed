@@ -3,7 +3,7 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::records::changelog::{changelog, compare_versions};
 use gs_json::Json;
 
@@ -11,6 +11,7 @@ use crate::kit::deadlines::model::month_day;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys;
 use crate::kit::reg;
+use crate::kit::scroll_edges::{SCROLL_GUTTER, with_panel_fades};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 
@@ -99,6 +100,7 @@ pub(crate) fn whats_new_overlay(
 		.enumerate()
 		.map(|(idx, entry)| entry_section(entry, idx, single, cx))
 		.collect();
+	let scroll = window.use_keyed_state("whats-new:scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
 	let body_scroll = v_flex()
 		.id(reg("scroll:whats-new:list"))
 		.w_full()
@@ -106,9 +108,11 @@ pub(crate) fn whats_new_overlay(
 		.flex_shrink(1.)
 		.min_h_0()
 		.overflow_y_scroll()
+		.track_scroll(&scroll)
 		.gap(px(18.))
 		.children(sections)
 		.test_support();
+	let body_scroll = with_panel_fades(body_scroll, &scroll).mr(px(-SCROLL_GUTTER));
 	let got_it = keys::main(DIALOG_NAME, "done", "Got it", cx).on_click(move |_, window, cx| foot_close(window, cx));
 	let foot = h_flex().w_full().flex_none().justify_end().pt(px(8.)).child(got_it);
 	// The notes shrink to scroll once the card meets the window's foot, so Got it stays in reach.

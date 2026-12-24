@@ -33,7 +33,8 @@ pub(crate) fn zoom_strip(spec: ZoomStrip, cx: &App) -> Div {
 	let zoom_out = plate("zoom-out", "Zoom out")
 		.disabled(spec.disable_out)
 		.child(PixelIcon::new(PixelGlyph::Minus).color(tokens.text.one))
-		.on_click(move |ev, w, cx| (spec.on_out)(ev, w, cx));
+		.on_click(move |ev, w, cx| (spec.on_out)(ev, w, cx))
+		.repeats();
 	let zoom_pct = Key::new(ctl(spec.page, "zoom-reset"), KeyKind::Row)
 		.h(tokens.size.key)
 		.px(px(8.))
@@ -47,7 +48,8 @@ pub(crate) fn zoom_strip(spec: ZoomStrip, cx: &App) -> Div {
 	let zoom_in = plate("zoom-in", "Zoom in")
 		.disabled(spec.disable_in)
 		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.one))
-		.on_click(move |ev, w, cx| (spec.on_in)(ev, w, cx));
+		.on_click(move |ev, w, cx| (spec.on_in)(ev, w, cx))
+		.repeats();
 	h_flex()
 		.relative()
 		.flex_none()

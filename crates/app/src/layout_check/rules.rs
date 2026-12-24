@@ -174,12 +174,17 @@ impl Found {
 		self.around.iter().any(|name| name.starts_with("reg:scroll:"))
 	}
 
+	/// The name of an enabled control and the part of it a press reaches now.
+	pub(super) fn pressable(&self) -> Option<(&str, Bounds<Pixels>)> {
+		(self.is(&["ctl:"]) && !self.disabled && self.visible).then(|| (self.name.as_str(), self.shown.intersect(&self.answers)))
+	}
+
 	/// The part of it the clipping regions around it show.
 	pub(super) fn shown(&self) -> Bounds<Pixels> {
 		self.shown
 	}
 
-	fn region_base(&self) -> &str {
+	pub(super) fn region_base(&self) -> &str {
 		region_base(&self.name)
 	}
 

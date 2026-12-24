@@ -210,7 +210,7 @@ fn the_font_list_opens_under_its_key() {
 	let (key, list, breaches) = cx
 		.update_window(window, |_, window, _| {
 			let found = Found::all(&window.elements());
-			(window.find(ctl(PAGE, "font-trigger")).bounds(), window.find(reg("settings:font-menu")).bounds(), rules::key_in_sight(&found))
+			(window.find(ctl(PAGE, "font-trigger")).bounds(), window.find(reg("menu:settings-font")).bounds(), rules::key_in_sight(&found))
 		})
 		.unwrap();
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
@@ -224,7 +224,7 @@ fn the_font_list_opens_under_its_key() {
 	settle(&mut cx, window);
 	reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-trigger"));
 	settle(&mut cx, window);
-	let (key, list) = cx.update_window(window, |_, window, _| (window.find(ctl(PAGE, "font-trigger")).bounds(), window.find(reg("settings:font-menu")).bounds())).unwrap();
+	let (key, list) = cx.update_window(window, |_, window, _| (window.find(ctl(PAGE, "font-trigger")).bounds(), window.find(reg("menu:settings-font")).bounds())).unwrap();
 	assert!(list.right() - key.right() < px(0.5), "larger text puts the list past its key: {list:?} {key:?}");
 }
 
@@ -473,9 +473,9 @@ fn escape_closes_settings_layers_then_leaves_settings() {
 	open_settings_tab(&mut cx, window, &frame, SettingsSection::Appearance);
 	reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-trigger"));
 	settle(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("settings:font-menu")).is_some()).unwrap());
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("menu:settings-font")).is_some()).unwrap());
 	press_escape(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("settings:font-menu")).is_none()).unwrap());
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("menu:settings-font")).is_none()).unwrap());
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Settings, "first Esc only closes the font menu");
 	press_escape(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), origin, "second Esc leaves Settings back to the previous page");

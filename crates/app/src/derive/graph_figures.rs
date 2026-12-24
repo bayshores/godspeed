@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::graph::{InView, Proj, Rect, fact_is_lit};
-use super::graph_layout::{Cluster, NameSide, Sky, Star, name_box, stable_hash};
+use super::graph_layout::{Cluster, Sky, Star, name_box, stable_hash};
 use crate::records::graph::{GraphChainRecord, GraphFactRecord, GraphTopicLink};
 
 /// A routed edge as sampled `(x, y)` points, arrival unit direction `(ux, uy)`, and curve sign.
@@ -406,14 +406,15 @@ pub(crate) enum CanvasHit {
 	Topic(String),
 }
 
-/// Hit-tests a screen point `(sx, sy)` against stars first (when near or ungrouped), then topics,
-/// whose names are on the side `name_side` tells.
+/// Hit-tests a screen point `(sx, sy)` against stars first (when near or ungrouped), then every
+/// topic's squares, then the names where `name_drawn` tells they are drawn: a name can lie over the
+/// squares of another topic, and a press there means the squares.
 pub(crate) fn hit_test(
 	sky: &Sky,
 	proj: Proj,
 	near: bool,
 	places: &HashMap<String, (f32, f32)>,
-	name_side: impl Fn(&str) -> NameSide,
+	name_drawn: impl Fn(&str) -> Option<Rect>,
 	sx: f32,
 	sy: f32,
 ) -> Option<CanvasHit> {
@@ -434,20 +435,14 @@ pub(crate) fn hit_test(
 	{
 		return Some(CanvasHit::Fact(id.to_owned()));
 	}
-	for k in &sky.clusters {
-		if k.muted {
-			continue;
-		}
+	let topics = || sky.clusters.iter().filter(|k| !k.muted);
+	let in_squares = |k: &&Cluster| {
 		let (cx, cy) = proj.screen(k.cx, k.cy);
-		if (sx - cx).hypot(sy - cy) <= k.r * proj.k + 8. {
-			return Some(CanvasHit::Topic(k.topic_id.clone()));
-		}
-		let nb = name_side(&k.topic_id).place(name_box(k), k.cy);
-		let (x0, y0) = proj.screen(nb.x0, nb.y0);
-		let (x1, y1) = proj.screen(nb.x1, nb.y1);
-		if sx >= x0 - 6. && sx <= x1 + 6. && sy >= y0 - 4. && sy <= y1 + 4. {
-			return Some(CanvasHit::Topic(k.topic_id.clone()));
-		}
+		(sx - cx).hypot(sy - cy) <= k.r * proj.k + 8.
+	};
+	let in_name = |k: &&Cluster| name_drawn(&k.topic_id).is_some_and(|at| sx >= at.x0 - 6. && sx <= at.x1 + 6. && sy >= at.y0 - 4. && sy <= at.y1 + 4.);
+	if let Some(k) = topics().find(in_squares).or_else(|| topics().find(in_name)) {
+		return Some(CanvasHit::Topic(k.topic_id.clone()));
 	}
 	best_star.map(|(_, id)| CanvasHit::Fact(id.to_owned()))
 }
@@ -501,14 +496,29 @@ mod tests {
 		let proj = project(home_cam(frame), frame);
 		let k = sky1.cluster("t_prob").unwrap();
 		let (sx, sy) = proj.screen(k.cx, k.cy);
-		let hit = |side: NameSide, sx: f32, sy: f32| hit_test(&sky1, proj, false, &figs.places, |_| side, sx, sy);
-		assert_eq!(hit(NameSide::Below, sx, sy), Some(CanvasHit::Topic("t_prob".to_owned())));
+		let hit = |name: Option<Rect>, sx: f32, sy: f32| hit_test(&sky1, proj, false, &figs.places, |id| name.filter(|_| id == "t_prob"), sx, sy);
+		assert_eq!(hit(None, sx, sy), Some(CanvasHit::Topic("t_prob".to_owned())));
 
-		// A name answers the pointer on the side it is drawn.
-		let above = NameSide::Above.place(name_box(k), k.cy);
-		let (nx, ny) = proj.screen(k.cx, above.y0 + 1.);
-		assert_eq!(hit(NameSide::Above, nx, ny), Some(CanvasHit::Topic("t_prob".to_owned())));
-		assert_eq!(hit(NameSide::Below, nx, ny), None);
+		// A name answers the pointer where it is drawn, and nowhere while it is not.
+		let (nx, ny) = proj.screen(k.cx, k.cy - k.r - 23.);
+		let drawn = Rect { x0: nx - 40., x1: nx + 40., y0: ny - 8., y1: ny + 8. };
+		assert_eq!(hit(Some(drawn), nx, ny), Some(CanvasHit::Topic("t_prob".to_owned())));
+		assert_eq!(hit(None, nx, ny), None);
+	}
+
+	#[test]
+	fn a_topics_squares_win_over_another_name_drawn_on_them() {
+		let (topics, links, facts, _) = mk_fixture();
+		let (sky, scale) = fit_picture(&topics, &links, &facts, 1000., 600.);
+		let frame = CamFrame::new((1000., 600.), scale, (sky.width, sky.height));
+		let proj = project(home_cam(frame), frame);
+		for (named, under) in [("t_prob", "t_bayes"), ("t_bayes", "t_prob")] {
+			let k = sky.cluster(under).unwrap();
+			let (sx, sy) = proj.screen(k.cx, k.cy);
+			let drawn = Rect { x0: sx - 40., x1: sx + 40., y0: sy - 8., y1: sy + 8. };
+			let hit = hit_test(&sky, proj, false, &HashMap::new(), |id| (id == named).then_some(drawn), sx, sy);
+			assert_eq!(hit, Some(CanvasHit::Topic(under.to_owned())), "the name of {named} took a press on the squares of {under}");
+		}
 	}
 
 	#[test]

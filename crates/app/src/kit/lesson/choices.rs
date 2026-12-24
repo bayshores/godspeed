@@ -17,6 +17,7 @@ use super::{code_question, review};
 use crate::derive::lesson::Verdict;
 use crate::kit::focus;
 use crate::kit::glass::{self, pushed};
+use crate::kit::keys::once;
 use crate::kit::rise_in::rise_since;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::press::{self, Hold};
@@ -296,7 +297,7 @@ fn open_choice_plate(
 		.flex()
 		.flex_col()
 		.cursor_pointer()
-		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick(at, cx)))
+		.on_click(once(move |_, cx| page.update(cx, |page, cx| page.pick(at, cx))))
 		.child(glass::scaled(plate, press::scale(held, cx)))
 		.test_support();
 	focus::take(hold.wire(outer), &id, radius, window, cx).into_any_element()

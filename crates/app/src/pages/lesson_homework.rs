@@ -12,7 +12,7 @@ use super::lesson::{Block, LessonPage, Waits};
 use super::lesson_drafts::valid_picks;
 use super::lesson_sent::SentPicks;
 use crate::bridge;
-use crate::derive::lesson_dock::{ProblemPlace, problem_place};
+use crate::derive::lesson_dock::{ProblemPlace, marked_span, problem_place};
 use crate::motion::moment::Moment;
 use crate::motion::scroll;
 use crate::records::lesson_sheets::{EndNotesData, LessonExtras, OpenProblem, PosedProblem, ProblemListItem, fetch_problem_piece_png};
@@ -307,7 +307,10 @@ impl LessonPage {
 	/// unless it is sent or scrolled elsewhere first.
 	pub(super) fn aim_at_open_problem(&mut self, cx: &mut Context<Self>) {
 		let place = self.open_problem_place();
-		let aimed = place.as_ref().is_some_and(|place| self.aim_document(&place.file_id, place.page));
+		let aimed = place.as_ref().is_some_and(|place| {
+			let marked = marked_span(place.boxes.iter().filter(|part| part.page == place.page).map(|part| [part.x, part.y, part.w, part.h]));
+			self.aim_document(&place.file_id, place.page, marked)
+		});
 		if aimed && self.panels.document_open() {
 			self.ensure_document_pages_loaded(cx);
 		}

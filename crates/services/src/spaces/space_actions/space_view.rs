@@ -4,7 +4,7 @@ use gs_base::clock;
 use gs_core::contracts::space::Replies;
 use gs_core::messages::native_messages::format_space_files;
 use gs_core::spaces::file_state::FileStatus;
-use gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS;
+use gs_engine::turn::tool_execute::TextSize;
 use gs_json::{Json, Obj, json};
 
 use crate::App;
@@ -181,31 +181,30 @@ impl SpaceActions {
 	}
 }
 
-/// Keeps `view`'s serialized JSON within `TOOL_RESULT_MAX_CHARS` by trimming only trailing lines
-/// of `view["files"]` when present, so `topics`, `today`, `deadlines`, `lessons`, and `path`
+/// Keeps `view`'s serialized JSON within one tool answer by trimming only trailing lines of
+/// `view["files"]` when present, so `topics`, `today`, `deadlines`, `lessons`, and `path`
 /// stay intact and the returned JSON remains valid.
 pub(super) fn fit_files_in_view(view: &mut Json) {
-	if gs_json::stringify(view).chars().count() <= TOOL_RESULT_MAX_CHARS {
+	let size = |value: &Json| TextSize::of(&gs_json::stringify(value));
+	if size(view).fits(TextSize::ANSWER) {
 		return;
 	}
 	let Some(files) = view["files"].as_str().map(str::to_owned) else { return };
 	let Some(obj) = view.as_obj_mut() else { return };
 	obj.insert("files", "");
-	let base_chars = gs_json::stringify(&Json::Obj(obj.clone())).chars().count();
-	let json_inner_len = |s: &str| gs_json::stringify(&Json::Str(s.to_owned())).chars().count().saturating_sub(2);
+	let base = size(&Json::Obj(obj.clone()));
+	let inside = |text: &str| size(&Json::from(text)).less(TextSize::of("\"\""));
 	let lines: Vec<&str> = files.split('\n').collect();
 	let total = lines.len();
-	let notice = format!("\n\n[Showing part of {total} lines to fit {TOOL_RESULT_MAX_CHARS} characters. Pass name to filter space files.]");
-	let notice_encoded = json_inner_len(&notice);
-	let budget = TOOL_RESULT_MAX_CHARS.saturating_sub(base_chars + notice_encoded);
+	let notice = format!("\n\n[Showing part of {total} lines to fit one answer. Pass name to filter space files.]");
+	let room = TextSize::ANSWER.less(base + inside(&notice));
 	let mut kept: Vec<&str> = Vec::new();
-	let mut used = 0;
+	let mut used = TextSize::default();
 	for line in &lines {
-		let add = json_inner_len(line) + if kept.is_empty() { 0 } else { 2 };
-		if used + add > budget {
+		used = used + inside(line) + if kept.is_empty() { TextSize::default() } else { inside("\n") };
+		if !used.fits(room) {
 			break;
 		}
-		used += add;
 		kept.push(line);
 	}
 	let trimmed = if kept.is_empty() { notice.trim_start().to_owned() } else { format!("{}{notice}", kept.join("\n")) };
@@ -214,6 +213,9 @@ pub(super) fn fit_files_in_view(view: &mut Json) {
 
 #[cfg(test)]
 mod tests {
+	use std::path::Path;
+	use std::sync::Arc;
+
 	use gs_core::spaces::today_note::local_day;
 	use gs_core::study::deadline_plan::add_days;
 
@@ -280,7 +282,7 @@ mod tests {
 		let text = filtered["files"].str_or_empty();
 		assert!(text.contains("f_hw7") && text.contains("HW7_F26.pdf") && text.contains("Homework/HW7_F26.pdf"), "{text}");
 		assert!(!text.contains("Lecture 0.pdf"), "{text}");
-		assert!(gs_json::stringify(&filtered).chars().count() < TOOL_RESULT_MAX_CHARS);
+		assert!(TextSize::of(&gs_json::stringify(&filtered)).fits(TextSize::ANSWER));
 
 		// Explicit `files: false` with `name` still lists matching files because `name` implies `files: true`.
 		let (explicit_false, _) = value(actions(&app).read_space(&json!({ "space_id": space_id, "files": false, "name": "hw7" })));
@@ -311,16 +313,14 @@ mod tests {
 		assert!(view["deadlines"][1].get("assignment").is_none(), "{:?}", view["deadlines"][1]);
 	}
 
-	#[test]
-	fn oversized_files_list_and_twenty_done_deadlines_keep_valid_json_and_metadata() {
-		let root = scratch_dir("space-view-500");
-		let app = test_app(&root);
+	/// A space with 500 files deep in its linked folder, each named after `word`.
+	fn space_of_500_files(app: &Arc<App>, root: &Path, word: &str) -> String {
 		let folder = root.join("course");
 		std::fs::create_dir_all(&folder).unwrap();
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
 		let deep = "nested/".repeat(25);
 		let files: Vec<Json> = (0..500)
-			.map(|i| json!({ "id": format!("f_{i}"), "origin": "linked", "name": format!("Lecture_{i:03}.pdf"), "path": format!("{deep}Lecture_{i:03}.pdf"), "kind": "study", "contentFp": "", "status": "ready", "addedAt": "t" }))
+			.map(|i| json!({ "id": format!("f_{i}"), "origin": "linked", "name": format!("{word}_{i:03}.pdf"), "path": format!("{deep}{word}_{i:03}.pdf"), "kind": "study", "contentFp": "", "status": "ready", "addedAt": "t" }))
 			.collect();
 		app.stores.spaces
 			.rewrite_space(&space_id, |r| {
@@ -331,6 +331,25 @@ mod tests {
 				next
 			})
 			.unwrap();
+		space_id
+	}
+
+	#[test]
+	fn a_long_list_of_japanese_file_names_is_cut_to_what_one_answer_holds() {
+		let root = scratch_dir("space-view-japanese");
+		let app = test_app(&root);
+		let space_id = space_of_500_files(&app, &root, &"\u{5B66}".repeat(60));
+		let (view, _) = value(actions(&app).read_space(&json!({ "space_id": space_id, "files": true })));
+		let size = TextSize::of(&gs_json::stringify(&view));
+		assert!(size.fits(TextSize::ANSWER) && size.bytes > 38_000, "{size:?}");
+		assert!(view["files"].str_or_empty().contains("Pass name to filter space files."));
+	}
+
+	#[test]
+	fn oversized_files_list_and_twenty_done_deadlines_keep_valid_json_and_metadata() {
+		let root = scratch_dir("space-view-500");
+		let app = test_app(&root);
+		let space_id = space_of_500_files(&app, &root, "Lecture");
 		let covered: Vec<String> = (0..40).map(|i| format!("f_{i}")).collect();
 		for i in 0..20 {
 			app.stores.spaces
@@ -345,7 +364,7 @@ mod tests {
 
 		let (view, _) = value(actions(&app).read_space(&json!({ "space_id": space_id, "files": true })));
 		let raw = gs_json::stringify(&view);
-		assert!(raw.chars().count() <= TOOL_RESULT_MAX_CHARS, "got {} chars", raw.chars().count());
+		assert!(TextSize::of(&raw).fits(TextSize::ANSWER), "{:?}", TextSize::of(&raw));
 		let reparsed = gs_json::parse(&raw).expect("workspace read_space must remain valid JSON");
 		assert!(reparsed["today"].truthy() && reparsed["topics"].as_arr().is_some() && reparsed["lessons"].as_arr().is_some());
 		let deadlines = reparsed["deadlines"].as_arr().unwrap();

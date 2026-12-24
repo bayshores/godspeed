@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::SharedString;
+use gs_base::text::trim_message;
 use gs_core::session::question_core::choice_letter;
 use gs_json::Json;
 
@@ -164,9 +165,9 @@ pub(crate) fn step_sheets(messages: &[Vec<SheetPart>], plan_labels: &HashMap<Str
 
 /// Formats what an open homework problem's Send sends: the picked letters in order as a sentence
 /// (`"I picked A."`, `"I picked A and C."`, `"I picked A, B and C."`), followed by a blank line
-/// and the trimmed work text when any was typed.
+/// and the work text when any was typed.
 pub(crate) fn problem_message(picked: &[usize], work: &str) -> String {
-	let text = work.trim();
+	let text = trim_message(work);
 	let mut sorted: Vec<usize> = picked.to_vec();
 	sorted.sort_unstable();
 	sorted.dedup();
@@ -292,6 +293,7 @@ mod tests {
 		assert_eq!(problem_message(&[0], ""), "I picked A.");
 		assert_eq!(problem_message(&[2, 0], ""), "I picked A and C.");
 		assert_eq!(problem_message(&[2, 0, 1, 0], "  because of symmetry "), "I picked A, B and C.\n\nbecause of symmetry");
+		assert_eq!(problem_message(&[0], "    x = 1\n    y = 2"), "I picked A.\n\n    x = 1\n    y = 2");
 	}
 
 	#[test]

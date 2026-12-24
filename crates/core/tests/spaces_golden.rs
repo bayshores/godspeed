@@ -180,6 +180,7 @@ fn space_tool_text_matches_node() {
 		("folderPath", a.folder_path),
 		("fileKind", a.file_kind),
 		("fileIds", a.file_ids),
+		("deadlineId", a.deadline_id),
 		("deadlineKind", a.deadline_kind),
 		("deadlineName", a.deadline_name),
 		("deadlineLesson", a.deadline_lesson),

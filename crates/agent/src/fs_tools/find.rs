@@ -54,7 +54,7 @@ pub fn find_tool(protected: Arc<Protected>) -> Arc<dyn Tool> {
 
 fn find_within(dir: &Path, pattern: &str, limit: usize, guard: &Protected, abort: &Abort, timeout_ms: i64) -> Result<Json, String> {
 	existing_dir(dir)?;
-	let matcher = GlobMatcher::new(pattern);
+	let matcher = GlobMatcher::in_folder(pattern, "pattern", dir, guard.home())?;
 	let mut matches: Vec<String> = Vec::new();
 	let mut limit_reached = false;
 	let walked = walk_files_within(dir, abort, guard, timeout_ms, |_, relative| {
@@ -88,8 +88,9 @@ fn find_within(dir: &Path, pattern: &str, limit: usize, guard: &Protected, abort
 			format!("No files found matching pattern in {}", resolve(dir).display())
 		}));
 	}
-	let (kept, truncated) = cap_lines(&matches);
-	let limit_notice = format!("{} limit reached", output_limit());
+	let (kept, cut_by) = cap_lines(&matches);
+	let truncated = cut_by.is_some();
+	let limit_notice = format!("{} limit reached", cut_by.unwrap_or_else(output_limit));
 	let mut notices = Vec::new();
 	if limit_reached || matches.len() >= limit {
 		notices.push(format!("{limit} results limit reached"));
@@ -100,7 +101,7 @@ fn find_within(dir: &Path, pattern: &str, limit: usize, guard: &Protected, abort
 	if walked.timed_out {
 		notices.push(timeout_notice(dir, &walked.unreached_dirs, true));
 	}
-	Ok(Json::Str(join_with_notices(kept, notices, &limit_notice)))
+	Ok(Json::Str(join_with_notices(kept.to_vec(), notices, &limit_notice)))
 }
 
 #[cfg(test)]
@@ -115,6 +116,39 @@ mod tests {
 		let guard = Protected::new(dir.path(), &dir.path().join("data"));
 		let found = find_within(dir.path(), "*\u{dc}bung*", DEFAULT_LIMIT, &guard, &Abort::new(), WALK_TIMEOUT_MS).unwrap();
 		assert!(found.as_str().unwrap().contains("U\u{308}bung 7.pdf"), "{found:?}");
+	}
+
+	#[test]
+	fn a_pattern_with_a_full_path_is_refused_with_the_call_to_make() {
+		let home = TempDir::new("find-full-path");
+		home.put("Documents/CSE21/hw7.pdf", "");
+		let guard = Protected::new(home.path(), &home.path().join("data"));
+		let course = home.path().join("Documents").join("CSE21");
+		let refused = |dir: &Path, pattern: &str| find_within(dir, pattern, DEFAULT_LIMIT, &guard, &Abort::new(), WALK_TIMEOUT_MS).unwrap_err();
+		let call = |path: &str, pattern: &str| format!("The pattern is matched from the search folder, so it cannot start with a full path. Make the same call with path \"{path}\" and pattern \"{pattern}\".");
+		assert_eq!(refused(home.path(), "~/Documents/CSE21/*.pdf"), call("~/Documents/CSE21", "*.pdf"));
+		assert_eq!(refused(home.path(), "~/Documents/**/hw?.pdf"), call("~/Documents", "**/hw?.pdf"));
+		assert_eq!(refused(home.path(), "~/*.pdf"), call("~", "*.pdf"));
+		assert_eq!(refused(home.path(), "~/Documents/"), call("~/Documents", "*"));
+		// The home folder's full path, in a search below it, and the search folder's own.
+		let (top, folder) = (home.path().display().to_string().replace('\\', "/"), course.display().to_string().replace('\\', "/"));
+		assert_eq!(refused(&course, &format!("{top}/Documents/hw7.pdf")), call(&format!("{top}/Documents"), "hw7.pdf"));
+		assert_eq!(refused(&course, &format!("{folder}/*.pdf")), call(&folder, "*.pdf"));
+		assert_eq!(refused(&course, &folder), call(&folder, "*"));
+	}
+
+	#[test]
+	fn a_pattern_starts_at_the_search_folder_with_a_slash_or_a_dot() {
+		let home = TempDir::new("find-from-folder");
+		home.put("README.md", "");
+		home.put("notes/README.md", "");
+		let guard = Protected::new(home.path(), &home.path().join("data"));
+		let found = |pattern: &str| find_within(home.path(), pattern, DEFAULT_LIMIT, &guard, &Abort::new(), WALK_TIMEOUT_MS).unwrap();
+		assert_eq!(found("./notes/*.md").as_str(), Some("notes/README.md"));
+		assert_eq!(found("/README.md").as_str(), Some("README.md"), "a leading slash is the top of the search folder");
+		// A folder whose name only starts like the home folder's is not the home folder.
+		let beside = format!("{}-old/*.md", home.path().display());
+		assert!(found(&beside).as_str().unwrap().starts_with("No files found matching pattern"));
 	}
 
 	#[test]

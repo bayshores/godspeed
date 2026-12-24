@@ -3,6 +3,7 @@
 
 
 use gpui_kit::{App, Context, SharedString};
+use gs_base::text::trim_message;
 use gs_core::messages::attachments::ChatAttachment;
 use gs_core::messages::input_events::{About, ChatInput};
 use gs_core::session::turn_cause::{TurnCause, help_or_message};
@@ -196,7 +197,7 @@ impl LessonPage {
 				let words: SharedString = if use_picks {
 					problem_message(&self.homework.problem_picked, &raw).into()
 				} else {
-					raw.trim().to_owned().into()
+					trim_message(&raw).to_owned().into()
 				};
 				let (steers, has_files) = (self.busy(), self.writing.read(cx).has_files());
 				if (words.is_empty() && !has_files) || (steers && has_files) {
@@ -204,7 +205,7 @@ impl LessonPage {
 				}
 				let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
 				self.writing.update(cx, |box_, cx| box_.clear(cx));
-				let picks = if use_picks { self.homework.take_picks(raw.trim()) } else { None };
+				let picks = if use_picks { self.homework.take_picks(trim_message(&raw)) } else { None };
 				self.persist_draft(cx);
 				if steers {
 					self.send_steer(words, picks, cx);

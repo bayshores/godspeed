@@ -1,6 +1,8 @@
 //! Parity with Node for the knowledge-graph logic: tests/golden/graph.json (recorded from the Node server) holds `{ op, input,
 //! expected }` per case. Each op replays on the input and must give `expected`, key order
-//! included. Seed-data outputs are digests (`$sha`, `$len`) of the JSON text.
+//! included. Seed-data outputs are digests (`$sha`, `$len`) of the JSON text. One rule differs from
+//! Node's, and its cases say so: a chain that others derive stays in the ledger and is left out of
+//! a read.
 
 mod compare;
 mod ledgers;

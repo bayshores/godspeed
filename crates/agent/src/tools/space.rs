@@ -24,7 +24,7 @@ pub struct SpaceToolContext {
 	/// The lesson's space card as it stands now; none when the space is gone, Err when its graph
 	/// cannot be read.
 	pub space_card: Arc<dyn Fn() -> Result<Option<Json>, String> + Send + Sync>,
-	/// The [Today] note (date, time, open deadlines), added after the card.
+	/// The [Today] note (date, time, open deadlines) and the deadlines' ids, added after the card.
 	pub today_note: Option<Arc<dyn Fn() -> String + Send + Sync>>,
 	/// Search over the space's files: with it, search_space_files and read_passage exist.
 	pub search: Option<Arc<SpaceSearch>>,
@@ -56,7 +56,7 @@ fn read_space_tool(ctx: &SpaceToolContext) -> FnTool {
 	let (space_card, today_note) = (ctx.space_card.clone(), ctx.today_note.clone());
 	let description = "Read the current card of this lesson's space: the space name, the learner's description of the space, how many files it has, and the topics of its knowledge graph. \
 		Use it for space details that changed since the lesson started. To find something inside the files, use search_space_files instead. \
-		It also returns today's date and time and the space's open deadlines (the [Today] note).";
+		It also returns today's date and time and the space's open deadlines with their ids (the [Today] note).";
 	let files = boolean("true lists space files with their ids and paths. Pass name to filter a large space instead of listing every file.");
 	let name = string("Filter listed files to those whose name contains this text (case ignored). Implies files: true.");
 	FnTool::server("read_space", description, object(&[], vec![("files", files), ("name", name)]), move |args, _ctx| {

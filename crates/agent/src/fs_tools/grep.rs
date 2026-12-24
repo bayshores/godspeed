@@ -10,10 +10,11 @@ use gs_base::regexp::new_regexp;
 use gs_base::{clock, fsx};
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::tool::Tool;
+use gs_engine::turn::tool_execute::TextSize;
 use gs_json::Json;
 
 use super::fs_shared::{
-	GREP_MAX_LINE_LENGTH, SpaceFileLookup, WALK_TIMEOUT_MS, format_size, fs_body_limit, is_binary_file, join_with_notices, lines_with_ends, off_thread, output_limit, resolve_source_path, space_pdf_redirect,
+	FS_BODY, GREP_MAX_LINE_LENGTH, SpaceFileLookup, WALK_TIMEOUT_MS, format_size, is_binary_file, join_with_notices, limit_passed, line_size, lines_with_ends, off_thread, output_limit, resolve_source_path, space_pdf_redirect,
 	truncate_grep_line, without_end,
 };
 use super::glob::GlobMatcher;
@@ -118,7 +119,7 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, guard: &Protected, abor
 	let (mut timed_out, mut aborted, mut skipped_library) = (false, false, false);
 	let mut unreached_dirs: Vec<String> = Vec::new();
 	if is_directory {
-		let glob = req.glob.as_deref().map(GlobMatcher::new);
+		let glob = req.glob.as_deref().map(|glob| GlobMatcher::in_folder(glob, "glob", &req.path, guard.home())).transpose()?;
 		let walked = walk_files(&req.path, abort, guard, |full, relative| {
 			if glob.as_ref().is_none_or(|g| g.matches(relative)) {
 				targets.push(Target { full: full.to_owned(), name: relative.to_owned() });
@@ -153,7 +154,7 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, guard: &Protected, abor
 
 	// The walk's deadline only bounds collecting; reading every collected file could run for
 	// minutes, so the scan has the same budget.
-	let mut scan = Scan { req, regex: &regex, in_pieces, missed_in_pieces: false, abort, deadline: clock::now_ms() + WALK_TIMEOUT_MS, aborted, timed_out: false, out: Vec::new(), out_chars: 0, output_capped: false, match_count: 0, limit_reached: false, lines_truncated: false, skipped_dataless: 0, skipped_library };
+	let mut scan = Scan { req, regex: &regex, in_pieces, missed_in_pieces: false, abort, deadline: clock::now_ms() + WALK_TIMEOUT_MS, aborted, timed_out: false, out: Vec::new(), size: TextSize::default(), capped_by: None, match_count: 0, limit_reached: false, lines_truncated: false, skipped_dataless: 0, skipped_library };
 	for target in &targets {
 		if scan.is_over() {
 			break;
@@ -163,7 +164,7 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, guard: &Protected, abor
 			break;
 		}
 		scan.file(target);
-		if scan.limit_reached || scan.output_capped {
+		if scan.limit_reached || scan.capped_by.is_some() {
 			break;
 		}
 	}
@@ -200,8 +201,9 @@ struct Scan<'a> {
 	aborted: bool,
 	timed_out: bool,
 	out: Vec<String>,
-	out_chars: usize,
-	output_capped: bool,
+	size: TextSize,
+	/// The ceiling that the next match would have passed.
+	capped_by: Option<String>,
 	match_count: usize,
 	limit_reached: bool,
 	lines_truncated: bool,
@@ -239,10 +241,9 @@ impl Scan<'_> {
 			return;
 		}
 		let Some(content) = read_searchable(path) else { return };
-		let limit = fs_body_limit();
 		let lines: Vec<&str> = lines_with_ends(&content).into_iter().map(without_end).collect();
 		for (i, line) in lines.iter().enumerate() {
-			if self.output_capped || self.is_over() {
+			if self.capped_by.is_some() || self.is_over() {
 				break;
 			}
 			if !self.is_in(line) {
@@ -260,12 +261,12 @@ impl Scan<'_> {
 				self.lines_truncated |= was_truncated;
 				// `:` marks the match, `-` its context.
 				let out_line = if current == number { format!("{}:{current}: {shown}", target.name) } else { format!("{}-{current}- {shown}", target.name) };
-				let add = out_line.chars().count() + usize::from(!self.out.is_empty());
-				if self.out_chars + add > limit {
-					self.output_capped = true;
+				let with_it = self.size + line_size(&out_line, self.out.is_empty());
+				if !with_it.fits(FS_BODY) {
+					self.capped_by = Some(limit_passed(with_it));
 					break;
 				}
-				self.out_chars += add;
+				self.size = with_it;
 				self.out.push(out_line);
 			}
 		}
@@ -296,7 +297,8 @@ impl Scan<'_> {
 			}
 			return if skipped.is_empty() { "No matches found".to_owned() } else { format!("No matches found ({}).", skipped.join("; ")) };
 		}
-		let limit_notice = format!("{} limit reached", output_limit());
+		let capped = self.capped_by.is_some();
+		let limit_notice = format!("{} limit reached", self.capped_by.unwrap_or_else(output_limit));
 		let mut notices = Vec::new();
 		if self.limit_reached || self.match_count >= self.req.limit {
 			notices.push(format!("{} matches limit reached", self.req.limit));
@@ -304,7 +306,7 @@ impl Scan<'_> {
 		if self.lines_truncated {
 			notices.push(format!("Some lines truncated to {GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines"));
 		}
-		if self.output_capped {
+		if capped {
 			notices.push(limit_notice.clone());
 		}
 		if timed_out {
@@ -353,6 +355,22 @@ mod tests {
 	}
 
 	#[test]
+	fn a_glob_with_a_full_path_is_refused_with_the_call_to_make() {
+		let home = crate::fs_tools::tests::TempDir::new("grep-full-path");
+		home.put("Documents/CSE21/notes.md", "needle");
+		let guard = Protected::new(home.path(), &home.path().join("data"));
+		let search = |glob: &str| {
+			let req = Request { given: String::new(), path: home.path().to_path_buf(), pattern: "needle".to_owned(), glob: Some(glob.to_owned()), ignore_case: false, literal: true, context: 0, limit: DEFAULT_LIMIT };
+			grep(&req, None, &guard, &Abort::new())
+		};
+		let call = |path: &str| format!("The glob is matched from the search folder, so it cannot start with a full path. Make the same call with path \"{path}/Documents/CSE21\" and glob \"*.md\".");
+		assert_eq!(search("~/Documents/CSE21/*.md").unwrap_err(), call("~"));
+		let top = home.path().display().to_string().replace('\\', "/");
+		assert_eq!(search(&format!("{top}/Documents/CSE21/*.md")).unwrap_err(), call(&top));
+		assert_eq!(search("./Documents/CSE21/*.md").unwrap().as_str(), Some("Documents/CSE21/notes.md:1: needle"));
+	}
+
+	#[test]
 	fn skipped_online_only_files_are_reported_in_grep_notices() {
 		let req = Request { given: String::new(), path: std::path::PathBuf::from("/tmp/notes"), pattern: "x".to_owned(), glob: None, ignore_case: false, literal: true, context: 0, limit: DEFAULT_LIMIT };
 		let (regex, abort) = (Re::new("x", ""), Abort::new());
@@ -367,8 +385,8 @@ mod tests {
 			timed_out: false,
 			match_count: out.len(),
 			out,
-			out_chars: 0,
-			output_capped: false,
+			size: TextSize::default(),
+			capped_by: None,
 			limit_reached: false,
 			lines_truncated: false,
 			skipped_dataless,

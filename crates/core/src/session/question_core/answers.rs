@@ -2,6 +2,7 @@
 //! questions (`quiz`, `probe`, `ask_user_question`, `explain`, `recall`, `write_code`, openers,
 //! and review questions).
 
+use gs_base::text::trim_message;
 use gs_base::{clock, time};
 use gs_json::{Json, json};
 
@@ -252,13 +253,13 @@ pub fn build_written_answer_payload(
 	});
 	if let Some(obj) = out.as_obj_mut() {
 		if kind_name == "ask" {
-			let body = if dont_know { DONT_KNOW } else { text.trim() };
+			let body = if dont_know { DONT_KNOW } else { trim_message(text) };
 			if !body.is_empty() {
 				obj.insert("text", body);
 			}
 		} else {
 			if !dont_know && !text.trim().is_empty() {
-				obj.insert("text", text.trim());
+				obj.insert("text", trim_message(text));
 			}
 			if let Some(committed) = committed {
 				obj.insert("committed", committed);
@@ -431,6 +432,8 @@ mod tests {
 		assert_eq!(explain["text"], json!("My answer"));
 		assert_eq!(explain["committed"], json!("Because."));
 		assert_eq!(explain["dontKnow"], json!(false));
+		let code = build_written_answer_payload("Why?", "explain", "explain", None, "    x = 1\n    y = 2\n", false);
+		assert_eq!(code["text"], json!("    x = 1\n    y = 2"));
 
 		let ask_dk = build_written_answer_payload("Topic?", "ask", "ask_user_question", None, "", true);
 		assert_eq!(ask_dk["dontKnow"], json!(false));

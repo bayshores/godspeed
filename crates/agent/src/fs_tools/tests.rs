@@ -587,6 +587,22 @@ async fn grep_cuts_long_lines_and_big_output() {
 	assert!(capped.chars().count() <= gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS);
 }
 
+#[tokio::test]
+async fn japanese_file_names_and_lines_are_listed_as_far_as_codex_keeps_them() {
+	let dir = TempDir::new("japanese-lists");
+	for i in 0..220 {
+		dir.put(&format!("{i:03}-{}.txt", "\u{5B66}".repeat(70)), "\u{5B66}".repeat(300));
+	}
+	let here = json!({ "path": dir.text(""), "pattern": "*", "limit": 1000 });
+	let words = json!({ "path": dir.text(""), "pattern": "\u{5B66}", "limit": 1000 });
+	let (ls, find, grep) = (ls_tool(test_protected()), find_tool(test_protected()), grep_tool(None, test_protected()));
+	for (tool, args, end) in [(&ls, &here, "[Truncated: 38,000 bytes limit]"), (&find, &here, "[38,000 bytes limit reached]"), (&grep, &words, "[38,000 bytes limit reached]")] {
+		let answer = ok(tool, args.clone()).await;
+		assert!(answer.ends_with(&format!("\n\n{end}")), "{}", tool.name());
+		assert_eq!(gs_engine::turn::tool_execute::cap_tool_text(&answer), answer, "{}", tool.name());
+	}
+}
+
 // stopping
 
 #[tokio::test]

@@ -83,7 +83,7 @@ fn schema_of(name: &str) -> Json {
 			&["space_id", "deadline_id"],
 			vec![
 				id(),
-				("deadline_id", space_id()),
+				("deadline_id", string(t.deadline_id)),
 				("kind", deadline_kind(t)),
 				("name", json!({ "type": "string", "minLength": 1 })),
 				("date", string("YYYY-MM-DD.")),
@@ -98,7 +98,7 @@ fn schema_of(name: &str) -> Json {
 				("done", json!({ "type": "boolean" })),
 			],
 		),
-		"remove_space_deadline" => object(&["space_id", "deadline_id"], vec![id(), ("deadline_id", space_id())]),
+		"remove_space_deadline" => object(&["space_id", "deadline_id"], vec![id(), ("deadline_id", string(t.deadline_id))]),
 		// A space check's own: only the path and the description.
 		"update_space" => object(&["space_id"], vec![id(), ("description", string(t.description)), ("path", path_schema(t))]),
 		_ => unreachable!("only the space tools named here are built"),

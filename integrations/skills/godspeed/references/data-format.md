@@ -252,7 +252,9 @@ Each line contains `id`, `premises` (node IDs), `conclusion` (node ID), `created
 and `provenance`. **All premises within a chain are used together.** Different
 chains with the same conclusion are separate arguments, not one pooled premise
 set. Merge repeated assertions by the sorted premise list plus conclusion, keeping
-the first assertion's ID, premise order, and date; union provenance.
+the first assertion's ID, premise order, and date; union provenance. The app does
+not show a chain that other chains already derive (`A => C` beside `A => B` and
+`B => C`); the file keeps it.
 
 The app's topic map draws arrows between topics derived from these records.
 Those arrows are not the stored truth and lose the joint-premise structure. Read chains directly. Missing endpoints are reported as missing, not

@@ -5,12 +5,13 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::PAGE;
 use crate::derive::all_facts::{AskedFact, delete_lines, fact_count};
 use crate::kit::keys;
 use crate::kit::reg;
+use crate::kit::scroll_edges::under_tile_fades;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::graph::{DeleteAsk, GraphPage};
@@ -41,12 +42,21 @@ pub(crate) fn delete_question(page: &Entity<GraphPage>, ask: &DeleteAsk, chains:
 	let version = page.read(cx).data_version;
 	let cache = window.use_keyed_state("graph:delete-lines", cx, |_, _| LinesCache::default());
 	let lines = cache.update(cx, |held, _| held.lines(version, &ask.nodes, chains));
+	let scroll = window.use_keyed_state("graph:delete-names-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
 	let tokens = &cx.look().tokens;
 	let n = ask.nodes.len();
 	let names = lines
 		.iter()
 		.enumerate()
 		.map(|(i, line)| Words::new(line.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("delete-name-{i}")).wraps());
+	let names = div()
+		.id(reg("scroll:graph:delete-names"))
+		.w_full()
+		.max_h(px(NAMES_MOST))
+		.overflow_y_scroll()
+		.track_scroll(&scroll)
+		.child(v_flex().w_full().gap(px(8.)).children(names))
+		.test_support();
 	let what = if n == 1 { "This permanently deletes it and every link that names it. This cannot be undone." } else { "This permanently deletes them and every link that names them. This cannot be undone." };
 	let error = ask.error.clone().map(|why| Words::new(why, Role::Ui, tokens.error_ink()).named(PAGE, "delete-error").wraps());
 	let (cancel_page, go_page) = (page.clone(), page.clone());
@@ -54,7 +64,7 @@ pub(crate) fn delete_question(page: &Entity<GraphPage>, ask: &DeleteAsk, chains:
 	let mut go = keys::danger(PAGE, "delete-confirm", if ask.busy { "Deleting" } else { "Delete" }, cx).pending(ask.busy);
 	if !ask.busy {
 		cancel = cancel.on_click(move |_, _, cx| cancel_page.update(cx, |g, cx| g.cancel_delete(cx)));
-		go = go.on_click(keys::once(move |_, cx| go_page.update(cx, |g, cx| g.confirm_delete(cx))));
+		go = go.on_click(move |_, _, cx| go_page.update(cx, |g, cx| g.confirm_delete(cx)));
 	}
 	v_flex()
 		.id(reg("graph:delete-ask"))
@@ -62,7 +72,7 @@ pub(crate) fn delete_question(page: &Entity<GraphPage>, ask: &DeleteAsk, chains:
 		.p(px(16.))
 		.gap(px(8.))
 		.child(Words::new(format!("Delete {}?", fact_count(n)), Role::Ui, tokens.text.one).named(PAGE, "delete-title").medium())
-		.child(div().id(reg("scroll:graph:delete-names")).w_full().max_h(px(NAMES_MOST)).overflow_y_scroll().child(v_flex().w_full().gap(px(8.)).children(names)))
+		.child(under_tile_fades(names, &scroll, tokens.glass.well.fill).flex_none())
 		.child(Words::new(what, Role::Ui, tokens.text.two).named(PAGE, "delete-what").wraps())
 		.children(error)
 		.child(h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(cancel).child(go))

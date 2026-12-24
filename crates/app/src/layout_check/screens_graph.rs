@@ -11,6 +11,7 @@ use gs_base::clock;
 use gs_core::study::progress::TopicStatus;
 
 use super::hover_contrast::hover_at;
+use super::screens_graph_shapes::topic_on_screen;
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -367,16 +368,15 @@ fn a_double_click_on_a_topic_leaves_it_open() {
 	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
 	prepare_space_graph(&mut cx, window, &frame);
-	let graph = cx.update(|cx| frame.read(cx).graph().clone());
-	let (topic, (x, y)) = topic_place(&mut cx, &frame, 0);
+	let (topic, _) = topic_place(&mut cx, &frame, 0);
+	let (position, _) = topic_on_screen(&mut cx, &frame, &topic);
 	for click_count in [1, 2] {
-		let open = cx.update(|cx| {
-			graph.update(cx, |g, cx| {
-				g.pointer_down(x, y, cx);
-				g.pointer_up(x, y, click_count, cx);
-				g.selected_topic.clone()
-			})
-		});
+		cx.update_window(window, |_, window, cx| {
+			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, click_count, ..Default::default() }), cx);
+			window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, click_count, ..Default::default() }), cx);
+		})
+		.unwrap();
+		let open = cx.update(|cx| frame.read(cx).graph().read(cx).selected_topic.clone());
 		assert_eq!(open.as_deref(), Some(topic.as_str()), "press {click_count} of a double-click did not leave the topic open");
 	}
 }

@@ -223,6 +223,8 @@ pub(crate) fn next_step(queue: &[AgentActionRecord]) -> TourStep {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SlipMark {
 	Live,
+	/// The teacher waits for the learner's answer.
+	Asks,
 	Still,
 	Done,
 }
@@ -248,6 +250,8 @@ pub(crate) struct SlipInput<'a> {
 	pub(crate) path: &'a str,
 	pub(crate) panel_shut: bool,
 	pub(crate) live: bool,
+	/// What the slip says while the round's chat waits for the learner's answer.
+	pub(crate) asks: Option<SharedString>,
 	pub(crate) writing: bool,
 	pub(crate) rows: &'a [TimelineRow],
 	pub(crate) ended_at: Option<i64>,
@@ -279,6 +283,9 @@ pub(crate) fn slip_view(input: SlipInput<'_>) -> Option<SlipView> {
 		});
 	}
 	let count = (n > 0).then_some(steps);
+	if let Some(line) = input.asks {
+		return Some(SlipView { line, mark: SlipMark::Asks, count, waiting: None, paused: false, past: input.rows.to_vec() });
+	}
 	if let Some((why, waiting)) = input.pause {
 		let line = match why {
 			FollowPause::Type => "Paused while you type",
@@ -406,22 +413,27 @@ mod tests {
 			TimelineRow::Step { id: "s1".into(), at_ms: 1_000, text: "Read syllabus".into(), opens: None },
 			TimelineRow::Step { id: "s2".into(), at_ms: 2_000, text: "Added HW 5".into(), opens: None },
 		];
-		let live = slip_view(SlipInput { path: "/", panel_shut: true, live: true, writing: false, rows: &rows, ended_at: None, pause: None, offer: offer.clone(), open: false, now_ms: 3_000 }).unwrap();
+		let live = slip_view(SlipInput { path: "/", panel_shut: true, live: true, asks: None, writing: false, rows: &rows, ended_at: None, pause: None, offer: offer.clone(), open: false, now_ms: 3_000 }).unwrap();
 		assert_eq!(live.line.as_ref(), "Added HW 5");
 		assert_eq!(live.count.as_deref(), Some("2 steps"));
 		assert_eq!(live.past.len(), 1);
 		assert!(live.waiting.is_some());
 
+		// A chat that waits for the learner says so, also while Follow waits.
+		let pause = Some((FollowPause::Type, offer.clone()));
+		let asks = slip_view(SlipInput { path: "/", panel_shut: true, live: true, asks: Some("Quigley needs you".into()), writing: false, rows: &rows, ended_at: None, pause, offer: offer.clone(), open: false, now_ms: 3_000 }).unwrap();
+		assert_eq!((asks.line.as_ref(), asks.mark, asks.past.len()), ("Quigley needs you", SlipMark::Asks, 2));
+
 		// Hidden on focused pages or while the teacher's sheet is open.
-		assert!(slip_view(SlipInput { path: "/chat/c1", panel_shut: true, live: true, writing: false, rows: &rows, ended_at: None, pause: None, offer: None, open: false, now_ms: 3_000 }).is_none());
-		assert!(slip_view(SlipInput { path: "/", panel_shut: false, live: true, writing: false, rows: &rows, ended_at: None, pause: None, offer: None, open: false, now_ms: 3_000 }).is_none());
+		assert!(slip_view(SlipInput { path: "/chat/c1", panel_shut: true, live: true, asks: None, writing: false, rows: &rows, ended_at: None, pause: None, offer: None, open: false, now_ms: 3_000 }).is_none());
+		assert!(slip_view(SlipInput { path: "/", panel_shut: false, live: true, asks: None, writing: false, rows: &rows, ended_at: None, pause: None, offer: None, open: false, now_ms: 3_000 }).is_none());
 
 		// Done lingers for DONE_MS, then leaves unless expanded.
-		let done = slip_view(SlipInput { path: "/", panel_shut: true, live: false, writing: false, rows: &rows, ended_at: Some(5_000), pause: None, offer: None, open: false, now_ms: 10_000 }).unwrap();
+		let done = slip_view(SlipInput { path: "/", panel_shut: true, live: false, asks: None, writing: false, rows: &rows, ended_at: Some(5_000), pause: None, offer: None, open: false, now_ms: 10_000 }).unwrap();
 		assert_eq!(done.line.as_ref(), "Done, 2 steps");
 		assert_eq!(done.mark, SlipMark::Done);
-		assert!(slip_view(SlipInput { path: "/", panel_shut: true, live: false, writing: false, rows: &rows, ended_at: Some(5_000), pause: None, offer: None, open: false, now_ms: 5_000 + DONE_MS }).is_none());
-		assert!(slip_view(SlipInput { path: "/", panel_shut: true, live: false, writing: false, rows: &rows, ended_at: Some(5_000), pause: None, offer: None, open: true, now_ms: 5_000 + DONE_MS }).is_some());
+		assert!(slip_view(SlipInput { path: "/", panel_shut: true, live: false, asks: None, writing: false, rows: &rows, ended_at: Some(5_000), pause: None, offer: None, open: false, now_ms: 5_000 + DONE_MS }).is_none());
+		assert!(slip_view(SlipInput { path: "/", panel_shut: true, live: false, asks: None, writing: false, rows: &rows, ended_at: Some(5_000), pause: None, offer: None, open: true, now_ms: 5_000 + DONE_MS }).is_some());
 	}
 
 	#[test]

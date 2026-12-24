@@ -410,8 +410,8 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 		let mut go = keys::danger(DETAIL_PAGE, &format!("mock-rm-go-{}", mock.id), "Remove", cx);
 		let mut keep = keys::plain(DETAIL_PAGE, &format!("mock-rm-keep-{}", mock.id), "Keep", cx);
 		if !busy {
-			go = go.on_click(keys::once(move |_, cx| p_go.update(cx, |p, cx| p.confirm_remove_mock(mid.clone(), cx))));
-			keep = keep.on_click(keys::once(move |_, cx| p_keep.update(cx, |p, cx| p.ask_remove_mock(None, cx))));
+			go = go.on_click(move |_, _, cx| p_go.update(cx, |p, cx| p.confirm_remove_mock(mid.clone(), cx)));
+			keep = keep.on_click(move |_, _, cx| p_keep.update(cx, |p, cx| p.ask_remove_mock(None, cx)));
 		}
 		let text_one = cx.look().tokens.text.one;
 		return h_flex()

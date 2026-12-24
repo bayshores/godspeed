@@ -924,6 +924,40 @@ fn a_problem_shown_as_its_whole_page_is_outlined_where_it_starts() {
 	assert_eq!(changed(0.5, 0.2), 0, "the outline reaches past the mark");
 }
 
+/// A panel that opens on the open problem opens where the problem stands on its page, also on one
+/// several times as tall as the view.
+#[test]
+fn the_document_opens_at_the_open_problem_on_a_long_page() {
+	let (mut cx, window, page) = open_beside_long_slides();
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.panels.documents[0].aspects = Some([0.25; 20].into());
+			let mut piece = slides_piece(Some(Arc::from(PAGE_BYTES)));
+			piece.parts = vec![PageBox { page: 9, aspect: 0.25, x: 0.1, y: 0.8, w: 0.8, h: 0.05 }];
+			let problem = OpenProblem {
+				tool_call_id: SharedString::from("p_foot"),
+				number: None,
+				statement: SharedString::from("Problem 9 statement."),
+				part: None,
+				piece: Some(piece),
+				choices: None,
+				figure: None,
+				test: None,
+			};
+			page.set_fixture_open_problem(Some(problem), cx);
+		});
+	});
+	settle(&mut cx, window);
+	press_in_sight(&mut cx, window, ctl("head", "document"));
+	settle(&mut cx, window);
+	let view = cx.update(|cx| page.read(cx).panels.doc_scroll.bounds());
+	let sheet = bounds(&mut cx, window, reg("doc-panel:page-9"));
+	assert!(sheet.size.height > view.size.height * 1.5, "the page fits its view: {sheet:?} in {view:?}");
+	let (top, bottom) = (sheet.top() + sheet.size.height * 0.8, sheet.top() + sheet.size.height * 0.85);
+	assert!(top >= view.top() && bottom <= view.bottom(), "the problem lies from {top} to {bottom}, out of the view {view:?}");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the panel asks for frames at rest");
+}
+
 /// A picture that did not load, as when the file changed, says nothing of where the problem is now.
 #[test]
 fn a_problem_without_its_picture_has_no_place_in_the_document() {

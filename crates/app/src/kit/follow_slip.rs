@@ -2,15 +2,17 @@
 //! teacher's sheet is shut and the teacher's Ask round is live or just finished. Shows live status, tabular step count, expandable past timeline rows,
 //! and flat bar-word Back / Following or Follow / Stop or Read / Go to controls.
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::error_line::STOP_FAILED;
 use super::keys::{self, Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
+use super::scroll_edges::under_strip_fades;
 use super::words::{Role, Words};
 use super::{ctl, marks, reg};
 use crate::derive::activity::TimelineRow;
@@ -19,9 +21,44 @@ use crate::frame::{Frame, act, go_to};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide_open;
 use crate::motion::moment::Moment;
+use crate::motion::scroll::{AT_END, Follow};
 use crate::motion::{self, Travel};
 use crate::pages::Place;
 use crate::pages::activity::FollowSlipModel;
+
+/// The steps' scroll, which stays at the newest one until the learner scrolls up.
+#[derive(Default)]
+struct Steps {
+	scroll: ScrollHandle,
+	follow: Cell<Follow>,
+	scrolled_up: Cell<bool>,
+}
+
+impl Steps {
+	/// Takes the view to the newest step, which it opens on. A view the learner moved up from where
+	/// the last draw placed it stays there until they come back to the end.
+	fn keep_newest(&self, open: bool, window: &Window, cx: &App) {
+		if !open {
+			self.follow.take();
+			self.scrolled_up.set(false);
+			return;
+		}
+		let mut follow = self.follow.get();
+		let at = -self.scroll.offset().y;
+		if follow.let_go() && follow.placed(&self.scroll) - at > AT_END {
+			self.scrolled_up.set(true);
+		} else if self.scroll.max_offset().y - at <= AT_END {
+			self.scrolled_up.set(false);
+		}
+		if !self.scrolled_up.get() {
+			if follow.toward_end(&self.scroll, None, px(0.), cx.reduce_motion(), cx.background_executor().now()) {
+				window.request_animation_frame();
+			}
+			follow.hold(true);
+		}
+		self.follow.set(follow);
+	}
+}
 
 struct SlipStepKey {
 	text: SharedString,
@@ -54,25 +91,27 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 	let lists = !model.view.past.is_empty();
 	let list_body = if lists {
 		let rows: Vec<AnyElement> = model.view.past.iter().enumerate().map(|(i, row)| past_row(frame, row, i, cx)).collect();
-		v_flex()
-			.id(reg("follow-slip-list"))
+		let steps = window.use_keyed_state("follow-slip:steps", cx, |_, _| Steps::default());
+		steps.read(cx).keep_newest(model.open, window, cx);
+		let scroll = steps.read(cx).scroll.clone();
+		let list = v_flex()
+			.id(reg("scroll:follow-slip"))
 			.w_full()
 			.max_h(px(288.))
 			.overflow_y_scroll()
+			.track_scroll(&scroll)
 			.px(px(16.))
 			.py(px(8.))
 			.gap(px(4.))
-			.border_b_2()
-			.border_color(bar_t.border)
 			.children(rows)
-			.test_support()
-			.into_any_element()
+			.test_support();
+		under_strip_fades(list, &scroll, bar_t.fill).border_b_2().border_color(bar_t.border).into_any_element()
 	} else {
 		v_flex().w_full().into_any_element()
 	};
 	let mark = match model.view.mark {
 		SlipMark::Live => marks::spinner(bar_t.ink, px(12.)).into_any_element(),
-		SlipMark::Still => PixelIcon::new(PixelGlyph::PencilSmall).color(bar_t.muted).into_any_element(),
+		SlipMark::Asks | SlipMark::Still => PixelIcon::new(PixelGlyph::PencilSmall).color(bar_t.muted).into_any_element(),
 		SlipMark::Done => PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar_t.right).into_any_element(),
 	};
 	let turn_move = cx.look().moves.turn;
@@ -91,7 +130,8 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 		.flex_1()
 		.min_w(px(160.))
 		.h(cx.look().tokens.size.key)
-		.px(px(14.))
+		.pl(px(10.))
+		.pr(px(14.))
 		.gap(px(10.))
 		.corner(px(0.))
 		.child(div().size(px(12.)).flex_none().child(mark))
@@ -102,7 +142,8 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 		line_btn = line_btn.aria_expanded(model.open).on_click(act(frame, window, Frame::toggle_slip_open));
 	}
 	let controls = slip_controls(frame, model, window, cx);
-	let bar = h_flex().w_full().min_h(cx.look().tokens.size.key + px(4.)).px(px(2.)).py(px(2.)).flex_wrap().items_center().justify_end().child(line_btn).child(controls);
+	// The line starts clear of the sidebar's edge, whose grip reaches 5 points over the page.
+	let bar = h_flex().w_full().min_h(cx.look().tokens.size.key + px(4.)).pl(px(6.)).pr(px(2.)).py(px(2.)).flex_wrap().items_center().justify_end().child(line_btn).child(controls);
 	let stop_err = model.stop_error.then(|| {
 		div().w_full().px(px(16.)).pb(px(8.)).child(Words::new(STOP_FAILED, Role::Ui, cx.look().tokens.error_ink()).named("follow-slip", "error").wraps())
 	});
@@ -131,6 +172,12 @@ fn slip_controls(frame: &Entity<Frame>, model: &FollowSlipModel, window: &Window
 			.px(px(12.))
 			.on_click(move |_, _, cx| frame.update(cx, |f, cx| f.follow_go(action.clone(), cx)))
 	});
+	let answer_btn = model.chat_id.clone().filter(|_| model.view.mark == SlipMark::Asks).map(|chat_id| {
+		let frame = frame.clone();
+		keys::plain("follow-slip", "answer", "Answer", cx)
+			.px(px(12.))
+			.on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.open_saved_chat(chat_id.clone(), window, cx)))
+	});
 	let back_btn = model.return_to_name.clone().map(|name| {
 		slip_plate("back", "Back", cx)
 			.tip(format!("Back to {name}"))
@@ -155,7 +202,7 @@ fn slip_controls(frame: &Entity<Frame>, model: &FollowSlipModel, window: &Window
 			key
 		}
 	});
-	h_flex().flex_none().items_center().gap(px(6.)).pr(px(10.)).children(go_btn).children(back_btn).child(toggle_btn).children(end_btn).into_any_element()
+	h_flex().flex_none().items_center().gap(px(6.)).pr(px(10.)).children(answer_btn).children(go_btn).children(back_btn).child(toggle_btn).children(end_btn).into_any_element()
 }
 
 /// A row of the list that opens something: its words, with the chevron that says so.

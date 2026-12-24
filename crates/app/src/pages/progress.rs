@@ -136,7 +136,7 @@ impl ProgressPage {
 			self.all_deadlines = false;
 			self.back_to_top = true;
 			// Another space's file opens on its page.
-			self.file_place.ask();
+			self.file_place.ask(false);
 			self.mock_modal = None;
 			self.enlarged_file = None;
 			self._mock_check = Task::ready(());

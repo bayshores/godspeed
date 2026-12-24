@@ -12,6 +12,7 @@ use gs_json::json;
 
 use super::lesson_fixture::{self, CHAT_ID};
 use super::{HEIGHT, WIDTHS, check_frame_rules, check_overlay, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
+use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -19,7 +20,7 @@ use crate::lesson_bar::{LessonBar, PluginWindowStatus};
 use crate::look::compose::Width;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
-use crate::records::lesson_items::RecordItem;
+use crate::records::lesson_items::{AnsweredRecord, RecordItem};
 use crate::records::plugins_runtime::{DemoArtifact, DemoOutcome, PluginSlot, build_lesson_context, plugins_at};
 
 fn sample_plugins_json() -> gs_json::Json {
@@ -327,6 +328,31 @@ fn a_renamed_space_gives_an_open_plugin_its_new_name() {
 	};
 	assert_eq!(name_after_rename("spc_prob", "Statistics"), "Statistics", "the open plugin keeps the space's old name");
 	assert_eq!(name_after_rename("spc_deleted", "Statistics"), "Old name", "a space that is not listed lost its name");
+}
+
+/// A plugin hears right or wrong of a pick the quiz judged, and never of a written answer, which has
+/// the teacher's grade.
+#[test]
+fn a_plugin_hears_right_or_wrong_only_of_a_pick() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::SavedLesson(CHAT_ID.into()));
+	let bar = seed_fixture_bar(&mut cx, window, &frame);
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	let mut correct_after = |id: &'static str, is_choice: bool, verdict: Verdict| {
+		let pick = lesson_fixture::answered_choice(id);
+		let options = if is_choice { pick.options.clone() } else { Vec::new() };
+		let mut record = lesson_fixture::arrival_record();
+		record.items.push(RecordItem::Answered(AnsweredRecord { options, is_choice, verdict: Some(verdict), ..pick }));
+		cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(record, false, cx)));
+		settle(&mut cx, window);
+		let answered = cx.update(|cx| bar.read(cx).lesson_context()["lastAnswered"].clone());
+		assert_eq!(answered["id"].as_str(), Some(id));
+		answered.get("correct").and_then(gs_json::Json::as_bool)
+	};
+	assert_eq!(correct_after("q_pick", true, Verdict::Right), Some(true));
+	assert_eq!(correct_after("q_miss", true, Verdict::Wrong), Some(false));
+	assert_eq!(correct_after("q_partial", false, Verdict::Partial), None, "a partly right answer was told as wrong");
+	assert_eq!(correct_after("q_written", false, Verdict::Right), None, "a written answer was told as a quiz");
 }
 
 /// A reload keeps the lesson's open plugin through a shift of the list, and closes one that is

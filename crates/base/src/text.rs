@@ -183,6 +183,18 @@ pub fn trim_end(s: &str) -> &str {
 	s.trim_end_matches(is_js_space)
 }
 
+/// The words of a message, without the empty lines before them and the space after them. The first
+/// of several lines keeps its indentation, which lines pasted from the middle of a program need.
+pub fn trim_message(s: &str) -> &str {
+	let body = trim_end(s);
+	let words = trim_start(body);
+	if !words.contains('\n') {
+		return words;
+	}
+	let line = body[..body.len() - words.len()].rfind('\n').map_or(0, |end| end + 1);
+	&body[line..]
+}
+
 /// `s.padStart(width, fill)` counting UTF-16 units (fill is never empty here).
 pub fn pad_start(s: &str, width: usize, fill: char) -> String {
 	let len = len16(s);
@@ -218,6 +230,14 @@ pub fn one_line(raw: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_message_of_several_lines_keeps_the_indentation_of_its_first() {
+		assert_eq!(trim_message("\n  \n        total += i\n    return total\n  "), "        total += i\n    return total");
+		assert_eq!(trim_message("\tx = 1\n\ty = 2"), "\tx = 1\n\ty = 2");
+		assert_eq!(trim_message("  my work \n"), "my work", "one line has nothing to stand in line with");
+		assert_eq!(trim_message("  \n \t"), "");
+	}
 
 	#[test]
 	fn one_line_joins_the_lines_and_cuts_a_long_one() {

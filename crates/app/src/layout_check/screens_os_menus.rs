@@ -16,6 +16,7 @@ use gs_shell_rpc::ToShell;
 
 use super::progress_views::{FULL, progress_full};
 use super::rules::{self, Found};
+use super::screens_deadlines::prepare_deadline_detail;
 use super::{HEIGHT, click_and_settle, frames_asked_at_rest, open, place, settle, views};
 use crate::frame::{Frame, window as frame_window};
 use crate::headless;
@@ -302,6 +303,36 @@ fn a_menu_item_over_first_run_setup_opens_its_dialog_there_and_leaves_the_page_a
 	});
 	settle(&mut cx, window);
 	assert_eq!(place(&mut cx, &frame), before, "a menu item moved the page behind first-run setup");
+}
+
+/// The words not saved yet in a dialog stay: the row only brings the window forward.
+#[test]
+fn a_countdown_row_leaves_an_open_edit_dialog_as_it_is() {
+	let mut cx = headless::context();
+	let (ensure, opened) = main_window_of(|| views::with_data(clock::now_ms()));
+	let row = |cx: &mut HeadlessAppContext, deadline: &str| {
+		let action = CountdownAction::OpenPage(format!("/space/deadline/{deadline}?space=spc_prob"));
+		cx.update(|cx| shell_bridge::handle_countdown_action(action, &ensure, cx));
+	};
+	row(&mut cx, "dl_mid");
+	let (window, frame) = newest(&opened, 1);
+	prepare_deadline_detail(&mut cx, window, &frame);
+	click_and_settle(&mut cx, window, ctl("head", "edit-deadline"));
+	let dialog = cx.update(|cx| frame.read(cx).deadline_detail().read(cx).dialog.clone()).expect("the Edit dialog opened");
+	let name = cx.update(|cx| dialog.read(cx).name_input.clone());
+	cx.update_window(window, |_, window, cx| name.update(cx, |input, cx| input.replace_all("Midterm, new room", window, cx))).unwrap();
+	settle(&mut cx, window);
+
+	row(&mut cx, "dl_quiz");
+	settle(&mut cx, window);
+	assert_eq!(place(&mut cx, &frame), Place::Deadline("dl_mid".into()), "the page moved behind the dialog");
+	assert!(shows(&mut cx, window, reg("dialog:deadline-dialog")), "the dialog closed with its words");
+	assert_eq!(cx.update(|cx| name.read(cx).value().to_string()), "Midterm, new room");
+
+	cx.update(|cx| frame.read(cx).deadline_detail().clone().update(cx, |page, _| page.dialog = None));
+	settle(&mut cx, window);
+	row(&mut cx, "dl_quiz");
+	assert_eq!(place(&mut cx, &frame), Place::Deadline("dl_quiz".into()), "with no dialog open the row opens its deadline");
 }
 
 #[test]

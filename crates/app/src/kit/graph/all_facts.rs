@@ -19,6 +19,7 @@ use crate::kit::dialog::{self, Card};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::on_off;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::scroll_edges::{SCROLL_GUTTER, with_panel_fades};
 use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ROW_GAP, ctl, field, reg};
@@ -116,7 +117,7 @@ fn sheet_body(page: &Entity<GraphPage>, window: &mut Window, cx: &mut App) -> An
 			// The spacer takes the place of the rows and the gaps between them.
 			ViewportSlot::Gap(h) => div().w_full().flex_none().h(px(h - ROW_GAP)).into_any_element(),
 			ViewportSlot::Item(at) => match lines[at] {
-				Line::Group(gi, open) => group_row(page, &groups[gi], gi, open, &picked, window, cx),
+				Line::Group(gi, open) => group_row(page, &groups[gi], gi, (open, searching), &picked, window, cx),
 				Line::Fact(gi, fi) => {
 					let fact = &groups[gi].facts[fi];
 					fact_row(page, fact, (gi, fi), picked.contains(&fact.id), built_on.contains(&fact.id), window, cx)
@@ -134,6 +135,7 @@ fn sheet_body(page: &Entity<GraphPage>, window: &mut Window, cx: &mut App) -> An
 		.track_scroll(&scroll)
 		.child(v_flex().w_full().gap(px(ROW_GAP)).children(rows))
 		.test_support();
+	let list = with_panel_fades(list, &scroll).mr(px(-SCROLL_GUTTER));
 
 	let foot = foot(page, (picked.len(), running), ask.as_ref(), snap, window, cx);
 	v_flex().w_full().max_h(dialog::body_room(window, cx)).gap(px(14.)).child(controls).child(hint).child(list).child(foot).into_any_element()
@@ -182,7 +184,7 @@ fn cached_built_on(chains: &[GraphChainRecord], version: u64, picked: &Rc<HashSe
 	built_on
 }
 
-fn group_row(page: &Entity<GraphPage>, group: &FactGroup, gi: usize, open: bool, picked: &HashSet<String>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn group_row(page: &Entity<GraphPage>, group: &FactGroup, gi: usize, (open, searching): (bool, bool), picked: &HashSet<String>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let ids = group.ids();
 	let tick = tick_state(&ids, picked);
 	let name = group.name();
@@ -211,6 +213,8 @@ fn group_row(page: &Entity<GraphPage>, group: &FactGroup, gi: usize, open: bool,
 		.size(tokens.size.key)
 		.justify_center()
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(tokens.text.two))
+		// A search opens every group, so a press would change a fold that does not show.
+		.leaving(searching)
 		.on_click(move |_, _, cx| fold_page.update(cx, |g, cx| g.toggle_group(key.clone(), cx)));
 	h_flex().w_full().items_center().gap(px(4.)).pr(px(6.)).child(pick).child(fold).into_any_element()
 }

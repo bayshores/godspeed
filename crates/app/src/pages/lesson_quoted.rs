@@ -7,7 +7,7 @@ use gpui_kit::{Context, EntityId, SharedString, Task};
 use super::lesson::LessonPage;
 use super::lesson_state::HoveredCitation;
 use crate::bridge;
-use crate::derive::lesson_dock::{PageMarks, PageSpot};
+use crate::derive::lesson_dock::{PageMarks, PageSpot, marked_span};
 use crate::reading::cite::Source;
 use crate::records::lesson_panels::fetch_quote_boxes;
 
@@ -52,6 +52,7 @@ impl LessonPage {
 			Source::File { quote, .. } if source.page().is_some() => quote.clone(),
 			_ => None,
 		};
+		self.panels.words_to_aim = quote.is_some();
 		self.panels.quoted = quote.map(|words| QuotedWords { file_id: file_id.clone(), page: page_num, words, boxes: Vec::new(), _read: Task::ready(()) });
 		self.find_quoted_words(cx);
 	}
@@ -66,11 +67,25 @@ impl LessonPage {
 				eprintln!("[lesson-panels] could not look for the quoted words on page {page_num} of {file_id}: {why}");
 				Vec::new()
 			});
-			if let Some(quoted) = &mut page.panels.quoted {
-				quoted.boxes = boxes;
-				cx.notify();
-			}
+			page.quoted_words_found(boxes, cx);
 		});
+	}
+
+	/// Marks the quoted words at `boxes` on their page. The first time they are found, a Document
+	/// panel that the learner has not moved goes on to them where they stand out of sight.
+	pub(crate) fn quoted_words_found(&mut self, boxes: Vec<PageSpot>, cx: &mut Context<Self>) {
+		let shown = self.panels.shown_doc().map(|doc| doc.id.clone());
+		let Some(quoted) = &mut self.panels.quoted else { return };
+		if self.panels.words_to_aim
+			&& let Some(marked) = marked_span(boxes.iter().copied())
+		{
+			self.panels.words_to_aim = false;
+			if shown.as_ref() == Some(&quoted.file_id) && self.panels.doc_page == quoted.page {
+				self.panels.doc_marked.set(Some((quoted.page - 1, marked)));
+			}
+		}
+		quoted.boxes = boxes;
+		cx.notify();
 	}
 
 	/// The file shown beside the chat is `file_id` now, or none: words quoted from another file are

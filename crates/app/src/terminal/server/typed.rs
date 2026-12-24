@@ -7,6 +7,7 @@ use std::path::Path;
 
 use gs_base::encoding::{decode_text, looks_binary};
 use gs_base::fsx::real_path;
+use gs_base::text::trim_message;
 use gs_core::messages::input_events::{About, ChatInput};
 use gs_core::session::question_core::question_answer_input;
 use gs_json::Json;
@@ -92,6 +93,7 @@ impl Terminal {
 		// stays kept until another message or answer takes its place: a command, a pick of a space or
 		// a chat, a line under a permission card and one that is refused as an answer leave it.
 		let words = line.trim();
+		let message = trim_message(line);
 		if words.is_empty()
 			&& let Some(held) = self.held.take()
 		{
@@ -118,7 +120,7 @@ impl Terminal {
 			if words.is_empty() {
 				return self.say(PROMPT).await;
 			}
-			return self.first_words(words).await;
+			return self.first_words(message).await;
 		};
 		let work = live_turn_work(&self.app, &chat_id);
 		let running = is_turn_running(&self.app, &chat_id);
@@ -167,15 +169,15 @@ impl Terminal {
 		}
 		if running {
 			self.held = None;
-			return self.running_message(&chat_id, from, words).await;
+			return self.running_message(&chat_id, from, message).await;
 		}
 		let load = self.load(&chat_id).await?;
 		let pending = load.record.as_ref().and_then(|record| record.pending.as_ref());
 		// Only a line that says it answers the waiting question does: every other line is a message.
-		match (pending.map_or(Typed::Message, |question| typed_under(question, words, |name| code_file(&self.folder, name))), pending) {
-			(Typed::Answer(answer, verdict), Some(question)) => self.answer(&chat_id, from, GivenAnswer { question: question.clone(), answer, verdict, words: words.to_owned() }).await,
+		match (pending.map_or(Typed::Message, |question| typed_under(question, message, |name| code_file(&self.folder, name))), pending) {
+			(Typed::Answer(answer, verdict), Some(question)) => self.answer(&chat_id, from, GivenAnswer { question: question.clone(), answer, verdict, words: message.to_owned() }).await,
 			(Typed::Refused(how), _) => self.say(&format!("{how}\n{PROMPT}")).await,
-			(Typed::Answer(..) | Typed::Message, _) => self.message(&chat_id, from, &load, words).await,
+			(Typed::Answer(..) | Typed::Message, _) => self.message(&chat_id, from, &load, message).await,
 		}
 	}
 

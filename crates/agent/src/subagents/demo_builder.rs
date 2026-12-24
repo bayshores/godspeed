@@ -28,12 +28,13 @@ const INSTRUCTIONS: &str = r#"You are a demo builder, a specialist sub-agent in 
 interactive teaching instrument and deliver a single self-contained HTML document running it. You never
 see the lesson; the brief is all you know.
 
-Runtime contract (document runs in a sandboxed iframe, sandbox="allow-scripts allow-forms", opaque origin):
+Runtime contract (document is the whole page of a small browser window of its own, taller than wide,
+that the learner can resize; its sandbox allows scripts and forms only):
 - Single file. Vanilla JS + Canvas 2D or SVG. CDN imports (e.g. a plotting or math library) allowed
   when they genuinely help, but prefer dependency-free; a failed CDN import is your failure.
 - NO localStorage, sessionStorage or document.cookie: the sandbox makes them throw.
-- Parent sizes the iframe to document height automatically; build normal flowing layout. Demo fills
-  the width and sizes its own height sensibly.
+- The window does not grow with the document, it scrolls. Build normal flowing layout that fills the
+  width, narrow or wide, with the controls near the top beside what they change.
 
 Build quality:
 - Demo directly serves the brief: every control named in it exists and does the thing.

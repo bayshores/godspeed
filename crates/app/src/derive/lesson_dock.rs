@@ -17,7 +17,7 @@ pub(crate) const DOCK_WIDTH_KEY: &str = "lesson-dock";
 
 /// A page is counted as in view once its top passes this share of the viewport height.
 const READ_LINE: f32 = 0.4;
-/// Room left above a page or highlighted box when scrolling to it.
+/// Room left above a page or the marks on it when scrolling to it.
 const MARGIN: f32 = 16.0;
 /// Roughly 375 words per printed page so lesson sizes read in pages rather than raw tokens.
 const TOKENS_PER_PAGE: f64 = 500.0;
@@ -124,19 +124,21 @@ pub(crate) fn page_at(tops: &[f32], scroll_top: f32, view_h: f32) -> usize {
 	(at + 1).min(tops.len())
 }
 
-/// Scroll offset that reveals a page (or a highlighted box on it with a third of spare room above).
-pub(crate) fn scroll_target(page_top: f32, page_height: f32, box_: Option<&PageBox>, view_h: f32, room: f32) -> f32 {
-	let goal = match box_ {
-		Some(box_) => {
-			let top = page_top + box_.y * page_height;
-			let height = box_.h * page_height;
-			if height + 2.0 * MARGIN <= view_h {
-				top - (view_h - height) / 3.0
-			} else {
-				top - MARGIN
-			}
-		}
-		None => page_top - MARGIN,
+/// The top and the bottom of all the marked places on a page, as fractions of its height.
+pub(crate) type Marked = (f32, f32);
+
+/// How far `spots`, all on one page, reach down it.
+pub(crate) fn marked_span(spots: impl IntoIterator<Item = PageSpot>) -> Option<Marked> {
+	spots.into_iter().map(|[_, top, _, height]| (top, top + height)).reduce(|all, spot| (all.0.min(spot.0), all.1.max(spot.1)))
+}
+
+/// Scroll offset that reveals a page from its top, or from what is `marked` on it, with a third of
+/// the spare room above, where the marks would be out of sight from the top.
+pub(crate) fn scroll_target(page_top: f32, page_height: f32, marked: Option<Marked>, view_h: f32, room: f32) -> f32 {
+	let from_top = page_top - MARGIN;
+	let goal = match marked.map(|(top, bottom)| (page_top + top * page_height, page_top + bottom * page_height)) {
+		Some((top, bottom)) if bottom + MARGIN > from_top + view_h => (top - ((view_h - (bottom - top)) / 3.0).max(MARGIN)).max(from_top),
+		_ => from_top,
 	};
 	goal.min(room).max(0.0).round()
 }
@@ -256,9 +258,13 @@ mod tests {
 		assert_eq!(page_at(&tops, 1100.0, 500.0), 3);
 
 		assert_eq!(scroll_target(600.0, 800.0, None, 500.0, 1800.0), 584.0);
-		let box_ = PageBox { page: 2, aspect: 0.75, x: 0.0, y: 0.25, w: 1.0, h: 0.25 };
-		// box top = 800, box height = 200; 200 + 32 <= 500 -> 800 - (500 - 200)/3 = 700
-		assert_eq!(scroll_target(600.0, 800.0, Some(&box_), 500.0, 1800.0), 700.0);
+		assert_eq!(scroll_target(600.0, 800.0, Some((0.25, 0.5)), 500.0, 1800.0), 584.0, "the marks are in sight from the page's top");
+		// Marks from 1200 to 1320: a third of the 380 left goes above them.
+		assert_eq!(scroll_target(600.0, 800.0, Some((0.75, 0.9)), 500.0, 1800.0), 1073.0);
+		assert_eq!(scroll_target(600.0, 800.0, Some((0.1, 0.95)), 500.0, 1800.0), 664.0, "marks taller than the view start at its top");
+		assert_eq!(scroll_target(600.0, 800.0, Some((0.0, 0.62)), 500.0, 1800.0), 584.0, "the page before comes into sight");
+		assert_eq!(marked_span([[0.1, 0.5, 0.3, 0.02], [0.1, 0.4, 0.8, 0.02]]), Some((0.4, 0.52)));
+		assert_eq!(marked_span([]), None);
 
 		assert_eq!(pages_label(40_000.0), "about 80 pages");
 		assert_eq!(pages_label(400.0), "about 1 page");

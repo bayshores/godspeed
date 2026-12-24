@@ -16,7 +16,7 @@ use gpui_kit::{App, AsyncApp, Context, Entity, Window, div};
 use gpui_kit::{Bounds, WindowBounds, WindowOptions, point, px, size};
 use gs_json::Json;
 use gs_shell_rpc::DemoResult;
-use gs_shell_rpc::demo::{ANSWER_LIMIT, DEMO_SIZE, LOAD_LIMIT, LOAD_TIMED_OUT, NO_ANSWER, READ, RECORDER, SETTLE, result as demo_result};
+use gs_shell_rpc::demo::{ANSWER_LIMIT, DEMO_SIZE, LOAD_LIMIT, LOAD_TIMED_OUT, NO_ANSWER, READ, SETTLE, recorder, result as demo_result};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 #[cfg(not(target_os = "linux"))]
 use wry::{Rect, WebView};
@@ -28,12 +28,12 @@ use wry::{BackgroundThrottlingPolicy, NewWindowResponse, PageLoadEvent, WebViewB
 #[cfg(target_os = "linux")]
 use super::gtk_host::GtkHost;
 use super::Host;
-use super::page_window::DemoLoads;
-use super::scheme::is_place_in;
+use super::demo_page;
+use super::page_window::{DemoLoads, may_go};
 
 const SCHEME: &str = "gsdemo";
 
-/// Blocks loopback `fetch` and `XMLHttpRequest` calls from untrusted demo code before `RECORDER`
+/// Blocks loopback `fetch` and `XMLHttpRequest` calls from untrusted demo code before `recorder`
 /// wraps them so blocked loopback attempts fail immediately and are recorded as failed requests.
 const LOOPBACK_GUARD: &str = r#"(() => {
   const isLoopback = (raw) => {
@@ -61,22 +61,6 @@ const LOOPBACK_GUARD: &str = r#"(() => {
   };
 })();"#;
 
-/// Refuses the browser's storage, as the sandbox of the learner's window does, so a demo that needs
-/// it fails its check. The page is not served in that sandbox: WebKit then hides the text of every
-/// uncaught error, which the demo builder needs. WebKit also hides an error thrown by a script the
-/// app adds, but counts a function made with `new Function` as the page's own. A sandboxed page's
-/// cookie throws only in Windows' browser, the one that serves this page at an http address.
-const NO_STORAGE: &str = r#"(() => {
-  const refuse = (owner, name) => {
-    const why = name + " is not available: the demo runs in a sandbox";
-    const stop = new Function(`throw new DOMException("${why}", "SecurityError")`);
-    Object.defineProperty(owner, name, { get: stop, set: stop });
-  };
-  refuse(window, "localStorage");
-  refuse(window, "sessionStorage");
-  if (location.protocol === "http:") refuse(document, "cookie");
-})();"#;
-
 fn origin() -> String {
 	if cfg!(windows) { format!("http://{SCHEME}.localhost") } else { format!("{SCHEME}://localhost") }
 }
@@ -91,7 +75,7 @@ pub(crate) async fn run_demo(html: String, probe: Option<String>, cx: &mut Async
 	let (loaded_tx, mut loaded_rx) = unbounded_channel::<()>();
 	let (ipc_tx, mut ipc_rx) = unbounded_channel::<Json>();
 	let token = gs_base::ids::uuid();
-	let init_script = format!("{LOOPBACK_GUARD}\n{RECORDER}\n{NO_STORAGE}");
+	let init_script = format!("{LOOPBACK_GUARD}\n{}", recorder());
 	let dims = (DEMO_SIZE.0 as f32, DEMO_SIZE.1 as f32);
 	let view = cx.update(|cx| ProbeWindow::open(Arc::from(html), init_script, dims, loaded_tx, ipc_tx, cx))?;
 
@@ -254,7 +238,7 @@ fn builder(html: Arc<str>, init_script: String, loaded: UnboundedSender<()>, ipc
 	let nav_entry = entry.clone();
 	let load_entry = entry.clone();
 	let loads = DemoLoads::default();
-	WebViewBuilder::new()
+	let builder = WebViewBuilder::new()
 		.with_url(&entry)
 		.with_asynchronous_custom_protocol(SCHEME.to_owned(), move |_, request, responder| {
 			let mut missing = Response::new(Cow::Borrowed(&[][..]));
@@ -262,6 +246,7 @@ fn builder(html: Arc<str>, init_script: String, loaded: UnboundedSender<()>, ipc
 			if request.uri().path() == "/" {
 				let response = Response::builder()
 					.header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+					.header(header::CONTENT_SECURITY_POLICY, demo_page::POLICY)
 					.body(Cow::Owned(html.as_bytes().to_vec()))
 					.unwrap_or(missing);
 				responder.respond(response);
@@ -277,7 +262,7 @@ fn builder(html: Arc<str>, init_script: String, loaded: UnboundedSender<()>, ipc
 				let _ = ipc.send(message);
 			}
 		})
-		.with_navigation_handler(move |url| (url == nav_entry && loads.may_load(Instant::now())) || is_place_in(&url, &nav_entry) || url == "about:blank")
+		.with_navigation_handler(move |url| may_go(&url, &nav_entry, || loads.may_load(Instant::now())))
 		.with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
 		.with_download_started_handler(|_, _| false)
 		.with_on_page_load_handler(move |event, url| {
@@ -287,7 +272,8 @@ fn builder(html: Arc<str>, init_script: String, loaded: UnboundedSender<()>, ipc
 		})
 		.with_incognito(true)
 		.with_background_throttling(BackgroundThrottlingPolicy::Disabled)
-		.with_initialization_script_for_main_only(init_script, true)
+		.with_initialization_script_for_main_only(init_script, true);
+	demo_page::sealed(builder)
 }
 
 #[cfg(test)]

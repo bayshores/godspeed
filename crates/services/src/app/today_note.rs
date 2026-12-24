@@ -46,11 +46,16 @@ fn note_space(app: &App, space_id: Option<&str>, now: i64) -> Option<Json> {
 	Some(json!({ "deadlines": space["deadlines"].as_arr().cloned().unwrap_or_default(), "files": space["files"], "hinted": hinted, "nearUnfinished": near }))
 }
 
-/// The note as it stands now, for read_space. The saved notes are left out: the lesson's own
-/// [Today] note already holds them.
+/// The note as it stands now, for read_space, then the id of each deadline that is not done, which
+/// the deadline tools ask for. The saved notes are left out: the lesson's own [Today] note already
+/// holds them.
 pub(crate) fn current_today_note(app: &App, space_id: Option<&str>) -> String {
 	let now = clock::now_ms();
-	today_note_text(now, note_space(app, space_id, now).as_ref(), &[])
+	let space = note_space(app, space_id, now);
+	let note = today_note_text(now, space.as_ref(), &[]);
+	let open = space.iter().flat_map(|space| space["deadlines"].items()).filter(|d| !d["done"].truthy());
+	let ids: Vec<String> = open.map(|d| format!("{} ({})", d["name"].str_or_empty(), d["id"].str_or_empty())).collect();
+	if ids.is_empty() { note } else { format!("{note}\n\nDeadline ids: {}", ids.join(", ")) }
 }
 
 /// The note to append before the learner's next message, or None.
@@ -107,6 +112,26 @@ mod tests {
 		assert_eq!(note_space(&app, Some(""), now), None);
 		assert_eq!(note_space(&app, Some("cls_gone"), now), None);
 		assert_eq!(hinted_problems(&app, "cls_gone"), Vec::<Json>::new());
+	}
+
+	#[test]
+	fn read_space_names_the_id_of_every_open_deadline_and_the_hidden_note_does_not() {
+		let root = scratch_dir("today-note-deadline-ids");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Systems" })).unwrap()["id"].str_or_empty().to_owned();
+		let add = |name: &str, date: &str, done: bool| app.stores.spaces.add_deadline(&space_id, &json!({ "name": name, "kind": "exam", "date": date, "done": done })).unwrap()["id"].str_or_empty().to_owned();
+		let (overdue, ahead, done) = (add("Midterm 1", "2020-01-15", false), add("Midterm 2", "2099-01-15", false), add("Quiz 1", "2099-01-10", true));
+
+		let read = current_today_note(&app, Some(&space_id));
+		for (name, id) in [("Midterm 1", &overdue), ("Midterm 2", &ahead)] {
+			assert!(read.contains(&format!("{name} ({id})")), "{read}");
+		}
+		assert!(!read.contains(done.as_str()), "a done deadline is not listed: {read}");
+
+		let hidden = today_note_for(&app, &json!({ "id": "chat_a", "spaceId": space_id, "messages": [] })).unwrap();
+		let hidden = hidden["content"].str_or_empty();
+		assert!(hidden.contains("Midterm 2"), "{hidden}");
+		assert!(!hidden.contains(ahead.as_str()) && !hidden.contains(overdue.as_str()), "{hidden}");
 	}
 
 	#[test]

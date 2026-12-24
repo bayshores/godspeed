@@ -6,9 +6,6 @@ use std::collections::HashMap;
 
 use crate::keyword::{KeywordIndex, keyword_index, keyword_ranking, without_marks};
 
-/// Text kept per note, so a big vault stays small in memory (about 20 MB at 5,000 notes).
-pub const MAX_NOTE_CHARS: usize = 4_000;
-
 /// How many characters of a note a search hit shows.
 const NOTE_SNIPPET_CHARS: usize = 200;
 
@@ -62,7 +59,7 @@ impl VaultIndex {
 		for entry in entries {
 			let body = entry.text.trim();
 			let snippet = first_chars(&body.split_whitespace().collect::<Vec<_>>().join(" "), NOTE_SNIPPET_CHARS);
-			texts.insert(entry.path.clone(), without_marks(&format!("{}\n{}", entry.title, first_chars(body, MAX_NOTE_CHARS))));
+			texts.insert(entry.path.clone(), without_marks(&format!("{}\n{body}", entry.title)));
 			hits.insert(entry.path.clone(), VaultHit { name: entry.title, path: entry.path, owner: entry.owner, snippet });
 		}
 		let words = keyword_index(texts.iter().map(|(path, text)| (path.as_str(), text.as_str()))).expect("paths are distinct");
@@ -174,11 +171,10 @@ mod tests {
 	}
 
 	#[test]
-	fn only_the_first_4000_characters_of_a_note_are_ranked() {
-		let text = format!("{} needle", "word ".repeat(1_000));
+	fn a_word_at_the_end_of_a_long_text_is_found() {
+		let text = format!("{} needle", "word ".repeat(3_000));
 		let index = VaultIndex::new(vec![entry("Big.md", &text, VaultOwner::Learner)]);
-		assert!(index.search("needle", 5).is_empty());
-		assert_eq!(index.search("word", 5).len(), 1);
+		assert_eq!(index.search("needle", 5).len(), 1);
 	}
 
 	#[test]

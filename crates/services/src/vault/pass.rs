@@ -47,6 +47,8 @@ const MISTAKES_PER_TOPIC: usize = 4;
 /// Passages and covering notes offered for one topic.
 const PASSAGES_PER_TOPIC: usize = 2;
 const COVERING_PER_TOPIC: usize = 3;
+/// Handed-over notes offered in one pass.
+const KEPT_PER_PASS: usize = 3;
 /// Skips after which a note is never asked for again.
 const SKIPS_BEFORE_NEVER: i64 = 2;
 
@@ -380,7 +382,8 @@ async fn build(app: &Arc<App>, space_id: &str, lessons: &[String]) -> Result<Opt
 		}
 		topics.extend(ctx.topic(facts, note).await);
 	}
-	let kept: Vec<(String, String)> = with_reader(app, |r| r.kept_paths().into_iter().take(3).map(|p| (p.to_owned(), r.note(p).map_or_else(|| name_at(p).to_owned(), |n| n.name.clone()))).collect()).unwrap_or_default();
+	let noteless: Vec<&str> = topics.iter().filter(|t| matches!(t.entry, Entry::New)).map(|t| t.name.as_str()).collect();
+	let kept = with_reader(app, |r| r.kept_for(&noteless, KEPT_PER_PASS)).unwrap_or_default();
 	let included: Vec<String> = topics.iter().map(|t| t.id.clone()).collect();
 	let asks = if learner_writes(setting.words) { asks_of(&per_lesson, &included, &record) } else { Vec::new() };
 	let words = if learner_writes(setting.words) { Words::Mine } else { Words::Teacher };
@@ -429,7 +432,7 @@ impl Context<'_> {
 		let covering: Vec<(String, String)> = if found.is_some() || matches!(missing, Some(Missing::Unreadable(_))) {
 			Vec::new()
 		} else {
-			with_reader(app, |r| r.search(&facts.name, 8).into_iter().filter(|h| h.owner == VaultOwner::Learner).take(COVERING_PER_TOPIC).map(|h| (h.path, h.snippet)).collect()).unwrap_or_default()
+			with_reader(app, |r| r.search(&facts.name, r.len()).into_iter().filter(|h| h.owner == VaultOwner::Learner).take(COVERING_PER_TOPIC).map(|h| (h.path, h.snippet)).collect()).unwrap_or_default()
 		};
 		let links = self.links(facts, &covering);
 		Some(Topic {
