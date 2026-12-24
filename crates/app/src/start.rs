@@ -115,6 +115,13 @@ pub(crate) fn paths(packaged: Option<PathBuf>) -> Paths {
 	packaged_paths(paths, packaged, std::env::consts::OS, has_explicit_data_dir, appdata.as_deref(), xdg_config_home.as_deref())
 }
 
+/// Whether this start went to the app it is a link to, as the terminal command is. `open` passes no
+/// environment on, so a run on a data folder of its own stays in this process.
+#[cfg(target_os = "macos")]
+pub(crate) fn opened_as_app(mode: Mode) -> bool {
+	mode == Mode::Shown && env_path("LH_DATA_DIR").is_none() && crate::os::mac::opened_through_link()
+}
+
 /// Acquires the data folder lock, handles single-instance handoff, redirects stderr to the log
 /// file when requested, and reports whether an older Tauri/Electron folder still needs its
 /// one-time pre-upgrade backup before services open the folder.

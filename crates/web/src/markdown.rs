@@ -212,6 +212,7 @@ mod tests {
 			("<math><semantics><msup><mi>x</mi><mn>2</mn></msup><annotation encoding=\"application/x-tex\"> x^{2} </annotation></semantics></math>", "$x^{2}$"),
 			("<math display=\"block\" alttext=\"x_{1}\"><msub><mi>x</mi><mn>1</mn></msub></math>", "$$x_{1}$$"),
 			("<math alttext=\"x squared\"><msup><mi>x</mi><mn>2</mn></msup></math>", "x^(2)"),
+			("<math alttext=\"x + 1\"></math>", "x + 1"),
 			("<math><semantics><msub><mi>x</mi><mn>1</mn></msub><annotation encoding=\"application/x-tex\"> </annotation><annotation-xml><ci>x</ci></annotation-xml></semantics></math>", "x_(1)"),
 		] {
 			assert_eq!(markdown(&format!("<p>So {formula} holds.</p>")), format!("So {text} holds."));

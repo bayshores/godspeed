@@ -23,8 +23,8 @@ pub(crate) fn steer(app: &Arc<gs_services::App>, chat_id: &str, words: &str, fro
 pub(crate) struct NotSent {
 	/// What the learner reads.
 	pub(crate) sentence: String,
-	/// How the services turned it away. Outside this file only the terminal command, which Windows
-	/// has not, reads it: it takes the words into a turn that began meanwhile.
+	/// How the services turned it away. The terminal command takes the words into a turn that began
+	/// meanwhile, and the lesson page closes a question from earlier that is open no longer.
 	pub(crate) outcome: TurnStartOutcome,
 }
 

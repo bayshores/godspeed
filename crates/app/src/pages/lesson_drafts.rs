@@ -1,14 +1,14 @@
 //! Per-lesson draft persistence (`view_state::LessonDraft`), card-owned written input helpers,
 //! and `LessonModel` workspace accessors for `LessonPage`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
 use super::lesson::{Asking, LessonModel, LessonPage, LessonPlanSnapshot, Waits};
-use super::lesson_sent::Held;
+use super::lesson_sent::{Held, SentPicks};
 use crate::derive::ideas::IdeaFacts;
 use crate::derive::spaces::move_offer;
 use crate::frame::Frame;
@@ -93,25 +93,34 @@ pub(crate) fn merge_draft(
 				None
 			},
 		};
-		if q_draft.is_empty() {
-			questions.remove(&call_id);
-		} else {
-			questions.insert(call_id, q_draft);
-		}
+		keep_question(&mut questions, call_id, q_draft);
 	}
 	LessonDraft { composer, questions }
 }
 
-/// Applies a saved `QuestionDraft` onto an active `Asking` (clamping indices to valid options).
-pub(crate) fn apply_question_draft(asking: &mut Asking, draft: &QuestionDraft) {
-	let len = asking.question.choices().len();
-	let mut valid: Vec<usize> = draft.selected.iter().copied().filter(|&i| i < len).collect();
+/// Keeps `draft` for the question or the problem `id`. An empty one leaves no entry.
+fn keep_question(questions: &mut BTreeMap<String, QuestionDraft>, id: String, draft: QuestionDraft) {
+	if draft.is_empty() {
+		questions.remove(&id);
+	} else {
+		questions.insert(id, draft);
+	}
+}
+
+/// The `saved` picks that name one of the `count` choices, and only the first where one is allowed.
+pub(super) fn valid_picks(saved: &[usize], count: usize, multi: bool) -> Vec<usize> {
+	let mut valid: Vec<usize> = saved.iter().copied().filter(|&at| at < count).collect();
 	valid.sort_unstable();
 	valid.dedup();
-	if !asking.question.is_multi() && valid.len() > 1 {
+	if !multi {
 		valid.truncate(1);
 	}
-	asking.picked_all = valid;
+	valid
+}
+
+/// Applies a saved `QuestionDraft` onto an active `Asking` (clamping indices to valid options).
+pub(crate) fn apply_question_draft(asking: &mut Asking, draft: &QuestionDraft) {
+	asking.picked_all = valid_picks(&draft.selected, asking.question.choices().len(), asking.question.is_multi());
 	asking.picked = asking.picked_all.first().copied();
 	if asking.question.show_confidence() {
 		asking.sure = draft.confidence_index.map(|idx| (idx + 1).clamp(1, 5));
@@ -234,12 +243,16 @@ impl LessonPage {
 			Waits::Asking(asking) => Some(asking.as_ref()),
 			Waits::Nothing(_) => None,
 		};
-		let draft = merge_draft(self.saved_draft.as_ref(), composer, asking, code_draft, written_draft);
+		let mut draft = merge_draft(self.saved_draft.as_ref(), composer, asking, code_draft, written_draft);
+		if let Some(problem) = &self.homework.open_problem {
+			let picks = QuestionDraft { selected: self.homework.problem_picked.clone(), ..QuestionDraft::default() };
+			keep_question(&mut draft.questions, problem.tool_call_id.to_string(), picks);
+		}
 		self.saved_draft = (!draft.is_empty()).then(|| draft.clone());
 		Some((chat_id.to_string(), draft))
 	}
 
-	/// Persists the current composer text, question selection/confidence, written answer, and
+	/// Persists the current composer text, question selection/confidence, problem picks, written answer, and
 	/// modified code to `view-state.json` via `Frame`.
 	pub(crate) fn persist_draft(&mut self, cx: &mut Context<Self>) {
 		let Some((id, draft)) = self.take_current_draft(cx) else { return };
@@ -261,6 +274,23 @@ impl LessonPage {
 	/// Puts sent words back in the box, ahead of any typed since.
 	pub(super) fn put_words_back(&mut self, words: String, cx: &mut Context<Self>) {
 		self.writing.update(cx, |box_, cx| box_.put_words_back(words, cx));
+	}
+
+	/// Puts the `words` of a refused send back in the box of the chat on screen. Its `picks` light again
+	/// while their problem is open with none, and then only what was typed beside them goes back.
+	pub(super) fn put_send_back(&mut self, words: String, picks: Option<SentPicks>, cx: &mut Context<Self>) {
+		let homework = &mut self.homework;
+		let still_open = |sent: &SentPicks| homework.problem_takes_picks(&self.waits) && homework.problem_picked.is_empty() && homework.open_problem.as_ref().is_some_and(|open| open.tool_call_id == sent.problem);
+		let words = match picks.filter(still_open) {
+			Some(sent) => {
+				homework.problem_picked = sent.picked;
+				sent.typed
+			}
+			None => words,
+		};
+		if !words.is_empty() {
+			self.put_words_back(words, cx);
+		}
 	}
 
 	/// Gives what a refused send `held` back to its chat, whether or not that one is open.
@@ -324,6 +354,18 @@ impl LessonPage {
 		self.sync_writing_box(cx);
 		self.persist_draft(cx);
 		cx.notify();
+	}
+
+	/// Drops what the draft holds for a question or a problem that is open no longer, also one that
+	/// closed while the learner was elsewhere. `question` is the one the chat waits on now.
+	pub(super) fn drop_closed_drafts(&mut self, question: Option<SharedString>, cx: &mut Context<Self>) {
+		let problem = self.homework.open_problem.as_ref().map(|open| open.tool_call_id.clone());
+		let Some(draft) = &mut self.saved_draft else { return };
+		let held = draft.questions.len();
+		draft.questions.retain(|id, _| [&question, &problem].into_iter().flatten().any(|open| **open == **id));
+		if draft.questions.len() < held {
+			self.persist_draft(cx);
+		}
 	}
 
 	/// Drops the saved question draft for `call_id` once answered, saves the updated draft, and gives

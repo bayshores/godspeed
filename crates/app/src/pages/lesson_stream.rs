@@ -480,6 +480,15 @@ impl LessonPage {
 		finish_passage(&mut self.stream_passage, cx);
 	}
 
+	pub(super) fn tell_frame_work(&self, cx: &mut Context<Self>) {
+		let Some(frame) = self.frame.upgrade() else { return };
+		let cause = self.work.as_ref().filter(|work| work.turn_live).map(|work| work.cause);
+		let steps = self.steps.clone();
+		cx.defer(move |cx| {
+			frame.update(cx, |frame, cx| frame.lesson_work(cause, steps, cx));
+		});
+	}
+
 	pub(crate) fn apply_work(&mut self, work: LiveWork, running: bool, cx: &mut Context<Self>) {
 		let turn_live = running || work.live;
 		let prev_reading = self.reading_file_id.clone();

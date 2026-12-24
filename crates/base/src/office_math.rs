@@ -127,8 +127,8 @@ pub(crate) fn structure_text(name: &str, set: Vec<(String, String)>, held: impl 
 }
 
 /// The text of what is inside an `m:oMath` element, its character references read by `decode`, for
-/// `with_mixed_numbers` to finish. One
-/// with no characters, such as an empty fraction or one whose characters were deleted, has none.
+/// `with_mixed_numbers` to finish. One with no characters, such as an empty fraction or one whose
+/// characters were deleted, has none.
 pub fn equation_text(xml: &str, decode: impl Fn(&str) -> String) -> String {
 	let mut current = Part::default();
 	let mut outer: Vec<Part> = Vec::new();

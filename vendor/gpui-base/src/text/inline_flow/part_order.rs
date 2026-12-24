@@ -9,6 +9,7 @@ use gpui::{Pixels, is_right_to_left};
 use smallvec::{SmallVec, smallvec};
 use std::ops::Range;
 use unicode_bidi::{BidiInfo, Level};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// Stands for an object or an image, which has no direction of its own.
 const OBJECT: &str = "*";
@@ -51,6 +52,8 @@ impl PartOrder {
     /// Cuts `range` where the text changes direction, so that each piece runs
     /// one way. Signs and spaces between two left-to-right words are cut one by
     /// one, since a piece without a letter is always shaped from left to right.
+    /// A sign made of several characters, such as an emoji with a skin tone,
+    /// stays whole.
     pub(super) fn pieces(&self, range: Range<usize>) -> SmallVec<[Range<usize>; 1]> {
         let mut runs: SmallVec<[Range<usize>; 1]> = SmallVec::new();
         for (at, c) in self.text[range.clone()].char_indices() {
@@ -67,8 +70,8 @@ impl PartOrder {
                 if self.levels[run.start].is_ltr() || starts_at_the_right(text) {
                     return smallvec![run];
                 }
-                text.char_indices()
-                    .map(|(at, c)| run.start + at..run.start + at + c.len_utf8())
+                text.grapheme_indices(true)
+                    .map(|(at, sign)| run.start + at..run.start + at + sign.len())
                     .collect()
             })
             .collect()
@@ -193,6 +196,21 @@ mod tests {
         // The Arabic comma is a sign too.
         let order = PartOrder::of("\u{05D0} *\u{060C} *".to_string());
         assert_eq!(order.pieces(4..7).as_slice(), [4..6, 6..7]);
+
+        // An emoji of several characters is one sign: with a skin tone, with the mark that asks
+        // for its picture, and one of three joined.
+        for emoji in [
+            "\u{1F44D}\u{1F3FD}",
+            "\u{2764}\u{FE0F}",
+            "\u{1F469}\u{200D}\u{1F52C}",
+        ] {
+            let text = format!("\u{05D0} *{emoji} *");
+            let end = 4 + emoji.len();
+            assert_eq!(
+                PartOrder::of(text).pieces(4..end + 1).as_slice(),
+                [4..end, end..end + 1]
+            );
+        }
     }
 
     #[test]

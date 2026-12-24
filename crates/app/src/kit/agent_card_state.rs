@@ -256,11 +256,7 @@ impl AgentSetupState {
 			|this, res, cx| {
 				this.busy = false;
 				match res {
-					Ok(Ok(url)) => {
-						if let Err(err) = crate::os::open::open_external_url(&url) {
-							this.error = Some(err.into());
-						}
-					}
+					Ok(Ok(page)) => this.error = page.and_then(|url| crate::os::open::open_external_url(&url).err()).map(SharedString::from),
 					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
 				}
 				cx.notify();

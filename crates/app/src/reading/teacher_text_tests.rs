@@ -584,6 +584,34 @@ fn streamed_inline_code_and_callout_never_paint_boxes_ahead_of_revealed_letters(
 }
 
 #[test]
+fn a_streamed_replys_markers_and_emoji_wait_for_their_letters() {
+	let mut cx = headless::context();
+	for (name, below) in [("number", "1. One thing. "), ("bullet", "- One thing. "), ("task", "- [x] One thing. "), ("emoji", "\u{1F3AF} One thing. ")] {
+		let column = ScrollHandle::new();
+		let (window, view) = headless::open(&mut cx, size(px(720.), px(160.)), move |_, cx| {
+			let text = cx.new(|cx| TeacherText::streaming("", None, cx));
+			cx.new(|_| Column { scroll: column, text })
+		});
+		settle(&mut cx, window);
+		let teacher = cx.update(|cx| view.read(cx).text.clone());
+		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(&format!("Intro.\n\n{below}"), cx)));
+		cx.run_until_parked();
+		let below_is_lit = |cx: &mut HeadlessAppContext, when: &str| {
+			let picture = headless::picture(cx, window, &format!("streamed-{name}-{when}"));
+			(0..picture.image.width()).any(|x| ((30. * picture.scale) as u32..picture.image.height()).any(|y| picture.image.get_pixel(x, y).0[..3].iter().any(|c| *c > 6)))
+		};
+		for _ in 0..3 {
+			next_frame(&mut cx, window);
+		}
+		assert!(!below_is_lit(&mut cx, "early"), "{name}: something shows ahead of its letters");
+		for _ in 0..120 {
+			next_frame(&mut cx, window);
+		}
+		assert!(below_is_lit(&mut cx, "late"), "{name}: the letters never showed");
+	}
+}
+
+#[test]
 fn a_place_find_found_in_a_formula_lights_the_whole_formula_and_stronger_when_shown() {
 	let mut cx = headless::context();
 	let (window, teacher, _) = open(&mut cx, "Start at $t = 2$ and wait. Then $x$ stays.", 200.);

@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui_kit::SharedString;
-use gs_base::text::composed;
+use gs_base::text::{composed, searched, straight_quote};
 use gs_core::contracts::space::UNSORTED;
 use gs_json::Json;
 
@@ -53,7 +53,7 @@ pub(crate) struct SearchGroup {
 
 /// The words of `query` as a name is searched for them.
 pub(crate) fn typed_words(query: &str) -> Vec<String> {
-	composed(query).split_whitespace().map(str::to_lowercase).collect()
+	searched(query).split_whitespace().map(str::to_owned).collect()
 }
 
 /// Scores `title` against space-separated `query` tokens:
@@ -64,7 +64,7 @@ pub(crate) fn fuzzy_score(query: &str, title: &str) -> Option<i32> {
 	if tokens.is_empty() {
 		return Some(0);
 	}
-	let hay = composed(title).to_lowercase();
+	let hay = searched(title);
 	let mut total = 0_i32;
 	for token in &tokens {
 		if hay == *token {
@@ -98,7 +98,7 @@ pub(crate) fn match_ranges(query: &str, title: &str) -> Vec<Range<usize>> {
 	let mut map = Vec::with_capacity(title.len() + 1);
 	for (orig_start, ch) in title.char_indices() {
 		let orig_end = orig_start + ch.len_utf8();
-		for lc in ch.to_lowercase() {
+		for lc in ch.to_lowercase().map(straight_quote) {
 			for _ in 0..lc.len_utf8() {
 				map.push((orig_start, orig_end));
 			}
@@ -237,6 +237,14 @@ mod tests {
 			let found = &groups[0].lessons[0];
 			assert_eq!((found.title.as_ref(), found.highlights.first()), ("Mes r\u{e9}visions", Some(&(4..14))));
 		}
+	}
+
+	#[test]
+	fn a_quote_is_found_whether_it_is_curly_or_straight() {
+		assert!(fuzzy_score("newton's", "Newton\u{2019}s second law").is_some());
+		assert!(fuzzy_score("newton\u{2019}s", "Newton's second law").is_some());
+		assert_eq!(match_ranges("newton's", "Newton\u{2019}s second law"), vec![0..10], "the lit range covers the curly one's three bytes");
+		assert_eq!(match_ranges("\"first\"", "The \u{201c}First\u{201d} law"), vec![4..15]);
 	}
 
 	#[test]

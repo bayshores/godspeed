@@ -20,8 +20,7 @@ use gs_base::tasks::detach;
 use gs_base::{clock, ids, time};
 use gs_core::spaces::check_lines::{DeadlineChange, FieldChange, change_lines};
 use gs_core::spaces::deadline_requests::{Reason, check_text, space_reasons};
-use gs_core::spaces::problem_list::{is_as_left, own_list, problem_list};
-use gs_core::spaces::today_note::local_day;
+use gs_core::spaces::problem_list::{hides_new_list, is_as_left, own_list, problem_list};
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::RunError;
 use gs_json::{Json, Obj, json};
@@ -213,7 +212,6 @@ pub(crate) fn detect_pending_in(app: &Arc<App>, spaces: &[Json], now: i64) -> Ha
 		running.deadlines.values().map(|request| &request.space_id).chain(checking).cloned().collect()
 	};
 	let cooling = app.spaces.checks.cooling.lock().clone();
-	let today = local_day(now);
 	let mut found = HashMap::new();
 	for space in spaces {
 		let id = space["id"].str_or_empty();
@@ -227,7 +225,7 @@ pub(crate) fn detect_pending_in(app: &Arc<App>, spaces: &[Json], now: i64) -> Ha
 				None
 			}
 		};
-		let reasons = space_reasons(space, path.as_ref(), &today, &record, &skip);
+		let reasons = space_reasons(space, path.as_ref(), now, &record, &skip);
 		if !reasons.is_empty() {
 			found.insert(id.to_owned(), reasons);
 		}
@@ -376,7 +374,8 @@ fn keep_run(app: &App, space_id: &str, mut copies: Copies, agent: &str, said: Op
 /// Whether undoing `change` would take work from the learner. Removing an added deadline deletes
 /// its mocks and leaves its homework lesson without problems. Taking a sheet off another deadline
 /// does the same to its homework lesson when the problems are on that sheet and the deadline had
-/// none before. Its own list goes back with it.
+/// none before. Its own list goes back with it, unless the learner posted it since a check took a
+/// sheet off (`hides_new_list`).
 fn has_work(app: &App, space_id: &str, deadline_id: &str, change: &DeadlineChange) -> Result<bool, String> {
 	let Some(before) = &change.before else {
 		let mocks = app.stores.mocks.list_mocks(space_id)?;
@@ -385,7 +384,11 @@ fn has_work(app: &App, space_id: &str, deadline_id: &str, change: &DeadlineChang
 	let Some(space) = app.stores.spaces.get_space(space_id) else { return Ok(false) };
 	let left = |d: &&Json| d["id"].as_str() == Some(deadline_id) && is_as_left(d, &change.after, Some(before));
 	let Some(now) = space["deadlines"].items().iter().find(left) else { return Ok(false) };
-	let loses_list = !problem_list(&space, now).is_empty() && problem_list(&space, before).is_empty() && own_list(space["files"].items(), now).is_empty();
+	let files = space["files"].items();
+	if hides_new_list(files, before, &change.after, now) {
+		return Ok(true);
+	}
+	let loses_list = !problem_list(&space, now).is_empty() && problem_list(&space, before).is_empty() && own_list(files, now).is_empty();
 	Ok(loses_list && has_homework_lesson(app, space_id, deadline_id))
 }
 
@@ -818,6 +821,41 @@ mod tests {
 		assert_eq!(undo_check(&app, &space_id, &run).unwrap(), json!({ "undone": 1, "changedSince": [], "inUse": ["HW 7", "HW 8"] }));
 		let shown = lessons.map(|lesson| problems_view(&app, &lesson).unwrap()["problems"].clone());
 		assert_eq!(shown, [list("Solved since"), list("Solved since"), list("The first sheet's")], "HW 9 has its own sheet's problems again");
+	}
+
+	/// The check takes the sheet with the problems off a homework. The learner then posts a list for
+	/// it, also in place of one it kept unused behind the sheet's.
+	#[tokio::test]
+	async fn undo_leaves_a_list_posted_after_the_check_took_the_sheet_away() {
+		for had_own in [false, true] {
+			let root = scratch_dir("space-checks-undo-posted");
+			let app = test_app(&root);
+			let (space_id, _) = space_with_exam(&app);
+			let spaces = &app.stores.spaces;
+			let sheet = spaces.get_space(&space_id).unwrap()["files"][0]["id"].str_or_empty().to_owned();
+			let list = |text: &str| json!([{ "number": "1", "title": "1", "text": text, "done": true }]);
+			spaces.save_problems(&space_id, ListOwner::File(&sheet), &list("The sheet's")).unwrap();
+			let homework = spaces.add_deadline(&space_id, &json!({ "kind": "homework", "name": "HW 1", "date": "2099-01-10" })).unwrap()["id"].str_or_empty().to_owned();
+			if had_own {
+				spaces.save_problems(&space_id, ListOwner::Deadline(&homework), &list("My first")).unwrap();
+			}
+			spaces.update_deadline(&space_id, &homework, &json!({ "assignmentFileId": sheet })).unwrap();
+			let shown = || {
+				let space = spaces.get_space(&space_id).unwrap();
+				let deadline = space["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(homework.as_str())).unwrap();
+				Json::from(problem_list(&space, deadline).to_vec())
+			};
+			assert_eq!(shown(), list("The sheet's"));
+			let (writes, actions) = check_run(&app, &space_id);
+			let set = actions("update_space_deadline", json!({ "space_id": space_id, "deadline_id": homework, "assignment_file_id": null })).await;
+			assert!(matches!(set, ToolOutcome::Ok { .. }));
+			let run = kept_run(&app, &space_id, &writes);
+			assert_eq!(shown(), if had_own { list("My first") } else { json!([]) });
+
+			spaces.save_problems(&space_id, ListOwner::Deadline(&homework), &list("My own")).unwrap();
+			assert_eq!(undo_check(&app, &space_id, &run).unwrap(), json!({ "undone": 0, "changedSince": [], "inUse": ["HW 1"] }));
+			assert_eq!(shown(), list("My own"), "the learner's list still shows");
+		}
 	}
 
 	/// With the mocks folder's read permission taken away, the added deadline cannot be removed

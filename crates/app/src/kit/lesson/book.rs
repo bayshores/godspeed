@@ -319,7 +319,7 @@ fn render_lesson_block(
 			(None, with_files(&model.page, row, files, at, window, cx), BLOCKS_APART)
 		}
 		Block::UpNext { title } => (None, up_next_card(title, at, lit.next().unwrap_or_default(), cx), STEPS_APART),
-		Block::ToolGroup(group) => (None, tool_group_row(&model.page, group, at, seen.has_approval, window, cx), BLOCKS_APART),
+		Block::ToolGroup(group) => (None, tool_group_row(&model.page, group, at, seen.turn_asks, window, cx), BLOCKS_APART),
 		Block::PlanEnded { id, can_resume } => (
 			None,
 			plan_ended_card(&model.page, id, *can_resume, at, seen.keys_rest() || seen.resuming_plan, window, cx),

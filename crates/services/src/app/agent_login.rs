@@ -83,9 +83,9 @@ pub(super) fn passed_login(app: &App, agent: FolderAgent) {
 	}
 }
 
-/// Starts the picked agent's sign-in and gives the page to open. While one
-/// runs, its page; one left from the other agent is cancelled first.
-pub async fn start_login(app: &Arc<App>) -> Result<String, LoginError> {
+/// Starts the picked agent's sign-in and gives the page to open, None when the agent opens it
+/// itself. While one runs, its page; one left from the other agent is cancelled first.
+pub async fn start_login(app: &Arc<App>) -> Result<Option<String>, LoginError> {
 	let _starting = app.agents.login.starting.lock().await;
 	let runtime = runtime(app);
 	let agent = runtime.agent();
@@ -94,7 +94,7 @@ pub async fn start_login(app: &Arc<App>) -> Result<String, LoginError> {
 		if let Signing::Running { agent: running, url, .. } = &*signing
 			&& *running == agent
 		{
-			return Ok(url.clone());
+			return Ok(Some(url.clone()));
 		}
 		take_running(&mut signing)
 	};
@@ -104,7 +104,7 @@ pub async fn start_login(app: &Arc<App>) -> Result<String, LoginError> {
 		eprintln!("[agent login] cancelling the other agent's sign-in failed: {err}");
 	}
 	let own_command = start_command(app, agent).is_some();
-	let Login { url, takes_code, ended, control } = match runtime.login().await {
+	let Login { url, opens_itself, takes_code, ended, control } = match runtime.login().await {
 		Ok(login) => login,
 		Err(reason) if own_command => return Err(LoginError::Refused(reason)),
 		Err(reason) => {
@@ -149,7 +149,7 @@ pub async fn start_login(app: &Arc<App>) -> Result<String, LoginError> {
 			}
 		}
 	});
-	Ok(url)
+	Ok((!opens_itself).then_some(url))
 }
 
 /// Sends the code Claude Code's sign-in page showed.

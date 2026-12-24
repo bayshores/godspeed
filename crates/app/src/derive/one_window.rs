@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::SharedString;
-use gs_base::text::composed;
+use gs_base::text::searched;
 use gs_core::mocks::mock::MockState;
 use gs_core::spaces::file_groups::file_groups;
 use gs_core::spaces::new_files::is_recent;
@@ -367,12 +367,12 @@ pub(crate) fn urgent_deadline_badge(open_deadlines: &[&Deadline], now_ms: i64) -
 
 /// The typed `filter` as `holds` looks for it.
 fn needle_of(filter: &str) -> String {
-	composed(filter.trim()).to_lowercase()
+	searched(filter.trim())
 }
 
-/// Whether `name` holds `needle`, in any case and however the name keeps its accents.
+/// Whether `name` holds `needle`, in any case and however the name keeps its accents and quotes.
 fn holds(name: &str, needle: &str) -> bool {
-	composed(name).to_lowercase().contains(needle)
+	searched(name).contains(needle)
 }
 
 /// Merges the saved sessions and progress lesson rows of one space for a left `Chats` rail, sorted

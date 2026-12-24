@@ -1,6 +1,7 @@
 //! Safe OS openers for the learner: revealing a path in the system file browser, opening a
 //! folder or PDF in its default app, opening a note in Obsidian, and opening `http:`/`https:`
-//! links in the default browser. Nothing here can launch an executable or macOS package bundle.
+//! links in the default browser. Nothing here can launch an executable or macOS package bundle,
+//! apart from `open_bundle`, which is for godspeed's own app.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -160,6 +161,16 @@ fn launch_url(url: &str) -> Result<(), String> {
 	#[cfg(all(unix, not(target_os = "macos")))]
 	let spawned = start(Command::new("xdg-open").arg(url));
 	spawned.map_err(|err| format!("Couldn't open link: {err}"))
+}
+
+/// Opens godspeed's own app in `bundle`, `how` as `open`'s own flags say, and tells whether the Mac
+/// could. Only a start of the program reaches it, so no test does.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_bundle(bundle: &Path, how: &[&str]) -> bool {
+	use std::process::Stdio;
+	let mut open = Command::new("/usr/bin/open");
+	open.args(how).arg(bundle).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+	open.status().is_ok_and(|status| status.success())
 }
 
 /// Hands `command` to the system. On Linux the browser or file manager it opens must not load the

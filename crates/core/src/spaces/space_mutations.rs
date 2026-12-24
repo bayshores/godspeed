@@ -411,6 +411,15 @@ mod tests {
 		apply_save_problems(&mut record, owner, &json!([]), "t5").unwrap();
 		assert!(apply_restore_deadline(&mut record, "ddl_1", &after, Some(&before), None, "t6"));
 		assert_eq!((&record["deadlines"][0]["name"], problems_of(&record, owner).len()), (&json!("HW 1"), 0), "the emptied list stays away");
+
+		apply_save_problems(&mut record, owner, &list, "t7").unwrap();
+		record.as_obj_mut().unwrap().insert("files", json!([{ "id": "f1", "name": "hw1.pdf" }]));
+		let before = record["deadlines"][0].clone();
+		let after = apply_update_deadline(&mut record, "ddl_1", &json!({ "assignmentFileId": "f1" }), "t8").unwrap();
+		assert_eq!(record["files"][0]["problems"].items().len(), 1, "the list went to the sheet");
+		apply_save_problems(&mut record, owner, &json!([]), "t9").unwrap();
+		assert!(apply_restore_deadline(&mut record, "ddl_1", &after, Some(&before), None, "t10"));
+		assert_eq!(problems_of(&record, owner).len(), 0, "a list emptied on the sheet stays away too");
 	}
 
 	#[test]

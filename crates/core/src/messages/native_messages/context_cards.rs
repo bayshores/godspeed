@@ -1,7 +1,7 @@
 //! The markers that tell the teacher where a session came from: the map picks, the study topics
 //! and the space card. The model reads their text; the view reads `details`.
 
-use gs_base::text::{self, composed};
+use gs_base::text::{self, searched};
 use gs_json::{Json, json};
 
 use crate::spaces::file_state::{FileKind, FileStatus};
@@ -118,9 +118,8 @@ pub fn format_space_files(files: &[Json], linked_folder: Option<&str>, name_filt
 	if files.is_empty() && needle.is_none() {
 		return String::new();
 	}
-	let needle_lower = needle.map(|name| composed(name).to_lowercase());
-	let matched: Vec<&Json> = match &needle_lower {
-		Some(q) => files.iter().filter(|f| composed(f["name"].str_or_empty()).to_lowercase().contains(q)).collect(),
+	let matched: Vec<&Json> = match needle.map(searched) {
+		Some(q) => files.iter().filter(|f| searched(f["name"].str_or_empty()).contains(&q)).collect(),
 		None => files.iter().collect(),
 	};
 	if matched.is_empty() {

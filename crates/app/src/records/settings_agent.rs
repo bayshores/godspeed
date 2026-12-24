@@ -223,7 +223,8 @@ pub(crate) fn change_agent_folder(app: &Arc<gs_services::App>, folder: &str) -> 
 	set_up_agent_folder(app, folder).map(|raw| parse_folder_view(&raw)).map_err(setup_err)
 }
 
-pub(crate) async fn start_agent_login(app: Arc<gs_services::App>) -> Result<String, String> {
+/// Starts the picked agent's sign-in and gives the page to open, None when the agent opens it.
+pub(crate) async fn start_agent_login(app: Arc<gs_services::App>) -> Result<Option<String>, String> {
 	start_login(&app).await.map_err(|e| e.message().to_owned())
 }
 

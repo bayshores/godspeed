@@ -49,9 +49,10 @@ async fn claude_code_signs_in_from_the_card_one_sign_in_at_a_time() {
 	assert_eq!(send_login_code(&app, "good").await, Err(LoginError::NoLogin));
 	assert_eq!(cancel_login(&app).await, Err(LoginError::NoLogin));
 
-	// One sign-in at a time: a second start gives the running one's page.
-	assert_eq!(start_login(&app).await, Ok(LINK.to_owned()));
-	assert_eq!(start_login(&app).await, Ok(LINK.to_owned()));
+	// Claude Code opens its page itself, so there is none to open. One sign-in at a time: a second
+	// start gives the running one's page.
+	assert_eq!(start_login(&app).await, Ok(None));
+	assert_eq!(start_login(&app).await, Ok(Some(LINK.to_owned())));
 	assert_eq!(read("starts"), "started\n");
 	assert_eq!(gs_json::stringify(&health_view(&app)["login"]), format!(r#"{{"url":"{LINK}","code":true}}"#));
 
@@ -120,7 +121,7 @@ done
 	let app = app(dir);
 	let view = pick(&app, codex(dir)).await;
 	assert_eq!(logged_in(&view).as_str(), Some("failed"));
-	assert_eq!(start_login(&app).await, Ok("https://auth.openai.com/a".to_owned()));
+	assert_eq!(start_login(&app).await, Ok(Some("https://auth.openai.com/a".to_owned())));
 	pick(&app, claude(dir)).await;
 	let view = pick(&app, codex(dir)).await;
 	assert_eq!((logged_in(&view).as_str(), view["login"]["url"].as_str()), (Some("failed"), Some("https://auth.openai.com/a")));
@@ -153,7 +154,7 @@ esac
 	pick(&app, agy()).await;
 	agent_model_list(&app).await.unwrap_err();
 	view_when(&app, signed_in("failed")).await;
-	assert_eq!(start_login(&app).await, Ok("https://accounts.google.com/a".to_owned()));
+	assert_eq!(start_login(&app).await, Ok(Some("https://accounts.google.com/a".to_owned())));
 	pick(&app, claude(dir)).await;
 	pick(&app, agy()).await;
 	agent_model_list(&app).await.unwrap_err();

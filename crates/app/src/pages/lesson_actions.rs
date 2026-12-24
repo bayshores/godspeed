@@ -289,8 +289,13 @@ impl LessonPage {
 			move || dismiss_problem_now(&app, &id, &call_id),
 			move |page, result, cx| match result.and_then(|r| r) {
 				Ok(()) => {
-					page.homework.open_problem = None;
+					let on_page = page.homework.open_problem.as_ref().is_some_and(|open| open.tool_call_id == problem.tool_call_id);
+					if page.chat_id.as_ref() != Some(&chat_id) || !on_page {
+						return;
+					}
 					page.homework.problem_picked.clear();
+					page.persist_draft(cx);
+					page.homework.open_problem = None;
 					page.sync_writing_box(cx);
 					cx.notify();
 				}

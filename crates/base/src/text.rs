@@ -29,6 +29,22 @@ pub fn same_name(a: &str, b: &str) -> bool {
 	composed(a).to_lowercase() == composed(b).to_lowercase()
 }
 
+/// A curly quotation mark or apostrophe, or a prime, as the straight one a keyboard types. Every other
+/// character as it is.
+pub fn straight_quote(c: char) -> char {
+	match c {
+		'\u{2018}'..='\u{201b}' | '\u{2032}' => '\'',
+		'\u{201c}'..='\u{201f}' | '\u{2033}' => '"',
+		c => c,
+	}
+}
+
+/// `s` as typed words are looked for in it: in lowercase, however it keeps its accents, and with
+/// straight quotes. Only for a search: two names that differ in a quote are two names (`same_name`).
+pub fn searched(s: &str) -> String {
+	composed(s).to_lowercase().chars().map(straight_quote).collect()
+}
+
 /// The ordinary characters for U+2E80 to U+2EF3, in that order. A "-" stands where there is none.
 const SUPPLEMENT_RADICALS: &str = "-厂乛乚乙亻冂𠘨刀刂卜㔾小小兀尣尢𡯂巳幺彑彐忄心扌攵-旡日月歺母民氵氺灬爫爫丬牛犭王𤴔目示礻𥫗糹纟罓罒㓁冗𦉫羊𦍌𦍋耂肀聿肉𦥑艹艹艹虎衤覀西见角𧢲讠贝𧾷车辶辶辶邑钅長镸长门𨸏阝雨青韦页风飞食𩙿飠饣𩠐马骨鬼鱼鸟卤麦黄黾斉齐歯齿竜龙龜亀龟";
 
@@ -293,6 +309,12 @@ mod tests {
 		assert_eq!(after('l', "\nknown"), None, "no hyphen");
 		assert_eq!(after('l', "-\n"), None);
 		assert_eq!(split_word_break(None, "-\nknown".chars()), None);
+	}
+
+	#[test]
+	fn a_search_takes_a_curly_quote_for_a_straight_one_and_two_names_stay_two() {
+		assert_eq!(searched("Newton\u{2019}s \u{201c}First\u{201d} Re\u{301}sume\u{301}"), "newton's \"first\" r\u{e9}sum\u{e9}");
+		assert!(!same_name("Newton's.pdf", "Newton\u{2019}s.pdf"), "one of two files would take the other's place");
 	}
 
 	#[test]

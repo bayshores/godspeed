@@ -71,7 +71,6 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 	let code_row = health.login_takes_code.then(|| {
 		let input = field(PAGE, "login-code", &model.code_input, None, window, cx);
 		let ask_submit = model.ask.clone();
-		let ask_cancel = model.ask.clone();
 		let tokens = &cx.look().tokens;
 		h_flex()
 			.w_full()
@@ -87,29 +86,23 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 					.child(Words::new("Submit code", Role::MainKey, tokens.text.on_main).named(PAGE, "login-submit"))
 					.on_click(move |_, window, cx| ask_submit.update(cx, |page, cx| page.submit_login_code(window, cx))),
 			)
-			.child(keys::quiet(PAGE, "login-cancel", "Cancel", cx).disabled(model.busy).on_click(move |_, _, cx| ask_cancel.update(cx, |page, cx| page.cancel_setup_login(cx))))
 	});
 
-	let fix_key = if health.login_url.is_some() && !health.login_takes_code {
-		let ask = model.ask.clone();
-		let tokens = &cx.look().tokens;
-		Some(
-			Key::new(ctl(PAGE, "setup-cancel"), KeyKind::Tile)
-				.h(tokens.size.key)
-				.px(tokens.space.key_side)
-				.disabled(model.busy)
-				.child(Words::new("Cancel sign-in", Role::Key, tokens.text.one).named(PAGE, "setup-cancel"))
-				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.cancel_setup_login(cx))),
-		)
-	} else if health.updating.is_some() {
-		None
+	let action_keys = if let Some(link) = health.login_url.clone() {
+		let (ask_open, ask_cancel) = (model.ask.clone(), model.ask.clone());
+		vec![
+			keys::plain(PAGE, "setup-open-again", "Open again", cx).on_click(move |_, _, cx| ask_open.update(cx, |page, cx| page.open_setup_link(&link, cx))),
+			keys::quiet(PAGE, "setup-cancel", "Cancel", cx).disabled(model.busy).on_click(move |_, _, cx| ask_cancel.update(cx, |page, cx| page.cancel_setup_login(cx))),
+		]
+	} else if let Some(fix) = health.fix.as_ref().filter(|_| health.updating.is_none()) {
+		let first_key = health.first.as_ref().map(|first| fix_button(model, "setup-first", first, cx));
+		first_key.into_iter().chain([fix_button(model, "setup-fix", fix, cx)]).collect()
 	} else {
-		health.fix.as_ref().map(|fix| fix_button(model, "setup-fix", fix, cx))
+		Vec::new()
 	};
-	let first_key = health.first.as_ref().map(|first| fix_button(model, "setup-first", first, cx));
 
 	let tokens = &cx.look().tokens;
-	let actions = fix_key.map(|key| h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(first_key).child(key));
+	let actions = (!action_keys.is_empty()).then(|| h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(action_keys));
 
 	Some(
 		sheet(cx)

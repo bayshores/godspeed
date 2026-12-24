@@ -2,7 +2,7 @@
 //! folder file that went (renamed or moved), takes over that file's entry. The other new files are
 //! announced and queued, and the other gone ones leave the space with their facts.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -29,12 +29,21 @@ use crate::graph::extraction_runs::abort_extraction;
 /// The listed files a scan no longer found in the folder.
 pub(super) struct GoneFiles {
 	pub files: Vec<Json>,
+	/// The paths of those whose name changed only in its capitals, each with the new one.
+	pub respelled: HashMap<String, String>,
 	/// The scan stopped at the file limit, so any of them may be past it under a new name. One that
 	/// matches no file the scan reached stays listed, with its facts.
 	pub stay: bool,
 	/// They are of a folder that another was just linked in place of. No later scan may drop them, so
 	/// they go even while their facts are made.
 	pub replaced: bool,
+}
+
+impl GoneFiles {
+	/// The one of `files` that `file` is, its name changed only in its capitals.
+	fn respelled_as(&self, file: &Json) -> Option<&Json> {
+		self.files.iter().find(|old| self.respelled.get(old["path"].str_or_empty()).is_some_and(|now| file["path"].as_str() == Some(now)))
+	}
 }
 
 /// Lists the files the scan found and drops the ones that went, after comparing the two when a gone
@@ -61,7 +70,7 @@ fn maybe_renamed(app: &App, record: &Json, here: &[&Json], gone: &GoneFiles) -> 
 	let may_match = |file: &&&Json| {
 		let fp = file["contentFp"].str_or_empty();
 		let alike = if fp.is_empty() { !gone.files.is_empty() && !gone.stay } else { contents.contains(fp) };
-		alike || moved_unread(gone.files.iter(), file, file["statSig"].str_or_empty()).is_some()
+		alike || gone.respelled_as(file).or_else(|| moved_unread(gone.files.iter(), file, file["statSig"].str_or_empty())).is_some()
 	};
 	let alike: Vec<&&Json> = here.iter().filter(may_match).collect();
 	if alike.is_empty() {
@@ -205,7 +214,7 @@ struct ReadFile {
 enum KnownBy {
 	/// By the fingerprint of its contents.
 	Contents(String),
-	/// It is the gone file with this id, which was never read.
+	/// It is the gone file with this id, which was never read or changed its name only in its capitals.
 	Id(String),
 }
 
@@ -281,7 +290,7 @@ async fn triage_files(app: Arc<App>, space_id: String, added_ids: Vec<String>, l
 	// The gone files a file that could not be compared may still be: they stay for the next scan.
 	let mut unsure: HashSet<String> = HashSet::new();
 	let mut fresh: Vec<Json> = Vec::new();
-	// The ones that took over the entry of a file never read.
+	// The entries taken over by files whose contents were not compared, so the queue reads them.
 	let mut moved: Vec<String> = Vec::new();
 	let mut cache = RecordCache::new(app);
 	for (id, listed) in added_ids.iter().map(|id| (id, false)).chain(listed_ids.iter().map(|id| (id, true))) {
@@ -294,7 +303,8 @@ async fn triage_files(app: Arc<App>, space_id: String, added_ids: Vec<String>, l
 			fresh.push(file);
 			continue;
 		};
-		let known_by = if let Some(old) = moved_unread(gone.files.iter().filter(|f| unmatched.contains(f["id"].str_or_empty())), &file, &sig) {
+		let is_left = |f: &&Json| unmatched.contains(f["id"].str_or_empty());
+		let known_by = if let Some(old) = gone.respelled_as(&file).filter(is_left).or_else(|| moved_unread(gone.files.iter().filter(is_left), &file, &sig)) {
 			KnownBy::Id(old["id"].str_or_empty().to_owned())
 		} else if covered {
 			// Never read: on Google Drive that would download the video.
@@ -367,7 +377,6 @@ fn drop_gone(app: &Arc<App>, space_id: &str, gone: &[Json], announce: bool) {
 
 #[cfg(test)]
 mod tests {
-	use std::collections::HashMap;
 	use std::path::PathBuf;
 	use std::task::Poll;
 
@@ -415,7 +424,7 @@ mod tests {
 
 		/// Triages the new file, with `change` made while the file is being read.
 		async fn triage_during(&self, change: impl FnOnce()) {
-			let mut triage = Box::pin(triage_files(self.app.clone(), self.id.clone(), vec!["f_new".to_owned()], Vec::new(), GoneFiles { files: Vec::new(), stay: false, replaced: false }, false));
+			let mut triage = Box::pin(triage_files(self.app.clone(), self.id.clone(), vec!["f_new".to_owned()], Vec::new(), GoneFiles { files: Vec::new(), respelled: HashMap::new(), stay: false, replaced: false }, false));
 			let reading = std::future::poll_fn(|cx| {
 				// With this turn's budget spent, tokio hands over no result yet, however soon the file was read.
 				while std::pin::pin!(tokio::task::consume_budget()).poll(cx).is_ready() {}
@@ -497,13 +506,15 @@ mod tests {
 		assert!(space.copy.exists());
 	}
 
-	/// A space whose week1.md moved from old/ to new/. The entry of the old place has a fact and a
-	/// deadline.
+	/// A space whose week1.md moved from the place `old` to `new`. The entry of the old place has a
+	/// fact and a deadline.
 	struct Moved {
 		root: Scratch,
 		app: Arc<App>,
 		id: String,
 		fp: String,
+		old: &'static str,
+		new: &'static str,
 	}
 
 	impl Moved {
@@ -520,9 +531,26 @@ mod tests {
 			app.stores.spaces.save_files(&id, vec![old], &[]).unwrap();
 			app.stores.spaces.update_space(&id, &json!({ "linkedFolder": root.join("notes").to_string_lossy() })).unwrap();
 			give_fact(&app, &id, "f_old");
-			let moved = Moved { root, app, id, fp };
+			let moved = Moved { root, app, id, fp, old: "old/week1.md", new: "new/week1.md" };
 			moved.add_deadline("Midterm", "f_old");
 			moved
+		}
+
+		/// The file moved to a name that differs only in its capitals, in a folder past the file limit.
+		/// None on a disk that tells the two names apart.
+		async fn respelled() -> Option<Moved> {
+			let mut moved = Moved::new("moved-respelled").await;
+			moved.fill_to_the_limit();
+			let now = "a/0 Week1.md";
+			std::fs::rename(moved.root.join("notes").join(moved.new), moved.root.join("notes").join(now)).unwrap();
+			(moved.old, moved.new) = ("a/0 week1.md", now);
+			if !moved.root.join("notes").join(moved.old).exists() {
+				return None;
+			}
+			let mut entry = moved.record()["files"][0].clone();
+			entry.try_set("path", moved.old).unwrap();
+			moved.app.stores.spaces.save_files(&moved.id, vec![entry], &[]).unwrap();
+			Some(moved)
 		}
 
 		fn add_deadline(&self, name: &str, file_id: &str) {
@@ -533,7 +561,7 @@ mod tests {
 		fn list_new(&self, read: bool) {
 			let (fp, status) = if read { (self.fp.as_str(), "waiting-approval") } else { ("", "pending") };
 			let mut files = self.record()["files"].items().to_vec();
-			files.push(json!({ "id": "f_new", "origin": "linked", "name": "week1.md", "path": "new/week1.md", "kind": "study", "contentFp": fp, "status": status, "foundByScan": true, "addedAt": "2030-01-01T00:00:00.000Z" }));
+			files.push(json!({ "id": "f_new", "origin": "linked", "name": "week1.md", "path": self.new, "kind": "study", "contentFp": fp, "status": status, "foundByScan": true, "addedAt": "2030-01-01T00:00:00.000Z" }));
 			self.app.stores.spaces.save_files(&self.id, files, &[]).unwrap();
 		}
 
@@ -550,8 +578,8 @@ mod tests {
 		/// One scan and its triage. The old place has been empty long enough, and the new file has
 		/// been there since `since`.
 		async fn scan(&self, since: i64) {
-			let sig = stat_sig(&self.root.join("notes/new/week1.md")).unwrap();
-			let seen = HashMap::from([("old/week1.md".to_owned(), SeenFile { sig: None, since: 0 }), ("new/week1.md".to_owned(), SeenFile { sig: Some(sig), since })]);
+			let sig = stat_sig(&self.root.join("notes").join(self.new)).unwrap();
+			let seen = HashMap::from([(self.old.to_owned(), SeenFile { sig: None, since: 0 }), (self.new.to_owned(), SeenFile { sig: Some(sig), since })]);
 			self.app.spaces.seen_files.lock().insert(self.id.clone(), seen);
 			scan_linked_folder(&self.app, &self.id, ScanFor::Changes);
 			let triage = self.app.spaces.triaging.lock().get(&self.id).copied();
@@ -587,7 +615,7 @@ mod tests {
 		fn assert_kept(&self) {
 			let record = self.record();
 			let files: Vec<_> = record["files"].items().iter().map(|f| (f["id"].str_or_empty(), f["path"].str_or_empty())).collect();
-			assert_eq!(files, [("f_old", "new/week1.md")]);
+			assert_eq!(files, [("f_old", self.new)]);
 			assert_eq!(record["files"][0]["sourceId"].as_str(), Some(source_id_for(&self.id, "f_old").as_str()));
 			assert_eq!(record["deadlines"][0]["fileIds"], json!(["f_old"]));
 			assert_eq!(self.facts(), 1);
@@ -599,6 +627,21 @@ mod tests {
 		for read in [false, true] {
 			let space = Moved::new("moved-listed-twice").await;
 			space.list_new(read);
+			space.scan(0).await;
+			space.assert_kept();
+		}
+	}
+
+	#[tokio::test]
+	async fn a_file_renamed_only_in_its_capitals_past_the_file_limit_keeps_its_one_entry() {
+		for (listed, edited) in [(false, false), (true, false), (false, true)] {
+			let Some(space) = Moved::respelled().await else { return };
+			if listed {
+				space.list_new(true);
+			}
+			if edited {
+				fsx::write_text_atomic(&space.root.join("notes").join(space.new), "# Week 1\n\nSets, functions and relations.\n").unwrap();
+			}
 			space.scan(0).await;
 			space.assert_kept();
 		}
@@ -634,12 +677,12 @@ mod tests {
 
 		// A new file that is not the moved one does not make it leave either.
 		let mut files = space.record()["files"].items().to_vec();
-		let gone = GoneFiles { files: files.clone(), stay: true, replaced: false };
+		let gone = GoneFiles { files: files.clone(), respelled: HashMap::new(), stay: true, replaced: false };
 		files.push(json!({ "id": "f_other", "origin": "linked", "name": "0.md", "path": "a/0.md", "kind": "study", "contentFp": "", "status": "pending", "addedAt": "2030-01-01T00:00:00.000Z" }));
 		space.app.stores.spaces.save_files(&space.id, files, &[]).unwrap();
 		triage_files(space.app.clone(), space.id.clone(), vec!["f_other".to_owned()], Vec::new(), gone, false).await;
 		assert_eq!((space.paths(), space.facts()), (vec!["old/week1.md".to_owned(), "a/0.md".to_owned()], 1));
-		let (record, gone) = (space.record(), |stay: bool| GoneFiles { files: vec![space.record()["files"][0].clone()], stay, replaced: false });
+		let (record, gone) = (space.record(), |stay: bool| GoneFiles { files: vec![space.record()["files"][0].clone()], respelled: HashMap::new(), stay, replaced: false });
 		let here: Vec<&Json> = record["files"].items().iter().skip(1).collect();
 		assert_eq!(maybe_renamed(&space.app, &record, &here, &gone(true)), Vec::<String>::new(), "every scan would read it again");
 		assert_eq!(maybe_renamed(&space.app, &record, &here, &gone(false)), ["f_other"]);
@@ -681,7 +724,7 @@ mod tests {
 		assert!(!abort.is_aborted());
 
 		// Nor when its facts began only after the scan had found it gone.
-		let gone = GoneFiles { files: vec![space.record()["files"][0].clone()], stay: false, replaced: false };
+		let gone = GoneFiles { files: vec![space.record()["files"][0].clone()], respelled: HashMap::new(), stay: false, replaced: false };
 		triage_files(space.app.clone(), space.id.clone(), Vec::new(), Vec::new(), gone, false).await;
 		assert_eq!((space.paths().len(), space.facts()), (2, 1));
 	}
@@ -750,7 +793,7 @@ mod tests {
 		let space = Moved::new("moved-unreadable").await;
 		space.list_new(false);
 		std::fs::set_permissions(space.root.join("notes/new/week1.md"), std::fs::Permissions::from_mode(0o000)).unwrap();
-		let gone = GoneFiles { files: vec![space.record()["files"][0].clone()], stay: false, replaced: false };
+		let gone = GoneFiles { files: vec![space.record()["files"][0].clone()], respelled: HashMap::new(), stay: false, replaced: false };
 		triage_files(space.app.clone(), space.id.clone(), Vec::new(), vec!["f_new".to_owned()], gone, false).await;
 		assert_eq!(space.paths(), ["old/week1.md", "new/week1.md"]);
 		assert_eq!(space.facts(), 1);

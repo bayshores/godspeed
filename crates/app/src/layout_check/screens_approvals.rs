@@ -179,7 +179,7 @@ fn load_waiting_plan(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 /// The lesson with two cards waiting at once, such as the reply's own and a background job's.
 fn load_two_cards(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) -> Entity<LessonPage> {
 	let page = load_arrival(cx, frame);
-	let job = ApprovalItem { id: "appr_job".into(), ..lesson_fixture::approval_item() };
+	let job = ApprovalItem { id: "appr_job".into(), from_job: true, ..lesson_fixture::approval_item() };
 	let work = LiveWork { live: true, cause: Some(TurnCause::Message), steps: Vec::new(), approvals: vec![lesson_fixture::approval_item(), job], jobs: Vec::new(), reading_file_id: None };
 	cx.update(|cx| page.update(cx, |page, cx| page.apply_work(work, true, cx)));
 	play_for(cx, window, QUIET);

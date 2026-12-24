@@ -84,6 +84,7 @@ pub(crate) fn tool_group_row(
 		.justify_center()
 		.child(Icon::new(category_icon(active_category)).size(px(14.)).text_color(icon_ink));
 
+	let name = summary.clone();
 	let label_el: AnyElement = if any_running && !paused_for_approval && !cx.reduce_motion() {
 		in_role(Role::Ui, text_two, cx)
 			.id(ElementId::Name(format!("txt:lesson:tool-group-{at}").into()))
@@ -115,6 +116,8 @@ pub(crate) fn tool_group_row(
 		.py(px(8.))
 		.gap(px(10.))
 		.items_center()
+		// Words that shimmer give the row no name of their own.
+		.aria_label(name)
 		.aria_expanded(open)
 		.child(icon_el)
 		.child(div().flex_1().min_w_0().child(label_el))

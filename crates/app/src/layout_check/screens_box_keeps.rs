@@ -13,8 +13,8 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, EntityInputHandler
 use gs_base::clock;
 use gs_base::locks::LockKey;
 use gs_core::contracts::chat::ChatKind;
-use gs_json::json;
-use gs_services::turns::review::due_reviews_for;
+use gs_json::{Json, json};
+use gs_services::turns::review::{ReviewReply, answer_review, due_reviews_for};
 
 use super::lesson_fixture::PAGE_BYTES;
 use super::screens_ask::{sample_models, unhealthy_setup};
@@ -35,6 +35,7 @@ use crate::pages::ask::{AskFixture, ask_draft_key};
 use crate::pages::lesson::{Asking, Block, Failed, LessonPage, Waits};
 use crate::pages::{Place, SpacePage, lesson_sent};
 use crate::records::lesson::PendingQuestion;
+use crate::records::lesson_panels::dismiss_problem_now;
 use crate::records::lesson_questions::review_pending_question;
 use crate::records::send::NOT_SENT;
 use crate::records::settings_page::{BackgroundKind, read_settings_snapshot};
@@ -354,6 +355,46 @@ fn a_review_answer_that_was_not_saved_can_be_given_again() {
 	assert!(cx.update(|cx| lesson.read(cx).failure.is_none()), "the line outlived the saved answer");
 }
 
+/// A From earlier card whose question was answered in another chat meanwhile goes with the first send
+/// beside it, which is refused. The words are back in the box, and sent again they are saved.
+#[test]
+fn a_question_from_earlier_answered_elsewhere_refuses_one_send_only() {
+	const WORDS: &str = "Is a branch a copy?";
+	let (_scratch, app) = silent_scratch_app();
+	let (space_id, chat, question) = due_review(&app);
+	let elsewhere = app.stores.chats.create_chat("Merges", Some(ChatKind::Chat.name()), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(chat.clone()));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	wait_until(&mut cx, window, "the chat", |cx| cx.update(|cx| lesson.read(cx).is_record_loaded()));
+	let of = question.review_of().unwrap().clone();
+	cx.update(|cx| {
+		lesson.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(question))), cx);
+			page.plan_running = true;
+		});
+	});
+	settle(&mut cx, window);
+	let answer = json!({ "kind": "quiz", "dontKnow": false, "correct": true, "answers": [{ "index": 1, "label": "A snapshot", "value": "A snapshot" }], "confidence": 80 });
+	assert_eq!(answer_review(&app, &elsewhere, &of, &answer).unwrap(), ReviewReply::Done, "the question was not open in the other chat");
+
+	let writing = writing(&mut cx, &frame);
+	let send = |cx: &mut HeadlessAppContext| cx.update(|cx| lesson.update(cx, |page, cx| page.press(BoxAction::Send, cx)));
+	cx.update(|cx| writing.update(cx, |writing, cx| writing.set_text(WORDS.to_owned(), cx)));
+	send(&mut cx);
+	wait_until(&mut cx, window, "the refusal", |cx| cx.update(|cx| lesson.read(cx).failure.is_some()));
+	cx.update(|cx| {
+		let page = lesson.read(cx);
+		assert_eq!(page.failure.as_ref().map(|failed| failed.line.as_ref()), Some("That question from earlier is no longer open."));
+		assert!(!matches!(&page.waits, Waits::Asking(asking) if asking.question.is_review()), "the card stayed, so every send would be refused");
+		assert_eq!(writing.read(cx).text(cx), WORDS, "the refused words were lost");
+	});
+
+	send(&mut cx);
+	let saved = |app: &gs_services::App| gs_json::stringify(&app.stores.chats.get_chat(&chat).unwrap()["messages"]).contains(WORDS);
+	wait_until(&mut cx, window, "the reply to end", |cx| saved(&app) && cx.update(|cx| !lesson.read(cx).busy()));
+	assert!(cx.update(|cx| lesson.read(cx).failure.is_none()), "the second send was refused too");
+}
+
 /// The teacher's question waiting behind a question from earlier shows once that one is skipped, or
 /// answered.
 #[test]
@@ -456,6 +497,121 @@ fn a_send_refused_after_leaving_its_chat_keeps_the_words_and_says_why() {
 			assert!(cx.update(|cx| writing.read(cx).has_files()), "the file did not go back in its chat's box");
 		}
 	}
+}
+
+/// A chat with a homework problem open that has three choices.
+fn chat_with_choices(app: &Arc<gs_services::App>) -> SharedString {
+	let space_id = new_space(app);
+	let chat = new_chat(app, &space_id, "Problem set 3");
+	let posed = json!({ "role": "assistant", "id": "m1", "timestamp": 1, "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": {
+		"number": "3", "statement": "Which one is prime?", "choices": ["4", "7", "9"]
+	} }] });
+	let shown = json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "isError": false, "timestamp": 2, "details": {} });
+	app.stores.chats.save_messages(&chat, &[posed, shown]).unwrap();
+	chat
+}
+
+fn picks(cx: &mut HeadlessAppContext, lesson: &Entity<LessonPage>) -> Vec<usize> {
+	cx.update(|cx| lesson.read(cx).homework.problem_picked.clone())
+}
+
+/// The pick on an open problem waits in its chat while the learner is on another page, until it is
+/// sent.
+#[test]
+fn a_pick_on_an_open_problem_is_there_when_the_learner_comes_back() {
+	let (_scratch, app) = silent_scratch_app();
+	let chat = chat_with_choices(&app);
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(chat.clone()));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	let is_open = |cx: &mut HeadlessAppContext| cx.update(|cx| lesson.read(cx).is_record_loaded() && lesson.read(cx).homework.open_problem.is_some());
+	let away_and_back = |cx: &mut HeadlessAppContext| {
+		go(cx, window, &frame, Place::Settings);
+		go(cx, window, &frame, Place::SavedLesson(chat.clone()));
+		wait_until(cx, window, "the problem again", is_open);
+	};
+	wait_until(&mut cx, window, "the problem", is_open);
+	cx.update(|cx| lesson.update(cx, |page, cx| page.pick_problem_choice(1, cx)));
+	away_and_back(&mut cx);
+	assert_eq!(picks(&mut cx, &lesson), [1], "the pick was lost on another page");
+
+	cx.update(|cx| lesson.update(cx, |page, cx| page.press(BoxAction::Send, cx)));
+	let saved = |app: &gs_services::App| gs_json::stringify(&app.stores.chats.get_chat(&chat).unwrap()["messages"]).contains("I picked B.");
+	wait_until(&mut cx, window, "the reply to end", |cx| saved(&app) && cx.update(|cx| !lesson.read(cx).busy()));
+	assert_eq!(picks(&mut cx, &lesson), [0_usize; 0], "the pick stayed after it was sent");
+	away_and_back(&mut cx);
+	assert_eq!(picks(&mut cx, &lesson), [0_usize; 0], "a sent pick came back");
+}
+
+/// What a chat's draft held for a problem and a question that both closed while the learner was on
+/// another page goes as they come back. Kept, it would hold back each page the teacher opens there.
+#[test]
+fn a_pick_on_what_closed_while_the_learner_was_away_leaves_the_draft() {
+	let (_scratch, app) = silent_scratch_app();
+	let chat = chat_with_choices(&app);
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(chat.clone()));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	let held = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).lesson_draft(&chat).map(|draft| draft.questions.keys().cloned().collect::<Vec<_>>()));
+	let add = |message: Json| {
+		let mut messages = app.stores.chats.get_chat(&chat).unwrap()["messages"].as_arr().unwrap().to_vec();
+		messages.push(message);
+		app.stores.chats.save_messages(&chat, &messages).unwrap();
+	};
+	wait_until(&mut cx, window, "the problem", |cx| cx.update(|cx| lesson.read(cx).homework.open_problem.is_some()));
+	cx.update(|cx| lesson.update(cx, |page, cx| page.pick_problem_choice(1, cx)));
+	settle(&mut cx, window);
+	assert_eq!(held(&mut cx), Some(vec!["p1".to_owned()]));
+	go(&mut cx, window, &frame, Place::Settings);
+	dismiss_problem_now(&app, &chat, "p1").unwrap();
+	let args = json!({ "question": "Is 9 prime?", "options": [{ "label": "Yes" }, { "label": "No" }] });
+	add(json!({ "role": "assistant", "id": "m9", "timestamp": 9, "content": [{ "type": "toolCall", "id": "q9", "name": "ask_user_question", "arguments": args }] }));
+	go(&mut cx, window, &frame, Place::SavedLesson(chat.clone()));
+	wait_until(&mut cx, window, "the question", |cx| cx.update(|cx| matches!(lesson.read(cx).waits, Waits::Asking(_))));
+	settle(&mut cx, window);
+	assert_eq!(held(&mut cx), None, "the draft kept a pick on a closed problem");
+
+	cx.update(|cx| lesson.update(cx, |page, cx| page.pick(1, cx)));
+	settle(&mut cx, window);
+	assert_eq!(held(&mut cx), Some(vec!["q9".to_owned()]));
+	go(&mut cx, window, &frame, Place::Settings);
+	add(json!({ "role": "toolResult", "toolCallId": "q9", "toolName": "ask_user_question", "isError": false, "timestamp": 10, "content": "No", "details": {} }));
+	go(&mut cx, window, &frame, Place::SavedLesson(chat.clone()));
+	wait_until(&mut cx, window, "the chat again", |cx| cx.update(|cx| lesson.read(cx).is_record_loaded()));
+	settle(&mut cx, window);
+	assert_eq!(held(&mut cx), None, "the draft kept a pick on an answered question");
+}
+
+/// A refused send of a pick lights it again and puts back only the words typed beside it, so
+/// another pick sent next says one pick.
+#[test]
+fn a_refused_pick_on_an_open_problem_lights_again() {
+	const WORK: &str = "It has no other factors.";
+	let (_scratch, app) = silent_scratch_app();
+	let chat = chat_with_choices(&app);
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(chat.clone()));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	wait_until(&mut cx, window, "the problem", |cx| cx.update(|cx| lesson.read(cx).homework.open_problem.is_some()));
+	let writing = writing(&mut cx, &frame);
+	let pick_and_send = |cx: &mut HeadlessAppContext, at: usize| {
+		cx.update(|cx| {
+			lesson.update(cx, |page, cx| {
+				page.pick_problem_choice(at, cx);
+				page.press(BoxAction::Send, cx);
+			});
+		});
+	};
+	attach(&mut cx, window, &writing, file_in(&app, "cut.jpg", b"\xff\xd8\xff\xe0 cut"));
+	cx.update(|cx| writing.update(cx, |writing, cx| writing.set_text(WORK.to_owned(), cx)));
+	pick_and_send(&mut cx, 0);
+	wait_until(&mut cx, window, "the refusal", |cx| cx.update(|cx| lesson.read(cx).failure.is_some()));
+	assert_eq!(picks(&mut cx, &lesson), [0], "the refused pick did not light again");
+	assert_eq!(cx.update(|cx| writing.read(cx).text(cx)), WORK, "the box holds more than what was typed");
+
+	cx.update(|cx| writing.update(cx, |writing, cx| writing.take_drafts(cx)));
+	pick_and_send(&mut cx, 1);
+	let sent = |app: &gs_services::App| gs_json::stringify(&app.stores.chats.get_chat(&chat).unwrap()["messages"]);
+	wait_until(&mut cx, window, "the reply to end", |cx| sent(&app).contains("I picked") && cx.update(|cx| !lesson.read(cx).busy()));
+	let sent = sent(&app);
+	assert!(sent.contains("I picked B.") && sent.contains(WORK) && !sent.contains("I picked A"), "the message names an old pick: {sent}");
 }
 
 /// A window on `chat` whose drafts are the saved ones. Nothing runs yet that waited to.

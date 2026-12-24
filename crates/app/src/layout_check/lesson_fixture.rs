@@ -172,6 +172,7 @@ pub(super) fn approval_item() -> ApprovalItem {
 				text: SharedString::from("bayes medical test screening false positive rate"),
 			}),
 		},
+		from_job: false,
 	}
 }
 
@@ -190,6 +191,7 @@ pub(super) fn plan_approval_item() -> ApprovalItem {
 				PlanApprovalItem { id: SharedString::from("notes"), label: SharedString::from("Refresh study sheet"), detail: None },
 			],
 		},
+		from_job: false,
 	}
 }
 

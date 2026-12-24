@@ -15,6 +15,8 @@ use crate::pages::Place;
 use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_questions::{review_key, review_pending_question};
 
+pub(super) const NO_LONGER_OPEN: &str = "That question from earlier is no longer open.";
+
 impl LessonPage {
 	/// Checks `gs_services::turns::review::next_review` for an open From earlier question when no
 	/// question is on screen. Never opens the wide book by itself.
@@ -82,22 +84,27 @@ impl LessonPage {
 	/// A From earlier answer was not saved. Its card opens again, or goes with a question that is
 	/// `closed`, and the line says why. The line has no key, since the card sends the answer.
 	fn give_back_review(&mut self, of: &Json, closed: bool, line: &'static str, cx: &mut Context<Self>) {
-		if let Waits::Asking(asking) = &mut self.waits
+		if closed {
+			self.close_review(of, cx);
+		} else if let Waits::Asking(asking) = &mut self.waits
 			&& asking.question.review_of() == Some(of)
 		{
-			if closed {
-				self.waits = Waits::Nothing(None);
-				self.waits_changed = Some(Moment::now(cx));
-				self.read_what_waits(cx);
-			} else {
-				asking.sent = None;
-				asking.review_row = None;
-				asking.judged = None;
-			}
+			asking.sent = None;
+			asking.review_row = None;
+			asking.judged = None;
 		}
 		self.failure = Some(Failed { line: line.into(), again: TryAgain::Nothing });
 		self.sync_writing_box(cx);
 		cx.notify();
+	}
+
+	/// Takes the card of the question from earlier `of`, which is open no longer, off the page.
+	pub(super) fn close_review(&mut self, of: &Json, cx: &mut Context<Self>) {
+		if matches!(&self.waits, Waits::Asking(asking) if asking.question.review_of() == Some(of)) {
+			self.waits = Waits::Nothing(None);
+			self.waits_changed = Some(Moment::now(cx));
+			self.read_what_waits(cx);
+		}
 	}
 
 	/// Saves a From earlier review answer via `gs_services::turns::review::answer_review` without
@@ -132,7 +139,7 @@ impl LessonPage {
 			move |page, result, cx| {
 				let (closed, line) = match result {
 					Ok(Ok(ReviewReply::Done | ReviewReply::Next(_))) => return,
-					Ok(Ok(ReviewReply::NotOpen | ReviewReply::UnknownLesson)) => (true, "That question from earlier is no longer open."),
+					Ok(Ok(ReviewReply::NotOpen | ReviewReply::UnknownLesson)) => (true, NO_LONGER_OPEN),
 					Ok(Ok(ReviewReply::NotAnAnswer)) => (false, "Your review answer wasn't accepted. Try again."),
 					Err(why) | Ok(Err(why)) => {
 						eprintln!("[lesson] answer_review failed: {why}");

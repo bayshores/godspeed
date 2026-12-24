@@ -494,7 +494,9 @@ impl LessonPage {
 		// The work before the record, whose go-ahead key shows only once the teacher has stopped.
 		self.apply_work(load.work, load.running, cx);
 		if let Some(record) = load.record {
+			let question = record.pending.as_ref().map(|pending| pending.tool_call_id.clone());
 			self.apply_record(record, load.running, cx);
+			self.drop_closed_drafts(question, cx);
 		}
 		// Its thing gone (the plan ended, the problem closed, the chat moved space), the pick goes.
 		if matches!(&self.failure, Some(Failed { again: TryAgain::Pick(_, on), .. }) if self.space != space || !self.chat_fact().holds(on)) {
@@ -587,15 +589,6 @@ impl LessonPage {
 	pub(crate) fn toggle_printed(&mut self, cx: &mut Context<Self>) {
 		self.printed = !self.printed;
 		cx.notify();
-	}
-
-	pub(super) fn tell_frame_work(&self, cx: &mut Context<Self>) {
-		let Some(frame) = self.frame.upgrade() else { return };
-		let cause = self.work.as_ref().filter(|work| work.turn_live).map(|work| work.cause);
-		let steps = self.steps.clone();
-		cx.defer(move |cx| {
-			frame.update(cx, |frame, cx| frame.lesson_work(cause, steps, cx));
-		});
 	}
 
 	pub(super) fn refresh_frame(&self, cx: &mut Context<Self>) {

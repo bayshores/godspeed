@@ -45,7 +45,7 @@ pub(crate) struct LessonSeen {
 	pub(crate) filed_moments: HashMap<SharedString, Moment>,
 	pub(crate) tool_toggle_moments: HashMap<SharedString, Moment>,
 	pub(crate) has_running_tool_group: bool,
-	pub(crate) has_approval: bool,
+	pub(crate) turn_asks: bool,
 	pub(crate) running_inline_tools: HashSet<SharedString>,
 	/// When the blocks that came during this visit arrived, so each rises in.
 	pub(crate) arrivals: Arrivals,
@@ -103,7 +103,7 @@ impl LessonSeen {
 			filed_moments: page.homework.filed_moments.clone(),
 			tool_toggle_moments: page.tool_toggle_moments.clone(),
 			has_running_tool_group,
-			has_approval: page.has_approval(),
+			turn_asks: page.work.as_ref().is_some_and(Work::turn_asks),
 			running_inline_tools,
 			arrivals: page.moves.arrivals.clone(),
 			scrolled_up: page.homework.scrolled_up,

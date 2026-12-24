@@ -326,8 +326,9 @@ fn unlinked_json(d: &RequestedDeadline) -> Json {
 fn deadline_requests_match_node() {
 	let c = one("deadline requests");
 	for f in list(&c["found"]) {
+		let midnight = gs_base::time::parse_date(&format!("{}T00:00", s(&f["today"]))).unwrap();
 		let asked: HashSet<String> = strings(&f["asked"]).into_iter().collect();
-		let got: Vec<Json> = unlinked_deadlines(list(&c["spaces"]), s(&f["today"]), &asked).iter().map(unlinked_json).collect();
+		let got: Vec<Json> = unlinked_deadlines(list(&c["spaces"]), midnight, &asked).iter().map(unlinked_json).collect();
 		same(&Json::Arr(got), &f["found"], &format!("asked {:?}", f["asked"]));
 	}
 	for a in list(&c["asked"]) {

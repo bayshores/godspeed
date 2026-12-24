@@ -67,7 +67,7 @@ pub(super) fn draw_remove_confirm(page: &Entity<SettingsPluginsPage>, plugin: &I
 				.justify_between()
 				.gap(px(12.))
 				.child(
-					Words::new(format!("Remove {}? Its settings are deleted.", plugin.display_name()), Role::Body, tokens.text.one)
+					Words::new(format!("Remove {}? Its settings and everything it saved are deleted.", plugin.display_name()), Role::Body, tokens.text.one)
 						.named(PAGE, "remove-question")
 						.wraps(),
 				)

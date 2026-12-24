@@ -52,8 +52,8 @@ const CHECK_POINTS = [0.3719, 1.3171, 2.2393, -0.6173, -1.7291];
 /** Functions that take the same value again and again as what is inside them grows. */
 const REPEATING = ["Sin", "Cos", "Tan", "Cot", "Sec", "Csc"];
 
-/** Values an equation's other letters get, in turn, to try a solution. One may hold only for some: that of sqrt(x) = -a does for an a below 0, and that of sqrt(x+a)+sqrt(x) = 2 for one up to 4. */
-const SAMPLES = [[1.4142, 2.7319, 0.6173, 3.2393], [3.7319, 2.2393, 1.3171, 0.4142], [7.3142, 5.9319, 8.6173, 6.2393], [-1.4142, -2.7319, -0.6173, -3.2393]];
+/** Values an equation's other letters get, in turn, to try a solution. One may hold only for some: that of sqrt(x) = -a does for an a below 0, that of sqrt(x+a)+sqrt(x) = 2 for one up to 4, and that of sqrt(x+a)+sqrt(x) = b for a b not much smaller than a. */
+const SAMPLES = [[1.4142, 2.7319, 0.6173, 3.2393], [3.7319, 2.2393, 1.3171, 0.4142], [7.3142, 5.9319, 8.6173, 6.2393], [-1.4142, -2.7319, -0.6173, -3.2393], [9.2173, 0.3141, 7.6173, 0.5393], [0.3141, 9.2173, 0.5393, 7.6173]];
 
 /** Letters the engine takes for its own constants, each with a symbol for one the learner gave a value. No sum it gets holds these symbols. */
 const OWN_SYMBOLS: Record<string, string> = { e: "epsilon", i: "iota" };
@@ -340,21 +340,33 @@ function foundIn(solution: Expr): { found: Expr; condition: Expr | null } {
 	return found ? { found, condition: condition! } : { found: solution, condition: null };
 }
 
+/** Whether the logarithm `log` has nothing or less to take once `values` are in it. */
+function takesNothing(log: Expr, values: Record<string, Expr>): boolean {
+	const inside = isFunction(log) ? log.ops[0]!.subs(values).N() : undefined;
+	return inside?.im === 0 && inside.re <= 0;
+}
+
+const logarithmsIn = (equation: Expr): readonly Expr[] => ["Ln", "Log"].flatMap((name) => equation.getSubexpressions(name));
+
+/** The numbers of `sample` for the letters of `equation` other than `letter`. */
+function sampleValues(ce: ComputeEngine, equation: Expr, letter: string, sample: readonly number[]): Record<string, Expr> {
+	const others = equation.unknowns.filter((other) => other !== letter);
+	return Object.fromEntries(others.map((other, i) => [other, ce.number(sample[i % sample.length]! + (i >= sample.length ? i : 0))]));
+}
+
 /** Whether `solution` for `letter` leaves a logarithm of `equation` with nothing or less to take, where it has no value. */
 function breaksALogarithm(equation: Expr, letter: string, solution: Expr): boolean {
 	const { found } = foundIn(solution);
-	return ["Ln", "Log"].flatMap((name) => equation.getSubexpressions(name)).some((logarithm) => {
-		const inside = isFunction(logarithm) ? logarithm.ops[0]!.subs({ [letter]: found }).N() : undefined;
-		return inside?.im === 0 && inside.re <= 0;
-	});
+	return logarithmsIn(equation).some((log) => takesNothing(log, { [letter]: found }));
 }
 
 /** Whether the two sides of `equation` differ with `solution` in the place of `letter`, for any of the values the other letters get. They do for the x=6 the engine gives for (x+1)*sqrt(x-2) = 4. */
 function isMissolved(ce: ComputeEngine, equation: Expr, letter: string, solution: Expr): boolean {
 	const { found, condition } = foundIn(solution);
-	const others = equation.unknowns.filter((other) => other !== letter);
-	const fits = SAMPLES.flatMap((sample) => {
-		const values = Object.fromEntries(others.map((other, i) => [other, ce.number(sample[i % sample.length]! + (i >= sample.length ? i : 0))]));
+	const samples = SAMPLES.map((sample) => sampleValues(ce, equation, letter, sample));
+	// The equation says nothing where the ln(a) in it has no value.
+	const usable = samples.filter((values) => !logarithmsIn(equation).some((log) => !log.has(letter) && takesNothing(log, values)));
+	const fits = (usable.length > 0 ? usable : samples).flatMap((values) => {
 		if (condition && sym(condition.subs(values).evaluate()) === "False") return [];
 		const at = found.subs(values).N();
 		const sidesAt = (value: Expr) => (isFunction(equation) ? equation.ops : []).map((side) => side.subs({ ...values, [letter]: value }).N());
@@ -380,14 +392,23 @@ function hasMoreSolutions(equation: Expr, letter: string): boolean {
 	});
 }
 
-/** Whether an absolute value in `equation` gives it a solution that is not among those `found`, as for |2^x-5| = 3, where the engine only finds x=3. Each sign of what is inside is solved by itself. */
+/** Whether an absolute value in `equation` gives it a solution that is not among those `found`, as for |2^x-5| = 3, where the engine only finds x=3. Each sign of what is inside is solved by itself. A complex number is not missed, but a solution with another letter in it that is complex for the values tried may be real for others. One written another way (m+2s beside m-2|s| and m+2|s|) comes to the same as one that was found. */
 function missesASign(ce: ComputeEngine, equation: Expr, letter: string, found: readonly Expr[]): boolean {
 	const size = equation.getSubexpressions("Abs").find((part) => part.has(letter));
 	if (!size || !isFunction(size)) return false;
+	const isAmongFound = (solution: Expr) => SAMPLES.every((sample) => {
+		const values = sampleValues(ce, equation, letter, sample);
+		const missed = foundIn(solution).found;
+		const at = missed.subs(values).N();
+		return (at.im !== 0 && missed.unknowns.length === 0) || found.some((other) => {
+			const { re, im } = foundIn(other).found.subs(values).N();
+			return Math.hypot(re - at.re, im) <= 1e-9 * Math.max(1, Math.abs(at.re));
+		});
+	});
 	return [size.ops[0]!, size.ops[0]!.neg()].some((inside) => {
 		const solutions = equation.map((part) => (part.isSame(size) ? inside : part)).solve([letter]);
 		const values: unknown[] = Array.isArray(solutions) ? [...solutions] : [];
-		return values.filter(isExpr).some((s) => !isMissolved(ce, equation, letter, s) && !found.some((other) => other.isEqual(s)));
+		return values.filter(isExpr).some((s) => !isMissolved(ce, equation, letter, s) && !isAmongFound(s));
 	});
 }
 

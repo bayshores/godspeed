@@ -18,3 +18,13 @@ pub(crate) mod single_instance;
 pub(crate) mod terminal_command;
 #[cfg(target_os = "windows")]
 pub(crate) mod win_window;
+
+/// Whether the computer shuts down, restarts or signs the learner out. Only Windows is asked: there
+/// an update is installed by a program of its own, which ends with the computer. Elsewhere this
+/// process puts the new app in place before it quits.
+pub(crate) fn computer_ends() -> bool {
+	#[cfg(target_os = "windows")]
+	return win_window::computer_ends();
+	#[cfg(not(target_os = "windows"))]
+	false
+}

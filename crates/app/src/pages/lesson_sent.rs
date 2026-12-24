@@ -22,8 +22,19 @@ use crate::writing::attachments::DraftAttachment;
 pub(super) struct Held {
 	pub(super) words: Option<String>,
 	pub(super) answer: Option<(SharedString, QuestionDraft)>,
+	pub(super) picks: Option<SentPicks>,
 	/// Kept in memory only: a quit drops them, as it does the files in a box.
 	pub(super) files: Vec<DraftAttachment>,
+}
+
+/// The picks on an open problem that a send's words begin with ("I picked B."). They light again when
+/// the send is refused with the problem still on screen. Anywhere else the words alone go back.
+pub(super) struct SentPicks {
+	/// The problem's tool call.
+	pub(super) problem: SharedString,
+	pub(super) picked: Vec<usize>,
+	/// The learner's own part of the words.
+	pub(super) typed: String,
 }
 
 struct Sent {

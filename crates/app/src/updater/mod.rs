@@ -234,8 +234,15 @@ impl UpdaterHandle {
 	}
 
 	/// Installs a verified update held in memory after services have stopped, and with `restart`
-	/// starts the app again. Errors are logged without aborting shutdown.
-	pub(crate) fn install_on_quit(&self, restart: bool) {
+	/// starts the app again. Errors are logged without aborting shutdown. Nothing is installed when
+	/// `computer_ends`: the installer would be stopped half way through the app's own files.
+	pub(crate) fn install_on_quit(&self, restart: bool, computer_ends: bool) {
+		if computer_ends {
+			if let Some(kept) = self.held().as_ref() {
+				eprintln!("updater: {} not installed, since the computer is shutting down", kept.version);
+			}
+			return;
+		}
 		let Some(archive) = self.held().take() else { return };
 		eprintln!("updater: installing {}", archive.version);
 		if let Err(err) = install_verified(&archive.version, &archive.bytes, restart, self.inner.config.exe.as_deref()) {
@@ -437,6 +444,16 @@ mod tests {
 		assert!(core.try_begin());
 	}
 
+	/// An update waits in memory until it is installed, so one that is still held was left alone.
+	#[test]
+	fn no_update_is_installed_while_the_computer_shuts_down() {
+		let config = UpdaterConfig { exe: Some(PathBuf::from("/nowhere/godspeed-app")), ..UpdaterConfig::for_data_dir(Path::new("/nowhere")) };
+		let updater = UpdaterHandle::start_with_config(config, false);
+		*updater.held() = Some(VerifiedArchive { version: "9.9.9".to_owned(), bytes: Vec::new() });
+		updater.install_on_quit(false, true);
+		assert!(updater.has_downloaded());
+	}
+
 	#[test]
 	fn auto_update_setting_re_reads_fresh_and_defaults_on() {
 		let dir = std::env::temp_dir().join(format!("gs-updater-settings-{}", gs_base::ids::uuid()));
@@ -459,7 +476,7 @@ mod tests {
 		// Manual check and quit install on an empty/disabled handle are clean no-ops.
 		let _rt = LazyLock::force(&RUNTIME);
 		default_handle.check_now();
-		default_handle.install_on_quit(false);
+		default_handle.install_on_quit(false, false);
 
 		let empty_key = UpdaterHandle::start_with_config(
 			UpdaterConfig {

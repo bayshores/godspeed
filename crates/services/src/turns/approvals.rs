@@ -73,11 +73,15 @@ impl Drop for ApprovalTicket {
 	}
 }
 
-/// A permission question or plan card as the desk shows it: its id plus every field from `approval_card`.
-fn approval_view(app: &App, id: &str, ask: &Json) -> Json {
+/// A permission question or plan card as the desk shows it: its id plus every field from
+/// `approval_card`, and `job` on one a background job asks, which the reply does not wait for.
+fn approval_view(app: &App, id: &str, owner: Owner, ask: &Json) -> Json {
 	let card = approval_card(ask, &teacher_name(app));
 	let mut out = card.as_obj().cloned().unwrap_or_default();
 	out.insert("id", id);
+	if owner == Owner::Job {
+		out.insert("job", true);
+	}
 	Json::Obj(out)
 }
 
@@ -88,7 +92,7 @@ fn remove_entry(app: &App, chat_id: &str, id: &str) -> Option<Waiting> {
 }
 
 fn register(app: &Arc<App>, chat_id: &str, owner: Owner, id: String, ask: &Json, reply: Reply) -> ApprovalTicket {
-	let card = approval_view(app, &id, ask);
+	let card = approval_view(app, &id, owner, ask);
 	app.turns.approvals.waiting.lock().push(Waiting { id: id.clone(), chat_id: chat_id.to_owned(), owner, card, reply });
 	lesson_work_changed(app, chat_id);
 	ApprovalTicket { app: Arc::downgrade(app), chat_id: chat_id.to_owned(), id }
@@ -297,6 +301,7 @@ mod tests {
 		assert_eq!(cards[0]["text"], json!("Zed wants to run this command."));
 		assert_eq!(cards[1]["subject"]["text"], json!("latexmk notes.tex"));
 		assert_eq!(cards[2]["kind"], json!("plan"));
+		assert_eq!([0, 1, 2].map(|at: usize| cards[at]["job"].clone()), [Json::Null, Json::Bool(true), Json::Null], "only the job's card says so");
 		assert!(has_pending(&app, "chat_1"));
 
 		let (turn_id, job_id, plan_id) = (

@@ -49,7 +49,7 @@ impl AskPage {
 		} else {
 			(typed.clone(), typed)
 		};
-		self.create_and_open_chat(title_seed, FirstLine::Typed(prompt), Held { words, files: drafts, answer: None }, cx);
+		self.create_and_open_chat(title_seed, FirstLine::Typed(prompt), Held { words, files: drafts, ..Held::default() }, cx);
 	}
 
 	/// Starts a chat named `title` that opens with a pick from Ideas, and opens it on `LessonPage`;

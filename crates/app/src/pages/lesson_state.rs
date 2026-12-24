@@ -47,6 +47,11 @@ impl Work {
 	pub(crate) fn says_teacher_works(&self, tool_running: bool) -> bool {
 		self.turn_live && !tool_running && self.approvals.is_empty()
 	}
+
+	/// Whether the reply itself waits for an answer. A background job's request leaves it going on.
+	pub(crate) fn turn_asks(&self) -> bool {
+		self.approvals.iter().any(|card| !card.from_job)
+	}
 }
 
 /// What the enlarged view over the lesson shows: a diagram by its Mermaid source, a figure the

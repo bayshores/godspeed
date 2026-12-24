@@ -19,6 +19,8 @@ use crate::session::{Runtime, Trouble};
 pub struct Login {
 	/// The page the learner signs in on.
 	pub url: String,
+	/// The agent opens the page itself. Opened once more, the learner gets two of them.
+	pub opens_itself: bool,
 	/// Claude Code's sign-in page may show a code for the learner to paste back.
 	pub takes_code: bool,
 	/// Ok once signed in; an error says why not (cancelled, failed, or timed out).
@@ -64,7 +66,7 @@ const AGY_LOGIN: &str = "agy login";
 const OWN_COMMAND: &str = "godspeed starts this agent with your own command, so it doesn't sign it in.";
 
 impl Runtime {
-	/// Starts the learner's sign-in; the window opens `url` when the agent did not.
+	/// Starts the learner's sign-in.
 	pub async fn login(&self) -> Result<Login, String> {
 		if self.own_command().is_some() {
 			return Err(OWN_COMMAND.to_owned());
@@ -73,12 +75,12 @@ impl Runtime {
 			FolderAgent::Codex => {
 				let connection = self.codex_connection().await?;
 				let CodexLogin { id, url, ended } = connection.login_start().await?;
-				Ok(Login { url, takes_code: false, ended, control: LoginControl(Arc::new(Control::Codex { connection, id })) })
+				Ok(Login { url, opens_itself: false, takes_code: false, ended, control: LoginControl(Arc::new(Control::Codex { connection, id })) })
 			}
 			FolderAgent::Claude => {
 				let env = self.env().ok_or("the stand-in agent has no sign-in")?;
 				let (login, url, ended) = claude_login::start(env).await?;
-				Ok(Login { url, takes_code: true, ended, control: LoginControl(Arc::new(Control::Cli(login))) })
+				Ok(Login { url, opens_itself: true, takes_code: true, ended, control: LoginControl(Arc::new(Control::Cli(login))) })
 			}
 			FolderAgent::Antigravity => {
 				let env = self.env().ok_or("the stand-in agent has no sign-in")?;
@@ -88,7 +90,7 @@ impl Runtime {
 				let vars = antigravity_vars(&env.vars().await);
 				let (login, url, ended) = CliLogin::start(AGY_LOGIN, &launch, &vars).await?;
 				let ended = forgets_refusal(ended, self.trouble.clone());
-				Ok(Login { url, takes_code: true, ended, control: LoginControl(Arc::new(Control::Cli(login))) })
+				Ok(Login { url, opens_itself: false, takes_code: true, ended, control: LoginControl(Arc::new(Control::Cli(login))) })
 			}
 		}
 	}

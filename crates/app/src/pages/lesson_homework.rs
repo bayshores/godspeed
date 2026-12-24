@@ -9,6 +9,8 @@ use gs_core::messages::input_events::ChatInput;
 use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson::{Block, LessonPage, Waits};
+use super::lesson_drafts::valid_picks;
+use super::lesson_sent::SentPicks;
 use crate::bridge;
 use crate::derive::lesson_dock::{ProblemPlace, problem_place};
 use crate::motion::moment::Moment;
@@ -134,6 +136,12 @@ impl LessonHomework {
 		self.open_problem.is_some() && !matches!(waits, Waits::Asking(_))
 	}
 
+	/// Takes the picks off the open problem for a send, with the words the learner `typed` beside them.
+	pub(super) fn take_picks(&mut self, typed: &str) -> Option<SentPicks> {
+		let problem = self.open_problem.as_ref()?.tool_call_id.clone();
+		Some(SentPicks { problem, picked: std::mem::take(&mut self.problem_picked), typed: typed.to_owned() })
+	}
+
 	/// The vault notes strip shown right now, or None while dismissed or mid-lesson with older
 	/// already-saved notes from an earlier visit.
 	pub(crate) fn visible_end_notes(&self, at_lesson_end: bool) -> Option<&EndNotesData> {
@@ -187,6 +195,9 @@ impl LessonPage {
 			next_piece.bytes = prev_piece.bytes.clone();
 		}
 		self.homework.open_problem = extras.open_problem;
+		if prev_id != next_id {
+			self.restore_problem_picks();
+		}
 		self.homework.problem_list = extras.problem_list;
 		self.homework.stays_with_deadline = extras.stays_with_deadline;
 		self.homework.gives_facts = extras.gives_facts;
@@ -194,6 +205,16 @@ impl LessonPage {
 		self.maybe_load_problem_piece(cx);
 		if prev_id != next_id && self.panels.document_open() {
 			self.aim_at_open_problem(cx);
+		}
+	}
+
+	/// Lights the picks the chat's draft holds for the problem that just opened.
+	fn restore_problem_picks(&mut self) {
+		if let Some(problem) = &self.homework.open_problem
+			&& let Some(choices) = &problem.choices
+			&& let Some(saved) = self.saved_draft.as_ref().and_then(|draft| draft.questions.get(problem.tool_call_id.as_ref()))
+		{
+			self.homework.problem_picked = valid_picks(&saved.selected, choices.labels.len(), choices.multi_select);
 		}
 	}
 
@@ -382,6 +403,7 @@ impl LessonPage {
 		} else {
 			self.homework.problem_picked = vec![at];
 		}
+		self.persist_draft(cx);
 		self.sync_writing_box(cx);
 		cx.notify();
 	}

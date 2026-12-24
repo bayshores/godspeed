@@ -172,7 +172,7 @@ fn install_shown_services(
 		// A Mac quits without dropping the runs of the learner's own code, and their time limits end
 		// with this process, so an endless loop would run on.
 		quit_app.own_runs.stop_all();
-		finish_quit(quit_data.clone(), quit_locks.clone(), quit_updater.clone())
+		finish_quit(quit_data.clone(), quit_locks.clone(), quit_updater.clone(), os::computer_ends())
 	})
 	.detach();
 }
@@ -181,13 +181,13 @@ fn install_shown_services(
 /// not done within 200 ms, so nothing here may wait: the install would be skipped. An open lesson
 /// is not told that its window closed, since the next start finds its missing vault notes by
 /// itself (`vault::pass::catch_up`).
-async fn finish_quit(data: PathBuf, locks: Arc<RunLocks>, updater: Option<UpdaterHandle>) {
+async fn finish_quit(data: PathBuf, locks: Arc<RunLocks>, updater: Option<UpdaterHandle>, computer_ends: bool) {
 	// Release both `<data>/app.sock` and `<data>/lock` before spawning a relaunched bundle.
 	locks.release_all();
 	older_apps::remove_pid(&data);
 	if let Some(updater) = updater {
 		let restart = updater.should_restart_on_quit();
-		updater.install_on_quit(restart);
+		updater.install_on_quit(restart, computer_ends);
 	}
 }
 
@@ -317,6 +317,10 @@ fn main() -> ExitCode {
 	if mode != Mode::Shown {
 		os::log_file::attach_parent_console_if_available();
 	}
+	#[cfg(target_os = "macos")]
+	if start::opened_as_app(mode) {
+		return ExitCode::SUCCESS;
+	}
 	let packaged = start::packaged_resources();
 	// An installed app opened from Finder, the Dock or the Start menu loses its stderr, so it goes to
 	// the log file. Run from a terminal, it keeps printing there, except a Windows release, which has
@@ -387,7 +391,7 @@ mod tests {
 		let locks = Arc::new(RunLocks { instance: Mutex::new(None), data_lock: Mutex::new(Some(std::fs::File::open(&data).unwrap())) });
 		assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2, "the data folder and the pid file");
 
-		assert!(finish_quit(data, locks.clone(), None).now_or_never().is_some());
+		assert!(finish_quit(data, locks.clone(), None, false).now_or_never().is_some());
 		assert!(locks.data_lock.lock().unwrap().is_none());
 		assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "the pid file is gone");
 		let _ = std::fs::remove_dir_all(&root);

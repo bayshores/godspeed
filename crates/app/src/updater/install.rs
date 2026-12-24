@@ -184,7 +184,7 @@ fn safe_relative_path(raw: &Path, strip_top: bool) -> Result<PathBuf, String> {
 }
 
 /// Locates the enclosing `.app` bundle from an executable path (`.../godspeed.app/Contents/MacOS/godspeed`).
-fn mac_bundle_from_exe(exe: &Path) -> Option<PathBuf> {
+pub(crate) fn mac_bundle_from_exe(exe: &Path) -> Option<PathBuf> {
 	let macos_dir = exe.parent()?;
 	if macos_dir.file_name().and_then(|n| n.to_str()) != Some("MacOS") {
 		return None;

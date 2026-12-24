@@ -114,6 +114,16 @@ Opening a window asked AppKit whether it shows a tab bar and which windows share
 |---|---|
 | `src/window.rs` | `Window::new` asks `tab_bar_visible` and `tabbed_windows` only when the window has a `tabbing_identifier`. |
 
+## An emoji fades with its words
+
+An emoji was always drawn at full strength, whatever color its text has. In a reply whose letters fade in one after another it stood there before the words around it, and where a long name fades out at its edge it was cut hard.
+
+| Where | Change |
+|---|---|
+| `src/text_system/line.rs` | `paint_line` draws an emoji at the opacity of its text's color. |
+
+The test is in godspeed's app, `crates/app/src/reading/teacher_text_tests.rs`: `a_streamed_replys_markers_and_emoji_wait_for_their_letters`.
+
 ## Test modules switched off
 
 The test modules of `src/svg_renderer.rs` and `src/style.rs` read files from Zed's repo (fonts and `util_macros`) that the published crate leaves out, so they are off and the rest of gpui's tests build: `cargo test -p gpui-pre --lib`.

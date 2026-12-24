@@ -4,15 +4,15 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use gs_base::text::{composed, letter_length};
+use gs_base::text::{composed, letter_length, straight_quote};
 use gpui_kit::{App, HighlightStyle, SharedString};
 
 use super::band::find_tone;
 use crate::look::ActiveLook as _;
 
 /// The byte ranges where `word` shows in `text`, without overlaps, ignoring the case of letters, how
-/// each keeps its accents and whether a space may end a line. Each range covers whole letters with
-/// their accents.
+/// each keeps its accents, whether a quote is curly and whether a space may end a line. Each range
+/// covers whole letters with their accents.
 pub(crate) fn places(text: &str, word: &str) -> Vec<Range<usize>> {
 	let mut found = Vec::new();
 	if word.is_empty() {
@@ -79,12 +79,12 @@ fn joined(letter: &str) -> Cow<'_, str> {
 }
 
 /// `c` in lowercase. The Greek sigma that ends a word counts as the other small one, since one
-/// capital stands for both, and a space that ends no line as a plain one.
+/// capital stands for both, a space that ends no line as a plain one, and a curly quote as a straight one.
 fn without_case(c: char) -> impl Iterator<Item = char> {
 	c.to_lowercase().map(|c| match c {
 		'ς' => 'σ',
 		'\u{a0}' | '\u{202f}' | '\u{2007}' => ' ',
-		c => c,
+		c => straight_quote(c),
 	})
 }
 
@@ -151,6 +151,13 @@ mod tests {
 		assert_eq!(places("so x\u{304} = 2", "x"), vec![3..6], "a range cuts the bar off its x");
 		assert_eq!(places("x\u{304}y", "x\u{304}Y"), vec![0..4]);
 		assert!(places("x\u{304}y", "xy").is_empty());
+	}
+
+	#[test]
+	fn a_curly_quote_is_found_by_a_straight_one_and_the_other_way_around() {
+		assert_eq!(places("Newton\u{2019}s law is Newton's", "newton's"), [0..10, 18..26]);
+		assert_eq!(places("Newton\u{2019}s law is Newton's", "newton\u{2019}s"), [0..10, 18..26]);
+		assert_eq!(places("a \"heap\" or the \u{201c}heap\u{201d}", "\"heap\""), [2..8, 16..26]);
 	}
 
 	#[test]

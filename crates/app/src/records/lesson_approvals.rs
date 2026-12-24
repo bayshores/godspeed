@@ -67,6 +67,8 @@ pub(crate) struct ApprovalItem {
 	pub(crate) id: SharedString,
 	pub(crate) text: SharedString,
 	pub(crate) kind: ApprovalKind,
+	/// A background job asks, so the reply goes on meanwhile.
+	pub(crate) from_job: bool,
 }
 
 impl ApprovalItem {
@@ -106,7 +108,7 @@ pub(crate) fn parse_approval(item: &Json) -> Option<ApprovalItem> {
 			ApprovalKind::Permission { subject }
 		}
 	};
-	Some(ApprovalItem { id, text, kind })
+	Some(ApprovalItem { id, text, kind, from_job: item["job"].as_bool() == Some(true) })
 }
 
 #[cfg(test)]
@@ -121,6 +123,9 @@ mod tests {
 		let mut perm = approval_card(&json!({ "kind": "tool", "name": "Bash", "input": { "command": "ls notes" } }), "Claude");
 		perm.as_obj_mut().unwrap().insert("id", "ap_1");
 		let parsed_perm = parse_approval(&perm).expect("permission approval");
+		assert!(!parsed_perm.from_job);
+		perm.as_obj_mut().unwrap().insert("job", true);
+		assert!(parse_approval(&perm).expect("a job's approval").from_job);
 		assert_eq!(parsed_perm.id.as_ref(), "ap_1");
 		assert_eq!(parsed_perm.text.as_ref(), "Claude wants to run this command.");
 		assert_eq!(

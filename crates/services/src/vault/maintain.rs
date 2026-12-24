@@ -232,44 +232,55 @@ fn write_waiting(app: &App) -> Result<bool, String> {
 	Ok(!waiting.is_empty())
 }
 
+/// The mark on the record of a topic that is taking over a note, until the move is done: the topic the
+/// note comes from.
+const TAKEN_FROM: &str = "takenFrom";
+
 /// The note of a topic that a regrouping dropped becomes the note of the topic that took its facts,
 /// when that one never had a note. Only the id in its `godspeed` key changes, and a note that cannot
-/// be written keeps its record. For the learner's own the record changes first, as in
-/// `take_over_kept`. One with a file in another notes folder too is left alone, since that file would
-/// keep the old id.
+/// be written keeps its record. The learner's own is recorded for both topics while its file changes,
+/// so it counts as the learner's at every moment, and a move that was cut off (`TAKEN_FROM`) is done
+/// again. One with a file in another notes folder too is left alone, since that file would keep the
+/// old id.
 fn follow_regrouped(app: &App, vault: &Path, space_id: &str, regrouped: &HashMap<String, String>) -> Result<(), String> {
 	let _writing = app.vault.writing.lock();
 	let notes = app.stores.vault_notes.read()["notes"].clone();
 	for (topic, note) in notes.as_obj().into_iter().flatten() {
 		let is_written = matches!(state_of(note), Some(NoteState::Active | NoteState::Kept)) && note["pending"].is_null() && note[ELSEWHERE].is_null();
 		let (Some(heir), Some(path)) = (regrouped.get(topic), note["path"].as_str()) else { continue };
-		if !is_written || note["spaceId"].as_str() != Some(space_id) || !app.stores.vault_notes.read()["notes"][heir.as_str()].is_null() {
+		let is_free = |heirs: &Json| heirs.is_null() || heirs[TAKEN_FROM].as_str() == Some(topic);
+		if !is_written || note["spaceId"].as_str() != Some(space_id) || !is_free(&app.stores.vault_notes.read()["notes"][heir.as_str()]) {
 			continue;
 		}
 		let moves = with_reader(app, |r| r.path_of_topic(topic, Some(path)) == Some(path) && r.path_of_topic(heir, None).is_none()).map_err(|e| e.message())?;
 		if !moves {
 			continue;
 		}
-		let move_record = |from: &str, to: &str| {
+		let record_for = |records: &[(&str, &Json)]| {
 			app.stores.vault_notes.update(|rec| {
 				let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
-				notes.remove(from);
-				notes.insert(to, note.clone());
+				notes.remove(topic);
+				notes.remove(heir);
+				for (topic, note) in records {
+					notes.insert(*topic, (*note).clone());
+				}
 				Ok(())
 			})
 		};
 		let is_theirs = state_of(note) == Some(NoteState::Kept);
 		if is_theirs {
-			move_record(topic, heir)?;
+			let mut taken = note.clone();
+			taken.try_set(TAKEN_FROM, topic)?;
+			record_for(&[(topic, note), (heir, &taken)])?;
 		}
 		if let Err(why) = hand_over(vault, path, heir) {
 			log(&format!("note of {topic} not moved to {heir}"), &why);
 			if is_theirs {
-				move_record(heir, topic)?;
+				record_for(&[(topic, note)])?;
 			}
 			continue;
 		}
-		let saved = if is_theirs { Ok(()) } else { move_record(topic, heir) };
+		let saved = record_for(&[(heir, note)]);
 		if saved.is_err() {
 			hand_over(vault, path, topic)?;
 		}
@@ -605,6 +616,36 @@ mod tests {
 	}
 
 	#[test]
+	fn a_note_renamed_to_a_deleted_notes_name_in_other_capitals_gets_nothing_of_the_deleted_one() {
+		let fx = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole")]);
+		for topic in ["t1", "t2"] {
+			write_vault_note(&fx.app, &fx.request(topic, json!({ "text": format!("What {topic} is.") }))).unwrap();
+		}
+		let (deleted, place) = ("CSE 21/Binary search.md", "CSE 21/Binary Search.md");
+		std::fs::remove_file(fx.vault.join(deleted)).unwrap();
+		std::fs::rename(fx.vault.join("CSE 21/Pigeonhole.md"), fx.vault.join(place)).unwrap();
+		if !fx.vault.join(deleted).exists() {
+			return; // This disk tells the two names apart.
+		}
+		minute_check(&fx.app);
+		let record = fx.app.stores.vault_notes.read();
+		assert_eq!(record["notes"]["t1"]["state"].as_str(), Some("removed"));
+		assert_eq!(record["notes"]["t2"]["path"].as_str(), Some(place));
+		let before = fx.read(place);
+		let mistakes = json!({ "mistakes": [{ "kind": "Off by one", "text": "Counted n steps." }] });
+		let why = write_vault_note(&fx.app, &fx.request("t1", mistakes.clone())).unwrap_err();
+		assert!(why.contains("The learner removed this note"), "{why}");
+		assert_eq!(fx.read(place), before);
+
+		// Asked for by the learner, it gets a file of its own.
+		let mut asked = mistakes;
+		asked.try_set("asked", true).unwrap();
+		write_vault_note(&fx.app, &fx.request("t1", asked)).unwrap();
+		assert_eq!(fx.read(place), before);
+		assert!(fx.read("CSE 21/Binary search (2).md").contains("Counted n steps."));
+	}
+
+	#[test]
 	fn a_waiting_note_of_a_closed_space_waits_until_it_is_opened_again() {
 		let fx = Fixture::new(&[("t1", "Binary search")]);
 		let aside = fx.vault.with_file_name("Notes-aside");
@@ -801,6 +842,39 @@ mod tests {
 		minute_check(&fx.app);
 		assert_eq!((state("tpc_a"), state("tpc_b").as_deref()), (None, Some("kept")));
 		assert!(fx.read(RIDGE).contains("godspeed: tpc_b"));
+	}
+
+	#[test]
+	fn a_move_of_a_handed_over_note_that_was_cut_off_is_finished_by_the_next_check() {
+		for renamed in [false, true] {
+			let fx = note_of_a_dropped_topic(None);
+			let text = fx.read(RIDGE);
+			for topic in ["tpc_a", "tpc_b"] {
+				fx.app.stores.vault_notes.update(|rec| mark_handed_over(rec, topic, &fx.space_id, RIDGE, &text)).unwrap();
+			}
+			fx.app.stores.vault_notes.update(|rec| rec.get_mut("notes").and_then(|notes| notes.get_mut("tpc_b")).unwrap().try_set(TAKEN_FROM, "tpc_a")).unwrap();
+			let path = if renamed { "CSE 21/Ridge.md" } else { RIDGE };
+			std::fs::rename(fx.vault.join(RIDGE), fx.vault.join(path)).unwrap();
+			minute_check(&fx.app);
+			assert!(fx.read(path).contains("godspeed: tpc_b"), "renamed: {renamed}");
+			let notes = fx.app.stores.vault_notes.read()["notes"].clone();
+			assert_eq!((notes.get("tpc_a"), notes["tpc_b"]["state"].as_str(), notes["tpc_b"]["path"].as_str()), (None, Some("kept"), Some(path)));
+			assert_eq!(notes["tpc_b"].get(TAKEN_FROM), None);
+		}
+	}
+
+	/// The learner deletes the note of the topic that takes over, and gives its name to the other one.
+	#[test]
+	fn a_topic_whose_note_the_learner_deleted_takes_over_no_note() {
+		const OWN: &str = "CSE 21/Regularization.md";
+		let fx = note_of_a_dropped_topic(Some(json!({ "text": "Its own note." })));
+		std::fs::rename(fx.vault.join(RIDGE), fx.vault.join(OWN)).unwrap();
+		minute_check(&fx.app);
+		refresh_keys_again(&fx.app, &fx.space_id);
+		minute_check(&fx.app);
+		assert!(fx.read(OWN).contains("godspeed: tpc_a"));
+		let notes = fx.app.stores.vault_notes.read()["notes"].clone();
+		assert_eq!((notes["tpc_a"]["path"].as_str(), notes["tpc_b"]["path"].as_str(), notes["tpc_b"]["state"].as_str()), (Some(OWN), Some(OWN), Some("removed")));
 	}
 
 	#[test]

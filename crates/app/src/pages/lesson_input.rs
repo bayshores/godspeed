@@ -199,28 +199,18 @@ impl LessonPage {
 				} else {
 					raw.trim().to_owned().into()
 				};
-				let has_files = self.writing.read(cx).has_files();
-				if words.is_empty() && !has_files {
+				let (steers, has_files) = (self.busy(), self.writing.read(cx).has_files());
+				if (words.is_empty() && !has_files) || (steers && has_files) {
 					return;
 				}
-				if self.busy() {
-					if words.is_empty() || has_files {
-						return;
-					}
-					self.writing.update(cx, |box_, cx| box_.clear(cx));
-					if use_picks {
-						self.homework.problem_picked.clear();
-					}
-					self.persist_draft(cx);
-					self.send_steer(words, cx);
+				let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
+				self.writing.update(cx, |box_, cx| box_.clear(cx));
+				let picks = if use_picks { self.homework.take_picks(raw.trim()) } else { None };
+				self.persist_draft(cx);
+				if steers {
+					self.send_steer(words, picks, cx);
 				} else {
-					let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
-					self.writing.update(cx, |box_, cx| box_.clear(cx));
-					if use_picks {
-						self.homework.problem_picked.clear();
-					}
-					self.persist_draft(cx);
-					self.send_learner_message(words, drafts, TurnCause::Message, cx);
+					self.send_learner_message(words, drafts, picks, TurnCause::Message, cx);
 				}
 			}
 		}

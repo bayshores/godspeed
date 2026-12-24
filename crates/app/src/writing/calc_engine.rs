@@ -593,6 +593,12 @@ mod tests {
 			("solve y = sin(a) + 2y for y", Some("y=-\\sin(a)")),
 			("solve sqrt(x+3) + sqrt(x) = a+b for x", None),
 			("solve sqrt(x+a) + sqrt(x) = 2 for x", None),
+			("solve sqrt(x+a) + sqrt(x) = b + ln(a) for x", None),
+			("solve ln(x) + ln(a) = 2 for x", Some("x=\\frac{e^{2}}{a}")),
+			("solve ln(x) = b - ln(a) for x", Some("x=\\frac{e^{b}}{a}")),
+			("solve ln(x) + ln(x+a) = b for x", None),
+			("solve (x+1)*sqrt(x-2) + ln(a-10) = 4 + ln(a-10) for x", None),
+			("solve ln(x) = ln(a-10) for x", Some("x=a-10")),
 		] {
 			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
 		}
@@ -604,7 +610,12 @@ mod tests {
 			("solve |2^x - 5| = 3", None),
 			("solve ||x| - 3| = 1", None),
 			("solve $|\\frac{x}{a}-1| = 2$ for x", None),
+			("solve |x^2 + k*x| = 16 for x", None),
+			("solve |x^2 + 3| = 7", Some("x=2\\text{ or }x=-2")),
 			("solve |x - 1| = 2x", Some("x=\\frac{1}{3}")),
+			("solve |x^2 - 4| = 5", Some("x=3\\text{ or }x=-3")),
+			("solve |x^2 + x - 2| = 4", Some("x=2\\text{ or }x=-3")),
+			("solve $|\\frac{x-m}{s}| = 2$ for x", Some("x=m-2\\vert s\\vert\\text{ or }x=m+2\\vert s\\vert")),
 		] {
 			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
 		}

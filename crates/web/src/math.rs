@@ -17,7 +17,9 @@ pub(crate) fn math(_: &dyn Handlers, element: Element) -> Option<HandlerResult> 
 	}
 	let mut formula = Formula::default();
 	read(element.node, &mut formula);
-	Some(trim(&collapse_spaces(&formula.finish())).to_owned().into())
+	let text = trim(&collapse_spaces(&formula.finish())).to_owned();
+	let named = || attribute(element.node, "alttext").map(|words| trim(&words).to_owned());
+	Some(if text.is_empty() { named().unwrap_or_default() } else { text }.into())
 }
 
 fn tex_of(math: &Node) -> Option<String> {

@@ -96,22 +96,13 @@ fn connect(data: &Path, installed: bool) -> Option<ChatStream> {
 /// Ctrl+C never reaches it.
 fn start_app() -> bool {
 	let Ok(exe) = std::env::current_exe().and_then(|exe| gs_base::fsx::try_real_path(&exe)) else { return false };
-	let quiet = |command: &mut Command| {
-		command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-	};
-	let bundle = exe.ancestors().find(|at| at.extension().is_some_and(|ext| ext == "app"));
-	if cfg!(target_os = "macos")
-		&& let Some(bundle) = bundle
-	{
-		let mut open = Command::new("/usr/bin/open");
-		open.args(["-g", "-j"]).arg(bundle);
-		quiet(&mut open);
-		return open.status().is_ok_and(|status| status.success());
+	#[cfg(target_os = "macos")]
+	if let Some(bundle) = crate::updater::install::mac_bundle_from_exe(&exe) {
+		return crate::os::open::open_bundle(&bundle, &["-g", "-j"]);
 	}
 	// An AppImage's own program sits in a mount that goes away with this command.
 	let mut app = Command::new(own_appimage_path("APPIMAGE", &exe).unwrap_or(exe));
-	app.current_dir("/").process_group(0);
-	quiet(&mut app);
+	app.current_dir("/").process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
 	app.spawn().is_ok()
 }
 

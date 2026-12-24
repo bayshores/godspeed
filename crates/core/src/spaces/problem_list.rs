@@ -177,6 +177,14 @@ pub(crate) fn move_own_list(files: &mut [Json], deadlines: &mut [Json], at: usiz
 	}
 }
 
+/// Whether the deadline as it is `now` has a list posted since a change left it (`left`) that would
+/// stand unused behind its sheet's list if the deadline went back to its copy from `before`.
+pub fn hides_new_list(files: &[Json], before: &Json, left: &Json, now: &Json) -> bool {
+	let sheet_has_list = assignment_at(files, before).is_some_and(|f| !files[f]["problems"].items().is_empty());
+	let own = now["problems"].items();
+	sheet_has_list && !own.is_empty() && !same_problems(own, left["problems"].items())
+}
+
 /// Whether a deadline is still as a change left it (`left`). `before` is its copy from before the
 /// change, None when the change added it. A list of its own can go to its file or come back when
 /// another deadline changes, so it does not count, but one on an added deadline is the learner's.
@@ -194,7 +202,8 @@ pub fn is_as_left(deadline: &Json, left: &Json, before: Option<&Json>) -> bool {
 /// that another deadline handed to the file since goes back to that deadline.
 pub(crate) fn put_back_own_list(files: &mut [Json], deadlines: &mut [Json], at: usize, left: &Json, now: &Json) {
 	let stood_on_file = deadlines[at]["problems"].items().is_empty() && !own_list(files, left).is_empty();
-	if !left["problems"].items().is_empty() {
+	let is_emptied = assignment_at(files, left).is_some_and(|f| files[f]["problems"].items().is_empty());
+	if is_emptied || !left["problems"].items().is_empty() {
 		// The old copy: the learner may have emptied the list since.
 		put(&mut deadlines[at], Vec::new());
 	}

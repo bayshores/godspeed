@@ -11,7 +11,7 @@ use gs_json::{Json, Obj};
 use super::file_state::{FileKind, FileStatus};
 use super::prep_upgrade::{ABOUT_FILE_NAME, GUIDE_FILE_NAME};
 use super::space_deadlines::PAST_ADD_DAYS;
-use crate::contracts::space::MAX_PATH_TOPICS;
+use crate::contracts::space::{MAX_PATH_TOPICS, is_upcoming};
 use crate::messages::role::is_custom;
 use super::today_note::local_day;
 
@@ -84,9 +84,9 @@ pub fn requested_deadline(space: &Json, deadline: &Json) -> RequestedDeadline {
 	}
 }
 
-/// Open deadlines (not done, not past) with no files linked, in spaces that aren't closed and
+/// Open deadlines (not done, not yet due) with no files linked, in spaces that aren't closed and
 /// have a study file ready, minus the ones already asked. Spaces are space records.
-pub fn unlinked_deadlines(spaces: &[Json], today: &str, asked: &HashSet<String>) -> Vec<RequestedDeadline> {
+pub fn unlinked_deadlines(spaces: &[Json], now_ms: i64, asked: &HashSet<String>) -> Vec<RequestedDeadline> {
 	let mut out = Vec::new();
 	for c in spaces {
 		let has_ready_study = c["files"].items().iter().any(|f| FileKind::of(f) == Some(FileKind::Study) && FileStatus::of(f) == Some(FileStatus::Ready));
@@ -94,8 +94,7 @@ pub fn unlinked_deadlines(spaces: &[Json], today: &str, asked: &HashSet<String>)
 			continue;
 		}
 		for d in c["deadlines"].items() {
-			let open = !d["done"].truthy()
-				&& cmp16(d["date"].str_or_empty(), today).is_ge()
+			let open = is_upcoming(d, now_ms)
 				&& d["fileIds"].as_arr().is_some_and(Vec::is_empty)
 				&& !asked.contains(d["id"].str_or_empty());
 			if open {
@@ -247,11 +246,11 @@ fn path_reason(space_id: &str, path: &Json, record: &AskedRecord) -> Option<Reas
 /// record's, the old Talk chat's and the running requests' deadline ids), rule 4 for its `path`,
 /// and rules 2 and 3 for files added after the record's `since`, leaving out those that came with
 /// the space's setup. Files the agent wrote itself never count as info files.
-pub fn space_reasons(space: &Json, path: Option<&Json>, today: &str, record: &AskedRecord, asked: &HashSet<String>) -> Vec<Reason> {
+pub fn space_reasons(space: &Json, path: Option<&Json>, now_ms: i64, record: &AskedRecord, asked: &HashSet<String>) -> Vec<Reason> {
 	if space["closed"].truthy() {
 		return Vec::new();
 	}
-	let mut reasons: Vec<Reason> = unlinked_deadlines(std::slice::from_ref(space), today, asked).into_iter().map(Reason::Unlinked).collect();
+	let mut reasons: Vec<Reason> = unlinked_deadlines(std::slice::from_ref(space), now_ms, asked).into_iter().map(Reason::Unlinked).collect();
 	reasons.extend(path.and_then(|p| path_reason(space["id"].str_or_empty(), p, record)));
 	let Some(since) = record.since.as_deref().and_then(time::parse_date) else { return reasons };
 	let files = space["files"].items();
@@ -276,7 +275,7 @@ pub fn space_reasons(space: &Json, path: Option<&Json>, today: &str, record: &As
 	}
 	for d in space["deadlines"].items() {
 		let linked = d["fileIds"].strs();
-		if d["done"].truthy() || cmp16(d["date"].str_or_empty(), today).is_lt() || linked.is_empty() {
+		if !is_upcoming(d, now_ms) || linked.is_empty() {
 			continue;
 		}
 		let (left_out, deadline_id) = (d["leftOutIds"].strs(), d["id"].str_or_empty());
@@ -442,20 +441,25 @@ mod tests {
 		})
 	}
 
+	/// 8 in the morning of `day` on this computer's clock.
+	fn morning(day: &str) -> i64 {
+		time::parse_date(&format!("{day}T08:00")).unwrap()
+	}
+
 	#[test]
 	fn only_open_unlinked_unasked_deadlines_count() {
 		let asked: HashSet<String> = ["d4".to_owned()].into();
-		let found = unlinked_deadlines(&[space()], "2026-10-30", &asked);
+		let found = unlinked_deadlines(&[space()], morning("2026-10-30"), &asked);
 		assert_eq!(found.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["d1"]);
 		assert_eq!(found[0].time.as_deref(), Some("10:00"));
 		let mut closed = space();
 		closed.as_obj_mut().unwrap().insert("closed", true);
-		assert!(unlinked_deadlines(&[closed], "2026-10-30", &asked).is_empty());
+		assert!(unlinked_deadlines(&[closed], morning("2026-10-30"), &asked).is_empty());
 	}
 
 	#[test]
 	fn each_request_names_its_deadlines() {
-		let found = unlinked_deadlines(&[space()], "2026-10-30", &HashSet::new());
+		let found = unlinked_deadlines(&[space()], morning("2026-10-30"), &HashSet::new());
 		let text = request_text(RequestKind::Coverage, &found[..1], None);
 		assert!(text.starts_with("Work out what this deadline covers from the space's own files"));
 		assert!(text.contains("update_space_deadline: add_file_ids, add_left_out_ids for"), "a file the learner links meanwhile stays: {text}");
@@ -515,21 +519,41 @@ mod tests {
 	#[test]
 	fn a_space_is_checked_for_unlinked_deadlines_and_files_added_after_its_setup_and_the_first_check() {
 		let space = checked_space();
-		let found = space_reasons(&space, None, "2026-11-02", &record("2026-11-01T11:00:00.000Z"), &HashSet::new());
+		let found = space_reasons(&space, None, morning("2026-11-02"), &record("2026-11-01T11:00:00.000Z"), &HashSet::new());
 		assert_eq!(names(&found), ["unlinked d_quiz", "info f_hw5", "weigh f_w7 for d_final"], "setup files, pending files, past and left-out deadlines don't count");
-		let later = space_reasons(&space, None, "2026-11-02", &record("2026-11-01T13:00:00.000Z"), &HashSet::new());
+		let later = space_reasons(&space, None, morning("2026-11-02"), &record("2026-11-01T13:00:00.000Z"), &HashSet::new());
 		assert_eq!(names(&later), ["unlinked d_quiz"], "files from before the first check are never checked");
-		assert_eq!(names(&space_reasons(&space, None, "2026-11-02", &AskedRecord::default(), &["d_quiz".to_owned()].into())), Vec::<String>::new(), "no first check yet");
+		assert_eq!(names(&space_reasons(&space, None, morning("2026-11-02"), &AskedRecord::default(), &["d_quiz".to_owned()].into())), Vec::<String>::new(), "no first check yet");
 		let mut closed = space.clone();
 		closed.as_obj_mut().unwrap().insert("closed", true);
-		assert!(space_reasons(&closed, None, "2026-11-02", &record("2026-11-01T11:00:00.000Z"), &HashSet::new()).is_empty());
+		assert!(space_reasons(&closed, None, morning("2026-11-02"), &record("2026-11-01T11:00:00.000Z"), &HashSet::new()).is_empty());
+	}
+
+	#[test]
+	fn a_deadline_already_over_today_is_no_reason_for_a_check() {
+		let mut space = checked_space();
+		let asks = |space: &Json, hours: i64| {
+			let found = space_reasons(space, None, morning("2026-11-02") + hours * 60 * 60_000, &record("2026-11-01T11:00:00.000Z"), &HashSet::new());
+			names(&found).into_iter().filter(|name| !name.starts_with("info")).collect::<Vec<_>>()
+		};
+		let mut set = |n: usize, key: &str, value: &str| space.get_mut("deadlines").unwrap().as_arr_mut().unwrap()[n].try_set(key, value).unwrap();
+		set(0, "date", "2026-11-02");
+		set(1, "date", "2026-11-02");
+		set(1, "time", "");
+		let both = ["unlinked d_quiz", "weigh f_w7 for d_final"];
+		assert_eq!(asks(&space, 6), both, "with no time they are due at the end of the day");
+		let mut set = |n: usize, key: &str, value: &str| space.get_mut("deadlines").unwrap().as_arr_mut().unwrap()[n].try_set(key, value).unwrap();
+		set(0, "time", "12:00");
+		set(1, "time", "10:00");
+		assert_eq!(asks(&space, 0), both);
+		assert_eq!(asks(&space, 6), Vec::<String>::new());
 	}
 
 	#[test]
 	fn a_study_file_counts_only_for_deadlines_due_on_or_after_the_day_it_came() {
 		let mut space = checked_space();
 		space.get_mut("deadlines").unwrap().as_arr_mut().unwrap()[0].as_obj_mut().unwrap().insert("date", "2026-10-31");
-		let found = space_reasons(&space, None, "2026-10-31", &record("2026-11-01T11:00:00.000Z"), &HashSet::new());
+		let found = space_reasons(&space, None, morning("2026-10-31"), &record("2026-11-01T11:00:00.000Z"), &HashSet::new());
 		assert!(!names(&found).iter().any(|n| n.starts_with("weigh")), "{found:?}");
 	}
 
@@ -537,7 +561,7 @@ mod tests {
 	fn a_file_the_agent_wrote_is_never_an_info_reason() {
 		let mut space = checked_space();
 		space.get_mut("files").unwrap().as_arr_mut().unwrap()[2].as_obj_mut().unwrap().insert("written", true);
-		let found = space_reasons(&space, None, "2026-11-02", &record("2026-11-01T11:00:00.000Z"), &HashSet::new());
+		let found = space_reasons(&space, None, morning("2026-11-02"), &record("2026-11-01T11:00:00.000Z"), &HashSet::new());
 		assert!(!names(&found).contains(&"info f_hw5".to_owned()), "{found:?}");
 	}
 
@@ -550,7 +574,7 @@ mod tests {
 	#[test]
 	fn a_path_grows_once_three_or_fewer_topics_are_left_and_is_asked_once_per_list() {
 		let space = checked_space();
-		let reasons = |p: &Json, asked: &AskedRecord| space_reasons(&space, Some(p), "2026-11-02", asked, &["d_quiz".to_owned()].into());
+		let reasons = |p: &Json, asked: &AskedRecord| space_reasons(&space, Some(p), morning("2026-11-02"), asked, &["d_quiz".to_owned()].into());
 		let none = AskedRecord::default();
 		assert!(reasons(&path(10, 6), &none).is_empty(), "four left");
 		assert!(reasons(&path(40, 38), &none).is_empty(), "the path is full");
@@ -585,13 +609,13 @@ mod tests {
 	fn reasons_asked_once_stay_asked_and_an_info_file_read_again_counts_again() {
 		let space = checked_space();
 		let mut asked = record("2026-11-01T11:00:00.000Z");
-		let found = space_reasons(&space, None, "2026-11-02", &asked, &HashSet::new());
+		let found = space_reasons(&space, None, morning("2026-11-02"), &asked, &HashSet::new());
 		asked.mark(&found);
 		assert!(asked.asked.contains("d_quiz"));
-		assert!(space_reasons(&space, None, "2026-11-02", &asked, &asked.asked.iter().cloned().collect()).is_empty());
+		assert!(space_reasons(&space, None, morning("2026-11-02"), &asked, &asked.asked.iter().cloned().collect()).is_empty());
 		let mut changed = space.clone();
 		changed.get_mut("files").unwrap().as_arr_mut().unwrap()[2].as_obj_mut().unwrap().insert("contentFp", "fp_new");
-		let again = space_reasons(&changed, None, "2026-11-02", &asked, &asked.asked.iter().cloned().collect());
+		let again = space_reasons(&changed, None, morning("2026-11-02"), &asked, &asked.asked.iter().cloned().collect());
 		assert_eq!(names(&again), ["info f_hw5"]);
 		asked.mark(&again);
 		assert_eq!(asked.checked_info.iter().collect::<Vec<_>>(), ["f_hw5:fp_new"], "one entry per file");
@@ -618,7 +642,7 @@ mod tests {
 	#[test]
 	fn the_check_names_its_rules_reasons_and_every_deadline() {
 		let space = checked_space();
-		let found = space_reasons(&space, None, "2026-11-02", &record("2026-11-01T11:00:00.000Z"), &HashSet::new());
+		let found = space_reasons(&space, None, morning("2026-11-02"), &record("2026-11-01T11:00:00.000Z"), &HashSet::new());
 		let text = check_text(&space, &found);
 		assert!(text.starts_with("Check space CSE 21 (space_id spc_a)"));
 		assert!(text.contains("\n- Add past deadlines too: one due more than 7 days ago is saved done.\n"));

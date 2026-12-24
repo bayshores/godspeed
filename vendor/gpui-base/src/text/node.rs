@@ -3619,9 +3619,9 @@ fn gapped(block: AnyElement, gap: Rems) -> AnyElement {
     }
 }
 
-/// Modified for godspeed: opacity for a block surface while its first letter
-/// fades in, reusing `stream_fade::first_leaf_key`; `None` when at rest so no
-/// extra wrapper is applied.
+/// Modified for godspeed: opacity for a block surface or a list marker while the
+/// first letter beside it fades in, reusing `stream_fade::first_leaf_key`; `None`
+/// when at rest so no extra wrapper is applied.
 fn surface_opacity(children: &[BlockNode], node_cx: &NodeContext) -> Option<f32> {
     let key = super::stream_fade::first_leaf_key(children)?;
     let fades = node_cx.stream_fades(Some(key));
@@ -4093,6 +4093,7 @@ impl BlockNode {
         content: AnyElement,
         ix: usize,
         options: NodeRenderOptions,
+        marker_opacity: Option<f32>,
         checked: Option<bool>,
         task_toggle: Option<(Arc<TaskToggleHandlerFn>, TaskToggleEvent)>,
         style: &TextViewStyle,
@@ -4119,6 +4120,7 @@ impl BlockNode {
                         .text_right()
                         .text_color(style.muted_foreground())
                         .refine_style(style.list_style())
+                        .when_some(marker_opacity, |this, alpha| this.opacity(alpha))
                         .child(
                             list_item_prefix(
                                 ix,
@@ -4146,6 +4148,7 @@ impl BlockNode {
                         .flex_none()
                         .items_center()
                         .justify_center()
+                        .when_some(marker_opacity, |this, alpha| this.opacity(alpha))
                         .child(
                             div()
                                 .flex()
@@ -4232,6 +4235,8 @@ impl BlockNode {
                         let marker = marker.trim_end().chars().count() as f32 * MARKER_CHAR;
                         indent.max(body * marker + indent * MARKER_GAP)
                     };
+                // Modified for godspeed: a marker shows with the first letter of its item.
+                let marker_opacity = surface_opacity(children, node_cx);
                 let task_toggle = match (&node_cx.task_toggle_handler, checked, span, task_marker) {
                     (Some(handler), Some(checked), Some(item), Some(marker)) => Some((
                         handler.clone(),
@@ -4311,6 +4316,7 @@ impl BlockNode {
                                         text,
                                         ix,
                                         options,
+                                        marker_opacity,
                                         *checked,
                                         task_toggle.clone(),
                                         &node_cx.style,
@@ -4356,6 +4362,7 @@ impl BlockNode {
                                             block,
                                             ix,
                                             options,
+                                            marker_opacity,
                                             *checked,
                                             task_toggle.clone(),
                                             &node_cx.style,

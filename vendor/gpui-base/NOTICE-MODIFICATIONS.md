@@ -133,7 +133,7 @@ A selection was drawn between the caret places of its two ends, which in Hebrew 
 | `src/text/inline/right_to_left.rs` (new) | Which text a drag selects, tested glyph by glyph, and the rectangles behind a range. Unit tests. |
 | `src/text/inline.rs` | Uses it for a paragraph that holds right-to-left text (`project_selection`), and measures each row from glyph to glyph (`text_line_bounds`). The test text system orders right-to-left glyphs as the platforms do. |
 | `src/text/inline/selection_paint.rs` | Hands `glyph_boxes` the shaped lines. |
-| `src/text/inline_flow/part_order.rs` (new) | Which way each part of a row runs, and where the parts of a right-to-left row stand, with a bracket between two of them turned around. Unit tests. |
+| `src/text/inline_flow/part_order.rs` (new) | Which way each part of a row runs, and where the parts of a right-to-left row stand, with a bracket between two of them turned around and an emoji of several characters kept whole. Unit tests. |
 | `src/text/inline_flow.rs` | Cuts the text of a right-to-left row where it changes direction and places the parts by `PartOrder`. Unit test. |
 | `src/text/inline_object.rs` | A formula or image in a right-to-left paragraph is selected from its right edge. |
 | `src/text/mod.rs`, `src/text_selection.rs`, `src/selectable_text.rs` | Selectable text outside a text view selects and paints by the same rules. |
@@ -182,7 +182,7 @@ Bold text over a translucent inherited text color (`a < 1.0`) lifts to full alph
 
 | Where | Change |
 |---|---|
-| `src/text/node.rs` | Add `fade_backgrounds` (handling overlapping/unsorted fades) and apply it where `range_backgrounds` are passed alongside stream fades (`code_block`, plain paragraph, image paragraph, and `InlineFlow`). Add `surface_opacity` calling `stream_fade::first_leaf_key` so `BlockNode::Surface` fades in with its first non-empty leaf instead of painting an empty box ahead of revealed text. Unit tests for both. |
+| `src/text/node.rs` | Add `fade_backgrounds` (handling overlapping/unsorted fades) and apply it where `range_backgrounds` are passed alongside stream fades (`code_block`, plain paragraph, image paragraph, and `InlineFlow`). Add `surface_opacity` calling `stream_fade::first_leaf_key` so `BlockNode::Surface` and a list item's number, bullet or task box fade in with their first non-empty leaf instead of standing ahead of revealed text. Unit tests for both; the list's is in the app, `crates/app/src/reading/teacher_text_tests.rs`. |
 | `src/text/inline.rs` | In `text_runs`, when a bold run has no explicit color and the inherited `default_style.color.a < 1.0`, lift `a` to `1.0` before applying `highlight` (preserving container hue and stream fade-out). Unit test. |
 | `src/text/stream_fade.rs` | Add `first_leaf_key` built on `leaves` (including `BlockNode::Custom` and skipping empty table cells) and `#[cfg(test)] StreamFadeFrame::for_test`. |
 

@@ -1,11 +1,11 @@
-//! The window's own Win32 handle, for what gpui leaves out on Windows: the print dialog's owner,
-//! and restoring a maximized window (gpui's Windows zoom only maximizes).
-#![expect(unsafe_code, reason = "restoring the window is a Win32 call, which is unsafe")]
+//! What gpui leaves out on Windows: the window's own Win32 handle for the print dialog, restoring a
+//! maximized window (gpui's Windows zoom only maximizes), and whether Windows is shutting down.
+#![expect(unsafe_code, reason = "these are Win32 calls, which are unsafe")]
 
 use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN, SW_RESTORE, ShowWindowAsync};
 
 /// The window's handle, as a number a thread can carry.
 pub(crate) fn handle(window: &Window) -> Result<isize, String> {
@@ -21,4 +21,10 @@ pub(crate) fn restore(window: &Window) -> Result<(), String> {
 	let hwnd = HWND(handle(window)? as _);
 	// SAFETY: `hwnd` is gpui's live window, and the call only posts the restore to it.
 	unsafe { ShowWindowAsync(hwnd, SW_RESTORE) }.ok().map_err(|e| e.message())
+}
+
+/// Whether Windows is ending the learner's session: a shutdown, a restart or a sign-out.
+pub(crate) fn computer_ends() -> bool {
+	// SAFETY: the call takes a number and gives one back, and touches no memory of ours.
+	unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
 }

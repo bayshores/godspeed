@@ -138,8 +138,14 @@ impl VaultReader {
 	}
 
 	/// The note at `path` has the key of another topic than `topic_id`, so it is not that topic's.
+	/// When no note was read under that name its file is asked: the vault may be past the limit, or
+	/// the disk may open a note whose name has other capitals.
 	pub fn is_anothers(&self, path: &str, topic_id: &str) -> bool {
-		matches!(self.owner_at(path), Some(Owner::Topic(id)) if id != topic_id)
+		let owner = match self.note(path) {
+			Some(note) => note.owner.clone(),
+			None => read_note(&self.root, path).ok().and_then(|note| note.owner),
+		};
+		matches!(owner, Some(Owner::Topic(id)) if id != topic_id)
 	}
 
 	/// What the `godspeed` key of the note at `path` says. In a vault past the limit the note may

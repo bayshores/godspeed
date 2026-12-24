@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use gpui_kit::SharedString;
-use gs_base::text::composed;
+use gs_base::text::searched;
 use gs_base::time::parse_date;
 use gs_core::contracts::space::is_calendar_date;
 use gs_core::mocks::mock::MockState;
@@ -156,8 +156,8 @@ pub(crate) fn filter_dialog_files<'a>(files: &'a [&'a SpaceFile], query: &str) -
 		.iter()
 		.copied()
 		.filter(|f| {
-			let lower = composed(&f.name).to_lowercase();
-			words.iter().all(|w| lower.contains(w.as_str()))
+			let name = searched(&f.name);
+			words.iter().all(|w| name.contains(w.as_str()))
 		})
 		.collect()
 }

@@ -98,7 +98,7 @@ Notes:
 | Shortcuts | `godspeed.lnk` in the Start menu and on the desktop, made on a fresh install; an update keeps the learner's |
 
 - It takes `/P` (passive), `/UPDATE` and `/R` (start the app when done), the flags the Tauri updater and this app's updater pass, and waits up to 15 s each for `godspeed.exe`, the Tauri server and `pdfium.dll` to be let go, since an updater starts it and then quits.
-- In a folder that holds `godspeed-server.exe` (only a Tauri install does), it deletes that file and the `ui` and `pdfjs-dist` folders before copying.
+- In a folder that holds `godspeed-server.exe` (only a Tauri install does), it deletes that file and the `ui` and `pdfjs-dist` folders after every new file is copied, so a failed copy leaves the Tauri app whole.
 - A fresh install runs the embedded WebView2 bootstrapper when no WebView2 is installed (plugin and demo pages need it); a failure there is noted and the install goes on.
 - `crates/app/package/nsis/hooks.nsh` removes an Electron install first, as the Tauri installer did.
 - The uninstaller removes only the files and folders the installer staged, then the folder if it is empty, since the folder may be one the learner picked. While godspeed is open it asks to close it first, and a silent uninstall stops there with nothing removed.

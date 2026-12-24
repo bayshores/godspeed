@@ -166,7 +166,7 @@ pub(crate) fn is_deadline_kind(kind: &Json) -> bool {
 
 /// When a deadline is due: its time, or 23:59.
 pub(crate) fn deadline_due_at(deadline: &Json) -> (String, String) {
-	(deadline["date"].str_or_empty().to_owned(), deadline["time"].as_str().unwrap_or("23:59").to_owned())
+	(deadline["date"].str_or_empty().to_owned(), deadline["time"].as_str().filter(|t| !t.is_empty()).unwrap_or("23:59").to_owned())
 }
 
 /// The local moment a deadline is due: its time, or 23:59.

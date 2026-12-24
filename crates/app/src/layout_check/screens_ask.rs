@@ -451,9 +451,14 @@ fn ask_setup_foot_three_way_switcher_fits_narrow_and_zoomed() {
 		health.title = Some("Sign in to Antigravity to start.".into());
 		// The widest key the card can hold.
 		health.fix = Some(SetupFix::Open { label: "Reinstall godspeed", link: "https://learnatgodspeed.com".into() });
-		let (mut cx, window) = open_setup_foot(width, scale, health);
-		if pictures {
-			headless::save_picture(&mut cx, window, &format!("agy-ask-setup-{width}-z{scale}"));
+		let mut signing_in = health.clone();
+		signing_in.login_url = Some("https://example.com/sign-in".into());
+		signing_in.login_takes_code = true;
+		for (state, health) in [("setup", health), ("signing-in", signing_in)] {
+			let (mut cx, window) = open_setup_foot(width, scale, health);
+			if pictures {
+				headless::save_picture(&mut cx, window, &format!("agy-ask-{state}-{width}-z{scale}"));
+			}
 		}
 	}
 }
@@ -552,14 +557,14 @@ fn the_setup_cards_keys_are_off_while_the_setup_runs_something() {
 		(with(|health| health.fix = Some(SetupFix::Update)), &["setup-fix"], &[]),
 		(with(|health| health.fix = Some(SetupFix::Recheck)), &["setup-fix"], &[]),
 		(install, &["setup-fix"], &["setup-first"]),
-		(with(|health| health.login_url = Some("https://example.com/sign-in".into())), &["setup-cancel"], &[]),
+		(with(|health| health.login_url = Some("https://example.com/sign-in".into())), &["setup-cancel"], &["setup-open-again"]),
 		(
 			with(|health| {
 				health.login_url = Some("https://example.com/sign-in".into());
 				health.login_takes_code = true;
 			}),
-			&["login-submit", "login-cancel"],
-			&[],
+			&["login-submit", "setup-cancel"],
+			&["setup-open-again"],
 		),
 	];
 	let (window, foot) = headless::open(&mut cx, size(px(720.), px(480.)), |_, cx| cx.new(|_| SetupFoot { ask, health: unhealthy_setup(), busy: false, error: None, runs: false }));
@@ -578,6 +583,9 @@ fn the_setup_cards_keys_are_off_while_the_setup_runs_something() {
 			for key in works {
 				assert!(!locked(&mut cx, window, ctl("study", key)), "{key} is off with busy {busy}");
 			}
+			// "Sign in" beside a sign-in that runs would start nothing.
+			let offers_fix = cx.update_window(window, |_, window, _| window.try_find(ctl("study", "setup-fix")).is_some()).unwrap();
+			assert_eq!(offers_fix, health.login_url.is_none());
 		}
 	}
 }

@@ -39,6 +39,7 @@ use crate::pages::Place;
 use crate::pages::lesson::{Block, LessonPage, Work};
 use crate::records::feed::tests::RUNTIME;
 use crate::records::lesson::{BackgroundJob, LessonPlan, LessonRecord, LiveWork};
+use crate::records::lesson_approvals::ApprovalItem;
 use crate::records::lesson_items::{RecordItem, ToolCallItem, ToolGroupRecord};
 
 pub(super) fn burst_group(running: bool) -> ToolGroupRecord {
@@ -256,33 +257,37 @@ fn running_tool_row_suppresses_wait_shimmer_and_duplicate_pdf_job_and_pauses_for
 	assert!(breaches.is_empty(), "running shimmer tool row breaches:\n{}", breaches.join("\n"));
 	headless::save_picture(&mut cx, window, "tool-rows-running-shimmer-1440");
 
-	// When an approval card arrives for a running Bash tool, shimmer pauses and label says "Waiting to run command".
-	cx.update(|cx| {
-		page.update(cx, |page, cx| {
-			page.apply_record(
-				sample_record(vec![
-					RecordItem::Learner("Run ls.".into(), Vec::new()),
-					RecordItem::ToolGroup(command_group(true, false)),
-				]),
-				true,
-				cx,
-			);
-			let work = Work {
-				turn_live: true,
-				cause: TurnCause::Message,
-				number: None,
-				opened: Moment::now(cx),
-				writing: None,
-				approvals: vec![lesson_fixture::approval_item()],
-				reading: None,
-				jobs: Vec::new(),
-			};
-			page.set_fixture_work(Some(work), Vec::new(), cx);
+	// Beside a background job's card the reply's own command goes on, and its row says so. The
+	// reply's own card pauses the shimmer, and the row says that it waits.
+	for (from_job, words) in [(true, "Running a command"), (false, "Waiting to run command")] {
+		cx.update(|cx| {
+			page.update(cx, |page, cx| {
+				page.apply_record(
+					sample_record(vec![
+						RecordItem::Learner("Run ls.".into(), Vec::new()),
+						RecordItem::ToolGroup(command_group(true, false)),
+					]),
+					true,
+					cx,
+				);
+				let work = Work {
+					turn_live: true,
+					cause: TurnCause::Message,
+					number: None,
+					opened: Moment::now(cx),
+					writing: None,
+					approvals: vec![ApprovalItem { from_job, ..lesson_fixture::approval_item() }],
+					reading: None,
+					jobs: Vec::new(),
+				};
+				page.set_fixture_work(Some(work), Vec::new(), cx);
+			});
 		});
-	});
-	play_for(&mut cx, window, QUIET);
-	let appr_breaches = check_frame_rules(&mut cx, window, Width::Wide);
-	assert!(appr_breaches.is_empty(), "approval paused tool row breaches:\n{}", appr_breaches.join("\n"));
+		play_for(&mut cx, window, QUIET);
+		assert_eq!(label_of(&mut cx, window, ctl("lesson", "tool-group-1")).as_deref(), Some(words), "a job's card: {from_job}");
+		let appr_breaches = check_frame_rules(&mut cx, window, Width::Wide);
+		assert!(appr_breaches.is_empty(), "tool row beside an approval breaches:\n{}", appr_breaches.join("\n"));
+	}
 }
 
 #[test]

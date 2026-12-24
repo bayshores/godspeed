@@ -3,7 +3,7 @@
 //! how an accent is stored, ligatures, look-alike Chinese characters and curly quotes. Offsets are
 //! UTF-16 units, as the window counts them.
 
-use gs_base::text::{composed, is_hyphen, is_js_space, is_unspaced, len16, letter_length, ordinary_character, split_word_break};
+use gs_base::text::{composed, is_hyphen, is_js_space, is_unspaced, len16, letter_length, ordinary_character, split_word_break, straight_quote};
 use gs_json::lone::to_utf16;
 
 /// The longest quote, in UTF-16 units.
@@ -67,10 +67,8 @@ fn plain(letter: &str) -> String {
 			'\u{fb03}' => "ffi",
 			'\u{fb04}' => "ffl",
 			'\u{fb05}' | '\u{fb06}' => "st",
-			'\u{2018}'..='\u{201b}' | '\u{2032}' => "'",
-			'\u{201c}'..='\u{201f}' | '\u{2033}' => "\"",
 			_ => {
-				out.push(ordinary_character(c).unwrap_or(c));
+				out.push(straight_quote(ordinary_character(c).unwrap_or(c)));
 				continue;
 			}
 		};

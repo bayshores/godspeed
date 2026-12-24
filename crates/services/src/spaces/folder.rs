@@ -11,6 +11,7 @@ use gs_base::config::{is_absolute, resolve};
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
+use gs_base::text::composed;
 use gs_base::{clock, fsx, time};
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_files::walk::{Skip, SkippedFiles, Walk, walk_linked_folder};
@@ -202,15 +203,33 @@ fn scanned_folder(record: &Json) -> Option<&str> {
 	record["linkedFolder"].as_str().filter(|f| !f.is_empty() && !record["closed"].truthy())
 }
 
+/// The paths of the space's folder files.
+fn linked_paths(space: &Json) -> impl Iterator<Item = &str> {
+	space["files"].items().iter().filter(|f| f["origin"].str_or_empty() == "linked").map(|f| f["path"].str_or_empty())
+}
+
 /// The space's folder files that a walk stopped at the file limit did not reach. The limit holds
 /// back only new files, so an edit to one of these is still read.
-fn listed_past_limit(space: &Json, walk: &Walk, skip: &Skip) -> Vec<String> {
+fn listed_past_limit(space: &Json, walk: &Walk, skip: &Skip, respelled: &HashMap<String, String>) -> Vec<String> {
 	if !walk.capped {
 		return Vec::new();
 	}
 	let found: HashSet<&str> = walk.files.iter().map(String::as_str).collect();
-	let linked = space["files"].items().iter().filter(|f| f["origin"].str_or_empty() == "linked").map(|f| f["path"].str_or_empty());
-	linked.filter(|rel| !found.contains(rel) && !walk.could_not_check(rel) && !skip.leaves_out(rel)).map(str::to_owned).collect()
+	linked_paths(space).filter(|rel| !found.contains(rel) && !respelled.contains_key(*rel) && !walk.could_not_check(rel) && !skip.leaves_out(rel)).map(str::to_owned).collect()
+}
+
+/// The space's folder files that a walk stopped at the file limit found under another spelling, each
+/// path with the new one. On a disk where capitals don't count the old name still opens the file, so
+/// it would pass for one the walk did not reach.
+fn respelled_files(space: &Json, root: &Path, walk: &Walk) -> HashMap<String, String> {
+	if !walk.capped {
+		return HashMap::new();
+	}
+	let folded = |rel: &str| composed(rel).to_lowercase();
+	let found: HashMap<String, &str> = walk.files.iter().map(|rel| (folded(rel), rel.as_str())).collect();
+	let on_disk = |rel: &str| fsx::real_path(&root.join(rel));
+	let respelled = |rel: &str| found.get(&folded(rel)).copied().filter(|now| *now != rel && on_disk(rel).is_some_and(|path| Some(path) == on_disk(now)));
+	linked_paths(space).filter_map(|rel| Some((rel.to_owned(), respelled(rel)?.to_owned()))).collect()
 }
 
 /// One scan of a space's linked folder. For a folder that was just picked it takes the folder as it
@@ -239,7 +258,8 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) 
 			return;
 		}
 	};
-	let past_limit = listed_past_limit(&space, &walk, &skip);
+	let respelled = respelled_files(&space, Path::new(root), &walk);
+	let past_limit = listed_past_limit(&space, &walk, &skip, &respelled);
 	let sigs: Vec<(&String, io::Result<String>)> = walk.files.iter().chain(&past_limit).map(|rel| (rel, stat_sig(&Path::new(root).join(rel)))).collect();
 	let not_added = godspeeds_new_notes(app, Path::new(root), &space, &skip, &sigs);
 	// The folder is read above without the lock (it can be slow); what it means is decided under
@@ -289,7 +309,7 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) 
 	// the folder this one replaced: over the cap, no later scan would drop it.
 	let mut gone: Vec<Json> = Vec::new();
 	for (rel, file) in &known {
-		if present.contains(rel) || walk.could_not_check(rel) || (walk.capped && Path::new(root).join(rel).exists()) || (scan != ScanFor::NewFolder && import_running(app, space_id, file)) {
+		if present.contains(rel) || walk.could_not_check(rel) || (walk.capped && !respelled.contains_key(*rel) && Path::new(root).join(rel).exists()) || (scan != ScanFor::NewFolder && import_running(app, space_id, file)) {
 			continue;
 		}
 		if settled(rel, None) {
@@ -330,7 +350,7 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) 
 	// A rename keeps a file's time and size, so a gone file stays until one that has them settles.
 	gone.retain(|file| !file["statSig"].as_str().is_some_and(|sig| unsettled.contains(sig)));
 	// The files of a folder that another was just linked in place of leave, even over the limit.
-	settle_changes(app, &record, added, &here, GoneFiles { files: gone, stay: walk.capped && !linking, replaced: scan == ScanFor::NewFolder }, !linking);
+	settle_changes(app, &record, added, &here, GoneFiles { files: gone, respelled, stay: walk.capped && !linking, replaced: scan == ScanFor::NewFolder }, !linking);
 }
 
 /// The entry for a file the scan found in the folder, before it is read.
