@@ -15,6 +15,9 @@ use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 
+/// The line under what a press of Stop left running.
+pub(crate) const STOP_FAILED: &str = "Stop didn't go through. Try again.";
+
 /// `words` named `txt:<page>:<thing>`, rising in on first draw over its `ctl:<page>:<thing>-retry` key.
 pub(crate) fn error_line(
 	page: &str,

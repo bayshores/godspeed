@@ -32,7 +32,7 @@ const FALLBACK_RETRY_DAYS: i64 = 1;
 /// With the session's deadline this close, only topics it covers come back.
 const CLOSE_DEADLINE_DAYS: i64 = 2;
 /// The quiz fields a question from earlier keeps: what the card shows and the window grades.
-const QUIZ_FIELDS: [&str; 5] = ["question", "options", "correctAnswer", "explanation", "multiSelect"];
+const QUIZ_FIELDS: [&str; 6] = ["question", "details", "options", "correctAnswer", "explanation", "multiSelect"];
 
 /// A topic is due once its rest reaches its scheduled interval.
 fn due(rest: i64, gap: i64) -> bool {
@@ -555,7 +555,7 @@ mod tests {
 		];
 		let got = review_items("c", &messages);
 		assert_eq!(got.len(), 2, "only a right standalone check with no keep and a stored review");
-		assert_eq!(got[0], json!({ "of": { "chatId": "c", "messageId": "m1", "toolCallId": "q1" }, "nodeId": "reg", "quiz": { "question": "Q?", "options": [{ "label": "A" }], "correctAnswer": "A", "explanation": "E" } }));
+		assert_eq!(got[0], json!({ "of": { "chatId": "c", "messageId": "m1", "toolCallId": "q1" }, "nodeId": "reg", "quiz": { "question": "Q?", "details": "d", "options": [{ "label": "A" }], "correctAnswer": "A", "explanation": "E" } }));
 		assert_eq!(got[1]["of"], json!({ "chatId": "c", "messageId": "m5", "toolCallId": "t1" }));
 		assert_eq!(got[1]["quiz"]["multiSelect"], json!(false));
 	}

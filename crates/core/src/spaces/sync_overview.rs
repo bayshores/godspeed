@@ -171,7 +171,7 @@ pub fn space_sync_status(space: &Json, folder: &Json, now_ms: i64) -> SpaceSyncS
 
 	let linked = mode == SpaceSyncMode::LinkedFolder;
 	// A scan that did not read the folder keeps the skipped files of the one before.
-	let read_through = !matches!(folder["problem"].as_str(), Some("missing" | "not-responding" | "empty"));
+	let read_through = !matches!(folder["problem"].as_str(), Some("missing" | "not-responding" | "refused" | "empty"));
 	SpaceSyncStatus {
 		space_id,
 		space_name,
@@ -315,7 +315,7 @@ mod tests {
 		let many = json!({ "count": 5, "examples": ["a.zip", "b.zip", "c.zip"], "google": 0 });
 		assert_eq!(line(many.clone()).as_deref(), Some("5 files can't be read: a.zip, b.zip, c.zip and 2 more"));
 		assert_eq!((status(many.clone()).attention_count(), status(many.clone()).has_error()), (0, false));
-		for (problem, told) in [("missing", false), ("not-responding", false), ("empty", false), ("too-many-files", true)] {
+		for (problem, told) in [("missing", false), ("not-responding", false), ("refused", false), ("empty", false), ("too-many-files", true)] {
 			let folder = json!({ "problem": problem, "skipped": many.clone() });
 			assert_eq!(space_sync_status(&space, &folder, NOW).unreadable_line.is_some(), told, "{problem}");
 		}

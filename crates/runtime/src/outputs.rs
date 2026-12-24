@@ -18,8 +18,8 @@ pub(crate) async fn drain(mut pipe: impl AsyncRead + Unpin, mut take: impl FnMut
 }
 
 /// What `ended` gives, with the program's outputs read by `read` meanwhile and for a moment after,
-/// which is not counted against the limit. `ended` waits for the program's end and drops it, which
-/// ends all it started. None when that took over `limit_ms`: `ended` is then dropped.
+/// which is not counted against the limit. `ended` waits for the program's end and drops it, as
+/// `AgentProcess::run_to_end` does. None when that took over `limit_ms`: `ended` is then dropped.
 pub(crate) async fn until_ended<T>(limit_ms: i64, ended: impl Future<Output = T>, read: impl Future<Output = ()>) -> Option<T> {
 	let mut read = std::pin::pin!(read);
 	let status = clock::within(limit_ms, async {

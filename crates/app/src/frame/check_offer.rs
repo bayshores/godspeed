@@ -61,22 +61,28 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Tells how a check the learner ran ended: what it changed on a corner card, or a notice that it
-	/// did not finish.
+	/// Tells how a check the learner ran ended: what it changed on a corner card, or a notice when
+	/// there is nothing to undo.
 	pub(super) fn space_checked(&mut self, ended: &Json, cx: &mut Context<Self>) {
-		if ended["failed"].truthy() {
-			self.note_failed_check(ended["spaceId"].str_or_empty(), cx);
-		} else if let Some(check) = SpaceCheckCard::from_event(ended) {
-			self.push_space_check(check, cx);
+		match SpaceCheckCard::from_event(ended) {
+			Some(check) => self.push_space_check(check, cx),
+			None => self.note_check(ended, cx),
 		}
 	}
 
-	/// Says in a notice that the check the learner ran on `space_id` did not finish.
-	fn note_failed_check(&mut self, space_id: &str, cx: &mut Context<Self>) {
+	/// Says in a notice that the check did not finish, or that it changed nothing, with the teacher's
+	/// line on what it found.
+	fn note_check(&mut self, ended: &Json, cx: &mut Context<Self>) {
 		let data = self.feed.read(cx).data();
-		let Some(space) = checked_space_name(data, space_id) else { return };
-		let words = format!("{} couldn't finish checking {space}.", data.teacher_name());
-		self.notify_notice(NoticeSpec { space_color: None, words: words.into(), error: true, key: None }, cx);
+		let Some(space) = checked_space_name(data, ended["spaceId"].str_or_empty()) else { return };
+		let teacher = data.teacher_name();
+		let failed = ended["failed"].truthy();
+		let words = match ended["said"].as_str() {
+			_ if failed => format!("{teacher} couldn't finish checking {space}."),
+			Some(said) => format!("{teacher} checked {space}: {said}"),
+			None => format!("{teacher} checked {space} and changed nothing."),
+		};
+		self.notify_notice(NoticeSpec { space_color: None, words: words.into(), error: failed, key: None }, cx);
 	}
 
 	/// Runs or skips the check offered for `space_id`. The offer stays, its keys faded, until the
@@ -160,5 +166,26 @@ mod tests {
 		cx.update(|cx| frame.update(cx, |frame, _| frame.corner.offer_error = Some(("s1".into(), "Another check or request is already running on this space.".into()))));
 		app.events.emit(EventKind::DeadlineRequestChanged, json!({ "spaceId": "s1" }));
 		until(&mut cx, "the request's refusal to go", |cx| !refused(cx));
+	}
+
+	/// The learner pressed Run check, so a check that changed nothing says so, in one notice. There
+	/// is nothing to undo, so no card comes with it.
+	#[test]
+	fn a_check_that_changed_nothing_is_told_in_one_notice() {
+		let (_scratch, app, mut cx, _window, frame) = open_window();
+		let space = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap()["id"].str_or_empty().to_owned();
+		app.events.emit(EventKind::SpacesChanged, json!({}));
+		until(&mut cx, "the space to be read", |cx| frame.read(cx).feed.read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|read| read.id.as_ref() == space.as_str())));
+		for (checked, said) in [("deleted", Json::Null), (space.as_str(), json!("Midterm 2 looks cancelled.")), (space.as_str(), Json::Null)] {
+			app.events.emit(EventKind::SpaceChecked, json!({ "spaceId": checked, "agent": "Teacher", "said": said }));
+		}
+		until(&mut cx, "the notices about the checks", |cx| frame.read(cx).notice_words().len() >= 2);
+		cx.update(|cx| {
+			let frame = frame.read(cx);
+			let teacher = frame.feed.read(cx).data().teacher_name();
+			let told: Vec<String> = frame.notice_words().iter().map(ToString::to_string).collect();
+			assert_eq!(told, [format!("{teacher} checked Calculus: Midterm 2 looks cancelled."), format!("{teacher} checked Calculus and changed nothing.")]);
+			assert!(frame.corner.space_checks.is_empty(), "a card offers to undo nothing");
+		});
 	}
 }

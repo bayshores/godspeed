@@ -181,6 +181,8 @@ pub(crate) enum TryAgain {
 pub(crate) struct AnsweredBlock {
 	pub(crate) tool_call_id: SharedString,
 	pub(crate) question: SharedString,
+	/// The code, data or limits the question came with, shown on the opened card.
+	pub(crate) details: Option<SharedString>,
 	pub(crate) options: Vec<SharedString>,
 	/// The options the learner picked.
 	pub(crate) answer_text: Option<SharedString>,
@@ -189,7 +191,7 @@ pub(crate) struct AnsweredBlock {
 	pub(crate) dont_know: bool,
 	pub(crate) verdict: Option<Verdict>,
 	pub(crate) right_text: Option<SharedString>,
-	pub(crate) typed_right: Option<TypedMath>,
+	pub(crate) typed_right: Option<Box<TypedMath>>,
 	pub(crate) thinking: Option<SharedString>,
 	pub(crate) files: Vec<LearnerFile>,
 	pub(crate) more: Option<Box<AnsweredMore>>,
@@ -231,13 +233,14 @@ impl AnsweredBlock {
 		Self {
 			tool_call_id: record.tool_call_id,
 			question: record.question,
+			details: record.details,
 			options: record.options,
 			answer_text,
 			typed_answer,
 			dont_know: record.dont_know,
 			verdict: record.verdict,
 			right_text,
-			typed_right,
+			typed_right: typed_right.map(Box::new),
 			thinking: record.thinking,
 			files: record.files,
 			more: record.more.map(Box::new),
@@ -266,7 +269,8 @@ pub(crate) struct CitationOpened {
 /// Modal dialogs opened from the Lesson More menu.
 pub(crate) enum LessonDialogKind {
 	SkipQuestion,
-	DiscardProblem,
+	/// `problem` is the tool call that posed it: a reply can end with another one open.
+	DiscardProblem { problem: SharedString },
 	EndPlan,
 	MoveSpace { picked: Option<SharedString> },
 	DeleteLesson,

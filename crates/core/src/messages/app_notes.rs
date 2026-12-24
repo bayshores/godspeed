@@ -172,9 +172,10 @@ fn review_topic(item: &Json) -> String {
 fn review_ask_line(item: &Json, picked: &[String]) -> String {
 	let quiz = &item["quiz"];
 	let options = lettered_options(quiz, item["of"]["toolCallId"].as_str());
+	let details = quiz["details"].as_str().map(str::trim).filter(|details| !details.is_empty()).map_or_else(String::new, |details| format!(" {details}"));
 	let pick = if picked.is_empty() { "He has not picked yet.".to_owned() } else { format!("He picked {} so far.", picked.join(" and ")) };
 	format!(
-		"{FROM_EARLIER} He asked about this question from earlier before answering; it stays open and godspeed grades his answer. {}: {} Options: {}. {pick} Explanation: {} Answer his question without giving the answer away, and end your turn.",
+		"{FROM_EARLIER} He asked about this question from earlier before answering; it stays open and godspeed grades his answer. {}: {}{details} Options: {}. {pick} Explanation: {} Answer his question without giving the answer away, and end your turn.",
 		review_topic(item),
 		js_string(quiz.get("question")),
 		options.join("; "),
@@ -467,5 +468,8 @@ mod tests {
 		assert_eq!(note["details"], json!({ "reviewOf": { "chatId": "c0", "toolCallId": "t0" } }), "a reload finds the question it asked about");
 		let unpicked = app_note_for(&json!({ "messages": [] }), &ask(vec![]), Some(&item), None).unwrap();
 		assert!(unpicked["content"].as_str().unwrap().contains(" He has not picked yet. "));
+		let with_code = json!({ "of": item["of"].clone(), "nodeId": "n", "topic": "Loops", "quiz": { "question": "What prints?", "details": "`x = 3`\n", "options": options() } });
+		let note = app_note_for(&json!({ "messages": [] }), &ask(vec![]), Some(&with_code), None).unwrap();
+		assert!(note["content"].as_str().unwrap().contains("Loops: What prints? `x = 3` Options: "), "{note:?}");
 	}
 }

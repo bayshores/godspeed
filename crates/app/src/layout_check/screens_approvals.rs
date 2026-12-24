@@ -30,6 +30,7 @@ use super::{HEIGHT, WIDTHS, check_frame_rules, check_sheet, frames_asked_at_rest
 use crate::derive::activity::{ActivityBlob, ActivityFeedData, ActivityProcess};
 use crate::frame::Frame;
 use crate::headless;
+use crate::kit::error_line::STOP_FAILED;
 use crate::kit::{ctl, reg, teacher_sheet};
 use crate::look::compose::Width;
 use crate::motion::moment::Moment;
@@ -595,8 +596,6 @@ fn check_idle_bg_helper_and_sheet(
 	play_for(cx, window, QUIET);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_none()).unwrap(), "Stop did not clear background helper row at {width}");
 }
-
-const STOP_FAILED: &str = "Stop didn't go through. Try again.";
 
 /// The line under a background job's row that says its Stop failed.
 fn stop_why(job_id: &str) -> ElementId {

@@ -9874,15 +9874,7 @@
 						"rule": "dup",
 						"for": "every_lesson"
 					},
-					"out": {
-						"content": [
-							{
-								"type": "text",
-								"text": "That rule already exists."
-							}
-						],
-						"details": "That rule already exists."
-					}
+					"threw": "That rule already exists."
 				},
 				{
 					"name": "list_spaces",

@@ -173,6 +173,11 @@ impl SpaceActions {
 		}
 		if let Some(path) = &path {
 			patch.insert("path", path.path.clone());
+			// A path asked for once the space has its name makes it a space to keep, while the move
+			// it was offered would remove the space with its path.
+			if !named && !is_unnamed(&record) {
+				patch.insert("fits", Json::Null);
+			}
 		}
 		// Only a new space being named says where its chat fits: the offer is never made in a
 		// space the learner built.

@@ -287,8 +287,9 @@ pub(super) fn typed_under(question: &PendingQuestion, line: &str, read_file: imp
 		Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => (true, rest.trim()),
 		_ => (false, line),
 	};
+	let plain = plain_signs(words);
 	// The window's "I don't know" key, on every question it is on there.
-	if words == DONT_KNOW_KEY {
+	if plain == DONT_KNOW_KEY {
 		let (answer, verdict) = build_dont_know_answer(question);
 		let said = verdict_text(verdict, right_when_missed(question, &answer).as_deref());
 		return Typed::Answer(answer, said);
@@ -296,11 +297,11 @@ pub(super) fn typed_under(question: &PendingQuestion, line: &str, read_file: imp
 	let refused = || Typed::Refused(how_to_answer(question));
 	match &question.kind {
 		QuestionKind::MultiChoice(spec) => {
-			let (picked, other) = match picked_options(words, spec.choices.len()) {
+			let (picked, other) = match picked_options(&plain, spec.choices.len()) {
 				Some(picked) if picked.len() > 1 && !spec.multi => return Typed::Refused("Pick one number.".to_owned()),
 				Some(picked) => (picked, None),
 				None if marked && spec.allow_other && !words.is_empty() => (Vec::new(), Some(words)),
-				None if marked || only_numbers(words) => return refused(),
+				None if marked || only_numbers(&plain) => return refused(),
 				None => return Typed::Message,
 			};
 			let (answer, verdict) = build_choice_answer(question, &picked, false, None, "", other);
@@ -317,6 +318,22 @@ pub(super) fn typed_under(question: &PendingQuestion, line: &str, read_file: imp
 	}
 }
 
+/// `line` with the digits and signs of a Chinese, Japanese, Persian or Arabic keyboard as the plain
+/// ones a pick is read in.
+fn plain_signs(line: &str) -> String {
+	let plain = |c: char| match c {
+		// The wide forms stand in the order of the plain signs.
+		'\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0),
+		'\u{0660}'..='\u{0669}' => char::from_digit(c as u32 - 0x0660, 10),
+		'\u{06F0}'..='\u{06F9}' => char::from_digit(c as u32 - 0x06F0, 10),
+		'\u{3001}' | '\u{060C}' => Some(','),
+		'\u{3002}' => Some('.'),
+		'\u{061F}' => Some('?'),
+		_ => None,
+	};
+	line.chars().map(|c| plain(c).unwrap_or(c)).collect()
+}
+
 /// True for a line of numbers and nothing else, which is meant as a pick from a list.
 fn only_numbers(line: &str) -> bool {
 	line.contains(|c: char| c.is_ascii_digit()) && line.chars().all(|c| c.is_ascii_digit() || c == ',' || c == '.' || c.is_whitespace())
@@ -324,7 +341,7 @@ fn only_numbers(line: &str) -> bool {
 
 /// The number of a list a typed word names, with or without the period the list writes after it.
 pub(super) fn list_number(word: &str) -> Option<usize> {
-	word.trim_end_matches('.').parse().ok()
+	plain_signs(word).trim_end_matches('.').parse().ok()
 }
 
 /// The options a line of numbers picks, counted from 0, in the order shown. None when the line is
@@ -518,6 +535,26 @@ mod tests {
 	}
 
 	#[test]
+	fn a_pick_in_the_signs_of_another_keyboard_is_one() {
+		let both = build_pending_question("call_1", None, "ask_user_question", &json!({ "question": "Which ones?", "multiSelect": true, "options": [{ "label": "Pointers" }, { "label": "Structs" }, { "label": "Loops" }] }));
+		let picks = |line: &str| answered(typed_under(&both, line, no_file)).0["answers"].clone();
+		assert_eq!(picks("1, 3").items().len(), 2);
+		for line in ["\u{FF11}\u{FF0C}3", "\u{FF11}\u{3001}\u{FF13}", "\u{FF11}\u{3002} \u{FF13}\u{FF0E}", "\u{0661}\u{060C} \u{0663}", "\u{06F1} \u{06F3}"] {
+			assert_eq!(picks(line), picks("1, 3"), "{line}");
+		}
+		assert!(matches!(typed_under(&both, "\u{FF19}", no_file), Typed::Refused(_)), "a number off the list is a slip, not a message");
+		for line in ["\u{FF1F}", "\u{061F}"] {
+			assert_eq!(answered(typed_under(&both, line, no_file)).0["other"], json!("I don't know"), "{line}");
+		}
+		for line in ["\u{306A}\u{305C}\u{FF11}\u{3067}\u{3059}\u{304B}\u{FF1F}", "\u{FF12}\u{6B21}\u{95A2}\u{6570}"] {
+			assert_eq!(typed_under(&both, line, no_file), Typed::Message, "{line}");
+		}
+		assert_eq!(list_number("\u{FF12}\u{3002}"), Some(2), "the lists of chats and spaces");
+		let (own, _) = answered(typed_under(&quiz(), "/answer \u{FF11}\u{3064}", no_file));
+		assert_eq!(own["other"], json!("\u{FF11}\u{3064}"), "words stay as typed");
+	}
+
+	#[test]
 	fn a_line_that_does_not_say_it_answers_is_a_message() {
 		let explain = build_pending_question("call_3", None, "explain", &json!({ "question": "Why does swap need pointers?" }));
 		let code = build_pending_question("call_4", None, "write_code", &json!({ "question": "Write swap.", "language": "c" }));
@@ -627,7 +664,7 @@ mod tests {
 
 	#[test]
 	fn an_answer_given_elsewhere_prints_as_the_window_shows_it_with_a_picks_number_and_its_verdict() {
-		let card = |given: Option<&str>, dont_know, verdict| AnsweredRecord { tool_call_id: "q".into(), question: "Which holds an address?".into(), options: vec!["An int".into(), "A pointer".into()], is_choice: true, is_code: false, own_words: None, given_text: given.map(Into::into), dont_know, verdict, right_text: Some("A pointer".into()), thinking: None, files: Vec::new(), more: None };
+		let card = |given: Option<&str>, dont_know, verdict| AnsweredRecord { tool_call_id: "q".into(), question: "Which holds an address?".into(), details: None, options: vec!["An int".into(), "A pointer".into()], is_choice: true, is_code: false, own_words: None, given_text: given.map(Into::into), dont_know, verdict, right_text: Some("A pointer".into()), thinking: None, files: Vec::new(), more: None };
 		let picked = json!({ "answers": [{ "index": 2, "label": "A pointer" }] });
 		assert_eq!(answered_text(SentFrom::Window, &picked, &card(Some("A pointer"), false, Some(Verdict::Right))), "You answered in godspeed: 2. A pointer\nRight.");
 		let wrong = json!({ "answers": [{ "index": 1, "label": "An int" }] });

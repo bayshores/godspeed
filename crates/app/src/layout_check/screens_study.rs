@@ -221,6 +221,32 @@ fn quick_check_chip_opens_inline_and_grades_in_space_with_the_next_question_unde
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "quick-close")).is_some()).unwrap(), "Close is the one key that ends the card");
 }
 
+#[test]
+fn a_quick_check_question_keeps_the_code_it_asks_about_when_open_and_when_answered() {
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_space_composer(width, true);
+		hide_sidebar(&mut cx, window);
+		let mut item = due_question();
+		let crate::records::lesson::QuestionKind::MultiChoice(spec) = &mut item.kind else { panic!("a due question has options") };
+		spec.details = Some("```c\nfor (int i = 0; i < 3; i++) printf(\"%d\", i);\n```".into());
+		cx.update(|cx| {
+			let ask = frame.read(cx).ask_page().clone();
+			ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![item], false, cx));
+		});
+		settle(&mut cx, window);
+		click_in_sight(&mut cx, window, ctl("progress", "quick-check"));
+		for (scope, name) in [("", "open"), ("a0-", "answered")] {
+			let details = reg(&format!("study:quick-{scope}details-drawn"));
+			assert!(cx.update_window(window, |_, window, _| window.try_find(details).is_some()).unwrap(), "the {name} question lacks its code at {width}");
+			let breaches = check_frame_rules(&mut cx, window, class);
+			assert!(breaches.is_empty(), "{name} question with code at {width}:\n{}", breaches.join("\n"));
+			if scope.is_empty() {
+				click_in_sight(&mut cx, window, ctl("study", "quick-choice-0"));
+			}
+		}
+	}
+}
+
 /// Answering a Quick check question changes its parts by motion: the choice's fill glides to its
 /// verdict color, the verdict's room opens before the verdict shows, the keys under the question
 /// fade out where they stand before their room shuts, and the count of "1 of 3" gives way to "2 of 3"

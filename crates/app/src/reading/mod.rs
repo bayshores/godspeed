@@ -28,5 +28,6 @@ pub(crate) use marks::has_marks;
 pub(crate) use math_nodes::{column_width, fitted_math, has_math, math_line, math_line_within, one_line_math, width_sensor};
 pub(crate) use find::{Lights, lights, places};
 pub(crate) use spans::paragraphs;
-pub(crate) use tags::has_levels;
+pub(crate) use repair::repair_math_for_display;
+pub(crate) use tags::has_tags;
 pub(crate) use teacher_text::{DiagramOpened, FoundAgain, Reveal, SourceHovered, SourceOpened, TeacherText, reveal_in};

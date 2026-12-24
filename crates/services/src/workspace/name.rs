@@ -105,6 +105,12 @@ mod tests {
 	}
 
 	#[test]
+	fn a_long_name_is_never_cut_inside_an_emoji() {
+		let letters = "x".repeat(58);
+		assert_eq!(chat_name(&format!("{letters}😀 more words")), format!("{letters}…"));
+	}
+
+	#[test]
 	fn words_before_a_paste_come_first() {
 		assert_eq!(chat_name("Is this right?\n<pasted_content id=\"2\">\nx = 3\n</pasted_content id=\"2\">"), "Is this right?");
 	}

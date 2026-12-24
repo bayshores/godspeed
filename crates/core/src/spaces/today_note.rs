@@ -9,7 +9,6 @@
 
 use std::collections::HashMap;
 
-use gs_base::re::collapse_spaces;
 use gs_base::text::cmp16;
 use gs_base::{locale, text, time};
 use gs_json::Json;
@@ -269,14 +268,9 @@ fn hinted_part(hinted: &[Json], now_ms: i64) -> Option<String> {
 	if recent.is_empty() {
 		return None;
 	}
-	let short = |statement: &str| {
-		let collapsed = collapse_spaces(statement);
-		let line = text::trim(&collapsed);
-		if text::len16(line) <= HINTED_CHARS { line.to_owned() } else { format!("{}…", text::slice16(line, 0, Some(HINTED_CHARS as i64 - 1))) }
-	};
 	let mut lines = vec![format!("Practice problems the learner solved only with hints (last {HINTED_DAYS} days), worth coming back to:")];
 	lines.extend(recent.iter().map(|h| {
-		format!("- \"{}\" ({})", short(h["statement"].str_or_empty()), stamp_day(&h["at"]).unwrap_or_default())
+		format!("- \"{}\" ({})", text::one_line(h["statement"].str_or_empty(), HINTED_CHARS), stamp_day(&h["at"]).unwrap_or_default())
 	}));
 	Some(lines.join("\n"))
 }

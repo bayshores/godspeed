@@ -322,10 +322,7 @@ impl Frame {
 		{
 			self.follow.held = None;
 		}
-		if let Place::SavedLesson(id) = self.place.shown() {
-			self.activity_live.ended_lessons.retain(|ended| ended != id);
-			self.activity_live.ended_talks.retain(|ended| ended != id);
-		}
+		self.shown_chat_is_opened();
 	}
 
 	/// Tracks round live -> done transitions so the Follow slip stays up for `DONE_MS`.

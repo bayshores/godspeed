@@ -21,11 +21,7 @@ pub fn title_from_prompt(prompt: &str) -> String {
 	}
 	let units = gs_json::lone::to_utf16(one_line);
 	let space = units[..=TITLE_MAX_CHARS].iter().rposition(|&u| u == u16::from(b' ')).filter(|&s| s > 0);
-	let mut cut = space.unwrap_or(TITLE_MAX_CHARS);
-	if space.is_none() && (0xD800..0xDC00).contains(&units[cut - 1]) {
-		cut -= 1;
-	}
-	format!("{}…", text::slice16(one_line, 0, Some(cut as i64)))
+	format!("{}…", text::cut16(one_line, space.unwrap_or(TITLE_MAX_CHARS)))
 }
 
 #[cfg(test)]

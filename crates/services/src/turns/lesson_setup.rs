@@ -127,12 +127,10 @@ fn space_tools(app: &Arc<App>, space_id: &str) -> SpaceToolContext {
 		search: Some(Arc::new(space_search(app, space_id))),
 		set_note: Some(Arc::new(move |note: &str| {
 			if note_app.stores.spaces.get_space(&note_id).is_none() {
-				return "This lesson's space no longer exists.".to_owned();
+				return Err("This lesson's space no longer exists.".to_owned());
 			}
-			match note_app.stores.spaces.update_space(&note_id, &json!({ "note": { "text": text::trim(note), "at": time::iso_now() } })) {
-				Ok(_) => "Saved. It shows on the space's cover.".to_owned(),
-				Err(err) => err,
-			}
+			note_app.stores.spaces.update_space(&note_id, &json!({ "note": { "text": text::trim(note), "at": time::iso_now() } }))?;
+			Ok("Saved. It shows on the space's cover.".to_owned())
 		})),
 		lookup_file: Some(Arc::new(move |path| space_file_for_path(&lookup_app, &lookup_id, path))),
 	}
@@ -144,14 +142,12 @@ fn save_rule(app: &Arc<App>, lesson_scope: Option<&str>) -> SaveRule {
 	Arc::new(move |rule, scope, area| {
 		let this_space = scope == "this_space";
 		let place = match (this_space, &lesson_scope) {
-			(true, None) => return Json::from("This lesson isn't in a space. Save the rule for every lesson instead."),
+			(true, None) => return Err("This lesson isn't in a space. Save the rule for every lesson instead.".to_owned()),
 			(true, Some(space_id)) => json!({ "spaceId": space_id }),
 			(false, _) => json!({ "area": area.unwrap_or(DEFAULT_RULE_AREA) }),
 		};
-		match save_rule_by_agent(&app, rule, &place) {
-			Ok(saved) => json!({ "saved": true, "rule": saved["rule"], "for": saved["for"], "where": place, "note": "Saved. The learner sees a notice and can undo it there, or change it later in Settings, Teacher (one space's rule: in Edit space)." }),
-			Err(error) => Json::from(error),
-		}
+		let saved = save_rule_by_agent(&app, rule, &place)?;
+		Ok(json!({ "saved": true, "rule": saved["rule"], "for": saved["for"], "where": place, "note": "Saved. The learner sees a notice and can undo it there, or change it later in Settings, Teacher (one space's rule: in Edit space)." }))
 	})
 }
 
@@ -318,6 +314,34 @@ mod tests {
 			assert!(lesson_call(name, &json!({}), Some(&space_id), &AppStepNames(&app)).is_some(), "{name}");
 			assert!(gs_core::session::tool_activity::classify_godspeed_tool(name).is_some(), "{name} must be classified in tool_activity");
 		}
+	}
+
+	/// A refusal is a failed call, so its row in the lesson never says that something was saved.
+	#[tokio::test]
+	async fn a_rule_or_a_space_note_that_is_not_saved_is_a_failed_call() {
+		use gs_core::records::teaching_areas::RULES_MAX;
+		use gs_engine::turn::abort::Abort;
+
+		let root = scratch_dir("lesson-refused-rule");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+		let deadline_id = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "PA4", "kind": "homework", "date": "2099-01-15" })).unwrap()["id"].str_or_empty().to_owned();
+		let homework = app.stores.chats.create_chat("PA4", Some("homework"), Some(&space_id), Some(&deadline_id), &[]).unwrap();
+		for n in 0..RULES_MAX {
+			save_rule_by_agent(&app, &format!("Rule {n}"), &json!({ "area": "teaching" })).unwrap();
+		}
+		let setup = setup_of(&app, &homework, &app.stores.settings.effective_settings().unwrap(), false);
+		for (area, is_error, words) in [("teaching", true, "already has 20 rules"), ("voice", false, "\"saved\":true")] {
+			let call = json!({ "id": "c1", "name": "save_rule", "arguments": { "rule": "Use Python.", "for": "every_lesson", "area": area } });
+			let reply = setup.host.call(&call, &Abort::new()).await;
+			assert_eq!(reply.is_error, is_error, "{area}: {reply:?}");
+			assert!(reply.result["content"][0]["text"].str_or_empty().contains(words), "{area}: {reply:?}");
+		}
+		let rules = app.stores.settings.read_settings().unwrap().unwrap()["agent"]["rules"].clone();
+		assert_eq!((rules["teaching"].items().len(), rules["voice"].clone()), (RULES_MAX, json!(["Use Python."])));
+
+		let set_note = space_tools(&app, "spc_gone").set_note.unwrap();
+		assert_eq!(set_note("Well done."), Err("This lesson's space no longer exists.".to_owned()));
 	}
 
 	#[test]

@@ -29,13 +29,22 @@ pub fn normalize_image(name: &str, bytes: &[u8]) -> Result<NormalizedImage, Stri
 	decode_and_encode(bytes).ok_or_else(|| format!("Can't read {name}."))
 }
 
-fn decode_and_encode(bytes: &[u8]) -> Option<NormalizedImage> {
+/// A small PNG that stands for an attached picture on screen: upright, and its middle cut to a
+/// square of at most `side` pixels. None for bytes that are no picture godspeed can read.
+pub fn square_picture(bytes: &[u8], side: u32) -> Option<Vec<u8>> {
+	let (image, ..) = decode_upright(bytes)?;
+	let cut = image.width().min(image.height());
+	let square = image.crop_imm((image.width() - cut) / 2, (image.height() - cut) / 2, cut, cut);
+	encode_png(&if cut > side { resize(square, side, side) } else { square })
+}
+
+/// The picture upright, with 8 bits a sample, the format it came in and whether it has alpha.
+fn decode_upright(bytes: &[u8]) -> Option<(DynamicImage, ImageFormat, bool)> {
 	let format = image::guess_format(bytes).ok()?;
 	if format == ImageFormat::Jpeg && !jpeg::is_complete(bytes) {
 		return None;
 	}
-	let source_png = format == ImageFormat::Png;
-	let ended = if source_png { png::with_end_chunk(bytes) } else { None };
+	let ended = if format == ImageFormat::Png { png::with_end_chunk(bytes) } else { None };
 	let mut decoder = ImageReader::with_format(Cursor::new(ended.as_deref().unwrap_or(bytes)), format).into_decoder().ok()?;
 	let (width, height) = decoder.dimensions();
 	if too_many_pixels(width, height) {
@@ -49,6 +58,12 @@ fn decode_and_encode(bytes: &[u8]) -> Option<NormalizedImage> {
 
 	let mut image = eight_bit(DynamicImage::from_decoder(decoder).ok()?);
 	image.apply_orientation(orientation);
+	Some((image, format, has_alpha))
+}
+
+fn decode_and_encode(bytes: &[u8]) -> Option<NormalizedImage> {
+	let (mut image, format, has_alpha) = decode_upright(bytes)?;
+	let source_png = format == ImageFormat::Png;
 	let (width, height) = fit_inside(image.width(), image.height(), MAX_IMAGE_SIDE, format);
 	if (width, height) != (image.width(), image.height()) {
 		image = resize(image, width, height);
@@ -132,6 +147,29 @@ mod tests {
 	fn a_png_that_stays_big_after_resizing_becomes_a_jpeg() {
 		assert_eq!(normalize_image("big.png", &noise_png(900)).unwrap().mime_type, "image/jpeg");
 		assert_eq!(normalize_image("small.png", &noise_png(200)).unwrap().mime_type, "image/png");
+	}
+
+	#[test]
+	fn a_picture_stands_small_square_and_upright_on_screen() {
+		let wide = ImageBuffer::from_fn(900, 300, |x, _| Rgb(if x < 300 { [250, 0, 0] } else if x < 600 { [0, 250, 0] } else { [0, 0, 250] }));
+		let mut png = Vec::new();
+		DynamicImage::ImageRgb8(wide).write_to(&mut Cursor::new(&mut png), ImageFormat::Png).unwrap();
+		let small = image::load_from_memory(&square_picture(&png, 108).unwrap()).unwrap().to_rgb8();
+		assert_eq!(small.dimensions(), (108, 108));
+		assert!(small.pixels().all(|p| p[1] > 200 && p[0] < 60 && p[2] < 60), "the middle is not what is kept");
+
+		// Red on the left as the camera stored it, which is the top once the photo stands upright.
+		let half = ImageBuffer::from_fn(300, 300, |x, _| Rgb(if x < 150 { [250, 0, 0] } else { [0, 0, 250] }));
+		let mut jpeg = Vec::new();
+		DynamicImage::ImageRgb8(half).write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg).unwrap();
+		// An EXIF block that says "turn a quarter clockwise" (orientation 6), after the start marker.
+		let exif = b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+		jpeg.splice(2..2, exif.iter().copied());
+		let small = image::load_from_memory(&square_picture(&jpeg, 108).unwrap()).unwrap().to_rgb8();
+		assert!(small.get_pixel(54, 10)[0] > 200 && small.get_pixel(54, 97)[2] > 200, "the photo lies on its side");
+
+		assert_eq!(image::load_from_memory(&square_picture(&noise_png(20), 108).unwrap()).unwrap().width(), 20, "a small picture is not enlarged");
+		assert!(square_picture(b"\x89PNG\r\n\x1a\n", 108).is_none());
 	}
 
 	#[test]

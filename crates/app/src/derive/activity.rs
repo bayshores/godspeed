@@ -287,13 +287,13 @@ pub(crate) fn asked_rows(chats: &[ChatSummary], waiting: &[SharedString], ended:
 
 /// Keeps the chats whose turn ended off screen, with a whole reply or a failure, until the learner
 /// opens them or they run again: those kept so far (`ended`), those that ran `before`, those that
-/// `settled` before any snapshot saw them run, and those that failed while no window was open to
-/// see it (they are not in `before`). A chat the learner stopped is not kept.
+/// `settled` before any snapshot saw them run, and those that failed since `before` or that it does
+/// not know. A chat the learner stopped is not kept.
 pub(crate) fn keep_ended(ended: &[SharedString], before: &[ChatSummary], now: &[ChatSummary], settled: &[SharedString], shown: Option<&str>) -> Vec<SharedString> {
 	let ran: HashSet<&SharedString> = before.iter().filter(|c| c.running).map(|c| &c.id).collect();
 	now.iter()
 		.filter(|c| !c.running && (c.answered || c.failed) && !in_front(c, shown))
-		.filter(|c| ended.contains(&c.id) || ran.contains(&c.id) || settled.contains(&c.id) || (c.failed && before.iter().all(|b| b.id != c.id)))
+		.filter(|c| ended.contains(&c.id) || ran.contains(&c.id) || settled.contains(&c.id) || (c.failed && !before.iter().any(|b| b.failed && b.id == c.id)))
 		.map(|c| c.id.clone())
 		.collect()
 }
@@ -506,6 +506,8 @@ mod tests {
 		assert_eq!(rows, [("quick".into(), AskedState::Replied), ("failed".into(), AskedState::Failed)], "turns that no snapshot saw run");
 		let first = keep_ended(&[], &[], &now, &[], None);
 		assert_eq!(first, ["failed", "failed_before"].map(SharedString::from), "a window's first snapshot: what failed while none was open");
+		let closed_with = [at_rest("quick", true, false), at_rest("failed", true, false), at_rest("failed_before", false, true)];
+		assert_eq!(keep_ended(&[], &closed_with, &now, &[], None), [SharedString::from("failed")], "what failed since the window that closed, not what it knew already");
 	}
 
 	#[test]

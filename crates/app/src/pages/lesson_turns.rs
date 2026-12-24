@@ -229,6 +229,7 @@ impl LessonPage {
 		let skipped = AnsweredBlock {
 			tool_call_id: call_id.clone(),
 			question: asking.question.question.clone(),
+			details: asking.question.details().cloned(),
 			options,
 			answer_text: None,
 			typed_answer: None,
@@ -592,13 +593,14 @@ mod mac_fixtures {
 					Rc::make_mut(&mut self.blocks).push(Block::Answered(AnsweredBlock {
 						tool_call_id: asking.question.tool_call_id.clone(),
 						question: asking.question.question.clone(),
+						details: asking.question.details().cloned(),
 						options,
 						answer_text,
 						typed_answer,
 						dont_know,
 						verdict: Some(verdict),
 						right_text,
-						typed_right: asking.typed_right.clone(),
+						typed_right: asking.typed_right.clone().map(Box::new),
 						thinking: None,
 						files: Vec::new(),
 						more: None,

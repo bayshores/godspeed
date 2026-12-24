@@ -90,10 +90,10 @@ pub fn mock_format(questions: &Json, minutes: Option<&Json>) -> Result<Json, Str
 }
 
 const TITLE_MAX: usize = 80;
-const STATEMENT_MAX: i64 = 6000;
+const STATEMENT_MAX: usize = 6000;
 /// Far past any answer a learner writes: whatever is longer loses its end.
 const ANSWER_MAX: usize = 100_000;
-const FEEDBACK_MAX: i64 = 2000;
+const FEEDBACK_MAX: usize = 2000;
 const MAX_EXAMPLES: usize = 6;
 const MAX_PARAMS: usize = 6;
 /// Longest an example's JSON text may be.
@@ -275,7 +275,7 @@ pub fn take_questions(written: &[Json], format: &Json, fact_ids: &HashSet<String
 	for (i, w) in written.iter().enumerate() {
 		let at = format!("Question {}", i + 1);
 		let title = clean_line(w["title"].str_or_empty(), TITLE_MAX);
-		let statement = text::slice16(text::trim(w["statement"].str_or_empty()), 0, Some(STATEMENT_MAX));
+		let statement = text::cut16(text::trim(w["statement"].str_or_empty()), STATEMENT_MAX);
 		if title.is_empty() {
 			return Err(format!("{at}: title is empty."));
 		}
@@ -436,7 +436,7 @@ pub fn with_grades(mock: &Json, written: &[Json]) -> Result<Json, String> {
 			continue;
 		}
 		let Some(grade) = written.iter().find(|g| g["question"].as_str() == Some(id)) else { return Err(format!("No grade for {id}: grade every answered question.")) };
-		let feedback = text::slice16(text::trim(grade["feedback"].str_or_empty()), 0, Some(FEEDBACK_MAX));
+		let feedback = text::cut16(text::trim(grade["feedback"].str_or_empty()), FEEDBACK_MAX);
 		if feedback.is_empty() {
 			return Err(format!("The feedback for {id} is empty."));
 		}

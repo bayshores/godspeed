@@ -969,6 +969,7 @@ fn collapsed_answered_matrix_and_svg_right_edge_render_unclipped() {
 			blocks.push(Block::Answered(AnsweredBlock {
 				tool_call_id: SharedString::from("q_mat"),
 				question: SharedString::from(r"Find the eigenvalues of $A = \begin{pmatrix} 4 & 1 \\ -1 & 2 \end{pmatrix}$."),
+				details: None,
 				options: Vec::new(),
 				answer_text: Some(SharedString::from(r"$\lambda = 3$")),
 				right_text: None,

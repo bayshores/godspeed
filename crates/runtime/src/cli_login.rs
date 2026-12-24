@@ -11,7 +11,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::ChildStdin;
 use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
-use crate::process::{AgentProcess, Launch};
+use crate::outputs::until_ended;
+use crate::process::{AgentProcess, Launch, LeftRunning};
 
 /// How long the link may take to be printed.
 const LINK_MS: i64 = 15_000;
@@ -33,8 +34,9 @@ pub(crate) struct CliLogin {
 }
 
 impl CliLogin {
-	pub async fn start(label: &'static str, launch: &Launch, vars: &[(OsString, OsString)]) -> Result<(CliLogin, String, Ended), String> {
-		let (process, stdin, stdout, stderr) = AgentProcess::start_both(label, launch, vars)?;
+	/// Starts the sign-in and waits for its link. `left` says what becomes of the programs it starts.
+	pub async fn start(label: &'static str, launch: &Launch, vars: &[(OsString, OsString)], left: LeftRunning) -> Result<(CliLogin, String, Ended), String> {
+		let (process, stdin, stdout, stderr) = AgentProcess::start_both(label, launch, vars, left)?;
 		let (link, linked) = oneshot::channel();
 		let (cancel, cancelled) = oneshot::channel();
 		let (done, ended) = oneshot::channel();
@@ -80,7 +82,7 @@ impl CliLogin {
 
 async fn watch(
 	label: &'static str,
-	mut process: AgentProcess,
+	process: AgentProcess,
 	stdout: tokio::process::ChildStdout,
 	stderr: tokio::process::ChildStderr,
 	link: oneshot::Sender<String>,
@@ -88,29 +90,23 @@ async fn watch(
 	done: oneshot::Sender<Result<(), String>>,
 ) {
 	let shared_link = Arc::new(Mutex::new(Some(link)));
-	let result = {
-		let finishing = async {
-			let (_, _, status) = tokio::join!(
-				read_link(label, stdout, shared_link.clone(), false),
-				read_link(label, stderr, shared_link.clone(), true),
-				process.status(),
-			);
-			status
-		};
-		tokio::select! {
-			_ = cancelled => Err("the sign-in was cancelled".to_owned()),
-			status = clock::within(LOGIN_MS, finishing) => match status {
-				None => Err(format!("the sign-in didn't finish within {} minutes", LOGIN_MS / 60_000)),
-				Some(Ok(status)) if status.success() => Ok(()),
-				Some(ended) => {
-					let how = ended.map_or_else(|err| err, |status| status.to_string());
-					eprintln!("[{label}] ended with {how}");
-					Err("The sign-in didn't work. Try again.".to_owned())
-				}
-			},
-		}
+	let read = async {
+		tokio::join!(read_link(label, stdout, shared_link.clone(), false), read_link(label, stderr, shared_link.clone(), true));
 	};
-	drop(process);
+	// The process is dropped before the result is sent. A browser it opened may hold its outputs
+	// open for as long as it runs, so they are not waited for.
+	let result = tokio::select! {
+		_ = cancelled => Err("the sign-in was cancelled".to_owned()),
+		status = until_ended(LOGIN_MS, process.run_to_end(), read) => match status {
+			None => Err(format!("the sign-in didn't finish within {} minutes", LOGIN_MS / 60_000)),
+			Some(Ok(status)) if status.success() => Ok(()),
+			Some(ended) => {
+				let how = ended.map_or_else(|err| err, |status| status.to_string());
+				eprintln!("[{label}] ended with {how}");
+				Err("The sign-in didn't work. Try again.".to_owned())
+			}
+		},
+	};
 	let _ = done.send(result);
 }
 

@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::changing::{Named, crossing};
+use super::error_line::STOP_FAILED;
 use super::keys::{self, Key, KeyKind};
 use super::popup::PopupControl;
 use super::teacher_sheet::{ROW_H, ROW_PAD};
@@ -347,7 +348,7 @@ fn job_row(frame: &Entity<Frame>, (model, page): (&TeacherSheetModel, &Named), b
 	let id = blob.id.clone();
 	let why: Vec<(SharedString, Builder)> = failed
 		.then(|| -> (SharedString, Builder) {
-			("abort-why".into(), Rc::new(move |page, cx| div().px(px(ROW_PAD)).pb(px(4.)).child(Words::new("Stop didn't go through. Try again.", Role::Ui, cx.look().tokens.error_ink()).named(&page.page, &format!("abort-why-{id}"))).into_any_element()))
+			("abort-why".into(), Rc::new(move |page, cx| div().px(px(ROW_PAD)).pb(px(4.)).child(Words::new(STOP_FAILED, Role::Ui, cx.look().tokens.error_ink()).named(&page.page, &format!("abort-why-{id}"))).into_any_element()))
 		})
 		.into_iter()
 		.collect();

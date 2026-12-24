@@ -30,6 +30,8 @@ use crate::derive::lesson_layout::SheetLabel;
 pub(crate) struct AnsweredRecord {
 	pub(crate) tool_call_id: SharedString,
 	pub(crate) question: SharedString,
+	/// The code, data or limits the question came with.
+	pub(crate) details: Option<SharedString>,
 	pub(crate) options: Vec<SharedString>,
 	pub(crate) is_choice: bool,
 	/// The learner answered in the code box.
@@ -367,7 +369,7 @@ fn project_concluded(messages: &[Json], call_id: &str, args: &Json) -> Option<Co
 }
 
 fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json, teacher_verdict: Option<Verdict>) -> AnsweredRecord {
-	let question = args["question"].shared();
+	let (question, asked_with) = (args["question"].shared(), args["details"].trimmed_shared());
 	let (choices, _, right) = choice_options_descriptions_and_right(args, None);
 	let is_choice = matches!(tool_name, "quiz" | "probe") || (tool_name == "ask_user_question" && !choices.is_empty());
 	let is_code = tool_name == "write_code";
@@ -376,6 +378,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 		return AnsweredRecord {
 			tool_call_id: SharedString::from(call_id.to_owned()),
 			question,
+			details: asked_with,
 			options,
 			is_choice,
 			is_code,
@@ -424,7 +427,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 			explanation: args["explanation"].trimmed_shared(),
 		}
 	});
-	AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, is_code, given_text, own_words, dont_know, verdict, right_text, thinking, files: Vec::new(), more }
+	AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, details: asked_with, options, is_choice, is_code, given_text, own_words, dont_know, verdict, right_text, thinking, files: Vec::new(), more }
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! A deadline's Study button reopens the lesson tied to it that the learner last worked in, until
-//! that one is finished: every problem of its files is done, or, with none listed, its plan
-//! reached its end or its last step with no stop left to go on from.
+//! that one is finished: its plan ended, every problem of its files is done, or, with none listed,
+//! its plan is at its last step with no stop left to go on from.
 
 use gs_base::time;
 use gs_json::{Json, Obj};
@@ -11,13 +11,14 @@ use crate::spaces::today_note::local_day;
 /// The session a deadline's Study button reopens, `{ chatId, done?, total?, stop?, inTopic? }`:
 /// the one tied to it last worked in, while unfinished. A count at its last topic still continues
 /// at a stop, since a skipped topic may be left. `sessions` are `{ chatId, deadlineId, updatedAt,
-/// done?, total?, stop?, endedAt?, inTopic?, problems? }`: the count is missing until the session has a plan,
+/// done?, total?, stop?, endedAt?, ended?, inTopic?, problems? }`: the count is missing until the session has a plan,
 /// `stop` (`{at, next}`) is set while it waits at a stop
-/// he has not kept going from, `endedAt` once it reached its end, `inTopic` while it is in the
+/// the learner has not kept going from, `endedAt` once it reached its end, `ended` once the learner
+/// ended its plan, `inTopic` while it is in the
 /// middle of a topic, `problems` (`{ done, total }`) while its files list some.
 pub fn continue_study_for(deadline_id: &str, sessions: &[Json]) -> Option<Json> {
 	let latest = last_worked(deadline_id, sessions)?;
-	if lesson_finished(latest.get("problems"), latest) {
+	if plan_ended(latest) || lesson_finished(latest.get("problems"), latest) {
 		return None;
 	}
 	let mut out = Obj::new();
@@ -59,7 +60,13 @@ fn plan_finished(state: &Json) -> bool {
 	let (step, total) = (state["step"].as_f64(), state["total"].as_f64());
 	// `step >= total` is false when either is missing, so a lesson with no count stays open.
 	let at_last = matches!((step, total), (Some(s), Some(t)) if s >= t) && !state["stop"].truthy();
-	at_last || state["endedAt"].truthy() || state["ended"].truthy()
+	at_last || plan_ended(state)
+}
+
+/// Whether a lesson's plan reached its end, or the learner ended it. A new Study session then
+/// starts, whatever problems of its files are left.
+fn plan_ended(state: &Json) -> bool {
+	state["endedAt"].truthy() || state["ended"].truthy()
 }
 
 /// Whether the deadline's session last worked in reached its end on `today` (the learner's day,
@@ -126,6 +133,13 @@ mod tests {
 		assert!(!plan_finished(&json!({ "done": 1, "step": 1, "total": 3, "ended": false })));
 		let ended_plan = json!({ "chatId": "a", "deadlineId": "d1", "updatedAt": "1", "done": 1, "total": 3, "ended": true });
 		assert_eq!(continue_study_for("d1", &[ended_plan]), None, "ended plan does not reopen on Study");
+		for end in [json!({ "ended": true }), json!({ "endedAt": "2026-11-18T22:40:00.000Z" }), json!({})] {
+			let mut with_problems = json!({ "chatId": "a", "deadlineId": "d1", "updatedAt": "1", "done": 1, "total": 3, "problems": { "done": 1, "total": 4 } });
+			for (key, value) in end.as_obj().unwrap().iter() {
+				with_problems.try_set(key, value.clone()).unwrap();
+			}
+			assert_eq!(continue_study_for("d1", &[with_problems]).is_none(), end != json!({}), "problems left, plan {end:?}");
+		}
 	}
 
 	#[test]

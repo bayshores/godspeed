@@ -4,7 +4,7 @@
 use gs_base::text;
 use gs_json::{Json, Obj};
 
-use super::native_messages::{active_problem_checked, is_bookkeeping, is_cut_reply, must_answer_first_checked};
+use super::native_messages::{active_problem_checked, is_bookkeeping, is_cut_reply, must_answer_first_checked, newest_reply};
 use super::phases::{first_phase, phase_at3_lh};
 use super::role::{Role, is_custom};
 use crate::contracts::chat::ChatKind;
@@ -118,15 +118,14 @@ pub fn summarize_chat(record: &Json) -> Option<Json> {
 	if summary.get("kind").is_none_or(Json::is_null) {
 		summary.insert("kind", ChatKind::Teach.name());
 	}
-	let newest_reply = messages.iter().rev().find(|m| !is_bookkeeping(m)).filter(|m| Role::Assistant.is(m));
-	let cut_off = newest_reply.is_some_and(is_cut_reply);
+	let answered = messages.iter().rev().find(|m| !is_bookkeeping(m)).is_some_and(|m| Role::Assistant.is(m) && !is_cut_reply(m));
 	let has_plan = has_plan(record) || has_study_context(record) || record["deadlineId"].as_str().is_some_and(|s| !s.is_empty());
 	summary.insert("messageCount", messages.len());
 	summary.insert("phase", phase.as_str());
 	summary.insert("pendingQuestion", pending_question);
 	summary.insert("pendingProblem", pending_problem);
-	summary.insert("answered", newest_reply.is_some() && !cut_off);
-	if cut_off {
+	summary.insert("answered", answered);
+	if newest_reply(messages).is_some_and(is_cut_reply) {
 		// The newest reply failed or was stopped; one that ended at a tool's result is not `answered` either.
 		summary.insert("cutOff", true);
 	}

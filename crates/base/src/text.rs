@@ -119,6 +119,16 @@ pub fn slice16(s: &str, start: i64, end: Option<i64>) -> String {
 	if from >= to { String::new() } else { lone::from_utf16(&u[from..to]) }
 }
 
+/// The first `max` UTF-16 units of `s`, for words that are shown: an emoji the cut would split is left
+/// out whole, where `slice16` keeps its first half.
+pub fn cut16(s: &str, max: usize) -> String {
+	let mut cut = slice16(s, 0, Some(max as i64));
+	if cut.chars().next_back().and_then(lone::unit_of).is_some_and(|half| half < 0xDC00) {
+		cut.pop();
+	}
+	cut
+}
+
 /// `s.lastIndexOf(needle)` in UTF-16 units; None for -1.
 pub fn last_index_of16(s: &str, needle: &str) -> Option<usize> {
 	let (h, n) = (lone::to_utf16(s), lone::to_utf16(needle));
@@ -202,7 +212,7 @@ pub fn from_utf8_lossy(bytes: &[u8]) -> String {
 pub fn one_line(raw: &str, max: usize) -> String {
 	let spaced = collapse_spaces(raw);
 	let line = trim(&spaced);
-	if len16(line) <= max { line.to_owned() } else { format!("{}…", trim_end(&slice16(line, 0, Some(max as i64 - 1)))) }
+	if len16(line) <= max { line.to_owned() } else { format!("{}…", trim_end(&cut16(line, max - 1))) }
 }
 
 #[cfg(test)]
@@ -215,6 +225,15 @@ mod tests {
 		let cut = one_line(&"word ".repeat(20), 40);
 		assert_eq!(cut.chars().count(), 40);
 		assert!(cut.ends_with("word…"));
+	}
+
+	#[test]
+	fn one_line_never_ends_in_half_a_character() {
+		let letters = "x".repeat(38);
+		for wide in ["😀", "𝑥"] {
+			assert_eq!(one_line(&format!("{letters}{wide} more words"), 40), format!("{letters}…"), "{wide} across the cut");
+			assert_eq!(one_line(&format!("{}{wide} more words", &letters[1..]), 40), format!("{}{wide}…", &letters[1..]), "{wide} just before the cut");
+		}
 	}
 
 	#[test]

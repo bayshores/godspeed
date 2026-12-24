@@ -361,12 +361,12 @@ pub fn is_unnamed(record: &Json) -> bool {
 	record["unnamed"].as_bool() == Some(true)
 }
 
-/// Whether the record holds nothing but what names and colors the space (its name, description,
-/// icon and color, which every space has): no file, deadline, folder, rule or other pick, and not
-/// closed (a closed space is one the learner means to reopen). Its chats are not in the record;
-/// the caller counts them.
+/// Whether the record holds nothing but what naming the space gave it (its name, description, icon
+/// and color, and the path the teacher sketched as it was named): no file, deadline, folder, rule
+/// or other pick, and not closed (a closed space is one the learner means to reopen). Its chats are
+/// not in the record; the caller counts them.
 pub fn is_bare(record: &Json) -> bool {
-	let unset = ["linkedFolder", "waitingDeadline", "signature", "note", "rules", "replies", "path"];
+	let unset = ["linkedFolder", "waitingDeadline", "signature", "note", "rules", "replies"];
 	!record["closed"].truthy() && record["files"].items().is_empty() && record["deadlines"].items().is_empty() && unset.iter().all(|key| record.get(key).is_none())
 }
 
@@ -376,9 +376,9 @@ pub fn fits_into(other: &Json, record: &Json) -> bool {
 	other["id"] != record["id"] && !other["closed"].truthy() && !is_unnamed(other)
 }
 
-/// Whether the record is as a new, unnamed space was made: bare, and nobody named it.
+/// Whether the record is as a new, unnamed space was made: bare, and nobody named it or gave it a path.
 pub fn is_untouched(record: &Json) -> bool {
-	is_unnamed(record) && is_bare(record) && record["description"].str_or_empty().is_empty() && record.get("icon").is_none()
+	is_unnamed(record) && is_bare(record) && record["description"].str_or_empty().is_empty() && record.get("icon").is_none() && record.get("path").is_none()
 }
 
 /// A space's line in the space list.

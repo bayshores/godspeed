@@ -104,6 +104,7 @@ fn sample_record_with_choice() -> LessonRecord {
 				question: "Out of 10,000 people with 1% prevalence, how many have the condition?".into(),
 				is_choice: true,
 				is_code: false,
+				details: None,
 				options: vec!["10".into(), "100".into(), "1,000".into()],
 				given_text: Some("100".into()),
 				own_words: None,

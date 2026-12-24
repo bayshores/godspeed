@@ -211,11 +211,13 @@ pub(crate) fn aside(line: &SharedString, at: usize, lit: Vec<(Range<usize>, High
 	div().id(reg(&format!("lesson:aside-{at}"))).w_full().child(Words::new(line.clone(), Role::Ui, ink).named("lesson", &format!("aside-{at}")).wraps().highlighted(lit)).test_support().into_any_element()
 }
 
-/// What the opened card shows under its question: what kind it was, the learner's answer, the right
-/// one when the learner missed it or wrote it otherwise, the other options in a quieter ink, and why.
+/// What the opened card shows under its question: what it came with, what kind it was, the learner's
+/// answer, the right one when the learner missed it or wrote it otherwise, the other options in a
+/// quieter ink, and why.
 fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), a_ink: Hsla, answer_lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let quiet = cx.look().tokens.text.two;
 	let more = block.more.as_ref();
+	let asked_with = block.details.as_ref().map(|details| tool_words("lesson", &format!("answered-{at}-details"), details, (Role::Body, quiet), window, cx));
 	let kind = more.map(|more| Words::new(more.kind.clone(), Role::Ui, quiet).named("lesson", &format!("answered-{at}-kind")));
 	let given_ink = if block.dont_know { quiet } else { a_ink };
 	let given = show_given.then(|| given_answer(block, at, (Role::Talk, given_ink, false), answer_lit, window, cx)).flatten();
@@ -223,14 +225,14 @@ fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), a_in
 	let others = more.map_or(&[][..], |more| more.others.as_slice()).iter().enumerate();
 	let others: Vec<AnyElement> = others.map(|(nth, other)| tool_text(&format!("answered-{at}-other-{nth}"), other, (Role::Talk, quiet, false), Vec::new(), window, cx)).collect();
 	let explanation = more.and_then(|more| more.explanation.as_ref()).map(|text| tool_text(&format!("answered-{at}-explanation"), text, (Role::Talk, a_ink, false), Vec::new(), window, cx));
-	v_flex().w_full().pt(px(6.)).gap(px(8.)).children(kind).children(given).children(right).children(others).children(explanation).into_any_element()
+	v_flex().w_full().pt(px(6.)).gap(px(8.)).children(asked_with).children(kind).children(given).children(right).children(others).children(explanation).into_any_element()
 }
 
 /// The right answer, after a miss or a right answer written otherwise. A missed prediction is not
 /// marked, so words stand before its right answer instead of the check. `folded` puts it on one line.
 fn right_answer(block: &AnsweredBlock, at: usize, folded: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let named = match block.verdict {
-		Some(Verdict::Right) => block.typed_right.as_ref().is_some_and(|right| block.typed_answer.as_ref() != Some(right)),
+		Some(Verdict::Right) => block.typed_right.as_deref().is_some_and(|right| block.typed_answer.as_ref() != Some(right)),
 		verdict => verdict != Some(Verdict::Skipped),
 	};
 	if !named {

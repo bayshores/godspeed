@@ -8,6 +8,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::error_line::STOP_FAILED;
 use super::keys::{self, Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
@@ -103,7 +104,7 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 	let controls = slip_controls(frame, model, window, cx);
 	let bar = h_flex().w_full().min_h(cx.look().tokens.size.key + px(4.)).px(px(2.)).py(px(2.)).flex_wrap().items_center().justify_end().child(line_btn).child(controls);
 	let stop_err = model.stop_error.then(|| {
-		div().w_full().px(px(16.)).pb(px(8.)).child(Words::new("Stop didn't go through. Try again.", Role::Ui, cx.look().tokens.error_ink()).named("follow-slip", "error").wraps())
+		div().w_full().px(px(16.)).pb(px(8.)).child(Words::new(STOP_FAILED, Role::Ui, cx.look().tokens.error_ink()).named("follow-slip", "error").wraps())
 	});
 	v_flex()
 		.id(reg("follow-slip"))

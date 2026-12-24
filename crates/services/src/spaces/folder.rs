@@ -32,10 +32,26 @@ pub(super) const SETTLE_MS: i64 = 30_000;
 
 const FOLDER_NOT_RESPONDING: &str = "That folder isn't responding. If it's on Google Drive, make sure Drive is open and not paused, then try again.";
 
+const FOLDER_REFUSED: &str = if cfg!(target_os = "macos") {
+	"godspeed isn't allowed to read that folder. Allow it in System Settings, Privacy & Security, Files and Folders, then try again."
+} else {
+	"godspeed isn't allowed to read that folder."
+};
+
 /// Errors of a folder that is there but not answering (a synced folder whose app is paused or
 /// offline), unlike one that is gone.
 fn not_responding(err: &io::Error) -> bool {
 	matches!(fsx::error_code(err), Some("ETIMEDOUT" | "EIO" | "EAGAIN" | "ECANCELED"))
+}
+
+/// Why a linked folder could not be read: it is not answering (Google Drive paused or offline), it is
+/// refused (the right to read it was taken back), or it is gone (moved, renamed, drive unplugged).
+fn unread_folder(err: &io::Error) -> &'static str {
+	match err.kind() {
+		_ if not_responding(err) => "not-responding",
+		io::ErrorKind::PermissionDenied => "refused",
+		_ => "missing",
+	}
 }
 
 /// `${st.mtimeMs}:${st.size}`: a file's change signature.
@@ -104,13 +120,15 @@ fn checked_folder(app: &Arc<App>, folder: &str) -> SpaceOutcome<String> {
 	if let Some(problem) = crate::app::agent_folder::shortcut_path_problem(app, folder) {
 		return fail("shortcuts_folder", problem);
 	}
-	match std::fs::metadata(folder) {
-		Ok(meta) if !meta.is_dir() => return fail("not_a_folder", format!("{folder} is not a folder")),
-		Ok(_) => {}
-		Err(err) if not_responding(&err) => return fail("folder_not_responding", FOLDER_NOT_RESPONDING),
-		Err(_) => return fail("folder_not_found", format!("No folder at {folder}")),
+	// Listed too, since a folder godspeed isn't allowed to read still tells that it is a folder.
+	let is_folder = std::fs::metadata(folder).and_then(|meta| if meta.is_dir() { std::fs::read_dir(folder).map(|_| true) } else { Ok(false) });
+	match is_folder {
+		Ok(true) => Ok(resolve(Path::new(folder)).to_string_lossy().into_owned()),
+		Ok(false) => fail("not_a_folder", format!("{folder} is not a folder")),
+		Err(err) if not_responding(&err) => fail("folder_not_responding", FOLDER_NOT_RESPONDING),
+		Err(err) if err.kind() == io::ErrorKind::PermissionDenied => fail("folder_refused", FOLDER_REFUSED),
+		Err(_) => fail("folder_not_found", format!("No folder at {folder}")),
 	}
-	Ok(resolve(Path::new(folder)).to_string_lossy().into_owned())
 }
 
 fn save_linked_folder(app: &Arc<App>, space_id: &str, resolved: &str) -> SpaceOutcome<()> {
@@ -257,9 +275,8 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) 
 	let walk = match walked {
 		Ok(walk) => walk,
 		Err(err) => {
-			// Folder gone (moved, renamed, drive unplugged) or not answering (Google Drive paused or
-			// offline): its files and facts stay, and the Sync files window says which.
-			set_folder_status(app, space_id, Some(if not_responding(&err) { "not-responding" } else { "missing" }), None);
+			// Its files and facts stay, and the Sync files window says what is wrong.
+			set_folder_status(app, space_id, Some(unread_folder(&err)), None);
 			return;
 		}
 	};
@@ -610,6 +627,32 @@ mod tests {
 		std::fs::create_dir_all(&shortcuts).unwrap();
 		let err = link_folder(&app, &id, &shortcuts.to_string_lossy()).expect_err("shortcuts folder must be refused");
 		assert_eq!(err.code, "shortcuts_folder");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_folder_godspeed_is_not_allowed_to_read_is_refused_and_never_called_missing() {
+		use std::os::unix::fs::PermissionsExt;
+
+		let root = scratch_dir("folder-refused");
+		let app = test_app(&root);
+		let folder = root.join("notes");
+		std::fs::create_dir_all(&folder).unwrap();
+		let path = folder.to_string_lossy().into_owned();
+		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let set_mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+
+		set_mode(0o000);
+		let refused = link_folder(&app, &id, &path);
+		let linked = app.stores.spaces.get_space(&id).unwrap()["linkedFolder"].truthy();
+		// As when the right to read it is taken back after it was linked.
+		app.stores.spaces.update_space(&id, &json!({ "linkedFolder": path })).unwrap();
+		scan_linked_folder(&app, &id, ScanFor::Changes);
+		set_mode(0o755);
+
+		assert_eq!(refused.map(drop).unwrap_err().code, "folder_refused");
+		assert!(!linked, "a refused folder is not linked");
+		assert_eq!(folder_status_of(&app, &id)["problem"].as_str(), Some("refused"));
 	}
 
 	#[test]

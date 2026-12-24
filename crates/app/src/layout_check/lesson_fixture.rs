@@ -58,6 +58,7 @@ pub(super) fn answered_choice(tool_call_id: &str) -> AnsweredRecord {
 	AnsweredRecord {
 		tool_call_id: SharedString::from(tool_call_id.to_owned()),
 		question: choice_question().question,
+		details: None,
 		options: vec![SharedString::from("About 9%"), SharedString::from("About 50%"), SharedString::from("About 90%")],
 		is_choice: true,
 		is_code: false,
@@ -264,6 +265,7 @@ pub(super) fn plain_chat_record(id: &str, title: &str, space_id: Option<&str>, w
 		items.push(RecordItem::Answered(AnsweredRecord {
 			tool_call_id: SharedString::from("q_skipped_check"),
 			question: SharedString::from("If the base rate drops to 0.1%, does P(D | +) go up or down?"),
+			details: None,
 			options: vec![SharedString::from("Up"), SharedString::from("Down")],
 			is_choice: true,
 			is_code: false,

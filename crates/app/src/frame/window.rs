@@ -240,9 +240,19 @@ fn begin_window_move(window: &mut Window) {
 	window.start_window_move();
 }
 
+/// Whether a double click on the title bar zooms the window here, by godspeed itself: gpui passes it
+/// to the system on the Mac and does nothing on Linux, and Windows acts on its own drag area.
+fn double_click_zooms(os: &str) -> bool {
+	os == "linux"
+}
+
 #[cfg(not(test))]
 fn double_click_titlebar(window: &mut Window) {
-	window.titlebar_double_click();
+	if double_click_zooms(std::env::consts::OS) {
+		zoom(window);
+	} else {
+		window.titlebar_double_click();
+	}
 }
 
 #[cfg(test)]
@@ -373,6 +383,13 @@ mod tests {
 
 	fn saved(mode: WindowMode, bounds: Bounds<Pixels>, screen: Option<&str>) -> SavedWindow {
 		SavedWindow { mode, ..saved_window_of(WindowBounds::Windowed(bounds), screen.map(str::to_owned)) }
+	}
+
+	#[test]
+	fn only_on_linux_does_godspeed_zoom_on_a_title_bar_double_click() {
+		assert!(double_click_zooms("linux"), "gpui does nothing there");
+		assert!(!double_click_zooms("macos"), "the learner's own setting says what it does");
+		assert!(!double_click_zooms("windows"), "zooming twice would undo it");
 	}
 
 	#[test]

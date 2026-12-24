@@ -294,11 +294,11 @@ fn search_graph(facts: Vec<Json>) -> SearchGraph {
 fn save_rule() -> SaveRule {
 	Arc::new(|rule, scope, area| {
 		if rule == "dup" {
-			return Json::from("That rule already exists.");
+			return Err("That rule already exists.".to_owned());
 		}
 		let this_space = scope == "this_space";
 		let place = if this_space { json!({ "spaceId": "space1" }) } else { json!({ "area": area.unwrap_or("teaching") }) };
-		json!({ "saved": true, "rule": rule, "for": if this_space { "Space One" } else { "every lesson" }, "where": place, "note": "" })
+		Ok(json!({ "saved": true, "rule": rule, "for": if this_space { "Space One" } else { "every lesson" }, "where": place, "note": "" }))
 	})
 }
 
@@ -337,7 +337,7 @@ impl World {
 				space_card: Arc::new(|| Ok(Some(card()))),
 				today_note: Some(Arc::new(|| "[Today] Monday".to_owned())),
 				search: Some(space_search()),
-				set_note: Some(Arc::new(|text| format!("Note saved: {text}"))),
+				set_note: Some(Arc::new(|text| Ok(format!("Note saved: {text}")))),
 				lookup_file: None,
 			}),
 			search_graph: Some(search_graph(vec![graph_node("n_a", "Alpha"), graph_node("n_b", "Beta")])),

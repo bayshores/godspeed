@@ -21,6 +21,8 @@ const GONE_PANES: [&str; 1] = ["activity"];
 /// Views of parts the app no longer draws (the folder browser's open folders) or no longer lets the
 /// learner open and shut (the right column), dropped on read.
 const GONE_KEPT: [&str; 2] = ["tree-open:", "right-open:"];
+/// The draft of the box that starts a new chat. The draft of a chat goes by the chat's id.
+pub(crate) const NEW_CHAT_DRAFT: &str = "study:new";
 
 /// The app's text-size stops.
 pub(crate) const TEXT_SIZES: [f32; 8] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
@@ -253,10 +255,19 @@ impl ViewState {
 		if let Some(kept) = obj.get("kept").and_then(Json::as_obj) {
 			state.kept = kept.iter().filter(|(key, _)| !GONE_KEPT.iter().any(|gone| key.starts_with(gone))).map(|(key, value)| (key.clone(), value.clone())).collect();
 		}
-		for (chat_id, raw) in obj.get("drafts").and_then(Json::as_obj).into_iter().flatten() {
+		let mut renamed = Vec::new();
+		for (key, raw) in obj.get("drafts").and_then(Json::as_obj).into_iter().flatten() {
 			if let Some(draft) = parse_draft(raw).filter(|draft| !draft.is_empty()) {
-				state.drafts.insert(chat_id.clone(), draft);
+				match draft_key_now(key) {
+					Some((order, now)) => renamed.push((order, now, draft)),
+					None => drop(state.drafts.insert(key.clone(), draft)),
+				}
 			}
+		}
+		// Words saved under an older name are the older words, so they never replace newer ones.
+		renamed.sort_by_key(|(order, ..)| *order);
+		for (_, now, draft) in renamed {
+			state.drafts.entry(now).or_insert(draft);
 		}
 		Some(state)
 	}
@@ -566,6 +577,16 @@ fn parse_window(value: &Json) -> Option<SavedWindow> {
 	Some(SavedWindow { mode, x: as_finite_f32(obj.get("x")?)?, y: as_finite_f32(obj.get("y")?)?, width: as_finite_f32(obj.get("width")?)?, height: as_finite_f32(obj.get("height")?)?, screen })
 }
 
+/// Today's name of a draft saved by an app whose Ask page kept its own drafts, with its place in
+/// line: the words under "study:" are newer than those under "ask:". None for a name still in use.
+fn draft_key_now(key: &str) -> Option<(u8, String)> {
+	if key == NEW_CHAT_DRAFT {
+		return None;
+	}
+	let (order, chat) = key.strip_prefix("study:").map(|chat| (0, chat)).or_else(|| Some((1, key.strip_prefix("ask:")?)))?;
+	Some((order, if chat == "new" { NEW_CHAT_DRAFT.to_owned() } else { chat.to_owned() }))
+}
+
 fn parse_draft(value: &Json) -> Option<LessonDraft> {
 	let obj = value.as_obj()?;
 	let composer = obj.get("composer").and_then(Json::as_str).unwrap_or_default().to_owned();
@@ -787,6 +808,37 @@ mod tests {
 		let reloaded = ViewStateStore::load(path);
 		assert!(!reloaded.state().sidebar_open(other_key, || true));
 		assert!(reloaded.state().sidebar_open(space_key, || true));
+	}
+
+	#[test]
+	fn unsent_words_saved_under_an_older_name_are_found_under_todays() {
+		let dir = TempDir::new("old-draft-names");
+		let path = ViewStateStore::path_in(&dir.0);
+		let saved = |names: &[&str]| {
+			let drafts: Vec<String> = names.iter().map(|name| format!(r#""{name}": {{ "composer": "words of {name}" }}"#)).collect();
+			format!(r#"{{ "version": 1, "drafts": {{ {} }} }}"#, drafts.join(", "))
+		};
+		let words = |store: &ViewStateStore| -> Vec<(String, String)> {
+			store.state().drafts.iter().map(|(name, draft)| (name.clone(), draft.composer.clone())).collect()
+		};
+		let text = saved(&["ask:new", "ask:chat_1", "study:chat_2", "ask:chat_3", "chat_3", "ask:chat_4", "study:chat_4"]);
+		fsx::write_text_atomic(&path, &text).unwrap();
+		let mut store = ViewStateStore::load(path.clone());
+		let wanted = [
+			("chat_1", "words of ask:chat_1"),
+			("chat_2", "words of study:chat_2"),
+			("chat_3", "words of chat_3"),
+			("chat_4", "words of study:chat_4"),
+			(NEW_CHAT_DRAFT, "words of ask:new"),
+		]
+		.map(|(name, words)| (name.to_owned(), words.to_owned()));
+		assert_eq!(words(&store), wanted);
+		store.toggle_sidebar_open("spc_a", || true);
+		assert_eq!(words(&ViewStateStore::load(path.clone())), wanted, "the names changed again on the way to the disk");
+
+		fsx::write_text_atomic(&path, &saved(&["ask:new", "study:new"])).unwrap();
+		let newer = [(NEW_CHAT_DRAFT.to_owned(), "words of study:new".to_owned())];
+		assert_eq!(words(&ViewStateStore::load(path)), newer);
 	}
 
 	#[test]

@@ -239,6 +239,8 @@ fn resume_chat_plan_locked(app: &Arc<App>, chat_id: &str, record: &Json) -> Resu
 		messages.push(new_plan_resumed_marker(hint.as_deref()));
 	}
 	app.stores.chats.save_messages(chat_id, &messages)?;
+	// As in `end_chat_plan`: no turn starts here to end the reply that failed.
+	clear_turn_failure(app, chat_id);
 	Ok(true)
 }
 
@@ -535,6 +537,30 @@ mod tests {
 		app.stores.chats.save_tree(&chat_id, &json!({ "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] })).unwrap();
 		assert_eq!(end_chat_plan(&app, &chat_id).unwrap().len(), 1);
 		assert_eq!(turn_failure(&app, &chat_id), None, "the old error would come back with the reload");
+	}
+
+	#[test]
+	fn a_resumed_plan_ends_the_failure_of_the_reply_before_it() {
+		use gs_core::messages::lesson_markers::PLAN_RESUMED;
+
+		let root = scratch_dir("resume-plan-failure");
+		let app = test_app(&root);
+		for undone in [false, true] {
+			let chat_id = study_chat(&app, "Bayes");
+			app.stores.chats.save_tree(&chat_id, &json!({ "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] })).unwrap();
+			app.stores.chats.save_messages(&chat_id, &[json!({ "id": "u1", "role": "user", "content": "Teach me", "timestamp": 1 })]).unwrap();
+			let ended = end_chat_plan(&app, &chat_id).unwrap();
+			let mut messages = app.stores.chats.get_chat(&chat_id).unwrap()["messages"].as_arr().unwrap().clone();
+			messages.push(json!({ "id": "u2", "role": "user", "content": "One more thing", "timestamp": 2 }));
+			messages.push(json!({ "id": "a2", "role": "assistant", "content": [], "stopReason": "error", "errorMessage": "limit", "timestamp": 3 }));
+			app.stores.chats.save_messages(&chat_id, &messages).unwrap();
+			remember_turn_failure(&app, &chat_id, "limit");
+
+			if undone { undo_end_chat_plan(&app, &chat_id, &ended) } else { resume_chat_plan(&app, &chat_id) }.unwrap();
+			assert_eq!(turn_failure(&app, &chat_id), None, "the old error would come back over the resumed plan");
+			let resumed = app.stores.chats.get_chat(&chat_id).unwrap();
+			assert!(is_custom(resumed["messages"].items().last().unwrap(), PLAN_RESUMED));
+		}
 	}
 
 	#[test]

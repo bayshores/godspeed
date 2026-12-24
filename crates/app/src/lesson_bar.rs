@@ -379,17 +379,13 @@ impl LessonBar {
 			cx.notify();
 			return None;
 		}
-		let was = self.plugin.take();
-		if let Some(prev) = &was {
-			let page = prev.session.read(cx).page().clone();
-			PageWindow::close(&page, cx);
-		}
+		let was = self.close_lesson_plugin(cx);
 		let (Some(view), Some(plugin_id)) = (view, target_id) else {
 			eprintln!("[lesson bar] there is no plugin {at} to open");
 			cx.notify();
 			return None;
 		};
-		if was.is_some_and(|open| open.plugin_id == plugin_id) {
+		if was.is_some_and(|open| open == plugin_id) {
 			cx.notify();
 			return None;
 		}
@@ -404,6 +400,7 @@ impl LessonBar {
 		let sub = cx.subscribe(&session, move |bar, _, event, cx| {
 			match event {
 				PluginSessionEvent::Failed(why) => {
+					bar.close_lesson_plugin(cx);
 					bar.failed = Some(Failed { name: fail_name.clone(), why: why.clone() });
 					cx.emit(LessonBarNotice { words: format!("{fail_name} didn't load: {why}").into(), error: true });
 				}
@@ -569,14 +566,17 @@ impl LessonBar {
 		}
 	}
 
+	/// Closes the open lesson plugin's window and says which plugin it was.
+	fn close_lesson_plugin(&mut self, cx: &mut Context<Self>) -> Option<SharedString> {
+		let open = self.plugin.take()?;
+		let page = open.session.read(cx).page().clone();
+		PageWindow::close(&page, cx);
+		Some(open.plugin_id)
+	}
+
 	/// Closes any lesson-scoped plugin or demo browser windows and clears prior lesson failures.
 	pub(crate) fn close_lesson_windows(&mut self, cx: &mut Context<Self>) {
-		let mut changed = self.stubs.close_lesson() | self.failed.take().is_some();
-		if let Some(open) = self.plugin.take() {
-			let page = open.session.read(cx).page().clone();
-			PageWindow::close(&page, cx);
-			changed = true;
-		}
+		let mut changed = self.stubs.close_lesson() | self.failed.take().is_some() | self.close_lesson_plugin(cx).is_some();
 		if let Some(open) = self.demo.take() {
 			let page = open.session.read(cx).page().clone();
 			PageWindow::close(&page, cx);

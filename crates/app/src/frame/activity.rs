@@ -17,6 +17,7 @@ use crate::derive::activity::{ActivityProcess, AskedRow, AskedState, asked_rows,
 use crate::derive::follow::go_label;
 use crate::derive::lesson::wait_sentence;
 use crate::derive::time_left;
+use crate::kit::error_line::STOP_FAILED;
 use crate::kit::{popup, teacher_sheet};
 use crate::pages::activity::{ActivityRow, Doing, DueSoonCard, TeacherSheetModel, UnsentAsk, Waiting};
 use crate::pages::Place;
@@ -30,7 +31,7 @@ pub(super) struct ActivityLive {
 	pub(super) ended_talks: Vec<SharedString>,
 	pub(super) ended_lessons: Vec<SharedString>,
 	/// Chats and lessons that settled before the next snapshot refresh, resolved once `next` lands.
-	pending_settled: Vec<SharedString>,
+	pub(super) pending_settled: Vec<SharedString>,
 	/// Chats reported as waiting on an approval via `EventKind::LessonWork` (`asking: true`).
 	asking_chats: HashSet<SharedString>,
 	pub(super) unsent_asks: Vec<UnsentAsk>,
@@ -145,6 +146,14 @@ impl Frame {
 		match self.place.shown() {
 			Place::SavedLesson(id) => Some(id.as_ref()),
 			_ => None,
+		}
+	}
+
+	/// The chat or lesson on the screen no longer waits in the sheet for the learner to open it.
+	pub(super) fn shown_chat_is_opened(&mut self) {
+		if let Place::SavedLesson(id) = self.place.shown() {
+			self.activity_live.ended_lessons.retain(|ended| ended != id);
+			self.activity_live.ended_talks.retain(|ended| ended != id);
 		}
 	}
 
@@ -367,7 +376,7 @@ impl Frame {
 					Ok(_) => frame.reload_activity(cx),
 					Err(why) => {
 						eprintln!("[activity] couldn't stop talk turn: {why}");
-						frame.activity_live.stop_errors.insert(chat_id, "Stop didn't go through. Try again.".into());
+						frame.activity_live.stop_errors.insert(chat_id, STOP_FAILED.into());
 					}
 				}
 				cx.notify();
@@ -523,7 +532,7 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_stop_error_fixture(&mut self, chat_id: SharedString, failed: bool, cx: &mut Context<Self>) {
 		if failed {
-			self.activity_live.stop_errors.insert(chat_id, "Stop didn't go through. Try again.".into());
+			self.activity_live.stop_errors.insert(chat_id, STOP_FAILED.into());
 		} else {
 			self.activity_live.stop_errors.remove(&chat_id);
 		}
@@ -554,13 +563,20 @@ impl Frame {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
+	use std::time::Instant;
+
 	use gpui_kit::test::TestWindowExt as _;
 	use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
 	use gs_base::time::parse_date;
+	use gs_json::json;
+	use gs_services::turns::terminal_views::open_terminal_view;
 
 	use super::*;
+	use crate::derive::activity::ChatSummary;
 	use crate::frame::day_clock::tests::until;
+	use crate::frame::kept_files::replies_kept;
 	use crate::headless;
+	use crate::records::feed::Snapshot;
 	use crate::records::feed::tests::scratch_app;
 
 	/// The teacher's sheet counts from the time it is opened, not from the last time the frame's own
@@ -588,5 +604,92 @@ mod tests {
 		cx.background_executor.advance_clock(Duration::from_secs(60));
 		cx.run_until_parked();
 		assert_eq!(counts_from(&mut cx), later, "the times stood still in the open sheet");
+	}
+
+	/// A chat that does not run, with whether its last reply came whole or failed.
+	fn at_rest(id: &'static str, failed: bool) -> ChatSummary {
+		ChatSummary { id: id.into(), title: id.into(), running: false, answered: !failed, failed, in_terminal: false }
+	}
+
+	fn holds(talks: Vec<ChatSummary>) -> ActivitySnapshot {
+		ActivitySnapshot { talks, ..ActivitySnapshot::default() }
+	}
+
+	/// The names of the chats the sheet of `frame` lists, by what their row says.
+	fn listed(frame: &Frame) -> Vec<(SharedString, AskedState)> {
+		frame.talk_rows().into_iter().map(|row| (row.id, row.state)).collect()
+	}
+
+	/// On the Mac the app runs on with its window closed. The next window goes on with the sheet of
+	/// the closed one: what the learner has read is not listed again, and nothing that waits is lost.
+	#[test]
+	fn the_next_window_lists_what_still_waits_and_nothing_that_was_read() {
+		let mut cx = headless::context();
+		let open = |cx: &mut HeadlessAppContext| headless::open(cx, size(px(1100.), px(900.)), |window, cx| cx.new(|cx| Frame::fixed(Snapshot::waiting(Instant::now()), window, cx))).1;
+		let first = open(&mut cx);
+		let before = vec![at_rest("read", true), at_rest("unread", true), ChatSummary { running: true, ..at_rest("works", false) }, at_rest("quiet", false)];
+		let unsent = UnsentAsk { line: "Read the syllabus".into(), space_id: "math".into() };
+		cx.update(|cx| {
+			first.update(cx, |frame, cx| {
+				frame.set_activity_fixture(holds(before), vec!["unread".into()], Vec::new(), vec![unsent.clone()], cx);
+				frame.keep_waiting_files(cx);
+			});
+		});
+		let second = open(&mut cx);
+		let now = holds(vec![at_rest("read", true), at_rest("unread", true), at_rest("works", false), at_rest("quiet", false)]);
+		cx.update(|cx| {
+			second.update(cx, |frame, cx| {
+				frame.take_kept_files(cx);
+				frame.apply_activity_snapshot(now, cx);
+				assert_eq!(listed(frame), [("unread".into(), AskedState::Failed), ("works".into(), AskedState::Replied)]);
+				assert_eq!(frame.waiting().unsent, [unsent]);
+				// A file picked or a send refused later comes to a window that is already open.
+				frame.take_kept_files(cx);
+				assert_eq!(listed(frame).len(), 2, "the open window's own sheet was emptied");
+			});
+		});
+	}
+
+	/// The teacher answers a finished job with no window open. The next window lists that reply, and
+	/// not one that was read in a terminal, also one that has closed since.
+	#[test]
+	fn the_next_window_lists_a_reply_that_began_and_ended_while_none_was_open() {
+		let (_scratch, app) = scratch_app();
+		let made = |title: &str| SharedString::from(app.stores.chats.create_chat(title, Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned());
+		let (woken, read) = (made("Pointers"), made("Loops"));
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let open = |cx: &mut HeadlessAppContext| headless::open(cx, size(px(1100.), px(900.)), |window, cx| cx.new(|cx| Frame::new(app.clone(), window, cx))).1;
+		let first = open(&mut cx);
+		until(&mut cx, "the first read of the chats", |cx| first.read(cx).activity_live.snapshot.talks.len() == 2);
+		cx.update(|cx| first.update(cx, |frame, cx| frame.keep_waiting_files(cx)));
+		cx.run_until_parked();
+
+		let terminal = open_terminal_view(&app, &read);
+		for chat in [&read, &woken] {
+			let reply = json!({ "role": "assistant", "id": "m1", "timestamp": 2, "stopReason": "stop", "content": [{ "type": "text", "text": "Done." }] });
+			app.stores.chats.save_messages(chat, &[json!({ "role": "user", "id": "m0", "timestamp": 1, "content": "Go on" }), reply]).unwrap();
+			app.events.emit(EventKind::TurnSettled, json!({ "chatId": chat.as_ref() }));
+		}
+		until(&mut cx, "both replies to be looked at", |cx| replies_kept(cx) == Some(1));
+		drop(terminal);
+		let second = open(&mut cx);
+		until(&mut cx, "the reply in the sheet", |cx| !listed(second.read(cx)).is_empty());
+		assert_eq!(cx.update(|cx| listed(second.read(cx))), [(woken, AskedState::Replied)]);
+	}
+
+	#[test]
+	fn a_window_that_opens_on_a_chat_lists_it_no_more() {
+		let mut cx = headless::context();
+		let (_window, frame) = headless::open(&mut cx, size(px(1100.), px(900.)), |window, cx| cx.new(|cx| Frame::fixed(Snapshot::waiting(Instant::now()), window, cx)));
+		cx.update(|cx| {
+			frame.update(cx, |frame, cx| {
+				frame.apply_activity_snapshot(holds(vec![at_rest("t1", true)]), cx);
+				assert_eq!(listed(frame), [("t1".into(), AskedState::Failed)], "it failed while no window was open");
+				frame.open_at(Place::SavedLesson("t1".into()), cx);
+				frame.open_at(Place::NewSpace, cx);
+				assert!(listed(frame).is_empty(), "the learner has opened it");
+			});
+		});
 	}
 }

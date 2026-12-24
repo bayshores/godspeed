@@ -479,6 +479,7 @@ mod tests {
 		Block::Answered(AnsweredBlock {
 			tool_call_id: SharedString::from(id),
 			question: SharedString::from("Q"),
+			details: None,
 			options: Vec::new(),
 			answer_text: None,
 			typed_answer: None,

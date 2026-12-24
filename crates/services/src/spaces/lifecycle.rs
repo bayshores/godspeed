@@ -288,7 +288,8 @@ pub struct MovedToFit {
 
 /// Moves a chat into the space the teacher said its new space fits (`fits`, set when the space
 /// was named), as `move_chat_to_space` moves one. The new space is removed when the chat leaves
-/// it holding nothing but its name, and otherwise no longer says where it fits.
+/// it holding nothing but what its naming gave it (`is_bare`), and otherwise no longer says where
+/// it fits.
 pub async fn move_chat_to_fitting_space(app: &Arc<App>, chat_id: &str) -> SpaceOutcome<MovedToFit> {
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
 	gs_base::tasks::spawn("space", async move { run_move_to_fit(&app, &chat_id).await }).await.unwrap_or_else(|err| Err(SpaceFailure::thrown(err.to_string())))
@@ -819,16 +820,20 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_chat_moves_to_the_space_its_new_space_fits_and_the_emptied_new_space_goes() {
+		use crate::spaces::space_actions::{Mark, space_actions};
 		let root = scratch_dir("move-to-fit");
 		let app = test_app(&root);
 		let cse = app.stores.spaces.create_space(&gs_json::json!({ "name": "CSE 21", "description": "Discrete math" })).unwrap()["id"].str_or_empty().to_owned();
-		// A new space with its first chat, which the teacher named and said fits CSE 21.
+		// A new space with its first chat, which the teacher named, gave a path and said fits CSE 21,
+		// all in the one call its card asks for.
 		let new_chat = |title: &str| {
 			let space = add_new_space(&app).unwrap()["id"].str_or_empty().to_owned();
 			let chat = crate::turns::lessons::create_chat(&app, title, Some(&space)).unwrap().unwrap()["id"].str_or_empty().to_owned();
 			let card = gs_json::stringify(&app.stores.chats.get_chat(&chat).unwrap()["messages"]);
 			assert!(card.contains(&format!("CSE 21 (id {cse}): Discrete math")), "the card does not list the other space: {card}");
-			update_space(&app, &space, &gs_json::json!({ "name": "Induction proofs", "icon": "sigma", "fits": cse })).unwrap();
+			let path = json!({ "goal": "discrete math", "topics": [{ "name": "Base case", "covers": "The first step of a proof." }] });
+			space_actions(&app, None, Mark::Started).update_space(&json!({ "space_id": space, "only_if_unnamed": true, "name": "Induction proofs", "icon": "sigma", "path": path, "fits_space_id": cse }));
+			assert!(app.stores.spaces.get_space(&space).unwrap()["path"].truthy(), "the naming call saved no path");
 			(space, chat)
 		};
 		let there = |id: &str| app.stores.spaces.get_space(id).is_some();
@@ -846,6 +851,13 @@ mod tests {
 		let moved = move_chat_to_fitting_space(&app, &chat).await.unwrap();
 		assert_eq!(moved.removed, None);
 		assert!(there(&space) && app.stores.spaces.get_space(&space).unwrap().get("fits").is_none());
+
+		// So does one the learner asked for another path in, which the move would remove.
+		let (space, chat) = new_chat("Sums");
+		let asked = json!({ "goal": "sums", "topics": [{ "name": "Telescoping", "covers": "Sums whose middle terms cancel." }] });
+		space_actions(&app, None, Mark::Started).update_space(&json!({ "space_id": space, "path": asked }));
+		assert_eq!(app.stores.spaces.get_space(&space).unwrap()["path"]["goal"].as_str(), Some("sums"));
+		assert_eq!(move_chat_to_fitting_space(&app, &chat).await.unwrap_err().code, "no_offer");
 
 		// The space it fits was closed meanwhile: nothing moves.
 		let (space, chat) = new_chat("Graphs");

@@ -180,7 +180,7 @@ pub(crate) fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<Me
 			label: "Discard problem".into(),
 			end: None,
 			danger: true,
-			on_pick: Rc::new(move |window, cx| page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::DiscardProblem, window, cx))),
+			on_pick: Rc::new(move |window, cx| page.update(cx, |p, cx| p.ask_discard_problem(window, cx))),
 		});
 	}
 	items.push(MenuItem {
@@ -250,7 +250,14 @@ pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teach
 		let state = lesson.read(cx);
 		(state.title.clone(), state.space.clone(), state.busy(), state.homework.gives_facts)
 	};
-	let modal = lesson.update(cx, |page, _| page.panels.dialog.take())?;
+	let mut modal = lesson.update(cx, |page, _| page.panels.dialog.take())?;
+	// The question goes with the problem it asks about, when a reply ends that problem under it.
+	if let LessonDialogKind::DiscardProblem { problem } = &modal.kind
+		&& !modal.open.closing()
+		&& !lesson.read(cx).is_open_problem(problem)
+	{
+		modal.open.close(window, cx);
+	}
 	let (busy, error) = (modal.busy, modal.error.clone());
 	let cancel_page = lesson.clone();
 	let confirm_page = lesson.clone();
@@ -266,7 +273,7 @@ pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teach
 			let ask = AskFirst { name: "lesson-skip", title: "Skip this question?".into(), body: body.into(), action: "Skip question".into(), danger: false, busy, error };
 			dialog::ask_first(&modal.open, ask, cancel, confirm, window, cx)
 		}
-		LessonDialogKind::DiscardProblem => {
+		LessonDialogKind::DiscardProblem { .. } => {
 			let mut body = "The problem is dropped. No solution is revealed.".to_owned();
 			if busy_turn {
 				body.push_str(&format!(" {teacher}'s reply stops too."));

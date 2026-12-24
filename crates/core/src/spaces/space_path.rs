@@ -129,7 +129,7 @@ pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> St
 				}
 			},
 		};
-		let covers = text::slice16(&covers, 0, Some(PATH_COVERS_MAX as i64));
+		let covers = text::cut16(&covers, PATH_COVERS_MAX);
 		let material = clean_material(&t["material"]).or_else(|| clean_material(&old_topic(&key)?["material"]));
 		topics.push((name, covers, material));
 		ids.push(id);

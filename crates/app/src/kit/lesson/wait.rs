@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt 
 use super::approvals::approval_card;
 use super::figure::reading_row;
 use crate::derive::lesson::wait_sentence;
-use crate::kit::error_line::field_error;
+use crate::kit::error_line::{STOP_FAILED, field_error};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::rise_in::rise_list;
 use crate::kit::{ctl, marks, reg};
@@ -39,7 +39,7 @@ pub(crate) fn background_job_row(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let failed = (stop == Some(JobStop::Failed)).then(|| "Stop didn't go through. Try again.".into());
+	let failed = (stop == Some(JobStop::Failed)).then(|| STOP_FAILED.into());
 	let why = field_error(page, &format!("stop-job-{}", job.id), failed, cx.look().tokens.error_ink(), window, cx);
 	let tokens = &cx.look().tokens;
 	let stop_key = Key::new(ctl(page, &format!("stop-job-{}", job.id)), KeyKind::Tile)

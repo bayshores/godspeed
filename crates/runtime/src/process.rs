@@ -1,7 +1,7 @@
 //! Starting the learner's agent programs: the environment they get (the app's own variables and
 //! any API key taken out, the learner's login-shell PATH put in), finding a program on
-//! that PATH (through an npm `.cmd` shim on Windows), and a child process whose whole tree ends
-//! when godspeed drops it.
+//! that PATH (through an npm or pnpm `.cmd` shim on Windows), and a child process whose whole tree
+//! ends when godspeed drops it, save for the browser a sign-in opened.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -323,8 +323,8 @@ impl AgentEnv {
 	}
 
 	/// A program on the agent's PATH, then in `~/.local/bin` and Homebrew's folders on Unix, or the
-	/// folders of `win_extra_bin_dirs` on Windows. On Windows an npm install is a `.cmd` shim, which
-	/// only cmd can run, so the program it runs is returned instead.
+	/// folders of `win_extra_bin_dirs` on Windows. On Windows an npm or pnpm install is a `.cmd`
+	/// shim, which only cmd can run, so the program it runs is returned instead.
 	pub async fn find(&self, name: &str) -> Option<PathBuf> {
 		let file = command_file(name, &self.vars().await, std::env::consts::OS)?;
 		let shim = file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"));
@@ -414,11 +414,11 @@ fn command_file(name: &str, vars: &[(OsString, OsString)], os: &str) -> Option<P
 	find_in(name, path.as_deref(), &refs, &exe).or_else(|| find_in(&format!("{name}.cmd"), path.as_deref(), &refs, &|_| true))
 }
 
-/// The program an npm `.cmd` shim runs. npm's cmd-shim names it last, as `"%dp0%\<path>"`, a
-/// path from the shim's own folder.
+/// The program a `.cmd` shim runs, which the shim names last by its path from the shim's own
+/// folder: npm writes `"%dp0%\<path>"`, and pnpm `"%~dp0\<path>"`.
 fn shim_target(text: &str, dir: &Path) -> Option<PathBuf> {
-	const START: &str = "\"%dp0%\\";
-	let start = text.rfind(START)? + START.len();
+	const STARTS: [&str; 2] = ["\"%dp0%\\", "\"%~dp0\\"];
+	let start = STARTS.iter().filter_map(|start| Some(text.rfind(*start)? + start.len())).max()?;
 	let end = text[start..].find('"')? + start;
 	Some(text[start..end].split('\\').filter(|part| !part.is_empty()).fold(dir.to_path_buf(), |path, part| path.join(part)))
 }
@@ -428,10 +428,20 @@ fn shim_program(shim: &Path) -> Option<PathBuf> {
 	shim_target(&text, shim.parent()?).filter(|target| target.is_file())
 }
 
-/// A running agent program. Dropping it ends the program and everything it started: on macOS and
-/// Linux it leads its own process group, on Windows a job object holds it.
+/// What becomes of the programs a program started, once it has ended or is dropped.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeftRunning {
+	/// They end with it.
+	Ends,
+	/// They live on: a sign-in may have started the learner's browser.
+	Stays,
+}
+
+/// A running agent program. Dropping it ends the program and everything it started, unless that
+/// stays: on macOS and Linux it leads its own process group, on Windows a job object holds it.
 pub(crate) struct AgentProcess {
 	child: Child,
+	/// The leader of the group to end, none when what it started stays.
 	#[cfg(unix)]
 	pid: Option<u32>,
 	#[cfg(windows)]
@@ -455,29 +465,29 @@ fn in_own_session(mut command: Command) -> Command {
 impl AgentProcess {
 	/// Starts `launch` with `vars` as its whole environment, its output piped and its input piped
 	/// or closed. It runs from `folder`, or from the app's own folder without one.
-	fn spawn(launch: &Launch, vars: &[(OsString, OsString)], stdin: Stdio, folder: Option<&Path>) -> Result<(AgentProcess, Option<ChildStdin>, ChildStdout, ChildStderr), String> {
+	fn spawn(launch: &Launch, vars: &[(OsString, OsString)], stdin: Stdio, folder: Option<&Path>, left: LeftRunning) -> Result<(AgentProcess, Option<ChildStdin>, ChildStdout, ChildStderr), String> {
 		let mut command = command(launch, vars, stdin);
 		if let Some(folder) = folder {
 			command.current_dir(folder);
 		}
 		#[cfg(unix)]
 		command.process_group(0);
-		AgentProcess::run(launch, command)
+		AgentProcess::run(launch, command, left)
 	}
 
-	/// Starts `command`, made from `launch`, and holds its whole tree.
-	fn run(launch: &Launch, mut command: Command) -> Result<(AgentProcess, Option<ChildStdin>, ChildStdout, ChildStderr), String> {
+	/// Starts `command`, made from `launch`, and holds its whole tree unless what it started stays.
+	fn run(launch: &Launch, mut command: Command, left: LeftRunning) -> Result<(AgentProcess, Option<ChildStdin>, ChildStdout, ChildStderr), String> {
 		#[cfg(windows)]
-		let job = make_job()?;
+		let job = (left == LeftRunning::Ends).then(make_job).transpose()?;
 		let mut child = child_env::start(&mut command).map_err(|err| format!("cannot start {}: {err}", launch.program.display()))?;
 		#[cfg(windows)]
-		let job = hold(&mut child, job)?;
+		let job = job.map(|job| hold(&mut child, job)).transpose()?.flatten();
 		let (stdin, Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
 			return Err(format!("{} started without its pipes", launch.program.display()));
 		};
 		let process = AgentProcess {
 			#[cfg(unix)]
-			pid: child.id(),
+			pid: child.id().filter(|_| left == LeftRunning::Ends),
 			child,
 			#[cfg(windows)]
 			_job: job,
@@ -488,7 +498,7 @@ impl AgentProcess {
 	/// Starts `launch` with `vars` as its whole environment; what it writes to stderr is logged
 	/// under `label`.
 	pub fn start(label: &'static str, launch: &Launch, vars: &[(OsString, OsString)]) -> Result<(AgentProcess, ChildStdin, ChildStdout), String> {
-		let (process, stdin, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::piped(), None)?;
+		let (process, stdin, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::piped(), None, LeftRunning::Ends)?;
 		let stdin = stdin.ok_or_else(|| format!("{label} started without its input"))?;
 		tasks::detach(label, async move {
 			let mut lines = BufReader::new(stderr).lines();
@@ -500,15 +510,15 @@ impl AgentProcess {
 	}
 
 	/// Starts `launch` with `vars` as its whole environment and returns stdin, stdout, and stderr.
-	pub fn start_both(label: &'static str, launch: &Launch, vars: &[(OsString, OsString)]) -> Result<(AgentProcess, ChildStdin, ChildStdout, ChildStderr), String> {
-		let (process, stdin, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::piped(), None)?;
+	pub fn start_both(label: &'static str, launch: &Launch, vars: &[(OsString, OsString)], left: LeftRunning) -> Result<(AgentProcess, ChildStdin, ChildStdout, ChildStderr), String> {
+		let (process, stdin, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::piped(), None, left)?;
 		let stdin = stdin.ok_or_else(|| format!("{label} started without its input"))?;
 		Ok((process, stdin, stdout, stderr))
 	}
 
 	/// Starts `launch` with its input closed, from `folder` when given, and gives both its outputs.
 	pub fn start_reading(launch: &Launch, vars: &[(OsString, OsString)], folder: Option<&Path>) -> Result<Reading, String> {
-		let (process, _, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::null(), folder)?;
+		let (process, _, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::null(), folder, LeftRunning::Ends)?;
 		Ok((process, stdout, stderr))
 	}
 
@@ -518,7 +528,7 @@ impl AgentProcess {
 		let command = command(launch, vars, Stdio::null());
 		#[cfg(unix)]
 		let command = in_own_session(command);
-		let (process, _, stdout, stderr) = AgentProcess::run(launch, command)?;
+		let (process, _, stdout, stderr) = AgentProcess::run(launch, command, LeftRunning::Ends)?;
 		Ok((process, stdout, stderr))
 	}
 
@@ -540,8 +550,8 @@ impl AgentProcess {
 		self.child.wait().await.map_err(|err| format!("its end could not be read: {err}"))
 	}
 
-	/// Waits for the program to end, then ends what it left running, which may still hold its
-	/// outputs open.
+	/// Waits for the program to end, then drops it, which ends what it left running unless that
+	/// stays: it may still hold the program's outputs open.
 	pub(crate) async fn run_to_end(mut self) -> Result<std::process::ExitStatus, String> {
 		self.status().await
 	}
@@ -726,6 +736,17 @@ mod tests {
 		assert_eq!(shim_target(native, dir), Some(dir.join("node_modules").join("@anthropic-ai").join("claude-code").join("bin").join("claude.exe")));
 		assert_eq!(shim_target(script, dir), Some(dir.join("node_modules").join("@openai").join("codex").join("bin").join("codex.js")), "the program, not the Node it may run with");
 		assert_eq!(shim_target("@echo off\r\nclaude %*\r\n", dir), None);
+	}
+
+	#[test]
+	fn a_pnpm_shim_is_followed_to_the_program_it_runs() {
+		// What pnpm writes for a Node script and for a native program.
+		let script = "@SETLOCAL\r\n@IF NOT DEFINED NODE_PATH (\r\n  @SET \"NODE_PATH=C:\\pnpm\\global\\5\\node_modules\"\r\n)\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\..\\global\\codex\\bin\\codex.js\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\..\\global\\codex\\bin\\codex.js\" %*\r\n)\r\n";
+		let native = "@SETLOCAL\r\n@\"%~dp0\\..\\global\\claude-code\\bin\\claude.exe\"   %*\r\n";
+		let dir = Path::new("/pnpm");
+		let global = dir.join("..").join("global");
+		assert_eq!(shim_target(script, dir), Some(global.join("codex").join("bin").join("codex.js")), "the program, not the Node it may run with");
+		assert_eq!(shim_target(native, dir), Some(global.join("claude-code").join("bin").join("claude.exe")));
 	}
 
 	#[tokio::test]

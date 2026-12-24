@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 use crate::claude::login as claude_login;
 use crate::cli_login::{CliLogin, Ended};
 use crate::codex::agent::{CodexLogin, Connection as CodexConnection};
-use crate::process::antigravity_vars;
+use crate::process::{LeftRunning, antigravity_vars};
 use crate::session::{Runtime, Trouble};
 
 /// A sign-in under way.
@@ -88,7 +88,7 @@ impl Runtime {
 				let mut launch = env.launch(agy).await?;
 				launch.args.extend(["login", "--no-browser"].map(OsString::from));
 				let vars = antigravity_vars(&env.vars().await);
-				let (login, url, ended) = CliLogin::start(AGY_LOGIN, &launch, &vars).await?;
+				let (login, url, ended) = CliLogin::start(AGY_LOGIN, &launch, &vars, LeftRunning::Ends).await?;
 				let ended = forgets_refusal(ended, self.trouble.clone());
 				Ok(Login { url, opens_itself: false, takes_code: true, ended, control: LoginControl(Arc::new(Control::Cli(login))) })
 			}

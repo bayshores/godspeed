@@ -186,9 +186,10 @@ pub fn pair_series(files: &[Json], series: &[FileSeries]) -> HashMap<usize, usiz
 fn series_group<'a>(files: &'a [Json], series: &FileSeries, partner: Option<&FileSeries>) -> FileGroup<'a> {
 	let head = head_of(series);
 	let mut items: Vec<(f64, FileItem<'a>)> = Vec::new();
+	let mut item_at: HashMap<u64, usize> = HashMap::new();
 	let mut add = |from: &FileSeries, first: bool| {
 		for item in &from.items {
-			let at = items.iter().position(|(n, _)| *n == item.number).unwrap_or_else(|| {
+			let at = *item_at.entry(item.number.to_bits()).or_insert_with(|| {
 				let number = js_number(item.number);
 				let label = head.map_or_else(|| number.clone(), |h| format!("{h} {number}"));
 				items.push((item.number, FileItem { key: format!("{}#{number}", series.key), label: Some(label), date: None, files: vec![] }));
@@ -333,9 +334,16 @@ fn pair_companions<'a>(groups: Vec<FileGroup<'a>>) -> Vec<FileGroup<'a>> {
 /// Each .tex whose PDF is in the space (`pdfId`) leaves its own place and follows the PDF in the
 /// PDF's item, so the two are one entry. The server pairs one to one (`tex_output_for`).
 fn join_tex_to_pdf<'a>(files: &'a [Json], groups: Vec<FileGroup<'a>>) -> Vec<FileGroup<'a>> {
-	let tex_of = |pdf: &Json| files.iter().find(|t| t["pdfId"].as_str().is_some_and(|id| pdf["id"].as_str() == Some(id)));
-	// Only the .tex its PDF takes moves; any other keeps its own entry.
-	let follows = |f: &Json| f["pdfId"].as_str().and_then(|id| files.iter().find(|p| p["id"].as_str() == Some(id))).and_then(tex_of).is_some_and(|t| std::ptr::eq(t, f));
+	let ids: HashSet<&str> = files.iter().filter_map(|f| f["id"].as_str()).collect();
+	// The first .tex of each PDF in the space. Only that one moves; any other keeps its own entry.
+	let mut tex_by_pdf: HashMap<&str, &'a Json> = HashMap::new();
+	for tex in files {
+		if let Some(pdf) = tex["pdfId"].as_str().filter(|pdf| ids.contains(pdf)) {
+			tex_by_pdf.entry(pdf).or_insert(tex);
+		}
+	}
+	let tex_of = |pdf: &Json| pdf["id"].as_str().and_then(|id| tex_by_pdf.get(id)).copied();
+	let follows = |f: &Json| f["pdfId"].as_str().and_then(|id| tex_by_pdf.get(id)).is_some_and(|t| std::ptr::eq(*t, f));
 	groups
 		.into_iter()
 		.filter_map(|mut group| {
@@ -410,6 +418,30 @@ mod tests {
 		let entries: Vec<Vec<&str>> = groups[0].items.iter().map(|i| i.files.iter().map(|f| f["id"].as_str().unwrap()).collect()).collect();
 		assert_eq!(entries, [vec!["a"], vec!["p", "t"], vec!["s"], vec!["u"]], "a second .tex on one PDF keeps its own entry");
 		assert_eq!(groups[0].count, 5);
+	}
+
+	#[test]
+	fn in_a_large_space_each_pdf_takes_the_tex_a_search_through_all_files_finds() {
+		let mut files = Vec::new();
+		for n in 0..300 {
+			// Some PDFs are gone, some have two .tex, some none.
+			let pdf = if n % 3 == 0 { "gone".to_owned() } else { format!("p{}", n - n % 2) };
+			files.push(json!({ "id": format!("t{n}"), "name": format!("HW {n}.tex"), "kind": "study", "origin": "copied", "path": format!("HW {n}.tex"), "pdfId": pdf }));
+			files.push(file(&format!("p{n}"), &format!("Sheet {n}.pdf"), "study"));
+		}
+		let tex_of = |pdf: &Json| files.iter().find(|tex| tex["pdfId"] == pdf["id"]);
+		let taken: Vec<&Json> = files.iter().filter_map(tex_of).collect();
+		let id = |file: &Json| file["id"].str_or_empty().to_owned();
+		let mut expected: Vec<Vec<String>> = files
+			.iter()
+			.filter(|file| !taken.iter().any(|tex| std::ptr::eq(*tex, *file)))
+			.map(|file| std::iter::once(file).chain(tex_of(file)).map(id).collect())
+			.collect();
+		let mut entries: Vec<Vec<String>> =
+			file_groups(&files).iter().flat_map(|group| &group.items).map(|item| item.files.iter().copied().map(id).collect()).collect();
+		expected.sort();
+		entries.sort();
+		assert_eq!(entries, expected);
 	}
 
 	#[test]

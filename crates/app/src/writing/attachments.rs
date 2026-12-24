@@ -10,12 +10,19 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Image, ImageFormat, ImageSource, ObjectFit, SharedString, TestSupportExt as _, div, img, px};
 use gs_base::base64;
 use gs_core::messages::attachments::{ChatAttachment, MAX_ATTACHMENTS, TOO_MANY_REFUSAL, attachment_refusal, is_pdf_type};
+use gs_services::turns::attachments::square_picture;
 
 use crate::kit::keys;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
+
+/// The side of a picture's chip, in points.
+const THUMB: f32 = 36.;
+/// The side of the small copy a chip draws, in pixels: sharp on a screen of 3 pixels to a point.
+/// What is drawn stays decoded in memory, where a whole phone photo takes 50 MB.
+const THUMB_PIXELS: u32 = 108;
 
 /// One file read and base64-encoded off the UI thread, ready to land in `AttachmentTray`.
 pub(crate) struct LoadedAttachment {
@@ -52,7 +59,7 @@ pub(crate) fn read_attachment_paths(paths: &[std::path::PathBuf], existing_count
 			continue;
 		}
 		let mime = mime_for_path(path);
-		let preview = preview_image(&mime, &bytes);
+		let preview = if is_pdf_type(&mime) { None } else { preview_image(&bytes) };
 		let data = base64::encode(&bytes);
 		loaded.push(LoadedAttachment { attachment: ChatAttachment { name, mime_type: mime, data }, preview });
 	}
@@ -126,7 +133,8 @@ impl AttachmentTray {
 		self.error.clone()
 	}
 
-	/// Adds an image pasted from the clipboard (`ClipboardEntry::Image`).
+	/// Adds an image pasted from the clipboard (`ClipboardEntry::Image`). Its preview follows
+	/// through `set_preview`, since making it takes too long for the window's thread.
 	pub(crate) fn add_clipboard_image(&mut self, image: &Image) -> Option<SharedString> {
 		if self.files.len() >= MAX_ATTACHMENTS {
 			let msg = SharedString::from(TOO_MANY_REFUSAL);
@@ -151,11 +159,17 @@ impl AttachmentTray {
 		}
 		let id = self.next_id;
 		self.next_id += 1;
-		let preview = Some(Arc::new(image.clone()));
 		let data = base64::encode(bytes);
-		self.files.push(DraftAttachment { id, attachment: ChatAttachment { name, mime_type: mime.to_owned(), data }, preview });
+		self.files.push(DraftAttachment { id, attachment: ChatAttachment { name, mime_type: mime.to_owned(), data }, preview: None });
 		self.error = None;
 		None
+	}
+
+	/// Gives the file `id` its preview, if the file still waits.
+	pub(crate) fn set_preview(&mut self, id: u64, preview: Option<Arc<Image>>) {
+		if let Some(file) = self.files.iter_mut().find(|file| file.id == id) {
+			file.preview = preview;
+		}
 	}
 
 	pub(crate) fn remove(&mut self, id: u64) {
@@ -200,15 +214,9 @@ fn mime_for_path(path: &Path) -> String {
 	.to_owned()
 }
 
-fn preview_image(mime: &str, bytes: &[u8]) -> Option<Arc<Image>> {
-	let format = match mime {
-		"image/png" => ImageFormat::Png,
-		"image/jpeg" => ImageFormat::Jpeg,
-		"image/gif" => ImageFormat::Gif,
-		"image/webp" => ImageFormat::Webp,
-		_ => return None,
-	};
-	Some(Arc::new(Image::from_bytes(format, bytes.to_vec())))
+/// The small copy of a picture its chip draws, None when it cannot be read.
+pub(crate) fn preview_image(bytes: &[u8]) -> Option<Arc<Image>> {
+	square_picture(bytes, THUMB_PIXELS).map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)))
 }
 
 /// Renders the attachment preview chips and any refusal line above the writing box.
@@ -225,13 +233,13 @@ pub(crate) fn draw_tray(tray: &AttachmentTray, on_remove: impl Fn(u64, &mut App)
 			let pdf = is_pdf_type(&item.attachment.mime_type);
 			let thumb: AnyElement = match (&item.preview, pdf) {
 				(Some(image), false) => img(ImageSource::Image(image.clone()))
-					.size(px(36.))
+					.size(px(THUMB))
 					.flex_none()
 					.rounded(px(4.))
 					.object_fit(ObjectFit::Cover)
 					.into_any_element(),
 				_ => div()
-					.size(px(28.))
+					.size(px(if pdf { 28. } else { THUMB }))
 					.flex_none()
 					.flex()
 					.items_center()
@@ -314,6 +322,19 @@ mod tests {
 			let refusal = tray.add_clipboard_image(&Image::from_bytes(format, screen.clone()));
 			assert_eq!((refusal.is_none(), tray.files().len()), (taken, usize::from(taken)), "{format:?}: {refusal:?}");
 		}
+	}
+
+	#[test]
+	fn a_chip_keeps_a_small_copy_of_its_picture_and_not_the_whole_of_it() {
+		let mut photo = Vec::new();
+		image::DynamicImage::new_rgb8(1200, 800).write_to(&mut std::io::Cursor::new(&mut photo), image::ImageFormat::Jpeg).unwrap();
+		let path = write_temp("photo.jpg", &photo);
+		let mut tray = AttachmentTray::default();
+		assert_eq!(tray.add_paths(std::slice::from_ref(&path)), None);
+		let kept = tray.files()[0].preview.as_ref().expect("a picture has a preview");
+		assert_eq!(image::load_from_memory(kept.bytes()).unwrap().width(), THUMB_PIXELS);
+		assert_eq!(base64::decode(&tray.files()[0].attachment.data), photo, "what is sent is the whole photo");
+		let _ = std::fs::remove_dir_all(path.parent().unwrap());
 	}
 
 	/// The box of a window opened again gets its files from the closed window's box.

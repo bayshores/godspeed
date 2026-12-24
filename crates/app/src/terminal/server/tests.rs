@@ -4,7 +4,7 @@
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::net::UnixStream as StdStream;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gs_base::events::EventKind;
 use gs_core::messages::attachments::ChatAttachment;
@@ -1220,6 +1220,37 @@ fn a_reply_to_the_window_that_did_not_start_is_told_in_the_terminal() {
 	assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_err_and(|not_sent| not_sent.saved()));
 	let shown = screen.read_to(PROMPT);
 	assert_eq!(shown.matches("the reply did not start.").count(), 1, "{shown:?}");
+}
+
+#[test]
+fn coming_back_to_a_chat_says_why_its_last_reply_failed() {
+	let desk = Desk::new("failed-before");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	desk.agent.push(vec![says("Where do we start?")]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	drop(screen);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	let ask_in_window = |step: FakeStep| {
+		desk.agent.push(vec![step]);
+		let window = ChatInput::Text { text: "What is a pointer?".to_owned(), attachments: None, about: None };
+		assert!(RUNTIME.block_on(send_input(&desk.app, &chat_id, window, SentFrom::Window)).is_ok());
+		let give_up = Instant::now() + Duration::from_secs(20);
+		while is_turn_running(&desk.app, &chat_id) {
+			assert!(Instant::now() < give_up, "the reply did not end");
+			std::thread::sleep(Duration::from_millis(10));
+		}
+	};
+
+	ask_in_window(FakeStep::Fail("overloaded".to_owned()));
+	let failure = read_lesson(&desk.app, &chat_id).failure.expect("the window says why");
+	let shown = desk.terminal().read_to(PROMPT);
+	assert!(shown.ends_with(&format!("{failure}\n\n> ")), "{shown:?}");
+
+	ask_in_window(says("An address."));
+	let shown = desk.terminal().read_to(PROMPT);
+	assert!(shown.ends_with("An address.\n\n> ") && !shown.contains(failure.as_ref()), "{shown:?}");
 }
 
 /// A terminal whose chat saved "What is a pointer?" but whose reply did not start, its folder free

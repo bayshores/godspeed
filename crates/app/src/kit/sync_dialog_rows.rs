@@ -436,6 +436,7 @@ fn problem_short(problem: &str) -> &'static str {
 	match problem {
 		"missing" => "Folder missing",
 		"not-responding" => "Folder not responding (check Drive)",
+		"refused" => "godspeed isn't allowed to read this folder",
 		"empty" => "Folder appears empty",
 		"too-many-files" => "Folder hit file limit",
 		_ => "Folder problem",
@@ -445,6 +446,11 @@ fn problem_short(problem: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_folder_godspeed_is_not_allowed_to_read_is_told_in_its_own_words() {
+		assert_eq!(problem_short("refused"), "godspeed isn't allowed to read this folder");
+	}
 
 	#[test]
 	fn a_space_with_files_waiting_or_being_read_is_never_called_up_to_date() {

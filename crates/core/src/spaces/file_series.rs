@@ -119,7 +119,15 @@ fn label_for(members: &[&Candidate]) -> String {
 	}
 }
 
+#[cfg(test)]
+std::thread_local! {
+	/// How many names have had their number compared, so a test can tell one pass from one for each file.
+	static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn distinct_numbers(list: &[(usize, &Candidate)]) -> usize {
+	#[cfg(test)]
+	COMPARED.set(COMPARED.get() + list.len());
 	list.iter().map(|(_, c)| c.number.to_bits()).collect::<HashSet<_>>().len()
 }
 
@@ -138,12 +146,15 @@ pub fn group_file_series(files: &[Json]) -> (Vec<FileSeries>, Vec<usize>) {
 			by_key.entry(&c.key).or_default().push((file, c));
 		}
 	}
-	// A key counts only when its numbers differ.
-	let size = |key: &str| {
-		let list = by_key.get(key).map_or(&[][..], Vec::as_slice);
-		if distinct_numbers(list) > 1 { list.iter().map(|(f, _)| *f).collect::<HashSet<_>>().len() } else { 0 }
-	};
+	// A key counts only when its numbers differ. Worked out once for each key, since every file of a
+	// series asks for its size and a space is grouped again at each typed letter.
+	let sizes: HashMap<&str, usize> = by_key
+		.into_iter()
+		.map(|(key, list)| (key, if distinct_numbers(&list) > 1 { list.iter().map(|(f, _)| *f).collect::<HashSet<_>>().len() } else { 0 }))
+		.collect();
+	let size = |key: &str| sizes.get(key).copied().unwrap_or_default();
 	let mut chosen: Vec<(&str, Vec<(usize, &Candidate)>)> = Vec::new();
+	let mut chosen_at: HashMap<&str, usize> = HashMap::new();
 	let mut other: Vec<usize> = Vec::new();
 	for (file, cs) in options.iter().enumerate() {
 		let mut best: Option<&Candidate> = None;
@@ -160,10 +171,11 @@ pub fn group_file_series(files: &[Json]) -> (Vec<FileSeries>, Vec<usize>) {
 			other.push(file);
 			continue;
 		};
-		match chosen.iter_mut().find(|(k, _)| *k == best.key) {
-			Some((_, list)) => list.push((file, best)),
-			None => chosen.push((&best.key, vec![(file, best)])),
-		}
+		let at = *chosen_at.entry(&best.key).or_insert_with(|| {
+			chosen.push((&best.key, vec![]));
+			chosen.len() - 1
+		});
+		chosen[at].1.push((file, best));
 	}
 	let mut series: Vec<FileSeries> = Vec::new();
 	for (key, members) in chosen {
@@ -173,8 +185,9 @@ pub fn group_file_series(files: &[Json]) -> (Vec<FileSeries>, Vec<usize>) {
 			continue;
 		}
 		let mut items: Vec<SeriesItem> = Vec::new();
+		let mut item_at: HashMap<u64, usize> = HashMap::new();
 		for (file, c) in &members {
-			let at = items.iter().position(|i| i.number == c.number).unwrap_or_else(|| {
+			let at = *item_at.entry(c.number.to_bits()).or_insert_with(|| {
 				items.push(SeriesItem { number: c.number, files: vec![], date: None });
 				items.len() - 1
 			});
@@ -219,6 +232,16 @@ mod tests {
 		assert_eq!((series[0].label.as_str(), series[0].key.as_str()), ("Day", "day"));
 		assert_eq!(series[0].items.iter().map(|i| i.number).collect::<Vec<_>>(), [1.0, 2.0, 10.0]);
 		assert_eq!(other, [3]);
+	}
+
+	#[test]
+	fn a_long_series_is_measured_once_and_not_again_for_each_file() {
+		let names: Vec<String> = (1..=300).map(|n| format!("Lecture {n}.pdf")).collect();
+		let files = named(&names.iter().map(String::as_str).collect::<Vec<_>>());
+		COMPARED.set(0);
+		let (series, other) = group_file_series(&files);
+		assert_eq!(COMPARED.get(), 2 * names.len(), "once to size the series, once to check the files that joined it");
+		assert_eq!((series.len(), series[0].items.len(), other.len()), (1, names.len(), 0));
 	}
 
 	#[test]

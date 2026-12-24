@@ -279,6 +279,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 		RecordItem::Answered(AnsweredRecord {
 			tool_call_id: "q_r".into(),
 			question: "What is the inverse relation $R^{-1}$ for $R = \\{(3, 2), (3, 4)\\}$?".into(),
+			details: None,
 			options: vec!["{(2, 3), (4, 3)}".into(), "{(3, 2), (4, 3)}".into()],
 			is_choice: true,
 			is_code: false,
@@ -294,6 +295,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 		RecordItem::Answered(AnsweredRecord {
 			tool_call_id: "q_w".into(),
 			question: "Roughly what is $P(D \\mid +)$ for a $1\\%$ base rate?".into(),
+			details: None,
 			options: vec!["About 99%".into(), "About 50%".into(), "About 9%".into()],
 			is_choice: true,
 			is_code: false,
@@ -309,6 +311,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 		RecordItem::Answered(AnsweredRecord {
 			tool_call_id: "q_p".into(),
 			question: "Compute the posterior probability $P(D \\mid +)$.".into(),
+			details: None,
 			options: Vec::new(),
 			is_choice: false,
 			is_code: false,
@@ -324,6 +327,7 @@ fn settled_answered_cards_show_right_wrong_partial_and_skipped_cleanly() {
 		RecordItem::Answered(AnsweredRecord {
 			tool_call_id: "q_s".into(),
 			question: "Check the symmetry property.".into(),
+			details: None,
 			options: vec!["Symmetric".into(), "Antisymmetric".into()],
 			is_choice: true,
 			is_code: false,
@@ -472,6 +476,7 @@ fn an_answer_typed_in_words_is_cut_when_folded_and_wraps_when_open() {
 	record.items = vec![RecordItem::Answered(AnsweredRecord {
 		tool_call_id: "q_words".into(),
 		question: "Why does binary search work here?".into(),
+		details: None,
 		options: Vec::new(),
 		is_choice: false,
 		is_code: false,
@@ -499,19 +504,20 @@ fn an_answer_typed_in_words_is_cut_when_folded_and_wraps_when_open() {
 	assert_clean(&mut cx, window, 1440., "verdict-typed-words");
 }
 
-/// An opened quiz card tells a right answer why as well: the kind of question and how sure the
-/// learner was, the answer, the options that were not it, then the explanation. Folded, none of it shows.
+/// An opened quiz card tells a right answer why as well: the code the question came with, the kind of
+/// question and how sure the learner was, the answer, the options that were not it, then the
+/// explanation. Folded, none of it shows.
 #[test]
 fn an_opened_right_answer_shows_its_kind_the_other_options_and_why_at_all_four_widths() {
-	const PARTS: [&str; 5] = ["txt:lesson:answered-0-kind", "txt:lesson:answered-0", "txt:lesson:answered-0-other-0", "txt:lesson:answered-0-other-1", "reg:lesson:answered-0-explanation-drawn"];
+	const PARTS: [&str; 6] = ["reg:lesson:answered-0-details-drawn", "txt:lesson:answered-0-kind", "txt:lesson:answered-0", "txt:lesson:answered-0-other-0", "txt:lesson:answered-0-other-1", "reg:lesson:answered-0-explanation-drawn"];
 	for (width, _) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 		let mut record = space_chat_record(None, None);
-		record.items = vec![RecordItem::Answered(answered_choice("q_why"))];
+		record.items = vec![RecordItem::Answered(AnsweredRecord { details: Some("```c\nint a[3] = {1, 2, 3};\nprintf(\"%d\", a[1]);\n```".into()), ..answered_choice("q_why") })];
 		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
 		cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(record, false, cx)));
 		settle(&mut cx, window);
-		assert!(!shows(&mut cx, window, ElementId::Name(PARTS[0].into())), "the folded card shows its kind at {width}");
+		assert!(!shows(&mut cx, window, ElementId::Name(PARTS[0].into())), "the folded card shows its details at {width}");
 		click_and_settle(&mut cx, window, ctl("lesson", "answered-toggle-0"));
 		settle(&mut cx, window);
 		export_shot(&mut cx, window, &format!("verdict-why-{width}"));
@@ -560,6 +566,7 @@ fn a_folded_card_is_one_line_high_and_draws_the_code_and_math_in_its_words() {
 		RecordItem::Answered(AnsweredRecord {
 			tool_call_id: format!("q_{at}").into(),
 			question: question.into(),
+			details: None,
 			options: Vec::new(),
 			is_choice: true,
 			is_code: false,

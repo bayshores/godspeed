@@ -450,6 +450,7 @@ fn card(question: &str) -> AnsweredBlock {
 	AnsweredBlock {
 		tool_call_id: "tc_long".into(),
 		question: question.to_owned().into(),
+		details: None,
 		options: vec!["The base rate".into(), "The test".into()],
 		answer_text: Some("The base rate".into()),
 		typed_answer: None,
@@ -521,6 +522,7 @@ fn counting_again_opens_no_folded_card() {
 	let card = RecordItem::Answered(AnsweredRecord {
 		tool_call_id: "tc_long".into(),
 		question: LONG_QUESTION.into(),
+		details: None,
 		options: vec!["The base rate".into(), "The test".into()],
 		is_choice: true,
 		is_code: false,
@@ -559,6 +561,7 @@ fn replacing_a_targeted_card_at_the_same_index_opens_no_other_card() {
 		RecordItem::Answered(AnsweredRecord {
 			tool_call_id: id.into(),
 			question: question.into(),
+			details: None,
 			options: vec!["The base rate".into(), "The test".into()],
 			is_choice: true,
 			is_code: false,

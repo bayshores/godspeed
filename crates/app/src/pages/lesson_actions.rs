@@ -46,7 +46,7 @@ impl LessonPage {
 			Some(EscTarget::StopReply) => self.stop(cx),
 			Some(_) if self.unsorted() => {}
 			Some(EscTarget::SkipQuestion) => self.open_dialog(LessonDialogKind::SkipQuestion, window, cx),
-			Some(EscTarget::DiscardProblem) => self.open_dialog(LessonDialogKind::DiscardProblem, window, cx),
+			Some(EscTarget::DiscardProblem) => self.ask_discard_problem(window, cx),
 			None => {}
 		}
 	}
@@ -227,6 +227,18 @@ impl LessonPage {
 		cx.notify();
 	}
 
+	/// Asks before the open problem is discarded.
+	pub(crate) fn ask_discard_problem(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(problem) = self.homework.open_problem.as_ref().map(|open| open.tool_call_id.clone()) {
+			self.open_dialog(LessonDialogKind::DiscardProblem { problem }, window, cx);
+		}
+	}
+
+	/// True while the problem `id` posed is the open one.
+	pub(crate) fn is_open_problem(&self, id: &str) -> bool {
+		self.homework.open_problem.as_ref().is_some_and(|open| open.tool_call_id == id)
+	}
+
 	pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if let Some(modal) = &mut self.panels.dialog
 			&& !modal.busy
@@ -256,8 +268,12 @@ impl LessonPage {
 				modal.open.close(window, cx);
 				self.send_skip_question(cx);
 			}
-			LessonDialogKind::DiscardProblem => {
+			LessonDialogKind::DiscardProblem { problem } => {
+				let asked = problem.clone();
 				modal.open.close(window, cx);
+				if !self.is_open_problem(&asked) {
+					return;
+				}
 				if self.busy() {
 					self.send_stop(cx);
 				}

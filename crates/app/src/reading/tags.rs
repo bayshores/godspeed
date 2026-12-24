@@ -25,9 +25,14 @@ const BARE_ATTRIBUTES: [&str; 4] = ["border", "nowrap", "open", "reversed"];
 /// bracket, or a raised number, as more of the address.
 const ENDS_ADDRESS: &str = "<!---->";
 
-/// Whether `text` holds a raised or lowered part.
-pub(crate) fn has_levels(text: &str) -> bool {
-	text.contains("<sup>") || text.contains("<sub>")
+/// Whether `text` holds a tag that shapes its words, such as a raised part, or a sign written as an
+/// entity among words, such as `&lt;`. A tag or an entity the text only names is a word to read, as
+/// in "What does <br> do?" or the answer `<b>`.
+pub(crate) fn has_tags(text: &str) -> bool {
+	let shapes = |(at, _): (usize, &str)| tag_at(text, at).is_some_and(|tag| tag.name != "lh-cite" && tag.shapes_text(&text[..at]) && tag.has_words(&text[..at], &text[at + tag.text.len()..]));
+	let whole = text.trim();
+	let one_entity = whole.starts_with('&') && whole.find(';') == Some(whole.len() - 1);
+	text.match_indices('<').any(shapes) || (!one_entity && ["&lt;", "&gt;", "&amp;", "&quot;", "&nbsp;", "&#"].iter().any(|entity| text.contains(entity)))
 }
 
 /// `text` as the Markdown view shows it whole: 10 with a raised 9 as 10^(9), and `<int>` as words.
@@ -125,6 +130,17 @@ impl Tag<'_> {
 	fn shapes_text(&self, before: &str) -> bool {
 		let known = TEXT_TAGS.contains(&self.name) || (PAGE_TAGS.contains(&self.name) && begins_with_a_tag(before));
 		known && (self.rest.contains('=') || self.rest.split_whitespace().all(|word| BARE_ATTRIBUTES.contains(&word)))
+	}
+
+	/// Whether it stands right at the words it works on, between `before` and `after`: a line break
+	/// at the end of some, any other tag around some.
+	fn has_words(&self, before: &str, after: &str) -> bool {
+		if self.name == "br" {
+			let named = before.is_empty() || before.ends_with(|c: char| c.is_whitespace() || "\"'“‘([".contains(c));
+			return !named && !after.starts_with(|c: char| ".,;:?!)".contains(c)) && !after.is_empty();
+		}
+		let held = after.find(&format!("</{}", self.name)).filter(|_| !self.closes).map_or("", |end| &after[..end]);
+		!held.is_empty() && !held.starts_with(' ') && !held.ends_with(' ')
 	}
 }
 

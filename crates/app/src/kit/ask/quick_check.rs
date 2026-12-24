@@ -96,11 +96,13 @@ pub(crate) fn quick_check_card(model: &AskModel, window: &mut Window, cx: &mut A
 	)
 }
 
-/// The words of `question`. `scope` keeps the names of an answered question's parts apart from the
-/// open question's (`""`).
+/// The words of `question`, with the code or table it asks about under them. `scope` keeps the names
+/// of an answered question's parts apart from the open question's (`""`).
 fn question_words(question: &PendingQuestion, scope: &str, window: &mut Window, cx: &mut App) -> AnyElement {
-	let ink = cx.look().tokens.text.one;
-	tool_words(PAGE, &format!("quick-{scope}q"), &question.question, (Role::Question, ink), window, cx)
+	let (ink, quiet) = (cx.look().tokens.text.one, cx.look().tokens.text.two);
+	let asked = tool_words(PAGE, &format!("quick-{scope}q"), &question.question, (Role::Question, ink), window, cx);
+	let details = question.details().map(|details| tool_words(PAGE, &format!("quick-{scope}details"), details, (Role::Body, quiet), window, cx));
+	v_flex().w_full().gap(px(GAP)).child(asked).children(details).into_any_element()
 }
 
 /// An answered question: its choices marked right and wrong, its verdict and its explanation.

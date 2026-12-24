@@ -13,8 +13,8 @@ use super::fn_tool::FnTool;
 use crate::fs_tools::fs_shared::SpaceFileLookup;
 use gs_core::session::schema::{boolean, object, string, string_min};
 
-/// Saves the space note and gives the tool's reply.
-type SetNote = Arc<dyn Fn(&str) -> String + Send + Sync>;
+/// Saves the space note and gives the tool's reply, or why it was not saved as an error.
+type SetNote = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 /// Searches the space's files for a query, at most `limit` passages.
 type SearchFiles = Box<dyn Fn(String, usize) -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
 
@@ -84,7 +84,7 @@ fn set_space_note_tool(set_note: SetNote) -> FnTool {
 	);
 	FnTool::server("set_space_note", description, parameters, move |args, _ctx| {
 		let set_note = set_note.clone();
-		async move { Ok(Json::from(set_note(args["text"].str_or_empty()))) }
+		async move { set_note(args["text"].str_or_empty()).map(Json::from) }
 	})
 }
 

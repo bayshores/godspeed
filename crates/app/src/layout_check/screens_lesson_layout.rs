@@ -427,6 +427,7 @@ pub(super) fn answered_lesson(cx: &mut HeadlessAppContext, page: &Entity<LessonP
 					Block::Answered(AnsweredBlock {
 						tool_call_id: SharedString::from(format!("tc_{i}")),
 						question: SharedString::from(format!("Check question {i}?")),
+						details: None,
 						options: vec!["Yes".into(), "No".into()],
 						answer_text: Some("Yes".into()),
 						typed_answer: None,

@@ -332,14 +332,18 @@ mod tests {
 		assert!(is_unnamed(&record) && is_untouched(&record));
 		apply_space_patch(&mut record, &json!({ "color": 3 }), "t1").unwrap();
 		assert!(is_untouched(&record), "a color alone leaves it as made");
+		let path = json!({ "goal": "discrete math", "topics": [{ "id": "pth_1", "name": "Base case", "covers": "The first step." }] });
+		let mut mapped = record.clone();
+		apply_space_patch(&mut mapped, &json!({ "path": path.clone() }), "t2").unwrap();
+		assert!(is_unnamed(&mapped) && !is_untouched(&mapped), "a path made in it is kept");
 		apply_space_patch(&mut record, &json!({ "description": "For my exam" }), "t2").unwrap();
 		assert!(is_unnamed(&record) && !is_untouched(&record), "words typed in it are kept");
 		apply_space_patch(&mut record, &json!({ "name": "CSE 21 final" }), "t3").unwrap();
 		assert!(!is_unnamed(&record));
 		assert_eq!(record["name"], json!("CSE 21 final"));
 
-		// Named, described and given an icon by the teacher, it still holds nothing of its own.
-		apply_space_patch(&mut record, &json!({ "icon": "sigma", "fits": "spc_1" }), "t4").unwrap();
+		// Named, described and given an icon and a path by the teacher, it still holds nothing of its own.
+		apply_space_patch(&mut record, &json!({ "icon": "sigma", "path": path, "fits": "spc_1" }), "t4").unwrap();
 		assert!(is_bare(&record) && record["fits"] == json!("spc_1"));
 		apply_space_patch(&mut record, &json!({ "fits": null }), "t5").unwrap();
 		assert!(record.get("fits").is_none(), "a null takes the fit away");

@@ -12,7 +12,9 @@ use super::protected::{Protected, real_path};
 /// Folders never entered, wherever they are: dependencies, repository data and trash. Only walks
 /// skip them; naming one as the path is allowed. Protected places are skipped too, and refused
 /// when named.
-const EXCLUDED_DIR_NAMES: [&str; 4] = ["node_modules", ".git", ".Trash", "$RECYCLE.BIN"];
+const EXCLUDED_DIR_NAMES: [&str; 3] = ["node_modules", ".git", ".Trash"];
+/// The trash of a Windows drive, skipped the same way. Windows writes its name in either case.
+const RECYCLE_BIN: &str = "$RECYCLE.BIN";
 /// Folders skipped the same way only directly in the home folder, where they hold the files of
 /// other programs. Any other folder with one of these names is the learner's own.
 const HOME_EXCLUDED_DIR_NAMES: [&str; 2] = ["Library", "AppData"];
@@ -106,7 +108,7 @@ impl<F: FnMut(&str, &str) -> bool> Walk<'_, F> {
 
 	/// True when the walk never enters the folder `name`, which is at `below` under the root.
 	fn leaves_out(&self, name: &str, below: &str) -> bool {
-		EXCLUDED_DIR_NAMES.contains(&name) || (HOME_EXCLUDED_DIR_NAMES.contains(&name) && self.real_root.join(below) == self.real_home.join(name))
+		EXCLUDED_DIR_NAMES.contains(&name) || name.eq_ignore_ascii_case(RECYCLE_BIN) || (HOME_EXCLUDED_DIR_NAMES.contains(&name) && self.real_root.join(below) == self.real_home.join(name))
 	}
 
 	fn record_unreached(&mut self, remaining: &[DirItem]) {
@@ -213,6 +215,7 @@ mod tests {
 		dir.put(".Trash/skip.txt", "");
 		dir.put("AppData/skip.txt", "");
 		dir.put("$RECYCLE.BIN/skip.txt", "");
+		dir.put("a/$Recycle.Bin/skip.txt", "");
 		dir.put(".ssh/id_rsa", "secret");
 		#[cfg(unix)]
 		{

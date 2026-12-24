@@ -54,6 +54,17 @@ pub(crate) fn is_bookkeeping(m: &Json) -> bool {
 	Role::Custom.is(m) && (matches!(custom_type, Some("compaction" | PLAN_ENDED | PLAN_RESUMED)) || is_ui_only(custom_type))
 }
 
+/// The chat's newest reply, while nothing saved after it answers or closes it: a line or a job's
+/// result that came during the reply is saved after it and answers nothing, and a compaction or a
+/// marker of the app's is no reply. Closing the problem lets the reply go.
+pub fn newest_reply(messages: &[Json]) -> Option<&Json> {
+	let stands_aside = |m: &Json| {
+		let kind = m["customType"].as_str();
+		Role::User.is(m) || (is_ui_only(kind) && kind != Some("problem-dismissed")) || matches!(kind, Some("compaction" | "subagent-steer" | "subagent-abort"))
+	};
+	messages.iter().rev().find(|m| !stands_aside(m)).filter(|m| Role::Assistant.is(m))
+}
+
 /// A hidden note for the agent that rides right ahead of the learner's message it came with: the
 /// [Today] note or an app note.
 pub(super) fn rides_ahead(m: &Json) -> bool {

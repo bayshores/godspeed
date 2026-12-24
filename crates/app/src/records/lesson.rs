@@ -8,8 +8,7 @@ use std::sync::Arc;
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::{ChatKind, GRADE_ANSWER_TOOL};
 use gs_core::contracts::ideas::IdeaPick;
-use gs_core::messages::lesson_markers::is_ui_only;
-use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, is_learner_pick, must_answer_first_with};
+use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, is_learner_pick, must_answer_first_with, newest_reply};
 use gs_core::messages::pending::is_open_graded_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::{LessonPlanState, finished_step};
@@ -232,18 +231,10 @@ pub(crate) fn read_settled_lesson(app: &Arc<gs_services::App>, chat_id: &str, se
 	}
 }
 
-/// Whether a message saved after a failed reply leaves that failure standing: a line or a job's
-/// result that came during the reply is saved after it and answers nothing, and a compaction or a
-/// marker of the app's is no reply. Closing the problem lets the failure go.
-fn leaves_failure(message: &Json) -> bool {
-	let kind = message["customType"].as_str();
-	Role::User.is(message) || (is_ui_only(kind) && kind != Some("problem-dismissed")) || matches!(kind, Some("compaction" | "subagent-steer" | "subagent-abort"))
-}
-
 /// The failure the chat's newest reply ended with.
 fn persisted_failure(raw: Option<&Json>) -> Option<SharedString> {
-	raw.and_then(|chat| chat["messages"].items().iter().rev().find(|message| !leaves_failure(message)))
-		.filter(|message| Role::Assistant.is(message) && message["stopReason"].as_str() == Some("error"))
+	raw.and_then(|chat| newest_reply(chat["messages"].items()))
+		.filter(|message| message["stopReason"].as_str() == Some("error"))
 		.map(|message| SharedString::from(message["errorMessage"].as_str().unwrap_or("An error occurred.").to_owned()))
 }
 

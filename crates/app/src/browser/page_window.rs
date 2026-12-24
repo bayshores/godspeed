@@ -281,7 +281,8 @@ fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBu
 			}
 		})
 		.with_navigation_handler(move |url| {
-			// Only a demo may load again: a plugin's entry loads once, as its handshake does.
+			// Only a demo may load again. A plugin's page that does so at a part of itself (`#part`) looks
+			// like a press on a link to that part, so its session stops it when it greets again.
 			let may_load = || if is_demo { loads.may_load(Instant::now()) } else { !opened.replace(true) };
 			if may_go(&url, &entry, may_load) {
 				return true;

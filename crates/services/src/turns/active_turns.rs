@@ -76,7 +76,8 @@ struct Inner {
 	/// How many turns each chat began since the app started.
 	begun: HashMap<String, u64>,
 	/// Recent chat records as their turns settled, so a view that hears a settle late reads that
-	/// turn's own snapshot rather than mixing it with a later turn's record.
+	/// turn's own snapshot rather than mixing it with a later turn's record. Only the last two of
+	/// each chat, since each holds all the chat's pictures.
 	settled: VecDeque<(String, u64, Arc<Json>)>,
 }
 
@@ -366,6 +367,7 @@ fn finish_turn_inner(app: &App, chat_id: &str, failure: Option<&str>, propagate_
 		let failure = inner.failures.get(chat_id).cloned();
 		let settled = inner.turns.remove(chat_id).map(|turn| {
 			if let Some(record) = snapshot {
+				inner.settled.retain(|(id, number, _)| id != chat_id || number + 1 >= turn.number);
 				if inner.settled.len() >= MAX_SETTLED_SNAPSHOTS {
 					inner.settled.pop_front();
 				}
@@ -653,11 +655,16 @@ mod tests {
 		assert_eq!(snap2["tree"], plan_b);
 		assert_eq!(snap2["messages"].items().len(), 3);
 
-		for _ in 0..MAX_SETTLED_SNAPSHOTS {
-			drop(begin_turn(&app, &id, TurnCause::Message).unwrap());
+		drop(begin_turn(&app, &id, TurnCause::Message).unwrap());
+		assert!(snap_of(1).is_none(), "a long chat with many pictures would stay in memory once for each reply");
+		assert!(snap_of(2).is_some() && snap_of(3).is_some(), "the last two are kept");
+
+		for n in 0..MAX_SETTLED_SNAPSHOTS {
+			let other = app.stores.chats.create_chat(&format!("t{n}"), None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+			drop(begin_turn(&app, &other, TurnCause::First).unwrap());
 		}
-		assert!(snap_of(1).is_none(), "oldest snapshot evicted past the cap");
-		assert!(snap_of((MAX_SETTLED_SNAPSHOTS + 2) as u64).is_some(), "latest snapshot kept");
+		assert!(snap_of(3).is_none(), "oldest snapshot evicted past the cap for all chats");
+		assert_eq!(app.turns.active.inner.lock().settled.len(), MAX_SETTLED_SNAPSHOTS);
 	}
 
 	#[test]

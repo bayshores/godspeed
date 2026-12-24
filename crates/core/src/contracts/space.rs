@@ -269,7 +269,7 @@ pub(crate) fn cut_file_name(name: &str, max: usize) -> String {
 		return name.to_owned();
 	}
 	let ext_len = text::len16(&extension_of(name));
-	format!("{}{}", text::slice16(name, 0, Some((max - ext_len) as i64)), text::slice16(name, (len - ext_len) as i64, None))
+	format!("{}{}", text::cut16(name, max - ext_len), text::slice16(name, (len - ext_len) as i64, None))
 }
 
 /// The base name of an upload, control characters dropped, at most 200 UTF-16 units; "file" when

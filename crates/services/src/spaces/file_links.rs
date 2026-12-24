@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gs_base::hash::sha256_text;
+use gs_base::text::composed;
 use gs_core::contracts::space::name_of;
 use gs_core::graph::topics::resolve_topics;
 use gs_core::spaces::file_groups::companion_identity;
@@ -25,15 +26,22 @@ pub(crate) struct CachedSpaceLinks {
 }
 
 /// Each file's key, under which the links count the versions of one lecture once, whether they lie in
-/// one folder or in two. A whole file name that stands twice, as `slides.pdf` in `Week 3` and in
-/// `Week 4`, names two lectures, so their folder is part of the key.
+/// one folder or in two. Two files of one whole name and other contents, as `slides.pdf` in `Week 3`
+/// and in `Week 4`, are two lectures, so their folder is part of the key. The same document in two
+/// folders is one, once both were read: until then nothing says they are the same.
 fn companion_keys(files: &[Json]) -> HashMap<String, String> {
-	let mut names = HashSet::new();
-	let repeated: HashSet<String> = files.iter().map(name_of).filter(|name| !names.insert(name.to_lowercase())).map(companion_identity).collect();
+	let mut contents = HashMap::new();
+	let mut repeated = HashSet::new();
+	for file in files {
+		let (name, content) = (composed(name_of(file)), file["contentFp"].str_or_empty());
+		if contents.insert(name.to_lowercase(), content).is_some_and(|other| other != content || content.is_empty()) {
+			repeated.insert(companion_identity(&name));
+		}
+	}
 	files
 		.iter()
 		.filter_map(|file| {
-			let identity = companion_identity(name_of(file));
+			let identity = companion_identity(&composed(name_of(file)));
 			let folder = file["path"].str_or_empty().rsplit_once('/').map_or("", |(folder, _)| folder);
 			let key = if repeated.contains(&identity) { format!("{folder}/{identity}") } else { identity };
 			Some((file["id"].as_str()?.to_owned(), key))
@@ -113,7 +121,7 @@ pub fn space_file_links(app: &App, space_id: &str) -> Arc<SpaceFileLinks> {
 
 	let files_sig: String = files
 		.iter()
-		.map(|f| format!("{}:{}:{}", f["id"].str_or_empty(), name_of(f), f["path"].str_or_empty()))
+		.map(|f| format!("{}:{}:{}:{}", f["id"].str_or_empty(), name_of(f), f["path"].str_or_empty(), f["contentFp"].str_or_empty()))
 		.collect::<Vec<_>>()
 		.join("|");
 	let cache_key = format!("{table_fp}:{topics_fp}:{}", &sha256_text(&files_sig)[..12]);
@@ -208,13 +216,13 @@ mod tests {
 	}
 
 	/// The files listed under the one topic of a space with a linked file at each of `paths`, all of
-	/// them about that topic.
-	fn files_on_the_topic(scratch: &str, paths: &[&str]) -> Vec<String> {
+	/// them about that topic, once each is read and holds what `content` says of its path.
+	fn files_on_the_topic(scratch: &str, paths: &[&str], content: fn(&str) -> &str) -> Vec<String> {
 		let root = scratch_dir(scratch);
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
-		let file = |path: &str| json!({ "id": path, "origin": "linked", "name": path.rsplit('/').next(), "path": path, "kind": "study", "contentFp": "x", "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" });
-		app.stores.spaces.save_files(&space_id, paths.iter().map(|path| file(path)).collect(), &[]).unwrap();
+		let file = |path: &str, content: &str| json!({ "id": path, "origin": "linked", "name": path.rsplit('/').next(), "path": path, "kind": "study", "contentFp": content, "status": "ready", "addedAt": "2030-01-01T00:00:00.000Z" });
+		app.stores.spaces.save_files(&space_id, paths.iter().map(|path| file(path, "")).collect(), &[]).unwrap();
 		give_fact(&app, &space_id, "f_book");
 		app.stores.graphs.append(Some(&space_id), Ledger::Topics, &json!({ "at": "t", "topics": [{ "id": "tpc_sets", "name": "Sets", "members": ["n_f_book"] }] })).unwrap();
 		// One vector for the fact and every passage: each file matches the topic as well as it can.
@@ -227,16 +235,23 @@ mod tests {
 		std::fs::create_dir_all(&search).unwrap();
 		save("passages", paths.iter().map(|path| json!({ "id": format!("{path}:1"), "fileId": path, "text": "Sets", "hash": "h" })).collect());
 		save("facts", vec![json!({ "id": "n_f_book", "hash": "h" })]);
-		space_file_links(&app, &space_id).topic_files["tpc_sets"].iter().map(|link| link.file_id.clone()).collect()
+		let listed = || space_file_links(&app, &space_id).topic_files["tpc_sets"].iter().map(|link| link.file_id.clone()).collect::<Vec<_>>();
+		listed();
+		app.stores.spaces.save_files(&space_id, paths.iter().map(|path| file(path, content(path))).collect(), &[]).unwrap();
+		listed()
 	}
 
 	#[test]
 	fn a_topic_lists_files_of_one_name_in_two_folders_and_versions_of_one_lecture_once() {
 		let weeks = ["Week 3/slides.pdf", "Week 4/slides.pdf"];
-		assert_eq!(files_on_the_topic("links-one-name", &weeks), weeks, "two lectures' slides");
+		assert_eq!(files_on_the_topic("links-one-name", &weeks, |path| path), weeks, "two lectures' slides");
+		assert_eq!(files_on_the_topic("links-one-document", &weeks, |_| "x"), weeks[..1], "one document in two folders");
+		assert_eq!(files_on_the_topic("links-unread", &weeks, |_| ""), weeks, "two files not read yet");
+		let accents = ["Week 3/r\u{e9}sum\u{e9}.pdf", "Week 4/re\u{301}sume\u{301}.pdf"];
+		assert_eq!(files_on_the_topic("links-accents", &accents, |path| path), accents, "one name written in two ways");
 		let beside = ["Day 26 (annotated).pdf", "Day 26 (slides).pdf"];
-		assert_eq!(files_on_the_topic("links-versions-beside", &beside), beside[..1], "two versions in one folder");
+		assert_eq!(files_on_the_topic("links-versions-beside", &beside, |path| path), beside[..1], "two versions in one folder");
 		let apart = ["Annotated/Day 26 (annotated).pdf", "Slides/Day 26 (slides).pdf"];
-		assert_eq!(files_on_the_topic("links-versions-apart", &apart), apart[..1], "two versions in sibling folders");
+		assert_eq!(files_on_the_topic("links-versions-apart", &apart, |path| path), apart[..1], "two versions in sibling folders");
 	}
 }

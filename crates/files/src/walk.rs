@@ -21,20 +21,37 @@ const SKIPPED_EXAMPLES: usize = 3;
 /// Folders no walk reads, wherever they are.
 const SKIPPED_DIRS: [&str; 3] = ["node_modules", ".git", ".Trash"];
 
+/// Folders Windows keeps at the top of a drive: deleted files, and its own. It writes their names
+/// in either case.
+const WINDOWS_DIRS: [&str; 2] = ["$RECYCLE.BIN", "System Volume Information"];
+
+/// Files Windows writes into a folder by itself, in either case: the folder's look, and small
+/// pictures of what it holds.
+const WINDOWS_FILES: [&str; 2] = ["desktop.ini", "Thumbs.db"];
+
+/// The file that holds a folder's own icon on macOS. Google Drive writes one too.
+const MAC_FOLDER_ICON: &str = "Icon\r";
+
 /// Whether the folder `name` at `path` is noise. Only the `Library` of the `home` folder is, which
 /// holds the files of other programs: any other one is the learner's. The two are compared by their
 /// places on disk too, for a home folder reached through a link.
 fn is_noise_dir(name: &str, path: &Path, home: &Path) -> bool {
 	if name != "Library" {
-		return SKIPPED_DIRS.contains(&name);
+		return SKIPPED_DIRS.contains(&name) || is_one_of(&WINDOWS_DIRS, name);
 	}
 	let homes_own = home.join(name);
 	path == homes_own || real_path(path).is_some_and(|real| real_path(&homes_own) == Some(real))
 }
 
-/// Hidden files (where Drive and editors keep temporary ones), Office lock files and editor backups.
+/// Whether `name` is one of `names` in any case.
+fn is_one_of(names: &[&str], name: &str) -> bool {
+	names.iter().any(|one| one.eq_ignore_ascii_case(name))
+}
+
+/// Hidden files (where Drive and editors keep temporary ones), Office lock files, editor backups and
+/// the files a computer writes into a folder by itself.
 pub fn is_ignored_name(name: &str) -> bool {
-	name.starts_with('.') || name.starts_with("~$") || name.ends_with('~')
+	name.starts_with('.') || name.starts_with("~$") || name.ends_with('~') || name == MAC_FOLDER_ICON || is_one_of(&WINDOWS_FILES, name)
 }
 
 /// True when any segment of `rel` (a path under the linked folder `root`) is ignored or a noise directory.
@@ -95,11 +112,11 @@ impl Walk {
 	}
 }
 
-/// Every supported file under `root`. Hidden files, lock files, editor backups ("notes.md~") and
-/// noise folders (the `Library` of the `home` folder among them) are passed over; other files that
-/// can't be read are counted in `skipped`. An unreadable folder is not an empty one: the walk fails
-/// when the root can't be read (the error is for the caller to word, as `scandir`), and lists
-/// unreadable subfolders in `unreadable`.
+/// Every supported file under `root`. Files `is_ignored_name` names and noise folders (the `Library`
+/// of the `home` folder among them) are passed over; other files that can't be read are counted in
+/// `skipped`. An unreadable folder is not an empty one: the walk fails when the root can't be read
+/// (the error is for the caller to word, as `scandir`), and lists unreadable subfolders in
+/// `unreadable`.
 pub fn walk_linked_folder(root: &Path, home: &Path, checks: &TextChecks, skip: &Skip) -> io::Result<Walk> {
 	let mut walk = Walk::default();
 	visit(root, "", home, &Mode::Linked { checks, skip }, &mut walk)?;

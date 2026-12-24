@@ -108,8 +108,8 @@ pub(crate) fn covers(deadline: &Json, file_id: &str) -> bool {
 }
 
 /// The newest study lesson whose first file is `file_id` and which is unfinished, or has no plan
-/// and does not end in a whole reply. A lesson with a plan goes by its plan alone, so one whose
-/// plan was ended or finished stays closed whatever its last message is.
+/// and does not end in a whole reply. With problems listed on its files a lesson is finished once
+/// every one is done, also when its plan was ended before, and else once its plan is finished.
 fn unfinished_on(app: &App, space_id: &str, file_id: &str) -> Result<Option<String>, String> {
 	let mut on_file = HashSet::new();
 	let mut unstarted = HashSet::new();

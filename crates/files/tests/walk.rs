@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use gs_files::text::TextChecks;
-use gs_files::walk::{Skip, is_ignored_path, walk_linked_folder, walk_markdown};
+use gs_files::walk::{Skip, SkippedFiles, is_ignored_path, walk_linked_folder, walk_markdown};
 use support::{TempDir, write};
 
 fn set_modified(file: &Path, time: SystemTime) {
@@ -106,6 +106,38 @@ fn a_markdown_walk_lists_only_md_files_up_to_the_cap_and_passes_over_hidden_fold
 	let some = walk_markdown(dir.path(), Path::new("/home"), 4).unwrap();
 	assert_eq!(some.files.len(), 4);
 	assert!(some.capped);
+}
+
+#[test]
+fn a_walk_passes_over_the_folders_windows_keeps_on_a_drive() {
+	let dir = TempDir::new();
+	// Windows writes the bin's name in either case. The two are apart, as a Mac's disk takes them for one.
+	for folder in ["Notes", "$RECYCLE.BIN/S-1-5-21", "Old drive/$Recycle.Bin/S-1-5-21", "System Volume Information"] {
+		fs::create_dir_all(dir.path().join(folder)).unwrap();
+		write(dir.path().join(folder).join("deleted.md"), "a");
+	}
+	let home = Path::new("/home");
+	assert_eq!(walk_linked_folder(dir.path(), home, &TextChecks::default(), &Skip::default()).unwrap().files, ["Notes/deleted.md"]);
+	assert_eq!(walk_markdown(dir.path(), home, 100).unwrap().files, ["Notes/deleted.md"]);
+	assert!(is_ignored_path(dir.path(), Path::new("$Recycle.Bin/S-1-5-21/deleted.md"), home), "a change in it is passed over too");
+}
+
+#[test]
+fn files_the_computer_writes_into_a_folder_are_not_told_as_files_that_cannot_be_read() {
+	let dir = TempDir::new();
+	fs::create_dir(dir.path().join("Week 1")).unwrap();
+	for name in ["hw.pdf", "desktop.ini", "Thumbs.db", "Week 1/Desktop.ini", "Week 1/thumbs.db"] {
+		write(dir.path().join(name), [0u8; 5]);
+	}
+	// Windows takes no line end in a name.
+	#[cfg(unix)]
+	write(dir.path().join("Icon\r"), "");
+	let walk = walk_linked_folder(dir.path(), Path::new("/home"), &TextChecks::default(), &Skip::default()).unwrap();
+	assert_eq!(walk.files, ["hw.pdf"]);
+	assert_eq!(walk.skipped, SkippedFiles::default());
+	write(dir.path().join("Icon"), [0u8; 5]);
+	let walk = walk_linked_folder(dir.path(), Path::new("/home"), &TextChecks::default(), &Skip::default()).unwrap();
+	assert_eq!(walk.skipped.examples, ["Icon"], "a file of the learner's with nearly that name is still told");
 }
 
 #[test]

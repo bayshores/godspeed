@@ -10,6 +10,7 @@ use gs_base::hash::sha256_hex;
 use gs_core::messages::attachments::{ChatAttachment, PdfReader, is_pdf_type, pdf_file_name, pdf_note, pdf_note_of};
 use gs_core::messages::input_events::{ChatInput, ChatInputError, TurnInput};
 use gs_json::{Json, json};
+pub use gs_media::attach::square_picture;
 
 use crate::App;
 

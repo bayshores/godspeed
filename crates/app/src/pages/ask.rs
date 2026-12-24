@@ -23,13 +23,13 @@ use crate::kit::agent_card::AgentSetupState;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::agent_models::{AgentModels, ModelList};
 use crate::records::feed::Feed;
-use crate::view_state::{LessonDraft, words_before};
+use crate::view_state::{LessonDraft, NEW_CHAT_DRAFT, words_before};
 use crate::writing::attachments::WaitingFiles;
 use crate::writing::{BoxEvent, WritingBox};
 
 /// Persisted draft key for the overview composer's writing box.
 pub(crate) fn ask_draft_key() -> String {
-	"study:new".to_owned()
+	NEW_CHAT_DRAFT.to_owned()
 }
 
 /// Live entity owning the overview composer, inline Quick check, and setup controls.

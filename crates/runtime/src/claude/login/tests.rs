@@ -18,6 +18,8 @@ mod stand_in {
 	use std::ffi::OsString;
 	use std::path::PathBuf;
 
+	use rustix::process::Pid;
+
 	use super::*;
 	use crate::process::NO_CLAUDE;
 
@@ -50,6 +52,25 @@ mod stand_in {
 		fn read(&self, name: &str) -> String {
 			std::fs::read_to_string(self.0.join(name)).unwrap_or_default()
 		}
+
+		/// The process id the stand-in wrote to `name`.
+		fn pid(&self, name: &str) -> Pid {
+			Pid::from_raw(self.read(name).trim().parse().unwrap()).unwrap()
+		}
+	}
+
+	fn alive(pid: Pid) -> bool {
+		rustix::process::test_kill_process(pid).is_ok()
+	}
+
+	/// Whether `pid` ends within a few seconds.
+	async fn ends(pid: Pid) -> bool {
+		let gone = gs_base::clock::within(5_000, async {
+			while alive(pid) {
+				gs_base::clock::sleep(20).await;
+			}
+		});
+		gone.await.is_some()
 	}
 
 	impl Drop for Folder {
@@ -80,19 +101,35 @@ mod stand_in {
 
 	#[tokio::test]
 	async fn cancel_ends_the_child_by_its_own_process() {
-		let folder = Folder::new("cancel", "sleep 30\n");
+		let folder = Folder::new("cancel", "exec sleep 30\n");
 		let (login, _, ended) = start(&folder.env()).await.unwrap();
-		let pid = folder.read("pid").trim().parse::<i32>().unwrap();
-		let alive = || rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap()).is_ok();
-		assert!(alive());
+		let pid = folder.pid("pid");
+		assert!(alive(pid));
 		login.cancel();
 		assert_eq!(ended.await.unwrap(), Err("the sign-in was cancelled".into()));
-		let gone = gs_base::clock::within(5_000, async {
-			while alive() {
-				gs_base::clock::sleep(20).await;
+		assert!(ends(pid).await, "the stand-in ended");
+	}
+
+	#[tokio::test]
+	async fn the_browser_a_sign_in_opened_stays_open_after_it() {
+		for (name, then, cancels) in [("browser-done", "", false), ("browser-cancel", "exec sleep 30\n", true)] {
+			// The stand-in's browser is its child and holds its outputs, as one started on Linux does.
+			let folder = Folder::with_script(name, &format!("echo $$ > \"$dir/pid\"\nsleep 30 &\necho $! > \"$dir/browser\"\necho '{LINK}'\n{then}"));
+			let (login, _, ended) = start(&folder.env()).await.unwrap();
+			let browser = folder.pid("browser");
+			if cancels {
+				login.cancel();
 			}
-		});
-		assert!(gone.await.is_some(), "the stand-in ended");
+			let ended = gs_base::clock::within(10_000, ended).await;
+			let stand_in_ended = ends(folder.pid("pid")).await;
+			gs_base::clock::sleep(200).await;
+			let stayed = alive(browser);
+			let _ = rustix::process::kill_process(browser, rustix::process::Signal::KILL);
+			assert!(stayed, "{name}: the browser stays open");
+			assert!(stand_in_ended, "{name}: the sign-in itself ended");
+			let expected = if cancels { Err("the sign-in was cancelled".to_owned()) } else { Ok(()) };
+			assert_eq!(ended.expect("told while the browser is open").unwrap(), expected, "{name}");
+		}
 	}
 
 	#[tokio::test]

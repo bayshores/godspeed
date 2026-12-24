@@ -31,9 +31,9 @@ fn shown(value: Option<&Json>) -> String {
 	value.map_or_else(|| "undefined".to_owned(), stringify)
 }
 
-/// Trimmed, whitespace runs one space, cut to `max` UTF-16 units.
-pub(super) fn squash(raw: &str, max: i64) -> String {
-	text::slice16(&collapse_spaces(text::trim(raw)), 0, Some(max))
+/// Trimmed, whitespace runs one space, cut to at most `max` UTF-16 units.
+pub(super) fn squash(raw: &str, max: usize) -> String {
+	text::cut16(&collapse_spaces(text::trim(raw)), max)
 }
 
 /// A list whose entries are all strings.
@@ -325,6 +325,8 @@ mod tests {
 			stringify(&d),
 			r#"{"id":"ddl_x","kind":"quiz","name":"Quiz 1","date":"2026-11-03","time":"09:30","fileIds":["f1","f2"],"source":"syllabus","assignmentFileId":"f3","done":false,"leftOutIds":["f3"]}"#
 		);
+		let long = new_deadline(&known(), &json!({ "kind": "quiz", "name": format!("{}\u{1f4d0}", "a".repeat(119)), "date": "2026-11-03" }), "i".into()).unwrap();
+		assert_eq!(long["name"].str_or_empty(), "a".repeat(119), "a long name was cut inside an emoji");
 		assert_eq!(code(new_deadline(&known(), &json!({ "kind": "x", "name": "", "date": "no", "time": "25:00" }), "i".into())), ("bad_time", "The time must be a 24-hour time written HH:MM (got \"25:00\")".to_owned()));
 		assert_eq!(code(new_deadline(&known(), &json!({ "name": "n", "date": "2026-11-03" }), "i".into())).1, "The kind must be exam, homework, quiz, project or interview (got undefined)");
 		assert_eq!(code(new_deadline(&known(), &json!({ "kind": "exam", "name": " ", "date": "2026-11-03" }), "i".into())), ("bad_name", "A deadline needs a name".to_owned()));

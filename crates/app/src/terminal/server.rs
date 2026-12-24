@@ -346,6 +346,9 @@ impl Terminal {
 		(self.awaiting_settle, self.joins_turn) = (load.running, load.running);
 		// A running turn's steps and card come after what it has said so far: `join_turn`.
 		if !load.running {
+			if let Some(failure) = &load.failure {
+				self.say_apart(&format!("{failure}\n\n")).await?;
+			}
 			self.show_waiting(&load).await?;
 			self.say_offer().await?;
 			// A card of work in the background comes last: a typed line answers it first.

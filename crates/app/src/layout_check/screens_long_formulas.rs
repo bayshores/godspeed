@@ -110,6 +110,7 @@ fn long_formulas_in_an_answered_question_stay_inside_its_card() {
 	record.items = vec![RecordItem::Answered(AnsweredRecord {
 		tool_call_id: "q_long".into(),
 		question: "What is the sum?".into(),
+		details: None,
 		options: Vec::new(),
 		is_choice: false,
 		is_code: false,

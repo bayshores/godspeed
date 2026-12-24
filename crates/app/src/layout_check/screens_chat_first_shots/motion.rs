@@ -72,6 +72,7 @@ fn check_m3_answer_fold(now: i64) {
 		Some(AnsweredRecord {
 			tool_call_id: "q_choice".into(),
 			question: choice_question().question,
+			details: None,
 			options: vec!["About 99%".into(), "About 50%".into(), "About 9%".into(), "About 1%".into()],
 			is_choice: true,
 			is_code: false,
@@ -109,6 +110,7 @@ fn check_m4_skip_fold(now: i64) {
 		Some(AnsweredRecord {
 			tool_call_id: "q_choice".into(),
 			question: choice_question().question,
+			details: None,
 			options: vec!["About 99%".into(), "About 50%".into(), "About 9%".into(), "About 1%".into()],
 			is_choice: true,
 			is_code: false,

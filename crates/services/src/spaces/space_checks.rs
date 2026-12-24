@@ -335,6 +335,7 @@ fn check_ended(end: &CheckEnd, reasons: &[Reason], outcome: Result<String, RunEr
 	if end.app.stores.spaces.get_space(&end.space_id).is_none() {
 		return;
 	}
+	let finished = outcome.is_ok();
 	let said = match outcome {
 		Ok(text) => {
 			change_record(&end.app, |r| r.mark(reasons));
@@ -351,16 +352,21 @@ fn check_ended(end: &CheckEnd, reasons: &[Reason], outcome: Result<String, RunEr
 		}
 	};
 	if let Some(check) = &writes.check {
-		keep_run(&end.app, &end.space_id, std::mem::take(&mut *check.copies.lock()), agent, said);
+		let kept = keep_run(&end.app, &end.space_id, std::mem::take(&mut *check.copies.lock()), agent, said.clone());
+		// The learner asked for this check, so one that found nothing to change says so too.
+		if finished && !kept {
+			end.app.events.emit(EventKind::SpaceChecked, json!({ "spaceId": end.space_id, "agent": agent, "said": said }));
+		}
 	}
 }
 
-/// A run that changed something is kept for Undo and announced with its lines.
-fn keep_run(app: &App, space_id: &str, mut copies: Copies, agent: &str, said: Option<String>) {
+/// A run that changed something is kept for Undo and announced with its lines. Answers whether it
+/// did.
+fn keep_run(app: &App, space_id: &str, mut copies: Copies, agent: &str, said: Option<String>) -> bool {
 	copies.deadlines.retain(|(_, c)| c.before.as_ref() != Some(&c.after));
 	copies.fields.retain(|f| f.before != f.after);
 	if copies.is_empty() {
-		return;
+		return false;
 	}
 	let record = app.stores.spaces.get_space(space_id).unwrap_or_default();
 	let names: HashMap<String, String> = record["files"].items().iter().map(|f| (f["id"].str_or_empty().to_owned(), f["name"].str_or_empty().to_owned())).collect();
@@ -369,6 +375,7 @@ fn keep_run(app: &App, space_id: &str, mut copies: Copies, agent: &str, said: Op
 	let id = ids::uuid_hex("chk", 12);
 	app.spaces.checks.keep(CheckRun { id: id.clone(), space_id: space_id.to_owned(), copies, put_back: Vec::new() });
 	app.events.emit(EventKind::SpaceChecked, json!({ "run": id, "spaceId": space_id, "agent": agent, "lines": lines, "said": said }));
+	true
 }
 
 /// Whether undoing `change` would take work from the learner. Removing an added deadline deletes
@@ -596,6 +603,24 @@ mod tests {
 		drop(runtime);
 		check_ended(&end, &reasons, Ok("Linked nothing.".to_owned()), &writes, "Claude Code");
 		assert_eq!(read_record(&app).asked.into_iter().collect::<Vec<_>>(), [exam], "a run that ended well marks its reasons");
+	}
+
+	#[test]
+	fn a_check_that_changed_nothing_is_announced_once_with_what_the_teacher_said() {
+		let root = scratch_dir("space-checks-nothing");
+		let app = test_app(&root);
+		let (space_id, _) = space_with_exam(&app);
+		let announced = |outcome: Result<String, RunError>| -> Vec<Json> {
+			let writes = RunWrites { check: Some(CheckWrites::new(&space_id)), ..RunWrites::default() };
+			let mut events = app.events.subscribe();
+			check_ended(&CheckEnd { app: app.clone(), space_id: space_id.clone() }, &[], outcome, &writes, "Quigley");
+			std::iter::from_fn(|| events.try_recv().ok()).filter(|e| e.kind == EventKind::SpaceChecked).map(|e| e.payload).collect()
+		};
+		let said = announced(Ok("I read the new file.\nMidterm 2 looks cancelled.\n".to_owned()));
+		assert_eq!(said, [json!({ "spaceId": space_id, "agent": "Quigley", "said": "Midterm 2 looks cancelled." })]);
+		assert_eq!(announced(Ok(String::new())), [json!({ "spaceId": space_id, "agent": "Quigley", "said": null })]);
+		assert_eq!(announced(Err(RunError::Failed("the agent went away".to_owned()))), [json!({ "spaceId": space_id, "failed": true })], "a failure is told once, as a failure");
+		assert!(announced(Err(RunError::Aborted)).is_empty(), "a stopped check says nothing");
 	}
 
 	fn check_run(app: &Arc<App>, space_id: &str) -> (Arc<RunWrites>, gs_agent::tools::space_actions::SpaceActions) {

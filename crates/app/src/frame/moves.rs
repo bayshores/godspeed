@@ -36,6 +36,7 @@ impl Frame {
 		self.arrive(&place, cx);
 		self.history.replace_current(place.clone());
 		self.place.set_instant(place);
+		self.shown_chat_is_opened();
 		self.sync_lesson_plan_right_column(cx);
 		self.close_gone_file(cx);
 		self.tell(cx);

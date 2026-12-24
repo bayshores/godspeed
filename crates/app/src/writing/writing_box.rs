@@ -13,8 +13,10 @@ use gpui_kit::component::input::{Escape, IndentInline, InputEvent, Paste, Textar
 use gpui_kit::component::{Size, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, Context, ElementId, Entity, EntityInputHandler as _, EventEmitter, SharedString, Subscription, Task, Window, div, px};
+use gs_base::base64;
+use gs_core::messages::attachments::is_pdf_type;
 
-use super::attachments::{AttachmentTray, DraftAttachment, WaitingFiles, draw_tray, read_attachment_paths};
+use super::attachments::{AttachmentTray, DraftAttachment, WaitingFiles, draw_tray, preview_image, read_attachment_paths};
 use super::calc_engine::calculate_versioned;
 use super::calc_parse::{answer_edit, find_calculation};
 use super::row::{CalcPreview, draw_calc_preview, draw_input_row};
@@ -230,6 +232,7 @@ impl WritingBox {
 			return;
 		}
 		self.tray.restore_drafts(prev);
+		self.make_previews(cx);
 		cx.emit(BoxEvent::Changed);
 		cx.notify();
 	}
@@ -431,6 +434,22 @@ impl WritingBox {
 		}
 	}
 
+	/// Makes the small copy that the chip of each picture draws and that is not made yet, away from the
+	/// window's thread.
+	fn make_previews(&mut self, cx: &mut Context<Self>) {
+		for file in self.tray.files().iter().filter(|file| file.preview.is_none() && !is_pdf_type(&file.attachment.mime_type)) {
+			let (id, data) = (file.id, file.attachment.data.clone());
+			cx.spawn(async move |this, cx| {
+				let preview = cx.background_executor().spawn(async move { preview_image(&base64::decode(&data)) }).await;
+				let _ = this.update(cx, |box_, cx| {
+					box_.tray.set_preview(id, preview);
+					cx.notify();
+				});
+			})
+			.detach();
+		}
+	}
+
 	/// Files are attached, and so is a picture that comes without words. Words go on to the input as
 	/// usual, also when a picture of them comes along, as Excel on Windows copies its cells.
 	fn paste_files(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
@@ -450,9 +469,10 @@ impl WritingBox {
 		}
 		if !paths.is_empty() || !images.is_empty() {
 			cx.stop_propagation();
-			for image in &images {
-				self.tray.add_clipboard_image(image);
+			for image in images {
+				self.tray.add_clipboard_image(&image);
 			}
+			self.make_previews(cx);
 			if !paths.is_empty() {
 				self.attach_paths(&paths, cx);
 			} else {
@@ -646,6 +666,28 @@ mod tests {
 		if let Some(parent) = file.parent() {
 			let _ = std::fs::remove_dir_all(parent);
 		}
+	}
+
+	#[test]
+	fn a_pasted_picture_gets_a_small_copy_for_its_chip() {
+		let mut cx = headless::context();
+		let (window, writing) = open(&mut cx);
+		let mut screen = Vec::new();
+		image::DynamicImage::new_rgb8(640, 480).write_to(&mut std::io::Cursor::new(&mut screen), image::ImageFormat::Bmp).unwrap();
+		cx.update(|cx| cx.write_to_clipboard(ClipboardItem { entries: vec![ClipboardEntry::Image(Image::from_bytes(ImageFormat::Bmp, screen))] }));
+		cx.update_window(window, |_, window, cx| window.press("cmd-v", cx)).unwrap();
+		cx.run_until_parked();
+		let kept = cx.update(|cx| writing.read(cx).tray.files()[0].preview.clone()).expect("a pasted picture has a preview");
+		assert_eq!(image::load_from_memory(kept.bytes()).unwrap().width(), 108);
+
+		// So does one that leaves the box before its copy is made, once it is back.
+		cx.update_window(window, |_, window, cx| window.press("cmd-v", cx)).unwrap();
+		let taken = cx.update(|cx| writing.update(cx, WritingBox::take_drafts));
+		assert!(taken.len() == 2 && taken[1].preview.is_none(), "the copy was made before the picture left");
+		cx.run_until_parked();
+		cx.update(|cx| writing.update(cx, |writing, cx| writing.restore_drafts(taken, cx)));
+		cx.run_until_parked();
+		assert!(cx.update(|cx| writing.read(cx).tray.files().iter().all(|file| file.preview.is_some())), "a picture put back shows as a plain file");
 	}
 
 	/// Windows hands over every form of a copy: Excel's cells as words and as a picture of them.

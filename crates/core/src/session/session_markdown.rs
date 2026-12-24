@@ -93,6 +93,11 @@ fn question_line(question: &Json) -> String {
 	labeled("**Q:**", &text)
 }
 
+/// A question's text and the details it came with, which `args` holds.
+fn asked_lines(question: &Json, args: &Json) -> Vec<String> {
+	[question_line(question)].into_iter().chain(trimmed(&args["details"]).map(str::to_owned)).collect()
+}
+
 /// The learner's thinking, `thinking ?? note` (`note` is the older key).
 fn thinking_of(details: &Json) -> &Json {
 	if details.get("thinking").is_some_and(|t| !t.is_null()) { &details["thinking"] } else { &details["note"] }
@@ -135,7 +140,7 @@ fn quiz_answer_lines(args: &Json, details: &Json) -> Vec<String> {
 /// A shown opener's blocks after its topic_done: the lead as the teacher's words, then its question.
 fn opener_blocks(opener: &Json) -> Vec<String> {
 	let mut blocks: Vec<String> = trimmed(&opener["lead"]).map(|lead| format!("### Teacher\n\n{}", cites_in_words(lead))).into_iter().collect();
-	blocks.push(format!("### Quiz\n\n{}", question_line(&opener["quiz"]["question"])));
+	blocks.push(format!("### Quiz\n\n{}", asked_lines(&opener["quiz"]["question"], &opener["quiz"]).join("\n\n")));
 	blocks
 }
 
@@ -162,13 +167,13 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static st
 			_ => "Recall check",
 		};
 		let question = if details["questionText"].as_str().is_some_and(|q| !q.is_empty()) { &details["questionText"] } else { &Json::Null };
-		let mut body = vec![question_line(question)];
+		let mut body = asked_lines(question, call_args);
 		body.extend(quiz_answer_lines(call_args, details));
 		return Some((heading, body));
 	}
 
 	if tool == Some("write_code") {
-		let mut body = vec![question_line(&details["questionText"])];
+		let mut body = asked_lines(&details["questionText"], call_args);
 		if details["dismissed"] == Json::Bool(true) {
 			body.push("The learner skipped this question.".to_owned());
 		} else if details["dontKnow"] == Json::Bool(true) {
@@ -205,7 +210,7 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static st
 
 	if tool == Some("ask_user_question") {
 		let question = if details["questionText"].as_str().is_some_and(|q| !q.is_empty()) { &details["questionText"] } else { &Json::Null };
-		let mut body = vec![question_line(question)];
+		let mut body = asked_lines(question, call_args);
 		let chosen = chosen_labels(details);
 		if let Some(text) = trimmed(&details["text"]) {
 			body.push(labeled("The learner answered:", text));
@@ -319,6 +324,23 @@ mod tests {
 			"# Lesson\n\n### Learner\n\nhello\n\n### Teacher\n\nHi there\n\n### Quiz\n\n**Q:** Pick\n\nThe learner answered incorrectly.\n\n*(their thinking: hm)*"
 		);
 		assert_eq!(session_markdown(&[], Some(""), MarkdownFor::Agent), "");
+	}
+
+	#[test]
+	fn a_question_keeps_the_code_or_limits_it_came_with() {
+		let call = |id: &str, tool: &str, details: &str| json!({ "type": "toolCall", "id": id, "name": tool, "arguments": { "details": details } });
+		let messages = [
+			assistant(json!([call("q1", "quiz", "`x = 3`"), call("q2", "write_code", "Return a double."), call("q3", "ask_user_question", " ")])),
+			result("quiz", "q1", json!({ "questionText": "What prints?", "correct": true })),
+			result("write_code", "q2", json!({ "questionText": "Write mean.", "dismissed": true })),
+			result("ask_user_question", "q3", json!({ "questionText": "Which first?", "dismissed": true })),
+		];
+		let read = session_markdown(&messages, None, MarkdownFor::Agent);
+		assert!(read.contains("**Q:** What prints?\n\n`x = 3`\n\n"), "{read}");
+		assert!(read.contains("**Q:** Write mean.\n\nReturn a double.\n\nThe learner skipped"), "{read}");
+		assert!(read.contains("**Q:** Which first?\n\nThe learner skipped"), "{read}");
+		let opener = opener_blocks(&json!({ "quiz": { "question": "What prints?", "details": "`x = 3`" } }));
+		assert_eq!(opener, ["### Quiz\n\n**Q:** What prints?\n\n`x = 3`"]);
 	}
 
 	#[test]

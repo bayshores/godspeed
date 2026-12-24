@@ -297,6 +297,13 @@ fn a_chat_is_answered_when_its_newest_message_that_is_no_marker_is_a_whole_reply
 	for stop in ["aborted", "error"] {
 		fx.store.save_messages(id, &[asked.clone(), result.clone(), json!({ "role": "assistant", "content": [], "stopReason": stop })]).unwrap();
 		assert_eq!((answered(), fx.store.list_chats()[0].get("cutOff").cloned()), (json!(false), Some(json!(true))), "{stop}");
+		// A line sent during a reply is saved after it, and answers nothing.
+		fx.store.save_messages(id, &[asked.clone(), json!({ "role": "assistant", "content": [], "stopReason": stop }), asked.clone()]).unwrap();
+		assert_eq!((answered(), fx.store.list_chats()[0].get("cutOff").cloned()), (json!(false), Some(json!(true))), "a line after {stop}");
+		// Closing the problem lets the cut reply go, and is no answer.
+		let closed = json!({ "role": "custom", "customType": "problem-dismissed", "content": "", "details": {} });
+		fx.store.save_messages(id, &[asked.clone(), json!({ "role": "assistant", "content": [], "stopReason": stop }), closed]).unwrap();
+		assert_eq!((answered(), fx.store.list_chats()[0].get("cutOff").cloned()), (json!(false), None), "a closed problem after {stop}");
 	}
 }
 

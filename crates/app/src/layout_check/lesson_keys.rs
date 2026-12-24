@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Focusable as _, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, Context, ElementId, Entity, Focusable as _, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, SharedString, Window, point, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::events::EventKind;
@@ -1140,12 +1140,45 @@ fn a_kept_pick_goes_once_its_step_or_problem_is_gone() {
 		.cx
 		.update_window(lesson.window, |_, window, cx| {
 			page.update(cx, |page, cx| {
-				page.open_dialog(LessonDialogKind::DiscardProblem, window, cx);
+				page.ask_discard_problem(window, cx);
 				page.confirm_dialog(window, cx);
 			})
 		})
 		.unwrap();
 	assert_eq!(lesson.read(|page| page.failure.clone()), None, "Discard problem left the kept pick");
+}
+
+#[test]
+fn discard_problem_never_drops_the_next_problem() {
+	let problem = |id: &'static str| OpenProblem { tool_call_id: id.into(), number: None, statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, test: None };
+	let open = |lesson: &mut Opened, id| lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem(id)), cx)));
+	let in_window = |lesson: &mut Opened, act: fn(&mut LessonPage, &mut Window, &mut Context<LessonPage>)| {
+		let page = lesson.page.clone();
+		lesson.cx.update_window(lesson.window, |_, window, cx| page.update(cx, |page, cx| act(page, window, cx))).unwrap();
+	};
+	let is_asked = |lesson: &mut Opened| lesson.read(|page| page.panels.dialog.as_ref().is_some_and(|modal| !modal.open.closing()));
+	let mut lesson = Opened::at(WIDE);
+
+	// The reply under way ends with the problem done and the next one open.
+	open(&mut lesson, "p1");
+	in_window(&mut lesson, LessonPage::ask_discard_problem);
+	open(&mut lesson, "p2");
+	in_window(&mut lesson, LessonPage::confirm_dialog);
+	assert!(lesson.read(|page| page.is_open_problem("p2")), "the answer about the first problem dropped the next one");
+	lesson.play(600);
+
+	// The question goes by itself once its problem is gone, and stays while a reload brings it back.
+	in_window(&mut lesson, LessonPage::ask_discard_problem);
+	open(&mut lesson, "p2");
+	lesson.play(600);
+	assert!(is_asked(&mut lesson), "a reload of the same problem took the question away");
+	open(&mut lesson, "p3");
+	lesson.play(600);
+	assert!(!is_asked(&mut lesson), "the question outlived its problem");
+
+	in_window(&mut lesson, LessonPage::ask_discard_problem);
+	in_window(&mut lesson, LessonPage::confirm_dialog);
+	assert!(lesson.read(|page| page.homework.open_problem.is_none()), "the problem asked about stayed");
 }
 
 #[test]

@@ -130,9 +130,11 @@ impl PluginSession {
 				if matches!(self.talk.handshake, Handshake::Failed(_)) {
 					return;
 				}
-				// The calls of the page's last load end here: a late reply could answer a new call of the same id.
+				// A late reply to the last load could answer a new call of the same id, and a page that
+				// loads itself again would never stop.
 				if self.talk.greets_again(message) {
-					self.host_calls.clear();
+					self.fail("the page loaded again".to_owned(), cx);
+					return;
 				}
 				let was_ready = self.talk.handshake == Handshake::Ready;
 				match self.talk.take_host_call(message, &self.uses) {
