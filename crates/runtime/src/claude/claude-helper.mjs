@@ -36,9 +36,11 @@ const ISOLATED_LESSON_TOOLS = ["Bash", "Read", "Write", "Edit", WEB_SEARCH_TOOL,
 /** Built-in tools blocked in isolated mode so deferred tool search is never advertised. */
 const ISOLATED_DISALLOWED_TOOLS = ["ToolSearch", "WaitForMcpServers"];
 
-/** Built-in tools blocked in own-tools mode: Monitor watches in the background, and SendMessage
- *  resumes a finished subagent there. Both report in a turn Claude Code starts by itself. */
-const OWN_TOOLS_DISALLOWED_TOOLS = ["Monitor", "SendMessage"];
+/** Built-in tools blocked in own-tools mode. Monitor watches in the background, and SendMessage
+ *  resumes a finished subagent there: both report in a turn Claude Code starts by itself. The rest
+ *  ask the learner through a permission question, which shows neither the question nor the plan:
+ *  godspeed's `ask_user_question` and `propose_plan` do that work with a card of their own. */
+const OWN_TOOLS_DISALLOWED_TOOLS = ["Monitor", "SendMessage", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"];
 
 /** Env flags of own-tools mode that keep all work inside the turn godspeed started. It shows no
  *  turn Claude Code starts by itself, so a report that arrives later would be lost. */
@@ -118,7 +120,8 @@ export function isIsolatedEnv(env = process.env) {
  *   user MCP servers (`settingSources: ["user"]`, `strictMcpConfig: false`) while keeping
  *   `CLAUDE.md` files, user `outputStyle`, and user shell or HTTP hooks out of lessons so only
  *   godspeed's own SDK hooks run. Keeps Claude Code's own built-in tools and `ToolSearch`, except
- *   what would report after the turn has ended (`OWN_TOOLS_DISALLOWED_TOOLS`, `NO_LATER_TURNS`).
+ *   what would report after the turn has ended or ask without showing its question
+ *   (`OWN_TOOLS_DISALLOWED_TOOLS`, `NO_LATER_TURNS`).
  * - `webSearch: false` (the learner switched web search off) leaves `WebSearch` out in both modes.
  *   `WebFetch` stays, for a link the learner gives.
  * @param {{ claudePath?: string; launcher?: string; useOwnTools?: boolean; builtinTools?: string[] | null; webSearch?: boolean }} options

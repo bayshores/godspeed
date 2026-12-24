@@ -439,6 +439,15 @@ mod tests {
 	}
 
 	#[test]
+	fn two_versions_of_a_file_pair_however_each_stores_its_accent() {
+		let (annotated, slides) = ("\u{dc}bung Graphen (annotated lecture).pdf", "U\u{308}bung Graphen (lecture slides).pdf");
+		assert_eq!(companion_identity(annotated), companion_identity(slides));
+		let files = [file("a", annotated, "study"), file("b", slides, "study")];
+		let groups = file_groups(&files);
+		assert_eq!(groups.iter().map(|group| group.items.len()).sum::<usize>(), 1, "{groups:?}");
+	}
+
+	#[test]
 	fn lecture_captions_never_swallow_homework_or_discussion_series() {
 		let mut files = Vec::new();
 		for n in 1..=10 {

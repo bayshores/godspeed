@@ -331,7 +331,7 @@ fn link_folder(app: &Arc<gs_services::App>, space_id: SharedString, paths: Vec<P
 }
 
 /// Puts what a pick's or a drop's work refused in a notice.
-pub(super) fn say_if_refused(result: Result<(), String>, cx: &mut App) {
+pub(crate) fn say_if_refused(result: Result<(), String>, cx: &mut App) {
 	if let Err(why) = result {
 		say_refused(why.into(), cx);
 	}
@@ -341,7 +341,7 @@ pub(super) fn say_if_refused(result: Result<(), String>, cx: &mut App) {
 /// with no page or window held, so a newer drop never drops an older one's answer and a closed
 /// window drops none. A new space the learner left meanwhile is kept for it, and removed here when
 /// nothing came in.
-fn fill_space(
+pub(crate) fn fill_space(
 	app: &Arc<gs_services::App>,
 	label: &'static str,
 	space_id: SharedString,

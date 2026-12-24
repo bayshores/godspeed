@@ -3,6 +3,7 @@
 //! message to the teacher.
 
 use gpui_kit::SharedString;
+use gs_core::messages::citations::cites_in_words;
 use gs_core::messages::lead_in::end_lead_in;
 use gs_core::session::problem_testing::{RUN_BEGAN, TestRun};
 use gs_core::session::question_core::choice_letter;
@@ -44,7 +45,8 @@ pub(super) const TRY_AGAIN: &str = "Press Enter here to try again.";
 /// when it opened) and thinking.
 pub(super) fn item_text(item: &RecordItem) -> Option<String> {
 	let text = match item {
-		RecordItem::Teacher(text) | RecordItem::Lead(text) | RecordItem::Aside(text) => text.to_string(),
+		RecordItem::Teacher(text) | RecordItem::Lead(text) => cites_in_words(text),
+		RecordItem::Aside(text) => text.to_string(),
 		RecordItem::UpNext(title) => format!("Up next: {title}"),
 		RecordItem::PlanEnded { .. } => "Study plan ended".to_owned(),
 		RecordItem::Concluded(done) => concluded_text(done),
@@ -479,6 +481,8 @@ mod tests {
 	#[test]
 	fn the_record_prints_the_teachers_side_and_leaves_out_the_learners() {
 		assert_eq!(item_text(&RecordItem::Teacher("A pointer holds an address.".into())), Some("A pointer holds an address.".to_owned()));
+		assert_eq!(item_text(&RecordItem::Teacher("Sets[[f_1a2b3c4d5e6f/p. 12/Week 6 slides.pdf]] hold no order.".into())), Some("Sets (Week 6 slides.pdf, p. 12) hold no order.".to_owned()));
+		assert_eq!(item_text(&RecordItem::Lead("Next, queues[[f_1a2b3c4d5e6f/p. 12/Week 6 slides.pdf]].".into())), Some("Next, queues (Week 6 slides.pdf, p. 12).".to_owned()));
 		assert_eq!(item_text(&RecordItem::Aside("Stopped".into())), Some("Stopped".to_owned()));
 		assert_eq!(item_text(&RecordItem::UpNext("Base rates".into())), Some("Up next: Base rates".to_owned()));
 		assert_eq!(item_text(&RecordItem::PlanEnded { id: "pe1".into(), can_resume: true }), Some("Study plan ended".to_owned()));

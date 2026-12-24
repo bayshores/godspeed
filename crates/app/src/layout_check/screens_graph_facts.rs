@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, ScrollDelta, point, px, size};
 use gs_base::clock;
 use gs_services::graph::graph::DeleteNodesOutcome;
 
@@ -21,7 +21,7 @@ use crate::kit::{ctl, dialog, reg};
 use crate::look::compose::Width;
 use crate::pages::graph::AskedFrom;
 use crate::pages::{Place, SpacePage};
-use crate::records::graph::GraphData;
+use crate::records::graph::{GraphData, GraphProposition};
 
 const SPACE_ID: &str = "spc_prob";
 
@@ -302,6 +302,59 @@ fn a_groups_arrow_names_its_group() {
 	assert_eq!(label_of(&mut cx, window, arrow.clone()), Some(format!("Unfold {group}")));
 	click_and_settle(&mut cx, window, arrow.clone());
 	assert_eq!(label_of(&mut cx, window, arrow), Some(format!("Fold {group}")));
+}
+
+/// The fixture with 400 facts in All facts, all born in one chat, and every seventh of them rare.
+fn many_facts() -> GraphData {
+	let mut data = populated_graph_fixture();
+	let snap = data.snapshot.as_mut().expect("the fixture has a snapshot");
+	let one = snap.propositions[0].clone();
+	snap.propositions = (0..400_usize)
+		.map(|ix| {
+			let statement = if ix.is_multiple_of(7) { "A rare one." } else { "A common one." };
+			GraphProposition { id: format!("f_{ix}").into(), name: format!("Fact {ix:03}").into(), statement: statement.into(), ..one.clone() }
+		})
+		.collect();
+	data
+}
+
+fn in_sight(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: gpui_kit::ElementId) -> bool {
+	cx.update_window(window, |_, window, _| window.try_find(id).is_some_and(|el| el.visible())).unwrap()
+}
+
+/// Turns the wheel over All facts' list until its first row is far above the view.
+fn scroll_facts_down(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.update_window(window, |_, window, cx| window.scroll(reg("scroll:graph:all-facts"), ScrollDelta::Pixels(point(px(0.), px(-8000.))), cx)).unwrap();
+	settle(cx, window);
+	assert!(!in_sight(cx, window, ctl("graph", "pick-group-0")), "the list did not scroll");
+}
+
+/// A changed search shows its first matches at once, and the sheet opens at its list's top, however
+/// far down the list stood.
+#[test]
+fn all_facts_shows_its_first_rows_after_a_search_or_a_new_opening() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	cx.update(|cx| graph.update(cx, |g, cx| g.land_fixture(many_facts(), Vec::new(), cx)));
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("graph", "all-facts"));
+	click_and_settle(&mut cx, window, ctl("graph", "fold-group-0"));
+
+	scroll_facts_down(&mut cx, window);
+	let search = cx.update(|cx| graph.read(cx).facts_search.clone());
+	cx.update_window(window, |_, window, cx| search.update(cx, |input, cx| input.replace_all("rare", window, cx))).unwrap();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	assert!(in_sight(&mut cx, window, ctl("graph", "pick-fact-0-0")), "the first match is not in sight right after the search changed");
+
+	cx.update_window(window, |_, window, cx| search.update(cx, |input, cx| input.replace_all("", window, cx))).unwrap();
+	settle(&mut cx, window);
+	scroll_facts_down(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("graph-all-facts", "close"));
+	wait(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("graph", "all-facts"));
+	assert!(in_sight(&mut cx, window, ctl("graph", "pick-group-0")), "All facts opened partway down its list");
 }
 
 #[test]

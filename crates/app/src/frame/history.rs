@@ -19,9 +19,10 @@ impl Frame {
 		self.step(passed, History::forward, cx);
 	}
 
-	/// Whether Back or Forward may stop at `place`: it is still there, and it is not the page shown.
+	/// Whether Back or Forward may stop at `place`: it is still there, and it is not the page shown,
+	/// nor the "+" page while a space is open, as that only leads to the start place.
 	fn leads_on(&self, place: &Place, cx: &App) -> bool {
-		place != self.place.shown() && !self.gone(place, cx)
+		place != self.place.shown() && !self.gone(place, cx) && (*place != Place::NewSpace || self.start_space(cx).is_none())
 	}
 
 	/// Takes `step` over the `passed` places that lead nowhere, and on to the one after them. With

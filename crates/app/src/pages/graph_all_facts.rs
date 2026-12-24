@@ -4,13 +4,14 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, Window, px};
 use gs_services::graph::graph::{DeleteNodesOutcome, delete_graph_nodes};
 
 use super::graph::{AskedFrom, DeleteAsk, GraphPage};
 use crate::bridge;
 use crate::derive::all_facts::{AskedFact, FactSort, delete_stopped};
 use crate::kit::dialog;
+use crate::motion::scroll;
 use crate::records::graph::GraphData;
 
 impl GraphPage {
@@ -19,7 +20,7 @@ impl GraphPage {
 		self.all_facts.as_ref().is_some_and(|open| !open.closing())
 	}
 
-	/// Opens the All facts sheet over the Graph, its search cleared.
+	/// Opens the All facts sheet over the Graph at its list's top, its search cleared.
 	pub(crate) fn open_all_facts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.all_facts_open() || !self.data.ready().is_some_and(|d| d.can_list_facts()) {
 			return;
@@ -28,6 +29,7 @@ impl GraphPage {
 			self.facts_search.update(cx, |input, cx| input.set_value("", window, cx));
 		}
 		self.facts_query.clear();
+		scroll::place(&self.facts_scroll, px(0.));
 		// The panel's question goes, unless its delete is running and still has to say how it went.
 		self.drop_panel_ask();
 		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());

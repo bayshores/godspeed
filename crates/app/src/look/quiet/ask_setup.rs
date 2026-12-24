@@ -142,7 +142,7 @@ fn fix_button(model: &SetupCard, thing: &str, fix: &SetupFix, cx: &App) -> Key {
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
 			.child(Words::new("Sign in", Role::MainKey, tokens.text.on_main).named(PAGE, thing))
-			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_login(cx))),
+			.on_click(move |_, window, cx| ask.update(cx, |page, cx| page.start_setup_login(window, cx))),
 		SetupFix::Update => Key::new(ctl(PAGE, thing), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)

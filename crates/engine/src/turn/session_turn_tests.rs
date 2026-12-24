@@ -226,6 +226,41 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 	assert!(steers.iter().any(|m| gs_json::stringify(m).contains(reason)), "Codex received the refusal reason as a steer: {steers:?}");
 }
 
+/// The agent's refused command may come back after Stop and before the turn's end, and a turn
+/// started by a background job asks nobody: neither is saved as the learner's refusal.
+#[tokio::test]
+async fn a_command_refused_by_stop_or_by_a_job_turn_is_not_saved_as_the_learners_refusal() {
+	let saved = |refuse_asks: Option<&str>, stop: bool| {
+		let turn = SessionTurn::new(SessionTurnSpec {
+			open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+			host: ToolHost::new(Vec::new(), HashSet::new()),
+			check_text: Box::new(|text: &str, _| text.to_owned()),
+			model: agent_model(),
+			used_tool_call_ids: Vec::new(),
+			refuse_asks: refuse_asks.map(str::to_owned),
+			allow_asks: None,
+			approve: None,
+		});
+		let mut calls = CallQueue::new();
+		let mut own = |done, output| {
+			let event = SessionEvent::OwnTool { id: "b1".into(), name: "Bash".into(), input: json!({ "command": "ls" }), done, output, is_error: done };
+			turn.take(event, &mut calls);
+		};
+		own(false, None);
+		if stop {
+			turn.abort();
+		}
+		own(true, Some(json!(TOOL_REFUSED)));
+		let messages = turn.messages();
+		let marker = messages.iter().find(|m| m["customType"].as_str() == Some("own-tool")).unwrap_or_else(|| panic!("no own-tool marker: {messages:?}"));
+		assert_eq!(marker["details"]["isError"], json!(true));
+		marker["details"]["output"].str_or_empty().to_owned()
+	};
+	assert_eq!(saved(None, false), TOOL_REFUSED);
+	assert_eq!(saved(None, true), TOOL_STOPPED);
+	assert_eq!(saved(Some("Nobody was asked."), false), "Nobody was asked.");
+}
+
 #[tokio::test]
 async fn a_learner_turn_waits_for_approval_instead_of_refusing() {
 	let pending = Arc::new(Mutex::new(None::<oneshot::Sender<Verdict>>));
@@ -604,6 +639,40 @@ async fn codex_steer_holds_before_send_and_falls_back_to_held_when_rpc_fails() {
 		!turn.messages().iter().any(|m| m["id"].as_str() == Some("steer_failed")),
 		"a failed Codex steer must never be recorded as delivered in the transcript"
 	);
+}
+
+/// After a clean end no native turn follows that could answer a line. After a question or a Stop the
+/// line is kept on purpose: the chat saves it for the next turn.
+#[tokio::test]
+async fn a_reply_that_ended_cleanly_turns_a_line_away_and_one_ended_by_a_question_or_stop_keeps_it() {
+	for (how, kept) in [("clean", false), ("question", true), ("stop", true)] {
+		let step = if how == "question" { gs_runtime::fake::FakeStep::Tool { name: "look".to_owned(), args: json!({}) } } else { gs_runtime::fake::FakeStep::Text("done".to_owned()) };
+		let runtime = Arc::new(gs_runtime::fake::FakeAgent::new(vec![vec![step]]).runtime());
+		let tool: Arc<dyn Tool> = Arc::new(Logged { name: "look", schema: json!({ "type": "object", "properties": {} }), log: Arc::default(), go: Arc::new(Semaphore::new(1)) });
+		let turn = SessionTurn::new(SessionTurnSpec {
+			open: Box::new(move |_| {
+				let runtime = runtime.clone();
+				Box::pin(async move {
+					let session = Arc::new(runtime.open(test_spec()).await?);
+					Ok(Opened { session, input: vec![Part::Text("hi".to_owned())], knew: false })
+				})
+			}),
+			host: ToolHost::new(vec![tool], HashSet::from(["look".to_owned()])),
+			check_text: Box::new(|text: &str, _| text.to_owned()),
+			model: agent_model(),
+			used_tool_call_ids: Vec::new(),
+			refuse_asks: None,
+			allow_asks: None,
+			approve: None,
+		});
+		if how == "stop" {
+			turn.abort();
+		}
+		assert_eq!(clock::within(2_000, turn.run()).await.expect("the turn must end"), Ok(()));
+		let late = json!({ "id": "steer_late", "role": "user", "content": "what does stride mean?" });
+		assert_eq!(turn.steer(late), kept, "{how}");
+		assert_eq!(turn.state.lock().held.len(), usize::from(kept), "{how}");
+	}
 }
 
 #[tokio::test]

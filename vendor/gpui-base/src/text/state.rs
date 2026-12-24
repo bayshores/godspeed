@@ -1,4 +1,4 @@
-// Modified for godspeed: the letter reveal: gpui's clock, frames at the screen's rate, a shared start kept, `set_writing` and `take_caret_foot`; a selection kept by a replacement that changes only what follows it; the link a press took hold of (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: the letter reveal: gpui's clock, frames at the screen's rate, a shared start kept, `set_writing` and `take_caret_foot`; a selection kept by a replacement that changes only what follows it; the link a press took hold of; a reference link that opens the address of its definition (NOTICE-MODIFICATIONS.md).
 use futures::Stream as _;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
@@ -765,25 +765,43 @@ impl TextViewState {
         let mut lost = false;
         match parsed_update.result {
             Ok(mut content) => {
+                let old_blocks = &self.parsed_content.document.blocks;
+                // Modified for godspeed: the first block that reads differently now, when an
+                // append had the whole text parsed again.
+                let changed = (parsed_update.selection_compatible && parsed_update.full_parse)
+                    .then(|| {
+                        (old_blocks.iter().zip(content.document.blocks.iter()))
+                            .position(|(old, new)| old != new)
+                    })
+                    .flatten();
+                let changed_earlier = changed.is_some_and(|ix| ix + 1 < old_blocks.len());
                 // Modified for godspeed: after a small replacement the parser's blocks are not the
                 // ones on screen, so an append carries the selection over too.
-                if !parsed_update.full_parse || self.keeps_selection {
+                if parsed_update.selection_compatible || self.keeps_selection {
                     carried = self.carry_selection(&mut content.document);
                 }
                 // Modified for godspeed: a held selection is not made again from its points, so
-                // one the new blocks can not take over goes, rather than stay in half of them. The
-                // next move of a drag makes its selection again.
-                lost = self.preserve_inline_selection
+                // one the new blocks can not take over goes, rather than stay in half of them. So
+                // does one whose points show other words now, as a block above the last one
+                // changed. The next move of a drag makes its selection again.
+                lost = (self.preserve_inline_selection || changed_earlier)
                     && !self.is_selecting
                     && !self.select_all
                     && !carried
                     && (self.parsed_content.document.blocks.iter())
                         .any(|block| block.has_selection());
                 let append = parsed_update.selection_compatible && !parsed_update.full_parse;
-                if append && self.full_update_revision <= self.committed_revision {
+                if parsed_update.selection_compatible
+                    && self.full_update_revision <= self.committed_revision
+                {
                     self.splice_appended_blocks(&content.document);
                 }
                 self.reconcile_range_highlights(&content.document, parsed_update.revision, append);
+                // Modified for godspeed: a fade counts letters of the old words, so it is made
+                // again from the first block that changed.
+                if let Some(span) = changed.and_then(|ix| content.document.blocks[ix].span()) {
+                    self.stream_fade.note_extend(span.start);
+                }
                 self.stream_fade.record(
                     &self.parsed_content.document,
                     &content.document,
@@ -1504,7 +1522,18 @@ impl Future for UpdateFuture {
                     let hit_coalesce_budget =
                         merge_pending_options(&mut options, self.rx.as_ref().get_ref());
 
-                    let res = parse_content(self.format, self.content.clone(), &options);
+                    let mut res = parse_content(self.format, self.content.clone(), &options);
+                    // Modified for godspeed: a link reads as one only when it is parsed together
+                    // with its definition, which can stand before or after it, so a text that
+                    // holds a definition is parsed whole.
+                    if options.append
+                        && let Ok(content) = &res
+                        && !content.node_cx.link_refs.is_empty()
+                    {
+                        options.pending_text = content.document.source.to_string();
+                        options.append = false;
+                        res = parse_content(self.format, ParsedContent::default(), &options);
+                    }
                     if let Ok(content) = &res {
                         self.content = content.clone();
                     }
@@ -1631,8 +1660,11 @@ fn parse_content(
             format!("{}{}", content.document.source, options.pending_text).into();
         Arc::make_mut(&mut content.document.blocks)
             .extend(Arc::unwrap_or_clone(new_document.blocks));
+        // Modified for godspeed: the render looks a link's address up here.
+        content.node_cx.link_refs.extend(node_cx.link_refs);
     } else {
         content.document = new_document;
+        content.node_cx.link_refs = node_cx.link_refs;
     }
 
     Ok(content)
@@ -1912,6 +1944,39 @@ mod tests {
                 assert_eq!(selected(&state, cx), (String::new(), String::new()));
             }
         }
+
+        /// Adds `text` to the end, as a reply that is still being written does.
+        fn push(state: &Entity<TextViewState>, text: &str, cx: &mut VisualTestContext) {
+            state.update(cx, |state, cx| state.push_str(text, cx));
+            cx.run_until_parked();
+        }
+
+        #[gpui::test]
+        fn words_above_a_link_stay_selected_when_its_definition_arrives(cx: &mut TestAppContext) {
+            let words = ("words".to_string(), "words".to_string());
+            let (state, cx) = setup(&format!("{FIRST}\n\nSee [the manual][1].\n\nMore."), cx);
+            pick(&state, ((FIRST, 6), (FIRST, 11)), 1, cx);
+            assert_eq!(selected(&state, cx), words);
+
+            for piece in ["\n\n[1]: https://exa", "mple.com", "\n\nThe end."] {
+                push(&state, piece, cx);
+                state.read_with(cx, |state, _| {
+                    assert!(state.rendered_text().as_str().contains("See the manual."));
+                });
+                assert_eq!(selected(&state, cx), words, "after {piece:?}");
+            }
+        }
+
+        #[gpui::test]
+        fn a_selection_goes_when_a_definition_changes_its_words(cx: &mut TestAppContext) {
+            let linked = "Read [the manual][1] first.";
+            let (state, cx) = setup(&format!("{linked}\n\nMore."), cx);
+            pick(&state, ((linked, 21), (linked, 26)), 1, cx);
+            assert_eq!(selected(&state, cx).0, "first");
+
+            push(&state, "\n\n[1]: https://example.com", cx);
+            assert_eq!(selected(&state, cx), (String::new(), String::new()));
+        }
     }
 
     mod stream_fade {
@@ -2100,6 +2165,21 @@ mod tests {
 
             assert_eq!(fades(&state, TextLeafKey::block(0), cx), None);
             assert_eq!(fades(&state, TextLeafKey::block(7), cx), Some(vec![0..6]));
+        }
+
+        /// A definition that arrives shortens a paragraph whose last words still fade.
+        #[gpui::test]
+        fn a_definition_fades_the_words_it_changes_again(cx: &mut TestAppContext) {
+            let state = fading_state("[one] two", cx);
+            state.update(cx, |state, cx| state.push_str(" four\n\nthree", cx));
+            cx.run_until_parked();
+            assert_eq!(fades(&state, TextLeafKey::block(0), cx), Some(vec![9..14]));
+
+            state.update(cx, |state, cx| {
+                state.push_str("\n\n[one]: https://example.com", cx)
+            });
+            cx.run_until_parked();
+            assert_eq!(fades(&state, TextLeafKey::block(0), cx), Some(vec![0..12]));
         }
 
         #[gpui::test]
@@ -2561,6 +2641,67 @@ mod tests {
             parsed.read_with(cx, |state, _| state.source())
         );
         assert_eq!(parsed_blocks(&streamed, cx), parsed_blocks(&parsed, cx));
+    }
+
+    /// The address each link in a paragraph opens, as the render looks it up.
+    fn link_urls(state: &Entity<TextViewState>, cx: &mut TestAppContext) -> Vec<String> {
+        state.read_with(cx, |state, cx| {
+            let content = &state.parsed_content;
+            let mut urls = Vec::new();
+            for block in content.document.blocks.iter() {
+                let BlockNode::Paragraph(paragraph) = block else {
+                    continue;
+                };
+                for (_, mark) in paragraph.children.iter().flat_map(|node| &node.marks) {
+                    let link = mark.link.as_ref();
+                    urls.extend(
+                        link.and_then(|link| content.node_cx.link(link, cx))
+                            .map(|link| link.url.to_string()),
+                    );
+                }
+            }
+            urls
+        })
+    }
+
+    #[gpui::test]
+    fn a_reference_link_opens_the_address_of_its_definition(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let long = "word ".repeat(MAX_SYNC_FULL_REPLACE_BYTES / 5 + 1);
+        for filler in ["", long.as_str()] {
+            let text = format!("See [the manual][1].\n\n{filler}\n\n[1]: https://example.com");
+            let state = cx.update(|cx| cx.new(|cx| TextViewState::markdown(&text, cx)));
+            cx.run_until_parked();
+            assert_eq!(link_urls(&state, cx), ["https://example.com"]);
+        }
+    }
+
+    #[gpui::test]
+    fn a_streamed_reference_link_matches_a_full_parse(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let streamed = cx.update(|cx| cx.new(|cx| TextViewState::markdown("See [the", cx)));
+        cx.run_until_parked();
+
+        let mut text = "See [the".to_string();
+        // Pieces cut a link, and the address of its definition. The last link comes after the
+        // definition it uses.
+        let whole = "https://example.com";
+        let pieces: [(&str, &[&str]); 4] = [
+            (" manual][1].\n\nMore.", &[]),
+            ("\n\n[1]: https://exa", &["https://exa"]),
+            ("mple.com", &[whole]),
+            ("\n\nAnd [here][1].", &[whole, whole]),
+        ];
+        for (piece, urls) in pieces {
+            text.push_str(piece);
+            streamed.update(cx, |state, cx| state.push_str(piece, cx));
+            cx.run_until_parked();
+            assert_eq!(link_urls(&streamed, cx), urls, "after {piece:?}");
+
+            let parsed = cx.update(|cx| cx.new(|cx| TextViewState::markdown(&text, cx)));
+            cx.run_until_parked();
+            assert_eq!(parsed_blocks(&streamed, cx), parsed_blocks(&parsed, cx));
+        }
     }
 
     #[gpui::test]
@@ -3842,6 +3983,25 @@ mod tests {
 
             state.read_with(cx, |state, _| {
                 assert_eq!(state.list_state.item_count(), 201);
+            });
+            assert_unmoved(&state, top, cx);
+        }
+
+        #[gpui::test]
+        fn a_definition_that_arrives_keeps_the_scroll_position(cx: &mut TestAppContext) {
+            let text = format!("[link][1]\n\n{}", paragraphs(200));
+            let (state, cx) = window(&text, Container::Scrollable, cx);
+            reveal(&state, "paragraph 100", cx);
+            let top = scroll_top(&state, cx);
+            assert!(top.item_ix > 0, "{top:?}");
+
+            let end = "\n\n[1]: https://example.com\n\nThe end.";
+            state.update(cx, |state, cx| state.push_str(end, cx));
+            cx.run_until_parked();
+            draw(cx);
+
+            state.read_with(cx, |state, _| {
+                assert!(state.rendered_text().as_str().starts_with("link\n"));
             });
             assert_unmoved(&state, top, cx);
         }

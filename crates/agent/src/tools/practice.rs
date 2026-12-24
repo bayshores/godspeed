@@ -153,11 +153,17 @@ fn listed_problem(list: &Arc<dyn ProblemList>, number: &str) -> Result<Json, Jso
 }
 
 /// Names silently become ids, so the record carries the canonical ones (the mastery trace groups on
-/// them); an unresolvable string passes through for the pose to reject. An empty list means "no
-/// targets" and is healed away, so the record's form is tagged or absent, never empty.
+/// them); an unresolvable string passes through for the pose to reject. One bare word is a list of
+/// one. An empty list, a blank word or the word null means "no targets" and is healed away, so the
+/// record's form is tagged or absent, never empty.
 fn normalize_target(mut args: Json, graph_nodes: Option<&GraphNodes>) -> Json {
 	let Some(obj) = args.as_obj_mut() else { return args };
-	let target = obj.get("target").and_then(Json::as_arr).cloned();
+	let target = match obj.get("target") {
+		Some(Json::Arr(list)) => Some(list.clone()),
+		// The argument check makes a list of one value too, but it runs after this.
+		Some(word @ Json::Str(text)) if !matches!(text.trim(), "" | "null") => Some(vec![word.clone()]),
+		_ => None,
+	};
 	match (graph_nodes, target) {
 		(None, Some(target)) if target.is_empty() => {
 			obj.remove("target");
@@ -579,6 +585,25 @@ mod tests {
 		assert!(!offered(&off));
 		let sent = off.execute(json!({ "statement": "s", "mode": "recall", "modelSolution": "m", "figure": "<svg viewBox=\"0 0 1 1\"></svg>" }), ToolContext { tool_call_id: "p1".to_owned(), abort: Abort::new() }).await.unwrap();
 		assert_eq!(sent["isError"], json!(true), "a figure sent anyway is refused, never dropped unsaid: {sent:?}");
+	}
+
+	#[tokio::test]
+	async fn a_target_sent_as_one_word_is_a_list_of_one() {
+		let nodes: GraphNodes = Arc::new(|| vec![json!({ "id": "n_a", "name": "Alpha" })]);
+		let tree = json!({ "nodes": [{ "id": "reg" }], "edges": [] });
+		let tools = study_problem_tools(&TurnGate::new(false), planned_record(tree, vec![]), Some(nodes), plan(), &no_pages(), None, PoseExtras::default());
+		let tool = tools.iter().find(|t| t.name() == "problem").unwrap();
+		let prepared = |target: Json| tool.prepare_arguments(json!({ "statement": "s", "mode": "recall", "modelSolution": "m", "nodeId": "reg", "target": target })).unwrap();
+		for word in ["n_a", "Alpha"] {
+			assert_eq!(prepared(json!(word))["target"], json!(["n_a"]), "{word}");
+		}
+		for none in [json!(""), json!(" "), json!("null"), json!("[]"), json!([]), Json::Null] {
+			assert!(prepared(none.clone()).get("target").is_none(), "{none:?} names no target");
+		}
+		let refused = run(&tools, "problem", prepared(json!("unknown"))).await;
+		assert!(refused["details"]["problems"][0].str_or_empty().starts_with("target [\"unknown\"] is not a known proposition"), "{refused:?}");
+		let posed = run(&tools, "problem", prepared(json!("Alpha"))).await;
+		assert_ne!(posed["isError"], json!(true), "{posed:?}");
 	}
 
 	/// A study chat's problem tool: in a folder chat whose folder holds the file `held`, or in the window.

@@ -48,15 +48,21 @@ pub fn send_to_user_text(block: &Json) -> Option<String> {
 	block["arguments"]["message"].as_str().filter(|m| !text::trim(m).is_empty()).map(str::to_owned)
 }
 
-/// The text a message shows the learner: plain text blocks and `send_to_user` messages, minus
-/// the calls in `failed`, with source marks written out in words.
+/// The text a message shows the learner, for a reader of plain text: `shown_text_of` with its source
+/// marks written out in words.
 pub fn user_facing_text_of(content: &Json, failed: Option<&HashSet<String>>) -> Vec<String> {
+	shown_text_of(content, failed).iter().map(|text| cites_in_words(text)).collect()
+}
+
+/// The text a message shows the learner as it is stored, source marks and all, for a reader that
+/// draws them: plain text blocks and `send_to_user` messages, minus the calls in `failed`.
+pub fn shown_text_of(content: &Json, failed: Option<&HashSet<String>>) -> Vec<String> {
 	match content {
 		Json::Str(s) => {
 			if text::trim(s).is_empty() {
 				vec![]
 			} else {
-				vec![cites_in_words(s)]
+				vec![s.clone()]
 			}
 		}
 		Json::Arr(blocks) => blocks
@@ -65,7 +71,6 @@ pub fn user_facing_text_of(content: &Json, failed: Option<&HashSet<String>>) -> 
 			.filter(|b| !(b["type"].as_str() == Some("toolCall") && failed.is_some_and(|f| b["id"].as_str().is_some_and(|id| f.contains(id)))))
 			.filter_map(|b| if b["type"].as_str() == Some("text") { b["text"].as_str().map(str::to_owned) } else { send_to_user_text(b) })
 			.filter(|t| !text::trim(t).is_empty())
-			.map(|t| cites_in_words(&t))
 			.collect(),
 		_ => vec![],
 	}
@@ -336,6 +341,13 @@ pub fn concluded_by_dismissal_pair(problem_call_id: &str) -> [Json; 2] {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_source_mark_is_kept_for_a_reader_that_draws_it_and_written_out_for_plain_text() {
+		let content = json!([{ "type": "text", "text": "Sets hold no order[[f_1a2b3c4d5e6f/p. 12/Week 6 slides.pdf]]." }]);
+		assert_eq!(shown_text_of(&content, None), ["Sets hold no order[[f_1a2b3c4d5e6f/p. 12/Week 6 slides.pdf]]."]);
+		assert_eq!(user_facing_text_of(&content, None), ["Sets hold no order (Week 6 slides.pdf, p. 12)."]);
+	}
 
 	#[test]
 	fn user_facing_text_skips_failed_calls() {

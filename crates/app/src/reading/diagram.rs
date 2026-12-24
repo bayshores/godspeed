@@ -13,6 +13,8 @@ use gpui_kit::{AnyElement, App, ClipboardItem, Entity, ImageSource, Pixels, Shar
 
 use super::code_copy::COPIED_FOR;
 use super::diagram_render::{DiagramPalette, DiagramState, evict_diagram, is_fence_incomplete, request_diagram};
+use super::repair::strip_quotes;
+use super::spans::quotes_ahead;
 use super::teacher_text::TeacherText;
 use crate::kit::figure_sheet::{figure_key, figure_sheet};
 use crate::kit::keys::{self, Key, KeyKind};
@@ -36,6 +38,17 @@ struct MermaidBlock {
 /// Whether a fenced block of language `lang` is drawn as a diagram, not as code.
 pub(super) fn is_diagram(lang: &str) -> bool {
 	lang.eq_ignore_ascii_case("mermaid")
+}
+
+/// The fence `raw` without the quote marks that start its later lines in a quote, and the space
+/// after them. `before` is the text ahead of it.
+fn unquoted_fence(raw: &str, before: &str) -> String {
+	let quotes = quotes_ahead(before);
+	let lines = raw.split('\n').enumerate().map(|(ix, line)| match strip_quotes(line, if ix == 0 { 0 } else { quotes }) {
+		(rest, 0) => rest,
+		(rest, _) => rest.strip_prefix(' ').unwrap_or(rest),
+	});
+	lines.collect::<Vec<_>>().join("\n")
 }
 
 /// Block `MarkdownPlugin` that renders fenced `mermaid` code blocks natively via `merman` + `resvg`.
@@ -75,9 +88,9 @@ impl MarkdownPlugin for MermaidDiagram {
 		if !is_diagram(code.lang.as_deref()?) {
 			return None;
 		}
-		let raw = cx.node_source(node).unwrap_or(&code.value);
-		let block_data = MermaidBlock { source: SharedString::from(code.value.clone()), incomplete: is_fence_incomplete(raw) };
-		Some(MarkdownNode::new(PLUGIN_NAME, block_data).text(raw).markdown(raw))
+		let raw = unquoted_fence(cx.node_source(node).unwrap_or(&code.value), &cx.source()[..node.position()?.start.offset]);
+		let block_data = MermaidBlock { source: SharedString::from(code.value.clone()), incomplete: is_fence_incomplete(&raw) };
+		Some(MarkdownNode::new(PLUGIN_NAME, block_data).text(raw.clone()).markdown(raw))
 	}
 
 	fn render(&self, node: &MarkdownNode, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -283,5 +296,26 @@ pub(crate) fn enlarged_diagram((source, view): (&SharedString, &Entity<FitView>)
 			fit_view(spec, view, img(ImageSource::Render(diagram.image)).size_full().into_any_element(), window, cx)
 		}
 		DiagramState::Failed(err) => Words::new(err, Role::Body, wrong).named("mermaid-focus", "error").wraps().into_any_element(),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_fence_in_a_quote_ends_where_it_closes_and_keeps_its_rows_indents() {
+		let raw = "```mermaid\n> mindmap\n>   root\n>\n>     leaf\n> ```";
+		let fence = unquoted_fence(raw, "> [!IMPORTANT]\n> ");
+		assert_eq!(fence, "```mermaid\nmindmap\n  root\n\n    leaf\n```");
+		assert!(!is_fence_incomplete(&fence));
+		let open = unquoted_fence("```mermaid\n> graph TD\n> A-->B", "> ");
+		assert!(is_fence_incomplete(&open), "a fence still being written counts as closed: {open:?}");
+	}
+
+	#[test]
+	fn a_fence_outside_a_quote_keeps_its_marks() {
+		let raw = "```mermaid\nsequenceDiagram\n> A\n```";
+		assert_eq!(unquoted_fence(raw, "> A quote.\n\n"), raw);
 	}
 }

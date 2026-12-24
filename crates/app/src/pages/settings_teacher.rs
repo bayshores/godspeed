@@ -130,7 +130,9 @@ impl SettingsTeacherPage {
 				if let Ok(name) = res {
 					let prev = this.teacher_name.clone();
 					this.teacher_name = name.clone().into();
-					if this.name_input.read(cx).value().trim() == prev.as_ref() {
+					// Writing a field drops its selection, caret and undo, so a name read again unchanged
+					// leaves it alone.
+					if name.as_str() != prev.as_ref() && this.name_input.read(cx).value().trim() == prev.as_ref() {
 						let _ = window_handle.update(cx, |_, window, cx| {
 							this.name_input.update(cx, |input, cx| input.set_value(name, window, cx));
 						});

@@ -24,7 +24,7 @@ pub(super) fn reading_of(name: &str) -> Option<&'static str> {
 	if is_recording_file(name) {
 		return None;
 	}
-	Some(if extension_of(name) == ".pdf" { "v5" } else { "v9" })
+	Some(if extension_of(name) == ".pdf" { "v5" } else { "v10" })
 }
 
 /// A recording's text keeps the name ".v2", so the ones already saved are found.

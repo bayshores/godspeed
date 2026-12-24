@@ -238,8 +238,8 @@ impl AskPage {
 		self.setup.update(cx, |s, cx| s.open_link(url, cx));
 	}
 
-	pub(crate) fn start_setup_login(&mut self, cx: &mut Context<Self>) {
-		self.setup.update(cx, AgentSetupState::start_login);
+	pub(crate) fn start_setup_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.setup.update(cx, |s, cx| s.start_login(window, cx));
 	}
 
 	pub(crate) fn submit_login_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {

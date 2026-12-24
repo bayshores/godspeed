@@ -9,6 +9,7 @@
 //! it is only read here, never written, made, listed or deleted.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -24,6 +25,9 @@ use gs_json::{Json, Obj, js_number, json, parse};
 
 use crate::app_file::write_stamped;
 use crate::file_cache::FileCache;
+
+/// The number of the newest reading of a terminal chat's old words, as `terminalRead` holds it.
+pub const TERMINAL_READING: i32 = 2;
 
 /// What a write to the old Talk chat answers.
 const TALK_KEPT: &str = "The Talk chat is kept as it was and can't be changed";
@@ -248,14 +252,16 @@ impl ChatStore {
 	}
 
 	/// Puts `words`, said in the teacher's terminal before the chat came to godspeed, before its
-	/// messages, and saves the agent `session` that goes on with it. `terminalRead` says the words
-	/// were looked for, so this happens once. Quiet like a plan save.
-	pub fn save_terminal_words(&self, id: &str, words: Vec<Json>, session: Json) -> Result<(), String> {
+	/// messages, in place of the `copied` ones an older reading put there, and saves the agent
+	/// `session` that goes on with it. `terminalRead` says which reading looked for the words, so
+	/// each looks once. Quiet like a plan save.
+	pub fn save_terminal_words(&self, id: &str, words: Vec<Json>, copied: Range<usize>, session: Json) -> Result<(), String> {
 		self.update(id, |record| {
-			let messages: Vec<Json> = words.into_iter().chain(record["messages"].items().iter().cloned()).collect();
+			let mut messages = record["messages"].items().to_vec();
+			messages.splice(copied, words);
 			set_field(record, "messages", messages);
 			set_field(record, "agentSession", session);
-			set_field(record, "terminalRead", true);
+			set_field(record, "terminalRead", TERMINAL_READING);
 		})
 		.map(drop)
 	}

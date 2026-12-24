@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use gs_base::config::VERSION;
 use gs_base::locks::LockKey;
+use gs_base::text::composed;
 use gs_base::{backup, fsx};
 use gs_core::spaces::file_state::FileKind;
 use gs_core::spaces::space_shortcuts::{safe_entry_name, unique_name};
@@ -135,7 +136,7 @@ fn move_space(app: &Arc<App>, space: &SheetSpace) -> (usize, bool) {
 	};
 	let files = record["files"].items();
 	let remembered: HashSet<&str> = record["movedSheets"].items().iter().filter_map(Json::as_str).collect();
-	let mut taken: HashSet<String> = files.iter().map(|file| file["name"].str_or_empty().to_lowercase()).collect();
+	let mut taken: HashSet<String> = files.iter().map(|file| composed(file["name"].str_or_empty()).to_lowercase()).collect();
 	let (mut added, mut waiting) = (Vec::new(), false);
 	for sheet in &space.sheets {
 		let from = format!("{id}/{}", sheet.deadline_id);
@@ -461,6 +462,19 @@ mod tests {
 		];
 		want.sort();
 		assert_eq!(names, want);
+	}
+
+	#[test]
+	fn a_name_taken_with_its_accent_stored_apart_is_taken() {
+		let root = scratch_dir("old-sheets-accents");
+		let app = test_app(&root);
+		let (space_id, deadlines) = space_with(&app, "CSE 21", &["\u{dc}bung"]);
+		let name = "U\u{308}bung cheat sheet.pdf";
+		let file = json!({ "id": "f1", "origin": "copied", "name": name, "path": format!("f1/{name}"), "kind": "study", "contentFp": "x", "status": "ready", "addedAt": "2026-11-01T10:00:00.000Z" });
+		app.stores.spaces.save_files(&space_id, vec![file], &[]).unwrap();
+		write_sheet(&app, &space_id, &deadlines[0], &[1], &[1]);
+		assert_eq!(move_old_sheets(&app), 1);
+		assert_eq!(moved(&app, &space_id)[0]["name"].as_str(), Some("\u{dc}bung cheat sheet (2).pdf"));
 	}
 
 	#[test]

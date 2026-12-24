@@ -35,6 +35,9 @@ interface UserMessage {
 
 const signal = () => new AbortController().signal;
 
+/** Claude Code's tools that report after the turn, or ask the learner without showing what. */
+const OWN_TOOLS_LEFT_OUT = ["Monitor", "SendMessage", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"];
+
 /** A stand-in for the SDK's `query`: each user message plays a short turn named by its text. */
 function stubQuery(
 	seen: { options: Options[]; calls: string[] },
@@ -400,7 +403,7 @@ test("useOwnTools enables user skills, plugins, and MCP servers while excluding 
 	assert.deepEqual(options.settings, { autoMemoryEnabled: false, outputStyle: "default" }, "autoMemory stays off and user outputStyle is overridden to default");
 	assert.deepEqual(options.managedSettings, { allowManagedHooksOnly: true, allowedHttpHookUrls: [], httpHookAllowedEnvVars: [] }, "user shell and HTTP hooks stay off while SDK hooks still run");
 	assert.equal("tools" in options, false, "own-tools mode keeps Claude Code's own built-in tools");
-	assert.deepEqual(options.disallowedTools, ["Monitor", "SendMessage"], "ToolSearch and user skills remain available in own-tools mode, and nothing that reports after the turn");
+	assert.deepEqual(options.disallowedTools, OWN_TOOLS_LEFT_OUT, "ToolSearch and user skills remain available in own-tools mode, and nothing that reports after the turn or asks without its question");
 	assert.equal(options.title, "godspeed");
 	const env = options.env as Record<string, string | undefined>;
 	assert.equal(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
@@ -435,7 +438,7 @@ test("GODSPEED_ISOLATE_AGENT forces isolated options and built-in allow-list eve
 	assert.deepEqual(enabled.settings, { autoMemoryEnabled: false, outputStyle: "default" });
 	assert.deepEqual(enabled.managedSettings, { allowManagedHooksOnly: true, allowedHttpHookUrls: [], httpHookAllowedEnvVars: [] });
 	assert.equal("tools" in enabled, false);
-	assert.deepEqual(enabled.disallowedTools, ["Monitor", "SendMessage"]);
+	assert.deepEqual(enabled.disallowedTools, OWN_TOOLS_LEFT_OUT);
 	assert.equal(enabled.title, "godspeed");
 	assert.deepEqual(enabled.env, {
 		PATH: "/usr/bin",
@@ -472,7 +475,7 @@ test("webSearch: false leaves WebSearch out with and without the learner's own t
 	const env = { PATH: "/usr/bin" };
 	const own: Json = buildAgentOptions({ claudePath: "/bin/claude", useOwnTools: true, webSearch: false }, "s1", env);
 	assert.equal("tools" in own, false);
-	assert.deepEqual(own.disallowedTools, ["Monitor", "SendMessage", "WebSearch"]);
+	assert.deepEqual(own.disallowedTools, [...OWN_TOOLS_LEFT_OUT, "WebSearch"]);
 	const isolated: Json = buildAgentOptions({ claudePath: "/bin/claude", webSearch: false }, "s1", env);
 	assert.deepEqual(isolated.tools, ["Bash", "Read", "Write", "Edit", "WebFetch"]);
 	assert.deepEqual(isolated.disallowedTools, ["ToolSearch", "WaitForMcpServers"]);

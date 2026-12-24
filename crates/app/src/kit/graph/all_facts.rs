@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Role as A11yRole, ScrollHandle, SharedString, TestSupportExt as _, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::PAGE;
 use super::delete_ask::delete_question;
@@ -68,6 +68,7 @@ fn sheet_body(page: &Entity<GraphPage>, window: &mut Window, cx: &mut App) -> An
 	};
 	let (version, query, sort, picked, open_groups, ask, search) =
 		(g.data_version, g.facts_query.clone(), g.fact_sort, Rc::clone(&g.picked_facts), Rc::clone(&g.open_groups), g.all_facts_ask().cloned(), g.facts_search.clone());
+	let scroll = g.facts_scroll.clone();
 	let running = g.delete_ask.as_ref().is_some_and(|ask| ask.busy);
 	let groups = cached_groups(snap, (version, &query, sort), window, cx);
 	let built_on = cached_built_on(&snap.chains, version, &picked, window, cx);
@@ -91,7 +92,6 @@ fn sheet_body(page: &Entity<GraphPage>, window: &mut Window, cx: &mut App) -> An
 		.child(div().flex_1().min_w(px(200.)).child(field::field(PAGE, "facts-search", &search, None, window, cx)))
 		.child(sorts);
 
-	let scroll = window.use_keyed_state("graph:all-facts-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
 	let tokens = &cx.look().tokens;
 	let hint = Words::new("Picking a fact picks only that fact. Facts it builds on stay as they are.", Role::Ui, tokens.text.two).named(PAGE, "facts-hint").wraps();
 

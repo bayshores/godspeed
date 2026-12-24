@@ -109,6 +109,15 @@ mod tests {
 	use crate::fs_tools::tests::TempDir;
 
 	#[test]
+	fn a_name_that_stores_its_accent_apart_is_found_and_told_as_the_disk_has_it() {
+		let dir = TempDir::new("find-accents");
+		dir.put("U\u{308}bung 7.pdf", "");
+		let guard = Protected::new(dir.path(), &dir.path().join("data"));
+		let found = find_within(dir.path(), "*\u{dc}bung*", DEFAULT_LIMIT, &guard, &Abort::new(), WALK_TIMEOUT_MS).unwrap();
+		assert!(found.as_str().unwrap().contains("U\u{308}bung 7.pdf"), "{found:?}");
+	}
+
+	#[test]
 	fn find_timeout_and_empty_messages_name_the_folder_and_unreached_dirs() {
 		let dir = TempDir::new("find-messages");
 		dir.put("Alpha/a.txt", "");

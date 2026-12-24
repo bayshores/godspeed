@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use gs_base::text::composed;
+
 use super::frontmatter::{Doc, Owner, list_block, normal, scalar_block};
 use super::mistakes::{self, Mistake, line_kind};
 use super::note_keys::*;
@@ -185,9 +187,9 @@ fn update_key(doc: &mut Doc, key: &str, block: &str, last: &Written, written: &m
 }
 
 fn update_sections(body: &mut Sections, data: &NoteData, last: &Written, written: &mut Written, kept: &mut Vec<String>) {
-	let own_name = note_name(&data.title).to_lowercase();
-	let mut seen = HashSet::from([own_name]);
-	let links: Vec<String> = data.links.iter().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty() && seen.insert(l.to_lowercase())).collect();
+	let key = |name: &str| composed(name).to_lowercase();
+	let mut seen = HashSet::from([key(&note_name(&data.title))]);
+	let links: Vec<String> = data.links.iter().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty() && seen.insert(key(l))).collect();
 	let wanted = [
 		(Kind::Recall, data.recall.as_deref().map(sections::recall_text)),
 		(Kind::InShort, data.text.as_deref().map(sections::in_short_text)),
@@ -570,10 +572,10 @@ mod tests {
 		assert_eq!(file_name("Sets: A or B?"), "Sets- A or B-.md");
 		let mut d = data();
 		d.title = "Stars [and] bars".to_owned();
-		d.links = vec!["What is entropy?".to_owned(), "stars -and- bars".to_owned(), "  ".to_owned(), "Etc.".to_owned(), "etc.".to_owned()];
+		d.links = vec!["What is entropy?".to_owned(), "stars -and- bars".to_owned(), "  ".to_owned(), "\u{c9}tc.".to_owned(), "e\u{301}tc.".to_owned()];
 		d.up = Some("Why \"21\"?".to_owned());
 		let text = build("tpc_1", &d).text;
-		assert!(text.contains("## Related\n- [[What is entropy?]]\n- [[Etc.]]\n\n"), "{text}");
+		assert!(text.contains("## Related\n- [[What is entropy?]]\n- [[\u{c9}tc.]]\n\n"), "{text}");
 		assert_eq!(Doc::parse(&text).block(UP_KEY).unwrap().text.trim_end(), r#"up: "[[Why \"21\"?]]""#);
 		d.up = Some("CSE [21]".to_owned());
 		let text = build("tpc_1", &d).text;

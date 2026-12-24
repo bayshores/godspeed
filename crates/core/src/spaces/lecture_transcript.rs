@@ -195,6 +195,8 @@ mod tests {
 		// One that names no part covers every part, but the one named like the recording wins.
 		assert_eq!(name_for("Lecture 3 part 2.mp4", &["Lecture 3.srt"]).as_deref(), Some("Lecture 3.srt"));
 		assert_eq!(name_for("Lecture 3.mp4", &["Lecture 3 - Limits part 2.srt", "Lecture 3.srt"]).as_deref(), Some("Lecture 3.srt"));
+		let accent_apart = "U\u{308}bung Lecture 3.srt";
+		assert_eq!(name_for("\u{dc}bung Lecture 3.mp4", &["Lecture 3.srt", accent_apart]).as_deref(), Some(accent_apart));
 	}
 
 	#[test]

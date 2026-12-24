@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
 use gs_core::messages::lesson_markers::{OWN_TOOL_MARKER, PLAN_ENDED, PLAN_RESUMED, QUICK_CHECK};
-use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, active_problem_of, user_facing_text_of};
+use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, active_problem_of, shown_text_of};
 use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
@@ -225,7 +225,7 @@ pub(super) fn project_items(
 	for (msg_idx, msg) in messages.iter().enumerate() {
 		match Role::of(msg) {
 			Some(Role::Assistant) => {
-				for text in user_facing_text_of(&msg["content"], Some(failed)) {
+				for text in shown_text_of(&msg["content"], Some(failed)) {
 					wrote = true;
 					items.push(RecordItem::Teacher(SharedString::from(text)));
 				}
@@ -700,7 +700,7 @@ mod tests {
 					{ "type": "toolCall", "id": "t2", "name": "update_space", "arguments": { "path": { "topics": [{ "title": "Linear" }] } } }
 				], "timestamp": 3 },
 				{ "role": "toolResult", "toolCallId": "t2", "toolName": "update_space", "isError": false, "content": [{ "type": "text", "text": "updated" }], "timestamp": 4 },
-				{ "role": "assistant", "content": [{ "type": "text", "text": "Paragraph 2." }], "timestamp": 5 },
+				{ "role": "assistant", "content": [{ "type": "text", "text": "Paragraph 2[[f_1a2b3c4d5e6f/p. 12/Week 6 slides.pdf]]." }], "timestamp": 5 },
 				{ "role": "custom", "customType": "own-tool", "content": "", "display": false, "details": {
 					"callId": "b1", "tool": "Bash", "input": { "command": "cargo test" }, "output": "test result: ok", "isError": false, "durationMs": 50
 				}, "timestamp": 6 },
@@ -719,7 +719,7 @@ mod tests {
 		assert_eq!(first.items.len(), 2);
 		assert_eq!(first.items[0].settled_label.as_ref(), "Checked New space");
 		assert_eq!(first.items[1].settled_label.as_ref(), "Updated space map");
-		assert!(matches!(&record.items[2], RecordItem::Teacher(t) if t.as_ref() == "Paragraph 2."));
+		assert!(matches!(&record.items[2], RecordItem::Teacher(t) if t.as_ref() == "Paragraph 2[[f_1a2b3c4d5e6f/p. 12/Week 6 slides.pdf]]."), "the source mark is not there to draw");
 		let RecordItem::ToolGroup(second) = &record.items[3] else { panic!("expected own-tool + failed plan_init group: {:?}", record.items) };
 		assert_eq!(second.items.len(), 2, "failed quiz stays hidden while own-tool + failed plan_init show");
 		assert_eq!(second.items[0].tool_name.as_ref(), "Bash");

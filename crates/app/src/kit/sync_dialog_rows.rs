@@ -5,6 +5,7 @@ use std::rc::Rc;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Pixels, Role as A11yRole, SharedString, Toggled, Window, div, px};
+use gs_base::text::same_name;
 use gs_core::spaces::linked_folder::folder_source;
 use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncStatus, SyncFileItem, SyncItemKind};
 
@@ -69,9 +70,9 @@ fn space_card_shell(cx: &App) -> Div {
 }
 
 /// Source label for a linked folder, avoiding duplicating the space's own name.
-fn linked_source_label(space: &SpaceSyncStatus) -> String {
-	match space.linked_folder.as_deref().map(folder_source).filter(|s| !s.is_empty()) {
-		Some(src) if !src.eq_ignore_ascii_case(space.space_name.trim()) => src,
+fn linked_source_label(linked_folder: Option<&str>, space_name: &str) -> String {
+	match linked_folder.map(folder_source).filter(|s| !s.is_empty()) {
+		Some(src) if !same_name(&src, space_name.trim()) => src,
 		_ => "Linked folder".to_owned(),
 	}
 }
@@ -89,7 +90,7 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 		.filter(|item| !view.unchecked.contains(&(space.space_id.clone(), item.file_id.clone())))
 		.count();
 	let all_checked = !space.items.is_empty() && selected_in_space == space.items.len();
-	let source_label = linked_source_label(space);
+	let source_label = linked_source_label(space.linked_folder.as_deref(), &space.space_name);
 	let unreadable = space.unreadable_line.clone().map(|line| {
 		let words = Words::new(line, Role::Ui, bar.muted).named(PAGE, &format!("unreadable-{}", space.space_id)).clamped(3).tip_place(TipPlace::AboveWithin);
 		div().w_full().pl(name_inset(space, cx)).child(words)
@@ -478,5 +479,14 @@ mod tests {
 		assert_eq!(words(&[], 0, false, true), "Manual uploads, marked up to date");
 		assert_eq!(words(&one, 0, true, false), "Manual uploads, reminders off");
 		assert_eq!((linked_words("Drive folder", 2), linked_words("Drive folder", 0)), ("Drive folder, reading 2 files".to_owned(), "Drive folder, up to date".to_owned()));
+	}
+
+	#[test]
+	fn a_linked_folder_named_like_its_space_is_not_named_again() {
+		let label = |folder| linked_source_label(Some(folder), "\u{dc}bungen ");
+		assert_eq!(label("/home/me/Lectures"), "Lectures");
+		for folder in ["/home/me/\u{dc}bungen", "/home/me/U\u{308}BUNGEN"] {
+			assert_eq!(label(folder), "Linked folder", "{folder}");
+		}
 	}
 }

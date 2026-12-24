@@ -52,11 +52,11 @@ Shift+Tab took indentation from a line only when it began with the spaces the Ta
 
 ## Selections and Enter in a text field
 
-A drag after a double-click released outside the field also took the double-clicked word, and copying it could panic once the text was shorter. Enter at the end of a wrapped line of code lost the line's indentation. Up with a line selected skipped the line above it.
+A drag after a double-click released outside the field also took the double-clicked word, and copying it could panic once the text was shorter. Enter at the end of a wrapped line of code lost the line's indentation, and Enter in front of a line's indentation gave the line that indentation twice. Up with a line selected skipped the line above it.
 
 | Where | Change |
 |---|---|
-| `src/input/base/state.rs` | A press forgets the word of an earlier double-click (`on_mouse_down`). Enter reads the indentation of the whole line, not of the visual row (`indent_of_next_line_at` and the bracket split in `enter`). Lines pasted into a field of one line join with one space instead of running together, or with none between two letters of Chinese, Japanese or Thai (`as_one_line`). Home, End, their Shift forms, Cmd+Backspace and Cmd+Delete go by the visual row in every box with soft wrap, and the two deletes take one sign when the caret already stands at the row's edge (`visual_row_at`). A double-click takes the word of the letter under the pointer, and past a wrapped row's end it stays on that row (`letter_at`, `word_offset_at`); `character_index_for_point` uses the same walk. A Shift+click keeps the double-clicked word or triple-clicked line whole (`last_clicked_range`). Unit tests of these and of Up and of a paste, in `tests::godspeed`, which `node scripts/test-gpui-base-patch.mjs` runs too. |
+| `src/input/base/state.rs` | A press forgets the word of an earlier double-click (`on_mouse_down`). Enter reads the indentation of the whole line, not of the visual row (`indent_of_next_line_at` and the bracket split in `enter`), and with nothing selected it adds only the part of the indentation in front of the caret. Lines pasted into a field of one line join with one space instead of running together, or with none between two letters of Chinese, Japanese or Thai (`as_one_line`). Home, End, their Shift forms, Cmd+Backspace and Cmd+Delete go by the visual row in every box with soft wrap, and the two deletes take one sign when the caret already stands at the row's edge (`visual_row_at`). A double-click takes the word of the letter under the pointer, and past a wrapped row's end it stays on that row (`letter_at`, `word_offset_at`); `character_index_for_point` uses the same walk. A Shift+click keeps the double-clicked word or triple-clicked line whole (`last_clicked_range`). Unit tests of these and of Up and of a paste, in `tests::godspeed`, which `node scripts/test-gpui-base-patch.mjs` runs too. |
 | `src/input/base/movement.rs` | Up with a selection moves from the start of the selection (`move_vertical`). Up, Down, Page Up and Page Down go to the right visual row of a paragraph that is not laid out, and never stop inside a letter or a joined emoji there (`vertical_target`), with a remembered column that counts from the start of the visual row (`preferred_column_for_with_affinity`). End remembers the right edge of its row for Up and Down (`end`). |
 | `src/input/base/selection.rs` | A double or triple click records what it selected, for a Shift+click after it (`last_clicked_range`). Any change of the text forgets it (`push_history` in `state.rs`). |
 | `src/input/base/touch.rs` | A long press takes the word of the letter under the finger (`on_long_press`). |
@@ -150,6 +150,22 @@ A footnote showed only the words of its paragraphs, run together, and dropped it
 | Where | Change |
 |---|---|
 | `src/text/format/markdown.rs` | A footnote's first paragraph stands beside its mark and its other blocks under it (`ast_to_node`). `inline_html_mark` reads `<a href>` and `<code>`, with the character references of an address read (`decoded_attr`). Unit tests. |
+
+## A reference link opens its address
+
+A link whose address stands in a definition of its own (`[the manual][1]`, with `[1]: https://example.com` further down) looked like a link and opened nothing: the parser found the address, and the view never got it. In a reply that is still being written, a definition that arrived after its link left the link as plain words with their brackets, and so did a link that came after its definition.
+
+| Where | Change |
+|---|---|
+| `src/text/state.rs` | `parse_content` hands the definitions to the view. A text that holds one is parsed whole each time more is added to it (`UpdateFuture`), since only the last block is parsed again otherwise. That parse keeps the scroll position, keeps a selection whose words did not change, and drops one when a block above the last one changed. A fade starts again from the first block that changed (`commit_parsed_update`). Unit tests, among them of a text that arrives in pieces. |
+
+## An HTML table keeps its columns
+
+An empty cell of an HTML table was left out, so the cells after it moved one column to the left, under the wrong heading. A merged cell (`colspan`, `rowspan`) moved them too. The rows of a `<tfoot>` and the `<caption>` were not shown at all.
+
+| Where | Change |
+|---|---|
+| `src/text/format/html.rs` | Each cell goes in the column a browser gives it: an empty cell keeps its place, and a merged cell stands in the first place it covers and leaves the others empty (`parse_table_section`, `parse_table_row`). The rows of the foot come last, and the caption is a paragraph above the table. A row with nothing in it is still not drawn. Unit tests. |
 
 ## Bold text and streamed highlight fades
 

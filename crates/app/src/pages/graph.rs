@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Entity, FocusHandle, Pixels, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{App, Bounds, Context, Entity, FocusHandle, Pixels, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, px};
 use gs_base::events::EventKind;
 
 use super::graph_camera::{CameraFlight, PendingFlight};
@@ -27,6 +27,7 @@ use crate::kit::dialog;
 use crate::kit::graph::LabelCache;
 use crate::kit::graph::reveal::RevealClock;
 use crate::kit::graph::space_names::{SpaceName, space_names};
+use crate::motion::scroll;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::feed::Feed;
@@ -136,6 +137,7 @@ pub(crate) struct GraphPage {
 	pub(crate) all_facts: Option<dialog::Open>,
 	pub(crate) facts_search: Entity<InputState>,
 	pub(crate) facts_query: String,
+	pub(crate) facts_scroll: ScrollHandle,
 	pub(crate) fact_sort: FactSort,
 	/// The picks and the unfolded groups, which the sheet's draw holds each frame by pointer. A
 	/// change makes a new set while the draw still holds the old one, so the sheet can tell.
@@ -276,6 +278,7 @@ impl GraphPage {
 				let next = input.read(cx).value().to_string();
 				if next != page.facts_query {
 					page.facts_query = next;
+					scroll::place(&page.facts_scroll, px(0.));
 					cx.notify();
 				}
 			}
@@ -322,6 +325,7 @@ impl GraphPage {
 			all_facts: None,
 			facts_search,
 			facts_query: String::new(),
+			facts_scroll: ScrollHandle::new(),
 			fact_sort: FactSort::default(),
 			picked_facts: Rc::default(),
 			open_groups: Rc::default(),

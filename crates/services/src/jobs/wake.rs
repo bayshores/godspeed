@@ -207,8 +207,20 @@ pub(super) fn queue_steer(app: &App, chat_id: &str, steer: Json) {
 	wake.queues.entry(chat_id.to_owned()).or_default().push(QueuedSteer { seq, steer, waking: false, wake_agent: None, deferred: false, handed_to: None });
 }
 
+/// Steers `message` into the chat's live `agent`, while the caller holds the wake lock since it read
+/// that agent. False when the agent's reply has just ended: the turn then closes to steers, so the
+/// learner's next input waits for it to settle and the pump waits for the chat to go idle.
+fn steer_agent(app: &App, chat_id: &str, agent: &Arc<SessionTurn>, message: &Json) -> bool {
+	let taken = agent.steer(message.clone());
+	if !taken {
+		close_turn(app, chat_id);
+	}
+	taken
+}
+
 /// Steers every eligible pending marker, then every parked learner steer, into a live agent
-/// (once per agent). Probe handoffs never ride a live run: they must start the teacher's run.
+/// (once per agent). What it no longer takes stays pending. Probe handoffs never ride a live run:
+/// they must start the teacher's run.
 pub(crate) fn hand_off_eligible(app: &App, chat_id: &str, agent: &Arc<SessionTurn>) {
 	let mut wake = app.jobs.wake.lock();
 	if !live_agent(app, chat_id).is_some_and(|cur| Arc::ptr_eq(&cur, agent)) {
@@ -216,14 +228,16 @@ pub(crate) fn hand_off_eligible(app: &App, chat_id: &str, agent: &Arc<SessionTur
 	}
 	if let Some(queue) = wake.queues.get_mut(chat_id) {
 		for entry in queue.iter_mut().filter(|e| !e.waking && !e.deferred && !held_by(&e.handed_to, agent) && !is_probe_handoff(&e.steer)) {
-			agent.steer(entry.steer.clone());
-			entry.handed_to = Some(agent.clone());
+			if steer_agent(app, chat_id, agent, &entry.steer) {
+				entry.handed_to = Some(agent.clone());
+			}
 		}
 	}
 	if let Some(queue) = wake.user_steers.get_mut(chat_id) {
 		for entry in queue.iter_mut().filter(|e| !held_by(&e.handed_to, agent)) {
-			agent.steer(entry.message.clone());
-			entry.handed_to = Some(agent.clone());
+			if steer_agent(app, chat_id, agent, &entry.message) {
+				entry.handed_to = Some(agent.clone());
+			}
 		}
 	}
 }
@@ -246,11 +260,11 @@ pub(crate) fn prepare_turn_steers(app: &App, chat_id: &str, agent: &Arc<SessionT
 }
 
 /// The steer route's hand-off of the learner's `message`, sent `from` the window or a terminal:
-/// false when no turn is live (the route answers 409). The parked copy is saved as the turn ends, or
-/// as the app quits, if the turn itself did not save it. The views hear who sent it as the
-/// turn takes it. A line sent during the reply to a side question goes beside the open question
-/// too. The chat's lock keeps the record and the live turn together: no turn begins or ends in
-/// between.
+/// false when no turn is live or its reply has just ended (the caller sends the line as a message
+/// of its own). The parked copy is saved as the turn ends, or as the app quits, if the turn itself
+/// did not save it. The views hear who sent it as the turn takes it. A line sent during the reply
+/// to a side question goes beside the open question too. The chat's lock keeps the record and the
+/// live turn together: no turn begins or ends in between.
 pub fn steer_live_chat(app: &App, chat_id: &str, message: Json, from: SentFrom) -> bool {
 	let message = {
 		let _guard = app.locks.lock(LockKey::Chat(chat_id));
@@ -258,7 +272,9 @@ pub fn steer_live_chat(app: &App, chat_id: &str, message: Json, from: SentFrom) 
 		let message = beside_open_question(record.as_ref().map_or(&[][..], |r| r["messages"].items()), message);
 		let mut wake = app.jobs.wake.lock();
 		let Some(agent) = live_agent(app, chat_id) else { return false };
-		agent.steer(message.clone());
+		if !steer_agent(app, chat_id, &agent, &message) {
+			return false;
+		}
 		wake.user_steers.entry(chat_id.to_owned()).or_default().push(UserSteer { message: message.clone(), handed_to: Some(agent) });
 		message
 	};

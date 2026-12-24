@@ -25,16 +25,12 @@ use tokio::task::JoinHandle;
 
 use super::extraction_runs::runs;
 use super::graph::graph_of;
+use super::retries::Retries;
 use crate::App;
 use crate::jobs::job_agent::job_agent;
 
 /// How long the scheduler waits for more graph writes before running.
 const TOPIC_GROUPING_DEBOUNCE_MS: i64 = 20_000;
-/// How long after a failed run the space is asked for again. Each failure in a row doubles the
-/// wait, up to the most: a run can send every fact, and one that always fails would use up the
-/// learner's plan.
-const FIRST_RETRY_MS: i64 = 10 * 60_000;
-const MOST_RETRY_MS: i64 = 4 * 60 * 60_000;
 
 #[derive(Default)]
 struct Inner {
@@ -45,14 +41,7 @@ struct Inner {
 	/// Spaces whose next run groups every fact: a file import changed what the graph holds.
 	whole: HashSet<String>,
 	/// Spaces whose last run failed.
-	failed: HashMap<String, Retry>,
-}
-
-/// When a space whose grouping failed is asked for again.
-struct Retry {
-	due: i64,
-	/// How long the wait is in all.
-	wait: i64,
+	failed: Retries,
 }
 
 #[derive(Default)]
@@ -106,8 +95,8 @@ pub(crate) fn schedule_whole_topic_grouping(app: &Arc<App>, space_id: &str) {
 pub(crate) fn retry_failed_groupings(app: &Arc<App>, now_ms: i64) {
 	let due: Vec<String> = {
 		let inner = app.graph.topics.0.lock();
-		let is_due = |space_id: &str, retry: &Retry| now_ms >= retry.due && !inner.timers.contains_key(space_id) && !inner.running.contains(space_id);
-		inner.failed.iter().filter(|(space_id, retry)| is_due(space_id, retry)).map(|(space_id, _)| space_id.clone()).collect()
+		let is_asked = |space_id: &String| inner.timers.contains_key(space_id) || inner.running.contains(space_id);
+		inner.failed.due(now_ms).into_iter().filter(|space_id| !is_asked(space_id)).collect()
 	};
 	for space_id in due {
 		if app.stores.spaces.get_space(&space_id).is_none_or(|space| !space["closed"].truthy()) {
@@ -125,7 +114,7 @@ pub(crate) fn cancel_topic_grouping(app: &App, space_id: &str) {
 		}
 		inner.again.remove(space_id);
 		inner.whole.remove(space_id);
-		inner.failed.remove(space_id);
+		inner.failed.forget(space_id);
 	}
 	runs(app).abort_extraction(&topic_run_key(space_id));
 }
@@ -145,11 +134,9 @@ fn run_single_flight(app: &Arc<App>, space_id: &str) {
 		let again = {
 			let mut inner = app.graph.topics.0.lock();
 			inner.running.remove(&space_id);
-			let last = inner.failed.remove(&space_id);
+			inner.failed.ended(&space_id, result.is_err(), clock::now_ms());
 			if let Err(err) = result {
 				eprintln!("[topics {space_id}] grouping failed: {err}");
-				let wait = last.map_or(FIRST_RETRY_MS, |last| (last.wait * 2).min(MOST_RETRY_MS));
-				inner.failed.insert(space_id.clone(), Retry { due: clock::now_ms() + wait, wait });
 			}
 			inner.again.remove(&space_id)
 		};
@@ -257,6 +244,7 @@ mod tests {
 	use super::*;
 	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::graph::retries::{FIRST_RETRY_MS, MOST_RETRY_MS};
 
 	fn fact(id: &str) -> Json {
 		json!({ "id": id, "name": id, "statement": format!("{id} holds."), "aliases": [], "createdAt": "t", "provenance": [{ "chatId": "c", "messageId": "" }] })

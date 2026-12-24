@@ -1,7 +1,9 @@
 //! Glob matching for find and grep, with fd's rules: a pattern without a slash matches the
-//! file's name at any depth; one with a slash matches the path from the search folder.
+//! file's name at any depth; one with a slash matches the path from the search folder. A name
+//! matches however it and the pattern store their accents.
 
 use gs_base::re::{self, Re};
+use gs_base::text::composed;
 
 /// Expands the first `{a,b}` and then what is left: `*.{ts,tsx}` gives `*.ts`, `*.tsx`.
 fn expand_braces(pattern: &str) -> Vec<String> {
@@ -93,7 +95,7 @@ pub(crate) struct GlobMatcher(Vec<Alternative>);
 impl GlobMatcher {
 	pub fn new(pattern: &str) -> GlobMatcher {
 		GlobMatcher(
-			expand_braces(pattern)
+			expand_braces(&composed(pattern))
 				.into_iter()
 				.map(|alt| {
 					if !alt.contains('/') {
@@ -107,8 +109,13 @@ impl GlobMatcher {
 		)
 	}
 
-	/// `relative` is the path from the search folder, with `/` separators.
+	/// `relative` is the path from the search folder, with `/` separators. It is tried as the disk
+	/// gives it first, so "*Cafe*" finds a "Café" that stores its accent apart.
 	pub fn matches(&self, relative: &str) -> bool {
+		self.fits(relative) || (!relative.is_ascii() && self.fits(&composed(relative)))
+	}
+
+	fn fits(&self, relative: &str) -> bool {
 		let name = relative.rsplit('/').next().unwrap_or(relative);
 		self.0.iter().any(|alt| match alt {
 			Alternative::Name(re) => re.test(name),
@@ -153,6 +160,16 @@ mod tests {
 		assert!(hit("**", "any/thing"));
 		assert!(hit("**/*.ts", "a/b.ts"));
 		assert!(hit("**/*.ts", "b.ts"));
+	}
+
+	#[test]
+	fn a_name_matches_however_its_accent_is_stored() {
+		assert!(hit("*\u{dc}bung*", "Blatt/U\u{308}bung 7.pdf"));
+		assert!(hit("*U\u{308}bung*", "Blatt/\u{dc}bung 7.pdf"));
+		assert!(hit("*U\u{308}bung*", "Blatt/U\u{308}bung 7.pdf"));
+		assert!(hit("\u{dc}bungen/*.pdf", "Mathe/U\u{308}bungen/7.pdf"));
+		assert!(hit("*Cafe*", "Cafe\u{301}.md"));
+		assert!(!hit("*Ubung*", "\u{dc}bung 7.pdf"));
 	}
 
 	#[test]

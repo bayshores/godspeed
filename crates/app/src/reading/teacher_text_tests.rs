@@ -308,6 +308,14 @@ fn a_formula_on_two_rows_in_a_quote_is_copied_without_quote_marks() {
 	}
 }
 
+/// Nor are they part of a diagram in a quote, whose rows keep their own indents.
+#[test]
+fn a_diagram_in_a_quote_is_copied_without_quote_marks() {
+	let mut cx = headless::context();
+	let (_, teacher, _) = open(&mut cx, "> ```mermaid\n> graph TD\n>   A-->B\n> ```", 300.);
+	assert_eq!(shown_words(&mut cx, &teacher).trim(), "```mermaid\ngraph TD\n  A-->B\n```");
+}
+
 #[test]
 fn a_streamed_mark_alone_on_its_line_stays_as_more_words_come() {
 	let mut cx = headless::context();

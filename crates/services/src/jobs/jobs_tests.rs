@@ -1,5 +1,5 @@
-//! The wake pipeline on a fresh data folder. Tests run on tokio's single-thread runtime, so a
-//! spawned pump only moves while the test awaits.
+//! The wake pipeline on a fresh data folder. Tests run on tokio's single-thread runtime,
+//! unless they ask for another, so a spawned pump only moves while the test awaits.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use gs_core::messages::native_messages::{dangling_question_of, open_question_hel
 use gs_core::session::jobs::build_subagent_steer;
 use gs_core::session::problem_testing::{ProblemTest, TestEnd, TestRun, new_test_passed_marker};
 use gs_core::session::turn_cause::TurnCause;
+use gs_engine::turn::events::AgentEvent;
 use gs_engine::turn::session_turn::{SessionTurn, SessionTurnSpec};
 use gs_engine::turn::tool_host::ToolHost;
 use gs_engine::turn::ui_stream::{TurnHandle, TurnSpec, run_pi_turn};
@@ -24,9 +25,11 @@ use super::*;
 use crate::App;
 use crate::turns::TurnStartOutcome;
 use crate::app::test_support::{scratch_dir, test_app};
-use crate::turns::active_turns::{StartingTurn, begin_turn, finish_turn_logged, is_turn_running};
+use crate::turns::active_turns::{StartingTurn, begin_turn, finish_turn_logged, is_turn_running, live_agent};
+use crate::turns::approvals::answer_approval;
 use crate::turns::chat_handler::IN_NO_SPACE;
 use crate::turns::learner_sent::SentFrom;
+use crate::turns::stand_in::{bash, lesson, text};
 
 const CHAT: &str = "chat_jobtest1_00000001";
 
@@ -145,6 +148,38 @@ async fn registration_hands_pending_markers_to_the_live_agent_but_not_probe_hand
 	let next = agent(&app);
 	let _next_guard = start_live(&app, CHAT, &next, true, None);
 	assert_eq!(queued(&app, Some(&next)), [("handoff_1".into(), false, false, false), ("steer_job_a".into(), false, false, true)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_marker_that_comes_in_the_moment_a_reply_ends_waits_for_the_wake_turn() {
+	let fx = lesson("jobs-reply-ends", None, vec![vec![bash(), text("Sets group things.")], vec![text("The research is in.")]]);
+	fx.say("Teach me sets").await;
+	let id = fx.approval().await;
+	let job = fx.app.stores.jobs.create_job(&gs_store::jobs::CreateJobInit { kind: "research", chat_id: &fx.chat_id, tool_call_id: "c_j1", activity: None, input: None }).unwrap();
+	let job_id = job["id"].str_or_empty().to_owned();
+	let done = json!({ "status": "done", "result": { "brief": "ok", "sources": [] }, "delivery": { "kind": "result", "status": "pending" } });
+	fx.app.stores.jobs.update_job(&job_id, &done).unwrap();
+	let marker = steer_for(&fx.app, &job_id);
+	let live = live_agent(&fx.app, &fx.chat_id).expect("the turn runs");
+	let handed = Arc::new(Mutex::new(None));
+	let (app, chat_id, agent, seen) = (fx.app.clone(), fx.chat_id.clone(), Arc::downgrade(&live), handed.clone());
+	live.subscribe(Arc::new(move |event| {
+		if matches!(event, AgentEvent::MessageEnd(message) if message["stopReason"].as_str() == Some("stop")) {
+			queue_steer(&app, &chat_id, marker.clone());
+			hand_off_eligible(&app, &chat_id, &agent.upgrade().unwrap());
+			*seen.lock() = Some(app.jobs.wake.lock().queue(&chat_id).iter().any(|e| e.handed_to.is_some()));
+		}
+	}));
+	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
+	for _ in 0..500 {
+		if fx.replies().len() == 2 {
+			break;
+		}
+		clock::sleep(10).await;
+	}
+	assert_eq!(*handed.lock(), Some(false), "the ended reply takes no marker");
+	assert_eq!(fx.replies(), ["Sets group things.", "The research is in."], "one wake turn delivers it");
+	assert_eq!(delivery_status(&fx.app, &job_id), "delivered");
 }
 
 #[tokio::test]

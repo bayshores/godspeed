@@ -358,3 +358,21 @@ fn a_long_files_list_has_no_empty_stretch_and_never_jumps_as_it_scrolls() {
 		}
 	}
 }
+
+/// What is typed in Find shows its first matches, however far down the lists were scrolled.
+#[test]
+fn typing_in_find_brings_the_lists_to_their_top() {
+	let (mut cx, window, frame) = open_space(1440.);
+	let now = clock::now_ms();
+	change_files(&mut cx, &frame, |files| files.extend((10..70).map(|n| parse_space_file(&file_json(&format!("f_x{n}"), &format!("Lecture {n}: Variance.pdf"), "lecture", false, now)))));
+	settle(&mut cx, window);
+	let scroll = cx.update(|cx| frame.read(cx).progress().read(cx).files_scroll.clone());
+	scroll.set_offset(gpui_kit::point(px(0.), px(-800.)));
+	settle(&mut cx, window);
+	assert_eq!(scroll.offset().y, px(-800.), "the lists are too short to scroll");
+	cx.update_window(window, |_, window, cx| window.press("cmd-f", cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.input("Lec", cx)).unwrap();
+	step_frame(&mut cx, window);
+	assert_eq!(scroll.offset().y, px(0.), "the first matches are out of sight");
+	assert!(scroll.max_offset().y > px(0.), "the matches all fit, so nothing was out of sight");
+}

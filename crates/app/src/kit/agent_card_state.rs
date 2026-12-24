@@ -239,11 +239,13 @@ impl AgentSetupState {
 		cx.notify();
 	}
 
-	pub(crate) fn start_login(&mut self, cx: &mut Context<Self>) {
+	pub(crate) fn start_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
 		let Some(app) = self.app.clone() else { return };
+		// A code works only for the sign-in whose page showed it.
+		self.code_input.update(cx, |input, cx| input.set_value("", window, cx));
 		self.busy = true;
 		self.error = None;
 		cx.notify();

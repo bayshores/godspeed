@@ -92,8 +92,8 @@ fn with_id(message: &Json) -> Json {
 }
 
 /// Starts extraction once the lesson's uncovered tokens reach a chunk; less than that (or a run
-/// already going) waits for the lesson to sit idle. Fire and forget: failures are logged and the
-/// next trigger runs what is left.
+/// already going) waits for the lesson to sit idle. Fire and forget: failures are logged, and what
+/// is left runs at the next trigger or once its wait is over (`retry_failed_reads`).
 pub(crate) fn trigger_extraction(app: &Arc<App>, chat_id: &str, scope: Option<&str>, chunk_tokens: f64) {
 	let run = || -> Result<(), String> {
 		let uncovered = uncovered_tokens(app, chat_id, scope)?;

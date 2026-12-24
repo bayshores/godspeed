@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gs_base::clock;
 use gs_base::tasks::detach;
-use gs_core::messages::native_messages::user_facing_text_of;
+use gs_core::messages::native_messages::shown_text_of;
 use gs_core::messages::role::Role;
 use gs_core::session::tool_activity::{NoStepNames, ToolCategory, ToolRowEnd, format_tool_call, show_tool_inline, tool_row_end};
 use gs_json::Json;
@@ -161,7 +161,7 @@ fn assistant_text(message: &Json) -> Option<String> {
 	if !Role::Assistant.is(message) {
 		return None;
 	}
-	Some(user_facing_text_of(&message["content"], None).join("\n\n"))
+	Some(shown_text_of(&message["content"], None).join("\n\n"))
 }
 
 impl Wire {
@@ -541,6 +541,19 @@ mod tests {
 
 	fn assistant(text: &str) -> Json {
 		json!({ "role": "assistant", "content": [{ "type": "text", "text": text }] })
+	}
+
+	/// The window draws a source mark as a chip to click, so it needs the mark itself.
+	#[tokio::test]
+	async fn a_source_mark_reaches_the_views_as_written() {
+		let handle = dummy_handle(25);
+		let mut live = handle.subscribe();
+		let cited = "Sets hold no order[[f_1a2b3c4d5e6f/p. 12/Week 6 slides.pdf]].";
+		handle.0.handle(AgentEvent::MessageUpdate(assistant(cited)));
+		clock::sleep(60).await;
+		handle.0.handle(AgentEvent::MessageEnd(assistant(cited)));
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::MessageUpdate(cited.to_owned())));
+		assert_eq!(live.try_recv().ok(), Some(TurnStreamEvent::MessageEnd(cited.to_owned())));
 	}
 
 	#[tokio::test]

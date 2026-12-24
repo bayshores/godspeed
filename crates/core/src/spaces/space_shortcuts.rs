@@ -37,8 +37,9 @@ pub fn safe_entry_name(name: &str) -> String {
 	text::slice16(&out, 0, Some(ENTRY_NAME_MAX as i64))
 }
 
-/// `name`, or "name (2).ext", "name (3).ext"... when it's taken (any case, since macOS and
-/// Windows folders ignore it). Marks the result taken.
+/// `name`, or "name (2).ext", "name (3).ext"... when it's taken. Marks the result taken. `taken`
+/// holds each name composed and in lower case, since macOS takes names that differ only in letter
+/// case or in how an accent is stored for one, and Windows those that differ in case.
 pub fn unique_name(name: &str, taken: &mut HashSet<String>) -> String {
 	let (stem, ext) = match text::last_index_of16(name, ".") {
 		Some(dot) if dot > 0 => (text::slice16(name, 0, Some(dot as i64)), text::slice16(name, dot as i64, None)),
@@ -46,11 +47,11 @@ pub fn unique_name(name: &str, taken: &mut HashSet<String>) -> String {
 	};
 	let mut pick = name.to_owned();
 	let mut n = 2;
-	while taken.contains(&pick.to_lowercase()) {
+	while taken.contains(&text::composed(&pick).to_lowercase()) {
 		pick = format!("{stem} ({n}){ext}");
 		n += 1;
 	}
-	taken.insert(pick.to_lowercase());
+	taken.insert(text::composed(&pick).to_lowercase());
 	pick
 }
 
@@ -140,6 +141,18 @@ mod tests {
 		assert_eq!(unique_name("a.pdf", &mut taken), "a.pdf");
 		assert_eq!(unique_name("A.pdf", &mut taken), "A (2).pdf");
 		assert_eq!(unique_name("a.pdf", &mut taken), "a (3).pdf");
+		assert_eq!(unique_name("R\u{e9}sum\u{e9}.pdf", &mut taken), "R\u{e9}sum\u{e9}.pdf");
+		assert_eq!(unique_name("Re\u{301}sume\u{301}.pdf", &mut taken), "Re\u{301}sume\u{301} (2).pdf", "one name on a Mac's disk");
+	}
+
+	#[test]
+	fn files_whose_names_store_an_accent_two_ways_each_get_a_shortcut() {
+		let file = |id: &str, folder: &str, name: &str| json!({ "id": id, "origin": "linked", "name": name, "path": format!("{folder}/{name}"), "kind": "info" });
+		let files = vec![file("a", "A", "\u{dc}bung.pdf"), file("b", "B", "U\u{308}bung.pdf")];
+		let layout = shortcut_layout(&[json!({ "id": "x", "name": "Algebra", "closed": false, "files": files })]);
+		assert_eq!(layout.len(), 2);
+		let on_disk: HashSet<String> = layout.iter().map(|shortcut| text::composed(&shortcut.at.join("/"))).collect();
+		assert_eq!(on_disk.len(), 2, "{on_disk:?}");
 	}
 
 	#[test]

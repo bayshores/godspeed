@@ -42,7 +42,7 @@ use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::settings_agent::{
 	AgentCheckRow, AgentFailure, AgentFolderView, AgentHealthView, AgentLoginState, AgentUpdateState, PromptSegmentRecord, RememberedNoteRecord, TeachingSettingsView,
-	WebSearchRecord, read_agent_folder, read_prompt_segments, save_prompt_override,
+	WebSearchRecord, read_agent_folder, read_prompt_segments, save_prompt_override, save_teacher_name,
 };
 use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginState, ListedPluginRecord, LoadedPlugin, PluginSettingKind, PluginSettingSpec, PluginSourceRecord};
 
@@ -431,6 +431,26 @@ fn a_sign_in_that_could_not_start_is_said_once_on_both_cards() {
 	}
 }
 
+/// A code works only for the sign-in whose page showed it, so another sign-in starts with an empty
+/// box. The stand-in agent has no sign-in, so no page opens.
+#[test]
+fn a_new_sign_in_starts_with_an_empty_code_box() {
+	let (_scratch, app) = silent_scratch_app();
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let (window, harness) = headless::open(&mut cx, size(px(1440.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(Some(app), window, cx)));
+	drain_live(&mut cx);
+	show_setup(&mut cx, window, &harness, (Tab::Compact, signed_out_health()), |_| ());
+	let code = cx.update(|cx| harness.read(cx).compact_agent.read(cx).code_input.clone());
+	cx.update_window(window, |_, window, cx| {
+		code.update(cx, |input, cx| input.set_value("an-old-code", window, cx));
+		window.click(ctl("agent", "compact-key-0"), cx);
+	})
+	.unwrap();
+	assert_eq!(cx.update(|cx| code.read(cx).value().to_string()), "", "the last sign-in's code waits in the box");
+	drain_live(&mut cx);
+}
+
 /// While something runs that a pick cannot go beside, as a sign-in that is starting, the switch
 /// between agents is off with the keys beside it on both cards, and on again after it.
 #[test]
@@ -809,6 +829,33 @@ fn a_note_remembered_while_the_teacher_tab_is_open_is_listed() {
 	app.stores.agent_notes.add_agent_note("Prefers proofs by picture.", None).unwrap();
 	app.events.emit(EventKind::AgentNotesChanged, json!({}));
 	wait_until(&mut cx, window, "the new note", |cx| cx.update(|cx| teaching.read(cx).notes.ready().is_some_and(|notes| notes.iter().any(|note| note.text == "Prefers proofs by picture."))));
+}
+
+/// Settings reads the name again at every change of a chat, as a reply that runs makes many: the
+/// name field keeps its selection and what is being typed, and still takes a name saved elsewhere.
+#[test]
+fn the_name_field_is_left_alone_while_the_saved_name_stays() {
+	let (_scratch, app) = silent_scratch_app();
+	let (mut cx, window, frame) = open_live(app.clone(), 1200., Place::Settings);
+	let name = cx.update(|cx| {
+		let page = frame.read(cx).settings().clone();
+		page.update(cx, |page, cx| page.select_section(SettingsSection::Teacher, cx));
+		page.read(cx).teacher.read(cx).name_input.clone()
+	});
+	let chat_changed = || app.events.emit(EventKind::RecordChanged, json!({ "chatId": "chat_reply" }));
+	save_teacher_name(&app, Some("Max")).unwrap();
+	chat_changed();
+	wait_until(&mut cx, window, "the name saved elsewhere", |cx| cx.update(|cx| name.read(cx).value() == "Max"));
+
+	cx.update_window(window, |_, window, cx| name.update(cx, |input, cx| input.select_all(window, cx))).unwrap();
+	chat_changed();
+	drain_live(&mut cx);
+	assert_eq!(cx.update(|cx| name.read(cx).selected_range()), 0..3, "a chat's change dropped the selection");
+
+	cx.update_window(window, |_, window, cx| name.update(cx, |input, cx| input.set_value("Max ", window, cx))).unwrap();
+	chat_changed();
+	drain_live(&mut cx);
+	assert_eq!(cx.update(|cx| name.read(cx).value().to_string()), "Max ", "a chat's change took the space just typed");
 }
 
 /// The start command editor holds one agent's command: it closes when another agent is picked, and

@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, Pixels, SharedString, Task, Window, div, px};
+use gs_core::messages::citations::cites_in_words;
 use gs_core::session::download_slug::slugify;
 use gs_core::session::session_markdown::{MarkdownFor, session_markdown};
 use gs_services::spaces::move_chat_to_space;
@@ -450,7 +451,7 @@ impl LessonPage {
 			_ => None,
 		});
 		let teacher_msg = self.blocks.iter().rev().find_map(|b| match b {
-			Block::Passage { text, .. } => Some(text.read(cx).written().to_owned()),
+			Block::Passage { text, .. } => Some(cites_in_words(text.read(cx).written())),
 			_ => None,
 		});
 		build_lesson_context(

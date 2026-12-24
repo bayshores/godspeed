@@ -162,6 +162,11 @@ pub(super) fn container_lead(line: &str) -> (usize, usize) {
 	}
 }
 
+/// How many quote marks start the line that `before`, the text ahead of a place, ends on.
+pub(super) fn quotes_ahead(before: &str) -> usize {
+	container_lead(before.rsplit('\n').next().unwrap_or(before)).1
+}
+
 /// Splits `text` into virtual lines at physical breaks or odd backslash runs before `n`/`r\n`.
 fn virtual_lines(text: &str) -> Vec<(usize, usize)> {
 	let bytes = text.as_bytes();

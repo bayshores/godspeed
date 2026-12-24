@@ -17,7 +17,7 @@ use gpui_kit::{AnyElement, App, ElementId, Overflow, Pixels, SharedString, Style
 
 use super::band::{Bands, find_tone, on_band};
 use super::repair::{formula_rows, repair_math_for_display, strip_quotes, transform_math_delimiters};
-use super::spans::{container_lead, markdown_math_options, parse_fence_open, parse_mdast};
+use super::spans::{code_ranges, container_lead, markdown_math_options, parse_fence_open, parse_mdast, quotes_ahead};
 use super::tags::show_tags;
 use crate::kit::reg;
 use crate::math::{Formula, Laid, MATH_SCALE, Placement, lay_out, sideways};
@@ -132,19 +132,25 @@ pub(crate) fn one_line_math(id: impl Into<ElementId>, raw: impl Into<SharedStrin
 
 /// Flattens display math (`$$...$$`, `\[...\]`) to inline `$...$` and collapses line breaks so a
 /// one-line preview keeps its formulas on the single shown line. A code block becomes code within
-/// the words, so its fence loses the language named after it.
+/// the words, so its fence loses the language named after it and its dollar signs stay.
 fn flatten_one_line_math(raw: &str) -> String {
 	let prepared = show_tags(&transform_math_delimiters(&repair_math_for_display(raw)));
+	let code = if prepared.contains("$$") { code_ranges(&prepared) } else { Vec::new() };
+	// Where the next `$$` that is not in code stands in `tail`, the end of `prepared` from some place on.
+	let next_dollars = |tail: &str| {
+		let from = prepared.len() - tail.len();
+		tail.match_indices("$$").map(|(at, _)| at).find(|at| !code.iter().any(|range| range.contains(&(from + at))))
+	};
 	let mut out = String::with_capacity(prepared.len());
 	let mut rest = prepared.as_str();
-	while let Some(start) = rest.find("$$") {
+	while let Some(start) = next_dollars(rest) {
 		let line = rest[..start].rfind('\n').map_or(0, |at| at + 1);
 		let (_, quotes) = container_lead(&rest[line..start]);
 		// On one line only the first quote mark is one; those of the lines after it would be words.
 		out.push_str(&rest[..line]);
 		out.push_str(if line == 0 { &rest[..start] } else { strip_quotes(&rest[line..start], quotes).0 });
 		let after = &rest[start + 2..];
-		if let Some(end) = after.find("$$") {
+		if let Some(end) = next_dollars(after) {
 			out.push('$');
 			out.push_str(&formula_rows(&after[..end], quotes).join(" "));
 			out.push('$');
@@ -268,7 +274,7 @@ fn line_with_math(id: ElementId, raw: SharedString, width: Option<Arc<AtomicU32>
 /// `formula` as it is copied: the quote marks that start its later lines in a quote are no part of
 /// it. `before` is the text ahead of it.
 fn without_quote_marks(formula: &str, before: &str) -> String {
-	let quotes = container_lead(before.rsplit('\n').next().unwrap_or(before)).1;
+	let quotes = quotes_ahead(before);
 	if quotes == 0 || !formula.contains('\n') {
 		return formula.to_owned();
 	}
@@ -380,6 +386,13 @@ mod tests {
 	fn a_code_block_is_code_on_one_line_without_its_language() {
 		assert_eq!(flatten_one_line_math("What does it print?\n```python\nx = 3\n\nprint(x)\n```"), "What does it print? ``` x = 3 print(x) ```");
 		assert_eq!(flatten_one_line_math("```c\nint x;\n```\nWhat is `x`?"), "``` int x; ``` What is `x`?");
+	}
+
+	#[test]
+	fn dollar_signs_in_code_stay_on_one_line() {
+		assert_eq!(flatten_one_line_math("What do `echo $$` and `kill $$` do?"), "What do `echo $$` and `kill $$` do?");
+		assert_eq!(flatten_one_line_math("`$$` opens $$x$$"), "`$$` opens $x$");
+		assert_eq!(flatten_one_line_math("What does it make?\n```sql\nAS $$\nBEGIN\n$$\n```"), "What does it make? ``` AS $$ BEGIN $$ ```");
 	}
 
 	#[test]

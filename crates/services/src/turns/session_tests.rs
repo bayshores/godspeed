@@ -7,8 +7,10 @@ use gs_base::{base64, clock};
 use gs_core::messages::attachments::{ChatAttachment, pdf_note_of};
 use gs_core::messages::input_events::{ChatInput, TurnInput};
 use crate::turns::learner_sent::SentFrom;
+use gs_core::messages::lesson_markers::OWN_TOOL_MARKER;
 use gs_core::messages::native_messages::new_user_steer;
-use gs_core::messages::role::Role;
+use gs_core::messages::role::{Role, is_custom};
+use gs_core::session::tool_activity::{TOOL_REFUSED, TOOL_STOPPED};
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_core::spaces::file_state::FileKind;
 use gs_core::spaces::today_note::local_day;
@@ -298,7 +300,25 @@ async fn a_note_with_a_refusal_reaches_every_agent_once() {
 
 	let claude = refused("session-refusal-note", FakeAgent::runtime).await;
 	assert_eq!(claude.replies(), ["first"], "no turn follows for the note");
-	assert_eq!(claude.sent("approval")[0]["message"].as_str(), Some(NOTE));
+	assert_eq!(claude.sent("approval")[0]["message"], json!(format!("{TOOL_REFUSED} They wrote: {NOTE}")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_command_is_saved_as_refused_and_one_stopped_while_it_asks_as_stopped() {
+	for (label, stop, output) in [("session-refused-row", false, TOOL_REFUSED), ("session-stopped-row", true, TOOL_STOPPED)] {
+		let fx = lesson_on(label, None, vec![vec![bash(), text("after")]], FakeAgent::codex_runtime);
+		fx.say("Look at my folder").await;
+		let id = fx.approval().await;
+		if stop {
+			assert!(abort_turn(&fx.app, &fx.chat_id));
+		} else {
+			assert!(answer_approval(&fx.app, &fx.chat_id, &id, false, None, None));
+		}
+		fx.settled().await;
+		let messages = fx.messages();
+		let marker = messages.iter().find(|m| is_custom(m, OWN_TOOL_MARKER)).unwrap_or_else(|| panic!("no own-tool marker: {messages:?}"));
+		assert_eq!((marker["details"]["output"].as_str(), marker["details"]["isError"].as_bool()), (Some(output), Some(true)), "{label}");
+	}
 }
 
 #[tokio::test(flavor = "multi_thread")]

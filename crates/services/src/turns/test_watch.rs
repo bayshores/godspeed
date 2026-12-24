@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use gs_base::events::EventKind;
 use gs_base::fsx::real_path;
+use gs_base::text::same_name;
 use gs_base::{clock, tasks};
 use gs_core::messages::native_messages::dangling_question_of;
 use gs_core::session::jobs::steer_delivered;
@@ -265,11 +266,12 @@ fn emit_test_event(app: &App, chat_id: &str, event: &TestRunEvent) {
 /// Watches the folder of `file` for changes of it. None, with the reason logged, when the folder
 /// cannot be watched: /test still runs the test.
 fn watch_changes(app: &Arc<App>, chat_id: &str, watch: u64, file: &Path) -> Option<RecommendedWatcher> {
-	let (folder, name) = (file.parent()?, file.file_name()?.to_string_lossy().to_lowercase());
+	let (folder, name) = (file.parent()?, file.file_name()?.to_string_lossy().into_owned());
 	let (app, chat) = (app.clone(), chat_id.to_owned());
 	// An editor may save by writing another file and giving it this one's name, so any change that
-	// names the file counts. Letter case is left out: a Mac finds the file under any case of its name.
-	let names_file = move |path: &PathBuf| path.file_name().is_some_and(|changed| changed.to_string_lossy().to_lowercase() == name);
+	// names the file counts, in any letter case and however it stores its accents: a Mac finds the
+	// file under each of those names.
+	let names_file = move |path: &PathBuf| path.file_name().is_some_and(|changed| same_name(&changed.to_string_lossy(), &name));
 	let told = move |told: notify::Result<Event>| match told {
 		Ok(event) if !matches!(event.kind, NotifyKind::Access(_)) && event.paths.iter().any(&names_file) => change_seen(&app, &chat, watch),
 		Ok(_) => {}
@@ -501,12 +503,17 @@ mod tests {
 
 	/// A folder chat whose open problem has the test `command`, and the chat's folder.
 	fn posed(app: &App, root: &std::path::Path, command: &str) -> (String, PathBuf) {
+		posed_on(app, root, "answer.txt", command)
+	}
+
+	/// As `posed`, with the problem's file named `file`.
+	fn posed_on(app: &App, root: &std::path::Path, file: &str, command: &str) -> (String, PathBuf) {
 		let folder = root.join("code");
 		std::fs::create_dir_all(&folder).unwrap();
 		let space = app.stores.spaces.create_space(&json!({ "name": "Code" })).unwrap();
 		let chat = create_folder_chat(app, "Two sum", space["id"].as_str(), &folder.to_string_lossy()).unwrap().unwrap();
 		let chat_id = chat["id"].as_str().unwrap().to_owned();
-		let pose = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "statement": "s", "file": "answer.txt", "test": command } }] });
+		let pose = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "statement": "s", "file": file, "test": command } }] });
 		let went_through = json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "isError": false });
 		app.stores.chats.save_messages(&chat_id, &[pose, went_through]).unwrap();
 		(chat_id, folder)
@@ -937,6 +944,28 @@ mod tests {
 		assert_eq!(shown(), None);
 		finish_turn_logged(&app, &chat_id, None);
 		assert!(app.turns.tests.lock().latest.is_empty(), "let go with its problem");
+	}
+
+	/// Only a Mac opens the file under both spellings.
+	#[cfg(target_os = "macos")]
+	#[tokio::test]
+	async fn a_save_counts_when_the_disk_stores_the_names_accent_apart() {
+		let root = scratch_dir("problem-tests-accent");
+		let app = test_app(&root);
+		let (chat_id, folder) = posed_on(&app, &root, "r\u{e9}sum\u{e9}.py", "true");
+		// The change names the file as it was written, not as the problem spells it.
+		let stored = folder.join("re\u{301}sume\u{301}.py");
+		gs_base::fsx::write_text_atomic(&stored, "1\n").unwrap();
+		let _watch = start_test(&app, &chat_id).unwrap();
+		gs_base::fsx::write_text_atomic(&stored, "2\n").unwrap();
+		let change_counted = || app.turns.tests.lock().watched.get(&chat_id).is_some_and(|watched| watched.changes > 0);
+		for _ in 0..200 {
+			if change_counted() {
+				break;
+			}
+			clock::sleep(50).await;
+		}
+		assert!(change_counted(), "the save was not seen within 10 seconds");
 	}
 
 	#[test]

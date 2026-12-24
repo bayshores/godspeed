@@ -49,6 +49,9 @@ pub trait ExtractionHost: Send + Sync {
 	fn state(&self) -> &ExtractionState;
 	/// What the extractor runs on.
 	fn job_agent(&self) -> Arc<dyn JobAgent>;
+	/// A lesson's run ended, and `failed` says that something is left which nobody stopped. Told
+	/// before the lesson can be claimed again.
+	fn on_lesson_read(&self, chat_id: &str, failed: bool);
 	/// A run that may have written `scope`'s graph ended (the topic grouper's trigger).
 	fn on_graph_written(&self, scope: Option<&str>);
 	/// The existing ideas of `scope` (its merged `nodes`) most related to `text`, best first.
@@ -93,13 +96,11 @@ impl JobError {
 	}
 }
 
-impl From<RunError> for JobError {
-	fn from(err: RunError) -> JobError {
-		match err {
-			RunError::Aborted => JobError::Aborted("aborted".to_owned()),
-			RunError::Failed(message) => JobError::Failed(message),
-		}
-	}
+/// Why the extractor ended with no findings. Only the job's own abort says it was `stopped`: an
+/// agent can also end its turn by itself, and one that was stopped can fail on the way out.
+fn job_error(err: &RunError, stopped: bool) -> JobError {
+	let message = err.to_string();
+	if stopped { JobError::Aborted(message) } else { JobError::Failed(message) }
 }
 
 /// What `AbortSignal.throwIfAborted` throws.
@@ -229,6 +230,19 @@ impl Drop for Claimed<'_> {
 	}
 }
 
+/// Tells the host how a lesson's run ended, however it ends: one that panics has failed.
+struct ReadEnd<'a> {
+	host: &'a dyn ExtractionHost,
+	chat_id: &'a str,
+	failed: bool,
+}
+
+impl Drop for ReadEnd<'_> {
+	fn drop(&mut self) {
+		self.host.on_lesson_read(self.chat_id, self.failed);
+	}
+}
+
 /// The pipeline: every front door (lessons, notes imports, space files) shares one host.
 #[derive(Clone)]
 pub struct Extraction(Arc<dyn ExtractionHost>);
@@ -319,9 +333,9 @@ impl Extraction {
 			}
 		};
 		opts.notice = Some(duplicate_check(self.0.clone(), scope.map(str::to_owned), Arc::new(graph.nodes)));
-		opts.run.abort_signal = Some(abort);
+		opts.run.abort_signal = Some(abort.clone());
 		opts.run.label = self.task_label(key);
-		Ok(run_submit_agent(self.0.job_agent().as_ref(), opts).await?)
+		run_submit_agent(self.0.job_agent().as_ref(), opts).await.map_err(|err| job_error(&err, abort.is_aborted()))
 	}
 
 	/// Merges one job's findings under one graph lock: the stats the run keeps, and the credit
@@ -348,16 +362,25 @@ impl Extraction {
 			return Ok(Stats::default().to_json());
 		}
 		let claimed = Claimed { host: self.0.as_ref(), chat_id };
+		let mut end = ReadEnd { host: self.0.as_ref(), chat_id, failed: true };
 		let result = self.extract_chat(chat_id).await;
-		if let Err(err) = &result {
-			eprintln!("[extraction {chat_id}] pipeline failed: {err}");
+		match &result {
+			Ok(jobs) => end.failed = failed_unstopped(jobs),
+			Err(err) => eprintln!("[extraction {chat_id}] pipeline failed: {err}"),
 		}
+		drop(end);
 		drop(claimed);
-		self.0.on_graph_written(self.scope_of_chat(chat_id).as_deref());
-		result
+		let jobs = result?;
+		// A run that merged nothing asks for no topic grouping: it would cost a model call for the
+		// facts the last one saw.
+		if jobs.iter().any(Result::is_ok) {
+			self.0.on_graph_written(self.scope_of_chat(chat_id).as_deref());
+		}
+		Ok(aggregate_jobs(chat_id, &jobs))
 	}
 
-	async fn extract_chat(&self, chat_id: &str) -> Result<Json, String> {
+	/// The lesson's jobs, each with what it merged or why it did not.
+	async fn extract_chat(&self, chat_id: &str) -> Result<Vec<Result<Json, JobError>>, String> {
 		// Read under the lesson's lock: a move or delete holds it from its last check that no run
 		// claimed the lesson through the change, so this run reads the space it ends up in.
 		let record = {
@@ -371,7 +394,7 @@ impl Extraction {
 		let entries = self.0.graphs().read(scope.as_deref(), Ledger::Coverage)?;
 		let covered = coverage_of(messages, &entries, chat_id);
 		if covered.uncovered.is_empty() {
-			return Ok(Stats::default().to_json());
+			return Ok(Vec::new());
 		}
 		let failed = failed_output_call_ids(messages);
 		let title = record["title"].as_str();
@@ -389,7 +412,7 @@ impl Extraction {
 				break;
 			}
 		}
-		Ok(aggregate_jobs(chat_id, &settled))
+		Ok(settled)
 	}
 
 	#[expect(clippy::too_many_arguments, reason = "the one caller holds each of these apart, and a struct made only to carry them would be a type with one use")]
@@ -501,6 +524,12 @@ impl Extraction {
 	}
 }
 
+/// Whether a job failed in a run nobody stopped.
+fn failed_unstopped(jobs: &[Result<Json, JobError>]) -> bool {
+	let stopped = jobs.iter().any(|job| job.as_ref().is_err_and(JobError::is_abort));
+	!stopped && jobs.iter().any(Result::is_err)
+}
+
 /// What the source's jobs merged: failures and aborts are logged and counted as nothing.
 fn aggregate_jobs(source_id: &str, settled: &[Result<Json, JobError>]) -> Json {
 	let mut stats = Stats::default();
@@ -537,6 +566,17 @@ mod tests {
 		assert_eq!(gs_json::stringify(&stats.to_json()), r#"{"nodes":3,"chains":1,"droppedChains":1}"#);
 		let settled = vec![Ok(json!({ "nodes": 1, "chains": 2 })), Err(JobError::Failed("x".into())), Err(JobError::Aborted("aborted".into()))];
 		assert_eq!(aggregate_jobs("s", &settled), json!({ "nodes": 1, "chains": 2 }));
+	}
+
+	#[test]
+	fn a_run_failed_only_when_a_job_did_and_nobody_stopped_it() {
+		let (merged, failed, stopped) = (|| Ok(json!({})), || Err(job_error(&RunError::Failed("x".into()), false)), || Err(job_error(&RunError::Aborted, true)));
+		assert!(!failed_unstopped(&[]) && !failed_unstopped(&[merged()]));
+		assert!(failed_unstopped(&[merged(), failed(), merged()]));
+		assert!(!failed_unstopped(&[failed(), stopped()]), "the learner stopped the rest");
+		// The agent ended its turn by itself, and a stopped agent that failed on the way out.
+		assert_eq!(job_error(&RunError::Aborted, false), JobError::Failed("aborted".to_owned()));
+		assert_eq!(job_error(&RunError::Failed("the agent stopped".into()), true), JobError::Aborted("the agent stopped".to_owned()));
 	}
 
 	#[test]

@@ -85,6 +85,32 @@ fn opening_the_chat_already_shown_keeps_its_attachments() {
 	assert_eq!(place(&mut cx, &frame), Place::SavedLesson(chat));
 }
 
+/// Asked for again from the teacher's sheet, the chat already shown keeps the choices picked and the
+/// place read to. Back from another page it is read again.
+#[test]
+fn a_move_to_the_chat_already_shown_keeps_the_learners_place_in_it() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let chat = Place::SavedLesson(new_chat(&app, &space_id, "Eigenvalues"));
+	let (mut cx, window, frame) = open_live(app, 1500., chat.clone());
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	wait_until(&mut cx, window, "the chat", |cx| cx.update(|cx| lesson.read(cx).is_record_loaded()));
+	cx.update(|cx| {
+		lesson.update(cx, |page, cx| {
+			page.homework.problem_picked = vec![1];
+			page.set_scrolled_up(true, cx);
+		});
+	});
+	let kept = |cx: &mut HeadlessAppContext| cx.update(|cx| (lesson.read(cx).is_record_loaded(), lesson.read(cx).homework.problem_picked.clone(), lesson.read(cx).following));
+
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(chat.clone(), cx)));
+	assert_eq!(kept(&mut cx), (true, vec![1], false), "the chat already shown was read again");
+	go(&mut cx, window, &frame, Place::Settings);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(chat, cx)));
+	assert!(!kept(&mut cx).0, "back from Settings, the chat was not read again");
+	wait_until(&mut cx, window, "the chat again", |cx| cx.update(|cx| lesson.read(cx).is_record_loaded()));
+}
+
 /// The files waiting in a chat's box stay with that chat, and those in a space's Ask box stay in it,
 /// while the learner is on another page.
 #[test]

@@ -16,6 +16,7 @@ use gs_services::turns::lessons::create_chat;
 use gs_services::workspace::set_chat_model;
 
 use super::lesson_fixture::SPACE;
+use super::looks_screens::press;
 use super::reach::press_in_sight;
 use super::screens_appearance::{settle_until, settle_until_listed, with_services};
 use super::screens_ideas::side_at_key;
@@ -153,6 +154,30 @@ fn the_card_closes_when_the_agent_picked_in_it_cannot_run() {
 	assert!(shows(&mut cx, window, ctl("menu", "study-model-0")), "the card emptied as it left");
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, card()) && !shows(&mut cx, window, ctl("study", "model")), "the card or its key stayed for an agent that cannot run");
+}
+
+/// With no list to show, the card's keys pick nothing, so the saved model stays; once the list is
+/// there, they start at its first row.
+#[test]
+fn the_cards_keys_pick_nothing_until_its_models_are_there() {
+	for list in [ModelList::Loading, ModelList::Failed] {
+		let (mut cx, window, frame) = open_card((1440., 800.), 0);
+		let feed = cx.update(|cx| frame.read(cx).feed().clone());
+		let saved = |cx: &mut HeadlessAppContext| cx.update(|cx| feed.read(cx).data().models.default_model.as_deref().map(str::to_owned));
+		show(&mut cx, &frame, FolderAgent::Claude, list.clone(), Some("claude-1"));
+		settle(&mut cx, window);
+		press(&mut cx, window, "down");
+		press(&mut cx, window, "enter");
+		assert!(shows(&mut cx, window, card()), "{list:?}: the keys closed the card");
+		assert_eq!(saved(&mut cx).as_deref(), Some("claude-1"), "{list:?}: the keys picked a model that was not shown");
+
+		show(&mut cx, &frame, FolderAgent::Claude, listed(FolderAgent::Claude, 4), Some("claude-1"));
+		settle(&mut cx, window);
+		press(&mut cx, window, "down");
+		press(&mut cx, window, "enter");
+		assert!(!shows(&mut cx, window, card()), "{list:?}: Enter did not pick a row of the list that came");
+		assert_eq!(saved(&mut cx), None, "{list:?}: Down did not start at the first row, Default");
+	}
 }
 
 #[test]

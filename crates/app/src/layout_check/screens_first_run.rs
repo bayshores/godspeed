@@ -21,8 +21,9 @@ use super::rules::{self, Found};
 use super::screens_journey::{silent_scratch_app, wait_until};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, reach, scroll_glides, screens_settings, screens_settings_agent, settle, tab_order, views};
 use crate::frame::Frame;
-use crate::frame::window::{MIN_SIZE, WINDOW_KEYS_DRAWN};
+use crate::frame::window::{MIN_SIZE, WINDOW_KEYS_DRAWN, main_window};
 use crate::headless;
+use crate::kit::files_in::tests::answer_picker;
 use crate::kit::settings::PAGE as SETTINGS_PAGE;
 use crate::kit::words::Role;
 use crate::kit::{ctl, reg};
@@ -351,6 +352,75 @@ fn a_name_changed_after_a_file_failed_is_saved_on_the_made_space() {
 		continue_with_name(&mut cx, window, &page, retyped);
 		wait_until(&mut cx, window, "the last step", |cx| cx.update(|cx| page.read(cx).step) == OnboardingStep::Done);
 		assert_eq!(names(&app), [kept], "after typing {retyped:?}");
+	}
+}
+
+/// Setup on the space step with the file picker open over it, and the note it will answer with.
+fn setup_picking_a_note(app: &Arc<gs_services::App>) -> (HeadlessAppContext, AnyWindowHandle, Entity<OnboardingPage>, PathBuf) {
+	let (mut cx, window, page) = setup_on_space_step(app);
+	let note = app.paths.home.join("week1.md");
+	gs_base::fsx::write_text_atomic(&note, "Sets hold no order.").unwrap();
+	cx.update(|cx| page.update(cx, OnboardingPage::pick_files));
+	(cx, window, page, note)
+}
+
+fn answer_with(cx: &mut HeadlessAppContext, note: &std::path::Path) {
+	cx.update(|cx| answer_picker("Add notes and slides", Ok(Some(vec![note.to_path_buf()])), cx));
+}
+
+/// The keys behind an open picker still work: what is picked after Continue, while the space is
+/// made, once it is made or once setup has ended, goes into the space all the same.
+#[test]
+fn a_note_picked_after_continue_goes_into_the_made_space() {
+	for when in ["while it is made", "once it is made", "once setup has ended"] {
+		let (_scratch, app) = silent_scratch_app();
+		let (mut cx, window, page, note) = setup_picking_a_note(&app);
+		continue_with_name(&mut cx, window, &page, "Algebra");
+		if when == "while it is made" {
+			answer_with(&mut cx, &note);
+		}
+		wait_until(&mut cx, window, "the last step", |cx| cx.update(|cx| page.read(cx).step) == OnboardingStep::Done);
+		if when == "once setup has ended" {
+			cx.update(|cx| page.update(cx, OnboardingPage::finish));
+			wait_until(&mut cx, window, "the end of setup", |cx| cx.update(|cx| !page.read(cx).busy));
+		}
+		if when != "while it is made" {
+			answer_with(&mut cx, &note);
+		}
+		let spaces = app.stores.spaces.list_spaces();
+		assert_eq!(spaces.len(), 1, "picked {when}");
+		let space = spaces[0]["id"].str_or_empty();
+		wait_until(&mut cx, window, &format!("the note picked {when}"), |_| {
+			app.stores.spaces.get_space(space).unwrap()["files"].items().iter().any(|file| file["name"].as_str() == Some("week1.md"))
+		});
+	}
+}
+
+/// Picked after Skip there is no space for it: the space step comes back with it while setup is
+/// open, and a notice says it was not added once setup ends or has ended.
+#[test]
+fn a_note_picked_after_skip_is_shown_or_refused() {
+	for (ended, saved) in [(false, false), (true, false), (true, true)] {
+		let (_scratch, app) = silent_scratch_app();
+		let (mut cx, window, page, note) = setup_picking_a_note(&app);
+		cx.update(|cx| page.update(cx, OnboardingPage::skip_space));
+		if ended {
+			cx.update(|cx| page.update(cx, OnboardingPage::finish));
+		}
+		if saved {
+			wait_until(&mut cx, window, "the end of setup", |cx| cx.update(|cx| !page.read(cx).busy));
+		}
+		answer_with(&mut cx, &note);
+		settle(&mut cx, window);
+		let (step, picked) = cx.update(|cx| (page.read(cx).step, page.read(cx).picked.clone()));
+		let said = cx.update(|cx| main_window(cx).unwrap().1.read(cx).notice_words());
+		if ended {
+			assert_eq!((step, picked), (OnboardingStep::Done, None));
+			assert!(said.iter().any(|words| words.contains("Your notes weren't added")), "nothing says the note was not added: {said:?}");
+		} else {
+			assert_eq!((step, picked), (OnboardingStep::Space, Some(OnboardingPicked::Files(vec![note]))));
+			assert!(said.is_empty(), "{said:?}");
+		}
 	}
 }
 

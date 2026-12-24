@@ -8,6 +8,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use gs_agent::extraction::extraction::{Extraction, ExtractionHost, ExtractionState};
 use gs_agent::subagents::job_agent::JobAgent;
+use gs_base::clock;
 use gs_base::events::Events;
 use gs_base::locks::Locks;
 use gs_core::graph::duplicates::Nearest;
@@ -41,6 +42,9 @@ impl ExtractionHost for AppHost {
 	}
 	fn state(&self) -> &ExtractionState {
 		&self.0.graph.extraction
+	}
+	fn on_lesson_read(&self, chat_id: &str, failed: bool) {
+		self.0.graph.failed_reads.lock().ended(chat_id, failed, clock::now_ms());
 	}
 	fn on_graph_written(&self, scope: Option<&str>) {
 		// "No space" has no topics.

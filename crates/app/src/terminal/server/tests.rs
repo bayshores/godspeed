@@ -1494,8 +1494,9 @@ fn streamed(so_far: &[&str], whole: &str) -> String {
 #[test]
 fn a_reply_whose_end_changes_as_it_comes_prints_once() {
 	let cited = "Sets are collections (Week 6 slides.pdf, p. 12). They hold no order.";
-	let so_far = ["Sets are collections [", "Sets are collections [[f_1a2b3c4d5e6f:7", "Sets are collections (Week 6 slides.pdf, p. 12)", "Sets are collections (Week 6 slides.pdf, p. 12). They"];
-	assert_eq!(streamed(&so_far, cited), format!("{cited}\n\n"), "a source mark waits until it is whole");
+	let marked = "Sets are collections[[f_1a2b3c4d5e6f/p. 12/Week 6 slides.pdf]]. They hold no order.";
+	let so_far = ["Sets are collections[", "Sets are collections[[f_1a2b3c4d5e6f/p. 12", "Sets are collections[[f_1a2b3c4d5e6f/p. 12/Week 6 slides.pdf]]", "Sets are collections[[f_1a2b3c4d5e6f/p. 12/Week 6 slides.pdf]]. They"];
+	assert_eq!(streamed(&so_far, marked), format!("{cited}\n\n"), "a source mark waits until it is whole, and prints in words");
 	assert_eq!(streamed(&["Try this", "Try this one:"], "Try this one."), "Try this one.\n\n", "the colon a problem made a period");
 	assert_eq!(streamed(&["Two kinds:", "Two kinds:\n\nLists"], "Two kinds:\n\nLists."), "Two kinds:\n\nLists.\n\n");
 	let code = "Test it with `if [[ -f x` and arr[";

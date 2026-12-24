@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use gs_base::events::Event;
 use gs_base::tasks;
+use gs_core::messages::citations::cites_in_words;
 use gs_core::session::problem_testing::TestRun;
 use gs_json::Json;
 use gs_services::app::teacher_name;
@@ -437,7 +438,8 @@ impl Terminal {
 	async fn stream(&mut self, full: &str, ended: bool) -> Result<(), String> {
 		if !full.is_empty() {
 			// The message's last line breaks wait too, so its words never end a line.
-			self.coming = if ended { full } else { whole_marks(full) }.trim_end().to_owned();
+			let whole = if ended { full } else { whole_marks(full) };
+			self.coming = cites_in_words(whole).trim_end().to_owned();
 		}
 		if ended {
 			self.say_coming().await?;

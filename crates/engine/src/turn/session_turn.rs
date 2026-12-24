@@ -11,6 +11,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use gs_base::{clock, tasks};
 use gs_core::messages::native_messages::turn_input;
+use gs_core::session::tool_activity::{TOOL_REFUSED, TOOL_STOPPED};
 use gs_json::{Json, json};
 use gs_runtime::{Ask, End, Part, Session, SessionEvent, ToolReply, Verdict};
 use parking_lot::Mutex;
@@ -123,6 +124,8 @@ struct State {
 	steers_in_flight: usize,
 	/// Steers the agent has not taken, in the order they were sent.
 	held: Vec<Json>,
+	/// The reply ended with nothing held, so no native turn follows that could take a line.
+	closed: bool,
 	/// A question for the learner ended the turn; held steers wait for his answer.
 	ended_by_tool: bool,
 	/// The session compacted its own history; the lesson rolls over at its next turn.
@@ -312,9 +315,17 @@ impl SessionTurn {
 
 	/// A message for the running turn: a marker or the learner's words. Codex reads it in the
 	/// turn it runs; otherwise it goes as the session's next native turn, once this one ends.
-	pub fn steer(self: &Arc<Self>, message: Json) {
-		self.state.lock().held.push(message);
+	/// False when the reply has ended and the agent will not hear it: the message is not kept.
+	pub fn steer(self: &Arc<Self>, message: Json) -> bool {
+		{
+			let mut state = self.state.lock();
+			if state.closed {
+				return false;
+			}
+			state.held.push(message);
+		}
 		self.hand_over_held();
+		true
 	}
 
 	/// The session, while the native turn on it takes steers.
@@ -455,7 +466,13 @@ impl SessionTurn {
 			}
 			let held = {
 				let mut state = self.state.lock();
-				if end == End::Completed && !state.ended_by_tool && !self.abort.is_aborted() { std::mem::take(&mut state.held) } else { Vec::new() }
+				if end == End::Completed && !state.ended_by_tool && !self.abort.is_aborted() {
+					// In one hold of the lock with the last look at `held`, so no line falls between.
+					state.closed = state.held.is_empty();
+					std::mem::take(&mut state.held)
+				} else {
+					Vec::new()
+				}
 			};
 			if held.is_empty() {
 				return end;
@@ -665,6 +682,7 @@ impl SessionTurn {
 				});
 			}
 			SessionEvent::OwnTool { id, output, is_error, done: true, .. } => {
+				let output = if is_error { self.own_tool_error(output) } else { output };
 				self.build(|b, emit| b.own_tool_end(&id, output, is_error, emit));
 			}
 			// The step's calls go in first, so they share one message.
@@ -720,6 +738,18 @@ impl SessionTurn {
 			SessionEvent::Usage(usage) => self.builder.lock().usage(usage),
 			SessionEvent::Compacted => self.state.lock().compacted = true,
 			SessionEvent::Ended(_) => {}
+		}
+	}
+
+	/// The output of the agent's own tool that ended in an error. Stop and a turn that asks nobody
+	/// refuse the agent's requests too, and neither may be saved as the learner's refusal.
+	fn own_tool_error(&self, output: Option<Json>) -> Option<Json> {
+		if self.abort.is_aborted() {
+			return Some(Json::Str(TOOL_STOPPED.to_owned()));
+		}
+		match &self.refuse_asks {
+			Some(reason) if output.as_ref().and_then(Json::as_str) == Some(TOOL_REFUSED) => Some(Json::Str(reason.clone())),
+			_ => output,
 		}
 	}
 

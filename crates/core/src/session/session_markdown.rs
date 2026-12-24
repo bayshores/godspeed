@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use gs_json::{Json, Obj};
 
 use crate::messages::attachments::pdf_note_of;
+use crate::messages::citations::cites_in_words;
 use crate::messages::role::{Role, is_custom};
 use super::code_question::fenced_code;
 use super::question_core::{is_prediction, posed_statement};
@@ -105,7 +106,7 @@ fn quiz_answer_lines(args: &Json, details: &Json) -> Vec<String> {
 
 /// A shown opener's blocks after its topic_done: the lead as the teacher's words, then its question.
 fn opener_blocks(opener: &Json) -> Vec<String> {
-	let mut blocks: Vec<String> = trimmed(&opener["lead"]).map(|lead| format!("### Teacher\n\n{lead}")).into_iter().collect();
+	let mut blocks: Vec<String> = trimmed(&opener["lead"]).map(|lead| format!("### Teacher\n\n{}", cites_in_words(lead))).into_iter().collect();
 	blocks.push(format!("### Quiz\n\n{}", question_line(&opener["quiz"]["question"])));
 	blocks
 }
@@ -342,6 +343,14 @@ mod tests {
 		assert!(session_markdown(&[opener_stored(), vec![kept, skipped]].concat(), None, MarkdownFor::Agent).ends_with("### Quiz\n\n**Q:** How much can the score move?\n\n### Learner\n\nThe learner skipped this check."));
 		let waiting = session_markdown(&opener_stored(), None, MarkdownFor::Agent);
 		assert!(waiting.ends_with("### Teacher\n\nNow split the data.\n\n### Quiz\n\n**Q:** How much can the score move?"), "the opener shows as soon as it is stored: {waiting}");
+	}
+
+	#[test]
+	fn an_openers_lead_names_its_source_in_words() {
+		let mut messages = opener_stored();
+		messages[3] = result("topic_done", "t1", json!({ "part": "topic_done", "v": 1, "lead": "Now split the data. [[f_1a2b3c4d5e6f/p. 12/Week 6 slides.pdf]]" }));
+		let text = session_markdown(&messages, None, MarkdownFor::Learner);
+		assert!(text.contains("(Week 6 slides.pdf, p. 12)") && !text.contains("[["), "{text}");
 	}
 
 	#[test]

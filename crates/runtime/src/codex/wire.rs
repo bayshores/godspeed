@@ -2,6 +2,7 @@
 //! its generated types (`codex app-server generate-ts --experimental`, v2). Client tools are an
 //! experimental part of that protocol, so what may change is kept in this one file.
 
+use gs_core::session::tool_activity::TOOL_REFUSED;
 use gs_json::{Json, Obj, json};
 
 use crate::event::{Ask, OWN_TOOL_OUTPUT_MAX, Part, ToolCall, ToolReply, Usage, Verdict, cap_utf8, token_count};
@@ -245,6 +246,9 @@ pub(crate) fn own_tool_result(kind: &str, item: &Json) -> (Option<Json>, bool) {
 	let status = item["status"].as_str().unwrap_or("");
 	let status_error = matches!(status, "failed" | "declined" | "error");
 	match kind {
+		// A command the learner refused has no output of its own. Codex also calls some it turned down
+		// itself declined, and gives its reason as the output.
+		"commandExecution" if status == "declined" && matches!(item["aggregatedOutput"].str_or_empty().trim(), "" | "exec command rejected by user") => (Some(Json::Str(TOOL_REFUSED.to_owned())), true),
 		"commandExecution" => {
 			let exit_code = item["exitCode"].as_i64();
 			let is_error = status_error || exit_code.is_some_and(|code| code != 0);
@@ -583,6 +587,13 @@ mod tests {
 
 		let (out, err) = own_tool_result("commandExecution", &json!({ "status": "completed", "exitCode": 2, "aggregatedOutput": "bad flag" }));
 		assert_eq!((out, err), (Some(json!({ "output": "bad flag", "exitCode": 2 })), true));
+
+		let (out, err) = own_tool_result("commandExecution", &json!({ "status": "declined", "exitCode": null, "aggregatedOutput": null }));
+		assert_eq!((out, err), (Some(json!(TOOL_REFUSED)), true));
+		let (out, err) = own_tool_result("commandExecution", &json!({ "status": "declined", "exitCode": -1, "aggregatedOutput": "exec command rejected by user" }));
+		assert_eq!((out, err), (Some(json!(TOOL_REFUSED)), true));
+		let (out, err) = own_tool_result("commandExecution", &json!({ "status": "declined", "exitCode": -1, "aggregatedOutput": "setting up the sandbox failed" }));
+		assert_eq!((out, err), (Some(json!({ "output": "setting up the sandbox failed", "exitCode": -1 })), true));
 
 		let (out, err) = own_tool_result("fileChange", &json!({ "status": "completed", "changes": [{ "path": "notes.md", "kind": "update" }] }));
 		assert_eq!((out, err), (Some(json!({ "changes": [{ "path": "notes.md", "kind": "update" }] })), false));

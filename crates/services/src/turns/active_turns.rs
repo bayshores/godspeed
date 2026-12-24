@@ -84,7 +84,7 @@ struct ActiveTurn {
 	/// Its place among the chat's turns since the app started, as its events tell it.
 	number: u64,
 	phase: TurnPhase,
-	/// Stopped or ending: it takes no more approvals or steers.
+	/// Stopped, or its reply has ended: it takes no more approvals or steers.
 	aborted: bool,
 	work: TurnWork,
 	parked_dismissal: Option<DismissInput>,
@@ -162,8 +162,9 @@ impl ArrivingInput {
 		Self { app: app.clone(), chat_id: chat_id.to_owned(), stopped }
 	}
 
-	/// Waits for the chat's stopped turn to end, so words sent right after Stop are not refused for
-	/// it. An earlier input stopped on its way is waited for too, since its turn begins stopped.
+	/// Waits for the chat's stopped or closed turn to end, so words sent right after Stop, or as a
+	/// reply ends, are not refused for it. An earlier input stopped on its way is waited for too,
+	/// since its turn begins stopped.
 	pub(super) async fn after_stopped(&self) {
 		let ended = self.app.turns.active.until(|inner| {
 			let mut earlier = inner.arriving.iter().take_while(|(_, stopped)| !Arc::ptr_eq(stopped, &self.stopped));
@@ -450,7 +451,8 @@ pub(crate) fn live_agent(app: &App, chat_id: &str) -> Option<Arc<SessionTurn>> {
 	}
 }
 
-/// Closes the chat's turn to steers and approvals as it ends. False when no turn is active.
+/// Closes the chat's turn to steers and approvals as it ends; the learner's next input waits for
+/// it to settle (`ArrivingInput::after_stopped`). False when no turn is active.
 pub(crate) fn close_turn(app: &App, chat_id: &str) -> bool {
 	app.turns.active.inner.lock().turns.get_mut(chat_id).is_some_and(|turn| {
 		turn.aborted = true;
@@ -496,10 +498,11 @@ pub fn abort_turn(app: &App, chat_id: &str) -> bool {
 			TurnPhase::Starting => None,
 		}
 	};
-	approvals::cancel_turn(app, chat_id);
+	// Before the waiting questions are refused, so the turn knows Stop refused them, not the learner.
 	if let Some(handle) = handle {
 		handle.abort();
 	}
+	approvals::cancel_turn(app, chat_id);
 	true
 }
 
@@ -994,6 +997,40 @@ mod tests {
 		assert_eq!(sends.len(), 2, "{sends:?}");
 		assert_eq!(sends[1].matches("what does stride mean?").count(), 1, "{}", sends[1]);
 		left_line(&fx);
+	}
+
+	/// The reply is over but its turn has not settled: the agent hears nothing more from that turn.
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_line_sent_in_the_moment_a_reply_ends_is_turned_away_and_answered_as_a_message() {
+		for runtime in [FakeAgent::runtime, FakeAgent::codex_runtime] {
+			let fx = lesson_on("active-turns-steer-end", None, vec![vec![bash(), text("Sets group things.")], vec![text("Stride is the step.")]], runtime);
+			fx.say("Teach me sets").await;
+			let id = fx.approval().await;
+			let (app, chat_id) = (fx.app.clone(), fx.chat_id.clone());
+			let (tell, told) = tokio::sync::oneshot::channel();
+			let tell = Mutex::new(Some(tell));
+			live_agent(&fx.app, &fx.chat_id).expect("the turn runs").subscribe(Arc::new(move |event| {
+				let AgentEvent::MessageEnd(message) = event else { return };
+				if message["stopReason"].as_str() != Some("stop") {
+					return;
+				}
+				let Some(tell) = tell.lock().take() else { return };
+				let steered = steer_live_chat(&app, &chat_id, new_user_steer("what does stride mean?", "steer_1"), SentFrom::Window);
+				let closed = is_turn_running(&app, &chat_id) && live_agent(&app, &chat_id).is_none();
+				let (app, chat_id) = (app.clone(), chat_id.clone());
+				let words = ChatInput::Text { text: "what does stride mean?".to_owned(), attachments: None, about: None };
+				let sent = gs_base::tasks::spawn("test-line-at-the-end", async move { handle_chat_input(&app, &chat_id, TurnInput::Chat(words), Some(SentFrom::Window)).await });
+				let _ = tell.send((steered, closed, sent));
+			}));
+			assert!(approvals::answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
+			let (steered, closed, sent) = clock::within(5_000, told).await.expect("the reply must end").unwrap();
+			assert!(!steered, "the ended reply took a line nobody would answer");
+			assert!(closed, "the turn that settles takes nothing more, so the next input waits for it");
+			assert_eq!(clock::within(5_000, sent).await.expect("the line must be taken").unwrap(), TurnStartOutcome::Accepted);
+			fx.settled().await;
+			assert_eq!(fx.replies(), ["Sets group things.", "Stride is the step."]);
+			assert!(!fx.messages().iter().any(|m| m["id"].as_str() == Some("steer_1")), "the line is in the chat once");
+		}
 	}
 
 	/// Codex takes a line into the turn it runs, but the question ends the turn before a step reads it.

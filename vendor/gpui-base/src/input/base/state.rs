@@ -1,7 +1,7 @@
 // Modified for godspeed: a press forgets the last selected word, and Enter keeps the indentation of
-// a wrapped line, and the bounds of right-to-left text, and the keys for a line's edges go by the
-// visual row, and which word a double-click takes or a Shift+click keeps
-// (NOTICE-MODIFICATIONS.md).
+// a wrapped line and does not double it in front of the text, and the bounds of right-to-left text,
+// and the keys for a line's edges go by the visual row, and which word a double-click takes or a
+// Shift+click keeps (NOTICE-MODIFICATIONS.md).
 //! A text input field that allows the user to enter text.
 //!
 //! Based on the `Input` example from the `gpui` crate.
@@ -2061,11 +2061,13 @@ impl<M: InputModeKind> InputBaseState<M> {
     ///
     /// To get current and next line indent, to return more depth one.
     pub(super) fn indent_of_next_line(&mut self) -> String {
-        self.indent_of_next_line_at(self.cursor())
+        let at_caret = self.active_selection().is_empty();
+        self.indent_of_next_line_at(self.cursor(), at_caret)
     }
 
-    /// Get indent string of the next line, relative to the given `offset`.
-    pub(super) fn indent_of_next_line_at(&mut self, offset: usize) -> String {
+    /// Get indent string of the next line, relative to the given `offset`, which is a caret with
+    /// nothing selected when `at_caret`.
+    pub(super) fn indent_of_next_line_at(&mut self, offset: usize, at_caret: bool) -> String {
         if self.is_single_line() {
             return "".into();
         }
@@ -2085,6 +2087,14 @@ impl<M: InputModeKind> InputBaseState<M> {
                 break;
             }
             current_indent.push(c);
+        }
+
+        // Modified for godspeed: the indentation after the caret moves down with the text, so only
+        // the part before the caret is added.
+        let before_caret = offset - current_line_start_pos;
+        if at_caret && before_caret < current_indent.len() {
+            current_indent.truncate(before_caret);
+            return current_indent;
         }
 
         for c in self.text.slice(next_line_start_pos..).chars() {
@@ -2507,7 +2517,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                 let mut edits: Vec<(Range<usize>, String)> = Vec::with_capacity(selections.len());
                 for sel in &selections {
                     let indent = if self.is_code_editor() {
-                        self.indent_of_next_line_at(sel.cursor_offset())
+                        self.indent_of_next_line_at(sel.cursor_offset(), sel.is_empty())
                     } else {
                         String::new()
                     };
@@ -13790,20 +13800,87 @@ mod tests {
             ] {
                 setup_cursors(&mut cx, &view.input, &format!("{line}{before}"));
                 cx.run_until_parked();
-                cx.update(|window, cx| {
-                    view.input.update(cx, |state, cx| {
-                        assert!(
-                            state.display_map.wrap_row_count() > state.text.lines_len(),
-                            "the line must wrap"
-                        );
-                        let enter = Enter {
-                            secondary: false,
-                            shift: false,
-                        };
-                        state.enter(&enter, window, cx);
+                view.input.read_with(&cx, |state, _| {
+                    assert!(
+                        state.display_map.wrap_row_count() > state.text.lines_len(),
+                        "the line must wrap"
+                    );
+                });
+                press_enter(&mut cx, &view);
+                assert_cursors(&mut cx, &view.input, &format!("{line}{after}"));
+            }
+        }
+
+        fn press_enter(cx: &mut VisualTestContext, view: &InputView<EditorMode>) {
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    let enter = Enter {
+                        secondary: false,
+                        shift: false,
+                    };
+                    state.enter(&enter, window, cx);
+                });
+            });
+        }
+
+        /// The text with a `|` at each caret, empty lines too, without the newline that
+        /// `setup_cursors` puts at the end.
+        fn with_carets(cx: &mut VisualTestContext, view: &InputView<EditorMode>) -> String {
+            view.input.read_with(cx, |state, _| {
+                let mut text = state.text.to_string();
+                let mut carets: Vec<_> = state
+                    .selections
+                    .iter()
+                    .map(|selection| selection.cursor_offset())
+                    .collect();
+                carets.sort_unstable();
+                for caret in carets.into_iter().rev() {
+                    text.insert(caret, '|');
+                }
+                text.strip_suffix('\n').unwrap_or(&text).to_string()
+            })
+        }
+
+        /// Enter in front of a line's indentation, or inside it, moves the line down as it stands:
+        /// its indentation is not added a second time.
+        #[gpui::test]
+        fn enter_before_the_indentation_keeps_it_as_it_is(cx: &mut TestAppContext) {
+            let view = InputView::<EditorMode>::new(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            for (before, after) in [
+                ("|    return x;", "\n|    return x;"),
+                ("  |  return x;", "  \n  |  return x;"),
+                ("    |return x;", "    \n    |return x;"),
+                ("    return x;|", "    return x;\n    |"),
+                ("|  if x:\n    return x;", "\n|  if x:\n    return x;"),
+                ("|    a = 1;\n|    b = 2;", "\n|    a = 1;\n\n|    b = 2;"),
+            ] {
+                setup_cursors(&mut cx, &view.input, before);
+                press_enter(&mut cx, &view);
+                assert_eq!(with_carets(&mut cx, &view), after, "from {before:?}");
+            }
+        }
+
+        /// Enter over a selection that takes the indentation away puts it back, whichever way the
+        /// selection was made.
+        #[gpui::test]
+        fn enter_over_a_selected_indentation_keeps_the_indentation(cx: &mut TestAppContext) {
+            let view = InputView::<EditorMode>::new(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            for reversed in [false, true] {
+                setup_cursors(&mut cx, &view.input, "|    return x;");
+                cx.update(|_, cx| {
+                    view.input.update(cx, |state, _| {
+                        state.set_selection(0, 4);
+                        state.active_selection_mut().reversed = reversed;
                     });
                 });
-                assert_cursors(&mut cx, &view.input, &format!("{line}{after}"));
+                press_enter(&mut cx, &view);
+                assert_eq!(
+                    with_carets(&mut cx, &view),
+                    "\n    |return x;",
+                    "reversed: {reversed}"
+                );
             }
         }
 

@@ -12,11 +12,12 @@ use gs_json::{Json, Obj, json};
 
 use crate::bridge;
 use crate::derive::settings_agent::agent_ready;
-use crate::frame::Frame;
+use crate::frame::kept_files::say_refused;
+use crate::frame::{Frame, fill_space, say_if_refused};
 use crate::kit::agent_card::AgentSetupState;
-use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::kit::files_in::{OnPaths, PickOptions, pick_paths};
 use crate::motion::scroll;
-use crate::records::files_ops::{copy_paths_into_space, link_folder_now};
+use crate::records::files_ops::{copy_paths_into_space, drop_into_space, link_folder_now};
 use crate::records::settings_page::patch_general_now;
 use crate::sound::Sound;
 
@@ -76,10 +77,11 @@ pub(crate) struct OnboardingPage {
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
 	pub(crate) save_failed: bool,
+	/// Setup has ended, though a picker opened in it may still answer.
+	over: bool,
 	was_agent_ready: bool,
 	pub(crate) scroll: ScrollHandle,
 	_action: Option<Task<()>>,
-	_picker: Option<Task<()>>,
 	_subs: Vec<Subscription>,
 }
 
@@ -118,10 +120,10 @@ impl OnboardingPage {
 			busy: false,
 			error: None,
 			save_failed: false,
+			over: false,
 			was_agent_ready: false,
 			scroll: ScrollHandle::new(),
 			_action: None,
-			_picker: None,
 			_subs: vec![sub_agent, sub_space],
 		}
 	}
@@ -164,45 +166,56 @@ impl OnboardingPage {
 	}
 
 	pub(crate) fn pick_folder(&mut self, cx: &mut Context<Self>) {
-		if self.busy {
-			return;
-		}
-		let entity = cx.weak_entity();
-		self._picker = Some(pick_paths(
-			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Link notes folder".into()) },
-			Rc::new(move |paths, cx| {
-				if let Some(first) = paths.into_iter().next() {
-					let _ = entity.update(cx, |this, cx| {
-						this.picked = Some(OnboardingPicked::Folder(first));
-						this.error = None;
-						cx.notify();
-					});
-				}
-			}),
-			Self::show_failed_pick(cx),
-			cx,
-		));
+		let options = PickOptions { files: false, directories: true, multiple: false, prompt: Some("Link notes folder".into()) };
+		self.open_picker(options, |paths| paths.into_iter().next().map(OnboardingPicked::Folder), cx);
 	}
 
 	pub(crate) fn pick_files(&mut self, cx: &mut Context<Self>) {
+		let options = PickOptions { files: true, directories: false, multiple: true, prompt: Some("Add notes and slides".into()) };
+		self.open_picker(options, |paths| Some(OnboardingPicked::Files(paths)), cx);
+	}
+
+	/// The keys behind an open picker still work, so its answer holds the page: it lands whatever
+	/// step setup is on by then, and after setup has ended.
+	fn open_picker(&self, options: PickOptions, read: fn(Vec<PathBuf>) -> Option<OnboardingPicked>, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
-		let entity = cx.weak_entity();
-		self._picker = Some(pick_paths(
-			PickOptions { files: true, directories: false, multiple: true, prompt: Some("Add notes and slides".into()) },
-			Rc::new(move |paths, cx| {
-				if !paths.is_empty() {
-					let _ = entity.update(cx, |this, cx| {
-						this.picked = Some(OnboardingPicked::Files(paths));
-						this.error = None;
-						cx.notify();
-					});
-				}
-			}),
-			Self::show_failed_pick(cx),
-			cx,
-		));
+		let page = cx.entity();
+		let land: OnPaths = Rc::new(move |paths, cx| {
+			if let Some(picked) = read(paths) {
+				page.update(cx, |page, cx| page.land_pick(picked, cx));
+			}
+		});
+		pick_paths(options, land, Self::show_failed_pick(cx), cx).detach();
+	}
+
+	/// Puts a picker's answer where the learner is by now: on the space step, else into the space it
+	/// made. With no space made, the step comes back for it until setup ends.
+	fn land_pick(&mut self, picked: OnboardingPicked, cx: &mut Context<Self>) {
+		if self.step != OnboardingStep::Done {
+			self.show_picked(picked, cx);
+			return;
+		}
+		if let Some(made) = &self.made_space {
+			let Some(app) = &self.app else { return };
+			let paths = match picked {
+				OnboardingPicked::Folder(folder) => vec![folder],
+				OnboardingPicked::Files(paths) => paths,
+			};
+			fill_space(app, "onboarding-late-pick", made.id.clone(), move |app, space| drop_into_space(app, space, &paths), say_if_refused, cx);
+		} else if self.over || self.busy {
+			say_refused("Your notes weren't added, because setup ended without a space. Add them under Files in a space's sidebar.".into(), cx);
+		} else {
+			self.show_step(OnboardingStep::Space);
+			self.show_picked(picked, cx);
+		}
+	}
+
+	fn show_picked(&mut self, picked: OnboardingPicked, cx: &mut Context<Self>) {
+		self.picked = Some(picked);
+		self.error = None;
+		cx.notify();
 	}
 
 	/// Says on the page why no picker opened.
@@ -222,12 +235,11 @@ impl OnboardingPage {
 		if self.busy {
 			return;
 		}
-		self.picked = Some(match paths.iter().find(|path| path.is_dir()) {
+		let picked = match paths.iter().find(|path| path.is_dir()) {
 			Some(folder) => OnboardingPicked::Folder(folder.clone()),
 			None => OnboardingPicked::Files(paths),
-		});
-		self.error = None;
-		cx.notify();
+		};
+		self.show_picked(picked, cx);
 	}
 
 	pub(crate) fn clear_picked(&mut self, cx: &mut Context<Self>) {
@@ -262,6 +274,7 @@ impl OnboardingPage {
 			return;
 		};
 		let picked = self.picked.clone();
+		let sent = picked.clone();
 		if picked.is_none() && made.as_ref().is_some_and(|made| made.name == name) {
 			self.enter_done(cx);
 			return;
@@ -281,21 +294,25 @@ impl OnboardingPage {
 					}
 					None => create_first_space(&app, &name)?,
 				};
-				let failed = picked.and_then(|picked| attach_picked(&app, &id, picked));
+				let failed = picked.and_then(|picked| attach_picked(&app, &id, picked).err());
 				Ok((MadeSpace { id, name }, failed))
 			},
-			Self::finish_space_save,
+			move |this, res, cx| this.finish_space_save(sent.as_ref(), res, cx),
 		));
 	}
 
-	/// An `Err` leaves `made_space` as it was, so Continue tries the same step again.
-	fn finish_space_save(&mut self, res: Result<Result<(MadeSpace, Option<String>), String>, String>, cx: &mut Context<Self>) {
+	/// An `Err` leaves `made_space` as it was, so Continue tries the same step again. `sent` is what
+	/// was added: something picked meanwhile goes in next.
+	fn finish_space_save(&mut self, sent: Option<&OnboardingPicked>, res: Result<Result<(MadeSpace, Option<String>), String>, String>, cx: &mut Context<Self>) {
 		self.busy = false;
 		match res.and_then(|inner| inner) {
 			Ok((made, failed)) => {
 				self.made_space = Some(made);
-				self.picked = None;
+				if self.picked.as_ref() == sent {
+					self.picked = None;
+				}
 				match failed {
+					None if self.picked.is_some() => self.submit_space(cx),
 					None => self.enter_done(cx),
 					Some(failed) => {
 						self.error = Some(format!("The space was made, but not everything went in:\n{failed}\nYou can add files or a folder later, under Files in its sidebar.").into());
@@ -327,6 +344,7 @@ impl OnboardingPage {
 		}
 		let space_id = self.made_space.as_ref().map(|made| made.id.clone());
 		let Some(app) = self.app.clone() else {
+			self.over = true;
 			if let Some(frame) = self.frame.upgrade() {
 				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.complete_onboarding(space_id, cx)));
 			}
@@ -344,6 +362,7 @@ impl OnboardingPage {
 				this.busy = false;
 				match res.and_then(|inner| inner) {
 					Ok(()) => {
+						this.over = true;
 						if let Some(frame) = this.frame.upgrade() {
 							cx.defer(move |cx| frame.update(cx, |frame, cx| frame.complete_onboarding(space_id, cx)));
 						}
@@ -400,10 +419,10 @@ fn create_first_space(app: &Arc<gs_services::App>, name: &str) -> Result<SharedS
 	Ok(id.to_owned().into())
 }
 
-fn attach_picked(app: &Arc<gs_services::App>, space_id: &str, picked: OnboardingPicked) -> Option<String> {
+fn attach_picked(app: &Arc<gs_services::App>, space_id: &str, picked: OnboardingPicked) -> Result<(), String> {
 	match picked {
-		OnboardingPicked::Folder(path) => link_folder_now(app, space_id, &path.to_string_lossy()).err(),
-		OnboardingPicked::Files(paths) => copy_paths_into_space(app, space_id, &paths).err(),
+		OnboardingPicked::Folder(path) => link_folder_now(app, space_id, &path.to_string_lossy()),
+		OnboardingPicked::Files(paths) => copy_paths_into_space(app, space_id, &paths),
 	}
 }
 

@@ -7,7 +7,7 @@ use futures_util::future::BoxFuture;
 use gs_base::config::Paths;
 use gs_base::events::Events;
 use gs_base::locks::Locks;
-use gs_base::{fsx, ids};
+use gs_base::{clock, fsx, ids};
 use gs_core::graph::duplicates::Nearest;
 use gs_core::graph::graph::{DerivedGraph, get_graph};
 use gs_json::{Json, json, stringify_pretty};
@@ -30,6 +30,8 @@ pub(super) struct Host {
 	pub state: ExtractionState,
 	agent: Mutex<FakeAgent>,
 	written: Mutex<Vec<Option<String>>>,
+	/// How each lesson run ended, and whether the lesson was still claimed when that was told.
+	reads: Mutex<Vec<(bool, bool)>>,
 	/// The duplicate check's search answer, the same for every proposition.
 	similar: Mutex<Result<Nearest, String>>,
 	pub dir: PathBuf,
@@ -53,6 +55,9 @@ impl ExtractionHost for Host {
 	}
 	fn job_agent(&self) -> Arc<dyn JobAgent> {
 		on(self.agent())
+	}
+	fn on_lesson_read(&self, chat_id: &str, failed: bool) {
+		self.reads.lock().push((failed, self.state.runs.in_flight(chat_id)));
 	}
 	fn on_graph_written(&self, scope: Option<&str>) {
 		self.written.lock().push(scope.map(str::to_owned));
@@ -92,7 +97,7 @@ pub(super) fn host() -> Arc<Host> {
 	let paths = Paths::new(dir.join("data"), dir.join("home"), dir.join("tmp"), dir.clone());
 	let (events, locks) = (Events::new(), Locks::new());
 	let stores = Stores::new(&paths, &events, &locks);
-	Arc::new(Host { stores, events, locks, state: ExtractionState::default(), agent: Mutex::new(FakeAgent::default()), written: Mutex::new(Vec::new()), similar: Mutex::new(Ok(Vec::new())), dir })
+	Arc::new(Host { stores, events, locks, state: ExtractionState::default(), agent: Mutex::new(FakeAgent::default()), written: Mutex::new(Vec::new()), reads: Mutex::new(Vec::new()), similar: Mutex::new(Ok(Vec::new())), dir })
 }
 
 /// What one model call costs in these tests.
@@ -151,12 +156,40 @@ async fn a_long_lesson_goes_in_parts_and_a_failed_part_stays_uncovered() {
 	assert!(host.state.runs.statuses().is_empty());
 	assert!(!host.state.runs.in_flight("chat_parts"));
 	assert_eq!(*host.written.lock(), vec![None]);
+	assert_eq!(*host.reads.lock(), [(true, true)], "part 3 is still to be read");
 
 	// What is left goes as one part; then nothing is left.
 	host.agent().push(submit(json!({ "propositions": [{ "id": "h", "name": "Heap", "statement": "Smallest on top.", "messageId": "msg_t2" }], "chains": [], "reteaches": [] })));
 	assert_eq!(extraction.run_extraction("chat_parts").await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
 	assert_eq!(extraction.run_extraction("chat_parts").await.unwrap(), json!({ "nodes": 0, "chains": 0 }));
 	assert_eq!(extraction.run_extraction("chat_nope").await, Err("Chat not found: chat_nope".to_owned()));
+	assert_eq!(host.reads.lock()[1..], [(false, true), (false, true), (true, true)]);
+	assert_eq!(*host.written.lock(), vec![None, None], "only a run that merged something changed the graph");
+}
+
+#[tokio::test]
+async fn a_lesson_run_that_only_fails_or_is_stopped_asks_for_no_grouping() {
+	let host = host();
+	write_lesson(&host, "chat_stopped", 1);
+	let extraction = Extraction::new(host.clone());
+	host.agent().push(vec![FakeStep::Fail("The model is down.".to_owned())]);
+	assert_eq!(extraction.run_extraction("chat_stopped").await.unwrap(), json!({ "nodes": 0, "chains": 0 }));
+
+	let held = host.state.graph_lock_for_tests().await;
+	let run = gs_base::tasks::spawn("test", {
+		let extraction = extraction.clone();
+		async move { extraction.run_extraction("chat_stopped").await }
+	});
+	let stopped = async {
+		while !host.state.runs.abort_extraction("chat_stopped") {
+			clock::sleep(1).await;
+		}
+		run.await
+	};
+	clock::within(4_000, stopped).await.expect("the run ends").unwrap().unwrap();
+	drop(held);
+	assert_eq!(*host.reads.lock(), [(true, true), (false, true)], "a stopped run has not failed");
+	assert!(host.written.lock().is_empty());
 }
 
 #[tokio::test]
@@ -253,6 +286,7 @@ async fn a_lesson_run_that_ends_early_lets_go_of_its_claim() {
 	run.abort();
 	assert!(run.await.unwrap_err().is_cancelled());
 	drop(held);
+	assert_eq!(*host.reads.lock(), [(true, true)], "a run that panics has failed, told while the lesson is still claimed");
 	assert!(!host.state.runs.in_flight("chat_dropped"));
 	assert!(host.state.runs.statuses().is_empty());
 }

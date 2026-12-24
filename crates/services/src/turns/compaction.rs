@@ -21,8 +21,8 @@ use gs_core::messages::compaction_marks::active_compaction_of;
 use gs_core::session::prices::CallUsage;
 use gs_engine::turn::messages::{agent_model, agent_model_id};
 use gs_core::session::compaction::{
-	KEEP_RECENT_TOKENS, build_compaction_prompt, compaction_cut_index, compaction_span, effective_threshold_tokens, lesson_tokens, local_summary, new_compaction_marker, plan_tree_to_text,
-	serialize_for_summary,
+	KEEP_RECENT_TOKENS, build_compaction_prompt, compaction_cut_index, compaction_span, effective_threshold_tokens, lesson_tokens, local_summary, new_compaction_marker, open_problem_section,
+	plan_tree_to_text, serialize_for_summary,
 };
 use gs_json::{Json, json};
 
@@ -93,7 +93,8 @@ fn shorten(app: &App, deps: &CompactionDeps, chat_id: &str) -> Result<(), String
 	let start = prev_kept.filter(|&kept| kept > 0);
 	let prior_summary = start.and(previous).map(|p| p["content"].str_or_empty());
 	let tree = record.get("tree").filter(|t| !t.is_null());
-	let summary = local_summary(&messages[start.unwrap_or(0)..cut], prior_summary, plan_tree_to_text(tree, messages).as_deref());
+	let open_problem = open_problem_section(messages, &messages[cut]["id"]);
+	let summary = local_summary(&messages[start.unwrap_or(0)..cut], prior_summary, plan_tree_to_text(tree, messages).as_deref(), open_problem.as_deref());
 	let details = json!({ "firstKeptMessageId": messages[cut]["id"], "tokensBefore": tokens_before, "at": time::iso_now(), "local": true });
 	let mut saved = messages.to_vec();
 	saved.push(new_compaction_marker(&summary, &details));
@@ -222,7 +223,9 @@ async fn summarize_and_replace(app: &Arc<App>, deps: &CompactionDeps, chat_id: &
 			o.insert("model", deps.model_id.as_str());
 			o.insert("local", false);
 		}
-		let mut refined = new_compaction_marker(trimmed, &details);
+		// From the record as it is now: the problem may have been concluded since the cut.
+		let summary: Vec<String> = std::iter::once(trimmed.to_owned()).chain(open_problem_section(messages, &details["firstKeptMessageId"])).collect();
+		let mut refined = new_compaction_marker(&summary.join("\n\n"), &details);
 		if let Some(o) = refined.as_obj_mut() {
 			o.insert("id", marker["id"].clone());
 			o.insert("timestamp", marker["timestamp"].clone());
@@ -508,6 +511,55 @@ mod tests {
 		// A refined marker is not summarized again (the agent has nothing left to say).
 		refine(&app, &deps, &chat_id).await;
 		assert_eq!(active(&app, &chat_id).unwrap(), refined);
+	}
+
+	/// A long problem's pose, its ack and a stretch of work on it longer than the kept tail.
+	fn long_problem_with_work() -> Vec<Json> {
+		let args = json!({ "statement": format!("{} LASTWORDS", "s".repeat(1_500)), "mode": "composition", "modelSolution": format!("{} LASTMOVE", "m".repeat(1_500)) });
+		let mut messages = vec![
+			json!({ "id": "msg_pose", "role": "assistant", "content": [{ "type": "text", "text": "Try this one." }, { "type": "toolCall", "id": "p1", "name": "problem", "arguments": args }], "stopReason": "toolUse", "timestamp": 1 }),
+			json!({ "id": "msg_ack", "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "content": [], "details": null, "isError": false, "timestamp": 2 }),
+		];
+		messages.extend((0..45).flat_map(|i| turn_of_1k(&format!("w{i}"))));
+		messages
+	}
+
+	#[tokio::test]
+	async fn the_open_problem_and_its_solution_ride_every_cut_until_it_is_concluded() {
+		let root = scratch_dir("compaction-open-problem");
+		let app = test_app(&root);
+		let chat_id = app.stores.chats.create_chat("Sets", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.chats.save_messages(&chat_id, &long_problem_with_work()).unwrap();
+		let deps = deps(40_000.0);
+		// How often a new agent session reads the problem's last words and its solution's.
+		let sent = || {
+			let record = app.stores.chats.get_chat(&chat_id).unwrap();
+			let parts: Vec<String> = turn_input(record["messages"].items(), None).iter().map(|part| part["text"].str_or_empty().to_owned()).collect();
+			let all = parts.join("\n");
+			(all.matches("LASTWORDS").count(), all.matches("LASTMOVE").count())
+		};
+		ensure_compacted(&app, &deps, &chat_id);
+		assert_eq!((markers(&app, &chat_id).len(), sent()), (1, (1, 1)), "godspeed's own version");
+
+		summarizer(&app, &["SUMMARY: he works on it.", "SUMMARY: he solved it."]);
+		refine(&app, &deps, &chat_id).await;
+		assert!(active(&app, &chat_id).unwrap()["content"].str_or_empty().contains("SUMMARY: he works on it."));
+		assert_eq!(sent(), (1, 1), "the written summary");
+
+		add(&app, &chat_id, &(0..30).flat_map(|i| turn_of_1k(&format!("x{i}"))).collect::<Vec<_>>());
+		ensure_compacted(&app, &deps, &chat_id);
+		assert_eq!((markers(&app, &chat_id).len(), sent()), (2, (1, 1)), "a second cut writes it once");
+
+		add(&app, &chat_id, &[
+			json!({ "id": "msg_done", "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "solved", "verdict": "Right." } }], "stopReason": "toolUse", "timestamp": 3 }),
+			json!({ "id": "msg_done_ack", "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "content": [], "details": null, "isError": false, "timestamp": 4 }),
+		]);
+		refine(&app, &deps, &chat_id).await;
+		assert!(active(&app, &chat_id).unwrap()["content"].str_or_empty().contains("SUMMARY: he solved it."));
+		assert_eq!(sent(), (0, 0), "concluded before the summary was written");
+		add(&app, &chat_id, &(0..30).flat_map(|i| turn_of_1k(&format!("y{i}"))).collect::<Vec<_>>());
+		ensure_compacted(&app, &deps, &chat_id);
+		assert_eq!((markers(&app, &chat_id).len(), sent()), (3, (0, 0)), "no old copy comes back");
 	}
 
 	#[tokio::test]

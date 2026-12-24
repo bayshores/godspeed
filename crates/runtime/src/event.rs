@@ -1,6 +1,7 @@
 //! What a session tells godspeed while a turn runs, the same for both agents, and the answers
 //! godspeed gives back.
 
+use gs_core::session::tool_activity::TOOL_REFUSED;
 use gs_json::Json;
 use tokio::sync::oneshot;
 
@@ -78,13 +79,10 @@ pub struct Verdict {
 	pub message: Option<String>,
 }
 
-/// What the agent hears when the learner refuses without saying why, or the question is dropped.
-const REFUSED: &str = "The learner did not allow this.";
-
 impl Verdict {
 	/// A refusal that says no more than that the learner did not allow it.
 	pub(crate) fn refused() -> Verdict {
-		Verdict { allow: false, message: Some(REFUSED.to_owned()) }
+		Verdict { allow: false, message: Some(TOOL_REFUSED.to_owned()) }
 	}
 }
 

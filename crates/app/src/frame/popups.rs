@@ -301,14 +301,15 @@ impl Frame {
 		id
 	}
 
-	/// Takes notice `id` away after its time, unless the window is not in front then: the learner
-	/// may not have seen it, so its time starts again as they come back (`window_switched`).
+	/// Takes notice `id` away after its time, unless the window is not in front then or setup covers
+	/// it: the learner may not have seen it, so its time starts again as they come back
+	/// (`window_switched`) or setup ends.
 	fn notice_timer(id: u64, cx: &Context<Self>) -> Task<()> {
 		cx.spawn(async move |frame, cx| {
 			cx.background_executor().timer(NOTICE_FOR).await;
 			frame
 				.update(cx, |frame, cx| {
-					if frame.in_front(cx) {
+					if frame.in_front(cx) && frame.first_run.onboarding.is_none() {
 						frame.dismiss_notice(id, cx);
 					}
 				})
@@ -316,7 +317,7 @@ impl Frame {
 		})
 	}
 
-	/// Starts the time of every notice again, as the window comes to the front.
+	/// Starts the time of every notice again, as the learner gets to see them.
 	pub(super) fn restart_notices(&mut self, cx: &Context<Self>) {
 		self.notices.restart(|id| Self::notice_timer(id, cx));
 	}

@@ -198,7 +198,7 @@ fn compaction_text_matches_node() {
 #[test]
 fn compaction_local_summary_and_span_match_node() {
 	let case = golden("compaction: local summary and span");
-	each(&case["summaries"], "local summary", |i| local_summary(arr(&i["span"]), i["priorSummary"].as_str(), i["planTreeText"].as_str()).into());
+	each(&case["summaries"], "local summary", |i| local_summary(arr(&i["span"]), i["priorSummary"].as_str(), i["planTreeText"].as_str(), None).into());
 	each(&case["spans"], "span", |i| match compaction_span(arr(&i[0]), &i[1]) {
 		Some(found) => object(vec![("span", found.span.to_vec().into()), ("priorSummary", found.prior_summary.map_or(Json::Null, Json::from))]),
 		None => Json::Null,

@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, HeadlessAppContext, Keystroke, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, Keystroke, SharedString, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::{self, CHAT_ID};
@@ -16,6 +16,7 @@ use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at
 use crate::headless;
 use crate::kit::pan_zoom::view_id;
 use crate::pages::Place;
+use crate::reading::TeacherText;
 use crate::records::lesson_items::RecordItem;
 
 pub(super) const DIAGRAM_PASSAGE: &str = concat!(
@@ -50,6 +51,7 @@ pub(super) fn mermaid_diagrams_enlarge_and_error_fallback_pass_at_all_four_width
 	check_inline_diagrams_and_enlarge();
 	check_error_fallback_and_source_toggle();
 	check_streaming_incomplete_fence();
+	check_quoted_fence_draws_once_closed();
 }
 
 pub(super) fn open_lesson_with_passage(width: f32, passage: &str) -> (HeadlessAppContext, AnyWindowHandle, gpui_kit::Entity<crate::frame::Frame>) {
@@ -200,13 +202,14 @@ fn check_error_fallback_and_source_toggle() {
 	}
 }
 
-fn check_streaming_incomplete_fence() {
+/// A lesson whose one passage is `text`, still being written.
+fn open_streaming(text: &str) -> (HeadlessAppContext, AnyWindowHandle, Entity<TeacherText>) {
 	let (mut cx, window, frame) = open_in(size(px(1100.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let page = cx.update(|cx| frame.read(cx).lesson().clone());
 	let passage = cx.update(|cx| {
 		page.update(cx, |page, cx| {
 			std::rc::Rc::make_mut(&mut page.blocks).clear();
-			let text = page.new_streaming_passage("Streaming a chart:\n\n```mermaid\nflowchart LR\n  A --> B", cx);
+			let text = page.new_streaming_passage(text, cx);
 			std::rc::Rc::make_mut(&mut page.blocks).push(crate::pages::lesson::Block::Passage { label: None, text: text.clone() });
 			cx.notify();
 			text
@@ -216,11 +219,23 @@ fn check_streaming_incomplete_fence() {
 	cx.background_executor.advance_clock(Duration::from_millis(200));
 	cx.run_until_parked();
 	settle(&mut cx, window);
+	(cx, window, passage)
+}
+
+/// A diagram in a quote draws when its fence closes, not when the whole reply is done.
+fn check_quoted_fence_draws_once_closed() {
+	let (mut cx, window, _passage) = open_streaming("> [!IMPORTANT]\n> ```mermaid\n> graph TD\n> A-->B\n> ```\n\nMore words");
+	assert!(find_by_prefix(&mut cx, window, "reg:reading:mermaid-loading-").is_empty(), "a closed fence in a quote still shows its placeholder");
+	assert_eq!(find_by_prefix(&mut cx, window, "reg:reading:mermaid-").len(), 1, "a closed fence in a quote draws its diagram");
+}
+
+fn check_streaming_incomplete_fence() {
+	let (mut cx, window, passage) = open_streaming("Streaming a chart:\n\n```mermaid\nflowchart LR\n  A --> B");
 	assert_eq!(find_by_prefix(&mut cx, window, "reg:reading:mermaid-loading-").len(), 1, "unclosed streaming mermaid fence should show placeholder");
 	assert!(find_by_prefix(&mut cx, window, "reg:reading:mermaid-error-").is_empty(), "streaming fence must not flash an error");
 
 	// Once streaming finishes, even an unclosed fence renders instead of staying stuck as a placeholder.
-	cx.update(|cx| passage.update(cx, crate::reading::TeacherText::finish));
+	cx.update(|cx| passage.update(cx, TeacherText::finish));
 	settle(&mut cx, window);
 	cx.run_until_parked();
 	settle(&mut cx, window);

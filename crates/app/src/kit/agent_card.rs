@@ -243,9 +243,9 @@ fn draw_action_key(state: &Entity<AgentSetupState>, thing: &str, key: RowKey, pr
 		return btn.disabled(true).into_any_element();
 	}
 	let state = state.clone();
-	btn = btn.on_click(move |_, _, cx| match &key {
+	btn = btn.on_click(move |_, window, cx| match &key {
 		RowKey::Open { href, .. } => state.update(cx, |s, cx| s.open_link(href, cx)),
-		RowKey::Login { .. } => state.update(cx, AgentSetupState::start_login),
+		RowKey::Login { .. } => state.update(cx, |s, cx| s.start_login(window, cx)),
 		RowKey::Cancel => state.update(cx, AgentSetupState::cancel_login),
 		RowKey::Update { .. } => state.update(cx, AgentSetupState::start_update),
 		RowKey::Check => state.update(cx, AgentSetupState::check_again),

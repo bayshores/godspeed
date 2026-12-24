@@ -363,6 +363,38 @@ mod tests {
 	}
 
 	#[test]
+	fn words_over_an_arrow_or_a_sign_are_marked() {
+		let over = |base: &str, words: &str| formula(&format!("<m:mi>A</m:mi><m:mover>\n <m:mo>{base}</m:mo>\n {words}\n</m:mover><m:mi>B</m:mi>"));
+		assert_eq!(over("\u{2192}", "<m:mtext>heat</m:mtext>"), "So A \u{2192}^(heat) B holds.");
+		assert_eq!(over("\u{27f6}", "<m:msub><m:mi>H</m:mi><m:mn>2</m:mn></m:msub>"), "So A \u{27f6}^(H_(2)) B holds.");
+		assert_eq!(over("\u{2192}", "<m:mo>\u{2206}</m:mo>"), "So A \u{2192}^(\u{2206}) B holds.");
+		assert_eq!(over("=", "<m:mi>def</m:mi>"), "So A=^(def)B holds.");
+		assert_eq!(over("\u{2211}", "<m:mi>\u{221e}</m:mi>"), "So A\u{2211}^(\u{221e})B holds.");
+	}
+
+	#[test]
+	fn an_accent_over_a_letter_is_no_power() {
+		for accent in ["\u{af}", "\u{2c9}", "\u{2c6}", "\u{2192}", "\u{23dc}"] {
+			assert_eq!(formula(&format!("<m:mover>\n <m:mi>x</m:mi>\n <m:mo>{accent}</m:mo>\n</m:mover>")), format!("So x{accent} holds."));
+		}
+		assert_eq!(formula("<m:mover accent=\"true\"><m:mi>x</m:mi><m:mi>o</m:mi></m:mover>"), "So xo holds.");
+	}
+
+	#[test]
+	fn a_brace_or_a_line_under_a_group_is_no_index() {
+		let group = |name: &str, sign: &str| format!("<m:{name}><m:mrow><m:mi>a</m:mi><m:mo>+</m:mo><m:mi>b</m:mi></m:mrow><m:mo>{sign}</m:mo></m:{name}>");
+		for brace in ["\u{23df}", "\u{fe38}"] {
+			assert_eq!(formula(&format!("<m:munder>{}<m:mi>n</m:mi></m:munder>", group("munder", brace))), format!("So a+b{brace}_(n) holds."));
+		}
+		assert_eq!(formula(&format!("<m:mover>{}<m:mi>n</m:mi></m:mover>", group("mover", "\u{23de}"))), "So a+b\u{23de}^(n) holds.");
+		for line in ["_", "\u{af}"] {
+			assert_eq!(formula(&format!("<m:munder><m:mi>x</m:mi><m:mo>{line}</m:mo></m:munder>")), "So x\u{332} holds.");
+			assert_eq!(formula(&format!("<m:munder><m:mspace width=\"2em\"/><m:mo>{line}</m:mo></m:munder>")), "So _ holds.");
+		}
+		assert_eq!(formula("<m:munder><m:mi>lim</m:mi><m:mi>n</m:mi></m:munder><m:munder><m:mo>\u{2192}</m:mo><m:mi>cat</m:mi></m:munder>"), "So lim_(n)\u{2192}_(cat) holds.");
+	}
+
+	#[test]
 	fn marks_before_a_letter_stay_before_it() {
 		assert_eq!(formula("<m:mmultiscripts><m:mi>C</m:mi><m:mprescripts/><m:mn>6</m:mn><m:mn>12</m:mn></m:mmultiscripts>"), "So _(6)^(12)C holds.");
 		assert_eq!(formula("<m:mmultiscripts>\n <m:mi>C</m:mi>\n <m:mprescripts></m:mprescripts>\n <m:mrow/>\n <m:mn>14</m:mn>\n</m:mmultiscripts>"), "So ^(14)C holds.");

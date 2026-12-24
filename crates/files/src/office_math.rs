@@ -65,17 +65,23 @@ impl Part {
 
 	/// The text of a group with the sign over or under it. The sign of an arrow says which side
 	/// becomes which, with the text above or below it: " →^(heat) ". A brace only holds its text
-	/// together, so it is not written.
+	/// together: it stands right after it, so the words at the brace read as no index or power.
 	fn with_group_sign(&self) -> String {
 		let sign = self.value("chr", "\u{23df}");
-		if matches!(sign, "" | "\u{23b4}" | "\u{23b5}" | "\u{23dc}" | "\u{23dd}" | "\u{23de}" | "\u{23df}" | "\u{23e0}" | "\u{23e1}") {
-			return self.text.clone();
+		if matches!(sign, "" | "\u{23dc}" | "\u{23dd}") || is_brace(sign) {
+			return format!("{}{sign}", self.text);
 		}
 		// `pos` is where the sign stands, so the text is on its other side.
 		let level = if self.value("pos", "bot") == "top" { Level::Lowered } else { Level::Raised };
 		let words = if self.text.trim().is_empty() { String::new() } else { level.mark(&self.text) };
 		format!(" {sign}{words} ")
 	}
+}
+
+/// Whether a sign over or under a group is a brace or a bracket, which only holds the group
+/// together. The last two are the older characters for a curly brace.
+pub(crate) fn is_brace(sign: &str) -> bool {
+	matches!(sign, "\u{23b4}" | "\u{23b5}" | "\u{23de}" | "\u{23df}" | "\u{23e0}" | "\u{23e1}" | "\u{fe37}" | "\u{fe38}")
 }
 
 /// A row of lined-up equations without the signs that line it up. By turns an `&` marks a place
@@ -104,9 +110,10 @@ fn without_alignment(row: &str) -> String {
 	.to_owned()
 }
 
-/// The accent goes on every letter it stands over.
+/// The accent goes on every letter it stands over. A letter's own accent gets none.
 fn marked(text: &str, accent: &str) -> String {
-	text.chars().map(|c| format!("{c}{accent}")).collect()
+	let is_accent = |c| matches!(c, '\u{300}'..='\u{36f}' | '\u{20d0}'..='\u{20ff}');
+	text.chars().map(|c| if is_accent(c) { c.to_string() } else { format!("{c}{accent}") }).collect()
 }
 
 /// A structure that another format names, written the same way. `name` and `set` are the element
@@ -222,8 +229,16 @@ mod tests {
 		assert_eq!(between("<m:chr m:val=\"\u{21cc}\"/><m:pos m:val=\"top\"/>", &heat), "A \u{21cc}_(heat) B");
 		assert_eq!(between("<m:chr m:val=\"→\"/>", ""), "A → B");
 		// A brace, the sign when the file names none, only holds its text together.
-		assert_eq!(between("", &heat), "AheatB");
-		assert_eq!(between("<m:chr m:val=\"\u{23de}\"/><m:pos m:val=\"top\"/>", &heat), "AheatB");
+		assert_eq!(between("", &heat), "Aheat\u{23df}B");
+		assert_eq!(between("<m:chr m:val=\"\u{23de}\"/><m:pos m:val=\"top\"/>", &heat), "Aheat\u{23de}B");
+	}
+
+	#[test]
+	fn a_line_under_a_line_marks_each_letter_twice() {
+		let under = |inner: &str| format!("<m:bar><m:e>{inner}</m:e></m:bar>");
+		assert_eq!(read(&under(&under(&run("ab")))), "a\u{332}\u{332}b\u{332}\u{332}");
+		let deep = (0..60).fold(run("x"), |inner, _| under(&inner));
+		assert_eq!(read(&deep).chars().count(), 61);
 	}
 
 	#[test]

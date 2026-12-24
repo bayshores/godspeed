@@ -9,7 +9,7 @@ use std::sync::Arc;
 use gpui_kit::SharedString;
 use gs_base::tasks;
 use gs_core::contracts::chat::extracts_facts;
-use gs_core::messages::native_messages::{active_problem_of, user_facing_text_of};
+use gs_core::messages::native_messages::{active_problem_of, shown_text_of};
 use gs_core::messages::role::{Role, is_custom};
 use gs_core::session::question_core::posed_statement;
 use gs_json::Json;
@@ -432,7 +432,7 @@ pub(crate) fn derive_sheet_labels(messages: &[Json], plan: &LessonPlan, failed: 
 			let mut parts = Vec::new();
 			// Counted as the column counts its passages, `send_to_user` ones included, so a label
 			// lands on the passage it belongs to.
-			let passages = user_facing_text_of(&msg["content"], Some(failed)).len();
+			let passages = shown_text_of(&msg["content"], Some(failed)).len();
 			let first_passage = (passages > 0).then_some(next_passage);
 			next_passage += passages;
 			for block in msg["content"].items() {

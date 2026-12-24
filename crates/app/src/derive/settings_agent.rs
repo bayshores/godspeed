@@ -106,9 +106,10 @@ pub(crate) fn agent_cant_run(health: Option<&AgentHealthView>) -> bool {
 	health.is_some_and(|h| h.failing.is_some())
 }
 
-/// True when every check passed and the model picker should show.
+/// True when every check passed and the model picker should show. The learner's own start command
+/// has no checks to pass, so it is ready once its check ended without a failure.
 pub(crate) fn agent_ready(health: Option<&AgentHealthView>) -> bool {
-	health.is_some_and(|h| h.failing.is_none() && !h.checks.is_empty() && h.checks.iter().all(|c| c.state == "passed"))
+	agent_answered(health) && health.is_some_and(|h| h.failing.is_none() && h.checks.iter().all(|c| c.state == "passed"))
 }
 
 fn failure_of(h: &AgentHealthView, matches_check: impl Fn(&str) -> bool) -> Option<AgentFailure> {
@@ -662,6 +663,17 @@ mod tests {
 		let busy_rows = card_rows(Some(&missing_health), Some(&installing));
 		assert_eq!(busy_rows[0].fact.as_deref(), Some("Installing"));
 		assert_eq!(busy_rows[0].tip.as_deref(), Some("Downloading…"));
+	}
+
+	/// The check asks the learner's own start command nothing, so it ends with no rows.
+	#[test]
+	fn an_own_start_command_is_ready_once_its_check_ended_without_a_failure() {
+		let checked = AgentHealthView { agent: FolderAgent::Codex, checking: false, own_command: true, checks: Vec::new(), failing: None, login: None, update: None };
+		assert!(agent_ready(Some(&checked)));
+		assert_eq!(card_rows(Some(&checked), None)[0].mark, RowMark::Tick, "the setup card says the same");
+		assert!(!agent_ready(Some(&AgentHealthView { checking: true, ..checked.clone() })), "its check still runs");
+		let no_helper = AgentFailure { check: "helper".to_owned(), problem: "noHelper".to_owned(), reason: None, needs: None, link: None };
+		assert!(!agent_ready(Some(&AgentHealthView { failing: Some(no_helper), ..checked })), "it cannot run without the helper");
 	}
 
 	#[test]

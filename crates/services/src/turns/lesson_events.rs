@@ -7,7 +7,7 @@ use gs_base::locks::LockKey;
 use gs_core::messages::input_events::{DismissInput, dismiss_appends};
 use gs_json::json;
 
-use super::active_turns::park_dismissal;
+use super::active_turns::{clear_turn_failure, park_dismissal};
 use super::chat_handler::read_only;
 use crate::App;
 /// How discarding an open problem landed.
@@ -41,6 +41,8 @@ pub fn dismiss_problem(app: &App, chat_id: &str, input: DismissInput) -> Result<
 		let mut messages = chat["messages"].as_arr().cloned().unwrap_or_default();
 		messages.extend(appends);
 		app.stores.chats.save_messages(chat_id, &messages)?;
+		// Going on ends a reply that failed, and no turn starts here to end it.
+		clear_turn_failure(app, chat_id);
 	}
 	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 	Ok(DismissOutcome::Done)
@@ -54,7 +56,7 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
-	use crate::turns::active_turns::begin_turn;
+	use crate::turns::active_turns::{begin_turn, remember_turn_failure, turn_failure};
 
 	/// A lesson in a space of its own, since a chat in no space takes no write.
 	fn lesson(app: &App, messages: &[Json]) -> String {
@@ -64,14 +66,34 @@ mod tests {
 		id
 	}
 
+	/// The problem `p1`, posed and open.
+	fn open_problem() -> Vec<Json> {
+		vec![
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "number": "1", "question": "Prove it." } }], "timestamp": 1 }),
+			json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "details": { "part": "problem" }, "isError": false, "timestamp": 1 }),
+		]
+	}
+
+	#[test]
+	fn discarding_the_problem_ends_the_failure_of_a_reply_that_could_not_start() {
+		let root = scratch_dir("dismiss-failure");
+		let app = test_app(&root);
+		let id = lesson(&app, &open_problem());
+		remember_turn_failure(&app, &id, "Claude Code took too long to open a session");
+
+		let other = DismissInput { problem_call_id: "p9".to_owned() };
+		assert!(matches!(dismiss_problem(&app, &id, other), Ok(DismissOutcome::Refused(_))));
+		assert!(turn_failure(&app, &id).is_some(), "a refused discard ends nothing");
+
+		assert_eq!(dismiss_problem(&app, &id, DismissInput { problem_call_id: "p1".to_owned() }), Ok(DismissOutcome::Done));
+		assert_eq!(turn_failure(&app, &id), None, "the old error would come back with the reload");
+	}
+
 	#[test]
 	fn dismiss_problem_writes_when_idle_parks_during_a_turn_and_rejects_unknown_lesson() {
 		let root = scratch_dir("dismiss-problem");
 		let app = test_app(&root);
-		let problem_msgs = vec![
-			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "number": "1", "question": "Prove it." } }], "timestamp": 1 }),
-			json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "details": { "part": "problem" }, "isError": false, "timestamp": 1 }),
-		];
+		let problem_msgs = open_problem();
 		let parked_id = lesson(&app, &problem_msgs);
 		let idle_id = lesson(&app, &problem_msgs);
 		let input = DismissInput { problem_call_id: "p1".to_owned() };

@@ -7,6 +7,7 @@ use std::sync::{Arc, Weak};
 use gs_base::ids;
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::approval_card::approval_card;
+use gs_core::session::tool_activity::TOOL_REFUSED;
 use gs_engine::turn::job_session::Approve;
 use gs_engine::turn::session_turn::ask_json;
 use gs_json::Json;
@@ -219,14 +220,18 @@ pub fn answer_approval(app: &App, chat_id: &str, approval_id: &str, allow: bool,
 	let Some(waiting) = remove_entry(app, chat_id, approval_id) else { return false };
 	match waiting.reply {
 		Reply::Permission(tx) => {
-			// Sent before the refusal, so the turn cannot end between the two.
-			if !allow
-				&& waiting.owner == Owner::Turn
-				&& let Some(note) = message.as_deref().map(str::trim).filter(|note| !note.is_empty())
-				&& running_turn(app, chat_id).is_some_and(|handle| !handle.turn().hears_refusals())
-			{
-				send_note(app, chat_id, note);
-			}
+			let note = message.as_deref().map(str::trim).filter(|note| !note.is_empty());
+			let message = match note {
+				Some(note) if !allow && waiting.owner == Owner::Turn => {
+					// Sent before the refusal, so the turn cannot end between the two.
+					if running_turn(app, chat_id).is_some_and(|handle| !handle.turn().hears_refusals()) {
+						send_note(app, chat_id, note);
+					}
+					// The call's saved output is this message, and its row looks for the first sentence.
+					Some(format!("{TOOL_REFUSED} They wrote: {note}"))
+				}
+				_ => message,
+			};
 			let _ = tx.send(Verdict { allow, message });
 		}
 		Reply::Plan(tx) => {
@@ -306,7 +311,7 @@ mod tests {
 		assert!(answer_approval(&app, "chat_1", &plan_id, true, None, Some(vec!["hw7".to_owned()])));
 
 		assert_eq!(job_wait.await, Verdict { allow: true, message: None });
-		assert_eq!(turn_wait.await, Verdict { allow: false, message: Some("Use read instead".to_owned()) });
+		assert_eq!(turn_wait.await, Verdict { allow: false, message: Some("The learner did not allow this. They wrote: Use read instead".to_owned()) });
 		assert_eq!(plan_task.await.unwrap(), PlanAnswer::Approved { selected_ids: Some(vec!["hw7".to_owned()]) });
 		assert!(!has_pending(&app, "chat_1"));
 

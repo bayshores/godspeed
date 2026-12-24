@@ -164,6 +164,7 @@ impl Frame {
 	pub(crate) fn complete_onboarding(&mut self, space_id: Option<SharedString>, cx: &mut Context<Self>) {
 		self.first_run.onboarding = None;
 		self.first_run._onboarding_sub = None;
+		self.restart_notices(cx);
 		if let Some(id) = space_id
 			&& self.app.is_some()
 		{

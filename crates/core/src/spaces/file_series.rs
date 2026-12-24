@@ -35,9 +35,11 @@ pub struct FileSeries {
 static DATE: LazyLock<Re> =
 	LazyLock::new(|| Re::new(r"(\d{4})-(\d{2})-(\d{2})|(?<!\d)(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)", ""));
 
+/// `name` without its extension, composed: files are matched by it, however each stores its accents.
 pub(super) fn stem(name: &str) -> String {
 	let ext = extension_of(name);
-	if ext.is_empty() { name.to_owned() } else { text::slice16(name, 0, Some(-(text::len16(&ext) as i64))) }
+	let cut = if ext.is_empty() { name.to_owned() } else { text::slice16(name, 0, Some(-(text::len16(&ext) as i64))) };
+	text::composed(&cut)
 }
 
 /// `YYYY-MM-DD` when the name carries a date.
@@ -217,6 +219,16 @@ mod tests {
 		assert_eq!((series[0].label.as_str(), series[0].key.as_str()), ("Day", "day"));
 		assert_eq!(series[0].items.iter().map(|i| i.number).collect::<Vec<_>>(), [1.0, 2.0, 10.0]);
 		assert_eq!(other, [3]);
+	}
+
+	#[test]
+	fn names_that_store_an_accent_two_ways_are_one_series() {
+		let files = named(&["\u{dc}bung 1.pdf", "\u{dc}bung 2.pdf", "\u{dc}bung 3.pdf", "U\u{308}bung 4.pdf"]);
+		let (series, other) = group_file_series(&files);
+		assert_eq!(series.len(), 1);
+		assert_eq!(series[0].label, "\u{dc}bung");
+		assert_eq!(series[0].items.iter().map(|i| i.number).collect::<Vec<_>>(), [1.0, 2.0, 3.0, 4.0]);
+		assert!(other.is_empty(), "{other:?}");
 	}
 
 	#[test]

@@ -45,6 +45,17 @@ async fn post_mcp(server: &McpHttpServer, auth: Option<&str>, body: &str) -> (u1
 	send_raw_http(server.url(), &req).await
 }
 
+/// Whether nothing answers at `host_port` any more, given time: a program that another test starts
+/// holds a copy of every open socket until it runs, so a closed port can answer a moment longer.
+async fn port_closes(host_port: &str) -> bool {
+	let closed = async {
+		while TcpStream::connect(host_port).await.is_ok() {
+			gs_base::clock::sleep(25).await;
+		}
+	};
+	gs_base::clock::within(10_000, closed).await.is_some()
+}
+
 #[tokio::test]
 async fn mcp_http_enforces_bearer_auth_handles_discover_init_list_call_images_chunked_and_shutdown() {
 	let tools = vec![ToolSpec {
@@ -134,8 +145,7 @@ async fn mcp_http_enforces_bearer_auth_handles_discover_init_list_call_images_ch
 	let url = server.url().to_owned();
 	drop(server);
 	let host_port = url.strip_prefix("http://").unwrap().split('/').next().unwrap();
-	gs_base::clock::sleep(25).await;
-	assert!(TcpStream::connect(host_port).await.is_err(), "port must close on drop");
+	assert!(port_closes(host_port).await, "port must close on drop");
 }
 
 #[test]
@@ -710,8 +720,7 @@ async fn cancelling_open_during_post_open_config_closes_session_and_mcp() {
 	assert_eq!(close_req["params"]["sessionId"].as_str(), Some("agy-cancel-open"));
 	peer.send(&json!({ "jsonrpc": "2.0", "id": close_req["id"], "result": {} })).await;
 
-	gs_base::clock::sleep(25).await;
-	assert!(TcpStream::connect(&host_port).await.is_err(), "loopback MCP port must close when cancelled open drops");
+	assert!(port_closes(&host_port).await, "loopback MCP port must close when cancelled open drops");
 }
 
 #[tokio::test]

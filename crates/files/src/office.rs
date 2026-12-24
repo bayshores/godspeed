@@ -2,7 +2,7 @@
 //! pulled out with the same patterns the TypeScript uses (no layout, no images), and an equation
 //! as one line of text, with powers and indexes marked. Slides come in presentation order, headed
 //! "--- Slide N ---" like PDF pages, with each slide's notes after it. A Word file's automatic list
-//! numbers stand before their paragraphs, and its footnotes and endnotes come after its text.
+//! numbers stand before their paragraphs, and its footnotes, endnotes and comments come after its text.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -18,7 +18,7 @@ use crate::office_math::equation_text;
 use crate::smart_art::shown_points;
 use crate::symbol_font::{RunFonts, symbol_char};
 use crate::word_lists::{ListNumbers, WordLists};
-use crate::word_notes::{notes_by_id, with_marks};
+use crate::word_notes::{HeldNote, notes_by_id, with_marks};
 use crate::zipfile::Zip;
 
 const NOT_OFFICE: &str = "This file can't be opened as a Word or PowerPoint file. Save it again as .docx, .pptx or PDF.";
@@ -234,23 +234,30 @@ fn docx_text(zip: &Zip) -> Result<String, String> {
 	let look = |kind| part_of_kind(zip, &rels, kind).unwrap_or_default();
 	let lists = WordLists::read(&look("/numbering"), &look("/styles"));
 	let (doc, referred) = with_marks(&without_removed(&doc));
-	let mut notes = Vec::new();
-	for kind in ["footnote", "endnote"] {
-		let held = notes_by_id(&without_removed(&part_of_kind(zip, &rels, &format!("/{kind}s"))?));
-		for note in referred.iter().filter(|note| note.kind == kind) {
-			let text = held.get(&note.id).map(|xml| xml_text(xml, &WORD_RUN, &lists)).unwrap_or_default();
-			if !text.is_empty() {
-				notes.push(format!("{} {text}", note.mark));
-			}
-		}
-	}
-	Ok(with_notes(vec![xml_text(&doc, &WORD_RUN, &lists), diagram_text(zip, &rels, &doc)?], &notes.join("\n")))
+	let listed = |kind: &str, part: &str| -> Vec<String> {
+		let held = notes_by_id(&without_removed(part));
+		let line = |mark: &str, note: &HeldNote| {
+			let text = xml_text(&note.xml, &WORD_RUN, &lists);
+			let author = note.author.as_ref().map(|name| format!("{name}: ")).unwrap_or_default();
+			(!text.is_empty()).then(|| format!("{mark} {author}{text}"))
+		};
+		referred.iter().filter(|note| note.kind == kind).filter_map(|note| line(&note.mark, held.get(&note.id)?)).collect()
+	};
+	let mut notes = listed("footnote", &part_of_kind(zip, &rels, "/footnotes")?);
+	notes.extend(listed("endnote", &part_of_kind(zip, &rels, "/endnotes")?));
+	// The document is whole without its comments, so a damaged part of them costs only their words.
+	let comments = part_of_kind(zip, &rels, "/comments").unwrap_or_else(|err| {
+		eprintln!("[files] could not read the comments of a Word file: {err}");
+		String::new()
+	});
+	let text = with_section(vec![xml_text(&doc, &WORD_RUN, &lists), diagram_text(zip, &rels, &doc)?], "Notes", &notes.join("\n"));
+	Ok(with_section(vec![text], "Comments", &listed("comment", &comments).join("\n")))
 }
 
-/// These parts of a text and the notes, headed as such, each on lines of its own.
-fn with_notes(mut parts: Vec<String>, notes: &str) -> String {
-	if !notes.is_empty() {
-		parts.push(format!("Notes:\n{notes}"));
+/// These parts of a text and, under this heading, what belongs to it, each on lines of its own.
+fn with_section(mut parts: Vec<String>, heading: &str, held: &str) -> String {
+	if !held.is_empty() {
+		parts.push(format!("{heading}:\n{held}"));
 	}
 	parts.retain(|part| !part.is_empty());
 	parts.join("\n")
@@ -349,7 +356,7 @@ fn pptx_text(zip: &Zip) -> Result<String, String> {
 			Some(rel) => slide_text(&FIELD.replace(&zip.read_text(&rel.target)?.unwrap_or_default(), "")),
 			None => String::new(),
 		};
-		texts.push(with_notes(vec![format!("--- Slide {} ---", i + 1), slide_text(&slide), diagram_text(zip, &rels, &slide)?], &notes));
+		texts.push(with_section(vec![format!("--- Slide {} ---", i + 1), slide_text(&slide), diagram_text(zip, &rels, &slide)?], "Notes", &notes));
 	}
 	Ok(texts.join("\n\n"))
 }
@@ -586,6 +593,44 @@ mod tests {
 		}
 	}
 
+	#[test]
+	fn a_word_files_comments_come_last_with_their_authors() {
+		let refer = |kind: &str, id: u32| format!(r#"<w:r><w:rPr><w:rStyle w:val="Mark"/></w:rPr><w:{kind}Reference w:id="{id}"/></w:r>"#);
+		let said = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+		let around = |held: &str| format!(r#"<w:commentRangeStart w:id="0"/>{held}<w:commentRangeEnd w:id="0"/>"#);
+		let removed = format!(r#"<w:del w:id="1" w:author="Ada">{}</w:del>"#, refer("comment", 3));
+		let body = format!("<w:p>{}{}{}{}{removed}{}</w:p>", around(&said("The treaty")), refer("comment", 0), said(" was signed"), refer("footnote", 2), refer("comment", 5));
+		let comment = |id: u32, author: &str, held: &str| format!(r#"<w:comment w:id="{id}" w:author="{author}" w:initials="A"><w:p><w:r><w:annotationRef/></w:r>{held}</w:p></w:comment>"#);
+		let comments = [comment(5, "", &said("By whom?")), comment(3, "Ada", &said("Gone.")), comment(0, "Ada &amp; Bo", &said("Cite a source here.")), comment(9, "Ada", &said("Points to nothing."))].concat();
+		let listed = rels(&[("rId1", "commentsExtended", "commentsExtended.xml"), ("rId2", "comments", "comments.xml"), ("rId3", "footnotes", "footnotes.xml")]);
+		let footnote = format!(r#"<w:footnotes><w:footnote w:id="2"><w:p>{}</w:p></w:footnote></w:footnotes>"#, said("In 1648."));
+		let zip = open(&[
+			("word/document.xml", &body),
+			("word/_rels/document.xml.rels", &listed),
+			("word/comments.xml", &format!("<w:comments>{comments}</w:comments>")),
+			("word/commentsExtended.xml", "<w15:commentsEx/>"),
+			("word/footnotes.xml", &footnote),
+		]);
+		let want = "The treaty (comment 1) was signed (note 1) (comment 2)\nNotes:\n(note 1) In 1648.\nComments:\n(comment 1) Ada & Bo: Cite a source here.\n(comment 2) By whom?";
+		assert_eq!(docx_text(&zip), Ok(want.to_owned()));
+	}
+
+	/// An archive whose last file is packed in a way that does not exist.
+	fn open_with_damaged_end(files: &[(&str, &str)]) -> Zip {
+		let mut file = text_zip(files);
+		let entry = file.windows(4).rposition(|at| at == b"PK\x01\x02").unwrap();
+		file[entry + 10] = 99;
+		Zip::open(file, NOT_OFFICE).unwrap()
+	}
+
+	#[test]
+	fn a_word_file_with_damaged_comments_keeps_its_words() {
+		let body = r#"<w:p><w:r><w:t>The treaty</w:t></w:r><w:r><w:commentReference w:id="0"/></w:r></w:p>"#;
+		let zip = open_with_damaged_end(&[("word/document.xml", body), ("word/_rels/document.xml.rels", &rels(&[("rId1", "comments", "comments.xml")])), ("word/comments.xml", "<w:comments/>")]);
+		assert!(zip.read_text("word/comments.xml").is_err());
+		assert_eq!(docx_text(&zip), Ok("The treaty (comment 1)".to_owned()));
+	}
+
 	/// The text of a Word file with this numbering part and these styles.
 	fn numbered(numbering: &str, styles: &str, body: &str) -> String {
 		let zip = open(&[
@@ -599,15 +644,11 @@ mod tests {
 
 	#[test]
 	fn a_word_file_with_a_damaged_numbering_part_keeps_its_words() {
-		let mut file = crate::zipfile::test_zip::zip_of(&[
-			("word/document.xml", item(&in_list(1, 0), "Sum").as_bytes()),
-			("word/_rels/document.xml.rels", rels(&[("rId1", "numbering", "numbering.xml")]).as_bytes()),
-			("word/numbering.xml", b"<w:numbering/>"),
+		let zip = open_with_damaged_end(&[
+			("word/document.xml", &item(&in_list(1, 0), "Sum")),
+			("word/_rels/document.xml.rels", &rels(&[("rId1", "numbering", "numbering.xml")])),
+			("word/numbering.xml", "<w:numbering/>"),
 		]);
-		// The last entry of the zip's list of parts names a way of packing that does not exist.
-		let entry = file.windows(4).rposition(|at| at == b"PK\x01\x02").unwrap();
-		file[entry + 10] = 99;
-		let zip = Zip::open(file, NOT_OFFICE).unwrap();
 		assert!(zip.read_text("word/numbering.xml").is_err());
 		assert_eq!(docx_text(&zip), Ok("Sum".to_owned()));
 	}

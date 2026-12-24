@@ -1,3 +1,4 @@
+// Modified for godspeed: a table keeps each cell in its column, its foot and its caption (NOTICE-MODIFICATIONS.md).
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -247,30 +248,72 @@ fn attr_width_height(
     (width, height)
 }
 
-fn parse_table_row(table: &mut Table, node: &Rc<Node>) {
-    let mut row = TableRow::default();
-    let mut count = 0;
-    for child in node.children.borrow().iter() {
-        match child.data {
-            NodeData::Element {
-                ref name,
-                ref attrs,
-                ..
-            } if name.local == local_name!("td") || name.local == local_name!("th") => {
-                if child.children.borrow().is_empty() {
-                    continue;
-                }
-
-                count += 1;
-                parse_table_cell(&mut row, child, attrs);
-            }
-            _ => {}
+/// The rows of a table's head, body or foot.
+fn parse_table_section(table: &mut Table, section: &Rc<Node>) {
+    // How many rows, from the next one on, a cell written above still covers, for each column.
+    let mut covered = Vec::new();
+    for child in section.children.borrow().iter() {
+        if let NodeData::Element { name, .. } = &child.data
+            && name.local == local_name!("tr")
+        {
+            parse_table_row(table, child, &mut covered);
         }
     }
+}
 
-    if count > 0 {
+/// Modified for godspeed: every cell is put in the column a browser gives it. An empty cell keeps
+/// its place, and a merged cell leaves the other places it covers empty. A row with nothing in it
+/// is not drawn.
+fn parse_table_row(table: &mut Table, node: &Rc<Node>, covered: &mut Vec<usize>) {
+    // The most columns a browser lets one cell cover.
+    const MAX_COLSPAN: usize = 1000;
+
+    let mut row = TableRow::default();
+    let mut column = 0;
+    let mut has_content = false;
+    for child in node.children.borrow().iter() {
+        let NodeData::Element { name, attrs, .. } = &child.data else {
+            continue;
+        };
+        if name.local != local_name!("td") && name.local != local_name!("th") {
+            continue;
+        }
+
+        while covered.get(column).is_some_and(|rows| *rows > 0) {
+            column += 1;
+        }
+        row.children.resize_with(column, Default::default);
+        has_content |= !child.children.borrow().is_empty();
+        parse_table_cell(&mut row, child, attrs);
+
+        let end = column + cell_span(attrs, local_name!("colspan")).clamp(1, MAX_COLSPAN);
+        let rows = match cell_span(attrs, local_name!("rowspan")) {
+            // Down to the end of the section.
+            0 => usize::MAX,
+            rows => rows,
+        };
+        if covered.len() < end {
+            covered.resize(end, 0);
+        }
+        for left in &mut covered[column..end] {
+            *left = rows.max(*left);
+        }
+        column = end;
+    }
+
+    for left in covered.iter_mut() {
+        *left = left.saturating_sub(1);
+    }
+    if has_content {
         table.children.push(row);
     }
+}
+
+/// How many columns or rows a cell covers, as its `name` attribute says.
+fn cell_span(attrs: &RefCell<Vec<html5ever::Attribute>>, name: LocalName) -> usize {
+    attr_value(attrs, name)
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(1)
 }
 
 fn parse_table_cell(
@@ -614,21 +657,25 @@ fn parse_node(
                 let mut children = vec![];
                 consume_paragraph(&mut children, paragraph);
 
+                // Modified for godspeed: the foot is drawn last, also when it is written before the
+                // body, and the caption is a paragraph above the table.
                 let mut table = Table::default();
+                let mut feet = vec![];
                 for child in node.children.borrow().iter() {
-                    match child.data {
-                        NodeData::Element { ref name, .. }
-                            if name.local == local_name!("tbody")
-                                || name.local == local_name!("thead") =>
-                        {
-                            for sub_child in child.children.borrow().iter() {
-                                parse_table_row(&mut table, &sub_child);
-                            }
+                    let NodeData::Element { name, .. } = &child.data else {
+                        continue;
+                    };
+                    match name.local {
+                        local_name!("thead") | local_name!("tbody") => {
+                            parse_table_section(&mut table, child);
                         }
-                        _ => {
-                            parse_table_row(&mut table, &child);
-                        }
+                        local_name!("tfoot") => feet.push(child.clone()),
+                        local_name!("caption") => parse_paragraph(paragraph, child),
+                        _ => {}
                     }
+                }
+                for foot in &feet {
+                    parse_table_section(&mut table, foot);
                 }
                 consume_paragraph(&mut children, paragraph);
 
@@ -1144,6 +1191,143 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What `html` parses to, in reading order: a paragraph as its text, a table as its rows.
+    fn blocks(html: &str) -> Vec<String> {
+        fn collect(block: &BlockNode, out: &mut Vec<String>) {
+            match block {
+                BlockNode::Root { children, .. } => {
+                    for child in children {
+                        collect(child, out);
+                    }
+                }
+                BlockNode::Paragraph(paragraph) => out.push(paragraph.text()),
+                BlockNode::Table(table) => {
+                    out.extend(table.children.iter().map(|row| {
+                        let cells: Vec<_> = row
+                            .children
+                            .iter()
+                            .map(|cell| cell.children.text())
+                            .collect();
+                        format!("|{}|", cells.join("|"))
+                    }));
+                }
+                other => panic!("unexpected block: {other:?}"),
+            }
+        }
+
+        let document = super::parse(html, &mut NodeContext::default()).unwrap();
+        let mut out = vec![];
+        for block in document.blocks.iter() {
+            collect(block, &mut out);
+        }
+        out
+    }
+
+    const HEAD: &str = "<tr><th>Name</th><th>Mon</th><th>Tue</th></tr>";
+
+    #[test]
+    fn an_empty_table_cell_keeps_its_place() {
+        for empty in ["<td></td>", "<td> </td>", "<td>\n</td>"] {
+            assert_eq!(
+                blocks(&format!(
+                    "<table>{HEAD}<tr><td>Ann</td>{empty}<td>5</td></tr></table>"
+                )),
+                ["|Name|Mon|Tue|", "|Ann||5|"],
+                "with {empty:?}"
+            );
+        }
+        // A row with nothing in it is not drawn.
+        assert_eq!(
+            blocks(&format!(
+                "<table>{HEAD}<tr><td></td><td></td></tr><tr><td>Bo</td></tr></table>"
+            )),
+            ["|Name|Mon|Tue|", "|Bo|"]
+        );
+    }
+
+    #[test]
+    fn a_table_foot_is_drawn_last() {
+        let body = "<tbody><tr><td>a</td><td>1</td></tr></tbody>";
+        let foot = "<tfoot><tr><td>Total</td><td>1</td></tr></tfoot>";
+        for rows in [format!("{body}{foot}"), format!("{foot}{body}")] {
+            assert_eq!(
+                blocks(&format!("<table>{rows}</table>")),
+                ["|a|1|", "|Total|1|"],
+                "from {rows}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cell_after_a_merged_cell_keeps_its_column() {
+        assert_eq!(
+            blocks(&format!(
+                r#"<table>{HEAD}<tr><td colspan="2">Total</td><td>5</td></tr></table>"#
+            )),
+            ["|Name|Mon|Tue|", "|Total||5|"]
+        );
+        // A cell that covers more columns than the table has adds none.
+        assert_eq!(
+            blocks(&format!(
+                r#"<table>{HEAD}<tr><td colspan="100">Break</td></tr></table>"#
+            )),
+            ["|Name|Mon|Tue|", "|Break|"]
+        );
+        // A span no browser takes counts as one column.
+        assert_eq!(
+            blocks(concat!(
+                r#"<table><tr><td colspan="0">a</td><td colspan="x">b</td>"#,
+                "<td>c</td></tr></table>"
+            )),
+            ["|a|b|c|"]
+        );
+    }
+
+    #[test]
+    fn a_cell_beside_a_cell_from_above_keeps_its_column() {
+        assert_eq!(
+            blocks(concat!(
+                r#"<table><tr><td rowspan="2">a</td><td>b</td><td>c</td></tr>"#,
+                "<tr><td>d</td><td>e</td></tr><tr><td>f</td></tr></table>"
+            )),
+            ["|a|b|c|", "||d|e|", "|f|"]
+        );
+        assert_eq!(
+            blocks(concat!(
+                r#"<table><tr><td>a</td><td colspan="2" rowspan="2">b</td><td>c</td></tr>"#,
+                "<tr><td>d</td><td>e</td></tr></table>"
+            )),
+            ["|a|b||c|", "|d|||e|"]
+        );
+        // A cell ends with its part of the table, however many rows it asks for.
+        for rows in ["0", "9"] {
+            assert_eq!(
+                blocks(&format!(
+                    concat!(
+                        r#"<table><tbody><tr><td rowspan="{}">a</td><td>b</td></tr>"#,
+                        "<tr><td>c</td></tr><tr><td>d</td></tr></tbody>",
+                        "<tfoot><tr><td>e</td><td>f</td></tr></tfoot></table>"
+                    ),
+                    rows
+                )),
+                ["|a|b|", "||c|", "||d|", "|e|f|"],
+                "with rowspan {rows}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_table_caption_stands_above_the_table() {
+        assert_eq!(
+            blocks("<table><caption>Bus <b>times</b></caption><tr><td>9:00</td></tr></table>"),
+            ["Bus times", "|9:00|"]
+        );
+        assert_eq!(
+            blocks("Before<table><caption>Bus times</caption><tr><td>9:00</td></tr></table>"),
+            ["Before", "Bus times", "|9:00|"]
+        );
     }
 
     #[test]

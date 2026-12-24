@@ -3,8 +3,9 @@
 
 use gs_json::Json;
 
+use super::file_series::stem;
 use super::file_state::FileStatus;
-use crate::contracts::space::{FILE_NOT_FOUND, display_name, extension_of, name_of};
+use crate::contracts::space::{FILE_NOT_FOUND, extension_of, name_of};
 
 /// The folder a file sits in: a linked file's folder in the linked tree, or "" for the app's own
 /// copies, which each sit in a folder of their own.
@@ -16,9 +17,9 @@ pub(super) fn folder_of(file: &Json) -> Option<&str> {
 	}
 }
 
-/// Same origin, same folder and the same name stem.
+/// Same origin, same folder and the same name stem, however each name stores its accents.
 fn beside(a: &Json, b: &Json) -> bool {
-	a["origin"] == b["origin"] && folder_of(a).is_some() && folder_of(a) == folder_of(b) && display_name(name_of(a)) == display_name(name_of(b))
+	a["origin"] == b["origin"] && folder_of(a).is_some() && folder_of(a) == folder_of(b) && stem(name_of(a)) == stem(name_of(b))
 }
 
 /// The PDF a .tex builds: the one PDF with the same name stem, in the same folder of the same
@@ -85,6 +86,7 @@ mod tests {
 	fn a_tex_builds_the_pdf_with_its_stem_in_its_folder() {
 		assert_eq!(output(&[linked("t", "hw/HW 3.tex"), linked("p", "hw/HW 3.pdf"), linked("o", "hw/HW 3 key.pdf")]), Some("p"));
 		assert_eq!(output(&[copied("t", "HW 3.tex"), copied("p", "HW 3.PDF")]), Some("p"), "copies sit in folders of their own");
+		assert_eq!(output(&[linked("t", "hw/U\u{308}bung 3.tex"), linked("p", "hw/\u{dc}bung 3.pdf")]), Some("p"), "one name, its accent stored two ways");
 		assert_eq!(output(&[linked("t", "hw/HW 3.tex"), linked("p", "old/HW 3.pdf")]), None, "another folder");
 		assert_eq!(output(&[linked("t", "HW 3.tex"), copied("p", "HW 3.pdf")]), None, "a copy is not in the linked folder");
 		assert_eq!(output(&[linked("t", "hw/HW 3.tex"), linked("n", "hw/HW 3.md")]), None, "no PDF");

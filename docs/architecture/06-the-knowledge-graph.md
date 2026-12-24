@@ -14,9 +14,18 @@ A graph folder holds `nodes.jsonl`, `chains.jsonl`, `sessions.jsonl` (run checkp
 3. Per batch, extractor (a job on the learner's agent, [5.4](05.4-background-jobs.md)) submits new propositions, reasoning chains and `reteaches`.
 4. Merger (`merge_findings`, `core::graph::merge`, deterministic) appends results and runs chain simplification.
 5. Coverage is checkpointed for what merged.
-6. When run ends, topic grouping is scheduled for that graph (`schedule_topic_grouping`, debounced 20 s).
+6. When a run ends that merged something, or that read its text to the end and found nothing new, topic grouping is scheduled for that graph (`schedule_topic_grouping`, debounced 20 s).
 
-A failure at any step checkpoints nothing; the next trigger reruns it.
+A failure at any step checkpoints nothing, so the text stays uncovered. The next trigger reads it. Without one, the minute check does (`retry_failed_reads`, `services::turns::agent_catch_up`): 10 minutes after the failure, and the wait doubles with each failure in a row, up to 4 hours. This also covers the rebuild after a lesson moved to another space.
+
+| State when the wait is over | What happens |
+|---|---|
+| The learner stopped the run | It is not read again until the next trigger |
+| The graph is off, or the space is closed | The lesson keeps waiting |
+| A reply or a run of the lesson is going, or it already waits for its 5 idle minutes | Nothing; that work comes first |
+| The lesson was deleted, or no longer teaches facts | It is dropped |
+
+The waits are in memory only: the next start reads every lesson with text left (`catch_up_lessons`).
 
 ### What the extractor sees
 

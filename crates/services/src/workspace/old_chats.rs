@@ -5,16 +5,20 @@
 //! them and a move to a space, which starts a new session, keeps them. Codex kept its chats in the
 //! learner's own Codex folder, which godspeed's Codex cannot read, so they are not carried over.
 
+use std::collections::HashSet;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::{clock, fsx, time};
 use gs_core::messages::message_id::new_message_id;
+use gs_core::messages::role::is_custom;
 use gs_core::records::teacher_chats::parse_teacher_chats;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_core::contracts::chat::ChatKind;
 use gs_json::{Json, json};
+use gs_store::chats::TERMINAL_READING;
 
 use super::name::{UNNAMED, chat_name, holds_wrapper, unwrapped};
 use crate::App;
@@ -51,11 +55,17 @@ pub(super) fn carry_over(app: &App) {
 	}
 }
 
+/// Whether this build's reading looked for the chat's terminal words. A build whose reading left
+/// out lines or took in Claude Code's notices saved `true` here, so its chats are read once more.
+fn is_read(chat: &Json) -> bool {
+	chat["terminalRead"].as_f64() == Some(TERMINAL_READING.into())
+}
+
 /// Puts the words that each of `chats` (the talk list's summaries) had in the terminal before its
 /// messages, once. A session file that cannot be read leaves the chat for a later read.
 pub(super) fn save_words(app: &App, chats: &mut [Json]) {
 	for chat in chats.iter_mut() {
-		let Some(session) = chat["terminalChat"].as_str().filter(|_| !chat["terminalRead"].truthy()) else { continue };
+		let Some(session) = chat["terminalChat"].as_str().filter(|_| !is_read(chat)) else { continue };
 		let id = chat["id"].str_or_empty();
 		if let Err(err) = save_words_of(app, id, session) {
 			eprintln!("[talk] saving the terminal words of the chat {id} failed: {err}");
@@ -72,16 +82,27 @@ fn save_words_of(app: &App, id: &str, session: &str) -> Result<(), String> {
 		return Ok(());
 	}
 	// Read again under the lock: another read may have saved them already.
-	let Some(record) = app.stores.chats.get_chat(id).filter(|record| !record["terminalRead"].truthy()) else { return Ok(()) };
-	let raw = session_text(app, session)?.unwrap_or_else(|| {
+	let Some(record) = app.stores.chats.get_chat(id).filter(|record| !is_read(record)) else { return Ok(()) };
+	let looked_before = record["terminalRead"].truthy();
+	let raw = session_text(app, session)?;
+	if raw.is_none() && !looked_before {
 		eprintln!("[talk] Claude Code no longer has the session of the chat {id}, so its terminal words are lost");
-		String::new()
-	});
+	}
+	let raw = raw.unwrap_or_default();
+	let messages = record["messages"].items();
+	let copied = if looked_before { copied_from(&raw, messages) } else { 0..0 };
+	let copies = &messages[copied.clone()];
+	if looked_before && copies.is_empty() {
+		// Nothing to put right, and what the learner took out since stays out.
+		return app.stores.chats.save_terminal_words(id, Vec::new(), 0..0, record["agentSession"].clone());
+	}
 	// A chat that went on in godspeed wrote to the same file: those words are in its record.
-	let first = record["messages"].items().iter().filter_map(|m| m["timestamp"].as_f64()).min_by(f64::total_cmp).map(|ms| time::iso(ms as i64));
-	let words: Vec<Json> = words_of(&raw, first.as_deref()).iter().filter_map(message_of).collect();
+	let own = messages[..copied.start].iter().chain(&messages[copied.end..]);
+	let first = own.filter_map(|m| m["timestamp"].as_f64()).min_by(f64::total_cmp).map(|ms| time::iso(ms as i64));
+	let words: Vec<Json> = words_of(&raw, first.as_deref()).iter().filter_map(|word| message_of(word, copies)).collect();
+	let found = words != copies;
 	let mut going_on = record["agentSession"].clone();
-	if let Some(last) = words.last() {
+	if let Some(last) = words.last().filter(|_| found) {
 		if going_on["id"].as_str() != Some(session) {
 			// It never saw these words: a new session is sent the whole record.
 			going_on = Json::Null;
@@ -91,23 +112,35 @@ fn save_words_of(app: &App, id: &str, session: &str) -> Result<(), String> {
 			fields.insert("seen", last["id"].clone());
 		}
 	}
-	let found = !words.is_empty();
-	app.stores.chats.save_terminal_words(id, words, going_on)?;
+	app.stores.chats.save_terminal_words(id, words, copied, going_on)?;
 	if found {
 		app.events.emit(EventKind::RecordChanged, json!({ "chatId": id }));
 	}
 	Ok(())
 }
 
-/// A terminal word as a chat's message. None for a paste with nothing in it.
-fn message_of(word: &Json) -> Option<Json> {
+/// Which of a chat's `messages` an older reading copied from the session file `raw`: a copy keeps
+/// the time of its entry there. They come first, or after the card of the space the chat was moved
+/// to since.
+fn copied_from(raw: &str, messages: &[Json]) -> Range<usize> {
+	let times: HashSet<i64> = raw.lines().filter_map(|line| time::parse_date(gs_json::parse(line).ok()?["timestamp"].as_str()?)).collect();
+	let start = usize::from(messages.first().is_some_and(|m| is_custom(m, "space-context")));
+	start..start + messages.iter().skip(start).take_while(|m| m["timestamp"].as_f64().is_some_and(|at| times.contains(&(at as i64)))).count()
+}
+
+/// A terminal word as a chat's message, under the id its copy in `copies` has. None for a paste
+/// with nothing in it.
+fn message_of(word: &Json, copies: &[Json]) -> Option<Json> {
+	let (role, at) = (&word["role"], &word["timestamp"]);
+	let copy = copies.iter().find(|copy| copy["role"] == *role && copy["timestamp"] == *at);
+	let id = copy.map_or_else(|| new_message_id().into(), |copy| copy["id"].clone());
 	let text = word["text"].str_or_empty();
-	if word["role"].as_str() == Some("assistant") {
-		return Some(json!({ "id": new_message_id(), "role": "assistant", "content": [{ "type": "text", "text": text }], "stopReason": "stop", "timestamp": word["timestamp"] }));
+	if role.as_str() == Some("assistant") {
+		return Some(json!({ "id": id, "role": "assistant", "content": [{ "type": "text", "text": text }], "stopReason": "stop", "timestamp": at.clone() }));
 	}
 	let typed = unwrapped(text);
 	let typed = gs_base::text::trim(&typed);
-	(!typed.is_empty()).then(|| json!({ "id": new_message_id(), "role": "user", "content": typed, "timestamp": word["timestamp"] }))
+	(!typed.is_empty()).then(|| json!({ "id": id, "role": "user", "content": typed, "timestamp": at.clone() }))
 }
 
 /// Names again each of `chats` (the talk list's summaries) that an older build named by a paste's
@@ -209,12 +242,13 @@ fn words_of(raw: &str, before: Option<&str>) -> Vec<Json> {
 		if before.is_some_and(|before| entry["timestamp"].as_str().is_some_and(|at| at >= before)) {
 			break;
 		}
-		let role = match entry["type"].as_str() {
-			Some("user") => "user",
-			Some("assistant") => "assistant",
+		let (role, content) = match entry["type"].as_str() {
+			Some("user") => ("user", &entry["message"]["content"]),
+			Some("assistant") => ("assistant", &entry["message"]["content"]),
+			Some("attachment") if typed_while_working(&entry["attachment"]) => ("user", &entry["attachment"]["prompt"]),
 			_ => continue,
 		};
-		let text = text_of(&entry["message"]["content"]);
+		let text = text_of(content);
 		if text.is_empty() || (role == "user" && is_claude_codes_own(&text)) {
 			continue;
 		}
@@ -232,6 +266,13 @@ fn words_of(raw: &str, before: Option<&str>) -> Vec<Json> {
 	words
 }
 
+/// Whether an attachment is a line the learner typed while the agent worked, which Claude Code
+/// saves in no other place. A notice that waited its turn is saved the same way.
+fn typed_while_working(attachment: &Json) -> bool {
+	let by_learner = attachment["origin"]["kind"].as_str().is_none_or(|kind| kind == "human");
+	attachment["type"].as_str() == Some("queued_command") && attachment["commandMode"].as_str() == Some("prompt") && by_learner && !attachment["isMeta"].truthy()
+}
+
 /// The text of a message's content: a plain string, or its text blocks (tool calls and results
 /// are left out).
 fn text_of(content: &Json) -> String {
@@ -245,11 +286,11 @@ fn text_of(content: &Json) -> String {
 	}
 }
 
-/// What Claude Code writes in the learner's name: a slash command, its output, or the line for a
-/// reply the learner stopped.
+/// What Claude Code writes in the learner's name: a slash or shell command, its output, the notice
+/// that background work ended, or the line for a reply the learner stopped.
 fn is_claude_codes_own(text: &str) -> bool {
 	["[Request interrupted by user]", "[Request interrupted by user for tool use]"].contains(&text)
-		|| ["<command-name>", "<command-message>", "<local-command-", "<system-reminder>"].iter().any(|tag| text.starts_with(tag))
+		|| ["<command-name>", "<command-message>", "<local-command-", "<system-reminder>", "<task-notification>", "<bash-input>", "<bash-stdout>", "<bash-stderr>"].iter().any(|tag| text.starts_with(tag))
 }
 
 #[cfg(test)]
@@ -322,6 +363,105 @@ mod tests {
 		let texts: Vec<String> = said(&record).into_iter().map(|(_, text)| text).collect();
 		assert_eq!(texts, ["Prove the limit.", "The space", "Where were we?"]);
 		assert!(record["agentSession"].is_null(), "its session never saw these words, so a new one is sent them");
+	}
+
+	/// A line the learner typed while Claude Code worked, as its session file holds it.
+	fn queued(text: &str, mode: &str, from: &str, at: &str) -> Json {
+		json!({ "type": "attachment", "attachment": { "type": "queued_command", "prompt": text, "commandMode": mode, "origin": { "kind": from } }, "timestamp": at })
+	}
+
+	/// A session whose reply went on through a notice and a line typed meanwhile.
+	fn busy_session() -> [Json; 6] {
+		[
+			typed("Prove the limit.", "2026-11-01T10:00:00.000Z"),
+			wrote("Take epsilon.", "2026-11-01T10:00:05.000Z"),
+			typed("<task-notification>\nThe job is done.\n</task-notification>", "2026-11-01T10:00:06.000Z"),
+			wrote("Pick delta.", "2026-11-01T10:00:07.000Z"),
+			// Saved when the reply takes it in, so it is older than the entry before it.
+			queued("Use the hint too.", "prompt", "human", "2026-11-01T10:00:04.000Z"),
+			wrote("Now with the hint.", "2026-11-01T10:00:09.000Z"),
+		]
+	}
+
+	#[test]
+	fn lines_typed_while_the_agent_worked_are_words_and_claude_codes_notices_are_not() {
+		let mut lines = busy_session().to_vec();
+		lines.extend([
+			queued("<task-notification>x</task-notification>", "task-notification", "task-notification", "2026-11-01T10:01:00.000Z"),
+			queued("A helper asks.", "prompt", "peer", "2026-11-01T10:01:01.000Z"),
+			typed("<bash-input>ls</bash-input>", "2026-11-01T10:01:02.000Z"),
+			typed("<bash-stdout>notes.md</bash-stdout><bash-stderr></bash-stderr>", "2026-11-01T10:01:03.000Z"),
+		]);
+		let raw = lines.iter().map(gs_json::stringify).collect::<Vec<_>>().join("\n");
+		let words = words_of(&raw, None);
+		assert_eq!(words.iter().map(|word| word["text"].str_or_empty()).collect::<Vec<_>>(), ["Prove the limit.", "Take epsilon.\n\nPick delta.", "Use the hint too.", "Now with the hint."]);
+	}
+
+	/// A terminal chat as the reading before this one left it, with `more` said in godspeed since.
+	fn read_before(app: &App, more: &[Json]) -> String {
+		let at = |time: &str| time::parse_date(time).unwrap();
+		let reply = |id: &str, text: &str, time: &str| json!({ "id": id, "role": "assistant", "content": [{ "type": "text", "text": text }], "stopReason": "stop", "timestamp": at(time) });
+		let mut messages = vec![
+			json!({ "id": "m_1", "role": "user", "content": "Prove the limit.", "timestamp": at("2026-11-01T10:00:00.000Z") }),
+			reply("m_2", "Take epsilon.", "2026-11-01T10:00:05.000Z"),
+			json!({ "id": "m_3", "role": "user", "content": "<task-notification>\nThe job is done.\n</task-notification>", "timestamp": at("2026-11-01T10:00:06.000Z") }),
+			reply("m_4", "Pick delta.\n\nNow with the hint.", "2026-11-01T10:00:07.000Z"),
+		];
+		messages.extend_from_slice(more);
+		let session = json!({ "agent": "claude", "id": A, "promptHash": null, "seen": "m_4" });
+		let fields = json!({ "agentSession": session, "terminalChat": A, "terminalRead": true, "messages": messages });
+		app.stores.chats.import_talk_chat("Limits proof", &time::iso(1), &fields).unwrap()["id"].str_or_empty().to_owned()
+	}
+
+	#[test]
+	fn a_chat_an_older_build_read_is_put_right_once() {
+		let root = scratch_dir("talk-words-again");
+		let app = test_app(&root);
+		write_session(&app, A, &busy_session());
+		let since = json!({ "id": "m_5", "role": "user", "content": "Where were we?", "timestamp": time::parse_date("2026-11-02T09:00:00.000Z") });
+		let id = read_before(&app, std::slice::from_ref(&since));
+		save_words(&app, &mut app.stores.chats.list_chats());
+		let record = app.stores.chats.get_chat(&id).unwrap();
+		let texts: Vec<String> = said(&record).into_iter().map(|(_, text)| text).collect();
+		assert_eq!(texts, ["Prove the limit.", "Take epsilon.\n\nPick delta.", "Use the hint too.", "Now with the hint.", "Where were we?"]);
+		let ids: Vec<&str> = record["messages"].items().iter().map(|m| m["id"].str_or_empty()).collect();
+		assert_eq!((ids[0], ids[1], ids[4]), ("m_1", "m_2", "m_5"), "a word that was there keeps its id");
+		assert_eq!(record["agentSession"]["seen"].as_str(), Some(ids[3]));
+		save_words(&app, &mut app.stores.chats.list_chats());
+		assert_eq!(app.stores.chats.get_chat(&id).unwrap(), record, "once");
+	}
+
+	#[test]
+	fn a_chat_moved_to_a_space_since_an_older_build_read_it_is_put_right_after_its_card() {
+		let root = scratch_dir("talk-words-again-moved");
+		let app = test_app(&root);
+		write_session(&app, A, &busy_session());
+		let since = json!({ "id": "m_5", "role": "user", "content": "Where were we?", "timestamp": time::parse_date("2026-11-02T09:00:00.000Z") });
+		let id = read_before(&app, std::slice::from_ref(&since));
+		let card = json!({ "id": "m_card", "role": "custom", "customType": "space-context", "content": "The space", "timestamp": time::parse_date("2026-11-03T09:00:00.000Z") });
+		let moved = [vec![card], app.stores.chats.get_chat(&id).unwrap()["messages"].items().to_vec()].concat();
+		app.stores.chats.save_messages(&id, &moved).unwrap();
+		save_words(&app, &mut app.stores.chats.list_chats());
+		let record = app.stores.chats.get_chat(&id).unwrap();
+		let texts: Vec<String> = said(&record).into_iter().map(|(_, text)| text).collect();
+		assert_eq!(texts, ["The space", "Prove the limit.", "Take epsilon.\n\nPick delta.", "Use the hint too.", "Now with the hint.", "Where were we?"]);
+	}
+
+	#[test]
+	fn a_chat_an_older_build_read_loses_nothing_when_there_is_nothing_to_put_right() {
+		let root = scratch_dir("talk-words-again-gone");
+		let app = test_app(&root);
+		let id = read_before(&app, &[]);
+		let before = app.stores.chats.get_chat(&id).unwrap();
+		save_words(&app, &mut app.stores.chats.list_chats());
+		let record = app.stores.chats.get_chat(&id).unwrap();
+		assert_eq!((&record["messages"], &record["agentSession"]), (&before["messages"], &before["agentSession"]), "its session file is gone");
+		// The learner took every word out since.
+		write_session(&app, B, &busy_session());
+		let emptied = json!({ "terminalChat": B, "terminalRead": true });
+		let id = app.stores.chats.import_talk_chat("Emptied", &time::iso(1), &emptied).unwrap()["id"].str_or_empty().to_owned();
+		save_words(&app, &mut app.stores.chats.list_chats());
+		assert_eq!(said(&app.stores.chats.get_chat(&id).unwrap()), []);
 	}
 
 	#[test]

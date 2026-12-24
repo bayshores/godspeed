@@ -85,8 +85,12 @@ impl ProgressPage {
 		let find = cx.new(|cx| InputState::new(window, cx));
 		let _find_sub = cx.subscribe_in(&find, window, |page, input, event, _, cx| {
 			if matches!(event, InputEvent::Change) {
-				page.find_query = input.read(cx).value().to_string();
-				cx.notify();
+				let next = input.read(cx).value().to_string();
+				if next != page.find_query {
+					page.find_query = next;
+					scroll::place(&page.files_scroll, px(0.));
+					cx.notify();
+				}
 			}
 		});
 		ProgressPage {

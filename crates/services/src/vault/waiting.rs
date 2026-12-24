@@ -1,6 +1,7 @@
 //! The `write_vault_note` request a topic keeps while the vault is away, and how a newer request
 //! for the same topic joins it, and whether it waits for its space.
 
+use gs_base::text::same_name;
 use gs_core::vault::mistakes::MAX_KINDS;
 use gs_core::vault::note_tool::LINKS_MAX;
 use gs_json::Json;
@@ -21,7 +22,7 @@ fn same_mistake(a: &Json, b: &Json) -> bool {
 }
 
 fn same_link(a: &Json, b: &Json) -> bool {
-	a.str_or_empty().to_lowercase() == b.str_or_empty().to_lowercase()
+	same_name(a.str_or_empty(), b.str_or_empty())
 }
 
 /// The old items the new list does not repeat, then the new ones; the oldest go when there are
@@ -68,11 +69,11 @@ mod tests {
 
 	#[test]
 	fn a_newer_request_joins_the_older_one_within_the_limits() {
-		let old = json!({ "topic_id": "t1", "text": "First words.", "recall": "Why halve?", "asked": true, "links": ["Sorting"], "mistakes": [{ "id": "m1", "kind": "Off by one", "text": "Counted n." }] });
-		let new = json!({ "topic_id": "t1", "text": " ", "recall": "Why log n?", "asked": false, "links": ["sorting", "Graphs"], "mistakes": [{ "id": "m2", "kind": "Wrong base", "text": "Used 10." }] });
+		let old = json!({ "topic_id": "t1", "text": "First words.", "recall": "Why halve?", "asked": true, "links": ["Sorting", "U\u{308}bung"], "mistakes": [{ "id": "m1", "kind": "Off by one", "text": "Counted n." }] });
+		let new = json!({ "topic_id": "t1", "text": " ", "recall": "Why log n?", "asked": false, "links": ["sorting", "\u{dc}bung", "Graphs"], "mistakes": [{ "id": "m2", "kind": "Wrong base", "text": "Used 10." }] });
 		let both = joined(&old, &new);
 		assert_eq!((both["text"].as_str(), both["recall"].as_str(), both["asked"].as_bool()), (Some("First words."), Some("Why log n?"), Some(true)));
-		assert_eq!(both["links"], json!(["sorting", "Graphs"]));
+		assert_eq!(both["links"], json!(["sorting", "\u{dc}bung", "Graphs"]));
 		assert_eq!(both["mistakes"].items().iter().map(|m| m["id"].str_or_empty()).collect::<Vec<_>>(), ["m1", "m2"]);
 		assert_eq!(joined(&both, &both), both, "a request sent again changes nothing");
 

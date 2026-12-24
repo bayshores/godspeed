@@ -59,6 +59,10 @@ pub struct ToolRowCopy {
 /// The output a tool still running gets when its turn is stopped.
 pub const TOOL_STOPPED: &str = "Stopped";
 
+/// What the agent hears when the learner refuses its call, or the question is dropped. The call's
+/// output starts with it, and the learner's note follows.
+pub const TOOL_REFUSED: &str = "The learner did not allow this.";
+
 /// No-op `StepNames` fallback for tests and fixtures without a live `App`.
 pub struct NoStepNames;
 
@@ -288,8 +292,11 @@ pub fn failed_label(running: &str, category: ToolCategory, output: Option<&str>)
 	if output == Some(TOOL_STOPPED) {
 		return one_line(&format!("Stopped {}", lower_first(running)), LABEL_MAX);
 	}
-	// A command that failed did run.
 	if category == ToolCategory::Command {
+		// A refused command never ran, so it did not fail.
+		if output.is_some_and(|output| output.starts_with(TOOL_REFUSED)) {
+			return "You didn't allow this command".to_owned();
+		}
 		return "The command failed".to_owned();
 	}
 	match step_verb(running) {
@@ -492,6 +499,9 @@ mod tests {
 		assert_eq!(failed("Bash", json!({ "command": "cargo test" }), true, "exit code 101"), "The command failed");
 		assert_eq!(failed("Edit", json!({ "file_path": "a.rs" }), true, TOOL_STOPPED), "Stopped changing files");
 		assert_eq!(failed("Bash", json!({ "command": "cargo test" }), true, TOOL_STOPPED), "Stopped running a command");
+		assert_eq!(failed("Bash", json!({ "command": "cargo test" }), true, TOOL_REFUSED), "You didn't allow this command");
+		let with_note = format!("{TOOL_REFUSED} They wrote: read the file instead");
+		assert_eq!(failed("commandExecution", json!({ "command": "ls" }), true, &with_note), "You didn't allow this command");
 		let long = failed("add_space_deadline", json!({ "name": "word ".repeat(40) }), false, "bad date");
 		assert!(text::len16(&long) <= LABEL_MAX, "{long}");
 	}

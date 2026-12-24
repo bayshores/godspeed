@@ -197,6 +197,8 @@ pub fn end_chat_plan(app: &Arc<App>, chat_id: &str) -> Result<Vec<String>, Strin
 		messages.push(new_plan_ended_marker());
 		let added_ids: Vec<String> = messages[start_len..].iter().map(|m| m["id"].str_or_empty().to_owned()).collect();
 		app.stores.chats.save_messages(chat_id, &messages)?;
+		// Going on ends a reply that failed, and no turn starts here to end it.
+		clear_turn_failure(app, chat_id);
 		added_ids
 	};
 	if !added_ids.is_empty() {
@@ -344,7 +346,7 @@ mod tests {
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use gs_core::session::turn_cause::TurnCause;
-	use crate::turns::active_turns::begin_turn;
+	use crate::turns::active_turns::{begin_turn, remember_turn_failure, turn_failure};
 
 	fn fact(id: &str, chat_id: &str) -> Json {
 		json!({ "id": id, "name": id, "statement": id, "createdAt": "2030-01-01T00:00:00.000Z", "aliases": [], "provenance": [{ "chatId": chat_id, "messageId": "m1" }] })
@@ -518,6 +520,21 @@ mod tests {
 		assert!(!plan_running_now(&after));
 		assert_eq!(lesson_stop(after["messages"].items(), Some(&tree)), None);
 		assert!(is_custom(after["messages"].items().last().unwrap(), &plan_ended));
+	}
+
+	#[test]
+	fn end_chat_plan_ends_the_failure_of_a_reply_that_could_not_start() {
+		let root = scratch_dir("end-plan-failure");
+		let app = test_app(&root);
+		let chat_id = study_chat(&app, "Bayes");
+		app.stores.chats.save_messages(&chat_id, &[json!({ "role": "user", "content": "Teach me", "timestamp": 1 })]).unwrap();
+		remember_turn_failure(&app, &chat_id, "Claude Code took too long to open a session");
+		assert_eq!(end_chat_plan(&app, &chat_id), Ok(Vec::new()));
+		assert!(turn_failure(&app, &chat_id).is_some(), "with no plan to end, the failure stays");
+
+		app.stores.chats.save_tree(&chat_id, &json!({ "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] })).unwrap();
+		assert_eq!(end_chat_plan(&app, &chat_id).unwrap().len(), 1);
+		assert_eq!(turn_failure(&app, &chat_id), None, "the old error would come back with the reload");
 	}
 
 	#[test]

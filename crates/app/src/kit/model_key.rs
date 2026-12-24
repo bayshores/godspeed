@@ -89,10 +89,14 @@ fn open_card(menu_id: SharedString, trigger: Key, agent: FolderAgent, spec: Mode
 	let view = View::new(agent, spec.agent_models.list.clone(), spec.current_model, spec.current_effort);
 	let card = window.use_keyed_state(SharedString::from(format!("model-card:{}", spec.page)), cx, |_, cx| Card::new(view.clone(), 0, cx));
 	let cursor = window.use_keyed_state(menu::cursor_key(&menu_id), cx, |_, _| MenuCursor::default());
-	let ids = model_choices(view.list.models(), spec.current_model).0.into_iter().map(|choice| choice.model.map(SharedString::from).unwrap_or_default()).collect();
-	menu::follow_rows(&menu_id, &cursor, ids, window, cx);
+	// The choices always start with Default, which is not drawn while there is no list.
+	let rows: Vec<Option<SharedString>> = match &view.list {
+		ModelList::Ready(models) => model_choices(models, spec.current_model).0.into_iter().map(|choice| choice.model.map(SharedString::from)).collect(),
+		ModelList::Off | ModelList::Loading | ModelList::Failed => Vec::new(),
+	};
+	menu::follow_rows(&menu_id, &cursor, rows.iter().map(|model| model.clone().unwrap_or_default()).collect(), window, cx);
 	let parent = window.current_view();
-	let on_key = keys_of(&spec, &card, &cursor, parent);
+	let on_key = keys_of(&spec, rows, &card, &cursor, parent);
 	let name = format!("menu:{menu_id}");
 	let ModelKeySpec { page, feed, setup, on_pick_model, on_pick_effort, .. } = spec;
 	let (feed, setup) = (feed.clone(), setup.clone());
@@ -117,11 +121,11 @@ fn open_card(menu_id: SharedString, trigger: Key, agent: FolderAgent, spec: Mode
 	)
 }
 
-/// The card's own keys: up and down walk the models, Enter picks one, left and right change Effort.
-/// A key inside the card that has the keyboard, such as the switch, takes its own.
-fn keys_of(spec: &ModelKeySpec<'_>, card: &Entity<Card>, cursor: &Entity<MenuCursor>, parent: gpui_kit::EntityId) -> OnKey {
+/// The card's own keys: up and down walk `rows`, the models drawn, Enter picks one, left and right
+/// change Effort. With no rows it takes no key. A key inside the card that has the keyboard, such as
+/// the switch, takes its own.
+fn keys_of(spec: &ModelKeySpec<'_>, rows: Vec<Option<SharedString>>, card: &Entity<Card>, cursor: &Entity<MenuCursor>, parent: gpui_kit::EntityId) -> OnKey {
 	let models = spec.agent_models.list.models();
-	let rows: Vec<Option<SharedString>> = model_choices(models, spec.current_model).0.into_iter().map(|choice| choice.model.map(SharedString::from)).collect();
 	let (efforts, picked) = Model::find(models, spec.current_model).map_or((Vec::new(), 0), |model| effort_choices(model, spec.current_effort));
 	let (on_pick_model, on_pick_effort) = (spec.on_pick_model.clone(), spec.on_pick_effort.clone());
 	let (card, cursor) = (card.clone(), cursor.clone());

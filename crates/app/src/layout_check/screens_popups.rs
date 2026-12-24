@@ -426,6 +426,30 @@ fn notice_rises_stacks_undoes_and_leaves_by_itself() {
 	assert!(!pass(&mut cx, NOTICE_FOR), "notice did not leave by itself");
 }
 
+/// Setup covers the notices, so one that comes up behind it keeps its whole time for the learner.
+#[test]
+fn a_notice_behind_setup_waits_until_setup_ends() {
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	cx.update_window(window, |_, window, cx| {
+		window.activate_window();
+		frame.update(cx, |frame, cx| {
+			frame.open_onboarding_fixture(window, cx);
+			frame.notify_notice(NoticeSpec { space_color: None, words: "This space already has a folder.".into(), error: true, key: None }, cx);
+		});
+	})
+	.unwrap();
+	let after = |cx: &mut HeadlessAppContext, time: Duration| {
+		cx.background_executor.advance_clock(time);
+		cx.run_until_parked();
+		settle(cx, window);
+		cx.update(|cx| frame.read(cx).notice_words().len())
+	};
+	assert_eq!(after(&mut cx, NOTICE_FOR * 2), 1, "the notice left unseen behind setup");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.complete_onboarding(None, cx)));
+	assert_eq!(after(&mut cx, NOTICE_FOR / 2), 1, "the notice left before the learner had its whole time");
+	assert_eq!(after(&mut cx, NOTICE_FOR), 0, "the notice stayed");
+}
+
 #[test]
 pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 	for (width, _) in WIDTHS {

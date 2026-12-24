@@ -18,12 +18,14 @@ use gs_json::{Json, Obj, stringify};
 use gs_json::js_text::{field_text, js_string, or_empty};
 use crate::messages::role::{Role, is_custom};
 use super::plan::{LessonPlanState, PlanStatuses, derived_node_status};
+use super::question_core::{posed_statement, shown_options_note};
 use crate::contracts::chat::COMPACTED_HISTORY_HEADER;
 use crate::messages::attachments::content_text;
 use crate::messages::compaction_marks::{active_compaction_of, kept_index_for};
 use crate::messages::lesson_markers::is_ui_only;
 use crate::messages::message_id::new_message_id;
-use crate::messages::native_messages::to_llm_messages;
+use crate::messages::native_messages::{active_problem_of, to_llm_messages};
+use crate::messages::tool_calls;
 use crate::records::settings::factory_settings;
 
 /// Kept-recent tail budget: about 20k tokens of verbatim recent transcript always ride after the
@@ -236,14 +238,60 @@ const LOCAL_SUMMARY_CHARS: usize = 24_000;
 /// Opening sentence of godspeed's own shortening, used to recognize a prior local summary.
 const LOCAL_SUMMARY_INTRO: &str = "godspeed shortened the earlier part of this session itself; a written summary comes later. Long messages are cut short.";
 
-/// godspeed's own shortening of a span, written at once and without a model: the plan, the
-/// summary before it, then each message cut short, the oldest dropped first when they don't all
-/// fit.
-pub fn local_summary(span: &[Json], prior_summary: Option<&str>, plan_tree_text: Option<&str>) -> String {
+/// The open problem's words and its solution are each cut in the middle past this many characters.
+const OPEN_PROBLEM_PART_CHARS: usize = 4_000;
+/// The first and the last line of the open problem's section, by which a later cut finds it.
+const OPEN_PROBLEM_HEADING: &str = "## The open problem";
+const OPEN_PROBLEM_END: &str = "(End of the open problem.)";
+
+/// The problem still on the learner's screen, for a summary that stands for the messages before
+/// `first_kept_id`: its words and the solution the teacher committed, which nothing gives back
+/// before `conclude`. None when no problem is open, or when its pose is among the kept messages.
+pub fn open_problem_section(messages: &[Json], first_kept_id: &Json) -> Option<String> {
+	let problem = active_problem_of(messages)?;
+	let kept = messages.iter().position(|m| m["id"] == *first_kept_id)?;
+	let id = Some(problem.tool_call_id.as_str());
+	if !messages[..kept].iter().any(|m| tool_calls(m).any(|call| call["id"].as_str() == id)) {
+		return None;
+	}
+	let args = &problem.input;
+	let details = messages.iter().find(|m| Role::ToolResult.is(m) && m["toolCallId"].as_str() == id).map_or(&Json::Null, |m| &m["details"]);
+	let mut words: Vec<String> = Vec::new();
+	if let Some(number) = args["number"].as_str() {
+		words.push(format!("Number: {number}"));
+	}
+	if !args["source"].is_null() {
+		words.push(format!("Source: {}", stringify(&args["source"])));
+	}
+	words.push(posed_statement(args, details).to_owned());
+	words.extend(shown_options_note(args, None));
+	let part = |text: &str| cut_middle(text, OPEN_PROBLEM_PART_CHARS);
+	Some(format!(
+		"{OPEN_PROBLEM_HEADING}\nThe learner still has this problem on screen.\n\n{}\n\nYour solution, which the learner has not seen and conclude will show:\n{}\n{OPEN_PROBLEM_END}",
+		part(&words.join("\n\n")),
+		part(args["modelSolution"].str_or_empty()),
+	))
+}
+
+/// A summary without its open problem: each cut writes that section again from the record, so an
+/// old copy never shows a concluded problem as open.
+fn without_open_problem(summary: &str) -> String {
+	let found = summary.find(&format!("\n\n{OPEN_PROBLEM_HEADING}\n")).and_then(|at| {
+		let end = summary[at..].find(OPEN_PROBLEM_END)?;
+		Some((&summary[..at], &summary[at + end + OPEN_PROBLEM_END.len()..]))
+	});
+	found.map_or_else(|| summary.to_owned(), |(before, after)| format!("{before}{after}"))
+}
+
+/// godspeed's own shortening of a span, written at once and without a model: the plan, the open
+/// problem, the summary before it, then each message cut short, the oldest dropped first when
+/// they don't all fit.
+pub fn local_summary(span: &[Json], prior_summary: Option<&str>, plan_tree_text: Option<&str>, open_problem: Option<&str>) -> String {
 	let mut head = vec![LOCAL_SUMMARY_INTRO.to_owned()];
 	if let Some(plan) = plan_tree_text.filter(|t| !t.is_empty()) {
 		head.push(format!("## The plan dependency tree\n{plan}"));
 	}
+	head.extend(open_problem.map(str::to_owned));
 	if let Some(prior) = prior_summary.filter(|t| !t.is_empty()) {
 		let carried = compact_prior(prior, LOCAL_SUMMARY_CHARS / 3);
 		if !carried.is_empty() {
@@ -317,14 +365,14 @@ fn cut_middle(summary: &str, chars: usize) -> String {
 }
 
 /// Fits a prior summary into `## Before that`: strips an outer marker header so saved markers
-/// match the local-summary intro and never nest duplicate headers, drops nested `## Before that`
-/// bloat so the newest `## Earlier messages` span survives, and for a written summary or plain
-/// text keeps both its opening and its ending.
+/// match the local-summary intro and never nest duplicate headers, drops its open problem and
+/// nested `## Before that` bloat so the newest `## Earlier messages` span survives, and for a
+/// written summary or plain text keeps both its opening and its ending.
 fn compact_prior(prior: &str, chars: usize) -> String {
 	let trimmed = prior.trim_start();
-	let prior = trimmed.strip_prefix(COMPACTED_HISTORY_HEADER).map_or(trimmed, str::trim_start);
-	if text::len16(prior) <= chars {
-		return prior.to_owned();
+	let prior = without_open_problem(trimmed.strip_prefix(COMPACTED_HISTORY_HEADER).map_or(trimmed, str::trim_start));
+	if text::len16(&prior) <= chars {
+		return prior;
 	}
 	if prior.starts_with(LOCAL_SUMMARY_INTRO)
 		&& let Some(earlier_at) = prior.rfind("\n\n## Earlier messages")
@@ -346,10 +394,11 @@ fn compact_prior(prior: &str, chars: usize) -> String {
 		let room = chars.saturating_sub(text::len16(heading));
 		return format!("{heading}{}", suffix_utf16(body, room));
 	}
-	cut_middle(prior, chars)
+	cut_middle(&prior, chars)
 }
 
-/// The messages a compaction marker stands for, and the previous marker's text.
+/// The messages a compaction marker stands for, and the previous marker's text without its open
+/// problem.
 pub struct CompactionSpan<'a> {
 	pub span: &'a [Json],
 	pub prior_summary: Option<String>,
@@ -364,7 +413,7 @@ pub fn compaction_span<'a>(messages: &'a [Json], marker: &Json) -> Option<Compac
 	let start = previous.map_or(0, |p| messages.iter().position(|m| m["id"] == p["details"]["firstKeptMessageId"]).unwrap_or(0));
 	// A boundary before the previous one leaves an empty span, as `slice` does.
 	let span = if start <= kept { &messages[start..kept] } else { &[] };
-	Some(CompactionSpan { span, prior_summary: previous.map(|p| js_string(p.get("content"))) })
+	Some(CompactionSpan { span, prior_summary: previous.map(|p| without_open_problem(&js_string(p.get("content")))) })
 }
 
 /// The plan dependency tree as text, verbatim through compaction: structure from the tree,
@@ -478,11 +527,11 @@ mod tests {
 
 	#[test]
 	fn the_local_summary_cuts_long_messages_and_drops_the_oldest() {
-		let summary = local_summary(&[user(&"a".repeat(700)), user("b")], Some("prior"), Some("- [current] A (a)"));
+		let summary = local_summary(&[user(&"a".repeat(700)), user("b")], Some("prior"), Some("- [current] A (a)"), None);
 		let want = format!("godspeed shortened the earlier part of this session itself; a written summary comes later. Long messages are cut short.\n\n## The plan dependency tree\n- [current] A (a)\n\n## Before that\nprior\n\n## Earlier messages\n\n[LEARNER] {}\u{2026}\n\n[LEARNER] b", "a".repeat(590));
 		assert_eq!(summary, want);
 		let many: Vec<Json> = (0..60).map(|_| user(&"w".repeat(600))).collect();
-		assert!(local_summary(&many, None, None).contains("(21 older messages left out)"));
+		assert!(local_summary(&many, None, None, None).contains("(21 older messages left out)"));
 	}
 
 	#[test]
@@ -493,7 +542,7 @@ mod tests {
 
 		// Written summary wrapped in a real compaction marker: strips outer header and keeps opening + ending without splitting emojis.
 		let written_marker = new_compaction_marker(&format!("OPENINGa{}bNEWEST", "😀".repeat(5_000)), &json!({}));
-		let summary = local_summary(&[user("b")], written_marker["content"].as_str(), None);
+		let summary = local_summary(&[user("b")], written_marker["content"].as_str(), None, None);
 		let before = &summary[summary.find("## Before that\n").unwrap()..summary.rfind("\n\n## Earlier messages").unwrap()];
 		assert!(before.contains("OPENING") && before.contains("NEWEST") && before.contains('\u{2026}'));
 		assert!(!before.contains(COMPACTED_HISTORY_HEADER), "outer header is not nested inside ## Before that");
@@ -506,14 +555,14 @@ mod tests {
 		let tool_msg = json!({ "role": "toolResult", "toolName": "read", "isError": false, "content": tool_2000 });
 		let serialized = serialize_for_summary(&[user(&emoji_600), tool_msg.clone()]);
 		no_lone_surrogates(&serialized, "serialize_for_summary 2000-unit boundary");
-		let local_boundary = local_summary(&[user(&emoji_600), tool_msg], None, None);
+		let local_boundary = local_summary(&[user(&emoji_600), tool_msg], None, None, None);
 		no_lone_surrogates(&local_boundary, "local_summary 600-unit boundary");
 
 		// Chained real saved compaction markers over the 8k prior budget: nested `## Before that` bloat drops and header never nests.
 		let huge_nested = "n".repeat(8_000);
-		let first_raw = local_summary(&[user("span-one-alpha"), user("span-one-omega")], Some(&huge_nested), Some("- [current] A (a)"));
+		let first_raw = local_summary(&[user("span-one-alpha"), user("span-one-omega")], Some(&huge_nested), Some("- [current] A (a)"), None);
 		let first_marker = new_compaction_marker(&first_raw, &json!({}));
-		let second_raw = local_summary(&[user("span-two-newest")], first_marker["content"].as_str(), Some("- [current] A (a)"));
+		let second_raw = local_summary(&[user("span-two-newest")], first_marker["content"].as_str(), Some("- [current] A (a)"), None);
 		let second_marker = new_compaction_marker(&second_raw, &json!({}));
 		let second_content = second_marker["content"].str_or_empty();
 		assert!(second_content.contains("span-one-omega"), "newest span from prior saved local marker survives");
@@ -524,7 +573,7 @@ mod tests {
 		let mut rolling: Option<String> = None;
 		for step in 0..15 {
 			let span: Vec<Json> = (0..12).map(|j| user(&format!("step-{step}-msg-{j} {}", "q".repeat(400)))).collect();
-			let next_raw = local_summary(&span, rolling.as_deref(), Some("- [current] A (a)"));
+			let next_raw = local_summary(&span, rolling.as_deref(), Some("- [current] A (a)"), None);
 			let next_marker = new_compaction_marker(&next_raw, &json!({}));
 			let next_content = next_marker["content"].str_or_empty().to_owned();
 			assert!(text::len16(&next_raw) <= LOCAL_SUMMARY_CHARS + 500, "step {step} stayed bounded: {}", text::len16(&next_raw));
@@ -538,6 +587,55 @@ mod tests {
 		// An earlier compaction marker inside a span is not serialized as a system note.
 		let earlier = json!({ "id": "c", "role": "custom", "customType": "compaction", "content": "an earlier summary", "details": {} });
 		assert_eq!(serialize_for_summary(&[user("a"), earlier, user("b")]), "[LEARNER] a\n\n[LEARNER] b");
+	}
+
+	/// A lesson whose problem `p1` was posed with `args` and `details` before the message "kept".
+	fn posed_lesson(args: &Json, details: &Json) -> Vec<Json> {
+		vec![
+			json!({ "id": "pose", "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": args.clone() }] }),
+			json!({ "id": "ack", "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "details": details.clone(), "isError": false }),
+			json!({ "id": "kept", "role": "user", "content": "My first try." }),
+		]
+	}
+
+	#[test]
+	fn the_open_problem_rides_whole_and_within_its_own_limit() {
+		let kept = json!("kept");
+		let args = json!({ "statement": format!("{} LASTWORDS", "s".repeat(1_500)), "options": [{ "label": "Yes" }, { "label": "No" }], "modelSolution": format!("{} LASTMOVE", "m".repeat(1_500)) });
+		let messages = posed_lesson(&args, &json!({ "figure": "<svg></svg>" }));
+		let section = open_problem_section(&messages, &kept).expect("a problem is open");
+		for part in ["LASTWORDS", "A. Yes\nB. No", "LASTMOVE"] {
+			assert!(section.contains(part), "{part} is missing: {section}");
+		}
+		assert!(!section.contains("<svg"), "the figure's drawing is no use to the teacher");
+		assert_eq!(open_problem_section(&messages, &json!("pose")), None, "a pose among the kept messages is there in full");
+
+		let from_page = json!({ "number": "4b", "source": { "fileId": "f_1", "page": 2 }, "modelSolution": "Count." });
+		let section = open_problem_section(&posed_lesson(&from_page, &json!({ "text": "Words of the page." })), &kept).unwrap();
+		assert!(section.contains("Number: 4b") && section.contains(r#""fileId":"f_1""#) && section.contains("Words of the page."), "{section}");
+
+		let huge = json!({ "statement": format!("FIRST{}", "s".repeat(50_000)), "modelSolution": format!("{}LASTMOVE", "m".repeat(50_000)) });
+		let section = open_problem_section(&posed_lesson(&huge, &Json::Null), &kept).unwrap();
+		assert!(section.contains("FIRST") && section.contains("LASTMOVE") && text::len16(&section) < 2 * OPEN_PROBLEM_PART_CHARS + 300, "{}", text::len16(&section));
+	}
+
+	#[test]
+	fn an_old_copy_of_the_open_problem_goes_at_the_next_cut() {
+		let section = open_problem_section(&posed_lesson(&json!({ "statement": "Prove it.\n\n## Part one", "modelSolution": "SECRET" }), &Json::Null), &json!("kept")).unwrap();
+		let local = local_summary(&[user("first span")], None, Some("- [current] A (a)"), Some(&section));
+		assert_eq!(local.matches("SECRET").count(), 1);
+		let written = format!("## The current moment\nHe works on it.\n\n{section}");
+		for (prior, keeps) in [(local, "first span"), (written, "He works on it.")] {
+			let marker = new_compaction_marker(&prior, &json!({ "firstKeptMessageId": "a" }));
+			let next = local_summary(&[user("b")], marker["content"].as_str(), None, None);
+			assert!(next.contains(keeps) && !next.contains("SECRET") && !next.contains(OPEN_PROBLEM_HEADING), "{next}");
+			assert_eq!(local_summary(&[user("b")], marker["content"].as_str(), None, Some(&section)).matches("SECRET").count(), 1, "still open: one copy");
+			let messages = [json!({ "id": "a", "role": "user", "content": "a" }), marker, json!({ "id": "b", "role": "user", "content": "b" })];
+			let second = json!({ "id": "k2", "details": { "firstKeptMessageId": "b" } });
+			let all = [&messages[..], std::slice::from_ref(&second)].concat();
+			let told = compaction_span(&all, &second).unwrap().prior_summary.unwrap();
+			assert!(told.contains(keeps) && !told.contains("SECRET"), "the summary's writer reads no old copy: {told}");
+		}
 	}
 
 	#[test]

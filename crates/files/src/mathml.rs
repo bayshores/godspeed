@@ -4,11 +4,22 @@
 //! space between two does not.
 
 use crate::html_attr::attr;
-use crate::office_math::structure_text;
+use crate::office_math::{is_brace, structure_text};
 
 /// Signs that carry a line on. A table of equations keeps what stands before the sign in one cell
 /// and the rest in the next.
 const CARRIES_ON: [char; 8] = ['=', '<', '>', '≤', '≥', '≈', '≡', '≠'];
+
+/// Whether a text over a sign says something, such as "heat", "def" or a limit, and is no accent.
+/// Unicode counts some hats and bars as letters (U+02B0 to U+02FF), but not the signs of infinity
+/// and of heat.
+fn has_words(text: &str) -> bool {
+	text.chars().any(|c| matches!(c, '\u{221e}' | '\u{2206}' | '\u{25b3}') || (c.is_alphanumeric() && !matches!(c, '\u{2b0}'..='\u{2ff}')))
+}
+
+fn is_arrow(text: &str) -> bool {
+	!text.is_empty() && text.chars().all(|c| matches!(c, '\u{2190}'..='\u{21ff}' | '\u{27f0}'..='\u{27ff}' | '\u{2900}'..='\u{297f}'))
+}
 
 struct Element {
 	name: String,
@@ -26,7 +37,7 @@ impl Element {
 	fn places(&self) -> Option<&'static [&'static str]> {
 		let places: &'static [&'static str] = match self.name.as_str() {
 			"mfrac" => &["num", "den"],
-			"msup" => &["e", "sup"],
+			"msup" | "mover" => &["e", "sup"],
 			"msub" | "munder" => &["e", "sub"],
 			"msubsup" | "munderover" => &["e", "sub", "sup"],
 			"mroot" => &["e", "deg"],
@@ -79,7 +90,33 @@ impl Element {
 		held
 	}
 
-	fn text(self) -> String {
+	/// The text of a base with one thing over or under it that is no plain raised or lowered mark.
+	fn with_sign(&self) -> Option<String> {
+		let [base, other] = self.parts.as_slice() else { return None };
+		let (base, other) = (base.trim(), other.trim());
+		match self.name.as_str() {
+			// An accent stays beside its letter.
+			"mover" if !has_words(other) || attr(&self.tag, "accent").as_deref() == Some("true") => Some(self.parts.concat()),
+			"mover" if is_arrow(base) => Some(structure_text("groupChr", vec![("chr".to_owned(), base.to_owned())], [("e", other.to_owned())])),
+			// A line under nothing is a blank to fill in.
+			"munder" if matches!(other, "_" | "\u{af}" | "\u{203e}" | "\u{332}") => Some(if base.is_empty() { "_".to_owned() } else { structure_text("bar", Vec::new(), [("e", base.to_owned())]) }),
+			_ => None,
+		}
+	}
+
+	fn text(mut self) -> String {
+		if matches!(self.name.as_str(), "munder" | "mover" | "munderover") {
+			// A brace belongs to the group it holds together, not to the words beside it.
+			if let [base, marks @ ..] = self.parts.as_mut_slice() {
+				for brace in marks.iter_mut().filter(|part| is_brace(part.trim())) {
+					base.truncate(base.trim_end().len());
+					base.push_str(std::mem::take(brace).trim());
+				}
+			}
+		}
+		if let Some(text) = self.with_sign() {
+			return text;
+		}
 		match self.name.as_str() {
 			"msqrt" => return structure_text("rad", Vec::new(), [("e", self.parts.concat().trim().to_owned())]),
 			"mfenced" => return self.fenced(),

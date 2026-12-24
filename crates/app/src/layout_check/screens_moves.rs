@@ -38,13 +38,17 @@ pub(super) fn go(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &E
 }
 
 fn close_sparse(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, closed: bool) {
+	set_closed(cx, window, frame, |id| id == SPARSE, closed);
+}
+
+fn set_closed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, which: fn(&str) -> bool, closed: bool) {
 	cx.update(|cx| {
 		let feed = frame.read(cx).feed().clone();
 		feed.update(cx, |feed, cx| {
 			feed.change(
 				|data| {
-					if let Read::Ready(spaces) = &mut data.spaces {
-						spaces.iter_mut().filter(|space| space.id == SPARSE).for_each(|space| space.closed = closed);
+					if let Read::Ready(all) = &mut data.spaces {
+						all.iter_mut().filter(|space| which(&space.id)).for_each(|space| space.closed = closed);
 					}
 				},
 				cx,
@@ -68,6 +72,30 @@ fn back_over_a_closed_space_keeps_the_page_shown_in_the_history() {
 	assert_eq!(back(&mut cx, window, &frame), full, "the page shown was lost from the history");
 	close_sparse(&mut cx, window, &frame, false);
 	assert_eq!(back(&mut cx, window, &frame), space_page(SPARSE, SpacePage::Progress), "Back did not reach the reopened space");
+}
+
+/// With no space open the window stands on the "+" page. Once a space opens there, that page is no
+/// step: Back goes on to the page before it at the first press.
+#[test]
+fn back_passes_over_the_new_space_page_once_a_space_is_open() {
+	let full = space_page(FULL, SpacePage::Progress);
+	let (mut cx, window, frame) = open(1440., |_| two_full(clock::now_ms()), full.clone());
+	settle(&mut cx, window);
+	set_closed(&mut cx, window, &frame, |_| true, true);
+	assert_eq!(place(&mut cx, &frame), Place::NewSpace);
+	close_sparse(&mut cx, window, &frame, false);
+	assert_eq!(place(&mut cx, &frame), space_page(SPARSE, SpacePage::Progress), "the space opened is not shown");
+	set_closed(&mut cx, window, &frame, |id| id == FULL, false);
+	assert_eq!(back(&mut cx, window, &frame), full, "Back stopped at the page of a new space");
+
+	// Left for Settings while no space was open, it is no step either.
+	set_closed(&mut cx, window, &frame, |_| true, true);
+	go(&mut cx, window, &frame, Place::Settings);
+	close_sparse(&mut cx, window, &frame, false);
+	go(&mut cx, window, &frame, space_page(SPARSE, SpacePage::Progress));
+	set_closed(&mut cx, window, &frame, |id| id == FULL, false);
+	assert_eq!(back(&mut cx, window, &frame), Place::Settings);
+	assert_eq!(back(&mut cx, window, &frame), full, "Back led to the start place");
 }
 
 /// A deadline's page is its space's: with the space closed, Back and Forward pass over it, and Back

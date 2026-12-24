@@ -397,8 +397,12 @@ impl Frame {
 		let ambient_space = hint.clone().or_else(|| self.lesson_space_id(chat_id, cx));
 		let first_line = self.lesson_first_line.take();
 		let drafts = std::mem::take(&mut self.lesson_initial_drafts);
-		let view = self.view_state.state();
-		self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, first_line, drafts, view, cx));
+		// The chat already shown keeps the learner's picks, Find and place in it.
+		let shown = *self.place.shown() == Place::SavedLesson(chat_id.clone()) && self.lesson.read(cx).is_record_loaded();
+		if !shown || first_line.is_some() || !drafts.is_empty() {
+			let view = self.view_state.state();
+			self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, first_line, drafts, view, cx));
+		}
 		if let Some(space) = &ambient_space {
 			self.enter_chat_space(space, cx);
 		}
