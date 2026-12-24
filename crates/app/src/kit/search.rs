@@ -23,7 +23,7 @@ use super::menu::{MenuCursor, row_frame, walked};
 use super::placeholder::{block, part};
 use super::popup::{self, PopupControl, PopupPhase};
 use super::press::{self, Hold};
-use super::scroll_edges::under_panel_fades;
+use super::scroll_edges::{clear_of_fades, under_panel_fades};
 use super::words::{Role, TipPlace, Words};
 use super::{bar_sheet, bar_tile, ctl, glass, keys, pixel, reg};
 use crate::derive::leaving_rows::moved_rows;
@@ -239,7 +239,7 @@ impl SearchState {
 	/// every head and row is `row_h` tall.
 	fn lit_in_sight(&self, row_h: Pixels, scrolled: Pixels) -> Option<Pixels> {
 		let top = row_h * self.child_of(self.cursor.lit?) as f32;
-		scroll::in_sight((top, top + row_h), scrolled, self.scroll.bounds().size.height)
+		clear_of_fades((top, top + row_h), scrolled, self.scroll.bounds().size.height)
 	}
 }
 

@@ -2,6 +2,7 @@
 //! moved, notices a note the learner deleted, takes over notes handed over with
 //! `godspeed: keep`, and writes the notes that waited for the vault.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use gs_base::clock;
@@ -10,7 +11,8 @@ use gs_core::spaces::today_note::local_day;
 use gs_core::vault::note_record::NoteState;
 use gs_json::{Json, json};
 
-use super::record::{follow_folders, is_handed_over_at, mark_found, mark_handed_over, mark_removed, state_of};
+use super::record::{ELSEWHERE, follow_folders, is_handed_over_at, mark_found, mark_handed_over, mark_removed, state_of};
+use super::topic_data::regrouped_topics;
 use super::unwritten::Unwritten;
 use super::waiting::{waits_for_space, without_refs};
 use super::whereabouts::{Missing, Sight, may_link_to};
@@ -230,23 +232,77 @@ fn write_waiting(app: &App) -> Result<bool, String> {
 	Ok(!waiting.is_empty())
 }
 
+/// The note of a topic that a regrouping dropped becomes the note of the topic that took its facts,
+/// when that one never had a note. Only the id in its `godspeed` key changes, and a note that cannot
+/// be written keeps its record. For the learner's own the record changes first, as in
+/// `take_over_kept`. One with a file in another notes folder too is left alone, since that file would
+/// keep the old id.
+fn follow_regrouped(app: &App, vault: &Path, space_id: &str, regrouped: &HashMap<String, String>) -> Result<(), String> {
+	let _writing = app.vault.writing.lock();
+	let notes = app.stores.vault_notes.read()["notes"].clone();
+	for (topic, note) in notes.as_obj().into_iter().flatten() {
+		let is_written = matches!(state_of(note), Some(NoteState::Active | NoteState::Kept)) && note["pending"].is_null() && note[ELSEWHERE].is_null();
+		let (Some(heir), Some(path)) = (regrouped.get(topic), note["path"].as_str()) else { continue };
+		if !is_written || note["spaceId"].as_str() != Some(space_id) || !app.stores.vault_notes.read()["notes"][heir.as_str()].is_null() {
+			continue;
+		}
+		let moves = with_reader(app, |r| r.path_of_topic(topic, Some(path)) == Some(path) && r.path_of_topic(heir, None).is_none()).map_err(|e| e.message())?;
+		if !moves {
+			continue;
+		}
+		let move_record = |from: &str, to: &str| {
+			app.stores.vault_notes.update(|rec| {
+				let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
+				notes.remove(from);
+				notes.insert(to, note.clone());
+				Ok(())
+			})
+		};
+		let is_theirs = state_of(note) == Some(NoteState::Kept);
+		if is_theirs {
+			move_record(topic, heir)?;
+		}
+		if let Err(why) = hand_over(vault, path, heir) {
+			log(&format!("note of {topic} not moved to {heir}"), &why);
+			if is_theirs {
+				move_record(heir, topic)?;
+			}
+			continue;
+		}
+		let saved = if is_theirs { Ok(()) } else { move_record(topic, heir) };
+		if saved.is_err() {
+			hand_over(vault, path, topic)?;
+		}
+		let _ = reread(app, path);
+		saved?;
+	}
+	Ok(())
+}
+
 /// Once a day per space, the notes it has are written again with no new words, so their
 /// `confidence`, `next_review` and `test` follow the record. A note whose file is gone is left
-/// for `follow_files`. `refresh_keys_again` asks for it again the same day.
+/// for `follow_files`, and one whose topic a regrouping dropped goes on as it is unless it could
+/// move (`follow_regrouped`). `refresh_keys_again` asks for it again the same day.
 fn refresh_keys(app: &App) -> Result<bool, String> {
 	let Some(vault) = super::setup::setting(app)?.path else { return Ok(false) };
 	let vault = Path::new(&vault);
 	let today = local_day(clock::now_ms());
-	let record = app.stores.vault_notes.read();
+	let days = app.stores.vault_notes.read()["keyUpdates"].clone();
 	let mut wrote = false;
 	for space in app.stores.spaces.list_space_records().iter().filter(|s| !s["closed"].truthy()) {
 		let space_id = space["id"].str_or_empty();
-		if record["keyUpdates"][space_id].as_str() == Some(today.as_str()) {
+		if days[space_id].as_str() == Some(today.as_str()) {
 			continue;
 		}
+		let regrouped = regrouped_topics(app, space_id).unwrap_or_else(|why| {
+			log("topics of dropped notes not known", &why);
+			HashMap::new()
+		});
+		follow_regrouped(app, vault, space_id, &regrouped)?;
+		let record = app.stores.vault_notes.read();
 		let due: Vec<&str> = with_reader(app, |r| {
 			let is_there = |topic: &str, note: &Json| note["path"].as_str().is_some_and(|path| Sight::of(r, topic, Some(path)).is_at(vault, path));
-			record["notes"].as_obj().into_iter().flatten().filter(|(topic, n)| n["spaceId"].as_str() == Some(space_id) && n["pending"].is_null() && matches!(state_of(n), Some(NoteState::Active | NoteState::Kept)) && is_there(topic, n)).map(|(topic, _)| topic.as_str()).collect()
+			record["notes"].as_obj().into_iter().flatten().filter(|(topic, n)| n["spaceId"].as_str() == Some(space_id) && n["pending"].is_null() && matches!(state_of(n), Some(NoteState::Active | NoteState::Kept)) && !regrouped.contains_key(*topic) && is_there(topic, n)).map(|(topic, _)| topic.as_str()).collect()
 		})
 		.map_err(|e| e.message())?;
 		for topic in due {
@@ -279,6 +335,8 @@ pub fn refresh_keys_again(app: &App, space_id: &str) {
 
 #[cfg(test)]
 mod tests {
+	use gs_store::graph::Ledger;
+
 	use super::super::test_support::Fixture;
 	use super::*;
 
@@ -672,6 +730,92 @@ mod tests {
 		minute_check(&fx.app);
 		let note = fx.app.stores.vault_notes.read()["notes"]["t1"].clone();
 		assert_eq!((note["state"].as_str(), note["path"].as_str(), note["pending"].is_null()), (Some("yours"), Some("Mine/Halving.md"), true));
+	}
+
+	/// "Ridge penalty" (`tpc_a`) with a note that has the learner's own changes, and one answer since.
+	/// `tpc_b` gets a note with `other` in it, if given. Then a regrouping drops `tpc_a`, and `tpc_b`
+	/// has its facts.
+	fn note_of_a_dropped_topic(other: Option<Json>) -> Fixture {
+		let fx = Fixture::new(&[("tpc_a", "Ridge penalty"), ("tpc_b", "Regularization")]);
+		let (app, scope, at) = (&fx.app, Some(fx.space_id.as_str()), "2020-01-01T12:00:00.000Z");
+		write_vault_note(app, &fx.request("tpc_a", json!({ "text": "Godspeed's words." }))).unwrap();
+		if let Some(extra) = other {
+			write_vault_note(app, &fx.request("tpc_b", extra)).unwrap();
+		}
+		let messages = json!([
+			{ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "type": "check", "nodeId": "tpc_a", "question": "?" } }] },
+			{ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": false, "details": { "kind": "quiz", "correct": true, "answeredAt": at } },
+		]);
+		let lesson = app.stores.chats.import_talk_chat("Ridge", at, &json!({ "spaceId": fx.space_id, "messages": messages })).unwrap();
+		let fact = json!({ "id": "n_1", "name": "Ridge", "statement": "Ridge", "aliases": [], "createdAt": at, "provenance": [{ "chatId": lesson["id"], "messageId": "m1" }] });
+		app.stores.graphs.append(scope, Ledger::Nodes, &fact).unwrap();
+		let text = fx.read(RIDGE).replace("class: CSE 21", "class: Mine") + "\nMy own line.\n";
+		assert!(text.contains("godspeed: tpc_a") && text.contains("class: Mine"), "{text}");
+		fx.write(RIDGE, &text);
+		let topics = json!([{ "id": "tpc_b", "name": "Regularization", "members": ["f_tpc_a", "f_tpc_b", "n_1"] }]);
+		app.stores.graphs.append(scope, Ledger::Topics, &json!({ "at": at, "topics": topics })).unwrap();
+		fx
+	}
+
+	const RIDGE: &str = "CSE 21/Ridge penalty.md";
+
+	#[test]
+	fn the_note_of_a_dropped_topic_becomes_the_note_of_the_one_with_its_facts() {
+		let fx = note_of_a_dropped_topic(None);
+		let files = || std::fs::read_dir(fx.vault.join("CSE 21")).unwrap().count();
+		let (before, files_before) = (fx.read(RIDGE), files());
+		minute_check(&fx.app);
+		let text = fx.read(RIDGE);
+		assert!(text.contains("godspeed: tpc_b"), "{text}");
+		assert!(text.contains("class: Mine") && text.contains("Godspeed's words.") && text.ends_with("\nMy own line.\n"), "{text}");
+		assert!(before.contains("answered: none yet") && text.contains("answered: 1 of 1 right"), "its keys follow the new topic: {text}");
+		let notes = fx.app.stores.vault_notes.read()["notes"].clone();
+		assert_eq!((notes.get("tpc_a"), notes["tpc_b"]["path"].as_str(), notes["tpc_b"]["state"].as_str()), (None, Some(RIDGE), Some("active")));
+
+		write_vault_note(&fx.app, &fx.request("tpc_b", json!({ "text": "More words." }))).unwrap();
+		assert_eq!(files(), files_before, "the next lesson writes no second note");
+	}
+
+	/// The note's own words would be godspeed's to replace once no record calls the note the learner's.
+	#[cfg(unix)]
+	#[test]
+	fn a_handed_over_note_of_a_dropped_topic_moves_only_after_its_record() {
+		use crate::app::test_support::set_writable;
+		let fx = note_of_a_dropped_topic(None);
+		let text = fx.read(RIDGE);
+		fx.app.stores.vault_notes.update(|rec| mark_handed_over(rec, "tpc_a", &fx.space_id, RIDGE, &text)).unwrap();
+		let saved_at = || std::fs::metadata(fx.vault.join(RIDGE)).unwrap().modified().unwrap();
+		let before = saved_at();
+		set_writable(&fx.app.paths.data, false);
+		minute_check(&fx.app);
+		set_writable(&fx.app.paths.data, true);
+		assert_eq!(saved_at(), before, "its record could not be saved, so the file is not touched");
+
+		let state = |topic: &str| fx.app.stores.vault_notes.read()["notes"][topic]["state"].as_str().map(str::to_owned);
+		set_writable(&fx.vault.join("CSE 21"), false);
+		minute_check(&fx.app);
+		set_writable(&fx.vault.join("CSE 21"), true);
+		assert_eq!((state("tpc_a").as_deref(), state("tpc_b")), (Some("kept"), None), "its file could not be written, so its record is back");
+
+		refresh_keys_again(&fx.app, &fx.space_id);
+		minute_check(&fx.app);
+		assert_eq!((state("tpc_a"), state("tpc_b").as_deref()), (None, Some("kept")));
+		assert!(fx.read(RIDGE).contains("godspeed: tpc_b"));
+	}
+
+	#[test]
+	fn the_note_of_a_dropped_topic_stays_as_it_is_when_the_other_has_one() {
+		let fx = note_of_a_dropped_topic(Some(json!({ "text": "Its own note." })));
+		let (before, note) = (fx.read(RIDGE), fx.app.stores.vault_notes.read()["notes"]["tpc_a"].clone());
+		minute_check(&fx.app);
+		assert_eq!(fx.read(RIDGE), before);
+		let notes = fx.app.stores.vault_notes.read()["notes"].clone();
+		assert_eq!((&notes["tpc_a"], notes["tpc_b"]["path"].as_str()), (&note, Some("CSE 21/Regularization.md")));
+
+		std::fs::remove_file(fx.vault.join("CSE 21/Regularization.md")).unwrap();
+		refresh_keys_again(&fx.app, &fx.space_id);
+		rescan(&fx.app).unwrap();
+		assert!(!refresh_keys(&fx.app).unwrap(), "nothing is left to refresh, so the dropped topic is not tried");
 	}
 
 	#[cfg(unix)]

@@ -71,7 +71,7 @@ pub fn link_first_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceO
 	read_new_folder(app, space_id, ScanFor::NewFolder)
 }
 
-pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome<Json> {
+pub(crate) fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome<Json> {
 	open_space(app, space_id)?;
 	let resolved = checked_folder(app, folder)?;
 	// Linking another folder keeps the old folder's file entries: the scan drops the ones the new

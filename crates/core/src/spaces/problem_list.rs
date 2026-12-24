@@ -1,7 +1,8 @@
 //! Where a problem list lives. A document's numbered problems and their done marks belong to the
 //! file they are printed in, so a deadline with an assignment file reads and writes that file's
-//! list; a deadline without one keeps its own (problems the learner pasted). A lesson works on one
-//! list (`lesson_list_owner`).
+//! list; a deadline without one keeps its own (problems the learner pasted). A list of its own that
+//! it handed to its file stays the deadline's (`listFrom` on the file) until one is posted for the
+//! file itself. A lesson works on one list (`lesson_list_owner`).
 
 use gs_json::Json;
 
@@ -11,11 +12,28 @@ fn assignment_at(files: &[Json], deadline: &Json) -> Option<usize> {
 	files.iter().position(|f| f["id"].as_str() == Some(file_id))
 }
 
-/// Sets `problems` on a file or deadline, or removes it for an empty list.
+/// Sets `problems` on a file or deadline, or removes it for an empty list. Other problems than the
+/// ones there are the holder's own, so the note of the deadline that handed those on goes.
 fn put(holder: &mut Json, list: Vec<Json>) {
+	let same = same_problems(holder["problems"].items(), &list);
 	if let Some(obj) = holder.as_obj_mut() {
+		if !same {
+			obj.remove("listFrom");
+		}
 		obj.set_or_remove("problems", (!list.is_empty()).then_some(Json::Arr(list)));
 	}
+}
+
+/// Whether two lists hold the same problems, whatever is marked done.
+fn same_problems(a: &[Json], b: &[Json]) -> bool {
+	let unmarked = |list: &[Json]| {
+		let mut list = list.to_vec();
+		for problem in list.iter_mut().filter_map(Json::as_obj_mut) {
+			problem.remove("done");
+		}
+		list
+	};
+	unmarked(a) == unmarked(b)
 }
 
 /// The deadline's problem list: its assignment file's when it has one, else its own.
@@ -111,39 +129,95 @@ pub(crate) fn move_lists_to_files(files: &mut [Json], deadlines: &mut [Json]) {
 	}
 }
 
-/// After a change to a deadline: one that kept its own list and now has an assignment file with
-/// no list hands its list to that file. When the file has a list of its own, the deadline keeps
+/// The file that holds the deadline's own list since `hand_list_to_file`. None once a list was
+/// posted for the file itself, or while the deadline holds a list again.
+fn handed_at(files: &[Json], deadline: &Json) -> Option<usize> {
+	let id = deadline["id"].as_str()?;
+	assignment_at(files, deadline).filter(|&f| files[f]["listFrom"].as_str() == Some(id) && deadline["problems"].items().is_empty())
+}
+
+/// The list that goes where the deadline goes: the one it holds, else the one it handed to its
+/// assignment file, as it is now.
+pub fn own_list<'a>(files: &'a [Json], deadline: &'a Json) -> &'a [Json] {
+	handed_at(files, deadline).map_or(&deadline["problems"], |f| &files[f]["problems"]).items()
+}
+
+/// A deadline that holds a list and has an assignment file with none hands its list to that file,
+/// which notes the deadline in `listFrom`. When the file has a list of its own, the deadline keeps
 /// its list unused, so the learner's done marks come back if the file is unpicked or leaves.
-pub(crate) fn hand_list_to_file(files: &mut [Json], deadline: &mut Json) {
+fn hand_list_to_file(files: &mut [Json], deadline: &mut Json) {
 	let Some(f) = assignment_at(files, deadline) else { return };
 	if !files[f]["problems"].items().is_empty() {
 		return;
 	}
-	if let Some(list) = deadline.as_obj_mut().and_then(|d| d.remove("problems")) {
-		put(&mut files[f], list.items().to_vec());
+	let id = deadline["id"].clone();
+	if let Some(list) = deadline.as_obj_mut().and_then(|d| d.remove("problems"))
+		&& let Some(file) = files[f].as_obj_mut()
+	{
+		file.insert("problems", list);
+		file.insert("listFrom", id);
 	}
 }
 
-/// The file `hand_list_to_file` gave the deadline's own list to in one change, from the deadline
-/// before and after it. None when the list stayed where it was.
-pub fn list_handed_to(before: &Json, after: &Json) -> Option<String> {
-	let handed = !before["problems"].items().is_empty() && after["problems"].items().is_empty();
-	after["assignmentFileId"].as_str().filter(|_| handed).map(str::to_owned)
+/// After the deadline at `at` changed from `before`: its own list goes with it, to its assignment
+/// file now or back onto the deadline. No copy stays on the file it leaves, also when another
+/// deadline names that file, since nobody posted the list for the file itself.
+pub(crate) fn move_own_list(files: &mut [Json], deadlines: &mut [Json], at: usize, before: &Json) {
+	let list = own_list(files, before).to_vec();
+	if !list.is_empty() {
+		if let Some(f) = handed_at(files, before) {
+			put(&mut files[f], Vec::new());
+		}
+		put(&mut deadlines[at], list);
+	}
+	hand_list_to_file(files, &mut deadlines[at]);
+	// The file it left may be the one of a deadline that kept its own list unused till now.
+	for deadline in deadlines {
+		hand_list_to_file(files, deadline);
+	}
 }
 
-/// Undoes `hand_list_to_file` for the deadline at `at`, put back as it was before: the list moves
-/// back from the file `file_id` as it is now, with the problems done since. The file keeps a copy
-/// only while a deadline names it as its assignment. When the file or its list is gone, the
-/// deadline keeps the list it was put back with.
-pub(crate) fn take_list_back(files: &mut [Json], deadlines: &mut [Json], at: usize, file_id: &str) {
-	let Some(f) = position(files, file_id) else { return };
-	let list = files[f]["problems"].items().to_vec();
-	if list.is_empty() {
-		return;
+/// Whether a deadline is still as a change left it (`left`). `before` is its copy from before the
+/// change, None when the change added it. A list of its own can go to its file or come back when
+/// another deadline changes, so it does not count, but one on an added deadline is the learner's.
+pub fn is_as_left(deadline: &Json, left: &Json, before: Option<&Json>) -> bool {
+	let without_list = |deadline: &Json| {
+		let mut deadline = deadline.clone();
+		put(&mut deadline, Vec::new());
+		deadline
+	};
+	deadline == left || (before.is_some() && without_list(deadline) == without_list(left))
+}
+
+/// After the deadline at `at`, which a change left as `left`, went from `now` back to its copy
+/// from before: its own list goes with it, as it is now. When that list stood on its file, the one
+/// that another deadline handed to the file since goes back to that deadline.
+pub(crate) fn put_back_own_list(files: &mut [Json], deadlines: &mut [Json], at: usize, left: &Json, now: &Json) {
+	let stood_on_file = deadlines[at]["problems"].items().is_empty() && !own_list(files, left).is_empty();
+	if !left["problems"].items().is_empty() {
+		// The old copy: the learner may have emptied the list since.
+		put(&mut deadlines[at], Vec::new());
 	}
-	put(&mut deadlines[at], list);
-	if !deadlines.iter().any(|d| d["assignmentFileId"].as_str() == Some(file_id)) {
+	if stood_on_file
+		&& let Some(f) = assignment_at(files, &deadlines[at])
+		&& let Some(other) = (0..deadlines.len()).find(|&other| other != at && handed_at(files, &deadlines[other]) == Some(f))
+	{
+		let list = files[f]["problems"].items().to_vec();
 		put(&mut files[f], Vec::new());
+		put(&mut deadlines[other], list);
+	}
+	move_own_list(files, deadlines, at, now);
+}
+
+/// Before `files` take the place of `before`: a list that a deadline handed to a file that leaves
+/// goes back to the deadline.
+pub(crate) fn take_back_lists(deadlines: &mut [Json], before: &[Json], files: &[Json]) {
+	for deadline in deadlines {
+		if assignment_at(files, deadline).is_none()
+			&& let Some(f) = handed_at(before, deadline)
+		{
+			put(deadline, before[f]["problems"].items().to_vec());
+		}
 	}
 }
 
@@ -231,11 +305,11 @@ mod tests {
 		let mut files = vec![json!({ "id": "f1" }), json!({ "id": "f2", "problems": [problem("7", true)] })];
 		let mut to_empty = json!({ "id": "d1", "assignmentFileId": "f1", "problems": [problem("1", true)] });
 		hand_list_to_file(&mut files, &mut to_empty);
-		assert_eq!(files[0]["problems"], json!([problem("1", true)]));
+		assert_eq!((&files[0]["problems"], &files[0]["listFrom"]), (&json!([problem("1", true)]), &json!("d1")));
 		assert!(to_empty.get("problems").is_none());
 		let mut to_full = json!({ "id": "d2", "assignmentFileId": "f2", "problems": [problem("1", false)] });
 		hand_list_to_file(&mut files, &mut to_full);
-		assert_eq!(files[1]["problems"], json!([problem("7", true)]), "the file's own list wins");
+		assert_eq!((&files[1]["problems"], files[1].get("listFrom")), (&json!([problem("7", true)]), None), "the file's own list wins");
 		assert_eq!(to_full["problems"], json!([problem("1", false)]), "and the deadline keeps its own, unused");
 		let mut no_file = json!({ "id": "d3", "problems": [problem("3", false)] });
 		hand_list_to_file(&mut files, &mut no_file);
@@ -243,33 +317,36 @@ mod tests {
 	}
 
 	#[test]
-	fn a_change_that_handed_a_list_on_names_the_file_that_got_it() {
-		let own = json!({ "id": "d1", "problems": [problem("1", false)] });
-		assert_eq!(list_handed_to(&own, &json!({ "id": "d1", "assignmentFileId": "f1" })).as_deref(), Some("f1"));
-		assert_eq!(list_handed_to(&own, &json!({ "id": "d1", "assignmentFileId": "f1", "problems": [problem("1", false)] })), None, "the file had its own list");
-		assert_eq!(list_handed_to(&json!({ "id": "d1" }), &json!({ "id": "d1", "assignmentFileId": "f1" })), None, "there was no list");
+	fn a_deadlines_own_list_is_the_one_it_holds_or_handed_on() {
+		let files = [json!({ "id": "f1", "listFrom": "d1", "problems": [problem("1", true)] }), json!({ "id": "f2", "problems": [problem("2", false)] })];
+		let own = |deadline: Json| Json::Arr(own_list(&files, &deadline).to_vec());
+		assert_eq!(own(json!({ "id": "d1", "assignmentFileId": "f1" })), json!([problem("1", true)]));
+		assert_eq!(own(json!({ "id": "d2", "assignmentFileId": "f1" })), json!([]), "another deadline handed it on");
+		assert_eq!(own(json!({ "id": "d1", "assignmentFileId": "f2" })), json!([]), "a list with no note is the file's");
+		assert_eq!(own(json!({ "id": "d1", "assignmentFileId": "f1", "problems": [problem("3", true)] })), json!([problem("3", true)]), "the one it holds comes first");
 	}
 
 	#[test]
-	fn a_handed_list_comes_back_as_it_is_now() {
-		let back = || vec![json!({ "id": "d1", "problems": [problem("1", false)] }), json!({ "id": "d2" })];
-		let worked_on = || vec![json!({ "id": "f1", "problems": [problem("1", true), problem("2", false)] }), json!({ "id": "f2" })];
+	fn a_list_posted_for_the_file_is_no_longer_the_deadlines() {
+		let handed = record(json!([{ "id": "f1", "listFrom": "d1", "problems": [problem("1", false), problem("2", false)] }]), json!([{ "id": "d1", "assignmentFileId": "f1" }]));
+		let from = |list: Vec<Json>| with_problem_list(&handed, ListOwner::Deadline("d1"), list).unwrap()["files"][0]["listFrom"].clone();
+		assert_eq!(from(vec![problem("1", true), problem("2", false)]), json!("d1"), "a done mark alone keeps the note");
+		assert_eq!(from(vec![problem("1", true), problem("3", false)]), Json::Null);
+		assert_eq!(from(vec![problem("1", true)]), Json::Null);
+		assert_eq!(from(Vec::new()), Json::Null);
+		assert!(with_problem_lists(&handed)["files"][0].get("listFrom").is_none(), "readers get the list on the deadline alone");
+	}
 
-		let (mut files, mut deadlines) = (worked_on(), back());
-		take_list_back(&mut files, &mut deadlines, 0, "f1");
-		assert_eq!(deadlines[0]["problems"], json!([problem("1", true), problem("2", false)]));
-		assert!(files[0].get("problems").is_none(), "the list moves, so it is not there twice");
-
-		let (mut files, mut deadlines) = (worked_on(), back());
-		deadlines[1] = json!({ "id": "d2", "assignmentFileId": "f1" });
-		take_list_back(&mut files, &mut deadlines, 0, "f1");
-		assert_eq!(deadlines[0]["problems"], files[0]["problems"], "another deadline still reads the file's list");
-		assert_eq!(files, worked_on());
-
-		for without in ["f2", "gone"] {
-			let (mut files, mut deadlines) = (worked_on(), back());
-			take_list_back(&mut files, &mut deadlines, 0, without);
-			assert_eq!((files, deadlines), (worked_on(), back()), "{without} has no list, so the deadline keeps its own");
-		}
+	#[test]
+	fn a_file_that_is_left_takes_the_list_another_deadline_kept_unused() {
+		let mut files = vec![json!({ "id": "f1", "listFrom": "d1", "problems": [problem("1", true)] }), json!({ "id": "f2" })];
+		let before = json!({ "id": "d1", "assignmentFileId": "f1" });
+		let mut deadlines = vec![json!({ "id": "d2", "assignmentFileId": "f1", "problems": [problem("2", true)] }), before.clone()];
+		move_own_list(&mut files, &mut deadlines, 1, &before);
+		assert_eq!(files[0]["listFrom"], json!("d1"), "a change of another field leaves the list where it is");
+		deadlines[1] = json!({ "id": "d1", "assignmentFileId": "f2" });
+		move_own_list(&mut files, &mut deadlines, 1, &before);
+		assert_eq!((&files[1]["listFrom"], &files[1]["problems"]), (&json!("d1"), &json!([problem("1", true)])));
+		assert_eq!((&files[0]["listFrom"], &files[0]["problems"]), (&json!("d2"), &json!([problem("2", true)])));
 	}
 }

@@ -1,6 +1,14 @@
 //! The one rule for writing raised and lowered text on a plain line, for Word, slides, EPUB, web pages and replies:
 //! 2 with a raised 10 is "2^(10)", so it never reads as 210. Text everybody reads right without
-//! the mark stays as it is: 1st, nth, H2O.
+//! the mark stays as it is: 1st, nth, H2O. A mixed number is written the way people type it, 2 1/2.
+
+use std::sync::LazyLock;
+
+use crate::re::Re;
+
+/// Stands before a fraction the formula writer wrote, so brackets a person typed are never read as
+/// one. No text holds it: Unicode keeps it for a program's own use. `with_mixed_numbers` takes it out.
+pub(crate) const FRACTION_MARK: char = '\u{FDD3}';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -128,6 +136,47 @@ impl RunText {
 	}
 }
 
+/// A formula's fraction right after a whole number, told by its `FRACTION_MARK`; one of raised and
+/// lowered digits, with the whole number before it; and the brackets and line ends that tell what
+/// stands inside a power. Digits after a letter, a decimal point or the sign of a power are no whole number.
+static FRACTION: LazyLock<Re> = LazyLock::new(|| {
+	Re::new(
+		r"(?<![\p{L}\d.,^_\/])(?<whole>\d+)\uFDD3\((?<top>\d+)\)\/\((?<bottom>\d+)\)(?![\p{L}\d^_(\uFDD3])|(?<![\p{L}\d.,^_\/)])(?<before>\d+)?\^\((?<raised>\d+)\)[\/\u2044]_\((?<lowered>\d+)\)(?![\d^_(\uFDD3])|[\^_]?\(|\)|\n",
+		"gu",
+	)
+});
+
+/// `text` with its mixed numbers as people type them, "2 1/2", so a formula's 2(1)/(2) does not read
+/// as a product and 2^(1)/_(2) not as a power. A product such as 2(5)/(3) stays, and so do brackets
+/// a person typed.
+pub fn with_mixed_numbers(text: &str) -> String {
+	// For each open bracket, whether what follows it stands inside raised or lowered text.
+	let mut open: Vec<bool> = Vec::new();
+	let written = FRACTION.replace_with(text, |m| {
+		let found = m.as_string();
+		let in_level = open.last() == Some(&true);
+		match found.as_str() {
+			"(" | "^(" | "_(" => open.push(in_level || found != "("),
+			")" => {
+				open.pop();
+			}
+			"\n" => open.clear(),
+			_ => {
+				let is_proper = |top: &str, bottom: &str| matches!((top.parse::<u64>(), bottom.parse::<u64>()), (Ok(top), Ok(bottom)) if 0 < top && top < bottom);
+				let whole = m.name("whole").or_else(|| m.name("before"));
+				let parts = m.name("top").or_else(|| m.name("raised")).zip(m.name("bottom").or_else(|| m.name("lowered")));
+				return match (whole, parts) {
+					(Some(whole), Some((top, bottom))) if !in_level && is_proper(&top, &bottom) => format!("{whole} {top}/{bottom}"),
+					(None, Some((top, bottom))) => format!("{top}/{bottom}"),
+					_ => found,
+				};
+			}
+		}
+		found
+	});
+	written.replace(FRACTION_MARK, "")
+}
+
 #[cfg(test)]
 mod tests {
 	use super::Level::{Lowered, Raised};
@@ -170,6 +219,46 @@ mod tests {
 		}
 		for (run, before, after) in [("9", "10", " cycles"), ("2", "a[", "]"), ("2", "<b>", "</b>")] {
 			assert!(!is_note(run, before, after), "{before}{run}{after}");
+		}
+	}
+
+	/// `text` finished, with `~` before each fraction a formula wrote.
+	fn finished(text: &str) -> String {
+		with_mixed_numbers(&text.replace('~', &FRACTION_MARK.to_string()))
+	}
+
+	#[test]
+	fn a_mixed_number_reads_as_people_type_it() {
+		for (text, want) in [
+			("Add 2~(1)/(2) cups.", "Add 2 1/2 cups."),
+			("-1~(3)/(4)=x; 3\u{d7}2~(1)/(2)", "-1 3/4=x; 3\u{d7}2 1/2"),
+			("2^(1)/_(2) cups, ^(3)/_(4) cup", "2 1/2 cups, 3/4 cup"),
+			("1^(1)\u{2044}_(2)", "1 1/2"),
+			("10^(^(1)/_(2))", "10^(1/2)"),
+			("x^(2) and 2~(1)/(2)", "x^(2) and 2 1/2"),
+			("x^(a\n2~(1)/(2)", "x^(a\n2 1/2"),
+		] {
+			assert_eq!(finished(text), want, "{text}");
+		}
+	}
+
+	#[test]
+	fn brackets_a_person_typed_stay() {
+		for text in ["3(1)/(4)", "s 5(1)/(2)", "2^(5)/_(3)", "2(1)/(2) = 1"] {
+			assert_eq!(with_mixed_numbers(text), text);
+		}
+	}
+
+	#[test]
+	fn a_product_and_a_power_stay_as_they_are() {
+		for text in ["2~(5)/(3)", "2~(0)/(3)", "x~(1)/(2)", "x2~(1)/(2)", "log2~(1)/(2)", "2.5~(1)/(2)", "1,000~(1)/(2)", "~(1)/(2)", "2^(10)", "x^2~(1)/(2)", "2~(x)/(2)"] {
+			assert_eq!(finished(text), text.replace('~', ""));
+		}
+		for text in ["2~(1)/(2)x", "2~(1)/(2)^(3)", "2~(1)/(2)_(n)", "2~(1)/(2)(x+1)", "2~(1)/(2)~(x)/(3)", "2~(1)/(2)3", "x^(2~(1)/(2))", "x^(a+(2~(1)/(2)))"] {
+			assert_eq!(finished(text), text.replace('~', ""));
+		}
+		for text in ["x^(2)/_(3)", "(a+b)^(2)/_(3)", "x2^(1)/_(2)", "2.5^(1)/_(2)", "e^(2^(1)/_(2))", "2^(1)/_(2)3"] {
+			assert_eq!(with_mixed_numbers(text), text);
 		}
 	}
 

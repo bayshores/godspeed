@@ -25,7 +25,7 @@ impl PluginSlot {
 	}
 }
 
-/// An installed, enabled plugin visible in a lesson bar or space tab bar.
+/// An installed, enabled plugin with a word on a lesson or on a space's pages.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ShownPlugin {
 	pub(crate) id: SharedString,
@@ -68,7 +68,7 @@ pub(crate) fn plugins_at(listed: &Json, slot: PluginSlot) -> Vec<ShownPlugin> {
 		.collect()
 }
 
-/// Context passed to a space-tab plugin (`get_context`).
+/// Context passed to a space plugin (`get_context`).
 pub(crate) fn build_space_context(space_id: &str, space_name: &str) -> Json {
 	json!({
 		"space": { "id": space_id, "name": space_name },

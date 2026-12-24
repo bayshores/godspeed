@@ -41,8 +41,8 @@ pub use deadlines::{DeadlinesSnapshot, add_space_deadline, deadline_about, deadl
 pub(crate) use deadlines::list_open_deadlines;
 pub use files::{add_copied_file, source_id_for, trash_file, trashed_together};
 pub(crate) use files::{AGENT_FILE_READING_REFUSAL, add_file_from_path, add_made_file, set_file_kind, tie_file_to_lesson, write_agent_file};
-pub use folder::{link_first_folder, link_folder};
-pub(crate) use folder::{stat_sig, unlink_folder};
+pub use folder::link_first_folder;
+pub(crate) use folder::{link_folder, stat_sig, unlink_folder};
 pub use folder_ops::{move_tree_entry, validate_entry_name};
 pub use folder_tree::{tree_file_preview, tree_pdf_page};
 pub(crate) use kept_pages::{keep_page, kept_pages_at};

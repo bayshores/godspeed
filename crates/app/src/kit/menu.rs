@@ -6,11 +6,12 @@
 //! the picked row, which is a lit glass tile with a check. A deeper list in the same box starts with
 //! the way back.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, Entity, KeyDownEvent, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, Entity, EntityId, KeyDownEvent, MouseButton, Pixels, Role as A11yRole, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::glass::scaled;
@@ -18,11 +19,13 @@ use super::keys;
 use super::marks::{self, square};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
-use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl, Surface, Trigger};
+use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl, PopupPhase, Surface, Trigger};
 use super::press::{self, Hold};
+use super::scroll_edges::clear_of_fades;
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::motion::fill;
+use crate::motion::scroll::{self, Glide};
 
 /// What a row shows after its words.
 pub(crate) enum MenuEnd {
@@ -81,6 +84,64 @@ impl MenuCursor {
 		self.keyed = false;
 		true
 	}
+}
+
+/// The view of a menu's rows, which scroll where the menu is held short.
+#[derive(Clone, Default)]
+pub(crate) struct RowsView {
+	pub(crate) scroll: ScrollHandle,
+	glide: Glide,
+	/// The opening it was last put in place for.
+	opening: Rc<Cell<u64>>,
+}
+
+impl RowsView {
+	/// The view of the open menu `id`.
+	pub(crate) fn of(id: &str, window: &mut Window, cx: &mut App) -> RowsView {
+		window.use_keyed_state(ElementId::Name(format!("menu-view:{id}").into()), cx, |_, _| RowsView::default()).read(cx).clone()
+	}
+
+	/// Lights row `next` for the keys and glides to it if it is out of sight; the first shows with the
+	/// `above` rows over it, which the keys pass by. Only a key asks for it, so the learner's wheel is
+	/// never pulled back.
+	pub(crate) fn light(&self, next: usize, above: usize, cursor: &Entity<MenuCursor>, parent: EntityId, window: &mut Window, cx: &mut App) {
+		cx.stop_propagation();
+		window.prevent_default();
+		cursor.update(cx, |cursor, _| {
+			cursor.lit = Some(next);
+			cursor.keyed = true;
+		});
+		let at = if next > 0 { next + above } else { 0 };
+		if let Some(to) = row_in_sight(at, self.glide.resting(&self.scroll), self.scroll.bounds().size.height, cx) {
+			self.glide.to(to);
+		}
+		cx.notify(parent);
+	}
+
+	/// Glides to its first row, as other rows take the place of these.
+	pub(crate) fn to_top(&self) {
+		self.glide.to(px(0.));
+	}
+
+	/// Moves the view in a draw of `look`: a new opening starts with its `picked` row in sight, or at
+	/// its top, once its height is known, and a glide goes on its way.
+	pub(crate) fn drive(&self, look: &Surface, phase: &PopupPhase, picked: Option<usize>, window: &mut Window, cx: &App) {
+		if self.opening.get() != phase.open_gen
+			&& let Some(height) = popup::tallest(look, phase, cx)
+		{
+			self.opening.set(phase.open_gen);
+			self.glide.stop();
+			scroll::place(&self.scroll, picked.and_then(|at| row_in_sight(at, px(0.), height, cx)).unwrap_or(px(0.)));
+		}
+		self.glide.drive(&self.scroll, window, cx);
+	}
+}
+
+/// Where a menu's view `height` tall and scrolled down by `scrolled` goes to show row `at`, or `None`
+/// where it already does.
+fn row_in_sight(at: usize, scrolled: Pixels, height: Pixels, cx: &App) -> Option<Pixels> {
+	let row = cx.look().tokens.menu.row;
+	clear_of_fades((row * at as f32, row * (at + 1) as f32), scrolled, height)
 }
 
 pub(crate) fn cursor_key(id: &str) -> ElementId {
@@ -175,24 +236,20 @@ fn menu_with_lazy<T: Trigger>(
 	let items = build_items(cx);
 	let cursor = window.use_keyed_state(cursor_key(&id), cx, |_, _| MenuCursor::default());
 	follow_rows(&id, &cursor, items.iter().map(|item| item.id.clone()).collect(), window, cx);
+	let view = RowsView::of(&id, window, cx);
+	let picked = items.iter().position(|item| matches!(item.end, Some(MenuEnd::Picked)));
 	let count = items.len();
 	let actions: Vec<OnAction> = items.iter().map(|item| item.on_pick.clone()).collect();
 	let parent = window.current_view();
 	let on_key: OnKey = Rc::new({
-		let cursor = cursor.clone();
+		let (cursor, view) = (cursor.clone(), view.clone());
 		move |event: &KeyDownEvent, control, window, cx| {
 			if count == 0 || event.keystroke.modifiers.modified() {
 				return;
 			}
 			let key = event.keystroke.key.as_str();
 			if let Some(next) = walked(cursor.read(cx).lit, key, count) {
-				cx.stop_propagation();
-				window.prevent_default();
-				cursor.update(cx, |cursor, _| {
-					cursor.lit = Some(next);
-					cursor.keyed = true;
-				});
-				cx.notify(parent);
+				view.light(next, 0, &cursor, parent, window, cx);
 			} else if matches!(key, "enter" | "space") {
 				// With no row lit the press does nothing, as on the Tauri menu's body.
 				cx.stop_propagation();
@@ -216,8 +273,9 @@ fn menu_with_lazy<T: Trigger>(
 			let rows = render_rows(&name, &host, items, window, cx);
 			let look = {
 				let m = &cx.look().tokens.menu;
-				Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding), most: None }
+				Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding), most: None, rows: Some((view.scroll.clone(), count)) }
 			};
+			view.drive(&look, &phase, picked, window, cx);
 			popup::surface(&name, look, phase, hang, rows, window, cx)
 		},
 		window,

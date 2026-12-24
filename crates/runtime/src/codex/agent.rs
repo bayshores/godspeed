@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gs_base::config::VERSION;
 use gs_base::tasks;
 use gs_core::spaces::agent_folder::FolderAgent;
-use gs_json::Json;
+use gs_json::{Json, stringify};
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot};
 
@@ -33,6 +33,8 @@ struct State {
 	helpers: Mutex<Helpers>,
 	/// Sign-ins waiting to end, by login id.
 	logins: Pending<String, ()>,
+	/// Permission questions the learner has not answered, by request id, until Codex settles them.
+	questions: Pending<String, ()>,
 	/// Cancelled `thread/start` RPC ids so a late reply can still be unsubscribed.
 	cancelled_opens: CancelledOpens,
 	trouble: Trouble,
@@ -82,6 +84,7 @@ impl Connection {
 			threads: Mutex::new(HashMap::new()),
 			helpers: Mutex::default(),
 			logins: Pending::new(),
+			questions: Pending::new(),
 			cancelled_opens: CancelledOpens::default(),
 			trouble,
 		});
@@ -121,6 +124,8 @@ impl Connection {
 			}
 		};
 		let (events, rx) = mpsc::unbounded_channel();
+		// What Codex still told of the thread after it was closed made it look like a helper's.
+		self.state.helpers.lock().opened(&id);
 		self.state.threads.lock().insert(id.clone(), Arc::new(Thread { events, turn: Mutex::new(Turn::default()), model: Mutex::new(None), effort: Mutex::new(spec.effort) }));
 		guard.armed = false;
 		Ok(Session::new(id.clone(), rx, crate::session::Link::Codex(ThreadLink { connection: self.clone(), id })))
@@ -348,6 +353,10 @@ impl State {
 				self.logins.settle(login, result.clone());
 				return;
 			}
+			Note::Settled { request } => {
+				self.questions.settle(request, Ok(()));
+				return;
+			}
 			Note::Other => return,
 		};
 		if let Note::Item { helpers, .. } = &note {
@@ -479,10 +488,18 @@ impl State {
 				});
 			}
 			ServerRequest::Approval { ask, form, .. } => {
+				// Closed: Codex has stopped, and its sessions with it.
+				let Ok(settled) = self.questions.ask(stringify(&id)) else { return };
 				let (reply, answer) = oneshot::channel();
 				let _ = thread.events.send(SessionEvent::Approval { ask, reply });
 				tasks::detach(LABEL, async move {
-					let (verdict, steer_note) = match answer.await {
+					let answered = tokio::select! {
+						biased;
+						answered = answer => answered,
+						// Settled without the learner: with nobody to hear `answer`, the card goes.
+						_ = settled => return,
+					};
+					let (verdict, steer_note) = match answered {
 						Ok(verdict) => {
 							let note = (!verdict.allow)
 								.then(|| verdict.message.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned))
@@ -522,6 +539,7 @@ impl State {
 			let _ = thread.events.send(SessionEvent::Ended(End::Failed(why.clone())));
 		}
 		self.logins.close(&why);
+		self.questions.close(&why);
 	}
 }
 

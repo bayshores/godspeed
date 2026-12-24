@@ -14,7 +14,7 @@ use gs_core::mocks::mock::{MockState, mock_answers, mock_state};
 use gs_core::session::plan::LessonPlanState;
 use gs_core::session::practice_outcomes::practice_outcomes_with_skipped;
 use gs_core::study::kept::{KeptSentence, kept_comebacks, kept_sentences};
-use gs_core::study::progress::{collect_answers, derive_progress, facts_by_message, facts_for_answer, graph_topics_of};
+use gs_core::study::progress::{collect_answers, derive_progress, facts_by_message, facts_for_answer, graph_topics_of, with_graph_topics};
 use gs_core::study::review::review_items;
 use gs_core::study::study::fact_space_order;
 use gs_core::study::topic_end::topic_stop_times;
@@ -157,22 +157,63 @@ pub(crate) struct SpaceReviews {
 	pub items: Vec<Json>,
 	pub kept: Vec<KeptSentence>,
 	pub comebacks: Vec<(String, i64)>,
+	/// The topic that took the facts of each lost Graph topic, by the lost id (`on_graph_topics`).
+	pub regrouped: HashMap<String, String>,
 }
 
 impl SpaceReviews {
-	/// Moves every answer, outcome and question on a path topic to the Graph topic of its name, so
-	/// the schedule reads the two as one topic. `progress` is `progress_for` of the space.
-	pub(crate) fn on_graph_topics(mut self, progress: &Json) -> SpaceReviews {
+	/// Moves every answer, outcome and question to the Graph topic the schedule reads it under: from
+	/// a path topic to the Graph topic of its name, and from a lost Graph topic to the one that has
+	/// its facts now. `progress` is `progress_for` of `scope`.
+	pub(crate) fn on_graph_topics(mut self, app: &App, scope: Option<&str>, progress: &Json) -> Result<SpaceReviews, String> {
+		// A lesson in no space keeps its own schedule for each topic.
+		let regrouped = scope.map_or_else(|| Ok(HashMap::new()), |space_id| regrouped_topics(app, space_id, progress, &self.answers))?;
 		let graph_topics = graph_topics_of(&progress["path"]);
 		for entry in self.answers.iter_mut().chain(&mut self.outcomes).chain(&mut self.items) {
-			if let Some(&topic) = entry["nodeId"].as_str().and_then(|node| graph_topics.get(node))
+			if let Some(topic) = entry["nodeId"].as_str().and_then(|node| graph_topics.get(node).copied().or_else(|| regrouped.get(node).map(String::as_str)))
 				&& let Some(obj) = entry.as_obj_mut()
 			{
 				obj.insert("nodeId", topic);
 			}
 		}
-		self
+		self.regrouped = regrouped;
+		Ok(self)
 	}
+
+	/// `ids`, the topics of lesson plans, with the Graph topic each is read under now, as
+	/// `on_graph_topics` moves the answers.
+	pub(crate) fn with_topics_of(&self, ids: &HashSet<String>, progress: &Json) -> HashSet<String> {
+		let regrouped = self.regrouped.iter().map(|(lost, topic)| (lost.as_str(), topic.as_str()));
+		with_graph_topics(ids, &graph_topics_of(&progress["path"]).into_iter().chain(regrouped).collect())
+	}
+}
+
+/// The topic that has the facts of each lost Graph topic now, by the lost id: one a regrouping
+/// merged away or gave a new id, or one of the space its lesson moved from. It is the topic with the
+/// most facts of the answers given under that id, the first in progress order on a tie. An id whose
+/// answers have no facts left is not in it.
+fn regrouped_topics(app: &App, space_id: &str, progress: &Json, answers: &[Json]) -> Result<HashMap<String, String>, String> {
+	let current: Vec<&str> = progress["topics"].items().iter().filter(|t| !t["ungrouped"].truthy()).filter_map(|t| t["id"].as_str()).collect();
+	// Only an id a topic grouping made. The short ids of a plan the teacher wrote (`n1`) mean another
+	// topic in each lesson, and those never come back from earlier.
+	let lost = |answer: &Json| answer["nodeId"].as_str().filter(|id| id.starts_with("tpc_") && !current.contains(id)).map(str::to_owned);
+	// The lookup reads the whole graph again, and most spaces have no lost id.
+	if !answers.iter().any(|answer| lost(answer).is_some()) {
+		return Ok(HashMap::new());
+	}
+	let lookup = topic_lookup(app, space_id, progress)?;
+	let mut facts: HashMap<String, HashSet<String>> = HashMap::new();
+	for answer in answers {
+		if let Some(id) = lost(answer) {
+			facts.entry(id).or_default().extend(lookup.facts_of(answer));
+		}
+	}
+	let taker = |facts: &HashSet<String>| {
+		let taken = |topic: &str| facts.iter().filter(|f| lookup.topic_of.get(*f).is_some_and(|t| t == topic)).count();
+		// `max_by_key` keeps the last of equal ones, so the first topic comes last.
+		current.iter().rev().map(|topic| (*topic, taken(topic))).max_by_key(|(_, n)| *n).filter(|(_, n)| *n > 0).map(|(topic, _)| topic.to_owned())
+	};
+	Ok(facts.iter().filter_map(|(id, facts)| Some((id.clone(), taker(facts)?))).collect())
 }
 
 pub(crate) fn space_reviews<'a>(app: &App, scope: impl Into<Option<&'a str>>) -> SpaceReviews {
@@ -255,10 +296,15 @@ impl TopicLookup {
 		fact_ids.iter().filter_map(|id| self.topic_of.get(id)).filter(|t| !t.is_empty() && seen.insert(t.as_str())).cloned().collect()
 	}
 
+	/// The facts an answer counts for, by id.
+	fn facts_of(&self, answer: &Json) -> Vec<String> {
+		facts_for_answer(&by_fact_id(answer, &self.nodes), &self.index)
+	}
+
 	/// The grouped topics an answer counts for: its facts' topics, else the topic of its plan node
 	/// (as the progress derivation counts it).
 	pub fn of_answer(&self, answer: &Json) -> Vec<String> {
-		let hit: Vec<String> = self.of_facts(&facts_for_answer(&by_fact_id(answer, &self.nodes), &self.index)).into_iter().filter(|t| self.known.contains(t)).collect();
+		let hit: Vec<String> = self.of_facts(&self.facts_of(answer)).into_iter().filter(|t| self.known.contains(t)).collect();
 		self.or_node(hit, answer)
 	}
 

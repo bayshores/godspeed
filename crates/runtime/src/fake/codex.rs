@@ -254,7 +254,10 @@ impl Player {
 					let (request, item, command) = (json!(n), format!("item_{n}"), command_of(&tool, &input));
 					self.item(thread, &turn, command_item(&item, &command, &cwd, "inProgress"), false).await?;
 					write_line(&mut self.out, &json!({ "id": request, "method": "item/commandExecution/requestApproval", "params": { "kind": "command", "threadId": thread, "turnId": turn, "itemId": item, "startedAtMs": 0, "environmentId": null, "reason": null, "command": command, "cwd": cwd } })).await?;
-					return self.wait(thread, Waiting::Approval { request, item, command });
+					if !self.agent.plays_past_asks() {
+						return self.wait(thread, Waiting::Approval { request, item, command });
+					}
+					self.note("serverRequest/resolved", json!({ "threadId": thread, "requestId": request })).await?;
 				}
 				FakeStep::Usage(usage) => {
 					let last = json!({ "inputTokens": usage.input, "cachedInputTokens": usage.cached, "cacheWriteInputTokens": usage.written, "outputTokens": usage.output });

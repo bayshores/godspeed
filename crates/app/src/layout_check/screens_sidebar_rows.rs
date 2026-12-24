@@ -252,6 +252,27 @@ fn group_folds(width: f32) {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "an open group asks for frames at rest");
 }
 
+/// While Find holds text each group it lists is open, so a press on a group's head then does
+/// nothing, now or once Find is cleared.
+#[test]
+fn a_group_pressed_while_finding_is_as_it_was_once_find_is_cleared() {
+	let (mut cx, window, _) = open_space(1440.);
+	let (group, _) = first_two_groups(&mut cx, window);
+	let before = heights(&mut cx, window, "room:sidebar:");
+	cx.update_window(window, |_, window, cx| {
+		window.press("cmd-f", cx);
+		window.input("Lec", cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert!(heights(&mut cx, window, "room:sidebar:").len() < before.len(), "Find left no row out");
+	click(&mut cx, window, ElementId::Name(group.into()));
+	settle(&mut cx, window);
+	click(&mut cx, window, ctl("sidebar", "find-clear"));
+	settle(&mut cx, window);
+	assert_eq!(heights(&mut cx, window, "room:sidebar:"), before, "the group's files went once Find was cleared");
+}
+
 /// A chat row that leaves the list (here, past the fifth, folded away) fades where it stands, then
 /// its room closes and the rows below glide up.
 #[test]

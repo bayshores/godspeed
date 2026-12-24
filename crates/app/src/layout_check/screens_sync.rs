@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext, Keystroke, PlatformInput, point, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
@@ -16,8 +16,7 @@ use gs_json::json;
 
 use super::hover_contrast::MARKS_FLOOR;
 use super::pixels::contrast_span;
-use super::rules::{self, Found};
-use super::{HEIGHT, click_and_settle, frames_asked_at_rest, open_in, settle, ticked, views};
+use super::{HEIGHT, check_overlay, click_and_settle, frames_asked_at_rest, open_in, settle, ticked, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -112,14 +111,6 @@ pub(super) fn mixed_sync_overview() -> Vec<SpaceSyncStatus> {
 			snoozed: false,
 		},
 	]
-}
-
-fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
-	let (found, silent, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), rules::silent_ticks(&window.elements()), window.viewport_size())).unwrap();
-	let part = rules::within(found, region);
-	assert!(!part.is_empty(), "{label}: region {region} not drawn");
-	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), silent].concat();
-	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 }
 
 pub(super) fn seed_overview(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, overview: Vec<SpaceSyncStatus>) {

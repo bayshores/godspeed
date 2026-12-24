@@ -16,7 +16,7 @@ use gpui_kit::{Anchor, AnyElement, App, ElementId, Entity, SharedString, TestSup
 use self::sky::{OB_EASE_OUT, constellation_sky};
 use super::agent_card::{draw_agent_card, draw_agent_compact};
 use super::field::field;
-use super::files_in::{DropSpec, drop_zone};
+use super::files_in::{DropSpec, drop_zone_while};
 use super::glass;
 use super::keys::{self, Key, KeyKind};
 use super::marks;
@@ -359,7 +359,8 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 		.w_full()
 		.gap(px(6.))
 		.child(Words::new("Files or folder (optional)", Role::Ui, tokens.text.two).named(PAGE, "notes-lbl"))
-		.child(drop_zone(
+		.child(drop_zone_while(
+			!busy,
 			DropSpec { id: reg("onboarding:notes-drop"), page: PAGE, thing: "notes".into(), label: "Drop files or a folder here".into() },
 			v_flex()
 				.id(reg("onboarding:notes-well"))

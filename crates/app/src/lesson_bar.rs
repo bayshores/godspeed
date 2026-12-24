@@ -1,5 +1,5 @@
-//! Single owner of installed plugin lists (lesson bar + space header tabs) and active browser
-//! windows for lesson plugins, space-tab plugins, and interactive HTML demos. Each opens in its
+//! Single owner of installed plugin lists (a lesson's and a space's) and active browser
+//! windows for lesson plugins, space plugins, and interactive HTML demos. Each opens in its
 //! own Wry `PageWindow` on demand so the browser costs zero memory until opened.
 
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ pub(crate) struct Failed {
 	pub(crate) why: String,
 }
 
-/// Live status of a space-tab plugin's dedicated browser window.
+/// Live status of a space plugin's dedicated browser window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum PluginWindowStatus {
 	#[default]
@@ -183,11 +183,11 @@ pub(crate) struct LessonBar {
 	lesson_context: Json,
 	/// The installed plugins that show in lessons, once read.
 	plugins: Option<Result<Vec<Json>, String>>,
-	/// The installed plugins that show as Space header tabs, once read.
+	/// The installed plugins with a word on a space's pages, once read.
 	space_plugins: Vec<ShownPlugin>,
 	/// The open lesson plugin, keyed by stable `plugin_id`.
 	plugin: Option<LessonSession>,
-	/// The open space-tab plugin window, if any.
+	/// The open space plugin window, if any.
 	space_session: Option<SpaceSession>,
 	/// Last failed status remembered per `(plugin_id, space_id)` after its window closes.
 	space_errors: HashMap<(SharedString, SharedString), SharedString>,
@@ -298,12 +298,12 @@ impl LessonBar {
 		self.plugins.as_ref()
 	}
 
-	/// Enabled space-tab plugins in install order.
+	/// Enabled space plugins in install order.
 	pub(crate) fn space_plugins(&self) -> &[ShownPlugin] {
 		&self.space_plugins
 	}
 
-	/// Finds an enabled space-tab plugin by id.
+	/// Finds an enabled space plugin by id.
 	pub(crate) fn space_plugin(&self, id: &str) -> Option<&ShownPlugin> {
 		self.space_plugins.iter().find(|p| p.id.as_ref() == id)
 	}
@@ -325,7 +325,7 @@ impl LessonBar {
 		self.demo_errors.get(demo_id)
 	}
 
-	/// Current status of the browser window for space-tab plugin `(plugin_id, space_id)`.
+	/// Current status of the browser window for space plugin `(plugin_id, space_id)`.
 	pub(crate) fn space_plugin_status(&self, plugin_id: &str, space_id: &str) -> PluginWindowStatus {
 		if let Some(status) = self.stubs.space_status(plugin_id, space_id) {
 			return status;
@@ -398,7 +398,7 @@ impl LessonBar {
 		Some(session)
 	}
 
-	/// Opens or focuses a Space plugin tab's dedicated browser window.
+	/// Opens or focuses a space plugin's dedicated browser window.
 	pub(crate) fn open_space_plugin(&mut self, plugin_id: &str, space_id: &str, space_name: &str, show: bool, cx: &mut Context<Self>) {
 		if cfg!(test) {
 			self.stubs.open_space(plugin_id, space_id);

@@ -123,11 +123,13 @@ pub(crate) fn signed_out(message: &Json) -> bool {
 	message["type"].as_str() == Some("assistant") && message["error"].as_str() == Some("authentication_failed")
 }
 
-/// Message content as the Anthropic API takes it.
+/// Message content as the Anthropic API takes it. Claude Code runs words that start with a slash as
+/// a command of its own, so those get a line before them and reach the teacher as they are.
 fn content(parts: &[Part]) -> Json {
 	parts
 		.iter()
 		.map(|part| match part {
+			Part::Text(text) if text.trim_start().starts_with('/') => json!({ "type": "text", "text": format!("Message:\n{text}") }),
 			Part::Text(text) => json!({ "type": "text", "text": text }),
 			Part::Image { mime, base64 } => json!({ "type": "image", "source": { "type": "base64", "media_type": mime, "data": base64 } }),
 		})
@@ -234,10 +236,8 @@ pub(crate) struct Reading {
 	/// What Claude Code itself said went wrong (a plan limit, a lost connection), for a result
 	/// that does not say it.
 	notice: Option<String>,
-	/// The model wrote text or called a godspeed tool in this turn.
-	replied: bool,
-	/// The texts and godspeed calls each message of the reply gave, by the message's id, for one
-	/// Claude Code takes back.
+	/// The texts and godspeed calls each message of the reply gave, by the message's id, without
+	/// what Claude Code took back. Empty: the turn has no reply.
 	gave: HashMap<String, (Vec<String>, Vec<String>)>,
 }
 
@@ -382,7 +382,6 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 				}
 			}
 			if !texts.is_empty() || !calls.is_empty() {
-				reading.replied = true;
 				reading.gave.insert(message["uuid"].str_or_empty().to_owned(), (texts, calls.iter().map(|call: &ToolCall| call.id.clone()).collect()));
 			}
 			if !calls.is_empty() {
@@ -408,7 +407,7 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 			let notice = reading.notice.take();
 			let end = match subtype {
 				// Claude Code can call a turn a success that has only its own notice and no reply.
-				"success" if !message["is_error"].truthy() && (reading.replied || notice.is_none()) => End::Completed,
+				"success" if !message["is_error"].truthy() && (!reading.gave.is_empty() || notice.is_none()) => End::Completed,
 				"success" if reading.signed_out => End::Failed(FolderAgent::Claude.not_signed_in()),
 				"success" => {
 					let said = message["result"].as_str().filter(|words| !words.trim().is_empty()).map(str::to_owned);
@@ -429,6 +428,18 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn words_that_start_with_a_slash_are_not_sent_as_a_command() {
+		let sent = |words: &str| {
+			let message = send("s1", &[Part::Text("[Today] Monday".to_owned()), Part::Text(words.to_owned())]);
+			assert_eq!(message["content"][0]["text"].as_str(), Some("[Today] Monday"));
+			message["content"][1]["text"].as_str().unwrap().to_owned()
+		};
+		assert_eq!(sent("/help"), "Message:\n/help");
+		assert_eq!(sent(" /quiz me"), "Message:\n /quiz me");
+		assert_eq!(sent("Why is 1/2 a half?"), "Why is 1/2 a half?");
+	}
 
 	#[test]
 	fn message_usage_records_cache_writes_beside_total_input_and_cached_reads() {
@@ -527,6 +538,10 @@ mod tests {
 		assert_eq!(end(&[&notice, &result("success", false)]), told, "a success with no reply");
 		assert_eq!(end(&[&notice, &result("error_max_turns", true)]), told);
 		assert_eq!(end(&[&answer, &notice, &result("success", false)]), Some(End::Completed), "the answer came before the notice");
+		let (mut dropped, mut dropping) = (answer.clone(), notice.clone());
+		dropped.try_set("uuid", "m1").unwrap();
+		dropping.try_set("supersedes", json!(["m1"])).unwrap();
+		assert_eq!(end(&[&dropped, &dropping, &result("success", false)]), told, "the answer was taken back");
 		let refused = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Please run /login" }] }, "parent_tool_use_id": null, "error": "authentication_failed" });
 		let signed_out = Some(End::Failed(FolderAgent::Claude.not_signed_in()));
 		assert_eq!(end(&[&refused, &result("success", false)]), signed_out, "a refused sign-in with no reply");

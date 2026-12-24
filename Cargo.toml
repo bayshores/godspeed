@@ -69,6 +69,8 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 indexmap = "2.14"
 jiff = "0.2.42"
 markdown = "=1.0.0"
+# The page elements htmd hands to our own handlers, so the version is the one htmd uses.
+markup5ever_rcdom = "0.38"
 notify = "8"
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std"] }

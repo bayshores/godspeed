@@ -69,7 +69,7 @@ pub(crate) fn sheet(
 		key,
 		move |control, phase, window, cx| {
 			let tokens = &cx.look().tokens;
-			let look = Surface { fill: tokens.card.fill, size: Size::even(px(tokens.widen(f32::from(width))), px(PAD)), most: None };
+			let look = Surface { fill: tokens.card.fill, size: Size::even(px(tokens.widen(f32::from(width))), px(PAD)), most: None, rows: None };
 			let body = body(control, phase.clone(), window, cx);
 			sheet_surface(&format!("sheet:{id}"), look, phase, body, window, cx)
 		},

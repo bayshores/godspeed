@@ -213,6 +213,16 @@ async fn an_agent_that_ends_or_fails_while_its_question_waits_fails_the_job_and_
 }
 
 #[tokio::test]
+async fn a_question_the_agent_settles_by_itself_is_taken_away_and_the_job_goes_on() {
+	let agent = FakeAgent::new(vec![vec![bash(), text("Made it.")]]);
+	agent.play_past_asks();
+	let mut waiting = job(5);
+	waiting.approve = Some(Arc::new(|_| Box::pin(std::future::pending())));
+	let ended = clock::within(10_000, run_once(&agent.codex_runtime(), Path::new("/jobs/1"), waiting)).await.expect("the job went on waiting for the learner");
+	assert_eq!(ended.unwrap().text, "Made it.");
+}
+
+#[tokio::test]
 async fn what_the_agent_sends_while_its_question_waits_counts_once_it_is_answered() {
 	let agent = FakeAgent::new(vec![vec![bash(), FakeStep::Usage(USED), text("Made it."), bash()]]);
 	agent.play_past_asks();

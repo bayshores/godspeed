@@ -1,6 +1,8 @@
 //! What the server knows about each topic of a space that a note holds: its standing, its answer
 //! count, when it comes back from earlier, its facts and the deadlines that cover it.
 
+use std::collections::HashMap;
+
 use gs_core::study::progress::TopicStatus;
 use gs_core::study::review::next_review_day;
 use gs_json::Json;
@@ -25,7 +27,7 @@ pub(crate) struct TopicFacts {
 /// The grouped topics of a space; None when the space does not exist.
 pub(crate) fn space_topics(app: &App, space_id: &str) -> Result<Option<Vec<TopicFacts>>, String> {
 	let Some(progress) = progress_for(app, space_id, None)? else { return Ok(None) };
-	let reviews = space_reviews(app, space_id).on_graph_topics(&progress);
+	let reviews = space_reviews(app, space_id).on_graph_topics(app, Some(space_id), &progress)?;
 	let open: Vec<&Json> = progress["deadlines"].items().iter().filter(|d| !d["done"].truthy()).collect();
 	let topics = progress["topics"].items().iter().filter(|t| !t["ungrouped"].truthy()).map(|t| {
 		let id = t["id"].str_or_empty();
@@ -46,9 +48,17 @@ pub(crate) fn space_topics(app: &App, space_id: &str) -> Result<Option<Vec<Topic
 	Ok(Some(topics.collect()))
 }
 
+/// The topic that took the facts of each topic a regrouping dropped, by the dropped id
+/// (`SpaceReviews::regrouped`).
+pub(super) fn regrouped_topics(app: &App, space_id: &str) -> Result<HashMap<String, String>, String> {
+	let Some(progress) = progress_for(app, space_id, None)? else { return Ok(HashMap::new()) };
+	Ok(space_reviews(app, space_id).on_graph_topics(app, Some(space_id), &progress)?.regrouped)
+}
+
 #[cfg(test)]
 mod tests {
 	use gs_json::json;
+	use gs_store::graph::Ledger;
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
@@ -80,5 +90,23 @@ mod tests {
 		]);
 		fx.app.stores.chats.import_talk_chat("Sets", at, &json!({ "spaceId": fx.space_id, "messages": messages })).unwrap();
 		assert!(space_topics(&fx.app, &fx.space_id).unwrap().unwrap()[0].next_review.is_some());
+	}
+
+	#[test]
+	fn an_answer_on_a_topic_merged_away_schedules_the_one_that_took_its_facts() {
+		let fx = Fixture::new(&[("tpc_a", "Ridge penalty"), ("tpc_c", "Norms")]);
+		let (app, scope, at) = (&fx.app, Some(fx.space_id.as_str()), "2020-01-01T12:00:00.000Z");
+		let messages = json!([
+			{ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "type": "check", "nodeId": "tpc_a", "question": "?" } }] },
+			{ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": false, "details": { "kind": "quiz", "correct": true, "answeredAt": at } },
+		]);
+		let lesson = app.stores.chats.import_talk_chat("Ridge", at, &json!({ "spaceId": fx.space_id, "messages": messages })).unwrap();
+		let fact = json!({ "id": "n_1", "name": "Ridge", "statement": "Ridge", "aliases": [], "createdAt": at, "provenance": [{ "chatId": lesson["id"], "messageId": "m1" }] });
+		app.stores.graphs.append(scope, Ledger::Nodes, &fact).unwrap();
+		let merged = json!([{ "id": "tpc_c", "name": "Norms", "members": ["f_tpc_c"] }, { "id": "tpc_b", "name": "Regularization", "members": ["f_tpc_a", "n_1"] }]);
+		app.stores.graphs.append(scope, Ledger::Topics, &json!({ "at": at, "topics": merged })).unwrap();
+		let topics = space_topics(app, &fx.space_id).unwrap().unwrap();
+		let scheduled: Vec<&str> = topics.iter().filter(|t| t.next_review.is_some()).map(|t| t.id.as_str()).collect();
+		assert_eq!(scheduled, ["tpc_b"]);
 	}
 }

@@ -5,10 +5,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
+use gs_base::html_attr::attr;
 use gs_base::re::Re;
 use gs_base::text::trim;
-
-use crate::html_attr::attr;
 
 static LEVELS_OF_LISTS: LazyLock<Re> = LazyLock::new(|| Re::new(r"<w:abstractNum\b([^>]*[^\/>])>([\s\S]*?)<\/w:abstractNum>", "g"));
 static LIST: LazyLock<Re> = LazyLock::new(|| Re::new(r"<w:num\b([^>]*[^\/>])>([\s\S]*?)<\/w:num>", "g"));
@@ -22,7 +21,7 @@ fn by_id(pattern: &Re, xml: &str, id: &str) -> Vec<(String, String)> {
 }
 
 /// The tags in `xml` that open an element of this name, without their angle brackets.
-fn tags<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+pub(crate) fn tags<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
 	let all = xml.split('<').skip(1).filter_map(|piece| piece.split('>').next());
 	all.filter(move |tag| tag.split(|c: char| c.is_whitespace() || c == '/').next() == Some(name))
 }
@@ -32,7 +31,7 @@ fn value(xml: &str, name: &str) -> Option<String> {
 	attr(tags(xml, name).next()?, "w:val")
 }
 
-fn number_in(xml: &str, name: &str) -> Option<u32> {
+pub(crate) fn number_in(xml: &str, name: &str) -> Option<u32> {
 	value(xml, name)?.parse().ok()
 }
 
@@ -76,7 +75,7 @@ impl List {
 	/// The label of a paragraph at level `at`, given the last number of each level. None for a bullet.
 	fn label(&self, at: usize, last: &BTreeMap<usize, u32>) -> Option<String> {
 		let level = self.levels.get(&at)?;
-		if matches!(level.format.as_str(), "bullet" | "none") {
+		if level.format == "bullet" {
 			return None;
 		}
 		let number = |of: usize| {
@@ -151,9 +150,10 @@ impl Look {
 	}
 }
 
-/// With tracked changes a paragraph also keeps the look it had before, always as the last thing.
-fn without_old_look(xml: &str) -> &str {
-	xml.split("<w:pPrChange").next().unwrap_or_default()
+/// With tracked changes a paragraph, a table row and a cell also keep the look they had before,
+/// always as the last thing.
+pub(crate) fn without_old_look(xml: &str) -> &str {
+	["<w:pPrChange", "<w:trPrChange", "<w:tcPrChange"].iter().fold(xml, |now, old| now.split(old).next().unwrap_or_default())
 }
 
 /// The lists and styles of a Word document. The default has none, so nothing is numbered.
@@ -307,5 +307,14 @@ mod tests {
 	fn a_bullet_is_no_number() {
 		let bullet = r#"<w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="&#xF0B7;"/>"#;
 		assert_eq!(labels(&[bullet], &[0, 0]), ["", ""]);
+	}
+
+	#[test]
+	fn a_label_of_words_alone_is_written() {
+		let level = |label: &str| format!(r#"<w:start w:val="1"/><w:numFmt w:val="none"/><w:lvlText w:val="{label}"/>"#);
+		assert_eq!(labels(&[&level("Solution:")], &[0, 0]), ["Solution: ", "Solution: "]);
+		for nothing in ["", "%1"] {
+			assert_eq!(labels(&[&level(nothing)], &[0]), [""], "{nothing}");
+		}
 	}
 }

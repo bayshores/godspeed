@@ -9,7 +9,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage};
 use crate::health::{Check, Problem};
 use crate::session::{Runtime, Session, SessionSpec};
-use crate::test_peer::{Peer, Seen, count_told, events_until_end, fixture, next, replay, runtime, seen_until_end, spec, text_reply};
+use crate::test_peer::{Peer, Seen, both, count_told, events_until_end, fixture, next, replay, runtime, seen_until_end, spec, text_reply};
 
 /// Opens a session on a new app-server: the handshake, and the thread started or resumed. Gives
 /// the thread request's params too.
@@ -20,7 +20,7 @@ async fn open(runtime: &Runtime, peers: &mut UnboundedReceiver<Peer>, resume: Op
 async fn open_with(runtime: &Runtime, peers: &mut UnboundedReceiver<Peer>, spec: SessionSpec) -> (Session, Peer, Json) {
 	let resume = spec.resume.clone();
 	let resume = resume.as_deref();
-	let (session, (peer, params)) = tokio::join!(runtime.open(spec), async {
+	let (session, (peer, params)) = both(runtime.open(spec), async {
 		let mut peer = peers.recv().await.unwrap();
 		let init = peer.answer("initialize", json!({ "userAgent": "godspeed/0.169.0", "codexHome": "/h", "platformFamily": "unix", "platformOs": "macos" })).await;
 		assert_eq!(init["capabilities"], json!({ "experimentalApi": true, "requestAttestation": false }));
@@ -28,14 +28,14 @@ async fn open_with(runtime: &Runtime, peers: &mut UnboundedReceiver<Peer>, spec:
 		let method = if resume.is_some() { "thread/resume" } else { "thread/start" };
 		let params = peer.answer(method, json!({ "thread": { "id": resume.unwrap_or("thr_1") }, "model": "gpt-6-luna" })).await;
 		(peer, params)
-	});
+	}).await;
 	(session.unwrap(), peer, params)
 }
 
 /// Starts a turn and answers `turn/start`; gives its params.
 async fn send(session: &Session, peer: &mut Peer, turn: &str) -> Json {
 	let input = [Part::Text("Explain what a derivative is.".into())];
-	let (sent, params) = tokio::join!(session.send(&input), peer.answer("turn/start", json!({ "turn": { "id": turn, "items": [], "status": "inProgress", "error": null } })));
+	let (sent, params) = both(session.send(&input), peer.answer("turn/start", json!({ "turn": { "id": turn, "items": [], "status": "inProgress", "error": null } }))).await;
 	sent.unwrap();
 	params
 }
@@ -136,7 +136,7 @@ async fn stop_interrupts_the_running_turn() {
 	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
 	send(&session, &mut peer, "turn_3").await;
 	replay(&mut peer, &session, &fixture("codex-interrupt.jsonl"), &text_reply("unused")).await;
-	let (stopped, params) = tokio::join!(session.interrupt(), peer.answer("turn/interrupt", json!({})));
+	let (stopped, params) = both(session.interrupt(), peer.answer("turn/interrupt", json!({}))).await;
 	stopped.unwrap();
 	assert_eq!(params, json!({ "threadId": "thr_1", "turnId": "turn_3" }));
 	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_3", "items": [], "status": "interrupted", "error": null } }))).await;
@@ -199,7 +199,7 @@ async fn a_resumed_thread_takes_a_new_model_and_a_steer() {
 	assert_eq!((&started["model"], &started["effort"]), (&json!("gpt-6"), &json!("high")));
 	assert!(session.set_effort(None).is_err(), "Codex's default is named, never sent as none");
 	let steer = [Part::Text("Use an example.".into())];
-	let (steered, params) = tokio::join!(session.steer(&steer), peer.answer("turn/steer", json!({ "turnId": "turn_5" })));
+	let (steered, params) = both(session.steer(&steer), peer.answer("turn/steer", json!({ "turnId": "turn_5" }))).await;
 	steered.unwrap();
 	assert_eq!(params, json!({ "threadId": "thr_old", "input": [{ "type": "text", "text": "Use an example.", "text_elements": [] }], "expectedTurnId": "turn_5" }));
 	peer.send(&note("turn/completed", json!({ "threadId": "thr_old", "turn": { "id": "turn_5", "status": "failed", "error": { "message": "usage limit reached" } } }))).await;
@@ -250,22 +250,22 @@ async fn app_server_runs_through_the_learners_own_command_in_godspeeds_codex_fol
 #[tokio::test]
 async fn a_sign_in_gives_its_page_and_says_how_it_ended() {
 	let (runtime, mut peers) = runtime(FolderAgent::Codex);
-	let (login, mut peer) = tokio::join!(runtime.login(), async {
+	let (login, mut peer) = both(runtime.login(), async {
 		let mut peer = peers.recv().await.unwrap();
 		peer.answer("initialize", json!({})).await;
 		peer.recv().await;
 		let start = peer.answer("account/login/start", json!({ "type": "chatgpt", "loginId": "l1", "authUrl": "https://auth.openai.com/oauth/authorize?state=s" })).await;
 		assert_eq!(start, json!({ "type": "chatgpt" }));
 		peer
-	});
+	}).await;
 	let login = login.unwrap();
 	assert_eq!((login.url.as_str(), login.takes_code), ("https://auth.openai.com/oauth/authorize?state=s", false));
 	assert_eq!(login.control.send_code("123").await, Err("Codex's sign-in takes no code".into()));
-	let (cancelled, ()) = tokio::join!(login.control.cancel(), async {
+	let (cancelled, ()) = both(login.control.cancel(), async {
 		assert_eq!(peer.answer("account/login/cancel", json!({ "status": "canceled" })).await, json!({ "loginId": "l1" }));
 		// What Codex sends then, as recorded on the real CLI.
 		peer.send(&note("account/login/completed", json!({ "loginId": "l1", "success": false, "error": "Login server error: Login was not completed", "onboardingEntrypoint": null }))).await;
-	});
+	}).await;
 	cancelled.unwrap();
 	assert_eq!(login.ended.await.unwrap(), Err("Login server error: Login was not completed".into()));
 }
@@ -273,13 +273,13 @@ async fn a_sign_in_gives_its_page_and_says_how_it_ended() {
 #[tokio::test]
 async fn a_finished_sign_in_ends_well() {
 	let (runtime, mut peers) = runtime(FolderAgent::Codex);
-	let (login, mut peer) = tokio::join!(runtime.login(), async {
+	let (login, mut peer) = both(runtime.login(), async {
 		let mut peer = peers.recv().await.unwrap();
 		peer.answer("initialize", json!({})).await;
 		peer.recv().await;
 		peer.answer("account/login/start", json!({ "type": "chatgpt", "loginId": "l2", "authUrl": "https://auth.openai.com/oauth/authorize?state=t" })).await;
 		peer
-	});
+	}).await;
 	let login = login.unwrap();
 	peer.send(&note("account/login/completed", json!({ "loginId": "l2", "success": true, "error": null }))).await;
 	assert_eq!(login.ended.await.unwrap(), Ok(()));
@@ -289,13 +289,13 @@ async fn a_finished_sign_in_ends_well() {
 async fn the_models_are_listed_page_by_page() {
 	let (runtime, mut peers) = runtime(FolderAgent::Codex);
 	let model = |id: &str, default: bool| json!({ "id": id, "model": id, "displayName": id.to_uppercase(), "description": "", "hidden": false, "isDefault": default });
-	let (models, ()) = tokio::join!(runtime.models(), async {
+	let (models, ()) = both(runtime.models(), async {
 		let mut peer = peers.recv().await.unwrap();
 		peer.answer("initialize", json!({})).await;
 		peer.recv().await;
 		assert_eq!(peer.answer("model/list", json!({ "data": [model("gpt-6.1-sol", true)], "nextCursor": "p2" })).await, json!({ "cursor": null }));
 		assert_eq!(peer.answer("model/list", json!({ "data": [model("gpt-6-luna", false)], "nextCursor": null })).await, json!({ "cursor": "p2" }));
-	});
+	}).await;
 	let ids: Vec<(String, bool)> = models.unwrap().into_iter().map(|model| (model.id, model.default)).collect();
 	assert_eq!(ids, [("gpt-6.1-sol".to_owned(), true), ("gpt-6-luna".to_owned(), false)]);
 }
@@ -308,11 +308,11 @@ async fn a_refused_sign_in_in_a_turn_and_a_session_that_cannot_open_are_told() {
 	send(&session, &mut peer, "turn_1").await;
 	assert_eq!(ended(&session, &mut peer, "failed", refusal()).await, End::Failed("Codex isn't signed in.".into()), "Codex's own text means nothing to the learner");
 	assert_eq!(told.load(Ordering::SeqCst), 1);
-	let (opened, ()) = tokio::join!(runtime.open(spec(None)), async {
+	let (opened, ()) = both(runtime.open(spec(None)), async {
 		let request = peer.recv().await;
 		assert_eq!(request["method"].as_str(), Some("thread/start"));
 		peer.send(&json!({ "id": request["id"], "error": { "code": -32000, "message": "not signed in" } })).await;
-	});
+	}).await;
 	assert!(opened.is_err());
 	assert_eq!(told.load(Ordering::SeqCst), 2);
 }
@@ -373,7 +373,7 @@ async fn a_refused_account_is_signed_out_until_a_sign_in_ends_well() {
 	send(&session, &mut peer, "turn_1").await;
 	ended(&session, &mut peer, "failed", refusal()).await;
 	for (success, failing) in [(false, SIGNED_OUT), (true, None)] {
-		let (login, _) = tokio::join!(runtime.login(), peer.answer("account/login/start", json!({ "type": "chatgpt", "loginId": "l1", "authUrl": "https://auth.openai.com/oauth/authorize?state=s" })));
+		let (login, _) = both(runtime.login(), peer.answer("account/login/start", json!({ "type": "chatgpt", "loginId": "l1", "authUrl": "https://auth.openai.com/oauth/authorize?state=s" }))).await;
 		peer.send(&note("account/login/completed", json!({ "loginId": "l1", "success": success, "error": null }))).await;
 		assert_eq!(login.unwrap().ended.await.unwrap().is_ok(), success);
 		assert_eq!(runtime.health().await.failing(), failing, "the sign-in ended well: {success}");
@@ -381,12 +381,12 @@ async fn a_refused_account_is_signed_out_until_a_sign_in_ends_well() {
 }
 
 async fn connect_codex(runtime: &Runtime, peers: &mut UnboundedReceiver<Peer>) -> Peer {
-	let (conn, peer) = tokio::join!(runtime.connection(), async {
+	let (conn, peer) = both(runtime.connection(), async {
 		let mut peer = peers.recv().await.unwrap();
 		peer.answer("initialize", json!({})).await;
 		assert_eq!(peer.recv().await, json!({ "method": "initialized" }));
 		peer
-	});
+	}).await;
 	conn.unwrap();
 	peer
 }
@@ -438,9 +438,9 @@ async fn cancelling_a_thread_resume_unsubscribes_and_dropping_login_clears_waite
 	assert!(settled.await.is_some(), "unsubscribe RPC settles cleanly");
 
 	// Dropping login.ended without completion removes the login waiter.
-	let (login, ()) = tokio::join!(runtime.login(), async {
+	let (login, ()) = both(runtime.login(), async {
 		peer.answer("account/login/start", json!({ "type": "chatgpt", "loginId": "l_drop", "authUrl": "https://auth.openai.com/x" })).await;
-	});
+	}).await;
 	let login = login.unwrap();
 	assert_eq!(conn.pending_counts().2, 1);
 	drop(login);
@@ -455,20 +455,20 @@ async fn cancelling_a_thread_resume_unsubscribes_and_dropping_login_clears_waite
 #[tokio::test]
 async fn hung_codex_handshake_and_open_time_out_without_wedging_runtime() {
 	let (runtime, mut peers) = runtime(FolderAgent::Codex);
-	let (first, _hung_peer) = tokio::join!(runtime.connection_within(50), async {
+	let (first, _hung_peer) = both(runtime.connection_within(50), async {
 		let mut peer = peers.recv().await.unwrap();
 		assert_eq!(peer.recv().await["method"].as_str(), Some("initialize"));
 		peer
-	});
+	}).await;
 	assert_eq!(first.err(), Some("Codex took too long to start".into()));
 
 	// Connection mutex was released, so a fresh connection succeeds immediately.
 	let mut peer = connect_codex(&runtime, &mut peers).await;
 	let conn = runtime.codex_connection().await.unwrap();
 
-	let (opened, ()) = tokio::join!(runtime.open_within(spec(None), 50), async {
+	let (opened, ()) = both(runtime.open_within(spec(None), 50), async {
 		assert_eq!(peer.recv().await["method"].as_str(), Some("thread/start"));
-	});
+	}).await;
 	assert_eq!(opened.err(), Some("Codex took too long to open a session".into()));
 	assert_eq!(conn.pending_counts(), (0, 0, 0));
 }
@@ -552,12 +552,12 @@ async fn pending_model_and_effort_survive_a_failed_turn_start() {
 	session.set_effort(Some("high")).unwrap();
 
 	let input = [Part::Text("try 1".into())];
-	let (first, req) = tokio::join!(session.send(&input), async {
+	let (first, req) = both(session.send(&input), async {
 		let req = peer.recv().await;
 		assert_eq!(req["method"].as_str(), Some("turn/start"));
 		peer.send(&json!({ "id": req["id"], "error": { "code": -32000, "message": "temporary failure" } })).await;
 		req["params"].clone()
-	});
+	}).await;
 	assert!(first.is_err());
 	assert_eq!((&req["model"], &req["effort"]), (&json!("gpt-6"), &json!("high")));
 
@@ -711,11 +711,11 @@ async fn stop_reaches_the_helpers_which_codex_runs_as_threads_of_their_own() {
 	let (runtime, mut peers) = runtime(FolderAgent::Codex);
 	let (session, mut peer) = lesson_with_a_helper(&runtime, &mut peers).await;
 	// Codex answers an interrupt only once that turn has stopped: the helper's goes unanswered.
-	let (stopped, helper) = tokio::join!(session.interrupt(), async {
+	let (stopped, helper) = both(session.interrupt(), async {
 		let helper = asked(&mut peer).await;
 		assert_eq!(peer.answer("turn/interrupt", json!({})).await, json!({ "threadId": "thr_1", "turnId": "turn_1" }));
 		helper
-	});
+	}).await;
 	stopped.unwrap();
 	assert_eq!(helper, asks("turn/interrupt", "thr_child", "t_child"));
 
@@ -725,7 +725,7 @@ async fn stop_reaches_the_helpers_which_codex_runs_as_threads_of_their_own() {
 	peer.send(&note("item/started", json!({ "threadId": "thr_1", "turnId": "turn_1", "item": { "type": "subAgentActivity", "id": "a2", "kind": "interrupted", "agentThreadId": "thr_child", "agentPath": "/root/thr_child" } }))).await;
 	peer.send(&note("thread/compacted", json!({ "threadId": "thr_1" }))).await;
 	assert!(matches!(next(&session).await, SessionEvent::Compacted));
-	let (stopped, turn) = tokio::join!(session.interrupt(), peer.answer("turn/interrupt", json!({})));
+	let (stopped, turn) = both(session.interrupt(), peer.answer("turn/interrupt", json!({}))).await;
 	stopped.unwrap();
 	assert_eq!(turn["threadId"], json!("thr_1"));
 }
@@ -759,6 +759,22 @@ async fn a_closed_session_stops_its_helpers_and_theirs_and_lets_go_of_them() {
 }
 
 #[tokio::test]
+async fn a_lesson_opened_again_is_not_taken_for_a_helper_of_its_own() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
+	drop(session);
+	assert_eq!(asked(&mut peer).await, asks("thread/unsubscribe", "thr_1", ""));
+	// The turn sent just before the close, which Codex tells of only now.
+	peer.send(&turn_started("thr_1", "turn_old")).await;
+	let (session, _) = both(runtime.open(spec(Some("thr_1"))), peer.answer("thread/resume", json!({ "thread": { "id": "thr_1" } }))).await;
+	let session = session.unwrap();
+	send(&session, &mut peer, "turn_new").await;
+	let (stopped, turn) = both(session.interrupt(), peer.answer("turn/interrupt", json!({}))).await;
+	stopped.unwrap();
+	assert_eq!(turn, json!({ "threadId": "thr_1", "turnId": "turn_new" }));
+}
+
+#[tokio::test]
 async fn a_helpers_permission_question_goes_to_the_learner() {
 	let (runtime, mut peers) = runtime(FolderAgent::Codex);
 	let (session, mut peer) = lesson_with_a_helper(&runtime, &mut peers).await;
@@ -783,6 +799,13 @@ async fn a_helpers_permission_question_goes_to_the_learner() {
 	assert_eq!(peer.recv().await["error"]["code"], json!(-32601));
 	peer.send(&json!({ "id": "a4", "method": "item/tool/call", "params": { "threadId": "thr_child", "turnId": "t_child", "callId": "c", "namespace": null, "tool": "quiz", "arguments": {} } })).await;
 	assert_eq!(peer.recv().await["error"]["code"], json!(-32601));
+
+	// A question Codex settles by itself, as when its helper stopped, asks nobody any more.
+	peer.send(&ask("a6", "thr_child")).await;
+	let SessionEvent::Approval { mut reply, .. } = next(&session).await else { panic!("no approval") };
+	peer.send(&note("serverRequest/resolved", json!({ "threadId": "thr_child", "requestId": "a6" }))).await;
+	gs_base::clock::within(4_000, reply.closed()).await.expect("the learner is still asked");
+	assert!(peer.quiet(100).await, "nothing is left to answer");
 
 	// Between turns no card can show: the helper is refused at once.
 	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_1", "items": [], "status": "completed", "error": null } }))).await;

@@ -355,6 +355,35 @@ fn a_name_changed_after_a_file_failed_is_saved_on_the_made_space() {
 	}
 }
 
+/// A folder dropped together with a file: the folder is linked and the file goes in too. A second
+/// folder is named as left out, and dropping it alone does not take the first one's place.
+#[test]
+fn a_folder_dropped_with_other_things_in_setup_loses_none_of_them() {
+	let (_scratch, app) = silent_scratch_app();
+	let (mut cx, window, page) = setup_on_space_step(&app);
+	let folder = |name: &str| {
+		let folder = app.paths.home.join(name);
+		std::fs::create_dir_all(&folder).unwrap();
+		folder
+	};
+	let (algebra, physics, syllabus) = (folder("algebra"), folder("physics"), app.paths.home.join("syllabus.md"));
+	gs_base::fsx::write_text_atomic(&syllabus, "Sets hold no order.").unwrap();
+	let drop_and_go_on = |cx: &mut HeadlessAppContext, dropped: Vec<PathBuf>| {
+		cx.update(|cx| page.update(cx, |page, cx| page.drop_notes(dropped, cx)));
+		continue_with_name(cx, window, &page, "Algebra");
+		wait_until(cx, window, "the space to be saved", |cx| cx.update(|cx| !page.read(cx).busy));
+		cx.update(|cx| page.read(cx).error.clone()).unwrap_or_default()
+	};
+	let refused = drop_and_go_on(&mut cx, vec![syllabus, algebra.clone(), physics.clone()]);
+	assert!(refused.contains("physics was left out"), "the second folder is not named: {refused}");
+	let refused = drop_and_go_on(&mut cx, vec![physics]);
+	assert!(refused.contains("already has a folder"), "{refused}");
+
+	let space = app.stores.spaces.get_space(app.stores.spaces.list_spaces()[0]["id"].str_or_empty()).unwrap();
+	assert_eq!(space["linkedFolder"].as_str().map(PathBuf::from), Some(algebra));
+	assert!(space["files"].items().iter().any(|file| file["name"].as_str() == Some("syllabus.md")), "the file dropped with the folder is not in the space");
+}
+
 /// Setup on the space step with the file picker open over it, and the note it will answer with.
 fn setup_picking_a_note(app: &Arc<gs_services::App>) -> (HeadlessAppContext, AnyWindowHandle, Entity<OnboardingPage>, PathBuf) {
 	let (mut cx, window, page) = setup_on_space_step(app);
@@ -424,11 +453,13 @@ fn a_note_picked_after_skip_is_shown_or_refused() {
 	}
 }
 
-/// A folder dropped with files is linked; files alone are added.
+/// A folder dropped alone, one dropped with a file, and a file alone.
 fn check_note_drops(cx: &mut HeadlessAppContext, window: AnyWindowHandle, onboarding: &Entity<OnboardingPage>) {
 	let folder = std::env::temp_dir();
+	let both = vec![PathBuf::from("/nowhere/notes.pdf"), folder.clone()];
 	for (dropped, picked) in [
-		(vec![PathBuf::from("/nowhere/notes.pdf"), folder.clone()], OnboardingPicked::Folder(folder.clone())),
+		(vec![folder.clone()], OnboardingPicked::Folder(folder.clone())),
+		(both.clone(), OnboardingPicked::Mixed { folder: folder.clone(), paths: both }),
 		(vec![PathBuf::from("/nowhere/notes.pdf")], OnboardingPicked::Files(vec![PathBuf::from("/nowhere/notes.pdf")])),
 	] {
 		cx.update_window(window, |_, window, cx| {

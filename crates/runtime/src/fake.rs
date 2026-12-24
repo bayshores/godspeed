@@ -74,7 +74,7 @@ struct Script {
 	ignores_sends: bool,
 	/// When set, Claude Code refuses every new model and effort of an open session.
 	refuses_changes: bool,
-	/// When set, Claude Code plays on past a permission question (testing what comes meanwhile).
+	/// When set, the agent plays on past a permission question (testing what comes meanwhile).
 	plays_past_asks: bool,
 }
 
@@ -169,12 +169,13 @@ impl FakeAgent {
 		self.script.lock().refuses_changes
 	}
 
-	/// Causes Claude Code to play on past its permission questions, whose answers it then passes over.
+	/// Causes the agent to play on past its permission questions. Claude Code passes over their
+	/// answers; Codex says it waits for none.
 	pub fn play_past_asks(&self) {
 		self.script.lock().plays_past_asks = true;
 	}
 
-	fn plays_past_asks(&self) -> bool {
+	pub(super) fn plays_past_asks(&self) -> bool {
 		self.script.lock().plays_past_asks
 	}
 

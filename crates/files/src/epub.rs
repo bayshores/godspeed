@@ -1,8 +1,8 @@
 //! EPUB books to text. An EPUB is a zip: `META-INF/container.xml` names the package file, whose
 //! spine lists its sections (XHTML files) in reading order. Each section with text is headed
-//! "--- Section N ---" like PDF pages. Headings, paragraphs and list items are lines, in the
-//! book's order, with powers and formulas marked; scripts, styles, pictures, navigation and reading
-//! aids over characters are left out.
+//! "--- Section N ---" like PDF pages. Headings, paragraphs, list items and table rows are lines, in
+//! the book's order, with powers and formulas marked; scripts, styles, pictures, navigation and
+//! reading aids over characters are left out.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -10,12 +10,12 @@ use std::sync::LazyLock;
 
 use gs_base::encoding::decode_text;
 use gs_base::entities::decode_html;
+use gs_base::html_attr::attr;
 use gs_base::posix;
 use gs_base::re::Re;
 use gs_base::text::from_utf8_lossy;
 
 use crate::epub_lines::Lines;
-use crate::html_attr::attr;
 use crate::ioerr::read_file;
 use crate::zipfile::Zip;
 
@@ -206,12 +206,9 @@ fn section_text(xhtml: &str) -> String {
 			continue;
 		}
 		if name == "pre" || BLOCKS.contains(&name.as_str()) {
-			out.end_line();
+			out.block_tag(&name, tag);
 		} else {
 			out.inline_tag(&name, tag);
-		}
-		if name == "pre" {
-			out.pre_tag(tag);
 		}
 	}
 	if skip.is_none() {
@@ -446,16 +443,37 @@ mod tests {
 	}
 
 	#[test]
+	fn a_mixed_number_reads_as_people_type_it() {
+		assert_eq!(formula("<m:mn>2</m:mn><m:mfrac><m:mn>1</m:mn><m:mn>2</m:mn></m:mfrac>"), "So 2 1/2 holds.");
+		assert_eq!(section_text("<p>Add 2<sup>1</sup>&#8260;<sub>2</sub> cups.</p>"), "Add 2 1/2 cups.");
+	}
+
+	#[test]
+	fn a_table_row_is_one_line_with_its_empty_cells() {
+		let rows = |rows: &[&str]| format!("<p>Before</p><table>{}</table><p>After</p>", rows.iter().map(|cells| format!("<tr>\n{cells}\n</tr>")).collect::<String>());
+		let weeks = rows(&["<th>Week</th><th>Quiz</th><th>Homework due</th>", "<td>3</td><td>Quiz 1</td><td></td>", "<td>4</td><td/><td><p>HW<br/>2</p></td>", "<td>5</td><td> </td><td><p></p></td>", "<td></td><td/><td></td>"]);
+		assert_eq!(section_text(&weeks), "Before\nWeek | Quiz | Homework due\n3 | Quiz 1 |\n4 | | HW 2\n5 | |\nAfter");
+		let merged = rows(&["<td rowspan=\"2\">Week 1</td><td colspan='2'>Exam</td><td>x<sup>2</sup></td>", "<td>Mon</td><td>Tue</td><td></td>"]);
+		assert_eq!(section_text(&merged), "Before\nWeek 1 | Exam | | x^(2)\n| Mon | Tue |\nAfter");
+		assert_eq!(section_text("<table><tr><td>a<td>b<tr><td>c<td>d</table>"), "a | b\nc | d");
+	}
+
+	#[test]
+	fn a_row_with_more_than_a_line_in_a_cell_keeps_its_lines() {
+		let row = |cells: &str| section_text(&format!("<table><tr>{cells}</tr></table>"));
+		assert_eq!(row("<td>Alone</td>"), "Alone");
+		assert_eq!(row("<td><p>One</p><p>Two</p></td><td>Three</td><td></td>"), "One\nTwo\nThree");
+		assert_eq!(row("<td><pre>let x;\n  x</pre></td><td>Code</td>"), "let x;\n  x\nCode");
+		assert_eq!(row("<td>Side</td><td><table><tr><td>a</td><td/></tr><tr><td>c</td><td>d</td></tr></table></td>"), "Side\na |\nc | d");
+		assert_eq!(row("Loose<td>a</td><td>b</td>"), "Loose\na\nb");
+		assert_eq!(section_text("<table><tr><td>a</td><td>b</td>"), "a\nb");
+	}
+
+	#[test]
 	fn a_book_of_pictures_is_refused() {
 		let package = r#"<package><manifest><item id="c" href="cover.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#;
 		let zip = text_zip(&[("META-INF/container.xml", CONTAINER), ("OEBPS/content.opf", package), ("OEBPS/cover.xhtml", COVER)]);
 		assert_eq!(book_text(zip), Err(NO_TEXT.to_owned()));
-	}
-
-	#[test]
-	fn attributes_match_by_their_whole_name() {
-		let tag = r#"<item xml:id="x" data-id="y" id='b' media-type="application/xhtml+xml"/>"#;
-		assert_eq!((attr(tag, "id").as_deref(), attr(tag, "media-type").as_deref(), attr(tag, "href")), (Some("b"), Some("application/xhtml+xml"), None));
 	}
 
 	#[test]

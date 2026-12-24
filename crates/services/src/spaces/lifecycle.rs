@@ -1,6 +1,6 @@
 //! Creating, editing and deleting a space, and moving a lesson between spaces (spaces.ts).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gs_base::clock;
@@ -15,8 +15,8 @@ use gs_json::{Json, json};
 
 use super::deadline_requests::cancel_space_requests;
 use super::space_card::messages_with_space_card;
-use super::files::{source_id_for};
-use super::pipeline::resume_space;
+use super::files::source_id_for;
+use super::pipeline::{enqueue_file, resume_space};
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
 use crate::App;
 use crate::graph::extraction::extraction;
@@ -75,17 +75,22 @@ pub async fn delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 	// waits have aborted the space's work the delete must still finish.
 	let (app, id) = (app.clone(), id.to_owned());
 	let run = async move {
-		let deleted = run_delete_space(&app, &id).await;
+		let mut stopped = HashSet::new();
+		let deleted = run_delete_space(&app, &id, &mut stopped).await;
 		if deleted.is_err() {
-			// The space stays, and the reading of its lessons was stopped for the delete.
+			// The space stays, and the reading of its lessons and files was stopped for the delete.
 			catch_up_lessons_later(&app, Some(&id));
+			for file_id in &stopped {
+				enqueue_file(&app, &id, file_id);
+			}
 		}
 		deleted
 	};
 	gs_base::tasks::spawn("space", run).await.unwrap_or_else(|err| Err(SpaceFailure::thrown(err.to_string())))
 }
 
-async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>> {
+/// `stopped` is given the ids of the files whose reading it ended.
+async fn run_delete_space(app: &Arc<App>, id: &str, stopped: &mut HashSet<String>) -> SpaceOutcome<Vec<String>> {
 	let Some(record) = app.stores.spaces.get_space(id) else { return no_space() };
 	for lesson in app.stores.chats.list_space_chats(id) {
 		if let Some(blocker) = quiesce_chat_for_rewrite(app, lesson["id"].str_or_empty()).await {
@@ -94,11 +99,13 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 	}
 	// The space's file imports: abort and wait them out. Aborted again on every pass, since the
 	// queue can start the next file during the wait.
-	let source_ids: HashSet<String> = record["files"].items().iter().map(|f| source_id_for(id, f["id"].str_or_empty())).collect();
+	let file_ids: HashMap<String, &str> = record["files"].items().iter().map(|f| f["id"].str_or_empty()).map(|file_id| (source_id_for(id, file_id), file_id)).collect();
 	let deadline = clock::now_ms() + IMPORT_WIND_DOWN_MS;
-	while extraction_statuses(app).iter().any(|run| run["chatId"].as_str().is_some_and(|c| source_ids.contains(c))) {
-		for sid in &source_ids {
-			abort_extraction(app, sid);
+	while extraction_statuses(app).iter().any(|run| run["chatId"].as_str().is_some_and(|c| file_ids.contains_key(c))) {
+		for (source_id, file_id) in &file_ids {
+			if abort_extraction(app, source_id) {
+				stopped.insert((*file_id).to_owned());
+			}
 		}
 		if clock::now_ms() > deadline {
 			return fail("extraction_winding_down", "The space's file imports are still stopping. Try again in a moment.");
@@ -128,7 +135,8 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 		// and its files are read as before.
 		if let Err(err) = app.stores.spaces.set_space_aside(id) {
 			app.spaces.cancelled.lock().remove(id);
-			return Err(SpaceFailure::thrown(err));
+			eprintln!("[spaces] {id}: could not delete it: {err}");
+			return Err(SpaceFailure::thrown("Couldn't delete this space. If a file of it is open in another program, close it and try again."));
 		}
 		// Only once the space is gone, so a delete that failed leaves its running work alone.
 		cancel_topic_grouping(app, id);

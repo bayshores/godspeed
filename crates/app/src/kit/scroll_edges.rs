@@ -9,11 +9,11 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Div, ElementId, Hsla, Pixels, Point, ScrollHandle, TestSupportExt as _, canvas, div, px};
 
-use super::pixel::{DitherEdge, paint_dither, paint_panel_fade};
+use super::pixel::{DITHER_BAND, DitherEdge, paint_dither, paint_panel_fade};
 use super::reg;
 use crate::look::ActiveLook as _;
 use crate::look::ground::Backdrop;
-use crate::motion::{Travel, to};
+use crate::motion::{Travel, scroll, to};
 
 /// The scrollbar's width, which the theme gives every bar.
 pub(crate) const SCROLLBAR_W: f32 = 8.;
@@ -32,6 +32,14 @@ pub(crate) const SCROLL_TRACK: &str = "scroll-track";
 pub(crate) struct EndRoom {
 	pub(crate) top: Pixels,
 	pub(crate) bottom: Pixels,
+}
+
+/// Where a view `height` tall and scrolled down by `scrolled` goes so that what lies from `top` to
+/// `bottom` in it is whole in sight, clear of the fades at its ends where it has room for that, or
+/// `None` where it already is.
+pub(crate) fn clear_of_fades((top, bottom): (Pixels, Pixels), scrolled: Pixels, height: Pixels) -> Option<Pixels> {
+	let fade = px(DITHER_BAND).min((height - (bottom - top)) / 2.).max(px(0.));
+	scroll::in_sight((top - fade, bottom + fade), scrolled, height).map(|to| to.max(px(0.))).filter(|to| *to != scrolled)
 }
 
 /// The vertical region `scrolling`, tracked by `handle`, with the dither bands of `fades`

@@ -79,7 +79,7 @@ godspeed asks some earlier topics again by itself; the app grades them, so no ag
 | Per space | max 3 a local day |
 | Never asked | one shown in last 7 days, the one missed last time, one skipped this sitting |
 
-A question is a stored `topic_done.review`, or a Study `quiz` with `standalone: true` and no `keep` that the learner answered right. A path topic and the Graph topic of its name share one schedule.
+A question is a stored `topic_done.review`, or a Study `quiz` with `standalone: true` and no `keep` that the learner answered right. A path topic and the Graph topic of its name share one schedule. When a regrouping of the space's facts merges a Graph topic away or gives it a new id, or its lesson moves to another space, its questions come back under the topic that now has most of the facts its answers count for (`services::graph::progress::regrouped_topics`); one whose answers have no facts there is not asked.
 
 They show in a `ChatKind::Chat` session of a space when `review_window_open` holds (`core::study::review`): while a plan runs, during a sitting's first wait with no question, problem, opener or stop open; in a plain chat with no plan, while idle after the first non-cut assistant reply when no review has been answered yet. In a plain chat, skipping once closes the review window for that sitting (`services::turns::review`), and sending a chat message dismisses any open idle review card (`dismiss_idle_review`) as plain `ChatInput::Text` without `About::Review`. The two help rows of `Stuck?` are the exception: they ask about the card, which stays open.
 

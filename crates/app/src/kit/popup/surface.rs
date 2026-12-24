@@ -1,6 +1,6 @@
 //! How a pop-up looks: the window's own background inside it under the panel's glass, the way a
 //! hanging one fades at its bar, the way a sheet grows down out of its bar and its edge glides to
-//! its rows' height, and how tall a floating one may grow.
+//! its rows' height, and how tall any other one may grow.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,12 +19,14 @@ use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
 use crate::motion::{Travel, to};
 
-/// How a pop-up's surface is drawn: its fill, its size, and for a body with a limit of its own the
-/// most height that body takes.
+/// How a pop-up's surface is drawn: its fill, its size, for a body with a limit of its own the
+/// most height that body takes, and for rows the keys walk the view they are kept in sight with and
+/// how many they are.
 pub(crate) struct Surface {
 	pub(crate) fill: Hsla,
 	pub(crate) size: Size,
 	pub(crate) most: Option<Pixels>,
+	pub(crate) rows: Option<(ScrollHandle, usize)>,
 }
 
 /// A pop-up's width and its padding across and down.
@@ -43,10 +45,10 @@ impl Size {
 }
 
 /// `body` on a pop-up's surface, the region `reg:<name>`, in glass over the window's own
-/// background. Hanging, it fades in and out in place at its bar, as a floating one does; floating,
-/// it is held to the room on its side of its key and scrolls inside (`capped`).
+/// background, held to its room and scrolling inside (`capped`). Hanging, it fades in and out in
+/// place at its bar, as a floating one does.
 pub(crate) fn surface(name: &str, look: Surface, phase: PopupPhase, hang: bool, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	let body = if hang { body } else { capped(name, &look, &phase, body, window, cx) };
+	let body = capped(name, &look, &phase, body, window, cx);
 	let fade = hang.then(|| {
 		let enter = cx.look().moves.pop.enter;
 		hang_share(&phase, enter, window, cx)
@@ -97,15 +99,38 @@ pub(crate) fn sheet_surface(name: &str, look: Surface, phase: PopupPhase, body: 
 		.into_any_element()
 }
 
-/// A floating pop-up's body, no taller than the room on its side of the key or its own `most`, so
-/// it never covers its key or a bar: past that it scrolls, and its rows fade at the edge that cuts
-/// them, so a list held short shows that it goes on. It keeps its head and two rows (`least`)
-/// whatever the room, and `placed` turns it to the other side when even those do not fit.
-fn capped(name: &str, look: &Surface, phase: &PopupPhase, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+/// How far through its last row a list held short ends: enough of the row that its words show
+/// through the fade that takes their foot.
+const CUT: f32 = 0.75;
+
+/// The most height a pop-up's body takes: its room under its bar or on its side of the key, or its
+/// own `most`, once either is known. It keeps its head and two rows (`least`) whatever the room, and
+/// `placed` turns a floating one to the other side when even those do not fit. Rows that do not all
+/// fit end `CUT` of the way through one: cut between two, nothing would show that the list goes on.
+pub(crate) fn tallest(look: &Surface, phase: &PopupPhase, cx: &App) -> Option<Pixels> {
 	let room = phase.room.map(|room| room - look.size.down * 2.);
-	let Some(most) = look.most.into_iter().chain(room).reduce(Pixels::min) else { return body };
-	let scroll = window.use_keyed_state(ElementId::Name(format!("popup-scroll:{name}").into()), cx, |_, _| ScrollHandle::new()).read(cx).clone();
-	let scroller = div().id(reg(&format!("scroll:{name}"))).w_full().max_h(most.max(least(cx))).overflow_y_scroll().track_scroll(&scroll).child(body).test_support();
+	let most = look.most.into_iter().chain(room).reduce(Pixels::min)?.max(least(cx));
+	Some(look.rows.as_ref().map_or(most, |(_, count)| row_cut(most, cx.look().tokens.menu.row, *count)))
+}
+
+/// Where a list of `count` rows, each `row` tall, ends in `most`. A list that ends above the cut is
+/// given the same height as a longer one, so the edge does not jump as one becomes the other.
+fn row_cut(most: Pixels, row: Pixels, count: usize) -> Pixels {
+	let cut = row * ((most / row - CUT).floor() + CUT);
+	let whole = row * count as f32;
+	if whole > cut && whole <= most { most } else { cut }
+}
+
+/// A pop-up's body, no taller than `tallest`, so it never covers its key or a bar and never ends
+/// below the window: past that it scrolls, and its rows fade at the edge that cuts them, so a list
+/// held short shows that it goes on.
+fn capped(name: &str, look: &Surface, phase: &PopupPhase, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	let Some(most) = tallest(look, phase, cx) else { return body };
+	let scroll = match &look.rows {
+		Some((scroll, _)) => scroll.clone(),
+		None => window.use_keyed_state(ElementId::Name(format!("popup-scroll:{name}").into()), cx, |_, _| ScrollHandle::new()).read(cx).clone(),
+	};
+	let scroller = div().id(reg(&format!("scroll:{name}"))).w_full().max_h(most).overflow_y_scroll().track_scroll(&scroll).child(body).test_support();
 	under_panel_fades(scroller, &scroll).into_any_element()
 }
 
@@ -143,5 +168,26 @@ fn sheet_motion(phase: &PopupPhase, window: &mut Window, cx: &App) -> (f32, f32)
 		(true, None, _) => (1., 1.),
 		(false, opened, Some(closing)) => (phase.resumed.reached(grow, opened, closing, cx), phase.resumed.reached(seen, opened, closing, cx) * (1. - closing.at(leave, Duration::ZERO, Travel::Tone, window, cx))),
 		(false, _, None) => (1., 0.),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_list_shows_whole_or_ends_part_way_through_a_row_at_one_height() {
+		let row = 40.;
+		for most in 120..=400 {
+			let most = most as f32;
+			let end = |count: usize| f32::from(row_cut(px(most), px(row), count));
+			let long = end(20);
+			assert!(long <= most && (long / row).fract() == CUT, "{long} of {most}");
+			for count in 1..20 {
+				let whole = row * count as f32;
+				assert!(whole > most || end(count) >= whole, "{count} rows are cut at {} of {most}", end(count));
+				assert!(end(count) == long || whole > long, "{count} rows end at {} and more at {long}, of {most}", end(count));
+			}
+		}
 	}
 }

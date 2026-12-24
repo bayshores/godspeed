@@ -7,11 +7,11 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use super::protocol::{FromHelper, from_helper};
 use crate::event::{Ask, Change, End, Part, SessionEvent, ToolCall, ToolReply, Usage};
 use crate::session::{Runtime, Session, SessionSpec};
-use crate::test_peer::{Peer, Seen, fixture, next, replay, runtime, seen_until_end, spec, text_reply};
+use crate::test_peer::{Peer, Seen, both, fixture, next, replay, runtime, seen_until_end, spec, text_reply};
 
 /// Opens a session: the helper is asked to open it and answers with Claude Code's session id.
 async fn open(runtime: &Runtime, peer: &mut Option<Peer>, peers: &mut UnboundedReceiver<Peer>, resume: Option<&str>) -> Session {
-	let (session, ()) = tokio::join!(runtime.open(spec(resume)), async {
+	let (session, ()) = both(runtime.open(spec(resume)), async {
 		if peer.is_none() {
 			*peer = peers.recv().await;
 		}
@@ -20,7 +20,7 @@ async fn open(runtime: &Runtime, peer: &mut Option<Peer>, peers: &mut UnboundedR
 		let session = open["session"].clone();
 		let native = resume.unwrap_or("sess-1");
 		peer.send(&json!({ "type": "opened", "session": session, "nativeId": native })).await;
-	});
+	}).await;
 	session.unwrap()
 }
 
@@ -45,7 +45,7 @@ async fn text_with_a_line_separator_reaches_the_helper_as_one_line() {
 async fn a_session_opens_with_godspeeds_tools_on_the_learners_own_claude() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
 	let spec = SessionSpec { read_dirs: vec!["/data/chats/c1".into()], effort: Some("high".into()), ..spec(None) };
-	let (session, mut peer) = tokio::join!(runtime.open(spec), async {
+	let (session, mut peer) = both(runtime.open(spec), async {
 		let mut peer = peers.recv().await.unwrap();
 		let open = peer.recv().await;
 		assert_eq!(
@@ -68,7 +68,7 @@ async fn a_session_opens_with_godspeeds_tools_on_the_learners_own_claude() {
 		);
 		peer.send(&json!({ "type": "opened", "session": "s1", "nativeId": "sess-1" })).await;
 		peer
-	});
+	}).await;
 	let session = session.unwrap();
 	assert_eq!(session.native_id(), "sess-1");
 	session.set_model("claude-opus-5-5").unwrap();
@@ -87,14 +87,14 @@ async fn a_session_opens_with_godspeeds_tools_on_the_learners_own_claude() {
 async fn a_session_with_own_tools_passes_use_own_tools_to_the_helper() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
 	let spec = SessionSpec { use_own_tools: true, ..spec(None) };
-	let (session, mut peer) = tokio::join!(runtime.open(spec), async {
+	let (session, mut peer) = both(runtime.open(spec), async {
 		let mut peer = peers.recv().await.unwrap();
 		let open = peer.recv().await;
 		assert_eq!(open["useOwnTools"], json!(true));
 		assert!(open["builtinTools"].is_null(), "builtinTools is omitted when unset");
 		peer.send(&json!({ "type": "opened", "session": "s1", "nativeId": "sess-own" })).await;
 		peer
-	});
+	}).await;
 	drop(session.unwrap());
 	assert_eq!(peer.recv().await, json!({ "type": "close", "session": "s1" }));
 }
@@ -103,13 +103,13 @@ async fn a_session_with_own_tools_passes_use_own_tools_to_the_helper() {
 async fn a_session_with_web_search_off_tells_the_helper() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
 	let spec = SessionSpec { web_search: false, ..spec(None) };
-	let (session, mut peer) = tokio::join!(runtime.open(spec), async {
+	let (session, mut peer) = both(runtime.open(spec), async {
 		let mut peer = peers.recv().await.unwrap();
 		let open = peer.recv().await;
 		assert_eq!(open["webSearch"], json!(false));
 		peer.send(&json!({ "type": "opened", "session": "s1", "nativeId": "sess-no-web" })).await;
 		peer
-	});
+	}).await;
 	drop(session.unwrap());
 	assert_eq!(peer.recv().await, json!({ "type": "close", "session": "s1" }));
 }
@@ -118,13 +118,13 @@ async fn a_session_with_web_search_off_tells_the_helper() {
 async fn a_session_with_explicit_builtin_tools_passes_them_to_the_helper() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
 	let spec = SessionSpec { builtin_tools: Some(vec!["WebSearch".into()]), ..spec(None) };
-	let (session, mut peer) = tokio::join!(runtime.open(spec), async {
+	let (session, mut peer) = both(runtime.open(spec), async {
 		let mut peer = peers.recv().await.unwrap();
 		let open = peer.recv().await;
 		assert_eq!(open["builtinTools"], json!(["WebSearch"]));
 		peer.send(&json!({ "type": "opened", "session": "s1", "nativeId": "sess-job" })).await;
 		peer
-	});
+	}).await;
 	drop(session.unwrap());
 	assert_eq!(peer.recv().await, json!({ "type": "close", "session": "s1" }));
 }
@@ -272,13 +272,13 @@ async fn a_question_tool_ends_the_turn_right_after_its_result() {
 #[tokio::test]
 async fn a_failed_open_and_a_claude_code_that_stops_mid_turn_are_reported() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
-	let (failed, mut peer) = tokio::join!(runtime.open(spec(Some("gone"))), async {
+	let (failed, mut peer) = both(runtime.open(spec(Some("gone"))), async {
 		let mut peer = peers.recv().await.unwrap();
 		let open = peer.recv().await;
 		assert_eq!(open["resume"], json!("gone"));
 		peer.send(&json!({ "type": "error", "session": "s1", "message": "No conversation found with session ID: gone" })).await;
 		peer
-	});
+	}).await;
 	assert_eq!(failed.err(), Some("No conversation found with session ID: gone".into()));
 
 	let mut held = Some(peer);
@@ -337,7 +337,7 @@ async fn a_session_opened_after_claude_code_moved_starts_it_from_its_new_place()
 #[tokio::test]
 async fn the_models_come_from_claude_code_through_the_helper_with_their_efforts_and_are_kept() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
-	let (models, ()) = tokio::join!(runtime.models(), async {
+	let (models, ()) = both(runtime.models(), async {
 		let mut peer = peers.recv().await.unwrap();
 		let asked = peer.recv().await;
 		assert_eq!(asked, json!({ "type": "models", "id": "m1", "claudePath": "claude" }));
@@ -347,7 +347,7 @@ async fn the_models_come_from_claude_code_through_the_helper_with_their_efforts_
 			{ "value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet", "description": "Sonnet 5.5 · Most efficient for everyday tasks" },
 		]);
 		peer.send(&json!({ "type": "models", "id": "m1", "models": models })).await;
-	});
+	}).await;
 	let listed: Vec<(String, String, bool, Vec<String>)> = models.unwrap().into_iter().map(|model| (model.id, model.name, model.default, model.efforts)).collect();
 	let efforts = ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec();
 	// The default row names the model its description starts with, not "Default (recommended)".
@@ -440,12 +440,12 @@ fn model_list_falls_back_to_keeping_all_rows_when_resolved_model_is_absent_or_no
 #[tokio::test]
 async fn a_models_question_claude_code_cannot_answer_says_why_once() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
-	let (models, mut peer) = tokio::join!(runtime.models(), async {
+	let (models, mut peer) = both(runtime.models(), async {
 		let mut peer = peers.recv().await.unwrap();
 		let asked = peer.recv().await;
 		peer.send(&json!({ "type": "models", "id": asked["id"], "error": "Claude Code process exited with code 1" })).await;
 		peer
-	});
+	}).await;
 	assert_eq!(models, Err("Claude Code process exited with code 1".into()));
 	// The failure is kept: a turn finds no model and does not wait on a second question.
 	assert_eq!(runtime.model(Some("sonnet")).await, Ok(None));
@@ -520,11 +520,11 @@ async fn cancelling_an_open_cleans_up_state_and_closes_the_query() {
 #[tokio::test]
 async fn open_times_out_when_helper_never_replies_and_closes_the_query() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
-	let (opened, mut peer) = tokio::join!(runtime.open_within(spec(None), 50), async {
+	let (opened, mut peer) = both(runtime.open_within(spec(None), 50), async {
 		let mut peer = peers.recv().await.unwrap();
 		assert_eq!(peer.recv().await["type"].as_str(), Some("open"));
 		peer
-	});
+	}).await;
 	assert_eq!(opened.err(), Some("Claude Code took too long to open a session".into()));
 	assert_eq!(peer.recv().await, json!({ "type": "close", "session": "s1" }));
 	let crate::session::Connection::Claude(conn) = runtime.connection().await.unwrap() else { panic!("expected claude") };

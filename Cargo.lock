@@ -4239,6 +4239,7 @@ dependencies = [
  "gs-json",
  "gs-web",
  "htmd",
+ "markup5ever_rcdom 0.38.0+unofficial",
  "reqwest",
  "tokio",
 ]

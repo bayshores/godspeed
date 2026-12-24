@@ -7,6 +7,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::Selectable as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -20,7 +21,8 @@ use gs_json::{Json, json};
 
 use super::rules::{self, Found};
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
-use super::{HEIGHT, WIDTHS, frames_asked_at_rest, settle};
+use super::{HEIGHT, WIDTHS, close_or_quit, frames_asked_at_rest, settle};
+use crate::frame::Frame;
 use crate::headless;
 use crate::kit::agent_card::{AgentSetupState, draw_agent_compact};
 use crate::kit::files_in::PICK_AGAIN;
@@ -837,13 +839,9 @@ fn a_note_remembered_while_the_teacher_tab_is_open_is_listed() {
 fn the_name_field_is_left_alone_while_the_saved_name_stays() {
 	let (_scratch, app) = silent_scratch_app();
 	let (mut cx, window, frame) = open_live(app.clone(), 1200., Place::Settings);
-	let name = cx.update(|cx| {
-		let page = frame.read(cx).settings().clone();
-		page.update(cx, |page, cx| page.select_section(SettingsSection::Teacher, cx));
-		page.read(cx).teacher.read(cx).name_input.clone()
-	});
+	let name = teacher_name_field(&mut cx, &frame);
 	let chat_changed = || app.events.emit(EventKind::RecordChanged, json!({ "chatId": "chat_reply" }));
-	save_teacher_name(&app, Some("Max")).unwrap();
+	save_teacher_name(&app, "Max").unwrap();
 	chat_changed();
 	wait_until(&mut cx, window, "the name saved elsewhere", |cx| cx.update(|cx| name.read(cx).value() == "Max"));
 
@@ -856,6 +854,28 @@ fn the_name_field_is_left_alone_while_the_saved_name_stays() {
 	chat_changed();
 	drain_live(&mut cx);
 	assert_eq!(cx.update(|cx| name.read(cx).value().to_string()), "Max ", "a chat's change took the space just typed");
+}
+
+/// Shows Settings, Teacher and gives the field of the teacher's name.
+fn teacher_name_field(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Entity<InputState> {
+	cx.update(|cx| {
+		let page = frame.read(cx).settings().clone();
+		page.update(cx, |page, cx| page.select_section(SettingsSection::Teacher, cx));
+		page.read(cx).teacher.read(cx).name_input.clone()
+	})
+}
+
+/// A teacher's name still in its field is kept when the app quits or its window closes.
+#[test]
+fn quitting_or_closing_the_window_saves_the_teachers_name_being_typed() {
+	for close in [false, true] {
+		let (_scratch, app) = silent_scratch_app();
+		let (mut cx, window, frame) = open_live(app.clone(), 1200., Place::Settings);
+		let name = teacher_name_field(&mut cx, &frame);
+		cx.update_window(window, |_, window, cx| name.update(cx, |input, cx| input.set_value("Quigley", window, cx))).unwrap();
+		close_or_quit(&mut cx, window, close);
+		assert_eq!(gs_services::app::teacher_name(&app), "Quigley", "the name typed last was lost (window closed: {close})");
+	}
 }
 
 /// The start command editor holds one agent's command: it closes when another agent is picked, and

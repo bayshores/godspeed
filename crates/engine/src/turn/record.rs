@@ -285,6 +285,16 @@ impl TranscriptBuilder {
 		if blocks.len() < before {
 			emit(AgentEvent::TextRestart(step.message.clone()));
 		}
+		self.drop_empty_step();
+	}
+
+	/// Lets go of a message with nothing left in it, so that what comes next stands below all that
+	/// is there, not where the void words began.
+	fn drop_empty_step(&mut self) {
+		if self.step.as_mut().is_some_and(|step| !step.closed && Self::blocks(step).is_empty()) {
+			self.step = None;
+			self.messages.append(&mut self.waiting_results);
+		}
 	}
 
 	/// One message's whole words, checked: they replace what streamed.
@@ -463,6 +473,7 @@ impl TranscriptBuilder {
 	/// or a paragraph still being written stays open, and `close` puts its message before the
 	/// marker: closed there, the record would keep that paragraph cut off and then whole.
 	pub fn own_tool_start(&mut self, raw_id: &str, name: &str, input: &Json, emit: &mut dyn FnMut(AgentEvent)) {
+		self.drop_empty_step();
 		let call_id = self.claim(raw_id);
 		let should_close_text = self.step.as_ref().is_some_and(|step| {
 			!step.closed
@@ -875,6 +886,37 @@ mod tests {
 			b.finish(&End::Completed, emit)
 		});
 		assert_eq!(shape(&messages), ["c1", "result c1", "Groups."]);
+	}
+
+	#[test]
+	fn words_after_a_row_stand_below_it_once_all_the_words_above_it_are_void() {
+		let written_on = |b: &mut TranscriptBuilder, emit: &mut dyn FnMut(AgentEvent)| {
+			b.own_tool_start("r1", "Read", &json!({ "file_path": "a.rs" }), emit);
+			b.text_done("Groups.".to_owned(), emit);
+			b.finish(&End::Completed, emit)
+		};
+		let (_, messages) = played(|b, emit| {
+			b.text_done("Lists.".to_owned(), emit);
+			b.take_back(&["Lists.".to_owned()], &[], emit);
+			written_on(b, emit)
+		});
+		assert_eq!(shape(&messages), ["", "Groups."]);
+		assert_eq!(messages[0]["customType"].as_str(), Some(OWN_TOOL_MARKER));
+		let (_, messages) = played(|b, emit| {
+			b.delta("Lis", None, emit);
+			b.restart_text(emit);
+			written_on(b, emit)
+		});
+		assert_eq!(shape(&messages), ["", "Groups."]);
+		// The new reply has read the line the learner sent meanwhile.
+		let (_, messages) = played(|b, emit| {
+			b.text_done("Lists.".to_owned(), emit);
+			b.steer(json!({ "role": "user", "content": [{ "type": "text", "text": "Why?" }] }));
+			b.take_back(&["Lists.".to_owned()], &[], emit);
+			b.text_done("Groups.".to_owned(), emit);
+			b.finish(&End::Completed, emit)
+		});
+		assert_eq!(shape(&messages), ["Why?", "Groups."]);
 	}
 
 	#[test]

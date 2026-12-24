@@ -15,7 +15,7 @@ use super::focus;
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
-use super::scroll_edges::under_panel_fades;
+use super::scroll_edges::{clear_of_fades, under_panel_fades};
 use super::words::{Role, Words};
 use super::{ctl, reg};
 use crate::derive::space_dialog::ALL_CLOSED;
@@ -84,9 +84,8 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 		}
 		// The row the arrows went to comes into sight, clear of the fade at the edge.
 		if let Some(row) = moved.bounds_for_item(at) {
-			let (view, fade) = (moved.bounds(), px(pixel::DITHER_BAND));
-			let (top, bottom) = (row.top() - view.top() - fade, row.bottom() - view.top() + fade);
-			if let Some(to) = scroll::in_sight((top, bottom), glide.resting(&moved), view.size.height) {
+			let view = moved.bounds();
+			if let Some(to) = clear_of_fades((row.top() - view.top(), row.bottom() - view.top()), glide.resting(&moved), view.size.height) {
 				glide.to(to);
 			}
 		}

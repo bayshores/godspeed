@@ -113,7 +113,7 @@ fn open_card(menu_id: SharedString, trigger: Key, agent: FolderAgent, spec: Mode
 			let drawn = CardSpec { page, name: &name, host: &host, feed: &feed, setup: &setup, agent, room, open_gen: phase.open_gen, on_pick_model, on_pick_effort };
 			let body = model_card::draw(&drawn, &card, window, cx);
 			let menu = &cx.look().tokens.menu;
-			let look = Surface { fill: menu.fill, size: popup::Size::even(menu.width, menu.padding), most: None };
+			let look = Surface { fill: menu.fill, size: popup::Size::even(menu.width, menu.padding), most: None, rows: None };
 			popup::surface(&name, look, phase, false, body, window, cx)
 		},
 		window,

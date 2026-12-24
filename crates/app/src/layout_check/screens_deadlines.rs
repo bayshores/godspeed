@@ -320,7 +320,7 @@ pub(super) fn prepare_empty_late_deadline(cx: &mut HeadlessAppContext, window: A
 	settle(cx, window);
 }
 
-fn sample_homework_detail(now_ms: i64) -> DeadlineDetailData {
+pub(super) fn sample_homework_detail(now_ms: i64) -> DeadlineDetailData {
 	let deadlines = sample_deadlines_list(now_ms);
 	let files = sample_files(now_ms);
 	let deadline = deadlines[1].clone();

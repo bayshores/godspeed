@@ -4,7 +4,6 @@
 use std::collections::{HashMap, HashSet};
 
 use gs_core::spaces::space_path::path_lesson_note;
-use gs_core::study::progress::{graph_topics_of, with_graph_topics};
 use gs_core::study::review::reviewable_topics;
 use gs_core::study::study::{MAX_STUDY_FACTS, NEAREST_FACTS, deadline_study_topic_ids, fact_space_order, nearest_topics, study_topics, topic_study};
 use gs_json::{Json, Obj, json};
@@ -87,8 +86,8 @@ pub(crate) fn deadline_study_for(app: &App, space_id: &str, deadline_id: &str) -
 	let Some(progress) = progress_for(app, space_id, None)? else { return Ok(None) };
 	let Some(deadline) = deadline_row(&progress, deadline_id) else { return Ok(None) };
 	let today = progress["today"].str_or_empty();
-	let studied = with_graph_topics(&studied_on(app, space_id, today), &graph_topics_of(&progress["path"]));
-	let reviews = space_reviews(app, space_id).on_graph_topics(&progress);
+	let reviews = space_reviews(app, space_id).on_graph_topics(app, Some(space_id), &progress)?;
+	let studied = reviews.with_topics_of(&studied_on(app, space_id, today), &progress);
 	let reviewed = reviewable_topics(&reviews.items);
 	let topic_ids = deadline_study_topic_ids(today, deadline, progress["topics"].items(), &reviewed);
 	let study = topic_study_in(app, Some(space_id), &progress, &topic_ids, Some(&studied));
@@ -187,6 +186,23 @@ mod tests {
 		(space_id, deadline_id)
 	}
 
+	/// Regroups the topics of an `ml_space`: Cross-validation goes on as `topic_id` with facts enough
+	/// to fill a session alone, so what else is studied depends on its turn.
+	fn cross_validation_fills_a_session(app: &App, space_id: &str, topic_id: &str) {
+		use gs_store::graph::Ledger;
+		let scope = Some(space_id);
+		let mut members = vec![json!("n_cv")];
+		for n in 1..MAX_STUDY_FACTS {
+			let id = format!("n_cv_{n}");
+			app.stores.graphs.append(scope, Ledger::Nodes, &json!({ "id": id, "name": id, "statement": "Folds.", "aliases": [], "createdAt": "t", "provenance": [] })).unwrap();
+			members.push(json!(id));
+		}
+		let mut topics = app.stores.graphs.read_topics(scope).unwrap().unwrap()["topics"].items().to_vec();
+		topics[0].try_set("id", topic_id).unwrap();
+		topics[0].try_set("members", members).unwrap();
+		app.stores.graphs.append(scope, Ledger::Topics, &json!({ "at": "t2", "topics": topics })).unwrap();
+	}
+
 	/// A Study session on the deadline whose messages are `messages`.
 	fn study_session(app: &App, space_id: &str, deadline_id: &str, nodes: &[&str], messages: &[Json]) {
 		let chat_id = app.stores.chats.create_chat("Study", Some("study"), Some(space_id), Some(deadline_id), &[]).unwrap()["id"].str_or_empty().to_owned();
@@ -215,28 +231,32 @@ mod tests {
 	}
 
 	#[test]
+	fn a_topic_studied_today_waits_its_turn_under_the_id_a_regrouping_gave_it() {
+		let root = scratch_dir("study-start-regrouped-today");
+		let app = test_app(&root);
+		let (space_id, deadline_id) = ml_space(&app, 1);
+		cross_validation_fills_a_session(&app, &space_id, "tpc_new");
+		assert_eq!(planned(&app, &space_id, &deadline_id), ["tpc_new"]);
+
+		// A topic answered wrong needs work the most, so it is first again on any other day.
+		let mut wrong = hinted("1", "tpc_cv", "n_cv");
+		wrong[2].try_set("content", json!([{ "type": "toolCall", "id": "c-1", "name": "conclude", "arguments": { "outcome": "movedOn" } }])).unwrap();
+		study_session(&app, &space_id, &deadline_id, &["tpc_cv"], &wrong);
+		assert_eq!(planned(&app, &space_id, &deadline_id), ["tpc_gd", "tpc_ms", "tpc_of", "tpc_rg"], "Study moves on to the others");
+	}
+
+	#[test]
 	fn a_path_lesson_today_counts_as_studying_the_graph_topic_of_its_name() {
-		use gs_store::graph::Ledger;
 		let root = scratch_dir("study-start-path-today");
 		let app = test_app(&root);
 		let (space_id, deadline_id) = ml_space(&app, 1);
-		let scope = Some(space_id.as_str());
 		app.stores.spaces.rewrite_space(&space_id, |r| {
 			let mut next = r.clone();
 			let path = json!({ "goal": "ml", "topics": [{ "id": "pth_cv", "name": "Cross-validation", "covers": "Folds." }] });
 			next.as_obj_mut().unwrap().insert("path", path);
 			next
 		}).unwrap();
-		// Cross-validation alone fills a session, so what else is studied depends on its turn.
-		let mut members = vec![json!("n_cv")];
-		for n in 1..MAX_STUDY_FACTS {
-			let id = format!("n_cv_{n}");
-			app.stores.graphs.append(scope, Ledger::Nodes, &json!({ "id": id, "name": id, "statement": "Folds.", "aliases": [], "createdAt": "t", "provenance": [] })).unwrap();
-			members.push(json!(id));
-		}
-		let mut topics = app.stores.graphs.read_topics(scope).unwrap().unwrap()["topics"].items().to_vec();
-		topics[0].as_obj_mut().unwrap().insert("members", members);
-		app.stores.graphs.append(scope, Ledger::Topics, &json!({ "at": "t2", "topics": topics })).unwrap();
+		cross_validation_fills_a_session(&app, &space_id, "tpc_cv");
 		assert_eq!(planned(&app, &space_id, &deadline_id), ["tpc_cv"]);
 
 		study_session(&app, &space_id, &deadline_id, &["pth_cv"], &[]);

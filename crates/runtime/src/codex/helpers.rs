@@ -35,6 +35,12 @@ impl Helpers {
 		self.turns.remove(thread);
 	}
 
+	/// godspeed opened `thread` itself, so it is nobody's helper.
+	pub fn opened(&mut self, thread: &str) {
+		self.parents.remove(thread);
+		self.turns.remove(thread);
+	}
+
 	/// The turn a helper runs now.
 	pub fn turn(&self, helper: &str) -> Option<String> {
 		self.turns.get(helper).cloned()
@@ -87,6 +93,16 @@ mod tests {
 		assert_eq!(forgotten, ["child", "grandchild"]);
 		assert!(helpers.running("top").is_empty());
 		assert_eq!(helpers.running("elsewhere").len(), 1);
+	}
+
+	#[test]
+	fn a_thread_godspeed_opened_is_nobodys_helper() {
+		let mut helpers = Helpers::default();
+		helpers.link("child", "top");
+		helpers.turn_started("child", "t1".into());
+		helpers.opened("child");
+		assert_eq!(helpers.root("child"), "child");
+		assert!(helpers.running("top").is_empty() && helpers.running("child").is_empty());
 	}
 
 	#[test]

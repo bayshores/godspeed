@@ -3,14 +3,12 @@
 mod epub;
 mod epub_lines;
 pub mod fingerprint;
-mod html_attr;
 mod inflate;
 mod ioerr;
-mod mathml;
 pub mod office;
-mod office_math;
 mod smart_art;
 mod symbol_font;
+mod table_rows;
 pub mod text;
 pub mod walk;
 mod word_lists;

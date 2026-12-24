@@ -18,14 +18,14 @@ use crate::kit::agent_card::{AgentSetupState, AgentSwitcher, agent_switcher};
 use crate::kit::changing::{changing_list, layers_now};
 use crate::kit::menu::{self, MenuEnd, MenuItem, RowHost};
 use crate::kit::model_key::OnPick;
-use crate::kit::scroll_edges::under_panel_fades;
+use crate::kit::scroll_edges::{clear_of_fades, under_panel_fades};
 use crate::kit::slider::{self, DiscreteSliderSpec};
 use crate::kit::words::{Role, Words, width_of};
 use crate::kit::{glass, keys, marks, reg};
 use crate::look::ActiveLook as _;
 use crate::look::glass::Glass;
 use crate::motion::glide::glide;
-use crate::motion::scroll::{in_sight, place};
+use crate::motion::scroll::place;
 use crate::motion::seconds_since;
 use crate::motion::words::{Pace, WordsChange};
 use crate::records::agent_models::ModelList;
@@ -65,7 +65,7 @@ impl View {
 	fn show_row(&self, at: usize, height: Pixels, cx: &App) {
 		let row = cx.look().tokens.menu.short_row;
 		let top = row * at as f32;
-		if let Some(y) = in_sight((top, top + row), -self.scroll.offset().y, height) {
+		if let Some(y) = clear_of_fades((top, top + row), -self.scroll.offset().y, height) {
 			place(&self.scroll, y);
 		}
 	}

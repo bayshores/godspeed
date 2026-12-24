@@ -115,6 +115,12 @@ async function finish(ran: ReturnType<typeof idleRun>, group: number) {
 	return { ...result, outlived };
 }
 
+/** A command that runs `command` in a group of its own, as `timeout` does, and writes that group to `out`. */
+function inOwnGroup(command: string, out: string) {
+	const code = `const { spawn } = require("node:child_process"); const child = spawn("/bin/sh", ["-c", ${JSON.stringify(command)}], { detached: true, stdio: "ignore" }); require("node:fs").writeFileSync(${JSON.stringify(out)}, String(child.pid)); child.on("exit", (code) => process.exit(code));`;
+	return `${JSON.stringify(process.execPath)} -e '${code}'`;
+}
+
 /** A command that keeps one CPU busy for four seconds without starting any other process. */
 const BUSY = `${JSON.stringify(process.execPath)} -e 'const end = Date.now() + 4000; while (Date.now() < end);'`;
 
@@ -187,6 +193,16 @@ describe("heavy lock", { concurrency: true }, () => {
 		assert.equal(groupRuns(group), false);
 	});
 
+	it("stops what the job runs in a group of its own too when the holder is stopped", async () => {
+		const lock = freshLock();
+		const out = path.join(path.dirname(lock), "group");
+		const job = holder(lock, inOwnGroup("sleep 30; :", out));
+		await until(() => fs.existsSync(out) && fs.readFileSync(out, "utf8") !== "");
+		job.kill("SIGTERM");
+		await until(() => !taken(lock));
+		assert.equal(groupRuns(Number(fs.readFileSync(out, "utf8"))), false);
+	});
+
 	it("keeps the lock held while the job of a holder killed alone still runs", async () => {
 		const lock = freshLock();
 		const job = holder(lock, "sleep 30; :");
@@ -246,6 +262,21 @@ describe("heavy idle limit", { concurrency: true }, () => {
 			assert.ok(fs.readdirSync(path.join(tmp, "heavy-stuck", folder as string)).length > 0, "no samples were saved");
 			assert.match(printed, /Samples of its processes are in /);
 		}
+	});
+
+	it("stops what a stuck job runs in a group of its own with it", async () => {
+		const lock = freshLock();
+		const out = path.join(path.dirname(lock), "group");
+		const { code, printed } = await idleRun(lock, inOwnGroup("sleep 12; :", out), "0.05");
+		assert.equal(code, 124, printed);
+		assert.equal(groupRuns(Number(fs.readFileSync(out, "utf8"))), false);
+	});
+
+	it("does not stop a job whose work goes on in a group of its own past the limit", async () => {
+		const lock = freshLock();
+		const work = "i=0; while [ $i -lt 25 ]; do sleep 0.2; i=$((i + 1)); done";
+		const { code, printed } = await idleRun(lock, inOwnGroup(work, path.join(path.dirname(lock), "group")), "0.05");
+		assert.equal(code, 0, printed);
 	});
 
 	it("does not stop a job that keeps a CPU busy past the limit", async () => {
@@ -318,6 +349,25 @@ describe("heavy idle limit", { concurrency: true }, () => {
 		const { code, printed, outlived } = await finish(ran, groupOf(lock) as number);
 		assert.equal(code, 0, printed);
 		assert.equal(outlived, false);
+	});
+
+	it("does not take a job for stuck while ps says nothing, and still stops it on a signal", async () => {
+		const lock = freshLock();
+		const tools = path.join(path.dirname(lock), "tools");
+		fs.mkdirSync(tools);
+		fs.writeFileSync(path.join(tools, "ps"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		const env = { ...process.env, HEAVY_IDLE_MINUTES: "0.02", PATH: `${tools}:${process.env.PATH}` };
+		const ran = runJob(lock, "sleep 30; :", env);
+		await until(() => taken(lock) && groupOf(lock) !== undefined);
+		const { pid, group } = JSON.parse(fs.readlinkSync(lock)) as { pid: number; group: number };
+		// Past the 1.2-second limit, twice over.
+		await new Promise((resolve) => setTimeout(resolve, 3500));
+		assert.equal(groupRuns(group), true);
+		process.kill(pid, "SIGTERM");
+		const { code, printed, outlived } = await finish(ran.then((result) => ({ ...result, tmp: "" })), group);
+		assert.equal(code, 143, printed);
+		assert.equal(outlived, false);
+		assert.equal(taken(lock), false);
 	});
 
 	it("still stops the job and frees the lock when the samples folder cannot be made", async () => {

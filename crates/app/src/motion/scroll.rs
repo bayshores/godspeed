@@ -115,7 +115,7 @@ const FRAME: f64 = 1. / 120.;
 const HELD: f64 = 0.05;
 
 /// A scroll the app makes by itself: Find showing a found place, a cited page in the Document
-/// panel, the page asked for in the open file, a row of Search or of Move lesson walked out of
+/// panel, the page asked for in the open file, a row of a menu, Search or Move lesson walked out of
 /// sight, a space's page and the sidebar's lists going back to their top as a switch slides their
 /// words, the chat going back to an answer or pinning a new check to its top, and the Plan tab
 /// going back to its top for a new problem. The view glides there on the Zen spring from where it

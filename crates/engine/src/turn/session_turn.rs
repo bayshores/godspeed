@@ -718,7 +718,7 @@ impl SessionTurn {
 				let alone = self.host.runs_alone(&call.name);
 				calls.push(Call { block, answer: reply }, alone);
 			}
-			SessionEvent::Approval { ask, reply } => {
+			SessionEvent::Approval { ask, mut reply } => {
 				if self.abort.is_aborted() {
 					let _ = reply.send(Verdict { allow: false, message: None });
 					return;
@@ -742,6 +742,8 @@ impl SessionTurn {
 					let verdict = tokio::select! {
 						biased;
 						() = cancel.aborted() => Verdict { allow: false, message: None },
+						// The agent waits for no answer any more: the card goes with `wait`.
+						() = reply.closed() => return,
 						verdict = wait => verdict,
 					};
 					let _ = reply.send(verdict);

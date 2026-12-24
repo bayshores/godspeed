@@ -28,7 +28,7 @@ use place::{Placed, placed};
 pub(crate) use place::{Bar, bar_edge, bar_span};
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use place::POPUP_EDGE;
-pub(crate) use surface::{Size, Surface, sheet_surface, surface};
+pub(crate) use surface::{Size, Surface, sheet_surface, surface, tallest};
 
 const TRIGGER_CONTEXT: &str = "Popover";
 const CONTENT_CONTEXT: &str = "PopoverContent";
@@ -51,9 +51,9 @@ pub(crate) struct PopupPhase {
 	pub(crate) resumed: Resumed,
 	/// Monotonic count of opens so lazy pop-up bodies reset per-open state without an eager `on_open` hook.
 	pub(crate) open_gen: u64,
-	/// The most height a floating pop-up may take on its side of its key, once the Kit has measured
-	/// it: down to the window's edge, or up to the lowest bar above the key. `surface` holds the
-	/// body inside it.
+	/// The most height a pop-up may take: a hanging one from its bar down to the window's edge, a
+	/// floating one on its side of its key once the Kit has measured it, down to the window's edge
+	/// or up to the lowest bar above the key. `surface` holds the body inside it.
 	pub(crate) room: Option<Pixels>,
 	/// How wide its key was last drawn, for a pop-up that must not be wider than its key.
 	pub(crate) key_width: Option<Pixels>,
@@ -119,7 +119,7 @@ pub(crate) fn blend(from: f32, share: f32) -> f32 {
 /// the menu has come under is never a pick.
 const DRAG_OFF: f32 = 4.;
 
-/// The least a floating pop-up's body shrinks to, whatever the room: its head and two rows.
+/// The least a pop-up's body shrinks to, whatever the room: its head and two rows.
 fn least(cx: &App) -> Pixels {
 	cx.look().tokens.menu.row * 3.
 }
@@ -563,7 +563,7 @@ fn card_with<T: Trigger>(spec: HostSpec, trigger: T, size: Size, body: impl FnOn
 		trigger,
 		move |control, phase, window, cx| {
 			let look = &cx.look().tokens.card;
-			let look = Surface { fill: look.fill, size, most: None };
+			let look = Surface { fill: look.fill, size, most: None, rows: None };
 			let body = body(control, window, cx);
 			surface(&name, look, phase, hang, body, window, cx)
 		},

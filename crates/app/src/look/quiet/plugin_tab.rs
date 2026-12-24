@@ -1,6 +1,6 @@
-//! Quiet host view for a Space plugin tab (`Place::Plugin { space, plugin }`).
+//! Quiet host view for a space plugin's page (`Place::Plugin { space, plugin }`).
 //! The plugin itself runs on demand in `browser::PluginSession`'s dedicated Wry `PageWindow`;
-//! this tab shows its title, what it does and uses, live window status, and Open/Focus/Close controls.
+//! this page shows its title, what it does and uses, live window status, and Open/Focus/Close controls.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -19,7 +19,7 @@ use crate::look::compose::Room;
 
 const PAGE: &str = "plugin-tab";
 
-/// Everything needed to compose a Space plugin tab.
+/// Everything needed to compose a space plugin's page.
 pub(crate) struct PluginTabModel {
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) bar: Option<Entity<LessonBar>>,
@@ -29,7 +29,7 @@ pub(crate) struct PluginTabModel {
 	pub(crate) teacher: SharedString,
 }
 
-/// Renders the Space plugin tab host view, or `"This page doesn't exist."` when the plugin is
+/// Renders the space plugin's page, or `"This page doesn't exist."` when the plugin is
 /// uninstalled or switched off.
 pub(crate) fn plugin_tab(model: &PluginTabModel, room: Room, cx: &mut App) -> AnyElement {
 	let Some(bar_entity) = &model.bar else {

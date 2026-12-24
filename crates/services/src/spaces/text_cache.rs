@@ -24,7 +24,7 @@ pub(super) fn reading_of(name: &str) -> Option<&'static str> {
 	if is_recording_file(name) {
 		return None;
 	}
-	Some(if extension_of(name) == ".pdf" { "v5" } else { "v10" })
+	Some(if extension_of(name) == ".pdf" { "v5" } else { "v11" })
 }
 
 /// A recording's text keeps the name ".v2", so the ones already saved are found.
@@ -151,6 +151,7 @@ mod tests {
 		fsx::write_text_atomic(&saved.with_file_name(format!("{file}.fp1.v6.txt")), "Q&amp;A if x  2").unwrap();
 		fsx::write_text_atomic(&saved.with_file_name(format!("{file}.fp1.v7.txt")), "CaCO_(3)heatCaO+CO_(2)").unwrap();
 		fsx::write_text_atomic(&saved.with_file_name(format!("{file}.fp1.v8.txt")), "x&=1; y&=2").unwrap();
+		fsx::write_text_atomic(&saved.with_file_name(format!("{file}.fp1.v10.txt")), "4 HW 2").unwrap();
 		assert_eq!(read_cached_text(&app, &space, file, "Lecture.mp4", "fp1").as_deref(), Some("210"));
 		let pdf = "f_bbbbbbbbbbbb";
 		fsx::write_text_atomic(&saved.with_file_name(format!("{pdf}.fp1.v2.txt")), "Capital of France?").unwrap();

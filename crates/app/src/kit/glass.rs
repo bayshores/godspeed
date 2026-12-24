@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 
 use crate::look::glass::{Glass, Light, Push, Rim};
+use crate::look::ground::PANEL_SEEN;
 use crate::look::quiet::TILE_WHITE;
 use crate::look::tint::mix;
 use crate::motion::on_a_pixel;
@@ -149,6 +150,19 @@ fn stood_on(under: &[(Bounds<Pixels>, Option<Glass>)], at: gpui_kit::Point<Pixel
 	let mut parts: Vec<Glass> = under.iter().rev().filter(|(shown, _)| shown.contains(&at)).map_while(|(_, part)| *part).collect();
 	parts.reverse();
 	parts
+}
+
+/// How black the panel that lies at `at` reads there: its shadow deepens from its top down and its
+/// light goes the other way, so a part painted as the panel's glass matches it at every height. Far
+/// down in a tall panel, and where none was painted, it is `PANEL_SEEN`.
+pub(crate) fn panel_black(at: gpui_kit::Point<Pixels>) -> f32 {
+	let panel = UNDER.with_borrow(|under| under.iter().rev().filter(|(shown, _)| shown.contains(&at)).map_while(|(shown, part)| part.map(|glass| (*shown, glass))).find(|(_, glass)| glass.shadow));
+	let Some((shown, glass)) = panel else { return PANEL_SEEN };
+	let (alpha, down, blur) = SHADOW;
+	let below = f32::from(at.y - shown.top());
+	let shadow = alpha * ((below - down) / blur).clamp(0., 1.);
+	let change = glass.light.top - (glass.light.top + glass.light.bottom) * below / f32::from(shown.size.height).max(1.);
+	1. - (1. - shadow) * (1. - lighter(glass.fill, change).a)
 }
 
 /// Starts a frame: no glass is painted yet. The window's root calls it as it draws.

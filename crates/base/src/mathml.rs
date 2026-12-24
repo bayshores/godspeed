@@ -1,4 +1,4 @@
-//! A formula of an EPUB page (MathML) as text, in the forms Word's equations are written in.
+//! A formula of a book or a web page (MathML) as text, in the forms Word's equations are written in.
 //! MathML keeps fractions, powers and roots as elements around the characters, and which one is
 //! the bottom or the power is told only by its place, so an empty element counts and the white
 //! space between two does not.
@@ -141,13 +141,13 @@ impl Element {
 
 /// A formula as its page is read.
 #[derive(Default)]
-pub(crate) struct Formula {
+pub struct Formula {
 	open: Vec<Element>,
 	done: String,
 }
 
 impl Formula {
-	pub(crate) fn push(&mut self, text: &str) {
+	pub fn push(&mut self, text: &str) {
 		match self.open.last_mut() {
 			Some(element) if element.holds_things() && text.trim().is_empty() => {}
 			Some(element) => element.parts.push(text.to_owned()),
@@ -156,7 +156,7 @@ impl Formula {
 	}
 
 	/// A tag with this name, without its angle brackets.
-	pub(crate) fn tag(&mut self, name: &str, tag: &str) {
+	pub fn tag(&mut self, name: &str, tag: &str) {
 		if tag.starts_with('/') {
 			if let Some(at) = self.open.iter().rposition(|element| element.name == name) {
 				self.close_to(at);
@@ -190,12 +190,12 @@ impl Formula {
 		}
 	}
 
-	pub(crate) fn is_over(&self) -> bool {
+	pub fn is_over(&self) -> bool {
 		self.open.is_empty()
 	}
 
 	/// The formula's text. One that is cut off keeps what was read so far.
-	pub(crate) fn finish(mut self) -> String {
+	pub fn finish(mut self) -> String {
 		self.close_to(0);
 		self.done
 	}

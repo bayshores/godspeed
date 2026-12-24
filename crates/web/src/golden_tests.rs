@@ -84,9 +84,13 @@ const KNOWN_DIFFERENCES: &[(&str, &str)] = &[
 	("\n####### seven", "\n\\####### seven"),
 ];
 
-/// Turndown's text for /edges with the known differences applied.
-fn as_htmd_prints(turndown: &str) -> String {
-	KNOWN_DIFFERENCES.iter().fold(turndown.to_owned(), |text, (from, to)| {
+/// Turndown wrote each cell of a table as a paragraph, so an empty one was lost. A row is one line here.
+const ARTICLE_ROWS: &[(&str, &str)] = &[("\n\nCase\n\nComparisons\n\nBest\n\n1\n\nWorst\n\nlog2 n", "\n\nCase | Comparisons\n\nBest | 1\n\nWorst | log2 n")];
+const MARKUP_ROWS: &[(&str, &str)] = &[("\n\nH1\n\nH2\n\na\n\nb _c_", "\n\nH1 | H2\n\na | b _c_")];
+
+/// Turndown's text for a page with the known differences applied.
+fn with_differences(turndown: &str, known: &[(&str, &str)]) -> String {
+	known.iter().fold(turndown.to_owned(), |text, (from, to)| {
 		assert!(text.contains(from), "the difference {from:?} no longer applies");
 		text.replace(from, to)
 	})
@@ -122,7 +126,9 @@ async fn web_fetch_matches_the_typescript() {
 		let got = got.replace(&server.origin, "http://127.0.0.1:PORT");
 		let want = case["output"].as_str().unwrap();
 		let want = match name {
-			"/edges" => as_htmd_prints(want),
+			"/edges" => with_differences(want, KNOWN_DIFFERENCES),
+			"/article" | "/xhtml" | "/moved" | "/moved-twice" => with_differences(want, ARTICLE_ROWS),
+			"/markup" => with_differences(want, MARKUP_ROWS),
 			// Node reads every page as UTF-8; one that names no encoding and is not UTF-8 is read as Windows-1252.
 			"/bad-utf8" => want.replace("hi\u{fffd}!\u{fffd}", "hi\u{ff}!\u{e2}\u{201a}"),
 			_ => want.to_owned(),

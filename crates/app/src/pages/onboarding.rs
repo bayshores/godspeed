@@ -17,7 +17,7 @@ use crate::frame::{Frame, fill_space, say_if_refused};
 use crate::kit::agent_card::AgentSetupState;
 use crate::kit::files_in::{OnPaths, PickOptions, pick_paths};
 use crate::motion::scroll;
-use crate::records::files_ops::{copy_paths_into_space, drop_into_space, link_folder_now};
+use crate::records::files_ops::drop_into_space;
 use crate::records::settings_page::patch_general_now;
 use crate::sound::Sound;
 
@@ -30,30 +30,44 @@ pub(crate) enum OnboardingStep {
 	Done,
 }
 
-/// Optional notes chosen in Step 2: a linked folder or files to copy into the new space.
+/// Optional notes chosen in Step 2: a folder to link, files to copy into the new space, or a drop
+/// of a folder among other things, `folder` being the one of `paths` to link.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum OnboardingPicked {
 	Folder(PathBuf),
 	Files(Vec<PathBuf>),
+	Mixed { folder: PathBuf, paths: Vec<PathBuf> },
+}
+
+impl OnboardingPicked {
+	fn into_paths(self) -> Vec<PathBuf> {
+		match self {
+			OnboardingPicked::Folder(folder) => vec![folder],
+			OnboardingPicked::Files(paths) | OnboardingPicked::Mixed { paths, .. } => paths,
+		}
+	}
 }
 
 /// Summary line for the Step 2 notes well.
 pub(crate) fn picked_summary(picked: Option<&OnboardingPicked>) -> Option<String> {
-	let picked = picked?;
-	match picked {
-		OnboardingPicked::Folder(path) => Some(format!("Folder: {}", path.display())),
+	Some(match picked? {
+		OnboardingPicked::Folder(path) => format!("Folder: {}", path.display()),
 		OnboardingPicked::Files(paths) => {
-			let names: Vec<String> = paths
-				.iter()
-				.map(|p| p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned())
-				.collect();
-			let count = names.len();
-			let preview: Vec<&str> = names.iter().take(3).map(String::as_str).collect();
-			let suffix = if count > 3 { ", …" } else { "" };
-			let noun = if count == 1 { "file" } else { "files" };
-			Some(format!("{count} {noun}: {}{suffix}", preview.join(", ")))
+			let noun = if paths.len() == 1 { "file" } else { "files" };
+			format!("{} {noun}: {}", paths.len(), first_names(paths.iter()))
 		}
-	}
+		OnboardingPicked::Mixed { folder, paths } => {
+			let others = || paths.iter().filter(|path| *path != folder);
+			format!("Folder: {}, and {} more: {}", folder.display(), others().count(), first_names(others()))
+		}
+	})
+}
+
+/// The names of the first three of `paths`, and a sign that there are more.
+fn first_names<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> String {
+	let names: Vec<&str> = paths.map(|path| path.file_name().and_then(|name| name.to_str()).unwrap_or("file")).collect();
+	let more = if names.len() > 3 { ", …" } else { "" };
+	format!("{}{more}", names[..names.len().min(3)].join(", "))
 }
 
 /// The space made on the space step, with the name it was last saved under.
@@ -199,10 +213,7 @@ impl OnboardingPage {
 		}
 		if let Some(made) = &self.made_space {
 			let Some(app) = &self.app else { return };
-			let paths = match picked {
-				OnboardingPicked::Folder(folder) => vec![folder],
-				OnboardingPicked::Files(paths) => paths,
-			};
+			let paths = picked.into_paths();
 			fill_space(app, "onboarding-late-pick", made.id.clone(), move |app, space| drop_into_space(app, space, &paths), say_if_refused, cx);
 		} else if self.over || self.busy {
 			say_refused("Your notes weren't added, because setup ended without a space. Add them under Files in a space's sidebar.".into(), cx);
@@ -229,14 +240,15 @@ impl OnboardingPage {
 		}
 	}
 
-	/// Files dropped on Notes and slides, as the Tauri app takes them: a folder among them is
-	/// linked, else the files are added.
+	/// Things dropped on Notes and slides, taken as a space's Files take a drop: the first folder
+	/// among them is linked, and the files are added.
 	pub(crate) fn drop_notes(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
 		let picked = match paths.iter().find(|path| path.is_dir()) {
-			Some(folder) => OnboardingPicked::Folder(folder.clone()),
+			Some(folder) if paths.len() == 1 => OnboardingPicked::Folder(folder.clone()),
+			Some(folder) => OnboardingPicked::Mixed { folder: folder.clone(), paths },
 			None => OnboardingPicked::Files(paths),
 		};
 		self.show_picked(picked, cx);
@@ -294,7 +306,7 @@ impl OnboardingPage {
 					}
 					None => create_first_space(&app, &name)?,
 				};
-				let failed = picked.and_then(|picked| attach_picked(&app, &id, picked).err());
+				let failed = picked.and_then(|picked| drop_into_space(&app, &id, &picked.into_paths()).err());
 				Ok((MadeSpace { id, name }, failed))
 			},
 			move |this, res, cx| this.finish_space_save(sent.as_ref(), res, cx),
@@ -419,13 +431,6 @@ fn create_first_space(app: &Arc<gs_services::App>, name: &str) -> Result<SharedS
 	Ok(id.to_owned().into())
 }
 
-fn attach_picked(app: &Arc<gs_services::App>, space_id: &str, picked: OnboardingPicked) -> Result<(), String> {
-	match picked {
-		OnboardingPicked::Folder(path) => link_folder_now(app, space_id, &path.to_string_lossy()),
-		OnboardingPicked::Files(paths) => copy_paths_into_space(app, space_id, &paths),
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -450,6 +455,12 @@ mod tests {
 			])))
 			.as_deref(),
 			Some("4 files: a.pdf, b.pdf, c.pdf, …")
+		);
+		let course = PathBuf::from("/tmp/course");
+		let paths = vec![PathBuf::from("/tmp/syllabus.pdf"), course.clone()];
+		assert_eq!(
+			picked_summary(Some(&OnboardingPicked::Mixed { folder: course, paths })).as_deref(),
+			Some("Folder: /tmp/course, and 1 more: syllabus.pdf")
 		);
 	}
 }

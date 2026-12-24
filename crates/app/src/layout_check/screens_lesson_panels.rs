@@ -18,7 +18,7 @@ use super::screens_haptics::{drag_to, let_go, press};
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_moves::new_space;
 use super::scroll_glides::{bounds, cite, down, next_frame, wheel};
-use super::{HEIGHT, WIDTHS, bring_to_front, check_dialog_rules, check_frame_rules, check_problem_shown, frames_asked_at_rest, go_to_another_app, open_in, open_whole_in, sample_pixel, settle, tab_to, views};
+use super::{HEIGHT, WIDTHS, bring_to_front, check_dialog_rules, check_frame_rules, check_problem_shown, close_or_quit, frames_asked_at_rest, go_to_another_app, open_in, open_whole_in, sample_pixel, settle, tab_to, views};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, LessonDocument, PageBox};
 use crate::headless;
 use crate::kit::one_window::TWO_COL_AT;
@@ -369,20 +369,56 @@ fn leaving_the_title_keeps_the_keyboard_where_the_learner_went() {
 	}
 }
 
-/// The services' save ends after the learner has gone on, and leaves the keyboard there too.
-#[test]
-fn a_title_saved_by_the_services_leaves_the_keyboard_in_find() {
-	let (_scratch, app) = silent_scratch_app();
-	let space_id = new_space(&app);
+/// Opens a saved chat titled "Eigenvalues", and gives its page and id with the window.
+fn open_a_saved_chat(app: &Arc<gs_services::App>) -> (HeadlessAppContext, AnyWindowHandle, Entity<LessonPage>, String) {
+	let space_id = new_space(app);
 	let chat = app.stores.chats.create_chat("Eigenvalues", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(chat.clone().into()));
 	let page = cx.update(|cx| frame.read(cx).lesson().clone());
 	wait_until(&mut cx, window, "the chat", |cx| cx.update(|cx| page.read(cx).is_record_loaded() && &*page.read(cx).title == "Eigenvalues"));
 	bring_to_front(&mut cx, window);
+	(cx, window, page, chat)
+}
+
+fn saved_title(app: &gs_services::App, chat: &str) -> String {
+	app.stores.chats.get_chat(chat).unwrap()["title"].str_or_empty().to_owned()
+}
+
+/// The services' save ends after the learner has gone on, and leaves the keyboard there too.
+#[test]
+fn a_title_saved_by_the_services_leaves_the_keyboard_in_find() {
+	let (_scratch, app) = silent_scratch_app();
+	let (mut cx, window, page, chat) = open_a_saved_chat(&app);
 	rename_then_press(&mut cx, window, &page, Some("Eigenvectors"), "cmd-f");
 	wait_until(&mut cx, window, "the title to be saved", |cx| !cx.update(|cx| page.read(cx).is_renaming()));
-	assert_eq!(app.stores.chats.get_chat(&chat).unwrap()["title"].str_or_empty(), "Eigenvectors", "leaving the field did not save the title");
+	assert_eq!(saved_title(&app, &chat), "Eigenvectors", "leaving the field did not save the title");
 	assert!(find_has_the_keyboard(&mut cx, window, &page), "the save took the keyboard from Find");
+}
+
+/// A title still in its field is kept when the app quits or its window closes, unless Esc dropped it.
+#[test]
+fn quitting_or_closing_the_window_saves_the_title_being_typed() {
+	for (close, key, kept) in [(false, "left", "Eigenvectors"), (true, "left", "Eigenvectors"), (true, "escape", "Eigenvalues")] {
+		let (_scratch, app) = silent_scratch_app();
+		let (mut cx, window, page, chat) = open_a_saved_chat(&app);
+		rename_then_press(&mut cx, window, &page, Some("Eigenvectors"), key);
+		assert_eq!(saved_title(&app, &chat), "Eigenvalues", "the title was saved before the app closed");
+		close_or_quit(&mut cx, window, close);
+		assert_eq!(saved_title(&app, &chat), kept, "the title after {key} (window closed: {close})");
+	}
+}
+
+/// The teacher or another window can name the chat while its title's field is open.
+#[test]
+fn a_title_field_left_as_it_opened_keeps_the_name_the_chat_got_since() {
+	let (_scratch, app) = silent_scratch_app();
+	let (mut cx, window, page, chat) = open_a_saved_chat(&app);
+	rename_then_press(&mut cx, window, &page, None, "left");
+	app.stores.chats.rename_chat(&chat, "Matrices").unwrap();
+	wait_until(&mut cx, window, "the new title", |cx| cx.update(|cx| &*page.read(cx).title == "Matrices"));
+	assert!(cx.update(|cx| page.read(cx).is_renaming()), "the field closed by itself");
+	close_or_quit(&mut cx, window, false);
+	assert_eq!(saved_title(&app, &chat), "Matrices");
 }
 
 /// A read-only chat keeps its open problem and plan: neither its More menu nor Esc offers to

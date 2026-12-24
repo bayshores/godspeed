@@ -16,7 +16,7 @@ use gs_core::messages::input_events::stamped_quiz_answer;
 use gs_core::messages::lesson_markers::{QUICK_CHECK, new_review_marker};
 use gs_core::session::plan::plan_running_now;
 use gs_core::study::kept::kept_for;
-use gs_core::study::progress::{graph_topics_of, with_graph_topics};
+use gs_core::study::progress::graph_topics_of;
 use gs_core::study::review::{ReviewSitting, ReviewSpace, item_key, pick_reviews, review_window_open, teaching_topics};
 use gs_core::study::topic_end::sitting_start;
 use gs_json::{Json, json};
@@ -132,7 +132,6 @@ fn scope_picks_with(
 	let mut topics: Vec<Json> = progress["topics"].as_arr().cloned().unwrap_or_default();
 	topics.sort_by_key(rank);
 	let graph_topics = graph_topics_of(&progress["path"]);
-	let teaching = &with_graph_topics(teaching, &graph_topics);
 	let mut seen: HashSet<String> = topics.iter().filter_map(|t| t["id"].as_str().map(str::to_owned)).collect();
 	for path_topic in progress["path"]["topics"].items() {
 		if let Some(id) = path_topic["id"].as_str().filter(|id| !graph_topics.contains_key(id))
@@ -153,7 +152,8 @@ fn scope_picks_with(
 		}
 		pick
 	};
-	let reviews = reviews.on_graph_topics(&progress);
+	let reviews = reviews.on_graph_topics(app, scope, &progress)?;
+	let teaching = &reviews.with_topics_of(teaching, &progress);
 	if scope.is_none() {
 		let items: Vec<Json> = reviews.items.iter().map(|i| with_scoped_node(i, i["of"]["chatId"].str_or_empty())).collect();
 		let answers: Vec<Json> = reviews.answers.iter().map(|a| with_scoped_node(a, a["chatId"].str_or_empty())).collect();
@@ -328,6 +328,8 @@ pub fn skip_review(app: &App, chat_id: &str, of: &Json) -> Result<ReviewReply, S
 
 #[cfg(test)]
 mod tests {
+	use gs_store::graph::Ledger;
+
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
 
@@ -415,7 +417,6 @@ mod tests {
 
 	#[test]
 	fn a_path_topic_and_the_graph_topic_of_its_name_share_one_schedule() {
-		use gs_store::graph::Ledger;
 		let root = scratch_dir("review-path-and-graph");
 		let app = test_app(&root);
 		let space_id = space_with_git_path(&app);
@@ -433,6 +434,76 @@ mod tests {
 
 		assert_eq!(answer_quick_review(&app, scope, &due[0]["of"], &right_answer()).unwrap(), ReviewReply::Done);
 		assert_eq!(due_reviews_for(&app, scope).unwrap(), Vec::<Json>::new(), "the other id is not due either");
+	}
+
+	/// Adds one fact for each of `ids`, all made at the quiz of `lesson_with_question`.
+	fn add_facts(app: &App, scope: Option<&str>, chat_id: &str, ids: &[&str]) {
+		for id in ids {
+			let fact = json!({ "id": id, "name": id, "statement": id, "aliases": [], "createdAt": "t", "provenance": [{ "chatId": chat_id, "messageId": "m1" }] });
+			app.stores.graphs.append(scope, Ledger::Nodes, &fact).unwrap();
+		}
+	}
+
+	/// Saves a grouping of the space's facts, which replaces the one before: `(id, name, facts)`.
+	fn group_facts(app: &App, scope: Option<&str>, topics: &[(&str, &str, &[&str])]) {
+		let topics: Json = topics.iter().map(|(id, name, members)| json!({ "id": id, "name": name, "members": members.iter().copied().collect::<Json>() })).collect();
+		app.stores.graphs.append(scope, Ledger::Topics, &json!({ "at": "t", "topics": topics })).unwrap();
+	}
+
+	#[test]
+	fn a_topic_merged_into_another_comes_back_under_the_one_with_most_of_its_facts() {
+		let root = scratch_dir("review-merged-topic");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Statistics" })).unwrap()["id"].str_or_empty().to_owned();
+		let scope = Some(space_id.as_str());
+		let lesson = lesson_with_question(&app, &space_id, "tpc_a", "2020-01-01T12:00:00.000Z");
+		add_facts(&app, scope, &lesson, &["n_1", "n_2", "n_3"]);
+		group_facts(&app, scope, &[("tpc_a", "Ridge penalty", &["n_1", "n_2", "n_3"])]);
+		assert_eq!(due_reviews_for(&app, scope).unwrap()[0]["topic"], json!("Ridge penalty"));
+
+		group_facts(&app, scope, &[("tpc_c", "Norms", &["n_1"]), ("tpc_b", "Regularization", &["n_2", "n_3"])]);
+		let due = due_reviews_for(&app, scope).unwrap();
+		assert_eq!(due.len(), 1, "{due:?}");
+		assert_eq!((&due[0]["topic"], &due[0]["nodeId"]), (&json!("Regularization"), &json!("tpc_a")), "the pick keeps the id its lesson used");
+
+		// A lesson whose plan still holds the lost id teaches the topic that took its facts.
+		let teaching = HashSet::from(["tpc_a".to_owned()]);
+		assert_eq!(scope_picks_with(&app, scope, &teaching, None, &HashSet::new()).unwrap().0, Vec::<Json>::new());
+
+		assert_eq!(answer_quick_review(&app, scope, &due[0]["of"], &right_answer()).unwrap(), ReviewReply::Done);
+		assert_eq!(due_reviews_for(&app, scope).unwrap(), Vec::<Json>::new(), "answered, so it rests");
+	}
+
+	#[tokio::test]
+	async fn a_question_of_a_moved_lesson_comes_back_in_its_new_space() {
+		let root = scratch_dir("review-moved-lesson");
+		let app = test_app(&root);
+		let space = |name: &str| app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].str_or_empty().to_owned();
+		let (from, to) = (space("Inbox"), space("Statistics"));
+		let lesson = lesson_with_question(&app, &from, "tpc_a", "2020-01-01T12:00:00.000Z");
+		add_facts(&app, Some(&from), &lesson, &["n_1"]);
+		group_facts(&app, Some(&from), &[("tpc_a", "Ridge penalty", &["n_1"])]);
+
+		crate::spaces::move_chat_to_space(&app, &lesson, &to).await.unwrap();
+		assert_eq!(due_reviews_for(&app, Some(&to)).unwrap(), Vec::<Json>::new(), "its facts are not read there yet");
+		add_facts(&app, Some(&to), &lesson, &["n_2"]);
+		group_facts(&app, Some(&to), &[("tpc_b", "Regularization", &["n_2"])]);
+		let due = due_reviews_for(&app, Some(&to)).unwrap();
+		assert_eq!(due.len(), 1, "{due:?}");
+		assert_eq!(due[0]["topic"], json!("Regularization"));
+		assert_eq!(due_reviews_for(&app, Some(&from)).unwrap(), Vec::<Json>::new());
+	}
+
+	#[test]
+	fn a_question_on_a_plan_the_teacher_wrote_never_comes_back_in_a_space() {
+		let root = scratch_dir("review-own-plan");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Statistics" })).unwrap()["id"].str_or_empty().to_owned();
+		let scope = Some(space_id.as_str());
+		let lesson = lesson_with_question(&app, &space_id, "n1", "2020-01-01T12:00:00.000Z");
+		add_facts(&app, scope, &lesson, &["n_1"]);
+		group_facts(&app, scope, &[("tpc_b", "Regularization", &["n_1"])]);
+		assert_eq!(due_reviews_for(&app, scope).unwrap(), Vec::<Json>::new());
 	}
 
 	#[test]

@@ -10,7 +10,7 @@ use gs_services::outcome::Stop;
 use gs_services::spaces::proposals::build_file_facts;
 use gs_services::spaces::space_card::{space_file_folder, space_file_path};
 use gs_services::spaces::{
-	SpaceFailure, add_copied_file, link_first_folder, link_folder, move_tree_entry, trash_file, trashed_together, tree_file_preview, tree_pdf_page, validate_entry_name,
+	SpaceFailure, add_copied_file, link_first_folder, move_tree_entry, trash_file, trashed_together, tree_file_preview, tree_pdf_page, validate_entry_name,
 };
 use gs_services::vault::vault_status;
 
@@ -58,10 +58,6 @@ pub(crate) fn drop_into_space(app: &Arc<gs_services::App>, space_id: &str, paths
 		failed.extend(rest.iter().map(|folder| format!("A space links one folder, so {} was left out.", folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned()))));
 	}
 	if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
-}
-
-pub(crate) fn link_folder_now(app: &Arc<gs_services::App>, space_id: &str, folder: &str) -> Result<(), String> {
-	link_folder(app, space_id, folder).map(|_| ()).map_err(failure_text)
 }
 
 pub(crate) fn link_first_folder_now(app: &Arc<gs_services::App>, space_id: &str, folder: &str) -> Result<(), String> {
@@ -217,7 +213,7 @@ mod tests {
 		let created = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap();
 		let space_id = created["id"].str_or_empty().to_owned();
 
-		link_folder_now(&app, &space_id, &course.to_string_lossy()).unwrap();
+		link_first_folder_now(&app, &space_id, &course.to_string_lossy()).unwrap();
 
 		move_entry_now(&app, &space_id, "notes.md", "bayes.md").unwrap();
 		assert!(course.join("bayes.md").is_file() && !course.join("notes.md").exists(), "the file kept its old name");

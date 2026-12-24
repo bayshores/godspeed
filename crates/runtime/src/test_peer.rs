@@ -93,6 +93,12 @@ pub fn spec(resume: Option<&str>) -> SessionSpec {
 	}
 }
 
+/// What godspeed's own call and the agent's part in it give, or the test fails: a call that asks more
+/// than the agent answers would wait for ever.
+pub async fn both<A, B>(call: impl Future<Output = A>, agent: impl Future<Output = B>) -> (A, B) {
+	clock::within(WAIT_MS * 2, async { tokio::join!(call, agent) }).await.expect("godspeed or its agent still waits for the other")
+}
+
 /// The next event, or the test fails.
 pub async fn next(session: &Session) -> SessionEvent {
 	clock::within(WAIT_MS, session.next()).await.expect("no event came").expect("the session closed")

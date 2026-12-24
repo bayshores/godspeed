@@ -2,7 +2,7 @@
 
 use gs_json::{Json, Obj};
 
-use super::problem_list::{ListOwner, hand_list_to_file, take_list_back, with_problem_list};
+use super::problem_list::{ListOwner, is_as_left, move_own_list, put_back_own_list, take_back_lists, with_problem_list};
 use super::space_deadlines::{changed_deadline, checked_problems, file_ids_of, new_deadline};
 use super::space_record::clean_name;
 use super::space_work::{work_after_deadline, work_after_files};
@@ -141,11 +141,14 @@ pub fn apply_space_patch(record: &mut Json, patch: &Json, now: &str) -> Result<(
 	Ok(())
 }
 
-/// Replaces `files`, appends `removed` to `removedFiles`, remembers any `movedSheets`, and
-/// advances `lastWork` without bumping `updatedAt`.
+/// Replaces `files`, appends `removed` to `removedFiles`, remembers any `movedSheets`, advances
+/// `lastWork` and gives back the lists of files that leave, without bumping `updatedAt`.
 pub fn apply_save_files(record: &mut Json, files: Vec<Json>, removed: &[Json], now: &str) -> Result<(), String> {
 	let before = record["files"].as_arr().cloned().unwrap_or_default();
 	let work = work_after_files(record.get("lastWork"), &before, &files, now);
+	if let Some(deadlines) = record.get_mut("deadlines").and_then(Json::as_arr_mut) {
+		take_back_lists(deadlines, &before, &files);
+	}
 	let obj = record.as_obj_mut().ok_or_else(|| "Space record must be a JSON object".to_owned())?;
 	obj.set_or_remove("lastWork", work);
 	// A file moved from an older godspeed's cheat sheet is remembered in the same write, so
@@ -219,21 +222,19 @@ pub fn apply_add_deadline(record: &mut Json, init: &Json, fresh_id: String, now:
 	Ok(deadline)
 }
 
-/// Patches one deadline, handing any deadline problem list onto its newly attached assignment file.
+/// Patches one deadline. Its own problem list goes with it to a newly picked assignment file, or
+/// back onto the deadline when none is picked (`move_own_list`).
 pub fn apply_update_deadline(record: &mut Json, deadline_id: &str, patch: &Json, now: &str) -> Result<Json, SpaceDeadlineError> {
 	let mut deadlines = record["deadlines"].as_arr().cloned().unwrap_or_default();
-	let Some(prev) = deadlines.iter().find(|d| d["id"].as_str() == Some(deadline_id)) else {
+	let Some(at) = deadlines.iter().position(|d| d["id"].as_str() == Some(deadline_id)) else {
 		return Err(SpaceDeadlineError { code: "deadline_not_found", message: format!("No deadline \"{deadline_id}\" in this space") });
 	};
-	let mut next = changed_deadline(&file_ids_of(record), prev, patch, now)?;
-	let mut files = record["files"].as_arr().cloned().unwrap_or_default();
-	hand_list_to_file(&mut files, &mut next);
-	if let Some(obj) = record.as_obj_mut() {
-		obj.insert("files", Json::Arr(files));
+	let next = changed_deadline(&file_ids_of(record), &deadlines[at], patch, now)?;
+	let prev = std::mem::replace(&mut deadlines[at], next);
+	if let Some(files) = record.get_mut("files").and_then(Json::as_arr_mut) {
+		move_own_list(files, &mut deadlines, at, &prev);
 	}
-	for d in deadlines.iter_mut().filter(|d| d["id"].as_str() == Some(deadline_id)) {
-		*d = next.clone();
-	}
+	let next = deadlines[at].clone();
 	set_deadlines(record, deadlines, now);
 	Ok(next)
 }
@@ -263,21 +264,20 @@ pub fn apply_remove_deadline(record: &mut Json, deadline_id: &str, now: &str) ->
 	true
 }
 
-/// Restores (or removes, when `back` is None) a deadline only while it still equals `expected`.
-/// `list_on` is the file that took the deadline's own problem list since `back`, which gives it back.
+/// Restores (or removes, when `back` is None) a deadline only while it is still as `expected`
+/// (`is_as_left`). Its own problem list comes along as it is now, with the problems done since
+/// `back`. Undoing several changes goes from the newest to the oldest, so each list finds its place.
 /// `waiting` is the `waitingDeadline` a removed deadline came from, which waits for a date again.
-pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &Json, back: Option<&Json>, list_on: Option<&str>, waiting: Option<&Json>, now: &str) -> bool {
+pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &Json, back: Option<&Json>, waiting: Option<&Json>, now: &str) -> bool {
 	let mut deadlines = record["deadlines"].as_arr().cloned().unwrap_or_default();
-	let Some(at) = deadlines.iter().position(|d| d["id"].as_str() == Some(deadline_id) && d == expected) else {
+	let Some(at) = deadlines.iter().position(|d| d["id"].as_str() == Some(deadline_id) && is_as_left(d, expected, back)) else {
 		return false;
 	};
 	match back {
 		Some(back) => {
-			deadlines[at] = back.clone();
-			if let Some(file_id) = list_on
-				&& let Some(files) = record.get_mut("files").and_then(Json::as_arr_mut)
-			{
-				take_list_back(files, &mut deadlines, at, file_id);
+			let now = std::mem::replace(&mut deadlines[at], back.clone());
+			if let Some(files) = record.get_mut("files").and_then(Json::as_arr_mut) {
+				put_back_own_list(files, &mut deadlines, at, expected, &now);
 			}
 		}
 		None => {
@@ -390,10 +390,27 @@ mod tests {
 		let before = record["deadlines"][0].clone();
 		let after = apply_update_deadline(&mut record, "ddl_1", &json!({ "assignmentFileId": "f1" }), "t3").unwrap();
 		apply_save_problems(&mut record, owner, &list(true), "t4").unwrap();
-		assert!(apply_restore_deadline(&mut record, "ddl_1", &after, Some(&before), Some("f1"), None, "t5"));
+		assert!(apply_restore_deadline(&mut record, "ddl_1", &after, Some(&before), None, "t5"));
 		assert!(record["deadlines"][0].get("assignmentFileId").is_none());
 		assert_eq!(Json::Arr(problems_of(&record, owner).to_vec()), list(true));
 		assert!(record["files"][0].get("problems").is_none());
+	}
+
+	/// A list posted on a deadline the change had added keeps that deadline. One the learner emptied
+	/// since the change stays empty when the deadline goes back.
+	#[test]
+	fn a_restore_follows_the_learners_own_list() {
+		let mut record = new_space_record("spc_1", &json!({ "name": "Calc" }), 1, "t0");
+		let owner = ListOwner::Deadline("ddl_1");
+		let added = apply_add_deadline(&mut record, &json!({ "kind": "homework", "name": "HW 1", "date": "2026-12-01" }), "ddl_1".into(), "t1").unwrap();
+		let list = json!([{ "number": "1", "title": "1", "text": "x", "done": false }]);
+		apply_save_problems(&mut record, owner, &list, "t2").unwrap();
+		assert!(!apply_restore_deadline(&mut record, "ddl_1", &added, None, None, "t3"), "a list on an added deadline is the learner's work");
+		let before = record["deadlines"][0].clone();
+		let after = apply_update_deadline(&mut record, "ddl_1", &json!({ "name": "Set 1" }), "t4").unwrap();
+		apply_save_problems(&mut record, owner, &json!([]), "t5").unwrap();
+		assert!(apply_restore_deadline(&mut record, "ddl_1", &after, Some(&before), None, "t6"));
+		assert_eq!((&record["deadlines"][0]["name"], problems_of(&record, owner).len()), (&json!("HW 1"), 0), "the emptied list stays away");
 	}
 
 	#[test]
@@ -403,8 +420,8 @@ mod tests {
 		assert_eq!(added["id"], json!("ddl_1"));
 		let updated = apply_update_deadline(&mut record, "ddl_1", &json!({ "date": "2026-12-05" }), "2026-01-03T00:00:00.000Z").unwrap();
 		assert_eq!(updated["date"], json!("2026-12-05"));
-		assert!(!apply_restore_deadline(&mut record, "ddl_1", &added, Some(&added), None, None, "t"));
-		assert!(apply_restore_deadline(&mut record, "ddl_1", &updated, Some(&added), None, None, "t"));
+		assert!(!apply_restore_deadline(&mut record, "ddl_1", &added, Some(&added), None, "t"));
+		assert!(apply_restore_deadline(&mut record, "ddl_1", &updated, Some(&added), None, "t"));
 		assert!(apply_remove_deadline(&mut record, "ddl_1", "t"));
 		assert!(!apply_remove_deadline(&mut record, "ddl_1", "t"));
 

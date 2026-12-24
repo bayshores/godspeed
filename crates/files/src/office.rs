@@ -8,32 +8,34 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use gs_base::entities::decode_entities;
+use gs_base::office_math::equation_text;
 use gs_base::posix;
-use gs_base::raised::{Level, RunText};
+use gs_base::raised::{Level, RunText, with_mixed_numbers};
 use gs_base::re::Re;
 use gs_base::text::trim;
 
 use crate::ioerr::read_file;
-use crate::office_math::equation_text;
 use crate::smart_art::shown_points;
 use crate::symbol_font::{RunFonts, symbol_char};
+use crate::table_rows::OfficeRows;
 use crate::word_lists::{ListNumbers, WordLists};
 use crate::word_notes::{HeldNote, notes_by_id, with_marks};
 use crate::zipfile::Zip;
 
 const NOT_OFFICE: &str = "This file can't be opened as a Word or PowerPoint file. Save it again as .docx, .pptx or PDF.";
 
-/// What Word documents and slides write the same way: an equation, and content saved in more than
-/// one form. An empty element, which some programs write as `<m:oMath />`, opens nothing.
-const EITHER: &str = r"<m:oMath(?:\s(?:[^>]*[^\/>])?)?>(?<equation>[\s\S]*?)<\/m:oMath>|<(?<ends>\/?)mc:(?<form>AlternateContent|Choice|Fallback)\b(?:[^>]*[^\/>])?>";
+/// What Word documents and slides write the same way: an equation, content saved in more than one
+/// form, and the rows and cells of a table. An empty equation, which some programs write as
+/// `<m:oMath />`, opens nothing, and nor does an empty form.
+const EITHER: &str = r"<m:oMath(?:\s(?:[^>]*[^\/>])?)?>(?<equation>[\s\S]*?)<\/m:oMath>|<(?<ends>\/?)mc:(?<form>AlternateContent|Choice|Fallback)\b(?:[^>]*[^\/>])?>|<\/?(?<part>[wa]:t[rc])(?:\s[^>]*)?\/?>";
 /// A run says after its start that it stands raised or lowered, and its font. With tracked changes it
 /// also keeps the look it had before (`w:rPrChange`), which is passed over as a whole. So is the
 /// small text over East Asian characters that says how they are read (`w:rt`). A paragraph's look
-/// says which list it stands in.
+/// says which list it stands in, and a row's or a cell's which places of the table it takes.
 static WORD_RUN: LazyLock<Re> = LazyLock::new(|| {
 	Re::new(
 		&format!(
-			r#"<w:t(?:\s[^>]*)?>(?<text>[^<]*)<\/w:t>|(?<paragraph><w:p(?:\s(?:[^>]*[^\/>])?)?>)|(?<look><w:pPr>[\s\S]*?<\/w:pPr>)|(?<run><w:r(?:\s[^>]*)?>)|<w:vertAlign\b[^>]*"(?:(?<raised>superscript)|(?<lowered>subscript))"[^>]*>|<(?<font>w:rFonts)\b[^>]*\bw:(?:ascii|hAnsi)="(?<typeface>[^"]*)"[^>]*>|(?<passed><w:rPrChange\b[^>]*[^\/>]>[\s\S]*?<\/w:rPrChange>|<w:rt(?:\s(?:[^>]*[^\/>])?)?>[\s\S]*?<\/w:rt>)|<w:sym\b(?<symbol>[^>]*)>|(?<hyphen><w:noBreakHyphen\b[^>]*>)|{EITHER}|<w:tab\b[^>]*>|<w:(?:br|cr)\b[^>]*>|<\/w:p>"#
+			r#"<w:t(?:\s[^>]*)?>(?<text>[^<]*)<\/w:t>|(?<paragraph><w:p(?:\s(?:[^>]*[^\/>])?)?>)|(?<look><w:pPr>[\s\S]*?<\/w:pPr>)|(?<run><w:r(?:\s[^>]*)?>)|<w:vertAlign\b[^>]*"(?:(?<raised>superscript)|(?<lowered>subscript))"[^>]*>|<(?<font>w:rFonts)\b[^>]*\bw:(?:ascii|hAnsi)="(?<typeface>[^"]*)"[^>]*>|(?<passed><w:rPrChange\b[^>]*[^\/>]>[\s\S]*?<\/w:rPrChange>|<w:rt(?:\s(?:[^>]*[^\/>])?)?>[\s\S]*?<\/w:rt>)|<w:sym\b(?<symbol>[^>]*)>|(?<hyphen><w:noBreakHyphen\b[^>]*>)|(?<place><w:t[rc]Pr>[\s\S]*?<\/w:t[rc]Pr>)|{EITHER}|<w:tab\b[^>]*>|<w:(?:br|cr)\b[^>]*>|<\/w:p>"#
 		),
 		"g",
 	)
@@ -114,13 +116,14 @@ impl Forms {
 }
 
 /// Text runs and equations in reading order: breaks and tabs keep their spacing, paragraphs end a
-/// line, and one in a list of `lists` starts with its number.
+/// line, one in a list of `lists` starts with its number, and a table row is one line.
 fn xml_text(xml: &str, run: &Re, lists: &WordLists) -> String {
 	let mut out = RunText::default();
 	let mut forms = Forms::default();
 	let mut level = None;
 	let mut fonts = RunFonts::default();
 	let mut numbers = ListNumbers::new(lists);
+	let mut rows = OfficeRows::default();
 	for m in run.captures_iter(xml) {
 		let is = |name: &str| m.name(name).is_some();
 		if let Some(form) = m.name("form") {
@@ -130,11 +133,26 @@ fn xml_text(xml: &str, run: &Re, lists: &WordLists) -> String {
 		if forms.passing > 0 || is("passed") {
 			continue;
 		}
+		if let Some(part) = m.name("part") {
+			let tag = m.as_string();
+			if !tag.starts_with("</") {
+				rows.start(&part, &mut out);
+			}
+			if tag.starts_with("</") || tag.ends_with("/>") {
+				rows.end(&part, &mut out);
+			}
+			continue;
+		}
+		if let Some(look) = m.name("place") {
+			rows.look(&look);
+			continue;
+		}
 		if is("paragraph") {
 			// A text box's paragraph stands inside another one, whose words so far are a line of their own.
 			if out.last().is_some_and(|c| c != '\n') {
 				out.push(None, "\n");
 			}
+			rows.end_paragraph();
 			numbers.start_paragraph();
 			continue;
 		}
@@ -164,13 +182,15 @@ fn xml_text(xml: &str, run: &Re, lists: &WordLists) -> String {
 		} else if m.as_string().contains("tab") {
 			(None, "\t".to_owned())
 		} else {
-			if m.as_string() == "</w:p>" {
+			if m.as_string().starts_with("</") {
+				rows.end_paragraph();
 				numbers.end_paragraph();
 			}
 			(None, "\n".to_owned())
 		};
 		if !text.trim().is_empty() {
 			forms.read.fill(true);
+			rows.words();
 		}
 		if !text.is_empty()
 			&& text != "\n"
@@ -180,7 +200,8 @@ fn xml_text(xml: &str, run: &Re, lists: &WordLists) -> String {
 		}
 		out.push(level, &text);
 	}
-	let out = BLANK_BEFORE_BREAK.replace(&out.finish(), "\n");
+	rows.finish(&mut out);
+	let out = BLANK_BEFORE_BREAK.replace(&with_mixed_numbers(&out.finish()), "\n");
 	trim(&BLANK_LINES.replace(&out, "\n\n")).to_owned()
 }
 
@@ -737,5 +758,78 @@ mod tests {
 	fn how_characters_are_said_is_left_out() {
 		let ruby = r#"<w:p><w:r><w:ruby><w:rubyPr><w:lid w:val="ja-JP"/></w:rubyPr><w:rt><w:r><w:t>かんじ</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>漢字</w:t></w:r></w:rubyBase></w:ruby></w:r><w:r><w:t>です</w:t></w:r></w:p>"#;
 		assert_eq!(word(ruby), "漢字です");
+	}
+
+	/// A Word table of these cells, each with what it holds.
+	fn word_table(rows: &[&[&str]]) -> String {
+		let row = |cells: &&[&str]| format!("<w:tr w:rsidR=\"1\">{}</w:tr>", cells.iter().map(|cell| format!("<w:tc><w:tcPr><w:tcW w:w=\"1\"/></w:tcPr>{cell}</w:tc>")).collect::<String>());
+		format!("<w:tbl><w:tblPr/>{}</w:tbl>", rows.iter().map(row).collect::<String>())
+	}
+
+	#[test]
+	fn a_word_table_row_is_one_line_with_its_empty_cells() {
+		let (empty, set) = (r#"<w:p w14:paraId="1"/>"#, "<w:p><w:pPr/></w:p>");
+		let [week, quiz, due, three, one, four, two, five] = ["Week", "Quiz", "Homework due", "3", "Quiz 1", "4", "HW 2", "5"].map(line);
+		let table = word_table(&[&[&week, &quiz, &due], &[&three, &one, empty], &[&four, set, &two], &[&five, empty, set], &[empty, set, empty]]);
+		let text = "Week | Quiz | Homework due\n3 | Quiz 1 |\n4 | | HW 2\n5 | |";
+		assert_eq!(word(&table), text);
+		assert_eq!(word(&format!("{}{table}{}", line("Before"), line("After"))), format!("Before\n{text}\nAfter"));
+	}
+
+	#[test]
+	fn a_word_table_keeps_merged_cells_in_their_columns() {
+		let row = |look: &str, cells: &[(&str, &str)]| {
+			let cells: String = cells.iter().map(|(look, text)| format!("<w:tc><w:tcPr>{look}</w:tcPr>{}</w:tc>", if text.is_empty() { "<w:p/>".to_owned() } else { line(text) })).collect();
+			format!("<w:tr><w:trPr>{look}</w:trPr>{cells}</w:tr>")
+		};
+		let was_wide = r#"<w:tcPrChange w:id="1"><w:tcPr><w:gridSpan w:val="3"/></w:tcPr></w:tcPrChange>"#;
+		let rows = [
+			row("", &[(r#"<w:vMerge w:val="restart"/>"#, "Week 1"), (r#"<w:gridSpan w:val="2"/>"#, "Exam"), (was_wide, "HW")]),
+			row("", &[("<w:vMerge/>", ""), ("", "Mon"), ("", "Tue"), ("", "")]),
+			row(r#"<w:gridBefore w:val="2"/>"#, &[("", "Wed"), ("", "Thu")]),
+			row(r#"<w:ins w:id="2"/>"#, &[("", "New"), ("", "row")]),
+			row(r#"<w:del w:id="3"/>"#, &[("", "Old"), ("", "row")]),
+		];
+		assert_eq!(word(&format!("<w:tbl>{}</w:tbl>", rows.concat())), "Week 1 | Exam | | HW\n| Mon | Tue |\n| | Wed | Thu\nNew | row");
+	}
+
+	#[test]
+	fn a_word_row_with_more_than_a_line_in_a_cell_keeps_its_lines() {
+		let [a, b, c] = ["a", "b", "c"].map(line);
+		assert_eq!(word(&word_table(&[&[&a], &["<w:p/>"], &[&b]])), "a\nb");
+		assert_eq!(word(&word_table(&[&[&a, "<w:p/>", &format!("{b}{c}")]])), "a\nb\nc");
+		let inner = word_table(&[&[&b, "<w:p/>"], &[&c, &c]]);
+		assert_eq!(word(&word_table(&[&[&a, &format!("{inner}<w:p/>")]])), "a\nb |\nc | c");
+		let boxed = format!("<w:p><w:r><w:t>Around</w:t></w:r><w:r>{}</w:r></w:p>", forms(&inner, &inner));
+		assert_eq!(word(&format!("{boxed}{a}")), "Around\nb |\nc | c\n\na");
+		assert_eq!(word(&word_table(&[&[&a, &boxed]])), "a\nAround\nb |\nc | c");
+		assert_eq!(word("<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cut</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>off</w:t>"), "Cut | off");
+	}
+
+	#[test]
+	fn a_slide_table_row_is_one_line_with_its_empty_cells() {
+		let cell = |look: &str, text: &str| format!("<a:tc{look}><a:txBody><a:bodyPr/><a:p>{}<a:endParaRPr/></a:p></a:txBody><a:tcPr/></a:tc>", if text.is_empty() { String::new() } else { format!("<a:r><a:t>{text}</a:t></a:r>") });
+		let row = |cells: &[String]| format!("<a:tr h=\"1\">{}</a:tr>", cells.concat());
+		let rows = [
+			row(&["Week", "Quiz", "Homework due"].map(|text| cell("", text))),
+			row(&["3", "Quiz 1", ""].map(|text| cell("", text))),
+			row(&[cell("", "4"), cell("", ""), cell("", "HW 2")]),
+			row(&[cell("", "5"), cell(r#" gridSpan="2""#, "Exam"), cell(r#" hMerge="1""#, "")]),
+			row(&[cell("", "6"), "<a:tc/>".to_owned(), cell("", "HW 3")]),
+		];
+		let title = "<a:p><a:r><a:t>Plan</a:t></a:r></a:p>";
+		assert_eq!(slide(&format!("{title}<a:tbl>{}</a:tbl>", rows.concat())), "Plan\nWeek | Quiz | Homework due\n3 | Quiz 1 |\n4 | | HW 2\n5 | Exam |\n6 | | HW 3");
+		let long = cell("", "One").replace("</a:txBody>", "<a:p><a:r><a:t>Two</a:t></a:r></a:p></a:txBody>");
+		assert_eq!(slide(&row(&[long, cell("", "Three")])), "One\nTwo\nThree");
+	}
+
+	#[test]
+	fn a_mixed_number_reads_as_people_type_it() {
+		let half = "<m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>";
+		assert_eq!(word(&format!("<w:p><w:r><w:t>Add 2</w:t></w:r>{half}<w:r><w:t xml:space=\"preserve\"> cups</w:t></w:r></w:p>")), "Add 2 1/2 cups");
+		let run = |look: &str, text: &str| format!("<w:r><w:rPr>{look}</w:rPr><w:t>{text}</w:t></w:r>");
+		let digits = [run("", "2"), run(r#"<w:vertAlign w:val="superscript"/>"#, "1"), run("", "/"), run(r#"<w:vertAlign w:val="subscript"/>"#, "2")];
+		assert_eq!(word(&format!("<w:p>{}</w:p>", digits.concat())), "2 1/2");
+		assert_eq!(word(&format!("<w:p>{}</w:p>", run("", "3(1)/(4)"))), "3(1)/(4)", "typed that way");
 	}
 }

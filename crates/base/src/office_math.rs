@@ -1,11 +1,11 @@
 //! An equation of Word or PowerPoint (Office Math) as one line of text. The file keeps fractions,
 //! powers and brackets as elements around the characters, so without them 1/2 would read "12".
-//! A book's MathML is written in the same forms.
+//! MathML is written in the same forms.
 
 use std::sync::LazyLock;
 
-use gs_base::raised::Level;
-use gs_base::re::Re;
+use crate::raised::{FRACTION_MARK, Level};
+use crate::re::Re;
 
 static TOKEN: LazyLock<Re> = LazyLock::new(|| {
 	Re::new(
@@ -39,7 +39,8 @@ impl Part {
 		let text = &inner.text;
 		let written = match (self.name.as_str(), inner.name.as_str()) {
 			(_, "sup" | "sub" | "deg" | "lim") if text.is_empty() => String::new(),
-			(_, "num") | ("rad", "e") => format!("({text})"),
+			(_, "num") => format!("{FRACTION_MARK}({text})"),
+			("rad", "e") => format!("({text})"),
 			// A fraction with no bar is a binomial coefficient.
 			(_, "den") if self.value("type", "bar") == "noBar" => format!(" choose ({text})"),
 			(_, "den") => format!("/({text})"),
@@ -112,8 +113,8 @@ fn without_alignment(row: &str) -> String {
 
 /// The accent goes on every letter it stands over. A letter's own accent gets none.
 fn marked(text: &str, accent: &str) -> String {
-	let is_accent = |c| matches!(c, '\u{300}'..='\u{36f}' | '\u{20d0}'..='\u{20ff}');
-	text.chars().map(|c| if is_accent(c) { c.to_string() } else { format!("{c}{accent}") }).collect()
+	let stands_alone = |c| matches!(c, '\u{300}'..='\u{36f}' | '\u{20d0}'..='\u{20ff}' | FRACTION_MARK);
+	text.chars().map(|c| if stands_alone(c) { c.to_string() } else { format!("{c}{accent}") }).collect()
 }
 
 /// A structure that another format names, written the same way. `name` and `set` are the element
@@ -125,9 +126,10 @@ pub(crate) fn structure_text(name: &str, set: Vec<(String, String)>, held: impl 
 	Part::default().with(whole).text
 }
 
-/// The text of what is inside an `m:oMath` element, its character references read by `decode`. One
+/// The text of what is inside an `m:oMath` element, its character references read by `decode`, for
+/// `with_mixed_numbers` to finish. One
 /// with no characters, such as an empty fraction or one whose characters were deleted, has none.
-pub(crate) fn equation_text(xml: &str, decode: impl Fn(&str) -> String) -> String {
+pub fn equation_text(xml: &str, decode: impl Fn(&str) -> String) -> String {
 	let mut current = Part::default();
 	let mut outer: Vec<Part> = Vec::new();
 	let mut has_characters = false;
@@ -164,9 +166,10 @@ pub(crate) fn equation_text(xml: &str, decode: impl Fn(&str) -> String) -> Strin
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::raised::with_mixed_numbers;
 
 	fn read(xml: &str) -> String {
-		equation_text(xml, str::to_owned)
+		with_mixed_numbers(&equation_text(xml, str::to_owned))
 	}
 
 	/// A run of characters.

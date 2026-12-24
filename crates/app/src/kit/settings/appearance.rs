@@ -184,7 +184,7 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 	// Larger text widens the list no further than its field.
 	let wide = px(cx.look().tokens.widen(FONT_MENU_W));
 	let width = phase.key_width.map_or(wide, |field| wide.min(field));
-	let look = popup::Surface { fill: tokens.fill, size: popup::Size::even(width, tokens.padding), most: None };
+	let look = popup::Surface { fill: tokens.fill, size: popup::Size::even(width, tokens.padding), most: None, rows: None };
 	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(FONT_LIST_H)).overflow_y_scroll().child(list).test_support());
 	popup::surface("settings:font-menu", look, phase, false, body.into_any_element(), window, cx)
 }

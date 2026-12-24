@@ -581,6 +581,56 @@ mod tests {
 	}
 
 	#[test]
+	fn a_solution_that_does_not_solve_its_equation_gets_no_answer() {
+		for (typed, expected) in [
+			("solve (x+1)*sqrt(x-2) = 4", None),
+			("solve (x+1)*sqrt(x+1) = 8", None),
+			("solve (x+1)*sqrt(x+a) = 4 for x", None),
+			("solve (a+b)*sqrt(x) = 5 for x", None),
+			("solve x*sqrt(x+1) = 6", Some("x=3")),
+			("solve sqrt(x) = -a for x", Some("x=a^2\\text{ where }0\\le-a")),
+			("solve x^2 = -4", Some("x=2i\\text{ or }x=-2i")),
+			("solve y = sin(a) + 2y for y", Some("y=-\\sin(a)")),
+			("solve sqrt(x+3) + sqrt(x) = a+b for x", None),
+			("solve sqrt(x+a) + sqrt(x) = 2 for x", None),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
+	fn an_absolute_value_with_a_solution_the_engine_misses_gets_no_answer() {
+		for (typed, expected) in [
+			("solve |2^x - 5| = 3", None),
+			("solve ||x| - 3| = 1", None),
+			("solve $|\\frac{x}{a}-1| = 2$ for x", None),
+			("solve |x - 1| = 2x", Some("x=\\frac{1}{3}")),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
+	fn an_angle_with_more_solutions_than_the_engine_finds_gets_no_answer() {
+		for typed in ["solve cos(3x) = 1", "solve sin(2x) = 1", "solve tan(x) = 1"] {
+			assert_eq!(answer_latex(typed), None, "{typed}");
+		}
+		assert!(answer_latex("solve sin(x) = 1/2").is_some());
+		assert!(answer_latex("solve sin(x + 1) = 1/2").is_some());
+	}
+
+	#[test]
+	fn a_line_has_the_same_answer_every_time() {
+		for typed in ["solve (x-7)/(7x+12) = a for x", "solve (m+M)*(v-u) = p for v"] {
+			let first = answer_latex(typed);
+			assert!(first.is_some(), "{typed}");
+			for _ in 0..20 {
+				assert_eq!(answer_latex(typed), first, "{typed}");
+			}
+		}
+	}
+
+	#[test]
 	fn a_unit_after_a_number_does_not_take_the_value_of_a_letter() {
 		for (typed, expected) in [
 			("s = 100\nt = 9.8 s\ns/t =", "\\frac{100}{t}"),

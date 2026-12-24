@@ -226,8 +226,9 @@ impl Key {
 		self
 	}
 
-	/// A key on its way out with the words it stands among: drawn as it stood, taking no press,
-	/// focus or tip. Call it after `disabled`, so a key that was dim keeps its dim.
+	/// A key on its way out with the words it stands among, or one that is only a heading while
+	/// something else holds: drawn as it stood, taking no press, focus or tip. Call it after
+	/// `disabled`, so a key that was dim keeps its dim.
 	pub(crate) fn leaving(self, leaving: bool) -> Key {
 		if leaving {
 			let dim = if self.disabled { DISABLED } else { 1. };

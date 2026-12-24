@@ -18,13 +18,12 @@ use gs_services::mocks::mocks::MockAction;
 
 use super::rules::{self, Found};
 use super::screens::Screen;
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, close_or_quit, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::derive::mock::{CodeFn, MockExample, ResultVerdict, SavedAnswer};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::motion::scroll;
-use crate::os::menus::CloseWindow;
 use crate::pages::Place;
 use crate::pages::mock::{COULD_NOT_LOAD, MockPage};
 use crate::records::Read;
@@ -569,12 +568,7 @@ fn quitting_or_closing_the_window_saves_the_words_typed_last() {
 		wait_until(&mut live.cx, window, "Running state", |cx| is_running(cx, &frame));
 		write_words(&mut live);
 		assert_eq!(saved_answer(&live.app, &live.space_id, &live.mock_id)["text"].as_str(), None, "the words were saved before the app closed");
-		if close {
-			live.cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx)).unwrap();
-			live.cx.run_until_parked();
-		} else {
-			live.cx.update(|cx| cx.shutdown());
-		}
+		close_or_quit(&mut live.cx, window, close);
 		assert_eq!(saved_answer(&live.app, &live.space_id, &live.mock_id)["text"].as_str(), Some(WORDS), "the last words were lost (window closed: {close})");
 	}
 }

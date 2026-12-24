@@ -447,8 +447,8 @@ impl Context<'_> {
 	}
 
 	/// The notes the topic's note may link to, by name, with whether each is the learner's own. The
-	/// ones `covering` it are first, then the space's own as well as they match its name. The newest
-	/// go before older ones that match as well.
+	/// ones `covering` it are first, then the space's own as well as they match its name. Of
+	/// those that do not match it, the newest go first.
 	fn links(&self, facts: &TopicFacts, covering: &[(String, String)]) -> Vec<(String, bool)> {
 		let Context { app, vault, space_id, record, .. } = *self;
 		let mine = |(id, note): &(&String, &Json)| id.as_str() != facts.id && note["spaceId"].as_str() == Some(space_id) && state_of(note) != Some(NoteState::Removed);

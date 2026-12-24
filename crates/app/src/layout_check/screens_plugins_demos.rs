@@ -227,7 +227,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 			headless::save_picture(&mut cx, window, "lesson-demo-error-1500");
 		}
 
-		// 3. Space plugin tab host view (`Place::Plugin`) with Space header plugin tab selected.
+		// 3. A space plugin's page (`Place::Plugin`), with its own tab picked.
 		let (mut cx_sp, window_sp, frame_sp) = open_in(
 			size(px(width), px(HEIGHT)),
 			move |_| views::with_data(now_ms),

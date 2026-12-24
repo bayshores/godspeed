@@ -836,6 +836,33 @@ mod tests {
 
 	#[cfg(unix)]
 	#[tokio::test]
+	async fn a_file_whose_read_a_failed_space_delete_stopped_is_read_again() {
+		use crate::app::test_support::set_writable;
+
+		let root = scratch_dir("read-delete-fails");
+		let app = test_app(&root);
+		let submit = FakeStep::Tool { name: "submit_findings".to_owned(), args: json!({ "propositions": [], "chains": [], "reteaches": [] }) };
+		let agent = FakeAgent::new(vec![vec![FakeStep::Silence], vec![submit]]);
+		use_runtime(&app, agent.runtime());
+		let (space_id, id) = waiting_file(&app).await;
+		crate::spaces::proposals::decide_files(&app, &space_id, std::slice::from_ref(&id), &[]).unwrap();
+		let reading = async {
+			while times_asked(&agent) == 0 {
+				clock::sleep(5).await;
+			}
+		};
+		clock::within(4_000, reading).await.expect("the agent is asked");
+
+		set_writable(&app.paths.spaces, false);
+		let failed = crate::spaces::delete_space(&app, &space_id).await;
+		set_writable(&app.paths.spaces, true);
+		assert!(failed.is_err());
+		let read = settled_file(&app, &space_id, "Week 1.md").await;
+		assert_eq!((&read["status"], read.get("error"), times_asked(&agent)), (&json!("ready"), None, 2), "{read:?}");
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
 	async fn no_agent_is_asked_when_the_start_of_a_read_cannot_be_saved() {
 		use crate::app::test_support::set_writable;
 

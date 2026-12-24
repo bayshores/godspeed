@@ -309,7 +309,7 @@ impl LessonPage {
 		);
 	}
 
-	fn handle_stream_event(&mut self, event: TurnStreamEvent, cx: &mut Context<Self>) -> bool {
+	pub(crate) fn handle_stream_event(&mut self, event: TurnStreamEvent, cx: &mut Context<Self>) -> bool {
 		match event {
 			TurnStreamEvent::MessageUpdate(full) => {
 				if !full.is_empty() {
@@ -326,10 +326,12 @@ impl LessonPage {
 				true
 			}
 			TurnStreamEvent::MessageEnd(full) => {
-				if !full.is_empty() {
-					self.stream_buffered = None;
-					self.stream_flush_pending = false;
-					self._stream_flush = Task::ready(());
+				self.stream_buffered = None;
+				self.stream_flush_pending = false;
+				self._stream_flush = Task::ready(());
+				if full.is_empty() {
+					self.drop_stream_passage(cx);
+				} else {
 					self.apply_stream_text(&full, cx);
 				}
 				self.finish_stream_passage(cx);
@@ -462,6 +464,14 @@ impl LessonPage {
 			}
 		}
 		longest
+	}
+
+	/// Takes away the passage being written: its message ended with none of its words left.
+	fn drop_stream_passage(&mut self, cx: &mut Context<Self>) {
+		let Some((passage, _)) = self.stream_passage.take() else { return };
+		Rc::make_mut(&mut self.blocks).retain(|block| !matches!(block, Block::Passage { text, .. } if *text == passage));
+		self.refresh_find(cx);
+		cx.notify();
 	}
 
 	pub(super) fn finish_stream_passage(&mut self, cx: &mut Context<Self>) {

@@ -49,6 +49,12 @@ const MAX_PRODUCTS = 128;
 /** Where the answer of an integral is compared with what was integrated. Nobody types these numbers, so none is a zero of a typed sum. */
 const CHECK_POINTS = [0.3719, 1.3171, 2.2393, -0.6173, -1.7291];
 
+/** Functions that take the same value again and again as what is inside them grows. */
+const REPEATING = ["Sin", "Cos", "Tan", "Cot", "Sec", "Csc"];
+
+/** Values an equation's other letters get, in turn, to try a solution. One may hold only for some: that of sqrt(x) = -a does for an a below 0, and that of sqrt(x+a)+sqrt(x) = 2 for one up to 4. */
+const SAMPLES = [[1.4142, 2.7319, 0.6173, 3.2393], [3.7319, 2.2393, 1.3171, 0.4142], [7.3142, 5.9319, 8.6173, 6.2393], [-1.4142, -2.7319, -0.6173, -3.2393]];
+
 /** Letters the engine takes for its own constants, each with a symbol for one the learner gave a value. No sum it gets holds these symbols. */
 const OWN_SYMBOLS: Record<string, string> = { e: "epsilon", i: "iota" };
 
@@ -328,13 +334,60 @@ function solutionLatex(solution: Expr): string {
 	return isRealDecimal ? decimal(solution.re).latex : roundedLatex(solution);
 }
 
+/** What `solution` comes to, and when. With a letter as the base of a logarithm, the engine gives "-1 if 0 < a and a ≠ 1". */
+function foundIn(solution: Expr): { found: Expr; condition: Expr | null } {
+	const [condition, found] = isFunction(solution) && solution.operator === "If" ? solution.ops : [];
+	return found ? { found, condition: condition! } : { found: solution, condition: null };
+}
+
 /** Whether `solution` for `letter` leaves a logarithm of `equation` with nothing or less to take, where it has no value. */
 function breaksALogarithm(equation: Expr, letter: string, solution: Expr): boolean {
-	// With a letter as the base, the engine gives "-1 if 0 < a and a ≠ 1".
-	const found = isFunction(solution) && solution.operator === "If" ? solution.ops[1]! : solution;
+	const { found } = foundIn(solution);
 	return ["Ln", "Log"].flatMap((name) => equation.getSubexpressions(name)).some((logarithm) => {
 		const inside = isFunction(logarithm) ? logarithm.ops[0]!.subs({ [letter]: found }).N() : undefined;
 		return inside?.im === 0 && inside.re <= 0;
+	});
+}
+
+/** Whether the two sides of `equation` differ with `solution` in the place of `letter`, for any of the values the other letters get. They do for the x=6 the engine gives for (x+1)*sqrt(x-2) = 4. */
+function isMissolved(ce: ComputeEngine, equation: Expr, letter: string, solution: Expr): boolean {
+	const { found, condition } = foundIn(solution);
+	const others = equation.unknowns.filter((other) => other !== letter);
+	const fits = SAMPLES.flatMap((sample) => {
+		const values = Object.fromEntries(others.map((other, i) => [other, ce.number(sample[i % sample.length]! + (i >= sample.length ? i : 0))]));
+		if (condition && sym(condition.subs(values).evaluate()) === "False") return [];
+		const at = found.subs(values).N();
+		const sidesAt = (value: Expr) => (isFunction(equation) ? equation.ops : []).map((side) => side.subs({ ...values, [letter]: value }).N());
+		const gapOf = ([left, right]: readonly Expr[]) => Math.hypot(left!.re - right!.re, left!.im - right!.im);
+		const sides = sidesAt(at);
+		const gap = gapOf(sides);
+		if (!Number.isFinite(gap)) return [];
+		// Rounding alone leaves a gap, one no wider than a hair's move of the letter makes.
+		const moved = gapOf(sidesAt(at.isSame(0) ? ce.number(1e-6) : ce.box(["Multiply", at, 1.000001]).N()));
+		return [gap <= Math.abs(moved - gap) || gap <= 1e-9 * Math.max(...sides.map((side) => Math.hypot(side.re, side.im)))];
+	});
+	return fits.includes(false);
+}
+
+/** Whether `equation` may have solutions for `letter` within one full turn that the engine leaves out, as for cos(3x) = 1. It finds them all where the letter stands in a sine or cosine by itself or in a sum. */
+function hasMoreSolutions(equation: Expr, letter: string): boolean {
+	return REPEATING.flatMap((name) => equation.getSubexpressions(name)).some((part) => {
+		const inside = isFunction(part) ? part.ops[0]! : undefined;
+		if (!inside?.has(letter)) return false;
+		const terms = isFunction(inside) && inside.operator === "Add" ? inside.ops.filter((term) => term.has(letter)) : [inside];
+		const unsigned = (term: Expr) => (isFunction(term) && term.operator === "Negate" ? term.ops[0]! : term);
+		return ["Tan", "Cot"].includes(part.operator) || terms.some((term) => sym(unsigned(term)) !== letter);
+	});
+}
+
+/** Whether an absolute value in `equation` gives it a solution that is not among those `found`, as for |2^x-5| = 3, where the engine only finds x=3. Each sign of what is inside is solved by itself. */
+function missesASign(ce: ComputeEngine, equation: Expr, letter: string, found: readonly Expr[]): boolean {
+	const size = equation.getSubexpressions("Abs").find((part) => part.has(letter));
+	if (!size || !isFunction(size)) return false;
+	return [size.ops[0]!, size.ops[0]!.neg()].some((inside) => {
+		const solutions = equation.map((part) => (part.isSame(size) ? inside : part)).solve([letter]);
+		const values: unknown[] = Array.isArray(solutions) ? [...solutions] : [];
+		return values.filter(isExpr).some((s) => !isMissolved(ce, equation, letter, s) && !found.some((other) => other.isEqual(s)));
 	});
 }
 
@@ -342,7 +395,7 @@ function solve(ce: ComputeEngine, equation: Expr, variable: string | null): Calc
 	if (equation.operator !== "Equal" || equation.getSubexpressions("Integrate").some((integral) => isMisworked(ce, integral, equation, equation))) return null;
 	const unknowns = equation.unknowns;
 	const v = variable ?? (unknowns.length === 1 ? unknowns[0]! : null);
-	if (v === null || !unknowns.includes(v)) return null;
+	if (v === null || !unknowns.includes(v) || hasMoreSolutions(equation, v)) return null;
 	const solutions = equation.solve([v]);
 	// One letter gives a list of values (a system would give records).
 	const list: unknown[] = Array.isArray(solutions) ? [...solutions] : [];
@@ -352,7 +405,7 @@ function solve(ce: ComputeEngine, equation: Expr, variable: string | null): Calc
 	if (values.some((s) => s.unknowns.some((letter) => !unknowns.includes(letter)))) return null;
 	// The engine sets the insides of ln(3x-2) = ln(2x-3) equal, whatever they come to.
 	const kept = values.filter((s) => !breaksALogarithm(equation, v, s)).map((s) => s.evaluate());
-	if (kept.length === 0 || !kept.every(isFinished)) return null;
+	if (kept.length === 0 || !kept.every(isFinished) || kept.some((s) => isMissolved(ce, equation, v, s)) || missesASign(ce, equation, v, kept)) return null;
 	const parts = kept.map((s) => `${v}=${solutionLatex(s)}`);
 	return { latex: parts.join("\\text{ or }"), plain: null };
 }
@@ -365,11 +418,22 @@ if (typeof globalThis.performance === "undefined") {
 	(globalThis as { performance: unknown }).performance = { now: () => Date.now() };
 }
 
+/** The numbers the engine picks the points from at which it tries a solution: the same ones for every calculation, and close to 0. At its own points, up to 1000 away, rounding alone often dropped a right solution, so a line had an answer now and none a moment later. */
+function triedPoints(): { random: () => number } {
+	let last = 1;
+	const random = () => {
+		last = (last * 48271) % 2147483647;
+		return 0.5 + (last / 2147483647 - 0.5) / 200;
+	};
+	return { random };
+}
+
 let engine: ComputeEngine | null = null;
 
 /** One calculation as JSON in, its answer as JSON out ("null" for none). */
 export function runCalc(payload: string): string {
 	const ce = (engine ??= new ComputeEngine());
+	ce.effects = { entropy: triedPoints() };
 	try {
 		return JSON.stringify(inOwnScope(ce, () => calculate(ce, JSON.parse(payload) as Calculation)));
 	} catch {

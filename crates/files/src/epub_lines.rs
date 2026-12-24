@@ -1,10 +1,11 @@
 //! The lines of an EPUB section as its tags and text are read: white space as HTML shows it, and
-//! raised or lowered text and formulas in a form that reads right on a plain line.
+//! raised or lowered text, formulas and table rows in a form that reads right on a plain line.
 
-use gs_base::raised::{Level, RunText};
+use gs_base::mathml::Formula;
+use gs_base::raised::{Level, RunText, with_mixed_numbers};
 use gs_base::text::{trim, trim_end};
 
-use crate::mathml::Formula;
+use crate::table_rows::BookTables;
 
 /// A `sup`, `sub` or `a` element that is still open.
 struct Inline {
@@ -24,6 +25,7 @@ pub(crate) struct Lines {
 	/// The open elements of this line, the innermost last.
 	open: Vec<Inline>,
 	formula: Option<Formula>,
+	tables: BookTables,
 	pre: usize,
 }
 
@@ -41,6 +43,7 @@ impl Lines {
 			self.write(rows.next().unwrap_or_default());
 			for row in rows {
 				self.end_line();
+				self.tables.end_paragraph();
 				self.write(row);
 			}
 			return;
@@ -122,18 +125,31 @@ impl Lines {
 		}
 	}
 
-	pub(crate) fn end_line(&mut self) {
+	/// A tag that starts and ends a line, without its angle brackets.
+	pub(crate) fn block_tag(&mut self, name: &str, tag: &str) {
+		self.end_line();
+		if name != "br" {
+			self.tables.end_paragraph();
+		}
+		self.tables.tag(name, tag, &mut self.lines);
+		if name == "pre" {
+			self.pre_tag(tag);
+		}
+	}
+
+	fn end_line(&mut self) {
 		self.end_formula();
 		self.close_to(0);
-		let line = self.line.finish();
+		let line = with_mixed_numbers(&self.line.finish());
 		let line = if self.pre > 0 { trim_end(&line) } else { trim(&line) };
 		if !line.is_empty() {
 			self.lines.push(line.to_owned());
+			self.tables.words();
 		}
 	}
 
 	/// A <pre> tag, whose text keeps its white space.
-	pub(crate) fn pre_tag(&mut self, tag: &str) {
+	fn pre_tag(&mut self, tag: &str) {
 		if tag.starts_with('/') {
 			self.pre = self.pre.saturating_sub(1);
 		} else if !tag.ends_with('/') {

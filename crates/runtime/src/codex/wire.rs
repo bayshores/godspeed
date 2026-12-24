@@ -3,7 +3,7 @@
 //! experimental part of that protocol, so what may change is kept in this one file.
 
 use gs_core::session::tool_activity::TOOL_REFUSED;
-use gs_json::{Json, Obj, json};
+use gs_json::{Json, Obj, json, stringify};
 
 use crate::event::{Ask, OWN_TOOL_OUTPUT_MAX, Part, ToolCall, ToolReply, Usage, Verdict, cap_utf8, token_count};
 use crate::models::Model;
@@ -349,6 +349,9 @@ pub(crate) enum Note {
 	Error { thread: String, message: String, will_retry: bool, signed_out: bool },
 	/// A sign-in ended: done, cancelled or failed (the text says why).
 	LoginEnded { login: String, result: Result<(), String> },
+	/// A question Codex asked, by its request's id as JSON text, waits for no answer any more: it
+	/// was answered, or its turn is over.
+	Settled { request: String },
 	/// Notifications godspeed has no use for.
 	Other,
 }
@@ -391,6 +394,7 @@ pub(crate) fn note(method: &str, params: &Json) -> Note {
 			let result = if params["success"].truthy() { Ok(()) } else { Err(params["error"].as_str().unwrap_or("the sign-in did not finish").to_owned()) };
 			Note::LoginEnded { login: text(&params["loginId"]), result }
 		}
+		"serverRequest/resolved" => Note::Settled { request: stringify(&params["requestId"]) },
 		_ => Note::Other,
 	}
 }

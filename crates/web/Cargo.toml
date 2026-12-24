@@ -12,6 +12,7 @@ gs-json.workspace = true
 reqwest.workspace = true
 htmd.workspace = true
 dom_smoothie.workspace = true
+markup5ever_rcdom.workspace = true
 tokio.workspace = true
 
 [features]

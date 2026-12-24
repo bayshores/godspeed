@@ -15,6 +15,7 @@ use futures_util::future::BoxFuture;
 use gs_base::clock;
 use gs_json::{Json, json};
 use gs_runtime::{Ask, End, Part, Runtime, Session, SessionEvent, SessionSpec, ToolCall, ToolReply, Usage, Verdict, WEB_SEARCH_TOOL};
+use tokio::sync::oneshot;
 
 use super::abort::{Abort, interrupt};
 use super::tool_host::ToolHost;
@@ -215,12 +216,12 @@ impl Run {
 					let answer = self.call(session, call).await?;
 					let _ = reply.send(answer);
 				}
-				SessionEvent::Approval { ask, reply } => {
+				SessionEvent::Approval { ask, mut reply } => {
 					// An ask the agent no longer waits for is not shown.
 					let turn_over = self.held.iter().any(|event| matches!(event, SessionEvent::Ended(_)));
 					let asked = self.job.approve.as_ref().filter(|_| !self.capped && !turn_over).map(|approve| approve(ask));
 					let verdict = match asked {
-						Some(answer) => unless_aborted(&abort, session, self.answered(session, answer)).await??,
+						Some(answer) => unless_aborted(&abort, session, self.answered(session, answer, &mut reply)).await??,
 						None => Verdict { allow: false, message: None },
 					};
 					if !verdict.allow
@@ -242,12 +243,14 @@ impl Run {
 	}
 
 	/// The learner's answer to a permission question, however long it takes, unless the agent fails
-	/// or stops first. The question goes away with `answer`.
-	async fn answered(&mut self, session: &Session, mut answer: BoxFuture<'static, Verdict>) -> Result<Verdict, RunError> {
+	/// or stops first, or waits for no answer at `reply` any more. The question goes away with
+	/// `answer`.
+	async fn answered(&mut self, session: &Session, mut answer: BoxFuture<'static, Verdict>, reply: &mut oneshot::Sender<Verdict>) -> Result<Verdict, RunError> {
 		loop {
 			tokio::select! {
 				biased;
 				verdict = &mut answer => return Ok(verdict),
+				() = reply.closed() => return Ok(Verdict { allow: false, message: None }),
 				event = session.next() => match event.ok_or_else(stopped)? {
 					SessionEvent::Ended(End::Failed(why)) => return Err(RunError::Failed(why)),
 					event => self.held.push_back(event),

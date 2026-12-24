@@ -16,7 +16,7 @@ use crate::cli_login::sign_in_link;
 use crate::event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict};
 use crate::health::{Check, Problem};
 use crate::session::{Runtime, SessionSpec, ToolSpec};
-use crate::test_peer::{Peer, count_told, events_until_end, runtime, spec};
+use crate::test_peer::{Peer, both, count_told, events_until_end, runtime, spec};
 
 async fn send_raw_http(url: &str, request: &str) -> (u16, String) {
 	let host_port = url.strip_prefix("http://").unwrap().split('/').next().unwrap();
@@ -879,21 +879,21 @@ async fn a_refused_sign_in_is_the_replys_error_and_shows_signed_out_until_a_turn
 	let (rt, session, mut peer, _) = open_test_session(Vec::new(), "agy-refused").await;
 	let told = count_told(&rt);
 	let parts = [Part::Text("go".into())];
-	let (sent, ()) = tokio::join!(session.send(&parts), refuse(&mut peer, "session/prompt"));
+	let (sent, ()) = both(session.send(&parts), refuse(&mut peer, "session/prompt")).await;
 	sent.unwrap();
 	assert_eq!(events_until_end(&session).await.1, End::Failed(NOT_SIGNED_IN.into()));
 	assert_eq!((told.load(Ordering::SeqCst), rt.health().await.failing()), (1, SIGNED_OUT));
 
 	// A model picked since is asked for before the prompt, and refused the same way.
 	session.set_model("gemini-4-neon").unwrap();
-	let (sent, ()) = tokio::join!(session.send(&parts), refuse(&mut peer, "session/set_config_option"));
+	let (sent, ()) = both(session.send(&parts), refuse(&mut peer, "session/set_config_option")).await;
 	assert_eq!(sent, Err(NOT_SIGNED_IN.into()));
 	assert_eq!(told.load(Ordering::SeqCst), 2);
 
-	let (sent, ()) = tokio::join!(session.send(&parts), async {
+	let (sent, ()) = both(session.send(&parts), async {
 		peer.answer("session/set_config_option", json!({})).await;
 		peer.answer("session/prompt", json!({ "stopReason": "end_turn" })).await;
-	});
+	}).await;
 	sent.unwrap();
 	assert_eq!(events_until_end(&session).await.1, End::Completed);
 	assert_eq!((told.load(Ordering::SeqCst), rt.health().await.failing()), (3, None), "the check that said signed out runs again");
@@ -902,14 +902,14 @@ async fn a_refused_sign_in_is_the_replys_error_and_shows_signed_out_until_a_turn
 #[tokio::test]
 async fn a_session_or_a_model_list_refused_for_the_sign_in_says_so_in_plain_words() {
 	let (rt, mut peers) = runtime(FolderAgent::Antigravity);
-	let (opened, mut peer) = tokio::join!(rt.open(SessionSpec { tools: Vec::new(), ..spec(None) }), async {
+	let (opened, mut peer) = both(rt.open(SessionSpec { tools: Vec::new(), ..spec(None) }), async {
 		let mut peer = peers.recv().await.unwrap();
 		peer.answer("initialize", json!({ "protocolVersion": 1 })).await;
 		refuse(&mut peer, "session/new").await;
 		peer
-	});
+	}).await;
 	assert_eq!(opened.err().as_deref(), Some(NOT_SIGNED_IN));
-	let (models, ()) = tokio::join!(rt.models(), refuse(&mut peer, "session/new"));
+	let (models, ()) = both(rt.models(), refuse(&mut peer, "session/new")).await;
 	assert_eq!(models, Err(NOT_SIGNED_IN.into()));
 	assert_eq!(rt.health().await.failing(), SIGNED_OUT);
 }

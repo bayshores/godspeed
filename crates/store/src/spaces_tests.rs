@@ -161,6 +161,57 @@ fn a_first_assignment_file_takes_the_deadlines_list_unless_it_has_its_own() {
 	assert_eq!(numbers_of(&store, &id, other), ["7"]);
 }
 
+/// A homework whose pasted list, `1` done and `2` open, went onto f1 when f1 was picked for it.
+fn pasted_list_on_f1(store: &SpaceStore) -> (String, String) {
+	let (id, hw) = homework_space(store);
+	store.save_problems(&id, ListOwner::Deadline(&hw), &list(&[("1", true), ("2", false)])).unwrap();
+	store.update_deadline(&id, &hw, &json!({ "assignmentFileId": "f1" })).unwrap();
+	assert!(store.get_space(&id).unwrap()["files"][0]["problems"].truthy());
+	(id, hw)
+}
+
+#[test]
+fn a_pasted_list_follows_its_homework_off_a_wrongly_picked_file() {
+	let (store, _, _) = store();
+	for (picked, on_file) in [(json!("f2"), true), (Json::Null, false)] {
+		let (id, hw) = pasted_list_on_f1(&store);
+		// The homework the wrong file really belongs to shows that list only while it is there.
+		let other = store.add_deadline(&id, &json!({ "kind": "homework", "name": "HW 2", "date": "2026-12-02", "assignmentFileId": "f1" })).unwrap();
+		let other = other["id"].as_str().unwrap();
+		store.save_problems(&id, ListOwner::Deadline(&hw), &list(&[("1", true), ("2", true)])).unwrap();
+		store.update_deadline(&id, &hw, &json!({ "name": "HW 1" })).unwrap();
+		assert_eq!(numbers_of(&store, &id, other), ["1+", "2+"], "another change moves nothing");
+
+		store.update_deadline(&id, &hw, &json!({ "assignmentFileId": picked })).unwrap();
+		assert_eq!(numbers_of(&store, &id, &hw), ["1+", "2+"], "with the problem solved while f1 was picked");
+		assert!(numbers_of(&store, &id, other).is_empty());
+		let record = store.get_space(&id).unwrap();
+		assert_eq!((record["files"][0].get("problems"), record["files"][0].get("listFrom")), (None, None));
+		assert_eq!((record["files"][1]["problems"].truthy(), record["deadlines"][0]["problems"].truthy()), (on_file, !on_file));
+	}
+}
+
+#[test]
+fn a_list_posted_for_the_file_or_saved_without_a_note_stays_with_the_file() {
+	let (store, _, root) = store();
+	let (id, hw) = pasted_list_on_f1(&store);
+	store.save_problems(&id, ListOwner::Deadline(&hw), &list(&[("1", true), ("2", false), ("3", false)])).unwrap();
+	store.update_deadline(&id, &hw, &json!({ "assignmentFileId": null })).unwrap();
+	assert!(numbers_of(&store, &id, &hw).is_empty());
+	assert_eq!(store.get_space(&id).unwrap()["files"][0]["problems"].items().len(), 3);
+
+	// A list an older godspeed handed on has no note.
+	let (id, hw) = pasted_list_on_f1(&store);
+	let file = root.join(&id).join("space.json");
+	let saved = std::fs::read_to_string(&file).unwrap();
+	let note = format!(",\n\t\t\t\"listFrom\": \"{hw}\"");
+	assert!(saved.contains(&note), "{saved}");
+	gs_base::fsx::write_atomic(&file, saved.replace(&note, "").as_bytes(), None).unwrap();
+	store.update_deadline(&id, &hw, &json!({ "assignmentFileId": null })).unwrap();
+	assert!(numbers_of(&store, &id, &hw).is_empty());
+	assert_eq!(store.get_space(&id).unwrap()["files"][0]["problems"].items().len(), 2);
+}
+
 #[test]
 fn a_removed_assignment_file_leaves_its_deadline_with_no_problems() {
 	let (store, _, _) = store();
@@ -180,18 +231,30 @@ fn a_removed_assignment_file_leaves_its_deadline_with_no_problems() {
 }
 
 #[test]
+fn a_pasted_list_comes_back_to_its_homework_when_the_file_leaves() {
+	let (store, _, _) = store();
+	let (id, hw) = pasted_list_on_f1(&store);
+	store.save_problems(&id, ListOwner::Deadline(&hw), &list(&[("1", true), ("2", true)])).unwrap();
+	let files = store.get_space(&id).unwrap()["files"].items().to_vec();
+	store.save_files(&id, files.clone(), &[]).unwrap();
+	assert!(store.get_space(&id).unwrap()["deadlines"][0].get("problems").is_none(), "the file is still there, so it keeps the list");
+	store.save_files(&id, files[1..].to_vec(), &[]).unwrap();
+	assert_eq!(numbers_of(&store, &id, &hw), ["1+", "2+"], "with the problem solved while the file was there");
+}
+
+#[test]
 fn a_deadline_goes_back_only_while_it_is_as_it_was_left() {
 	let (store, _, _) = store();
 	let id = store.create_space(&json!({ "name": "A" })).unwrap()["id"].as_str().unwrap().to_owned();
 	let before = store.add_deadline(&id, &json!({ "kind": "exam", "name": "Final", "date": "2026-12-01" })).unwrap();
 	let final_id = before["id"].as_str().unwrap().to_owned();
 	let after = store.update_deadline(&id, &final_id, &json!({ "date": "2026-12-03" })).unwrap();
-	assert!(!store.restore_deadline(&id, &final_id, &before, Some(&before), None, None).unwrap(), "it is not as the check left it");
-	assert!(store.restore_deadline(&id, &final_id, &after, Some(&before), None, None).unwrap());
+	assert!(!store.restore_deadline(&id, &final_id, &before, Some(&before), None).unwrap(), "it is not as the check left it");
+	assert!(store.restore_deadline(&id, &final_id, &after, Some(&before), None).unwrap());
 	assert_eq!(store.get_space(&id).unwrap()["deadlines"][0], before);
-	assert!(store.restore_deadline(&id, &final_id, &before, None, None, None).unwrap());
+	assert!(store.restore_deadline(&id, &final_id, &before, None, None).unwrap());
 	assert!(store.get_space(&id).unwrap()["deadlines"].items().is_empty());
-	assert!(!store.restore_deadline(&id, &final_id, &before, None, None, None).unwrap(), "gone");
+	assert!(!store.restore_deadline(&id, &final_id, &before, None, None).unwrap(), "gone");
 }
 
 #[test]

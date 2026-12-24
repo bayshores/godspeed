@@ -140,6 +140,7 @@ use crate::headless::{self, GS_LAYOUT_PICTURES};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
+use crate::os::menus::CloseWindow;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
@@ -270,6 +271,16 @@ fn go_to_another_app(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	assert!(!cx.update_window(window, |_, window, _| window.is_window_active()).unwrap(), "the window is still in front");
 }
 
+/// Closes the window, or quits the app with it open.
+fn close_or_quit(cx: &mut HeadlessAppContext, window: AnyWindowHandle, close: bool) {
+	if close {
+		cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx)).unwrap();
+		cx.run_until_parked();
+	} else {
+		cx.update(|cx| cx.shutdown());
+	}
+}
+
 /// Opens the space's sidebar by its key in the bar, where the window did not open it.
 fn show_sidebar(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	if !sidebar_shown(cx, window) {
@@ -387,10 +398,10 @@ fn overlay_breaches(found: Vec<Found>, viewport: Size<Pixels>, region: &str) -> 
 	[rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), hanging].concat()
 }
 
-/// Checks `region` alone, an open pop-up, by `overlay_breaches`.
+/// Checks `region` alone, an open pop-up, by `overlay_breaches`, and that no check box is silent.
 fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
-	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-	let breaches = overlay_breaches(found, viewport, region);
+	let (found, silent, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), rules::silent_ticks(&window.elements()), window.viewport_size())).unwrap();
+	let breaches = [overlay_breaches(found, viewport, region), silent].concat();
 	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 }
 

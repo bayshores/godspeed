@@ -20,7 +20,8 @@
  *
  * A job is stuck when no process of it starts or ends for `HEAVY_IDLE_MINUTES` (10 unless set; 0
  * turns this off) while it uses next to no CPU, or for twice as long whatever it uses: it is
- * sampled, stopped, and the lock is freed.
+ * sampled, stopped, and the lock is freed. What the job runs in another group, as `timeout` does with
+ * its command, counts and is stopped with it while the job's own group runs, which the lock goes by.
  *
  * Outside CI, a job runs at lower CPU priority (`nice -n 10`) and defaults `CARGO_BUILD_JOBS` and
  * `RUST_TEST_THREADS` to 6 unless already set, leaving room for the rest of the Mac.
@@ -72,7 +73,10 @@ function reaches(target) {
  */
 function job(pid, since) {
 	if (!reaches(pid)) return null;
-	const line = spawnSync("ps", ["-o", "stat=,lstart=,command=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+	const { stdout } = spawnSync("ps", ["-o", "stat=,lstart=,command=", "-p", String(pid)], { encoding: "utf8" });
+	// ps could not start, which says nothing of the process.
+	if (stdout === null) return { stopped: false };
+	const line = stdout.trim();
 	const [stat, ...rest] = line.split(/\s+/);
 	const started = Date.parse(rest.slice(0, 5).join(" "));
 	if (!line || !rest.slice(5).join(" ").includes("heavy.mjs") || !(started <= since)) return null;
@@ -215,25 +219,54 @@ function cpuSeconds(text) {
 	return Number(days) * 86400 + clock.split(":").reduce((total, part) => total * 60 + Number(part), 0);
 }
 
-/** Each running process of `group` and the CPU seconds it has used. @param {number} group */
-function groupCpu(group) {
+/**
+ * Each running process of the job in `groups` and the CPU seconds it has used: those of its groups
+ * and all they started. `groups` gains the group of each, so one is still found once what started
+ * it has ended, and loses those that ended, whose ids other programs can get. Empty, with `groups`
+ * as it was, when ps gives nothing, as on a Mac that can start no more processes.
+ * @param {Set<number>} groups
+ */
+function jobCpu(groups) {
+	const listed = (spawnSync("ps", ["-A", "-o", "pgid=,pid=,ppid=,time="], { encoding: "utf8" }).stdout ?? "").trim();
+	if (!listed) return new Map();
+	const all = listed.split("\n").map((line) => line.trim().split(/\s+/)).map(([pgid, pid, parent, time]) => ({ pgid: Number(pgid), pid: Number(pid), parent: Number(parent), time: time ?? "0" }));
 	/** @type {Map<number, number>} */
 	const used = new Map();
-	for (const line of spawnSync("ps", ["-A", "-o", "pgid=,pid=,time="], { encoding: "utf8" }).stdout.split("\n")) {
-		const [pgid, pid, time] = line.trim().split(/\s+/);
-		if (Number(pgid) === group) used.set(Number(pid), cpuSeconds(time));
+	for (let before = -1; used.size > before; ) {
+		before = used.size;
+		for (const { pgid, pid, parent, time } of all) {
+			if (used.has(pid) || !(groups.has(pgid) || used.has(parent))) continue;
+			used.set(pid, cpuSeconds(time));
+			groups.add(pgid);
+		}
 	}
+	for (const group of groups) if (!all.some(({ pgid }) => pgid === group)) groups.delete(group);
 	return used;
 }
 
 /**
- * Calls `stuck`, with why, once no process of `group` has started or ended for `limit` milliseconds
- * while it used less than IDLE_CPU_SHARE of a core, or for BUSY_LIMITS times `limit` whatever it
- * used. Time is counted in looks, so a Mac that slept with a job does not count its sleep. Returns
- * what stops the watch.
- * @param {number} group @param {number} limit @param {(why: string) => void} stuck
+ * Sends `signal` to `group` and says whether that reached a process. ESRCH: it has ended. EPERM:
+ * only exits its parent has not yet collected are left.
+ * @param {number} group @param {NodeJS.Signals} signal
  */
-function watchIdle(group, limit, stuck) {
+function signalGroup(group, signal) {
+	try {
+		return process.kill(-group, signal);
+	} catch (error) {
+		const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+		if (code !== "ESRCH" && code !== "EPERM") throw error;
+		return false;
+	}
+}
+
+/**
+ * Calls `stuck`, with why, once no process of the job in `groups` has started or ended for `limit`
+ * milliseconds while it used less than IDLE_CPU_SHARE of a core, or for BUSY_LIMITS times `limit`
+ * whatever it used. Time is counted in looks, so a Mac that slept with a job does not count its
+ * sleep. Returns what stops the watch.
+ * @param {Set<number>} groups @param {number} limit @param {(why: string) => void} stuck
+ */
+function watchIdle(groups, limit, stuck) {
 	const every = Math.min(30000, limit / 10);
 	let awake = 0;
 	let since = 0;
@@ -242,8 +275,10 @@ function watchIdle(group, limit, stuck) {
 	/** @type {Map<number, number>} */
 	let start = new Map();
 	const timer = setInterval(() => {
+		const now = jobCpu(groups);
+		// A look that saw nothing says nothing of the job.
+		if (!now.size) return;
 		awake += every;
-		const now = groupCpu(group);
 		const same = now.size === start.size && [...now.keys()].every((pid) => start.has(pid));
 		const used = same ? [...now].reduce((sum, [pid, cpu]) => sum + cpu - (start.get(pid) ?? 0), 0) : Infinity;
 		if (!same) sameSince = awake;
@@ -266,29 +301,23 @@ function watchIdle(group, limit, stuck) {
  * Samples each process of a stuck job, stops the job and says so. `leftover`: the job's shell had
  * already ended by itself, and only what it left running was stuck. Returns false when the job
  * ended on its own while it was sampled.
- * @param {number} group @param {string} why @param {boolean} leftover
+ * @param {Set<number>} groups @param {string} why @param {boolean} leftover
  */
-function stopStuck(group, why, leftover) {
+function stopStuck(groups, why, leftover) {
 	// The samples only help to find the cause, so no failure here may keep the job from being stopped.
 	let samples = `No samples could be taken ("sample" is a Mac tool).`;
 	try {
 		const folder = path.join(os.tmpdir(), "heavy-stuck", new Date().toISOString().replace(/[:.]/g, "-"));
 		fs.mkdirSync(folder, { recursive: true });
-		for (const pid of groupCpu(group).keys()) {
+		for (const pid of jobCpu(groups).keys()) {
 			spawnSync("sample", [String(pid), "1", "-file", path.join(folder, `${pid}.txt`)], { stdio: "ignore", timeout: 120000 });
 		}
 		if (fs.readdirSync(folder).length) samples = `Samples of its processes are in ${folder}.`;
 	} catch (error) {
 		samples = `No samples could be taken: ${error}.`;
 	}
-	try {
-		process.kill(-group, "SIGKILL");
-	} catch (error) {
-		// It ended on its own while it was sampled. EPERM: only exits its parent has not yet collected are left.
-		const code = /** @type {NodeJS.ErrnoException} */ (error).code;
-		if (code === "ESRCH" || code === "EPERM") return false;
-		throw error;
-	}
+	// None is reached when it ended on its own while it was sampled.
+	if (![...groups].map((group) => signalGroup(group, "SIGKILL")).includes(true)) return false;
 	const what = leftover
 		? `heavy: the job ended by itself, but a process it left running ${why}, so that process was stopped to free the lock. The job's own exit code stands.`
 		: `heavy: the job ${why}, so it was stuck and is stopped. It counts as not run: what it built or tested did not finish, so run it again.`;
@@ -317,6 +346,9 @@ function run(command, own, idle, started, done) {
 		{ stdio: "inherit", detached: own, env },
 	);
 	const group = own && child.pid ? child.pid : 0;
+	const groups = new Set(group ? [group] : []);
+	// Each group stopped with the job; it has ended once they have.
+	const ends = new Set(groups);
 	if (group) {
 		try {
 			started(group);
@@ -330,14 +362,10 @@ function run(command, own, idle, started, done) {
 	for (const signal of SIGNALS) {
 		process.removeAllListeners(signal);
 		process.on(signal, () => {
-			try {
-				if (group) process.kill(-group, signal);
-				else child.kill(signal);
-			} catch (error) {
-				// The job ended between the signal and its exit event; the exit event finishes up. EPERM: as in stopStuck.
-				const code = /** @type {NodeJS.ErrnoException} */ (error).code;
-				if (code !== "ESRCH" && code !== "EPERM") throw error;
-			}
+			if (!group) return child.kill(signal);
+			jobCpu(groups);
+			// A group that is not reached ended between the signal and its exit event, which finishes up.
+			for (const each of groups) if (signalGroup(each, signal)) ends.add(each);
 		});
 	}
 	// shellEnded: set once the shell has exited. stuck: the job was stopped while its shell still ran.
@@ -346,18 +374,19 @@ function run(command, own, idle, started, done) {
 	// Only after the signal listeners: one that arrives while they are swapped is lost.
 	const stopWatching =
 		group && idle
-			? watchIdle(group, idle, (why) => {
-					stuck = stopStuck(group, why, shellEnded) && !shellEnded;
+			? watchIdle(groups, idle, (why) => {
+					stuck = stopStuck(groups, why, shellEnded) && !shellEnded;
+					for (const each of groups) ends.add(each);
 				})
 			: () => {};
 	child.on("exit", async (code, signal) => {
 		shellEnded = true;
 		const ended = Date.now();
 		let told = false;
-		while (group && reaches(-group)) {
+		while ([...ends].some((each) => reaches(-each))) {
 			if (!told && Date.now() - ended > 5000) {
-				const all = spawnSync("ps", ["-A", "-o", "pgid=,pid=,command="], { encoding: "utf8" }).stdout.split("\n");
-				const left = all.filter((line) => Number(line.trim().split(/\s+/)[0]) === group).join("\n");
+				const all = spawnSync("ps", ["-A", "-o", "pgid=,pid=,command="], { encoding: "utf8" }).stdout?.split("\n") ?? [];
+				const left = all.filter((line) => ends.has(Number(line.trim().split(/\s+/)[0]))).join("\n");
 				console.error(`heavy: the job ended; the lock waits for what it left running:\n${left}`);
 				told = true;
 			}

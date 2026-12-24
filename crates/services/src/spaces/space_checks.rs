@@ -20,7 +20,7 @@ use gs_base::tasks::detach;
 use gs_base::{clock, ids, time};
 use gs_core::spaces::check_lines::{DeadlineChange, FieldChange, change_lines};
 use gs_core::spaces::deadline_requests::{Reason, check_text, space_reasons};
-use gs_core::spaces::problem_list::{list_handed_to, problem_list};
+use gs_core::spaces::problem_list::{is_as_left, own_list, problem_list};
 use gs_core::spaces::today_note::local_day;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::RunError;
@@ -141,18 +141,15 @@ impl CheckWrites {
 		for d in after["deadlines"].items() {
 			let id = d["id"].str_or_empty();
 			let was = before["deadlines"].items().iter().find(|b| b["id"].as_str() == Some(id));
-			if was == Some(d) {
+			// A check writes no list, so one that moved followed another deadline's file.
+			if was.is_some_and(|was| is_as_left(d, was, Some(was))) {
 				continue;
 			}
-			let list_on = was.and_then(|was| list_handed_to(was, d));
 			match copies.deadlines.iter_mut().rfind(|(seen, _)| seen == id) {
-				Some((_, change)) if was == Some(&change.after) => {
-					change.after = d.clone();
-					change.list_on = change.list_on.take().or(list_on);
-				}
+				Some((_, change)) if was.is_some_and(|was| is_as_left(was, &change.after, change.before.as_ref())) => change.after = d.clone(),
 				_ => {
 					let waiting = before.get("waitingDeadline").filter(|w| w["id"].as_str() == Some(id)).cloned();
-					copies.deadlines.push((id.to_owned(), DeadlineChange { before: was.cloned(), after: d.clone(), list_on, waiting }));
+					copies.deadlines.push((id.to_owned(), DeadlineChange { before: was.cloned(), after: d.clone(), waiting }));
 				}
 			}
 		}
@@ -379,14 +376,17 @@ fn keep_run(app: &App, space_id: &str, mut copies: Copies, agent: &str, said: Op
 /// Whether undoing `change` would take work from the learner. Removing an added deadline deletes
 /// its mocks and leaves its homework lesson without problems. Taking a sheet off another deadline
 /// does the same to its homework lesson when the problems are on that sheet and the deadline had
-/// none before.
+/// none before. Its own list goes back with it.
 fn has_work(app: &App, space_id: &str, deadline_id: &str, change: &DeadlineChange) -> Result<bool, String> {
 	let Some(before) = &change.before else {
 		let mocks = app.stores.mocks.list_mocks(space_id)?;
 		return Ok(mocks.iter().any(|m| m["deadlineId"].as_str() == Some(deadline_id)) || has_homework_lesson(app, space_id, deadline_id));
 	};
 	let Some(space) = app.stores.spaces.get_space(space_id) else { return Ok(false) };
-	Ok(!problem_list(&space, &change.after).is_empty() && problem_list(&space, before).is_empty() && has_homework_lesson(app, space_id, deadline_id))
+	let left = |d: &&Json| d["id"].as_str() == Some(deadline_id) && is_as_left(d, &change.after, Some(before));
+	let Some(now) = space["deadlines"].items().iter().find(left) else { return Ok(false) };
+	let loses_list = !problem_list(&space, now).is_empty() && problem_list(&space, before).is_empty() && own_list(space["files"].items(), now).is_empty();
+	Ok(loses_list && has_homework_lesson(app, space_id, deadline_id))
 }
 
 /// Undoes a check's changes that are still as it left them: a deadline it added is removed, any
@@ -423,11 +423,8 @@ fn new_topics<'a>(before: &Json, after: &'a Json) -> Vec<&'a str> {
 fn undo_run(app: &Arc<App>, run: &mut CheckRun) -> Outcome<Json> {
 	let space_id = run.space_id.as_str();
 	let (mut changed_since, mut in_use) = (Vec::new(), Vec::new());
-	let mut deadlines = newest(&run.copies.deadlines, |(id, _)| id.as_str());
-	// One that gave its problem list to a file goes last: the list leaves the file only once no
-	// other deadline names it, and this run may have set the same file on several.
-	deadlines.sort_by_key(|((_, change), _)| change.list_on.is_some());
-	for ((id, change), edited) in deadlines {
+	// From the last change to the first, so each problem list finds its file as it left it.
+	for ((id, change), edited) in newest(&run.copies.deadlines, |(id, _)| id.as_str()).into_iter().rev() {
 		if run.put_back.contains(id) {
 			continue;
 		}
@@ -440,7 +437,7 @@ fn undo_run(app: &Arc<App>, run: &mut CheckRun) -> Outcome<Json> {
 			in_use.push(name);
 			continue;
 		}
-		if app.stores.spaces.restore_deadline(space_id, id, &change.after, change.before.as_ref(), change.list_on.as_deref(), change.waiting.as_ref())? {
+		if app.stores.spaces.restore_deadline(space_id, id, &change.after, change.before.as_ref(), change.waiting.as_ref())? {
 			run.put_back.push(id.clone());
 			if change.before.is_none() {
 				cancel_deadline_request(app, id);
@@ -449,6 +446,8 @@ fn undo_run(app: &Arc<App>, run: &mut CheckRun) -> Outcome<Json> {
 			changed_since.push(name);
 		}
 	}
+	changed_since.reverse();
+	in_use.reverse();
 	for (FieldChange { key, before, after }, edited) in newest(&run.copies.fields, |f| f.key) {
 		if run.put_back.iter().any(|done| done == key) {
 			continue;
@@ -691,38 +690,91 @@ mod tests {
 		assert_eq!(undo_check(&app, &space_id, &run), Err(Stop::Refuse(GONE.to_owned())), "a run is undone once");
 	}
 
+	/// HW 1 has a pasted list and no sheet, HW 2 one on the sheet the learner picked. The check gives
+	/// HW 1 the wrong sheet and then another, the exam that wrong one too, and HW 2 another sheet.
 	#[tokio::test]
 	async fn undo_gives_a_deadline_its_problem_list_back_with_what_was_solved_since() {
 		let root = scratch_dir("space-checks-undo-problems");
 		let app = test_app(&root);
 		let (space_id, exam) = space_with_exam(&app);
 		let spaces = &app.stores.spaces;
-		let mut files = spaces.get_space(&space_id).unwrap()["files"].items().to_vec();
-		let mut other_sheet = files[0].clone();
-		other_sheet.try_set("id", "f2").unwrap();
-		files.push(other_sheet);
-		spaces.save_files(&space_id, files, &[]).unwrap();
-		let homework = spaces.add_deadline(&space_id, &json!({ "kind": "homework", "name": "HW 1", "date": "2099-01-10" })).unwrap()["id"].str_or_empty().to_owned();
+		let sheet = spaces.get_space(&space_id).unwrap()["files"][0].clone();
+		let files = ["f1", "f2", "f3", "f4"].map(|id| {
+			let mut file = sheet.clone();
+			file.try_set("id", id).unwrap();
+			file
+		});
+		spaces.save_files(&space_id, files.to_vec(), &[]).unwrap();
 		let list = |text: &str, done: bool| json!([{ "number": "1", "title": "1", "text": text, "done": done }]);
-		spaces.save_problems(&space_id, ListOwner::Deadline(&homework), &list("Pasted", false)).unwrap();
-		spaces.save_problems(&space_id, ListOwner::File("f2"), &list("Another sheet's", true)).unwrap();
+		let [hw1, hw2] = ["HW 1", "HW 2"].map(|name| {
+			let id = spaces.add_deadline(&space_id, &json!({ "kind": "homework", "name": name, "date": "2099-01-10" })).unwrap()["id"].str_or_empty().to_owned();
+			spaces.save_problems(&space_id, ListOwner::Deadline(&id), &list(name, false)).unwrap();
+			id
+		});
+		spaces.update_deadline(&space_id, &hw2, &json!({ "assignmentFileId": "f3" })).unwrap();
 
-		// The check first picks the wrong sheet, which takes the list, then the right one. It also
-		// gives the wrong one to the exam.
 		let (writes, actions) = check_run(&app, &space_id);
-		for (deadline, file) in [(&homework, "f1"), (&exam, "f1"), (&homework, "f2")] {
+		for (deadline, file) in [(&hw1, "f1"), (&exam, "f1"), (&hw1, "f2"), (&hw2, "f4")] {
 			let set = actions("update_space_deadline", json!({ "space_id": space_id, "deadline_id": deadline, "assignment_file_id": file })).await;
 			assert!(matches!(set, ToolOutcome::Ok { .. }));
 		}
-		spaces.save_problems(&space_id, ListOwner::File("f1"), &list("Pasted", true)).unwrap();
+		for (id, name) in [(&hw1, "HW 1"), (&hw2, "HW 2")] {
+			create_homework(&app, &space_id, id).unwrap().unwrap();
+			spaces.save_problems(&space_id, ListOwner::Deadline(id), &list(name, true)).unwrap();
+		}
 		let run = kept_run(&app, &space_id, &writes);
-		assert_eq!(undo_check(&app, &space_id, &run).unwrap(), json!({ "undone": 2, "changedSince": [], "inUse": [] }));
+		assert_eq!(undo_check(&app, &space_id, &run).unwrap(), json!({ "undone": 3, "changedSince": [], "inUse": [] }));
 
 		let record = spaces.get_space(&space_id).unwrap();
-		assert_eq!(Json::Arr(problems_of(&record, ListOwner::Deadline(&homework)).to_vec()), list("Pasted", true));
-		assert!(problems_of(&record, ListOwner::Deadline(&exam)).is_empty());
-		assert!(problems_of(&record, ListOwner::File("f1")).is_empty(), "the list is kept once");
-		assert_eq!(Json::Arr(problems_of(&record, ListOwner::File("f2")).to_vec()), list("Another sheet's", true));
+		let problems = |owner: ListOwner| Json::Arr(problems_of(&record, owner).to_vec());
+		assert_eq!((problems(ListOwner::Deadline(&hw1)), problems(ListOwner::Deadline(&hw2))), (list("HW 1", true), list("HW 2", true)));
+		assert_eq!(problems(ListOwner::File("f3")), list("HW 2", true), "on the sheet it was on before");
+		for left in ["f1", "f2", "f4"] {
+			assert_eq!(problems(ListOwner::File(left)), json!([]), "{left}: each list is kept once");
+		}
+		assert_eq!(problems(ListOwner::Deadline(&exam)), json!([]));
+	}
+
+	/// HW 1 and HW 2 are on one sheet, which holds HW 1's list, while HW 2 keeps its own unused. HW 3
+	/// and HW 4 have a pasted list and no sheet. The check moves HW 1 to another sheet, so HW 2's
+	/// list goes on the first one, and then HW 2 or not. HW 3 and HW 4 both get a third one.
+	#[tokio::test]
+	async fn undo_puts_each_list_back_where_it_was_when_a_sheet_had_two_deadlines() {
+		for moves_both in [false, true] {
+			let root = scratch_dir("space-checks-undo-shared");
+			let app = test_app(&root);
+			let (space_id, _) = space_with_exam(&app);
+			let spaces = &app.stores.spaces;
+			let sheet = spaces.get_space(&space_id).unwrap()["files"][0].clone();
+			let files = ["f1", "f2", "f3", "f4"].map(|id| {
+				let mut file = sheet.clone();
+				file.try_set("id", id).unwrap();
+				file
+			});
+			spaces.save_files(&space_id, files.to_vec(), &[]).unwrap();
+			let list = |text: &str| json!([{ "number": "1", "title": "1", "text": text, "done": false }]);
+			let ids = ["HW 1", "HW 2", "HW 3", "HW 4"].map(|name| {
+				let id = spaces.add_deadline(&space_id, &json!({ "kind": "homework", "name": name, "date": "2099-01-10" })).unwrap()["id"].str_or_empty().to_owned();
+				spaces.save_problems(&space_id, ListOwner::Deadline(&id), &list(name)).unwrap();
+				id
+			});
+			for id in &ids[..2] {
+				spaces.update_deadline(&space_id, id, &json!({ "assignmentFileId": "f1" })).unwrap();
+			}
+			let before = spaces.get_space(&space_id).unwrap();
+
+			let (writes, actions) = check_run(&app, &space_id);
+			let moves = [(&ids[0], "f2"), (&ids[2], "f3"), (&ids[3], "f3"), (&ids[1], "f4")];
+			let count = if moves_both { 4 } else { 3 };
+			for (deadline, file) in &moves[..count] {
+				let set = actions("update_space_deadline", json!({ "space_id": space_id, "deadline_id": deadline, "assignment_file_id": file })).await;
+				assert!(matches!(set, ToolOutcome::Ok { .. }));
+			}
+			let run = kept_run(&app, &space_id, &writes);
+			assert_eq!(undo_check(&app, &space_id, &run).unwrap(), json!({ "undone": count, "changedSince": [], "inUse": [] }));
+			let after = spaces.get_space(&space_id).unwrap();
+			assert_eq!((&after["deadlines"], &after["files"]), (&before["deadlines"], &before["files"]));
+		}
 	}
 
 	/// The check adds HW 7 with a sheet, puts one on HW 8, which had none, and swaps HW 9's for
@@ -780,8 +832,8 @@ mod tests {
 		app.stores.mocks.write_mock(&space_id, &gs_core::mocks::mock::new_mock("mock_00000001", Some(&exam), 1.0, &json!({ "questions": 1 }), "t")).unwrap();
 		let before = app.stores.spaces.get_space(&space_id).unwrap();
 		let (writes, actions) = check_run(&app, &space_id);
-		actions("update_space_deadline", json!({ "space_id": space_id, "deadline_id": exam, "date": "2099-03-05" })).await;
 		actions("add_space_deadline", json!({ "space_id": space_id, "deadlines": [{ "kind": "homework", "name": "HW 5", "date": "2099-01-20" }] })).await;
+		actions("update_space_deadline", json!({ "space_id": space_id, "deadline_id": exam, "date": "2099-03-05" })).await;
 		let run = kept_run(&app, &space_id, &writes);
 
 		let dir = app.paths.spaces.join(&space_id).join("mocks");

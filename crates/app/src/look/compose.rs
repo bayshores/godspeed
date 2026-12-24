@@ -127,7 +127,7 @@ pub(crate) struct DeadlineHead {
 pub(crate) enum Head {
 	/// The "+" page, where a space is made.
 	NewSpace,
-	/// A space's pages: Progress, Graph, or an enabled Space plugin tab.
+	/// A space's pages: Progress, Graph, or an enabled space plugin's page.
 	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin> },
 	/// An active session: the space it belongs to, its own title and tools, and lesson plugins.
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },

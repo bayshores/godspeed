@@ -19,7 +19,7 @@ use super::whereabouts::{is_gone, is_icloud_placeholder};
 pub(super) const WAS_KEPT: &str = "wasKept";
 
 /// The notes folders the note was in before, each with what is known of its file there.
-const ELSEWHERE: &str = "elsewhere";
+pub(super) const ELSEWHERE: &str = "elsewhere";
 
 /// The fields of a note that tell of its file in the notes folder picked now.
 const OF_ITS_FILE: [&str; 8] = ["path", "keys", "sections", "kinds", "mistakeIds", "recall", "state", WAS_KEPT];

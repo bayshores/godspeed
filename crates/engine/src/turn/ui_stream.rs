@@ -141,8 +141,8 @@ struct Wire {
 	/// The log index of a `TextEnd` appended after `update_slot` so late subscribers see the
 	/// paused caret state without replaying a frozen cursor.
 	text_end_slot: Option<usize>,
-	/// The length of the open step's text, as last shown.
-	step_len: usize,
+	/// The open step's text, as last shown.
+	step_text: String,
 	/// How much of the open step's text went out as `MessageEnd` above a tool row. The step stays
 	/// open until a result comes, and only what follows this part shows below the row.
 	ended_len: usize,
@@ -153,6 +153,9 @@ struct Wire {
 	seen_tools: HashMap<String, Json>,
 	/// The latest `MessageUpdate` not yet sent live.
 	pending: Option<TurnStreamEvent>,
+	/// The views still show words that are void, so the next ones go out even when the log holds
+	/// them already.
+	void_shown: bool,
 	/// The flush timer's number while one is set.
 	flush_armed: Option<u64>,
 	flushes: u64,
@@ -262,12 +265,7 @@ impl Turn {
 			AgentEvent::TextEnd => {
 				self.push_text_end();
 			}
-			// The void words stay above their row, and the new ones show whole below it.
-			AgentEvent::TextRestart(message) => {
-				let kept = assistant_text(&message).unwrap_or_default().len();
-				let mut wire = self.wire.lock();
-				wire.ended_len = wire.ended_len.min(kept);
-			}
+			AgentEvent::TextRestart(message) => self.push_restart(&assistant_text(&message).unwrap_or_default()),
 			AgentEvent::MessageEnd(message) => {
 				if let Some(text) = assistant_text(&message) {
 					self.push_message_end(&text);
@@ -312,10 +310,11 @@ impl Turn {
 		if text.is_empty() {
 			return;
 		}
-		wire.step_len = step_text.len();
+		wire.step_text = step_text.to_owned();
 		// Ignore redundant updates with identical text (such as a toolCall attaching to the
 		// current assistant message after TextEnd already paused the caret).
-		if let Some(i) = wire.update_slot
+		if !std::mem::take(&mut wire.void_shown)
+			&& let Some(i) = wire.update_slot
 			&& matches!(wire.log.get(i), Some(TurnStreamEvent::MessageUpdate(prev)) if prev == text)
 		{
 			return;
@@ -336,6 +335,26 @@ impl Turn {
 		}
 		wire.pending = Some(event);
 		self.arm_flush(&mut wire);
+	}
+
+	/// The message goes on after `kept`: its words past them are void. A view goes straight from
+	/// those to the new ones, unless a row comes first: it ends the message as `kept`. Void words
+	/// that ended above a row stay there, and the new ones show whole below it.
+	fn push_restart(&self, kept: &str) {
+		let mut wire = self.wire.lock();
+		let above = wire.step_text.get(..wire.ended_len).unwrap_or(&wire.step_text);
+		let stands = |(shown, kept): &(&str, &str)| shown == kept;
+		wire.ended_len = if kept.starts_with(above) {
+			above.len()
+		} else {
+			above.split("\n\n").zip(kept.split("\n\n")).take_while(stands).map(|(shown, _)| shown.len() + 2).sum::<usize>().min(kept.len())
+		};
+		wire.step_text = kept.to_owned();
+		wire.pending = None;
+		if let Some(slot) = wire.update_slot {
+			wire.log[slot] = TurnStreamEvent::MessageUpdate(below_row(kept, wire.ended_len).to_owned());
+			wire.void_shown = true;
+		}
 	}
 
 	fn push_text_end(&self) {
@@ -366,7 +385,7 @@ impl Turn {
 		{
 			let event = TurnStreamEvent::MessageEnd(text);
 			wire.log[slot] = event.clone();
-			wire.ended_len = wire.step_len;
+			wire.ended_len = wire.step_text.len();
 			wire.broadcast(&event);
 		}
 	}
@@ -675,7 +694,11 @@ mod tests {
 
 	/// What a view that attaches now reads: each text, and each row's call.
 	fn replay(handle: &TurnHandle) -> Vec<String> {
-		let mut view = handle.subscribe();
+		heard(&mut handle.subscribe())
+	}
+
+	/// What a view has got since it was last asked.
+	fn heard(view: &mut UnboundedReceiver<TurnStreamEvent>) -> Vec<String> {
 		std::iter::from_fn(|| view.try_recv().ok())
 			.map(|event| match event {
 				TurnStreamEvent::MessageUpdate(text) => format!("update {text}"),
@@ -728,6 +751,62 @@ mod tests {
 		record.delta("Three", None, &mut emit);
 		record.text_done("Three.".to_owned(), &mut emit);
 		assert_eq!(replay(&handle), ["end One.\n\nThe answer is th", "row c1", "update Three."]);
+	}
+
+	#[tokio::test]
+	async fn words_put_in_place_of_void_ones_above_a_row_show_from_their_start() {
+		let handle = dummy_handle(25);
+		let mut record = TranscriptBuilder::new(json!({}), []);
+		let mut emit = |event: AgentEvent| handle.0.handle(event);
+		record.text_done("Old text here.".to_owned(), &mut emit);
+		record.tool_call("c1", "read_space", &json!({}), &mut emit);
+		tool_starts(&handle, "c1");
+		record.delta("New words are", None, &mut emit);
+		record.take_back(&["Old text here.".to_owned()], &[], &mut emit);
+		record.text_done("New words are here.".to_owned(), &mut emit);
+		assert_eq!(replay(&handle), ["end Old text here.", "row c1", "update New words are here."]);
+	}
+
+	#[tokio::test]
+	async fn a_row_that_comes_after_void_words_ends_the_message_without_them() {
+		let handle = dummy_handle(25);
+		let mut live = handle.subscribe();
+		let mut record = TranscriptBuilder::new(json!({}), []);
+		let mut emit = |event: AgentEvent| handle.0.handle(event);
+		record.text_done("One.".to_owned(), &mut emit);
+		record.text_done("Lists.".to_owned(), &mut emit);
+		clock::sleep(60).await;
+		record.take_back(&["Lists.".to_owned()], &[], &mut emit);
+		record.own_tool_start("r1", "Read", &json!({ "file_path": "a.rs" }), &mut emit);
+		record.text_done("Groups are sets.".to_owned(), &mut emit);
+		clock::sleep(60).await;
+		assert_eq!(heard(&mut live), ["update One.\n\nLists.", "end One.", "row r1", "update Groups are sets."]);
+
+		// All the words are void, and the new ones are shorter.
+		record.take_back(&["Groups are sets.".to_owned()], &[], &mut emit);
+		record.own_tool_start("r2", "Read", &json!({ "file_path": "b.rs" }), &mut emit);
+		record.text_done("Sets.".to_owned(), &mut emit);
+		clock::sleep(60).await;
+		assert_eq!(heard(&mut live), ["end ", "row r2", "update Sets."]);
+		assert_eq!(replay(&handle), ["end One.", "row r1", "end ", "row r2", "update Sets."]);
+	}
+
+	/// The reply left over is what a view that shows the void words has to go back to.
+	#[tokio::test]
+	async fn a_call_after_void_words_shows_the_ones_that_are_left() {
+		let handle = dummy_handle(25);
+		let mut live = handle.subscribe();
+		let mut record = TranscriptBuilder::new(json!({}), []);
+		let mut emit = |event: AgentEvent| handle.0.handle(event);
+		record.text_done("One.".to_owned(), &mut emit);
+		record.text_done("Lists.".to_owned(), &mut emit);
+		clock::sleep(60).await;
+		record.take_back(&["Lists.".to_owned()], &[], &mut emit);
+		clock::sleep(60).await;
+		assert_eq!(heard(&mut live), ["update One.\n\nLists."], "the void words go with the next ones, never through a gap");
+		record.announce_call("c1", "quiz", &json!({}), &mut emit);
+		clock::sleep(60).await;
+		assert_eq!(heard(&mut live), ["update One."]);
 	}
 
 	#[tokio::test]

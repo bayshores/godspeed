@@ -15,7 +15,7 @@ use crate::derive::ideas::{ChatFact, IdeaFacts, Run, Target, actions, has_target
 use crate::frame::Frame;
 use crate::kit::changing::{changing_list, layers_now};
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::menu::{self, MenuCursor, MenuEnd, MenuItem, RowHost};
+use crate::kit::menu::{self, MenuCursor, MenuEnd, MenuItem, RowHost, RowsView};
 use crate::kit::popup::{self, HostSpec, OnCancel, OnKey, PopupControl, Surface};
 use crate::kit::words::{Role, Words};
 use crate::kit::ctl;
@@ -122,6 +122,13 @@ struct Shown {
 	choosing: bool,
 }
 
+impl Shown {
+	/// The rows that stand over `rows` and take no press: a lone target's name.
+	fn lone(&self) -> usize {
+		usize::from(self.head.is_none() && !self.choosing)
+	}
+}
+
 /// What the list is drawn from while it is open.
 struct Aims {
 	list: Vec<Target>,
@@ -171,12 +178,14 @@ fn back(held: &Held, window: &mut Window, cx: &mut App) -> bool {
 struct Held {
 	aimed: Entity<Aimed>,
 	cursor: Entity<MenuCursor>,
+	view: RowsView,
 	control: PopupControl,
 	parent: EntityId,
 	runner: Rc<Runner>,
 }
 
-/// Carries out `pick`: a change of list stays open with no row lit; a row closes the list and runs.
+/// Carries out `pick`: a change of list stays open at its top with no row lit; a row closes the list
+/// and runs.
 fn press(pick: Pick, held: &Held, window: &mut Window, cx: &mut App) {
 	let next = match pick {
 		Pick::Run(run) => {
@@ -197,6 +206,7 @@ fn press(pick: Pick, held: &Held, window: &mut Window, cx: &mut App) {
 		cursor.lit = None;
 		cursor.keyed = false;
 	});
+	held.view.to_top();
 	cx.notify(held.parent);
 }
 
@@ -224,7 +234,7 @@ fn layer(layers: &Layers<'_>, view: &View, tail: &str, window: &mut Window, cx: 
 			on_pick: Rc::new(move |window, cx| press(pick.clone(), &held, window, cx)),
 		}
 	};
-	let lone = (now.head.is_none() && !now.choosing).then(|| aims.list.first().map(|target| menu::head(&format!("{page}-ideas-target{tail}"), target.square, target.name.clone(), cx))).flatten();
+	let lone = (now.lone() > 0).then(|| aims.list.first().map(|target| menu::head(&format!("{page}-ideas-target{tail}"), target.square, target.name.clone(), cx))).flatten();
 	let back = now.head.map(item);
 	let items: Vec<MenuItem> = now.rows.into_iter().map(item).collect();
 	let rows = menu::render_deeper(&format!("{name}{tail}"), host, back, items, window, cx);
@@ -259,10 +269,11 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 	let aims = Rc::new(Aims { list, facts, chat });
 	let aimed = window.use_keyed_state(ElementId::Name(format!("ideas-aim:{page}").into()), cx, |_, cx| Aimed::new(0, cx));
 	let cursor = window.use_keyed_state(menu::cursor_key(&id), cx, |_, _| MenuCursor::default());
+	let rows_view = RowsView::of(&id, window, cx);
 	let parent = window.current_view();
 	let runner = Rc::new(Runner { writing, frame, on_ask });
 	let on_key: OnKey = Rc::new({
-		let (aimed, cursor, aims, runner) = (aimed.clone(), cursor.clone(), aims.clone(), runner.clone());
+		let (aimed, cursor, rows_view, aims, runner) = (aimed.clone(), cursor.clone(), rows_view.clone(), aims.clone(), runner.clone());
 		move |event: &KeyDownEvent, control: &PopupControl, window, cx| {
 			if event.keystroke.modifiers.modified() {
 				return;
@@ -279,13 +290,7 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 				"right" if now.choosing => lit.and_then(|at| rows.get(at).cloned()),
 				_ => {
 					if let Some(next) = (!rows.is_empty()).then(|| menu::walked(lit, key, rows.len())).flatten() {
-						cx.stop_propagation();
-						window.prevent_default();
-						cursor.update(cx, |cursor, _| {
-							cursor.lit = Some(next);
-							cursor.keyed = true;
-						});
-						cx.notify(parent);
+						rows_view.light(next, now.lone(), &cursor, parent, window, cx);
 					}
 					return;
 				}
@@ -293,7 +298,7 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 			cx.stop_propagation();
 			window.prevent_default();
 			if let Some(pick) = pick {
-				let held = Held { aimed: aimed.clone(), cursor: cursor.clone(), control: control.clone(), parent, runner: runner.clone() };
+				let held = Held { aimed: aimed.clone(), cursor: cursor.clone(), view: rows_view.clone(), control: control.clone(), parent, runner: runner.clone() };
 				press(pick, &held, window, cx);
 			}
 		}
@@ -316,8 +321,9 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 				aimed.update(cx, |aimed, _| aimed.change.renew(View { target, ..view }));
 			}
 			let now = shown(&aims, &aimed.read(cx).view());
+			let count = now.head.iter().count() + now.lone() + now.rows.len();
 			menu::follow_rows(&name, &cursor, now.head.iter().chain(&now.rows).map(|row| row.id.clone()).collect(), window, cx);
-			let held = Rc::new(Held { aimed: aimed.clone(), cursor: cursor.clone(), control: control.clone(), parent, runner: runner.clone() });
+			let held = Rc::new(Held { aimed: aimed.clone(), cursor: cursor.clone(), view: rows_view.clone(), control: control.clone(), parent, runner: runner.clone() });
 			let step: OnCancel = Rc::new({
 				let held = held.clone();
 				move |window, cx| back(&held, window, cx)
@@ -331,8 +337,9 @@ pub(crate) fn ideas_card(spec: IdeasSpec, window: &mut Window, cx: &mut App) -> 
 			let lists = changing_list(layers_now(&aimed.read(cx).change, aimed.read(cx).epoch, cx), |view, tail, window, cx| layer(&layers, view, tail, window, cx), window, cx);
 			let look = {
 				let m = &cx.look().tokens.menu;
-				Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding), most: Some(px(MOST_H)) }
+				Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding), most: Some(px(MOST_H)), rows: Some((rows_view.scroll.clone(), count)) }
 			};
+			rows_view.drive(&look, &phase, None, window, cx);
 			// A change of list glides the far edge; the edge at the key holds.
 			let body = glide(&name, lists, window, cx);
 			popup::surface(&name, look, phase, false, body, window, cx)

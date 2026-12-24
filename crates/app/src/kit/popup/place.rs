@@ -104,20 +104,21 @@ pub(super) struct Placed {
 	/// Whether a floating one's side and room are known in this opening: from the spec's `need`
 	/// on its first frame, else from its own size once the Kit has measured it.
 	pub(super) sized: bool,
-	/// Once sized, the most height a floating one may take on its side of the key.
+	/// The most height it may take: a hanging one under its bar, a floating one on its side of the
+	/// key once sized.
 	pub(super) room: Option<Pixels>,
 	/// How wide the key was last drawn.
 	pub(super) key_width: Option<Pixels>,
 }
 
 /// The Kit's pop-up around `trigger`. A hanging one is held down to the lower edge of the bar
-/// holding its key. Any other floats `OFFSET` off its key on `anchor`'s side, or on the other side
-/// when only that one has room for it, so it never covers its key or a bar above it. Its side is
-/// picked once per opening, for the spec's `need` when given, else for its first drawn size,
-/// and kept until it closes: only its height changes while it is open, down to its head and two
-/// rows (`least`). When even those no longer fit on its side and the other has more room, it
-/// turns to the other side; with room for them on neither side, it keeps the roomier side and the
-/// Kit holds it inside the window, where it may cover its key.
+/// holding its key, with the room from there to the window's foot. Any other floats `OFFSET` off
+/// its key on `anchor`'s side, or on the other side when only that one has room for it, so it never
+/// covers its key or a bar above it. Its side is picked once per opening, for the spec's `need` when
+/// given, else for its first drawn size, and kept until it closes: only its height changes while it
+/// is open, down to its head and two rows (`least`). When even those no longer fit on its side and
+/// the other has more room, it turns to the other side; with room for them on neither side, it
+/// keeps the roomier side and the Kit holds it inside the window, where it may cover its key.
 pub(super) fn placed<T: Trigger>(spec: &HostSpec, open_gen: u64, trigger: T, window: &mut Window, cx: &mut App) -> Placed {
 	let (id, anchor, hang): (&str, _, _) = (&spec.id, spec.anchor, spec.hang);
 	// The key as last drawn: the key itself while closed, so the first open frame is close, then the
@@ -128,8 +129,8 @@ pub(super) fn placed<T: Trigger>(spec: &HostSpec, open_gen: u64, trigger: T, win
 	let this = Some(seen.get()).filter(|seen| seen.opening == open_gen);
 	let size = this.and_then(|this| this.size);
 	let (anchor, offset, room) = if hang {
-		let to_bar = seen.get().key.and_then(|key| bar_edge(key, window, cx).map(|edge| (edge - key.bottom()).max(px(0.))));
-		(anchor, to_bar.unwrap_or(px(0.)), None)
+		let under = seen.get().key.and_then(|key| bar_edge(key, window, cx).map(|edge| (key.bottom(), edge.max(key.bottom()))));
+		(anchor, under.map_or(px(0.), |(foot, edge)| edge - foot), under.map(|(_, edge)| window.viewport_size().height - edge - POPUP_EDGE))
 	} else {
 		let rooms = seen.get().key.map(|key| rooms(key, window, cx));
 		let need = spec.need.or(size.map(|size| size.height));

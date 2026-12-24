@@ -14,6 +14,7 @@ use gpui_kit::{AnyWindowHandle, App, Bounds, Context, DisplayId, Div, Entity, Mo
 
 use super::Frame;
 use super::pages::Models;
+use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::view_state::{SavedWindow, WindowMode};
 
@@ -278,9 +279,9 @@ pub(crate) fn take_titlebar_double_clicks() -> usize {
 
 impl Frame {
 	/// Registers the main-window close hook (closing any open plugin/demo browser windows, saving
-	/// a mock's open answer, keeping the boxes' files and flushing `view_state`) and the quit hook
-	/// that saves that answer and flushes too, and watches the window's bounds and screen when
-	/// `view_state` backs a real file.
+	/// what is still being typed, keeping the boxes' files and flushing `view_state`) and the quit
+	/// hook that saves what is typed and flushes too, and watches the window's bounds and screen
+	/// when `view_state` backs a real file.
 	pub(super) fn watch_window_state(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Subscription> {
 		let weak = cx.weak_entity();
 		window.on_window_should_close(cx, move |window, cx| {
@@ -291,7 +292,7 @@ impl Frame {
 		});
 		// Saved inside the hook itself: the work a quit hook hands back gets only a moment to finish.
 		cx.on_app_quit(|frame, cx| {
-			frame.mock.update(cx, MockPage::save_before_closing);
+			frame.save_typed(cx);
 			frame.view_state.flush();
 			async {}
 		})
@@ -312,8 +313,16 @@ impl Frame {
 		window.remove_window();
 	}
 
-	fn finish_window_close(&mut self, bounds: SavedWindow, cx: &mut Context<Self>) {
+	/// Saves the words in the fields that save by themselves once the learner leaves them: nothing
+	/// leaves a field as the app quits or its window closes.
+	fn save_typed(&self, cx: &mut Context<Self>) {
 		self.mock.update(cx, MockPage::save_before_closing);
+		self.lesson.update(cx, LessonPage::save_before_closing);
+		self.settings.read(cx).teacher.read(cx).save_before_closing(cx);
+	}
+
+	fn finish_window_close(&mut self, bounds: SavedWindow, cx: &mut Context<Self>) {
+		self.save_typed(cx);
 		self.keep_waiting_files(cx);
 		// The kept models and page drawings hold the frame, which would live on with no window.
 		self.models = Models::default();

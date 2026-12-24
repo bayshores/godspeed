@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use gs_base::child_env::own_appimage_path;
 use gs_core::spaces::agent_folder::short_folder;
 
+use crate::updater::install::must_move;
 use crate::updater::verify::installed_from_deb;
 
 /// What the learner types to chat in a terminal that finds the command.
@@ -81,6 +82,10 @@ fn is_older_install(link: &Path) -> bool {
 }
 
 fn install_link(program: &Path, home: &Path, searched: Option<&str>) -> Result<CommandState, String> {
+	// Such a copy of the app goes away, and the link with it.
+	if must_move(program) {
+		return Err("Move godspeed to your Applications folder to install the command.".to_owned());
+	}
 	let dir = link_dir(home);
 	let link = dir.join(LINK_NAME);
 	let failed = |err: std::io::Error| format!("Couldn't install the command in {}: {err}", dir.display());
@@ -158,6 +163,16 @@ mod tests {
 		std::fs::remove_file(&newer).unwrap();
 		assert_eq!(install_link(&program, &home, None), Ok(installed));
 		assert_eq!(std::fs::read_link(bin.join("godspeed")).unwrap(), program);
+	}
+
+	#[test]
+	#[cfg(target_os = "macos")]
+	fn an_app_never_moved_to_applications_installs_no_command() {
+		let (_scratch, program, home) = Scratch::new();
+		install_link(&program, &home, None).unwrap();
+		let translocated = Path::new("/private/var/folders/x/AppTranslocation/ID/d/godspeed.app/Contents/MacOS/godspeed");
+		assert_eq!(install_link(translocated, &home, None).unwrap_err(), "Move godspeed to your Applications folder to install the command.");
+		assert_eq!(std::fs::read_link(home.join(".local/bin/godspeed")).unwrap(), program, "the command that works is gone");
 	}
 
 	#[test]

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
 use gs_base::tasks;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 use gs_core::spaces::agent_folder::FolderAgent;
@@ -182,14 +182,26 @@ impl SettingsTeacherPage {
 		));
 	}
 
-	/// Saves the typed teacher name when it changed (blank resets to the default teacher name).
+	/// The name in the field, when it is not the saved one.
+	fn new_name(&self, cx: &App) -> Option<String> {
+		let typed = self.name_input.read(cx).value().trim().to_owned();
+		(typed != self.teacher_name.as_ref()).then_some(typed)
+	}
+
+	/// Saves a name still being typed, before the app quits or its window closes.
+	pub(crate) fn save_before_closing(&self, cx: &App) {
+		let Some((app, name)) = self.app.as_ref().zip(self.new_name(cx)) else { return };
+		if let Err(why) = save_teacher_name(app, &name) {
+			eprintln!("[settings teacher] couldn't save the name before closing: {why}");
+		}
+	}
+
+	/// Saves the typed teacher name when it changed.
 	pub(crate) fn save_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.busy || self.name_input.read(cx).value().trim() == self.teacher_name.as_ref() {
+		if self.busy {
 			return;
 		}
-		let Some(app) = self.app.clone() else { return };
-		let raw = self.name_input.read(cx).value().trim().to_owned();
-		let next = (!raw.is_empty()).then_some(raw);
+		let Some((app, name)) = self.app.clone().zip(self.new_name(cx)) else { return };
 		self.busy = true;
 		self.name_error = None;
 		cx.notify();
@@ -197,7 +209,7 @@ impl SettingsTeacherPage {
 		self._action = Some(bridge::read(
 			cx,
 			"save teacher name",
-			move || save_teacher_name(&app, next.as_deref()),
+			move || save_teacher_name(&app, &name),
 			move |this, res, cx| {
 				this.busy = false;
 				match res {

@@ -97,10 +97,11 @@ pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, (surface, a
 	fade_strips(bounds, edge, window.scale_factor(), |strip, share| window.paint_quad(fill(strip, Hsla { a: share * amount, ..surface })));
 }
 
-/// Fades `edge` of `bounds` into the panel's glass as a part over words draws it. Each strip is
-/// that surface again at its share (of `amount`, 0 to 1), so none stacks into a band.
+/// Fades `edge` of `bounds` into the glass of the panel it lies in, as a part over words draws it.
+/// Each strip is that surface again, as black as it is there, at its share (of `amount`, 0 to 1), so
+/// none stacks into a band.
 pub(crate) fn paint_panel_fade(bounds: Bounds<Pixels>, edge: DitherEdge, (drawn, amount): (&Drawn, f32), window: &mut Window) {
-	fade_strips(bounds, edge, window.scale_factor(), |strip, share| super::backdrop::paint_panel_seen(strip, px(0.), drawn, crate::look::ground::PANEL_SEEN, share * amount, window));
+	fade_strips(bounds, edge, window.scale_factor(), |strip, share| super::backdrop::paint_panel_seen(strip, px(0.), drawn, super::glass::panel_black(strip.center()), share * amount, window));
 }
 
 /// The strips of a fade along `edge` of `bounds`, each with its share of the surface, the outer

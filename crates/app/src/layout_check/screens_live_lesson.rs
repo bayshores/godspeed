@@ -13,13 +13,14 @@ use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px,
 use gs_base::config::Paths;
 use gs_base::ids;
 use gs_core::messages::input_events::{ChatInput, TurnInput};
+use gs_core::session::tool_activity::ToolCategory;
 use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::app::agent_folder::set_folder_agent;
 use gs_services::app::agents::use_runtime;
 use gs_services::app::window_page::window_page;
 use gs_services::turns::learner_sent::SentFrom;
-use gs_services::turns::{TurnStartOutcome, handle_chat_input, is_turn_running};
+use gs_services::turns::{StreamToolCall, TurnStartOutcome, TurnStreamEvent, handle_chat_input, is_turn_running};
 
 use super::lesson_views::type_in;
 use super::reach::click_in_sight;
@@ -378,6 +379,44 @@ fn send_from_terminal(app: &Arc<gs_services::App>, chat_id: &str, input: ChatInp
 /// Where the learner's `words` stand in the column, once for each time they show.
 fn plates_of(lesson: &LessonPage, words: &str) -> Vec<usize> {
 	(0..lesson.blocks.len()).filter(|&at| matches!(&lesson.blocks[at], Block::Plate(shown, _) if shown.as_ref() == words)).collect()
+}
+
+fn looking_at_the_space() -> StreamToolCall {
+	StreamToolCall {
+		call_id: "call_look".into(),
+		tool_name: "read_space".into(),
+		category: ToolCategory::Space,
+		running_label: "Looking at Math".into(),
+		settled_label: "Checked Math".into(),
+		input_preview: None,
+		input_is_code: false,
+		copy_text: None,
+	}
+}
+
+/// A reply the agent took back leaves the page with its message, and the next words stand below
+/// the row that came between.
+#[test]
+fn a_reply_the_agent_takes_back_leaves_no_empty_passage() {
+	let mut h = LiveHarness::open(vec![held_reply("Lists.")]);
+	open_lesson(&mut h);
+	h.until("the reply to wait on its approval", |cx, frame| cx.update(|cx| reply_is_held(frame_lesson(cx, frame).read(cx))));
+	h.cx.update(|cx| {
+		frame_lesson(cx, &h.frame).update(cx, |lesson, cx| {
+			let start = lesson.live_blocks_start.expect("the reply still runs");
+			let written = |lesson: &LessonPage| lesson.blocks[start..].iter().filter(|block| matches!(block, Block::Passage { .. })).count();
+			lesson.handle_stream_event(TurnStreamEvent::MessageEnd("Lists.".to_owned()), cx);
+			assert_eq!(written(lesson), 1);
+			lesson.handle_stream_event(TurnStreamEvent::MessageUpdate("Groups.".to_owned()), cx);
+			assert_eq!(written(lesson), 2);
+			lesson.handle_stream_event(TurnStreamEvent::MessageEnd(String::new()), cx);
+			assert_eq!(written(lesson), 1, "the words that were taken back still show");
+			lesson.handle_stream_event(TurnStreamEvent::ToolStart(looking_at_the_space()), cx);
+			lesson.handle_stream_event(TurnStreamEvent::MessageUpdate("Sets.".to_owned()), cx);
+			assert_eq!(written(lesson), 2);
+			assert!(matches!(lesson.blocks[lesson.blocks.len() - 2..], [Block::ToolGroup(_), Block::Passage { .. }]), "the next words are not below the row");
+		});
+	});
 }
 
 /// Whether the running reply has written a passage and waits on its approval.

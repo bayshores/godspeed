@@ -4,9 +4,8 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use gs_base::html_attr::attr;
 use gs_base::re::Re;
-
-use crate::html_attr::attr;
 
 static REFERENCE: LazyLock<Re> = LazyLock::new(|| Re::new(r"<w:(footnote|endnote|comment)Reference\b[^>]*>", "g"));
 static NOTE: LazyLock<Re> = LazyLock::new(|| Re::new(r"<w:(?:footnote|endnote|comment)\b[^>]*[^\/>]>([\s\S]*?)<\/w:(?:footnote|endnote|comment)>", "g"));

@@ -287,6 +287,13 @@ async fn a_learner_turn_waits_for_approval_instead_of_refusing() {
 	let responder = pending.lock().take().expect("approval handler received the ask");
 	responder.send(Verdict { allow: true, message: None }).unwrap();
 	assert_eq!(answer.await.unwrap(), Verdict { allow: true, message: None });
+
+	// The agent took its question back: the card goes, and the turn goes on.
+	let (reply, answer) = oneshot::channel();
+	turn.take(SessionEvent::Approval { ask: Ask::Tool { name: "Bash".into(), input: json!({ "command": "ls" }) }, reply }, &mut calls);
+	let mut card = pending.lock().take().expect("the question is shown");
+	drop(answer);
+	gs_base::clock::within(4_000, card.closed()).await.expect("the question is still shown");
 }
 
 #[tokio::test]

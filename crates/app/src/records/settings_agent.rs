@@ -240,7 +240,9 @@ pub(crate) async fn start_agent_update(app: Arc<gs_services::App>) -> Result<Opt
 	Ok(parse_update(&raw))
 }
 
-pub(crate) fn save_teacher_name(app: &Arc<gs_services::App>, name: Option<&str>) -> Result<String, String> {
+/// Saves the teacher's `name`. An empty one brings the default back.
+pub(crate) fn save_teacher_name(app: &Arc<gs_services::App>, name: &str) -> Result<String, String> {
+	let name = (!name.is_empty()).then_some(name);
 	let saved = patch_settings_section(app, "general", &json!({ "teacherName": name })).map_err(stop_text)?;
 	Ok(saved["general"]["teacherName"].str_or_empty().to_owned())
 }

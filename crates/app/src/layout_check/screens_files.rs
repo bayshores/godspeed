@@ -28,7 +28,7 @@ use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
 use crate::records::files::{FileOrigin, FilePreviewData};
-use crate::records::files_ops::{link_folder_now, move_entry_now};
+use crate::records::files_ops::{link_first_folder_now, move_entry_now};
 
 /// A file of the sample space that lives in its linked folder, and one copied into the space.
 pub(super) const LINKED: &str = "f_l1";
@@ -177,7 +177,7 @@ fn a_name_with_a_slash_does_not_move_the_file() {
 	for name in ["week1.md", "week2.md"] {
 		write_atomic(&lectures.join(name), b"# Eigenvalues\n", None).unwrap();
 	}
-	link_folder_now(&app, &space_id, &course.to_string_lossy()).unwrap();
+	link_first_folder_now(&app, &space_id, &course.to_string_lossy()).unwrap();
 
 	let (mut cx, window, frame) = open_live(app, 1440., Place::Space { id: space_id.clone().into(), page: SpacePage::Progress });
 	let id_of = |cx: &mut HeadlessAppContext, name: &str| {
@@ -264,7 +264,7 @@ fn a_chat_about_an_open_file_uses_the_name_it_has_now() {
 	let course = app.paths.home.join("course");
 	std::fs::create_dir_all(&course).unwrap();
 	write_atomic(&course.join("week1.md"), b"# Eigenvalues\n", None).unwrap();
-	link_folder_now(&app, &space_id, &course.to_string_lossy()).unwrap();
+	link_first_folder_now(&app, &space_id, &course.to_string_lossy()).unwrap();
 	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::Space { id: space_id.clone().into(), page: SpacePage::Progress });
 	let id_of = |cx: &mut HeadlessAppContext, name: &str| {
 		cx.update(|cx| {

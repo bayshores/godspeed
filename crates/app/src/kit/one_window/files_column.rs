@@ -300,7 +300,9 @@ fn build_file_rows(
 		let id = room_id(&slot.row.id);
 		let row = match &slot.row.what {
 			FileEntryOf::Head { key, label, expanded } => {
-				let head = group_header(page, rows.space, (key, label), *expanded, &spec.on_toggle_group, window, cx).leaving(!live || !slot.shown).into_any_element();
+				// Find opens every group it lists, so a press then would only show once Find is cleared.
+				let still = !live || !slot.shown || filtering;
+				let head = group_header(page, rows.space, (key, label), *expanded, &spec.on_toggle_group, window, cx).leaving(still).into_any_element();
 				let pad = to(format!("files-head-pad:{}:{}", rows.space, slot.row.id), head_pad(at), glide, Travel::Place, window, cx);
 				div().w_full().pt(px(pad)).child(head).into_any_element()
 			}

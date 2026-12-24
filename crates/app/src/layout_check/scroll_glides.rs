@@ -25,6 +25,7 @@ use super::screens_problem_choices::spin_problem;
 use super::screens_search::{listed, with_chats};
 use super::{frames_asked_at_rest, open_in, open_whole_in, reach_tab, settle, views};
 use crate::headless;
+use crate::kit::pixel::DITHER_BAND;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::{Block, LessonPage};
@@ -340,7 +341,9 @@ fn searchs_lit_row_walked_out_of_sight_glides_into_it() {
 		// Drawn rows stand on half points, so a frame's place is off by up to half a point.
 		let to = glided(&format!("Search's list at Down {press}"), before, &places, 0.07 * row + 0.5);
 		let (lit_row, list) = cx.update_window(window, |_, window, _| (window.find(ctl("search", &format!("lesson-{lit}"))).bounds(), window.find(reg("scroll:search")).bounds())).unwrap();
-		assert!((lit_row.bottom() - list.bottom()).abs() <= px(0.5) && to > before, "the lit row {lit} rests at {:?}, not at the list's foot {:?}", lit_row.bottom(), list.bottom());
+		let clear = list.bottom() - px(DITHER_BAND);
+		assert!((lit_row.bottom() - clear).abs() <= px(0.5) && to > before, "the lit row {lit} rests at {:?}, not clear of the fade at the list's foot, at {clear:?}", lit_row.bottom());
+		headless::save_picture(&mut cx, window, "search-walked-down");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Search asks for frames once its list rests");
 		return;
 	}
