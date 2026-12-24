@@ -53,6 +53,16 @@ pub(crate) const DISABLED: f32 = 0.62;
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type WashContent = Box<dyn FnOnce(f32, &App) -> AnyElement>;
 
+/// Runs `act` on a press, but not on a double-click's second one: what its first one brought up
+/// may stand in the same place by then.
+pub(crate) fn once(act: impl Fn(&mut Window, &mut App) + 'static) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
+	move |event, window, cx| {
+		if event.click_count() < 2 {
+			act(window, cx);
+		}
+	}
+}
+
 #[derive(IntoElement)]
 pub(crate) struct Key {
 	id: ElementId,

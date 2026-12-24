@@ -20,6 +20,7 @@ use gs_services::turns::folder_chats::create_folder_chat;
 use gs_services::turns::learner_sent::SentFrom;
 use gs_services::turns::active_turns::{SettledTurn, begin_turn, turns_begun};
 use gs_services::turns::answer_approval;
+use gs_services::turns::chats::{end_chat_plan, resume_chat_plan, undo_end_chat_plan};
 
 use super::*;
 use crate::derive::lesson::Verdict;
@@ -1475,6 +1476,41 @@ fn a_line_under_a_question_that_does_not_say_it_answers_is_a_message() {
 		_ => None,
 	});
 	assert_eq!(question, Some((None, Some(Verdict::Skipped))), "and the question is put away with no answer");
+}
+
+#[test]
+fn a_plan_ended_and_taken_back_in_the_window_is_told_in_the_terminal() {
+	let desk = Desk::new("plan-back");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	let ask = json!({ "question": "Which first?", "options": [{ "label": "Pointers" }, { "label": "Structs" }] });
+	desk.agent.push(vec![says("Two ways in."), FakeStep::Tool { name: "ask_user_question".to_owned(), args: ask }]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].str_or_empty().to_owned();
+	desk.app.stores.chats.save_tree(&chat_id, &json!({ "nodes": [{ "id": "ptr", "title": "Pointers" }], "edges": [] })).unwrap();
+
+	let added = end_chat_plan(&desk.app, &chat_id).unwrap();
+	let ended = screen.read_to(PROMPT);
+	assert!(ended.contains("Study plan ended") && !ended.contains("Which first?"), "{ended:?}");
+	undo_end_chat_plan(&desk.app, &chat_id, &added).unwrap();
+	let back = screen.read_to(PROMPT);
+	let words = back.trim_start();
+	assert!(words.starts_with("Plan resumed\n\n") && words.contains("Which first?"), "the question waits again: {back:?}");
+
+	end_chat_plan(&desk.app, &chat_id).unwrap();
+	assert!(screen.read_to(PROMPT).contains("Study plan ended"));
+	resume_chat_plan(&desk.app, &chat_id).unwrap();
+	assert!(screen.read_to(PROMPT).contains("Plan resumed"));
+
+	// With a message sent since, the record itself says so.
+	end_chat_plan(&desk.app, &chat_id).unwrap();
+	assert!(screen.read_to(PROMPT).contains("Study plan ended"));
+	desk.agent.push(vec![says("A struct groups values.")]);
+	screen.type_line("What is a struct?");
+	screen.read_to(PROMPT);
+	resume_chat_plan(&desk.app, &chat_id).unwrap();
+	assert_eq!(screen.read_to(PROMPT).matches("Plan resumed").count(), 1);
 }
 
 #[test]

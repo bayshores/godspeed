@@ -20,6 +20,7 @@ use gs_store::graph::Ledger;
 
 use super::active_turns::is_turn_running;
 use crate::App;
+use crate::app::graph_is_on;
 use crate::graph::extraction::extraction;
 use crate::graph::extraction_runs::runs;
 use crate::spaces::citations::check_cites;
@@ -142,7 +143,7 @@ pub(super) fn is_busy(app: &App, chat_id: &str) -> bool {
 }
 
 fn leftover(app: &Arc<App>, chat_id: &str, scope: Option<&str>) -> Result<(), String> {
-	if !app.stores.settings.effective_settings()?["graph"]["enabled"].truthy() {
+	if !graph_is_on(app)? {
 		return Ok(());
 	}
 	if is_busy(app, chat_id) {

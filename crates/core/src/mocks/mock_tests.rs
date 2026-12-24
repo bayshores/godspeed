@@ -213,6 +213,17 @@ fn every_answered_question_needs_a_grade_and_counts_for_the_facts_it_tests() {
 }
 
 #[test]
+fn a_partly_right_answer_counts_as_one_graded_partly_right_in_a_lesson() {
+	let answer = |text: &str| json!({ "text": text, "language": "javascript", "code": { "javascript": text }, "seconds": 30 });
+	let answered = with_answer(&with_answer(&running(), "q1", &answer("a")), "q3", &answer("b"));
+	let over = end_mock(&answered, at("2026-11-11T10:30:00.000Z"));
+	let graded = with_grades(&over, &[json!({ "question": "q1", "verdict": "wrong", "feedback": "No." }), json!({ "question": "q3", "verdict": "partly", "feedback": "Half." })]).unwrap();
+	let counted: Vec<Json> = mock_answers(&graded).iter().map(|a| json!([a["toolCallId"], a["outcome"], a["partial"]])).collect();
+	assert_eq!(counted, [json!(["q1", "wrong", null]), json!(["q3", "hinted", true])]);
+	assert_eq!(solved_count(&graded), 0, "the mock's own count takes only right ones");
+}
+
+#[test]
 fn a_summary_carries_only_what_the_mock_has() {
 	let live = running();
 	assert_eq!(

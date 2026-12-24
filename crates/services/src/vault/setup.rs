@@ -182,7 +182,7 @@ pub fn change_vault(app: &Arc<App>, body: &Json) -> Result<VaultStatus, String> 
 		super::clear_reader(app);
 		let settled = match (before.as_deref(), path.as_str()) {
 			(Some(left), Some(folder)) if is_same_folder(left, folder) => Ok(()),
-			(left, Some(folder)) => with_reader(app, |reader| app.stores.vault_notes.update(|rec| enter_vault(rec, left, folder, reader))).map_err(|err| err.message()).flatten(),
+			(left, Some(folder)) => with_reader(app, |reader| app.stores.vault_notes.update(|rec| enter_vault(rec, left, folder, reader, &app.stores.spaces))).map_err(|err| err.message()).flatten(),
 			(Some(left), None) => app.stores.vault_notes.update(|rec| {
 				set_aside(rec, left);
 				Ok(())

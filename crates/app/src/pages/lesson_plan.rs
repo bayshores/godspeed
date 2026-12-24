@@ -12,6 +12,7 @@ use crate::bridge;
 use crate::kit::notice::{NoticeKey, NoticeSpec};
 use crate::kit::popup::OnAction;
 use crate::motion::moment::Moment;
+use crate::records::lesson_items::PLAN_RESUMED_LINE;
 use crate::view_state::QuestionDraft;
 
 impl LessonPage {
@@ -218,7 +219,7 @@ impl LessonPage {
 					}
 				}
 				let at = blocks.len();
-				blocks.push(Block::Aside(SharedString::from("Plan resumed")));
+				blocks.push(Block::Aside(SharedString::from(PLAN_RESUMED_LINE)));
 				self.moves.arrivals.came([at], Moment::now(cx));
 			}
 			self.sync_writing_box(cx);

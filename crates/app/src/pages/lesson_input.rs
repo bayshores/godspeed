@@ -9,9 +9,9 @@ use gs_core::session::turn_cause::{TurnCause, help_or_message};
 
 use super::lesson::{LessonPage, Waits};
 use super::lesson_next::NextKey;
-use crate::derive::lesson_box::{BoxAction, BoxView, lesson_box};
-use super::lesson_state::Failed;
+use super::lesson_state::{Failed, TryAgain};
 use super::lesson_turns::TurnRollback;
+use crate::derive::lesson_box::{BoxAction, BoxView, Held, lesson_box};
 use crate::derive::lesson_layout::problem_message;
 use crate::kit::lesson::choices::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, step_choice_keys};
 use crate::motion::moment::Moment;
@@ -164,13 +164,10 @@ impl LessonPage {
 		let writing = self.writing.read(cx);
 		let has_problem_picks = self.homework.problem_takes_picks(&self.waits) && !self.homework.problem_picked.is_empty();
 		let typed = writing.has_text(cx) || has_problem_picks;
-		let has_files = writing.has_files();
-		let loading_files = writing.is_loading_files();
 		lesson_box(
-			self.busy() || self.sending || loading_files,
+			self.busy() || self.sending,
 			self.has_approval(),
-			typed,
-			has_files,
+			Held { typed, files: writing.has_files(), loading: writing.is_loading_files() },
 			answer_ready,
 			next_waiting,
 			self.failure.as_ref().is_some_and(Failed::has_key),
@@ -186,11 +183,13 @@ impl LessonPage {
 	/// Presses a key of the foot writing row: Send always emits `ChatInput::Text` (or mid-turn
 	/// steer); Next moves the lesson on.
 	pub(crate) fn press(&mut self, action: BoxAction, cx: &mut Context<Self>) {
-		if self.sending || self.writing.read(cx).is_loading_files() {
+		if self.sending {
 			return;
 		}
 		match action {
 			BoxAction::Next => self.press_next(cx),
+			// Nothing goes before the file being read is in the box.
+			BoxAction::Send if self.writing.read(cx).is_loading_files() => {}
 			BoxAction::Send => {
 				let raw = self.writing.read(cx).text(cx);
 				let use_picks = self.homework.problem_takes_picks(&self.waits) && !self.homework.problem_picked.is_empty();
@@ -264,10 +263,15 @@ impl LessonPage {
 	}
 
 	pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
-		if self.busy() || self.sending {
+		if self.busy() || self.sending || self.retry_waits(cx) {
 			return;
 		}
 		self.send_retry(cx);
+	}
+
+	/// True while Try again would send the box and a file is still being read into it, as Send waits.
+	pub(crate) fn retry_waits(&self, cx: &App) -> bool {
+		self.failure.as_ref().is_some_and(|failed| failed.again == TryAgain::SendBox) && self.writing.read(cx).is_loading_files()
 	}
 
 	/// Skips the active in-stream check directly without recording a graded miss.

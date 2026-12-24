@@ -3353,8 +3353,9 @@
 					"factIds": [
 						"pt_maps"
 					],
-					"outcome": "wrong",
-					"answeredAt": "2026-11-12T09:31:20.000Z"
+					"outcome": "hinted",
+					"answeredAt": "2026-11-12T09:31:20.000Z",
+					"partial": true
 				}
 			],
 			"solved": 0,

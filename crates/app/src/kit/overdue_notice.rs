@@ -9,7 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role as A11yRole, ScrollHandle, SharedString, TestSupportExt as _, Toggled, Window, div, px, transparent_black};
 
 use super::corner_card::{self, Drawn};
-use super::keys::{Key, KeyKind};
+use super::keys::{Key, KeyKind, once};
 use super::marks::{check_box, empty_box_ring};
 use super::popup::OnAction;
 use super::scroll_edges::under_panel_fades;
@@ -101,12 +101,12 @@ fn overdue_actions(
 		if can_done {
 			let frame = model.frame.clone();
 			let ids: Vec<SharedString> = if multi { active_ticked.iter().map(|(_, id)| id.clone()).collect() } else { vec![first.0.id.clone()] };
-			key = key.on_click(move |_, _, cx| {
+			key = key.on_click(once(move |_, cx| {
 				for id in &ids {
 					mark_done(&frame, id, true, cx);
 				}
 				frame.update(cx, |frame, cx| frame.clear_overdue_ticks(&ids, cx));
-			});
+			}));
 		} else {
 			key = key.disabled(true);
 		}
@@ -117,7 +117,7 @@ fn overdue_actions(
 		if can_not_yet {
 			let frame = model.frame.clone();
 			let targets = if multi { unticked.to_vec() } else { vec![(first.0.space_id.clone(), first.0.id.clone())] };
-			key = key.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.overdue_not_yet(targets.clone(), cx)));
+			key = key.on_click(once(move |_, cx| frame.update(cx, |frame, cx| frame.overdue_not_yet(targets.clone(), cx))));
 		} else {
 			key = key.disabled(true);
 		}

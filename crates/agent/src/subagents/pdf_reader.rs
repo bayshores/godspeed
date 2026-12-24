@@ -48,8 +48,8 @@ Isolated context. Task gives the PDF path and question: all you know.
 
 Reading doctrine, always in this order:
 1. TRIAGE FIRST: call pdf_info. Returns page count plus per-page signals (text_length,
-   image_count, math_density; written: answers and notes added to the page). Read or render
-   nothing before this.
+   image_count, math_density; written: answers, notes and drawings, such as handwriting, added
+   to the page). Read or render nothing before this.
 2. Strategy by size:
    - SHORT (≤ 10 pages): extract full text; render every page with meaningful math_density or
      images (read equations and diagrams visually, not as extracted text).
@@ -60,7 +60,8 @@ Reading doctrine, always in this order:
 3. Page's extracted text looks math- or diagram-heavy, or garbled: RENDER it, read visually
    before concluding from it.
 4. Page you extract or a search hits has written, even one marked kept: RENDER it too. Its
-   extracted text lists the answers and notes under [Written on this page]; only the picture shows which question each belongs to.
+   extracted text lists the answers and notes under [Written on this page]; only the picture shows
+   handwriting, and which question each belongs to.
 5. Render DPI: 100 text-dominant pages, 150 default, 200 dense small print (math details,
    fine diagrams).
 
@@ -400,8 +401,8 @@ impl Reader {
 	}
 }
 
-/// pdf_info's text: the triage readout, with how many answers and notes were written on a page that
-/// has any, and "kept" on each kept page.
+/// pdf_info's text: the triage readout, with how many answers, notes and drawings were added to a
+/// page that has any, and "kept" on each kept page.
 async fn pdf_info_text(pdf: &Pdf, path: &Path, kept: Option<&BTreeMap<u32, String>>) -> Result<String, String> {
 	let info = pdf.pdf_info(path).await?;
 	let mut lines = vec![format!("File: {}", info.path), format!("Pages: {} (mean text length/page: {})", info.page_count, info.mean_text_length)];

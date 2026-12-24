@@ -12,6 +12,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt as _;
 use std::sync::Arc;
 
+use gpui_kit::SharedString;
 use gs_base::events::Event;
 use gs_base::tasks;
 use gs_core::messages::citations::cites_in_words;
@@ -36,8 +37,9 @@ use self::space_pick::open_and_closed;
 use super::wire::{FromTerminal, PROMPT, print_line};
 use crate::os::single_instance::ChatStream;
 use crate::reading::cite::whole_marks;
-use crate::records::lesson::{LessonLoad, read_lesson};
+use crate::records::lesson::{LessonLoad, PendingQuestion, read_lesson};
 use crate::records::lesson_approvals::parse_approval;
+use crate::records::lesson_items::RecordItem;
 use crate::records::spaces::Space;
 
 const ASK_TOPIC: &str = "What do you want to work on?";
@@ -184,6 +186,8 @@ struct Terminal {
 	shown: usize,
 	/// The open problem, waiting question and steps already shown.
 	seen: HashSet<String>,
+	/// The end of a study plan printed last.
+	plan_ended: Option<SharedString>,
 	/// The permission cards printed here, each with how many prints had gone out once it had.
 	cards: HashMap<String, u64>,
 	/// How many prints went out to the terminal, which counts them as it shows them.
@@ -223,7 +227,7 @@ struct Terminal {
 
 impl Terminal {
 	fn new(app: Arc<gs_services::App>, out: OwnedWriteHalf, folder: String) -> Terminal {
-		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, offered: None, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), cards: HashMap::new(), prints: 0, streaming: String::new(), coming: String::new(), following: None, streamed: None, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, owes_prompt: false, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
+		Terminal { app, out, folder, view: None, picking: Vec::new(), asking: false, offered: None, homing: None, space_id: None, going_on: Vec::new(), shown: 0, seen: HashSet::new(), plan_ended: None, cards: HashMap::new(), prints: 0, streaming: String::new(), coming: String::new(), following: None, streamed: None, awaiting_settle: false, joins_turn: false, line_ended: true, prompted: false, gone: false, held: None, owes_prompt: false, tests: None, held_run: None, unwatched: None, sent_meanwhile: Vec::new() }
 	}
 
 	/// This terminal as one that shows no chat yet: nothing kept for its deleted chat, such as a
@@ -524,8 +528,12 @@ impl Terminal {
 	/// The record's items not yet shown, leaving out the teacher's words when `streamed`.
 	async fn show_items(&mut self, load: &LessonLoad, streamed: bool) -> Result<(), String> {
 		let items = load.record.as_ref().map_or(&[][..], |record| &record.items[..]);
-		for text in items.iter().skip(self.shown).filter(|item| !(streamed && is_streamed(item))).filter_map(item_text) {
+		for item in items.iter().skip(self.shown).filter(|item| !(streamed && is_streamed(item))) {
+			let Some(text) = item_text(item) else { continue };
 			self.say_apart(&format!("{text}\n\n")).await?;
+			if let RecordItem::PlanEnded { id, .. } = item {
+				self.plan_ended = Some(id.clone());
+			}
 		}
 		self.shown = items.len();
 		Ok(())
@@ -551,7 +559,7 @@ impl Terminal {
 			self.say_apart(&format!("{}\n\n", problem_text(problem))).await?;
 		}
 		if let Some(question) = load.record.as_ref().and_then(|record| record.pending.as_ref())
-			&& self.seen.insert(format!("question {}", question.tool_call_id))
+			&& self.seen.insert(question_key(question))
 		{
 			self.say_apart(&format!("{}\n", question_text(question))).await?;
 		}
@@ -583,6 +591,11 @@ impl Terminal {
 	fn stop(&self) -> bool {
 		self.chat_id().is_some_and(|chat_id| abort_turn(&self.app, chat_id))
 	}
+}
+
+/// What a printed question is remembered as.
+fn question_key(question: &PendingQuestion) -> String {
+	format!("question {}", question.tool_call_id)
 }
 
 async fn blocking<T: Send + 'static>(label: &'static str, work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {

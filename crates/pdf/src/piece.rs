@@ -12,7 +12,7 @@ use crate::text::{NEWLINE, QuoteBox, line_boxes, page_units};
 use crate::worker::Pdf;
 
 /// The pages a piece may run over.
-const MAX_PAGES: u32 = 4;
+pub const MAX_PAGES: u32 = 4;
 /// Pixels across a page when it is looked at for what is printed where.
 const LOOK_WIDTH: f64 = 480.0;
 /// A channel under this is print.
@@ -55,6 +55,9 @@ pub struct Piece {
 	pub labels: Vec<PieceLabel>,
 	/// Where the piece starts on a page that is shown whole, because its columns can't be cut.
 	pub mark: Option<QuoteBox>,
+	/// The first lines of the page after it, when nothing says where the piece ends: it may go on
+	/// there.
+	pub goes_on: Vec<String>,
 }
 
 /// What looking for a piece gave.
@@ -82,9 +85,16 @@ pub struct FindWords {
 
 /// A page with fewer characters than this is a scan: what text it has is stray marks.
 const SCAN_UNITS: usize = 20;
-/// The lines of a page handed back when the first words miss, and how much of each.
+/// The lines of a page handed back when the first words miss.
 const MISSING_LINES: usize = 40;
-const MISSING_LINE_UNITS: usize = 60;
+/// The lines handed back of a page a piece may go on over.
+const NEXT_LINES: usize = 3;
+/// How much of a line handed back is kept.
+const LINE_CHARS: usize = 60;
+
+fn first_lines<'a>(lines: impl Iterator<Item = &'a str>, most: usize) -> Vec<String> {
+	lines.take(most).map(|line| line.chars().take(LINE_CHARS).collect()).collect()
+}
 
 /// Where a page has print: each pixel row of a small rendering, and the sides of all of it.
 struct Look {
@@ -275,8 +285,8 @@ fn lines_of(page: &PdfPage, number: u32, text: &[u16], boxes: &[Option<PdfRect>]
 impl Pdf {
 	/// The piece of `file` that starts at the words `starts` on page `number` and ends before the
 	/// words `ends`, looked for after it on that page and then on the next ones; without them, or
-	/// when they are not found, it ends with its page.
-	pub async fn find_piece(&self, file: &Path, number: u32, starts: String, ends: Option<String>, find: FindWords) -> Result<Found, String> {
+	/// when they are not found, it ends with page `end_page`, or else with its first page.
+	pub async fn find_piece(&self, file: &Path, number: u32, starts: String, ends: Option<String>, end_page: Option<u32>, find: FindWords) -> Result<Found, String> {
 		self.run_doc(file, move |doc| {
 			let first = page(doc, number)?;
 			let (text, boxes) = page_units(&first)?;
@@ -284,7 +294,7 @@ impl Pdf {
 			if whole.chars().filter(|c| !c.is_whitespace()).count() < SCAN_UNITS {
 				return Ok(Found::Scan { aspect: aspect_of(&first) });
 			}
-			let missing = |absent: bool| Found::Missing { lines: whole.lines().take(MISSING_LINES).map(|line| line.chars().take(MISSING_LINE_UNITS).collect()).collect(), absent };
+			let missing = |absent: bool| Found::Missing { lines: first_lines(whole.lines(), MISSING_LINES), absent };
 			let (s0, s1) = match (find.starts)(&whole, &starts).as_slice() {
 				&[place] => place,
 				places => return Ok(missing(places.is_empty())),
@@ -297,14 +307,12 @@ impl Pdf {
 			// Nothing between the two starts: they stand side by side in columns.
 			let crop = crop.unwrap_or(PageCrop::WHOLE);
 			let mut parts = vec![PiecePart { page: number, crop, aspect: aspect_of(&first) }];
-			if let Some(ends) = ends.as_deref().filter(|_| end_here.is_none())
-				&& let Some(more) = run_on(doc, number, ends, find.end)?
-			{
-				parts.extend(more.parts);
-				lines.extend(more.lines);
-			}
+			let more = if end_here.is_none() { run_on(doc, number, ends.as_deref(), end_page, find.end)? } else { RunOn::default() };
+			parts.extend(more.parts);
+			lines.extend(more.lines);
 			let said: Vec<&str> = lines.iter().map(|(line, _, _)| line.as_str()).collect();
-			Ok(Found::Piece(Piece { parts, text: said.join("\n").trim_end().to_owned(), labels: part_labels(&lines), mark: (crop == PageCrop::WHOLE).then_some(start) }))
+			let text = said.join("\n").trim_end().to_owned();
+			Ok(Found::Piece(Piece { parts, text, labels: part_labels(&lines), mark: (crop == PageCrop::WHOLE).then_some(start), goes_on: more.goes_on }))
 		})
 		.await
 	}
@@ -355,28 +363,43 @@ fn names_a_part(label: &str) -> bool {
 }
 
 /// What a piece has on the pages after its first.
+#[derive(Default)]
 struct RunOn {
 	parts: Vec<PiecePart>,
 	lines: Vec<Line>,
+	/// `Piece::goes_on`.
+	goes_on: Vec<String>,
 }
 
-/// The rest of a piece on the pages after `number`, up to the words `ends`. None when the words
-/// are on none of the pages a piece may run over.
-fn run_on(doc: &PdfDocument, number: u32, ends: &str, find_end: FindEnd) -> Result<Option<RunOn>, String> {
-	let (mut parts, mut lines) = (Vec::new(), Vec::new());
-	for next in number + 1..=(number + MAX_PAGES - 1).min(page_count(doc)) {
+/// The rest of a piece on the pages after `number`: up to the words `ends`, or when they are on none
+/// of the pages a piece may run over, up to the end of `end_page`. Without that page either, only
+/// the lines the next page starts with.
+fn run_on(doc: &PdfDocument, number: u32, ends: Option<&str>, end_page: Option<u32>, find_end: FindEnd) -> Result<RunOn, String> {
+	let wanted = if ends.is_some() { u32::MAX } else { end_page.unwrap_or(number + 1) };
+	let last = wanted.min(number + MAX_PAGES - 1).min(page_count(doc));
+	let mut pages = Vec::new();
+	let mut ended = false;
+	for next in number + 1..=last {
 		let page = page(doc, next)?;
 		let (text, boxes) = page_units(&page)?;
-		let end = end_on(&page, &text, &boxes, ends, 0, find_end);
+		let end = ends.and_then(|ends| end_on(&page, &text, &boxes, ends, 0, find_end));
 		let own = lines_of(&page, next, &text, &boxes, 0, end.map_or(text.len(), |(upto, _)| upto));
 		let (crop, own) = Look::at(&page)?.share(own, None, end.map(|(_, y)| y));
-		parts.extend(crop.map(|crop| PiecePart { page: next, crop, aspect: aspect_of(&page) }));
-		lines.extend(own);
-		if end.is_some() {
-			return Ok(Some(RunOn { parts, lines }));
+		pages.push((crop.map(|crop| PiecePart { page: next, crop, aspect: aspect_of(&page) }), own));
+		ended = end.is_some();
+		if ended {
+			break;
 		}
 	}
-	Ok(None)
+	if !ended {
+		let Some(end_page) = end_page else {
+			let next = pages.first().into_iter().flat_map(|(_, lines)| lines).map(|(line, _, _)| line.as_str());
+			return Ok(RunOn { goes_on: first_lines(next, NEXT_LINES), ..RunOn::default() });
+		};
+		pages.truncate(end_page.saturating_sub(number) as usize);
+	}
+	let (parts, lines): (Vec<_>, Vec<_>) = pages.into_iter().unzip();
+	Ok(RunOn { parts: parts.into_iter().flatten().collect(), lines: lines.into_iter().flatten().collect(), goes_on: Vec::new() })
 }
 
 #[cfg(test)]

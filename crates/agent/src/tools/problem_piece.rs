@@ -24,7 +24,8 @@ pub(super) fn source_field(default_file: Option<&str>) -> Json {
 			("fileId", string(&file_id)),
 			("page", integer(1, "The page the problem starts on.")),
 			("starts", string_min(1, "The problem's first words exactly as the page prints them: plain words before any math, one line's worth.")),
-			("ends", string_min(1, "The first words of what is printed right after the problem. Left out: the problem ends with its page.")),
+			("ends", string_min(1, "The first words of what is printed right after the problem. Nothing printed after it: leave ends out and give endPage.")),
+			("endPage", integer(1, "The page the problem ends on, for one with nothing to name in ends, also when that is the page it starts on.")),
 		],
 	)
 }

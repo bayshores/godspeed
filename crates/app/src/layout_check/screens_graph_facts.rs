@@ -11,6 +11,7 @@ use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, ScrollDelta, point, 
 use gs_base::clock;
 use gs_services::graph::graph::DeleteNodesOutcome;
 
+use super::reach::press_counted;
 use super::screens_graph::{check_settled, populated_graph_fixture, prepare_space_graph};
 use super::screens_graph_shapes::{SHAPES, tag_of};
 use super::{check_dialog_rules, click_and_settle, frames_asked_at_rest, label_of, open_in, settle, views};
@@ -119,6 +120,9 @@ pub(super) fn all_facts_picks_only_what_was_pressed_and_asks_by_name_at_four_sha
 		for i in 0..BAYES_CHAT.len() {
 			assert!(shown(&mut cx, window, gpui_kit::ElementId::Name(format!("txt:graph:delete-name-{i}").into())), "the question left out fact {i} ({tag})");
 		}
+		press_counted(&mut cx, window, &ctl("graph", "delete-confirm"), 2);
+		wait(&mut cx, window);
+		assert_eq!(fact_ids(&mut cx, &frame), before, "a double-click on Delete answered its question ({tag})");
 		click_and_settle(&mut cx, window, ctl("graph", "delete-confirm"));
 		wait(&mut cx, window);
 		assert_eq!(fact_ids(&mut cx, &frame), &before - &set(&BAYES_CHAT), "the delete took other than the picked facts ({tag})");

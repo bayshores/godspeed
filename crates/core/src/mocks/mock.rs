@@ -456,7 +456,8 @@ pub fn question_result<'a>(mock: &'a Json, question_id: &str) -> Option<&'a str>
 
 /// A graded mock's questions written from facts, as answers for those facts (`{ chatId: mock
 /// id, toolCallId: question id, tool: "mock", factIds, outcome, answeredAt }`), given when it
-/// ended: right is right, a blank one is "I don't know", anything else is wrong.
+/// ended: right is right, a blank one is "I don't know", and a partly right one weighs as much as
+/// an answer graded partly right in a lesson. Anything else is wrong.
 pub fn mock_answers(mock: &Json) -> Vec<Json> {
 	mock["questions"].items()
 		.iter()
@@ -466,10 +467,12 @@ pub fn mock_answers(mock: &Json) -> Vec<Json> {
 			let ended = mock["endedAt"].as_str().filter(|e| !e.is_empty())?;
 			let outcome = match result {
 				"right" => "right",
+				"partly" => "hinted",
 				"blank" => "dontKnow",
 				_ => "wrong",
 			};
-			Some(json!({ "chatId": mock["id"], "toolCallId": q["id"], "tool": "mock", "factIds": q["factIds"], "outcome": outcome, "answeredAt": ended }))
+			let answer = json!({ "chatId": mock["id"], "toolCallId": q["id"], "tool": "mock", "factIds": q["factIds"], "outcome": outcome, "answeredAt": ended });
+			Some(if result == "partly" { with(&answer, "partial", true.into()) } else { answer })
 		})
 		.collect()
 }

@@ -115,11 +115,12 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 	);
 	let failure = failed.filter(|failed| !(cannot_run && failed.is_reply())).map(|failed| {
 		let page = parts.page.clone();
+		let off = page.read(cx).retry_waits(cx);
 		let retry = failed.has_key().then(|| RowKey {
 			thing: "retry",
 			words: "Try again".into(),
 			bright: parts.view.bright == BrightKey::Retry,
-			off: false,
+			off,
 			on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::retry)),
 		});
 		Failure { sentence: failed.line.clone(), retry }

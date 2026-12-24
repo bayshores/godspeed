@@ -355,8 +355,29 @@ fn a_release_over_the_picture_whose_press_began_on_a_key_picks_and_closes_nothin
 	assert!(cx.update(|cx| graph.read(cx).drag.is_none()), "the key's press reached the picture");
 	let (_, over_topic) = topic_place(&mut cx, &frame, 0);
 	for (what, (x, y)) in [("empty sky", (-1000., -1000.)), ("a topic", over_topic)] {
-		cx.update(|cx| graph.update(cx, |g, cx| g.pointer_up(x, y, cx)));
+		cx.update(|cx| graph.update(cx, |g, cx| g.pointer_up(x, y, 1, cx)));
 		assert_eq!(open(&mut cx), before, "letting go over {what} changed the open panel");
+	}
+}
+
+/// A second press on a picked topic closes it, but not the second press of the double-click that
+/// picked it.
+#[test]
+fn a_double_click_on_a_topic_leaves_it_open() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	let (topic, (x, y)) = topic_place(&mut cx, &frame, 0);
+	for click_count in [1, 2] {
+		let open = cx.update(|cx| {
+			graph.update(cx, |g, cx| {
+				g.pointer_down(x, y, cx);
+				g.pointer_up(x, y, click_count, cx);
+				g.selected_topic.clone()
+			})
+		});
+		assert_eq!(open.as_deref(), Some(topic.as_str()), "press {click_count} of a double-click did not leave the topic open");
 	}
 }
 
@@ -478,7 +499,7 @@ fn a_layout_read_that_an_edit_overtook_does_not_move_topics_back() {
 		graph.update(cx, |g, cx| {
 			g.pointer_down(x, y, cx);
 			g.pointer_move(x + 24., y + 6., cx);
-			g.pointer_up(x + 24., y + 6., cx);
+			g.pointer_up(x + 24., y + 6., 1, cx);
 		});
 	});
 	let dropped = places(&mut cx);
@@ -555,7 +576,7 @@ fn a_topic_that_stood_aside_for_a_saved_one_stays_when_that_one_is_dragged_away(
 		graph.update(cx, |g, cx| {
 			g.pointer_down(from.0, from.1, cx);
 			g.pointer_move(to.0, to.1, cx);
-			g.pointer_up(to.0, to.1, cx);
+			g.pointer_up(to.0, to.1, 1, cx);
 		});
 	});
 	settle_flight(&mut cx, window);

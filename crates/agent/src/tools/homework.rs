@@ -70,7 +70,7 @@ fn stored_problem(homework: &Arc<dyn ProblemList>, number: &str) -> Option<Json>
 
 /// One posted item as the deadline keeps it: with a `source`, its piece of the page (and the
 /// piece's words unless the teacher typed the text); `next` is the item after it, whose first
-/// words end this one's piece unless the item says where it ends.
+/// words end this one's piece unless the item says where it ends or the two are in different files.
 async fn posted_problem(item: &Json, next: Option<&Json>, pages: &Arc<dyn ProblemPages>) -> Result<Json, String> {
 	let words = typed(&item["text"]);
 	let mut posted = item.clone();
@@ -78,11 +78,13 @@ async fn posted_problem(item: &Json, next: Option<&Json>, pages: &Arc<dyn Proble
 	let Some(mut source) = obj.remove("source").filter(|source| !source.is_null()) else {
 		return if words.is_some() { Ok(posted) } else { Err(NO_STATEMENT.to_owned()) };
 	};
+	let in_other_file = |next: &Json| matches!((source["fileId"].as_str(), next["fileId"].as_str()), (Some(own), Some(other)) if own != other);
 	if source["ends"].is_null()
-		&& let Some(starts) = next.map(|next| &next["source"]["starts"]).filter(|starts| !starts.is_null())
+		&& source["endPage"].is_null()
+		&& let Some(next) = next.map(|next| &next["source"]).filter(|next| !next["starts"].is_null() && !in_other_file(next))
 		&& let Some(obj) = source.as_obj_mut()
 	{
-		obj.insert("ends", starts.clone());
+		obj.insert("ends", next["starts"].clone());
 	}
 	let found = pages.find(&source, words).await?;
 	let text = words.unwrap_or_else(|| found["text"].str_or_empty());
@@ -221,6 +223,17 @@ fn posed_problem(homework: &dyn ProblemList, open: &Mutex<Option<String>>, args:
 	Ok((number.to_owned(), stored.clone()))
 }
 
+/// Whether a problem's words print `label` as a part's, as in "(c)", "c)" or "c. ". The page gives
+/// only the labels its lines start with, so one inside a line is found here.
+fn prints_part(text: &str, label: &str) -> bool {
+	let text = text.to_lowercase();
+	let is_label = |at: usize| {
+		let after = &text[at + label.len()..];
+		!text[..at].ends_with(char::is_alphanumeric) && (after.starts_with(')') || after.starts_with(". "))
+	};
+	!label.is_empty() && text.match_indices(label).any(|(at, _)| is_label(at))
+}
+
 fn part_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>>) -> FnTool {
 	let open = open.clone();
 	let parameters = object(&["part"], vec![("part", string("REQUIRED \u{2014} the part as the problem labels it, e.g. \"a\", \"b\", \"2\"."))]);
@@ -230,11 +243,12 @@ fn part_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>>) 
 			return invalid_input_result(HOMEWORK_PART_TOOL, &["no problem is open".to_owned()]);
 		};
 		// A problem cut from its page knows its parts' labels.
-		let labels: Vec<String> = stored_problem(&homework, &number).map(|p| p["piece"]["labels"].items().iter().map(|l| l["label"].str_or_empty().to_owned()).collect()).unwrap_or_default();
+		let stored = stored_problem(&homework, &number).unwrap_or_default();
+		let labels: Vec<&str> = stored["piece"]["labels"].items().iter().map(|l| l["label"].str_or_empty()).collect();
 		let part = args["part"].str_or_empty();
 		// "(a)", "a" and "A" are one part, as the learner's panel reads them.
 		let bare = |label: &str| label.trim().trim_start_matches('(').trim_end_matches(')').to_lowercase();
-		if !labels.is_empty() && !labels.iter().any(|label| bare(label) == bare(part)) {
+		if !labels.is_empty() && !labels.iter().any(|label| bare(label) == bare(part)) && !prints_part(stored["text"].str_or_empty(), &bare(part)) {
 			return invalid_input_result(HOMEWORK_PART_TOOL, &[format!("no part {}; the parts are {}", quote(part), labels.join(", "))]);
 		}
 		json!({ "content": [text_block("Marked.")], "details": null })
@@ -412,6 +426,19 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn a_posted_source_that_says_where_it_ends_takes_no_words_of_the_next_problem() {
+		let pages = FakePages::new(Ok(json!({ "piece": piece_of("f_1", json!([])), "text": "words" })));
+		let post = run(&Arc::new(Deadline(Mutex::new(Vec::new()))), &pages, "post_problems");
+		let sources = [json!({ "page": 1, "starts": "1. First", "endPage": 2 }), json!({ "fileId": "f_1", "page": 3, "starts": "2. Second" }), json!({ "fileId": "f_2", "page": 1, "starts": "3. Third" }), json!({ "fileId": "f_2", "page": 1, "starts": "4. Fourth" })];
+		let problems: Vec<Json> = sources.iter().enumerate().map(|(at, source)| json!({ "number": at.to_string(), "title": "A", "source": source.clone() })).collect();
+		let out = call(&post, json!({ "problems": problems })).await;
+		assert_ne!(out["isError"].as_bool(), Some(true), "{out:?}");
+		let asked = pages.asked.lock();
+		assert_eq!((&asked[0].0, &asked[1].0), (&sources[0], &sources[1]), "one names its last page, and one is in another file than the next");
+		assert_eq!(asked[2].0["ends"].as_str(), Some("4. Fourth"), "in one file the next problem's words end it");
+	}
+
+	#[tokio::test]
 	async fn one_problem_that_refuses_saves_nothing_and_is_named() {
 		let deadline = Arc::new(Deadline(Mutex::new(vec![json!({ "number": "old", "text": "t" })])));
 		let post = run(&deadline, &FakePages::new(Err("not on page 1".to_owned())), "post_problems");
@@ -455,8 +482,21 @@ mod tests {
 	async fn a_part_must_be_one_the_page_labels() {
 		let labelled = json!({ "number": "1", "title": "A", "text": "t", "piece": piece_of("f_1", json!([{ "label": "a", "page": 1, "y": 0.2 }, { "label": "b", "page": 1, "y": 0.3 }, { "label": "c", "page": 1, "y": 0.4 }])) });
 		let plain = json!({ "number": "2", "title": "B", "text": "t" });
-		for (number, part, refused) in [("1", "b", None), ("1", "(B)", None), ("1", "x", Some("no part \"x\"; the parts are a, b, c")), ("2", "x", None)] {
-			let deadline = Arc::new(Deadline(Mutex::new(vec![labelled.clone(), plain.clone()])));
+		// Its page gives a and b, the labels its lines start with.
+		let inline = json!({ "number": "3", "title": "C", "text": "3. A die is rolled.\n(a) Find the mean.\n(b) Find the variance. (c) Find the median. d. Find the mode.", "piece": piece_of("f_1", json!([{ "label": "a", "page": 1, "y": 0.2 }, { "label": "b", "page": 1, "y": 0.3 }])) });
+		let cases = [
+			("1", "b", None),
+			("1", "(B)", None),
+			("1", "x", Some("no part \"x\"; the parts are a, b, c")),
+			("2", "x", None),
+			("3", "c", None),
+			("3", "(C)", None),
+			("3", "d", None),
+			("3", "e", Some("no part \"e\"; the parts are a, b")),
+			("3", "", Some("no part \"\"; the parts are a, b")),
+		];
+		for (number, part, refused) in cases {
+			let deadline = Arc::new(Deadline(Mutex::new(vec![labelled.clone(), plain.clone(), inline.clone()])));
 			let pages = FakePages::new(Err(String::new()));
 			// The problem is open in the tool's own copy, as after a pose in this turn.
 			let ctx = HomeworkToolContext { chat_id: "c".to_owned(), chat_store: record(vec![]).chat_store, homework: deadline.clone(), jobs: None, side: LessonSide::default(), pages, protected: test_protected() };

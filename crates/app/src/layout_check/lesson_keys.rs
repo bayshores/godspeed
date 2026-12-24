@@ -21,7 +21,7 @@ use gs_services::app::agents::use_runtime;
 
 use super::lesson_fixture::{self, CHAT_ID, SPACE, choice_right};
 use super::lesson_views::{load_arrival, play_for, type_in, type_into};
-use super::reach::{click_in_sight, show_open_problem};
+use super::reach::{click_in_sight, press_counted, show_open_problem};
 use super::rules::{self, Found};
 use super::screens_first_run::unready_health;
 use super::screens_lesson_layout::answered_lesson;
@@ -446,6 +446,9 @@ fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it()
 	lesson.play(400);
 	assert!(drawn(&mut lesson, "picture-overlay".into()), "a click did not show the picture full size");
 	headless::save_picture(&mut lesson.cx, lesson.window, "lesson-picture-full-size");
+	press_counted(&mut lesson.cx, lesson.window, &"picture-overlay".into(), 2);
+	lesson.play(400);
+	assert!(drawn(&mut lesson, "picture-overlay".into()), "the second press of a double-click closed the picture it had opened");
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
 	lesson.play(400);
 	assert!(!drawn(&mut lesson, "picture-overlay".into()), "Esc did not close the picture");

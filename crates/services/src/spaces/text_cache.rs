@@ -24,7 +24,7 @@ pub(super) fn reading_of(name: &str) -> Option<&'static str> {
 	if is_recording_file(name) {
 		return None;
 	}
-	Some(if extension_of(name) == ".pdf" { "v5" } else { "v11" })
+	Some(if extension_of(name) == ".pdf" { "v6" } else { "v11" })
 }
 
 /// A recording's text keeps the name ".v2", so the ones already saved are found.
@@ -157,7 +157,8 @@ mod tests {
 		fsx::write_text_atomic(&saved.with_file_name(format!("{pdf}.fp1.v2.txt")), "Capital of France?").unwrap();
 		fsx::write_text_atomic(&saved.with_file_name(format!("{pdf}.fp1.v3.txt")), "\u{2f47}本").unwrap();
 		fsx::write_text_atomic(&saved.with_file_name(format!("{pdf}.fp1.v4.txt")), "Lines of a cropped page run together").unwrap();
-		assert_eq!(read_cached_text(&app, &space, pdf, "Lecture.pdf", "fp1"), None, "a PDF's text without its written answers, or with look-alike characters");
+		fsx::write_text_atomic(&saved.with_file_name(format!("{pdf}.fp1.v5.txt")), "Figure 1").unwrap();
+		assert_eq!(read_cached_text(&app, &space, pdf, "Lecture.pdf", "fp1"), None, "a PDF's text without its written answers, with look-alike characters, or without a word on its drawings");
 		for name in ["Handout.docx", "Slides.PPTX", "Book.epub", "Notes.txt", "Lecture.srt"] {
 			assert_eq!(read_cached_text(&app, &space, file, name, "fp1"), None, "{name}");
 		}

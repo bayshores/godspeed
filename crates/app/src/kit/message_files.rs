@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, MouseButton, ObjectFit, Rende
 use super::ctl;
 use super::dialog::{self, Open};
 use super::glass::scaled;
-use super::keys::{Key, KeyKind};
+use super::keys::{Key, KeyKind, once};
 use super::lesson::{figure_image, foot::PAGE};
 use super::pixel;
 use super::press::{self, Hold};
@@ -98,15 +98,17 @@ fn pdf_chip(page: &Entity<LessonPage>, (at, n): (usize, usize), name: &SharedStr
 pub(crate) fn full_picture(open: &Open, image: Arc<RenderImage>, close: impl Fn(&mut Window, &mut App) + Clone + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	let fade = open.shown(window, cx);
 	let room = window.viewport_size();
-	let on_backdrop = close.clone();
-	let on_picture = close.clone();
+	let (on_backdrop, on_picture) = (close.clone(), close.clone());
 	let strip_h = title_strip::covered_height(dialog::bar_height(cx), window);
 	let backdrop = div()
 		.size_full()
 		.relative()
-		.child(div().size_full().occlude().child(super::backdrop::veil(0.95 * fade)).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+		.child(div().size_full().occlude().child(super::backdrop::veil(0.95 * fade)).on_mouse_down(MouseButton::Left, move |event, window, cx| {
 			cx.stop_propagation();
-			on_backdrop(window, cx);
+			// The second press of the double-click that opened the picture.
+			if event.click_count < 2 {
+				on_backdrop(window, cx);
+			}
 		}))
 		.when(strip_h > px(0.), |el| el.child(title_strip::strip(strip_h, true)));
 	let picture_id = ElementId::Name("picture-overlay".into());
@@ -121,7 +123,7 @@ pub(crate) fn full_picture(open: &Open, image: Arc<RenderImage>, close: impl Fn(
 		.opacity(fade)
 		// A press that lands on the picture is not a press outside it; the release closes it, so the squeeze is seen.
 		.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-		.on_click(move |_, window, cx| on_picture(window, cx))
+		.on_click(once(on_picture))
 		.child(scaled(div().relative().child(img(image).max_w(room.width - px(64.)).max_h(room.height - px(64.)).object_fit(ObjectFit::Contain)).child(veil), press::scale(held, cx)))
 		.test_support();
 	let picture = hold.wire(picture);

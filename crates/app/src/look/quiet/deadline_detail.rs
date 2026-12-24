@@ -221,6 +221,7 @@ fn detail_panels(
 		tallies: &detail.topic_tallies,
 		material,
 		space_facts: detail.space_facts,
+		graph_off: detail.graph_off,
 		past,
 		teacher_name: &model.teacher,
 		requesting,

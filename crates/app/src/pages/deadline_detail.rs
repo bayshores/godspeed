@@ -326,23 +326,21 @@ impl DeadlineDetailPage {
 		let this = cx.weak_entity();
 		let frame = self.frame.clone();
 		let space_id = detail.space_id.clone();
-		let on_saved = Rc::new({
-			let this = this.clone();
-			move |cx: &mut gpui_kit::App| {
-				let _ = this.update(cx, |page, cx| {
-					// The deadline is saved now, so an earlier press that failed is no longer true.
-					page.save_error = None;
-					page.reload(cx);
-					cx.notify();
-				});
-			}
+		let on_saved = Rc::new(move |cx: &mut gpui_kit::App| {
+			let _ = this.update(cx, |page, cx| {
+				// The deadline is saved now, so an earlier press that failed is no longer true.
+				page.save_error = None;
+				page.reload(cx);
+				cx.notify();
+			});
 		});
+		// The deadline's mocks go with it. They are noted now, since the page may have reloaded
+		// without them once it is removed.
+		let mocks: Rc<[SharedString]> = detail.mocks.iter().map(|mock| mock.id.clone()).collect();
 		let on_removed = Rc::new(move |cx: &mut gpui_kit::App| {
-			let (Some(frame), Some(page)) = (frame.upgrade(), this.upgrade()) else { return };
-			let space_id = space_id.clone();
+			let Some(frame) = frame.upgrade() else { return };
+			let (space_id, mocks) = (space_id.clone(), mocks.clone());
 			cx.defer(move |cx| {
-				// The deadline's mocks went with it.
-				let mocks: Vec<SharedString> = page.read(cx).detail().map_or_else(Vec::new, |detail| detail.mocks.iter().map(|mock| mock.id.clone()).collect());
 				frame.update(cx, |frame, cx| {
 					frame.open_space(&space_id, cx);
 					frame.forget_removed(|id| mocks.iter().any(|mock| *mock == *id), cx);

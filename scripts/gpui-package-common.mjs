@@ -274,6 +274,9 @@ export const WINDOWS_INSTALL = {
 	appIdKey: `Software\\Classes\\AppUserModelId\\${BUNDLE_ID}`,
 	uninstaller: "uninstall.exe",
 	shortcuts: [`$SMPROGRAMS\\${APP_NAME}.lnk`, `$DESKTOP\\${APP_NAME}.lnk`],
+	/** Where an install unpacks the new files, and keeps the old ones until every new one is in place. */
+	newFiles: `$INSTDIR\\.${APP_NAME}-new`,
+	oldFiles: `$INSTDIR\\.${APP_NAME}-old`,
 	/** What the Tauri app installed beside godspeed.exe and this app no longer uses. */
 	tauriLeftovers: { files: ["godspeed-server.exe"], dirs: ["ui", "pdfjs-dist"] },
 };
@@ -284,7 +287,8 @@ const WEBVIEW2_GUID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
  * The per-user NSIS installer. It reuses `crates/app/package/nsis/hooks.nsh` (which removes an Electron
  * install) and takes the flags the Tauri updater and this app's updater pass: `/P` (passive),
  * `/UPDATE` (keep shortcuts, skip WebView2) and `/R` (start the app when done). `installed` lists
- * the staged top-level files and folders, which are all the uninstaller removes.
+ * the staged top-level files and folders, which are all an install replaces and the uninstaller
+ * removes. An install that fails leaves the old app whole, and starts it when `/R` was given.
  */
 export function renderNsisScript({ version, stageDir, outExe, iconPath, hooksPath, webView2Setup, installed }) {
 	const winPath = (p) => String(p).replaceAll("/", "\\");
@@ -294,6 +298,11 @@ export function renderNsisScript({ version, stageDir, outExe, iconPath, hooksPat
 	const uninstallLines = installed
 		.map(({ name, dir }) => (dir ? `  RMDir /r "$INSTDIR\\${name}"` : `  Delete "$INSTDIR\\${name}"`))
 		.join("\n");
+	/** Calls `fn` for each staged file and folder, named in $R4. */
+	const forEachInstalled = (fn) => installed.map(({ name }) => `  StrCpy $R4 "${name}"\n  Call ${fn}`).join("\n");
+	/** Asks to close an open app and goes back to `check_app`, or stops. A silent run stops at once. */
+	const askToClose = `  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP_NAME} is still open. Close it, then press Retry." /SD IDCANCEL IDRETRY check_app
+  Abort`;
 	return `!include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "${winPath(hooksPath)}"
@@ -304,7 +313,8 @@ InstallDir "${w.dir}"
 InstallDirRegKey HKCU "${w.dirKey}" ""
 RequestExecutionLevel user
 Unicode true
-SetCompressor /SOLID lzma
+; Not /SOLID: such an installer first unpacks into a temp file, so it needs the room twice.
+SetCompressor lzma
 
 VIProductVersion "${numericVersion}.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
@@ -321,10 +331,12 @@ VIAddVersionKey "ProductVersion" "${version}"
 
 Var IsUpdate
 Var ShouldRelaunch
+Var Swapping
 
 Function .onInit
   StrCpy $IsUpdate "0"
   StrCpy $ShouldRelaunch "0"
+  StrCpy $Swapping "0"
   \${GetParameters} $R0
   ClearErrors
   \${GetOptions} $R0 "/P" $R1
@@ -341,26 +353,113 @@ Function .onInit
 FunctionEnd
 
 ; Waits up to 15 s for the file in $R4, which the closing app may still hold: an updater starts
-; this installer, then quits.
+; this installer, then quits. Sets the error flag when the file is still held.
 Function WaitForFile
   StrCpy $R2 0
 wait_loop:
-  IfFileExists "$R4" 0 wait_done
   ClearErrors
+  IfFileExists "$R4" 0 wait_done
   FileOpen $R3 "$R4" a
   IfErrors wait_retry
   FileClose $R3
   Goto wait_done
 wait_retry:
   IntOp $R2 $R2 + 1
-  IntCmp $R2 60 wait_done 0 wait_done
+  IntCmp $R2 60 wait_held 0 wait_held
   Sleep 250
   Goto wait_loop
+wait_held:
+  SetErrors
 wait_done:
 FunctionEnd
 
+; Stops when ${APP_NAME} stays open: Windows lets a running program be renamed, so the swap would
+; not stop, and the old app would run on with new parts.
 Function WaitForAppExit
-${[exe, `$INSTDIR\\${w.tauriLeftovers.files[0]}`, "$INSTDIR\\pdfium.dll"].map((file) => `  StrCpy $R4 "${file}"\n  Call WaitForFile`).join("\n")}
+check_app:
+  StrCpy $R4 "${exe}"
+  Call WaitForFile
+  IfErrors 0 app_closed
+${askToClose}
+app_closed:
+${[w.tauriLeftovers.files[0], "pdfium.dll", `agent\\${claudeHelperBinaryName("windows")}`].map((file) => `  StrCpy $R4 "$INSTDIR\\${file}"\n  Call WaitForFile`).join("\n")}
+FunctionEnd
+
+; Renames $R5 to $R6, and tries for 15 s, since a virus scanner may still read a new file. Sets the
+; error flag when it did not work.
+Function MoveFile
+  StrCpy $R2 0
+move_loop:
+  ClearErrors
+  Rename "$R5" "$R6"
+  IfErrors 0 move_done
+  IntOp $R2 $R2 + 1
+  IntCmp $R2 60 move_failed 0 move_failed
+  Sleep 250
+  Goto move_loop
+move_failed:
+  SetErrors
+move_done:
+FunctionEnd
+
+; Puts the new $R4 in its place and keeps the old one, or stops.
+Function SwapIn
+  IfFileExists "$INSTDIR\\$R4" 0 old_kept
+  StrCpy $R5 "$INSTDIR\\$R4"
+  StrCpy $R6 "${w.oldFiles}\\$R4"
+  Call MoveFile
+  IfErrors swap_failed
+old_kept:
+  StrCpy $R5 "${w.newFiles}\\$R4"
+  StrCpy $R6 "$INSTDIR\\$R4"
+  Call MoveFile
+  IfErrors 0 swap_done
+swap_failed:
+  ; At once, since the failed page may stay open, with the app half replaced.
+  Call PutAllBack
+  Abort
+swap_done:
+FunctionEnd
+
+; Undoes SwapIn for $R4, however far it came.
+Function PutBack
+  IfFileExists "${w.newFiles}\\$R4" new_out
+  StrCpy $R5 "$INSTDIR\\$R4"
+  StrCpy $R6 "${w.newFiles}\\$R4"
+  Call MoveFile
+new_out:
+  IfFileExists "${w.oldFiles}\\$R4" 0 old_back
+  StrCpy $R5 "${w.oldFiles}\\$R4"
+  StrCpy $R6 "$INSTDIR\\$R4"
+  Call MoveFile
+old_back:
+FunctionEnd
+
+; Undoes the swap of every file and folder. A second time changes only what could not go back before.
+Function PutAllBack
+${forEachInstalled("PutBack")}
+FunctionEnd
+
+; Stops when the learner has a file or folder of their own named $R4, which the swap would delete.
+Function KeepOwnFile
+  IfFileExists "$INSTDIR\\$R4" 0 name_free
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$INSTDIR already holds $R4, which ${APP_NAME} did not put there. Move it to another folder, then start this installer again." /SD IDOK
+  Abort
+name_free:
+FunctionEnd
+
+; Every install that stops ends here: a full disk, a file still held, an open app.
+Function .onInstFailed
+  ; Out of the folder of new files, which could not be deleted from inside.
+  SetOutPath "$INSTDIR"
+  StrCmp $Swapping "1" 0 all_back
+  Call PutAllBack
+all_back:
+  RMDir /r "${w.newFiles}"
+  ; Only when empty: an old file that could not go back is still in it.
+  RMDir "${w.oldFiles}"
+  StrCmp $ShouldRelaunch "1" 0 +2
+    Exec '"${exe}"'
 FunctionEnd
 
 ; WebView2 shows plugin and demo pages. The Tauri app needed it too, so an update skips this.
@@ -383,16 +482,39 @@ FunctionEnd
 
 Section "Install"
   Call WaitForAppExit
-  StrCmp $IsUpdate "1" copy_files
+  StrCmp $IsUpdate "1" unpack
   !insertmacro NSIS_HOOK_PREINSTALL
-copy_files:
-  SetOutPath "$INSTDIR"
+unpack:
+  ; Files under the names the swap uses are ${APP_NAME}'s own only where it was installed, or where an
+  ; install was cut off.
+  IfFileExists "${exe}" names_checked
+  IfFileExists "$INSTDIR\\${w.uninstaller}" names_checked
+  IfFileExists "${w.newFiles}" names_checked
+${forEachInstalled("KeepOwnFile")}
+names_checked:
+  ; Every new file is on the disk before an installed one is touched. The swap only renames, which
+  ; needs no room.
+  RMDir /r "${w.newFiles}"
+  SetOutPath "${w.newFiles}"
   SetOverwrite on
   ClearErrors
   File /r "${winPath(stageDir)}\\*"
-  ; Only once every new file is in, so a failed copy leaves the Tauri app whole. Only a folder that
-  ; holds the Tauri app's server is a Tauri install, so nothing else is removed.
-  IfErrors no_tauri_leftovers
+  IfErrors 0 +2
+    Abort
+  SetOutPath "$INSTDIR"
+  ; Again, since ${APP_NAME} may have been opened while the files were unpacked.
+  Call WaitForAppExit
+  ClearErrors
+  RMDir /r "${w.oldFiles}"
+  CreateDirectory "${w.oldFiles}"
+  IfErrors 0 +2
+    Abort
+  StrCpy $Swapping "1"
+${forEachInstalled("SwapIn")}
+  StrCpy $Swapping "0"
+  RMDir /r "${w.oldFiles}"
+  RMDir /r "${w.newFiles}"
+  ; Only a folder that holds the Tauri app's server is a Tauri install, so nothing else is removed.
   IfFileExists "$INSTDIR\\${w.tauriLeftovers.files[0]}" 0 no_tauri_leftovers
 ${w.tauriLeftovers.files.map((name) => `    Delete "$INSTDIR\\${name}"`).join("\n")}
 ${w.tauriLeftovers.dirs.map((name) => `    RMDir /r "$INSTDIR\\${name}"`).join("\n")}
@@ -429,8 +551,7 @@ check_app:
   FileClose $R3
   Goto app_closed
 app_open:
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP_NAME} is still open. Close it, then press Retry." /SD IDCANCEL IDRETRY check_app
-  Abort
+${askToClose}
 app_closed:
 FunctionEnd
 
@@ -438,6 +559,8 @@ FunctionEnd
 Section "Uninstall"
 ${w.shortcuts.map((lnk) => `  Delete "${lnk}"`).join("\n")}
 ${uninstallLines}
+  RMDir /r "${w.newFiles}"
+  RMDir /r "${w.oldFiles}"
   Delete "$INSTDIR\\${w.uninstaller}"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${w.uninstallKey}"

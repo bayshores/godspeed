@@ -11,7 +11,7 @@ use gs_json::json;
 use super::files::retry_file;
 use super::folder::{ScanFor, folder_status_of, scan_linked_folder};
 use super::lifecycle::update_space;
-use super::proposals::decide_files;
+use super::proposals::{decide_files, needs_graph_on};
 use crate::App;
 use crate::outcome::Stop;
 
@@ -68,12 +68,20 @@ pub fn scan_all_linked_folders(app: &Arc<App>) -> usize {
 /// - `retries`: `(space_id, file_id)` pairs for failed files to re-read.
 /// - `extract`: `(space_id, file_id)` pairs for waiting study files approved for fact extraction.
 /// - `keep_searchable`: `(space_id, file_id)` pairs for waiting study files kept searchable only.
+///
+/// Files picked for facts while the Graph is off are refused before any part of the selection starts.
 pub fn apply_sync_selection(
 	app: &Arc<App>,
 	retries: &[(String, String)],
 	extract: &[(String, String)],
 	keep_searchable: &[(String, String)],
 ) -> Result<(), String> {
+	let words = |stop: Stop| match stop {
+		Stop::Refuse(msg) | Stop::Throw(msg) => msg,
+	};
+	if !extract.is_empty() {
+		needs_graph_on(app).map_err(words)?;
+	}
 	for (space_id, file_id) in retries {
 		if let Err(failure) = retry_file(app, space_id, file_id) {
 			return Err(failure.error);
@@ -87,9 +95,7 @@ pub fn apply_sync_selection(
 		grouped.entry(space_id.as_str()).or_default().1.push(file_id.clone());
 	}
 	for (space_id, (ext, keep)) in grouped {
-		decide_files(app, space_id, &ext, &keep).map_err(|stop| match stop {
-			Stop::Refuse(msg) | Stop::Throw(msg) => msg,
-		})?;
+		decide_files(app, space_id, &ext, &keep).map_err(words)?;
 	}
 	Ok(())
 }
@@ -115,6 +121,7 @@ mod tests {
 	use gs_base::fsx;
 
 	use super::*;
+	use crate::app::put_settings_section;
 	use crate::app::test_support::{scratch_dir, test_app};
 
 	#[test]
@@ -196,6 +203,27 @@ mod tests {
 		let overview = global_sync_overview(&app);
 		assert_eq!(overview[0].unreadable_line.as_deref(), Some("1 file can't be read: b.gdoc. Google Docs need saving as PDF or Word first."));
 		assert_eq!(overview[0].attention_count(), 0);
+	}
+
+	#[test]
+	fn files_picked_for_facts_while_the_graph_is_off_are_refused_before_anything_starts() {
+		let app = test_app(&scratch_dir("sync-all-graph-off"));
+		let id = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = |name: &str, status: &str| {
+			json!({ "id": name, "origin": "copied", "name": format!("{name}.pdf"), "path": format!("{name}/{name}.pdf"), "kind": "study", "contentFp": "fp", "status": status, "addedAt": "2026-12-01T00:00:00Z" })
+		};
+		app.stores.spaces.save_files(&id, vec![file("f1", "waiting-approval"), file("f2", "waiting-approval"), file("f3", "failed")], &[]).unwrap();
+		put_settings_section(&app, "graph", &json!({ "enabled": false })).unwrap();
+		let files = || app.stores.spaces.get_space(&id).unwrap()["files"].clone();
+		let pick = |file: &str| [(id.clone(), file.to_owned())];
+
+		let before = files();
+		let err = apply_sync_selection(&app, &pick("f3"), &pick("f1"), &pick("f2")).unwrap_err();
+		assert_eq!(err, "The Graph is off. Turn it on in Settings, Teacher, to build facts.");
+		assert_eq!(files(), before, "no retry, approval or keep choice is saved");
+
+		apply_sync_selection(&app, &[], &[], &pick("f2")).unwrap();
+		assert_eq!(files()[1]["factsSkipped"].as_bool(), Some(true), "keeping a file searchable needs no Graph");
 	}
 
 	#[test]

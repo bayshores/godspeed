@@ -142,6 +142,31 @@ fn a_press_stops_a_coast_at_once() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "a stopped coast asks for frames");
 }
 
+/// The press after one that stopped a coast is counted as a double-click's second when it comes soon,
+/// and it is the first that picks.
+#[test]
+fn the_press_after_one_that_stopped_a_coast_opens_its_topic() {
+	let (mut cx, window, frame, canvas) = open_zoomed();
+	let spot = empty_spot(&mut cx, window, &frame, canvas);
+	flick_left(&mut cx, window, spot, Duration::ZERO, None);
+	play_xs(&mut cx, window, &frame, 10);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	let topic = cx.update(|cx| graph.read(cx).last_scene.borrow().as_ref().expect("the picture is drawn").sky.clusters[0].topic_id.clone());
+	let press = |cx: &mut HeadlessAppContext, click_count: usize| {
+		let at = topic_on_screen(cx, &frame, &topic).0 - canvas.origin;
+		cx.update(|cx| {
+			graph.update(cx, |g, cx| {
+				g.pointer_down(at.x.into(), at.y.into(), cx);
+				g.pointer_up(at.x.into(), at.y.into(), click_count, cx);
+				g.selected_topic.clone()
+			})
+		})
+	};
+	assert_eq!(press(&mut cx, 1), None, "the press that stopped the coast picked a topic");
+	assert_eq!(press(&mut cx, 2).as_deref(), Some(topic.as_str()), "the press after it was lost");
+	assert_eq!(press(&mut cx, 3).as_deref(), Some(topic.as_str()), "one more press of the same run closed the topic again");
+}
+
 #[test]
 fn a_hand_that_held_still_before_letting_go_does_not_coast() {
 	let (mut cx, window, frame, canvas) = open_zoomed();

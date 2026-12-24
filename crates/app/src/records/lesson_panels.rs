@@ -19,6 +19,7 @@ use gs_services::turns::lesson_problems::documents_view;
 
 use super::JsonExt;
 use crate::derive::lesson_dock::{LessonDocument, PageSpot};
+use crate::records::files::page_shape;
 use crate::records::lesson::{PendingQuestion, QuestionKind};
 
 /// Summary figures shown in the Lesson stats pop-up card.
@@ -126,7 +127,7 @@ pub(crate) async fn read_documents_from(app: &Arc<gs_services::App>, chat: Arc<J
 			name: d["name"].shared(),
 			path: d["path"].as_str().map(|s| SharedString::from(s.to_owned())),
 			pdf: d["pdf"].truthy(),
-			aspects: d["aspects"].as_arr().map(|pages| pages.iter().map(|aspect| (aspect.as_f64().unwrap_or(0.77) as f32).clamp(0.4, 2.5)).collect()),
+			aspects: d["aspects"].as_arr().map(|pages| pages.iter().map(|aspect| page_shape(aspect.as_f64().unwrap_or(0.77) as f32)).collect()),
 			version: d["version"].opt_shared(),
 		})
 		.collect();

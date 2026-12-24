@@ -18,7 +18,7 @@ use crate::kit::choice::{ChoiceOption, segmented};
 use crate::os::open::file_browser_name;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure::quoted_mark;
-use crate::kit::lesson::figure_image::{PictureState, inked_image, inked_image_state};
+use crate::kit::lesson::figure_image::{PictureState, inked_image, inked_image_state, shape_of};
 use crate::kit::one_window::file_place::FilePlace;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::with_edge_fades;
@@ -388,17 +388,11 @@ fn warm_paper_page_card(
 		.test_support();
 
 	let body: AnyElement = if let Some(picture) = picture {
-		let natural = picture.size(0);
-		let page_aspect = if natural.width.0 > 0 && natural.height.0 > 0 {
-			(natural.width.0 as f32 / natural.height.0 as f32).clamp(0.4, 2.5)
-		} else {
-			aspect.clamp(0.4, 2.5)
-		};
 		div()
 			.id(reg(&format!("ow-file:pdf-page-{page_num}")))
 			.relative()
 			.w_full()
-			.aspect_ratio(page_aspect)
+			.aspect_ratio(shape_of(&picture))
 			.overflow_hidden()
 			.rounded_b(radius)
 			.child(img(ImageSource::Render(picture)).size_full())
@@ -416,7 +410,7 @@ fn warm_paper_page_card(
 		// pointed at is a strip, which does not push the page being read away.
 		div()
 			.w_full()
-			.when(is_current, |wait| wait.aspect_ratio(aspect.clamp(0.4, 2.5)))
+			.when(is_current, |wait| wait.aspect_ratio(aspect))
 			.px(px(14.))
 			.py(px(20.))
 			.flex()

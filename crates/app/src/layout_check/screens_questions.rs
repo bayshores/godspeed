@@ -264,7 +264,7 @@ fn read_again(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Enti
 		let details = json!({
 			"of": { "chatId": "chat_earlier", "messageId": "m1", "toolCallId": "q_prev" },
 			"topic": "Base rates",
-			"quiz": { "question": "Why so many false positives?", "explanation": "Healthy people vastly outnumber sick people." },
+			"quiz": { "question": "Why so many false positives?", "details": "The test is right $99\\%$ of the time.", "explanation": "Healthy people vastly outnumber sick people." },
 			"answer": { "kind": "quiz", "correct": true, "confidence": 80 }
 		});
 		record.items.push(RecordItem::FromEarlier { id: "rv_1".into(), details });
@@ -304,6 +304,7 @@ fn an_answered_question_from_earlier_stays_in_the_chat() {
 		assert_eq!(asked(&mut cx, &frame).as_deref(), Some("q_choice"), "the teacher's question did not show");
 		assert_eq!(answered_from_earlier(&mut cx, &frame), 1);
 		assert!(is_drawn(&mut cx, window, FILED), "the answered card left the chat");
+		assert!(is_drawn(&mut cx, window, "lesson:question-details-1-drawn"), "the answered card lost its question's details");
 		assert!(!is_drawn(&mut cx, window, "lesson:review-card"), "the answered card is drawn twice");
 	}
 	assert_clean_frame(&mut cx, window, &frame, WIDTHS[2].1, "questions-from-earlier-filed", false);

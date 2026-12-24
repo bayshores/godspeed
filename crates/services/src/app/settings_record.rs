@@ -28,6 +28,11 @@ pub fn teacher_name(app: &App) -> String {
 	settings.ok().and_then(|s| s["general"]["teacherName"].as_str().map(str::to_owned)).unwrap_or_else(|| DEFAULT_TEACHER_NAME.to_owned())
 }
 
+/// Whether the Graph switch in Settings, Teacher is on.
+pub fn graph_is_on(app: &App) -> Result<bool, String> {
+	Ok(app.stores.settings.effective_settings()?["graph"]["enabled"].truthy())
+}
+
 /// A `general` switch that is on unless the saved record says exactly `false`.
 pub(crate) fn general_switch_on(app: &App, key: &str) -> bool {
 	let record = app.stores.settings.read_settings().ok().flatten();

@@ -130,12 +130,16 @@ pub(crate) fn page_name(page: &str) -> &'static str {
 	if page.starts_with("/space/deadline/") {
 		return "deadline";
 	}
+	if page.starts_with("/space/plugin/") {
+		return "plugin";
+	}
 	match page {
 		"/" => "the start page",
 		"/space" => "Progress",
 		"/space/files" => "Files",
 		"/space/deadlines" => "Deadlines",
 		"/graph" => "Graph",
+		"/settings" => "Settings",
 		_ => "page",
 	}
 }
@@ -392,6 +396,10 @@ mod tests {
 		assert_eq!(page_name("/study"), "Study");
 		assert_eq!(page_name("/study/talk_1"), "Study");
 		assert_eq!(page_name("/ask/talk_1"), "Study");
+		let plugin = Place::Plugin { space: "s1".into(), plugin: "flashcards".into() };
+		for (place, name) in [(Place::Settings, "Settings"), (plugin, "plugin"), (Place::Gone("/nowhere".into()), "page")] {
+			assert_eq!(page_name(&crate::route::path_of(&place).0), name);
+		}
 		assert!(go_offer(&recent, false, &Place::NewSpace, 10_000 + GO_OFFER_MS).is_none());
 
 		let rows = vec![

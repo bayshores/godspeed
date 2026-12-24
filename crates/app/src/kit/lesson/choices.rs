@@ -33,7 +33,7 @@ use crate::pages::lesson::{Answer, Asking, LessonPage};
 /// The least width a choice takes beside the others at the usual text size; narrower, the four make
 /// a two by two grid.
 const SIDE_BY_SIDE: f32 = 150.;
-const APART: f32 = 8.;
+pub(super) const APART: f32 = 8.;
 /// The least width of a row that holds the verdict's word at its end at the usual text size;
 /// narrower, the word sits under the choice's words.
 const WORD_BESIDE: f32 = 210.;

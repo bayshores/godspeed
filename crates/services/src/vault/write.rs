@@ -12,13 +12,14 @@ use gs_core::spaces::today_note::{day_label, local_day};
 use gs_core::vault::base_file::base_text;
 use gs_core::vault::frontmatter::{Doc, Owner, scalar_block};
 use gs_core::vault::mistakes::{Mistake, line_kind};
-use gs_core::vault::note_file::{self, Merged, NoteData, Source, fits_in_link, name_at, note_name};
+use gs_core::vault::note_file::{self, Merged, NoteData, Source, Up, fits_in_link, name_at, note_name};
 use gs_core::vault::note_keys::{OWNER_KEY, confidence_word};
 use gs_core::vault::note_record::{NoteState, written_fields, written_of};
 use gs_core::vault::sections::{Kind, Sections};
 use gs_json::{Json, json};
 
-use super::record::{WAS_KEPT, is_handed_over_at, mark_handed_over, mark_removed, mark_replaced, space_folder, state_at, state_of};
+use super::index::VaultReader;
+use super::record::{WAS_KEPT, folders_of_others, is_handed_over_at, mark_handed_over, mark_removed, mark_replaced, space_folder, state_at, state_of};
 use super::request::Request;
 use super::search::is_note_path;
 use super::setup::path_in_vault;
@@ -54,7 +55,7 @@ struct Seen {
 	sight: Sight,
 	/// Whose note is at `covered_by`.
 	covered: Option<Covered>,
-	has_space_note: bool,
+	up: Up,
 	taken_files: HashSet<String>,
 	/// Where the note of each topic is, by topic id.
 	topic_paths: HashMap<String, String>,
@@ -109,6 +110,15 @@ pub(super) fn write_note(app: &App, args: &Json) -> Result<Json, Unwritten> {
 	}
 }
 
+/// Where the notes of a space lead up to: its page, a note with the space's name that is no topic's.
+fn up_from(r: &VaultReader, vault: &Path, space_name: &str) -> Up {
+	if r.paths_named(space_name).into_iter().filter_map(|p| r.note(p)).any(|n| !matches!(n.owner, Some(Owner::Topic(_)))) {
+		return Up::Page(space_name.to_owned());
+	}
+	let page = format!("{space_name}.md");
+	if r.capped || (r.note(&page).is_none() && may_link_to(vault, &page)) { Up::NotKnown } else { Up::Nowhere }
+}
+
 fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, Unwritten> {
 	let setting = super::setup::setting(app)?;
 	let vault = setting.path.ok_or_else(|| NO_VAULT.to_owned())?;
@@ -136,7 +146,7 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, Unwritten
 				Some(Owner::Keep) => Covered::Kept,
 				Some(Owner::Topic(_)) => Covered::Godspeed,
 			}),
-			has_space_note: !r.paths_named(&space_name).is_empty(),
+			up: up_from(r, Path::new(&vault), &space_name),
 			taken_files: r.file_names(),
 			topic_paths: r.topic_paths(),
 			link_names: r.names(),
@@ -264,7 +274,7 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 		answered: Some(topic.answered.clone()),
 		next_review: topic.next_review.clone(),
 		facts: topic.facts.clone(),
-		up: seen.has_space_note.then(|| space_name.to_owned()),
+		up: seen.up.clone(),
 		text: req.text.clone(),
 		recall: req.recall.clone(),
 		mistakes: req.mistakes.iter().map(|(kind, text)| Mistake { kind: kind.clone(), text: text.clone(), date: today_label() }).collect(),
@@ -384,11 +394,11 @@ fn free_name(dir: &Path, name: &str, mut taken: HashSet<String>) -> String {
 }
 
 fn create(app: &App, rec: &mut Json, vault: &Path, req: &Request, data: &NoteData, topic: &TopicFacts, seen: Seen) -> Result<Json, String> {
-	let folder_known = space_folder(rec, vault, &seen.topic_paths, seen.sight.capped, &req.space_id)?;
+	let folder_known = space_folder(rec, vault, &app.stores.spaces, &seen.topic_paths, seen.sight.capped, &req.space_id)?;
 	let folder = match &folder_known {
 		Some(folder) => folder.clone(),
 		None => {
-			let taken = rec["folders"].as_obj().into_iter().flatten().filter_map(|(_, v)| v.as_str().map(|v| composed(v).to_lowercase())).collect();
+			let taken = folders_of_others(rec, &app.stores.spaces, &req.space_id).into_iter().map(|used| composed(used).to_lowercase()).collect();
 			free_name(vault, &safe_entry_name(&data.space), taken)
 		}
 	};
@@ -524,6 +534,46 @@ mod tests {
 			write(links);
 			assert!(fx.read("CSE 21/Binary search (2).md").ends_with("## Related\n- [[Binary search]]\n"), "{}", fx.read("CSE 21/Binary search (2).md"));
 		}
+	}
+
+	#[test]
+	fn a_topic_named_like_its_space_is_not_the_page_the_notes_link_up_to() {
+		let fx = Fixture::new(&[("t1", "CSE 21"), ("t2", "Stars and bars")]);
+		let (same_name, other) = ("CSE 21/CSE 21.md", "CSE 21/Stars and bars.md");
+		let write_both = || {
+			for topic in ["t1", "t2"] {
+				write_vault_note(&fx.app, &fx.request(topic, json!({ "text": "Units and walls." }))).unwrap();
+			}
+		};
+		write_both();
+		write_both();
+		for path in [same_name, other] {
+			assert!(!fx.read(path).contains("\nup:"), "{}", fx.read(path));
+		}
+		fx.write("CSE 21.md", "My page of the class.\n");
+		write_both();
+		assert!(fx.read(other).contains("\nup: \"[[CSE 21]]\"\n"), "{}", fx.read(other));
+		assert!(!fx.read(same_name).contains("\nup:"), "{}", fx.read(same_name));
+	}
+
+	#[test]
+	fn the_notes_keep_a_link_to_the_spaces_page_while_it_may_only_be_unread() {
+		let fx = Fixture::new(&[("t1", "Stars and bars")]);
+		let written = || {
+			write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Units and walls." }))).unwrap();
+			fx.read("CSE 21/Stars and bars.md")
+		};
+		let up = "\nup: \"[[CSE 21]]\"\n";
+		let (page, in_icloud) = (fx.vault.join("CSE 21.md"), fx.vault.join(".CSE 21.md.icloud"));
+		fx.write("CSE 21.md", "My page of the class.\n");
+		assert!(written().contains(up));
+		std::fs::rename(&page, &in_icloud).unwrap();
+		assert!(written().contains(up), "the page waits in iCloud");
+		std::fs::remove_file(&in_icloud).unwrap();
+		fx.fill_past_the_limit();
+		assert!(written().contains(up), "the page may stand past the notes that are read");
+		std::fs::remove_dir_all(fx.vault.join("A many")).unwrap();
+		assert!(written().contains("\nup:\n"), "the page is deleted");
 	}
 
 	#[test]

@@ -120,6 +120,13 @@ pub(crate) fn parse_progress_files(payload: &Json) -> (HashMap<SharedString, Fil
 	(coverage, work)
 }
 
+/// A page's width over its height, within what a box can take. A web page saved as one long sheet
+/// keeps its shape: a box of another one would hold it small, between blank sides, and the marks
+/// laid over the box would miss its words.
+pub(crate) fn page_shape(shape: f32) -> f32 {
+	shape.clamp(0.02, 50.0)
+}
+
 pub(crate) fn parse_file_preview(json: &Json) -> FilePreviewData {
 	let name = json["name"].shared();
 	match json["kind"].as_str().unwrap_or("binary") {
@@ -128,7 +135,7 @@ pub(crate) fn parse_file_preview(json: &Json) -> FilePreviewData {
 		"pdf" => FilePreviewData::Pdf {
 			name,
 			page_count: json["pageCount"].as_f64().unwrap_or(1.0).max(1.0) as usize,
-			aspect: (json["aspect"].as_f64().unwrap_or(0.77) as f32).clamp(0.4, 2.5),
+			aspect: page_shape(json["aspect"].as_f64().unwrap_or(0.77) as f32),
 		},
 		"image" => {
 			let bytes = gs_base::base64::decode(json["data"].str_or_empty());
@@ -152,6 +159,8 @@ mod tests {
 	fn parses_preview_and_progress_payloads() {
 		let preview = parse_file_preview(&json!({ "kind": "pdf", "name": "lec1.pdf", "pageCount": 4, "aspect": 0.77 }));
 		assert_eq!(preview, FilePreviewData::Pdf { name: "lec1.pdf".into(), page_count: 4, aspect: 0.77 });
+		let long = parse_file_preview(&json!({ "kind": "pdf", "name": "article.pdf", "pageCount": 1, "aspect": 0.125 }));
+		assert_eq!(long, FilePreviewData::Pdf { name: "article.pdf".into(), page_count: 1, aspect: 0.125 }, "a page saved as one long sheet lost its shape");
 
 		let progress = json!({
 			"files": [{ "fileId": "f_1", "facts": 12, "inLessons": 8 }],

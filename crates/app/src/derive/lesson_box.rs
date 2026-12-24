@@ -121,34 +121,40 @@ pub(crate) struct BoxView {
 	pub(crate) bright: BrightKey,
 	/// What Enter in the foot box presses (`Some(BoxAction::Send)` when `can_send`, else `None`).
 	pub(crate) enter: Option<BoxAction>,
-	/// Whether the Attach button shows for this turn state.
-	pub(crate) attach: bool,
 	/// The teacher works or a send is on its way: the row steers, and Stop shows.
 	pub(crate) busy: bool,
 	/// Whether the active in-stream check card has a ready answer.
 	pub(crate) answer_ready: bool,
 }
 
+/// What the foot writing box holds.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Held {
+	/// Words, or picks of the open problem that go with them.
+	pub(crate) typed: bool,
+	pub(crate) files: bool,
+	/// A file on its way into the box is still being read, so nothing goes before it is in.
+	pub(crate) loading: bool,
+}
+
 /// Computes the foot composer view and single `BrightKey` from the current turn state.
 pub(crate) fn lesson_box(
 	busy: bool,
 	approval_waiting: bool,
-	typed: bool,
-	has_files: bool,
+	held: Held,
 	answer_ready: bool,
 	next_waiting: bool,
 	failed: bool,
 ) -> BoxView {
 	// A line sent while the teacher writes steers the reply, and a steer carries no files.
-	let can_send = if busy { typed && !has_files } else { typed || has_files };
+	let can_send = !held.loading && if busy { held.typed && !held.files } else { held.typed || held.files };
 	let bright = derive_bright_key(approval_waiting, can_send, answer_ready, next_waiting, failed, busy);
 	BoxView {
 		placeholder: COMPOSER_PLACEHOLDER.to_owned(),
 		can_send,
-		nothing_to_send: !typed && !has_files,
+		nothing_to_send: !held.typed && !held.files,
 		bright,
 		enter: can_send.then_some(BoxAction::Send),
-		attach: !busy,
 		busy,
 		answer_ready,
 	}
@@ -203,44 +209,51 @@ mod tests {
 
 	#[test]
 	fn foot_composer_always_prompts_ask_anything_and_only_sends_or_steers() {
-		let idle = lesson_box(false, false, false, false, false, false, false);
+		let idle = lesson_box(false, false, Held::default(), false, false, false);
 		assert_eq!(idle.placeholder, "Ask anything");
 		assert!(!idle.can_send);
 		assert_eq!(idle.enter, None);
 		assert_eq!(idle.bright, BrightKey::None);
-		assert!(idle.attach);
 		assert!(idle.nothing_to_send, "an empty box hides Send");
 
-		let answer_ready = lesson_box(false, false, false, false, true, false, false);
+		let answer_ready = lesson_box(false, false, Held::default(), true, false, false);
 		assert_eq!(answer_ready.placeholder, "Ask anything");
 		assert_eq!(answer_ready.bright, BrightKey::Answer);
 		assert_eq!(answer_ready.enter, None);
 
-		let typing_over_check = lesson_box(false, false, true, false, true, false, false);
+		let typing_over_check = lesson_box(false, false, Held { typed: true, ..Held::default() }, true, false, false);
 		assert_eq!(typing_over_check.bright, BrightKey::Send);
 		assert_eq!(typing_over_check.enter, Some(BoxAction::Send));
 
-		let steering = lesson_box(true, false, true, false, true, true, true);
+		let steering = lesson_box(true, false, Held { typed: true, ..Held::default() }, true, true, true);
 		assert_eq!(steering.placeholder, "Ask anything");
 		assert!(steering.can_send);
 		assert_eq!(steering.bright, BrightKey::Send);
 		assert_eq!(steering.enter, Some(BoxAction::Send));
-		assert!(!steering.attach);
 
-		let steer_with_files = lesson_box(true, false, true, true, false, false, false);
+		let steer_with_files = lesson_box(true, false, Held { typed: true, files: true, ..Held::default() }, false, false, false);
 		assert!(!steer_with_files.can_send, "steers carry no files");
 		assert_eq!(steer_with_files.enter, None);
 		assert!(!steer_with_files.nothing_to_send, "words that can't go yet keep Send in sight, switched off");
-		assert!(!lesson_box(false, false, false, true, false, false, false).nothing_to_send, "files alone show Send");
+		assert!(!lesson_box(false, false, Held { files: true, ..Held::default() }, false, false, false).nothing_to_send, "files alone show Send");
 
-		let next = lesson_box(false, false, false, false, false, true, false);
+		let reading = |busy, files| lesson_box(busy, false, Held { typed: true, files, loading: true }, true, true, true);
+		for view in [reading(false, false), reading(false, true), reading(true, false)] {
+			assert!(!view.can_send && view.enter.is_none(), "words went before the file being read");
+			assert!(!view.nothing_to_send, "words that wait for a file keep Send in sight, switched off");
+		}
+		let idle_reading = reading(false, false);
+		assert!(!idle_reading.busy, "reading a file is no reply to stop");
+		assert_eq!(idle_reading.bright, BrightKey::Answer, "a file being read holds back no answer");
+
+		let next = lesson_box(false, false, Held::default(), false, true, false);
 		assert_eq!(next.bright, BrightKey::Continue);
 		assert_eq!(next.enter, None);
 
-		let failed = lesson_box(false, false, false, false, false, false, true);
+		let failed = lesson_box(false, false, Held::default(), false, false, true);
 		assert_eq!(failed.bright, BrightKey::Retry);
 
-		let approval = lesson_box(true, true, true, false, true, true, true);
+		let approval = lesson_box(true, true, Held { typed: true, ..Held::default() }, true, true, true);
 		assert_eq!(approval.bright, BrightKey::Allow);
 	}
 

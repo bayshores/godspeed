@@ -125,6 +125,8 @@ pub(crate) struct GraphPage {
 	pub(crate) last_scene: Rc<RefCell<Option<Rc<CachedScene>>>>,
 	pub(crate) scene_cache: SceneCache,
 	pub(crate) drag: Option<DragState>,
+	/// The last press opened or closed something, which a double-click's second press would undo.
+	pub(crate) last_press_acted: bool,
 	pub(crate) custom_positions: HashMap<String, [f32; 2]>,
 	pub(crate) cluster_springs: Option<ClusterSprings>,
 	/// Cached `(base_scene, effective_scene)` at rest so hovering skips re-cloning and re-routing.
@@ -317,6 +319,7 @@ impl GraphPage {
 			last_scene: Rc::new(RefCell::new(None)),
 			scene_cache: Rc::new(RefCell::new(None)),
 			drag: None,
+			last_press_acted: false,
 			custom_positions: HashMap::new(),
 			cluster_springs: None,
 			settled_scene: None,

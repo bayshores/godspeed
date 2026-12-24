@@ -4,6 +4,7 @@
 
 use gs_base::text::capitalized;
 
+use super::sections::item_words;
 use crate::spaces::today_note::MONTHS;
 
 /// A mistake the teacher sends. `date` is a label such as "Nov 20".
@@ -58,11 +59,6 @@ fn plain_words(words: &str) -> String {
 		plain = next;
 	}
 	plain
-}
-
-/// The words of a list line, as written.
-fn item_words(line: &str) -> Option<&str> {
-	line.trim_start().strip_prefix("- ")
 }
 
 /// The words without the box of a task. Any other sign in brackets is the kind's own, as in "[i] vs [i+1]".
@@ -151,7 +147,7 @@ fn same_kind(a: &str, b: &str) -> bool {
 /// kind that came back moves to the end, and past six kinds the oldest drop. `new` is oldest
 /// first, so a later one has the newest wording.
 pub(crate) fn merge_owned(old_lines: &[String], new: &[Mistake]) -> Vec<String> {
-	let mut entries: Vec<Entry> = old_lines.iter().filter(|l| l.trim_start().starts_with("- ")).map(|l| Entry::parse(l)).collect();
+	let mut entries: Vec<Entry> = old_lines.iter().filter(|l| item_words(l).is_some()).map(|l| Entry::parse(l)).collect();
 	for m in new {
 		let kind = normal_kind(&m.kind);
 		match entries.iter().position(|e| same_kind(&e.kind, &kind)) {
@@ -257,12 +253,16 @@ mod tests {
 			"- ==Bar count== (Nov 20): x",
 			"- ~~Bar count (Nov 20): counted k bars~~",
 			"- [x] ~~**Bar count** (Nov 20, again Nov 24): x~~",
+			"* Bar count (Nov 20): x",
+			"* **Bar count** (Nov 20): x",
+			"+ [x] Bar count (Nov 20): x",
 		] {
 			assert_eq!(line_kind(line).as_deref(), Some("bar count"), "{line}");
 			assert!(append_new(&lines(&[line]), &[m("Bar count", "again", "Nov 27")]).is_empty(), "{line}");
 		}
 		assert_eq!(line_kind("- [[Bars]] mixed up: x").as_deref(), Some("[[Bars]] mixed up"));
 		assert_eq!(line_kind("- [Bars](a.md) mixed up").as_deref(), Some("[Bars](a.md) mixed up"));
+		assert_eq!(line_kind("* * *"), None, "a rule is no mistake");
 	}
 
 	#[test]

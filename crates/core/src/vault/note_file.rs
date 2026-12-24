@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use gs_base::text::composed;
+use gs_base::text::{composed, same_name};
 
 use super::frontmatter::{Doc, Owner, list_block, normal, scalar_block};
 use super::mistakes::{self, Mistake, line_kind};
@@ -12,6 +12,17 @@ use super::note_keys::*;
 use super::sections::{self, Kind, Sections};
 use crate::spaces::space_shortcuts::safe_entry_name;
 use crate::study::progress::TopicStatus;
+
+/// Where the `up` line of a note leads.
+#[derive(Debug, Clone)]
+pub enum Up {
+	/// To the space's own page, by its name.
+	Page(String),
+	/// The space has no page.
+	Nowhere,
+	/// The page may be one that could not be read, so the line stays as it is.
+	NotKnown,
+}
 
 /// What the teacher and the server know about one idea. `text`, `recall`, `source` and `words`
 /// are left alone in a note when None; `links` when empty.
@@ -27,8 +38,7 @@ pub struct NoteData {
 	/// A date, written as it is.
 	pub next_review: Option<String>,
 	pub facts: Vec<String>,
-	/// The name of the space's own note, when it exists.
-	pub up: Option<String>,
+	pub up: Up,
 	pub text: Option<String>,
 	pub recall: Option<String>,
 	/// Oldest first, so a later one has the newest wording.
@@ -161,8 +171,14 @@ fn key_blocks(data: &NoteData, mistake_kinds: &[String], last: &Written) -> Vec<
 		out.push((NEXT_REVIEW_KEY, scalar_block(NEXT_REVIEW_KEY, data.next_review.as_deref().unwrap_or(""))));
 	}
 	out.push((FACTS_KEY, list_block(FACTS_KEY, &data.facts)));
-	if let Some(up) = data.up.as_deref().filter(|name| fits_in_link(name)) {
-		out.push((UP_KEY, scalar_block(UP_KEY, &format!("[[{up}]]"))));
+	// A link to the space's page goes blank too once there is none, and no note links to itself.
+	let up = match &data.up {
+		Up::Page(name) if fits_in_link(name) && !same_name(name, &data.title) => Some(format!("[[{name}]]")),
+		Up::Page(_) | Up::Nowhere => last.keys.contains_key(UP_KEY).then(String::new),
+		Up::NotKnown => None,
+	};
+	if let Some(up) = up {
+		out.push((UP_KEY, scalar_block(UP_KEY, &up)));
 	}
 	out.into_iter().map(|(key, block)| (key.to_owned(), block)).collect()
 }
@@ -272,7 +288,7 @@ mod tests {
 			answered: Some("2 of 3 right".to_owned()),
 			next_review: Some("2026-11-24".to_owned()),
 			facts: vec!["n_4k2a91".to_owned(), "n_4k2a97".to_owned()],
-			up: Some("CSE 21".to_owned()),
+			up: Up::Page("CSE 21".to_owned()),
 			text: Some("Each solution is a row of n stars cut by k - 1 bars.".to_owned()),
 			recall: Some("What are the stars and what are the bars?".to_owned()),
 			mistakes: vec![mistake("bar count", "counted k bars instead of k - 1", "Nov 20")],
@@ -376,6 +392,23 @@ mod tests {
 		assert!(merged.kept_sections.is_empty());
 		assert!(merged.text.contains("> A different question?") && merged.text.contains("## In short\nDifferent text.\n") && merged.text.contains("- [[Other idea]]\n\n> [!example]- Check yourself: Other.pdf, page 2"));
 		assert!(!merged.text.contains("Combinations"));
+	}
+
+	#[test]
+	fn a_blank_line_a_formatter_puts_under_each_heading_leaves_the_sections_godspeeds() {
+		let b = built();
+		let formatted = b.text.replace("In short\n", "In short\n\n").replace("remember\n", "remember\n\n").replace("Related\n", "Related\n\n");
+		assert_eq!(formatted.len(), b.text.len() + 3);
+		let newer = NoteData { mistakes: vec![mistake("bar count", "count k - 1 bars", "Nov 24")], ..changed() };
+		let merged = merge(&formatted, &newer, &b.written).unwrap();
+		assert!(merged.kept_sections.is_empty(), "{:?}", merged.kept_sections);
+		for new in ["Different text.\n", "- [[Other idea]]\n", "- Bar count (Nov 20, again Nov 24): count k - 1 bars\n"] {
+			assert!(merged.text.contains(new), "{new}: {}", merged.text);
+		}
+		let edited = formatted.replace("Each solution", "Mine. Each solution");
+		let merged = merge(&edited, &newer, &b.written).unwrap();
+		assert_eq!(merged.kept_sections, ["in short"]);
+		assert!(merged.text.contains("## In short\n\nMine. Each solution"), "{}", merged.text);
 	}
 
 	#[test]
@@ -514,6 +547,16 @@ mod tests {
 	}
 
 	#[test]
+	fn a_mistakes_list_with_another_sign_adds_no_kind_again_and_keeps_the_property() {
+		let line = "- Bar count (Nov 20): counted k bars instead of k - 1";
+		for sign in ["*", "+"] {
+			let newer = NoteData { mistakes: vec![mistake("bar count", "again", "Nov 24")], ..data() };
+			let (edited, merged) = edit_and_merge(line, &line.replacen('-', sign, 1), newer);
+			assert_eq!(merged.text, edited, "{sign}");
+		}
+	}
+
+	#[test]
 	fn remarks_the_learner_put_under_mistakes_are_not_mistakes() {
 		let mine = "- Bar count (Nov 20): counted k bars instead of k - 1\n\t- redo problem 4\n\t- ask in section\n- Sign error: minus\n  - see page 3\n  - and page 9";
 		let newer = NoteData { mistakes: vec![mistake("off by one", "fix", "Nov 24")], ..data() };
@@ -610,12 +653,34 @@ mod tests {
 		let mut d = data();
 		d.title = note_name("Stars [and] bars");
 		d.links = vec!["What is entropy?".to_owned(), "stars -and- bars".to_owned(), "  ".to_owned(), "\u{c9}tc.".to_owned(), "e\u{301}tc.".to_owned()];
-		d.up = Some("Why \"21\"?".to_owned());
+		d.up = Up::Page("Why \"21\"?".to_owned());
 		let text = build("tpc_1", &d).text;
 		assert!(text.contains("## Related\n- [[What is entropy?]]\n- [[\u{c9}tc.]]\n\n"), "{text}");
 		assert_eq!(Doc::parse(&text).block(UP_KEY).unwrap().text.trim_end(), r#"up: "[[Why \"21\"?]]""#);
-		d.up = Some("CSE [21]".to_owned());
+		d.up = Up::Page("CSE [21]".to_owned());
 		let text = build("tpc_1", &d).text;
 		assert!(Doc::parse(&text).block(UP_KEY).is_none(), "no link can hold that name: {text}");
+	}
+
+	#[test]
+	fn an_up_link_stays_while_its_page_may_only_be_unread() {
+		let b = built();
+		let after = merge(&b.text, &NoteData { up: Up::NotKnown, ..data() }, &b.written).unwrap();
+		assert_eq!(after.text, b.text);
+	}
+
+	#[test]
+	fn a_note_links_up_neither_to_itself_nor_to_a_page_that_is_gone() {
+		let itself = build("tpc_1", &NoteData { up: Up::Page("STARS and bars".to_owned()), ..data() });
+		assert!(Doc::parse(&itself.text).block(UP_KEY).is_none(), "{}", itself.text);
+
+		let b = built();
+		let gone = merge(&b.text, &NoteData { up: Up::Nowhere, ..data() }, &b.written).unwrap();
+		assert!(gone.text.contains("\nup:\n---\n"), "{}", gone.text);
+		let back = merge(&gone.text, &data(), &gone.written).unwrap();
+		assert_eq!(back.text, b.text);
+
+		let (_, theirs) = edit_and_merge("up: \"[[CSE 21]]\"", "up: \"[[Mine]]\"", NoteData { up: Up::Nowhere, ..data() });
+		assert!(theirs.text.contains("up: \"[[Mine]]\"\n"), "{}", theirs.text);
 	}
 }

@@ -19,6 +19,7 @@ use gs_core::records::teaching_areas::{RULE_MAX_CHARS, rule_length_line};
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 
+use super::reach::press_counted;
 use super::rules::{self, Found};
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::{HEIGHT, WIDTHS, close_or_quit, frames_asked_at_rest, settle};
@@ -1106,6 +1107,29 @@ fn a_folder_picked_while_something_runs_says_to_pick_it_again() {
 	});
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, "txt:settings-plugins:empty-error".into()), "with no plugin yet, nothing says to pick the folder again");
+}
+
+/// The question about removing a plugin comes up where its key stood, so the second press of a
+/// double-click never answers it.
+#[test]
+fn a_double_click_on_remove_does_not_answer_its_question() {
+	let (_scratch, app) = silent_scratch_app();
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let (window, harness) = headless::open(&mut cx, size(px(1200.), px(HEIGHT)), |window, cx| cx.new(|cx| SettingsHarness::new(Some(app), window, cx)));
+	let (installed, listed) = sample_plugins_fixture();
+	let plugins = cx.update(|cx| {
+		harness.update(cx, |h, cx| {
+			h.tab = Tab::Plugins;
+			h.plugins.update(cx, |p, cx| p.set_fixture(installed, listed, Some("flashcards"), false, true, cx));
+			cx.notify();
+			h.plugins.clone()
+		})
+	});
+	settle(&mut cx, window);
+	press_counted(&mut cx, window, &ctl("settings-plugins", "remove-confirm"), 2);
+	assert!(cx.update(|cx| plugins.read(cx).asking_remove && plugins.read(cx).busy.is_none() && plugins.read(cx).error.is_none()), "the double-click answered the question");
+	drain_live(&mut cx);
 }
 
 /// A download lands on whatever the learner opened meanwhile: the question about removing one

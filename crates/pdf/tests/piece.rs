@@ -6,7 +6,9 @@
 mod common;
 
 use common::{fixture, pdf};
-use gs_pdf::{FindWords, Found, PageCrop, Piece};
+use gs_base::fsx::{WorkFolder, write_atomic};
+use gs_pdf::test_support::pdf_of;
+use gs_pdf::{FindWords, Found, PageCrop, Pdf, Piece};
 
 /// Plain search. The fixtures are ASCII, so bytes are UTF-16 units.
 const FIND: FindWords = FindWords {
@@ -19,8 +21,12 @@ async fn piece(starts: &str, ends: Option<&str>) -> Option<Piece> {
 }
 
 async fn piece_in(file: &str, page: u32, starts: &str, ends: Option<&str>) -> Option<Piece> {
+	piece_to(file, page, starts, ends, None).await
+}
+
+async fn piece_to(file: &str, page: u32, starts: &str, ends: Option<&str>, end_page: Option<u32>) -> Option<Piece> {
 	let pdf = pdf()?;
-	match pdf.find_piece(&fixture(file), page, starts.to_owned(), ends.map(str::to_owned), FIND).await.unwrap() {
+	match pdf.find_piece(&fixture(file), page, starts.to_owned(), ends.map(str::to_owned), end_page, FIND).await.unwrap() {
 		Found::Piece(piece) => Some(piece),
 		other => panic!("{other:?}"),
 	}
@@ -125,13 +131,34 @@ async fn without_an_end_a_problem_ends_with_its_page() {
 }
 
 #[tokio::test]
+async fn a_problem_with_nothing_printed_after_it_ends_with_the_named_page() {
+	let Some(cut) = piece("2. Second problem", None).await else { return };
+	assert_eq!((pages(&cut), cut.labels.len()), (vec![(1, false)], 0));
+	assert_eq!(cut.goes_on, ["(a) Show that every list is sorted.", "(b) Show that the loop ends.", "3. Third problem: count the handshakes."], "without the running head");
+	let Some(lost) = piece("2. Second problem", Some("9. No such problem")).await else { return };
+	assert_eq!(lost, cut);
+
+	for ends in [None, Some("9. No such problem")] {
+		let Some(whole) = piece_to("worksheet.pdf", 1, "2. Second problem", ends, Some(2)).await else { return };
+		assert_eq!(pages(&whole), [(1, false), (2, false)]);
+		assert_eq!(whole.labels.iter().map(|l| (l.label.as_str(), l.page)).collect::<Vec<_>>(), [("a", 2), ("b", 2)]);
+		assert!(whole.text.ends_with("3. Third problem: count the handshakes.") && whole.goes_on.is_empty(), "{whole:?}");
+	}
+
+	let Some(short) = piece_to("worksheet.pdf", 1, "2. Second problem", None, Some(1)).await else { return };
+	assert_eq!(short, Piece { goes_on: Vec::new(), ..cut });
+	let Some(ended) = piece_to("worksheet.pdf", 1, "2. Second problem", Some("3. Third problem"), Some(2)).await else { return };
+	assert!(ended.text.ends_with("(b) Show that the loop ends.") && ended.goes_on.is_empty(), "the words that follow it end it first: {ended:?}");
+}
+
+#[tokio::test]
 async fn words_that_are_not_on_the_page_give_its_lines_and_a_scan_says_so() {
 	let Some(pdf) = pdf() else { return };
-	let missing = pdf.find_piece(&fixture("worksheet.pdf"), 1, "4. Fourth".to_owned(), None, FIND).await.unwrap();
+	let missing = pdf.find_piece(&fixture("worksheet.pdf"), 1, "4. Fourth".to_owned(), None, None, FIND).await.unwrap();
 	let Found::Missing { lines, absent: true } = missing else { panic!("{missing:?}") };
 	assert_eq!(lines[1], "1. First problem: a fair coin is flipped three times.");
-	assert_eq!(pdf.find_piece(&fixture("image-only.pdf"), 1, "anything".to_owned(), None, FIND).await, Ok(Found::Scan { aspect: 612.0 / 792.0 }));
-	assert_eq!(pdf.find_piece(&fixture("worksheet.pdf"), 9, "1. First".to_owned(), None, FIND).await, Err("Invalid page request.".to_owned()));
+	assert_eq!(pdf.find_piece(&fixture("image-only.pdf"), 1, "anything".to_owned(), None, None, FIND).await, Ok(Found::Scan { aspect: 612.0 / 792.0 }));
+	assert_eq!(pdf.find_piece(&fixture("worksheet.pdf"), 9, "1. First".to_owned(), None, None, FIND).await, Err("Invalid page request.".to_owned()));
 }
 
 #[tokio::test]
@@ -150,4 +177,23 @@ async fn a_piece_is_drawn_at_the_asked_width_and_recolored_with_an_ink() {
 	for bad in [PageCrop { left: f64::NAN, ..crop }, PageCrop { right: crop.left, ..crop }, PageCrop { bottom: 1.5, ..crop }] {
 		assert_eq!(pdf.render_page_piece(&fixture("worksheet.pdf"), 1, bad, 600, None).await, Err("Page 1 has no such piece.".to_owned()));
 	}
+}
+
+/// The size of the picture of `crop`, asked for 960 pixels wide, on an empty page of `width` by
+/// `height` points.
+async fn drawn_size(pdf: &Pdf, width: u32, height: u32, crop: PageCrop) -> (u32, u32) {
+	let objects = ["<< /Type /Catalog /Pages 2 0 R >>".to_owned(), "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(), format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] >>")];
+	let folder = WorkFolder::create(&std::env::temp_dir(), "gs-pdf-piece-").unwrap();
+	let file = folder.path().join("long.pdf");
+	write_atomic(&file, &pdf_of(&objects), None).unwrap();
+	image::load_from_memory(&pdf.render_page_piece(&file, 1, crop, 960, None).await.unwrap()).unwrap().to_rgba8().dimensions()
+}
+
+#[tokio::test]
+async fn a_piece_of_a_long_page_is_as_wide_as_asked() {
+	let Some(pdf) = pdf() else { return };
+	let (width, height) = drawn_size(&pdf, 612, 6000, PageCrop { top: 0.10, bottom: 0.15, ..PageCrop::WHOLE }).await;
+	assert!((958..=964).contains(&width) && (468..=476).contains(&height), "{width} by {height}");
+	let (width, height) = drawn_size(&pdf, 200, 14_400, PageCrop::WHOLE).await;
+	assert!(width > 200 && (15_900..=16_384).contains(&height), "a graphics card can take it: {width} by {height}");
 }

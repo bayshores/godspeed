@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod login;
 pub mod protocol;
+mod writing;
 
 #[cfg(test)]
 mod tests;

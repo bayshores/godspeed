@@ -6,10 +6,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use gs_core::contracts::chat::{ChatKind, GRADE_ANSWER_TOOL};
+use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::ideas::IdeaPick;
 use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, is_learner_pick, must_answer_first_with, newest_reply};
-use gs_core::messages::pending::is_open_graded_tool;
+use gs_core::messages::pending::{answer_grades, is_open_graded_tool};
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::{LessonPlanState, finished_step};
 use gs_core::session::plan_tree::ordered_plan_ids;
@@ -389,14 +389,7 @@ pub(super) fn tree_steps(tree: &Json) -> Vec<(&str, &str)> {
 /// opener's question is always one), and for an ungraded explain answer.
 fn step_answers(messages: &[Json], openers: &Obj) -> HashMap<String, Vec<(SharedString, Option<bool>)>> {
 	let mut asked: HashMap<&str, (&str, &str, &Json)> = HashMap::new();
-	let mut grades: HashMap<&str, bool> = HashMap::new();
-	for msg in messages.iter().filter(|m| Role::ToolResult.is(m) && is_ok_tool_result(m) && m["toolName"].as_str() == Some(GRADE_ANSWER_TOOL)) {
-		if let Some(target_id) = msg["details"]["targetCallId"].as_str()
-			&& let Some(outcome) = msg["details"]["outcome"].as_str()
-		{
-			grades.insert(target_id, outcome == "right");
-		}
-	}
+	let grades = answer_grades(messages);
 	let mut answers: HashMap<String, Vec<(SharedString, Option<bool>)>> = HashMap::new();
 	for msg in messages {
 		match Role::of(msg) {
@@ -418,7 +411,7 @@ fn step_answers(messages: &[Json], openers: &Obj) -> HashMap<String, Vec<(Shared
 				let outcome = match (details["dontKnow"].truthy(), is_open_graded_tool(tool)) {
 					_ if is_prediction(args, details) => None,
 					(true, _) => Some(false),
-					(false, true) => grades.get(call_id).copied(),
+					(false, true) => grades.get(call_id).and_then(|grade| grade["outcome"].as_str()).map(|outcome| outcome == "right"),
 					(false, false) => match details["correct"].as_bool() {
 						Some(right) => Some(right),
 						None => continue,

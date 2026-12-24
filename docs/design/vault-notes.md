@@ -42,7 +42,7 @@ The window tells the server which page it shows. Leaving a lesson with answers s
 
 ### A second lesson, or a review, updates a note
 
-The server recomputes `confidence`, `answered`, `next_review` and `test` and the teacher adds new mistakes, and may rewrite any section the learner has not touched. A review writes the keys at the next pass or the next day's key refresh, whichever is first.
+The server recomputes `confidence`, `answered`, `next_review` and `test` and the teacher adds new mistakes, and may rewrite any section the learner has not touched. A review writes the keys at the next minute check.
 
 ### Looking at the notes later
 

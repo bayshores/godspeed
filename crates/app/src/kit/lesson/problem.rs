@@ -15,7 +15,7 @@ use gs_core::session::question_core::choice_letter;
 
 use super::choice_keys::{row_focuses, row_keys};
 use super::figure::{problem_outline, visual_figure};
-use super::figure_image::picture_on;
+use super::figure_image::{picture_on, shape_of};
 use super::focus::{Shows, focus_over};
 use crate::derive::lesson::{WARM_UP, is_warm_up};
 use crate::derive::test_runs::TestWords;
@@ -195,9 +195,7 @@ pub(super) fn problem_picture(piece: &ProblemPiece, bytes: &Arc<[u8]>, name: &st
 	let tokens = &cx.look().tokens;
 	// Size the box to the cropped piece's own pixels, not the whole page's aspect, so
 	// `ObjectFit::Contain` does not center a wide strip below a narrow strip's viewport.
-	let natural = picture.size(0);
-	// A problem on four pages is about five times as tall as it is wide.
-	let aspect = (natural.width.0 as f32 / natural.height.0.max(1) as f32).clamp(0.05, 16.0);
+	let aspect = shape_of(&picture);
 	let outline = piece.mark_on_picture().map(|at| problem_outline(&at, accent, cx));
 	let image = div()
 		.id(reg(&format!("lesson:{name}-image")))

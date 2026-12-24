@@ -54,7 +54,7 @@ pub(crate) fn delete_question(page: &Entity<GraphPage>, ask: &DeleteAsk, chains:
 	let mut go = keys::danger(PAGE, "delete-confirm", if ask.busy { "Deleting" } else { "Delete" }, cx).pending(ask.busy);
 	if !ask.busy {
 		cancel = cancel.on_click(move |_, _, cx| cancel_page.update(cx, |g, cx| g.cancel_delete(cx)));
-		go = go.on_click(move |_, _, cx| go_page.update(cx, |g, cx| g.confirm_delete(cx)));
+		go = go.on_click(keys::once(move |_, cx| go_page.update(cx, |g, cx| g.confirm_delete(cx))));
 	}
 	v_flex()
 		.id(reg("graph:delete-ask"))

@@ -41,6 +41,7 @@ const GONE: { words: RegExp; say: string }[] = [
 		words: /\bSettings(?:,| →| >) Teaching\b|\bTeaching (?:tab|section)\b|\bgraph_tools\w*|\b(?:TOGGLEABLE_TOOLS|tool_switch_label|SpaceRulesRecord|settings_space_rules|select_space_filter|TeachingAreaMeta|area_parts)\b/,
 		say: "Settings, Teacher (the Teaching tab, its Space rules page, the Demos, Figures and PDF reading switches and the separate graph tools switch are gone)",
 	},
+	{ words: /\bSettings(?:,| →| >) Graph\b/, say: "Settings, Teacher, which has the Graph switch (Settings has no Graph page)" },
 	{
 		words: /\bWhole problem\b|\bturn-whole\b|\b(?:[Pp]inned|[Ff]olded) (?:problem|strip)\b|\bproblem strip\b/,
 		say: "the open problem in the right column's Plan tab, or over the chat from the plan bar's Open (the strip pinned over the chat, folded and opened by Whole problem, is gone)",
@@ -169,6 +170,8 @@ describe("a removed thing", () => {
 			"Open ctl:sky:teach inside card_zone.",
 			"Click an open-margin star to call open_space_graph_topic.",
 			"Draw ambient_canvas with AMBIENT_STUDIED_CAP and single-space ambient sky.",
+			"The graph is turned off in Settings → Graph.",
+			"Turn it on in Settings, Teacher, Graph.",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -252,6 +255,7 @@ describe("a removed thing", () => {
 			`93: say ${GONE[GONE.length - 1]!.say}`,
 			`94: say ${GONE[GONE.length - 1]!.say}`,
 			`95: say ${GONE[GONE.length - 1]!.say}`,
+			`96: say ${GONE[20]!.say}`,
 		]);
 	});
 });

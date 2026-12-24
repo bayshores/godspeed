@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gs_base::{text, time};
 use gs_core::contracts::chat::GRADE_ANSWER_TOOL;
-use gs_core::messages::pending::is_open_graded_tool;
+use gs_core::messages::pending::{answer_grades, is_open_graded_tool};
 use gs_core::messages::role::{Role, is_ok_tool_result};
 use gs_core::session::question_core::is_prediction;
 use gs_core::session::schema::{object, one_of_literals, string};
@@ -55,11 +55,7 @@ fn find_target(messages: &[Json], already_graded: &HashSet<String>, wanted: Opti
 		}
 	}
 	let mut graded: HashSet<String> = already_graded.clone();
-	for m in messages.iter().filter(|m| is_ok_tool_result(m) && m["toolName"].as_str() == Some(GRADE_ANSWER_TOOL)) {
-		if let Some(id) = m["details"]["targetCallId"].as_str() {
-			graded.insert(id.to_owned());
-		}
-	}
+	graded.extend(answer_grades(messages).into_keys().map(str::to_owned));
 	let mut candidates: Vec<Target> = Vec::new();
 	for m in messages.iter().filter(|m| is_ok_tool_result(m)) {
 		let id = m["toolCallId"].str_or_empty();

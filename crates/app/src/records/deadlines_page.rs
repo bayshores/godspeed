@@ -13,6 +13,7 @@ use gs_core::spaces::problem_list::with_problem_lists;
 use gs_core::spaces::today_note::local_day;
 use gs_json::{Json, json};
 use gs_services::app::agent_actions::record_deadline_change;
+use gs_services::app::graph_is_on;
 use gs_services::graph::progress::progress_for;
 use gs_services::mocks::mocks::{create_mock, delete_mock, list_mocks};
 use gs_services::spaces::deadline_requests::{deadline_request_view, request_deadline};
@@ -113,6 +114,7 @@ pub(crate) struct DeadlineDetailData {
 	pub(crate) coverage: HashMap<SharedString, FileCoverage>,
 	/// How many facts the whole space has while none is in a topic yet, `None` once it has topics.
 	pub(crate) space_facts: Option<usize>,
+	pub(crate) graph_off: bool,
 	pub(crate) lessons: Vec<LessonRow>,
 	pub(crate) about: Option<DeadlineAboutData>,
 	pub(crate) request: DeadlineRequestView,
@@ -265,6 +267,10 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 	let topic_tallies = payload.as_ref().map(parse_topic_tallies).unwrap_or_default();
 	let (coverage, _) = payload.as_ref().map(parse_progress_files).unwrap_or_default();
 	let space_facts = payload.as_ref().and_then(facts_before_topics);
+	let graph_off = !graph_is_on(app).unwrap_or_else(|err| {
+		eprintln!("[deadlines] couldn't read whether the Graph is on: {err}");
+		true
+	});
 	let lessons = space_progress.lessons.into_iter().filter(|l| l.deadline_id.as_deref() == Some(deadline_id)).collect();
 
 	let request = parse_request_view(&deadline_request_view(app, &space_id, deadline_id));
@@ -287,6 +293,7 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 		topic_tallies,
 		coverage,
 		space_facts,
+		graph_off,
 		lessons,
 		about,
 		request,
@@ -388,6 +395,7 @@ mod tests {
 
 	use gs_base::config::Paths;
 	use gs_base::fsx::write_text_atomic;
+	use gs_services::app::put_settings_section;
 	use gs_services::spaces::add_space_deadline;
 
 	use super::*;
@@ -442,6 +450,20 @@ mod tests {
 		let removed_mocks = remove_deadline_now(&app, &space_id, &added.id).unwrap();
 		assert_eq!(removed_mocks, 0);
 		assert!(read_deadline_detail(&app, &added.id).unwrap().is_none());
+
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn a_deadline_is_read_with_whether_the_graph_is_off() {
+		let root = scratch_dir("graph-off");
+		let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		let exam = parse_space_deadline(&add_space_deadline(&app, &space_id, &json!({ "kind": "exam", "name": "Midterm", "date": "2026-12-20" })).unwrap());
+		let graph_off = || read_deadline_detail(&app, &exam.id).unwrap().unwrap().graph_off;
+		assert!(!graph_off());
+		put_settings_section(&app, "graph", &json!({ "enabled": false })).unwrap();
+		assert!(graph_off());
 
 		let _ = std::fs::remove_dir_all(&root);
 	}

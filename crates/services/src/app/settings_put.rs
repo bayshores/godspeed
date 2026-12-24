@@ -9,7 +9,7 @@ use gs_core::records::settings_look::backdrop_picture;
 use gs_json::{Json, Obj, json};
 
 use super::settings_body::{NOT_A_RECORD, parse_section};
-use super::settings_record::record_or_new;
+use super::settings_record::{graph_is_on, record_or_new};
 use crate::App;
 use crate::outcome::{Outcome, Stop, refuse};
 use crate::spaces::resume_spaces;
@@ -98,10 +98,6 @@ fn store_section(app: &App, section: &str, parsed: Json) -> Result<Json, String>
 		app.stores.backgrounds.remove(&old);
 	}
 	Ok(next)
-}
-
-fn graph_is_on(app: &App) -> Result<bool, String> {
-	Ok(app.stores.settings.effective_settings()?["graph"]["enabled"].truthy())
 }
 
 #[cfg(test)]

@@ -16,8 +16,10 @@ const DEFAULT_SIDES: (f64, f64) = (350.0, 150.0);
 /// Skia refuses a page image of more bytes than this, at 4 bytes a pixel.
 const MAX_BYTES: f64 = i32::MAX as f64;
 
-/// The most pixels a page is drawn at for a piece of it, each way.
-const MAX_PIECE_SIDE: f64 = 3200.0;
+/// The most pixels a page is drawn with for a piece of it.
+const MAX_PAGE_PIXELS: f64 = 3200.0 * 3200.0;
+/// The longest side of a piece, in pixels: graphics cards take pictures of up to 16,384 a side.
+const MAX_PIECE_SIDE: f64 = 16_000.0;
 
 /// Part of a page, as fractions of the page image from its top left.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,8 +82,9 @@ impl Pdf {
 		.map_err(|e| format!("Pages could not be encoded: {e}"))?
 	}
 
-	/// The `crop` of page `number` as a PNG about `width` pixels wide. With an `ink`, the piece is
-	/// recolored for a theme whose text has that color: its paper is see-through.
+	/// The `crop` of page `number` as a PNG about `width` pixels wide, or narrower when that takes
+	/// too many pixels. With an `ink`, the piece is recolored for a theme whose text has that color:
+	/// its paper is see-through.
 	pub async fn render_page_piece(&self, file: &Path, number: u32, crop: PageCrop, width: u32, ink: Option<[u8; 3]>) -> Result<Vec<u8>, String> {
 		let sides = [crop.left, crop.top, crop.right, crop.bottom];
 		if !sides.iter().all(|side| (0.0..=1.0).contains(side)) || crop.right <= crop.left || crop.bottom <= crop.top {
@@ -94,7 +97,9 @@ impl Pdf {
 				if points_w < 1.0 || points_h < 1.0 {
 					return Err(format!("Page {number} has no such piece."));
 				}
-				let scale = (f64::from(width.max(1)) / (crop.right - crop.left) / points_w).min(MAX_PIECE_SIDE / points_w.max(points_h));
+				let longest = (points_w * (crop.right - crop.left)).max(points_h * (crop.bottom - crop.top));
+				let limit = (MAX_PAGE_PIXELS / (points_w * points_h)).sqrt().min(MAX_PIECE_SIDE / longest);
+				let scale = (f64::from(width.max(1)) / (crop.right - crop.left) / points_w).min(limit);
 				let config = PdfRenderConfig::new().set_target_size((points_w * scale).ceil().max(1.0) as i32, (points_h * scale).ceil().max(1.0) as i32);
 				let bitmap = page.render_with_config(&config).map_err(|e| format!("Page {number} could not be rendered: {e}"))?;
 				let rgba = bitmap.as_image().map_err(|e| format!("Page {number} could not be read back: {e}"))?.to_rgba8();

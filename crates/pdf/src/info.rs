@@ -18,8 +18,9 @@ pub struct PdfPageInfo {
 	pub image_count: u32,
 	/// Fraction of math-flavoured characters, the render-this-page signal.
 	pub math_density: f64,
-	/// Answers and notes written on the page. Its text has their words, but only its picture shows
-	/// which question each one belongs to.
+	/// Answers, notes and drawings (such as handwriting) added to the page. Its text has the words
+	/// of the answers and notes, but only its picture shows the drawings and which question each
+	/// one belongs to.
 	pub written_count: usize,
 }
 
@@ -50,6 +51,7 @@ impl Pdf {
 			for number in 1..=page_count {
 				let page = page(doc, number)?;
 				let text = printed_text(&page)?;
+				let written = written_on(&page);
 				let text_length = len16(&text);
 				total_text += text_length;
 				pages.push(PdfPageInfo {
@@ -57,7 +59,7 @@ impl Pdf {
 					text_length,
 					image_count: images_in(page.objects().iter()),
 					math_density: math_round(math_density(&text) * 10000.0) / 10000.0,
-					written_count: written_on(&page).len(),
+					written_count: written.texts.len() + written.drawings,
 				});
 			}
 			let mean = math_round(total_text as f64 / f64::from(page_count.max(1)));

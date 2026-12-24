@@ -284,13 +284,13 @@ fn code_tools(page: &Entity<MockPage>, language: MockLanguage, confirm_start_ove
 			.items_center()
 			.gap(px(6.))
 			.child(Words::new(format!("Erase your {} code?", language.label()), Role::Ui, tokens.text.two).named("mock", "erase-ask"))
-			.child(keys::danger("mock", "start-over-yes", "Erase", cx).on_click(move |_, _, cx| yes_page.update(cx, MockPage::start_over_code)))
+			.child(keys::danger("mock", "start-over-yes", "Erase", cx).on_click(keys::once(move |_, cx| yes_page.update(cx, MockPage::start_over_code))))
 			.child(
 				Key::new(ctl("mock", "start-over-keep"), KeyKind::Tile)
 					.h(tokens.size.key)
 					.px(px(14.))
 					.child(Words::new("Keep", Role::Key, tokens.text.one).named("mock", "start-over-keep"))
-					.on_click(move |_, _, cx| keep_page.update(cx, |m, cx| m.set_confirm_start_over(false, cx))),
+					.on_click(keys::once(move |_, cx| keep_page.update(cx, |m, cx| m.set_confirm_start_over(false, cx)))),
 			)
 			.into_any_element()
 	} else {

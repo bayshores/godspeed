@@ -15,6 +15,7 @@ use gs_core::spaces::today_note::local_day;
 use gs_json::json;
 
 use super::pixels::{contrast_span, max_channel_diff, pixels_in, sample_pixel};
+use super::reach::press_counted;
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, heard, label_of, open_in, rules, settle, tab_order, ticked, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -210,6 +211,7 @@ pub(super) fn sample_exam_detail(now_ms: i64) -> DeadlineDetailData {
 		topic_tallies,
 		coverage,
 		space_facts: None,
+		graph_off: false,
 		lessons,
 		about: Some(DeadlineAboutData {
 			file_id: "f_about".into(),
@@ -302,6 +304,7 @@ fn sample_empty_late_detail(now_ms: i64) -> DeadlineDetailData {
 		topic_tallies: HashMap::new(),
 		coverage: HashMap::new(),
 		space_facts: Some(0),
+		graph_off: false,
 		lessons: Vec::new(),
 		about: None,
 		request: DeadlineRequestView::default(),
@@ -358,6 +361,7 @@ pub(super) fn sample_homework_detail(now_ms: i64) -> DeadlineDetailData {
 			(SharedString::from("f4"), FileCoverage { facts: 5, in_lessons: 0 }),
 		]),
 		space_facts: Some(11),
+		graph_off: false,
 		lessons: Vec::new(),
 		about: None,
 		request: DeadlineRequestView::default(),
@@ -485,9 +489,22 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 			if pictures {
 				headless::save_picture(&mut cx, window, "deadline-remove-foot-1500");
 			}
+			let asks = |cx: &mut HeadlessAppContext, thing: ElementId| cx.update_window(window, |_, window, _| window.try_find(thing).is_some()).unwrap();
+			for key in ["remove-keep", "remove-go"] {
+				press_counted(&mut cx, window, &ctl("deadline-dialog", key), 2);
+				assert!(asks(&mut cx, reg("deadline-dialog:remove")), "a double-click on Remove deadline pressed {key} too");
+			}
 			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "remove-keep"), cx)).unwrap();
 			settle(&mut cx, window);
 			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline-dialog:remove")).is_none()).unwrap(), "Cancel must take the question back");
+			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "cancel"), cx)).unwrap();
+			settle(&mut cx, window);
+			// Remove at the end of a mock's row turns the row into its question, under the pointer.
+			super::click_and_settle(&mut cx, window, ctl(DETAIL_PAGE, "mock-rm-mock_1"));
+			for key in ["mock-rm-keep-mock_1", "mock-rm-go-mock_1"] {
+				press_counted(&mut cx, window, &ctl(DETAIL_PAGE, key), 2);
+				assert!(asks(&mut cx, ctl(DETAIL_PAGE, "mock-rm-go-mock_1")), "a double-click on Remove Mock 1 pressed {key} too");
+			}
 		}
 	}
 

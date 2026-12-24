@@ -19,6 +19,7 @@ use super::files::source_id_for;
 use super::pipeline::{enqueue_file, resume_space};
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
 use crate::App;
+use crate::app::graph_is_on;
 use crate::graph::extraction::extraction;
 use crate::graph::extraction_runs::{abort_extraction, extraction_statuses};
 use crate::graph::graph::delete_chat_from_graph;
@@ -420,7 +421,7 @@ fn move_under_locks(app: &Arc<App>, chat_id: &str, target: &str) -> SpaceOutcome
 	let with_space = [("messages", Json::from(messages)), ("updatedAt", Json::from(time::iso_now())), ("agentSession", Json::Null)];
 	let saved = app.stores.chats.set_chat_space(chat_id, Some(target), &with_space).map(drop);
 	// Settings only for a chat that extracts facts, as in Node: a read can save an old file anew.
-	let rebuild_facts = extracts_facts(&record) && app.stores.settings.effective_settings().is_ok_and(|s| s["graph"]["enabled"].truthy());
+	let rebuild_facts = extracts_facts(&record) && graph_is_on(app).unwrap_or(false);
 	Ok(Moved { space, was_unsorted: from.is_none(), rebuild_facts, saved })
 }
 

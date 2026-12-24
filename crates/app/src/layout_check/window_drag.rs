@@ -307,6 +307,10 @@ fn a_dialog_keeps_a_full_bar_drag_strip_that_moves_on_mouse_down_and_blocks_clic
 
 		// Clicking the dimmed area below the strip closes the dialog without starting a window move.
 		let below = point(px(20.), px(expected_h + 40.));
+		press_at(&mut cx, window, below, 2, Modifiers::default());
+		release_at(&mut cx, window, below);
+		settle(&mut cx, window);
+		assert!(shortcuts_open(&mut cx, window), "{width}: the second press of the double-click that opened a dialog must not close it");
 		let _ = take_window_moves();
 		press_at(&mut cx, window, below, 1, Modifiers::default());
 		assert_eq!(take_window_moves(), 0, "{width}: clicking below the strip must not drag the window");

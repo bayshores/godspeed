@@ -16,6 +16,7 @@ use gs_services::app::agent_folder::set_folder_agent;
 use gs_services::app::agents::use_runtime;
 use gs_services::mocks::mocks::MockAction;
 
+use super::reach::press_counted;
 use super::rules::{self, Found};
 use super::screens::Screen;
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, close_or_quit, frames_asked_at_rest, open_in, settle, tab_order, views};
@@ -303,6 +304,10 @@ fn an_edit_keeps_the_results_and_says_they_are_older() {
 	assert!(shown(&mut cx, OUTDATED).is_none(), "the code that ran is back, and its results are still called older");
 
 	click_and_settle(&mut cx, window, ctl("mock", "start-over"));
+	press_counted(&mut cx, window, &ctl("mock", "start-over-keep"), 2);
+	press_counted(&mut cx, window, &ctl("mock", "start-over-yes"), 2);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("mock", "start-over-yes")).is_some()).unwrap(), "a double-click on Start over answered its question");
+	assert_eq!(shown(&mut cx, "run-status-1"), Some(result), "a double-click on Start over erased the code");
 	click_and_settle(&mut cx, window, ctl("mock", "start-over-yes"));
 	assert!(shown(&mut cx, "run-status-1").is_none(), "Start over left the results of the erased code");
 }
@@ -722,6 +727,18 @@ fn a_good_read_takes_away_the_line_about_a_failed_one() {
 	assert!(saved_answer(&live.app, &live.space_id, &live.mock_id).is_null(), "a save took the line away, not the read");
 }
 
+/// The question about removing a mock comes up where its key stood, so the second press of a
+/// double-click never answers it.
+#[test]
+fn a_double_click_on_remove_does_not_answer_its_question() {
+	let mut live = open_live_mock(json!({ "questions": 1 }), one_text_question());
+	wait_for_state(&mut live, MockState::Running);
+	prepare_failed_write(&mut live.cx, live.window, &live.frame);
+	click_and_settle(&mut live.cx, live.window, ctl("mock", "remove"));
+	press_counted(&mut live.cx, live.window, &ctl("mock", "remove-yes"), 2);
+	assert!(on_page(&mut live, |page, _| page.confirm_remove && !page.action_busy && page.action_error.is_none()), "the double-click answered the question");
+}
+
 /// A mock removed while it runs takes no answer anymore, so the page lets it go with its words
 /// unsaved and does not try to save them.
 #[test]
@@ -839,6 +856,8 @@ fn a_mock_removed_from_its_deadlines_page_forgets_its_unsaved_answers() {
 				detail.update(cx, |page, cx| if with_its_deadline { page.open_edit(window, cx) } else { page.confirm_remove_mock(mock_id.into(), cx) });
 				if let Some(dialog) = detail.read(cx).dialog.clone() {
 					dialog.update(cx, |dialog, cx| dialog.confirm_remove(window, cx));
+					// The page may read its record again before it hears that the deadline is gone.
+					detail.update(cx, |page, _| page.record = Read::Ready(None));
 				}
 			})
 			.unwrap();

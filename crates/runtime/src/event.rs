@@ -125,11 +125,13 @@ pub enum SessionEvent {
 	TextRestart,
 	/// The active text block finished streaming (e.g. before a tool call or message end).
 	TextBlockEnd,
-	/// The whole text of one message, after its deltas.
+	/// The whole text of one message, after its deltas, or of several when the agent went on with a
+	/// text it was cut off in.
 	TextDone(String),
 	/// The agent dropped messages that were already whole and writes again: their texts, as their
 	/// `TextDone` gave them, and the ids of their `Calls`. The words that take their place may have
-	/// begun.
+	/// begun. Also said of the first half of a text that goes on after a cut: its words then come
+	/// again, and its rest after them.
 	TakenBack { texts: Vec<String>, calls: Vec<String> },
 	/// One of the agent's own tools (a command, a file edit, a web search), when it starts and
 	/// when it is done. `name` and `input` are the agent's own: Claude Code's tool name and input,

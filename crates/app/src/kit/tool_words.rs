@@ -91,6 +91,8 @@ mod tests {
 			"What does <br> do?",
 			"Is it \"<br>\" or <hr>?",
 			"What stands between <b> and </b>?",
+			r#"<a href="https://a.de">Site</a>"#,
+			"<ul><li>A</li></ul>",
 			"p && q; r",
 		] {
 			assert!(is_plain(text), "{text}");

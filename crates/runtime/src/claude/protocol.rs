@@ -7,6 +7,7 @@ use std::path::Path;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 
+use super::writing::Writing;
 use crate::event::{Ask, Change, End, OWN_TOOL_OUTPUT_MAX, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict, cap_utf8, token_count};
 use crate::models::{Model, OWN_DEFAULT, default_name};
 use crate::session::SessionSpec;
@@ -229,6 +230,8 @@ pub(crate) struct Reading {
 	/// An open streaming text block: `Some(Some(index))` when its SSE block index is known,
 	/// `Some(None)` when opened by a delta with no index.
 	open_text_block: Option<Option<i64>>,
+	/// The reply's text, also past a message that was cut off in it.
+	writing: Writing,
 	/// godspeed asked the turn to stop.
 	pub interrupting: bool,
 	/// Claude Code's sign-in was refused, so the app's own sentence goes before the result's words.
@@ -281,7 +284,11 @@ fn taken_back(message: &Json, reading: &mut Reading) -> Option<SessionEvent> {
 			calls.extend(called);
 		}
 	}
-	(!texts.is_empty() || !calls.is_empty()).then_some(SessionEvent::TakenBack { texts, calls })
+	if texts.is_empty() && calls.is_empty() {
+		return None;
+	}
+	reading.writing.next_stands_alone();
+	Some(SessionEvent::TakenBack { texts, calls })
 }
 
 fn close_open_text(reading: &mut Reading, events: &mut Vec<SessionEvent>) {
@@ -301,6 +308,7 @@ fn read_stream_event(event: &Json, reading: &mut Reading, events: &mut Vec<Sessi
 			if event["content_block"]["type"].as_str() == Some("text") {
 				reading.open_text_block = Some(event["index"].as_i64());
 			} else {
+				reading.writing.left_text();
 				close_open_text(reading, events);
 			}
 		}
@@ -308,7 +316,9 @@ fn read_stream_event(event: &Json, reading: &mut Reading, events: &mut Vec<Sessi
 			if reading.open_text_block.is_none() {
 				reading.open_text_block = Some(event["index"].as_i64());
 			}
-			events.push(SessionEvent::TextDelta(event["delta"]["text"].str_or_empty().to_owned()));
+			let words = event["delta"]["text"].str_or_empty();
+			reading.writing.words_came(event["index"].as_i64(), words, events);
+			events.push(SessionEvent::TextDelta(words.to_owned()));
 		}
 		Some("content_block_stop") => {
 			let stop_index = event["index"].as_i64();
@@ -322,12 +332,14 @@ fn read_stream_event(event: &Json, reading: &mut Reading, events: &mut Vec<Sessi
 			}
 		}
 		Some("message_start") => {
+			reading.writing.message_started();
 			let usage = &event["message"]["usage"];
 			let cached = token_count(&usage["cache_read_input_tokens"]);
 			let written = token_count(&usage["cache_creation_input_tokens"]);
 			reading.call = Some(Usage { input: token_count(&usage["input_tokens"]) + written + cached, cached, written, output: 0 });
 		}
 		Some("message_delta") => {
+			reading.writing.message_ended(event["delta"]["stop_reason"].as_str());
 			close_open_text(reading, events);
 			if let Some(mut usage) = reading.call.take() {
 				usage.output = token_count(&event["usage"]["output_tokens"]);
@@ -368,16 +380,17 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 				match block["type"].as_str() {
 					Some("text") if !block["text"].str_or_empty().is_empty() => {
 						reading.open_text_block = None;
-						texts.push(block["text"].str_or_empty().to_owned());
-						events.extend(texts.last().cloned().map(SessionEvent::TextDone));
+						texts.push(reading.writing.text_came(block["text"].str_or_empty(), &mut events));
 					}
-					Some("tool_use") => match godspeed_tool(name) {
-						Some(name) => calls.push(ToolCall { id, name: name.to_owned(), args: input }),
-						None => {
+					Some("tool_use") => {
+						reading.writing.next_stands_alone();
+						if let Some(name) = godspeed_tool(name) {
+							calls.push(ToolCall { id, name: name.to_owned(), args: input });
+						} else {
 							reading.own.insert(id.clone(), (name.to_owned(), input.clone()));
 							events.push(SessionEvent::OwnTool { id, name: name.to_owned(), input, done: false, output: None, is_error: false });
 						}
-					},
+					}
 					_ => {}
 				}
 			}

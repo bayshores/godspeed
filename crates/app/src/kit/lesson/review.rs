@@ -9,8 +9,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, HighlightStyle, SharedString, TestSupportExt as _, Window, div, px};
 use gs_json::Json;
 
-use super::approvals::once;
 use super::check_card::{CHOICE_LETTERS, card_box, card_head};
+use super::choices::APART;
 use crate::derive::lesson::{Verdict, answer_was};
 use crate::kit::keys;
 use crate::kit::reg;
@@ -20,6 +20,7 @@ use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonPage;
 use crate::reading::cite::file_label;
+use crate::records::JsonExt as _;
 
 /// The learner's kept sentence on a review question's topic, shown when available.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +39,8 @@ pub(crate) struct FromEarlierRow {
 	pub(crate) sure: Option<usize>,
 	pub(crate) missed: bool,
 	pub(crate) question: SharedString,
+	/// The code or data the question is about.
+	pub(crate) details: Option<SharedString>,
 	/// E.g. `"The answer was C, About 9%."`, using the display order the learner saw.
 	pub(crate) answer_line: Option<SharedString>,
 	pub(crate) explanation: Option<SharedString>,
@@ -102,6 +105,7 @@ pub(crate) fn from_earlier_row(details: &Json) -> FromEarlierRow {
 		sure,
 		missed: !right,
 		question: SharedString::from(question.to_owned()),
+		details: details["quiz"]["details"].trimmed_shared(),
 		answer_line,
 		explanation,
 		kept,
@@ -135,7 +139,7 @@ pub(crate) fn banner(page: &Entity<LessonPage>, topic: &SharedString, locked: bo
 		skip.disabled(true).into_any_element()
 	} else {
 		let page = page.clone();
-		skip.on_click(once(move |_, cx| page.update(cx, LessonPage::skip_review))).into_any_element()
+		skip.on_click(keys::once(move |_, cx| page.update(cx, LessonPage::skip_review))).into_any_element()
 	};
 	h_flex()
 		.id(reg("lesson:review-banner"))
@@ -159,12 +163,14 @@ pub(super) fn filed_card(page: &Entity<LessonPage>, id: &SharedString, row: &Fro
 	card_box(&format!("lesson:from-earlier{suffix}"), cx).child(head).child(answered).test_support().into_any_element()
 }
 
-/// What an answered "From earlier" card says under its question: the verdict, the kept sentence and
-/// the "Why?" fold, open or not by `key`. `suffix` ends its names, so two cards share none.
+/// What an answered "From earlier" card says under its question: the question's details, where the
+/// open card drew them, then the verdict, the kept sentence and the "Why?" fold, open or not by
+/// `key`. `suffix` ends its names, so two cards share none.
 pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, (key, suffix): (&SharedString, &str), window: &mut Window, cx: &mut App) -> AnyElement {
 	let why_open = page.read(cx).is_why_open(key);
 	let name = |thing: &str| format!("{thing}{suffix}");
 	let (one, two) = (cx.look().tokens.text.one, cx.look().tokens.text.two);
+	let details = row.details.as_ref().map(|details| tool_words("lesson", &name("question-details"), details, (Role::Body, two), window, cx));
 	let missed_line = row.answer_line.as_ref().filter(|_| row.missed).map(|line| tool_words("lesson", &name("review-answer-was"), line, (Role::Body, two), window, cx));
 	let why_body = row.explanation.as_ref().filter(|_| why_open).map(|text| tool_words("lesson", &name("review-explanation"), text, (Role::Body, two), window, cx));
 	let kept_text = row.kept.as_ref().map(|kept| tool_words("lesson", &name("review-kept-text"), &kept.text, (Role::Body, one), window, cx));
@@ -200,7 +206,7 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, (ke
 			.children(source)
 	});
 
-	inset(cx)
+	let card = inset(cx)
 		.id(reg(&name("lesson:review-card")))
 		.w_full()
 		.flex()
@@ -211,8 +217,8 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, (ke
 		.children(missed_line)
 		.children(why_body)
 		.children(kept)
-		.test_support()
-		.into_any_element()
+		.test_support();
+	v_flex().w_full().gap(px(APART)).children(details).child(card).into_any_element()
 }
 
 #[cfg(test)]
@@ -239,7 +245,7 @@ mod tests {
 		let wrong = json!({
 			"topic": "Bayes' rule",
 			"nodeId": "bayes",
-			"quiz": { "question": "Roughly what is P(D|+)?", "explanation": "Base rate dominates." },
+			"quiz": { "question": "Roughly what is P(D|+)?", "details": " Sens = 99%. ", "explanation": "Base rate dominates." },
 			"answer": {
 				"questionText": "Roughly what is P(D|+)?",
 				"dontKnow": false,
@@ -261,6 +267,7 @@ mod tests {
 		assert!(row.missed);
 		assert_eq!(row.answer_line.as_deref(), Some("The answer was C, About 9%."));
 		assert_eq!(row.explanation.as_deref(), Some("Base rate dominates."));
+		assert_eq!(row.details.as_deref(), Some("Sens = 99%."));
 		let kept = row.kept.expect("kept sentence");
 		assert_eq!(kept.text.as_ref(), "Rare events stay rare even after a positive test.");
 		assert_eq!(kept.phrase.as_deref(), Some("Remember it as base rate"));
@@ -276,5 +283,6 @@ mod tests {
 		assert_eq!(dk_row.sure, None);
 		assert!(dk_row.missed);
 		assert_eq!(dk_row.topic.as_ref(), "limits");
+		assert_eq!(dk_row.details, None);
 	}
 }

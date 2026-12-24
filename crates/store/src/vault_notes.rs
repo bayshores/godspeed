@@ -14,7 +14,7 @@
 //!     elsewhere: { <notes folder>: { path, keys, …, folder } }   the same facts of its file in a folder picked before, and the folder its space used there
 //!     pending                                            the write_vault_note request waiting for the vault
 //! } }
-//! keyUpdates: { <space id>: "2026-11-20" }               the last key-only update of a space
+//! keyUpdates: { <space id>: "2026-11-20" }               the last key-only update of a space, "" while it runs
 //! asks:       { <lesson id>: [topic id] }                "My words" asks of a lesson end
 //! passes:     { <lesson id>: "2026-11-20T10:00:00Z" }    when a lesson's answers were last sent to the teacher
 //! noTopic:    { <lesson id>: [answer key] }              the answers up to then that had no topic or no grade yet

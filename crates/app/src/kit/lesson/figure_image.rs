@@ -6,8 +6,10 @@ use std::sync::{Arc, Weak};
 
 use gpui_kit::{App, Global, Hsla, RenderImage, SharedString};
 use gs_core::session::figure::recolored;
-use image::{Frame, RgbaImage};
+use image::{Frame, RgbaImage, imageops};
 use resvg::{tiny_skia, usvg};
+
+use crate::records::files::page_shape;
 
 /// Maximum cached decoded pictures and rasterized SVG figures kept in memory. Pictures on the
 /// screen stay past it: letting one go would decode it again on every frame.
@@ -55,9 +57,19 @@ fn ink_in(pixels: &[u8], ink: Rgb) -> Vec<u8> {
 		.collect()
 }
 
+/// The longest side a picture is drawn with. The graphics take one of 16,384 pixels at most, and
+/// draw nothing at all of a longer one.
+const LONGEST_SIDE: u32 = 16_000;
+
 /// The page piece decoded (PNG, JPEG, WebP, etc.), as printed or in `ink`.
 fn drawn(bytes: &[u8], ink: Ink) -> Result<Arc<RenderImage>, String> {
-	let page = image::load_from_memory(bytes).map_err(|err| err.to_string())?.to_rgba8();
+	let mut page = image::load_from_memory(bytes).map_err(|err| err.to_string())?.to_rgba8();
+	let (width, height) = page.dimensions();
+	let longest = width.max(height);
+	if longest > LONGEST_SIDE {
+		let shrunk = |side: u32| (f64::from(side) * f64::from(LONGEST_SIDE) / f64::from(longest)).round().max(1.0) as u32;
+		page = imageops::thumbnail(&page, shrunk(width), shrunk(height));
+	}
 	let (width, height) = page.dimensions();
 	let pixels = match ink {
 		Some(ink) => ink_in(page.as_raw(), ink),
@@ -65,6 +77,12 @@ fn drawn(bytes: &[u8], ink: Ink) -> Result<Arc<RenderImage>, String> {
 	};
 	let page = RgbaImage::from_raw(width, height, pixels).ok_or("the page piece's pixels do not fill it")?;
 	Ok(Arc::new(RenderImage::new([Frame::new(page)])))
+}
+
+/// The shape of the box that holds `picture` with no blank sides.
+pub(crate) fn shape_of(picture: &RenderImage) -> f32 {
+	let size = picture.size(0);
+	page_shape(size.width.0 as f32 / size.height.0.max(1) as f32)
 }
 
 struct PictureEntry {
@@ -441,6 +459,14 @@ mod tests {
 		let picture = drawn(&encoded, None).unwrap();
 		let size = picture.size(0);
 		assert_eq!((size.width.0, size.height.0), (12, 6));
+	}
+
+	#[test]
+	fn a_page_longer_than_the_graphics_take_is_shrunk_and_keeps_its_shape() {
+		let picture = drawn(&sample_png(10, 20_000), None).unwrap();
+		let size = picture.size(0);
+		assert_eq!((size.width.0, size.height.0), (8, 16_000));
+		assert_eq!(shape_of(&drawn(&sample_png(20, 160), None).unwrap()), 0.125, "a long sheet's box has another shape than the sheet");
 	}
 
 	#[test]

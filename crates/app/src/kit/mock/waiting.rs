@@ -139,7 +139,7 @@ fn remove_controls(page: &Entity<MockPage>, busy: bool, confirm: bool, cx: &App)
 			yes = yes.disabled(true);
 			keep = keep.disabled(true);
 		} else {
-			yes = yes.on_click(move |_, _, cx| yes_page.update(cx, MockPage::remove_mock));
+			yes = yes.on_click(keys::once(move |_, cx| yes_page.update(cx, MockPage::remove_mock)));
 			keep = keep.on_click(move |_, _, cx| keep_page.update(cx, |m, cx| m.set_confirm_remove(false, cx)));
 		}
 		return h_flex()

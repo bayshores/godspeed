@@ -1322,6 +1322,19 @@ fn a_reply_the_agent_takes_back_leaves_the_message_with_its_call_that_never_ran(
 	assert!(shown.contains(&"Let me look.".to_owned()) && shown.last().map(String::as_str) == Some("Groups."), "{shown:?}");
 }
 
+/// Claude Code had told the first half of a cut text as a whole one when Claude went on with it.
+#[test]
+fn a_text_that_goes_on_after_a_cut_stays_one_text() {
+	let (half, whole) = ("See [[a]] h".to_owned(), "See [[a]] here.".to_owned());
+	let mut events = vec![SessionEvent::TextDone("Kept.".to_owned()), SessionEvent::TextDone(half.clone())];
+	events.push(SessionEvent::TakenBack { texts: vec![half.clone()], calls: Vec::new() });
+	events.extend(deltas(&[half.as_str(), "ere."]));
+	events.push(SessionEvent::TextDone(whole));
+	let (shown, _) = checked_as_it_comes(events, &End::Completed);
+	assert_eq!(shown.last().map(String::as_str), Some("Kept.See (A) here."));
+	assert!(shown.iter().skip_while(|text| *text != "Kept.See (A) h").all(|text| text.starts_with("Kept.See (A) h")), "the half never leaves the page: {shown:?}");
+}
+
 /// Codex lost its connection in a message, and the message it wrote in its place only called a
 /// tool. The next one voids the cut words, and stands below the result it was written after.
 #[test]

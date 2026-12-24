@@ -25,6 +25,7 @@ use crate::spaces::files::{LIST_NOT_SAVED, Patch, drop_from_search, drop_source_
 use crate::spaces::folder::stat_sig;
 use crate::spaces::text_cache::{drop_file_texts, read_cached_text, write_cached_text};
 use crate::App;
+use crate::app::graph_is_on;
 use crate::graph::extraction::extraction;
 use crate::graph::topics::schedule_whole_topic_grouping;
 
@@ -136,10 +137,6 @@ pub(super) fn fail_unsaved_reads(app: &Arc<App>) {
 	}
 }
 
-fn graph_enabled(app: &App) -> bool {
-	app.stores.settings.effective_settings().is_ok_and(|s| s["graph"]["enabled"].truthy())
-}
-
 pub(crate) fn still_there(app: &App, space_id: &str, file_id: &str) -> bool {
 	app.stores.spaces.get_space(space_id).is_some_and(|r| file_in(&r, file_id).is_some())
 }
@@ -248,8 +245,8 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 		}
 		return Ok(());
 	}
-	if !graph_enabled(app) {
-		patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("statSig", sig), ("error", Some("The knowledge graph is turned off in Settings → Graph".into()))]);
+	if !graph_is_on(app).unwrap_or(false) {
+		patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("statSig", sig), ("error", Some("The Graph is turned off in Settings, Teacher".into()))]);
 		index_for_search(app, space_id, file, abs, &fp, None).await;
 		return Ok(());
 	}
@@ -559,6 +556,7 @@ mod tests {
 
 	use super::*;
 	use crate::app::agents::use_runtime;
+	use crate::app::put_settings_section;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::spaces::files::retry_file;
 	use crate::spaces::folder::{ScanFor, scan_linked_folder};
@@ -752,6 +750,24 @@ mod tests {
 		let failed = settled_file(app, &space_id, "Week 1.md").await;
 		assert_eq!((&failed["status"], &failed["error"]), (&json!("failed"), &json!("The model is down.")), "the learner reads the reason alone");
 		(space_id, id)
+	}
+
+	/// The teacher reads the reason to the learner, so it names the switch's place on screen.
+	#[tokio::test]
+	async fn a_study_file_added_while_the_graph_is_off_waits_with_the_switchs_place() {
+		let root = scratch_dir("graph-off-reason");
+		let app = test_app(&root);
+		put_settings_section(&app, "graph", &json!({ "enabled": false })).unwrap();
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let id = add_copied_file(&app, &space_id, "Week 1.md", b"Cells divide.").unwrap()["id"].as_str().unwrap().to_owned();
+		let file = || file_in(&app.stores.spaces.get_space(&space_id).unwrap(), &id).unwrap().clone();
+		for _ in 0..400 {
+			if file()["error"].truthy() {
+				break;
+			}
+			clock::sleep(10).await;
+		}
+		assert_eq!((file()["status"].as_str(), file()["error"].as_str()), (Some("pending"), Some("The Graph is turned off in Settings, Teacher")));
 	}
 
 	#[tokio::test]

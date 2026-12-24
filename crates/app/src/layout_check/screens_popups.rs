@@ -16,6 +16,7 @@ use gs_base::config::Paths;
 use gs_base::ids;
 use gs_json::json;
 
+use super::reach::press_counted;
 use super::rules::{self, Found};
 use super::screens_one_window::{PROB, one_window_snapshot};
 use super::{HEIGHT, WIDTHS, check_overlay, click_and_settle, looks_screens, open, open_in, place, settle, views};
@@ -339,6 +340,11 @@ fn ask_first_cancel_and_single_send_guard_and_real_close_and_delete() {
 	// Reopen and press confirm: fixed frame stays busy; Esc, Cancel and second confirm do nothing.
 	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_delete_space("spc_span".into(), "Spanish".into(), window, cx))).unwrap();
 	settle(&mut cx, window);
+	// The second press of a double-click on the key that asks lands on the question it opened.
+	for key in ["cancel", "confirm"] {
+		press_counted(&mut cx, window, &ctl("ask-space", key), 2);
+		assert!(shows(&mut cx, window, reg("dialog:ask-space")) && !cx.update(|cx| frame.read(cx).ask_busy()), "a double-click pressed {key} too");
+	}
 	click_and_settle(&mut cx, window, ctl("ask-space", "confirm"));
 	assert!(cx.update(|cx| frame.read(cx).ask_busy()), "confirm did not enter busy state");
 	press(&mut cx, window, "escape");

@@ -9,6 +9,7 @@ use gs_agent::tools::ports::ProblemPages;
 use gs_core::messages::quote_find::{find_end, find_starts};
 use gs_core::spaces::page_piece::{MAX_LABELS, check_piece};
 use gs_json::{Json, json};
+use gs_pdf::piece::MAX_PAGES;
 use gs_pdf::{FindWords, Found, Piece};
 
 use super::homework::deadline_of;
@@ -56,6 +57,23 @@ fn piece_json(file_id: &str, version: Option<&str>, piece: &Piece) -> Result<Jso
 	check_piece(&json!({ "fileId": file_id, "contentFp": version, "parts": parts, "labels": labels, "mark": mark }))
 }
 
+/// Why a piece that nothing ends is refused, when its file goes on after it: the problem would lose
+/// what is on the next page without a sign, and that page may also hold the answers.
+fn cut_short(ends: Option<&str>, piece: &Piece) -> Option<String> {
+	let last = piece.parts.last().filter(|_| !piece.goes_on.is_empty())?.page;
+	let lost = ends.map(|ends| format!("\"{ends}\" was not found after the problem's start. ")).unwrap_or_default();
+	Some(format!(
+		"{lost}The problem would be cut at the end of page {last}, and page {} goes on with:\n{}\nGive ends as the pages print it, or endPage with the page the problem ends on ({last} when it ends there).",
+		last + 1,
+		piece.goes_on.join("\n")
+	))
+}
+
+/// A page number the teacher wrote.
+fn page_number(value: &Json) -> Option<u32> {
+	value.as_f64().filter(|n| n.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(n)).map(|n| n as u32)
+}
+
 impl SpacePages {
 	/// The file the problem is printed in and where it is on disk: the source's own, else the
 	/// deadline's assignment file. Why not, in words for the teacher.
@@ -78,13 +96,20 @@ impl SpacePages {
 
 	async fn cut(&self, source: &Json, typed: Option<&str>) -> Result<Json, String> {
 		let (file_id, path) = self.pdf_of(source).await?;
-		let page = source["page"].as_f64().filter(|n| n.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(n)).ok_or("page must be a whole number from 1")? as u32;
+		let page = page_number(&source["page"]).ok_or("page must be a whole number from 1")?;
+		let last = page.saturating_add(MAX_PAGES - 1);
+		let end_page = match &source["endPage"] {
+			Json::Null => None,
+			named => Some(page_number(named).filter(|end| (page..=last).contains(end)).ok_or_else(|| format!("endPage must be a page from {page} to {last}: a problem is shown over at most {MAX_PAGES} pages"))?),
+		};
 		let starts = source["starts"].as_str().map(str::trim).filter(|words| !words.is_empty()).ok_or("starts must hold the problem's first words")?;
 		let ends = source["ends"].as_str().map(str::trim).filter(|words| !words.is_empty());
 		// Taken before the pages are read: a file that changes in between then counts as changed,
 		// and its new version is never taken for the one the piece was cut from.
 		let version = pdf_version(Path::new(&path)).await;
-		let look = |number: u32| self.app.pdf.find_piece(Path::new(&path), number, starts.to_owned(), ends.map(str::to_owned), FindWords { starts: find_starts, end: find_end });
+		// Who is a page off on the first page is off as much on the last.
+		let end_from = |number: u32| end_page.map(|end| number + (end - page));
+		let look = |number: u32| self.app.pdf.find_piece(Path::new(&path), number, starts.to_owned(), ends.map(str::to_owned), end_from(number), FindWords { starts: find_starts, end: find_end });
 		let found = look(page).await.map_err(|why| format!("Page {page} could not be read: {why}"))?;
 		let found = match found {
 			// A page off by one is a common slip, so words that are nowhere on this page are looked for
@@ -106,7 +131,10 @@ impl SpacePages {
 			found => found,
 		};
 		let (piece, words) = match found {
-			Found::Piece(piece) => (piece_json(&file_id, version.as_deref(), &piece)?, piece.text),
+			Found::Piece(piece) => match cut_short(ends, &piece) {
+				Some(why) => return Err(why),
+				None => (piece_json(&file_id, version.as_deref(), &piece)?, piece.text),
+			},
 			Found::Scan { aspect } => (check_piece(&json!({ "fileId": file_id, "contentFp": version, "parts": [{ "page": page, "crop": [0, 0, 1, 1], "aspect": aspect }] }))?, typed.unwrap_or_default().to_owned()),
 			Found::Missing { .. } => unreachable!("a missing problem was refused above"),
 		};
@@ -168,6 +196,11 @@ mod tests {
 		// Page 2 is off by one for a problem on page 1: the page before is tried.
 		let off = cut(&pages, json!({ "fileId": WORKSHEET, "page": 2, "starts": "1. First problem", "ends": "2. Second problem" }), None).await.unwrap();
 		assert_eq!(off["piece"]["parts"][0]["page"].as_f64(), Some(1.0));
+		// One asked for a page too early and one a page too late, each ending on the page it starts on.
+		for (starts, named, stands) in [("3. Third problem", 1, 2.0), ("2. Second problem", 2, 1.0)] {
+			let shown = cut(&pages, json!({ "fileId": WORKSHEET, "page": named, "starts": starts, "endPage": named }), None).await.unwrap();
+			assert_eq!((shown["piece"]["parts"].items().len(), shown["piece"]["parts"][0]["page"].as_f64()), (1, Some(stands)), "{starts}");
+		}
 	}
 
 	#[test]
@@ -175,7 +208,7 @@ mod tests {
 		let shown_labels = |count: usize| {
 			let labels = (1..=count).map(|n| PieceLabel { label: n.to_string(), page: 1, y: 0.5 }).collect();
 			let crop = PageCrop { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 };
-			let piece = Piece { parts: vec![PiecePart { page: 1, crop, aspect: 1.0 }], labels, mark: None, text: String::new() };
+			let piece = Piece { parts: vec![PiecePart { page: 1, crop, aspect: 1.0 }], labels, mark: None, text: String::new(), goes_on: Vec::new() };
 			piece_json(WORKSHEET, None, &piece).unwrap()["labels"].items().len()
 		};
 		assert_eq!((shown_labels(MAX_LABELS), shown_labels(MAX_LABELS + 1)), (MAX_LABELS, 0));
@@ -195,7 +228,7 @@ mod tests {
 	async fn words_in_more_than_one_place_are_refused_and_no_other_problem_is_shown() {
 		let Some((_root, app, space, _)) = world("pages-twice") else { return };
 		let pages = problem_pages(&app, Some(&space), None);
-		let source = |page: u32, starts: &str| json!({ "fileId": REPEATS, "page": page, "starts": starts });
+		let source = |page: u32, starts: &str| json!({ "fileId": REPEATS, "page": page, "starts": starts, "ends": "Solution" });
 		// Twice on page 1, and once on page 2.
 		let twice = cut(&pages, source(1, "Find the area"), None).await.unwrap_err();
 		assert!(twice.contains("is on it more than once") && twice.contains("Find the area of a circle"), "{twice}");
@@ -223,6 +256,29 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn a_problem_that_may_go_on_over_the_next_page_is_not_cut_without_a_word() {
+		let Some((_root, app, space, _)) = world("pages-go-on") else { return };
+		let pages = problem_pages(&app, Some(&space), None);
+		let source = |fields: Json| {
+			let mut source = json!({ "fileId": WORKSHEET, "page": 1, "starts": "2. Second problem" });
+			source.as_obj_mut().unwrap().extend(fields.as_obj().unwrap().clone());
+			source
+		};
+		let why = cut(&pages, source(json!({})), None).await.unwrap_err();
+		assert!(why.starts_with("The problem would be cut at the end of page 1, and page 2 goes on with:\n(a) Show that every list is sorted."), "{why}");
+		let lost = cut(&pages, source(json!({ "ends": "9. No such problem" })), None).await.unwrap_err();
+		assert_eq!(lost, format!("\"9. No such problem\" was not found after the problem's start. {why}"));
+
+		let parts = async |end_page: u32| cut(&pages, source(json!({ "endPage": end_page })), None).await.map(|shown| shown["piece"]["parts"].items().len());
+		assert_eq!((parts(2).await, parts(1).await), (Ok(2), Ok(1)));
+		for wrong in [0, 5] {
+			assert_eq!(parts(wrong).await, Err("endPage must be a page from 1 to 4: a problem is shown over at most 4 pages".to_owned()));
+		}
+		let last = cut(&pages, json!({ "fileId": WORKSHEET, "page": 2, "starts": "3. Third problem" }), None).await.unwrap();
+		assert_eq!(last["piece"]["parts"].items().len(), 1, "nothing comes after the file's last page");
+	}
+
+	#[tokio::test]
 	async fn a_scan_is_shown_whole_with_the_words_the_teacher_typed() {
 		let Some((_root, app, space, _)) = world("pages-scan") else { return };
 		let shown = cut(&problem_pages(&app, Some(&space), None), json!({ "fileId": SCAN, "page": 1, "starts": "anything" }), Some("Typed words")).await.unwrap();
@@ -235,7 +291,7 @@ mod tests {
 	#[tokio::test]
 	async fn a_file_that_is_not_a_pdf_of_the_lessons_space_is_refused_in_words() {
 		let Some((_root, app, space, deadline)) = world("pages-refuse") else { return };
-		let source = |file: Json| json!({ "fileId": file, "page": 1, "starts": "1. First problem" });
+		let source = |file: Json| json!({ "fileId": file, "page": 1, "starts": "1. First problem", "ends": "2. Second problem" });
 		let in_space = problem_pages(&app, Some(&space), None);
 		assert!(cut(&in_space, source(json!(NOTES)), None).await.unwrap_err().contains("is not a PDF"));
 		assert!(cut(&in_space, source(json!(OTHER)), None).await.unwrap_err().contains("is not a file of this lesson's space"));
@@ -263,7 +319,7 @@ mod tests {
 	async fn a_piece_of_a_pdf_that_changed_is_not_shown_at_its_old_place() {
 		let Some((_root, app, space, _)) = world("pages-changed") else { return };
 		let pages = problem_pages(&app, Some(&space), None);
-		let shown = cut(&pages, json!({ "fileId": WORKSHEET, "page": 1, "starts": "1. First problem" }), None).await.unwrap();
+		let shown = cut(&pages, json!({ "fileId": WORKSHEET, "page": 1, "starts": "1. First problem", "ends": "2. Second problem" }), None).await.unwrap();
 		let scan = cut(&pages, json!({ "fileId": SCAN, "page": 1, "starts": "anything" }), Some("Typed words")).await.unwrap();
 		assert_eq!((pages.changed(&shown["piece"]).await, pages.changed(&scan["piece"]).await), (None, None));
 		let dir = app.stores.spaces.files_dir(&space).unwrap();

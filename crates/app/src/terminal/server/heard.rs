@@ -11,11 +11,11 @@ use gs_services::turns::{TurnStreamEvent, is_turn_running};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::typed::HeldLine;
-use super::{PROMPT, Terminal, blocking, next_stream_event};
+use super::{PROMPT, Terminal, blocking, next_stream_event, question_key};
 use crate::derive::learner_files::learner_said;
 use crate::derive::lesson::Verdict;
-use crate::records::lesson::read_settled_lesson;
-use crate::records::lesson_items::RecordItem;
+use crate::records::lesson::{LessonLoad, read_settled_lesson};
+use crate::records::lesson_items::{PLAN_RESUMED_LINE, RecordItem};
 use crate::terminal::text::{answered_text, sent_text, test_run_text};
 
 impl Terminal {
@@ -85,8 +85,24 @@ impl Terminal {
 			return Ok(());
 		}
 		let load = self.load(&chat_id).await?;
+		self.say_plan_is_back(&load).await?;
 		// A turn whose stream just ended, and which has yet to settle, already printed its words.
 		self.show(&load, self.streamed.is_some(), None).await
+	}
+
+	/// Undo and Resume plan take the plan's end out of the record while nothing was sent since. The
+	/// line printed for it still stands, so another says the plan goes on, and a question the end
+	/// had closed prints again.
+	async fn say_plan_is_back(&mut self, load: &LessonLoad) -> Result<(), String> {
+		let (Some(record), Some(ended)) = (&load.record, &self.plan_ended) else { return Ok(()) };
+		if record.items.iter().any(|item| matches!(item, RecordItem::PlanEnded { id, .. } if id == ended)) {
+			return Ok(());
+		}
+		self.plan_ended = None;
+		if let Some(question) = &record.pending {
+			self.seen.remove(&question_key(question));
+		}
+		self.say_apart(&format!("{PLAN_RESUMED_LINE}\n\n")).await
 	}
 
 	/// Turn `number` began: follows its stream from the turn's first word, unless one is followed

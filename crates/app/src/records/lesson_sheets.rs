@@ -321,7 +321,7 @@ pub(crate) async fn fetch_problem_piece_png(app: &Arc<gs_services::App>, piece: 
 		return Err("its PDF changed since the problem was posted".to_owned());
 	}
 	// Each picture is as wide as asked, whatever it shows, so all parts share their outer sides:
-	// their letters are then one size.
+	// their letters are then one size. Only a very long page's picture can be narrower.
 	let left = piece.parts.iter().map(|part| part.x).fold(1.0, f32::min);
 	let right = piece.parts.iter().map(|part| part.x + part.w).fold(0.0, f32::max).min(1.0);
 	let mut pictures = Vec::with_capacity(piece.parts.len());

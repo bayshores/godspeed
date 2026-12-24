@@ -10,6 +10,7 @@ use gs_core::vault::note_file::Written;
 use gs_core::vault::note_record::{NoteState, written_fields, written_of};
 use gs_core::vault::sections::{Kind, Sections};
 use gs_json::{Json, Obj, json};
+use gs_store::spaces::SpaceStore;
 
 use super::index::VaultReader;
 use super::whereabouts::{is_gone, is_icloud_placeholder};
@@ -180,35 +181,33 @@ fn settle_missing(rec: &mut Json, vault: &Path, found: &HashMap<String, String>,
 	Ok(())
 }
 
-/// A space whose folder is gone uses the one folder that all its notes are in now, since the
-/// learner renamed it. The vault's top folder and another space's folder are never taken. True
-/// when a space has another folder now.
-pub(super) fn follow_folders(rec: &mut Json, vault: &Path) -> bool {
+/// The folders the other spaces use. The one of a deleted space, still in the record, is free to take.
+pub(super) fn folders_of_others<'a>(rec: &'a Json, spaces: &SpaceStore, space_id: &str) -> Vec<&'a str> {
+	let others = rec["folders"].as_obj().into_iter().flatten().filter(|(other, _)| other.as_str() != space_id && spaces.existing_record_file(other).is_some());
+	others.filter_map(|(_, used)| used.as_str()).collect()
+}
+
+/// A space whose folder is gone uses the folder its notes are in now, since the learner renamed it:
+/// the one that has a note in it and holds the folders of all the others. The vault's top folder and
+/// another space's folder are never taken. True when a space has another folder now.
+pub(super) fn follow_folders(rec: &mut Json, vault: &Path, spaces: &SpaceStore) -> bool {
 	let mut parents: BTreeMap<String, HashSet<String>> = BTreeMap::new();
-	let mut written: HashSet<String> = HashSet::new();
-	for (_, note) in rec["notes"].as_obj().into_iter().flatten() {
-		let state = state_of(note);
+	// The learner's own notes say nothing about where godspeed's go.
+	for (_, note) in rec["notes"].as_obj().into_iter().flatten().filter(|(_, note)| state_of(note) == Some(NoteState::Active)) {
 		let (Some(space), Some(path)) = (note["spaceId"].as_str(), path_on_disk(vault, note)) else { continue };
-		if !matches!(state, Some(NoteState::Active | NoteState::Kept)) {
-			continue;
-		}
 		parents.entry(space.to_owned()).or_default().insert(path.rsplit_once('/').map_or("", |(folder, _)| folder).to_owned());
-		if state == Some(NoteState::Active) {
-			written.insert(space.to_owned());
-		}
 	}
-	let Some(folders) = rec.get_mut("folders").and_then(Json::as_obj_mut) else { return false };
 	let mut changed = false;
-	// A space with only the learner's own notes says nothing about where godspeed's go.
-	for (space, parents) in parents.into_iter().filter(|(space, _)| written.contains(space)) {
-		if folders.get(&space).and_then(Json::as_str).is_some_and(|folder| !is_gone(vault, folder).unwrap_or(false)) || parents.len() != 1 {
+	for (space, parents) in parents {
+		if rec["folders"][space.as_str()].as_str().is_some_and(|folder| !is_gone(vault, folder).unwrap_or(false)) {
 			continue;
 		}
-		let Some(folder) = parents.into_iter().next().filter(|folder| !folder.is_empty()) else { continue };
-		if folders.iter().any(|(other, used)| *other != space && used.as_str() == Some(folder.as_str())) {
+		let Some(folder) = parents.iter().find(|top| !top.is_empty() && parents.iter().all(|folder| Path::new(folder).starts_with(top))) else { continue };
+		if folders_of_others(rec, spaces, &space).contains(&folder.as_str()) {
 			continue;
 		}
-		folders.insert(space, folder);
+		let Some(folders) = rec.get_mut("folders").and_then(Json::as_obj_mut) else { continue };
+		folders.insert(space, folder.as_str());
 		changed = true;
 	}
 	changed
@@ -218,7 +217,7 @@ pub(super) fn follow_folders(rec: &mut Json, vault: &Path) -> bool {
 /// more was renamed or deleted, so its notes are settled first. In a vault past the most notes read
 /// (`capped`), a note not in `found` may still be there, so its path is kept and it is not written
 /// a second time. An error when the disk does not say whether the folder is there.
-pub(super) fn space_folder(rec: &mut Json, vault: &Path, found: &HashMap<String, String>, capped: bool, space_id: &str) -> Result<Option<String>, String> {
+pub(super) fn space_folder(rec: &mut Json, vault: &Path, spaces: &SpaceStore, found: &HashMap<String, String>, capped: bool, space_id: &str) -> Result<Option<String>, String> {
 	let folder = rec["folders"][space_id].as_str().map(str::to_owned);
 	let Some(gone) = &folder else { return Ok(None) };
 	if !is_gone(vault, gone)? {
@@ -226,7 +225,7 @@ pub(super) fn space_folder(rec: &mut Json, vault: &Path, found: &HashMap<String,
 	}
 	let inside = format!("{gone}/");
 	settle_missing(rec, vault, found, !capped, |_, note| note["spaceId"].as_str() == Some(space_id) && note["path"].as_str().is_some_and(|path| path.starts_with(&inside)))?;
-	follow_folders(rec, vault);
+	follow_folders(rec, vault, spaces);
 	Ok(rec["folders"][space_id].as_str().map(str::to_owned))
 }
 
@@ -332,7 +331,7 @@ fn put_back(rec: &mut Json, left: Option<&str>, folder: &str, reader: &VaultRead
 /// The learner picked another vault than the one they `left`. The paths and folders of the old one
 /// say nothing about it, so only those that hold here too are kept. A note the learner deleted stays
 /// deleted. `reader` has read the new vault, `folder`.
-pub(super) fn enter_vault(rec: &mut Json, left: Option<&str>, folder: &str, reader: &VaultReader) -> Result<(), String> {
+pub(super) fn enter_vault(rec: &mut Json, left: Option<&str>, folder: &str, reader: &VaultReader, spaces: &SpaceStore) -> Result<(), String> {
 	if let Some(left) = left {
 		set_aside(rec, left);
 	}
@@ -359,7 +358,7 @@ pub(super) fn enter_vault(rec: &mut Json, left: Option<&str>, folder: &str, read
 	if let Some(folders) = rec.get_mut("folders").and_then(Json::as_obj_mut) {
 		folders.retain(|space, _| used.contains(space));
 	}
-	follow_folders(rec, vault);
+	follow_folders(rec, vault, spaces);
 	Ok(())
 }
 
@@ -367,7 +366,7 @@ pub(super) fn enter_vault(rec: &mut Json, left: Option<&str>, folder: &str, read
 mod tests {
 	use std::path::PathBuf;
 
-	use super::super::test_support::Fixture;
+	use super::super::test_support::{Fixture, new_space};
 	use super::super::{change_vault, minute_check, search_vault, space_vault_notes, write_vault_note};
 	use super::*;
 
@@ -995,6 +994,49 @@ mod tests {
 	}
 
 	#[test]
+	fn a_renamed_space_folder_is_followed_with_a_note_of_the_learners_elsewhere_or_one_in_a_subfolder() {
+		for theirs in [true, false] {
+			let fx = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole"), ("t3", "Graphs")]);
+			write(&fx, "t1");
+			if theirs {
+				fx.write("Mine/Pigeonhole.md", "---\ngodspeed: keep\n---\nMy own words.\n");
+				minute_check(&fx.app);
+				assert_eq!(note_of(&fx, "t2")["state"].as_str(), Some("kept"));
+			} else {
+				write(&fx, "t2");
+				std::fs::create_dir_all(fx.vault.join("CSE 21/Week 1")).unwrap();
+				std::fs::rename(fx.vault.join("CSE 21/Pigeonhole.md"), fx.vault.join("CSE 21/Week 1/Pigeonhole.md")).unwrap();
+			}
+			std::fs::rename(fx.vault.join("CSE 21"), fx.vault.join("Discrete math")).unwrap();
+			minute_check(&fx.app);
+			assert_eq!(write(&fx, "t3"), is("written", "Discrete math/Graphs.md"), "theirs: {theirs}");
+			assert!(!fx.vault.join("CSE 21").exists(), "theirs: {theirs}");
+		}
+	}
+
+	#[test]
+	fn a_deleted_spaces_folder_name_is_free_for_a_new_space() {
+		for renamed_to_it in [false, true] {
+			let mut fx = Fixture::new(&[("t1", "Binary search")]);
+			write(&fx, "t1");
+			fx.app.stores.spaces.delete_space(&fx.space_id).unwrap();
+			fx.space_id = new_space(&fx.app, &[("t2", "Pigeonhole"), ("t3", "Graphs")]);
+			let old = fx.vault.join("CSE 21");
+			if renamed_to_it {
+				assert_eq!(write(&fx, "t2"), is("written", "CSE 21 (2)/Pigeonhole.md"), "the old folder is still there");
+				std::fs::remove_dir_all(&old).unwrap();
+				std::fs::rename(fx.vault.join("CSE 21 (2)"), &old).unwrap();
+				minute_check(&fx.app);
+			} else {
+				std::fs::remove_dir_all(&old).unwrap();
+				assert_eq!(write(&fx, "t2"), is("written", "CSE 21/Pigeonhole.md"));
+			}
+			assert_eq!(write(&fx, "t3"), is("written", "CSE 21/Graphs.md"));
+			assert!(!fx.vault.join("CSE 21 (2)").exists());
+		}
+	}
+
+	#[test]
 	fn a_space_folder_renamed_past_the_most_notes_read_gets_no_second_copies() {
 		let fx = Fixture::new(&[("t1", "Binary search"), ("t2", "Pigeonhole"), ("t3", "Graphs")]);
 		fx.fill_past_the_limit();
@@ -1038,8 +1080,9 @@ mod tests {
 		fx.write("Loose.md", "a");
 		fx.write("Shared/One.md", "b");
 		for path in ["Loose.md", "Shared/One.md"] {
-			let mut rec = json!({ "folders": { "s1": "Gone", "s2": "Shared" }, "notes": { "t1": { "spaceId": "s1", "path": path, "state": "active" } } });
-			assert!(!follow_folders(&mut rec, &fx.vault), "{path}");
+			let mut rec = json!({ "folders": { "s1": "Gone" }, "notes": { "t1": { "spaceId": "s1", "path": path, "state": "active" } } });
+			rec.get_mut("folders").unwrap().try_set(&fx.space_id, "Shared").unwrap();
+			assert!(!follow_folders(&mut rec, &fx.vault, &fx.app.stores.spaces), "{path}");
 		}
 	}
 

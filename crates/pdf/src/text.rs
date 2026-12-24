@@ -13,14 +13,19 @@ const NO_PAGES: &str = "No pages selected \u{2014} page spec matched nothing.";
 
 /// The line above what was written on a page after it was made.
 pub const WRITTEN_LEAD: &str = "[Written on this page]";
+const DRAWN: &str = "Something is drawn on this page, such as handwriting. Only its picture shows it.";
 
-/// A page's text for a reader: its own, then the answers and notes written on it.
+/// A page's text for a reader: its own, then the answers and notes written on it, then a line when
+/// something is drawn on it.
 pub(crate) fn page_text(page: &PdfPage) -> Result<String, String> {
 	let mut parts = vec![printed_text(page)?];
 	let written = written_on(page);
-	if !written.is_empty() {
+	if !written.texts.is_empty() || written.drawings > 0 {
 		parts.push(WRITTEN_LEAD.to_owned());
-		parts.extend(written);
+		parts.extend(written.texts);
+	}
+	if written.drawings > 0 {
+		parts.push(DRAWN.to_owned());
 	}
 	parts.retain(|part| !part.is_empty());
 	Ok(parts.join("\n"))

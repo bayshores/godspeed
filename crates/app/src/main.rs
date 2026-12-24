@@ -47,7 +47,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, QuitMode, WindowingRequest};
 
@@ -197,6 +197,13 @@ async fn finish_quit(data: PathBuf, locks: Arc<RunLocks>, updater: Option<Update
 fn leave(code: i32) -> ! {
 	gs_services::rest_before_exit();
 	std::process::exit(code)
+}
+
+/// Ends the services' runtime, with a moment for a save under way. Dropped, it would wait for every
+/// started file read without a limit, and one stuck on a cloud or network drive would hold the
+/// process, so an update could not replace it.
+fn end_runtime(runtime: tokio::runtime::Runtime) {
+	runtime.shutdown_timeout(Duration::from_secs(2));
 }
 
 struct BootConfig {
@@ -370,6 +377,7 @@ fn main() -> ExitCode {
 	locks.release_all();
 	// Windows and Linux end here, and what still runs is answered at once instead of held.
 	gs_services::rest_before_exit();
+	end_runtime(runtime);
 	ExitCode::SUCCESS
 }
 
@@ -395,6 +403,23 @@ mod tests {
 		assert!(locks.data_lock.lock().unwrap().is_none());
 		assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "the pid file is gone");
 		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn a_stuck_file_read_does_not_hold_the_process_at_quit() {
+		let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+		let (started, reading) = std::sync::mpsc::channel();
+		let (let_go, stuck) = std::sync::mpsc::channel::<()>();
+		runtime.spawn_blocking(move || {
+			started.send(()).unwrap();
+			let _ = stuck.recv_timeout(Duration::from_secs(20));
+		});
+		reading.recv().unwrap();
+
+		let quit = Instant::now();
+		end_runtime(runtime);
+		assert!(quit.elapsed() < Duration::from_secs(10), "waited {:?} for the read", quit.elapsed());
+		drop(let_go);
 	}
 
 	/// Launched with "reopen" as its first event, the Mac asks for the window before startup. Once

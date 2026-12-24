@@ -26,6 +26,32 @@ import { LESSON_CHECKS, resolveSmokeTarget, selfTestVerdict } from "../../script
 import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
 import { MAC_MINIMUM_DARWIN } from "../../scripts/release-feeds.mjs";
 
+/** The Windows installer's script, for an app of one file and one folder. */
+function windowsInstaller(): string {
+	return renderNsisScript({
+		version: "0.7.0-rc.1",
+		stageDir: "C:/build/stage-win",
+		outExe: "C:/build/godspeed-windows-x64-setup.exe",
+		iconPath: "C:/build/stage-win/icon.ico",
+		hooksPath: "C:/repo/crates/app/package/nsis/hooks.nsh",
+		webView2Setup: "C:/build/MicrosoftEdgeWebview2Setup.exe",
+		installed: [
+			{ name: "godspeed.exe", dir: false },
+			{ name: "models", dir: true },
+		],
+	});
+}
+
+/** Fails unless `text` holds every step, each after the one before it. */
+function inOrder(text: string, steps: string[]) {
+	let at = -1;
+	for (const step of steps) {
+		const next = text.indexOf(step, at + 1);
+		assert.ok(next > at, `${step} is missing or too early`);
+		at = next;
+	}
+}
+
 describe("standalone GPUI packaging templates and naming", () => {
 	it("names the standalone packaged Claude helper binary per platform", () => {
 		assert.equal(claudeHelperBinaryName("darwin"), "claude-helper");
@@ -65,18 +91,7 @@ describe("standalone GPUI packaging templates and naming", () => {
 	});
 
 	it("generates a per-user NSIS installer that takes over the Tauri app's folder, uninstall entry and shortcuts", () => {
-		const nsi = renderNsisScript({
-			version: "0.7.0-rc.1",
-			stageDir: "C:/build/stage-win",
-			outExe: "C:/build/godspeed-windows-x64-setup.exe",
-			iconPath: "C:/build/stage-win/icon.ico",
-			hooksPath: "C:/repo/crates/app/package/nsis/hooks.nsh",
-			webView2Setup: "C:/build/MicrosoftEdgeWebview2Setup.exe",
-			installed: [
-				{ name: "godspeed.exe", dir: false },
-				{ name: "models", dir: true },
-			],
-		});
+		const nsi = windowsInstaller();
 		assert.ok(nsi.includes('!include "C:\\repo\\crates\\app\\package\\nsis\\hooks.nsh"'));
 		assert.ok(nsi.includes("!insertmacro NSIS_HOOK_PREINSTALL"));
 		assert.ok(nsi.includes('VIProductVersion "0.7.0.0"'));
@@ -108,14 +123,10 @@ describe("standalone GPUI packaging templates and naming", () => {
 		assert.ok(nsi.includes('File "/oname=$PLUGINSDIR\\MicrosoftEdgeWebview2Setup.exe" "C:\\build\\MicrosoftEdgeWebview2Setup.exe"'));
 		const leftovers = nsi.slice(nsi.indexOf('IfFileExists "$INSTDIR\\godspeed-server.exe" 0 no_tauri_leftovers'), nsi.indexOf("no_tauri_leftovers:"));
 		for (const dir of ["ui", "pdfjs-dist"]) assert.ok(leftovers.includes(`RMDir /r "$INSTDIR\\${dir}"`), dir);
-		// They go only after the new files are in, so a failed copy leaves the Tauri app whole.
-		assert.ok(nsi.indexOf("ClearErrors") < nsi.indexOf("File /r"));
-		assert.ok(nsi.indexOf("File /r") < nsi.indexOf("IfErrors no_tauri_leftovers"));
-		assert.ok(nsi.indexOf("IfErrors no_tauri_leftovers") < nsi.indexOf("IfFileExists \"$INSTDIR\\godspeed-server.exe\""));
 
 		// The installer waits for the closing app's files, the Tauri server among them.
 		assert.ok(nsi.includes("Call WaitForAppExit"));
-		for (const file of ["godspeed.exe", "godspeed-server.exe", "pdfium.dll"]) assert.ok(nsi.includes(`StrCpy $R4 "$INSTDIR\\${file}"`), file);
+		for (const file of ["godspeed.exe", "godspeed-server.exe", "pdfium.dll", "agent\\claude-helper.exe"]) assert.ok(nsi.includes(`StrCpy $R4 "$INSTDIR\\${file}"`), file);
 
 		// The uninstaller removes only what was staged, never the whole folder.
 		const uninstall = nsi.slice(nsi.indexOf('Section "Uninstall"'));
@@ -129,6 +140,58 @@ describe("standalone GPUI packaging templates and naming", () => {
 		const asks = nsi.slice(nsi.indexOf("Function un.onInit"), nsi.indexOf('Section "Uninstall"'));
 		assert.match(asks, /IfFileExists "\$INSTDIR\\godspeed\.exe" 0 app_closed[\s\S]*FileOpen \$R3 "\$INSTDIR\\godspeed\.exe" a\n/);
 		assert.match(asks, /IfErrors app_open[\s\S]*\/SD IDCANCEL IDRETRY check_app\n  Abort\n/);
+	});
+
+	it("replaces an installed Windows app only once every new file is unpacked, and puts the old one back when a step fails", () => {
+		const nsi = windowsInstaller();
+		const block = (start: string, end: string) => nsi.slice(nsi.indexOf(start), nsi.indexOf(end, nsi.indexOf(start)));
+		const swap = (step: string) => ["godspeed.exe", "models"].map((name) => `StrCpy $R4 "${name}"\n  Call ${step}`);
+
+		// The Tauri app's leftovers and the new version number come after the swap too.
+		const install = block('Section "Install"', "SectionEnd");
+		inOrder(install, [
+			"Call WaitForAppExit",
+			// A folder without godspeed in it may hold the learner's own files under the same names.
+			'IfFileExists "$INSTDIR\\godspeed.exe" names_checked\n',
+			'IfFileExists "$INSTDIR\\uninstall.exe" names_checked\n',
+			'IfFileExists "$INSTDIR\\.godspeed-new" names_checked\n',
+			...swap("KeepOwnFile"),
+			"names_checked:\n",
+			'SetOutPath "$INSTDIR\\.godspeed-new"\n',
+			"ClearErrors",
+			'File /r "C:\\build\\stage-win\\*"\n  IfErrors 0 +2\n    Abort\n',
+			'SetOutPath "$INSTDIR"\n',
+			// The learner may have opened the app while the files were unpacked.
+			"Call WaitForAppExit",
+			'StrCpy $Swapping "1"',
+			...swap("SwapIn"),
+			'StrCpy $Swapping "0"',
+			'RMDir /r "$INSTDIR\\.godspeed-old"',
+			'IfFileExists "$INSTDIR\\godspeed-server.exe" 0 no_tauri_leftovers',
+			"WriteUninstaller",
+			'"DisplayVersion"',
+		]);
+		assert.equal(install.split("File /r").length, 2, "nothing is unpacked over the installed files");
+		assert.ok(!nsi.includes("SetCompressor /SOLID"), "a solid installer unpacks everything twice");
+
+		// An app that stays open stops the install, since Windows would let its file be renamed.
+		inOrder(block("Function WaitForAppExit", "FunctionEnd"), ['StrCpy $R4 "$INSTDIR\\godspeed.exe"\n  Call WaitForFile\n  IfErrors 0 app_closed\n', "/SD IDCANCEL IDRETRY check_app\n  Abort\n", "app_closed:"]);
+		inOrder(block("Function WaitForFile", "FunctionEnd"), ["IntCmp $R2 60 wait_held 0 wait_held", "wait_held:\n  SetErrors\nwait_done:"]);
+		inOrder(block("Function SwapIn", "FunctionEnd"), ['StrCpy $R6 "$INSTDIR\\.godspeed-old\\$R4"\n  Call MoveFile\n  IfErrors swap_failed\n', 'StrCpy $R6 "$INSTDIR\\$R4"\n  Call MoveFile\n  IfErrors 0 swap_done\nswap_failed:\n', "Call PutAllBack\n  Abort\n"]);
+		inOrder(block("Function PutAllBack", "FunctionEnd"), swap("PutBack"));
+		inOrder(block("Function KeepOwnFile", "FunctionEnd"), ['IfFileExists "$INSTDIR\\$R4" 0 name_free\n', "/SD IDOK\n  Abort\nname_free:"]);
+
+		// Files of an earlier install left in the old folder are never put back: only a swap under way is undone.
+		inOrder(block("Function .onInstFailed", "FunctionEnd"), [
+			'SetOutPath "$INSTDIR"\n',
+			'StrCmp $Swapping "1" 0 all_back\n',
+			"Call PutAllBack\n",
+			'all_back:\n  RMDir /r "$INSTDIR\\.godspeed-new"\n',
+			'RMDir "$INSTDIR\\.godspeed-old"\n',
+			'StrCmp $ShouldRelaunch "1" 0 +2\n    Exec \'"$INSTDIR\\godspeed.exe"\'\n',
+		]);
+		const uninstall = nsi.slice(nsi.indexOf('Section "Uninstall"'));
+		for (const folder of [".godspeed-new", ".godspeed-old"]) assert.ok(uninstall.includes(`RMDir /r "$INSTDIR\\${folder}"`), folder);
 	});
 
 	it("lets no packager write its own files into the downloads folder", () => {

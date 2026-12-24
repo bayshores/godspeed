@@ -16,9 +16,10 @@ use markdown::mdast::Node;
 
 use crate::messages::attachments::pdf_note_of;
 use crate::messages::citations::cites_in_words;
+use crate::messages::pending::{answer_grades, is_open_graded_tool};
 use crate::messages::role::{Role, is_custom};
 use super::code_question::fenced_code;
-use super::question_core::{is_prediction, posed_statement};
+use super::question_core::{is_prediction, lettered_options, posed_statement, resolve_choices};
 use gs_json::js_text::{js_string, or_empty};
 use crate::contracts::chat::TOPIC_DONE_TOOL;
 use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, SEND_TO_USER_TOOL, failed_output_call_ids, user_facing_text_of};
@@ -40,6 +41,8 @@ struct MarkdownContext<'a> {
 	reader: MarkdownFor,
 	messages: &'a [Json],
 	calls: HashMap<&'a str, &'a Json>,
+	/// The teacher's grades of written answers, by the question's call id.
+	grades: HashMap<&'a str, &'a Json>,
 	failed_output_calls: HashSet<String>,
 	/// The shown openers, by topic_done call id.
 	openers: Obj,
@@ -54,7 +57,7 @@ fn markdown_context(messages: &[Json], reader: MarkdownFor) -> MarkdownContext<'
 			}
 		}
 	}
-	MarkdownContext { reader, messages, calls, failed_output_calls: failed_output_call_ids(messages), openers: shown_openers(messages) }
+	MarkdownContext { reader, messages, calls, grades: answer_grades(messages), failed_output_calls: failed_output_call_ids(messages), openers: shown_openers(messages) }
 }
 
 /// A string field, trimmed, when it holds anything but whitespace.
@@ -114,30 +117,64 @@ fn chosen_labels(details: &Json) -> Vec<String> {
 	labels.chain(trimmed(&details["other"]).map(str::to_owned)).collect()
 }
 
+/// The right answer to the question posed with `args`: the labels of its right options, or for a
+/// question with no options the answer the teacher wrote down.
+fn right_answer(args: &Json) -> Option<String> {
+	let options = resolve_choices(args, None);
+	if options.choices.is_empty() {
+		return trimmed(&args["correctAnswer"]).map(str::to_owned);
+	}
+	let labels: Vec<&str> = options.right.iter().map(|&at| options.choices[at].label.as_str()).collect();
+	(!labels.is_empty()).then(|| labels.join(", "))
+}
+
+/// The teacher's grade of a written answer, in words. Its note is for the agent: the learner reads
+/// what the teacher wrote to them after it.
+fn grade_line(grade: &Json, reader: MarkdownFor) -> Option<String> {
+	let word = match grade["outcome"].as_str()? {
+		"right" => "right",
+		"partial" => "partly right",
+		"wrong" => "wrong",
+		_ => return None,
+	};
+	let note = trimmed(&grade["note"]).filter(|_| reader == MarkdownFor::Agent);
+	Some(note.map_or_else(|| format!("The teacher graded it {word}."), |note| labeled(&format!("The teacher graded it {word}:"), note)))
+}
+
 /// How the learner answered the quiz posed with `args`: skipped, did not know, right or wrong, or
-/// in their own words, then their thinking. A prediction says only what they chose: it is not marked.
-fn quiz_answer_lines(args: &Json, details: &Json) -> Vec<String> {
+/// in their own words with the teacher's `grade`, with what they chose, then their thinking. An
+/// answer that is not marked right is followed by the right one, unless the learner reads this and
+/// `waits` for the grade. A prediction says only what they chose: it is not marked.
+fn quiz_answer_lines(args: &Json, details: &Json, grade: Option<String>, waits: bool) -> Vec<String> {
 	let mut lines = Vec::new();
 	let (predicts, chosen) = (is_prediction(args, details), chosen_labels(details));
 	let correct = if predicts { None } else { details["correct"].as_bool() };
+	let chose = (!chosen.is_empty()).then(|| labeled("The learner chose:", &chosen.join(", ")));
+	let right = if predicts { None } else { right_answer(args).map(|right| labeled("The right answer:", &right)) };
 	if details["dismissed"] == Json::Bool(true) {
 		lines.push("The learner skipped this check.".to_owned());
 	} else if details["dontKnow"] == Json::Bool(true) {
 		lines.push("The learner did not know.".to_owned());
+		lines.extend(right);
 	} else if correct == Some(true) {
 		lines.push("The learner answered correctly.".to_owned());
+		lines.extend(chose);
 	} else if correct == Some(false) {
 		lines.push("The learner answered incorrectly.".to_owned());
+		lines.extend(chose.into_iter().chain(right));
 	} else if let Some(text) = trimmed(&details["text"]) {
 		lines.push(labeled("The learner answered in their own words:", text));
-	} else if predicts && !chosen.is_empty() {
-		lines.push(labeled("The learner chose:", &chosen.join(", ")));
+		lines.extend(grade);
+		lines.extend(right.filter(|_| !waits));
+	} else if predicts {
+		lines.extend(chose);
 	}
 	lines.extend(text_thinking_line(details));
 	lines
 }
 
 /// A shown opener's blocks after its topic_done: the lead as the teacher's words, then its question.
+/// Never its right answer: the question may still be waiting.
 fn opener_blocks(opener: &Json) -> Vec<String> {
 	let mut blocks: Vec<String> = trimmed(&opener["lead"]).map(|lead| format!("### Teacher\n\n{}", cites_in_words(lead))).into_iter().collect();
 	blocks.push(format!("### Quiz\n\n{}", asked_lines(&opener["quiz"]["question"], &opener["quiz"]).join("\n\n")));
@@ -147,7 +184,7 @@ fn opener_blocks(opener: &Json) -> Vec<String> {
 /// The learner's answer to an opener's quiz (a null answer is a skip), in the quiz's words.
 fn opener_answer_block(quiz: &Json, details: &Json) -> Option<String> {
 	let answer = &details["answer"];
-	let lines = if answer.is_null() { vec!["The learner skipped this check.".to_owned()] } else { quiz_answer_lines(quiz, answer) };
+	let lines = if answer.is_null() { vec!["The learner skipped this check.".to_owned()] } else { quiz_answer_lines(quiz, answer, None, false) };
 	(!lines.is_empty()).then(|| format!("### Learner\n\n{}", lines.join("\n\n")))
 }
 
@@ -158,6 +195,7 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static st
 	let tool = result["toolName"].as_str();
 	let call_id = result["toolCallId"].as_str();
 	let call_args = call_id.and_then(|id| ctx.calls.get(id)).map_or(&Json::Null, |call| &call["arguments"]);
+	let grade = call_id.and_then(|id| ctx.grades.get(id)).filter(|_| !is_prediction(call_args, details)).and_then(|grade| grade_line(grade, ctx.reader));
 
 	if let Some(tool @ ("quiz" | "probe" | "explain" | "recall")) = tool {
 		let heading = match tool {
@@ -168,7 +206,8 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static st
 		};
 		let question = if details["questionText"].as_str().is_some_and(|q| !q.is_empty()) { &details["questionText"] } else { &Json::Null };
 		let mut body = asked_lines(question, call_args);
-		body.extend(quiz_answer_lines(call_args, details));
+		let waits = ctx.reader == MarkdownFor::Learner && is_open_graded_tool(tool) && grade.is_none();
+		body.extend(quiz_answer_lines(call_args, details, grade, waits));
 		return Some((heading, body));
 	}
 
@@ -181,6 +220,7 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static st
 		} else if let Some(code) = details["code"].as_str() {
 			let language = or_empty(details.get("language"));
 			body.push(format!("The learner wrote:\n\n{}", fenced_code(code, &language)));
+			body.extend(grade);
 		}
 		let thinking = thinking_of(details);
 		if thinking.truthy() {
@@ -191,7 +231,13 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static st
 
 	if tool == Some(PRACTICE_PROBLEM_TOOL) {
 		let statement = gs_base::text::trim(posed_statement(call_args, details));
-		return Some(("Problem", vec![if statement.is_empty() { "(no statement)" } else { statement }.to_owned()]));
+		let mut body = vec![if statement.is_empty() { "(no statement)" } else { statement }.to_owned()];
+		// The learner's message names the choices they picked by letter alone.
+		let options: Vec<String> = lettered_options(call_args, None).iter().map(|option| format!("- {option}")).collect();
+		if !options.is_empty() {
+			body.push(options.join("\n"));
+		}
+		return Some(("Problem", body));
 	}
 
 	if tool == Some(PRACTICE_CONCLUDE_TOOL) {
@@ -344,6 +390,14 @@ mod tests {
 	}
 
 	#[test]
+	fn an_opener_names_its_right_answer_only_after_the_learners() {
+		let quiz = json!({ "question": "What prints?", "options": [{ "label": "3" }, { "label": "4" }], "correctAnswer": "4" });
+		assert_eq!(opener_blocks(&json!({ "quiz": quiz })), ["### Quiz\n\n**Q:** What prints?"]);
+		let missed = json!({ "answer": { "kind": "quiz", "answers": [{ "index": 1, "label": "3" }], "correct": false } });
+		assert_eq!(opener_answer_block(&quiz, &missed).as_deref(), Some("### Learner\n\nThe learner answered incorrectly.\n\nThe learner chose: 3\n\nThe right answer: 4"));
+	}
+
+	#[test]
 	fn a_code_block_left_open_ends_with_its_own_reply() {
 		for (reply, end) in [
 			("Try:\n\n```c\nint x;", "\n```"),
@@ -441,13 +495,62 @@ mod tests {
 
 	#[test]
 	fn a_prediction_says_what_the_learner_chose_and_never_right_or_wrong() {
-		let call = |id: &str, kind: &str| assistant(json!([{ "type": "toolCall", "id": id, "name": "quiz", "arguments": { "type": kind } }]));
+		let options = json!([{ "label": "n^2" }, { "label": "2^n" }]);
+		let call = |id: &str, kind: &str| assistant(json!([{ "type": "toolCall", "id": id, "name": "quiz", "arguments": { "type": kind, "options": options, "correctAnswer": "n^2" } }]));
 		let missed = json!({ "questionText": "Which grows faster?", "answers": [{ "index": 1, "label": "2^n" }], "correct": false });
 		let messages = [call("p", "predict"), result("quiz", "p", missed.clone()), call("c", "check"), result("quiz", "c", missed)];
 		assert_eq!(
 			session_markdown(&messages, None, MarkdownFor::Agent),
-			"### Quiz\n\n**Q:** Which grows faster?\n\nThe learner chose: 2^n\n\n### Quiz\n\n**Q:** Which grows faster?\n\nThe learner answered incorrectly."
+			"### Quiz\n\n**Q:** Which grows faster?\n\nThe learner chose: 2^n\n\n### Quiz\n\n**Q:** Which grows faster?\n\nThe learner answered incorrectly.\n\nThe learner chose: 2^n\n\nThe right answer: n^2"
 		);
+	}
+
+	#[test]
+	fn a_graded_answer_names_the_pick_and_the_right_answer_when_it_was_missed() {
+		let choice = json!({ "options": [{ "label": "n^2", "value": "a" }, { "label": "2^n", "value": "b" }, { "label": "3^n", "value": "c" }], "correctAnswer": ["b", "c"] });
+		let told = |args: &Json, details: Json| quiz_answer_lines(args, &details, None, false);
+		let (pick, both) = (json!([{ "index": 1, "label": "n^2" }]), json!([{ "index": 2, "label": "2^n" }, { "index": 3, "label": "3^n" }]));
+		assert_eq!(told(&choice, json!({ "answers": pick, "correct": false })), ["The learner answered incorrectly.", "The learner chose: n^2", "The right answer: 2^n, 3^n"]);
+		assert_eq!(told(&choice, json!({ "answers": both, "correct": true })), ["The learner answered correctly.", "The learner chose: 2^n, 3^n"]);
+		assert_eq!(told(&choice, json!({ "answers": [], "dontKnow": true, "correct": false })), ["The learner did not know.", "The right answer: 2^n, 3^n"]);
+		assert_eq!(told(&choice, json!({ "dismissed": true })), ["The learner skipped this check."]);
+		let recall = json!({ "correctAnswer": "It doubles each step." });
+		assert_eq!(told(&recall, json!({ "text": "It grows." })), ["The learner answered in their own words: It grows.", "The right answer: It doubles each step."]);
+		assert_eq!(told(&recall, json!({ "dontKnow": true })), ["The learner did not know.", "The right answer: It doubles each step."]);
+		let predicted = json!({ "type": "predict", "options": choice["options"], "correctAnswer": "b" });
+		assert_eq!(told(&predicted, json!({ "answers": [], "dontKnow": true, "correct": false })), ["The learner did not know."]);
+	}
+
+	#[test]
+	fn a_written_answer_says_how_the_teacher_graded_it() {
+		let ask = |id: &str, tool: &str, args: Json| assistant(json!([{ "type": "toolCall", "id": id, "name": tool, "arguments": args }]));
+		let answered = |id: &str, tool: &str| result(tool, id, json!({ "questionText": "Why?", "text": "It halves.", "code": "f()" }));
+		let graded = |id: &str, outcome: &str| result("grade_answer", "g", json!({ "targetCallId": id, "outcome": outcome, "note": "Misses the base case." }));
+		let why = |kind: &str| json!({ "type": kind, "correctAnswer": "Each step halves it." });
+		let said = "**Q:** Why?\n\nThe learner answered in their own words: It halves.";
+		let read = |messages: &[Json], reader: MarkdownFor| session_markdown(messages, None, reader);
+
+		let explain = [ask("e", "explain", why("check")), answered("e", "explain"), graded("e", "partial")];
+		assert_eq!(read(&explain, MarkdownFor::Agent), format!("### Recall check\n\n{said}\n\nThe teacher graded it partly right: Misses the base case.\n\nThe right answer: Each step halves it."));
+		assert_eq!(read(&explain, MarkdownFor::Learner), format!("### Recall check\n\n{said}\n\nThe teacher graded it partly right.\n\nThe right answer: Each step halves it."));
+		assert_eq!(read(&explain[..2], MarkdownFor::Learner), format!("### Recall check\n\n{said}"), "the learner reads the right answer with the grade");
+		assert_eq!(read(&explain[..2], MarkdownFor::Agent), format!("### Recall check\n\n{said}\n\nThe right answer: Each step halves it."));
+
+		let predicted = [ask("p", "explain", why("predict")), answered("p", "explain"), graded("p", "wrong")];
+		assert_eq!(read(&predicted, MarkdownFor::Agent), format!("### Recall check\n\n{said}"), "a prediction is never marked");
+		let code = [ask("w", "write_code", json!({})), answered("w", "write_code"), graded("w", "right")];
+		assert_eq!(read(&code, MarkdownFor::Learner), "### Code\n\n**Q:** Why?\n\nThe learner wrote:\n\n```\nf()\n```\n\nThe teacher graded it right.");
+	}
+
+	#[test]
+	fn a_problems_choices_are_listed_by_the_letters_the_learner_answers_with() {
+		let args = json!({ "statement": "Which is odd?", "options": [{ "label": "4" }, { "label": "7" }] });
+		let messages = [
+			assistant(json!([{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": args }])),
+			result("problem", "p1", json!({})),
+			json!({ "role": "user", "content": "I picked B." }),
+		];
+		assert_eq!(session_markdown(&messages, None, MarkdownFor::Agent), "### Problem\n\nWhich is odd?\n\n- A. 4\n- B. 7\n\n### Learner\n\nI picked B.");
 	}
 
 	#[test]

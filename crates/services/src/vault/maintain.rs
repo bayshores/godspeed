@@ -79,7 +79,7 @@ fn follow_files(app: &App) -> Result<bool, String> {
 	.map_err(|e| e.message())?;
 	let gone = seen.iter().filter(|s| matches!(s, Seen::Gone(_))).count();
 	// The copy tells whether a folder has to follow, so a minute with nothing new writes nothing.
-	if seen.is_empty() && !follow_folders(&mut record, vault) {
+	if seen.is_empty() && !follow_folders(&mut record, vault, &app.stores.spaces) {
 		return Ok(false);
 	}
 	app.stores.vault_notes.update(|rec| {
@@ -99,7 +99,7 @@ fn follow_files(app: &App) -> Result<bool, String> {
 				Seen::Gone(_) => {}
 			}
 		}
-		follow_folders(rec, vault);
+		follow_folders(rec, vault, &app.stores.spaces);
 		Ok(())
 	})?;
 	Ok(true)
@@ -302,7 +302,7 @@ fn follow_regrouped(app: &App, vault: &Path, space_id: &str, regrouped: &HashMap
 /// Once a day per space, the notes it has are written again with no new words, so their
 /// `confidence`, `next_review` and `test` follow the record. A note whose file is gone is left
 /// for `follow_files`, and one whose topic a regrouping dropped goes on as it is unless it could
-/// move (`follow_regrouped`). `refresh_keys_again` asks for it again the same day.
+/// move (`follow_regrouped`). `refresh_keys_again` asks for it again the same day, also while it runs.
 fn refresh_keys(app: &App) -> Result<bool, String> {
 	let Some(vault) = super::setup::setting(app)?.path else { return Ok(false) };
 	let vault = Path::new(&vault);
@@ -314,6 +314,8 @@ fn refresh_keys(app: &App) -> Result<bool, String> {
 		if days[space_id].as_str() == Some(today.as_str()) {
 			continue;
 		}
+		// `refresh_keys_again` takes this out when an answer comes too late for a note already written.
+		app.stores.vault_notes.update(|rec| rec.get_mut("keyUpdates").ok_or("vault-notes.json has no keyUpdates.")?.try_set(space_id, ""))?;
 		let regrouped = regrouped_topics(app, space_id).unwrap_or_else(|why| {
 			log("topics of dropped notes not known", &why);
 			HashMap::new()
@@ -332,7 +334,9 @@ fn refresh_keys(app: &App) -> Result<bool, String> {
 			wrote = true;
 		}
 		app.stores.vault_notes.update(|rec| {
-			rec.get_mut("keyUpdates").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no keyUpdates.")?.insert(space_id, today.as_str());
+			if let Some(day) = rec.get_mut("keyUpdates").and_then(|days| days.get_mut(space_id)) {
+				*day = Json::from(today.as_str());
+			}
 			Ok(())
 		})?;
 	}
@@ -389,11 +393,34 @@ mod tests {
 	fn a_keep_note_gets_every_key_at_the_check_that_takes_it_over() {
 		let fx = Fixture::new(&[("t1", "Binary search")]);
 		minute_check(&fx.app);
-		assert!(fx.app.stores.vault_notes.read()["keyUpdates"][fx.space_id.as_str()].as_str().is_some(), "today's refresh ran");
+		assert!(fx.app.stores.vault_notes.read()["keyUpdates"][fx.space_id.as_str()].truthy(), "today's refresh ran");
 		fx.write("Mine/Binary search.md", "---\ngodspeed: keep\n---\nMy own words.\n");
 		minute_check(&fx.app);
 		let text = fx.read("Mine/Binary search.md");
 		assert!(text.contains("godspeed: t1") && text.contains("confidence:") && text.ends_with("---\nMy own words.\n"), "{text}");
+	}
+
+	#[test]
+	fn an_answer_while_the_keys_are_refreshed_asks_for_the_next_check_too() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve the range." }))).unwrap();
+		let day = || fx.app.stores.vault_notes.read()["keyUpdates"][fx.space_id.as_str()].as_str().map(str::to_owned);
+		std::thread::scope(|scope| {
+			let writing = fx.app.vault.writing.lock();
+			let refresh = scope.spawn(|| refresh_keys(&fx.app));
+			for _ in 0..500 {
+				if day().is_some() {
+					break;
+				}
+				std::thread::sleep(std::time::Duration::from_millis(10));
+			}
+			refresh_keys_again(&fx.app, &fx.space_id);
+			drop(writing);
+			assert!(refresh.join().unwrap().unwrap());
+		});
+		assert_eq!(day(), None);
+		minute_check(&fx.app);
+		assert_eq!(day(), Some(local_day(clock::now_ms())));
 	}
 
 	#[test]
@@ -929,7 +956,7 @@ mod tests {
 		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve the range." }))).unwrap();
 		set_readable(&fx.vault.join("CSE 21/Binary search.md"), false);
 		minute_check(&fx.app);
-		assert!(fx.app.stores.vault_notes.read()["keyUpdates"][fx.space_id.as_str()].as_str().is_some(), "the refresh ran");
+		assert!(fx.app.stores.vault_notes.read()["keyUpdates"][fx.space_id.as_str()].truthy(), "the refresh ran");
 		assert_eq!(notice(&fx), None);
 		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "recall": "Why halve?" }))).unwrap();
 		assert_eq!(answer["status"].as_str(), Some("waiting"));

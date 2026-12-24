@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use gs_core::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
+use gs_core::contracts::chat::TOPIC_DONE_TOOL;
 use gs_core::messages::lesson_markers::{OWN_TOOL_MARKER, PLAN_ENDED, PLAN_RESUMED, QUICK_CHECK};
 use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, active_problem_of, shown_text_of};
-use gs_core::messages::pending::is_question_tool;
+use gs_core::messages::pending::{answer_grades, is_question_tool};
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::LessonPlanState;
 use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
@@ -23,7 +23,11 @@ use super::lesson_sheets::{PosedProblem, VisualFigure, extract_visual_result, ex
 use super::plugins_runtime::{DemoArtifact, extract_demo_steer};
 use crate::derive::learner_files::{LearnerFile, learner_said};
 use crate::derive::lesson::{Verdict, discarded_line};
+
 use crate::derive::lesson_layout::SheetLabel;
+
+/// The line that says an ended study plan goes on.
+pub(crate) const PLAN_RESUMED_LINE: &str = "Plan resumed";
 
 /// An answered question kept in the reading column.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,7 +191,6 @@ struct MessageIndex<'a> {
 
 fn index_messages(messages: &[Json]) -> MessageIndex<'_> {
 	let mut calls: HashMap<&str, (&str, &Json)> = HashMap::new();
-	let mut grades: HashMap<&str, Verdict> = HashMap::new();
 	let mut job_ends: HashMap<&str, &Json> = HashMap::new();
 	for msg in messages {
 		if Role::Assistant.is(msg) {
@@ -196,22 +199,15 @@ fn index_messages(messages: &[Json]) -> MessageIndex<'_> {
 			}
 		} else if is_custom(msg, "subagent-steer") || is_custom(msg, "subagent-abort") {
 			job_ends.insert(msg["details"]["toolCallId"].str_or_empty(), msg);
-		} else if Role::ToolResult.is(msg)
-			&& is_ok_tool_result(msg)
-			&& msg["toolName"].as_str() == Some(GRADE_ANSWER_TOOL)
-			&& let Some(target_id) = msg["details"]["targetCallId"].as_str()
-		{
-			let v = match msg["details"]["outcome"].as_str() {
-				Some("right") => Some(Verdict::Right),
-				Some("partial") => Some(Verdict::Partial),
-				Some("wrong") => Some(Verdict::Wrong),
-				_ => None,
-			};
-			if let Some(v) = v {
-				grades.insert(target_id, v);
-			}
 		}
 	}
+	let verdict = |grade: &Json| match grade["outcome"].as_str()? {
+		"right" => Some(Verdict::Right),
+		"partial" => Some(Verdict::Partial),
+		"wrong" => Some(Verdict::Wrong),
+		_ => None,
+	};
+	let grades = answer_grades(messages).into_iter().filter_map(|(id, grade)| Some((id, verdict(grade)?))).collect();
 	MessageIndex { calls, grades, job_ends }
 }
 
@@ -294,7 +290,7 @@ pub(super) fn project_items(
 				items.push(RecordItem::PlanEnded { id, can_resume: plan_state.resumable_end_index == Some(msg_idx) });
 			}
 			Some(Role::Custom) if is_custom(msg, PLAN_RESUMED) => {
-				items.push(RecordItem::Aside(SharedString::from("Plan resumed")));
+				items.push(RecordItem::Aside(SharedString::from(PLAN_RESUMED_LINE)));
 			}
 			Some(Role::Custom) if is_custom(msg, "problem-dismissed") => {
 				let problem = calls.get(msg["details"]["problemCallId"].str_or_empty()).filter(|(name, _)| *name == PRACTICE_PROBLEM_TOOL);

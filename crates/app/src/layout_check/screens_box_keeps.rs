@@ -37,6 +37,7 @@ use crate::os::menus::CloseWindow;
 use crate::pages::ask::{AskFixture, ask_draft_key};
 use crate::pages::lesson::{Asking, Block, Failed, LessonPage, Waits};
 use crate::pages::lesson_panels::LessonDialogKind;
+use crate::pages::lesson_state::TryAgain;
 use crate::pages::{Place, SpacePage, lesson_sent};
 use crate::records::lesson::PendingQuestion;
 use crate::records::lesson_panels::dismiss_problem_now;
@@ -187,6 +188,36 @@ fn a_window_opened_again_has_what_waited_in_the_closed_ones_boxes() {
 		});
 		assert_eq!((held.as_ref(), files), (words, 1), "the box at {at:?} lost its words or its file");
 	}
+}
+
+/// Try again on refused words waits for a file being read into the box, as Send does: its key is
+/// off, and a press keeps the line it would send after.
+#[test]
+fn try_again_waits_for_a_file_being_read_into_the_box() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let chat = new_chat(&app, &space_id, "Eigenvalues");
+	let page = file_in(&app, "page.png", PAGE_BYTES);
+	let (mut cx, window, frame) = open_live(app, 1500., Place::SavedLesson(chat));
+	settle(&mut cx, window);
+	let (lesson, writing) = (cx.update(|cx| frame.read(cx).lesson().clone()), writing(&mut cx, &frame));
+	let refused = Failed { line: "It failed.".into(), again: TryAgain::SendBox };
+	cx.update(|cx| {
+		lesson.update(cx, |lesson, cx| {
+			lesson.failure = Some(refused.clone());
+			lesson.writing.update(cx, |writing, cx| {
+				writing.set_text("And this page?".to_owned(), cx);
+				writing.attach_paths(std::slice::from_ref(&page), cx);
+			});
+			// In the same step, so the read cannot have ended.
+			assert!(lesson.retry_waits(cx), "Try again did not wait for the file");
+			lesson.retry(cx);
+			assert_eq!((lesson.failure.as_ref(), lesson.busy()), (Some(&refused), false), "Try again took its line away and sent nothing");
+		});
+	});
+	wait_for_file(&mut cx, window, &writing);
+	assert!(!cx.update(|cx| lesson.read(cx).retry_waits(cx)), "Try again waits on a file that is read");
+	assert_eq!(cx.update(|cx| writing.read(cx).text(cx)), "And this page?");
 }
 
 /// A file still being read as the learner leaves its chat is read again when they come back, and

@@ -15,6 +15,7 @@ use super::files::{LIST_NOT_SAVED, Patch, drop_source_facts, file_in, patch_file
 use super::pipeline::{enqueue_file, still_there};
 use super::space_checks::pending_checks_in;
 use crate::App;
+use crate::app::graph_is_on;
 use crate::outcome::{Outcome, refuse};
 
 /// Saves the learner's choice about one file: an error when it was not saved, false when the file
@@ -24,6 +25,11 @@ fn save_choice(app: &Arc<App>, space_id: &str, file_id: &str, patch: Patch) -> O
 		return Ok(true);
 	}
 	if still_there(app, space_id, file_id) { refuse(LIST_NOT_SAVED) } else { Ok(false) }
+}
+
+/// Refuses while the Graph is off: a file approved then only waits, and no facts are built.
+pub(super) fn needs_graph_on(app: &App) -> Outcome<()> {
+	if graph_is_on(app)? { Ok(()) } else { refuse("The Graph is off. Turn it on in Settings, Teacher, to build facts.") }
 }
 
 /// Approves a file's facts and queues it, once that is saved. False when the file left the space.
@@ -181,6 +187,7 @@ pub fn build_file_facts(app: &Arc<App>, space_id: &str, file_id: &str) -> Outcom
 	if FileKind::of(file) != Some(FileKind::Study) {
 		return refuse("Only study files can build graph facts.");
 	}
+	needs_graph_on(app)?;
 	if !queue_for_facts(app, space_id, file_id)? {
 		return refuse("Unknown file");
 	}
@@ -195,6 +202,7 @@ mod tests {
 
 	use super::*;
 	use crate::app::agents::use_runtime;
+	use crate::app::put_settings_section;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::spaces::add_copied_file;
 	use crate::spaces::space_checks::check_spaces_now;
@@ -252,6 +260,21 @@ mod tests {
 		assert!(app.spaces.queued.lock().is_empty(), "a file whose approval was not saved is not read");
 
 		assert_eq!(save_choice(&app, &space_id, "f_gone", &[("error", None)]), Ok(false));
+	}
+
+	#[test]
+	fn building_facts_while_the_graph_is_off_is_refused_and_approves_nothing() {
+		let root = scratch_dir("proposals-graph-off");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
+		let file = json!({ "id": "f1", "origin": "copied", "name": "Notes.md", "path": "f1/Notes.md", "kind": "study", "contentFp": "x", "status": "waiting-approval", "addedAt": "2026-11-01T10:00:00.000Z" });
+		app.stores.spaces.save_files(&space_id, vec![file], &[]).unwrap();
+		put_settings_section(&app, "graph", &json!({ "enabled": false })).unwrap();
+
+		assert_eq!(build_file_facts(&app, &space_id, "f1"), refuse("The Graph is off. Turn it on in Settings, Teacher, to build facts."));
+		let kept = file_in(&app.stores.spaces.get_space(&space_id).unwrap(), "f1").unwrap().clone();
+		assert_eq!((kept["status"].as_str(), kept["approvedForFacts"].truthy()), (Some("waiting-approval"), false));
+		assert!(app.spaces.queued.lock().is_empty(), "nothing is read");
 	}
 
 	#[tokio::test]

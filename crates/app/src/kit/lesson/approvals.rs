@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Entity, Hsla, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 use gs_core::spaces::work_weight::WeightTier;
 
 use crate::kit::field::field;
@@ -163,7 +163,7 @@ fn permission_body(
 		return out;
 	}
 	let (on_deny, deny_id) = (actions.on_allow.clone(), item.id.clone());
-	let deny = keys::quiet(page_name, &format!("deny{suffix}"), "Deny", cx).on_click(once(move |_, cx| on_deny(deny_id.clone(), false, cx)));
+	let deny = keys::quiet(page_name, &format!("deny{suffix}"), "Deny", cx).on_click(keys::once(move |_, cx| on_deny(deny_id.clone(), false, cx)));
 	let (on_steer, instead_id) = (actions.on_open_steer.clone(), item.id.clone());
 	let instead = keys::plain(page_name, &format!("instead{suffix}"), "Instead…", cx)
 		.on_click(move |_, window, cx| on_steer(instead_id.clone(), SharedString::from(PERMISSION_STEER_HINT), window, cx));
@@ -173,19 +173,9 @@ fn permission_body(
 	} else {
 		keys::plain(page_name, &format!("allow{suffix}"), "Allow", cx)
 	}
-	.on_click(once(move |_, cx| on_allow(allow_id.clone(), true, cx)));
+	.on_click(keys::once(move |_, cx| on_allow(allow_id.clone(), true, cx)));
 	out.push(h_flex().w_full().flex_wrap().gap(px(8.)).justify_end().child(deny).child(instead).child(allow).into_any_element());
 	out
-}
-
-/// Runs `act` on a press, but not on a double-click's second one: the next request or question may
-/// stand in this one's place by then.
-pub(super) fn once(act: impl Fn(&mut Window, &mut App) + 'static) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
-	move |event, window, cx| {
-		if event.click_count() < 2 {
-			act(window, cx);
-		}
-	}
 }
 
 #[expect(clippy::too_many_arguments, reason = "renders the typed fields of a Plan approval card without rebuilding an intermediate struct")]
@@ -237,7 +227,7 @@ fn plan_body(
 	}
 
 	let (on_cancel, cancel_id) = (actions.on_allow.clone(), item.id.clone());
-	let cancel = keys::quiet(page_name, &format!("deny{suffix}"), "Cancel", cx).on_click(once(move |_, cx| on_cancel(cancel_id.clone(), false, cx)));
+	let cancel = keys::quiet(page_name, &format!("deny{suffix}"), "Cancel", cx).on_click(keys::once(move |_, cx| on_cancel(cancel_id.clone(), false, cx)));
 	let (on_diff, diff_id) = (actions.on_open_steer.clone(), item.id.clone());
 	let differently = keys::plain(page_name, &format!("instead{suffix}"), "Do it differently", cx)
 		.on_click(move |_, window, cx| on_diff(diff_id.clone(), SharedString::from(PLAN_STEER_HINT), window, cx));
@@ -252,7 +242,7 @@ fn plan_body(
 		approve.disabled(true).into_any_element()
 	} else {
 		let (on_ok, ok_id) = (actions.on_approve_plan.clone(), item.id.clone());
-		approve.on_click(once(move |_, cx| on_ok(ok_id.clone(), cx))).into_any_element()
+		approve.on_click(keys::once(move |_, cx| on_ok(ok_id.clone(), cx))).into_any_element()
 	};
 	out.push(h_flex().w_full().flex_wrap().gap(px(8.)).justify_end().child(cancel).child(differently).child(approve_el).into_any_element());
 	out
@@ -330,7 +320,7 @@ fn instead_box(
 	};
 	let send_el: AnyElement = if can_send {
 		let (on_submit, send_id) = (actions.on_submit_steer.clone(), approval_id.clone());
-		send_key.on_click(once(move |window, cx| on_submit(&send_id, window, cx))).into_any_element()
+		send_key.on_click(keys::once(move |window, cx| on_submit(&send_id, window, cx))).into_any_element()
 	} else {
 		send_key.disabled(true).into_any_element()
 	};

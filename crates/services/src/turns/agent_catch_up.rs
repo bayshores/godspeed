@@ -11,12 +11,13 @@ use gs_core::contracts::chat::extracts_facts;
 
 use super::turn_service::{LEFTOVER_IDLE_MS, extract_when_idle, is_busy, run_extraction, uncovered_tokens};
 use crate::App;
+use crate::app::graph_is_on;
 
 /// Extracts what each lesson of an open space has left, or only those of `only_space`: now when it
 /// already sits idle, else once it has. `runs.claim` keeps a lesson to one run at a time. A failure
 /// is logged: the start, the setting or the space that asked is done either way.
 pub(crate) fn catch_up_lessons(app: &Arc<App>, only_space: Option<&str>) {
-	if !graph_is_on(app) {
+	if !reads_lessons(app) {
 		return;
 	}
 	let now = clock::now_ms();
@@ -60,7 +61,7 @@ pub(crate) fn catch_up_lessons(app: &Arc<App>, only_space: Option<&str>) {
 /// or teaches no facts is dropped.
 pub(crate) fn retry_failed_reads(app: &Arc<App>, now_ms: i64) {
 	let due = app.graph.failed_reads.lock().due(now_ms);
-	if due.is_empty() || !graph_is_on(app) {
+	if due.is_empty() || !reads_lessons(app) {
 		return;
 	}
 	for id in due {
@@ -76,15 +77,13 @@ pub(crate) fn retry_failed_reads(app: &Arc<App>, now_ms: i64) {
 	}
 }
 
-/// Whether the graph is on. Settings that cannot be read are logged and count as off.
-fn graph_is_on(app: &App) -> bool {
-	match app.stores.settings.effective_settings() {
-		Ok(settings) => settings["graph"]["enabled"].truthy(),
-		Err(err) => {
-			eprintln!("[catch-up] failed: {err}");
-			false
-		}
-	}
+/// Whether lessons are read for facts, which only the graph keeps. Settings that cannot be read are
+/// logged and count as no.
+fn reads_lessons(app: &App) -> bool {
+	graph_is_on(app).unwrap_or_else(|err| {
+		eprintln!("[catch-up] failed: {err}");
+		false
+	})
 }
 
 /// `catch_up_lessons` on a blocking thread: it opens every lesson, and the save that asked for it

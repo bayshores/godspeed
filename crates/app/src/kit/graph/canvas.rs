@@ -303,7 +303,7 @@ fn interactive_canvas(
 			let b = bounds_up.get();
 			let sx = f32::from(event.position.x - b.origin.x);
 			let sy = f32::from(event.position.y - b.origin.y);
-			page_up.update(cx, |g, cx| g.pointer_up(sx, sy, cx));
+			page_up.update(cx, |g, cx| g.pointer_up(sx, sy, event.click_count, cx));
 		})
 		// A press let go past the picture ends there and then, as a key's does.
 		.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {

@@ -32,7 +32,24 @@ pub(crate) fn has_tags(text: &str) -> bool {
 	let shapes = |(at, _): (usize, &str)| tag_at(text, at).is_some_and(|tag| tag.name != "lh-cite" && tag.shapes_text(&text[..at]) && tag.has_words(&text[..at], &text[at + tag.text.len()..]));
 	let whole = text.trim();
 	let one_entity = whole.starts_with('&') && whole.find(';') == Some(whole.len() - 1);
-	text.match_indices('<').any(shapes) || (!one_entity && ["&lt;", "&gt;", "&amp;", "&quot;", "&nbsp;", "&#"].iter().any(|entity| text.contains(entity)))
+	(text.match_indices('<').any(shapes) && !is_one_element(whole)) || (!one_entity && ["&lt;", "&gt;", "&amp;", "&quot;", "&nbsp;", "&#"].iter().any(|entity| text.contains(entity)))
+}
+
+/// Whether `text` is one line that is one HTML element from end to end, such as
+/// `<a href="https://a.de">Site</a>`: an answer about HTML, to read with its tags. Code and a raised
+/// or lowered part are drawn.
+fn is_one_element(text: &str) -> bool {
+	let first = Some(text).filter(|text| text.starts_with('<') && !text.contains('\n')).and_then(|text| tag_at(text, 0));
+	let Some(first) = first.filter(|tag| !tag.closes && !["code", "pre", "sub", "sup"].contains(&tag.name)) else { return false };
+	let mut open = 0;
+	for (at, _) in text.match_indices('<') {
+		let Some(tag) = tag_at(text, at).filter(|tag| tag.name == first.name) else { continue };
+		open += if tag.closes { -1 } else { 1 };
+		if open == 0 {
+			return at + tag.text.len() == text.len();
+		}
+	}
+	false
 }
 
 /// `text` as the Markdown view shows it whole: 10 with a raised 9 as 10^(9), and `<int>` as words.
@@ -198,6 +215,16 @@ mod tests {
 			}
 		}
 		out
+	}
+
+	#[test]
+	fn one_whole_element_reads_as_written_and_tags_among_words_are_drawn() {
+		for whole in [r#"<a href="https://a.de">Site</a>"#, "<ul><li>A</li></ul>", "<b>x <b>y</b> z</b>", " <b>x</b> "] {
+			assert!(!has_tags(whole), "{whole}");
+		}
+		for drawn in ["<pre>\nint x;\n</pre>", "<code>x</code>", "<b>A</b> and <b>B</b>", "<b>Note:</b> the answer is <i>x</i>", "2<sup>10</sup> bytes", "<sup>2</sup>", "é<b>x</b>", "f(x)<br>g(x)"] {
+			assert!(has_tags(drawn), "{drawn}");
+		}
 	}
 
 	#[test]

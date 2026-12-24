@@ -38,7 +38,7 @@ The prompt is a short `SESSION_PREAMBLE` or `NOTES_PREAMBLE`, then a goal and a 
 
 The extractor references those ids instead of restating them, and lists ideas it teaches again under `reteaches`. Each stretch builds on every earlier merge, so a source's batches run strictly in order.
 
-`core::session::session_markdown` renders a whole lesson for the markdown export and the Ask page chat's `read_lesson` tool. A PDF the learner sent is its name in the export, and its path too for the agent. Extraction does not use it.
+`core::session::session_markdown` renders a whole lesson for the markdown export and the Ask page chat's `read_lesson` tool. A PDF the learner sent is its name in the export, and its path too for the agent. A written answer is followed by the teacher's grade, with its note for the agent, and by the right answer, which the learner's export leaves out until the grade is there. Extraction does not use it.
 
 ### Propositions and chains
 

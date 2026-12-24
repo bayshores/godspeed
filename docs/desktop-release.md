@@ -17,7 +17,7 @@ Releases ship the gpui app (`crates/app`, binary `godspeed-app`). Installs of th
 - A Mac app opened straight from its disk image, or from the read-only copy macOS makes of a downloaded app that was never moved (App Translocation), cannot be replaced. It downloads no update, and Settings says "Move godspeed to your Applications folder to get updates."
 - On Linux only the installed `.deb`, or a running AppImage in a folder the learner can write to, can be replaced. Any other copy, such as an unpacked AppImage or one in a folder that belongs to root, downloads no update, and Settings says "Updates are not available in this build."
 - An update's download may take as long as it needs. It fails only after 60 seconds without any data.
-- After "Restart to update" the app starts again even when the install failed or the password prompt was cancelled. It is then still the old version, and the reason is in the log.
+- After "Restart to update" the app starts again even when the install failed or the password prompt was cancelled. It is then still the old version, and the reason is in the log, except on Windows, where the installer runs after the app has quit and writes no log.
 - On Windows an update's installer is written to the temp folder. It still runs when the new app first starts, so a later start of the app deletes it.
 - Windows code signing is off on purpose. SmartScreen may warn about an unknown publisher on first install.
 - Linux builds run in an Ubuntu 22.04 container so the app runs on Ubuntu 22.04 and Debian 12. The Linux packager fails if `godspeed`, `claude-helper`, `libpdfium.so` or `libonnxruntime.so` needs glibc newer than 2.35 or libstdc++ newer than GLIBCXX 3.4.30.
@@ -97,11 +97,13 @@ Notes:
 | Uninstall entry | `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\godspeed`, uninstaller `uninstall.exe` |
 | Shortcuts | `godspeed.lnk` in the Start menu and on the desktop, made on a fresh install; an update keeps the learner's |
 
-- It takes `/P` (passive), `/UPDATE` and `/R` (start the app when done), the flags the Tauri updater and this app's updater pass, and waits up to 15 s each for `godspeed.exe`, the Tauri server and `pdfium.dll` to be let go, since an updater starts it and then quits.
-- In a folder that holds `godspeed-server.exe` (only a Tauri install does), it deletes that file and the `ui` and `pdfjs-dist` folders after every new file is copied, so a failed copy leaves the Tauri app whole.
+- It takes `/P` (passive), `/UPDATE` and `/R` (start the app when done), the flags the Tauri updater and this app's updater pass, and waits up to 15 s each for `godspeed.exe`, the Tauri server, `pdfium.dll` and the Claude helper to be let go, since an updater starts it and then quits. While `godspeed.exe` is still held after that, it asks to close godspeed first, and a silent install stops there with nothing replaced.
+- It unpacks every new file into `.godspeed-new` in the install folder before it touches an installed one, so a full disk stops it with the old app whole. Then it moves the old files into `.godspeed-old` and the new ones into their place, which writes no data. When a move fails for 15 s, it moves the old files back at once. `.onInstFailed` tries that once more, deletes the new files, and starts the old app again when `/R` was passed. An update needs free room for a second copy of the app. In a folder that holds neither `godspeed.exe`, `uninstall.exe` nor `.godspeed-new`, a file or folder under a name it installs, such as `models`, is the learner's own, so it stops and names it.
+- Its files are compressed one by one (no `/SOLID`), since a solid installer first unpacks all of them into the temp folder and so needs the room twice.
+- In a folder that holds `godspeed-server.exe` (only a Tauri install does), it deletes that file and the `ui` and `pdfjs-dist` folders after every new file is in its place, so a failed install leaves the Tauri app whole.
 - A fresh install runs the embedded WebView2 bootstrapper when no WebView2 is installed (plugin and demo pages need it); a failure there is noted and the install goes on.
 - `crates/app/package/nsis/hooks.nsh` removes an Electron install first, as the Tauri installer did.
-- The uninstaller removes only the files and folders the installer staged, then the folder if it is empty, since the folder may be one the learner picked. While godspeed is open it asks to close it first, and a silent uninstall stops there with nothing removed.
+- The uninstaller removes only the files and folders the installer staged, with `.godspeed-new` and `.godspeed-old`, then the folder if it is empty, since the folder may be one the learner picked. While godspeed is open it asks to close it first, and a silent uninstall stops there with nothing removed.
 
 ### Download names
 

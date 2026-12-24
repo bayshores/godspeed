@@ -19,20 +19,26 @@ pub struct Fixture {
 	pub space_id: String,
 }
 
+/// A space "CSE 21" with the given `(id, name)` topics. Answers its id.
+pub fn new_space(app: &App, topics: &[(&str, &str)]) -> String {
+	let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].as_str().unwrap().to_owned();
+	let at = time::iso(clock::now_ms());
+	let mut snapshot = Vec::new();
+	for (id, name) in topics {
+		let fact = json!({ "id": format!("f_{id}"), "name": name, "statement": name, "createdAt": at, "aliases": [], "provenance": [] });
+		app.stores.graphs.append(Some(&space_id), Ledger::Nodes, &fact).unwrap();
+		snapshot.push(json!({ "id": id, "name": name, "members": [format!("f_{id}")] }));
+	}
+	app.stores.graphs.append(Some(&space_id), Ledger::Topics, &json!({ "at": at, "topics": snapshot })).unwrap();
+	space_id
+}
+
 impl Fixture {
-	/// A space "CSE 21" with the given `(id, name)` topics, and an empty vault folder picked.
+	/// A `new_space` with these topics, and an empty vault folder picked.
 	pub fn new(topics: &[(&str, &str)]) -> Fixture {
 		let root = scratch_dir("vault");
 		let app = test_app(&root);
-		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].as_str().unwrap().to_owned();
-		let at = time::iso(clock::now_ms());
-		let mut snapshot = Vec::new();
-		for (id, name) in topics {
-			let fact = json!({ "id": format!("f_{id}"), "name": name, "statement": name, "createdAt": at, "aliases": [], "provenance": [] });
-			app.stores.graphs.append(Some(&space_id), Ledger::Nodes, &fact).unwrap();
-			snapshot.push(json!({ "id": id, "name": name, "members": [format!("f_{id}")] }));
-		}
-		app.stores.graphs.append(Some(&space_id), Ledger::Topics, &json!({ "at": at, "topics": snapshot })).unwrap();
+		let space_id = new_space(&app, topics);
 		let vault = root.join("Notes");
 		std::fs::create_dir_all(&vault).unwrap();
 		change_vault(&app, &json!({ "path": vault.to_string_lossy() })).unwrap();

@@ -119,9 +119,20 @@ fn lines_with_starts(body: &str) -> impl Iterator<Item = (&str, Option<Kind>)> {
 	})
 }
 
-/// A section is godspeed's only while this hash is the one it last wrote.
+/// A section is godspeed's only while this hash is the one it last wrote. Blank lines right under
+/// its first line do not count: godspeed writes none, and a formatter may put them there.
 pub(crate) fn hash(text: &str) -> String {
-	sha256_text(&normal(text))
+	let text = normal(text);
+	let (first, rest) = text.split_once('\n').unwrap_or((text.as_str(), ""));
+	sha256_text(format!("{first}\n{}", rest.trim_start_matches('\n')).trim_end())
+}
+
+/// The words of a list line, as written, after any of the signs Markdown starts one with. A line of
+/// such signs alone, as "* * *", is a rule and no list line.
+pub(super) fn item_words(line: &str) -> Option<&str> {
+	let line = line.trim_start();
+	let words = ["- ", "* ", "+ "].iter().find_map(|sign| line.strip_prefix(sign))?;
+	(!words.chars().all(|c| matches!(c, '-' | '*' | '+' | ' '))).then_some(words)
 }
 
 impl Sections {
@@ -171,7 +182,7 @@ impl Sections {
 	/// The list lines of a section, without its heading.
 	pub fn list_lines(&self, kind: Kind) -> Vec<String> {
 		let Some(at) = self.at(kind) else { return Vec::new() };
-		self.chunks[at].text.lines().filter(|l| l.trim_start().starts_with("- ")).map(str::to_owned).collect()
+		self.chunks[at].text.lines().filter(|l| item_words(l).is_some()).map(str::to_owned).collect()
 	}
 
 	/// Puts new text in a section, keeping the blank lines that followed the old one.
@@ -280,6 +291,30 @@ mod tests {
 		assert_eq!(a.hash_of(Kind::InShort), b.hash_of(Kind::InShort));
 		let edited = Sections::parse("## In short\nText!\n", "\n");
 		assert_ne!(a.hash_of(Kind::InShort), edited.hash_of(Kind::InShort));
+	}
+
+	#[test]
+	fn a_section_hash_ignores_only_the_blank_lines_under_the_heading() {
+		let hash_of = |body: &str| Sections::parse(body, "\n").hash_of(Kind::InShort).unwrap();
+		let written = hash_of("## In short\nOne.\n\nTwo.\n");
+		assert_eq!(written, sha256_text("## In short\nOne.\n\nTwo."), "the hashes in saved records still hold");
+		for same in ["## In short\n\nOne.\n\nTwo.\n", "## In short\r\n\r\n\r\nOne.\r\n\r\nTwo.\r\n"] {
+			assert_eq!(hash_of(same), written, "{same:?}");
+		}
+		for edited in ["## In short\nOne.\nTwo.\n", "## In short\n\nOne!\n\nTwo.\n", "## In short\n"] {
+			assert_ne!(hash_of(edited), written, "{edited:?}");
+		}
+		assert_eq!(hash_of("## In short\n\n"), sha256_text("## In short"));
+	}
+
+	#[test]
+	fn a_list_line_starts_with_any_of_markdowns_signs() {
+		for line in ["- Bar count: x", "* Bar count: x", "+ Bar count: x", "\t* Bar count: x"] {
+			assert_eq!(item_words(line), Some("Bar count: x"), "{line}");
+		}
+		for line in ["* * *", "- - -", "*Bar count*: x", "-1 is even", "Bar count: x", "---"] {
+			assert_eq!(item_words(line), None, "{line}");
+		}
 	}
 
 	#[test]

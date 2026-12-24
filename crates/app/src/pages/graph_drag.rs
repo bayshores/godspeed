@@ -435,8 +435,9 @@ impl GraphPage {
 	/// Finishes a pointer press: commits a cluster drag (letting springs finish settling +
 	/// auto-save), finishes a pan drag, or picks the hit topic/fact if the pointer did not drag.
 	/// A release whose press began elsewhere, as on a panel's key slid off to cancel, does nothing.
-	pub(crate) fn pointer_up(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) {
+	pub(crate) fn pointer_up(&mut self, sx: f32, sy: f32, click_count: usize, cx: &mut Context<Self>) {
 		self.pointer = Some((sx, sy));
+		let last_acted = std::mem::take(&mut self.last_press_acted);
 		let Some(drag) = self.drag.take() else { return };
 		self.end_press(&drag, cx);
 		if drag.moved {
@@ -477,15 +478,17 @@ impl GraphPage {
 		if drag.stopped_coast {
 			return;
 		}
+		if click_count > 1 && last_acted {
+			self.last_press_acted = true;
+			return;
+		}
 		match self.hit_at(sx, sy) {
 			Some(CanvasHit::Topic(id)) => self.pick_topic(Some(SharedString::from(id)), cx),
 			Some(CanvasHit::Fact(id)) => self.pick_fact(SharedString::from(id), cx),
-			None => {
-				if self.selected_fact.is_some() || self.selected_topic.is_some() {
-					self.close_panel(cx);
-				}
-			}
+			None if self.selected_fact.is_some() || self.selected_topic.is_some() => self.close_panel(cx),
+			None => return,
 		}
+		self.last_press_acted = true;
 	}
 
 	/// The side of its squares the topic's name is drawn on.

@@ -27,6 +27,7 @@ use super::extraction_runs::runs;
 use super::graph::graph_of;
 use super::retries::Retries;
 use crate::App;
+use crate::app::graph_is_on;
 use crate::jobs::job_agent::job_agent;
 
 /// How long the scheduler waits for more graph writes before running.
@@ -152,7 +153,7 @@ fn run_single_flight(app: &Arc<App>, space_id: &str) {
 async fn group_once(app: &Arc<App>, space_id: &str) -> Result<(), String> {
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return Ok(()) };
 	let Some(space_name) = record["name"].as_str() else { return Ok(()) };
-	if !app.stores.settings.effective_settings()?["graph"]["enabled"].truthy() {
+	if !graph_is_on(app)? {
 		return Ok(());
 	}
 	// Grouping reads the whole graph, so a space importing many files groups once, at the end.

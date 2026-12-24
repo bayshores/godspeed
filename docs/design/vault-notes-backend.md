@@ -167,7 +167,7 @@ Who owns each key and section is in 08.1.6.
 - One line per kind. A repeat of a kind adds its date to that line ("again Nov 24") while the section is godspeed's, and adds nothing once it is the learner's, since the kind already shows.
 - At most 6 kinds. A seventh is left out of the note; the track record keeps it.
 - `mistakes` in the frontmatter lists each kind once, for a Base column.
-- A kind keeps its name when the learner makes its line a task, bold, italic, struck through or highlighted. Bullets they indent under a line are remarks: they are no kinds and do not count to the 6.
+- A kind keeps its name when the learner makes its line a task, bold, italic, struck through or highlighted, or starts it with `*` or `+`. Bullets they indent under a line are remarks: they are no kinds and do not count to the 6.
 
 ### An untested topic
 

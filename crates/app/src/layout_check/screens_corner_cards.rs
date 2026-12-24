@@ -23,7 +23,8 @@ use gs_services::spaces::deadline_requests::overdue_asked;
 use gs_services::spaces::deadlines_snapshot;
 use gs_services::workspace::all_sessions;
 
-use super::reach::{click_in_sight, every_key_clears_the_corner, open_the_corner_card};
+use super::reach::{click_in_sight, every_key_clears_the_corner, open_the_corner_card, press_counted};
+use super::screens_settings_agent::locked;
 use super::space_page_motion::next_frame;
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, ticked, views};
 use crate::frame::Frame;
@@ -479,10 +480,15 @@ fn corner_cards_live_wiring_answers_gaps_handles_overdue_and_starts_real_chats()
 	// 2. Multi-overdue notice: tick PS4 -> Mark done -> PS4 saved done, notice drops to single Lab 2 -> Not yet persists.
 	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", &format!("check-{ps4_id}")));
 	settle(&mut h.cx, h.window);
+	// The next deadline's card stands where this one stood, so a double-click's second press is not for it.
+	press_counted(&mut h.cx, h.window, &ctl("overdue-notice", "done"), 2);
+	assert!(shows(&mut h.cx, h.window, reg("scroll:overdue-notice")) && !locked(&mut h.cx, h.window, ctl("overdue-notice", "done")), "a second press marked a deadline done");
 	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", "done"));
 	h.until("PS4 marked done and Lab 2 shown alone", |cx, window, _| {
 		shows(cx, window, reg("overdue-notice")) && !shows(cx, window, reg("scroll:overdue-notice"))
 	});
+	press_counted(&mut h.cx, h.window, &ctl("overdue-notice", "not-yet"), 2);
+	assert!(shows(&mut h.cx, h.window, reg("overdue-notice")) && !locked(&mut h.cx, h.window, ctl("overdue-notice", "not-yet")), "a second press answered for the next deadline");
 	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", "not-yet"));
 	let lab2_check = lab2_id.clone();
 	h.until("Lab 2 saved as Not yet and overdue notice dismissed", |cx, window, _| {
