@@ -171,6 +171,26 @@ pub(crate) fn read_error(err: &io::Error, file: &Path) -> String {
 	}
 }
 
+/// A text's lines, each with its own line end: `\r\n`, `\n`, or the lone `\r` of an old Mac file. A
+/// text that ends in a line end has an empty last line.
+pub(crate) fn lines_with_ends(text: &str) -> Vec<&str> {
+	let mut lines = Vec::new();
+	let mut rest = text;
+	while let Some(at) = rest.find(['\n', '\r']) {
+		let end = at + if rest[at..].starts_with("\r\n") { 2 } else { 1 };
+		let (line, after) = rest.split_at(end);
+		lines.push(line);
+		rest = after;
+	}
+	lines.push(rest);
+	lines
+}
+
+/// A line of `lines_with_ends` without its line end.
+pub(crate) fn without_end(line: &str) -> &str {
+	line.trim_end_matches(['\r', '\n'])
+}
+
 /// A line cut to `GREP_MAX_LINE_LENGTH` UTF-16 units.
 pub(crate) fn truncate_grep_line(line: &str) -> (String, bool) {
 	if line.len() <= GREP_MAX_LINE_LENGTH || text::len16(line) <= GREP_MAX_LINE_LENGTH {

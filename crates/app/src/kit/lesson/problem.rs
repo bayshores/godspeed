@@ -239,14 +239,20 @@ fn problem_test(test: &TestWords, cx: &App) -> AnyElement {
 }
 
 fn matches_part_prefix(paragraph: &str, part: &str) -> bool {
-	let lower = paragraph.to_ascii_lowercase();
+	// The label may be bold.
+	let lower = paragraph.trim_start_matches(['*', '_']).to_ascii_lowercase();
 	let target = part.trim().trim_matches(|c| c == '(' || c == ')' || c == '.').to_ascii_lowercase();
 	if target.is_empty() {
 		return false;
 	}
-	// "Part ii" and "Part 10" also start with "Part i" and "Part 1", so the part's name must end there.
-	let named = lower.strip_prefix(&format!("part {target}")).is_some_and(|rest| !rest.starts_with(char::is_alphanumeric));
-	named || lower.starts_with(&format!("({target})")) || lower.starts_with(&format!("{target})")) || lower.starts_with(&format!("{target}."))
+	// "Part ii", "Part 10" and "Part 1.2" also start with "Part i" and "Part 1", so the part's name must end there.
+	let named = lower.strip_prefix(&format!("part {target}")).is_some_and(|rest| !rest.starts_with(char::is_alphanumeric) && !rest.strip_prefix('.').is_some_and(|more| more.starts_with(|c: char| c.is_ascii_digit())));
+	let after = lower.strip_prefix(&target).unwrap_or_default();
+	// "2.5 mol" is not part 2, nor is "i.e." part i. Chinese puts no space after "2.", so only plain letters count.
+	let dotted = after.strip_prefix('.').is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit() || (c.is_ascii_alphabetic() && !target.ends_with(|end: char| end.is_ascii_digit()))));
+	// "2.1 Find y" is part 2.1, where "2 blocks" is not part 2.
+	let spaced = target.contains('.') && after.starts_with([' ', '*', '_']);
+	named || dotted || spaced || after.starts_with(')') || lower.starts_with(&format!("({target})"))
 }
 
 fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, seen: &ProblemSeen, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -299,10 +305,10 @@ mod tests {
 
 	#[test]
 	fn a_paragraph_is_the_part_only_when_the_whole_name_matches() {
-		for (paragraph, part) in [("Part i. Show it", "i"), ("Part 1: find x", "(1)"), ("Part a: find x", "a"), ("Part a", "a"), ("(b) Find y", "b"), ("2. Find z", "2")] {
+		for (paragraph, part) in [("Part i. Show it", "i"), ("Part 1: find x", "(1)"), ("Part a: find x", "a"), ("Part a", "a"), ("(b) Find y", "b"), ("2. Find z", "2"), ("2.Find z", "2"), ("2.", "2"), ("2.\u{6c42}\u{538b}\u{5f3a}", "2"), ("Part 2.\u{6c42}\u{538b}\u{5f3a}", "2"), ("**(b)** Find y", "b"), ("**Part b.** Find y", "b"), ("**b.** Find y", "b"), ("2.1 Find y", "2.1")] {
 			assert!(matches_part_prefix(paragraph, part), "{paragraph:?} is part {part:?}");
 		}
-		for (paragraph, part) in [("Part ii. Show it", "i"), ("Part 10: find x", "1"), ("Part and parcel", "a"), ("Part a: find x", "")] {
+		for (paragraph, part) in [("Part ii. Show it", "i"), ("Part 10: find x", "1"), ("Part and parcel", "a"), ("Part a: find x", ""), ("2.5 mol of an ideal gas", "2"), ("1.0 kg block", "1"), ("i.e. it holds", "i"), ("A.C. voltage", "a"), ("2 blocks slide", "2"), ("2.10 Find y", "2.1"), ("Part 2.1: find y", "2"), ("* (b) is a row", "b")] {
 			assert!(!matches_part_prefix(paragraph, part), "{paragraph:?} is not part {part:?}");
 		}
 	}

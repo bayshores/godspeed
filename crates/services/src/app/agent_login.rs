@@ -16,6 +16,7 @@ use super::agent_folder::{folder_agent, start_command};
 use super::agent_health::{check_health, told};
 use super::agents::runtime;
 use crate::App;
+use crate::turns::lesson_session::forget_agents_sessions;
 
 #[derive(Default)]
 pub(crate) struct LoginState {
@@ -116,7 +117,7 @@ pub async fn start_login(app: &Arc<App>) -> Result<String, LoginError> {
 	let id = app.agents.login.next.fetch_add(1, Ordering::SeqCst);
 	*app.agents.login.signing.lock() = Signing::Running { agent, id, url: url.clone(), takes_code, control };
 	told(app);
-	let weak = Arc::downgrade(app);
+	let (weak, signed_in_on) = (Arc::downgrade(app), runtime);
 	tasks::detach("agent login", async move {
 		let result = ended.await.unwrap_or_else(|_| Err("the sign-in stopped".to_owned()));
 		let Some(app) = weak.upgrade() else { return };
@@ -132,7 +133,16 @@ pub async fn start_login(app: &Arc<App>) -> Result<String, LoginError> {
 			};
 		}
 		match result {
-			Ok(()) => check_health(&app),
+			Ok(()) => {
+				let now = super::agents::runtime(&app);
+				// Another agent was picked meanwhile and this one again: its program started signed out,
+				// and Codex reads its account only as it starts.
+				if now.agent() == agent && !Arc::ptr_eq(&now, &signed_in_on) {
+					now.forget_connection().await;
+					forget_agents_sessions(&app, agent);
+				}
+				check_health(&app);
+			}
 			Err(reason) => {
 				eprintln!("[agent login] {reason}");
 				told(&app);

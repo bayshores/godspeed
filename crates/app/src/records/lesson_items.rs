@@ -33,7 +33,10 @@ pub(crate) struct AnsweredRecord {
 	pub(crate) is_choice: bool,
 	/// The learner answered in the code box.
 	pub(crate) is_code: bool,
+	/// The options picked, or what was typed to a question without options.
 	pub(crate) given_text: Option<SharedString>,
+	/// The learner's own words to a question with options, beside a pick or in place of one.
+	pub(crate) own_words: Option<SharedString>,
 	pub(crate) dont_know: bool,
 	/// None while the answer is not graded, and on a prediction, which is never marked.
 	pub(crate) verdict: Option<Verdict>,
@@ -376,6 +379,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 			is_choice,
 			is_code,
 			given_text: None,
+			own_words: None,
 			dont_know: false,
 			verdict: Some(Verdict::Skipped),
 			right_text: None,
@@ -388,11 +392,11 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 	let given_text = if dont_know {
 		None
 	} else {
-		// The learner's own words can come with a pick, so both show.
 		let labels = details["answers"].items().iter().filter_map(|a| a["label"].as_str());
-		let chosen = labels.chain(details["other"].as_str()).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join(", ");
+		let chosen = labels.filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join(", ");
 		[Some(chosen.as_str()), details["code"].as_str(), details["text"].as_str()].into_iter().flatten().find(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
+	let own_words = details["other"].as_str().filter(|t| !dont_know && !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()));
 	let outcome = if dont_know {
 		Some(Verdict::DidntKnow)
 	} else {
@@ -419,7 +423,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 			explanation: args["explanation"].trimmed_shared(),
 		}
 	});
-	AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, is_code, given_text, dont_know, verdict, right_text, thinking, files: Vec::new(), more }
+	AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, is_code, given_text, own_words, dont_know, verdict, right_text, thinking, files: Vec::new(), more }
 }
 
 #[cfg(test)]
@@ -642,11 +646,12 @@ mod tests {
 	#[test]
 	fn words_typed_beside_a_pick_show_with_it() {
 		let args = json!({ "question": "When do you study?", "options": [{ "label": "Mornings", "value": "am" }, { "label": "Evenings", "value": "pm" }] });
-		let given = |details: Json| project_answered("a1", "ask_user_question", &args, &details, None).given_text;
 		let picked = json!([{ "index": 1, "label": "Mornings", "value": "am" }]);
-		assert_eq!(given(json!({ "answers": picked.clone(), "other": "only on weekdays" })).as_deref(), Some("Mornings, only on weekdays"));
-		assert_eq!(given(json!({ "answers": picked })).as_deref(), Some("Mornings"));
-		assert_eq!(given(json!({ "answers": [], "other": "At noon" })).as_deref(), Some("At noon"));
+		let both = json!({ "answers": picked.clone(), "other": "only on weekdays" });
+		for (details, given, own) in [(both, Some("Mornings"), Some("only on weekdays")), (json!({ "answers": picked }), Some("Mornings"), None), (json!({ "answers": [], "other": "At noon" }), None, Some("At noon"))] {
+			let answered = project_answered("a1", "ask_user_question", &args, &details, None);
+			assert_eq!((answered.given_text.as_deref(), answered.own_words.as_deref()), (given, own));
+		}
 	}
 
 	#[test]

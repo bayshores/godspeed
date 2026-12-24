@@ -7,6 +7,7 @@
 use std::sync::LazyLock;
 
 use gs_base::re::Re;
+use gs_json::Json;
 
 use super::content_reader::{SpanKind, read_content_spans};
 use super::quote_find::QuoteMiss;
@@ -125,8 +126,40 @@ pub fn cites_in_words(text: &str) -> String {
 	})
 }
 
+/// The fields of a question, a problem or its close whose words the learner reads.
+const SHOWN_FIELDS: [&str; 13] = ["question", "details", "context", "explanation", "correctAnswer", "statement", "modelSolution", "verdict", "label", "value", "description", "text", "title"];
+
+/// Writes out the source marks in the words a call shows: only a message draws a mark as a chip.
+/// An option and the right answer that names it change alike, so the answer still finds its option.
+pub fn write_out_shown_marks(args: &mut Json) {
+	let Some(fields) = args.as_obj_mut() else { return };
+	for name in SHOWN_FIELDS {
+		match fields.get_mut(name) {
+			Some(Json::Arr(texts)) => texts.iter_mut().for_each(write_out_marks),
+			Some(text) => write_out_marks(text),
+			None => {}
+		}
+	}
+	for name in ["options", "problems"] {
+		if let Some(Json::Arr(items)) = fields.get_mut(name) {
+			items.iter_mut().for_each(write_out_shown_marks);
+		}
+	}
+}
+
+/// Writes out the source marks in `text`, words that show outside a message.
+pub(crate) fn write_out_marks(text: &mut Json) {
+	let Some(shown) = text.as_str().filter(|shown| shown.contains("[[")) else { return };
+	let words = cites_in_words(shown);
+	if words != shown {
+		*text = words.trim_end().into();
+	}
+}
+
 #[cfg(test)]
 mod tests {
+	use gs_json::json;
+
 	use super::*;
 
 	const PASSAGE: &str = "[[f_1a2b3c4d5e6f:7]]";
@@ -221,5 +254,22 @@ mod tests {
 		assert_eq!(cites_in_words(&format!("A {FILE} B {WEB} C {PASSAGE}")), "A  (Week 6 slides.pdf, p. 12) B  (https://example.com/page) C ");
 		let text = "Nothing here, only [[1,2],[3,4]] and `[[x]]`.";
 		assert_eq!(cites_in_words(text), text);
+	}
+
+	#[test]
+	fn a_calls_shown_words_hold_no_marks_and_its_right_answer_still_names_its_option() {
+		let mut call = json!({
+			"question": format!("Which is freed? {PASSAGE}"),
+			"options": [{ "label": format!("The heap {PASSAGE}"), "value": "a" }, { "label": "`m[[0]]`" }, "plain"],
+			"correctAnswer": [format!("The heap {PASSAGE}")],
+			"starter": format!("# {PASSAGE}"),
+			"nodeId": "n1",
+		});
+		write_out_shown_marks(&mut call);
+		let heap = "The heap";
+		assert_eq!(call, json!({ "question": "Which is freed?", "options": [{ "label": heap, "value": "a" }, { "label": "`m[[0]]`" }, "plain"], "correctAnswer": [heap], "starter": format!("# {PASSAGE}"), "nodeId": "n1" }));
+		let mut list = json!({ "problems": [{ "number": "1", "text": format!("Prove it. {FILE}") }] });
+		write_out_shown_marks(&mut list);
+		assert_eq!(list["problems"][0]["text"].as_str(), Some("Prove it.  (Week 6 slides.pdf, p. 12)"));
 	}
 }

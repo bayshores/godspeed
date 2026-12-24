@@ -13,6 +13,7 @@ use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::derive::lesson_dock::PageBox;
 use crate::kit::lesson::review::FromEarlierRow;
+use crate::kit::tool_words::is_plain;
 use crate::motion::moment::Moment;
 use crate::motion::scroll::{Follow, Glide, ReadingPlace};
 use crate::records::lesson::{ApprovalItem, BackgroundJob, PendingQuestion, StepJump};
@@ -165,7 +166,9 @@ pub(crate) struct AnsweredBlock {
 	pub(crate) tool_call_id: SharedString,
 	pub(crate) question: SharedString,
 	pub(crate) options: Vec<SharedString>,
+	/// The options the learner picked.
 	pub(crate) answer_text: Option<SharedString>,
+	/// What the learner typed, which can come with a pick.
 	pub(crate) typed_answer: Option<TypedMath>,
 	pub(crate) dont_know: bool,
 	pub(crate) verdict: Option<Verdict>,
@@ -183,7 +186,7 @@ impl AnsweredBlock {
 	}
 
 	/// The learner's answer as its card writes it in words, if it does: a typed answer that is math,
-	/// or has math in it, is drawn instead.
+	/// or has math in it, is drawn instead, and so is a pick with math beside typed words.
 	pub(crate) fn answer_words(&self) -> Option<SharedString> {
 		if !self.shows_given() {
 			return None;
@@ -191,12 +194,16 @@ impl AnsweredBlock {
 		if self.dont_know {
 			return Some(gs_core::session::turn_cause::DONT_KNOW.into());
 		}
-		self.typed_answer.as_ref().map_or_else(|| self.answer_text.clone(), TypedMath::words)
+		match (&self.answer_text, &self.typed_answer) {
+			(Some(picked), Some(typed)) => typed.words().filter(|_| is_plain(picked)).map(|own| format!("{picked}, {own}").into()),
+			(_, Some(typed)) => typed.words(),
+			(picked, None) => picked.clone(),
+		}
 	}
 
 	pub(crate) fn from_record(record: AnsweredRecord) -> Self {
 		let (answer_text, typed_answer) = if record.is_choice || record.dont_know {
-			(record.given_text, None)
+			(record.given_text, record.own_words.map(TypedMath::new))
 		} else {
 			(None, record.given_text.map(if record.is_code { TypedMath::code } else { TypedMath::new }))
 		};
@@ -359,6 +366,27 @@ mod tests {
 		let items = project_chat(&chat).items;
 		let [RecordItem::Answered(answered)] = items.as_slice() else { panic!("expected one answered card: {items:?}") };
 		assert_eq!(AnsweredBlock::from_record(answered.clone()).answer_words().as_deref(), Some("a, b = b, a"));
+	}
+
+	/// The learner's own words to a question with options show as typed, never as Markdown.
+	#[test]
+	fn own_words_to_a_choice_question_show_as_they_were_typed() {
+		for (picked, own, label, shown) in [
+			("a", "__init__ runs *first*", "Mornings", Some("Mornings, __init__ runs *first*")),
+			("", "1. is wrong", "Mornings", Some("1. is wrong")),
+			("a", "only x", "$x^2$", None),
+		] {
+			let answers = if picked.is_empty() { json!([]) } else { json!([{ "index": 1, "label": label, "value": picked }]) };
+			let chat = json!({ "id": "chat_own", "kind": "study", "messages": [
+				{ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "ask_user_question", "arguments": { "question": "When?", "options": [{ "label": label, "value": "a" }, { "label": "Never", "value": "b" }] } }], "timestamp": 1 },
+				{ "role": "toolResult", "toolCallId": "q1", "toolName": "ask_user_question", "isError": false, "details": { "answers": answers, "other": own }, "timestamp": 2 }
+			] });
+			let items = project_chat(&chat).items;
+			let [RecordItem::Answered(answered)] = items.as_slice() else { panic!("expected one answered card: {items:?}") };
+			let block = AnsweredBlock::from_record(answered.clone());
+			assert_eq!(block.answer_words().as_deref(), shown, "{own}");
+			assert_eq!(block.typed_answer.map(|typed| typed.source.to_string()).as_deref(), Some(own));
+		}
 	}
 
 	#[gpui_kit::test]

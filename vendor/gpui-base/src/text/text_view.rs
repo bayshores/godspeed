@@ -221,7 +221,7 @@ pub(super) fn linked_image(
 
 /// How far the pointer may slip between a press and its release in a click, as
 /// in gpui's own clicks.
-const CLICK_SLIP: f64 = 2.;
+pub(crate) const CLICK_SLIP: f64 = 2.;
 
 /// Modified for godspeed: opens the link that `link_at` finds under the pointer
 /// when the same button was pressed and released on it. A link can be drawn in

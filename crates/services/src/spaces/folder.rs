@@ -17,7 +17,7 @@ use gs_files::walk::{Skip, SkippedFiles, Walk, walk_linked_folder};
 use gs_json::{Json, Obj, json};
 
 use super::vault_skip::{godspeeds_new_notes, scan_skip};
-use super::files::{LIST_NOT_SAVED, drop_file, import_running, new_file_id};
+use super::files::{FILE_NOT_REMOVED, drop_file, import_running, new_file_id};
 use super::folder_triage::{GoneFiles, settle_changes, triage_done};
 use super::pipeline::enqueue_file;
 use super::state::SeenFile;
@@ -143,7 +143,7 @@ pub(crate) fn unlink_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json
 			if let Some(current) = app.stores.spaces.get_space(space_id)
 				&& !drop_file(app, &current, file, false)
 			{
-				return fail("save_failed", LIST_NOT_SAVED);
+				return fail("save_failed", FILE_NOT_REMOVED);
 			}
 		}
 		app.spaces.folder_scans.lock().remove(space_id);

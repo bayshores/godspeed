@@ -1169,7 +1169,8 @@ fn parse_paragraph(
 
 /// Definitions may follow their references or live inside a container. The
 /// parser normalizes identifiers; CommonMark uses the first definition.
-fn collect_definitions(node: &Node, definitions: &mut BTreeMap<String, LinkMark>) {
+fn collect_definitions(node: &Node, definitions: &mut BTreeMap<String, LinkMark>, cx: &mut NodeContext) {
+    cx.has_footnotes |= matches!(node, Node::FootnoteDefinition(_));
     if let Node::Definition(def) = node {
         definitions
             .entry(def.identifier.clone())
@@ -1181,14 +1182,14 @@ fn collect_definitions(node: &Node, definitions: &mut BTreeMap<String, LinkMark>
     }
     if let Some(children) = node.children() {
         for child in children {
-            collect_definitions(child, definitions);
+            collect_definitions(child, definitions, cx);
         }
     }
 }
 
 fn ast_to_document(source: &str, root: mdast::Node, cx: &mut NodeContext) -> ParsedDocument {
     let mut definitions = BTreeMap::new();
-    collect_definitions(&root, &mut definitions);
+    collect_definitions(&root, &mut definitions, cx);
     for (identifier, definition) in definitions {
         cx.add_ref(identifier.into(), definition);
     }

@@ -622,7 +622,7 @@ mod tests {
 
 	#[test]
 	fn an_answer_given_elsewhere_prints_as_the_window_shows_it_with_a_picks_number_and_its_verdict() {
-		let card = |given: Option<&str>, dont_know, verdict| AnsweredRecord { tool_call_id: "q".into(), question: "Which holds an address?".into(), options: vec!["An int".into(), "A pointer".into()], is_choice: true, is_code: false, given_text: given.map(Into::into), dont_know, verdict, right_text: Some("A pointer".into()), thinking: None, files: Vec::new(), more: None };
+		let card = |given: Option<&str>, dont_know, verdict| AnsweredRecord { tool_call_id: "q".into(), question: "Which holds an address?".into(), options: vec!["An int".into(), "A pointer".into()], is_choice: true, is_code: false, own_words: None, given_text: given.map(Into::into), dont_know, verdict, right_text: Some("A pointer".into()), thinking: None, files: Vec::new(), more: None };
 		let picked = json!({ "answers": [{ "index": 2, "label": "A pointer" }] });
 		assert_eq!(answered_text(SentFrom::Window, &picked, &card(Some("A pointer"), false, Some(Verdict::Right))), "You answered in godspeed: 2. A pointer\nRight.");
 		let wrong = json!({ "answers": [{ "index": 1, "label": "An int" }] });
@@ -630,7 +630,7 @@ mod tests {
 		assert_eq!(answered_text(SentFrom::Window, &json!({ "dontKnow": true }), &card(None, true, Some(Verdict::DidntKnow))), "You answered in godspeed: I don't know\nDidn't know. The answer: A pointer");
 		assert_eq!(answered_text(SentFrom::Window, &wrong, &card(Some("An int"), false, None)), "You answered in godspeed: 1. An int\nThe answer: A pointer", "a missed prediction");
 		let and_words = json!({ "answers": [{ "index": 1, "label": "An int" }], "other": "only sometimes" });
-		assert_eq!(answered_text(SentFrom::Window, &and_words, &AnsweredRecord { right_text: None, ..card(Some("An int, only sometimes"), false, None) }), "You answered in godspeed: 1. An int, only sometimes");
+		assert_eq!(answered_text(SentFrom::Window, &and_words, &AnsweredRecord { own_words: Some("only sometimes".into()), right_text: None, ..card(Some("An int"), false, None) }), "You answered in godspeed: 1. An int, only sometimes");
 		let written = AnsweredRecord { is_choice: false, options: Vec::new(), right_text: None, ..card(Some("It holds an address."), false, None) };
 		assert_eq!(answered_text(SentFrom::Window, &json!({ "text": "It holds an address." }), &written), "You answered in godspeed: It holds an address.", "the teacher's grade comes in its words");
 	}

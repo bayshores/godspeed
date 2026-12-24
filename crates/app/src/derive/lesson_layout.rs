@@ -1,7 +1,7 @@
 //! Pure layout and projection models for the single-column lesson page:
 //! - `step_sheets`: grouping chat messages into step and problem sheets with hanging labels
 //! - `problem_message`: formatting picked problem choices and optional work text for Send
-//! - `themed_figure` & `figure_size`: recoloring teacher-drawn SVG figures into Quiet's palette
+//! - `figure_size`: the size a teacher-drawn SVG figure declares
 
 use std::collections::HashMap;
 
@@ -166,20 +166,6 @@ pub(crate) fn problem_message(picked: &[usize], work: &str) -> String {
 	if text.is_empty() { sentence } else { format!("{sentence}\n\n{text}") }
 }
 
-/// Replaces the four figure color CSS variables (`ink`, `soft`, `accent`, `paper`) with `inks`.
-/// Returns `None` when the SVG declares none of them (it brings its own colors for a white sheet).
-pub(crate) fn themed_figure(svg: &str, inks: [&str; 4]) -> Option<String> {
-	let pairs = [("var(--ink)", inks[0]), ("var(--soft)", inks[1]), ("var(--accent)", inks[2]), ("var(--paper)", inks[3])];
-	if !pairs.iter().any(|(name, _)| svg.contains(name)) {
-		return None;
-	}
-	let mut out = svg.to_owned();
-	for (name, hex) in pairs {
-		out = out.replace(name, hex);
-	}
-	Some(out)
-}
-
 /// Reads an SVG root's declared pixel width (and optional height).
 pub(crate) fn figure_size(svg: &str) -> Option<(f32, Option<f32>)> {
 	let start = svg.find("<svg")?;
@@ -286,14 +272,8 @@ mod tests {
 	}
 
 	#[test]
-	fn themed_figure_recolors_only_variable_svgs_and_reads_root_size() {
-		let svg = r#"<svg width="320" height="180" viewBox="0 0 320 180"><path stroke="var(--ink)" fill="var(--paper)"/></svg>"#;
-		let recolored = themed_figure(svg, ["#1c1917", "#78716c", "#c2410c", "#faf8f5"]).expect("has theme vars");
-		assert!(recolored.contains(r##"stroke="#1c1917""##));
-		assert!(recolored.contains(r##"fill="#faf8f5""##));
-		assert_eq!(figure_size(&recolored), Some((320., Some(180.))));
-		let plain = r#"<svg viewBox="0 0 100 50"><rect fill="blue"/></svg>"#;
-		assert_eq!(themed_figure(plain, ["#000", "#666", "#f00", "#fff"]), None);
-		assert_eq!(figure_size(plain), None);
+	fn a_figures_size_is_read_from_its_root() {
+		assert_eq!(figure_size(r#"<svg width="320" height="180" viewBox="0 0 320 180"><path/></svg>"#), Some((320., Some(180.))));
+		assert_eq!(figure_size(r#"<svg viewBox="0 0 100 50"><rect fill="blue"/></svg>"#), None);
 	}
 }

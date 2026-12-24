@@ -325,7 +325,7 @@ impl Frame {
 					self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
 					let saved = self.lesson_draft(&ask_draft_key());
 					let open_file = self.view_state.state().open_right_file(id).cloned();
-					let inline_file = open_file.as_ref().map(|open| (open.file_id.clone(), self.space_file_name(id, &open.file_id, cx)));
+					let inline_file = open_file.as_ref().map(|open| (id.clone(), open.file_id.clone()));
 					if let Some(open) = open_file {
 						self.files.update(cx, |files, cx| files.preview_space_file_at(id, open.file_id, open.page, cx));
 					}

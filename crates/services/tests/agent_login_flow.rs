@@ -90,5 +90,37 @@ async fn claude_code_signs_in_from_the_card_one_sign_in_at_a_time() {
 	assert_eq!((logged_in(&view).as_str(), view["login"].clone()), (Some("passed"), Json::Null));
 	let view = pick(&app, claude(&dir)).await;
 	assert_eq!(view["login"]["failed"].as_str(), Some("the sign-in didn't finish within 5 minutes"));
+	codex_signed_in_while_claude_code_was_picked(&dir).await;
 	let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Codex that reads its account as it starts, as the real one does. Its sign-in, once `finish`
+/// is there, is written for the next start.
+async fn codex_signed_in_while_claude_code_was_picked(dir: &Path) {
+	let body = r#"if [ "$1" = --version ]; then echo 'codex-cli 0.169.0'; exit 0; fi
+account=$(cat "$dir/account" 2>/dev/null || echo null)
+while read -r line; do
+	id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+	case "$line" in
+	*account/login/start*)
+		echo "{\"id\":$id,\"result\":{\"type\":\"chatgpt\",\"loginId\":\"l1\",\"authUrl\":\"https://auth.openai.com/a\"}}"
+		tries=0
+		while [ ! -e "$dir/finish" ] && [ $tries -lt 400 ]; do sleep 0.05; tries=$((tries + 1)); done
+		echo '{"type":"chatgpt","planType":"plus"}' > "$dir/account"
+		echo '{"method":"account/login/completed","params":{"loginId":"l1","success":true,"error":null}}' ;;
+	*account/read*) echo "{\"id\":$id,\"result\":{\"account\":$account,\"requiresOpenaiAuth\":true}}" ;;
+	*\"id\"*) echo "{\"id\":$id,\"result\":{}}" ;;
+	esac
+done
+"#;
+	program(dir, "codex", body);
+	let app = app(dir);
+	let view = pick(&app, codex(dir)).await;
+	assert_eq!(logged_in(&view).as_str(), Some("failed"));
+	assert_eq!(start_login(&app).await, Ok("https://auth.openai.com/a".to_owned()));
+	pick(&app, claude(dir)).await;
+	let view = pick(&app, codex(dir)).await;
+	assert_eq!((logged_in(&view).as_str(), view["login"]["url"].as_str()), (Some("failed"), Some("https://auth.openai.com/a")));
+	fsx::write_text_atomic(&dir.join("finish"), "").unwrap();
+	view_when(&app, |view| view["login"] == Json::Null && view["checking"] == Json::Bool(false) && logged_in(view).as_str() == Some("passed")).await;
 }

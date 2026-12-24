@@ -5,6 +5,7 @@ pub mod schema;
 
 pub mod compaction;
 pub mod download_slug;
+pub mod figure;
 pub mod plan;
 pub mod jobs;
 pub mod probe;

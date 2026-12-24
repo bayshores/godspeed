@@ -19,7 +19,7 @@ use gs_files::text::{is_readable_space_file, looks_like_text};
 use gs_json::{Json, Obj, json};
 
 use super::folder::remove_copy_dir;
-use super::folder_ops::{move_to_trash, trash_tree_entry};
+use super::folder_ops::{move_to_trash, trash_tree_entry, validate_entry_name};
 use super::space_card::space_file_path;
 use super::pipeline::enqueue_file;
 use super::text_cache::drop_file_texts;
@@ -124,6 +124,9 @@ pub(super) fn patch_file(app: &Arc<App>, space_id: &str, file_id: &str, patch: P
 /// Said when a change to a file could not be saved.
 pub(super) const LIST_NOT_SAVED: &str = "Could not save the file list.";
 
+/// The refusal when `drop_file` says no: its facts or the list could not be saved.
+pub(super) const FILE_NOT_REMOVED: &str = "Could not take the file out of the space.";
+
 /// `patch_file` for a change the learner or the teacher asked for: one that was not saved is an
 /// error, never told as done.
 fn save_file_change(app: &Arc<App>, space_id: &str, file_id: &str, patch: Patch) -> SpaceOutcome<Json> {
@@ -157,6 +160,7 @@ pub(super) fn is_teachers_copy(file: &Json) -> bool {
 /// learner's own file by that name is never written over. Ok holds the file and whether it was
 /// replaced; Err is the words for the agent.
 pub(crate) fn write_agent_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: FileKind) -> Result<(Json, bool), String> {
+	validate_entry_name(&safe_name(name)).map_err(|failure| failure.error)?;
 	let record = app.stores.spaces.get_space(space_id);
 	let same = record.as_ref().and_then(|r| file_named(r, name)).cloned();
 	let written = match same {
@@ -385,7 +389,7 @@ pub fn trash_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome
 			move_to_trash(Path::new(&copy), file["name"].str_or_empty())?;
 		}
 		if !drop_file(app, &record, file, true) {
-			return fail("save_failed", LIST_NOT_SAVED);
+			return fail("save_failed", FILE_NOT_REMOVED);
 		}
 	}
 	Ok(())
@@ -672,6 +676,18 @@ mod tests {
 		let (again, replaced) = write(b"Veins and stomata.");
 		assert_eq!(first["name"].as_str(), Some(format!("{}.md", "a".repeat(197)).as_str()));
 		assert!(replaced && again["id"] == first["id"], "{again:?}");
+	}
+
+	/// Windows takes none of these signs in a name, and `C:` leads out of the folder there.
+	#[test]
+	fn a_name_the_disk_cannot_take_is_refused_before_anything_is_written() {
+		let app = test_app(&scratch_dir("windows-signs"));
+		for (at, name) in ["HW 3: plan.md", "C: pointers.md", "What is a limit?.md"].into_iter().enumerate() {
+			let id = app.stores.spaces.create_space(&json!({ "name": format!("Space {at}") })).unwrap()["id"].str_or_empty().to_owned();
+			let written = write_agent_file(&app, &id, name, b"Sets.", FileKind::Study);
+			assert_eq!(written.as_ref().is_err_and(|why| why.contains("Pick another name.")), cfg!(windows), "{name}: {written:?}");
+			assert_eq!(app.stores.spaces.get_space(&id).unwrap()["files"].items().len(), usize::from(cfg!(unix)), "{name}");
+		}
 	}
 
 	#[test]

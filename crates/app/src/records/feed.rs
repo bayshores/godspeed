@@ -96,10 +96,10 @@ impl Snapshot {
 		self.lessons.ready().is_some_and(|lessons| lessons.iter().any(|lesson| lesson.space_id.is_none()))
 	}
 
-	/// The name of the space's file `file_id`; its id while the space's files are being read.
-	pub(crate) fn space_file_name(&self, space_id: &SharedString, file_id: &SharedString) -> SharedString {
+	/// The name of the space's file `file_id`; None while the space's files are being read.
+	pub(crate) fn space_file_name(&self, space_id: &SharedString, file_id: &SharedString) -> Option<SharedString> {
 		let files = self.progress.get(space_id).and_then(|read| read.ready()).map(|progress| progress.space_files.as_slice()).unwrap_or_default();
-		files.iter().find(|file| &file.id == file_id).map_or_else(|| file_id.clone(), |file| file.name.clone())
+		files.iter().find(|file| &file.id == file_id).map(|file| file.name.clone())
 	}
 
 	/// True when `space_id` has a linked folder or any study files; the bar offers to add a folder only

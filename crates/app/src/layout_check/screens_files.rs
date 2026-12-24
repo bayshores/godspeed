@@ -15,17 +15,20 @@ use gs_services::spaces::add_copied_file;
 use super::reach::click_in_sight;
 use super::rules::Found;
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
+use super::screens_ask::{sample_models, unhealthy_setup};
 use super::screens_moves::new_space;
 use super::screens_one_window::{PROB, one_window_snapshot};
 use super::scroll_glides::{down, wheel};
 use super::{HEIGHT, WIDTHS, check_dialog_rules, check_frame_rules, click_and_settle, label_of, max_channel_diff, open_in, overlay_breaches, sample_pixel, settle, show_sidebar, sidebar_shown};
+use crate::derive::settings_agent::AgentHealthSummary;
 use crate::headless;
 use crate::kit::{ctl, reg};
+use crate::pages::ask::AskFixture;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
 use crate::records::files::{FileOrigin, FilePreviewData};
-use crate::records::files_ops::link_folder_now;
+use crate::records::files_ops::{link_folder_now, move_entry_now};
 
 /// A file of the sample space that lives in its linked folder, and one copied into the space.
 pub(super) const LINKED: &str = "f_l1";
@@ -251,4 +254,40 @@ fn an_open_file_rewritten_on_disk_keeps_the_place_it_is_read_at() {
 	app.events.emit(EventKind::SpacesChanged, json!({}));
 	wait_until(&mut cx, window, "the new words", |cx| reads(cx, "New title"));
 	assert!((down(&scroll) - read_at).abs() < 0.5, "the file went from {read_at} to {} as its new words came", down(&scroll));
+}
+
+/// A chat about the open file names it as it is called now, also when it was renamed while open.
+#[test]
+fn a_chat_about_an_open_file_uses_the_name_it_has_now() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let course = app.paths.home.join("course");
+	std::fs::create_dir_all(&course).unwrap();
+	write_atomic(&course.join("week1.md"), b"# Eigenvalues\n", None).unwrap();
+	link_folder_now(&app, &space_id, &course.to_string_lossy()).unwrap();
+	let (mut cx, window, frame) = open_live(app.clone(), 1440., Place::Space { id: space_id.clone().into(), page: SpacePage::Progress });
+	let id_of = |cx: &mut HeadlessAppContext, name: &str| {
+		cx.update(|cx| {
+			let progress = frame.read(cx).feed().read(cx).data().progress.get(space_id.as_str())?.ready()?;
+			progress.space_files.iter().find(|file| file.name.as_ref() == name).map(|file| file.id.clone())
+		})
+	};
+	wait_until(&mut cx, window, "the linked file", |cx| id_of(cx, "week1.md").is_some());
+	let file = id_of(&mut cx, "week1.md").unwrap();
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.open_right_file(space_id.clone().into(), file.clone(), 1, false, cx)));
+	settle(&mut cx, window);
+
+	move_entry_now(&app, &space_id, "week1.md", "Eigenvalues.md").unwrap();
+	wait_until(&mut cx, window, "the new name", |cx| id_of(cx, "Eigenvalues.md").is_some());
+	assert_eq!(id_of(&mut cx, "Eigenvalues.md"), Some(file), "the rename changed which file it is, so the check saw nothing");
+	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
+	let ready = AgentHealthSummary { askable: true, title: None, detail: None, fix: None, ..unhealthy_setup() };
+	cx.update(|cx| {
+		ask.update(cx, |page, cx| page.set_fixture(AskFixture { models: sample_models(), health: ready }, cx));
+		let writing = ask.read(cx).writing().clone();
+		writing.update(cx, |box_, cx| box_.set_text("What is on page 2?".to_owned(), cx));
+		ask.update(cx, |page, cx| page.submit_box(cx));
+	});
+	wait_until(&mut cx, window, "the chat", |_| !app.stores.chats.list_chats().is_empty());
+	assert_eq!(app.stores.chats.list_chats()[0]["title"].as_str(), Some("What is on page 2? (about Eigenvalues.md)"));
 }

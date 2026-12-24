@@ -123,7 +123,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 	let show_given = block.shows_given();
 	let answer_room = rooms.clone();
-	let compact_answer = (!open && show_given).then(|| summary_answer(block, at, a_ink, answer_lit.clone(), window, cx)).flatten();
+	let compact_answer = (!open && show_given).then(|| given_answer(block, at, (Role::Ui, a_ink, true), answer_lit.clone(), window, cx)).flatten();
 	let compact_answer = compact_answer.map(|answer| div().max_w(relative(0.42)).min_w_0().child(answer).on_prepaint(move |drawn, _, _| answer_room.set([answer_room.get()[0], Some(drawn.size.width)])));
 
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink).into_any_element();
@@ -216,7 +216,8 @@ fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), a_in
 	let quiet = cx.look().tokens.text.two;
 	let more = block.more.as_ref();
 	let kind = more.map(|more| Words::new(more.kind.clone(), Role::Ui, quiet).named("lesson", &format!("answered-{at}-kind")));
-	let given = show_given.then(|| shown_answer(block, at, a_ink, answer_lit, window, cx)).flatten();
+	let given_ink = if block.dont_know { quiet } else { a_ink };
+	let given = show_given.then(|| given_answer(block, at, (Role::Talk, given_ink, false), answer_lit, window, cx)).flatten();
 	let right = right_answer(block, at, false, window, cx);
 	let others = more.map_or(&[][..], |more| more.others.as_slice()).iter().enumerate();
 	let others: Vec<AnyElement> = others.map(|(nth, other)| tool_text(&format!("answered-{at}-other-{nth}"), other, (Role::Talk, quiet, false), Vec::new(), window, cx)).collect();
@@ -239,8 +240,7 @@ fn right_answer(block: &AnsweredBlock, at: usize, folded: bool, window: &mut Win
 	let role = if folded { Role::Ui } else { Role::Talk };
 	let words = match (&block.right_text, &block.typed_right) {
 		(Some(text), _) => tool_text(&name, text, (role, ink, folded), Vec::new(), window, cx),
-		(None, Some(typed)) if folded => drawn_on_a_line(typed, &name, ink, Vec::new(), window, cx),
-		(None, Some(typed)) => drawn(typed, &name, (role, ink, false), Vec::new(), window, cx),
+		(None, Some(typed)) => typed_part(typed, &name, (role, ink, folded), Vec::new(), window, cx),
 		(None, None) => return None,
 	};
 	let row = h_flex().w_full().gap(px(8.));
@@ -253,21 +253,31 @@ fn right_answer(block: &AnsweredBlock, at: usize, folded: bool, window: &mut Win
 	Some(row.child(div().flex_1().min_w_0().child(words)).into_any_element())
 }
 
-/// The folded card's answer, on one line cut to its room.
-fn summary_answer(block: &AnsweredBlock, at: usize, ink: Hsla, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	if block.dont_know {
-		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Ui, ink).named("lesson", &format!("answered-{at}")).cut().highlighted(lit).into_any_element());
+/// The learner's answer: on the one line of a folded card, cut to its room, or wrapping. Typed words
+/// show after the options picked with them.
+fn given_answer(block: &AnsweredBlock, at: usize, (role, ink, one_line): (Role, Hsla, bool), lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let name = format!("answered-{at}");
+	let look = (role, ink, one_line);
+	if block.dont_know || (block.answer_text.is_some() && block.typed_answer.is_some()) {
+		if let Some(words) = block.answer_words() {
+			return Some(as_written(&name, &words, look, lit));
+		}
+		let picked = block.answer_text.as_ref().map(|text| tool_text(&name, text, look, Vec::new(), window, cx));
+		let own = block.typed_answer.as_ref().map(|typed| typed_part(typed, &format!("{name}-own"), look, Vec::new(), window, cx));
+		let parts = [picked, own].into_iter().flatten().map(|part| div().min_w_0().child(part));
+		let row = if one_line { h_flex() } else { v_flex() };
+		return Some(row.w_full().gap(px(8.)).children(parts).into_any_element());
 	}
 	if let Some(typed) = &block.typed_answer {
-		return Some(drawn_on_a_line(typed, &format!("answered-{at}"), ink, lit, window, cx));
+		return Some(typed_part(typed, &name, look, lit, window, cx));
 	}
-	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Ui, ink, true), lit, window, cx))
+	block.answer_text.as_ref().map(|text| tool_text(&name, text, look, lit, window, cx))
 }
 
-/// A typed answer on the one line of a folded card.
-fn drawn_on_a_line(typed: &TypedMath, name: &str, ink: Hsla, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let answer = drawn(typed, name, (Role::Ui, ink, true), lit, window, cx);
-	if typed.laid.is_none() {
+/// A typed answer in an answered card, on the one line of a folded one or on lines of its own.
+fn typed_part(typed: &TypedMath, name: &str, (role, ink, one_line): (Role, Hsla, bool), lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let answer = drawn(typed, name, (role, ink, one_line), lit, window, cx);
+	if typed.laid.is_none() || !one_line {
 		return answer;
 	}
 	// Drawn math has no ellipsis: the row shows its start and clips the rest, on purpose.
@@ -421,17 +431,6 @@ pub(crate) fn thinking_row(
 			.child(body_el)
 	};
 	box_el.test_support().into_any_element()
-}
-
-fn shown_answer(block: &AnsweredBlock, at: usize, ink: Hsla, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let tokens = &cx.look().tokens;
-	if block.dont_know {
-		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Talk, tokens.text.two).named("lesson", &format!("answered-{at}")).highlighted(lit).into_any_element());
-	}
-	if let Some(typed) = &block.typed_answer {
-		return Some(drawn(typed, &format!("answered-{at}"), (Role::Talk, ink, false), lit, window, cx));
-	}
-	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Talk, ink, false), lit, window, cx))
 }
 
 /// A typed answer: math is drawn as the writing box's band drew it, on a line of its own, words

@@ -5,11 +5,9 @@
 use std::sync::{Arc, Weak};
 
 use gpui_kit::{App, Global, Hsla, RenderImage, SharedString};
+use gs_core::session::figure::recolored;
 use image::{Frame, RgbaImage};
 use resvg::{tiny_skia, usvg};
-
-use crate::derive::lesson_layout::themed_figure;
-use crate::look::ActiveLook as _;
 
 /// Maximum cached decoded pictures and rasterized SVG figures kept in memory. Pictures on the
 /// screen stay past it: letting one go would decode it again on every frame.
@@ -244,7 +242,7 @@ type Rgba8 = [u8; 4];
 
 struct CachedVisual {
 	svg: SharedString,
-	inks: [Rgba8; 4],
+	inks: [Rgba8; 3],
 	generation: u64,
 	state: VisualState,
 }
@@ -266,8 +264,8 @@ fn hex_of(c: Rgba8) -> String {
 	}
 }
 
-/// Draws `svg` over `bg`, or over nothing when it has none, so the glass behind shows.
-fn rasterize_svg(svg: &str, bg: Option<Rgb>) -> Result<(Arc<RenderImage>, f32, f32), String> {
+/// Draws `svg` over `bg`, or over nothing when it has none, with its width and height.
+fn rasterize_svg(svg: &str, bg: Option<Rgb>) -> Result<(tiny_skia::Pixmap, f32, f32), String> {
 	let fontdb = crate::reading::diagram_render::shared_svg_fonts().0.clone();
 	let opts = usvg::Options { font_family: String::new(), font_size: 14.0, languages: vec!["en".to_owned()], fontdb, ..usvg::Options::default() };
 	let tree = usvg::Tree::from_str(svg, &opts).map_err(|err| err.to_string())?;
@@ -292,7 +290,11 @@ fn rasterize_svg(svg: &str, bg: Option<Rgb>) -> Result<(Arc<RenderImage>, f32, f
 	}
 	let transform = tiny_skia::Transform::from_translate(-min_x, -min_y).post_scale(px_w as f32 / w, px_h as f32 / h);
 	resvg::render(&tree, transform, &mut pixmap.as_mut());
-	// gpui takes straight BGRA, and the pixmap holds premultiplied RGBA.
+	Ok((pixmap, w, h))
+}
+
+/// `pixmap` as gpui draws it: gpui takes straight BGRA, and the pixmap holds premultiplied RGBA.
+fn image_of(pixmap: &tiny_skia::Pixmap) -> Result<Arc<RenderImage>, String> {
 	let bgra: Vec<u8> = pixmap
 		.pixels()
 		.iter()
@@ -301,21 +303,39 @@ fn rasterize_svg(svg: &str, bg: Option<Rgb>) -> Result<(Arc<RenderImage>, f32, f
 			[c.blue(), c.green(), c.red(), c.alpha()]
 		})
 		.collect();
-	let image = RgbaImage::from_raw(px_w, px_h, bgra).ok_or("figure buffer size mismatch")?;
-	Ok((Arc::new(RenderImage::new([Frame::new(image)])), w, h))
+	let image = RgbaImage::from_raw(pixmap.width(), pixmap.height(), bgra).ok_or("figure buffer size mismatch")?;
+	Ok(Arc::new(RenderImage::new([Frame::new(image)])))
 }
 
-fn render_themed_svg(svg: &str, inks: [Rgba8; 4]) -> Result<(Arc<RenderImage>, f32, f32), String> {
-	let hexes = [hex_of(inks[0]), hex_of(inks[1]), hex_of(inks[2]), hex_of(inks[3])];
-	let themed = themed_figure(svg, [&hexes[0], &hexes[1], &hexes[2], &hexes[3]]);
-	let (shown, bg) = match &themed {
-		Some(recolored) => (recolored.as_str(), None),
-		None => (svg, Some([255, 255, 255])),
+/// A pixel drawn with black paper, `dark`, with the paper in it cut out, so the glass behind the
+/// figure shows there. `light` is the pixel drawn with white paper: the paper is what differs.
+fn without_paper(dark: tiny_skia::PremultipliedColorU8, light: tiny_skia::PremultipliedColorU8) -> tiny_skia::PremultipliedColorU8 {
+	let paper = light.red().saturating_sub(dark.red()).max(light.green().saturating_sub(dark.green())).max(light.blue().saturating_sub(dark.blue()));
+	let alpha = dark.alpha().saturating_sub(paper);
+	let [red, green, blue] = [dark.red(), dark.green(), dark.blue()].map(|part| part.min(alpha));
+	tiny_skia::PremultipliedColorU8::from_rgba(red, green, blue, alpha).unwrap_or(dark)
+}
+
+/// The figure in `inks` over nothing, its paper cut out of what it covers. One that brings its own
+/// colors is drawn on a white sheet.
+fn render_themed_svg(svg: &str, inks: [Rgba8; 3]) -> Result<(Arc<RenderImage>, f32, f32), String> {
+	let [ink, soft, accent] = inks.map(hex_of);
+	let on = |paper: &str| recolored(svg, [&ink, &soft, &accent, paper]);
+	let (Some(dark), Some(light)) = (on("#000000"), on("#ffffff")) else {
+		let (sheet, w, h) = rasterize_svg(svg, Some([255, 255, 255]))?;
+		return Ok((image_of(&sheet)?, w, h));
 	};
-	rasterize_svg(shown, bg)
+	let (mut picture, w, h) = rasterize_svg(&dark, None)?;
+	if light != dark {
+		let (light, _, _) = rasterize_svg(&light, None)?;
+		for (pixel, light) in picture.pixels_mut().iter_mut().zip(light.pixels()) {
+			*pixel = without_paper(*pixel, *light);
+		}
+	}
+	Ok((image_of(&picture)?, w, h))
 }
 
-fn request_visual(svg: &SharedString, inks: [Rgba8; 4], async_render: bool, cx: &mut App) -> VisualState {
+fn request_visual(svg: &SharedString, inks: [Rgba8; 3], async_render: bool, cx: &mut App) -> VisualState {
 	let hit = {
 		let cache = cx.default_global::<VisualCache>();
 		if let Some(pos) = cache.entries.iter().position(|entry| entry.inks == inks && entry.svg == *svg) {
@@ -381,23 +401,15 @@ fn request_visual(svg: &SharedString, inks: [Rgba8; 4], async_render: bool, cx: 
 	VisualState::Pending
 }
 
-pub(super) fn cached_visual(svg: &SharedString, inks: [Rgba8; 4], cx: &mut App) -> VisualState {
+pub(super) fn cached_visual(svg: &SharedString, inks: [Rgba8; 3], cx: &mut App) -> VisualState {
 	request_visual(svg, inks, cfg!(not(test)), cx)
 }
 
 /// The inks a figure is drawn in: text, quiet text (the neutral `PICTURE_INK`, so a figure is not
-/// made again as the tint glides, and the quiet one at 70%), the space's readable spot accent, and
-/// the well it lies in with its own alpha, so the picture is clear where nothing is drawn.
-pub(super) fn figure_inks(accent: Hsla, cx: &App) -> [Rgba8; 4] {
+/// made again as the tint glides, and the quiet one at 70%), and the space's readable spot accent.
+pub(super) fn figure_inks(accent: Hsla) -> [Rgba8; 3] {
 	let solid = |c: Rgb, alpha: u8| [c[0], c[1], c[2], alpha];
-	let well = cx.look().tokens.surface.well;
-	[solid(PICTURE_INK, u8::MAX), solid(PICTURE_INK, QUIET_ALPHA), solid(rgb(accent), u8::MAX), solid(rgb(well), (well.a * 255.).round() as u8)]
-}
-
-/// The figure's SVG as shown, recolored in `inks` when it can be, so a download matches the page.
-pub(super) fn shown_svg(svg: &str, inks: [Rgba8; 4]) -> SharedString {
-	let hexes = inks.map(hex_of);
-	themed_figure(svg, [&hexes[0], &hexes[1], &hexes[2], &hexes[3]]).map_or_else(|| SharedString::from(svg.to_owned()), SharedString::from)
+	[solid(PICTURE_INK, u8::MAX), solid(PICTURE_INK, QUIET_ALPHA), solid(rgb(accent), u8::MAX)]
 }
 
 #[cfg(test)]
@@ -447,10 +459,9 @@ mod tests {
 		for (wide, high) in [(600, 1500), (300, 4000), (3000, 400), (320, 200)] {
 			let svg = format!(r##"<svg width="{wide}" height="{high}" viewBox="0 0 {wide} {high}" xmlns="http://www.w3.org/2000/svg"><rect width="{wide}" height="{high}" fill="#eeeeee"/></svg>"##);
 			let (img, w, h) = rasterize_svg(&svg, None).expect("svg rasterizes");
-			let size = img.size(0);
-			let (across, down) = (size.width.0 as f32 / w, size.height.0 as f32 / h);
+			let (across, down) = (img.width() as f32 / w, img.height() as f32 / h);
 			assert!((across / down - 1.).abs() < 0.01, "{wide} x {high} is drawn {across} times as wide and {down} times as high");
-			assert!(size.width.0.max(size.height.0) <= 2048, "{wide} x {high} is drawn too large: {size:?}");
+			assert!(img.width().max(img.height()) <= 2048, "{wide} x {high} is drawn too large: {} x {}", img.width(), img.height());
 		}
 	}
 
@@ -460,23 +471,30 @@ mod tests {
 		let (img, w, h) = rasterize_svg(svg, Some([20, 20, 20])).expect("svg rasterizes");
 		assert!(w > 360.0, "expected viewport width to expand past 360 for overflowing right-edge label, got {w}");
 		assert!((h - 120.0).abs() < 1.0, "height unchanged: {h}");
-		let size = img.size(0);
-		let bg = [20u8, 20, 20];
-		let scale_x = size.width.0 as f32 / w;
-		let start_x = (360.0 * scale_x).floor() as u32;
-		let frame_bytes = img.as_bytes(0).expect("rendered bgra frame bytes");
-		let stride = (size.width.0 as usize) * 4;
-		let mut right_ink = 0usize;
-		for y in 0..(size.height.0 as usize) {
-			for x in (start_x as usize)..(size.width.0 as usize) {
-				let at = y * stride + x * 4;
-				let px = &frame_bytes[at..at + 4];
-				if px[0].abs_diff(bg[2]) > 30 || px[1].abs_diff(bg[1]) > 30 || px[2].abs_diff(bg[0]) > 30 {
-					right_ink += 1;
-				}
-			}
-		}
+		let start_x = (360.0 * img.width() as f32 / w).floor() as usize;
+		let past_edge = img.pixels().chunks(img.width() as usize).flat_map(|row| &row[start_x..]);
+		let right_ink = past_edge.filter(|px| [px.red(), px.green(), px.blue()].iter().any(|part| part.abs_diff(20) > 30)).count();
 		assert!(right_ink > 20, "right-edge label pixels past x=360 were clipped (right_ink={right_ink}, w={w})");
+	}
+
+	/// The figure's pixel at (`x`, `y`) of its view box as straight red, green, blue and alpha.
+	fn pixel_of(svg: &str, (x, y): (u32, u32)) -> [u8; 4] {
+		let (image, w, _) = render_themed_svg(svg, figure_inks(gpui_kit::hsla(0.6, 1., 0.5, 1.))).expect("the figure draws");
+		let wide = image.size(0).width.0 as u32;
+		let scale = wide / w as u32;
+		let at = ((y * scale * wide + x * scale) * 4) as usize;
+		let pixel = &image.as_bytes(0).expect("one frame")[at..at + 4];
+		[pixel[2], pixel[1], pixel[0], pixel[3]]
+	}
+
+	#[test]
+	fn paper_hides_what_is_under_it_and_shows_the_glass() {
+		let svg = r#"<svg width="100" height="40" viewBox="0 0 100 40" xmlns="http://www.w3.org/2000/svg"><line x1="0" y1="20" x2="100" y2="20" stroke="var(--ink)" stroke-width="6"/><circle cx="50" cy="20" r="12" fill="var(--paper)"/><rect x="80" y="0" width="20" height="40" fill="var(--accent)"/><rect x="86" y="10" width="8" height="20" fill="var(--paper)"/></svg>"#;
+		let [red, green, blue] = PICTURE_INK;
+		assert_eq!(pixel_of(svg, (20, 20)), [red, green, blue, 255], "the line beside the circle");
+		assert_eq!(pixel_of(svg, (50, 20))[3], 0, "the line under the paper circle still shows");
+		assert_eq!(pixel_of(svg, (83, 20))[3], 255, "the accent box");
+		assert_eq!(pixel_of(svg, (90, 20))[3], 0, "paper on the accent is clear");
 	}
 
 	#[gpui_kit::test]

@@ -76,7 +76,7 @@ impl AskModel {
 		let data = feed.data();
 		let open = open_refs(data);
 		let space = new_chat_space(Some(active_space), &open).cloned();
-		let file = page.inline_file.clone().map(|(id, name)| FileFact { id, name });
+		let file = page.inline_file.as_ref().zip(page.inline_file_name(cx)).map(|((_, id), name)| FileFact { id: id.clone(), name });
 		let ideas = Rc::new(IdeaFacts::of_space(data, space.as_ref().map(|space| &space.id), file));
 
 		let writing = page.writing.read(cx);

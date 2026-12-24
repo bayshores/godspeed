@@ -230,16 +230,13 @@ fn label_of(line: &str) -> Option<(LabelStyle, &str)> {
 const PART_LETTERS: std::ops::RangeInclusive<char> = 'a'..='h';
 const ROMAN: [&str; 10] = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"];
 
-/// The most labels a piece holds: `check_piece` keeps no more.
-const MAX_LABELS: usize = 26;
-
 /// The lines that label a problem's parts: the first way of labelling (in brackets before a
 /// closing bracket before a dot; letters before roman numerals before numbers) that runs in order
 /// from its first label over two or more lines. None when a line after the first, which can hold
 /// the problem's own number, has a label outside that run: the run can be a list inside a part.
 fn part_labels(lines: &[Line]) -> Vec<PieceLabel> {
 	let orders: [&dyn Fn(usize) -> Option<String>; 3] =
-		[&|n| (b'a'..=b'z').nth(n).map(|letter| char::from(letter).to_string()), &|n| ROMAN.get(n).map(|r| (*r).to_owned()), &|n| (n < MAX_LABELS).then(|| (n + 1).to_string())];
+		[&|n| (b'a'..=b'z').nth(n).map(|letter| char::from(letter).to_string()), &|n| ROMAN.get(n).map(|r| (*r).to_owned()), &|n| Some((n + 1).to_string())];
 	for style in [LabelStyle::Paren, LabelStyle::Close, LabelStyle::Dot] {
 		for order in orders {
 			let mut found = Vec::new();
@@ -415,7 +412,7 @@ mod tests {
 		}
 		assert_eq!(labels(&["(2) A problem", "(a) one", "(b) two"]), ["a", "b"], "the problem's own number is no part");
 		let numbered = |count: usize| labels(&(1..=count).map(|n| format!("({n}) a sum")).collect::<Vec<_>>().iter().map(String::as_str).collect::<Vec<_>>());
-		assert_eq!((numbered(26).len(), numbered(30).len()), (26, 0), "a piece holds at most 26");
+		assert_eq!((numbered(26).len(), numbered(30).len()), (26, 30));
 		assert_eq!(labels(&["(i) 1", "(ii) 2", "(iii) 3", "(iv) 4", "(v) 5", "(vi) 6", "(vii) 7", "(viii) 8", "(ix) 9", "(x) 10", "(xi) 11", "(xii) 12"]), Vec::<String>::new());
 	}
 

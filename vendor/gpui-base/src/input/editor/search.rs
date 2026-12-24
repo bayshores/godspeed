@@ -246,13 +246,16 @@ impl<M: InputModeKind> InputBaseState<M> {
         let direction = matcher
             .has_next_without_wrap()
             .then_some(MoveDirection::Down);
-        if direction.is_none() {
-            matcher.set_current_match_index(0);
-        }
-        matcher.begin_replacement();
         let range_utf16 = self.range_to_utf16(&range);
         self.scroll_to(next.end, direction, cx);
         self.replace_text_in_range_silent(Some(range_utf16), replacement, window, cx);
+        // Modified for godspeed: the new words can hold the searched word themselves, so the next
+        // match is the first one after them, and the first of all once none is left.
+        self.sync_search_matcher();
+        let end = range.start + replacement.len();
+        let matcher = &mut self.search_session.matcher;
+        let ix = matcher.matched_ranges.partition_point(|found| found.start < end);
+        matcher.set_current_match_index(if ix == matcher.len() { 0 } else { ix });
         true
     }
 

@@ -87,10 +87,7 @@ impl Runtime {
 				None => return Ok(Update::Unknown { command: if cfg!(windows) { AGY_INSTALL_WIN } else { AGY_INSTALL_UNIX } }),
 			},
 		};
-		let existing_launch = match existing {
-			Some(program) => Some(env.launch(program).await?),
-			None => None,
-		};
+		let was_missing = existing.is_none();
 		// A Codex app-server kept for the next session runs the old program, and on Windows
 		// keeps its file from being replaced.
 		self.forget_connection().await;
@@ -100,14 +97,11 @@ impl Runtime {
 		let (told, lines) = mpsc::unbounded_channel();
 		let env_after = env.clone();
 		let checked = async move {
-			let launch = match existing_launch {
-				Some(launch) => launch,
-				None => {
-					env_after.refresh().await;
-					let program = env_after.find_agent(agent).await?;
-					env_after.launch(program).await?
-				}
-			};
+			if was_missing {
+				env_after.refresh().await;
+			}
+			// Looked for again: an update can put the program in another place.
+			let launch = env_after.launch(env_after.find_agent(agent).await?).await?;
 			let vars_after = env_after.vars().await;
 			new_enough(binary_name(agent), &launch, &vars_after, floor(agent)).await
 		};

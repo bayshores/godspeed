@@ -418,6 +418,22 @@ shortcuts_done:
     Exec '"${exe}"'
 SectionEnd
 
+; An open ${APP_NAME} keeps its files, and removing the rest would leave half an app with no entry to
+; remove it by. Mode \`a\` makes a missing file, so that is asked first.
+Function un.onInit
+check_app:
+  IfFileExists "${exe}" 0 app_closed
+  ClearErrors
+  FileOpen $R3 "${exe}" a
+  IfErrors app_open
+  FileClose $R3
+  Goto app_closed
+app_open:
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${APP_NAME} is still open. Close it, then press Retry." /SD IDCANCEL IDRETRY check_app
+  Abort
+app_closed:
+FunctionEnd
+
 ; Removes only what this installer put there, since the folder may be one the learner picked.
 Section "Uninstall"
 ${w.shortcuts.map((lnk) => `  Delete "${lnk}"`).join("\n")}

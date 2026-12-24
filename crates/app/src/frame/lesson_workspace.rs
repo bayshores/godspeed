@@ -105,7 +105,7 @@ impl Frame {
 			let file_id = space.as_ref().and_then(|space| Some(self.view_state.state().open_right_file(space)?.file_id.clone()));
 			let ideas_key = (fv.deadlines, fv.progress, file_id.clone());
 			self.models.lesson.of((space_teacher, fv.models, changes.lesson, space.clone(), dock_key, ideas_key), || {
-				let file = space.as_ref().zip(file_id).map(|(space, id)| FileFact { name: feed.data().space_file_name(space, &id), id });
+				let file = space.as_ref().zip(file_id).and_then(|(space, id)| Some(FileFact { name: feed.data().space_file_name(space, &id)?, id }));
 				let ideas = IdeaFacts::of_space(feed.data(), space.as_ref(), file);
 				LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, dock_width, ideas)
 			})

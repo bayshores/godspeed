@@ -39,6 +39,13 @@ async fn claude_code_updates_itself_and_each_line_it_prints_is_told() {
 }
 
 #[tokio::test]
+async fn an_update_that_moves_the_program_is_checked_where_it_is_now() {
+	let programs = claude("update-moved", "mkdir -p \"$HOME/.local/bin\"; sed 's/2.1.327/2.1.340/' \"$dir/claude\" > \"$HOME/.local/bin/claude\"; chmod +x \"$HOME/.local/bin/claude\"; echo 2.1.340 > \"$dir/version\"; rm \"$dir/claude\"; echo 'Successfully updated'");
+	let (_, _, ended) = ran(programs.claude_runtime(None).update().await).await;
+	assert_eq!(ended, Ok(()));
+}
+
+#[tokio::test]
 async fn an_update_that_fails_or_leaves_the_agent_old_says_its_last_line_of_errors_or_else_of_output() {
 	for (name, script, why) in [
 		("update-refused", "echo 'Error: EACCES: permission denied' >&2; echo 'Updating...'; exit 1", "Error: EACCES: permission denied"),

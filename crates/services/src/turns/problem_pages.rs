@@ -7,7 +7,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use gs_agent::tools::ports::ProblemPages;
 use gs_core::messages::quote_find::{find_end, find_starts};
-use gs_core::spaces::page_piece::check_piece;
+use gs_core::spaces::page_piece::{MAX_LABELS, check_piece};
 use gs_json::{Json, json};
 use gs_pdf::{FindWords, Found, Piece};
 
@@ -49,7 +49,9 @@ impl ProblemPages for SpacePages {
 /// the file it was cut from.
 fn piece_json(file_id: &str, version: Option<&str>, piece: &Piece) -> Result<Json, String> {
 	let parts: Vec<Json> = piece.parts.iter().map(|p| json!({ "page": p.page, "crop": [p.crop.left, p.crop.top, p.crop.right, p.crop.bottom], "aspect": p.aspect })).collect();
-	let labels: Vec<Json> = piece.labels.iter().map(|l| json!({ "label": l.label, "page": l.page, "y": l.y })).collect();
+	// A longer run is a list inside the problem, not its parts.
+	let parts_named = if piece.labels.len() > MAX_LABELS { &[] } else { &piece.labels[..] };
+	let labels: Vec<Json> = parts_named.iter().map(|l| json!({ "label": l.label, "page": l.page, "y": l.y })).collect();
 	let mark = piece.mark.map_or(Json::Null, |m| json!({ "page": piece.parts[0].page, "x": m.x, "y": m.y, "width": m.w, "height": m.h }));
 	check_piece(&json!({ "fileId": file_id, "contentFp": version, "parts": parts, "labels": labels, "mark": mark }))
 }
@@ -114,6 +116,9 @@ impl SpacePages {
 
 #[cfg(test)]
 mod tests {
+	use gs_pdf::PageCrop;
+	use gs_pdf::piece::{PieceLabel, PiecePart};
+
 	use super::*;
 	use crate::app::test_support::{pdfium_app, scratch_dir};
 	use crate::turns::lesson_problems::lesson_problem_list;
@@ -163,6 +168,17 @@ mod tests {
 		// Page 2 is off by one for a problem on page 1: the page before is tried.
 		let off = cut(&pages, json!({ "fileId": WORKSHEET, "page": 2, "starts": "1. First problem", "ends": "2. Second problem" }), None).await.unwrap();
 		assert_eq!(off["piece"]["parts"][0]["page"].as_f64(), Some(1.0));
+	}
+
+	#[test]
+	fn more_labels_than_a_piece_holds_are_no_parts_and_refuse_nothing() {
+		let shown_labels = |count: usize| {
+			let labels = (1..=count).map(|n| PieceLabel { label: n.to_string(), page: 1, y: 0.5 }).collect();
+			let crop = PageCrop { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 };
+			let piece = Piece { parts: vec![PiecePart { page: 1, crop, aspect: 1.0 }], labels, mark: None, text: String::new() };
+			piece_json(WORKSHEET, None, &piece).unwrap()["labels"].items().len()
+		};
+		assert_eq!((shown_labels(MAX_LABELS), shown_labels(MAX_LABELS + 1)), (MAX_LABELS, 0));
 	}
 
 	#[tokio::test]

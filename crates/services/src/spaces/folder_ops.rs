@@ -12,7 +12,7 @@ use gs_files::text::is_readable_space_file;
 use gs_files::walk::is_ignored_name;
 use gs_json::{Json, json};
 
-use super::files::{LIST_NOT_SAVED, drop_file, import_running, mutate_files};
+use super::files::{FILE_NOT_REMOVED, drop_file, import_running, mutate_files};
 use super::folder_watch::suppress_watch_echo;
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
 use crate::App;
@@ -269,7 +269,7 @@ pub(super) fn trash_tree_entry(app: &Arc<App>, space_id: &str, rel_path: &str) -
 		seen.retain(|k, _| k != &norm && !k.starts_with(&prefix));
 	}
 	app.events.emit(EventKind::FolderTreeChanged, json!({ "spaceId": space_id }));
-	if saved { Ok(()) } else { fail("save_failed", LIST_NOT_SAVED) }
+	if saved { Ok(()) } else { fail("save_failed", FILE_NOT_REMOVED) }
 }
 
 #[cfg(test)]

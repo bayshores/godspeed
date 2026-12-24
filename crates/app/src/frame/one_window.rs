@@ -52,11 +52,6 @@ impl Frame {
 		Rc::new(move |room, outgoing, window, cx| quiet::progress(&model, room, outgoing, window, cx))
 	}
 
-	/// Resolves a space file's display name from `Feed`, falling back to `file_id`.
-	pub(super) fn space_file_name(&self, space_id: &SharedString, file_id: &SharedString, cx: &App) -> SharedString {
-		self.feed.read(cx).data().space_file_name(space_id, file_id)
-	}
-
 	/// Opens `file_id` at 1-based `page` inside `workspace_key`'s right-column `File` tab, switching
 	/// to `RightTab::File` without replacing the middle sheet; the open file brings the column.
 	pub(crate) fn open_right_file(
@@ -74,8 +69,7 @@ impl Frame {
 		self.files.update(cx, |files, cx| files.preview_space_file_at(&workspace_key, file_id.clone(), page, cx));
 		self.lesson.update(cx, |lesson, cx| lesson.file_shown(Some(&file_id), cx));
 		self.progress.read(cx).file_place.ask();
-		let name = self.space_file_name(&workspace_key, &file_id, cx);
-		self.ask_page.update(cx, |ask, cx| ask.set_inline_file(Some((file_id, name)), cx));
+		self.ask_page.update(cx, |ask, cx| ask.set_inline_file(Some((workspace_key, file_id)), cx));
 		self.changes.progress += 1;
 		self.changes.lesson += 1;
 		cx.notify();

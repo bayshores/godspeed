@@ -1389,6 +1389,7 @@ impl Render for TextViewState {
         let node_cx = NodeContext {
             offset: self.parsed_content.node_cx.offset,
             link_refs: self.parsed_content.node_cx.link_refs.clone(),
+            has_footnotes: self.parsed_content.node_cx.has_footnotes,
             style: self.text_view_style.clone(),
             code_block_actions: self.code_block_actions.clone(),
             code_block_highlighter: self.code_block_highlighter.clone(),
@@ -1523,12 +1524,12 @@ impl Future for UpdateFuture {
                         merge_pending_options(&mut options, self.rx.as_ref().get_ref());
 
                     let mut res = parse_content(self.format, self.content.clone(), &options);
-                    // Modified for godspeed: a link reads as one only when it is parsed together
-                    // with its definition, which can stand before or after it, so a text that
-                    // holds a definition is parsed whole.
+                    // Modified for godspeed: a link or a footnote's mark reads as one only when it
+                    // is parsed together with its definition, which can stand before or after it,
+                    // so a text that holds a definition is parsed whole.
                     if options.append
                         && let Ok(content) = &res
-                        && !content.node_cx.link_refs.is_empty()
+                        && (content.node_cx.has_footnotes || !content.node_cx.link_refs.is_empty())
                     {
                         options.pending_text = content.document.source.to_string();
                         options.append = false;
@@ -1662,9 +1663,11 @@ fn parse_content(
             .extend(Arc::unwrap_or_clone(new_document.blocks));
         // Modified for godspeed: the render looks a link's address up here.
         content.node_cx.link_refs.extend(node_cx.link_refs);
+        content.node_cx.has_footnotes |= node_cx.has_footnotes;
     } else {
         content.document = new_document;
         content.node_cx.link_refs = node_cx.link_refs;
+        content.node_cx.has_footnotes = node_cx.has_footnotes;
     }
 
     Ok(content)
@@ -2701,6 +2704,22 @@ mod tests {
             let parsed = cx.update(|cx| cx.new(|cx| TextViewState::markdown(&text, cx)));
             cx.run_until_parked();
             assert_eq!(parsed_blocks(&streamed, cx), parsed_blocks(&parsed, cx));
+        }
+    }
+
+    #[gpui::test]
+    fn a_streamed_footnote_matches_a_full_parse(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut text = "Heat rises[^1].".to_string();
+        let streamed = cx.update(|cx| cx.new(|cx| TextViewState::markdown(&text, cx)));
+        cx.run_until_parked();
+        for piece in ["\n\nMore.", "\n\n[^1]: Warm air", " is lighter.", "\n\nAgain[^1]."] {
+            text.push_str(piece);
+            streamed.update(cx, |state, cx| state.push_str(piece, cx));
+            cx.run_until_parked();
+            let parsed = cx.update(|cx| cx.new(|cx| TextViewState::markdown(&text, cx)));
+            cx.run_until_parked();
+            assert_eq!(parsed_blocks(&streamed, cx), parsed_blocks(&parsed, cx), "after {piece:?}");
         }
     }
 

@@ -46,7 +46,8 @@ pub(crate) struct AskPage {
 	pub(super) health: AgentHealthSummary,
 	pub(super) setup: Entity<AgentSetupState>,
 	pub(crate) quick_check: AskQuickCheck,
-	/// Space file currently open inline in Space's middle sheet (`(file_id, file_name)`), if any.
+	/// The file open beside the box, as its space's id and its own. Its name is read when it is
+	/// needed, since the learner may rename the file while it is open.
 	pub(super) inline_file: Option<(SharedString, SharedString)>,
 	pub(super) _writing_sub: Subscription,
 	pub(super) _setup_sub: Subscription,
@@ -265,14 +266,19 @@ impl AskPage {
 		}
 	}
 
-	/// Sets or clears the space file currently open in the right column so the composer can start a
-	/// chat about it directly and include its filename in the opening prompt.
+	/// Sets or clears the file open beside the box, `(space id, file id)`, so a chat can start about it.
 	pub(crate) fn set_inline_file(&mut self, file: Option<(SharedString, SharedString)>, cx: &mut Context<Self>) {
 		if self.inline_file != file {
 			self.inline_file = file;
 			self.sync_writing_box(cx);
 			cx.notify();
 		}
+	}
+
+	/// The name of the file open beside the box; None while its space's files are being read.
+	pub(super) fn inline_file_name(&self, cx: &App) -> Option<SharedString> {
+		let (space, file_id) = self.inline_file.as_ref()?;
+		self.feed.read(cx).data().space_file_name(space, file_id)
 	}
 
 	pub(super) fn sync_writing_box(&mut self, cx: &mut Context<Self>) {

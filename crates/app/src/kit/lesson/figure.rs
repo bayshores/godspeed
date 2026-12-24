@@ -11,8 +11,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, Hsla, ImageSource, Pixels, SharedString, TestSupportExt as _, Window, div, img, pattern_slash, px, relative};
+use gs_core::session::figure::on_a_sheet;
 
-use super::figure_image::{VisualState, cached_visual, figure_inks, inked_image, picture_on, shown_svg};
+use super::figure_image::{VisualState, cached_visual, figure_inks, inked_image, picture_on};
 use crate::derive::lesson_dock::{PageBox, PageSpot};
 use crate::derive::lesson_layout::figure_size;
 use crate::kit::figure_sheet::{figure_key, figure_sheet};
@@ -107,7 +108,7 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name:
 	}
 	let tokens = &cx.look().tokens;
 	let (radius_row, tone) = (tokens.radius.row, tokens.text.two);
-	let inks = figure_inks(accent, cx);
+	let inks = figure_inks(accent);
 	let (rendered, nat_w, nat_h) = match cached_visual(&fig.svg, inks, cx) {
 		VisualState::Ready(image, w, h) => (image, w, h),
 		VisualState::Pending => {
@@ -123,10 +124,9 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name:
 	};
 	let disp_w = figure_size(&fig.svg).map_or(nat_w, |(w, _)| w.max(nat_w)).min(640.0);
 	let aspect = (nat_w / nat_h.max(1.0)).clamp(0.25, 8.0);
-	let svg = shown_svg(&fig.svg, inks);
-	let (save_page, open_page, open_svg) = (page.clone(), page.clone(), fig.svg.clone());
+	let (save_page, open_page, svg, open_svg) = (page.clone(), page.clone(), fig.svg.clone(), fig.svg.clone());
 	let download = figure_key("lesson", &format!("{name}-download"), IconName::Download, "Download", tone).on_click(move |_, _, cx| {
-		let bytes = svg.as_bytes().to_vec();
+		let bytes = on_a_sheet(&svg).into_bytes();
 		save_page.update(cx, |page, cx| page.save_file(FIGURE_FILE, bytes, cx));
 	});
 	let enlarge = figure_key("lesson", &format!("{name}-open"), IconName::Maximize, "Enlarge", tone).on_click(move |_, window, cx| {
@@ -173,7 +173,7 @@ pub(crate) fn enlarged_page((bytes, printed, mark, view): PageShown<'_>, height:
 
 /// The figure fitted in a pan and zoom view `height` tall, for the enlarged view over the lesson.
 pub(crate) fn enlarged_figure((svg, accent, view): (&SharedString, Hsla, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let inks = figure_inks(accent, cx);
+	let inks = figure_inks(accent);
 	let fill = cx.look().tokens.surface.well;
 	match cached_visual(svg, inks, cx) {
 		VisualState::Ready(image, w, h) => {

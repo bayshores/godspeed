@@ -124,6 +124,11 @@ describe("standalone GPUI packaging templates and naming", () => {
 		assert.ok(uninstall.includes('RMDir "$INSTDIR"'));
 		assert.ok(!uninstall.includes('RMDir /r "$INSTDIR"'));
 		assert.ok(uninstall.includes(`DeleteRegKey ${appId}`));
+
+		// It asks to close an open app before it removes anything, and a silent one stops.
+		const asks = nsi.slice(nsi.indexOf("Function un.onInit"), nsi.indexOf('Section "Uninstall"'));
+		assert.match(asks, /IfFileExists "\$INSTDIR\\godspeed\.exe" 0 app_closed[\s\S]*FileOpen \$R3 "\$INSTDIR\\godspeed\.exe" a\n/);
+		assert.match(asks, /IfErrors app_open[\s\S]*\/SD IDCANCEL IDRETRY check_app\n  Abort\n/);
 	});
 
 	it("lets no packager write its own files into the downloads folder", () => {

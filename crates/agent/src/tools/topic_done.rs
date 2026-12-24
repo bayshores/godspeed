@@ -9,7 +9,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use gs_base::{clock, text};
 use gs_core::contracts::chat::{TOPIC_DONE_NO_OPENER_TEXT, TOPIC_DONE_STORED_TEXT, TOPIC_DONE_TOOL};
-use gs_core::messages::citations::CheckedMarks;
+use gs_core::messages::citations::{CheckedMarks, write_out_shown_marks};
 use gs_core::messages::quote_find::QuoteMiss;
 use gs_core::session::argument_heal::heal_encoded_arguments;
 use gs_core::session::question_core::{quiz_input_object, quiz_input_problems};
@@ -110,12 +110,13 @@ fn at_path(path: &str, lines: Vec<String>) -> impl Iterator<Item = String> {
 	lines.into_iter().map(move |line| if line.starts_with(|c: char| c.is_ascii_lowercase()) { format!("{path}.{line}") } else { format!("{path}: {line}") })
 }
 
-/// Heals a nested object against its own schema, in place.
+/// Prepares a nested quiz as the registry prepares a quiz of its own, in place.
 fn heal_at(parent: &mut Json, key: &str, schema: &Json) {
 	if let Some(obj) = parent.as_obj_mut()
 		&& let Some(value) = obj.get(key).filter(|v| v.as_obj().is_some())
 	{
-		let healed = heal_encoded_arguments(value, schema);
+		let mut healed = heal_encoded_arguments(value, schema);
+		write_out_shown_marks(&mut healed);
 		obj.insert(key, healed);
 	}
 }
@@ -397,6 +398,16 @@ mod tests {
 				"opener.quiz.nodeId \"cross-val\" matches no node in this session's plan map. Copy one of the plan's node ids exactly (n3, n4, n5).",
 			]
 		);
+	}
+
+	#[test]
+	fn a_nested_quiz_shows_no_source_mark() {
+		let (tool, _) = tool_on(Vec::new());
+		let marked = json!("Because. [[f_1a2b3c4d5e6f:7]]");
+		let args = with(with(sent(), &["review", "explanation"], marked.clone()), &["opener", "quiz", "explanation"], marked);
+		let prepared = tool.prepare_arguments(args).unwrap();
+		assert_eq!(prepared["review"]["explanation"], json!("Because."));
+		assert_eq!(prepared["opener"]["quiz"]["explanation"], json!("Because."));
 	}
 
 	#[tokio::test]

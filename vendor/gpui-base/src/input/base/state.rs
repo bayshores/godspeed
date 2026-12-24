@@ -51,6 +51,7 @@ use crate::input::{
     element::RIGHT_MARGIN, layout::LastLayout,
 };
 use crate::overscroll::Overscroll;
+use crate::text::CLICK_SLIP;
 use crate::{AutoScroll, StepAction, TestSupportExt as _};
 
 pub(super) const EDITOR_ELEMENT_ID: &str = "input-state";
@@ -368,6 +369,15 @@ impl ColumnarPoint {
     }
 }
 
+/// The press a block selection grows from.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ColumnarPress {
+    start: ColumnarPoint,
+    /// Modified for godspeed: where an Alt click that added a caret was pressed, until the pointer
+    /// drags away from it. A click's small slip would drop every other caret.
+    waits_at: Option<Point<Pixels>>,
+}
+
 /// The document and selections a paste was asked to replace, taken when the
 /// `Paste` action ran so a clipboard read that resolves later can tell
 /// whether it still applies. See [`InputBaseState::paste_target`].
@@ -515,8 +525,8 @@ pub struct InputBaseState<M: InputModeKind> {
     /// The current edit batch, copied into an event when a change is emitted.
     pub(super) last_input_edits: Vec<(InputEdit, Rope)>,
     pub(super) selecting: bool,
-    /// Anchor point of an in-progress columnar (block) selection.
-    pub(super) column_select_start: Option<ColumnarPoint>,
+    /// The press of an in-progress columnar (block) selection.
+    pub(super) column_select_start: Option<ColumnarPress>,
     /// The selection a long press made, with its handles and edit menu.
     pub(super) touch_selection: super::touch::TouchSelection,
     pub(crate) disabled: bool,
@@ -2072,12 +2082,12 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// To get current and next line indent, to return more depth one.
     pub(super) fn indent_of_next_line(&mut self) -> String {
         let end = self.active_selection().end;
-        self.indent_of_next_line_at(self.cursor(), end)
+        self.indent_of_next_line_at(end)
     }
 
-    /// Get indent string of the next line, relative to the given `offset`, the caret of a selection
-    /// that ends at `end`.
-    pub(super) fn indent_of_next_line_at(&mut self, offset: usize, end: usize) -> String {
+    /// Get indent string of the next line, relative to the given `offset`, the end of a selection:
+    /// its caret stands at the start when it was made backward.
+    pub(super) fn indent_of_next_line_at(&mut self, offset: usize) -> String {
         if self.is_single_line() {
             return "".into();
         }
@@ -2101,16 +2111,10 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         // Modified for godspeed: the indentation after the selection's end moves down with the text,
         // so only the part of that line's indentation before the end is added.
-        let end_line_start = self.text.line_start_offset(self.text.offset_to_point(end).row);
-        let mut end_indent: String = self
-            .text
-            .slice(end_line_start..)
-            .chars()
-            .take_while(|c| c.is_whitespace() && !matches!(c, '\n' | '\r'))
-            .collect();
-        if end - end_line_start < end_indent.len() {
-            end_indent.truncate(end - end_line_start);
-            return end_indent;
+        let column = offset - current_line_start_pos;
+        if column < current_indent.len() {
+            current_indent.truncate(column);
+            return current_indent;
         }
 
         for c in self.text.slice(next_line_start_pos..).chars() {
@@ -2533,7 +2537,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                 let mut edits: Vec<(Range<usize>, String)> = Vec::with_capacity(selections.len());
                 for sel in &selections {
                     let indent = if self.is_code_editor() {
-                        self.indent_of_next_line_at(sel.cursor_offset(), sel.end)
+                        self.indent_of_next_line_at(sel.end)
                     } else {
                         String::new()
                     };
@@ -2979,7 +2983,10 @@ impl<M: InputModeKind> InputBaseState<M> {
             {
                 // Alt+Shift starts a block; Linux also accepts Ghostty's Ctrl+Alt.
                 // Mark selecting so the drag handler extends the block.
-                self.column_select_start = Some(ColumnarPoint::new(offset, columns_past_line_end));
+                self.column_select_start = Some(ColumnarPress {
+                    start: ColumnarPoint::new(offset, columns_past_line_end),
+                    waits_at: None,
+                });
                 self.selecting = true;
                 self.move_to_with_affinity(offset, None, line_end_affinity, cx);
                 return;
@@ -2987,7 +2994,10 @@ impl<M: InputModeKind> InputBaseState<M> {
                 self.add_cursor_at(offset, cx);
                 // Keep click-to-add behavior, but use this press as the block
                 // anchor if the user continues dragging with the left button.
-                self.column_select_start = Some(ColumnarPoint::new(offset, columns_past_line_end));
+                self.column_select_start = Some(ColumnarPress {
+                    start: ColumnarPoint::new(offset, columns_past_line_end),
+                    waits_at: Some(event.position),
+                });
                 return;
             }
         }
@@ -4421,12 +4431,20 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         }
 
-        self.auto_scroll.last_drag_position = Some(event.position);
         let (offset, line_end_affinity, columns_past_line_end) =
             self.resolve_mouse_position(event.position);
-        if let Some(start) = self.column_select_start {
-            let end = ColumnarPoint::new(offset, columns_past_line_end);
-            self.build_columnar_selection(start, end, cx);
+        let end = ColumnarPoint::new(offset, columns_past_line_end);
+        if let Some(press) = &mut self.column_select_start
+            && let Some(pressed) = press.waits_at
+        {
+            if (event.position - pressed).magnitude() <= CLICK_SLIP || end == press.start {
+                return;
+            }
+            press.waits_at = None;
+        }
+        self.auto_scroll.last_drag_position = Some(event.position);
+        if let Some(press) = self.column_select_start {
+            self.build_columnar_selection(press.start, end, cx);
         } else {
             self.select_to_with_affinity(offset, line_end_affinity, cx);
         }
@@ -4440,9 +4458,9 @@ impl<M: InputModeKind> InputBaseState<M> {
                 if let Some(pos) = state.auto_scroll.last_drag_position {
                     let (offset, line_end_affinity, columns_past_line_end) =
                         state.resolve_mouse_position(pos);
-                    if let Some(start) = state.column_select_start {
+                    if let Some(press) = state.column_select_start {
                         let end = ColumnarPoint::new(offset, columns_past_line_end);
-                        state.build_columnar_selection(start, end, cx);
+                        state.build_columnar_selection(press.start, end, cx);
                     } else {
                         state.select_to_with_affinity(offset, line_end_affinity, cx);
                     }
@@ -13697,6 +13715,74 @@ mod tests {
     mod godspeed {
         use super::*;
 
+        /// An Alt click whose pointer slips a little still only adds its caret; a drag still makes
+        /// a block, which follows the pointer back to where it began.
+        #[gpui::test]
+        fn an_alt_click_that_slips_keeps_the_other_carets(cx: &mut TestAppContext) {
+            cx.update(crate::init);
+            let view = InputView::<EditorMode>::new(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            let alt = gpui::Modifiers {
+                alt: true,
+                ..Default::default()
+            };
+            // How far into the second row's third letter the press lands, in points: near its
+            // start, and by its middle, where a slip changes the nearest caret place.
+            for into in [px(1.), px(0.)] {
+                setup_cursors(&mut cx, &view.input, "a|bcd\nabcd\nab|cd");
+                cx.update(|window, cx| {
+                    view.input.update(cx, |state, cx| state.focus(window, cx));
+                });
+                let press = view.input.read_with(&cx, |state, _| {
+                    let layout = state.last_layout.as_ref().unwrap();
+                    let x = |col| {
+                        let line = &layout.lines[1];
+                        line.position_for_index(col, layout, false).unwrap().x
+                    };
+                    let into = if into == px(0.) { (x(3) - x(2)) / 2. - px(0.5) } else { into };
+                    state.last_bounds.unwrap().origin
+                        + point(layout.line_number_width + x(2) + into, layout.line_height * 1.5)
+                });
+                let carets = |cx: &VisualTestContext| {
+                    view.input.read_with(cx, |state, _| state.selections.len())
+                };
+                cx.simulate_mouse_down(press, MouseButton::Left, alt);
+                let slipped = press + point(px(1.), px(0.));
+                cx.simulate_mouse_move(slipped, MouseButton::Left, alt);
+                assert_eq!(carets(&cx), 3, "a slip of the click");
+                cx.simulate_mouse_move(press + point(px(200.), px(0.)), MouseButton::Left, alt);
+                assert_eq!(carets(&cx), 1, "a drag along the row");
+                cx.simulate_mouse_move(press, MouseButton::Left, alt);
+                assert_eq!(carets(&cx), 1, "a drag back to its start");
+                cx.simulate_mouse_up(press, MouseButton::Left, alt);
+                view.input
+                    .read_with(&cx, |state, _| assert!(state.active_selection().is_empty()));
+            }
+        }
+
+        /// Replace goes on to the next match after the new words, also when they hold the word.
+        #[gpui::test]
+        fn replacing_a_match_goes_on_past_the_new_words(cx: &mut TestAppContext) {
+            for (text, query, new, after) in [
+                ("i i i", "i", "idx", ["idx i i", "idx idx i", "idx idx idx"]),
+                ("Count Count x", "Count", "count", ["count Count x", "count count x", "count count x"]),
+                ("a b a", "a", "c", ["c b a", "c b c", "c b c"]),
+            ] {
+                let view = InputView::build_editor(cx, |state| state.searchable(true));
+                let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+                cx.update(|window, cx| {
+                    view.input.update(cx, |state, cx| {
+                        state.set_value(text, window, cx);
+                        state.search_session.update_query(query, true);
+                        for wanted in after {
+                            state.replace_current_search_match(new, window, cx);
+                            assert_eq!(state.value().as_ref(), wanted, "{text:?}");
+                        }
+                    })
+                });
+            }
+        }
+
         #[test]
         fn pasted_lines_join_with_one_space() {
             assert_eq!(as_one_line("Chain rule\nand limits"), "Chain rule and limits");
@@ -13922,6 +14008,7 @@ mod tests {
                 (lines, &[(8, 9)], "def f():\n|    a\n    b\n    c"),
                 (lines, &[(9, 17)], "def f():\n\n  |  b\n    c"),
                 ("        a\n    b", &[(0, 10)], "\n|    b"),
+                ("def f():\n    a\nb", &[(9, 15)], "def f():\n\n|b"),
                 (lines, &[(8, 9), (14, 15)], "def f():\n|    a\n|    b\n    c"),
             ] {
                 for reversed in [false, true] {

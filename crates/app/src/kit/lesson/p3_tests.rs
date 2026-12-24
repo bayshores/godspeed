@@ -105,6 +105,7 @@ fn sample_record_with_choice() -> LessonRecord {
 				is_code: false,
 				options: vec!["10".into(), "100".into(), "1,000".into()],
 				given_text: Some("100".into()),
+				own_words: None,
 				dont_know: false,
 				verdict: Some(Verdict::Right),
 				right_text: Some("100".into()),

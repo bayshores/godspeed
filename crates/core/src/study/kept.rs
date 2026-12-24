@@ -14,7 +14,7 @@ use gs_json::{Json, Obj, json};
 use crate::messages::role::{Role, is_custom};
 use super::review::item_key;
 use super::topic_parts::{kept_calls, visits};
-use crate::messages::citations::MARK_MAX;
+use crate::messages::citations::{MARK_MAX, write_out_marks};
 use crate::messages::lesson_markers::{ANALOGY_DROP, KEEP_CHECK, PHRASE_DROP};
 use crate::messages::tool_calls;
 use crate::session::question_core::{keep_fields_note, keep_of, keep_phrase_note, normalize_quiz_type};
@@ -175,7 +175,13 @@ pub fn kept_sentences(chat_id: &str, messages: &[Json]) -> Vec<KeptSentence> {
 	for m in messages.iter().filter(|m| Role::Assistant.is(m)) {
 		for call in tool_calls(m) {
 			let id = call["id"].str_or_empty();
-			let (Some(verdict), Some(keep)) = (verdicts.get(id).filter(|_| kept.contains(id)), keep_of(&call["arguments"])) else { continue };
+			let (Some(verdict), Some(mut keep)) = (verdicts.get(id).filter(|_| kept.contains(id)), keep_of(&call["arguments"])) else { continue };
+			// The saved call holds the keep as it was sent, marks and all.
+			for shown in ["text", "phrase", "fits", "stops"] {
+				if let Some(words) = keep.get_mut(shown) {
+					write_out_marks(words);
+				}
+			}
 			let mut sentence: Obj = [("of", json!({ "chatId": chat_id, "messageId": m["id"], "toolCallId": id })), ("text", keep["text"].clone())].into_iter().collect();
 			if verdict["source"].as_str() == Some("ok") {
 				sentence.insert("source", verdict["sourceMark"].clone());
@@ -383,6 +389,15 @@ mod tests {
 		assert!(dropped(&messages, KeptPart::Analogy, "q3") && !dropped(&messages, KeptPart::Phrase, "q3"));
 		messages.push(json!({ "role": "custom", "customType": ANALOGY_DROP, "details": { "of": "q3", "back": true } }));
 		assert!(!dropped(&messages, KeptPart::Analogy, "q3"), "the last one wins");
+	}
+
+	#[test]
+	fn a_kept_sentence_shows_no_source_mark_in_its_words() {
+		let marked = |words: &str| format!("{words} [[f_1a2b3c4d5e6f:7]]");
+		let keep = json!({ "text": marked("One."), "phrase": marked("SOH"), "fits": marked("Fits."), "stops": marked("Stops.") });
+		let kept = &kept_sentences("c1", &with_keep(lesson(), "q3", keep, true))[0];
+		assert_eq!((kept.sentence["text"].as_str(), kept.sentence["phrase"].as_str()), (Some("One."), Some("SOH")));
+		assert_eq!(kept.analogy, Some(("Fits.".to_owned(), "Stops.".to_owned())));
 	}
 
 	#[test]

@@ -12,7 +12,7 @@ use gs_engine::turn::tool_execute::{Image, ImageFileResult};
 use gs_json::Json;
 use gs_media::attach::normalize_image;
 
-use super::fs_shared::{SpaceFileLookup, format_size, fs_body_limit, is_binary_file, off_thread, output_limit, read_error, resolve_source_path, space_pdf_redirect};
+use super::fs_shared::{SpaceFileLookup, format_size, fs_body_limit, is_binary_file, lines_with_ends, off_thread, output_limit, read_error, resolve_source_path, space_pdf_redirect, without_end};
 use super::protected::Protected;
 use crate::tools::fn_tool::FnTool;
 use gs_core::session::schema::{self, integer, string_min};
@@ -98,7 +98,7 @@ fn read_all(file: &Path) -> Result<Vec<u8>, String> {
 /// The lines asked for, cut at the 2000-line and central character ceilings with a notice that
 /// says where to continue.
 fn read_text_slice(content: &str, offset: Option<i64>, limit: Option<i64>) -> Result<String, String> {
-	let all: Vec<&str> = content.split('\n').collect();
+	let all = lines_with_ends(content);
 	let total = all.len();
 	let start = offset.map_or(0, |o| (o - 1).max(0) as usize);
 	if start >= total {
@@ -117,11 +117,11 @@ fn read_text_slice(content: &str, offset: Option<i64>, limit: Option<i64>) -> Re
 	let mut keep = 0;
 	let mut used = 0;
 	for line in selected {
-		let add = line.chars().count() + usize::from(keep > 0);
-		if used + add > char_limit {
+		// The last line shown loses its line end.
+		if used + without_end(line).chars().count() > char_limit {
 			break;
 		}
-		used += add;
+		used += line.chars().count();
 		keep += 1;
 	}
 	if keep < selected.len() {
@@ -129,10 +129,10 @@ fn read_text_slice(content: &str, offset: Option<i64>, limit: Option<i64>) -> Re
 		truncated_by = Some("chars");
 	}
 	let limit_text = output_limit();
-	if selected.is_empty() {
+	let Some((last, before)) = selected.split_last() else {
 		// One line is over the cap by itself: show its head on a UTF-8 char boundary and point
 		// past it, so the next read never repeats.
-		let line = all[start];
+		let line = without_end(all[start]);
 		let cut = line.char_indices().nth(char_limit).map_or(line.len(), |(i, _)| i);
 		let next = if start + 1 < total { format!(" Use offset={} to continue.]", start + 2) } else { "]".to_owned() };
 		return Ok(format!(
@@ -141,8 +141,8 @@ fn read_text_slice(content: &str, offset: Option<i64>, limit: Option<i64>) -> Re
 			start + 1,
 			format_size(line.len() as u64)
 		));
-	}
-	let body = selected.join("\n");
+	};
+	let body = before.concat() + without_end(last);
 	let shown_to = start + selected.len();
 	Ok(match truncated_by {
 		None if total > shown_to => format!("{body}\n\n[{} more lines in file. Use offset={} to continue.]", total - shown_to, shown_to + 1),
@@ -173,6 +173,14 @@ mod tests {
 	fn a_trailing_newline_counts_an_empty_last_line() {
 		assert_eq!(read_text_slice("a\n", None, None).unwrap(), "a\n");
 		assert_eq!(read_text_slice("a\n", Some(2), None).unwrap(), "");
+	}
+
+	#[test]
+	fn an_old_mac_file_is_read_by_the_lines_a_search_counts() {
+		let content = (1..=2000).map(|n| format!("{n} {}", "x".repeat(40))).collect::<Vec<_>>().join("\r");
+		assert!(read_text_slice(&content, Some(900), Some(1)).unwrap().starts_with("900 xxx"));
+		assert!(read_text_slice(&content, None, None).unwrap().ends_with("Use offset=664 to continue.]"));
+		assert_eq!(read_text_slice("a\r\nb\rc\nd", None, Some(3)).unwrap(), "a\r\nb\rc\n\n[1 more lines in file. Use offset=4 to continue.]", "each line keeps its own end");
 	}
 
 	#[test]

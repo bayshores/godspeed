@@ -2,7 +2,7 @@
 //! folder or PDF in its default app, opening a note in Obsidian, and opening `http:`/`https:`
 //! links in the default browser. Nothing here can launch an executable or macOS package bundle.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The computer's file browser by name, for "Show in ..." labels.
@@ -123,7 +123,8 @@ fn explorer_select_arg(path: &Path) -> Result<String, String> {
 }
 
 fn reveal_existing(path: &Path) -> Result<(), String> {
-	let clean = gs_base::fsx::without_long_prefix(path.to_path_buf());
+	// Put together again from its parts, as Explorer selects no path with a forward slash in it.
+	let clean: PathBuf = gs_base::fsx::without_long_prefix(path.to_path_buf()).components().collect();
 	#[cfg(target_os = "macos")]
 	let spawned = start(Command::new("open").arg("-R").arg(&clean));
 	#[cfg(target_os = "windows")]
@@ -279,6 +280,19 @@ mod tests {
 		let _ = std::fs::remove_dir_all(&dir);
 		assert_eq!(opened, Ok(()));
 		let line = format!("\"explorer\" \"{}\"", real.display());
+		assert!(started().contains(&line), "{line} is not in {:?}", started());
+	}
+
+	#[cfg(target_os = "windows")]
+	#[test]
+	fn a_note_in_a_folder_is_selected_whichever_slash_its_path_has() {
+		let dir = std::env::temp_dir().join(format!("gs-app-reveal-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		gs_base::fsx::write_text_atomic(&dir.join("Note.md"), "a").unwrap();
+		let shown = show_in_folder(&format!("{}/Note.md", dir.display()));
+		let _ = std::fs::remove_dir_all(&dir);
+		assert_eq!(shown, Ok(()));
+		let line = format!("\"explorer\" /select,\"{}\"", dir.join("Note.md").display());
 		assert!(started().contains(&line), "{line} is not in {:?}", started());
 	}
 

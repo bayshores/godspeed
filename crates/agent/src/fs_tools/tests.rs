@@ -511,6 +511,31 @@ async fn grep_finds_lines_with_context() {
 }
 
 #[tokio::test]
+async fn grep_ends_soon_on_one_very_long_line() {
+	let dir = TempDir::new("grep-long-line");
+	dir.put("a.txt", "needle here");
+	dir.put("z.json", "x".repeat(100_000));
+	let missed = "a match longer than 1,000 characters may be missed in a line over 20,000";
+	let grepper = grep_tool(None, test_protected());
+	let began = std::time::Instant::now();
+	for (pattern, told) in [(".*needle", false), (".*?needle", false), (".*needle.*", true), ("[^\"]*needle", true)] {
+		let notice = if told { format!("\n\n[{missed}]") } else { String::new() };
+		assert_eq!(ok(&grepper, json!({ "pattern": pattern, "path": dir.text("") })).await, format!("a.txt:1: needle here{notice}"), "{pattern}");
+	}
+	assert_eq!(ok(&grepper, json!({ "pattern": "x{5000,}y", "path": dir.text("z.json") })).await, format!("No matches found ({missed})."));
+	assert!(began.elapsed().as_secs() < 25, "{:?}", began.elapsed());
+
+	// A word on the edge of a piece, and patterns that name the line's ends.
+	for before in [3_998, 23_997] {
+		dir.put("z.json", format!("{}needle{}", "\u{e9}".repeat(before), "x".repeat(30_000)));
+		for (pattern, found) in [("nee[a-z]le", true), ("ne+dle", true), ("^.*needle", true), ("needle$", false), ("^x", false)] {
+			let said = ok(&grepper, json!({ "pattern": pattern, "path": dir.text("z.json") })).await;
+			assert_eq!(said.starts_with("z.json:1: "), found, "{pattern} after {before}: {}", said.chars().take(80).collect::<String>());
+		}
+	}
+}
+
+#[tokio::test]
 async fn grep_words_bad_patterns_and_files_like_node() {
 	let dir = TempDir::new("grep-fail");
 	dir.put("a.txt", "x\n");

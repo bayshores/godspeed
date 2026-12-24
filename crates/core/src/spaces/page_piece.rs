@@ -7,7 +7,7 @@ use gs_json::{Json, Obj};
 /// The most pages a piece runs over.
 const MAX_PARTS: usize = 4;
 /// The most labelled parts a problem has (a to z).
-const MAX_LABELS: usize = 26;
+pub const MAX_LABELS: usize = 26;
 /// The most characters in a part's label.
 const MAX_LABEL_CHARS: usize = 4;
 

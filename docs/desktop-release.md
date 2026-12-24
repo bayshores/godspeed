@@ -101,7 +101,7 @@ Notes:
 - In a folder that holds `godspeed-server.exe` (only a Tauri install does), it deletes that file and the `ui` and `pdfjs-dist` folders before copying.
 - A fresh install runs the embedded WebView2 bootstrapper when no WebView2 is installed (plugin and demo pages need it); a failure there is noted and the install goes on.
 - `crates/app/package/nsis/hooks.nsh` removes an Electron install first, as the Tauri installer did.
-- The uninstaller removes only the files and folders the installer staged, then the folder if it is empty, since the folder may be one the learner picked.
+- The uninstaller removes only the files and folders the installer staged, then the folder if it is empty, since the folder may be one the learner picked. While godspeed is open it asks to close it first, and a silent uninstall stops there with nothing removed.
 
 ### Download names
 

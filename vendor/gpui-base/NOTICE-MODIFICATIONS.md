@@ -61,6 +61,15 @@ A drag after a double-click released outside the field also took the double-clic
 | `src/input/base/selection.rs` | A double or triple click records what it selected, for a Shift+click after it (`last_clicked_range`). Any change of the text forgets it (`push_history` in `state.rs`). |
 | `src/input/base/touch.rs` | A long press takes the word of the letter under the finger (`on_long_press`). |
 
+## Replace goes on, and an Alt click keeps the other carets
+
+Replace in a code box stayed on the words it had just put in when they held the searched word, so replacing `i` with `idx` made `idxdx`. An Alt click whose pointer slipped by a point dropped every other caret, since any move began a block selection.
+
+| Where | Change |
+|---|---|
+| `src/input/editor/search.rs` | The next match is the first one after the new words (`replace_current_search_match`). |
+| `src/input/base/state.rs` | A block selection begins once the pointer left the press by more than a click's slip and reached another caret place (`ColumnarPress`, `on_drag_move`). Unit tests of both, in `tests::godspeed`. |
+
 ## A selection outlives a change after it
 
 Any text that did not extend the one before dropped the whole selection. godspeed rewrites a formula's delimiters once the formula closes, so words picked in an earlier paragraph of a reply still being written lost their selection.
@@ -153,11 +162,11 @@ A footnote showed only the words of its paragraphs, run together, and dropped it
 
 ## A reference link opens its address
 
-A link whose address stands in a definition of its own (`[the manual][1]`, with `[1]: https://example.com` further down) looked like a link and opened nothing: the parser found the address, and the view never got it. In a reply that is still being written, a definition that arrived after its link left the link as plain words with their brackets, and so did a link that came after its definition.
+A link whose address stands in a definition of its own (`[the manual][1]`, with `[1]: https://example.com` further down) looked like a link and opened nothing: the parser found the address, and the view never got it. In a reply that is still being written, a definition that arrived after its link left the link as plain words with their brackets, and so did a link that came after its definition. A footnote's mark (`[^1]`) stayed as written the same way.
 
 | Where | Change |
 |---|---|
-| `src/text/state.rs` | `parse_content` hands the definitions to the view. A text that holds one is parsed whole each time more is added to it (`UpdateFuture`), since only the last block is parsed again otherwise. That parse keeps the scroll position, keeps a selection whose words did not change, and drops one when a block above the last one changed. A fade starts again from the first block that changed (`commit_parsed_update`). Unit tests, among them of a text that arrives in pieces. |
+| `src/text/state.rs` | `parse_content` hands the definitions to the view. A text that holds one, or a footnote (`NodeContext::has_footnotes`), is parsed whole each time more is added to it (`UpdateFuture`), since only the last block is parsed again otherwise. That parse keeps the scroll position, keeps a selection whose words did not change, and drops one when a block above the last one changed. A fade starts again from the first block that changed (`commit_parsed_update`). Unit tests, among them of a text that arrives in pieces. |
 
 ## An HTML table keeps its columns
 

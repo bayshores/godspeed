@@ -16,6 +16,7 @@ use gs_json::{Json, json, stringify_pretty};
 use parking_lot::Mutex;
 
 use super::fn_tool::FnTool;
+use super::heal::heal_tool_record;
 use super::plan::{PlanContext, plan_is_running};
 
 /// Models sometimes send `options` as a JSON-encoded string; this runs before validation so a
@@ -285,7 +286,7 @@ pub(crate) fn chat_write_code_tool(ctx: &PlanContext, order: &Arc<PlanOrder>) ->
 /// The teach questions without a record to read: quiz with no node check, plus ask.
 pub fn bare_question_tools() -> Vec<FnTool> {
 	let quiz = FnTool::immediate("quiz", "Ask the learner a graded question.", quiz_input_object(), |args| verdict("quiz", &quiz_input_problems(&args))).sequential();
-	vec![quiz.healed(), ask_user_question_tool().healed()]
+	heal_tool_record(vec![quiz, ask_user_question_tool()])
 }
 
 #[cfg(test)]

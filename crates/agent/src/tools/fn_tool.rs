@@ -96,14 +96,21 @@ impl FnTool {
 	}
 
 	/// The tool's own preparation first, then the heal against its declared schema.
-	pub fn healed(mut self) -> FnTool {
-		let (inner, schema) = (self.prepare.take(), self.parameters.clone());
+	pub fn healed(self) -> FnTool {
+		let schema = self.parameters.clone();
+		self.then_prepared(move |args| *args = heal_encoded_arguments(args, &schema))
+	}
+
+	/// The tool's own preparation first, then `change` on what it made.
+	pub(crate) fn then_prepared(mut self, change: impl Fn(&mut Json) + Send + Sync + 'static) -> FnTool {
+		let inner = self.prepare.take();
 		self.prepare = Some(Arc::new(move |args| {
-			let prepared = match &inner {
+			let mut prepared = match &inner {
 				Some(prepare) => prepare(args)?,
 				None => args,
 			};
-			Ok(heal_encoded_arguments(&prepared, &schema))
+			change(&mut prepared);
+			Ok(prepared)
 		}));
 		self
 	}

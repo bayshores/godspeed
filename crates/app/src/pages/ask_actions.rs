@@ -25,7 +25,7 @@ impl AskPage {
 		let typed = self.writing.read(cx).text(cx).trim().to_owned();
 		let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
 		if typed.is_empty() && drafts.is_empty() {
-			if let Some((file_id, _)) = &self.inline_file {
+			if let Some((_, file_id)) = &self.inline_file {
 				let space = self.new_chat_space_id(cx).map(SharedString::from);
 				let fid = file_id.to_string();
 				if let Some(frame) = self.frame.upgrade() {
@@ -36,11 +36,14 @@ impl AskPage {
 		}
 		self.writing.update(cx, |box_, cx| box_.clear(cx));
 		let words = (!typed.is_empty()).then(|| typed.clone());
+		if self.inline_file.is_some() && self.inline_file_name(cx).is_none() {
+			eprintln!("[ask] the open file's name is not read yet, so the message goes without it");
+		}
 		let (title_seed, prompt) = if typed.is_empty() && !drafts.is_empty() {
 			let seed = drafts.first().map(|d| d.attachment.name.clone()).unwrap_or_else(|| "New chat".to_owned());
-			let prompt = self.inline_file.as_ref().map(|(_, file_name)| format!("Help me study {file_name}")).unwrap_or_default();
+			let prompt = self.inline_file_name(cx).map(|file_name| format!("Help me study {file_name}")).unwrap_or_default();
 			(seed, prompt)
-		} else if let Some((_, ref file_name)) = self.inline_file {
+		} else if let Some(file_name) = self.inline_file_name(cx) {
 			let combined = format!("{typed} (about {file_name})");
 			(combined.clone(), combined)
 		} else {

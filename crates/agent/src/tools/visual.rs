@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use gs_base::base64;
 use gs_base::num::to_fixed;
+use gs_core::session::figure::{FIGURE_COLORS, attributes, on_white, tag_end, view_box};
 use gs_core::session::schema::{object, string};
 use gs_core::session::tool_switches::VISUAL_TOOL;
 use gs_engine::turn::messages::text_block;
@@ -19,15 +20,8 @@ use gs_media::svg::drawn_box;
 use super::fn_tool::FnTool;
 use crate::subagents::headless::HeadlessApi;
 
-/// The colors a figure may name. The window swaps in the theme's values, so a figure reads on
-/// Graphite and on Paper.
-const FIGURE_COLORS: [&str; 4] = ["var(--ink)", "var(--soft)", "var(--accent)", "var(--paper)"];
-
-/// What the names are in the render the teacher gets back: dark on white.
-const CHECK_COLORS: [&str; 4] = ["#24231f", "#6d6b62", "#3f6787", "#ffffff"];
-
 const DESCRIPTION: &str = "Shows ONE figure under your reply; `svg` is the finished SVG. Draw whenever the idea has a layout, the first time it appears: a grid, a graph, a tree, a circuit, a molecule, a cell, a force diagram, a number line, a timeline, geometry. Never ask the learner to draw what you can show. Name in your text what to look at. A worked example: one figure, a numbered panel per step that changes the layout. A flow or hierarchy with no exact placement: mermaid in your text instead.\n\
-Rules: root `viewBox=\"0 0 W H\"`, W at most 540 (wider is shrunk, text too), no width or height; the room around the drawing is cut off for you. Colors: only `var(--ink)` (lines, text), `var(--soft)` (grid, axes, quiet labels), `var(--accent)` (the one thing to look at), `var(--paper)` (a fill that hides what is under it) and `none`; a tint is `fill-opacity`. No background, no font-family. Text 16 or larger; a label is about 0.6 × its size per character wide. Keep it 6 clear of every line and outline, beside what it names, else a thin `var(--soft)` leader line to it. Work each angle and length out first (sin, cos): a stated 104.5° or 0.87 mg is drawn at that value, and a named angle gets an arc. Arrows: marker with `markerUnits=\"userSpaceOnUse\"`, head about 10 long, one marker per color, at least 20 of shaft showing outside any shape. `<title>` first, naming the figure. Labels in plain Unicode (x², θ), no LaTeX. Every count, coordinate and direction exact; draw nothing the idea doesn't have.\n\
+Rules: root `viewBox=\"0 0 W H\"`, W at most 540 (wider is shrunk, text too), no width or height; the room around the drawing is cut off for you. Colors: only `var(--ink)` (lines, text), `var(--soft)` (grid, axes, quiet labels), `var(--accent)` (the one thing to look at), `var(--paper)` (a fill that hides what is under it) and `none`; a tint is `fill-opacity`. Cut a shape with a `clipPath` or cover it with `var(--paper)`, never a `<mask>`. No background, no font-family. Text 16 or larger; a label is about 0.6 × its size per character wide. Keep it 6 clear of every line and outline, beside what it names, else a thin `var(--soft)` leader line to it. Work each angle and length out first (sin, cos): a stated 104.5° or 0.87 mg is drawn at that value, and a named angle gets an arc. Arrows: marker with `markerUnits=\"userSpaceOnUse\"`, head about 10 long, one marker per color, at least 20 of shaft showing outside any shape. `<title>` first, naming the figure. Labels in plain Unicode (x², θ), no LaTeX. Every count, coordinate and direction exact; draw nothing the idea doesn't have.\n\
 The result carries the figure as the learner sees it. Look at it: wrong or hard to read, say so in one line and draw it again.";
 
 const SHOWN_TEXT: &str = "Shown to the learner under your reply. The image is what they see (their colors follow their theme). Wrong or hard to read: say so in one line and draw it again. A figure never stands alone: a line of your reply says what to look at in it.";
@@ -50,45 +44,6 @@ const ROOT_DEFAULTS: [(&str, &str); 6] = [
 	("stroke-linecap", "round"),
 	("stroke-linejoin", "round"),
 ];
-
-/// Where a tag that opens at `tag`'s start ends: the index of its `>`, quoted values skipped.
-fn tag_end(tag: &str) -> usize {
-	let mut quote = None;
-	for (i, c) in tag.char_indices() {
-		match (quote, c) {
-			(None, '"' | '\'') => quote = Some(c),
-			(Some(q), _) if q == c => quote = None,
-			(None, '>') => return i,
-			_ => {}
-		}
-	}
-	tag.len()
-}
-
-/// A start tag's attributes after its name, as (name, value).
-fn attributes(mut rest: &str) -> Vec<(&str, &str)> {
-	let mut out = Vec::new();
-	loop {
-		rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
-		let name_len = rest.find(|c: char| c.is_whitespace() || c == '=' || c == '/').unwrap_or(rest.len());
-		if name_len == 0 {
-			return out;
-		}
-		let name = &rest[..name_len];
-		rest = rest[name_len..].trim_start();
-		let Some(after) = rest.strip_prefix('=') else {
-			out.push((name, ""));
-			continue;
-		};
-		let after = after.trim_start();
-		let (value, left) = match after.chars().next() {
-			Some(q @ ('"' | '\'')) => after[1..].split_once(q).unwrap_or((&after[1..], "")),
-			_ => after.split_at(after.find(char::is_whitespace).unwrap_or(after.len())),
-		};
-		out.push((name, value));
-		rest = left;
-	}
-}
 
 /// Every start tag's attributes, and the text of each style element.
 fn scan(svg: &str) -> (Vec<(&str, &str)>, Vec<&str>) {
@@ -142,16 +97,6 @@ fn foreign_colors(svg: &str) -> Vec<String> {
 	found
 }
 
-/// The view box as left, top, width and height, when the root names four numbers with a real size.
-fn view_box(root: &[(&str, &str)]) -> Option<[f64; 4]> {
-	let value = root.iter().find(|(name, _)| *name == "viewBox")?.1;
-	let numbers: Vec<f64> = value.split(|c: char| c.is_whitespace() || c == ',').filter(|n| !n.is_empty()).map(str::parse).collect::<Result<_, _>>().ok()?;
-	match numbers[..] {
-		[left, top, width, height] if width > 0.0 && height > 0.0 => Some([left, top, width, height]),
-		_ => None,
-	}
-}
-
 /// The room left around a figure's drawing when its view box is cut to it. It also covers text
 /// the window sets a little wider than the server measured it, in another font.
 const MARGIN: f64 = 16.0;
@@ -182,6 +127,10 @@ fn check(svg: &str) -> Result<&str, Vec<String>> {
 		let shown: Vec<&str> = foreign.iter().take(4).map(String::as_str).collect();
 		problems.push(format!("Colors: only {} and none. Found: {}.", FIGURE_COLORS.join(", "), shown.join(", ")));
 	}
+	// A mask hides by brightness, and the window's ink is light where the check's is dark.
+	if svg.contains("<mask") {
+		problems.push("No <mask>: cut the shape with a clipPath, or cover it with a var(--paper) shape.".to_owned());
+	}
 	if problems.is_empty() { Ok(svg) } else { Err(problems) }
 }
 
@@ -211,18 +160,13 @@ fn sized(svg: &str, drawn: Option<[f64; 4]>) -> String {
 	format!("<svg width=\"{}\" height=\"{}\"{tag}{}", to_fixed(width * scale, 0), to_fixed(height * scale, 0), &svg[end..])
 }
 
-/// The figure with the color names as real colors, for the render the teacher looks at.
-fn for_the_check(svg: &str) -> String {
-	FIGURE_COLORS.iter().zip(CHECK_COLORS).fold(svg.to_owned(), |svg, (name, color)| svg.replace(name, color))
-}
-
 /// The figure checked, cut to its drawing and sized as it is stored, with the render the teacher
 /// looks at; else every problem with it.
 async fn checked_figure(headless: &dyn HeadlessApi, svg: &str) -> Result<(String, Vec<u8>), Vec<String>> {
 	let svg = with_defaults(check(svg)?);
 	// Measuring reads fonts and lays out text: off the async threads. The lesson draws the stored
 	// SVG with this same renderer, so a figure it cannot read is refused with its reason.
-	let colored = for_the_check(&svg);
+	let colored = on_white(&svg);
 	let drawn = match gs_base::tasks::spawn_blocking("figure", move || drawn_box(&colored)).await {
 		Ok(Ok(None)) => return Err(vec!["The figure draws nothing.".to_owned()]),
 		Ok(Ok(Some(drawn))) => Some(drawn),
@@ -231,7 +175,7 @@ async fn checked_figure(headless: &dyn HeadlessApi, svg: &str) -> Result<(String
 		Err(_) => None,
 	};
 	let svg = sized(&svg, drawn);
-	match headless.render_svg(&for_the_check(&svg)).await {
+	match headless.render_svg(&on_white(&svg)).await {
 		Ok(png) => Ok((svg, png)),
 		Err(error) => Err(vec![format!("The figure cannot be drawn: {error}")]),
 	}
@@ -355,6 +299,12 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn a_mask_is_refused_as_the_window_would_show_its_opposite() {
+		let result = call(r#"<svg viewBox="0 0 400 300"><mask id="m"><rect width="400" height="300" fill="var(--paper)"/><circle cx="250" cy="150" r="90" fill="var(--ink)"/></mask><circle cx="150" cy="150" r="90" fill="var(--accent)" mask="url(#m)"/></svg>"#).await;
+		assert_eq!(problems(&result), ["No <mask>: cut the shape with a clipPath, or cover it with a var(--paper) shape."]);
+	}
+
+	#[tokio::test]
 	async fn a_figure_that_cannot_be_drawn_is_refused_with_the_reason() {
 		// Good HTML, which a browser would draw, and not the XML the lesson needs.
 		for (svg, fault) in [
@@ -369,6 +319,6 @@ mod tests {
 
 	#[test]
 	fn the_check_render_has_real_colors() {
-		assert_eq!(for_the_check(r#"<g stroke="var(--ink)" fill="var(--paper)"/>"#), r##"<g stroke="#24231f" fill="#ffffff"/>"##);
+		assert_eq!(on_white(r#"<g stroke="var(--ink)" fill="var(--paper)"/>"#), r##"<g stroke="#24231f" fill="#ffffff"/>"##);
 	}
 }

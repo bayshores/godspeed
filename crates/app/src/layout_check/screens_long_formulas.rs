@@ -114,6 +114,7 @@ fn long_formulas_in_an_answered_question_stay_inside_its_card() {
 		is_choice: false,
 		is_code: false,
 		given_text: Some(sum(60).into()),
+		own_words: None,
 		dont_know: false,
 		verdict: Some(Verdict::Wrong),
 		right_text: Some(format!("{} + 1", sum(60)).into()),

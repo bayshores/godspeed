@@ -126,7 +126,7 @@ fn quiz_answer_lines(args: &Json, details: &Json) -> Vec<String> {
 	} else if let Some(text) = trimmed(&details["text"]) {
 		lines.push(labeled("The learner answered in their own words:", text));
 	} else if predicts && !chosen.is_empty() {
-		lines.push(format!("The learner chose: {}", chosen.join(", ")));
+		lines.push(labeled("The learner chose:", &chosen.join(", ")));
 	}
 	lines.extend(text_thinking_line(details));
 	lines
@@ -210,7 +210,7 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> Option<(&'static st
 		if let Some(text) = trimmed(&details["text"]) {
 			body.push(labeled("The learner answered:", text));
 		} else if !chosen.is_empty() {
-			body.push(format!("The learner chose: {}", chosen.join(", ")));
+			body.push(labeled("The learner chose:", &chosen.join(", ")));
 		} else if details["dismissed"] == Json::Bool(true) {
 			body.push("The learner skipped this question.".to_owned());
 		}
@@ -339,8 +339,12 @@ mod tests {
 	#[test]
 	fn text_that_begins_with_a_code_block_goes_below_its_label() {
 		let code = "```c\nint x = 5;\n```\nWhat is x?";
-		let messages = [result("quiz", "q1", json!({ "questionText": code, "text": code }))];
-		assert_eq!(session_markdown(&messages, None, MarkdownFor::Learner), format!("### Quiz\n\n**Q:**\n\n{code}\n\nThe learner answered in their own words:\n\n{code}"));
+		let messages = [
+			result("quiz", "q1", json!({ "questionText": code, "text": code })),
+			result("ask_user_question", "q2", json!({ "questionText": "Which?", "answers": [{ "label": code }] })),
+		];
+		let (quiz, ask) = (format!("**Q:**\n\n{code}\n\nThe learner answered in their own words:\n\n{code}"), format!("**Q:** Which?\n\nThe learner chose:\n\n{code}"));
+		assert_eq!(session_markdown(&messages, None, MarkdownFor::Learner), format!("### Quiz\n\n{quiz}\n\n### Question\n\n{ask}"));
 	}
 
 	#[test]

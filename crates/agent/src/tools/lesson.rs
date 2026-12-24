@@ -206,6 +206,20 @@ mod tests {
 		assert!(!free.contains(&"demo".to_owned()));
 	}
 
+	#[test]
+	fn a_call_the_learner_reads_keeps_no_source_mark_and_any_other_call_does() {
+		let ctx = chat_ctx();
+		let tools = chat_tools(&ctx, Some(&json!({ "explain": true })));
+		let marked = "Weights are kept small. [[f_1a2b3c4d5e6f:7]]";
+		for (name, field) in [("quiz", "question"), ("explain", "correctAnswer"), ("ask_user_question", "question"), ("write_code", "question"), ("problem", "modelSolution"), ("conclude", "verdict"), ("research", "question")] {
+			let tool = tools.iter().find(|tool| tool.name() == name).unwrap_or_else(|| panic!("no {name}"));
+			let mut args = Json::Obj(Default::default());
+			args.as_obj_mut().unwrap().insert(field, marked);
+			let wanted = if name == "research" { marked } else { "Weights are kept small." };
+			assert_eq!(tool.prepare_arguments(args).unwrap()[field].as_str(), Some(wanted), "{name}");
+		}
+	}
+
 	/// A typed answer is graded only through grade_answer, so whoever can ask for one holds it.
 	#[test]
 	fn every_agent_that_asks_for_a_typed_answer_can_grade_it() {
