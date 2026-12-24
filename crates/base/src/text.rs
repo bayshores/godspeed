@@ -56,11 +56,18 @@ pub fn letter_length(from: impl IntoIterator<Item = char>) -> usize {
 	1 + more.count()
 }
 
-/// Whether `ch` belongs to Chinese, Japanese or Thai, which put no space between words. Korean does.
+/// Whether `ch` belongs to Chinese, Japanese, Thai, Lao, Burmese or Khmer, which put no space between
+/// words. Korean does.
 pub fn is_unspaced(ch: char) -> bool {
 	matches!(ch,
 		// Thai letters, vowels and digits.
 		'\u{e01}'..='\u{e3a}' | '\u{e40}'..='\u{e5b}'
+		// Lao.
+		| '\u{e80}'..='\u{eff}'
+		// Burmese, without its two sentence marks and the four signs after them.
+		| '\u{1000}'..='\u{1049}' | '\u{1050}'..='\u{109f}' | '\u{a9e0}'..='\u{a9ff}' | '\u{aa60}'..='\u{aa7f}'
+		// Khmer, without its sentence marks.
+		| '\u{1780}'..='\u{17d3}' | '\u{17d7}' | '\u{17dc}'..='\u{17e9}'
 		// Hiragana and Katakana, half-width ones too.
 		| '\u{3041}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' | '\u{ff66}'..='\u{ff9f}'
 		// Chinese characters, and the radicals that look like them.

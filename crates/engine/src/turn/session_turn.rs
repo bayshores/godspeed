@@ -128,6 +128,9 @@ struct State {
 	closed: bool,
 	/// A question for the learner ended the turn; held steers wait for his answer.
 	ended_by_tool: bool,
+	/// The reply's finished texts as the agent wrote them, each with its checked words, by which the
+	/// record finds one the agent takes back.
+	finished: Vec<(String, String)>,
 	/// The session compacted its own history; the lesson rolls over at its next turn.
 	compacted: bool,
 	/// The turn was left before the agent said its native turn was over, so that end may still
@@ -635,6 +638,7 @@ impl SessionTurn {
 	/// One message's whole words, checked, in place of what streamed.
 	fn text_done(&self, text: &str) {
 		let checked = (self.check_text)(text, true);
+		self.state.lock().finished.push((text.to_owned(), checked.clone()));
 		self.build(|b, emit| b.text_done(checked, emit));
 	}
 
@@ -673,6 +677,14 @@ impl SessionTurn {
 			SessionEvent::TextDone(text) => {
 				self.text_done(&text);
 				self.tell(vec![AgentEvent::TextEnd]);
+			}
+			SessionEvent::TakenBack { texts, calls } => {
+				let checked = {
+					let state = self.state.lock();
+					let shown = |text: &String| state.finished.iter().rev().find(|(written, _)| written == text).map(|(_, checked)| checked.clone());
+					texts.iter().filter_map(shown).collect::<Vec<_>>()
+				};
+				self.build(|b, emit| b.take_back(&checked, &calls, emit));
 			}
 			SessionEvent::OwnTool { id, name, input, done: false, .. } => {
 				self.tell_desk(DeskEvent::OwnTool { name: name.clone(), input: input.clone() });

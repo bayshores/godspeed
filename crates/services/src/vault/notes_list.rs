@@ -1,6 +1,7 @@
 //! The pages of a note: a space's Obsidian card on Progress and a lesson's end.
 
 use gs_core::study::progress::TopicStatus;
+use gs_core::vault::note_file::name_at;
 use gs_core::vault::note_record::NoteState;
 use gs_json::{Json, json};
 
@@ -13,7 +14,7 @@ use crate::App;
 /// the note waits for the picked vault. `note` is the note's record, null for one not written yet.
 pub(super) fn page(topic: &TopicFacts, note: &Json, kind: &str, saving: bool) -> Json {
 	let path = note["path"].as_str();
-	let name = path.map_or_else(|| topic.name.clone(), |p| p.rsplit('/').next().unwrap_or(p).trim_end_matches(".md").to_owned());
+	let name = path.map_or(topic.name.as_str(), name_at);
 	json!({ "topicId": topic.id, "name": name, "recall": note["recall"].clone(), "color": topic.color, "kind": kind, "path": path, "saving": saving })
 }
 

@@ -27,15 +27,16 @@ pub struct KeywordIndex {
 }
 
 /// `text` as the keyword index reads it. The index splits words only at spaces and punctuation, so:
-/// - each Markdown mark that is not punctuation, and each tab, is a space, or `malloc` in backticks
-///   would be another word than malloc;
+/// - each Markdown mark that is not punctuation, and each tab and page break, is a space, or `malloc`
+///   in backticks would be another word than malloc;
 /// - a soft hyphen, which books hide inside long words, is taken out, and so are the other hidden
 ///   marks that hold a word together;
 /// - a zero-width space, which text from web pages holds, is a space;
 /// - a word split at a line end is there whole too, beside its halves, which may be words of their
 ///   own (`well-known`);
 /// - an accent is joined to its letter, however the text keeps it;
-/// - each Chinese, Japanese and Thai character is its own word, or a whole sentence would be one;
+/// - each character of a language with no space between words, such as Chinese or Thai, is its own
+///   word, or a whole sentence would be one;
 /// - each arrow, emoji and other picture is its own word, or `ATP→ADP` would be one.
 ///
 /// Every text the app indexes goes through this, and so does every query. `tokenize` itself splits
@@ -53,7 +54,7 @@ pub(crate) fn without_marks(text: &str) -> String {
 		match ch {
 			_ if is_hidden_joiner(ch) => {}
 			// The last two are the hidden marks after many emoji and arrows.
-			'`' | '=' | '|' | '~' | '^' | '$' | '<' | '>' | '\t' | '\u{200b}' | '\u{fe0e}' | '\u{fe0f}' => out.push(' '),
+			'`' | '=' | '|' | '~' | '^' | '$' | '<' | '>' | '\t' | '\u{b}' | '\u{c}' | '\u{200b}' | '\u{fe0e}' | '\u{fe0f}' => out.push(' '),
 			_ if is_unspaced(ch) || is_picture(ch) => out.extend([' ', ch, ' ']),
 			_ => out.push(ch),
 		}
@@ -210,6 +211,7 @@ mod tests {
 		assert_eq!(tokenize(&without_marks("\u{feff}photo\u{2060}synthesis")), vec!["photosynthesis"]);
 		assert_eq!(tokenize(&without_marks("\u{200e}cortisol\u{200f} \u{2068}rises\u{2069}")), vec!["cortisol", "rises"]);
 		assert_eq!(tokenize(&without_marks("photo-\nsyn\u{2060}thesis")), vec!["photo", "photosynthesis", "synthesis"]);
+		assert_eq!(tokenize(&without_marks("one.\n\u{c}Chapter two\u{b}begins")), vec!["one", "Chapter", "two", "begins"]);
 		// Persian words hold this one, and it stays.
 		assert_eq!(tokenize(&without_marks("\u{645}\u{6cc}\u{200c}\u{631}\u{648}\u{645}")).len(), 1);
 	}

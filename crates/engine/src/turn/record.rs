@@ -266,6 +266,27 @@ impl TranscriptBuilder {
 		emit(AgentEvent::TextRestart(step.message.clone()));
 	}
 
+	/// The agent dropped finished `texts` and `calls` and writes again, perhaps already: they leave
+	/// the message being written, except a call that ran. What stands above a result or a tool's row
+	/// stays, since what follows was written after it.
+	pub fn take_back(&mut self, texts: &[String], calls: &[String], emit: &mut dyn FnMut(AgentEvent)) {
+		let Some(step) = self.step.as_mut().filter(|step| !step.closed) else { return };
+		let dropped: Vec<Json> = step.announced.extract_if(.., |(raw, _)| calls.contains(raw)).map(|(_, block)| block["id"].clone()).collect();
+		let growing = usize::from(step.open_text.is_some());
+		let blocks = Self::blocks(step);
+		let before = blocks.len();
+		blocks.retain(|block| block["type"].as_str() != Some("toolCall") || !dropped.contains(&block["id"]));
+		for text in texts {
+			let finished = blocks.len() - growing;
+			if let Some(at) = blocks.iter().take(finished).rposition(|block| block["text"].as_str() == Some(text)) {
+				blocks.remove(at);
+			}
+		}
+		if blocks.len() < before {
+			emit(AgentEvent::TextRestart(step.message.clone()));
+		}
+	}
+
 	/// One message's whole words, checked: they replace what streamed.
 	pub fn text_done(&mut self, text: String, emit: &mut dyn FnMut(AgentEvent)) {
 		if !self.has_place(&text, emit) {
@@ -829,6 +850,31 @@ mod tests {
 			b.finish(&End::Completed, emit)
 		});
 		assert_eq!(shape(&messages), ["Now try one. | p1 | Take it slowly:", "result p1"]);
+	}
+
+	#[test]
+	fn a_call_the_agent_drops_leaves_with_its_words_and_one_that_ran_stays() {
+		let (dropped, call) = (["Lists.".to_owned()], ["c1".to_owned()]);
+		let (_, messages) = played(|b, emit| {
+			b.text_done("Lists.".to_owned(), emit);
+			b.announce_call("c1", "quiz", &json!({}), emit);
+			b.take_back(&dropped, &call, emit);
+			b.text_done("Groups.".to_owned(), emit);
+			b.tool_call("c2", "quiz", &json!({}), emit);
+			b.tool_result(result("c2"), emit);
+			b.finish(&End::Completed, emit)
+		});
+		assert_eq!(shape(&messages), ["Groups. | c2", "result c2"]);
+		let (_, messages) = played(|b, emit| {
+			b.text_done("Lists.".to_owned(), emit);
+			b.announce_call("c1", "quiz", &json!({}), emit);
+			b.tool_call("c1", "quiz", &json!({}), emit);
+			b.take_back(&dropped, &call, emit);
+			b.tool_result(result("c1"), emit);
+			b.text_done("Groups.".to_owned(), emit);
+			b.finish(&End::Completed, emit)
+		});
+		assert_eq!(shape(&messages), ["c1", "result c1", "Groups."]);
 	}
 
 	#[test]

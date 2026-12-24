@@ -12,6 +12,7 @@ use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, TestSupportE
 use super::super::lesson_head::lesson_bar_words;
 use super::super::mock::mock_bar_words;
 use super::housing::gutter_width;
+use super::plugins::{BarPlugin, plugins_word};
 use super::{BarWord, fade_on_change};
 use crate::frame::{Frame, act, go_to};
 use crate::kit::bar_tile::{self, INSIDE_GAP};
@@ -31,6 +32,7 @@ use crate::motion;
 use crate::pages::graph::GraphPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::feed::Feed;
+use crate::records::plugins_runtime::ShownPlugin;
 use crate::records::spaces::Space;
 
 const APP_MENU: [(&str, Option<&str>); 5] = [
@@ -145,17 +147,19 @@ pub(super) fn page_words(parts: &FrameParts, wide: f32, window: &mut Window, cx:
 		None => Vec::new(),
 	};
 	match &parts.head {
-		Head::Space { space, page: Some(SpacePage::Progress), .. } => space_progress_bar_words(parts, &space.id, wide, window, cx),
+		Head::Space { space, page: Some(SpacePage::Progress), plugins, .. } => space_progress_bar_words(parts, &space.id, plugins, wide, window, cx),
 		Head::Space { space, page: Some(SpacePage::Graph), .. } => {
 			std::iter::once(graph_word(&parts.frame, &space.id, (true, wide), window, cx)).chain(page_words).collect()
 		}
-		Head::Space { space, .. } => {
+		Head::Space { space, plugins, active_plugin, .. } => {
+			// The way from one plugin's page to another's; a lone plugin has no other.
+			let others = (plugins.len() > 1).then(|| space_plugins_word(&parts.frame, &space.id, plugins, active_plugin.as_ref(), window, cx)).flatten();
 			let (frame, id) = (parts.frame.clone(), space.id.clone());
 			let edit = BarWord::new("head:edit-space", bar_tile::words_width("Edit space", window, cx), move |_, cx| {
 				let (frame, id) = (frame.clone(), id.clone());
 				bar_tile::words("head", "edit-space", "Edit space", cx).on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.open_edit_space(id.clone(), window, cx))).into_any_element()
 			});
-			page_words.into_iter().chain([edit]).collect()
+			page_words.into_iter().chain(others).chain([edit]).collect()
 		}
 		Head::Lesson { space, lesson, plugins } => {
 			let graph = space.as_ref().map(|sp| graph_word(&parts.frame, &sp.id, (false, wide), window, cx));
@@ -212,7 +216,7 @@ fn graph_word(frame: &Entity<Frame>, space_id: &SharedString, (on_graph, wide): 
 	})
 }
 
-fn space_progress_bar_words(parts: &FrameParts, space_id: &SharedString, wide: f32, window: &Window, cx: &App) -> Vec<BarWord> {
+fn space_progress_bar_words(parts: &FrameParts, space_id: &SharedString, plugins: &[ShownPlugin], wide: f32, window: &Window, cx: &App) -> Vec<BarWord> {
 	let add_folder = parts.offer_folder.then(|| {
 		let (frame, id) = (parts.frame.clone(), space_id.clone());
 		BarWord::new("head:add-folder", bar_tile::words_width("Add a folder", window, cx), move |_, cx| {
@@ -220,7 +224,26 @@ fn space_progress_bar_words(parts: &FrameParts, space_id: &SharedString, wide: f
 			bar_tile::words("head", "add-folder", "Add a folder", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.link_folder_to_space(id.clone(), cx))).into_any_element()
 		})
 	});
-	add_folder.into_iter().chain([graph_word(&parts.frame, space_id, (false, wide), window, cx)]).collect()
+	let plugins = space_plugins_word(&parts.frame, space_id, plugins, None, window, cx);
+	let graph = graph_word(&parts.frame, space_id, (false, wide), window, cx);
+	add_folder.into_iter().chain(plugins).chain([graph]).collect()
+}
+
+/// The word of the plugins made for a space, `shown` the one whose page this is.
+fn space_plugins_word(frame: &Entity<Frame>, space_id: &SharedString, plugins: &[ShownPlugin], shown: Option<&SharedString>, window: &Window, cx: &App) -> Option<BarWord> {
+	let plugins = plugins
+		.iter()
+		.map(|plugin| {
+			let (frame, place) = (frame.clone(), Place::Plugin { space: space_id.clone(), plugin: plugin.id.clone() });
+			BarPlugin {
+				id: plugin.id.clone(),
+				label: plugin.label.clone(),
+				open: (shown == Some(&plugin.id)).then_some(true),
+				on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.go(place.clone(), cx))),
+			}
+		})
+		.collect();
+	plugins_word("space-plugin", plugins, window, cx)
 }
 
 pub(super) fn zoom_word(parts: &FrameParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {

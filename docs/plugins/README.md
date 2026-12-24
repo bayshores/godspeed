@@ -6,7 +6,7 @@ godspeed is in alpha, so the plugin format can still change between updates.
 
 ## What a plugin is
 
-A plugin is a folder with a `manifest.json` and a web page, shown in a window of its own, opened from a lesson (a word on the top bar) or from a space (a tab). The page talks to godspeed in the MCP Apps format (protocol `2026-01-26`, JSON-RPC 2.0 over `postMessage`). No build step, no server.
+A plugin is a folder with a `manifest.json` and a web page, shown in a window of its own, opened from a word on the top bar of a lesson or of a space's page. The page talks to godspeed in the MCP Apps format (protocol `2026-01-26`, JSON-RPC 2.0 over `postMessage`). No build step, no server.
 
 | A plugin can | How |
 |---|---|
@@ -103,8 +103,8 @@ No title of its own; godspeed shows the label.
 
 | Place | The page's box |
 |---|---|
-| A lesson | A window of its own, opened and closed by the plugin's word on the top bar. |
-| A space | A window of its own, opened from the plugin's tab, which also has Focus and Close. |
+| A lesson | A window of its own, opened and closed by the plugin's word on the top bar, or by its row in the menu of the word Plugins when lessons have several. |
+| A space | A window of its own, opened by the plugin's word on the top bar of the space's page, or by its row in the menu of the word Plugins when the space has several. Either also shows the plugin's own page, which has Open, Focus and Close. |
 
 The window is a fixed size and a taller page scrolls inside it.
 
@@ -113,7 +113,7 @@ The window is a fixed size and a taller page scrolls inside it.
 1. Open Settings, then Plugins.
 2. Click Add. A sheet shows the listed plugins you haven't added, with Add beside each. The last row, From a folder, has Choose and works even when the list could not be loaded. Choose the folder. godspeed copies the folder. A red message says what is wrong, for example `manifest.json: id must be lowercase letters, digits and dashes, like meme-cards`.
 3. The new plugin is picked in the list; its sheet shows the switch, its settings, Show folder and Remove. A plugin that is off shows nowhere, its files are not served, and `ask_agent` is refused.
-4. Open it. A lesson plugin is a word in the top bar, left of Document and Find: click opens the page in a window of its own, click again closes. A space plugin is a tab after the space's own tabs, in a real space only; its Open key opens the window.
+4. Open it. A lesson plugin is a word in the top bar, left of Document and Find: click opens the page in a window of its own, click again closes. A space plugin is a word in the top bar of a space's page, left of Graph: click opens its window and shows the plugin's own page, where Open opens the window again. With more than one plugin for the same place, the word is Plugins and its menu names them all.
 5. After changing a file, click Add, then Choose, and pick the same folder again. godspeed replaces the copy and keeps stored JSON and settings. Open the page again.
 
 A plugin added from the list shows Update beside Remove when the list moves its entry to another tag. Update installs that tag and keeps the switch, settings and stored JSON. Nothing updates by itself; a plugin added from a folder never shows Update.

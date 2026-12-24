@@ -236,6 +236,9 @@ pub(crate) struct Reading {
 	notice: Option<String>,
 	/// The model wrote text or called a godspeed tool in this turn.
 	replied: bool,
+	/// The texts and godspeed calls each message of the reply gave, by the message's id, for one
+	/// Claude Code takes back.
+	gave: HashMap<String, (Vec<String>, Vec<String>)>,
 }
 
 /// Extracts bounded text output from a Claude `tool_result` block's `content` field, handling both
@@ -265,6 +268,20 @@ fn extract_tool_result_output(content: &Json) -> Option<Json> {
 		return None;
 	}
 	Some(Json::Str(cap_utf8(&text, OWN_TOOL_OUTPUT_MAX)))
+}
+
+/// What the messages gave that `message` says are dropped, if they gave anything: Claude Code
+/// throws a whole reply away when a tool call in it cannot be read, and asks the model again. It
+/// names them on the new reply, and before it on the message or notice that asks for one.
+fn taken_back(message: &Json, reading: &mut Reading) -> Option<SessionEvent> {
+	let (mut texts, mut calls) = (Vec::new(), Vec::new());
+	for id in message["supersedes"].strs().into_iter().chain(message["retracted_message_uuids"].strs()) {
+		if let Some((said, called)) = reading.gave.remove(id) {
+			texts.extend(said);
+			calls.extend(called);
+		}
+	}
+	(!texts.is_empty() || !calls.is_empty()).then_some(SessionEvent::TakenBack { texts, calls })
 }
 
 fn close_open_text(reading: &mut Reading, events: &mut Vec<SessionEvent>) {
@@ -329,6 +346,7 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 	if !message["parent_tool_use_id"].is_null() {
 		return (events, None);
 	}
+	events.extend(taken_back(message, reading));
 	match message["type"].as_str() {
 		Some("stream_event") => read_stream_event(&message["event"], reading, &mut events),
 		// Its words name a command of Claude Code's own window, which godspeed has not.
@@ -344,14 +362,14 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 			}
 		}
 		Some("assistant") => {
-			let mut calls = Vec::new();
+			let (mut texts, mut calls) = (Vec::new(), Vec::new());
 			for block in message["message"]["content"].items() {
 				let (id, name, input) = (block["id"].str_or_empty().to_owned(), block["name"].str_or_empty(), block["input"].clone());
 				match block["type"].as_str() {
 					Some("text") if !block["text"].str_or_empty().is_empty() => {
 						reading.open_text_block = None;
-						reading.replied = true;
-						events.push(SessionEvent::TextDone(block["text"].str_or_empty().to_owned()));
+						texts.push(block["text"].str_or_empty().to_owned());
+						events.extend(texts.last().cloned().map(SessionEvent::TextDone));
 					}
 					Some("tool_use") => match godspeed_tool(name) {
 						Some(name) => calls.push(ToolCall { id, name: name.to_owned(), args: input }),
@@ -363,8 +381,11 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 					_ => {}
 				}
 			}
-			if !calls.is_empty() {
+			if !texts.is_empty() || !calls.is_empty() {
 				reading.replied = true;
+				reading.gave.insert(message["uuid"].str_or_empty().to_owned(), (texts, calls.iter().map(|call: &ToolCall| call.id.clone()).collect()));
+			}
+			if !calls.is_empty() {
 				events.push(SessionEvent::Calls(calls));
 			}
 		}
@@ -468,6 +489,28 @@ mod tests {
 		assert!(matches!(read_sdk(&delta, &mut reading).0.as_slice(), [SessionEvent::TextDelta(_)]));
 		let msg_delta = json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_delta", "usage": { "output_tokens": 5 } } });
 		assert!(matches!(read_sdk(&msg_delta, &mut reading).0.as_slice(), [SessionEvent::TextBlockEnd]));
+	}
+
+	#[test]
+	fn a_reply_claude_code_drops_is_taken_back_once_with_its_words_and_calls() {
+		let mut reading = Reading::default();
+		let assistant = |uuid: &str, supersedes: &[&str], block: Json| json!({ "type": "assistant", "parent_tool_use_id": null, "uuid": uuid, "supersedes": supersedes.iter().copied().collect::<Json>(), "message": { "content": [block] } });
+		let text = |words: &str| json!({ "type": "text", "text": words });
+		let call = |id: &str| json!({ "type": "tool_use", "id": id, "name": "mcp__godspeed__quiz", "input": {} });
+		read_sdk(&assistant("a", &[], text("Sets are lists.")), &mut reading);
+		read_sdk(&assistant("b", &[], call("c1")), &mut reading);
+		read_sdk(&assistant("kept", &[], text("Before.")), &mut reading);
+
+		let (events, _) = read_sdk(&assistant("c", &["a", "b", "unknown"], text("Sets are groups.")), &mut reading);
+		let [SessionEvent::TakenBack { texts, calls }, SessionEvent::TextDone(new)] = events.as_slice() else { panic!("{events:?}") };
+		assert_eq!((texts.as_slice(), calls.as_slice(), new.as_str()), (&["Sets are lists.".to_owned()][..], &["c1".to_owned()][..], "Sets are groups."));
+
+		// The message that asks again names them first, and the new reply once more.
+		let again = json!({ "type": "user", "parent_tool_use_id": null, "retracted_message_uuids": ["a", "c"], "message": { "content": "Please retry the tool call now." } });
+		let (events, _) = read_sdk(&again, &mut reading);
+		assert!(matches!(events.as_slice(), [SessionEvent::TakenBack { texts, calls }] if texts == &["Sets are groups."] && calls.is_empty()), "{events:?}");
+		let (events, _) = read_sdk(&assistant("d", &["c"], text("Sets are groups.")), &mut reading);
+		assert!(matches!(events.as_slice(), [SessionEvent::TextDone(_)]), "{events:?}");
 	}
 
 	#[test]

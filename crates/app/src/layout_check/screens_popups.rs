@@ -18,7 +18,7 @@ use gs_json::json;
 
 use super::rules::{self, Found};
 use super::screens_one_window::{PROB, one_window_snapshot};
-use super::{HEIGHT, WIDTHS, click_and_settle, looks_screens, open, open_in, place, settle, views};
+use super::{HEIGHT, WIDTHS, check_overlay, click_and_settle, looks_screens, open, open_in, place, settle, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::dialog::{self, Card, Open};
@@ -54,12 +54,6 @@ pub(super) fn click_outside(cx: &mut HeadlessAppContext, window: AnyWindowHandle
 	})
 	.unwrap();
 	settle(cx, window);
-}
-
-fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
-	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-	let breaches = super::overlay_breaches(found, viewport, region);
-	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 }
 
 fn focused_handle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<FocusHandle> {

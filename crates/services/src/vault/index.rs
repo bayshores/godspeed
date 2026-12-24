@@ -11,6 +11,7 @@ use std::time::SystemTime;
 use gs_base::fsx;
 use gs_base::text::{composed, same_name};
 use gs_core::vault::frontmatter::{Doc, Owner};
+use gs_core::vault::note_file::name_at;
 use gs_core::vault::note_keys::{SPACE_KEY, STANDING_KEY};
 use gs_files::walk::walk_markdown;
 use gs_search::vault::{MAX_NOTE_CHARS, VaultEntry, VaultHit, VaultIndex, VaultOwner, first_chars};
@@ -47,8 +48,7 @@ fn read_note(root: &Path, rel: &str) -> io::Result<Note> {
 	let file = root.join(rel);
 	let meta = std::fs::metadata(&file)?;
 	let doc = Doc::parse(&fsx::read_text(&file)?);
-	let name = rel.rsplit('/').next().unwrap_or(rel).trim_end_matches(".md").to_owned();
-	Ok(Note { modified: meta.modified().ok(), size: meta.len(), name, text: first_chars(doc.body.trim(), MAX_NOTE_CHARS), owner: doc.owner(), space: doc.scalar(SPACE_KEY), standing: doc.scalar(STANDING_KEY) })
+	Ok(Note { modified: meta.modified().ok(), size: meta.len(), name: name_at(rel).to_owned(), text: first_chars(doc.body.trim(), MAX_NOTE_CHARS), owner: doc.owner(), space: doc.scalar(SPACE_KEY), standing: doc.scalar(STANDING_KEY) })
 }
 
 fn owner_of(note: &Note) -> VaultOwner {

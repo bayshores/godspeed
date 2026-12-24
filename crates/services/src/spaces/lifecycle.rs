@@ -74,7 +74,15 @@ pub async fn delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 	// On its own task: a request whose client goes away is dropped at its next await, and once the
 	// waits have aborted the space's work the delete must still finish.
 	let (app, id) = (app.clone(), id.to_owned());
-	gs_base::tasks::spawn("space", async move { run_delete_space(&app, &id).await }).await.unwrap_or_else(|err| Err(SpaceFailure::thrown(err.to_string())))
+	let run = async move {
+		let deleted = run_delete_space(&app, &id).await;
+		if deleted.is_err() {
+			// The space stays, and the reading of its lessons was stopped for the delete.
+			catch_up_lessons_later(&app, Some(&id));
+		}
+		deleted
+	};
+	gs_base::tasks::spawn("space", run).await.unwrap_or_else(|err| Err(SpaceFailure::thrown(err.to_string())))
 }
 
 async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>> {
@@ -116,8 +124,6 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 			}
 		}
 		app.spaces.cancelled.lock().insert(id.to_owned());
-		cancel_topic_grouping(app, id);
-		cancel_mock_runs(app, id);
 		// The space before its lessons: when its folder can't go, it stays with all its lessons
 		// and its files are read as before.
 		if let Err(err) = app.stores.spaces.set_space_aside(id) {
@@ -125,6 +131,8 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 			return Err(SpaceFailure::thrown(err));
 		}
 		// Only once the space is gone, so a delete that failed leaves its running work alone.
+		cancel_topic_grouping(app, id);
+		cancel_mock_runs(app, id);
 		cancel_space_requests(app, id);
 		finish_space_delete(app, id)
 	};
@@ -411,7 +419,8 @@ fn move_under_locks(app: &Arc<App>, chat_id: &str, target: &str) -> SpaceOutcome
 mod tests {
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
-	use crate::graph::topics::topic_grouping_pending;
+	use crate::graph::topics::{schedule_topic_grouping, topic_grouping_pending};
+	use crate::mocks::mock_runs::{is_running, mock_run_key, start_run};
 	use gs_core::session::turn_cause::TurnCause;
 	use gs_store::jobs::CreateJobInit;
 	use crate::turns::active_turns::begin_turn;
@@ -499,17 +508,24 @@ mod tests {
 		let root = scratch_dir("delete-fails");
 		let app = test_app(&root);
 		let id = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
-		let chat_id = app.stores.chats.create_chat("Sets", None, Some(&id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = taught_lesson(&app, Some(&id));
+		let mock = mock_run_key(&id, "mock_1");
+		assert!(start_run(&app, &id, &mock, |_| std::future::pending()));
+		schedule_topic_grouping(&app, &id);
+		let work_goes_on = || (is_running(&app, &mock), topic_grouping_pending(&app, &id));
 		set_writable(&app.paths.spaces, false);
 		let failed = delete_space(&app, &id).await;
 		set_writable(&app.paths.spaces, true);
 		assert!(failed.is_err());
+		assert_eq!(work_goes_on(), (true, true), "its mock and its topics are never finished");
+		handed_out(&app, &chat_id).await;
 		assert!(app.stores.chats.get_chat(&chat_id).is_some(), "the lesson went though the space stayed");
 		assert!(app.stores.spaces.get_space(&id).is_some());
 		assert!(!app.spaces.cancelled.lock().contains(&id), "the space's files are skipped until the next start");
 
 		assert_eq!(delete_space(&app, &id).await.unwrap(), vec![chat_id.clone()]);
 		assert!(app.stores.chats.get_chat(&chat_id).is_none() && app.stores.spaces.get_space(&id).is_none());
+		assert_eq!(work_goes_on(), (false, false));
 	}
 
 	#[test]

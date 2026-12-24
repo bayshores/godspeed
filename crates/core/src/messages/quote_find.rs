@@ -28,7 +28,7 @@ impl QuoteMiss {
 	pub fn reason(self) -> &'static str {
 		match self {
 			QuoteMiss::Unsafe => "no [ ] backtick or $ in a quote; quote nearby plain words.",
-			QuoteMiss::Shape => "a quote is 2 or more words (4 or more characters in Chinese, Japanese or Thai), or one code expression, at most 80 characters.",
+			QuoteMiss::Shape => "a quote is 2 or more words (4 or more characters in a language with no space between words, such as Chinese or Thai), or one code expression, at most 80 characters.",
 			QuoteMiss::Absent => "not in that passage. Copy the words exactly.",
 			QuoteMiss::Twice => "found twice in that passage; quote a few more words.",
 		}
@@ -331,6 +331,11 @@ mod tests {
 		assert_eq!(check_quote("物体受合外\n力成正比。", "合外 \u{2f12}成正比"), Ok((3, 10)), "a line end before the radical for 力");
 		assert_eq!(check_quote("物体受合外力。", "受合外\u{2f12}"), Ok((2, 6)), "a radical counts as a character of a short quote");
 		assert_eq!(check_quote("แรงเท่ากับมวลคูณความเร่ง", "มวลคูณ"), Ok((10, 16)));
+		// A few letters out of the middle of a Lao, a Burmese and a Khmer word.
+		for word in ["\u{ea7}\u{eb4}\u{e97}\u{eb0}\u{e8d}\u{eb2}\u{eaa}\u{eb2}\u{e94}", "\u{101e}\u{102d}\u{1015}\u{1039}\u{1015}\u{1036}", "\u{179c}\u{17b7}\u{1791}\u{17d2}\u{1799}\u{17b6}"] {
+			let inside: String = word.chars().skip(1).take(4).collect();
+			assert_eq!(check_quote(word, &inside).map(|(from, _)| from), Ok(1), "{word}");
+		}
 		assert_eq!(check_quote("物体的加速度", "力"), Err(QuoteMiss::Shape));
 		assert_eq!(check_quote("物体的加速度", "加速度"), Err(QuoteMiss::Shape));
 		// A digit or a Latin word still ends where it ends.

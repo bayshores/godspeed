@@ -1,7 +1,7 @@
 //! The lesson's Top Bar crumb and right-side page words:
 //! - Crumb (`lesson_bar_crumb`): live lesson title on the lit space color block (click or `F2`
 //!   turns it into an inline field `ctl:head:rename-field`).
-//! - Words (`lesson_bar_words`): the `Document` dock toggle, installed lesson plugin words, and `Find` (which replaces the other lesson words while open).
+//! - Words (`lesson_bar_words`): the `Document` dock toggle, the plugins' word, and `Find` (which replaces the other lesson words while open).
 
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, MouseButton, SharedString, Window, div, px};
 
 use super::bar_find::{BarFind, Found, OnBar, bar_find};
-use super::top_bar::{BarWord, between_looks};
+use super::top_bar::{BarPlugin, BarWord, between_looks, plugins_word};
 use crate::kit::{bar_tile, ctl};
 use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
@@ -21,11 +21,11 @@ use crate::lesson_bar::LessonBar;
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonPage;
 
-/// Draws the lesson's live title (or inline rename field) plus its compact vertical actions
-/// trigger over the lit Space tab's sliding surface.
 /// The most a chat's title takes in the bar's crumb, in the compact look and in the wide one.
 pub(super) const TITLE_ROOM: (f32, f32) = (180., 320.);
 
+/// Draws the lesson's live title (or inline rename field) plus its compact vertical actions
+/// trigger over the lit Space tab's sliding surface.
 pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, ink: Hsla, wide: f32, in_tab: bool, hide_title: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	if hide_title {
 		return lesson_more(lesson, ink, window, cx);
@@ -139,8 +139,7 @@ fn lesson_find(lesson: &Entity<LessonPage>, finding: Option<(&Entity<InputState>
 	bar_find(BarFind { label: "Find in lesson", field: finding.map(|(field, _, _)| field.clone()), found, on_open: toggle(lesson), on_close: toggle(lesson), wide }, window, cx)
 }
 
-/// Installed lesson plugin words in the Top Bar, after a line naming one that did not load; each
-/// says its window is open while it is.
+/// The word of the plugins made for lessons, after a line naming one that did not load.
 fn plugin_words(plugins: &Entity<LessonBar>, window: &Window, cx: &App) -> Vec<BarWord> {
 	let bar = plugins.read(cx);
 	let listed = bar.plugins().and_then(|listed| listed.as_ref().ok()).map_or(&[][..], Vec::as_slice);
@@ -152,7 +151,6 @@ fn plugin_words(plugins: &Entity<LessonBar>, window: &Window, cx: &App) -> Vec<B
 		})
 	});
 	let words = listed.iter().enumerate().map(|(at, view)| {
-		let thing = format!("plugin-{at}");
 		let label = view["manifest"]["lesson"]["label"]
 			.as_str()
 			.filter(|s| !s.is_empty())
@@ -161,13 +159,14 @@ fn plugin_words(plugins: &Entity<LessonBar>, window: &Window, cx: &App) -> Vec<B
 			.unwrap_or_default()
 			.to_owned();
 		let plugins = plugins.clone();
-		BarWord::new(&format!("head:{thing}"), bar_tile::words_width(&label, window, cx), move |_, cx| {
-			let plugins = plugins.clone();
-			bar_tile::words("head", &thing, label.clone(), cx).aria_expanded(open == Some(at)).on_click(move |_, _, cx| {
+		BarPlugin {
+			id: view["id"].str_or_empty().to_owned().into(),
+			label: label.into(),
+			open: Some(open == Some(at)),
+			on_pick: Rc::new(move |_, cx| {
 				plugins.update(cx, |bar, cx| bar.toggle_plugin(at, true, cx));
-			})
-			.into_any_element()
-		})
+			}),
+		}
 	});
-	failed.into_iter().chain(words).collect()
+	failed.into_iter().chain(plugins_word("lesson-plugin", words.collect(), window, cx)).collect()
 }

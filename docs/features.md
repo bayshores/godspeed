@@ -110,7 +110,7 @@ To add a row:
 | Your thinking in a lesson | Lesson | none: ⌘T shows or hides all of it; a single row's own key shows only on that row | `screens_questions.rs` | learner | `toggle-user-thinking` |
 | Search chats (every chat by title, lessons too, grouped by space with each one's day, all opening on `Place::SavedLesson`), a sheet under the top bar's magnifier | Top bar's magnifier (its tip names ⌘⇧F) | `ctl:nav:search` | `screens_popups.rs` | learner | `chats-search` |
 | Calculator | Any writing box | `ctl:menu:keyboard-shortcuts` | `shortcuts.rs` | learner | `calculator-keep` |
-| A plugin's lesson word and space tab | Lesson, space tabs | `ctl:settings-plugins:add-tab` | `screens_settings_agent.rs` | learner | `Place::Plugin` |
+| A plugin's word on a lesson and on a space's page | Top bar | `ctl:head:lesson-plugin-<id>`, `ctl:head:lesson-plugins`, `ctl:head:space-plugin-<id>`, `ctl:head:space-plugins` | `screens_plugins_demos.rs` | learner | `Place::Plugin` |
 | The teacher's key, whose tip says what the teacher is doing, and which opens and closes the teacher's sheet; while the teacher waits on you it grows from its icon into a tile reading "Needs you", and the tabs fold to give it room | Top bar | `ctl:nav:teacher` | `screens_teacher.rs`, `screens_tab_row.rs` | learner |  |
 | Chat with the teacher on `LessonPage` inside a space's workspace: in-stream check cards (Answer, Skip, Stuck?), always-chat foot composer, inline tool rows and Allow cards on the desk, Stop by Send | Space; Lesson | `ctl:study:ask` | `screens_ask.rs` | learner |  |
 | A session's agent, model and effort in the overview composer, in the same card | Space | `ctl:study:model` | `screens_ask.rs`, `screens_model_card.rs` | learner |  |

@@ -117,6 +117,7 @@ pub enum Seen {
 	Restart,
 	TextBlockEnd,
 	Done(String),
+	TakenBack(Vec<String>, Vec<String>),
 	Own(String, bool),
 	Calls(Vec<ToolCall>),
 	Tool(ToolCall),
@@ -134,6 +135,7 @@ fn seen(event: SessionEvent, reply: &ToolReply) -> Seen {
 		SessionEvent::TextRestart => Seen::Restart,
 		SessionEvent::TextBlockEnd => Seen::TextBlockEnd,
 		SessionEvent::TextDone(text) => Seen::Done(text),
+		SessionEvent::TakenBack { texts, calls } => Seen::TakenBack(texts, calls),
 		SessionEvent::OwnTool { name, done, .. } => Seen::Own(name, done),
 		SessionEvent::Calls(calls) => Seen::Calls(calls),
 		SessionEvent::ToolCall { call, reply: answer } => {

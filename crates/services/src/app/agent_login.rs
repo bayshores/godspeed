@@ -138,7 +138,7 @@ pub async fn start_login(app: &Arc<App>) -> Result<String, LoginError> {
 				// Another agent was picked meanwhile and this one again: its program started signed out,
 				// and Codex reads its account only as it starts.
 				if now.agent() == agent && !Arc::ptr_eq(&now, &signed_in_on) {
-					now.forget_connection().await;
+					now.signed_in_elsewhere().await;
 					forget_agents_sessions(&app, agent);
 				}
 				check_health(&app);

@@ -1,13 +1,12 @@
 //! The agent background jobs run on: the lessons' agent, on the same runtime, one session per
 //! job. A job waits only for one of the pool's permits.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use gs_agent::subagents::bg_llm_semaphore::{BgLlmPermit, BgLlmSlots, acquire_bg_llm_slot};
 use gs_agent::subagents::job_agent::{JobAgent, Priority};
-use gs_base::fsx;
+use gs_base::fsx::WorkFolder;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::{Approve, Finished, OneOff, RunError, run_once};
 use gs_runtime::Verdict;
@@ -17,20 +16,6 @@ use crate::App;
 use crate::app::agents::runtime;
 
 struct AppJobAgent(Arc<App>);
-
-/// A job's own work folder, removed when the job ends or is dropped.
-struct WorkDir {
-	dir: PathBuf,
-	label: String,
-}
-
-impl Drop for WorkDir {
-	fn drop(&mut self) {
-		if let Err(err) = std::fs::remove_dir_all(&self.dir) {
-			eprintln!("[job {}] its folder {} could not be removed: {err}", self.label, self.dir.display());
-		}
-	}
-}
 
 /// The agent the server's jobs run on.
 pub(crate) fn job_agent(app: &Arc<App>) -> Arc<dyn JobAgent> {
@@ -70,11 +55,8 @@ impl JobAgent for AppJobAgent {
 				job.approve = Some(release_while_approving(approve, app.jobs.pool.clone(), permit.clone(), priority, abort));
 			}
 			// A job works in a new empty folder, removed after.
-			let result = match fsx::make_temp_dir(&app.paths.tmp, "godspeed-job-") {
-				Ok(dir) => {
-					let _own = WorkDir { dir: dir.clone(), label: label.to_owned() };
-					run_once(&runtime(app), &dir, job).await
-				}
+			let result = match WorkFolder::create(&app.paths.tmp, "godspeed-job-") {
+				Ok(folder) => run_once(&runtime(app), folder.path(), job).await,
 				Err(err) => Err(RunError::Failed(format!("the job's folder could not be made: {err}"))),
 			};
 			drop(permit.lock().take());

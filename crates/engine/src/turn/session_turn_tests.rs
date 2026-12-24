@@ -1196,6 +1196,31 @@ fn a_message_written_again_leaves_what_came_before_it_as_it_is() {
 	assert_eq!(shown, ["Let me lo", "Let me lo", "Now", "Now", "Now"]);
 }
 
+/// Claude Code drops a whole reply when a call in it cannot be read. The model writes again, and its
+/// new words have begun when the dropped ones are named.
+#[test]
+fn a_reply_the_agent_takes_back_leaves_the_message_with_its_call_that_never_ran() {
+	let quiz = || SessionEvent::Calls(vec![ToolCall { id: "c1".to_owned(), name: "look".to_owned(), args: json!({}) }]);
+	let done = |text: &str| SessionEvent::TextDone(text.to_owned());
+	let taken = |texts: &[&str], calls: &[&str]| SessionEvent::TakenBack { texts: texts.iter().map(|&text| text.to_owned()).collect(), calls: calls.iter().map(|&id| id.to_owned()).collect() };
+
+	let mut events = vec![done("Kept."), done("See [[a]]."), quiz()];
+	events.extend(deltas(&["See [[a]]."]));
+	events.extend([taken(&["See [[a]]."], &["c1"]), done("See [[a]].")]);
+	let (shown, finished) = checked_as_it_comes(events, &End::Completed);
+	assert_eq!(shown.last().map(String::as_str), Some("Kept.See (A)."), "the same words stand once, from the new reply");
+	assert_eq!(finished.len(), 3, "a text is checked once");
+
+	// Named before the new words come, and not found in the message: nothing else goes.
+	let (shown, _) = checked_as_it_comes(vec![done("Lists."), taken(&["Lists."], &[]), taken(&["Lists.", "Other."], &["c9"]), done("Groups.")], &End::Completed);
+	assert_eq!(shown.last().map(String::as_str), Some("Groups."));
+
+	// What stands above a row stays.
+	let row = SessionEvent::OwnTool { id: "r1".to_owned(), name: "commandExecution".to_owned(), input: json!({}), done: false, output: None, is_error: false };
+	let (shown, _) = checked_as_it_comes(vec![done("Let me look."), row, taken(&["Let me look."], &[]), done("Groups.")], &End::Completed);
+	assert!(shown.contains(&"Let me look.".to_owned()) && shown.last().map(String::as_str) == Some("Groups."), "{shown:?}");
+}
+
 /// Codex lost its connection in a message, and the message it wrote in its place only called a
 /// tool. The next one voids the cut words, and stands below the result it was written after.
 #[test]

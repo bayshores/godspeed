@@ -33,7 +33,7 @@ fn is_token_char(ch: char) -> bool {
 
 /// Whole words in `text` as `(start_char, end_char, lowercased_word)`, split as the keyword index
 /// splits them, whose counts are looked up by these words: math and code symbols (`+`, `≤`) stay
-/// attached, and each Chinese, Japanese or Thai character is its own word. Character indices refer to `text` itself, so Unicode case expansion (such as `İ`) never shifts
+/// attached, and each character of a language with no space between words is its own word. Character indices refer to `text` itself, so Unicode case expansion (such as `İ`) never shifts
 /// slice positions.
 fn word_spans(text: &str) -> Vec<(usize, usize, String)> {
 	let mut out = Vec::new();

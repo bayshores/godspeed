@@ -220,7 +220,8 @@ pub(crate) fn window_background() -> impl IntoElement {
 	div().id(reg_fills("window-background", "the window's background covers the whole window")).absolute().inset_0().child(backdrop(px(0.)))
 }
 
-/// Plugin tab bar shown only when viewing a Space plugin (`Place::Plugin`).
+/// The tabs of a space plugin's page (`Place::Plugin`): its space, the way back, and the plugin. The
+/// other plugins are under the top bar's "Plugins", which has room for any number of them.
 fn plugin_tabs_bar(
 	frame: &Entity<Frame>,
 	space: &Space,
@@ -234,9 +235,8 @@ fn plugin_tabs_bar(
 		let tokens = &cx.look().tokens;
 		(tokens.space.page_side.at(width), tokens.size.page_max_w)
 	};
-	let mut picked_idx = None;
 	let mut tabs: Vec<AnyElement> = vec![
-		// The space's name gives way, so the plugins' tabs beside it stay in sight.
+		// The space's name gives way, so the plugin's tab beside it stays in sight.
 		tab_key("head", "tab-space", space.name.clone(), false, cx)
 			.min_w_0()
 			.flex_shrink(1.)
@@ -247,16 +247,12 @@ fn plugin_tabs_bar(
 			})
 			.into_any_element(),
 	];
-	for (idx, plugin) in plugins.iter().enumerate() {
-		let thing = format!("tab-plugin-{idx}");
-		let picked = active_plugin == &plugin.id;
-		if picked {
-			picked_idx = Some(1 + idx);
-		}
+	let open = plugins.iter().find(|plugin| &plugin.id == active_plugin);
+	if let Some(plugin) = open {
 		let place = Place::Plugin { space: space.id.clone(), plugin: plugin.id.clone() };
-		tabs.push(tab_key("head", &thing, plugin.label.clone(), picked, cx).on_click(go_to(frame, place, window)).into_any_element());
+		tabs.push(tab_key("head", "tab-plugin", plugin.label.clone(), true, cx).on_click(go_to(frame, place, window)).into_any_element());
 	}
-	let row = tab_row_sliding((reg("head:tabs"), &format!("space-tabs:{}", space.id)), tabs, picked_idx, window, cx)
+	let row = tab_row_sliding((reg("head:tabs"), &format!("space-tabs:{}", space.id)), tabs, open.map(|_| 1), window, cx)
 		.max_w(page_max_w)
 		.mx_auto();
 	div().id(reg("head")).w_full().flex_none().pt(px(16.)).px(side).child(row).test_support().into_any_element()

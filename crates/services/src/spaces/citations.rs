@@ -179,7 +179,7 @@ mod tests {
 				"Dropped quote \"degree 12\" from f_1a2b3c4d5e6f:7: not in that passage. Copy the words exactly.",
 				"Dropped quote \"p + 1\" from f_1a2b3c4d5e6f:7: found twice in that passage; quote a few more words.",
 				"Dropped quote \"a[i]\" from f_1a2b3c4d5e6f:7: no [ ] backtick or $ in a quote; quote nearby plain words.",
-				"Dropped quote \"degree\" from f_1a2b3c4d5e6f:7: a quote is 2 or more words (4 or more characters in Chinese, Japanese or Thai), or one code expression, at most 80 characters.",
+				"Dropped quote \"degree\" from f_1a2b3c4d5e6f:7: a quote is 2 or more words (4 or more characters in a language with no space between words, such as Chinese or Thai), or one code expression, at most 80 characters.",
 			]
 			.join(" ")
 		);

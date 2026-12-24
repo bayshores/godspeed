@@ -9,8 +9,8 @@ use gs_json::{Json, json};
 
 use super::attachments::ChatAttachment;
 use super::native_messages::{
-	DanglingQuestion, concluded_by_dismissal_pair, dangling_question_of, active_problem_of, new_answer_result, new_idea_message, new_next_message, new_problem_dismissed_marker,
-	must_answer_first, new_open_problem_message, new_side_question, new_user_message, pending_problem_dismissal_of,
+	concluded_by_dismissal_pair, dangling_question_of, active_problem_of, new_answer_result, new_idea_message, new_next_message, new_problem_dismissed_marker,
+	must_answer_first, new_open_problem_message, new_side_question, new_user_message, open_question_calls, pending_problem_dismissal_of,
 };
 use super::app_notes::opener_answer_text;
 use super::lesson_markers::new_opener_answer_marker;
@@ -186,10 +186,11 @@ pub fn dismissed_answer_payload(kind_name: &str, question: &str) -> Json {
 	})
 }
 
-/// The result that sets aside a waiting question the learner went past.
-fn dismissed(pending: &DanglingQuestion) -> Json {
-	let answer = dismissed_answer_payload(tool_question_kind(&pending.tool), pending.input["question"].str_or_empty());
-	new_answer_result(&pending.tool_call_id, &pending.tool, &answer, Some(&pending.input))
+/// The result that sets aside a waiting question the learner went past, from the call that asks it.
+fn dismissed(call: &Json) -> Json {
+	let (tool, input) = (call["name"].str_or_empty(), &call["arguments"]);
+	let answer = dismissed_answer_payload(tool_question_kind(tool), input["question"].str_or_empty());
+	new_answer_result(call["id"].str_or_empty(), tool, &answer, Some(input))
 }
 
 /// A quiz answer with a pick or I don't know, stamped with the server's clock like every record
@@ -229,10 +230,11 @@ fn with_dismissal_conclusion(messages: &[Json], message: Json) -> Vec<Json> {
 	appends
 }
 
-/// The learner's `message` with the waiting question, if any, set aside as skipped ahead of it, so
-/// the teacher reads that the learner went past the question and then what they did instead.
+/// The learner's `message` with each waiting question set aside as skipped ahead of it, so the
+/// teacher reads that the learner went past the questions and then what they did instead.
 fn past_waiting_question(messages: &[Json], message: Json) -> Vec<Json> {
-	let mut appends: Vec<Json> = dangling_question_of(messages).map(|pending| dismissed(&pending)).into_iter().collect();
+	let waiting = open_question_calls(messages).map(|(_, calls)| calls).unwrap_or_default();
+	let mut appends: Vec<Json> = waiting.into_iter().map(dismissed).collect();
 	appends.extend(with_dismissal_conclusion(messages, message));
 	appends
 }
@@ -356,6 +358,22 @@ mod tests {
 		assert_eq!(skipped[0]["details"], json!({ "kind": "quiz", "questionText": "?", "dismissed": true, "dontKnow": false, "answers": [] }));
 		assert_eq!((skipped[0]["toolCallId"].as_str(), skipped[1]["customType"].as_str(), skipped[1]["details"].clone()), (Some("q1"), Some("practice-next"), json!({ "number": "2b" })));
 		assert_eq!(error_of(input_appends(&lesson("homework", &[pose("2b"), posed.clone(), question]), &pick("2b"), &[])), "that problem is already open", "its own problem keeps the question");
+	}
+
+	#[test]
+	fn a_step_past_two_waiting_questions_skips_both() {
+		let ask = |id: &str| json!({ "type": "toolCall", "id": id, "name": "quiz", "arguments": { "question": id } });
+		let asked = json!({ "role": "assistant", "content": [ask("q1"), ask("q2")] });
+		let homework = json!({ "kind": "homework", "deadlineId": "ddl_1", "messages": [asked.clone()] });
+		let chat = json!({ "kind": "study", "messages": [asked.clone()] });
+		let idea = |pick| ChatInput::Idea { pick, on: IdeaOn::Chat("Sets".into()) };
+		let typed = ChatInput::Text { text: "Go on".into(), attachments: None, about: None };
+		for (record, input) in [(&homework, ChatInput::Open { number: "2".into() }), (&homework, idea(IdeaPick::QuizMe)), (&chat, idea(IdeaPick::TeachMe)), (&chat, typed)] {
+			let appends = input_appends(record, &input, &[]).unwrap();
+			let skipped: Vec<_> = appends.iter().map(|m| (m["toolCallId"].as_str(), m["details"]["questionText"].as_str(), m["details"]["dismissed"].truthy())).collect();
+			assert_eq!(skipped, [(Some("q1"), Some("q1"), true), (Some("q2"), Some("q2"), true), (None, None, false)], "{input:?}");
+			assert_eq!(dangling_question_of(&[vec![asked.clone()], appends].concat()), None, "{input:?}");
+		}
 	}
 
 	/// Regularization ends on a conclude and topic_done stores the next topic's opener.

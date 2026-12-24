@@ -12,8 +12,8 @@ The fields of a plugin's `manifest.json`. [README.md](README.md) says what a plu
 | `description` | Required, up to 200 characters. |
 | `author` | Required, up to 80 characters. |
 | `entry` | Required. The page: a path inside the folder, ending `.html`, written with `/`. No `..`, no part starting with a dot, no drive or root, no `\` or `:`, up to 200 characters, not in `data/` (in any letter case). The file must exist. |
-| `lesson` | `{ "label": text }`. A word in the lesson's top bar. `label` up to 24 characters. One of `lesson` and `space` is required. |
-| `space` | `{ "label": text }`. A tab after the space's own tabs. `label` up to 24 characters. |
+| `lesson` | `{ "label": text }`. A word in the lesson's top bar, or a row in the menu of the word Plugins when there is more than one lesson plugin. `label` up to 24 characters. One of `lesson` and `space` is required. |
+| `space` | `{ "label": text }`. A word on the top bar of a space's page, or a row in the menu of the word Plugins when there is more than one space plugin. `label` up to 24 characters. |
 | `settings` | Optional list, up to 20, each with a different `key`. Controls drawn in Settings, Plugins. |
 | `network` | Optional list of up to 10 hosts like `api.example.com`: lowercase, at least two parts, no scheme, port, path, wildcard or IP. Repeats dropped. |
 | `uses` | Optional list: `"agent"` and `"space"`, nothing else. |

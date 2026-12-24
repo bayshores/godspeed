@@ -296,6 +296,18 @@ mod tests {
 	}
 
 	#[test]
+	fn a_comment_under_the_key_of_a_keep_note_stays() {
+		for eol in ["\n", "\r\n"] {
+			let fx = Fixture::new(&[("t1", "Binary search")]);
+			let mine = "---\ngodspeed: keep\n# my reminder\n\ntags: mine\n---\nMy own words.\n".replace('\n', eol);
+			fx.write("Notes/Binary search.md", &mine);
+			minute_check(&fx.app);
+			let text = fx.read("Notes/Binary search.md");
+			assert!(text.contains(&format!("godspeed: t1{eol}# my reminder{eol}{eol}tags: mine{eol}")), "{text}");
+		}
+	}
+
+	#[test]
 	fn a_keep_note_gets_every_key_at_the_check_that_takes_it_over() {
 		let fx = Fixture::new(&[("t1", "Binary search")]);
 		minute_check(&fx.app);

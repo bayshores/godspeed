@@ -127,6 +127,10 @@ pub enum SessionEvent {
 	TextBlockEnd,
 	/// The whole text of one message, after its deltas.
 	TextDone(String),
+	/// The agent dropped messages that were already whole and writes again: their texts, as their
+	/// `TextDone` gave them, and the ids of their `Calls`. The words that take their place may have
+	/// begun.
+	TakenBack { texts: Vec<String>, calls: Vec<String> },
 	/// One of the agent's own tools (a command, a file edit, a web search), when it starts and
 	/// when it is done. `name` and `input` are the agent's own: Claude Code's tool name and input,
 	/// or Codex's item type and item. `output` and `is_error` are populated when `done` is true.

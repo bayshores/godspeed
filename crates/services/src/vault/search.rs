@@ -6,6 +6,7 @@ use std::path::{Component, Path};
 use gs_base::fsx;
 use gs_base::text::composed;
 use gs_core::vault::frontmatter::{Doc, Owner};
+use gs_core::vault::note_file::name_at;
 use gs_core::vault::note_tool::{SEARCH_DEFAULT_LIMIT, SEARCH_MAX_LIMIT, WHOLE_NOTE_CHARS};
 use gs_json::{Json, json};
 use gs_search::vault::{VaultOwner, first_chars};
@@ -87,9 +88,8 @@ fn read_note(vault: &Path, path: &str) -> Result<Json, String> {
 	}
 	let text = fsx::read_text(&vault.join(path)).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "There is no note at that path.".to_owned() } else { format!("The note could not be read: {e}") })?;
 	let owned_by_godspeed = matches!(Doc::parse(&text).owner(), Some(Owner::Topic(_)));
-	let name = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md");
 	let cut = text.chars().count() > WHOLE_NOTE_CHARS;
-	let mut out = json!({ "name": name, "path": path, "owner": owner_word(owned_by_godspeed), "text": first_chars(&text, WHOLE_NOTE_CHARS) });
+	let mut out = json!({ "name": name_at(path), "path": path, "owner": owner_word(owned_by_godspeed), "text": first_chars(&text, WHOLE_NOTE_CHARS) });
 	if let (true, Some(fields)) = (cut, out.as_obj_mut()) {
 		fields.insert("cut", true);
 	}

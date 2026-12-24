@@ -385,6 +385,27 @@ async fn a_note_the_learner_deleted_is_not_offered_as_a_link() {
 	}
 }
 
+#[tokio::test]
+async fn the_note_that_matches_a_topic_is_offered_as_a_link_before_newer_ones() {
+	let others = ["Sets", "Binary search tree", "Graphs", "Parity", "Primes", "Trees", "Hashing"];
+	let ids: Vec<String> = (1..=others.len()).map(|n| format!("t{n}")).collect();
+	let topics: Vec<(&str, &str)> = ids.iter().map(String::as_str).zip(others).chain([("t9", "Binary search")]).collect();
+	let f = Fixture::new(&topics);
+	for id in &ids {
+		let lesson = f.lesson(&[id]);
+		f.will_write(&[id]);
+		queue_lesson(&f.app, &lesson);
+		sent(&f, &lesson).await;
+	}
+	f.grouping_on_its_way();
+	let lesson = f.lesson(&["t9"]);
+	queue_lesson(&f.app, &lesson);
+	let taken = take_block(&f.app, &f.space_id).await.expect("the topic has a note to write");
+	let block = taken.riding().block;
+	assert!(block.contains("links: Binary search tree, Hashing, Trees, Primes, Parity, Graphs\n"), "{block}");
+	taken.done(&f.app, true);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_learners_note_is_offered_as_a_link_by_the_name_it_has_on_disk() {

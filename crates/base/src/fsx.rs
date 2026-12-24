@@ -167,6 +167,27 @@ pub fn make_temp_dir(tmp: &Path, prefix: &str) -> Result<PathBuf, String> {
 	}
 }
 
+/// A folder of `make_temp_dir` for one piece of work, removed with this value: when the work ends,
+/// is stopped, or goes with the runtime at a quit. A Mac quit drops nothing, so there macOS clears
+/// the folder with its other old temp files.
+pub struct WorkFolder(PathBuf);
+
+impl WorkFolder {
+	pub fn create(tmp: &Path, prefix: &str) -> Result<WorkFolder, String> {
+		make_temp_dir(tmp, prefix).map(WorkFolder)
+	}
+
+	pub fn path(&self) -> &Path {
+		&self.0
+	}
+}
+
+impl Drop for WorkFolder {
+	fn drop(&mut self) {
+		remove_leftover(&self.0);
+	}
+}
+
 /// Writes through `<file>.tmp-<8 hex>` and a rename, so a crash leaves the old file whole. The
 /// temp file reaches the disk before the rename, so a power cut cannot leave an empty file.
 /// `mode` applies to a new file (Unix permissions, e.g. 0o600).

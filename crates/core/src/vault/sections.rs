@@ -73,6 +73,9 @@ fn starts(line: &str, after_quote: bool) -> Option<Kind> {
 			_ => Kind::Other,
 		});
 	}
+	if text.starts_with("# ") {
+		return Some(Kind::Other);
+	}
 	if !text.starts_with('>') || after_quote {
 		return None;
 	}
@@ -126,6 +129,8 @@ impl Sections {
 		let mut chunks: Vec<Chunk> = Vec::new();
 		for (line, started) in lines_with_starts(body) {
 			match (started, chunks.last_mut()) {
+				// The teacher's short text may hold a top heading of its own.
+				(Some(_), Some(last)) if last.kind == Kind::InShort && line.starts_with("# ") => last.text.push_str(line),
 				(Some(kind), _) => chunks.push(Chunk { kind, text: line.to_owned() }),
 				(None, Some(last)) => last.text.push_str(line),
 				(None, None) => chunks.push(Chunk { kind: Kind::Other, text: line.to_owned() }),
@@ -227,9 +232,9 @@ pub(crate) fn recall_text(question: &str) -> String {
 pub(crate) fn in_short_text(text: &str) -> String {
 	let text: String = lines_with_starts(text.trim())
 		.map(|(line, started)| match started {
-			None => line.to_owned(),
-			Some(_) if line.starts_with('#') => format!("#{line}"),
-			Some(_) => line.replacen("[!", "\\[!", 1),
+			Some(_) if line.starts_with("## ") => format!("#{line}"),
+			Some(_) if line.starts_with('>') => line.replacen("[!", "\\[!", 1),
+			_ => line.to_owned(),
 		})
 		.collect();
 	format!("## In short\n{text}")
@@ -283,6 +288,15 @@ mod tests {
 		assert_eq!(s.hash_of(Kind::InShort), Some(hash("## In short\nText")));
 		assert_eq!(s.list_lines(Kind::Related), ["- [[A]]"]);
 		assert_eq!(s.render(), "## In short\nText\n\n## My ideas\nMine\n\n## Related\n- [[A]]\n");
+	}
+
+	#[test]
+	fn a_top_heading_ends_every_section_but_the_short_text() {
+		let s = Sections::parse("## Mistakes to remember\n- Bar count: x\n\n# Week 3\n- Stars: units\n", "\n");
+		assert_eq!(s.list_lines(Kind::Mistakes), ["- Bar count: x"]);
+		let written = in_short_text("A.\n\n# Example\nB.");
+		assert_eq!(written, "## In short\nA.\n\n# Example\nB.");
+		assert_eq!(Sections::parse(&format!("{written}\n\n## Related\n- [[A]]\n"), "\n").hash_of(Kind::InShort), Some(hash(&written)));
 	}
 
 	#[test]

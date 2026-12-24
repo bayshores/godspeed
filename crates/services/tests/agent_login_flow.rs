@@ -11,10 +11,12 @@ use std::path::Path;
 
 use gs_base::{clock, fsx};
 use gs_json::Json;
+use gs_runtime::Runtime;
 use gs_services::app::agent_health::health_view;
 use gs_services::app::agent_login::{LoginError, cancel_login, send_login_code, start_login};
+use gs_services::app::agent_models::agent_model_list;
 
-use agent_stand_ins::{MAX, alive, app, claude, codex, ended, folder, pick, program, view_when};
+use agent_stand_ins::{MAX, alive, app, claude, codex, ended, env, folder, pick, program, view_when};
 
 const LINK: &str = "https://claude.com/cai/oauth/authorize?code=true&client_id=c&state=s";
 
@@ -91,6 +93,7 @@ async fn claude_code_signs_in_from_the_card_one_sign_in_at_a_time() {
 	let view = pick(&app, claude(&dir)).await;
 	assert_eq!(view["login"]["failed"].as_str(), Some("the sign-in didn't finish within 5 minutes"));
 	codex_signed_in_while_claude_code_was_picked(&dir).await;
+	antigravity_refused_again_while_its_sign_in_waits(&dir).await;
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -123,4 +126,38 @@ done
 	assert_eq!((logged_in(&view).as_str(), view["login"]["url"].as_str()), (Some("failed"), Some("https://auth.openai.com/a")));
 	fsx::write_text_atomic(&dir.join("finish"), "").unwrap();
 	view_when(&app, |view| view["login"] == Json::Null && view["checking"] == Json::Bool(false) && logged_in(view).as_str() == Some("passed")).await;
+}
+
+/// An Antigravity whose account was ended: it still names it, and refuses every session. Picked
+/// again while its sign-in waits, it is refused again, which the sign-in that ends well settles.
+async fn antigravity_refused_again_while_its_sign_in_waits(dir: &Path) {
+	let body = r#"case "$1 $2" in
+--version*) echo 1.6.1 ;;
+"login --no-browser") echo 'https://accounts.google.com/a'; read -r code; [ "$code" = good ] ;;
+acp*) while read -r line; do
+	id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+	case "$line" in
+	*\"initialize\"*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1}}" ;;
+	*\"id\"*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}" ;;
+	esac
+done ;;
+esac
+"#;
+	program(dir, "agy", body);
+	let app = app(dir);
+	let signed_in = |state: &str| {
+		let state = Some(state.to_owned());
+		move |view: &Json| view["checking"] == Json::Bool(false) && logged_in(view).as_str() == state.as_deref()
+	};
+	let agy = || Runtime::antigravity(env(dir), None);
+	pick(&app, agy()).await;
+	agent_model_list(&app).await.unwrap_err();
+	view_when(&app, signed_in("failed")).await;
+	assert_eq!(start_login(&app).await, Ok("https://accounts.google.com/a".to_owned()));
+	pick(&app, claude(dir)).await;
+	pick(&app, agy()).await;
+	agent_model_list(&app).await.unwrap_err();
+	view_when(&app, signed_in("failed")).await;
+	send_login_code(&app, "good").await.unwrap();
+	view_when(&app, |view| view["login"] == Json::Null && signed_in("passed")(view)).await;
 }

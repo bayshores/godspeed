@@ -11,8 +11,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::{self, CHAT_ID};
 use super::reach::click_in_sight;
-use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, check_overlay, click_and_settle, frames_asked_at_rest, open_in, settle, views};
 use crate::headless;
 use crate::kit::pan_zoom::view_id;
 use crate::pages::Place;
@@ -85,14 +84,6 @@ pub(super) fn find_by_prefix(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 			.collect()
 	})
 	.unwrap()
-}
-
-fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
-	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-	let part = rules::within(found, region);
-	assert!(!part.is_empty(), "{label}: region {region} not drawn");
-	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
-	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 }
 
 fn check_inline_diagrams_and_enlarge() {

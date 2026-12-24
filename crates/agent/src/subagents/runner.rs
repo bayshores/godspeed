@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use gs_base::clock;
-use gs_base::fsx::make_temp_dir;
+use gs_base::fsx::WorkFolder;
 use gs_base::re::Re;
 use gs_base::text::{slice16, trim};
 use gs_base::time;
@@ -306,8 +306,8 @@ impl JobRunner {
 		tokio::task::yield_now().await;
 		// The job's PDF folder: web_fetch_pdf downloads land here, every PDF tool is scoped to
 		// it, and it goes with the job.
-		let pdf_dir = match make_temp_dir(self.host.tmp_dir(), "lh-research-") {
-			Ok(dir) => dir,
+		let pdf_folder = match WorkFolder::create(self.host.tmp_dir(), "lh-research-") {
+			Ok(folder) => folder,
 			Err(e) => {
 				eprintln!("[job {job_id}] no PDF folder: {e}");
 				return self.fail(job_id, JobKind::Research, input.as_ref(), &format!("the job's folder could not be made: {e}"), ctx).await;
@@ -333,7 +333,7 @@ impl JobRunner {
 		self.update(job_id, json!({ "activity": "researching" }));
 		let opts = ResearcherRunOptions {
 			pdf: self.host.pdf(),
-			pdf_dir: &pdf_dir,
+			pdf_dir: pdf_folder.path(),
 			abort_signal: Some(ctx.abort.clone()),
 			on_usage: Some(ctx.on_usage.clone()),
 			on_tool_start: Some(on_tool_start),
@@ -353,7 +353,6 @@ impl JobRunner {
 			}
 			Err(e) => self.fail(job_id, JobKind::Research, input.as_ref(), &e.to_string(), ctx).await,
 		}
-		gs_base::fsx::remove_leftover(&pdf_dir);
 	}
 
 	/// Builds a demo and stores it. A build that left no HTML also records why on a job still

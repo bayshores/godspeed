@@ -118,7 +118,7 @@ pub fn normalize_own_tool(name: &str) -> &str {
 		"edit_file" | "replace_file_content" | "multi_replace_file_content" => "Edit",
 		"grep_search" | "search_files" => "Grep",
 		"find_by_name" | "list_dir" => "Glob",
-		"collabAgentToolCall" | "invoke_subagent" => "Agent",
+		"collabAgentToolCall" | "subAgentActivity" | "invoke_subagent" => "Agent",
 		other => other,
 	}
 }
@@ -163,8 +163,9 @@ pub fn own_tool_input_step(name: &str, input: &Json) -> Option<TeacherStep> {
 			Some(skill) => format!("Using skill {}", quoted(skill)),
 			None => "Using a skill".to_owned(),
 		},
-		("Agent" | "Task", _) => match field("description") {
-			Some(desc) => format!("Running helper {}", quoted(desc)),
+		// Codex names a helper only by its path ("/root/read_slides").
+		("Agent" | "Task", _) => match field("description").map(str::to_owned).or_else(|| field("agentPath").map(|path| base_name(path).replace('_', " "))) {
+			Some(desc) => format!("Running helper {}", quoted(&desc)),
 			None => "Running a helper".to_owned(),
 		},
 		("imageView", _) => match field("path").map(base_name).filter(|name| !name.is_empty()) {
@@ -446,6 +447,7 @@ mod tests {
 		assert_eq!(words("Agent", json!({ "description": "Read lecture slides" })).as_deref(), Some("Running helper “Read lecture slides”"));
 		assert_eq!(words("Agent", json!({})).as_deref(), Some("Running a helper"));
 		assert_eq!(words("collabAgentToolCall", json!({ "description": "Check homework" })).as_deref(), Some("Running helper “Check homework”"));
+		assert_eq!(words("subAgentActivity", json!({ "kind": "started", "agentPath": "/root/read_slides" })).as_deref(), Some("Running helper “read slides”"));
 		assert_eq!(words("mcp__github__search_code", json!({})).as_deref(), Some("Using github (search_code)"));
 		assert_eq!(words("imageView", json!({ "path": "/a/diagram.png" })).as_deref(), Some("Looking at diagram.png"));
 		let long = words("WebSearch", json!({ "query": "how to find the inverse of a matrix ".repeat(4) })).unwrap_or_default();

@@ -239,7 +239,7 @@ pub(crate) enum Item {
 }
 
 /// Codex's own tools, by item type (including sub-agent calls).
-const OWN_ITEMS: [&str; 6] = ["commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageView", "collabAgentToolCall"];
+const OWN_ITEMS: [&str; 7] = ["commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageView", "collabAgentToolCall", "subAgentActivity"];
 
 /// Extracts bounded normalized output and error status from a completed Codex own-tool item.
 pub(crate) fn own_tool_result(kind: &str, item: &Json) -> (Option<Json>, bool) {
@@ -313,9 +313,18 @@ fn item(item: &Json) -> Item {
 		Some("agentMessage") => Item::Message { text: item["text"].str_or_empty().to_owned() },
 		Some("dynamicToolCall") => Item::ToolCall { id, tool: item["tool"].str_or_empty().to_owned() },
 		Some("contextCompaction") => Item::Compaction,
+		// Codex writes one for each thing that happens to a helper; only its start is a step.
+		Some("subAgentActivity") if item["kind"].as_str() != Some("started") => Item::Other,
 		Some(kind) if OWN_ITEMS.contains(&kind) => Item::Own { id, kind: kind.to_owned(), item: item.clone() },
 		_ => Item::Other,
 	}
+}
+
+/// The threads of the helpers an item names: the one started, written to or stopped, and those a
+/// call of Codex's older helper tools reached.
+fn helper_threads(item: &Json) -> Vec<String> {
+	let ids = item["receiverThreadIds"].items().iter().chain([&item["agentThreadId"]]);
+	ids.filter_map(Json::as_str).filter(|id| !id.is_empty()).map(str::to_owned).collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -331,7 +340,8 @@ pub(crate) enum Note {
 	TurnStarted { thread: String, turn: String },
 	/// `item`: the id of the message the words belong to.
 	TextDelta { thread: String, item: String, text: String },
-	Item { thread: String, turn: String, item: Item, done: bool },
+	/// `helpers`: the threads of the helpers it names.
+	Item { thread: String, turn: String, item: Item, done: bool, helpers: Vec<String> },
 	Usage { thread: String, usage: Usage },
 	Compacted { thread: String },
 	/// `signed_out`: the error says Codex's sign-in was refused.
@@ -352,7 +362,7 @@ pub(crate) fn note(method: &str, params: &Json) -> Note {
 	match method {
 		"turn/started" => Note::TurnStarted { thread, turn: text(&params["turn"]["id"]) },
 		"item/agentMessage/delta" => Note::TextDelta { thread, item: text(&params["itemId"]), text: text(&params["delta"]) },
-		"item/started" | "item/completed" => Note::Item { thread, turn: text(&params["turnId"]), item: item(&params["item"]), done: method == "item/completed" },
+		"item/started" | "item/completed" => Note::Item { thread, turn: text(&params["turnId"]), item: item(&params["item"]), done: method == "item/completed", helpers: helper_threads(&params["item"]) },
 		"thread/tokenUsage/updated" => {
 			let last = &params["tokenUsage"]["last"];
 			Note::Usage {
@@ -574,10 +584,23 @@ mod tests {
 	#[test]
 	fn context_compaction_item_and_deprecated_thread_compacted_both_parse() {
 		let started = note("item/started", &json!({ "threadId": "t", "turnId": "u", "item": { "type": "contextCompaction", "id": "cmp_1" } }));
-		assert_eq!(started, Note::Item { thread: "t".into(), turn: "u".into(), item: Item::Compaction, done: false });
+		assert_eq!(started, Note::Item { thread: "t".into(), turn: "u".into(), item: Item::Compaction, done: false, helpers: Vec::new() });
 		let completed = note("item/completed", &json!({ "threadId": "t", "turnId": "u", "item": { "type": "contextCompaction", "id": "cmp_1" } }));
-		assert_eq!(completed, Note::Item { thread: "t".into(), turn: "u".into(), item: Item::Compaction, done: true });
+		assert_eq!(completed, Note::Item { thread: "t".into(), turn: "u".into(), item: Item::Compaction, done: true, helpers: Vec::new() });
 		assert_eq!(note("thread/compacted", &json!({ "threadId": "t" })), Note::Compacted { thread: "t".into() });
+	}
+
+	#[test]
+	fn an_item_names_the_helpers_it_reaches_and_only_a_helpers_start_is_a_step() {
+		let read = |item: Json| match note("item/started", &json!({ "threadId": "t", "turnId": "u", "item": item })) {
+			Note::Item { item, helpers, .. } => (matches!(item, Item::Own { .. }), helpers),
+			other => panic!("not an item: {other:?}"),
+		};
+		let activity = |kind: &str| json!({ "type": "subAgentActivity", "id": "a", "kind": kind, "agentThreadId": "h1", "agentPath": "/root/h1" });
+		assert_eq!(read(activity("started")), (true, vec!["h1".to_owned()]));
+		assert_eq!(read(activity("interacted")), (false, vec!["h1".to_owned()]));
+		assert_eq!(read(json!({ "type": "collabAgentToolCall", "id": "c", "tool": "wait", "receiverThreadIds": ["h1", "h2"] })), (true, vec!["h1".to_owned(), "h2".to_owned()]));
+		assert_eq!(read(json!({ "type": "webSearch", "id": "w", "query": "pi" })), (true, Vec::new()));
 	}
 
 	#[test]

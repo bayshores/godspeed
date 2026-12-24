@@ -11,6 +11,7 @@ use gs_json::Json;
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot};
 
+use super::helpers::Helpers;
 use super::wire::{self, Item, Note, ServerRequest, TurnStatus};
 use crate::event::{End, Part, SessionEvent, ToolReply, Verdict};
 use crate::jsonrpc::{CancelledOpens, Incoming, Rpc, RpcAsk, Taken, UNKNOWN_METHOD, finish_request};
@@ -29,6 +30,7 @@ pub(crate) struct Connection {
 struct State {
 	rpc: Rpc,
 	threads: Mutex<HashMap<String, Arc<Thread>>>,
+	helpers: Mutex<Helpers>,
 	/// Sign-ins waiting to end, by login id.
 	logins: Pending<String, ()>,
 	/// Cancelled `thread/start` RPC ids so a late reply can still be unsubscribed.
@@ -78,6 +80,7 @@ impl Connection {
 		let state = Arc::new(State {
 			rpc: Rpc::new(pipes::writer(LABEL, started.writer)),
 			threads: Mutex::new(HashMap::new()),
+			helpers: Mutex::default(),
 			logins: Pending::new(),
 			cancelled_opens: CancelledOpens::default(),
 			trouble,
@@ -204,8 +207,11 @@ impl ThreadLink {
 		self.connection.state.rpc.request(wire::TURN_STEER, wire::turn_steer(&self.id, &turn, parts)).await.map(drop)
 	}
 
+	/// Interrupts the turn, and every helper it started: Codex stops only the turn it is told to.
 	pub async fn interrupt(&self) -> Result<(), String> {
-		let turn = self.thread()?.turn.lock().id.clone().ok_or("no turn is running")?;
+		let thread = self.thread()?;
+		self.connection.state.stop_helpers(&self.id);
+		let turn = thread.turn.lock().id.clone().ok_or("no turn is running")?;
 		self.connection.state.rpc.request(wire::TURN_INTERRUPT, wire::turn_interrupt(&self.id, &turn)).await.map(drop)
 	}
 
@@ -219,12 +225,17 @@ impl ThreadLink {
 		Ok(())
 	}
 
-	/// Stops routing the thread's events and lets app-server unload it.
+	/// Stops routing the thread's events and lets app-server unload it, its helpers with it.
 	pub fn close(&self) {
-		if self.connection.state.threads.lock().remove(&self.id).is_none() {
+		let state = &self.connection.state;
+		if state.threads.lock().remove(&self.id).is_none() {
 			return;
 		}
-		self.connection.state.detach_unsubscribe(self.id.clone());
+		state.stop_helpers(&self.id);
+		let helpers = state.helpers.lock().forget(&self.id);
+		for thread in helpers.iter().chain([&self.id]) {
+			state.unsubscribe(thread);
+		}
 	}
 }
 
@@ -255,7 +266,7 @@ impl Drop for OpenGuard {
 			let _ = self.answer.cancel();
 		}
 		if let Some(id) = self.thread_id.take() {
-			self.state.detach_unsubscribe(id);
+			self.state.unsubscribe(&id);
 		}
 	}
 }
@@ -265,13 +276,40 @@ impl State {
 		self.threads.lock().get(id).cloned()
 	}
 
-	fn detach_unsubscribe(self: &Arc<Self>, id: String) {
-		let state = self.clone();
+	/// Writes a request now and waits for its answer elsewhere: only an error matters, and is
+	/// logged as what `doing` says failed.
+	fn send(&self, doing: String, method: &'static str, params: Json) {
+		let sent = self.rpc.send_request(method, params);
 		tasks::detach(LABEL, async move {
-			if let Err(err) = state.rpc.request(wire::THREAD_UNSUBSCRIBE, wire::thread_unsubscribe(&id)).await {
-				eprintln!("[{LABEL}] closing thread {id}: {err}");
+			let answered = match sent {
+				Ok((_, mut answer)) => finish_request(method, &mut answer).await.map(drop),
+				Err(err) => Err(err),
+			};
+			if let Err(err) = answered {
+				eprintln!("[{LABEL}] {doing}: {err}");
 			}
 		});
+	}
+
+	fn unsubscribe(&self, id: &str) {
+		self.send(format!("closing thread {id}"), wire::THREAD_UNSUBSCRIBE, wire::thread_unsubscribe(id));
+	}
+
+	/// Interrupts every running helper under `thread`. Codex answers only once a helper has
+	/// stopped, so nobody waits for it.
+	fn stop_helpers(&self, thread: &str) {
+		let running = self.helpers.lock().running(thread);
+		for (helper, turn) in running {
+			self.send(format!("stopping helper {helper}"), wire::TURN_INTERRUPT, wire::turn_interrupt(&helper, &turn));
+		}
+	}
+
+	/// The turn `id` runs now, whether godspeed opened the thread or it is a helper's.
+	fn running_turn(&self, id: &str) -> Option<String> {
+		match self.thread(id) {
+			Some(thread) => thread.turn.lock().id.clone(),
+			None => self.helpers.lock().turn(id),
+		}
 	}
 
 	fn take(self: &Arc<Self>, line: &str) {
@@ -284,7 +322,7 @@ impl State {
 					if let Ok(result) = result
 						&& let Some(thread_id) = wire::thread_id(&result)
 					{
-						self.detach_unsubscribe(thread_id);
+						self.unsubscribe(&thread_id);
 					}
 				} else {
 					eprintln!("[jsonrpc] an answer to no request: {id}");
@@ -312,9 +350,17 @@ impl State {
 			}
 			Note::Other => return,
 		};
+		if let Note::Item { helpers, .. } = &note {
+			for helper in helpers.iter().filter(|helper| self.thread(helper).is_none()) {
+				self.helpers.lock().link(helper, &thread_id);
+			}
+		}
 		let Some(thread) = self.thread(&thread_id) else {
-			if let Note::Error { message, .. } = &note {
-				eprintln!("[{LABEL}] {message}");
+			match note {
+				Note::TurnStarted { turn, .. } => self.helpers.lock().turn_started(&thread_id, turn),
+				Note::TurnCompleted { .. } => self.helpers.lock().turn_ended(&thread_id),
+				Note::Error { message, .. } => eprintln!("[{LABEL}] {message}"),
+				_ => {}
 			}
 			return;
 		};
@@ -382,21 +428,16 @@ impl State {
 	}
 
 	/// A godspeed tool call is completed in Codex's record: if its reply ends the turn, the turn
-	/// is interrupted now.
-	fn end_after(self: &Arc<Self>, thread: &Thread, thread_id: &str, turn_id: &str, call: &str, tool: &str) {
+	/// is interrupted now. Its helpers work on: the learner stopped nothing, and the next turn hears
+	/// what they found.
+	fn end_after(&self, thread: &Thread, thread_id: &str, turn_id: &str, call: &str, tool: &str) {
 		{
 			let mut turn = thread.turn.lock();
 			let Some(at) = turn.ending.iter().position(|(id, name)| if call.is_empty() || id.is_empty() { name == tool } else { id == call }) else { return };
 			turn.ending.remove(at);
 			turn.ended_by_tool = true;
 		}
-		let state = self.clone();
-		let (thread_id, turn_id) = (thread_id.to_owned(), turn_id.to_owned());
-		tasks::detach(LABEL, async move {
-			if let Err(err) = state.rpc.request(wire::TURN_INTERRUPT, wire::turn_interrupt(&thread_id, &turn_id)).await {
-				eprintln!("[{LABEL}] ending the turn after a question: {err}");
-			}
-		});
+		self.send("ending the turn after a question".to_owned(), wire::TURN_INTERRUPT, wire::turn_interrupt(thread_id, turn_id));
 	}
 
 	fn on_request(self: &Arc<Self>, id: Json, method: &str, params: &Json) {
@@ -408,11 +449,22 @@ impl State {
 				return self.rpc.respond_error(id, UNKNOWN_METHOD, "godspeed does not handle this request");
 			}
 		};
-		let Some(thread) = self.thread(&thread_id) else {
+		// A helper asks the learner through the lesson it works for. godspeed's own tools are the
+		// teacher's alone. The item that names a helper always comes before its first question, which
+		// needs an answer of the model first.
+		let asks_for = match &request {
+			ServerRequest::Approval { .. } => self.helpers.lock().root(&thread_id).to_owned(),
+			_ => thread_id.clone(),
+		};
+		let Some(thread) = self.thread(&asks_for) else {
 			return self.rpc.respond_error(id, UNKNOWN_METHOD, "this thread is closed in godspeed");
 		};
 		let state = self.clone();
 		match request {
+			// Between turns no card can show, so nobody could answer the helper.
+			ServerRequest::Approval { form, .. } if asks_for != thread_id && self.running_turn(&asks_for).is_none() => {
+				self.rpc.respond(id, wire::approval_answer(&form, &Verdict::refused()));
+			}
 			ServerRequest::ToolCall { call, .. } => {
 				let (reply, answer) = oneshot::channel();
 				let (call_id, tool) = (call.id.clone(), call.name.clone());
@@ -441,7 +493,7 @@ impl State {
 					};
 					// Capture the live turn id before sending the decline so a concurrent
 					// `turn/completed` cannot clear it before the refusal steer goes out.
-					let turn_id = steer_note.as_ref().and_then(|_| thread.turn.lock().id.clone());
+					let turn_id = steer_note.as_ref().and_then(|_| state.running_turn(&thread_id));
 					state.rpc.respond(id, wire::approval_answer(&form, &verdict));
 					// Codex's decline response carries no message slot, so steer a refusal note
 					// into the live turn so `Verdict.message` reaches Codex just as it reaches Claude.
@@ -464,6 +516,7 @@ impl State {
 		eprintln!("[{LABEL}] stopped: {why}");
 		self.rpc.close();
 		self.cancelled_opens.clear();
+		*self.helpers.lock() = Helpers::default();
 		let why = format!("Codex stopped: {why}");
 		for (_, thread) in self.threads.lock().drain() {
 			let _ = thread.events.send(SessionEvent::Ended(End::Failed(why.clone())));

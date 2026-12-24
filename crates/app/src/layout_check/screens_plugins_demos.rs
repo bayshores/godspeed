@@ -1,7 +1,7 @@
 //! Headless Mac layout, interaction, and screenshot checks for plugins and demos:
 //! - Lesson bar plugin words (`LessonBar`) + inline `DemoCard` (ready, failed, stopped, and runtime error
 //!   with `"Send to teacher"`) in the lesson column.
-//! - Space header plugin tabs + Space plugin host view (`Place::Plugin`).
+//! - A space plugin's word on the space's page, and its own page with its tabs (`Place::Plugin`).
 //!
 //! Runs windowless (`LessonBar::fixed`, zero native OS windows opened) across all four widths.
 
@@ -11,13 +11,13 @@ use gs_base::clock;
 use gs_json::json;
 
 use super::lesson_fixture::{self, CHAT_ID};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, check_overlay, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::lesson_bar::{LessonBar, PluginWindowStatus};
 use crate::look::compose::Width;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::records::lesson_items::RecordItem;
 use crate::records::plugins_runtime::{DemoArtifact, DemoOutcome, PluginSlot, plugins_at};
 
@@ -110,13 +110,52 @@ fn a_long_space_name_leaves_the_plugins_tab_in_sight_at_the_largest_text() {
 	prepare_space_plugin(&mut cx, window, &frame);
 	cx.update_window(window, |_, window, _| {
 		let bounds = |id: ElementId| window.find(id).bounds();
-		let (space, plugin) = (bounds(ctl("head", "tab-space")), bounds(ctl("head", "tab-plugin-0")));
-		let words = bounds(ElementId::Name("cut:head:tab-plugin-0".into()));
+		let (space, plugin) = (bounds(ctl("head", "tab-space")), bounds(ctl("head", "tab-plugin")));
+		let words = bounds(ElementId::Name("cut:head:tab-plugin".into()));
 		assert!(space.right() <= plugin.left(), "the space's tab lies over the plugin's: {space:?}, {plugin:?}");
 		assert!(plugin.right() <= window.viewport_size().width, "the plugin's tab leaves the window: {plugin:?}");
 		assert!((plugin.size.width - words.size.width - px(28.)).abs() <= px(1.), "the plugin's tab is cut: {plugin:?}, its name {words:?}");
 	})
 	.unwrap();
+}
+
+/// A plugin made for a space has a word on the space's page, which opens the plugin's own page.
+/// Several share one word with a menu of them all, so any number fits the smallest window.
+#[test]
+fn a_spaces_page_opens_each_plugin_made_for_a_space() {
+	let now_ms = clock::now_ms();
+	let page = Place::Space { id: "spc_prob".into(), page: SpacePage::Progress };
+	for (width, text_size) in [(720., 1.), (720., 2.), (1100., 1.), (1500., 1.)] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), page.clone());
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(text_size, cx)));
+		let bar = seed_fixture_bar(&mut cx, window, &frame);
+		let place = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).place());
+		// Only the one made for a space, of the two there are.
+		click_and_settle(&mut cx, window, ctl("head", "space-plugin-flashcards"));
+		assert_eq!(place(&mut cx), Place::Plugin { space: "spc_prob".into(), plugin: "flashcards".into() });
+		click_and_settle(&mut cx, window, ctl("head", "tab-space"));
+
+		let named = |(id, label): (&str, &str)| json!({ "id": id, "enabled": true, "manifest": { "id": id, "name": label, "uses": [], "entry": "index.html", "space": { "label": label } }, "values": {} });
+		let listed: Vec<gs_json::Json> = [("flashcards", "Flashcards"), ("formulas", "Every formula of a class"), ("groups", "Study group planner"), ("words", "Vocabulary trainer")].map(named).into();
+		cx.update(|cx| bar.update(cx, |bar, cx| bar.apply_listed(&gs_json::Json::from(listed), cx)));
+		settle(&mut cx, window);
+		let breaches = check_frame_rules(&mut cx, window, Width::of(px(width)));
+		assert!(breaches.is_empty(), "four space plugins at {width}, text {text_size}:\n{}", breaches.join("\n"));
+		click_and_settle(&mut cx, window, ctl("head", "space-plugins"));
+		check_overlay(&mut cx, window, "reg:menu:space-plugins", &format!("the menu of four space plugins at {width}, text {text_size}"));
+		headless::save_picture(&mut cx, window, &format!("space-plugins-{width}-{text_size}"));
+		click_and_settle(&mut cx, window, ctl("menu", "space-plugin-words"));
+		assert_eq!(place(&mut cx), Place::Plugin { space: "spc_prob".into(), plugin: "words".into() });
+		// One plugin's page leads to another's and back to the space.
+		let breaches = check_frame_rules(&mut cx, window, Width::of(px(width)));
+		assert!(breaches.is_empty(), "the page of one of four space plugins at {width}, text {text_size}:\n{}", breaches.join("\n"));
+		headless::save_picture(&mut cx, window, &format!("space-plugins-page-{width}-{text_size}"));
+		click_and_settle(&mut cx, window, ctl("head", "space-plugins"));
+		click_and_settle(&mut cx, window, ctl("menu", "space-plugin-formulas"));
+		assert_eq!(place(&mut cx), Place::Plugin { space: "spc_prob".into(), plugin: "formulas".into() });
+		click_and_settle(&mut cx, window, ctl("head", "tab-space"));
+		assert_eq!(place(&mut cx), page);
+	}
 }
 
 /// A plugin's long name is shown whole at the top of its page, on as many lines as it needs.
@@ -157,9 +196,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 		});
 		settle(&mut cx, window);
 
-		if width >= 800. {
-			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "plugin-0")).is_some()).unwrap(), "lesson bar plugin word missing at {width}");
-		}
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "lesson-plugins")).is_some()).unwrap(), "the lesson plugins' word is missing at {width}");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:demo-4")).is_some()).unwrap(), "ready DemoCard missing at {width}");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:demo-title-5".into())).is_some()).unwrap(), "the failed demo's name is missing at {width}");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:demo-ended-6".into())).is_some()).unwrap(), "the stopped demo's card is missing at {width}");
@@ -173,18 +210,12 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 			headless::save_picture(&mut cx, window, "lesson-plugins-demo-1500");
 		}
 
-		// Windowless open/close clicks on DemoCard and LessonBar plugin word (never pops an OS window).
+		// Windowless open/close clicks on the DemoCard (never pops an OS window).
 		click_and_settle(&mut cx, window, ctl("lesson", "demo-open-4"));
 		assert_eq!(cx.update(|cx| bar.read(cx).open_demo_id().cloned()), Some(SharedString::from("steer_wave_1")), "demo open click failed at {width}");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "demo-close-4")).is_some()).unwrap(), "demo close button missing when open at {width}");
 		click_and_settle(&mut cx, window, ctl("lesson", "demo-close-4"));
 		assert_eq!(cx.update(|cx| bar.read(cx).open_demo_id().cloned()), None, "demo close click failed at {width}");
-		if width >= 800. {
-			click_and_settle(&mut cx, window, ctl("head", "plugin-0"));
-			assert_eq!(cx.update(|cx| bar.read(cx).open_plugin()), Some(0), "lesson plugin click did not toggle open at {width}");
-			click_and_settle(&mut cx, window, ctl("head", "plugin-0"));
-			assert_eq!(cx.update(|cx| bar.read(cx).open_plugin()), None, "lesson plugin second click did not close at {width}");
-		}
 
 		// 2. DemoCard runtime error chip + "Send to teacher" button.
 		cx.update(|cx| bar.update(cx, |b, cx| b.set_fixture_demo_error("steer_wave_1", "ReferenceError: canvas is not defined", cx)));
@@ -204,7 +235,7 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 		);
 		prepare_space_plugin(&mut cx_sp, window_sp, &frame_sp);
 		assert!(cx_sp.update_window(window_sp, |_, window, _| window.try_find(reg("plugin-tab:card")).is_some()).unwrap(), "plugin tab card missing at {width}");
-		assert!(cx_sp.update_window(window_sp, |_, window, _| window.try_find(ctl("head", "tab-plugin-0")).is_some()).unwrap(), "space header plugin tab missing at {width}");
+		assert!(cx_sp.update_window(window_sp, |_, window, _| window.try_find(ctl("head", "tab-plugin")).is_some()).unwrap(), "space header plugin tab missing at {width}");
 		// What it uses is a sentence after what it does, never a tile that looks like a key.
 		cx_sp.update_window(window_sp, |_, window, _| {
 			assert!(window.try_find(ElementId::Name("txt:plugin-tab:summary".into())).is_some(), "what the plugin does is missing at {width}");
@@ -236,6 +267,36 @@ pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
 			PluginWindowStatus::Open,
 			"space plugin open click failed at {width}"
 		);
+	}
+}
+
+/// The one plugin made for lessons is a word of its own, which opens and closes its window. Several
+/// are under one word, and Find stays in the window beside it.
+#[test]
+fn a_lessons_bar_opens_and_closes_each_plugin_made_for_lessons() {
+	let now_ms = clock::now_ms();
+	let names = ["Flashcards", "Formula sheet", "Unit converter", "Practice timer"];
+	for (many, width, text_size) in [(1, 720., 1.), (4, 720., 1.), (4, 720., 2.), (4, 1500., 1.)] {
+		let place = format!("{many} plugins at {width}, text {text_size}");
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::SavedLesson(CHAT_ID.into()));
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_text_size(text_size, cx)));
+		let views = names[..many].iter().enumerate().map(|(at, name)| json!({ "id": format!("p{at}"), "manifest": { "lesson": { "label": *name } } })).collect();
+		let bar = cx.update(|cx| cx.new(|_| LessonBar::fixed(views, Vec::new())));
+		cx.update_window(window, |_, _, cx| frame.update(cx, |frame, cx| frame.set_fixture_bar(bar.clone(), cx))).unwrap();
+		settle(&mut cx, window);
+		let breaches = check_frame_rules(&mut cx, window, Width::of(px(width)));
+		assert!(breaches.is_empty(), "{place}:\n{}", breaches.join("\n"));
+		let last = many - 1;
+		for open in [Some(last), None] {
+			if many == 1 {
+				click_and_settle(&mut cx, window, ctl("head", "lesson-plugin-p0"));
+			} else {
+				click_and_settle(&mut cx, window, ctl("head", "lesson-plugins"));
+				check_overlay(&mut cx, window, "reg:menu:lesson-plugins", &place);
+				click_and_settle(&mut cx, window, ctl("menu", &format!("lesson-plugin-p{last}")));
+			}
+			assert_eq!(cx.update(|cx| bar.read(cx).open_plugin()), open, "{place}");
+		}
 	}
 }
 

@@ -17,6 +17,7 @@ use crate::study::progress::TopicStatus;
 /// are left alone in a note when None; `links` when empty.
 #[derive(Debug, Clone)]
 pub struct NoteData {
+	/// The note's name, as its file has it. A link to that name would lead to the note itself.
 	pub title: String,
 	pub space: String,
 	pub deadlines: Vec<String>,
@@ -89,6 +90,11 @@ pub fn note_name(title: &str) -> String {
 
 pub fn file_name(title: &str) -> String {
 	format!("{}.md", note_name(title))
+}
+
+/// The name of the note at `path`: its file name without `.md`.
+pub fn name_at(path: &str) -> &str {
+	path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md")
 }
 
 /// A new note for a topic.
@@ -188,7 +194,7 @@ fn update_key(doc: &mut Doc, key: &str, block: &str, last: &Written, written: &m
 
 fn update_sections(body: &mut Sections, data: &NoteData, last: &Written, written: &mut Written, kept: &mut Vec<String>) {
 	let key = |name: &str| composed(name).to_lowercase();
-	let mut seen = HashSet::from([key(&note_name(&data.title))]);
+	let mut seen = HashSet::from([key(&data.title)]);
 	let links: Vec<String> = data.links.iter().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty() && seen.insert(key(l))).collect();
 	let wanted = [
 		(Kind::Recall, data.recall.as_deref().map(sections::recall_text)),
@@ -567,11 +573,42 @@ mod tests {
 	}
 
 	#[test]
+	fn a_note_that_ends_at_its_closing_fence_gets_its_first_section_on_a_new_line() {
+		for eol in ["\n", "\r\n"] {
+			let merged = merge(&format!("---{eol}godspeed: keep{eol}---"), &data(), &Written::default()).unwrap();
+			assert!(merged.text.contains(&format!("{eol}---{eol}## Mistakes to remember{eol}")), "{}", merged.text);
+			assert_eq!(Doc::parse(&merged.text).owner(), Some(Owner::Keep));
+		}
+	}
+
+	#[test]
+	fn the_learners_list_under_a_top_heading_is_no_mistake() {
+		let first = merge("---\ngodspeed: keep\n---\nMine.\n", &data(), &Written::default()).unwrap();
+		let mut d = data();
+		d.mistakes = vec![mistake("off by one", "counted n + 1", "Nov 21")];
+		for bullets in ["- Stars: units\n- Boxes: groups\n", "- A: 1\n- B: 2\n- C: 3\n- D: 4\n- E: 5\n- F: 6\n"] {
+			let text = merge(&format!("{}\n# Week 3\n{bullets}", first.text), &d, &first.written).unwrap().text;
+			assert!(text.contains("instead of k - 1\n- Off by one (Nov 21): counted n + 1\n\n# Week 3\n"), "{text}");
+			assert!(text.contains("mistakes:\n  - bar count\n  - off by one\n"), "{text}");
+		}
+	}
+
+	#[test]
+	fn a_short_text_with_a_top_heading_is_still_rewritten() {
+		let mut d = data();
+		d.text = Some("A.\n\n# Example\nB.".to_owned());
+		let note = build("tpc_1", &d);
+		d.text = Some("C.".to_owned());
+		let text = merge(&note.text, &d, &note.written).unwrap().text;
+		assert!(text.contains("## In short\nC.\n") && !text.contains("# Example"), "{text}");
+	}
+
+	#[test]
 	fn unsafe_characters_are_replaced_in_a_new_name_and_kept_in_a_link() {
 		assert_eq!(note_name("Big [O] #1 ^2 | a/b"), "Big -O- -1 -2 - a-b");
 		assert_eq!(file_name("Sets: A or B?"), "Sets- A or B-.md");
 		let mut d = data();
-		d.title = "Stars [and] bars".to_owned();
+		d.title = note_name("Stars [and] bars");
 		d.links = vec!["What is entropy?".to_owned(), "stars -and- bars".to_owned(), "  ".to_owned(), "\u{c9}tc.".to_owned(), "e\u{301}tc.".to_owned()];
 		d.up = Some("Why \"21\"?".to_owned());
 		let text = build("tpc_1", &d).text;

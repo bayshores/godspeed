@@ -387,6 +387,13 @@ fn overlay_breaches(found: Vec<Found>, viewport: Size<Pixels>, region: &str) -> 
 	[rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), hanging].concat()
 }
 
+/// Checks `region` alone, an open pop-up, by `overlay_breaches`.
+fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let breaches = overlay_breaches(found, viewport, region);
+	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+}
+
 /// The frame's elements, read into what the rules check; that no view lights two keys, no corner
 /// card holds a lit key, no key is a pill and no check box is silent; and the least heights of a key and of a top bar tile.
 /// A key's least is its height at the usual text size: a larger one grows keys past it.

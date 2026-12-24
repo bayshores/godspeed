@@ -12,7 +12,7 @@ use gs_core::spaces::today_note::{day_label, local_day};
 use gs_core::vault::base_file::base_text;
 use gs_core::vault::frontmatter::{Doc, Owner, scalar_block};
 use gs_core::vault::mistakes::{Mistake, line_kind};
-use gs_core::vault::note_file::{self, Merged, NoteData, Source, fits_in_link, note_name};
+use gs_core::vault::note_file::{self, Merged, NoteData, Source, fits_in_link, name_at, note_name};
 use gs_core::vault::note_keys::{OWNER_KEY, confidence_word};
 use gs_core::vault::note_record::{NoteState, written_fields, written_of};
 use gs_core::vault::sections::{Kind, Sections};
@@ -316,7 +316,7 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 			Err(Unwritten::Refused(why)) => return Ok(Outcome::Refused(why)),
 			Err(Unwritten::NotNow { why, .. }) => return Err(why),
 		};
-		let last = written_of(&existing);
+		let (last, data) = (written_of(&existing), named(&data, &rel));
 		let kept = state_at(&existing, &rel, &text) == NoteState::Kept;
 		let mut merged = if kept { note_file::merge_handed_over(&text, &data, &last) } else { note_file::merge(&text, &data, &last) }.ok_or("The note has no godspeed key.")?;
 		if kept && owner == Owner::Keep {
@@ -342,8 +342,13 @@ pub(super) fn text_to_change(vault: &Path, rel: &str) -> Result<String, Unwritte
 /// The note's text with the topic's id in place of `keep`.
 fn with_topic(text: &str, topic_id: &str) -> String {
 	let mut doc = Doc::parse(text);
-	doc.set_block(OWNER_KEY, &scalar_block(OWNER_KEY, topic_id));
+	doc.set_first_line(OWNER_KEY, &scalar_block(OWNER_KEY, topic_id));
 	doc.render()
+}
+
+/// `data` under the name the note's file has, which need not be the topic's.
+fn named(data: &NoteData, rel: &str) -> NoteData {
+	NoteData { title: name_at(rel).to_owned(), ..data.clone() }
 }
 
 /// A note handed over with `godspeed: keep` gets the topic's id in place of `keep`.
@@ -356,7 +361,7 @@ pub(super) fn hand_over(vault: &Path, rel: &str, topic_id: &str) -> Result<(), S
 /// the same lesson. A note the learner deleted keeps its path but is no place to link to.
 fn recorded_names(app: &App, vault: &Path) -> HashSet<String> {
 	let rec = app.stores.vault_notes.read();
-	rec["notes"].as_obj().into_iter().flatten().filter(|(_, n)| state_of(n) != Some(NoteState::Removed)).filter_map(|(_, n)| n["path"].as_str()).filter(|path| may_link_to(vault, path)).map(|p| composed(p.rsplit('/').next().unwrap_or(p).trim_end_matches(".md")).to_lowercase()).collect()
+	rec["notes"].as_obj().into_iter().flatten().filter(|(_, n)| state_of(n) != Some(NoteState::Removed)).filter_map(|(_, n)| n["path"].as_str()).filter(|path| may_link_to(vault, path)).map(|p| composed(name_at(p)).to_lowercase()).collect()
 }
 
 fn write_file(vault: &Path, rel: &str, before: &str, merged: &Merged) -> Result<(), String> {
@@ -389,7 +394,7 @@ fn create(app: &App, rec: &mut Json, vault: &Path, req: &Request, data: &NoteDat
 	};
 	let file = free_name(&vault.join(&folder), &note_file::file_name(&data.title), seen.taken_files);
 	let rel = format!("{folder}/{file}");
-	let built = note_file::build(&topic.id, data);
+	let built = note_file::build(&topic.id, &named(data, &rel));
 	std::fs::create_dir_all(vault.join(&folder)).map_err(|e| io_failure(&e))?;
 	if folder_known.is_none() {
 		fsx::write_text_atomic(&vault.join(&folder).join(format!("{folder}.base")), &base_text(&path_in_vault(app, vault, &folder))).map_err(|e| io_failure(&e))?;
@@ -450,8 +455,7 @@ fn save_note(rec: &mut Json, req: &Request, rel: &str, state: NoteState, merged:
 }
 
 fn answer(status: &str, rel: &str, topic: &TopicFacts, kept: &[String]) -> Json {
-	let name = rel.rsplit('/').next().unwrap_or(rel).trim_end_matches(".md");
-	let mut out = json!({ "status": status, "name": name, "path": rel, "confidence": confidence_word(topic.status) });
+	let mut out = json!({ "status": status, "name": name_at(rel), "path": rel, "confidence": confidence_word(topic.status) });
 	if let Some(fields) = out.as_obj_mut() {
 		if let Some(date) = &topic.next_review {
 			fields.insert("next_review", date.as_str());
@@ -508,6 +512,18 @@ mod tests {
 		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "x" }))).unwrap();
 		assert_eq!(answer["path"].as_str(), Some("CSE 21 (2)/Binary search (2).md"));
 		assert_eq!(fx.read("CSE 21/Mine.md"), "mine");
+	}
+
+	#[test]
+	fn a_note_links_to_the_learners_note_of_the_topics_name_and_never_to_itself() {
+		let fx = Fixture::new(&[("t1", "Binary search")]);
+		fx.write("Mine/Binary search.md", "mine");
+		let write = |links: &[&str]| write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve the range.", "links": links }))).unwrap();
+		assert_eq!(write(&["Binary search"])["path"].as_str(), Some("CSE 21/Binary search (2).md"));
+		for links in [&["Binary search"][..], &["Binary search (2)", "Binary search"][..]] {
+			write(links);
+			assert!(fx.read("CSE 21/Binary search (2).md").ends_with("## Related\n- [[Binary search]]\n"), "{}", fx.read("CSE 21/Binary search (2).md"));
+		}
 	}
 
 	#[test]

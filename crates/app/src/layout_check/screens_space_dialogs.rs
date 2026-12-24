@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
@@ -21,8 +21,7 @@ use gs_services::spaces::update_space;
 
 use super::progress_views::{FULL, progress_full};
 use super::reach::{click_in_sight, open_the_corner_card};
-use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, bring_to_front, check_frame_rules, click_and_settle, frames_asked_at_rest, go_to_another_app, open_in, settle, show_sidebar, tab_order};
+use super::{HEIGHT, WIDTHS, bring_to_front, check_frame_rules, check_overlay, click_and_settle, frames_asked_at_rest, go_to_another_app, open_in, settle, show_sidebar, tab_order};
 use crate::derive::activity::AgentActionRecord;
 use crate::derive::space_dialog::{SignatureKind, SpaceCheckCard, SpaceCheckOffer, SpaceFields, SpaceSignatureDraft};
 use crate::frame::Frame;
@@ -45,14 +44,6 @@ pub(super) fn space_dialogs_and_progress_completion_pass_at_all_four_widths() {
 	check_space_check_corner_card_and_note_preview();
 	check_space_check_offer();
 	check_live_space_and_lesson_services();
-}
-
-fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
-	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-	let part = rules::within(found, region);
-	assert!(!part.is_empty(), "{label}: region {region} not drawn");
-	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
-	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 }
 
 fn check_progress_continue_and_more_menu() {

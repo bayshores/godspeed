@@ -6,7 +6,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::event::{Ask, End, Part, ToolCall, ToolReply, Usage};
+use crate::event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage};
 use crate::health::{Check, Problem};
 use crate::session::{Runtime, Session, SessionSpec};
 use crate::test_peer::{Peer, Seen, count_told, events_until_end, fixture, next, replay, runtime, seen_until_end, spec, text_reply};
@@ -671,4 +671,122 @@ async fn a_message_after_a_whole_one_and_a_command_beside_one_void_nothing() {
 	// A cut message that never comes again keeps its words.
 	let cut = seen_of(vec![words("item_a", "The answer is th")], "interrupted").await;
 	assert_eq!(cut, [Seen::Started, Seen::Delta("The answer is th".into()), Seen::Ended(End::Interrupted)]);
+}
+
+fn turn_started(thread: &str, turn: &str) -> Json {
+	note("turn/started", json!({ "threadId": thread, "turn": { "id": turn, "items": [], "status": "inProgress", "error": null } }))
+}
+
+/// Codex says `thread` started the helper `helper`, whose turn `turn` runs: the turn is told before
+/// the item that names the helper, as it can be.
+async fn start_helper(peer: &mut Peer, thread: &str, helper: &str, turn: &str) {
+	peer.send(&turn_started(helper, turn)).await;
+	peer.send(&note("item/started", json!({ "threadId": thread, "turnId": "t", "item": { "type": "subAgentActivity", "id": format!("start-{helper}"), "kind": "started", "agentThreadId": helper, "agentPath": format!("/root/{helper}") } }))).await;
+}
+
+/// A lesson in a running turn with a helper, `thr_child`, which runs `t_child`.
+async fn lesson_with_a_helper(runtime: &Runtime, peers: &mut UnboundedReceiver<Peer>) -> (Session, Peer) {
+	let (session, mut peer, _) = open_with(runtime, peers, SessionSpec { use_own_tools: true, ..spec(None) }).await;
+	send(&session, &mut peer, "turn_1").await;
+	peer.send(&turn_started("thr_1", "turn_1")).await;
+	assert!(matches!(next(&session).await, SessionEvent::TurnStarted));
+	start_helper(&mut peer, "thr_1", "thr_child", "t_child").await;
+	assert!(matches!(next(&session).await, SessionEvent::OwnTool { name, done: false, .. } if name == "subAgentActivity"));
+	(session, peer)
+}
+
+/// The next request, which goes unanswered: its method, thread and turn.
+async fn asked(peer: &mut Peer) -> (String, String, String) {
+	let request = peer.recv().await;
+	let word = |value: &Json| value.str_or_empty().to_owned();
+	(word(&request["method"]), word(&request["params"]["threadId"]), word(&request["params"]["turnId"]))
+}
+
+fn asks(method: &str, thread: &str, turn: &str) -> (String, String, String) {
+	(method.to_owned(), thread.to_owned(), turn.to_owned())
+}
+
+#[tokio::test]
+async fn stop_reaches_the_helpers_which_codex_runs_as_threads_of_their_own() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer) = lesson_with_a_helper(&runtime, &mut peers).await;
+	// Codex answers an interrupt only once that turn has stopped: the helper's goes unanswered.
+	let (stopped, helper) = tokio::join!(session.interrupt(), async {
+		let helper = asked(&mut peer).await;
+		assert_eq!(peer.answer("turn/interrupt", json!({})).await, json!({ "threadId": "thr_1", "turnId": "turn_1" }));
+		helper
+	});
+	stopped.unwrap();
+	assert_eq!(helper, asks("turn/interrupt", "thr_child", "t_child"));
+
+	// Once the helper has stopped, only the lesson's own turn is interrupted. What happens to a
+	// helper besides its start is no step.
+	peer.send(&note("turn/completed", json!({ "threadId": "thr_child", "turn": { "id": "t_child", "items": [], "status": "interrupted", "error": null } }))).await;
+	peer.send(&note("item/started", json!({ "threadId": "thr_1", "turnId": "turn_1", "item": { "type": "subAgentActivity", "id": "a2", "kind": "interrupted", "agentThreadId": "thr_child", "agentPath": "/root/thr_child" } }))).await;
+	peer.send(&note("thread/compacted", json!({ "threadId": "thr_1" }))).await;
+	assert!(matches!(next(&session).await, SessionEvent::Compacted));
+	let (stopped, turn) = tokio::join!(session.interrupt(), peer.answer("turn/interrupt", json!({})));
+	stopped.unwrap();
+	assert_eq!(turn["threadId"], json!("thr_1"));
+}
+
+#[tokio::test]
+async fn a_closed_session_stops_its_helpers_and_theirs_and_lets_go_of_them() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer) = lesson_with_a_helper(&runtime, &mut peers).await;
+	// The helper's own helper, which only the helper's items name.
+	start_helper(&mut peer, "thr_child", "thr_grandchild", "t_grandchild").await;
+	// The turn ends, and the helpers work on.
+	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_1", "items": [], "status": "completed", "error": null } }))).await;
+	assert_eq!(seen_until_end(&session).await, [Seen::Ended(End::Completed)]);
+	drop(session);
+	let mut sent = Vec::new();
+	for _ in 0..5 {
+		sent.push(asked(&mut peer).await);
+	}
+	sent.sort();
+	assert_eq!(
+		sent,
+		[
+			asks("thread/unsubscribe", "thr_1", ""),
+			asks("thread/unsubscribe", "thr_child", ""),
+			asks("thread/unsubscribe", "thr_grandchild", ""),
+			asks("turn/interrupt", "thr_child", "t_child"),
+			asks("turn/interrupt", "thr_grandchild", "t_grandchild"),
+		]
+	);
+	assert!(peer.quiet(100).await);
+}
+
+#[tokio::test]
+async fn a_helpers_permission_question_goes_to_the_learner() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer) = lesson_with_a_helper(&runtime, &mut peers).await;
+	let ask = |id: &str, thread: &str| json!({ "id": id, "method": "item/commandExecution/requestApproval", "params": { "threadId": thread, "turnId": "t_child", "command": "ls", "cwd": "/work" } });
+
+	peer.send(&ask("a1", "thr_child")).await;
+	let SessionEvent::Approval { ask: asked, reply } = next(&session).await else { panic!("no approval") };
+	assert_eq!(asked, Ask::Command { command: "ls".into(), cwd: "/work".into(), reason: None });
+	reply.send(crate::event::Verdict { allow: true, message: None }).unwrap();
+	assert_eq!(peer.recv().await, json!({ "id": "a1", "result": { "decision": "accept" } }));
+
+	// The learner's note goes to the helper that asked, not to the teacher.
+	peer.send(&ask("a2", "thr_child")).await;
+	let SessionEvent::Approval { reply, .. } = next(&session).await else { panic!("no approval") };
+	reply.send(crate::event::Verdict { allow: false, message: Some("Read the file instead.".into()) }).unwrap();
+	assert_eq!(peer.recv().await, json!({ "id": "a2", "result": { "decision": "decline" } }));
+	let steer = peer.answer("turn/steer", json!({})).await;
+	assert_eq!((&steer["threadId"], &steer["expectedTurnId"]), (&json!("thr_child"), &json!("t_child")));
+
+	// A thread nobody started is not asked for, and godspeed's tools are the teacher's alone.
+	peer.send(&ask("a3", "thr_strange")).await;
+	assert_eq!(peer.recv().await["error"]["code"], json!(-32601));
+	peer.send(&json!({ "id": "a4", "method": "item/tool/call", "params": { "threadId": "thr_child", "turnId": "t_child", "callId": "c", "namespace": null, "tool": "quiz", "arguments": {} } })).await;
+	assert_eq!(peer.recv().await["error"]["code"], json!(-32601));
+
+	// Between turns no card can show: the helper is refused at once.
+	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_1", "items": [], "status": "completed", "error": null } }))).await;
+	assert_eq!(seen_until_end(&session).await, [Seen::Ended(End::Completed)]);
+	peer.send(&ask("a5", "thr_child")).await;
+	assert_eq!(peer.recv().await, json!({ "id": "a5", "result": { "decision": "decline" } }));
 }

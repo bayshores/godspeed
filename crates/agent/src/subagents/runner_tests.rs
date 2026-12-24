@@ -247,6 +247,24 @@ async fn a_remark_made_on_the_way_is_never_the_brief() {
 }
 
 #[tokio::test]
+async fn a_research_job_cut_off_by_a_quit_leaves_no_folder() {
+	let host = setup("research-cut", vec![vec![FakeStep::Silence]], no_demo());
+	let id = job(&host, "research", Some(json!({ "question": "Q?" })));
+	let folders = || std::fs::read_dir(&host.tmp).unwrap().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("lh-research-")).count();
+	let begun = async {
+		while folders() == 0 {
+			clock::sleep(5).await;
+		}
+	};
+	tokio::select! {
+		_ = run(&host, &id) => panic!("a silent agent ended the job"),
+		_ = clock::sleep(20_000) => panic!("the job never made its folder"),
+		_ = begun => {}
+	}
+	assert_eq!(folders(), 0, "its folder went with the job");
+}
+
+#[tokio::test]
 async fn a_research_job_without_a_temp_folder_fails_and_tells_the_teacher() {
 	let host = setup("research-no-tmp", Vec::new(), no_demo());
 	std::fs::remove_dir(&host.tmp).unwrap();

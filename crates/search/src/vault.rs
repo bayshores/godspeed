@@ -144,12 +144,18 @@ mod tests {
 			entry("Search.md", "\u{4e8c}\u{5206}\u{67e5}\u{627e}\u{7b97}\u{6cd5}\u{9700}\u{8981}\u{6709}\u{5e8f}\u{6570}\u{7ec4}\u{3002}", VaultOwner::Learner),
 			entry("Kana.md", "\u{3053}\u{308c}\u{306f}\u{30b0}\u{30e9}\u{30d5}\u{3067}\u{3059}", VaultOwner::Learner),
 			entry("Thai.md", "\u{e19}\u{e35}\u{e48}\u{e04}\u{e37}\u{e2d}\u{e01}\u{e23}\u{e32}\u{e1f}", VaultOwner::Learner),
+			entry("Lao.md", "\u{ea7}\u{eb4}\u{e97}\u{eb0}\u{e8d}\u{eb2}\u{eaa}\u{eb2}\u{e94}", VaultOwner::Learner),
+			entry("Burmese.md", "\u{101e}\u{102d}\u{1015}\u{1039}\u{1015}\u{1036}", VaultOwner::Learner),
+			entry("Khmer.md", "\u{179c}\u{17b7}\u{1791}\u{17d2}\u{1799}\u{17b6}", VaultOwner::Learner),
 			entry("Korean.md", "\u{adf8}\u{b798}\u{d504} \u{c774}\u{b860}", VaultOwner::Learner),
 		]);
 		let found = |query: &str| index.search(query, 5).into_iter().map(|hit| hit.path).collect::<Vec<_>>();
 		assert_eq!(found("\u{4e8c}\u{5206}\u{67e5}\u{627e}"), ["Search.md"]);
 		assert_eq!(found("\u{30b0}\u{30e9}\u{30d5}"), ["Kana.md"]);
 		assert_eq!(found("\u{e01}\u{e23}\u{e32}\u{e1f}"), ["Thai.md"]);
+		assert_eq!(found("\u{eaa}\u{eb2}\u{e94}"), ["Lao.md"]);
+		assert_eq!(found("\u{1015}\u{1039}\u{1015}"), ["Burmese.md"]);
+		assert_eq!(found("\u{1791}\u{17d2}\u{1799}"), ["Khmer.md"]);
 		assert_eq!(found("\u{adf8}\u{b798}\u{d504}"), ["Korean.md"]);
 		assert!(found("\u{adf8}").is_empty(), "Korean puts spaces between words, so a word stays whole");
 	}

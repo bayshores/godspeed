@@ -43,7 +43,7 @@ pub fn app(dir: &Path) -> Arc<App> {
 }
 
 /// The environment whose programs are the stand-ins in `dir`.
-fn env(dir: &Path) -> Arc<AgentEnv> {
+pub fn env(dir: &Path) -> Arc<AgentEnv> {
 	Arc::new(AgentEnv::fixed(vec![(OsString::from("PATH"), OsString::from(format!("{}:/usr/bin:/bin", dir.display())))]))
 }
 

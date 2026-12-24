@@ -14,8 +14,9 @@ use gs_agent::subagents::pi_run::{SubagentRunOptions, run_subagent};
 use gs_agent::tools::vault_note::{WriteVaultNote, write_vault_note_tool};
 use gs_agent::vault::notes_block::{Block, Entry, Mistake, Section, Topic, Words, notes_block};
 use gs_base::tasks::detach;
+use gs_base::text::composed;
 use gs_base::{clock, fsx, time};
-use gs_core::vault::note_file::fits_in_link;
+use gs_core::vault::note_file::{fits_in_link, name_at};
 use gs_core::vault::note_keys::confidence_word;
 use gs_core::vault::note_record::NoteState;
 use gs_core::vault::note_tool::{ASKS_MAX, LINKS_MAX, WORDS_MAX};
@@ -337,10 +338,6 @@ fn learner_writes(words: &str) -> bool {
 	words == "mine"
 }
 
-fn file_stem(path: &str) -> String {
-	path.rsplit('/').next().unwrap_or(path).trim_end_matches(".md").to_owned()
-}
-
 /// The sections of an existing note that are still godspeed's, with their text.
 fn godspeed_sections(vault: &Path, rel: &str, note: &Json) -> Vec<Section> {
 	let Ok(text) = fsx::read_text(&vault.join(rel)) else { return Vec::new() };
@@ -383,7 +380,7 @@ async fn build(app: &Arc<App>, space_id: &str, lessons: &[String]) -> Result<Opt
 		}
 		topics.extend(ctx.topic(facts, note).await);
 	}
-	let kept: Vec<(String, String)> = with_reader(app, |r| r.kept_paths().into_iter().take(3).map(|p| (p.to_owned(), r.note(p).map_or_else(|| file_stem(p), |n| n.name.clone()))).collect()).unwrap_or_default();
+	let kept: Vec<(String, String)> = with_reader(app, |r| r.kept_paths().into_iter().take(3).map(|p| (p.to_owned(), r.note(p).map_or_else(|| name_at(p).to_owned(), |n| n.name.clone()))).collect()).unwrap_or_default();
 	let included: Vec<String> = topics.iter().map(|t| t.id.clone()).collect();
 	let asks = if learner_writes(setting.words) { asks_of(&per_lesson, &included, &record) } else { Vec::new() };
 	let words = if learner_writes(setting.words) { Words::Mine } else { Words::Teacher };
@@ -405,7 +402,7 @@ impl Context<'_> {
 	/// What the block says of a topic. None when its note is out of sight in a vault with more notes
 	/// than are read: `write_vault_note` would refuse it.
 	async fn topic(&self, facts: &TopicFacts, note: &Json) -> Option<Topic> {
-		let Context { app, vault, space_id, space, mistakes, record } = *self;
+		let Context { app, vault, space_id, space, mistakes, .. } = *self;
 		let (vault, recorded) = (Path::new(vault), note["path"].as_str());
 		let sight = with_reader(app, |r| Sight::of(r, &facts.id, recorded)).unwrap_or_default();
 		let found = sight.path_now(vault, recorded);
@@ -434,10 +431,7 @@ impl Context<'_> {
 		} else {
 			with_reader(app, |r| r.search(&facts.name, 8).into_iter().filter(|h| h.owner == VaultOwner::Learner).take(COVERING_PER_TOPIC).map(|h| (h.path, h.snippet)).collect()).unwrap_or_default()
 		};
-		let mut links: Vec<(String, bool)> = record["notes"].as_obj().into_iter().flatten().filter(|(id, n)| id.as_str() != facts.id && n["spaceId"].as_str() == Some(space_id) && state_of(n) != Some(NoteState::Removed)).filter_map(|(_, n)| n["path"].as_str().filter(|path| may_link_to(vault, path)).map(|p| (file_stem(p), false))).collect();
-		links.extend(covering.iter().filter_map(|(path, _)| with_reader(app, |r| r.note(path).map(|n| (n.name.clone(), true))).ok().flatten()));
-		links.retain(|(name, _)| fits_in_link(name));
-		links.truncate(LINKS_MAX);
+		let links = self.links(facts, &covering);
 		Some(Topic {
 			id: facts.id.clone(),
 			name: facts.name.clone(),
@@ -450,6 +444,24 @@ impl Context<'_> {
 			links,
 			covering,
 		})
+	}
+
+	/// The notes the topic's note may link to, by name, with whether each is the learner's own. The
+	/// ones `covering` it are first, then the space's own as well as they match its name. The newest
+	/// go before older ones that match as well.
+	fn links(&self, facts: &TopicFacts, covering: &[(String, String)]) -> Vec<(String, bool)> {
+		let Context { app, vault, space_id, record, .. } = *self;
+		let mine = |(id, note): &(&String, &Json)| id.as_str() != facts.id && note["spaceId"].as_str() == Some(space_id) && state_of(note) != Some(NoteState::Removed);
+		let mut paths: Vec<&str> = record["notes"].as_obj().into_iter().flatten().filter(mine).filter_map(|(_, note)| note["path"].as_str()).filter(|path| may_link_to(Path::new(vault), path)).collect();
+		paths.reverse();
+		let places: HashMap<String, usize> = with_reader(app, |r| r.search(&facts.name, r.len()).into_iter().enumerate().map(|(place, hit)| (hit.path, place)).collect()).unwrap_or_default();
+		paths.sort_by_key(|path| places.get(*path).copied().unwrap_or(usize::MAX));
+		let mut links: Vec<(String, bool)> = with_reader(app, |r| covering.iter().filter_map(|(path, _)| Some((r.note(path)?.name.clone(), true))).collect()).unwrap_or_default();
+		links.extend(paths.into_iter().map(|path| (name_at(path).to_owned(), false)));
+		let mut seen = HashSet::new();
+		links.retain(|(name, _)| fits_in_link(name) && seen.insert(composed(name).to_lowercase()));
+		links.truncate(LINKS_MAX);
+		links
 	}
 }
 

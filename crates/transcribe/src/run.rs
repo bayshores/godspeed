@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 
 use gs_base::child_env::HOMEBREW_BIN_DIRS;
 use gs_base::config::Paths;
-use gs_base::{fsx, text};
+use gs_base::fsx::{self, WorkFolder};
+use gs_base::text;
 
 use crate::exec::run_program;
 use crate::model::ModelDownload;
@@ -48,11 +49,11 @@ pub(crate) async fn transcribe_with(download: &ModelDownload, paths: &Paths, pat
 	use TranscribeError::{Failed, WhisperMissing};
 	let tools = locate_tools(path_env, extra_dirs).map_err(WhisperMissing)?;
 	let model = download.ensure_whisper_model(paths).await.map_err(Failed)?;
-	let work = WorkDir::create(&paths.tmp).map_err(Failed)?;
-	let wav = work.0.join("audio.wav");
+	let work = WorkFolder::create(&paths.tmp, "godspeed-transcribe-").map_err(Failed)?;
+	let wav = work.path().join("audio.wav");
 	let ffmpeg_args = [os("-y"), os("-loglevel"), os("error"), os("-i"), recording.into(), os("-ar"), os("16000"), os("-ac"), os("1"), os("-c:a"), os("pcm_s16le"), wav.clone().into()];
 	run_program(&tools.ffmpeg, &ffmpeg_args).await.map_err(Failed)?;
-	let base = work.0.join("transcript");
+	let base = work.path().join("transcript");
 	let whisper_args = [os("-m"), model.into(), os("-f"), wav.into(), os("-otxt"), os("-of"), base.clone().into(), os("-np")];
 	run_program(&tools.whisper, &whisper_args).await.map_err(Failed)?;
 	let transcript = PathBuf::from(format!("{}.txt", base.display()));
@@ -67,20 +68,4 @@ pub(crate) async fn transcribe_with(download: &ModelDownload, paths: &Paths, pat
 
 fn os(s: &str) -> OsString {
 	OsString::from(s)
-}
-
-/// A temp folder for one run, removed when the run ends or is dropped.
-struct WorkDir(PathBuf);
-
-impl WorkDir {
-	/// `fs.mkdtempSync(path.join(os.tmpdir(), "godspeed-transcribe-"))`.
-	fn create(tmp: &Path) -> Result<WorkDir, String> {
-		fsx::make_temp_dir(tmp, "godspeed-transcribe-").map(WorkDir)
-	}
-}
-
-impl Drop for WorkDir {
-	fn drop(&mut self) {
-		fsx::remove_leftover(&self.0);
-	}
 }

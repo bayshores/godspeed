@@ -9,7 +9,7 @@ Each entry names a GitHub repository and one tag, and godspeed downloads exactly
 1. Your own repository. Tag a version, then open a pull request that adds your entry to `plugins.json`. `manifest.json` sits at the top of your repository.
 2. A folder in the list repository. Open a pull request adding your plugin as a folder of godspeed-plugins next to `plugins.json`, and its entry with `path` set to that folder. The folder gets a tag of the list repository when merged.
 
-An entry is the repository, the tag, `path` for a plugin in a folder, and these fields copied as they are from `manifest.json` at that tag: `id`, `name`, `description`, `lesson` and `space` (whichever it has), `uses` and `network`. The Add sheet shows the name, description, where the plugin shows and what it uses before any download.
+An entry is the repository, the tag, `path` for a plugin in a folder, and these fields copied as they are from `manifest.json` at that tag: `id`, `name`, `description`, `lesson` and `space` (whichever it has), `uses` and `network`. The Add sheet shows the name, description and what the plugin uses before any download.
 
 ```json
 {

@@ -349,6 +349,13 @@ impl Runtime {
 		self.listed.lock().take();
 	}
 
+	/// A sign-in to this agent ended well on another runtime: what was opened before it, and a
+	/// refusal from before it, no longer count.
+	pub async fn signed_in_elsewhere(&self) {
+		self.forget_connection().await;
+		self.trouble.forget_refusal();
+	}
+
 	async fn connect(&self) -> Result<Connection, String> {
 		match &self.start {
 			Start::Codex { env, home, own_command } => {

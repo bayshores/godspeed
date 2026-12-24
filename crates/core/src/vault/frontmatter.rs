@@ -144,9 +144,24 @@ impl Doc {
 		}
 	}
 
+	/// Replaces the first line of the key's block, or adds the block. The lines under it stay: a
+	/// comment there is the learner's.
+	pub fn set_first_line(&mut self, key: &str, line: &str) {
+		let eol = self.eol;
+		match self.blocks.iter_mut().find(|b| b.key.as_deref() == Some(key)) {
+			Some(block) => {
+				let rest = block.text.split_once('\n').map_or("", |(_, rest)| rest);
+				block.text = format!("{line}{eol}{rest}");
+			}
+			None => self.set_block(key, line),
+		}
+	}
+
 	pub fn render(&self) -> String {
 		let blocks: String = self.blocks.iter().map(|b| b.text.as_str()).collect();
-		format!("{}{blocks}{}{}", self.head, self.tail, self.body)
+		// A note that ended at its closing fence may have a body now.
+		let gap = if self.tail.is_empty() || self.tail.ends_with('\n') || self.body.is_empty() { "" } else { self.eol };
+		format!("{}{blocks}{}{gap}{}", self.head, self.tail, self.body)
 	}
 }
 
@@ -244,6 +259,27 @@ mod tests {
 		assert_eq!(Doc::parse("---\ngodspeed: keep\n---\n").owner(), Some(Owner::Keep));
 		assert_eq!(Doc::parse("---\ngodspeed:\n---\n").owner(), None);
 		assert_eq!(Doc::parse("---\nclass: A\n---\n").owner(), None);
+	}
+
+	#[test]
+	fn a_body_added_after_a_closing_fence_with_no_line_end_starts_on_its_own_line() {
+		for eol in ["\n", "\r\n"] {
+			let text = format!("---{eol}a: b{eol}---");
+			let mut doc = Doc::parse(&text);
+			assert_eq!(doc.render(), text);
+			doc.body = "Text".to_owned();
+			assert_eq!(doc.render(), format!("{text}{eol}Text"));
+		}
+	}
+
+	#[test]
+	fn a_new_first_line_keeps_the_lines_under_it() {
+		for eol in ["\n", "\r\n"] {
+			let mut doc = Doc::parse(&format!("---{eol}godspeed: keep{eol}# mine{eol}{eol}tags: a{eol}---{eol}"));
+			doc.set_first_line("godspeed", "godspeed: tpc_1");
+			doc.set_first_line("unit", "unit: B");
+			assert_eq!(doc.render(), format!("---{eol}godspeed: tpc_1{eol}# mine{eol}{eol}tags: a{eol}unit: B{eol}---{eol}"));
+		}
 	}
 
 	#[test]
