@@ -704,6 +704,12 @@ mod tests {
 
 	#[test]
 	fn common_formulas_stay_well_below_the_time_limit() {
+		// On a stack as large as the app gives the calculator: a test's own is too small for it on Windows.
+		let count = thread::Builder::new().stack_size(WORKER_STACK_SIZE).spawn(count_steps_of_common_formulas).unwrap();
+		assert!(count.join().is_ok(), "a common formula has no answer, or takes too many steps");
+	}
+
+	fn count_steps_of_common_formulas() {
 		let engine = JsEngine::start().expect("the calculator starts");
 		// QuickJS asks every 10000 steps whether to stop. A busy Mac changes the time a line takes, but not this count,
 		// and gets through about 4000 in the 2 seconds the app gives a line.
