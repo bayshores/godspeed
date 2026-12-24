@@ -123,8 +123,8 @@ async fn plugin(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) ->
 	let answered = started.elapsed();
 	let probe = cx.update(|cx| session.read(cx).logged().iter().find(|log| log["logger"].as_str() == Some("probe")).map(|log| log["data"].clone())).ok_or("the probe sent no report")?;
 	let tried = try_to_leave(cx.update(|cx| session.read(cx).page().clone()), cx).await?;
-	cx.background_executor().timer(WATCH).await;
-	cx.update(|cx| bar.update(cx, |bar, cx| bar.toggle_plugin(0, false, cx)));
+	// The app closes a plugin whose page tried to leave. Its button would open it again.
+	until(cx, "close of the plugin that tried to leave", STEP, |cx| bar.read(cx).open_plugin().is_none().then_some(())).await?;
 	let closed = started.elapsed();
 	cx.background_executor().timer(WATCH).await;
 	let reached = |key: &str| probe[key].str_or_empty().to_owned();
