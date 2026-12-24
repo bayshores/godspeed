@@ -89,7 +89,7 @@ fn sheet_body(page: &Entity<GraphPage>, window: &mut Window, cx: &mut App) -> An
 		.flex_wrap()
 		.items_center()
 		.gap(px(8.))
-		.child(div().flex_1().min_w(px(200.)).child(field::field(PAGE, "facts-search", &search, None, window, cx)))
+		.child(div().flex_1().min_w(px(200.)).child(field::field(PAGE, "facts-search", "Search facts", &search, None, window, cx)))
 		.child(sorts);
 
 	let tokens = &cx.look().tokens;

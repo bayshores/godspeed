@@ -62,7 +62,7 @@ fn draw_teacher_card(page: &Entity<SettingsTeacherPage>, window: &mut Window, cx
 		(s.agent_setup.clone(), s.name_input.clone(), s.name_error.clone())
 	};
 	let agent = draw_agent_card(&setup, window, cx);
-	let name_field = field(PAGE, "name", &name_input, name_error, window, cx);
+	let name_field = field(PAGE, "name", "Name", &name_input, name_error, window, cx);
 	card(PAGE, "card", "Your teacher", cx)
 		.child(agent)
 		.child(settings_row("name", "Name", None, div().w(px(200.)).child(name_field).into_any_element(), cx))

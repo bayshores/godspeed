@@ -11,6 +11,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use gs_base::{clock, tasks};
 use gs_core::messages::native_messages::turn_input;
+use gs_core::messages::pending::is_question_tool;
 use gs_core::session::tool_activity::{TOOL_REFUSED, TOOL_STOPPED};
 use gs_json::{Json, json};
 use gs_runtime::{Ask, End, Part, Session, SessionEvent, ToolReply, Verdict};
@@ -128,6 +129,9 @@ struct State {
 	closed: bool,
 	/// A question for the learner ended the turn; held steers wait for his answer.
 	ended_by_tool: bool,
+	/// The tool that ended the turn was a question of the chat, which waits for its answer only while
+	/// no message stands after it.
+	ended_by_question: bool,
 	/// The reply's finished texts as the agent wrote them, each with its checked words, by which the
 	/// record finds one the agent takes back.
 	finished: Vec<(String, String)>,
@@ -660,6 +664,12 @@ impl SessionTurn {
 
 	/// One event; a tool call joins `calls`.
 	fn take(&self, event: SessionEvent, calls: &mut CallQueue<Call>) {
+		let has_question = self.state.lock().ended_by_question;
+		if has_question && self.builder.lock().is_new(&event) {
+			// Claude Code writes its reply to the end, also past a question in it. A call's reply is
+			// dropped with it, which tells the agent that the tool did not run.
+			return;
+		}
 		match event {
 			SessionEvent::TurnStarted => {}
 			SessionEvent::TextDelta(text) => {
@@ -781,7 +791,9 @@ impl SessionTurn {
 			b.tool_result(result_msg, emit);
 		});
 		if reply.ends_turn {
-			self.state.lock().ended_by_tool = true;
+			let mut state = self.state.lock();
+			state.ended_by_tool = true;
+			state.ended_by_question |= is_question_tool(block["name"].str_or_empty());
 		}
 		let _ = answer.send(reply.agent_reply());
 		self.model_calls.send_modify(|n| *n += 1);

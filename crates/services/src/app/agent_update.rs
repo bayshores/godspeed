@@ -93,9 +93,9 @@ pub(super) fn passed_update(app: &App, agent: FolderAgent) {
 }
 
 /// Updates the picked agent and gives `{state, line, command, link}`. While one
-/// runs for this agent, that one. When godspeed can't tell how the agent was installed, the
-/// update has failed at once with the command to run; when something else must be installed first,
-/// with that reason and its page. An error says why none could start (the learner's own command, or
+/// runs for this agent, that one. When godspeed can't run the agent's installer here, the update has
+/// failed at once with the command to run; when something else must be installed first, with that
+/// reason and its page. An error says why none could start (the learner's own command, or
 /// no agent found).
 pub async fn start_update(app: &Arc<App>) -> Result<Json, String> {
 	let _starting = app.agents.update.starting.lock().await;

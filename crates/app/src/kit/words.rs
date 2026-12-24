@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use gpui_kit::base::{ElementExt as _, SelectableText};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Global, HighlightStyle, Hsla, Pixels, ShapedLine, SharedString, StyledText, TestSupportExt as _, TextRun, Window, WindowId, div, font, point, px, transparent_black};
+use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Global, HighlightStyle, Hsla, Pixels, Role as A11yRole, ShapedLine, SharedString, Stateful, StyledText, TestSupportExt as _, TextRun, Window, WindowId, div, font, point, px, transparent_black};
 
 use super::fade_end::fading;
 use crate::look::ActiveLook as _;
@@ -419,6 +419,11 @@ fn line_width(text: &str, role: Role, medium: bool, fixed: bool, window: &Window
 	width
 }
 
+/// Words only a screen reader gets, for a mark or a color that shows them.
+pub(crate) fn heard_words(page: &str, name: &str, words: impl Into<SharedString>) -> Stateful<Div> {
+	div().id(ElementId::Name(format!("heard:{page}:{name}").into())).role(A11yRole::Label).aria_value(words.into())
+}
+
 /// Whether `words` would print a formula's source. The learner's own words (which can be selected)
 /// stay as typed.
 #[cfg(test)]
@@ -464,7 +469,7 @@ impl RenderOnce for Words {
 		};
 		let element: AnyElement = match self.name {
 			Some(name) => {
-				let line = line.id(ElementId::Name(format!("{kind}:{name}").into())).child(text);
+				let line = line.id(ElementId::Name(format!("{kind}:{name}").into())).role(A11yRole::Label).aria_value(full.clone()).child(text);
 				let lines = match self.fit {
 					Fit::Cut | Fit::Fades => Some(1),
 					Fit::Clamped(lines) => Some(lines),

@@ -6,7 +6,7 @@
  *
  * After changing this file or the engine's version, run `node scripts/build-calc-bundle.mjs`.
  */
-import { ComputeEngine, isFunction, isNumber, sym, type Expression as Expr } from "@cortex-js/compute-engine";
+import { compile, ComputeEngine, isFunction, isNumber, sym, type Expression as Expr } from "@cortex-js/compute-engine";
 
 /** The calculation `calc_parse.rs` sends (`Calculation::to_engine_json`). */
 interface Calculation {
@@ -52,8 +52,14 @@ const CHECK_POINTS = [0.3719, 1.3171, 2.2393, -0.6173, -1.7291];
 /** Functions that take the same value again and again as what is inside them grows. */
 const REPEATING = ["Sin", "Cos", "Tan", "Cot", "Sec", "Csc"];
 
-/** Values an equation's other letters get, in turn, to try a solution. One may hold only for some: that of sqrt(x) = -a does for an a below 0, that of sqrt(x+a)+sqrt(x) = 2 for one up to 4, and that of sqrt(x+a)+sqrt(x) = b for a b not much smaller than a. */
-const SAMPLES = [[1.4142, 2.7319, 0.6173, 3.2393], [3.7319, 2.2393, 1.3171, 0.4142], [7.3142, 5.9319, 8.6173, 6.2393], [-1.4142, -2.7319, -0.6173, -3.2393], [9.2173, 0.3141, 7.6173, 0.5393], [0.3141, 9.2173, 0.5393, 7.6173]];
+/** How many times an equation with other letters in it is tried, each time with other values for them. */
+const SAMPLES = 32;
+
+/** The most one step of arithmetic is off, as a part of what it comes to. It is far more than a computer's own rounding, since the engine finds some solutions step by step. */
+const ROUNDING = 1e-12;
+
+/** Where an equation is looked at for solutions the engine left out, closer together near 0. Nobody types these numbers, so none is where an equation has no value. */
+const SCANNED = Array.from({ length: 601 }, (_, i) => Math.sign(i - 300) * 0.00100037 * 1.07 ** Math.abs(i - 300));
 
 /** Letters the engine takes for its own constants, each with a symbol for one the learner gave a value. No sum it gets holds these symbols. */
 const OWN_SYMBOLS: Record<string, string> = { e: "epsilon", i: "iota" };
@@ -340,45 +346,271 @@ function foundIn(solution: Expr): { found: Expr; condition: Expr | null } {
 	return found ? { found, condition: condition! } : { found: solution, condition: null };
 }
 
-/** Whether the logarithm `log` has nothing or less to take once `values` are in it. */
-function takesNothing(log: Expr, values: Record<string, Expr>): boolean {
-	const inside = isFunction(log) ? log.ops[0]!.subs(values).N() : undefined;
-	return inside?.im === 0 && inside.re <= 0;
+/** What `condition` compares. */
+function sidesOf(condition: Expr): Expr[] {
+	const parts = isFunction(condition) ? [...condition.ops] : [];
+	return condition.operator === "And" ? parts.flatMap(sidesOf) : parts;
 }
 
-const logarithmsIn = (equation: Expr): readonly Expr[] => ["Ln", "Log"].flatMap((name) => equation.getSubexpressions(name));
+/** What each letter stands for, or how far rounding may have moved it. */
+type Numbers = Record<string, number>;
 
-/** The numbers of `sample` for the letters of `equation` other than `letter`. */
-function sampleValues(ce: ComputeEngine, equation: Expr, letter: string, sample: readonly number[]): Record<string, Expr> {
-	const others = equation.unknowns.filter((other) => other !== letter);
-	return Object.fromEntries(others.map((other, i) => [other, ce.number(sample[i % sample.length]! + (i >= sample.length ? i : 0))]));
+/** A number, and how far rounding may have moved it. Not a number where a part of what it comes from has no real value, or one too large for the computer. */
+interface Rounded {
+	value: number;
+	error: number;
 }
 
-/** Whether `solution` for `letter` leaves a logarithm of `equation` with nothing or less to take, where it has no value. */
-function breaksALogarithm(equation: Expr, letter: string, solution: Expr): boolean {
-	const { found } = foundIn(solution);
-	return logarithmsIn(equation).some((log) => takesNothing(log, { [letter]: found }));
+/** Whether `gap` is further from 0 than rounding can move it. */
+function isClear({ value, error }: Rounded): boolean {
+	return Math.abs(value) > error;
 }
 
-/** Whether the two sides of `equation` differ with `solution` in the place of `letter`, for any of the values the other letters get. They do for the x=6 the engine gives for (x+1)*sqrt(x-2) = 4. */
-function isMissolved(ce: ComputeEngine, equation: Expr, letter: string, solution: Expr): boolean {
-	const { found, condition } = foundIn(solution);
-	const samples = SAMPLES.map((sample) => sampleValues(ce, equation, letter, sample));
-	// The equation says nothing where the ln(a) in it has no value.
-	const usable = samples.filter((values) => !logarithmsIn(equation).some((log) => !log.has(letter) && takesNothing(log, values)));
-	const fits = (usable.length > 0 ? usable : samples).flatMap((values) => {
-		if (condition && sym(condition.subs(values).evaluate()) === "False") return [];
-		const at = found.subs(values).N();
-		const sidesAt = (value: Expr) => (isFunction(equation) ? equation.ops : []).map((side) => side.subs({ ...values, [letter]: value }).N());
-		const gapOf = ([left, right]: readonly Expr[]) => Math.hypot(left!.re - right!.re, left!.im - right!.im);
-		const sides = sidesAt(at);
-		const gap = gapOf(sides);
-		if (!Number.isFinite(gap)) return [];
-		// Rounding alone leaves a gap, one no wider than a hair's move of the letter makes.
-		const moved = gapOf(sidesAt(at.isSame(0) ? ce.number(1e-6) : ce.box(["Multiply", at, 1.000001]).N()));
-		return [gap <= Math.abs(moved - gap) || gap <= 1e-9 * Math.max(...sides.map((side) => Math.hypot(side.re, side.im)))];
+/** Whether `gap` is 0 as far as rounding lets one tell. */
+function isZero({ value, error }: Rounded): boolean {
+	return Math.abs(value) <= error;
+}
+
+/** A fast way to work out `expr`. Null where the engine has none, as for a gcd. */
+function compiled(expr: Expr) {
+	try {
+		return compile(expr, { fallback: false });
+	} catch {
+		return null;
+	}
+}
+
+/** What `step` comes to with `values`. Not a number when that is not a real one, or too large. */
+function numberFrom(step: ReturnType<typeof compiled>, values: Numbers): number {
+	const result: unknown = step?.run?.(values);
+	return typeof result === "number" && Number.isFinite(result) ? result : NaN;
+}
+
+/** Works out `expr` for real values of its letters. It goes one step at a time, as only so it shows how far rounding moves the result. */
+function inReals(ce: ComputeEngine, expr: Expr): (values: Numbers, errors?: Numbers) => Rounded {
+	const letter = sym(expr);
+	if (expr.unknowns.length === 0) {
+		const { re, im } = expr.N();
+		const value = im === 0 && Number.isFinite(re) ? re : NaN;
+		return () => ({ value, error: Number.isInteger(value) ? 0 : ROUNDING * Math.abs(value) });
+	}
+	if (letter !== undefined) return (values, errors) => ({ value: values[letter]!, error: errors?.[letter] ?? 0 });
+	// The n of a sum over n has no value of its own, so the sum is one step.
+	const isOneStep = expr.has("Limits");
+	const inputs = isOneStep ? expr.unknowns.map((name) => ({ name, work: inReals(ce, ce.symbol(name)) })) : [];
+	const parts = (isFunction(expr) ? expr.ops : []).map((part, i) => {
+		if (isOneStep || part.unknowns.length === 0) return part;
+		inputs.push({ name: `part_${i}`, work: inReals(ce, part) });
+		return `part_${i}`;
 	});
-	return fits.includes(false);
+	const step = compiled(isOneStep ? expr : ce.box([expr.operator, ...parts]));
+	return (values, errors) => {
+		const worked = inputs.map(({ name, work }) => ({ name, ...work(values, errors) }));
+		const at: Numbers = Object.fromEntries(worked.map(({ name, value }) => [name, value]));
+		// The inside of a root is often 0 at a solution, and rounding can bring it below.
+		if (Number.isNaN(numberFrom(step, at))) for (const input of worked.filter(isZero)) at[input.name] = 0;
+		const value = numberFrom(step, at);
+		const isExact = Number.isSafeInteger(value) && worked.every((input) => input.error === 0 && Number.isInteger(input.value));
+		// What is too small for the computer, as e^(-1000), comes to 0.
+		let error = isExact ? 0 : ROUNDING * Math.abs(value) + Number.MIN_VALUE;
+		for (const input of worked.filter((other) => other.error !== 0)) {
+			const moveTo = (other: number) => Math.abs(numberFrom(step, { ...at, [input.name]: other }) - value);
+			const moves = [input.value - input.error, input.value + input.error].map(moveTo);
+			// When it may be 0, a division by it can come to anything. A root of it still has a real value at 0, though not below.
+			error += isZero(input) ? Math.max(moveTo(0), ...moves.filter((move) => !Number.isNaN(move))) : Math.max(...moves);
+		}
+		return { value, error };
+	};
+}
+
+/** Whether `condition` holds. Null where nobody can tell, as for 0 <= v/sqrt(g) with a g below 0. */
+function testOf(ce: ComputeEngine, condition: Expr | null): (values: Numbers) => boolean | null {
+	if (condition === null) return () => true;
+	const test = compiled(condition);
+	const sides = sidesOf(condition).map((side) => inReals(ce, side));
+	return (values) => (sides.some((work) => Number.isNaN(work(values).value)) ? null : (test?.run?.(values) as unknown) === true);
+}
+
+/** The numbers among and between `points` at which `gap` crosses or touches 0. `roundedGap` works out the same more slowly, and tells how far rounding moves it. */
+function zerosOf(points: readonly number[], gap: (x: number) => number, roundedGap: (x: number) => Rounded): number[] {
+	const zeros: number[] = [];
+	const addCrossing = (from: number, to: number) => {
+		let [low, high] = [from, to];
+		const sign = Math.sign(gap(from));
+		for (let i = 0; i < 100; i++) {
+			const middle = (low + high) / 2;
+			if (middle === low || middle === high) break;
+			if (Math.sign(gap(middle)) === sign) low = middle;
+			else high = middle;
+		}
+		// Where it jumps from one side of 0 to the other, as 1/x does, it does not come close to 0.
+		if (Math.abs(gap(high)) < 1e-3 * Math.abs(gap(from))) zeros.push(high);
+	};
+	const scanned = points.map(gap);
+	for (let i = 1; i < points.length - 1; i++) {
+		const [from, x, to] = points.slice(i - 1, i + 2) as [number, number, number];
+		const [before, here, after] = scanned.slice(i - 1, i + 2) as [number, number, number];
+		const isLowest = here * before > 0 && here * after > 0 && Math.abs(here) < Math.abs(before) && Math.abs(here) <= Math.abs(after);
+		if (here !== 0 && !(here * after < 0) && !isLowest) continue;
+		// Far out, both sides of e^x = e^(2x) round to 0, which is no solution.
+		if (![here * after < 0 ? x : from, to].every((end) => isClear(roundedGap(end)))) continue;
+		if (here === 0) zeros.push(x);
+		else if (!isLowest) addCrossing(x, to);
+		else {
+			let [low, high] = [from, to];
+			for (let j = 0; j < 80; j++) {
+				const [left, right] = [low + (high - low) * 0.4, low + (high - low) * 0.6];
+				if (Math.sign(here) * (gap(left) - gap(right)) < 0) high = right;
+				else low = left;
+			}
+			if (gap(low) * here < 0) [from, to].forEach((end) => addCrossing(end, low));
+			// Beside 1/x near 0 the search runs off to where rounding hides everything.
+			else if (Math.abs(gap(low)) < Math.abs(here) && isZero(roundedGap(low))) zeros.push(low);
+		}
+	}
+	return zeros;
+}
+
+/** `count` sets of values for `letters`, one for each time the equation is tried: from 0.03 to 300000 in size, and in half of the sets all above 0. It takes many, since the solution of sqrt(x+a)+sqrt(x) = 4 holds for an a up to 16 only. */
+function samplesFor(letters: readonly string[], count: number): Numbers[] {
+	const next = sameNumbers();
+	const valueOf = (i: number, place: number) => {
+		// Each letter goes through all sizes evenly, in an order of its own.
+		const size = (((i * (2 * place + 3)) % count) + next()) / count;
+		return (i % 2 === 1 && next() < 0.5 ? -1 : 1) * 10 ** (7 * size - 1.5);
+	};
+	return Array.from({ length: count }, (_, i) => Object.fromEntries(letters.map((letter, place) => [letter, valueOf(i, place)])));
+}
+
+/** Whether the engine finds no gap between the sides of `equation` with `found` in the place of `letter`. It is slow, but it knows complex numbers and every function. */
+function holdsInEngine(ce: ComputeEngine, equation: Expr, letter: string, found: Expr, sample: Numbers): boolean {
+	const values = Object.fromEntries(Object.entries(sample).map(([name, value]) => [name, ce.number(value)]));
+	const gapAt = (x: Expr) => {
+		const [left, right] = (isFunction(equation) ? equation.ops : []).map((side) => side.subs({ ...values, [letter]: x }));
+		const { re, im } = ce.box(["Subtract", left!, right!]).N();
+		return Math.hypot(re, im);
+	};
+	const at = found.subs(values);
+	return gapAt(at) < 1e-9 * gapAt(ce.box(["Add", ["Multiply", 1.5371, at], 1.0837]));
+}
+
+/** What one set of values for the other letters tells about a solution: "none" where it is no real number, "outside" where a side of the equation is none with it, and "hidden" where nobody can tell. */
+type Outcome = "right" | "wrong" | "outside" | "hidden" | "none";
+
+/** More sets of values than `samples`: nearer and nearer to where one of the `solutions` stops being a real number, and then all over. Some solutions hold only in a small range beside such a place, as both of sqrt(x+1) = sqrt(k-x^2) do for a k from 3/4 to 1. */
+function* moreSamples(samples: readonly Numbers[], solutions: readonly ((values: Numbers) => Rounded)[]): Generator<Numbers> {
+	const letters = Object.keys(samples[0]!);
+	for (const work of solutions) {
+		const isReal = (sample: Numbers) => !Number.isNaN(work(sample).value);
+		// Two solutions often meet there. So near to each other, one that never holds looks as right as the other.
+		const hasMet = (sample: Numbers) => {
+			const { value, error } = work(sample);
+			return solutions.some((other) => other !== work && Math.abs(value - other(sample).value) < 1000 * (error + other(sample).error));
+		};
+		for (let i = 1; i < samples.length; i++) {
+			let [from, to] = [samples[i - 1]!, samples[i]!];
+			// Halving it 25 times brings a distance of 300000 down to 0.01.
+			for (let j = 0; j < 25 && isReal(from) !== isReal(to); j++) {
+				const middle = Object.fromEntries(letters.map((name) => [name, (from[name]! + to[name]!) / 2]));
+				if (hasMet(middle)) break;
+				yield middle;
+				if (isReal(middle) === isReal(from)) from = middle;
+				else to = middle;
+			}
+		}
+	}
+	yield* samplesFor(letters, 8 * SAMPLES);
+}
+
+/** Puts one more letter in the place of each part whose value nobody can tell, as an f(t) or a y'. */
+function unknownsAsLetters(ce: ComputeEngine, letter: string): (expr: Expr) => Expr {
+	const unknown: string[] = [];
+	return (expr) =>
+		expr.map((part) => {
+			if (!isFunction(part) || part.has(letter) || (part.operatorDefinition !== undefined && part.operator !== "Prime")) return part;
+			const typed = JSON.stringify(part.json);
+			if (!unknown.includes(typed)) unknown.push(typed);
+			return ce.symbol(`unknown_${unknown.indexOf(typed)}`);
+		});
+}
+
+/** The `solutions` of `typedEquation` for `letter` that hold. Null when one is wrong for some values of the other letters, or when a real one is missing. */
+function provenSolutions(ce: ComputeEngine, typedEquation: Expr, letter: string, solutions: readonly Expr[]): Expr[] | null {
+	const withLetters = unknownsAsLetters(ce, letter);
+	const equation = withLetters(typedEquation);
+	const sides = isFunction(equation) ? equation.ops : [];
+	const works = sides.map((side) => inReals(ce, side));
+	const roundedGap = (sample: Numbers, x: number, error = ROUNDING * Math.abs(x)): Rounded => {
+		const [left, right] = works.map((work) => work({ ...sample, [letter]: x }, { [letter]: error })) as [Rounded, Rounded];
+		return { value: left.value - right.value, error: left.error + right.error };
+	};
+	const letters = equation.unknowns.filter((other) => other !== letter);
+	const tried = solutions.map((solution) => {
+		const { found, condition } = foundIn(withLetters(solution));
+		return { solution, found, work: inReals(ce, found), test: testOf(ce, condition), seen: new Set<Outcome>() };
+	});
+	type Tried = (typeof tried)[number];
+	const outcomeOf = ({ work, test }: Tried, sample: Numbers): Outcome => {
+		const { value: x, error } = work(sample);
+		const isMeant = test(sample);
+		if (Number.isNaN(x) || isMeant === false) return "none";
+		if (isMeant === null) return "hidden";
+		const at = roundedGap(sample, x, error);
+		const isNone = ({ value }: Rounded) => Number.isNaN(value);
+		if (isNone(at)) return "outside";
+		if (isClear(at)) return "wrong";
+		const beside = [-0.001, 0.001].map((part) => roundedGap(sample, x + part * (1 + Math.abs(x))));
+		// Where rounding hides the gap beside it as well, this tells nothing.
+		if (isZero(at)) return beside.some(isClear) || beside.every(isNone) ? "right" : "hidden";
+		// Rounding can make a number of ln(0), but on one side of it there is still none. In a single try, it may as well be the ln of a tiny number.
+		return beside.some(isNone) && letters.length > 0 ? "outside" : "hidden";
+	};
+	const rounds: Map<Tried, Outcome>[] = [];
+	const isOneWrong = (sample: Numbers) => {
+		const round = new Map(tried.map((one) => [one, outcomeOf(one, sample)]));
+		round.forEach((outcome, one) => one.seen.add(outcome));
+		rounds.push(round);
+		return tried.some(({ seen }) => seen.has("wrong"));
+	};
+	const isRepeating = REPEATING.some((name) => equation.getSubexpressions(name).some((part) => part.has(letter)));
+	const isElsewhere = equation.map((part) => (REPEATING.includes(part.operator) ? ce.symbol("repeating") : part)).has(letter);
+	// One full turn shows all there is of sines alone. Further out than 90, more than a turn lies between two numbers of SCANNED.
+	const reach = !isRepeating ? Infinity : isElsewhere ? 90 : 7;
+	const points = SCANNED.filter((x) => Math.abs(x) < reach);
+	const samples = letters.length === 0 ? [{}] : samplesFor(letters, SAMPLES);
+	const steps = sides.map(compiled);
+	for (const sample of steps.includes(null) ? [] : samples) {
+		const values: Numbers = { ...sample };
+		const [left, right] = steps.map((step) => (x: number) => {
+			values[letter] = x;
+			return numberFrom(step, values);
+		}) as [(x: number) => number, (x: number) => number];
+		// Where a side has no real value at all, this tells nothing.
+		if (![left, right].every((side) => SCANNED.some((x) => !Number.isNaN(side(x))))) continue;
+		if (isOneWrong(sample)) return null;
+		const found = tried.filter((one) => rounds.at(-1)!.get(one) !== "none").map(({ work }) => work(sample));
+		const isFound = (zero: number) =>
+			found.some(({ value: x, error }) => {
+				const near = isRepeating ? x + 2 * Math.PI * Math.round((zero - x) / (2 * Math.PI)) : x;
+				return Math.abs(zero - near) <= Math.max(1e-6 * Math.abs(zero), 1e-9, error) || isZero(roundedGap(sample, (zero + near) / 2));
+			});
+		if (!zerosOf(points, (x) => left(x) - right(x), (x) => roundedGap(sample, x)).every(isFound)) return null;
+	}
+	const kept = () => tried.filter(({ seen }) => seen.has("right") || !seen.has("outside"));
+	// Of |a| and -|a| for (x^2-a^2)/(x-a) = 0, one is wrong whatever a is.
+	const canHoldTogether = () => {
+		const right = kept().filter(({ seen }) => seen.has("right"));
+		return right.length === 0 || rounds.some((round) => right.some((one) => round.get(one) === "right") && right.every((one) => ["right", "none"].includes(round.get(one)!)));
+	};
+	for (const sample of moreSamples(samples, tried.map(({ work }) => work))) {
+		if (letters.length === 0 || (kept().length === tried.length && canHoldTogether())) break;
+		if (isOneWrong(sample)) return null;
+	}
+	// A part of the solutions is worse than none, so one is left out only when it is clear that it never holds.
+	const areClear = tried.every((one) => kept().includes(one) || !one.seen.has("hidden"));
+	// A solution such as 2i is not among the real numbers.
+	const holds = kept().every(({ found, seen }) => seen.has("right") || samples.slice(0, 4).every((sample) => holdsInEngine(ce, equation, letter, found, sample)));
+	return areClear && canHoldTogether() && holds ? kept().map(({ solution }) => solution) : null;
 }
 
 /** Whether `equation` may have solutions for `letter` within one full turn that the engine leaves out, as for cos(3x) = 1. It finds them all where the letter stands in a sine or cosine by itself or in a sum. */
@@ -389,26 +621,6 @@ function hasMoreSolutions(equation: Expr, letter: string): boolean {
 		const terms = isFunction(inside) && inside.operator === "Add" ? inside.ops.filter((term) => term.has(letter)) : [inside];
 		const unsigned = (term: Expr) => (isFunction(term) && term.operator === "Negate" ? term.ops[0]! : term);
 		return ["Tan", "Cot"].includes(part.operator) || terms.some((term) => sym(unsigned(term)) !== letter);
-	});
-}
-
-/** Whether an absolute value in `equation` gives it a solution that is not among those `found`, as for |2^x-5| = 3, where the engine only finds x=3. Each sign of what is inside is solved by itself. A complex number is not missed, but a solution with another letter in it that is complex for the values tried may be real for others. One written another way (m+2s beside m-2|s| and m+2|s|) comes to the same as one that was found. */
-function missesASign(ce: ComputeEngine, equation: Expr, letter: string, found: readonly Expr[]): boolean {
-	const size = equation.getSubexpressions("Abs").find((part) => part.has(letter));
-	if (!size || !isFunction(size)) return false;
-	const isAmongFound = (solution: Expr) => SAMPLES.every((sample) => {
-		const values = sampleValues(ce, equation, letter, sample);
-		const missed = foundIn(solution).found;
-		const at = missed.subs(values).N();
-		return (at.im !== 0 && missed.unknowns.length === 0) || found.some((other) => {
-			const { re, im } = foundIn(other).found.subs(values).N();
-			return Math.hypot(re - at.re, im) <= 1e-9 * Math.max(1, Math.abs(at.re));
-		});
-	});
-	return [size.ops[0]!, size.ops[0]!.neg()].some((inside) => {
-		const solutions = equation.map((part) => (part.isSame(size) ? inside : part)).solve([letter]);
-		const values: unknown[] = Array.isArray(solutions) ? [...solutions] : [];
-		return values.filter(isExpr).some((s) => !isMissolved(ce, equation, letter, s) && !isAmongFound(s));
 	});
 }
 
@@ -424,9 +636,11 @@ function solve(ce: ComputeEngine, equation: Expr, variable: string | null): Calc
 	if (values.length === 0 || values.length !== list.length) return null;
 	// For an equation that always holds, the engine gives a new letter as its solution.
 	if (values.some((s) => s.unknowns.some((letter) => !unknowns.includes(letter)))) return null;
-	// The engine sets the insides of ln(3x-2) = ln(2x-3) equal, whatever they come to.
-	const kept = values.filter((s) => !breaksALogarithm(equation, v, s)).map((s) => s.evaluate());
-	if (kept.length === 0 || !kept.every(isFinished) || kept.some((s) => isMissolved(ce, equation, v, s)) || missesASign(ce, equation, v, kept)) return null;
+	const evaluated = values.map((s) => s.evaluate());
+	// A decimal such as 3.2*10^434 is too large for a line to write.
+	if (!evaluated.every((s) => isFinished(s) && !(isDecimal(s) && !Number.isFinite(s.re)))) return null;
+	const kept = provenSolutions(ce, equation, v, evaluated);
+	if (kept === null || kept.length === 0) return null;
 	const parts = kept.map((s) => `${v}=${solutionLatex(s)}`);
 	return { latex: parts.join("\\text{ or }"), plain: null };
 }
@@ -439,14 +653,19 @@ if (typeof globalThis.performance === "undefined") {
 	(globalThis as { performance: unknown }).performance = { now: () => Date.now() };
 }
 
-/** The numbers the engine picks the points from at which it tries a solution: the same ones for every calculation, and close to 0. At its own points, up to 1000 away, rounding alone often dropped a right solution, so a line had an answer now and none a moment later. */
-function triedPoints(): { random: () => number } {
+/** Numbers between 0 and 1, the same ones for every calculation, so that a line has the same answer every time. */
+function sameNumbers(): () => number {
 	let last = 1;
-	const random = () => {
+	return () => {
 		last = (last * 48271) % 2147483647;
-		return 0.5 + (last / 2147483647 - 0.5) / 200;
+		return last / 2147483647;
 	};
-	return { random };
+}
+
+/** The numbers the engine picks the points from at which it tries a solution, all close to 0. At its own points, up to 1000 away, rounding alone often dropped a right solution. */
+function triedPoints(): { random: () => number } {
+	const next = sameNumbers();
+	return { random: () => 0.5 + (next() - 0.5) / 200 };
 }
 
 let engine: ComputeEngine | null = null;

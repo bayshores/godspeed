@@ -397,6 +397,16 @@ impl TextSystem {
         self.resolve_font_uncached(font)
     }
 
+    /// Modified for godspeed: whether `font` itself loads. [`Self::resolve_font`] gives a font of
+    /// the fallback stack in its place without telling.
+    pub fn has_font(&self, font: &Font) -> bool {
+        self.resolve_font(font);
+        matches!(
+            self.font_ids_by_font.read().get(font),
+            Some(CachedFont::Direct(_))
+        )
+    }
+
     /// Prewarm any system font caches needed to shape text.
     ///
     /// This may be expensive, so callers should generally invoke it on a

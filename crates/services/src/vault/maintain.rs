@@ -239,8 +239,8 @@ const TAKEN_FROM: &str = "takenFrom";
 /// The note of a topic that a regrouping dropped becomes the note of the topic that took its facts,
 /// when that one never had a note. Only the id in its `godspeed` key changes, and a note that cannot
 /// be written keeps its record. The learner's own is recorded for both topics while its file changes,
-/// so it counts as the learner's at every moment, and a move that was cut off (`TAKEN_FROM`) is done
-/// again. One with a file in another notes folder too is left alone, since that file would keep the
+/// so it counts as the learner's at every moment, and a move that was cut off (`TAKEN_FROM`) is
+/// finished. One with a file in another notes folder too is left alone, since that file would keep the
 /// old id.
 fn follow_regrouped(app: &App, vault: &Path, space_id: &str, regrouped: &HashMap<String, String>) -> Result<(), String> {
 	let _writing = app.vault.writing.lock();
@@ -248,14 +248,8 @@ fn follow_regrouped(app: &App, vault: &Path, space_id: &str, regrouped: &HashMap
 	for (topic, note) in notes.as_obj().into_iter().flatten() {
 		let is_written = matches!(state_of(note), Some(NoteState::Active | NoteState::Kept)) && note["pending"].is_null() && note[ELSEWHERE].is_null();
 		let (Some(heir), Some(path)) = (regrouped.get(topic), note["path"].as_str()) else { continue };
-		let is_free = |heirs: &Json| heirs.is_null() || heirs[TAKEN_FROM].as_str() == Some(topic);
-		if !is_written || note["spaceId"].as_str() != Some(space_id) || !is_free(&app.stores.vault_notes.read()["notes"][heir.as_str()]) {
-			continue;
-		}
-		let moves = with_reader(app, |r| r.path_of_topic(topic, Some(path)) == Some(path) && r.path_of_topic(heir, None).is_none()).map_err(|e| e.message())?;
-		if !moves {
-			continue;
-		}
+		let mut heirs = app.stores.vault_notes.read()["notes"][heir.as_str()].clone();
+		let is_taking_over = heirs[TAKEN_FROM].as_str() == Some(topic);
 		let record_for = |records: &[(&str, &Json)]| {
 			app.stores.vault_notes.update(|rec| {
 				let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
@@ -267,6 +261,21 @@ fn follow_regrouped(app: &App, vault: &Path, space_id: &str, regrouped: &HashMap
 				Ok(())
 			})
 		};
+		if is_taking_over && with_reader(app, |r| heirs["path"].as_str().is_some_and(|at| r.path_of_topic(heir, Some(at)) == Some(at))).map_err(|e| e.message())? {
+			// Cut off after its file got the new id: only the record is left.
+			if let Some(fields) = heirs.as_obj_mut() {
+				fields.remove(TAKEN_FROM);
+			}
+			record_for(&[(heir, &heirs)])?;
+			continue;
+		}
+		if !is_written || note["spaceId"].as_str() != Some(space_id) || !(heirs.is_null() || is_taking_over) {
+			continue;
+		}
+		let moves = with_reader(app, |r| r.path_of_topic(topic, Some(path)) == Some(path) && r.path_of_topic(heir, None).is_none()).map_err(|e| e.message())?;
+		if !moves {
+			continue;
+		}
 		let is_theirs = state_of(note) == Some(NoteState::Kept);
 		if is_theirs {
 			let mut taken = note.clone();
@@ -860,6 +869,27 @@ mod tests {
 			let notes = fx.app.stores.vault_notes.read()["notes"].clone();
 			assert_eq!((notes.get("tpc_a"), notes["tpc_b"]["state"].as_str(), notes["tpc_b"]["path"].as_str()), (None, Some("kept"), Some(path)));
 			assert_eq!(notes["tpc_b"].get(TAKEN_FROM), None);
+		}
+	}
+
+	/// godspeed quit after the file got the new topic's id and before the record was saved.
+	#[test]
+	fn a_move_cut_off_after_its_file_changed_is_finished_in_the_record() {
+		for renamed in [false, true] {
+			let fx = note_of_a_dropped_topic(None);
+			let text = fx.read(RIDGE);
+			for topic in ["tpc_a", "tpc_b"] {
+				fx.app.stores.vault_notes.update(|rec| mark_handed_over(rec, topic, &fx.space_id, RIDGE, &text)).unwrap();
+			}
+			fx.app.stores.vault_notes.update(|rec| rec.get_mut("notes").and_then(|notes| notes.get_mut("tpc_b")).unwrap().try_set(TAKEN_FROM, "tpc_a")).unwrap();
+			fx.write(RIDGE, &text.replace("godspeed: tpc_a", "godspeed: tpc_b"));
+			let path = if renamed { "CSE 21/Ridge.md" } else { RIDGE };
+			std::fs::rename(fx.vault.join(RIDGE), fx.vault.join(path)).unwrap();
+			minute_check(&fx.app);
+			let notes = fx.app.stores.vault_notes.read()["notes"].clone();
+			assert_eq!((notes.get("tpc_a"), notes["tpc_b"].get(TAKEN_FROM)), (None, None), "renamed: {renamed}");
+			assert_eq!((notes["tpc_b"]["state"].as_str(), notes["tpc_b"]["path"].as_str()), (Some("kept"), Some(path)));
+			assert!(fx.read(path).ends_with("\nMy own line.\n"));
 		}
 	}
 

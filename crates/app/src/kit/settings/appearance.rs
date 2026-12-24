@@ -17,6 +17,7 @@ use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, marks, pixel, reg};
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::DEFAULT_READING_FONT;
+use crate::look::fonts;
 use crate::frame::Frame;
 use crate::motion::fill;
 use crate::pages::settings::SettingsPage;
@@ -74,7 +75,9 @@ fn reading_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsReco
 }
 
 fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, window: &mut Window, cx: &mut App) -> AnyElement {
-	let current = appearance.font_family.as_deref().unwrap_or(DEFAULT_READING_FONT);
+	// A saved font this computer lacks is drawn as the default, so the default is the pick shown.
+	let active_family = appearance.font_family.clone().filter(|family| fonts::loads(family, cx));
+	let current = active_family.as_deref().unwrap_or(DEFAULT_READING_FONT);
 	let tokens = &cx.look().tokens;
 	let trigger = Key::new(ctl(PAGE, "font-trigger"), KeyKind::Tile)
 		.w_full()
@@ -86,7 +89,6 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 
 	let p_open = page.clone();
 	let p_body = page.clone();
-	let active_family = appearance.font_family.clone();
 	let picker = popup::host(
 		HostSpec {
 			id: "settings-font".into(),
@@ -119,11 +121,10 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 		let s = page.read(cx);
 		(s.font_query.clone(), s.font_search_input.clone())
 	};
-	let matches = filter_fonts(&query);
-	let search_el = field(PAGE, "font-search", &search_input, None, window, cx);
+	let matches: Vec<(usize, Option<&str>)> = filter_fonts(&query).into_iter().enumerate().filter(|(_, fam)| fam.is_none_or(|fam| fonts::loads(fam, cx))).collect();
+	let search_el = field(PAGE, "font-search", "Search fonts", &search_input, None, window, cx);
 	let mut rows: Vec<AnyElement> = matches
 		.iter()
-		.enumerate()
 		.map(|(i, fam)| {
 			let label = fam.unwrap_or(DEFAULT_READING_FONT);
 			let picked = active_family == *fam;
@@ -139,6 +140,8 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 				None
 			};
 			let row = Key::new(ctl(PAGE, &format!("font-opt-{i}")), KeyKind::Bar)
+				.role(gpui_kit::Role::RadioButton)
+				.aria_toggled(picked.into())
 				.fill_share(0.)
 				.w_full()
 				.h(tokens.menu.row)
@@ -160,7 +163,7 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 		})
 		.collect();
 	let trimmed = query.trim();
-	if matches.is_empty() && !trimmed.is_empty() {
+	if matches.is_empty() && fonts::loads(trimmed, cx) {
 		let (p, custom, ctrl) = (page.clone(), trimmed.to_owned(), control);
 		let tokens = &cx.look().tokens;
 		rows.push(
@@ -179,13 +182,17 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 				.into_any_element(),
 		);
 	}
+	let none = rows.is_empty().then(|| {
+		let tokens = &cx.look().tokens;
+		h_flex().h(tokens.menu.row).px(tokens.menu.side).child(Words::new("No fonts match.", Role::Ui, tokens.bar.muted).named(PAGE, "fonts-none"))
+	});
 	let list = fill::hover_list("settings-font", rows, cx.look().tokens.menu.row_hover, window, cx);
 	let tokens = &cx.look().tokens.menu;
 	// Larger text widens the list no further than its field.
 	let wide = px(cx.look().tokens.widen(FONT_MENU_W));
 	let width = phase.key_width.map_or(wide, |field| wide.min(field));
 	let look = popup::Surface { fill: tokens.fill, size: popup::Size::even(width, tokens.padding), most: None, rows: None };
-	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(FONT_LIST_H)).overflow_y_scroll().child(list).test_support());
+	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(FONT_LIST_H)).overflow_y_scroll().child(list).children(none).test_support());
 	popup::surface("settings:font-menu", look, phase, false, body.into_any_element(), window, cx)
 }
 

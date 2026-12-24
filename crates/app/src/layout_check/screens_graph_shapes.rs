@@ -11,9 +11,9 @@ use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, P
 use gs_base::clock;
 
 use super::pixels::differing_from;
-use super::screens_graph::{assert_picked_cluster_in_room, check_settled, populated_graph_fixture, prepare_empty_graph, prepare_space_graph};
+use super::screens_graph::{assert_picked_cluster_in_room, check_settled, populated_graph_fixture, prepare_empty_graph, prepare_space_graph, regrouped};
 use super::{click_and_settle, hide_sidebar, open_in, settle, views};
-use crate::derive::graph::{Cam, CamFrame, PanelPlace, home_cam, panel_place, project};
+use crate::derive::graph::{Cam, CamFrame, PanelPlace, clamp_cam, home_cam, kept_view, panel_place, project, view_rect, zoomed};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -479,6 +479,148 @@ fn zoomed_in_the_camera_keeps_its_topic_when_a_new_topic_lands() {
 			let moved = f32::from(spot.x - spot_before.x).hypot(f32::from(spot.y - spot_before.y));
 			assert!(moved < 4., "the topic the learner zoomed in to moved {moved:.0} points on screen");
 		}
+	}
+}
+
+/// The topic a view zoomed in by hand is on leaves the graph: the nearest topic still there keeps
+/// its place in the picture.
+#[test]
+fn zoomed_in_by_hand_the_camera_keeps_the_nearest_topic_left_when_its_own_is_gone() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	cx.update(|cx| graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), first_topics(2), cx)));
+	hide_sidebar(&mut cx, window);
+	wait(&mut cx, window);
+	fly_into(&mut cx, window, &frame, "t_bayes");
+	let (cam_before, frame_before, at_before) = view_of(&mut cx, &frame, "t_basics");
+
+	cx.update(|cx| graph.update(cx, |g, cx| g.land_fixture(first_topics(1), Vec::new(), cx)));
+	wait(&mut cx, window);
+	let (cam, frame_after, at_after) = view_of(&mut cx, &frame, "t_basics");
+	let z_max = cx.update(|cx| graph.read(cx).last_scene.borrow().as_ref().expect("the Graph drew a scene").top_zoom());
+	let kept = clamp_cam(kept_view(cam_before, (frame_before, frame_after), (at_before, at_after)), frame_after, z_max);
+	assert!((kept.x - cam_before.x).hypot(kept.y - cam_before.y) > 10., "the topic that is left did not move, so this checks nothing");
+	assert!((cam.x - kept.x).abs() < 1. && (cam.y - kept.y).abs() < 1., "the view is at {cam:?}, and beside the topic that is left it is {kept:?}");
+}
+
+/// The topic whose panel is open leaves the graph: the camera flies back to the whole space, never
+/// staying on the empty spot. A view the learner has zoomed by hand since keeps its zoom.
+#[test]
+fn the_camera_goes_back_to_the_whole_space_when_the_open_topic_is_gone() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	for (gone_by, by_hand) in [("a new grouping", false), ("a new grouping", true), ("the delete of its last fact", false)] {
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place.clone());
+		prepare_space_graph(&mut cx, window, &frame);
+		let graph = cx.update(|cx| frame.read(cx).graph().clone());
+		if gone_by == "a new grouping" {
+			pick(&mut cx, window, &frame, Some("t_bayes"));
+			if by_hand {
+				cx.update(|cx| graph.update(cx, |g, cx| g.zoom_out(cx)));
+				wait(&mut cx, window);
+			}
+		} else {
+			cx.update(|cx| {
+				graph.update(cx, |g, cx| {
+					g.set_fixture(Some(SPACE_ID.into()), regrouped(true), cx);
+					g.pick_fact("f_prior".into(), cx);
+				});
+			});
+			wait(&mut cx, window);
+		}
+		let (before, ..) = view_of(&mut cx, &frame, "t_bayes");
+		assert!(zoomed(before), "the camera is not close to the topic, so this checks nothing ({gone_by}, by hand: {by_hand})");
+
+		if gone_by == "a new grouping" {
+			cx.update(|cx| graph.update(cx, |g, cx| g.land_fixture(regrouped(false), Vec::new(), cx)));
+		} else {
+			click_and_settle(&mut cx, window, ctl("graph", "delete-fact"));
+			click_and_settle(&mut cx, window, ctl("graph", "delete-confirm"));
+		}
+		wait(&mut cx, window);
+		assert_eq!(cx.update(|cx| graph.read(cx).selected_topic.clone()), None, "the panel of a topic that is gone is still open ({gone_by})");
+		let (after, sky, _) = view_of(&mut cx, &frame, "t_rv");
+		if by_hand {
+			assert!((after.z - before.z).abs() < 0.01, "the view the learner zoomed went from {before:?} to {after:?}");
+		} else {
+			let home = home_cam(sky);
+			assert!((after.z - home.z).abs() < 0.01 && (after.x - home.x).abs() < 1. && (after.y - home.y).abs() < 1., "after {gone_by} the camera is at {after:?}, not at the whole space, {home:?}");
+		}
+	}
+}
+
+/// Opens the sample space's Graph with the keys in its picture.
+fn open_with_keys() -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	let keys = cx.update(|cx| frame.read(cx).graph().read(cx).keys.clone());
+	cx.update_window(window, |_, window, cx| keys.focus(window, cx)).unwrap();
+	wait(&mut cx, window);
+	(cx, window, frame)
+}
+
+fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
+	cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+	wait(cx, window);
+}
+
+/// The topic the keys are on, and the one whose panel is open.
+fn keyed_and_open(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> (Option<String>, Option<String>) {
+	cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		(g.keyed_topic.as_ref().map(ToString::to_string), g.selected_topic.as_ref().map(ToString::to_string))
+	})
+}
+
+/// Zoomed in beside an open panel, an arrow to a topic out of sight brings it into the free room at
+/// the same zoom. The whole view stays where it is.
+#[test]
+fn an_arrow_brings_a_topic_out_of_sight_into_the_zoomed_view() {
+	let (mut cx, window, frame) = open_with_keys();
+	let (whole, ..) = view_of(&mut cx, &frame, "t_basics");
+	press(&mut cx, window, "right");
+	press(&mut cx, window, "left");
+	assert_eq!(view_of(&mut cx, &frame, "t_basics").0, whole, "an arrow moved the whole view");
+	press(&mut cx, window, "enter");
+	let (_, open) = keyed_and_open(&mut cx, &frame);
+	assert!(open.is_some(), "Enter opened no topic");
+
+	let mut brought_in = 0;
+	for _ in 0..3 {
+		let (before, ..) = view_of(&mut cx, &frame, "t_basics");
+		press(&mut cx, window, "right");
+		let (keyed, still_open) = keyed_and_open(&mut cx, &frame);
+		assert_eq!(still_open, open, "an arrow changed the open topic");
+		let keyed = keyed.expect("the arrow reached a topic");
+		let (after, sky, (x, y)) = view_of(&mut cx, &frame, &keyed);
+		let shows = |cam: Cam| {
+			let view = view_rect(cam, sky, 0.);
+			(view.x0..view.x1).contains(&x) && (view.y0..view.y1).contains(&y)
+		};
+		assert!(shows(after), "the keys are on {keyed}, out of sight of {after:?}");
+		assert!((after.z - before.z).abs() < 0.001, "an arrow zoomed from {} to {}", before.z, after.z);
+		brought_in += usize::from(!shows(before));
+	}
+	assert!(brought_in > 0, "every topic was in sight already, so this checks nothing");
+}
+
+/// The keys go on from the topic opened last, whatever opened it: Enter closes it again.
+#[test]
+fn enter_closes_a_topic_that_a_click_opened_after_an_arrow() {
+	let (mut cx, window, frame) = open_with_keys();
+	for fact in [false, true] {
+		press(&mut cx, window, "left");
+		assert_ne!(keyed_and_open(&mut cx, &frame).0.as_deref(), Some("t_clt"), "the arrow stands on the topic to open, so this checks nothing");
+		if fact {
+			cx.update(|cx| frame.read(cx).graph().clone().update(cx, |g, cx| g.pick_fact("f_clt".into(), cx)));
+			wait(&mut cx, window);
+		} else {
+			pick(&mut cx, window, &frame, Some("t_clt"));
+		}
+		assert_eq!(keyed_and_open(&mut cx, &frame).1.as_deref(), Some("t_clt"));
+		press(&mut cx, window, "enter");
+		assert_eq!(keyed_and_open(&mut cx, &frame).1, None, "Enter opened another topic instead of closing the open one (a fact opened it: {fact})");
 	}
 }
 

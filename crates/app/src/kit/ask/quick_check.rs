@@ -18,7 +18,7 @@ use crate::kit::reg;
 use crate::kit::rise_in::rise_in;
 use crate::kit::sheet::inset;
 use crate::kit::tool_words::tool_words;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, heard_words};
 use crate::look::ActiveLook as _;
 use crate::motion::room::Presence;
 use crate::motion::rows::{drawn_last_frame, enter};
@@ -179,7 +179,9 @@ fn choice_rows(
 				.children(picked_ring)
 				.child(body);
 			if graded {
-				row.leaving(true).into_any_element()
+				let grade = if is_right { Some("right") } else { is_picked.then_some("wrong") };
+				let grade = grade.map(|grade| heard_words(PAGE, &format!("quick-{scope}grade-{at}"), grade).absolute());
+				row.children(grade).leaving(true).into_any_element()
 			} else {
 				let ask_pick = model.ask.clone();
 				row.aria_toggled(if is_picked { Toggled::True } else { Toggled::False }).on_click(move |_, _, cx| ask_pick.update(cx, |p, cx| p.pick_quick_choice(at, cx))).into_any_element()

@@ -70,7 +70,7 @@ pub(super) fn file_row(row: FileRow<'_>, window: &mut Window, cx: &mut App) -> A
 		.with_focus(row_keys.clone())
 		.list_row()
 		.slid(selected)
-		.aria_label(if file.is_new { format!("{}, new", file.name).into() } else { file.name.clone() })
+		.aria_label(format!("{}{}{}", file.name, if file.is_new { ", new" } else { "" }, if selected { ", open" } else { "" }))
 		.cut_tip(file.name.clone(), format!("{page}:file-{}", file.id), TipPlace::AboveWithin)
 		.flex_1()
 		.min_w_0()
@@ -220,7 +220,7 @@ fn rename_row(tools: &Entity<SpaceFileTools>, left: f32, window: &mut Window, cx
 		.pl(px(left))
 		.gap(px(6.))
 		.items_center()
-		.child(div().flex_1().min_w_0().child(field(PAGE, "rename", &input, None, window, cx)))
+		.child(div().flex_1().min_w_0().child(field(PAGE, "rename", "File name", &input, None, window, cx)))
 		.child(save)
 		.child(keys::close(PAGE, "rename-cancel", cx).tip("Cancel").aria_label("Cancel").on_click(move |_, _, cx| {
 			cancel.update(cx, |tools, cx| tools.cancel_rename(cx));

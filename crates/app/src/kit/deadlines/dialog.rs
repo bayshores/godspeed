@@ -6,9 +6,8 @@ use std::rc::Rc;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
-use gs_core::spaces::file_state::FileKind;
 
-use super::model::{FILE_FILTER_FROM, KIND_OPTIONS, file_day_label, filter_dialog_files, lost_with_deadline_line};
+use super::model::{FILE_FILTER_FROM, KIND_OPTIONS, dialog_files, file_day_label, filter_dialog_files, lost_with_deadline_line};
 use crate::kit::marks::bar_check_box;
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::date::{date_field, time_field};
@@ -68,7 +67,7 @@ fn dialog_body(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &m
 		window,
 		cx,
 	);
-	let name_el = field(DIALOG_PAGE, "name", &name_input, None, window, cx);
+	let name_el = field(DIALOG_PAGE, "name", "Name", &name_input, None, window, cx);
 	let date_el = date_field(DIALOG_PAGE, "date", &date_picker, "Pick a date", None, window, cx);
 	let time_row = time_section(entity, &time_state, time_enabled, busy, window, cx);
 	let files_el = files_section(entity, window, cx);
@@ -136,16 +135,16 @@ fn time_section(
 }
 
 fn files_section(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let (files, picked_ids, filter_input, filter_query, busy) = {
+	let (files, saved_ids, picked_ids, filter_input, filter_query, busy) = {
 		let s = entity.read(cx);
-		(s.files.clone(), s.draft.file_ids.clone(), s.filter_input.clone(), s.filter_query.clone(), s.busy)
+		(s.files.clone(), s.saved.file_ids.clone(), s.draft.file_ids.clone(), s.filter_input.clone(), s.filter_query.clone(), s.busy)
 	};
-	let shown: Vec<&SpaceFile> = files.iter().filter(|f| f.kind == FileKind::Study || picked_ids.contains(&f.id)).collect();
+	let shown = dialog_files(&files, &saved_ids);
 	if shown.is_empty() {
 		return None;
 	}
 	let listed = filter_dialog_files(&shown, &filter_query);
-	let filter_el = (shown.len() >= FILE_FILTER_FROM).then(|| field(DIALOG_PAGE, "file-filter", &filter_input, None, window, cx));
+	let filter_el = (shown.len() >= FILE_FILTER_FROM).then(|| field(DIALOG_PAGE, "file-filter", "Filter files", &filter_input, None, window, cx));
 	let rows: Vec<AnyElement> = listed
 		.iter()
 		.map(|file| {

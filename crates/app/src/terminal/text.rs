@@ -322,12 +322,17 @@ fn only_numbers(line: &str) -> bool {
 	line.contains(|c: char| c.is_ascii_digit()) && line.chars().all(|c| c.is_ascii_digit() || c == ',' || c == '.' || c.is_whitespace())
 }
 
+/// The number of a list a typed word names, with or without the period the list writes after it.
+pub(super) fn list_number(word: &str) -> Option<usize> {
+	word.trim_end_matches('.').parse().ok()
+}
+
 /// The options a line of numbers picks, counted from 0, in the order shown. None when the line is
 /// not numbers of the list.
 fn picked_options(line: &str, options: usize) -> Option<Vec<usize>> {
 	let mut picked = Vec::new();
 	for word in line.split(|c: char| c == ',' || c.is_whitespace()).filter(|word| !word.is_empty()) {
-		let at = word.trim_end_matches('.').parse::<usize>().ok().filter(|n| (1..=options).contains(n))? - 1;
+		let at = list_number(word).filter(|n| (1..=options).contains(n))? - 1;
 		if !picked.contains(&at) {
 			picked.push(at);
 		}

@@ -133,6 +133,7 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 			let row_ink = if active { active_ink } else { tokens.text.one };
 			let name = Words::new(plugin.display_name().to_owned(), Role::Ui, row_ink).upright().named(PAGE, &format!("plugin-name-{i}"));
 			Key::new(ctl(PAGE, &format!("plugin-row-{i}")), KeyKind::Row)
+				.role(gpui_kit::Role::Tab)
 				.selected(active)
 				.w_full()
 				.h_auto()
@@ -152,6 +153,7 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 	let add_ink = if show_add { tokens.text.max } else { tokens.text.one };
 	let add_words = Words::new("Add", Role::Ui, add_ink).upright().named(PAGE, "add-tab-label");
 	let add_row = Key::new(ctl(PAGE, "add-tab"), KeyKind::Row)
+		.role(gpui_kit::Role::Tab)
 		.selected(show_add)
 		.w_full()
 		.h_auto()
@@ -289,7 +291,7 @@ fn draw_setting_row(
 				.w(px(210.))
 				.flex_none()
 				.child(select(
-					SelectSpec { id: format!("plugin-sel-{}-{index}", plugin.id).into(), page: PAGE, thing: thing.clone().into(), placeholder: "Choose".into(), options: choice_opts, picked },
+					SelectSpec { id: format!("plugin-sel-{}-{index}", plugin.id).into(), page: PAGE, thing: thing.clone().into(), name: spec.label.clone().into(), placeholder: "Choose".into(), options: choice_opts, picked },
 					Rc::new(move |idx, _, cx| {
 						if let Some(chosen) = opts_owned.get(idx) {
 							p.update(cx, |s, cx| s.set_setting_value(pid.clone(), key.clone(), Json::from(chosen.as_str()), cx));
@@ -308,13 +310,14 @@ fn draw_setting_row(
 			let key = spec.key.clone();
 			let kind = spec.kind.clone();
 			let save_btn = keys::quiet(PAGE, &format!("{thing}-save"), "Save", cx)
+				.aria_label(format!("Save, {}", spec.label))
 				.on_click(move |_, _, cx| save_page.update(cx, |s, cx| s.save_field_setting(pid.clone(), key.clone(), kind.clone(), cx)));
 			h_flex()
 				.w(CONTROL_WIDTH)
 				.flex_none()
 				.items_center()
 				.gap(px(8.))
-				.child(div().flex_1().min_w_0().child(field(PAGE, &thing, &input, None, window, cx)))
+				.child(div().flex_1().min_w_0().child(field(PAGE, &thing, spec.label.clone(), &input, None, window, cx)))
 				.child(save_btn)
 				.into_any_element()
 		}

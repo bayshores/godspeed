@@ -36,7 +36,8 @@ const CONTENT_CONTEXT: &str = "PopoverContent";
 /// What a pop-up opens from. Open, a key drops its tooltip, so the tip never covers its own pop-up
 /// (a native `title` stays hidden after the press the same way).
 pub(crate) trait Trigger: Selectable + IntoElement + 'static {
-	fn opened(self) -> Self {
+	/// Told in every frame whether its pop-up is `open`.
+	fn opened(self, _open: bool) -> Self {
 		self
 	}
 }
@@ -477,8 +478,7 @@ where
 		(state.open, state.opened, state.closing, state.resumed.clone(), state.open_gen, state.focus_handle())
 	};
 	let selected = trigger.is_selected() || is_open;
-	let trigger = trigger.selected(selected);
-	let trigger = if is_open { trigger.opened() } else { trigger };
+	let trigger = trigger.selected(selected).opened(is_open);
 	let Placed { popup, anchor, sized, room, key_width } = placed(&spec, open_gen, trigger, window, cx);
 	let popup = wire_trigger(popup, &state, (spec.on_release, is_open, parent));
 	if !is_open && closing.is_none() {

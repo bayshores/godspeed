@@ -240,8 +240,8 @@ pub(crate) fn stream_slots(
 
 /// A block's `row` with the learner's `files` under it, `at` in the column. They stand outside the
 /// row, so a folded answer that was only a picture still shows.
-fn with_files(page: &Entity<LessonPage>, row: Option<AnyElement>, files: &[LearnerFile], at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
-	let files = message_files(page, at, files, window, cx);
+fn with_files(page: &Entity<LessonPage>, row: Option<AnyElement>, files: &[LearnerFile], at: usize, cx: &mut App) -> AnyElement {
+	let files = message_files(page, at, files, cx);
 	v_flex().w_full().gap(px(8.)).children(row).children(files).into_any_element()
 }
 
@@ -295,14 +295,14 @@ fn render_lesson_block(
 			(None, visual_figure(&model.page, fig, &format!("visual-{at}"), spot, cx), BLOCKS_APART)
 		}
 		Block::Demo(demo) => (None, demo_block(model, demo, at, !seen.work.as_ref().is_some_and(|w| w.turn_live), cx), BLOCKS_APART),
-		Block::Plate(words, files) => (None, plate(&model.page, words, files, at, lit.next().unwrap_or_default(), window, cx), BLOCKS_APART),
+		Block::Plate(words, files) => (None, plate(&model.page, words, files, at, lit.next().unwrap_or_default(), cx), BLOCKS_APART),
 		Block::Answered(block) => {
 			let released = seen.filed_moments.get(&block.tool_call_id).copied();
 			let (card_bg, card) = answered(&model.page, block, at, released, (lit.collect(), going), window, cx);
 			// Shares the exact `check:{tool_call_id}` glide key with the active check card so
 			// submitting or skipping smoothly collapses `340 pt -> 44 pt` with a full card fill.
 			let glided = glide_card(&format!("check:{}", block.tool_call_id), card_bg, card, window, cx);
-			(None, with_files(&model.page, Some(glided), &block.files, at, window, cx), BLOCKS_APART)
+			(None, with_files(&model.page, Some(glided), &block.files, at, cx), BLOCKS_APART)
 		}
 		Block::Problem(posed) => {
 			let spot = cx.look().tokens.spot(space_color);
@@ -316,7 +316,7 @@ fn render_lesson_block(
 		}
 		Block::Thinking { id, text, files } => {
 			let row = if text.is_empty() { None } else { Some(thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx)) };
-			(None, with_files(&model.page, row, files, at, window, cx), BLOCKS_APART)
+			(None, with_files(&model.page, row, files, at, cx), BLOCKS_APART)
 		}
 		Block::UpNext { title } => (None, up_next_card(title, at, lit.next().unwrap_or_default(), cx), STEPS_APART),
 		Block::ToolGroup(group) => (None, tool_group_row(&model.page, group, at, seen.turn_asks, window, cx), BLOCKS_APART),
@@ -338,7 +338,7 @@ fn render_lesson_block(
 	};
 	let apart = if is_first { 0. } else { apart };
 	let head_label = show_step_heads.then_some(label).flatten();
-	step_block(head_label.as_ref(), &seen.plan_steps, content, measure(cx), cx).pt(px(apart)).into_any_element()
+	step_block(head_label.as_ref().map(|label| (label, at)), &seen.plan_steps, content, measure(cx), cx).pt(px(apart)).into_any_element()
 }
 
 /// The blocks of the lesson, the active in-stream check card (cull-pinned), then the wait while
@@ -438,7 +438,7 @@ pub(crate) fn reading_column(
 	let wait_apart = if items.is_empty() { 0. } else if wait_label.is_some() { STEPS_APART } else { BLOCKS_APART };
 	let wait = wait_block(&model.page, seen.work.as_ref(), seen.has_steps, seen.has_running_tool_group, &model.teacher, window, cx);
 	let wait_head = show_step_heads.then_some(wait_label).flatten();
-	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, measure(cx), cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
+	items.push(step_block(wait_head.as_ref().map(|label| (label, seen.blocks.len())), &seen.plan_steps, wait, measure(cx), cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
 	// The offer waits for the teacher to be done, as the reply it stands under does.
 	let at_work = seen.work.as_ref().is_some_and(Work::is_waited_for);
 	// Folding, it keeps the space it last offered.

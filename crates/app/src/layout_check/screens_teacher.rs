@@ -11,13 +11,14 @@ use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppC
 use gs_base::config::Paths;
 use gs_base::events::EventKind;
 use gs_base::time::{HOUR_MS, MINUTE_MS, iso};
-use gs_base::{clock, ids};
+use gs_base::{base64, clock, ids};
 use gs_core::session::turn_cause::TurnCause;
 use gs_json::json;
 use gs_services::turns::lessons::create_chat;
 use gs_services::turns::turn_work::StepOpens;
 
 use super::lesson_fixture;
+use super::lesson_keys::picture_png;
 use super::pixels::{Seen, asked_film, bounds_of, crop, keep_film, mid_frames, never_cut, seen};
 use super::reach::click_in_sight;
 use super::screens_appearance::{settle_until, with_services};
@@ -494,6 +495,39 @@ fn the_teachers_page_opens_and_follow_go_on_behind_its_sheet() {
 		json!({ "id": "act_follow", "at": iso(now + 100), "agent": "Claude", "label": "Adding syllabus.pdf", "spaceId": space_id, "target": { "kind": "file", "id": "f_1" }, "page": "/space/files" }),
 	);
 	h.until("Follow to move the page behind the sheet", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == space));
+}
+
+/// A sent picture shown full size is open like a dialog: a page the teacher opens waits as a key of
+/// its sheet, and the window stays on the chat.
+#[test]
+fn the_teachers_page_waits_while_a_sent_picture_is_full_size() {
+	let mut h = LiveActivityHarness::open();
+	let window = h.window;
+	let space_id = h.app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
+	let chat_id = h.app.stores.chats.create_chat("Dice", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let sent = json!({ "role": "user", "id": "u1", "content": [{ "type": "text", "text": "Is this right?" }, { "type": "image", "data": base64::encode(&picture_png()), "mimeType": "image/png" }], "timestamp": 1 });
+	let reply = json!({ "role": "assistant", "id": "m1", "content": [{ "type": "text", "text": "Yes, it is." }], "timestamp": 2 });
+	h.app.stores.chats.save_messages(&chat_id, &[sent, reply]).unwrap();
+	let chat = Place::SavedLesson(chat_id.into());
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(chat.clone(), cx)));
+	let picture = ctl("lesson", "msg-picture-0-0");
+	h.until("the sent picture under its message", |cx, window, _| shows(cx, window, picture.clone()));
+	click_in_sight(&mut h.cx, window, picture);
+	h.until("the picture full size", |cx, window, _| shows(cx, window, "picture-overlay".into()));
+
+	h.app.events.emit(
+		EventKind::AgentAction,
+		json!({ "id": "act_open", "at": iso(clock::now_ms()), "agent": "Claude", "label": "Opening Deadlines", "spaceId": space_id, "target": null, "page": "/space/deadlines", "open": true }),
+	);
+	h.cx.run_until_parked();
+	settle(&mut h.cx, window);
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), chat, "the teacher's page took the chat away under the open picture");
+	assert!(shows(&mut h.cx, window, "picture-overlay".into()), "the teacher's page closed the picture");
+	h.cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	h.until("the picture to close", |cx, window, _| !shows(cx, window, "picture-overlay".into()));
+	click_and_settle(&mut h.cx, window, teacher_key());
+	h.until("the teacher's page to wait as a key of its sheet", |cx, window, _| shows(cx, window, teacher("go")));
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), chat, "closing the picture left the chat");
 }
 
 /// A page reached before the space list has its space open, as when Follow goes where the teacher

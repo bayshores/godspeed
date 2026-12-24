@@ -224,7 +224,7 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatus, ui: &Va
 
 	let typing_row = typing.then(|| {
 		let (p_go, p_cancel) = (page.clone(), page.clone());
-		let input_el = field(PAGE, "vault-path", path_input, None, window, cx);
+		let input_el = field(PAGE, "vault-path", "Notes folder", path_input, None, window, cx);
 		let go = keys::main(PAGE, "vault-path-save", "Use folder", cx).on_click(move |_, _, cx| p_go.update(cx, SettingsPage::submit_vault_field));
 		let cancel = keys::quiet(PAGE, "vault-path-cancel", "Cancel", cx).on_click(move |_, _, cx| p_cancel.update(cx, SettingsPage::cancel_vault_field));
 		h_flex().w_full().items_center().gap(px(8.)).child(div().flex_1().min_w_0().child(input_el)).child(cancel).child(go)

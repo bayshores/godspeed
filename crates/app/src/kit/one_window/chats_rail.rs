@@ -272,8 +272,16 @@ fn chat_row(page: &str, row: &LeftChatRow, active: bool, rest_ink: Hsla, spot: H
 	let steps = (row.steps_total > 0).then(|| {
 		Words::new(format!("{} of {}", row.steps_done, row.steps_total), Role::Count, spot).named(page, &format!("chat-steps-{}", row.id))
 	});
+	let mut said = row.title.to_string();
+	if row.steps_total > 0 {
+		said.push_str(&format!(", {} of {}", row.steps_done, row.steps_total));
+	}
+	if active {
+		said.push_str(", open");
+	}
 	Key::new(ctl(page, &format!("chat-{}", row.id)), KeyKind::Row)
 		.list_row()
+		.aria_label(said)
 		.slid(active)
 		.cut_tip(row.title.clone(), format!("{page}:chat-{}", row.id), TipPlace::AboveWithin)
 		.w_full()

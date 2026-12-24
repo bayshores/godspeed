@@ -58,8 +58,8 @@ pub(crate) fn flash_share(linear: f32, reduced: bool) -> f32 {
 
 /// The learner's words and files, `at` in the column, as wide as they need up to 82 % of it, on a
 /// glass tile, with the places Find lights in the words.
-pub(crate) fn plate(page: &Entity<LessonPage>, words: &SharedString, files: &[LearnerFile], at: usize, lit: Vec<(Range<usize>, HighlightStyle)>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let files = message_files(page, at, files, window, cx);
+pub(crate) fn plate(page: &Entity<LessonPage>, words: &SharedString, files: &[LearnerFile], at: usize, lit: Vec<(Range<usize>, HighlightStyle)>, cx: &mut App) -> AnyElement {
+	let files = message_files(page, at, files, cx);
 	let tokens = &cx.look().tokens;
 	let words = (!words.is_empty()).then(|| Words::new(words.clone(), Role::Reading, tokens.text.one).named("lesson", &format!("plate-{at}")).wraps().selectable().highlighted(lit));
 	let plate = div()
@@ -381,6 +381,7 @@ pub(crate) fn thinking_row(
 	let toggle_page = page.clone();
 	let toggle_key = key.clone();
 	let trigger = Key::new(ctl("lesson", thing), KeyKind::Row)
+		.aria_expanded(open)
 		.h(cx.look().tokens.size.key)
 		.px(px(6.))
 		.gap(px(6.))
@@ -448,10 +449,11 @@ pub(super) fn drawn(typed: &TypedMath, name: &str, (role, ink, one_line): (Role,
 }
 
 /// One open-page step block (`max_w 760px`), optionally headed by its number on the lit glass and
-/// step name (`docs/ui-rules.md`).
-pub(crate) fn step_block(label: Option<&SharedString>, plan_steps: &[SharedString], content: AnyElement, measure: f32, cx: &App) -> gpui_kit::Div {
+/// step name (`docs/ui-rules.md`). The number comes with the block's place in the column: a plan
+/// that goes back to a step shows its number twice, and each heading needs an id of its own.
+pub(crate) fn step_block(label: Option<(&SharedString, usize)>, plan_steps: &[SharedString], content: AnyElement, measure: f32, cx: &App) -> gpui_kit::Div {
 	let tokens = &cx.look().tokens;
-	let heading = label.map(|label| {
+	let heading = label.map(|(label, at)| {
 		let step_name = label.as_ref().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| plan_steps.get(i)).cloned();
 		let block = div()
 			.relative()
@@ -463,14 +465,14 @@ pub(crate) fn step_block(label: Option<&SharedString>, plan_steps: &[SharedStrin
 			.items_center()
 			.justify_center()
 			.child(glass::backdrop(tokens.glass.lit))
-			.child(Words::new(label.clone(), Role::Count, tokens.text.one).named("lesson", &format!("step-number-{label}")));
+			.child(Words::new(label.clone(), Role::Count, tokens.text.one).named("lesson", &format!("step-number-{at}")));
 		h_flex()
 			.w_full()
 			.items_center()
 			.gap(px(12.))
 			.pb(px(12.))
 			.child(block)
-			.children(step_name.map(|name| div().flex_1().min_w_0().child(Words::new(name, Role::Section, tokens.text.two).named("lesson", &format!("step-name-{label}")).wraps())))
+			.children(step_name.map(|name| div().flex_1().min_w_0().child(Words::new(name, Role::Section, tokens.text.two).named("lesson", &format!("step-name-{at}")).wraps())))
 	});
 	v_flex().w_full().max_w(px(measure)).children(heading).child(content)
 }

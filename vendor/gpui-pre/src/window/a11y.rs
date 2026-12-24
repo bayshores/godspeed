@@ -213,6 +213,12 @@ impl A11y {
         self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
     }
 
+    /// Modified for godspeed: switched on by a test, in place of the platform.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn activate(&mut self) {
+        self.active_flag.store(true, Ordering::SeqCst);
+    }
+
     pub(crate) fn is_enabled(&self) -> bool {
         !self.force_disabled
     }
@@ -371,6 +377,8 @@ impl<'a> A11ySubtreeBuilder<'a> {
 pub(crate) struct A11yNodeBuilder {
     ids_stack: SmallVec<[NodeId; 16]>,
     nodes_stack: SmallVec<[accesskit::Node; 16]>,
+    /// Modified for godspeed: where in `all_nodes` the descendants of each node on the stack begin.
+    starts_stack: SmallVec<[usize; 16]>,
     /// This is the exact type required by accesskit, so we can't just make it a
     /// `HashMap<NodeId, Node>` to remove the need for `seen_ids`
     all_nodes: Vec<(NodeId, accesskit::Node)>,
@@ -387,11 +395,66 @@ pub(crate) struct A11yNodeBuilder {
     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
 }
 
+/// Modified for godspeed: takes from the drawn `words` those that `name` says already, and signs such
+/// as "+", which say nothing beside a name. Each whole word of the name stands for one drawn text,
+/// the longest first, so the count "2" beside "Quiz 2" and the "On" beside "Continue" are kept.
+fn leave_out_said(name: &str, words: &mut Vec<&str>) {
+    let name: Vec<&str> = name.split_whitespace().collect();
+    let mut name = name.join(" ").to_lowercase();
+    let mut longest = words.clone();
+    longest.sort_by_key(|words| std::cmp::Reverse(words.len()));
+    for drawn in longest {
+        let parts: Vec<&str> = drawn.split_whitespace().collect();
+        let says = |part: &&str| part.contains(char::is_alphanumeric);
+        let ends = parts.iter().position(says).zip(parts.iter().rposition(says));
+        let bare = ends.map_or(String::new(), |(first, last)| parts[first..=last].join(" "));
+        let bare = bare.to_lowercase();
+        let at = name.match_indices(&bare).map(|(at, _)| at).find(|at| {
+            let (before, after) = (&name[..*at], &name[at + bare.len()..]);
+            !one_word(before.chars().next_back(), bare.chars().next())
+                && !one_word(bare.chars().next_back(), after.chars().next())
+        });
+        let place = words.iter().position(|words| *words == drawn);
+        if let (Some(at), Some(place)) = (at, place) {
+            name.replace_range(at..at + bare.len(), "\n");
+            words.remove(place);
+        }
+    }
+}
+
+/// Modified for godspeed: whether two signs that stand side by side belong to one word.
+fn one_word(left: Option<char>, right: Option<char>) -> bool {
+    left.is_some_and(char::is_alphanumeric) && right.is_some_and(char::is_alphanumeric)
+}
+
+/// Modified for godspeed: whether a control of `role` is read as one thing, with the words drawn in
+/// it as its name: the roles that ARIA names from their content, and a combo box, whose choice they are.
+fn reads_as_one(role: accesskit::Role) -> bool {
+    use accesskit::Role;
+    matches!(
+        role,
+        Role::Button
+            | Role::DefaultButton
+            | Role::CheckBox
+            | Role::Switch
+            | Role::RadioButton
+            | Role::Tab
+            | Role::Link
+            | Role::MenuItem
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
+            | Role::ListBoxOption
+            | Role::TreeItem
+            | Role::ComboBox
+    )
+}
+
 impl A11yNodeBuilder {
     fn new() -> Self {
         Self {
             ids_stack: SmallVec::new(),
             nodes_stack: SmallVec::new(),
+            starts_stack: SmallVec::new(),
             all_nodes: Vec::new(),
             seen_ids: FxHashSet::default(),
             focus: None,
@@ -436,6 +499,7 @@ impl A11yNodeBuilder {
         }
         self.ids_stack.push(id);
         self.nodes_stack.push(node);
+        self.starts_stack.push(self.all_nodes.len());
         true
     }
 
@@ -465,8 +529,83 @@ impl A11yNodeBuilder {
     pub(crate) fn pop(&mut self) {
         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
 
-        if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
+        if let (Some(id), Some(mut node), Some(start)) = (
+            self.ids_stack.pop(),
+            self.nodes_stack.pop(),
+            self.starts_stack.pop(),
+        ) {
+            if reads_as_one(node.role()) {
+                self.take_words(start, id, &mut node);
+            }
             self.all_nodes.push((id, node));
+        }
+    }
+
+    /// Modified for godspeed: the words drawn in `node`, whose descendants begin at `start`, are its
+    /// name (a combo box's value) and leave the tree, where they would be read again. A name of its
+    /// own keeps its place, and the words it does not hold come after it.
+    fn take_words(&mut self, start: usize, id: NodeId, node: &mut accesskit::Node) {
+        use accesskit::Role;
+        let mut taken = FxHashSet::default();
+        // A node stands behind its descendants, so from the end each is met before what it holds.
+        for (id, child) in self.all_nodes[start..].iter().rev() {
+            if taken.contains(id) || matches!(child.role(), Role::Label | Role::Document) {
+                taken.insert(*id);
+                taken.extend(child.children());
+            }
+        }
+        if taken.is_empty() {
+            return;
+        }
+        let inside = self.all_nodes.split_off(start).into_iter();
+        let (drawn, mut left): (Vec<_>, Vec<_>) = inside.partition(|(id, _)| taken.contains(id));
+        for parent in left.iter_mut().map(|(_, child)| child).chain([&mut *node]) {
+            if parent.children().iter().any(|id| taken.contains(id)) {
+                let kept = parent.children().iter().filter(|id| !taken.contains(id));
+                let kept: Vec<NodeId> = kept.copied().collect();
+                parent.set_children(kept);
+            }
+        }
+        self.all_nodes.extend(left);
+        // Text with a selection holds the focus itself, which must stand on a node of the tree.
+        for held in [&mut self.focus, &mut self.active_descendant] {
+            if held.is_some_and(|held| taken.contains(&held)) {
+                *held = Some(id);
+            }
+        }
+        let mut words: Vec<String> = Vec::new();
+        let mut runs = String::new();
+        for (_, child) in &drawn {
+            match child.role() {
+                Role::TextRun => runs.push_str(child.value().unwrap_or_default()),
+                Role::Document => words.push(std::mem::take(&mut runs)),
+                Role::Label => words.extend(child.value().or(child.label()).map(str::to_owned)),
+                // Drawn within a text, whose runs hold its words.
+                _ => {}
+            }
+        }
+        let mut words: Vec<&str> = words
+            .iter()
+            .map(|words| words.trim())
+            .filter(|words| !words.is_empty())
+            .collect();
+        if node.role() == Role::ComboBox {
+            if node.value().is_none() && !words.is_empty() {
+                node.set_value(words.join(", "));
+            }
+            return;
+        }
+        let name = node.label().unwrap_or_default().trim().to_owned();
+        if !name.is_empty() {
+            // The word drawn in a named switch is its state, which it says by itself.
+            if node.role() == Role::Switch {
+                return;
+            }
+            leave_out_said(&name, &mut words);
+            words.insert(0, &name);
+        }
+        if !words.is_empty() {
+            node.set_label(words.join(", "));
         }
     }
 
@@ -475,6 +614,7 @@ impl A11yNodeBuilder {
         self.all_nodes.clear();
         self.ids_stack.clear();
         self.nodes_stack.clear();
+        self.starts_stack.clear();
         self.seen_ids.clear();
         #[cfg(debug_assertions)]
         self.node_info.clear();
@@ -485,6 +625,7 @@ impl A11yNodeBuilder {
 
         self.ids_stack.push(ROOT_NODE_ID);
         self.nodes_stack.push(root_node);
+        self.starts_stack.push(0);
         self.focus = None;
         self.active_descendant = None;
     }
@@ -637,7 +778,7 @@ impl A11yNodeBuilder {
 mod tests {
     // Import specific items rather than glob-importing `super`, which would pull
     // in gpui's own `test` attribute macro and shadow the standard one.
-    use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};
+    use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID, leave_out_said};
     use crate::FocusId;
     use accesskit::{NodeId, Role};
     use std::sync::{Arc, atomic::AtomicBool};
@@ -668,6 +809,119 @@ mod tests {
                 assert_eq!(a11y.is_enabled(), !force_disabled);
                 assert_eq!(a11y.is_active(), !force_disabled && active);
             }
+        }
+    }
+
+    fn label(words: &str) -> accesskit::Node {
+        let mut node = accesskit::Node::new(Role::Label);
+        node.set_value(words);
+        node
+    }
+
+    /// What is left in the tree of a control of `role` named `name` that holds two labels, one in
+    /// a group with a key of its own: its name, its children, the group's children, and the key's name.
+    fn control_with_words(role: Role, name: Option<&str>) -> (Option<String>, [usize; 2], String) {
+        let [control, title, group, note, key, word] = [1, 2, 3, 4, 5, 6].map(NodeId);
+        let mut node = accesskit::Node::new(role);
+        if let Some(name) = name {
+            node.set_label(name);
+        }
+        let mut builder = new_builder();
+        assert!(builder.push(control, node));
+        assert!(builder.push_leaf(title, label("Limits")));
+        assert!(builder.push(group, accesskit::Node::new(Role::Group)));
+        assert!(builder.push_leaf(note, label("due Friday")));
+        assert!(builder.push(key, accesskit::Node::new(Role::Button)));
+        assert!(builder.push_leaf(word, label("Remove")));
+        builder.pop(); // key
+        builder.pop(); // group
+        builder.pop(); // control
+        let update = builder.finalize();
+        let node = |id| &update.nodes.iter().find(|(each, _)| *each == id).unwrap().1;
+        let name = node(control).label().map(str::to_owned);
+        let children = [control, group].map(|id| node(id).children().len());
+        (name, children, node(key).label().unwrap_or_default().to_owned())
+    }
+
+    // The words in a control are its name, and are not read again beside it. A key inside it keeps
+    // its own words. A name the control was given is followed by the words it does not hold.
+    #[test]
+    fn reads_as_one_takes_the_words_drawn_in_a_control_as_its_name() {
+        let remove = "Remove".to_owned();
+        for role in [Role::Button, Role::Tab, Role::ListBoxOption, Role::MenuItemRadio] {
+            let words = Some("Limits, due Friday".to_owned());
+            assert_eq!(control_with_words(role, None), (words, [1, 1], remove.clone()));
+            let named = Some("Open Limits, due Friday".to_owned());
+            assert_eq!(control_with_words(role, Some("Open Limits")), (named, [1, 1], remove.clone()));
+            let words = Some("Limits, due Friday".to_owned());
+            assert_eq!(control_with_words(role, Some(" ")), (words, [1, 1], remove.clone()));
+        }
+        let named = Some("Reminders".to_owned());
+        assert_eq!(control_with_words(Role::Switch, Some("Reminders")), (named, [1, 1], remove));
+
+        let left = |name: &str, words: &[&'static str]| {
+            let mut words = words.to_vec();
+            leave_out_said(name, &mut words);
+            words
+        };
+        assert_eq!(left("Quiz 2", &["2", "Quiz 2"]), ["2"], "the count beside the title");
+        assert_eq!(left("Quiz 2", &["Quiz 2", "2 due"]), ["2 due"]);
+        assert_eq!(left("Accuracy, your version", &["Accuracy *"]), [""; 0]);
+        assert_eq!(left("More mocks", &["+"]), [""; 0], "a sign");
+        assert_eq!(left("Noise", &["Noise", "Off"]), ["Off"]);
+        assert_eq!(left("Continue", &["On"]), ["On"], "a part of a word");
+        assert_eq!(left("Notes on C", &["C++"]), ["C++"]);
+        assert_eq!(left("Open Week 1 - Sets & Maps.pdf", &["Week 1 - Sets & Maps.pdf"]), [""; 0]);
+        assert_eq!(left("3, Limits, 2 of 3 right", &["3", "Limits"]), [""; 0]);
+    }
+
+    // Text with formulas stands in the tree as a document whose lines are its runs. In a control it is
+    // that control's name too, and a selection in it leaves the focus on the control.
+    #[test]
+    fn reads_as_one_takes_a_text_with_its_runs_and_its_focus() {
+        let [control, text, formula, first, second] = [1, 2, 3, 4, 5].map(NodeId);
+        let run = |words: &str| {
+            let mut node = accesskit::Node::new(Role::TextRun);
+            node.set_value(words);
+            node
+        };
+        let mut builder = new_builder();
+        assert!(builder.push(control, accesskit::Node::new(Role::Button)));
+        assert!(builder.push(text, accesskit::Node::new(Role::Document)));
+        builder.set_focus(text);
+        let mut drawn = accesskit::Node::new(Role::GenericContainer);
+        drawn.set_label("x + 1");
+        assert!(builder.push_leaf(formula, drawn));
+        assert!(builder.push_leaf(first, run("The limit of ")));
+        assert!(builder.push_leaf(second, run("x + 1\n")));
+        builder.pop(); // text
+        builder.pop(); // control
+        let update = builder.finalize();
+        let ids: Vec<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, [control, ROOT_NODE_ID]);
+        assert_eq!(update.nodes[0].1.label(), Some("The limit of x + 1"));
+        assert!(update.nodes[0].1.children().is_empty());
+        assert_eq!(update.focus, control);
+    }
+
+    #[test]
+    fn reads_as_one_takes_the_words_in_a_combo_box_as_its_choice() {
+        let mut node = accesskit::Node::new(Role::ComboBox);
+        node.set_label("Model");
+        let mut builder = new_builder();
+        assert!(builder.push(NodeId(1), node));
+        assert!(builder.push_leaf(NodeId(2), label("Opus")));
+        builder.pop();
+        let update = builder.finalize();
+        assert_eq!(update.nodes.len(), 2);
+        let combo = &update.nodes[0].1;
+        assert_eq!((combo.label(), combo.value()), (Some("Model"), Some("Opus")));
+    }
+
+    #[test]
+    fn reads_as_one_leaves_the_words_in_a_list_or_a_group() {
+        for role in [Role::Group, Role::ListBox, Role::Dialog] {
+            assert_eq!(control_with_words(role, None), (None, [2, 2], "Remove".to_owned()));
         }
     }
 

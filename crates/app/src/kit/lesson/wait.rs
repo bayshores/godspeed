@@ -150,6 +150,8 @@ fn sentence(words: &str, cx: &App) -> AnyElement {
 	}
 	in_role(Role::Talk, tokens.text.two, cx)
 		.id(ElementId::Name("txt:lesson:wait-sentence".into()))
+		.role(gpui_kit::Role::Label)
+		.aria_value(words.to_owned())
 		.w_full()
 		.child(ShimmerText::new(words.to_owned()).duration(SWEEP).highlight_color(tokens.text.one))
 		.test_support()

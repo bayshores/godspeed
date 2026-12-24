@@ -11,7 +11,7 @@ use gs_core::contracts::ideas::IdeaPick;
 use gs_core::messages::lesson_markers::is_ui_only;
 use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, is_learner_pick, must_answer_first_with};
 use gs_core::messages::pending::is_open_graded_tool;
-use gs_core::messages::role::{Role, is_ok_tool_result};
+use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::{LessonPlanState, finished_step};
 use gs_core::session::plan_tree::ordered_plan_ids;
 use gs_core::session::practice_outcomes::waits_after_give_up;
@@ -364,7 +364,7 @@ fn project_plan(tree: Option<&Json>, messages: &[Json], plan_state: &LessonPlanS
 	// until the next one is asked about.
 	let finished = finished_step(plan_state.stop.as_ref()).filter(|id| stands_at == Some(*id));
 	let nodes = tree["nodes"].items();
-	let answers = step_answers(messages);
+	let answers = step_answers(messages, &plan_state.shown_openers);
 	let steps: Vec<PlanStep> = ordered_plan_ids(tree)
 		.into_iter()
 		.filter_map(|id| {
@@ -380,10 +380,10 @@ fn project_plan(tree: Option<&Json>, messages: &[Json], plan_state: &LessonPlanS
 	LessonPlan { steps, done, current, links }
 }
 
-/// Each plan step's answered questions in order:
-/// the call id, and whether it was right, or None for a prediction, which is never marked, and for
-/// an ungraded explain answer.
-fn step_answers(messages: &[Json]) -> HashMap<String, Vec<(SharedString, Option<bool>)>> {
+/// Each plan step's answered questions in order, the question its topic opened with among them:
+/// the call id, and whether it was right, or None for a prediction, which is never marked (an
+/// opener's question is always one), and for an ungraded explain answer.
+fn step_answers(messages: &[Json], openers: &Obj) -> HashMap<String, Vec<(SharedString, Option<bool>)>> {
 	let mut asked: HashMap<&str, (&str, &str, &Json)> = HashMap::new();
 	let mut grades: HashMap<&str, bool> = HashMap::new();
 	for msg in messages.iter().filter(|m| Role::ToolResult.is(m) && is_ok_tool_result(m) && m["toolName"].as_str() == Some(GRADE_ANSWER_TOOL)) {
@@ -421,6 +421,13 @@ fn step_answers(messages: &[Json]) -> HashMap<String, Vec<(SharedString, Option<
 					},
 				};
 				answers.entry((*node).to_owned()).or_default().push((SharedString::from(call_id.to_owned()), outcome));
+			}
+			// A skipped opener has no row in the chat to go back to.
+			Some(Role::Custom) if is_custom(msg, "opener-answer") && !msg["details"]["answer"].is_null() => {
+				let topic_done = msg["details"]["topicDoneCallId"].str_or_empty();
+				if let Some(node) = openers.get(topic_done).and_then(|opener| opener["quiz"]["nodeId"].as_str()) {
+					answers.entry(node.to_owned()).or_default().push((SharedString::from(topic_done.to_owned()), None));
+				}
 			}
 			_ => {}
 		}
@@ -473,7 +480,7 @@ mod tests {
 			call("q3", "quiz"),
 			result("q3", json!({ "dismissed": true })),
 		];
-		let answers = step_answers(&messages);
+		let answers = step_answers(&messages, &Obj::new());
 		assert_eq!(step_jump(&answers["a"]), Some(StepJump { to: "e1".into(), right: Some((1, 2)) }));
 		assert_eq!(step_jump(&[(SharedString::from("e1"), None)]), Some(StepJump { to: "e1".into(), right: None }));
 	}
@@ -483,9 +490,33 @@ mod tests {
 		let call = |id: &str, kind: &str| json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": "quiz", "arguments": { "nodeId": "a", "type": kind, "question": "Q?" } }] });
 		let result = |id: &str, details: Json| json!({ "role": "toolResult", "toolCallId": id, "content": [], "details": details });
 		let mut messages = vec![call("p1", "predict"), result("p1", json!({ "correct": false })), call("p2", "predict"), result("p2", json!({ "dontKnow": true, "correct": false }))];
-		assert_eq!(step_jump(&step_answers(&messages)["a"]), Some(StepJump { to: "p1".into(), right: None }));
+		assert_eq!(step_jump(&step_answers(&messages, &Obj::new())["a"]), Some(StepJump { to: "p1".into(), right: None }));
 		messages.extend([call("c1", "check"), result("c1", json!({ "correct": true }))]);
-		assert_eq!(step_jump(&step_answers(&messages)["a"]), Some(StepJump { to: "p1".into(), right: Some((1, 1)) }));
+		assert_eq!(step_jump(&step_answers(&messages, &Obj::new())["a"]), Some(StepJump { to: "p1".into(), right: Some((1, 1)) }));
+	}
+
+	#[test]
+	fn a_step_goes_back_to_the_question_its_topic_opened_with() {
+		let jump = |opener_answer: Json, quiz_after: bool| {
+			let opener = json!({ "type": "predict", "nodeId": "b", "question": "Which grows faster?", "options": [{ "label": "2^n", "value": "a" }, { "label": "n!", "value": "b" }], "correctAnswer": "b" });
+			let mut messages = vec![
+				json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "td1", "name": "topic_done", "arguments": { "nodeId": "a", "opener": { "lead": "Next, factorials.", "quiz": opener } } }], "timestamp": 1 }),
+				json!({ "role": "toolResult", "toolCallId": "td1", "toolName": "topic_done", "isError": false, "content": [], "details": { "part": "topic_done", "v": 1, "lead": "Next, factorials.", "stop": { "kind": "topic" } }, "timestamp": 2 }),
+				json!({ "role": "custom", "customType": "keep-going", "content": "", "details": { "stopOf": "td1" }, "timestamp": 3 }),
+				json!({ "role": "custom", "customType": "opener-answer", "content": "[Opener]", "details": { "topicDoneCallId": "td1", "answer": opener_answer }, "timestamp": 4 }),
+			];
+			if quiz_after {
+				messages.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q2", "name": "quiz", "arguments": { "type": "check", "nodeId": "b", "question": "What is 3!?" } }], "timestamp": 5 }));
+				messages.push(json!({ "role": "toolResult", "toolCallId": "q2", "toolName": "quiz", "isError": false, "content": [], "details": { "correct": true }, "timestamp": 6 }));
+			}
+			let tree = json!({ "nodes": [{ "id": "a", "title": "Powers" }, { "id": "b", "title": "Factorials" }], "edges": [{ "from": "a", "to": "b" }] });
+			project_chat(&json!({ "id": "chat_1", "kind": "study", "tree": tree, "messages": messages })).plan.steps[1].jump.clone()
+		};
+		let answered = json!({ "answers": [{ "label": "2^n" }], "correct": false });
+		assert_eq!(jump(answered.clone(), true), Some(StepJump { to: "td1".into(), right: Some((1, 1)) }), "the step passes over its opening question, or counts it");
+		assert_eq!(jump(answered, false), Some(StepJump { to: "td1".into(), right: None }), "a step with only its opening question answered goes nowhere");
+		assert_eq!(jump(Json::Null, true), Some(StepJump { to: "q2".into(), right: Some((1, 1)) }), "a skipped opener has no row to go back to");
+		assert_eq!(jump(Json::Null, false), None);
 	}
 
 	#[test]

@@ -101,7 +101,7 @@ fn draw_start_command_row(page: &Entity<SettingsTeacherPage>, busy: bool, window
 		return settings_row("command", "Start command", None, value.into_any_element(), cx);
 	}
 
-	let cmd_field = field(PAGE, "command", &command_input, None, window, cx);
+	let cmd_field = field(PAGE, "command", "Start command", &command_input, None, window, cx);
 	let save_page = page.clone();
 	let reset_page = page.clone();
 	let cancel_page = page.clone();

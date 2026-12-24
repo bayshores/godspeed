@@ -207,7 +207,7 @@ fn graph_word(frame: &Entity<Frame>, space_id: &SharedString, (on_graph, wide): 
 		let ink = cx.look().tokens.bar.ink;
 		let hint = (wide > 0.).then(|| keys::bar_keycap("jump-graph", ink, "head", "graph-key")).flatten().map(|cap| if wide >= 1. { cap } else { bar_tile::sharing(cap, "graph-key", keys::bar_keycap_width("jump-graph", window, cx), (wide, wide)) });
 		let tip = if on_graph { "Back" } else { "Graph" };
-		let key = bar_tile::words("head", "space-graph", "Graph", cx).tip(tip).children(hint);
+		let key = bar_tile::words("head", "space-graph", "Graph", cx).tip(tip).aria_label(if on_graph { "Back from Graph" } else { "Graph" }).children(hint);
 		if on_graph {
 			key.on_click(act(&frame, window, Frame::close_graph)).into_any_element()
 		} else {
@@ -259,6 +259,7 @@ pub(super) fn zoom_word(parts: &FrameParts, window: &mut Window, cx: &mut App) -
 		bar_tile::tile("head", "zoom", cx)
 			.opacity(op)
 			.tip("Back to 100%")
+			.aria_label(format!("{label}, back to 100%"))
 			.child(Words::new(label, Role::Count, ink).fixed().named("head", "zoom"))
 			.on_click(act(&parts.frame, window, Frame::reset_text_size))
 			.into_any_element(),

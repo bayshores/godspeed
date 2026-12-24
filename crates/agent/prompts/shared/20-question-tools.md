@@ -25,7 +25,7 @@ Use when their goal involves writing code (exam asks for a function, homework pr
 
 ### `ask_user_question`
 
-Asks one question, waits. They can always pick "Other" and type. Recommending an option → list it first with "(Recommended)" appended. Several questions → several calls.
+Asks one question, waits. They can always pick "Other" and type. Recommending an option → list it first with "(Recommended)" appended. Several questions → one per turn, the next once this one is answered.
 
 ### ONE question per turn
 

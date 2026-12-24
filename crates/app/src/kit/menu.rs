@@ -298,12 +298,13 @@ pub(crate) fn render_deeper(name: &str, host: &RowHost<'_>, back: Option<MenuIte
 
 fn rows_of(name: &str, host: &RowHost<'_>, (back, closes): (Option<MenuItem>, bool), items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit = host.cursor.read(cx).lit;
+	let chooses = items.iter().any(|item| matches!(item.end, Some(MenuEnd::Picked)));
 	let rows: Vec<AnyElement> = back
 		.into_iter()
 		.map(|item| (true, item))
 		.chain(items.into_iter().map(|item| (false, item)))
 		.enumerate()
-		.map(|(index, (back, item))| menu_row(host, (index, back, closes), item, window, cx))
+		.map(|(index, (back, item))| menu_row(host, (index, back, closes, chooses), item, window, cx))
 		.collect();
 	let row_hover = cx.look().tokens.menu.row_hover;
 	let list = fill::sliding_hover(name, v_flex().w_full().children(rows), lit, row_hover, window, cx);
@@ -330,7 +331,8 @@ pub(crate) struct RowHost<'a> {
 }
 
 /// A row at `index`; `back` draws it as the way back; `closes`: a press closes the menu first.
-fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {
+/// `chooses` says that the list shows which of its rows is picked now.
+fn menu_row(host: &RowHost<'_>, (index, back, closes, chooses): (usize, bool, bool, bool), item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (cursor, control, parent) = (host.cursor, host.control, host.parent);
 	let (word_color, muted) = {
 		let tokens = &cx.look().tokens;
@@ -342,6 +344,7 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 	// The picked row's check and glass fade in when the pick moves to it; the row that loses the pick
 	// is plain at once, so a list never shows two picked rows.
 	let picked = marks::arrives(ElementId::Name(format!("menu-picked:{}:{}", parent.as_u64(), item.id).into()), matches!(item.end, Some(MenuEnd::Picked)), window, cx);
+	let choice = (chooses && !back && matches!(item.end, None | Some(MenuEnd::Picked))).then(|| gpui_kit::Toggled::from(item.end.is_some()));
 	let check = (picked > 0.01).then(|| PixelIcon::new(PixelGlyph::Check).color(word_color.opacity(picked)).into_any_element());
 	let end = match item.end {
 		None | Some(MenuEnd::Picked) => check,
@@ -369,7 +372,8 @@ fn menu_row(host: &RowHost<'_>, (index, back, closes): (usize, bool, bool), item
 	let row = row_frame(cx)
 		.h(height)
 		.id(id)
-		.role(A11yRole::MenuItem)
+		.role(if choice.is_some() { A11yRole::MenuItemRadio } else { A11yRole::MenuItem })
+		.when_some(choice, |row, choice| row.aria_toggled(choice))
 		.aria_label(aria_label)
 		.cursor_pointer()
 		.when(picked > 0.01, |row| row.child(pixel::picked_row_backdrop(picked, cx)))

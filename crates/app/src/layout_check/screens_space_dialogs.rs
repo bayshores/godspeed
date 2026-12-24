@@ -20,8 +20,8 @@ use gs_json::json;
 use gs_services::spaces::update_space;
 
 use super::progress_views::{FULL, progress_full};
-use super::reach::{click_in_sight, open_the_corner_card};
-use super::{HEIGHT, WIDTHS, bring_to_front, check_frame_rules, check_overlay, click_and_settle, frames_asked_at_rest, go_to_another_app, open_in, settle, show_sidebar, tab_order};
+use super::reach::{click_in_sight, open_the_corner_card, press_in_sight};
+use super::{HEIGHT, WIDTHS, bring_to_front, check_frame_rules, check_overlay, click_and_settle, frames_asked_at_rest, go_to_another_app, open_in, settle, show_sidebar, tab_order, teacher_key};
 use crate::derive::activity::AgentActionRecord;
 use crate::derive::space_dialog::{SignatureKind, SpaceCheckCard, SpaceCheckOffer, SpaceFields, SpaceSignatureDraft};
 use crate::frame::Frame;
@@ -29,6 +29,7 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
+use crate::records::activity::read_activity_snapshot;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::spaces::Space;
 
@@ -384,6 +385,24 @@ impl LiveScratch {
 	}
 }
 
+/// A row of the teacher's sheet that opens the chat of a closed space brings the space back with
+/// its tab, as Search does.
+fn check_teachers_sheet_reopens_the_space(env: &mut LiveScratch, space_id: &SharedString, chat_id: &str) {
+	let window = env.window;
+	let snapshot = read_activity_snapshot(&env.app);
+	let replied = vec![SharedString::from(chat_id.to_owned())];
+	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.set_activity_fixture(snapshot, replied, Vec::new(), Vec::new(), cx)));
+	click_in_sight(&mut env.cx, window, teacher_key());
+	let row = ctl("teacher", &format!("replied-{chat_id}"));
+	env.until("the teacher's sheet to list the reply", |cx, _| cx.update_window(window, |_, window, _| window.try_find(row.clone()).is_some()).unwrap());
+	press_in_sight(&mut env.cx, window, row);
+	let tab = ctl("nav", &format!("space-{space_id}"));
+	env.until("the reply's space to reopen with its tab", |cx, _| cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some()).unwrap());
+	assert_eq!(env.app.stores.spaces.get_space(space_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
+	let opened = Place::SavedLesson(chat_id.to_owned().into());
+	assert!(env.cx.update(|cx| env.frame.read(cx).place() == opened), "the row did not open its chat");
+}
+
 fn check_live_space_and_lesson_services() {
 	let made = std::env::temp_dir().join(format!("gs-live-space-{}", ids::uuid()));
 	for folder in ["data", "home", "tmp"] {
@@ -468,6 +487,7 @@ fn check_live_space_and_lesson_services() {
 	headless::save_picture(&mut env.cx, window, "closed-space-chat-from-search-1440");
 	// Checked again once the reopen the learner asked for has landed.
 	assert!(latin_is_closed(&mut env), "Follow's space was reopened once the learner's own reopen had landed");
+	check_teachers_sheet_reopens_the_space(&mut env, &latin_id, &latin_chat_id);
 
 	// Reopen a closed space from the Menu -> opens it straight away, into the one chat it lists.
 	click_in_sight(&mut env.cx, env.window, ctl("nav", "app"));

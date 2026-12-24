@@ -2,6 +2,7 @@
 //! notice lifecycle.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::{Context, SharedString, Window};
 
@@ -11,6 +12,7 @@ use crate::bridge;
 use crate::kit::notice::{NoticeKey, NoticeSpec};
 use crate::kit::popup::OnAction;
 use crate::motion::moment::Moment;
+use crate::view_state::QuestionDraft;
 
 impl LessonPage {
 	/// Ends the active study plan after confirmation in `LessonDialogKind::EndPlan`, then shows a
@@ -63,11 +65,13 @@ impl LessonPage {
 			self.homework.scrolled_up = false;
 			self.sync_writing_box(cx);
 			let chat_id = self.chat_id.clone().unwrap_or_default();
-			self.show_plan_ended_notice(chat_id, Vec::new(), cx);
+			self.show_plan_ended_notice(chat_id, Vec::new(), Vec::new(), cx);
 			cx.notify();
 			return;
 		};
 		let Some(chat_id) = self.chat_id.clone() else { return };
+		// Before the end closes its question, whose draft goes with it.
+		let begun = self.begun_answers(cx);
 		if let Some(modal) = &mut self.panels.dialog {
 			modal.busy = true;
 			modal.error = None;
@@ -90,7 +94,7 @@ impl LessonPage {
 								page.homework.scrolled_up = false;
 								page.reload_chat(expected.clone(), cx);
 							}
-							page.show_plan_ended_notice(expected, added_ids, cx);
+							page.show_plan_ended_notice(expected, added_ids, begun, cx);
 						}
 						cx.notify();
 					}
@@ -113,7 +117,14 @@ impl LessonPage {
 
 	/// Undoes an immediate `end_chat_plan` from the floating Undo notice, restoring the plan and
 	/// any check it just dismissed when nothing landed since, or falling back to `resume_chat_plan`.
-	pub(crate) fn undo_end_plan(&mut self, expected: SharedString, added_ids: Vec<String>, cx: &mut Context<Self>) {
+	/// `begun` holds the answers the learner had begun. It also works from another chat or page.
+	fn undo_end_plan(&mut self, expected: SharedString, added_ids: Vec<String>, begun: Vec<(SharedString, QuestionDraft)>, cx: &mut Context<Self>) {
+		if let Some(app) = self.app.clone()
+			&& self.chat_id.as_ref() != Some(&expected)
+		{
+			self.take_plan_end_back(app, expected, added_ids, begun, cx);
+			return;
+		}
 		self.plan_ended_notice = None;
 		if self.resuming_plan || self.plan_running || self.unsorted() {
 			return;
@@ -149,17 +160,30 @@ impl LessonPage {
 		};
 		self.resuming_plan = true;
 		cx.notify();
-		let id = expected.to_string();
+		self.take_plan_end_back(app, expected, added_ids, begun, cx);
+	}
+
+	/// Takes the end of `chat_id`'s plan back on disk, whether or not that chat is open, and puts the
+	/// answers `begun` before it back under their questions.
+	fn take_plan_end_back(&mut self, app: Arc<gs_services::App>, chat_id: SharedString, added_ids: Vec<String>, begun: Vec<(SharedString, QuestionDraft)>, cx: &mut Context<Self>) {
+		let id = chat_id.to_string();
 		bridge::read(
 			cx,
 			"undo-end-chat-plan",
 			move || gs_services::turns::chats::undo_end_chat_plan(&app, &id, &added_ids),
 			move |page, result, cx| {
-				page.resuming_plan = false;
+				let open = page.chat_id.as_ref() == Some(&chat_id);
+				if open {
+					page.resuming_plan = false;
+				}
 				match result.and_then(|res| res) {
 					Ok(()) => {
-						if page.chat_id.as_ref() == Some(&expected) {
-							page.reload_chat(expected, cx);
+						for answer in begun {
+							page.put_answer_back(&chat_id, answer, cx);
+						}
+						// Last, for it replaces a load that read the ended plan, which would drop the answers.
+						if open {
+							page.reload_chat(chat_id, cx);
 						}
 					}
 					Err(why) => {
@@ -236,7 +260,7 @@ impl LessonPage {
 		}
 	}
 
-	fn show_plan_ended_notice(&mut self, chat_id: SharedString, added_ids: Vec<String>, cx: &mut Context<Self>) {
+	fn show_plan_ended_notice(&mut self, chat_id: SharedString, added_ids: Vec<String>, begun: Vec<(SharedString, QuestionDraft)>, cx: &mut Context<Self>) {
 		let Some(frame) = self.frame.upgrade() else { return };
 		let space_color = self.space.as_ref().and_then(|space_id| {
 			self.feed
@@ -250,20 +274,10 @@ impl LessonPage {
 		});
 		let prev_notice = self.plan_ended_notice.take();
 		let page = cx.entity().downgrade();
-		let app = self.app.clone();
 		let undo_chat_id = chat_id.clone();
-		let undo_frame = self.frame.clone();
 		let undo: OnAction = Rc::new(move |_, cx| {
-			let same_chat = page
-				.upgrade()
-				.is_some_and(|p| p.read(cx).chat_id.as_ref() == Some(&undo_chat_id) || p.read(cx).app.is_none());
-			if same_chat && let Some(p) = page.upgrade() {
-				p.update(cx, |p, cx| p.undo_end_plan(undo_chat_id.clone(), added_ids.clone(), cx));
-			} else if let Some(app) = app.clone()
-				&& let Some(frame) = undo_frame.upgrade()
-			{
-				undo_end_plan_on_frame(app, undo_chat_id.clone(), added_ids.clone(), &frame, cx);
-			}
+			let Some(page) = page.upgrade() else { return };
+			page.update(cx, |page, cx| page.undo_end_plan(undo_chat_id.clone(), added_ids.clone(), begun.clone(), cx));
 		});
 		let page_for_id = cx.entity().downgrade();
 		cx.defer(move |cx| {
@@ -282,28 +296,4 @@ impl LessonPage {
 			}
 		});
 	}
-}
-
-fn undo_end_plan_on_frame(
-	app: std::sync::Arc<gs_services::App>,
-	chat_id: SharedString,
-	added_ids: Vec<String>,
-	frame: &gpui_kit::Entity<crate::frame::Frame>,
-	cx: &mut gpui_kit::App,
-) {
-	let cid = chat_id.to_string();
-	frame.update(cx, |_, cx| {
-		bridge::read(
-			cx,
-			"undo-end-chat-plan",
-			move || gs_services::turns::chats::undo_end_chat_plan(&app, &cid, &added_ids),
-			move |frame, result, cx| {
-				if let Err(why) = result.and_then(|res| res) {
-					eprintln!("[lesson] couldn't undo end plan for {chat_id}: {why}");
-					let _ = frame.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, key: None }, cx);
-				}
-			},
-		)
-		.detach();
-	});
 }

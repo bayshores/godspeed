@@ -21,6 +21,7 @@ use crate::kit::files_out::save_as;
 use crate::kit::lesson::figure::{enlarged_figure, enlarged_page};
 use crate::kit::lesson::focus::{Shows, focus_over};
 use crate::kit::lesson::plan_map::{PlanSteps, plan_dialog};
+use crate::kit::message_files::full_picture;
 use crate::kit::notice::NoticeSpec;
 use crate::kit::pan_zoom::FitView;
 use crate::look::ActiveLook as _;
@@ -131,8 +132,8 @@ impl LessonPage {
 	/// Routes bare `+`/`-`/`0`/arrow keys to an open enlarged view (plan map, diagram, figure).
 	pub(crate) fn enlarged_key_down(&mut self, event: &gpui_kit::KeyDownEvent, cx: &mut Context<Self>) -> bool {
 		let Some((what, open, view)) = &self.enlarged else { return false };
-		// The open problem has no zoom: the frame hands its keys to its choices.
-		if open.closing() || matches!(what, Enlarged::Problem) {
+		// The open problem has no zoom: the frame hands its keys to its choices. A sent picture has none either.
+		if open.closing() || matches!(what, Enlarged::Problem | Enlarged::Picture(_)) {
 			return false;
 		}
 		view.update(cx, |view, cx| {
@@ -187,7 +188,8 @@ impl LessonPage {
 		Some(plan_dialog(steps, open, view, on_jump, close, window, cx))
 	}
 
-	/// Draws an enlarged diagram or figure over a lesson `room_h` tall.
+	/// Draws an enlarged diagram, figure or printed page over a lesson `room_h` tall, or a sent
+	/// picture over the window.
 	pub(crate) fn enlarged_over(&mut self, room_h: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
 		self.forget_gone_enlarged(window, cx);
 		let (what, open, view) = self.enlarged.as_ref()?;
@@ -212,6 +214,7 @@ impl LessonPage {
 				let body = move |height, window: &mut Window, cx: &mut App| enlarged_page((&bytes, printed, mark.as_ref(), &view), height, window, cx).unwrap_or_else(|| div().into_any_element());
 				Some(focus_over(open, shows, room_h, body, close, window, cx))
 			}
+			Enlarged::Picture(image) => Some(full_picture(open, image.clone(), close, window, cx)),
 			// Each is drawn by its own look: the plan's map and the problem read the page.
 			Enlarged::Plan | Enlarged::Problem => None,
 		}

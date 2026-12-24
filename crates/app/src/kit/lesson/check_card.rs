@@ -10,7 +10,7 @@ use gpui_kit::base::Selectable as _;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Div, Entity, FontWeight, HighlightStyle, Hsla, KeyDownEvent, Pixels, Role as A11yRole, SharedString, Stateful, StyledText, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, Entity, FontWeight, HighlightStyle, Hsla, KeyDownEvent, Pixels, Role as A11yRole, SharedString, Stateful, StyledText, TestSupportExt as _, Window, div, px};
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 
 use super::choice_keys::how_sure;
@@ -52,7 +52,12 @@ pub(super) fn card_head(question: &SharedString, ((size, line), ink): ((f32, f32
 	let words = if lit.is_empty() {
 		fitted_math(&format!("lesson-question{suffix}"), question.clone(), window, cx).into_any_element()
 	} else {
-		StyledText::new(question.clone()).with_highlights(lit).into_any_element()
+		div()
+			.id(ElementId::Name(format!("lesson-question{suffix}:lit").into()))
+			.role(A11yRole::Label)
+			.aria_value(question.clone())
+			.child(StyledText::new(question.clone()).with_highlights(lit))
+			.into_any_element()
 	};
 	let tokens = &cx.look().tokens;
 	let text_scale = tokens.type_.question.size / tokens.base_type.question.size;
@@ -171,9 +176,7 @@ fn written_answer_box(
 	let (radius, side) = (cx.look().tokens.field.radius, cx.look().tokens.field.side);
 	let min_h = if compact { px(64.) } else { px(88.) };
 	let submit_page = page.clone();
-	let well = field::area_box(id, written_input, (radius, side), |area| area, window, cx)
-		.role(A11yRole::TextInput)
-		.aria_label("Your answer")
+	let well = field::area_box(id, "Your answer", written_input, (radius, side), |area| area, window, cx)
 		.min_h(min_h)
 		.on_key_down(move |event: &KeyDownEvent, _, cx| {
 			let m = &event.keystroke.modifiers;

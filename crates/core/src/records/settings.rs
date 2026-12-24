@@ -121,10 +121,11 @@ pub fn use_own_tools_enabled(agent: &Json) -> bool {
 const VAULT_WORDS: [&str; 2] = ["teacher", "mine"];
 const DEFAULT_VAULT_WORDS: &str = "teacher";
 
-/// The vault section: the folder notes go in and who writes "My words". A bad value drops.
+/// The vault section: the folder notes go in and who writes "My words". A bad value drops. A path
+/// is kept to the letter, since a folder's name may end in a space.
 pub fn sanitize_vault(raw: &Json) -> Json {
 	let mut out = Obj::new();
-	if let Some(path) = raw["path"].as_str().map(gs_base::text::trim).filter(|p| !p.is_empty()) {
+	if let Some(path) = raw["path"].as_str().filter(|path| !gs_base::text::trim(path).is_empty()) {
 		out.insert("path", path);
 	}
 	if let Some(words) = raw["words"].as_str().filter(|w| VAULT_WORDS.contains(w)) {
@@ -217,7 +218,7 @@ mod tests {
 
 	#[test]
 	fn the_vault_keeps_a_path_and_a_known_words_choice() {
-		assert_eq!(clean(r#"{"vault":{"path":" /Users/me/Notes ","words":"mine","x":1}}"#), r#"{"version":4,"vault":{"path":"/Users/me/Notes","words":"mine"}}"#);
+		assert_eq!(clean(r#"{"vault":{"path":" /Users/me/Notes ","words":"mine","x":1}}"#), r#"{"version":4,"vault":{"path":" /Users/me/Notes ","words":"mine"}}"#);
 		assert_eq!(clean(r#"{"vault":{"path":"  ","words":"nobody"}}"#), r#"{"version":4,"vault":{}}"#);
 		assert_eq!(clean(r#"{"vault":{"path":5,"words":true}}"#), r#"{"version":4,"vault":{}}"#);
 	}

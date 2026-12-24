@@ -19,24 +19,17 @@ use super::title_strip;
 use super::words::{Role, Words};
 use crate::derive::learner_files::LearnerFile;
 use crate::look::ActiveLook as _;
-use crate::pages::lesson::LessonPage;
+use crate::pages::lesson::{Enlarged, LessonPage};
 
 /// A thumbnail's tallest picture, inside its 4 px well.
 const THUMB_H: f32 = 212.;
 const CHIP_MAX_W: f32 = 256.;
 
-#[derive(Clone)]
-struct FullPicture {
-	image: Arc<RenderImage>,
-	open: Open,
-}
-
 /// The row of `files` under the message `at` of the chat `page`, or None without files.
-pub(crate) fn message_files(page: &Entity<LessonPage>, at: usize, files: &[LearnerFile], window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub(crate) fn message_files(page: &Entity<LessonPage>, at: usize, files: &[LearnerFile], cx: &mut App) -> Option<AnyElement> {
 	if files.is_empty() {
 		return None;
 	}
-	let full = window.use_keyed_state(ElementId::Name(format!("{PAGE}:files-{at}:full").into()), cx, |_, _| None::<FullPicture>);
 	let pictures = files.iter().filter(|file| matches!(file, LearnerFile::Picture(_))).count();
 	let mut nth = 0;
 	let items: Vec<AnyElement> = files
@@ -46,16 +39,15 @@ pub(crate) fn message_files(page: &Entity<LessonPage>, at: usize, files: &[Learn
 			LearnerFile::Picture(bytes) => {
 				nth += 1;
 				let label = if pictures > 1 { format!("Open picture {nth}") } else { "Open the picture".to_owned() };
-				thumbnail((at, n), label, bytes, &full, cx)
+				thumbnail(page, (at, n), label, bytes, cx)
 			}
 			LearnerFile::Pdf { name, path } => pdf_chip(page, (at, n), name, path, cx),
 		})
 		.collect();
-	let overlay = full_picture(&full, window, cx);
-	Some(h_flex().w_full().flex_wrap().items_start().gap(px(8.)).children(items).children(overlay).into_any_element())
+	Some(h_flex().w_full().flex_wrap().items_start().gap(px(8.)).children(items).into_any_element())
 }
 
-fn thumbnail((at, n): (usize, usize), label: String, bytes: &Arc<[u8]>, full: &Entity<Option<FullPicture>>, cx: &mut App) -> AnyElement {
+fn thumbnail(page: &Entity<LessonPage>, (at, n): (usize, usize), label: String, bytes: &Arc<[u8]>, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (well, ink) = (tokens.surface.well, tokens.text.two);
 	let image = match figure_image::inked_image_state(bytes, true, cx) {
@@ -70,7 +62,7 @@ fn thumbnail((at, n): (usize, usize), label: String, bytes: &Arc<[u8]>, full: &E
 	let natural = image.size(0);
 	let (w, h) = (natural.width.0 as f32, natural.height.0 as f32);
 	let scale = if h > THUMB_H { THUMB_H / h } else { 1. };
-	let (full, shown) = (full.clone(), image.clone());
+	let (page, shown) = (page.clone(), image.clone());
 	Key::new(ctl(PAGE, &format!("msg-picture-{at}-{n}")), KeyKind::Row)
 		.aria_label(label)
 		.relative()
@@ -78,14 +70,7 @@ fn thumbnail((at, n): (usize, usize), label: String, bytes: &Arc<[u8]>, full: &E
 		.child(pixel::notched_backdrop(well, None))
 		.child(img(image).w(px(w * scale)).h(px(h * scale)).max_w_full().object_fit(ObjectFit::Contain))
 		.white_wash(|tone| pixel::notched_backdrop(tone, None))
-		.on_click(move |_, window, cx| {
-			let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
-			let open = Open::new(back_to, window, cx);
-			full.update(cx, |full, cx| {
-				*full = Some(FullPicture { image: shown.clone(), open });
-				cx.notify();
-			});
-		})
+		.on_click(move |_, window, cx| page.update(cx, |page, cx| page.enlarge(Enlarged::Picture(shown.clone()), window, cx)))
 		.into_any_element()
 }
 
@@ -108,26 +93,11 @@ fn pdf_chip(page: &Entity<LessonPage>, (at, n): (usize, usize), name: &SharedStr
 		.into_any_element()
 }
 
-/// One picture full size over the whole window; a click or Esc closes it.
-fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let shown = full.read(cx).clone()?;
-	if shown.open.gone(window, cx) {
-		full.update(cx, |full, _| *full = None);
-		return None;
-	}
-	let fade = shown.open.shown(window, cx);
+/// One picture full size over the whole window; a click or Esc closes it. The page draws it, since
+/// the row its thumbnail is in leaves the screen when the chat grows.
+pub(crate) fn full_picture(open: &Open, image: Arc<RenderImage>, close: impl Fn(&mut Window, &mut App) + Clone + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+	let fade = open.shown(window, cx);
 	let room = window.viewport_size();
-	let close = {
-		let full = full.clone();
-		move |window: &mut Window, cx: &mut App| {
-			full.update(cx, |full, cx| {
-				if let Some(full) = full {
-					full.open.close(window, cx);
-				}
-				cx.notify();
-			});
-		}
-	};
 	let on_backdrop = close.clone();
 	let on_picture = close.clone();
 	let strip_h = title_strip::covered_height(dialog::bar_height(cx), window);
@@ -152,12 +122,13 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 		// A press that lands on the picture is not a press outside it; the release closes it, so the squeeze is seen.
 		.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 		.on_click(move |_, window, cx| on_picture(window, cx))
-		.child(scaled(div().relative().child(img(shown.image).max_w(room.width - px(64.)).max_h(room.height - px(64.)).object_fit(ObjectFit::Contain)).child(veil), press::scale(held, cx)))
+		.child(scaled(div().relative().child(img(image).max_w(room.width - px(64.)).max_h(room.height - px(64.)).object_fit(ObjectFit::Contain)).child(veil), press::scale(held, cx)))
 		.test_support();
 	let picture = hold.wire(picture);
-	Some(dialog::host(
+	dialog::host(
+		"picture",
 		Dialog::new(cx)
-			.focus_handle(shown.open.keys())
+			.focus_handle(open.keys())
 			.accessibility_label("Picture")
 			.close_on_escape(true)
 			.dismiss_below_y(strip_h)
@@ -169,5 +140,5 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 					close(window, cx);
 				}
 			}),
-	))
+	)
 }

@@ -58,7 +58,7 @@ pub(crate) fn draw(page: &Entity<SettingsTeachingPage>, room: Room, window: &mut
 	let picks = draw_picks(page, &parts, &active_part, if f32::from(room.size.width) >= WIDE_AT { 4 } else { 3 }, cx);
 	let tokens = &cx.look().tokens;
 	let (corner, mono, size) = ((tokens.field.radius, tokens.field.side), tokens.fonts.mono, tokens.type_.ui.size);
-	let editor = area_box(ctl(PAGE, "instructions-editor"), &input, corner, |area| area.h_full().font_family(mono).text_size(size), window, cx).h(px(360.)).test_support();
+	let editor = area_box(ctl(PAGE, "instructions-editor"), part_display_name(&active_part), &input, corner, |area| area.h_full().font_family(mono).text_size(size), window, cx).h(px(360.)).test_support();
 	let tokens = &cx.look().tokens;
 
 	let footer = draw_instructions_footer(page, has_override, dirty, ask, busy, cx);
@@ -115,11 +115,13 @@ fn draw_picks(page: &Entity<SettingsTeachingPage>, parts: &[&PromptSegmentRecord
 		.map(|(i, part)| {
 			let picked = part.path == active_part;
 			let name = part_display_name(&part.path);
-			let label = if part.override_text.is_some() { format!("{name} *") } else { name.to_owned() };
+			let (label, said) = if part.override_text.is_some() { (format!("{name} *"), format!("{name}, your version")) } else { (name.to_owned(), name.to_owned()) };
 			let words = Words::new(label, Role::Ui, if picked { tokens.text.max } else { tokens.text.one }).upright().named(PAGE, &format!("part-label-{i}"));
 			let path = part.path.clone();
 			let switch_page = page.clone();
 			let key = Key::new(ctl(PAGE, &format!("part-{i}")), KeyKind::Row)
+				.role(gpui_kit::Role::Tab)
+				.aria_label(said)
 				.selected(picked)
 				.w_full()
 				.h(tokens.size.key)

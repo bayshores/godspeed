@@ -320,7 +320,7 @@ fn instead_box(
 	cx: &mut App,
 ) -> AnyElement {
 	let can_send = !input.read(cx).value().trim().is_empty();
-	let field_el = field(page_name, &format!("instead-input{suffix}"), input, None, window, cx);
+	let field_el = field(page_name, &format!("instead-input{suffix}"), "What to do instead", input, None, window, cx);
 	let (on_close, back_id) = (actions.on_close_steer.clone(), approval_id.clone());
 	let back = keys::quiet(page_name, &format!("instead-cancel{suffix}"), "Back", cx).on_click(move |_, window, cx| on_close(&back_id, window, cx));
 	let send_key = if suffix.is_empty() {

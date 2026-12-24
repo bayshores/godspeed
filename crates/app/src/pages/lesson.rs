@@ -489,14 +489,15 @@ impl LessonPage {
 		let saved = load.failure.map(Failed::line);
 		self.failure = self.failure.take().filter(|failed| !failed.is_reply() && (failed.has_key() || saved.is_none())).or_else(|| saved.clone());
 		let space = self.space.clone();
+		let mut questions = load.extras.waiting_openers.clone();
 		// The open problem first, so the record's go-ahead and box words read the current one.
 		self.apply_extras(load.extras, false, cx);
 		// The work before the record, whose go-ahead key shows only once the teacher has stopped.
 		self.apply_work(load.work, load.running, cx);
 		if let Some(record) = load.record {
-			let question = record.pending.as_ref().map(|pending| pending.tool_call_id.clone());
+			questions.extend(record.pending.as_ref().map(|pending| pending.tool_call_id.clone()));
 			self.apply_record(record, load.running, cx);
-			self.drop_closed_drafts(question, cx);
+			self.drop_closed_drafts(&questions, cx);
 		}
 		// Its thing gone (the plan ended, the problem closed, the chat moved space), the pick goes.
 		if matches!(&self.failure, Some(Failed { again: TryAgain::Pick(_, on), .. }) if self.space != space || !self.chat_fact().holds(on)) {

@@ -1,7 +1,8 @@
 //! What the writing box keeps: its files as the learner moves between pages, opens the shown chat
 //! again or closes the window and opens it again, a file still being read, and what comes back when a
-//! send or a review answer is refused, or added while a new chat is being made. Also when the words being typed are saved, and what the file
-//! pickers and drops of a closed window bring, those of Settings too.
+//! send or a review answer is refused, or added while a new chat is being made, and when End plan is
+//! undone. Also when the words being typed are saved, and what the file pickers and drops of a closed
+//! window bring, those of Settings too.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -9,8 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
+use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_core::contracts::chat::ChatKind;
 use gs_json::{Json, json};
@@ -20,7 +22,8 @@ use super::lesson_fixture::PAGE_BYTES;
 use super::screens_ask::{sample_models, unhealthy_setup};
 use super::screens_journey::{open_live, silent_scratch_app, wait_until};
 use super::screens_moves::{go, new_space, writing};
-use super::{HEIGHT, open, place, settle, views};
+use super::screens_tab_row::found;
+use super::{HEIGHT, click_and_settle, open, place, settle, views};
 use crate::derive::lesson_box::BoxAction;
 use crate::derive::settings_agent::AgentHealthSummary;
 use crate::frame::Frame;
@@ -33,6 +36,7 @@ use crate::look::ground::Backdrop;
 use crate::os::menus::CloseWindow;
 use crate::pages::ask::{AskFixture, ask_draft_key};
 use crate::pages::lesson::{Asking, Block, Failed, LessonPage, Waits};
+use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::{Place, SpacePage, lesson_sent};
 use crate::records::lesson::PendingQuestion;
 use crate::records::lesson_panels::dismiss_problem_now;
@@ -1232,6 +1236,119 @@ fn an_answer_refused_after_leaving_its_chat_waits_under_its_question() {
 		});
 		assert_eq!(cx.update(|cx| lesson.read(cx).writing.read(cx).text(cx)), "", "the answer went into the chat's box too");
 	}
+}
+
+/// The plan the two tests below run: two topics, the second after the first.
+fn two_topics() -> Json {
+	json!({ "nodes": [{ "id": "reg", "title": "Regularization" }, { "id": "cv", "title": "Cross-validation" }], "edges": [] })
+}
+
+/// End plan closes the question the learner has begun to answer, and its Undo brings the answer back
+/// with the question, picks and sureness or words, also when pressed from another chat.
+#[test]
+fn undo_of_end_plan_brings_back_the_answer_begun() {
+	const WORDS: &str = "It weighs the penalty";
+	for (written, away) in [(false, false), (false, true), (true, false), (true, true)] {
+		let (tool, args, held) = if written {
+			("explain", json!({ "nodeId": "reg", "question": "What does lambda do?" }), QuestionDraft { written: Some(WORDS.to_owned()), ..QuestionDraft::default() })
+		} else {
+			let options = json!([{ "label": "It weighs the penalty", "value": "a" }, { "label": "It counts the rows", "value": "b" }]);
+			let args = json!({ "nodeId": "reg", "type": "check", "question": "What does lambda do?", "options": options, "correctAnswer": "a" });
+			("quiz", args, QuestionDraft { selected: vec![1], confidence_index: Some(3), ..QuestionDraft::default() })
+		};
+		let (_scratch, app) = silent_scratch_app();
+		let space_id = new_space(&app);
+		let first = new_chat(&app, &space_id, "Regularization");
+		let second = new_chat(&app, &space_id, "Matrices");
+		app.stores.chats.save_tree(&first, &two_topics()).unwrap();
+		let line = json!({ "role": "user", "id": "u1", "content": "Start.", "timestamp": 1 });
+		let asked = json!({ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "q1", "name": tool, "arguments": args }], "timestamp": 2 });
+		app.stores.chats.save_messages(&first, &[line, asked]).unwrap();
+		let (mut cx, window, frame) = open_live(app, 1500., Place::SavedLesson(first.clone()));
+		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+		wait_until(&mut cx, window, "the question", |cx| cx.update(|cx| matches!(lesson.read(cx).waits, Waits::Asking(_))));
+		cx.update(|cx| {
+			lesson.update(cx, |page, cx| {
+				if written {
+					page.set_written_text(WORDS.to_owned());
+				} else {
+					page.pick(1, cx);
+					page.rate(4, cx);
+				}
+			});
+		});
+		settle(&mut cx, window);
+
+		cx.update_window(window, |_, window, cx| {
+			lesson.update(cx, |page, cx| {
+				page.open_dialog(LessonDialogKind::EndPlan, window, cx);
+				page.confirm_dialog(window, cx);
+			});
+		})
+		.unwrap();
+		let undo = |cx: &mut HeadlessAppContext| found(cx, window).into_iter().find(|found| found.name.starts_with("ctl:notice:key-")).map(|found| ElementId::Name(found.name.into()));
+		wait_until(&mut cx, window, "the plan to end", |cx| undo(cx).is_some() && cx.update(|cx| matches!(lesson.read(cx).waits, Waits::Nothing(_))));
+		if away {
+			go(&mut cx, window, &frame, Place::SavedLesson(second.clone()));
+		}
+		let undo = undo(&mut cx).expect("the notice offers Undo");
+		click_and_settle(&mut cx, window, undo);
+		let kept = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).lesson_draft(&first).and_then(|draft| draft.questions.get("q1").cloned()));
+		wait_until(&mut cx, window, "the answer in its chat's draft", |cx| kept(cx).as_ref() == Some(&held));
+		if away {
+			assert_eq!(cx.update(|cx| frame.read(cx).lesson_draft(&second)), None, "the answer went into the other chat's draft");
+			go(&mut cx, window, &frame, Place::SavedLesson(first.clone()));
+		}
+		wait_until(&mut cx, window, "the answer under its question", |cx| {
+			cx.update(|cx| {
+				let page = lesson.read(cx);
+				let Waits::Asking(asking) = &page.waits else { return false };
+				page.plan_running && if written { page.written_text(cx) == WORDS } else { asking.picked_all == [1] && asking.sure == Some(4) }
+			})
+		});
+		assert_eq!(kept(&mut cx), Some(held), "the answer shown is not the chat's draft");
+	}
+}
+
+/// A question the teacher asks in a hint waits ahead of the next topic's opener, which has the picks
+/// begun under it again once that question is answered.
+#[test]
+fn an_opener_keeps_its_picks_while_another_question_waits() {
+	let (_scratch, app) = silent_scratch_app();
+	let space_id = new_space(&app);
+	let chat = new_chat(&app, &space_id, "Regularization");
+	app.stores.chats.save_tree(&chat, &two_topics()).unwrap();
+	let quiz = |question: &str| json!({ "nodeId": "cv", "type": "predict", "question": question, "options": [{ "label": "Yes", "value": "a" }, { "label": "No", "value": "b" }], "correctAnswer": "a" });
+	let ends = json!({ "nodeId": "reg", "opener": { "lead": "Next, splits.", "quiz": quiz("Do folds overlap?") } });
+	let stop = json!({ "kind": "topic", "nodeId": "reg", "activeMinutes": 3, "at": "2026-12-01T10:00:00.000Z" });
+	let mut messages = vec![
+		json!({ "role": "user", "id": "u1", "content": "Start.", "timestamp": 1 }),
+		json!({ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "t1", "name": "topic_done", "arguments": ends }], "timestamp": 2 }),
+		json!({ "role": "toolResult", "toolCallId": "t1", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1, "lead": "Next, splits.", "stop": stop }, "isError": false, "timestamp": 3 }),
+	];
+	app.stores.chats.save_messages(&chat, &messages).unwrap();
+	let (mut cx, window, frame) = open_live(app.clone(), 1500., Place::SavedLesson(chat.clone()));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	let asks = |cx: &mut HeadlessAppContext, id: &str| cx.update(|cx| matches!(&lesson.read(cx).waits, Waits::Asking(asking) if *asking.question.tool_call_id == *id));
+	wait_until(&mut cx, window, "the opener", |cx| asks(cx, "t1"));
+	cx.update(|cx| lesson.update(cx, |page, cx| page.pick(1, cx)));
+	let goes_on = |messages: &[Json]| {
+		app.stores.chats.save_messages(&chat, messages).unwrap();
+		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat.to_string() }));
+	};
+
+	messages.push(json!({ "role": "user", "id": "u2", "content": "Give me a hint.", "timestamp": 4 }));
+	messages.push(json!({ "role": "assistant", "id": "m2", "content": [{ "type": "toolCall", "id": "q2", "name": "quiz", "arguments": quiz("Is a fold a part of the rows?") }], "timestamp": 5 }));
+	goes_on(&messages);
+	wait_until(&mut cx, window, "the hint's question", |cx| asks(cx, "q2"));
+	messages.push(json!({ "role": "toolResult", "toolCallId": "q2", "toolName": "quiz", "details": { "kind": "quiz", "correct": true, "answers": ["a"] }, "isError": false, "timestamp": 6 }));
+	goes_on(&messages);
+	wait_until(&mut cx, window, "the opener again", |cx| asks(cx, "t1"));
+	let picked = cx.update(|cx| match &lesson.read(cx).waits {
+		Waits::Asking(asking) => asking.picked_all.clone(),
+		Waits::Nothing(_) => Vec::new(),
+	});
+	assert_eq!(picked, [1], "the opener lost the pick begun under it");
 }
 
 /// A From earlier answer the disk refuses after the learner left its chat says so in a notice, on

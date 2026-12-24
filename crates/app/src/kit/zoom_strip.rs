@@ -38,6 +38,7 @@ pub(crate) fn zoom_strip(spec: ZoomStrip, cx: &App) -> Div {
 		.h(tokens.size.key)
 		.px(px(8.))
 		.tip("Zoom to 100%")
+		.aria_label(format!("{}, zoom to 100%", zoom_label(spec.zoom)))
 		.disabled(spec.disable_reset)
 		.min_w(px(60.))
 		.justify_center()

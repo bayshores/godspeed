@@ -260,8 +260,9 @@ fn take_over_entry(app: &Arc<App>, space_id: &str, read: &ReadFile, unmatched: &
 						obj.remove("written");
 						obj.insert("name", read.file["name"].clone());
 						obj.insert("path", read.file["path"].clone());
-						// Without a signature the next scan reads an entry whose file was looked for in vain.
-						if obj.get("error").and_then(Json::as_str) != Some(FILE_NOT_FOUND) {
+						// The signature tells the next scan that these contents were read. A file known by its
+						// name may have been edited, and one looked for in vain was never read.
+						if matches!(read.known_by, KnownBy::Contents(_)) && obj.get("error").and_then(Json::as_str) != Some(FILE_NOT_FOUND) {
 							obj.insert("statSig", read.sig.as_str());
 						}
 					}
@@ -506,6 +507,16 @@ mod tests {
 		assert!(space.copy.exists());
 	}
 
+	/// Waits until the space's file queue is empty.
+	async fn queue_ended(app: &App, space_id: &str) {
+		let read = async {
+			while app.spaces.queues.lock().contains_key(space_id) {
+				clock::sleep(10).await;
+			}
+		};
+		clock::within(10_000, read).await.expect("the files were never read");
+	}
+
 	/// A space whose week1.md moved from the place `old` to `new`. The entry of the old place has a
 	/// fact and a deadline.
 	struct Moved {
@@ -536,11 +547,14 @@ mod tests {
 			moved
 		}
 
-		/// The file moved to a name that differs only in its capitals, in a folder past the file limit.
-		/// None on a disk that tells the two names apart.
-		async fn respelled() -> Option<Moved> {
+		/// The file moved to a name that differs only in its capitals. None on a disk that tells the two
+		/// names apart.
+		async fn respelled(past_limit: bool) -> Option<Moved> {
 			let mut moved = Moved::new("moved-respelled").await;
-			moved.fill_to_the_limit();
+			std::fs::create_dir_all(moved.root.join("notes/a")).unwrap();
+			if past_limit {
+				moved.fill_to_the_limit();
+			}
 			let now = "a/0 Week1.md";
 			std::fs::rename(moved.root.join("notes").join(moved.new), moved.root.join("notes").join(now)).unwrap();
 			(moved.old, moved.new) = ("a/0 week1.md", now);
@@ -551,6 +565,10 @@ mod tests {
 			entry.try_set("path", moved.old).unwrap();
 			moved.app.stores.spaces.save_files(&moved.id, vec![entry], &[]).unwrap();
 			Some(moved)
+		}
+
+		fn edit(&self) {
+			fsx::write_text_atomic(&self.root.join("notes").join(self.new), "# Week 1\n\nSets, functions and relations.\n").unwrap();
 		}
 
 		fn add_deadline(&self, name: &str, file_id: &str) {
@@ -633,17 +651,37 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn a_file_renamed_only_in_its_capitals_past_the_file_limit_keeps_its_one_entry() {
-		for (listed, edited) in [(false, false), (true, false), (false, true)] {
-			let Some(space) = Moved::respelled().await else { return };
-			if listed {
-				space.list_new(true);
+	async fn a_file_renamed_only_in_its_capitals_keeps_its_one_entry() {
+		for past_limit in [false, true] {
+			for (listed, edited) in [(false, false), (true, false), (false, true)] {
+				let Some(space) = Moved::respelled(past_limit).await else { return };
+				if listed {
+					space.list_new(true);
+				}
+				if edited {
+					space.edit();
+				}
+				space.scan(0).await;
+				space.assert_kept();
 			}
-			if edited {
-				fsx::write_text_atomic(&space.root.join("notes").join(space.new), "# Week 1\n\nSets, functions and relations.\n").unwrap();
-			}
+		}
+	}
+
+	/// The queue reads nothing at first, as when godspeed is quit before it gets to the file.
+	#[tokio::test]
+	async fn an_edit_to_a_file_renamed_in_its_capitals_is_read_after_a_quit() {
+		for past_limit in [false, true] {
+			let Some(space) = Moved::respelled(past_limit).await else { return };
+			space.edit();
+			space.app.spaces.cancelled.lock().insert(space.id.clone());
 			space.scan(0).await;
+			queue_ended(&space.app, &space.id).await;
 			space.assert_kept();
+			space.app.spaces.cancelled.lock().remove(&space.id);
+			space.scan(0).await;
+			queue_ended(&space.app, &space.id).await;
+			let edited = fingerprint_file(&space.root.join("notes").join(space.new)).await.unwrap();
+			assert_eq!(space.record()["files"][0]["contentFp"].as_str(), Some(edited.as_str()), "past the limit: {past_limit}");
 		}
 	}
 
@@ -664,6 +702,13 @@ mod tests {
 		let space = Moved::new("moved-settling").await;
 		space.scan(clock::now_ms()).await;
 		assert_eq!(space.paths(), ["old/week1.md"]);
+		space.scan(0).await;
+		space.assert_kept();
+
+		let Some(space) = Moved::respelled(false).await else { return };
+		space.edit();
+		space.scan(clock::now_ms()).await;
+		assert_eq!(space.paths(), [space.old]);
 		space.scan(0).await;
 		space.assert_kept();
 	}
@@ -853,12 +898,7 @@ mod tests {
 			scan_linked_folder(&self.app, &self.id, ScanFor::Changes);
 			let triage = self.app.spaces.triaging.lock().get(&self.id).copied().unwrap();
 			triage_done(&self.app, &self.id, triage).await;
-			let read = async {
-				while self.app.spaces.queues.lock().contains_key(&self.id) {
-					clock::sleep(10).await;
-				}
-			};
-			clock::within(10_000, read).await.expect("the files were never read");
+			queue_ended(&self.app, &self.id).await;
 			let gone = std::iter::from_fn(|| events.try_recv().ok()).filter(|event| event.kind == EventKind::FilesRemoved);
 			gone.flat_map(|event| event.payload["files"].items().iter().map(|file| file["name"].str_or_empty().to_owned()).collect::<Vec<_>>()).collect()
 		}

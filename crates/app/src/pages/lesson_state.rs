@@ -55,7 +55,8 @@ impl Work {
 }
 
 /// What the enlarged view over the lesson shows: a diagram by its Mermaid source, a figure the
-/// teacher drew by its SVG and the space color it is inked in, a printed problem page, or the plan.
+/// teacher drew by its SVG and the space color it is inked in, a printed problem page, the plan, the
+/// open problem, or a picture the learner sent.
 #[derive(Clone)]
 pub(crate) enum Enlarged {
 	Diagram(SharedString),
@@ -67,6 +68,8 @@ pub(crate) enum Enlarged {
 	Plan,
 	/// The open problem, from the plan bar of a chat with no right column.
 	Problem,
+	/// A picture the learner sent, full size.
+	Picture(std::sync::Arc<gpui_kit::RenderImage>),
 }
 
 /// A waiting question in Your turn: its question and options, the learner's pick(s), how sure they

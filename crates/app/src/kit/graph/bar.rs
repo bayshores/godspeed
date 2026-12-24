@@ -246,7 +246,7 @@ fn find_open_box(model: &GraphModel, (closed_w, field_w, open_w): (f32, f32, f32
 	let find_op = growing.map_or(0., |_| (1. - (well_w - closed_w) / 28.).clamp(0., 1.));
 	let input_start = (field_w - 26.).max(124.);
 	let input_op = growing.map_or(1., |_| ((well_w - input_start) / (field_w - input_start).max(1.)).clamp(0., 1.)) * kept;
-	let input = field::field_faded(PAGE, "find-field", &model.find_input, input_op, window, cx);
+	let input = field::field_faded(PAGE, "find-field", "Find a topic or fact", &model.find_input, input_op, window, cx);
 	let fading_label = (find_op > 0.01).then(|| {
 		let ink = cx.look().tokens.text.one;
 		div().absolute().inset_0().px(px(16.)).flex().items_center().opacity(find_op).child(Words::new(Part::Find.label(), Role::Key, ink))

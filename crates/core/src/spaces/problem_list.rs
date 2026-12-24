@@ -178,9 +178,10 @@ pub(crate) fn move_own_list(files: &mut [Json], deadlines: &mut [Json], at: usiz
 }
 
 /// Whether the deadline as it is `now` has a list posted since a change left it (`left`) that would
-/// stand unused behind its sheet's list if the deadline went back to its copy from `before`.
-pub fn hides_new_list(files: &[Json], before: &Json, left: &Json, now: &Json) -> bool {
-	let sheet_has_list = assignment_at(files, before).is_some_and(|f| !files[f]["problems"].items().is_empty());
+/// stand unused behind its sheet's list if the deadline went back to its copy from `before`. A list
+/// that would leave the sheet then (`gives_back`) hides nothing.
+pub fn hides_new_list(files: &[Json], deadlines: &[Json], before: &Json, left: &Json, now: &Json) -> bool {
+	let sheet_has_list = assignment_at(files, before).is_some_and(|f| !files[f]["problems"].items().is_empty()) && gives_back(files, deadlines, before, left).is_none();
 	let own = now["problems"].items();
 	sheet_has_list && !own.is_empty() && !same_problems(own, left["problems"].items())
 }
@@ -197,20 +198,27 @@ pub fn is_as_left(deadline: &Json, left: &Json, before: Option<&Json>) -> bool {
 	deadline == left || (before.is_some() && without_list(deadline) == without_list(left))
 }
 
+/// The file of a deadline that goes from `left` back to its copy from `before`, and which other
+/// deadline gets the list on it back: the one that handed it there since this one's own list, which
+/// stood on the file, left with it.
+fn gives_back(files: &[Json], deadlines: &[Json], before: &Json, left: &Json) -> Option<(usize, usize)> {
+	let stood_on_file = before["problems"].items().is_empty() && !own_list(files, left).is_empty();
+	let f = assignment_at(files, before).filter(|_| stood_on_file)?;
+	let other = deadlines.iter().position(|other| other["id"] != before["id"] && handed_at(files, other) == Some(f))?;
+	Some((f, other))
+}
+
 /// After the deadline at `at`, which a change left as `left`, went from `now` back to its copy
-/// from before: its own list goes with it, as it is now. When that list stood on its file, the one
-/// that another deadline handed to the file since goes back to that deadline.
+/// from before: its own list goes with it, as it is now, and another deadline's goes back to that
+/// one (`gives_back`).
 pub(crate) fn put_back_own_list(files: &mut [Json], deadlines: &mut [Json], at: usize, left: &Json, now: &Json) {
-	let stood_on_file = deadlines[at]["problems"].items().is_empty() && !own_list(files, left).is_empty();
+	let given_back = gives_back(files, deadlines, &deadlines[at], left);
 	let is_emptied = assignment_at(files, left).is_some_and(|f| files[f]["problems"].items().is_empty());
 	if is_emptied || !left["problems"].items().is_empty() {
 		// The old copy: the learner may have emptied the list since.
 		put(&mut deadlines[at], Vec::new());
 	}
-	if stood_on_file
-		&& let Some(f) = assignment_at(files, &deadlines[at])
-		&& let Some(other) = (0..deadlines.len()).find(|&other| other != at && handed_at(files, &deadlines[other]) == Some(f))
-	{
+	if let Some((f, other)) = given_back {
 		let list = files[f]["problems"].items().to_vec();
 		put(&mut files[f], Vec::new());
 		put(&mut deadlines[other], list);

@@ -108,6 +108,13 @@ pub(crate) fn reg(name: &str) -> ElementId {
 	ElementId::Name(format!("reg:{name}").into())
 }
 
+/// Says that what `el` opens is `open` or not. VoiceOver has no such state, so on a Mac the words
+/// stand as the control's help.
+pub(crate) fn says_open<E: StatefulInteractiveElement>(el: E, open: bool) -> E {
+	let el = el.aria_expanded(open);
+	if cfg!(target_os = "macos") { el.aria_description(if open { "Open" } else { "Closed" }) } else { el }
+}
+
 /// The gap between the rows of a list: chats, files and facts.
 pub(crate) const ROW_GAP: f32 = 2.;
 

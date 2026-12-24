@@ -94,7 +94,10 @@ pub(crate) fn open<V: Render>(
 ) -> (AnyWindowHandle, Entity<V>) {
 	let bounds = WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), size));
 	let options = WindowOptions { window_bounds: Some(bounds), focus: false, show: false, ..Default::default() };
-	cx.update(|cx| gpui_kit::open_window(options, cx, build)).unwrap()
+	let (window, view) = cx.update(|cx| gpui_kit::open_window(options, cx, build)).unwrap();
+	// Every page is drawn as for a screen reader, so the rules read what it would hear.
+	cx.update_window(window, |_, window, _| window.activate_a11y()).unwrap();
+	(window, view)
 }
 
 /// Whether `window` is dirty, and how many next-frame callbacks it holds.

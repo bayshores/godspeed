@@ -83,7 +83,7 @@ fn draw_key_editor(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let input_el = field(PAGE, "tavily-input", tavily_input, error, window, cx);
+	let input_el = field(PAGE, "tavily-input", "Search key", tavily_input, error, window, cx);
 	let save_page = page.clone();
 	let save_btn = keys::main(PAGE, "tavily-save", if checking { "Checking…" } else { "Save key" }, cx).disabled(checking).on_click(move |_, window, cx| save_page.update(cx, |p, cx| p.save_tavily(window, cx)));
 	let cancel_page = page.clone();
@@ -183,7 +183,7 @@ fn draw_remembered_row(
 	} else {
 		let ask_page = page.clone();
 		let id = note.id.clone();
-		let delete = keys::quiet(PAGE, &format!("note-delete-{i}"), "Delete", cx).on_click(move |_, _, cx| {
+		let delete = keys::quiet(PAGE, &format!("note-delete-{i}"), "Delete", cx).aria_label(format!("Delete, {}", note.text.lines().next().unwrap_or_default())).on_click(move |_, _, cx| {
 			ask_page.update(cx, |p, cx| {
 				p.asking_note_delete = Some(id.clone());
 				cx.notify();

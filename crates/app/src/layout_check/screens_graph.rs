@@ -362,7 +362,7 @@ fn a_release_over_the_picture_whose_press_began_on_a_key_picks_and_closes_nothin
 
 /// The fixture grouped again: the facts of `t_bayes` moved into `t_rv`. That topic is gone, or when
 /// `kept` it stays with its last fact.
-fn regrouped(kept: bool) -> GraphData {
+pub(super) fn regrouped(kept: bool) -> GraphData {
 	let mut data = populated_graph_fixture();
 	let moves = |id: &str| matches!(id, "f_cond" | "f_total" | "f_bayes") || (id == "f_prior" && !kept);
 	for fact in data.facts.iter_mut().filter(|fact| moves(&fact.id)) {
@@ -394,6 +394,7 @@ fn an_open_fact_follows_its_topic_through_a_new_grouping() {
 			assert_eq!(g.selected_fact.as_deref(), Some("f_bayes"), "the fact's panel closed (old topic kept: {kept})");
 			assert_eq!(g.selected_topic.as_deref(), Some("t_rv"), "the panel is under the old topic (old topic kept: {kept})");
 			assert_eq!(g.cam_topic.as_deref(), Some("t_rv"), "the camera stayed on the old topic (old topic kept: {kept})");
+			assert_eq!(g.keyed_topic.as_deref(), Some("t_rv"), "the keys stayed on the old topic (old topic kept: {kept})");
 			assert!(g.saved_back.is_some(), "the view to go back to is lost (old topic kept: {kept})");
 		});
 	}

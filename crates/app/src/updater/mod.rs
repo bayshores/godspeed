@@ -1,6 +1,6 @@
 //! Standalone minisign auto-updater for `godspeed-app`.
 //!
-//! Checks the release feed at startup and every 24 hours (unless `general.autoUpdate` is `false`
+//! Checks the release feed at startup and every 24 hours, sooner after a failed check (unless `general.autoUpdate` is `false`
 //! in `<data>/settings.json`), supports manual checks at any time, streams download progress as
 //! whole-percent updates, verifies minisign signatures before holding bytes in memory, and
 //! installs on quit via `install::install_verified`.
@@ -18,7 +18,7 @@ use gs_base::clock;
 use gs_base::config::VERSION as APP_VERSION;
 use gs_base::locks::lock;
 use gs_base::tasks;
-use gs_base::time::DAY_MS;
+use gs_base::time::{DAY_MS, HOUR_MS};
 use gs_json::Json;
 use tokio::sync::watch;
 
@@ -152,7 +152,7 @@ pub(crate) struct UpdaterHandle {
 }
 
 impl UpdaterHandle {
-	/// Starts the updater for `data_dir` and begins the startup + 24-hour check loop when enabled.
+	/// Starts the updater for `data_dir` and begins its loop of checks when enabled.
 	pub(crate) fn start(data_dir: &Path) -> Self {
 		let config = UpdaterConfig::for_data_dir(data_dir);
 		// Off the window's thread, since a temp folder can hold very many files.
@@ -163,7 +163,7 @@ impl UpdaterHandle {
 		Self::start_with_config(config, true)
 	}
 
-	/// Starts the updater with explicit `config`; `spawn_loop` controls whether the daily task runs.
+	/// Starts the updater with explicit `config`; `spawn_loop` controls whether it checks by itself.
 	pub(crate) fn start_with_config(config: UpdaterConfig, spawn_loop: bool) -> Self {
 		let initial = match disabled_reason(&config) {
 			Some(why) => {
@@ -189,10 +189,12 @@ impl UpdaterHandle {
 		};
 		if initial == UpdateStatus::Idle && spawn_loop {
 			let bg = handle.clone();
-			let _task = tasks::spawn("updater daily loop", async move {
+			let _task = tasks::spawn("updater loop", async move {
+				let mut failed = 0;
 				loop {
 					bg.run_check(false).await;
-					clock::sleep(DAY_MS).await;
+					failed = if bg.snapshot().status == UpdateStatus::Error { failed + 1 } else { 0 };
+					clock::sleep(next_check_in(failed)).await;
 				}
 			});
 		}
@@ -353,6 +355,16 @@ impl UpdaterHandle {
 	}
 }
 
+/// How long the updater waits before it checks again by itself, after `failed` checks in a row that
+/// failed. The first comes back soon, as the app is often opened before the computer is online;
+/// each further one waits twice as long, since it may have downloaded a whole update in vain.
+fn next_check_in(failed: u32) -> i64 {
+	match failed {
+		0 => DAY_MS,
+		_ => (HOUR_MS << (failed - 1).min(5)).min(DAY_MS),
+	}
+}
+
 fn disabled_reason(config: &UpdaterConfig) -> Option<&'static str> {
 	if cfg!(debug_assertions) && !config.allow_in_debug {
 		return Some("debug build");
@@ -452,6 +464,12 @@ mod tests {
 		*updater.held() = Some(VerifiedArchive { version: "9.9.9".to_owned(), bytes: Vec::new() });
 		updater.install_on_quit(false, true);
 		assert!(updater.has_downloaded());
+	}
+
+	#[test]
+	fn a_failed_check_is_tried_again_the_same_day() {
+		let waits = [0, 1, 2, 3, 5, 6, u32::MAX].map(|failed| next_check_in(failed) / HOUR_MS);
+		assert_eq!(waits, [24, 1, 2, 4, 16, 24, 24]);
 	}
 
 	#[test]

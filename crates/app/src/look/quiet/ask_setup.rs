@@ -69,7 +69,7 @@ pub(crate) fn setup_foot(model: &SetupCard, window: &mut Window, cx: &mut App) -
 	);
 
 	let code_row = health.login_takes_code.then(|| {
-		let input = field(PAGE, "login-code", &model.code_input, None, window, cx);
+		let input = field(PAGE, "login-code", "Code from your browser", &model.code_input, None, window, cx);
 		let ask_submit = model.ask.clone();
 		let tokens = &cx.look().tokens;
 		h_flex()

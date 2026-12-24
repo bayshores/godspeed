@@ -11,7 +11,7 @@ use gs_services::turns::folder_chats::{CHAT_GONE, chats_to_go_on_with};
 use super::{PROMPT, Terminal, blocking, due_in};
 use crate::derive::space_dialog::ALL_CLOSED;
 use crate::records::spaces::Space;
-use crate::terminal::text::due_text;
+use crate::terminal::text::{due_text, list_number};
 
 const WHICH_SPACE: &str = "Which space is it for?";
 /// The question's last answer.
@@ -41,7 +41,7 @@ impl Terminal {
 	/// as the window's Reopen does. The number after them takes a new space. Anything else asks
 	/// again, so a slip never adds a space.
 	pub(super) async fn answer_space(&mut self, words: &str) -> Result<(), String> {
-		let number = words.parse::<usize>().ok();
+		let number = list_number(words);
 		if number == Some(self.picking.len() + 1) {
 			return self.go_in_new().await;
 		}

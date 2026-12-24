@@ -9,6 +9,7 @@ use gs_core::contracts::space::is_calendar_date;
 use gs_core::mocks::mock::MockState;
 use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::spaces::file_series::date_in_name;
+use gs_core::spaces::file_state::FileKind;
 use gs_core::spaces::today_note::{clock_label, day_label, local_day};
 use gs_json::{Json, Obj};
 
@@ -144,6 +145,12 @@ pub(crate) fn toggle_file_id(current: &[SharedString], file_id: &SharedString, s
 		}
 	}
 	out
+}
+
+/// The files the Edit dialog lists: the space's study files, and any other file the saved deadline
+/// holds. The draft's own ticks are left out of it, so a file keeps its row when it is unticked.
+pub(crate) fn dialog_files<'a>(files: &'a [SpaceFile], saved_ids: &[SharedString]) -> Vec<&'a SpaceFile> {
+	files.iter().filter(|f| f.kind == FileKind::Study || saved_ids.contains(&f.id)).collect()
 }
 
 /// Filters dialog files by space-separated words (case-insensitive).
@@ -333,6 +340,14 @@ mod tests {
 		let mut edit = draft_from(&saved);
 		edit.file_ids = vec!["f2".into()];
 		assert_eq!(gs_json::stringify(&update_body_json(&saved, &edit)), r#"{"addFileIds":["f2"],"removeFileIds":["f1"]}"#);
+	}
+
+	#[test]
+	fn the_dialog_lists_study_files_and_the_info_files_the_saved_deadline_holds() {
+		let mut files: Vec<SpaceFile> = (1..=7).map(|n| parse_space_file(&json!({ "id": format!("f{n}"), "name": format!("Notes {n}.pdf"), "kind": "study" }))).collect();
+		files.push(parse_space_file(&json!({ "id": "syllabus", "name": "Syllabus.pdf", "kind": "info" })));
+		assert_eq!(dialog_files(&files, &["syllabus".into()]).len(), FILE_FILTER_FROM);
+		assert_eq!(dialog_files(&files, &[]).len(), 7);
 	}
 
 	#[test]

@@ -21,7 +21,7 @@ use crate::kit::rise_in::rise_since;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::press::{self, Hold};
 use crate::kit::tool_words::tool_words;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, heard_words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::glass::{Glass, Rim};
@@ -158,7 +158,10 @@ fn row(
 	};
 	let desc_ink = tokens.text.two;
 	let lead_mark: AnyElement = match mark {
-		Mark::None if multi && picked && open => PixelIcon::new(PixelGlyph::Check).color(mark_ink).into_any_element(),
+		// The check mark stands where the letter was.
+		Mark::None if multi && picked && open => {
+			heard_words("lesson", &format!("{thing}-letter"), choice_letter(at).to_string()).child(PixelIcon::new(PixelGlyph::Check).color(mark_ink)).into_any_element()
+		}
 		Mark::None => Words::new(choice_letter(at).to_string(), Role::Count, mark_ink).named("lesson", &format!("{thing}-letter")).into_any_element(),
 		Mark::Right => div()
 			.size(px(20.))
@@ -193,8 +196,7 @@ fn row(
 	let parts: Vec<AnyElement> = [lead.into_any_element(), words.into_any_element()].into_iter().chain(word).collect();
 
 	if open {
-		let a11y_label = format!("{}, {label}", choice_letter(at));
-		return open_choice_plate(page, at, (&thing, &a11y_label), (picked, multi, walked), parts, window, cx);
+		return open_choice_plate(page, at, &thing, (picked, multi, walked), parts, window, cx);
 	}
 
 	let tokens = &cx.look().tokens;
@@ -257,7 +259,7 @@ pub(crate) fn blended_glass(id: &ElementId, picked: bool, window: &mut Window, c
 fn open_choice_plate(
 	page: &Entity<LessonPage>,
 	at: usize,
-	(thing, a11y_label): (&str, &str),
+	thing: &str,
 	(picked, multi, walked): (bool, bool, bool),
 	parts: Vec<AnyElement>,
 	window: &mut Window,
@@ -299,7 +301,6 @@ fn open_choice_plate(
 	let outer = div()
 		.id(id.clone())
 		.role(role)
-		.aria_label(a11y_label.to_owned())
 		.aria_toggled(toggled)
 		.w_full()
 		.flex_1()

@@ -88,6 +88,8 @@ pub(crate) fn tool_group_row(
 	let label_el: AnyElement = if any_running && !paused_for_approval && !cx.reduce_motion() {
 		in_role(Role::Ui, text_two, cx)
 			.id(ElementId::Name(format!("txt:lesson:tool-group-{at}").into()))
+			.role(gpui_kit::Role::Label)
+			.aria_value(name.clone())
 			.w_full()
 			.min_w_0()
 			.child(ShimmerText::new(summary).duration(SWEEP).highlight_color(text_one))

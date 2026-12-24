@@ -385,7 +385,7 @@ fn has_work(app: &App, space_id: &str, deadline_id: &str, change: &DeadlineChang
 	let left = |d: &&Json| d["id"].as_str() == Some(deadline_id) && is_as_left(d, &change.after, Some(before));
 	let Some(now) = space["deadlines"].items().iter().find(left) else { return Ok(false) };
 	let files = space["files"].items();
-	if hides_new_list(files, before, &change.after, now) {
+	if hides_new_list(files, space["deadlines"].items(), before, &change.after, now) {
 		return Ok(true);
 	}
 	let loses_list = !problem_list(&space, now).is_empty() && problem_list(&space, before).is_empty() && own_list(files, now).is_empty();

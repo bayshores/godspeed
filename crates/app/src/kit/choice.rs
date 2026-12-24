@@ -17,7 +17,7 @@ use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::press::{self, Hold};
 use super::words::{Role, Words};
-use super::{ctl, focus};
+use super::{ctl, focus, says_open};
 use crate::look::ActiveLook as _;
 use crate::look::tint::mix;
 use crate::motion::fill::sliding_pick_pressed;
@@ -246,6 +246,7 @@ struct SelectTrigger {
 	id: ElementId,
 	page: &'static str,
 	thing: SharedString,
+	name: SharedString,
 	label: SharedString,
 	fill_rest: gpui_kit::Hsla,
 	open: bool,
@@ -294,13 +295,11 @@ impl RenderOnce for SelectTrigger {
 			.items_center()
 			.justify_between()
 			.child(pixel::notched_backdrop(fill, self.open.then_some(ring_color)))
-			.child(div().flex_1().min_w_0().flex().child(Words::new(self.label.clone(), Role::Ui, tokens.text.one).named(self.page, &self.thing).cut()))
+			.child(div().flex_1().min_w_0().flex().child(Words::new(self.label, Role::Ui, tokens.text.one).named(self.page, &self.thing).cut()))
 			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three));
-		let body = div()
-			.id(self.id.clone())
+		let body = says_open(div().id(self.id.clone()), self.open)
 			.role(A11yRole::ComboBox)
-			.aria_label(self.label)
-			.aria_expanded(self.open)
+			.aria_label(self.name)
 			.relative()
 			.w_full()
 			.h(height)
@@ -317,6 +316,8 @@ pub(crate) struct SelectSpec {
 	pub(crate) id: SharedString,
 	pub(crate) page: &'static str,
 	pub(crate) thing: SharedString,
+	/// What is chosen in the list, which a screen reader says before the choice.
+	pub(crate) name: SharedString,
 	pub(crate) placeholder: SharedString,
 	pub(crate) options: Vec<ChoiceOption>,
 	pub(crate) picked: Option<usize>,
@@ -336,7 +337,7 @@ pub(crate) fn select_on_page(spec: SelectSpec, on_pick: OnPickIndex, window: &mu
 
 fn select_with(spec: SelectSpec, fill_rest: gpui_kit::Hsla, on_pick: OnPickIndex, window: &mut Window, cx: &mut App) -> AnyElement {
 	let label = spec.picked.and_then(|at| spec.options.get(at)).map(|opt| opt.label.clone()).unwrap_or(spec.placeholder);
-	let trigger = SelectTrigger { id: ctl(spec.page, &spec.thing), page: spec.page, thing: spec.thing, label, fill_rest, open: false };
+	let trigger = SelectTrigger { id: ctl(spec.page, &spec.thing), page: spec.page, thing: spec.thing, name: spec.name, label, fill_rest, open: false };
 	let items: Vec<MenuItem> = spec
 		.options
 		.into_iter()

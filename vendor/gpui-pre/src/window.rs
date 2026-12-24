@@ -7772,6 +7772,13 @@ impl Window {
         self.a11y.is_active()
     }
 
+    /// Modified for godspeed: builds the accessibility tree from the next frame on, as when a
+    /// screen reader is on. A test window has no platform that asks for it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn activate_a11y(&mut self) {
+        self.a11y.activate();
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()

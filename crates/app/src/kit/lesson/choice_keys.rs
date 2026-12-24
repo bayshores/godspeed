@@ -184,7 +184,8 @@ fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: 
 	let block = glass::scaled(block, press::scale(held, cx));
 	let (page, tip) = (page.clone(), format!("{level}, {}", CONFIDENCE_WORDS[level - 1]));
 	let aria_label = tip.clone();
-	let toggled = if lit { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False };
+	// The blocks fill up to the level picked, but only that one is the pick.
+	let toggled = gpui_kit::Toggled::from(asking.sure == Some(level));
 	let key = div()
 		.id(id.clone())
 		.role(gpui_kit::Role::Button)

@@ -111,7 +111,7 @@ fn doc_header(page: &Entity<LessonPage>, pdfs: &[LessonDocument], shown: &Lesson
 		let options: Vec<ChoiceOption> = pdfs.iter().map(|d| ChoiceOption { id: format!("doc-{}", d.id).into(), label: d.name.clone() }).collect();
 		let pick_page = page.clone();
 		let picker = select_on_page(
-			SelectSpec { id: "lesson-doc-pick".into(), page: "doc-panel", thing: "pick".into(), placeholder: "Document".into(), options, picked },
+			SelectSpec { id: "lesson-doc-pick".into(), page: "doc-panel", thing: "pick".into(), name: "Document".into(), placeholder: "Document".into(), options, picked },
 			Rc::new(move |idx, _, cx| {
 				if let Some(id) = ids.get(idx).cloned() {
 					pick_page.update(cx, |p, cx| p.pick_document(id, cx));

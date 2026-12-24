@@ -1,7 +1,7 @@
-//! Updating the learner's agent from the setup card, the way it was installed: Claude Code updates
-//! itself; Codex through npm or Homebrew, whichever folder it sits in. The update runs as a
-//! terminal would run its command, each line it prints is told as it comes, and it has done its
-//! job only once the agent says it is new enough.
+//! Updating the learner's agent from the setup card, the way it was installed: through npm,
+//! Homebrew or WinGet when it sits in one of their folders, else by the agent's own update. The update runs
+//! as a terminal would run its command, each line it prints is told as it comes, and it has done
+//! its job only once the agent says it is new enough.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -19,12 +19,19 @@ use crate::process::{AgentEnv, AgentProcess, Launch, binary_name, printed};
 use crate::session::Runtime;
 
 const CLAUDE_UPDATE: &str = "claude update";
+const CLAUDE_BREW: &str = "brew upgrade --cask claude-code";
+const CLAUDE_BREW_LATEST: &str = "brew upgrade --cask claude-code@latest";
+/// WinGet stops at a question nobody can answer unless its agreements are accepted here.
+const CLAUDE_WINGET: &str = "winget upgrade --id Anthropic.ClaudeCode --exact --accept-source-agreements --accept-package-agreements --disable-interactivity";
 const CLAUDE_INSTALL_UNIX: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 const CLAUDE_INSTALL_WIN: &str = "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://claude.ai/install.ps1 | iex\"";
+/// Codex finds out by itself which installer brought it.
+const CODEX_UPDATE: &str = "codex update";
 const CODEX_NPM: &str = "npm install -g @openai/codex@latest";
 const CODEX_BREW: &str = "brew upgrade codex";
 const CODEX_BREW_INSTALL: &str = "brew install codex";
 const AGY_UPDATE: &str = "agy update";
+const AGY_BREW: &str = "brew upgrade --cask antigravity-cli";
 const AGY_INSTALL_UNIX: &str = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 const AGY_INSTALL_WIN: &str = "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://antigravity.google/cli/install.ps1 | iex\"";
 /// What the card says when nothing on this computer can install Codex. Node.js brings npm.
@@ -48,8 +55,7 @@ pub enum Update {
 	/// `command` runs and `lines` gives each line it prints, closing when it stops printing;
 	/// `ended` is Ok once the agent is installed and new enough, else what it said went wrong or why it stopped.
 	Running { command: &'static str, lines: mpsc::UnboundedReceiver<String>, ended: oneshot::Receiver<Result<(), String>> },
-	/// godspeed can't tell how the agent was installed, or can't run its installer, so the learner
-	/// runs `command` themselves.
+	/// godspeed can't run the agent's installer here, so the learner runs `command` themselves.
 	Unknown { command: &'static str },
 	/// No command could install the agent yet: `reason` says what to install first, from the page
 	/// at `link`.
@@ -65,12 +71,9 @@ impl Runtime {
 		let agent = self.agent();
 		let existing = env.find_agent(agent).await.ok();
 		let command = match (&existing, agent) {
-			(Some(_), FolderAgent::Claude) => CLAUDE_UPDATE,
-			(Some(program), FolderAgent::Codex) => match codex_way(&env, program).await {
-				Some(command) => command,
-				None => return Ok(Update::Unknown { command: CODEX_NPM }),
-			},
-			(Some(_), FolderAgent::Antigravity) => AGY_UPDATE,
+			(Some(program), FolderAgent::Claude) => package_way(program).unwrap_or(CLAUDE_UPDATE),
+			(Some(program), FolderAgent::Codex) => codex_way(&env, program).await.unwrap_or(CODEX_UPDATE),
+			(Some(program), FolderAgent::Antigravity) => package_way(program).unwrap_or(AGY_UPDATE),
 			(None, FolderAgent::Claude) => match script_install_way(&env, CLAUDE_INSTALL_UNIX, CLAUDE_INSTALL_WIN).await {
 				Some(command) => command,
 				None => return Ok(Update::Unknown { command: if cfg!(windows) { CLAUDE_INSTALL_WIN } else { CLAUDE_INSTALL_UNIX } }),
@@ -133,8 +136,23 @@ fn codex_install_way(brew: bool, npm: bool) -> Result<&'static str, Update> {
 	}
 }
 
+/// The command that updates a Claude Code or Antigravity that Homebrew or WinGet installed, by the
+/// cask's or the package's folder it sits in: their own update leaves such an install as it is.
+/// None for any other install.
+fn package_way(program: &Path) -> Option<&'static str> {
+	let program = fsx::real_path(program)?;
+	let within = |folder: &str| program.iter().skip_while(|part| *part != folder).nth(1)?.to_str();
+	match within("Caskroom") {
+		Some("claude-code") => Some(CLAUDE_BREW),
+		Some("claude-code@latest") => Some(CLAUDE_BREW_LATEST),
+		Some("antigravity-cli") => Some(AGY_BREW),
+		// WinGet puts the name of its source behind the package's.
+		_ => within("Packages")?.starts_with("Anthropic.ClaudeCode_").then_some(CLAUDE_WINGET),
+	}
+}
+
 /// The command that updates Codex the way it was installed: npm's when it sits in npm's global
-/// folder, Homebrew's when in Homebrew's; None when godspeed can't tell.
+/// folder, Homebrew's when in Homebrew's; None for any other install.
 async fn codex_way(env: &AgentEnv, codex: &Path) -> Option<&'static str> {
 	let codex = fsx::real_path(codex)?;
 	let vars = env.vars().await;

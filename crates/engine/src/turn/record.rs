@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use gs_base::clock;
 use gs_json::{Json, json};
-use gs_runtime::{End, OWN_TOOL_OUTPUT_MAX, Usage, cap_utf8};
+use gs_runtime::{End, OWN_TOOL_OUTPUT_MAX, SessionEvent, Usage, cap_utf8};
 
 use gs_core::messages::lead_in::end_lead_in;
 use gs_core::messages::lesson_markers::{OWN_TOOL_MARKER, new_own_tool_marker};
@@ -113,6 +113,11 @@ pub(crate) struct TranscriptBuilder {
 	/// Results that came while a paragraph was still being written. `close` files them: when the next
 	/// paragraph begins, or before.
 	waiting_results: Vec<Json>,
+}
+
+/// Whether an announced call is the one with the provider's id `id` of the tool `name`.
+fn is_call((raw, block): &(String, Json), id: &str, name: &str) -> bool {
+	raw == id && block["name"].as_str() == Some(name)
 }
 
 /// pi's usage record: fresh input, cached reads, cache writes and output; godspeed's agents bill
@@ -349,6 +354,17 @@ impl TranscriptBuilder {
 		self.add_tool_call(id, name, args, true, emit)
 	}
 
+	/// Whether `event` begins words or a call the record does not know. A paragraph being written is
+	/// written to its end, and an announced call still comes.
+	pub fn is_new(&self, event: &SessionEvent) -> bool {
+		match event {
+			SessionEvent::TextDelta(_) | SessionEvent::TextRestart | SessionEvent::TextDone(_) => self.open_words().is_none(),
+			SessionEvent::Calls(_) => true,
+			SessionEvent::ToolCall { call, .. } => !self.step.as_ref().is_some_and(|step| step.announced.iter().any(|known| is_call(known, &call.id, &call.name))),
+			_ => false,
+		}
+	}
+
 	/// A godspeed call in the reply being written, as a `toolCall` block with its unique id. A call
 	/// already announced for this step is reused (even if a sibling's result closed the step) so it
 	/// is not added twice and keeps the same unique id.
@@ -358,8 +374,8 @@ impl TranscriptBuilder {
 			let at = step
 				.announced
 				.iter()
-				.position(|(raw, block)| raw == id && block["name"].as_str() == Some(name) && &block["arguments"] == args)
-				.or_else(|| step.announced.iter().position(|(raw, block)| raw == id && block["name"].as_str() == Some(name)));
+				.position(|call| is_call(call, id, name) && &call.1["arguments"] == args)
+				.or_else(|| step.announced.iter().position(|call| is_call(call, id, name)));
 			if let Some(at) = at {
 				return step.announced.remove(at).1;
 			}

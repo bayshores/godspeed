@@ -92,10 +92,10 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 		.w_full()
 		.gap(px(6.))
 		.child(Words::new("Name", Role::Ui, cx.look().tokens.bar.muted).named(PAGE, "name-label"))
-		.child(field(PAGE, "name", &name_input, None, window, cx));
+		.child(field(PAGE, "name", "Name", &name_input, None, window, cx));
 
 	let corner = (cx.look().tokens.field.radius, cx.look().tokens.field.side);
-	let desc_box = area_box(ctl(PAGE, "description"), &desc_input, corner, |area| area, window, cx).min_h(px(60.)).test_support();
+	let desc_box = area_box(ctl(PAGE, "description"), "Description", &desc_input, corner, |area| area, window, cx).min_h(px(60.)).test_support();
 	let tokens = &cx.look().tokens;
 	let desc_block = v_flex()
 		.w_full()
@@ -132,6 +132,8 @@ fn icon_field(dialog_entity: &Entity<SpaceDialogState>, picked: Option<&str>, te
 			.corner(corner)
 			.fill(gpui_kit::transparent_black())
 			.slid(is_picked)
+			.role(gpui_kit::Role::RadioButton)
+			.aria_toggled(is_picked.into())
 			.tip(*label)
 			.lead(tile(rest), tile(bar.ink));
 		if busy {
@@ -161,7 +163,7 @@ fn signature_field(dialog_entity: &Entity<SpaceDialogState>, kind: SignatureKind
 		window,
 		cx,
 	);
-	let input = field(PAGE, "signature", sig_input, None, window, cx);
+	let input = field(PAGE, "signature", "Signature", sig_input, None, window, cx);
 	let trimmed = sig_input.read(cx).value().trim().to_owned();
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
@@ -234,7 +236,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 			let saved = saved_rules.get(rule).map(|iso| saved_by(PAGE, &format!("rule-saved-{at}"), &format!("rule-saved-tip-{at}"), teacher, iso, bar.muted));
 			let rm_entity = dialog_entity.clone();
 			let rule_copy = rule.clone();
-			let mut rm = remove_key(PAGE, &format!("rule-rm-{at}"), "Remove rule", bar.muted, cx);
+			let mut rm = remove_key(PAGE, &format!("rule-rm-{at}"), "Remove rule", bar.muted, cx).aria_label(format!("Remove rule, {rule}"));
 			if !busy {
 				rm = rm.on_click(move |_, _, cx| rm_entity.update(cx, |s, cx| s.remove_rule(&rule_copy, cx)));
 			}
@@ -245,7 +247,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 				.into_any_element()
 		})
 		.collect();
-	let add_input = (rules.len() < RULES_MAX).then(|| field(PAGE, "rule-add", &rule_input, None, window, cx));
+	let add_input = (rules.len() < RULES_MAX).then(|| field(PAGE, "rule-add", "Add a rule", &rule_input, None, window, cx));
 	let bar = cx.look().tokens.bar;
 	v_flex()
 		.w_full()

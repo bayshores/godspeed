@@ -18,7 +18,7 @@ Each lesson runs on its own session of the learner's agent: §5.3, [05.3-the-age
 
 ### Question tools
 
-`probe`, `quiz`, `ask_user_question`, `explain`, `recall` and `write_code`. The app only checks their input, and the call ends the turn. The "question posed" placeholder lives in memory, never saved.
+`probe`, `quiz`, `ask_user_question`, `explain`, `recall` and `write_code`. The app only checks their input, and the call ends the turn. The "question posed" placeholder lives in memory, never saved. Whatever the agent begins after that call in the same reply (words, another call, a second question) is left out of the record and not run, because a message after the question would hide it (`TranscriptBuilder::is_new`). A paragraph or an announced call that was there before the question's result is finished.
 
 1. Call streams to the lesson page; the question shows in Your turn at once, a check like any other question.
 2. Learner answers. Core shuffles and grades multiple choice and builds the answer/skip inputs (`core::session::question_core`, adapted by `crates/app/src/records/lesson_questions.rs`). A `write_code` answer (`crates/app/src/kit/lesson/code_question.rs`) is never run or graded by the app; teacher reads it.

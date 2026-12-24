@@ -93,11 +93,12 @@ pub(crate) fn concluded(page: &Entity<LessonPage>, block: &ConcludedRecord, at: 
 		let words = if open { "Hide solution" } else { "Show solution" };
 		let toggle_page = page.clone();
 		Key::new(ctl("lesson", &format!("solution-{at}")), KeyKind::Row)
+			.aria_expanded(open)
 			.items_center()
 			.gap(px(6.))
 			.px(px(8.))
 			.child(chevron)
-			.child(Words::new(words, Role::Ui, text_two))
+			.child(Words::new(words, Role::Ui, text_two).named("lesson", &format!("solution-{at}-label")))
 			.on_click(move |_, _, cx| toggle_page.update(cx, |page, cx| page.toggle_part(part.clone(), cx)))
 	});
 	let solution = block.solution.as_ref().filter(|_| open).map(|solution| {

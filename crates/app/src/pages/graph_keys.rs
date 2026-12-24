@@ -5,9 +5,9 @@
 
 use gpui_kit::{Context, KeyDownEvent, SharedString};
 
-use super::graph::GraphPage;
-use crate::derive::graph::{PanelPlace, panel_place};
-use crate::derive::graph_layout::{Cluster, Sky};
+use super::graph::{CachedScene, GraphPage};
+use crate::derive::graph::{Cam, PanelPlace, Rect, cam_showing, panel_place, project, zoomed};
+use crate::derive::graph_layout::{Cluster, NAME_LINE, Sky};
 
 /// The topic nearest `from` in direction `(dx, dy)`, favouring ones straight ahead.
 fn next_topic<'a>(sky: &'a Sky, from: &Cluster, (dx, dy): (f32, f32)) -> Option<&'a Cluster> {
@@ -85,20 +85,39 @@ impl GraphPage {
 		true
 	}
 
-	/// An arrow moves from the stop to the nearest topic that way, and Enter or Space opens the stop.
+	/// Where a zoomed-in camera goes so `topic`, which an arrow reached, shows with its name; none when it
+	/// already shows, and on the way back from all spaces, whose flight goes on.
+	fn view_showing(&self, scene: &CachedScene, topic: &Cluster) -> Option<Cam> {
+		if self.on_way_back() {
+			return None;
+		}
+		let cur = self.flight.as_ref().map(|flight| flight.to).or(self.cam).filter(|cam| zoomed(*cam))?;
+		// Close in, a name keeps its size on screen.
+		let k = project(cur, scene.frame).k;
+		let half = topic.r.max(topic.text_w / 2. / k);
+		let shape = Rect { x0: topic.cx - half, x1: topic.cx + half, y0: topic.cy - topic.r, y1: topic.name_top + topic.text.len() as f32 * NAME_LINE / k };
+		let next = cam_showing(cur, scene.frame, shape, scene.top_zoom());
+		(next != cur).then_some(next)
+	}
+
+	/// An arrow moves from the stop to the nearest topic that way, which a zoomed-in view moves to show, and
+	/// Enter or Space opens the stop.
 	pub(crate) fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
 		let dir = direction(event.keystroke.key.as_str());
 		if dir.is_none() && !matches!(event.keystroke.key.as_str(), "enter" | "space") {
 			return false;
 		}
-		let next = {
+		let (next, view) = {
 			let scene = self.last_scene.borrow();
-			let Some(sky) = scene.as_ref().map(|scene| &scene.sky) else { return false };
-			let Some(from) = stop(sky, self.keyed_topic.as_deref(), self.selected_topic.as_deref()) else { return false };
-			let next = dir.and_then(|dir| next_topic(sky, from, dir)).unwrap_or(from);
-			SharedString::from(next.topic_id.clone())
+			let Some(scene) = scene.as_deref() else { return false };
+			let Some(from) = stop(&scene.sky, self.keyed_topic.as_deref(), self.selected_topic.as_deref()) else { return false };
+			let next = dir.and_then(|dir| next_topic(&scene.sky, from, dir)).unwrap_or(from);
+			(SharedString::from(next.topic_id.clone()), dir.and_then(|_| self.view_showing(scene, next)))
 		};
 		self.keyed_topic = Some(next.clone());
+		if let Some(view) = view {
+			self.fly_by_hand(view, cx);
+		}
 		if dir.is_none() {
 			self.pick_topic(Some(next), cx);
 		}

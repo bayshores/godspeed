@@ -90,7 +90,7 @@ pub(super) fn draw_rules_card(page: &Entity<SettingsTeachingPage>, view: &Teachi
 	let rule_input = page.read(cx).rule_input.clone();
 	let chips: Vec<AnyElement> = view.rules().into_iter().enumerate().map(|(i, (area_id, rule))| draw_rule(page, view, (i, area_id, rule), window, cx)).collect();
 	// Return adds the typed rule, so the field has no key of its own.
-	let add_field = field(PAGE, "rule-add-input", &rule_input, None, window, cx);
+	let add_field = field(PAGE, "rule-add-input", "Add a rule", &rule_input, None, window, cx);
 	let tokens = &cx.look().tokens;
 	let about = Words::new(format!("{} follows these in every lesson.", view.teacher_name), Role::Ui, tokens.text.two).named(PAGE, "rules-about").wraps();
 	card(PAGE, "rules", "Rules", cx)
@@ -115,7 +115,7 @@ fn draw_rule(
 	if let Some(edit_input) = editing {
 		let (save_page, save_rule) = (page.clone(), rule.clone());
 		let (cancel_page, cancel_rule) = (page.clone(), rule);
-		let edit_field = field(PAGE, &format!("rule-edit-{i}"), &edit_input, None, window, cx);
+		let edit_field = field(PAGE, &format!("rule-edit-{i}"), "Rule", &edit_input, None, window, cx);
 		return h_flex()
 			.w_full()
 			.items_center()
@@ -133,7 +133,7 @@ fn draw_rule(
 	let saved_at = view.saved_rule_times.get(&(area_id.to_owned(), rule.clone()));
 	let saved = saved_at.map(|iso| saved_by(PAGE, &format!("rule-saved-{i}"), &format!("rule-saved-tip-{i}"), &view.teacher_name, iso, cx.look().tokens.text.two));
 	let tokens = &cx.look().tokens;
-	let rm_btn = remove_key(PAGE, &format!("rule-rm-{i}"), "Remove rule", tokens.text.two, cx).on_click(move |_, _, cx| remove_page.update(cx, |p, cx| p.remove_rule(area_id, &rule_for_rm, cx)));
+	let rm_btn = remove_key(PAGE, &format!("rule-rm-{i}"), "Remove rule", tokens.text.two, cx).aria_label(format!("Remove rule, {rule}")).on_click(move |_, _, cx| remove_page.update(cx, |p, cx| p.remove_rule(area_id, &rule_for_rm, cx)));
 	let text_btn = Key::new(ctl(PAGE, &format!("rule-chip-{i}")), KeyKind::Row)
 		.list_row()
 		.held(px(chips::ABOVE))

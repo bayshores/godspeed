@@ -15,6 +15,7 @@ use gs_base::clock;
 
 use super::hover_contrast::{hover_at, press_at, release_at};
 use super::lesson_fixture::CHAT_ID;
+use super::lesson_keys::picture_png;
 use super::lesson_views::{self, LessonShows, load_arrival, play_for};
 use super::pixels::differing_from;
 use super::progress_views::{FULL, progress_full};
@@ -44,7 +45,7 @@ struct Part {
 
 /// Whether a part with `role` is one a learner presses.
 fn presses(role: Option<Role>) -> bool {
-	matches!(role, Some(Role::Button | Role::Tab | Role::MenuItem | Role::CheckBox | Role::Switch | Role::RadioButton | Role::ComboBox | Role::ListBoxOption | Role::TreeItem | Role::Link))
+	matches!(role, Some(Role::Button | Role::Tab | Role::MenuItem | Role::MenuItemRadio | Role::CheckBox | Role::Switch | Role::RadioButton | Role::ComboBox | Role::ListBoxOption | Role::TreeItem | Role::Link))
 }
 
 /// The name a part goes by, and whether it has one: a plain name, or a numbered one as `name-n`.
@@ -274,11 +275,9 @@ fn chat_with_a_picture(reduced: bool) -> (HeadlessAppContext, AnyWindowHandle, E
 	reduce_motion_if(reduced, &mut cx);
 	let page = load_arrival(&mut cx, &frame);
 	play_for(&mut cx, window, 400);
-	let mut png = Vec::new();
-	image::RgbaImage::from_pixel(120, 64, image::Rgba([200, 60, 60, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
 	let at = cx.update(|cx| {
 		page.update(cx, |page, cx| {
-			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Plate("Is this right?".into(), vec![LearnerFile::Picture(png.into())]));
+			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Plate("Is this right?".into(), vec![LearnerFile::Picture(picture_png().into())]));
 			cx.notify();
 			page.blocks.len() - 1
 		})

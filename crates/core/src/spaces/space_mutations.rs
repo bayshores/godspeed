@@ -295,7 +295,7 @@ pub fn apply_restore_deadline(record: &mut Json, deadline_id: &str, expected: &J
 mod tests {
 	use gs_json::json;
 
-	use super::super::problem_list::problems_of;
+	use super::super::problem_list::{hides_new_list, problems_of};
 	use super::super::space_record::{is_bare, is_unnamed, is_untouched};
 	use super::*;
 
@@ -420,6 +420,38 @@ mod tests {
 		apply_save_problems(&mut record, owner, &json!([]), "t9").unwrap();
 		assert!(apply_restore_deadline(&mut record, "ddl_1", &after, Some(&before), None, "t10"));
 		assert_eq!(problems_of(&record, owner).len(), 0, "a list emptied on the sheet stays away too");
+	}
+
+	/// HW 1 and HW 2 are on one sheet, which holds the list of the one put on it first. A change takes
+	/// the sheet off HW 1, which then gets a new list. Only when HW 2's list came to the sheet with
+	/// that change does it go back to HW 2 and leave the sheet to the new one.
+	#[test]
+	fn a_new_list_is_hidden_only_by_a_list_that_stays_on_the_sheet() {
+		for (first, has_own_list, hides) in [("ddl_1", true, false), ("ddl_2", true, true), ("ddl_2", false, true)] {
+			let mut record = new_space_record("spc_1", &json!({ "name": "Calc" }), 1, "t0");
+			record.try_set("files", json!([{ "id": "f1", "name": "hw1.pdf" }])).unwrap();
+			let (hw1, hw2) = (ListOwner::Deadline("ddl_1"), ListOwner::Deadline("ddl_2"));
+			let list = |text: &str| json!([{ "number": "1", "title": "1", "text": text, "done": false }]);
+			for id in ["ddl_1", "ddl_2"] {
+				apply_add_deadline(&mut record, &json!({ "kind": "homework", "name": id, "date": "2026-12-01" }), id.into(), "t1").unwrap();
+			}
+			if has_own_list {
+				apply_save_problems(&mut record, hw1, &list("HW 1's"), "t2").unwrap();
+			}
+			apply_save_problems(&mut record, hw2, &list("HW 2's"), "t2").unwrap();
+			let second = if first == "ddl_1" { "ddl_2" } else { "ddl_1" };
+			for id in [first, second] {
+				apply_update_deadline(&mut record, id, &json!({ "assignmentFileId": "f1" }), "t3").unwrap();
+			}
+			let before = record["deadlines"][0].clone();
+			let left = apply_update_deadline(&mut record, "ddl_1", &json!({ "assignmentFileId": null }), "t4").unwrap();
+			apply_save_problems(&mut record, hw1, &list("New"), "t5").unwrap();
+			let now = &record["deadlines"][0];
+			assert_eq!(hides_new_list(record["files"].items(), record["deadlines"].items(), &before, &left, now), hides, "first on the sheet: {first}");
+			assert!(apply_restore_deadline(&mut record, "ddl_1", &left, Some(&before), None, "t6"));
+			assert_eq!(problems_of(&record, hw1), (if hides { list("HW 2's") } else { list("New") }).items());
+			assert_eq!(record["deadlines"][1]["problems"], if hides { Json::Null } else { list("HW 2's") }, "HW 2's list stands on the sheet or is its own again");
+		}
 	}
 
 	#[test]

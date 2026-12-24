@@ -40,6 +40,16 @@ gpui shapes text in runs and starts a new run wherever the color changes, so no 
 |---|---|
 | `src/text_system.rs` | `shapes_as_one`: colors that differ only in alpha, the underline's, the strikethrough's and the background's included, do not start a new shaping run, in `shape_text` and in the runs `layout_line` shapes. |
 
+## Whether a font loads
+
+A font that is missing is drawn as the first font of the fallback stack that loads, and only a log line says so. The list of installed families cannot answer in its place: on a Mac it leaves out Times and Courier, which load.
+
+| Where | Change |
+|---|---|
+| `src/text_system.rs` | `TextSystem::has_font` says whether a font itself loads. |
+
+The test is in godspeed's app, `crates/app/src/layout_check/screens_settings.rs`: `the_reading_font_is_one_this_computer_has`.
+
 ## An ellipsis leaves signs whole
 
 A name too long for its room was cut before any character, so one that ended at a flag, a joined emoji or a letter with its accent apart showed a part of it before the ellipsis, which is another picture or another letter.
@@ -123,6 +133,17 @@ An emoji was always drawn at full strength, whatever color its text has. In a re
 | `src/text_system/line.rs` | `paint_line` draws an emoji at the opacity of its text's color. |
 
 The test is in godspeed's app, `crates/app/src/reading/teacher_text_tests.rs`: `a_streamed_replys_markers_and_emoji_wait_for_their_letters`.
+
+## A control is read as one thing
+
+A key whose words are drawn as a text of its own had no name for a screen reader, which stopped at the key and then at the words inside it. A control now takes the words drawn in it as its name, and one with a name of its own is read with the drawn words that name leaves out, such as a count or a day.
+
+| Where | Change |
+|---|---|
+| `src/window/a11y.rs` | `reads_as_one` names the roles that are read whole. When such a node closes, `take_words` takes the texts drawn in it out of the tree, gives their words to the control behind the name it was given, without those the name holds as whole words (`leave_out_said`; to a pop-up list as its value), and moves a focus that stood on one of them to the control. |
+| `src/window.rs` | `Window::activate_a11y`, for tests only, switches the tree on without a screen reader. |
+
+The tests are in `src/window/a11y.rs`; their names begin with `reads_as_one`.
 
 ## Test modules switched off
 

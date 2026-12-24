@@ -14,7 +14,7 @@ use image::Rgba;
 
 use super::pixels::{drawn_middle, max_channel_diff, pixels_in};
 use super::screens_one_window_p2::apply_zoom;
-use super::{frames_asked_at_rest, settle, step_frame};
+use super::{frames_asked_at_rest, heard, settle, step_frame};
 use crate::derive::plan_window::PlanCardSize;
 use crate::headless::{self, Picture};
 use crate::kit::one_window::right_plan::{RightPlanData, RightPlanStep};
@@ -176,6 +176,19 @@ fn film_fill(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frames: usize
 
 fn middle_of(row: Bounds<Pixels>) -> f32 {
 	f32::from(row.center().y)
+}
+
+/// The number of a step is read first, also when its grade holds the same number.
+#[test]
+fn a_graded_step_is_read_with_its_number_first() {
+	let (mut cx, window, view) = open_probe(3, true);
+	change(&mut cx, &view, |probe| {
+		probe.plan.steps[2].jump_to = Some("answer".into());
+		probe.plan.steps[2].graded_right = Some((2, 3));
+		probe.plan.on_jump_step = Some(Rc::new(|_, _, _| {}));
+	});
+	settle(&mut cx, window);
+	assert_eq!(heard(&mut cx, window, &ctl("lesson", "plan-2-jump")).as_deref(), Some("3, Base rates, 2 of 3 right"));
 }
 
 #[test]

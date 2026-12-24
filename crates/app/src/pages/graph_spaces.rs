@@ -54,6 +54,11 @@ impl GraphPage {
 		self.data.ready().is_some_and(|data| !data.blocks.is_empty())
 	}
 
+	/// True on the way back from all spaces, while their picture is still drawn.
+	pub(super) fn on_way_back(&self) -> bool {
+		self.spaces != Spaces::All && self.shows_all()
+	}
+
 	/// Turns All spaces on or off from the foot's key.
 	pub(crate) fn set_all_spaces(&mut self, on: bool, cx: &mut Context<Self>) {
 		let now = cx.background_executor().now();

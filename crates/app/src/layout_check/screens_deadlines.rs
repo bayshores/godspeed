@@ -381,7 +381,7 @@ fn check_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> V
 	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
 	let card = rules::within(found, "reg:dialog:deadline-dialog");
 	let mut breaches = [rules::inside_the_window(&card, viewport), rules::not_covered(&card), rules::no_text_cut_off(&card), rules::hollow_boxes(&card)].concat();
-	breaches.extend(cx.update_window(window, |_, window, _| rules::silent_ticks(&window.elements())).unwrap());
+	breaches.extend(cx.update_window(window, |_, window, _| rules::silent_controls(window)).unwrap());
 	breaches.extend(tab_order::check_dialog_reach(cx, window, "reg:dialog:deadline-dialog"));
 	breaches
 }
@@ -927,6 +927,53 @@ fn the_ask_keys_are_off_while_a_request_runs() {
 			assert_eq!(off, running.is_some(), "{thing} with the request {running:?}");
 		}
 	}
+}
+
+/// Edit deadline keeps the row of a space info file the learner unticks, and with it the Filter
+/// field, which a list of eight files has and a list of seven does not.
+#[test]
+fn an_unticked_info_file_keeps_its_row_and_the_filter_in_edit_deadline() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	let mut detail = sample_exam_detail(now_ms);
+	detail.files.push(parse_space_file(&json!({ "id": "f6", "name": "Lecture 5.pdf", "kind": "study" })));
+	detail.files.push(parse_space_file(&json!({ "id": "f_info", "name": "Syllabus.pdf", "kind": "info" })));
+	detail.deadline.file_ids.push("f_info".into());
+	cx.update(|cx| frame.read(cx).deadline_detail().clone().update(cx, |p, cx| p.set_fixture(detail, cx)));
+	settle(&mut cx, window);
+	super::reach::press_in_sight(&mut cx, window, ctl("head", "edit-deadline"));
+
+	let dialog = cx.update(|cx| frame.read(cx).deadline_detail().read(cx).dialog.clone()).expect("the Edit dialog is not open");
+	cx.update_window(window, |_, window, cx| dialog.update(cx, |state, cx| state.filter_input.update(cx, |input, cx| input.replace_all("syll", window, cx)))).unwrap();
+	settle(&mut cx, window);
+	let (row, filter) = (ctl("deadline-dialog", "file-f_info"), ctl("deadline-dialog", "file-filter"));
+	assert_eq!(ticked(&mut cx, window, row.clone()), Some(true), "the info file the deadline holds is not ticked");
+	super::reach::press_in_sight(&mut cx, window, row.clone());
+
+	let (row_shown, filter_shown) = cx.update_window(window, |_, window, _| (window.try_find(row.clone()).is_some(), window.try_find(filter).is_some())).unwrap();
+	assert!(row_shown, "the unticked info file lost its row, so it cannot be ticked again");
+	assert!(filter_shown, "the Filter field went while its words still hide the other files");
+	assert_eq!(ticked(&mut cx, window, row), Some(false), "the pressed row is still ticked");
+}
+
+/// Cancel takes the mock box's refusal with it: a deadline with no mock has no Mocks card left.
+#[test]
+fn a_refused_mocks_reason_goes_when_its_box_is_cancelled() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Deadline("dl_mid".into()));
+	let mut detail = sample_exam_detail(now_ms);
+	detail.mocks.clear();
+	cx.update(|cx| {
+		frame.read(cx).deadline_detail().clone().update(cx, |page, cx| {
+			page.set_fixture(detail, cx);
+			page.open_mock_box(cx);
+			page.mock_error = Some("This deadline is done.".into());
+		});
+	});
+	settle(&mut cx, window);
+	super::reach::press_in_sight(&mut cx, window, ctl(DETAIL_PAGE, "mock-cancel"));
+	let card = cx.update_window(window, |_, window, _| window.try_find(reg("deadline:mocks")).is_some()).unwrap();
+	assert!(!card, "a Mocks card with only the refusal stayed after Cancel");
 }
 
 /// In its last hour the status line counts minutes, and its digits keep one width, so the line

@@ -103,7 +103,7 @@ impl FieldsHarness {
 		let e4 = entity.clone();
 		let sel = choice::select(
 			SelectSpec {
-				id: "model-select".into(), page: PAGE, thing: "model".into(), placeholder: "Choose a model".into(),
+				id: "model-select".into(), page: PAGE, thing: "model".into(), name: "Model".into(), placeholder: "Choose a model".into(),
 				options: vec![
 					ChoiceOption { id: "opt-sonnet".into(), label: "Claude Sonnet".into() },
 					ChoiceOption { id: "opt-opus".into(), label: "Claude Opus".into() },
@@ -170,8 +170,8 @@ impl Render for FieldsHarness {
 		let entity = cx.entity();
 		let tokens = &cx.look().tokens;
 		let (frame_bg, page_bg, text_one, text_three) = (tokens.surface.bar, tokens.surface.page, tokens.text.one, tokens.text.three);
-		let plain_input = field(PAGE, "name", &self.name_field, None, window, cx);
-		let errored_input = field(PAGE, "code", &self.error_field, self.field_error.clone(), window, cx);
+		let plain_input = field(PAGE, "name", "Name", &self.name_field, None, window, cx);
+		let errored_input = field(PAGE, "code", "Code", &self.error_field, self.field_error.clone(), window, cx);
 		let date_input = date_field(PAGE, "due-date", &self.date_picker, "Pick a date", None, window, cx);
 		let time_input = time_field(PAGE, "due-time", &self.time_state, None, window, cx);
 		let choices = self.render_choices(&entity, window, cx);

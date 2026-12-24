@@ -306,12 +306,14 @@ fn plan_step_row(
 			Some((right, graded)) => format!("{}, {right} of {graded} right", step.title),
 			None => step.title.to_string(),
 		};
+		let read = if style.num_w.is_some() { format!("{}, {tip}", idx + 1) } else { tip.clone() };
 		return Key::new(ctl("lesson", &format!("plan-{idx}-jump")), KeyKind::Row)
 			.list_row()
 			.w_full()
 			.min_w_0()
 			.min_h(px(LEAST_ROW_H))
 			.p(px(0.))
+			.aria_label(read)
 			.tip(tip)
 			.leaving(leaving)
 			.child(row)

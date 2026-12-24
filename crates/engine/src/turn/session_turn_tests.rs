@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use gs_core::messages::native_messages::dangling_question_of;
 use gs_runtime::ToolCall;
 use tokio::sync::Semaphore;
 
@@ -87,6 +88,84 @@ async fn a_call_of_a_tool_that_runs_alone_never_runs_beside_another_call() {
 	let at = |line: &str| log.iter().position(|l| l == line).unwrap_or_else(|| panic!("{line} in {log:?}"));
 	assert!(at("start c3") > at("end c1") && at("start c3") > at("end c2"), "{log:?}");
 	assert_eq!(&log[4..], ["start c3", "end c3", "start c4", "end c4"]);
+}
+
+fn called(id: &str, name: &str) -> SessionEvent {
+	let (reply, _) = oneshot::channel();
+	SessionEvent::ToolCall { call: ToolCall { id: id.to_owned(), name: name.to_owned(), args: json!({}) }, reply }
+}
+
+/// A turn in which `before` comes, a tool that ends the turn gives its result, and `late` comes.
+/// Gives the turn's messages without the result of the call `asked`, as the chat saves an open
+/// question, and the ids of the calls that ran.
+async fn late_in_the_reply(asked: &str, before: Vec<SessionEvent>, late: Vec<SessionEvent>) -> (Vec<Json>, Vec<String>) {
+	let (log, go) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Semaphore::new(8)));
+	let tool = |name| -> Arc<dyn Tool> { Arc::new(Logged { name, schema: json!({ "type": "object", "properties": {} }), log: log.clone(), go: go.clone() }) };
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(|_| Box::pin(async { Err("not opened".to_owned()) })),
+		host: ToolHost::new(vec![tool("look"), tool("quiz"), tool("problem")], HashSet::from(["quiz".to_owned(), "problem".to_owned()])),
+		check_text: Box::new(|text: &str, _| text.to_owned()),
+		model: agent_model(),
+		used_tool_call_ids: Vec::new(),
+		refuse_asks: None,
+		allow_asks: None,
+		approve: None,
+	});
+	let (ran_tx, mut ran_rx) = mpsc::unbounded_channel::<Ran>();
+	let mut calls = CallQueue::new();
+	for events in [before, late] {
+		for event in events {
+			turn.take(event, &mut calls);
+		}
+		turn.start_calls_with(&mut calls, &ran_tx, &turn.abort);
+		while calls.running() > 0 {
+			let ran = clock::within(5_000, ran_rx.recv()).await.expect("the call ends").expect("the turn holds the sender");
+			calls.done();
+			turn.ran(ran);
+			turn.start_calls_with(&mut calls, &ran_tx, &turn.abort);
+		}
+	}
+	turn.finish(&End::Completed);
+	let saved = turn.messages().into_iter().filter(|m| m["toolCallId"].as_str() != Some(asked)).collect();
+	let ran = log.lock().iter().filter_map(|line| line.strip_prefix("start ").map(str::to_owned)).collect();
+	(saved, ran)
+}
+
+#[tokio::test]
+async fn nothing_the_agent_begins_after_a_question_hides_it() {
+	let one = |id: &str, name: &str| ToolCall { id: id.to_owned(), name: name.to_owned(), args: json!({}) };
+	let words = |text: &str| [SessionEvent::TextDelta(text.to_owned()), SessionEvent::TextDone(text.to_owned())];
+	for (case, late) in [
+		("a call", vec![called("c2", "look")]),
+		("a second question", vec![SessionEvent::Calls(vec![one("q2", "quiz")]), called("q2", "quiz")]),
+		("words", words("Take your time.").into()),
+		("words written twice", [SessionEvent::TextDelta("Take".to_owned()), SessionEvent::TextRestart].into_iter().chain(words("Take your time.")).collect()),
+	] {
+		let (saved, ran) = late_in_the_reply("q1", vec![SessionEvent::TextDone("Two plus two?".to_owned()), called("q1", "quiz")], late).await;
+		assert_eq!(dangling_question_of(&saved).map(|open| open.tool_call_id), Some("q1".to_owned()), "after {case} the question still waits: {saved:?}");
+		assert_eq!((saved.len(), ran), (1, vec!["q1".to_owned()]), "{case} is neither saved nor run");
+	}
+}
+
+#[tokio::test]
+async fn what_began_before_a_questions_result_is_finished_beside_it() {
+	let written = SessionEvent::TextDelta("Take your ".to_owned());
+	let (saved, _) = late_in_the_reply("q1", vec![called("q1", "quiz"), written], vec![SessionEvent::TextDelta("time.".to_owned()), SessionEvent::TextDone("Take your time.".to_owned())]).await;
+	assert_eq!(saved.len(), 1, "{saved:?}");
+	assert_eq!(saved[0]["content"][1]["text"].as_str(), Some("Take your time."), "the open paragraph is whole");
+
+	let one = |id: &str, name: &str| ToolCall { id: id.to_owned(), name: name.to_owned(), args: json!({}) };
+	let announced = SessionEvent::Calls(vec![one("q1", "quiz"), one("c2", "look")]);
+	let (saved, ran) = late_in_the_reply("q1", vec![announced, called("q1", "quiz")], vec![called("c2", "look")]).await;
+	assert_eq!(ran, ["q1", "c2"], "a call announced beside the question runs");
+	assert_eq!(dangling_question_of(&saved).map(|open| open.tool_call_id), Some("q1".to_owned()));
+}
+
+#[tokio::test]
+async fn a_reply_goes_on_after_a_problem_ended_the_turn() {
+	let (saved, ran) = late_in_the_reply("", vec![called("p1", "problem")], vec![SessionEvent::TextDone("Good luck.".to_owned()), called("c2", "look")]).await;
+	assert_eq!(ran, ["p1", "c2"]);
+	assert_eq!(saved[2]["content"][0]["text"].as_str(), Some("Good luck."), "{saved:?}");
 }
 
 #[tokio::test]

@@ -132,7 +132,8 @@ fn draw_catalog(page: &Entity<SettingsPluginsPage>, addable: &[&ListedPluginReco
 			let p = page.clone();
 			let id = entry.id.clone();
 			let adding = installing == Some(entry.id.as_str());
-			let mut add_btn = keys::plain(PAGE, &format!("catalog-add-{i}"), if adding { "Adding…" } else { "Add" }, cx);
+			let add_words = if adding { "Adding…" } else { "Add" };
+			let mut add_btn = keys::plain(PAGE, &format!("catalog-add-{i}"), add_words, cx).aria_label(format!("{add_words} {}", entry.name));
 			if installing.is_some() {
 				add_btn = add_btn.disabled(true);
 			} else {

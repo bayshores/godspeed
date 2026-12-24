@@ -98,7 +98,7 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 		.children(count_el)
 		.children(chevron);
 	if lists {
-		line_btn = line_btn.on_click(act(frame, window, Frame::toggle_slip_open));
+		line_btn = line_btn.aria_expanded(model.open).on_click(act(frame, window, Frame::toggle_slip_open));
 	}
 	let controls = slip_controls(frame, model, window, cx);
 	let bar = h_flex().w_full().min_h(cx.look().tokens.size.key + px(4.)).px(px(2.)).py(px(2.)).flex_wrap().items_center().justify_end().child(line_btn).child(controls);

@@ -48,14 +48,14 @@ pub(crate) fn typing_glass(id: ElementId, focused: bool, radius: Pixels, window:
 	Glass { fill: mix(rest.fill, focus.fill, held), rim, radius, ..focus }
 }
 
-/// The box `id` for words over several lines on the typing boxes' glass, its corners of `radius` and
+/// The box `id`, called `label`, for words over several lines on the typing boxes' glass, its corners of `radius` and
 /// its words starting `side` in from its edge, in the interface's body type unless `style` changes it.
-pub(crate) fn area_box(id: ElementId, state: &Entity<TextareaState>, (radius, side): (Pixels, Pixels), style: impl FnOnce(Textarea) -> Textarea, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+pub(crate) fn area_box(id: ElementId, label: impl Into<SharedString>, state: &Entity<TextareaState>, (radius, side): (Pixels, Pixels), style: impl FnOnce(Textarea) -> Textarea, window: &mut Window, cx: &mut App) -> Stateful<Div> {
 	let focused = state.read(cx).focus_handle(cx).is_focused(window);
 	let ground = typing_glass(id.clone(), focused, radius, window, cx);
 	let tokens = &cx.look().tokens;
 	let body = tokens.type_.body;
-	let area = Textarea::new(state).appearance(false).font_family(tokens.fonts.ui).text_size(body.size).line_height(body.line).text_color(tokens.text.one);
+	let area = Textarea::new(state).aria_label(label).appearance(false).font_family(tokens.fonts.ui).text_size(body.size).line_height(body.line).text_color(tokens.text.one);
 	// gpui's text area always pads its words itself, so the box adds only the rest.
 	let inset = div().id(id).relative().w_full().px(side - Size::Medium.input_px()).py(side - Size::Medium.input_py());
 	focused_by_press(inset, state).child(glass::backdrop(ground)).child(style(area))
@@ -206,25 +206,25 @@ enum FieldPlace {
 	Bar,
 }
 
-/// A one-line field on a sheet.
-pub(crate) fn field(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
-	field_with((page, thing), state, error, FieldPlace::Sheet, 1., window, cx)
+/// A one-line field on a sheet. A screen reader calls it `label`.
+pub(crate) fn field(page: &str, thing: &str, label: impl Into<SharedString>, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
+	field_with((page, thing, label.into()), state, error, FieldPlace::Sheet, 1., window, cx)
 }
 
 /// A 40-point inline rename field in the wide chat sheet header, keeping a floating error pill so
 /// validation errors never shift the chat below it.
-pub(crate) fn in_sheet_header(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
-	field_with((page, thing), state, error, FieldPlace::SheetHeader, 1., window, cx)
+pub(crate) fn in_sheet_header(page: &str, thing: &str, label: impl Into<SharedString>, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
+	field_with((page, thing, label.into()), state, error, FieldPlace::SheetHeader, 1., window, cx)
 }
 
 /// As `field`, fading its inner input text to `inner_opacity` while its rounded well grows open.
-pub(crate) fn field_faded(page: &str, thing: &str, state: &Entity<InputState>, inner_opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
-	field_with((page, thing), state, None, FieldPlace::Sheet, inner_opacity, window, cx)
+pub(crate) fn field_faded(page: &str, thing: &str, label: impl Into<SharedString>, state: &Entity<InputState>, inner_opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+	field_with((page, thing, label.into()), state, None, FieldPlace::Sheet, inner_opacity, window, cx)
 }
 
 /// A one-line field inside the top bar (follows the capped `1.0×..=1.25×` bar text scale).
-pub(crate) fn in_bar(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
-	field_with((page, thing), state, error, FieldPlace::Bar, 1., window, cx)
+pub(crate) fn in_bar(page: &str, thing: &str, label: impl Into<SharedString>, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
+	field_with((page, thing, label.into()), state, error, FieldPlace::Bar, 1., window, cx)
 }
 
 /// A single-line `Input` on the top bar's gently capped `1.0×..=1.25×` scale (`Role::fixed`).
@@ -244,7 +244,7 @@ pub(crate) fn bar_input(state: &Entity<InputState>, role: Role, color: Hsla, hei
 	)
 }
 
-fn field_with((page, thing): (&str, &str), state: &Entity<InputState>, error: Option<SharedString>, place: FieldPlace, inner_opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+fn field_with((page, thing, label): (&str, &str, SharedString), state: &Entity<InputState>, error: Option<SharedString>, place: FieldPlace, inner_opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let focused = state.read(cx).focus_handle(cx).is_focused(window);
 	let tokens = &cx.look().tokens;
 	let (height, floating_error, fixed_scale) = match place {
@@ -263,6 +263,6 @@ fn field_with((page, thing): (&str, &str), state: &Entity<InputState>, error: Op
 			.text_color(tokens.text.one)
 			.px(px(0.))
 	};
-	let inner = div().flex_1().min_w_0().when(inner_opacity < 1., |el| el.overflow_hidden().opacity(inner_opacity)).child(input);
+	let inner = div().flex_1().min_w_0().when(inner_opacity < 1., |el| el.overflow_hidden().opacity(inner_opacity)).child(input.aria_label(label));
 	well_with(WellSpec { page, thing, focused, full_width: true, error }, (height, floating_error), inner, window, cx)
 }

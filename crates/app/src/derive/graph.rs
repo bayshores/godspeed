@@ -323,6 +323,19 @@ pub(crate) fn clamp_cam(c: Cam, f: CamFrame, z_max: f32) -> Cam {
 	}
 }
 
+/// Screen points kept free around what `cam_showing` brings into view.
+const SHOW_ROOM: f32 = 24.;
+
+/// `c` moved just far enough, at the same zoom, that `r` (layout units) stands in the frame's free
+/// room with some space around it, or fills the room when it is larger. The same camera when it
+/// already does.
+pub(crate) fn cam_showing(c: Cam, f: CamFrame, r: Rect, z_max: f32) -> Cam {
+	let v = view_rect(c, f, -SHOW_ROOM);
+	let least = |a: f32, b: f32| 0f32.clamp(a.min(b), a.max(b));
+	let (dx, dy) = (least(r.x0 - v.x0, r.x1 - v.x1), least(r.y0 - v.y0, r.y1 - v.y1));
+	if dx == 0. && dy == 0. { c } else { clamp_cam(Cam { x: c.x + dx, y: c.y + dy, ..c }, f, z_max) }
+}
+
 /// Where `c` looks once the sky is laid out again for a new canvas, `from` and `to` being the
 /// frames before and after: the topic centered at `was` before and at `now` after keeps its place
 /// in the canvas, as a share of its width and height, at the same zoom.
@@ -484,6 +497,25 @@ mod tests {
 		let (sx, sy) = project(kept, narrow).screen(500., 600.);
 		assert!((sx - 700. * 0.75).abs() < 0.01 && (sy - 900. * 0.5).abs() < 0.01, "the topic is at ({sx}, {sy}) in the new canvas");
 		assert!((kept.z - cam.z).abs() < f32::EPSILON, "the zoom changed");
+	}
+
+	/// The view moves no further than it takes to show the topic, and stays when the topic already shows.
+	#[test]
+	fn the_camera_moves_just_far_enough_to_show_a_topic() {
+		let whole = CamFrame::new((1000., 800.), 1., (1000., 800.));
+		let beside_a_panel = CamFrame { room: Rect { x1: 600., ..whole.room }, ..whole };
+		let rect = |x0: f32, x1: f32, y0: f32, y1: f32| Rect { x0, x1, y0, y1 };
+		let (near, close) = (Cam { z: 2., x: 500., y: 400. }, Cam { z: 4., x: 500., y: 400. });
+		for (what, cam, frame, topic, want) in [
+			("in view", near, whole, rect(500., 600., 300., 400.), near),
+			("off to the right", near, whole, rect(800., 900., 300., 400.), Cam { x: 662., ..near }),
+			("in the sky's corner, past which the camera never goes", near, whole, rect(0., 100., 0., 100.), Cam { x: 250., y: 200., ..near }),
+			("under a panel", near, beside_a_panel, rect(500., 600., 300., 400.), Cam { x: 562., ..near }),
+			("larger than the view, which it fills", near, whole, rect(100., 900., 300., 400.), near),
+			("larger than the view, off to the right", close, whole, rect(700., 1000., 350., 420.), Cam { x: 819., ..close }),
+		] {
+			assert_eq!(cam_showing(cam, frame, topic, 8.), want, "a topic {what}");
+		}
 	}
 
 	fn sample_topic(id: &str, name: &str) -> GraphTopicRecord {

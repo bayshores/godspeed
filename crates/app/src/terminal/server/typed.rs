@@ -26,7 +26,7 @@ use crate::records::lesson::{LessonLoad, PendingQuestion};
 use crate::records::lesson_approvals::parse_approval;
 use crate::records::send::{NotSent, send_input, steer};
 use crate::records::settings_agent::read_agent_health;
-use crate::terminal::text::{SEND_AGAIN, TRY_AGAIN, Typed, asks_for_test, asks_to_move, asks_to_open, moved_text, not_ready_text, typed_under, unseen_saves_text, yes_or_no};
+use crate::terminal::text::{SEND_AGAIN, TRY_AGAIN, Typed, asks_for_test, asks_to_move, asks_to_open, list_number, moved_text, not_ready_text, typed_under, unseen_saves_text, yes_or_no};
 
 /// The largest file of code a typed file name sends as an answer.
 const CODE_FILE_BYTES: u64 = 200_000;
@@ -107,8 +107,10 @@ impl Terminal {
 			return self.move_to_fit().await;
 		}
 		let Some((chat_id, from)) = self.view.as_ref().map(|view| (view.chat_id().to_owned(), view.sent_from())) else {
-			if let Some(picked) = self.listed_chat(words) {
-				return self.go_on(picked).await;
+			if !self.going_on.is_empty()
+				&& let Some(number) = list_number(words)
+			{
+				return self.go_on_with(number).await;
 			}
 			if asks_for_test(words) {
 				return self.say(&format!("{NO_TEST}\n{PROMPT}")).await;
@@ -256,9 +258,13 @@ impl Terminal {
 		Ok(())
 	}
 
-	/// The listed chat whose number `words` is.
-	fn listed_chat(&self, words: &str) -> Option<String> {
-		self.going_on.get(words.parse::<usize>().ok()?.checked_sub(1)?).cloned()
+	/// Goes on with the listed chat of that number. A number not on the list asks again, so a slip
+	/// never begins a chat.
+	async fn go_on_with(&mut self, number: usize) -> Result<(), String> {
+		match number.checked_sub(1).and_then(|at| self.going_on.get(at)).cloned() {
+			Some(picked) => self.go_on(picked).await,
+			None => self.say(&format!("Type a number of the list, or what you want to work on.\n{PROMPT}")).await,
+		}
 	}
 
 	/// The picked chat of the space takes this folder and goes on here, as the folder's own chat.
@@ -277,7 +283,8 @@ impl Terminal {
 	/// Brings the window forward on the chat this terminal shows, where its figures show.
 	async fn open_window(&mut self) -> Result<(), String> {
 		let Some(chat_id) = self.chat_id().map(str::to_owned) else { return self.say(&format!("{NOT_BEGUN}\n{PROMPT}")).await };
-		if let Err(why) = bring_chat_forward(&self.app, &chat_id) {
+		let (app, chat) = (self.app.clone(), chat_id.clone());
+		if let Err(why) = blocking("terminal command open", move || bring_chat_forward(&app, &chat)).await? {
 			eprintln!("[terminal command] {chat_id}: the window did not come forward: {why}");
 			return self.say(&format!("Open godspeed to see it.\n{PROMPT}")).await;
 		}

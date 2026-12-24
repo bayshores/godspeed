@@ -8,7 +8,7 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::App;
+use gpui_kit::{App, font};
 
 /// Geist Regular, which sets the interface, and a plugin's page too (`browser::plugin_look`).
 pub(crate) const UI_REGULAR: &[u8] = include_bytes!("../../fonts/geist/Geist-Regular.ttf");
@@ -41,6 +41,12 @@ pub(crate) fn files() -> Vec<Cow<'static, [u8]>> {
 
 pub(super) fn register(cx: &App) -> Result<(), String> {
 	cx.text_system().add_fonts(files()).map_err(|err| format!("the text system refused the look's faces: {err}"))
+}
+
+/// Whether this computer has the font `family`. Text in a font it lacks is drawn in some other
+/// font, with no word about it.
+pub(crate) fn loads(family: &str, cx: &App) -> bool {
+	cx.text_system().has_font(&font(family.to_owned()))
 }
 
 #[cfg(all(test, target_os = "macos"))]

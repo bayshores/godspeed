@@ -12,6 +12,7 @@ use gs_core::contracts::chat::extracts_facts;
 use gs_core::messages::native_messages::{active_problem_of, shown_text_of};
 use gs_core::messages::role::{Role, is_custom};
 use gs_core::session::question_core::posed_statement;
+use gs_core::study::topic_end::shown_openers;
 use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
 use gs_services::spaces::citations::{cited_page, pdf_changed};
@@ -161,6 +162,8 @@ pub(crate) struct LessonExtras {
 	pub(crate) stays_with_deadline: bool,
 	/// The chat gives its space's graph facts, which move with it (`extracts_facts`).
 	pub(crate) gives_facts: bool,
+	/// The next-topic openers without an answer, also one that waits behind a newer question.
+	pub(crate) waiting_openers: Vec<SharedString>,
 }
 
 /// Formats a problem number as a heading: `"3"` -> `"Problem 3"`, `"Ex. 4"` -> `"Ex. 4"`.
@@ -183,7 +186,12 @@ pub(crate) fn read_lesson_extras_from(app: &Arc<gs_services::App>, chat_id: &str
 	let open_problem = extract_open_problem(raw, test_shown(app, raw, chat_id));
 	let problem_list = problems_view(app, raw).map(|v| parse_problem_list(&v)).unwrap_or_default();
 	let end_notes = read_end_notes(app, chat_id);
-	LessonExtras { open_problem, problem_list, end_notes, stays_with_deadline: stays_with_deadline(app, raw), gives_facts: extracts_facts(raw) }
+	let waiting_openers = shown_openers(raw["messages"].items())
+		.iter()
+		.filter(|(_, opener)| opener.get("answer").is_none())
+		.map(|(id, _)| SharedString::from(id.clone()))
+		.collect();
+	LessonExtras { open_problem, problem_list, end_notes, stays_with_deadline: stays_with_deadline(app, raw), gives_facts: extracts_facts(raw), waiting_openers }
 }
 
 /// Extracts the active open problem (statement, active part, printed PDF piece, choices, and

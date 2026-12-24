@@ -345,7 +345,7 @@ Interface words, every heading, and dates, clocks and counts are set in Geist (L
 | `large` | 56 | A space's page's large words, set light: its nearest deadline and its day, its name, or the question an empty space asks |
 
 - The sizes are `TypeScale` roles, so a size is a role and never a number: `ui` and `section` leave the line height to their box, and a key takes `key`. A role added to the ladder is added in `crates/app/src/look/tokens.rs` and `crates/app/src/look/quiet/tokens.rs` together.
-- Settings, Appearance, Reading font changes lesson text only; the interface stays Geist.
+- Settings, Appearance, Reading font changes lesson text only; the interface stays Geist. The list offers only fonts this computer has. A saved font it does not have shows as Literata, in lessons and in Settings, and stays saved.
 - Dates, clocks and counts are 14 px Geist Regular with tabular figures (`Role::Count`), so a changing count holds still; code and the agent's screen stay in Monaspace Neon.
 - Interface words are never italic, since Geist has none. Words the learner reads keep Literata's italic (teacher notes, `Role::Note`).
 - A space has a second ink, its own color mixed half into white so it reads on the fog (`Tokens::spot`). It goes on small things only: quiet counts and dates, a source mark's number, a link's underline, the caret of a typing box, and a subtle wash on selected text. A space's color is carried by the window's tint, never by a fill.

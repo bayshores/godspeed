@@ -10,7 +10,7 @@ use gs_services::vault::{VaultFolder, VaultHealth, VaultStatus, VaultWaiting};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, reach, rules, screens_first_run, screens_settings_agent, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::settings::PAGE;
+use crate::kit::settings::{PAGE, filter_fonts};
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
 use crate::look::ActiveLook as _;
@@ -245,6 +245,54 @@ fn the_font_list_marks_the_default_when_it_is_the_pick() {
 	reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-opt-4"));
 	settle(&mut cx, window);
 	assert!(says_default(&mut cx), "another font is in use, and the default's row does not say which one it is");
+}
+
+/// A font this computer lacks would turn lessons to Helvetica while Settings names it. The list
+/// leaves it out, a typed name is offered only when it loads, and a saved one is drawn and shown
+/// as Literata.
+#[test]
+fn the_reading_font_is_one_this_computer_has() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(1400.)), |_| views::with_data(clock::now_ms()), Place::Settings);
+	prepare_settings(&mut cx, window, &frame);
+	cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "nav-appearance"), cx)).unwrap();
+	settle(&mut cx, window);
+	let shows = |cx: &mut HeadlessAppContext, id: ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
+	let search = |cx: &mut HeadlessAppContext, words: &str| {
+		reach::click_in_sight(cx, window, ctl(PAGE, "font-trigger"));
+		settle(cx, window);
+		cx.update_window(window, |_, window, cx| window.input(words, cx)).unwrap();
+		settle(cx, window);
+	};
+	let none = || ElementId::Name("txt:settings:fonts-none".into());
+
+	search(&mut cx, "");
+	let installed = cx.update(|cx| cx.text_system().all_font_names());
+	for (at, family) in filter_fonts("").into_iter().enumerate() {
+		let Some(family) = family else { continue };
+		assert_eq!(shows(&mut cx, ctl(PAGE, &format!("font-opt-{at}"))), installed.iter().any(|name| name == family), "the list is wrong about {family}");
+	}
+	press_escape(&mut cx, window);
+
+	search(&mut cx, "Palatinno");
+	assert!(!shows(&mut cx, ctl(PAGE, "font-opt-custom")), "a mistyped font is offered");
+	assert!(shows(&mut cx, none()), "nothing says that no font has the typed name");
+	press_escape(&mut cx, window);
+	search(&mut cx, "Palatino");
+	assert!(!shows(&mut cx, none()), "a font this computer has is said to be missing");
+	reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-opt-custom"));
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| cx.look().tokens.fonts.reading.to_string()), "Palatino");
+
+	let appearance = AppearanceSettingsRecord { font_family: Some("No Such Font".into()), ..AppearanceSettingsRecord::default() };
+	cx.update(|cx| {
+		frame.update(cx, |frame, cx| frame.apply_appearance(appearance.clone(), cx));
+		let page = frame.read(cx).settings().clone();
+		page.update(cx, |page, cx| page.set_fixture(SettingsSnapshot { appearance, ..sample_settings() }, SettingsSection::Appearance, cx));
+	});
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| cx.look().tokens.fonts.reading.to_string()), "Literata", "a saved font this computer lacks is not drawn as Literata");
+	search(&mut cx, "");
+	assert!(!shows(&mut cx, ElementId::Name("txt:settings:font-def-tag".into())), "lessons are in Literata, and the list does not show it as the pick");
 }
 
 /// A view lights one key, the one that finishes what the learner is doing (`keys::main`, found by

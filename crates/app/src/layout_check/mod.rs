@@ -339,6 +339,11 @@ fn label_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: Eleme
 	cx.update_window(window, |_, window, _| window.try_find(control).and_then(|found| found.label().map(str::to_owned))).unwrap()
 }
 
+/// What a screen reader reads for `control`: the name it was given and the words drawn in it.
+fn heard(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &ElementId) -> Option<String> {
+	cx.update_window(window, |_, window, _| rules::heard(window, control)).unwrap()
+}
+
 /// The page the window shows.
 fn place(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Place {
 	cx.update(|cx| frame.read(cx).place())
@@ -398,21 +403,21 @@ fn overlay_breaches(found: Vec<Found>, viewport: Size<Pixels>, region: &str) -> 
 	[rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), hanging].concat()
 }
 
-/// Checks `region` alone, an open pop-up, by `overlay_breaches`, and that no check box is silent.
+/// Checks `region` alone, an open pop-up, by `overlay_breaches`, and that no control is silent.
 fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
-	let (found, silent, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), rules::silent_ticks(&window.elements()), window.viewport_size())).unwrap();
+	let (found, silent, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), rules::silent_controls(window), window.viewport_size())).unwrap();
 	let breaches = [overlay_breaches(found, viewport, region), silent].concat();
 	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 }
 
 /// The frame's elements, read into what the rules check; that no view lights two keys, no corner
-/// card holds a lit key, no key is a pill and no check box is silent; and the least heights of a key and of a top bar tile.
+/// card holds a lit key, no key is a pill and no control is silent; and the least heights of a key and of a top bar tile.
 /// A key's least is its height at the usual text size: a larger one grows keys past it.
 fn read_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (Vec<Found>, Vec<String>, Size<Pixels>, rules::KeyHeights) {
 	cx.update_window(window, |_, window, cx| {
 		let tokens = &cx.look().tokens;
 		let elements = window.elements();
-		let lit = [rules::lit_breaches(&elements), rules::no_pills(&elements), rules::silent_ticks(&elements)].concat();
+		let lit = [rules::lit_breaches(&elements), rules::no_pills(&elements), rules::silent_controls(window)].concat();
 		let least = rules::KeyHeights { key: crate::look::quiet::tokens().size.key, bar: tokens.size.bar_tile_h() };
 		(Found::all(&elements), lit, window.viewport_size(), least)
 	})

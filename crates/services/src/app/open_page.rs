@@ -14,7 +14,7 @@ use super::agent_actions::note_agent_action;
 use super::settings_record::teacher_name;
 use super::window_page::{WindowPage, window_page};
 use crate::App;
-use crate::spaces::deadline_with_space;
+use crate::spaces::{deadline_with_space, update_space};
 use crate::spaces::space_actions::{CLOSED_SPACE, no_space_text};
 
 /// Where an open goes: the window's path, its space, the page's name for the activity entry, and
@@ -116,10 +116,17 @@ pub(crate) fn open_page(app: &App, caller: Option<&str>, args: &Json) -> ToolOut
 }
 
 /// Brings the window forward on chat `chat_id`, for the learner's `/open` in a terminal: no
-/// activity entry, since the learner asked. Err says why not, for the log.
-pub fn bring_chat_forward(app: &App, chat_id: &str) -> Result<(), String> {
+/// activity entry, since the learner asked, and its space is reopened when it is closed. Err says
+/// why not, for the log.
+pub fn bring_chat_forward(app: &Arc<App>, chat_id: &str) -> Result<(), String> {
 	let page = page_for(app, &json!({ "page": "lesson", "lesson_id": chat_id }))?;
 	let shell = app.shell.as_ref().ok_or("this run has no window")?;
+	if let Some(space_id) = &page.space_id
+		&& app.stores.spaces.get_space(space_id).is_some_and(|space| space["closed"].truthy())
+		&& let Err(failure) = update_space(app, space_id, &json!({ "closed": false }))
+	{
+		eprintln!("[open page] {chat_id}: its space {space_id} was not reopened: {}", failure.error);
+	}
 	shell.send(gs_shell_rpc::ToShell::ShowWindow { page: with_space(&page), learner_asked: true });
 	Ok(())
 }
@@ -213,6 +220,29 @@ mod tests {
 		let windowless = test_app(&root.join("windowless"));
 		let alone = windowless.stores.chats.create_chat("Alone", None, None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		assert_eq!(bring_chat_forward(&windowless, &alone), Err("this run has no window".to_owned()));
+	}
+
+	#[tokio::test]
+	async fn the_learners_own_open_brings_a_chats_closed_space_back() {
+		let root = scratch_dir("open-page-closed-space");
+		let (app, mut shell) = test_app_with_shell(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Pointers", None, Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let space = |app: &App| app.stores.spaces.get_space(&space_id).unwrap();
+		let open = space(&app);
+		bring_chat_forward(&app, &chat_id).unwrap();
+		assert_eq!(space(&app), open, "an open space is not written");
+
+		app.stores.spaces.update_space(&space_id, &json!({ "closed": true })).unwrap();
+		note(open_page(&app, None, &json!({ "page": "lesson", "lesson_id": chat_id })));
+		assert!(space(&app)["closed"].truthy(), "the teacher's open leaves the space closed");
+		let windowless = test_app(&root);
+		assert!(bring_chat_forward(&windowless, &chat_id).is_err());
+		assert!(space(&windowless)["closed"].truthy(), "with no window nothing opens, so the space stays closed");
+		while shell.try_recv().is_ok() {}
+		bring_chat_forward(&app, &chat_id).unwrap();
+		assert!(!space(&app)["closed"].truthy(), "the space is open again");
+		assert!(matches!(shell.try_recv(), Ok(gs_shell_rpc::ToShell::ShowWindow { learner_asked: true, .. })), "and the window comes forward");
 	}
 
 	fn set_window(app: &App, page: Option<WindowPage>) {

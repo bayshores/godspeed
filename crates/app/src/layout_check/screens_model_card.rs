@@ -21,7 +21,7 @@ use super::reach::press_in_sight;
 use super::screens_appearance::{settle_until, settle_until_listed, with_services};
 use super::screens_ideas::side_at_key;
 use super::screens_one_window::one_window_snapshot;
-use super::{click_and_settle, frames_asked_at_rest, label_of, open_in, part_rules, read_frame, resize, rules, settle, step_frame};
+use super::{click_and_settle, frames_asked_at_rest, label_of, open_in, part_rules, read_frame, resize, rules, settle, step_frame, ticked};
 use crate::frame::Frame;
 use crate::frame::window::MIN_SIZE;
 use crate::headless;
@@ -256,6 +256,8 @@ fn the_switch_changes_the_agent_and_remembers_each_ones_models() {
 	assert!(loaded && codex != claude, "Codex's own models were not loaded");
 	assert!(switch(&mut cx, FolderAgent::Antigravity).1);
 	assert_eq!(switch(&mut cx, FolderAgent::Claude), (claude, false), "going back loaded the models again");
+	let said = ["study-model-0", "study-model-1"].map(|row| ticked(&mut cx, window, ctl("menu", row)));
+	assert_eq!(said, [Some(true), Some(false)], "the list does not say which model is picked");
 	drop(watch);
 }
 

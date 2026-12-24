@@ -137,6 +137,8 @@ fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, window: &mut W
 		let kind = KeyKind::Tile;
 		let check = done.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(if picked { tokens.text.one } else { tokens.status.right }));
 		Key::new(ctl("mock", &format!("q-{}", i + 1)), kind)
+			.role(gpui_kit::Role::Tab)
+			.aria_label(format!("Question {}, {}{}", i + 1, q.title, if done { ", answered" } else { "" }))
 			.slid(picked)
 			.h(tokens.size.key)
 			.min_w(tokens.size.key)
@@ -197,7 +199,7 @@ fn example_well(fn_spec: &CodeFn, ex: &MockExample, idx: usize, cx: &App) -> Any
 fn text_answer(page: &Entity<MockPage>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let input = page.read(cx).text_input.clone();
 	let radius = cx.look().tokens.glass.well.radius;
-	area_box(ctl("mock", "text-answer"), &input, (radius, px(16.)), |area| area, window, cx).min_h(px(210.)).test_support().into_any_element()
+	area_box(ctl("mock", "text-answer"), "Your answer", &input, (radius, px(16.)), |area| area, window, cx).min_h(px(210.)).test_support().into_any_element()
 }
 
 fn code_answer(
@@ -230,6 +232,7 @@ fn code_answer(
 				.p(px(8.))
 				.child(
 					Editor::new(&editor)
+						.aria_label("Your code")
 						.h(px(CODE_EDITOR_HEIGHT))
 						.appearance(false)
 						.bordered(false)

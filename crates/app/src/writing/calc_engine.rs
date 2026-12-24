@@ -573,6 +573,8 @@ mod tests {
 			("solve ln(x^2) = ln(9)", Some("x=3\\text{ or }x=-3")),
 			("solve ln(-x) = 1", Some("x=-e")),
 			("solve ln(x) = -40", Some("x=e^{-40}")),
+			("solve log(x+3) = -12", Some("x=-\\frac{2999999999999}{1000000000000}")),
+			("solve ln(ln(x)) = 11", Some("x=\\exp(e^{11})")),
 			("solve ln(x) = a for x", Some("x=e^{a}")),
 			("solve $\\log_a(3x-2) = \\log_a(2x-3)$ for x", None),
 		] {
@@ -593,6 +595,11 @@ mod tests {
 			("solve y = sin(a) + 2y for y", Some("y=-\\sin(a)")),
 			("solve sqrt(x+3) + sqrt(x) = a+b for x", None),
 			("solve sqrt(x+a) + sqrt(x) = 2 for x", None),
+			("solve sqrt(x+a) + sqrt(x) = 4 for x", None),
+			("solve sqrt(x+a) + sqrt(x) = 10 for x", None),
+			("solve sqrt(x-a) + sqrt(x) = 20 for x", None),
+			("solve sqrt(x-6) = sqrt(6x+7)", None),
+			("solve (x+1)*sqrt(x-2) = 0", Some("x=2")),
 			("solve sqrt(x+a) + sqrt(x) = b + ln(a) for x", None),
 			("solve ln(x) + ln(a) = 2 for x", Some("x=\\frac{e^{2}}{a}")),
 			("solve ln(x) = b - ln(a) for x", Some("x=\\frac{e^{b}}{a}")),
@@ -605,8 +612,9 @@ mod tests {
 	}
 
 	#[test]
-	fn an_absolute_value_with_a_solution_the_engine_misses_gets_no_answer() {
+	fn an_equation_with_a_solution_the_engine_misses_gets_no_answer() {
 		for (typed, expected) in [
+			("solve (x^2-7x)^2 = (x^2-5x)^2 for x", None),
 			("solve |2^x - 5| = 3", None),
 			("solve ||x| - 3| = 1", None),
 			("solve $|\\frac{x}{a}-1| = 2$ for x", None),
@@ -618,6 +626,93 @@ mod tests {
 			("solve $|\\frac{x-m}{s}| = 2$ for x", Some("x=m-2\\vert s\\vert\\text{ or }x=m+2\\vert s\\vert")),
 		] {
 			assert_eq!(answer_latex(typed).as_deref(), expected, "{typed}");
+		}
+	}
+
+	#[test]
+	fn a_right_solution_with_other_letters_in_it_is_shown() {
+		for (typed, expected) in [
+			// With an x of 9, e^(-81) is lost in rounding beside 1/3.
+			("solve ln(3y+1) = C - x^2 for y", "y=\\frac{1}{3}\\exp(C-x^2)-\\frac{1}{3}"),
+			("solve ln(3y-2) = C - 3x^2/2 for y", "y=\\frac{1}{3}\\exp(C-\\frac{3x^2}{2})+\\frac{2}{3}"),
+			("solve ln(3x+1) = -3 - b^2 for x", "x=\\frac{1}{3}\\exp(-b^2-3)-\\frac{1}{3}"),
+			("solve ln(x) + ln(p-6) = -p^2 for x", "x=\\frac{\\exp(-p^2)}{p-6}"),
+			// The logarithm takes no a up to 10, and no T up to 273.
+			("solve ln(x) + ln(a-10) = 2 for x", "x=\\frac{e^{2}}{a-10}"),
+			("solve log(x) = 3log(T-273) for x", "x=10^{3\\log(T-273)}"),
+			// The engine's other solutions are complex numbers.
+			("solve |x^3 - k| = 5 for x", "x=\\sqrt[3]{k+5}\\text{ or }x=\\sqrt[3]{k-5}"),
+			("solve |x^2| = a^2 for x", "x=\\vert a\\vert\\text{ or }x=-\\vert a\\vert"),
+			("solve |x^2| = a^2 + b^2 for x", "x=\\sqrt{a^2+b^2}\\text{ or }x=-\\sqrt{a^2+b^2}"),
+			// Nobody can tell whether the condition holds when the letter under its root is below 0.
+			("solve $v = \\sqrt{2gh}$ for h", "h=\\frac{v^2}{2g}\\text{ where }0\\le\\frac{\\sqrt{2}v}{2\\sqrt{g}}"),
+			("solve $v = \\sqrt{2gh}$ for g", "g=\\frac{v^2}{2h}\\text{ where }0\\le\\frac{\\sqrt{2}v}{2\\sqrt{h}}"),
+			("solve $v = \\sqrt{2as}$ for a", "a=\\frac{v^2}{2s}\\text{ where }0\\le\\frac{\\sqrt{2}v}{2\\sqrt{s}}"),
+			("solve $v = \\sqrt{2as}$ for s", "s=\\frac{v^2}{2a}\\text{ where }0\\le\\frac{\\sqrt{2}v}{2\\sqrt{a}}"),
+			("solve $p = \\sqrt{2mE}$ for E", "E=\\frac{p^2}{2m}\\text{ where }0\\le\\frac{\\sqrt{2}p}{2\\sqrt{m}}"),
+			("solve $v = \\sqrt{3kT}$ for T", "T=\\frac{v^2}{3k}\\text{ where }0\\le\\frac{\\sqrt{3}v}{3\\sqrt{k}}"),
+			("solve $d = \\sqrt{2hR}$ for h", "h=\\frac{d^2}{2R}\\text{ where }0\\le\\frac{\\sqrt{2}d}{2\\sqrt{R}}"),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), Some(expected), "{typed}");
+		}
+	}
+
+	#[test]
+	fn a_solution_that_holds_for_few_values_of_a_letter_is_not_left_out() {
+		for (typed, expected) in [
+			("solve ln(x^2-k) = ln(2x) for x", "x=\\sqrt{k+1}+1\\text{ or }x=1-\\sqrt{k+1}"),
+			("solve sqrt(x^2-k) = sqrt(x) for x", "x=\\frac{1}{2}(\\sqrt{4k+1}+1)\\text{ or }x=\\frac{1}{2}-\\frac{1}{2}\\sqrt{4k+1}"),
+			("solve sqrt(x+1) = sqrt(k-x^2) for x", "x=\\frac{1}{2}\\sqrt{4k-3}-\\frac{1}{2}\\text{ or }x=-\\frac{1}{2}\\sqrt{4k-3}-\\frac{1}{2}"),
+			("solve ln(x+1) = ln(k-x^2) for x", "x=\\frac{1}{2}\\sqrt{4k-3}-\\frac{1}{2}\\text{ or }x=-\\frac{1}{2}\\sqrt{4k-3}-\\frac{1}{2}"),
+			("solve sqrt(k*x+1) = sqrt(k-x^2) for x", "x=\\frac{1}{2}(\\sqrt{k^2+4k-4}-k)\\text{ or }x=\\frac{1}{2}(-k-\\sqrt{k^2+4k-4})"),
+			("solve (x-k)*sqrt(x-5)*sqrt(6-x) = 0 for x", "x=k\\text{ or }x=5\\text{ or }x=6"),
+			// The inside of a root is 0 at the solution, which rounding can bring below 0.
+			("solve sqrt(x^2-p^2) = sqrt(x+p) for x", "x=\\frac{1}{2}(\\sqrt{4p^2+4p+1}+1)\\text{ or }x=\\frac{1}{2}-\\frac{1}{2}\\sqrt{4p^2+4p+1}"),
+			("solve sqrt(x^2+b*x) = sqrt(x) for x", "x=\\frac{1}{2}(-b+\\sqrt{(b-1)^2}+1)\\text{ or }x=\\frac{1}{2}(-b-\\sqrt{(b-1)^2}+1)"),
+			// These have a second one, which holds for no value of the letter.
+			("solve ln(x^2+C) = ln(x-12) for x", "x=\\frac{1}{2}(\\sqrt{-4C-47}+1)"),
+			("solve ln(x^2-b^2) = ln(x+b) for x", "x=\\frac{1}{2}(\\sqrt{4b^2+4b+1}+1)"),
+			("solve sqrt(x^2-k^2) = sqrt(2x-2) for x", "x=\\sqrt{k^2-1}+1"),
+		] {
+			assert_eq!(answer_latex(typed).as_deref(), Some(expected), "{typed}");
+		}
+	}
+
+	#[test]
+	fn solutions_that_never_hold_together_get_no_answer() {
+		for typed in [
+			"solve (x^2-a^2)/(x-a) = 0 for x",
+			"solve ln(k*x) = ln(x^2-1) for x",
+			"solve ln(k*x) = ln(x^2+3x) for x",
+			"solve sqrt(k*x) = sqrt(x^2-1) for x",
+		] {
+			assert_eq!(answer_latex(typed), None, "{typed}");
+		}
+	}
+
+	#[test]
+	fn common_formulas_stay_well_below_the_time_limit() {
+		let engine = JsEngine::start().expect("the calculator starts");
+		// QuickJS asks every 10000 steps whether to stop. A busy Mac changes the time a line takes, but not this count,
+		// and gets through about 4000 in the 2 seconds the app gives a line.
+		let limit = 3500;
+		let asked = Arc::new(AtomicU64::new(0));
+		let count = Arc::clone(&asked);
+		engine._runtime.set_interrupt_handler(Some(Box::new(move || count.fetch_add(1, Ordering::Relaxed) >= limit)));
+		for typed in [
+			"solve c^2 = a^2 + b^2 - 2a*b*cos(x) for x",
+			"solve y = A*sin(k*t+x) for x",
+			"solve y = A*sin(x) + B*cos(z) for x",
+			"solve n*sin(x) = m*sin(y) for x",
+			"solve W = F*d*cos(x) for x",
+			"solve a*x^2 + b*x + c = 0 for x",
+			"solve $v = \\sqrt{2gh}$ for h",
+			"solve ln(x^2+C) = ln(x-12) for x",
+		] {
+			asked.store(0, Ordering::Relaxed);
+			let calc = find_calculation(typed, typed.len()).expect("expected calculation");
+			let answer = engine.eval(&gs_json::stringify(&calc.to_engine_json()));
+			assert!(matches!(answer, Ok(Some(_))), "{typed}: asked {} times", asked.load(Ordering::Relaxed));
 		}
 	}
 

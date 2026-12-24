@@ -20,7 +20,6 @@ use crate::derive::follow::safe_page;
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
-use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, TeacherSheetModel};
 
 /// What the learner did not get sent.
@@ -37,24 +36,24 @@ pub(super) fn needs_you(out: &mut Rows, (frame, teacher): (&Entity<Frame>, &Shar
 			let (line, space) = (ask.line.clone(), ask.space_id.clone());
 			let again = {
 				let (frame, line, space) = (frame.clone(), line.clone(), space.clone());
-				keys::plain(&page.page, &format!("retry-{at}"), "Try again", cx).leaving(leaving).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.ask_teacher(line.clone(), space.clone(), cx)))
+				keys::plain(&page.page, &format!("retry-{at}"), "Try again", cx).aria_label(format!("Try again, {line}")).leaving(leaving).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.ask_teacher(line.clone(), space.clone(), cx)))
 			};
 			let dismiss = {
 				let frame = frame.clone();
-				keys::close(&page.page, &format!("dismiss-{at}"), cx).leaving(leaving).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.forget_unsent_ask(&line, &space, cx)))
+				keys::close(&page.page, &format!("dismiss-{at}"), cx).aria_label(format!("Dismiss, {line}")).leaving(leaving).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.forget_unsent_ask(&line, &space, cx)))
 			};
 			asking_tile(page, &format!("unsent-{at}"), (ask.line.clone(), NOT_SENT.into(), wrong), vec![again, dismiss], cx)
 		});
 	}
 	for (id, title) in &model.waiting.failed {
 		out.add(format!("failed:{id}"), || {
-			let open = keys::plain(&page.page, &format!("open-{id}"), "Open", cx).leaving(leaving).on_click(going(control, frame, Place::SavedLesson(id.clone())));
+			let open = keys::plain(&page.page, &format!("open-{id}"), "Open", cx).aria_label(format!("Open, {title}")).leaving(leaving).on_click(going(control, frame, id));
 			asking_tile(page, &format!("failed-chat-{id}"), (title.clone(), NOT_SENT.into(), wrong), vec![open], cx)
 		});
 	}
 	for (id, title) in &model.waiting.chats {
 		out.add(format!("waits:{id}"), || {
-			let answer = keys::plain(&page.page, &format!("answer-{id}"), "Answer", cx).leaving(leaving).on_click(going(control, frame, Place::SavedLesson(id.clone())));
+			let answer = keys::plain(&page.page, &format!("answer-{id}"), "Answer", cx).aria_label(format!("Answer, {title}")).leaving(leaving).on_click(going(control, frame, id));
 			asking_tile(page, &format!("waits-{id}"), (title.clone(), format!("{teacher} needs you").into(), two), vec![answer], cx)
 		});
 	}
@@ -112,11 +111,11 @@ pub(super) fn did(out: &mut Rows, (frame, teacher): (&Entity<Frame>, &SharedStri
 	}
 	for lesson in &model.ready_lessons {
 		let thing = format!("ready-{}", lesson.id);
-		out.add(thing.clone(), || row_key(page, &thing, cx).child(line_words(page, format!("{}, your turn", lesson.title), one, &thing)).on_click(going(control, frame, Place::SavedLesson(lesson.id.clone()))).into_any_element());
+		out.add(thing.clone(), || row_key(page, &thing, cx).child(line_words(page, format!("{}, your turn", lesson.title), one, &thing)).on_click(going(control, frame, &lesson.id)).into_any_element());
 	}
 	for row in model.asked_rows.iter().filter(|row| row.state == AskedState::Replied) {
 		let thing = format!("replied-{}", row.id);
-		out.add(thing.clone(), || row_key(page, &thing, cx).child(line_words(page, format!("{}, {teacher} replied", row.title), one, &thing)).on_click(going(control, frame, Place::SavedLesson(row.id.clone()))).into_any_element());
+		out.add(thing.clone(), || row_key(page, &thing, cx).child(line_words(page, format!("{}, {teacher} replied", row.title), one, &thing)).on_click(going(control, frame, &row.id)).into_any_element());
 	}
 	// A row is the same row when the teacher repeats it: its words change in place, so it is keyed by
 	// what stays (its label and space, and which of its kind it is counted from the oldest, so a newer
@@ -166,12 +165,13 @@ pub(super) fn did(out: &mut Rows, (frame, teacher): (&Entity<Frame>, &SharedStri
 	}
 }
 
-/// A press that closes the sheet and takes the window to `place`.
-fn going(control: &PopupControl, frame: &Entity<Frame>, place: Place) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-	let (control, frame) = (control.clone(), frame.clone());
+/// A press that closes the sheet and opens the chat `chat_id`, whose space comes back when it is
+/// closed: the learner asked for it.
+fn going(control: &PopupControl, frame: &Entity<Frame>, chat_id: &SharedString) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+	let (control, frame, chat_id) = (control.clone(), frame.clone(), chat_id.clone());
 	move |_, window, cx| {
 		control.close(window, cx);
-		frame.update(cx, |frame, cx| frame.go(place.clone(), cx));
+		frame.update(cx, |frame, cx| frame.open_saved_chat(chat_id.clone(), window, cx));
 	}
 }
 
@@ -217,7 +217,7 @@ fn asking_tile(page: &Named, thing: &str, (title, says, tone): (SharedString, Sh
 /// a check while it runs, and why Stop did not go through. Each comes and goes in a room of its own.
 fn working_tile(frame: &Entity<Frame>, (model, page): (&TeacherSheetModel, &Named), (id, title): (&SharedString, &SharedString), control: &PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
 	let one = cx.look().tokens.text.one;
-	let stop = keys::plain(&page.page, &format!("stop-{id}"), "Stop", cx);
+	let stop = keys::plain(&page.page, &format!("stop-{id}"), "Stop", cx).aria_label(format!("Stop, {title}"));
 	let stop = if model.stopping_talks.contains(id) {
 		stop.disabled(true)
 	} else {
@@ -334,7 +334,7 @@ fn job_row(frame: &Entity<Frame>, (model, page): (&TeacherSheetModel, &Named), b
 			.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.toggle_activity_blob(id.clone(), cx)))
 	};
 	let stop = (blob.process != ActivityProcess::Request).then(|| {
-		let stop = keys::plain(&page.page, &format!("abort-{}", blob.id), "Stop", cx);
+		let stop = keys::plain(&page.page, &format!("abort-{}", blob.id), "Stop", cx).aria_label(format!("Stop, {}", background_peek_line(blob)));
 		let stop = if pending {
 			stop.disabled(true)
 		} else {
@@ -367,7 +367,7 @@ fn job_detail(page: &Named, (frame, control): (&Entity<Frame>, &PopupControl), (
 	let id = &blob.id;
 	let doing = if blob.activity.is_empty() { blob.phase.clone() } else { Some(blob.activity.clone()) };
 	let context = blob.context.map(|c| SharedString::from(format!("{} / {}", fmt_tokens(c.used), fmt_tokens(c.limit))));
-	let open_lesson = (blob.opens_lesson && !blob.chat_id.is_empty()).then(|| keys::plain(&page.page, &format!("blob-lesson-{id}"), "Open lesson", cx).leaving(!page.live).on_click(going(control, frame, Place::SavedLesson(blob.chat_id.clone()))));
+	let open_lesson = (blob.opens_lesson && !blob.chat_id.is_empty()).then(|| keys::plain(&page.page, &format!("blob-lesson-{id}"), "Open lesson", cx).aria_label(blob.lesson_title.as_ref().map_or_else(|| "Open lesson".to_owned(), |title| format!("Open lesson, {title}"))).leaving(!page.live).on_click(going(control, frame, &blob.chat_id)));
 	v_flex()
 		.id(reg(&format!("{}:blob-detail-{id}", page.page)))
 		.w_full()

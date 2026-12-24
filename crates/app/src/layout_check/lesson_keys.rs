@@ -24,11 +24,12 @@ use super::lesson_views::{load_arrival, play_for, type_in, type_into};
 use super::reach::{click_in_sight, show_open_problem};
 use super::rules::{self, Found};
 use super::screens_first_run::unready_health;
+use super::screens_lesson_layout::answered_lesson;
 use super::screens_settings_agent::{ready_health, sample_folder};
 use super::screens_study::due_question;
 use super::scroll_glides::cite;
 use super::window_drag::press_plain_bar;
-use super::{HEIGHT, WIDE, WIDTHS, check_frame_rules, frames_asked_at_rest, hide_sidebar, label_of, open, open_in, settle, sidebar_shown, tab_order, tab_to, views};
+use super::{HEIGHT, WIDE, WIDTHS, check_frame_rules, frames_asked_at_rest, hide_sidebar, label_of, open, open_in, settle, sidebar_shown, tab_order, tab_to, ticked, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
@@ -43,6 +44,7 @@ use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::lesson_state::{Failed, TryAgain};
 use crate::pages::{Place, SpacePage};
+use crate::reading::TeacherText;
 use crate::reading::cite::Source;
 use crate::records::agent_models::ModelList;
 use crate::records::feed::tests::RUNTIME;
@@ -246,6 +248,8 @@ fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights
 		Waits::Nothing(_) => (None, None),
 	});
 	assert_eq!(picked, (Some(wrong), Some(3)));
+	let said = [1, 2, 3, 4, 5].map(|level| ticked(&mut lesson.cx, lesson.window, ctl("lesson", &format!("sure-{level}"))));
+	assert_eq!(said, [false, false, true, false, false].map(Some), "only the level picked says it is picked, though the ones below it are lit too");
 	assert!(lesson.shows(ElementId::Name("txt:lesson:plan-1".into())), "right-column plan step 1 is not shown");
 	lesson.press("answer");
 	assert_eq!(lesson.sent(), Some(Answer::Picked(wrong)));
@@ -411,10 +415,15 @@ fn gone_pdf() -> LearnerFile {
 	LearnerFile::Pdf { name: "Week 3 notes.pdf".into(), path: "/g/files/week-3.pdf".into() }
 }
 
-fn sent_picture() -> LearnerFile {
+/// A small picture's bytes, as a learner sends one.
+pub(super) fn picture_png() -> Vec<u8> {
 	let mut png = Vec::new();
 	image::RgbaImage::from_pixel(120, 64, image::Rgba([200, 60, 60, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-	LearnerFile::Picture(png.into())
+	png
+}
+
+fn sent_picture() -> LearnerFile {
+	LearnerFile::Picture(picture_png().into())
 }
 
 #[test]
@@ -468,6 +477,42 @@ fn keys_pressed_over_a_sent_picture_leave_the_question_alone() {
 	lesson.play(400);
 	lesson.key("1");
 	assert_eq!(answer(&mut lesson).0, [0], "the keys do not reach the question once the picture is closed");
+}
+
+/// A long chat leaves out the rows far above the part in view. The picture stays when the growing
+/// reply takes its message's row away, and closing it gives the keys back to the writing box.
+#[test]
+fn a_full_size_picture_stays_when_the_reply_grows_past_its_row() {
+	let mut lesson = Opened::at(WIDE);
+	answered_lesson(&mut lesson.cx, &lesson.page);
+	let at = show_sent_files(&mut lesson, vec![sent_picture()]);
+	type_in(&mut lesson.cx, lesson.window, &lesson.page, "And this one");
+	let picture = format!("msg-picture-{at}-0");
+	lesson.press(&picture);
+	lesson.play(400);
+	assert!(lesson.shows("picture-overlay".into()), "a click did not show the picture full size");
+	let page = lesson.page.clone();
+	lesson.cx.update(|cx| {
+		let reply: Vec<Block> = (0..20)
+			.map(|part| {
+				let words = format!("Part {part}: a thorough worked derivation explaining why conditional probability shifts under new evidence across repeated observations.");
+				Block::Passage { label: None, text: cx.new(|cx| TeacherText::new(&words, None, cx)) }
+			})
+			.collect();
+		page.update(cx, |page, cx| {
+			std::rc::Rc::make_mut(&mut page.blocks).extend(reply);
+			page.set_fixture_scrolled_up(false, cx);
+		});
+	});
+	lesson.play(1000);
+	let row = lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(ctl("lesson", &picture)).is_some()).unwrap();
+	assert!(!row, "the picture's row is still drawn, so this shows nothing");
+	assert!(lesson.shows("picture-overlay".into()), "the picture closed by itself as the reply grew");
+	lesson.key("escape");
+	lesson.play(400);
+	assert!(!lesson.shows("picture-overlay".into()), "Esc did not close the picture");
+	let typing = lesson.cx.update_window(lesson.window, |_, window, cx| page.read(cx).writing.read(cx).input().read(cx).focus_handle(cx).is_focused(window)).unwrap();
+	assert!(typing, "the writing box did not get the keys back");
 }
 
 /// A picture has no words of its own, so its key says to a screen reader what it opens, and which

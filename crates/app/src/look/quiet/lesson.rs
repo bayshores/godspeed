@@ -204,7 +204,7 @@ fn sheet_header(model: &LessonModel, seen: &LessonSeen, window: &mut Window, cx:
 				.items_center()
 				.occlude()
 				.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-				.child(field::in_sheet_header("head", "rename-field", rename_field, error.clone(), window, cx))
+				.child(field::in_sheet_header("head", "rename-field", "Lesson title", rename_field, error.clone(), window, cx))
 				.into_any_element(),
 		)
 	} else if title_op > 0.001

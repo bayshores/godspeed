@@ -330,7 +330,7 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 		(s.space_name_input.clone(), s.picked.clone(), s.made_space.is_some(), s.busy, s.error.clone(), s.can_submit_space(cx))
 	};
 	let summary = picked_summary(picked.as_ref());
-	let name_field = field(PAGE, "space-name", &name_input, None, window, cx);
+	let name_field = field(PAGE, "space-name", "Space name", &name_input, None, window, cx);
 	let tokens = &cx.look().tokens;
 
 	let name_block = v_flex()

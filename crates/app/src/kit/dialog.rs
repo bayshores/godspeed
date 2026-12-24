@@ -437,12 +437,13 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 				close(window, cx);
 			}
 		});
-	host(dialog)
+	host(card.name, dialog)
 }
 
-/// `dialog` as the page draws it, so `has_keys` knows it.
-pub(crate) fn host(dialog: Dialog) -> AnyElement {
-	div().absolute().key_context(HOLDS_KEYS).child(dialog).into_any_element()
+/// `dialog` as the page draws it, so `has_keys` knows it. Two dialogs can be open at once, so each
+/// has the id of its own `name`.
+pub(crate) fn host(name: &str, dialog: Dialog) -> AnyElement {
+	div().id(SharedString::from(format!("dialog-host:{name}"))).absolute().key_context(HOLDS_KEYS).child(dialog).into_any_element()
 }
 
 /// Whether an open dialog, busy or not, has the keys: the page behind it then holds still.

@@ -309,7 +309,7 @@ impl Render for ListAndErrorProbe {
 				.child(Words::new(s, Role::Ui, t1).named("probe", &format!("st-{i}"))).test_support().into_any_element())
 			.collect();
 		let risen = v_flex().w_full().gap(px(6.)).children(rise_list(Some(self.moment), rows, window, cx));
-		let fld = field("probe", "code", &self.input, self.err.clone(), window, cx);
+		let fld = field("probe", "code", "Code", &self.input, self.err.clone(), window, cx);
 		let load_err = error_line("probe", "load", "Couldn't load study notes.", |_, _| {}, window, cx);
 		v_flex().size_full().p(px(20.)).gap(px(14.)).bg(page_bg).child(risen).child(fld).child(load_err)
 	}

@@ -218,13 +218,18 @@ fn listed_past_limit(space: &Json, walk: &Walk, skip: &Skip, respelled: &HashMap
 	linked_paths(space).filter(|rel| !found.contains(rel) && !respelled.contains_key(*rel) && !walk.could_not_check(rel) && !skip.leaves_out(rel)).map(str::to_owned).collect()
 }
 
-/// The space's folder files that a walk stopped at the file limit found under another spelling, each
-/// path with the new one. On a disk where capitals don't count the old name still opens the file, so
-/// it would pass for one the walk did not reach.
+/// Whether a gone file may be one of the `unsettled` (each path with its signature) under a new
+/// name, so it stays until that settles: a rename keeps a file's time and size, and a file in a new
+/// spelling is known by its name, also when it was edited.
+fn may_be_unsettled(gone: &Json, unsettled: &HashMap<&str, String>, respelled: &HashMap<String, String>) -> bool {
+	let has_twin = gone["statSig"].as_str().is_some_and(|sig| unsettled.values().any(|other| other == sig));
+	has_twin || respelled.get(gone["path"].str_or_empty()).is_some_and(|now| unsettled.contains_key(now.as_str()))
+}
+
+/// The space's folder files that a walk found under another spelling, each path with the new one. On
+/// a disk where capitals don't count the old name still opens the file, which tells that the two are
+/// one file, whatever it holds by now. The disk is asked only about a name that differs.
 fn respelled_files(space: &Json, root: &Path, walk: &Walk) -> HashMap<String, String> {
-	if !walk.capped {
-		return HashMap::new();
-	}
 	let folded = |rel: &str| composed(rel).to_lowercase();
 	let found: HashMap<String, &str> = walk.files.iter().map(|rel| (folded(rel), rel.as_str())).collect();
 	let on_disk = |rel: &str| fsx::real_path(&root.join(rel));
@@ -318,7 +323,7 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) 
 	}
 	let mut added: Vec<Json> = Vec::new();
 	let mut here: Vec<&Json> = Vec::new();
-	let mut unsettled: HashSet<String> = HashSet::new();
+	let mut unsettled: HashMap<&str, String> = HashMap::new();
 	let mut to_process: Vec<String> = Vec::new();
 	let mut settling = 0;
 	for (rel, sig) in sigs {
@@ -330,7 +335,7 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) 
 			if known_file(rel).is_none() {
 				settling += 1;
 			}
-			unsettled.insert(sig);
+			unsettled.insert(rel, sig);
 			continue;
 		}
 		if let Some(file) = known_file(rel) {
@@ -347,8 +352,7 @@ pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, scan: ScanFor) 
 	for id in &to_process {
 		enqueue_file(app, space_id, id);
 	}
-	// A rename keeps a file's time and size, so a gone file stays until one that has them settles.
-	gone.retain(|file| !file["statSig"].as_str().is_some_and(|sig| unsettled.contains(sig)));
+	gone.retain(|file| !may_be_unsettled(file, &unsettled, &respelled));
 	// The files of a folder that another was just linked in place of leave, even over the limit.
 	settle_changes(app, &record, added, &here, GoneFiles { files: gone, respelled, stay: walk.capped && !linking, replaced: scan == ScanFor::NewFolder }, !linking);
 }

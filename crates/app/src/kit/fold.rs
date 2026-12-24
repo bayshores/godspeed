@@ -55,6 +55,7 @@ pub(crate) fn fold(
 	if spec.card {
 		let count = spec.count.map(|count| Words::new(count, Role::Count, tokens.text.two).named(spec.page, &format!("{}-count", spec.thing)));
 		let head = Key::new(ctl(spec.page, &spec.thing), KeyKind::Row)
+			.aria_expanded(spec.open)
 			.w_full()
 			.min_h(px(40.))
 			.px(px(0.))
@@ -70,6 +71,7 @@ pub(crate) fn fold(
 	let count = spec.count.map(|count| Words::new(count, Role::Ui, tokens.text.three).upright().named(spec.page, &format!("{}-count", spec.thing)));
 	let chevron = chevron.child(PixelIcon::new(PixelGlyph::Chevron).rotate(degrees).color(tokens.text.three));
 	let head = Key::new(ctl(spec.page, &spec.thing), KeyKind::Row)
+		.aria_expanded(spec.open)
 		.w_full()
 		.h(tokens.size.key)
 		.px(px(HEAD_SIDE))

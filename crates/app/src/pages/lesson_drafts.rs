@@ -10,6 +10,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription
 use super::lesson::{Asking, LessonModel, LessonPage, LessonPlanSnapshot, Waits};
 use super::lesson_sent::{Held, SentPicks};
 use crate::derive::ideas::IdeaFacts;
+use crate::derive::lesson_box::COMPOSER_PLACEHOLDER;
 use crate::derive::spaces::move_offer;
 use crate::frame::Frame;
 use crate::kit::lesson::code_question::{CodeEditorBox, CodeEvent};
@@ -31,7 +32,11 @@ pub(super) struct LessonEditors {
 
 impl LessonEditors {
 	pub(super) fn new(window: &mut Window, cx: &mut Context<LessonPage>) -> Self {
-		let writing = cx.new(|cx| WritingBox::new(window, cx));
+		let writing = cx.new(|cx| {
+			let mut writing = WritingBox::new(window, cx);
+			writing.set_state(COMPOSER_PLACEHOLDER.into(), false, cx);
+			writing
+		});
 		let sub_writing = cx.subscribe(&writing, |page, _, event: &BoxEvent, cx| match event {
 			BoxEvent::Changed => {
 				page.sync_writing_box(cx);
@@ -252,6 +257,12 @@ impl LessonPage {
 		Some((chat_id.to_string(), draft))
 	}
 
+	/// What the learner has begun and not sent in the open chat, by question.
+	pub(super) fn begun_answers(&mut self, cx: &App) -> Vec<(SharedString, QuestionDraft)> {
+		let draft = self.take_current_draft(cx).map(|(_, draft)| draft).unwrap_or_default();
+		draft.questions.into_iter().map(|(id, held)| (id.into(), held)).collect()
+	}
+
 	/// Persists the current composer text, question selection/confidence, problem picks, written answer, and
 	/// modified code to `view-state.json` via `Frame`.
 	pub(crate) fn persist_draft(&mut self, cx: &mut Context<Self>) {
@@ -296,7 +307,7 @@ impl LessonPage {
 	/// Gives what a refused send `held` back to its chat, whether or not that one is open.
 	pub(super) fn keep_unsent(&mut self, chat_id: &SharedString, held: Held, why: String, cx: &mut Context<Self>) {
 		if let Some(answer) = held.answer {
-			self.keep_refused_answer(chat_id, answer, cx);
+			self.put_answer_back(chat_id, answer, cx);
 		}
 		self.keep_refused(chat_id, held.words, held.files, why, cx);
 	}
@@ -323,10 +334,9 @@ impl LessonPage {
 		self.push_notice(why, true, cx);
 	}
 
-	/// An answer sent in `chat_id` was refused after the learner left it. It waits under its question
-	/// there, picks and code included, unless a newer answer is begun, and shows at once when the
-	/// learner is already back.
-	fn keep_refused_answer(&mut self, chat_id: &SharedString, (call_id, held): (SharedString, QuestionDraft), cx: &mut Context<Self>) {
+	/// Puts an answer back under its question in `chat_id`, picks and code included, unless a newer one
+	/// is begun: a refused send's, or one End plan closed. It shows at once when that chat is open.
+	pub(super) fn put_answer_back(&mut self, chat_id: &SharedString, (call_id, held): (SharedString, QuestionDraft), cx: &mut Context<Self>) {
 		if self.chat_id.as_ref() != Some(chat_id) {
 			if let Some(frame) = self.frame.upgrade() {
 				let id = chat_id.to_string();
@@ -357,12 +367,12 @@ impl LessonPage {
 	}
 
 	/// Drops what the draft holds for a question or a problem that is open no longer, also one that
-	/// closed while the learner was elsewhere. `question` is the one the chat waits on now.
-	pub(super) fn drop_closed_drafts(&mut self, question: Option<SharedString>, cx: &mut Context<Self>) {
+	/// closed while the learner was elsewhere. `questions` are those still to be answered.
+	pub(super) fn drop_closed_drafts(&mut self, questions: &[SharedString], cx: &mut Context<Self>) {
 		let problem = self.homework.open_problem.as_ref().map(|open| open.tool_call_id.clone());
 		let Some(draft) = &mut self.saved_draft else { return };
 		let held = draft.questions.len();
-		draft.questions.retain(|id, _| [&question, &problem].into_iter().flatten().any(|open| **open == **id));
+		draft.questions.retain(|id, _| questions.iter().chain(&problem).any(|open| **open == **id));
 		if draft.questions.len() < held {
 			self.persist_draft(cx);
 		}

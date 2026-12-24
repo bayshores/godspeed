@@ -248,6 +248,17 @@ mod tests {
 	}
 
 	#[test]
+	fn a_folder_whose_name_ends_in_a_space_can_be_picked() {
+		let root = scratch_dir("vault-space-at-end");
+		let app = test_app(&root);
+		let vault = root.join("Notes ");
+		std::fs::create_dir_all(&vault).unwrap();
+		let status = change_vault(&app, &json!({ "path": vault.to_string_lossy() })).unwrap();
+		assert_eq!((status.state, status.folder.map(|f| f.path)), (VaultHealth::Ok, Some(vault.to_string_lossy().into_owned())));
+		assert!(change_vault(&app, &json!({ "path": "  " })).is_err(), "a path of spaces names no folder");
+	}
+
+	#[test]
 	fn only_a_note_that_could_not_be_written_is_told() {
 		let root = scratch_dir("vault-waiting");
 		let app = test_app(&root);

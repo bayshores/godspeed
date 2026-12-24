@@ -267,7 +267,7 @@ fn draw_signing_panel(state: &Entity<AgentSetupState>, prefix: &str, panel: Sign
 			.w_full()
 			.items_center()
 			.gap(px(8.))
-			.child(div().flex_1().min_w_0().child(field(PAGE, &format!("{prefix}-code"), &input, None, window, cx)))
+			.child(div().flex_1().min_w_0().child(field(PAGE, &format!("{prefix}-code"), "Code from your browser", &input, None, window, cx)))
 			.child(send_btn)
 	});
 	let action_keys = draw_row_keys(state, &format!("{prefix}-sign"), &panel.keys, busy, cx);

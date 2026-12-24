@@ -11,7 +11,7 @@ use gpui_kit::base::{FocusableExt as _, HourCycle, TimeField, TimeFieldSegment, 
 use gpui_kit::component::Size;
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Focusable as _, FontFeatures, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Focusable as _, FontFeatures, Role, SharedString, Stateful, Window, div, px};
 use jiff::civil::{Date, DateTime, Time};
 
 use super::field::{self, WellSpec};
@@ -98,7 +98,7 @@ pub(crate) fn date_field(
 		.text_size(tokens.type_.body.size)
 		.line_height(tokens.type_.body.line)
 		.text_color(tokens.text.one);
-	field::well(WellSpec { page, thing, focused, full_width: true, error }, div().flex_1().min_w_0().mx(-side).child(picker), window, cx)
+	field::well(WellSpec { page, thing, focused, full_width: true, error }, named_group(page, thing, "Date").flex_1().min_w_0().mx(-side).child(picker), window, cx)
 }
 
 /// A Quiet segmented time field built on `gpui_kit::base::TimeField` (zero border), using
@@ -128,7 +128,12 @@ pub(crate) fn time_field(page: &str, thing: &str, state: &Entity<TimeFieldState>
 			let seg_el = if seg.is_selected() { seg_el.bg(selected_bg) } else { seg_el };
 			seg_el.into_any_element()
 		});
-	field::well(WellSpec { page, thing, focused, full_width: false, error }, inner, window, cx)
+	field::well(WellSpec { page, thing, focused, full_width: false, error }, named_group(page, thing, "Time").child(inner), window, cx)
+}
+
+/// The library's date and time boxes take no name, so a group round each says what it holds.
+fn named_group(page: &str, thing: &str, name: &'static str) -> Stateful<Div> {
+	div().id(ElementId::Name(format!("{page}:{thing}:group").into())).role(Role::Group).aria_label(name)
 }
 
 #[cfg(test)]

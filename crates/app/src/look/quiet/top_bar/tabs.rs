@@ -232,6 +232,7 @@ pub(super) fn tab_tile(frame: Option<&Entity<Frame>>, tab: &Tab, crumb: Option<A
 	// Its name for screen readers says the tags its look has room for, also one the page says for it.
 	let label = std::iter::once(tab.name().to_string()).chain(tab.tags.iter().filter(|tag| !tag.no_room).map(|tag| tag.words.to_string())).collect::<Vec<_>>().join(", ");
 	let mut key = bar_tile::tile("nav", &thing, cx)
+		.role(gpui_kit::Role::Tab)
 		.aria_label(label)
 		.child(name_box)
 		.children(tags)

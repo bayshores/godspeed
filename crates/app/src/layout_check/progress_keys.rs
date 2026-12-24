@@ -14,7 +14,7 @@ use gs_json::json;
 
 use super::progress_views::{FULL, ON_A_PATH, SPARSE, many_deadlines, new_space, no_topics, progress_full};
 use super::reach::click_in_sight;
-use super::{HEIGHT, WIDE, open, place, settle, sidebar_shown, views};
+use super::{HEIGHT, WIDE, label_of, open, place, settle, sidebar_shown, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::keymap::Back;
@@ -138,6 +138,8 @@ fn the_sidebar_lists_every_chat_and_opens_one() {
 	settle(&mut cx, window);
 	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "a chat in the sidebar did not open");
 	assert!(sidebar_shown(&mut cx, window), "the sidebar stays beside the chat it opened");
+	let said = ["chat_a", "chat_old10"].map(|chat| label_of(&mut cx, window, ctl("sidebar", &format!("chat-{chat}"))).is_some_and(|name| name.ends_with(", open")));
+	assert_eq!(said, [true, false], "the open chat's row does not say that it is the one open");
 }
 
 /// One way to close the sidebar.

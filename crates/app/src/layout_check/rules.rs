@@ -2,8 +2,9 @@
 //! scheme) on one drawn frame. Each rule returns one line per breach, naming the element and the
 //! box it found.
 
-use gpui_kit::test::ElementSnapshot;
-use gpui_kit::{Bounds, ElementId, Pixels, Point, Size, point, px};
+use gpui_kit::test::{ElementSnapshot, TestQueryExt as _};
+use gpui_kit::{Bounds, ElementId, Pixels, Point, Size, Window, point, px};
+use gs_json::Json;
 
 use crate::kit::corner_card::{ROW_REACH, TITLE_RIGHT_RESERVE};
 use crate::kit::keys::{CORNER_MARK, LIT_MARK, ROW_MARK};
@@ -1073,25 +1074,49 @@ pub(super) fn no_pills(elements: &[ElementSnapshot]) -> Vec<String> {
 		.collect()
 }
 
-/// A key that holds a check box or an on-off mark says aloud what it is and whether it is ticked, as
-/// VoiceOver reads it: it has a ticked state, and a name of its own or words in it.
-pub(super) fn silent_ticks(elements: &[ElementSnapshot]) -> Vec<String> {
+/// The roles of what a learner presses, picks or types in, as the tree a screen reader reads writes them.
+const CONTROL_ROLES: &[&str] = &[
+	"Button", "CheckBox", "Switch", "RadioButton", "Tab", "Link", "MenuItem", "MenuItemCheckBox", "MenuItemRadio", "ListBoxOption", "TreeItem", "ComboBox",
+	"Slider", "TimeInput", "TextInput", "MultilineTextInput", "SearchInput", "PasswordInput",
+];
+
+/// The tree a screen reader reads of the frame last drawn, as JSON.
+fn read_tree(window: &Window) -> Json {
+	let tree = window.debug_a11y_tree_json().expect("the test's window draws no tree for a screen reader");
+	gs_json::parse(&tree).expect("the tree is written as JSON")
+}
+
+pub(super) fn heard(window: &Window, control: &ElementId) -> Option<String> {
+	let control = format!("{control:?}");
+	let tree = read_tree(window);
+	let (_, node) = tree["nodes"].as_obj()?.iter().find(|(_, node)| node["element_id"].as_str() == Some(control.as_str()))?;
+	node["aria"]["label"].as_str().map(str::to_owned)
+}
+
+/// Every control in the frame last drawn has a name for VoiceOver, which it says with the control:
+/// one it was given, the words drawn in it, or that of a group right round it. And `silent_ticks`.
+pub(super) fn silent_controls(window: &Window) -> Vec<String> {
+	let tree = read_tree(window);
+	let nodes = tree["nodes"].as_obj().expect("the tree has nodes");
+	let named = |node: &Json| node["aria"]["label"].as_str().is_some_and(|label| !label.trim().is_empty());
+	let groups = nodes.iter().map(|(_, node)| node).filter(|node| node["aria"]["role"].as_str() == Some("Group") && named(node));
+	let grouped: Vec<&str> = groups.flat_map(|group| group["children"].items()).filter_map(Json::as_str).collect();
+	let silent = nodes.iter().filter(|(id, node)| node["aria"]["role"].as_str().is_some_and(|role| CONTROL_ROLES.contains(&role)) && !named(node) && !grouped.contains(&id.as_str()));
+	let mut found: Vec<String> = silent.map(|(_, node)| format!("a {} with no name for VoiceOver: {}", node["aria"]["role"].as_str().unwrap_or_default(), node["element_id"].as_str().unwrap_or_default())).collect();
+	found.extend(silent_ticks(&window.elements()));
+	found
+}
+
+/// A key that holds a check box or an on-off mark says aloud whether it is ticked.
+fn silent_ticks(elements: &[ElementSnapshot]) -> Vec<String> {
 	elements
 		.iter()
 		.filter(|mark| matches!(mark.path().last(), Some(ElementId::Name(name)) if name.as_ref() == TICK_MARK))
 		.filter_map(|mark| {
-			let is = |id: &ElementId, kinds: &[&str]| matches!(id, ElementId::Name(name) if kinds.iter().any(|kind| name.starts_with(kind)));
-			let at = mark.path().iter().rposition(|id| is(id, &["ctl:"]))?;
+			let at = mark.path().iter().rposition(|id| matches!(id, ElementId::Name(name) if name.starts_with("ctl:")))?;
 			let key_path = &mark.path()[..=at];
 			let key = elements.iter().find(|element| element.path() == key_path)?;
-			let named = key.label().is_some_and(|label| !label.is_empty()) || elements.iter().any(|words| words.path().starts_with(key_path) && words.path().last().is_some_and(|id| is(id, &["txt:", "cut:"])));
-			let missing = match (named, key.checked().is_some()) {
-				(true, true) => return None,
-				(true, false) => "whether it is ticked",
-				(false, true) => "its name",
-				(false, false) => "its name or whether it is ticked",
-			};
-			Some(format!("a check box that does not say {missing}: {}", kit_name(&key_path[at])?))
+			key.checked().is_none().then(|| kit_name(&key_path[at])).flatten().map(|name| format!("a check box that does not say whether it is ticked: {name}"))
 		})
 		.collect()
 }
@@ -1491,8 +1516,8 @@ mod tests {
 	}
 
 	#[test]
-	fn a_key_with_a_check_box_says_its_name_and_whether_it_is_ticked() {
-		use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+	fn a_control_says_its_name_and_a_check_box_whether_it_is_ticked() {
+		use gpui_kit::test::TestWindowExt as _;
 		use gpui_kit::{AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Toggled, Window, div};
 
 		use crate::kit::ctl;
@@ -1513,15 +1538,16 @@ mod tests {
 		let mut found = cx
 			.update_window(window, |_, window, cx| {
 				window.render_frame(cx);
-				silent_ticks(&window.elements())
+				silent_controls(window)
 			})
 			.unwrap();
 		found.sort();
 		assert_eq!(
 			found,
 			[
-				"a check box that does not say its name or whether it is ticked: ctl:probe:bare",
-				"a check box that does not say its name: ctl:probe:no-name",
+				"a Button with no name for VoiceOver: Name(\"ctl:probe:bare\")",
+				"a Button with no name for VoiceOver: Name(\"ctl:probe:no-name\")",
+				"a check box that does not say whether it is ticked: ctl:probe:bare",
 				"a check box that does not say whether it is ticked: ctl:probe:no-state",
 			]
 		);

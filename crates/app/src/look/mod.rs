@@ -20,7 +20,7 @@ use gpui_kit::{App, Global, Hsla, Rgba, Window};
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 
-use self::derive_theme::{AppearanceSpec, derive_quiet_tokens};
+use self::derive_theme::{AppearanceSpec, DEFAULT_READING_FONT, derive_quiet_tokens};
 use self::ground::{Backdrop, Ground};
 use self::moves::{Move, Moves};
 use self::tokens::Tokens;
@@ -86,6 +86,9 @@ pub(crate) fn started(cx: &App) -> bool {
 /// Re-derives Quiet's tokens and GPUI Kit's theme for `spec` and refreshes active views.
 pub(crate) fn apply_appearance(spec: &AppearanceSpec, cx: &mut App) {
 	let mut tokens = derive_quiet_tokens(spec);
+	if !fonts::loads(&tokens.fonts.reading, cx) {
+		tokens.fonts.reading = DEFAULT_READING_FONT.into();
+	}
 	// The tint and the second ink belong to the open space, and the background is shown apart
 	// (`show_backdrop`), so a change of text size or face keeps them.
 	let (tint, spot, ground, frost, backdrop, leaving) = (cx.look().tokens.tint, cx.look().tokens.active_spot, cx.look().tokens.ground, cx.look().tokens.frost, cx.look().backdrop.clone(), cx.look().leaving.clone());

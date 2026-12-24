@@ -135,6 +135,7 @@ impl Render for CodeEditorBox {
 					.p(px(4.))
 					.child(
 						Editor::new(&self.state)
+							.aria_label("Your code")
 							.h(px(EDITOR_HEIGHT))
 							.appearance(false)
 							.bordered(false)

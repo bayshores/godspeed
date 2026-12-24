@@ -74,7 +74,7 @@ pub(crate) fn homework_card(
 	};
 	let p_assign = page.clone();
 	let picker = select(
-		SelectSpec { id: "hw-assignment".into(), page: DETAIL_PAGE, thing: "hw-assignment".into(), placeholder, options, picked },
+		SelectSpec { id: "hw-assignment".into(), page: DETAIL_PAGE, thing: "hw-assignment".into(), name: "Assignment file".into(), placeholder, options, picked },
 		Rc::new(move |idx, _, cx| {
 			let chosen = idx
 				.checked_sub(1)

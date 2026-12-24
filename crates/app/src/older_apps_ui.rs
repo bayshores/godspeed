@@ -51,8 +51,8 @@ impl Render for BackupView {
 			.p(px(24.))
 			.justify_center()
 			.gap(px(12.))
-			.child(Words::new("Backing up your godspeed data", Role::Section, tokens.text.one).medium())
-			.child(Words::new(status, Role::Ui, tokens.text.two))
+			.child(Words::new("Backing up your godspeed data", Role::Section, tokens.text.one).medium().named("backup", "title"))
+			.child(Words::new(status, Role::Ui, tokens.text.two).named("backup", "status"))
 			.child(
 				div()
 					.w_full()

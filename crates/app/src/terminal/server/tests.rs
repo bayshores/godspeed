@@ -522,6 +522,29 @@ fn a_folder_with_no_chat_goes_on_with_a_chat_of_its_space_picked_by_number() {
 	assert_eq!(desk.terminal().read_to(PROMPT), format!("godspeed\nBack in \"Arrays\" with {teacher}, in CSE 29.\n{HOW_TO_BEGIN_ANOTHER}\n\nIndex it like an array.\n\n> "));
 }
 
+#[test]
+fn a_number_that_is_not_on_the_list_of_chats_begins_no_chat() {
+	let desk = Desk::bare("cse29-slip");
+	let teacher = teacher_name(&desk.app);
+	let space_id = desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+	for title in ["Arrays", "Structs"] {
+		desk.app.stores.chats.create_chat(title, Some("study"), Some(&space_id), None, &[]).unwrap();
+		std::thread::sleep(Duration::from_millis(5));
+	}
+	let folder = desk.code.to_string_lossy().into_owned();
+
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	screen.type_line("1.");
+	assert_eq!(screen.read_to(PROMPT), format!("{ASK_TOPIC}\nOr go on with one:\n  1. Structs\n  2. Arrays\n> "), "a space is picked as the list writes its number");
+	screen.type_line("7");
+	assert_eq!(screen.read_to(PROMPT), "Type a number of the list, or what you want to work on.\n> ");
+	assert!(folder_chat(&desk.app, &folder).is_none(), "no chat begins");
+	assert!(!desk.agent.sent().iter().any(|message| message["type"].as_str() == Some("send")), "the teacher hears nothing");
+	screen.type_line("1.");
+	assert!(screen.read_to(PROMPT).starts_with(&format!("Back in \"Structs\" with {teacher}, in CSE 29.")));
+}
+
 /// For a second, no answer to a card reaches the stand-in agent, and the card still waits.
 fn never_answered(desk: &Desk, chat_id: &str) {
 	for _ in 0..200 {

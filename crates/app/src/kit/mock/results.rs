@@ -197,7 +197,8 @@ fn question_card(
 	let go_label = if busy_here { format!("Opening with {teacher}…") } else { format!("Go over it with {teacher}") };
 	let go_page = page.clone();
 	let qid = q.id.clone();
-	let mut go_key = keys::plain("mock", &format!("go-over-{}", q.id), go_label, cx);
+	let go_said = format!("Question {number}, {go_label}");
+	let mut go_key = keys::plain("mock", &format!("go-over-{}", q.id), go_label, cx).aria_label(go_said);
 	if any_busy {
 		go_key = go_key.disabled(true);
 	} else {

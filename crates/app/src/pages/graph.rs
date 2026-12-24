@@ -560,11 +560,15 @@ impl GraphPage {
 		self.carry_view(&data, self.data_version.wrapping_add(1), cx.background_executor().now());
 		// Before the check for a topic that is gone, which forgets the view to go back to.
 		self.follow_open_fact(&data, cx);
-		if let Some(tid) = &self.selected_topic
-			&& !data.topics.iter().any(|t| &t.id == tid)
+		if let Some(tid) = self.selected_topic.clone()
+			&& !data.topics.iter().any(|t| t.id == tid)
 		{
-			if matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if id == tid) {
+			if matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if *id == tid) {
 				self.pending_flight = None;
+			}
+			// A camera on the topic would stay zoomed in on the empty spot it leaves.
+			if self.cam_topic.as_ref() == Some(&tid) {
+				self.fly_whole(cx);
 			}
 			self.selected_topic = None;
 			self.saved_back = None;

@@ -62,7 +62,7 @@ fn session_bar_crumb(
 			.pr(px(8.))
 			.occlude()
 			.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-			.child(field::in_bar("head", "rename-field", rename_field, error.clone(), window, cx))
+			.child(field::in_bar("head", "rename-field", "Lesson title", rename_field, error.clone(), window, cx))
 			.into_any_element();
 	}
 	let max_w = px(between_looks(TITLE_ROOM.0, TITLE_ROOM.1, wide));

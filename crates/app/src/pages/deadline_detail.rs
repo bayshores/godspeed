@@ -372,8 +372,10 @@ impl DeadlineDetailPage {
 		}
 	}
 
+	/// Closes the mock box, and a refusal it says goes with it.
 	pub(crate) fn close_mock_box(&mut self, cx: &mut Context<Self>) {
 		self.mock_box_open = false;
+		self.mock_error = None;
 		cx.notify();
 	}
 

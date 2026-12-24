@@ -18,7 +18,7 @@ use gs_json::json;
 use super::pixels::{Seen, asked_film, bounds_of, crop, ink_in, keep_film, max_channel_diff, mean_light, mid_frames, never_cut, sample_pixel, seen};
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, open_in, settle, step_frame, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, heard, hide_sidebar, open_in, settle, step_frame, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -472,6 +472,21 @@ fn a_choice_and_a_key_answered_under_the_pointer_let_go_of_its_white_over_frames
 		assert!(at_rest >= 6, "{what} shows no white under the pointer ({rest_hover:?} against {rest_plain:?})");
 		assert!(left * 2 > at_rest, "{what} let go of the pointer's white at once: {left} of {at_rest} is left on the first frame");
 	}
+}
+
+/// An answered Quick check says which option was right and which pick was wrong, which are shown by
+/// their colors.
+#[test]
+fn an_answered_option_is_read_with_its_grade() {
+	let (mut cx, window, frame) = open_space_composer(1440., false);
+	cx.update(|cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![super::screens_phase3_regressions::quick_check_question(false)], true, cx));
+	});
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("study", "quick-choice-1"));
+	let read = [0, 1].map(|at| heard(&mut cx, window, &ctl("study", &format!("quick-a0-choice-{at}"))));
+	assert_eq!(read.each_ref().map(Option::as_deref), [Some("A, Base rate matters, right"), Some("B, Likelihood alone suffices, wrong")]);
 }
 
 /// A question with several right answers, answered by picking and pressing Check: the key just

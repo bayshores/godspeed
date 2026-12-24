@@ -7,7 +7,7 @@ use std::time::Instant;
 use gpui_kit::{Context, SharedString, Window};
 
 use super::graph::{CachedScene, GraphPage};
-use super::graph_spaces::{Spaces, anchor_origin};
+use super::graph_spaces::anchor_origin;
 use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_sketched_topic, cam_on_topic, clamp_cam, ease_out_cubic, home_cam, is_near, kept_view, nothing_grouped, pitch_of, view_rect, zoom_centered, zoomed};
 use crate::derive::graph_figures::{Figures, count_in_view};
 use crate::derive::graph_layout::{Cluster, Sky};
@@ -163,16 +163,21 @@ impl GraphPage {
 			})
 		};
 		if let Some(target) = target {
-			self.pending_flight = None;
-			self.cam_topic = None;
-			self.start_flight(target, cx);
+			self.fly_by_hand(target, cx);
 		}
+	}
+
+	/// Flies to a view the learner's own keys asked for, which follows no topic.
+	pub(super) fn fly_by_hand(&mut self, view: Cam, cx: &mut Context<Self>) {
+		self.pending_flight = None;
+		self.cam_topic = None;
+		self.start_flight(view, cx);
 	}
 
 	/// Flies back out to the whole space. On the way back from all spaces, whose picture is still
 	/// drawn, the whole is the open space's part of it: the camera carries over to the open space alone.
 	pub(crate) fn fly_whole(&mut self, cx: &mut Context<Self>) {
-		if self.spaces != Spaces::All && self.shows_all() && self.fly_to_open_space(cx) {
+		if self.on_way_back() && self.fly_to_open_space(cx) {
 			return;
 		}
 		self.cam_topic = None;
@@ -221,6 +226,7 @@ impl GraphPage {
 		} else if let Some(id) = topic_id {
 			self.keep_way_back();
 			self.selected_topic = Some(id.clone());
+			self.keyed_topic = Some(id.clone());
 			self.fly_to_topic(&id, cx);
 		}
 		cx.notify();
@@ -253,6 +259,7 @@ impl GraphPage {
 				is_near(pitch_of(c, s.frame, s.nn), c.z) && self.selected_topic.as_ref() == Some(&tid)
 			});
 			self.selected_topic = Some(tid.clone());
+			self.keyed_topic = Some(tid.clone());
 			if !already_near {
 				self.fly_to_topic(&tid, cx);
 			}
@@ -268,6 +275,10 @@ impl GraphPage {
 		let Some(topic) = self.selected_fact.as_deref().and_then(|id| topic_of_fact(data, id)) else { return };
 		self.keep_way_back();
 		let Some(old) = self.selected_topic.replace(topic.clone()).filter(|old| *old != topic) else { return };
+		// Keys that an arrow took to another topic stay there.
+		if self.keyed_topic.as_ref() == Some(&old) {
+			self.keyed_topic = Some(topic.clone());
+		}
 		if self.cam_topic.as_ref() == Some(&old) || matches!(&self.pending_flight, Some(PendingFlight::Topic(id)) if *id == old) {
 			self.fly_to_topic(&topic, cx);
 		}
@@ -307,12 +318,12 @@ fn resolve_target(s: &CachedScene, pending: &PendingFlight) -> Option<Cam> {
 	}
 }
 
-/// `cur` as it looked on `before`, carried to `after`, whose sky was laid out anew: the topic
-/// nearest its middle keeps its place in the canvas.
+/// `cur` as it looked on `before`, carried to `after`, whose sky was laid out anew: of the topics
+/// `after` still has, the one nearest its middle keeps its place in the canvas.
 fn view_on_new_sky(cur: Cam, before: &CachedScene, after: &CachedScene) -> Option<Cam> {
 	let off = |k: &Cluster| (k.cx - cur.x).hypot(k.cy - cur.y);
-	let near = before.sky.clusters.iter().min_by(|a, b| off(a).total_cmp(&off(b)))?;
-	let moved = after.sky.cluster(&near.topic_id)?;
+	let kept = before.sky.clusters.iter().filter_map(|k| Some((k, after.sky.cluster(&k.topic_id)?)));
+	let (near, moved) = kept.min_by(|(a, _), (b, _)| off(a).total_cmp(&off(b)))?;
 	Some(kept_view(cur, (before.frame, after.frame), ((near.cx, near.cy), (moved.cx, moved.cy))))
 }
 

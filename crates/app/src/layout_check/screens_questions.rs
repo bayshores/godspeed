@@ -13,7 +13,7 @@ use gs_json::json;
 
 use super::lesson_fixture::{CHAT_ID, arrival_record, choice_question};
 use super::reach::press_counted;
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, tab_to, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, heard, open_in, settle, tab_order, tab_to, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::files_in::tests::answer_picker;
@@ -448,6 +448,34 @@ fn space_after_an_arrow_picks_only_the_walked_choice_of_a_pick_all_question() {
 	}
 	let picked = picked(&mut cx, &frame);
 	assert_eq!(picked, [1], "Space did not pick the one choice the arrow walked to");
+}
+
+/// What a screen reader reads for an option, picked or not: its letter, its words and the line under
+/// them, each once and none left out, also when they are drawn with a formula or are only signs.
+#[test]
+fn an_option_is_read_with_all_its_words() {
+	let asked = json!({
+		"type": "check",
+		"question": "What fits?",
+		"multiSelect": true,
+		"options": [
+			{ "label": "How **likely** $D$ is", "value": "d", "description": "Given a positive test" },
+			{ "label": "+", "value": "plus" },
+			{ "label": "C++", "value": "c" }
+		],
+		"correctAnswer": ["d"],
+		"explanation": "It weights the prior."
+	});
+	let (mut cx, window, _frame) = open_lesson_with_question(1100., build_pending_question("call_read", None, "quiz", &asked), None);
+	let choices = [0, 1, 2].map(|at| ctl("lesson", &format!("choice-{at}")));
+	let read = choices.clone().map(|choice| heard(&mut cx, window, &choice).expect("the option is read"));
+	let (letters, mut words): (Vec<_>, Vec<_>) = read.iter().map(|read| read.split_once(", ").expect("a letter, then the words")).unzip();
+	words.sort_unstable();
+	assert_eq!((letters, words), (vec!["A", "B", "C"], vec!["+", "C++", "How likely $D$ is, Given a positive test"]));
+	for choice in &choices {
+		click_and_settle(&mut cx, window, choice.clone());
+	}
+	assert_eq!(choices.map(|choice| heard(&mut cx, window, &choice).expect("the picked option is read")), read);
 }
 
 /// Code that fits a code question's box has nothing below it to scroll to.

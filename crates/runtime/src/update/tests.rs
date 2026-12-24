@@ -1,6 +1,6 @@
-//! Updating on stand-in programs: a `claude` that updates itself, and a `codex` in npm's global
-//! folder, in Homebrew's, or elsewhere, beside stand-in `npm` and `brew`. Each stand-in keeps its
-//! version in a file the update rewrites. No test starts a real agent, npm or Homebrew.
+//! Updating on stand-in programs: an agent that updates itself, or that sits in npm's global folder
+//! or in Homebrew's, beside stand-in `npm` and `brew`. Each stand-in keeps its version in a file the
+//! update rewrites. No test starts a real agent, npm or Homebrew.
 
 use super::*;
 use crate::stand_ins::Programs;
@@ -106,15 +106,19 @@ async fn an_update_ends_though_a_program_it_started_goes_on() {
 	assert!(began.elapsed().as_secs() < 20, "the update waited for the program it left running");
 }
 
-/// A stand-in program at `file` under the folder, with `codex` on the PATH linking to it, as npm
-/// and Homebrew link the programs they install.
+/// A stand-in program running `script` at `file` under the folder, with `name` on the PATH linking
+/// to it, as npm and Homebrew link the programs they install.
+fn linked(programs: Programs, name: &str, file: &str, script: &str) -> Programs {
+	std::fs::create_dir_all(programs.0.join(file).parent().unwrap()).unwrap();
+	let programs = programs.add(file, script);
+	std::os::unix::fs::symlink(programs.0.join(file), programs.0.join(name)).unwrap();
+	programs
+}
+
 fn linked_codex(programs: Programs, file: &str) -> Programs {
 	let dir = programs.0.display().to_string();
 	gs_base::fsx::write_text_atomic(&programs.0.join("version"), "0.150.0\n").unwrap();
-	std::fs::create_dir_all(programs.0.join(file).parent().unwrap()).unwrap();
-	let programs = programs.add(file, &format!("echo \"codex-cli $(cat '{dir}/version')\"\n"));
-	std::os::unix::fs::symlink(programs.0.join(file), programs.0.join("codex")).unwrap();
-	programs
+	linked(programs, "codex", file, &format!("echo \"codex-cli $(cat '{dir}/version')\"\n"))
 }
 
 /// `npm` and `brew` naming their folders under the stand-ins' folder; an install or upgrade
@@ -145,14 +149,72 @@ async fn codex_from_homebrew_updates_with_brew() {
 	assert_eq!(asked(&programs), "upgrade codex\n");
 }
 
-#[tokio::test]
-async fn codex_installed_another_way_is_left_to_the_learner_with_the_command() {
-	let programs = npm_and_brew(linked_codex(Programs::new("update-other"), "downloads/codex"), "npm-global/lib/node_modules");
+/// A `codex` neither npm nor Homebrew installed, beside both, whose own `update` runs `script`.
+fn codex_of_another_installer(name: &str, script: &str) -> Programs {
+	let programs = Programs::new(name);
+	let dir = programs.0.display().to_string();
+	gs_base::fsx::write_text_atomic(&programs.0.join("version"), "0.150.0\n").unwrap();
 	for folder in ["npm-global/lib/node_modules", "homebrew/Caskroom"] {
 		std::fs::create_dir_all(programs.0.join(folder)).unwrap();
 	}
-	assert!(matches!(programs.codex_runtime(None).update().await, Ok(Update::Unknown { command: CODEX_NPM })));
-	assert_eq!(asked(&programs), "", "nothing ran");
+	let codex = format!("dir='{dir}'\ncase \"$1\" in\n--version) echo \"codex-cli $(cat \"$dir/version\")\" ;;\nupdate) {script} ;;\nesac\n");
+	npm_and_brew(linked(programs, "codex", "codex-packages/codex", &codex), "npm-global/lib/node_modules")
+}
+
+#[tokio::test]
+async fn codex_from_another_installer_updates_itself() {
+	let programs = codex_of_another_installer("update-codex-own", "echo 0.170.0 > \"$dir/version\"; echo 'Updated Codex'");
+	assert_eq!(ran(programs.codex_runtime(None).update().await).await, ("codex update", vec!["Updated Codex".to_owned()], Ok(())));
+	assert_eq!(asked(&programs), "", "neither npm nor Homebrew installs a second Codex");
+}
+
+#[tokio::test]
+async fn a_codex_that_cannot_update_itself_says_why_and_offers_its_own_command() {
+	let why = "Could not detect the Codex installation method.";
+	let programs = codex_of_another_installer("update-codex-fails", &format!("echo '{why}' >&2; exit 1"));
+	let (command, _, ended) = ran(programs.codex_runtime(None).update().await).await;
+	assert_eq!((command, ended), ("codex update", Err(why.to_owned())));
+	assert_eq!(asked(&programs), "", "neither npm nor Homebrew installs a second Codex");
+}
+
+/// `name` in the folder of Homebrew's `cask`, saying `old` until Homebrew upgrades that cask to
+/// `new`. Its own update changes nothing and names Homebrew.
+fn from_cask(cask: &str, name: &str, old: &str, new: &str) -> Programs {
+	let programs = Programs::new(&format!("update-cask-{cask}"));
+	let dir = programs.0.display().to_string();
+	gs_base::fsx::write_text_atomic(&programs.0.join("version"), &format!("{old}\n")).unwrap();
+	let agent = format!("case \"$1\" in\n--version) cat '{dir}/version' ;;\nupdate) echo '{name} is managed by Homebrew.' ;;\nesac\n");
+	linked(programs, name, &format!("homebrew/Caskroom/{cask}/{old}/{name}"), &agent)
+		.add("brew", &format!("echo \"$*\" >> '{dir}/asked'; echo {new} > '{dir}/version'; echo \"Upgraded $3\"\n"))
+}
+
+#[tokio::test]
+async fn an_agent_from_a_homebrew_cask_is_upgraded_by_homebrew() {
+	for cask in ["claude-code", "claude-code@latest"] {
+		let programs = from_cask(cask, "claude", "2.1.327", "2.1.340");
+		let command = format!("brew upgrade --cask {cask}");
+		let (ran_command, lines, ended) = ran(programs.claude_runtime(None).update().await).await;
+		assert_eq!((ran_command, lines, ended), (command.as_str(), vec![format!("Upgraded {cask}")], Ok(())));
+		assert_eq!(asked(&programs), format!("upgrade --cask {cask}\n"), "Homebrew is asked nothing else");
+	}
+	let programs = from_cask("antigravity-cli", "agy", "1.5.20", "1.6.1");
+	let (command, _, ended) = ran(programs.antigravity_runtime(None).update().await).await;
+	assert_eq!((command, ended), ("brew upgrade --cask antigravity-cli", Ok(())));
+	assert_eq!(asked(&programs), "upgrade --cask antigravity-cli\n");
+}
+
+// WinGet's own folders, as it makes them on Windows: a link to the program in the package's folder.
+#[tokio::test]
+async fn a_claude_code_from_winget_is_upgraded_by_winget() {
+	let programs = Programs::new("update-winget");
+	let dir = programs.0.display().to_string();
+	gs_base::fsx::write_text_atomic(&programs.0.join("version"), "2.1.327\n").unwrap();
+	let agent = format!("case \"$1\" in\n--version) cat '{dir}/version' ;;\nupdate) echo 'Claude is up to date!' ;;\nesac\n");
+	let programs = linked(programs, "claude", "Microsoft/WinGet/Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe", &agent)
+		.add("winget", &format!("echo \"$*\" >> '{dir}/asked'; echo 2.1.340 > '{dir}/version'; echo 'Successfully installed'\n"));
+	let (command, lines, ended) = ran(programs.claude_runtime(None).update().await).await;
+	assert_eq!((command, lines, ended), (CLAUDE_WINGET, vec!["Successfully installed".to_owned()], Ok(())));
+	assert_eq!(asked(&programs), format!("{}\n", CLAUDE_WINGET.strip_prefix("winget ").unwrap()));
 }
 
 // The choice alone, since an environment always looks in Homebrew's own folders too: on a computer

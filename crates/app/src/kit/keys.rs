@@ -15,7 +15,7 @@ use super::key_ranks::{RankInput, animate_key, lit_at_rest, washed_white};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, TipPlace, Words, bar_width_of};
 use super::press::Grip;
-use super::{ctl, focus, keymap, press};
+use super::{ctl, focus, keymap, press, says_open};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 
@@ -336,10 +336,15 @@ impl Selectable for Key {
 
 impl super::popup::Trigger for Key {
 	/// While its pop-up is open the key shows pressed, never lit, whether or not it was picked:
-	/// lit is only for the one main action of a view.
-	fn opened(mut self) -> Key {
-		self.tip = None;
+	/// lit is only for the one main action of a view. Its tip goes, and the name the tip gave stays.
+	fn opened(mut self, open: bool) -> Key {
+		self.a11y_expanded = Some(open);
+		if !open {
+			return self;
+		}
 		self.cut_tip = None;
+		let tip = self.tip.take();
+		self.a11y_label = self.a11y_label.or(tip);
 		self.picked = false;
 		self.pending = true;
 		self
@@ -404,7 +409,7 @@ impl RenderOnce for Key {
 		let row_mark = self.list_row.then(|| div().id(ROW_MARK).absolute().test_support());
 		let corner_mark = self.corner.map(|corner| div().id(ElementId::Name(format!("{CORNER_MARK}{}", f32::from(corner)).into())).absolute().test_support());
 		let mut key = self.base.relative().children(backdrop).child(scaled(content, scale)).children(lit_mark).children(row_mark).children(corner_mark).id(self.id);
-		let a11y_fallback = self.tip.clone().or_else(|| self.cut_tip.as_ref().map(|(t, _, _)| t.clone()));
+		let a11y_fallback = self.tip.clone();
 		key = apply_a11y(key, self.a11y_role, self.a11y_label.or(a11y_fallback), self.picked, self.a11y_expanded, self.a11y_toggled);
 		let stop_drag = self.kind.in_bar() && !self.system_mouse && (self.on_click.is_some() || self.disabled);
 		let mut key = wire_pointer(key, &pointer, self.disabled, stop_drag, cx);
@@ -490,7 +495,7 @@ fn apply_a11y(
 		key = key.aria_selected(picked);
 	}
 	if let Some(expanded) = expanded {
-		key = key.aria_expanded(expanded);
+		key = says_open(key, expanded);
 	}
 	if let Some(toggled) = toggled {
 		key = key.aria_toggled(toggled);
@@ -716,8 +721,12 @@ mod tests {
 	fn an_open_pop_up_takes_its_keys_tooltip_away() {
 		use super::super::popup::Trigger as _;
 		let key = Key::new(ctl("test", "plus"), KeyKind::Bar).tip("Study something new or add a space");
-		assert!(key.tip.is_some());
-		assert!(key.opened().tip.is_none(), "an open pop-up's key still shows its tooltip over it");
+		let shut = key.opened(false);
+		assert!(shut.tip.is_some() && shut.a11y_expanded == Some(false));
+		let open = shut.opened(true);
+		assert!(open.tip.is_none(), "an open pop-up's key still shows its tooltip over it");
+		assert_eq!(open.a11y_label.as_deref(), Some("Study something new or add a space"), "an open pop-up's key lost its name");
+		assert_eq!(open.a11y_expanded, Some(true));
 	}
 
 	#[test]
@@ -726,7 +735,7 @@ mod tests {
 		use gpui_kit::base::Selectable as _;
 		// The pop-up's host picks its trigger while open, then tells it it is open.
 		for kind in [KeyKind::Bar, KeyKind::Tile, KeyKind::Row, KeyKind::Quiet] {
-			let open = Key::new(ctl("test", "more"), kind).selected(true).opened();
+			let open = Key::new(ctl("test", "more"), kind).selected(true).opened(true);
 			assert!(!open.picked && open.pending, "a {kind:?} key whose pop-up is open is lit");
 		}
 	}

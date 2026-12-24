@@ -245,6 +245,7 @@ pub(crate) fn draw_tray(tray: &AttachmentTray, on_remove: impl Fn(u64, &mut App)
 				let on_remove = on_remove.clone();
 				let id = item.id;
 				keys::quiet("lesson", &format!("remove-file-{at}"), "Remove", cx)
+					.aria_label(format!("Remove, {}", item.attachment.name))
 					.on_click(move |_, _, cx| on_remove(id, cx))
 			};
 			h_flex()

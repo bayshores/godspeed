@@ -20,7 +20,7 @@ use super::screens_deadlines::prepare_deadline_detail;
 use super::screens_graph::prepare_space_graph;
 use super::screens_mock::prepare_running_text;
 use super::screens_one_window::{PROB, one_window_snapshot, shows};
-use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, open_in, settle, show_sidebar, sidebar_shown, tab_order};
+use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, hide_sidebar, label_of, open_in, settle, show_sidebar, sidebar_shown, tab_order};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -216,6 +216,8 @@ fn check_mock_exam_whole_window(now: i64) {
 	// Step to question 3, which has nothing written, so Next question is the lit key (Pick A space color).
 	click_and_settle(&mut cx, window, ctl("mock", "q-3"));
 	settle(&mut cx, window);
+	let said = label_of(&mut cx, window, ctl("mock", "q-3")).unwrap_or_default();
+	assert!(said.starts_with("Question 3, "), "the number says no more than itself: {said}");
 
 	assert!(!shows(&mut cx, window, reg("mock:bar")), "Legacy secondary exam_bar must be removed");
 	assert!(!shows(&mut cx, window, ctl("head", "sidebar")), "Files ⌘B must stay hidden during a mock exam");
