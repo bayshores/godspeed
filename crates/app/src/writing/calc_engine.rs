@@ -600,6 +600,10 @@ mod tests {
 			("solve sqrt(x-a) + sqrt(x) = 20 for x", None),
 			("solve sqrt(x-6) = sqrt(6x+7)", None),
 			("solve (x+1)*sqrt(x-2) = 0", Some("x=2")),
+			("solve (x-5)*sqrt(x-100)*sqrt(101-x) = 0", Some("x=100\\text{ or }x=101")),
+			// Their conditions hold for an a from -1 to 0, where a root never is.
+			("solve sqrt(sin(x)) = a for x", None),
+			("solve sqrt(1-cos(x)) = a for x", None),
 			("solve sqrt(x+a) + sqrt(x) = b + ln(a) for x", None),
 			("solve ln(x) + ln(a) = 2 for x", Some("x=\\frac{e^{2}}{a}")),
 			("solve ln(x) = b - ln(a) for x", Some("x=\\frac{e^{b}}{a}")),
@@ -643,6 +647,9 @@ mod tests {
 			// The engine's other solutions are complex numbers.
 			("solve |x^3 - k| = 5 for x", "x=\\sqrt[3]{k+5}\\text{ or }x=\\sqrt[3]{k-5}"),
 			("solve |x^2| = a^2 for x", "x=\\vert a\\vert\\text{ or }x=-\\vert a\\vert"),
+			// Neither the b nor the d alone on one side has a type the engine knows.
+			("solve sqrt(x^2-9) = b for x", "x=\\sqrt{b^2+9}\\text{ where }0\\le b\\text{ or }x=-\\sqrt{b^2+9}\\text{ where }0\\le b"),
+			("solve sqrt((x-a)^2+c^2) = d for x", "x=a+\\sqrt{d^2-c^2}\\text{ where }0\\le d\\text{ or }x=a-\\sqrt{d^2-c^2}\\text{ where }0\\le d"),
 			("solve |x^2| = a^2 + b^2 for x", "x=\\sqrt{a^2+b^2}\\text{ or }x=-\\sqrt{a^2+b^2}"),
 			// Nobody can tell whether the condition holds when the letter under its root is below 0.
 			("solve $v = \\sqrt{2gh}$ for h", "h=\\frac{v^2}{2g}\\text{ where }0\\le\\frac{\\sqrt{2}v}{2\\sqrt{g}}"),
@@ -666,6 +673,7 @@ mod tests {
 			("solve ln(x+1) = ln(k-x^2) for x", "x=\\frac{1}{2}\\sqrt{4k-3}-\\frac{1}{2}\\text{ or }x=-\\frac{1}{2}\\sqrt{4k-3}-\\frac{1}{2}"),
 			("solve sqrt(k*x+1) = sqrt(k-x^2) for x", "x=\\frac{1}{2}(\\sqrt{k^2+4k-4}-k)\\text{ or }x=\\frac{1}{2}(-k-\\sqrt{k^2+4k-4})"),
 			("solve (x-k)*sqrt(x-5)*sqrt(6-x) = 0 for x", "x=k\\text{ or }x=5\\text{ or }x=6"),
+			("solve (x-k)*sqrt(x-20)*sqrt(21-x) = 0 for x", "x=k\\text{ or }x=20\\text{ or }x=21"),
 			// The inside of a root is 0 at the solution, which rounding can bring below 0.
 			("solve sqrt(x^2-p^2) = sqrt(x+p) for x", "x=\\frac{1}{2}(\\sqrt{4p^2+4p+1}+1)\\text{ or }x=\\frac{1}{2}-\\frac{1}{2}\\sqrt{4p^2+4p+1}"),
 			("solve sqrt(x^2+b*x) = sqrt(x) for x", "x=\\frac{1}{2}(-b+\\sqrt{(b-1)^2}+1)\\text{ or }x=\\frac{1}{2}(-b-\\sqrt{(b-1)^2}+1)"),

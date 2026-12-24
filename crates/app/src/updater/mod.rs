@@ -192,8 +192,7 @@ impl UpdaterHandle {
 			let _task = tasks::spawn("updater loop", async move {
 				let mut failed = 0;
 				loop {
-					bg.run_check(false).await;
-					failed = if bg.snapshot().status == UpdateStatus::Error { failed + 1 } else { 0 };
+					failed = if bg.run_check(false).await { 0 } else { failed + 1 };
 					clock::sleep(next_check_in(failed)).await;
 				}
 			});
@@ -275,56 +274,45 @@ impl UpdaterHandle {
 		let _ = self.inner.watch_tx.send(snap);
 	}
 
-	fn publish_error(&self, err: &str) {
-		eprintln!("updater error: {err}");
-		self.publish(UpdateStatus::Error, None, None);
-	}
-
 	/// Executes one check + download + signature-verify cycle under the single-flight `busy` guard.
-	pub(crate) async fn run_check(&self, manual: bool) {
+	/// False when it failed, or when another check was running, which may fail as well.
+	pub(crate) async fn run_check(&self, manual: bool) -> bool {
 		if !self.core().try_begin() {
-			return;
+			return false;
 		}
-		if manual || auto_update_enabled(&self.inner.config.settings_path) {
-			self.check_and_download().await;
+		let checked = if manual || auto_update_enabled(&self.inner.config.settings_path) {
+			self.check_and_download().await
 		} else {
 			eprintln!("auto-update: automatic check skipped (turned off in Settings)");
+			Ok(())
+		};
+		if let Err(err) = &checked {
+			eprintln!("updater error: {err}");
+			self.publish(UpdateStatus::Error, None, None);
 		}
 		self.core().busy = false;
+		checked.is_ok()
 	}
 
-	async fn check_and_download(&self) {
+	async fn check_and_download(&self) -> Result<(), String> {
 		self.publish(UpdateStatus::Checking, None, None);
-		let Some(target) = self.inner.config.target else {
-			return self.publish_error("unsupported platform target");
-		};
-		let client = match reqwest::Client::builder().user_agent(format!("godspeed/{}", self.inner.config.current_version)).timeout(HTTP_TIMEOUT).build() {
-			Ok(c) => c,
-			Err(err) => return self.publish_error(&err.to_string()),
-		};
-		let feed_text = match fetch_text(&client, &self.inner.config.endpoint).await {
-			Ok(text) => text,
-			Err(err) => return self.publish_error(&err),
-		};
-		let entry = match parse_feed_for_target(&feed_text, target) {
-			Ok(Some(entry)) if is_newer_version(&self.inner.config.current_version, &entry.version) => entry,
-			Ok(_) => return self.publish(UpdateStatus::UpToDate, None, None),
-			Err(err) => return self.publish_error(&err),
+		let target = self.inner.config.target.ok_or("unsupported platform target")?;
+		let client = reqwest::Client::builder().user_agent(format!("godspeed/{}", self.inner.config.current_version)).timeout(HTTP_TIMEOUT).build().map_err(|err| err.to_string())?;
+		let feed_text = fetch_text(&client, &self.inner.config.endpoint).await?;
+		let Some(entry) = parse_feed_for_target(&feed_text, target)?.filter(|entry| is_newer_version(&self.inner.config.current_version, &entry.version)) else {
+			self.publish(UpdateStatus::UpToDate, None, None);
+			return Ok(());
 		};
 		if self.held().as_ref().is_some_and(|held| held.version == entry.version) {
-			return;
+			return Ok(());
 		}
 		let version = entry.version.clone();
 		self.publish(UpdateStatus::Downloading, Some(&version), Some(0));
-		let bytes = match self.download_bytes(&entry.url, &version).await {
-			Ok(bytes) => bytes,
-			Err(err) => return self.publish_error(&err),
-		};
-		if let Err(err) = verify_archive_signature(&bytes, &entry.signature, &self.inner.config.pubkey, &version) {
-			return self.publish_error(&err);
-		}
+		let bytes = self.download_bytes(&entry.url, &version).await?;
+		verify_archive_signature(&bytes, &entry.signature, &self.inner.config.pubkey, &version)?;
 		*self.held() = Some(VerifiedArchive { version: version.clone(), bytes });
 		self.publish(UpdateStatus::Downloaded, Some(&version), None);
+		Ok(())
 	}
 
 	async fn download_bytes(&self, url: &str, version: &str) -> Result<Vec<u8>, String> {
@@ -472,6 +460,29 @@ mod tests {
 		assert_eq!(waits, [24, 1, 2, 4, 16, 24, 24]);
 	}
 
+	/// The loop waits a day only after a check of its own that came through.
+	#[test]
+	fn a_check_tells_whether_it_came_through() {
+		let dir = std::env::temp_dir().join(format!("gs-updater-told-{}", gs_base::ids::uuid()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let config = UpdaterConfig {
+			endpoint: "http://127.0.0.1:0/latest.json".to_owned(),
+			pubkey: TEST_PUBKEY_PLAIN.to_owned(),
+			settings_path: write_settings(&dir, r#"{"general":{"autoUpdate":false}}"#),
+			target: Some(PlatformTarget::DarwinAarch64),
+			allow_in_debug: true,
+			exe: None,
+			..UpdaterConfig::for_data_dir(&dir)
+		};
+		let handle = UpdaterHandle::start_with_config(config, false);
+		let check = |manual| LazyLock::force(&RUNTIME).block_on(handle.run_check(manual));
+		assert!(!check(true), "nothing answers there");
+		assert!(check(false), "checks are turned off, so none failed");
+		handle.core().busy = true;
+		assert!(!check(false), "another check is running, which may fail");
+		std::fs::remove_dir_all(&dir).unwrap();
+	}
+
 	#[test]
 	fn auto_update_setting_re_reads_fresh_and_defaults_on() {
 		let dir = std::env::temp_dir().join(format!("gs-updater-settings-{}", gs_base::ids::uuid()));
@@ -592,7 +603,7 @@ mod tests {
 				false,
 			);
 			let mut rx = handle.subscribe();
-			handle.run_check(true).await;
+			assert!(handle.run_check(true).await);
 			let snap = handle.snapshot();
 			assert_eq!(snap.status, UpdateStatus::Downloaded);
 			assert_eq!(snap.version.as_deref(), Some("0.6.84"));

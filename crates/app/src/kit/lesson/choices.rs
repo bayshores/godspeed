@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::question_core::choice_letter;
 
 pub(crate) use super::choice_keys::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, parse_choice_key, step_choice_keys};
@@ -25,6 +25,7 @@ use crate::kit::words::{Role, Words, heard_words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::glass::{Glass, Rim};
+use crate::look::tokens::Tokens;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Answer, Asking, LessonPage};
@@ -157,37 +158,25 @@ fn row(
 		tokens.text.one
 	};
 	let desc_ink = tokens.text.two;
-	let lead_mark: AnyElement = match mark {
-		// The check mark stands where the letter was.
-		Mark::None if multi && picked && open => {
-			heard_words("lesson", &format!("{thing}-letter"), choice_letter(at).to_string()).child(PixelIcon::new(PixelGlyph::Check).color(mark_ink)).into_any_element()
-		}
-		Mark::None => Words::new(choice_letter(at).to_string(), Role::Count, mark_ink).named("lesson", &format!("{thing}-letter")).into_any_element(),
-		Mark::Right => div()
-			.size(px(20.))
-			.rounded_full()
-			.bg(tokens.status.right)
-			.opacity(shown)
-			.flex()
-			.items_center()
-			.justify_center()
-			.child(PixelIcon::new(PixelGlyph::Check).size(px(12.)).color(tokens.text.on_space))
-			.into_any_element(),
-		Mark::Wrong => div()
-			.size(px(20.))
-			.rounded_full()
-			.bg(tokens.status.wrong)
-			.opacity(shown)
-			.flex()
-			.items_center()
-			.justify_center()
-			.child(PixelIcon::new(PixelGlyph::Close).size(px(11.)).color(tokens.text.on_space))
-			.into_any_element(),
+	let (letter, letter_name) = (choice_letter(at).to_string(), format!("{thing}-letter"));
+	// A mark stands where the letter was.
+	let drawn_mark = match mark {
+		Mark::None => (multi && picked && open).then(|| PixelIcon::new(PixelGlyph::Check).color(mark_ink).into_any_element()),
+		Mark::Right => Some(verdict_mark(PixelGlyph::Check, px(12.), tokens.status.right, shown, tokens)),
+		Mark::Wrong => Some(verdict_mark(PixelGlyph::Close, px(11.), tokens.status.wrong, shown, tokens)),
+	};
+	let lead_mark = match drawn_mark {
+		Some(drawn) => heard_words("lesson", &letter_name, letter).child(drawn).into_any_element(),
+		None => Words::new(letter, Role::Count, mark_ink).named("lesson", &letter_name).into_any_element(),
 	};
 	let lead = div().w(px(20.)).flex_none().flex().items_center().justify_center().child(lead_mark);
 	let label_el = tool_words("lesson", &thing, &SharedString::from(label.to_owned()), (Role::Talk, text_ink), window, cx);
 	let desc_el = description.map(|d| tool_words("lesson", &format!("{thing}-desc"), &SharedString::from(d.to_owned()), (Role::Body, desc_ink), window, cx));
-	let word = (picked && mark != Mark::None).then(|| choice_verdict(&thing, mark, to_glass, judged, window, cx));
+	let word = match mark {
+		Mark::None => None,
+		_ if picked => Some(choice_verdict(&thing, mark, to_glass, judged, window, cx)),
+		_ => Some(heard_words("lesson", &format!("{thing}-verdict"), Verdict::Right.word()).absolute().into_any_element()),
+	};
 	let (words, word) = if beside {
 		(v_flex().flex_1().min_w_0().gap(px(2.)).child(label_el).children(desc_el), word)
 	} else {
@@ -225,7 +214,7 @@ fn row(
 /// The target glass of a closed choice plate: rich emerald glass for a right choice (softer when
 /// revealed unpicked), deep crimson glass for a wrong pick, lit glass for an ungraded pick, and
 /// quiet rimless recessed glass for unpicked rows so the verdict stands out cleanly.
-fn judged_plate_glass(mark: Mark, picked: bool, tokens: &crate::look::tokens::Tokens) -> Glass {
+fn judged_plate_glass(mark: Mark, picked: bool, tokens: &Tokens) -> Glass {
 	match mark {
 		Mark::Right if picked => Glass { radius: tokens.radius.block, ..tokens.glass.right },
 		Mark::Right => Glass {
@@ -315,6 +304,12 @@ fn open_choice_plate(
 
 /// Verdict label (`Right` / `Wrong`) rendered cleanly inside the judged glass choice plate
 /// (no box-in-box), rising in when the answer was just judged.
+/// The round check mark or cross of a judged choice.
+fn verdict_mark(glyph: PixelGlyph, size: Pixels, fill: Hsla, shown: f32, tokens: &Tokens) -> AnyElement {
+	let icon = PixelIcon::new(glyph).size(size).color(tokens.text.on_space);
+	div().size(px(20.)).rounded_full().bg(fill).opacity(shown).flex().items_center().justify_center().child(icon).into_any_element()
+}
+
 fn choice_verdict(thing: &str, mark: Mark, plate_glass: Glass, judged: Option<Moment>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (said, base) = if mark == Mark::Right {

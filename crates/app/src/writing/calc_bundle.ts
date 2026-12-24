@@ -426,7 +426,8 @@ function inReals(ce: ComputeEngine, expr: Expr): (values: Numbers, errors?: Numb
 /** Whether `condition` holds. Null where nobody can tell, as for 0 <= v/sqrt(g) with a g below 0. */
 function testOf(ce: ComputeEngine, condition: Expr | null): (values: Numbers) => boolean | null {
 	if (condition === null) return () => true;
-	const test = compiled(condition);
+	// It was made before its letters had a type.
+	const test = compiled(ce.box(condition.json));
 	const sides = sidesOf(condition).map((side) => inReals(ce, side));
 	return (values) => (sides.some((work) => Number.isNaN(work(values).value)) ? null : (test?.run?.(values) as unknown) === true);
 }
@@ -497,25 +498,29 @@ function holdsInEngine(ce: ComputeEngine, equation: Expr, letter: string, found:
 /** What one set of values for the other letters tells about a solution: "none" where it is no real number, "outside" where a side of the equation is none with it, and "hidden" where nobody can tell. */
 type Outcome = "right" | "wrong" | "outside" | "hidden" | "none";
 
-/** More sets of values than `samples`: nearer and nearer to where one of the `solutions` stops being a real number, and then all over. Some solutions hold only in a small range beside such a place, as both of sqrt(x+1) = sqrt(k-x^2) do for a k from 3/4 to 1. */
+/** More sets of values than `samples`: nearer and nearer to where one of the `solutions` stops being a real number or passes another one, and then all over. Some solutions hold only in a small range beside such a place, as both of sqrt(x+1) = sqrt(k-x^2) do for a k from 3/4 to 1. */
 function* moreSamples(samples: readonly Numbers[], solutions: readonly ((values: Numbers) => Rounded)[]): Generator<Numbers> {
 	const letters = Object.keys(samples[0]!);
 	for (const work of solutions) {
+		const others = solutions.filter((other) => other !== work);
 		const isReal = (sample: Numbers) => !Number.isNaN(work(sample).value);
+		const isBelow = others.map((other) => (sample: Numbers) => work(sample).value < other(sample).value);
 		// Two solutions often meet there. So near to each other, one that never holds looks as right as the other.
 		const hasMet = (sample: Numbers) => {
 			const { value, error } = work(sample);
-			return solutions.some((other) => other !== work && Math.abs(value - other(sample).value) < 1000 * (error + other(sample).error));
+			return others.some((other) => Math.abs(value - other(sample).value) < 1000 * (error + other(sample).error));
 		};
-		for (let i = 1; i < samples.length; i++) {
-			let [from, to] = [samples[i - 1]!, samples[i]!];
-			// Halving it 25 times brings a distance of 300000 down to 0.01.
-			for (let j = 0; j < 25 && isReal(from) !== isReal(to); j++) {
-				const middle = Object.fromEntries(letters.map((name) => [name, (from[name]! + to[name]!) / 2]));
-				if (hasMet(middle)) break;
-				yield middle;
-				if (isReal(middle) === isReal(from)) from = middle;
-				else to = middle;
+		for (const isSo of [isReal, ...isBelow]) {
+			for (let i = 1; i < samples.length; i++) {
+				let [from, to] = [samples[i - 1]!, samples[i]!];
+				// Halving it 25 times brings a distance of 300000 down to 0.01.
+				for (let j = 0; j < 25 && isSo(from) !== isSo(to); j++) {
+					const middle = Object.fromEntries(letters.map((name) => [name, (from[name]! + to[name]!) / 2]));
+					if (hasMet(middle)) break;
+					yield middle;
+					if (isSo(middle) === isSo(from)) from = middle;
+					else to = middle;
+				}
 			}
 		}
 	}
@@ -538,6 +543,8 @@ function unknownsAsLetters(ce: ComputeEngine, letter: string): (expr: Expr) => E
 function provenSolutions(ce: ComputeEngine, typedEquation: Expr, letter: string, solutions: readonly Expr[]): Expr[] | null {
 	const withLetters = unknownsAsLetters(ce, letter);
 	const equation = withLetters(typedEquation);
+	// The engine has no fast way for a letter without a type, as a b alone on one side.
+	for (const name of equation.unknowns) if (ce.symbol(name).type.isUnknown) ce.declare(name, "real");
 	const sides = isFunction(equation) ? equation.ops : [];
 	const works = sides.map((side) => inReals(ce, side));
 	const roundedGap = (sample: Numbers, x: number, error = ROUNDING * Math.abs(x)): Rounded => {
@@ -547,7 +554,7 @@ function provenSolutions(ce: ComputeEngine, typedEquation: Expr, letter: string,
 	const letters = equation.unknowns.filter((other) => other !== letter);
 	const tried = solutions.map((solution) => {
 		const { found, condition } = foundIn(withLetters(solution));
-		return { solution, found, work: inReals(ce, found), test: testOf(ce, condition), seen: new Set<Outcome>() };
+		return { solution, found, condition, work: inReals(ce, found), test: testOf(ce, condition), seen: new Set<Outcome>() };
 	});
 	type Tried = (typeof tried)[number];
 	const outcomeOf = ({ work, test }: Tried, sample: Numbers): Outcome => {
@@ -585,9 +592,9 @@ function provenSolutions(ce: ComputeEngine, typedEquation: Expr, letter: string,
 			values[letter] = x;
 			return numberFrom(step, values);
 		}) as [(x: number) => number, (x: number) => number];
-		// Where a side has no real value at all, this tells nothing.
-		if (![left, right].every((side) => SCANNED.some((x) => !Number.isNaN(side(x))))) continue;
 		if (isOneWrong(sample)) return null;
+		// Where a side has no real value at all, no solution can be missing.
+		if (![left, right].every((side) => SCANNED.some((x) => !Number.isNaN(side(x))))) continue;
 		const found = tried.filter((one) => rounds.at(-1)!.get(one) !== "none").map(({ work }) => work(sample));
 		const isFound = (zero: number) =>
 			found.some(({ value: x, error }) => {
@@ -596,6 +603,9 @@ function provenSolutions(ce: ComputeEngine, typedEquation: Expr, letter: string,
 			});
 		if (!zerosOf(points, (x) => left(x) - right(x), (x) => roundedGap(sample, x)).every(isFound)) return null;
 	}
+	// The |a^2| <= 1 of sqrt(sin(x)) = a lets in a small a below 0 as well, and few samples have one.
+	const turned = samples.map((sample) => Object.fromEntries(Object.entries(sample).map(([name, value]) => [name, -value])));
+	if (tried.some(({ condition }) => condition !== null) && turned.some(isOneWrong)) return null;
 	const kept = () => tried.filter(({ seen }) => seen.has("right") || !seen.has("outside"));
 	// Of |a| and -|a| for (x^2-a^2)/(x-a) = 0, one is wrong whatever a is.
 	const canHoldTogether = () => {

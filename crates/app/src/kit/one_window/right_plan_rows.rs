@@ -342,6 +342,7 @@ fn homework_row(
 		Some(why) if !item.open => format!("{}. {why}", item.title),
 		_ => item.title.to_string(),
 	};
+	let read = if name.is_some() { format!("{}, {tip}", item.number) } else { tip.clone() };
 	let handoff_bg = handoff.filter(|_| item.open && !leaving);
 	let content = row_shell()
 		.when_some(handoff_bg, |el, (well, radius)| el.rounded(radius).bg(well))
@@ -356,6 +357,7 @@ fn homework_row(
 			.w_full()
 			.min_w_0()
 			.p(px(0.))
+			.aria_label(read)
 			.tip(tip)
 			.leaving(leaving)
 			.child(content)

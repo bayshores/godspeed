@@ -11,6 +11,7 @@ use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, HeadlessAppContext, 
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
+use gs_core::session::question_core::choice_letter;
 use gs_json::json;
 
 use super::hover_contrast::PANEL_WORDS_FLOOR;
@@ -21,7 +22,7 @@ use super::pixels::{middle_tone, pixel_contrast, pixels_in};
 use super::screens_chat_first_shots::{open_space_chat, space_chat_record};
 use super::screens_one_window::one_window_snapshot;
 use super::screens_questions::multi_choice_question;
-use super::{WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, open_whole_in, settle, views};
+use super::{WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, heard, open_in, open_whole_in, settle, views};
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::headless;
@@ -186,6 +187,11 @@ fn submitting_a_graded_choice_wrong_marks_wrong_and_reveals_right_immediately() 
 	let choices = cx.update_window(window, |_, window, _| window.find(reg("lesson:choices")).bounds()).unwrap();
 	let last_plate = cx.update_window(window, |_, window, _| window.find(reg("lesson:choice-3")).bounds()).unwrap();
 	assert!((choices.bottom() - last_plate.bottom()).abs() < px(1.), "a line under the plates says again what they show: {choices:?} and {last_plate:?}");
+
+	// Marks and colors show the rest, so a screen reader gets words for them.
+	let mut read = |at: usize, part: &str| heard(&mut cx, window, &ElementId::Name(format!("heard:lesson:choice-{at}-{part}").into()));
+	assert_eq!([wrong, right].map(|at| read(at, "letter")), [wrong, right].map(|at| Some(choice_letter(at).to_string())));
+	assert_eq!((read(wrong, "verdict"), read(right, "verdict").as_deref()), (None, Some("Right")));
 
 	let wrong_px = plate_tone(&mut cx, window, &format!("lesson:choice-{wrong}"));
 	let right_px = plate_tone(&mut cx, window, &format!("lesson:choice-{right}"));

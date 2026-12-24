@@ -29,7 +29,7 @@ use super::screens_settings_agent::{ready_health, sample_folder};
 use super::screens_study::due_question;
 use super::scroll_glides::cite;
 use super::window_drag::press_plain_bar;
-use super::{HEIGHT, WIDE, WIDTHS, check_frame_rules, frames_asked_at_rest, hide_sidebar, label_of, open, open_in, settle, sidebar_shown, tab_order, tab_to, ticked, views};
+use super::{HEIGHT, WIDE, WIDTHS, check_frame_rules, frames_asked_at_rest, heard, hide_sidebar, label_of, open, open_in, settle, sidebar_shown, tab_order, tab_to, ticked, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
@@ -683,7 +683,7 @@ fn a_homework_lesson_has_no_go_ahead_and_its_row_opens_any_problem() {
 	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(None))), "a lesson with a problem list showed a key to go on");
 	assert!(!lesson.shows(ctl("lesson", "next")), "a lesson with a problem list showed a key to go on");
 	assert!(lesson.shows(reg("ow-right:plan")), "wide homework lesson does not show its right-column Plan card");
-	assert!(lesson.shows(ctl("lesson", "problem-3")), "the right-column plan does not show each problem");
+	assert_eq!(heard(&mut lesson.cx, lesson.window, &ctl("lesson", "problem-3")).as_deref(), Some("3, Title of 3"), "the right-column plan does not show each problem");
 	lesson.press("problem-3");
 	assert!(lesson.busy(), "picking a problem did not open it");
 	lesson.press("stop");

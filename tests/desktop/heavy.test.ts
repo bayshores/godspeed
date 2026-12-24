@@ -267,7 +267,7 @@ describe("heavy idle limit", { concurrency: true }, () => {
 	it("stops what a stuck job runs in a group of its own with it", async () => {
 		const lock = freshLock();
 		const out = path.join(path.dirname(lock), "group");
-		const { code, printed } = await idleRun(lock, inOwnGroup("sleep 12; :", out), "0.05");
+		const { code, printed } = await idleRun(lock, inOwnGroup("sleep 60; :", out), "0.05");
 		assert.equal(code, 124, printed);
 		assert.equal(groupRuns(Number(fs.readFileSync(out, "utf8"))), false);
 	});
@@ -374,7 +374,7 @@ describe("heavy idle limit", { concurrency: true }, () => {
 		const lock = freshLock();
 		const notAFolder = path.join(path.dirname(lock), "tmp-file");
 		fs.writeFileSync(notAFolder, "");
-		const ran = idleRun(lock, "sleep 12; :", "0.05", notAFolder);
+		const ran = idleRun(lock, "sleep 60; :", "0.05", notAFolder);
 		await until(() => taken(lock) && groupOf(lock) !== undefined);
 		const group = groupOf(lock) as number;
 		const { code, printed, outlived } = await finish(ran, group);
@@ -386,7 +386,7 @@ describe("heavy idle limit", { concurrency: true }, () => {
 
 	it("stops a stuck process the job left running after its shell ended, and keeps the shell's exit code", async () => {
 		const lock = freshLock();
-		const ran = idleRun(lock, "sleep 12 & exit 3", "0.05");
+		const ran = idleRun(lock, "sleep 60 & exit 3", "0.05");
 		await until(() => taken(lock) && groupOf(lock) !== undefined);
 		const group = groupOf(lock) as number;
 		const { code, printed, outlived } = await finish(ran, group);

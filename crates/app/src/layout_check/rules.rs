@@ -1090,7 +1090,7 @@ pub(super) fn heard(window: &Window, control: &ElementId) -> Option<String> {
 	let control = format!("{control:?}");
 	let tree = read_tree(window);
 	let (_, node) = tree["nodes"].as_obj()?.iter().find(|(_, node)| node["element_id"].as_str() == Some(control.as_str()))?;
-	node["aria"]["label"].as_str().map(str::to_owned)
+	node["aria"]["label"].as_str().or(node["aria"]["value"].as_str()).map(str::to_owned)
 }
 
 /// Every control in the frame last drawn has a name for VoiceOver, which it says with the control:
