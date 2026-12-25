@@ -1,5 +1,23 @@
 [
 	{
+		"version": "0.6.91",
+		"date": "2026-12-24",
+		"changes": [
+			"The sources in a reply can be clicked again, and going back to a chat keeps your place in it.",
+			"Chats that 0.6.90 brought over from the old terminal page get back every line you typed. This repair runs once, by itself.",
+			"A double click no longer presses what the first click put under your pointer, so it can't clear the answer you just picked or say yes to a delete.",
+			"In homework, \"Note this\" writes your note, a scanned problem that runs over two pages shows both, and what you picked stays when you leave the chat.",
+			"The calculator shows a solution only when it really solves the equation.",
+			"Your files are read more fully: comments in Word files, tables in slides, books and web pages, and handwriting on a PDF. Your Word, PowerPoint, EPUB, text and PDF files are read once more after this update, which can use some of your plan.",
+			"Your own files inside a godspeed notes folder are read as part of the space too.",
+			"While you are on another page, the small strip about your teacher says when it is waiting for you, and its Answer key takes you to the chat.",
+			"Long lists fade softly where they are cut off, and a notice no longer covers the controls below it.",
+			"Screen readers say the name of every key, row, field, and tab, and whether it is open, picked, or ticked.",
+			"On Windows, an update puts the old app back when something goes wrong halfway, and quitting no longer waits for a stuck file.",
+			"Many smaller faults are fixed in lessons, mocks, deadlines, the Graph, Obsidian notes, plugins, and the terminal."
+		]
+	},
+	{
 		"version": "0.6.90",
 		"date": "2026-12-23",
 		"changes": [
