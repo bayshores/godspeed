@@ -11,7 +11,7 @@ use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::spaces::file_series::date_in_name;
 use gs_core::spaces::file_state::FileKind;
 use gs_core::spaces::today_note::{clock_label, day_label, local_day};
-use gs_json::{Json, Obj};
+use gs_json::{Json, Obj, json};
 
 use crate::derive::progress::due_passed;
 use crate::derive::search::typed_words;
@@ -59,6 +59,14 @@ pub(crate) struct DeadlineDraft {
 	pub(crate) time: String,
 	pub(crate) file_ids: Vec<SharedString>,
 	pub(crate) done: bool,
+}
+
+impl DeadlineDraft {
+	/// The draft as `parse_space_deadline` reads it back.
+	pub(crate) fn to_record(&self) -> Json {
+		let file_ids: Vec<&str> = self.file_ids.iter().map(SharedString::as_ref).collect();
+		json!({ "kind": self.kind.as_ref(), "name": self.name, "date": self.date, "time": self.time, "fileIds": file_ids, "done": self.done })
+	}
 }
 
 pub(crate) fn draft_from(d: &SpaceDeadlineRecord) -> DeadlineDraft {
@@ -289,9 +297,8 @@ pub(crate) fn mock_day_label(iso: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-	use gs_json::json;
-
 	use super::*;
+	use crate::records::deadlines_page::parse_space_deadline;
 	use crate::records::files::parse_space_file;
 
 	fn sample_deadline(id: &str, kind: &str, date: &str, done: bool) -> SpaceDeadlineRecord {
@@ -340,6 +347,11 @@ mod tests {
 		let mut edit = draft_from(&saved);
 		edit.file_ids = vec!["f2".into()];
 		assert_eq!(gs_json::stringify(&update_body_json(&saved, &edit)), r#"{"addFileIds":["f2"],"removeFileIds":["f1"]}"#);
+		edit.done = true;
+		for time in ["19:30", ""] {
+			edit.time = time.to_owned();
+			assert_eq!(draft_from(&parse_space_deadline(&edit.to_record())), edit, "an edit kept unsaved came back different");
+		}
 	}
 
 	#[test]

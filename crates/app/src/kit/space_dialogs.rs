@@ -247,7 +247,9 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 				.into_any_element()
 		})
 		.collect();
-	let add_input = (rules.len() < RULES_MAX).then(|| field(PAGE, "rule-add", "Add a rule", &rule_input, None, window, cx));
+	// A rule left half-typed may come back to a list filled since.
+	let takes_rule = rules.len() < RULES_MAX || !rule_input.read(cx).value().is_empty();
+	let add_input = takes_rule.then(|| field(PAGE, "rule-add", "Add a rule", &rule_input, None, window, cx));
 	let bar = cx.look().tokens.bar;
 	v_flex()
 		.w_full()

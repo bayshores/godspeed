@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::SharedString;
 use gs_core::contracts::space::{Replies, SIGNATURE_MAX, clean_signature, is_space_icon};
-use gs_core::records::teaching_areas::RULES_MAX;
 use gs_core::spaces::work_weight::WeightTier;
 use gs_json::{Json, Obj, json};
 
@@ -114,6 +113,18 @@ impl SpaceFields {
 		let rules = record["rules"].items().iter().filter_map(|r| r.as_str().map(str::to_owned)).collect();
 		Self { name, description, signature, icon, rules, replies: Replies::of(record) }
 	}
+
+	/// The fields as `from_record` reads them back.
+	pub(crate) fn to_record(&self) -> Json {
+		json!({
+			"name": self.name,
+			"description": self.description,
+			"signature": self.signature.as_ref().map(SpaceSignatureDraft::to_json),
+			"icon": self.icon,
+			"rules": self.rules,
+			"replies": self.replies.as_str(),
+		})
+	}
 }
 
 /// What the terminal and the Move dialog say while every space is closed.
@@ -183,11 +194,8 @@ pub(crate) fn has_unsaved_edit(seed: &SpaceFields, now: &SpaceFields) -> bool {
 	!changed_fields(seed, now).is_empty()
 }
 
-/// Appends the clean line `rule` to `rules` if it says something, is unique, and is within `RULES_MAX`.
+/// Appends the clean line `rule` to `rules` if it says something and is unique.
 pub(crate) fn add_rule(rules: &mut Vec<String>, rule: String) -> bool {
-	if rules.len() >= RULES_MAX {
-		return false;
-	}
 	if rule.is_empty() || rules.iter().any(|existing| existing == &rule) {
 		return false;
 	}
@@ -348,6 +356,11 @@ mod tests {
 			r#"{"addRules":["Use examples"],"removeRules":["Show steps"]}"#,
 			"the whole list would write over a rule the teacher saved meanwhile"
 		);
+
+		let all = SpaceFields { description: "Dice and cards".to_owned(), icon: Some("atom".to_owned()), replies: Replies::Longer, ..ruled };
+		for fields in [&seed, &edited, &all] {
+			assert_eq!(&SpaceFields::from_record(&fields.to_record()), fields, "an edit kept unsaved came back different");
+		}
 
 		let longer = SpaceFields { replies: Replies::Longer, ..seed.clone() };
 		assert_eq!(gs_json::stringify(&Json::Obj(changed_fields(&seed, &longer))), r#"{"replies":"longer"}"#, "a reply length change sends only that field");

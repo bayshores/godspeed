@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, Focusable as _, ScrollHandle, SharedString, Subscription, Task, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, Focusable as _, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_core::records::teaching_areas::{DEFAULT_RULE_AREA, rule_line};
 use gs_core::session::jobs::JobKind;
 use gs_json::{Json, Obj, json};
@@ -15,6 +15,7 @@ use gs_services::app::merge_changes;
 pub(crate) use super::settings_instructions::InstructionsAsk;
 use crate::bridge;
 use crate::derive::settings_agent::{add_rule_line, quiz_style_patch, rules_patch, tool_patch};
+use crate::frame::Frame;
 use crate::records::Read;
 use crate::records::settings_agent::{
 	PromptSegmentRecord, RememberedNoteRecord, TeachingSettingsView, WebSearchRecord, delete_remembered_note, read_prompt_segments, read_remembered_notes,
@@ -53,6 +54,7 @@ impl RuleEdit {
 
 /// Live state for the teaching half of Settings → Teacher.
 pub(crate) struct SettingsTeachingPage {
+	pub(super) frame: WeakEntity<Frame>,
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(crate) settings: Read<TeachingSettingsView>,
 	pub(crate) segments: Read<Vec<PromptSegmentRecord>>,
@@ -89,7 +91,7 @@ pub(crate) struct SettingsTeachingPage {
 }
 
 impl SettingsTeachingPage {
-	pub(crate) fn new(app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let rule_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a rule"));
 		let tavily_input = cx.new(|cx| InputState::new(window, cx).placeholder("tvly-..."));
 		let instructions_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Instructions…"));
@@ -110,6 +112,7 @@ impl SettingsTeachingPage {
 		});
 		let now = Instant::now();
 		Self {
+			frame,
 			app,
 			settings: Read::Waiting { since: now },
 			segments: Read::Waiting { since: now },

@@ -2,12 +2,15 @@
 //! before every lesson, one open at a time.
 
 use gpui_kit::{App, Context, Window};
+use gs_json::Json;
 
 use super::settings_teaching::SettingsTeachingPage;
 use crate::bridge;
 use crate::derive::settings_agent::instruction_parts;
+use crate::frame::keep_later;
 use crate::records::Read;
 use crate::records::settings_agent::{read_prompt_segments, reset_prompt_override, save_prompt_override};
+use crate::view_state::INSTRUCTIONS_EDIT_KEY;
 
 /// Inline confirmation shown in the full-instructions footer before resetting or discarding edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,11 +20,11 @@ pub(crate) enum InstructionsAsk {
 }
 
 impl SettingsTeachingPage {
-	/// Opens the editor on the first text.
+	/// Opens the editor on the first text left unsaved as the window last closed, else on the first.
 	pub(crate) fn open_instructions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let first = self.first_part();
+		let unsaved = self.segments.ready().and_then(|segs| instruction_parts(segs).into_iter().find(|part| self.part_drafts.contains_key(&part.path)));
+		let first = unsaved.map_or_else(|| self.first_part(), |part| part.path.clone());
 		self.active_part.clear();
-		self.part_drafts.clear();
 		self.instructions_open = true;
 		self.instructions_ask = None;
 		self.instructions_error = None;
@@ -74,22 +77,26 @@ impl SettingsTeachingPage {
 		self.instructions_input.read(cx).value().as_ref() != saved
 	}
 
-	pub(crate) fn has_any_unsaved_part(&self, cx: &App) -> bool {
-		if self.active_part_dirty(cx) {
-			return true;
+	/// The texts changed and unsaved, by path, or None when there is none. One whose saved text is
+	/// not read yet counts as changed.
+	pub(crate) fn unsaved_parts(&self, cx: &App) -> Option<Json> {
+		let mut drafts = self.part_drafts.clone();
+		if self.instructions_open && !self.active_part.is_empty() {
+			drafts.insert(self.active_part.clone(), self.instructions_input.read(cx).value().to_string());
 		}
-		let Some(segs) = self.segments.ready() else { return false };
-		self.part_drafts.iter().any(|(path, draft)| {
-			path != &self.active_part
-				&& segs
-					.iter()
-					.find(|s| s.path == *path)
-					.is_some_and(|s| draft.as_str() != s.override_text.as_deref().unwrap_or(&s.source_text))
-		})
+		if let Some(segs) = self.segments.ready() {
+			drafts.retain(|path, draft| segs.iter().find(|s| s.path == *path).is_some_and(|s| draft != s.override_text.as_deref().unwrap_or(&s.source_text)));
+		}
+		(!drafts.is_empty()).then(|| Json::Obj(drafts.into_iter().map(|(path, text)| (path, Json::from(text))).collect()))
+	}
+
+	/// A text just saved, reset or discarded does not come back.
+	fn keep_unsaved(&self, cx: &mut App) {
+		keep_later(&self.frame, INSTRUCTIONS_EDIT_KEY.to_owned(), self.unsaved_parts(cx), cx);
 	}
 
 	pub(crate) fn request_close_instructions(&mut self, cx: &mut Context<Self>) {
-		if self.has_any_unsaved_part(cx) {
+		if self.unsaved_parts(cx).is_some() {
 			self.instructions_ask = Some(InstructionsAsk::Discard);
 			cx.notify();
 		} else {
@@ -102,6 +109,7 @@ impl SettingsTeachingPage {
 		self.part_drafts.clear();
 		self.instructions_ask = None;
 		self.instructions_error = None;
+		self.keep_unsaved(cx);
 		cx.notify();
 	}
 
@@ -129,6 +137,7 @@ impl SettingsTeachingPage {
 					Ok(Ok(segs)) => {
 						this.part_drafts.remove(&saved_path);
 						this.segments = Read::Ready(segs);
+						this.keep_unsaved(cx);
 					}
 					Ok(Err(err)) | Err(err) => this.instructions_error = Some(err.into()),
 				}
@@ -173,6 +182,7 @@ impl SettingsTeachingPage {
 								this.instructions_input.update(cx, |input, cx| input.set_value(text, window, cx));
 							});
 						}
+						this.keep_unsaved(cx);
 					}
 					Ok(Err(err)) | Err(err) => this.instructions_error = Some(err.into()),
 				}

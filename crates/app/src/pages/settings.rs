@@ -125,7 +125,7 @@ impl SettingsPage {
 			_ => {}
 		});
 		let teacher = cx.new(|cx| SettingsTeacherPage::new(app.clone(), window, cx));
-		let teaching = cx.new(|cx| SettingsTeachingPage::new(app.clone(), window, cx));
+		let teaching = cx.new(|cx| SettingsTeachingPage::new(frame.clone(), app.clone(), window, cx));
 		let plugins = cx.new(|cx| SettingsPluginsPage::new(app.clone(), cx));
 		let preview = cx.new(|cx| TeacherText::new(PREVIEW, None, cx));
 		let sub_teacher = cx.observe(&teacher, |_, _, cx| cx.notify());

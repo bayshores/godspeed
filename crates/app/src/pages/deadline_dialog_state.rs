@@ -9,17 +9,20 @@ use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, SharedString, Subscription, Task, Window};
+use gs_json::Json;
 use jiff::civil::Time;
 
 use crate::later::update_later;
 use crate::bridge;
+use crate::derive::unsaved::{kept_edit, with_unsaved};
 use crate::kit::date::{format_date, format_time, parse_date, parse_time};
 use crate::kit::deadlines::model::{
 	DeadlineDraft, draft_changed, draft_from, draft_problem, toggle_file_id, update_body_json,
 };
 use crate::kit::dialog;
-use crate::records::deadlines_page::{LostWithDeadline, SpaceDeadlineRecord, lost_with_deadline, remove_deadline_now, update_deadline_now};
+use crate::records::deadlines_page::{LostWithDeadline, SpaceDeadlineRecord, lost_with_deadline, parse_space_deadline, remove_deadline_now, update_deadline_now};
 use crate::records::files::SpaceFile;
+use crate::view_state::deadline_edit_key;
 
 /// Inline confirmation question in the dialog footer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +39,8 @@ pub(crate) struct DeadlineDialogInit {
 	pub(crate) space_id: SharedString,
 	pub(crate) saved: SpaceDeadlineRecord,
 	pub(crate) files: Vec<SpaceFile>,
+	/// The edit left unsaved as the window last closed.
+	pub(crate) kept: Option<Json>,
 	pub(crate) on_saved: VoidAppCb,
 	pub(crate) on_removed: VoidAppCb,
 }
@@ -67,7 +72,12 @@ pub(crate) struct DeadlineDialogState {
 
 impl DeadlineDialogState {
 	pub(crate) fn new(init: DeadlineDialogInit, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		let draft = draft_from(&init.saved);
+		let mut draft = draft_from(&init.saved);
+		if let Some(edit) = &init.kept {
+			draft = draft_from(&parse_space_deadline(&with_unsaved(&draft.to_record(), edit)));
+			// A file that left the space since has no row here to untick it.
+			draft.file_ids.retain(|id| init.saved.file_ids.contains(id) || init.files.iter().any(|file| file.id == *id));
+		}
 		let initial_name = draft.name.clone();
 		let initial_date = parse_date(&draft.date);
 		let initial_time = parse_time(&draft.time);
@@ -151,6 +161,13 @@ impl DeadlineDialogState {
 
 	pub(crate) fn unsaved(&self) -> bool {
 		draft_changed(&self.saved, &self.draft)
+	}
+
+	/// The key an edit left here is kept under as the window closes, and what is unsaved, if anything.
+	pub(crate) fn unsaved_edit(&self) -> (String, Option<Json>) {
+		let open = self.open.as_ref().is_some_and(|open| !open.closing());
+		let edit = (open && self.unsaved()).then(|| kept_edit(&draft_from(&self.saved).to_record(), &self.draft.to_record()));
+		(deadline_edit_key(&self.space_id, &self.saved.id), edit)
 	}
 
 	pub(crate) fn set_kind(&mut self, kind: SharedString, window: &mut Window, cx: &mut Context<Self>) {

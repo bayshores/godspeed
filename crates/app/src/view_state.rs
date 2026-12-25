@@ -1,9 +1,9 @@
 //! One owner for the app's remembered window and view state in `<data>/view-state.json`.
 //!
 //! Stores the window's bounds and mode, dragged pane widths, unsent lesson
-//! drafts, Follow, text size and the views the learner picked under a version stamp. A file that is
-//! missing, damaged or unreadable falls back to safe defaults, and one that is there is set aside
-//! first, so the next save never overwrites it.
+//! drafts, Follow, text size, the views the learner picked and the edits left unsaved as the window
+//! closed, under a version stamp. A file that is missing, damaged or unreadable falls back to safe
+//! defaults, and one that is there is set aside first, so the next save never overwrites it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -509,6 +509,19 @@ impl ViewStateStore {
 pub(crate) const MOCK_LANGUAGE_KEY: &str = "mock-language";
 pub(crate) const PLAN_COMPACT_KEY: &str = "plan-compact";
 pub(crate) const PLAN_COMPACT_ROWS_KEY: &str = "plan-compact-rows";
+
+/// The full instructions left changed and unsaved, each text under its path.
+pub(crate) const INSTRUCTIONS_EDIT_KEY: &str = "instructions-edit";
+
+/// What Edit space held changed and unsaved.
+pub(crate) fn space_edit_key(space_id: &str) -> String {
+	format!("space-edit:{space_id}")
+}
+
+/// What Edit deadline held changed and unsaved.
+pub(crate) fn deadline_edit_key(space_id: &str, deadline_id: &str) -> String {
+	format!("deadline-edit:{space_id}:{deadline_id}")
+}
 
 pub(crate) fn files_view_key(space_id: &str) -> String {
 	format!("files-view:{space_id}")

@@ -1,5 +1,5 @@
-//! What the frame keeps in `view-state.json`: text size, Follow, pane widths, unsent drafts
-//! and the views the learner picked.
+//! What the frame keeps in `view-state.json`: text size, Follow, pane widths, unsent drafts,
+//! the views the learner picked and the edits left unsaved as the window closed.
 
 use std::time::Duration;
 
@@ -12,16 +12,15 @@ use crate::derive::spaces::new_files;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 use crate::view_state::{
-	DEFAULT_TEXT_SIZE, LessonDraft, QuestionDraft, RightTab, ViewState, dock_key, files_collapsed_key, files_new_dismissed_key, files_seen_key,
-	files_view_key, sidebar_open_key, step_text_size,
+	DEFAULT_TEXT_SIZE, INSTRUCTIONS_EDIT_KEY, LessonDraft, QuestionDraft, RightTab, ViewState, deadline_edit_key, dock_key, files_collapsed_key, files_new_dismissed_key,
+	files_seen_key, files_view_key, sidebar_open_key, space_edit_key, step_text_size,
 };
 
 /// The longest that typed words wait to be saved, and so the most a crash can lose.
 const DRAFT_SAVE_PAUSE: Duration = Duration::from_millis(400);
 
 impl Frame {
-	/// The saved view state, for the layout checks.
-	#[cfg(all(test, target_os = "macos"))]
+	/// The saved view state.
 	pub(crate) fn view_state(&self) -> &ViewState {
 		self.view_state.state()
 	}
@@ -101,6 +100,24 @@ impl Frame {
 		self.view_state.set_kept(key, value);
 	}
 
+	/// Keeps what is changed and unsaved in the editors that have a Save key, for their next opening.
+	pub(super) fn keep_unsaved_edits(&mut self, cx: &App) {
+		let space = self.space_dialog.as_ref().and_then(|dialog| dialog.read(cx).unsaved_edit(cx));
+		let deadline = self.deadline_detail.read(cx).dialog.as_ref().map(|dialog| dialog.read(cx).unsaved_edit());
+		for (key, edit) in space.into_iter().chain(deadline) {
+			self.view_state.set_kept(key, edit);
+		}
+		let parts = self.settings.read(cx).teaching.read(cx).unsaved_parts(cx);
+		self.view_state.set_kept(INSTRUCTIONS_EDIT_KEY.to_owned(), parts);
+	}
+
+	/// Gives the full instructions editor the texts it held unsaved as the window last closed.
+	pub(super) fn restore_instructions(&self, cx: &mut Context<Self>) {
+		let Some(parts) = self.view_state.state().kept(INSTRUCTIONS_EDIT_KEY).and_then(Json::as_obj) else { return };
+		let drafts = parts.iter().filter_map(|(path, text)| Some((path.clone(), text.as_str()?.to_owned()))).collect();
+		self.settings.read(cx).teaching.clone().update(cx, |teaching, _| teaching.part_drafts = drafts);
+	}
+
 	/// The newest file a scan found in `space_id` that the learner saw on its Files page.
 	pub(crate) fn files_seen(view: &ViewState, space_id: &str) -> Option<String> {
 		view.kept(&files_seen_key(space_id)).and_then(Json::as_str).map(str::to_owned)
@@ -135,15 +152,19 @@ impl Frame {
 	}
 
 	/// Drops the views kept for a deleted space: its Files view, folded groups, sidebar open state,
-	/// right-column tab/file, and the newest file seen.
+	/// right-column tab/file, the newest file seen, and the unsaved edits of the space and its deadlines.
 	pub(crate) fn drop_space_views(&mut self, space_id: &str) {
-		for key in [
+		let deadlines = deadline_edit_key(space_id, "");
+		let edits: Vec<String> = self.view_state.state().kept.keys().filter(|key| key.starts_with(&deadlines)).cloned().collect();
+		let views = [
 			files_view_key(space_id),
 			files_collapsed_key(space_id),
 			files_seen_key(space_id),
 			files_new_dismissed_key(space_id),
 			sidebar_open_key(space_id),
-		] {
+			space_edit_key(space_id),
+		];
+		for key in views.into_iter().chain(edits) {
 			self.view_state.set_kept(key, None);
 		}
 		self.view_state.set_open_right_file(space_id, None);

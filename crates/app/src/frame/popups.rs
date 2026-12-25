@@ -18,6 +18,7 @@ use crate::kit::space_dialogs;
 use crate::pages::Place;
 use crate::pages::space_dialog::SpaceDialogState;
 use crate::records::spaces::Space;
+use crate::view_state::space_edit_key;
 
 /// Which destructive action an "Ask first" dialog is asking about.
 pub(super) enum AskKind {
@@ -222,8 +223,19 @@ impl Frame {
 		let this = cx.weak_entity();
 		let app = self.app.clone();
 		let fallback = self.feed.read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| s.id == space_id).cloned());
-		let entity = cx.new(|cx| SpaceDialogState::new(this, app, space_id, fallback, open, window, cx));
-		let sub = cx.observe(&entity, |_, _, cx| cx.notify());
+		let kept = self.view_state.state().kept(&space_edit_key(&space_id)).cloned();
+		let entity = cx.new(|cx| {
+			let mut dialog = SpaceDialogState::new(this, app, space_id, fallback, open, window, cx);
+			dialog.kept = kept;
+			dialog.reload_edit(window, cx);
+			dialog
+		});
+		let sub = cx.observe(&entity, |frame, dialog, cx| {
+			if let Some((key, None)) = dialog.read(cx).unsaved_edit(cx) {
+				frame.keep(key, None);
+			}
+			cx.notify();
+		});
 		self.space_dialog = Some(entity);
 		self._space_dialog_sub = Some(sub);
 		cx.notify();

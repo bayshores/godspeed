@@ -42,6 +42,7 @@ pub(crate) mod space_sky;
 pub(crate) mod spaces;
 pub(crate) mod test_runs;
 pub(crate) mod time_left;
+pub(crate) mod unsaved;
 
 /// A point of a drawing or a view, in points.
 pub(crate) type P = (f32, f32);

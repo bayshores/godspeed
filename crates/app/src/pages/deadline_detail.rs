@@ -12,7 +12,7 @@ use gs_core::spaces::deadline_requests::RequestKind;
 use gs_json::{Json, json};
 
 use crate::bridge;
-use crate::frame::Frame;
+use crate::frame::{Frame, keep_later};
 use crate::kit::deadlines::material::{DeadlineMaterial, deadline_material};
 use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE, clamp_step};
 use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
@@ -22,6 +22,7 @@ use crate::records::deadlines_page::{
 	DeadlineDetailData, create_mock_now, delete_mock_now, read_deadline_detail, request_deadline_now, update_deadline_now,
 };
 use crate::records::files_ops::{reveal_or_open_path, space_file_place};
+use crate::view_state::deadline_edit_key;
 
 const DETAIL_EVENTS: &[EventKind] = &[
 	EventKind::SpacesChanged,
@@ -336,12 +337,16 @@ impl DeadlineDetailPage {
 		});
 		// The deadline's mocks go with it. They are noted now, since the page may have reloaded
 		// without them once it is removed.
+		let edit_key = deadline_edit_key(&space_id, &detail.deadline.id);
+		// The frame is gone only once its window has closed.
+		let kept = self.frame.read_with(cx, |frame, _| frame.view_state().kept(&edit_key).cloned()).unwrap_or_default();
 		let mocks: Rc<[SharedString]> = detail.mocks.iter().map(|mock| mock.id.clone()).collect();
 		let on_removed = Rc::new(move |cx: &mut gpui_kit::App| {
 			let Some(frame) = frame.upgrade() else { return };
-			let (space_id, mocks) = (space_id.clone(), mocks.clone());
+			let (space_id, mocks, edit_key) = (space_id.clone(), mocks.clone(), edit_key.clone());
 			cx.defer(move |cx| {
 				frame.update(cx, |frame, cx| {
+					frame.keep(edit_key, None);
 					frame.open_space(&space_id, cx);
 					frame.forget_removed(|id| mocks.iter().any(|mock| *mock == *id), cx);
 				});
@@ -352,11 +357,17 @@ impl DeadlineDetailPage {
 			space_id: detail.space_id.clone(),
 			saved: detail.deadline.clone(),
 			files: detail.files.clone(),
+			kept,
 			on_saved,
 			on_removed,
 		};
 		let entity = cx.new(|cx| DeadlineDialogState::new(init, window, cx));
-		self._dialog_sub = Some(cx.observe(&entity, |_, _, cx| cx.notify()));
+		self._dialog_sub = Some(cx.observe(&entity, |page, dialog, cx| {
+			if let (key, None) = dialog.read(cx).unsaved_edit() {
+				keep_later(&page.frame, key, None, cx);
+			}
+			cx.notify();
+		}));
 		self.dialog = Some(entity);
 		cx.notify();
 	}

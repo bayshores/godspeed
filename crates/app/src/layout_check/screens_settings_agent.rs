@@ -11,7 +11,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyElement, AnyWindowHandle, Context, ElementId, Entity, HeadlessAppContext, Render, TestSupportExt as _, Window, div, px, size};
+use gpui_kit::{AnyElement, AnyWindowHandle, Context, ElementId, Entity, HeadlessAppContext, Render, TestSupportExt as _, WeakEntity, Window, div, px, size};
 use gs_base::config::Paths;
 use gs_base::events::EventKind;
 use gs_base::ids;
@@ -67,7 +67,7 @@ struct SettingsHarness {
 impl SettingsHarness {
 	fn new(app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let teacher = cx.new(|cx| SettingsTeacherPage::new(app.clone(), window, cx));
-		let teaching = cx.new(|cx| SettingsTeachingPage::new(app.clone(), window, cx));
+		let teaching = cx.new(|cx| SettingsTeachingPage::new(WeakEntity::new_invalid(), app.clone(), window, cx));
 		let plugins = cx.new(|cx| SettingsPluginsPage::new(app.clone(), cx));
 		let compact_agent = cx.new(|cx| AgentSetupState::new(app, window, cx));
 		Self { tab: Tab::Teacher, teacher, teaching, plugins, compact_agent }

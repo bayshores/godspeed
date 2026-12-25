@@ -419,6 +419,7 @@ impl Frame {
 		self.history.push(Place::NewSpace);
 		self._pages = self.observe_pages(cx);
 		self._bounds = self.watch_window_state(window, cx);
+		self.restore_instructions(cx);
 		window.focus(&self.focus, cx);
 		if (self.view_state.state().text_size - crate::view_state::DEFAULT_TEXT_SIZE).abs() > 0.001 {
 			self.apply_appearance(AppearanceSettingsRecord::default(), cx);

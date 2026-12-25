@@ -324,11 +324,12 @@ impl Frame {
 	}
 
 	/// Saves the words in the fields that save by themselves once the learner leaves them: nothing
-	/// leaves a field as the app quits or its window closes.
-	fn save_typed(&self, cx: &mut Context<Self>) {
+	/// leaves a field as the app quits or its window closes. What waits for a Save key is kept unsaved.
+	fn save_typed(&mut self, cx: &mut Context<Self>) {
 		self.mock.update(cx, MockPage::save_before_closing);
 		self.lesson.update(cx, LessonPage::save_before_closing);
 		self.settings.read(cx).teacher.read(cx).save_before_closing(cx);
+		self.keep_unsaved_edits(cx);
 	}
 
 	fn finish_window_close(&mut self, bounds: SavedWindow, cx: &mut Context<Self>) {

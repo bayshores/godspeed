@@ -32,7 +32,7 @@ To add a row:
 | Switch between spaces | Top bar | `ctl:nav:space-<id>` | `reach.rs` | learner |  |
 | Days left to a space's nearest deadline, on its tab ("today", "tomorrow", "3 days"; the open tab leaves them out while its page says that deadline in large words, and its name for screen readers still says them) | Top bar | `ctl:nav:space-<id>` | `screens_tab_row.rs` | learner |  |
 | Open a space whose tab folded for lack of room ("N more", a row per folded space with its days left) | Top bar | `ctl:nav:more-spaces` | `screens_tab_row.rs` | learner |  |
-| Edit a space's name and description | Space tab menu | `ctl:menu:edit-space` | `screens_space_dialogs.rs` | learner | `update_space` |
+| Edit a space's name and description (what is unsaved in Edit space as the window closes waits there for the next visit) | Space tab menu | `ctl:menu:edit-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | A space's signature and icon | Edit space | `ctl:space-dialog:icon-<id>` | `screens_space_dialogs.rs` | learner |  |
 | Rules for one space | Edit space | `ctl:space-dialog:rule-add` | `screens_space_dialogs.rs` | learner |  |
 | Replies for one space, Short or Longer (Longer drops the four-line limit on teaching replies and the note after a long one, while help when stuck stays short; the teacher sets it when asked in a chat) | Edit space | `ctl:space-dialog:replies-short` | `screens_space_dialogs.rs` | learner |  |
@@ -80,7 +80,7 @@ To add a row:
 | A card when a space looks to be missing a deadline | Corner on the space's page and its plugin tabs | `reg:gap-notice` | `screens_corner_cards.rs` | learner |  |
 | A card that offers a check of a space, with its reasons: Run check has the teacher check it, Skip drops the offer, a check that changed something shows what changed with Undo, and one that changed nothing says so in a notice | The corner of every page that shows corner cards | `ctl:space-notice:run` | `screens_space_dialogs.rs` | learner |  |
 | A deadline's page | Deadline | `ctl:progress:deadline-<id>` | `screens_deadlines.rs` | learner | `Place::Deadline` |
-| Edit a deadline | Deadline | `ctl:head:edit-deadline` | `screens_deadlines.rs` | learner | `update_space_deadline` |
+| Edit a deadline (what is unsaved as the window closes waits there for the next visit) | Deadline | `ctl:head:edit-deadline` | `screens_deadlines.rs` | learner | `update_space_deadline` |
 | Mark a deadline done | Deadline | `ctl:deadline:done` | `screens_deadlines.rs` | learner |  |
 | Remove a deadline | Edit deadline | `ctl:deadline-dialog:remove` | `screens_deadlines.rs` | learner | `remove_space_deadline` |
 | What a deadline covers and leaves out | Deadline | `ctl:deadline:covers-pick` | `screens_deadlines.rs` | learner |  |
@@ -143,7 +143,7 @@ To add a row:
 | Text size | Settings, Appearance | `reg:settings:text-size-slider` | `screens_settings.rs` | learner |  |
 | Web search and Graph switches (the Graph switch is one: on, lessons add to the graph and the teacher reads it) | Settings, Teacher | `ctl:settings-teaching:tool-research` | `screens_settings_agent.rs` | learner |  |
 | Quiz style | Settings, Teacher | `ctl:settings-teaching:quiz-mc` | `screens_settings_agent.rs` | learner |  |
-| Edit full instructions (the texts the teacher reads before every lesson, in one list) | Settings, Teacher, under Setup | `ctl:settings-teacher:edit-instructions` | `screens_settings_agent.rs` | learner |  |
+| Edit full instructions (the texts the teacher reads before every lesson, in one list; what is unsaved as the window closes waits there for the next visit) | Settings, Teacher, under Setup | `ctl:settings-teacher:edit-instructions` | `screens_settings_agent.rs` | learner |  |
 | Web search key | Settings, Teacher, under Web search | `ctl:settings-teaching:tavily-save` | `screens_settings_agent.rs` | learner |  |
 | Teacher folder and start command | Settings, Teacher, under Setup | `ctl:settings-teacher:change-folder` | `screens_settings_agent.rs` | learner |  |
 | Agent's own skills, plugins and MCP servers | Settings, Teacher | `ctl:settings-teaching:own-tools` | `screens_settings_agent.rs` | learner |  |

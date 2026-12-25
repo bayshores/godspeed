@@ -8,7 +8,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_core::contracts::space::Replies;
-use gs_core::records::teaching_areas::rule_line;
+use gs_core::records::teaching_areas::{RULES_MAX, rule_line};
 use gs_json::Json;
 
 use crate::later::update_later;
@@ -16,10 +16,12 @@ use crate::bridge;
 use crate::derive::space_dialog::{
 	SignatureKind, SpaceFields, SpaceSignatureDraft, add_rule, changed_fields, has_unsaved_edit, saved_rule_times, validate_signature, validate_space_name,
 };
+use crate::derive::unsaved::{kept_edit, with_unsaved};
 use crate::frame::Frame;
 use crate::kit::dialog::Open;
 use crate::kit::field::on_left;
 use crate::records::spaces::Space;
+use crate::view_state::space_edit_key;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SpaceDialogAsk {
@@ -35,6 +37,8 @@ pub(crate) struct SpaceDialogState {
 	pub(crate) loading: bool,
 	pub(crate) load_failed: bool,
 	pub(crate) seeded: Option<SpaceFields>,
+	/// The edit left unsaved as the window last closed, until the space is read and it can go in.
+	pub(crate) kept: Option<Json>,
 	pub(crate) name_input: Entity<InputState>,
 	pub(crate) desc_input: Entity<TextareaState>,
 	pub(crate) sig_kind: SignatureKind,
@@ -106,7 +110,7 @@ impl SpaceDialogState {
 
 		name_input.update(cx, |input, cx| input.focus(window, cx));
 
-		let mut state = Self {
+		Self {
 			frame,
 			app,
 			fallback,
@@ -115,6 +119,7 @@ impl SpaceDialogState {
 			loading: true,
 			load_failed: false,
 			seeded: None,
+			kept: None,
 			name_input,
 			desc_input,
 			sig_kind: SignatureKind::Math,
@@ -131,9 +136,7 @@ impl SpaceDialogState {
 			_load: Task::ready(()),
 			_save: Task::ready(()),
 			_subs: vec![sub_name, sub_desc, sub_sig, sub_rule, left_rule],
-		};
-		state.reload_edit(window, cx);
-		state
+		}
 	}
 
 	/// Loads the full space record and agent-saved rule marks.
@@ -190,8 +193,12 @@ impl SpaceDialogState {
 		cx.notify();
 	}
 
-	/// Applies a loaded space snapshot into the dialog inputs (only once per open).
+	/// Applies a loaded space snapshot, with the kept edit on it, into the dialog inputs (only once
+	/// per open). One read as the dialog closes is let go, so the kept edit waits for the next opening.
 	pub(crate) fn apply_seed(&mut self, fields: SpaceFields, saved_rules: HashMap<String, String>, window: &mut Window, cx: &mut Context<Self>) {
+		if self.open.closing() {
+			return;
+		}
 		self.loading = false;
 		self.load_failed = false;
 		self.saved_rules = saved_rules;
@@ -199,18 +206,21 @@ impl SpaceDialogState {
 			cx.notify();
 			return;
 		}
-		self.name_input.update(cx, |input, cx| input.set_value(fields.name.clone(), window, cx));
-		self.desc_input.update(cx, |input, cx| input.set_value(fields.description.clone(), window, cx));
-		if let Some(sig) = &fields.signature {
+		let record = with_unsaved(&fields.to_record(), &self.kept.take().unwrap_or_default());
+		let shown = SpaceFields::from_record(&record);
+		self.rule_input.update(cx, |input, cx| input.set_value(record["rule"].str_or_empty().to_owned(), window, cx));
+		self.name_input.update(cx, |input, cx| input.set_value(shown.name, window, cx));
+		self.desc_input.update(cx, |input, cx| input.set_value(shown.description, window, cx));
+		if let Some(sig) = shown.signature {
 			self.sig_kind = sig.kind;
 			self.sig_input.update(cx, |input, cx| {
 				input.set_placeholder(sig.kind.placeholder(), window, cx);
-				input.set_value(sig.value.clone(), window, cx);
+				input.set_value(sig.value, window, cx);
 			});
 		}
-		self.icon = fields.icon.clone().map(SharedString::from);
-		self.rules = fields.rules.clone();
-		self.replies = fields.replies;
+		self.icon = shown.icon.map(SharedString::from);
+		self.rules = shown.rules;
+		self.replies = shown.replies;
 		self.seeded = Some(fields);
 		cx.notify();
 	}
@@ -225,6 +235,22 @@ impl SpaceDialogState {
 
 	pub(crate) fn has_unsaved(&self, cx: &App) -> bool {
 		self.seeded.as_ref().is_some_and(|seed| has_unsaved_edit(seed, &self.current_fields(cx)))
+	}
+
+	/// The key an edit left here is kept under as the window closes, and what is unsaved, if anything.
+	/// None until the space is read, while an edit kept before still waits.
+	pub(crate) fn unsaved_edit(&self, cx: &App) -> Option<(String, Option<Json>)> {
+		let seed = self.seeded.as_ref()?;
+		let mut now = self.current_fields(cx).to_record();
+		// The list takes a rule only once the learner leaves its field.
+		let rule = self.rule_input.read(cx).value();
+		if !rule.trim().is_empty()
+			&& let Some(fields) = now.as_obj_mut()
+		{
+			fields.insert("rule", rule.as_ref());
+		}
+		let unsaved = !self.open.closing() && (self.has_unsaved(cx) || !rule.trim().is_empty());
+		Some((space_edit_key(&self.space_id), unsaved.then(|| kept_edit(&seed.to_record(), &now))))
 	}
 
 	/// Close button, Esc, or outside dim press: stays open while saving, backs out of Discard/Delete
@@ -280,14 +306,15 @@ impl SpaceDialogState {
 		cx.notify();
 	}
 
-	/// Moves the typed rule into the list. False for one too long: its words stay in the field, and
-	/// the dialog says why.
+	/// Moves the typed rule into the list. False for one too long or with no room in the list: its
+	/// words stay in the field, and the dialog says why.
 	pub(crate) fn commit_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
 		let draft = self.rule_input.read(cx).value().to_string();
 		if draft.trim().is_empty() {
 			return true;
 		}
-		let rule = match rule_line(&draft) {
+		let room = if self.rules.len() < RULES_MAX { Ok(()) } else { Err(format!("A space holds at most {RULES_MAX} rules. Remove one first.")) };
+		let rule = match room.and_then(|()| rule_line(&draft)) {
 			Ok(rule) => rule,
 			Err(why) => {
 				self.error = Some(why.into());
@@ -308,6 +335,7 @@ impl SpaceDialogState {
 			return;
 		}
 		self.rules.retain(|existing| existing != rule);
+		self.error = None;
 		cx.notify();
 	}
 
